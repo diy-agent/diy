@@ -8,13 +8,13 @@
 // `--dry-run` 是默认的第一次跑法：只统计「会搬多少条 / 多少 MB」，一个字不改。
 
 import { openDb } from '@diy-agent/sqlite';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 
 import { offloadExistingToolOutputs } from '@diy-agent/entity-runtime';
+import { prodHomeDir } from '@diy-agent/diy2-runtime';
 
 const OffloadStats = z.object({
     scanned: z.number(),
@@ -41,7 +41,7 @@ export const runsApi = RpcSchema.group({
                         home: z
                             .string()
                             .optional()
-                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
                         db: z
                             .string()
                             .optional()
@@ -66,7 +66,7 @@ export function runsHandlers(): {
     return {
         runs: {
             offload({ input }) {
-                const home = input.home ?? join(homedir(), '.diy2');
+                const home = input.home ?? prodHomeDir();
                 const file = input.db ?? join(home, 'diy2.db');
                 // openDb 默认 busy_timeout 5000：在线跑（实例还开着）时最多等 5s 拿写锁，不当场 SQLITE_BUSY
                 const db = openDb(file);

@@ -3,7 +3,7 @@
 // 与 exp-tool-choice.mts 的区别：那个只验证 toolChoice 本身；这个走完整的
 // createSummaryCompactor（prompt 组装 / 强制工具 / 校验 / 重试 / degraded）。
 //
-// 跑法：DIY_HOME=~/.diy2 npx tsx scripts/exp-compact-fn.mts [modelKey]
+// 跑法：DIY_HOME=~/.diy npx tsx scripts/exp-compact-fn.mts [modelKey]
 
 import { createSummaryCompactor, type TranscriptEntry } from '../pkgs.ts/agent/entity-runtime/src/compaction.ts';
 

@@ -1,0 +1,8 @@
+node_modules/
+build/
+.vite/
+*.tsbuildinfo
+release/
+# 逃生口：bin/ 是手写入口源码（根 .gitignore 的 pkgs.ts/**/*.mjs 兜底规则在这里反选）
+!bin/
+!bin/*.mjs

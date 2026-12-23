@@ -6,7 +6,8 @@
 //     域定义与 handlers 就是普通函数 —— 既是 CLI，也是单测入口；
 //   · 以后需要实例的域（agent / chat / task …）换成 http/ws 传输即可，命令层不动。
 //
-// `bin/diy2` 只做三件事：找到这个产物、清掉继承来的 `DIY2_*`、把 argv 原样交过来。
+// 统一命令 `diy`（@diy-agent/diy 的 bin）把非 app/electron 子命令原样交给这个产物；
+// 仓内 `bin/diy2` 仍可直接调它（开发脚本用）。
 // 参数声明在 ./options（一份形状三处消费），裁决在 server/config.ts —— bin 里不再有解析器。
 
 import { readFile } from 'node:fs/promises';
@@ -51,7 +52,7 @@ const version = await (async (): Promise<string> => {
 const argv = process.argv.slice(2);
 
 const cli = CliApp.inProcess({
-    name: 'diy2',
+    name: 'diy',
     version,
     scopes: [
         { prefix: 'diy2', api: instanceApi, handlers: instanceHandlers({ moduleDir }) },

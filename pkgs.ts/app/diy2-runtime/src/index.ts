@@ -34,6 +34,7 @@ export * from './retention';
 export * from './content-policy';
 export * from './options';
 export * from './info';
+export * from './home-migrate';
 
 // 两处同名导出（历史重复定义）：显式挑一个，消掉 TS2308 歧义
 export { expandHome } from './cwd';

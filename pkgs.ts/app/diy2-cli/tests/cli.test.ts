@@ -29,6 +29,15 @@ const handlers = {
         stop: async () => ({ stopped: 1, instances: [ROW] }),
         port: async () => 5300,
         home: () => '/w/run/diy2/lab',
+        'migrate-home': async () => ({
+            status: 'none' as const,
+            legacy: '/w/.diy2',
+            target: '/w/.diy',
+            stopped: [],
+            moved: [],
+            archived: null,
+            linked: false,
+        }),
         // `web` 是进程生命周期命令（拉起 / 复用服务端），单测只钉形状
         web: async () => ({ port: 5300, pid: 4242, home: '/w/run/diy2/lab', reused: true }),
     },
@@ -48,11 +57,11 @@ function makeCli() {
 }
 
 describe('diy2 CLI（@diy-agent/rpc/cli + mem）', () => {
-    it('instance 域摊平到顶层：list / stop / port / home / web', async () => {
+    it('instance 域摊平到顶层：list / stop / port / home / web / migrate-home', async () => {
         const result = await makeCli().run(['--help']);
         expect(result.code).toBe(0);
         const text = result.out.join('\n');
-        for (const name of ['list', 'stop', 'port', 'home', 'web']) expect(text).toContain(name);
+        for (const name of ['list', 'stop', 'port', 'home', 'web', 'migrate-home']) expect(text).toContain(name);
         // instance 的域层名不该出现在命令里
         expect(text).not.toContain('diy2 instance');
     });

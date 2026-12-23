@@ -88,6 +88,6 @@ describe('renderTurnContent', () => {
         }).join('\n');
         expect(text).toContain('正文仓里没有这一轮');
         expect(text).toContain('正文仓里没有这一轮的请求');
-        expect(text).toContain('diy2 traces inspect');
+        expect(text).toContain('diy traces inspect');
     });
 });

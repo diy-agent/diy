@@ -380,7 +380,7 @@ export function healthOf(input: HealthInput): HealthReport {
             level: worst.ms >= 5000 ? 'bad' : 'warn',
             what: 'slow_span',
             detail: `本机最慢一项 ${worst.name} ${(worst.ms / 1000).toFixed(1)}s${worst.traceId === undefined ? '' : `（trace ${worst.traceId.slice(0, 8)}）`}${worst.brief === undefined ? '' : ` — ${worst.brief}`}`,
-            hint: '点开界面的「执行」视图，或 `diy2 traces inspect --turn-id …` 看它这一步发了什么',
+            hint: '点开界面的「执行」视图，或 `diy traces inspect --turn-id …` 看它这一步发了什么',
         });
     }
     const wait = upstream[0];

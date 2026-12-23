@@ -101,7 +101,7 @@
 
 **怎么做的**：`pkgs.ts/app/diy2-runtime/src/redact.ts` 包一层 exporter，削成 `<abs>/<最后一段>`：
 
-- `/Users/ccc/.diy2` → `<abs>/.diy2`（末段留着才分辨得出是哪个数据根）
+- `/Users/ccc/.diy` → `<abs>/.diy2`（末段留着才分辨得出是哪个数据根）
 - `/Users/ccc/git/diy/pkgs.ts/core/log/src/file-span-exporter.ts` → `<abs>/file-span-exporter.ts`
 - 栈里的 `at fn (/Users/…/x.ts:42:7)` → `at fn (<abs>/x.ts:42:7)`（**行号照旧可读**）
 
@@ -152,7 +152,7 @@ grep -rn "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT\|DIY2_OTEL_CONTENT"
 cd apps/diy2 && npx vitest run tests/redact.test.ts
 
 # 本地落盘的 trace 里正文在不在（本地不脱敏，能直接看到全文）
-rg '"gen_ai.input.messages"' ~/.diy2/log/trace/$(date +%F).jsonl | head -1
+rg '"gen_ai.input.messages"' ~/.diy/log/trace/$(date +%F).jsonl | head -1
 ```
 
 ## 5.5 离线不丢（与脱敏的交界）

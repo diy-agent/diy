@@ -202,7 +202,7 @@ textarea.tsx  min-h-16（多行不跟这条）
 ### 信息深度的三级（看到 → 悬停 → 进专页）
 
 同一件事按「要多深才看得清」分三级，这是 diy1 就定下来的披露方式（`tokenwindow` / 模型 /
-花费那套，见 `~/.diy2/docs-archive/plans/2026-11-24-job-ui.md` §结论），diy2 照抄：
+花费那套，见 `~/.diy/docs-archive/plans/2026-11-24-job-ui.md` §结论），diy2 照抄：
 
 | 级 | 交互 | 是什么 | 硬约束 |
 |---|---|---|---|
@@ -271,7 +271,7 @@ Sheet 那层壳已删。剩下 `JobsDrawer` 仍是 Sheet —— 它要成 page �
 2. 控件高度改了就一起改（`h-8` 一族）。
 3. 长内容容器加 `min-w-0` / `overflow-x-auto`。
 4. 弹窗/菜单/选择器一律用组件层，别手写。
-5. 只做在 shadcn 面 —— astryx 面已于 2026-11-26 **删除**（不是冻结），历史见 `~/.diy2/docs-archive/plans/2026-11-24-surface-parity.md` §7。
+5. 只做在 shadcn 面 —— astryx 面已于 2026-11-26 **删除**（不是冻结），历史见 `~/.diy/docs-archive/plans/2026-11-24-surface-parity.md` §7。
 6. 改完验宽度：**diy2 主壳按 1200×800（缺省窗口）与 1280 验无横向溢出**；组件/面板级的窄屏行为在 std-lab 验 375（主壳本身不响应式：侧栏 + 区域是桌面布局）。
 
 **Don't**

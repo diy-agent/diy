@@ -26,8 +26,13 @@ export function resolveToken() {
     return m?.[1];
 }
 
-/** 发布某个目录（该目录里必须是**发行形态**的 package.json） */
-export function publishDir(dir, { dryRun = false } = {}) {
+/**
+ * 发布某个目录（该目录里必须是**发行形态**的 package.json）。
+ *
+ * `tag` = npm dist-tag（缺省不传 = latest）：实验版传 `exp`，正式版不传。
+ * 判据：`latest` 不被实验版指着 —— `npm i pkg` 永远拿正式版，`npm i pkg@exp` 才拿实验版。
+ */
+export function publishDir(dir, { dryRun = false, tag } = {}) {
     const manifest = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
     if (alreadyPublished(manifest.name, manifest.version)) {
         console.log(`= ${manifest.name}@${manifest.version} 已在 registry 上，跳过（npm 不允许重发同版本）`);
@@ -43,8 +48,11 @@ export function publishDir(dir, { dryRun = false } = {}) {
     writeFileSync(userconfig, `registry=${REGISTRY}\n//registry.npmjs.org/:_authToken=\${NPM_PUBLISH_TOKEN}\n`);
     try {
         const args = ['publish', '--userconfig', userconfig, '--workspaces=false', '--access', 'public'];
+        if (tag) args.push('--tag', tag);
         if (dryRun) args.push('--dry-run');
-        console.log(`▶ npm publish（cwd=${path.relative(process.cwd(), dir) || '.'}，registry=${REGISTRY}）`);
+        console.log(
+            `▶ npm publish（cwd=${path.relative(process.cwd(), dir) || '.'}，registry=${REGISTRY}，tag=${tag ?? 'latest'}）`,
+        );
         execFileSync('npm', args, { cwd: dir, stdio: 'inherit', env: { ...process.env, NPM_PUBLISH_TOKEN: token } });
         console.log(`✓ 发布完成：${manifest.name}@${manifest.version}`);
         return true;
@@ -64,6 +72,26 @@ function alreadyPublished(name, version) {
     } catch {
         return false;
     }
+}
+
+/**
+ * 发行版本覆盖（canary 等预发布用）：env `DIY_PUBLISH_VERSION_OVERRIDES` = JSON 对象（包名 → 版本）。
+ * 只影响发行物：仓内 package.json 不改；内部依赖范围按覆盖后的版本重写（`^<覆盖版本>`）。
+ * @returns {Map<string, string>} 包名 → 覆盖版本
+ */
+export function loadVersionOverrides(raw = process.env.DIY_PUBLISH_VERSION_OVERRIDES) {
+    if (!raw) return new Map();
+    const obj = JSON.parse(raw);
+    return new Map(Object.entries(obj));
+}
+
+/** 把版本覆盖套进 workspacePackages 的结果（只改仓内确实存在的包） */
+export function overrideVersions(versions, overrides) {
+    for (const [name, version] of overrides ?? []) {
+        const local = versions.get(name);
+        if (local) versions.set(name, { ...local, version });
+    }
+    return versions;
 }
 
 /** 仓内所有 workspace 包：包名 → { version, dir }（pkgs.ts/** 与 apps/*） */
@@ -103,7 +131,9 @@ export function resolveInternalDeps(deps, versions) {
         if (!wildcard && range !== `^${local.version}` && range !== local.version) {
             console.log(`  · ${name}: 仓内写的是 ${range}，按仓内版本改成 ^${local.version}`);
         }
-        out[name] = `^${local.version}`;
+        // 预发布版本（canary / next 等含 `-`）必须精确 pin：`^0.0.4-canary.x` 包含更高的正式版 0.0.4，
+        // 安装时会挑到正式版而不是预发布版
+        out[name] = local.version.includes('-') ? local.version : `^${local.version}`;
     }
     return out;
 }

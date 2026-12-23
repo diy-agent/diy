@@ -1,0 +1,36 @@
+{
+    "name": "@diy-agent/diy",
+    "version": "0.1.2",
+    "private": true,
+    "description": "diy：统一命令行（diy app 起 Electron 薄壳窗口 / diy web 等）与最终发布形态",
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "bin": {
+        "diy": "bin/diy.mjs"
+    },
+    "files": [
+        "bin/",
+        "build/prod/"
+    ],
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@diy-agent/app-diy2": "*",
+        "@diy-agent/diy2-runtime": "*"
+    },
+    "devDependencies": {
+        "@types/node": "^26.1.0",
+        "electron": "43.8.6",
+        "electron-builder": "^26.15.3",
+        "typescript": "^7.0.2",
+        "vite": "^8.0.0",
+        "vitest": "^4.1.10"
+    },
+    "engines": {
+        "node": ">=22"
+    },
+    "author": "ccc <ccc@users.noreply.github.com>"
+}

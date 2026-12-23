@@ -7,7 +7,7 @@
 
 **一份产物**：`./sha.sh build`（`build/prod`）；`DIY_VARIANT` 只是标签（dev 能力 / 种子缺省 / 实例显示名）。
 
-**数据根只认显式值**：`DIY_HOME`（或 `--home`）。非生产没给 → **报错退出**（不推导、不回落）；生产缺省 diy2 `~/.diy2`。路径由入口脚本按 `run/<app>/<label>` 算再传下去：`run/diy2/lab`、`run/diy2/staging`。
+**数据根只认显式值**：`DIY_HOME`（或 `--home`）。非生产没给 → **报错退出**（不推导、不回落）；生产缺省 diy2 `~/.diy`。路径由入口脚本按 `run/<app>/<label>` 算再传下去：`run/diy2/lab`、`run/diy2/staging`。
 
 产物与数据分开 ⇒ `./sha.sh clean`（删 `build/`）不会删数据（数据在 `run/`）。
 
@@ -15,7 +15,7 @@
 
 | 入口 | 本质 | 用途 | 数据根 |
 |---|---|---|---|
-| `diy2` CLI | **运维命令**（list / stop / port / home / web / facts / runs / usage / sessions / traces / ops / service） | 生产实例运维 / 看状态 / 知识库只读 | 缺省 `~/.diy2`（`--home` 换） |
+| `diy2` CLI | **运维命令**（list / stop / port / home / web / facts / runs / usage / sessions / traces / ops / service） | 生产实例运维 / 看状态 / 知识库只读 | 缺省 `~/.diy`（`--home` 换） |
 | `run_code` 的 `api.*` | 功能面 RPC（`apiHelp()` 全量签名，唯一真源） | 与 diy2 交互的**主面**（任务 / 聊天 / 批次 / 知识…） | 当前实例（`api.info()` 看） |
 | `./sha.sh lab --app diy2` | 开发实例启动器（HMR） | 人看 UI / agent 验证 | `run/diy2/lab` |
 | `./sha.sh preview` | 编译后无 watch 的稳定实例 | 长会话 / 不能被打断的验证 | `run/diy2/<label>` 缺省 lab |
@@ -25,11 +25,11 @@
 
 ## 三、起停权限与数据根保护
 
-- `test` / `lab` 由 agent 自由起停；**生产实例（`~/.diy2`）不动**：不杀、不重启、不改数据根，重启留给用户。判据见 `.diy/knowledge/rule/dev.md` 的 instance-lifecycle 一节。
-- 数据根只认显式值：别把 `~/.diy2` 传给 lab，也不要把 lab 数据根当生产。
+- `test` / `lab` 由 agent 自由起停；**生产实例（`~/.diy`）不动**：不杀、不重启、不改数据根，重启留给用户。判据见 `.diy/knowledge/rule/dev.md` 的 instance-lifecycle 一节。
+- 数据根只认显式值：别把 `~/.diy` 传给 lab，也不要把 lab 数据根当生产。
 
 ## 四、seed 与真配置
 
 - **生产根永不种入**；`lab` 缺省自动只跑一次（`.seed-done`）。
-- 真配置（`model.yaml` / `personas.yaml` / `providers.custom.yaml` / `data/models.dev.json`）由 `./sha.sh sync` 投影进 `run/<app>/<label>/`（源 = `~/.diy2`，`DIY_SYNC_HOME=0` 关）。
+- 真配置（`model.yaml` / `personas.yaml` / `providers.custom.yaml` / `data/models.dev.json`）由 `./sha.sh sync` 投影进 `run/<app>/<label>/`（源 = `~/.diy`，`DIY_SYNC_HOME=0` 关）。
 - 只种示例数据：`./sha.sh seed`（示例房间）。

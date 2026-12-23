@@ -31,13 +31,13 @@ export const sessionsApi = RpcSchema.group({
                 prune: RpcSchema.unary({
                     desc:
                         '不定期清理：删掉 `retired_at` 早于 N 天的行 + （`--files` 时）删掉历史 jsonl。' +
-                        '\n\n不可恢复（thinking 只在库里）。例：`diy2 sessions prune --dry-run` / ' +
-                        '`diy2 sessions prune --maxAgeDays 30 --files`',
+                        '\n\n不可恢复（thinking 只在库里）。例：`diy sessions prune --dry-run` / ' +
+                        '`diy sessions prune --maxAgeDays 30 --files`',
                     input: {
                         home: z
                             .string()
                             .optional()
-                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
                         db: z
                             .string()
                             .optional()
@@ -66,7 +66,7 @@ export function sessionsHandlers(): {
     return {
         sessions: {
             prune({ input }) {
-                const home = input.home ?? join(homedir(), '.diy2');
+                const home = input.home ?? join(homedir(), '.diy');
                 const file = input.db ?? join(home, 'diy2.db');
                 const cutoff = Date.now() - input.maxAgeDays * 24 * 60 * 60 * 1000;
                 // openDb 默认 busy_timeout 5000（以前没设，撞锁即 SQLITE_BUSY）

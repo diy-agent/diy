@@ -129,6 +129,9 @@
     },
     {
       "path": "pkgs.ts/app/diy2-cli"
+    },
+    {
+      "path": "pkgs.ts/app/diy"
     }
   ]
 }

@@ -34,7 +34,7 @@ function argOf(name: string): string | undefined {
 }
 
 const dbPath = argOf('--db') ?? `${process.env['HOME']}/.diy2/diy2.db`;
-const modelHome = argOf('--model-home') ?? `${process.env['HOME']}/.diy2`;
+const modelHome = argOf('--model-home') ?? `${process.env['HOME']}/.diy`;
 const apply = process.argv.includes('--apply');
 
 const db = new DatabaseSync(dbPath, { readOnly: !apply });

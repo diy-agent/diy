@@ -979,6 +979,13 @@ build() {
                 run "apps/$target/sha.sh" build
                 return $?
             fi
+            # pkgs.ts 里的包也可能是构建目标（两层：pkgs.ts/<组>/<包>）
+            local pkgs_match
+            pkgs_match=$(ls -d "pkgs.ts/"*/"$target/sha.sh" 2>/dev/null | head -1 || true)
+            if [[ -n "$pkgs_match" ]]; then
+                run "${pkgs_match%sha.sh}sha.sh" build
+                return $?
+            fi
             local apps_list
             apps_list=$(ls -d apps/*/ | sed 's#apps/##;s#/$##' | tr '\n' ' ')
             printf '%s\n' "${error}不认识 build 目标：${target}${reset}" >&2
@@ -1032,6 +1039,15 @@ _dist_apps() {
             echo "${info}dist：${name}（无 dist()，只 build）${reset}"
             run "${a}sha.sh" build
         fi
+    done
+    # pkgs.ts 里声明了 dist() 的包（可执行发行包也可能住 pkgs.ts/app/，如 diy）
+    for a in pkgs.ts/*/*/; do
+        [[ -f "${a}sha.sh" ]] || continue
+        name="$(basename "$a")"
+        [[ -z "$only" || "$only" == "$name" ]] || continue
+        grep -qE '^dist\(\)' "${a}sha.sh" || continue
+        echo "${info}dist：${name}${reset}"
+        run "${a}sha.sh" dist "$@"
     done
 }
 
@@ -1103,7 +1119,7 @@ ci() {
 # 不再依赖每包自己的 sha.sh publish（43 个目标逐个加子命令只会漂）。
 
 # 发版工具（##522）：bump 版本 + 同步仓内引用 + 看谁还没发。改文件不提交，发布仍走 publish。
-sha.def "release" --desc "发版工具：status | bump patch|minor|major [--only a,b] [--set 包=版本] [--dry-run] | self-test"
+sha.def "release" --desc "发版工具：status | bump patch|minor|major [--only a,b] [--set 包=版本] [--dry-run] | canary [--only a,b] [--all] [--id <标识>] [--dry-run] [--skip-build] | self-test"
 release() { run node scripts/release.mjs "$@"; }
 
 publish() {

@@ -24,7 +24,7 @@ export const docsApi = RpcSchema.group({
         docs: RpcSchema.group({
             desc:
                 `项目文档挂载：把目录挂成上下文的文档树（\`vars.docs\`）。真源 = \`.diy/mounts.yaml\` 的 \`mounts: [path...]\`；` +
-                `默认只挂项目 \`docs\`（不写进配置）。例：\`diy2 docs list\` / \`diy2 docs add .diy/knowledge\` / \`diy2 docs remove .diy/knowledge\``,
+                `默认只挂项目 \`docs\`（不写进配置）。例：\`diy docs list\` / \`diy docs add .diy/knowledge\` / \`diy docs remove .diy/knowledge\``,
             children: {
                 list: RpcSchema.unary({
                     desc: '列当前项目的挂载根（path / 目录 / 文档数 / 是否默认）',

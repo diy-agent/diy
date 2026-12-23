@@ -20,7 +20,7 @@
 分组语义只有一份（`@diy-agent/chat-core` 的 `buildTimeline`），状态只有一份
 （`ConversationStore`）。
 
-多面的历史（assistant-ui / Astryx / rich 已删）见 `~/.diy2/docs-archive/plans/2026-11-24-surface-parity.md`。
+多面的历史（assistant-ui / Astryx / rich 已删）见 `~/.diy/docs-archive/plans/2026-11-24-surface-parity.md`。
 
 传输：`@diy-agent/chat-transport-rpc` 的 `RpcChatClient`（命令 + 事件都走一条 WebSocket `/rpc`，
 断线退避重连）。**命令用 unary，事件是 `chat` server-stream**（见该包的 `src/hub.ts`）；

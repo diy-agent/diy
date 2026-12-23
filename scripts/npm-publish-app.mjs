@@ -12,11 +12,22 @@
 // bin/diy-chat.mjs 只存在于某个人的磁盘上，仓库里没有；此后想修发布体验都无从下手。
 // 现在「发布形态」由本脚本定义，源码在 apps/<app>/bin/ 里入库。
 //
+// 两种 app 形态都走这里：
+//   · 服务端 app（apps/diy2）= build/prod/{web,server,cli}；
+//   · Electron 薄壳（pkgs.ts/app/diy）= build/prod/{main/index.mjs, electron-bootstrap.mjs}，
+//     它的 main 是 vite 单文件 bundle（已内联 @diy-agent/diy2-runtime）→ 发行 manifest 去掉那个内联依赖；
+//     运行时靠 bin/ 的 electron-bootstrap 准备 Electron 二进制。
+//
+// 实验版（dist-tag 隔离，latest 不动）：
+//   node scripts/npm-publish-app.mjs <appDir> --version 0.0.2-exp.0 --tag exp
+//   `--version` 只改发行物（dist/package.json），**不动仓内 package.json** 的版本。
+//
 // 用法：
-//   node scripts/npm-publish-app.mjs <appDir> [--prepare-only] [--dry-run]
+//   node scripts/npm-publish-app.mjs <appDir> [--prepare-only] [--dry-run] [--tag <t>] [--version <v>]
 import { chmodSync, cpSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { publishDir, releaseManifest, workspacePackages } from './npm-publish-common.mjs';
+import { publishDir, releaseManifest, workspacePackages, loadVersionOverrides, overrideVersions } from './npm-publish-common.mjs';
+import { PUBLISH_TARGETS } from './publish-targets.mjs';
 import { REPO_ROOT } from './workspace-dirs.mjs';
 
 const args = process.argv.slice(2);
@@ -30,9 +41,9 @@ const opt = (name, fallback) => {
     return i >= 0 && args[i + 1] !== undefined ? args[i + 1] : fallback;
 };
 
-const appDirArg = args.find((a) => !a.startsWith('-'));
+const appDirArg = args.find((a, i) => !a.startsWith('-') && !['--out', '--tag', '--version'].includes(args[i - 1] ?? ''));
 if (!appDirArg) {
-    console.error('用法: node scripts/npm-publish-app.mjs <appDir> [--prepare-only] [--dry-run]');
+    console.error('用法: node scripts/npm-publish-app.mjs <appDir> [--prepare-only] [--dry-run] [--tag <t>] [--version <v>]');
     process.exit(2);
 }
 
@@ -42,7 +53,9 @@ const stageDir = path.join(appDir, opt('out', 'dist'));
 // 产物根固定 build/prod（变体轴已废：一份产物跑所有实例；设计见归档 ~/.diy2/docs-archive/plans/2026-11-23-build-run-layout.md）
 const buildDir = path.join(appDir, 'build', 'prod');
 
-const required = ['server/index.mjs', 'cli/index.mjs', 'web/index.html'];
+// Electron 薄壳：build/prod 里是 main/index.mjs + electron-bootstrap.mjs（没有 server/web/cli）
+const electronShell = existsSync(path.join(buildDir, 'main', 'index.mjs'));
+const required = electronShell ? ['main/index.mjs', 'electron-bootstrap.mjs'] : ['server/index.mjs', 'cli/index.mjs', 'web/index.html'];
 const missing = required.filter((f) => !existsSync(path.join(buildDir, f)));
 if (missing.length) {
     console.error(`✗ build/prod 不完整（缺 ${missing.join(' / ')}）—— 先 ./sha.sh build`);
@@ -66,11 +79,38 @@ for (const entry of Object.values(pkg.bin ?? {})) {
 }
 
 // 同 npm-publish.mjs：仓根用唯一口径 REPO_ROOT，不靠 `../..` 推（##512 两层布局后不可靠）
-const versions = workspacePackages(REPO_ROOT);
+const versions = overrideVersions(workspacePackages(REPO_ROOT), loadVersionOverrides());
 const manifest = releaseManifest(pkg, versions);
-manifest.main = `./${String(pkg.main ?? 'build/prod/server/index.mjs').replace(/^\.\//, '')}`;
+if (electronShell) {
+    manifest.main = './build/prod/main/index.mjs';
+    // 壳的 main 是 vite 单文件 bundle（@diy-agent/diy2-runtime 已内联）—— 运行时不需要、也不该让 npm 装它
+    if (manifest.dependencies) delete manifest.dependencies['@diy-agent/diy2-runtime'];
+    // electron 在仓内放 devDependencies（electron-builder 只允许它在那儿）；发行物里必须是运行依赖：
+    // bin/diy.mjs 要 resolve('electron') 找版本 + 准备二进制（与旧 app-chat 的 npm 形态同口径）
+    const electronRange = pkg.devDependencies?.electron;
+    if (typeof electronRange === 'string' && electronRange !== '') {
+        manifest.dependencies = { ...(manifest.dependencies ?? {}), electron: electronRange };
+    }
+} else {
+    manifest.main = `./${String(pkg.main ?? 'build/prod/server/index.mjs').replace(/^\.\//, '')}`;
+    // app 运行产物是自包含 bundle：内联的工作区包不需要装 —— 只留真有发行物的 @diy-agent/* 依赖
+    // （diy2-* 这类内部库没进 publish-targets、不在 npm 上；留着会让 npm i 撞 404）
+    const publishable = new Set(
+        PUBLISH_TARGETS.map((dir) => JSON.parse(readFileSync(path.join(REPO_ROOT, dir, 'package.json'), 'utf8')).name),
+    );
+    if (manifest.dependencies) {
+        for (const name of Object.keys(manifest.dependencies)) {
+            if (name.startsWith('@diy-agent/') && !publishable.has(name)) {
+                console.log(`  · 去掉内联的工作区依赖 ${name}（不在 publish-targets）`);
+                delete manifest.dependencies[name];
+            }
+        }
+    }
+}
 manifest.bin = pkg.bin;
 manifest.files = ['bin/', 'build/prod/'];
+const versionOverride = opt('version', undefined);
+if (versionOverride) manifest.version = versionOverride;
 
 const outFile = path.join(stageDir, 'package.json');
 writeFileSync(outFile, `${JSON.stringify(manifest, null, 2)}\n`);
@@ -81,4 +121,4 @@ console.log(
 console.log(`  dependencies=[${Object.keys(manifest.dependencies ?? {}).join(', ')}]`);
 
 if (flag('prepare-only')) process.exit(0);
-publishDir(stageDir, { dryRun: flag('dry-run') });
+publishDir(stageDir, { dryRun: flag('dry-run'), tag: opt('tag', undefined) });

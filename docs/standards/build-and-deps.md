@@ -86,7 +86,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 
 **判据**：从每个包的 `exports["."]` 源码入口做值 import 闭包 BFS（跳过 `import type` / `export type`
 与动态 `import()`；跨包按 exports 解析；外部包 / node 内置止步），
-闭包里命中域包集合（`entity-runtime` / `work` / `kb` / `orchestrator` / `agents-chain` + 2026-12-22 起的 diy2 服务端库 `diy2-{runtime,storage,maintenance,observability,cli}`）即违反。
+闭包里命中域包集合（`entity-runtime` / `work` / `kb` / `orchestrator` / `agents-chain` + 2026-12-22 起的 diy2 服务端库 `diy2-{runtime,storage,maintenance,observability,cli}` + 2026-12-23 起的 Electron 薄壳 + 统一命令 `diy`）即违反。
 域包自身跳过；没有 `.` 源码入口的包（如 `apps/*`）跳过。
 
 **为什么**：真事故 —— `@diy-agent/chat-tools` 的 barrel 经 `./requirements` 值 import

@@ -35,7 +35,7 @@
 - **装依赖走 bun**（2026-11-28 起，##44）：本机实测清空 `node_modules` 重装 4.5s（npm 45s）、幂等重跑 0.34s（npm 5.9s），且 bun 的 hoisted 布局与 npm 一致，`scripts/check-sync.mjs` 那套读 `package-lock.json` 的判据不用改。没装 bun 的机器回落 `npm i --workspaces --include-workspace-root`。
 - 历史坑（npm 时代）：`--include-workspace-root` **不能省** —— 光 `npm i --workspaces` 只装 workspace、漏装根 `package.json` 依赖（`remark-gfm` 等），干净 worktree 上必现 build 解析失败。bun 按 workspaces 装且根依赖一起装，不存在这个问题。
 - 两份 lock 并存：`bun.lock`（主用）+ `package-lock.json`（npm 兜底）；stamp 哈希把两份都算进去，改哪份都会触发重装。
-- **真配置投影**：`./sha.sh sync` 把 `~/.diy2` 的 `model.yaml` / `personas.yaml` / `providers.custom.yaml` / `data/models.dev.json` 投影进 `run/<app>/<label>/`（`scripts/seed-run-home.sh`；源缺省 `~/.diy2`，`DIY_SYNC_HOME_SRC` 可覆盖，`DIY_SYNC_HOME=0` 关）。seed 只种示例数据。
+- **真配置投影**：`./sha.sh sync` 把 `~/.diy` 的 `model.yaml` / `personas.yaml` / `providers.custom.yaml` / `data/models.dev.json` 投影进 `run/<app>/<label>/`（`scripts/seed-run-home.sh`；源缺省 `~/.diy`，`DIY_SYNC_HOME_SRC` 可覆盖，`DIY_SYNC_HOME=0` 关）。seed 只种示例数据。
 
 ## sync-gate — 入口自动过闸（`scripts/check-sync.mjs`）
 
@@ -70,12 +70,43 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 它只打包、不上传；上传仍走 `./sha.sh publish` / app 的 `npm-publish-app.mjs`。
 
+## 数据根迁移（diy2 → diy，2026-12-23）
+
+- 生产数据根从 `~/.diy2` 改回 `~/.diy`（旧 `~/.diy` 的 diy1 内容归档到 `~/.diy2/migration/old-diy`）。
+- **迁移已内建进产品**（`@diy-agent/diy2-runtime` 的 `home-migrate.ts`，判据只认 `diy2.db`）：
+  · `diy app` / `diy web` 起之前自动侦测：旧 `~/.diy2` 有 `diy2.db` + 新 `~/.diy` 没有 + 旧家无活实例 → 自动迁（旧 `~/.diy` 归档 → `~/.diy2` 除 `migration/` 搬进 `~/.diy` → 留 `~/.diy/migration` 兼容软链）；
+  · `diy migrate-home [--dry-run]`：显式迁移（先停本机 diy 实例 = `stop --all` 口径）；
+  · 两家都有 `diy2.db`（conflict）→ 不猜，报错让人先挪走一份；旧家还有活实例 → 只提示（先退出 / `diy stop --all`）；agent 托管（`DIY_AGENT_HOSTED`）被拒（同 #119 守卫）。
+  · 旧家存在跨盘（如 `~/.diy` 是指到 D: 的软链）时 `rename` 报 EXDEV → 退回拷贝 + 删源。
+- `~/.diy2/migration/` 保留原地作为历史迁移备份区（`old-diy` 也在里面）；`~/.diy/migration` 留兼容软链。
+- `./scripts/migrate-home-to-diy.sh` 是迁移的内建前的仓库脚本（历史参考；它还顺手 `./sha.sh build prod` + 起实例探活）。
+
 ## publish — npm（`@diy-agent` scope）
 
 - 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用；别在文档里抄包名）（应用不在这个清单里，见下面 app publish）。
 - **改版本**：`./sha.sh release status`（本地 vs registry）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（改包版本 + 同步内部依赖范围 + `package-lock.json` + sync 印记；**不提交、不发包**）——见 `scripts/release.mjs`。
+- **canary 测试版（手动，按需给其他机器测）**：`./sha.sh release canary [--only a,b] [--all] [--id <标识>] [--dry-run] [--skip-build]`
+  · 只在需要别的机器测试时手动跑，**不随 merge main 自动发**；
+  · 版本号 = `<仓内版本>-canary.<git 短 sha>`，`npm dist-tag = canary`（不占 `latest`），只改发行物、不动仓内 `package.json`；
+  · 缺省发两个 app（`@diy-agent/app-diy2`、`@diy-agent/diy`）+ 相对 `main` 改过的库包（忽略文档/测试）；
+  · 其他机器：`npm i -g @diy-agent/diy@canary`（或 `@diy-agent/app-diy2@canary`）。
 - 能力包 publish = `tsc -p tsconfig.build.json` + `scripts/npm-publish.mjs`：在 `dist/` 生成发行版 `package.json`（`exports` 指 `*.js` + `.d.ts`）→ `npm publish dist`。**产物目录只有 `build/` 与 `dist/` 两种**（2026-11-15 起老包的 `lib/` 也迁完了；`.gitignore` 不再拦 `lib/`，落错地方会以未跟踪文件露出来）。
-- app publish = `node scripts/npm-publish-app.mjs apps/<app>`：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`；现行 app 是 `apps/diy2` / `apps/agent-demo`，旧 `apps/diy-app` 已清理）。
+- app publish = `node scripts/npm-publish-app.mjs <appDir>`：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`）。
+  · 服务端 app（`apps/diy2`）：`build/prod/{web,server,cli}`，`bin/` 是 node CLI。
+  · Electron 薄壳（`pkgs.ts/app/diy`，包名 `@diy-agent/diy`）：`build/prod/{main/index.mjs, electron-bootstrap.mjs}`，
+    `bin/diy.mjs` 是合并后的统一 `diy` 命令（`diy app` 起窗 / `diy web` 等转给 @diy-agent/app-diy2 CLI / `diy electron` 准备二进制）（`electron-bootstrap.mjs` 从 `scripts/` 拷进产物）再起窗口；
+    运行依赖 = `@diy-agent/app-diy2`（server/web/cli 产物）+ `electron`（被 vite 内联的 `diy2-runtime` 在发行 manifest 去掉）。
+- **版本规则（SemVer 2.0.0 + npm dist-tag 业界约定）**：
+  · 正式版 `MAJOR.MINOR.PATCH`（`release bump patch|minor|major`）发 `latest`；
+  · 实验版 `<下一正式版>-next.<序号>`（如 `0.0.3-next.0`）发 **`next`** dist-tag：
+    `node scripts/npm-publish-app.mjs pkgs.ts/app/diy --version 0.0.3-next.0 --tag next`
+    （`--version` 只改发行物 `dist/package.json`，不动仓内版本；序号只增不复用）；
+  · `latest` 永远指稳定版：`npm i pkg` / `npm i -g pkg` 拿正式版，`npm i pkg@next` / `npx pkg@next` 才拿实验版；
+    semver 里同核心正式版 > prerelease（`0.0.3 > 0.0.3-next.0`），依赖范围 `^0.0.3` 默认不匹配 prerelease；
+  · 已知细节：**全新包第一次发布**时 registry 会自动把 `latest` 也指到首个版本（传 `--tag` 也如此，`npm dist-tag rm latest` 被拒）
+    → 首个正式版发 `latest` 后自动归位；之后 `--tag next` 只动 `next`。首次发布 registry 异步处理（几分钟内只见占位 `0.0.0-stage`），别急着重发。
+  · Electron 薄壳的 `electron` 依赖写精确版本（与 electron-builder `electronVersion` 对齐）：`^43.8.6` 会漂到未经 binary 校验的新 43.x，
+    首次启动要额外下载 120MB。
 - 仓内 `package.json` 恒指 `src/*.ts` 且留 `private:true`（护栏，别为了让 publish 通过而改）；发行物由脚本剥离。
 - **仓内依赖改写**：仓内写 `*` / `workspace:*`，发布时统一改成 `^${仓内版本}`（唯一实现在 `scripts/npm-publish-common.mjs`）。不改写就会装回旧版 —— ##478 之前出过事：chat-page（当时还存在）依赖 `ui: ^0.1.0` 而 ui 已是 0.2.0，用户装到的是旧 ui。
 - **可重复跑**：发布前 `npm view <name>@<version>` 探一下，已存在就跳过（npm 不允许重发同版本），部分失败后直接重跑整条即可。

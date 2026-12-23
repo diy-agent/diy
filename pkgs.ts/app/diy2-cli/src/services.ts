@@ -17,14 +17,14 @@ import { join } from 'node:path';
 function deviceHomeOf(home: string | undefined): string {
     const explicit = home?.trim();
     if (explicit !== undefined && explicit !== '') return explicit;
-    return join(process.env['HOME'] ?? process.env['USERPROFILE'] ?? '.', '.diy2');
+    return join(process.env['HOME'] ?? process.env['USERPROFILE'] ?? '.', '.diy');
 }
 
 // 状态行的形状不在 CLI 里写第二份：与浏览器的 `diy2.services.*` 共用 `@diy-agent/service`
 // 出的那一份（##71 遗留：这边加字段那边没加，界面会静默少显示一列而 tsc 什么都不说）
 const StatusRow = ServiceStatusSchema;
 
-const homeOption = z.string().optional().cliOption({ placeholder: 'dir', desc: '设备根（缺省 ~/.diy2）' });
+const homeOption = z.string().optional().cliOption({ placeholder: 'dir', desc: '设备根（缺省 ~/.diy）' });
 
 export const servicesApi = RpcSchema.group({
     children: {

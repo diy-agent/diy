@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ⚠️ 已过时（2026-12-23 改名 diy）：数据根已回 ~/.diy，见 scripts/migrate-home-to-diy.sh。本脚本仅历史参考。
 # migrate-diy2-home.sh —— 把 diy2 的数据根从 `~/.diy/diy2` 迁到 `~/.diy2`（2026-11-26 裁）
 #
 # 为什么要在**实例外**跑：它第一步就停实例（含正在跑的生产 5192）。在实例里跑 = 自己停自己，
