@@ -98,6 +98,36 @@ export interface UsageBucketPayload {
     chatId?: string;
 }
 
+/** 一条压缩结算（与 entity-runtime `ContextCompactionRow` 同形；`compactions.list` 返回） */
+export interface ContextCompactionPayload {
+    readonly id: number;
+    readonly contextId: string;
+    readonly chatId: string;
+    readonly botId: string;
+    readonly turn: number;
+    readonly turnId: string;
+    readonly at: number;
+    readonly strategy: string;
+    readonly origin: 'auto' | 'manual' | null;
+    readonly reason: string | null;
+    readonly source: string | null;
+    readonly dropped: number;
+    readonly before: { entries: number; chars: number };
+    readonly after: { entries: number; chars: number };
+    readonly durationMs: number;
+    readonly summarized: boolean;
+    readonly summaryChars: number | null;
+    readonly summaryError: string | null;
+    readonly summaryUsage: {
+        readonly inputTokens: number;
+        readonly outputTokens: number;
+        readonly cacheReadTokens: number | null;
+        readonly cacheWriteTokens: number | null;
+    } | null;
+    readonly budget: { keepTurns: number } | null;
+    readonly position: { retainedFromSeq: number | null; turnFrom: number | null; turnTo: number | null };
+}
+
 /** `usage.summary` 的返回（看板只看这些字段） */
 export interface UsageSummaryPayload {
     groupBy: 'day' | 'model' | 'chat' | 'bot';
@@ -696,6 +726,19 @@ export class RpcChatClient implements ChatClient {
             /** 只看这一个房间：`groupBy:'bot'` 是全实例按 bot 合，要答「**这次 run** 花了多少」必须收窄 */
             chatId?: string;
         }): Promise<UsageSummaryPayload> => this.call('usage.summary', input),
+    };
+
+    /**
+     * 压缩结算账（`agent_context_compactions`）：每次压缩 = 关一个上下文段，流一行结算。
+     * 只读；面板「压缩记录」与审计用。
+     */
+    readonly compactions = {
+        list: (input: {
+            chatId?: string;
+            botId?: string;
+            contextId?: string;
+            limit?: number;
+        } = {}): Promise<{ compactions: ContextCompactionPayload[] }> => this.call('compactions.list', input),
     };
 
     /**

@@ -167,6 +167,8 @@ export interface ContextSegmentCompaction {
     readonly after: { entries: number; chars: number };
     readonly durationMs: number;
     readonly summarized: boolean;
+    readonly summaryChars: number | null;
+    readonly summaryError: string | null;
     readonly summaryUsage: ContextCompactionSummaryUsage | null;
 }
 
@@ -207,6 +209,8 @@ function segmentCompactionOf(c: ContextCompactionRow): ContextSegmentCompaction 
         after: c.after,
         durationMs: c.durationMs,
         summarized: c.summarized,
+        summaryChars: c.summaryChars,
+        summaryError: c.summaryError,
         summaryUsage: c.summaryUsage,
     };
 }

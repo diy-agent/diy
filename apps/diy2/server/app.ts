@@ -3051,6 +3051,10 @@ export async function createDiy2App(opts: {
                 // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
                 summary: ({ input }) => store.reads.usageSummary(input),
             },
+            compactions: {
+                // 压缩结算账（每次压缩一行；读口与读取/聚合同源，见 entity-runtime/context-compactions.ts）
+                list: async ({ input }) => ({ compactions: await store.reads.contextCompactions(input) }),
+            },
             // 只读查库：没有现成 RPC 时的 SQL 检索口（护栏在 ./db-read；tinypool 常驻 worker 在 ./db-query-runner）
             db: {
                 query: async ({ input }) => dbQuery.query(input),

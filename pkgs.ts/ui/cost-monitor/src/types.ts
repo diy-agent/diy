@@ -72,6 +72,8 @@ export interface CostContextCompaction {
     readonly after: { entries: number; chars: number };
     readonly durationMs: number;
     readonly summarized: boolean;
+    readonly summaryChars: number | null;
+    readonly summaryError: string | null;
     readonly summaryUsage: {
         readonly inputTokens: number;
         readonly outputTokens: number;
