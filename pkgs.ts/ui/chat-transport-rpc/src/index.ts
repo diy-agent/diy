@@ -660,6 +660,23 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
+     * 前端遥测：浏览器侧发现的异常活动（DOM 干扰）上报到服务端，落 OTel 日志 + /metrics。
+     * 不抛给调用方的事由业务侧兜（上报失败不影响页面）。
+     */
+    readonly telemetry = {
+        domIncident: (input: {
+            signature: string;
+            attribution: 'external_interference' | 'unknown' | 'app_error';
+            source: 'translate' | 'extension' | 'unknown';
+            severity: 'blocking' | 'non-blocking';
+            occurrences?: number;
+            message?: string;
+            componentStack?: string;
+            evidence?: Record<string, unknown>;
+        }): Promise<unknown> => this.call('telemetry.domIncident', input),
+    };
+
+    /**
      * 用量花费：看板与 `diy2 usage summary` **同一份数**（都读 `turn_settlements.cost`）。
      *
      * 无价轮不参与金额合计（`cost` 为空），单独计在 `unpricedTurns` —— 别把二者相加再除。

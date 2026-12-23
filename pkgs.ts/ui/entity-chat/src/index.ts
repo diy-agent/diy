@@ -147,10 +147,13 @@ export { ChaosPanel } from './components/ChaosPanel';
 export { ChaosDock } from './components/ChaosDock';
 export {
     devChaos,
+    isLocalChaosLine,
     chaosViewLabel,
     chaosCategoriesOf,
     chaosCategoryLabelOf,
     filterChaosPresets,
+    type ChaosApplyResult,
+    type ChaosLocalSource,
     type ChaosPreset,
     type ChaosState,
 } from './devChaos';

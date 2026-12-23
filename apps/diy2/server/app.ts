@@ -92,7 +92,7 @@ import { serveInlineText, serveToolOutput } from '@diy-agent/diy2-runtime';
 import { createDbQueryRunner } from '@diy-agent/diy2-storage';
 import { CHAOS_PRESETS, type DevChaos } from '@diy-agent/diy2-maintenance';
 import { CONTEXT_CHAOS_PRESETS, isContextFaultLine, type ContextChaos } from '@diy-agent/diy2-maintenance';
-import { recordDuration, wrapHandlers } from '@diy-agent/diy2-observability';
+import { recordCounter, recordDuration, wrapHandlers } from '@diy-agent/diy2-observability';
 import { APP_ID, type Diy2Config } from '@diy-agent/diy2-runtime';
 import { buildIdentityOf } from '@diy-agent/diy2-runtime';
 import { openLog } from '@diy-agent/diy2-runtime';
@@ -4191,6 +4191,30 @@ export async function createDiy2App(opts: {
                     const ref = parseAttachmentRef(input.ref, 'attachment.get');
                     const bytes = ref.type === 'stored' ? await blobs().read(ref) : await readFile(ref.path);
                     return { base64: Buffer.from(bytes).toString('base64'), mime: ref.mime };
+                },
+            },
+            /**
+             * 前端遥测（2026-12-23）：浏览器侧上报的 DOM 干扰事件。
+             * 落两处：OTel 日志（结构化字段）+ /metrics counter（按 attribution 分外部干扰 / app 错误）。
+             */
+            telemetry: {
+                domIncident: async ({ input }) => {
+                    log.warn('前端 DOM 干扰事件', {
+                        signature: input.signature,
+                        attribution: input.attribution,
+                        source: input.source,
+                        severity: input.severity,
+                        ...(input.occurrences === undefined ? {} : { occurrences: input.occurrences }),
+                        ...(input.message === undefined ? {} : { message: input.message }),
+                        ...(input.componentStack === undefined ? {} : { componentStack: input.componentStack }),
+                        ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+                    });
+                    recordCounter('diy2_client_dom_incidents_total', [
+                        input.attribution,
+                        input.source,
+                        input.severity,
+                    ]);
+                    return { ok: true };
                 },
             },
             /**

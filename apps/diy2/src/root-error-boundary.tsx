@@ -16,7 +16,12 @@
 
 import * as React from 'react';
 
+import { isDomMismatchError } from './lib/dom-forensics';
+import { reportDomIncident } from './lib/dom-incidents';
 import { reportError } from './lib/monitor';
+
+// 判据搬进 lib/dom-forensics（与取证 / 分级同一处）；这里继续导出给老调用方 / 既有单测。
+export { isDomMismatchError }; 
 
 interface RootErrorBoundaryState {
     readonly error: Error | null;
@@ -32,20 +37,6 @@ export function errorTextOf(error: unknown): string {
 export const IGNORE_WINDOW_MS = 5_000;
 /** 一个时间窗内同一个 DOM 不一致错误最多无视几次；超了才当真的崩了（显错误卡） */
 export const IGNORE_LIMIT = 3;
-
-/**
- * 这条错误是不是「提交期 DOM 对不上」（扩展 / 别的脚本动了 React 管的节点）。
- *
- * 判据两条：DOMException 的 NotFoundError，或 react-dom 那两句原话（removeChild / insertBefore /
- * replaceChild 的「不是我的子节点」）。
- */
-export function isDomMismatchError(error: unknown): boolean {
-    const name = error instanceof Error ? error.name : '';
-    if (name === 'NotFoundError') return true;
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('is not a child of this node')) return true;
-    return /Failed to execute '(removeChild|insertBefore|replaceChild)' on 'Node'/.test(message);
-}
 
 /**
  * 这条错误要不要「只记日志、不动页面」（纯函数，便于测）。
@@ -68,10 +59,24 @@ export class RootErrorBoundary extends React.Component<{ children: React.ReactNo
     }
 
     componentDidCatch(error: unknown, info: React.ErrorInfo): void {
-        // 始终记账（console + Bugsink）—— 不管弹不弹卡
-        reportError(error, { boundary: 'root', componentStack: info.componentStack ?? '' });
+        // 始终记账（console + OTel/指标）—— 不管弹不弹卡
         console.error('[root-error-boundary]', error, info.componentStack);
-        if (isDomMismatchError(error)) this.hits.push(Date.now());
+        if (isDomMismatchError(error)) {
+            this.hits.push(Date.now());
+            // DOM 不一致：取证 → 分级 →（确认外部干扰才提示用户）+ OTel/指标
+            const incident = reportDomIncident({ error, componentStack: info.componentStack ?? '' });
+            // 来源不明可能是我们自己的 bug：照旧进 Bugsink（Sentry）供 debug；外部干扰不混进去
+            if (incident.attribution !== 'external_interference') {
+                reportError(error, {
+                    boundary: 'root',
+                    attribution: incident.attribution,
+                    source: incident.source,
+                    componentStack: info.componentStack ?? '',
+                });
+            }
+            return;
+        }
+        reportError(error, { boundary: 'root', componentStack: info.componentStack ?? '' });
     }
 
     render(): React.ReactNode {
