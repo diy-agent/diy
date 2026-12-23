@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { isPinned, pinnedAtOf, pinnedTasksOf, visibleInProjectTree } from '../src/model';
+import { isDelegatedChild, isPinned, pinnedAtOf, pinnedTasksOf, visibleInProjectTree } from '../src/model';
 import type { Chat } from '../src/model';
 
 /** 一行房间的夹具：域字段直接摊在行上（2026-12-11 u248：行上不再有 `data` 这一层） */
@@ -77,5 +77,45 @@ describe('visibleInProjectTree —— 置顶的任务从原位挪走', () => {
     it('项目 / 其它容器不受影响（pin 只对任务）', () => {
         expect(visibleInProjectTree(chat('p', 'project', { name: 'p' }))).toBe(true);
         expect(visibleInProjectTree(chat('s', 'stock', { name: 's' }))).toBe(true);
+    });
+});
+
+describe('委派子任务：生命期 / 置顶都随父', () => {
+    it('子任务即使带着 pinnedAt 也不进置顶区（父 pin 时子任务归在父行下）', () => {
+        const chats = [
+            chat('parent', 'task', { status: 'open', pinnedAt: 200 }),
+            chat('child', 'task', { status: 'open', pinnedAt: 300, delegatedBy: 'parent' }),
+        ];
+        expect(pinnedTasksOf(chats).map((item) => item.id)).toEqual(['parent']);
+    });
+
+    it('父任务被 pin 时整棵子树挪出项目树；没 pin 时子任务照常留在树里', () => {
+        const chats = [
+            chat('parent', 'task', { status: 'open', pinnedAt: 200 }),
+            chat('child', 'task', { status: 'open', delegatedBy: 'parent' }),
+            chat('grandchild', 'task', { status: 'open', delegatedBy: 'child' }),
+            chat('other', 'task', { status: 'open' }),
+        ];
+        expect(visibleInProjectTree(chats[0]!, chats)).toBe(false);
+        expect(visibleInProjectTree(chats[1]!, chats)).toBe(false);
+        expect(visibleInProjectTree(chats[2]!, chats)).toBe(false);
+        expect(visibleInProjectTree(chats[3]!, chats)).toBe(true);
+
+        const unpinned = chats.map((item) => (item.id === 'parent' ? { ...item, pinnedAt: undefined } : item));
+        expect(visibleInProjectTree(unpinned[1]!, unpinned)).toBe(true);
+        expect(visibleInProjectTree(unpinned[2]!, unpinned)).toBe(true);
+    });
+
+    it('子任务带了旧 pinnedAt 也留在树里（不能两头都不见）', () => {
+        const chats = [
+            chat('parent', 'task', { status: 'open' }),
+            chat('child', 'task', { status: 'open', pinnedAt: 300, delegatedBy: 'parent' }),
+        ];
+        expect(visibleInProjectTree(chats[1]!, chats)).toBe(true);
+    });
+
+    it('isDelegatedChild 只看 delegatedBy 有没有值', () => {
+        expect(isDelegatedChild(chat('a', 'task', { status: 'open' }))).toBe(false);
+        expect(isDelegatedChild(chat('b', 'task', { status: 'open', delegatedBy: 'a' }))).toBe(true);
     });
 });

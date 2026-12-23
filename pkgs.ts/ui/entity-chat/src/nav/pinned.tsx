@@ -10,11 +10,40 @@ import { ChevronDown, ChevronRight, Pin } from 'lucide-react';
 import * as React from 'react';
 
 import { ChatRow } from '../components/ChatRow';
-import { pinnedTasksOf } from '../model';
+import { pinnedTasksOf, visibleInTree, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { useChats } from '../store';
 import { projectNamesOf } from './projects';
 import { Button } from '@diy-agent/ui-shadcn';
+
+/**
+ * 置顶区里的一支：父任务 + 它的委派子树（子任务随父置顶，缩进挂在父行下面）。
+ * 子任务在树里被父任务一起挪走后，只能从这里看到；行本身还是完整任务页。
+ */
+function renderPinnedTask(
+    task: Chat,
+    depth: number,
+    childrenOf: ReadonlyMap<string, Chat[]>,
+    projectNames: ReadonlyMap<string, string>,
+    onRequestDelete: (chat: Chat) => void,
+): React.ReactNode {
+    const projectId = task.projectId;
+    const children = (childrenOf.get(task.id) ?? []).filter((child) => visibleInTree(child));
+    return (
+        <React.Fragment key={task.id}>
+            <div className={depth === 0 ? undefined : depth === 1 ? 'ml-4' : 'ml-8'}>
+                <ChatRow
+                    chat={task}
+                    compact={false}
+                    // 任务从项目树挪到了这里（去重），归属只能写在行上
+                    tag={typeof projectId === 'string' ? projectNames.get(projectId) : undefined}
+                    onRequestDelete={onRequestDelete}
+                />
+            </div>
+            {children.map((child) => renderPinnedTask(child, depth + 1, childrenOf, projectNames, onRequestDelete))}
+        </React.Fragment>
+    );
+}
 
 /** 置顶区展开态：默认展开（置顶的意义就是一眼看见；默认收起等于又藏起来了，同历史区） */
 const PINNED_OPEN_KEY = 'entity-chat:pinned-open';
@@ -32,6 +61,18 @@ function PinnedBlock({ context }: { context: NavContext }) {
     const chats = useChats();
     // `chats` 引用稳定（只在列表真变时换），所以这份排序只在列表变化时重算
     const pinned = React.useMemo(() => pinnedTasksOf(chats), [chats]);
+    // 委派子任务按父任务归组（父任务 pin 时子任务跟着进置顶区，缩进挂在父行下面）
+    const childrenOf = React.useMemo(() => {
+        const map = new Map<string, Chat[]>();
+        for (const chat of chats) {
+            const parent = chat.delegatedBy;
+            if (parent === undefined) continue;
+            const list = map.get(parent);
+            if (list === undefined) map.set(parent, [chat]);
+            else list.push(chat);
+        }
+        return map;
+    }, [chats]);
     const [pinnedOpen, setPinnedOpen] = React.useState(loadPinnedOpen);
     const togglePinned = React.useCallback(() => {
         setPinnedOpen((current) => {
@@ -87,20 +128,7 @@ function PinnedBlock({ context }: { context: NavContext }) {
             </Button>
             {pinnedOpen && (
                 <div className="mt-0.5">
-                    {pinned.map((task) => {
-                        const projectId = task.projectId;
-                        return (
-                            <div key={task.id}>
-                                <ChatRow
-                                    chat={task}
-                                    compact={false}
-                                    // 任务从项目树挪到了这里（去重），归属只能写在行上
-                                    tag={typeof projectId === 'string' ? projectNames.get(projectId) : undefined}
-                                    onRequestDelete={host.onRequestDelete}
-                                />
-                            </div>
-                        );
-                    })}
+                    {pinned.map((task) => renderPinnedTask(task, 0, childrenOf, projectNames, host.onRequestDelete))}
                 </div>
             )}
         </div>

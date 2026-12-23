@@ -112,6 +112,8 @@ export interface ChatView extends ChatLike {
     taskDir?: string;
     /** 项目目录的 GitHub 仓库（`owner/repo`，服务端从 `.git/config` 补，见 `apps/diy2/server/git-repo.ts`） */
     repo?: string;
+    /** 被谁委派（父任务 id；来自 work_links kind='delegates' 的入边）—— 归拢投影，不是域字段 */
+    delegatedBy?: string;
 }
 
 /**

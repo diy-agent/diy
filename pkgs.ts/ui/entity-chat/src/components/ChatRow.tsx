@@ -173,6 +173,8 @@ export function ChatRowView({
     const openTask = isTask && taskStatusOf(chat) === 'open';
     /** 置顶中（`data.pinnedAt` 有效）：行尾那颗按钮据此显示 📌 / 📌̸（`Pin` / `PinOff`） */
     const pinned = isTask && isPinned(chat);
+    /** 被委派的子任务：生命期与置顶都随父 —— 行尾不出 pin 按钮 / 关闭按钮 */
+    const delegatedChild = chat.delegatedBy !== undefined;
     /** 任务编号（非 task / 没编号 = undefined）。提出来是为了 narrow 后直接用 */
     const number = taskNumberOf(chat);
     // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装。
@@ -401,7 +403,7 @@ export function ChatRowView({
                     {/* 置顶：**行上的显式按钮**，不藏在 ⋮ 里（用户 2026-11-28：“放到外面，用的很频繁”）。
                     放在动作区最左（最靠近标题）：它是这颗行上最常点的一颗；关闭/打开是
                     完成时才点一次的（低频），排在它右边。只对任务 —— 项目本来就在树顶。 */}
-                    {isTask && (
+                    {isTask && !delegatedChild && (
                         <Button
                             variant="ghost"
                             size="icon-2xs"
@@ -418,7 +420,7 @@ export function ChatRowView({
                         </Button>
                     )}
 
-                    {isTask && (
+                    {isTask && !delegatedChild && (
                         <Button
                             variant="ghost"
                             size="icon-2xs"

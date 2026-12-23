@@ -16,7 +16,7 @@ function OrphansBlock({ context }: { context: NavContext }) {
     const orphans = chats.filter(
         (chat) =>
             chat.type !== 'project' &&
-            visibleInProjectTree(chat) &&
+            visibleInProjectTree(chat, chats) &&
             !projectIds.has(String(chat.projectId ?? '')),
     );
     if (orphans.length === 0) return null;

@@ -1393,6 +1393,12 @@ export const actions = {
      * 走的是 `chats.update` 的 data 通道 —— 服务端不认识 pin，也不需要认识。
      */
     setPinned(id: string, pinned: boolean): Promise<void> {
+        const target = chatOf(id);
+        // 子任务不能单独 pin：pin 随父任务（父任务 pin 时子任务跟着归在父下面）
+        if (pinned && target?.delegatedBy !== undefined) {
+            emit({ ...state, error: '子任务不能单独置顶（pin 随父任务）' });
+            return Promise.resolve();
+        }
         return updateEntityOf(id, { data: { pinnedAt: pinned ? Date.now() : null } })
             .then(() => refresh())
             .catch((error: unknown) => {

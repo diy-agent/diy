@@ -103,14 +103,30 @@ const ProjectRow = React.memo(function ProjectRow({
 }) {
     const { id } = project;
     // 树里只留未关闭、且**没被置顶**的任务（置顶的已挪到侧栏顶部那块，见 `visibleInProjectTree`）
-    const tasks = chats.filter((chat) => chat.projectId === id && visibleInProjectTree(chat));
+    const tasks = chats.filter((chat) => chat.projectId === id && visibleInProjectTree(chat, chats));
     // 项目行**不聚合**子任务的运行态（2026-11-25 用户报「空会话也有轮次中呼吸」）：
     // 项目是导航用的壳，自己没有会话；子行自己会亮，聚合只会让同一个状态在树上出现两次。
     // 行上的回调要 stable：`ChatRow` 是 `memo` 的，props 每轮都新的话等于没包
     const toggle = React.useCallback(() => onToggleCollapse(id), [onToggleCollapse, id]);
     const create = React.useCallback(() => onCreateTask(id), [onCreateTask, id]);
+    // 委派归拢（lab 骨架）：被父任务派出的子任务挂到父行下面（缩进一级）。
+    // 父任务不在当前树里（已关 / 置顶 / 不属于本项目）时当根显示，不能把任务藏丢。
+    // rail（compact）不分组：那里是图标快切栏，叠两层缩进会把 56px 挤没。
+    const taskIds = new Set(tasks.map((task) => task.id));
+    const childrenOf = new Map<string, Chat[]>();
+    const roots: Chat[] = [];
+    for (const task of tasks) {
+        const parent = task.delegatedBy;
+        if (!compact && parent !== undefined && taskIds.has(parent)) {
+            const list = childrenOf.get(parent);
+            if (list === undefined) childrenOf.set(parent, [task]);
+            else list.push(task);
+        } else {
+            roots.push(task);
+        }
+    }
     // 收起态（rail）不折叠：那里是图标快切栏，藏起子项只会让人找不到
-    const shownTasks = compact ? tasks : collapsed ? [] : tasks;
+    const shownRoots = compact ? roots : collapsed ? [] : roots;
     return (
         <div className={compact ? 'mb-1' : 'mb-2'}>
             <ChatRow
@@ -122,11 +138,21 @@ const ProjectRow = React.memo(function ProjectRow({
                 onCreateTask={create}
                 onRequestDelete={onRequestDelete}
             />
-            {shownTasks.map((task) => (
-                <div key={task.id} className={compact ? '' : 'ml-4'}>
-                    <ChatRow chat={task} compact={compact} onRequestDelete={onRequestDelete} />
-                </div>
-            ))}
+            {shownRoots.map((task) => {
+                const children = compact ? [] : (childrenOf.get(task.id) ?? []);
+                return (
+                    <React.Fragment key={task.id}>
+                        <div className={compact ? '' : 'ml-4'}>
+                            <ChatRow chat={task} compact={compact} onRequestDelete={onRequestDelete} />
+                        </div>
+                        {children.map((child) => (
+                            <div key={child.id} className="ml-8">
+                                <ChatRow chat={child} compact={compact} onRequestDelete={onRequestDelete} />
+                            </div>
+                        ))}
+                    </React.Fragment>
+                );
+            })}
         </div>
     );
 });
