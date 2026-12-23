@@ -33,12 +33,54 @@ export interface EditorDiffFormat {
     language?: 'yaml';
 }
 
-/** 请求全文的统一排版：JSON → YAML 形状（内部 YAML 接成子节点）+ 按缩进层次折叠 */
+/** 请求全文的统一排版：JSON → YAML 形状（内部 YAML / 内嵌 JSON 接成子节点）+ 按缩进层次折叠 */
 export const YAML_DIFF_FORMAT: EditorDiffFormat = {
     format: yamlOfRawBody,
     depthOf: yamlMaxDepth,
     language: 'yaml',
 };
+
+/**
+ * 原始 JSON 视图的排版：只做 2 空格缩进美化（不改字段 / 不翻 YAML）。
+ *
+ * 为什么不能直接拿紧凑 JSON 行 diff：wire 改成紧凑 JSON 后整份请求是一行，
+ * 行级 diff 只能看到「第 1 行变了」；美化后逐字段能对齐看出改了哪里。
+ */
+export function prettyJsonText(raw: string): string {
+    try {
+        return JSON.stringify(JSON.parse(raw), null, 2);
+    } catch {
+        return raw;
+    }
+}
+
+export const JSON_DIFF_FORMAT: EditorDiffFormat = {
+    format: prettyJsonText,
+    depthOf: yamlMaxDepth,
+};
+
+/** 请求视图的双视图：YAML（人看）/ 原始 JSON（缩进后对比） */
+export interface EditorDiffView {
+    readonly id: string;
+    readonly label: string;
+    readonly title?: string;
+    readonly format: EditorDiffFormat;
+}
+
+export const REQUEST_DIFF_VIEWS: readonly EditorDiffView[] = [
+    {
+        id: 'yaml',
+        label: 'YAML',
+        title: 'YAML 视图：字段内的 system / content JSON 也展开成 YAML 子节点',
+        format: YAML_DIFF_FORMAT,
+    },
+    {
+        id: 'json',
+        label: '原始 JSON',
+        title: '原始 JSON 视图（缩进美化后逐字段对比，不转 YAML）',
+        format: JSON_DIFF_FORMAT,
+    },
+];
 
 const IDENTITY_FORMAT: EditorDiffFormat = { format: (raw) => raw };
 
@@ -47,8 +89,10 @@ export interface EditorDiffProps {
     before?: string | undefined;
     /** 右侧（新）原文 */
     after?: string | undefined;
-    /** 内容排版 / 层次折叠（缺省原样、不折叠） */
+    /** 内容排版 / 层次折叠（缺省原样、不折叠）；给了 `views` 时用作单视图兼容 */
     format?: EditorDiffFormat;
+    /** 多视图切换（缺省单视图 = `format`）；当前选中的视图决定排版 */
+    views?: readonly EditorDiffView[];
     /** 外层高度类（缺省撑满 flex 父容器） */
     height?: string;
     /** 没有正文可显示时的空态文案 */
@@ -61,24 +105,29 @@ export function EditorDiff({
     before,
     after,
     format = IDENTITY_FORMAT,
+    views,
     height = 'min-h-0 flex-1',
     empty = '（没有正文）',
     collapseUnchanged = true,
 }: EditorDiffProps): React.JSX.Element {
+    const [viewId, setViewId] = React.useState<string | undefined>(views?.[0]?.id);
+    const viewList = views !== undefined && views.length > 1 ? views : undefined;
+    const activeView = viewList?.find((view) => view.id === viewId) ?? viewList?.[0];
+    const activeFormat = activeView?.format ?? format;
     const texts = React.useMemo(
         () => ({
-            before: before === undefined ? undefined : format.format(before),
-            after: after === undefined ? undefined : format.format(after),
+            before: before === undefined ? undefined : activeFormat.format(before),
+            after: after === undefined ? undefined : activeFormat.format(after),
         }),
-        [before, after, format],
+        [before, after, activeFormat],
     );
     const maxDepth = React.useMemo(() => {
-        if (format.depthOf === undefined) return 0;
+        if (activeFormat.depthOf === undefined) return 0;
         return Math.max(
-            texts.before === undefined ? 0 : format.depthOf(texts.before),
-            texts.after === undefined ? 0 : format.depthOf(texts.after),
+            texts.before === undefined ? 0 : activeFormat.depthOf(texts.before),
+            texts.after === undefined ? 0 : activeFormat.depthOf(texts.after),
         );
-    }, [texts, format]);
+    }, [texts, activeFormat]);
     /** 展开到第几层（`undefined` = 全展开）；按钮循环 0 → 1 → … → max → 0 */
     const [level, setLevel] = React.useState<number | undefined>(undefined);
     /** 只看右侧新内容（全宽、保留 diff 高亮），可切回左右并排 */
@@ -90,7 +139,7 @@ export function EditorDiff({
     const activeLevel = level === undefined ? maxDepth : Math.min(level, maxDepth);
     // 层次折叠交给显示组件（只折起更深层、不删行，可逐行点折叠标展开）；这里只传层级
     const foldLevel = maxDepth > 0 ? activeLevel : undefined;
-    const yamlMode = format.language === 'yaml';
+    const yamlMode = activeFormat.language === 'yaml';
 
     if (texts.after === undefined) {
         return <div className="py-1 text-xs text-muted-foreground">{empty}</div>;
@@ -100,6 +149,29 @@ export function EditorDiff({
     return (
         <div className={`relative flex min-h-0 flex-col ${height}`}>
             <div className="absolute right-4 top-4 z-10 flex items-center gap-1">
+                {viewList === undefined ? null : (
+                    <span className="flex items-center gap-1 rounded border border-border bg-background/90 px-0.5 py-0.5 shadow-sm">
+                        {viewList.map((view) => {
+                            const active = (activeView?.id ?? view.id) === view.id;
+                            return (
+                                <button
+                                    key={view.id}
+                                    type="button"
+                                    aria-pressed={active}
+                                    title={view.title ?? view.label}
+                                    onClick={() => setViewId(view.id)}
+                                    className={
+                                        active
+                                            ? 'rounded bg-accent px-1.5 py-0.5 text-xs text-foreground'
+                                            : 'rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground'
+                                    }
+                                >
+                                    {view.label}
+                                </button>
+                            );
+                        })}
+                    </span>
+                )}
                 {maxDepth > 0 ? (
                     <button
                         type="button"

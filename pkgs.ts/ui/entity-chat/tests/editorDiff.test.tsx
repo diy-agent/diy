@@ -12,7 +12,13 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { EditorDiff, YAML_DIFF_FORMAT } from '../src/components/EditorDiff';
+import {
+    EditorDiff,
+    JSON_DIFF_FORMAT,
+    prettyJsonText,
+    REQUEST_DIFF_VIEWS,
+    YAML_DIFF_FORMAT,
+} from '../src/components/EditorDiff';
 
 const BEFORE = JSON.stringify({
     model: 'old-model',
@@ -93,6 +99,29 @@ describe('E3 没有 before = 单栏全文', () => {
     it('after 也没有 ⇒ 显示空态文案', () => {
         const html = renderToStaticMarkup(<EditorDiff empty="（请求体是空的）" />);
         expect(html).toContain('（请求体是空的）');
+    });
+});
+
+describe('E5 双视图（YAML / 原始 JSON）', () => {
+    it('REQUEST_DIFF_VIEWS 带 YAML + 原始 JSON 两个视图，缺省 YAML', () => {
+        expect(REQUEST_DIFF_VIEWS.map((view) => view.label)).toEqual(['YAML', '原始 JSON']);
+        const html = renderToStaticMarkup(
+            <EditorDiff before={BEFORE} after={AFTER} views={REQUEST_DIFF_VIEWS} />,
+        );
+        expect(html).toContain('YAML');
+        expect(html).toContain('原始 JSON');
+        expect(html).toMatch(/aria-pressed="true"[^>]*>YAML/);
+    });
+
+    it('JSON_DIFF_FORMAT 把紧凑 JSON 缩进成多行（能逐行 diff），解不出来原样返回', () => {
+        expect(prettyJsonText('{"a":1,"b":[2]}')).toBe('{\n  "a": 1,\n  "b": [\n    2\n  ]\n}');
+        expect(JSON_DIFF_FORMAT.format(BEFORE).split('\n').length).toBeGreaterThan(1);
+        expect(prettyJsonText('<html>502</html>')).toBe('<html>502</html>');
+    });
+
+    it('单视图（不给 views）不出视图切换按钮', () => {
+        const html = renderToStaticMarkup(<EditorDiff before={BEFORE} after={AFTER} format={YAML_DIFF_FORMAT} />);
+        expect(html).not.toContain('原始 JSON');
     });
 });
 

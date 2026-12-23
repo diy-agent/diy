@@ -12,6 +12,73 @@ import { describe, expect, it } from 'vitest';
 
 import { yamlMaxDepth, yamlOfRawBody, yamlOfValue } from '../src/lib/raw-yaml';
 
+// 2026-12-23 用户（wire 改紧凑 JSON 后）：YAML 视图里 `system` 等字段内部的 JSON 也要 YAML 化
+// （否则 60KB 的 system 又变成一整行转义串，没法读）。
+describe('Y8 字段内嵌的 JSON 串也会排成 YAML 子节点', () => {
+    it('顶层 system 字符串（紧凑 JSON）→ 嵌套 YAML 树', () => {
+        const system = JSON.stringify({
+            conventions: '标题在前',
+            help: { about: '多行\n第二行' },
+            vars: { docs: { 'a.md': { size: 10 } } },
+        });
+        const text = yamlOfRawBody(
+            JSON.stringify({ model: 'm', system, messages: [{ role: 'user', content: 'hi' }] }),
+        );
+        expect(text.split('\n').slice(0, 9)).toEqual([
+            'model: m',
+            'system:',
+            '  conventions: 标题在前',
+            '  help:',
+            '    about:',
+            '      多行',
+            '      第二行',
+            '  vars:',
+            '    docs:',
+        ]);
+        expect(text).not.toContain('\\"conventions\\"');
+    });
+
+    it('messages[].content 里的 JSON 信封（notify / chat）也展开；非 JSON 文本原样', () => {
+        const notify = JSON.stringify({ notify: [{ kind: 'compact', summary: '折叠了' }] });
+        const text = yamlOfRawBody(
+            JSON.stringify({
+                messages: [
+                    { role: 'user', content: notify },
+                    { role: 'user', content: '纯文本' },
+                    { role: 'tool', content: JSON.stringify([{ ok: true, n: 2 }]) },
+                ],
+            }),
+        );
+        expect(text.split('\n')).toEqual([
+            'messages:',
+            '  - role: user',
+            '    content:',
+            '      notify:',
+            '        - kind: compact',
+            '          summary: 折叠了',
+            '  - role: user',
+            '    content: 纯文本',
+            '  - role: tool',
+            '    content:',
+            '      - ok: true',
+            '        n: 2',
+        ]);
+    });
+
+    it('内嵌空对象 / 空数组写成 {} / []（不留悬空键）', () => {
+        expect(yamlOfRawBody(JSON.stringify({ system: '{}' }))).toBe('system: {}');
+        expect(
+            yamlOfRawBody(JSON.stringify({ messages: [{ role: 'user', content: '[]' }] })).split('\n'),
+        ).toEqual(['messages:', '  - role: user', '    content: []']);
+    });
+
+    it('看起来像 JSON 但解不出来（截断）→ 退回原字符串，不抛', () => {
+        const text = yamlOfRawBody(JSON.stringify({ system: '{"a": 1' }));
+        expect(text).toContain('system:');
+        expect(text).toContain('\\"a\\"');
+    });
+});
+
 const SYSTEM = '你是「diy」，这个实体的专属 bot。\nhelp:\n  about: |-\n    YAML 信封\n  vars:\n    - a\n    - b';
 
 describe('Y1/Y4 顶层与数组', () => {

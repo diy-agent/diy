@@ -358,6 +358,90 @@ describe('I5 正文仓优先：span 只剩骨架时，逐条原文从正文仓�
     });
 });
 
+// 2026-12-23 用户报「全量 / 体量 view 一直加载不出数据」：本轮还在跑时 `diy2.turn` span 还没落盘，
+// trace 文件里只有 llm.request / step / tool span —— 只认 `diy2.turn` 查找 trace_id 的话，
+// 进行中的轮次 inspect 直接报「两处都没有记录」，两个页签就没数据。
+describe('I6 进行中轮次：没有 diy2.turn span 也能查到请求', () => {
+    it('只有 llm.request span（turn span 未落盘）⇒ 仍返回该轮请求', async () => {
+        writeSpans([
+            {
+                trace_id: TRACE,
+                name: 'diy2.llm.request',
+                at: '2026-12-23T17:40:00.000+0800',
+                attrs: {
+                    'diy2.turn.id': TURN,
+                    'diy2.request.system_bytes': 1000,
+                    'diy2.request.tools_bytes': 500,
+                    'diy2.request.messages_bytes': 200,
+                    'gen_ai.input.messages': JSON.stringify([
+                        { role: 'user', parts: [{ type: 'text', content: '进行中的这一轮' }] },
+                    ]),
+                },
+            },
+        ]);
+        const report = await inspectTurn({ home, turnId: TURN });
+        expect(report.contentSource).toBe('trace');
+        expect(report.note).toBeUndefined();
+        expect(report.requests).toHaveLength(1);
+        expect(report.requests[0]!.messages[0]!.content).toBe('进行中的这一轮');
+    });
+});
+
+// 2026-12-23：一轮几十步全带全文回 7 MB / 8 s（实测）—— 界面点开一行只要那一步；
+// 另：trace span 上的 tools 只有名单（bytes=0）、systemChunks 也不在 span 里，要从正文仓补。
+describe('I7 seq 限定正文仓补全 + tools 逐项字节 + system 分节', () => {
+    it('只补 seq 指定那一步；tools 有真字节；systemChunks 带上', async () => {
+        writeSpans([
+            { trace_id: TRACE, name: 'diy2.turn', attrs: { 'diy2.turn.id': TURN } },
+            {
+                trace_id: TRACE,
+                name: 'diy2.llm.request',
+                at: '2026-12-23T10:00:01.000+0800',
+                attrs: { 'diy2.request.system_bytes': 10, 'diy2.request.tools_bytes': 50, 'diy2.request.tool_names': 'bash' },
+            },
+            {
+                trace_id: TRACE,
+                name: 'diy2.llm.request',
+                at: '2026-12-23T10:00:02.000+0800',
+                attrs: { 'diy2.request.system_bytes': 10, 'diy2.request.tools_bytes': 50, 'diy2.request.tool_names': 'bash' },
+            },
+        ]);
+        const tools = [{ type: 'function', function: { name: 'bash', description: 'x' } }];
+        for (const seq of [1, 2]) {
+            recordRequest(home, {
+                at: Date.now(),
+                turnId: TURN,
+                seq,
+                url: 'https://example.invalid/v1/chat',
+                method: 'POST',
+                body: JSON.stringify({
+                    model: 'm',
+                    system: 'help:\n  about: hi\nvars:\n  a: 1',
+                    messages:
+                        seq === 1
+                            ? [{ role: 'user', content: '第一条' }]
+                            : [
+                                  { role: 'user', content: '第一条' },
+                                  { role: 'assistant', content: '第二条' },
+                              ],
+                    tools,
+                }),
+            });
+        }
+        await expect.poll(async () => (await listSteps(home, TURN)).length, { timeout: 5_000 }).toBe(2);
+
+        const report = await inspectTurn({ home, turnId: TURN, seq: 2 });
+        expect(report.requests).toHaveLength(2);
+        // seq 1 只给骨架：不读它的 blob（否则一轮几十步就是 7 MB）
+        expect(report.requests[0]!.messages.some((m) => m.content !== undefined)).toBe(false);
+        // seq 2 补全
+        expect(report.requests[1]!.messages.map((m) => m.content)).toEqual(['第一条', '第二条']);
+        expect(report.requests[1]!.tools?.[0]?.name).toBe('bash');
+        expect(report.requests[1]!.tools?.[0]?.bytes).toBeGreaterThan(0);
+        expect(report.requests[1]!.systemChunks?.map((chunk) => chunk.label)).toEqual(['help', 'vars']);
+    });
+});
+
 describe('I5 trace 轮转文件（200MB 就转，当天早些的轮次常在 .jsonl.1）', () => {
     it('`.jsonl.1` 里的 span 也要读得到（否则整轮报「两处都没有记录」）', async () => {
         writeFileSync(
