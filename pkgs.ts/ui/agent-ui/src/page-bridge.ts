@@ -24,7 +24,7 @@ import { createSightline, type Sightline } from '@smidge/sightline';
 
 import { createCapabilityRegistry, type CapabilityRegistry, type PageCapabilityDefinition } from './page-capabilities';
 import { guidePage } from './page-guide';
-import { isDisabled, resolvePageTarget, type PageTarget, type PageTargetStatus } from './page-target';
+import { isDisabled, obstructionOf, resolvePageTarget, type PageTarget, type PageTargetStatus } from './page-target';
 
 type PageControllerModule = typeof import('@page-agent/page-controller');
 
@@ -145,6 +145,11 @@ async function actOn({ controller, sightline, actions }: ActContext, params: Rec
                 };
             }
             const element = resolution.element;
+            // 遮挡 / 可操作性校验（u47）：浮窗 / 吸顶栏 / 模态遮罩盖住时拒执行，并说清被谁挡
+            const obstructed = obstructionOf(element);
+            if (obstructed !== undefined) {
+                return { ok: false, status: 'not-actionable', error: obstructed };
+            }
             const mod = await actions();
             if (action === 'click') {
                 if (isDisabled(element)) {

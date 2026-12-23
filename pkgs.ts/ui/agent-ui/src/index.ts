@@ -91,6 +91,7 @@ export {
     accessibleNameOf,
     isDisabled,
     isShown,
+    obstructionOf,
     resolvePageTarget,
     roleOf,
     sameWords,
