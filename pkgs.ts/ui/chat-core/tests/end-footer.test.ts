@@ -45,6 +45,14 @@ describe('endFooterOf', () => {
         expect(footer?.tone).toBe('warn');
     });
 
+    it('撞步数上限：warn 档说「继续」可接上，不落成未知状态', () => {
+        const footer = endFooterOf({ type: 'max-steps', maxSteps: 200 });
+        expect(footer?.label).toBe('撞到步数上限');
+        expect(footer?.tone).toBe('warn');
+        expect(footer?.detail).toContain('200');
+        expect(footer?.detail).toContain('继续');
+    });
+
     it('工具悬空：补救动作是"重跑这一步"，不是续写', () => {
         const footer = endFooterOf({ type: 'tool-mismatch', finishReason: 'tool-calls' });
         expect(footer?.label).toBe('工具结果没回来');
@@ -80,7 +88,8 @@ describe('endFooterOf', () => {
 
     it('每一种判定都有话可说（不许静默 → 那正是原来的 bug）', () => {
         const reasons: TurnEndReason[] = [
-            { type: 'max-tokens' },
+            { type: 'max-tokens', maxOutputTokens: 8192 },
+            { type: 'max-steps', maxSteps: 200 },
             { type: 'filtered' },
             { type: 'tool-mismatch' },
             { type: 'interrupted' },
