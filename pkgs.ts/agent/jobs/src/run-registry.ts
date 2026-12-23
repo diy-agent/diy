@@ -65,6 +65,10 @@ import {
 import type { NotifyItem } from '@diy-agent/context/envelope';
 import { buildInvocation, detectShells, noShellHint, type ShellSpec } from '@diy-agent/tools';
 import { localISOString } from '@diy-agent/time';
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+
+/** 日志句柄：业务包只碰 OTel 接口（装配层装了 provider 才落地：jsonl + 终端行 + OTLP） */
+const runLog = logs.getLogger('jobs:run-registry');
 
 /** run 的来源锚点：哪一轮、哪一步、哪个工具调用起的（`toolCallId` 是定位键）。 */
 export interface RunOrigin {
@@ -948,7 +952,7 @@ export class RunRegistry {
         try {
             this.onChange?.();
         } catch (e) {
-            console.warn('[run] onChange 回调失败', e);
+            runLog.emit({ severityNumber: SeverityNumber.WARN, body: 'onChange 回调失败', exception: e });
         }
     }
 
@@ -972,7 +976,12 @@ export class RunRegistry {
             await writeFile(join(info.dir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`, 'utf8'); // non-atomic-ok: 每个 run 独占自己的新目录，写完即冻结，不存在并发覆盖
         } catch (e) {
             // 落盘失败不许炸业务：run 照跑，只是"存储数据"tab 会空
-            console.warn('[run] meta.json 写入失败', info.id, e);
+            runLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: 'meta.json 写入失败',
+                attributes: { runId: info.id },
+                exception: e,
+            });
         }
     }
 
@@ -1001,7 +1010,12 @@ export class RunRegistry {
         try {
             await writeFile(join(info.dir, 'done.json'), `${JSON.stringify(done, null, 2)}\n`, 'utf8'); // non-atomic-ok: run 的收尾只写一次，进程独占该目录
         } catch (e) {
-            console.warn('[run] done.json 写入失败', info.id, e);
+            runLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: 'done.json 写入失败',
+                attributes: { runId: info.id },
+                exception: e,
+            });
         }
     }
 
@@ -1176,7 +1190,12 @@ export class RunRegistry {
             queued.length = 0;
             await this.writeMeta(info);
         } catch (e) {
-            console.warn('[run] adopt 落盘失败', id, e);
+            runLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: 'adopt 落盘失败',
+                attributes: { runId: id },
+                exception: e,
+            });
             discarding = true;
             queued.length = 0;
             this.logFailed.add(id);
@@ -1253,11 +1272,22 @@ export class RunRegistry {
             // 宿主说 false = 没人接（房间已删 / 成员已退）：落成 `delivered:false`，界面据此标出来
             // 宿主可异步（u11：房间通知要写异步 store）—— await 对同步返回值也成立
             info.delivered = (await this.notifier({ taskUri, text: notify.text ?? '', notify, run: { ...info } })) !== false;
-            if (!info.delivered) console.warn('[run] 结束通知无人接收', info.id, taskUri);
+            if (!info.delivered) {
+                runLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: '结束通知无人接收',
+                    attributes: { runId: info.id, taskUri },
+                });
+            }
         } catch (e) {
             // 观测不许把业务炸掉：通知失败只留痕
             info.delivered = false;
-            console.warn('[run] 结束通知投递失败', info.id, e);
+            runLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: '结束通知投递失败',
+                attributes: { runId: info.id },
+                exception: e,
+            });
         }
         await this.writeDone(info);
     }

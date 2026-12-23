@@ -2601,7 +2601,7 @@ export async function createDiy2App(opts: {
             onDone: async (event, owner) => {
                 const actor = bots.get(owner.chatId);
                 if (actor === undefined) {
-                    console.warn(`[job] 结束通知无人接：房间 ${owner.chatId} 已不存在（run ${event.run.id}）`);
+                    log.warn('job 结束通知无人接收：房间已不存在', { chatId: owner.chatId, runId: event.run.id });
                     return false;
                 }
                 return actor.notifyJobDone(owner, event);

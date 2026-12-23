@@ -46,6 +46,10 @@ import type { DeltaSnapshot, PresentationStrategy } from '@diy-agent/context';
 import type { TranscriptEntry, TokenUsage } from './compaction';
 import type { PersistedRequestBodyDigest, RequestBreakVerdict } from './request-digest';
 import { repairDanglingToolCalls, toolCallsOf } from './journal-repair';
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+
+/** 日志句柄：业务包只碰 OTel 接口（装配层装了 provider 才落地：jsonl + 终端行 + OTLP） */
+const journalLog = logs.getLogger('agent:session-journal');
 
 // 纯修复函数已挪到 `journal-repair.ts`（不碰 node:fs，turn-engine 可直接 import）——
 // 这里原样 re-export，`@diy-agent/agent/session-journal` 的对外形状不变。
@@ -837,7 +841,11 @@ export function createSessionJournal(file: string, options: { readOnly?: boolean
     const warn = (error: unknown): void => {
         if (warned) return;
         warned = true;
-        console.warn(`[session-journal] 写盘失败（本条起不再重复告警）：${(error as Error).message}`);
+        journalLog.emit({
+            severityNumber: SeverityNumber.WARN,
+            body: '会话日志写盘失败（本条起不再重复告警）',
+            exception: error,
+        });
     };
 
     const prepare = (): void => {
@@ -1308,7 +1316,11 @@ export function renameSessionJournals(dataRoot: string, fromBot: string, toBot: 
                 renamed += 1;
             }
         } catch (error) {
-            console.warn(`[session-journal] 合并会话文件失败：${(error as Error).message}`);
+            journalLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: '合并会话文件失败',
+                exception: error,
+            });
         }
     }
     return { renamed, dropped };
@@ -1325,7 +1337,11 @@ export function removeSessionJournalsOfBot(dataRoot: string, botId: string): num
             rmSync(join(dataRoot, 'sessions', name), { force: true });
             removed += 1;
         } catch (error) {
-            console.warn(`[session-journal] 删角色会话失败：${(error as Error).message}`);
+            journalLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: '删角色会话失败',
+                exception: error,
+            });
         }
     }
     return removed;
@@ -1519,9 +1535,12 @@ export function migrateLegacySessionState(db: DbWriter, dataRoot: string): Legac
             } catch (writeError) {
                 throw journalMigrationFailed(`坏会话原文也写不出：${chatId} / ${botId}`, writeError);
             }
-            console.warn(
-                `[session-journal] 会话 JSON 已损坏，原文留在 .broken：${chatId} / ${botId}（${(error as Error).message}）`,
-            );
+            journalLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: '会话 JSON 已损坏，原文留在 .broken',
+                attributes: { chatId, botId },
+                exception: error,
+            });
             skipped += 1;
             continue;
         }

@@ -8,6 +8,7 @@
 //   · 旧字段（triggers / limitTokens / summary.enabled / mode）读时忽略并出声。
 
 import { z } from 'zod';
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { triggerTokensOf } from './select-kept-boundary.js';
 import {
     HistoryLimitSchema,
@@ -87,7 +88,11 @@ export function autoCompactIssuesFromZod(error: z.ZodError, resolved: AutoCompac
 
 function warnDead(issues: AutoCompactIssue[] | undefined, path: string, why: string): void {
     const message = `${path} ${why} → 已忽略`;
-    console.warn(`[auto-compact] ${message}`);
+    logs.getLogger('compaction:config').emit({
+        severityNumber: SeverityNumber.WARN,
+        body: message,
+        attributes: { path, why },
+    });
     issues?.push({ path, message });
 }
 

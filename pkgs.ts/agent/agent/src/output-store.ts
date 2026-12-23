@@ -20,6 +20,10 @@ import { dirname, join } from 'node:path';
 
 import type { ToolOutputRef } from '@diy-agent/protocol';
 import { TOOL_OUTPUT_OFFLOAD_BYTES } from '@diy-agent/migration';
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+
+/** 日志句柄：业务包只碰 OTel 接口（装配层装了 provider 才落地：jsonl + 终端行 + OTLP） */
+const outputLog = logs.getLogger('agent:output-store');
 
 /** 超过这个字节数才外置 —— 阈值与存量迁移共用一个源（`@diy-agent/migration`） */
 export const OUTPUT_OFFLOAD_BYTES = TOOL_OUTPUT_OFFLOAD_BYTES;
@@ -116,7 +120,12 @@ export function createOutputStore(options: { readonly dataRoot?: string; readonl
                 mkdirSync(dirname(file), { recursive: true });
                 writeFileSync(file, text, 'utf8');
             } catch (error) {
-                console.error(`[output-store] 写盘失败，正文留在条目里：${(error as Error).message}`);
+                outputLog.emit({
+                    severityNumber: SeverityNumber.ERROR,
+                    body: '工具输出写盘失败，正文留在条目里',
+                    attributes: { file },
+                    exception: error,
+                });
                 return undefined;
             }
             return {

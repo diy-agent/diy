@@ -14,6 +14,8 @@ import type { OsStrategy } from './types.js';
 export function osKindOf(raw: string | undefined, platform: NodeJS.Platform): 'posix' | 'win32' {
     if (raw === 'posix' || raw === 'win32') return raw;
     if (raw !== undefined && raw.trim() !== '') {
+        // 这里是**模块求值期**（@diy-agent/os 被 import 的那一刻，早于 installAppLog）—— OTel 此时还是 noop，
+        // 只能直接写 console，否则这条配置告警会默默丢掉
         console.warn(
             `[os] 忽略非法 DIY_OS_STRATEGY=${JSON.stringify(raw)}（只认 posix / win32），按平台 ${platform} 选型`,
         );

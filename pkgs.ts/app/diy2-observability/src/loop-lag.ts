@@ -29,6 +29,7 @@
 //   日志就变成噪音，真正的阻塞点反而被淹掉。
 
 import { cpus, loadavg } from 'node:os';
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 
 import { recordDuration } from './metrics-registry';
 
@@ -71,7 +72,7 @@ export interface LoopLagOptions {
     onSample?: (snapshot: LoopLagSnapshot) => void;
     /** 每次超阈值卡顿都回调（装配层用它喂 CPU profiler，见 ./profile-watch） */
     onLag?: (lagMs: number, meta: { cpuRatio: number; load1: number; cpus: number; at: number }) => void;
-    /** 日志出口（可注入，测试用；默认 console.warn） */
+    /** 日志出口（可注入，测试用；默认走 OTel 日志句柄） */
     log?: (line: string) => void;
 }
 
@@ -157,7 +158,7 @@ export function startLoopLag(options: LoopLagOptions = {}): LoopLagMonitor {
     const tickMs = options.tickMs ?? 1000;
     const ticksPerWindow = options.ticksPerWindow ?? 10;
     const warnMs = options.warnMs ?? 500;
-    const log = options.log ?? ((line: string) => console.warn(line));
+    const log = options.log ?? defaultWarn;
     const windowMs = tickMs * ticksPerWindow;
 
     let last = performance.now();
@@ -225,12 +226,20 @@ export function startLoopLag(options: LoopLagOptions = {}): LoopLagMonitor {
 }
 
 /**
- * 慢日志的出口（默认 `console.warn`）。
+ * 缺省日志出口：走 OTel 日志句柄。
  *
  * 服务端进程里**不能直接碰 console**（`installAppLog` 之后日志一处写、两处落地，见 ./log），
- * 所以装配时会用 `configureSlowLog` 把它换成 appLog 的 sink；单测不装配，默认值就能用。
+ * 所以装配时会用 `configureSlowLog` 把它换成 appLog 的 sink；未装配（单测）时 OTel 默认 provider
+ * 是 noop，不会往终端喷。
  */
-let slowLog: (line: string) => void = (line) => console.warn(line);
+const loopLagLog = logs.getLogger('diy2:loop-lag');
+
+function defaultWarn(line: string): void {
+    loopLagLog.emit({ severityNumber: SeverityNumber.WARN, body: line });
+}
+
+/** 慢日志的出口（缺省 `defaultWarn`） */
+let slowLog: (line: string) => void = defaultWarn;
 
 /** 换掉慢日志出口（只在装配时调一次） */
 export function configureSlowLog(sink: (line: string) => void): void {

@@ -39,6 +39,7 @@ import { instructionsOf, runAgent, type RunOptions } from './agent';
 import { estimateMessagesTokens } from './context-guard';
 import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './tracing';
 import type { Span } from '@opentelemetry/api';
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
 import { capturePlanOf, fingerprint } from './llm-content';
@@ -106,6 +107,9 @@ import type {
     TurnRetries,
     TurnRetry,
 } from './types';
+
+/** 日志句柄：业务包只碰 OTel 接口（装配层装了 provider 才落地：jsonl + 终端行 + OTLP） */
+const turnLog = logs.getLogger('agent:turn-engine');
 
 export interface CompactOptions {
     /** 压缩保留最近几轮（0 = 压到头，与 diy1 的 keepRounds 同语义） */
@@ -1645,9 +1649,11 @@ export class TurnEngine {
             return;
         }
         if (this.pumpRetries >= 3) {
-            console.warn(
-                `[session] 队列连续 ${this.pumpRetries} 次没消费掉，停止自动重试（bot=${this.deps.bot.id}，余 ${this.queue.length} 条）`,
-            );
+            turnLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: '队列连续多次没消费掉，停止自动重试',
+                attributes: { botId: this.deps.bot.id, retries: this.pumpRetries, queued: this.queue.length },
+            });
             return;
         }
         this.pumpRetries += 1;
