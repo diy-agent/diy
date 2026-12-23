@@ -14,6 +14,7 @@ import { bootstrapStore, setDiy2Client } from '@diy-agent/entity-chat';
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { RootErrorBoundary } from './root-error-boundary';
 import { WorkbenchApp } from './workbench/App';
 import { MigrationScreen } from './workbench/MigrationScreen';
 import { initMonitor, monitorConfigOf } from './lib/monitor';
@@ -105,6 +106,8 @@ function Root(): React.JSX.Element | null {
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
-        <Root />
+        <RootErrorBoundary>
+            <Root />
+        </RootErrorBoundary>
     </StrictMode>,
 );
