@@ -1,11 +1,16 @@
 // root-error-boundary.tsx —— 根级错误边界：渲染 / 提交期抛错不再让整页变黑屏。
 //
-// 背景（2026-12-23 用户报「打 / 时黑屏，刷新就好」）：ta 的黑屏 tab 里 React 提交阶段抛了
-//   NotFoundError: Failed to execute 'insertBefore' on 'Node':
-//     The node before which the new node is to be inserted is not a child of this node.
+// 背景（2026-12-23 用户报「打 / 时黑屏，刷新就好」、同日 /task/… 又报 removeChild）：
+// 这两条都是 React 提交阶段抛的 DOM NotFoundError（insertBefore / removeChild：节点不在父节点里）。
+// 根因查实（同日）：**第三方 Chrome 扩展（豆包 AI 助手）用 Range.surroundContents 把页面文本节点
+// 搬进自己的 span、2 秒后又搬回来**，React 记着的父子关系就对不上了 —— 不是我们自己的 DOM 操作。
 // 没有错误边界时 React 把整棵树卸掉 → <div id="root"> 变空 → dark 主题下就是一片黑。
-// 这里兜住：显示一句人话 + 错误消息 + 「重新加载」按钮（草稿在服务端，不丢）；
-// 同时 reportError（monitor 的 Sentry 上报——DSN 通了就进 Bugsink）。
+//
+// 2026-12-23 用户：「这种第三方的我们又控制不了，不要影响当前app」——所以只记日志，不弹卡。
+//   · **DOM 不一致类**（isDomMismatchError）：**只记日志，不动页面** —— 第三方脚本我们管不了，也没必要
+//     为它把人挡在错误页（不弹卡、不重挂、不刷页）。继续渲染子树，人该干什么干什么。
+//     （同一时间窗里反复炸才认输，见 IGNORE_* —— 那是真出了恶性循环。）
+//   · 其它错误：依然显示错误卡（一句人话 + 错误消息 + 「重新加载」）—— 这是不让人看黑屏的最后防线。
 //
 // 样式写内联：错误可能发生在应用 CSS / 组件没挂全的时候，不能依赖它们。
 
@@ -23,21 +28,56 @@ export function errorTextOf(error: unknown): string {
     return String(error);
 }
 
+/** 认输的时间窗（毫秒）：窗外的不算数 */
+export const IGNORE_WINDOW_MS = 5_000;
+/** 一个时间窗内同一个 DOM 不一致错误最多无视几次；超了才当真的崩了（显错误卡） */
+export const IGNORE_LIMIT = 3;
+
+/**
+ * 这条错误是不是「提交期 DOM 对不上」（扩展 / 别的脚本动了 React 管的节点）。
+ *
+ * 判据两条：DOMException 的 NotFoundError，或 react-dom 那两句原话（removeChild / insertBefore /
+ * replaceChild 的「不是我的子节点」）。
+ */
+export function isDomMismatchError(error: unknown): boolean {
+    const name = error instanceof Error ? error.name : '';
+    if (name === 'NotFoundError') return true;
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('is not a child of this node')) return true;
+    return /Failed to execute '(removeChild|insertBefore|replaceChild)' on 'Node'/.test(message);
+}
+
+/**
+ * 这条错误要不要「只记日志、不动页面」（纯函数，便于测）。
+ *
+ * 是 DOM 不一致 + 时间窗内还没炸够 IGNORE_LIMIT 次 → 无视；否则当真的崩了（显错误卡）。
+ */
+export function shouldIgnoreMismatch(error: unknown, hits: readonly number[], now: number): boolean {
+    if (!isDomMismatchError(error)) return false;
+    return hits.filter((at) => now - at < IGNORE_WINDOW_MS).length < IGNORE_LIMIT;
+}
+
 export class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, RootErrorBoundaryState> {
     state: RootErrorBoundaryState = { error: null };
+
+    /** DOM 不一致错误的时间戳（只用来判断「是不是炸得太频繁了」） */
+    private readonly hits: number[] = [];
 
     static getDerivedStateFromError(error: unknown): RootErrorBoundaryState {
         return { error: error instanceof Error ? error : new Error(String(error)) };
     }
 
     componentDidCatch(error: unknown, info: React.ErrorInfo): void {
+        // 始终记账（console + Bugsink）—— 不管弹不弹卡
         reportError(error, { boundary: 'root', componentStack: info.componentStack ?? '' });
         console.error('[root-error-boundary]', error, info.componentStack);
+        if (isDomMismatchError(error)) this.hits.push(Date.now());
     }
 
     render(): React.ReactNode {
         const { error } = this.state;
-        if (error === null) return this.props.children;
+        // DOM 不一致：第三方动的手，不挡人、不改页面 —— 照常渲染子树
+        if (error === null || shouldIgnoreMismatch(error, this.hits, Date.now())) return this.props.children;
         return (
             <div
                 role="alert"
