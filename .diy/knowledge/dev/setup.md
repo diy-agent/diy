@@ -1,6 +1,6 @@
 ---
-desc: 开工前的环境准备（worktree / 依赖 / 任务文件写入规矩）
-updated: 2026-11-29
+desc: 开工准备与提交：sync / hooks-path / 检查入口 / 提交签名与收尾 / 示例数据规矩
+updated: 2026-12-23
 ---
 
 ## sync
@@ -57,3 +57,27 @@ updated: 2026-11-29
 
 - **diy2**：示例容器住 `apps/diy2/server/sample-chats.ts`（**只有** `scripts/seed-diy2-sample.mts` 与 `tests/rpc.test.ts` 引用，`app.ts` / `index.ts` / `dev.ts` 不得 import）。入口 `./sha.sh seed`（= `apps/diy2/sha.sh seed`），缺省种进 `run/diy2/lab`，幂等、`--force` 才覆盖、**拒绝生产根** `~/.diy2`。启动装配只做两件事：角色兜底（新库默认三份人格 + 某类角色被删光就补一个）与实例化库里的房间；`tests/seed-boot.test.ts` 钉住「空数据根启动后库里没有房间」。
 - **判据**：要加示例数据时，先问「它会不会在没人要求时自动出现？」会 ⇒ 放 `scripts/` 或显式 API，别放启动路径。
+
+## check-entry
+
+`./sha.sh check` 是父子命令：`check all` 全量 / `check std` 规范类 / `check fast` 快速（tsc + lint + 廉价护栏，跳过迁移产物 e2e 与规范总表）；**不带组只打印用法**。
+
+`check all` = 同步检查 → `tsc -b` 全仓 → oxlint → rpc 浏览器安全 → 一串护栏 → 规范索引。护栏清单看 `sha.sh` 的 `_check_full_body()`（唯一真源，别在这里抄数字 —— 会漂）与 `docs/standards/README.md`（规范表）。
+
+## commit-signing
+
+所有 git 操作必须 GPG 签名，失败即停并求助，禁 --no-gpg-sign
+
+## commit-finish
+
+分支收尾**只有一条路**：`git push -u origin $(git branch --show-current)` + `gh pr create --fill`。
+
+禁在 main 上 `git merge` 本地分支：本地 merge 不进 PR、远端看不见，期间别人并了 PR 就成 main 分叉（2026-11-22 复盘：bot 把两个主题分支 merge 进本地 main 不 push，一小时后主仓 pull 造出分叉）。
+
+硬拦点（`.githooks/`，启用见 `dev/setup.md#hooks-path`）：
+
+- `pre-merge-commit` —— main 上的本地 merge，除非 `DIY_ALLOW_MAIN_MERGE=1`
+- `pre-push` —— 直推 main，除非 `DIY_ALLOW_MAIN_PUSH=1`
+- `pull.ff only` —— pull 分叉时直接报错，不静默造 merge commit（收口用 `git pull --rebase`）
+
+判据：收工时 `git rev-parse main` == `git rev-parse origin/main`，且 `./sha.sh check` 不报 main 漂移（scripts/check-git-state.sh）。

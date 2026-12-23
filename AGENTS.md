@@ -6,15 +6,21 @@
 
 原先写在下面的正文已整体迁进**项目知识库**（真源 `.diy/knowledge/**/*.md`，多级 markdown、文件名即索引；旧 yaml 事实库 `knowledge/facts/` 已于 2026-11-19 退役）。本文件从 9.4 KB 降到 1 KB —— 那 8 KB 原本每轮都进 system，而其中大半一辈子用不到一次。
 
-| 主题 | 是什么 | 文件 · 小节 |
+| 主题 | 是什么 | 文件 |
 |---|---|---|
-| `find` | 去哪找（各包的职责与路径） | `find/find.md` · 12 |
-| `entry` | 实例三态 / 端口身份 / 数据根风险 | `entry/entry.md` · 7 |
-| `tool` | 命令（check / test / cli / publish / sync / dev 启动器 `run`·`app` 与各自的坑） | `tool/*.md` · 36（2 文件） |
-| `sha` | sha.sh 机制：入口链路 / `#:` 注释即帮助 / `sha.def`·`sha.parse` 声明参数 / 父子命令 / `vendor/sha` 同步 | `sha/sha.md` · 8 |
-| `rule` | 硬约束（类型检查入口、探针、并发、任务写入契约、worktree、提交） | `rule/*.md` · 46（8 文件） |
-| `model` | 本地 agent 测试用什么模型 | `model/*.md` · 7（2 文件） |
-| `observability` | **实例慢/卡/前端崩了怎么查**（`diy2 ops health` · `/api/health` · `/metrics` · 前端 RUM 与 DSN · 数据预算 · 「观测不许进业务存储」判据） | `app/observability.md` · 8 |
+| `where` | 总入口：什么信息去哪里查（问路）+ 各包定位（`pkg-*`） | `where/where.md` |
+| `rule` | 硬约束：本地开发与验证 / 需求与批次用法 | `rule/*.md` · 2 文件 |
+| `entry` | 实例三态（先问：操作谁的数据 / 谁看 UI） | `entry/entry.md` |
+| `chat` | 会话与上下文：a2ui 吐 UI / entities / state / transport | `chat/*.md` · 4 文件 |
+| `app` | 健康与观测怎么查 / 受管外部服务 | `app/*.md` · 2 文件 |
+| `dev` | 开工与提交 / 迁移 / 轮次中断 / 缓存经济学 | `dev/*.md` · 4 文件 |
+| `sha` | sha.sh 机制、改法与 vendor 同步 | `sha/sha.md` |
+| `model` | 本地 agent 测试用什么模型 | `model/model.md` |
+| `env` | 运行环境与开关（DIY_ENV / DIY_AUTO_SYNC / variant） | `env/env.md` |
+| `kb` | journal 写作约束 / 花费计量词表 | `kb/*.md` · 2 文件 |
+| `facts` | 历史档案：yaml 事实库已退役 | `facts/facts.md` |
+| `rpc` / `template` | 两个包的定位 + 硬约束 | `rpc/rpc.md` · `template/template.md` |
+| `ref` / `data` | diy 的 ref 镜像 / 项目里的数据文件 | `ref/diy.md` · `data/data.md` |
 
 > 数字会漂：以 `fd .diy/knowledge -e md | wc -l` 实测为准；全量索引在 `.diy/knowledge/INDEX.md`。
 
@@ -22,9 +28,9 @@
 
 - `fd .diy/knowledge -e md` — 列全部条目（路径即索引；`vars.docs` 里每条带 `size` + frontmatter `desc`）
 - `rg 关键词 .diy/knowledge` — 不知道属于哪个主题时用
-- `read .diy/knowledge/find/find.md` — 看正文（每篇 md 的 yaml 头有 `desc`）
+- `read .diy/knowledge/where/where.md` — 看正文（每篇 md 的 yaml 头有 `desc`）
 
-⚠️ **开工前至少看一次 `find/find.md`（这功能在哪）与 `rule/*.md`（硬约束，破了要返工）** —— 这两节原本每轮自动在眼前，现在改成你主动取。漏取的代价是不知道有这条约束，不是查不到（单主题 1~3 KB，索引本身每轮常驻）。
+⚠️ **开工前至少看一次 `where/where.md`（这功能在哪）与 `rule/*.md`（硬约束，破了要返工）** —— 这两节原本每轮自动在眼前，现在改成你主动取。漏取的代价是不知道有这条约束，不是查不到（单主题 1~3 KB，索引本身每轮常驻）。
 
 ## 验证红线（🔴 最高优先级 —— 破了就是烧钱）
 

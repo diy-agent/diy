@@ -12,15 +12,15 @@
 原先写在下面的 19 条正文已整体迁进**项目知识库**（真源 `.diy/knowledge/facts/`，多级 markdown；
 旧 yaml 事实库 2026-11-19 已退役，该目录现标为历史档案，仅内核维护参考）。本文件 3.9 KB → 1.8 KB。
 
-| 主题         | 是什么                                                                                | 文件            |
-| ------------ | ------------------------------------------------------------------------------------- | --------------- |
-| `facts.find` | 包内定位：哪个文件管什么 / 判据归谁 / 落盘原语                                        | `facts/find.md` |
-| `facts.rule` | 硬约束：env 轴 / claim 与 id 分工 / 相交匹配 / 单一实现 / 生成物式真源 / 任务级库边界 | `facts/rule.md` |
+| 主题      | 是什么                                              | 文件            |
+| --------- | --------------------------------------------------- | --------------- |
+| `facts`   | 历史档案：yaml 事实库已退役（内核仅维护参考）       | `facts/facts.md` |
+| `facts/cli` | 知识库的读法（vars.docs + fd / rg / read）与写侧   | `facts/cli.md`   |
 
 **取法**（知识库挂在 `vars.docs` 的 `.diy/knowledge` 根；用 `fd` / `rg` / `read`）：
 
-- `fd .diy/knowledge/facts -e md` — 该目录下全部知识，据此决定展开哪条
-- `read .diy/knowledge/facts/rule.md` — 看正文（`tasklib-inherit` 一节）
+- `fd .diy/knowledge/facts -e md` — 该目录下全部知识
+- `read .diy/knowledge/facts/facts.md` — 看正文（历史档案：已退役）
 - `rg 关键词 .diy/knowledge` — 跨主题搜
 
-⚠️ **改 `src/node/**`前至少看一次 `read .diy/knowledge/facts/rule.md`** —— 尤其是 `single-impl`（判据只写一份，CLI 与 check 脚本共用 `@diy-agent/facts/node`）、`tasklib-inherit`（继承只持续到本地词表诞生）、`generated`（真源是生成物，手改格式会被下一次 submit 冲掉）。这三条破了不出红，只出难查的诡异。
+⚠️ **改 `src/node/**`前先看 `read .diy/knowledge/facts/facts.md`** —— 内核规则（`single-impl`（判据只写一份，CLI 与 check 脚本共用 `@diy-agent/facts/node`）、`tasklib-inherit`、`generated`）住 `pkgs.ts/core/facts/` 的测试与注释里；yaml 事实库已退役，不再日常读写。

@@ -1,6 +1,6 @@
 ---
-desc: diy2 的传输面：命令与事件都走 /rpc（WebSocket），HTTP 只剩 /api/info 与静态
-updated: 2026-11-22
+desc: diy2 的传输面：命令与事件都走 /rpc（WebSocket），HTTP 只剩 /api/info 与静态；不投 chat.recent
+updated: 2026-12-23
 ---
 
 ## 现在的形状
@@ -40,3 +40,17 @@ updated: 2026-11-22
   `item` / `delivery` 帧。没有 `ready` = 连接没建起来，先查端口与 `/rpc` 路由。
 
 设计记录：`~/.diy2/docs-archive/plans/2026-11-22-rpc-stream.md`。
+
+## chat-recent
+
+diy1 的 `room.recent` = 「自上次以来别人的发言」变量单元，让模型在开口前知道其他人刚说了什么。diy2 的每个 `TurnEngine` 已经把对话公共日志 `ingest` 进自己的 transcript —— 别人的发言本来就在历史里，再投一份 `chat.recent` 是重复。**diy2 只投 `chat.members`（对话成员：名字 / @ 键 / 是否主人格），不投 recent。** 若将来改变 ingest 语义（例如只保留结论），再重新评估。
+
+（2026-11-20 用户确认）
+
+## chat-recent-note
+
+#10（room→chat 改名）之后 `pkgs.ts/agent/context/src/delivery.ts` 里的变量 path 是
+`chat.members` / `chat.recent`（不再是 `room.*`）。注意 `chat.members` 是**变量树里还叫这个**
+（模型可见契约，改名要单独评估）—— 一房一 bot 之后没有「成员」这个实体、也没有成员表：
+这个单元的 list 恒一项 = 自己。本文件里的 `chat.recent` / `chat.members` 说的是变量名，
+别照它去代码里找 room 或成员表。
