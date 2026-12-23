@@ -86,6 +86,11 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
   · `--tag exp` 把包挂到 `exp` 这个 dist-tag，**`latest` 不动** —— `npm i pkg` 永远拿正式版，`npm i pkg@exp` / `npx pkg@exp` 才拿实验版；
   · `--version` 只改发行物 `dist/package.json`，不动仓内 `package.json` 版本；正式版仍按 `release bump` → `./sha.sh publish` 发 `latest`，
     且 semver 里 `0.0.2 > 0.0.2-exp.0`、`^0.0.2` 等依赖范围默认不匹配 prerelease ⇒ 实验版不会被误装进正式依赖。
+  · 实测细节（2026-12-23 @diy-agent/diy2-electron）：**全新包第一次发布**时 registry 会把 `latest` 也指到首个版本（传 `--tag exp` 也如此，
+    `npm dist-tag rm latest` 被拒）；首个正式版发到 `latest` 后自动纠正。包已存在后 `--tag exp` 只动 `exp`、`latest` 不动。
+    首次发布后 registry 异步处理（几分钟内只见占位 `0.0.0-stage`，CLI 提示 "being processed"），别急着重发。
+  · Electron 薄壳的 `electron` 依赖写精确版本（与 electron-builder `electronVersion` 对齐）：`^43.8.6` 会漂到未经 binary 校验的新 43.x，
+    首次启动要额外下载 120MB。
 - 仓内 `package.json` 恒指 `src/*.ts` 且留 `private:true`（护栏，别为了让 publish 通过而改）；发行物由脚本剥离。
 - **仓内依赖改写**：仓内写 `*` / `workspace:*`，发布时统一改成 `^${仓内版本}`（唯一实现在 `scripts/npm-publish-common.mjs`）。不改写就会装回旧版 —— ##478 之前出过事：chat-page（当时还存在）依赖 `ui: ^0.1.0` 而 ui 已是 0.2.0，用户装到的是旧 ui。
 - **可重复跑**：发布前 `npm view <name>@<version>` 探一下，已存在就跳过（npm 不允许重发同版本），部分失败后直接重跑整条即可。
