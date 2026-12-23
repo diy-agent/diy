@@ -22,14 +22,7 @@
 import * as React from 'react';
 
 import { compareInstant, localISOString } from '@diy-agent/time';
-import {
-    Button,
-    Sheet,
-    SheetContent,
-    Table,
-    TableBody,
-    TableRow,
-} from '@diy-agent/ui-shadcn';
+import { Button, Table, TableBody, TableRow } from '@diy-agent/ui-shadcn';
 
 import { diy2 as client } from '../store';
 import {
@@ -43,7 +36,7 @@ import {
     nextSelection,
     previousRequestOf,
     requestRowOf,
-    RowDetail,
+    RowDetailSheet,
     toolRowOf,
     totalWidthOf,
     visionRowOf,
@@ -530,28 +523,13 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
                     </TableBody>
                 </Table>
             </div>
-            <Sheet
-                open={active !== undefined}
-                modal={false}
-                onOpenChange={(next) => {
-                    if (!next) close();
-                }}
-            >
-                <SheetContent
-                    side="right"
-                    hideOverlay
-                    className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
-                >
-                    {active === undefined ? null : (
-                        <RowDetail
-                            key={active.key}
-                            row={active.entry.row}
-                            turnId={active.entry.turnId}
-                            previousRequest={previousRequest}
-                        />
-                    )}
-                </SheetContent>
-            </Sheet>
+            <RowDetailSheet
+                activeKey={selectedKey}
+                row={active?.entry.row}
+                turnId={active?.entry.turnId}
+                previousRequest={previousRequest}
+                onClose={close}
+            />
         </div>
     );
 }

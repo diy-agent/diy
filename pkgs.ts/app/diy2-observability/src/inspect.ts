@@ -121,8 +121,14 @@ interface SpanLine {
     readonly attrs?: Record<string, unknown>;
 }
 
-/** 读 trace 目录里所有 span（跨天：一轮可能跨零点）；`spool/` 不读（那是 OTLP 请求体，形状不同） */
-function readSpans(traceDir: string): SpanLine[] {
+/**
+ * 读 trace 目录里**属于这一轮**的 span（跨天；`spool/` 不读）。
+ *
+ * 为什么要做文本预滤：trace 一天几十 MB，全量 JSON.parse 一次要 ~3s（2026-12-23 实测）；
+ * 两衣扫描：① 先找带 turnId 的行（收集 trace_id）；② 再取这些 trace 的行。
+ * trace_id 是整轮共用的（turn span 还没落盘时 llm.request / step / tool 也带它）。
+ */
+function readSpans(traceDir: string, turnId: string): SpanLine[] {
     let names: string[];
     try {
         // 轮转出来的 `.jsonl.1` / `.jsonl.2` 也要读：一轮可能落在被轮转走的那份里
@@ -134,25 +140,67 @@ function readSpans(traceDir: string): SpanLine[] {
     } catch {
         return [];
     }
-    const out: SpanLine[] = [];
+    // 按日期分组（文件名以 YYYY-MM-DD 开头）：trace 目录留 14 天 ≈ 220 MB（实测），
+    // 全读要 1.5s；先只读最新一天（绝大多数点击都在当天），找不到再扩到前一天 / 全量。
+    const byDate = new Map<string, string[]>();
     for (const name of names) {
-        let text: string;
-        try {
-            // sync-io-ok: 人在命令行问「这一轮发了什么」，量是几 MB 的本地文件，不在请求热路径
-            text = readFileSync(join(traceDir, name), 'utf8');
-        } catch {
-            continue;
-        }
-        for (const line of text.split('\n')) {
-            if (line.trim() === '') continue;
-            try {
-                out.push(JSON.parse(line) as SpanLine);
-            } catch {
-                // 半行（正在写）：跳过
+        const date = name.slice(0, 10);
+        const list = byDate.get(date);
+        if (list === undefined) byDate.set(date, [name]);
+        else list.push(name);
+    }
+    const dates = [...byDate.keys()].sort().reverse();
+    if (dates.length === 0) return [];
+    const loaded: string[] = [];
+    const added = new Set<string>();
+    const tryDates = (count: number): SpanLine[] => {
+        for (const date of dates.slice(0, count)) {
+            for (const name of byDate.get(date) ?? []) {
+                if (added.has(name)) continue;
+                added.add(name);
+                try {
+                    // sync-io-ok: 人在命令行问「这一轮发了什么」，量是几 MB 的本地文件，不在请求热路径
+                    loaded.push(readFileSync(join(traceDir, name), 'utf8'));
+                } catch {
+                    // 读不到就跳过
+                }
             }
         }
+        const traceIds = new Set<string>();
+        for (const text of loaded) {
+            for (const line of text.split('\n')) {
+                if (line.trim() === '' || !line.includes(turnId)) continue;
+                try {
+                    const span = JSON.parse(line) as SpanLine;
+                    if (span.attrs?.['diy2.turn.id'] === turnId && span.trace_id !== undefined) traceIds.add(span.trace_id);
+                } catch {
+                    // 半行（正在写）：跳过
+                }
+            }
+        }
+        if (traceIds.size === 0) return [];
+        const markers = [...traceIds];
+        const out: SpanLine[] = [];
+        for (const text of loaded) {
+            for (const line of text.split('\n')) {
+                if (line.trim() === '') continue;
+                if (!markers.some((id) => line.includes(id))) continue;
+                try {
+                    const span = JSON.parse(line) as SpanLine;
+                    if (span.trace_id !== undefined && traceIds.has(span.trace_id)) out.push(span);
+                } catch {
+                    // 半行（正在写）：跳过
+                }
+            }
+        }
+        return out;
+    };
+    const steps = dates.length <= 2 ? [dates.length] : [1, 2, dates.length];
+    for (const count of steps) {
+        const out = tryDates(count);
+        if (out.length > 0) return out;
     }
-    return out;
+    return [];
 }
 
 /** `gen_ai.input.messages`（semconv 形状的 JSON 串）→ 逐条 */
@@ -210,8 +258,11 @@ function turnSpanFound(spans: readonly SpanLine[], turnId: string): boolean {
 /** 从 trace 按 turnId 找这一轮的所有请求（重试也各算一根，顺序 = 发生顺序） */
 function requestsFromTrace(spans: readonly SpanLine[], turnId: string): InspectRequest[] {
     const traceIds = new Set<string>();
+    // **任何带了 turn id 的 span 都算**（不光 `diy2.turn`）：这一轮还在跑时 turn span 还没落盘，
+    // 只有 llm.request / step / tool span 在 trace 文件里 —— 只认 `diy2.turn` 会把进行中的轮次
+    // 报成「两处都没有记录」，界面的「全量 / 体量」就永远点不开（2026-12-23 用户报）。
     for (const span of spans) {
-        if (span.name === 'diy2.turn' && span.attrs?.['diy2.turn.id'] === turnId && span.trace_id !== undefined) {
+        if (span.attrs?.['diy2.turn.id'] === turnId && span.trace_id !== undefined) {
             traceIds.add(span.trace_id);
         }
     }
@@ -853,6 +904,8 @@ export function describeRequest(request: InspectRequest): string {
 /** 正文仓里一步的正文（span 只剩骨架后，逐条原文只在这里） */
 interface StoredStep {
     readonly system?: string;
+    readonly systemChunks?: readonly { readonly label: string; readonly bytes: number; readonly hash: string }[];
+    readonly tools?: readonly { readonly name: string; readonly bytes: number }[];
     readonly messages: readonly InspectMessage[];
 }
 
@@ -959,23 +1012,70 @@ function systemOfStoredSegment(text: string): string {
  * 而「差异 / 原始 / 全量」要看的是**逐条原文** —— 那份只在正文仓
  * （`~/.diy2/content/requests/`，按 sha 去重）里；捕获本来就是恒开的，断的只是没人来读。
  */
-async function contentStoreStepsOf(home: string, turnId: string): Promise<Map<number, StoredStep>> {
+/** 正文仓里一条工具定义 → `{ name, bytes }`（与 messages 同口径：整条定义的 UTF-8 真字节） */
+function toolViewsOfStoredText(text: string): { name: string; bytes: number }[] {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        return [];
+    }
+    if (!Array.isArray(parsed)) return [];
+    const out: { name: string; bytes: number }[] = [];
+    for (const item of parsed) {
+        if (item === null || typeof item !== 'object') continue;
+        const record = item as { name?: unknown; function?: { name?: unknown } };
+        const name =
+            typeof record.function?.name === 'string'
+                ? record.function.name
+                : typeof record.name === 'string'
+                  ? record.name
+                  : undefined;
+        if (name === undefined) continue;
+        out.push({ name, bytes: Buffer.byteLength(JSON.stringify(item), 'utf8') });
+    }
+    return out;
+}
+
+async function contentStoreStepsOf(
+    home: string,
+    turnId: string,
+    onlySeq?: number,
+): Promise<Map<number, StoredStep>> {
     const bySeq = new Map<number, StoredStep>();
     for (const entry of await listSteps(home, turnId)) {
+        // `onlySeq`：界面点开某一步只要那一步的正文 —— 一轮几十步时整轮到齐是 7 MB / 8 s
+        // （2026-12-23 实测），只读被点开那一步的 blob。
+        if (onlySeq !== undefined && entry.seq !== onlySeq) continue;
         const manifest = await readManifest(home, dayOfEntry(entry), entry);
         if (manifest === null) continue;
         const messages: InspectMessage[] = [];
         let system: string | undefined;
+        let systemChunks: StoredStep['systemChunks'];
+        let tools: StoredStep['tools'];
         for (const segment of manifest.segments) {
-            if (segment.role !== 'system' && segment.role !== 'message') continue;
+            // system 的分节指纹（写侧落盘时已切好；旧 manifest 没有就不给）
+            if (
+                systemChunks === undefined &&
+                (segment.role === 'system' || (segment.role === 'message' && segment.label === 'system')) &&
+                segment.chunks !== undefined
+            ) {
+                systemChunks = segment.chunks.map((chunk) => ({ label: chunk.label, bytes: chunk.bytes, hash: chunk.sha }));
+            }
+            if (segment.role !== 'system' && segment.role !== 'message' && segment.role !== 'tools') continue;
             const text = await readBlob(home, segment.sha);
             if (text === null) continue;
             if (segment.role === 'system') system = systemTextOf(text) ?? text;
-            else if (segment.label === 'system') system = systemOfStoredSegment(text);
+            else if (segment.role === 'tools') {
+                const list = toolViewsOfStoredText(text);
+                if (list.length > 0) tools = list;
+            } else if (segment.label === 'system') system = systemOfStoredSegment(text);
             else messages.push(messageOfStoredBody(text));
         }
         bySeq.set(entry.seq, {
             ...(system === undefined ? {} : { system }),
+            ...(systemChunks === undefined ? {} : { systemChunks }),
+            ...(tools === undefined ? {} : { tools }),
             messages,
         });
     }
@@ -986,20 +1086,33 @@ async function contentStoreStepsOf(home: string, turnId: string): Promise<Map<nu
 function withStoredStep(request: InspectRequest, stored: StoredStep | undefined): InspectRequest {
     if (stored === undefined) return request;
     const hasContent = request.messages.some((message) => message.content !== undefined);
+    // trace 上的 tools 只有名单（span 只有 `diy2.request.tool_names`，每个 bytes = 0）；
+    // 真正的逐个字节在正文仓的 tools 段里 —— 不补的话「体量」页签每个工具都是 0KB。
+    const needsTools = stored.tools !== undefined && (request.tools === undefined || request.tools.every((t) => t.bytes === 0));
     return {
         ...request,
         ...(request.system === undefined && stored.system !== undefined ? { system: stored.system } : {}),
+        ...(request.systemChunks === undefined && stored.systemChunks !== undefined
+            ? { systemChunks: stored.systemChunks }
+            : {}),
+        ...(needsTools ? { tools: stored.tools } : {}),
         messages: hasContent || stored.messages.length === 0 ? request.messages : stored.messages,
     };
 }
 
-export async function inspectTurn(opts: { home: string; turnId: string; botId?: string }): Promise<InspectReport> {
+export async function inspectTurn(opts: {
+    home: string;
+    turnId: string;
+    botId?: string;
+    /** 只补这一步的正文（界面点开某一步：其余步只给骨架，避免整轮几十步回 7 MB） */
+    seq?: number;
+}): Promise<InspectReport> {
     const { home, turnId } = opts;
     const sessionsDir = join(home, 'sessions');
     const traceDir = join(home, 'log', 'trace');
 
     const { records: journalRequests, file: journalFile } = journalRequestsOf(sessionsDir, turnId, opts.botId);
-    const spans = readSpans(traceDir);
+    const spans = readSpans(traceDir, turnId);
     const turnFound = turnSpanFound(spans, turnId);
     const traceRequests = requestsFromTrace(spans, turnId);
 
@@ -1033,13 +1146,9 @@ export async function inspectTurn(opts: { home: string; turnId: string; botId?: 
         const needsContent = mergedRaw.some(
             (request) => !request.messages.some((message) => message.content !== undefined),
         );
-        const stored = needsContent ? await contentStoreStepsOf(home, turnId) : undefined;
-        // 按 seq 升序对位：正文仓的 seq 是“第几次请求”（1 起），span 的顺序也是 —— 条数对不上就不硬填
-        const ordered = stored === undefined ? [] : [...stored.entries()].sort((a, b) => a[0] - b[0]).map(([, s]) => s);
-        const merged =
-            ordered.length === mergedRaw.length
-                ? mergedRaw.map((request, index) => withStoredStep(request, ordered[index]))
-                : mergedRaw;
+        const stored = needsContent ? await contentStoreStepsOf(home, turnId, opts.seq) : undefined;
+        // 按 seq 对位（正文仓 seq 1 起 = 第几次请求；trace 的 requests 也是按发生顺序）
+        const merged = mergedRaw.map((request, index) => withStoredStep(request, stored?.get(index + 1)));
         const hasContent = merged.some((request) => request.messages.some((m) => m.content !== undefined));
         // 正文是不是**从正文仓补来的**（决定 contentSource）：span 自带正文时它是 'trace'
         const fromStore = merged.some((request, index) => {

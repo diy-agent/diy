@@ -55,7 +55,7 @@ import { intentFromArgs, toolTargetFromArgs } from '@diy-agent/agent-ui-shadcn';
 import { reconcileSystem, shapeOfRawBody } from '../lib/raw-reconcile';
 import { yamlOfValue } from '../lib/raw-yaml';
 import { CodePane, SideBySideDiff } from './CodePane';
-import { EditorDiff, YAML_DIFF_FORMAT } from './EditorDiff';
+import { EditorDiff, REQUEST_DIFF_VIEWS } from './EditorDiff';
 
 /** 后端 `agent_turn_requests` 的一行（`/api/traces/requests`；117/119 起逐请求落库） */
 export interface TurnRequestView {
@@ -719,8 +719,17 @@ interface TurnInspect {
     note?: string;
 }
 
-/** 一轮的全文报告：只在该轮第一次点开页签时拉一次 */
-function useTurnInspect(turnId: string, enabled: boolean): { data?: TurnInspect; error?: string } {
+/**
+ * 一轮的全文报告：只在该轮第一次点开页签时拉一次。
+ *
+ * `seq` 给了就只让后端补这一步的逐条正文（其余步只给骨架）—— 一轮几十步时整轮带全文
+ * 是 7 MB / 8 s（2026-12-23 实测），点开一行只需要那一步的「全量 / 体量」。
+ */
+function useTurnInspect(
+    turnId: string,
+    seq: number | undefined,
+    enabled: boolean,
+): { data?: TurnInspect; error?: string } {
     const [data, setData] = React.useState<TurnInspect | undefined>(undefined);
     const [error, setError] = React.useState<string | undefined>(undefined);
     React.useEffect(() => {
@@ -728,7 +737,8 @@ function useTurnInspect(turnId: string, enabled: boolean): { data?: TurnInspect;
         let alive = true;
         void (async () => {
             try {
-                const res = await fetch(`/api/traces/inspect?turn=${encodeURIComponent(turnId)}`, {
+                const seqParam = seq === undefined ? '' : `&seq=${String(seq)}`;
+                const res = await fetch(`/api/traces/inspect?turn=${encodeURIComponent(turnId)}${seqParam}`, {
                     headers: { accept: 'application/json' },
                 });
                 if (!res.ok) {
@@ -748,7 +758,7 @@ function useTurnInspect(turnId: string, enabled: boolean): { data?: TurnInspect;
         return () => {
             alive = false;
         };
-    }, [turnId, enabled, data]);
+    }, [turnId, seq, enabled, data]);
     return { ...(data === undefined ? {} : { data }), ...(error === undefined ? {} : { error }) };
 }
 
@@ -1271,7 +1281,7 @@ function RequestDiffBody({
             <EditorDiff
                 before={previousRaw.data?.body}
                 after={raw.data.body}
-                format={YAML_DIFF_FORMAT}
+                views={REQUEST_DIFF_VIEWS}
                 height="min-h-0 flex-1"
                 empty="（请求体是空的）"
             />
@@ -1283,11 +1293,16 @@ export function RowDetail({
     row,
     turnId,
     previousRequest,
+    maximized = false,
+    onToggleMaximize,
 }: {
     row: LedgerRow;
     turnId: string;
     /** 上一步模型请求（差异页签的基线）：同轮前一次；本步是这一轮第 1 次时退到上一轮最后一次 */
     previousRequest: { turnId: string; seq: number } | undefined;
+    /** 抽屉是否已最大化（给了 `onToggleMaximize` 才出按钮） */
+    maximized?: boolean;
+    onToggleMaximize?: () => void;
 }): React.JSX.Element {
     const panes = panesOf(row);
     // 首屏「差异」（用户 2026-12-10）：选中一个模型请求就该直接看到「比上一步多了什么」
@@ -1295,7 +1310,11 @@ export function RowDetail({
     // 只有需要全文的页签才拉 —— 「概览」不该为了一次展开去读几十 MB 文件
     // `diff` 也要 inspect：原件里的 system 要拿本机那份来对账（u49）
     const needsInspect = pane === 'diff' || pane === 'full' || pane === 'bytes';
-    const { data, error } = useTurnInspect(turnId, needsInspect && row.kind === 'request');
+    const { data, error } = useTurnInspect(
+        turnId,
+        row.kind === 'request' ? row.requestIndex : undefined,
+        needsInspect && row.kind === 'request',
+    );
     const detail = row.requestIndex === undefined ? undefined : data?.requests[row.requestIndex - 1];
     const raw = useRawRequest(turnId, row.requestIndex, pane === 'diff' && row.kind === 'request');
     // 上一步请求的正文做并排 diff（同轮前一次；本步是这一轮第 1 次时是上一轮最后一次）
@@ -1365,7 +1384,26 @@ export function RowDetail({
                     {row.subtitle === undefined ? null : (
                         <span className="min-w-0 truncate text-muted-foreground">{row.subtitle}</span>
                     )}
-                    <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{ms(row.durationMs)}</span>
+                    {onToggleMaximize === undefined ? null : (
+                        <button
+                            type="button"
+                            data-detail-maximize
+                            onClick={onToggleMaximize}
+                            title={maximized ? '还原抽屉宽度' : '最大化抽屉显示'}
+                            className="ml-auto shrink-0 rounded border border-border px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+                        >
+                            {maximized ? '还原' : '最大化'}
+                        </button>
+                    )}
+                    <span
+                        className={
+                            onToggleMaximize === undefined
+                                ? 'ml-auto shrink-0 tabular-nums text-muted-foreground'
+                                : 'shrink-0 tabular-nums text-muted-foreground'
+                        }
+                    >
+                        {ms(row.durationMs)}
+                    </span>
                     {row.failed ? <span className="shrink-0 text-destructive">失败</span> : null}
                 </div>
                 {row.metrics.length > 0 ? (
@@ -1415,6 +1453,97 @@ export function RowDetail({
                 {bodyOf()}
             </div>
         </div>
+    );
+}
+
+const DETAIL_WIDTH_DEFAULT = 672; // 42rem（原 sm:max-w-2xl）
+const DETAIL_WIDTH_MIN = 360;
+
+/**
+ * 右侧详情抽屉（执行 / debug 共用）：可拖左边缘改宽 + 最大化。
+ *
+ * 2026-12-23 用户：「差异 view 应该可以最大化和可以拖动左边改宽度」——
+ * 抽屉原宽固定 42rem，长行（system 信封 / 多行工具结果）要横向滚；
+ * 拖左边缘自己定宽，最大化时铺满窗口。宽度 / 最大化状态在切行之间保留。
+ */
+export function RowDetailSheet({
+    activeKey,
+    row,
+    turnId,
+    previousRequest,
+    onClose,
+}: {
+    activeKey: string | null;
+    row: LedgerRow | undefined;
+    turnId: string | undefined;
+    previousRequest: { turnId: string; seq: number } | undefined;
+    onClose: () => void;
+}): React.JSX.Element {
+    const [width, setWidth] = React.useState(DETAIL_WIDTH_DEFAULT);
+    const [maximized, setMaximized] = React.useState(false);
+    const drag = React.useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+
+    const onPointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+            // 某些环境（合成事件 / 旧浏览器）不支持捕获：不阻断拖动
+        }
+        const startWidth = maximized ? window.innerWidth : Math.min(width, window.innerWidth);
+        drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth };
+        setMaximized(false);
+    };
+    const onPointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
+        const state = drag.current;
+        if (state === null || state.pointerId !== event.pointerId) return;
+        const next = state.startWidth + (state.startX - event.clientX);
+        setWidth(Math.max(DETAIL_WIDTH_MIN, Math.min(window.innerWidth, Math.round(next))));
+    };
+    const endDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+        if (drag.current?.pointerId === event.pointerId) drag.current = null;
+    };
+
+    return (
+        <Sheet
+            open={row !== undefined}
+            modal={false}
+            onOpenChange={(next) => {
+                if (!next) onClose();
+            }}
+        >
+            <SheetContent
+                side="right"
+                hideOverlay
+                className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none"
+                style={{ width: maximized ? '100vw' : `${String(width)}px`, maxWidth: '100vw' }}
+            >
+                <div
+                    data-detail-resize
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="拖动调整详情宽度"
+                    title="拖动调整宽度"
+                    className="absolute inset-y-0 left-0 z-50 w-1.5 cursor-col-resize bg-transparent hover:bg-primary/30"
+                    style={{ touchAction: 'none' }}
+                    onPointerDown={onPointerDown}
+                    onPointerMove={onPointerMove}
+                    onPointerUp={endDrag}
+                    onPointerCancel={endDrag}
+                />
+                {row === undefined || turnId === undefined ? null : (
+                    <RowDetail
+                        key={activeKey ?? ''}
+                        row={row}
+                        turnId={turnId}
+                        previousRequest={previousRequest}
+                        maximized={maximized}
+                        onToggleMaximize={() => setMaximized((value) => !value)}
+                    />
+                )}
+            </SheetContent>
+        </Sheet>
     );
 }
 
@@ -2446,30 +2575,13 @@ export function TraceLedger({
              * `#896` 当时的解法是干脆禁掉外部点击（`disablePointerDismissal`），
              * 代价就是点外面收不起来。现在的解法是把**那一次**点击吞掉（见 `open()`）。
              */}
-            <Sheet
-                open={activeEntry !== undefined}
-                modal={false}
-                onOpenChange={(next) => {
-                    if (!next) close();
-                }}
-            >
-                <SheetContent
-                    side="right"
-                    hideOverlay
-                    // 宽度要压过 SheetContent 自带的 `data-[side=right]:sm:max-w-sm`（384px）——
-                    // 详情里有代码块与并排 diff，384 读不了；同一变体前缀才覆盖得掉
-                    className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
-                >
-                    {activeEntry === undefined ? null : (
-                        <RowDetail
-                            key={selectedKey ?? ''}
-                            row={activeEntry.row}
-                            turnId={activeEntry.turnId}
-                            previousRequest={previousRequest}
-                        />
-                    )}
-                </SheetContent>
-            </Sheet>
+            <RowDetailSheet
+                activeKey={selectedKey}
+                row={activeEntry?.row}
+                turnId={activeEntry?.turnId}
+                previousRequest={previousRequest}
+                onClose={close}
+            />
         </div>
     );
 }

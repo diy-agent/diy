@@ -37,6 +37,19 @@ function scalarText(value: unknown): string | undefined {
     return undefined;
 }
 
+/** 字符串里嵌着 JSON 对象 / 数组？（system 字段、messages[].content 这些现在都是紧凑 JSON 串） */
+function embeddedJsonOf(value: string): unknown | undefined {
+    const text = value.trim();
+    if (text.length < 2) return undefined;
+    if (!((text.startsWith('{') && text.endsWith('}')) || (text.startsWith('[') && text.endsWith(']')))) return undefined;
+    try {
+        const parsed: unknown = JSON.parse(text);
+        return parsed !== null && typeof parsed === 'object' ? parsed : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 /** 去掉多行文本的公共缩进（原件里的 YAML 本就带缩进，再整体缩一层会越缩越深） */
 function dedent(text: string): string[] {
     const lines = text.split('\n');
@@ -52,7 +65,30 @@ function emitString(out: string[], indent: number, text: string): void {
     for (const line of dedent(text)) out.push(line === '' ? '' : `${PAD.repeat(indent)}${line}`);
 }
 
+/** 空容器要写成 `{}` / `[]`（否则 `key:` 后面什么都不写，读起来像丢了值） */
+function emptyContainerText(value: unknown): string | undefined {
+    if (Array.isArray(value) && value.length === 0) return '[]';
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        return Object.keys(value).length === 0 ? '{}' : undefined;
+    }
+    return undefined;
+}
+
 function emitValue(out: string[], indent: number, value: unknown): void {
+    const empty = emptyContainerText(value);
+    if (empty !== undefined) {
+        out.push(`${PAD.repeat(indent)}${empty}`);
+        return;
+    }
+    if (typeof value === 'string') {
+        // 字段内部的 JSON 串（wire 改紧凑 JSON 后 `system` / `messages[].content` 全是这种）
+        // 解成对象继续排成 YAML 子节点，而不是一整行转义串（2026-12-23 用户）。
+        const embedded = embeddedJsonOf(value);
+        if (embedded !== undefined) {
+            emitValue(out, indent, embedded);
+            return;
+        }
+    }
     const scalar = scalarText(value);
     if (scalar !== undefined) {
         out.push(`${PAD.repeat(indent)}${scalar}`);
@@ -72,13 +108,21 @@ function emitValue(out: string[], indent: number, value: unknown): void {
 
 function emitField(out: string[], indent: number, key: string, value: unknown): void {
     const pad = PAD.repeat(indent);
-    const scalar = scalarText(value);
-    if (scalar !== undefined) {
-        out.push(`${pad}${key}: ${scalar}`);
+    const embedded = typeof value === 'string' ? embeddedJsonOf(value) : undefined;
+    const empty = emptyContainerText(embedded ?? value);
+    if (empty !== undefined) {
+        out.push(`${pad}${key}: ${empty}`);
         return;
     }
+    if (embedded === undefined) {
+        const scalar = scalarText(value);
+        if (scalar !== undefined) {
+            out.push(`${pad}${key}: ${scalar}`);
+            return;
+        }
+    }
     out.push(`${pad}${key}:`);
-    emitValue(out, indent + 1, value);
+    emitValue(out, indent + 1, embedded ?? value);
 }
 
 function emitObject(out: string[], indent: number, value: Record<string, unknown>): void {
@@ -96,14 +140,26 @@ function emitArray(out: string[], indent: number, value: unknown[]): void {
                 continue;
             }
             // 第一行贴着 `- ` 起，后面的键与它对齐（YAML 惯用形状）
-            const first = scalarText(record[keys[0]!]);
+            const firstRaw = record[keys[0]!];
+            const firstEmbedded = typeof firstRaw === 'string' ? embeddedJsonOf(firstRaw) : undefined;
+            const first = firstEmbedded === undefined ? scalarText(firstRaw) : undefined;
             if (first !== undefined) {
                 out.push(`${pad}- ${keys[0]}: ${first}`);
             } else {
                 out.push(`${pad}- ${keys[0]}:`);
-                emitValue(out, indent + 2, record[keys[0]!]);
+                emitValue(out, indent + 2, firstEmbedded ?? firstRaw);
             }
             for (const key of keys.slice(1)) emitField(out, indent + 1, key, record[key]);
+            continue;
+        }
+        if (Array.isArray(item) && item.length === 0) {
+            out.push(`${pad}- []`);
+            continue;
+        }
+        const embedded = typeof item === 'string' ? embeddedJsonOf(item) : undefined;
+        if (embedded !== undefined) {
+            out.push(`${pad}-`);
+            emitValue(out, indent + 1, embedded);
             continue;
         }
         const scalar = scalarText(item);

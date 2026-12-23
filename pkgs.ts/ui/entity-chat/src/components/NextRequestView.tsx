@@ -17,7 +17,7 @@ import type { NextRequestPreview } from '@diy-agent/protocol';
 
 import { useDraft } from '../drafts';
 import { diy2 } from '../store';
-import { EditorDiff, YAML_DIFF_FORMAT } from './EditorDiff';
+import { EditorDiff, REQUEST_DIFF_VIEWS } from './EditorDiff';
 
 export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Element {
     // 输入框里未发送的草稿会拼进下一次请求（作为一条新 user 消息）——输入几个字，diff 就多出这几个字
@@ -83,7 +83,7 @@ export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Eleme
             <EditorDiff
                 before={data.previous?.text}
                 after={data.next.text}
-                format={YAML_DIFF_FORMAT}
+                views={REQUEST_DIFF_VIEWS}
                 height="min-h-0 flex-1"
                 collapseUnchanged={false}
                 empty="（没有请求正文）"

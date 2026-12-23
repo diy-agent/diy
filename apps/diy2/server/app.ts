@@ -2057,13 +2057,26 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 return;
             }
             const botId = url.searchParams.get('bot') ?? undefined;
+            // 可选 `seq`：只给这一步补逐条正文（界面点开某一步时才用全量 / 体量；
+            // 不带 = 整轮都补，一轮几十步时是 7 MB / 8 s —— 2026-12-23 实测）。
+            const seqRaw = url.searchParams.get('seq');
+            const seq = seqRaw === null || seqRaw === '' ? undefined : Number(seqRaw);
+            if (seq !== undefined && (!Number.isFinite(seq) || seq <= 0)) {
+                json(res, 400, { error: 'seq 必须是 >=1 的整数' });
+                return;
+            }
             try {
                 // sync-io-ok: 人在界面上点开某一行才读一次，量是当天 trace 文件（几十 MB 内）；
                 // 不在请求热路径上，也不在流式循环里。真要更细再改异步。
                 json(
                     res,
                     200,
-                    await inspectTurn({ home: config.home, turnId, ...(botId === undefined ? {} : { botId }) }),
+                    await inspectTurn({
+                        home: config.home,
+                        turnId,
+                        ...(botId === undefined ? {} : { botId }),
+                        ...(seq === undefined ? {} : { seq }),
+                    }),
                 );
             } catch (error) {
                 json(res, 500, { error: error instanceof Error ? error.message : String(error) });
