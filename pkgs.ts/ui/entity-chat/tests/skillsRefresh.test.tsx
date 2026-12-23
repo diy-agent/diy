@@ -88,4 +88,25 @@ describe('useSkills 热更新', () => {
         act(() => root.unmount());
         expect(unsubscribe).toHaveBeenCalledTimes(1);
     });
+
+    it('拉取失败不摆烂：退避重试，成功后清单出来（刷新页面不是唯一出路）', async () => {
+        vi.useFakeTimers();
+        try {
+            mocks.watch.mockImplementation(() => () => undefined);
+            mocks.list.mockRejectedValueOnce(new Error('rpc down'));
+            mocks.list.mockResolvedValueOnce({ rows: [row('healed')] });
+
+            await act(async () => root.render(<Probe chatId="chat-2" />));
+            expect(container.textContent).toBe('');
+            expect(mocks.list).toHaveBeenCalledTimes(1);
+
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(1_000);
+            });
+            expect(mocks.list).toHaveBeenCalledTimes(2);
+            expect(container.textContent).toBe('healed');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
