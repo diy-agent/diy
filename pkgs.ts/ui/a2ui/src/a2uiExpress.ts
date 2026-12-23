@@ -12,6 +12,7 @@ import {
     CatalogConfig,
     ExpressFormatFactory,
     InMemoryCatalogProvider,
+    validatePayload,
     type A2uiRequestProcessor,
     type RendererCapabilities,
 } from '@a2ui/agent';
@@ -85,68 +86,6 @@ function collectComponentRefs(component: UnknownRecord): { field: string; id: st
     addValue('trigger', component.trigger);
     addValue('content', component.content);
     return refs;
-}
-
-/** 单值组件引用字段（Basic Catalog：Card.child / Modal.trigger / Modal.content） */
-const SINGLE_REF_FIELDS = ['child', 'trigger', 'content'] as const;
-
-/**
- * `Card([t1, t2])` 这类写法：单值引用字段吃了数组（catalog 里 child 只能是单个组件 id）。
- * 不兜底的话 t1/t2 从 root 连不上，报错是「组件定义了但没人引用」——看不出是 Card 写错了。
- * 这里兜底成 Column：1 个元素直接取那一项；多个元素新建一个 Column 挂进去。
- */
-function repairArrayRefs(messages: AgentToRendererMessage[]): void {
-    for (const message of messages) {
-        const record = message as unknown as UnknownRecord;
-        for (const key of ['createSurface', 'updateComponents'] as const) {
-            const holder = record[key];
-            if (holder === null || typeof holder !== 'object') continue;
-            const components = (holder as UnknownRecord).components;
-            if (!Array.isArray(components)) continue;
-            const usedIds = new Set<string>();
-            for (const item of components) {
-                if (item !== null && typeof item === 'object' && typeof (item as UnknownRecord).id === 'string') {
-                    usedIds.add((item as UnknownRecord).id as string);
-                }
-            }
-            const created: UnknownRecord[] = [];
-            let next = 1;
-            const freshId = (): string => {
-                let id: string;
-                do id = `col${next++}`;
-                while (usedIds.has(id));
-                usedIds.add(id);
-                return id;
-            };
-            const repairRecord = (target: UnknownRecord, field: string): void => {
-                const value = target[field];
-                if (!Array.isArray(value)) return;
-                const ids = value.filter((entry): entry is string => typeof entry === 'string');
-                if (ids.length === 1) {
-                    target[field] = ids[0];
-                    return;
-                }
-                if (ids.length === 0) {
-                    delete target[field];
-                    return;
-                }
-                const id = freshId();
-                created.push({ id, component: 'Column', children: ids });
-                target[field] = id;
-            };
-            for (const item of components) {
-                if (item === null || typeof item !== 'object') continue;
-                const component = item as UnknownRecord;
-                for (const field of SINGLE_REF_FIELDS) repairRecord(component, field);
-                if (Array.isArray(component.tabs)) {
-                    for (const tab of component.tabs) {
-                        if (tab !== null && typeof tab === 'object') repairRecord(tab as UnknownRecord, 'child');
-                    }
-                }
-            }
-            components.push(...created);
-        }
-    }
 }
 
 /** Express 里「别名根」：`root = col`（root 变量指向另一个组件变量，而不是直接写组件） */
@@ -289,16 +228,15 @@ function collectComponentsBySurface(messages: AgentToRendererMessage[]): Map<str
 }
 
 /**
- * 校验组件树唯一引用：同一组件 id 只能被一个父组件引用（如 c1 = Card(t1) 后 Column 又列了 t1，
- * 前端会把 t1 渲染两遍）。顺手报引用了不存在的 id、以及从 root 连不上的孤立组件。
+ * 只查官方 validatePayload 不管的一条：同一组件 id 只能被一个父组件引用
+ * （如 c1 = Card(t1) 后 Column 又列了 t1，前端会把 t1 渲染两遍）。
+ * 字段类型 / 悬空引用 / 孤儿组件由 @a2ui/agent 的 validatePayload 报错（精确到组件与字段）。
  */
-function validateComponentTree(messages: AgentToRendererMessage[]): string | undefined {
+function validateDuplicateRefs(messages: AgentToRendererMessage[]): string | undefined {
     const surfaces = collectComponentsBySurface(messages);
     if (surfaces.size === 0) return undefined;
     const problems: string[] = [];
     for (const [surfaceId, components] of surfaces) {
-        const surfaceProblems: string[] = [];
-        if (!components.has('root')) surfaceProblems.push('缺少 id 为 "root" 的根组件（写成 `root = Column([...])`）');
         const refsByTarget = new Map<string, ComponentRef[]>();
         for (const [owner, component] of components) {
             for (const ref of collectComponentRefs(component)) {
@@ -308,21 +246,13 @@ function validateComponentTree(messages: AgentToRendererMessage[]): string | und
             }
         }
         for (const [target, refs] of refsByTarget) {
+            if (refs.length <= 1) continue;
             const where = refs.map((ref) => `${ref.owner}.${ref.field}`).join('、');
-            if (!components.has(target)) {
-                surfaceProblems.push(`引用了不存在的组件 "${target}"（${where}）`);
-            } else if (refs.length > 1) {
-                surfaceProblems.push(
-                    `组件 "${target}" 被重复引用 ${refs.length} 次（${where}）—— 每个组件只能被一个父组件引用（Column 只列顶层块）`,
-                );
-            }
+            const prefix = surfaces.size > 1 ? `surface "${surfaceId}"：` : '';
+            problems.push(
+                `${prefix}组件 "${target}" 被重复引用 ${refs.length} 次（${where}）—— 每个组件只能被一个父组件引用（Column 只列顶层块）`,
+            );
         }
-        const orphans = [...components.keys()].filter((id) => id !== 'root' && !refsByTarget.has(id));
-        if (orphans.length > 0) {
-            surfaceProblems.push(`组件定义了但没人引用（从 root 连不上）：${orphans.join('、')}`);
-        }
-        const prefix = surfaces.size > 1 ? `surface "${surfaceId}"：` : '';
-        for (const problem of surfaceProblems) problems.push(`${prefix}${problem}`);
     }
     return problems.length > 0 ? problems.join('；') : undefined;
 }
@@ -345,10 +275,12 @@ export function compileA2uiExpress(source: string, surfaceId: string): ExpressCo
         }
         const ensured = ensureSurfacesCreated(messages, source);
         if ('error' in ensured) return ensured;
-        repairArrayRefs(ensured.messages);
-        const treeError = validateComponentTree(ensured.messages);
-        if (treeError !== undefined) return { error: treeError };
-        // 校验用模型自己的名字报错（好定位）；过了校验再统一改成 root / c1… 交付渲染
+        // 官方校验（schema 字段类型 / 悬空引用 / 孤儿组件）—— 必须在自写校验之前，
+        // 否则会把 `Card([t1, t2])` 这类类型错报成「组件没人引用」。名字未规范化，报错带模型原名。
+        validatePayload([basicCatalog], ensured.messages);
+        const dupError = validateDuplicateRefs(ensured.messages);
+        if (dupError !== undefined) return { error: dupError };
+        // 过了校验再统一改成 root / c1… 交付渲染
         normalizeComponentIds(ensured.messages);
         return { messages: ensured.messages };
     } catch (cause) {
