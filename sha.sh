@@ -1182,7 +1182,7 @@ preview() {  ensure-sync; DIY_VARIANT=preview apps/diy2/sha.sh preview "$@"; }
 # 这些命令的实现散在上面（有的很早就写了），但它们**没在帮助里留 desc** —— `-hh` 只列名字，
 # 人看不出「什么时候用、跟隔壁那条什么区别」。集中补一批，判据是：一句话说清「干什么 +
 # 什么场景用它 / 它和谁容易混」。
-sha.def "sync-deps" --desc "只装依赖（= sync 去掉数据根投影）；同步闸门内部调它，人一般不用直接跑"
+sha.def "sync-deps" --desc "只装依赖（= sync 去掉 gen-models 与数据根投影）；同步闸门内部调它，人一般不用直接跑"
 sha.def "sync-status" --desc "只读：node_modules / workspace 链接 / sync 印记是否落后（落后时非零退出）"
 sha.def "ensure-sync" --desc "同步闸门：入口发现落后就自动补（build / check / test / lab 内部会调）"
 sha.def "test-unit" --desc "只跑单测（各 workspace 的 vitest）"
