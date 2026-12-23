@@ -76,7 +76,8 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 - **迁移已内建进产品**（`@diy-agent/diy2-runtime` 的 `home-migrate.ts`，判据只认 `diy2.db`）：
   · `diy app` / `diy web` 起之前自动侦测：旧 `~/.diy2` 有 `diy2.db` + 新 `~/.diy` 没有 + 旧家无活实例 → 自动迁（旧 `~/.diy` 归档 → `~/.diy2` 除 `migration/` 搬进 `~/.diy` → 留 `~/.diy/migration` 兼容软链）；
   · `diy migrate-home [--dry-run]`：显式迁移（先停本机 diy 实例 = `stop --all` 口径）；
-  · 两家都有 `diy2.db`（conflict）→ 不猜，报错让人先挪走一份；旧家还有活实例 → 只提示（先退出 / `diy stop --all`）；agent 托管（`DIY_AGENT_HOSTED`）被拒（同 #119 守卫）。
+  · 两家都有 `diy2.db`（conflict）→ 不猜，报错让人先挪走一份；旧家还有活实例（legacy-live）→ 不硬起：`diy web --restart` 停旧实例 → 迁移 → 起新的（升级后重启上线走这条），其余情况报错；agent 托管（`DIY_AGENT_HOSTED`）被拒（同 #119 守卫）。
+  · 2026-12-24 教训：legacy-live 时若照常拿 `~/.diy` 起，会在那儿建空库 + 撞 5192 + 把迁移挡成 conflict（那次「diy2 web --restart 无效」就是这么来的）。
   · 旧家存在跨盘（如 `~/.diy` 是指到 D: 的软链）时 `rename` 报 EXDEV → 退回拷贝 + 删源。
 - `~/.diy2/migration/` 保留原地作为历史迁移备份区（`old-diy` 也在里面）；`~/.diy/migration` 留兼容软链。
 - `./scripts/migrate-home-to-diy.sh` 是迁移的内建前的仓库脚本（历史参考；它还顺手 `./sha.sh build prod` + 起实例探活）。

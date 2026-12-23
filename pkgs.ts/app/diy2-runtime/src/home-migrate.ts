@@ -189,7 +189,13 @@ export async function migrateHome(opts: { target?: string; legacy?: string; now?
 }
 
 export interface AutoHomeMigrateResult {
-    kind: 'none' | 'migrated' | 'skipped';
+    kind: 'none' | 'migrated' | 'blocked';
+    /**
+     * `kind = 'blocked'` 时的原因（调用方据此决定怎么收场：报错 / 还是 `--restart` 先停再迁）：
+     *   · `conflict`    —— 旧家 `~/.diy2` 和新家 `~/.diy` 都有 diy2.db（两份都像真数据，不猜）
+     *   · `legacy-live` —— 旧家还有在跑的实例（`pids`）：得先停它们才能搬
+     */
+    blocked?: { reason: 'conflict' | 'legacy-live'; pids?: number[] };
     /** 给人看的一两行（调用方打 `[diy] …`） */
     notes: string[];
 }
@@ -198,8 +204,11 @@ export interface AutoHomeMigrateResult {
  * 启动前的自动迁移（`diy web` / `diy app` 起服务前调用一次）。
  *
  * 只在**缺省生产数据根**（`~/.diy`）上做；显式 `--home <别处>` 的实例不碰旧家。
- * 安全的先决条件：旧家 `~/.diy2` 上没有活着的实例（注册表里还有拿它当 home 的活 pid → 不迁，提示先停）。
- * 两家都有 diy2.db（conflict）→ 不猜，只说一句（本次照常用 `~/.diy` 起）。
+ * 怎么收场由调用方决定（见 `AutoHomeMigrateResult`）：
+ *   · `migrated` / `none` → 继续起；
+ *   · `blocked`（`conflict` / `legacy-live`）→ **别硬拿 ~/.diy 起**：
+ *     2026-12-24 实测——旧实例还占着 5192，新实例在 `~/.diy` 建完空库到 listen 才撞端口，
+ *     还落下 `~/.diy/diy2.db` 把迁移判成 conflict（之后自动迁也做不了）。
  */
 export async function autoMigrateHome(opts: {
     /** 这次要起的数据根（resolveConfig 后的 config.home）；≠ `~/.diy` 就什么都不做 */
@@ -218,10 +227,11 @@ export async function autoMigrateHome(opts: {
     if (state.kind === 'none') return { kind: 'none', notes: [] };
     if (state.kind === 'conflict') {
         return {
-            kind: 'skipped',
+            kind: 'blocked',
+            blocked: { reason: 'conflict' },
             notes: [
-                `旧 diy2 数据根 ${legacy} 和 ${target} 都有 diy2.db —— 不自动选（这次照常用 ${target} 起）。` +
-                    '确认要哪份后跑 diy migrate-home（它会说清怎么处理）',
+                `旧 diy2 数据根 ${legacy} 和新数据根 ${target} 都有 diy2.db —— 不替你选（这次不启动，免得写错库）。` +
+                    '先跑 diy migrate-home 看诊断（它会说清两份各是什么）；确认后挪走不用那份再起',
             ],
         };
     }
@@ -230,11 +240,13 @@ export async function autoMigrateHome(opts: {
         isSameOrUnder(rec.diyHome, legacy),
     );
     if (live.length > 0) {
+        const pids = live.map((rec) => rec.pid);
         return {
-            kind: 'skipped',
+            kind: 'blocked',
+            blocked: { reason: 'legacy-live', pids },
             notes: [
-                `旧数据根 ${legacy} 上还有在跑的实例（pid ${live.map((rec) => String(rec.pid)).join(', ')}）：` +
-                    '先退出它（或 diy stop --all）再起；也可以直接跑 diy migrate-home（先停实例再迁）',
+                `旧数据根 ${legacy} 上还有在跑的实例（pid ${pids.map(String).join(', ')}）—— 它们没停就不会动数据（也不另起空库）。` +
+                    '停它们再迁：diy migrate-home（会先停本机全部 diy 实例）；或 diy web --restart（停旧实例 + 迁移 + 起新的）',
             ],
         };
     }

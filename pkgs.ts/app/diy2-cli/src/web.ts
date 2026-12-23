@@ -29,6 +29,7 @@ import {
     resolveConfig,
     serverEntryOf,
     webDirOf,
+    type AutoHomeMigrateResult,
     type ConfigOverrides,
     type Diy2Config,
 } from '@diy-agent/diy2-runtime';
@@ -171,6 +172,42 @@ export function delayedRestartArgv(opts: {
 }
 
 /**
+ * 数据根改名迁移的「启动前收拾」（`diy web` 用；判据与搬数据本身在 home-migrate.ts）：
+ *
+ *   · `none` / `migrated` → 继续起；
+ *   · `blocked · legacy-live`（旧家 `~/.diy2` 还有活实例）→
+ *       `--restart` 的语义本就是「停旧实例再起」：把那些旧实例一并停掉、迁过来、继续起；
+ *       否则**报错**（不能硬拿 `~/.diy` 起：旧实例还占着端口，新实例会先建一份空库、
+ *       到 listen 才撞端口，还把迁移判成 conflict —— 2026-12-24 实测）；
+ *   · `blocked · conflict`（两家都有 diy2.db）→ 报错，不猜。
+ */
+export async function settleHomeMigration(
+    opts: { home: string; restart?: boolean },
+    deps?: { autoMigrate?: typeof autoMigrateHome; stop?: (pid: number) => Promise<boolean> },
+): Promise<{ kind: 'none' | 'migrated'; notes: string[] }> {
+    const autoMigrate = deps?.autoMigrate ?? autoMigrateHome;
+    const stop = deps?.stop ?? stopOne;
+
+    let result: AutoHomeMigrateResult = await autoMigrate({ home: opts.home });
+    if (result.kind === 'blocked' && result.blocked?.reason === 'legacy-live' && opts.restart === true) {
+        for (const pid of result.blocked.pids ?? []) await stop(pid);
+        result = await autoMigrate({ home: opts.home });
+    }
+    if (result.kind === 'blocked') {
+        const notes = result.notes.join('\n  ');
+        throw new Error(
+            result.blocked?.reason === 'legacy-live'
+                ? `${notes}\n  要迁 + 起：加 --restart（停旧实例 → 迁移 → 起新的）`
+                : notes,
+            { cause: { code: 'home-migrate/blocked' } },
+        );
+    }
+    return result.kind === 'none'
+        ? { kind: 'none', notes: result.notes }
+        : { kind: 'migrated', notes: result.notes };
+}
+
+/**
  * web 命令的 handler。
  *
  * @param moduleDir 用来向上找 appRoot（CLI 产物里传 `import.meta.dirname`，即 build/prod/cli）
@@ -188,10 +225,10 @@ export function webHandler(moduleDir: string) {
         assertAgentProdLifecycleAllowed({ action: 'web', touchesProd: isProdHome(config.home) });
         for (const note of config.notes) console.warn(`[diy] ${note}`);
 
-        // 数据根改名迁移（diy2 ~/.diy2 → diy ~/.diy，2026-12-23）：缺省生产根起之前自动侦测，
-        // 安全才迁（旧家没活实例）；两边都有 diy2.db / 旧实例在跑 → 只提示不猜（见 home-migrate.ts）。
-        const migrated = await autoMigrateHome({ home: config.home });
-        for (const note of migrated.notes) console.warn(`[diy] ${note}`);
+        // 数据根改名迁移（diy2 ~/.diy2 → diy ~/.diy，2026-12-23）：缺省生产根起之前自动侦测 / 收拾
+        // （ready 自动迁；旧家还有活实例时 --restart 先停再迁，否则报错不硬起 —— 见 settleHomeMigration）。
+        const settled = await settleHomeMigration({ home: config.home, restart: input.restart === true });
+        for (const note of settled.notes) console.warn(`[diy] ${note}`);
 
         const entry = serverEntryOf(config.appRoot);
         if (!existsSync(entry)) {
