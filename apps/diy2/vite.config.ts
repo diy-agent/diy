@@ -44,11 +44,12 @@ export default defineConfig({
         outDir: 'build/prod/web',
         emptyOutDir: true,
         // 500 kB 是「浏览器从网上下一个页面」的经验值；这里的主包是**本地盘上的 Electron 壳**
-        // 自己读的（4.6 MB，gzip 1.4 MB），既不过网也不阻塞首屏渲染 —— 那条阈值在本形态下不成立。
+        // 自己读的（5.0 MB，gzip 1.5 MB），既不过网也不阻塞首屏渲染 —— 那条阈值在本形态下不成立。
         // 真要按网络形态优化（拆 vendor / 动态 import）是另一件事；在此之前把阈值调到实测水位，
         // 让 `build prod` 的输出里只剩**真问题**（2026-11-29 用户：构建 warning 要清干净；
-        // 2026-12-20 实测主包涨到 4.6 MB，阈值 2000 → 5000）。
-        chunkSizeWarningLimit: 5000,
+        // 2026-12-20 实测主包涨到 4.6 MB，阈值 2000 → 5000；2026-12-23 实测 5.00 MB（去 DEV 门控后
+        // 混沌面板进 prod 包，+15 KB），阈值 5000 → 6000）。
+        chunkSizeWarningLimit: 6000,
         rollupOptions: {
             // 只有主应用（`/` → src/main.tsx → 工作台）。
             // 其余 lab 页（/stops.html、/perf.html、/astryx-lab.html）dev 下按文件直接可访问，
