@@ -253,8 +253,8 @@ ensure_sync() {
   esac
   # 走根入口而不是本进程调 sync-deps：包级 sha.sh 里没有 sync-deps（它的 sync() 是空实现），
   # 收口到根脚本能同时覆盖「从包目录起来」与「从根起来」两条路。
-  # 用 `sync-deps` 而不是 `sync`：闸门只为修依赖，`sync` 还会把真配置（含 API key）投影进
-  # build/<variant>/home —— 构建不该顺手写数据根。
+  # 用 `sync-deps` 而不是 `sync`：闸门只为修依赖，`sync` 还会跑 gen-models（联网拉快照）并把
+  # 真配置（含 API key）投影进 run/<app>/<label> —— 构建不该顺手写数据根。
   # `DIY_HEAVY_LOCK=0`：父命令（build/check/test）已占着重活锁，而 sync-deps 也在持锁名单里，
   # 不关掉它就变成「子进程排父进程的队」→ 死锁（症状：build 一直卡在「排队：另一个 build 正在跑」）。
   echo "${warning}↑ 检测到 node_modules 落后 → 自动 sync 后继续（DIY_AUTO_SYNC=0 可关）${reset}" >&2
