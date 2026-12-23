@@ -327,7 +327,9 @@ function SettingsBody() {
                             type="button"
                             onClick={() => navigate(addressOf(SETTINGS_PAGE, item.id))}
                             className={`rounded-md px-2 py-1 ${
-                                section === item.id ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'
+                                section === item.id
+                                    ? 'bg-primary/20 font-medium text-foreground ring-1 ring-primary/40'
+                                    : 'text-muted-foreground hover:bg-muted/60'
                             }`}
                         >
                             {item.label}

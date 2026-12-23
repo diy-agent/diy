@@ -169,7 +169,7 @@ export function LoopModesView() {
                                         type="button"
                                         onClick={() => select(mode)}
                                         className={`flex w-full items-center justify-between gap-1 rounded px-2 py-1 text-left text-xs ${
-                                            active ? 'bg-muted font-medium' : 'hover:bg-muted/60'
+                                            active ? 'bg-primary/20 font-medium ring-1 ring-primary/40' : 'hover:bg-muted/60'
                                         }`}
                                     >
                                         <span className="min-w-0 flex-1 truncate">{mode.name}</span>

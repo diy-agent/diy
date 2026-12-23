@@ -104,6 +104,14 @@ export { ActiveJobsGlyph, ActiveSessionsGlyph } from './components/ActiveGlyphs'
 export { ChatStatusBoard } from './components/ChatStatusTable';
 // 标题栏那四颗「符号 + 数字」：按 **chat** 计数（chat 有 URL，点开能导航过去）
 export { ChatStatusChips } from './components/ChatStatusChips';
+// 状态图标「在跑」动效偏好（标题栏与左侧导航共用一份；Theme 面板里调）
+export {
+    STATUS_MOTIONS,
+    StatusMotionMark,
+    setStatusMotion,
+    useStatusMotion,
+    type StatusMotion,
+} from './statusMotion';
 export { chatsOfStatus, useChatStatusCounts, type ChatStatusCounts, type ChatStatusKind } from './store';
 export { needsYou, outcomeTextOf, sortRows, STATE_TEXT, useBotRows } from './bots';
 // 全局作业面板：房间内入口是输入框底栏的 `JobsChip`（抽屉），而「结局无人接」发生在

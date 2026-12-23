@@ -1,78 +1,63 @@
-// ChatStatusChips —— 标题栏那四颗「图标 + 数字」：按 **chat** 计数（##43，2026-11-29）。
+// ChatStatusChips —— 标题栏那颗「实例状态」图标（lab 试探版，2026-12-22 用户提的方向）。
 //
-// 用户定的形态（demo 里比过 6 轮；2026-12-17 用户裁：符号太丑，改用 lucide 图标 + 数字）：
+// 旧形态（2026-12-17 用户裁）：四颗「图标 + 数字」并排（? 等你 / ! 出错 / ▶ 在跑 / ✉ 未读），
+// 0 也显示。问题：24px 标题栏里四个 40×20 按钮全是裸数字，含义要 hover 才知道。
 //
-//     [?]1   [!]1   [▶]12   [✉]4
-//      等你   出错    在跑    未读
+// 新形态（本次试探）：一颗图标，按状态着色 + 两个角标：
+//   · 颜色  = 上一轮出错 → 红（destructive）；否则有在跑 → 绿（emerald，带「在跑」动效）；
+//             都没有 → 常态灰（无运行）
+//   · 问号  = 有提问等你答（右上角附加的小 ?）
+//   · 蓝点  = 有未读（右下角小圆点）
+//   · 数字  = 不在标题栏上常驻；点开弹层看四类各几个房间（弹层里可进「所有房间」页）
 //
-// 三条设计约束，每条都是踩过坑之后定的：
+// 「在跑」动效（breathe / ping / spin）的偏好已挪进 Theme 面板（u9），
+// 与左侧导航状态图标共用 `../statusMotion` 里的那一份（u8）。
 //
-// 1. **数 chat，不数席位**。chat 有 URL（`/chat/proj/diy`），点开就能导航过去；
-//    席位级计数（同一房间 3 个席位出错算 3）既没有名字、也点不进去 —— 用户原话
-//    「投递状态 / bot 都太小太细了」。
-// 2. **图标在前、数字在后，并排写**。不用"图标 + 角标"：标题栏只有 28px，
-//    角标叠在图标上既容易溢出（`overflow:hidden` 裁掉）又要和图标底色抢对比度
-//    （M3 的口径是角标用 error 色，不跟随图标色）。图标 14px（`size-3.5`，与同排
-//    后台任务 / 出错一致）+ 文字尺寸数字直接并排写最清楚。
-// 3. **0 也显示**（灰显）。不显示的话，人分不清「没有」和「这块坏了」。
-//
-// 每颗都是一个独立的下拉：点开列出该类别的房间（每行可点、导航到 `/chat/...`）。
+// 颜色优先级：出错 > 在跑 > 常态（要你处理的事压过「正在干活」；与 design.md §状态 × 三处同源）。
 
-import { CircleAlert, CircleHelp, Mail, Play, type LucideIcon } from 'lucide-react';
+import { Activity, CircleAlert, CircleHelp, Mail, Play } from 'lucide-react';
 import * as React from 'react';
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn';
 
-import { chatTitle } from '../model';
-import { retryRows, useBotRows } from '../bots';
-import { cancelAsk, markRead } from '../store';
-import {
-    actions,
-    chatsOfStatus,
-    usePendingAskOf,
-    useChatStatusCounts,
-    useRunningOf,
-    useUnreadOf,
-    type ChatStatusKind,
-} from '../store';
+import { StatusMotionMark, useStatusMotion } from '../statusMotion';
+import { useChatStatusCounts, type ChatStatusKind } from '../store';
 
 interface Kind {
     key: ChatStatusKind;
-    icon: LucideIcon;
+    icon: typeof CircleAlert;
     label: string;
-    /** 有数时的高亮色（语义四档，见 docs/standards/design.md §1） */
-    on: string;
-    /** 一行说明：这一类在这个房间里「是什么」 */
-    hint: string;
+    /** 这一类在弹层里的色 */
+    tone: string;
 }
 
 const KINDS: readonly Kind[] = [
-    { key: 'asking', icon: CircleHelp, label: '等你回答', on: 'text-sky-400', hint: '有提问在等你答' },
-    { key: 'attention', icon: CircleAlert, label: '上一轮出错', on: 'text-destructive', hint: '最后一轮没正常结束' },
-    { key: 'running', icon: Play, label: '在跑', on: 'text-emerald-400', hint: '有成员正在干活' },
-    { key: 'unread', icon: Mail, label: '有未读', on: 'text-blue-400', hint: '有结果你还没看' },
+    { key: 'asking', icon: CircleHelp, label: '等你回答', tone: 'text-sky-500' },
+    { key: 'attention', icon: CircleAlert, label: '上一轮出错', tone: 'text-destructive' },
+    { key: 'running', icon: Play, label: '在跑', tone: 'text-emerald-500' },
+    { key: 'unread', icon: Mail, label: '有未读', tone: 'text-sky-500' },
 ];
 
-/** 一行而言：它为什么进这个列表（每一行自己算，互不干扰） */
-function WhyLine({ chatId, kind }: { chatId: string; kind: ChatStatusKind }) {
-    const asking = usePendingAskOf(chatId);
-    const running = useRunningOf(chatId);
-    const unread = useUnreadOf(chatId);
-    const text =
-        kind === 'asking'
-            ? `${asking} 个提问等你答`
-            : kind === 'running'
-              ? `${running} 个成员在跑`
-              : kind === 'unread'
-                ? `${unread} 条未读`
-                : '最后一轮没正常结束';
-    return <span className="shrink-0 text-xs text-muted-foreground">{text}</span>;
-}
-
-function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenTable?: (() => void) | undefined }) {
+export function ChatStatusChips({ onOpenAll }: { onOpenAll?: () => void } = {}) {
+    const counts = useChatStatusCounts();
+    const { asking, attention, running, unread } = counts;
     const [open, setOpen] = React.useState(false);
-    const live = count > 0;
-    const Icon = kind.icon;
+    const motion = useStatusMotion();
+
+    const tone = attention > 0 ? 'error' : running > 0 ? 'running' : 'idle';
+    const toneClass =
+        tone === 'error' ? 'text-destructive' : tone === 'running' ? 'text-emerald-500' : 'text-muted-foreground/60';
+
+    const summary = `等你回答 ${String(asking)} · 上一轮出错 ${String(attention)} · 在跑 ${String(running)} · 有未读 ${String(unread)} 个房间`;
+    const stateText =
+        tone === 'error'
+            ? '有上一轮出错的房间'
+            : tone === 'running'
+              ? '有房间在跑'
+              : asking > 0 || unread > 0
+                ? '有房间在等你'
+                : '没有需要处理的房间';
+
     return (
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger
@@ -80,168 +65,78 @@ function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenT
                     <Button
                         type="button"
                         variant="ghost"
-                        size="xs"
-                        // 20px 与同排的「后台任务」「设置」逐像素对齐（标题栏 24px，按钮留 2px 上下留白）
-                        className={`h-[20px] gap-1 px-1.5 leading-none ${live ? kind.on : 'text-muted-foreground/60'}`}
-                        title={live ? `${kind.label}：${count} 个房间` : `没有房间${kind.label}`}
-                        aria-label={`${kind.label} ${count} 个房间`}
+                        size="icon-2xs"
+                        className={`relative ${toneClass}`}
+                        title={`${stateText}（${summary}）`}
+                        aria-label={`房间状态：${summary}`}
                     />
                 }
             >
-                <Icon className="size-3.5 shrink-0" />
-                <span className="text-xs tabular-nums leading-none">{count}</span>
-            </PopoverTrigger>
-            <PopoverContent side="bottom" align="end" aria-label={`${kind.label}的房间`} className="w-80 p-1">
-                <div className="flex items-center gap-2 px-2 py-1">
-                    <span className={`inline-flex items-center gap-1 text-xs ${live ? kind.on : 'text-muted-foreground'}`}>
-                        <Icon className="size-3.5 shrink-0" />
-                        {kind.label}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{count} 个房间</span>
-                    {/* 右上角这一个是**全实例席位表**的入口（chat 列表回答「哪几个房间」，
-                        这张表回答「每个房间里谁在跑 / 等你 / 上轮出错」——两件事） */}
-                    <Button
-                        variant="ghost"
-                        size="xs"
-                        className="ml-auto text-muted-foreground"
-                        title="所有会话细节：每个房间的每个席位现在什么状态"
-                        disabled={onOpenTable === undefined}
-                        onClick={() => {
-                            setOpen(false);
-                            onOpenTable?.();
-                        }}
-                    >
-                        全部会话 ›
-                    </Button>
-                </div>
-                {count === 0 ? (
-                    <p className="px-2 py-3 text-xs text-muted-foreground">没有房间{kind.label}</p>
+                {tone === 'running' ? (
+                    <StatusMotionMark motion={motion} iconClass="size-3.5" />
                 ) : (
-                    <ChatList kind={kind.key} onDone={() => setOpen(false)} />
+                    <Activity
+                        aria-hidden
+                        className={`size-3.5 shrink-0 ${tone === 'error' ? 'wb-status-glow' : ''}`}
+                    />
                 )}
-            </PopoverContent>
-        </Popover>
-    );
-}
-
-/** 这一类的批量动作（与三级表同一套语义，用户 2026-11-29：二级与三级要对齐） */
-const ACTION: Partial<Record<ChatStatusKind, { label: string; all: string }>> = {
-    asking: { label: '取消 ask', all: '取消所有 ask' },
-    attention: { label: '继续', all: '继续所有' },
-    unread: { label: '已读', all: '全部已读' },
-};
-
-/** 列表在**打开时**才读一次快照（不订阅：宿主是整页的根，不该为一次点击长期重渲） */
-function ChatList({ kind, onDone }: { kind: ChatStatusKind; onDone: () => void }) {
-    const chats = React.useMemo(() => chatsOfStatus(kind), [kind]);
-    const { rows: botRows, reload } = useBotRows(true);
-    const [busy, setBusy] = React.useState(false);
-    const [note, setNote] = React.useState<string | null>(null);
-
-    const act = React.useCallback(
-        async (targets: readonly string[]) => {
-            setBusy(true);
-            setNote(null);
-            // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（`build prod` 会报
-            // `Handle TryStatement with a finalizer`，整个组件退优化）。
-            // 把原 body 写成一段 async，失败只影响「写哪句提示」，`setBusy(false)` 必执行。
-            await (async () => {
-                if (kind === 'attention') {
-                    const pairs = botRows
-                        .filter((row) => targets.includes(row.chatId) && row.state === 'needs-attention')
-                        .map((row) => ({ botId: row.botId }));
-                    const back = await retryRows(pairs);
-                    setNote(`已发「继续」给 ${String(back.started.length)} 个 bot`);
-                } else if (kind === 'asking') {
-                    const asks = botRows.filter(
-                        (row) => targets.includes(row.chatId) && row.state === 'asking' && row.askId !== undefined,
-                    );
-                    for (const row of asks) await cancelAsk(row.chatId, row.askId!);
-                    setNote(`已取消 ${asks.length} 个提问`);
-                } else if (kind === 'unread') {
-                    for (const chatId of targets) await markRead(chatId);
-                    setNote(`已把 ${targets.length} 个房间设为已读`);
-                }
-                reload();
-            })().then(
-                () => undefined,
-                (error: unknown) => setNote(error instanceof Error ? error.message : String(error)),
-            );
-            setBusy(false);
-        },
-        [botRows, kind, reload],
-    );
-
-    if (chats.length === 0) return <p className="px-2 py-3 text-xs text-muted-foreground">这个列表刚刚空了</p>;
-    const action = ACTION[kind];
-
-    return (
-        <div>
-            <div className="max-h-72 overflow-y-auto">
-                {chats.map((chat) => (
-                    <div key={chat.id} className="flex items-center gap-1 hover:bg-accent">
+                {asking > 0 ? (
+                    <CircleHelp
+                        aria-hidden
+                        strokeWidth={2.5}
+                        className="absolute -top-1 -right-1 size-3.5 rounded-full bg-background text-sky-500"
+                    />
+                ) : null}
+                {unread > 0 ? (
+                    <span
+                        aria-hidden
+                        className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-sky-500"
+                    />
+                ) : null}
+            </PopoverTrigger>
+            <PopoverContent side="bottom" align="end" aria-label="房间状态汇总" className="w-64 p-1">
+                {KINDS.map((kind) => {
+                    const count = counts[kind.key];
+                    const Icon = kind.icon;
+                    const live = count > 0;
+                    return (
                         <Button
+                            key={kind.key}
                             type="button"
                             variant="ghost"
                             size="sm"
-                            className="h-auto min-w-0 flex-1 justify-start gap-2 px-2 py-1.5 text-left"
-                            title={`去 ${chatTitle(chat)}`}
+                            className="h-auto w-full justify-start gap-2 px-2 py-1.5"
                             onClick={() => {
-                                actions.select(chat.id);
-                                onDone();
+                                setOpen(false);
+                                onOpenAll?.();
                             }}
                         >
-                            <span className="min-w-0 flex-1 truncate text-xs">{chatTitle(chat)}</span>
-                            <WhyLine chatId={chat.id} kind={kind} />
+                            <Icon
+                                className={`size-3.5 shrink-0 ${live ? kind.tone : 'text-muted-foreground/60'}`}
+                                aria-hidden
+                            />
+                            <span className={`text-xs ${live ? 'text-foreground' : 'text-muted-foreground'}`}>
+                                {kind.label}
+                            </span>
+                            <span className="ml-auto text-xs tabular-nums text-muted-foreground">{count} 个房间</span>
                         </Button>
-                        {action === undefined ? null : (
-                            <Button
-                                variant="ghost"
-                                size="xs"
-                                className="shrink-0"
-                                disabled={busy}
-                                onClick={() => void act([chat.id])}
-                            >
-                                {action.label}
-                            </Button>
-                        )}
-                    </div>
-                ))}
-            </div>
-            {action === undefined ? null : (
-                <div className="flex items-center gap-2 border-t px-2 py-1">
-                    {note === null ? null : <span className="text-xs text-muted-foreground">{note}</span>}
+                    );
+                })}
+                <div className="mt-1 border-t px-2 pt-1">
                     <Button
                         variant="ghost"
                         size="xs"
-                        className="ml-auto"
-                        disabled={busy}
-                        onClick={() => void act(chats.map((chat) => chat.id))}
+                        className="w-full justify-center text-muted-foreground"
+                        disabled={onOpenAll === undefined}
+                        onClick={() => {
+                            setOpen(false);
+                            onOpenAll?.();
+                        }}
                     >
-                        {action.all}
+                        所有房间 ›
                     </Button>
                 </div>
-            )}
-        </div>
-    );
-}
-
-/**
- * 标题栏那一组：四颗并排。
- *
- * 为什么是一组而不是"一颗 + 角标"：这四类**互相独立**（一个房间可以既不问你也不在跑），
- * 合并成一个总数之后「为什么亮」说不清，点进去也不知道该看哪儿 —— 和 11-24 那条
- * 「会话 / 作业不合并」是同一个理由。
- */
-export function ChatStatusChips({ onOpenAll }: { onOpenAll?: () => void } = {}) {
-    const counts = useChatStatusCounts();
-    // 「全部会话 ›」交给宿主做导航（`/status/all` 是一个真 page，见 workbench/status.ts）——
-    // 这个包装的是 entity-chat 的活数据，不该认识宿主的地址体系，所以只留一个回调。
-    return (
-        <span className="inline-flex items-center gap-0.5">
-            {KINDS.map((kind) => (
-                <Chip key={kind.key} kind={kind} count={counts[kind.key]} onOpenTable={onOpenAll} />
-            ))}
-        </span>
+            </PopoverContent>
+        </Popover>
     );
 }

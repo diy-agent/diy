@@ -105,7 +105,7 @@ export function ListRow({
             type="button"
             onClick={onSelect}
             aria-selected={active}
-            className={`${LIST_ROW_BASE} hover:bg-muted ${active ? 'bg-sky-500/10 ring-1 ring-sky-500/30' : ''}`}
+            className={`${LIST_ROW_BASE} hover:bg-muted ${active ? 'bg-primary/20 ring-1 ring-primary/40' : ''}`}
             style={padding}
         >
             {body}

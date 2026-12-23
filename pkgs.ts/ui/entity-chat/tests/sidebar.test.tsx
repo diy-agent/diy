@@ -153,11 +153,12 @@ describe('侧栏按注册表渲染', () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
 
         const html = render();
-        // 在跑的那一行：状态图标上有呼吸点
-        expect(rowOf(html, '/chat/task/t-open')).toContain('aria-label="正在运行"');
+        // 在跑的那一行：状态图标变绿并带「在跑」动效（2026-12-22 与标题栏同套）
+        expect(rowOf(html, '/chat/task/t-open')).toContain('text-emerald-500');
+        expect(rowOf(html, '/chat/task/t-open')).toContain('animate-pulse');
         // 项目行**不聚合子任务**的运行态（子行自己会亮；聚合会让同一个状态在树上出现两次，
         // 也被读成「项目在跑」——2026-11-25 用户报的「空会话也有轮次中呼吸」）
-        expect(rowOf(html, '/chat/proj/diy')).not.toContain('aria-label="正在运行"');
+        expect(rowOf(html, '/chat/proj/diy')).not.toContain('animate-pulse');
         // 底色只表「当前在看哪一行」：没选中这一行时，在跑的它也不带 bg-accent
         expect(rowOf(html, '/chat/task/t-open')).not.toContain('bg-accent');
     });
@@ -186,8 +187,8 @@ describe('侧栏按注册表渲染', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
 
         const projectRow = rowOf(render(), '/chat/proj/diy');
-        expect(projectRow).toContain('text-rose-400'); // 上一轮出错
-        expect(projectRow).toContain('aria-label="正在运行"');
+        expect(projectRow).toContain('text-destructive'); // 上一轮出错（压过在跑的绿）
+        expect(projectRow).toContain('animate-pulse'); // 在跑动效仍在
         expect(projectRow).toContain('aria-label="有消息在排队"');
         // 形状仍是文件夹（项目没有 open / closed）—— 变的是颜色与装饰，不是形状
         expect(projectRow).toContain('lucide-folder');
@@ -216,7 +217,7 @@ describe('侧栏按注册表渲染', () => {
         const queuedRow = rowOf(html, '/chat/task/t-open');
         expect(queuedRow).toContain('aria-label="有消息在排队"');
         expect(queuedRow).toContain('2 条消息在排队等 bot 接收');
-        expect(queuedRow).not.toContain('aria-label="正在运行"'); // 排队 ≠ 在跑，两颗是两种语义
+        expect(queuedRow).not.toContain('animate-pulse'); // 排队 ≠ 在跑，两颗是两种语义
         // 全侧栏**只有那一颗**（没排队的行不跟风画）。用整份 html 数而不是 rowOf：
         // 历史块里的行没有 `group relative flex w-full` 这个切分点，rowOf 会切到别的行去。
         expect(html.match(/aria-label="有消息在排队"/g) ?? []).toHaveLength(1);
@@ -266,9 +267,9 @@ describe('侧栏按注册表渲染', () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
 
         const html = render();
-        expect(rowOf(html, '/chat/task/t-open')).toContain('text-rose-400');
+        expect(rowOf(html, '/chat/task/t-open')).toContain('text-destructive');
         expect(rowOf(html, '/chat/task/t-open')).toContain('上一轮出错');
-        expect(html.match(/text-rose-400/g) ?? []).toHaveLength(1);
+        expect(html.match(/text-destructive/g) ?? []).toHaveLength(1);
     });
 
     it('「没送到」不再出现在侧栏（2026-11-29 用户裁：撤掉这个入口）', async () => {

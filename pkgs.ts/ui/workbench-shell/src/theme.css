@@ -58,8 +58,8 @@ body {
     /* 叠色层：由前景/主色算出来，跟着主题走（不是白/蓝的字面量） */
     --wb-tint: color-mix(in oklch, var(--foreground, #18181b) 4%, transparent);
     --wb-tint-strong: color-mix(in oklch, var(--foreground, #18181b) 8%, transparent);
-    --wb-accent-soft: color-mix(in oklch, var(--primary, #2563eb) 15%, transparent);
-    --wb-accent-line: color-mix(in oklch, var(--primary, #2563eb) 33%, transparent);
+    --wb-accent-soft: color-mix(in oklch, var(--primary, #2563eb) 20%, transparent);
+    --wb-accent-line: color-mix(in oklch, var(--primary, #2563eb) 45%, transparent);
 }
 
 /* ── 壳 ───────────────────────────────────────────────────────────────────── */
@@ -953,3 +953,4 @@ body.wb-resizing-y * {
     transform: scale(var(--wb-extra-scale));
     transform-origin: right center;
 }
+

@@ -30,7 +30,7 @@ function chat(id: string, type: string, fields: Record<string, unknown> = {}): C
 }
 
 describe('StatusGlyph —— 任务状态图标与运行提示分开表达', () => {
-    it('open/closed 是状态形状；运行时只附加呼吸点，不替换状态图标', () => {
+    it('open/closed 是状态形状；运行时图标变绿 + 带「在跑」动效（与标题栏同套，2026-12-22 用户裁）', () => {
         const open = renderToStaticMarkup(
             createElement(StatusGlyph, { chat: chat('open', 'task', { status: 'open' }), running: true }),
         );
@@ -39,44 +39,44 @@ describe('StatusGlyph —— 任务状态图标与运行提示分开表达', () 
         );
 
         expect(open).toContain('lucide-circle-dot');
-        // 呼吸 = 扩散光晕（animate-ping）+ 一颗带背景环的点；两者都在，且不动状态图标的形状
-        expect(open).toContain('animate-ping');
-        expect(open).toContain('aria-label="正在运行"');
+        // 缺省动效 = 呼吸（animate-pulse + 同色 drop-shadow 光晕）
+        expect(open).toContain('animate-pulse');
+        expect(open).toContain('wb-status-glow');
         expect(closed).toContain('lucide-circle-check');
-        expect(closed).toContain('animate-ping');
+        expect(closed).toContain('animate-pulse');
         const idle = renderToStaticMarkup(
             createElement(StatusGlyph, { chat: chat('idle', 'task', { status: 'open' }) }),
         );
-        expect(idle).not.toContain('animate-ping');
-        expect(idle).not.toContain('aria-label="正在运行"');
+        expect(idle).not.toContain('animate-pulse');
+        expect(idle).not.toContain('wb-status-glow');
     });
 });
 
-describe('导航行图标颜色 —— 三种容器同构（2026-12-06 用户裁）', () => {
-    it('默认都是本色（次要色）：项目 / 任务 open / 任务 closed / 运行中的任务都不上色', () => {
+describe('导航行图标颜色 —— 与标题栏同一套状态色（2026-12-22 用户裁）', () => {
+    it('常态是本色（次要色）；在跑 = 绿', () => {
         const project = renderToStaticMarkup(createElement(StatusGlyph, { chat: chat('p', 'project') }));
         const open = renderToStaticMarkup(createElement(StatusGlyph, { chat: chat('o', 'task', { status: 'open' }) }));
         const closed = renderToStaticMarkup(
             createElement(StatusGlyph, { chat: chat('c', 'task', { status: 'closed' }) }),
         );
+        for (const html of [project, open, closed]) {
+            expect(html).toContain('text-muted-foreground');
+            expect(html).not.toMatch(/text-(sky|violet|amber|emerald|green|rose)-/u);
+        }
         const running = renderToStaticMarkup(
             createElement(StatusGlyph, {
                 chat: chat('r', 'task', { status: 'open' }),
                 running: true,
             }),
         );
-        for (const html of [project, open, closed, running]) {
-            expect(html).toContain('text-muted-foreground');
-            // 老的四色（天蓝 / 紫 / 琥珀 / 灰绿）一个都不该再出现
-            expect(html).not.toMatch(/text-(sky|violet|amber|emerald|green)-/u);
-        }
+        expect(running).toContain('text-emerald-500');
     });
 
-    it('只有「要人管」才上色：出错 = 问题色', () => {
+    it('出错 = 问题色（destructive）', () => {
         const broken = renderToStaticMarkup(
             createElement(StatusGlyph, { chat: chat('b', 'task', { status: 'open' }), broken: true }),
         );
-        expect(broken).toContain('text-rose-400');
+        expect(broken).toContain('text-destructive');
     });
 });
 

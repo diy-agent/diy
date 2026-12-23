@@ -100,7 +100,9 @@ export function AgentChatWorkspace(props: AgentChatWorkspaceProps): ReactNode {
                                 }}
                                 className={cn(
                                     'rounded px-2 py-0.5 text-xs',
-                                    active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60',
+                                    active
+                                        ? 'bg-primary/20 font-medium text-foreground ring-1 ring-primary/40'
+                                        : 'text-muted-foreground hover:bg-muted/60',
                                 )}
                             >
                                 {view.label}
