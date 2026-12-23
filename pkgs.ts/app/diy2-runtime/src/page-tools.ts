@@ -124,7 +124,9 @@ export function createPageTools(bridge: PageA11yBridge, options: PageToolsOption
                 '操作后先 read_page 核对结果。',
             inputSchema: z.object({
                 action: z.enum(['click', 'input', 'select', 'scroll']).describe('动作'),
-                target: pageTargetSchema.optional().describe('稳定目标（推荐）：agentId ｜ role+name(+within) ｜ text ｜ ref'),
+                target: pageTargetSchema
+                    .optional()
+                    .describe('稳定目标（推荐）：agentId ｜ role+name(+within) ｜ text ｜ ref'),
                 index: z
                     .number()
                     .int()
@@ -174,6 +176,23 @@ export function createPageTools(bridge: PageA11yBridge, options: PageToolsOption
                 }
             },
         }),
+        read_semantic_tree: tool({
+            description:
+                '读当前工作台的**语义树**（workbench：page → 区域 area → 视图 view → 视图声明的业务语义节点）。' +
+                '比 read_page（a11y 控件大纲）更粗粒度、领域化：直接看得到业务表单字段、列表条目、可用动作（如「flow 模板 / 步骤列表 / 按钮」），' +
+                '不用自己从上千个控件里找。节点里的 target 是真实控件的 data-agent-id —— 要操作就用 act_page（同一执行通道，不另提供写接口）；' +
+                '值只读，不能通过语义树直接改。先读它确定位置，再用 act_page。',
+            inputSchema: z.object({}),
+            execute: async () => {
+                try {
+                    return { tree: await bridge.semantics(timeoutMs) };
+                } catch (error) {
+                    throw new Error(error instanceof Error ? error.message : String(error), {
+                        cause: { code: 'diy2/page-semantic-failed' },
+                    });
+                }
+            },
+        }),
         list_capabilities: tool({
             description:
                 '列出当前页面注册的业务能力（CapabilityRegistry）：name / 说明 / 输入 JSON Schema / 是否只读（readOnlyHint）/ ' +
@@ -201,7 +220,10 @@ export function createPageTools(bridge: PageA11yBridge, options: PageToolsOption
             }),
             execute: async ({ name, input }) => {
                 try {
-                    return await bridge.callCapability({ name, ...(input === undefined ? {} : { input }) }, confirmTimeoutMs);
+                    return await bridge.callCapability(
+                        { name, ...(input === undefined ? {} : { input }) },
+                        confirmTimeoutMs,
+                    );
                 } catch (error) {
                     throw new Error(error instanceof Error ? error.message : String(error), {
                         cause: { code: 'diy2/page-capability-failed' },

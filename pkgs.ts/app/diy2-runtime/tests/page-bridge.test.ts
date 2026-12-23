@@ -32,10 +32,7 @@ describe('createPageA11yBridge', () => {
         const pollPromise = bridge.poll(1000, ['snapshot', 'guide', 'act']);
         const guidePromise = bridge.guide(
             {
-                steps: [
-                    { text: '开始迁移', note: '第 1 步' },
-                    { text: '看详情' },
-                ],
+                steps: [{ text: '开始迁移', note: '第 1 步' }, { text: '看详情' }],
                 focus: 1,
             },
             1000,
@@ -55,6 +52,25 @@ describe('createPageA11yBridge', () => {
             matched: '开始迁移',
             steps: [{ badge: '1', found: true }],
         });
+    });
+
+    it('semantics：poll 领到 semantic.snapshot → reply 语义树快照；只发给报了 semantic 能力的页面', async () => {
+        const bridge = createPageA11yBridge();
+        const oldPagePoll = bridge.poll(1000, ['snapshot', 'guide', 'act']);
+        const semanticsPromise = bridge.semantics(1000);
+        const command = await bridge.poll(1000, ['snapshot', 'guide', 'act', 'semantic']);
+        expect(command?.method).toBe('semantic.snapshot');
+        expect(command?.params).toEqual({});
+        // 只报旧能力的页面领不到 semantic 命令（旧 poll 被新命令匹配不到，仍然挂着）
+        void oldPagePoll;
+        const tree = {
+            kind: 'page',
+            id: 'settings',
+            title: '设置',
+            children: [{ kind: 'region', id: 'flow-templates' }],
+        };
+        expect(bridge.reply({ requestId: command?.id ?? '', result: tree })).toBe(true);
+        await expect(semanticsPromise).resolves.toEqual(tree);
     });
 
     it('guide 回 found:false 原样返回', async () => {
@@ -213,7 +229,12 @@ describe('createPageA11yBridge', () => {
             ],
         });
         await expect(capabilitiesPromise).resolves.toEqual([
-            { name: 'diy2.where-am-i', description: '读当前地址', annotations: { readOnlyHint: true }, needsConfirm: false },
+            {
+                name: 'diy2.where-am-i',
+                description: '读当前地址',
+                annotations: { readOnlyHint: true },
+                needsConfirm: false,
+            },
             { name: 'diy2.open-settings', description: '打开设置页', needsConfirm: true },
         ]);
 

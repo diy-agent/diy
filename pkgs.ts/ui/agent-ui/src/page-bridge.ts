@@ -42,6 +42,11 @@ export interface PageBridgeOptions {
      * 用 ref 读最新值，换函数不会重起长轮询；不传则退回 window.confirm（阻塞系统框，仅兜底）。
      */
     requestConfirm?: (request: PageConfirmRequest) => boolean | Promise<boolean>;
+    /**
+     * 当前页面语义树快照（workbench 的 page → area → view → 业务节点；只读发现，不是执行入口）。
+     * 传函数而不是值：每次页面命令到来时现取最新快照。
+     */
+    semanticSnapshot?: () => unknown;
 }
 
 /** 页面能力确认请求（给页面弹窗展示） */
@@ -114,7 +119,10 @@ interface ActContext {
     actions: () => Promise<PageControllerModule>;
 }
 
-async function actOn({ controller, sightline, actions }: ActContext, params: Record<string, unknown>): Promise<PageActReply> {
+async function actOn(
+    { controller, sightline, actions }: ActContext,
+    params: Record<string, unknown>,
+): Promise<PageActReply> {
     try {
         const action = params['action'];
         if (action === 'scroll') {
@@ -198,7 +206,14 @@ async function actOn({ controller, sightline, actions }: ActContext, params: Rec
 
 /** 挂上页面桥（在浏览器里循环长轮询）；组件卸载时自动断开 */
 export function usePageBridge(options: PageBridgeOptions): void {
-    const { endpoint, pollTimeoutMs = 10_000, enabled = true, capabilities, requestConfirm } = options;
+    const {
+        endpoint,
+        pollTimeoutMs = 10_000,
+        enabled = true,
+        capabilities,
+        requestConfirm,
+        semanticSnapshot,
+    } = options;
     const tabId = useMemo(() => makeTabId(), []);
     const registry = useMemo(() => {
         const created = createCapabilityRegistry();
@@ -210,6 +225,10 @@ export function usePageBridge(options: PageBridgeOptions): void {
     useEffect(() => {
         confirmRef.current = requestConfirm;
     }, [requestConfirm]);
+    const semanticRef = useRef(semanticSnapshot);
+    useEffect(() => {
+        semanticRef.current = semanticSnapshot;
+    }, [semanticSnapshot]);
     useEffect(() => {
         if (!enabled) return undefined;
         const base = endpoint.replace(/\/+$/, '');
@@ -245,7 +264,9 @@ export function usePageBridge(options: PageBridgeOptions): void {
         const askConfirm = (request: PageConfirmRequest): boolean | Promise<boolean> => {
             const handler = confirmRef.current;
             if (handler !== undefined) return handler(request);
-            return typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(request.prompt);
+            return (
+                typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(request.prompt)
+            );
         };
 
         const loop = async (): Promise<void> => {
@@ -254,7 +275,7 @@ export function usePageBridge(options: PageBridgeOptions): void {
                     // 自报能力 + 标签页身份 + 是否前台可见：服务端只把命令发给前台可见的那个标签页
                     const visible = document.visibilityState === 'visible' ? '1' : '0';
                     const response = await fetch(
-                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act,cap` +
+                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act,cap,semantic` +
                             `&tabId=${encodeURIComponent(tabId)}&visible=${visible}`,
                         { signal: abort.signal, cache: 'no-store' },
                     );
@@ -318,6 +339,8 @@ export function usePageBridge(options: PageBridgeOptions): void {
                             payload = { requestId, result: registry.list() };
                         } else if (method === 'cap.call') {
                             payload = { requestId, result: await callCapability(registry, params, askConfirm) };
+                        } else if (method === 'semantic.snapshot') {
+                            payload = { requestId, result: semanticRef.current?.() ?? null };
                         } else {
                             payload = { requestId, error: `未知页面命令：${method}` };
                         }

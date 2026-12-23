@@ -80,6 +80,7 @@ import {
     type LocateTarget,
     type ViewDef,
 } from './model';
+import { SemanticTreeHost, ViewSemanticScope } from './semantic';
 import { Window, type WindowContribution } from './window';
 
 /**
@@ -146,11 +147,7 @@ export function useWb(): WbApi {
  * view 没有开合状态（声明在哪就一直在那）—— 这正是「对话区永远只有一个聊天 view」的实现方式，
  * 见 `model.ts` 的 `ViewDef` 头注。
  */
-export function usePageWorkbench(
-    page: PageDef,
-    views: readonly ViewDef[],
-    storage: Storage = localStorage,
-): WbApi {
+export function usePageWorkbench(page: PageDef, views: readonly ViewDef[], storage: Storage = localStorage): WbApi {
     const [state, setState] = useState<PageState>(() => loadState(page.type, storage) ?? initialState(page));
 
     useEffect(() => {
@@ -512,7 +509,7 @@ function TabBody({ areaId, list }: { areaId: string; list: ViewDef[] }) {
     const active = list.find((view) => view.id === api.activeOf(areaId)) ?? list[0]!;
     return (
         <div className="wb-area-body" role="tabpanel">
-            {active.render()}
+            <ViewSemanticScope viewId={active.id}>{active.render()}</ViewSemanticScope>
         </div>
     );
 }
@@ -542,7 +539,11 @@ function AccordionLayout({ list }: { list: ViewDef[] }) {
                             </span>
                             {view.title}
                         </button>
-                        {on && <div className="wb-acc-body">{view.render()}</div>}
+                        {on && (
+                            <div className="wb-acc-body">
+                                <ViewSemanticScope viewId={view.id}>{view.render()}</ViewSemanticScope>
+                            </div>
+                        )}
                     </section>
                 );
             })}
@@ -556,7 +557,9 @@ function GridLayout({ list }: { list: ViewDef[] }) {
             {list.map((view) => (
                 <section key={view.id} className="wb-cell">
                     <div className="wb-cell-title">{view.title}</div>
-                    <div className="wb-cell-body">{view.render()}</div>
+                    <div className="wb-cell-body">
+                        <ViewSemanticScope viewId={view.id}>{view.render()}</ViewSemanticScope>
+                    </div>
                 </section>
             ))}
         </div>
@@ -706,7 +709,14 @@ function FoldedArea({ def, axis }: { def: AreaDef; axis: 'x' | 'y' }) {
  */
 function AreaContent({ areaId, list }: { areaId: string; list: ViewDef[] }) {
     const api = useWb();
-    if (list.length === 1) return <div className="wb-area-body">{list[0]!.render()}</div>;
+    if (list.length === 1) {
+        const only = list[0]!;
+        return (
+            <div className="wb-area-body">
+                <ViewSemanticScope viewId={only.id}>{only.render()}</ViewSemanticScope>
+            </div>
+        );
+    }
     const mode = api.modeOf(areaId);
     if (mode === 'accordion') return <AccordionLayout list={list} />;
     if (mode === 'grid') return <GridLayout list={list} />;
@@ -948,12 +958,14 @@ export function Workbench({
 
     return (
         <Ctx.Provider value={api}>
-            <Window contributions={contributions} chrome={chrome} onChromeChange={onChromeChange} />
-            {notice}
-            <div className="wb-body">
-                {navRail}
-                <Skeleton api={api} views={views} chrome={chrome} />
-            </div>
+            <SemanticTreeHost api={api} views={views}>
+                <Window contributions={contributions} chrome={chrome} onChromeChange={onChromeChange} />
+                {notice}
+                <div className="wb-body">
+                    {navRail}
+                    <Skeleton api={api} views={views} chrome={chrome} />
+                </div>
+            </SemanticTreeHost>
         </Ctx.Provider>
     );
 }
