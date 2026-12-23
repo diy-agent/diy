@@ -76,16 +76,17 @@
 ./sha.sh check fast         # 快速：tsc + lint + 廉价护栏（跳过迁移产物 e2e 与规范总表）
 ./sha.sh standards          # 按规范名分组出报告（与 check std 同源，但输出按规范名分）
 ./sha.sh standards sync-io  # 只跑一条
-node scripts/check-standards.mjs --list   # 只看索引自洽，不跑判据
+./sha.sh standards --list   # 只列规范表，不跑
+./sha.sh standards --self-test   # 索引护栏自己的判据自检
 ```
 
-单独查某条时，直接跑「检查」列那个脚本即可（每条都支持 `--list` / `--self-test` / 各自的刷新基线开关，见其头注）。
+单独查某条用 `./sha.sh standards <key>`；要看清单 / 自检 / 刷基线，把脚本的 flag 透传过去：`./sha.sh standards ui-tokens --list`（每条支持哪些 flag 见其头注）。
 
 ## 新增一条规范
 
 1. 先判断它属哪个主题（现有 5 个文件，不够就新开一个并在上表加分隔）。
 2. 正文按固定五段写：**判据**（什么算违反）/ **为什么**（挂事故号或原理）/ **正例** / **反例** / **怎么查**（命令或 review 动作）。
-3. 能机器判的，写脚本（拿现有的当模板：`--list`、`--self-test`、存量用基线文件）。
+3. 能机器判的，写脚本（拿现有的当模板：`--list`、`--self-test`、存量用基线文件）；面向人的入口走 `./sha.sh standards <新key>`（正文不教人直接跑脚本）。
 4. 在上表加一行，`检查` 列指向真存在的脚本（索引页自洽由 `check-standards.mjs` 兜底）。
 5. 跑 `./sha.sh check all`；`./sha.sh standards <新key>` 能单独查。
 

@@ -57,6 +57,6 @@ rows.sort((a, b) => a.at.localeCompare(b.at));     // ✗ 不同偏移时字典�
 span startTime = performance.now() 的值 做起算点        // ✗ 单调数不是墙钟（落盘成 1970）
 ```
 
-**怎么查**：`node scripts/check-time-caliber.mjs`（`--list` 只列违规、`--self-test` 判据自检；
+**怎么查**：`./sha.sh standards time-caliber`（`--list` 只列违规、`--self-test` 判据自检，透传即可；
 已挂 `./sha.sh check` 护栏区）。文档 / 知识库与数据库列的口径自查：
 `rg -n 'toISOString|UTC' docs .diy/knowledge`（`~/.diy2/knowledge` 的 `rule/rule.md#datetime` 是原文）。

@@ -44,10 +44,10 @@
 ### 怎么查
 
 ```bash
-node scripts/check-ui-tokens.mjs            # 判（超基线即 exit 1，已接 ./sha.sh check all）
-node scripts/check-ui-tokens.mjs --list     # 只列：每处命中带 文件:行 与片段
-node scripts/check-ui-tokens.mjs --by-file  # 刷新基线（改好了就调小）
-node scripts/check-ui-tokens.mjs --self-test
+./sha.sh standards ui-tokens            # 判（超基线即 exit 1，已接 ./sha.sh check all）
+./sha.sh standards ui-tokens --list     # 只列：每处命中带 文件:行 与片段
+./sha.sh standards ui-tokens --by-file  # 刷新基线（改好了就调小）
+./sha.sh standards ui-tokens --self-test
 ```
 
 **存量基线**：`scripts/ui-tokens-baseline.txt`，按文件钉数、**只许减**（2026-12-01 立项时 73 个文件 / 284 处）。

@@ -95,17 +95,17 @@ export { stateLabel, formatDuration, exitText } from "@diy-agent/jobs/run-status
 
 ```bash
 # 1. 从 renderer 入口扫一遍（秒级）
-node scripts/check-renderer-boundary.mjs
+./sha.sh standards renderer-boundary
 
 # 2. 自证脚本还能抓到问题（注入事故 → 断言报错）
-node scripts/check-renderer-boundary.mjs --self-test
+./sha.sh standards renderer-boundary --self-test
 ```
 
 第二条**不是可选项** —— 一个从不报警的检查等于没有检查。
 
 ## 现状清单（2026-12-20 重审计：43 个包）
 
-自动生成：`node scripts/check-renderer-boundary.mjs --barrels`（从每个包的 `src/index.ts` 出发遍历值 import 图，看能否到达 `node:*` / `electron`）。
+自动生成：`./sha.sh standards renderer-boundary --barrels`（从每个包的 `src/index.ts` 出发遍历值 import 图，看能否到达 `node:*` / `electron`）。
 
 ### ⚠️ barrel 危险（index.ts 可达 Node/electron）—— 20 个
 
@@ -170,9 +170,9 @@ node scripts/check-renderer-boundary.mjs --self-test
 ## 如何复现这份审计
 
 ```bash
-node scripts/check-renderer-boundary.mjs            # 只看 renderer 是否越界（会阻断）
-node scripts/check-renderer-boundary.mjs --list     # 看入口与统计
-node scripts/check-renderer-boundary.mjs --barrels  # 重出上面的危险/安全清单
+./sha.sh standards renderer-boundary            # 只看 renderer 是否越界（会阻断）
+./sha.sh standards renderer-boundary --list     # 看入口与统计
+./sha.sh standards renderer-boundary --barrels  # 重出上面的危险/安全清单
 ```
 
 ## 附：`@diy-agent/rpc` 的入口原则（2026-11-04 用户确认）

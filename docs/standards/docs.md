@@ -22,7 +22,7 @@
 **正例**：`> 状态：定稿 · 本目录是代码层面开发规范的真源。`
 **反例**：不写状态，正文里自称「以此为准」。
 
-**怎么查**：`node scripts/check-docs.mjs`（`--list` 逐篇列状态）。
+**怎么查**：`./sha.sh standards doc-status`（`--list` 透传逐篇列状态）。
 
 ## doc-numbers：数字必须带出处
 
@@ -37,7 +37,7 @@
 **正例**：`<!-- stats:tasks.total -->` 块由 `doc-stats` 重写。
 **反例**：正文写「现在有 45 个任务房」。
 
-**怎么查**：`node scripts/check-docs.mjs`；数字过期时跑 `./sha.sh doc-stats <file>` 重写。
+**怎么查**：`./sha.sh standards doc-numbers`；数字过期时跑 `./sha.sh doc-stats <file>` 重写。
 
 ## spec-index：规范索引不重复、不悬空
 
@@ -53,7 +53,7 @@
 **正例**：新规范先写进 `.diy/knowledge/`，再在 `~/SPECS.md` 加一行指针。
 **反例**：`~/SPECS.md` 里写「见 `rule/rule#foo`」，而那条已经改名。
 
-**怎么查**：`npx tsx scripts/check-specs.mts`。总表缺失（CI / 新机器）⇒ 跳过并提示，不算失败。
+**怎么查**：`./sha.sh standards spec-index`。总表缺失（CI / 新机器）⇒ 跳过并提示，不算失败。
 
 ## kb-fresh：知识库不陈旧
 
@@ -69,7 +69,7 @@
 **正例**：`fd .diy/knowledge -e md` / `read .diy/knowledge/rule/rule.md`；旧命名只在历史档案里出现。
 **反例**：kb 正文写 `./diy.sh create …`（客户端已删）；删掉条目后不重生成 `INDEX.md`；「（见 pkgs.ts/foo.ts:10）」而文件已改。
 
-**怎么查**：`node scripts/check-kb.mjs`（`--list` 逐条列违规；`--root ~/.diy/knowledge` 可手动查设备库）。
+**怎么查**：`./sha.sh standards kb-fresh`（`--list` 逐条列违规；`--root ~/.diy/knowledge` 可手动查设备库，均透传）。
 
 > 与 `docs/standards/` 的分工：那份是**跨领域流程/事实**的索引（住家目录、给人 review）；
 > 本目录是**代码规范**的真源（住仓里、给机器查）。两者不互相复制 —— 一条代码规范只在 `docs/standards/` 写正文。

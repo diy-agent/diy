@@ -19,7 +19,7 @@
 **正例**：`await readFile(...)`；启动期确实要同步自报的，写清 `// sync-io-ok: 启动期同步自报「配置在不在」，只判存在不读内容`。
 **反例**：在 RPC handler 里 `existsSync` / `readFileSync` / `execSync('git rev-parse …')`。
 
-**怎么查**：`bash scripts/check-sync-io.sh`（`--list` 只列、`--by-file` 刷新基线、`--self-test` 自检）。
+**怎么查**：`./sha.sh standards sync-io`（`--list` 只列、`--by-file` 刷新基线、`--self-test` 自检，均透传）。
 
 ## os-boundary：系统假设只许住一处
 
@@ -36,7 +36,7 @@
 **反例**：业务代码里 `process.platform === 'darwin' ? 'open' : 'start'`。
 **逃生口**：`// os-boundary-ok: <非空理由>`。
 
-**怎么查**：`node scripts/check-os-boundary.mjs`（`--list` / `--self-test`）。
+**怎么查**：已退役（检查脚本已删，无命令）。
 
 ## renderer-boundary：renderer 的 import 图里不许有 node / electron
 
@@ -50,7 +50,7 @@
 **正例**：renderer 只用 `@diy-agent/*` 里明确 browser-safe 的入口；barrel 只 re-export 浏览器可用的东西。
 **反例**：renderer 里 `export * from` 一个内部包，而那个包顺带引了 `node:fs`。
 
-**怎么查**：`node scripts/check-renderer-boundary.mjs`。与 build 阶段 vite 的 `browserSafe` 插件是两层：
+**怎么查**：`./sha.sh standards renderer-boundary`。与 build 阶段 vite 的 `browserSafe` 插件是两层：
 脚本给来源链、能拦在 PR；插件兜动态 resolve。
 
 ## no-repo-script：发布产物不许依赖仓内脚本
@@ -88,7 +88,7 @@ rg -n '\./scripts/|scripts/[a-z-]+\.sh' --glob '!node_modules' --glob '!*.md' --
 **正例**：类型检查一律 `tsc --noEmit`；产物只落 `dist/`。
 **反例**：`tsc` 漏了 `noEmit`，在 `src/` 旁生成 `.js`。
 
-**怎么查**：`bash scripts/check-no-emit.sh`。处置：删掉产物重跑。
+**怎么查**：`./sha.sh standards no-emit`。处置：删掉产物重跑。
 
 ## no-vi-mock：测试里禁用 `vi.mock`
 
@@ -102,4 +102,4 @@ rg -n '\./scripts/|scripts/[a-z-]+\.sh' --glob '!node_modules' --glob '!*.md' --
 **确实无法注入的**（第三方模块顶层副作用）：把它 inline 进 `vitest.config.ts` 的 `server.deps.inline` 或加 alias，
 **不要**回到 `vi.mock`。
 
-**怎么查**：`bash scripts/check-no-vi-mock.sh`。
+**怎么查**：`./sha.sh standards no-vi-mock`。
