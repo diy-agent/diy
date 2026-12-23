@@ -284,7 +284,11 @@ if (migration.drift.length > 0) {
     });
 }
 
-let app = migration.pending ? null : await createDiy2App({ config, port: portOf, tracing });
+// 首启（无待迁移）也必须传 monitor.get：不传就退回「只认环境变量 DIY_SENTRY_DSN」的默认取值，
+// 受管 Bugsink 在跑也拿不到 DSN（2026-12-22：/api/info 的 monitor 永远是 null，前端报错收不到）。
+let app = migration.pending
+    ? null
+    : await createDiy2App({ config, port: portOf, tracing, monitor: monitor.get });
 /**
  * 维护任务（#136）：不再在启动同一 tick 同步扫 —— 调度器**只排期**，首次运行还延后
  * （执行内容清理 2 分钟）—— 放在入口而不是 createDiy2App 里，测试直接装配 app 时
