@@ -16,7 +16,7 @@ const cwd = join(home, 'repo');
 mkdirSync(cwd, { recursive: true });
 
 /** 技能名是否出现在 `vars.skills` 的 map 里（形如 `    alpha: "说明"`） */
-const hasSkill = (text: string, name: string): boolean => new RegExp(`\\n\\s+${name}: `).test(text);
+const hasSkill = (text: string, name: string): boolean => new RegExp(`"${name}":`).test(text);
 
 function seed(name: string, desc: string, extra = ''): void {
     const dir = join(skillsRoot, 'skills', name);

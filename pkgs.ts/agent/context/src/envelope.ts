@@ -1,8 +1,11 @@
 // src/shared/context/envelope.ts
-// 🎯 模型 wire 的**信封**（##310 六轮拍板）：一条消息 = 一个 YAML 文档，顶层键固定。
+// 🎯 模型 wire 的**信封**（##310 六轮拍板）：一条消息 = 一份 **紧凑 JSON 对象**，顶层键固定。
+//
+//   2026-12-23 用户裁：wire 从 YAML 改**紧凑 JSON**（单行、无缩进）——实测 47 条 docs 树
+//   JSON 1561 token vs YAML 2 空格 1716（+10%）；YAML 渲染器保留，只给页面看（`toYaml`）。
 //
 // ── 为什么要有信封（用户原话）──
-//   「我同意用**统一 YAML 格式**发送消息，并**消息本身**也应该是要 zod 注册并生成的描述的」
+//   「我同意用**统一格式**发送消息，并**消息本身**也应该是要 zod 注册并生成的描述的」
 //   「help 是代码，不更新代码版本是没办法更新的。所以放 sys 可以的」
 //
 // 于是两个投递位置各是一个信封：
@@ -16,7 +19,7 @@
 //     notify:  ← 机器事件（可见）：compact / job-done
 //     chat:    ← 人 / agent 发言（可见）：{ from, text }
 //
-//   顺序固定（模型按 YAML 顺序读）：vars → notify → chat。
+//   顺序固定（模型按 JSON 键序读）：vars → notify → chat。
 //   一条消息可以只有其中一段：纯控制增量没有 notify/chat（UI 不显示）。
 //
 //   ⚠️ 头部（system 之后、历史第一条之前）**只放逐字节常量**：前缀缓存按逐字节命中，那里一有
@@ -34,7 +37,7 @@
 
 import { z } from 'zod';
 import { describeSchema, pruneSchemaDoc, type SchemaDoc } from './schema/schema-doc.js';
-import { emitYamlTraced, renderPaths, subsetOf, subsetOfDelta, toYaml } from './wire-render.js';
+import { emitJsonTraced, renderPaths, subsetOf, subsetOfDelta } from './wire-render.js';
 import type { ContextPath, ContextTreeState } from './types.js';
 
 /**
@@ -49,7 +52,7 @@ import type { ContextPath, ContextTreeState } from './types.js';
  * 真正该动版本的只有 `WIRE_ENCODING` 里那些**语义**（信封形态、hash 口径、渲染格式）。
  */
 export const ENVELOPE_ABOUT = [
-    'YAML 信封：一条消息 = 一份合法 YAML（没有裸散文；每一段都有自己的顶层键）。',
+    'JSON 信封：一条消息 = 一份紧凑 JSON 对象（单行、无缩进；没有裸散文；每一段都有自己的顶层键）。',
     '· role:system 的键：identity（你是谁）/ persona（角色与行为指令）/ context（可选情境说明）/',
     '  tools（工具用法）/ conventions（输出约定）/ help（结构说明）/ vars（变量树全量）。',
     '· role:user 的键：vars（增量）/ notify（机器事件）/ chat（人 / agent 发言）。',
@@ -290,17 +293,41 @@ export const ENVELOPE_TOP_KEYS = new Set([
 ]);
 
 /**
+ * 解析一段 **JSON 信封文本**（紧凑 JSON 对象）；不是 JSON 对象 → `null`。
+ *
+ * 只看首字符 `{` 再 `JSON.parse`，失败吞掉（信封是自产的；解析失败 = 老 YAML 信封或用户正文）。
+ */
+export function parseEnvelopeObject(text: string): Record<string, unknown> | null {
+    const t = text.trim();
+    if (!t.startsWith('{')) return null;
+    try {
+        const v = JSON.parse(t) as unknown;
+        if (v === null || typeof v !== 'object' || Array.isArray(v)) return null;
+        return v as Record<string, unknown>;
+    } catch {
+        return null;
+    }
+}
+
+/** JSON 对象是不是**信封**（有顶层键且全在名单里） */
+function isEnvelopeObject(obj: Record<string, unknown>): boolean {
+    const keys = Object.keys(obj);
+    return keys.length > 0 && keys.every((k) => ENVELOPE_TOP_KEYS.has(k));
+}
+
+/**
  * 这段文本是不是**一份信封**（自占顶层键的自动生成段）？
  *
- * 判据：**首个非空行**就是信封顶层键 `<key>:`（顶格无缩进，键在白名单里）。
+ * 现行形态：紧凑 JSON 对象（顶层键全在白名单里）。legacy 形态：**首个非空行**就是信封顶层键
+ * `<key>:`（顶格无缩进，键在白名单里；存量历史里还有）。
  * 干什么用（##421）：`normalizeUserRuns` 据此**不合并**信封消息 —— `summary:` 等自动生成段若被
  * 并进相邻 user，就又是一坨「自动生成的元数据伪装成用户原话」（##310 八轮坑）。
- *
- * 为什么不真解析 YAML：信封恒由 `toYaml` 产出、顶层键必在首行；为一次合并判断引入解析器（且失败要吞）
- * 代价不成比例。误判方向也是安全的：要么把不该分的两条 user 分开（= 现状），要么把该分的合并回去
- * （= 老行为，不新造危害）。
  */
 export function isEnvelopeText(text: string): boolean {
+    // 现行形态：紧凑 JSON 信封
+    const obj = parseEnvelopeObject(text);
+    if (obj !== null) return isEnvelopeObject(obj);
+    // legacy 形态：YAML 信封（首行就是顶格顶层键；存量历史里还有）
     for (const line of text.split('\n')) {
         if (!line.trim()) continue;
         if (line !== line.trimStart()) return false; // 首行缩进 ⇒ 是普通正文，不是信封
@@ -321,9 +348,15 @@ export function isEnvelopeText(text: string): boolean {
  * 同角色），合并出来是「YAML + 裸文本」—— 不是 YAML 也不是对话。自己合成一份才可控。
  */
 export function tailEnvelope(parts: readonly string[], userText?: string): string {
-    const blocks = parts.filter((p) => p.trim());
-    if (userText !== undefined) blocks.push(toYaml({ user: { message: userText } }, 0));
-    return blocks.join('\n');
+    // 各段都是 JSON 信封片段（对象）→ 合到一份对象里；空段跳过
+    const merged: Record<string, unknown> = {};
+    for (const p of parts) {
+        if (!p.trim()) continue;
+        const obj = parseEnvelopeObject(p);
+        if (obj !== null) Object.assign(merged, obj);
+    }
+    if (userText !== undefined) merged['user'] = { message: userText };
+    return JSON.stringify(merged);
 }
 
 /**
@@ -332,7 +365,7 @@ export function tailEnvelope(parts: readonly string[], userText?: string): strin
  */
 export function renderSummaryPart(text: string): string {
     if (!text.trim()) return '';
-    return toYaml({ summary: text }, 0);
+    return JSON.stringify({ summary: text });
 }
 
 /** 一条发言的**发言者**（`from:` 段的值；见 `FromSchema`） */
@@ -350,7 +383,7 @@ export interface Speaker {
  */
 export function renderFromPart(speaker: Speaker): string {
     const v = speaker.name ? { id: speaker.id, name: speaker.name } : { id: speaker.id };
-    return toYaml({ from: v }, 0);
+    return JSON.stringify({ from: v });
 }
 
 /**
@@ -375,6 +408,8 @@ const TOP_KEY_RE = /^([A-Za-z][A-Za-z0-9_]*):(\s|$)/;
  * 不重复加（同一份 YAML 里两个 `from:` 是非法重复键），没带就补到顶层。
  */
 export function hasTopLevelKey(text: string, key: string): boolean {
+    const obj = parseEnvelopeObject(text);
+    if (obj !== null) return Object.prototype.hasOwnProperty.call(obj, key);
     return text.split('\n').some((l) => TOP_KEY_RE.exec(l)?.[1] === key);
 }
 
@@ -392,6 +427,18 @@ export function hasTopLevelKey(text: string, key: string): boolean {
  * 顶层键），为一次重放做解析器（且失败要吞）代价不成比例 —— 与 `isEnvelopeText` 同一取舍。
  */
 export function stripRuntimeSections(text: string): string {
+    // 现行形态：紧凑 JSON 信封 —— 解析、删控制段、重新落字
+    const obj = parseEnvelopeObject(text);
+    if (obj !== null) {
+        if (!isEnvelopeObject(obj)) return text; // 不是信封 ⇒ 一字不动
+        if (!('chat' in obj) && !('notify' in obj) && !('user' in obj)) return text;
+        const keys = Object.keys(obj);
+        if (!keys.some((k) => CONTROL_TOP_KEYS.has(k))) return text; // 没有控制段 ⇒ 一字不动
+        const out: Record<string, unknown> = {};
+        for (const k of keys) if (!CONTROL_TOP_KEYS.has(k)) out[k] = obj[k];
+        return JSON.stringify(out);
+    }
+    // legacy 形态：YAML 信封 —— 按行扫
     // 不是信封（首行就是普通正文 / 首行缩进）⇒ 一字不动
     if (!isEnvelopeText(text)) return text;
     const lines = text.split('\n');
@@ -482,9 +529,9 @@ export function envelopeParts(
         ...(helps === undefined ? {} : { helps }),
     });
     const vars = subsetOf(tree, places);
-    const combined = emitYamlTraced({ help: helpDoc, vars });
-    const help = emitYamlTraced({ help: helpDoc });
-    const varsOnly = emitYamlTraced({ vars });
+    const combined = emitJsonTraced({ help: helpDoc, vars });
+    const help = emitJsonTraced({ help: helpDoc });
+    const varsOnly = emitJsonTraced({ vars });
     return {
         help: { text: help.text, lines: {} },
         vars: { text: varsOnly.text, lines: strip(varsOnly.lines as never, 'vars') },
@@ -508,7 +555,7 @@ export type NotifyItem = z.infer<typeof NotifyItemSchema>;
 export function controlDeltaEnvelope(tree: ContextTreeState, paths: readonly ContextPath[]): EnvelopeRendering {
     const sorted = [...paths].sort();
     if (sorted.length === 0) return { text: '', lines: {} };
-    const r = emitYamlTraced({ vars: subsetOfDelta(tree, sorted) });
+    const r = emitJsonTraced({ vars: subsetOfDelta(tree, sorted) });
     return { text: r.text, lines: strip(r.lines as never, 'vars') };
 }
 
@@ -523,11 +570,12 @@ export function userEnvelope(parts: {
     notify?: readonly NotifyItem[];
     chat?: readonly ChatItem[];
 }): string {
-    const blocks: string[] = [];
-    if (parts.vars && Object.keys(parts.vars).length > 0) blocks.push(toYaml({ vars: parts.vars }, 0));
-    if (parts.notify && parts.notify.length > 0) blocks.push(toYaml({ notify: parts.notify }, 0));
-    if (parts.chat && parts.chat.length > 0) blocks.push(toYaml({ chat: parts.chat }, 0));
-    return blocks.join('\n');
+    // 键序固定（模型按 JSON 键序读）：vars → notify → chat；空段不出现
+    const out: Record<string, unknown> = {};
+    if (parts.vars && Object.keys(parts.vars).length > 0) out['vars'] = parts.vars;
+    if (parts.notify && parts.notify.length > 0) out['notify'] = parts.notify;
+    if (parts.chat && parts.chat.length > 0) out['chat'] = parts.chat;
+    return JSON.stringify(out);
 }
 
 /** 只含 `chat:` 的常见形（历史投影 / 本轮输入） */
@@ -543,6 +591,17 @@ export function chatEnvelope(items: readonly ChatItem[]): string {
  */
 export function withNotify(text: string, item: NotifyItem): string {
     if (!text.trim()) return userEnvelope({ notify: [item] });
+    const obj = parseEnvelopeObject(text);
+    if (obj !== null) {
+        // 现行形态（JSON）：插在 vars 之后、chat 之前，其余键原样带上
+        const out: Record<string, unknown> = {};
+        if ('vars' in obj) out['vars'] = obj['vars'];
+        out['notify'] = [...(Array.isArray(obj['notify']) ? (obj['notify'] as unknown[]) : []), item];
+        if ('chat' in obj) out['chat'] = obj['chat'];
+        for (const [k, v] of Object.entries(obj)) if (!(k in out)) out[k] = v;
+        return JSON.stringify(out);
+    }
+    // legacy YAML 信封：字符串插段（老快照重放时还会走到）
     const block = userEnvelope({ notify: [item] });
     if (text.startsWith('chat:')) return `${block}\n${text}`;
     const at = text.indexOf('\nchat:');

@@ -58,10 +58,10 @@ describe('房间注入的 batches 节（未完成批次 map）', () => {
         await waitFor(async () => h.modelCalls.length > 0, 5000);
 
         const system = systemTextOf(h.modelCalls[0]!.doStreamCalls[0]!.prompt);
-        expect(system).toContain('batches:');
+        expect(system).toContain('"batches":');
         expect(system).toContain('导出重做');
         expect(system).toContain('先改数据层');
-        expect(system).not.toContain('memo:');
+        expect(system).not.toContain('"memo":');
         expect(system).toContain('改导出');
         // 全量需求只在 batches 里；旧的待选池字段不再出现
         expect(system).not.toContain('pool:');
@@ -77,8 +77,8 @@ describe('房间注入的 batches 节（未完成批次 map）', () => {
         await waitFor(async () => h.modelCalls.length > 0, 5000);
 
         const system = systemTextOf(h.modelCalls[0]!.doStreamCalls[0]!.prompt);
-        expect(system).toContain('requirements:');
-        expect(system).toContain('counts:');
-        expect(system).not.toContain('\n  batches:');
+        expect(system).toContain('"requirements":');
+        expect(system).toContain('"counts":');
+        expect(system).not.toContain('"batches"');
     });
 });

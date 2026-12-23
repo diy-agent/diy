@@ -21,7 +21,7 @@ import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } fr
 import { estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { contextWithSpan, endChildSpan, startChildSpan } from './tracing';
-import { toYaml } from '@diy-agent/context';
+import { parseEnvelopeObject } from '@diy-agent/context';
 import type { ModelPricing } from '@diy-agent/llm-provider/cost';
 import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import type { CapturedCase } from './case-capture';
@@ -313,7 +313,8 @@ function toolsSectionOf(toolsHint: ToolsHint | undefined): Record<string, string
 /**
  * system 的唯一拼装点（纯函数，便于单测）。
  *
- * **整份 system 是一份合法 YAML**（2026-12-16 用户裁：不许有裸散文，每段都有自己的顶层键）：
+ * **整份 system 是一份紧凑 JSON 对象**（2026-12-23 用户裁：wire 从 YAML 改紧凑 JSON；
+ * 不许有裸散文，每段都有自己的顶层键）：
  *   - 静态段（这里拼）：`context` → `tools` → `conventions`；
  *   - 上下文信封（`systemContext`，由 `@diy-agent/context` 的会话渲染）：`help` → `vars`。
  * 空的可选段（context / systemContext）整键缺席 —— 缺席 ≠ 空串。
@@ -321,9 +322,9 @@ function toolsSectionOf(toolsHint: ToolsHint | undefined): Record<string, string
  * 这些键的中文字段说明由 context 的 `buildHelpDoc` 从 zod（`SystemSectionsSchema`）派生。
  */
 export function instructionsOf(opts: {
-    /** 上下文信封的 YAML 片段（`help:` + `vars:`）—— 原样接在静态段后面 */
+    /** 上下文信封的 JSON 片段（`{"help":…,"vars":…}`）—— 合到静态段的同一份对象里 */
     systemContext?: string;
-    /** 可选的情境说明（自由文本）→ 顶层 `context:` 块标量（如迁移态说明） */
+    /** 可选的情境说明（自由文本）→ 顶层 `context`（如迁移态说明） */
     systemNote?: string;
     toolsHint?: ToolsHint;
 }): string {
@@ -333,9 +334,14 @@ export function instructionsOf(opts: {
         tools: toolsSectionOf(opts.toolsHint),
         conventions: OUTPUT_CONVENTIONS,
     };
-    return [Object.keys(head).length > 0 ? toYaml(head, 0) : '', toYaml(tail, 0), (opts.systemContext ?? '').trim()]
-        .filter((part) => part !== '')
-        .join('\n');
+    const base: Record<string, unknown> = { ...head, ...tail };
+    const ctxText = (opts.systemContext ?? '').trim();
+    if (ctxText === '') return JSON.stringify(base);
+    const parsed = parseEnvelopeObject(ctxText);
+    // 正常路径：上下文信封是 JSON 对象 → 合到同一份对象（键序：context → tools → conventions → help → vars）
+    if (parsed !== null) return JSON.stringify({ ...base, ...parsed });
+    // 不是 JSON（宿主给了普通文本）：原样接在后面（保底，与旧行为一致）
+    return `${JSON.stringify(base)}\n${ctxText}`;
 }
 
 /**

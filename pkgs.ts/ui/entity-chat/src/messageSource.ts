@@ -7,11 +7,14 @@
 // 那条在时间线上是 assistant 条目，源码要按 `origin` 还原成模型读到的 chat 项
 // （`from: agent:<来源 bot>` / `text: <原文>` / `chat: <来源房间>`），不能用当前房间的信封。
 //
-// 用和产出端同一个 `userEnvelope`（@diy-agent/context/envelope）重建，键序 / 引号 /
-// 块标量都与真正发出去的一致；不是另写一套近似渲染。
+// 用和产出端同一个 `userEnvelope`（@diy-agent/context/envelope）重建结构，再用展示用
+// YAML 渲染器（toYamlText：多行文本用块标量 `|`）译给人看 —— 2026-12-23 用户：
+// 模型 wire 用紧凑 JSON 省 token，页面翻成 YAML 方便看（原始消息页签另有「JSON（模型原样）」视图）。
 
 import type { TimelineEntry } from '@diy-agent/chat-core';
-import { userEnvelope, type ChatItem } from '@diy-agent/context/envelope';
+import type { ChatItem } from '@diy-agent/context/envelope';
+
+import { toYamlText } from './lib/yaml';
 
 export function userMessageSourceOf(entry: TimelineEntry): string | undefined {
     const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
@@ -30,5 +33,5 @@ export function userMessageSourceOf(entry: TimelineEntry): string | undefined {
         ...(chat === undefined || chat === '' ? {} : { chat }),
         ...(entry.mentions === undefined || entry.mentions.length === 0 ? {} : { mentions: [...entry.mentions] }),
     };
-    return userEnvelope({ chat: [item] });
+    return toYamlText({ chat: [item] });
 }

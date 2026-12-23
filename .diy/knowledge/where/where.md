@@ -25,7 +25,7 @@ updated: 2026-12-23
 
 ## doc
 
-「设计稿 / 方案 / 计划」→ 任务自己的会话目录（`dirs.home`）或 `docs/plans/`（开篇 `> 状态：草稿|候选|定稿`，`scripts/check-docs.mjs` 查）；2026-12-16 迁出的旧稿在 `~/.diy2/docs-archive/plans/`。`docs/standards/` 是代码规范真源、`docs/standards/design.md` 是 UI 设计标准；信封的 `docs` 单元 = 挂载目录树（挂载根 path → 相对路径 → `{ size, desc }`；默认只挂项目 `docs`，`.diy/mounts.yaml` 的 `mounts: [path...]` 可加挂载目录），正文 `read <路径>`；**按项目路径求仓库根** —— 项目不在仓库内则整节缺席（lab 的 sample-project 就是这样）；任务自己的产出在 `$DIY_HOME/<taskUri>/gen/`。
+「设计稿 / 方案 / 计划」→ 任务自己的会话目录（`dirs.home`）或 `docs/plans/`（开篇 `> 状态：草稿|候选|定稿`，`scripts/check-docs.mjs` 查）；2026-12-16 迁出的旧稿在 `~/.diy2/docs-archive/plans/`。`docs/standards/` 是代码规范真源、`docs/standards/design.md` 是 UI 设计标准；信封的 `docs` 单元 = 挂载目录树（挂载根目录 key = 从家目录算的路径如 `git/diy/diy/docs` → 相对路径 → `{ size, desc? }`，没写 desc 就不输出该字段；默认只挂项目 `docs`，`.diy/mounts.yaml` 的 `mounts: [path...]` 可加挂载目录），正文 `read <路径>`；**按项目路径求仓库根** —— 项目不在仓库内则整节缺席（lab 的 sample-project 就是这样）；任务自己的产出在 `$DIY_HOME/<taskUri>/gen/`。
 
 ## fact
 

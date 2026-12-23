@@ -295,11 +295,23 @@ function emitValue(v: unknown, indent: number, path: ContextPath, sink: EmitSink
     mark(from);
 }
 
-/** 值 → YAML 文本（缩进 2 空格；空对象/空数组输出 `{}` / `[]`，与「该 path 没有值」区分） */
+/** 值 → YAML 文本（缩进 2 空格；空对象/空数组输出 `{}` / `[]`，与「该 path 没有值」区分）
+ *
+ * 2026-12-23 起：**展示用**（页面把消息渲染成 YAML 给人看）。模型 wire 已改紧凑 JSON（`toJson`）。 */
 export function toYaml(v: unknown, indent: number): string {
     const sink: EmitSink = { lines: [], spans: new Map() };
     emitValue(v, indent, '', sink);
     return sink.lines.join('\n');
+}
+
+/** 值 → 紧凑 JSON（**模型 wire 的投递格式**，2026-12-23 用户裁：无缩进单行，最省 token） */
+export function toJson(v: unknown): string {
+    return JSON.stringify(v) ?? 'null';
+}
+
+/** wire 产出：紧凑 JSON 文本 + path 映射（单行 JSON 没有行号区间，`lines` 恒为 `{}`） */
+export function emitJsonTraced(v: unknown): RenderedYaml {
+    return { text: toJson(v), lines: {} };
 }
 
 /** 通用产出：值 → YAML 文本 + 行号映射（请求预览用；`embeds` 见 request.ts） */
@@ -456,10 +468,10 @@ export function subsetOfDelta(state: ContextTreeState, paths: readonly ContextPa
     return out;
 }
 
-/** 渲染一组 path → YAML 文本（空则空串；path 先排序保证输出稳定） */
+/** 渲染一组 path → 紧凑 JSON 文本（空则空串；path 先排序保证输出稳定） */
 export function renderPaths(state: ContextTreeState, paths: readonly ContextPath[]): string {
     if (paths.length === 0) return '';
-    return toYaml(composeSubset(state, [...paths].sort()), 0);
+    return toJson(composeSubset(state, [...paths].sort()));
 }
 
 /**

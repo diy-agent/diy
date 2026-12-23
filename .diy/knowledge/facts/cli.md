@@ -7,7 +7,7 @@ updated: 2026-12-22
 
 知识库真源 = `.diy/knowledge/**/*.md`（项目库；设备库 `~/.diy2/knowledge` 要挂载才进上下文）。
 
-- 索引：`vars.docs` 里挂载根 → 相对路径 → `{ size, desc }`（desc 只取 frontmatter，截 60 字）
+- 索引：`vars.docs` 里挂载根目录 key（从家目录算的路径，如 `git/diy/diy/docs`）→ 相对路径 → `{ size, desc? }`（desc 只取 frontmatter，截 60 字；没写 desc 就不输出该字段）
 - 列目录：`fd .diy/knowledge -e md`
 - 搜：`rg <词> .diy/knowledge`
 - 看正文：`read .diy/knowledge/<目录>/<文件>.md`

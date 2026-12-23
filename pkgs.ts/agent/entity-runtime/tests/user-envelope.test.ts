@@ -5,7 +5,7 @@
 // 是它们的字节级 golden，本文件是 diy2 侧的等价断言）。
 //
 // 锁四件事：
-//   a1 · 每条 user 消息都是**合法 YAML**，键序固定 vars → notify → chat
+//   a1 · 每条 user 消息都是**合法 JSON**，键序固定 vars → notify → chat
 //   a3 · chat 项带 `from`（human:<名> / agent:<名>），跨房间带 `chat`
 //   a4 · 机器事件（job-done / compact / 账本）走 notify，**不进 chat**
 //   a2 · 变量增量真的到得了请求体（有变化才注入、没变化不注入空段）
@@ -17,7 +17,6 @@ import { join } from 'node:path';
 import { userEnvelope } from '@diy-agent/context/envelope';
 import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
 import { MockLanguageModelV3 } from 'ai/test';
-import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 import { runAgent } from '@diy-agent/agent';
@@ -99,25 +98,21 @@ async function promptOfRun(messages: Parameters<typeof runAgent>[0]['messages'])
 /**
  * 把模型看到的一条 user 消息解析成对象。
  *
- * **解析成功本身就是 a1 的判据**：不是 YAML 就直接抛（测试变红）。
- * `load` 用的是 js-yaml（仓内 devDependency，diy-app 的 golden 也用它）。
+ * **解析成功本身就是 a1 的判据**：不是合法 JSON 就直接抛（测试变红）。
  */
 function asEnvelope(content: unknown): Record<string, unknown> {
     expect(typeof content).toBe('string');
-    const parsed = load(content as string);
+    const parsed = JSON.parse(content as string) as unknown;
     expect(parsed).toBeTypeOf('object');
     return parsed as Record<string, unknown>;
 }
 
-/** 顶层键出现顺序（只认文档顶格的键） */
+/** 顶层键出现顺序（紧凑 JSON：键序 = Object.keys 顺序） */
 function topKeyOrder(content: string): string[] {
-    return content
-        .split('\n')
-        .map((line) => /^([A-Za-z][A-Za-z0-9_]*):(?:\s|$)/.exec(line)?.[1])
-        .filter((key): key is string => key !== undefined);
+    return Object.keys(JSON.parse(content) as Record<string, unknown>);
 }
 
-describe('a1：每条 user 消息都是合法 YAML，键序固定', () => {
+describe('a1：每条 user 消息都是合法 JSON 信封，键序固定', () => {
     it('chat 段：人说的话能被解析，只有 chat 一个顶层键', async () => {
         const prompt = await promptOfRun([
             { role: 'user', content: promptOf({ text: '看下这个', author: HUMAN }) },
@@ -152,7 +147,7 @@ describe('a1：每条 user 消息都是合法 YAML，键序固定', () => {
         const out = promptOf({ text: '', author: HUMAN, notify: { kind: 'event', text: '账本新增 1 条' } });
         const parsed = asEnvelope(out);
         expect(Object.keys(parsed)).toEqual(['notify']);
-        expect(out).not.toContain('chat:');
+        expect(out).not.toContain('"chat"');
     });
 });
 
@@ -235,7 +230,11 @@ describe('a4：机器事件走 notify，不混进 chat', () => {
 
 describe('a2：变量增量到得了请求体（有变化才注入）', () => {
     it('takeDelta 的文本原样成为一条独立 user 消息；空串不注入', async () => {
-        const deltas = ['vars:\n  task:\n    body: 新正文', '', 'vars:\n  task:\n    body: 又改了'];
+        const deltas = [
+            JSON.stringify({ vars: { task: { body: '新正文' } } }),
+            '',
+            JSON.stringify({ vars: { task: { body: '又改了' } } }),
+        ];
         let at = 0;
         const model = new MockLanguageModelV3({
             provider: 'stub',
@@ -353,8 +352,8 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
         const parts = legacyUserPartsOf('[更早的 2079 条消息已折叠]');
         expect(parts.notify?.[0]?.kind).toBe('compact');
         expect(parts.chat).toBeUndefined();
-        // 必须仍是合法 YAML（模型侧真的会被 load 一次）
-        expect(load(renderParts(parts))).toMatchObject({ notify: [{ kind: 'compact' }] });
+        // 必须仍是合法 JSON（模型侧真的会 parse 一次）
+        expect(JSON.parse(renderParts(parts))).toMatchObject({ notify: [{ kind: 'compact' }] });
     });
 
     it('直接贴上去的错误串 → notify: event（不混进 chat）', async () => {
@@ -367,7 +366,7 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
         const parts = legacyUserPartsOf('把导出修一下');
         expect(parts.chat).toEqual([{ from: 'system:legacy', text: '把导出修一下' }]);
         expect(parts.notify).toBeUndefined();
-        expect(load(renderParts(parts))).toMatchObject({ chat: [{ from: 'system:legacy', text: '把导出修一下' }] });
+        expect(JSON.parse(renderParts(parts))).toMatchObject({ chat: [{ from: 'system:legacy', text: '把导出修一下' }] });
     });
 
     it('载入时真的升级：老条目进 transcript 后是信封（不是裸文本）', async () => {
@@ -390,10 +389,10 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
         const text = JSON.stringify(context);
         expect(text).toContain('system:legacy');
         expect(text).toContain('把导出修一下');
-        // 升级后的那份仍是合法 YAML（模型真的会 load 一次）
+        // 升级后的那份仍是合法 JSON（模型真的会 parse 一次）
         const legacy = context.find((message) => JSON.stringify(message).includes('把导出修一下'));
         const content = legacy === undefined ? '' : String((legacy as { content?: unknown }).content ?? '');
-        expect(load(content)).toMatchObject({ chat: [{ from: 'system:legacy' }] });
+        expect(JSON.parse(content)).toMatchObject({ chat: [{ from: 'system:legacy' }] });
     });
 
     it('verbatim 的 user 消息（vars 增量块）载入时不套信封，原字节不动', async () => {
@@ -477,7 +476,7 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
 });
 
 describe('u93 统一引用 refs 进信封', () => {
-    it('chat[].refs 原样进 YAML；没给 refs 的省略该键（不写空数组）', () => {
+    it('chat[].refs 原样进信封 JSON；没给 refs 的省略该键（不写空数组）', () => {
         const refs = [
             {
                 type: 'requirement' as const,
@@ -489,9 +488,9 @@ describe('u93 统一引用 refs 进信封', () => {
             },
         ];
         const text = promptOf({ text: '看 [#R3 统一引用](ref:requirement:u-1)', author: HUMAN, refs });
-        const parsed = load(text) as { chat: Array<{ refs?: unknown[] }> };
+        const parsed = JSON.parse(text) as { chat: Array<{ refs?: unknown[] }> };
         expect(parsed.chat[0]?.refs).toEqual(refs);
         const plain = promptOf({ text: '没引用', author: HUMAN });
-        expect((load(plain) as { chat: Array<Record<string, unknown>> }).chat[0]?.refs).toBeUndefined();
+        expect((JSON.parse(plain) as { chat: Array<Record<string, unknown>> }).chat[0]?.refs).toBeUndefined();
     });
 });

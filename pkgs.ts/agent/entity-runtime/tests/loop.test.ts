@@ -401,8 +401,8 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         const promptText = JSON.stringify(h.modelCalls[0]!.doStreamCalls[0] ?? {});
         expect(promptText).toContain(LOOP_REPORT_TOOL);
         // 普通对话里开关关着（vars.loop.mode = normal, enabled = false）
-        expect(promptText).toContain('mode: normal');
-        expect(promptText).toContain('enabled: false');
+        expect(promptText).toContain('\\"mode\\":\\"normal\\"');
+        expect(promptText).toContain('\\"enabled\\":false');
         // 调用被拒（开关未开）→ 没有受理、也不会排下一轮
         expect(JSON.stringify(h.items())).toContain('对话模式开关未开启');
         expect(notices(h, 'loop')).toHaveLength(0);
@@ -430,8 +430,8 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(promptText).toContain('写一首曲子');
         expect(promptText).toContain('loop_report');
         // 上下文变量开关：循环轮里 vars.loop = { mode: loop, enabled: true }
-        expect(promptText).toContain('mode: loop');
-        expect(promptText).toContain('enabled: true');
+        expect(promptText).toContain('\\"mode\\":\\"loop\\"');
+        expect(promptText).toContain('\\"enabled\\":true');
         // 首轮结束没报报告：静默退出（exited），不是受阻
         expect(notices(h, 'loop-end')[0]!.data.outcome).toBe('exited');
     });
@@ -610,8 +610,8 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(notices(h, 'loop')).toHaveLength(3);
         expect(notices(h, 'loop')[0]!.data.loop).toMatchObject({ policyId: 'dev-review', round: 1 });
         const promptText = JSON.stringify(h.modelCalls[0]!.doStreamCalls[0] ?? {});
-        expect(promptText).toContain('mode: loop');
-        expect(promptText).toContain('enabled: true');
+        expect(promptText).toContain('\\"mode\\":\\"loop\\"');
+        expect(promptText).toContain('\\"enabled\\":true');
         expect(promptText).toContain('任务：实现 X');
         // 循环结束自动退回普通模式
         expect((await h.chat.loopState())).toEqual({ mode: 'normal', active: false });
@@ -660,8 +660,8 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(notices(h, 'loop')).toHaveLength(3);
         expect(notices(h, 'loop')[0]!.data.loop).toMatchObject({ policyId: 'dev-review', round: 1 });
         const promptText = JSON.stringify(h.modelCalls[1]!.doStreamCalls[0] ?? {});
-        expect(promptText).toContain('mode: loop');
-        expect(promptText).toContain('enabled: true');
+        expect(promptText).toContain('\\"mode\\":\\"loop\\"');
+        expect(promptText).toContain('\\"enabled\\":true');
         expect(promptText).toContain('就 A');
     }, 20_000);
 
@@ -738,8 +738,8 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(h.modelCalls[0]!.doStreamCalls.length).toBe(2);
         // 下一 step 模型看到 vars.loop.enabled=true + 策略首轮指令（带上了开这一轮的任务原文）
         const step1Prompt = JSON.stringify(h.modelCalls[0]!.doStreamCalls[1] ?? {});
-        expect(step1Prompt).toContain('mode: loop');
-        expect(step1Prompt).toContain('enabled: true');
+        expect(step1Prompt).toContain('\\"mode\\":\\"loop\\"');
+        expect(step1Prompt).toContain('\\"enabled\\":true');
         expect(step1Prompt).toContain('帮我做个事');
         // 第 1 轮 loop notice 与这轮同一个 turn；循环结束回普通
         const userItem = h.items().find((item) => item.type === 'chat' && item.data.text === '帮我做个事');
@@ -796,8 +796,8 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(rounds.filter((r) => r.policyId === 'dev-review').map((r) => r.round)).toEqual([1, 2, 3]);
         expect(h.modelCalls).toHaveLength(3);
         const step1Prompt = JSON.stringify(h.modelCalls[0]!.doStreamCalls[1] ?? {});
-        expect(step1Prompt).toContain('mode: loop');
-        expect(step1Prompt).toContain('enabled: true');
+        expect(step1Prompt).toContain('\\"mode\\":\\"loop\\"');
+        expect(step1Prompt).toContain('\\"enabled\\":true');
         expect(step1Prompt).toContain('第 1 轮 · 开发');
     }, 30_000);
 });

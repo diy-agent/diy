@@ -13,7 +13,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { MockLanguageModelV3 } from 'ai/test';
-import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 import { HUMAN, makeChat, waitFor } from './support/harness';
@@ -53,14 +52,21 @@ describe('self 进 vars：只走 user 增量，system 不动', () => {
             messages.filter((m) => m.role === 'system').map((m) => textOf(m.content)).join('\n');
         expect(sysOf(second)).toBe(sysOf(first));
         // 开段时 self 缺席 ⇒ 它绝不冻在 system 快照里
-        expect(sysOf(second)).not.toContain('\n  self:');
+        expect(JSON.stringify((JSON.parse(sysOf(second)) as { vars?: Record<string, unknown> }).vars ?? {})).not.toContain('"self"');
 
         // ② 第二轮确实来了一条 `vars: self` 的 user 增量
         const deltas = second
             .filter((m) => m.role === 'user')
             .map((m) => textOf(m.content))
-            .filter((text) => text.startsWith('vars:'))
-            .map((text) => load(text) as { vars?: Record<string, unknown> });
+            .filter((text) => {
+                try {
+                    const v = JSON.parse(text) as Record<string, unknown>;
+                    return v !== null && typeof v === 'object' && 'vars' in v;
+                } catch {
+                    return false;
+                }
+            })
+            .map((text) => JSON.parse(text) as { vars?: Record<string, unknown> });
         const withSelf = deltas.filter((parsed) => parsed.vars?.['self'] !== undefined);
         expect(withSelf.length).toBeGreaterThan(0);
 

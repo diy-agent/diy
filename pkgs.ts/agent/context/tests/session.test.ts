@@ -30,7 +30,9 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
     it('首轮 open 后，什么都没变 ⇒ step 不产消息（空串）', () => {
         const { ctx } = make();
         const open = ctx.open();
-        expect(open.system).toContain('vars:');
+        const sys = JSON.parse(open.system) as { help?: unknown; vars?: unknown };
+        expect(sys.vars).toBeDefined();
+        expect(sys.help).toBeDefined();
 
         const step = ctx.step();
         expect(step.user).toBe('');
@@ -137,6 +139,8 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
             schema,
             initialSnapshot: snap,
             initialSystem: opened.system,
+            initialPresentation: DEFAULT_PRESENTATION_STRATEGY,
+            initialHelpSig: opened.helpSig,
         });
         expect(resumed.open().system).toBe(opened.system);
         const step = resumed.step();
@@ -161,6 +165,8 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
             schema: changedSchema,
             initialSnapshot: snap,
             initialSystem: opened.system,
+            initialPresentation: DEFAULT_PRESENTATION_STRATEGY,
+            initialHelpSig: opened.helpSig,
         });
         const reopened = resumed.open();
         expect(reopened.system).not.toBe(opened.system);
@@ -197,7 +203,7 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
             schema: described,
         });
         const { system } = ctx.open();
-        const help = system.slice(0, system.indexOf('\nvars:'));
+        const help = JSON.stringify((JSON.parse(system) as { help: unknown }).help);
         expect(help).toContain('任务状态：open / done');
         expect(help).toContain('任务正文（frontmatter 之后的部分）');
         expect(help).toContain('上一步的 token 数');
@@ -243,7 +249,7 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
             schema: described,
         });
         const opened = ctx.open();
-        const helpOf = (text: string): string => text.slice(0, text.indexOf('\nvars:'));
+        const helpOf = (text: string): string => JSON.stringify((JSON.parse(text) as { help: unknown }).help);
 
         ctx.step();
         ctx.commit();
@@ -266,8 +272,9 @@ describe('help 段：system 静态段的字段说明（context / tools / convent
         ];
         const system = createContextSession({ presentation: DEFAULT_PRESENTATION_STRATEGY, providers, schema }).open()
             .system;
+        const help = (JSON.parse(system) as { help: Record<string, unknown> }).help;
         for (const key of ['context', 'tools', 'conventions']) {
-            expect(system).toContain(`\n  ${key}:`);
+            expect(help).toHaveProperty(key);
         }
     });
 });

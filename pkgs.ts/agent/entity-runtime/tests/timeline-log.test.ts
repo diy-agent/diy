@@ -25,14 +25,14 @@ describe('TimelineLog', () => {
         const say = log.append({ kind: 'say', author: HUMAN, text: '麻烦修改 bug' });
         const other = log.append({ kind: 'conclusion', botId: 'bot:b', name: 'cops', text: '缺锁' });
 
-        // 每条 user 消息都是合法 YAML，发言人写在 chat[].from（不是正文前缀）
+        // 每条 user 消息都是合法 JSON 信封，发言人写在 chat[].from（不是正文前缀）
         expect(toMessage(say, 'chat:1')).toEqual({
             role: 'user',
-            content: 'chat:\n  - from: "human:我"\n    text: "麻烦修改 bug"',
+            content: JSON.stringify({ chat: [{ from: 'human:我', text: '麻烦修改 bug' }] }),
         });
         expect(toMessage(other, 'chat:1')).toEqual({
             role: 'user',
-            content: 'chat:\n  - from: agent:cops\n    text: "缺锁"',
+            content: JSON.stringify({ chat: [{ from: 'agent:cops', text: '缺锁' }] }),
         });
     });
 
@@ -50,7 +50,7 @@ describe('TimelineLog', () => {
         const say = log.append({ kind: 'say', author: BOT_A, text: '我看过了' });
         expect(toMessage(say, 'bot:b')).toEqual({
             role: 'user',
-            content: 'chat:\n  - from: agent:diy\n    text: "我看过了"',
+            content: JSON.stringify({ chat: [{ from: 'agent:diy', text: '我看过了' }] }),
         });
     });
 });

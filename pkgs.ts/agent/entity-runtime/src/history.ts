@@ -2572,6 +2572,29 @@ function envelopeTextOf(meta: Record<string, unknown>, prefix: string): string |
     return undefined;
 }
 
+/** 一段 user 正文是哪类信封：现行紧凑 JSON 信封 / legacy YAML 信封 → `vars` / `chat` / `notify` / null */
+function envelopeKindOf(content: string): 'vars' | 'chat' | 'notify' | null {
+    const t = content.trimStart();
+    if (t.startsWith('{')) {
+        try {
+            const v = JSON.parse(t) as unknown;
+            if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+                const obj = v as Record<string, unknown>;
+                if ('chat' in obj) return 'chat';
+                if ('notify' in obj) return 'notify';
+                if ('vars' in obj) return 'vars';
+            }
+        } catch {
+            /* 不是 JSON（用户正文） */
+        }
+        return null;
+    }
+    if (t.startsWith('vars:')) return 'vars';
+    if (t.startsWith('chat:')) return 'chat';
+    if (t.startsWith('notify:')) return 'notify';
+    return null;
+}
+
 function extractMessageParts(raw: unknown, meta: Record<string, unknown>, include: Set<string>): HistoryMessagePart[] {
     const obj = asRecord(raw);
     const role = str(obj['role']) || 'other';
@@ -2579,12 +2602,13 @@ function extractMessageParts(raw: unknown, meta: Record<string, unknown>, includ
     const out: HistoryMessagePart[] = [];
     if (typeof content === 'string') {
         if (content === '') return out;
-        if (content.startsWith('vars:')) {
+        const envKind = envelopeKindOf(content);
+        if (envKind === 'vars') {
             if (include.has('deltas')) out.push({ role, kind: 'delta', text: content });
             return out;
         }
-        if (content.startsWith('chat:') || content.startsWith('notify:')) {
-            const isNotice = content.startsWith('notify:');
+        if (envKind === 'chat' || envKind === 'notify') {
+            const isNotice = envKind === 'notify';
             const pretty = envelopeTextOf(meta, isNotice ? 'notify:' : 'chat:');
             out.push({ role, kind: isNotice ? 'notice' : 'message', text: pretty ?? content });
             return out;

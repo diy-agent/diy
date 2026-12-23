@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { MockLanguageModelV3 } from 'ai/test';
-import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 import { BOT_A, HUMAN, makeChat, waitFor } from './support/harness';
@@ -51,7 +50,7 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         const firstSystem = sysOf(promptMessages(h.modelCalls[0]!));
 
         const persisted = h.store.sessionJournal(BOT_A.id).loadContextState?.();
-        expect(persisted?.system).toContain('vars:');
+        expect(persisted?.system).toContain('"vars":');
         expect(persisted?.snapshot.tree).toBeDefined();
         expect(persisted?.toolsHash).toBeDefined();
 
@@ -69,8 +68,15 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         const deltas = prompt
             .filter((m) => m.role === 'user')
             .map((m) => textOf(m.content))
-            .filter((text) => text.startsWith('vars:'))
-            .map((text) => load(text) as { vars?: Record<string, unknown> });
+            .filter((text) => {
+                try {
+                    const v = JSON.parse(text) as Record<string, unknown>;
+                    return v !== null && typeof v === 'object' && 'vars' in v;
+                } catch {
+                    return false;
+                }
+            })
+            .map((text) => JSON.parse(text) as { vars?: Record<string, unknown> });
         expect(JSON.stringify(deltas)).toContain('重启期间的新决定');
     });
 

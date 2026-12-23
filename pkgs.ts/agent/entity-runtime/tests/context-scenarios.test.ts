@@ -151,17 +151,17 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
         const contains = (text: string): boolean => req.system.includes(text) || body.includes(text);
         expect(contains('规则：改代码先开 worktree')).toBe(true);
         if (strategy === 'envelope-in-system') {
-            expect(req.system).toContain('vars:');
+            expect(req.system).toContain('"vars":');
             expect(req.system).toContain('规则：改代码先开 worktree');
         } else if (strategy === 'help-in-system') {
             expect(req.system).not.toContain('规则：改代码先开 worktree');
             // 首条 user 消息是初始上下文全量（vars）
-            expect(req.bodyTexts[0]).toContain('vars:');
+            expect(req.bodyTexts[0]).toContain('"vars":');
             expect(req.bodyTexts[0]).toContain('规则：改代码先开 worktree');
         } else {
-            expect(req.system).not.toContain('vars:');
-            expect(req.bodyTexts[0]).toContain('help:');
-            expect(req.bodyTexts[0]).toContain('vars:');
+            expect(req.system).not.toContain('"vars":');
+            expect(req.bodyTexts[0]).toContain('"help":');
+            expect(req.bodyTexts[0]).toContain('"vars":');
         }
     });
 

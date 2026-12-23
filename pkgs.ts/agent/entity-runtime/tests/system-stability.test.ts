@@ -295,8 +295,8 @@ describe('任何变量更新都不改写 system（前缀缓存不破）', () => 
         const ctx = make(env);
         const opened = ctx.open();
         // 这三项在 system 里、且不会随任何 step 变化（diy = 进程身份、cwd = 构造参数、uri = spec.id）
-        expect(opened.system).toContain('  diy:');
-        expect(opened.system).toContain('  cwd:');
+        expect(opened.system).toContain('"diy":');
+        expect(opened.system).toContain('"cwd":');
         expect(opened.system).toContain('task:t-1');
         // 它们也不该出现在任何增量里
         expect(ctx.step().user).toBe('');

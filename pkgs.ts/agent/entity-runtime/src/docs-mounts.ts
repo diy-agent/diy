@@ -1,10 +1,11 @@
 // docs-mounts.ts —— 通用文档挂载（2026-12-22 批 10）：把项目目录挂成上下文文档树。
 //
-// 形状（`vars.docs`）：`{ "<挂载根 path>": { "<相对路径>": { size, desc } } }`
-//   · 顶层 key = 挂载根 path（配置里写的原样：`docs` / `.diy/knowledge` / `../x/docs`）
+// 形状（`vars.docs`）：`{ "<挂载根目录 key>": { "<相对路径>": { size, desc? } } }`
+//   · 顶层 key = **从家目录算的目录路径**（`~/git/diy/diy/docs` → `git/diy/diy/docs`；不在家目录下 → 绝对路径）
+//     —— 不取配置里写的 path 原样（那可能是 `docs` 这种单词，要取名、会冲突）；key 直接由解析后的真实目录算出
 //   · 值 = 该目录递归的 md 元数据：相对路径 → `{ size: 字节数, desc: frontmatter 的 desc }`
 //   · 只收 `.md`；跳过 `.` 开头的目录 / 文件；递归全量平铺（不折叠）
-//   · `desc` **只取 frontmatter**，没有就是空串（截 60 字）
+//   · `desc` **只取 frontmatter**（截 60 字）；**没有 desc 就整个字段不输出**（省 token）
 //
 // 默认挂载：**只挂项目 `docs`**（`<项目目录>/docs`，存在才有，不写进配置）。
 // 其余目录（项目 kb `.diy/knowledge`、设备 kb、别的项目 docs…）一律要显式挂：
@@ -33,16 +34,16 @@ export const DOC_MOUNTS_FILE = join('.diy', 'mounts.yaml');
 /** desc 截断长度 */
 const DESC_MAX = 60;
 
-/** 一条 md 的元数据 */
+/** 一条 md 的元数据（`desc` 缺省 = 没有 frontmatter desc，字段整个不输出） */
 export interface DocMeta {
     readonly size: number;
-    readonly desc: string;
+    readonly desc?: string;
 }
 
 /** 一棵文档树：相对路径（posix）→ 元数据 */
 export type DocTree = Record<string, DocMeta>;
 
-/** `vars.docs` 的值：挂载根 path → 文档树 */
+/** `vars.docs` 的值：挂载根目录 key（家目录相对路径）→ 文档树 */
 export type DocsMountsValue = Record<string, DocTree>;
 
 /** 一个挂载根（解析后的真实目录） */
@@ -100,8 +101,23 @@ export function writeDocMountPaths(projectDir: string, paths: readonly string[])
 export function resolveDocMountPath(projectDir: string, path: string): string {
     if (path === '~') return homedir();
     if (path.startsWith('~/')) return join(homedir(), path.slice(2));
-    if (isAbsolute(path)) return path;
+    if (isAbsolute(path)) return resolve(path);
     return resolve(expandHome(projectDir), path);
+}
+
+/**
+ * 挂载根在 `vars.docs` 里的 key：**从家目录算的相对路径**（posix；`~/git/diy/diy/docs` → `git/diy/diy/docs`）。
+ *
+ * 为什么不用配置里写的 path 原样（2026-12-23 用户）：写 `docs` 这种单词要单独取名、随时加目录会冲突；
+ * 用「真实目录相对家目录的路径」——自动、唯一、看得出是哪个目录。家目录本身 → `~`；不在家目录下 → 绝对路径。
+ */
+export function docMountKeyOf(dir: string): string {
+    const home = homedir();
+    const abs = resolve(dir);
+    if (abs === home) return '~';
+    const rel = relative(home, abs);
+    if (rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)) return rel.split(sep).join('/');
+    return abs;
 }
 
 /**
@@ -183,7 +199,9 @@ export function docTreeOf(dir: string): DocTree | undefined {
         } catch {
             /* 读不到就当 0 字节 */
         }
-        out[rel] = { size, desc: descOf(join(dir, rel)) };
+        const desc = descOf(join(dir, rel));
+        // 没有 desc 就不写这个字段（2026-12-23 用户：空 desc 白占 token）
+        out[rel] = desc === '' ? { size } : { size, desc };
     }
     return out;
 }
@@ -194,14 +212,17 @@ export function docsMountsValue(projectDir: string): DocsMountsValue | undefined
     for (const mount of docMountsOf(projectDir)) {
         const tree = docTreeOf(mount.dir);
         if (tree === undefined) continue;
-        out[mount.path] = tree;
+        out[docMountKeyOf(mount.dir)] = tree;
     }
     return Object.keys(out).length === 0 ? undefined : out;
 }
 
 /** 挂载根列表（给人看 / CLI / UI 用）：含目录是否存在、文档数 */
 export interface DocMountInfo {
+    /** 配置里写的 path（CLI / UI 删改挂载用它） */
     readonly path: string;
+    /** 上下文 `vars.docs` 里的顶层 key（家目录相对路径） */
+    readonly key: string;
     readonly dir: string;
     readonly isDefault: boolean;
     readonly exists: boolean;
@@ -213,6 +234,7 @@ export function docMountInfos(projectDir: string): DocMountInfo[] {
         const tree = docTreeOf(mount.dir);
         return {
             path: mount.path,
+            key: docMountKeyOf(mount.dir),
             dir: mount.dir,
             isDefault: mount.isDefault,
             exists: existsSync(mount.dir),

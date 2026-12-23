@@ -48,6 +48,8 @@ export type { BotOutcome } from '@diy-agent/protocol';
 /** 项目文档挂载的一根（`docs.*` 的项；与服务端 `DocMountInfo` 同形） */
 export interface DocMountInfo {
     readonly path: string;
+    /** `vars.docs` 里的顶层 key（家目录相对路径） */
+    readonly key: string;
     readonly dir: string;
     readonly isDefault: boolean;
     readonly exists: boolean;

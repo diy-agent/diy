@@ -15,10 +15,10 @@ export const WIRE_ENCODING = {
     envelope: 'help+vars',
     /** 变化：单元级增量（role:user 的 `vars:` 段 + 必要时全量 snapshot） */
     delta: 'path-patch',
-    /** 渲染格式：整份 YAML（不再套自创 XML 外壳；树形结构天然表达 path 归属） */
-    format: 'yaml',
-    /** 多行文本（模版产出）用 YAML 块标量 */
-    multiline: 'block-scalar',
+    /** 渲染格式：**紧凑 JSON**（单行、无缩进；2026-12-23 用户裁：YAML 多 10% token；YAML 只留给页面展示） */
+    format: 'json',
+    /** 多行文本（模版产出）用 JSON 字符串转义（`\n`） */
+    multiline: 'json-escape',
     /** hash 口径 */
     hash: 'sha256(canonical-json)',
 } as const;
