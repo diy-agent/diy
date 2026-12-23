@@ -10,7 +10,9 @@
 //   --prepare-only  在 <pkg>/dist/ 生成发行版 package.json（不含 private）
 //   默认            先生成，再 `npm publish <pkg>/dist`
 //
-// 用法：node scripts/npm-publish.mjs <pkgDir> [--prepare-only] [--dry-run] [--out=dist]
+// 用法：node scripts/npm-publish.mjs <pkgDir> [--prepare-only] [--dry-run] [--out=<dir>] [--tag <t>] [--version <v>]
+//   `--version` 只改发行物（dist/package.json），不动仓内 package.json；`--tag` 选 dist-tag（canary / next）。
+//   版本覆盖（连同内部依赖重写）也可由 env `DIY_PUBLISH_VERSION_OVERRIDES`（JSON：包名→版本）传入（release canary 用）。
 //
 // 约定（脚本假设，见各包 tsconfig.build.json）：
 //   * `tsc -p tsconfig.build.json` 的 rootDir = src、outDir = dist（2026-11-15 起**所有**包都是
@@ -21,16 +23,29 @@
 // 认证 / registry / 内部依赖版本都在 ./npm-publish-common.mjs（与 app 发布共用一份）。
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { publishDir, releaseManifest, workspacePackages } from './npm-publish-common.mjs';
+import {
+    loadVersionOverrides,
+    overrideVersions,
+    publishDir,
+    releaseManifest,
+    workspacePackages,
+} from './npm-publish-common.mjs';
 import { REPO_ROOT } from './workspace-dirs.mjs';
 
 const args = process.argv.slice(2);
-const outFlag = args.find((a) => a.startsWith('--out='));
-const outName = outFlag ? outFlag.slice('--out='.length) : 'dist';
+/** 取值（同时认 `--x v` 与 `--x=v`：只认等号会把值静默当缺省） */
+const opt = (name, fallback) => {
+    const eq = args.find((a) => a.startsWith(`--${name}=`));
+    if (eq) return eq.slice(name.length + 3);
+    const i = args.indexOf(`--${name}`);
+    return i >= 0 && args[i + 1] !== undefined ? args[i + 1] : fallback;
+};
+const VALUE_OPTS = new Set(['--out', '--tag', '--version']);
+const outName = opt('out', 'dist');
 const flags = new Set(args.filter((a) => a.startsWith('-')));
-const pkgDirArg = args.find((a) => !a.startsWith('-'));
+const pkgDirArg = args.find((a, i) => !a.startsWith('-') && !VALUE_OPTS.has(args[i - 1] ?? ''));
 if (!pkgDirArg) {
-    console.error('用法: node scripts/npm-publish.mjs <pkgDir> [--prepare-only] [--dry-run] [--out=<dir>]');
+    console.error('用法: node scripts/npm-publish.mjs <pkgDir> [--prepare-only] [--dry-run] [--out=<dir>] [--tag <t>] [--version <v>]');
     process.exit(2);
 }
 
@@ -96,8 +111,10 @@ if (existsSync(skillsDir)) {
 // 仓根**不能**用 `path.resolve(pkgDir, '../..')` 推：##512 把包布局改成 pkgs.ts/<组>/<包>（两层）后，
 // 那个表达式对 pkgs.ts/agent/session 得到的是 pkgs.ts —— 于是 versions 为空，任何 `@diy-agent/*`
 // 依赖都报「在仓内找不到对应 workspace 包」（2026-11-10 发布就倒在这里）。用唯一口径 REPO_ROOT。
-const versions = workspacePackages(REPO_ROOT);
+const versions = overrideVersions(workspacePackages(REPO_ROOT), loadVersionOverrides());
 const out = releaseManifest(pkg, versions);
+const versionOverride = opt('version', undefined);
+if (versionOverride) out.version = versionOverride;
 const rootEntry = distExports['.'];
 out.main = rootEntry.default;
 out.types = rootEntry.types;
@@ -116,4 +133,4 @@ if (!existsSync(outFile) || readFileSync(outFile, 'utf8') !== nextText) {
 }
 
 if (flags.has('--prepare-only')) process.exit(0);
-publishDir(distDir, { dryRun: flags.has('--dry-run') });
+publishDir(distDir, { dryRun: flags.has('--dry-run'), tag: opt('tag', undefined) });

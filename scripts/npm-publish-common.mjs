@@ -74,6 +74,26 @@ function alreadyPublished(name, version) {
     }
 }
 
+/**
+ * 发行版本覆盖（canary 等预发布用）：env `DIY_PUBLISH_VERSION_OVERRIDES` = JSON 对象（包名 → 版本）。
+ * 只影响发行物：仓内 package.json 不改；内部依赖范围按覆盖后的版本重写（`^<覆盖版本>`）。
+ * @returns {Map<string, string>} 包名 → 覆盖版本
+ */
+export function loadVersionOverrides(raw = process.env.DIY_PUBLISH_VERSION_OVERRIDES) {
+    if (!raw) return new Map();
+    const obj = JSON.parse(raw);
+    return new Map(Object.entries(obj));
+}
+
+/** 把版本覆盖套进 workspacePackages 的结果（只改仓内确实存在的包） */
+export function overrideVersions(versions, overrides) {
+    for (const [name, version] of overrides ?? []) {
+        const local = versions.get(name);
+        if (local) versions.set(name, { ...local, version });
+    }
+    return versions;
+}
+
 /** 仓内所有 workspace 包：包名 → { version, dir }（pkgs.ts/** 与 apps/*） */
 export function workspacePackages(root) {
     const out = new Map();

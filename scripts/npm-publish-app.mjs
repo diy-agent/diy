@@ -26,7 +26,7 @@
 //   node scripts/npm-publish-app.mjs <appDir> [--prepare-only] [--dry-run] [--tag <t>] [--version <v>]
 import { chmodSync, cpSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { publishDir, releaseManifest, workspacePackages } from './npm-publish-common.mjs';
+import { publishDir, releaseManifest, workspacePackages, loadVersionOverrides, overrideVersions } from './npm-publish-common.mjs';
 import { PUBLISH_TARGETS } from './publish-targets.mjs';
 import { REPO_ROOT } from './workspace-dirs.mjs';
 
@@ -79,7 +79,7 @@ for (const entry of Object.values(pkg.bin ?? {})) {
 }
 
 // 同 npm-publish.mjs：仓根用唯一口径 REPO_ROOT，不靠 `../..` 推（##512 两层布局后不可靠）
-const versions = workspacePackages(REPO_ROOT);
+const versions = overrideVersions(workspacePackages(REPO_ROOT), loadVersionOverrides());
 const manifest = releaseManifest(pkg, versions);
 if (electronShell) {
     manifest.main = './build/prod/main/index.mjs';

@@ -16,17 +16,21 @@
 //       [--only a,b]       只 bump 这几个（仓相对目录或包名）
 //       [--set 包=版本]    指定成品版本（不跑 bump 算法），可与 --only 混用
 //       [--dry-run]        只打印将改什么，不落盘
+//   node scripts/release.mjs canary [--only a,b] [--all] [--id <标识>] [--dry-run] [--skip-build]
+//       手动发 canary 测试版（给其他机器测，不随 merge main 自动发）：
+//       版本 = `<仓内版本>-canary.<git 短 sha>`（只改发行物，不动仓内 package.json），
+//       npm dist-tag = `canary`（不占 latest）；缺省 = 两个 app + 本次改动的库包（相对 main）。
 //   node scripts/release.mjs self-test                   纯逻辑自检
 //
 // 边界：**只改文件、不提交、不打 tag、不发包**。理由：版本号是人对外的承诺，交给 git
 // review 一眼看得见；发布仍走 ./sha.sh publish（它自己会 build + 比对 registry 跳过同版本）。
 import { execFile, execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { REGISTRY } from './npm-publish-common.mjs';
-import { PUBLISH_TARGETS } from './publish-targets.mjs';
+import { PUBLISH_APPS, PUBLISH_TARGETS } from './publish-targets.mjs';
 import { REPO_ROOT, workspaceDirs } from './workspace-dirs.mjs';
 
 const execFileP = promisify(execFile);
@@ -54,6 +58,31 @@ export function followRange(range, oldVersion, newVersion) {
     const bare = prefix ? range.slice(1) : range;
     if (bare !== oldVersion) return null; // `*` / `file:…` / 区间（`>=1 <2`）都不归 bump 管
     return `${prefix}${newVersion}`;
+}
+
+/**
+ * canary 版本号：`0.1.2` + `abc1234` → `0.1.2-canary.abc1234`（SemVer 预发布语法，数字无前导零）。
+ * 标识只能含 [0-9A-Za-z-]，可点分多段 —— 它同时也是 npm 上区一分文件的依据。
+ */
+export function canaryVersion(version, id) {
+    if (typeof id !== 'string' || !/^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$/.test(id)) {
+        throw new Error(`canary 标识不合法（只许字母数字、- 与点分，非空）：${JSON.stringify(id)}`);
+    }
+    return `${version}-canary.${id}`;
+}
+
+/** 文件路径 → 所属包目录（最长前缀匹配；不属于任何包目录的文件忽略，返回排序后的目录列表） */
+export function matchPackageDirs(files, dirs) {
+    const out = new Set();
+    for (const file of files) {
+        const norm = file.replace(/^\.\//, '');
+        let best = null;
+        for (const dir of dirs) {
+            if ((norm === dir || norm.startsWith(`${dir}/`)) && (!best || dir.length > best.length)) best = dir;
+        }
+        if (best) out.add(best);
+    }
+    return [...out].sort();
 }
 
 /** 在 lock 文本里把某 workspace 目录条目的 version 改掉（该锁文件是按 2 空格序列化的，可解析后写回） */
@@ -222,6 +251,110 @@ function bump(kind, { only, sets, dryRun }) {
     console.log('下一步：./sha.sh build && ./sha.sh publish --dry-run（先演练一遍）→ ./sha.sh publish → git commit');
 }
 
+// ── canary 发布（给其他机器测试用；手动按需触发，不随 merge main 自动发）────────────
+
+const gitOut = (args) => {
+    try {
+        return execFileSync('git', args, { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
+    } catch {
+        return '';
+    }
+};
+
+function readTarget(dir, kind) {
+    const pkg = readJson(path.join(REPO_ROOT, dir, 'package.json'));
+    return { dir, kind, name: pkg.name, version: pkg.version };
+}
+
+function allPublishTargets() {
+    return [
+        ...PUBLISH_TARGETS.filter((dir) => existsSync(path.join(REPO_ROOT, dir, 'package.json'))).map((d) =>
+            readTarget(d, 'lib'),
+        ),
+        ...PUBLISH_APPS.filter((dir) => existsSync(path.join(REPO_ROOT, dir, 'package.json'))).map((d) =>
+            readTarget(d, 'app'),
+        ),
+    ];
+}
+
+/** 相对 main（merge-base）的变化文件 + 未跟踪文件（工作区/分叉上的改动都算） */
+function changedFilesSinceMain() {
+    const files = new Set();
+    const main = gitOut(['rev-parse', '--verify', '--quiet', 'main']);
+    const base = main ? gitOut(['merge-base', 'HEAD', 'main']) || main : 'HEAD';
+    for (const line of gitOut(['diff', '--name-only', base]).split('\n')) {
+        if (line.trim()) files.add(line.trim());
+    }
+    for (const line of gitOut(['ls-files', '--others', '--exclude-standard']).split('\n')) {
+        if (line.trim()) files.add(line.trim());
+    }
+    return [...files];
+}
+
+/** 选 canary 目标：--only 指定；--all 全量；缺省 = 两个 app + 相对 main 改过的库包 */
+function selectCanaryTargets({ only, all }) {
+    const targets = allPublishTargets();
+    const byDir = new Map(targets.map((t) => [t.dir, t]));
+    const byName = new Map(targets.map((t) => [t.name, t]));
+    if (only.length) {
+        return only.map((raw) => {
+            const t = byDir.get(raw) ?? byName.get(raw);
+            if (!t) throw new Error(`--only 里找不到可发布目标：${raw}（写仓相对目录或包名）`);
+            return t;
+        });
+    }
+    if (all) return targets;
+    const libs = targets.filter((t) => t.kind === 'lib');
+    const apps = targets.filter((t) => t.kind === 'app');
+    // 只算会影响发布物的改动：文档（*.md）与测试（tests/ 或 test/）不算
+    const relevant = changedFilesSinceMain().filter((f) => !/\.md$/.test(f) && !/(^|\/)tests?\//.test(f));
+    const changed = new Set(matchPackageDirs(relevant, libs.map((t) => t.dir)));
+    return [...libs.filter((t) => changed.has(t.dir)), ...apps];
+}
+
+/** 各 app 的「出构建产物」子命令（缺省 sha.sh build） */
+const APP_BUILD_CMD = { 'pkgs.ts/app/diy': 'bundle' };
+
+function runCmd(cmd, args, env) {
+    console.log(`\n▶ ${cmd} ${args.join(' ')}`);
+    execFileSync(cmd, args, { cwd: REPO_ROOT, stdio: 'inherit', env });
+}
+
+function canary({ only, all, dryRun, skipBuild, id }) {
+    const targets = selectCanaryTargets({ only, all });
+    if (!targets.length) {
+        console.log('没有要发的目标（可用 --only / --all 指定）');
+        return;
+    }
+    const tagId = id ?? (gitOut(['rev-parse', '--short=7', 'HEAD']) || 'local');
+    const versions = new Map(targets.map((t) => [t.name, canaryVersion(t.version, tagId)]));
+    console.log(`canary 发布（id=${tagId}，dist-tag=canary${dryRun ? '，dry-run' : ''}）：`);
+    for (const t of targets) console.log(`  ${t.name}  ${t.version} → ${versions.get(t.name)}  (${t.dir})`);
+
+    // 版本覆盖走环境变量：只影响发行物与内部依赖范围，不动仓内 package.json
+    const env = { ...process.env, DIY_PUBLISH_VERSION_OVERRIDES: JSON.stringify(Object.fromEntries(versions)) };
+    if (!skipBuild) {
+        if (targets.some((t) => t.kind === 'lib')) {
+            runCmd('node', ['scripts/gen-tsconfig-build-all.mjs'], env);
+            runCmd('npx', ['tsc', '-b', 'build/tsconfig.build-all.json'], env);
+        }
+        for (const t of targets.filter((x) => x.kind === 'app')) {
+            runCmd('bash', [path.join(t.dir, 'sha.sh'), APP_BUILD_CMD[t.dir] ?? 'build'], env);
+        }
+    }
+    for (const t of targets) {
+        const args =
+            t.kind === 'app'
+                ? ['scripts/npm-publish-app.mjs', t.dir, '--tag', 'canary', '--version', versions.get(t.name)]
+                : ['scripts/npm-publish.mjs', t.dir, '--tag', 'canary', '--version', versions.get(t.name)];
+        if (dryRun) args.push('--dry-run');
+        runCmd('node', args, env);
+    }
+    const appNames = targets.filter((t) => t.kind === 'app').map((t) => t.name);
+    console.log(`\n✓ canary 完成：${targets.length} 个包 → dist-tag canary`);
+    for (const name of appNames) console.log(`  其他机器测试：npm i -g ${name}@canary`);
+}
+
 // ── 自检 ────────────────────────────────────────────────────────────────────
 
 function selfTest() {
@@ -244,7 +377,24 @@ function selfTest() {
     bumpLock(lock, ['pkgs.ts/a', 'nope/z'], new Map([['pkgs.ts/a', '0.1.1'], ['nope/z', '9.9.9']]));
     eq(lock.packages['pkgs.ts/a'].version, '0.1.1', 'lock 条目跟随');
     eq(lock.packages['nope/z'], undefined, 'lock 里没有的目录不凭空造');
-    console.log('✓ release.mjs 自检通过（13 例）');
+    eq(canaryVersion('0.1.2', 'abc1234'), '0.1.2-canary.abc1234', 'canary 版本号');
+    eq(canaryVersion('0.0.4', '20261223-1'), '0.0.4-canary.20261223-1', 'canary 标识可含连字符');
+    let threw = false;
+    try {
+        canaryVersion('0.1.2', 'bad id');
+    } catch {
+        threw = true;
+    }
+    eq(threw, true, 'canary 标识非法要报错');
+    eq(
+        matchPackageDirs(
+            ['pkgs.ts/app/diy2-runtime/src/a.ts', 'docs/x.md', 'pkgs.ts/app/diy/src/index.ts'],
+            ['pkgs.ts/app/diy2-runtime', 'pkgs.ts/app/diy', 'apps/diy2'],
+        ),
+        ['pkgs.ts/app/diy', 'pkgs.ts/app/diy2-runtime'],
+        '文件→包目录（最长前缀）',
+    );
+    console.log('✓ release.mjs 自检通过（17 例）');
 }
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
@@ -266,15 +416,26 @@ const sets = new Map(
     }),
 );
 
+const USAGE = `用法：./sha.sh release <子命令>
+  status                                    本地版本 vs registry（谁还没发）
+  bump patch|minor|major [--only a,b] [--set 包=版本] [--dry-run]   改版本（不提交/不发包）
+  canary [--only a,b] [--all] [--id <标识>] [--dry-run] [--skip-build]
+                                            手动发 canary 测试版到 dist-tag canary（不占 latest）
+  self-test                                 纯逻辑自检`;
+
 try {
     if (cmd === 'status') await status();
     else if (cmd === 'self-test') selfTest();
+    else if (cmd === 'help' || cmd === '--help' || cmd === '-h') console.log(USAGE);
     else if (cmd === 'bump') {
         const kind = argv[1];
         if (!['patch', 'minor', 'major'].includes(kind)) throw new Error('用法：release bump patch|minor|major');
         bump(kind, { only, sets, dryRun });
+    } else if (cmd === 'canary') {
+        const id = valuesOf('id')[0];
+        canary({ only, all: argv.includes('--all'), dryRun, skipBuild: argv.includes('--skip-build'), id });
     } else {
-        console.error('用法：node scripts/release.mjs status | bump patch|minor|major [--only a,b] [--set 包=版本] [--dry-run] | self-test');
+        console.error(USAGE);
         process.exit(2);
     }
 } catch (err) {

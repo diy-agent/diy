@@ -80,6 +80,11 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 - 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用；别在文档里抄包名）（应用不在这个清单里，见下面 app publish）。
 - **改版本**：`./sha.sh release status`（本地 vs registry）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（改包版本 + 同步内部依赖范围 + `package-lock.json` + sync 印记；**不提交、不发包**）——见 `scripts/release.mjs`。
+- **canary 测试版（手动，按需给其他机器测）**：`./sha.sh release canary [--only a,b] [--all] [--id <标识>] [--dry-run] [--skip-build]`
+  · 只在需要别的机器测试时手动跑，**不随 merge main 自动发**；
+  · 版本号 = `<仓内版本>-canary.<git 短 sha>`，`npm dist-tag = canary`（不占 `latest`），只改发行物、不动仓内 `package.json`；
+  · 缺省发两个 app（`@diy-agent/app-diy2`、`@diy-agent/diy`）+ 相对 `main` 改过的库包（忽略文档/测试）；
+  · 其他机器：`npm i -g @diy-agent/diy@canary`（或 `@diy-agent/app-diy2@canary`）。
 - 能力包 publish = `tsc -p tsconfig.build.json` + `scripts/npm-publish.mjs`：在 `dist/` 生成发行版 `package.json`（`exports` 指 `*.js` + `.d.ts`）→ `npm publish dist`。**产物目录只有 `build/` 与 `dist/` 两种**（2026-11-15 起老包的 `lib/` 也迁完了；`.gitignore` 不再拦 `lib/`，落错地方会以未跟踪文件露出来）。
 - app publish = `node scripts/npm-publish-app.mjs <appDir>`：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`）。
   · 服务端 app（`apps/diy2`）：`build/prod/{web,server,cli}`，`bin/` 是 node CLI。
