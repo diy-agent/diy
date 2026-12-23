@@ -131,7 +131,9 @@ export function resolveInternalDeps(deps, versions) {
         if (!wildcard && range !== `^${local.version}` && range !== local.version) {
             console.log(`  · ${name}: 仓内写的是 ${range}，按仓内版本改成 ^${local.version}`);
         }
-        out[name] = `^${local.version}`;
+        // 预发布版本（canary / next 等含 `-`）必须精确 pin：`^0.0.4-canary.x` 包含更高的正式版 0.0.4，
+        // 安装时会挑到正式版而不是预发布版
+        out[name] = local.version.includes('-') ? local.version : `^${local.version}`;
     }
     return out;
 }
