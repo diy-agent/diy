@@ -102,6 +102,7 @@ import type { TurnUsageTotal } from '@diy-agent/agent/session-journal';
 import { loadMountedIds, saveMountedIds } from './mount-store';
 import { registerSkillNamespace } from './skill-mount';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
+import { A2UI_COMPOSER_HINT, A2UI_COMPOSER_SYSTEM_NOTE, a2uiModeFromEnv, type A2uiMode } from './a2ui-mode';
 import {
     envelopeHint,
     promptReminder,
@@ -476,6 +477,8 @@ export function chatToolsHint(input: {
     remindMode: RemindMode;
     jobsEnabled: boolean;
     visionAvailable: boolean;
+    /** 缺省读 DIY_A2UI_MODE；测试可直接指定。 */
+    a2uiMode?: A2uiMode;
 }): Record<string, string> {
     const out: Record<string, string> = {};
     // 任务房间才有账本树。三处提醒的开关在 `requirements-remind.ts`（实验用 `DIY2_REQUIREMENTS_REMIND`
@@ -488,7 +491,8 @@ export function chatToolsHint(input: {
             '当前没有可用视觉模型：不要声称看过图片；用户发来附件时，如实说明无法读取，' +
             '让对方用文字描述或配置 visionModel。';
     }
-    out['a2ui'] = A2UI_HINT_BODY.trim();
+    out['a2ui'] =
+        (input.a2uiMode ?? a2uiModeFromEnv()) === 'off' ? A2UI_HINT_BODY.trim() : A2UI_COMPOSER_HINT.trim();
     return out;
 }
 
@@ -2181,7 +2185,9 @@ export class BotRuntime {
         const draftText = options.draftText?.trim() ?? '';
         const systemContext = context?.system ?? '';
         const toolsHint = this.hasTools ? this.toolsHint(bot.id) : undefined;
+        const systemNote = a2uiModeFromEnv() === 'composer' ? A2UI_COMPOSER_SYSTEM_NOTE : undefined;
         const system = instructionsOf({
+            ...(systemNote === undefined ? {} : { systemNote }),
             ...(systemContext === '' ? {} : { systemContext }),
             ...(toolsHint === undefined ? {} : { toolsHint }),
         });
@@ -2971,6 +2977,7 @@ export class BotRuntime {
             ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
             ...(tools === undefined ? {} : { tools }),
             ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),
+            ...(a2uiModeFromEnv() === 'composer' ? { systemNote: A2UI_COMPOSER_SYSTEM_NOTE } : {}),
             ...(context === null
                 ? {}
                 : {
