@@ -46,7 +46,9 @@ import {
 } from '@ai-sdk/openai-compatible/internal';
 
 import {
+    batchFlowView,
     mentionsOf,
+    statusWithFlow,
     stripMentionLinks,
     type ChatSkillRef,
     type ChatMentionRef,
@@ -2472,6 +2474,7 @@ export class BotRuntime {
         requirements: readonly RequirementRecord[],
         batches: readonly BatchRecord[],
         lastHuman: number,
+        flows?: FlowsConfig,
     ): RemindState {
         // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(chatId)` 把房间**全部**消息读出来
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
@@ -2491,12 +2494,24 @@ export class BotRuntime {
             (max, requirement) => (requirement.updatedAt > max ? requirement.updatedAt : max),
             0,
         );
+        // 批 22 / u74：flow 还没走完的批点名当前步（提醒去推 flow，不是等验收）
+        const flowPending = unfinished
+            .map((batch) => ({ batch, view: batchFlowView(flows, batch) }))
+            .filter(({ view }) => view.flow !== null && !view.done)
+            .map(({ batch, view }) => ({
+                id: batch.id,
+                step:
+                    view.current === null
+                        ? ''
+                        : (view.steps.find((step) => step.id === view.current)?.title ?? view.current),
+            }));
         return {
             empty: false,
             humanSince: lastHuman > lastRequirementAt,
             waiting,
             inProgress,
             openCount,
+            ...(flowPending.length === 0 ? {} : { flowPending }),
         };
     }
 
@@ -2601,13 +2616,19 @@ export class BotRuntime {
         this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
         if (this.deps.spec.type !== 'task') return;
         const requirements = await this.deps.store.listRequirements(this.id);
-        const batches = await this.deps.store.listBatches(this.id);
+        const rawBatches = await this.deps.store.listBatches(this.id);
         const lastHuman = await this.deps.store.lastHumanChatAt(this.id);
         const flows = this.deps.flows?.();
+        // 批 22 / u74：批状态接上 flow（flow 没走完 → 进行中）—— 上下文与提醒看同一份，
+        // 否则 hint 会把 flow 没走完的批说成「等你验收」（2026-12-23 lab 真踩过：模型照 hint 答了待验收）
+        const batches = rawBatches.map((batch) => {
+            const status = statusWithFlow(batch.status, batchFlowView(flows, batch));
+            return status === batch.status ? batch : { ...batch, status };
+        });
         this.requirementsContextCache = { requirements, batches, ...(flows === undefined ? {} : { flows }) };
         this.requirementsHintCache = envelopeHint(
             this.remindMode,
-            this.requirementsRemindStateOf(requirements, batches, lastHuman),
+            this.requirementsRemindStateOf(requirements, batches, lastHuman, flows),
         );
     }
 

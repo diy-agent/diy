@@ -112,10 +112,10 @@ export function batchTools(host: RequirementHost): ToolSet {
                 '**人的修改要求（notes）**：人写在批上的修改要求 `state: "todo"` 归你改；改完 `action: "reply"`（`noteId` + 「改在哪」）盖章。',
                 '',
                 '`action`：',
-                '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）；可带 `type`（批次类型，如 dev / bug / chat，不传用缺省 dev）。',
+                '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）；可带 `type`（批次类型，如 dev / bug / chat，不传用缺省 dev —— dev / bug 带 flow 步骤，一次性 / 非仓库 / 不用提交的活选 `chat` 无 flow；人也能在批卡上换类型）。',
                 '· `update` —— 改这批的字段（`title` / `type` / `requirements` / `plan` / `todos` / `git`）；`git` 是**现场列表**（每项 `worktree` / `branch` / `pr`，可多条跨仓库；传了整列替换）；',
                 '· `step`   —— 把 flow 的**当前步**标完成（`step` = 当前步 id；只能按顺序推进，跳步会报错）；有 flow 的批必须全部步骤 done 才能验收，按步骤 hint 推进；',
-                '· `reject` —— **打回**到某个阶段（`to` = 目标步骤 id，可带 `reason`）：一次调用把 `to` 及之后的勾全部清掉（级联），并记下这次打回（时间 / 从哪步 / 到哪步 / 原因）；要回退用这个，不要逐步 `step`；',
+                '· `reject` —— **打回**到某个更早的阶段（`to` = 目标步骤 id，只能选**当前步之前**的；flow 全 done 时任意步；可带 `reason`）：一次调用把 `to` 及之后的勾全部清掉（级联），并记下这次打回（时间 / 从哪步 / 到哪步 / 原因）；要回退用这个，不要逐步 `step`；',
                 '· `reply`  —— 回应人写的修改要求：`noteId` + 一句「改在哪」；',
                 '· `close`  —— 取消这批（成员留在批上不动）。',
                 '· `restore`—— 恢复取消的批（要 `batch`，成员原样还在）。',
@@ -152,7 +152,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                     )
                     .optional()
                     .describe('这批活落在哪些 git 现场（每项 worktree / branch / pr，可多条；整列替换）'),
-                type: z.string().optional().describe('批次类型 id（type 名，如 dev / bug / chat；create 不传 = 缺省 dev）'),
+                type: z.string().optional().describe('批次类型 id（如 dev / bug / chat；create 不传 = 缺省 dev）。dev / bug 带 flow；一次性 / 非仓库 / 不用提交的活选 chat（无 flow）；人也能在批卡上换类型'),
                 step: z.string().optional().describe('`step` 用：要标的 flow 当前步 id（步骤清单见回包 flow.steps）'),
                 done: z.boolean().optional().describe('`step` 用：只许 true / 缺省（回退 / 打回用 action=reject）'),
                 to: z.string().optional().describe('`reject` 用：打回到哪个步骤 id（flow.steps 里的，如 dev）'),

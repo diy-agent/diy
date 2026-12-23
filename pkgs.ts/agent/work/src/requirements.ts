@@ -497,7 +497,8 @@ export interface BatchContextValue {
     flow?: {
         id: string;
         name: string;
-        steps: Array<{ id: string; title: string; done: boolean }>;
+        /** 每步的判定提示（模板里写的 hint；模型靠它知道这一步要做到啥） */
+        steps: Array<{ id: string; title: string; done: boolean; hint?: string }>;
         current: string | null;
         done: boolean;
         /** 最近一次打回（没打过 = 不带此键） */
@@ -548,7 +549,12 @@ function batchContextValue(
                   flow: {
                       id: view.flow.id,
                       name: view.flow.name,
-                      steps: view.steps.map((step) => ({ id: step.id, title: step.title, done: step.done })),
+                      steps: view.steps.map((step) => ({
+                          id: step.id,
+                          title: step.title,
+                          done: step.done,
+                          ...(step.hint === undefined ? {} : { hint: step.hint }),
+                      })),
                       current: view.current,
                       done: view.done,
                       ...(view.reject === undefined ? {} : { reject: view.reject }),

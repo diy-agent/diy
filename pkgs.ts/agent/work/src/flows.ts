@@ -22,6 +22,7 @@ export {
     nextFlowState,
     parseFlowsConfig,
     rejectFlowState,
+    rejectTargets,
     statusWithFlow,
 } from '@diy-agent/protocol';
 export type { BatchFlowFacts, BatchStatus, FlowRejectRecord } from '@diy-agent/protocol';

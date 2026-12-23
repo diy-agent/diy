@@ -37,8 +37,10 @@ updated: 2026-12-23
 - `requirement_drop({ ids, reason })`：一次删多条（从所在批移走 + journal 记原因）。
 - `batch({ action })`：`create` / `update` / `step`（把 flow **当前步**标完成：`step` = 当前步 id，只能按顺序推进）/ `reject`（**打回**到某阶段：`to` = 目标步骤 id，可带 `reason`）/ `reply`（给人提的修改要求盖章）/ `close`（取消）/ `restore`（恢复取消的批）。
   - `create` 可带 `type`（缺省 `dev`）；`update` 可改 `type`；新批未指定类型默认需求开发（`dev`）。
+  - 选类型（批 22 / u75）：`dev` / `bug` 带 flow 步骤（要提交 / PR / 合入）；**一次性、非仓库（如 /tmp 下写脚本）、不用提交的活用 `chat`（无 flow）**；人也能在批卡的类型下拉里换（`batches.upsert type`）。
   - `step` 只对有 flow 的批可标；未知步骤 / 跳步 / `done: false` 都报错并指路 `reject`（回包带 `flow.steps` 清单与 `flow.current`）。
   - `reject`：一次调用把 `to` 及之后的已勾步骤**级联清掉**（之前的保留），记一条最近打回 `flow.reject = { at, from, to, reason?, by }`；批状态随之从「待验收」回到「进行中」（需求状态不动 —— 结果层不因流程回退改写）。**打回 = reject，不要逐步 `step done:false`**。
+  - **打回只能往回**（u72）：`to` 必须是当前步**之前**的阶段（flow 全 done 时任意步）；当前在开发不能「打回」到 PR；第一步还没推进时 UI 不给打回入口。
 - **没有 `accept`**：验收是人点的（RPC `batches.accept` / `requirements.acceptBatch`）。
 - **没有 `start`**：状态是派生的，不用手工开始。
 
@@ -61,7 +63,8 @@ updated: 2026-12-23
 - 全局配置 `<home>/flows.json`（`scopes` / `types` / `flows`）：内置示范模板 `dev`（需求开发：开发→自审→review→PR→合入）/ `bug`（bug 修复：复现→修复→回归验证→review/PR→合入）；
   内置类型 `dev` / `bug` / `chat`（不可删）；`chat` = 无 flow。设置页「flow 模板」可增删改排序 / 恢复默认。
 - 批上只存打勾态 `{ steps: { <stepId>: { done, at } }, reject?: {...} }`（`work_batches.flow` TEXT JSON）；不存步骤快照 —— 模板改动已开批**跟随最新**。
-- **打回**（批 22 / u68·u69·u70）：`batch action=reject`（bot）/ RPC `batches.reject`（人在批卡「打回」按钮上选目标阶段 + 填原因）—— 原子一次落库、级联清勾、留打回记录（批卡显示「上次打回：X → Y · 时间 · 原因」）。批状态派生接上 flow：待验收但 flow 没走完 → 进行中（不会再出现「待验收 · 当前阶段=开发」）。
+- **打回**（批 22 / u68·u69·u70）：`batch action=reject`（bot）/ RPC `batches.reject`（人在批卡「打回」按钮上选目标阶段 + 填原因）—— 原子一次落库、级联清勾、留打回记录（批卡显示「上次打回：X → Y · 时间 · 原因」）。批状态派生接上 flow：待验收但 flow 没走完 → 进行中（不会再出现「待验收 · 当前阶段=开发」）。只列 / 只收当前步之前的阶段（u72）。
+- **上下文说清该做什么**（u74）：`vars.batches[批号]` 带 `type` / `flow`（steps 每步带 `hint` + `current` + `reject`），`status` 已接 flow；提醒 hint 有 flow 没走完时会点名当前步（去 `batch action=step`），不会把它说成「等你验收」。
 - 派生视图 `batchFlowView(config, batch)`（`@diy-agent/protocol`）+ 闸门 `flowGateError`；RPC 回包带 `flowView`；`vars.batches[批号]` 带 `type` 与 `flow`（步骤 + current）。
 - 依赖层次（批 22 / u65）：形状 + 纯判据 → `@diy-agent/protocol/src/flows.ts`；存储 / 闸门接线 → `@diy-agent/work/store`；`flows.json` 读写 → `@diy-agent/diy2-runtime`；宿主端口（RequirementHost/ArtifactHost）→ `@diy-agent/work-contracts`（`work-tools` 不再依赖 `entity-runtime`）；UI 只依赖 `protocol` + `chat-transport-rpc`。
 

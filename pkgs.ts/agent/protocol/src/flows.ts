@@ -383,6 +383,18 @@ export function rejectFlowState(
         const ids = view.steps.map((step) => `${step.id}（${step.title}）`).join(' / ');
         throw new Error(`flow 没有步骤 ${to}（可用：${ids}）`);
     }
+    // 只能往回（批 22 / u72）：目标必须早于当前步（flow 全 done = 任意步）——
+    // 当前在「开发」却打回到「PR」是往前跳，不是打回（2026-12-23 lab 真踩过）
+    if (view.current !== null) {
+        const currentIndex = view.steps.findIndex((step) => step.id === view.current);
+        if (index >= currentIndex) {
+            const currentTitle = view.steps[currentIndex]?.title ?? view.current;
+            const targetTitle = view.steps[index]?.title ?? to;
+            throw new Error(`只能打回到更早的阶段（现在是「${currentTitle}」，不能打回到「${targetTitle}」）`, {
+                cause: { code: 'agent/flow-reject-forward' },
+            });
+        }
+    }
     const steps: BatchFlowState['steps'] = { ...(current?.steps ?? {}) };
     for (const step of view.steps.slice(index)) delete steps[step.id];
     const reason = (extra.reason ?? '').trim();
@@ -394,6 +406,17 @@ export function rejectFlowState(
         ...(reason === '' ? {} : { reason }),
     };
     return { steps, reject };
+}
+
+/**
+ * 可打回的目标阶段（批 22 / u72）：当前步**之前**的步骤；flow 已全 done（current = null）= 全部步骤。
+ * 第一步还没推进（没有可打回的） = 空数组（UI 不给打回入口）。
+ */
+export function rejectTargets(view: BatchFlowView): BatchFlowStepView[] {
+    if (view.flow === null) return [];
+    if (view.current === null) return view.steps;
+    const index = view.steps.findIndex((step) => step.id === view.current);
+    return index <= 0 ? [] : view.steps.slice(0, index);
 }
 
 /** 按 id 找 flow 模板（找不到 = undefined） */

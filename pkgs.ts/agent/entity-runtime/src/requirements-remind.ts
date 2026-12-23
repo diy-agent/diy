@@ -220,6 +220,8 @@ export interface RemindState {
     inProgress: string[];
     /** 进行中批里还 open 的需求总数（全 done / 无进行中 = 0） */
     openCount: number;
+    /** flow 还没走完的批（批 22 / u74）：batchId + 当前步标题 —— 提醒去推 flow，不是等验收 */
+    flowPending?: Array<{ id: string; step: string }>;
 }
 
 /**
@@ -240,11 +242,21 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
             `批 ${state.waiting.join('、')} 的需求都标成 done 了 —— 在正文里跟人说一句「批 N 等你验收」（验收是人点一下）；` +
             '还有没收的修改要求就先按它改完（`batch({ action: "reply" })` 盖章）'
         );
-    if (state.openCount > 0)
+    if (state.openCount > 0 && (state.flowPending ?? []).length === 0)
         return (
             `进行中的批（${state.inProgress.join('、')}）还有 ${String(state.openCount)} 条需求是 open：` +
             '**需求勾选只有你能做（人的界面没有打勾按钮，人只写修改要求 + 点验收）** —— ' +
             '每做完一条立刻 `requirement_upsert` 标 `status: "done"`（可一次多条）；全批都标 done 才说「批 N 等你验收」'
+        );
+    // 批 22 / u74：flow 没走完 → 说清当前该推哪一步（需求全 done 也不算待验收）
+    const flowPending = state.flowPending ?? [];
+    if (flowPending.length > 0)
+        return (
+            `批 ${flowPending.map((item) => `${item.id}（flow 还没走完，当前步：${item.step}）`).join('、')} —— ` +
+            'flow 没走完不算待验收：按对应步骤的 hint 做完后用 `batch({ action: "step", batch, step })` 把当前步标完成（要回退用 `action: "reject"`）；flow 全走完才轮到人验收' +
+            (state.openCount > 0
+                ? `；另外还有 ${String(state.openCount)} 条 open 需求做完立刻 requirement_upsert 标 done`
+                : '')
         );
     if (state.humanSince)
         return (

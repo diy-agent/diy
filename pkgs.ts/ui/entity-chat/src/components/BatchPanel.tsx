@@ -14,7 +14,19 @@
 import * as React from 'react';
 
 import { useEnterSubmit } from '@diy-agent/agent-ui';
-import { Button, Collapsible, CollapsibleContent, CollapsibleTrigger, Textarea } from '@diy-agent/ui-shadcn';
+import {
+    Button,
+    Collapsible,
+    CollapsibleContent,
+    CollapsibleTrigger,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+    Textarea,
+} from '@diy-agent/ui-shadcn';
+import { rejectTargets } from '@diy-agent/protocol';
 import { CheckCircle2, ChevronRight, Circle, GitBranch, Package, Pencil, Trash2, Undo2 } from 'lucide-react';
 
 import type { RequirementBatchView, RequirementItem } from '@diy-agent/chat-transport-rpc';
@@ -416,6 +428,10 @@ export interface BatchCardProps {
     onAccept: () => void;
     /** 打回整批（批 22 / u68）：flow 打回到 `to` 步骤（级联清勾 + 留打回记录） */
     onReject: (to: string, reason: string) => Promise<boolean>;
+    /** 批次类型下拉的选项（flows 配置里的 types；批 22 / u73） */
+    typeOptions: ReadonlyArray<{ id: string; name: string }>;
+    /** 换批次类型（走 batches.upsert type；换后 flow 模板跟着变） */
+    onChangeType: (type: string) => Promise<boolean>;
     /** 取消这批（未关闭的批都能取消；成员不动） */
     onClose: () => void;
     /** 恢复取消的批（重新打开） */
@@ -449,6 +465,8 @@ export function BatchCard({
     onSaveRequirement,
     onAccept,
     onReject,
+    typeOptions,
+    onChangeType,
     onClose,
     onRestore,
     onAnnotate,
@@ -482,16 +500,27 @@ export function BatchCard({
     const [rejectReason, setRejectReason] = React.useState('');
     const [rejectBusy, setRejectBusy] = React.useState(false);
     const flowSteps = flowView?.flow != null ? flowView.steps : [];
+    // 批 22 / u72：打回只能往回 —— 可选的只有当前步之前的阶段（flow 全 done = 全部；第一步未推进 = 没有）
+    const rejectChoices = flowView === null ? [] : rejectTargets(flowView);
     const stepTitle = (id: string): string => flowSteps.find((step) => step.id === id)?.title ?? id;
     const toggleReject = (): void => {
         if (rejectOpen) {
             setRejectOpen(false);
             return;
         }
-        setRejectTo(flowView?.current ?? flowSteps[0]?.id ?? null);
+        setRejectTo(rejectChoices[0]?.id ?? null);
         setRejectReason('');
         setRejectOpen(true);
     };
+    // 批 22 / u73：类型下拉的选项（值 '' = 未设类型；当前类型不在 types 里也补一项，不把显示弄丢）
+    const typeValue = batch.type ?? '';
+    const typeItems: Array<{ value: string; label: string }> = [
+        ...(typeOptions.length > 0 && batch.type == null ? [{ value: '', label: '未设类型' }] : []),
+        ...typeOptions.map((type) => ({ value: type.id, label: type.name })),
+        ...(batch.type != null && !typeOptions.some((type) => type.id === batch.type)
+            ? [{ value: batch.type, label: flowView?.type?.name ?? batch.type }]
+            : []),
+    ];
     const submitReject = (): void => {
         if (rejectTo === null || rejectBusy) return;
         setRejectBusy(true);
@@ -531,13 +560,40 @@ export function BatchCard({
                 >
                     {STATUS_LABEL[batch.status]}
                 </span>
-                {flowView?.type != null && (
-                    <span
-                        className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-muted-foreground"
-                        title={`批次类型：${flowView.type.name}`}
+                {typeItems.length > 0 && !isClosed ? (
+                    <Select
+                        items={typeItems}
+                        value={typeValue}
+                        onValueChange={(next) => {
+                            const picked = String(next ?? '');
+                            if (picked === typeValue) return;
+                            void onChangeType(picked);
+                        }}
                     >
-                        {flowView.type.name}
-                    </span>
+                        <SelectTrigger
+                            size="sm"
+                            aria-label="批次类型"
+                            className="h-6 w-auto min-w-0 shrink-0 gap-0.5 rounded-sm border-border px-1.5 py-0 text-xs text-muted-foreground"
+                        >
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {typeItems.map((item) => (
+                                <SelectItem key={item.value} value={item.value}>
+                                    {item.label}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                ) : (
+                    flowView?.type != null && (
+                        <span
+                            className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-muted-foreground"
+                            title={`批次类型：${flowView.type.name}`}
+                        >
+                            {flowView.type.name}
+                        </span>
+                    )
                 )}
                 {updatedAgo !== undefined && (
                     <span
@@ -551,7 +607,7 @@ export function BatchCard({
                     <span className="shrink-0 text-muted-foreground">{`收于 ${closedAt}`}</span>
                 )}
                 <span className="ml-auto flex shrink-0 items-center gap-1">
-                    {!isClosed && flowSteps.length > 0 && (
+                    {!isClosed && rejectChoices.length > 0 && (
                         <Button
                             variant="ghost"
                             size="xs"
@@ -673,14 +729,14 @@ export function BatchCard({
             )}
 
             {/* 打回表单（批 22 / u70）：选目标阶段 + 一句话原因 → 走 batches.reject（与 bot 同一原子操作） */}
-            {rejectOpen && !isClosed && flowSteps.length > 0 && (
+            {rejectOpen && !isClosed && rejectChoices.length > 0 && (
                 <div
                     className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border bg-muted/50 p-1.5 text-xs"
                     data-reject-form=""
                 >
                     <div className="flex min-w-0 flex-wrap items-center gap-1">
                         <span className="text-muted-foreground">打回到</span>
-                        {flowSteps.map((step) => (
+                        {rejectChoices.map((step) => (
                             <Button
                                 key={step.id}
                                 variant={rejectTo === step.id ? 'default' : 'outline'}

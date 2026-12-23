@@ -116,6 +116,20 @@ describe('B 档的触发条件', () => {
         expect(hint).toContain('验收是人点一下');
     });
 
+    it('flow 还没走完（批 22 / u74）⇒ 提醒当前步去推 flow，不说「等你验收」', async () => {
+        const hint = envelopeHint(ALL, {
+            empty: false,
+            humanSince: false,
+            waiting: [],
+            inProgress: ['2'],
+            openCount: 0,
+            flowPending: [{ id: '2', step: '开发' }],
+        });
+        expect(hint).toContain('批 2（flow 还没走完，当前步：开发）');
+        expect(hint).toContain('batch({ action: "step"');
+        expect(hint).not.toContain('等你验收');
+    });
+
     it('多条批可同时待验收 / 同时进行中 ⇒ 批号都点出来（没有唯一 active）', async () => {
         const hint = envelopeHint(ALL, { empty: false, humanSince: false, waiting: ['3', '5'], inProgress: [], openCount: 0 });
         expect(hint).toContain('批 3、5');

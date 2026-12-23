@@ -12,6 +12,7 @@ import {
     defaultFlowsConfig,
     deriveBatchStatus,
     rejectFlowState,
+    rejectTargets,
     statusWithFlow,
 } from '@diy-agent/protocol';
 import { batchesContextValue } from '@diy-agent/work';
@@ -225,6 +226,20 @@ describe('批次类型 + flow', () => {
         expect(again.reject).toEqual({ at: 100, from: 'review', to: 'dev', by: 'bot' });
         // 未知步骤报错（列出可用步骤）
         expect(() => rejectFlowState(full, view, 'nope', 1)).toThrow(/没有步骤 nope（可用：dev（开发）/);
+
+        // u72：打回只能往回（当前步之前的阶段）；flow 全 done 时任意步
+        expect(rejectTargets(view).map((step) => step.id)).toEqual(['dev', 'verify', 'review', 'pr', 'merge']);
+        const partialFlow = { steps: { dev: { done: true, at: 1 } } };
+        const partial = batchFlowView(flows, { type: 'dev', flow: partialFlow });
+        expect(partial.current).toBe('verify');
+        expect(rejectTargets(partial).map((step) => step.id)).toEqual(['dev']);
+        // 当前在「自审」：不能打回到 PR（往前）也不能打回到自审自己
+        expect(() => rejectFlowState(partialFlow, partial, 'pr', 5)).toThrow(
+            /只能打回到更早的阶段（现在是「自审」，不能打回到「PR」）/,
+        );
+        expect(() => rejectFlowState(partialFlow, partial, 'verify', 5)).toThrow(/只能打回到更早的阶段/);
+        // 第一步还没推进 → 没有可打回的目标
+        expect(rejectTargets(batchFlowView(flows, { type: 'dev', flow: { steps: {} } }))).toEqual([]);
     });
 
     it('状态派生接上 flow：flow 没走完 → 进行中（不会出现待验收 + 当前阶段=开发）', () => {
@@ -264,5 +279,7 @@ describe('批次类型 + flow', () => {
         });
         expect(ctx?.['1']?.status).toBe('in_progress');
         expect(ctx?.['1']?.flow?.reject).toMatchObject({ from: 'verify', to: 'dev', reason: '返工' });
+        // u74：flow 步骤带 hint 原文（模型靠它知道当前步要做到啥）
+        expect(ctx?.['1']?.flow?.steps.find((step) => step.id === 'dev')?.hint).toContain('按需求完成实现');
     });
 });
