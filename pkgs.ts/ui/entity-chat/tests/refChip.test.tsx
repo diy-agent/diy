@@ -59,7 +59,7 @@ describe('UserMessageText 用 refTokensOf 渲染统一 RefChip', () => {
             />,
         );
         expect(html).toContain('data-slot="inline-citation-card-trigger"');
-        expect(html).toContain('任务 #1 任务树');
+        expect(html).toContain('任务 @1 任务树');
     });
 
     it('普通文本原样；没快照的号仍出通用 chip（悬停才知有没有）', () => {

@@ -58,12 +58,12 @@ export function refQuery(text: string): string | null {
 /**
  * 候选过滤：空查询返回全部。
  *   · bot / project —— 名字子串匹配（不区分大小写）
- *   · task —— 任务号或标题子串匹配（允许写成 `#23`，比较前剥掉前导 #）
+ *   · task —— 任务号或标题子串匹配（允许写成 `@23` / `#23`，比较前剥掉前导 @ / #）
  */
 export function filterMentionCandidates(candidates: readonly MentionCandidate[], query: string): MentionCandidate[] {
     const lower = query.toLowerCase();
     if (lower === '') return [...candidates];
-    const bare = lower.replace(/^#/, '');
+    const bare = lower.replace(/^[#@]/, '');
     return candidates.filter((candidate) => {
         if (candidate.kind === 'task') {
             const number = candidate.number === undefined ? '' : String(candidate.number);
@@ -108,7 +108,7 @@ export function dismissMention(text: string): string {
 
 /**
  * 候选在输入框 / 正文里显示的文本（u95 统一显示规范；2026-12-22 批 31 修改要求加面包屑）：
- *   · 任务：有项目（parent）时 `项目-任务名`（没标题退 `项目-#号`），否则旧写法 `#12`
+ *   · 任务：有项目（parent）时 `项目-任务名`（没标题退 `项目-@号`），否则 `@12`
  *   · 需求：所在批 + 需求号 `#B31-#R89`（不在批里只显示 `#R3`）
  *   · 批：`#B2`
  *   · 项目 / bot：`@名字`
@@ -121,10 +121,10 @@ export function mentionLabelOf(
         if (parent !== '') {
             const title = (candidate.title ?? '').trim();
             return title === ''
-                ? `${parent}-#${candidate.number === undefined ? candidate.name : String(candidate.number)}`
+                ? `${parent}-@${candidate.number === undefined ? candidate.name : String(candidate.number)}`
                 : `${parent}-${title}`;
         }
-        return candidate.number === undefined ? `#${candidate.name}` : `#${candidate.number}`;
+        return candidate.number === undefined ? `@${candidate.name}` : `@${candidate.number}`;
     }
     if (candidate.kind === 'requirement') {
         const number = candidate.number === undefined ? candidate.name : String(candidate.number);

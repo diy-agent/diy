@@ -59,9 +59,11 @@ export async function botIdentitiesOf(store: BotIdentityStore): Promise<Bot[]> {
     return botRows.map((row) => {
         const fallback = defaultBotTraitsOf(row.domainType);
         // 阶段 bot 的 domainId 是 `${runId}:${stageId}`，不是一个房间 ⇒ 取不到名字，退成 `bot`；
-        // 内置 / 插件房间（如「页面助手」）没有域表、 Chat.data 为空 ⇒ 退到该类型的出厂简称
-        const chat = chats.get(row.domainId ?? '');
-        const name = chatLabel(chat) || (chat === undefined ? 'bot' : fallback.label);
+        // 内置 / 插件房间（如「页面助手」）没有域表、 Chat.data 为空 ⇒ 退到该类型的出厂简称；
+        // 全局助手（domainId 空）没有房间可依附，用该类型的出厂简称（「助手」）而不是 `bot`
+        const chat = row.domainId === undefined ? undefined : chats.get(row.domainId);
+        const name =
+            chatLabel(chat) || (chat === undefined ? (row.domainType === 'global' ? fallback.label : 'bot') : fallback.label);
         return botOf(row, name, fallback);
     });
 }

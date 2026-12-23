@@ -35,14 +35,14 @@ describe('UserMessageText：@<n> 任务提及', () => {
         );
         expect(html).toContain('@1');
         expect(html).toContain('inline-citation-card-trigger');
-        expect(html).toContain('任务 #1 任务树与多会话');
+        expect(html).toContain('任务 @1 任务树与多会话');
         expect(html).toContain('发消息给他问他在干啥');
     });
 
     it('老消息（没有结构化 mentions）按任务号现查也能 chip 化', () => {
         const html = renderToStaticMarkup(<UserMessageText text="看下 @2 那条" />);
         expect(html).toContain('@2');
-        expect(html).toContain('任务 #2 任务提及列表与 chip');
+        expect(html).toContain('任务 @2 任务提及列表与 chip');
     });
 
     it('不认得的号保持纯文本（没有卡片）', () => {
@@ -58,7 +58,7 @@ describe('UserMessageText：@<n> 任务提及', () => {
                 mentions={[{ kind: 'task', number: 9, id: 'task:t-009', title: '已删任务', status: 'closed' }]}
             />,
         );
-        expect(html).toContain('任务 #9 已删任务');
+        expect(html).toContain('任务 @9 已删任务');
     });
 });
 
@@ -67,7 +67,7 @@ describe('Markdown（bot 消息）：@<n> 也 chip 化', () => {
         const html = renderToStaticMarkup(<Markdown text="@1 看下这个任务" />);
         expect(html).toContain('@1');
         expect(html).toContain('inline-citation-card-trigger');
-        expect(html).toContain('任务 #1 任务树与多会话');
+        expect(html).toContain('任务 @1 任务树与多会话');
     });
 });
 
@@ -81,7 +81,7 @@ describe('UserMessageText：富文本提及记号 `[显示](mention:<type>:<id>)
         );
         expect(html).toContain('@2');
         expect(html).toContain('inline-citation-card-trigger');
-        expect(html).toContain('任务 #2 任务提及列表与 chip');
+        expect(html).toContain('任务 @2 任务提及列表与 chip');
         expect(html).not.toContain('mention:task');
     });
 
@@ -98,7 +98,7 @@ describe('UserMessageText：富文本提及记号 `[显示](mention:<type>:<id>)
         const html = renderToStaticMarkup(
             <Markdown text="[@1](mention:task:task%3At-001) 与 [@cops](mention:project:019b0000-0000-7000-8000-000000000001)" />,
         );
-        expect(html).toContain('任务 #1 任务树与多会话');
+        expect(html).toContain('任务 @1 任务树与多会话');
         expect(html).toContain('@cops');
         expect(html).toContain('inline-citation-card-trigger');
     });

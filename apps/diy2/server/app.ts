@@ -108,6 +108,7 @@ import {
     addDocMount,
     docMountInfos,
     removeDocMount,
+    defaultBotTraitsOf,
     type AsyncStore,
 } from '@diy-agent/entity-runtime';
 import { DEFAULT_BUDGET, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
@@ -964,17 +965,25 @@ export function parseChatRefs(text: string, targets: RefTargets): readonly ChatR
 
 /** 统一引用解析的目标快照（tasks / projects / globals / 本房账本 / 本次调用技能的 catalog） */
 async function refTargetsOf(chatId: string, skills: readonly ChatSkillRef[]): Promise<RefTargets> {
-    const [tasks, projects, chats, requirements, batches] = await Promise.all([
+    const [tasks, projects, bots, requirements, batches] = await Promise.all([
         store.listTasks(),
         store.listProjects(),
-        store.listChats(),
+        store.listBots(),
         store.listRequirements(chatId),
         store.listBatches(chatId),
     ]);
-    const globals = chats
-        .filter((chat) => chat.type === 'global')
-        .map((chat) => ({ id: chat.id, name: chatTitleOf(chat) }));
-    return { tasks, projects, globals, requirements, batches, skills };
+    return { tasks, projects, globals: globalsTargetOf(bots), requirements, batches, skills };
+}
+
+/**
+ * `bots` 行 → 全局引用目标（u109）：全局助手的 `domain_id` 为 NULL，不在 `listChats()` 里，
+ * 所以不能从 chats 拼；它是 `type === 'global'` 的 bot 行，名字用该类型的出厂简称。
+ */
+export function globalsTargetOf(
+    bots: readonly { id: string; domainType: string }[],
+): { id: string; name: string }[] {
+    const name = defaultBotTraitsOf('global').label;
+    return bots.filter((row) => row.domainType === 'global').map((row) => ({ id: row.id, name }));
 }
 
 /** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
@@ -991,10 +1000,10 @@ async function cwdOf(spec: Chat): Promise<string | undefined> {
     });
 }
 
-/** 关系里「另一边」怎么显示：任务 `#12 标题`、项目名字、其它实体（未来的插件类型）退回 id */
+/** 关系里「另一边」怎么显示：任务 `@12 标题`、项目名字、其它实体（未来的插件类型）退回 id */
 async function labelOf(id: string): Promise<{ label: string; type: string }> {
     const task = await store.taskOf(id);
-    if (task !== undefined) return { label: `#${task.number} ${task.title}`, type: 'task' };
+    if (task !== undefined) return { label: `@${task.number} ${task.title}`, type: 'task' };
     const project = await store.projectOf(id);
     if (project !== undefined) return { label: project.name, type: 'project' };
     return { label: id, type: (await store.entityOf(id))?.type ?? 'unknown' };

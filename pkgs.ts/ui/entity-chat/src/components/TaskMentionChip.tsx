@@ -47,12 +47,12 @@ function MentionChipView({
     const status = isTask ? (chat !== undefined ? taskStatusOf(chat) : mention?.status) : undefined;
     const statusLabel = status === 'closed' ? 'closed' : 'open';
     const text = label ?? (isTask && number !== undefined ? `@${number}` : `@${title ?? id}`);
-    const badge = isTask ? (number === undefined ? `#${id}` : `#${number}`) : `@${title ?? id}`;
+    const badge = isTask ? (number === undefined ? `@${id}` : `@${number}`) : `@${title ?? id}`;
     const displayTitle = title === undefined || title === '' ? badge : `${badge} ${title}`;
     const triggerTitle = isTask
         ? number === undefined
             ? `任务 ${displayTitle}`
-            : `任务 #${number}${title === undefined || title === '' ? '' : ` ${title}`}`
+            : `任务 @${number}${title === undefined || title === '' ? '' : ` ${title}`}`
         : `项目 ${title ?? id}`;
     const description = isTask
         ? `${statusLabel} · 点击打开任务`

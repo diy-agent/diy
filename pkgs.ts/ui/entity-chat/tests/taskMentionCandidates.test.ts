@@ -7,6 +7,7 @@ import type { Chat } from '../src/model';
 import {
     batchMentionCandidatesOf,
     entityMentionCandidatesOf,
+    globalBotMentionCandidatesOf,
     globalMentionCandidatesOf,
     projectMentionCandidatesOf,
     refMentionCandidatesOf,
@@ -132,5 +133,25 @@ describe('projectMentionCandidatesOf / entityMentionCandidatesOf', () => {
             'project:proj:diy',
             'global:global:assistant',
         ]);
+    });
+
+    it('全局助手（global bot 不进 chats）：从 botProfiles 拼 @ 候选并按 id 去重', () => {
+        const chats = [task({ id: 'task:7', number: 7, title: '任务', status: 'open' })];
+        const botGlobals = globalBotMentionCandidatesOf([
+            { id: 'bot-global', name: '助手', type: 'global' },
+            { id: 'bot-task', name: '某个任务', type: 'task' },
+            { id: 'bot-proj', name: 'diy', type: 'project' },
+        ]);
+        expect(botGlobals).toEqual([
+            { id: 'bot-global', name: '助手', isOwner: false, kind: 'global', title: '助手' },
+        ]);
+        expect(entityMentionCandidatesOf(chats, botGlobals).map((c) => `${c.kind}:${c.id}`)).toEqual([
+            'task:task:7',
+            'global:bot-global',
+        ]);
+        // chats 里已有同一全局容器时不重复
+        const chatGlobals = [task({ id: 'bot-global', type: 'global', title: '助手' })];
+        const merged = entityMentionCandidatesOf(chatGlobals, botGlobals);
+        expect(merged.filter((c) => c.kind === 'global')).toHaveLength(1);
     });
 });

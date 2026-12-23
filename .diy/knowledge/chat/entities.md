@@ -79,18 +79,27 @@ updated: 2026-12-16
 
 ## 正文引用记号（chip）
 
-Markdown 正文里的引用记号由 `pkgs.ts/ui/entity-chat/src/markdown/citationRefs.ts` 识别 → `CiteChip` 画成可悬停 chip（2026-12-20 统一口径）：
+**写时唯一形式**（批 31，2026-12-22 用户裁）：`[显示快照](ref:<type>:<id>)`，`type` =
+`task` / `project` / `global` / `requirement` / `batch` / `skill` / `gh` / `path`，`id` 用实体 id
+（task/project/global = 容器 id，skill = 技能名、gh = PR 号、path = 仓库相对路径）。
 
-| 写法 | 指向 | 备注 |
+解析与渲染的唯一实现：`pkgs.ts/agent/protocol/src/refs.ts`（`refTokensOf` / `refLinkOf`）→
+UI `RefChip` 按 type 分派到对应卡片。旧写法仍兼容读（不只推荐写）：
+
+| 旧写法 | 指向 | 备注 |
 | --- | --- | --- |
-| `#B2` | 批 2 | 批号（`#批2` 的缩写）；悬停看标题 / 状态，点击在左栏定位那张批卡片 |
-| `#R3` | 需求 3 | 需求编号（`#需求3` 的缩写；旧写法 `u3` 仍兼容）；点击在左栏定位 |
-| `t23` | 任务 23 | 侧栏任务行（点击定位） |
+| `@23` / `t23` | 任务 23 | 侧栏任务行显示 `@23`（项目行显示 `@diy`）；点击定位 |
+| `#R3` | 需求 3 | 需求编号（旧写法 `u3` 仍兼容）；点击在左栏定位 |
+| `#B2` | 批 2 | 批号；悬停看标题 / 状态，点击在左栏定位那张批卡片 |
 | `#2` / `PR #787` / `gh#787` | GitHub PR / issue | 裸 `#` 留给 GitHub |
 | `docs/x.md` | 仓库文件 | 悬停看路径，点击交给宿主 |
-| `[显示](mention:<type>:<id>)` | 任务 / 项目提及 | 输入框 `@` 选中形成的富文本 chip（`type` = task / project，`id` = 实体 id；稳定记号，可全文替换重构）；旧 `@1` 仍兼容；`mentions` 结构化 |
+| `[显示](mention:<type>:<id>)` / `requirement:<id>` | 旧富文本提及链接 | 解析后归一成 `ref:` 同形 chip（`mentions` 结构化仍带） |
 
-系统输出约定（`@diy-agent/agent` 的 `OUTPUT_CONVENTIONS`）与测试（`citationRefs.test.ts` / `citationMarkdown.test.tsx`）同口径；改语法时三处一起改。
+侧栏导航与候选显示沿用同一套符号：任务 `@23`、项目 `@diy`、需求 `#R3`、批 `#B2`；
+全局助手（`type: global`，没有域表 / 不在房间列表）按 `@助手` 进 `@` 候选。
+
+系统输出约定（`@diy-agent/agent` 的 `OUTPUT_CONVENTIONS`）与测试（`refs.test.ts` /
+`refChip.test.tsx`）同口径；改语法时三处一起改。
 
 ## 迁移
 
