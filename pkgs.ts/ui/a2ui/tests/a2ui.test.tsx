@@ -309,6 +309,54 @@ describe('compileA2uiExpress 组件树唯一引用校验', () => {
     });
 });
 
+describe('compileA2uiExpress 单值 child 写成数组（Card([t1, t2])）', () => {
+    const componentsOf = (messages: unknown[]): Record<string, any>[] =>
+        messages.flatMap((message) => {
+            const record = message as Record<string, unknown>;
+            for (const key of ['createSurface', 'updateComponents']) {
+                const holder = record[key] as { components?: Record<string, any>[] } | undefined;
+                if (Array.isArray(holder?.components)) return holder.components;
+            }
+            return [];
+        });
+
+    it('Card([t1, t2]) 兜底包成 Column：不再报「组件定义了但没人引用」，产物过官方 MessageProcessor', () => {
+        const src = 'root = Column([card])\ncard = Card([t1, t2])\nt1 = Text("一")\nt2 = Text("二")';
+        const result = compileA2uiExpress(src, 'exp_card_arr');
+        if ('error' in result) throw new Error(result.error);
+        const components = componentsOf(result.messages);
+        const card = components.find((c) => c.component === 'Card')!;
+        const col = components.find((c) => c.id === card.child)!;
+        expect(col.component).toBe('Column');
+        expect(col.children.map((id: string) => components.find((c) => c.id === id)!.text)).toEqual(['一', '二']);
+
+        const processor = new MessageProcessor<ReactCatalogComponent>([basicCatalog], () => {});
+        expect(() => processor.processMessages(result.messages)).not.toThrow();
+
+        const html = render(<A2uiExpressFence code={src} language="a2ui-express" fallback={<pre>FALLBACK</pre>} />);
+        expect(html).toContain('data-slot="a2ui-block"');
+        expect(html).not.toContain('A2UI Express 编译失败');
+    });
+
+    it('Card([t1]) 单个元素直接取那一项；Tabs 的 child 数组同样兜底', () => {
+        const one = compileA2uiExpress('root = Column([card])\ncard = Card([t1])\nt1 = Text("只有一段")', 'exp_card_one');
+        if ('error' in one) throw new Error(one.error);
+        const card = componentsOf(one.messages).find((c) => c.component === 'Card')!;
+        expect(typeof card.child).toBe('string');
+        expect(componentsOf(one.messages).some((c) => c.component === 'Column' && c.id !== 'root')).toBe(false);
+
+        const tabs = compileA2uiExpress(
+            'root = Tabs([{title: "一", child: [t1, t2]}])\nt1 = Text("A")\nt2 = Text("B")',
+            'exp_tabs_arr',
+        );
+        if ('error' in tabs) throw new Error(tabs.error);
+        const tab = componentsOf(tabs.messages).find((c) => c.component === 'Tabs')!.tabs[0];
+        const col = componentsOf(tabs.messages).find((c) => c.id === tab.child)!;
+        expect(col.component).toBe('Column');
+        expect(col.children).toHaveLength(2);
+    });
+});
+
 describe('富组件渲染器（RichA2uiView）', () => {
     it('画 CopilotKit playground 风格组件（Heading / DataTable）', () => {
         const html = render(<RichA2uiView messages={RICH_MESSAGES} />);

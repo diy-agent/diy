@@ -37,6 +37,11 @@ describe('A2UI_HINT_BODY（聊天吐 UI · 1.0）', () => {
         expect(A2UI_HINT_BODY).toContain('不能直接断行');
     });
 
+    it('说清 Card 只吃单个 child（多个块要 Column），别写 Card([...])', async () => {
+        expect(A2UI_HINT_BODY).toContain('Card` 只吃单个 `child');
+        expect(A2UI_HINT_BODY).toContain('Card([t1, t2])');
+    });
+
     it('说明 Express 组件变量名随意（前端统一规范化成 root + c1、c2…）', async () => {
         expect(A2UI_HINT_BODY).toContain('组件变量名随意');
         expect(A2UI_HINT_BODY).toContain('规范化');

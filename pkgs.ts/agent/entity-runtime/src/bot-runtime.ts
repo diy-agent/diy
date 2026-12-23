@@ -449,6 +449,7 @@ export const A2UI_HINT_BODY =
     '更省的写法：围栏语言写 **`a2ui-express`**，用官方 Express DSL（一行一个组件，token 约省一半）：' +
     '`root = Column([t1])` / `t1 = Text("你好", "body")` / `b1 = Button(b1t, "primary", Event("ping"))`；' +
     '**`root` 必须直接写成组件**（`root = Column([...])`），别写别名 `root = col`；组件变量名随意（前端会把组件 id 统一规范化成 `root` + `c1`、`c2`…）；' +
+    '**`Card` 只吃单个 `child`**（`Card(inner)`）：多个块写成 `inner = Column([t1, t2])` 再 `Card(inner)`，别写 `Card([t1, t2])`；' +
     '数据绑定写 `$/path`（如 `Text($/title)`），初始化写 `$/title = "你好"`；动态列表用 `_template($/items, item)`。' +
     '两种围栏（`a2ui` = JSON、`a2ui-express` = Express）任选一种，效果一样。' +
     '**完整组件字段速查 / 避坑 / 校验方法见知识库 `chat/a2ui.md`**（`read .diy/knowledge/chat/a2ui.md`）。' +
