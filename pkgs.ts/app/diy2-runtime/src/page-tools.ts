@@ -25,10 +25,10 @@ import { z } from 'zod';
 
 import { PAGE_EVAL_LIMITS } from '@diy-agent/protocol';
 
-import type { PageA11yBridge, PageActInput, PageActTarget } from './page-bridge';
+import { PAGE_COMMAND_TIMEOUT_MS, type PageA11yBridge, type PageActInput, type PageActTarget } from './page-bridge';
 
 export interface PageToolsOptions {
-    /** 单次页面命令超时（毫秒，缺省 8000） */
+    /** 单次页面命令超时（毫秒，缺省 PAGE_COMMAND_TIMEOUT_MS = 12000 ≥ 一个轮询周期） */
     timeoutMs?: number;
     /** 能力调用等用户确认的超时（毫秒，缺省 60000）—— 页面内确认弹窗要人点，不能用 8s */
     confirmTimeoutMs?: number;
@@ -53,7 +53,7 @@ const pageTargetSchema: z.ZodType<PageActTarget> = z.lazy(() =>
 
 /** 造三个页面工具（read_page / guide_page / act_page），挂在给定的页面桥上 */
 export function createPageTools(bridge: PageA11yBridge, options: PageToolsOptions = {}) {
-    const timeoutMs = options.timeoutMs ?? 8000;
+    const timeoutMs = options.timeoutMs ?? PAGE_COMMAND_TIMEOUT_MS;
     const confirmTimeoutMs = options.confirmTimeoutMs ?? 60_000;
     const evalEnabled = options.evalEnabled === true;
 

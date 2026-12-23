@@ -27,7 +27,12 @@ import { createRepoFileHandler, type RepoFileHandler } from '@diy-agent/diy2-run
 import { githubRepoOf } from '@diy-agent/diy2-runtime';
 import { createStaticHandler, type StaticHandler } from '@diy-agent/diy2-runtime';
 import { botIdentitiesOf } from '@diy-agent/diy2-runtime';
-import { createPageA11yBridge, type PageA11yBridge, type PageActInput } from '@diy-agent/diy2-runtime';
+import {
+    createPageA11yBridge,
+    PAGE_COMMAND_TIMEOUT_MS,
+    type PageA11yBridge,
+    type PageActInput,
+} from '@diy-agent/diy2-runtime';
 import { createPageTools } from '@diy-agent/diy2-runtime';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import {
@@ -2179,8 +2184,9 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 .filter((item) => item !== '');
             const tabId = url.searchParams.get('tabId') ?? undefined;
             const visibleParam = url.searchParams.get('visible');
+            const focusedParam = url.searchParams.get('focused');
             // 页面断开（刷新 / 关页 / StrictMode 重跑 effect abort 旧 fetch）→ 立刻把 waiter 摘掉，
-            // 否则下一条命令会发给这个死连接、白等 8s 超时
+            // 否则下一条命令会发给这个死连接、白等超时
             const pollAbort = new AbortController();
             res.on('close', () => {
                 if (!res.writableEnded) pollAbort.abort();
@@ -2188,6 +2194,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             const command = await pageBridge.poll(timeoutMs, caps, {
                 ...(tabId === undefined ? {} : { tabId }),
                 ...(visibleParam === null ? {} : { visible: visibleParam === '1' }),
+                ...(focusedParam === null ? {} : { focused: focusedParam === '1' }),
                 signal: pollAbort.signal,
             });
             if (command === null) {
@@ -2196,6 +2203,11 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 return;
             }
             json(res, 200, { requestId: command.id, method: command.method, params: command.params });
+            return;
+        }
+        // GET /api/page/status —— 页面桥诊断（哪个标签页在线 / 可见 / 有焦点 / 报了什么能力、排队与在途命令）
+        if (req.method === 'GET' && url.pathname === '/api/page/status') {
+            json(res, 200, pageBridge.status());
             return;
         }
         if (req.method === 'POST' && url.pathname === '/api/page/reply') {
@@ -3452,7 +3464,7 @@ export async function createDiy2App(opts: {
              * 执行结果有字符预算并记审计日志。
              */
             page: {
-                snapshot: async () => ({ snapshot: await pageBridge.snapshot(8000) }),
+                snapshot: async () => ({ snapshot: await pageBridge.snapshot(PAGE_COMMAND_TIMEOUT_MS) }),
                 guide: async ({ input }) => {
                     const steps = input.steps?.map((step) => ({
                         text: step.text,
@@ -3466,7 +3478,7 @@ export async function createDiy2App(opts: {
                             ...(steps === undefined ? {} : { steps }),
                             ...(input.focus === undefined ? {} : { focus: input.focus }),
                         },
-                        8000,
+                        PAGE_COMMAND_TIMEOUT_MS,
                     );
                 },
                 act: async ({ input }) => {
@@ -3495,9 +3507,9 @@ export async function createDiy2App(opts: {
                             ...(input.option === undefined ? {} : { option: input.option }),
                         };
                     }
-                    return pageBridge.act(actInput, 8000);
+                    return pageBridge.act(actInput, PAGE_COMMAND_TIMEOUT_MS);
                 },
-                capabilities: async () => ({ capabilities: await pageBridge.capabilities(8000) }),
+                capabilities: async () => ({ capabilities: await pageBridge.capabilities(PAGE_COMMAND_TIMEOUT_MS) }),
                 callCapability: async ({ input }) =>
                     pageBridge.callCapability(
                         { name: input.name, ...(input.input === undefined ? {} : { input: input.input }) },

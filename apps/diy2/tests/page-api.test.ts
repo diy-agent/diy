@@ -189,6 +189,23 @@ describe('page.* RPC（批 5）', () => {
         expect(result).toEqual({ ok: true, value: 2, durationMs: 7, logs: ['[log] hi'] });
     }, 15_000);
 
+    it('GET /api/page/status：诊断口能看到标签页 visible/focused/caps 与活跃页（批 8）', async () => {
+        const h = await boot();
+        const poll = fetch(`${h.base}/api/page/poll?timeoutMs=200&caps=${PAGE_CAPS}&tabId=t1&visible=1&focused=1`);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const status = (await (await fetch(`${h.base}/api/page/status`)).json()) as {
+            activeTabId?: string;
+            tabs: Array<{ tabId: string; visible: boolean; focused: boolean; caps: string[]; waitingPoll: boolean }>;
+            waitingPolls: number;
+        };
+        expect(status.activeTabId).toBe('t1');
+        expect(status.tabs).toHaveLength(1);
+        expect(status.tabs[0]).toMatchObject({ tabId: 't1', visible: true, focused: true, waitingPoll: true });
+        expect(status.tabs[0]?.caps).toContain('eval');
+        expect(status.waitingPolls).toBe(1);
+        expect((await poll).status).toBe(204);
+    });
+
     it('会话门控：api.page 与 apiHelp 的 page.* 只对页面助手会话暴露', () => {
         const baseApi = { page: { snapshot: () => 'x' }, chat: { send: async () => 'sent' } };
         const plain = botScopedApi(baseApi, 'bot-1', false) as { page?: unknown };
