@@ -56,7 +56,6 @@ options:
       --resume <auto|off>
                          启动时自动恢复未投递消息（缺省 off —— 启动后由恢复清单列出来让人勾选；
                          auto 只续「上次重启断掉的」）
-      --page-eval        启用页面内 JS 执行（opt-in，缺省关；页面助手的 api.page.eval / eval_page）
   -h, --help             本帮助`;
 
 const options = parseEntryOptions(devOptions, process.argv.slice(2), USAGE);

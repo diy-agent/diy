@@ -20,7 +20,9 @@ describe('evaluatePageInBrowser（page.eval）', () => {
         });
         expect(seen?.name).toBe('page.eval');
         expect(seen?.prompt).toContain('确认执行');
-        expect((seen?.input as { code?: string }).code).toBe('const a = await Promise.resolve(1); return a + 1;');
+        expect((seen?.input as { code?: string } | undefined)?.code).toBe(
+            'const a = await Promise.resolve(1); return a + 1;',
+        );
         expect(out).toMatchObject({ ok: true, value: 2 });
         expect(typeof out.durationMs).toBe('number');
     });

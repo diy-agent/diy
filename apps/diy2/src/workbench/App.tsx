@@ -55,6 +55,7 @@ import {
 } from '@diy-agent/workbench-shell';
 
 import { domChaos } from '../lib/dom-chaos';
+import { useAssistantEval } from './assistantEval';
 import { globalContributions } from './global';
 import { PageAssistant } from './PageAssistant';
 import { pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
@@ -492,6 +493,8 @@ const APP_PAGE_CAPABILITIES: readonly PageCapabilityDefinition[] = [
 export function WorkbenchApp() {
     // 主题应用在最外层：任何页都拿到同一套明暗与配色
     useThemeBootstrap();
+    // 页面助手 page.eval 开关（批 6）：标题栏菜单项 / 头像辅助图标 / 页面桥自报能力读同一个值
+    const evalEnabled = useAssistantEval();
     // 页面能力确认（批 21 / u49）：页面内非阻塞弹窗（不用 window.confirm：阻塞 JS 会把页面锁死）
     const [capConfirm, setCapConfirm] = useState<PageConfirmRequest | null>(null);
     const capConfirmResolveRef = useRef<((confirmed: boolean) => void) | null>(null);
@@ -525,8 +528,8 @@ export function WorkbenchApp() {
         capabilities: APP_PAGE_CAPABILITIES,
         requestConfirm: requestCapabilityConfirm,
         semanticSnapshot: readSemanticSnapshot,
-        // 页面 eval（opt-in）：页面侧允许报 eval 能力；服务端还要 --page-eval 才发命令，且每次先弹确认
-        evalEnabled: true,
+        // 页面 eval（opt-in 开关在全局助手标题栏 / 头像辅助图标）：关了就不报 eval 能力，服务端快速拒绝
+        evalEnabled,
         ...(mock ? { enabled: false } : {}),
     });
     // 2026-11-26：外层那两层 Astryx 的 Theme / LayerProvider 随 Astryx 面一起删了。

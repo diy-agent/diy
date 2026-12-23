@@ -368,8 +368,9 @@ export function botScopedApi(baseApi: unknown, botId: string, allowPage = false)
  *
  * 契约里 `source` 仍是必传（无缺省）；人 / UI 那边在参数表里看得见它。
  *
- * 页面助手调用面（批 5）：`page.*` 只给页面助手会话；`page.eval` 还要实例开了 `--page-eval`
- * （`allowEval`）才列 —— 不给非页面助手看一个调不到的域。
+ * 页面助手调用面（批 5）：`page.*` 只给页面助手会话；`page.eval` 的开关在页面助手标题栏 /
+ * 头像辅助图标（页面自报 `eval` 能力）；开关关着时页面桥快速报「开关未开启」。
+ * 这里仍按 `allowPage` / `allowEval` 过滤，不给非页面助手看一个调不到的域。
  */
 export function botApiHelpOf(
     items: readonly ApiHelpItem[],
@@ -1540,9 +1541,7 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             // 页面助手会话再加三个页面工具（read_page / guide_page / act_page，只给它）
             buildTools: (options) => ({
                 ...buildDiy2Tools(options),
-                ...(spec.id === PAGE_ASSISTANT_CHAT_ID
-                    ? createPageTools(pageBridge, { evalEnabled: config.pageEval })
-                    : {}),
+                ...(spec.id === PAGE_ASSISTANT_CHAT_ID ? createPageTools(pageBridge, { evalEnabled: true }) : {}),
             }),
             // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识具体工具（依赖倒置）
             stopWhen: chatToolsStopWhen,
@@ -3448,8 +3447,9 @@ export async function createDiy2App(opts: {
              * list_capabilities / call_capability）同一个 pageBridge；多步 / 循环 / 条件编排
              * 在 run_code 里串起来（api.page.* 只对页面助手会话暴露，见 botScopedApi / botApiHelpOf）。
              *
-             * `eval` 是 opt-in：`--page-eval` 才启用（否则报错），且只对页面助手会话暴露；
-             * 页面内还会再弹一次确认，执行结果有字符预算并记审计日志。
+             * `eval` 是 opt-in：开关在页面助手标题栏 / 头像辅助图标（页面自报 `eval` 能力才发命令，
+             * 关着时 evalPage 快速报「开关未开启」）；只对页面助手会话暴露；页面内还会再弹一次确认，
+             * 执行结果有字符预算并记审计日志。
              */
             page: {
                 snapshot: async () => ({ snapshot: await pageBridge.snapshot(8000) }),
@@ -3504,11 +3504,6 @@ export async function createDiy2App(opts: {
                         60_000,
                     ),
                 eval: async ({ input }) => {
-                    if (!config.pageEval) {
-                        throw new Error('page.eval 未开启：实例启动时加 --page-eval 才启用', {
-                            cause: { code: 'page/eval-disabled' },
-                        });
-                    }
                     const result = await pageBridge.evalPage({
                         code: input.code,
                         ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
@@ -5287,14 +5282,10 @@ export async function createDiy2App(opts: {
             groupDescOf: (group) => API_DOMAIN_DESC[group],
         });
         // api / apiHelp 按 bot 封装（chat.send 的 source、页面助手调用面 page.* 只给页面助手）
-        const apiHelpAllowEval = config.pageEval;
         codeHostFor = (botId: string, allowPage = false) => ({
             runtime: defaultCodeRuntime,
             api: botScopedApi(baseApi, botId, allowPage),
-            apiHelp: botApiHelpOf(baseApiHelp, {
-                allowPage,
-                allowEval: allowPage && apiHelpAllowEval,
-            }),
+            apiHelp: botApiHelpOf(baseApiHelp, { allowPage, allowEval: allowPage }),
             timeoutMs: DEFAULT_RUN_CODE_TIMEOUT_MS,
         });
     }

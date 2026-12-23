@@ -13,7 +13,8 @@
 //                                旧 `index`（快照编号）保留兼容；scroll 按屏
 //   · cap.list / cap.call ← capabilities / callCapability —— 页面 CapabilityRegistry：列能力 / 调能力（确认在页面里弹）
 //   · page.eval       ← evalPage —— opt-in 的浏览器内 JS（Playwright evaluate 形状）：
-//                                页面自报 `eval` 能力才发；页面内先确认，执行后回 JSON 结果（有结果预算）
+//                                页面自报 `eval` 能力（页面助手标题栏/头像开关开）才发；页面内先确认，
+//                                执行后回 JSON 结果（有结果预算）；开关没报时 evalPage 快速报「开关未开启」
 //
 // 多标签页：页面在 poll 里带 tabId + visible（document.visibilityState）。**只把命令发给前台可见的
 // 那个标签页**（最近一次 visible=1 的 poll 的 tabId = 活跃 tab）；后台标签 / 旧版本页面不领命令。
@@ -117,7 +118,7 @@ export interface PageCapabilityCallResult {
     error?: string;
 }
 
-/** 页面内 JS 执行入参（opt-in；仅在实例 --page-eval 且页面自报 eval 能力时可用） */
+/** 页面内 JS 执行入参（opt-in；仅在页面自报 eval 能力时可用 —— 开关在页面助手标题栏 / 头像图标） */
 export interface PageEvalInput {
     code: string;
     /** 最多等多久（毫秒；含页面确认与执行；缺省 15s） */
@@ -231,6 +232,8 @@ export function createPageA11yBridge(): PageA11yBridge {
     const queued: PageCommand[] = [];
     /** 最近一次前台可见 poll 的 tabId（多标签页只给它发命令） */
     let activeTabId: string | undefined;
+    /** 最近一次前台可见 poll 自报的 caps（evalPage 预检用：没报 eval = 页面开关关着，快速拒掉） */
+    let lastVisibleCaps: readonly string[] | undefined;
 
     /** 这个等待者此刻能不能领命令：前台可见、并且（没有活跃 tab / 就是活跃 tab / 没带 tabId 的旧页面） */
     const deliverable = (waiter: PollWaiter): boolean => {
@@ -253,7 +256,10 @@ export function createPageA11yBridge(): PageA11yBridge {
         opts?: PagePollOptions,
     ): Promise<PageCommand | null> => {
         const visible = opts?.visible !== false;
-        if (visible && opts?.tabId !== undefined) activeTabId = opts.tabId;
+        if (visible) {
+            if (opts?.tabId !== undefined) activeTabId = opts.tabId;
+            lastVisibleCaps = caps;
+        }
         const waiter: PollWaiter = {
             caps,
             tabId: opts?.tabId,
@@ -528,6 +534,13 @@ export function createPageA11yBridge(): PageA11yBridge {
         input: PageEvalInput,
         timeoutMs = input.timeoutMs ?? PAGE_EVAL_LIMITS.defaultTimeoutMs,
     ): Promise<PageEvalResult> => {
+        // 页面开关关着（最近一次可见 poll 没报 eval）→ 快速报错，别让调用方等 15s 超时
+        if (lastVisibleCaps !== undefined && !lastVisibleCaps.includes('eval')) {
+            throw new Error(
+                '页面 page.eval 开关未开启：请在页面助手标题栏（或收起的头像辅助图标）打开「脚本」后再调',
+                { cause: { code: 'page-bridge/eval-disabled' } },
+            );
+        }
         const code = input.code;
         if (code.length > PAGE_EVAL_LIMITS.maxCodeChars) {
             throw new Error(`page.eval 脚本过长（${code.length} 字，上限 ${PAGE_EVAL_LIMITS.maxCodeChars}）`, {
@@ -547,7 +560,7 @@ export function createPageA11yBridge(): PageA11yBridge {
             const message = error instanceof Error ? error.message : String(error);
             if (message.startsWith('页面没有响应')) {
                 throw new Error(
-                    `页面 eval 没拿到结果：页面没响应（未开 --page-eval / 页面桥没连上 / 不在前台），或用户未在 ${Math.ceil(requested / 1000)} 秒内确认`,
+                    `页面 eval 没拿到结果：页面没响应（页面开关没开 / 页面桥没连上 / 不在前台），或用户未在 ${Math.ceil(requested / 1000)} 秒内确认`,
                     { cause: { code: 'page-bridge/no-page' } },
                 );
             }

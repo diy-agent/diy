@@ -41,8 +41,8 @@ export interface PageBridgeOptions {
     /** 这个页面注册的业务能力（CapabilityRegistry；批 21）——传给服务端 cap.list / cap.call 用；数组要稳定引用 */
     capabilities?: readonly PageCapabilityDefinition[];
     /**
-     * 开启页面内 JS 执行（opt-in 的 page.eval）：仅在「这个页面支持」时报上 eval 能力。
-     * 服务端还要 `--page-eval` 才会真的发命令，且每次执行前都会在页面内弹确认（非阻塞）。
+     * 开启页面内 JS 执行（opt-in 的 page.eval）：开的时候才在 poll 的 caps 里报 `eval` 能力。
+     * 开关在页面助手标题栏「脚本」/ 头像辅助图标（localStorage）；每次执行前都会在页面内弹确认（非阻塞）。
      * 缺省 false（迁移屏 / 其它嵌入方不应暴露脚本执行）。
      */
     evalEnabled?: boolean;

@@ -80,8 +80,6 @@ export interface ConfigOverrides {
     webDir?: string | undefined;
     /** Store 跑哪（`--db-mode isolated|inline`）；缺省：生产 isolated，其余 inline */
     dbMode?: DbMode | undefined;
-    /** 开启页面内 JS 执行（`--page-eval`，opt-in；缺省关） */
-    pageEval?: boolean | undefined;
 }
 
 export interface Diy2Config {
@@ -184,13 +182,6 @@ export interface Diy2Config {
     bashTimeoutMs: number | undefined;
     /** Store 跑在哪（u11）：isolated = 存子进程托管，inline = 同进程 */
     dbMode: DbMode;
-    /**
-     * 页面助手能否在浏览器里执行 JS（opt-in，缺省关；启动时给 `--page-eval` 才开）。
-     *
-     * 开了之后：`api.page.eval` / `eval_page` 只给页面助手会话，每次在页面内弹确认，
-     * 结果按字符预算截断并记审计日志（主世界无隔离，确认弹窗是闸门）。
-     */
-    pageEval: boolean;
 }
 
 /** 真实家目录（**不读 `$HOME`**：测试 / 隔离实例会改写它，生产根判据不能跟着漂） */
@@ -510,8 +501,6 @@ export async function resolveConfig(opts?: {
         bashTimeoutMs: overrides.bashTimeoutMs,
         // Store 整进程托管（u11）：生产缺省 isolated（慢 SQL 不卡主线程）；开发 / 测试缺省 inline
         dbMode: overrides.dbMode ?? (mode === 'production' ? 'isolated' : 'inline'),
-        // 页面内 JS 执行（opt-in）：缺省关，只认显式 --page-eval
-        pageEval: overrides.pageEval === true,
     };
 }
 

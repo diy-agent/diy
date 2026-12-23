@@ -2,7 +2,7 @@
 //
 // 这里只验「接线与门控」：
 //   · WS RPC 的 diy2.page.* 走同一个 pageBridge（模拟浏览器 poll/reply 长轮询）；
-//   · page.eval 缺省关（--page-eval 才开），开了之后命令参数带 timeoutMs / maxResultChars；
+//   · page.eval 的开关在页面（自报 eval 能力）：没报→快速报「开关未开启」，报了才发命令（带 timeoutMs / maxResultChars）；
 //   · api.page.* 与 apiHelp 只对页面助手会话暴露（普通 bot 看不到 page 域）。
 
 import { createServer, type Server } from 'node:http';
@@ -31,14 +31,10 @@ interface Harness {
 
 const open: Harness[] = [];
 
-async function boot(opts: { pageEval?: boolean } = {}): Promise<Harness> {
+async function boot(): Promise<Harness> {
     const home = mkdtempSync(join(tmpdir(), 'diy2-page-api-'));
     const app = await createDiy2App({
-        config: await resolveConfig({
-            moduleDir,
-            mode: 'development',
-            overrides: { home, ...(opts.pageEval === true ? { pageEval: true } : {}) },
-        }),
+        config: await resolveConfig({ moduleDir, mode: 'development', overrides: { home } }),
         webDir: null,
     });
     const server = createServer(app.handle);
@@ -162,16 +158,28 @@ describe('page.* RPC（批 5）', () => {
         expect(called).toEqual({ status: 'ok', name: 'diy2.where-am-i', result: { path: '/x' } });
     });
 
-    it('page.eval：缺省关（报错说明 --page-eval）；开了之后命令带 code / timeoutMs / maxResultChars', async () => {
-        const off = await boot();
-        await expect(
-            off.binding.invoke('diy2.page.eval', { input: { code: 'return 1' } }),
-        ).rejects.toThrow(/page\.eval 未开启/);
+    it('page.eval：页面开关关（caps 没报 eval）→ 快速报开关未开启；报了才发命令（带 code / timeoutMs / maxResultChars）', async () => {
+        const h = await boot();
+        // 模拟页面开关关：最近一次可见 poll 的 caps 不含 eval（等它超时 204，只为把 caps 置上）
+        const offPoll = await fetch(
+            `${h.base}/api/page/poll?timeoutMs=20&caps=snapshot,guide,act,cap&tabId=t1&visible=1`,
+        );
+        expect(offPoll.status).toBe(204);
+        const startedAt = Date.now();
+        await expect(h.binding.invoke('diy2.page.eval', { input: { code: 'return 1' } })).rejects.toThrow(
+            /page\.eval 开关未开启/,
+        );
+        expect(Date.now() - startedAt).toBeLessThan(500);
 
-        const on = await boot({ pageEval: true });
+        // 模拟页面开了开关：先让最近可见 poll 报上 eval（等 20ms 超时 204，只为把 caps 置成含 eval）
+        const onPrime = await fetch(
+            `${h.base}/api/page/poll?timeoutMs=20&caps=${PAGE_CAPS}&tabId=t1&visible=1`,
+        );
+        expect(onPrime.status).toBe(204);
+
         const result = await pageReply(
-            on,
-            on.binding.invoke('diy2.page.eval', { input: { code: 'return 1 + 1', timeoutMs: 2000 } }),
+            h,
+            h.binding.invoke('diy2.page.eval', { input: { code: 'return 1 + 1', timeoutMs: 2000 } }),
             (method, params) => {
                 expect(method).toBe('page.eval');
                 expect(params).toEqual({ code: 'return 1 + 1', timeoutMs: 2000, maxResultChars: 16_000 });
@@ -179,9 +187,9 @@ describe('page.* RPC（批 5）', () => {
             },
         );
         expect(result).toEqual({ ok: true, value: 2, durationMs: 7, logs: ['[log] hi'] });
-    });
+    }, 15_000);
 
-    it('会话门控：api.page 与 apiHelp 的 page.* 只对页面助手会话暴露；page.eval 还要求 --page-eval', () => {
+    it('会话门控：api.page 与 apiHelp 的 page.* 只对页面助手会话暴露', () => {
         const baseApi = { page: { snapshot: () => 'x' }, chat: { send: async () => 'sent' } };
         const plain = botScopedApi(baseApi, 'bot-1', false) as { page?: unknown };
         expect(plain.page).toBeUndefined();

@@ -1275,7 +1275,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'page.act': '在页面执行动作（同 act_page：target 稳定寻址 click / input / select；scroll 按屏）',
     'page.capabilities': '列当前页面注册的业务能力（CapabilityRegistry；同 list_capabilities）',
     'page.callCapability': '调页面业务能力（同 call_capability；需确认的在页面里弹确认）',
-    'page.eval': '在页面主世界执行一段 JS（Playwright evaluate 式；opt-in：实例 --page-eval + 页面确认 + 结果预算）',
+    'page.eval': '在页面主世界执行一段 JS（Playwright evaluate 式；opt-in：页面助手标题栏「脚本」开关 + 页面确认 + 结果预算）',
     'chat.send': '发一条消息（受理即返，事件从 chat 流回来）；source 必传（人 / bot 身份）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.setLoopMode': '切换房间对话模式（普通 / Loop）；从 loop 切回普通 = 退出并停止当前循环',
@@ -2078,9 +2078,9 @@ const PageTargetInputSchema = z.object({
  * 共用同一个页面桥（长轮询到前台可见标签页），返回形状一致；工具是**单步薄壳**，
  * 多步 / 循环 / 条件的编排走这里（一次模型往返）。
  *
- * `eval` 是 opt-in 的浏览器内代码执行（Playwright `page.evaluate` 形状）：只在实例启动时给
- * `--page-eval`、且只暴露给页面助手会话；每次先在页面弹确认，结果按字符预算截断并记审计日志。
- * 页面主世界没有隔离（能碰真实数据 / RPC），别当成安全沙箱。
+ * `eval` 是 opt-in 的浏览器内代码执行（Playwright `page.evaluate` 形状）：开关在页面助手
+ * 标题栏菜单项 / 收起的头像辅助图标（页面自报 `eval` 能力才发命令），只暴露给页面助手会话；
+ * 每次先在页面弹确认，结果按字符预算截断并记审计日志。页面主世界没有隔离，别当成安全沙箱。
  */
 export const pageApi = RpcSchema.group({
     desc: '页面助手调用面：读 / 指路 / 操作 / 能力 / opt-in eval（与页面工具同一个页面桥）',

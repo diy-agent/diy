@@ -31,6 +31,7 @@ import {
     type DockedPin,
 } from './assistantPin';
 import { FloatingAssistant } from './FloatingAssistant';
+import { EvalAvatarAux, PageEvalSwitch } from './PageEvalControls';
 import { SETTINGS_SECTIONS } from './settings';
 
 export { PAGE_ASSISTANT_CHAT_ID };
@@ -124,6 +125,7 @@ function DockAssistant({ pin, lastDock }: { pin: DockedPin; lastDock: DockedPin 
                     <div className="truncate text-xs text-muted-foreground">读当前页面 · 指路高亮 · 按稳定目标点 / 填 / 滚</div>
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-1" data-no-drag>
+                    <PageEvalSwitch />
                     <PinToggle pin={pin} lastDock={lastDock} />
                     <DockSwitch pin={pin} />
                 </div>
@@ -144,14 +146,19 @@ export function PageAssistant(): React.JSX.Element {
     if (pin === 'dock') return <DockAssistant pin={pin} lastDock={lastDock} />;
     // 全局助手 float 态默认收成头像球（批 23 u54）；drawer 态靠自己的 hover 展开，保持展开
     // headerExtra：float 只给 pin（第二颗是 FloatingAssistant 自己的收起）；drawer 给 pin + 抽屉⇄停靠
+    // 都带 page.eval 的「脚本」菜单项（批 6）
     const headerExtra =
         pin === 'drawer' ? (
             <>
+                <PageEvalSwitch />
                 <PinToggle pin={pin} lastDock={lastDock} />
                 <DockSwitch pin={pin} />
             </>
         ) : (
-            <PinToggle pin={pin} lastDock={lastDock} />
+            <>
+                <PageEvalSwitch />
+                <PinToggle pin={pin} lastDock={lastDock} />
+            </>
         );
     return (
         <FloatingAssistant
@@ -160,6 +167,7 @@ export function PageAssistant(): React.JSX.Element {
             storageKey="diy2:page-assistant.pos"
             pin={pin}
             headerExtra={headerExtra}
+            collapsedAux={<EvalAvatarAux />}
             defaultOpen={pin !== 'float'}
             openSignal={openSignal}
         >

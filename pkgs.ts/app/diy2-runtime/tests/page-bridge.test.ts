@@ -282,10 +282,6 @@ describe('createPageA11yBridge：能力确认超时', () => {
 describe('createPageA11yBridge：page.eval（opt-in）', () => {
     it('只发给自报 eval 能力的页面；下发 code / timeoutMs / maxResultChars，回包归一成 PageEvalResult', async () => {
         const bridge = createPageA11yBridge();
-        // 没报 eval 的页领不到 page.eval 命令（命令挂在队列里等会 eval 的页）
-        const noEvalPoll = bridge.poll(15, ['snapshot', 'guide', 'act', 'cap']);
-        expect(await noEvalPoll).toBeNull();
-
         const pollPromise = bridge.poll(1000, ['snapshot', 'eval']);
         const evalPromise = bridge.evalPage({ code: 'return document.title' }, 2000);
         const command = await pollPromise;
@@ -340,5 +336,15 @@ describe('createPageA11yBridge：page.eval（opt-in）', () => {
     it('脚本超字符上限 → 直接拒（不发命令）', async () => {
         const bridge = createPageA11yBridge();
         await expect(bridge.evalPage({ code: 'x'.repeat(16_001) }, 1000)).rejects.toThrow(/脚本过长/);
+    });
+
+    it('页面开关关着（最近一次可见 poll 没报 eval）→ 快速报「开关未开启」，不等超时', async () => {
+        const bridge = createPageA11yBridge();
+        // 没报 eval 的页领不到 page.eval；它同时也把「最近可见 caps」置成不含 eval
+        const noEval = await bridge.poll(20, ['snapshot', 'guide', 'act', 'cap']);
+        expect(noEval).toBeNull();
+        const startedAt = Date.now();
+        await expect(bridge.evalPage({ code: 'return 1' }, 1000)).rejects.toThrow('页面 page.eval 开关未开启');
+        expect(Date.now() - startedAt).toBeLessThan(200);
     });
 });

@@ -7,7 +7,8 @@
 //
 // 分工（批 5）：这些工具是**单步薄壳**（探索性单步 / 要 schema 强校验）；多步 / 循环 / 条件编排用
 // `run_code` 里的 `api.page.*`（同一个页面桥，形状一致 —— 见 protocol 的 pageApi）。
-// `eval_page` 是 opt-in（`evalEnabled` = 实例给 `--page-eval`）：每次页面内弹确认、有结果预算并记审计。
+// `eval_page` 是 opt-in（`evalEnabled`：主 app 页面助手会话注册它；迁移助手不注册）：
+// 真正的开关在页面助手标题栏/头像辅助图标（页面自报 eval 能力）；每次页面内弹确认、有结果预算并记审计。
 //
 // 页面协议走 `PageA11yBridge`（apps/diy2/server/page-bridge.ts）：
 //   · read_page  → a11y 大纲（Sightline：role / 可访问名 / 状态 / [ref=eN]，受字符预算约束，不读输入值）
@@ -31,7 +32,7 @@ export interface PageToolsOptions {
     timeoutMs?: number;
     /** 能力调用等用户确认的超时（毫秒，缺省 60000）—— 页面内确认弹窗要人点，不能用 8s */
     confirmTimeoutMs?: number;
-    /** 开启 opt-in 的 eval_page 工具（缺省 false；只在实例给了 `--page-eval` 时由 app 打开） */
+    /** 是否注册 eval_page 工具（缺省 false；页面助手的 buildTools 传 true，迁移助手不注册） */
     evalEnabled?: boolean;
 }
 
@@ -246,13 +247,14 @@ export function createPageTools(bridge: PageA11yBridge, options: PageToolsOption
                 }
             },
         }),
-        // opt-in：只有实例给了 --page-eval（evalEnabled）才注册进工具表
+        // opt-in：页面助手会话才注册（真正的开关在页面助手标题栏/头像辅助图标，页面自报 eval 能力）
         ...(evalEnabled
             ? {
                   eval_page: tool({
                       description:
                           '在用户当前页面里执行一段 JS（Playwright page.evaluate 形状；opt-in 能力）：代码体是 async 函数体，' +
                           '可写 await / return，能碰 document / window / fetch（主世界，无沙箱隔离；也能碰真实数据）。' +
+                          '需要用户在页面助手标题栏（或收起的头像辅助图标）打开「脚本」开关；未开时直接报错。' +
                           '每次先在当前页面弹确认（取消 → denied），确认后才执行；返回值 JSON 序列化后按字符预算回传' +
                           '（超出 → truncated + preview + chars），console 输出收进 logs。' +
                           '适用：单步排障 / 读页面内部状态 —— 多步控制优先用 api.page.snapshot/act/guide。' +

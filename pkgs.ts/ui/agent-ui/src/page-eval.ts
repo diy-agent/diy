@@ -1,6 +1,6 @@
 // page-eval.ts —— 页面内 JS 执行（opt-in 的 `page.eval` 命令；Playwright evaluate 形状）。
 //
-// 只有页面自报 `eval` 能力且服务端（`--page-eval`）才发这条命令；到达后：
+// 只有页面自报 `eval` 能力（页面助手标题栏「脚本」开关 / 头像辅助图标开）才会发这条命令；到达后：
 //   1. 先经 `askConfirm` 在页面弹确认（非阻塞，用户取消 → `denied: true`）；
 //   2. 以 **主世界 async 函数体** 执行代码（`new AsyncFunction('console', body)`）：DOM / fetch / 真实状态都能碰，
 //      所以它**不是安全沙箱** —— 确认弹窗就是闸门；
