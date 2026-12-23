@@ -169,15 +169,24 @@ function emit(patch: Partial<NoticeState>): void {
 }
 
 function applyList(list: RecoveryList): void {
-    // 空清单 = 真没有可恢复项：保留已有缓存，不清空界面
-    if (list.chats.length === 0) return;
-    // 真拿到清单了就写模块缓存——即使当前 effect 已被 cleanup 掉（StrictMode 双跑）
-    // 也不能丢：服务端这一次给完就再也不给了
     const previous = view.checkedChats;
+    const prevCached = view.cached;
+    /*
+     * 同一份清单重拉（重连抖动 / 重新挂载）才保留用户的勾选；**新一次启动**（bootAt 变了）
+     * 是一份新清单，全部重新缺省勾上。
+     * 旧写法无条件按 `previous.has(id)` 过滤：重启后页面不刷新时，上一份清单的勾选集里没有
+     * 新房间 ⇒ 新清单里所有房间都被过滤成未勾选（「上次还有 1 项没跑完 / 恢复已选的 0 项」）。
+     */
+    const sameBoot = prevCached !== null && prevCached.bootAt !== undefined && prevCached.bootAt === list.bootAt;
+    // 同一份清单里新冒出来的房间不在旧清单里：没有可保留的选择 ⇒ 缺省勾上
+    const prevIds = new Set(prevCached?.chats.map((chat) => chat.id) ?? []);
     emit({
         cached: list,
-        // 保留用户已勾选 / 已取消勾选的项；新增的房间缺省勾上
-        checkedChats: new Set(list.chats.map((chat) => chat.id).filter((id) => previous === null || previous.has(id))),
+        checkedChats: new Set(
+            list.chats
+                .map((chat) => chat.id)
+                .filter((id) => previous === null || !sameBoot || !prevIds.has(id) || previous.has(id)),
+        ),
         /*
          * 上次（本标签页）跳过的是**同一批** ⇒ 继续不显示。
          * 清单变了（又冒出新的待恢复项）就让指纹对不上 —— 那时重新提示，
