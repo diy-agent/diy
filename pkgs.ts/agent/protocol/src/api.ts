@@ -545,6 +545,11 @@ export const requirementsApi = RpcSchema.group({
                         id: Id.describe('任务房间 id'),
                         batchId: z.string().optional().describe('要改的批号；不给 = 开新的一批'),
                         title: z.string().optional().describe('这批的一句话'),
+                        type: z
+                            .string()
+                            .nullable()
+                            .optional()
+                            .describe('批次类型 id（flows 配置的 types；null/空串 = 清除（无 flow）；不传 = 不改）'),
                         requirements: z
                             .array(Id)
                             .optional()

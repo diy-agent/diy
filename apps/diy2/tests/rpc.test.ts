@@ -297,6 +297,18 @@ describe('/rpc 房间事件流', () => {
             expect(opened.batch.requirements).toEqual([id.a2, id.a1]);
             expect(opened.batch.status).toBe('in_progress');
 
+            // legacy requirements.batch.save 也认 type（批 22 / u78）：传了真写入；非法类型拒
+            const typed = await binding.invoke<unknown, { batch: { type: string | null } }>(
+                'diy2.requirements.batch.save',
+                { input: { id: 'task:t-001', batchId: '1', type: 'chat' } },
+            );
+            expect(typed.batch.type).toBe('chat');
+            await expect(
+                binding.invoke('diy2.requirements.batch.save', {
+                    input: { id: 'task:t-001', batchId: '1', type: 'nope' },
+                }),
+            ).rejects.toThrow(/批次类型不存在/);
+
             // 2026-12-20：不再有唯一 active —— 第二批照样能开，多条批可同时进行中
             const second = await binding.invoke<unknown, { batch: { id: string; status: string } }>(
                 'diy2.batches.upsert',

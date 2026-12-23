@@ -46,7 +46,12 @@ export function FlowTemplatesView() {
 
     const applyConfig = (next: FlowsConfig, pick?: string): void => {
         setConfig(next);
-        const target = pick ?? selectedFlowId ?? next.flows[0]?.id;
+        // pick / 当前选中已不在配置里（如刚删掉）→ 落到剩下的第一个（别停在悬空 id 上）
+        const wanted = pick ?? selectedFlowId;
+        const target =
+            wanted !== undefined && next.flows.some((flow) => flow.id === wanted)
+                ? wanted
+                : next.flows[0]?.id;
         applyFlowDraft(next, target);
         setCreating(false);
     };
@@ -277,10 +282,13 @@ export function FlowTemplatesView() {
                                     variant="outline"
                                     disabled={!flowEditable || busy}
                                     onClick={() =>
-                                        setSteps((current) => [
-                                            ...current,
-                                            { id: `step-${String(current.length + 1)}`, title: '', hint: '' },
-                                        ])
+                                        setSteps((current) => {
+                                            // 删过中间步骤后 length+1 可能与已有 id 撞车 → 往后找第一个没占用的
+                                            const taken = new Set(current.map((step) => step.id.trim()));
+                                            let n = current.length + 1;
+                                            while (taken.has(`step-${String(n)}`)) n += 1;
+                                            return [...current, { id: `step-${String(n)}`, title: '', hint: '' }];
+                                        })
                                     }
                                 >
                                     加一步

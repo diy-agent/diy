@@ -512,10 +512,10 @@ export function BatchCard({
         setRejectReason('');
         setRejectOpen(true);
     };
-    // 批 22 / u73：类型下拉的选项（值 '' = 未设类型；当前类型不在 types 里也补一项，不把显示弄丢）
-    const typeValue = batch.type ?? '';
+    // 批 22 / u73·u80：类型下拉的选项（无类型旧批 = null 值 + placeholder「未设类型」；
+    // 当前类型不在 types 里也补一项，不把显示弄丢）
+    const typeValue = batch.type ?? null;
     const typeItems: Array<{ value: string; label: string }> = [
-        ...(typeOptions.length > 0 && batch.type == null ? [{ value: '', label: '未设类型' }] : []),
         ...typeOptions.map((type) => ({ value: type.id, label: type.name })),
         ...(batch.type != null && !typeOptions.some((type) => type.id === batch.type)
             ? [{ value: batch.type, label: flowView?.type?.name ?? batch.type }]
@@ -565,8 +565,8 @@ export function BatchCard({
                         items={typeItems}
                         value={typeValue}
                         onValueChange={(next) => {
-                            const picked = String(next ?? '');
-                            if (picked === typeValue) return;
+                            const picked = next == null ? '' : String(next);
+                            if (picked === '' || picked === (batch.type ?? '')) return;
                             void onChangeType(picked);
                         }}
                     >
@@ -575,7 +575,7 @@ export function BatchCard({
                             aria-label="批次类型"
                             className="h-6 w-auto min-w-0 shrink-0 gap-0.5 rounded-sm border-border px-1.5 py-0 text-xs text-muted-foreground"
                         >
-                            <SelectValue />
+                            <SelectValue placeholder="未设类型" />
                         </SelectTrigger>
                         <SelectContent>
                             {typeItems.map((item) => (

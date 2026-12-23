@@ -109,6 +109,7 @@ import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context'
 import { A2UI_COMPOSER_HINT, A2UI_COMPOSER_SYSTEM_NOTE, a2uiModeFromEnv, type A2uiMode } from './a2ui-mode';
 import {
     envelopeHint,
+    flowPendingOf,
     promptReminder,
     resolveRemindMode,
     toolReminder,
@@ -2494,17 +2495,8 @@ export class BotRuntime {
             (max, requirement) => (requirement.updatedAt > max ? requirement.updatedAt : max),
             0,
         );
-        // 批 22 / u74：flow 还没走完的批点名当前步（提醒去推 flow，不是等验收）
-        const flowPending = unfinished
-            .map((batch) => ({ batch, view: batchFlowView(flows, batch) }))
-            .filter(({ view }) => view.flow !== null && !view.done)
-            .map(({ batch, view }) => ({
-                id: batch.id,
-                step:
-                    view.current === null
-                        ? ''
-                        : (view.steps.find((step) => step.id === view.current)?.title ?? view.current),
-            }));
+        // 批 22 / u74·u76：flow 还没走完的批点名当前步（只算进行中的批；未开始 / 待验收不催）
+        const flowPending = flowPendingOf(batches, flows);
         return {
             empty: false,
             humanSince: lastHuman > lastRequirementAt,

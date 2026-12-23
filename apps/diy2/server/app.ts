@@ -2645,7 +2645,11 @@ export async function createDiy2App(opts: {
      * 「模型读到的和我看到的是不是同一份」（2026-12-09 / 2026-12-13）。
      */
     const boardOf = async (taskId: string) =>
-        requirementBoard(await store.listRequirements(taskId), await store.listBatches(taskId));
+        requirementBoard(
+            await store.listRequirements(taskId),
+            // 批 22 / u80：legacy board.batch 的状态也接上 flow（与 batches.list / 批卡同一份）
+            (await store.listBatches(taskId)).map(withFlow),
+        );
 
     /**
      * 「某个成员上一轮的结局」查询器 —— **全进程一份、带 5s 缓存**（2026-11-26）。
@@ -4233,10 +4237,12 @@ export async function createDiy2App(opts: {
                         batches: (await store.listBatches(input.id)).map(withFlow),
                     }),
                     save: async ({ input }) => {
+                        assertBatchType(input.type);
                         const batch = await store.saveBatch({
                             taskId: input.id,
                             ...(input.batchId === undefined ? {} : { id: input.batchId }),
                             ...(input.title === undefined ? {} : { title: input.title }),
+                            ...(input.type === undefined ? {} : { type: input.type }),
                             ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                             ...(input.plan === undefined ? {} : { plan: input.plan }),
                             ...(input.git === undefined ? {} : { git: input.git }),

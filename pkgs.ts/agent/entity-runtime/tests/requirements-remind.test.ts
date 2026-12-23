@@ -12,12 +12,14 @@ import {
     LEDGER_SHAPE,
     DIR_OWNERSHIP,
     envelopeHint,
+    flowPendingOf,
     parseRemindMode,
     promptReminder,
     resolveRemindMode,
     toolReminder,
     type RemindMode,
 } from '../src/requirements-remind';
+import { defaultFlowsConfig } from '@diy-agent/protocol';
 import { batchesContextValue, requirementsSummaryValue, type RequirementsContextSource } from '@diy-agent/work';
 
 const ALL: RemindMode = { prompt: true, envelope: true, tool: true };
@@ -128,6 +130,42 @@ describe('B 档的触发条件', () => {
         expect(hint).toContain('批 2（flow 还没走完，当前步：开发）');
         expect(hint).toContain('batch({ action: "step"');
         expect(hint).not.toContain('等你验收');
+    });
+
+    it('flowPendingOf：只算进行中的批（未开始 / 待验收 / 无 flow 不催），点出当前步标题', async () => {
+        const flows = defaultFlowsConfig();
+        const list = flowPendingOf(
+            [
+                // 未开始（还没落需求的空批）：就算 flow 没走完也不催
+                { id: '1', status: 'not_started', type: 'dev', flow: { steps: {} } },
+                // 进行中 + flow 没走完：进（当前步 = 自审）
+                {
+                    id: '2',
+                    status: 'in_progress',
+                    type: 'dev',
+                    flow: { steps: { dev: { done: true, at: 1 } } },
+                },
+                // 待验收 / 无 flow：不进
+                { id: '3', status: 'awaiting_accept', type: 'chat', flow: null },
+                // flow 走完：不进
+                {
+                    id: '4',
+                    status: 'in_progress',
+                    type: 'dev',
+                    flow: {
+                        steps: {
+                            dev: { done: true, at: 1 },
+                            verify: { done: true, at: 2 },
+                            review: { done: true, at: 3 },
+                            pr: { done: true, at: 4 },
+                            merge: { done: true, at: 5 },
+                        },
+                    },
+                },
+            ],
+            flows,
+        );
+        expect(list).toEqual([{ id: '2', step: '自审' }]);
     });
 
     it('多条批可同时待验收 / 同时进行中 ⇒ 批号都点出来（没有唯一 active）', async () => {
