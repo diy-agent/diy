@@ -10,6 +10,11 @@
 //
 // 不做「多个候选取第一个」：0 个 → not-found；1 个 → found；多个 → ambiguous（拒绝执行）；
 // 匹配到的元素已不可见（aria-hidden / inert / hidden / 被弹窗挡住）→ stale。
+// 可访问名用 dom-accessibility-api（u48）：只对 role 对上的候选元素算，别对全页每个元素算 accname。
+// 遮挡判定（u47）：act 前对目标做命中测试（elementFromPoint）—— 被悬浮助手浮窗 / sticky 顶栏 /
+// 模态弹窗外的元素拒执行，说清挡它的是谁。
+
+import { computeAccessibleName } from 'dom-accessibility-api';
 
 export interface PageTarget {
     /** 应用声明的稳定锚：`[data-agent-id="…"]` */
@@ -112,45 +117,22 @@ function ownTextOf(element: Element): string {
     return collapse(clone.textContent ?? '');
 }
 
-/** 可访问名（实用近似）：aria-labelledby → aria-label → <label> / wrap label → placeholder / title → 文字 */
+/** 可访问名：直接用 dom-accessibility-api 的 computeAccessibleName（WCAG accname；u48） */
 export function accessibleNameOf(element: Element): string {
-    const doc = element.ownerDocument;
-    const labelledBy = element.getAttribute('aria-labelledby');
-    if (labelledBy !== null && labelledBy.trim() !== '') {
-        const text = labelledBy
-            .trim()
-            .split(/\s+/)
-            .map((id) => doc.getElementById(id)?.textContent ?? '')
-            .join(' ');
-        const collapsed = collapse(text);
-        if (collapsed !== '') return collapsed;
+    try {
+        const name = collapse(computeAccessibleName(element));
+        if (name !== '') return name;
+    } catch {
+        // 库在异常 DOM（断开的节点 / 奇怪的自定义元素）上可能抛：当「没算出名字」
     }
-    const ariaLabel = element.getAttribute('aria-label');
-    if (ariaLabel !== null && collapse(ariaLabel) !== '') return collapse(ariaLabel);
+    // accname 规范不含 placeholder；寻址上仍兜底认它（agent 常按输入框提示文字找人）。
+    // 只在库算不出名字时才看，避免抢了真名。
     const tag = element.tagName.toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-        const id = element.getAttribute('id');
-        if (id !== null && id !== '') {
-            const label = Array.from(doc.querySelectorAll('label')).find((item) => item.getAttribute('for') === id);
-            const text = collapse(label?.textContent ?? '');
-            if (text !== '') return text;
-        }
-        const wrapping = element.closest('label');
-        const wrapText = collapse(wrapping?.textContent ?? '');
-        if (wrapText !== '') return wrapText;
-        const hint = element.getAttribute('placeholder') ?? element.getAttribute('title');
-        if (hint !== null && collapse(hint) !== '') return collapse(hint);
-        return '';
+    if (tag === 'input' || tag === 'textarea') {
+        const placeholder = collapse(element.getAttribute('placeholder') ?? '');
+        if (placeholder !== '') return placeholder;
     }
-    if (tag === 'img') {
-        const alt = element.getAttribute('alt');
-        if (alt !== null) return collapse(alt);
-    }
-    const role = roleOf(element);
-    if (role === 'listitem' || role === 'region' || role === 'heading' || role === 'list' || role === 'dialog') {
-        return ownTextOf(element);
-    }
-    return collapse(element.textContent ?? '');
+    return '';
 }
 
 /** 现在看得见吗（aria-hidden / inert / hidden / 不算 display:none；真浏览器再看有没有布局矩形） */
@@ -171,6 +153,92 @@ export function isDisabled(element: Element): boolean {
     if (element.getAttribute('aria-disabled') === 'true') return true;
     if ('disabled' in element && (element as HTMLButtonElement).disabled === true) return true;
     return false;
+}
+
+/** 元素的一句描述（给「被谁挡住」的提示用） */
+function describeElement(element: Element): string {
+    const role = roleOf(element);
+    const name = accessibleNameOf(element);
+    if (role !== null && name !== '') return `${role}「${name}」`;
+    if (role !== null) return role;
+    const tag = element.tagName.toLowerCase();
+    return name === '' ? tag : `${tag}「${name}」`;
+}
+
+/** 当前开着的模态弹窗（原生 dialog[open] / aria-modal="true"）；没有 = null */
+function openModalOf(doc: Document): Element | null {
+    return (
+        doc.querySelector('dialog[open]') ??
+        doc.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')
+    );
+}
+
+/** 命中测试的采样点（相对元素 bbox：中心 + 四角四分之一处） */
+const HIT_SAMPLE_POINTS: ReadonlyArray<readonly [number, number]> = [
+    [0.5, 0.5],
+    [0.25, 0.25],
+    [0.75, 0.25],
+    [0.25, 0.75],
+    [0.75, 0.75],
+];
+
+/**
+ * 遮挡 / 可操作性拦截（批 21 / u47）：目标被别的元素盖住时返回一句原因，能操作时返回 undefined。
+ *
+ * 判据：
+ *   ① 开着模态弹窗（dialog[open] / aria-modal）而目标不在弹窗里 → 拒（弹窗外的不可交互）；
+ *   ② 对目标 bbox 的几个采样点做 `elementFromPoint`：任一点命中目标（或子元素）→ 可达；
+ *      全部被别的元素接走 → 被挡住（页面助手浮窗 / sticky 顶栏 / 其他浮层）；
+ *   ③ 拿不到度量（没布局 / happy-dom / 零尺寸）→ 不判（返回 undefined），不误拒。
+ */
+export function obstructionOf(element: Element): string | undefined {
+    const doc = element.ownerDocument;
+    const view = doc.defaultView;
+    if (view === null) return undefined;
+
+    const modal = openModalOf(doc);
+    if (modal !== null && modal !== element && !modal.contains(element)) {
+        return `当前有打开的弹窗（${describeElement(modal)}），目标在弹窗外不可操作 —— 先处理弹窗`;
+    }
+
+    if (typeof doc.elementFromPoint !== 'function') return undefined;
+    const rect = element.getBoundingClientRect();
+    const vw = view.innerWidth;
+    const vh = view.innerHeight;
+    if (!(rect.width > 0) || !(rect.height > 0) || !(vw > 0) || !(vh > 0)) return undefined;
+
+    const samples: Array<[number, number]> = [];
+    for (const [fx, fy] of HIT_SAMPLE_POINTS) {
+        const x = rect.left + rect.width * fx;
+        const y = rect.top + rect.height * fy;
+        if (x >= 0 && y >= 0 && x < vw && y < vh) samples.push([x, y]);
+    }
+    if (samples.length === 0) return '目标不在视口内 —— 先滚动到可见再操作';
+
+    let blocker: Element | null = null;
+    let judged = false;
+    for (const [x, y] of samples) {
+        const hit = doc.elementFromPoint(x, y);
+        if (hit === null) continue; // 这一点没测到（越界 / 环境不实现）—— 多看几个点
+        judged = true;
+        if (hit === element || element.contains(hit)) return undefined;
+        if (blocker === null) blocker = hit;
+    }
+    if (!judged || blocker === null) return undefined;
+
+    if (blocker.closest('[data-page-assistant-root]') !== null) {
+        return '目标被页面助手浮窗挡住 —— 先把浮窗收起 / 拖开再操作';
+    }
+    let position = '';
+    try {
+        position = view.getComputedStyle(blocker).position;
+    } catch {
+        /* 拿不到样式：按普通遮挡说 */
+    }
+    if (position === 'sticky' || position === 'fixed') {
+        return `目标被固定 / 吸顶元素（${describeElement(blocker)}）挡住 —— 先滚动让目标露出再操作`;
+    }
+    return `目标被其他元素（${describeElement(blocker)}）挡住，点不到 —— 先关掉浮层 / 滚动让目标露出`;
 }
 
 function matchOf(element: Element): PageTargetMatch {

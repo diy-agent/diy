@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     isDisabled,
+    obstructionOf,
     resolvePageTarget,
     sameWords,
     spokenWords,
@@ -60,10 +61,11 @@ describe('page-target：role + name（+ within）', () => {
     });
 
     it('重名按钮 → ambiguous；加 within 语境 → found', () => {
+        // listitem 按 accname 规范没有「来自内容」的名字（只有 author 给的）：要能按 name 限定就靠 aria-label
         document.body.innerHTML = `
             <ul id="list">
                 <li data-id="row-A"><span>项目 A</span><button>编辑</button></li>
-                <li data-id="row-B"><span>项目 B</span><button>编辑</button></li>
+                <li data-id="row-B" aria-label="项目 B"><span>项目 B</span><button>编辑</button></li>
             </ul>`;
         expect(resolvePageTarget({ role: 'button', name: '编辑' }).status).toBe('ambiguous');
         const scoped = resolvePageTarget({
@@ -157,5 +159,71 @@ describe('page-target：disabled / 空条件', () => {
         const res = resolvePageTarget({});
         expect(res.status).toBe('not-found');
         expect(res.reason).toContain('agentId');
+    });
+});
+
+describe('page-target：遮挡判定 obstructionOf（u47）', () => {
+    function giveBox(el: Element): void {
+        el.getBoundingClientRect = () =>
+            ({
+                left: 100,
+                top: 100,
+                right: 200,
+                bottom: 140,
+                width: 100,
+                height: 40,
+                x: 100,
+                y: 100,
+                toJSON: () => ({}),
+            }) as DOMRect;
+    }
+    function hitTest(hit: Element | null): void {
+        (document as unknown as { elementFromPoint: (x: number, y: number) => Element | null }).elementFromPoint =
+            () => hit;
+    }
+
+    it('命中自己 / 子元素 → 不算被挡', () => {
+        document.body.innerHTML = `<button id="save"><span>保存</span></button>`;
+        const button = document.getElementById('save')!;
+        giveBox(button);
+        hitTest(button);
+        expect(obstructionOf(button)).toBeUndefined();
+        hitTest(button.querySelector('span')!);
+        expect(obstructionOf(button)).toBeUndefined();
+    });
+
+    it('被页面助手浮窗挡住 → 说清楚是浮窗', () => {
+        document.body.innerHTML = `
+            <button id="save">保存</button>
+            <div data-page-assistant-root><div id="bubble">页面助手</div></div>`;
+        const button = document.getElementById('save')!;
+        giveBox(button);
+        hitTest(document.getElementById('bubble')!);
+        expect(obstructionOf(button)).toContain('页面助手浮窗');
+    });
+
+    it('被 sticky / fixed 顶栏挡住 → 说清楚吸顶 / 固定', () => {
+        document.body.innerHTML = `<header id="top" style="position: sticky">顶栏</header><button id="save">保存</button>`;
+        const button = document.getElementById('save')!;
+        giveBox(button);
+        hitTest(document.getElementById('top')!);
+        expect(obstructionOf(button) ?? '').toContain('吸顶');
+    });
+
+    it('开着模态弹窗、目标在弹窗外 → 拒；弹窗里的不拦', () => {
+        document.body.innerHTML = `<div role="dialog" aria-modal="true">弹窗</div><button id="save">保存</button>`;
+        const button = document.getElementById('save')!;
+        expect(obstructionOf(button) ?? '').toContain('弹窗');
+        const inside = document.createElement('button');
+        inside.textContent = '确定';
+        document.querySelector('[role="dialog"]')!.appendChild(inside);
+        expect(obstructionOf(inside)).toBeUndefined();
+    });
+
+    it('拿不到布局（bbox 全 0）→ 不判（不误拒）', () => {
+        document.body.innerHTML = `<button id="save">保存</button>`;
+        const button = document.getElementById('save')!;
+        hitTest(null);
+        expect(obstructionOf(button)).toBeUndefined();
     });
 });

@@ -11,17 +11,20 @@
 //   · `page.act`      → target 稳定寻址（agentId → role+name(+within) → text → ref；唯一性 + 可见性校验）
 //                        或旧 `index`（兼容：act 前 updateTree 再按编号点）；scroll 仍按屏
 //   · `page.guide`    → driver.js 高亮 + 气泡（guidePage）
+//   · `cap.list` / `cap.call` → 页面 CapabilityRegistry（批 21）：列能力 / 调能力（需确认的能力先经 `requestConfirm`
+//     在页面内弹确认 —— 非阻塞；没给 `requestConfirm` 才退回阻塞的 window.confirm 兜底）
 //
 // 用法：在页面顶层组件里 `usePageBridge({ endpoint: '/api/page' })`（只挂一次）。
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 // 只 import 类型：@page-agent/page-controller 在模块顶层读 window（SSR / node 测试 import 即报错），
 // 真模块在 effect 里用动态 import 拿（usePageBridge 只在浏览器跑）。
 import type { PageController } from '@page-agent/page-controller';
 import { createSightline, type Sightline } from '@smidge/sightline';
 
+import { createCapabilityRegistry, type CapabilityRegistry, type PageCapabilityDefinition } from './page-capabilities';
 import { guidePage } from './page-guide';
-import { isDisabled, resolvePageTarget, type PageTarget, type PageTargetStatus } from './page-target';
+import { isDisabled, obstructionOf, resolvePageTarget, type PageTarget, type PageTargetStatus } from './page-target';
 
 type PageControllerModule = typeof import('@page-agent/page-controller');
 
@@ -32,6 +35,23 @@ export interface PageBridgeOptions {
     pollTimeoutMs?: number;
     /** 关掉轮询（缺省 true；dev mock 模式没有服务端桥时用） */
     enabled?: boolean;
+    /** 这个页面注册的业务能力（CapabilityRegistry；批 21）——传给服务端 cap.list / cap.call 用；数组要稳定引用 */
+    capabilities?: readonly PageCapabilityDefinition[];
+    /**
+     * 需确认的能力：在页面内弹确认（非阻塞；return true = 执行 / false = 取消 → denied）。
+     * 用 ref 读最新值，换函数不会重起长轮询；不传则退回 window.confirm（阻塞系统框，仅兜底）。
+     */
+    requestConfirm?: (request: PageConfirmRequest) => boolean | Promise<boolean>;
+}
+
+/** 页面能力确认请求（给页面弹窗展示） */
+export interface PageConfirmRequest {
+    /** 能力名（如 `diy2.open-settings`） */
+    name: string;
+    /** 确认文案（注册表给的 prompt） */
+    prompt: string;
+    /** 调用输入（原样；页面可展示让用户核对） */
+    input?: unknown;
 }
 
 /** 本标签页的桥 id（服务端靠它 + visible 选「前台可见页」领命令） */
@@ -58,6 +78,24 @@ interface PageActReply {
     matched?: string;
     /** ambiguous 时：几个候选 */
     ambiguousCount?: number;
+}
+
+/** 页面能力调用：需要确认的能力先在这个页面上弹确认框，用户点确定才重入执行（取消 → denied） */
+async function callCapability(
+    registry: CapabilityRegistry,
+    params: Record<string, unknown>,
+    askConfirm: (request: PageConfirmRequest) => boolean | Promise<boolean>,
+) {
+    const name = typeof params['name'] === 'string' ? params['name'] : '';
+    if (name === '') return { status: 'error' as const, name, error: 'cap.call 缺 name' };
+    const input = params['input'];
+    const first = await registry.call(name, input);
+    if (first.status !== 'confirm-required') return first;
+    const prompt = first.prompt ?? `页面能力「${name}」要执行，确认吗？`;
+    const request: PageConfirmRequest = { name, prompt, ...(input === undefined ? {} : { input }) };
+    const confirmed = await askConfirm(request);
+    if (!confirmed) return { status: 'denied' as const, name, error: '用户取消了确认，未执行' };
+    return registry.call(name, input, { confirmed: true });
 }
 
 function matchedLabel(match: { agentId?: string; role?: string; name?: string } | undefined): string | undefined {
@@ -107,6 +145,11 @@ async function actOn({ controller, sightline, actions }: ActContext, params: Rec
                 };
             }
             const element = resolution.element;
+            // 遮挡 / 可操作性校验（u47）：浮窗 / 吸顶栏 / 模态遮罩盖住时拒执行，并说清被谁挡
+            const obstructed = obstructionOf(element);
+            if (obstructed !== undefined) {
+                return { ok: false, status: 'not-actionable', error: obstructed };
+            }
             const mod = await actions();
             if (action === 'click') {
                 if (isDisabled(element)) {
@@ -155,8 +198,18 @@ async function actOn({ controller, sightline, actions }: ActContext, params: Rec
 
 /** 挂上页面桥（在浏览器里循环长轮询）；组件卸载时自动断开 */
 export function usePageBridge(options: PageBridgeOptions): void {
-    const { endpoint, pollTimeoutMs = 10_000, enabled = true } = options;
+    const { endpoint, pollTimeoutMs = 10_000, enabled = true, capabilities, requestConfirm } = options;
     const tabId = useMemo(() => makeTabId(), []);
+    const registry = useMemo(() => {
+        const created = createCapabilityRegistry();
+        for (const definition of capabilities ?? []) created.register(definition);
+        return created;
+    }, [capabilities]);
+    // 确认回调走 ref：换函数（每次渲染新闭包）不重起长轮询
+    const confirmRef = useRef(requestConfirm);
+    useEffect(() => {
+        confirmRef.current = requestConfirm;
+    }, [requestConfirm]);
     useEffect(() => {
         if (!enabled) return undefined;
         const base = endpoint.replace(/\/+$/, '');
@@ -188,13 +241,20 @@ export function usePageBridge(options: PageBridgeOptions): void {
             return sightline;
         };
 
+        /** 页面内确认（非阻塞）；没给 requestConfirm 才退回 window.confirm 兜底 */
+        const askConfirm = (request: PageConfirmRequest): boolean | Promise<boolean> => {
+            const handler = confirmRef.current;
+            if (handler !== undefined) return handler(request);
+            return typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(request.prompt);
+        };
+
         const loop = async (): Promise<void> => {
             while (!stopped) {
                 try {
                     // 自报能力 + 标签页身份 + 是否前台可见：服务端只把命令发给前台可见的那个标签页
                     const visible = document.visibilityState === 'visible' ? '1' : '0';
                     const response = await fetch(
-                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act` +
+                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act,cap` +
                             `&tabId=${encodeURIComponent(tabId)}&visible=${visible}`,
                         { signal: abort.signal, cache: 'no-store' },
                     );
@@ -254,6 +314,10 @@ export function usePageBridge(options: PageBridgeOptions): void {
                         } else if (method === 'a11y.snapshot') {
                             // Sightline 大纲（a11y 语义 + 预算 + 不读输入值）；capture 返回 null → 空串
                             payload = { requestId, result: sight().capture()?.text ?? '' };
+                        } else if (method === 'cap.list') {
+                            payload = { requestId, result: registry.list() };
+                        } else if (method === 'cap.call') {
+                            payload = { requestId, result: await callCapability(registry, params, askConfirm) };
                         } else {
                             payload = { requestId, error: `未知页面命令：${method}` };
                         }
@@ -278,5 +342,5 @@ export function usePageBridge(options: PageBridgeOptions): void {
             abort.abort();
             pageController?.dispose();
         };
-    }, [endpoint, pollTimeoutMs, tabId, enabled]);
+    }, [endpoint, pollTimeoutMs, tabId, enabled, registry]);
 }

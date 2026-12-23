@@ -11,6 +11,7 @@
 //   · page.guide    ← guide    —— 页面用 driver.js 高亮 + 气泡（单步 / 多步 tour）
 //   · page.act      ← act      —— 页面按稳定目标（agentId / role+name+within / text / ref）执行 click / input / select；
 //                                旧 `index`（快照编号）保留兼容；scroll 按屏
+//   · cap.list / cap.call ← capabilities / callCapability —— 页面 CapabilityRegistry：列能力 / 调能力（确认在页面里弹）
 //
 // 多标签页：页面在 poll 里带 tabId + visible（document.visibilityState）。**只把命令发给前台可见的
 // 那个标签页**（最近一次 visible=1 的 poll 的 tabId = 活跃 tab）；后台标签 / 旧版本页面不领命令。
@@ -88,6 +89,31 @@ export interface PageGuideInput {
     focus?: number;
 }
 
+/** 页面能力清单项（与 agent-ui 的 PageCapabilitySummary 同形状） */
+export interface PageCapabilityInfo {
+    name: string;
+    description: string;
+    inputSchema?: Record<string, unknown>;
+    annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+    needsConfirm: boolean;
+}
+
+export type PageCapabilityCallStatus = 'ok' | 'confirm-required' | 'denied' | 'error';
+
+export interface PageCapabilityCallInput {
+    name: string;
+    input?: unknown;
+}
+
+export interface PageCapabilityCallResult {
+    status: PageCapabilityCallStatus;
+    name: string;
+    result?: unknown;
+    /** confirm-required：页面确认文案 */
+    prompt?: string;
+    error?: string;
+}
+
 export interface PagePollOptions {
     /** 标签页 id（页面生成，同一标签页固定）；缺省 = 不做活跃 tab 过滤 */
     tabId?: string;
@@ -112,6 +138,10 @@ export interface PageA11yBridge {
     guide(input: PageGuideInput, timeoutMs?: number): Promise<PageGuideResult>;
     /** 让页面执行一个动作（target 稳定寻址；旧 index 兼容；scroll 按屏） */
     act(input: PageActInput, timeoutMs?: number): Promise<PageActResult>;
+    /** 列页面注册的业务能力（CapabilityRegistry） */
+    capabilities(timeoutMs?: number): Promise<PageCapabilityInfo[]>;
+    /** 按名调用页面能力（需确认的能力在页面里弹确认；取消 → denied） */
+    callCapability(input: PageCapabilityCallInput, timeoutMs?: number): Promise<PageCapabilityCallResult>;
 }
 
 interface WaitingRequest {
@@ -131,6 +161,7 @@ function capabilityOf(method: string): string {
     if (method === 'a11y.snapshot') return 'snapshot';
     if (method === 'page.guide') return 'guide';
     if (method === 'page.act') return 'act';
+    if (method === 'cap.list' || method === 'cap.call') return 'cap';
     return method;
 }
 
@@ -360,5 +391,75 @@ export function createPageA11yBridge(): PageA11yBridge {
         };
     };
 
-    return { poll, reply, snapshot, guide, act };
+    const CAPABILITY_STATUSES: readonly PageCapabilityCallStatus[] = ['ok', 'confirm-required', 'denied', 'error'];
+
+    const capabilities = async (timeoutMs = 8000): Promise<PageCapabilityInfo[]> => {
+        const result = await send('cap.list', {}, timeoutMs);
+        if (!Array.isArray(result)) {
+            throw new Error('页面回包缺能力清单', { cause: { code: 'page-bridge/empty-reply' } });
+        }
+        return result.flatMap((item) => {
+            if (item === null || typeof item !== 'object') return [];
+            const rec = item as Record<string, unknown>;
+            if (typeof rec['name'] !== 'string' || typeof rec['description'] !== 'string') return [];
+            const annotations = rec['annotations'];
+            const rawSchema = rec['inputSchema'];
+            return [
+                {
+                    name: rec['name'],
+                    description: rec['description'],
+                    needsConfirm: rec['needsConfirm'] === true,
+                    ...(rawSchema !== null && typeof rawSchema === 'object'
+                        ? { inputSchema: rawSchema as Record<string, unknown> }
+                        : {}),
+                    ...(annotations !== null && typeof annotations === 'object'
+                        ? { annotations: annotations as PageCapabilityInfo['annotations'] }
+                        : {}),
+                },
+            ];
+        });
+    };
+
+    const callCapability = async (input: PageCapabilityCallInput, timeoutMs = 8000): Promise<PageCapabilityCallResult> => {
+        let result: unknown;
+        try {
+            result = await send(
+                'cap.call',
+                { name: input.name, ...(input.input === undefined ? {} : { input: input.input }) },
+                timeoutMs,
+            );
+        } catch (error) {
+            // 等用户点击确认的时间占大头：别把「还没确认」说成「页面没连上」
+            const message = error instanceof Error ? error.message : String(error);
+            if (message.startsWith('页面没有响应')) {
+                throw new Error(
+                    `页面能力「${input.name}」没拿到结果：页面没响应，或用户未在 ${Math.ceil(timeoutMs / 1000)} 秒内确认`,
+                    { cause: { code: 'page-bridge/no-page' } },
+                );
+            }
+            throw error;
+        }
+        if (result === null || typeof result !== 'object' || typeof (result as { status?: unknown }).status !== 'string') {
+            throw new Error('页面回包缺能力调用结果', { cause: { code: 'page-bridge/empty-reply' } });
+        }
+        const { status, name, result: value, prompt, error } = result as {
+            status: string;
+            name?: unknown;
+            result?: unknown;
+            prompt?: unknown;
+            error?: unknown;
+        };
+        const known = (CAPABILITY_STATUSES as readonly string[]).includes(status)
+            ? (status as PageCapabilityCallStatus)
+            : 'error';
+        return {
+            status: known,
+            name: typeof name === 'string' ? name : input.name,
+            ...(value === undefined ? {} : { result: value }),
+            ...(typeof prompt === 'string' ? { prompt } : {}),
+            ...(typeof error === 'string' ? { error } : {}),
+        };
+    };
+
+    return { poll, reply, snapshot, guide, act, capabilities, callCapability };
 }

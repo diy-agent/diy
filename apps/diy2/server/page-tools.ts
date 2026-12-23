@@ -9,6 +9,7 @@
 //   · act_page   → 稳定目标 target（agentId → role+name(+within) → text → ref）现解析 + 唯一性 / 可见性校验；
 //                  旧 index 保留兼容；scroll 仍按屏
 //   · guide_page → driver.js 高亮 + 气泡（按文字找目标，支持多步）
+//   · list_capabilities / call_capability → 页面注册的业务能力（CapabilityRegistry；批 21）
 //
 // 批 14 实验（docs/plans/2026-12-22-page-agent-runtime-decision.md）：旧「读快照拿编号 → 执行前 updateTree
 // → 点旧编号」在列表重排 / 弹窗 / 异步插入 6 场景里 3 次点错元素 —— 所以执行入口换成条件式 target。
@@ -21,6 +22,8 @@ import type { PageA11yBridge, PageActInput, PageActTarget } from './page-bridge'
 export interface PageToolsOptions {
     /** 单次页面命令超时（毫秒，缺省 8000） */
     timeoutMs?: number;
+    /** 能力调用等用户确认的超时（毫秒，缺省 60000）—— 页面内确认弹窗要人点，不能用 8s */
+    confirmTimeoutMs?: number;
 }
 
 /** 稳定目标 schema（within 只支持一层：第二层 within 会被页面解析器拒掉） */
@@ -41,6 +44,7 @@ const pageTargetSchema: z.ZodType<PageActTarget> = z.lazy(() =>
 /** 造三个页面工具（read_page / guide_page / act_page），挂在给定的页面桥上 */
 export function createPageTools(bridge: PageA11yBridge, options: PageToolsOptions = {}) {
     const timeoutMs = options.timeoutMs ?? 8000;
+    const confirmTimeoutMs = options.confirmTimeoutMs ?? 60_000;
 
     return {
         read_page: tool({
@@ -166,6 +170,41 @@ export function createPageTools(bridge: PageA11yBridge, options: PageToolsOption
                 } catch (error) {
                     throw new Error(error instanceof Error ? error.message : String(error), {
                         cause: { code: 'diy2/page-act-failed' },
+                    });
+                }
+            },
+        }),
+        list_capabilities: tool({
+            description:
+                '列出当前页面注册的业务能力（CapabilityRegistry）：name / 说明 / 输入 JSON Schema / 是否只读（readOnlyHint）/ ' +
+                '是否需要用户确认（needsConfirm）。页面自己提供的能力比模拟点击更稳——能做同一件事时优先用它。',
+            inputSchema: z.object({}),
+            execute: async () => {
+                try {
+                    return { capabilities: await bridge.capabilities(timeoutMs) };
+                } catch (error) {
+                    throw new Error(error instanceof Error ? error.message : String(error), {
+                        cause: { code: 'diy2/page-unreachable' },
+                    });
+                }
+            },
+        }),
+        call_capability: tool({
+            description:
+                '按名字调用页面能力（先用 list_capabilities 看有哪些、按它的 inputSchema 传 input）。' +
+                '只读能力（readOnlyHint）直接执行；其他能力会在页面内弹确认框，用户点确定才执行、取消则回 denied。' +
+                '等用户确认最多等 60 秒（别因为等得久就重试——重试会再弹一次确认）。' +
+                '返回 { status, name, result?, error? }；status = ok / denied / error。',
+            inputSchema: z.object({
+                name: z.string().min(1).describe('能力名（来自 list_capabilities）'),
+                input: z.unknown().optional().describe('该能力的输入（按 inputSchema 传对象）'),
+            }),
+            execute: async ({ name, input }) => {
+                try {
+                    return await bridge.callCapability({ name, ...(input === undefined ? {} : { input }) }, confirmTimeoutMs);
+                } catch (error) {
+                    throw new Error(error instanceof Error ? error.message : String(error), {
+                        cause: { code: 'diy2/page-capability-failed' },
                     });
                 }
             },
