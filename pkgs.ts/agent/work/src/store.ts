@@ -4,6 +4,10 @@
 // 上游（entity-runtime 的 Store 门面）只做委托。字段语义、判据与历史都随注释原文搬移，行为未改。
 
 import type { DbWriter } from '@diy-agent/sqlite';
+import type { BatchFlowState, FlowsConfig } from '@diy-agent/protocol';
+
+import { flowGateError, deriveBatchStatus as deriveBatchStatusOf } from './flows.js';
+import type { FlowRejectRecord } from './flows.js';
 
 /**
  * 需求三态（2026-12-16 用户裁：bot 标注完成、人只验收整批）：
@@ -204,6 +208,10 @@ export interface BatchRecord {
     id: string;
     /** 这批的一句话（「执行视图的表格重做」） */
     title: string;
+    /** 批次类型 id（`flows.json` 的 types；NULL = 未设（旧批，无 flow）） */
+    type: string | null;
+    /** flow 打勾态（只存打勾、不存步骤清单：模板改动跟随最新）；NULL = 无 flow */
+    flow: BatchFlowState | null;
     /** 这一批是哪几条 requirement：**有序 = 做的顺序**（不是集合，顺序是信息） */
     requirements: string[];
     /** 这几条怎么做（整批一份：步骤 / 改哪片代码 / 怎么验） */
@@ -232,6 +240,10 @@ export interface BatchInput {
     /** 整列替换（只有修改要求的写手该动它：`annotateBatchNote` / `replyBatchNote` / `resolveBatchNote`） */
     notes?: BatchNote[];
     title?: string;
+    /** 批次类型 id；`null` = 清空（无 flow）；缺省 = 沿用库里已有的 */
+    type?: string | null;
+    /** flow 打勾态整份替换；`null` = 清空；缺省 = 沿用 */
+    flow?: BatchFlowState | null;
     requirements?: readonly string[];
     plan?: string;
     todos?: RequirementTodo[];
@@ -518,26 +530,81 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
     /**
      * 批状态的**唯一算法**（2026-12-20 用户裁：按内容派生）。落库只有 open / closed，
      * 展示态从「是不是已收 + 批内需求有没有 open」算出来。
+     *
+     * 批 22 / u69：真正算法已搬到 protocol 的 `deriveBatchStatus`（多一个 flowDone 入参）。
+     * store 不认识 flows 配置（在装配层），所以这里 flowDone 恒传 true；
+     * 带 flow 的边界（RPC / 上下文 / 工具摘要）再用 `statusWithFlow` 补上。
      */
     const deriveBatchStatus = (
         closedAt: number | null,
         requirements: readonly string[],
         statusOf: ReadonlyMap<string, RequirementStatus>,
     ): BatchStatus => {
-        if (closedAt !== null) return 'closed';
         const present = requirements.filter((id) => statusOf.has(id));
-        if (present.length === 0) return 'not_started';
-        return present.some((id) => statusOf.get(id) === 'open') ? 'in_progress' : 'awaiting_accept';
+        return deriveBatchStatusOf({
+            closed: closedAt !== null,
+            requirementStatuses: present.map((id) => statusOf.get(id) ?? 'open'),
+            flowDone: true,
+        });
+    };
+
+    /** `work_batches.flow` 列（JSON 打勾态）→ `BatchFlowState | null` */
+    const parseBatchFlow = (value: unknown): BatchFlowState | null => {
+        if (typeof value !== 'string' || value.trim() === '') return null;
+        let raw: unknown;
+        try {
+            raw = JSON.parse(value);
+        } catch {
+            return null;
+        }
+        if (typeof raw !== 'object' || raw === null) return null;
+        const stepsRaw = (raw as { steps?: unknown }).steps;
+        if (typeof stepsRaw !== 'object' || stepsRaw === null) return null;
+        const steps: BatchFlowState['steps'] = {};
+        for (const [stepId, stateRaw] of Object.entries(stepsRaw as Record<string, unknown>)) {
+            if (typeof stateRaw !== 'object' || stateRaw === null) continue;
+            const state = stateRaw as { done?: unknown; at?: unknown };
+            if (state.done !== true) continue;
+            steps[stepId] = {
+                done: true,
+                ...(typeof state.at === 'number' ? { at: state.at } : {}),
+            };
+        }
+        // 批 22 / u68：最近一次打回记录（形状不对就当没有）
+        const rejectRaw = (raw as { reject?: unknown }).reject;
+        let reject: FlowRejectRecord | undefined;
+        if (typeof rejectRaw === 'object' && rejectRaw !== null) {
+            const rec = rejectRaw as Record<string, unknown>;
+            const at = typeof rec['at'] === 'number' ? rec['at'] : undefined;
+            const to = typeof rec['to'] === 'string' ? rec['to'] : '';
+            const from =
+                rec['from'] === null || typeof rec['from'] === 'string' ? (rec['from'] as string | null) : undefined;
+            if (at !== undefined && to !== '' && from !== undefined) {
+                const reason = typeof rec['reason'] === 'string' && rec['reason'] !== '' ? rec['reason'] : undefined;
+                const by = rec['by'] === 'human' || rec['by'] === 'bot' ? rec['by'] : undefined;
+                reject = {
+                    at,
+                    from,
+                    to,
+                    ...(reason === undefined ? {} : { reason }),
+                    ...(by === undefined ? {} : { by }),
+                };
+            }
+        }
+        return { steps, ...(reject === undefined ? {} : { reject }) };
     };
 
     const readBatchRow = (row: Record<string, unknown>, statusOf: ReadonlyMap<string, RequirementStatus>): BatchRecord => {
         const requirements = parseBatchRequirements(row['requirements']);
         const closedAt = row['closed_at'] === null || row['closed_at'] === undefined ? null : Number(row['closed_at']);
         const createdAt = Number(row['created_at']);
+        const typeRaw = row['type'];
         return {
             taskId: String(row['task_id']),
             id: String(row['id']),
             title: String(row['title'] ?? ''),
+            type: typeof typeRaw === 'string' && typeRaw.trim() !== '' ? typeRaw.trim() : null,
+            flow: parseBatchFlow(row['flow']),
             requirements,
             plan: String(row['plan'] ?? ''),
             todos: parseRequirementTodos(row['todos']),
@@ -598,10 +665,21 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
                 : normalizeRequirements(input.taskId, input.requirements);
         // 落库只记 closed_at（null = 开着）；展示态在读出时派生。改 closedAt = 收 / 恢复。
         const closedAt = input.closedAt !== undefined ? input.closedAt : previous?.closedAt ?? null;
+        const type =
+            input.type === undefined
+                ? previous?.type ?? null
+                : input.type === null
+                  ? null
+                  : input.type.trim() === ''
+                    ? null
+                    : input.type.trim();
+        const flow = input.flow === undefined ? previous?.flow ?? null : input.flow;
         const record: BatchRecord = {
             taskId: input.taskId,
             id,
             title: input.title ?? previous?.title ?? '',
+            type,
+            flow,
             requirements,
             plan: input.plan ?? previous?.plan ?? '',
             todos: input.todos ?? previous?.todos ?? [],
@@ -613,14 +691,16 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             closedAt,
         };
         db.prepare(
-            'INSERT INTO work_batches (task_id, id, title, requirements, plan, todos, git, notes, status, created_at, closed_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ' +
-                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, requirements=?, plan=?, todos=?, ' +
+            'INSERT INTO work_batches (task_id, id, title, type, flow, requirements, plan, todos, git, notes, status, created_at, closed_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, type=?, flow=?, requirements=?, plan=?, todos=?, ' +
                 'git=?, notes=?, status=?, closed_at=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
             record.title,
+            record.type,
+            record.flow === null ? null : JSON.stringify(record.flow),
             JSON.stringify(record.requirements),
             record.plan,
             JSON.stringify(record.todos),
@@ -631,6 +711,8 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             record.closedAt,
             record.updatedAt,
             record.title,
+            record.type,
+            record.flow === null ? null : JSON.stringify(record.flow),
             JSON.stringify(record.requirements),
             record.plan,
             JSON.stringify(record.todos),
@@ -658,7 +740,11 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
      *   · 没收掉的修改要求仍挡收批（人的修改要求没闭环）；
      *   · 通过后把 `done` 的条目全部 `closed`、这批 `closed`。
      */
-    const acceptBatchRequirements = (taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } => {
+    const acceptBatchRequirements = (
+        taskId: string,
+        batchId: string | undefined,
+        flows?: FlowsConfig | null,
+    ): { batch: BatchRecord; closed: string[] } => {
         const batch = batchOrThrow(taskId, batchId);
         if (batch.status === 'closed') throw new Error(`批 ${batch.id} 已经收过了`);
         // 任何未关闭的批都能直接验收（2026-12-17 用户）—— 只按需求是否全 done + 修改要求是否收掉两道闸判。
@@ -679,6 +765,11 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
                 `批 ${batch.id} 还有 ${String(pendingRequirements.length)} 条需求没标完成（「${(first?.requirement ?? '').trim().split('\n')[0]?.slice(0, 30) ?? ''}」）` +
                     '——bot 标完成（status: done）后，人才能验收',
             );
+        }
+        // 第三道闸（2026-12-23 批 22）：有 flow 的批必须 flow 步骤全 done 才能验收
+        const flowError = flowGateError(flows, batch);
+        if (flowError !== undefined) {
+            throw new Error(`批 ${batch.id} ${flowError}——flow 步骤全 done 后才能验收`);
         }
         const closed: string[] = [];
         for (const requirementId of batch.requirements) {

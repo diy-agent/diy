@@ -42,6 +42,11 @@ export const SETTINGS_SECTIONS = {
      */
     loop: { id: 'loop', label: 'Loop 模式', address: addressOf(SETTINGS_PAGE, 'loop') },
     /**
+     * flow 模板（批 22，2026-12-23）：全局 flow 模板 + 批次类型（类型绑默认 flow）。
+     * 落盘 `<home>/flows.json`；改模板后已开批跟随最新。
+     */
+    flow: { id: 'flow', label: 'flow 模板', address: addressOf(SETTINGS_PAGE, 'flow') },
+    /**
      * 外部服务（2026-12-12 用户：「这些服务…如何开启关闭管理？UI」）。
      *
      * 放设置页而不是单开一页：真正要动它的时刻是「它没跑 / 端口被占了」，

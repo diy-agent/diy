@@ -15,11 +15,10 @@
     "exclude": ["tests/**/*", "test/**/*", "examples/**/*"]
 ,
   "references": [
-    { "path": "../../core/sqlite/tsconfig.build.json" },
     { "path": "../agent/tsconfig.build.json" },
-    { "path": "../agent-tools-contracts/tsconfig.build.json" },
     { "path": "../agent-protocol/tsconfig.build.json" },
     { "path": "../agent-runtime/tsconfig.build.json" },
+    { "path": "../agent-tools-contracts/tsconfig.build.json" },
     { "path": "../agents-chain/tsconfig.build.json" },
     { "path": "../attachment/tsconfig.build.json" },
     { "path": "../code-runtime/tsconfig.build.json" },
@@ -34,9 +33,11 @@
     { "path": "../orchestrator/tsconfig.build.json" },
     { "path": "../protocol/tsconfig.build.json" },
     { "path": "../skills/tsconfig.build.json" },
+    { "path": "../../core/sqlite/tsconfig.build.json" },
     { "path": "../../core/template/tsconfig.build.json" },
     { "path": "../../core/time/tsconfig.build.json" },
     { "path": "../tools/tsconfig.build.json" },
-    { "path": "../work/tsconfig.build.json" }
+    { "path": "../work/tsconfig.build.json" },
+    { "path": "../work-contracts/tsconfig.build.json" }
   ]
 }

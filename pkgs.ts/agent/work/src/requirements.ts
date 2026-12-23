@@ -21,7 +21,9 @@
  * 以前这几条要按「叶子 / 容器」分流、容器状态由子派生 —— 现在每个条目自己说了算。
  */
 import { toYaml } from '@diy-agent/context';
-import type { Item } from '@diy-agent/protocol';
+import type { BatchFlowState, BatchStatus, FlowsConfig, FlowRejectRecord, Item } from '@diy-agent/protocol';
+import { batchFlowView, statusWithFlow } from './flows.js';
+export type { BatchStatus };
 
 // ── 消费方自己的最小形状（2026-12-14 #73 搬包时窄化）─────────────────
 //
@@ -67,13 +69,16 @@ export interface BatchNoteFacts {
 }
 
 /** 算上下文那一节要用到的批次字段（状态按内容派生，2026-12-20） */
-export type BatchStatus = 'not_started' | 'in_progress' | 'awaiting_accept' | 'closed';
 
 export interface BatchFacts {
     readonly id: string;
     readonly title: string;
     /** 批状态（派生：closed / awaiting_accept / in_progress / not_started）；缺省当 `in_progress` */
     readonly status?: BatchStatus;
+    /** 批次类型 id（`flows.json` 的 types；缺省 / null = 未设 → 无 flow） */
+    readonly type?: string | null;
+    /** flow 打勾态（只存打勾；缺省 / null = 无 flow） */
+    readonly flow?: BatchFlowState | null;
     readonly requirements: readonly string[];
     readonly plan: string;
     readonly todos: readonly BatchTodoFacts[];
@@ -486,6 +491,19 @@ export interface BatchContextRequirement {
 export interface BatchContextValue {
     title: string;
     status: BatchStatus;
+    /** 批次类型（有类型才出键） */
+    type?: { id: string; name: string };
+    /** flow 进度（有 flow 才出键：步骤清单 + 当前步） */
+    flow?: {
+        id: string;
+        name: string;
+        /** 每步的判定提示（模板里写的 hint；模型靠它知道这一步要做到啥） */
+        steps: Array<{ id: string; title: string; done: boolean; hint?: string }>;
+        current: string | null;
+        done: boolean;
+        /** 最近一次打回（没打过 = 不带此键） */
+        reject?: FlowRejectRecord;
+    };
     requirements: BatchContextRequirement[];
     plan?: string;
     todos?: Array<{ id: string; text: string; done: boolean }>;
@@ -497,9 +515,16 @@ export interface BatchContextValue {
 export interface RequirementsContextSource {
     readonly requirements: readonly RequirementFacts[];
     readonly batches: readonly BatchFacts[];
+    /** flows 配置（批次类型 + flow 模板）；不给 = 旧口径（只有 type id，无步骤） */
+    readonly flows?: FlowsConfig;
 }
 
-function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, RequirementBoardRow>): BatchContextValue {
+function batchContextValue(
+    batch: BatchFacts,
+    rowOf: ReadonlyMap<string, RequirementBoardRow>,
+    flows: FlowsConfig | undefined,
+): BatchContextValue {
+    const view = batchFlowView(flows, batch);
     const openNotes = batch.notes.filter((note) => note.state !== 'done');
     const git = batch.git.filter((site) => site.worktree !== '' || site.branch !== '' || site.pr !== '');
     const requirements: BatchContextRequirement[] = [];
@@ -515,7 +540,26 @@ function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, Require
     }
     return {
         title: batch.title,
-        status: batch.status ?? 'in_progress',
+        // 批 22 / u69：flow 没走完就不算待验收（归进行中）—— 与 store 按需求派生的结果合并
+        status: statusWithFlow(batch.status ?? 'in_progress', view),
+        ...(view.type === null ? {} : { type: { id: view.type.id, name: view.type.name } }),
+        ...(view.flow === null
+            ? {}
+            : {
+                  flow: {
+                      id: view.flow.id,
+                      name: view.flow.name,
+                      steps: view.steps.map((step) => ({
+                          id: step.id,
+                          title: step.title,
+                          done: step.done,
+                          ...(step.hint === undefined ? {} : { hint: step.hint }),
+                      })),
+                      current: view.current,
+                      done: view.done,
+                      ...(view.reject === undefined ? {} : { reject: view.reject }),
+                  },
+              }),
         requirements,
         ...(batch.plan === '' ? {} : { plan: batch.plan }),
         ...(batch.todos.length === 0
@@ -555,7 +599,7 @@ export function batchesContextValue(src: RequirementsContextSource): Record<stri
     const out: Record<string, BatchContextValue> = {};
     for (const batch of src.batches) {
         if (batch.status === 'closed') continue;
-        out[batch.id] = batchContextValue(batch, rowOf);
+        out[batch.id] = batchContextValue(batch, rowOf, src.flows);
     }
     return Object.keys(out).length === 0 ? undefined : out;
 }

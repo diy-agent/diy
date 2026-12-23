@@ -19,6 +19,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { batchFlowView, type BatchFlowFacts, type FlowsConfig } from '@diy-agent/protocol';
+
 /** 三档开关（各自独立） */
 export interface RemindMode {
     /** A：常驻提示词 */
@@ -101,17 +103,18 @@ const DECOMPOSE =
  */
 export const LEDGER_SHAPE =
     '**账本以批次为中心**（2026-12-16 用户裁）：未关闭批次在 `vars.batches`（map，key = 批号），' +
-    '每个批有 `title` / `status`（派生：`not_started` / `in_progress` / `awaiting_accept`；多条批可同时进行中）/ `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `notes` / `git`（现场列表，可多条）。' +
-    '**建批与需求分开**（2026-12-20 用户裁）：新批先 `batch({ action: "create", title })` 显式建，再 `requirement_upsert({ batch, items })`（`batch` 新建必填，不再自动建批）。' +
+    '每个批有 `title` / `type`（批次类型：`dev` 需求开发 / `bug` 修复带 flow 步骤，`chat` 无 flow）/ `status`（派生：`not_started` / `in_progress` / `awaiting_accept`；**需求全 done 且 flow 也全 done 才算待验收**，flow 没走完归进行中；多条批可同时进行中）/ `flow`（步骤 + 每步 hint + `current` 当前步 + `done`）/ `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `notes` / `git`（现场列表，可多条）。' +
+    '**建批与需求分开**（2026-12-20 用户裁）：新批先 `batch({ action: "create", title, type? })` 显式建，再 `requirement_upsert({ batch, items })`（`batch` 新建必填，不再自动建批）；一次性 / 非仓库 / 不用提交的活（如 /tmp 写个脚本）建批时选 `type: "chat"`（无 flow）；人也能在批卡上换类型。' +
     '**每条需求必属某一批**（没有单独的待选池）：一条需求只有 `requirement`（需求全文，唯一的名字）+ `status`：' +
     '`open`（没做完）/ `done`（**由你标注完成**）/ `closed`（**人验收后自动关**）。' +
     '**需求勾选只有 AI（你）能做——人界面没有打勾 / 勾选按钮**：以前把人的角色当勾选者，现已改为全 AI 负责；' +
     '**人只写修改要求（notes）和点「验收」**。' +
     '**你负责标 done**：每做完一条**立刻**用 `requirement_upsert` 把它 `status: "done"`（可一次多条；人看它就是打勾）；' +
     '**done 的判据 = 开发活动完成**（2026-12-23 用户裁）：worktree 里功能做完（测试过、开 PR 交 review）就算 done；' +
-    'review / 合入 / 上线 / 人验收是**流程层**的事，不改变需求状态（流程态还在设计中，暂缺 —— 流程进度先记批的 `git` / `todos` / `journal`）；' +
+    'review / 合入 / 上线 / 人验收是**流程层**的事，不改变需求状态（流程进度在批的 `flow` 步骤里，见下）；' +
     '**没标 done = 人无法验收 = 你的活没交付**——不要没标 done 就说「等你验收」。' +
-    '**验收是人点的**：批里需求全标 done 后，在正文明确说一句「批 N 等你验收」；人点验收（人还可写修改要求说哪里不行）→ 批 closed、需求 closed —— 你调不了验收/关闭。' +
+    '**flow 步骤**（有 flow 的批）：做完一步用 `batch({ action: "step", batch, step })` 按顺序标**当前步**完成（`step` = 当前步 id，不能跳步）；要打回 / 返工到更早阶段用 `batch({ action: "reject", batch, to, reason? })`（只能往回到当前步之前的阶段，级联清掉该步及之后的勾并留打回记录）。**flow 没走完不算待验收**——需求全 done 但 flow 没走完时别停，继续推 flow。' +
+    '**验收是人点的**：批里需求全标 done **且 flow 走完（无 flow 的批跳过）**后，在正文明确说一句「批 N 等你验收」；人点验收（人还可写修改要求说哪里不行）→ 批 closed、需求 closed —— 你调不了验收/关闭。' +
     '**plan / todos 是你的内部记录（人只看批次）**：步骤、检查清单写批上（`batch`），不写进需求；todos 不挡验收，勾不勾都行。' +
     '**要记下来的是非（决策 / 踩坑 / 里程碑 / 学到什么）写 `journal`** —— 批上不再有 `memo`（2026-12-22 删，它与 journal 重复）。' +
     '**人的修改要求挂批次（notes）**：改完用 `batch({ action: "reply", noteId, reply: "改在哪" })` 盖章；没收掉会挡验收。' +
@@ -220,6 +223,30 @@ export interface RemindState {
     inProgress: string[];
     /** 进行中批里还 open 的需求总数（全 done / 无进行中 = 0） */
     openCount: number;
+    /** flow 还没走完的批（批 22 / u74）：batchId + 当前步标题 —— 提醒去推 flow，不是等验收 */
+    flowPending?: Array<{ id: string; step: string }>;
+}
+
+/**
+ * flow 还没走完的批（批 22 / u74·u76）：只算**进行中**的批 —— 未开始（还没落需求）不催 flow，
+ * 待验收 = flow 已走完。返回批号 + 当前步标题（hint 里点名）。
+ */
+export function flowPendingOf(
+    batches: ReadonlyArray<BatchFlowFacts & { readonly id: string; readonly status?: string }>,
+    flows: FlowsConfig | undefined,
+): Array<{ id: string; step: string }> {
+    const out: Array<{ id: string; step: string }> = [];
+    for (const batch of batches) {
+        if (batch.status !== 'in_progress') continue;
+        const view = batchFlowView(flows, batch);
+        if (view.flow === null || view.done) continue;
+        const step =
+            view.current === null
+                ? ''
+                : (view.steps.find((item) => item.id === view.current)?.title ?? view.current);
+        out.push({ id: batch.id, step });
+    }
+    return out;
 }
 
 /**
@@ -240,11 +267,21 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
             `批 ${state.waiting.join('、')} 的需求都标成 done 了 —— 在正文里跟人说一句「批 N 等你验收」（验收是人点一下）；` +
             '还有没收的修改要求就先按它改完（`batch({ action: "reply" })` 盖章）'
         );
-    if (state.openCount > 0)
+    if (state.openCount > 0 && (state.flowPending ?? []).length === 0)
         return (
             `进行中的批（${state.inProgress.join('、')}）还有 ${String(state.openCount)} 条需求是 open：` +
             '**需求勾选只有你能做（人的界面没有打勾按钮，人只写修改要求 + 点验收）** —— ' +
             '每做完一条立刻 `requirement_upsert` 标 `status: "done"`（可一次多条）；全批都标 done 才说「批 N 等你验收」'
+        );
+    // 批 22 / u74：flow 没走完 → 说清当前该推哪一步（需求全 done 也不算待验收）
+    const flowPending = state.flowPending ?? [];
+    if (flowPending.length > 0)
+        return (
+            `批 ${flowPending.map((item) => `${item.id}（flow 还没走完，当前步：${item.step}）`).join('、')} —— ` +
+            'flow 没走完不算待验收：按对应步骤的 hint 做完后用 `batch({ action: "step", batch, step })` 把当前步标完成（要回退用 `action: "reject"`）；flow 全走完才轮到人验收' +
+            (state.openCount > 0
+                ? `；另外还有 ${String(state.openCount)} 条 open 需求做完立刻 requirement_upsert 标 done`
+                : '')
         );
     if (state.humanSince)
         return (

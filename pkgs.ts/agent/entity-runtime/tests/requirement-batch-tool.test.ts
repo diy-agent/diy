@@ -68,7 +68,15 @@ describe('batch 工具', () => {
         const batch = toolOf(tools, 'batch') as unknown as {
             inputSchema: { shape: { action: { options: string[] } } };
         };
-        expect(batch.inputSchema.shape.action.options.sort()).toEqual(['close', 'create', 'reply', 'restore', 'update']);
+        expect(batch.inputSchema.shape.action.options.sort()).toEqual([
+            'close',
+            'create',
+            'reject',
+            'reply',
+            'restore',
+            'step',
+            'update',
+        ]);
         const names = Object.keys(tools).filter((name) => name.includes('batch'));
         expect(names).toEqual(['batch']);
     });

@@ -349,6 +349,7 @@
         "@diy-agent/time": "*",
         "@diy-agent/tools": "*",
         "@diy-agent/work": "*",
+        "@diy-agent/work-contracts": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",
         "ai": "^7.0.173",
@@ -442,12 +443,24 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/agent/work-contracts": {
+      "name": "@diy-agent/work-contracts",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/protocol": "*",
+        "@diy-agent/work": "*",
+      },
+      "devDependencies": {
+        "typescript": "^7.0.2",
+      },
+    },
     "pkgs.ts/agent/work-tools": {
       "name": "@diy-agent/work-tools",
       "version": "0.1.1",
       "dependencies": {
-        "@diy-agent/entity-runtime": "*",
+        "@diy-agent/protocol": "*",
         "@diy-agent/work": "*",
+        "@diy-agent/work-contracts": "*",
         "ai": "^7.0.173",
         "zod": "^4.4.3",
       },
@@ -540,6 +553,7 @@
         "@diy-agent/service": "*",
         "@diy-agent/sqlite": "*",
         "@diy-agent/time": "*",
+        "@diy-agent/work": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",
         "@opentelemetry/core": "^3.1.1",
@@ -1102,6 +1116,8 @@
     "@diy-agent/ui-shadcn": ["@diy-agent/ui-shadcn@workspace:pkgs.ts/ui/shadcn"],
 
     "@diy-agent/work": ["@diy-agent/work@workspace:pkgs.ts/agent/work"],
+
+    "@diy-agent/work-contracts": ["@diy-agent/work-contracts@workspace:pkgs.ts/agent/work-contracts"],
 
     "@diy-agent/work-tools": ["@diy-agent/work-tools@workspace:pkgs.ts/agent/work-tools"],
 

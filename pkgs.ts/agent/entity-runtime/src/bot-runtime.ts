@@ -46,7 +46,9 @@ import {
 } from '@ai-sdk/openai-compatible/internal';
 
 import {
+    batchFlowView,
     mentionsOf,
+    statusWithFlow,
     stripMentionLinks,
     type ChatSkillRef,
     type ChatMentionRef,
@@ -55,6 +57,7 @@ import {
     type CompactNotice,
     type EventOrigin,
     type EventScope,
+    type FlowsConfig,
     type LoopMode,
     type LoopState,
     type ProgressStage,
@@ -106,6 +109,7 @@ import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context'
 import { A2UI_COMPOSER_HINT, A2UI_COMPOSER_SYSTEM_NOTE, a2uiModeFromEnv, type A2uiMode } from './a2ui-mode';
 import {
     envelopeHint,
+    flowPendingOf,
     promptReminder,
     resolveRemindMode,
     toolReminder,
@@ -407,6 +411,11 @@ export interface BotRuntimeDeps {
     contextFaults?: ContextFaultDigest;
     /** 当前运行的 app 版本（请求账带 app_version；花费分析按版本收敛 bug 提示，2026-12-19 用户） */
     appVersion?: string;
+    /**
+     * 全局 flows 配置（批次类型 + flow 模板）的现读函数：上下文 `vars.batches` 带 type / flow 进度，
+     * 工具 `batch` 靠它校验步骤。不传 = 旧口径（只有 type id，无 flow 步骤）。
+     */
+    flows?: () => FlowsConfig | undefined;
 }
 
 /**
@@ -2385,6 +2394,8 @@ export class BotRuntime {
                                     toolReminder: toolReminder(this.remindMode),
                                     // 「这条需求来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
+                                    // flows 配置（batch action=step / 摘要里的 flow 进度）：装配方注入
+                                    ...(this.deps.flows === undefined ? {} : { flows: this.deps.flows }),
                                     /*
                                      * 账本变了**不再投递进会话窗口**（2026-12-10 用户裁，##236）：
                                      * 以前每次 `requirement_upsert` / `requirement_upsert` 都发一条「账本新增：…」的
@@ -2464,6 +2475,7 @@ export class BotRuntime {
         requirements: readonly RequirementRecord[],
         batches: readonly BatchRecord[],
         lastHuman: number,
+        flows?: FlowsConfig,
     ): RemindState {
         // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(chatId)` 把房间**全部**消息读出来
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
@@ -2483,12 +2495,15 @@ export class BotRuntime {
             (max, requirement) => (requirement.updatedAt > max ? requirement.updatedAt : max),
             0,
         );
+        // 批 22 / u74·u76：flow 还没走完的批点名当前步（只算进行中的批；未开始 / 待验收不催）
+        const flowPending = flowPendingOf(batches, flows);
         return {
             empty: false,
             humanSince: lastHuman > lastRequirementAt,
             waiting,
             inProgress,
             openCount,
+            ...(flowPending.length === 0 ? {} : { flowPending }),
         };
     }
 
@@ -2593,12 +2608,19 @@ export class BotRuntime {
         this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
         if (this.deps.spec.type !== 'task') return;
         const requirements = await this.deps.store.listRequirements(this.id);
-        const batches = await this.deps.store.listBatches(this.id);
+        const rawBatches = await this.deps.store.listBatches(this.id);
         const lastHuman = await this.deps.store.lastHumanChatAt(this.id);
-        this.requirementsContextCache = { requirements, batches };
+        const flows = this.deps.flows?.();
+        // 批 22 / u74：批状态接上 flow（flow 没走完 → 进行中）—— 上下文与提醒看同一份，
+        // 否则 hint 会把 flow 没走完的批说成「等你验收」（2026-12-23 lab 真踩过：模型照 hint 答了待验收）
+        const batches = rawBatches.map((batch) => {
+            const status = statusWithFlow(batch.status, batchFlowView(flows, batch));
+            return status === batch.status ? batch : { ...batch, status };
+        });
+        this.requirementsContextCache = { requirements, batches, ...(flows === undefined ? {} : { flows }) };
         this.requirementsHintCache = envelopeHint(
             this.remindMode,
-            this.requirementsRemindStateOf(requirements, batches, lastHuman),
+            this.requirementsRemindStateOf(requirements, batches, lastHuman, flows),
         );
     }
 

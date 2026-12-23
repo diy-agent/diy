@@ -21,8 +21,10 @@ vi.mock('../src/useRequirementBoard', () => ({
     useRequirementBoard: () => ({
         board: board.value,
         error: null,
+        flowTypes: [],
         setClosed: () => undefined,
         acceptBatch: async () => true,
+        rejectBatch: async () => true,
         closeBatch: async () => true,
         restoreBatch: async () => true,
         annotate: async () => true,
@@ -258,6 +260,9 @@ describe('批次中心（2026-12-16）', () => {
                 onEndEdit={noop}
                 onSaveRequirement={async () => true}
                 onAccept={noop}
+                onReject={async () => true}
+                typeOptions={[]}
+                onChangeType={async () => true}
                 onClose={noop}
                 onRestore={noop}
                 onAnnotate={async () => true}
@@ -320,6 +325,106 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).toContain('<li');
         expect(html).toContain('第一条');
         expect(html).not.toContain('## 小节');
+    });
+
+    it('批次类型下拉（批 22 / u73）：有类型选项时批卡渲染类型 select；当前在第一步不打回', async () => {
+        const flowView = {
+            type: { id: 'dev', name: '需求开发' },
+            flow: { id: 'dev', name: '需求开发' },
+            steps: [
+                { id: 'dev', title: '开发', done: false, at: null },
+                { id: 'verify', title: '自审', done: false, at: null },
+            ],
+            current: 'dev',
+            done: false,
+            doneCount: 0,
+            total: 2,
+        };
+        board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
+        batches.value = [batchFull({ id: '1', type: 'dev', requirements: ['a'], status: 'in_progress', flowView })];
+        const { BatchCard } = await import('../src/components/BatchPanel');
+        const noop = (): void => undefined;
+        const html = renderToStaticMarkup(
+            <BatchCard
+                batch={batches.value[0]!}
+                requirements={[requirement('a', { number: 1, status: 'done' })]}
+                expanded={new Set()}
+                onToggleRequirement={noop}
+                editingRequirement={null}
+                onEditRequirement={noop}
+                onEndEdit={noop}
+                onSaveRequirement={async () => true}
+                onAccept={noop}
+                onReject={async () => true}
+                typeOptions={[
+                    { id: 'dev', name: '需求开发' },
+                    { id: 'chat', name: '普通聊天' },
+                ]}
+                onChangeType={async () => true}
+                onClose={noop}
+                onRestore={noop}
+                onAnnotate={async () => true}
+                onResolveNote={async () => true}
+                onRemoveNote={async () => true}
+                onSaveGit={async () => true}
+            />,
+        );
+        expect(html).toContain('aria-label="批次类型"');
+        expect(html).toContain('role="combobox"');
+        // 当前步是第一步（开发）→ 没有更早阶段可打回：不给打回按钮
+        expect(html).not.toContain('>打回<');
+        batches.value = [];
+    });
+
+    it('打回（批 22 / u70 / u72）：只有当前步之前有阶段时才有「打回」入口 + 显示最近打回记录；已收的批没有', async () => {
+        const flowView = {
+            type: { id: 'dev', name: '需求开发' },
+            flow: { id: 'dev', name: '需求开发' },
+            steps: [
+                { id: 'dev', title: '开发', hint: '按需求完成实现', done: true, at: 1 },
+                { id: 'verify', title: '自审', done: true, at: 2 },
+                { id: 'merge', title: '合入', done: false, at: null },
+            ],
+            current: 'merge',
+            done: false,
+            doneCount: 2,
+            total: 3,
+            reject: { at: 1798000000000, from: null, to: 'dev', reason: '方向不对重做', by: 'bot' as const },
+        };
+        board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress', flowView })];
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
+        expect(html).toContain('>打回<');
+        expect(html).toContain('data-flow-reject="dev"');
+        expect(html).toContain('上次打回（bot）：已完成 → 开发');
+        expect(html).toContain('方向不对重做');
+
+        // 已收的批不显示打回入口
+        const { BatchCard } = await import('../src/components/BatchPanel');
+        const noop = (): void => undefined;
+        const closedHtml = renderToStaticMarkup(
+            <BatchCard
+                batch={batchFull({ id: '2', status: 'closed', flowView: { ...flowView, flow: null, done: true } })}
+                requirements={[requirement('a', { number: 1, status: 'closed' })]}
+                expanded={new Set()}
+                onToggleRequirement={noop}
+                editingRequirement={null}
+                onEditRequirement={noop}
+                onEndEdit={noop}
+                onSaveRequirement={async () => true}
+                onAccept={noop}
+                onReject={async () => true}
+                typeOptions={[]}
+                onChangeType={async () => true}
+                onClose={noop}
+                onRestore={noop}
+                onAnnotate={async () => true}
+                onResolveNote={async () => true}
+                onRemoveNote={async () => true}
+                onSaveGit={async () => true}
+            />,
+        );
+        expect(closedHtml).not.toContain('>打回<');
     });
 });
 

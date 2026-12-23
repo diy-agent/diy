@@ -6,7 +6,7 @@ updated: 2026-12-23
 ## 两层，一句话各自管什么
 
 - **需求（requirement）= 一句能被验收的需求**：`requirement`（全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**bot 标注完成**）/ `closed`（**人验收后**）+ 来源。步骤 / 做法 / 验收口径**不写在需求上**。
-- **批次（batch）= 这批是怎么回事**：`title` / `status`（派生）/ `requirements`（有序 = 做的顺序）/ `plan`（做法；验收场景、跨条约束也写成这里的「验收：」/「约束：」段）/ `todos` / `git`（现场列表，每项 `{worktree, branch, pr}`，可多条） / `notes`（人的修改要求，未收掉会挡验收） / `updatedAt`。
+- **批次（batch）= 这批是怎么回事**：`title` / `type`（批次类型 id，`null` = 未设，旧批）/ `flow`（各 flow 步骤的打勾态）/ `status`（派生）/ `requirements`（有序 = 做的顺序）/ `plan`（做法；验收场景、跨条约束也写成这里的「验收：」/「约束：」段）/ `todos` / `git`（现场列表，每项 `{worktree, branch, pr}`，可多条） / `notes`（人的修改要求，未收掉会挡验收） / `updatedAt`。
 - **需求必属某一批**：没有「待选池」。**建批与需求分开**（2026-12-20 用户裁）：新批先 `batch({ action: "create", title })` 显式建，再 `requirement_upsert({ batch, items })`（`batch` 新建必填；**不再自动建批**）。
 
 ## done 的判据（2026-12-23 用户裁）
@@ -14,16 +14,17 @@ updated: 2026-12-23
 - 需求是**用户要的结果**（结果导向），不是过程：设计稿 / 计划 / check / PR 都不是需求，不写进需求 / 批次。
 - 需求只有**开发活动层**的 done：**worktree 里功能做完（测试过、开 PR 交 review）就算 done**（`requirement_upsert` 标 `"done"`）。
 - review / 合入 main / 上线 / 人「验收」是**流程维度**的事，不改变需求状态（人点验收才 `closed`）。
-- **已知缺陷**：需求 / 批没有流程态（review 中 / 待合入 / 已上线…）—— 流程维度还没就绪，先人工管理
-  （流程进度先记批的 `git` / `todos` / `journal`）；工作流还在设计中。
+- **流程维度 → 批的 `type` + `flow`**（2026-12-23 批 22）：批次类型绑一个 flow 模板（步骤如 开发 / 自审 / review / PR / 合入；
+  全局配置 `<home>/flows.json`），批上只存各步打勾态（`flow` 列）—— 模板改动跟随最新；**flow 未全 done 会挡住验收**（第三道闸）。
+  旧批 `type IS NULL` → 无 flow、不挡验收；普通聊天类型（`flowId: null`）也无 flow。
 
 ## 批次状态（按内容派生，2026-12-20 用户裁）
 
 2026-12-20 前是三态手工（prep / active / closed）且「同一任务最多一条 active」（唯一索引）。实测它把「正在做」和「人验收的槽位」混成一件事：人验收是异步的（没 rebuild / 忘了 / 先干别的），待验收的批占着槽位，下一批 start 不了；真实工作本来就是跨批交错的。**现在没有「唯一进行中」槽位**，状态由内容算：
 
 - `not_started`（未开始）—— 未关闭 + 批里还没有需求；
-- `in_progress`（进行中）—— 未关闭 + 还有需求是 `open`（**多条批可同时进行中**）；
-- `awaiting_accept`（待验收）—— 未关闭 + 批内需求全 `done`；
+- `in_progress`（进行中）—— 未关闭 + 还有需求是 `open` **或 flow 没走完**（**多条批可同时进行中**）；
+- `awaiting_accept`（待验收）—— 未关闭 + 批内需求全 `done` **且 flow 走完**（无 flow 的批只看需求）；
 - `closed`（已收）—— `closed_at` 非空（验收结束，或取消；取消的批可以 `restore` 恢复）。
 
 落库只有 `closed` / `open`（`closed_at` 决定）；没有 `start` 动作、没有 `status` 写字段。未关闭的批按 `updatedAt`（写批 / 批内需求变更都会触碰）倒序排 —— 卡片上直接写「最后更新」相对时间（1m / 1d 那种，与任务列表同一个格式器）；2026-12-21 去掉了「最近在做」焦点标签。
@@ -34,7 +35,12 @@ updated: 2026-12-23
 - `requirement_upsert({ batch, items })`：新建 / 修改，一次多条；**新建必须给 `batch`**（不给就报错，指路 `batch create`）；改已有需求（给了 `id`）可省 `batch`；做完一条**立刻**把它的 `status` 标 `"done"`（可一次多条）。
 - `requirement_get({ ids? | batch? })` / `requirement_list({ batch?, status? })`：查询也能一次多条 / 按批取。
 - `requirement_drop({ ids, reason })`：一次删多条（从所在批移走 + journal 记原因）。
-- `batch({ action })`：`create` / `update` / `reply`（给人提的修改要求盖章）/ `close`（取消）/ `restore`（恢复取消的批）。
+- `batch({ action })`：`create` / `update` / `step`（把 flow **当前步**标完成：`step` = 当前步 id，只能按顺序推进）/ `reject`（**打回**到某阶段：`to` = 目标步骤 id，可带 `reason`）/ `reply`（给人提的修改要求盖章）/ `close`（取消）/ `restore`（恢复取消的批）。
+  - `create` 可带 `type`（缺省 `dev`）；`update` 可改 `type`；新批未指定类型默认需求开发（`dev`）。
+  - 选类型（批 22 / u75）：`dev` / `bug` 带 flow 步骤（要提交 / PR / 合入）；**一次性、非仓库（如 /tmp 下写脚本）、不用提交的活用 `chat`（无 flow）**；人也能在批卡的类型下拉里换（`batches.upsert type`）。
+  - `step` 只对有 flow 的批可标；未知步骤 / 跳步 / `done: false` 都报错并指路 `reject`（回包带 `flow.steps` 清单与 `flow.current`）。
+  - `reject`：一次调用把 `to` 及之后的已勾步骤**级联清掉**（之前的保留），记一条最近打回 `flow.reject = { at, from, to, reason?, by }`；批状态随之从「待验收」回到「进行中」（需求状态不动 —— 结果层不因流程回退改写）。**打回 = reject，不要逐步 `step done:false`**。
+  - **打回只能往回**（u72）：`to` 必须是当前步**之前**的阶段（flow 全 done 时任意步）；当前在开发不能「打回」到 PR；第一步还没推进时 UI 不给打回入口。
 - **没有 `accept`**：验收是人点的（RPC `batches.accept` / `requirements.acceptBatch`）。
 - **没有 `start`**：状态是派生的，不用手工开始。
 
@@ -47,9 +53,20 @@ updated: 2026-12-23
 
 1. 批里**需求全部标成 `done`**（bot 标注的完成）；
 2. 人的修改要求全部收掉（`notes` 里还有 `todo` / `check` 会被拒）；
-3. 人点验收 → `requirements` 里还 open 的 `done` 一次全关成 `closed`、这批 `closed`。
+3. 有 flow 的批：**flow 步骤全部 done**（`flowGateError`，说差哪几步）；无 flow 的批跳过；
+4. 人点验收 → `requirements` 里还 open 的 `done` 一次全关成 `closed`、这批 `closed`。
 
 `todos` 不挡验收（它只是 bot 的内部记录）；`plan` / `todos` 不是给验收看的。要记的决策 / 踩坑 / 里程碑 / 进度写 `journal`（`memo` 字段 2026-12-22 已删，与 journal 重复）。
+
+## 批次类型 + flow（2026-12-23 批 22）
+
+- 全局配置 `<home>/flows.json`（`scopes` / `types` / `flows`）：内置示范模板 `dev`（需求开发：开发→自审→review→PR→合入）/ `bug`（bug 修复：复现→修复→回归验证→review/PR→合入）；
+  内置类型 `dev` / `bug` / `chat`（不可删）；`chat` = 无 flow。设置页「flow 模板」可增删改排序 / 恢复默认。
+- 批上只存打勾态 `{ steps: { <stepId>: { done, at } }, reject?: {...} }`（`work_batches.flow` TEXT JSON）；不存步骤快照 —— 模板改动已开批**跟随最新**。
+- **打回**（批 22 / u68·u69·u70）：`batch action=reject`（bot）/ RPC `batches.reject`（人在批卡「打回」按钮上选目标阶段 + 填原因）—— 原子一次落库、级联清勾、留打回记录（批卡显示「上次打回：X → Y · 时间 · 原因」）。批状态派生接上 flow：待验收但 flow 没走完 → 进行中（不会再出现「待验收 · 当前阶段=开发」）。只列 / 只收当前步之前的阶段（u72）。
+- **上下文说清该做什么**（u74）：`vars.batches[批号]` 带 `type` / `flow`（steps 每步带 `hint` + `current` + `reject`），`status` 已接 flow；提醒 hint 有 flow 没走完时会点名当前步（去 `batch action=step`），不会把它说成「等你验收」。
+- 派生视图 `batchFlowView(config, batch)`（`@diy-agent/protocol`）+ 闸门 `flowGateError`；RPC 回包带 `flowView`；`vars.batches[批号]` 带 `type` 与 `flow`（步骤 + current）。
+- 依赖层次（批 22 / u65）：形状 + 纯判据 → `@diy-agent/protocol/src/flows.ts`；存储 / 闸门接线 → `@diy-agent/work/store`；`flows.json` 读写 → `@diy-agent/diy2-runtime`；宿主端口（RequirementHost/ArtifactHost）→ `@diy-agent/work-contracts`（`work-tools` 不再依赖 `entity-runtime`）；UI 只依赖 `protocol` + `chat-transport-rpc`。
 
 ## 取消（close）与恢复（restore）
 

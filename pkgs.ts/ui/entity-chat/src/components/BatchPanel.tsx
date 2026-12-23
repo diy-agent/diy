@@ -14,8 +14,20 @@
 import * as React from 'react';
 
 import { useEnterSubmit } from '@diy-agent/agent-ui';
-import { Button, Collapsible, CollapsibleContent, CollapsibleTrigger, Textarea } from '@diy-agent/ui-shadcn';
-import { CheckCircle2, ChevronRight, Circle, GitBranch, Package, Pencil, Trash2 } from 'lucide-react';
+import {
+    Button,
+    Collapsible,
+    CollapsibleContent,
+    CollapsibleTrigger,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+    Textarea,
+} from '@diy-agent/ui-shadcn';
+import { rejectTargets } from '@diy-agent/protocol';
+import { CheckCircle2, ChevronRight, Circle, GitBranch, Package, Pencil, Trash2, Undo2 } from 'lucide-react';
 
 import type { RequirementBatchView, RequirementItem } from '@diy-agent/chat-transport-rpc';
 
@@ -414,6 +426,12 @@ export interface BatchCardProps {
     onSaveRequirement: (requirementId: string, text: string) => Promise<boolean>;
     /** 人验收整批（需求全打勾才可以点） */
     onAccept: () => void;
+    /** 打回整批（批 22 / u68）：flow 打回到 `to` 步骤（级联清勾 + 留打回记录） */
+    onReject: (to: string, reason: string) => Promise<boolean>;
+    /** 批次类型下拉的选项（flows 配置里的 types；批 22 / u73） */
+    typeOptions: ReadonlyArray<{ id: string; name: string }>;
+    /** 换批次类型（走 batches.upsert type；换后 flow 模板跟着变） */
+    onChangeType: (type: string) => Promise<boolean>;
     /** 取消这批（未关闭的批都能取消；成员不动） */
     onClose: () => void;
     /** 恢复取消的批（重新打开） */
@@ -446,6 +464,9 @@ export function BatchCard({
     onEndEdit,
     onSaveRequirement,
     onAccept,
+    onReject,
+    typeOptions,
+    onChangeType,
     onClose,
     onRestore,
     onAnnotate,
@@ -459,16 +480,59 @@ export function BatchCard({
     const notesPending = notes.filter((note) => note.state !== 'done').length;
     const allChecked = stats.total > 0 && stats.checked === stats.total;
     const isClosed = batch.status === 'closed';
+    // flow 闸门（批 22）：有 flow 且步骤没全 done 不能验收（无 flow / 旧批不挡）
+    const flowView = batch.flowView ?? null;
+    const isFlowOpen = flowView?.flow != null && !flowView.done;
+    const flowPending = flowView === null ? [] : flowView.steps.filter((step) => !step.done);
     // 待验收最需要人看见 → 强调；进行中次之；未开始 / 已收弱化
     const emphasized = batch.status === 'awaiting_accept';
     const active = batch.status === 'in_progress' || emphasized;
-    // 未关闭的批都能验收（看需求是否全 done + 修改要求收没收）；closed 不显示验收
-    const canAccept = !isClosed && allChecked && notesPending === 0;
+    // 未关闭的批都能验收（需求全 done + 修改要求收掉 + flow 步骤全 done）；closed 不显示验收
+    const canAccept = !isClosed && allChecked && notesPending === 0 && !isFlowOpen;
     const closedAt = fmtClosedAt(batch.closedAt);
     // 最后更新相对时间（2026-12-21 用户：1m / 1d 那种，与任务列表同一个格式器）
     const updatedAgo = formatActivityAgo(batch.updatedAt, Date.now());
     const [recordsOpen, setRecordsOpen] = React.useState(false);
     const todosDone = batch.todos.filter((todo) => todo.done).length;
+    // 打回到某个阶段（批 22 / u68）：点「打回」才开表单（选目标阶段 + 一句话原因）
+    const [rejectOpen, setRejectOpen] = React.useState(false);
+    const [rejectTo, setRejectTo] = React.useState<string | null>(null);
+    const [rejectReason, setRejectReason] = React.useState('');
+    const [rejectBusy, setRejectBusy] = React.useState(false);
+    const flowSteps = flowView?.flow != null ? flowView.steps : [];
+    // 批 22 / u72：打回只能往回 —— 可选的只有当前步之前的阶段（flow 全 done = 全部；第一步未推进 = 没有）
+    const rejectChoices = flowView === null ? [] : rejectTargets(flowView);
+    const stepTitle = (id: string): string => flowSteps.find((step) => step.id === id)?.title ?? id;
+    const toggleReject = (): void => {
+        if (rejectOpen) {
+            setRejectOpen(false);
+            return;
+        }
+        setRejectTo(rejectChoices[0]?.id ?? null);
+        setRejectReason('');
+        setRejectOpen(true);
+    };
+    // 批 22 / u73·u80：类型下拉的选项（无类型旧批 = null 值 + placeholder「未设类型」；
+    // 当前类型不在 types 里也补一项，不把显示弄丢）
+    const typeValue = batch.type ?? null;
+    const typeItems: Array<{ value: string; label: string }> = [
+        ...typeOptions.map((type) => ({ value: type.id, label: type.name })),
+        ...(batch.type != null && !typeOptions.some((type) => type.id === batch.type)
+            ? [{ value: batch.type, label: flowView?.type?.name ?? batch.type }]
+            : []),
+    ];
+    const submitReject = (): void => {
+        if (rejectTo === null || rejectBusy) return;
+        setRejectBusy(true);
+        void onReject(rejectTo, rejectReason.trim()).then((ok) => {
+            setRejectBusy(false);
+            if (ok) {
+                setRejectOpen(false);
+                setRejectTo(null);
+                setRejectReason('');
+            }
+        });
+    };
 
     return (
         <section
@@ -496,6 +560,41 @@ export function BatchCard({
                 >
                     {STATUS_LABEL[batch.status]}
                 </span>
+                {typeItems.length > 0 && !isClosed ? (
+                    <Select
+                        items={typeItems}
+                        value={typeValue}
+                        onValueChange={(next) => {
+                            const picked = next == null ? '' : String(next);
+                            if (picked === '' || picked === (batch.type ?? '')) return;
+                            void onChangeType(picked);
+                        }}
+                    >
+                        <SelectTrigger
+                            size="sm"
+                            aria-label="批次类型"
+                            className="h-6 w-auto min-w-0 shrink-0 gap-0.5 rounded-sm border-border px-1.5 py-0 text-xs text-muted-foreground"
+                        >
+                            <SelectValue placeholder="未设类型" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {typeItems.map((item) => (
+                                <SelectItem key={item.value} value={item.value}>
+                                    {item.label}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                ) : (
+                    flowView?.type != null && (
+                        <span
+                            className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-muted-foreground"
+                            title={`批次类型：${flowView.type.name}`}
+                        >
+                            {flowView.type.name}
+                        </span>
+                    )
+                )}
                 {updatedAgo !== undefined && (
                     <span
                         className="shrink-0 text-muted-foreground"
@@ -508,6 +607,18 @@ export function BatchCard({
                     <span className="shrink-0 text-muted-foreground">{`收于 ${closedAt}`}</span>
                 )}
                 <span className="ml-auto flex shrink-0 items-center gap-1">
+                    {!isClosed && rejectChoices.length > 0 && (
+                        <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={toggleReject}
+                            aria-expanded={rejectOpen}
+                            title="打回到某个阶段（只清 flow 勾，不改需求状态；批状态回到进行中）"
+                            className="shrink-0 text-muted-foreground"
+                        >
+                            打回
+                        </Button>
+                    )}
                     {!isClosed && (
                         <Button
                             variant="outline"
@@ -519,7 +630,9 @@ export function BatchCard({
                                     ? '验收整批：需求全关闭、这批收口'
                                     : !allChecked
                                       ? `还差 ${String(stats.total - stats.checked)} 条需求没打勾（bot 标注完成）`
-                                      : '还不能验收：有未处理的修改要求'
+                                      : notesPending !== 0
+                                        ? '还不能验收：有未处理的修改要求'
+                                        : `flow 还没走完：${flowPending.map((step) => step.title).join('、')}`
                             }
                             className={`shrink-0 ${
                                 canAccept
@@ -560,6 +673,111 @@ export function BatchCard({
                     className={`min-w-0 break-words text-xs ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}
                 >
                     {batch.title}
+                </div>
+            )}
+
+            {/* flow 步骤行（批 22）：只读 chips（开发 ✓ 自审 ✓ review ○ …）；无 flow 的批 / 普通聊天不画 */}
+            {flowView?.flow != null && flowView.steps.length > 0 && (
+                <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs" data-flow-row={flowView.flow.id}>
+                    {flowView.steps.map((step) => (
+                        <span
+                            key={step.id}
+                            title={
+                                step.done
+                                    ? `${step.title}：已完成${step.at === null ? '' : `（${formatAtAbsolute(step.at) ?? ''}）`}`
+                                    : `${step.title}：未完成${step.hint === undefined ? '' : `——${step.hint}`}`
+                            }
+                            className={`inline-flex shrink-0 items-center gap-0.5 rounded-sm border px-1.5 py-0.5 ${
+                                step.done
+                                    ? 'border-border bg-muted text-foreground/70'
+                                    : step.id === flowView.current
+                                      ? 'border-foreground/25 text-foreground'
+                                      : 'border-border text-muted-foreground'
+                            }`}
+                        >
+                            {step.done ? '✓' : '○'} {step.title}
+                        </span>
+                    ))}
+                    <span className="shrink-0 text-muted-foreground">
+                        {`flow ${String(flowView.doneCount)}/${String(flowView.total)}`}
+                        {flowView.current === null
+                            ? ''
+                            : ` · 当前 ${flowView.steps.find((step) => step.id === flowView.current)?.title ?? flowView.current}`}
+                    </span>
+                </div>
+            )}
+
+            {/* 最近一次打回记录（批 22 / u68）：从哪步回到哪步 / 什么时候 / 谁 / 为什么 */}
+            {flowView?.reject !== undefined && (
+                <div
+                    className="flex min-w-0 items-start gap-1 text-xs text-muted-foreground"
+                    data-flow-reject={flowView.reject.to}
+                >
+                    <Undo2 className="mt-0.5 size-3 shrink-0" aria-hidden />
+                    <span className="min-w-0 break-words">
+                        {[
+                            `上次打回（${flowView.reject.by === 'bot' ? 'bot' : '人'}）：${
+                                flowView.reject.from === null ? '已完成' : stepTitle(flowView.reject.from)
+                            } → ${stepTitle(flowView.reject.to)}`,
+                            flowView.reject.at === 0 ? '' : (formatAtAbsolute(flowView.reject.at) ?? ''),
+                            flowView.reject.reason ?? '',
+                        ]
+                            .filter((part) => part !== '')
+                            .join(' · ')}
+                    </span>
+                </div>
+            )}
+
+            {/* 打回表单（批 22 / u70）：选目标阶段 + 一句话原因 → 走 batches.reject（与 bot 同一原子操作） */}
+            {rejectOpen && !isClosed && rejectChoices.length > 0 && (
+                <div
+                    className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border bg-muted/50 p-1.5 text-xs"
+                    data-reject-form=""
+                >
+                    <div className="flex min-w-0 flex-wrap items-center gap-1">
+                        <span className="text-muted-foreground">打回到</span>
+                        {rejectChoices.map((step) => (
+                            <Button
+                                key={step.id}
+                                variant={rejectTo === step.id ? 'default' : 'outline'}
+                                size="xs"
+                                onClick={() => setRejectTo(step.id)}
+                                title={step.hint ?? step.title}
+                                aria-pressed={rejectTo === step.id}
+                                className="shrink-0"
+                            >
+                                {step.title}
+                            </Button>
+                        ))}
+                    </div>
+                    <div className="flex items-start gap-1.5">
+                        <Textarea
+                            value={rejectReason}
+                            onChange={(event) => setRejectReason(event.target.value)}
+                            rows={2}
+                            placeholder="为什么打回（可选，一句话）"
+                            className="min-h-8 min-w-0 flex-1 resize-y text-xs"
+                        />
+                        <span className="flex shrink-0 flex-col gap-1">
+                            <Button
+                                variant="outline"
+                                size="xs"
+                                onClick={submitReject}
+                                disabled={rejectBusy || rejectTo === null}
+                                title="确认打回：目标阶段及之后的勾全部清掉，留一条打回记录"
+                            >
+                                确认打回
+                            </Button>
+                            <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => setRejectOpen(false)}
+                                className="text-muted-foreground"
+                            >
+                                不改了
+                            </Button>
+                        </span>
+                    </div>
                 </div>
             )}
 

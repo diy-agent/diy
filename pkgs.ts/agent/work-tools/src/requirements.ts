@@ -15,7 +15,8 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import type { RequirementHost } from '@diy-agent/entity-runtime';
+import { batchFlowView, statusWithFlow } from '@diy-agent/protocol';
+import type { RequirementHost } from '@diy-agent/work-contracts';
 import type { RequirementRecord, RequirementStatus } from '@diy-agent/work/store';
 
 /**
@@ -58,9 +59,10 @@ export const ACCOUNT_FLOW = [
     '3. 做活时每做完一条**立刻** `requirement_upsert({ items: [{ id, status: "done" }] })` 标完成（可一次多条）——',
     '   **需求勾选只有 AI 能做，人界面没有打勾按钮，人只写修改要求（notes）和点验收**；没标 done = 人无法验收；',
     '   批的 `plan` / `todos` 是你自己的内部记录（`batch update`）；',
-    '4. 批里需求全标 done 后，在正文明确说一句「批 N 等你验收」—— **验收是人点的**（人可写修改要求；',
-    '   你改完用 `batch({ action: "reply", noteId, reply })` 盖章）；没标 done 前不要说「等你验收」。',
-    '5. 批状态是**派生的**（未开始 / 进行中 / 待验收 / 已收）：没有手工「开始」动作，多条批可同时进行中。',
+    '   有 flow 的批（type 默认 dev）还要按顺序把 flow 步骤走完：做完一步用 `batch({ action: "step", batch, step })` 标**当前步**（不能跳步）；要退回到更早阶段用 `batch({ action: "reject", batch, to, reason? })`（只能往回）；flow 步骤有 hint 告诉你要做到什么；**flow 没走完不算待验收**（批状态是进行中）。',
+    '4. 批里需求全标 done **且 flow 走完（无 flow 的批跳过）**后，在正文明确说一句「批 N 等你验收」—— **验收是人点的**（人可写修改要求；',
+    '   你改完用 `batch({ action: "reply", noteId, reply })` 盖章）；没标 done / flow 没收完前不要说「等你验收」。',
+    '5. 批状态是**派生的**（未开始 / 进行中 / 待验收 / 已收：需求全 done 且 flow 全 done 才待验收）：没有手工「开始」动作，多条批可同时进行中；一次性 / 非仓库 / 不用提交的活建批时选 `type: "chat"`（无 flow）。',
 ].join('\n');
 
 async function requireRequirement(host: RequirementHost, id: string): Promise<RequirementRecord> {
@@ -319,10 +321,12 @@ async function summarizeBatch(host: RequirementHost, batchId: string) {
     if (b === undefined) throw new Error(`批次不存在：${batchId}`);
     const statusOf = async (id: string): Promise<string> =>
         (await host.store.requirementOf(host.taskId, id))?.status ?? 'missing';
+    // 批 22 / u69：状态接上 flow（flow 没走完 → 进行中）
+    const view = batchFlowView(host.flows?.(), b);
     return {
         id: b.id,
         title: b.title,
-        status: b.status,
+        status: statusWithFlow(b.status, view),
         requirements: await Promise.all(b.requirements.map(async (id) => ({ id, status: await statusOf(id) }))),
         ...(b.plan === '' ? {} : { plan: b.plan }),
         ...(b.todos.length === 0

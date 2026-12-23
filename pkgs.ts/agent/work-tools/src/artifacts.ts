@@ -18,9 +18,9 @@ import { tool } from 'ai';
 import { z } from 'zod';
 
 import type { ArtifactKind } from '@diy-agent/work';
-import type { ArtifactHost } from '@diy-agent/entity-runtime';
+import type { ArtifactHost } from '@diy-agent/work-contracts';
 
-// 宿主端口（ArtifactHost）仍是域概念，归 entity-runtime 的 tool-host；这里只 re-export 方便调用方
+// 宿主端口（ArtifactHost）的契约真源在 @diy-agent/work-contracts；这里只 re-export 方便调用方
 export type { ArtifactHost };
 
 /**

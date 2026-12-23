@@ -29,6 +29,7 @@ vi.mock('../src/useRequirementBoard', () => ({
     useRequirementBoard: () => ({
         board: board.value,
         error: null,
+        flowTypes: [],
         setClosed: () => undefined,
         acceptBatch: async () => true,
         closeBatch: async () => true,

@@ -33,8 +33,12 @@ import type {
 import type {
     ActivityFrame,
     AttachmentRef,
+    BatchFlowView,
+    BatchTypeDef,
     Bot,
     BotRow,
+    FlowDef,
+    FlowsConfig,
     JobRunRow,
     ModelCatalogSnapshot,
     ModelConfigSnapshot,
@@ -259,6 +263,10 @@ export interface RequirementBatchView {
     id: string;
     /** 这批的一句话 */
     title: string;
+    /** 批次类型 id（`flows.json` 的 types；缺省 / null = 未设 → 无 flow） */
+    type?: string | null;
+    /** 派生的 flow 视图（类型 + 步骤 + 当前步 + done；无 flow = null） */
+    flowView?: BatchFlowView | null;
     /** 这一批是哪几条 requirement：**有序 = 做的顺序** */
     requirements: string[];
     /** 这几条怎么做（整批一份） */
@@ -791,6 +799,7 @@ export class RpcChatClient implements ChatClient {
                 input: {
                     batchId?: string;
                     title?: string;
+                    type?: string | null;
                     requirements?: string[];
                     plan?: string;
                     todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
@@ -835,6 +844,7 @@ export class RpcChatClient implements ChatClient {
             input: {
                 batch?: string;
                 title?: string;
+                type?: string | null;
                 requirements?: string[];
                 plan?: string;
                 todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
@@ -843,6 +853,14 @@ export class RpcChatClient implements ChatClient {
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('batches.upsert', { id, ...input }),
         accept: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
             this.call('batches.accept', { id, batch }),
+        /** 人打回（批 22 / u68）：把 flow 打回到 `to` 步骤（该步及之后的勾级联清掉，留打回记录） */
+        reject: (
+            id: string,
+            batch: string,
+            to: string,
+            reason?: string,
+        ): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+            this.call('batches.reject', { id, batch, to, ...(reason === undefined ? {} : { reason }) }),
         close: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.close', { id, batch }),
         /** 恢复取消的批（重新打开；成员还在） */
@@ -855,6 +873,27 @@ export class RpcChatClient implements ChatClient {
         /** 删掉一条修改要求（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
         removeNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.removeNote', { id, batch, noteId }),
+    };
+
+    /**
+     * flow 模板 / 批次类型（全局配置 `<home>/flows.json`）：每个写方法都回整张配置。
+     */
+    readonly flows = {
+        list: (): Promise<FlowsConfig> => this.call('flows.list', {}),
+        saveFlow: (input: {
+            id?: string;
+            name: string;
+            scope: string;
+            steps: Array<{ id: string; title: string; hint?: string }>;
+        }): Promise<FlowsConfig & { flow: FlowDef }> => this.call('flows.saveFlow', input),
+        removeFlow: (id: string): Promise<FlowsConfig> => this.call('flows.removeFlow', { id }),
+        resetFlow: (id: string): Promise<FlowsConfig> => this.call('flows.resetFlow', { id }),
+        saveType: (input: {
+            id?: string;
+            name: string;
+            flowId: string | null;
+        }): Promise<FlowsConfig & { type: BatchTypeDef }> => this.call('flows.saveType', input),
+        removeType: (id: string): Promise<FlowsConfig> => this.call('flows.removeType', { id }),
     };
 
     /**

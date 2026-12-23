@@ -106,7 +106,9 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
     const {
         board,
         error,
+        flowTypes,
         acceptBatch,
+        rejectBatch,
         closeBatch,
         restoreBatch,
         annotate,
@@ -330,6 +332,9 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                     onEndEdit={() => setEditingRequirement(null)}
                                     onSaveRequirement={saveRequirement}
                                     onAccept={() => void withReload(acceptBatch(batch.id))}
+                                    onReject={(to, reason) => withReload(rejectBatch(batch.id, to, reason))}
+                                    typeOptions={flowTypes}
+                                    onChangeType={(type) => withReload(saveBatch({ batch: batch.id, type }))}
                                     onClose={() => void withReload(closeBatch(batch.id))}
                                     onRestore={() => void withReload(restoreBatch(batch.id))}
                                     onAnnotate={(text) => withReload(annotate(batch.id, text))}
@@ -382,6 +387,9 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                                 onEndEdit={() => setEditingRequirement(null)}
                                                 onSaveRequirement={saveRequirement}
                                                 onAccept={() => void withReload(acceptBatch(item.id))}
+                                                onReject={(to, reason) => withReload(rejectBatch(item.id, to, reason))}
+                                                typeOptions={flowTypes}
+                                                onChangeType={(type) => withReload(saveBatch({ batch: item.id, type }))}
                                                 onClose={() => void withReload(closeBatch(item.id))}
                                                 onRestore={() => void withReload(restoreBatch(item.id))}
                                                 onAnnotate={(text) => withReload(annotate(item.id, text))}

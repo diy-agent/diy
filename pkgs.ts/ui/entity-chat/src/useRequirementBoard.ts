@@ -18,6 +18,8 @@ import { useLedgerChange } from './useLedgerChange';
 export interface BatchSaveInput {
     batch?: string;
     title?: string;
+    /** 批次类型 id（`flows.json` 的 types；`''` / `null` = 清空 = 无 flow） */
+    type?: string | null;
     requirements?: string[];
     plan?: string;
     todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
@@ -27,10 +29,14 @@ export interface BatchSaveInput {
 export function useRequirementBoard(chatId: string): {
     board: RequirementBoardView | null;
     error: string | null;
+    /** 可选批次类型（flows 配置里的 types；批卡类型下拉用） */
+    flowTypes: Array<{ id: string; name: string }>;
     /** 人自己关闭 / 重开一条（`closed = false` 重开）—— 关闭权在人 */
     setClosed: (requirement: string, closed: boolean) => void;
     /** 人验收整批：需求全部 done → 全部 closed + 批 closed（有未收修改要求会挡） */
     acceptBatch: (batchId: string) => Promise<boolean>;
+    /** 打回整批（批 22 / u68）：flow 打回到 `to` 步骤（级联清勾 + 留打回记录） */
+    rejectBatch: (batchId: string, to: string, reason?: string) => Promise<boolean>;
     /** 取消这批（prep / active 都能取消；成员不动） */
     closeBatch: (batchId: string) => Promise<boolean>;
     /** 恢复取消的批（closed → prep；成员原样还在） */
@@ -48,6 +54,22 @@ export function useRequirementBoard(chatId: string): {
 } {
     const [board, setBoard] = React.useState<RequirementBoardView | null>(null);
     const [error, setError] = React.useState<string | null>(null);
+    // 批 22 / u73：批卡类型下拉的选项（全局 flows 配置：类型 + 名称）
+    const [flowTypes, setFlowTypes] = React.useState<Array<{ id: string; name: string }>>([]);
+    React.useEffect(() => {
+        let alive = true;
+        void diy2.flows
+            .list()
+            .then((config) => {
+                if (alive) setFlowTypes(config.types.map((type) => ({ id: type.id, name: type.name })));
+            })
+            .catch(() => {
+                /* 读不到类型表 = 不给下拉（不挡批卡） */
+            });
+        return () => {
+            alive = false;
+        };
+    }, []);
 
     const load = React.useCallback(() => {
         void diy2.requirements
@@ -83,6 +105,20 @@ export function useRequirementBoard(chatId: string): {
         async (batchId: string): Promise<boolean> => {
             try {
                 await diy2.batches.accept(chatId, batchId);
+                load();
+                return true;
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+                return false;
+            }
+        },
+        [chatId, load],
+    );
+
+    const rejectBatch = React.useCallback(
+        async (batchId: string, to: string, reason?: string): Promise<boolean> => {
+            try {
+                await diy2.batches.reject(chatId, batchId, to, reason);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -194,8 +230,10 @@ export function useRequirementBoard(chatId: string): {
     return {
         board,
         error,
+        flowTypes,
         setClosed,
         acceptBatch,
+        rejectBatch,
         closeBatch,
         restoreBatch,
         annotate,
