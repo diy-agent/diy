@@ -259,6 +259,7 @@ describe('批次中心（2026-12-16）', () => {
                 onEditRequirement={noop}
                 onEndEdit={noop}
                 onSaveRequirement={async () => true}
+                onRemoveRequirement={async () => true}
                 onAccept={noop}
                 onReject={async () => true}
                 typeOptions={[]}
@@ -277,6 +278,7 @@ describe('批次中心（2026-12-16）', () => {
         expect(panel).toContain('文件名不对');
         expect(panel).toContain('改成 export.csv');
         expect(panel).toContain('#R4');
+        expect(panel).toContain('删除需求');
         expect(panel).not.toContain('我的修改要求');
         expect(panel).toContain('提修改要求');
         expect(panel).toContain('内部记录');

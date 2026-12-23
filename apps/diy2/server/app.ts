@@ -4307,6 +4307,30 @@ export async function createDiy2App(opts: {
                     });
                     return { ok: true, status: closed ? 'closed' : 'open' };
                 },
+                /**
+                 * 人删掉一条需求（2026-12-23 用户：需求板加删除按钮）。
+                 *
+                 * 真删（从所在批移走 + 删行），与 `close` 只打 closed 标记留底不同；
+                 * 与 agent 的 `requirement_drop` 同一条路（引用单向：批次持有 requirements）。
+                 */
+                remove: async ({ input }) => {
+                    const current = await store.requirementOf(input.id, input.requirementId);
+                    if (current === undefined) {
+                        throw new Error(`没有这条需求：${input.requirementId}`, {
+                            cause: { code: 'agent/requirement-not-found' },
+                        });
+                    }
+                    for (const batch of await store.listBatches(input.id)) {
+                        if (!batch.requirements.includes(current.id)) continue;
+                        await store.saveBatch({
+                            taskId: input.id,
+                            id: batch.id,
+                            requirements: batch.requirements.filter((item) => item !== current.id),
+                        });
+                    }
+                    await store.removeRequirement(input.id, current.id);
+                    return { ok: true };
+                },
             },
             /**
              * 批次 API（2026-12-16 u22）：查询 / 操作（prep 准备 / active 进行中 / closed 已收）。

@@ -770,6 +770,9 @@ export class RpcChatClient implements ChatClient {
          */
         close: (id: string, requirementId: string, closed = true): Promise<{ ok: boolean; status: 'open' | 'closed' }> =>
             this.call('requirements.close', { id, requirementId, closed }),
+        /** 人删掉一条需求（真删，并从所在批移走；误记 / 不做 / 重复时用） */
+        remove: (id: string, requirementId: string): Promise<{ ok: boolean }> =>
+            this.call('requirements.remove', { id, requirementId }),
         /**
          * **完成**：人验收并收口（2026-12-10 用户裁，把「等你验收 / 关闭」合并成「完成 / 取消」）。
          *
