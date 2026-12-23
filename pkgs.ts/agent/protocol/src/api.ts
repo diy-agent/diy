@@ -738,7 +738,6 @@ export const batchesApi = RpcSchema.group({
                     )
                     .optional()
                     .describe('bot 的内部待办（整列替换）'),
-                memo: z.string().optional().describe('bot 记事本'),
                 git: z
                     .array(
                         z.object({
@@ -1147,7 +1146,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'requirements.list': '任务账本树（哪些做完、哪些现在能做）',
     'batches.list': '这个任务的批次（含已收）；可按状态筛',
-    'batches.get': '一个批次的全文（需求 / 做法 / 待办 / 记事本 / 修改要求）',
+    'batches.get': '一个批次的全文（需求 / 做法 / 待办 / 修改要求）',
     'batches.upsert': '开批 / 改批（整列替换 requirements / todos；一次可多条）',
     'batches.accept': '人验收：需求全标 done 的这一批 → 全部关闭 + 批 closed',
     'batches.close': '取消这批（未关闭的批都能取消；成员不动）',

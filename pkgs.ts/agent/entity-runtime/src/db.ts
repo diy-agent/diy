@@ -1621,7 +1621,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             accept       TEXT NOT NULL DEFAULT '',
             invariant    TEXT NOT NULL DEFAULT '',
             git          TEXT NOT NULL DEFAULT '{}',
-            -- bot 记事本（2026-12-16，迁移 117）：防压缩忘事，随时写一两句
+            -- bot 记事本（2026-12-16，迁移 117）—— 2026-12-22 退役，由迁移 141 删掉（建表保留它给 119/120 用）
             memo         TEXT NOT NULL DEFAULT '',
             -- 人的修改要求（2026-12-13）：一批一份，三态一条（todo 等 bot 改 / check 等人复查 / done 收掉）
             notes        TEXT NOT NULL DEFAULT '[]',

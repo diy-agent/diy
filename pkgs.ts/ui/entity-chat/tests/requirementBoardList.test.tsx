@@ -3,7 +3,7 @@
 // 要钉住的（都是真渲一遍才看得见的）：
 //   1. 批次来自 `batches.list`（状态派生：未开始 / 进行中 / 待验收 / 已收），不靠旧的 `board.batch`
 //   2. 头部计数是「未完成批次 N」（不是「工作 N」）
-//   3. 内部记录（待办 / 做法 / 验收场景 / 不变量 / 记事本 / 现场）默认折叠
+//   3. 内部记录（待办 / 做法 / 现场）默认折叠
 //   4. 需求全部打勾 → 卡上「验收」可点（不再另画一套横幅）；未打完 → 按钮禁用
 //   5. 历史批次折叠在最下面
 //   6. 修改要求区：默认只列已有修改要求（输入框收起），点「提修改要求」才开；不写「我的修改要求」标签；内部记录放在卡片最下面
@@ -59,7 +59,6 @@ function batchFull(extra: Partial<RequirementBatchView> = {}): RequirementBatchV
         requirements: [],
         plan: '',
         todos: [],
-        memo: '',
         git: [],
         notes: [],
         status: 'in_progress',
@@ -114,14 +113,13 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).toContain('需求 b');
     });
 
-    it('内部记录默认折叠：待办 / 做法 / 记事本都不在折叠外面（标题行给摘要）', () => {
+    it('内部记录默认折叠：待办 / 做法都不在折叠外面（标题行给摘要）', () => {
         board.value = boardOf([requirement('a', { number: 1 })]);
         batches.value = [
             batchFull({
                 id: '1',
                 requirements: ['a'],
                 plan: '做法正文不展开',
-                memo: '记事本不展开',
                 todos: [{ id: 'c1', text: '待办一件', done: false, note: '' }],
             }),
         ];
@@ -129,7 +127,6 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).toContain('内部记录');
         expect(html).toContain('待办 0/1');
         expect(html).not.toContain('做法正文不展开');
-        expect(html).not.toContain('记事本不展开');
         expect(html).not.toContain('待办一件');
         // 2026-12-22（u58）：accept / invariant 已并入 plan，卡片不再有这两块
         expect(html).not.toContain('验收场景');

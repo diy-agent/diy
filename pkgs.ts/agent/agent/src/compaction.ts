@@ -900,7 +900,7 @@ export function selfcheckInstruction(
         '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
         '被折叠的旧对话**原文没丢**（就靠上面那几个接口拿），别只凭印象猜；旧入口 `api.chat.sessionHistory({ id, q })` 仍可用。',
         '',
-        '**已经在上下文里动态挂载的东西，别再去查一遍**：需求账本 `vars.requirements`、批次 `vars.batches`（含 plan / memo / todos）、任务日志 `vars.journal`、挂载 `vars.mounts` —— 每轮都会重新给你，**不要调 `requirements.list` / `batch.list` / `journal.list` 重读**（只有缺已收批这类数据时才用）。',
+        '**已经在上下文里动态挂载的东西，别再去查一遍**：需求账本 `vars.requirements`、批次 `vars.batches`（含 plan / todos）、任务日志 `vars.journal`、挂载 `vars.mounts` —— 每轮都会重新给你，**不要调 `requirements.list` / `batch.list` / `journal.list` 重读**（只有缺已收批这类数据时才用）。',
         '其余按需用工具补：`git status` / `git log` / 关键文件现状。',
         '按下面八个维度逐项确认，找不到的写「未知」，不要编：',
         '- 目标：用户要达成什么',

@@ -43,6 +43,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'delivery-states': '5c039d23214a4bc9', /* 025-delivery-states.ts */
     'delivery-text': '24364cd872d248a9', /* 026-delivery-text.ts */
     'drop-asks-table': 'f1666041b6c84d26', /* 071-drop-asks-table.ts */
+    'drop-batch-memo': '11ea8ea7ea5bda7c', /* 141-drop-batch-memo.ts */
     'drop-bot-profiles': 'e7188b012a910774', /* 064-drop-bot-profiles.ts */
     'drop-bot-room-cursors': 'e78ebb79d161eec2', /* 088-drop-bot-room-cursors.ts */
     'drop-bots-created-at': '40eb7b07d7f5cdad', /* 099-drop-bots-created-at.ts */

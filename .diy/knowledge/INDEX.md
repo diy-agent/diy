@@ -60,7 +60,7 @@
 ## rule/
 
 - `dev.md` — 本地开发环境与验证：sha.sh check 唯一入口 / 并发禁令 / 实例起停权限 / 新包检查单（worktree 规则的真源在 ~/git/AGENTS.md）（6 节 · 2026-11-22）
-- `requirements.md` — 需求与批次用法：需求必属某批；批状态按内容派生（未开始 / 进行中 / 待验收 / 已收）；bot 标 done、人点验收；plan / todos / memo 是 bot 内部记录（9 节 · 2026-12-20）
+- `requirements.md` — 需求与批次用法：需求必属某批；批状态按内容派生（未开始 / 进行中 / 待验收 / 已收）；bot 标 done、人点验收；plan / todos 是 bot 内部记录（日志写 journal）（9 节 · 2026-12-22）
 
 ## sha/
 

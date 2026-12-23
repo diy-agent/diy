@@ -79,8 +79,6 @@ export interface BatchFacts {
     readonly todos: readonly BatchTodoFacts[];
     /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree）；空 = 还没填 */
     readonly git: readonly BatchGitFacts[];
-    /** bot 记事本（2026-12-16） */
-    readonly memo?: string;
     readonly notes: readonly BatchNoteFacts[];
 }
 
@@ -491,7 +489,6 @@ export interface BatchContextValue {
     requirements: BatchContextRequirement[];
     plan?: string;
     todos?: Array<{ id: string; text: string; done: boolean }>;
-    memo?: string;
     git?: readonly BatchGitFacts[];
     notes?: Array<{ id: string; text: string; state: string; reply?: string }>;
     notesPending?: number;
@@ -524,7 +521,6 @@ function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, Require
         ...(batch.todos.length === 0
             ? {}
             : { todos: batch.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })) }),
-        ...((batch.memo ?? '') === '' ? {} : { memo: batch.memo ?? '' }),
         ...(git.length === 0 ? {} : { git }),
         ...(openNotes.length === 0
             ? {}

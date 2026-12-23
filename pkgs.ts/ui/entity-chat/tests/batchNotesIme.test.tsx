@@ -58,7 +58,6 @@ function batchFull(extra: Partial<RequirementBatchView> = {}): RequirementBatchV
         requirements: [],
         plan: '',
         todos: [],
-        memo: '',
         git: [],
         notes: [],
         status: 'active',

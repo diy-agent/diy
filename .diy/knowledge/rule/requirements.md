@@ -1,12 +1,12 @@
 ---
-desc: 需求与批次用法：需求必属某批；批状态按内容派生（未开始 / 进行中 / 待验收 / 已收）；bot 标 done、人点验收；plan / todos / memo 是 bot 内部记录
-updated: 2026-12-20
+desc: 需求与批次用法：需求必属某批；批状态按内容派生（未开始 / 进行中 / 待验收 / 已收）；bot 标 done、人点验收；plan / todos 是 bot 内部记录（日志写 journal）
+updated: 2026-12-22
 ---
 
 ## 两层，一句话各自管什么
 
 - **需求（requirement）= 一句能被验收的需求**：`requirement`（全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**bot 标注完成**）/ `closed`（**人验收后**）+ 来源。步骤 / 做法 / 验收口径**不写在需求上**。
-- **批次（batch）= 这批是怎么回事**：`title` / `status`（派生）/ `requirements`（有序 = 做的顺序）/ `plan`（做法；验收场景、跨条约束也写成这里的「验收：」/「约束：」段）/ `todos` / `memo`（bot 记事本）/ `git`（现场列表，每项 `{worktree, branch, pr}`，可多条） / `notes`（人的修改要求，未收掉会挡验收） / `updatedAt`。
+- **批次（batch）= 这批是怎么回事**：`title` / `status`（派生）/ `requirements`（有序 = 做的顺序）/ `plan`（做法；验收场景、跨条约束也写成这里的「验收：」/「约束：」段）/ `todos` / `git`（现场列表，每项 `{worktree, branch, pr}`，可多条） / `notes`（人的修改要求，未收掉会挡验收） / `updatedAt`。
 - **需求必属某一批**：没有「待选池」。**建批与需求分开**（2026-12-20 用户裁）：新批先 `batch({ action: "create", title })` 显式建，再 `requirement_upsert({ batch, items })`（`batch` 新建必填；**不再自动建批**）。
 
 ## 批次状态（按内容派生，2026-12-20 用户裁）
@@ -41,7 +41,7 @@ updated: 2026-12-20
 2. 人的修改要求全部收掉（`notes` 里还有 `todo` / `check` 会被拒）；
 3. 人点验收 → `requirements` 里还 open 的 `done` 一次全关成 `closed`、这批 `closed`。
 
-`todos` 不挡验收（它只是 bot 的内部记录）；`plan` / `todos` / `memo` 不是给验收看的。
+`todos` 不挡验收（它只是 bot 的内部记录）；`plan` / `todos` 不是给验收看的。要记的决策 / 踩坑 / 里程碑 / 进度写 `journal`（`memo` 字段 2026-12-22 已删，与 journal 重复）。
 
 ## 取消（close）与恢复（restore）
 
@@ -67,6 +67,7 @@ updated: 2026-12-20
 ## 反例（写错格子）
 
 - 把步骤拆成多条 requirement —— 步骤进批次的 `plan`，需求只放「做完能被验收的产出」。
-- 在需求上写 plan / todos / memo —— 这些只属于批次。
+- 在需求上写 plan / todos —— 这些只属于批次。
+- 恢复 `memo`（记事本）—— 2026-12-22 已删：决策 / 踩坑 / 进度一律写 `journal`。
 - bot 把需求标 `closed`（关闭权在人）、或调 `accept` —— 验收只能人点。
 - 恢复 `batch_id` / 批次标签 / 待选池 / 单条焦点 / owner / `prep` / `active` / `start` —— 已退役，想回来先问人。
