@@ -319,7 +319,7 @@ function SettingsBody() {
     return (
         <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
             <div className="flex items-center gap-1 border-b border-border px-3 py-1.5 text-xs">
-                {/* 只列这一构建里真有内容的段（生产包没有 `dev`，见 visibleSettingsSections） */}
+                {/* 列当前构建里真有内容的段（2026-12-21 起 `dev` 段 prod 也可见） */}
                 {visibleSettingsSections().map((id) => {
                     const item = SETTINGS_SECTIONS[id];
                     return (
@@ -349,7 +349,7 @@ function SettingsBody() {
                     <LoopModesView />
                 ) : section === 'dev' ? (
                     // 故障注入（2026-12-06）：造模型请求的故障，验重试与「重试中」那一行。
-                    // 只在 dev 构建可达（tab 栏由 visibleSettingsSections 过滤；生产实例连 RPC 都没绑）
+                    // 2026-12-21 起 prod 也可达（不再按构建 / 环境门控）
                     <ChaosPanel />
                 ) : (
                     <ModelConfigView />

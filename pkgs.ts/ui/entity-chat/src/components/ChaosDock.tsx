@@ -1,4 +1,5 @@
-// ChaosDock —— dev 构建的**全局悬浮故障注入框**（2026-12-19 用户：设置页太绕，做成悬浮按钮）。
+// ChaosDock —— **全局悬浮故障注入框**（2026-12-19 用户：设置页太绕，做成悬浮按钮；
+// 2026-12-21 起 prod 也渲染，不再按 `import.meta.env.DEV` 门控）。
 //
 // 交互（2026-12-19 用户要求）：
 //   · 折叠态是右下角一颗按钮；点开是悬浮面板；**折叠按钮与标题栏都能拖动**（位置记 localStorage）；
@@ -135,7 +136,6 @@ function localText(state: ChaosState | undefined): string {
 }
 
 export function ChaosDock({ view, localChaos }: { view: string; localChaos?: ChaosLocalSource }) {
-    const dev = import.meta.env.DEV;
     const [open, setOpen] = React.useState(false);
     const [state, setState] = React.useState<ChaosState | undefined>(undefined);
     const [presets, setPresets] = React.useState<readonly ChaosPreset[]>([]);
@@ -180,7 +180,7 @@ export function ChaosDock({ view, localChaos }: { view: string; localChaos?: Cha
 
     // 浮动位置 / 视口变化时夹回可视区
     React.useEffect(() => {
-        if (!dev || layout.pos === null) return;
+        if (layout.pos === null) return;
         const clampNow = (): void => {
             if (dockRef.current === null) return;
             // 用**当前实际尺寸**夹（折叠态是那颗小按钮，不是面板的 384×384）：
@@ -195,7 +195,7 @@ export function ChaosDock({ view, localChaos }: { view: string; localChaos?: Cha
         clampNow();
         window.addEventListener('resize', clampNow);
         return () => window.removeEventListener('resize', clampNow);
-    }, [dev, layout.pos, layout.size.w, layout.size.h, open]);
+    }, [layout.pos, layout.size.w, layout.size.h, open]);
 
     // ── 拖动（折叠按钮 / 浮动面板标题栏）──
     //
@@ -311,15 +311,13 @@ export function ChaosDock({ view, localChaos }: { view: string; localChaos?: Cha
     }, [localChaos]);
 
     React.useEffect(() => {
-        if (!dev || !open) return;
+        if (!open) return;
         reload();
         devChaos
             .presets()
             .then(setPresets)
             .catch((cause: unknown) => setError(errorOf(cause)));
-    }, [dev, open, reload]);
-
-    if (!dev) return null;
+    }, [open, reload]);
 
     const run = (action: () => Promise<unknown>): void => {
         setBusy(true);
@@ -374,7 +372,7 @@ export function ChaosDock({ view, localChaos }: { view: string; localChaos?: Cha
                         }
                         setOpen(true);
                     }}
-                    title={`故障注入（dev）· 当前视图：${chaosViewLabel(view)} · 可拖动（拖到屏幕边贴边）`}
+                    title={`故障注入 · 当前视图：${chaosViewLabel(view)} · 可拖动（拖到屏幕边贴边）`}
                 >
                     <Zap className="size-3.5 text-amber-500" aria-hidden="true" />
                     故障注入

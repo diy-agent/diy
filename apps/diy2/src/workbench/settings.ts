@@ -23,7 +23,7 @@ export const SETTINGS_PAGE = 'settings';
 export const SETTINGS_SECTIONS = {
     model: { id: 'model', label: '模型', address: addressOf(SETTINGS_PAGE, 'model') },
     /**
-     * 故障注入（**只在 dev 构建里出现在 tab 栏**，见 `visibleSettingsSections()`）。
+     * 故障注入（2026-12-21 用户：prod 也可用，不再按构建 / 环境门控）。
      *
      * 为什么放进设置页而不是另开一个 dev 面板：验重试必须「造故障 → 回房间发一句话 → 看结果」，
      * 三段在同一个窗口里才谈得上快。另开一个入口等于换个地方继续开两个 app（用户 2026-12-06）。
@@ -68,12 +68,11 @@ export const SETTINGS_ADDRESS = SETTINGS_SECTIONS.model.address;
 /**
  * tab 栏上真正要显示的段。
  *
- * `dev` 段只在 dev 构建里出现：生产实例上 `diy2.dev.*` 没绑，露出一个点了报错的 tab 比没有更糟。
- * 判据用 `import.meta.env.DEV`（vite 在构建期就把它折成常量，生产包里这一段会被摇掉）。
+ * 2026-12-21 用户：混沌测试 prod 也可用 —— `dev` 段不再按构建门控（`diy2.dev.*` 生产实例也绑了，
+ * 见 `server/app.ts` 的 createDiy2App 缺省装配注入器）。
  */
 export function visibleSettingsSections(): SettingsSection[] {
-    const all = Object.keys(SETTINGS_SECTIONS) as SettingsSection[];
-    return import.meta.env.DEV ? all : all.filter((section) => section !== 'dev');
+    return Object.keys(SETTINGS_SECTIONS) as SettingsSection[];
 }
 
 export function sectionOf(id: string): SettingsSection {

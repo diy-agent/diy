@@ -647,10 +647,9 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
-     * **dev 专用**：模型请求的故障注入（生产实例上没绑 ⇒ 调用会回 `Unknown method`）。
+     * 故障注入（模型请求 + 上下文/缓存；2026-12-21 起 prod 也可用）。
      *
-     * 界面只在 `import.meta.env.DEV` 下渲染那块面板 —— 两头是同一件事的两个面：
-     * 生产实例不该有任何「造故障」的入口，用户也不该在发布版里看见它。
+     * 注入器由 `createDiy2App` 缺省装配，界面也不再按 `import.meta.env.DEV` 门控。
      */
     readonly dev = {
         state: (): Promise<unknown> => this.call('dev.state', {}),

@@ -1,4 +1,5 @@
-// dev-chaos.ts —— **只在 dev 入口**装配的故障注入（2026-12-06）。
+// dev-chaos.ts —— 模型请求的故障注入（2026-12-06；2026-12-21 用户：prod 也可用，
+// 由 `createDiy2App` 缺省装配，不再只在 `server/dev.ts`）。
 //
 // ## 为什么不再用 dev 仓那个独立代理
 //
@@ -20,7 +21,7 @@
 //
 // ## 纪律
 //
-//   · **只在 dev 入口被 import**（`server/dev.ts`）。生产入口 `server/index.ts` 一行都没碰；
+//   · 入口传了自己的就复用入口那份，没传由 `createDiy2App` 缺省建一份（prod 同样有效）；
 //   · 默认**不注入**（`enabled=false` 时把原 fetch 原样返回，不包一层）—— 不开就不多一次函数调用；
 //   · 带 `maxHits` / `ttlMs` 的自动失效，防「开了忘了关，以为产品坏了」。
 
