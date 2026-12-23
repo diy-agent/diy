@@ -207,7 +207,7 @@ function toolsOf(def: DemoAgentDef): ToolSet {
             now: tool({
                 description: '返回当前本地时间（ISO）',
                 inputSchema: z.object({}),
-                execute: async () => ({ now: localISOString() }),
+                execute: async () => ({ now: localISOString(new Date()) }),
             }),
             echo: tool({
                 description: '把输入的文本原样回显（演示工具调用 / 执行步骤明细）',

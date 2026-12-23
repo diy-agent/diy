@@ -238,7 +238,7 @@ export async function readRecord(dir: string, pid: number): Promise<InstanceReco
 export async function updateRecord(dir: string, pid: number, patch: Partial<InstanceRecord>): Promise<void> {
     const current = await readRecord(dir, pid);
     if (current === null) return;
-    await writeRecord(dir, { ...current, ...patch, updatedAt: localISOString() });
+    await writeRecord(dir, { ...current, ...patch, updatedAt: localISOString(new Date()) });
 }
 
 /** 删记录；不存在不算错 */
@@ -301,7 +301,7 @@ export async function currentRecord(opts: {
     /** 已经快照过的父链（入口先打启动行用了一次，别在这里再 `ps` 一遍） */
     parents?: readonly ParentHop[];
 }): Promise<InstanceRecord> {
-    const now = localISOString();
+    const now = localISOString(new Date());
     return {
         pid: process.pid,
         app: opts.app,

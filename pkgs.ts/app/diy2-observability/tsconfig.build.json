@@ -22,6 +22,7 @@
     { "path": "../../model/provider/tsconfig.build.json" },
     { "path": "../../core/log/tsconfig.build.json" },
     { "path": "../../model/runtime/tsconfig.build.json" },
-    { "path": "../../core/sqlite/tsconfig.build.json" }
+    { "path": "../../core/sqlite/tsconfig.build.json" },
+    { "path": "../../core/time/tsconfig.build.json" }
   ]
 }

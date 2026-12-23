@@ -161,7 +161,7 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
                 if (stopped.length === 0 && input.all !== true && input.worktree === undefined) {
                     const mine = await probeIt(config);
                     if (mine !== null && (await stopOne(mine.pid))) {
-                        const now = localISOString();
+                        const now = localISOString(new Date());
                         stopped.push({
                             pid: mine.pid,
                             app: 'diy2',

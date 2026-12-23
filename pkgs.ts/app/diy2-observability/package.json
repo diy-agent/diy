@@ -25,6 +25,7 @@
         "@diy-agent/log": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/sqlite": "*",
+        "@diy-agent/time": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",
         "@opentelemetry/context-async-hooks": "^3.1.1",

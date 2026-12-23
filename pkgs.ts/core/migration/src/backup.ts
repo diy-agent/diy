@@ -132,7 +132,7 @@ export function backupBeforeMigrate(dbPath: string): BackupResult | undefined {
     writeFileSync(
         join(target, 'manifest.json'),
         JSON.stringify(
-            { batch: basename(target), at: localISOString(), dbPath, dbBytes: bytes, sessionsBytes, sessionsFiles },
+            { batch: basename(target), at: localISOString(new Date()), dbPath, dbBytes: bytes, sessionsBytes, sessionsFiles },
             null,
             2,
         ),

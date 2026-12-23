@@ -63,7 +63,7 @@ export function sweepTaskDocs(root: string): void {
         }
     }
     try {
-        writeFileSync(marker, `${localISOString()} removed=${String(removed)}\n`, 'utf8');
+        writeFileSync(marker, `${localISOString(new Date())} removed=${String(removed)}\n`, 'utf8');
     } catch {
         // 记号写不下也不影响（只是下次再扫一遍）
     }

@@ -408,7 +408,7 @@ async function writeRecord(
     message: string | null,
 ): Promise<void> {
     await mkdir(runDir(deviceHome, name), { recursive: true });
-    const record: ServiceRecord = { state, message, since: localISOString() };
+    const record: ServiceRecord = { state, message, since: localISOString(new Date()) };
     await writeFile(statePath(deviceHome, name), `${JSON.stringify(record)}\n`, 'utf8');
 }
 

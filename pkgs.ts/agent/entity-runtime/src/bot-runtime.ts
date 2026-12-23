@@ -2219,7 +2219,7 @@ export class BotRuntime {
             ...(wireTools === undefined ? {} : { tools: wireTools }),
         };
         return {
-            at: localISOString(),
+            at: localISOString(new Date()),
             modelKey: engine.effectiveModelKey(),
             running: engine.pumping,
             text: JSON.stringify(body, null, 2),

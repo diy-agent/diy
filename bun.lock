@@ -36,6 +36,7 @@
         "@diy-agent/agent-ui-shadcn": "*",
         "@diy-agent/agui-compat": "*",
         "@diy-agent/rpc": "*",
+        "@diy-agent/time": "*",
         "@diy-agent/tools": "*",
         "@diy-agent/ui-shadcn": "*",
         "ai": "^7.0.173",
@@ -97,6 +98,7 @@
         "@diy-agent/skills": "*",
         "@diy-agent/sqlite": "*",
         "@diy-agent/test-llm": "*",
+        "@diy-agent/time": "*",
         "@diy-agent/ui-shadcn": "*",
         "@diy-agent/work": "*",
         "@diy-agent/work-tools": "*",
@@ -468,6 +470,7 @@
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/sqlite": "*",
+        "@diy-agent/time": "*",
         "zod": "^4.4.3",
       },
       "devDependencies": {
@@ -512,6 +515,7 @@
         "@diy-agent/log": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/sqlite": "*",
+        "@diy-agent/time": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",
         "@opentelemetry/context-async-hooks": "^3.1.1",
@@ -535,6 +539,7 @@
         "@diy-agent/rpc": "*",
         "@diy-agent/service": "*",
         "@diy-agent/sqlite": "*",
+        "@diy-agent/time": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",
         "@opentelemetry/core": "^3.1.1",
@@ -619,6 +624,7 @@
       "version": "0.1.1",
       "dependencies": {
         "@diy-agent/sqlite": "*",
+        "@diy-agent/time": "*",
       },
       "devDependencies": {
         "@types/node": "^26.1.0",
@@ -651,6 +657,9 @@
     "pkgs.ts/core/service": {
       "name": "@diy-agent/service",
       "version": "0.1.1",
+      "dependencies": {
+        "@diy-agent/time": "*",
+      },
       "devDependencies": {
         "oxfmt": "^0.57.0",
         "oxlint": "^1.72.0",
@@ -880,6 +889,7 @@
         "@diy-agent/context": "*",
         "@diy-agent/cost-monitor": "*",
         "@diy-agent/protocol": "*",
+        "@diy-agent/time": "*",
         "@diy-agent/ui-shadcn": "*",
         "@lexical/react": "^0.54.0",
         "@lezer/highlight": "^1.2.5",
