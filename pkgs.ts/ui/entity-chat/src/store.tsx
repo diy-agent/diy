@@ -104,6 +104,24 @@ export function conversationOf(chatId: string): ConversationStore {
     return store;
 }
 
+/**
+ * React 组件拿会话 store 的入口：按 chatId 记忆 + 每次导航后重新挂上常驻流（幂等）。
+ *
+ * 不能在 render 里直接 `conversationOf(chatId)`：React Compiler / useMemo 会按 chatId 缓存
+ * 那次调用；而 `actions.navigate()` 会把「不在当前地址上」的会话 store dispose 掉
+ * （页面助手这种跨页常驻的也在内）—— 之后同 chatId 的组件重渲时 memo 命中、不再调
+ * conversationOf，被 dispose 的 watch 就永远挂不回来（症状：navigate 后页面助手消息区停在
+ * 「在跑 Ns」，刷新才好，批 17 u40）。
+ */
+export function useConversationOf(chatId: string): ConversationStore {
+    const conversation = React.useMemo(() => conversationOf(chatId), [chatId]);
+    const address = useAddress();
+    React.useEffect(() => {
+        conversation.attach();
+    }, [conversation, address]);
+    return conversation;
+}
+
 // ─── chat / 选择（这一层只做导航，属于 UI 壳）──────────────────────
 
 interface ShellState {
