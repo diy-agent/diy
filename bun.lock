@@ -295,6 +295,7 @@
         "@diy-agent/context": "^0.1.1",
         "@diy-agent/rpc": "*",
         "@diy-agent/time": "*",
+        "@opentelemetry/api-logs": "^0.223.0",
         "zod": "^4.4.3",
       },
       "devDependencies": {
@@ -372,6 +373,7 @@
         "@diy-agent/context": "^0.1.1",
         "@diy-agent/time": "*",
         "@diy-agent/tools": "^0.1.1",
+        "@opentelemetry/api-logs": "^0.223.0",
         "ai": "^7.0.113",
         "zod": "^4.4.3",
       },
@@ -511,6 +513,7 @@
         "@diy-agent/model-runtime": "*",
         "@diy-agent/sqlite": "*",
         "@opentelemetry/api": "^1.10.0",
+        "@opentelemetry/api-logs": "^0.223.0",
         "@opentelemetry/context-async-hooks": "^3.1.1",
         "@opentelemetry/core": "^3.1.1",
         "@opentelemetry/resources": "^3.1.1",

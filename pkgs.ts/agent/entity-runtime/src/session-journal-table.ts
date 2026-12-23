@@ -11,6 +11,7 @@ import type { DbWriter } from '@diy-agent/sqlite';
 import type { TranscriptEntry } from '@diy-agent/agent';
 import { extractSessionText } from './history-text';
 import type { BotMessageKind } from './db';
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import type {
     CompactJournalDetail,
     JournalSnapshot,
@@ -21,6 +22,9 @@ import type {
     SessionLog,
     TurnUsageTotal,
 } from '@diy-agent/agent/session-journal';
+
+/** 日志句柄：业务包只碰 OTel 接口（装配层装了 provider 才落地：jsonl + 终端行 + OTLP） */
+const journalLog = logs.getLogger('entity-runtime:session-journal');
 
 /**
  * 表名（2026-12-16 表名前缀改名）：运行时用新名 `agent_*`；
@@ -506,7 +510,12 @@ export function createTableSessionJournal(db: DbWriter, botId: string): SessionL
                     detail.turnTo ?? null,
                 );
             } catch (error) {
-                console.warn(`[compact-accounting] 压缩结算行写入失败 bot=${botId} turn=${detail.turnId}:`, error);
+                journalLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: '压缩结算行写入失败',
+                    attributes: { botId, turnId: detail.turnId },
+                    exception: error,
+                });
             }
         },
         loadContextState(): PersistedContextState | undefined {

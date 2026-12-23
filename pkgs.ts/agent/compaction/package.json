@@ -26,6 +26,7 @@
         "@diy-agent/context": "^0.1.1",
         "@diy-agent/rpc": "*",
         "@diy-agent/time": "*",
+        "@opentelemetry/api-logs": "^0.223.0",
         "zod": "^4.4.3"
     },
     "devDependencies": {

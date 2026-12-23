@@ -135,6 +135,7 @@ import {
     type Turn,
 } from '@diy-agent/agent';
 import { publishable } from '@diy-agent/agent';
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import type {
     AskAnswer,
     AskRequest,
@@ -147,6 +148,12 @@ import type {
     ChatEvent,
     TurnEndReason,
 } from '@diy-agent/agent';
+
+/**
+ * 日志句柄：业务包只碰 OTel 接口（装配层 `installAppLog` 装了 provider 才落地：
+ * jsonl + 终端行（带时间 / trace_id）+ OTLP）。不要在这里碰 console。
+ */
+const chatLog = logs.getLogger('entity-runtime:chat');
 
 /**
  * 一个 bot 此刻的「在干什么」——对外唯一的形状（2026-12-12，u262）。
@@ -576,8 +583,13 @@ export class BotRuntime {
                 await op();
             })
             .catch((error: unknown) => {
-            console.warn(`[chat:${this.id}] ${label}:`, error);
-        });
+                chatLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: `事件链出错：${label}`,
+                    attributes: { chatId: this.id, op: label },
+                    exception: error,
+                });
+            });
     }
     /** 提问闸门：模型需要用户做决定时把卡片推到界面上（不阻塞本轮） */
     private gate!: AskGate;
@@ -705,7 +717,14 @@ export class BotRuntime {
                         request,
                         state: 'pending',
                     }),
-                ).catch((error: unknown) => console.warn(`[chat:${this.id}] putAsk 失败:`, error));
+                ).catch((error: unknown) =>
+                    chatLog.emit({
+                        severityNumber: SeverityNumber.WARN,
+                        body: 'putAsk 失败',
+                        attributes: { chatId: this.id },
+                        exception: error,
+                    }),
+                );
                 this.deps.emit({ kind: 'ask', request });
             },
             settle: (request, result, owner) => this.settleAsk(request, result, owner),
@@ -1035,7 +1054,7 @@ export class BotRuntime {
          */
         awaitRecipients?: boolean;
         /**
-         * `awaitRecipients:false` 时投递失败的收口（缺省只 console.warn）。
+         * `awaitRecipients:false` 时投递失败的收口（缺省只记日志）。
          * `chat.send` 用它照旧广播 UI 的 error 事件（与 awaitRecipients 缺省路径的 catch 等价）。
          */
         onDeliveryError?: (error: unknown) => void;
@@ -1248,7 +1267,12 @@ export class BotRuntime {
             // 不等：投递已经发出，收件人照常在它自己的房间里跑。失败也不能吞（会变成
             // unhandled rejection），但也不能把失败当成「消息没送到」——条目已经落库了。
             void posts.catch((error: unknown) => {
-                console.warn('[say] 不等收件人时投递出错（条目已落库）:', error);
+                chatLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: 'say 不等收件人时投递出错（条目已落库）',
+                    attributes: { chatId: this.id },
+                    exception: error,
+                });
                 input.onDeliveryError?.(error);
             });
             return saved;
@@ -1343,7 +1367,11 @@ export class BotRuntime {
                     state: 'cancelled',
                 });
             }
-            console.warn(`[chat] ${this.id} 是 ${lifecycle}，启动时不续跑未投递消息`);
+            chatLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: '启动时不续跑未投递消息（房间非 active）',
+                attributes: { chatId: this.id, lifecycle },
+            });
             return;
         }
         /**
@@ -1535,7 +1563,12 @@ export class BotRuntime {
                 ...(turn === undefined ? {} : { turn }),
             });
         } catch (error) {
-            console.warn(`[chat:${this.id}] 续跑投递失败：${(error as Error).message}`);
+            chatLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: '续跑投递失败',
+                attributes: { chatId: this.id, botId: bot.id, messageId: delivery.messageId },
+                exception: error,
+            });
         } finally {
             if (this.turnSources.get(bot.id) === delivery.messageId) this.turnSources.delete(bot.id);
         }
@@ -1706,7 +1739,14 @@ export class BotRuntime {
                 ...(result.reason === undefined ? {} : { reason: result.reason }),
                 settledAt: Date.now(),
             }),
-        ).catch((error: unknown) => console.warn(`[chat:${this.id}] putAsk 失败:`, error));
+        ).catch((error: unknown) =>
+            chatLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: 'putAsk 失败',
+                attributes: { chatId: this.id, askId: request.askId },
+                exception: error,
+            }),
+        );
         /*
          * 不再 `pruneAsks`（2026-12-09，u233 第 4 步）：事件流是 append-only，
          * 删了历史提问就再也派生不出来。旧的「只留最近 50 条已收尾」改成**读时截断**
@@ -1717,7 +1757,13 @@ export class BotRuntime {
         // 留着草稿只会让侧栏的 ? 为一个不存在的提问常亮（docs/drafts-design.md §12）。
         // 只删自己这一条 field：同一房间的发言框草稿不许受牵连。
         void Promise.resolve(this.deps.store.deleteDraft(this.id, `${ASK_DRAFT_PREFIX}${request.askId}`)).catch(
-            (error: unknown) => console.warn(`[chat:${this.id}] deleteDraft 失败:`, error),
+            (error: unknown) =>
+                chatLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: 'deleteDraft 失败',
+                    attributes: { chatId: this.id, askId: request.askId },
+                    exception: error,
+                }),
         );
         this.deps.emit({
             kind: 'ask.answered',
@@ -1903,7 +1949,12 @@ export class BotRuntime {
                     notify: compactNotifyOf(instruction),
                 })
                 .catch((e: unknown) => {
-                    console.warn(`[compact] 自查指令投递失败 requestId=${requestId} turn=${turn.turnId}:`, e);
+                    chatLog.emit({
+                        severityNumber: SeverityNumber.WARN,
+                        body: 'compact 自查指令投递失败',
+                        attributes: { chatId: this.id, requestId, turnId: turn.turnId },
+                        exception: e,
+                    });
                 });
             return { requestId };
         }
@@ -1927,7 +1978,12 @@ export class BotRuntime {
                 notify: compactNotifyOf(instruction),
             })
             .catch((e: unknown) => {
-                console.warn(`[compact] 指令投递失败 requestId=${requestId} turn=${turn.turnId}:`, e);
+                chatLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: 'compact 指令投递失败',
+                    attributes: { chatId: this.id, requestId, turnId: turn.turnId },
+                    exception: e,
+                });
             });
         return { requestId };
     }
@@ -3333,7 +3389,12 @@ export class BotRuntime {
                 notify: event.notify,
             })
             .catch((e: unknown) => {
-                console.warn(`[job] 结束通知投递失败 run=${event.run.id} turn=${turn.turnId}:`, e);
+                chatLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: 'job 结束通知投递失败',
+                    attributes: { chatId: this.id, runId: event.run.id, turnId: turn.turnId },
+                    exception: e,
+                });
             });
         return true;
     }
@@ -3546,7 +3607,12 @@ export class BotRuntime {
                 notify: { kind: 'loop', text: instruction },
             })
             .catch((e: unknown) => {
-                console.warn(`[loop] 运行中切入投递失败 turn=${turnId}:`, e);
+                chatLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: 'loop 运行中切入投递失败',
+                    attributes: { chatId: this.id, turnId },
+                    exception: e,
+                });
             });
     }
 
@@ -3707,7 +3773,12 @@ export class BotRuntime {
                 notify: { kind: 'loop', text: instruction },
             })
             .catch((e: unknown) => {
-                console.warn(`[loop] 下一轮投递失败 turn=${turn.turnId}:`, e);
+                chatLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: 'loop 下一轮投递失败',
+                    attributes: { chatId: this.id, turnId: turn.turnId },
+                    exception: e,
+                });
             });
         return { turn, notice };
     }

@@ -12,6 +12,10 @@
 import { defaultBotTraitsOf } from './bot-defaults.js';
 import { DEFAULT_SLOW_DB_MS } from './db-tracing.js';
 import { eventScopeOf } from '@diy-agent/protocol';
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+
+/** 日志句柄：业务包只碰 OTel 接口（装配层装了 provider 才落地：jsonl + 终端行 + OTLP） */
+const dbLog = logs.getLogger('entity-runtime:db');
 
 /** 每个房间保留多少条**已收尾**的提问（与旧 `pruneAsks(id, 50)` 一致；pending 不计入） */
 const ASK_KEEP_SETTLED = 50;
@@ -1332,7 +1336,11 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         try {
             fn();
         } catch (error) {
-            console.error(`[task-dir] ${(error as Error).message}`);
+            dbLog.emit({
+                severityNumber: SeverityNumber.ERROR,
+                body: '任务目录镜像写盘失败',
+                exception: error,
+            });
         }
     };
     // 域表用 ON DELETE CASCADE 挂在 entities 上；不打开这个 pragma 就只是注释
@@ -2044,7 +2052,11 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         const mapped = LEGACY_TASK_STATUS[raw];
         if (mapped !== undefined) return mapped;
         if (TASK_STATUS_SET.has(raw)) return raw as TaskStatus;
-        console.error(`[migrate] 任务 ${id}「${name}」的 status「${raw}」不是合法值 → open`);
+        dbLog.emit({
+            severityNumber: SeverityNumber.ERROR,
+            body: '任务 status 不是合法值 → 按 open 处理',
+            attributes: { taskId: id, name, raw },
+        });
         return 'open';
     };
 
@@ -2115,9 +2127,16 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     declared !== '' &&
                     db.prepare('SELECT 1 AS x FROM projects WHERE id = ?').get(declared) !== undefined;
                 if (!alive && declared !== '') {
-                    console.error(
-                        `[migrate] 任务 ${id}「${String(row['name'])}」的 projectId「${declared}」不存在 → ${REHOUSE_PROJECT.name}`,
-                    );
+                    dbLog.emit({
+                        severityNumber: SeverityNumber.ERROR,
+                        body: '任务的 projectId 不存在 → 改挂默认项目',
+                        attributes: {
+                            taskId: id,
+                            name: String(row['name']),
+                            projectId: declared,
+                            fallback: REHOUSE_PROJECT.name,
+                        },
+                    });
                 }
                 legacyTaskStore.writeTask({
                     id,
@@ -2141,7 +2160,11 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                  * `listChats()` 只从 projects / tasks / flow_runs 拼 —— 所以留一行身份
                  * 唯一的作用是让「它存在」这件事有个地方可查，而那件事已经没人问。
                  */
-                console.error(`[migrate] 跳过非任务 / 项目的老房间 ${id}（type=${type}）：没有域表可落`);
+                dbLog.emit({
+                    severityNumber: SeverityNumber.ERROR,
+                    body: '跳过非任务 / 项目的老房间：没有域表可落',
+                    attributes: { entityId: id, type },
+                });
             }
         }
 
@@ -2333,9 +2356,11 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                         )
                         .run(from, to).changes;
                     if (Number(dropped) > 0) {
-                        console.error(
-                            `[bot-role] 合并会话：${from} → ${to}，丢掉 ${String(dropped)} 份旧快照（同容器重复）`,
-                        );
+                        dbLog.emit({
+                            severityNumber: SeverityNumber.ERROR,
+                            body: '合并会话：丢掉重复的旧快照',
+                            attributes: { from, to, dropped: Number(dropped) },
+                        });
                     }
                     db.prepare('UPDATE session_state SET bot_profile_id = ? WHERE bot_profile_id = ?').run(to, from);
                 }
@@ -2478,7 +2503,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             verify: () =>
                 dataRoot === undefined ? { ok: '内存库无会话文件', problems: [] } : verifySessionStorage(db, dataRoot),
         },
-        log: (message: string): void => console.error(`[migrate] ${message}`),
+        log: (message: string): void => {
+            dbLog.emit({ severityNumber: SeverityNumber.ERROR, body: message });
+        },
     };
     /*
      * **迁移前自动备份**（2026-12-10，u241）。
@@ -2510,13 +2537,18 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 const backup = backupBeforeMigrate(file);
                 backupDir = backup?.dir;
                 if (backup !== undefined) {
-                    console.error(
-                        `[migrate] 跑 ${String(pending.length)} 条迁移前已备份：${backup.dir}（DB ${(backup.dbBytes / 1048576).toFixed(1)}MB` +
-                            (backup.sessionsBytes > 0
-                                ? ` + sessions ${(backup.sessionsBytes / 1048576).toFixed(1)}MB`
-                                : '') +
-                            '）',
-                    );
+                    dbLog.emit({
+                        severityNumber: SeverityNumber.ERROR,
+                        body: '跑迁移前已备份',
+                        attributes: {
+                            pending: pending.length,
+                            dir: backup.dir,
+                            dbMB: (backup.dbBytes / 1048576).toFixed(1),
+                            ...(backup.sessionsBytes > 0
+                                ? { sessionsMB: (backup.sessionsBytes / 1048576).toFixed(1) }
+                                : {}),
+                        },
+                    });
                 }
             } catch (error) {
                 // 备份做不成 → **不开始迁移**（宁可不动，也不要留下半迁移的库）
@@ -2545,22 +2577,29 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         if (backupDir !== undefined) {
             try {
                 restoreBackup(file, backupDir);
-                console.error(`[migrate] 迁移失败，已回滚到备份：${backupDir}`);
+                dbLog.emit({
+                    severityNumber: SeverityNumber.ERROR,
+                    body: '迁移失败，已回滚到备份',
+                    attributes: { dir: backupDir },
+                });
             } catch (restoreError) {
-                console.error(
-                    `[migrate] 迁移失败且回滚失败（备份在 ${backupDir}）：${
-                        restoreError instanceof Error ? restoreError.message : String(restoreError)
-                    }`,
-                );
+                dbLog.emit({
+                    severityNumber: SeverityNumber.ERROR,
+                    body: '迁移失败且回滚失败',
+                    attributes: { dir: backupDir },
+                    exception: restoreError,
+                });
             }
         }
         throw error;
     }
     // 启动日志报一句「库版本」：出问题时第一眼看的就是它（没跑东西就不啰嗦）
     if (migrationRun.ran.length > 0) {
-        console.error(
-            `[migrate] 库版本 ${String(migrationRun.total)} 条已就位；本次跑了 ${String(migrationRun.ran.length)} 条：${migrationRun.ran.join(', ')}`,
-        );
+        dbLog.emit({
+            severityNumber: SeverityNumber.ERROR,
+            body: '库版本已就位',
+            attributes: { total: migrationRun.total, ran: migrationRun.ran.length, ids: migrationRun.ran.join(', ') },
+        });
     }
     // 迁移跑完**自检**（2026-11-27）：步骤 done ≠ 库是对的。孤儿引用 / 行数对不上在这里爆，
     // 而不是等某个读路径撞上变成 500。判据见 ./verify-migrations.ts（error 拦启动，warn 只报）。
@@ -2576,7 +2615,11 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
     if (findings.length > 0) {
         const hard = findings.filter((item) => item.level === 'error');
         const detail = describeFindings(findings);
-        console.error(`[migrate] 迁移后自检：${detail}`);
+        dbLog.emit({
+            severityNumber: SeverityNumber.ERROR,
+            body: '迁移后自检',
+            attributes: { detail, hard: hard.length },
+        });
         report({ id: 'verify', title: '迁移后自检', state: hard.length > 0 ? 'failed' : 'done', note: detail });
         if (hard.length > 0) {
             throw Object.assign(new Error(`迁移后自检未通过：${detail}`), { code: 'migration/verify-failed' });
