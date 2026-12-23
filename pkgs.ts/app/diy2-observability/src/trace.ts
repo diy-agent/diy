@@ -35,7 +35,7 @@ import {
     type Sampler,
     type SpanProcessor,
 } from '@opentelemetry/sdk-trace';
-import { FileSpanExporter } from '@diy-agent/log';
+import { FileSpanExporter, formatLocalTime } from '@diy-agent/log';
 import { contentCapturePlanOf, endOpenTurnSpans } from '@diy-agent/agent';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
@@ -319,7 +319,7 @@ export function installTracing(opts: TracingOptions): Tracing {
         opts.log ??
         ((level: 'info' | 'warn', message: string, detail?: Record<string, unknown>) => {
             process.stderr.write(
-                `[diy2:export] ${level === 'warn' ? 'warn ' : ''}${message} ${JSON.stringify(detail ?? {})}\n`,
+                `${formatLocalTime(new Date())} ${level === 'warn' ? 'WARN ' : 'INFO '} [diy2:export] ${message} ${JSON.stringify(detail ?? {})}\n`,
             );
         });
     // 外送要不要带正文：与「捕获」拆开（u47）—— 捕获永远开（本地要能看全文），

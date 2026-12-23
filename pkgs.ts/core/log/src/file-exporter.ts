@@ -92,8 +92,23 @@ function hrTimeToDate(hrTime: readonly [number, number]): Date {
     return new Date(seconds * 1000 + Math.floor(nanos / 1_000_000));
 }
 
+/** 本地时区 ISO 串（与 jsonl 的 `at` 同一个函数、同一个时基） */
+export function formatLocalTime(d: Date): string {
+    return localISOString(d);
+}
+
+/**
+ * 这条记录的 `at`（== 落盘 jsonl 里的 `at` 字段）。
+ *
+ * 导出给其它出口（终端 exporter）用：**给人看的那份与机器读的那份必须是同一个时间串**，
+ * 否则两边对不上一行（2026-12-23 用户：「控制台日志没有时间，需要和 otel 对齐」）。
+ */
+export function recordAtOf(record: ExportedLogRecord): string {
+    return localISOString(hrTimeToDate(record.hrTime));
+}
+
 /** 级别名：优先 severityText（child 句柄写的就是 debug/info/warn/error），否则按 SeverityNumber 归并 */
-function levelOf(record: ExportedLogRecord): string {
+export function levelOf(record: ExportedLogRecord): string {
     const text = record.severityText?.trim().toLowerCase();
     if (text !== undefined && text !== '') return text;
     const number = record.severityNumber ?? 0;
@@ -108,7 +123,8 @@ function levelOf(record: ExportedLogRecord): string {
 const TRACE_ID_RE = /^[0-9a-f]{32}$/i;
 const SPAN_ID_RE = /^[0-9a-f]{16}$/i;
 
-function validSpanContext(
+/** 从 record.spanContext 取合法的 trace_id / span_id（全 0 / 形状不对 → undefined） */
+export function validSpanContext(
     spanContext: ExportedLogRecord['spanContext'],
 ): { trace_id: string; span_id: string } | undefined {
     if (spanContext === undefined) return undefined;
