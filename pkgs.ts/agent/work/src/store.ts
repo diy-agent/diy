@@ -6,7 +6,8 @@
 import type { DbWriter } from '@diy-agent/sqlite';
 import type { BatchFlowState, FlowsConfig } from '@diy-agent/protocol';
 
-import { flowGateError } from './flows.js';
+import { flowGateError, deriveBatchStatus as deriveBatchStatusOf } from './flows.js';
+import type { FlowRejectRecord } from './flows.js';
 
 /**
  * 需求三态（2026-12-16 用户裁：bot 标注完成、人只验收整批）：
@@ -529,16 +530,22 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
     /**
      * 批状态的**唯一算法**（2026-12-20 用户裁：按内容派生）。落库只有 open / closed，
      * 展示态从「是不是已收 + 批内需求有没有 open」算出来。
+     *
+     * 批 22 / u69：真正算法已搬到 protocol 的 `deriveBatchStatus`（多一个 flowDone 入参）。
+     * store 不认识 flows 配置（在装配层），所以这里 flowDone 恒传 true；
+     * 带 flow 的边界（RPC / 上下文 / 工具摘要）再用 `statusWithFlow` 补上。
      */
     const deriveBatchStatus = (
         closedAt: number | null,
         requirements: readonly string[],
         statusOf: ReadonlyMap<string, RequirementStatus>,
     ): BatchStatus => {
-        if (closedAt !== null) return 'closed';
         const present = requirements.filter((id) => statusOf.has(id));
-        if (present.length === 0) return 'not_started';
-        return present.some((id) => statusOf.get(id) === 'open') ? 'in_progress' : 'awaiting_accept';
+        return deriveBatchStatusOf({
+            closed: closedAt !== null,
+            requirementStatuses: present.map((id) => statusOf.get(id) ?? 'open'),
+            flowDone: true,
+        });
     };
 
     /** `work_batches.flow` 列（JSON 打勾态）→ `BatchFlowState | null` */
@@ -563,7 +570,28 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
                 ...(typeof state.at === 'number' ? { at: state.at } : {}),
             };
         }
-        return { steps };
+        // 批 22 / u68：最近一次打回记录（形状不对就当没有）
+        const rejectRaw = (raw as { reject?: unknown }).reject;
+        let reject: FlowRejectRecord | undefined;
+        if (typeof rejectRaw === 'object' && rejectRaw !== null) {
+            const rec = rejectRaw as Record<string, unknown>;
+            const at = typeof rec['at'] === 'number' ? rec['at'] : undefined;
+            const to = typeof rec['to'] === 'string' ? rec['to'] : '';
+            const from =
+                rec['from'] === null || typeof rec['from'] === 'string' ? (rec['from'] as string | null) : undefined;
+            if (at !== undefined && to !== '' && from !== undefined) {
+                const reason = typeof rec['reason'] === 'string' && rec['reason'] !== '' ? rec['reason'] : undefined;
+                const by = rec['by'] === 'human' || rec['by'] === 'bot' ? rec['by'] : undefined;
+                reject = {
+                    at,
+                    from,
+                    to,
+                    ...(reason === undefined ? {} : { reason }),
+                    ...(by === undefined ? {} : { by }),
+                };
+            }
+        }
+        return { steps, ...(reject === undefined ? {} : { reject }) };
     };
 
     const readBatchRow = (row: Record<string, unknown>, statusOf: ReadonlyMap<string, RequirementStatus>): BatchRecord => {

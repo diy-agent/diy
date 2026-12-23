@@ -18,7 +18,7 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
 import type { BatchRecord, RequirementTodo } from '@diy-agent/work/store';
-import { batchFlowView, DEFAULT_BATCH_TYPE_ID, nextFlowState } from '@diy-agent/protocol';
+import { batchFlowView, DEFAULT_BATCH_TYPE_ID, nextFlowState, rejectFlowState, statusWithFlow } from '@diy-agent/protocol';
 import { ACCOUNT_FLOW } from './requirements';
 import type { RequirementHost } from '@diy-agent/work-contracts';
 
@@ -43,7 +43,7 @@ async function summarize(
         id: batch.id,
         batch: `批 ${batch.id}`,
         title: batch.title,
-        status: batch.status,
+        status: statusWithFlow(batch.status, view),
         ...(view.type === null ? {} : { type: view.type.id, typeName: view.type.name }),
         ...(view.flow === null
             ? {}
@@ -54,6 +54,7 @@ async function summarize(
                       steps: view.steps.map((step) => ({ id: step.id, title: step.title, done: step.done })),
                       current: view.current,
                       done: view.done,
+                      ...(view.reject === undefined ? {} : { reject: view.reject }),
                   },
               }),
         requirements: await Promise.all(batch.requirements.map(async (id) => ({ id, status: await statusOf(id) }))),
@@ -113,13 +114,14 @@ export function batchTools(host: RequirementHost): ToolSet {
                 '`action`：',
                 '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）；可带 `type`（批次类型，如 dev / bug / chat，不传用缺省 dev）。',
                 '· `update` —— 改这批的字段（`title` / `type` / `requirements` / `plan` / `todos` / `git`）；`git` 是**现场列表**（每项 `worktree` / `branch` / `pr`，可多条跨仓库；传了整列替换）；',
-                '· `step`   —— 标 flow 步骤（`step` + `done`，缺省 done: true；`done: false` 回退）；有 flow 的批必须全部步骤 done 才能验收，按步骤 hint 推进；',
+                '· `step`   —— 把 flow 的**当前步**标完成（`step` = 当前步 id；只能按顺序推进，跳步会报错）；有 flow 的批必须全部步骤 done 才能验收，按步骤 hint 推进；',
+                '· `reject` —— **打回**到某个阶段（`to` = 目标步骤 id，可带 `reason`）：一次调用把 `to` 及之后的勾全部清掉（级联），并记下这次打回（时间 / 从哪步 / 到哪步 / 原因）；要回退用这个，不要逐步 `step`；',
                 '· `reply`  —— 回应人写的修改要求：`noteId` + 一句「改在哪」；',
                 '· `close`  —— 取消这批（成员留在批上不动）。',
                 '· `restore`—— 恢复取消的批（要 `batch`，成员原样还在）。',
             ].join('\n'),
             inputSchema: z.object({
-                action: z.enum(['create', 'update', 'step', 'reply', 'close', 'restore']),
+                action: z.enum(['create', 'update', 'step', 'reject', 'reply', 'close', 'restore']),
                 batch: z
                     .string()
                     .optional()
@@ -151,8 +153,10 @@ export function batchTools(host: RequirementHost): ToolSet {
                     .optional()
                     .describe('这批活落在哪些 git 现场（每项 worktree / branch / pr，可多条；整列替换）'),
                 type: z.string().optional().describe('批次类型 id（type 名，如 dev / bug / chat；create 不传 = 缺省 dev）'),
-                step: z.string().optional().describe('`step` 用：要标的 flow 步骤 id（步骤清单见回包 flow.steps）'),
-                done: z.boolean().optional().describe('`step` 用：true（缺省）= 标完成；false = 回退（返工 / 没通过）'),
+                step: z.string().optional().describe('`step` 用：要标的 flow 当前步 id（步骤清单见回包 flow.steps）'),
+                done: z.boolean().optional().describe('`step` 用：只许 true / 缺省（回退 / 打回用 action=reject）'),
+                to: z.string().optional().describe('`reject` 用：打回到哪个步骤 id（flow.steps 里的，如 dev）'),
+                reason: z.string().optional().describe('`reject` 用：为什么打回（一句话，可选）'),
                 noteId: z.string().optional().describe('`reply` 用：要回应的修改要求 id'),
                 reply: z.string().optional().describe('`reply` 用：一句「改在哪 / 怎么改的」'),
             }),
@@ -205,9 +209,44 @@ export function batchTools(host: RequirementHost): ToolSet {
                         throw new Error(`批 ${current.id} 的 flow 没有步骤 ${input.step}（可用：${ids}）`);
                     }
                     const done = input.done !== false;
-                    const next = nextFlowState(current.flow, step.id, done, Date.now());
+                    if (!done) {
+                        throw new Error(
+                            `step 只能按顺序标当前步完成；要回退 / 打回用 action="reject"（batch=${current.id}，to=${step.id}）`,
+                        );
+                    }
+                    if (view.current !== step.id) {
+                        const currentTitle = view.current === null
+                            ? null
+                            : (view.steps.find((item) => item.id === view.current)?.title ?? view.current);
+                        throw new Error(
+                            currentTitle === null
+                                ? `这个批的 flow 已经全部完成（没有当前步）——要重做用 action="reject"（to=${step.id}）`
+                                : `步骤「${step.title}」不是当前步（当前步是「${currentTitle}」）——按顺序先标当前步；要退回到这一步用 action="reject"（to=${step.id}）`,
+                        );
+                    }
+                    const next = nextFlowState(current.flow, step.id, true, Date.now());
                     const updated = await host.store.saveBatch({ taskId: host.taskId, id: current.id, flow: next });
-                    return after(updated, done ? `步骤「${step.title}」已标完成` : `步骤「${step.title}」已回退`);
+                    return after(updated, `步骤「${step.title}」已标完成`);
+                }
+
+                if (action === 'reject') {
+                    if (input.to === undefined || input.to === '') {
+                        throw new Error('reject 要给 to：打回到哪个步骤（步骤清单见 flow.steps，如 dev）');
+                    }
+                    const current = await batchOr(input.batch);
+                    const view = batchFlowView(host.flows?.(), current);
+                    if (view.flow === null) {
+                        throw new Error(`批 ${current.id} 没有 flow —— 没有可打回的阶段`);
+                    }
+                    const next = rejectFlowState(current.flow, view, input.to, Date.now(), {
+                        ...(input.reason === undefined ? {} : { reason: input.reason }),
+                        by: 'bot',
+                    });
+                    const index = view.steps.findIndex((item) => item.id === input.to);
+                    const cleared = view.steps.slice(index).filter((item) => item.done).length;
+                    const updated = await host.store.saveBatch({ taskId: host.taskId, id: current.id, flow: next });
+                    const title = view.steps[index]?.title ?? input.to;
+                    return after(updated, `已打回到「${title}」（清掉 ${String(cleared)} 个已勾步骤）`);
                 }
 
                 if (action === 'reply') {

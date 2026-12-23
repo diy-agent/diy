@@ -52,9 +52,26 @@ export interface FlowStepState {
     at?: number;
 }
 
+/**
+ * 批上最近一次打回（留痕，批 22 / u68）：从哪步回到哪步、什么时候、为什么、谁打的。
+ * 只留最近一次（更早的进 journal）；没打过 = 无此键。
+ */
+export interface FlowRejectRecord {
+    at: number;
+    /** 打回前在哪个步骤；null = 当时 flow 已全部完成（已到待验收） */
+    from: string | null;
+    /** 打回到哪个步骤 */
+    to: string;
+    reason?: string;
+    /** 谁打回的：人在批次卡上点的 = human；bot 调工具 = bot */
+    by?: 'human' | 'bot';
+}
+
 /** 批上的 flow 打勾态（只存打勾，不存步骤清单 —— 模板改动跟随最新） */
 export interface BatchFlowState {
     steps: Record<string, FlowStepState>;
+    /** 最近一次打回（批 22 / u68） */
+    reject?: FlowRejectRecord;
 }
 
 /** 派生的一个步骤（模板步骤 + 打勾态） */
@@ -80,7 +97,12 @@ export interface BatchFlowView {
     done: boolean;
     doneCount: number;
     total: number;
+    /** 最近一次打回（没打过 = 不带此键） */
+    reject?: FlowRejectRecord;
 }
+
+/** 批的派生状态（全仓一份；`@diy-agent/work` 的 BatchStatus 从 protocol 转出） */
+export type BatchStatus = 'not_started' | 'in_progress' | 'awaiting_accept' | 'closed';
 
 // ── 纯判据（默认配置 / 解析归一 / 批的 flow 派生视图 / 验收闸门）────────────────
 //
@@ -279,7 +301,40 @@ export function batchFlowView(config: FlowsConfig | undefined | null, batch: Bat
         done: flowDef === undefined || steps.every((step) => step.done),
         doneCount,
         total: steps.length,
+        ...(batch.flow?.reject === undefined ? {} : { reject: batch.flow.reject }),
     };
+}
+
+/**
+ * 批状态派生（唯一算法，批 22 / u69）：
+ *   · closed → `closed`
+ *   · 批里还没有（存在的）需求 → `not_started`
+ *   · 有需求 open **或 flow 没走完** → `in_progress`
+ *   · 需求全 done 且 flow 走完（无 flow / 无配置 = 算走完）→ `awaiting_accept`
+ *
+ * 为什么要看 flow（2026-12-23 用户裁）：flow 没走完但需求全 done 时若派生成「待验收」，
+ * 批卡的「待验收」会和「当前阶段 = 开发」自相矛盾（打回后就是这样）。
+ */
+export function deriveBatchStatus(input: {
+    closed: boolean;
+    /** 批里引用的、库里真存在的需求的状态（缺失的不算） */
+    requirementStatuses: readonly string[];
+    /** flow 是否走完（无 flow / 无配置 = true） */
+    flowDone: boolean;
+}): BatchStatus {
+    if (input.closed) return 'closed';
+    if (input.requirementStatuses.length === 0) return 'not_started';
+    if (input.requirementStatuses.some((status) => status === 'open')) return 'in_progress';
+    return input.flowDone ? 'awaiting_accept' : 'in_progress';
+}
+
+/**
+ * 给「只按需求算出来的状态」补上 flow（批 22 / u69）：待验收但 flow 没走完 → 进行中。
+ * 边界层（RPC / 上下文 / 工具摘要）手里已有 store 算的状态 + 批记录时用这一句；
+ * 直接有需求状态清单的地方用 `deriveBatchStatus`。
+ */
+export function statusWithFlow(status: BatchStatus, view: BatchFlowView): BatchStatus {
+    return status === 'awaiting_accept' && view.flow !== null && !view.done ? 'in_progress' : status;
 }
 
 /**
@@ -306,7 +361,39 @@ export function nextFlowState(
     const steps = { ...(current?.steps ?? {}) };
     if (done) steps[stepId] = { done: true, at };
     else delete steps[stepId];
-    return { steps };
+    // 最近打回记录原样保留（推进步骤不清掉它）
+    return { ...(current?.reject === undefined ? {} : { reject: current.reject }), steps };
+}
+
+/**
+ * 打回到 `to` 步骤后的新 flow 打勾态（批 22 / u68）：
+ *   · **级联清空**：`to` 及之后的步骤勾一律清掉（模板顺序，不是传进来的打勾顺序）；
+ *   · `to` 之前的勾保留（前面确实验收过的阶段不重做）；
+ *   · 记下这次打回：at / from（打回前的当前步，全 done = null）/ to / reason / by。
+ */
+export function rejectFlowState(
+    current: BatchFlowState | null | undefined,
+    view: BatchFlowView,
+    to: string,
+    at: number,
+    extra: { reason?: string; by?: 'human' | 'bot' } = {},
+): BatchFlowState {
+    const index = view.steps.findIndex((step) => step.id === to);
+    if (index < 0) {
+        const ids = view.steps.map((step) => `${step.id}（${step.title}）`).join(' / ');
+        throw new Error(`flow 没有步骤 ${to}（可用：${ids}）`);
+    }
+    const steps: BatchFlowState['steps'] = { ...(current?.steps ?? {}) };
+    for (const step of view.steps.slice(index)) delete steps[step.id];
+    const reason = (extra.reason ?? '').trim();
+    const reject: FlowRejectRecord = {
+        at,
+        from: view.current,
+        to,
+        ...(extra.by === undefined ? {} : { by: extra.by }),
+        ...(reason === '' ? {} : { reason }),
+    };
+    return { steps, reject };
 }
 
 /** 按 id 找 flow 模板（找不到 = undefined） */

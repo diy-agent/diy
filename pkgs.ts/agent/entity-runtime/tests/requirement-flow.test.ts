@@ -7,7 +7,14 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { batchFlowView, defaultFlowsConfig } from '@diy-agent/protocol';
+import {
+    batchFlowView,
+    defaultFlowsConfig,
+    deriveBatchStatus,
+    rejectFlowState,
+    statusWithFlow,
+} from '@diy-agent/protocol';
+import { batchesContextValue } from '@diy-agent/work';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { buildWorkTools } from '../../work-tools/src/index';
@@ -115,12 +122,13 @@ describe('批次类型 + flow', () => {
         expect(store.acceptBatch(taskId, chat.id, flows).batch.status).toBe('closed');
     });
 
-    it('batch 工具：create 缺省 type=dev / 可指定；action=step 标 done 与回退；未知步骤报错', async () => {
-        const { tools, store, taskId } = setup();
+    it('batch 工具：create 缺省 type=dev / 可指定；action=step 只能按顺序标当前步；action=reject 一次打回（级联清勾 + 留痕）', async () => {
+        const { tools, store, taskId, req } = setup();
         const schema = (tools['batch'] as unknown as { inputSchema: { shape: { action: { options: string[] } } } }).inputSchema;
         expect(schema.shape.action.options).toContain('step');
+        expect(schema.shape.action.options).toContain('reject');
 
-        const created = (await exec(tools, 'batch', { action: 'create', title: '开发批' })) as {
+        const created = (await exec(tools, 'batch', { action: 'create', title: '开发批', requirements: [req.id] })) as {
             id: string;
             type?: string;
             typeName?: string;
@@ -150,18 +158,111 @@ describe('批次类型 + flow', () => {
         expect(step.flow?.current).toBe('verify');
         expect(store.batchOf(taskId, created.id)?.flow?.steps['dev']?.done).toBe(true);
 
-        const reverted = (await exec(tools, 'batch', {
-            action: 'step',
-            batch: created.id,
-            step: 'dev',
-            done: false,
-        })) as { flow?: { current: string | null } };
-        expect(reverted.flow?.current).toBe('dev');
-        expect(store.batchOf(taskId, created.id)?.flow?.steps['dev']).toBeUndefined();
-
+        // 跳步：不是当前步 → 报错并指路 reject
+        await expect(
+            exec(tools, 'batch', { action: 'step', batch: created.id, step: 'review' }),
+        ).rejects.toThrow(/不是当前步（当前步是「自审」）/);
+        // 回退不走 step（done: false）→ 报错并指路 reject
+        await expect(
+            exec(tools, 'batch', { action: 'step', batch: created.id, step: 'dev', done: false }),
+        ).rejects.toThrow(/action="reject"/);
+        // 未知步骤 / 无 flow
         await expect(
             exec(tools, 'batch', { action: 'step', batch: created.id, step: 'nope' }),
         ).rejects.toThrow(/没有步骤 nope/);
         await expect(exec(tools, 'batch', { action: 'step', batch: chat.id, step: 'dev' })).rejects.toThrow(/没有 flow/);
+
+        // reject：打回到 dev —— 先推进到 verify 已 done，再打回（级联清掉 verify 的勾）
+        await exec(tools, 'batch', { action: 'step', batch: created.id, step: 'verify' });
+        const rejected = (await exec(tools, 'batch', {
+            action: 'reject',
+            batch: created.id,
+            to: 'dev',
+            reason: '方向不对重做',
+        })) as {
+            status: string;
+            flow?: { current: string | null; steps: Array<{ id: string; done: boolean }>; reject?: { to: string; from: string | null; reason?: string; by?: string } };
+        };
+        expect(rejected.flow?.current).toBe('dev');
+        expect(rejected.flow?.steps.every((item) => !item.done)).toBe(true);
+        expect(rejected.flow?.reject).toMatchObject({ to: 'dev', from: 'review', reason: '方向不对重做', by: 'bot' });
+        // 打回后需求仍 done，但批状态归「进行中」（flow 没走完不算待验收）
+        expect(rejected.status).toBe('in_progress');
+        // 落库留痕（store 读回归同一份）
+        expect(store.batchOf(taskId, created.id)?.flow?.reject?.to).toBe('dev');
+
+        // reject 校验：未知目标 / 无 flow / 缺 to
+        await expect(
+            exec(tools, 'batch', { action: 'reject', batch: created.id, to: 'nope' }),
+        ).rejects.toThrow(/没有步骤 nope/);
+        await expect(exec(tools, 'batch', { action: 'reject', batch: chat.id, to: 'dev' })).rejects.toThrow(/没有 flow/);
+        await expect(exec(tools, 'batch', { action: 'reject', batch: created.id })).rejects.toThrow(/reject 要给 to/);
+    });
+
+    it('打回语义：rejectFlowState 级联清 to 及之后（保留前面）；from = 打回前的当前步（全 done = null）', () => {
+        const flows = defaultFlowsConfig();
+        const full = {
+            steps: {
+                dev: { done: true, at: 1 },
+                verify: { done: true, at: 2 },
+                review: { done: true, at: 3 },
+                pr: { done: true, at: 4 },
+                merge: { done: true, at: 5 },
+            },
+        };
+        const view = batchFlowView(flows, { type: 'dev', flow: full });
+        expect(view.current).toBeNull();
+        const next = rejectFlowState(full, view, 'review', 99, { reason: '评审没过', by: 'human' });
+        // 前面（dev / verify）保留，review 及之后清掉
+        expect(Object.keys(next.steps).sort()).toEqual(['dev', 'verify']);
+        expect(next.reject).toEqual({ at: 99, from: null, to: 'review', reason: '评审没过', by: 'human' });
+        // 再打一次：from = 当时当前步
+        const mid = batchFlowView(flows, { type: 'dev', flow: next });
+        expect(mid.current).toBe('review');
+        expect(mid.reject?.to).toBe('review');
+        const again = rejectFlowState(next, mid, 'dev', 100, { by: 'bot' });
+        expect(again.steps).toEqual({});
+        expect(again.reject).toEqual({ at: 100, from: 'review', to: 'dev', by: 'bot' });
+        // 未知步骤报错（列出可用步骤）
+        expect(() => rejectFlowState(full, view, 'nope', 1)).toThrow(/没有步骤 nope（可用：dev（开发）/);
+    });
+
+    it('状态派生接上 flow：flow 没走完 → 进行中（不会出现待验收 + 当前阶段=开发）', () => {
+        expect(deriveBatchStatus({ closed: false, requirementStatuses: ['done'], flowDone: false })).toBe('in_progress');
+        expect(deriveBatchStatus({ closed: false, requirementStatuses: ['done'], flowDone: true })).toBe('awaiting_accept');
+        expect(deriveBatchStatus({ closed: false, requirementStatuses: ['open'], flowDone: true })).toBe('in_progress');
+        expect(deriveBatchStatus({ closed: false, requirementStatuses: [], flowDone: false })).toBe('not_started');
+        expect(deriveBatchStatus({ closed: true, requirementStatuses: ['done'], flowDone: false })).toBe('closed');
+
+        const flows = defaultFlowsConfig();
+        const view = batchFlowView(flows, { type: 'dev', flow: { steps: { dev: { done: true, at: 1 } } } });
+        expect(view.done).toBe(false);
+        expect(statusWithFlow('awaiting_accept', view)).toBe('in_progress');
+        expect(statusWithFlow('in_progress', view)).toBe('in_progress');
+        expect(statusWithFlow('closed', view)).toBe('closed');
+        // 无 flow（旧批 / chat 类型）：不动
+        expect(statusWithFlow('awaiting_accept', batchFlowView(flows, { type: null, flow: null }))).toBe('awaiting_accept');
+
+        // 上下文 vars.batches：同一份状态 + flow.reject 透出
+        const ctx = batchesContextValue({
+            requirements: [{ id: 'u1', requirement: '做一件事', status: 'done', seq: 1, number: 1 }],
+            batches: [
+                {
+                    id: '1',
+                    title: '开发批',
+                    status: 'awaiting_accept',
+                    type: 'dev',
+                    flow: { steps: {}, reject: { at: 5, from: 'verify', to: 'dev', reason: '返工', by: 'bot' } },
+                    requirements: ['u1'],
+                    plan: '',
+                    todos: [],
+                    git: [],
+                    notes: [],
+                },
+            ],
+            flows,
+        });
+        expect(ctx?.['1']?.status).toBe('in_progress');
+        expect(ctx?.['1']?.flow?.reject).toMatchObject({ from: 'verify', to: 'dev', reason: '返工' });
     });
 });

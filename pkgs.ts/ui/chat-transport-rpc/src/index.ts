@@ -853,6 +853,14 @@ export class RpcChatClient implements ChatClient {
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('batches.upsert', { id, ...input }),
         accept: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
             this.call('batches.accept', { id, batch }),
+        /** 人打回（批 22 / u68）：把 flow 打回到 `to` 步骤（该步及之后的勾级联清掉，留打回记录） */
+        reject: (
+            id: string,
+            batch: string,
+            to: string,
+            reason?: string,
+        ): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+            this.call('batches.reject', { id, batch, to, ...(reason === undefined ? {} : { reason }) }),
         close: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.close', { id, batch }),
         /** 恢复取消的批（重新打开；成员还在） */

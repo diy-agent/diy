@@ -13,6 +13,7 @@ export {
     BUILTIN_FLOW_IDS,
     DEFAULT_BATCH_TYPE_ID,
     defaultFlowsConfig,
+    deriveBatchStatus,
     flowDefOf,
     flowGateError,
     isBuiltinBatchTypeId,
@@ -20,5 +21,7 @@ export {
     isValidFlowId,
     nextFlowState,
     parseFlowsConfig,
+    rejectFlowState,
+    statusWithFlow,
 } from '@diy-agent/protocol';
-export type { BatchFlowFacts } from '@diy-agent/protocol';
+export type { BatchFlowFacts, BatchStatus, FlowRejectRecord } from '@diy-agent/protocol';

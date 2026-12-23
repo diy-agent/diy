@@ -775,6 +775,16 @@ export const batchesApi = RpcSchema.group({
             input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') },
             output: Any,
         }),
+        /** 人打回（批 22 / u68）：把 flow 打回到某个步骤（该步及之后的勾级联清掉，留一条打回记录） */
+        reject: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: Id.describe('批号'),
+                to: Id.describe('打回到哪个步骤 id（flows 模板的 step id，如 dev）'),
+                reason: z.string().optional().describe('为什么打回（可选，一句话）'),
+            },
+            output: Any,
+        }),
         /** 取消这批（未关闭的批都能取消；成员留在批上不挪走） */
         close: RpcSchema.unary({ input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') }, output: Any }),
         /** 恢复取消的批（重新打开，变为未关闭；成员原样还在批上） */
@@ -1205,6 +1215,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'batches.get': '一个批次的全文（需求 / 做法 / 待办 / 修改要求）',
     'batches.upsert': '开批 / 改批（整列替换 requirements / todos；一次可多条）',
     'batches.accept': '人验收：需求全标 done 的这一批 → 全部关闭 + 批 closed',
+    'batches.reject': '人打回：把 flow 打回到某个步骤（该步及之后的勾级联清掉，留一条打回记录）',
     'batches.close': '取消这批（未关闭的批都能取消；成员不动）',
     'batches.restore': '恢复取消的批（重新打开）',
     'batches.annotate': '人写一条修改要求（对整批）：没收掉会挡住验收',

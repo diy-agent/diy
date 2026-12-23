@@ -71,6 +71,7 @@ describe('batch 工具', () => {
         expect(batch.inputSchema.shape.action.options.sort()).toEqual([
             'close',
             'create',
+            'reject',
             'reply',
             'restore',
             'step',

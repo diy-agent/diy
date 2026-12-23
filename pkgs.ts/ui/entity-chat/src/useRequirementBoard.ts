@@ -31,6 +31,8 @@ export function useRequirementBoard(chatId: string): {
     setClosed: (requirement: string, closed: boolean) => void;
     /** 人验收整批：需求全部 done → 全部 closed + 批 closed（有未收修改要求会挡） */
     acceptBatch: (batchId: string) => Promise<boolean>;
+    /** 打回整批（批 22 / u68）：flow 打回到 `to` 步骤（级联清勾 + 留打回记录） */
+    rejectBatch: (batchId: string, to: string, reason?: string) => Promise<boolean>;
     /** 取消这批（prep / active 都能取消；成员不动） */
     closeBatch: (batchId: string) => Promise<boolean>;
     /** 恢复取消的批（closed → prep；成员原样还在） */
@@ -83,6 +85,20 @@ export function useRequirementBoard(chatId: string): {
         async (batchId: string): Promise<boolean> => {
             try {
                 await diy2.batches.accept(chatId, batchId);
+                load();
+                return true;
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+                return false;
+            }
+        },
+        [chatId, load],
+    );
+
+    const rejectBatch = React.useCallback(
+        async (batchId: string, to: string, reason?: string): Promise<boolean> => {
+            try {
+                await diy2.batches.reject(chatId, batchId, to, reason);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -196,6 +212,7 @@ export function useRequirementBoard(chatId: string): {
         error,
         setClosed,
         acceptBatch,
+        rejectBatch,
         closeBatch,
         restoreBatch,
         annotate,

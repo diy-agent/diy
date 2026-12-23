@@ -137,6 +137,8 @@ import {
     batchFlowView,
     batchesContextText,
     defaultFlowsConfig,
+    rejectFlowState,
+    statusWithFlow,
     sourceQuotesOf,
     requirementBoard,
     withSourceQuotes,
@@ -433,9 +435,17 @@ const loopPolicies: Record<string, LoopPolicy<any>> = { 'dev-review': devReviewP
  */
 let flowsConfig: FlowsConfig = defaultFlowsConfig();
 
-/** 批 + 派生 flow 视图（RPC 回包统一带 `flowView`；UI 直接读） */
-function withFlow<T extends Parameters<typeof batchFlowView>[1]>(batch: T): T & { flowView: BatchFlowView } {
-    return { ...batch, flowView: batchFlowView(flowsConfig, batch) };
+/**
+ * 批 + 派生 flow 视图（RPC 回包统一带 `flowView`；UI 直接读）。
+ *
+ * 批 22 / u69：状态也在这里接上 flow —— store 只按需求算（它不认识 flows 配置），
+ * flow 没走完的「待验收」在这里落回「进行中」（批卡 / RPC / 筛选同一份）。
+ */
+function withFlow<T extends Parameters<typeof batchFlowView>[1] & { status: Parameters<typeof statusWithFlow>[0] }>(
+    batch: T,
+): T & { flowView: BatchFlowView } {
+    const flowView = batchFlowView(flowsConfig, batch);
+    return { ...batch, status: statusWithFlow(batch.status, flowView), flowView };
 }
 
 /** 写批前校验 type（给了非空值就必须是 flows 配置里的类型） */
@@ -4333,6 +4343,29 @@ export async function createDiy2App(opts: {
                 accept: async ({ input }) => {
                     const result = await store.acceptBatch(input.id, input.batch, flowsConfig);
                     return { ok: true, batch: withFlow(result.batch), closed: result.closed };
+                },
+                /**
+                 * 人点「打回」（批 22 / u68）：把 flow 打回到 `to` 步。
+                 * 与 bot 的 `batch action=reject` 同一套纯函数（`rejectFlowState`）：一次落库、级联清勾、留一条打回记录。
+                 */
+                reject: async ({ input }) => {
+                    const current = await store.batchOf(input.id, input.batch);
+                    if (current === undefined)
+                        throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
+                    if (current.status === 'closed')
+                        throw new Error(`批 ${current.id} 已经收过了`, { cause: { code: 'agent/batch-closed' } });
+                    const view = batchFlowView(flowsConfig, current);
+                    if (view.flow === null) {
+                        throw new Error(`批 ${current.id} 没有 flow —— 没有可打回的阶段`, {
+                            cause: { code: 'agent/batch-no-flow' },
+                        });
+                    }
+                    const next = rejectFlowState(current.flow, view, input.to, Date.now(), {
+                        ...(input.reason === undefined ? {} : { reason: input.reason }),
+                        by: 'human',
+                    });
+                    const batch = await store.saveBatch({ taskId: input.id, id: current.id, flow: next });
+                    return { ok: true, batch: withFlow(batch) };
                 },
                 /**
                  * 取消这批（2026-12-16 用户：「没激活的批次也可以取消，取消的批次也可以恢复」）：

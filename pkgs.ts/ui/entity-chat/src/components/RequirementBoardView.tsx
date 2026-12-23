@@ -107,6 +107,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
         board,
         error,
         acceptBatch,
+        rejectBatch,
         closeBatch,
         restoreBatch,
         annotate,
@@ -330,6 +331,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                     onEndEdit={() => setEditingRequirement(null)}
                                     onSaveRequirement={saveRequirement}
                                     onAccept={() => void withReload(acceptBatch(batch.id))}
+                                    onReject={(to, reason) => rejectBatch(batch.id, to, reason)}
                                     onClose={() => void withReload(closeBatch(batch.id))}
                                     onRestore={() => void withReload(restoreBatch(batch.id))}
                                     onAnnotate={(text) => withReload(annotate(batch.id, text))}
@@ -382,6 +384,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                                 onEndEdit={() => setEditingRequirement(null)}
                                                 onSaveRequirement={saveRequirement}
                                                 onAccept={() => void withReload(acceptBatch(item.id))}
+                                                onReject={(to, reason) => rejectBatch(item.id, to, reason)}
                                                 onClose={() => void withReload(closeBatch(item.id))}
                                                 onRestore={() => void withReload(restoreBatch(item.id))}
                                                 onAnnotate={(text) => withReload(annotate(item.id, text))}

@@ -15,6 +15,7 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
+import { batchFlowView, statusWithFlow } from '@diy-agent/protocol';
 import type { RequirementHost } from '@diy-agent/work-contracts';
 import type { RequirementRecord, RequirementStatus } from '@diy-agent/work/store';
 
@@ -319,10 +320,12 @@ async function summarizeBatch(host: RequirementHost, batchId: string) {
     if (b === undefined) throw new Error(`批次不存在：${batchId}`);
     const statusOf = async (id: string): Promise<string> =>
         (await host.store.requirementOf(host.taskId, id))?.status ?? 'missing';
+    // 批 22 / u69：状态接上 flow（flow 没走完 → 进行中）
+    const view = batchFlowView(host.flows?.(), b);
     return {
         id: b.id,
         title: b.title,
-        status: b.status,
+        status: statusWithFlow(b.status, view),
         requirements: await Promise.all(b.requirements.map(async (id) => ({ id, status: await statusOf(id) }))),
         ...(b.plan === '' ? {} : { plan: b.plan }),
         ...(b.todos.length === 0
