@@ -76,6 +76,7 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/diy2-maintenance': { dir: 'pkgs.ts/app/diy2-maintenance', entry: 'src/index.ts' },
     '@diy-agent/diy2-observability': { dir: 'pkgs.ts/app/diy2-observability', entry: 'src/index.ts' },
     '@diy-agent/diy2-cli': { dir: 'pkgs.ts/app/diy2-cli', entry: 'src/index.ts' },
+    '@diy-agent/diy2-electron': { dir: 'pkgs.ts/app/diy2-electron', entry: 'src/index.ts' },
 };
 
 /**

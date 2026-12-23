@@ -49,6 +49,8 @@ export const DOMAIN_PACKAGES = new Set([
     '@diy-agent/diy2-maintenance',
     '@diy-agent/diy2-observability',
     '@diy-agent/diy2-cli',
+    // 2026-12-23：Electron 薄壳（可执行发布形态）—— 本来就是 app 的域侧壳（值 import diy2-runtime 的配置/探活）。
+    '@diy-agent/diy2-electron',
 ]);
 
 const rel = (root, p) => relative(root, p).split(sep).join('/');

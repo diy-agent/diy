@@ -1,0 +1,33 @@
+{
+    "name": "@diy-agent/diy2-electron",
+    "version": "0.0.2",
+    "private": true,
+    "description": "diy2 Electron 薄壳：起/复用 diy2 server 子进程 + 开窗口加载 UI，装配成最终发布形态",
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "bin": {
+        "diy2-electron": "bin/diy2-electron.mjs"
+    },
+    "files": [
+        "bin/",
+        "build/prod/"
+    ],
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@diy-agent/app-diy2": "*",
+        "@diy-agent/diy2-runtime": "*",
+        "electron": "^43.8.6"
+    },
+    "devDependencies": {
+        "@types/node": "^26.1.0",
+        "electron-builder": "^26.15.3",
+        "typescript": "^7.0.2",
+        "vite": "^8.0.0",
+        "vitest": "^4.1.10"
+    },
+    "author": "ccc <ccc@users.noreply.github.com>"
+}

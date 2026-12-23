@@ -75,7 +75,17 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 - 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用；别在文档里抄包名）（应用不在这个清单里，见下面 app publish）。
 - **改版本**：`./sha.sh release status`（本地 vs registry）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（改包版本 + 同步内部依赖范围 + `package-lock.json` + sync 印记；**不提交、不发包**）——见 `scripts/release.mjs`。
 - 能力包 publish = `tsc -p tsconfig.build.json` + `scripts/npm-publish.mjs`：在 `dist/` 生成发行版 `package.json`（`exports` 指 `*.js` + `.d.ts`）→ `npm publish dist`。**产物目录只有 `build/` 与 `dist/` 两种**（2026-11-15 起老包的 `lib/` 也迁完了；`.gitignore` 不再拦 `lib/`，落错地方会以未跟踪文件露出来）。
-- app publish = `node scripts/npm-publish-app.mjs apps/<app>`：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`；现行 app 是 `apps/diy2` / `apps/agent-demo`，旧 `apps/diy-app` 已清理）。
+- app publish = `node scripts/npm-publish-app.mjs <appDir>`：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`）。
+  · 服务端 app（`apps/diy2`）：`build/prod/{web,server,cli}`，`bin/` 是 node CLI。
+  · Electron 薄壳（`pkgs.ts/app/diy2-electron`）：`build/prod/{main/index.mjs, electron-bootstrap.mjs}`，
+    `bin/diy2-electron.mjs` 负责准备 Electron 二进制（`electron-bootstrap.mjs` 从 `scripts/` 拷进产物）再起窗口；
+    运行依赖 = `@diy-agent/app-diy2`（server/web/cli 产物）+ `electron`（被 vite 内联的 `diy2-runtime` 在发行 manifest 去掉）。
+- **实验版（dist-tag 隔离，正式版不冲突）**：
+  `node scripts/npm-publish-app.mjs pkgs.ts/app/diy2-electron --version 0.0.2-exp.0 --tag exp`
+  · 版本号用 semver 预发布 `<下一正式版>-exp.<序号>`（如 `0.0.2-exp.0`，序号只增不复用）；
+  · `--tag exp` 把包挂到 `exp` 这个 dist-tag，**`latest` 不动** —— `npm i pkg` 永远拿正式版，`npm i pkg@exp` / `npx pkg@exp` 才拿实验版；
+  · `--version` 只改发行物 `dist/package.json`，不动仓内 `package.json` 版本；正式版仍按 `release bump` → `./sha.sh publish` 发 `latest`，
+    且 semver 里 `0.0.2 > 0.0.2-exp.0`、`^0.0.2` 等依赖范围默认不匹配 prerelease ⇒ 实验版不会被误装进正式依赖。
 - 仓内 `package.json` 恒指 `src/*.ts` 且留 `private:true`（护栏，别为了让 publish 通过而改）；发行物由脚本剥离。
 - **仓内依赖改写**：仓内写 `*` / `workspace:*`，发布时统一改成 `^${仓内版本}`（唯一实现在 `scripts/npm-publish-common.mjs`）。不改写就会装回旧版 —— ##478 之前出过事：chat-page（当时还存在）依赖 `ui: ^0.1.0` 而 ui 已是 0.2.0，用户装到的是旧 ui。
 - **可重复跑**：发布前 `npm view <name>@<version>` 探一下，已存在就跳过（npm 不允许重发同版本），部分失败后直接重跑整条即可。
