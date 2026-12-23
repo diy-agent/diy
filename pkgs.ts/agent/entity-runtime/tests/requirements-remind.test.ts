@@ -62,6 +62,10 @@ describe('三档措辞', () => {
         expect(LEDGER_SHAPE).toContain('人界面没有打勾');
         expect(LEDGER_SHAPE).toContain('人只写修改要求');
         expect(LEDGER_SHAPE).toContain('没标 done = 人无法验收');
+        // 2026-12-23 用户裁：done 的判据 = 开发活动完成（worktree 里功能做完、开 PR 交 review）；
+        // review / 合入 / 上线 / 验收属流程层，不改变需求状态（流程态仍在设计中）
+        expect(LEDGER_SHAPE).toContain('开发活动完成');
+        expect(LEDGER_SHAPE).toContain('流程层');
     });
 
     it('常驻提示词要求产物带「地址 / 用途 / 寿命」，且点名禁止 worktree 绝对路径', async () => {

@@ -1,6 +1,6 @@
 ---
 desc: 需求与批次用法：需求必属某批；批状态按内容派生（未开始 / 进行中 / 待验收 / 已收）；bot 标 done、人点验收；plan / todos 是 bot 内部记录（日志写 journal）
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 ## 两层，一句话各自管什么
@@ -8,6 +8,14 @@ updated: 2026-12-22
 - **需求（requirement）= 一句能被验收的需求**：`requirement`（全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**bot 标注完成**）/ `closed`（**人验收后**）+ 来源。步骤 / 做法 / 验收口径**不写在需求上**。
 - **批次（batch）= 这批是怎么回事**：`title` / `status`（派生）/ `requirements`（有序 = 做的顺序）/ `plan`（做法；验收场景、跨条约束也写成这里的「验收：」/「约束：」段）/ `todos` / `git`（现场列表，每项 `{worktree, branch, pr}`，可多条） / `notes`（人的修改要求，未收掉会挡验收） / `updatedAt`。
 - **需求必属某一批**：没有「待选池」。**建批与需求分开**（2026-12-20 用户裁）：新批先 `batch({ action: "create", title })` 显式建，再 `requirement_upsert({ batch, items })`（`batch` 新建必填；**不再自动建批**）。
+
+## done 的判据（2026-12-23 用户裁）
+
+- 需求是**用户要的结果**（结果导向），不是过程：设计稿 / 计划 / check / PR 都不是需求，不写进需求 / 批次。
+- 需求只有**开发活动层**的 done：**worktree 里功能做完（测试过、开 PR 交 review）就算 done**（`requirement_upsert` 标 `"done"`）。
+- review / 合入 main / 上线 / 人「验收」是**流程维度**的事，不改变需求状态（人点验收才 `closed`）。
+- **已知缺陷**：需求 / 批没有流程态（review 中 / 待合入 / 已上线…）—— 流程维度还没就绪，先人工管理
+  （流程进度先记批的 `git` / `todos` / `journal`）；工作流还在设计中。
 
 ## 批次状态（按内容派生，2026-12-20 用户裁）
 
