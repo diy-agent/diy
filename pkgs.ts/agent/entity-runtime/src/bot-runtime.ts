@@ -88,6 +88,7 @@ import {
     DEFAULT_MAX_STEPS,
     MAX_RETRIES,
     instructionsOf,
+    staticSigOf,
     selfcheckInstruction,
     describeToolsDiff,
     diffToolsDigest,
@@ -2729,10 +2730,20 @@ export class BotRuntime {
                 });
             } else if (persisted.helpSig !== undefined && persisted.helpSig !== ctx.helpSig) {
                 this.pendingResetKind.set(bot.id, { kind: 'help-changed', detail: 'help 段变了（重启重建 system）' });
+            } else if (persisted.staticSig !== undefined && persisted.staticSig !== this.staticSigOfBot(bot.id)) {
+                this.pendingResetKind.set(bot.id, {
+                    kind: 'static-changed',
+                    detail: 'system 静态段变了（工具说明 / 输出约定）',
+                });
             }
         }
         await this.persistContextState(bot.id, ctx, false);
         return ctx;
+    }
+
+    /** system 静态段指纹（与信封 helpSig 并列；改了 toolsHint / OUTPUT_CONVENTIONS 就变） */
+    private staticSigOfBot(botId: string): string {
+        return staticSigOf(this.hasTools ? { toolsHint: this.toolsHint(botId) } : {});
     }
 
     /** 当前想要用的呈现策略（混沌注入优先；否则配置；缺省 envelope-in-system） */
@@ -2766,6 +2777,7 @@ export class BotRuntime {
             initialUser: ctx.initialUser,
             presentation: ctx.presentation,
             helpSig: ctx.helpSig,
+            staticSig: this.staticSigOfBot(botId),
             snapshot: { tree: snapshot.tree, valueHashes: snapshot.valueHashes },
             ...(toolsHash === undefined ? {} : { toolsHash }),
             ...(toolsDigest === undefined ? {} : { toolsDigest }),
@@ -2910,7 +2922,9 @@ export class BotRuntime {
     private applyPendingDrift(botId: string, session: TurnEngine): void {
         const pending = this.pendingResetKind.get(botId);
         if (pending === undefined) return;
-        session.noteUncontrolledChange(pending.detail ?? pending.kind);
+        // 静态段变了算「指令 / 约定改」：结算行 source 留 `instructions`（其余沿用 bot-runtime）
+        const source = pending.kind === 'static-changed' ? 'instructions' : 'bot-runtime';
+        session.noteUncontrolledChange(pending.detail ?? pending.kind, source);
     }
 
     /**
