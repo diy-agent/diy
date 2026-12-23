@@ -8,7 +8,7 @@
 
 **判据**：`docs/plans/*.md` 开篇引用块必须有 `> 状态：草稿 | 候选 | 定稿`（存量按
 `scripts/docs-status-baseline.txt` 棘轮豁免，只许减）。
-→ 2026-12-16 曾把 `docs/plans/` 全部迁出到 `~/.diy2/docs-archive/plans/`；之后新方案又写回本目录（2026-12-20 时点 9 篇，判据照常生效）。新方案可写任务会话目录或 `docs/plans/`；定稿规范才进 `docs/standards/`。
+→ 2026-12-16 曾把 `docs/plans/` 全部迁出到 `~/.diy/docs-archive/plans/`；之后新方案又写回本目录（2026-12-20 时点 9 篇，判据照常生效）。新方案可写任务会话目录或 `docs/plans/`；定稿规范才进 `docs/standards/`。
 
 **为什么**：2026-11-28 真事故 —— 一份标着「唯一口径」的确认稿把三个来自不同表、不同时刻的数字当事实
 （41 / 46 / 34，真实是 45 任务房 / 50 领域对象 / 48 行），迁移按它排会漏 10 个房。而那份稿是从分支 worktree
@@ -69,7 +69,7 @@
 **正例**：`fd .diy/knowledge -e md` / `read .diy/knowledge/rule/rule.md`；旧命名只在历史档案里出现。
 **反例**：kb 正文写 `./diy.sh create …`（客户端已删）；删掉条目后不重生成 `INDEX.md`；「（见 pkgs.ts/foo.ts:10）」而文件已改。
 
-**怎么查**：`node scripts/check-kb.mjs`（`--list` 逐条列违规；`--root ~/.diy2/knowledge` 可手动查设备库）。
+**怎么查**：`node scripts/check-kb.mjs`（`--list` 逐条列违规；`--root ~/.diy/knowledge` 可手动查设备库）。
 
 > 与 `docs/standards/` 的分工：那份是**跨领域流程/事实**的索引（住家目录、给人 review）；
 > 本目录是**代码规范**的真源（住仓里、给机器查）。两者不互相复制 —— 一条代码规范只在 `docs/standards/` 写正文。

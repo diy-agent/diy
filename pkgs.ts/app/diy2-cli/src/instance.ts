@@ -66,22 +66,22 @@ function rowOf(rec: InstanceRecord): z.infer<typeof InstanceRow> {
 export const instanceApi = RpcSchema.group({
     children: {
         instance: RpcSchema.group({
-            desc: `本机 diy2 实例（注册表 + 探活；端口不承载身份，判据是 /api/info 自报的 home）`,
+            desc: `本机 diy 实例（注册表 + 探活；端口不承载身份，判据是 /api/info 自报的 home）`,
             children: {
                 list: RpcSchema.unary({
                     alias: 'ps',
-                    desc: `列出本机在跑的 diy2 实例（死进程顺手清掉）`,
+                    desc: `列出本机在跑的 diy 实例（死进程顺手清掉）`,
                     input: {},
                     output: z.object({ instances: z.array(InstanceRow) }),
                 }),
                 stop: RpcSchema.unary({
-                    desc: `停实例：缺省 = --home（缺省生产根 ~/.diy2）；--all = 本机全部；--worktree <dir> = 那个 worktree 的全部
-⚠️ **禁止 agent 自动重启 / 停止生产实例**（#119）：目标为生产根（~/.diy2）时，从 diy2 实例 / agent 工具里
+                    desc: `停实例：缺省 = --home（缺省生产根 ~/.diy）；--all = 本机全部；--worktree <dir> = 那个 worktree 的全部
+⚠️ **禁止 agent 自动重启 / 停止生产实例**（#119）：目标为生产根（~/.diy）时，从 diy 实例 / agent 工具里
 长出来的命令带 \`DIY_AGENT_HOSTED\` 标记，会被直接拒绝——agent 只能起停 lab / test 数据根；生产重启 / 停止
 留给用户手动（人在终端敲）。“换产物 / 改配置”= 重启生产，也是这同一条：请用户来。`,
                     input: {
                         ...configShape,
-                        all: z.boolean().optional().cliOption({ desc: '停本机全部 diy2 实例' }),
+                        all: z.boolean().optional().cliOption({ desc: '停本机全部 diy 实例' }),
                         worktree: z
                             .string()
                             .optional()

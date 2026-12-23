@@ -39,7 +39,7 @@ export const tracesApi = RpcSchema.group({
     children: {
         traces: RpcSchema.group({
             desc:
-                'diy2 的调用链：看出口状态 / 看某一轮发了什么 / 补发离线批次。' +
+                'diy 的调用链：看出口状态 / 看某一轮发了什么 / 补发离线批次。' +
                 '\n\n' +
                 '**离线不丢**：开了外部出口（`OTEL_EXPORTER_OTLP_ENDPOINT`）时，发不出去的批次会留在' +
                 '`<home>/log/trace/spool/`；实例启动时会自动补一次，也可以在这里手动补。',
@@ -163,7 +163,7 @@ export const tracesApi = RpcSchema.group({
                     output: z.any(),
                 }),
                 'sync-models': RpcSchema.unary({
-                    desc: '把 diy2 目录里的模型价目（USD/1M tokens）推到 Langfuse（每 token 价自动换算）',
+                    desc: '把 diy 目录里的模型价目（USD/1M tokens）推到 Langfuse（每 token 价自动换算）',
                     input: {
                         home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
                         'dry-run': z.boolean().optional().cliOption({ desc: '只算不推：打印会发出去的价目' }),
@@ -257,7 +257,7 @@ export function renderTurnContent(report: ContentReport): string[] {
     if (report.source === 'none') {
         const lines = [`${report.turnId}：正文仓里没有这一轮`];
         if (report.note !== undefined) lines.push(`  ${report.note}`);
-        lines.push('  （正文仓只存 ##75 之后写进来的请求；更早的轮次去 `diy2 traces inspect`）');
+        lines.push('  （正文仓只存 ##75 之后写进来的请求；更早的轮次去 `diy traces inspect`）');
         return lines;
     }
     const lines: string[] = [`${report.turnId}  ${String(report.steps.length)} 步`];
@@ -286,7 +286,7 @@ export function renderTurnContent(report: ContentReport): string[] {
     }
     lines.push('');
     lines.push(
-        '读某一步的 system 全文：`diy2 traces show <turnId> --seq <n> --json | jq -r .steps[0].system.text`',
+        '读某一步的 system 全文：`diy traces show <turnId> --seq <n> --json | jq -r .steps[0].system.text`',
     );
     return lines;
 }

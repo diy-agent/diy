@@ -1,4 +1,4 @@
-// pkgs.ts/app/diy2-electron/src/shell.ts —— 薄壳的纯函数层（不 import electron：单测直跑）。
+// pkgs.ts/app/diy/src/shell.ts —— 薄壳的纯函数层（不 import electron：单测直跑）。
 //
 // 壳只做三件事（边界见 README.md）：
 //   ① 定位并拉起/复用 diy2 server 子进程（与 `diy2 web` 同口径：同数据根已有实例就直接复用）
@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { toArgv, type ConfigOverrides } from '@diy-agent/diy2-runtime';
 
 /** 壳自己的 argv（与服务端同一份声明：`--home` / `--port` / `--name` 等原样透传给 server） */
-export const SHELL_USAGE = `用法：diy2-electron [options]
+export const SHELL_USAGE = `用法：diy app [options]
 
 options:
       --home <dir>   数据根（缺省：生产 ~/.diy2）
@@ -44,11 +44,11 @@ export interface LayoutInput {
 
 /**
  * diy2 的 app 根（含 `build/prod/{server,web}`）：
- *   · 打包态 = `<Resources>/diy2`（electron-builder extraResources 挂的）
- *   · 开发态 = `<repo>/apps/diy2`（appPath = `<repo>/pkgs.ts/app/diy2-electron`，向上三级到仓根）
+ *   · 打包态 = `<Resources>/diy`（electron-builder extraResources 挂的）
+ *   · 开发态 = `<repo>/apps/diy2`（appPath = `<repo>/pkgs.ts/app/diy`，向上三级到仓根）
  */
 export function diy2DirOf(layout: LayoutInput): string {
-    if (layout.packaged) return join(layout.resourcesPath, 'diy2');
+    if (layout.packaged) return join(layout.resourcesPath, 'diy');
     return resolve(layout.appPath, '../../..', 'apps', 'diy2');
 }
 

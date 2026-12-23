@@ -12,16 +12,16 @@ import {
 } from '../src/shell';
 
 describe('薄壳路径与启动参数', () => {
-    it('打包态从 Resources/diy2 取产物，开发态从仓内 apps/diy2 取', () => {
+    it('打包态从 Resources/diy 取产物，开发态从仓内 apps/diy2 取', () => {
         const packaged = diy2DirOf({ packaged: true, resourcesPath: '/App/Contents/Resources', appPath: '/asar/app' });
-        expect(packaged).toBe(join('/App/Contents/Resources', 'diy2'));
+        expect(packaged).toBe(join('/App/Contents/Resources', 'diy'));
 
         const dev = diy2DirOf({
             packaged: false,
             resourcesPath: '/unused',
-            appPath: '/repo/pkgs.ts/app/diy2-electron',
+            appPath: '/repo/pkgs.ts/app/diy',
         });
-        expect(dev).toBe(resolve('/repo/pkgs.ts/app/diy2-electron', '../../..', 'apps', 'diy2'));
+        expect(dev).toBe(resolve('/repo/pkgs.ts/app/diy', '../../..', 'apps', 'diy2'));
     });
 
     it('server / web 产物路径与 diy2 的 build/prod 约定一致', () => {

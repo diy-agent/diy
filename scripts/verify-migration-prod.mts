@@ -8,8 +8,8 @@
 //   3. 打印每一步的结果 + 迁移前后的行数对比，然后核对源库没被碰过（哈希不变）。
 //
 // 用法：
-//   npx tsx scripts/verify-migration-prod.mts                      # 用 ~/.diy2
-//   npx tsx scripts/verify-migration-prod.mts --home ~/.diy2
+//   npx tsx scripts/verify-migration-prod.mts                      # 用 ~/.diy
+//   npx tsx scripts/verify-migration-prod.mts --home ~/.diy
 //   npx tsx scripts/verify-migration-prod.mts --db <path> --label 老备份
 //   npx tsx scripts/verify-migration-prod.mts --keep               # 保留副本以便手查
 //
@@ -52,7 +52,7 @@ interface Args {
 }
 
 function parseArgs(argv: readonly string[]): Args {
-    let db = join(homedir(), '.diy2', 'diy2.db');
+    let db = join(homedir(), '.diy', 'diy2.db');
     let label = 'prod';
     let keep = false;
     for (let i = 0; i < argv.length; i += 1) {

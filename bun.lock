@@ -469,6 +469,25 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/app/diy": {
+      "name": "@diy-agent/diy",
+      "version": "0.1.0",
+      "bin": {
+        "diy": "bin/diy.mjs",
+      },
+      "dependencies": {
+        "@diy-agent/app-diy2": "*",
+        "@diy-agent/diy2-runtime": "*",
+      },
+      "devDependencies": {
+        "@types/node": "^26.1.0",
+        "electron": "43.8.6",
+        "electron-builder": "^26.15.3",
+        "typescript": "^7.0.2",
+        "vite": "^8.0.0",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/app/diy2-cli": {
       "name": "@diy-agent/diy2-cli",
       "version": "0.0.2",
@@ -488,25 +507,6 @@
       },
       "devDependencies": {
         "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
-      },
-    },
-    "pkgs.ts/app/diy2-electron": {
-      "name": "@diy-agent/diy2-electron",
-      "version": "0.0.2",
-      "bin": {
-        "diy2-electron": "bin/diy2-electron.mjs",
-      },
-      "dependencies": {
-        "@diy-agent/app-diy2": "*",
-        "@diy-agent/diy2-runtime": "*",
-        "electron": "43.8.6",
-      },
-      "devDependencies": {
-        "@types/node": "^26.1.0",
-        "electron-builder": "^26.15.3",
-        "typescript": "^7.0.2",
-        "vite": "^8.0.0",
         "vitest": "^4.1.10",
       },
     },
@@ -1078,9 +1078,9 @@
 
     "@diy-agent/dev-paths": ["@diy-agent/dev-paths@workspace:pkgs.ts/core/dev-paths"],
 
-    "@diy-agent/diy2-cli": ["@diy-agent/diy2-cli@workspace:pkgs.ts/app/diy2-cli"],
+    "@diy-agent/diy": ["@diy-agent/diy@workspace:pkgs.ts/app/diy"],
 
-    "@diy-agent/diy2-electron": ["@diy-agent/diy2-electron@workspace:pkgs.ts/app/diy2-electron"],
+    "@diy-agent/diy2-cli": ["@diy-agent/diy2-cli@workspace:pkgs.ts/app/diy2-cli"],
 
     "@diy-agent/diy2-maintenance": ["@diy-agent/diy2-maintenance@workspace:pkgs.ts/app/diy2-maintenance"],
 

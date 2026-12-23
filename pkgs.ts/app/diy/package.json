@@ -1,13 +1,13 @@
 {
-    "name": "@diy-agent/diy2-electron",
-    "version": "0.0.2",
+    "name": "@diy-agent/diy",
+    "version": "0.1.0",
     "private": true,
-    "description": "diy2 Electron 薄壳：起/复用 diy2 server 子进程 + 开窗口加载 UI，装配成最终发布形态",
+    "description": "diy：统一命令行（diy app 起 Electron 薄壳窗口 / diy web 等）与最终发布形态",
     "type": "module",
     "main": "./dist/index.js",
     "types": "./src/index.ts",
     "bin": {
-        "diy2-electron": "bin/diy2-electron.mjs"
+        "diy": "bin/diy.mjs"
     },
     "files": [
         "bin/",
@@ -19,11 +19,11 @@
     },
     "dependencies": {
         "@diy-agent/app-diy2": "*",
-        "@diy-agent/diy2-runtime": "*",
-        "electron": "43.8.6"
+        "@diy-agent/diy2-runtime": "*"
     },
     "devDependencies": {
         "@types/node": "^26.1.0",
+        "electron": "43.8.6",
         "electron-builder": "^26.15.3",
         "typescript": "^7.0.2",
         "vite": "^8.0.0",

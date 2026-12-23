@@ -2,12 +2,12 @@
 # 薄壳发布形态：壳（build/prod/main）+ diy2 自己的产物（extraResources/diy2）。
 #
 # 打包后布局：
-#   Resources/diy2/build/prod/{server,web,cli}   工厂（assets/extraResources）
-#   Resources/diy2/package.json                  让 server 的 findAppRoot 认出 appRoot（name: @diy-agent/app-diy2）
-#   Resources/diy2/node_modules/tinypool         server 产物唯一的 external（tinypool 无运行时依赖）
+#   Resources/diy/build/prod/{server,web,cli}   工厂（extraResources；由 apps/diy2 产物挂入）
+#   Resources/diy/package.json                  让 server 的 findAppRoot 认出 appRoot（name: @diy-agent/app-diy2）
+#   Resources/diy/node_modules/tinypool         server 产物唯一的 external（tinypool 无运行时依赖）
 #   app.asar/build/prod/main/index.mjs           壳（主进程）
-appId: com.diy.diy2
-productName: diy2
+appId: com.diy.app
+productName: diy
 copyright: Copyright © 2026
 electronVersion: "43.8.6"
 
@@ -27,11 +27,11 @@ extraMetadata:
 
 extraResources:
   - from: ../../../apps/diy2/build/prod
-    to: diy2/build/prod
+    to: diy/build/prod
   - from: ../../../apps/diy2/package.json
-    to: diy2/package.json
+    to: diy/package.json
   - from: ../../../node_modules/tinypool
-    to: diy2/node_modules/tinypool
+    to: diy/node_modules/tinypool
 
 mac:
   target:
@@ -43,7 +43,7 @@ mac:
   artifactName: "${productName}-${version}-${arch}.${ext}"
 
 dmg:
-  title: "diy2"
+  title: "diy"
 
 linux:
   target:

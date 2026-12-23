@@ -34,7 +34,7 @@ export default defineConfig({
         'pkgs.ts/agent/orchestrator',
         'pkgs.ts/agent/code-runtime',
         'pkgs.ts/model/catalog',
-        'pkgs.ts/app/diy2-electron',
+        'pkgs.ts/app/diy',
     ],
     // 少数 project 做真实 IO（diy-rpc 的 transport-raw/http-raw、diy2 的集成测试）；
     // 并发跑时 setTimeout/

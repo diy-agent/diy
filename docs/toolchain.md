@@ -35,7 +35,7 @@
 - **装依赖走 bun**（2026-11-28 起，##44）：本机实测清空 `node_modules` 重装 4.5s（npm 45s）、幂等重跑 0.34s（npm 5.9s），且 bun 的 hoisted 布局与 npm 一致，`scripts/check-sync.mjs` 那套读 `package-lock.json` 的判据不用改。没装 bun 的机器回落 `npm i --workspaces --include-workspace-root`。
 - 历史坑（npm 时代）：`--include-workspace-root` **不能省** —— 光 `npm i --workspaces` 只装 workspace、漏装根 `package.json` 依赖（`remark-gfm` 等），干净 worktree 上必现 build 解析失败。bun 按 workspaces 装且根依赖一起装，不存在这个问题。
 - 两份 lock 并存：`bun.lock`（主用）+ `package-lock.json`（npm 兜底）；stamp 哈希把两份都算进去，改哪份都会触发重装。
-- **真配置投影**：`./sha.sh sync` 把 `~/.diy2` 的 `model.yaml` / `personas.yaml` / `providers.custom.yaml` / `data/models.dev.json` 投影进 `run/<app>/<label>/`（`scripts/seed-run-home.sh`；源缺省 `~/.diy2`，`DIY_SYNC_HOME_SRC` 可覆盖，`DIY_SYNC_HOME=0` 关）。seed 只种示例数据。
+- **真配置投影**：`./sha.sh sync` 把 `~/.diy` 的 `model.yaml` / `personas.yaml` / `providers.custom.yaml` / `data/models.dev.json` 投影进 `run/<app>/<label>/`（`scripts/seed-run-home.sh`；源缺省 `~/.diy`，`DIY_SYNC_HOME_SRC` 可覆盖，`DIY_SYNC_HOME=0` 关）。seed 只种示例数据。
 
 ## sync-gate — 入口自动过闸（`scripts/check-sync.mjs`）
 
@@ -77,13 +77,13 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 - 能力包 publish = `tsc -p tsconfig.build.json` + `scripts/npm-publish.mjs`：在 `dist/` 生成发行版 `package.json`（`exports` 指 `*.js` + `.d.ts`）→ `npm publish dist`。**产物目录只有 `build/` 与 `dist/` 两种**（2026-11-15 起老包的 `lib/` 也迁完了；`.gitignore` 不再拦 `lib/`，落错地方会以未跟踪文件露出来）。
 - app publish = `node scripts/npm-publish-app.mjs <appDir>`：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`）。
   · 服务端 app（`apps/diy2`）：`build/prod/{web,server,cli}`，`bin/` 是 node CLI。
-  · Electron 薄壳（`pkgs.ts/app/diy2-electron`）：`build/prod/{main/index.mjs, electron-bootstrap.mjs}`，
-    `bin/diy2-electron.mjs` 负责准备 Electron 二进制（`electron-bootstrap.mjs` 从 `scripts/` 拷进产物）再起窗口；
+  · Electron 薄壳（`pkgs.ts/app/diy`，包名 `@diy-agent/diy`）：`build/prod/{main/index.mjs, electron-bootstrap.mjs}`，
+    `bin/diy.mjs` 是合并后的统一 `diy` 命令（`diy app` 起窗 / `diy web` 等转给 @diy-agent/app-diy2 CLI / `diy electron` 准备二进制）（`electron-bootstrap.mjs` 从 `scripts/` 拷进产物）再起窗口；
     运行依赖 = `@diy-agent/app-diy2`（server/web/cli 产物）+ `electron`（被 vite 内联的 `diy2-runtime` 在发行 manifest 去掉）。
 - **版本规则（SemVer 2.0.0 + npm dist-tag 业界约定）**：
   · 正式版 `MAJOR.MINOR.PATCH`（`release bump patch|minor|major`）发 `latest`；
   · 实验版 `<下一正式版>-next.<序号>`（如 `0.0.3-next.0`）发 **`next`** dist-tag：
-    `node scripts/npm-publish-app.mjs pkgs.ts/app/diy2-electron --version 0.0.3-next.0 --tag next`
+    `node scripts/npm-publish-app.mjs pkgs.ts/app/diy --version 0.0.3-next.0 --tag next`
     （`--version` 只改发行物 `dist/package.json`，不动仓内版本；序号只增不复用）；
   · `latest` 永远指稳定版：`npm i pkg` / `npm i -g pkg` 拿正式版，`npm i pkg@next` / `npx pkg@next` 才拿实验版；
     semver 里同核心正式版 > prerelease（`0.0.3 > 0.0.3-next.0`），依赖范围 `^0.0.3` 默认不匹配 prerelease；

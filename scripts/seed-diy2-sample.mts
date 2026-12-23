@@ -14,7 +14,7 @@
 //   ./sha.sh seed --home run/diy2/lab                # 包一层（apps/diy2/sha.sh）
 //   ./sha.sh seed                                    # 缺省 run/diy2/lab
 //
-// **不要**指向生产数据根（~/.diy2）：那是用户真数据，示例只会是噪音。脚本会拒绝。
+// **不要**指向生产数据根（~/.diy）：那是用户真数据，示例只会是噪音。脚本会拒绝。
 
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -54,7 +54,7 @@ for (let i = 0; i < argv.length; i += 1) {
 }
 
 const dataRoot = resolve(home.replace(/^~(?=\/|$)/, homedir()));
-const prodRoot = join(homedir(), '.diy2');
+const prodRoot = join(homedir(), '.diy');
 if (dataRoot === resolve(prodRoot)) {
     console.error(`✗ 拒绝往生产数据根（${prodRoot}）种示例数据：那是用户的真房间。`);
     console.error('  要示例请指向开发数据根，例如 run/diy2/lab。');

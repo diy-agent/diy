@@ -1,4 +1,4 @@
-// pkgs.ts/app/diy2-electron/src/index.ts —— Electron 主进程入口（薄壳）。
+// pkgs.ts/app/diy/src/index.ts —— Electron 主进程入口（薄壳；包名 @diy-agent/diy）。
 //
 // 只做三件事：拉起/复用 diy2 server 子进程 → 开窗口加载 http://127.0.0.1:<port> → 关窗即退（收掉自己起的子进程）。
 // 服务端业务（REST/RPC/agent/模型/观测）全在 diy2 自己的 server 产物里，这里不 import 任何业务代码。
@@ -38,7 +38,7 @@ const WINDOW_MIN_WIDTH = 900;
 const WINDOW_MIN_HEIGHT = 600;
 
 function log(message: string): void {
-    console.log(`[diy2-electron] ${message}`);
+    console.log(`[diy] ${message}`);
 }
 
 /**
@@ -84,7 +84,7 @@ async function main(): Promise<void> {
     const serverEntry = serverEntryOf(diy2Dir);
     if (!existsSync(serverEntry)) {
         dialog.showErrorBox(
-            'diy2-electron：缺服务端产物',
+            'diy：缺服务端产物',
             `找不到 ${serverEntry}\n开发态先在仓根跑 ./sha.sh build prod；打包态请重装。`,
         );
         app.quit();
@@ -129,7 +129,7 @@ async function main(): Promise<void> {
             height: WINDOW_HEIGHT,
             minWidth: WINDOW_MIN_WIDTH,
             minHeight: WINDOW_MIN_HEIGHT,
-            title: 'diy2',
+            title: 'diy',
             show: false,
             webPreferences: { contextIsolation: true, nodeIntegration: false },
         });
@@ -199,7 +199,7 @@ async function main(): Promise<void> {
                 childState.exited !== null
                     ? `server 子进程提前退出（code=${String(childState.exited.code)} signal=${String(childState.exited.signal)}）`
                     : `${String(READY_TIMEOUT_MS / 1000)}s 内没等到 /api/info 应答（看终端日志）`;
-            dialog.showErrorBox('diy2-electron：服务没起来', why);
+            dialog.showErrorBox('diy：服务没起来', why);
             await stopOwnedChild();
             app.quit();
             return;
@@ -219,7 +219,7 @@ app.setPath('userData', join(earlyHomeOf(shellArgv(), prodHomeDir()), 'electron_
 
 void main().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
-    console.error(`[diy2-electron] 启动失败：${message}`);
-    dialog.showErrorBox('diy2-electron：启动失败', message);
+    console.error(`[diy] 启动失败：${message}`);
+    dialog.showErrorBox('diy：启动失败', message);
     app.exit(1);
 });

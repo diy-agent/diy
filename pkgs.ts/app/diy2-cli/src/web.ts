@@ -185,7 +185,7 @@ export function webHandler(moduleDir: string) {
         // 禁止 agent 自动重启 / 起停生产实例（#119）：agent 工具长出来的命令带着
         // `DIY_AGENT_HOSTED` 标记 → 目标为生产根就拒；人手动敲的（无标记）照常。
         assertAgentProdLifecycleAllowed({ action: 'web', touchesProd: isProdHome(config.home) });
-        for (const note of config.notes) console.warn(`[diy2] ${note}`);
+        for (const note of config.notes) console.warn(`[diy] ${note}`);
 
         const entry = serverEntryOf(config.appRoot);
         if (!existsSync(entry)) {
@@ -195,7 +195,7 @@ export function webHandler(moduleDir: string) {
             );
         }
         if (config.webDir === undefined) {
-            console.warn(`[diy2] 没有 UI 产物（${webDirOf(config.appRoot)}）：这次只提供 /api`);
+            console.warn(`[diy] 没有 UI 产物（${webDirOf(config.appRoot)}）：这次只提供 /api`);
         }
 
         let mine = await findMine(config);
@@ -205,7 +205,7 @@ export function webHandler(moduleDir: string) {
         if (input.after !== undefined) {
             if (mine === null) {
                 // 没有在跑的实例就没有「换」这回事：直接按普通启动走（延迟语义落空要说一句）
-                console.warn('[diy2] 没有在跑的实例，--after 无意义：直接后台起');
+                console.warn('[diy] 没有在跑的实例，--after 无意义：直接后台起');
             } else {
                 // **先返回**，把「睡 N 秒→停旧→自己顶上」交给一个独立进程（见 server/restart-after）。
                 // 为什么不是这里 sleep：CLI 是调用方（agent 的 bash 工具）的子进程，
@@ -213,7 +213,7 @@ export function webHandler(moduleDir: string) {
                 //
                 if (input.open === true) {
                     // 这里返回时还没有新实例，浏览器该等新实例起来再开 —— 不支持就直说，别静默丢
-                    console.warn('[diy2] --open 与 --after 一起用无效（到点后手动打开，或去掉 --after）');
+                    console.warn('[diy] --open 与 --after 一起用无效（到点后手动打开，或去掉 --after）');
                 }
                 const argv = delayedRestartArgv({
                     entry,
@@ -233,7 +233,7 @@ export function webHandler(moduleDir: string) {
                 // 说「已排队」而不是「将重启成功」：真正动手的是 N 秒后那个独立进程，
                 // 它还可能因为「旧实例已被停掉 / 身份对不上」而主动收手。
                 console.log(
-                    `diy2 已排队：${String(input.after)}s 后由独立进程接替 ${urlOf(mine.port)}` +
+                    `diy 已排队：${String(input.after)}s 后由独立进程接替 ${urlOf(mine.port)}` +
                         `（当前 pid=${String(mine.pid)}）` +
                         (logReady ? `；失败看 ${detachLogPath(config.home)}` : ''),
                 );
@@ -264,7 +264,7 @@ export function webHandler(moduleDir: string) {
                 if (mine.port === freedPort) {
                     throw new Error(
                         `停不掉旧实例（pid=${mine.pid}，端口 ${mine.port} 仍被占用）。` +
-                            `先手动处理：diy2 stop 或 kill ${mine.pid}，然后再 --restart`,
+                            `先手动处理：diy stop 或 kill ${mine.pid}，然后再 --restart`,
                     );
                 }
                 await waitForPortFree(mine.port, 3000);
@@ -274,7 +274,7 @@ export function webHandler(moduleDir: string) {
             }
         }
         if (mine !== null) {
-            console.log(`diy2 已在运行：${urlOf(mine.port)}（pid=${mine.pid} home=${mine.home}）`);
+            console.log(`diy 已在运行：${urlOf(mine.port)}（pid=${mine.pid} home=${mine.home}）`);
             if (input.open === true) openBrowser(urlOf(mine.port), { repoRoot: config.repoRoot });
             return { port: mine.port, pid: mine.pid, home: mine.home, reused: true };
         }
@@ -297,7 +297,7 @@ export function webHandler(moduleDir: string) {
                 throw new Error(`后台实例没起来（看 ${detachLogPath(config.home)}，或去掉 --detach 前台跑一次看输出）`);
             }
             console.log(
-                `diy2 后台已起：${urlOf(info.port)}（pid=${info.pid} home=${info.home} 日志 ${detachLogPath(info.home)}）`,
+                `diy 后台已起：${urlOf(info.port)}（pid=${info.pid} home=${info.home} 日志 ${detachLogPath(info.home)}）`,
             );
             if (input.open === true) openBrowser(urlOf(info.port), { repoRoot: config.repoRoot });
             return { port: info.port, pid: info.pid, home: info.home, reused: false };
@@ -307,7 +307,7 @@ export function webHandler(moduleDir: string) {
         const child = spawn(process.execPath, argv, { stdio: 'inherit' });
         const info = await waitForInstance(config);
         if (info !== null) {
-            console.log(`[diy2] ${urlOf(info.port)}`);
+            console.log(`[diy] ${urlOf(info.port)}`);
             if (input.open === true) openBrowser(urlOf(info.port), { repoRoot: config.repoRoot });
         }
         const [code] = (await once(child, 'exit')) as [number | null, unknown];

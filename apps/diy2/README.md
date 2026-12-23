@@ -48,7 +48,7 @@ curl -s "http://127.0.0.1:$PORT/api/chats"  # 数据面
 | -------------------------------- | ------- | --------------------- | ----------- | ----------------------------------- |
 | `./sha.sh dev` / `lab`           | lab     | `run/diy2/lab`        | development | 0（内核分配，落 `<home>/app.port`） |
 | `./sha.sh staging [--build]`     | staging | `run/diy2/staging`    | development | 0                                   |
-| `./sha.sh start`（= `diy2 web`） | prod    | `~/.diy2`             | production  | 5192                                |
+| `./sha.sh start`（= `diy2 web`） | prod    | `~/.diy`             | production  | 5192                                |
 
 产物目录**固定** `apps/diy2/build/prod/{web,server,cli}`（一个包目录一份产物）：多份并存靠
 worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目录。
@@ -58,7 +58,7 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
 同一个解析器 —— 服务端入口 / dev 入口 / 每个 CLI 命令读的是同一份形状）：
 
 ```
-数据根   --home          > 缺省（生产 ~/.diy2；**非生产必须显式给** —— 入口脚本传 run/diy2/<launch>）
+数据根   --home          > 缺省（生产 ~/.diy；**非生产必须显式给** —— 入口脚本传 run/diy2/<launch>）
 端口     --port / -p     > <home>/app.port 记录（仅非生产） > 缺省
          （生产 5192，其余 0；生产不拿记录当监听端口，只拿它当**探活候选**）
 环境     --mode          （缺省由入口定：生产入口 production、dev 入口 development、测试 test）
@@ -74,7 +74,7 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
   自报的 `home`（+ 注册表 `pid`）。
   所以 `diy2 web` 第二次敲会**复用**在跑的实例（`--restart` 才先停再起），不会 EADDRINUSE 崩，
   也不会连到别的数据根/别的 worktree 的实例上。
-- **非生产拒绝生产数据根**：`--home ~/.diy2` 在 dev 入口直接报错（`--allow-prod-home` 才放行）。
+- **非生产拒绝生产数据根**：`--home ~/.diy` 在 dev 入口直接报错（`--allow-prod-home` 才放行）。
   非生产也**不吃**记录里的 5192 —— 那会把生产门牌占住。
 - **非生产没给 `--home` → 报错退出**：不按 launch 推导（那条回落会把数据根放进产物树，`clean` 一跑就删库）。
 - **不自动续跑（默认 `--resume off`）**（2026-12-16 用户裁：禁止自动启动会话）：启动后由恢复清单
@@ -97,7 +97,7 @@ diy2 web --open         # 就绪后打开浏览器（缺省不开；macOS 有副
 diy2 web -p 6000        # 换端口（0 = 内核分配）
 diy2 web --restart      # 先停同数据根实例再起
 diy2 web --after 20     # 20 秒后停旧起新（**已有实例时先返回**，不杀调用者；agent / 脚本用）
-diy2 web --home /tmp/x  # 换数据根（缺省 ~/.diy2）
+diy2 web --home /tmp/x  # 换数据根（缺省 ~/.diy）
 diy2 web --detach       # 起在后台（脚本 / 启动器用）；输出落 <home>/log/stdout.log
 diy2 list               # 本机所有 diy2 实例（`-j` / `--json` = 单行 JSON）
 diy2 stop [--all]       # 停本数据根（或本机全部；--worktree <dir> 只停那个 worktree）
@@ -146,11 +146,11 @@ diy2 docs remove .diy/knowledge # 删一个自定义挂载目录（默认 docs �
 
 ```bash
 diy2 web --restart --detach          # 先停同数据根实例再后台起；输出自动落 <home>/log/stdout.log
-# ⚠️ 生产根（~/.diy2）的 `diy2 web` / `diy2 stop` 只给人手动敲；agent 工具里跑会被 CLI 拒
+# ⚠️ 生产根（~/.diy）的 `diy2 web` / `diy2 stop` 只给人手动敲；agent 工具里跑会被 CLI 拒
 #   （#119：重启会掐掉页面的 WS、也把正在跑的轮 SIGTERM 掉）。lab / test 数据根不受限。
-tail -f ~/.diy2/log/stdout.log       # 看人读输出（启动期端口 / UI 路径 / ERROR 都在这）
-grep '"level":"error"' ~/.diy2/log/app/$(date +%F).log   # 结构化错误（机器 grep）
-grep <trace_id> ~/.diy2/log/trace/$(date +%F).jsonl        # 一条调用链（一轮对话的 span）
+tail -f ~/.diy/log/stdout.log       # 看人读输出（启动期端口 / UI 路径 / ERROR 都在这）
+grep '"level":"error"' ~/.diy/log/app/$(date +%F).log   # 结构化错误（机器 grep）
+grep <trace_id> ~/.diy/log/trace/$(date +%F).jsonl        # 一条调用链（一轮对话的 span）
 ```
 
 调用链**默认自包含**：span 直接落 `log/trace/`，不需要任何环境变量或外部 collector
@@ -185,10 +185,10 @@ cd apps/diy2 && npm link
 
 UI 表面只剩 **shadcn** 一份（裸 Tailwind + 自己的 `Markdown` / `BotAvatar`）。历史上的三面
 （assistant-ui 2026-11-23 删、Astryx 2026-11-26 删）与删除理由见
-`~/.diy2/docs-archive/plans/2026-11-24-surface-parity.md` §7；多面注册表（`ChatSurface[]` /
+`~/.diy/docs-archive/plans/2026-11-24-surface-parity.md` §7；多面注册表（`ChatSurface[]` /
 `surfaceId`）已于 2026-12-21 删掉。
 
-数据：`<数据根>/diy2.db`（node:sqlite；生产数据根 `~/.diy2`，lab 见上表）。落盘的东西：
+数据：`<数据根>/diy2.db`（node:sqlite；生产数据根 `~/.diy`，lab 见上表）。落盘的东西：
 
 - `chats`：容器元数据（项目/任务的名字、type、data、modelKey）——重启后原样回来
 - `bot_roles`：**角色**（名字 / 颜色 / 人格 / 默认应答 / 模型 / 推理强度），一类房间共享一批
@@ -202,7 +202,7 @@ UI 表面只剩 **shadcn** 一份（裸 Tailwind + 自己的 `Markdown` / `BotAv
 老库里的 `bots`（每个容器一个同名 bot）由启动时的 `migrateBots` 折成角色，旧表改名 `bots_v0`
 留档；会话文件也按 `from → to` 改名。旧的 `session_state.entries` / `sessions/*.json` 由
 `migrateLegacySessionState` 一次性迁到 `.jsonl` 后删表。为什么这么折见
-`~/.diy2/docs-archive/plans/2026-11-24-bot-role.md`。
+`~/.diy/docs-archive/plans/2026-11-24-bot-role.md`。
 
 聊天走真实模型，模型数据**只来自本数据根**的 `<home>/model.yaml`（+ `<home>/providers.custom.yaml`
 

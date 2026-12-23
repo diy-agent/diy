@@ -36,7 +36,7 @@ export const usageApi = RpcSchema.group({
                 summary: RpcSchema.unary({
                     desc:
                         '用量花费汇总。按天 / 模型 / 房间 / bot 分桶；无价轮单列 `unpricedTurns`（不当 0）。' +
-                        '\n\n例：`diy2 usage summary --by day --from 2026-11-01` / `diy2 usage summary --by model --json`',
+                        '\n\n例：`diy usage summary --by day --from 2026-11-01` / `diy usage summary --by model --json`',
                     input: {
                         home: z
                             .string()

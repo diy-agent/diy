@@ -14,7 +14,7 @@
 //
 // 两种 app 形态都走这里：
 //   · 服务端 app（apps/diy2）= build/prod/{web,server,cli}；
-//   · Electron 薄壳（pkgs.ts/app/diy2-electron）= build/prod/{main/index.mjs, electron-bootstrap.mjs}，
+//   · Electron 薄壳（pkgs.ts/app/diy）= build/prod/{main/index.mjs, electron-bootstrap.mjs}，
 //     它的 main 是 vite 单文件 bundle（已内联 @diy-agent/diy2-runtime）→ 发行 manifest 去掉那个内联依赖；
 //     运行时靠 bin/ 的 electron-bootstrap 准备 Electron 二进制。
 //
@@ -84,6 +84,12 @@ if (electronShell) {
     manifest.main = './build/prod/main/index.mjs';
     // 壳的 main 是 vite 单文件 bundle（@diy-agent/diy2-runtime 已内联）—— 运行时不需要、也不该让 npm 装它
     if (manifest.dependencies) delete manifest.dependencies['@diy-agent/diy2-runtime'];
+    // electron 在仓内放 devDependencies（electron-builder 只允许它在那儿）；发行物里必须是运行依赖：
+    // bin/diy.mjs 要 resolve('electron') 找版本 + 准备二进制（与旧 app-chat 的 npm 形态同口径）
+    const electronRange = pkg.devDependencies?.electron;
+    if (typeof electronRange === 'string' && electronRange !== '') {
+        manifest.dependencies = { ...(manifest.dependencies ?? {}), electron: electronRange };
+    }
 } else {
     manifest.main = `./${String(pkg.main ?? 'build/prod/server/index.mjs').replace(/^\.\//, '')}`;
 }

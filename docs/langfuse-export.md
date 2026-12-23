@@ -2,7 +2,7 @@
 
 > 状态：**候选**（结论与代码已核对并跑过；真机接 Cloud 的那一步等凭证）
 > 出处：2026-12-09 会话。用户原话：「看到了 jaeger 比较简陋，麻烦接入 Langfuse」。
-> 同类文档：Logfire 是另一条 OTLP 出口，两者机制相同（已归档：`~/.diy2/docs-archive/docs/logfire-export.md`）。
+> 同类文档：Logfire 是另一条 OTLP 出口，两者机制相同（已归档：`~/.diy/docs-archive/docs/logfire-export.md`）。
 
 ## 1. 结论先说
 
@@ -23,7 +23,7 @@
 ### 2.0 最省事：写 `<home>/langfuse.json`（推荐，key 不进 shell history / 聊天记录）
 
 ```json
-// ~/.diy2/langfuse.json   （chmod 600）
+// ~/.diy/langfuse.json   （chmod 600）
 { "publicKey": "pk-lf-…", "secretKey": "sk-lf-…", "host": "https://jp.cloud.langfuse.com" }
 ```
 

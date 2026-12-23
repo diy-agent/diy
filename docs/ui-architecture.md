@@ -1,7 +1,7 @@
 # diy UI 架构（现行）
 
 > 2026-11-10 定稿。**这一版不再讨论选型** —— 选型结论在已归档的
-> `~/.diy2/docs-archive/plans/2026-11-10-ui-framework-eval.md` 里（React 19 加权 4.35，
+> `~/.diy/docs-archive/plans/2026-11-10-ui-framework-eval.md` 里（React 19 加权 4.35，
 > Solid 4.20，差距在生态与 agent 写码正确率，不在运行时）。本文只写**现在按什么做**、
 > **为什么这么分层**、以及**踩过的坑变成的规则**，给后面写 UI 的人（和 agent）照抄。
 

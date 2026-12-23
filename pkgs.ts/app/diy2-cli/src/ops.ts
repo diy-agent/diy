@@ -85,7 +85,7 @@ function suspectNote(suspects: readonly LaunchdSuspect[]): string {
 function homeOf(home: string | undefined): string {
     const explicit = home?.trim();
     if (explicit !== undefined && explicit !== '') return explicit;
-    return join(process.env['HOME'] ?? process.env['USERPROFILE'] ?? '.', '.diy2');
+    return join(process.env['HOME'] ?? process.env['USERPROFILE'] ?? '.', '.diy');
 }
 
 export const opsApi = RpcSchema.group({
@@ -98,7 +98,7 @@ export const opsApi = RpcSchema.group({
                         '一句话结论 + 逐条 findings + 最慢的几项。' +
                         '\n\n实例没在跑时退化成只报数据体积（`<home>` 下 sessions / trace / request / profile 各多大）。',
                     input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
                         port: z
                             .number()
                             .optional()

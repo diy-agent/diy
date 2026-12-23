@@ -1040,7 +1040,7 @@ _dist_apps() {
             run "${a}sha.sh" build
         fi
     done
-    # pkgs.ts 里声明了 dist() 的包（可执行发行包也可能住 pkgs.ts/app/，如 diy2-electron）
+    # pkgs.ts 里声明了 dist() 的包（可执行发行包也可能住 pkgs.ts/app/，如 diy）
     for a in pkgs.ts/*/*/; do
         [[ -f "${a}sha.sh" ]] || continue
         name="$(basename "$a")"
