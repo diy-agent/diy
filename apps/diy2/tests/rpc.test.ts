@@ -187,7 +187,7 @@ describe('/rpc 房间事件流', () => {
             const mine = await binding.invoke<unknown, { out: Array<Record<string, unknown>> }>('diy2.links.list', {
                 input: { id: 'task:t-001' },
             });
-            expect(mine.out[0]).toMatchObject({ id: created.id, kind: 'related', label: '#2 B', type: 'task' });
+            expect(mine.out[0]).toMatchObject({ id: created.id, kind: 'related', label: '@2 B', type: 'task' });
 
             const removed = await binding.invoke<unknown, { removed: boolean }>('diy2.links.remove', {
                 input: { id: 'task:t-001', to: created.id, kind: 'related' },
