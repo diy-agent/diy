@@ -572,6 +572,63 @@ describe('委派子任务（tasks.spawn · 生命期随父 · 子不能 pin）',
     });
 });
 
+describe('任务级工作流（tasks.update flowId）', () => {
+    it('启用工作 → 旧未收批置待评估（不算 flow 走完）；关闭再启用同样置待评估；spawn 继承父 flowId', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            // 未启用工作时先开一批（flow = null）
+            const opened = await binding.invoke<unknown, { batch: { id: string } }>('diy2.batches.upsert', {
+                input: { id: 'task:t-001', title: '老批' },
+            });
+            expect(opened.batch.id).toBeTruthy();
+
+            const batchView = async (): Promise<{ current: string | null; assess: boolean } | undefined> => {
+                const list = await binding.invoke<
+                    unknown,
+                    { batches: Array<{ id: string; flowView?: { current: string | null; assess: boolean } }> }
+                >('diy2.batches.list', { input: { id: 'task:t-001' } });
+                return list.batches.find((item) => item.id === opened.batch.id)?.flowView;
+            };
+
+            // 启用工作：老批不能当 flow 全走完（current=null）；必须置待评估
+            await binding.invoke('diy2.tasks.update', { input: { id: 'task:t-001', flowId: 'dev' } });
+            expect(await batchView()).toMatchObject({ current: '__assess__', assess: true });
+
+            // 待评估时验收被挡
+            await expect(
+                binding.invoke('diy2.batches.accept', { input: { id: 'task:t-001', batch: opened.batch.id } }),
+            ).rejects.toThrow();
+
+            // 评估选回「开发」阶段
+            await binding.invoke('diy2.batches.assess', {
+                input: { id: 'task:t-001', batch: opened.batch.id, to: 'dev' },
+            });
+            expect((await batchView())?.current).toBe('dev');
+
+            // 关闭工作 → 再启用：又置待评估
+            await binding.invoke('diy2.tasks.update', { input: { id: 'task:t-001', flowId: null } });
+            await binding.invoke('diy2.tasks.update', { input: { id: 'task:t-001', flowId: 'dev' } });
+            expect((await batchView())?.current).toBe('__assess__');
+
+            // spawn 的子任务继承父任务 flowId（否则子任务变普通聊天，账本被藏、batch 工具拒建批）
+            const spawned = await binding.invoke<unknown, { task: { id: string; flowId?: string | null } }>(
+                'diy2.tasks.spawn',
+                { input: { parentId: 'task:t-001', title: '子任务：继承工作流', requirements: ['子需求'] } },
+            );
+            expect(spawned.task.flowId).toBe('dev');
+
+            // data.flowId 不能绕过顶层校验（非法值会被丢弃，而不是写进任务）
+            const bypassed = await binding.invoke<unknown, { flowId?: string | null }>('diy2.tasks.update', {
+                input: { id: 'task:t-001', data: { flowId: 'not-a-flow' } },
+            });
+            expect(bypassed.flowId).toBe('dev');
+        } finally {
+            transport.close();
+        }
+    });
+});
+
 describe('附件：字节进 / 字节出', () => {
     it('put 落进 <home>/blobs，get 取回同样字节（mime 以内容为准，不信名字）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
