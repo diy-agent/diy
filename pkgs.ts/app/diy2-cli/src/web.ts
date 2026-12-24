@@ -1,4 +1,4 @@
-// src/cli/web.ts —— `diy2 web`（别名 `start`）：**进程生命周期**那条命令。
+// src/cli/web.ts —— `diy web`（别名 `start`）：**进程生命周期**那条命令。
 //
 // 为什么它在 CLI 里而不是 bin 里：bin/diy2 现在只做「把 argv 交给 CLI 产物」一件事
 // （找产物路径 + 清环境），所有语义都在 TS 侧 —— 于是这条命令能被 `./sha.sh check` 与单测覆盖，

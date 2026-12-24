@@ -2,7 +2,7 @@
 //
 // 规则在 `rule/dev#instance-lifecycle`：prod（`~/.diy`）不动其数据根、不杀其进程，
 // 重启留给用户手动。光有文字不管用 —— 2026-12-16 #108 的 bot 为了让新 build 的 UI 生效，
-// 在回合里连着 7 次 `diy2 web --restart --detach`：它寄居的就是那个 prod 进程，重启把
+// 在回合里连着 7 次 `diy web --restart --detach`：它寄居的就是那个 prod 进程，重启把
 // 页面 WS 掐断，也把它自己的轮 SIGTERM 掉。所以这里把它落成 CLI 侧的拒绝：
 //
 //   · 调用方是 agent（`isAgentHosted`：从 diy2 实例进程继承来的 `DIY_AGENT_HOSTED` 标记）

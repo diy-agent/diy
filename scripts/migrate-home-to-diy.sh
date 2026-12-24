@@ -23,7 +23,7 @@ NEW_HOME="$HOME/.diy"             # 新 diy 数据根（搬家目标）
 ARCHIVE_DIR="$OLD_HOME/migration"
 OLD_DIY1="$NEW_HOME"              # 旧 diy1 数据根（待归档）
 OLD_DIY1_ARCHIVE="$ARCHIVE_DIR/old-diy"
-CLI="$REPO/apps/diy2/bin/diy2"
+CLI="$REPO/apps/diy2/bin/cli.mjs"
 DRY_RUN="${DRY_RUN:-0}"
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -180,7 +180,7 @@ say "完成"
 cat <<EOF
   回滚（任一步出错、或你想退回去）：
     # 先停实例
-    node $REPO/apps/diy2/bin/diy2 stop --all
+    node $REPO/apps/diy2/bin/cli.mjs stop --all
     rm -f ~/.diy/migration
     mkdir -p ~/.diy2 2>/dev/null || true
     shopt -s dotglob nullglob

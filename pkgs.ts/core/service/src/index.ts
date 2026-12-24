@@ -15,7 +15,7 @@
 //   · **运行态**不存真源，每次从「pid 活着 + 端口在听 + 健康接口」现算，只把「上次怎么退的」
 //     写进 `<run>/state.json`（failed 的原因得留住，否则进程一没就什么都说不出来）；
 //   · 服务是**守护进程**（detached + 独立进程组）：dev 退了它继续跑 —— 崩溃监控在 dev
-//     停掉之后仍然要收东西；要停就 `diy2 service stop <name>`；
+//     停掉之后仍然要收东西；要停就 `diy service stop <name>`；
 //   · 端口已经在听 = 别的实例已经把它拉起来了 → **认领（adopt）**，不再起第二个。
 
 import { execFile, spawn } from 'node:child_process';
@@ -51,7 +51,7 @@ export function setServiceLogger(next: ServiceLogger): void {
 export interface ServiceDecl {
     /** 名字 = 目录名；只用 `[a-z0-9_-]` */
     readonly name: string;
-    /** 一句话：它是干什么的（`diy2 service list` 里显示） */
+    /** 一句话：它是干什么的（`diy service list` 里显示） */
     readonly desc: string;
     /** 可执行文件（绝对路径或 PATH 里的命令） */
     readonly command: string;
@@ -256,7 +256,7 @@ export async function readServiceDecl(deviceHome: string, name: string): Promise
     }
 }
 
-/** 写一份登记（`diy2 service add` / 迁移脚本用；人也可以直接编辑那个 JSON） */
+/** 写一份登记（`diy service add` / 迁移脚本用；人也可以直接编辑那个 JSON） */
 export async function writeServiceDecl(deviceHome: string, decl: ServiceDecl): Promise<string> {
     const path = declPath(deviceHome, decl.name);
     await mkdir(serviceDir(deviceHome, decl.name), { recursive: true });
@@ -513,7 +513,7 @@ export async function serviceLog(deviceHome: string, name: string, lines: number
 export interface StartOptions {
     /** 等健康的时长；缺省用登记里的 startTimeoutMs */
     readonly waitMs?: number;
-    /** 已经在跑时也重起一次（`diy2 service restart`） */
+    /** 已经在跑时也重起一次（`diy service restart`） */
     readonly restart?: boolean;
 }
 
@@ -574,7 +574,7 @@ export async function updateServiceConfig(
  * 上一版是 `stopService(..., {force: true})` —— 界面上点「重起」，如果那个端口被一个
  * 无关进程占着，就把人家 SIGKILL 了（force 的语义是「人明确知道自己在停别人的东西」，
  * 不该由一个「重起」按钮替人做主）。现在碰到「不是本实例起的 / 端口被别人占着」就报错，
- * 把判断权交回去（人想强停可以 `diy2 service stop <name> --force`）。
+ * 把判断权交回去（人想强停可以 `diy service stop <name> --force`）。
  */
 export async function restartService(
     deviceHome: string,
@@ -589,7 +589,7 @@ export async function restartService(
         // 一个说「加 --force」、一个说「点强制重起」，人两边都看得懂。
         throw new Error(
             `端口 ${String(current.port ?? '?')} 上是别人的进程（pid ${String(current.pid ?? '?')}）—— ` +
-                `要强杀就再点一次「强制重起」，或 \`diy2 service restart ${name} --force\``,
+                `要强杀就再点一次「强制重起」，或 \`diy service restart ${name} --force\``,
         );
     }
     await stopService(deviceHome, name, opts?.force === true ? { force: true } : undefined);
@@ -869,7 +869,7 @@ export async function stopWithAppServices(deviceHome: string): Promise<void> {
  * 巡检口径：**只看 autoStart 的服务**，而且只在「不是人停的」时候才动手。
  *
  * 「人停的」判据是留档：`stopService` 会把 `run/state.json` 记成 `stopped`，
- * 于是 `diy2 service stop bugsink` 之后巡检**永远不会**把它复活 —— 这是这套机制最容易写错的一处
+ * 于是 `diy service stop bugsink` 之后巡检**永远不会**把它复活 —— 这是这套机制最容易写错的一处
  * （少了它，人会遇到「我停了它，5 秒后它自己又起来了」）。
  */
 export interface SupervisorOptions {

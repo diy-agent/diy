@@ -430,7 +430,7 @@ export type ChatRow = Chat & {
 };
 
 /**
- * 受管外部服务一行（`diy2 service list` 与设置页同一份形状；状态是服务端**现算**的）。
+ * 受管外部服务一行（`diy service list` 与设置页同一份形状；状态是服务端**现算**的）。
  *
  * **不在这里重写字段清单**：直接取 `@diy-agent/protocol` 那份 schema 的推断类型 ——
  * 手写接口的错误方式是「服务端加了 `url`，客户端没加」，报错落在界面组件里，
@@ -714,7 +714,7 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
-     * 用量花费：看板与 `diy2 usage summary` **同一份数**（都读 `turn_settlements.cost`）。
+     * 用量花费：看板与 `diy usage summary` **同一份数**（都读 `turn_settlements.cost`）。
      *
      * 无价轮不参与金额合计（`cost` 为空），单独计在 `unpricedTurns` —— 别把二者相加再除。
      */

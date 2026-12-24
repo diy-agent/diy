@@ -6,8 +6,8 @@
 
 ## app/
 
-- `observability.md` — 健康与观测怎么查（/api/health · diy2 ops health · /metrics · 前端 RUM）（8 节 · 2026-12-15）
-- `services.md` — 受管外部服务（Bugsink 这类后台进程）怎么登记 / 起停 / 看状态（diy2 service）（6 节 · 2026-12-15）
+- `observability.md` — 健康与观测怎么查（/api/health · diy ops health · /metrics · 前端 RUM）（8 节 · 2026-12-15）
+- `services.md` — 受管外部服务（Bugsink 这类后台进程）怎么登记 / 起停 / 看状态（diy service）（6 节 · 2026-12-15）
 
 ## chat/
 

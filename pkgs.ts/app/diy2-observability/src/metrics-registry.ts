@@ -8,7 +8,7 @@ import { SpanStatusCode, trace } from '@opentelemetry/api';
 // 而 prom-metrics.ts 反过来 import loop-lag 的类型。若让两者互相 import 就成环了。
 // registry 谁都不依赖，loop-lag / app / prom-metrics 都单向依赖它。
 //
-// 为什么不用 OTel SDK：规格见 ~/.diy2/docs-archive/plans/2026-11-28-observability-metrics-export.md，
+// 为什么不用 OTel SDK：规格见 ~/.diy/docs-archive/plans/2026-11-28-observability-metrics-export.md，
 // 第一版只服务本机观察，指标名按 OTel 约定（秒），将来换 OTLP 导出时格式不变。
 // 这里只提供 histogram 的累加与 Prometheus 文本渲染，采样器在别处。
 //

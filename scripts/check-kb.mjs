@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // scripts/check-kb.mjs —— 知识库不陈旧护栏（#144 批 2 u10；接 ./sha.sh check）
 //
-// 三条判据（只扫仓内项目库 `.diy/knowledge`；设备库可 `--root ~/.diy2/knowledge` 手动跑）：
+// 三条判据（只扫仓内项目库 `.diy/knowledge`；设备库可 `--root ~/.diy/knowledge` 手动跑）：
 //
 //   G1 INDEX 对齐：`INDEX.md` 的条目行 = 实际 md 文件（缺行 / 幽灵行 = 漂）；
 //   G2 出处悬空：整行的「（见 <sha>:<path>:<line>）」里 path 必须存在
 //      （只判仓内相对路径；`~/` 与绝对路径属机器本地状态，CI 上没有 ⇒ 跳过）；
-//   G3 旧命令词：非历史行里出现 `./diy.sh` 或旧 `diy <子命令>`（facts/kb/journal/…）
-//      —— `diy` 客户端已删（#73）；若文件头部标了「历史」或该行明说「旧/已删/不再」则放行。
+//   G3 旧命令词：非历史行里出现 `./diy.sh` 或 diy1 旧子命令（facts/kb/journal/…）
+//      —— `diy` 客户端已删（#73）。注意 2026-12-24 起 `diy` 是新的统一命令，
+//      它名下的 `web` / `stop` 等是合法命令、不再算旧词；
+//      若文件头部标了「历史」或该行明说「旧/已删/不再」则放行。
 //
 // 用法：node scripts/check-kb.mjs [--root dir] [--list]
 // 退出码：0 通过 / 1 有违规。
@@ -18,7 +20,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_ROOT = join(ROOT, '.diy', 'knowledge');
-const OLD_CMD = /(?:`\.\/diy\.sh`)|\`diy\s+(?:facts|kb|journal|task|agent|job|llmConfig|remote|template|getAppInfo|flow|env|traffic|seed|doctor|instances|ref|stop|web)\b/;
+// `stop` / `web` 已从旧词表移除：2026-12-24 改名后它们是新的统一命令 `diy` 的合法子命令。
+const OLD_CMD = /(?:`\.\/diy\.sh`)|\`diy\s+(?:facts|kb|journal|task|agent|job|llmConfig|remote|template|getAppInfo|flow|env|traffic|seed|doctor|instances|ref)\b/;
 const HIST_LINE = /旧|已删|已清理|历史|不再|已退役|原 /;
 
 function walkMd(dir) {

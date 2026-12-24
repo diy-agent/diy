@@ -17,4 +17,4 @@ DIY_AUTO_SYNC=0：关掉 build/check/test/lab 入口的自动 sync，改为报�
 
 ## variant
 
-prod | test | lab | preview —— `lab`（开发实例，`./sha.sh lab --app diy2`）· `preview`（编译后无 watch 的稳定实例，`./sha.sh preview`）· `test`（自动化测试隔离数据根）· 生产 `prod` = `~/.diy2`。
+prod | test | lab | preview —— `lab`（开发实例，`./sha.sh lab --app diy2`）· `preview`（编译后无 watch 的稳定实例，`./sha.sh preview`）· `test`（自动化测试隔离数据根）· 生产 `prod` = `~/.diy`。

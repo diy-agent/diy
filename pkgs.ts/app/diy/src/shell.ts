@@ -1,7 +1,7 @@
 // pkgs.ts/app/diy/src/shell.ts —— 薄壳的纯函数层（不 import electron：单测直跑）。
 //
 // 壳只做三件事（边界见 README.md）：
-//   ① 定位并拉起/复用 diy2 server 子进程（与 `diy2 web` 同口径：同数据根已有实例就直接复用）
+//   ① 定位并拉起/复用 diy2 server 子进程（与 `diy web` 同口径：同数据根已有实例就直接复用）
 //   ② 开窗口加载 http://127.0.0.1:<port>
 //   ③ 退出时收掉**自己起的**子进程（复用到的外部实例不杀）
 //

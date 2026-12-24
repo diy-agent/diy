@@ -229,7 +229,7 @@ export const AssembleGlobalsSchema = z.object({
             global: z
                 .record(z.string(), FactsCellSchema)
                 .optional()
-                .describe('设备级库（`~/.diy2/knowledge/`）的已解析值；同名 claim 时项目库优先'),
+                .describe('设备级库（`~/.diy/knowledge/`）的已解析值；同名 claim 时项目库优先'),
             project: z.record(z.string(), FactsCellSchema).optional().describe('项目级库的已解析值（跨任务共享）'),
             text: z.string().optional().describe('仅 `md-list` 算法：整份投影的 markdown 表（此时 task/project 缺席）'),
             omitted: z.number().describe('因预算被裁掉的条目数；>0 时用 `fd .diy/knowledge -e md` 看还有哪些'),

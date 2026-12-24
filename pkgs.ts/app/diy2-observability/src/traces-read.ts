@@ -2,7 +2,7 @@
 //
 // 为什么单独一层（u84）：这些问题的答案现在有三处入口 ——
 //   · HTTP（`/api/traces/turn` / `content` / `recent`）给人打开的执行视图；
-//   · CLI（`diy2 traces show|inspect`）给人和脚本；
+//   · CLI（`diy traces show|inspect`）给人和脚本；
 //   · **code tool（`run_code`）里的 `api.traces.*`** 给别的 bot 做分析。
 // 三处各写一套读法必然漂（真机踩过：UI 认 `role: system`，而 OpenAI 形状 system 在
 // `messages[0]`，于是界面永远空着）。所以读**只在这里实现一次**，上面三处都调它。

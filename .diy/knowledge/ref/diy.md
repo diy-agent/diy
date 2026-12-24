@@ -13,7 +13,7 @@ git 调用防御：统一 `GIT_TERMINAL_PROMPT=0`（不卡在交互）；**clone
 
 ## simplified
 
-**现行是「简化版」**：不做 py/node 依赖扫描，只处理人工写进 `diy.yaml` 的 source，`sync` 批量 clone 到 `$DIY_HOME/ref/<key>`（`_sync.py` 那种 lock 文件驱动整棵依赖树的逻辑没搬）。`~/.diy2/docs-archive/plans/2026-07-10-ref-rewrite.md` 里的 v2 设计（lock 文件判项目边界 / monorepo scope / `--all` `--scope`）**未实现**，别按文档推行为。
+**现行是「简化版」**：不做 py/node 依赖扫描，只处理人工写进 `diy.yaml` 的 source，`sync` 批量 clone 到 `$DIY_HOME/ref/<key>`（`_sync.py` 那种 lock 文件驱动整棵依赖树的逻辑没搬）。`~/.diy/docs-archive/plans/2026-07-10-ref-rewrite.md` 里的 v2 设计（lock 文件判项目边界 / monorepo scope / `--all` `--scope`）**未实现**，别按文档推行为。
 
 ## tree-ambiguity
 

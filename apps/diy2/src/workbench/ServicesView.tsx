@@ -140,7 +140,7 @@ export function ServicesView() {
                 <div>
                     <div className="font-medium">外部服务</div>
                     <div className="text-muted-foreground text-xs">
-                        登记在 <code>~/.diy2/services/&lt;名字&gt;/service.json</code>
+                        登记在 <code>~/.diy/services/&lt;名字&gt;/service.json</code>
                         ，dev / 生产启动时按 autoStart 拉起；崩了会自己重起（连续 3 次停手）
                     </div>
                 </div>
@@ -160,7 +160,7 @@ export function ServicesView() {
                 <div className="text-muted-foreground mt-4 text-xs">读取中…</div>
             ) : rows.length === 0 ? (
                 <div className="text-muted-foreground mt-4 text-xs">
-                    还没有受管服务。建一个目录 <code>~/.diy2/services/&lt;名字&gt;/</code>，放一份 <code>service.json</code>
+                    还没有受管服务。建一个目录 <code>~/.diy/services/&lt;名字&gt;/</code>，放一份 <code>service.json</code>
                     （command / args / cwd / port / path / autoStart），回来点刷新就能看见。
                 </div>
             ) : (
@@ -220,7 +220,7 @@ export function ServicesView() {
                                         ) : (
                                             <div>
                                                 这份登记没写「怎么用」—— 在{' '}
-                                                <code>~/.diy2/services/{row.name}/service.json</code> 里加{' '}
+                                                <code>~/.diy/services/{row.name}/service.json</code> 里加{' '}
                                                 <code>url</code> / <code>usage</code>，刷新就能看到。
                                             </div>
                                         )}
@@ -343,7 +343,7 @@ export function ServicesView() {
                 </div>
                 {exports.length === 0 ? (
                     <div className="text-muted-foreground mt-2 text-xs">
-                        没有配置外送出口（OTEL_EXPORTER_OTLP_ENDPOINT 或 <code>~/.diy2/langfuse.json</code>）。
+                        没有配置外送出口（OTEL_EXPORTER_OTLP_ENDPOINT 或 <code>~/.diy/langfuse.json</code>）。
                     </div>
                 ) : (
                     <ul className="mt-2 flex flex-col gap-2">

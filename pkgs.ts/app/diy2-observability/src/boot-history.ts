@@ -2,7 +2,7 @@
 //
 // 为什么要有（2026-12-12 事故）：launchd 上一个被 `launchctl submit` 提交的 job
 // 默认是 keepalive —— 于是「延迟重启一次」变成了每 21 秒一轮的
-// `diy2 web --detach --restart`，5 小时启动了 171 次。而 app 日志里只留下 11 条
+// `diy web --detach --restart`，5 小时启动了 171 次。而 app 日志里只留下 11 条
 // 「SIGTERM → 关闭」（关闭时日志批量 flush 没跑完就 exit 了）—— **靠日志根本发现不了**。
 //
 // 启动史是另一条线：每次启动**先追加一行**，只增不改、条数封顶；读端算

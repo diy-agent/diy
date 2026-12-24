@@ -149,7 +149,7 @@ export interface Diy2Config {
      * 为什么是「恒给」而不是「找到才算」：entity-runtime 的解析链是
      * `DIY_MODEL_CONFIG` → `DIY_HOME/model.yaml`，而它历史上还有一档末档回指
      * `~/.diy/model.yaml`。「这里找不到就不给」等于把决定权交给下游库 —— 于是实例用自己的
-     * 库、读别人的账号发请求（`diy2 web` 实测就落在 `~/.diy/model.yaml`）。恒给一个路径，
+     * 库、读别人的账号发请求（`diy web` 实测就落在 `~/.diy/model.yaml`）。恒给一个路径，
      * 下游没有别的档可落。
      */
     modelConfigPath: string;
@@ -442,7 +442,7 @@ export async function resolveConfig(opts?: {
         allowProdHome: overrides.allowProdHome,
     });
     // 标签只由 `--launch` / mode 决定（2026-12-13 用户裁：删掉「拿数据根目录名当标签」那段）。
-    // 代价已知：手敲 `diy2 web --home run/diy2/lab` 不传 `--launch` 时自报 `prod` —— 启动行会写
+    // 代价已知：手敲 `diy web --home run/diy2/lab` 不传 `--launch` 时自报 `prod` —— 启动行会写
     // 「开发/prod」；`sha.sh` 调 CLI 时一律带 `--launch`，主路径碰不到。
     const launch = overrides.launch?.trim() || defaultLaunch(mode);
 
@@ -522,7 +522,7 @@ export function modelConfigHint(config: Diy2Config): string | null {
 
 /** 启动时的一行自报（诊断「我连的是谁 / 数据在哪」的唯一线索） */
 export function describeConfig(config: Diy2Config, actualPort?: number): string {
-    // 「生产」由**数据根**判定，不由入口声明的 env 判定：`bin/diy2 web --home run/diy2/lab`
+    // 「生产」由**数据根**判定，不由入口声明的 env 判定：`diy web --home run/diy2/lab`
     // 是生产入口 + 沙箱数据，按 env 说会打出「生产/lab home=…/run/…」——自相矛盾的一行日志，
     // 而人正是靠这一行确认「我连的是哪个库」。
     const where = config.homeIsProd ? '生产' : config.env === 'test' ? '测试' : '开发';

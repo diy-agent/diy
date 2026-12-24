@@ -245,7 +245,7 @@ async function extractZip(zip, targetDir, electronDir, log = () => {}) {
  */
 /**
  * **只查不下载**：现成可用的可执行文件（store → 本包自己的 dist），没有则 null。
- * `diy2 electron --check` 用它（判据：只报告状态，绝不触发网络）。
+ * `diy electron --check` 用它（判据：只报告状态，绝不触发网络）。
  */
 export function locateElectronBinary({ version, electronDir, platform = process.platform, arch = process.arch }) {
     const exeRel = platformExe(platform);

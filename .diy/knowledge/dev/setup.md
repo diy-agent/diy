@@ -55,7 +55,7 @@ updated: 2026-12-23
 
 口径：
 
-- **diy2**：示例容器住 `pkgs.ts/app/diy2-maintenance/src/sample-chats.ts`（**只有** `scripts/seed-diy2-sample.mts` 与 `tests/rpc.test.ts` 引用，`app.ts` / `index.ts` / `dev.ts` 不得 import）。入口 `./sha.sh seed`（= `apps/diy2/sha.sh seed`），缺省种进 `run/diy2/lab`，幂等、`--force` 才覆盖、**拒绝生产根** `~/.diy2`。启动装配只做两件事：角色兜底（新库默认三份人格 + 某类角色被删光就补一个）与实例化库里的房间；`tests/seed-boot.test.ts` 钉住「空数据根启动后库里没有房间」。
+- **diy2**：示例容器住 `pkgs.ts/app/diy2-maintenance/src/sample-chats.ts`（**只有** `scripts/seed-diy2-sample.mts` 与 `tests/rpc.test.ts` 引用，`app.ts` / `index.ts` / `dev.ts` 不得 import）。入口 `./sha.sh seed`（= `apps/diy2/sha.sh seed`），缺省种进 `run/diy2/lab`，幂等、`--force` 才覆盖、**拒绝生产根** `~/.diy`。启动装配只做两件事：角色兜底（新库默认三份人格 + 某类角色被删光就补一个）与实例化库里的房间；`tests/seed-boot.test.ts` 钉住「空数据根启动后库里没有房间」。
 - **判据**：要加示例数据时，先问「它会不会在没人要求时自动出现？」会 ⇒ 放 `scripts/` 或显式 API，别放启动路径。
 
 ## check-entry

@@ -3,7 +3,7 @@
 // 今天只有一个真命令：`offload` —— 把库里超阈值的工具输出正文搬到 `runs/tool/…`。
 // 为什么做成 CLI 而不是「启动时自动跑」：145MB 里 31 条要搬 59MB，跑起来要几秒，
 // 而且改的是历史条目 —— 放进 `createDiy2App` 的同步装配段就是拿启动时间换库体积。
-// 运维动作就该由人挑时间做（`diy2 stop` → `diy2 runs offload` → `diy2 web`）。
+// 运维动作就该由人挑时间做（`diy stop` → `diy runs offload` → `diy web`）。
 //
 // `--dry-run` 是默认的第一次跑法：只统计「会搬多少条 / 多少 MB」，一个字不改。
 
@@ -30,7 +30,7 @@ export const runsApi = RpcSchema.group({
         runs: RpcSchema.group({
             desc:
                 '运行产物（`<home>/runs/`：工具输出 / 作业日志）的维护。' +
-                '\n\n**存量库第一次瘦身 → `diy2 runs offload --dry-run` 看会搬多少，再去掉 dry-run 真跑**；' +
+                '\n\n**存量库第一次瘦身 → `diy runs offload --dry-run` 看会搬多少，再去掉 dry-run 真跑**；' +
                 '跑完 `VACUUM` 才把空间还给文件系统。',
             children: {
                 offload: RpcSchema.unary({

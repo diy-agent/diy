@@ -2,7 +2,7 @@
 //
 // 与实例无关（不改库、不连实例）：只读 `<home>/` 下的文件与同样的环境裁决
 // （`signalEndpointOf` / `resolveOtlpAuth`，与 `server/trace.ts` 共用一处）——
-// 所以 `diy2 stop` 之后照样能用。
+// 所以 `diy stop` 之后照样能用。
 //
 // 三个子命令各回答一个问题：
 //   · `status`  —— 现在推不推、推到哪、盘上还欠多少（「有没有在上行」不该靠猜）
@@ -34,7 +34,7 @@ import {
     sendTraceBatch,
 } from '@diy-agent/diy2-storage';
 
-/** 数据根裁决：与其余本地命令同一条（缺省生产根，与 `diy2 runs` 一致） */
+/** 数据根裁决：与其余本地命令同一条（缺省生产根，与 `diy runs` 一致） */
 function homeOf(home: string | undefined): string {
     const explicit = home?.trim();
     if (explicit !== undefined && explicit !== '') return explicit;

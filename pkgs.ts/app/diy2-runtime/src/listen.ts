@@ -61,7 +61,7 @@ function listenOnce(server: Server, port: number): Promise<void> {
  * 监听并落盘端口记录。
  *
  * 失败（非漂移场景，例如显式端口被占 / 权限不足）**原样抛给调用方**：
- * 各入口的报错话术不同（dev 提示 `./sha.sh stop`，生产提示 `diy2 stop`），不该在这里统一。
+ * 各入口的报错话术不同（dev 提示 `./sha.sh stop`，生产提示 `diy stop`），不该在这里统一。
  */
 export async function listenWithStickyPort(config: Diy2Config, server: Server): Promise<ListenResult> {
     let driftedFrom: number | null = null;

@@ -39,7 +39,7 @@ updated: 2026-12-23
 - 客户端：DevTools → Network → WS → `/rpc`（应当只有一条）；先 `ready`，之后才该有
   `item` / `delivery` 帧。没有 `ready` = 连接没建起来，先查端口与 `/rpc` 路由。
 
-设计记录：`~/.diy2/docs-archive/plans/2026-11-22-rpc-stream.md`。
+设计记录：`~/.diy/docs-archive/plans/2026-11-22-rpc-stream.md`。
 
 ## chat-recent
 

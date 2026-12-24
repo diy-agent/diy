@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// bin/diy2 —— 全局命令入口（npm link / 发布后都走它）。
+// bin/cli.mjs —— 仓内 dev 入口（`apps/diy2/sha.sh` 的 dev / stop / list / port / status 跑它）。
+// 对外全局命令是 `diy`（@diy-agent/diy 的 bin，转给同一棵 CLI 命令树）；旧命令名 `diy2` 已退休
+// （2026-12-24：本包不再声明 `bin`，`./sha.sh link` 不会再链出全局 `diy2`）。
 //
 // 只做三件事，一行命令语义都不留在这：
 //   1. 找到 **CLI 产物** `build/prod/cli/index.mjs`（固定路径：一个包目录一份产物）；
@@ -24,7 +26,7 @@ const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const cliEntry = join(pkgRoot, 'build', 'prod', 'cli', 'index.mjs');
 
 for (const key of Object.keys(process.env)) {
-    if (/^DIY2_/.test(key)) delete process.env[key];
+    if (key.startsWith('DIY2_')) delete process.env[key];
 }
 // 只清配置面（`DIY2_*`）。`DIY_AGENT_HOSTED`（`server/agent-hosted.ts`）**不清**：
 // 它不是配置，是「调用方是 diy2 实例 / agent 工具」的判据（#119，禁 agent 重启生产）。
@@ -43,7 +45,7 @@ if (!existsSync(cliEntry)) {
 }
 
 // CLI 产物顶层自己做 `process.exit(code)`；这里的 exitCode 只是「万一它没退」的兜底
-// 不用顶层 await：Node 22 对未 settle 的顶层 await 会打 Warning（diy2 web --restart 现场）
+// 不用顶层 await：Node 22 对未 settle 的顶层 await 会打 Warning（diy web --restart 现场）
 void import(pathToFileURL(cliEntry).href)
     .then((loaded) => {
         process.exitCode = loaded?.exitCode ?? process.exitCode ?? 0;

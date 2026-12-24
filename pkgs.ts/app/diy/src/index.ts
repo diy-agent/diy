@@ -71,7 +71,7 @@ async function main(): Promise<void> {
     }
     const overrides = toOverrides(parsed.input);
 
-    // 数据根 / 端口 / 端口记录：走 diy2 自己的配置裁决（与 `diy2 web` 同一份真源）
+    // 数据根 / 端口 / 端口记录：走 diy2 自己的配置裁决（与 `diy web` 同一份真源）
     const config = await resolveConfig({ moduleDir: import.meta.dirname, mode: 'production', overrides });
 
     // 数据根改名迁移（diy2 `~/.diy2` → diy `~/.diy`，2026-12-23）：与 `diy web` 同一份自动侦测。

@@ -55,7 +55,7 @@
 
 | | 谁来管 | 现状 |
 |---|---|---|
-| **本地落盘**（`<home>/log/trace/*.jsonl`、`diy2 traces inspect`、执行视图） | `capturePlanOf()` —— **恒开** | 永远有全文（界面要能逐行 diff） |
+| **本地落盘**（`<home>/log/trace/*.jsonl`、`diy traces inspect`、执行视图） | `capturePlanOf()` —— **恒开** | 永远有全文（界面要能逐行 diff） |
 | **外送第三方**（OTLP / Langfuse / Logfire） | `contentCapturePlanOf()` —— 三级裁决 | `development`/`test` 开、`production` 关 |
 
 **开关**（只管外送）：标准 semconv 变量 `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`
@@ -160,8 +160,8 @@ rg '"gen_ai.input.messages"' ~/.diy/log/trace/$(date +%F).jsonl | head -1
 开了外部出口时，**发不出去的批次不会丢**（`pkgs.ts/app/diy2-storage/src/spool.ts`）：
 
 - 每次 export 先把**真实的 OTLP 请求体**写到 `<home>/log/trace/spool/`，下游报成功就删、报失败就留；
-- 实例启动时自动补一次；也可以手动 `diy2 traces replay`（不必重启）；
-- `diy2 traces status` 看「推不推 / 推到哪 / 盘上还欠多少批」。
+- 实例启动时自动补一次；也可以手动 `diy traces replay`（不必重启）；
+- `diy traces status` 看「推不推 / 推到哪 / 盘上还欠多少批」。
 
 **装配顺序是隐私边界**：`redact(spool(send))` —— redact 在外。反过来（spool 在外）spool 拿到的
 是**原始** span，盘上就会留一份未脱敏的正文，而「补发」绕过脱敏（实测踩到，

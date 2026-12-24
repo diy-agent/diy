@@ -2,7 +2,7 @@
 //
 // 三处消费，一份声明：
 //   1. **CLI 产物**（src/cli/index.ts）：`web` / `stop` / `port` / `home` 各自把 `configShape`
-//      合并进自己的 input —— 于是 `diy2 web --home X` 与 `diy2 port --home X` 认同一组选项、
+//      合并进自己的 input —— 于是 `diy web --home X` 与 `diy port --home X` 认同一组选项、
 //      同一套校验；
 //   2. **服务端入口**（`build/prod/server/index.mjs`）与 **dev 入口**（server/dev.ts）：
 //      `parseEntryOptions(serverOptions | devOptions, argv, usage)` —— 与 CLI 同一个解析器
@@ -71,7 +71,7 @@ export const configOptions = z.object(configShape);
 
 export type ConfigOptions = z.infer<typeof configOptions>;
 
-/** 服务端入口：`mode` 缺省 production（`diy2 web` / staging 都用它） */
+/** 服务端入口：`mode` 缺省 production（`diy web` / staging 都用它） */
 export const serverOptions = z.object({
     ...configShape,
     mode: z

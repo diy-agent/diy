@@ -183,7 +183,7 @@ export function MaintenanceView() {
                     <div className="text-muted-foreground text-xs">
                         实例的周期性维护活（执行内容清理 / 调试产物清理 / 正文仓滚动淘汰）。按周期自动运行，也能手动起停；
                         系统忙时让路、分片慢慢做（重活在独立子进程里跑）。开关、周期与淘汰参数记在{' '}
-                        <code>~/.diy2/maintenance.json</code>，改完下一次运行即生效；每条任务点「这是啥」看它动哪些表 / 文件与范例
+                        <code>~/.diy/maintenance.json</code>，改完下一次运行即生效；每条任务点「这是啥」看它动哪些表 / 文件与范例
                     </div>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => void load()}>

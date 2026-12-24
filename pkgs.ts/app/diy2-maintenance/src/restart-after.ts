@@ -1,7 +1,7 @@
-// server/restart-after.ts —— **延迟重启**（`diy2 web --after 20` 的执行端）。
+// server/restart-after.ts —— **延迟重启**（`diy web --after 20` 的执行端）。
 //
 // 为什么要在进程内做（2026-12-12 事故）：agent 想在「这一轮结束后」换掉自己所在的实例，
-// 但 `diy2 web --restart` 是**同步**的 —— 它会先杀掉调用者，调用者就再也回不来了。
+// 但 `diy web --restart` 是**同步**的 —— 它会先杀掉调用者，调用者就再也回不来了。
 // 于是有人去外面找了 `launchctl submit`：它默认是 **keepalive**（退出即重跑），
 // 「延迟重启一次」直接变成每 21 秒一轮的重启风暴，5 小时 171 次。
 //
@@ -194,7 +194,7 @@ export async function waitVictimGone(pid: number | null, opts: WaitVictimOptions
  * 先睡 `seconds` 秒，再停旧实例（返回停的结果，给入口打一行日志）。
  *
  * 睡醒第一件事是**确认目标还在、且还是它**：
- *   · 已经被 `diy2 stop` 掉 → 返回 'none'，入口不启动（别把刚停的实例又拉起来）；
+ *   · 已经被 `diy stop` 掉 → 返回 'none'，入口不启动（别把刚停的实例又拉起来）；
  *   · 端口上自报的 pid/home 对不上 → 'mismatch'，入口不启动（pid 可能被复用了）。
  */
 export async function runDelayedRestart(
@@ -231,7 +231,7 @@ export function describeChain(chain: ParentChain): string {
 export function describeLauncher(chain: ParentChain, plan: RestartAfterPlan | null): string {
     const chainText = describeChain(chain);
     if (plan === null) return chainText;
-    return `diy2 web --after ${String(plan.seconds)}s（延迟重启；父链：${chainText}）`;
+    return `diy web --after ${String(plan.seconds)}s（延迟重启；父链：${chainText}）`;
 }
 
 /** 空白压成一个空格 + 超长截断（只用于展示） */

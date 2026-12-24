@@ -15,7 +15,7 @@
 1. 起一个实例（用真库副本，别用生产）：
    ```bash
    cd <diy 仓 worktree>
-   node apps/diy2/bin/diy2 web --home /tmp/diy2-perf-lab --port 5194 --name perf-lab --launch lab
+   node apps/diy2/bin/cli.mjs web --home /tmp/diy2-perf-lab --port 5194 --name perf-lab --launch lab
    ```
 2. 让 dev 把 5194 加进 `build/metrics/targets.json`（label 带 `worktree`），VM 5s 内自动抓。
 3. 打真实请求：用浏览器打开 `http://127.0.0.1:5194/` 几秒，触发 `rooms.list` / `chat.history` 等 RPC。

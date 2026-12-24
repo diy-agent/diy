@@ -1,13 +1,13 @@
 # 实例三态：谁来跑、跑哪份数据、看谁的 UI
 
 > 二次披露：`AGENTS.md` 与知识库只留一行结论，机制细节住这里。
-> 代码真源：`pkgs.ts/app/diy2-runtime/src/runtime-env.ts`（`DIY_ENV` 契约）· `apps/diy2/sha.sh`（入口与数据根）· `diy2 --help` / `apiHelp()`。
+> 代码真源：`pkgs.ts/app/diy2-runtime/src/runtime-env.ts`（`DIY_ENV` 契约）· `apps/diy2/sha.sh`（入口与数据根）· `diy --help` / `apiHelp()`。
 
 ## 一、一份产物，数据根显式给
 
 **一份产物**：`./sha.sh build`（`build/prod`）；`DIY_VARIANT` 只是标签（dev 能力 / 种子缺省 / 实例显示名）。
 
-**数据根只认显式值**：`DIY_HOME`（或 `--home`）。非生产没给 → **报错退出**（不推导、不回落）；生产缺省 diy2 `~/.diy`。路径由入口脚本按 `run/<app>/<label>` 算再传下去：`run/diy2/lab`、`run/diy2/staging`。
+**数据根只认显式值**：`DIY_HOME`（或 `--home`）。非生产没给 → **报错退出**（不推导、不回落）；生产缺省 `~/.diy`。路径由入口脚本按 `run/<app>/<label>` 算再传下去：`run/diy2/lab`、`run/diy2/staging`。
 
 产物与数据分开 ⇒ `./sha.sh clean`（删 `build/`）不会删数据（数据在 `run/`）。
 
@@ -15,13 +15,13 @@
 
 | 入口 | 本质 | 用途 | 数据根 |
 |---|---|---|---|
-| `diy2` CLI | **运维命令**（list / stop / port / home / web / facts / runs / usage / sessions / traces / ops / service） | 生产实例运维 / 看状态 / 知识库只读 | 缺省 `~/.diy`（`--home` 换） |
-| `run_code` 的 `api.*` | 功能面 RPC（`apiHelp()` 全量签名，唯一真源） | 与 diy2 交互的**主面**（任务 / 聊天 / 批次 / 知识…） | 当前实例（`api.info()` 看） |
+| `diy` CLI | **统一命令**（`diy app` 起 Electron 窗口 · `diy web` 起服务 · 运维子命令 list / stop / port / home / web / migrate-home / runs / usage / sessions / traces / ops / service） | 生产实例运维 / 看状态 / 知识库只读 | 缺省 `~/.diy`（`--home` 换） |
+| `run_code` 的 `api.*` | 功能面 RPC（`apiHelp()` 全量签名，唯一真源） | 与 diy 交互的**主面**（任务 / 聊天 / 批次 / 知识…） | 当前实例（`api.info()` 看） |
 | `./sha.sh lab --app diy2` | 开发实例启动器（HMR） | 人看 UI / agent 验证 | `run/diy2/lab` |
 | `./sha.sh preview` | 编译后无 watch 的稳定实例 | 长会话 / 不能被打断的验证 | `run/diy2/<label>` 缺省 lab |
 | `apps/diy2/sha.sh staging` | 验收沙箱（`build/prod`） | 产物态验收 | `run/diy2/staging` |
 
-**旧客户端 `diy` / `./diy.sh` 已删（#73，2026-12）** —— 以它们为口径的文档一律过期。
+**旧命令名 `diy2` 已退休（2026-12-24，统一 `diy`）；diy1 旧客户端 `./diy.sh` 已删（#73，2026-12）** —— 以它们为口径的文档一律过期。
 
 ## 三、起停权限与数据根保护
 

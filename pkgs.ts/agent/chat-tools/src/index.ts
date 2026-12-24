@@ -1,6 +1,6 @@
 // tools/index.ts —— 房间的工具装配。
 //
-// 分工（2026-11-21 收口，见 ~/.diy2/docs-archive/plans/2026-11-21-diy1-gap-review.md）：
+// 分工（2026-11-21 收口，见 ~/.diy/docs-archive/plans/2026-11-21-diy1-gap-review.md）：
 //   · **语义归内核**：read / write / edit 来自 `@diy-agent/tools::buildTools`，
 //     bash / pwsh 来自 `@diy-agent/tools::makeShellTool` —— 续读窗口、原子写、unified diff、
 //     字符归一匹配、输出上限、超时杀组、结果头只有一份实现。

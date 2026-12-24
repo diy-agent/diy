@@ -27,7 +27,7 @@
 { "publicKey": "pk-lf-…", "secretKey": "sk-lf-…", "host": "https://jp.cloud.langfuse.com" }
 ```
 
-填完直接 `diy2 traces probe`。**为什么还要这一档**：环境变量只对「自己 export 过的那棵
+填完直接 `diy traces probe`。**为什么还要这一档**：环境变量只对「自己 export 过的那棵
 进程树」可见 —— 换个 shell、别的终端、一个已经跑着的实例就都没了；而 secret 又不该进
 argv / shell history。文件是第三个位置：改一次全局生效（与 `<home>/logfire.json` 同体例）。
 
@@ -131,12 +131,12 @@ Langfuse 的 trace 列表里只能看到「有一轮、多久」，看不出「�
 
 ```bash
 # ① 配置对不对：一条命令看算出来的地址与认证头来源
-diy2 traces status
+diy traces status
 #   { otlp: "https://jp.cloud.langfuse.com/api/public/otel/v1/traces", auth: "langfuse", pending: 0, … }
 
 # ② 出本机不丢：断网时批次留在 spool，恢复后自动补
 ls <home>/log/trace/spool/            # 断网期间的批次
-diy2 traces replay                    # 手动补（启动时也会自动补一次）
+diy traces replay                    # 手动补（启动时也会自动补一次）
 
 # ③ 到了没到：Langfuse 后台 Traces 页按 sessionId 过滤
 #    会话 id = 房间 id（`gen_ai.conversation.id`），把它贴进筛选框
@@ -173,8 +173,8 @@ diy2 traces replay                    # 手动补（启动时也会自动补一�
 - **配了几个就推几个**，去重按 endpoint（同地址不重复推）
 - 每条出口**各自一个队列、各自一个 spool 目录**（`spool/<名字>/`）—— 这是「一个后端挂了
   不能拖累另一个」的关键：共用队列的话，一个后端卡住会把批次积压到所有人的队列里
-- `diy2 traces status` 逐条列出（端点 + 认证来源 + **各自的**待补发数）
-- `diy2 traces replay` 各补各的；一个后端恢复不会去动别的后端的积压
+- `diy traces status` 逐条列出（端点 + 认证来源 + **各自的**待补发数）
+- `diy traces replay` 各补各的；一个后端恢复不会去动别的后端的积压
 
 真机验证过（lab，一个真 Langfuse + 一个故意不可达的端点）：跑一轮后进程没崩，
 `spool/langfuse/` 空、`spool/logfire/` 积压 2 批；把后者改成可达地址后 `replay`
@@ -214,5 +214,5 @@ usage 里只有 total input，扣不了 cache 折扣，别把这个数当「精�
   名字 / 信号（traces / logs）/ 端点 / 正常或已挂起 + 原因 + 挂起时刻。
 - **重要性**：外送出口属**监控类**（`importance: 'monitor'`）—— 挂起**不通知用户**（提示优先级 N3），
   只在服务处显示。以后接别的外部服务按同一套：先判永久 / 暂态，再按种类决定要不要叫人。
-- 挂起前积压的 spool 批次**留着**（升级套餐后 `diy2 traces replay` 可补）；启动时的自动补发按出口子目录走
+- 挂起前积压的 spool 批次**留着**（升级套餐后 `diy traces replay` 可补）；启动时的自动补发按出口子目录走
   （以前扫的是 spool 根目录，多出口后一直没扫到 —— 同批修掉）。

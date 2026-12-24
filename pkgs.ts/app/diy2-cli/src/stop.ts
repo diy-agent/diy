@@ -1,7 +1,7 @@
 // src/cli/stop.ts —— 停一个进程（SIGTERM → 等 → SIGKILL）。
 //
 // 单独一个文件的理由只有一个：**断开循环依赖**。`instance.ts`（命令树）与 `web.ts`
-// （进程生命周期）都要用它，而 web.ts 又要被 instance.ts 引用（`diy2 web` 是顶层命令）——
+// （进程生命周期）都要用它，而 web.ts 又要被 instance.ts 引用（`diy web` 是顶层命令）——
 // 放在任一侧都会成环（实测：instance 顶层求值时 webProcedure 还在 TDZ 里）。
 // 判据：谁都不依赖、只被两边 import 的东西，单独成模块。
 

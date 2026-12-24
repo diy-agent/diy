@@ -2,7 +2,7 @@
 //
 // 为什么要有（2026-12-18 用户）：「sqlite3 命令在用户机器上不一定有，所以需要提供一个
 // code api 专门 read db，这样如果没提供的 API，可以方便自己 sql 检索，甚至修复问题」。
-// 没有现成 RPC 时，模型应该能用一条 SQL 直接查 `~/.diy2/diy2.db`（chat_entries /
+// 没有现成 RPC 时，模型应该能用一条 SQL 直接查 `~/.diy/diy2.db`（chat_entries /
 // agent_session_messages / work_units / work_batches …），而不是 bash 拼 CLI。
 //
 // ── 三道护栏（缺一条就变成「任意 SQL 写库」的后门）──

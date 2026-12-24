@@ -1,11 +1,11 @@
-// server/index.ts —— **生产入口**（也是 `diy2 web` 拉起的那个产物）。
+// server/index.ts —— **生产入口**（也是 `diy web` 拉起的那个产物）。
 //
 // 只做编排，不含领域逻辑、不含路由：
 //   读参数（diy2-runtime 的 options 声明 + config 裁决） → 装配（./app） → 监听 127.0.0.1
 //   → 落 app.port（下次沿用的端口）+ 注册表 → 优雅退出。
 //
 // 「import 即 listen」在这里是**有意**的：这个文件就是可执行入口（node build/prod/server/index.mjs
-// / `diy2 web` 的子进程），而装配逻辑已经从模块顶层搬进 createDiy2App —— 想复用 handler 的
+// / `diy web` 的子进程），而装配逻辑已经从模块顶层搬进 createDiy2App —— 想复用 handler 的
 // 调用方（dev）用 ./app，不需要也不应该 import 本文件。
 //
 // 参数面：**argv 是唯一输入**（不读 `DIY2_*` 环境变量，见 ./config 的文件头）。
@@ -54,7 +54,7 @@ if (process.argv.includes(MAINTENANCE_WORKER_FLAG)) {
 }
 
 // ── 延迟重启的执行端（2026-12-12）──────────────────────────────
-// `diy2 web --after 20` 派出来的就是本进程：先睡 20 秒，再停掉旧实例，然后**照常启动**
+// `diy web --after 20` 派出来的就是本进程：先睡 20 秒，再停掉旧实例，然后**照常启动**
 // 当新实例。必须在读参数 / 装配之前分流 —— 两个 helper 参数要从 argv 里摘掉，
 // 否则服务端的选项解析器不认识它们（见 ./restart-after 的文件头，为什么不用 launchd）。
 let entryArgv = process.argv.slice(2);
@@ -71,7 +71,7 @@ try {
         console.log(`[diy2:boot] 延迟重启：${String(plan.seconds)}s 后接管${who}`);
         const outcome = await runDelayedRestart(plan);
         if (outcome === 'none') {
-            // 睡醒发现目标已经不在了（多半是这期间有人 `diy2 stop`）：按「重启」语义收手，
+            // 睡醒发现目标已经不在了（多半是这期间有人 `diy stop`）：按「重启」语义收手，
             // 别把一个刚被停掉的实例又拉起来。
             console.log('[diy2:boot] 旧实例已不在（被停掉了？）—— 不自动起新实例，退出');
             process.exit(0);
@@ -80,7 +80,7 @@ try {
             // 端口上自报的 pid/home 跟派单时对不上：pid 可能已被系统复用。
             // 宁可这次不重启，也不误杀别人的进程。
             console.log(
-                '[diy2:boot] 无法确认旧实例身份（端口自报的 pid/home 对不上）—— 放弃自动重启；确认后手动 diy2 web --restart',
+                '[diy2:boot] 无法确认旧实例身份（端口自报的 pid/home 对不上）—— 放弃自动重启；确认后手动 diy web --restart',
             );
             process.exit(0);
         }
@@ -150,7 +150,7 @@ const chain = await snapshotChain();
 const parentCommand = chain.hops[0]?.command;
 // `--after` 派出的进程在睡醒时父 CLI 早已退出（父链会显示成 launchd）—— 启动史里记真实原因，
 // 否则过几天没人能从 boot.jsonl 看出「这次是谁拉起来的」。
-const launchVia = restartPlan === null ? parentCommand : `diy2 web --after ${String(restartPlan.seconds)}s（延迟重启）`;
+const launchVia = restartPlan === null ? parentCommand : `diy web --after ${String(restartPlan.seconds)}s（延迟重启）`;
 const recorded = await recordBoot(config.home, {
     at: Date.now(),
     pid: process.pid,
@@ -168,7 +168,7 @@ if (storm.count >= STORM_WARN_COUNT) {
     const line = `启动风暴：最近 ${String(minutes)} 分钟已启动 ${String(storm.count)} 次${uptime}`;
     const hint =
         '有外部 keepalive 在循环拉起（launchd job / 定时任务 / while 循环）——' +
-        '`diy2 ops health` 会列出可疑 label；先拆它，别继续重启';
+        '`diy ops health` 会列出可疑 label；先拆它，别继续重启';
     if (storm.count >= STORM_BAD_COUNT) boot.error(`${line}｜${hint}`);
     else boot.warn(`${line}｜${hint}`);
 }
@@ -213,7 +213,7 @@ if (tracing.spoolDir !== undefined) {
         home: config.home,
         log: (message, detail) => boot.info(message, { ...detail, spool: tracing.spoolDir }),
     }).then((result) => {
-        // 一句话说清「补了多少、还剩多少」—— 剩下的会在下次启动或 `diy2 traces replay` 时再试
+        // 一句话说清「补了多少、还剩多少」—— 剩下的会在下次启动或 `diy traces replay` 时再试
         if (result.sent > 0 || result.kept > 0) {
             boot.info('离线 span 补发', { sent: result.sent, kept: result.kept, bytes: result.bytes });
         }
@@ -336,7 +336,7 @@ async function alreadyRunning(): Promise<number | null> {
         if (result.kind === 'mine') return port;
         if (result.kind === 'other') {
             boot.error(`端口 ${port} 被**另一个数据根**的实例占着`, { port, otherHome: result.info?.home ?? null });
-            boot.error('换端口：--port 0（或 --port <n>），或先 diy2 stop');
+            boot.error('换端口：--port 0（或 --port <n>），或先 diy stop');
             process.exit(1);
         }
     }
@@ -351,7 +351,7 @@ const fatal = (error: Error): never => {
 const reused = await alreadyRunning();
 if (reused !== null) {
     boot.info(`这个数据根已有实例在监听 http://127.0.0.1:${reused}`, { home: config.home });
-    boot.info('要重启：先 `diy2 stop`（或 `diy2 web --restart`），不要直接起第二个进程');
+    boot.info('要重启：先 `diy stop`（或 `diy web --restart`），不要直接起第二个进程');
     await appLog.shutdown();
     await tracing.shutdown();
     process.exit(0);
@@ -362,7 +362,7 @@ if (reused !== null) {
 function badStartup(error: NodeJS.ErrnoException): never {
     if (error.code === 'EADDRINUSE') {
         boot.error(`端口 ${config.port} 已被占用`, { home: config.home });
-        boot.error('换端口：--port 0（内核分配）/ --port <n>；或先 diy2 stop');
+        boot.error('换端口：--port 0（内核分配）/ --port <n>；或先 diy stop');
         process.exit(1);
     }
     return fatal(error);
