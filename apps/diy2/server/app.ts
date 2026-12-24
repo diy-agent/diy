@@ -144,6 +144,7 @@ import {
     batchFlowView,
     batchesContextText,
     defaultFlowsConfig,
+    flowResetsOnTypeChange,
     rejectFlowState,
     statusWithFlow,
     sourceQuotesOf,
@@ -4779,11 +4780,18 @@ export async function createDiy2App(opts: {
                     }),
                     save: async ({ input }) => {
                         assertBatchType(input.type);
+                        const current = input.batchId === undefined ? undefined : await store.batchOf(input.id, input.batchId);
+                        // 批 22 / u85：换到另一个 flow 模板时清掉旧打勾（按 step id 继承会错序）
+                        const resetFlow =
+                            current !== undefined &&
+                            input.type !== undefined &&
+                            flowResetsOnTypeChange(flowsConfig, current.type, input.type);
                         const batch = await store.saveBatch({
                             taskId: input.id,
                             ...(input.batchId === undefined ? {} : { id: input.batchId }),
                             ...(input.title === undefined ? {} : { title: input.title }),
                             ...(input.type === undefined ? {} : { type: input.type }),
+                            ...(resetFlow ? { flow: null } : {}),
                             ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                             ...(input.plan === undefined ? {} : { plan: input.plan }),
                             ...(input.git === undefined ? {} : { git: input.git }),
@@ -4890,11 +4898,18 @@ export async function createDiy2App(opts: {
                 },
                 upsert: async ({ input }) => {
                     assertBatchType(input.type);
+                    const current = input.batch === undefined ? undefined : await store.batchOf(input.id, input.batch);
+                    // 批 22 / u85：换到另一个 flow 模板时清掉旧打勾（按 step id 继承会错序）
+                    const resetFlow =
+                        current !== undefined &&
+                        input.type !== undefined &&
+                        flowResetsOnTypeChange(flowsConfig, current.type, input.type);
                     const batch = await store.saveBatch({
                         taskId: input.id,
                         ...(input.batch === undefined ? {} : { id: input.batch }),
                         ...(input.title === undefined ? {} : { title: input.title }),
                         ...(input.type === undefined ? {} : { type: input.type }),
+                        ...(resetFlow ? { flow: null } : {}),
                         ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined

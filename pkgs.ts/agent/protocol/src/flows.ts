@@ -50,6 +50,8 @@ export interface FlowsConfig {
 export interface FlowStepState {
     done: boolean;
     at?: number;
+    /** 不适用（跳过）：不再算「未完成」、不挡验收（批 22 / u85）；与 done 互斥 */
+    skipped?: boolean;
 }
 
 /**
@@ -80,7 +82,9 @@ export interface BatchFlowStepView {
     title: string;
     hint?: string;
     done: boolean;
-    /** 打勾时刻；没打勾 = null */
+    /** 不适用（跳过）：与 done 互斥（批 22 / u85） */
+    skipped?: boolean;
+    /** 打勾 / 标不适用的时刻；没标 = null */
     at: number | null;
 }
 
@@ -280,25 +284,34 @@ export function batchFlowView(config: FlowsConfig | undefined | null, batch: Bat
             total: 0,
         };
     }
-    const stateOf = (stepId: string): { done: boolean; at: number | null } => {
+    const stateOf = (stepId: string): { done: boolean; skipped: boolean; at: number | null } => {
         const state = batch.flow?.steps?.[stepId];
-        if (state?.done !== true) return { done: false, at: null };
-        return { done: true, at: typeof state.at === 'number' ? state.at : null };
+        if (state?.skipped === true) {
+            return { done: false, skipped: true, at: typeof state.at === 'number' ? state.at : null };
+        }
+        if (state?.done !== true) return { done: false, skipped: false, at: null };
+        return { done: true, skipped: false, at: typeof state.at === 'number' ? state.at : null };
     };
-    const steps: BatchFlowStepView[] = (flowDef?.steps ?? []).map((step) => ({
-        id: step.id,
-        title: step.title,
-        ...(step.hint === undefined ? {} : { hint: step.hint }),
-        ...stateOf(step.id),
-    }));
-    const doneCount = steps.filter((step) => step.done).length;
-    const current = steps.find((step) => !step.done)?.id ?? null;
+    const steps: BatchFlowStepView[] = (flowDef?.steps ?? []).map((step) => {
+        const state = stateOf(step.id);
+        return {
+            id: step.id,
+            title: step.title,
+            ...(step.hint === undefined ? {} : { hint: step.hint }),
+            done: state.done,
+            ...(state.skipped ? { skipped: true } : {}),
+            at: state.at,
+        };
+    });
+    const resolved = (step: BatchFlowStepView): boolean => step.done || step.skipped === true;
+    const doneCount = steps.filter(resolved).length;
+    const current = steps.find((step) => !resolved(step))?.id ?? null;
     return {
         type: typeDef === undefined ? { id: typeId ?? '', name: typeId ?? '' } : { id: typeDef.id, name: typeDef.name },
         flow: flowDef === undefined ? null : { id: flowDef.id, name: flowDef.name },
         steps,
         current,
-        done: flowDef === undefined || steps.every((step) => step.done),
+        done: flowDef === undefined || steps.every(resolved),
         doneCount,
         total: steps.length,
         ...(batch.flow?.reject === undefined ? {} : { reject: batch.flow.reject }),
@@ -338,7 +351,19 @@ export function statusWithFlow(status: BatchStatus, view: BatchFlowView): BatchS
 }
 
 /**
- * 验收闸门的 flow 判据：有 flow 且没全 done → 返回人话错误（差哪几步）；否则 `undefined`。
+ * 验收闸门还差哪些步骤（`flowGateError` / 验收按钮 / 闸门共用一份）：
+ *   · 已完成 / 不适用（skipped）→ 不算；
+ *   · 末步留给「人点验收」本身（`acceptBatch` 通过后会自动把它补勾）→ 不算，
+ *     否则末步「人验收完成」会把自己挡在验收闸门之外（批 22 / u85）。
+ */
+export function gatePendingSteps(view: BatchFlowView): BatchFlowStepView[] {
+    if (view.flow === null) return [];
+    const lastIndex = view.steps.length - 1;
+    return view.steps.filter((step, index) => index < lastIndex && !step.done && step.skipped !== true);
+}
+
+/**
+ * 验收闸门的 flow 判据：有 flow 且还有要补的步骤 → 返回人话错误（差哪几步）；否则 `undefined`。
  * 无 flow（旧批 type NULL / 普通聊天类型 / 找不到模板）→ 不挡验收。
  */
 export function flowGateError(
@@ -346,8 +371,9 @@ export function flowGateError(
     batch: BatchFlowFacts & { readonly id?: string },
 ): string | undefined {
     const view = batchFlowView(config, batch);
-    if (view.flow === null || view.done) return undefined;
-    const pending = view.steps.filter((step) => !step.done).map((step) => step.title);
+    if (view.flow === null) return undefined;
+    const pending = gatePendingSteps(view).map((step) => step.title);
+    if (pending.length === 0) return undefined;
     return `flow 还没走完：${pending.join('、')}`;
 }
 
@@ -362,6 +388,20 @@ export function nextFlowState(
     if (done) steps[stepId] = { done: true, at };
     else delete steps[stepId];
     // 最近打回记录原样保留（推进步骤不清掉它）
+    return { ...(current?.reject === undefined ? {} : { reject: current.reject }), steps };
+}
+
+/**
+ * 把当前步标「不适用 / 跳过」（批 22 / u85；工具 `batch action=skip` 用）：
+ * 不适用步骤不再算「未完成」、不挡验收（`gatePendingSteps` 不看它）；与 done 互斥。
+ */
+export function skipFlowState(
+    current: BatchFlowState | null | undefined,
+    stepId: string,
+    at: number,
+): BatchFlowState {
+    const steps = { ...(current?.steps ?? {}) };
+    steps[stepId] = { done: false, skipped: true, at };
     return { ...(current?.reject === undefined ? {} : { reject: current.reject }), steps };
 }
 
@@ -432,4 +472,26 @@ export function batchTypeOf(
 ): BatchTypeDef | undefined {
     if (!typeId) return undefined;
     return config?.types.find((type) => type.id === typeId);
+}
+
+/** 类型绑定的 flow 模板 id（无类型 / 找不到 / 无 flow = null） */
+export function flowIdOfBatchType(
+    config: FlowsConfig | undefined | null,
+    typeId: string | null | undefined,
+): string | null {
+    return batchTypeOf(config, typeId)?.flowId ?? null;
+}
+
+/**
+ * 换批次类型时旧 flow 勾选要不要清掉（批 22 / u85）：
+ * 换到另一个 flow 模板（或无 flow）就清 —— 只存打勾态按 step id 对，id 撞名会把旧流程的勾
+ * 误继承成错序状态（2026-12-24 批 23 真遇到：dev/verify 被带过来、current 退回 req）。
+ */
+export function flowResetsOnTypeChange(
+    config: FlowsConfig | undefined | null,
+    prevType: string | null | undefined,
+    nextType: string | null | undefined,
+): boolean {
+    if (prevType === nextType) return false;
+    return flowIdOfBatchType(config, prevType) !== flowIdOfBatchType(config, nextType);
 }

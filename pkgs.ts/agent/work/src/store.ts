@@ -6,7 +6,7 @@
 import type { DbWriter } from '@diy-agent/sqlite';
 import type { BatchFlowState, FlowsConfig } from '@diy-agent/protocol';
 
-import { flowGateError, deriveBatchStatus as deriveBatchStatusOf } from './flows.js';
+import { batchFlowView, flowGateError, deriveBatchStatus as deriveBatchStatusOf, nextFlowState } from './flows.js';
 import type { FlowRejectRecord } from './flows.js';
 
 /**
@@ -563,10 +563,13 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         const steps: BatchFlowState['steps'] = {};
         for (const [stepId, stateRaw] of Object.entries(stepsRaw as Record<string, unknown>)) {
             if (typeof stateRaw !== 'object' || stateRaw === null) continue;
-            const state = stateRaw as { done?: unknown; at?: unknown };
-            if (state.done !== true) continue;
+            const state = stateRaw as { done?: unknown; skipped?: unknown; at?: unknown };
+            const skipped = state.skipped === true;
+            const done = !skipped && state.done === true;
+            if (!done && !skipped) continue;
             steps[stepId] = {
-                done: true,
+                done,
+                ...(skipped ? { skipped: true } : {}),
                 ...(typeof state.at === 'number' ? { at: state.at } : {}),
             };
         }
@@ -771,6 +774,16 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         if (flowError !== undefined) {
             throw new Error(`批 ${batch.id} ${flowError}——flow 步骤全 done 后才能验收`);
         }
+        // 批 22 / u85：验收闸门不看末步（「末步人验收完成」不能把自己挡在闸门外）——
+        // 人点验收通过后，把没标完成的末步一并补勾，flow 收口。
+        const view = batchFlowView(flows, batch);
+        let acceptedFlow = batch.flow;
+        if (view.flow !== null && view.steps.length > 0) {
+            const lastStep = view.steps[view.steps.length - 1]!;
+            if (!lastStep.done && lastStep.skipped !== true) {
+                acceptedFlow = nextFlowState(batch.flow, lastStep.id, true, Date.now());
+            }
+        }
         const closed: string[] = [];
         for (const requirementId of batch.requirements) {
             const requirement = readRequirement(taskId, requirementId);
@@ -778,7 +791,12 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             writeRequirement({ ...requirement, status: 'closed' });
             closed.push(requirementId);
         }
-        const next = writeBatch({ taskId, id: batch.id, closedAt: Date.now() });
+        const next = writeBatch({
+            taskId,
+            id: batch.id,
+            closedAt: Date.now(),
+            ...(acceptedFlow === batch.flow ? {} : { flow: acceptedFlow }),
+        });
         return { batch: next, closed };
     };
 
