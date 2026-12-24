@@ -21,6 +21,28 @@ function stepsOf(flow: FlowDef | undefined): StepDraft[] {
     return (flow?.steps ?? []).map((step) => ({ id: step.id, title: step.title, hint: step.hint ?? '' }));
 }
 
+/**
+ * 选完一个 flow 后各编辑字段该是什么（纯函数：mount 的 useEffect 也能直接用，
+ * 不必闭包依赖组件里的 `pick` —— 之前用 eslint-disable 压 exhaustive-deps，
+ * react-compiler 构建告警直接红；抽成纯函数后无依赖可漏）。
+ */
+function pickState(next: FlowCatalog, want: string | undefined, create: boolean): {
+    creating: boolean;
+    selectedId: string | undefined;
+    name: string;
+    formId: string;
+    steps: StepDraft[];
+} {
+    const target = create ? undefined : next.flows.find((flow) => flow.id === want) ?? next.flows[0];
+    return {
+        creating: create,
+        selectedId: target?.id,
+        name: target?.name ?? '',
+        formId: target?.formId ?? next.workForms[0]?.id ?? 'dev',
+        steps: create ? [{ id: 'step-1', title: '', hint: '' }] : stepsOf(target),
+    };
+}
+
 export function FlowTemplatesView(): React.JSX.Element {
     const [catalog, setCatalog] = React.useState<FlowCatalog | null>(null);
     const [selectedId, setSelectedId] = React.useState<string | undefined>(undefined);
@@ -33,15 +55,18 @@ export function FlowTemplatesView(): React.JSX.Element {
     const [newFormName, setNewFormName] = React.useState('');
     const [renamingForm, setRenamingForm] = React.useState<{ id: string; name: string } | null>(null);
 
-    const pick = (next: FlowCatalog, want: string | undefined, create = false): void => {
+    const applyPick = (next: FlowCatalog, picked: ReturnType<typeof pickState>): void => {
         setCatalog(next);
-        setCreating(create);
-        const target = create ? undefined : next.flows.find((flow) => flow.id === want) ?? next.flows[0];
-        setSelectedId(target?.id);
-        setName(target?.name ?? '');
-        setFormId(target?.formId ?? next.workForms[0]?.id ?? 'dev');
-        setSteps(create ? [{ id: 'step-1', title: '', hint: '' }] : stepsOf(target));
+        setCreating(picked.creating);
+        setSelectedId(picked.selectedId);
+        setName(picked.name);
+        setFormId(picked.formId);
+        setSteps(picked.steps);
         setNote(undefined);
+    };
+
+    const pick = (next: FlowCatalog, want: string | undefined, create = false): void => {
+        applyPick(next, pickState(next, want, create));
     };
 
     React.useEffect(() => {
@@ -50,14 +75,21 @@ export function FlowTemplatesView(): React.JSX.Element {
         if (api === undefined) return;
         void api.list().then(
             (next) => {
-                if (alive) pick(next, undefined);
+                if (!alive) return;
+                const picked = pickState(next, undefined, false);
+                setCatalog(next);
+                setCreating(picked.creating);
+                setSelectedId(picked.selectedId);
+                setName(picked.name);
+                setFormId(picked.formId);
+                setSteps(picked.steps);
+                setNote(undefined);
             },
             () => undefined,
         );
         return () => {
             alive = false;
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const run = (promise: Promise<FlowCatalog>, pickId?: string, create = false, ok?: string): void => {
