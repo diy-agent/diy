@@ -62,6 +62,7 @@ import {
 } from '@diy-agent/diy2-runtime';
 import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy2-runtime';
 import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } from './wait-bus';
+import { backfillFlowTaskLevel, type FlowBackfillDb } from './flow-backfill';
 import type { RecentSpanEntry } from '@diy-agent/diy2-observability';
 import { configureSlowLog, startLoopLag, timed, timedAsync, type LoopLagMonitor } from '@diy-agent/diy2-observability';
 import { startCpuProfileWatch, type CpuProfileWatch } from '@diy-agent/diy2-observability';
@@ -188,6 +189,7 @@ import type {
     Author,
     BatchFlowView,
     FlowCatalog,
+    FlowEventRecord,
     Bot,
     BotRow,
     BotPhase,
@@ -460,92 +462,18 @@ let flowsConfig: FlowCatalog = defaultFlowCatalog();
  * 状态也在这里接上 flow —— store 只按需求算（它不认识 flow 配置），
  * flow 没走完的「待验收」落回「进行中」（批卡 / RPC / 筛选同一份）。
  */
-function attachFlowView(batch: BatchRecord, taskFlowId: string | null): BatchRecord & { flowView: BatchFlowView } {
-    const flowView = batchFlowView(flowsConfig, taskFlowId, batch.flow);
+function attachFlowView(
+    batch: BatchRecord,
+    taskFlowId: string | null,
+    events?: readonly FlowEventRecord[],
+): BatchRecord & { flowView: BatchFlowView } {
+    const flowView = batchFlowView(
+        flowsConfig,
+        taskFlowId,
+        batch.flow,
+        events === undefined ? undefined : events.filter((event) => event.batchId === batch.id),
+    );
     return { ...batch, status: statusWithFlow(batch.status, flowView), flowView };
-}
-
-/**
- * 批 24 一次性回填（幂等，标记在 `work_backfill` 表）：迁移 143 之后、类型退役：
- *   ① 项目 work_form_id 为空 → 取 catalog 第一个工作形式；
- *   ② 任务 flow_id 为空 → 取最近一条非 chat 批的 type，按旧 flows.json 的 types 映射到 flowId
- *      （映射不到 = 保留普通聊天，不回退更早批）；
- *   ③ 有 flow 的任务的批：旧打勾态 → `{ current }`（第一个未 done 且未 skipped 的阶段；异流在办批待评估）；
- *      无 flow（普通聊天）的任务的批：flow 置 null（彻底不显示，库保留）；
- *   ④ 删掉 `work_batches.type` 列（类型退役）；写标记。
- */
-async function backfillFlowTaskLevel(home: string): Promise<void> {
-    if (store === undefined) return;
-    const existsTable = async (name: string): Promise<boolean> => {
-        const row = (await store.db.prepare("SELECT 1 AS hit FROM sqlite_master WHERE type='table' AND name = ?").get(name)) as unknown;
-        return row !== undefined && row !== null;
-    };
-    if (!(await existsTable('work_backfill'))) return;
-    const marker = await store.db.prepare("SELECT 1 AS hit FROM work_backfill WHERE id = 'flow-task-level'").get();
-    const legacyRaw = await readLegacyFlows(home);
-    const typeMap = legacyRaw === undefined ? new Map<string, string | null>() : legacyTypeToFlowMap(legacyRaw);
-    const legacyStateOf = (raw: unknown): Record<string, { done?: boolean; skipped?: boolean }> | null => {
-        if (typeof raw !== 'string' || raw.trim() === '') return null;
-        try {
-            const parsed = JSON.parse(raw) as { steps?: unknown };
-            const steps = parsed?.steps;
-            return typeof steps === 'object' && steps !== null && !Array.isArray(steps)
-                ? (steps as Record<string, { done?: boolean; skipped?: boolean }>)
-                : null;
-        } catch {
-            return null;
-        }
-    };
-    if (marker === undefined || marker === null) {
-        const defaultForm = flowsConfig.workForms[0]?.id ?? null;
-        if (defaultForm !== null) {
-            await store.db.prepare('UPDATE work_projects SET work_form_id = ? WHERE work_form_id IS NULL').run(defaultForm);
-        }
-        const tasks = (await store.db.prepare('SELECT id FROM work_tasks').all()) as Array<{ id: string }>;
-        for (const task of tasks) {
-            const rows = (await store.db
-                .prepare('SELECT id, type, closed_at, flow FROM work_batches WHERE task_id = ? ORDER BY updated_at DESC, id DESC')
-                .all(task.id)) as Array<{ id: string; type: string | null; closed_at: number | null; flow: string | null }>;
-            let flowId: string | null = null;
-            const firstTyped = rows.find((row) => row.type !== null && row.type !== '' && row.type !== 'chat');
-            if (firstTyped !== undefined) {
-                const mapped = typeMap.get(firstTyped.type ?? '') ?? null;
-                if (mapped !== null && flowsConfig.flows.some((flow) => flow.id === mapped)) flowId = mapped;
-            }
-            if (flowId !== null) {
-                await store.db.prepare('UPDATE work_tasks SET flow_id = ? WHERE id = ? AND flow_id IS NULL').run(flowId, task.id);
-            }
-            const flowDef = flowId === null ? undefined : flowsConfig.flows.find((flow) => flow.id === flowId);
-            for (const row of rows) {
-                let current: string | null = null;
-                if (flowDef !== undefined) {
-                    const mapped = row.type ? typeMap.get(row.type) ?? null : null;
-                    const terminal = row.closed_at !== null;
-                    if (!terminal && mapped !== null && mapped !== flowDef.id) {
-                        current = ASSESS_STAGE; // 异流在办批 → 待评估
-                    } else {
-                        const steps = legacyStateOf(row.flow) ?? {};
-                        current =
-                            flowDef.steps.find((step) => steps[step.id]?.done !== true && steps[step.id]?.skipped !== true)?.id ??
-                            null;
-                    }
-                }
-                await store.db
-                    .prepare('UPDATE work_batches SET flow = ? WHERE task_id = ? AND id = ?')
-                    .run(flowDef === undefined ? null : JSON.stringify({ current }), task.id, row.id);
-            }
-        }
-        await store.db.prepare("INSERT OR REPLACE INTO work_backfill (id, at) VALUES ('flow-task-level', ?)").run(Date.now());
-    }
-    // 类型退役：有 work_backfill 标记之后删 type 列（幂等；列不在就跳过）
-    const cols = (await store.db.prepare('PRAGMA table_info(work_batches)').all()) as Array<{ name: string }>;
-    if (cols.some((col) => col.name === 'type')) {
-        try {
-            await store.db.prepare('ALTER TABLE work_batches DROP COLUMN type').run();
-        } catch {
-            /* 老 SQLite 不支持 DROP COLUMN：留着空列也无碍（代码不再读写它） */
-        }
-    }
 }
 
 /** 把自定义 loop 模式同步进进程内策略表（内置 open / dev-review 不动） */
@@ -3079,7 +3007,9 @@ export async function createDiy2App(opts: {
         throw error;
     }
     // 批 24：任务级工作流一次性回填（老 type → task.flow_id / 批打勾态 → current / 删 type 列；幂等）
-    await bootStageAsync('backfillFlowTaskLevel', () => backfillFlowTaskLevel(config.home));
+    await bootStageAsync('backfillFlowTaskLevel', () =>
+        backfillFlowTaskLevel(store.db as unknown as FlowBackfillDb, { home: config.home, catalog: flowsConfig }),
+    );
 
     /*
      * 启动时先探一次写锁（用户 2026-12-10 选 wal+holder）：**先说清，而不是撞到才说**。
@@ -3114,11 +3044,13 @@ export async function createDiy2App(opts: {
      * 各传一处会在「批内成员算不算候选」这类事上分叉，而人看界面时恰恰在核对
      * 「模型读到的和我看到的是不是同一份」（2026-12-09 / 2026-12-13）。
      */
-   const taskFlowIdOf = async (taskId: string): Promise<string | null> => (await store.taskOf(taskId))?.flowId ?? null;
-    const withFlowFor = async (taskId: string, batch: BatchRecord) => attachFlowView(batch, await taskFlowIdOf(taskId));
+    const taskFlowIdOf = async (taskId: string): Promise<string | null> => (await store.taskOf(taskId))?.flowId ?? null;
+    const withFlowFor = async (taskId: string, batch: BatchRecord) =>
+        attachFlowView(batch, await taskFlowIdOf(taskId), await store.listFlowEvents(taskId));
     const withFlowList = async (taskId: string, batches: BatchRecord[]) => {
         const fid = await taskFlowIdOf(taskId);
-        return batches.map((batch) => attachFlowView(batch, fid));
+        const events = await store.listFlowEvents(taskId);
+        return batches.map((batch) => attachFlowView(batch, fid, events));
     };
     /** 模板改版后：绑这条流的任务里，在办批按需置待评估（structural = 步骤结构变了；否则只处理 current 失效） */
     const reassessBatchesOfFlow = async (flowId: string, reason: string, structural: boolean): Promise<void> => {
@@ -3205,7 +3137,7 @@ export async function createDiy2App(opts: {
             by: 'human',
             ...(opts.reason === undefined || opts.reason === '' ? {} : { reason: opts.reason }),
         });
-        return attachFlowView(updated, taskFlowId);
+        return attachFlowView(updated, taskFlowId, await store.listFlowEvents(taskId));
     };
 
 
@@ -5051,7 +4983,7 @@ export async function createDiy2App(opts: {
                                       })),
                                   }),
                         });
-                        return { ok: true, batch: attachFlowView(batch, taskFlowId) };
+                        return { ok: true, batch: await withFlowFor(input.id, batch) };
                     },
                     remove: async ({ input }) => ({
                         ok: true,
@@ -5171,7 +5103,7 @@ export async function createDiy2App(opts: {
                               }),
                         ...(input.git === undefined ? {} : { git: input.git }),
                     });
-                    return { ok: true, batch: attachFlowView(batch, taskFlowId) };
+                    return { ok: true, batch: await withFlowFor(input.id, batch) };
                 },
                 accept: async ({ input }) => {
                     const result = await store.acceptBatch(input.id, input.batch, {

@@ -2624,6 +2624,7 @@ export class BotRuntime {
         const catalog = this.deps.catalog?.();
         const task = await this.deps.store.taskOf(this.id);
         const taskFlowId = task?.flowId ?? null;
+        const flowEvents = await this.deps.store.listFlowEvents(this.id);
         this.taskFlowIdCache = taskFlowId;
         // 批 24：批状态接上 task.flowId（flow 没走完 → 进行中）—— 上下文与提醒看同一份
         const batches = rawBatches.map((batch) => {
@@ -2635,6 +2636,7 @@ export class BotRuntime {
             batches,
             ...(catalog === undefined ? {} : { catalog }),
             taskFlowId,
+            flowEvents,
         };
         this.requirementsHintCache = envelopeHint(
             this.remindMode,

@@ -120,6 +120,32 @@ describe('批 24：task 级工作流 + 批只记当前阶段', () => {
         expect(rejectTargets(view).map((step) => step.id)).toEqual(['dev', 'verify']);
     });
 
+    it('执行事件补视图：reject → flowView.reject；skip → skipped；at = 离开/进入时刻', () => {
+        const catalog = defaultFlowCatalog();
+        const events = [
+            { taskId: 't', batchId: '1', at: 100, kind: 'advance' as const, from: 'dev', to: 'verify', flowId: 'dev', by: 'bot' as const },
+            { taskId: 't', batchId: '1', at: 200, kind: 'skip' as const, from: 'verify', to: 'review', flowId: 'dev', by: 'human' as const },
+            {
+                taskId: 't',
+                batchId: '1',
+                at: 300,
+                kind: 'reject' as const,
+                from: 'review',
+                to: 'dev',
+                flowId: 'dev',
+                by: 'human' as const,
+                reason: '重来',
+            },
+        ];
+        const view = batchFlowView(catalog, 'dev', { current: 'dev' }, events);
+        expect(view.current).toBe('dev');
+        expect(view.steps[0]?.state).toBe('current');
+        expect(view.steps[0]?.at).toBe(300);
+        expect(view.steps[1]?.skipped).toBe(true);
+        expect(view.steps[1]?.at).toBeNull();
+        expect(view.reject).toEqual({ at: 300, from: 'review', to: 'dev', reason: '重来', by: 'human' });
+    });
+
     it('store.moveBatchFlow：改 current + 追加一条执行事件（history 只追加，不改需求态）', () => {
         const { store, taskId, catalog } = setup();
         const batch = store.saveBatch({ taskId, title: '批', flow: { current: 'dev' } });
