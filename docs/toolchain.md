@@ -82,6 +82,15 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 - `~/.diy2/migration/` 保留原地作为历史迁移备份区（`old-diy` 也在里面）；`~/.diy/migration` 留兼容软链。
 - `./scripts/migrate-home-to-diy.sh` 是迁移的内建前的仓库脚本（历史参考；它还顺手 `./sha.sh build prod` + 起实例探活）。
 
+## 内部标识仍是 diy2（2026-12-24 取舍：保留）
+
+对外已统一 `diy`（命令 / `@diy-agent/diy` 包 / 数据根 `~/.diy`）；**实现层内部标识故意保留 diy2**，不做彻底改名：
+
+- `APP_ID = 'diy2'`（`/api/info` 的 `app` 字段、注册表 `~/.diy/dev/apps/<pid>.json` 的 `app`）—— 探活判据 `probe.ts` 比对的就是它，已落盘的注册表记录也都是 `'diy2'`（改了要兼容旧记录）
+- RPC 前缀 `diy2`（protocol 的 `diy2Api`、`server/app` 的 `prefix: 'diy2'`、客户端绑定）
+- 实现包名 `@diy-agent/app-diy2`、目录 `apps/diy2/`、库文件 `diy2.db`、日志前缀 `[diy2:boot]`、环境变量 `DIY2_*`
+- 理由：改动面大（`diy2.db` ~200 处 / `apps/diy2` ~200 处 / `'diy2'` ~60 处），且 db 文件名与注册表 `app` 字段一动就要数据迁移 + 兼容旧记录，收益只是字面统一。真要改另开一批；迁移面清单：db 文件名（+ backup / verify 脚本）、registry `app` 字段（兼容旧 `'diy2'` 记录）、RPC prefix、npm 包名。
+
 ## publish — npm（`@diy-agent` scope）
 
 - 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用；别在文档里抄包名）（应用不在这个清单里，见下面 app publish）。
