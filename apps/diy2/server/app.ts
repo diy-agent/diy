@@ -2185,6 +2185,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             const tabId = url.searchParams.get('tabId') ?? undefined;
             const visibleParam = url.searchParams.get('visible');
             const focusedParam = url.searchParams.get('focused');
+            const activeAgoRaw = url.searchParams.get('activeAgoMs');
+            const activeAgoMs = activeAgoRaw === null ? undefined : Number(activeAgoRaw);
             // 页面断开（刷新 / 关页 / StrictMode 重跑 effect abort 旧 fetch）→ 立刻把 waiter 摘掉，
             // 否则下一条命令会发给这个死连接、白等超时
             const pollAbort = new AbortController();
@@ -2195,6 +2197,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 ...(tabId === undefined ? {} : { tabId }),
                 ...(visibleParam === null ? {} : { visible: visibleParam === '1' }),
                 ...(focusedParam === null ? {} : { focused: focusedParam === '1' }),
+                ...(activeAgoMs === undefined || !Number.isFinite(activeAgoMs) ? {} : { activeAgoMs }),
                 signal: pollAbort.signal,
             });
             if (command === null) {

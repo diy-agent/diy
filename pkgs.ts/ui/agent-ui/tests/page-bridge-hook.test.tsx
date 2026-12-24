@@ -111,6 +111,7 @@ describe('usePageBridge：可见性变化立刻重报（批 8 / u27）', () => {
         expect(polls[0]?.url).toContain('visible=0');
         expect(polls[0]?.url).toContain('tabId=');
         expect(polls[0]?.url).toContain('focused=');
+        expect(polls[0]?.url).toContain('activeAgoMs=');
 
         // 切回前台：旧 poll 立即 abort（不挂到超时），并立刻用 visible=1 重发
         visibility = 'visible';
@@ -119,6 +120,24 @@ describe('usePageBridge：可见性变化立刻重报（批 8 / u27）', () => {
         expect(polls[0]?.signal?.aborted).toBe(true);
         expect(polls.length).toBe(2);
         expect(polls[1]?.url).toContain('visible=1');
+    });
+});
+
+describe('usePageBridge：最近用户交互 activeAgoMs（生产 review u34）', () => {
+    it('用户动过后重发的 poll 带很小的 activeAgoMs（服务端多 tab 都 focused 时据此选活跃页）', async () => {
+        installFetch();
+        mount(<BridgeHost />);
+        await flush();
+        document.dispatchEvent(new Event('pointerdown'));
+        document.dispatchEvent(new Event('visibilitychange')); // kick → 立刻重发
+        await flush();
+        const last = polls[polls.length - 1];
+        expect(last).toBeDefined();
+        const url = new URL(last?.url ?? '', 'http://x');
+        const ago = Number(url.searchParams.get('activeAgoMs'));
+        expect(Number.isFinite(ago)).toBe(true);
+        expect(ago).toBeGreaterThanOrEqual(0);
+        expect(ago).toBeLessThan(1000);
     });
 });
 
