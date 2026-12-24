@@ -13,7 +13,7 @@
 // 边界：这里只放「工具消费宿主要的那一面」（窄接口）—— 不引用 entity-runtime 的 AsyncStore /
 // 整张 Store；宿主那边怎么实现（inline / worker / 远端）与本包无关。
 
-import type { FlowsConfig } from '@diy-agent/protocol';
+import type { FlowCatalog, FlowEventRecord } from '@diy-agent/protocol';
 import type { Artifact, ArtifactKind } from '@diy-agent/work';
 import type {
     BatchInput,
@@ -44,6 +44,8 @@ export interface RequirementPortStore {
     listBatches(taskId: string): MaybePromise<BatchRecord[]>;
     saveBatch(input: BatchInput): MaybePromise<BatchRecord>;
     replyBatchNote(taskId: string, noteId: string, reply: string, batchId?: string): MaybePromise<BatchRecord>;
+    /** 追加一条执行事件（`work_flow_events`，批 24；只追加历史，不作闸门） */
+    appendFlowEvent?(event: FlowEventRecord): MaybePromise<void>;
     appendJournal(
         chatId: string,
         input: { kind: JournalKind; text: string; at?: number; requirement?: string },
@@ -70,8 +72,10 @@ export interface RequirementHost {
      * 所以由房间在「本轮触发消息」上取，`requirement_upsert` 落库时自动带上。
      */
     sourceOf?: () => string | undefined;
-    /** 当前 flows 配置（批次类型 + flow 模板）；不传 = 工具不知道模板（只读批上的打勾态） */
-    flows?: () => FlowsConfig | undefined;
+    /** 当前工作形式 + 工作流目录（`<home>/flow/` 读出来的）；不传 = 工具不知道模板（只读批上的 current） */
+    catalog?: () => FlowCatalog | undefined;
+    /** 这个任务当前的 flowId（task 级统一；null = 普通聊天 / 未启用工作） */
+    taskFlowId?: () => string | null;
 }
 
 /** 产物清单工具（`work_artifact`）真正用到的 store 最小面 */

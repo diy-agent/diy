@@ -59,10 +59,10 @@ export const ACCOUNT_FLOW = [
     '3. 做活时每做完一条**立刻** `requirement_upsert({ items: [{ id, status: "done" }] })` 标完成（可一次多条）——',
     '   **需求勾选只有 AI 能做，人界面没有打勾按钮，人只写修改要求（notes）和点验收**；没标 done = 人无法验收；',
     '   批的 `plan` / `todos` 是你自己的内部记录（`batch update`）；',
-    '   有 flow 的批（type 默认 dev）还要按顺序把 flow 步骤走完：做完一步用 `batch({ action: "step", batch, step })` 标**当前步**（不能跳步）；不适用 / 要跳过的步骤用 `batch({ action: "skip", batch, step })` 标不适用；要退回到更早阶段用 `batch({ action: "reject", batch, to, reason? })`（只能往回）；flow 步骤有 hint 告诉你要做到什么；**flow 没走完不算待验收**（批状态是进行中）。验收闸门看除末步外的待办（末步留给「人点验收」自动补勾）；换到另一个 flow 模板的类型会清掉旧勾。',
+    '   任务启用工作（有 flow）时，批的 flow **只记当前阶段**（current）：做完当前阶段用 `batch({ action: "advance", batch })` 推进到下一阶段；不做这步用 `batch({ action: "skip", batch })`；退回到更早阶段用 `batch({ action: "reject", batch, to, reason? })`（只能往回）；待评估（换流 / 模板改版后）先 `batch({ action: "assess", batch, to })` 选阶段；阶段有 hint 告诉你要做到什么；**flow 没走完不算待验收**（批状态是进行中，验收闸要求 current 走完为 null）。',
     '4. 批里需求全标 done **且 flow 走完（无 flow 的批跳过）**后，在正文明确说一句「批 N 等你验收」—— **验收是人点的**（人可写修改要求；',
     '   你改完用 `batch({ action: "reply", noteId, reply })` 盖章）；没标 done / flow 没收完前不要说「等你验收」。',
-    '5. 批状态是**派生的**（未开始 / 进行中 / 待验收 / 已收：需求全 done 且 flow 全 done 才待验收）：没有手工「开始」动作，多条批可同时进行中；一次性 / 非仓库 / 不用提交的活建批时选 `type: "chat"`（无 flow）。',
+    '5. 批状态是**派生的**（未开始 / 进行中 / 待验收 / 已收：需求全 done 且 flow 走完才待验收）：没有手工「开始」动作，多条批可同时进行中；普通聊天（任务未启用工作）不显示账本、不能建批。',
 ].join('\n');
 
 async function requireRequirement(host: RequirementHost, id: string): Promise<RequirementRecord> {
@@ -322,7 +322,7 @@ async function summarizeBatch(host: RequirementHost, batchId: string) {
     const statusOf = async (id: string): Promise<string> =>
         (await host.store.requirementOf(host.taskId, id))?.status ?? 'missing';
     // 批 22 / u69：状态接上 flow（flow 没走完 → 进行中）
-    const view = batchFlowView(host.flows?.(), b);
+    const view = batchFlowView(host.catalog?.(), host.taskFlowId?.() ?? null, b.flow);
     return {
         id: b.id,
         title: b.title,

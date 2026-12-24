@@ -16,8 +16,11 @@
 // 字符串（`stock` 之类都可能出现），没有它时未知类型会掉进任务页。
 // 未知类型只配一个只读信息卡（任务页 2026-12-16 起也没有任务详情了）。
 
+import * as React from 'react';
+import { Button } from '@diy-agent/ui-shadcn';
 import {
     addressOf,
+    diy2,
     EntityChatApp,
     navigate,
     ChatStatusBoard,
@@ -366,18 +369,213 @@ function SettingsBody() {
  * 为什么树和源码在同一个视图里而不是两个 tab（2026-11-25 用户裁）：它们是同一份数据的
  * 两种读法 —— 一个是扫一眼，一个是核对模型输入。两个 tab 会让人以为有两份东西。
  */
+/**
+ * 任务级工作流条（批 24）：
+ *   · 普通聊天（task.flowId 为空）：只给「启用工作」（选一条流）—— 不显示账本 / 不能建批；
+ *   · 已启用工作：显示当前工作流 + 顶部阶段条（点阶段 → 按阶段筛批）+ 「切换工作流 / 关闭工作」。
+ */
+function WorkflowBar({
+    taskId,
+    onFilter,
+}: {
+    taskId: string;
+    onFilter: (stage: string | null) => void;
+}): React.JSX.Element | null {
+    const chat = useSelectedChat();
+    const [catalog, setCatalog] = React.useState<{ workForms: Array<{ id: string; name: string }>; flows: Array<{ id: string; name: string; formId: string; archived?: boolean; steps: Array<{ id: string; title: string; hint?: string }> }> } | null>(null);
+    const [busy, setBusy] = React.useState(false);
+    const [picking, setPicking] = React.useState(false);
+    const [picked, setPicked] = React.useState('');
+    const [active, setActive] = React.useState<string | null>(null);
+    const [seq, setSeq] = React.useState(0);
+    React.useEffect(() => {
+        let alive = true;
+        void diy2.flows.list().then(
+            (next) => {
+                if (alive) setCatalog(next);
+            },
+            () => undefined,
+        );
+        return () => {
+            alive = false;
+        };
+    }, [seq]);
+    if (!chat || chat.type !== 'task') return null;
+    const fields = chat as unknown as Record<string, unknown>;
+    const flowId = typeof fields['flowId'] === 'string' && fields['flowId'] !== '' ? fields['flowId'] : null;
+    const flow = catalog?.flows.find((item) => item.id === flowId);
+    const update = (next: string | null): void => {
+        setBusy(true);
+        void diy2.tasks.update({ id: taskId, flowId: next }).then(
+            () => {
+                setBusy(false);
+                setPicking(false);
+                setSeq((n) => n + 1);
+                setActive(null);
+                onFilter(null);
+            },
+            () => setBusy(false),
+        );
+    };
+    if (flowId === null || flow === undefined) {
+        const choices = (catalog?.flows ?? []).filter((item) => item.archived !== true);
+        return (
+            <div
+                className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5 text-xs"
+                data-workflow-bar="off"
+            >
+                <span className="text-muted-foreground">普通聊天（未启用工作）</span>
+                {picking ? (
+                    <>
+                        <select
+                            aria-label="选工作流"
+                            value={picked}
+                            onChange={(event) => setPicked(event.target.value)}
+                            className="h-7 rounded-md border border-border bg-background px-1.5 text-xs"
+                        >
+                            {choices.map((item) => (
+                                <option key={item.id} value={item.id}>
+                                    {item.name}
+                                </option>
+                            ))}
+                        </select>
+                        <Button size="xs" disabled={busy || picked === ''} onClick={() => update(picked)}>
+                            启用工作
+                        </Button>
+                        <Button size="xs" variant="ghost" onClick={() => setPicking(false)}>
+                            取消
+                        </Button>
+                    </>
+                ) : (
+                    <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busy || catalog === null || choices.length === 0}
+                        onClick={() => {
+                            setPicking(true);
+                            setPicked(choices[0]?.id ?? '');
+                        }}
+                    >
+                        启用工作
+                    </Button>
+                )}
+            </div>
+        );
+    }
+    const toggle = (stage: string | null): void => {
+        const next = active === stage ? null : stage;
+        setActive(next);
+        onFilter(next);
+    };
+    const counts = (stageId: string | null): number => Number(0) + (stageId === null ? 0 : 0);
+    void counts;
+    return (
+        <div
+            className="flex min-w-0 flex-col gap-1 border-b border-border px-2 py-1.5 text-xs"
+            data-workflow-bar="on"
+        >
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <span className="font-medium">{flow.name}</span>
+                <span className="text-muted-foreground">
+                    {catalog?.workForms.find((form) => form.id === flow.formId)?.name ?? flow.formId}
+                </span>
+                {picking ? (
+                    <>
+                        <select
+                            aria-label="切换工作流"
+                            value={picked}
+                            onChange={(event) => setPicked(event.target.value)}
+                            className="h-7 rounded-md border border-border bg-background px-1.5 text-xs"
+                        >
+                            {(catalog?.flows ?? [])
+                                .filter((item) => item.archived !== true && item.id !== flowId)
+                                .map((item) => (
+                                    <option key={item.id} value={item.id}>
+                                        {item.name}
+                                    </option>
+                                ))}
+                        </select>
+                        <Button size="xs" disabled={busy || picked === ''} onClick={() => update(picked)}>
+                            切换
+                        </Button>
+                        <Button size="xs" variant="ghost" onClick={() => setPicking(false)}>
+                            取消
+                        </Button>
+                    </>
+                ) : (
+                    <>
+                        <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => {
+                                const others = (catalog?.flows ?? []).filter(
+                                    (item) => item.archived !== true && item.id !== flowId,
+                                );
+                                setPicked(others[0]?.id ?? '');
+                                setPicking(true);
+                            }}
+                        >
+                            切换工作流
+                        </Button>
+                        <Button size="xs" variant="ghost" disabled={busy} onClick={() => update(null)} title="关闭工作（账本与批次隐藏，不删除）">
+                            关闭工作
+                        </Button>
+                    </>
+                )}
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
+                {flow.steps.map((step, index) => (
+                    <button
+                        key={step.id}
+                        type="button"
+                        onClick={() => toggle(step.id)}
+                        title={step.hint ?? step.title}
+                        className={`rounded-md border px-1.5 py-0.5 ${
+                            active === step.id
+                                ? 'border-foreground/30 bg-foreground/10 text-foreground'
+                                : 'border-border text-muted-foreground hover:bg-muted'
+                        }`}
+                    >
+                        {`${String(index + 1)}. ${step.title}`}
+                    </button>
+                ))}
+                <button
+                    type="button"
+                    onClick={() => toggle('__assess__')}
+                    className={`rounded-md border px-1.5 py-0.5 ${
+                        active === '__assess__'
+                            ? 'border-foreground/30 bg-foreground/10 text-foreground'
+                            : 'border-border text-muted-foreground hover:bg-muted'
+                    }`}
+                >
+                    待评估
+                </button>
+            </div>
+        </div>
+    );
+}
+
 function RequirementsBody() {
     const chat = useSelectedChat();
+    const [stageFilter, setStageFilter] = React.useState<string | null>(null);
     if (!chat) return <Empty>没有选中房间</Empty>;
+    const fields = chat as unknown as Record<string, unknown>;
+    const flowId = typeof fields['flowId'] === 'string' && fields['flowId'] !== '' ? fields['flowId'] : null;
+    const isPlainChat = chat.type === 'task' && flowId === null;
     return (
         <div className="wb-fill flex flex-col">
             {/* 委派关系（父任务 / 子任务，可点过去）：无关系的任务不渲染，不白占一行 */}
             <DelegationCard chat={chat} />
+            {chat.type === 'task' && <WorkflowBar taskId={chat.id} onFilter={setStageFilter} />}
             <div className="min-h-0 flex-1">
-                {/* 2026-12-09 第三轮：点卡片就地展开（不开对话旁的 tab），所以这里不再传 onOpenRequirement ——
-                    详情只跟卡片走。`requirement-detail` 运行时 tab 已在 2026-12-12 整套删掉（正文里的
-                    `requirement:` 引用现在也只给悬停卡片），所以这条路径上没有任何 tab 了。 */}
-                <RequirementBoardView chat={chat} />
+                {isPlainChat ? (
+                    <div className="p-3 text-xs text-muted-foreground">
+                        这是普通聊天：没有启用工作，不显示需求 / 批次账本（点上方的「启用工作」选一条工作流）。
+                    </div>
+                ) : (
+                    <RequirementBoardView chat={chat} stageFilter={stageFilter} />
+                )}
             </div>
         </div>
     );

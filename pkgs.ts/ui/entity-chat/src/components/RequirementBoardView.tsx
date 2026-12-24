@@ -86,7 +86,14 @@ function OrphanRow({ requirement }: { requirement: RequirementItem }): React.JSX
     );
 }
 
-export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Element {
+export function RequirementBoardView({
+    chat,
+    stageFilter,
+}: {
+    chat: Chat;
+    /** 批 24：只显示当前阶段 === 这个值的在办批（顶部阶段条点击筛选；null / 缺省 = 不筛） */
+    stageFilter?: string | null;
+}): React.JSX.Element {
     // 源码开关在区域标题栏（`RequirementSourceToggle`），两边共用这一份状态（requirementsSource.ts）
     const [source] = useRequirementsSource();
     // 需求全文展开态（点需求行切换；折叠态 line-clamp-2）
@@ -106,7 +113,9 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
     const {
         board,
         error,
-        flowTypes,
+        advanceBatch,
+        skipBatch,
+        assessBatch,
         acceptBatch,
         rejectBatch,
         closeBatch,
@@ -196,6 +205,10 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
         .filter((batch) => batch.status !== 'closed')
         .slice()
         .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id, undefined, { numeric: true }));
+    const visibleOpenBatches =
+        stageFilter === undefined || stageFilter === null
+            ? openBatches
+            : openBatches.filter((batch) => (batch.flowView?.current ?? null) === stageFilter);
     const closedBatches = batches
         .filter((batch) => batch.status === 'closed')
         .slice()
@@ -321,7 +334,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                     <div className="min-h-0 flex-1 overflow-auto bg-muted p-1.5">
                         {/* 未关闭的批（按最近活动倒序）；验收/修改要求都在各自的批次卡上（不再另画横幅） */}
                         <div className="flex flex-col gap-2">
-                            {openBatches.map((batch) => (
+                            {visibleOpenBatches.map((batch) => (
                                 <BatchCard
                                     key={batch.id}
                                     batch={batch}
@@ -335,8 +348,9 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                     onRemoveRequirement={removeRequirement}
                                     onAccept={() => void withReload(acceptBatch(batch.id))}
                                     onReject={(to, reason) => withReload(rejectBatch(batch.id, to, reason))}
-                                    typeOptions={flowTypes}
-                                    onChangeType={(type) => withReload(saveBatch({ batch: batch.id, type }))}
+                                    onAdvance={() => withReload(advanceBatch(batch.id))}
+                                    onSkip={() => withReload(skipBatch(batch.id))}
+                                    onAssess={(to) => withReload(assessBatch(batch.id, to))}
                                     onClose={() => void withReload(closeBatch(batch.id))}
                                     onRestore={() => void withReload(restoreBatch(batch.id))}
                                     onAnnotate={(text) => withReload(annotate(batch.id, text))}
@@ -391,8 +405,9 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                                 onRemoveRequirement={removeRequirement}
                                                 onAccept={() => void withReload(acceptBatch(item.id))}
                                                 onReject={(to, reason) => withReload(rejectBatch(item.id, to, reason))}
-                                                typeOptions={flowTypes}
-                                                onChangeType={(type) => withReload(saveBatch({ batch: item.id, type }))}
+                                                onAdvance={() => withReload(advanceBatch(item.id))}
+                                                onSkip={() => withReload(skipBatch(item.id))}
+                                                onAssess={(to) => withReload(assessBatch(item.id, to))}
                                                 onClose={() => void withReload(closeBatch(item.id))}
                                                 onRestore={() => void withReload(restoreBatch(item.id))}
                                                 onAnnotate={(text) => withReload(annotate(item.id, text))}

@@ -125,6 +125,11 @@ export const tasksApi = RpcSchema.group({
                 title: z.string().optional().describe('新标题'),
                 status: z.enum(['open', 'closed']).optional().describe('打开 / 关闭'),
                 modelKey: z.string().min(1).optional().describe('换模型'),
+                flowId: z
+                    .string()
+                    .nullable()
+                    .optional()
+                    .describe('工作流（批 24）：显式「启用工作」= 该项目工作形式下的一条 flow id；null = 关闭工作（普通聊天）'),
                 data: Data.optional().describe('其余要写的键（与现有合并；pin 等走这里）'),
             },
             output: Any,
@@ -142,6 +147,10 @@ export const projectsApi = RpcSchema.group({
                 name: z.string().min(1).describe('项目名'),
                 modelKey: z.string().min(1).optional().describe('这个项目用的模型（缺省继承）'),
                 dir: z.string().min(1).optional().describe('项目目录'),
+                workFormId: z
+                    .string()
+                    .optional()
+                    .describe('工作形式 id（批 24；缺省 = catalog 的第一个工作形式）'),
             },
             output: Any,
         }),
@@ -150,6 +159,10 @@ export const projectsApi = RpcSchema.group({
                 id: Id.describe('项目 id'),
                 name: z.string().optional().describe('新项目名'),
                 modelKey: z.string().min(1).optional().describe('换模型'),
+                workFormId: z
+                    .string()
+                    .optional()
+                    .describe('换工作形式（批 24；其下已启用工作的任务里，flow 不属于新形式 → 拒绝并列出受影响任务）'),
                 data: Data.optional().describe('其余要写的键（与现有合并）'),
             },
             output: Any,
@@ -545,11 +558,6 @@ export const requirementsApi = RpcSchema.group({
                         id: Id.describe('任务房间 id'),
                         batchId: z.string().optional().describe('要改的批号；不给 = 开新的一批'),
                         title: z.string().optional().describe('这批的一句话'),
-                        type: z
-                            .string()
-                            .nullable()
-                            .optional()
-                            .describe('批次类型 id（flows 配置的 types；null/空串 = 清除（无 flow）；不传 = 不改）'),
                         requirements: z
                             .array(Id)
                             .optional()
@@ -754,11 +762,6 @@ export const batchesApi = RpcSchema.group({
                 id: Id.describe('任务房间 id'),
                 batch: z.string().optional().describe('要给 = 改这一批；不给 = 开新的一批'),
                 title: z.string().optional().describe('这批的一句话'),
-                type: z
-                    .string()
-                    .nullable()
-                    .optional()
-                    .describe('批次类型 id（flows 配置的 types；null/空串 = 清除（无 flow）；不传 = 不改）'),
                 requirements: z.array(Id).optional().describe('这一批是哪几条需求（有序 = 做的顺序；整列替换）'),
                 plan: z.string().optional().describe('这几条怎么做（整批一份）'),
                 todos: z
@@ -790,13 +793,40 @@ export const batchesApi = RpcSchema.group({
             input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') },
             output: Any,
         }),
-        /** 人打回（批 22 / u68）：把 flow 打回到某个步骤（该步及之后的勾级联清掉，留一条打回记录） */
+        /** 推进到下一阶段（批 24：批只记当前阶段 current；成功记一条 advance 执行事件） */
+        advance: RpcSchema.unary({
+            input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') },
+            output: Any,
+        }),
+        /** 跳过当前阶段（这步不做 → 下一阶段；记一条 skip 执行事件） */
+        skip: RpcSchema.unary({
+            input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') },
+            output: Any,
+        }),
+        /** 评估（待评估 → 指定阶段；记一条 assess 执行事件） */
+        assess: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: Id.describe('批号'),
+                to: Id.describe('选哪个阶段（flows 模板的 step id，如 dev）'),
+            },
+            output: Any,
+        }),
+        /** 打回到某个更早的阶段（只能往回；记一条 reject 执行事件，可带原因） */
         reject: RpcSchema.unary({
             input: {
                 id: Id.describe('任务房间 id'),
                 batch: Id.describe('批号'),
-                to: Id.describe('打回到哪个步骤 id（flows 模板的 step id，如 dev）'),
+                to: Id.describe('打回到哪个阶段 id（flows 模板的 step id，如 dev）'),
                 reason: z.string().optional().describe('为什么打回（可选，一句话）'),
+            },
+            output: Any,
+        }),
+        /** 查询执行事件（work_flow_events；只追加历史，可按批筛；按时间正序） */
+        events: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: z.string().optional().describe('只看这一批'),
             },
             output: Any,
         }),
@@ -902,14 +932,25 @@ export const compactApi = RpcSchema.group({
  * 每个写方法都回整张配置（界面一次刷新到位）。
  */
 export const flowsApi = RpcSchema.group({
-    desc: 'flow 模板 / 批次类型（全局配置）：列 / 存类型 / 删类型 / 存 flow / 删 flow / 恢复默认',
+    desc: '工作形式 + 工作流（全局配置 <home>/flow/）：列 / 存删工作形式 / 存 flow / 归档 / 恢复默认',
     children: {
         list: RpcSchema.unary({ input: {}, output: Any }),
+        saveWorkForm: RpcSchema.unary({
+            input: {
+                id: z.string().optional().describe('已有工作形式 id（不传 = 新建）'),
+                name: z.string().min(1).describe('工作形式名称（如 开发 / 金融）'),
+            },
+            output: Any,
+        }),
+        removeWorkForm: RpcSchema.unary({
+            input: { id: Id.describe('要删的工作形式 id（仍有 flow 或项目引用 → 拒）') },
+            output: Any,
+        }),
         saveFlow: RpcSchema.unary({
             input: {
                 id: z.string().optional().describe('已有 flow id（不传 = 新建；内置示范模板可改）'),
                 name: z.string().min(1).describe('模板名称'),
-                scope: z.string().min(1).describe('所属 scope id（如 dev）'),
+                formId: z.string().min(1).describe('所属工作形式 id'),
                 steps: z.array(
                     z.object({
                         id: z.string().min(1),
@@ -920,17 +961,9 @@ export const flowsApi = RpcSchema.group({
             },
             output: Any,
         }),
-        removeFlow: RpcSchema.unary({ input: { id: Id.describe('要删的 flow 模板 id') }, output: Any }),
+        archiveFlow: RpcSchema.unary({ input: { id: Id.describe('要归档的 flow id') }, output: Any }),
+        unarchiveFlow: RpcSchema.unary({ input: { id: Id.describe('要取消归档的 flow id') }, output: Any }),
         resetFlow: RpcSchema.unary({ input: { id: Id.describe('要恢复默认的内置 flow 模板 id') }, output: Any }),
-        saveType: RpcSchema.unary({
-            input: {
-                id: z.string().optional().describe('已有类型 id（不传 = 新建）'),
-                name: z.string().min(1).describe('类型名称（如 需求开发 / bug 修复 / 普通聊天）'),
-                flowId: z.string().nullable().describe('绑定的 flow 模板 id；null = 无 flow'),
-            },
-            output: Any,
-        }),
-        removeType: RpcSchema.unary({ input: { id: Id.describe('要删的批次类型 id') }, output: Any }),
     },
 });
 
@@ -1337,12 +1370,13 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 其它 ——
     'compact.get': '压缩运行配置（自动压缩触发线 + 默认保留轮次）',
     'compact.save': '改压缩运行配置（triggerTokens / keepTurns；null = 恢复缺省）',
-    'flows.list': 'flow 模板与批次类型（scopes / types / flows）',
-    'flows.saveFlow': '新建 / 修改 flow 模板（名称 / scope / 步骤），回整张配置',
-    'flows.removeFlow': '删一个自定义 flow 模板（内置 / 被引用的拒掉），回整张配置',
-    'flows.resetFlow': '内置示范 flow 模板恢复默认，回整张配置',
-    'flows.saveType': '新建 / 修改批次类型（名称 + 绑定 flow），回整张配置',
-    'flows.removeType': '删一个自定义批次类型（内置不可删），回整张配置',
+    'flows.list': '工作形式 + 工作流（workForms / flows；flows 带 formId / archived / steps）',
+    'flows.saveWorkForm': '新建 / 修改工作形式（名称），回整张配置',
+    'flows.removeWorkForm': '删一个工作形式（仍有 flow / 项目引用 → 拒），回整张配置',
+    'flows.saveFlow': '新建 / 修改工作流模板（名称 / formId / 步骤），回整张配置',
+    'flows.archiveFlow': '归档一条工作流（不再可选；旧批仍可解析），回整张配置',
+    'flows.unarchiveFlow': '取消归档一条工作流，回整张配置',
+    'flows.resetFlow': '内置示范工作流恢复默认，回整张配置',
     'loopModes.list': 'Loop 工作模式清单（内置 + 自定义；名称 / 模式文本 / 是否内置）',
     'loopModes.save': '新建 / 修改 loop 工作模式（名称 + 模式文本），回整张清单',
     'loopModes.remove': '删一个自定义 loop 工作模式，回整张清单',
