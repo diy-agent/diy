@@ -10,6 +10,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+    COMPACTION_LOOP_WINDOW_MS,
     aggregateContextCompactions,
     aggregateRequestsByContext,
     detectCompactionLoop,
@@ -408,6 +409,26 @@ describe('压缩策略只读诊断（diagnoseCompactions，strategy-tuning）', 
         // 建议是文字（只读，不自动改配置）：高频 bot / 摘要用量都点到了
         expect(d.advice.some((line) => line.includes('bot-a') && line.includes('频繁'))).toBe(true);
         expect(d.advice.some((line) => line.includes('摘要'))).toBe(true);
+    });
+
+    it('连续压缩命中（loops）：同 (chat,bot) 10 分钟内 ≥2 次就计数（数据面可查，不依赖日志）', () => {
+        const rows = [
+            row(1, 0, 'chat-a', 'bot-a'),
+            row(2, 100, 'chat-a', 'bot-a'), // 距上次 100ms → 命中
+            row(3, 600_000, 'chat-a', 'bot-a'), // 距 100 不到 10 分钟 → 命中
+            row(4, 600_000 + 600_001, 'chat-a', 'bot-a'), // 隔 10 分钟多 → 不算
+            row(5, 0, 'chat-b', 'bot-b'),
+        ];
+        const d = diagnoseCompactions(rows);
+        expect(d.loops.windowMs).toBe(COMPACTION_LOOP_WINDOW_MS);
+        expect(d.loops.count).toBe(2);
+        expect(d.loops.items.map((x) => [x.botId, x.gapMs])).toEqual([
+            ['bot-a', 100],
+            ['bot-a', 599_900],
+        ]);
+        expect(d.advice.some((line) => line.includes('连续压缩'))).toBe(true);
+        // 窗口内只一次 → 不命中
+        expect(diagnoseCompactions([row(1, 0, 'chat-a', 'bot-a')]).loops).toMatchObject({ count: 0, items: [] });
     });
 
     it('空窗口：全 0、window null、给一句提示', () => {

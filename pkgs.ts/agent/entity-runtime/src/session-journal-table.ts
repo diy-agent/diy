@@ -491,7 +491,7 @@ export function createTableSessionJournal(db: DbWriter, botId: string): SessionL
                     console.warn(
                         `[compact-loop] 连续压缩：chat=${chatId} bot=${botId} ${String(hit.count)} 次 / ${String(
                             Math.round(hit.windowMs / 60_000),
-                        )} 分钟（本次 turn=${detail.turnId} context=${detail.contextId ?? '-'}）`,
+                        )} 分钟（本次 at=${new Date(at).toISOString()} 上次 at=${new Date(hit.since ?? at).toISOString()} 本次 turn=${detail.turnId} context=${detail.contextId ?? '-'}）`,
                     );
                 }
             } catch {
