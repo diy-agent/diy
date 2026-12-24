@@ -6,9 +6,11 @@
 //   · 项目选一个工作规范（默认演示规范）；
 //   · 全局审批挡默认：自动挡（agent 自行决定阶段推进 / 验收）/ 人参与。
 //
-// 左侧树形目录（2026-12-24 用户裁：把配置项分成「工作流」「工作规范」两组树节点，别用横向 tab）：
-//   · 工作流 —— 该组下每条工作流 + 「新建工作流」；选中 → 右侧阶段卡片编辑器；
-//   · 工作规范 —— 该组下每个规范 + 「新建工作规范」；选中 → 右侧规范编辑 / 项目分配 / 全局默认审批挡。
+// 左侧树形目录（2026-12-24 用户裁）：
+//   · 工作流 —— 每条工作流 + 「新建工作流」→ 右侧阶段卡片编辑器；
+//   · 工作规范 —— 每个规范 + 「新建工作规范」→ 右侧规范编辑（名称 + 包含流）；
+//   · 项目 —— 「项目的工作规范」单独页：表格列全部项目 × 其规范（一眼看全，不用点进某个规范）；
+//   · 全局 —— 「全局默认审批挡」独立一页（全局一个配置，不属于某个规范）。
 // 顶部「可视化 / 源码」：源码 = `<home>/flow/` 实际落盘文件原文。
 import { diy2, useChats, CodePane } from '@diy-agent/entity-chat';
 import { specOfProject, type FlowCatalog, type FlowDef, type FlowSettings } from '@diy-agent/protocol';
@@ -24,6 +26,12 @@ import {
     SelectItem,
     SelectTrigger,
     SelectValue,
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
     Textarea,
 } from '@diy-agent/ui-shadcn';
 import { useSemanticView, type SemanticNode } from '@diy-agent/workbench-shell';
@@ -44,7 +52,7 @@ export function FlowTemplatesView(): React.JSX.Element {
     const chats = useChats();
     const projects = chats.filter((chat) => chat.type === 'project');
 
-    const [pane, setPane] = React.useState<'flow' | 'spec'>('flow');
+    const [pane, setPane] = React.useState<'flow' | 'spec' | 'projects' | 'settings'>('flow');
     const [creatingSpec, setCreatingSpec] = React.useState(false);
     const [catalog, setCatalog] = React.useState<FlowCatalog | null>(null);
     const [settings, setSettings] = React.useState<FlowSettings | null>(null);
@@ -294,7 +302,7 @@ export function FlowTemplatesView(): React.JSX.Element {
         id: 'flow-templates',
         domain: 'settings.flow',
         title: '工作流与规范',
-        summary: `${String(specs.length)} 个工作规范 · ${String(flows.length)} 条工作流 · 当前：${pane === 'flow' ? '工作流' : '工作规范'}`,
+        summary: `${String(specs.length)} 个工作规范 · ${String(flows.length)} 条工作流 · 当前：${{ flow: '工作流', spec: '工作规范', projects: '项目', settings: '全局设置' }[pane]}`,
         children: [
             {
                 kind: 'list',
@@ -304,6 +312,8 @@ export function FlowTemplatesView(): React.JSX.Element {
                 items: [
                     { kind: 'item', id: 'tree.group.flows', title: '工作流', fields: [{ label: '数量', value: String(flows.length) }] },
                     { kind: 'item', id: 'tree.group.specs', title: '工作规范', fields: [{ label: '数量', value: String(specs.length) }] },
+                    { kind: 'item', id: 'tree.group.projects', title: '项目', fields: [{ label: '数量', value: String(projects.length) }] },
+                    { kind: 'item', id: 'tree.group.settings', title: '全局', fields: [{ label: '审批挡', value: settings?.approvalMode ?? 'auto' }] },
                 ],
             },
             {
@@ -593,6 +603,45 @@ export function FlowTemplatesView(): React.JSX.Element {
                                 </button>
                             </div>
                         </div>
+
+                        <div className="border-t border-border pt-1">
+                            <div className="flex items-center gap-1 px-1 py-1 font-medium text-muted-foreground">
+                                <span aria-hidden>▾</span>
+                                <span>项目</span>
+                                <span className="ml-auto font-normal">{projects.length}</span>
+                            </div>
+                            <div className="ml-2 flex flex-col border-l border-border pl-1">
+                                <button
+                                    type="button"
+                                    data-agent-id="flow.project.page"
+                                    onClick={() => setPane('projects')}
+                                    className={`rounded-md px-2 py-1.5 text-left ${
+                                        pane === 'projects' ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'
+                                    }`}
+                                >
+                                    项目的工作规范
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="border-t border-border pt-1">
+                            <div className="flex items-center gap-1 px-1 py-1 font-medium text-muted-foreground">
+                                <span aria-hidden>▾</span>
+                                <span>全局</span>
+                            </div>
+                            <div className="ml-2 flex flex-col border-l border-border pl-1">
+                                <button
+                                    type="button"
+                                    data-agent-id="flow.settings.page"
+                                    onClick={() => setPane('settings')}
+                                    className={`rounded-md px-2 py-1.5 text-left ${
+                                        pane === 'settings' ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'
+                                    }`}
+                                >
+                                    默认审批挡
+                                </button>
+                            </div>
+                        </div>
                     </Card>
 
                     {/* 右侧内容区 */}
@@ -762,6 +811,97 @@ export function FlowTemplatesView(): React.JSX.Element {
                                     ) : null}
                                 </div>
                             </Card>
+                        ) : pane === 'projects' ? (
+                            <Card className="flex min-w-0 shrink-0 flex-col gap-2 p-3">
+                                <div className="text-xs font-medium text-muted-foreground">项目的工作规范</div>
+                                {projects.length === 0 ? (
+                                    <div className="text-xs text-muted-foreground">还没有项目</div>
+                                ) : (
+                                    <Table>
+                                        <TableHeader>
+                                            <TableRow>
+                                                <TableHead>项目</TableHead>
+                                                <TableHead>目录</TableHead>
+                                                <TableHead>工作规范</TableHead>
+                                            </TableRow>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {projects.map((project) => {
+                                                const fields = project as unknown as Record<string, unknown>;
+                                                const projectSpec = specOfProject(
+                                                    catalog,
+                                                    typeof fields['workSpecId'] === 'string'
+                                                        ? (fields['workSpecId'] as string)
+                                                        : null,
+                                                );
+                                                return (
+                                                    <TableRow key={project.id}>
+                                                        <TableCell className="font-medium">
+                                                            {String(fields['name'] ?? project.id)}
+                                                        </TableCell>
+                                                        <TableCell className="font-mono text-xs text-muted-foreground">
+                                                            {String(fields['dir'] ?? '—')}
+                                                        </TableCell>
+                                                        <TableCell>
+                                                            <Select
+                                                                items={specs.map((spec) => ({ value: spec.id, label: spec.name }))}
+                                                                value={projectSpec?.id ?? ''}
+                                                                onValueChange={(next) => assignProjectSpec(project.id, String(next))}
+                                                            >
+                                                                <SelectTrigger
+                                                                    size="sm"
+                                                                    className="w-48"
+                                                                    aria-label={`项目 ${String(fields['name'] ?? project.id)} 的工作规范`}
+                                                                    data-agent-id={`flow.project.${project.id}`}
+                                                                >
+                                                                    <SelectValue />
+                                                                </SelectTrigger>
+                                                                <SelectContent>
+                                                                    {specs.map((spec) => (
+                                                                        <SelectItem key={spec.id} value={spec.id}>
+                                                                            {spec.name}
+                                                                        </SelectItem>
+                                                                    ))}
+                                                                </SelectContent>
+                                                            </Select>
+                                                        </TableCell>
+                                                    </TableRow>
+                                                );
+                                            })}
+                                        </TableBody>
+                                    </Table>
+                                )}
+                            </Card>
+                        ) : pane === 'settings' ? (
+                            <Card className="flex min-w-0 shrink-0 flex-col gap-2 p-3 text-xs">
+                                <div className="text-sm font-medium">全局默认审批挡</div>
+                                <p className="leading-relaxed text-muted-foreground">
+                                    全局只有一个默认挡位；任务可在任务页单独覆写（「跟随全局」= 用这里的值）。
+                                </p>
+                                <div className="flex items-center gap-1">
+                                    <Button
+                                        size="xs"
+                                        variant={settings?.approvalMode === 'human' ? 'outline' : 'default'}
+                                        data-agent-id="flow.settings.auto"
+                                        disabled={busy || settings?.approvalMode === 'auto'}
+                                        onClick={() => saveApprovalMode('auto')}
+                                    >
+                                        自动挡
+                                    </Button>
+                                    <Button
+                                        size="xs"
+                                        variant={settings?.approvalMode === 'human' ? 'default' : 'outline'}
+                                        data-agent-id="flow.settings.human"
+                                        disabled={busy || settings?.approvalMode === 'human'}
+                                        onClick={() => saveApprovalMode('human')}
+                                    >
+                                        人参与
+                                    </Button>
+                                </div>
+                                <p className="leading-relaxed text-muted-foreground">
+                                    自动挡：agent 自行决定阶段推进与验收；人参与：批验收由人点。
+                                </p>
+                            </Card>
                         ) : creatingSpec ? (
                             <Card className="flex min-w-0 shrink-0 flex-col gap-3 p-3">
                                 <div className="text-xs font-medium text-muted-foreground">新建工作规范</div>
@@ -858,73 +998,6 @@ export function FlowTemplatesView(): React.JSX.Element {
                                     </div>
                                 </Card>
 
-                                <Card className="flex min-w-0 shrink-0 flex-col gap-2 p-3">
-                                    <div className="text-xs font-medium text-muted-foreground">项目的工作规范</div>
-                                    {projects.length === 0 ? (
-                                        <div className="text-xs text-muted-foreground">还没有项目</div>
-                                    ) : (
-                                        projects.map((project) => {
-                                            const fields = project as unknown as Record<string, unknown>;
-                                            const projectSpec = specOfProject(
-                                                catalog,
-                                                typeof fields['workSpecId'] === 'string' ? (fields['workSpecId'] as string) : null,
-                                            );
-                                            return (
-                                                <div key={project.id} className="flex min-w-0 items-center gap-2 text-xs">
-                                                    <span className="min-w-0 flex-1 truncate">{String(fields['name'] ?? project.id)}</span>
-                                                    <Select
-                                                        items={specs.map((spec) => ({ value: spec.id, label: spec.name }))}
-                                                        value={projectSpec?.id ?? ''}
-                                                        onValueChange={(next) => assignProjectSpec(project.id, String(next))}
-                                                    >
-                                                        <SelectTrigger
-                                                            size="sm"
-                                                            className="w-44"
-                                                            aria-label={`项目 ${String(fields['name'] ?? project.id)} 的工作规范`}
-                                                            data-agent-id={`flow.project.${project.id}`}
-                                                        >
-                                                            <SelectValue />
-                                                        </SelectTrigger>
-                                                        <SelectContent>
-                                                            {specs.map((spec) => (
-                                                                <SelectItem key={spec.id} value={spec.id}>
-                                                                    {spec.name}
-                                                                </SelectItem>
-                                                            ))}
-                                                        </SelectContent>
-                                                    </Select>
-                                                </div>
-                                            );
-                                        })
-                                    )}
-                                </Card>
-
-                                <Card className="flex min-w-0 shrink-0 flex-col gap-2 p-3 text-xs">
-                                    <div className="font-medium text-muted-foreground">全局默认审批挡</div>
-                                    <div className="flex items-center gap-1">
-                                        <Button
-                                            size="xs"
-                                            variant={settings?.approvalMode === 'human' ? 'outline' : 'default'}
-                                            data-agent-id="flow.settings.auto"
-                                            disabled={busy || settings?.approvalMode === 'auto'}
-                                            onClick={() => saveApprovalMode('auto')}
-                                        >
-                                            自动挡
-                                        </Button>
-                                        <Button
-                                            size="xs"
-                                            variant={settings?.approvalMode === 'human' ? 'default' : 'outline'}
-                                            data-agent-id="flow.settings.human"
-                                            disabled={busy || settings?.approvalMode === 'human'}
-                                            onClick={() => saveApprovalMode('human')}
-                                        >
-                                            人参与
-                                        </Button>
-                                    </div>
-                                    <p className="leading-relaxed text-muted-foreground">
-                                        自动挡：agent 自行决定阶段推进与验收；任务可单独覆写。人参与：批验收由人点。
-                                    </p>
-                                </Card>
                             </>
                         )}
                     </div>
