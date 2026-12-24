@@ -93,6 +93,28 @@ describe('changeBus：watch 长轮询', () => {
         expect(bus.waiting).toBe(0);
     });
 
+    it('超时/取消时 cursor 不推进（= afterCursor）—— 被 filter 过滤掉的事件不算进度', async () => {
+        const bus = createChangeBus();
+        bus.publish('chat:a', 'item'); // cursor 1
+        const pending = bus.watch({
+            afterCursor: 1,
+            filter: (event) => event.scope === 'chat:b',
+            timeoutMs: 30,
+        });
+        bus.publish('chat:a', 'item'); // cursor 2：不匹配 → 不醒、也不算进度
+        const result = await pending;
+        expect(result.timedOut).toBe(true);
+        expect(result.cursor).toBe(1);
+        // 换个 filter 用同一个 cursor 还能拿到那条事件（不丢）
+        const later = await bus.watch({
+            afterCursor: 1,
+            filter: (event) => event.scope === 'chat:a',
+            timeoutMs: 20,
+        });
+        expect(later.timedOut).toBe(false);
+        expect(later.events.map((event) => event.cursor)).toEqual([2]);
+    });
+
     it('AbortSignal 取消 ⇒ 立刻收尾（定时器不残留、waiting 归零）', async () => {
         const bus = createChangeBus();
         const controller = new AbortController();

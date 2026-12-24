@@ -28,7 +28,10 @@ export interface BacklogResult {
 }
 
 export interface WaitResult extends BacklogResult {
-    /** 下次续等用它的 cursor（超时 = 当前 cursor；有事件 = 最后一条事件的 cursor） */
+    /**
+     * 下次续等用它的 cursor：有事件 = 最后一条事件的 cursor；超时 / 取消 = **你传入的 afterCursor**
+     * （不推进 —— 被 filter 过滤掉的其它事件不算你的进度，换 filter/换 scope 复用同一 cursor 不会漏）
+     */
     cursor: number;
     timedOut: boolean;
 }
@@ -113,7 +116,7 @@ export function createChangeBus(
             });
         }
         if (timeoutMs <= 0 || signal?.aborted === true) {
-            return Promise.resolve({ events: [], cursorExpired: false, cursor: current, timedOut: true });
+            return Promise.resolve({ events: [], cursorExpired: false, cursor: afterCursor, timedOut: true });
         }
         if (waiting >= maxWaiters) {
             return Promise.reject(
@@ -141,7 +144,7 @@ export function createChangeBus(
             };
             const onEvent = (event: ChangeEvent | null): void => {
                 if (event === null) {
-                    finish({ events: [], cursorExpired: false, cursor: current, timedOut: true });
+                    finish({ events: [], cursorExpired: false, cursor: afterCursor, timedOut: true });
                     return;
                 }
                 if (filter !== undefined && !filter(event)) return;
@@ -155,7 +158,7 @@ export function createChangeBus(
                 });
             };
             const onAbort = (): void => {
-                finish({ events: [], cursorExpired: false, cursor: current, timedOut: true });
+                finish({ events: [], cursorExpired: false, cursor: afterCursor, timedOut: true });
             };
             timer = setTimeout(onAbort, timeoutMs);
             (timer as { unref?: () => void }).unref?.();

@@ -858,16 +858,19 @@ async function waitOpOf(opId: string, timeoutMs: number, signal: AbortSignal): P
     for (;;) {
         const remaining = deadline - Date.now();
         if (remaining <= 0 || signal.aborted) return { ...snapshot, timedOut: true };
+        // 先取 cursor 再查状态（顺序不能反）：若在「查状态」与「进入 watch」之间 settle 了，
+        // 事件 cursor > 已取到的 cursor → backlog 立刻命中（不会白等到超时）
+        const since = changeBus.cursor;
+        const next = lookupOp(opId);
+        if (next === undefined) return { opId, state: 'pending', timedOut: true };
+        if (next['state'] !== 'pending') return { ...next, timedOut: false };
         await changeBus.watch({
-            afterCursor: changeBus.cursor,
+            afterCursor: since,
             filter: (event) => event.scope === `op:${opId}` || event.scope === `job:${runId}`,
             timeoutMs: remaining,
             signal,
         });
-        const next = lookupOp(opId);
-        if (next === undefined) return { opId, state: 'pending', timedOut: true };
-        if (next['state'] !== 'pending') return { ...next, timedOut: false };
-        // 等了别的作业事件 / 其他 op 事件 → 没到终态，继续等（时间尚有余额）
+        // 等了别的作业事件 / 其他 op 事件 / 超时 → 回到循环开头再查一次终态（时间尚有余额就继续等）
         snapshot['state'] = next['state'];
     }
 }

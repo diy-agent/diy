@@ -1266,7 +1266,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 对话 ——
     'chat.history': '打开房间的三件套：条目 / 投递 / 待答提问；limit 控返回条数',
     'chat.wait': '等房间新条目（长轮询，走通用等待核）。要在代码里「盯」任何变化用 wait.watch / 等静默用 wait.idle',
-    'wait.watch': '等任何变化（带 cursor 长轮询）：scope/kind 过滤，事件即醒、只回 cursor + 变化指针；不传 sinceCursor = 取当前 cursor',
+    'wait.watch': '等任何变化（带 cursor 长轮询）：scope/kind 过滤，事件即醒、只回 cursor + 变化指针；不传 sinceCursor = 取当前 cursor；超时/取消时 cursor 不推进（= 你传入的 sinceCursor）',
     'wait.idle': '等作用域静默：没有在跑的轮 / 排队投递 / 作业就返回（sinceCursor 当锚点防竞态；带最近轮结算摘要）',
     'wait.op': '等操作完成：受理 RPC 返回的 opId（或 job 的 runId）→ done / failed / cancelled + result / error',
     // —— 页面助手调用面（批 5；只给页面助手会话）——
@@ -1956,6 +1956,8 @@ export const waitApi = RpcSchema.group({
          * `sinceCursor` 不传 = **立即回当前 cursor**（拿它 → 去读一次 → 再带它续等，读-等之间不漏事件）。
          * 有匹配的变化立即返回（只带指针：cursor/scope/kind/at，不带 items 全文）；`timeoutMs` 到点
          * 没动静就 `timedOut: true`（不算错）。cursor 过期（重启 / 被环覆盖）回 `cursorExpired: true` —— 全量重读。
+         * 超时 / 取消时返回的 `cursor` **不推进**（= 你传入的 `sinceCursor`）：被 scope/kind 过滤掉的
+         * 其它事件不算你的进度 —— 换个 filter / 换个 scope 复用同一 cursor 不会漏掉那段事件。
          */
         watch: RpcSchema.unary({
             input: {
