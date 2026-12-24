@@ -22,6 +22,8 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { diy2, navigate, chatAddressOf } from '@diy-agent/entity-chat';
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { PAGE_ASSISTANT_CHAT_ID, requestOpenAssistant } from './assistantPin';
+
 /** 一条「还有活在排队」的房间（服务端 `diy2.recovery.list`） */
 interface RecoverableChat {
     id: string;
@@ -325,9 +327,18 @@ export function RecoveryNotice() {
                                     <button
                                         className="truncate text-left underline-offset-2 hover:underline"
                                         onClick={() => {
+                                            // 内置页面助手不在 chat.list / 侧栏里：导航到普通对话页打不开，改成展开悬浮窗
+                                            if (chat.id === PAGE_ASSISTANT_CHAT_ID) {
+                                                requestOpenAssistant();
+                                                return;
+                                            }
                                             navigate(chatAddressOf({ id: chat.id }));
                                         }}
-                                        title="点开看看它到底在等什么（不会启动）"
+                                        title={
+                                            chat.id === PAGE_ASSISTANT_CHAT_ID
+                                                ? '展开页面助手看它在等什么（不会启动）'
+                                                : '点开看看它到底在等什么（不会启动）'
+                                        }
                                     >
                                         {chat.title}
                                     </button>

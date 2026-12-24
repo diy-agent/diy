@@ -1362,7 +1362,10 @@ function chatTitleOf(chat: Chat): string {
     const title = chat.data['title'];
     if (typeof title === 'string' && title !== '') return title;
     const name = chat.data['name'];
-    return typeof name === 'string' && name !== '' ? name : chat.id;
+    if (typeof name === 'string' && name !== '') return name;
+    // 内置页面助手没有域表（data 空）：名字取出厂简称（「页面助手」），不回退裸 id
+    if (chat.type === 'assistant') return defaultBotTraitsOf(chat.type).label;
+    return chat.id;
 }
 
 /** `chat.send` 的 human 来源 → `Author`（身份 / 颜色与 `HUMAN` 对齐；label 缺省用 id） */

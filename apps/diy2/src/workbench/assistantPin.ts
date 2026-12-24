@@ -19,6 +19,36 @@ export type AssistantPin = 'float' | 'drawer' | 'dock';
 /** 两种「钉住」形态（pin 记住上次选的是哪一个） */
 export type DockedPin = 'drawer' | 'dock';
 
+/** 内置页面助手会话 id（与 apps/diy2/server/app.ts 的 PAGE_ASSISTANT_CHAT_ID 一致） */
+export const PAGE_ASSISTANT_CHAT_ID = 'page-assistant';
+
+/**
+ * 展开请求信号：恢复提示清单里点「页面助手」时让悬浮窗展开（它不在 chat.list 里，导航到普通对话页打不开）。
+ * 自增信号而不是布尔：每次点击都能触发一次展开，不依赖之前的开关状态。
+ */
+let openSignal = 0;
+const openListeners = new Set<() => void>();
+
+export function requestOpenAssistant(): void {
+    openSignal += 1;
+    for (const listener of openListeners) listener();
+}
+
+function subscribeOpenSignal(listener: () => void): () => void {
+    openListeners.add(listener);
+    return () => {
+        openListeners.delete(listener);
+    };
+}
+
+export function assistantOpenSignalOf(): number {
+    return openSignal;
+}
+
+export function useAssistantOpenSignal(): number {
+    return useSyncExternalStore(subscribeOpenSignal, assistantOpenSignalOf, assistantOpenSignalOf);
+}
+
 const KEY = 'diy2:page-assistant.pin';
 const LAST_DOCK_KEY = 'diy2:page-assistant.last-dock';
 

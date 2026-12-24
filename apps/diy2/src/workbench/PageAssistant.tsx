@@ -21,8 +21,10 @@ import { Button } from '@diy-agent/ui-shadcn';
 
 import { AssistantWidthGrip } from './AssistantWidthGrip';
 import {
+    PAGE_ASSISTANT_CHAT_ID,
     setAssistantPin,
     useAssistantLastDock,
+    useAssistantOpenSignal,
     useAssistantPin,
     useAssistantWidth,
     type AssistantPin,
@@ -31,8 +33,7 @@ import {
 import { FloatingAssistant } from './FloatingAssistant';
 import { SETTINGS_SECTIONS } from './settings';
 
-/** 内置页面助手会话 id（与 apps/diy2/server/app.ts 的 PAGE_ASSISTANT_CHAT_ID 一致） */
-export const PAGE_ASSISTANT_CHAT_ID = 'page-assistant';
+export { PAGE_ASSISTANT_CHAT_ID };
 
 /** 页面助手不进 chat.list（不进侧栏）：给底栏 chips 的最小 Chat 骨架（它们只读 id / type / botId） */
 const PAGE_ASSISTANT_CHAT: Chat = { id: PAGE_ASSISTANT_CHAT_ID, type: 'assistant', botId: '' };
@@ -139,6 +140,7 @@ function DockAssistant({ pin, lastDock }: { pin: DockedPin; lastDock: DockedPin 
 export function PageAssistant(): React.JSX.Element {
     const pin = useAssistantPin();
     const lastDock = useAssistantLastDock();
+    const openSignal = useAssistantOpenSignal();
     if (pin === 'dock') return <DockAssistant pin={pin} lastDock={lastDock} />;
     // 全局助手 float 态默认收成头像球（批 23 u54）；drawer 态靠自己的 hover 展开，保持展开
     // headerExtra：float 只给 pin（第二颗是 FloatingAssistant 自己的收起）；drawer 给 pin + 抽屉⇄停靠
@@ -159,6 +161,7 @@ export function PageAssistant(): React.JSX.Element {
             pin={pin}
             headerExtra={headerExtra}
             defaultOpen={pin !== 'float'}
+            openSignal={openSignal}
         >
             <AssistantBody />
         </FloatingAssistant>
