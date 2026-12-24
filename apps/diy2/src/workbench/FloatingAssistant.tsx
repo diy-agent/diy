@@ -118,13 +118,15 @@ export function FloatingAssistant({
     useEffect(() => () => endDragRef.current?.(), []);
 
     // 外部展开信号（只响应变化，不在首次挂载时抢 defaultOpen）
+    // 抽屉态不看 `open`（只看 hover）：点亮 drawerHover 让抽屉真的展开，否则点「页面助手」没反应。
     const seenOpenSignal = useRef(openSignal);
     useEffect(() => {
         if (openSignal === undefined || openSignal === seenOpenSignal.current) return;
         seenOpenSignal.current = openSignal;
         setOpen(true);
+        if (pin === 'drawer') setDrawerHover(true);
         setLayout((prev) => (prev === null ? null : clampAssistantLayout(prev)));
-    }, [openSignal]);
+    }, [openSignal, pin]);
 
     // 位置/尺寸写盘（拖动/调大小中不写，脱手后再落）
     useEffect(() => {

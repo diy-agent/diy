@@ -2290,9 +2290,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 200,
                 healthOf({
                     footprint: footprintOf(config.home),
-                    ...(snapshot === undefined
-                        ? {}
-                        : { lag: { max: snapshot.max, mean: snapshot.mean, cpuRatio: snapshot.cpuRatio } }),
+                    // 快照是毫秒；healthOf 要的 `lagMs` 也是毫秒（内部再换算成秒做判据/文案）
+                    ...(snapshot === undefined ? {} : { lagMs: snapshot }),
                     ...(dbBytes === undefined ? {} : { dbBytes }),
                     // 启动尖峰不算故障（见 health.ts::HealthInput.uptimeMs）
                     uptimeMs: Math.round(process.uptime() * 1000),

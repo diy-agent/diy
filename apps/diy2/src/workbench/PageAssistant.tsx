@@ -14,10 +14,12 @@
 // 标题栏只留 2 颗图标按钮：悬浮态 = pin（回上次停靠形态）+ 收起；停靠/抽屉态 =
 // pin（回悬浮）+ 抽屉⇄停靠切换（pin 记住上次选的是抽屉还是停靠，见 assistantPin）。
 
+import { useEffect, useRef, useState } from 'react';
+
 import { Columns2, PanelRight, Pin, PinOff } from 'lucide-react';
 
 import { ComposerBar, Diy2ChatView, navigate, type Chat } from '@diy-agent/entity-chat';
-import { Button } from '@diy-agent/ui-shadcn';
+import { Button, cn } from '@diy-agent/ui-shadcn';
 
 import { AssistantWidthGrip } from './AssistantWidthGrip';
 import {
@@ -110,13 +112,43 @@ function DockSwitch({ pin }: { pin: DockedPin }): React.JSX.Element {
     );
 }
 
-/** dock：挤占屏幕的侧边栏位置（占据布局，不是浮层；底色同侧栏，与主面板拉开层次） */
-function DockAssistant({ pin, lastDock }: { pin: DockedPin; lastDock: DockedPin }): React.JSX.Element {
+/**
+ * dock：挤占屏幕的侧边栏位置（占据布局，不是浮层；底色同侧栏，与主面板拉开层次）。
+ *
+ * 停靠态一直可见、没有「展开」动作 —— 恢复清单里点「页面助手」时用一圈短暂高亮当可见反馈
+ * （否则点了什么都不发生，用户会以为没生效）。
+ */
+function DockAssistant({
+    pin,
+    lastDock,
+    openSignal,
+}: {
+    pin: DockedPin;
+    lastDock: DockedPin;
+    openSignal?: number | undefined;
+}): React.JSX.Element {
     const width = useAssistantWidth();
+    const [flash, setFlash] = useState(false);
+    const seenOpenSignal = useRef(openSignal);
+    useEffect(() => {
+        if (openSignal === undefined || openSignal === seenOpenSignal.current) return;
+        seenOpenSignal.current = openSignal;
+        setFlash(true);
+        const timer = setTimeout(() => {
+            setFlash(false);
+        }, 1200);
+        return () => {
+            clearTimeout(timer);
+        };
+    }, [openSignal]);
     return (
         <aside
             data-page-assistant-root
-            className="relative z-60 flex h-full shrink-0 flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground text-sm"
+            {...(flash ? { 'data-open-flash': 'true' } : {})}
+            className={cn(
+                'relative z-60 flex h-full shrink-0 flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground text-sm',
+                flash && 'ring-2 ring-ring ring-inset',
+            )}
             style={{ width }}
         >
             <div className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 py-2">
@@ -143,7 +175,7 @@ export function PageAssistant(): React.JSX.Element {
     const pin = useAssistantPin();
     const lastDock = useAssistantLastDock();
     const openSignal = useAssistantOpenSignal();
-    if (pin === 'dock') return <DockAssistant pin={pin} lastDock={lastDock} />;
+    if (pin === 'dock') return <DockAssistant pin={pin} lastDock={lastDock} openSignal={openSignal} />;
     // 全局助手 float 态默认收成头像球（批 23 u54）；drawer 态靠自己的 hover 展开，保持展开
     // headerExtra：float 只给 pin（第二颗是 FloatingAssistant 自己的收起）；drawer 给 pin + 抽屉⇄停靠
     // 都带 page.eval 的「脚本」菜单项（批 6）
