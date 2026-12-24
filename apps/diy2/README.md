@@ -157,10 +157,11 @@ grep <trace_id> ~/.diy/log/trace/$(date +%F).jsonl        # 一条调用链（�
 ```
 
 调用链**默认自包含**：span 直接落 `log/trace/`，不需要任何环境变量或外部 collector
-（不需要真的起一个 OTLP 接收端）。要接外部监控再加一条出口，本地文件照写：
+（不需要真的起一个 OTLP 接收端）。标准 OTel 环境变量给了就再推一条 OTLP（本地文件照写；
+具体外部服务由 dev 配）：
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 diy web --restart --detach  # 本地文件 + OTLP
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 diy web --restart --detach  # 本地文件 + 标准 OTLP
 DIY2_TRACES=0 diy web                                                        # 全关（压测时用）
 ```
 

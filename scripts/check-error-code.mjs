@@ -68,12 +68,9 @@ const LEGACY_THROW_BASELINE = new Map(Object.entries({
   "pkgs.ts/app/diy2-runtime/src/probe.ts": 2,
   "pkgs.ts/app/diy2-cli/src/instance.ts": 1,
   "pkgs.ts/app/diy2-cli/src/prod-guard.ts": 1,
-  "pkgs.ts/app/diy2-cli/src/services.ts": 1,
   "pkgs.ts/app/diy2-cli/src/sessions.ts": 1,
-  "pkgs.ts/app/diy2-cli/src/traces.ts": 1,
   "pkgs.ts/app/diy2-cli/src/usage.ts": 1,
   "pkgs.ts/app/diy2-runtime/src/rpc.ts": 1,
-  "pkgs.ts/app/diy2-storage/src/spool.ts": 1,
 }));
 
 /** 掩码文本上的 `throw new X(` —— 注释/字符串里的 `throw new` 天然不算 */

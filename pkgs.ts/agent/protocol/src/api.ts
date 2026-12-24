@@ -1401,7 +1401,6 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     projects: '项目：建 / 改 / 删',
     docs: '项目文档挂载：列 / 加 / 删（挂载根 → vars.docs 文档树）',
     recovery: '启动时可恢复的房间：清单 / 恢复',
-    services: '受管服务：列 / 配置 / 起停 / 重启 / 日志',
     skills: '技能清单：列（名字 + 说明）',
     history: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
     tasks: '任务：建 / 改 / 删',
@@ -1437,123 +1436,6 @@ export const devApi = RpcSchema.group({
         off: RpcSchema.unary({ input: {}, output: Any }),
         /** 面板上能点的预设（一条 = 一次 apply；文案与观察点由服务端给，界面不猜） */
         presets: RpcSchema.unary({ input: {}, output: Any }),
-    },
-});
-
-/**
- * 受管外部服务（##63/#65）：Bugsink 这类「寿命比实例长」的后台进程。
- *
- * 为什么要有这组 RPC 而不只留 CLI：界面（设置页那张卡）要能启停与看日志，
- * 而它跑在浏览器里，拉不了命令行 —— 判据仍在 `apps/diy2/server/services.ts`（同一份）。
- *
- * 状态是**现算**的：`list` 每次都重新探端口与 pid，所以界面刷新 = 拿到真相，不靠推送。
- *
- * 回包形状用上面那份 `ServiceStatusSchema`，CLI（`diy service list`）取同一份 ——
- * 两边各写一份 zod 就会漂（##71 遗留）。
- */
-/**
- * 受管服务的状态行（##71 遗留：CLI 与浏览器 RPC 共用这**一份** zod）。
- *
- * 为什么形状在协议包而不是能力包：两个消费方（`diy2.services.*` 与 `diy service list`）
- * 都从这里取；而且 `@diy-agent/protocol` 是纯契约（`types: []`、零 node），被 capability 包
- * 反过来 import 也不会把 node 代码拖进来 —— 反方向会把 `types: []` 的工程去啃
- * `node:child_process`，报一堆假的 TS2591。
- *
- * 字段清单与 `@diy-agent/service` 的 `ServiceStatus` 是否一致，由协议包的
- * `tests/service-schema.test.ts` 钉住（类型级，不必等界面少显示一列）。
- */
-export const ServiceStateSchema = z.enum(['stopped', 'starting', 'running', 'failed', 'blocked']);
-
-export const ServiceStatusSchema = z.object({
-    name: z.string(),
-    state: ServiceStateSchema,
-    desc: z.string(),
-    port: z.number().nullable(),
-    pid: z.number().nullable(),
-    owned: z.boolean(),
-    since: z.string().nullable(),
-    message: z.string().nullable(),
-    logFile: z.string(),
-    autoStart: z.boolean(),
-    stopWithApp: z.boolean(),
-    /** 人能点开的地址（登记没写就按端口推；没端口 = 空串） */
-    url: z.string(),
-    /** 「怎么用」原文（空串 = 登记没写，界面给兜底提示） */
-    usage: z.string(),
-    /** 服务自带的 DSN（空串 = 没有）；已由服务端自动注入前端 RUM，一般不用人填 */
-    dsn: z.string(),
-});
-
-/**
- * 外送出口（OTLP 外送）的状态行（##110，2026-12-15）。
- *
- * 为什么与 `ServiceStatusSchema` 分开：外送出口不是一个本机进程（没有 pid / 端口），
- * 它的状态在进程内（熔断器，见 server/export-guard.ts）—— 硬塞进 `state` 会让
- * `blocked` / `starting` 这些本机进程语义变得不知所云。
- * 重要性：`importance: 'monitor'` = 监控类，挂起**不通知用户**，只在服务处显示。
- */
-export const ExportStatusSchema = z.object({
-    id: z.string().describe('出口身份：<signal>:<name>（如 traces:langfuse）'),
-    signal: z.enum(['traces', 'logs']),
-    name: z.string().describe('后端名（langfuse / env / home…）'),
-    endpoint: z.string(),
-    health: z.enum(['ok', 'suspended']).describe('ok = 正常外送；suspended = 已挂起（暂停发送）'),
-    consecutiveFailures: z.number().int(),
-    since: z.string().nullable().describe('挂起时刻（ISO）；没挂起 = null'),
-    message: z.string().nullable().describe('挂起原因（最后一次失败的一句话）'),
-    cooldownMs: z.number().int().describe('挂起多久后放一次试探'),
-    importance: z.enum(['monitor', 'functional']).describe('monitor = 监控类，挂起不通知用户'),
-});
-
-export const servicesApi = RpcSchema.group({
-    desc: '受管外部服务：登记在看 / 启停 / 日志 / autoStart 开关（判据在 server/services.ts）',
-    children: {
-        list: RpcSchema.unary({
-            input: {},
-            output: z.object({
-                services: z.array(ServiceStatusSchema),
-                /** 外送出口的状态（监控类；挂起只在服务处显示、不通知用户） */
-                exports: z.array(ExportStatusSchema),
-            }),
-        }),
-        start: RpcSchema.unary({
-            input: { name: Id.describe('服务名（= <设备根>/services/<name>/ 的目录名）') },
-            output: z.object({ service: ServiceStatusSchema }),
-        }),
-        stop: RpcSchema.unary({
-            input: {
-                name: Id.describe('服务名'),
-                force: z.boolean().optional().describe('连「不是本应用起的」那个也停（默认拒绝）'),
-            },
-            output: z.object({ service: ServiceStatusSchema }),
-        }),
-        restart: RpcSchema.unary({
-            input: {
-                name: Id.describe('服务名'),
-                force: z
-                    .boolean()
-                    .optional()
-                    .describe('连「端口上别人的进程」一起强杀（默认拒绝；与 CLI 的 --force 同一套行为）'),
-            },
-            output: z.object({ service: ServiceStatusSchema }),
-        }),
-        logs: RpcSchema.unary({
-            input: {
-                name: Id.describe('服务名'),
-                lines: z.number().int().positive().optional().describe('取最后几行（缺省 40）'),
-            },
-            /** 不返回 `service`：调它的人要的是日志正文；状态另有 `list` */
-            output: z.object({ name: z.string(), logFile: z.string(), text: z.string() }),
-        }),
-        /** 改登记里的开关（写回 service.json；autoStart 下一次启动才生效，界面要说清） */
-        config: RpcSchema.unary({
-            input: {
-                name: Id.describe('服务名'),
-                autoStart: z.boolean().optional().describe('随实例启动自动拉起'),
-                stopWithApp: z.boolean().optional().describe('实例退出时一起停'),
-            },
-            output: z.object({ service: ServiceStatusSchema }),
-        }),
     },
 });
 
@@ -2175,7 +2057,6 @@ export const diy2Api = RpcSchema.group({
         attachment: attachmentApi,
         dev: devApi,
         telemetry: telemetryApi,
-        services: servicesApi,
         maintenance: maintenanceApi,
         traces: tracesApi,
         history: historyApi,

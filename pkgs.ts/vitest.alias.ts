@@ -23,7 +23,6 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/time': { dir: 'pkgs.ts/core/time', entry: 'src/index.ts' },
     '@diy-agent/sqlite': { dir: 'pkgs.ts/core/sqlite', entry: 'src/index.ts' },
     '@diy-agent/log': { dir: 'pkgs.ts/core/log', entry: 'src/index.ts' },
-    '@diy-agent/service': { dir: 'pkgs.ts/core/service', entry: 'src/index.ts' },
     '@diy-agent/compaction': { dir: 'pkgs.ts/agent/compaction', entry: 'src/index.ts' },
     '@diy-agent/tools': { dir: 'pkgs.ts/agent/tools', entry: 'src/index.ts' },
     '@diy-agent/jobs': { dir: 'pkgs.ts/agent/jobs', entry: 'src/index.ts' },

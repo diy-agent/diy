@@ -32,7 +32,8 @@
         "@opentelemetry/context-async-hooks": "^3.1.1",
         "@opentelemetry/core": "^3.1.1",
         "@opentelemetry/resources": "^3.1.1",
-        "@opentelemetry/sdk-trace": "^3.1.1"
+        "@opentelemetry/sdk-trace": "^3.1.1",
+        "@opentelemetry/exporter-trace-otlp-http": "^0.301.2"
     },
     "devDependencies": {
         "typescript": "^7.0.2",

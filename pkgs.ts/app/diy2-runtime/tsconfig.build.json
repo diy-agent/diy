@@ -20,7 +20,6 @@
     { "path": "../../core/log/tsconfig.build.json" },
     { "path": "../../agent/protocol/tsconfig.build.json" },
     { "path": "../../core/rpc/tsconfig.build.json" },
-    { "path": "../../core/service/tsconfig.build.json" },
     { "path": "../../core/sqlite/tsconfig.build.json" },
     { "path": "../../core/time/tsconfig.build.json" },
     { "path": "../../agent/work/tsconfig.build.json" }

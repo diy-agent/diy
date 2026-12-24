@@ -8,11 +8,7 @@
 //   · 事件：`chat({ chat })` 的 server-stream（见 ./hub）
 // 断线重连、等待首次连接、取消都在 StreamHub 里；这里只做「方法名 + 类型」。
 
-import {
-    ExportStatusSchema,
-    MaintenanceTaskRowSchema,
-    ServiceStatusSchema,
-} from '@diy-agent/protocol';
+import { MaintenanceTaskRowSchema } from '@diy-agent/protocol';
 import type { z } from 'zod';
 
 import type {
@@ -429,18 +425,6 @@ export type ChatRow = Chat & {
      */
 };
 
-/**
- * 受管外部服务一行（`diy service list` 与设置页同一份形状；状态是服务端**现算**的）。
- *
- * **不在这里重写字段清单**：直接取 `@diy-agent/protocol` 那份 schema 的推断类型 ——
- * 手写接口的错误方式是「服务端加了 `url`，客户端没加」，报错落在界面组件里，
- * 看着像是渲染代码写错了（##72 就这么撞了一次）。
- */
-export type ManagedServiceRow = z.infer<typeof ServiceStatusSchema>;
-
-/** 外送出口（OTLP）一行（##110）：监控类，挂起只在服务处显示、不通知用户 */
-export type ManagedExportRow = z.infer<typeof ExportStatusSchema>;
-
 /** 系统维护任务一行（配置页「维护任务」；形状直接取 protocol 的 schema 推断） */
 export type MaintenanceTaskRow = z.infer<typeof MaintenanceTaskRowSchema>;
 
@@ -581,30 +565,6 @@ export class RpcChatClient implements ChatClient {
      * `triggerTokens` = 自动压缩的触发线；`null` 恢复缺省（按窗口推算）。
      * 对老服务端（没有这一组）会抛 —— 调用方自己 try 住（界面只在设置页调它）。
      */
-    /**
-     * 受管外部服务（##63/#65/#66）：Bugsink 这类「寿命比实例长」的后台进程。
-     *
-     * `list` 每次现算（服务端探端口 / pid / 健康），所以**刷新就是真相**，界面不用订阅。
-     * `config` 只改登记里的开关（`autoStart` 下一次启动才生效），不动正在跑的进程 ——
-     * 「关开关」与「停进程」是两件事，混成一个按钮人会分不清自己关的是哪个。
-     */
-    readonly services = {
-        list: (): Promise<{ services: ManagedServiceRow[]; exports: ManagedExportRow[] }> =>
-            this.call('services.list', {}),
-        start: (name: string): Promise<{ service: ManagedServiceRow }> => this.call('services.start', { name }),
-        stop: (name: string, force?: boolean): Promise<{ service: ManagedServiceRow }> =>
-            this.call('services.stop', { name, ...(force === undefined ? {} : { force }) }),
-        restart: (name: string, force?: boolean): Promise<{ service: ManagedServiceRow }> =>
-            this.call('services.restart', { name, force }),
-        logs: (name: string, lines?: number): Promise<{ name: string; text: string }> =>
-            this.call('services.logs', { name, ...(lines === undefined ? {} : { lines }) }),
-        config: (input: {
-            name: string;
-            autoStart?: boolean;
-            stopWithApp?: boolean;
-        }): Promise<{ service: ManagedServiceRow }> => this.call('services.config', input),
-    };
-
     /**
      * 系统维护任务（#136）：配置页「维护任务」这一页。
      *

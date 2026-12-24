@@ -68,17 +68,6 @@ import { inspectTurn } from '@diy-agent/diy2-observability';
 import { nextRequestPreview } from '@diy-agent/diy2-runtime';
 import { openDirectoryOf } from '@diy-agent/diy2-runtime';
 import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from '@diy-agent/diy2-observability';
-import { monitorConfigOf, type MonitorConfig } from '@diy-agent/diy2-runtime';
-import {
-    listServices,
-    logPath,
-    restartService,
-    serviceLog,
-    startService,
-    stopService,
-    updateServiceConfig,
-} from '@diy-agent/diy2-runtime';
-import { listExportStatuses } from '@diy-agent/diy2-runtime';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from '@diy-agent/diy2-observability';
 import { restartStats } from '@diy-agent/diy2-observability';
 import {
@@ -2822,13 +2811,6 @@ export async function createDiy2App(opts: {
      */
     decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
     /**
-     * 前端监控配置的取值器（缺省 = 只看 `DIY_SENTRY_DSN`）。
-     *
-     * 为什么是**函数**而不是值：受管服务（Bugsink）是启动后异步拉起的，拉起来之后
-     * `/api/info` 才该开始下发 DSN —— 装配那一刻算一次，等于永远拿不到（u64 的坑）。
-     */
-    monitor?: () => MonitorConfig | null;
-    /**
      * dev 的故障注入器本身（只给 RPC 面用：`diy2.dev.chaos.*`）。
      *
      * 为什么把「注入器」和「装饰器」分开传：装饰器是**稳态**（每个房间构造时读一次），
@@ -2847,8 +2829,6 @@ export async function createDiy2App(opts: {
      */
     tracing?: Tracing;
 }): Promise<Diy2App> {
-    const monitorOf = opts.monitor ?? ((): MonitorConfig | null => monitorConfigOf(process.env, config));
-
     // 本 app 的启动时刻：恢复清单与自动续跑只认**早于它**的账（见模块级 `appBootAt`）
     appBootAt = Date.now();
 
@@ -5103,41 +5083,6 @@ export async function createDiy2App(opts: {
                 presets: async () => ({ presets: [...CHAOS_PRESETS, ...CONTEXT_CHAOS_PRESETS] }),
             },
             /*
-             * 受管外部服务（##63/#65）：判据全在 ./services（CLI 与界面共用一份）。
-             * `list` 每次现算（探端口 / pid / 健康），所以界面刷新就是真相，不需要推送。
-             */
-            services: {
-                /* 外送出口（##110）也在这一页：它们不是本机进程（没 pid / 端口），单独一组 `exports`；
-                   监控类，挂起不通知用户、只在服务处显示 */
-                list: async () => ({
-                    services: await listServices(config.deviceHome),
-                    exports: listExportStatuses(config.home),
-                }),
-                start: async ({ input }) => ({ service: await startService(config.deviceHome, input.name) }),
-                stop: async ({ input }) => ({
-                    service: await stopService(config.deviceHome, input.name, { force: input.force === true }),
-                }),
-                /** 重起：判据在 `restartService`（碰见「别人的进程」默认报错；`force` 才强杀） */
-                restart: async ({ input }) => ({
-                    service: await restartService(
-                        config.deviceHome,
-                        input.name,
-                        input.force === undefined ? {} : { force: input.force },
-                    ),
-                }),
-                logs: async ({ input }) => ({
-                    name: input.name,
-                    logFile: logPath(config.deviceHome, input.name),
-                    text: await serviceLog(config.deviceHome, input.name, input.lines ?? 40),
-                }),
-                config: async ({ input }) => ({
-                    service: await updateServiceConfig(config.deviceHome, input.name, {
-                        ...(input.autoStart === undefined ? {} : { autoStart: input.autoStart }),
-                        ...(input.stopWithApp === undefined ? {} : { stopWithApp: input.stopWithApp }),
-                    }),
-                }),
-            },
-            /*
              * 系统维护任务（#136）：状态是现算的（调度器内存 + 落盘运行记录），刷新 = 真相。
              * `run` / `stop` 是异步的：立即返回启动 / 停止后的快照，进度靠刷新 `list` 看。
              */
@@ -5316,7 +5261,6 @@ export async function createDiy2App(opts: {
         launch: config.launch,
         name: config.name,
         tools: config.tools,
-        monitor: monitorOf(),
     });
 
     const close = (): void => {

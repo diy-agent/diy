@@ -158,9 +158,6 @@ export {
     type ChaosState,
 } from './devChaos';
 
-/** 受管外部服务一行（设置页「外部服务」用；形状来自 RPC 客户端） */
-export type { ManagedExportRow, ManagedServiceRow } from '@diy-agent/chat-transport-rpc';
-
 /** 系统维护任务一行（设置页「维护任务」用） */
 export type { MaintenanceTaskRow } from '@diy-agent/chat-transport-rpc';
 

@@ -15,7 +15,7 @@ describe('tracingPlanOf', () => {
 
     it('有 endpoint ⇒ 本地文件 + OTLP 两条出口', () => {
         const plan = tracingPlanOf({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318' });
-        expect(plan).toMatchObject({ enabled: true, file: true, endpoint: 'http://127.0.0.1:4318', console: false });
+        expect(plan).toMatchObject({ enabled: true, file: true, endpoint: 'http://127.0.0.1:4318/v1/traces', console: false });
     });
 
     it('DIY2_TRACES=0 全关（排查"是不是埋点拖慢"的开关）', () => {

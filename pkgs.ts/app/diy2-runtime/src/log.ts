@@ -21,19 +21,15 @@ import { join } from 'node:path';
 import { logs, type LogRecord } from '@opentelemetry/api-logs';
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
 import { resourceFromAttributes } from '@opentelemetry/resources';
-import type { ExportResult } from '@opentelemetry/core';
 import {
     BatchLogRecordProcessor,
     LoggerProvider,
     SimpleLogRecordProcessor,
-    type LogRecordExporter,
     type LogRecordProcessor,
-    type ReadableLogRecord,
 } from '@opentelemetry/sdk-logs';
 import {
     child,
     FileLogRecordExporter,
-    formatLocalTime,
     isLogLevel,
     levelOf,
     recordAtOf,
@@ -43,9 +39,8 @@ import {
     type ExportResultCallback,
     type ExportedLogRecord,
 } from '@diy-agent/log';
-import { otlpExportsOf, type OtlpAuthSource } from './otlp';
+import { resolveOtlpAuth, signalEndpointOf } from './otlp';
 import { redactingLogExporter } from './redact';
-import { DEFAULT_COOLDOWN_MS, DEFAULT_MAX_FAILURES, ExportGuard, registerExportGuard } from './export-guard';
 
 export type { ChildLogger };
 
@@ -100,50 +95,11 @@ function clip(value: unknown): string {
     return text.length <= 120 ? text : `${text.slice(0, 117)}…`;
 }
 
-/** 外送出口状态的日志（只在挂起 / 恢复时喊；缺省写 stderr —— 这时 boot 日志句柄还没造好） */
-function exportLogOf(): (level: 'info' | 'warn', message: string, detail?: Record<string, unknown>) => void {
-    return (level, message, detail) => {
-        process.stderr.write(
-            `${formatLocalTime(new Date())} ${level === 'warn' ? 'WARN ' : 'INFO '} [diy2:export] ${message} ${JSON.stringify(detail ?? {})}\n`,
-        );
-    };
-}
-
-/**
- * 给日志外送出口包一层熔断（##110）：挂起中**直接丢**（不交给下游 exporter、不刷 diag）；
- * 成功 / 失败回报 guard（与 trace 侧 `spoolingSpanExporter` 同一套语义）。
- */
-function guardedLogExporter(inner: LogRecordExporter, guard: ExportGuard): LogRecordExporter {
-    return {
-        export: (records: ReadableLogRecord[], done: (result: ExportResult) => void): void => {
-            if (!guard.allow()) {
-                done({ code: 0 });
-                return;
-            }
-            inner.export(records, (result) => {
-                if (result.code === 0) guard.recordSuccess();
-                else guard.recordFailure(result.error);
-                done(result);
-            });
-        },
-        shutdown: () => inner.shutdown(),
-        forceFlush: () => inner.forceFlush(),
-    };
-}
-
 export interface AppLog {
     /** 取一个固定来源的句柄（进程内可反复取，OTel 按 name 复用 logger） */
     open(source: string): ChildLogger;
-    /** 外部 OTLP 日志出口的地址（没开 = undefined）；启动行里说一句，省得人猜「日志上去了吗」 */
+    /** 标准 OTLP 日志出口地址（没开 = undefined）；启动行里说一句，省得人猜「日志上去了吗」 */
     readonly otlp: string | undefined;
-    /** 认证头从哪来（`env` / `home` / `none` / `invalid`）；`invalid` 时启动行要喊一声 */
-    readonly authSource: OtlpAuthSource;
-    /** **全部**外部日志出口（多后端同时推时用它；`otlp` 只是第一条，留给老调用方） */
-    readonly exports: readonly {
-        readonly name: string;
-        readonly endpoint: string;
-        readonly authSource: OtlpAuthSource;
-    }[];
     /** 把缓冲里的记录立刻落盘（测试 / 「崩溃前先保存现场」用；正常退出用 shutdown） */
     flush(): Promise<void>;
     /** 退出前 flush（BatchLogRecordProcessor 有缓冲） */
@@ -171,9 +127,9 @@ export function installAppLog(opts: {
 }): AppLog {
     const level = opts.level !== undefined && isLogLevel(opts.level) ? opts.level : 'info';
     const env = opts.envVars ?? process.env;
-    // 外部出口：**可能有多条**（与 ./trace 同一份配置裁决 `otlpExportsOf`，
-    // 免得出现「trace 进了两个后端、日志只进一个」这种查起来最费劲的偏差）
-    const exports = otlpExportsOf({ home: opts.home, env, signal: 'logs' });
+    // 标准 OTel 出口（只认 OTEL_EXPORTER_OTLP_*；具体外送到哪个服务由 dev 负责配置）
+    const endpoint = signalEndpointOf(env, 'logs');
+    const headers = resolveOtlpAuth({ env, signal: 'logs' }).headers;
     const processors: LogRecordProcessor[] = [
         new BatchLogRecordProcessor({
             exporter: new FileLogRecordExporter({
@@ -187,26 +143,11 @@ export function installAppLog(opts: {
         }),
         new SimpleLogRecordProcessor({ exporter: new TerminalLogRecordExporter() }),
     ];
-    for (const item of exports) {
-        // 熔断（##110）：与 trace 侧同一套（见 ./export-guard）—— 后端拒收（403）时
-        // 挂起，不再每批把日志往一个已经不收的后端推（SDK 那边会一直重试 / 刷 diag）
-        const guard = new ExportGuard({
-            maxFailures: DEFAULT_MAX_FAILURES,
-            cooldownMs: DEFAULT_COOLDOWN_MS,
-            home: opts.home,
-            signal: 'logs',
-            name: item.name,
-            endpoint: item.endpoint,
-            log: exportLogOf(),
-        });
-        registerExportGuard(opts.home, guard);
+    if (endpoint !== undefined) {
         // 与 ./trace 同一条纪律：出本机之前削掉绝对路径（见 ./redact）
         processors.push(
             new BatchLogRecordProcessor({
-                exporter: guardedLogExporter(
-                    redactingLogExporter(new OTLPLogExporter({ url: item.endpoint, headers: item.headers })),
-                    guard,
-                ),
+                exporter: redactingLogExporter(new OTLPLogExporter({ url: endpoint, headers })),
             }),
         );
     }
@@ -229,9 +170,7 @@ export function installAppLog(opts: {
     logs.setGlobalLoggerProvider(provider);
     return {
         open: (source: string) => child(`diy2:${source}`, provider),
-        otlp: exports[0]?.endpoint,
-        authSource: exports[0]?.authSource ?? 'none',
-        exports: exports.map((item) => ({ name: item.name, endpoint: item.endpoint, authSource: item.authSource })),
+        otlp: endpoint,
         flush: () => provider.forceFlush().catch(() => undefined),
         // 与 ./trace 同一条纪律：出口连不上时 SDK 会把失败 reject 出来，而这是退出路径 ——
         // 观测是旁路，永不许因为「后端不在」就退不掉进程（实测踩到）。

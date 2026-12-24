@@ -1,8 +1,9 @@
 # 观测数据出去之前：脱敏清单（哪些默认出、哪些受开关控、哪些永不出）
 
 > 状态：**候选**（正文是口径；每条判据都能 `rg` 到代码或跑一条命令验证）
-> 适用范围：diy2 的**两条观测出口** —— 本地文件（`<home>/log/{trace,app}`）与外部 OTLP。
+> 适用范围：diy2 的**两条观测出口** —— 本地文件（`<home>/log/{trace,app}`）与标准 OTLP（`OTEL_EXPORTER_OTLP_*`，由 dev 决定接哪个外部服务）。
 > 二者纪律**不同**：本地文件是「本机的事」，外部 OTLP 是「出本机的事」。
+> 2026-12-24：Langfuse / Logfire / Bugsink 等外部服务的专属配置、spool/熔断、前端监控已从主 app 移出（归 dev）。
 
 ## 0. 一句话口径
 
@@ -56,7 +57,7 @@
 | | 谁来管 | 现状 |
 |---|---|---|
 | **本地落盘**（`<home>/log/trace/*.jsonl`、`diy traces inspect`、执行视图） | `capturePlanOf()` —— **恒开** | 永远有全文（界面要能逐行 diff） |
-| **外送第三方**（OTLP / Langfuse / Logfire） | `contentCapturePlanOf()` —— 三级裁决 | `development`/`test` 开、`production` 关 |
+| **外送第三方**（标准 OTLP；具体后端由 dev 配） | `contentCapturePlanOf()` —— 三级裁决 | `development`/`test` 开、`production` 关 |
 
 **开关**（只管外送）：标准 semconv 变量 `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`
 （`true` / `false`），三级裁决在 `llm-content.ts` 的 `contentCapturePlanOf`：
@@ -137,8 +138,8 @@ B 档的第三级裁决是「按模式推」：`development` / `test` **缺省�
 ## 4. 永不出本机（不论开关）
 
 - **绝对路径**（§3）
-- **凭证**：`<home>/logfire.json` 的 token 只在 `OTLPLogExporter` / `OTLPTraceExporter` 的
-  header 里，不进任何属性（`rg "token" pkgs.ts/app/diy2-runtime/src/otlp.ts` 可见它只走 `headers`）。
+- **凭证**：外部服务的凭证由 dev 注入标准 `OTEL_EXPORTER_OTLP_HEADERS`（主 app 只读 env，
+  只在 exporter 的 header 里用，不进任何属性）。
 - **图片 / 文件字节**：落库前就被 `media-scrub.ts` 换成一行说明；span 上只有文件名与类型。
 
 ## 5. 怎么自查（一条命令判「现在是什么配置」）
@@ -155,19 +156,10 @@ cd apps/diy2 && npx vitest run tests/redact.test.ts
 rg '"gen_ai.input.messages"' ~/.diy/log/trace/$(date +%F).jsonl | head -1
 ```
 
-## 5.5 离线不丢（与脱敏的交界）
+## 5.5 离线补发已移出主 app
 
-开了外部出口时，**发不出去的批次不会丢**（`pkgs.ts/app/diy2-storage/src/spool.ts`）：
-
-- 每次 export 先把**真实的 OTLP 请求体**写到 `<home>/log/trace/spool/`，下游报成功就删、报失败就留；
-- 实例启动时自动补一次；也可以手动 `diy traces replay`（不必重启）；
-- `diy traces status` 看「推不推 / 推到哪 / 盘上还欠多少批」。
-
-**装配顺序是隐私边界**：`redact(spool(send))` —— redact 在外。反过来（spool 在外）spool 拿到的
-是**原始** span，盘上就会留一份未脱敏的正文，而「补发」绕过脱敏（实测踩到，
-`apps/diy2/tests/spool.test.ts` 的 S5 钉住）。判据一句话：**spool 序列化的是它下游实际收到的那一份**。
-
-已知取舍：OTLP 没有去重语义，同一批重发会在后端看到重复 span —— 这是「宁可重、不可丢」。
+2026-12-24：主 app 不再维护 spool / 重试 / 熔断（发不出去就由 OTel SDK 自行处理）；
+外部服务接入（Langfuse/Jaeger 等）与可靠性归 dev。
 
 ## 6. 已知不做（写清边界，免得被当成漏了）
 

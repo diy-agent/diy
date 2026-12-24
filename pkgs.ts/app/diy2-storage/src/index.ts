@@ -2,7 +2,6 @@
 //
 // 桶文件（Node 侧包，barrel 可用；浏览器侧不消费本包）。
 
-export * from './spool';
 export * from './content-store';
 export * from './db-holder';
 export * from './db-read';
