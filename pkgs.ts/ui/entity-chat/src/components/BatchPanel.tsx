@@ -730,26 +730,61 @@ export function BatchCard({
                             {flowView.steps.map((step) => (
                                 <span
                                     key={step.id}
-                                    title={
-                                        step.state === 'done'
-                                            ? `${step.title}：已完成`
-                                            : step.state === 'current'
-                                              ? `${step.title}：当前阶段${step.hint === undefined ? '' : `——${step.hint}`}`
-                                              : `${step.title}：未到${step.hint === undefined ? '' : `——${step.hint}`}`
-                                    }
+                                    title={`${step.title}：${
+                                        step.skipped === true
+                                            ? '不适用（已跳过）'
+                                            : step.state === 'done'
+                                              ? '已完成'
+                                              : step.state === 'current'
+                                                ? '当前阶段'
+                                                : '未到'
+                                    }${
+                                        typeof step.at === 'number' && step.at > 0
+                                            ? `（${formatAtAbsolute(step.at) ?? ''}）`
+                                            : ''
+                                    }${step.hint === undefined ? '' : `——${step.hint}`}`}
                                     className={`inline-flex shrink-0 items-center gap-0.5 rounded-sm border px-1.5 py-0.5 ${
-                                        step.state === 'done'
-                                            ? 'border-border bg-muted text-foreground/70'
-                                            : step.state === 'current'
-                                              ? 'border-foreground/25 text-foreground'
-                                              : 'border-border text-muted-foreground'
+                                        step.skipped === true
+                                            ? 'border-border bg-muted text-muted-foreground'
+                                            : step.state === 'done'
+                                              ? 'border-border bg-muted text-foreground/70'
+                                              : step.state === 'current'
+                                                ? 'border-foreground/25 text-foreground'
+                                                : 'border-border text-muted-foreground'
                                     }`}
                                 >
-                                    {step.state === 'done' ? '✓' : step.state === 'current' ? '→' : '○'} {step.title}
+                                    {step.skipped === true ? '–' : step.state === 'done' ? '✓' : step.state === 'current' ? '→' : '○'}{' '}
+                                    {step.title}
                                 </span>
                             ))}
                         </div>
                     )}
+                </div>
+            )}
+
+            {/* 最近一次打回（批 24）：从执行事件（kind=reject）派生 —— 从哪步回到哪步 / 时间 / 谁 / 为什么 */}
+            {flowView?.reject !== undefined && (
+                <div
+                    className="flex min-w-0 items-start gap-1 text-xs text-muted-foreground"
+                    data-flow-reject={flowView.reject.to}
+                >
+                    <Undo2 className="mt-0.5 size-3 shrink-0" aria-hidden />
+                    <span className="min-w-0 break-words">
+                        {[
+                            `上次打回（${flowView.reject.by === 'bot' ? 'bot' : flowView.reject.by === 'system' ? '系统' : '人'}）：${
+                                flowView.reject.from === null
+                                    ? '已完成'
+                                    : (flowView.steps.find((step) => step.id === flowView.reject?.from)?.title ??
+                                      flowView.reject.from)
+                            } → ${
+                                flowView.steps.find((step) => step.id === flowView.reject?.to)?.title ?? flowView.reject.to
+                            }`,
+                            flowView.reject.at === 0 ? '' : (formatAtAbsolute(flowView.reject.at) ?? ''),
+                            flowView.reject.reason ?? '',
+                        ]
+                            .filter((part) => part !== '')
+                            .join(' · ')}
+                    </span>
                 </div>
             )}
 

@@ -107,6 +107,19 @@ export interface BatchFlowStepView {
     title: string;
     hint?: string;
     state: 'done' | 'current' | 'pending';
+    /** 离开 / 进入这一步的时刻（来自执行事件；没有事件 = null） */
+    at?: number | null;
+    /** 这一步是被「跳过（skip）」越过的（来自执行事件） */
+    skipped?: boolean;
+}
+
+/** 最近一次打回的人话视图（来自执行事件 kind=reject） */
+export interface FlowRejectView {
+    at: number;
+    from: string | null;
+    to: string;
+    reason?: string;
+    by?: 'human' | 'bot' | 'system';
 }
 
 /** 批级 flow 派生视图（上下文 / RPC / 闸门 / UI 共用一份算出来的东西） */
@@ -124,6 +137,8 @@ export interface BatchFlowView {
     done: boolean;
     doneCount: number;
     total: number;
+    /** 最近一次打回（事件里有 kind=reject 才有；没传事件 / 没打过 = 无） */
+    reject?: FlowRejectView;
 }
 
 /** 批的派生状态（全仓一份；`@diy-agent/work` 的 BatchStatus 从 protocol 转出） */
@@ -309,6 +324,8 @@ export function batchFlowView(
     catalog: FlowCatalog | undefined | null,
     taskFlowId: string | null | undefined,
     state: BatchFlowState | null | undefined,
+    /** 这一批的执行事件（时间正序；用来补 at / skipped / reject —— 可选，不传就只看 current） */
+    events?: readonly FlowEventRecord[],
 ): BatchFlowView {
     const flowDef = flowById(catalog, taskFlowId);
     if (flowDef === undefined) {
@@ -320,13 +337,30 @@ export function batchFlowView(
     if (raw === null) current = null;
     else if (raw === ASSESS_STAGE) current = ASSESS_STAGE;
     else current = index >= 0 ? raw : ASSESS_STAGE;
-    const steps: BatchFlowStepView[] = flowDef.steps.map((step, i) => ({
-        id: step.id,
-        title: step.title,
-        ...(step.hint === undefined ? {} : { hint: step.hint }),
-        state: current === null ? 'done' : current === ASSESS_STAGE ? 'pending' : i < index ? 'done' : i === index ? 'current' : 'pending',
-    }));
+    const list = events ?? [];
+    const timeOf = (stepId: string, state: 'done' | 'current' | 'pending'): number | null => {
+        let at: number | null = null;
+        for (const e of list) {
+            if (state === 'done' && e.from === stepId && (e.kind === 'advance' || e.kind === 'skip')) at = e.at;
+            if (state === 'current' && e.to === stepId) at = e.at;
+        }
+        return at;
+    };
+    const steps: BatchFlowStepView[] = flowDef.steps.map((step, i) => {
+        const state: 'done' | 'current' | 'pending' =
+            current === null ? 'done' : current === ASSESS_STAGE ? 'pending' : i < index ? 'done' : i === index ? 'current' : 'pending';
+        const at = timeOf(step.id, state);
+        return {
+            id: step.id,
+            title: step.title,
+            ...(step.hint === undefined ? {} : { hint: step.hint }),
+            state,
+            at,
+            ...(list.some((e) => e.kind === 'skip' && e.from === step.id) ? { skipped: true } : {}),
+        };
+    });
     const formDef = catalog?.workForms.find((form) => form.id === flowDef.formId);
+    const lastReject = [...list].reverse().find((e) => e.kind === 'reject');
     return {
         flow: { id: flowDef.id, name: flowDef.name },
         form: formDef === undefined ? null : { id: formDef.id, name: formDef.name },
@@ -336,6 +370,17 @@ export function batchFlowView(
         done: current === null,
         doneCount: current === null ? steps.length : current === ASSESS_STAGE ? 0 : Math.max(index, 0),
         total: steps.length,
+        ...(lastReject === undefined
+            ? {}
+            : {
+                  reject: {
+                      at: lastReject.at,
+                      from: lastReject.from,
+                      to: lastReject.to ?? lastReject.from ?? '',
+                      ...(lastReject.reason === undefined ? {} : { reason: lastReject.reason }),
+                      by: lastReject.by,
+                  },
+              }),
     };
 }
 

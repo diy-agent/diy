@@ -9,6 +9,7 @@ import type { FlowCatalog, FlowDef } from '@diy-agent/protocol';
 import * as React from 'react';
 
 import { Button, Card, Input } from '@diy-agent/ui-shadcn';
+import { useSemanticView, type SemanticNode } from '@diy-agent/workbench-shell';
 
 interface StepDraft {
     id: string;
@@ -121,8 +122,126 @@ export function FlowTemplatesView(): React.JSX.Element {
         setSteps((list) => list.map((step, i) => (i === index ? { ...step, ...patch } : step)));
     };
 
+    /** 步骤上移 / 下移（-1 / +1）：顺序就是推进顺序（批 24 恢复 main 里被删掉的排序按钮） */
+    const moveStep = (index: number, delta: -1 | 1): void => {
+        setSteps((list) => {
+            const target = index + delta;
+            if (target < 0 || target >= list.length) return list;
+            const next = [...list];
+            [next[index], next[target]] = [next[target]!, next[index]!];
+            return next;
+        });
+    };
+
     const forms = catalog?.workForms ?? [];
     const flows = catalog?.flows ?? [];
+    const currentFlow = creating ? undefined : flows.find((flow) => flow.id === selectedId);
+
+    // 领域语义树（页面助手/agent 靠它认控件；target = 控件的 data-agent-id）
+    const semantic: SemanticNode = {
+        kind: 'region',
+        id: 'flow-templates',
+        domain: 'settings.flow',
+        title: '工作形式与工作流配置',
+        summary: `${String(forms.length)} 个工作形式 · ${String(flows.length)} 条工作流`,
+        children: [
+            {
+                kind: 'list',
+                id: 'flow.workforms',
+                title: '工作形式列表',
+                summary: `${String(forms.length)} 个工作形式`,
+                actions: [{ title: '新增工作形式', target: 'flow.form.create', disabled: busy }],
+                items: forms.map((form) => ({
+                    kind: 'item' as const,
+                    id: `form:${form.id}`,
+                    title: form.name,
+                    fields: [
+                        { label: 'id', value: form.id },
+                        { label: '工作流数', value: String(flows.filter((flow) => flow.formId === form.id).length) },
+                    ],
+                    actions: [
+                        { title: '改名', target: `flow.form.${form.id}.rename`, disabled: busy },
+                        { title: '删除', target: `flow.form.${form.id}.remove`, disabled: busy },
+                    ],
+                })),
+            },
+            {
+                kind: 'list',
+                id: 'flow.flows',
+                title: '工作流列表',
+                summary: `${String(flows.length)} 条工作流`,
+                actions: [{ title: '新建工作流', target: 'flow.new.create', disabled: busy }],
+                items: flows.map((flow) => ({
+                    kind: 'item' as const,
+                    id: `flow:${flow.id}`,
+                    title: flow.name,
+                    fields: [
+                        { label: 'id', value: flow.id },
+                        { label: '工作形式', value: forms.find((form) => form.id === flow.formId)?.name ?? flow.formId },
+                        ...(flow.builtin === true ? [{ label: '内置示范', value: '可改、不可删' }] : []),
+                        ...(flow.archived === true ? [{ label: '状态', value: '已归档' }] : []),
+                    ],
+                    actions: [{ title: '选中查看', target: `flow.item.${flow.id}` }],
+                })),
+            },
+            {
+                kind: 'form',
+                id: 'flow.details',
+                title: creating ? '新建工作流' : '当前工作流',
+                state: { editing: true, busy, creating },
+                fields: [
+                    { label: '名称', value: name, target: 'flow.name', editable: !busy },
+                    {
+                        label: '工作形式',
+                        value: forms.find((form) => form.id === formId)?.name ?? formId,
+                        target: `flow.form.${formId}`,
+                        editable: !busy,
+                    },
+                    ...(selectedId === undefined ? [] : [{ label: 'id', value: selectedId }]),
+                ],
+                actions: [
+                    { title: creating ? '新建' : '保存', target: 'flow.save', disabled: busy || name.trim() === '' },
+                    ...(currentFlow === undefined
+                        ? []
+                        : [
+                              currentFlow.archived === true
+                                  ? { title: '取消归档', target: 'flow.unarchive', disabled: busy }
+                                  : { title: '归档', target: 'flow.archive', disabled: busy },
+                          ]),
+                    ...(currentFlow?.builtin === true
+                        ? [{ title: '恢复默认', target: 'flow.reset', disabled: busy }]
+                        : []),
+                ],
+            },
+            {
+                kind: 'list',
+                id: 'flow.steps',
+                title: '阶段列表',
+                summary: `${String(steps.length)} 步（按顺序走）`,
+                actions: [{ title: '添加步骤', target: 'flow.step.add', disabled: busy }],
+                items: steps.map((step, index) => ({
+                    kind: 'item' as const,
+                    id: step.id.trim() === '' ? `step:${String(index)}` : step.id,
+                    title: step.title.trim() === '' ? step.id || `步骤 ${String(index + 1)}` : step.title,
+                    fields: [
+                        { label: 'id', value: step.id, target: `flow.step.${String(index)}.id`, editable: !busy },
+                        { label: '阶段名', value: step.title, target: `flow.step.${String(index)}.title`, editable: !busy },
+                        { label: '提示', value: step.hint, target: `flow.step.${String(index)}.hint`, editable: !busy },
+                    ],
+                    actions: [
+                        { title: '上移', target: `flow.step.${String(index)}.up`, disabled: busy || index === 0 },
+                        {
+                            title: '下移',
+                            target: `flow.step.${String(index)}.down`,
+                            disabled: busy || index === steps.length - 1,
+                        },
+                        { title: '删除', target: `flow.step.${String(index)}.remove`, disabled: busy },
+                    ],
+                })),
+            },
+        ],
+    };
+    useSemanticView(semantic);
 
     return (
         <div className="flex min-w-0 flex-col gap-3 text-sm">
@@ -143,11 +262,13 @@ export function FlowTemplatesView(): React.JSX.Element {
                                 {renamingForm?.id === form.id ? (
                                     <>
                                         <Input
+                                            data-agent-id={`flow.form.${form.id}.name`}
                                             value={renamingForm.name}
                                             onChange={(event) => setRenamingForm({ id: form.id, name: event.target.value })}
                                             className="h-7 w-40"
                                         />
                                         <Button
+                                            data-agent-id={`flow.form.${form.id}.save`}
                                             size="xs"
                                             disabled={busy}
                                             onClick={() =>
@@ -168,6 +289,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                             {flows.filter((flow) => flow.formId === form.id).length} 条流
                                         </span>
                                         <Button
+                                            data-agent-id={`flow.form.${form.id}.rename`}
                                             size="xs"
                                             variant="ghost"
                                             onClick={() => setRenamingForm({ id: form.id, name: form.name })}
@@ -175,6 +297,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                             改名
                                         </Button>
                                         <Button
+                                            data-agent-id={`flow.form.${form.id}.remove`}
                                             size="xs"
                                             variant="ghost"
                                             className="text-muted-foreground"
@@ -189,12 +312,14 @@ export function FlowTemplatesView(): React.JSX.Element {
                         ))}
                         <div className="flex min-w-0 items-center gap-2">
                             <Input
+                                data-agent-id="flow.form.create.name"
                                 placeholder="新工作形式名称"
                                 value={newFormName}
                                 onChange={(event) => setNewFormName(event.target.value)}
                                 className="h-7 w-40"
                             />
                             <Button
+                                data-agent-id="flow.form.create"
                                 size="xs"
                                 disabled={busy || newFormName.trim() === ''}
                                 onClick={() => {
@@ -211,6 +336,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                     <div className="flex min-w-0 flex-wrap items-start gap-3">
                         <Card className="flex min-w-0 flex-col gap-1 p-2">
                             <Button
+                                data-agent-id="flow.new.create"
                                 size="xs"
                                 variant="outline"
                                 disabled={busy}
@@ -229,6 +355,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                 <button
                                     key={flow.id}
                                     type="button"
+                                    data-agent-id={`flow.item.${flow.id}`}
                                     onClick={() => selectFlow(flow)}
                                     className={`flex min-w-0 items-center gap-1 rounded-md px-2 py-1 text-left text-xs ${
                                         flow.id === selectedId && !creating ? 'bg-muted font-medium' : ''
@@ -246,7 +373,12 @@ export function FlowTemplatesView(): React.JSX.Element {
                         <Card className="flex min-w-0 flex-1 flex-col gap-2 p-3">
                             <div className="flex min-w-0 items-center gap-2">
                                 <span className="w-16 shrink-0 text-xs text-muted-foreground">名称</span>
-                                <Input value={name} onChange={(event) => setName(event.target.value)} className="h-7" />
+                                <Input
+                                    data-agent-id="flow.name"
+                                    value={name}
+                                    onChange={(event) => setName(event.target.value)}
+                                    className="h-7"
+                                />
                             </div>
                             <div className="flex min-w-0 items-center gap-2">
                                 <span className="w-16 shrink-0 text-xs text-muted-foreground">工作形式</span>
@@ -254,6 +386,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                     {forms.map((form) => (
                                         <Button
                                             key={form.id}
+                                            data-agent-id={`flow.form.${form.id}`}
                                             size="xs"
                                             variant={formId === form.id ? 'default' : 'outline'}
                                             onClick={() => setFormId(form.id)}
@@ -267,6 +400,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                 <div className="flex items-center justify-between">
                                     <span className="text-xs text-muted-foreground">阶段（顺序 = 推进顺序）</span>
                                     <Button
+                                        data-agent-id="flow.step.add"
                                         size="xs"
                                         variant="ghost"
                                         onClick={() => setSteps((list) => [...list, { id: '', title: '', hint: '' }])}
@@ -280,24 +414,50 @@ export function FlowTemplatesView(): React.JSX.Element {
                                             {index + 1}
                                         </span>
                                         <Input
+                                            data-agent-id={`flow.step.${String(index)}.id`}
                                             placeholder="id（小写/数字/连字符）"
                                             value={step.id}
                                             onChange={(event) => setStep(index, { id: event.target.value })}
                                             className="h-7 w-24 shrink-0"
                                         />
                                         <Input
+                                            data-agent-id={`flow.step.${String(index)}.title`}
                                             placeholder="阶段名"
                                             value={step.title}
                                             onChange={(event) => setStep(index, { title: event.target.value })}
                                             className="h-7 w-32 shrink-0"
                                         />
                                         <Input
+                                            data-agent-id={`flow.step.${String(index)}.hint`}
                                             placeholder="提示（给 bot 的判定，可选）"
                                             value={step.hint}
                                             onChange={(event) => setStep(index, { hint: event.target.value })}
                                             className="h-7 min-w-0 flex-1"
                                         />
                                         <Button
+                                            data-agent-id={`flow.step.${String(index)}.up`}
+                                            size="xs"
+                                            variant="ghost"
+                                            className="text-muted-foreground"
+                                            disabled={busy || index === 0}
+                                            title="上移（提前一步）"
+                                            onClick={() => moveStep(index, -1)}
+                                        >
+                                            ↑
+                                        </Button>
+                                        <Button
+                                            data-agent-id={`flow.step.${String(index)}.down`}
+                                            size="xs"
+                                            variant="ghost"
+                                            className="text-muted-foreground"
+                                            disabled={busy || index === steps.length - 1}
+                                            title="下移（挪后一步）"
+                                            onClick={() => moveStep(index, 1)}
+                                        >
+                                            ↓
+                                        </Button>
+                                        <Button
+                                            data-agent-id={`flow.step.${String(index)}.remove`}
                                             size="xs"
                                             variant="ghost"
                                             className="text-muted-foreground"
@@ -309,13 +469,14 @@ export function FlowTemplatesView(): React.JSX.Element {
                                 ))}
                             </div>
                             <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                <Button size="xs" disabled={busy || name.trim() === ''} onClick={save}>
+                                <Button data-agent-id="flow.save" size="xs" disabled={busy || name.trim() === ''} onClick={save}>
                                     {creating ? '新建' : '保存'}
                                 </Button>
                                 {!creating && selectedId !== undefined && (
                                     <>
                                         {flows.find((flow) => flow.id === selectedId)?.archived === true ? (
                                             <Button
+                                                data-agent-id="flow.unarchive"
                                                 size="xs"
                                                 variant="outline"
                                                 disabled={busy}
@@ -325,6 +486,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                             </Button>
                                         ) : (
                                             <Button
+                                                data-agent-id="flow.archive"
                                                 size="xs"
                                                 variant="outline"
                                                 disabled={busy}
@@ -335,6 +497,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                         )}
                                         {flows.find((flow) => flow.id === selectedId)?.builtin === true && (
                                             <Button
+                                                data-agent-id="flow.reset"
                                                 size="xs"
                                                 variant="ghost"
                                                 disabled={busy}

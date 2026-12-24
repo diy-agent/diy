@@ -21,7 +21,7 @@
  * 以前这几条要按「叶子 / 容器」分流、容器状态由子派生 —— 现在每个条目自己说了算。
  */
 import { toYaml } from '@diy-agent/context';
-import type { BatchFlowState, BatchStatus, FlowCatalog, Item } from '@diy-agent/protocol';
+import type { BatchFlowState, BatchStatus, FlowCatalog, FlowEventRecord, Item } from '@diy-agent/protocol';
 import { batchFlowView, statusWithFlow } from './flows.js';
 export type { BatchStatus };
 
@@ -498,12 +498,21 @@ export interface BatchContextValue {
         /** 所属工作形式 */
         form?: { id: string; name: string };
         /** 每步状态：done（当前阶段之前）/ current（当前阶段）/ pending（后面） */
-        steps: Array<{ id: string; title: string; state: 'done' | 'current' | 'pending'; hint?: string }>;
+        steps: Array<{
+            id: string;
+            title: string;
+            state: 'done' | 'current' | 'pending';
+            hint?: string;
+            at?: number | null;
+            skipped?: boolean;
+        }>;
         /** 当前阶段 id | `__assess__` | null（走完） */
         current: string | null;
         /** 待评估（换流 / 模板改版后） */
         assess: boolean;
         done: boolean;
+        /** 最近一次打回（执行事件里有 reject 才有） */
+        reject?: { at: number; from: string | null; to: string; reason?: string; by?: string };
     };
     requirements: BatchContextRequirement[];
     plan?: string;
@@ -520,6 +529,8 @@ export interface RequirementsContextSource {
     readonly catalog?: FlowCatalog;
     /** 这个任务的 flowId（task 级统一；null / 缺省 = 普通聊天，不显示 flow） */
     readonly taskFlowId?: string | null;
+    /** 这个任务的执行事件（时间正序；补最近打回 / 步骤时间 / 跳过标记 —— 可选） */
+    readonly flowEvents?: readonly FlowEventRecord[];
 }
 
 function batchContextValue(
@@ -527,8 +538,9 @@ function batchContextValue(
     rowOf: ReadonlyMap<string, RequirementBoardRow>,
     catalog: FlowCatalog | undefined,
     taskFlowId: string | null | undefined,
+    events?: readonly FlowEventRecord[],
 ): BatchContextValue {
-    const view = batchFlowView(catalog, taskFlowId, batch.flow);
+    const view = batchFlowView(catalog, taskFlowId, batch.flow, events);
     const openNotes = batch.notes.filter((note) => note.state !== 'done');
     const git = batch.git.filter((site) => site.worktree !== '' || site.branch !== '' || site.pr !== '');
     const requirements: BatchContextRequirement[] = [];
@@ -558,10 +570,13 @@ function batchContextValue(
                           title: step.title,
                           state: step.state,
                           ...(step.hint === undefined ? {} : { hint: step.hint }),
+                          ...(step.at === undefined || step.at === null ? {} : { at: step.at }),
+                          ...(step.skipped === true ? { skipped: true } : {}),
                       })),
                       current: view.current,
                       assess: view.assess,
                       done: view.done,
+                      ...(view.reject === undefined ? {} : { reject: view.reject }),
                   },
               }),
         requirements,
@@ -603,7 +618,13 @@ export function batchesContextValue(src: RequirementsContextSource): Record<stri
     const out: Record<string, BatchContextValue> = {};
     for (const batch of src.batches) {
         if (batch.status === 'closed') continue;
-        out[batch.id] = batchContextValue(batch, rowOf, src.catalog, src.taskFlowId);
+        out[batch.id] = batchContextValue(
+            batch,
+            rowOf,
+            src.catalog,
+            src.taskFlowId,
+            src.flowEvents?.filter((event) => event.batchId === batch.id),
+        );
     }
     return Object.keys(out).length === 0 ? undefined : out;
 }

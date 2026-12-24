@@ -391,6 +391,7 @@ export type CoreStore = Pick<
     | 'listChats'
     | 'listBatches'
     | 'listDeliveries'
+    | 'listFlowEvents'
     | 'listRequirements'
     | 'maxOrderTurnOf'
     | 'openTurn'
