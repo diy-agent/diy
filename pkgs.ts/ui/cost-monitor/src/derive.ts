@@ -700,6 +700,17 @@ export function durationWords(minutes: number): string {
 }
 
 /**
+ * 毫秒数 → 通用中文词（**毫秒入参的调用点一律走它**，别再拿 durationWords 直接喂毫秒）：
+ * 1 秒以内说毫秒（压缩 16–90ms 显示「50 毫秒」，不是「0.1 秒」），以上接 durationWords。
+ */
+export function durationMsWords(ms: number): string {
+    if (!Number.isFinite(ms)) return '—';
+    const abs = Math.abs(ms);
+    if (abs < 1000) return `${trim1(abs)} 毫秒`;
+    return durationWords(abs / 60_000);
+}
+
+/**
  * 金额刻度（图轴）：通用美元写法（$0.02 / $0.2 / $2），
  * 不走 Plot 默认 SI 刻度（会把 0.02 写成 `20m`，看着像 20 分钟）。
  */
