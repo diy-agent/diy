@@ -177,7 +177,8 @@ describe('autoMigrateHome', () => {
             registryDir: registry,
             alive: (pid) => pid === 4242,
         });
-        expect(out.kind).toBe('skipped');
+        expect(out.kind).toBe('blocked');
+        expect(out.blocked).toEqual({ reason: 'legacy-live', pids: [4242] });
         expect(out.notes.join('\n')).toContain('4242');
         expect(existsSync(join(legacy, 'diy2.db'))).toBe(true);
         expect(existsSync(join(target, 'diy2.db'))).toBe(false);
@@ -193,7 +194,8 @@ describe('autoMigrateHome', () => {
         writeFileSync(join(target, 'diy2.db'), 'target-db');
 
         const out = await autoMigrateHome({ home: target, target, legacy, registryDir: registry });
-        expect(out.kind).toBe('skipped');
+        expect(out.kind).toBe('blocked');
+        expect(out.blocked).toEqual({ reason: 'conflict' });
         expect(out.notes.join('\n')).toContain('migrate-home');
         expect(readFileSync(join(target, 'diy2.db'), 'utf8')).toBe('target-db');
     });
