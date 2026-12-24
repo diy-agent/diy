@@ -14,6 +14,7 @@ import {
     formatClock,
     formatCompactAgo,
     chatTitle,
+    historyRowsOf,
     taskNumberOf,
     type Chat,
 } from '../model';
@@ -169,6 +170,8 @@ function HistoryBlock({ context }: { context: NavContext }) {
     if (closedTasks.length === 0) return null;
     const { open } = context;
     const projectNames = projectNamesOf(chats);
+    // 已关闭的委派子任务缩进挂在父任务行下（不各自散成根行；父不在历史区时兜底当根）
+    const historyRows = historyRowsOf(chats);
 
     return (
         // 历史任务：已关闭的任务从项目树里收起（用户：closed 的藏起来），但“看不见”不等于“没了”
@@ -216,14 +219,20 @@ function HistoryBlock({ context }: { context: NavContext }) {
             )}
             {open && historyOpen && (
                 <div className="mt-0.5 max-h-72 overflow-y-auto">
-                    {closedTasks.map((task) => {
+                    {historyRows.map(({ chat: task, depth }) => {
                         const projectId = task.projectId;
-                        return (
+                        const row = (
                             <HistoryRow
                                 key={task.id}
                                 chat={task}
                                 projectName={typeof projectId === 'string' ? projectNames.get(projectId) : undefined}
                             />
+                        );
+                        if (depth === 0) return row;
+                        return (
+                            <div key={task.id} className={depth === 1 ? 'ml-4' : 'ml-8'}>
+                                {row}
+                            </div>
                         );
                     })}
                 </div>

@@ -29,6 +29,9 @@ export function chatMenuItems(
     opts: { onAddMember?: (() => void) | undefined; onOpenSettings: () => void },
 ): MenuItem[] {
     const openTask = chat.type !== 'project' && taskStatusOf(chat) === 'open';
+    // 子任务的生命期随父任务（`delegatedBy` 有值）：不给单独关闭入口 —— 服务端也会拒
+    // （`task/status-child-not-allowed`）；给了只会是「点了没反应 / 报错」的假入口。
+    const closeable = openTask && chat.delegatedBy === undefined;
     return [
         ...(opts.onAddMember === undefined
             ? []
@@ -39,7 +42,7 @@ export function chatMenuItems(
             icon: <Settings className="size-3.5" />,
             onClick: opts.onOpenSettings,
         },
-        ...(openTask
+        ...(closeable
             ? [
                   {
                       key: 'close',

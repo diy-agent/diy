@@ -21,6 +21,7 @@ import {
     EntityChatApp,
     navigate,
     ChatStatusBoard,
+    DelegationCard,
     RequirementBoardView,
     RequirementSourceToggle,
     useAddress,
@@ -369,11 +370,15 @@ function RequirementsBody() {
     const chat = useSelectedChat();
     if (!chat) return <Empty>没有选中房间</Empty>;
     return (
-        <div className="wb-fill">
-            {/* 2026-12-09 第三轮：点卡片就地展开（不开对话旁的 tab），所以这里不再传 onOpenRequirement ——
-                详情只跟卡片走。`requirement-detail` 运行时 tab 已在 2026-12-12 整套删掉（正文里的
-                `requirement:` 引用现在也只给悬停卡片），所以这条路径上没有任何 tab 了。 */}
-            <RequirementBoardView chat={chat} />
+        <div className="wb-fill flex flex-col">
+            {/* 委派关系（父任务 / 子任务，可点过去）：无关系的任务不渲染，不白占一行 */}
+            <DelegationCard chat={chat} />
+            <div className="min-h-0 flex-1">
+                {/* 2026-12-09 第三轮：点卡片就地展开（不开对话旁的 tab），所以这里不再传 onOpenRequirement ——
+                    详情只跟卡片走。`requirement-detail` 运行时 tab 已在 2026-12-12 整套删掉（正文里的
+                    `requirement:` 引用现在也只给悬停卡片），所以这条路径上没有任何 tab 了。 */}
+                <RequirementBoardView chat={chat} />
+            </div>
         </div>
     );
 }
