@@ -134,6 +134,30 @@ describe('startLoopLag', () => {
         }
     });
 
+    it('系统睡眠/进程挂起（墙钟跳很久但几乎没花 CPU）不计入卡顿，另记 suspend', async () => {
+        const seen: number[] = [];
+        const lines: string[] = [];
+        const monitor = startLoopLag({
+            tickMs: 20,
+            ticksPerWindow: 1,
+            warnMs: 10_000,
+            suspendMs: 80,
+            onSample: (s) => seen.push(s.max),
+            log: (line) => lines.push(line),
+        });
+        try {
+            // Atomics.wait 同步阻塞主线程且几乎不耗 CPU：模拟系统睡眠后醒来那一跳
+            const buf = new Int32Array(new SharedArrayBuffer(4));
+            Atomics.wait(buf, 0, 0, 220);
+            await sleep(140);
+            expect(lines.some((line) => line.includes('[diy2:suspend]'))).toBe(true);
+            expect(lines.some((line) => line.includes('[diy2:lag]'))).toBe(false);
+            expect(Math.max(0, ...seen)).toBeLessThan(80);
+        } finally {
+            monitor.stop();
+        }
+    });
+
     it('stop 之后不再采样', async () => {
         const seen: number[] = [];
         const monitor = startLoopLag({

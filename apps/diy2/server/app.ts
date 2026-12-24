@@ -88,7 +88,7 @@ import {
     recentSpansFromDisk,
 } from '@diy-agent/diy2-observability';
 import { readRawRequest } from '@diy-agent/diy2-observability';
-import { loadContentConfig, recordRequest as recordContentRequest, sweepContent } from '@diy-agent/diy2-storage';
+import { loadContentConfig, recordRequest as recordContentRequest } from '@diy-agent/diy2-storage';
 import { readCostAnalysis } from '@diy-agent/diy2-observability';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
@@ -103,7 +103,7 @@ import {
 } from '@diy-agent/diy2-maintenance';
 // 调度器（./maintenance）的 lastRun/recentRuns → health / metrics 读的那张表（2026-12-18）
 import { maintenanceStatsFromTasks } from '@diy-agent/diy2-maintenance';
-import { runRetentionSweepInWorker } from '@diy-agent/diy2-maintenance';
+import { runContentStoreEvictInWorker, runRetentionSweepInWorker } from '@diy-agent/diy2-maintenance';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from '@diy-agent/diy2-storage';
 import type { Tracing } from '@diy-agent/diy2-observability';
 import { serveInlineText, serveToolOutput } from '@diy-agent/diy2-runtime';
@@ -509,8 +509,8 @@ let lagMonitor: LoopLagMonitor | undefined;
 let cpuProfileWatch: CpuProfileWatch | undefined;
 /** 系统维护任务调度器（./maintenance，#136）：/api/health 与 /metrics 读它的 lastRun/recentRuns */
 let maintenanceScheduler: MaintenanceScheduler | undefined;
-/** 跑在独立子进程里的维护任务（与 createDiy2App 的任务注册同步：retention-content-sweep 用 runRetentionSweepInWorker） */
-const WORKER_MAINTENANCE_JOB_IDS = ['retention-content-sweep'] as const;
+/** 跑在独立子进程里的维护任务（与 createDiy2App 的任务注册同步：两条都用 maintenance-worker） */
+const WORKER_MAINTENANCE_JOB_IDS = ['retention-content-sweep', 'content-store-evict'] as const;
 /** 目录快照定时刷新（./models-dev）：关服时停 */
 let stopSnapshotRefresh: (() => void) | undefined;
 // ─── 房间装配 ─────────────────────────────────────────────────────
@@ -2953,15 +2953,18 @@ export async function createDiy2App(opts: {
     // 日志出口走 appLog（本进程不直接碰 console，见 ./log）。
     lagMonitor?.stop();
     void cpuProfileWatch?.stop();
-    // 卡顿归因（./profile-watch）：低采样 profiler 常开，只有 loop-lag 报过卡才把这一段
-    // 落成 `.cpuprofile`。`DIY2_CPU_PROFILE=0` 可关（例如省 CPU 的压测）。
+    // 卡顿归因（./profile-watch）：**默认关**（2026-12-24 生产实测）。
+    // 它每 30s 轮转一次 Profiler.start/stop，在真机进程里每次阻塞 ~0.5-1.7s（
+    // 保存的 cpuprofile 热点就是 node:inspector 的 post；日志上的 lag 尖峰与 30s 节拍严丝合缝），
+    // 监控自己成了卡顿源（凌晨安静时段每小时 40~50 次 lag≥500ms 大多来自它）。
+    // 排障要抓卡顿栈时再显式 `DIY2_CPU_PROFILE=1` 打开（单次排查用完即关）。
     cpuProfileWatch =
-        process.env['DIY2_CPU_PROFILE'] === '0'
-            ? undefined
-            : startCpuProfileWatch({
+        process.env['DIY2_CPU_PROFILE'] === '1'
+            ? startCpuProfileWatch({
                   dir: join(config.home, 'log', 'profile'),
                   log: (line) => log.warn(line),
-              });
+              })
+            : undefined;
     lagMonitor = startLoopLag({
         log: (line) => log.warn(line),
         onLag: (lagMs, meta) => cpuProfileWatch?.markLag(lagMs, meta.cpuRatio),
@@ -3156,7 +3159,7 @@ export async function createDiy2App(opts: {
      *
      * 这里只注册与装配，**不 start** —— 入口在 listen 之后调 `app.maintenance.start()`，
      * 而 start 也只排期（首次运行延后 initialDelayMs），启动那几秒不再被清理按停。
-     * 重的那一条（执行内容清理）在独立子进程里跑（./maintenance-worker），主进程循环一点不停。
+     * 重的那两条（执行内容清理、正文仓滚动淘汰）在独立子进程里跑（./maintenance-worker），主进程循环一点不停。
      */
     // 正文仓配置（content.json）当参数缺省：已有配置文件的人升级后不改变当前行为
     const contentCfg = await loadContentConfig(config.home);
@@ -3284,35 +3287,19 @@ export async function createDiy2App(opts: {
                         min: 1,
                     },
                 ],
-                run: async (ctx) => {
+                run: (ctx) => {
                     const maxGB = ctx.params['maxGB'] ?? contentCfg.maxBytes / 1024 ** 3;
                     const blobKeepDays = ctx.params['blobKeepDays'] ?? contentCfg.blobKeepDays;
-                    const swept = await sweepContent(config.home, {
+                    return runContentStoreEvictInWorker({
+                        home: config.home,
                         config: {
                             maxBytes: Math.max(1, Math.round(maxGB * 1024 ** 3)),
                             minDays: contentCfg.minDays,
                             blobKeepDays,
                         },
+                        signal: ctx.signal,
+                        onProgress: (text) => ctx.progress(text),
                     });
-                    const mb = Math.round(swept.bytes / 1024 / 1024);
-                    const stats = {
-                        removedDays: swept.removedDays.length,
-                        removedBlobs: swept.removedBlobs,
-                        bytes: swept.bytes,
-                    };
-                    if (swept.overBudget) {
-                        return {
-                            summary: `淘汰 ${String(swept.removedDays.length)} 天 / ${String(swept.removedBlobs)} 个 blob（${String(mb)} MB）；仍超预算（今天自己就超了，按规矩今天不删）`,
-                            stats,
-                        };
-                    }
-                    if (swept.removedDays.length === 0 && swept.removedBlobs === 0) {
-                        return { summary: '无需淘汰（预算内、没有孤儿 blob）', stats };
-                    }
-                    return {
-                        summary: `淘汰 ${String(swept.removedDays.length)} 天 / ${String(swept.removedBlobs)} 个 blob（${String(mb)} MB）`,
-                        stats,
-                    };
                 },
             },
         ],

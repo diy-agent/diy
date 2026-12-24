@@ -74,13 +74,14 @@ export const DATA_BUDGETS = {
 const CACHE_MS = 15_000;
 
 /** 目录清单（kind → 相对于数据根的路径） */
-const DIRS: readonly { kind: string; path: string; budget: number | undefined }[] = [
+const DIRS: readonly { kind: string; path: string; budget: number | undefined; recursive?: boolean }[] = [
     // sessions：历史备份，不判预算（见 `DATA_BUDGETS` 的注释）
     { kind: 'sessions', path: 'sessions', budget: undefined },
     { kind: 'trace', path: join('log', 'trace'), budget: DATA_BUDGETS.trace },
     { kind: 'request', path: join('log', 'request'), budget: DATA_BUDGETS.request },
     { kind: 'profile', path: join('log', 'profile'), budget: DATA_BUDGETS.profile },
-    { kind: 'spool', path: join('log', 'trace', 'spool'), budget: DATA_BUDGETS.spool },
+    // spool 按出口分子目录（spool/<出口名>/<批次>）—— 只读第一层会把 199 个积压报成 0（2026-12-24）
+    { kind: 'spool', path: join('log', 'trace', 'spool'), budget: DATA_BUDGETS.spool, recursive: true },
     // backup / migration 是一次性死数据：不单独判（否则天天红），只在 total 里体现
     { kind: 'backup', path: 'backup', budget: undefined },
     { kind: 'migration', path: 'migration', budget: undefined },
@@ -112,7 +113,7 @@ export function budgetsByKind(): ReadonlyMap<string, number> {
 }
 
 /** 某个目录的字节 / 文件数 / 最大文件；不存在或读不动就返回 undefined */
-function dirEntryOf(kind: string, dir: string): FootprintEntry | undefined {
+function dirEntryOf(kind: string, dir: string, recursive = false): FootprintEntry | undefined {
     let names: string[];
     try {
         // sync-io-ok: 15 秒缓存后的低频采集（/metrics 被抓取时才会走到），不在事件流热路径
@@ -123,20 +124,32 @@ function dirEntryOf(kind: string, dir: string): FootprintEntry | undefined {
     let bytes = 0;
     let files = 0;
     let largest: { name: string; bytes: number } | undefined;
-    for (const name of names) {
-        let size: number;
-        try {
-            // sync-io-ok: 同上（只 stat 一层，不递进子目录 —— 目录结构是我们自己定的）
-            const info = statSync(join(dir, name));
+    const visit = (current: string, list: readonly string[], depth: number): void => {
+        for (const name of list) {
+            const full = join(current, name);
+            let info: ReturnType<typeof statSync>;
+            try {
+                // sync-io-ok: 同上（只 stat；递归只给 spool 这类带子目录的小目录开，限深度 4 防环）
+                info = statSync(full);
+            } catch {
+                continue;
+            }
+            if (info.isDirectory()) {
+                if (!recursive || depth >= 4) continue;
+                try {
+                    visit(full, readdirSync(full), depth + 1);
+                } catch {
+                    /* 读不动就跳过这一支 */
+                }
+                continue;
+            }
             if (!info.isFile()) continue;
-            size = info.size;
-        } catch {
-            continue;
+            bytes += info.size;
+            files += 1;
+            if (largest === undefined || info.size > largest.bytes) largest = { name, bytes: info.size };
         }
-        bytes += size;
-        files += 1;
-        if (largest === undefined || size > largest.bytes) largest = { name, bytes: size };
-    }
+    };
+    visit(dir, names, 0);
     return { kind, bytes, files, ...(largest === undefined ? {} : { largest }) };
 }
 
@@ -152,7 +165,7 @@ export function footprintOf(home: string, options: { readonly refresh?: boolean 
     if (!options.refresh && hit !== undefined && now - hit.at < CACHE_MS) return hit;
     const entries: FootprintEntry[] = [];
     for (const dir of DIRS) {
-        const entry = dirEntryOf(dir.kind, join(home, dir.path));
+        const entry = dirEntryOf(dir.kind, join(home, dir.path), dir.recursive === true);
         if (entry !== undefined) entries.push(entry);
     }
     // spool 在 trace 目录里面：合计时别重复算（trace 那条已经含了它）

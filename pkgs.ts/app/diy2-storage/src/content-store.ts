@@ -444,6 +444,35 @@ export interface SweepResult {
     readonly overBudget: boolean;
 }
 
+/** 维护任务要的「一句话摘要 + 结构化数字」 */
+export interface ContentSweepSummary {
+    readonly summary: string;
+    readonly stats: Record<string, number>;
+}
+
+/** 把一次 sweep 的结果翻成人读摘要（调度器 / 子进程共用同一份措辞） */
+export function summarizeContentSweep(swept: SweepResult): ContentSweepSummary {
+    const mb = Math.round(swept.bytes / 1024 / 1024);
+    const stats = {
+        removedDays: swept.removedDays.length,
+        removedBlobs: swept.removedBlobs,
+        bytes: swept.bytes,
+    };
+    if (swept.overBudget) {
+        return {
+            summary: `淘汰 ${String(swept.removedDays.length)} 天 / ${String(swept.removedBlobs)} 个 blob（${String(mb)} MB）；仍超预算（今天自己就超了，按规矩今天不删）`,
+            stats,
+        };
+    }
+    if (swept.removedDays.length === 0 && swept.removedBlobs === 0) {
+        return { summary: '无需淘汰（预算内、没有孤儿 blob）', stats };
+    }
+    return {
+        summary: `淘汰 ${String(swept.removedDays.length)} 天 / ${String(swept.removedBlobs)} 个 blob（${String(mb)} MB）`,
+        stats,
+    };
+}
+
 /**
  * 体积纪律：**按整天**淘汰，今天永远不删；然后清掉久未引用的 blob。
  *
@@ -492,6 +521,9 @@ export async function sweepContent(
     };
 }
 
+/** 扫描 blob 时的并发度：真机 18.5 万个文件，串行 stat 要 25~55s；并发后由磁盘/线程池封顶 */
+const BLOB_SWEEP_CONCURRENCY = 16;
+
 /** 清掉 `blobKeepDays` 天没人碰过的 blob（内容寻址：没人引用的就是孤儿） */
 async function sweepBlobs(home: string, now: number, keepDays: number): Promise<number> {
     const root = blobsDirOf(home);
@@ -511,17 +543,26 @@ async function sweepBlobs(home: string, now: number, keepDays: number): Promise<
         } catch {
             continue;
         }
-        for (const name of names) {
-            const path = join(dir, name);
-            try {
-                const info = await stat(path);
-                if (info.mtimeMs >= deadline) continue;
-                await unlink(path);
-                removed += 1;
-            } catch {
-                /* 删不掉就下次再说 */
+        let next = 0;
+        const worker = async (): Promise<void> => {
+            for (;;) {
+                const index = next;
+                next += 1;
+                if (index >= names.length) return;
+                const path = join(dir, names[index] as string);
+                try {
+                    const info = await stat(path);
+                    if (info.mtimeMs >= deadline) continue;
+                    await unlink(path);
+                    removed += 1;
+                } catch {
+                    /* 删不掉就下次再说 */
+                }
             }
-        }
+        };
+        await Promise.all(
+            Array.from({ length: Math.min(BLOB_SWEEP_CONCURRENCY, names.length) }, () => worker()),
+        );
     }
     return removed;
 }

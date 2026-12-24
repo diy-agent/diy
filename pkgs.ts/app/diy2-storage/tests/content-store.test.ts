@@ -18,6 +18,7 @@ import {
     recordRequest,
     requestsDirOf,
     segmentsOfBody,
+    summarizeContentSweep,
     sweepContent,
 } from '../src/content-store';
 
@@ -250,6 +251,24 @@ describe('S3 体积纪律（5GB 上限 / 整天淘汰 / 今天不删）', () => 
         expect(result.removedBlobs).toBe(1);
         expect(blobFiles()).not.toContain(orphan);
         for (const path of keep) expect(blobFiles()).toContain(path);
+    });
+
+    it('sweep 结果 → 维护任务摘要（调度器与子进程共用同一份措辞）', () => {
+        expect(
+            summarizeContentSweep({ removedDays: [], removedBlobs: 0, bytes: 0, overBudget: false }),
+        ).toEqual({
+            summary: '无需淘汰（预算内、没有孤儿 blob）',
+            stats: { removedDays: 0, removedBlobs: 0, bytes: 0 },
+        });
+        expect(
+            summarizeContentSweep({ removedDays: ['2026-12-01'], removedBlobs: 2, bytes: 3 * 1024 * 1024, overBudget: false }),
+        ).toEqual({
+            summary: '淘汰 1 天 / 2 个 blob（3 MB）',
+            stats: { removedDays: 1, removedBlobs: 2, bytes: 3 * 1024 * 1024 },
+        });
+        expect(
+            summarizeContentSweep({ removedDays: [], removedBlobs: 0, bytes: 0, overBudget: true }).summary,
+        ).toContain('仍超预算');
     });
 });
 

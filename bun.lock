@@ -517,6 +517,7 @@
         "@diy-agent/code-runtime": "*",
         "@diy-agent/context": "*",
         "@diy-agent/diy2-runtime": "*",
+        "@diy-agent/diy2-storage": "*",
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/llm-provider": "*",
         "@diy-agent/migration": "*",

@@ -32,6 +32,11 @@
 - `checks` 只列**需要动的**条目（健康时为空，不拿一堆 ok 淹掉警告）
 - `slowest` 来自内存 span 环，排除了 `diy2.turn` / `diy2.step` 这类容器 span（它们永远最“慢”，却指不出东西）
 - 体积读数有 15 秒缓存 —— 观测自己不许变成热路径
+- `lag` 的窗口是**最近 10 个 tick（tick=1s → 10 秒窗口）**的 max / mean / cpuRatio：不是进程启动以来累计，
+  所以不同时刻读到的数本来就会变；输入是**毫秒**（`lagMs`），判定与展示按**秒**；
+  **系统睡眠 / 进程挂起不计**（墙钟间隔 ≥ 60s 且 CPU 占比 < 5% → 记一行 `[diy2:suspend]` 并丢弃睡眠前的半窗，见 `loop-lag.ts`）
+- CPU profile 采集默认**关**（`DIY2_CPU_PROFILE=1` 才开）：真机上它每 30s 轮转一次 `Profiler.start/stop`，
+  实测阻塞主线程 0.5~1.7s，自己会成为 lag 来源（2026-12-24 调查见 `2026-12-24-health-investigation.md`）
 
 ### 2. `diy ops health` —— bot 自己用
 
