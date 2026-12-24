@@ -70,6 +70,8 @@ export interface FloatingAssistantProps {
     headerExtra?: React.ReactNode;
     /** 初始是不是展开态（缺省 true）；主 app 的全局页面助手 float 态传 false —— 默认收成头像球 */
     defaultOpen?: boolean;
+    /** 外部要求展开的信号（自增）；变了就把面板展开（恢复提示清单里点「页面助手」靠它） */
+    openSignal?: number;
     /** z-index 等额外类 */
     className?: string;
     children: React.ReactNode;
@@ -86,6 +88,7 @@ export function FloatingAssistant({
     reason,
     storageKey,
     defaultOpen = true,
+    openSignal,
     className,
     children,
     pin = 'float',
@@ -106,6 +109,15 @@ export function FloatingAssistant({
 
     // 卸载时把挂着的拖动监听摘掉
     useEffect(() => () => endDragRef.current?.(), []);
+
+    // 外部展开信号（只响应变化，不在首次挂载时抢 defaultOpen）
+    const seenOpenSignal = useRef(openSignal);
+    useEffect(() => {
+        if (openSignal === undefined || openSignal === seenOpenSignal.current) return;
+        seenOpenSignal.current = openSignal;
+        setOpen(true);
+        setLayout((prev) => (prev === null ? null : clampAssistantLayout(prev)));
+    }, [openSignal]);
 
     // 位置/尺寸写盘（拖动/调大小中不写，脱手后再落）
     useEffect(() => {
