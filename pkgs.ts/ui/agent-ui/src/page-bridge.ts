@@ -13,6 +13,8 @@
 //   · `page.guide`    → driver.js 高亮 + 气泡（guidePage）
 //   · `cap.list` / `cap.call` → 页面 CapabilityRegistry（批 21）：列能力 / 调能力（需确认的能力先经 `requestConfirm`
 //     在页面内弹确认 —— 非阻塞；没给 `requestConfirm` 才退回阻塞的 window.confirm 兜底）
+//   · `page.eval`     → 页面内 JS 执行（批 5 / opt-in）：`evalEnabled` 才自报 eval 能力；先经 `requestConfirm`
+//     在页面内确认，再在主世界以 async 函数体执行（结果 JSON + 字符预算，见 page-eval.ts）
 //
 // 用法：在页面顶层组件里 `usePageBridge({ endpoint: '/api/page' })`（只挂一次）。
 
@@ -23,6 +25,8 @@ import type { PageController } from '@page-agent/page-controller';
 import { createSightline, type Sightline } from '@smidge/sightline';
 
 import { createCapabilityRegistry, type CapabilityRegistry, type PageCapabilityDefinition } from './page-capabilities';
+import { blockedByPageAssistant, avoidPageAssistantForAction } from './page-assistant-avoid';
+import { evaluatePageInBrowser } from './page-eval';
 import { guidePage } from './page-guide';
 import { isDisabled, obstructionOf, resolvePageTarget, type PageTarget, type PageTargetStatus } from './page-target';
 
@@ -37,6 +41,12 @@ export interface PageBridgeOptions {
     enabled?: boolean;
     /** 这个页面注册的业务能力（CapabilityRegistry；批 21）——传给服务端 cap.list / cap.call 用；数组要稳定引用 */
     capabilities?: readonly PageCapabilityDefinition[];
+    /**
+     * 开启页面内 JS 执行（opt-in 的 page.eval）：开的时候才在 poll 的 caps 里报 `eval` 能力。
+     * 开关在页面助手标题栏「脚本」/ 头像辅助图标（localStorage）；每次执行前都会在页面内弹确认（非阻塞）。
+     * 缺省 false（迁移屏 / 其它嵌入方不应暴露脚本执行）。
+     */
+    evalEnabled?: boolean;
     /**
      * 需确认的能力：在页面内弹确认（非阻塞；return true = 执行 / false = 取消 → denied）。
      * 用 ref 读最新值，换函数不会重起长轮询；不传则退回 window.confirm（阻塞系统框，仅兜底）。
@@ -129,10 +139,12 @@ async function actOn(
             const down = params['down'] !== false;
             const rawPages = typeof params['pages'] === 'number' ? params['pages'] : 1;
             const numPages = Math.min(Math.max(rawPages, 0.1), 50);
-            const result = await (await controller()).scroll({ down, numPages });
-            return result.success
-                ? { ok: true, ...(result.message === '' ? {} : { message: result.message }) }
-                : { ok: false, error: result.message };
+            // 不走 PageController.scroll：它开头 assertIndexed()，而页面桥用 Sightline 观察、从不 updateTree()
+            // 建 DOM 索引 ⇒ 必报「DOM tree not indexed yet」。按屏滚动本来就不需要索引，直接调导出的 scrollVertically。
+            const mod = await actions();
+            const dy = numPages * window.innerHeight * (down ? 1 : -1);
+            const message = await mod.scrollVertically(dy, null);
+            return { ok: true, ...(message === '' ? {} : { message }) };
         }
         if (action !== 'click' && action !== 'input' && action !== 'select') {
             return { ok: false, error: `未知动作：${String(action)}` };
@@ -153,33 +165,42 @@ async function actOn(
                 };
             }
             const element = resolution.element;
-            // 遮挡 / 可操作性校验（u47）：浮窗 / 吸顶栏 / 模态遮罩盖住时拒执行，并说清被谁挡
-            const obstructed = obstructionOf(element);
-            if (obstructed !== undefined) {
-                return { ok: false, status: 'not-actionable', error: obstructed };
+            // 遮挡 / 可操作性校验（u47）：浮窗 / 吸顶栏 / 模态遮罩盖住时拒执行，并说清被谁挡。
+            // 页面助手自己的浮窗不挡路（批 8 / u30）：临时避让（透明 + 不接指针）再执行，执行完恢复。
+            let restoreAvoid: (() => void) | undefined;
+            try {
+                if (blockedByPageAssistant(element)) {
+                    restoreAvoid = await avoidPageAssistantForAction();
+                }
+                const obstructed = obstructionOf(element);
+                if (obstructed !== undefined) {
+                    return { ok: false, status: 'not-actionable', error: obstructed };
+                }
+                const mod = await actions();
+                if (action === 'click') {
+                    if (isDisabled(element)) {
+                        return { ok: false, status: 'not-actionable', error: '目标不可操作（disabled）' };
+                    }
+                    await mod.clickElement(element);
+                } else if (action === 'input') {
+                    if (isDisabled(element)) {
+                        return { ok: false, status: 'not-actionable', error: '目标不可操作（disabled）' };
+                    }
+                    await mod.inputTextElement(element, typeof params['text'] === 'string' ? params['text'] : '');
+                } else {
+                    if (element.tagName.toLowerCase() !== 'select') {
+                        return { ok: false, status: 'not-actionable', error: '目标不是下拉框（select）' };
+                    }
+                    await mod.selectOptionElement(
+                        element as HTMLSelectElement,
+                        typeof params['option'] === 'string' ? params['option'] : '',
+                    );
+                }
+                const matched = matchedLabel(resolution.match);
+                return { ok: true, status: 'found', ...(matched === undefined ? {} : { matched }) };
+            } finally {
+                restoreAvoid?.();
             }
-            const mod = await actions();
-            if (action === 'click') {
-                if (isDisabled(element)) {
-                    return { ok: false, status: 'not-actionable', error: '目标不可操作（disabled）' };
-                }
-                await mod.clickElement(element);
-            } else if (action === 'input') {
-                if (isDisabled(element)) {
-                    return { ok: false, status: 'not-actionable', error: '目标不可操作（disabled）' };
-                }
-                await mod.inputTextElement(element, typeof params['text'] === 'string' ? params['text'] : '');
-            } else {
-                if (element.tagName.toLowerCase() !== 'select') {
-                    return { ok: false, status: 'not-actionable', error: '目标不是下拉框（select）' };
-                }
-                await mod.selectOptionElement(
-                    element as HTMLSelectElement,
-                    typeof params['option'] === 'string' ? params['option'] : '',
-                );
-            }
-            const matched = matchedLabel(resolution.match);
-            return { ok: true, status: 'found', ...(matched === undefined ? {} : { matched }) };
         }
 
         // ── 旧 index 兼容路径（快照编号）：act 前 updateTree 重排后按 index 点 ──
@@ -211,6 +232,7 @@ export function usePageBridge(options: PageBridgeOptions): void {
         pollTimeoutMs = 10_000,
         enabled = true,
         capabilities,
+        evalEnabled = false,
         requestConfirm,
         semanticSnapshot,
     } = options;
@@ -269,15 +291,133 @@ export function usePageBridge(options: PageBridgeOptions): void {
             );
         };
 
+        /** 回包：失败（网络抖动 / 刷新那一瞬）重试一次；仍失败就放弃（服务端会超时并报「已送达没回包」） */
+        const postReply = async (
+            payload: { requestId: string; result?: unknown; error?: string },
+            signal: AbortSignal,
+        ): Promise<void> => {
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+                try {
+                    const response = await fetch(`${base}/reply`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify(payload),
+                        signal,
+                    });
+                    if (response.ok || response.status === 404) return;
+                } catch {
+                    if (signal.aborted) return;
+                }
+                await wait(300);
+            }
+        };
+
+        /**
+         * 执行一条命令并回包。**不 `await` 在轮询循环里**（批 8 / u28）：
+         * 长命令（page.eval / 需确认的能力会等用户点确认，最长 60s）在后台跑，轮询照常领下一条。
+         */
+        const handleCommand = async (
+            requestId: string,
+            method: string,
+            params: Record<string, unknown>,
+        ): Promise<void> => {
+            let payload: { requestId: string; result?: unknown; error?: string };
+            try {
+                if (method === 'page.guide') {
+                    const text = typeof params['text'] === 'string' ? params['text'] : undefined;
+                    const note = typeof params['note'] === 'string' ? params['note'] : undefined;
+                    const focus = typeof params['focus'] === 'number' ? params['focus'] : undefined;
+                    const rawSteps = Array.isArray(params['steps']) ? params['steps'] : undefined;
+                    const steps = rawSteps?.flatMap((item) => {
+                        if (item === null || typeof item !== 'object') return [];
+                        const rec = item as Record<string, unknown>;
+                        const stepText = typeof rec['text'] === 'string' ? rec['text'] : '';
+                        if (stepText === '') return [];
+                        const stepNote = typeof rec['note'] === 'string' ? rec['note'] : undefined;
+                        const stepBadge = typeof rec['badge'] === 'string' ? rec['badge'] : undefined;
+                        return [
+                            {
+                                text: stepText,
+                                ...(stepNote === undefined ? {} : { note: stepNote }),
+                                ...(stepBadge === undefined ? {} : { badge: stepBadge }),
+                            },
+                        ];
+                    });
+                    payload = {
+                        requestId,
+                        result: guidePage({
+                            ...(text === undefined ? {} : { text }),
+                            ...(note === undefined ? {} : { note }),
+                            ...(steps === undefined ? {} : { steps }),
+                            ...(focus === undefined ? {} : { focus }),
+                        }),
+                    };
+                } else if (method === 'page.act') {
+                    payload = {
+                        requestId,
+                        result: await actOn({ controller, sightline: sight, actions }, params),
+                    };
+                } else if (method === 'a11y.snapshot') {
+                    // Sightline 大纲（a11y 语义 + 预算 + 不读输入值）；capture 返回 null → 空串
+                    payload = { requestId, result: sight().capture()?.text ?? '' };
+                } else if (method === 'cap.list') {
+                    payload = { requestId, result: registry.list() };
+                } else if (method === 'cap.call') {
+                    payload = { requestId, result: await callCapability(registry, params, askConfirm) };
+                } else if (method === 'semantic.snapshot') {
+                    payload = { requestId, result: semanticRef.current?.() ?? null };
+                } else if (method === 'page.eval') {
+                    const code = typeof params['code'] === 'string' ? params['code'] : '';
+                    const requestedTimeout =
+                        typeof params['timeoutMs'] === 'number' && Number.isFinite(params['timeoutMs'])
+                            ? params['timeoutMs']
+                            : 15_000;
+                    const maxResultChars =
+                        typeof params['maxResultChars'] === 'number' && Number.isFinite(params['maxResultChars'])
+                            ? params['maxResultChars']
+                            : 16_000;
+                    payload = {
+                        requestId,
+                        result: await evaluatePageInBrowser(code, {
+                            timeoutMs: requestedTimeout,
+                            maxResultChars,
+                            askConfirm,
+                        }),
+                    };
+                } else {
+                    payload = { requestId, error: `未知页面命令：${method}` };
+                }
+            } catch (error) {
+                payload = { requestId, error: error instanceof Error ? error.message : String(error) };
+            }
+            await postReply(payload, abort.signal);
+        };
+
         const loop = async (): Promise<void> => {
             while (!stopped) {
+                // 每条 poll 一条独立 AbortController：可见性 / 焦点一变就 abort 当前 poll 立刻重发
+                // （服务端按 tab 记状态；旧 poll 带着过期 visible 不放行是 2026-12-23 误报的根因，批 8 / u27）
+                const pollAbort = new AbortController();
+                const onOuterAbort = (): void => {
+                    pollAbort.abort();
+                };
+                abort.signal.addEventListener('abort', onOuterAbort, { once: true });
+                let kicked = false;
+                const kick = (): void => {
+                    kicked = true;
+                    pollAbort.abort();
+                };
+                document.addEventListener('visibilitychange', kick);
+                window.addEventListener('focus', kick);
+                window.addEventListener('blur', kick);
                 try {
-                    // 自报能力 + 标签页身份 + 是否前台可见：服务端只把命令发给前台可见的那个标签页
+                    // 自报能力 + 标签页身份 + 是否前台可见 / 有焦点
                     const visible = document.visibilityState === 'visible' ? '1' : '0';
+                    const focused = typeof document.hasFocus === 'function' && document.hasFocus() ? '1' : '0';
                     const response = await fetch(
-                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act,cap,semantic` +
-                            `&tabId=${encodeURIComponent(tabId)}&visible=${visible}`,
-                        { signal: abort.signal, cache: 'no-store' },
+                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act,cap,semantic${evalEnabled ? ',eval' : ''}` +
+                            `&tabId=${encodeURIComponent(tabId)}&visible=${visible}&focused=${focused}`,
+                        { signal: pollAbort.signal, cache: 'no-store' },
                     );
                     if (response.status === 204) continue;
                     if (!response.ok) {
@@ -290,72 +430,21 @@ export function usePageBridge(options: PageBridgeOptions): void {
                         params?: unknown;
                     };
                     if (typeof body.requestId !== 'string') continue;
-                    const requestId = body.requestId;
                     const method = typeof body.method === 'string' ? body.method : 'a11y.snapshot';
                     const params =
                         body.params !== null && typeof body.params === 'object'
                             ? (body.params as Record<string, unknown>)
                             : {};
-                    let payload: { requestId: string; result?: unknown; error?: string };
-                    try {
-                        if (method === 'page.guide') {
-                            const text = typeof params['text'] === 'string' ? params['text'] : undefined;
-                            const note = typeof params['note'] === 'string' ? params['note'] : undefined;
-                            const focus = typeof params['focus'] === 'number' ? params['focus'] : undefined;
-                            const rawSteps = Array.isArray(params['steps']) ? params['steps'] : undefined;
-                            const steps = rawSteps?.flatMap((item) => {
-                                if (item === null || typeof item !== 'object') return [];
-                                const rec = item as Record<string, unknown>;
-                                const stepText = typeof rec['text'] === 'string' ? rec['text'] : '';
-                                if (stepText === '') return [];
-                                const stepNote = typeof rec['note'] === 'string' ? rec['note'] : undefined;
-                                const stepBadge = typeof rec['badge'] === 'string' ? rec['badge'] : undefined;
-                                return [
-                                    {
-                                        text: stepText,
-                                        ...(stepNote === undefined ? {} : { note: stepNote }),
-                                        ...(stepBadge === undefined ? {} : { badge: stepBadge }),
-                                    },
-                                ];
-                            });
-                            payload = {
-                                requestId,
-                                result: guidePage({
-                                    ...(text === undefined ? {} : { text }),
-                                    ...(note === undefined ? {} : { note }),
-                                    ...(steps === undefined ? {} : { steps }),
-                                    ...(focus === undefined ? {} : { focus }),
-                                }),
-                            };
-                        } else if (method === 'page.act') {
-                            payload = {
-                                requestId,
-                                result: await actOn({ controller, sightline: sight, actions }, params),
-                            };
-                        } else if (method === 'a11y.snapshot') {
-                            // Sightline 大纲（a11y 语义 + 预算 + 不读输入值）；capture 返回 null → 空串
-                            payload = { requestId, result: sight().capture()?.text ?? '' };
-                        } else if (method === 'cap.list') {
-                            payload = { requestId, result: registry.list() };
-                        } else if (method === 'cap.call') {
-                            payload = { requestId, result: await callCapability(registry, params, askConfirm) };
-                        } else if (method === 'semantic.snapshot') {
-                            payload = { requestId, result: semanticRef.current?.() ?? null };
-                        } else {
-                            payload = { requestId, error: `未知页面命令：${method}` };
-                        }
-                    } catch (error) {
-                        payload = { requestId, error: error instanceof Error ? error.message : String(error) };
-                    }
-                    await fetch(`${base}/reply`, {
-                        method: 'POST',
-                        headers: { 'content-type': 'application/json' },
-                        body: JSON.stringify(payload),
-                        signal: abort.signal,
-                    });
+                    // 不 await：领到命令立刻继续轮询
+                    void handleCommand(body.requestId, method, params);
                 } catch {
                     if (stopped || abort.signal.aborted) return;
-                    await wait(500);
+                    if (!kicked) await wait(500);
+                } finally {
+                    document.removeEventListener('visibilitychange', kick);
+                    window.removeEventListener('focus', kick);
+                    window.removeEventListener('blur', kick);
+                    abort.signal.removeEventListener('abort', onOuterAbort);
                 }
             }
         };
@@ -365,5 +454,5 @@ export function usePageBridge(options: PageBridgeOptions): void {
             abort.abort();
             pageController?.dispose();
         };
-    }, [endpoint, pollTimeoutMs, tabId, enabled, registry]);
+    }, [endpoint, pollTimeoutMs, tabId, enabled, evalEnabled, registry]);
 }

@@ -53,7 +53,7 @@ import { skillLookupOf } from '@diy-agent/entity-runtime/skill-lookup';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { bridgeAgentRequest } from '@diy-agent/diy2-runtime';
-import { createPageA11yBridge } from '@diy-agent/diy2-runtime';
+import { createPageA11yBridge, PAGE_COMMAND_TIMEOUT_MS } from '@diy-agent/diy2-runtime';
 import { createPageTools } from '@diy-agent/diy2-runtime';
 
 import type { Diy2Config } from '@diy-agent/diy2-runtime';
@@ -482,7 +482,7 @@ export async function createMigrateModeApp(opts: {
                         finished,
                     }),
                 },
-                page: { snapshot: async () => ({ snapshot: await pageBridge.snapshot(8000) }) },
+                page: { snapshot: async () => ({ snapshot: await pageBridge.snapshot(PAGE_COMMAND_TIMEOUT_MS) }) },
             },
             apiHelp: [
                 {
@@ -628,6 +628,7 @@ export async function createMigrateModeApp(opts: {
                 // 多标签页：只给前台可见的标签页发命令
                 const tabId = url.searchParams.get('tabId') ?? undefined;
                 const visibleParam = url.searchParams.get('visible');
+                const focusedParam = url.searchParams.get('focused');
                 // 页面断开（刷新 / 关页 / StrictMode 重跑 effect abort 旧 fetch）→ 立刻把 waiter 摘掉
                 const pollAbort = new AbortController();
                 res.on('close', () => {
@@ -636,6 +637,7 @@ export async function createMigrateModeApp(opts: {
                 const command = await pageBridge.poll(timeoutMs, caps, {
                     ...(tabId === undefined ? {} : { tabId }),
                     ...(visibleParam === null ? {} : { visible: visibleParam === '1' }),
+                    ...(focusedParam === null ? {} : { focused: focusedParam === '1' }),
                     signal: pollAbort.signal,
                 });
                 if (command === null) {

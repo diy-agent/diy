@@ -3,6 +3,10 @@
 // 形态：默认展开、贴右垂直居中；标题栏（或收起的头像球）可拖动（脱手记 localStorage）；
 // 右下角可调宽高（最小 320×300、夹在视口内）；标题栏右侧收起成头像球（点击展开）。
 // 根节点带 `data-page-assistant-root`：页面桥取快照时临时隐藏这块（别让 agent 读到自己的对话）。
+//
+// 头像配色（批 6）：按设计 token 分层取高对比色 —— 外壳用 `bg-card` + `border-ring/60`，
+// 内层头像盘用 `bg-primary text-primary-foreground`（暗色=近白盘/深色图标），hover 用 `bg-accent`。
+// `collapsedAux`：收成头像球 / 抽屉轨道时叠在头像右上角的辅助图标（如页面助手的 page.eval 开关）。
 
 import { useEffect, useRef, useState } from 'react';
 
@@ -68,6 +72,8 @@ export interface FloatingAssistantProps {
     pin?: 'float' | 'drawer';
     /** 标题栏右侧附加内容（如形态切换器）；画在收起按钮左边 */
     headerExtra?: React.ReactNode;
+    /** 收成头像球 / 抽屉轨道时，叠在头像右上角的辅助图标（节点自备绝对定位；需与头像同层级） */
+    collapsedAux?: React.ReactNode;
     /** 初始是不是展开态（缺省 true）；主 app 的全局页面助手 float 态传 false —— 默认收成头像球 */
     defaultOpen?: boolean;
     /** 外部要求展开的信号（自增）；变了就把面板展开（恢复提示清单里点「页面助手」靠它） */
@@ -93,6 +99,7 @@ export function FloatingAssistant({
     children,
     pin = 'float',
     headerExtra,
+    collapsedAux,
 }: FloatingAssistantProps): React.JSX.Element {
     const [open, setOpen] = useState(defaultOpen);
     const [layout, setLayout] = useState<AssistantLayout | null>(() => readAssistantLayout(storageKey));
@@ -318,7 +325,7 @@ export function FloatingAssistant({
                 data-page-assistant-root
                 {...(drawerHover ? {} : { 'data-drawer-collapsed': 'true' })}
                 className={cn(
-                    'fixed inset-y-0 right-0 z-60 flex flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground text-sm',
+                    'group fixed inset-y-0 right-0 z-60 flex flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground text-sm',
                     drawerHover && 'shadow-xl',
                     // ui-token-ok: 抽屉 hover 展开/收起宽度过渡（与 EntityChat Sidebar hover-float 同一套 transition-[width]）
                     resizing ? 'select-none' : 'transition-[width] duration-200',
@@ -333,11 +340,14 @@ export function FloatingAssistant({
                 }}
             >
                 {drawerHover ? null : (
-                    <span
-                        aria-hidden
-                        className="pointer-events-none absolute top-2 left-1/2 flex size-6 -translate-x-1/2 items-center justify-center rounded-full bg-primary/10 text-primary"
-                    >
-                        <Bot className="size-3.5" />
+                    <span className="absolute top-2 left-1/2 -translate-x-1/2">
+                        <span
+                            aria-hidden
+                            className="flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground ring-1 ring-ring/40"
+                        >
+                            <Bot className="size-3.5" />
+                        </span>
+                        {collapsedAux}
                     </span>
                 )}
                 <div
@@ -346,7 +356,7 @@ export function FloatingAssistant({
                         drawerHover ? '' : 'invisible',
                     )}
                 >
-                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground ring-1 ring-ring/40">
                         <Bot className="size-3.5" aria-hidden />
                     </span>
                     <div className="min-w-0">
@@ -376,14 +386,19 @@ export function FloatingAssistant({
             <div
                 ref={rootRef}
                 data-page-assistant-root
-                className={cn('fixed z-60 select-none', anchorClass, dragging ? 'cursor-grabbing' : 'cursor-grab', className)}
+                className={cn(
+                    'group fixed z-60 select-none',
+                    anchorClass,
+                    dragging ? 'cursor-grabbing' : 'cursor-grab',
+                    className,
+                )}
                 style={layoutStyle}
                 onPointerDown={beginDrag}
             >
                 <button
                     type="button"
                     data-agent-id="page-assistant.toggle"
-                    className="flex size-12 items-center justify-center rounded-full border border-border bg-background shadow-lg hover:bg-muted"
+                    className="flex size-12 items-center justify-center rounded-full border border-ring/60 bg-card text-foreground shadow-xl hover:bg-accent hover:text-accent-foreground"
                     title={`${title}（可拖动 · 点击展开）`}
                     aria-label={`展开${title}`}
                     onClick={() => {
@@ -395,8 +410,11 @@ export function FloatingAssistant({
                         setLayout((prev) => (prev === null ? null : clampAssistantLayout(prev)));
                     }}
                 >
-                    <Bot className="size-5 text-primary" aria-hidden />
+                    <span className="flex size-9 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm">
+                        <Bot className="size-5" aria-hidden />
+                    </span>
                 </button>
+                {collapsedAux}
             </div>
         );
     }
@@ -424,7 +442,7 @@ export function FloatingAssistant({
                     beginDrag(event);
                 }}
             >
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground ring-1 ring-ring/40">
                     <Bot className="size-3.5" aria-hidden />
                 </span>
                 <div className="min-w-0">

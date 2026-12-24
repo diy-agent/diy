@@ -1265,7 +1265,17 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'botProfiles.config.set': '改某类角色的默认模型 / 推理强度（null = 清掉，回落没设）',
     // —— 对话 ——
     'chat.history': '打开房间的三件套：条目 / 投递 / 待答提问；limit 控返回条数',
-    'chat.wait': '等新条目（长轮询）。想在代码里「盯」一件事就用它，别 sleep 轮询',
+    'chat.wait': '等房间新条目（长轮询，走通用等待核）。要在代码里「盯」任何变化用 wait.watch / 等静默用 wait.idle',
+    'wait.watch': '等任何变化（带 cursor 长轮询）：scope/kind 过滤，事件即醒、只回 cursor + 变化指针；不传 sinceCursor = 取当前 cursor',
+    'wait.idle': '等作用域静默：没有在跑的轮 / 排队投递 / 作业就返回（sinceCursor 当锚点防竞态；带最近轮结算摘要）',
+    'wait.op': '等操作完成：受理 RPC 返回的 opId（或 job 的 runId）→ done / failed / cancelled + result / error',
+    // —— 页面助手调用面（批 5；只给页面助手会话）——
+    'page.snapshot': '读当前页面 a11y 大纲（同 read_page；run_code 里多步编排用）',
+    'page.guide': '页面指路高亮（同 guide_page；text 单步 / steps + focus 多步 tour）',
+    'page.act': '在页面执行动作（同 act_page：target 稳定寻址 click / input / select；scroll 按屏）',
+    'page.capabilities': '列当前页面注册的业务能力（CapabilityRegistry；同 list_capabilities）',
+    'page.callCapability': '调页面业务能力（同 call_capability；需确认的在页面里弹确认）',
+    'page.eval': '在页面主世界执行一段 JS（Playwright evaluate 式；opt-in：页面助手标题栏「脚本」开关 + 页面确认 + 结果预算）',
     'chat.send': '发一条消息（受理即返，事件从 chat 流回来）；source 必传（人 / bot 身份）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.setLoopMode': '切换房间对话模式（普通 / Loop）；从 loop 切回普通 = 退出并停止当前循环',
@@ -1273,7 +1283,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.sessionHistory': '旧入口（兼容薄壳 → history.search）：按关键词 / 轮号 / seq 检索会话消息原文（含已折叠的退休行），回片段',
     'chat.sessionMessages': '会话消息原文（按轮）：模型真正读到的每条 message（含 vars 增量 / notify / chat / tool / reasoning）',
     'chat.compact':
-        '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
+        '发起压缩：回 requestId + opId（受理即返 / 先压后叫醒，opId 拿去 api.wait.op 等完成），keepTurns 控保留几轮、summarize 控是否写摘要',
     'chat.compactEstimate': '压缩对比预测：不压缩下一请求 vs 当前压缩选项整体（各带 tokens 与缓存命中/过期两档）',
     // —— 提问 ——
     'asks.list': '这个房间待回答的提问 + 已答过的',
@@ -1359,7 +1369,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'dev.off': '关掉注入，继续纯转发',
     'dev.presets': '面板上能点的预设（一条 = 一次 apply）',
     'maintenance.list': '系统维护任务列表（状态 / 周期 / 下次运行 / 最近运行记录）',
-    'maintenance.run': '手动运行一条维护任务（异步执行，立即返回启动后的快照）',
+    'maintenance.run': '手动运行一条维护任务（异步执行，立即返回启动后的快照 + opId → api.wait.op 等完成）',
     'maintenance.stop': '停止正在运行的维护任务（发取消信号）',
     'maintenance.config': '改维护任务的开关 / 周期 / 淘汰参数（写盘）',
     // —— 前端遥测 ——
@@ -1400,6 +1410,8 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     usage: '用量花费聚合（看板与 diy2 usage 同一份数）',
     telemetry: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',
     compactions: '压缩结算账：读（每次压缩一行，按房间 / bot / 上下文段）',
+    wait: '通用等待：任何变化（watch）/ 作用域静默（idle）/ 受理操作的完成认领（op）',
+    page: '页面助手调用面：读 / 指路 / 操作 / 能力 / opt-in eval（只给页面助手会话的 run_code）',
 };
 
 /**
@@ -1925,6 +1937,219 @@ export const telemetryApi = RpcSchema.group({
     },
 });
 
+/**
+ * 通用等待（批 4，2026-12-23）：三件套 —— 任何变化（watch）/ 作用域静默（idle）/ 受理操作的完成认领（op）。
+ *
+ * 为什么不再只靠 `chat.wait`：它只会等房间新条目。等「压缩完 / 作业完 / 这轮静下来」只能
+ * `sleep` + 猜判据（文本非空 / 列表变长），猜错一次就白等一轮。这里把「等」换成两条通用信号 + opId：
+ *   · watch：带单调 cursor 的变更流（scope 里有任何变化就醒；谓词写在调用方代码里）
+ *   · idle ：作用域静默（没有在跑的轮 / 排队投递 / 作业）
+ *   · op   ：受理即返的 RPC 回 opId，`op` 由服务端定义什么时候算完
+ * 共用一个变更核（apps/diy2/server/wait-bus.ts）：同一份 cursor、同一套唤醒 / 清理。
+ */
+export const waitApi = RpcSchema.group({
+    desc: '通用等待：任何变化（watch）/ 作用域静默（idle）/ opId 完成认领（op）',
+    children: {
+        /**
+         * 等任何变化（带 cursor 的长轮询）。
+         *
+         * `sinceCursor` 不传 = **立即回当前 cursor**（拿它 → 去读一次 → 再带它续等，读-等之间不漏事件）。
+         * 有匹配的变化立即返回（只带指针：cursor/scope/kind/at，不带 items 全文）；`timeoutMs` 到点
+         * 没动静就 `timedOut: true`（不算错）。cursor 过期（重启 / 被环覆盖）回 `cursorExpired: true` —— 全量重读。
+         */
+        watch: RpcSchema.unary({
+            input: {
+                scopes: z
+                    .array(z.string())
+                    .optional()
+                    .describe('作用域：chat:<房间 id> / task:<任务 id> / job:<runId> / global；`chat:*` 前缀通配；不传 = 全部'),
+                kinds: z
+                    .array(z.string())
+                    .optional()
+                    .describe('只等这些变化种类（如 item / delivery / running / ledger.changed / compact / activity）；不传 = 全部'),
+                sinceCursor: z
+                    .number()
+                    .int()
+                    .nonnegative()
+                    .optional()
+                    .describe('上次的 cursor；不传 = 立即回当前 cursor（不等待）'),
+                timeoutMs: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(120_000)
+                    .optional()
+                    .describe('最多等多久（毫秒；缺省 10s，封顶 120s；到点没变化 timedOut 但不算错）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 等作用域静默：没有在跑的轮 / 排队投递 / 在跑作业 → 返回。
+         *
+         * `sinceCursor` 是**锚点**：给了就必须先看到该 scope 有变化（cursor 之后）才判 idle ——
+         * 防「刚 chat.send 就 waitIdle、轮还没起就判闲」的竞态。结果带最近一条轮结算摘要（结局 / 用量）。
+         */
+        idle: RpcSchema.unary({
+            input: {
+                scope: z
+                    .string()
+                    .optional()
+                    .describe('作用域：chat:<房间 id> / task:<任务 id> / job:<runId> / global（缺省 = global）'),
+                quietMs: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(10_000)
+                    .optional()
+                    .describe('连续静默多久才算闲（毫秒；缺省 200）'),
+                timeoutMs: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(120_000)
+                    .optional()
+                    .describe('最多等多久（毫秒；缺省 10s，封顶 120s）'),
+                sinceCursor: z
+                    .number()
+                    .int()
+                    .nonnegative()
+                    .optional()
+                    .describe('锚点：给了就要求先看到该 scope 有变化才判闲（防 send 后立刻判 idle 的竞态）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 等受理型操作（opId）完成：done / failed / cancelled（带 result / error）。
+         *
+         * opId = 受理即返的 RPC 返回的那个（chat.compact / maintenance.run …）；job 的 runId 也可直接用。
+         * 已是终态 → 立即返回；未知 opId（重启前 / 已过期）→ 报错，调用方重读状态。
+         */
+        op: RpcSchema.unary({
+            input: {
+                opId: z.string().describe('opId（受理即返的 RPC 返回的 opId；job 的 runId 也可直接用）'),
+                timeoutMs: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(120_000)
+                    .optional()
+                    .describe('最多等多久（毫秒；缺省 10s，封顶 120s；到点没完成 timedOut 但不算错）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
+/**
+ * 页面 eval 的预算（页内 JS 执行，opt-in；与 runtime 的 page-bridge、UI 侧执行器共用一份）。
+ *
+ * 为什么放协议层：服务端（参数校验 / 桥超时）与页面侧（执行超时 / 结果截断）必须用同一组数 ——
+ * 各写一份会在一次调参后变成「服务端以为 15s 超时、页面还在跑到 60s」这种说不清的错。
+ */
+export const PAGE_EVAL_LIMITS = {
+    /** 脚本最大字符数（入参，超了直接拒） */
+    maxCodeChars: 16_000,
+    /** 缺省等待 / 执行预算（毫秒；含页面内确认） */
+    defaultTimeoutMs: 15_000,
+    /** 上限（毫秒） */
+    maxTimeoutMs: 60_000,
+    /** 回传 JSON 的字符预算（超出 → truncated + preview） */
+    maxResultChars: 16_000,
+} as const;
+
+/** 稳定目标字段（页面寻址条件；与 UI 的 page-target.ts 同一套语义） */
+const pageTargetFields = {
+    agentId: z.string().optional().describe('应用声明的稳定锚（data-agent-id）—— 最优先'),
+    role: z.string().optional().describe('可访问角色（button / link / textbox / tab / listitem …）'),
+    name: z.string().optional().describe('可访问名（整词匹配）'),
+    text: z.string().optional().describe('按可见文字找（整词匹配）'),
+    ref: z.string().optional().describe('read_page 大纲里的 [ref=eN]（短命观察引用）'),
+} as const;
+const PageTargetSchema = z.object(pageTargetFields);
+const PageTargetInputSchema = z.object({
+    ...pageTargetFields,
+    within: PageTargetSchema.optional().describe('语境限定：先按同一套条件解析它，再在子树里找（只支持一层）'),
+});
+
+/**
+ * 页面助手调用面（批 5 / u20）：页面助手会话通过 `run_code` 用的 `api.page.*`。
+ *
+ * 与现有页面工具（read_page / guide_page / act_page / list_capabilities / call_capability）
+ * 共用同一个页面桥（长轮询到前台可见标签页），返回形状一致；工具是**单步薄壳**，
+ * 多步 / 循环 / 条件的编排走这里（一次模型往返）。
+ *
+ * `eval` 是 opt-in 的浏览器内代码执行（Playwright `page.evaluate` 形状）：开关在页面助手
+ * 标题栏菜单项 / 收起的头像辅助图标（页面自报 `eval` 能力才发命令），只暴露给页面助手会话；
+ * 每次先在页面弹确认，结果按字符预算截断并记审计日志。页面主世界没有隔离，别当成安全沙箱。
+ */
+export const pageApi = RpcSchema.group({
+    desc: '页面助手调用面：读 / 指路 / 操作 / 能力 / opt-in eval（与页面工具同一个页面桥）',
+    children: {
+        snapshot: RpcSchema.unary({
+            input: {},
+            output: Any,
+        }),
+        guide: RpcSchema.unary({
+            input: {
+                text: z.string().min(1).optional().describe('单步：目标可见文字 / aria-label / placeholder'),
+                note: z.string().optional().describe('单步气泡提示（缺省「点这里」）'),
+                steps: z
+                    .array(
+                        z.object({
+                            text: z.string().min(1).describe('该步目标文字'),
+                            note: z.string().optional().describe('该步气泡提示'),
+                            badge: z.string().optional().describe('自定义徽标（缺省 1、2、3…）'),
+                        }),
+                    )
+                    .optional()
+                    .describe('多步：按顺序走 tour'),
+                focus: z.number().int().min(0).optional().describe('多步时从第几步开始（0 起）'),
+            },
+            output: Any,
+        }),
+        act: RpcSchema.unary({
+            input: {
+                action: z.enum(['click', 'input', 'select', 'scroll']).describe('动作'),
+                target: PageTargetInputSchema.optional().describe('稳定目标（推荐）'),
+                index: z.number().int().min(0).optional().describe('旧快照编号（兼容；更推荐 target）'),
+                text: z.string().optional().describe('input：要输入的文字'),
+                option: z.string().optional().describe('select：选项文字'),
+                down: z.boolean().optional().describe('scroll：true 向下（缺省）/ false 向上'),
+                pages: z.number().min(0.1).max(50).optional().describe('scroll：滚几屏'),
+            },
+            output: Any,
+        }),
+        capabilities: RpcSchema.unary({
+            input: {},
+            output: Any,
+        }),
+        callCapability: RpcSchema.unary({
+            input: {
+                name: z.string().min(1).describe('能力名（来自 capabilities）'),
+                input: Any.optional().describe('按 inputSchema 传的输入'),
+            },
+            output: Any,
+        }),
+        eval: RpcSchema.unary({
+            input: {
+                code: z
+                    .string()
+                    .min(1)
+                    .max(PAGE_EVAL_LIMITS.maxCodeChars)
+                    .describe('一段 JS 代码体（主世界 async 函数体：可 await / return；不要写 import）'),
+                timeoutMs: z
+                    .number()
+                    .int()
+                    .min(1000)
+                    .max(PAGE_EVAL_LIMITS.maxTimeoutMs)
+                    .optional()
+                    .describe('最多等多久（毫秒；含页面确认与执行，缺省 15s，上限 60s）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
@@ -1955,5 +2180,7 @@ export const diy2Api = RpcSchema.group({
         traces: tracesApi,
         history: historyApi,
         db: dbApi,
+        wait: waitApi,
+        page: pageApi,
     },
 });

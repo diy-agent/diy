@@ -271,10 +271,180 @@ describe('createPageA11yBridge', () => {
 });
 
 describe('createPageA11yBridge：能力确认超时', () => {
-    it('callCapability 等用户确认超时 → 报「未在 N 秒内确认」，不是「页面没连上」', async () => {
+    it('没页面连 → 报「没有页面连着」；页面已送达但没回包 → 报「已送达但没回包（可能在等确认）」', async () => {
         const bridge = createPageA11yBridge();
         await expect(
             bridge.callCapability({ name: 'diy2.open-settings', input: { section: 'model' } }, 20),
-        ).rejects.toThrow('页面能力「diy2.open-settings」没拿到结果：页面没响应，或用户未在 1 秒内确认');
+        ).rejects.toThrow('页面能力「diy2.open-settings」没拿到结果：页面没有响应：没有页面连着页面桥');
+
+        // 页面领走了命令、一直不回（用户在确认框前犹豫 / 执行卡住）
+        const poll = bridge.poll(1000, ['cap'], { tabId: 'T', visible: true, focused: true });
+        const call = bridge.callCapability({ name: 'diy2.open-settings' }, 30);
+        const command = await poll;
+        expect(command?.method).toBe('cap.call');
+        await expect(call).rejects.toThrow(/没拿到结果：命令已送达页面但 .*没回包/);
+    });
+});
+
+describe('createPageA11yBridge：可见性 / 焦点 / 诊断（批 8）', () => {
+    const CAPS = ['snapshot', 'guide', 'act', 'cap'] as const;
+
+    it('同一 tab 的新 poll 会把旧 waiter 结算掉（不留在池里）+ 刚变前台的新 poll 立刻领走排队命令', async () => {
+        const bridge = createPageA11yBridge();
+        const hidden = bridge.poll(5000, CAPS, { tabId: 'A', visible: false, focused: false });
+        const snap = bridge.snapshot(500);
+        const visible = bridge.poll(500, CAPS, { tabId: 'A', visible: true, focused: true });
+        const command = await visible;
+        expect(command?.method).toBe('a11y.snapshot');
+        bridge.reply({ requestId: command?.id ?? '', result: 'now-visible' });
+        await expect(snap).resolves.toBe('now-visible');
+        await expect(hidden).resolves.toBeNull();
+    });
+
+    it('页面在后台（有连接但都不在前台）→ 超时报 page-hidden，不是笼统的「没响应」', async () => {
+        const bridge = createPageA11yBridge();
+        const hidden = bridge.poll(200, CAPS, { tabId: 'A', visible: false, focused: false });
+        await expect(bridge.snapshot(30)).rejects.toThrow('页面没有响应：页面在后台');
+        await expect(hidden).resolves.toBeNull();
+        try {
+            await bridge.snapshot(10);
+        } catch (error) {
+            expect((error as { cause?: { code?: string } }).cause?.code).toBe('page-bridge/page-hidden');
+        }
+    });
+
+    it('两个窗口都 visible：focused 的那个领命令（不按「谁先 poll」猜）', async () => {
+        const bridge = createPageA11yBridge();
+        const pollA = bridge.poll(300, CAPS, { tabId: 'A', visible: true, focused: false });
+        const pollB = bridge.poll(300, CAPS, { tabId: 'B', visible: true, focused: true });
+        const snap = bridge.snapshot(300);
+        const command = await pollB;
+        expect(command?.method).toBe('a11y.snapshot');
+        bridge.reply({ requestId: command?.id ?? '', result: 'from-B' });
+        await expect(snap).resolves.toBe('from-B');
+        await expect(pollA).resolves.toBeNull();
+    });
+
+    it('已送达但没回包 → cause.code=page-bridge/no-reply（带被送达的 tab 与在途诊断）', async () => {
+        const bridge = createPageA11yBridge();
+        const poll = bridge.poll(1000, CAPS, { tabId: 'T', visible: true, focused: true });
+        const snap = bridge.snapshot(30);
+        const command = await poll;
+        expect(command?.method).toBe('a11y.snapshot');
+        const mid = bridge.status();
+        expect(mid.activeTabId).toBe('T');
+        expect(mid.inFlight.map((item) => item.method)).toEqual(['a11y.snapshot']);
+        let caught: unknown;
+        try {
+            await snap;
+        } catch (error) {
+            caught = error;
+        }
+        expect(caught instanceof Error).toBe(true);
+        expect((caught as Error).message).toMatch(/页面没有响应：命令已送达标签页 T，但 .*内没回包/);
+        expect((caught as { cause?: { code?: string } }).cause?.code).toBe('page-bridge/no-reply');
+    });
+
+    it('前台页不支持所需能力（caps 没报 act）→ 超时报 capability-missing', async () => {
+        const bridge = createPageA11yBridge();
+        const poll = bridge.poll(200, ['snapshot'], { tabId: 'A', visible: true, focused: true });
+        let caught: unknown;
+        try {
+            await bridge.act({ action: 'click', target: { agentId: 'x' } }, 30);
+        } catch (error) {
+            caught = error;
+        }
+        await expect(poll).resolves.toBeNull();
+        expect((caught as Error).message).toMatch(/页面没有响应：前台页面不支持这条命令需要的能力（act）/);
+        expect((caught as { cause?: { code?: string } }).cause?.code).toBe('page-bridge/capability-missing');
+    });
+
+    it('并发在途：两条命令同时交给页面，按各自的 requestId 先后回包都能解掉', async () => {
+        const bridge = createPageA11yBridge();
+        const pollA = bridge.poll(500, CAPS, { tabId: 'A', visible: true, focused: true });
+        const snap = bridge.snapshot(500);
+        const commandA = await pollA;
+
+        const pollB = bridge.poll(500, CAPS, { tabId: 'A', visible: true, focused: true });
+        const guide = bridge.guide({ text: '保存' }, 500);
+        const commandB = await pollB;
+        expect(commandB?.method).toBe('page.guide');
+
+        // 后发的先回（eval / 等确认会这样）—— 两条都按 requestId 各自解掉
+        bridge.reply({ requestId: commandB?.id ?? '', result: { found: true, matched: '保存' } });
+        bridge.reply({ requestId: commandA?.id ?? '', result: 'snapshot-text' });
+        await expect(guide).resolves.toEqual({ found: true, matched: '保存' });
+        await expect(snap).resolves.toBe('snapshot-text');
+        expect(bridge.status().inFlight).toEqual([]);
+    });
+});
+
+describe('createPageA11yBridge：page.eval（opt-in）', () => {
+    it('只发给自报 eval 能力的页面；下发 code / timeoutMs / maxResultChars，回包归一成 PageEvalResult', async () => {
+        const bridge = createPageA11yBridge();
+        const pollPromise = bridge.poll(1000, ['snapshot', 'eval']);
+        const evalPromise = bridge.evalPage({ code: 'return document.title' }, 2000);
+        const command = await pollPromise;
+        expect(command?.method).toBe('page.eval');
+        expect(command?.params).toEqual({
+            code: 'return document.title',
+            timeoutMs: 2000,
+            maxResultChars: 16_000,
+        });
+        expect(
+            bridge.reply({
+                requestId: command?.id ?? '',
+                result: {
+                    ok: true,
+                    value: 'diy2',
+                    durationMs: 12,
+                    logs: ['[log] hi', 42],
+                },
+            }),
+        ).toBe(true);
+        await expect(evalPromise).resolves.toEqual({
+            ok: true,
+            value: 'diy2',
+            durationMs: 12,
+            logs: ['[log] hi'],
+        });
+    });
+
+    it('用户取消 / 超时标记原样回传；回包形状不对报错', async () => {
+        const bridge = createPageA11yBridge();
+        const pollPromise = bridge.poll(1000, ['eval']);
+        const evalPromise = bridge.evalPage({ code: 'return 1' }, 1000);
+        const command = await pollPromise;
+        bridge.reply({
+            requestId: command?.id ?? '',
+            result: { ok: false, denied: true, timedOut: true, error: '用户取消了确认，未执行' },
+        });
+        await expect(evalPromise).resolves.toEqual({
+            ok: false,
+            denied: true,
+            timedOut: true,
+            error: '用户取消了确认，未执行',
+        });
+
+        const poll2 = bridge.poll(1000, ['eval']);
+        const eval2 = bridge.evalPage({ code: 'return 2' }, 1000);
+        const command2 = await poll2;
+        bridge.reply({ requestId: command2?.id ?? '', result: { nope: true } });
+        await expect(eval2).rejects.toThrow('页面回包缺 eval 结果');
+    });
+
+    it('脚本超字符上限 → 直接拒（不发命令）', async () => {
+        const bridge = createPageA11yBridge();
+        await expect(bridge.evalPage({ code: 'x'.repeat(16_001) }, 1000)).rejects.toThrow(/脚本过长/);
+    });
+
+    it('页面开关关着（最近一次可见 poll 没报 eval）→ 快速报「开关未开启」，不等超时', async () => {
+        const bridge = createPageA11yBridge();
+        // 没报 eval 的页领不到 page.eval；它同时也把「最近可见 caps」置成不含 eval
+        const noEval = await bridge.poll(20, ['snapshot', 'guide', 'act', 'cap']);
+        expect(noEval).toBeNull();
+        const startedAt = Date.now();
+        await expect(bridge.evalPage({ code: 'return 1' }, 1000)).rejects.toThrow('页面 page.eval 开关未开启');
+        expect(Date.now() - startedAt).toBeLessThan(200);
     });
 });

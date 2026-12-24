@@ -103,6 +103,12 @@ export {
     type ResolvePageTargetOptions,
 } from './page-target';
 export {
+    PAGE_ASSISTANT_ROOT_SELECTOR,
+    avoidPageAssistantForAction,
+    blockedByPageAssistant,
+    hidePageAssistantOverlay,
+} from './page-assistant-avoid';
+export {
     dismissPageGuide,
     findGuideTarget,
     guidePage,

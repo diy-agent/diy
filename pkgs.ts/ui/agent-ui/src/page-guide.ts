@@ -13,6 +13,8 @@
 
 import { driver as createDriver, type Driver, type DriveStep } from 'driver.js';
 
+import { blockedByPageAssistant, hidePageAssistantOverlay } from './page-assistant-avoid';
+
 export interface PageGuideStep {
     /** 目标元素的可见文字 / aria-label / title / placeholder（可写一部分） */
     text: string;
@@ -51,6 +53,8 @@ export interface PageGuideResult {
 
 let activeDriver: Driver | undefined;
 let dismissTimer: ReturnType<typeof setTimeout> | undefined;
+/** 目标被页面助手浮窗挡住时，指路期间临时藏起助手；结束（关闭 / 自动消失 / 下一次指路）恢复 */
+let guideAvoidRestore: (() => void) | undefined;
 
 function clearDismissTimer(): void {
     if (dismissTimer !== undefined) {
@@ -116,6 +120,8 @@ export function dismissPageGuide(): void {
     const active = activeDriver;
     activeDriver = undefined;
     active?.destroy();
+    guideAvoidRestore?.();
+    guideAvoidRestore = undefined;
 }
 
 function matchedTextOf(el: Element): string {
@@ -140,6 +146,10 @@ export function guidePage(options: PageGuideOptions): PageGuideResult {
     if (rawSteps.length === 0) return { found: false };
 
     const found = rawSteps.map((step) => ({ step, target: findGuideTarget(step.text) }));
+    // 目标被页面助手自己的浮窗挡住（批 8 / u30）：指路期间临时避让（透明 + 不接指针），关掉后恢复
+    if (found.some((item) => item.target !== null && blockedByPageAssistant(item.target))) {
+        guideAvoidRestore = hidePageAssistantOverlay();
+    }
     if (!found.some((item) => item.target !== null)) {
         return {
             found: false,
@@ -194,6 +204,8 @@ export function guidePage(options: PageGuideOptions): PageGuideResult {
             if (activeDriver !== d) return;
             activeDriver = undefined;
             clearDismissTimer();
+            guideAvoidRestore?.();
+            guideAvoidRestore = undefined;
         },
         steps: driveSteps,
     });
