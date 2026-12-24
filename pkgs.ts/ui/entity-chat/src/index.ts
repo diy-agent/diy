@@ -11,7 +11,7 @@
 
 export { App as EntityChatApp } from './App';
 export type { Bot, Item, Chat } from './model';
-export { chatTitle } from './model';
+export { chatTitle, statusInkOf } from './model';
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
@@ -182,18 +182,24 @@ export {
     shellSnapshot,
     useAddress,
     useBots,
+    useBrokenOf,
     useDefaultModelKey,
     useVisionModelKey,
     useIsCurrentChat,
     useLastActivityOf,
     useLoaded,
+    useMarkChatRead,
     useModelSetup,
     usePendingAskOf,
     useProviders,
     useBotProfiles,
     useChats,
+    useRunningOf,
     useSelectedChat,
+    useUnreadOf,
 } from './store';
+export { useHasDraft } from './drafts';
+export { DraftBadge, PendingAskBadge, UnreadBadge } from './components/StatusBadges';
 
 // ── 扩展点（依赖倒置的「端口」）：围栏渲染器 ──────────────────
 //

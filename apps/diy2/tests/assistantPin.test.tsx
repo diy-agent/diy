@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
-// assistantPin.test.tsx —— 页面助手 pin：悬浮 ⇄ 上次钉住形态（抽屉/停靠），记住上次选择。
+// assistantPin.test.tsx —— 页面助手形态（float / docked）与自动收缩偏好。
 //
-// 标题栏只有 2 颗按钮（批 3 u12）：悬浮态 = pin + 收起；停靠/抽屉态 = pin + 抽屉⇄停靠切换。
-// 这里只测状态层：pin 回切永远去「上次选的」抽屉/停靠，且落盘（刷新还认）。
+// 批 26：drawer + dock 合并成 docked（旧值读回来迁移成 docked）；pin 按钮改作自动收缩开关。
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -30,48 +29,53 @@ afterEach(() => {
     container.remove();
 });
 
-/** 挂一个探针组件，读两个 hook 的值（用动态 import 拿一份新加载的模块状态） */
+/** 挂一个探针组件，读两态（用动态 import 拿一份新加载的模块状态） */
 async function probe(): Promise<{
-    setAssistantPin: (next: 'float' | 'drawer' | 'dock') => void;
-    state: () => { pin: string; lastDock: string };
+    setAssistantPin: (next: 'float' | 'docked') => void;
+    setAssistantAutoCollapse: (next: boolean) => void;
+    state: () => { pin: string; autoCollapse: boolean };
 }> {
     const m = await import('../src/workbench/assistantPin');
-    let state = { pin: '', lastDock: '' };
+    let state = { pin: '', autoCollapse: false };
     function Probe(): null {
-        state = { pin: m.useAssistantPin(), lastDock: m.useAssistantLastDock() };
+        state = { pin: m.useAssistantPin(), autoCollapse: m.useAssistantAutoCollapse() };
         return null;
     }
     await act(async () => {
         root.render(<Probe />);
     });
-    return { setAssistantPin: m.setAssistantPin, state: () => state };
+    return {
+        setAssistantPin: m.setAssistantPin,
+        setAssistantAutoCollapse: m.setAssistantAutoCollapse,
+        state: () => state,
+    };
 }
 
-describe('assistantPin：pin 记住上次钉住形态', () => {
-    it('缺省 float + 上次 dock；钉到 drawer 再回 float 仍记 drawer；随后切 dock 记 dock 并落盘', async () => {
+describe('assistantPin：形态与自动收缩', () => {
+    it('缺省 float + 自动收缩关；切 docked / 开自动收缩后刷新仍记得', async () => {
         const p = await probe();
-        expect(p.state()).toEqual({ pin: 'float', lastDock: 'dock' });
+        expect(p.state()).toEqual({ pin: 'float', autoCollapse: false });
 
         await act(async () => {
-            p.setAssistantPin('drawer');
+            p.setAssistantPin('docked');
+            p.setAssistantAutoCollapse(true);
         });
-        expect(p.state()).toEqual({ pin: 'drawer', lastDock: 'drawer' });
+        expect(p.state()).toEqual({ pin: 'docked', autoCollapse: true });
 
-        // 回悬浮：lastDock 留着（下次 pin 回 drawer）
-        await act(async () => {
-            p.setAssistantPin('float');
-        });
-        expect(p.state()).toEqual({ pin: 'float', lastDock: 'drawer' });
-
-        // 钉住态第二颗按钮切到 dock
-        await act(async () => {
-            p.setAssistantPin('dock');
-        });
-        expect(p.state()).toEqual({ pin: 'dock', lastDock: 'dock' });
-
-        // 刷新（重新加载模块）仍记得
         vi.resetModules();
         const again = await probe();
-        expect(again.state()).toEqual({ pin: 'dock', lastDock: 'dock' });
+        expect(again.state()).toEqual({ pin: 'docked', autoCollapse: true });
+    });
+
+    it('旧值 drawer / dock 读回来迁移成 docked', async () => {
+        localStorage.setItem('diy2:page-assistant.pin', 'drawer');
+        vi.resetModules();
+        const p = await probe();
+        expect(p.state().pin).toBe('docked');
+
+        localStorage.setItem('diy2:page-assistant.pin', 'dock');
+        vi.resetModules();
+        const q = await probe();
+        expect(q.state().pin).toBe('docked');
     });
 });

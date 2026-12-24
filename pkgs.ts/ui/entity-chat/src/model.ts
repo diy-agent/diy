@@ -111,14 +111,18 @@ export function taskNumberOf(chat: Chat): number | undefined {
     return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
 }
 
+export function statusInkOf(broken: boolean, running = false): string {
+    if (broken) return 'text-destructive';
+    if (running) return 'text-emerald-500';
+    return 'text-muted-foreground';
+}
+
 /**
  * 导航行的图标颜色口径 —— **全部容器共用这一个函数**：本色是次要色，只有「要人管」的事实才上色
  * （出错 = rose）；在跑不吃色（DESIGN §6.5：运行态只画在图标那颗呼吸点上）。
  */
-export function navInkOf(chat: Chat, broken: boolean, running = false): string {
-    if (broken) return 'text-destructive';
-    if (running) return 'text-emerald-500';
-    return 'text-muted-foreground';
+export function navInkOf(_chat: Chat, broken: boolean, running = false): string {
+    return statusInkOf(broken, running);
 }
 
 /**

@@ -29,9 +29,19 @@ vi.mock('@diy-agent/entity-chat', () => ({
     // PageAssistant 会连带引 settings（导入即 registerPage）
     registerPage: () => {},
     addressOf: (page: string, id?: string) => (id === undefined ? `/${page}` : `/${page}/${id}`),
-    // 页面助手内容区在这个测试里用不到
+    // 页面助手内容区 / 状态角标在这个测试里用不到
     ComposerBar: () => null,
     Diy2ChatView: () => null,
+    StatusMotionMark: () => null,
+    PendingAskBadge: () => null,
+    UnreadBadge: () => null,
+    DraftBadge: () => null,
+    useRunningOf: () => 0,
+    useBrokenOf: () => 0,
+    useUnreadOf: () => 0,
+    usePendingAskOf: () => 0,
+    useHasDraft: () => false,
+    useMarkChatRead: () => {},
 }));
 
 describe('恢复提示清单：页面助手', () => {
@@ -90,39 +100,37 @@ describe('恢复提示清单：页面助手', () => {
         expect(assistantOpenSignalOf()).toBe(1);
     });
 
-    it('抽屉态收到展开信号会把抽屉敞开（不再只认 hover）', async () => {
-        const { FloatingAssistant } = await import('../src/workbench/FloatingAssistant');
-        const { requestOpenAssistant, useAssistantOpenSignal } = await import('../src/workbench/assistantPin');
-        function Host(): ReactElement {
-            const signal = useAssistantOpenSignal();
-            return (
-                <FloatingAssistant
-                    title="页面助手"
-                    storageKey="test:assistant-drawer"
-                    pin="drawer"
-                    openSignal={signal}
-                >
-                    <div>抽屉助手内容</div>
-                </FloatingAssistant>
-            );
-        }
+    it('黏合态：收缩也占右侧窄栏（不是浮动球）；收到展开信号从窄栏展开', async () => {
+        const { setAssistantPin, requestOpenAssistant } = await import('../src/workbench/assistantPin');
+        const { PageAssistant } = await import('../src/workbench/PageAssistant');
         await act(async () => {
-            root.render(<Host />);
+            setAssistantPin('docked');
         });
-        const rootOf = (): Element | null => container.querySelector('[data-page-assistant-root]');
-        expect(rootOf()?.hasAttribute('data-drawer-collapsed')).toBe(true);
+        await act(async () => {
+            root.render(<PageAssistant />);
+        });
+        const rootOf = (): HTMLElement | null => container.querySelector('[data-page-assistant-root]');
+        // 展开态：右侧 aside（flex 兄弟，占布局）
+        expect(rootOf()?.tagName).toBe('ASIDE');
+        const collapse = container.querySelector<HTMLButtonElement>('button[data-agent-id="page-assistant.toggle"]');
+        await act(async () => {
+            collapse?.click();
+        });
+        // 收缩态仍占窄栏（aside 宽度 = rail），不是浮动头像球
+        expect(rootOf()?.hasAttribute('data-docked-collapsed')).toBe(true);
+        expect(rootOf()?.style.width).toBe('56px');
 
         await act(async () => {
             requestOpenAssistant();
         });
-        expect(rootOf()?.hasAttribute('data-drawer-collapsed')).toBe(false);
+        expect(rootOf()?.hasAttribute('data-docked-collapsed')).toBe(false);
     });
 
-    it('停靠态收到展开信号给可见反馈（不默默无反应）', async () => {
+    it('黏合态收到展开信号给可见反馈（不默默无反应）', async () => {
         const { setAssistantPin, requestOpenAssistant } = await import('../src/workbench/assistantPin');
         const { PageAssistant } = await import('../src/workbench/PageAssistant');
         await act(async () => {
-            setAssistantPin('dock');
+            setAssistantPin('docked');
         });
         await act(async () => {
             root.render(<PageAssistant />);

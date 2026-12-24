@@ -56,7 +56,7 @@ export function EvalAvatarAux(): React.JSX.Element {
                     ? '页面脚本执行（page.eval）：已开启（点击关闭）'
                     : '页面脚本执行（page.eval）：已关闭（点击开启）'
             }
-            className={`absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full border shadow-sm transition-opacity ${
+            className={`absolute -top-1 -left-1 flex size-5 items-center justify-center rounded-full border shadow-sm transition-opacity ${
                 on
                     ? 'border-ring/60 bg-card text-primary opacity-100'
                     : 'border-border bg-card text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent hover:text-accent-foreground'

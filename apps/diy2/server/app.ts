@@ -2009,7 +2009,7 @@ async function chatBotIdOf(chatId: string, type: string): Promise<string> {
  *
  * 不在启动期建：空数据根必须保持零房间零 bot（seed-boot 回归网）。
  * 它按 type=assistant 的 bot 行进入 `listChats()`（没有域表），对话进 chat_entries 落库有历史；
- * 不进会话侧栏（`chat.list` 过滤），页面工具（read_page / guide_page / act_page）只注入它。
+ * 不进会话侧栏（`chat.list` 仍投影它，客户端按 type=assistant 过滤），页面工具只注入它。
  */
 async function ensurePageAssistantBot(): Promise<string> {
     const existing = (await store.listBots()).some(
@@ -3805,8 +3805,9 @@ export async function createDiy2App(opts: {
                     // 打点包住**取数**那一下：命中缓存时是个 Map 查（<1ms），未命中才是 529ms
                     const rows: Array<Record<string, unknown>> = [];
                     for (const chat of allChats) {
-                        // 内置页面助手会话不列进会话侧栏（只由全局悬浮窗访问，批 12 / u24）
-                        if (chat.id === PAGE_ASSISTANT_CHAT_ID) continue;
+                        // 内置页面助手会话（type=assistant）也投影：悬浮头像要显示
+                        // 「对话中 / 错误 / 有未读 / 待答提问 / 草稿」——与任务图标同一份事实。
+                        // 不进侧栏由客户端 store 按 type==='assistant' 过滤（批 26）。
                         const id = chat.id;
                         const at = lastItemAt[id];
                         /*
