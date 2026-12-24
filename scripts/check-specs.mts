@@ -51,8 +51,15 @@ const DIY_HOME = process.env.DIY_HOME ?? path.join(HOME, '.diy');
  * 只认当前 DIY_HOME 的话，同一份代码在 lab 下必红、在干净 shell 下必绿 —— 环境敏感红灯，
  * 会随机挡提交（实测：`projects/4/tasks/87` 生产存在、lab 不存在）。
  * 判据保持「真悬空仍报错」：所有候选基址都找不到才算悬空。
+ *
+ * 第三个候选是 2026-12-24 改名 diy 的数据根迁移留下的**旧 diy1 归档**（`~/.diy2/migration/old-diy`）：
+ * 旧 `~/.diy` 整份搬去了那，而 `~/SPECS.md` 里指向旧 diy1 任务的指针（`projects/N/tasks/M`）还指着它们
+ * （实测：`projects/4/tasks/87`；不认归档就会在迁移后把 check-specs 弄红）。机器没迁过 / CI 上没这个目录，
+ * 候选找不到就算不存在，不影响判定。
  */
-const TASK_HOME_CANDIDATES = [...new Set([DIY_HOME, path.join(HOME, '.diy')])];
+const TASK_HOME_CANDIDATES = [
+    ...new Set([DIY_HOME, path.join(HOME, '.diy'), path.join(HOME, '.diy2', 'migration', 'old-diy')]),
+];
 
 const argv = process.argv.slice(2);
 const UPDATE_BASELINE = argv.includes('--update-baseline');
