@@ -9,6 +9,11 @@
 // 三个工具，各管一半：
 // · `startLoopLag` —— **自己测**：每 tick 问一次「离上次醒来过了多久」，多出来的就是卡顿。
 //   它回答「**现在卡不卡**」。
+//   **系统睡眠 / 进程挂起不算卡顿**（2026-12-24 真机教训）：macOS 合盖 / idle sleep 时
+//   墙钟跳了几百秒，醒来第一个 tick 把整段睡眠当成 lag（实测 1795s / 692s / 558s，
+//   245s 的读数把 10 tick 窗口的均值拉到 24.7s）—— 但那一跳 cpuRatio≈0。
+//   这种「> suspendMs 且几乎没花 CPU」的间隔单独记一行 `[diy2:suspend]`、丢弃睡眠前的半窗，
+//   不污染快照（否则 `diy ops health` 报假 bad，`systemBusy()` 还要把刚醒来的维护任务再延后）。
 // · `timed` / `timedAsync` —— 给单个同步重活计时，超过阈值才落一行日志。
 //   它回答「**谁卡的**」。不采样、不刷屏：慢就是慢，慢才记。
 // · 卡顿那一跳同时记 `cpuRatio` / `load1`（2026-11-28）：**同一句「卡了 78s」可能是两件事** ——
@@ -61,6 +66,11 @@ export interface LoopLagSnapshot {
     system: SystemSnapshot;
 }
 
+/** 判为系统睡眠 / 进程挂起的默认墙钟间隔（毫秒） */
+export const DEFAULT_SUSPEND_MS = 60_000;
+/** 睡眠那一跳的 CPU 占比上限（几乎没算东西；真卡顿 / 忙等会远高于它） */
+export const SUSPEND_CPU_RATIO = 0.05;
+
 export interface LoopLagOptions {
     /** 采样间隔（默认 1000ms）：每次问「离上次醒来过了多久」 */
     tickMs?: number;
@@ -68,6 +78,8 @@ export interface LoopLagOptions {
     ticksPerWindow?: number;
     /** 单次卡顿超过它就打一行 WARN（默认 500ms） */
     warnMs?: number;
+    /** 墙钟间隔 ≥ 它且几乎没花 CPU（< 5%）→ 判为系统睡眠 / 进程挂起（默认 60000ms） */
+    suspendMs?: number;
     /** 每个汇总窗口都回调（`/api/metrics` 读它；日志只在超阈值时打） */
     onSample?: (snapshot: LoopLagSnapshot) => void;
     /** 每次超阈值卡顿都回调（装配层用它喂 CPU profiler，见 ./profile-watch） */
@@ -158,6 +170,7 @@ export function startLoopLag(options: LoopLagOptions = {}): LoopLagMonitor {
     const tickMs = options.tickMs ?? 1000;
     const ticksPerWindow = options.ticksPerWindow ?? 10;
     const warnMs = options.warnMs ?? 500;
+    const suspendMs = options.suspendMs ?? DEFAULT_SUSPEND_MS;
     const log = options.log ?? defaultWarn;
     const windowMs = tickMs * ticksPerWindow;
 
@@ -188,6 +201,17 @@ export function startLoopLag(options: LoopLagOptions = {}): LoopLagMonitor {
         const lag = Math.max(0, now - last - tickMs);
         last = now;
         const system = systemSnapshot();
+        // 系统睡眠 / 进程挂起：墙钟跳了很久但本进程几乎没花 CPU。不是事件循环卡顿 ——
+        // 记一行 suspend，丢弃睡眠前积累的半窗样本（醒来后的第一个窗口重新计数），
+        // 不让整段睡眠进 max/mean（否则 health 假 bad、systemBusy 误判）。
+        if (lag >= suspendMs && cpuRatio < SUSPEND_CPU_RATIO) {
+            log(
+                `[diy2:suspend] 系统睡眠/进程挂起 ${(lag / 1000).toFixed(1)}s（墙钟跳时、cpuRatio=${(cpuRatio * 100).toFixed(0)}%）—— 不计入事件循环延迟`,
+            );
+            samples = [];
+            cpuRatios = [];
+            return;
+        }
         samples.push(lag);
         cpuRatios.push(cpuRatio);
         if (lag >= warnMs) {

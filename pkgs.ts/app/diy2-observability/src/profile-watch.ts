@@ -15,7 +15,9 @@
 // 只在自己吃 CPU 时才有意义：被系统饿死（cpuRatio≈0）时 profile 里只会是空闲/GC，
 // 那种情况看 `load1` / `ncpu` 就行 —— 判词已经在 `loop-lag` 的日志行里。
 //
-// 关掉：`DIY2_CPU_PROFILE=0`（采样器本身是旁路，任何失败都只记一行日志，不影响服务）。
+// 装配层默认**不开**（2026-12-24 生产实测：每 30s 轮转一次的 Profiler.start/stop 在
+// 生产进程里每次阻塞 0.5~1.7s，监控自己成了卡顿源）；排障时设 `DIY2_CPU_PROFILE=1` 临时打开。
+// 采样器本身是旁路，任何失败都只记一行日志，不影响服务。
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { Session } from 'node:inspector';

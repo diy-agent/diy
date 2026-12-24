@@ -53,10 +53,14 @@ describe('footprintOf', () => {
         expect(footprint.entries.find((entry) => entry.kind === 'trace')?.bytes).toBe(100);
         // 不存在的目录不出现（而不是 0）
         expect(footprint.entries.find((entry) => entry.kind === 'profile')).toBeUndefined();
-        // spool 在 trace 里面，合计时不重复算
+        // spool 在 trace 里面，合计时不重复算；spool 按出口分子目录，子目录里的批次也要算进来
         writeFile(join(home, 'log', 'trace', 'spool', 'p1.json'), 50);
+        writeFile(join(home, 'log', 'trace', 'spool', 'langfuse', 'p2.json'), 70);
         const again = footprintOf(home, { refresh: true });
         expect(again.totalBytes).toBe(1100);
+        const spool = again.entries.find((entry) => entry.kind === 'spool');
+        expect(spool?.bytes).toBe(120);
+        expect(spool?.files).toBe(2);
     });
 
     it('H1c 缓存按数据根分开：换个 home 不会拿到上一个根的读数', () => {
@@ -100,6 +104,18 @@ describe('healthOf', () => {
         expect(report.verdict).toBe('ok');
         expect(report.checks.filter((check) => check.level !== 'ok')).toHaveLength(0);
         expect(healthLine(report)).toContain('ok');
+    });
+
+    it('H2b lag 输入单位是毫秒：245ms 是 0.25s（warn），不是 245 秒（bad）', () => {
+        const report = healthOf({
+            footprint: footprintWith([]),
+            lagMs: { max: 245.65, mean: 24.738, cpuRatio: 0.19 },
+        });
+        expect(report.verdict).toBe('warn');
+        const lag = report.checks.find((check) => check.what === 'lag');
+        expect(lag?.detail).toContain('0.25s');
+        expect(lag?.detail).toContain('0.025s');
+        expect(lag?.detail).not.toContain('245');
     });
 
     it('H2 事件循环延迟高 → 说清是「自己在算」还是「在等」', () => {
