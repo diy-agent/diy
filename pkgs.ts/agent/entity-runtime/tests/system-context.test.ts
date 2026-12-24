@@ -495,6 +495,17 @@ describe('instructionsOf', () => {
         expect(staticSigOf({}).length).toBe(12);
     });
 
+    it('带用户风格的信封仍保留产品级回复结构和引用格式', () => {
+        const systemContext = JSON.stringify({ help: {}, vars: { agent_md_chain: ['偏好详细解释'] } });
+        const { conventions } = JSON.parse(instructionsOf({ systemContext }));
+        expect(conventions).toBe(OUTPUT_CONVENTIONS);
+        for (const rule of ['结论先行', '简单问题直接答', '短句', '小标题', '列表', '编号', '表格', 'ASCII', 'Mermaid']) {
+            expect(conventions).toContain(rule);
+        }
+        expect(conventions).toContain('[显示快照](ref:<type>:<id>)');
+        expect(conventions).toContain('仓库内文件给相对路径');
+    });
+
     it('输出约定里钉住最要紧的一条：地址要裸写、别裹强调/反引号/中文括号', async () => {
         // 依据 `rule/deliver#address-form`：裹了就是 about:blank#blocked（2026-11-30 实测）
         expect(OUTPUT_CONVENTIONS).toContain('裸 URL 单独一行');
