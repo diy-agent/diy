@@ -135,8 +135,27 @@ function localText(state: ChaosState | undefined): string {
     return state.hits === 0 ? 'DOM 注入已开（等触发）' : `DOM 注入已命中 ${String(state.hits)} 次`;
 }
 
-export function ChaosDock({ view, localChaos }: { view: string; localChaos?: ChaosLocalSource }) {
+export function ChaosDock({
+    view,
+    localChaos,
+    hideLauncher = false,
+    openSignal,
+}: {
+    view: string;
+    localChaos?: ChaosLocalSource;
+    /** 不画右下角悬浮折叠按钮（批 26 u68：入口改到助手标题栏的三点菜单） */
+    hideLauncher?: boolean;
+    /** 外部要求打开面板的信号（自增）；变了就展开 */
+    openSignal?: number;
+}) {
     const [open, setOpen] = React.useState(false);
+    // 外部展开信号（只响应变化）：菜单里点「故障注入」→ 展开面板
+    const seenOpenSignal = React.useRef(openSignal);
+    React.useEffect(() => {
+        if (openSignal === undefined || openSignal === seenOpenSignal.current) return;
+        seenOpenSignal.current = openSignal;
+        setOpen(true);
+    }, [openSignal]);
     const [state, setState] = React.useState<ChaosState | undefined>(undefined);
     const [presets, setPresets] = React.useState<readonly ChaosPreset[]>([]);
     const [localState, setLocalState] = React.useState<ChaosState | undefined>(undefined);
@@ -351,8 +370,9 @@ export function ChaosDock({ view, localChaos }: { view: string; localChaos?: Cha
         layout.pos === null ? {} : { left: layout.pos.x, top: layout.pos.y };
     const floatingAnchorClass = layout.pos === null ? 'bottom-4 right-4' : '';
 
-    // ── 折叠态（右下角按钮）──
+    // ── 折叠态（右下角按钮；hideLauncher 时没有入口，只等外部 openSignal）──
     if (!open) {
+        if (hideLauncher) return null;
         return (
             <div
                 ref={dockRef}

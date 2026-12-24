@@ -98,13 +98,15 @@ describe('标题栏状态图标（一颗）', () => {
         expect(statusButton().className).toContain('text-destructive');
     });
 
-    it('图标 + ? 角标 + 未读蓝点，不常驻数字', () => {
+    it('图标 + ? 角标 + 未读徽标（与任务图标同一套附着小图）', () => {
         const btn = statusButton();
-        expect(btn.textContent ?? '').toBe('');
         // Activity + CircleHelp（? 角标）
         expect(btn.querySelectorAll('svg').length).toBeGreaterThanOrEqual(2);
-        const dot = [...btn.querySelectorAll('span')].find((s) => s.className.includes('bg-sky-500'));
-        expect(dot).toBeDefined();
+        expect(btn.querySelector('[aria-label="有提问等你回答"]')).not.toBeNull();
+        const unread = btn.querySelector('[aria-label="有未读消息"]');
+        expect(unread).not.toBeNull();
+        // 标题栏那颗按「房间数」聚合（乙 1 个有未读房间；不把 3 条消息累加）
+        expect(unread?.textContent).toBe('1');
     });
 
     it('点开弹层 = 四类房间数；点「所有房间」回调宿主导航', async () => {

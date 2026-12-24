@@ -1062,8 +1062,11 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     // 化身由服务端现算（名字从依附对象来，前端算不出来）——
     // 老客户端 / 测试的假客户端没有这条通道时容错成空表
     const { bots, profiles: botProfiles } = projectionOf((botRows ?? []) as BotListRow[]);
+    // 内置「页面助手」会话（type=assistant）不进侧栏 / 所有房间 / 计数：
+    // 状态字段照常进下面的各张表（悬浮头像读它们，批 26），但 `chats` 只放可见房间。
+    const visibleChats = chats.filter((chat) => chat.type !== 'assistant');
     // 侧栏 ✎ 的初始值：不用打开过房间；本端改过的 owner 由 drafts 自己说了算
-    drafts.seed(chats);
+    drafts.seed(visibleChats);
     // 「最后活动」跟着同一次列表请求回来，不逐房间查（那会是 N+1）
     const lastActivity: Record<string, number> = {};
     for (const chat of chats) {
@@ -1119,7 +1122,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     // 当前房间的题干以流为准（服务端那份可能落后几十秒）
     const liveTitles = liveChatId === '' ? undefined : state.pendingAskTitles[liveChatId];
     if (liveChatId !== '' && liveTitles !== undefined) pendingAskTitles[liveChatId] = [...liveTitles];
-    const address = resolveAddress(chats);
+    const address = resolveAddress(visibleChats);
     // 用户 2026-11-28 裁：**不兜底**。没设默认就是没有 —— 界面显示「未设置」，
     // 建实体时不带模型，不再悄悄用「第一个可用模型」顶替（那会让配置页与 bot 处两个口径）。
     const defaultModelKey = catalog.defaultModelKey ?? '';
@@ -1134,7 +1137,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
             snapshotMissing: catalog.snapshotMissing,
         },
         defaultModelKey,
-        chats,
+        chats: visibleChats,
         lastActivity,
         pendingAsks,
         pendingAskTitles,
@@ -1150,7 +1153,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
         // 每次都新建，所以在这里兜住。
         address: sameAddress(state.address, address) ? state.address : address,
         // 实体页的地址里是**实体 id**（任务 id / 项目名），要反解成容器 id
-        selectedId: chatOfEntityAddress(address, chats)?.id ?? (address.page === DEFAULT_PAGE ? address.id : ''),
+        selectedId: chatOfEntityAddress(address, visibleChats)?.id ?? (address.page === DEFAULT_PAGE ? address.id : ''),
         // 轮询成功不该抹掉用户还没看到的错误（改名失败这类和「服务端在不在」无关）
         error: opts.keepError === true ? state.error : undefined,
     });

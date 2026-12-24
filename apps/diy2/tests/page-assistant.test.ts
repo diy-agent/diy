@@ -1,10 +1,8 @@
 // page-assistant.test.ts —— 内置「页面助手」房间：**懒建**（不进启动期房间集）+ 不进会话侧栏。
 //
-// 批 12 / u24 的实现一开始在启动装配里建 bot + saveChat，撞了两条既有回归网：
-//   · seed-boot：空数据根启动后必须零房间零 bot；
-//   · boot-lazy：侧栏 chat.list 必须等于库里的房间全集。
-// 现在改成：启动不种，第一次真用到（chat.sessions / send / history…）才 ensureBot；
-// 房间由 type=assistant 的 bot 行出现在 listChats，chat.list 过滤掉它。
+// 批 12 / u24：启动不种，第一次真用到（chat.sessions / send / history…）才 ensureBot。
+// 批 26：chat.list 也投影它（带 running / broken / unread / pendingAsks / hasDraft）——
+// 全局助手头像要显示与任务图标一致的状态；不进侧栏由客户端 store 按 type==='assistant' 过滤。
 
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -50,7 +48,7 @@ afterEach(async () => {
 });
 
 describe('内置页面助手房间', () => {
-    it('启动不种；第一次用到才落 bot 行；侧栏 chat.list 不列它', async () => {
+    it('启动不种；第一次用到才落 bot 行；chat.list 投影它（type=assistant，客户端过滤不进侧栏）', async () => {
         // 启动后：库里没有任何房间 / bot（seed-boot 回归网同一判据）
         const fresh = openStore(join(home, 'diy2.db'));
         try {
@@ -68,9 +66,12 @@ describe('内置页面助手房间', () => {
                 input: { id: 'page-assistant' },
             });
 
-            // chat.list（侧栏）不列内置页面助手
-            const listed = await binding.invoke<unknown, Array<{ id: string }>>('diy2.chat.list', { input: {} });
-            expect(listed.map((chat) => chat.id)).toEqual([]);
+            // chat.list 投影它（头头像状态要用），但 type=assistant → 侧栏不列（store 过滤）
+            const listed = await binding.invoke<unknown, Array<{ id: string; type: string }>>('diy2.chat.list', {
+                input: {},
+            });
+            expect(listed.map((chat) => chat.id)).toEqual(['page-assistant']);
+            expect(listed[0]?.type).toBe('assistant');
 
             // 库里已有 bot 行 + listChats 认得它；身份名取出厂简称
             const db = openStore(join(home, 'diy2.db'));

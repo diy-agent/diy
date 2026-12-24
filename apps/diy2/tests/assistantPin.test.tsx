@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
-// assistantPin.test.tsx —— 页面助手 pin：悬浮 ⇄ 上次钉住形态（抽屉/停靠），记住上次选择。
+// assistantPin.test.tsx —— 页面助手 dock 导航态（pinned / hover-float）与面板开合偏好。
 //
-// 标题栏只有 2 颗按钮（批 3 u12）：悬浮态 = pin + 收起；停靠/抽屉态 = pin + 抽屉⇄停靠切换。
-// 这里只测状态层：pin 回切永远去「上次选的」抽屉/停靠，且落盘（刷新还认）。
+// 批 26：面板只留 dock 态；pin = 固定 ⇄ 悬浮（同左侧导航栏）；开合跨重挂记住（缺省收起）。
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -30,48 +29,50 @@ afterEach(() => {
     container.remove();
 });
 
-/** 挂一个探针组件，读两个 hook 的值（用动态 import 拿一份新加载的模块状态） */
 async function probe(): Promise<{
-    setAssistantPin: (next: 'float' | 'drawer' | 'dock') => void;
-    state: () => { pin: string; lastDock: string };
+    setAssistantNavMode: (next: 'pinned' | 'hover-float') => void;
+    setAssistantPanelOpen: (next: boolean) => void;
+    state: () => { mode: string; open: boolean };
 }> {
     const m = await import('../src/workbench/assistantPin');
-    let state = { pin: '', lastDock: '' };
+    let state = { mode: '', open: false };
     function Probe(): null {
-        state = { pin: m.useAssistantPin(), lastDock: m.useAssistantLastDock() };
+        state = { mode: m.useAssistantNavMode(), open: m.useAssistantPanelOpen() };
         return null;
     }
     await act(async () => {
         root.render(<Probe />);
     });
-    return { setAssistantPin: m.setAssistantPin, state: () => state };
+    return {
+        setAssistantNavMode: m.setAssistantNavMode,
+        setAssistantPanelOpen: m.setAssistantPanelOpen,
+        state: () => state,
+    };
 }
 
-describe('assistantPin：pin 记住上次钉住形态', () => {
-    it('缺省 float + 上次 dock；钉到 drawer 再回 float 仍记 drawer；随后切 dock 记 dock 并落盘', async () => {
+describe('assistantPin：dock 导航态与面板开合', () => {
+    it('缺省 pinned + 收起；切 hover-float / 展开后刷新仍记得', async () => {
         const p = await probe();
-        expect(p.state()).toEqual({ pin: 'float', lastDock: 'dock' });
+        expect(p.state()).toEqual({ mode: 'pinned', open: false });
 
         await act(async () => {
-            p.setAssistantPin('drawer');
+            p.setAssistantNavMode('hover-float');
+            p.setAssistantPanelOpen(true);
         });
-        expect(p.state()).toEqual({ pin: 'drawer', lastDock: 'drawer' });
+        expect(p.state()).toEqual({ mode: 'hover-float', open: true });
 
-        // 回悬浮：lastDock 留着（下次 pin 回 drawer）
-        await act(async () => {
-            p.setAssistantPin('float');
-        });
-        expect(p.state()).toEqual({ pin: 'float', lastDock: 'drawer' });
-
-        // 钉住态第二颗按钮切到 dock
-        await act(async () => {
-            p.setAssistantPin('dock');
-        });
-        expect(p.state()).toEqual({ pin: 'dock', lastDock: 'dock' });
-
-        // 刷新（重新加载模块）仍记得
         vi.resetModules();
         const again = await probe();
-        expect(again.state()).toEqual({ pin: 'dock', lastDock: 'dock' });
+        expect(again.state()).toEqual({ mode: 'hover-float', open: true });
+    });
+
+    it('旧 pin 值迁移：旧 float → hover-float；旧 docked / drawer / dock → pinned', async () => {
+        localStorage.setItem('diy2:page-assistant.nav-mode', 'float');
+        vi.resetModules();
+        expect((await probe()).state().mode).toBe('hover-float');
+
+        localStorage.setItem('diy2:page-assistant.nav-mode', 'docked');
+        vi.resetModules();
+        expect((await probe()).state().mode).toBe('pinned');
     });
 });

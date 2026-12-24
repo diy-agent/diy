@@ -20,8 +20,10 @@ import * as React from 'react';
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn';
 
+import { statusInkOf } from '../model';
 import { StatusMotionMark, useStatusMotion } from '../statusMotion';
 import { useChatStatusCounts, type ChatStatusKind } from '../store';
+import { PendingAskBadge, UnreadBadge } from './StatusBadges';
 
 interface Kind {
     key: ChatStatusKind;
@@ -45,8 +47,8 @@ export function ChatStatusChips({ onOpenAll }: { onOpenAll?: () => void } = {}) 
     const motion = useStatusMotion();
 
     const tone = attention > 0 ? 'error' : running > 0 ? 'running' : 'idle';
-    const toneClass =
-        tone === 'error' ? 'text-destructive' : tone === 'running' ? 'text-emerald-500' : 'text-muted-foreground/60';
+    // 批 26 用户：颜色 / 呼吸态与任务图标（StatusGlyph）同一份口径，只有主图标不同
+    const toneClass = statusInkOf(attention > 0, running > 0);
 
     const summary = `等你回答 ${String(asking)} · 上一轮出错 ${String(attention)} · 在跑 ${String(running)} · 有未读 ${String(unread)} 个房间`;
     const stateText =
@@ -72,27 +74,20 @@ export function ChatStatusChips({ onOpenAll }: { onOpenAll?: () => void } = {}) 
                     />
                 }
             >
-                {tone === 'running' ? (
-                    <StatusMotionMark motion={motion} iconClass="size-3.5" />
-                ) : (
-                    <Activity
-                        aria-hidden
-                        className={`size-3.5 shrink-0 ${tone === 'error' ? 'wb-status-glow' : ''}`}
-                    />
-                )}
-                {asking > 0 ? (
-                    <CircleHelp
-                        aria-hidden
-                        strokeWidth={2.5}
-                        className="absolute -top-1 -right-1 size-3.5 rounded-full bg-background text-sky-500"
-                    />
-                ) : null}
-                {unread > 0 ? (
-                    <span
-                        aria-hidden
-                        className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-sky-500"
-                    />
-                ) : null}
+                <span className="relative inline-flex shrink-0 items-center justify-center">
+                    {running > 0 ? (
+                        <StatusMotionMark
+                            motion={motion}
+                            icon={Activity}
+                            iconClass="size-3.5"
+                            strokeWidth={attention > 0 ? 2.6 : undefined}
+                        />
+                    ) : (
+                        <Activity aria-hidden className="size-3.5 shrink-0" />
+                    )}
+                    {asking > 0 ? <PendingAskBadge /> : null}
+                    {unread > 0 ? <UnreadBadge count={unread} className="-right-2 -bottom-1" /> : null}
+                </span>
             </PopoverTrigger>
             <PopoverContent side="bottom" align="end" aria-label="房间状态汇总" className="w-64 p-1">
                 {KINDS.map((kind) => {

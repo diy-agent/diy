@@ -1,47 +1,65 @@
-// PageAssistant.tsx —— 主 app 的全局悬浮页面助手（批 12 / u24；批 16 补回底栏配置 / 花费指示器）。
+// PageAssistant.tsx —— 主 app 的全局页面助手（批 26 简化为 dock 面板 + 可拖动浮动头像球）。
 //
-// 任一页（房间 / 设置 / 所有房间…）右侧都能看到的悬浮助手：
-//   · 对话落在内置「页面助手」会话（server 启动时建好；落库有历史，不进会话侧栏）；
-//   · 发消息带当前页面地址（模型知道「这个页面」是哪一页）；页面内容由 read_page 现读；
-//   · 页面工具（read_page / guide_page / act_page）只注入这个会话；
-//   · 底栏与主聊天同一份 ComposerBar：上下文占用 / 本会话花费 / 模型 + effort / 后台任务
-//     （批 16：之前只挂了 Diy2ChatView 的 modeChip，这几枚漏挂；page-assistant 不在 chat.list
-//      里，拿不到 Chat 行，所以给 ComposerBar 一个只含 id / type / botId 的合成 Chat ——
-//      chips 只读这三个字段，bot 配置按 type='assistant' 反查）。
-//
-// pin 形态：float（悬浮窗，可拖可调）/ drawer（右侧抽屉，满高盖住内容）/
-// dock（挤占屏幕的侧边栏位置：flex 兄弟，主区让宽，见 WorkbenchApp 的 flex 行）。
-// 标题栏只留 2 颗图标按钮：悬浮态 = pin（回上次停靠形态）+ 收起；停靠/抽屉态 =
-// pin（回悬浮）+ 抽屉⇄停靠切换（pin 记住上次选的是抽屉还是停靠，见 assistantPin）。
+// 批 26（2026-12-24 用户）最终形态：
+//   · 面板只保留 dock（贴右）一种位置，不再有「悬浮窗绝对坐标任意拖动」——和左侧导航栏同构：
+//     - 固定态（pinned）：手动展开/折叠；展开占宽（主区让宽），折叠 = 28px 窄栏；
+//     - 悬浮态（hover-float）：窄栏占位，hover 展开浮层覆盖（不挤主区），离开缩回；
+//   · pin 按钮 = 固定 ⇄ 悬浮 两种导航态（同左侧导航栏的 pin）；边缘把手同构（点按展开/折叠）；
+//   · 保留一颗浮动头像球（可拖动 + 记位置）；点它展开面板、再点折叠面板；
+//     窄栏顶部头像也是入口（两个入口并存）；
+//   · 头像状态与任务图标同口径（在跑绿 + 呼吸 / 出错红 / 常态）+ ? / 未读 / 草稿角标；
+//   · 标题栏「⋯」扩展菜单里放故障注入（不再有右下角悬浮按钮）。
 
 import { useEffect, useRef, useState } from 'react';
 
-import { Columns2, PanelRight, Pin, PinOff } from 'lucide-react';
+import { Bot, MoreHorizontal, Pin, PinOff, Zap } from 'lucide-react';
 
-import { ComposerBar, Diy2ChatView, navigate, type Chat } from '@diy-agent/entity-chat';
-import { Button, cn } from '@diy-agent/ui-shadcn';
+import {
+    ComposerBar,
+    Diy2ChatView,
+    DraftBadge,
+    EdgeHandle,
+    PendingAskBadge,
+    StatusMotionMark,
+    UnreadBadge,
+    navigate,
+    useBrokenOf,
+    useHasDraft,
+    useMarkChatRead,
+    usePendingAskOf,
+    useRunningOf,
+    useUnreadOf,
+    type Chat,
+} from '@diy-agent/entity-chat';
+import {
+    Button,
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+    cn,
+} from '@diy-agent/ui-shadcn';
 
 import { AssistantWidthGrip } from './AssistantWidthGrip';
+import { requestChaosOpen } from './chaosOpen';
 import {
+    ASSISTANT_RAIL_W,
     PAGE_ASSISTANT_CHAT_ID,
-    setAssistantPin,
-    useAssistantLastDock,
+    nextAssistantNavMode,
+    setAssistantNavMode,
+    setAssistantPanelOpen,
+    useAssistantNavMode,
     useAssistantOpenSignal,
-    useAssistantPin,
+    useAssistantPanelOpen,
     useAssistantWidth,
-    type AssistantPin,
-    type DockedPin,
 } from './assistantPin';
-import { FloatingAssistant } from './FloatingAssistant';
 import { EvalAvatarAux, PageEvalSwitch } from './PageEvalControls';
 import { SETTINGS_SECTIONS } from './settings';
 
 export { PAGE_ASSISTANT_CHAT_ID };
 
-/** 页面助手不进 chat.list（不进侧栏）：给底栏 chips 的最小 Chat 骨架（它们只读 id / type / botId） */
+/** 页面助手不进侧栏：给底栏 chips 的最小 Chat 骨架（它们只读 id / type / botId） */
 const PAGE_ASSISTANT_CHAT: Chat = { id: PAGE_ASSISTANT_CHAT_ID, type: 'assistant', botId: '' };
-
-const DOCK_LABEL: Record<DockedPin, string> = { drawer: '抽屉', dock: '停靠' };
 
 function openModelSettings(): void {
     navigate(SETTINGS_SECTIONS.model.address);
@@ -52,6 +70,8 @@ function openCompactSettings(): void {
 }
 
 function AssistantBody(): React.JSX.Element {
+    // 展开着的时候就算「看过它」—— 未读水位跟着清掉（收起 → 助手回话再积未读，头像亮蓝标）
+    useMarkChatRead(PAGE_ASSISTANT_CHAT_ID);
     return (
         <Diy2ChatView
             chatId={PAGE_ASSISTANT_CHAT_ID}
@@ -69,70 +89,271 @@ function AssistantBody(): React.JSX.Element {
     );
 }
 
-/** pin：悬浮 ⇄ 上次钉住形态（抽屉/停靠，记住上次选的那个） */
-function PinToggle({ pin, lastDock }: { pin: AssistantPin; lastDock: DockedPin }): React.JSX.Element {
-    const pinned = pin !== 'float';
-    const title = pinned ? '取消钉住（回到悬浮）' : `钉住（回上次：${DOCK_LABEL[lastDock]}）`;
+/** 状态口径与任务图标一致：上一轮出错 > 在跑 > 常态；未读 / 待答提问 / 草稿各自戴角标 */
+function useAssistantStatus(): {
+    running: boolean;
+    broken: boolean;
+    unread: number;
+    asking: number;
+    draft: boolean;
+} {
+    const running = useRunningOf(PAGE_ASSISTANT_CHAT_ID) > 0;
+    const broken = useBrokenOf(PAGE_ASSISTANT_CHAT_ID) > 0;
+    const unread = useUnreadOf(PAGE_ASSISTANT_CHAT_ID);
+    const asking = usePendingAskOf(PAGE_ASSISTANT_CHAT_ID);
+    const draft = useHasDraft(PAGE_ASSISTANT_CHAT_ID);
+    return { running, broken, unread, asking, draft };
+}
+
+/** 头像盘：颜色与在跑动效跟任务图标同一口径（只有图标是 Bot） */
+function AssistantAvatarDisc({ size = 'md' }: { size?: 'md' | 'rail' }): React.JSX.Element {
+    const { running, broken } = useAssistantStatus();
+    const ink = broken ? 'text-destructive' : running ? 'text-emerald-400' : 'text-primary-foreground';
+    const disc = size === 'md' ? 'size-9' : 'size-5';
+    const icon = size === 'md' ? 'size-5' : 'size-3';
+    return (
+        <span className={cn('flex items-center justify-center rounded-full bg-primary shadow-sm', disc, ink)}>
+            {running ? (
+                <StatusMotionMark icon={Bot} iconClass={icon} />
+            ) : (
+                <Bot className={icon} aria-hidden />
+            )}
+        </span>
+    );
+}
+
+/** 头像角上的状态小图：? = 有提问等你答，未读 = 有未读，铅笔 = 有未提交草稿 */
+function AssistantStatusBadges(): React.JSX.Element {
+    const { asking, unread, draft } = useAssistantStatus();
+    return (
+        <>
+            {asking > 0 ? <PendingAskBadge title={`${asking} 个提问等你回答`} /> : null}
+            {unread > 0 ? <UnreadBadge count={unread} /> : null}
+            {draft ? <DraftBadge /> : null}
+        </>
+    );
+}
+
+/** pin 按钮：固定 ⇄ 悬浮（与左侧导航栏同一套 pin 逻辑） */
+function PinModeToggle(): React.JSX.Element {
+    const mode = useAssistantNavMode();
+    const next = nextAssistantNavMode(mode);
+    const label = mode === 'pinned' ? '固定' : '悬浮';
+    const nextLabel = next === 'pinned' ? '固定' : '悬浮';
+    const title = `面板态：${label}（点击切到${nextLabel}态）`;
     return (
         <Button
             variant="ghost"
             size="icon-xs"
-            data-agent-id="page-assistant.pin.toggle"
-            aria-pressed={pinned}
+            data-agent-id="page-assistant.pin"
+            data-nav-mode={mode}
             className="text-muted-foreground"
             title={title}
             aria-label={title}
             onClick={() => {
-                setAssistantPin(pinned ? 'float' : lastDock);
+                setAssistantNavMode(next);
             }}
         >
-            {pinned ? <Pin className="size-3.5" aria-hidden /> : <PinOff className="size-3.5" aria-hidden />}
+            {mode === 'pinned' ? <Pin className="size-3.5" aria-hidden /> : <PinOff className="size-3.5" aria-hidden />}
         </Button>
     );
 }
 
-/** 钉住态的第二个按钮：抽屉 ⇄ 停靠（记住上次选的那个，pin 回切时用它） */
-function DockSwitch({ pin }: { pin: DockedPin }): React.JSX.Element {
-    const next: DockedPin = pin === 'dock' ? 'drawer' : 'dock';
-    const title = `切到${DOCK_LABEL[next]}态`;
+/** 标题栏最右的「⋯」扩展菜单：故障注入（批 26 u68 —— 不再用右下角悬浮按钮） */
+function AssistantMoreMenu(): React.JSX.Element {
     return (
-        <Button
-            variant="ghost"
-            size="icon-xs"
-            data-agent-id="page-assistant.pin.swap"
-            className="text-muted-foreground"
-            title={title}
-            aria-label={title}
-            onClick={() => {
-                setAssistantPin(next);
-            }}
-        >
-            {next === 'drawer' ? <PanelRight className="size-3.5" aria-hidden /> : <Columns2 className="size-3.5" aria-hidden />}
-        </Button>
+        <DropdownMenu>
+            <DropdownMenuTrigger
+                render={
+                    <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        data-agent-id="page-assistant.more"
+                        className="text-muted-foreground"
+                        title="更多"
+                        aria-label="更多操作"
+                    />
+                }
+            >
+                <MoreHorizontal className="size-3.5" aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-36">
+                <DropdownMenuItem
+                    onClick={() => {
+                        requestChaosOpen();
+                    }}
+                >
+                    <Zap className="size-3.5 text-amber-500" aria-hidden />
+                    故障注入
+                </DropdownMenuItem>
+            </DropdownMenuContent>
+        </DropdownMenu>
     );
 }
 
-/**
- * dock：挤占屏幕的侧边栏位置（占据布局，不是浮层；底色同侧栏，与主面板拉开层次）。
- *
- * 停靠态一直可见、没有「展开」动作 —— 恢复清单里点「页面助手」时用一圈短暂高亮当可见反馈
- * （否则点了什么都不发生，用户会以为没生效）。
- */
-function DockAssistant({
-    pin,
-    lastDock,
-    openSignal,
+/** 标题栏右侧一组控制：脚本开关 + 固定/悬浮 + ⋯扩展菜单 */
+function AssistantHeaderControls(): React.JSX.Element {
+    return (
+        <>
+            <PageEvalSwitch />
+            <PinModeToggle />
+            <AssistantMoreMenu />
+        </>
+    );
+}
+
+// ── 浮动头像球（可拖动 + 记位置）────────────────────────────────────────────
+
+const BALL_KEY = 'diy2:page-assistant.ball';
+const BALL_SIZE = 48;
+
+function readBallPos(): { x: number; y: number } | null {
+    try {
+        const raw = localStorage.getItem(BALL_KEY);
+        if (raw === null) return null;
+        const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
+        if (typeof parsed.x !== 'number' || typeof parsed.y !== 'number') return null;
+        return clampBall(parsed.x, parsed.y);
+    } catch {
+        return null;
+    }
+}
+
+function clampBall(x: number, y: number): { x: number; y: number } {
+    const maxX = Math.max(0, window.innerWidth - BALL_SIZE);
+    const maxY = Math.max(0, window.innerHeight - BALL_SIZE);
+    return { x: Math.min(Math.max(0, x), maxX), y: Math.min(Math.max(0, y), maxY) };
+}
+
+/** 浮动头像球：点展开 / 再点折叠；可拖到任意位置（localStorage 记坐标） */
+function FloatingAvatarBall({
+    expanded,
+    onToggle,
 }: {
-    pin: DockedPin;
-    lastDock: DockedPin;
-    openSignal?: number | undefined;
+    expanded: boolean;
+    onToggle: () => void;
 }): React.JSX.Element {
+    const [pos, setPos] = useState<{ x: number; y: number } | null>(() => readBallPos());
+    const [dragging, setDragging] = useState(false);
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const suppressClickRef = useRef(false);
+    const dragRef = useRef<{ dx: number; dy: number; moved: boolean; startX: number; startY: number } | null>(null);
+    const endDragRef = useRef<(() => void) | null>(null);
+
+    useEffect(() => () => endDragRef.current?.(), []);
+
+    useEffect(() => {
+        if (dragging) return;
+        try {
+            if (pos === null) localStorage.removeItem(BALL_KEY);
+            else localStorage.setItem(BALL_KEY, JSON.stringify(pos));
+        } catch {
+            /* 存储不可用：本次会话仍生效 */
+        }
+    }, [pos, dragging]);
+
+    useEffect(() => {
+        if (pos === null) return;
+        const onResize = (): void => {
+            setPos((prev) => (prev === null ? prev : clampBall(prev.x, prev.y)));
+        };
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+    }, [pos === null]);
+
+    const beginDrag = (event: React.PointerEvent<HTMLElement>): void => {
+        if (event.button !== 0) return;
+        const el = rootRef.current;
+        if (el === null) return;
+        const rect = el.getBoundingClientRect();
+        suppressClickRef.current = false;
+        const drag = {
+            dx: event.clientX - rect.left,
+            dy: event.clientY - rect.top,
+            moved: false,
+            startX: event.clientX,
+            startY: event.clientY,
+        };
+        dragRef.current = drag;
+        const onMove = (e: PointerEvent): void => {
+            if (dragRef.current !== drag) return;
+            if (!drag.moved && (Math.abs(e.clientX - drag.startX) > 4 || Math.abs(e.clientY - drag.startY) > 4)) {
+                drag.moved = true;
+                setDragging(true);
+            }
+            if (!drag.moved) return;
+            setPos(clampBall(e.clientX - drag.dx, e.clientY - drag.dy));
+        };
+        const finish = (): void => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', finish);
+            window.removeEventListener('pointercancel', finish);
+            endDragRef.current = null;
+            dragRef.current = null;
+            setDragging(false);
+            if (drag.moved) suppressClickRef.current = true;
+        };
+        endDragRef.current = finish;
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
+    };
+
+    return (
+        <div
+            ref={rootRef}
+            data-assistant-ball
+            className={cn(
+                'group fixed z-40 select-none',
+                pos === null && 'top-1/2 right-4 -translate-y-1/2',
+                dragging ? 'cursor-grabbing' : 'cursor-grab',
+            )}
+            style={pos === null ? undefined : { left: pos.x, top: pos.y }}
+            onPointerDown={beginDrag}
+        >
+            <button
+                type="button"
+                data-agent-id="page-assistant.ball"
+                aria-expanded={expanded}
+                aria-label={expanded ? '折叠页面助手' : '展开页面助手'}
+                title={expanded ? '折叠页面助手（可拖动）' : '展开页面助手（可拖动）'}
+                className="relative flex size-12 items-center justify-center rounded-full border border-ring/60 bg-card text-foreground shadow-xl hover:bg-accent hover:text-accent-foreground"
+                onClick={() => {
+                    if (suppressClickRef.current) {
+                        suppressClickRef.current = false;
+                        return;
+                    }
+                    onToggle();
+                }}
+            >
+                <AssistantAvatarDisc size="md" />
+                <AssistantStatusBadges />
+            </button>
+            <EvalAvatarAux />
+        </div>
+    );
+}
+
+// ── dock 面板（同左侧导航栏：固定 / 悬浮 两态）─────────────────────────────
+
+function DockedAssistant({ openSignal }: { openSignal: number }): React.JSX.Element {
     const width = useAssistantWidth();
+    const mode = useAssistantNavMode();
+    const pinnedOpen = useAssistantPanelOpen();
+    const [hovered, setHovered] = useState(false);
+    // 由浮动球 / 外部信号显式打开的（悬浮态下不因鼠标离开而自动收起；再点折叠）
+    const [ballOpen, setBallOpen] = useState(false);
+    const pointerInsideRef = useRef(false);
+    const [resizing, setResizing] = useState(false);
     const [flash, setFlash] = useState(false);
     const seenOpenSignal = useRef(openSignal);
+
     useEffect(() => {
-        if (openSignal === undefined || openSignal === seenOpenSignal.current) return;
+        if (openSignal === seenOpenSignal.current) return;
         seenOpenSignal.current = openSignal;
+        setAssistantPanelOpen(true);
+        setHovered(true);
+        setBallOpen(true);
         setFlash(true);
         const timer = setTimeout(() => {
             setFlash(false);
@@ -141,69 +362,154 @@ function DockAssistant({
             clearTimeout(timer);
         };
     }, [openSignal]);
+
+    const hoverable = mode === 'hover-float';
+    const expanded = hoverable ? hovered || ballOpen : pinnedOpen;
+    const panelWidth = expanded ? width : ASSISTANT_RAIL_W;
+
+    const setExpanded = (next: boolean): void => {
+        if (hoverable) {
+            setHovered(next);
+            if (!next) setBallOpen(false);
+        } else {
+            setAssistantPanelOpen(next);
+        }
+    };
+    const toggleExpanded = (): void => {
+        setExpanded(!expanded);
+    };
+    // 浮动球：显式展开/折叠（悬浮态下点它不会被 hover 离开立刻收回去）
+    const toggleFromBall = (): void => {
+        if (hoverable) {
+            if (expanded) {
+                setHovered(false);
+                setBallOpen(false);
+            } else {
+                setBallOpen(true);
+            }
+            return;
+        }
+        setAssistantPanelOpen(!pinnedOpen);
+    };
+
+    // 悬浮态：鼠标离开窄栏/浮层后自动收起；但菜单 / 弹窗开着时先不收（portal 在别处，
+    // 否则鼠标一移进下拉菜单，面板就卸了菜单也点不到）—— 关掉后再由这个定时复核收起。
+    useEffect(() => {
+        if (!hoverable || !hovered || ballOpen) return;
+        const timer = setInterval(() => {
+            if (pointerInsideRef.current) return;
+            if (document.querySelector('[role="menu"],[role="dialog"],[role="listbox"]') !== null) return;
+            setHovered(false);
+        }, 180);
+        return () => {
+            clearInterval(timer);
+        };
+    }, [hoverable, hovered, ballOpen]);
+
     return (
-        <aside
-            data-page-assistant-root
-            {...(flash ? { 'data-open-flash': 'true' } : {})}
-            className={cn(
-                'relative z-60 flex h-full shrink-0 flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground text-sm',
-                flash && 'ring-2 ring-ring ring-inset',
-            )}
-            style={{ width }}
-        >
-            <div className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 py-2">
-                <div className="min-w-0">
-                    <div className="font-medium">页面助手</div>
-                    <div className="truncate text-xs text-muted-foreground">读当前页面 · 指路高亮 · 按稳定目标点 / 填 / 滚</div>
+        <>
+            <aside
+                data-page-assistant-root
+                data-nav-mode={mode}
+                {...(expanded ? {} : { 'data-docked-collapsed': 'true' })}
+                {...(flash ? { 'data-open-flash': 'true' } : {})}
+                onPointerEnter={() => {
+                    pointerInsideRef.current = true;
+                    setHovered(true);
+                }}
+                onPointerLeave={() => {
+                    pointerInsideRef.current = false;
+                    // 立即收起只在非悬浮态 / 无 portal 时；悬浮态交给上面的定时复核
+                    if (!hoverable) return;
+                    if (document.querySelector('[role="menu"],[role="dialog"],[role="listbox"]') === null && !ballOpen) {
+                        setHovered(false);
+                    }
+                }}
+                className={cn(
+                    'group relative z-40 h-full shrink-0',
+                    // ui-token-ok: 固定态展开/收起与左侧导航栏同一套宽度过渡（Sidebar 的 transition-[width]）
+                    !hoverable && !resizing && 'transition-[width] duration-200',
+                )}
+                style={{ width: hoverable ? ASSISTANT_RAIL_W : panelWidth }}
+            >
+                <div
+                    data-docked-panel
+                    className={cn(
+                        'flex flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground text-sm',
+                        hoverable ? 'absolute inset-y-0 right-0 z-40' : 'relative h-full',
+                        // ui-token-ok: 悬浮态窄栏展开浮层与侧栏同一套宽度过渡
+                        resizing ? 'select-none' : 'transition-[width] duration-200',
+                        expanded && 'shadow-xl',
+                        flash && 'ring-2 ring-ring ring-inset',
+                    )}
+                    style={{ width: panelWidth }}
+                >
+                    {expanded ? (
+                        <>
+                            <div className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 py-2">
+                                <button
+                                    type="button"
+                                    data-agent-id="page-assistant.toggle"
+                                    title="折叠页面助手（缩到窄栏）"
+                                    aria-label="折叠页面助手"
+                                    className="flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-accent"
+                                    onClick={() => {
+                                        setExpanded(false);
+                                    }}
+                                >
+                                    <span className="flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground ring-1 ring-ring/40">
+                                        <Bot className="size-3.5" aria-hidden />
+                                    </span>
+                                </button>
+                                <div className="min-w-0">
+                                    <div className="font-medium">页面助手</div>
+                                </div>
+                                <div className="ml-auto flex shrink-0 items-center gap-1" data-no-drag>
+                                    <AssistantHeaderControls />
+                                </div>
+                            </div>
+                            <div className="floating-assistant min-h-0 flex-1 overflow-hidden">
+                                <AssistantBody />
+                            </div>
+                            <AssistantWidthGrip onDraggingChange={setResizing} />
+                        </>
+                    ) : (
+                        <div className="flex justify-center pt-2">
+                            <div className="relative">
+                                <button
+                                    type="button"
+                                    data-agent-id="page-assistant.toggle"
+                                    title="展开页面助手"
+                                    aria-label="展开页面助手"
+                                    className="relative flex size-7 items-center justify-center rounded-full border border-ring/60 bg-card shadow-sm hover:bg-accent"
+                                    onClick={() => {
+                                        setExpanded(true);
+                                    }}
+                                >
+                                    <AssistantAvatarDisc size="rail" />
+                                    <AssistantStatusBadges />
+                                </button>
+                                <EvalAvatarAux />
+                            </div>
+                        </div>
+                    )}
                 </div>
-                <div className="ml-auto flex shrink-0 items-center gap-1" data-no-drag>
-                    <PageEvalSwitch />
-                    <PinToggle pin={pin} lastDock={lastDock} />
-                    <DockSwitch pin={pin} />
-                </div>
-            </div>
-            {/* `floating-assistant`：与浮窗同一套高度链（flex 栏 + min-h-0），否则消息区不滚、被 overflow-hidden 裁死 */}
-            <div className="floating-assistant min-h-0 flex-1 overflow-hidden">
-                <AssistantBody />
-            </div>
-            <AssistantWidthGrip />
-        </aside>
+                {/* 边缘把手：点击展开/折叠；悬浮态展开成浮层时跟到浮层左缘；固定态贴 aside 左缘 */}
+                <EdgeHandle
+                    side="right"
+                    storageKey="assistant"
+                    data-agent-id="page-assistant.handle"
+                    expanded={expanded}
+                    onToggle={toggleExpanded}
+                    style={{ left: hoverable ? ASSISTANT_RAIL_W - panelWidth : 0 }}
+                />
+            </aside>
+            <FloatingAvatarBall expanded={expanded} onToggle={toggleFromBall} />
+        </>
     );
 }
 
 export function PageAssistant(): React.JSX.Element {
-    const pin = useAssistantPin();
-    const lastDock = useAssistantLastDock();
     const openSignal = useAssistantOpenSignal();
-    if (pin === 'dock') return <DockAssistant pin={pin} lastDock={lastDock} openSignal={openSignal} />;
-    // 全局助手 float 态默认收成头像球（批 23 u54）；drawer 态靠自己的 hover 展开，保持展开
-    // headerExtra：float 只给 pin（第二颗是 FloatingAssistant 自己的收起）；drawer 给 pin + 抽屉⇄停靠
-    // 都带 page.eval 的「脚本」菜单项（批 6）
-    const headerExtra =
-        pin === 'drawer' ? (
-            <>
-                <PageEvalSwitch />
-                <PinToggle pin={pin} lastDock={lastDock} />
-                <DockSwitch pin={pin} />
-            </>
-        ) : (
-            <>
-                <PageEvalSwitch />
-                <PinToggle pin={pin} lastDock={lastDock} />
-            </>
-        );
-    return (
-        <FloatingAssistant
-            title="页面助手"
-            subtitle="读当前页面 · 指路高亮 · 按稳定目标点 / 填 / 滚"
-            storageKey="diy2:page-assistant.pos"
-            pin={pin}
-            headerExtra={headerExtra}
-            collapsedAux={<EvalAvatarAux />}
-            defaultOpen={pin !== 'float'}
-            openSignal={openSignal}
-        >
-            <AssistantBody />
-        </FloatingAssistant>
-    );
+    return <DockedAssistant openSignal={openSignal} />;
 }

@@ -56,6 +56,7 @@ import {
 
 import { domChaos } from '../lib/dom-chaos';
 import { useAssistantEval } from './assistantEval';
+import { useChaosOpenSignal } from './chaosOpen';
 import { globalContributions } from './global';
 import { PageAssistant } from './PageAssistant';
 import { pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
@@ -103,7 +104,7 @@ function loadNavOpen(): boolean {
  * 导航（真侧栏：项目 / 任务 / 未归属 + 新建 / 设置）。
  *
  * `widthMode` 用缺省的 `own`：宽度与右缘手柄归 Sidebar 自己（键 `entity-chat:sidebar-width`），
- * 收起态是 56px 图标列。它**不参与**页层的骨架 —— 见文件头。
+ * 收起态是 28px 图标列（批 26 从 56 减半）。它**不参与**页层的骨架 —— 见文件头。
  */
 // ── 模型配置的横幅 ─────────────────────────────────────────────────
 
@@ -215,6 +216,7 @@ function PageShell({
     const api = usePageWorkbench(page, wbViews);
     const address = useAddress();
     const chaosView = chaosViewOf(page.type, address.id, api.activeOf('conversation'));
+    const chaosOpenSignal = useChaosOpenSignal();
     // 正文里的 `#41` / `##23` 走 workbench 的定位能力（2026-12-12：替代 window 事件约定）
     useEffect(() => {
         setLocator((target) => api.locate(target));
@@ -242,8 +244,8 @@ function PageShell({
                     </>
                 }
             />
-            {/* 全局悬浮故障注入（按当前页面 view 筛预设 + 分类过滤；2026-12-21 起 prod 也渲染） */}
-            <ChaosDock view={chaosView} localChaos={domChaos} />
+            {/* 故障注入面板（按当前页面 view 筛预设 + 分类过滤）；入口在助手标题栏「⋯」菜单（批 26 u68） */}
+            <ChaosDock view={chaosView} localChaos={domChaos} hideLauncher openSignal={chaosOpenSignal} />
         </>
     );
 }
@@ -254,6 +256,7 @@ function Host() {
     const chats = useChats();
     const loaded = useLoaded();
     const dialogs = useChatDialogs();
+    const chaosOpenSignal = useChaosOpenSignal();
 
     /**
      * 看的是设置页还是某个房间 —— **从地址推**，不另存一份状态。
@@ -419,7 +422,7 @@ function Host() {
                             {loaded ? '还没有房间 —— 用左边的「新建」开一个' : '正在连接 diy2 …'}
                         </div>
                     </div>
-                    <ChaosDock view="other" localChaos={domChaos} />
+                    <ChaosDock view="other" localChaos={domChaos} hideLauncher openSignal={chaosOpenSignal} />
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}

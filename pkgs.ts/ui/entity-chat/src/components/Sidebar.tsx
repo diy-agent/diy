@@ -11,17 +11,18 @@ import type { NavContext, NavHost } from '../nav';
 import { NAV_SOURCES } from '../nav/index';
 import { useAddress } from '../store';
 import { Button } from '@diy-agent/ui-shadcn';
+import { EdgeHandle } from './EdgeHandle';
 
 // ── 侧栏宽度（用户：项目导航和聊天之间要能拖）───────────────────────────────
 //
-// 收起态（rail 56px）没有“可调的宽度”这回事 —— 那是一个图标列的固定尺寸，
+// 收起态（rail 28px）没有“可调的宽度”这回事 —— 那是一个图标列的固定尺寸，
 // 手柄只在展开态渲染，否则拖了也看不见变化。
 const SIDEBAR_W_KEY = 'entity-chat:sidebar-width';
 const SIDEBAR_W_DEFAULT = 256;
 const SIDEBAR_W_MIN = 200;
 const SIDEBAR_W_MAX = 520;
-/** 收起态宽度（rail）—— 一个图标 + 内边距，不参与拖拽 */
-const SIDEBAR_RAIL_W = 56;
+/** 收起态宽度（rail）—— 一个图标 + 极窄内边距，不参与拖拽（批 26：56 → 28，减半） */
+const SIDEBAR_RAIL_W = 28;
 
 /** 导航态（pin 按钮切换）：固定态（缺省，当前式）/ 悬浮态 */
 export type NavMode = 'pinned' | 'hover-float';
@@ -184,8 +185,8 @@ export function Sidebar({
             // 手柄盖在 border 上，视觉上就是「这条线能拖」。
             className={
                 float
-                    ? 'relative h-full shrink-0'
-                    : `relative flex flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground ${own ? 'shrink-0' : 'min-w-0'} ${resizing ? '' : 'transition-[width] duration-200'}`
+                    ? 'group relative h-full shrink-0'
+                    : `group relative flex flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground ${own ? 'shrink-0' : 'min-w-0'} ${resizing ? '' : 'transition-[width] duration-200'}`
             }
             style={float ? { width: SIDEBAR_RAIL_W } : own ? { width: sideWidth } : undefined}
             data-sidebar-width={own ? sideWidth : undefined}
@@ -200,7 +201,7 @@ export function Sidebar({
                     品牌名和副标题每轮都在、却从不提供任何信息；房间名在下面的树里已经高亮了。
                     新建项目从「项目」小标题那行搬到这 —— 它是侧栏级动作，不该长在某个分组里。 */}
                 {(expanded || showToggle || onCycleNavMode !== undefined) && (
-                    <div className={`flex items-center border-b border-sidebar-border py-2 ${expanded ? 'gap-2 px-3' : 'justify-center gap-0.5 px-1'}`}>
+                    <div className={`flex items-center border-b border-sidebar-border py-2 ${expanded ? 'gap-2 px-3' : 'flex-col justify-center gap-0.5 px-0.5'}`}>
                         {expanded && (
                             <Button
                                 variant="ghost"
@@ -212,7 +213,7 @@ export function Sidebar({
                                 <Plus className="size-4" />
                             </Button>
                         )}
-                        <div className={`flex items-center gap-1 ${expanded ? 'ml-auto' : ''}`}>
+                        <div className={`flex items-center gap-1 ${expanded ? 'ml-auto' : 'flex-col'}`}>
                             {onCycleNavMode !== undefined && (
                                 <Button
                                     variant="ghost"
@@ -244,7 +245,7 @@ export function Sidebar({
                     </div>
                 )}
 
-                <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+                <div className={`min-h-0 flex-1 overflow-y-auto py-2 ${expanded ? 'px-2' : 'px-1'}`}>
                     {NAV_SOURCES.map((source) => (
                         <React.Fragment key={source.id}>{source.render(navContext)}</React.Fragment>
                     ))}
@@ -287,6 +288,17 @@ export function Sidebar({
                     />
                 )}
             </div>
+            {/* 边缘把手（批 26 u67）：点击展开/缩回，沿边缘上下拖拉，悬停/靠近不透明 */}
+            <EdgeHandle
+                side="left"
+                storageKey="sidebar"
+                data-agent-id="sidebar.handle"
+                expanded={expanded}
+                onToggle={() => {
+                    if (hoverable) setHovered((value) => !value);
+                    else onToggle();
+                }}
+            />
         </aside>
     );
 }

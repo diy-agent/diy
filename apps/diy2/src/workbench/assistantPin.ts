@@ -1,29 +1,25 @@
-// assistantPin.ts —— 页面助手的「pin 形态」偏好。
+// assistantPin.ts —— 页面助手的 dock 面板偏好（同左侧导航栏）。
 //
-// 三种形态：
-//   · float  —— 悬浮窗：可拖可调、盖在内容上；
-//   · drawer —— 右侧贴边抽屉：满高、悬停展开、盖在内容上；
-//   · dock   —— 挤占屏幕的侧边栏位置：占布局（flex 兄弟），主区自动让宽。
+// 批 26（2026-12-24 用户）：面板只保留 dock（贴右）一种形态，不再有悬浮窗/任意坐标拖动；
+// 与左侧导航栏同构 —— 两种导航态（pin 按钮切）：
+//   · pinned（缺省固定）—— 手动展开/折叠；展开时占宽（主区让宽），折叠 = 28px 窄栏；
+//   · hover-float（悬浮）—— 窄栏占位，hover 展开浮层覆盖（不挤主区），离开缩回。
+// 另保留一颗可拖动 + 记位置的浮动头像球（入口与窄栏头像并存；点它展开 / 再点折叠）。
 //
-// 标题栏只留两颗图标按钮（悬浮：pin + 收起；停靠/抽屉：pin + 抽屉⇄停靠）：
-//   · pin 是悬浮 ⇄ 「上次停靠形态」的开关（点击回上次选的 drawer / dock）；
-//   · 「上次停靠形态」单独落盘（`diy2:page-assistant.last-dock`，缺省 dock），
-//     在抽屉/停靠之间切换时更新。
-//
-// 偏好存 localStorage（跨页共享）；用 useSyncExternalStore 订阅，dock 那处渲染在
-// WorkbenchApp 的 flex 兄弟里，要和 FloatingAssistant 读同一个值。
+// 偏好存 localStorage（跨页共享）；用 useSyncExternalStore 订阅。
 
 import { useSyncExternalStore } from 'react';
 
-export type AssistantPin = 'float' | 'drawer' | 'dock';
-/** 两种「钉住」形态（pin 记住上次选的是哪一个） */
-export type DockedPin = 'drawer' | 'dock';
+export type AssistantNavMode = 'pinned' | 'hover-float';
+
+/** 侧栏（dock）收起时的窄栏宽（与左侧导航 rail 同一档 28px） */
+export const ASSISTANT_RAIL_W = 28;
 
 /** 内置页面助手会话 id（与 apps/diy2/server/app.ts 的 PAGE_ASSISTANT_CHAT_ID 一致） */
 export const PAGE_ASSISTANT_CHAT_ID = 'page-assistant';
 
 /**
- * 展开请求信号：恢复提示清单里点「页面助手」时让悬浮窗展开（它不在 chat.list 里，导航到普通对话页打不开）。
+ * 展开请求信号：恢复提示清单里点「页面助手」时让面板展开（它不在 chat.list 里，导航到普通对话页打不开）。
  * 自增信号而不是布尔：每次点击都能触发一次展开，不依赖之前的开关状态。
  */
 let openSignal = 0;
@@ -49,64 +45,84 @@ export function useAssistantOpenSignal(): number {
     return useSyncExternalStore(subscribeOpenSignal, assistantOpenSignalOf, assistantOpenSignalOf);
 }
 
-const KEY = 'diy2:page-assistant.pin';
-const LAST_DOCK_KEY = 'diy2:page-assistant.last-dock';
+const MODE_KEY = 'diy2:page-assistant.nav-mode';
+const OPEN_KEY = 'diy2:page-assistant.open';
 
-function load(): AssistantPin {
+function loadMode(): AssistantNavMode {
     try {
-        const raw = localStorage.getItem(KEY);
-        if (raw === 'float' || raw === 'drawer' || raw === 'dock') return raw;
+        const raw = localStorage.getItem(MODE_KEY);
+        if (raw === 'pinned' || raw === 'hover-float') return raw;
+        // 旧值迁移：旧 float → hover-float；旧 docked/drawer/dock/自动收缩开 → pinned
+        if (raw === 'float') return 'hover-float';
     } catch {
         /* 存储不可用：用缺省 */
     }
-    return 'float';
+    return 'pinned';
 }
 
-function loadLastDock(): DockedPin {
-    try {
-        const raw = localStorage.getItem(LAST_DOCK_KEY);
-        if (raw === 'drawer' || raw === 'dock') return raw;
-    } catch {
-        /* 存储不可用：用缺省 */
-    }
-    return 'dock';
-}
+let currentMode: AssistantNavMode = loadMode();
+const modeListeners = new Set<() => void>();
 
-let current: AssistantPin = load();
-/** 上次选的钉住形态（当前就钉住时 = 当前；否则从落盘读，缺省 dock） */
-let currentLastDock: DockedPin = current === 'float' ? loadLastDock() : current;
-const listeners = new Set<() => void>();
-
-function subscribe(listener: () => void): () => void {
-    listeners.add(listener);
+function subscribeMode(listener: () => void): () => void {
+    modeListeners.add(listener);
     return () => {
-        listeners.delete(listener);
+        modeListeners.delete(listener);
     };
 }
 
-export function setAssistantPin(next: AssistantPin): void {
-    current = next;
+export function setAssistantNavMode(next: AssistantNavMode): void {
+    currentMode = next;
     try {
-        localStorage.setItem(KEY, next);
-        if (next !== 'float') localStorage.setItem(LAST_DOCK_KEY, next);
+        localStorage.setItem(MODE_KEY, next);
     } catch {
         /* 存储不可用：本次会话仍生效 */
     }
-    if (next !== 'float') currentLastDock = next;
-    for (const listener of listeners) listener();
+    for (const listener of modeListeners) listener();
 }
 
-export function useAssistantPin(): AssistantPin {
-    return useSyncExternalStore(subscribe, () => current, () => current);
+export function useAssistantNavMode(): AssistantNavMode {
+    return useSyncExternalStore(subscribeMode, () => currentMode, () => currentMode);
 }
 
-/** 上次选的钉住形态（drawer / dock）—— pin 从悬浮回切时用 */
-export function useAssistantLastDock(): DockedPin {
-    return useSyncExternalStore(subscribe, () => currentLastDock, () => currentLastDock);
+export function nextAssistantNavMode(mode: AssistantNavMode): AssistantNavMode {
+    return mode === 'pinned' ? 'hover-float' : 'pinned';
 }
 
-// ── 嵌入右侧时的宽度（drawer / dock 共用一份；drag 左缘竖条改）────────────────────
-// 缺省 384（w-96，与悬浮窗同宽）；下限 280、上限 720（别让助手把主区挤没）。
+function loadOpen(): boolean {
+    try {
+        return localStorage.getItem(OPEN_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
+let currentOpen: boolean = loadOpen();
+const openStateListeners = new Set<() => void>();
+
+function subscribeOpenState(listener: () => void): () => void {
+    openStateListeners.add(listener);
+    return () => {
+        openStateListeners.delete(listener);
+    };
+}
+
+/** 固定态的面板开合（跨重挂保留；缺省收起成窄栏） */
+export function setAssistantPanelOpen(next: boolean): void {
+    currentOpen = next;
+    try {
+        localStorage.setItem(OPEN_KEY, next ? '1' : '0');
+    } catch {
+        /* 存储不可用：本次会话仍生效 */
+    }
+    for (const listener of openStateListeners) listener();
+}
+
+export function useAssistantPanelOpen(): boolean {
+    return useSyncExternalStore(subscribeOpenState, () => currentOpen, () => currentOpen);
+}
+
+// ── dock 展开时的宽度（drag 左缘竖条改）──────────────────────────────────
+// 缺省 384（w-96）；下限 280、上限 720（别让助手把主区挤没）。
 
 export const ASSISTANT_WIDTH_DEFAULT = 384;
 export const ASSISTANT_WIDTH_MIN = 280;
