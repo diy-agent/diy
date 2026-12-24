@@ -118,7 +118,7 @@ describe('恢复提示清单：页面助手', () => {
         });
         // 收缩态仍占窄栏（aside 宽度 = rail），不是浮动头像球
         expect(rootOf()?.hasAttribute('data-docked-collapsed')).toBe(true);
-        expect(rootOf()?.style.width).toBe('56px');
+        expect(rootOf()?.style.width).toBe('28px');
 
         await act(async () => {
             requestOpenAssistant();

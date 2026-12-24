@@ -489,7 +489,7 @@ describe('导航态 pin 按钮', () => {
         );
         expect(float).toContain('title="导航态：悬浮（点击切到固定态）"');
         expect(float).not.toContain('收起侧栏（⌘B）');
-        expect(float).toContain('data-sidebar-width="56"');
+        expect(float).toContain('data-sidebar-width="28"');
         expect(float).toContain('class="absolute inset-y-0 left-0 z-30');
     });
 });

@@ -17,8 +17,8 @@ import { useSyncExternalStore } from 'react';
 
 export type AssistantPin = 'float' | 'docked';
 
-/** 侧栏（黏合态）收起时的窄栏宽（与左侧导航 rail 同一档 56px） */
-export const ASSISTANT_RAIL_W = 56;
+/** 侧栏（黏合态）收起时的窄栏宽（与左侧导航 rail 同一档 28px；批 26：56 → 28） */
+export const ASSISTANT_RAIL_W = 28;
 
 /** 内置页面助手会话 id（与 apps/diy2/server/app.ts 的 PAGE_ASSISTANT_CHAT_ID 一致） */
 export const PAGE_ASSISTANT_CHAT_ID = 'page-assistant';

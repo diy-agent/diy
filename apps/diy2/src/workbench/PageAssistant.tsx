@@ -101,11 +101,11 @@ function useAssistantStatus(): {
 }
 
 /** 浮动球 / 粘合窄栏里的头像盘：颜色与在跑动效跟任务图标同一口径（只有图标是 Bot） */
-function AssistantAvatarDisc({ size = 'md' }: { size?: 'md' | 'sm' }): React.JSX.Element {
+function AssistantAvatarDisc({ size = 'md' }: { size?: 'md' | 'sm' | 'rail' }): React.JSX.Element {
     const { running, broken } = useAssistantStatus();
     const ink = broken ? 'text-destructive' : running ? 'text-emerald-400' : 'text-primary-foreground';
-    const disc = size === 'md' ? 'size-9' : 'size-8';
-    const icon = size === 'md' ? 'size-5' : 'size-4';
+    const disc = size === 'md' ? 'size-9' : size === 'sm' ? 'size-8' : 'size-5';
+    const icon = size === 'md' ? 'size-5' : size === 'sm' ? 'size-4' : 'size-3';
     return (
         <span
             className={cn(
@@ -261,9 +261,6 @@ function DockedAssistant({
                         </button>
                         <div className="min-w-0">
                             <div className="font-medium">页面助手</div>
-                            <div className="truncate text-xs text-muted-foreground">
-                                读当前页面 · 指路高亮 · 按稳定目标点 / 填 / 滚
-                            </div>
                         </div>
                         <div className="ml-auto flex shrink-0 items-center gap-1" data-no-drag>
                             <AssistantHeaderControls />
@@ -275,19 +272,19 @@ function DockedAssistant({
                     <AssistantWidthGrip onDraggingChange={setResizing} />
                 </>
             ) : (
-                <div className="flex justify-center pt-3">
+                <div className="flex justify-center pt-2">
                     <div className="relative">
                         <button
                             type="button"
                             data-agent-id="page-assistant.toggle"
                             title="展开页面助手"
                             aria-label="展开页面助手"
-                            className="relative flex size-11 items-center justify-center rounded-full border border-ring/60 bg-card shadow-sm hover:bg-accent"
+                            className="relative flex size-7 items-center justify-center rounded-full border border-ring/60 bg-card shadow-sm hover:bg-accent"
                             onClick={() => {
                                 setExpanded(true);
                             }}
                         >
-                            <AssistantAvatarDisc size="sm" />
+                            <AssistantAvatarDisc size="rail" />
                             <AssistantStatusBadges />
                         </button>
                         <EvalAvatarAux />
@@ -306,7 +303,6 @@ export function PageAssistant(): React.JSX.Element {
     return (
         <FloatingAssistant
             title="页面助手"
-            subtitle="读当前页面 · 指路高亮 · 按稳定目标点 / 填 / 滚"
             storageKey="diy2:page-assistant.pos"
             headerExtra={<AssistantHeaderControls />}
             collapsedAvatar={<AssistantAvatarDisc />}
