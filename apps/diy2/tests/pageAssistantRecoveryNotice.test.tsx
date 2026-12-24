@@ -26,7 +26,10 @@ vi.mock('@diy-agent/entity-chat', () => ({
     },
     navigate: (...args: unknown[]) => mocks.navigate(...args),
     chatAddressOf: (room: { id: string }) => room.id,
-    // FloatingAssistant 的 children 在这个测试里用不到
+    // PageAssistant 会连带引 settings（导入即 registerPage）
+    registerPage: () => {},
+    addressOf: (page: string, id?: string) => (id === undefined ? `/${page}` : `/${page}/${id}`),
+    // 页面助手内容区在这个测试里用不到
     ComposerBar: () => null,
     Diy2ChatView: () => null,
 }));
@@ -85,6 +88,52 @@ describe('恢复提示清单：页面助手', () => {
         expect(mocks.navigate).not.toHaveBeenCalled();
         const { assistantOpenSignalOf } = await import('../src/workbench/assistantPin');
         expect(assistantOpenSignalOf()).toBe(1);
+    });
+
+    it('抽屉态收到展开信号会把抽屉敞开（不再只认 hover）', async () => {
+        const { FloatingAssistant } = await import('../src/workbench/FloatingAssistant');
+        const { requestOpenAssistant, useAssistantOpenSignal } = await import('../src/workbench/assistantPin');
+        function Host(): ReactElement {
+            const signal = useAssistantOpenSignal();
+            return (
+                <FloatingAssistant
+                    title="页面助手"
+                    storageKey="test:assistant-drawer"
+                    pin="drawer"
+                    openSignal={signal}
+                >
+                    <div>抽屉助手内容</div>
+                </FloatingAssistant>
+            );
+        }
+        await act(async () => {
+            root.render(<Host />);
+        });
+        const rootOf = (): Element | null => container.querySelector('[data-page-assistant-root]');
+        expect(rootOf()?.hasAttribute('data-drawer-collapsed')).toBe(true);
+
+        await act(async () => {
+            requestOpenAssistant();
+        });
+        expect(rootOf()?.hasAttribute('data-drawer-collapsed')).toBe(false);
+    });
+
+    it('停靠态收到展开信号给可见反馈（不默默无反应）', async () => {
+        const { setAssistantPin, requestOpenAssistant } = await import('../src/workbench/assistantPin');
+        const { PageAssistant } = await import('../src/workbench/PageAssistant');
+        await act(async () => {
+            setAssistantPin('dock');
+        });
+        await act(async () => {
+            root.render(<PageAssistant />);
+        });
+        const rootOf = (): Element | null => container.querySelector('[data-page-assistant-root]');
+        expect(rootOf()?.getAttribute('data-open-flash')).toBeNull();
+
+        await act(async () => {
+            requestOpenAssistant();
+        });
+        expect(rootOf()?.getAttribute('data-open-flash')).toBe('true');
     });
 
     it('FloatingAssistant 收到展开信号后从折叠态展开（不抢首次挂载）', async () => {
