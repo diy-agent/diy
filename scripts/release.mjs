@@ -96,6 +96,93 @@ export function bumpLock(lock, dirs, bumps) {
     return lock;
 }
 
+/**
+ * bun.lock（JSONC 风格：带尾逗号，不能 JSON.parse）里把各 workspace 目录的 version 改掉（文本级）。
+ * 见 `changeset version` 后 lock 会与 package.json 失配：它只改 package.json + CHANGELOG。
+ */
+export function syncBunLock(text, versions) {
+    let out = text;
+    for (const [dir, version] of versions) {
+        const keyIdx = out.indexOf(`"${dir}": {`);
+        if (keyIdx < 0) continue;
+        const seg = out.slice(keyIdx, keyIdx + 500);
+        const m = /"version": "[^"]*"/.exec(seg);
+        if (!m) continue;
+        out = out.slice(0, keyIdx) + seg.replace(m[0], `"version": "${version}"`) + out.slice(keyIdx + seg.length);
+    }
+    return out;
+}
+
+/**
+ * 把各 workspace 的 package.json 版本号对齐进 lock 文件（package-lock.json + bun.lock）并重写 sync 印记。
+ *
+ * 为什么需要：`changeset version`（changesets）只改 `package.json` + `CHANGELOG.md`，**不动 lock** ——
+ * 而两个 lock 都记了 workspace 的 version；不对齐的话 `npm ci` 会报失配、`check-sync` 会把同步印记判落后
+ * （下一次 `./sha.sh check` 触发全量 sync）。
+ */
+function syncLockVersions({ dryRun }) {
+    const versions = new Map(); // dir → version
+    for (const { dir, file } of workspaceManifests()) {
+        const pkg = readJson(file);
+        if (pkg.version) versions.set(dir, pkg.version);
+    }
+    let npmChanged = 0;
+    const lockPath = path.join(REPO_ROOT, 'package-lock.json');
+    if (existsSync(lockPath)) {
+        const lock = readJson(lockPath);
+        const before = JSON.stringify(lock);
+        bumpLock(lock, [...versions.keys()], versions);
+        if (JSON.stringify(lock) !== before) {
+            npmChanged = 1;
+            if (!dryRun) writeJson(lockPath, lock);
+        }
+    }
+    let bunChanged = 0;
+    const bunPath = path.join(REPO_ROOT, 'bun.lock');
+    if (existsSync(bunPath)) {
+        const before = readFileSync(bunPath, 'utf8');
+        const after = syncBunLock(before, versions);
+        if (after !== before) {
+            bunChanged = 1;
+            if (!dryRun) writeFileSync(bunPath, after);
+        }
+    }
+    console.log(
+        `lock 同步：package-lock.json ${npmChanged ? (dryRun ? '会改' : '已改') : '无需改'}、bun.lock ${
+            bunChanged ? (dryRun ? '会改' : '已改') : '无需改'
+        }`,
+    );
+    if (dryRun) return;
+    try {
+        execFileSync('node', [path.join(REPO_ROOT, 'scripts/check-sync.mjs'), '--write-stamp'], {
+            cwd: REPO_ROOT,
+            stdio: 'inherit',
+        });
+    } catch {
+        console.log('（跳过 sync 印记重写：本 worktree 还没有 node_modules，跑过 ./sha.sh sync 后再来）');
+    }
+}
+
+/**
+ * `./sha.sh release version`：本地手跑 `changeset version`（消费 `.changeset/*.md` → 改 package.json 版本号 +
+ * 写 CHANGELOG.md），随后把 lock 里的 workspace 版本号对齐（changesets 不碰 lock）。
+ * “Version Packages PR”就是这个命令的输出提交成一个 PR（本地手跑，不接 GitHub Actions）。
+ */
+function versionCmd({ dryRun }) {
+    const bin = path.join(REPO_ROOT, 'node_modules', '@changesets', 'cli', 'bin.js');
+    if (!existsSync(bin)) {
+        throw new Error('找不到 @changesets/cli（node_modules/@changesets/cli/bin.js）—— 先跑 ./sha.sh sync');
+    }
+    if (dryRun) {
+        // changesets v3 的 `version` 没有 --dry-run：只打印 lock 同步计划，不动文件
+        console.log('（changeset version 没有 --dry-run：只列 lock 同步计划）');
+        syncLockVersions({ dryRun: true });
+        return;
+    }
+    execFileSync('node', [bin, 'version'], { cwd: REPO_ROOT, stdio: 'inherit' });
+    syncLockVersions({ dryRun: false });
+}
+
 // ── 读写 ─────────────────────────────────────────────────────────────────────
 
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
@@ -394,7 +481,12 @@ function selfTest() {
         ['pkgs.ts/app/diy', 'pkgs.ts/app/diy2-runtime'],
         '文件→包目录（最长前缀）',
     );
-    console.log('✓ release.mjs 自检通过（17 例）');
+    eq(
+        syncBunLock('"workspaces": {\n  "pkgs.ts/a": {\n    "name": "@diy-agent/a",\n    "version": "0.1.0",\n  },\n}', new Map([['pkgs.ts/a', '0.1.1']])),
+        '"workspaces": {\n  "pkgs.ts/a": {\n    "name": "@diy-agent/a",\n    "version": "0.1.1",\n  },\n}',
+        'bun.lock 的 workspace version 跟着改',
+    );
+    console.log('✓ release.mjs 自检通过（18 例）');
 }
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
@@ -418,7 +510,10 @@ const sets = new Map(
 
 const USAGE = `用法：./sha.sh release <子命令>
   status                                    本地版本 vs registry（谁还没发）
-  bump patch|minor|major [--only a,b] [--set 包=版本] [--dry-run]   改版本（不提交/不发包）
+  version [--dry-run]                       跑 changeset version（消费 .changeset/*.md → 版本号 + CHANGELOG.md）
+                                            + 把 lock 的 workspace 版本对齐；输出提成 Version Packages PR
+  sync-lock [--dry-run]                     只把各包 package.json 版本号同步进 package-lock/bun.lock + sync 印记
+  bump patch|minor|major [--only a,b] [--set 包=版本] [--dry-run]   手工改版本（紧急用；日常用 version）
   canary [--only a,b] [--all] [--id <标识>] [--dry-run] [--skip-build]
                                             手动发 canary 测试版到 dist-tag canary（不占 latest）
   self-test                                 纯逻辑自检`;
@@ -427,6 +522,8 @@ try {
     if (cmd === 'status') await status();
     else if (cmd === 'self-test') selfTest();
     else if (cmd === 'help' || cmd === '--help' || cmd === '-h') console.log(USAGE);
+    else if (cmd === 'version') versionCmd({ dryRun });
+    else if (cmd === 'sync-lock') syncLockVersions({ dryRun });
     else if (cmd === 'bump') {
         const kind = argv[1];
         if (!['patch', 'minor', 'major'].includes(kind)) throw new Error('用法：release bump patch|minor|major');

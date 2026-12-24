@@ -94,7 +94,8 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 ## publish — npm（`@diy-agent` scope）
 
 - 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用；别在文档里抄包名）（应用不在这个清单里，见下面 app publish）。
-- **改版本**：`./sha.sh release status`（本地 vs registry）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（改包版本 + 同步内部依赖范围 + `package-lock.json` + sync 印记；**不提交、不发包**）——见 `scripts/release.mjs`。
+- **改版本 = Changesets**（2026-12-24 批 7，见下面「Changesets」节）：PR 里带 `.changeset/*.md`；合并后本地 `./sha.sh release version`（= `changeset version` + lock 版本对齐）出 Version Packages PR；合入后 `./sha.sh publish` 发布。
+- 辅助：`./sha.sh release status`（本地 vs registry）/ `./sha.sh release sync-lock`（把 package.json 版本同步进两个 lock + sync 印记）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（**应急用**的手工改版本，日常用 changesets）——见 `scripts/release.mjs`。
 - **canary 测试版（手动，按需给其他机器测）**：`./sha.sh release canary [--only a,b] [--all] [--id <标识>] [--dry-run] [--skip-build]`
   · 只在需要别的机器测试时手动跑，**不随 merge main 自动发**；
   · 版本号 = `<仓内版本>-canary.<git 短 sha>`，`npm dist-tag = canary`（不占 `latest`），只改发行物、不动仓内 `package.json`；
@@ -106,8 +107,31 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
   · Electron 薄壳（`pkgs.ts/app/diy`，包名 `@diy-agent/diy`）：`build/prod/{main/index.mjs, electron-bootstrap.mjs}`，
     `bin/diy.mjs` 是合并后的统一 `diy` 命令（`diy app` 起窗 / `diy web` 等转给 @diy-agent/app-diy2 CLI / `diy electron` 准备二进制）（`electron-bootstrap.mjs` 从 `scripts/` 拷进产物）再起窗口；
     运行依赖 = `@diy-agent/app-diy2`（server/web/cli 产物）+ `electron`（被 vite 内联的 `diy2-runtime` 在发行 manifest 去掉）。
-- **版本规则（SemVer 2.0.0 + npm dist-tag 业界约定）**：
-  · 正式版 `MAJOR.MINOR.PATCH`（`release bump patch|minor|major`）发 `latest`；
+## Changesets（版本管理，2026-12-24 批 7）
+
+- 配置：`.changeset/config.json`（`privatePackages.version:true` —— 仓内包都带 `private:true` 护栏；`privatePackages.tag:false`；`updateInternalDependencies:patch`；`access:public`；`commit:false`）。
+  纳入 = `scripts/publish-targets.mjs` 的 43 个库 + `PUBLISH_APPS` 的两个 app；不发布的 workspace（diy2-runtime/storage/maintenance/observability/cli、facts、os、work-contracts、agui-compat、agent-demo）写在 `ignore`。
+- **PR 写 changeset**：改了要发布的包 → PR 里带一个 `.changeset/<名字>.md`（`npx changeset` 交互生成，或手写 frontmatter `"@diy-agent/rpc": patch` + 一句话）；`npx changeset --empty` 占位。
+- **Version Packages PR（本地手跑，不接 GitHub Actions）**：合并后跑 `./sha.sh release version` ——
+  = `npx changeset version`（消费 `.changeset/*.md` → 改各包 `package.json` 的 version + 写/追加各包 `CHANGELOG.md`）
+  + 把 `package-lock.json` / `bun.lock` 的 workspace 版本对齐 + 重写 sync 印记
+  （changesets 只改 package.json + CHANGELOG，**不动 lock**；不对齐的话 npm ci 会报失配、check-sync 会判同步印记落后）；
+  把输出提交成 PR（建议标题 `chore: version packages`）→ 合并。
+- **发布仍走仓内脚本**（本地手跑）：`./sha.sh publish`（库）/ `./sha.sh publish app --app <app>`（app）。
+  · 预发布版本（含 `-`）**缺省发 `next`**（不占 `latest`）；正式版不动 dist-tag（= `latest`）；`--tag` 可显式覆盖；
+  · 发布成功后**自动打 git tag** `<包名>@<版本>`（如 `@diy-agent/rpc@0.2.2`，changesets 风格）并 best-effort `git push origin <tag>`（推不上去会打印手动命令）；已存在跳过；`--dry-run` 不打、canary 不发。
+- **预发布 next（changesets pre 模式）**：`npx changeset pre enter next`（写 `.changeset/pre.json`）→ 写 changeset → `./sha.sh release version`（版本号变 `x.y.z-next.N`）→ `./sha.sh publish`（自动 `--tag next`）→ `npx changeset pre exit` 退出；退出前每个 changeset 累积到 `-next.N` 序号递增。
+- **正式版流程（u19）：next 候选 soak 后同 commit 出正式版到 latest**：
+  1. 预发布：`changeset pre enter next` → changeset → `release version` → 合并 → `publish` → `next` dist-tag（其他机器 `npm i pkg@next` 试用，soak）；
+  2. 转正式：`npx changeset pre exit` → `./sha.sh release version`（预发布后缀去掉、同代码同 commit 得到正式版本号 + CHANGELOG）→ 合并 → `./sha.sh publish` → 发到 `latest` + 自动打 tag `<包名>@<版本>`；
+  3. **回退 dist-tag**（发布错了 / 要退回上一版）：
+     `npm dist-tag ls <pkg>` 看当前指向；`npm dist-tag add <pkg>@<旧版本> latest` 把 latest 指回旧版本；
+     `npm dist-tag add <pkg>@<版本> next` 改 next；（npm 不允许重发同版本：改版本号 + 发新 patch 是唯一修法，dist-tag 只是把「装的人该拿到哪个」掰回去）；
+  4. `CHANGELOG.md` 由 changesets 在各包目录生成/追加（`@changesets/cli/changelog`，内置生成器，无 GitHub 链接）。
+
+## 版本规则（SemVer 2.0.0 + npm dist-tag 业界约定）
+
+  · 正式版 `MAJOR.MINOR.PATCH`（changesets 正式版 / 应急 `release bump patch|minor|major`）发 `latest`；
   · 实验版 `<下一正式版>-next.<序号>`（如 `0.0.3-next.0`）发 **`next`** dist-tag：
     `./sha.sh publish app --app diy --version 0.0.3-next.0 --tag next`
     （`--version` 只改发行物 `dist/package.json`，不动仓内版本；序号只增不复用）；

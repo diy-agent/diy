@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import os from 'node:os';
 import path from 'node:path';
 
-import { workspaceDirs } from './workspace-dirs.mjs';
+import { REPO_ROOT, workspaceDirs } from './workspace-dirs.mjs';
 
 /** 发布目标：官方 registry（本机 ~/.npmrc 常指淘宝镜像，必须显式覆盖） */
 export const REGISTRY = 'https://registry.npmjs.org/';
@@ -34,8 +34,13 @@ export function resolveToken() {
  */
 export function publishDir(dir, { dryRun = false, tag } = {}) {
     const manifest = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    // 预发布版本（changesets pre 模式 / next）缺省发 `next` —— 不能默默把 latest 打走
+    // （`npm publish` 不传 --tag 就指 latest；`0.1.3-next.0` 会把 `npm i pkg` 的人拉去预发布版）。
+    const effectiveTag = tag ?? (manifest.version.includes('-') ? 'next' : undefined);
+    const shouldTag = !dryRun && effectiveTag !== 'canary';
     if (alreadyPublished(manifest.name, manifest.version)) {
         console.log(`= ${manifest.name}@${manifest.version} 已在 registry 上，跳过（npm 不允许重发同版本）`);
+        if (shouldTag) tagPublished(manifest);
         return false;
     }
     const token = resolveToken();
@@ -48,16 +53,45 @@ export function publishDir(dir, { dryRun = false, tag } = {}) {
     writeFileSync(userconfig, `registry=${REGISTRY}\n//registry.npmjs.org/:_authToken=\${NPM_PUBLISH_TOKEN}\n`);
     try {
         const args = ['publish', '--userconfig', userconfig, '--workspaces=false', '--access', 'public'];
-        if (tag) args.push('--tag', tag);
+        if (effectiveTag) args.push('--tag', effectiveTag);
         if (dryRun) args.push('--dry-run');
         console.log(
-            `▶ npm publish（cwd=${path.relative(process.cwd(), dir) || '.'}，registry=${REGISTRY}，tag=${tag ?? 'latest'}）`,
+            `▶ npm publish（cwd=${path.relative(process.cwd(), dir) || '.'}，registry=${REGISTRY}，tag=${effectiveTag ?? 'latest'}）`,
         );
         execFileSync('npm', args, { cwd: dir, stdio: 'inherit', env: { ...process.env, NPM_PUBLISH_TOKEN: token } });
         console.log(`✓ 发布完成：${manifest.name}@${manifest.version}`);
+        if (shouldTag) tagPublished(manifest);
         return true;
     } finally {
         rmSync(cfgDir, { recursive: true, force: true });
+    }
+}
+
+/**
+ * 发布成功后自动打 git tag（changesets 风格 `<包名>@<版本>`，如 `@diy-agent/rpc@0.2.2`）：
+ * 已存在就跳过（重跑幂等）；打成功 best-effort `git push origin <tag>`（推不上去就打印手动命令）。
+ * 失败只告警，不影响发布结果（npm 那边已经发了）。
+ */
+export function tagPublished(manifest) {
+    const tag = `${manifest.name}@${manifest.version}`;
+    try {
+        execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', '-q', '--verify', `refs/tags/${tag}`], { stdio: 'ignore' });
+        console.log(`· tag 已存在：${tag}`);
+        return;
+    } catch {
+        /* 没这个 tag：下面建 */
+    }
+    try {
+        execFileSync('git', ['-C', REPO_ROOT, 'tag', '-a', tag, '-m', tag], { stdio: 'inherit' });
+    } catch {
+        console.log(`⚠ 打 tag 失败（${tag}），稍后手动：git tag -a ${tag} -m ${tag}`);
+        return;
+    }
+    try {
+        execFileSync('git', ['-C', REPO_ROOT, 'push', 'origin', tag], { stdio: 'ignore' });
+        console.log(`✓ 已打 tag 并推送：${tag}`);
+    } catch {
+        console.log(`✓ 已打 tag：${tag}（没推上去 —— 稍后手动：git push origin ${tag}）`);
     }
 }
 
