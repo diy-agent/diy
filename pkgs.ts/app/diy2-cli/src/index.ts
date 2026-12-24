@@ -24,7 +24,6 @@ import { runsApi, runsHandlers } from './runs';
 import { sessionsApi, sessionsHandlers } from './sessions';
 import { usageApi, usageHandlers } from './usage';
 import { opsApi, opsHandlers } from './ops';
-import { servicesApi, servicesHandlers } from './services';
 import { renderInspect, renderSlow, renderTurnContent, tracesApi, tracesHandlers } from './traces';
 
 /** 全局选项（只在 CLI 进程里消费；与 diy-app 的 `--json` 同形） */
@@ -63,15 +62,13 @@ const cli = CliApp.inProcess({
         // 只是本机文件与环境裁决（不连实例）：所以 handlers 直接内联，不走实例域
         { prefix: 'diy2', api: tracesApi, handlers: tracesHandlers() },
         { prefix: 'diy2', api: opsApi, handlers: opsHandlers() },
-        // 受管外部服务（##63）：不连实例，直接读设备目录 + 收发信号
-        { prefix: 'diy2', api: servicesApi, handlers: servicesHandlers() },
     ],
     // `instance` 摊平（`diy list` / `diy web` / `diy stop`）；其余域保留域层（`diy docs list` / `diy sessions prune`），
     // 免得它们与实例命令抢顶层、也免得和将来的域撞名。
     // ⚠️ **新加一个域时这里必须补 `!<域>`**：漏了它就被埋在 `instance` 下面、顶层的
     // `diy2 <域> …` 直接报 Unknown command（`sessions` 2026-12-12 就是这么漏的 ——
     // u258 交付了 `diy sessions prune`，但交付时没跑过这个入口）。
-    cliRootPath: ['instance', '!docs', '!runs', '!usage', '!sessions', '!traces', '!ops', '!service'],
+    cliRootPath: ['instance', '!docs', '!runs', '!usage', '!sessions', '!traces', '!ops'],
     globalOptions,
     cwd: process.cwd(),
 });

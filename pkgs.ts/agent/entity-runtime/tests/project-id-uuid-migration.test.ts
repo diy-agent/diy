@@ -206,10 +206,23 @@ describe('project-id-uuid 迁移', () => {
         expect(countOf(store, 'SELECT COUNT(*) AS n FROM work_journal WHERE chat_id = ?', diyId)).toBe(1);
         expect(countOf(store, 'SELECT COUNT(*) AS n FROM agent_turns WHERE chat_id = ?', diyId)).toBe(1);
 
-        // FTS 的 chat_id 也跟上（搜索按 chat_id 过滤）
-        expect(countOf(store, 'SELECT COUNT(*) AS n FROM chat_entries_fts WHERE chat_id = ?', diyId)).toBeGreaterThan(0);
-        expect(countOf(store, 'SELECT COUNT(*) AS n FROM chat_entries_fts WHERE chat_id = ?', 'proj:diy')).toBe(0);
-        expect(countOf(store, 'SELECT COUNT(*) AS n FROM work_journal_fts WHERE chat_id = ?', diyId)).toBe(1);
+        // FTS 是 contentless（不存 chat_id 副本）：chat_id 改写在源表，FTS 仍按 rowid 对齐、能按源表过滤命中
+        expect(countOf(store, 'SELECT COUNT(*) AS n FROM chat_entries WHERE chat_id = ?', diyId)).toBeGreaterThan(0);
+        expect(
+            countOf(
+                store,
+                'SELECT COUNT(*) AS n FROM chat_entries_fts WHERE rowid IN (SELECT seq FROM chat_entries WHERE chat_id = ?)',
+                diyId,
+            ),
+        ).toBeGreaterThan(0);
+        expect(countOf(store, 'SELECT COUNT(*) AS n FROM chat_entries WHERE chat_id = ?', 'proj:diy')).toBe(0);
+        expect(
+            countOf(
+                store,
+                'SELECT COUNT(*) AS n FROM work_journal_fts WHERE rowid IN (SELECT seq FROM work_journal WHERE chat_id = ?)',
+                diyId,
+            ),
+        ).toBe(1);
 
         // item：链接换成新 uuid；旧项目名是另一个项目前缀的不误伤
         const chatRow = store.db.prepare('SELECT item, search_text FROM chat_entries WHERE seq = ?').get(chatItem.seq) as {

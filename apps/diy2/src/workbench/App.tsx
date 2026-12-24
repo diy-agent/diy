@@ -466,7 +466,7 @@ const APP_PAGE_CAPABILITIES: readonly PageCapabilityDefinition[] = [
     defineTool({
         name: 'diy2.open-settings',
         description:
-            '在工作台里打开设置页的某一节（不刷新页面）：model 模型 / compact 压缩 / loop 模式 / services 外部服务 / maintenance 维护任务 / dev 故障注入',
+            '在工作台里打开设置页的某一节（不刷新页面）：model 模型 / compact 压缩 / loop 模式 / maintenance 维护任务 / dev 故障注入',
         inputSchema: {
             type: 'object',
             properties: {

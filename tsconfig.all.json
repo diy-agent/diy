@@ -11,9 +11,6 @@
       "path": "pkgs.ts/core/log"
     },
     {
-      "path": "pkgs.ts/core/service"
-    },
-    {
       "path": "pkgs.ts/agent/context"
     },
     {

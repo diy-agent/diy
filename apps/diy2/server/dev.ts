@@ -32,8 +32,6 @@ import { createDiy2App } from './app';
 import { resumeIfEnabled, resumeNotice } from '@diy-agent/diy2-maintenance';
 import { createMigrateModeApp, probeMigration } from '@diy-agent/diy2-maintenance';
 import { listenWithStickyPort } from '@diy-agent/diy2-runtime';
-import { autoStartOnBoot, formatServiceStatus, superviseOnBoot } from '@diy-agent/diy2-runtime';
-import { liveMonitorConfig } from '@diy-agent/diy2-runtime';
 import { devOptions, parseEntryOptions, toOverrides } from '@diy-agent/diy2-runtime';
 import { createDevChaos } from '@diy-agent/diy2-maintenance';
 import { createContextChaos } from '@diy-agent/diy2-maintenance';
@@ -93,14 +91,11 @@ const appLog = installAppLog({
     launch: config.launch,
 });
 const boot = appLog.open('dev');
-// 调用链与生产入口同一处裁决（./trace）：本地文件全采；外送抽稀。
-// 缺省就落 <home>/log/trace/（自包含）；给了 OTEL_EXPORTER_OTLP_ENDPOINT 再加一条 OTLP。
+// 调用链与生产入口同一处裁决（./trace）：本地文件全采；标准 OTLP 出口按 OTEL_EXPORTER_OTLP_*。
 const tracing = installTracing({
     home: config.home,
     launch: config.launch,
     env: config.env,
-    // 外送出口挂起 / 恢复（##110）：只在状态迁移时喊一句，不刷屏
-    log: (level, message, detail) => (level === 'warn' ? boot.warn(message, detail) : boot.info(message, detail)),
 });
 if (tracing.enabled && tracing.dir !== undefined) {
     // 与生产入口同一句话：正文捕获开没开（u12）—— dev 下缺省开，但值得人人看见
@@ -119,17 +114,9 @@ if (tracing.enabled && tracing.dir !== undefined) {
         boot.error('调用链自检失败：探针 span 没进内存环 —— 埋点这一层没接上，执行视图会看不到任何东西');
     }
 }
-// 与生产入口同一句话：推了外部后端就得让人一眼看见，否则「有没有上行」只能靠猜
-if (tracing.enabled && tracing.exports.length > 0) {
-    // 多出口时逐条列出来 —— 只说第一条会让人以为「另一个后端没推」
-    for (const item of tracing.exports) {
-        boot.info('调用链外送已开', { name: item.name, otlp: item.endpoint, auth: item.authSource });
-    }
-}
-if (appLog.otlp !== undefined) boot.info('应用日志外送已开', { otlp: appLog.otlp, auth: appLog.authSource });
-if (appLog.authSource === 'invalid') {
-    boot.warn('OTLP 认证头没解析出任何键值：OTEL_EXPORTER_OTLP_HEADERS 应是 k=v,k2=v2');
-}
+// 标准 OTLP 出口（只认 OTEL_EXPORTER_OTLP_*；外部服务接入由 dev 负责）
+if (tracing.enabled && tracing.otlp !== undefined) boot.info('调用链外送已开', { otlp: tracing.otlp });
+if (appLog.otlp !== undefined) boot.info('应用日志外送已开', { otlp: appLog.otlp });
 
 for (const note of config.notes) boot.warn(note);
 
@@ -173,15 +160,10 @@ if (chaosInput.length > 0) {
     boot.info(`chaos：注入已开（${chaos.state().cites.join(',')}）—— 关掉用面板或 dev.off`);
 }
 
-// 前端监控 DSN（u64）：与生产入口同一套取值器（受管 Bugsink 起来后才下发）
-const monitor = liveMonitorConfig(process.env, config);
-const refreshMonitor = monitor.refresh;
-
 const buildApp = () =>
     createDiy2App({
         config,
         tracing,
-        monitor: monitor.get,
         // dev 的页面来自 vite，不来自 build/prod/web（null = 明确不要，不是「按配置来」）
         webDir: null,
         port: portOf,
@@ -288,21 +270,6 @@ boot.info(`${describeConfig(config, port)} → http://127.0.0.1:${port}`);
 boot.info('UI 走 vite（HMR 同端口）；改 server/ 或 entity-runtime 会自动重启，改 UI 不用');
 await announce(config, port);
 
-// 受管外部服务（##63，用户 2026-12-12「dev 开，服务就开」）：与生产入口同一道闸门。
-// dev 重启循环（改服务端代码 → exit 75 → 重起）会再走一遍 —— 服务已在听就是**认领**，
-// 不会起第二个（见 services.ts::startService）。
-autoStartOnBoot(config, (status) => {
-    const line = `外部服务 ${formatServiceStatus(status)}`;
-    if (status.state === 'running') boot.info(line);
-    else boot.warn(line);
-    refreshMonitor();
-});
-// 自愈（u65）：与生产入口同一条（dev 重启循环会重开一个巡检 —— 服务已在跑，认领不会重复起）
-const supervisor = superviseOnBoot(config, (line) => {
-    boot.warn(line);
-    refreshMonitor();
-});
-
 // 续跑同样排在监听之后（生产入口 `index.ts` 同一规矩）：先能连，再干活。
 // 迁移态没有 app：迁完在 onDone 里 resume。
 // **默认 off（2026-12-16 用户裁：禁止自动启动会话）**：启动后由恢复清单（界面标题栏）
@@ -327,7 +294,6 @@ const scheduleRestart = (file: string | null): void => {
     if (timer !== undefined) return; // 一次保存会连发多个事件：只认第一次，等它统一重启
     boot.info(`服务端代码变了${file === null ? '' : `（${file}）`} → 重启`);
     timer = setTimeout(() => {
-        supervisor?.stop();
         app?.close();
         migrator?.close();
         void retract();
@@ -349,7 +315,6 @@ for (const root of watchRoots) {
 
 const shutdown = (): void => {
     // 刻意**不删** app.port：重启（看护循环 / Ctrl-C 再起）都还回同一个 URL。
-    supervisor?.stop();
     void tracing.shutdown();
     app?.close();
     migrator?.close();

@@ -35,7 +35,6 @@ import { ConversationMenuItems } from './ConversationAreaBar';
 import { CompactConfigView } from './CompactConfigView';
 import { LoopModesView } from './LoopModesView';
 import { FlowTemplatesView } from './FlowTemplatesView';
-import { ServicesView } from './ServicesView';
 import { MaintenanceView } from './MaintenanceView';
 import { ModelConfigView } from './ModelConfigView';
 import { DocsMountsCard } from './DocsMountsCard';
@@ -340,9 +339,7 @@ function SettingsBody() {
                 })}
             </div>
             <div className="min-h-0 flex-1">
-                {section === 'services' ? (
-                    <ServicesView />
-                ) : section === 'maintenance' ? (
+                {section === 'maintenance' ? (
                     <MaintenanceView />
                 ) : section === 'compact' ? (
                     <CompactConfigView />

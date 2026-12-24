@@ -32,23 +32,16 @@ import {
     type Sampler,
     type SpanProcessor,
 } from '@opentelemetry/sdk-trace';
-import { FileSpanExporter, formatLocalTime } from '@diy-agent/log';
+import { FileSpanExporter } from '@diy-agent/log';
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { contentCapturePlanOf, endOpenTurnSpans } from '@diy-agent/agent';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { otlpExportsOf, type OtlpAuthSource } from '@diy-agent/diy2-runtime';
+import { resolveOtlpAuth, signalEndpointOf } from '@diy-agent/diy2-runtime';
 import { CONTENT_ATTRIBUTE_KEYS, contentPolicySpanExporter } from '@diy-agent/diy2-runtime';
 import { redactingSpanExporter } from '@diy-agent/diy2-runtime';
 import { DEFAULT_CAPACITY, DEFAULT_MAX_ATTRS_BYTES, ringSpanProcessor, SpanRing } from './span-ring';
 import { sampledSpanExporter } from './sample-gate';
-import { DEFAULT_MAX_BATCHES, DEFAULT_MAX_BYTES, replaySpool, sendTraceBatch, spoolingSpanExporter } from '@diy-agent/diy2-storage';
-import {
-    DEFAULT_COOLDOWN_MS,
-    DEFAULT_MAX_FAILURES,
-    ExportGuard,
-    exportGuardOf,
-    registerExportGuard,
-} from '@diy-agent/diy2-runtime';
 
 /** 外送出口的缺省抽稀率（10% 够看分布；**只作用于外送**，本地文件出口不抽稀） */
 const DEFAULT_EXPORT_SAMPLE_RATE = 0.1;
@@ -98,8 +91,6 @@ export interface TracingOptions {
     env: string;
     /** 环境变量快照（测试注入；缺省 process.env） */
     envVars?: NodeJS.ProcessEnv;
-    /** 说一句人话（外送出口挂起 / 恢复时喊；缺省写 stderr） */
-    log?: (level: 'info' | 'warn', message: string, detail?: Record<string, unknown>) => void;
 }
 
 export interface Tracing {
@@ -107,26 +98,8 @@ export interface Tracing {
     readonly enabled: boolean;
     /** 本地 trace 目录（人读 / grep 用；启动行里说出来，省得每次找） */
     readonly dir: string | undefined;
-    /** 外部 OTLP 出口地址（没开 = undefined）；启动行里说一句，省得人猜「有没有推出去」 */
+    /** 标准 OTLP 出口地址（没开 = undefined）；启动行里说一句，省得人猜「有没有推出去」 */
     readonly otlp: string | undefined;
-    /**
-     * **全部**外部出口（多后端同时推时用它；`otlp` 只是第一条，留给老调用方）。
-     *
-     * 为什么两个都要：`otlp` 已经进了启动行、`traces status` 与若干测试的断言；
-     * 直接把它改成数组会波及一片。多出口是新增能力，加一个字段并行即可。
-     */
-    readonly exports: readonly {
-        readonly name: string;
-        readonly endpoint: string;
-        readonly authSource: OtlpAuthSource;
-    }[];
-    /** 认证头从哪来（`env` / `home` / `none` / `invalid`）；`invalid` 时启动行要喊一声 */
-    readonly authSource: OtlpAuthSource;
-    /**
-     * 离线补发目录（只有开了外部出口才有）：发不出去的批次留在这里，恢复后可补发。
-     * `undefined` = 没有外部出口 ⇒ 没有可补发的东西。
-     */
-    readonly spoolDir: string | undefined;
     /**
      * 内存里最近的 span（u10）；`enabled = false` 时是空实现。
      *
@@ -160,9 +133,6 @@ const DISABLED: Tracing = {
     enabled: false,
     dir: undefined,
     otlp: undefined,
-    authSource: 'none',
-    exports: [],
-    spoolDir: undefined,
     // 未装配时给一个空 ring（调用方不用到处判空；容量为 1、永远空）
     recentSpans: new SpanRing({ maxAttrsBytes: DEFAULT_MAX_ATTRS_BYTES, capacity: 1 }),
     // 没装 provider ⇒ 没有 span 要收尾；自检也不该报警（没埋点不是故障）
@@ -187,18 +157,17 @@ export function tracingPlanOf(env: NodeJS.ProcessEnv): {
     sampleRate: number;
 } {
     const off = env['DIY2_TRACES'] === '0';
-    const endpoint = env['OTEL_EXPORTER_OTLP_ENDPOINT'];
+    const endpoint = signalEndpointOf(env, 'traces');
     // 采样率：显式给了就用（0~1 之外的值当没给 —— 静默夹紧比抛错更适合"观测"这条旁路）
     const raw = env['OTEL_TRACES_SAMPLER_ARG'];
     const parsed = raw === undefined ? Number.NaN : Number.parseFloat(raw);
     const override = Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : undefined;
     const sampleRate = override ?? DEFAULT_EXPORT_SAMPLE_RATE;
-    const otlp = endpoint !== undefined && endpoint !== '';
     return {
         enabled: !off,
         file: !off,
         // 关掉时连 endpoint 也不带出来：调用方拿 plan 说事时不会自相矛盾
-        endpoint: !off && otlp ? endpoint : undefined,
+        endpoint: !off ? endpoint : undefined,
         console: env['DIY2_TRACES'] === '1',
         sampleRate,
     };
@@ -263,64 +232,18 @@ export function installTracing(opts: TracingOptions): Tracing {
             ),
         }),
     ];
-    // 外部出口：**可能有多条**（2026-12-09 用户裁「改 diy2 支持多出口」）。
-    // 配置来源与去重都在 `otlpExportsOf` 一处（与 log.ts 共用，免得两条信号各读一套）。
-    //
-    // 每条出口**各自**一个 BatchSpanProcessor + 各自一个 spool 目录 —— 这是「一个后端挂了
-    // 不能拖累另一个」的关键：共用队列的话，一个后端卡住会把批次积压到所有人的队列里。
-    const exports = otlpExportsOf({ home: opts.home, env, signal: 'traces' });
-    const exportLog =
-        opts.log ??
-        ((level: 'info' | 'warn', message: string, detail?: Record<string, unknown>) => {
-            process.stderr.write(
-                `${formatLocalTime(new Date())} ${level === 'warn' ? 'WARN ' : 'INFO '} [diy2:export] ${message} ${JSON.stringify(detail ?? {})}\n`,
-            );
-        });
-    // 外送要不要带正文：与「捕获」拆开（u47）—— 捕获永远开（本地要能看全文），
-    // 外送仍按 `DIY2_OTEL_CONTENT` 的三级裁决。关着就在导出侧把正文属性剔掉。
+    // 标准 OTLP 出口（只认标准 OTEL_EXPORTER_OTLP_*；外部服务怎么选/怎么认证归 dev）
     const stripContent = !contentCapturePlanOf(opts.envVars ?? process.env).enabled;
-    for (const item of exports) {
-        // **出本机之前必须削绝对路径**（见 ./redact）：每条外部出口都是唯一漏斗 ——
-        // 埋点那边不用记得每处都削，文件出口也不受影响（它仍留着全路径，排障用）。
-        // 装配顺序**不能反**：`redact(spool(otlp))` —— redact 在外。
-        // 因为 spool 序列化的是「它下游实际收到的那一份」：redact 在内时它拿到的是原始 span，
-        // 盘上就会留一份未脱敏的正文，而「补发」绕过脱敏（实测踩到，见 server/spool.ts 文件头）。
-        // 正文策略（u47）：**外送**受 `DIY2_OTEL_CONTENT` 控 —— 关着就把正文属性剔掉，
-        // 元数据照发。顺序 content(redact(spool(otlp)))：两层都在 spool 之外，
-        // 所以盘上留的、补发的，都是「实际会出去的」那一份（与 redact 同理）。
-        const strip = stripContent;
-        // 一个出口一个熔断器（##110）：永久拒绝（403 / 401）或连续失败 3 次 → 挂起，
-        // 挂起期间不写 spool 不发、不再刷日志；服务处读注册表显示异常。
-        const guard = new ExportGuard({
-            maxFailures: DEFAULT_MAX_FAILURES,
-            cooldownMs: DEFAULT_COOLDOWN_MS,
-            home: opts.home,
-            signal: 'traces',
-            name: item.name,
-            endpoint: item.endpoint,
-            log: exportLog,
-        });
-        registerExportGuard(opts.home, guard);
+    if (plan.endpoint !== undefined) {
+        const headers = resolveOtlpAuth({ env, signal: 'traces' }).headers;
         processors.push(
             new BatchSpanProcessor({
                 ...batchOptions,
-                // 抽稀开关在**最外层**：不打算发的批次不该先进 spool 落一份（否则「补发」会再发一遍）。
-                // 本地文件出口不过这道闸 —— 它要全量（provider 侧 AlwaysOn，见文件头「采样」）。
+                // 抽稀只作用于外送出口；本地文件 / 内存环恒全采
                 exporter: sampledSpanExporter(
                     contentPolicySpanExporter(
-                        redactingSpanExporter(
-                            spoolingSpanExporter({
-                                maxBatches: DEFAULT_MAX_BATCHES,
-                                maxBytes: DEFAULT_MAX_BYTES,
-                                // 每个后端一个子目录：互不覆盖，补发也各补各的
-                                dir: join(opts.home, 'log', 'trace', 'spool', item.name),
-                                // 自己发（不用 `OTLPTraceExporter`）：实测它在端点连不上时会把
-                                // `ECONNREFUSED` 从 `provider.shutdown()` 抛出来，把进程带崩（见 ./spool 头注）
-                                send: (body) => sendTraceBatch(item.endpoint, item.headers, body),
-                                guard,
-                            }),
-                        ),
-                        { strip },
+                        redactingSpanExporter(new OTLPTraceExporter({ url: plan.endpoint, headers })),
+                        { strip: stripContent },
                     ),
                     exportSampleRate,
                 ),
@@ -372,16 +295,11 @@ export function installTracing(opts: TracingOptions): Tracing {
     return {
         enabled: true,
         dir: plan.file ? join(opts.home, 'log', 'trace') : undefined,
-        // 多出口时 `otlp` 只报第一条（老字段，界面与日志还在用）；`exports` 是全量
-        otlp: exports[0]?.endpoint,
-        authSource: exports[0]?.authSource ?? 'none',
-        exports: exports.map((item) => ({ name: item.name, endpoint: item.endpoint, authSource: item.authSource })),
+        otlp: plan.endpoint,
         recentSpans: spanRing,
         probeOk,
         /** 退出前把还没 end 的 turn span 收掉（入口的 shutdown 调；见该字段注释） */
         endOpenSpans: (reason: string) => endOpenTurnSpans(reason),
-        // 只有开了外部出口才有可补发的东西（本地文件出口是同步写，没有「发不出去」这回事）
-        spoolDir: exports.length === 0 ? undefined : join(opts.home, 'log', 'trace', 'spool'),
         /**
          * **永不抛**（实测踩到）：出口连不上时 `BatchSpanProcessor` 的 export 回调报失败 ⇒
          * `provider.shutdown()` 会把这个 rejection **抛出来**。而 shutdown 在退出路径上 ——
@@ -401,60 +319,3 @@ export function installTracing(opts: TracingOptions): Tracing {
     };
 }
 
-export interface ReplayTracesResult {
-    readonly sent: number;
-    readonly kept: number;
-    readonly bytes: number;
-    readonly error?: string;
-}
-
-/**
- * 启动时补发没发出去的 trace 批次（按出口各补各的 spool 子目录，带上熔断）。
- *
- * 2026-12-15 修（##110）：以前 `index.ts` 拿 `tracing.spoolDir`（= spool **根目录**）去补发 ——
- * 多出口之后批次都落在 `<spool>/<出口名>/`，`listSpool(根)` 一个文件都扫不到，
- * 于是「启动即补」自 12-09 多出口改造起就**静默失效**了（CLI 的 `traces replay` 早按子目录，
- * 所以没漏）。这里按出口名字逐个补，并接上熔断：403 这种永久拒绝补一次就停手。
- */
-export async function replayTraceSpools(opts: {
-    home: string;
-    env?: NodeJS.ProcessEnv;
-    log?: (message: string, detail?: Record<string, unknown>) => void;
-}): Promise<ReplayTracesResult> {
-    const env = opts.env ?? process.env;
-    const log = opts.log ?? (() => undefined);
-    const exports = otlpExportsOf({ home: opts.home, env, signal: 'traces' });
-    const root = join(opts.home, 'log', 'trace', 'spool');
-    let sent = 0;
-    let kept = 0;
-    let bytes = 0;
-    const problems: string[] = [];
-    for (const item of exports) {
-        const guard = exportGuardOf(opts.home, 'traces', item.name);
-        const result = await replaySpool(
-            join(root, item.name),
-            (body) => sendTraceBatch(item.endpoint, item.headers, body),
-            (message, detail) => log(message, { ...detail, export: item.name }),
-            guard,
-        );
-        sent += result.sent;
-        kept += result.kept;
-        bytes += result.bytes;
-        if (result.error !== undefined) problems.push(`${item.name}: ${result.error}`);
-    }
-    // 老布局（多出口之前，批次直接落在 spool 根目录）：有就补到第一条出口上；没有就秒回
-    const first = exports[0];
-    if (first !== undefined) {
-        const legacy = await replaySpool(
-            root,
-            (body) => sendTraceBatch(first.endpoint, first.headers, body),
-            (message, detail) => log(message, { ...detail, export: first.name }),
-            exportGuardOf(opts.home, 'traces', first.name),
-        );
-        sent += legacy.sent;
-        kept += legacy.kept;
-        bytes += legacy.bytes;
-        if (legacy.error !== undefined) problems.push(`legacy: ${legacy.error}`);
-    }
-    return { sent, kept, bytes, ...(problems.length === 0 ? {} : { error: problems.join('; ') }) };
-}

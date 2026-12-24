@@ -20,15 +20,13 @@ import { createMigrateModeApp, probeMigration } from '@diy-agent/diy2-maintenanc
 import { MIGRATE_WORKER_FLAG, runMigrationWorker } from '@diy-agent/diy2-maintenance';
 import { describeConfig, modelConfigHint, resolveConfig } from '@diy-agent/diy2-runtime';
 import { installAppLog } from '@diy-agent/diy2-runtime';
-import { installTracing, replayTraceSpools, traceCapText } from '@diy-agent/diy2-observability';
+import { installTracing, traceCapText } from '@diy-agent/diy2-observability';
 import { declareRuntimeEnv } from '@diy-agent/diy2-runtime';
 import { markAgentHosted } from '@diy-agent/diy2-runtime';
 import { contentCapturePlanOf } from '@diy-agent/agent';
 import { announce, retract, snapshotChain } from '@diy-agent/diy2-runtime';
 import { probe } from '@diy-agent/diy2-runtime';
 import { listenWithStickyPort } from '@diy-agent/diy2-runtime';
-import { autoStartOnBoot, formatServiceStatus, stopWithAppServices, superviseOnBoot } from '@diy-agent/diy2-runtime';
-import { liveMonitorConfig } from '@diy-agent/diy2-runtime';
 import { parseEntryOptions, serverOptions, toOverrides } from '@diy-agent/diy2-runtime';
 import { STORM_BAD_COUNT, STORM_WARN_COUNT, STORM_WINDOW_MS, readBoots, recordBoot, stormOf } from '@diy-agent/diy2-observability';
 import { describeLauncher, runDelayedRestart, takeRestartAfter, type RestartAfterPlan } from '@diy-agent/diy2-maintenance';
@@ -117,11 +115,6 @@ const config = await resolveConfig({
     mode: options.input.mode,
     overrides: toOverrides(options.input),
 });
-// 前端监控 DSN（u64）：受管服务是**异步**拉起的，所以这里用取值器 + 起来后刷新一次。
-// 服务没跑时不发 DSN（不假装能上报）；显式 `DIY_SENTRY_DSN` 永远优先。
-const monitor = liveMonitorConfig(process.env, config);
-const refreshMonitor = monitor.refresh;
-
 // 日志装配要在一切要说的话之前：此后本进程不再直接碰 console（一处写日志、两处落地）。
 // 级别只看 `DIY_LOG_LEVEL`（不是配置项，不进 argv —— 它是「这次怎么看日志」不是「应用怎么跑」）。
 // 下游包的身份信号**必须在一切读 env 的装配之前**写完（DIY_HOME / DIY_MODEL_CONFIG / DIY_ENV）
@@ -178,8 +171,6 @@ const tracing = installTracing({
     home: config.home,
     launch: config.launch,
     env: config.env,
-    // 外送出口挂起 / 恢复（##110）：只在状态迁移时喊一句，不刷屏
-    log: (level, message, detail) => (level === 'warn' ? boot.warn(message, detail) : boot.info(message, detail)),
 });
 // 自包含：缺省就落本地文件（不需要任何环境变量 / 外部 collector）；给了 endpoint 再加一条 OTLP。
 if (tracing.enabled) {
@@ -189,11 +180,8 @@ if (tracing.enabled) {
     boot.info('调用链已开', {
         dir: tracing.dir ?? null,
         otlp: tracing.otlp ?? null,
-        auth: tracing.authSource,
         // 正文捕获：开着才有 `gen_ai.input/output.messages`
-        // 捕获永远开（u47）：本地这份**恒带正文**，只有外送受开关控
         content: `on (≤${String(content.maxChars)} 字/条；本地恒带)`,
-        contentExported: content.enabled ? 'on' : 'off（外送只发元数据）',
         // 体积上限（u48）：正文默认开以后一轮 ~600KB，得让人知道盘上最多占多少
         cap: traceCapText(),
     });
@@ -204,29 +192,8 @@ if (tracing.enabled) {
         boot.error('调用链自检失败：探针 span 没进内存环 —— 埋点这一层没接上，执行视图会看不到任何东西');
     }
 }
-// 离线补发（u4）：上次没发出去、留在 spool 里的批次，endpoint 恢复后**启动即补**。
-// 放在这里而不是定时器：diy2 是单机应用，「重连」实际上就是「重启/换网后重开」，
-// 启动这一刻最接近「网络刚恢复」。失败不阻塞启动（它就是旁路）。
-// 2026-12-15（##110）：按出口子目录逐个补（修了多出口后扫错目录的问题）+ 走熔断。
-if (tracing.spoolDir !== undefined) {
-    void replayTraceSpools({
-        home: config.home,
-        log: (message, detail) => boot.info(message, { ...detail, spool: tracing.spoolDir }),
-    }).then((result) => {
-        // 一句话说清「补了多少、还剩多少」—— 剩下的会在下次启动或 `diy traces replay` 时再试
-        if (result.sent > 0 || result.kept > 0) {
-            boot.info('离线 span 补发', { sent: result.sent, kept: result.kept, bytes: result.bytes });
-        }
-    });
-}
-// 应用日志同样只多不少：给了 endpoint 就把日志也推出去（本地 jsonl 照写，见 ./otlp）。
-if (appLog.otlp !== undefined) boot.info('应用日志外送已开', { otlp: appLog.otlp, auth: appLog.authSource });
-// 认证头是「不会抛错的那类失败」：401 会一直刷在 exporter 里，必须在启动行就喊一声。
-if (appLog.authSource === 'invalid') {
-    boot.warn('OTLP 认证头没解析出任何键值：OTEL_EXPORTER_OTLP_HEADERS 应是 k=v,k2=v2', {
-        source: '<home>/logfire.json',
-    });
-}
+// 标准 OTLP 日志出口（只认 OTEL_EXPORTER_OTLP_*；外部服务接入由 dev 负责）
+if (appLog.otlp !== undefined) boot.info('应用日志外送已开', { otlp: appLog.otlp });
 
 for (const note of config.notes) boot.warn(note);
 // entity-runtime 读 model.yaml 的路径（懒读：只在真发请求时用，所以此处设置即生效）。
@@ -282,11 +249,9 @@ if (migration.drift.length > 0) {
     });
 }
 
-// 首启（无待迁移）也必须传 monitor.get：不传就退回「只认环境变量 DIY_SENTRY_DSN」的默认取值，
-// 受管 Bugsink 在跑也拿不到 DSN（2026-12-22：/api/info 的 monitor 永远是 null，前端报错收不到）。
 let app = migration.pending
     ? null
-    : await createDiy2App({ config, port: portOf, tracing, monitor: monitor.get });
+    : await createDiy2App({ config, port: portOf, tracing });
 /**
  * 维护任务（#136）：不再在启动同一 tick 同步扫 —— 调度器**只排期**，首次运行还延后
  * （执行内容清理 2 分钟）—— 放在入口而不是 createDiy2App 里，测试直接装配 app 时
@@ -303,7 +268,7 @@ const migrator = migration.pending
           // 上面已经只读探过一次（版本 + 缺哪几条 + drift）—— 迁移态直接用它，别重复读库
           probe: migration,
           onDone: async () => {
-              app = await createDiy2App({ config, port: portOf, tracing, monitor: monitor.get });
+              app = await createDiy2App({ config, port: portOf, tracing });
               const restarted = app;
               startMaintenance();
               resumeIfEnabled(config, () => restarted.resume());
@@ -380,18 +345,6 @@ else boot.warn('未找到 UI 产物（只提供 /api）—— 开发请用 `./sh
 // 实例自报（dev 启动器 / workbench / remote 靠它看见本实例）
 await announce(config, port, chain.hops);
 
-autoStartOnBoot(config, (status) => {
-    const line = `外部服务 ${formatServiceStatus(status)}`;
-    if (status.state === 'running') boot.info(line);
-    else boot.warn(line);
-    refreshMonitor();
-});
-// 自愈（u65）：进程崩了（不是人停的）就按退避重起，连续崩到上限就停手并留一条说清原因的 failed
-const supervisor = superviseOnBoot(config, (line) => {
-    boot.warn(line);
-    refreshMonitor();
-});
-
 // 续跑排在**监听之后**（##554）：它一调就会发 LLM 请求。放在这里的意思是「门先打开，
 // 重活再慢慢做」—— 用户在 UI 里看到的是实例已经可用，而不是一屏启动期错误日志。
 // 后台跑、不 await：它是串行背景活（可能跑很久），启动不等它
@@ -411,11 +364,7 @@ const shutdown = (signal: string): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     boot.info(`${signal} → 关闭`);
-    // 巡检先停：不然关到一半它又把刚停的服务拉起来
-    supervisor?.stop();
     const finish = (): void => process.exit(0);
-    // 受管服务里标了 stopWithApp 的先停（缺省不停：它们是守护进程，比实例活得久）
-    void stopWithAppServices(config.deviceHome);
     // 关闭日志**必须真的落盘**：以前这里是 `void appLog.shutdown()` 之后立刻 exit ——
     // 批量日志的缓冲还没刷完进程就没了。2026-12-12 那次事故：171 次启动只留下 11 条
     // 「SIGTERM → 关闭」，事后完全无法从日志还原「每隔多久被杀一次」。

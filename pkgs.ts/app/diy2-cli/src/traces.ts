@@ -1,38 +1,16 @@
-// src/cli/traces.ts —— 调用链的**运维命令**：看出口状态 / 补发离线批次 / 看某一轮发了什么。
+// src/cli/traces.ts —— 调用链的**读命令**：看某一轮发了什么 / 最近与最慢的 span。
 //
-// 与实例无关（不改库、不连实例）：只读 `<home>/` 下的文件与同样的环境裁决
-// （`signalEndpointOf` / `resolveOtlpAuth`，与 `server/trace.ts` 共用一处）——
-// 所以 `diy stop` 之后照样能用。
-//
-// 三个子命令各回答一个问题：
-//   · `status`  —— 现在推不推、推到哪、盘上还欠多少（「有没有在上行」不该靠猜）
-//   · `inspect` —— **这一轮到底发了什么**（system 全文 / 逐条消息 / tools / 三段字节）
-//   · `replay`  —— 后端刚恢复，不重启进程也能把没送出去的补上
+// 主 app 不做外部外送（外部服务怎么发出去归 dev）；这里只读本地文件与实例内存。
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
-import { loadCatalog } from '@diy-agent/model-catalog';
 
 import { describeRequest, inspectTurn, type InspectReport, type RequestDelta } from '@diy-agent/diy2-observability';
 import { readTurnContent, type ContentReport } from '@diy-agent/diy2-observability';
-import {
-    langfuseCredsOf,
-    otlpExportsOf,
-    prodHomeDir,
-    resolveOtlpAuth,
-    signalEndpointOf,
-} from '@diy-agent/diy2-runtime';
-import {
-    langfuseModelDefOf,
-    listSpool,
-    probeOtlpEndpoint,
-    pushLangfuseModels,
-    replaySpool,
-    sendTraceBatch,
-} from '@diy-agent/diy2-storage';
+import { prodHomeDir } from '@diy-agent/diy2-runtime';
 
 /** 数据根裁决：与其余本地命令同一条（缺省生产根，与 `diy runs` 一致） */
 function homeOf(home: string | undefined): string {
@@ -44,28 +22,8 @@ function homeOf(home: string | undefined): string {
 export const tracesApi = RpcSchema.group({
     children: {
         traces: RpcSchema.group({
-            desc:
-                'diy 的调用链：看出口状态 / 看某一轮发了什么 / 补发离线批次。' +
-                '\n\n' +
-                '**离线不丢**：开了外部出口（`OTEL_EXPORTER_OTLP_ENDPOINT`）时，发不出去的批次会留在' +
-                '`<home>/log/trace/spool/`；实例启动时会自动补一次，也可以在这里手动补。',
+            desc: 'diy 的调用链：看某一轮发了什么 / 最近与最慢的 span（只读本地文件与实例内存；外送归 dev）',
             children: {
-                status: RpcSchema.unary({
-                    desc: '出口是否开着、推到哪、认证头从哪来、盘上还欠多少批（欠 = 待补发）',
-                    input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
-                    },
-                    output: z.object({
-                        home: z.string(),
-                        otlp: z.string().nullable(),
-                        auth: z.string(),
-                        spoolDir: z.string(),
-                        /** 盘上待补发的批次 */
-                        pending: z.number(),
-                        /** 待补发的字节数 */
-                        bytes: z.number(),
-                    }),
-                }),
                 /**
                  * 「这一轮到底发了什么」（u20）：system 全文 + 逐条消息 + tools + 三段字节。
                  *
@@ -88,11 +46,6 @@ export const tracesApi = RpcSchema.group({
                 }),
                 /**
                  * 看某一轮每一步**发了什么正文**（u76）：正文仓按内容寻址存的那一份。
-                 *
-                 * 与 `inspect` 的分工：`inspect` 读的是 trace 与请求摘要（正文受 4 KB 预算截断，
-                 * 真机 system 57902 B 只看到 3984 B）；这条读**正文仓**，给的是全文的骨架 ——
-                 * 每步各段的字节与 sha、system 的 preamble / help / vars 分节、以及相对上一步变了什么。
-                 * 只读 index + manifest（不解正文），所以一步几十 KB 也只回几十行。
                  */
                 show: RpcSchema.unary({
                     desc:
@@ -109,33 +62,7 @@ export const tracesApi = RpcSchema.group({
                     output: z.any(),
                 }),
                 /**
-                 * 探一次外部出口：**通不通、key 对不对**（发一个空批次，只看它接不接）。
-                 *
-                 * 接云后端时最难受的是「不知道通没通」—— 而「没数据」有四种不同的原因
-                 * （key 错 / 区域错 / 网络不通 / 根本没配）。这条命令把四种分开。
-                 */
-                probe: RpcSchema.unary({
-                    desc: '往算出来的端点发一个空批次，报告通 / 认证没过 / 端点错 / 连不上（不写任何 span）',
-                    input: {
-                        home: z
-                            .string()
-                            .optional()
-                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy；只用来读 logfire.json）' }),
-                    },
-                    output: z.any(),
-                }),
-                /**
-                 * 把 diy2 的模型价目推到 Langfuse，让**花费**能算出来。
-                 *
-                 * Langfuse 的花费 = 它自己的 model definition × 我们上报的 usage。
-                 * 不定价 ⇒ `costDetails` 恒空（界面上有 token 数但没有钱），而手动在
-                 * Settings → Models 里一个个填几十个模型，没人会做。
-                 */
-                /**
                  * 看**内存里**最近的 span（u10）。要连正在跑的实例 —— 那条数据在进程内存里。
-                 *
-                 * 与 `inspect` 的分工：`recent` 回答「刚刚发生了什么」（不用知道 turnId、
-                 * 不用等落盘），`inspect` 回答「某一轮具体发了什么」（全文口径）。
                  */
                 recent: RpcSchema.unary({
                     desc: '从正在跑的实例读内存里最近的 span（不读文件、不等落盘）',
@@ -152,9 +79,6 @@ export const tracesApi = RpcSchema.group({
                 }),
                 /**
                  * 最慢的调用（u35）：把这一轮里所有 span 按耗时降序排，回答「卡在哪」。
-                 *
-                 * 与 `recent` 的分工：那个是「按发生顺序列出」，这个是「按耗时排序」——
-                 * 看「发生了什么」和看「哪里慢」是两个问题，前者有几百条时后者就不够用了。
                  */
                 slow: RpcSchema.unary({
                     desc: '按耗时列出这一轮最慢的几个调用（RPC / 工具 / DB / LLM 混排，带占比）',
@@ -168,81 +92,10 @@ export const tracesApi = RpcSchema.group({
                     },
                     output: z.any(),
                 }),
-                'sync-models': RpcSchema.unary({
-                    desc: '把 diy 目录里的模型价目（USD/1M tokens）推到 Langfuse（每 token 价自动换算）',
-                    input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
-                        'dry-run': z.boolean().optional().cliOption({ desc: '只算不推：打印会发出去的价目' }),
-                    },
-                    output: z.any(),
-                }),
-                replay: RpcSchema.unary({
-                    desc: '把 spool 里的批次按产生顺序补发；成功即删，失败留着下次再试（失败即停）',
-                    input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
-                        endpoint: z
-                            .string()
-                            .optional()
-                            .cliOption({ placeholder: 'url', desc: '覆盖出口（缺省按 OTEL_* 环境变量算）' }),
-                    },
-                    output: z.object({
-                        sent: z.number(),
-                        kept: z.number(),
-                        bytes: z.number(),
-                        error: z.string().nullable(),
-                    }),
-                }),
             },
         }),
     },
 });
-
-interface StatusResult {
-    home: string;
-    /** 第一条出口（老字段；多出口时看 `exports`） */
-    otlp: string | null;
-    auth: string;
-    /**
-     * **全部**出口，各带自己的待补发量。
-     *
-     * 为什么要按出口分开数：每个后端一个 spool 子目录（`spool/<名字>/`），
-     * 一个后端挂了只积压它自己那一份 —— 报一个总数会让人以为「整个观测都堵了」。
-     */
-    exports: { name: string; endpoint: string; auth: string; pending: number; bytes: number }[];
-    spoolDir: string;
-    /** 全部出口的待补发合计 */
-    pending: number;
-    bytes: number;
-}
-
-async function statusOf(home: string | undefined): Promise<StatusResult> {
-    const root = homeOf(home);
-    const spoolDir = join(root, 'log', 'trace', 'spool');
-    const exports = otlpExportsOf({ home: root, env: process.env, signal: 'traces' });
-    const withSpool = await Promise.all(
-        exports.map(async (item) => {
-            // 新布局 `spool/<名字>/`；老的平铺文件（升级前留下的）算进第一条，免得不显示
-            const batches = await listSpool(join(spoolDir, item.name));
-            return {
-                name: item.name,
-                endpoint: item.endpoint,
-                auth: item.authSource,
-                pending: batches.length,
-                bytes: batches.reduce((sum, batch) => sum + batch.bytes, 0),
-            };
-        }),
-    );
-    const legacy = await listSpool(spoolDir);
-    return {
-        home: root,
-        otlp: exports[0]?.endpoint ?? null,
-        auth: exports[0]?.authSource ?? 'none',
-        exports: withSpool,
-        spoolDir,
-        pending: withSpool.reduce((sum, item) => sum + item.pending, 0) + legacy.length,
-        bytes: withSpool.reduce((sum, item) => sum + item.bytes, 0) + legacy.reduce((sum, b) => sum + b.bytes, 0),
-    };
-}
 
 /**
  * handlers（与 `usage` / `runs` 同一形状：schema 只声明**参数与回包**，逻辑在这里）。
@@ -299,7 +152,6 @@ export function renderTurnContent(report: ContentReport): string[] {
 
 export function tracesHandlers(): {
     traces: {
-        status: (req: { input: { home?: string } }) => Promise<StatusResult>;
         inspect: (req: { input: { home?: string; turnId: string; botId?: string } }) => Promise<InspectReport>;
         show: (req: { input: { home?: string; turnId: string; seq?: number } }) => Promise<ContentReport>;
         recent: (req: {
@@ -326,32 +178,10 @@ export function tracesHandlers(): {
             calls: readonly SlowCall[];
             error?: string;
         }>;
-        'sync-models': (req: { input: { home?: string; 'dry-run'?: boolean } }) => Promise<{
-            scanned: number;
-            pushed: number;
-            skipped: number;
-            ok: boolean;
-            verdict: string;
-            problems?: readonly string[];
-        }>;
-        probe: (req: { input: { home?: string } }) => Promise<{
-            endpoint: string;
-            auth: string;
-            status?: number;
-            verdict: string;
-            detail?: string;
-        }>;
-        replay: (req: { input: { home?: string; endpoint?: string } }) => Promise<{
-            sent: number;
-            kept: number;
-            bytes: number;
-            error: string | null;
-        }>;
     };
 } {
     return {
         traces: {
-            status: ({ input }) => statusOf(input.home),
             inspect: async ({ input }) =>
                 inspectTurn({
                     home: homeOf(input.home),
@@ -423,117 +253,6 @@ export function tracesHandlers(): {
                     totalMs: ranked.totalMs,
                     calls: input.limit === undefined ? ranked.calls : ranked.calls.slice(0, Math.max(1, input.limit)),
                 };
-            },
-            async 'sync-models'({ input }) {
-                const home = homeOf(input.home);
-                const creds = langfuseCredsOf(home, process.env);
-                if (creds === undefined) {
-                    return {
-                        scanned: 0,
-                        pushed: 0,
-                        skipped: 0,
-                        ok: false,
-                        verdict: '没配 Langfuse 凭证（`<home>/langfuse.json` 或 LANGFUSE_* 都没有）—— 价格无处可推',
-                    };
-                }
-                // 目录的 `modelId` 正好等于 span 上的 `gen_ai.request.model`
-                // （实测 `deepseek/deepseek-v4.1-flash`）—— Langfuse 就是拿那个值来比的，
-                // 所以这里不能用 `diy2.model.key`（那是 `gh@commandcode/…`，带账号前缀，匹配不上）
-                const entries = loadCatalog(home);
-                const defs = [];
-                let skipped = 0;
-                for (const entry of entries) {
-                    const cost = entry.cost;
-                    if (cost?.input === undefined || cost.output === undefined) {
-                        skipped += 1;
-                        continue;
-                    }
-                    defs.push(
-                        langfuseModelDefOf({
-                            modelKey: entry.modelId,
-                            cost: { input: cost.input, output: cost.output },
-                        }),
-                    );
-                }
-                if (input['dry-run'] === true) {
-                    return {
-                        scanned: defs.length + skipped,
-                        pushed: 0,
-                        skipped,
-                        ok: true,
-                        verdict: `dry-run：会推 ${String(defs.length)} 个模型（示例 ${JSON.stringify(defs[0] ?? null)}）`,
-                    };
-                }
-                const auth = resolveOtlpAuth({ home, env: process.env, signal: 'traces' });
-                const { pushed, problems } = await pushLangfuseModels({
-                    baseUrl: creds.base,
-                    headers: auth.headers,
-                    defs,
-                });
-                return {
-                    scanned: defs.length + skipped,
-                    pushed,
-                    skipped,
-                    ok: problems.length === 0,
-                    verdict:
-                        `推了 ${String(pushed)} 个模型的价目（跳过 ${String(skipped)} 个没价目的）` +
-                        (problems.length === 0 ? '' : `；${String(problems.length)} 个失败`),
-                    ...(problems.length === 0 ? {} : { problems: problems.slice(0, 5) }),
-                };
-            },
-            async probe({ input }) {
-                const home = homeOf(input.home);
-                const endpoint = signalEndpointOf(process.env, 'traces', { home });
-                if (endpoint === undefined) {
-                    return {
-                        endpoint: '',
-                        auth: 'none',
-                        verdict:
-                            '没配外部出口：既没有 OTEL_EXPORTER_OTLP_ENDPOINT，也没有 LANGFUSE_PUBLIC_KEY / SECRET_KEY / BASE_URL，' +
-                            `也没有 <home>/langfuse.json（缺省位置 ${join(home, 'langfuse.json')}）`,
-                    };
-                }
-                const auth = resolveOtlpAuth({ home, env: process.env, signal: 'traces' });
-                return probeOtlpEndpoint({ endpoint, headers: auth.headers, authSource: auth.source });
-            },
-            async replay({ input }) {
-                const home = homeOf(input.home);
-                const exports = otlpExportsOf({ home, env: process.env, signal: 'traces' });
-                if (input.endpoint !== undefined) {
-                    // 显式给一个端点：只补到那里（临时排障用），头仍按优先级链取
-                    const auth = resolveOtlpAuth({ home, env: process.env, signal: 'traces' });
-                    const result = await replaySpool(
-                        join(home, 'log', 'trace', 'spool'),
-                        (body) => sendTraceBatch(input.endpoint as string, auth.headers, body),
-                        (message, detail) =>
-                            process.stderr.write(`[traces] ${message} ${JSON.stringify(detail ?? {})}\n`),
-                    );
-                    return { ...result, error: result.error ?? null };
-                }
-                if (exports.length === 0) {
-                    throw new Error(
-                        '没有出口可补发：配 `OTEL_EXPORTER_OTLP_ENDPOINT` 或 `<home>/langfuse.json`（也可以用 --endpoint 显式给）',
-                    );
-                }
-                // **每个出口补自己那一份**（`spool/<名字>/`）。一个后端恢复不该把别的
-                // 后端的积压也发过来 —— 那会把「谁欠着」这件事弄混。
-                let total = { sent: 0, kept: 0, bytes: 0 };
-                const problems: string[] = [];
-                for (const item of exports) {
-                    const result = await replaySpool(
-                        join(home, 'log', 'trace', 'spool', item.name),
-                        (body) => sendTraceBatch(item.endpoint, item.headers, body),
-                        (message, detail) =>
-                            process.stderr.write(`[traces/${item.name}] ${message} ${JSON.stringify(detail ?? {})}\n`),
-                    );
-                    total = {
-                        sent: total.sent + result.sent,
-                        kept: total.kept + result.kept,
-                        bytes: total.bytes + result.bytes,
-                    };
-                    if (result.error !== undefined) problems.push(`${item.name}: ${result.error}`);
-                }
-                return { ...total, error: problems.length === 0 ? null : problems.join('; ') };
             },
         },
     };

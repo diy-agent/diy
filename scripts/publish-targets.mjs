@@ -35,7 +35,6 @@ export const PUBLISH_TARGETS = [
     'pkgs.ts/core/log',
     'pkgs.ts/core/migration',
     'pkgs.ts/core/rpc',
-    'pkgs.ts/core/service',
     'pkgs.ts/core/sqlite',
     'pkgs.ts/core/template',
     'pkgs.ts/core/time',

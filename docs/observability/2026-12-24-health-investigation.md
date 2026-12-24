@@ -85,3 +85,13 @@
 
 - `footprintOf` 的 `spool` 项原先只 `readdir` 第一层，而 spool 按出口分子目录（`spool/langfuse/<批次>`），
   导致 199 批 844KB 被报成 `0 files / 0 bytes`；现改为递归统计（限深度 4），与 `DATA_BUDGETS.spool=32MB` 对得上。
+
+## 6. 后续（2026-12-24 批 2）
+
+- 用户裁定：外部服务（Langfuse / Bugsink）归 dev，主 app 只写标准 OTel（本地文件 + 标准 `OTEL_EXPORTER_OTLP_*`）。
+  主 app 已删 Langfuse/Logfire 专属凭证读取、spool/熔断/受管服务页与 CLI、前端 Sentry/Bugsink 注入；
+  `~/.diy` 里的 `langfuse.json` / `log/trace/spool` / `monitor` / `services` 已清。
+- FTS contentless 迁移（143 `fts-contentless`）：把三张 FTS5 表的 `*_content` 副本去掉（保留 trigram 索引与触发器），
+  真机副本演练通过（~5 分钟一次性重建）；`~/.diy` 库文件在迁移后可用 `VACUUM` 回收空闲页。
+- 旧格式请求件 `~/.diy/log/request/2026-12-12.*`（457MB）已直接删除。
+- 保留期（`maintenance.json` 的 archiveIdleDays/toolKeepDays）本次未改。

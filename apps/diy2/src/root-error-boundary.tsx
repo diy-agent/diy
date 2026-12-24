@@ -18,7 +18,6 @@ import * as React from 'react';
 
 import { isDomMismatchError } from './lib/dom-forensics';
 import { reportDomIncident } from './lib/dom-incidents';
-import { reportError } from './lib/monitor';
 
 // 判据搬进 lib/dom-forensics（与取证 / 分级同一处）；这里继续导出给老调用方 / 既有单测。
 export { isDomMismatchError }; 
@@ -64,19 +63,9 @@ export class RootErrorBoundary extends React.Component<{ children: React.ReactNo
         if (isDomMismatchError(error)) {
             this.hits.push(Date.now());
             // DOM 不一致：取证 → 分级 →（确认外部干扰才提示用户）+ OTel/指标
-            const incident = reportDomIncident({ error, componentStack: info.componentStack ?? '' });
-            // 来源不明可能是我们自己的 bug：照旧进 Bugsink（Sentry）供 debug；外部干扰不混进去
-            if (incident.attribution !== 'external_interference') {
-                reportError(error, {
-                    boundary: 'root',
-                    attribution: incident.attribution,
-                    source: incident.source,
-                    componentStack: info.componentStack ?? '',
-                });
-            }
+            reportDomIncident({ error, componentStack: info.componentStack ?? '' });
             return;
         }
-        reportError(error, { boundary: 'root', componentStack: info.componentStack ?? '' });
     }
 
     render(): React.ReactNode {

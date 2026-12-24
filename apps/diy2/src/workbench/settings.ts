@@ -47,13 +47,6 @@ export const SETTINGS_SECTIONS = {
      */
     flow: { id: 'flow', label: 'flow 模板', address: addressOf(SETTINGS_PAGE, 'flow') },
     /**
-     * 外部服务（2026-12-12 用户：「这些服务…如何开启关闭管理？UI」）。
-     *
-     * 放设置页而不是单开一页：真正要动它的时刻是「它没跑 / 端口被占了」，
-     * 而人去的地方就是设置页 —— 多一个侧栏入口反而要想「这事该去哪个页面看」。
-     */
-    services: { id: 'services', label: '外部服务', address: addressOf(SETTINGS_PAGE, 'services') },
-    /**
      * 维护任务（#136）：执行内容清理 / 调试产物清理 / 正文仓滚动淘汰这类后台维护活。
      *
      * 放设置页：它们是实例自己的周期行为（开关 / 周期 / 手动起停 / 运行记录），

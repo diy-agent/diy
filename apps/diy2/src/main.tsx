@@ -20,7 +20,6 @@ import { MigrationScreen } from './workbench/MigrationScreen';
 import { DomInterferenceNotice } from './lib/DomInterferenceNotice';
 import { installDomForensics } from './lib/dom-forensics';
 import { configureDomIncidentTelemetry } from './lib/dom-incidents';
-import { initMonitor, monitorConfigOf } from './lib/monitor';
 import { installPinchPan } from './lib/pinch-pan';
 import { GATE_POLL_MS, type GateMode, probeGateMode, watchGateMode } from './lib/migrate-gate';
 
@@ -41,22 +40,6 @@ installPinchPan();
 // 发版 / 重建后旧页面的 lazy chunk 失效（如 mermaid 报 Failed to fetch dynamically
 // imported module）：未被组件接住的那些也自动刷新一次恢复（见 @diy-agent/a2ui 的 staleChunk.ts）
 installStaleChunkGuard();
-
-/**
- * 前端监控（u58）：配置由服务端 `/api/info` 下发（`DIY_SENTRY_DSN` 配了才启用）。
- *
- * 为什么放在 render 之前、且**不 await**：崩溃与未捕获异常要在第一帧就可能发生，
- * 晚一步接入就会漏掉启动期的白屏；而网络慢也不能拖着首屏 —— 拿不到配置就当作没启用。
- */
-void (async () => {
-    try {
-        const res = await fetch('/api/info', { headers: { accept: 'application/json' } });
-        if (!res.ok) return;
-        initMonitor(monitorConfigOf(await res.json()));
-    } catch {
-        // 拿不到配置 = 不启用监控，绝不影响界面
-    }
-})();
 
 // dev 专用：`?mock=1` 时把传输换成内存实现 —— 无后端、无模型也能看见工具行 /
 // 作业卡片 / 待答卡 / 错误条（它们不来自文本，真实模型不便宜也不可控）。
