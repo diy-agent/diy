@@ -200,6 +200,8 @@ export {
 } from './store';
 export { useHasDraft } from './drafts';
 export { DraftBadge, PendingAskBadge, UnreadBadge } from './components/StatusBadges';
+export { EdgeHandle } from './components/EdgeHandle';
+export type { EdgeHandleProps } from './components/EdgeHandle';
 
 // ── 扩展点（依赖倒置的「端口」）：围栏渲染器 ──────────────────
 //

@@ -11,6 +11,7 @@ import type { NavContext, NavHost } from '../nav';
 import { NAV_SOURCES } from '../nav/index';
 import { useAddress } from '../store';
 import { Button } from '@diy-agent/ui-shadcn';
+import { EdgeHandle } from './EdgeHandle';
 
 // ── 侧栏宽度（用户：项目导航和聊天之间要能拖）───────────────────────────────
 //
@@ -184,8 +185,8 @@ export function Sidebar({
             // 手柄盖在 border 上，视觉上就是「这条线能拖」。
             className={
                 float
-                    ? 'relative h-full shrink-0'
-                    : `relative flex flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground ${own ? 'shrink-0' : 'min-w-0'} ${resizing ? '' : 'transition-[width] duration-200'}`
+                    ? 'group relative h-full shrink-0'
+                    : `group relative flex flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground ${own ? 'shrink-0' : 'min-w-0'} ${resizing ? '' : 'transition-[width] duration-200'}`
             }
             style={float ? { width: SIDEBAR_RAIL_W } : own ? { width: sideWidth } : undefined}
             data-sidebar-width={own ? sideWidth : undefined}
@@ -287,6 +288,17 @@ export function Sidebar({
                     />
                 )}
             </div>
+            {/* 边缘把手（批 26 u67）：点击展开/缩回，沿边缘上下拖拉，悬停/靠近不透明 */}
+            <EdgeHandle
+                side="left"
+                storageKey="sidebar"
+                data-agent-id="sidebar.handle"
+                expanded={expanded}
+                onToggle={() => {
+                    if (hoverable) setHovered((value) => !value);
+                    else onToggle();
+                }}
+            />
         </aside>
     );
 }

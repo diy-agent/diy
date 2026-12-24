@@ -33,6 +33,7 @@ vi.mock('@diy-agent/entity-chat', () => ({
     ),
     UnreadBadge: ({ count }: { count: number }) => <span aria-label="有未读消息">{count}</span>,
     DraftBadge: () => <span aria-label="有未提交的草稿" />,
+    EdgeHandle: () => null,
     useRunningOf: () => state.running,
     useBrokenOf: () => state.broken,
     useUnreadOf: () => state.unread,
@@ -98,5 +99,21 @@ describe('浮动球头像状态（与任务图标一致）', () => {
         expect(ball.querySelector('[aria-label="有提问等你回答"]')).not.toBeNull();
         expect(ball.querySelector('[aria-label="有未读消息"]')?.textContent).toBe('3');
         expect(ball.querySelector('[aria-label="有未提交的草稿"]')).not.toBeNull();
+    });
+
+    it('浮动头像球：点一下展开面板，再点折叠（窄栏 28px 收起）', async () => {
+        await renderBall();
+        const rootOf = (): HTMLElement | null => container.querySelector('[data-page-assistant-root]');
+        expect(rootOf()?.hasAttribute('data-docked-collapsed')).toBe(true);
+        const floatBall = container.querySelector<HTMLButtonElement>('[data-agent-id="page-assistant.ball"]');
+        expect(floatBall).not.toBeNull();
+        await act(async () => {
+            floatBall?.click();
+        });
+        expect(rootOf()?.hasAttribute('data-docked-collapsed')).toBe(false);
+        await act(async () => {
+            floatBall?.click();
+        });
+        expect(rootOf()?.hasAttribute('data-docked-collapsed')).toBe(true);
     });
 });

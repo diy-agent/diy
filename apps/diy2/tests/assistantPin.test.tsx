@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// assistantPin.test.tsx —— 页面助手形态（float / docked）与自动收缩偏好。
+// assistantPin.test.tsx —— 页面助手 dock 导航态（pinned / hover-float）与面板开合偏好。
 //
-// 批 26：drawer + dock 合并成 docked（旧值读回来迁移成 docked）；pin 按钮改作自动收缩开关。
+// 批 26：面板只留 dock 态；pin = 固定 ⇄ 悬浮（同左侧导航栏）；开合跨重挂记住（缺省收起）。
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -29,53 +29,50 @@ afterEach(() => {
     container.remove();
 });
 
-/** 挂一个探针组件，读两态（用动态 import 拿一份新加载的模块状态） */
 async function probe(): Promise<{
-    setAssistantPin: (next: 'float' | 'docked') => void;
-    setAssistantAutoCollapse: (next: boolean) => void;
-    state: () => { pin: string; autoCollapse: boolean };
+    setAssistantNavMode: (next: 'pinned' | 'hover-float') => void;
+    setAssistantPanelOpen: (next: boolean) => void;
+    state: () => { mode: string; open: boolean };
 }> {
     const m = await import('../src/workbench/assistantPin');
-    let state = { pin: '', autoCollapse: false };
+    let state = { mode: '', open: false };
     function Probe(): null {
-        state = { pin: m.useAssistantPin(), autoCollapse: m.useAssistantAutoCollapse() };
+        state = { mode: m.useAssistantNavMode(), open: m.useAssistantPanelOpen() };
         return null;
     }
     await act(async () => {
         root.render(<Probe />);
     });
     return {
-        setAssistantPin: m.setAssistantPin,
-        setAssistantAutoCollapse: m.setAssistantAutoCollapse,
+        setAssistantNavMode: m.setAssistantNavMode,
+        setAssistantPanelOpen: m.setAssistantPanelOpen,
         state: () => state,
     };
 }
 
-describe('assistantPin：形态与自动收缩', () => {
-    it('缺省 float + 自动收缩关；切 docked / 开自动收缩后刷新仍记得', async () => {
+describe('assistantPin：dock 导航态与面板开合', () => {
+    it('缺省 pinned + 收起；切 hover-float / 展开后刷新仍记得', async () => {
         const p = await probe();
-        expect(p.state()).toEqual({ pin: 'float', autoCollapse: false });
+        expect(p.state()).toEqual({ mode: 'pinned', open: false });
 
         await act(async () => {
-            p.setAssistantPin('docked');
-            p.setAssistantAutoCollapse(true);
+            p.setAssistantNavMode('hover-float');
+            p.setAssistantPanelOpen(true);
         });
-        expect(p.state()).toEqual({ pin: 'docked', autoCollapse: true });
+        expect(p.state()).toEqual({ mode: 'hover-float', open: true });
 
         vi.resetModules();
         const again = await probe();
-        expect(again.state()).toEqual({ pin: 'docked', autoCollapse: true });
+        expect(again.state()).toEqual({ mode: 'hover-float', open: true });
     });
 
-    it('旧值 drawer / dock 读回来迁移成 docked', async () => {
-        localStorage.setItem('diy2:page-assistant.pin', 'drawer');
+    it('旧 pin 值迁移：旧 float → hover-float；旧 docked / drawer / dock → pinned', async () => {
+        localStorage.setItem('diy2:page-assistant.nav-mode', 'float');
         vi.resetModules();
-        const p = await probe();
-        expect(p.state().pin).toBe('docked');
+        expect((await probe()).state().mode).toBe('hover-float');
 
-        localStorage.setItem('diy2:page-assistant.pin', 'dock');
+        localStorage.setItem('diy2:page-assistant.nav-mode', 'docked');
         vi.resetModules();
-        const q = await probe();
-        expect(q.state().pin).toBe('docked');
+        expect((await probe()).state().mode).toBe('pinned');
     });
 });

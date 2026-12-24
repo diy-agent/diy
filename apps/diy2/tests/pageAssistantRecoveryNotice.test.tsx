@@ -36,6 +36,7 @@ vi.mock('@diy-agent/entity-chat', () => ({
     PendingAskBadge: () => null,
     UnreadBadge: () => null,
     DraftBadge: () => null,
+    EdgeHandle: () => null,
     useRunningOf: () => 0,
     useBrokenOf: () => 0,
     useUnreadOf: () => 0,
@@ -100,25 +101,29 @@ describe('恢复提示清单：页面助手', () => {
         expect(assistantOpenSignalOf()).toBe(1);
     });
 
-    it('黏合态：收缩也占右侧窄栏（不是浮动球）；收到展开信号从窄栏展开', async () => {
-        const { setAssistantPin, requestOpenAssistant } = await import('../src/workbench/assistantPin');
+    it('dock 面板：缺省收成 28px 窄栏；点栏顶头像展开/再点折叠；展开信号从窄栏展开', async () => {
+        const { requestOpenAssistant } = await import('../src/workbench/assistantPin');
         const { PageAssistant } = await import('../src/workbench/PageAssistant');
-        await act(async () => {
-            setAssistantPin('docked');
-        });
         await act(async () => {
             root.render(<PageAssistant />);
         });
         const rootOf = (): HTMLElement | null => container.querySelector('[data-page-assistant-root]');
-        // 展开态：右侧 aside（flex 兄弟，占布局）
         expect(rootOf()?.tagName).toBe('ASIDE');
-        const collapse = container.querySelector<HTMLButtonElement>('button[data-agent-id="page-assistant.toggle"]');
-        await act(async () => {
-            collapse?.click();
-        });
-        // 收缩态仍占窄栏（aside 宽度 = rail），不是浮动头像球
+        // 缺省收起：右侧 28px 窄栏（不是浮动球）
         expect(rootOf()?.hasAttribute('data-docked-collapsed')).toBe(true);
         expect(rootOf()?.style.width).toBe('28px');
+        const toggle = (): HTMLButtonElement | null =>
+            container.querySelector<HTMLButtonElement>('[data-agent-id="page-assistant.toggle"]');
+        await act(async () => {
+            toggle()?.click();
+        });
+        // 固定态展开：占宽（主区让宽），不是浮层
+        expect(rootOf()?.hasAttribute('data-docked-collapsed')).toBe(false);
+        expect(rootOf()?.style.width).toBe('384px');
+        await act(async () => {
+            toggle()?.click();
+        });
+        expect(rootOf()?.hasAttribute('data-docked-collapsed')).toBe(true);
 
         await act(async () => {
             requestOpenAssistant();
@@ -126,12 +131,9 @@ describe('恢复提示清单：页面助手', () => {
         expect(rootOf()?.hasAttribute('data-docked-collapsed')).toBe(false);
     });
 
-    it('黏合态收到展开信号给可见反馈（不默默无反应）', async () => {
-        const { setAssistantPin, requestOpenAssistant } = await import('../src/workbench/assistantPin');
+    it('dock 面板收到展开信号给可见反馈（不默默无反应）', async () => {
+        const { requestOpenAssistant } = await import('../src/workbench/assistantPin');
         const { PageAssistant } = await import('../src/workbench/PageAssistant');
-        await act(async () => {
-            setAssistantPin('docked');
-        });
         await act(async () => {
             root.render(<PageAssistant />);
         });
