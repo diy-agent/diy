@@ -19,7 +19,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { batchFlowView, type BatchFlowFacts, type FlowsConfig } from '@diy-agent/protocol';
+import { batchFlowView, type BatchFlowState, type FlowCatalog } from '@diy-agent/protocol';
 
 /** 三档开关（各自独立） */
 export interface RemindMode {
@@ -232,18 +232,18 @@ export interface RemindState {
  * 待验收 = flow 已走完。返回批号 + 当前步标题（hint 里点名）。
  */
 export function flowPendingOf(
-    batches: ReadonlyArray<BatchFlowFacts & { readonly id: string; readonly status?: string }>,
-    flows: FlowsConfig | undefined,
+    batches: ReadonlyArray<{ readonly id: string; readonly status?: string; readonly flow?: BatchFlowState | null }>,
+    catalog: FlowCatalog | undefined,
+    taskFlowId: string | null | undefined,
 ): Array<{ id: string; step: string }> {
     const out: Array<{ id: string; step: string }> = [];
     for (const batch of batches) {
         if (batch.status !== 'in_progress') continue;
-        const view = batchFlowView(flows, batch);
+        const view = batchFlowView(catalog, taskFlowId, batch.flow);
         if (view.flow === null || view.done) continue;
-        const step =
-            view.current === null
-                ? ''
-                : (view.steps.find((item) => item.id === view.current)?.title ?? view.current);
+        const step = view.assess
+            ? '待评估（换流 / 模板改版后要先评估当前阶段）'
+            : (view.steps.find((item) => item.id === view.current)?.title ?? view.current ?? '');
         out.push({ id: batch.id, step });
     }
     return out;
@@ -277,8 +277,8 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
     const flowPending = state.flowPending ?? [];
     if (flowPending.length > 0)
         return (
-            `批 ${flowPending.map((item) => `${item.id}（flow 还没走完，当前步：${item.step}）`).join('、')} —— ` +
-            'flow 没走完不算待验收：按对应步骤的 hint 做完后用 `batch({ action: "step", batch, step })` 把当前步标完成（要回退用 `action: "reject"`）；flow 全走完才轮到人验收' +
+            `批 ${flowPending.map((item) => `${item.id}（flow 还没走完，当前阶段：${item.step}）`).join('、')} —— ` +
+            'flow 没走完不算待验收：按当前阶段的 hint 做完后 `batch({ action: "advance", batch })` 推进到下一阶段（不做的阶段用 `action: "skip"` 跳过；退回到更早阶段用 `action: "reject", to`；待评估先用 `action: "assess", to` 选阶段）；flow 走完（current 为 null）才轮到人验收' +
             (state.openCount > 0
                 ? `；另外还有 ${String(state.openCount)} 条 open 需求做完立刻 requirement_upsert 标 done`
                 : '')

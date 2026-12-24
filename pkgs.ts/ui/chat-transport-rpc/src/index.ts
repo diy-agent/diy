@@ -30,11 +30,11 @@ import type {
     ActivityFrame,
     AttachmentRef,
     BatchFlowView,
-    BatchTypeDef,
     Bot,
     BotRow,
+    FlowCatalog,
     FlowDef,
-    FlowsConfig,
+    FlowEventRecord,
     JobRunRow,
     ModelCatalogSnapshot,
     ModelConfigSnapshot,
@@ -289,9 +289,7 @@ export interface RequirementBatchView {
     id: string;
     /** 这批的一句话 */
     title: string;
-    /** 批次类型 id（`flows.json` 的 types；缺省 / null = 未设 → 无 flow） */
-    type?: string | null;
-    /** 派生的 flow 视图（类型 + 步骤 + 当前步 + done；无 flow = null） */
+    /** 派生的 flow 视图（task.flowId + 批上的 current → 步骤 done/current/pending；无 flow = null） */
     flowView?: BatchFlowView | null;
     /** 这一批是哪几条 requirement：**有序 = 做的顺序** */
     requirements: string[];
@@ -528,6 +526,8 @@ export class RpcChatClient implements ChatClient {
             id: string;
             title?: string;
             status?: 'open' | 'closed';
+            /** 批 24：启用工作 / 换流（flow id）；null = 关闭工作（普通聊天） */
+            flowId?: string | null;
             data?: Record<string, unknown>;
         }): Promise<Chat> => this.call('tasks.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('tasks.remove', { id }),
@@ -535,8 +535,9 @@ export class RpcChatClient implements ChatClient {
 
     /** 项目的增删改（同上） */
     readonly projects = {
-        create: (input: { name: string; dir?: string }): Promise<Chat> => this.call('projects.create', input),
-        update: (input: { id: string; name?: string; data?: Record<string, unknown> }): Promise<Chat> =>
+        create: (input: { name: string; dir?: string; workFormId?: string }): Promise<Chat> =>
+            this.call('projects.create', input),
+        update: (input: { id: string; name?: string; workFormId?: string; data?: Record<string, unknown> }): Promise<Chat> =>
             this.call('projects.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('projects.remove', { id }),
     };
@@ -815,7 +816,6 @@ export class RpcChatClient implements ChatClient {
                 input: {
                     batchId?: string;
                     title?: string;
-                    type?: string | null;
                     requirements?: string[];
                     plan?: string;
                     todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
@@ -860,7 +860,6 @@ export class RpcChatClient implements ChatClient {
             input: {
                 batch?: string;
                 title?: string;
-                type?: string | null;
                 requirements?: string[];
                 plan?: string;
                 todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
@@ -869,7 +868,16 @@ export class RpcChatClient implements ChatClient {
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('batches.upsert', { id, ...input }),
         accept: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
             this.call('batches.accept', { id, batch }),
-        /** 人打回（批 22 / u68）：把 flow 打回到 `to` 步骤（该步及之后的勾级联清掉，留打回记录） */
+        /** 推进当前阶段（批 24；末阶段 → 走完 current=null） */
+        advance: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+            this.call('batches.advance', { id, batch }),
+        /** 跳过当前阶段（这步不做） */
+        skip: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+            this.call('batches.skip', { id, batch }),
+        /** 待评估 → 选一个阶段 */
+        assess: (id: string, batch: string, to: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+            this.call('batches.assess', { id, batch, to }),
+        /** 打回到更早的阶段（只能往回；记一条 reject 执行事件） */
         reject: (
             id: string,
             batch: string,
@@ -877,6 +885,9 @@ export class RpcChatClient implements ChatClient {
             reason?: string,
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.reject', { id, batch, to, ...(reason === undefined ? {} : { reason }) }),
+        /** 执行事件（只追加历史；可按批筛） */
+        events: (id: string, batch?: string): Promise<{ events: FlowEventRecord[] }> =>
+            this.call('batches.events', { id, ...(batch === undefined ? {} : { batch }) }),
         close: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.close', { id, batch }),
         /** 恢复取消的批（重新打开；成员还在） */
@@ -892,24 +903,22 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
-     * flow 模板 / 批次类型（全局配置 `<home>/flows.json`）：每个写方法都回整张配置。
+     * 工作形式 + 工作流（全局配置 `<home>/flow/`，批 24）：每个写方法都回整张配置。
      */
     readonly flows = {
-        list: (): Promise<FlowsConfig> => this.call('flows.list', {}),
+        list: (): Promise<FlowCatalog> => this.call('flows.list', {}),
+        saveWorkForm: (input: { id?: string; name: string }): Promise<FlowCatalog & { workForm: { id: string; name: string } }> =>
+            this.call('flows.saveWorkForm', input),
+        removeWorkForm: (id: string): Promise<FlowCatalog> => this.call('flows.removeWorkForm', { id }),
         saveFlow: (input: {
             id?: string;
             name: string;
-            scope: string;
+            formId: string;
             steps: Array<{ id: string; title: string; hint?: string }>;
-        }): Promise<FlowsConfig & { flow: FlowDef }> => this.call('flows.saveFlow', input),
-        removeFlow: (id: string): Promise<FlowsConfig> => this.call('flows.removeFlow', { id }),
-        resetFlow: (id: string): Promise<FlowsConfig> => this.call('flows.resetFlow', { id }),
-        saveType: (input: {
-            id?: string;
-            name: string;
-            flowId: string | null;
-        }): Promise<FlowsConfig & { type: BatchTypeDef }> => this.call('flows.saveType', input),
-        removeType: (id: string): Promise<FlowsConfig> => this.call('flows.removeType', { id }),
+        }): Promise<FlowCatalog & { flow: FlowDef }> => this.call('flows.saveFlow', input),
+        archiveFlow: (id: string): Promise<FlowCatalog> => this.call('flows.archiveFlow', { id }),
+        unarchiveFlow: (id: string): Promise<FlowCatalog> => this.call('flows.unarchiveFlow', { id }),
+        resetFlow: (id: string): Promise<FlowCatalog> => this.call('flows.resetFlow', { id }),
     };
 
     /**

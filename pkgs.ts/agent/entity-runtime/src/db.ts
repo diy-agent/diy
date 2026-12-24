@@ -11,7 +11,7 @@
 
 import { defaultBotTraitsOf } from './bot-defaults.js';
 import { DEFAULT_SLOW_DB_MS } from './db-tracing.js';
-import { eventScopeOf, type FlowsConfig } from '@diy-agent/protocol';
+import { eventScopeOf, type FlowCatalog, type FlowEventRecord, type FlowMove } from '@diy-agent/protocol';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 
 /** 日志句柄：业务包只碰 OTel 接口（装配层装了 provider 才落地：jsonl + 终端行 + OTLP） */
@@ -399,6 +399,7 @@ export type CoreStore = Pick<
     | 'putAsk'
     | 'saveChat'
     | 'saveSettlement'
+    | 'taskOf'
     | 'seqOf'
     | 'sessionJournal'
     | 'setDelivery'
@@ -513,7 +514,23 @@ export interface Store {
      *
      * 关单条仍走人的 `requirement_upsert`/`requirements.accept` —— 收批只是把「点 N 次」变成「点 1 次」。
      */
-    acceptBatch(taskId: string, batchId?: string, flows?: FlowsConfig | null): { batch: BatchRecord; closed: string[] };
+    acceptBatch(
+        taskId: string,
+        batchId?: string,
+        flow?: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
+    ): { batch: BatchRecord; closed: string[] };
+    /** 追加一条执行事件（`work_flow_events`，批 24；只追加历史，不作闸门） */
+    appendFlowEvent(event: FlowEventRecord): void;
+    /** 某任务的执行事件（按时间正序；可按批筛） */
+    listFlowEvents(taskId: string, batchId?: string): FlowEventRecord[];
+    /** 阶段动作（advance / skip / reject / assess）：改 current + 追加事件 */
+    moveBatchFlow(
+        taskId: string,
+        batchId: string,
+        action: FlowMove,
+        opts: { target?: string; reason?: string; by?: 'human' | 'bot' },
+        ctx: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
+    ): BatchRecord;
     /**
      * 人写一条修改要求（2026-12-13 用户裁：只挂在批次上，永远对整批）。
      * 写手只有人；bot 只能 `replyBatchNote` 盖章。
@@ -965,7 +982,8 @@ function chatToTask(chat: Chat): TaskInput {
         closedAt: typeof closedAt === 'number' ? closedAt : null,
         // 非正数 / 非数一律当没置顶（与 UI 侧 `pinnedAtOf` 同一判据，手改库也不会多出脏行）
         pinnedAt: typeof pinnedAt === 'number' && pinnedAt > 0 ? pinnedAt : null,
-        // 老 chats 里没有「聚焦」这个概念：搬家时一律没有（065 会把老库的 doing 折成聚焦）
+        // 批 24：task 级工作流（null = 普通聊天 / 未启用工作）
+        flowId: typeof chat.data['flowId'] === 'string' && chat.data['flowId'] !== '' ? chat.data['flowId'] : null,
     };
 }
 
@@ -974,6 +992,11 @@ function chatToProject(chat: Chat): ProjectInput {
         id: chat.id,
         name: dataText(chat, 'name'),
         dir: dataText(chat, 'dir') || null,
+        // 批 24：项目选一种工作形式
+        workFormId:
+            typeof chat.data['workFormId'] === 'string' && chat.data['workFormId'] !== ''
+                ? chat.data['workFormId']
+                : null,
     };
 }
 
@@ -986,6 +1009,8 @@ function taskToChat(task: TaskRecord, botId: string, taskDir?: string): Chat {
     if (task.dir !== null) data['dir'] = task.dir;
     if (task.closedAt !== null) data['closedAt'] = task.closedAt;
     if (task.pinnedAt !== null) data['pinnedAt'] = task.pinnedAt;
+    // 批 24：task 级工作流（有值才写；null = 普通聊天）
+    if (task.flowId !== undefined && task.flowId !== null) data['flowId'] = task.flowId;
     // 容器名跟着容器走：任务的标题就在 data.title（Chat 本身没有 name）
     data['title'] = task.title;
     // 只读：产物目录由创建日派生（不落库、不参与保存）
@@ -996,6 +1021,7 @@ function taskToChat(task: TaskRecord, botId: string, taskDir?: string): Chat {
 function projectToChat(project: ProjectRecord, botId: string): Chat {
     const data: Record<string, unknown> = { name: project.name };
     if (project.dir !== null) data['dir'] = project.dir;
+    if (project.workFormId !== undefined && project.workFormId !== null) data['workFormId'] = project.workFormId;
     return { id: project.id, type: 'project', data, botId };
 }
 
@@ -3131,8 +3157,27 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         saveBatch(input: BatchInput): BatchRecord {
             return writeBatch(input);
         },
-        acceptBatch(taskId: string, batchId?: string, flows?: FlowsConfig | null): { batch: BatchRecord; closed: string[] } {
-            return acceptBatchRequirements(taskId, batchId, flows);
+        acceptBatch(
+            taskId: string,
+            batchId?: string,
+            flow?: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
+        ): { batch: BatchRecord; closed: string[] } {
+            return acceptBatchRequirements(taskId, batchId, flow);
+        },
+        appendFlowEvent(event: FlowEventRecord): void {
+            requirementStore.appendFlowEvent(event);
+        },
+        listFlowEvents(taskId: string, batchId?: string): FlowEventRecord[] {
+            return requirementStore.listFlowEvents(taskId, batchId);
+        },
+        moveBatchFlow(
+            taskId: string,
+            batchId: string,
+            action: FlowMove,
+            opts: { target?: string; reason?: string; by?: 'human' | 'bot' },
+            ctx: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
+        ): BatchRecord {
+            return requirementStore.moveBatchFlow(taskId, batchId, action, opts, ctx);
         },
         annotateBatchNote(taskId: string, text: string, batchId?: string): BatchRecord {
             return annotateBatchNoteRow(taskId, text, batchId);

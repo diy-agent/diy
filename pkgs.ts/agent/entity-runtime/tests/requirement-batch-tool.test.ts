@@ -69,13 +69,14 @@ describe('batch 工具', () => {
             inputSchema: { shape: { action: { options: string[] } } };
         };
         expect(batch.inputSchema.shape.action.options.sort()).toEqual([
+            'advance',
+            'assess',
             'close',
             'create',
             'reject',
             'reply',
             'restore',
             'skip',
-            'step',
             'update',
         ]);
         const names = Object.keys(tools).filter((name) => name.includes('batch'));
