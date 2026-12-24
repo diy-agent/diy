@@ -475,7 +475,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                 <div className="flex min-h-0 min-w-0 flex-1 gap-3">
                     {/* 左列：工作规范 */}
                     <div className="flex h-full min-h-0 w-52 shrink-0 flex-col gap-2 overflow-auto">
-                        <Card className="flex min-w-0 flex-col gap-1 p-2">
+                        <Card className="flex min-w-0 shrink-0 flex-col gap-1 p-2">
                             <div className="px-1 text-xs font-medium text-muted-foreground">工作规范</div>
                             {specs.map((spec) => (
                                 <button
@@ -514,7 +514,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                 </Button>
                             </div>
                         </Card>
-                        <Card className="flex min-w-0 flex-col gap-1 p-2 text-xs">
+                        <Card className="flex min-w-0 shrink-0 flex-col gap-1 p-2 text-xs">
                             <div className="px-1 font-medium text-muted-foreground">全局默认审批挡</div>
                             <div className="flex items-center gap-1 px-1">
                                 <Button
@@ -545,7 +545,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                     {/* 右侧主区 */}
                     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
                         {/* 规范编辑 */}
-                        <Card className="flex min-w-0 flex-col gap-2 p-3">
+                        <Card className="flex min-w-0 shrink-0 flex-col gap-2 p-3">
                             <div className="flex min-w-0 items-center gap-2">
                                 <span className="w-16 shrink-0 text-xs text-muted-foreground">规范</span>
                                 <Input
@@ -598,7 +598,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                         </Card>
 
                         {/* 工作流编辑 */}
-                        <Card className="flex min-w-0 flex-col gap-3 p-3">
+                        <Card className="flex min-w-0 shrink-0 flex-col gap-3 p-3">
                             <div className="flex min-w-0 flex-wrap items-center gap-1">
                                 <span className="mr-1 text-xs text-muted-foreground">工作流</span>
                                 {flows.map((flow) => (
@@ -798,7 +798,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                         </Card>
 
                         {/* 项目 → 规范 */}
-                        <Card className="flex min-w-0 flex-col gap-2 p-3">
+                        <Card className="flex min-w-0 shrink-0 flex-col gap-2 p-3">
                             <div className="text-xs font-medium text-muted-foreground">项目的工作规范</div>
                             {projects.length === 0 ? (
                                 <div className="text-xs text-muted-foreground">还没有项目</div>
