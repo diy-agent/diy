@@ -1,6 +1,6 @@
 // flow-backfill.ts —— 批 24 一次性回填（迁移 144-task-flow 之后、批次类型退役）：
 //
-//   ① 项目 work_form_id 为空 → 用推导出的那份工作形式（没有 flow 的 → catalog 第一个工作形式）；
+//   ① 项目 work_spec_id 为空 → 用推导出的那份工作规范（没有 flow 的 → 默认演示规范）；
 //   ② 任务 flow_id 为空 → 取最近一条**非 chat** 批的 type，按旧 `<home>/flows.json`（或 .bak）的 types 映射到 flowId
 //      （映射不到 = 保留普通聊天；不回退到更早批）；
 //   ③ 有 flow 的任务的批：旧打勾态 `{steps:{...}}` → `{ current }`（第一个既未 done 又未 skipped 的阶段；
@@ -85,11 +85,11 @@ export async function backfillFlowTaskLevel(
         result.ran = true;
         const legacyRaw: LegacyFlowsConfig | undefined = await readLegacyFlows(opts.home);
         const typeMap = legacyRaw === undefined ? new Map<string, string | null>() : legacyTypeToFlowMap(legacyRaw);
-        const defaultForm = catalog.workForms[0]?.id ?? null;
+        const defaultSpec = catalog.specs.find((spec) => spec.builtin === true)?.id ?? catalog.specs[0]?.id ?? null;
 
-        const projects = (await db.prepare('SELECT id, work_form_id AS form FROM work_projects').all()) as Row[];
-        const projectFormById = new Map<string, string | null>(
-            projects.map((row) => [String(row['id']), row['form'] === null || row['form'] === undefined ? null : String(row['form'])]),
+        const projects = (await db.prepare('SELECT id, work_spec_id AS spec FROM work_projects').all()) as Row[];
+        const projectSpecById = new Map<string, string | null>(
+            projects.map((row) => [String(row['id']), row['spec'] === null || row['spec'] === undefined ? null : String(row['spec'])]),
         );
 
         const tasks = (await db.prepare('SELECT id, project_id AS project, flow_id AS flow FROM work_tasks').all()) as Row[];
@@ -115,14 +115,14 @@ export async function backfillFlowTaskLevel(
             if (flowId !== null) {
                 result.tasksWithFlow += 1;
                 await db.prepare('UPDATE work_tasks SET flow_id = ? WHERE id = ? AND flow_id IS NULL').run(flowId, taskId);
-                // 项目的工作形式跟 task 的 flow 走（多个 task 推导出不同形式时保留先到的那个；冲突数见返回值外的报告）
+                // 项目的工作规范跟 task 的 flow 走（含该流的第一个规范；没有则默认规范）
                 const projectId = String(task['project'] ?? '');
-                const formId = catalog.flows.find((flow) => flow.id === flowId)?.formId ?? defaultForm;
-                if (formId !== null && projectFormById.get(projectId) === null) {
-                    projectFormById.set(projectId, formId);
+                const specId = catalog.specs.find((spec) => spec.flows.includes(flowId))?.id ?? defaultSpec;
+                if (specId !== null && projectSpecById.get(projectId) === null) {
+                    projectSpecById.set(projectId, specId);
                     await db
-                        .prepare('UPDATE work_projects SET work_form_id = ? WHERE id = ?')
-                        .run(formId, projectId);
+                        .prepare('UPDATE work_projects SET work_spec_id = ? WHERE id = ?')
+                        .run(specId, projectId);
                 }
             }
             const flowDef = flowId === null ? undefined : catalog.flows.find((flow) => flow.id === flowId);
@@ -154,11 +154,11 @@ export async function backfillFlowTaskLevel(
                     .run(JSON.stringify({ current }), taskId, String(row['id']));
             }
         }
-        // 没被任何 task 推到的项目：默认第一个工作形式
-        if (defaultForm !== null) {
-            for (const [projectId, form] of projectFormById) {
-                if (form !== null) continue;
-                await db.prepare('UPDATE work_projects SET work_form_id = ? WHERE id = ?').run(defaultForm, projectId);
+        // 没被任何 task 推到的项目：默认演示规范
+        if (defaultSpec !== null) {
+            for (const [projectId, specId] of projectSpecById) {
+                if (specId !== null) continue;
+                await db.prepare('UPDATE work_projects SET work_spec_id = ? WHERE id = ?').run(defaultSpec, projectId);
             }
         }
         await db.prepare('INSERT OR REPLACE INTO work_backfill (id, at) VALUES (?, ?)').run(MARKER_ID, Date.now());

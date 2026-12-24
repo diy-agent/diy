@@ -6,7 +6,7 @@
 //     建批与需求分开 —— 新批由 `batch({ action: "create" })` 显式建）；
 //   · 查询也能一次多条（`requirement_get({ ids })` / 按批取）。
 //
-// 需求只有 `requirement`（需求全文）+ `status`：`open` → `done`（**bot 标注完成**）→ `closed`（**人验收**）。
+// 需求只有 `requirement`（需求全文）+ `status`：`open` → `done`（**bot 标注完成**）→ `closed`（验收收批时关：自动挡 bot / 人参与挡人点）。
 // 做法 / 步骤 / todos 是批次上的内部记录（`batch` 工具）—— 不写进需求。
 //
 // 与 journal 的分工（用户 2026-11-24 裁）：需求变更走事件（`task.requirement.*`）不进 journal ——
@@ -57,12 +57,12 @@ export const ACCOUNT_FLOW = [
     '1. `batch({ action: "create", title })` —— 先显式建一批（**不会自动建批**）；',
     '2. `requirement_upsert({ batch, items })` —— 落「要做成哪些东西」：一条 = 一件能被验收的产出，**batch 必填**；',
     '3. 做活时每做完一条**立刻** `requirement_upsert({ items: [{ id, status: "done" }] })` 标完成（可一次多条）——',
-    '   **需求勾选只有 AI 能做，人界面没有打勾按钮，人只写修改要求（notes）和点验收**；没标 done = 人无法验收；',
+    '   **需求勾选只有 AI 能做，人界面没有打勾按钮，人只写修改要求（notes）+ 打回**；',
     '   批的 `plan` / `todos` 是你自己的内部记录（`batch update`）；',
-    '   任务启用工作（有 flow）时，批的 flow **只记当前阶段**（current）：做完当前阶段用 `batch({ action: "advance", batch })` 推进到下一阶段；不做这步用 `batch({ action: "skip", batch })`；退回到更早阶段用 `batch({ action: "reject", batch, to, reason? })`（只能往回）；待评估（换流 / 模板改版后）先 `batch({ action: "assess", batch, to })` 选阶段；阶段有 hint 告诉你要做到什么；**flow 没走完不算待验收**（批状态是进行中，验收闸要求 current 走完为 null）。',
-    '4. 批里需求全标 done **且 flow 走完（无 flow 的批跳过）**后，在正文明确说一句「批 N 等你验收」—— **验收是人点的**（人可写修改要求；',
-    '   你改完用 `batch({ action: "reply", noteId, reply })` 盖章）；没标 done / flow 没收完前不要说「等你验收」。',
-    '5. 批状态是**派生的**（未开始 / 进行中 / 待验收 / 已收：需求全 done 且 flow 走完才待验收）：没有手工「开始」动作，多条批可同时进行中；普通聊天（任务未启用工作）不显示账本、不能建批。',
+    '   任务处于**工作流态**（选了 flow）时，批的 flow **只记当前阶段**（current）：做完当前阶段用 `batch({ action: "advance", batch })` 推进到下一阶段；不做这步用 `batch({ action: "skip", batch })`；退回到更早阶段用 `batch({ action: "reject", batch, to, reason? })`（只能往回）；待评估（换流 / 模板改版后）先 `batch({ action: "assess", batch, to })` 选阶段；阶段有 hint 告诉你要做到什么；**flow 没走完不算待验收**（批状态是进行中，验收闸要求 current 走完为 null）。',
+    '4. 验收收批：需求全标 done **且 flow 走完（无 flow 的批跳过）**、修改要求全收掉才过。**审批挡**：自动挡（默认）→ 你自己 `batch({ action: "accept", batch })` 收批（批 closed、需求 closed）；人参与挡 → 在正文说一句「批 N 等你验收」，人点验收（你调不了）；',
+    '   人写修改要求后你改完用 `batch({ action: "reply", noteId, reply })` 盖章；没标 done / flow 没收完前不要说「等你验收」。',
+    '5. 批状态是**派生的**（未开始 / 进行中 / 待验收 / 已收：需求全 done 且 flow 走完才待验收）：没有手工「开始」动作，多条批可同时进行中；任务默认工作态（普通需求态 / 工作流态两种，账本常驻）。',
 ].join('\n');
 
 async function requireRequirement(host: RequirementHost, id: string): Promise<RequirementRecord> {
@@ -110,7 +110,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
                 '**何时用**：用户给了新需求、需求变了、或要把一条需求标完成（`status: "done"`）时用。',
                 '**一次多条**：`items` 里每条给 `id`（改已有）或 `requirement`（新建）；新建的会自动分配 id（`u<n>`）。',
                 '**`batch` 参数**：新建需求**必须**给批号（批先由 `batch create` 显式建好）；改已有需求（给了 id）时给了 = 把它挪进这一批。',
-                '做完一条把它的 `status` 标 `"done"`（人看它就是打勾）—— **不要试图标 `closed`**（关闭 / 验收归人）。',
+                '做完一条把它的 `status` 标 `"done"`（人看它就是打勾）—— **不要试图标 `closed`**（验收走 `batch action=accept`（自动挡）或人点验收）。',
                 '',
                 ACCOUNT_FLOW,
                 '',
@@ -183,7 +183,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
                     }
                     const current = await requireRequirement(host, item.id);
                     const nextStatus = item.status ?? current.status;
-                    if (nextStatus === 'closed') throw new Error('需求不能由你标 closed —— 关闭 / 验收归人');
+                    if (nextStatus === 'closed') throw new Error('需求不能由你标 closed —— 验收走 batch action=accept（自动挡）或人点验收');
                     const saved = await host.store.saveRequirement({
                         taskId: host.taskId,
                         id: item.id,

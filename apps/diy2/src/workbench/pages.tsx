@@ -17,7 +17,8 @@
 // 未知类型只配一个只读信息卡（任务页 2026-12-16 起也没有任务详情了）。
 
 import * as React from 'react';
-import { Button } from '@diy-agent/ui-shadcn';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@diy-agent/ui-shadcn';
+import { specOfProject, type FlowCatalog, type FlowSettings } from '@diy-agent/protocol';
 import {
     addressOf,
     diy2,
@@ -27,8 +28,10 @@ import {
     DelegationCard,
     RequirementBoardView,
     RequirementSourceToggle,
+    setTaskApprovalMode,
     setTaskFlow,
     useAddress,
+    useChats,
     useSelectedChat,
     ChaosPanel,
     type Chat,
@@ -371,9 +374,11 @@ function SettingsBody() {
  * 两种读法 —— 一个是扫一眼，一个是核对模型输入。两个 tab 会让人以为有两份东西。
  */
 /**
- * 任务级工作流条（批 24）：
- *   · 普通聊天（task.flowId 为空）：只给「启用工作」（选一条流）—— 不显示账本 / 不能建批；
- *   · 已启用工作：显示当前工作流 + 顶部阶段条（点阶段 → 按阶段筛批）+ 「切换工作流 / 关闭工作」。
+ * 任务级工作流条（批 24 v3：默认工作态）：
+ *   · 所有任务都有账本（普通需求态 / 工作流态两态；不再有「启用工作」开关）；
+ *   · 普通需求态：显示「普通需求态」+「参与工作流」（选一条项目规范里的流 → 工作流态）；
+ *   · 工作流态：当前流 + 顶部阶段条（点阶段 → 按阶段筛批）+「切换工作流 / 返回普通需求态」；
+ *   · 右侧：审批挡（自动挡 / 人参与，任务级覆写；跟随全局默认）。
  */
 function WorkflowBar({
     taskId,
@@ -383,7 +388,9 @@ function WorkflowBar({
     onFilter: (stage: string | null) => void;
 }): React.JSX.Element | null {
     const chat = useSelectedChat();
-    const [catalog, setCatalog] = React.useState<{ workForms: Array<{ id: string; name: string }>; flows: Array<{ id: string; name: string; formId: string; archived?: boolean; steps: Array<{ id: string; title: string; hint?: string }> }> } | null>(null);
+    const chats = useChats();
+    const [catalog, setCatalog] = React.useState<FlowCatalog | null>(null);
+    const [settings, setSettings] = React.useState<FlowSettings | null>(null);
     const [busy, setBusy] = React.useState(false);
     const [picking, setPicking] = React.useState(false);
     const [picked, setPicked] = React.useState('');
@@ -392,9 +399,11 @@ function WorkflowBar({
     const [seq, setSeq] = React.useState(0);
     React.useEffect(() => {
         let alive = true;
-        void diy2.flows.list().then(
-            (next) => {
-                if (alive) setCatalog(next);
+        void Promise.all([diy2.flows.list(), diy2.flows.settings()]).then(
+            ([nextCatalog, nextSettings]) => {
+                if (!alive) return;
+                setCatalog(nextCatalog);
+                setSettings(nextSettings);
             },
             () => undefined,
         );
@@ -402,11 +411,26 @@ function WorkflowBar({
             alive = false;
         };
     }, [seq]);
+
     if (!chat || chat.type !== 'task') return null;
     const fields = chat as unknown as Record<string, unknown>;
     const flowId = typeof fields['flowId'] === 'string' && fields['flowId'] !== '' ? fields['flowId'] : null;
-    const flow = catalog?.flows.find((item) => item.id === flowId);
-    const update = (next: string | null): void => {
+    const approvalOverride =
+        fields['approvalMode'] === 'auto' || fields['approvalMode'] === 'human' ? fields['approvalMode'] : null;
+    const globalMode: 'auto' | 'human' = settings?.approvalMode ?? 'auto';
+    const mode: 'auto' | 'human' = approvalOverride ?? globalMode;
+    const projectId = typeof fields['projectId'] === 'string' ? fields['projectId'] : '';
+    const project = chats.find((item) => item.id === projectId) as unknown as Record<string, unknown> | undefined;
+    const spec = catalog === null ? undefined : specOfProject(
+        catalog,
+        typeof project?.['workSpecId'] === 'string' ? (project['workSpecId'] as string) : null,
+    );
+    const availableFlows = (catalog?.flows ?? []).filter(
+        (item) => item.archived !== true && spec !== undefined && spec.flows.includes(item.id),
+    );
+    const flow = flowId === null ? undefined : catalog?.flows.find((item) => item.id === flowId);
+
+    const updateFlow = (next: string | null): void => {
         setBusy(true);
         setError(null);
         // 走 store 的 setTaskFlow（写后立刻 refresh 房间列表）—— 直接发 tasks.update 要等 30s 轮询才变
@@ -424,30 +448,80 @@ function WorkflowBar({
             },
         );
     };
+    const updateMode = (next: 'auto' | 'human' | null): void => {
+        setBusy(true);
+        setError(null);
+        void setTaskApprovalMode(taskId, next).then(
+            () => setBusy(false),
+            (cause: unknown) => {
+                setBusy(false);
+                setError(cause instanceof Error ? cause.message : String(cause));
+            },
+        );
+    };
+
+    const approvalRow = (
+        <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1" data-approval-mode={mode}>
+            <span className="text-muted-foreground">审批</span>
+            <Button
+                size="xs"
+                variant={mode === 'auto' ? 'default' : 'outline'}
+                disabled={busy || mode === 'auto'}
+                title="自动挡：agent 自行决定阶段推进与验收（默认）"
+                onClick={() => updateMode('auto')}
+            >
+                自动挡
+            </Button>
+            <Button
+                size="xs"
+                variant={mode === 'human' ? 'default' : 'outline'}
+                disabled={busy || mode === 'human'}
+                title="人参与：批验收由人点"
+                onClick={() => updateMode('human')}
+            >
+                人参与
+            </Button>
+            {approvalOverride === null ? null : (
+                <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy}
+                    title={`清除任务覆写（跟随全局默认：${globalMode === 'auto' ? '自动挡' : '人参与'}）`}
+                    onClick={() => updateMode(null)}
+                >
+                    跟随全局
+                </Button>
+            )}
+        </div>
+    );
+
     if (flowId === null || flow === undefined) {
-        const choices = (catalog?.flows ?? []).filter((item) => item.archived !== true);
         return (
             <div
                 className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5 text-xs"
                 data-workflow-bar="off"
             >
-                <span className="text-muted-foreground">普通聊天（未启用工作）</span>
+                <span className="text-muted-foreground">普通需求态</span>
                 {picking ? (
                     <>
-                        <select
-                            aria-label="选工作流"
+                        <Select
+                            items={availableFlows.map((item) => ({ value: item.id, label: item.name }))}
                             value={picked}
-                            onChange={(event) => setPicked(event.target.value)}
-                            className="h-7 rounded-md border border-border bg-background px-1.5 text-xs"
+                            onValueChange={(next) => setPicked(String(next))}
                         >
-                            {choices.map((item) => (
-                                <option key={item.id} value={item.id}>
-                                    {item.name}
-                                </option>
-                            ))}
-                        </select>
-                        <Button size="xs" disabled={busy || picked === ''} onClick={() => update(picked)}>
-                            启用工作
+                            <SelectTrigger size="sm" className="w-36" aria-label="选工作流">
+                                <SelectValue placeholder="选一条工作流" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {availableFlows.map((item) => (
+                                    <SelectItem key={item.id} value={item.id}>
+                                        {item.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <Button size="xs" disabled={busy || picked === ''} onClick={() => updateFlow(picked)}>
+                            进入工作流
                         </Button>
                         <Button size="xs" variant="ghost" onClick={() => setPicking(false)}>
                             取消
@@ -457,26 +531,28 @@ function WorkflowBar({
                     <Button
                         size="xs"
                         variant="outline"
-                        disabled={busy || catalog === null || choices.length === 0}
+                        disabled={busy || catalog === null || availableFlows.length === 0}
+                        title={spec === undefined ? '项目还没有可用规范' : `项目规范：${spec.name}`}
                         onClick={() => {
                             setPicking(true);
-                            setPicked(choices[0]?.id ?? '');
+                            setPicked(availableFlows[0]?.id ?? '');
                         }}
                     >
-                        启用工作
+                        参与工作流
                     </Button>
                 )}
                 {error === null ? null : <span className="text-destructive">{error}</span>}
+                {approvalRow}
             </div>
         );
     }
+
     const toggle = (stage: string | null): void => {
         const next = active === stage ? null : stage;
         setActive(next);
         onFilter(next);
     };
-    const counts = (stageId: string | null): number => Number(0) + (stageId === null ? 0 : 0);
-    void counts;
+    const others = availableFlows.filter((item) => item.id !== flowId);
     return (
         <div
             className="flex min-w-0 flex-col gap-1 border-b border-border px-2 py-1.5 text-xs"
@@ -484,26 +560,26 @@ function WorkflowBar({
         >
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <span className="font-medium">{flow.name}</span>
-                <span className="text-muted-foreground">
-                    {catalog?.workForms.find((form) => form.id === flow.formId)?.name ?? flow.formId}
-                </span>
+                {spec === undefined ? null : <span className="text-muted-foreground">{spec.name}</span>}
                 {picking ? (
                     <>
-                        <select
-                            aria-label="切换工作流"
+                        <Select
+                            items={others.map((item) => ({ value: item.id, label: item.name }))}
                             value={picked}
-                            onChange={(event) => setPicked(event.target.value)}
-                            className="h-7 rounded-md border border-border bg-background px-1.5 text-xs"
+                            onValueChange={(next) => setPicked(String(next))}
                         >
-                            {(catalog?.flows ?? [])
-                                .filter((item) => item.archived !== true && item.id !== flowId)
-                                .map((item) => (
-                                    <option key={item.id} value={item.id}>
+                            <SelectTrigger size="sm" className="w-36" aria-label="切换工作流">
+                                <SelectValue placeholder="选工作流" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {others.map((item) => (
+                                    <SelectItem key={item.id} value={item.id}>
                                         {item.name}
-                                    </option>
+                                    </SelectItem>
                                 ))}
-                        </select>
-                        <Button size="xs" disabled={busy || picked === ''} onClick={() => update(picked)}>
+                            </SelectContent>
+                        </Select>
+                        <Button size="xs" disabled={busy || picked === ''} onClick={() => updateFlow(picked)}>
                             切换
                         </Button>
                         <Button size="xs" variant="ghost" onClick={() => setPicking(false)}>
@@ -515,23 +591,27 @@ function WorkflowBar({
                         <Button
                             size="xs"
                             variant="ghost"
-                            disabled={busy}
+                            disabled={busy || others.length === 0}
                             onClick={() => {
-                                const others = (catalog?.flows ?? []).filter(
-                                    (item) => item.archived !== true && item.id !== flowId,
-                                );
                                 setPicked(others[0]?.id ?? '');
                                 setPicking(true);
                             }}
                         >
                             切换工作流
                         </Button>
-                        <Button size="xs" variant="ghost" disabled={busy} onClick={() => update(null)} title="关闭工作（账本与批次隐藏，不删除）">
-                            关闭工作
+                        <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => updateFlow(null)}
+                            title="回到普通需求态（账本照常，不按阶段走）"
+                        >
+                            返回普通需求态
                         </Button>
                     </>
                 )}
                 {error === null ? null : <span className="text-destructive">{error}</span>}
+                {approvalRow}
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-1">
                 {flow.steps.map((step, index) => (
@@ -546,12 +626,13 @@ function WorkflowBar({
                                 : 'border-border text-muted-foreground hover:bg-muted'
                         }`}
                     >
-                        {`${String(index + 1)}. ${step.title}`}
+                        {String(index + 1)}. {step.title}
                     </button>
                 ))}
                 <button
                     type="button"
                     onClick={() => toggle('__assess__')}
+                    title="待评估的批（换流 / 模板改版后）"
                     className={`rounded-md border px-1.5 py-0.5 ${
                         active === '__assess__'
                             ? 'border-foreground/30 bg-foreground/10 text-foreground'
@@ -569,22 +650,13 @@ function RequirementsBody() {
     const chat = useSelectedChat();
     const [stageFilter, setStageFilter] = React.useState<string | null>(null);
     if (!chat) return <Empty>没有选中房间</Empty>;
-    const fields = chat as unknown as Record<string, unknown>;
-    const flowId = typeof fields['flowId'] === 'string' && fields['flowId'] !== '' ? fields['flowId'] : null;
-    const isPlainChat = chat.type === 'task' && flowId === null;
     return (
         <div className="wb-fill flex flex-col">
             {/* 委派关系（父任务 / 子任务，可点过去）：无关系的任务不渲染，不白占一行 */}
             <DelegationCard chat={chat} />
             {chat.type === 'task' && <WorkflowBar taskId={chat.id} onFilter={setStageFilter} />}
             <div className="min-h-0 flex-1">
-                {isPlainChat ? (
-                    <div className="p-3 text-xs text-muted-foreground">
-                        这是普通聊天：没有启用工作，不显示需求 / 批次账本（点上方的「启用工作」选一条工作流）。
-                    </div>
-                ) : (
-                    <RequirementBoardView chat={chat} stageFilter={stageFilter} />
-                )}
+                <RequirementBoardView chat={chat} stageFilter={stageFilter} />
             </div>
         </div>
     );

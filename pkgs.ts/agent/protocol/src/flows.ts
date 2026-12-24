@@ -1,36 +1,43 @@
-// flows.ts —— 工作形式（workForm）+ 工作流（flow）的**契约形状与纯判据**（批 24 定稿 v2）。
+// flows.ts —— 工作流（flow）+ 工作规范（workSpec）的**契约形状与纯判据**（批 24 定稿 v3）。
 //
 // 为什么放 protocol（而不是 work / server / UI 各一份）：形状 + 纯判据跨 server / 运行时 / UI 共用 ——
 // 落中立契约包，谁都不用反向依赖谁（工具包 barrel 也能值导入这些纯函数，见 check-barrel-closure）。
 //
-// 批 24 口径（2026-12-24 用户定）：
-//   · 全局配置两层：工作形式（workForms）→ 工作流（flows，每个带 formId）；flow 可归档不可删。
-//   · 工作流挂 **task 级**（task.flowId；null = 普通聊天）；批不再有 type。
+// 批 24 口径（2026-12-24 用户定；v3 改为工作规范 + 默认工作态）：
+//   · 工作流定义**独立共享**（flow 不带所属分组，可被多个规范引用）；flow 可归档不可删。
+//   · **工作规范**（workSpec，风格）= 一组工作流 + 预留扩展字段（目前无）；系统自带一套默认演示规范。
+//   项目选一个规范（默认演示规范），任务的 flow 只能从项目规范的流里选。
+//   · 工作流挂 **task 级**（task.flowId；null = 普通需求态，**默认工作态**不再有启用开关）。
 //   · 批的 flow **只记当前阶段** `{ current: stageId | '__assess__' | null }`（不做步骤打勾集合）。
 //   · 阶段动作 advance / skip / reject / assess；历史落 work_flow_events（只追加，不作闸门）。
 //   · 验收闸 flow 侧只看 `current === null`（走完）；`__assess__` / 阶段未走完都挡住验收。
 //   · 模板改版：增删 / 重排 / 换阶段 ID → 绑定的在办批置待评估；只改标题 / 提示 → 保留游标。
+//   · 审批挡：`auto`（默认，agent 自行决定阶段推进 / 验收）| `human`（人参与）；全局默认 + 任务可覆写。
 
 /** 一个 flow 步骤的定义（模板里的一份） */
 export interface FlowStepDef {
     id: string;
     title: string;
-    /** 给 bot 的判定提示（文字，不参与校验） */
+    /** 给 bot 的判定提示 / 阶段指令（文字，不参与校验） */
     hint?: string;
 }
 
-/** 工作形式（应用领域分组：开发 / 金融…；项目选一种，任务只能选该形式下的流） */
-export interface WorkFormDef {
+/** 工作规范（风格）= 一组工作流 + 预留扩展字段（目前无额外字段；未知字段读写原样保留） */
+export interface WorkSpecDef {
     id: string;
     name: string;
+    /** 内置演示规范（系统默认；可改、不可删，可恢复默认） */
+    builtin?: boolean;
+    /** 该规范包含的工作流 id（有序） */
+    flows: string[];
+    /** 预留扩展字段（未来可能加；读写原样保留） */
+    [key: string]: unknown;
 }
 
-/** 一条工作流（阶段模板） */
+/** 一条工作流（阶段模板）：独立共享，不和某个规范绑定 */
 export interface FlowDef {
     id: string;
     name: string;
-    /** 所属工作形式 id */
-    formId: string;
     /** 内置示范模板：默认自带（可改、不可删，可恢复默认） */
     builtin?: boolean;
     /** 归档：不再出现在可选列表（旧批仍可解析定义 / 事件）；不可删 */
@@ -38,16 +45,37 @@ export interface FlowDef {
     steps: FlowStepDef[];
 }
 
-/** `<home>/flow/index.json` —— 目录真源的总索引（工作形式 + flow 顺序） */
+/** `<home>/flow/index.json` —— 目录真源的总索引（有序 id） */
 export interface FlowIndexFile {
-    workForms: WorkFormDef[];
     flows: string[];
+    specs: string[];
 }
 
-/** 目录读出来的整张配置（flows 按 index 顺序） */
+/** 目录读出来的整张配置（flows / specs 按 index 顺序） */
 export interface FlowCatalog {
-    workForms: WorkFormDef[];
+    specs: WorkSpecDef[];
     flows: FlowDef[];
+}
+
+/** 审批挡：auto = 默认自动挡（agent 自行决定阶段推进 / 验收），human = 人参与 */
+export type ApprovalMode = 'auto' | 'human';
+
+/** `<home>/flow/settings.json`（全局审批挡默认） */
+export interface FlowSettings {
+    approvalMode: ApprovalMode;
+}
+
+/** 系统默认演示规范 id（项目未选规范时用它） */
+export const DEFAULT_SPEC_ID = 'default';
+
+export const DEFAULT_APPROVAL_MODE: ApprovalMode = 'auto';
+
+/** 生效的审批挡：任务覆写优先 → 全局设置 → 默认 auto */
+export function effectiveApprovalMode(
+    taskMode?: ApprovalMode | null,
+    settings?: { approvalMode?: ApprovalMode } | null,
+): ApprovalMode {
+    return taskMode ?? settings?.approvalMode ?? DEFAULT_APPROVAL_MODE;
 }
 
 /** 旧 `<home>/flows.json`（迁移 142 时代）—— 只给迁移拆分 / 回填读，新代码不写 */
@@ -126,8 +154,8 @@ export interface FlowRejectView {
 export interface BatchFlowView {
     /** flow 模板（task.flowId 为空 / 找不到 = null = 无 flow，不挡验收） */
     flow: { id: string; name: string } | null;
-    /** 所属工作形式（找不到 = null） */
-    form: { id: string; name: string } | null;
+    /** 所属工作规范（一个流可能被多个规范引用 → 取第一个；找不到 = null） */
+    spec: { id: string; name: string } | null;
     steps: BatchFlowStepView[];
     /** 当前阶段 id | `__assess__` | null（走完） */
     current: string | null;
@@ -161,12 +189,18 @@ export function isBuiltinFlowId(id: string): boolean {
 /** 默认示范配置（`<home>/flow/` 不存在 / 损坏时用这一份；内置模板是面向用户的通用示范） */
 export function defaultFlowCatalog(): FlowCatalog {
     return {
-        workForms: [{ id: 'dev', name: '开发' }],
+        specs: [
+            {
+                id: DEFAULT_SPEC_ID,
+                name: '默认规范',
+                builtin: true,
+                flows: ['dev', 'bug'],
+            },
+        ],
         flows: [
             {
                 id: 'dev',
                 name: '需求开发',
-                formId: 'dev',
                 builtin: true,
                 steps: [
                     { id: 'dev', title: '开发', hint: '按需求完成实现与本地验证' },
@@ -179,7 +213,6 @@ export function defaultFlowCatalog(): FlowCatalog {
             {
                 id: 'bug',
                 name: 'bug 修复',
-                formId: 'dev',
                 builtin: true,
                 steps: [
                     { id: 'repro', title: '复现', hint: '最小复现并确认问题' },
@@ -267,24 +300,56 @@ export function parseLegacyFlowsConfig(raw: unknown): LegacyFlowsConfig | undefi
     return { scopes, types, flows };
 }
 
-/** 旧配置 → 新目录形状（scopes→workForms、scope→formId、types 丢掉；flow 按旧顺序） */
+/** 旧配置 → 新目录形状（scopes→specs（每个 scope 一个规范，含它名下的 flow）；types 丢掉） */
 export function legacyToCatalog(old: LegacyFlowsConfig): FlowCatalog {
-    const workForms: WorkFormDef[] = old.scopes.map((scope) => ({ id: scope.id, name: scope.name }));
-    const seenForm = new Set(workForms.map((form) => form.id));
+    const specs: WorkSpecDef[] = old.scopes.map((scope) => ({
+        id: scope.id,
+        name: scope.name,
+        flows: old.flows.filter((flow) => flow.scope === scope.id).map((flow) => flow.id),
+    }));
+    const seenSpec = new Set(specs.map((spec) => spec.id));
     const flows: FlowDef[] = old.flows.map((flow) => {
-        if (!seenForm.has(flow.scope)) {
-            seenForm.add(flow.scope);
-            workForms.push({ id: flow.scope, name: flow.scope });
+        if (!seenSpec.has(flow.scope)) {
+            seenSpec.add(flow.scope);
+            specs.push({ id: flow.scope, name: flow.scope, flows: [flow.id] });
+        } else {
+            const spec = specs.find((item) => item.id === flow.scope);
+            if (spec !== undefined && !spec.flows.includes(flow.id)) spec.flows.push(flow.id);
         }
         return {
             id: flow.id,
             name: flow.name,
-            formId: flow.scope,
             ...(flow.builtin === true ? { builtin: true } : {}),
             steps: flow.steps,
         };
     });
-    return { workForms, flows };
+    if (specs.length === 0) {
+        specs.push({ id: DEFAULT_SPEC_ID, name: '默认规范', builtin: true, flows: flows.map((flow) => flow.id) });
+    }
+    return { specs, flows };
+}
+
+/** 按 id 找工作规范 */
+export function specById(catalog: FlowCatalog | undefined | null, specId: string | null | undefined): WorkSpecDef | undefined {
+    if (!specId) return undefined;
+    return catalog?.specs.find((spec) => spec.id === specId);
+}
+
+/** 项目的规范（未选 / 找不到 → 默认演示规范；没有默认取第一个） */
+export function specOfProject(catalog: FlowCatalog | undefined | null, workSpecId: string | null | undefined): WorkSpecDef | undefined {
+    if (catalog === undefined || catalog === null) return undefined;
+    return (
+        specById(catalog, workSpecId) ??
+        catalog.specs.find((spec) => spec.id === DEFAULT_SPEC_ID) ??
+        catalog.specs[0]
+    );
+}
+
+/** 一个流是否在该规范里（且流存在未归档） */
+export function flowInSpec(catalog: FlowCatalog | undefined | null, spec: WorkSpecDef | undefined, flowId: string): FlowDef | undefined {
+    if (catalog === undefined || catalog === null || spec === undefined) return undefined;
+    if (!spec.flows.includes(flowId)) return undefined;
+    return catalog.flows.find((flow) => flow.id === flowId);
 }
 
 /** 旧类型表 → `type id → flowId(null=普通聊天)` 映射（回填 task.flow_id 用） */
@@ -329,7 +394,7 @@ export function batchFlowView(
 ): BatchFlowView {
     const flowDef = flowById(catalog, taskFlowId);
     if (flowDef === undefined) {
-        return { flow: null, form: null, steps: [], current: null, assess: false, done: true, doneCount: 0, total: 0 };
+        return { flow: null, spec: null, steps: [], current: null, assess: false, done: true, doneCount: 0, total: 0 };
     }
     const raw = state?.current ?? null;
     const index = raw === null || raw === ASSESS_STAGE ? -1 : flowDef.steps.findIndex((step) => step.id === raw);
@@ -359,11 +424,11 @@ export function batchFlowView(
             ...(list.some((e) => e.kind === 'skip' && e.from === step.id) ? { skipped: true } : {}),
         };
     });
-    const formDef = catalog?.workForms.find((form) => form.id === flowDef.formId);
+    const specDef = catalog?.specs.find((spec) => spec.flows.includes(flowDef.id));
     const lastReject = [...list].reverse().find((e) => e.kind === 'reject');
     return {
         flow: { id: flowDef.id, name: flowDef.name },
-        form: formDef === undefined ? null : { id: formDef.id, name: formDef.name },
+        spec: specDef === undefined ? null : { id: specDef.id, name: specDef.name },
         steps,
         current,
         assess: current === ASSESS_STAGE,

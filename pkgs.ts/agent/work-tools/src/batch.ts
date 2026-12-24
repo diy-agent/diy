@@ -109,7 +109,7 @@ export function batchTools(host: RequirementHost): ToolSet {
         const flow = flowById(ctx.catalog, ctx.taskFlowId);
         if (flow === undefined) {
             throw new Error(
-                `批 ${current.id} 没有 flow（任务未启用工作 / 普通聊天）——先让用户在任务上启用工作并选一条工作流`,
+                `批 ${current.id} 没有 flow（任务处于普通需求态：没选工作流）——普通需求不用推阶段；要流程化先在任务上选一条工作流`,
             );
         }
         const before = flowView(ctx, current);
@@ -134,8 +134,8 @@ export function batchTools(host: RequirementHost): ToolSet {
     return {
         batch: tool({
             description: [
-                '**何时用**：建 / 改 / 推进一个批次，或回应人的修改要求时用（批级内容的唯一写入口）。',
-                '**别拿它干什么**：不要在这里写需求正文（那是 `requirement_upsert`）；也不要收批 / 验收（那是人点的）。',
+                '**何时用**：建 / 改 / 推进一个批次、验收收批，或回应人的修改要求时用（批级内容的唯一写入口）。',
+                '**别拿它干什么**：不要在这里写需求正文（那是 `requirement_upsert`）。',
                 '',
                 ACCOUNT_FLOW,
                 '',
@@ -144,19 +144,20 @@ export function batchTools(host: RequirementHost): ToolSet {
                 '**人的修改要求（notes）**：人写在批上的修改要求 `state: "todo"` 归你改；改完 `action: "reply"`（`noteId` + 「改在哪」）盖章。',
                 '',
                 '`action`：',
-                '· `create` —— 建一批：`title` 必填；任务要已启用工作（有 flow）才会带 flow 阶段（从第一阶段开始）。',
+                '· `create` —— 建一批：`title` 必填；任务是工作流态（选了 flow）才带 flow 阶段（从第一阶段开始）；普通需求态建无 flow 批。',
                 '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `git`）；`git` 是**现场列表**（传了整列替换）；',
                 '· `advance` —— 当前阶段做完了 → 推进到下一阶段（末阶段 → 走完）；**做完一步就推进**；',
                 '· `skip`   —— 当前阶段不做 → 跳过（等同推进但不代表做过）；不要求所有阶段都做；',
                 '· `reject` —— **打回**到某个更早阶段（`to` 必填：只能选当前阶段**之前**的；走完后可选任一阶段；可带 `reason`）；',
                 '· `assess` —— 待评估（换流 / 模板改版后）→ 选一个实际阶段（`to` 必填）；',
                 '· `reply`  —— 回应人写的修改要求：`noteId` + 一句「改在哪」；',
+                '· `accept` —— **自动挡下自行验收收批**（需求全 done + 修改要求全收掉 + flow 走完才过）；人参与挡会拒；',
                 '· `close`  —— 取消这批（成员留在批上不动）。',
                 '· `restore`—— 恢复取消的批（要 `batch`，成员原样还在）。',
-                '**验收闸**：需求全标 done + 修改要求全收掉 + flow 走完（current 为 null）才能验收（人点）。',
+                '**验收闸**：需求全标 done + 修改要求全收掉 + flow 走完（current 为 null）才能验收；自动挡（默认）由你 `action: "accept"` 收批，人参与挡由人点。',
             ].join('\n'),
             inputSchema: z.object({
-                action: z.enum(['create', 'update', 'advance', 'skip', 'reject', 'assess', 'reply', 'close', 'restore']),
+                action: z.enum(['create', 'update', 'advance', 'skip', 'reject', 'assess', 'reply', 'accept', 'close', 'restore']),
                 batch: z
                     .string()
                     .optional()
@@ -199,11 +200,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                     if (title === '') throw new Error('create 要给 title（一句话说清这批是什么）');
                     const ctx = ctxOf();
                     const flow = flowById(ctx.catalog, ctx.taskFlowId);
-                    // 宿主没注入 taskFlowId（老测试 / 无 flow 宿主）→ 不要求任务启用工作，建无 flow 批
-                    const hasFlowInfo = host.catalog !== undefined;
-                    if (hasFlowInfo && flow === undefined) {
-                        throw new Error('这个任务还没启用工作（普通聊天）——先让用户在任务上「启用工作」并选一条工作流，再建批');
-                    }
+                    // 批 24 v3：默认工作态 —— 任务没选流 = 普通需求态，也能建批（不流程化）；选了流 = 工作流态（从第一阶开始）
                     const created = await host.store.saveBatch({
                         taskId: host.taskId,
                         title,
@@ -273,6 +270,23 @@ export function batchTools(host: RequirementHost): ToolSet {
                     if ((input.reply ?? '').trim() === '') throw new Error('reply 要写一句「改在哪」');
                     const updated = await host.store.replyBatchNote(host.taskId, input.noteId, input.reply ?? '', input.batch);
                     return after(updated);
+                }
+
+                if (action === 'accept') {
+                    const current = await batchOr(input.batch);
+                    const mode = host.approvalMode?.() ?? 'auto';
+                    if (mode !== 'auto') {
+                        throw new Error('当前是「人参与」挡：批验收由人点（`batch` 不能替人收批）');
+                    }
+                    if (host.store.acceptBatch === undefined) {
+                        throw new Error('当前宿主不支持自动验收（缺 acceptBatch 端口）');
+                    }
+                    const ctx = ctxOf();
+                    const accepted = await host.store.acceptBatch(host.taskId, current.id, {
+                        catalog: ctx.catalog,
+                        taskFlowId: ctx.taskFlowId,
+                    });
+                    return after(accepted.batch, '已验收收批（自动挡）');
                 }
 
                 if (action === 'restore') {

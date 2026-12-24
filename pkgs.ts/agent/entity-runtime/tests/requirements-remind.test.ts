@@ -63,7 +63,8 @@ describe('三档措辞', () => {
         // 2026-12-17 用户：人界面没有勾选能力，勾选只有 AI 能做（不能只说「你只负责标 done」）
         expect(LEDGER_SHAPE).toContain('人界面没有打勾');
         expect(LEDGER_SHAPE).toContain('人只写修改要求');
-        expect(LEDGER_SHAPE).toContain('没标 done = 人无法验收');
+        expect(LEDGER_SHAPE).toContain('没标 done = 你的活没交付');
+        expect(LEDGER_SHAPE).toContain('审批挡');
         // 2026-12-23 用户裁：done 的判据 = 开发活动完成（worktree 里功能做完、开 PR 交 review）；
         // review / 合入 / 上线 / 验收属流程层，不改变需求状态（流程态仍在设计中）
         expect(LEDGER_SHAPE).toContain('开发活动完成');
@@ -111,11 +112,22 @@ describe('B 档的触发条件', () => {
         ).toContain('有人发言');
     });
 
-    it('有批需求全标 done ⇒ 提醒去喊一句「等你验收」（验收是人点一下）', async () => {
-        const hint = envelopeHint(ALL, { empty: false, humanSince: false, waiting: ['2'], inProgress: [], openCount: 0 });
-        expect(hint).toContain('批 2');
-        expect(hint).toContain('等你验收');
-        expect(hint).toContain('验收是人点一下');
+    it('有批需求全标 done ⇒ 自动挡（默认）提醒直接 accept；人参与挡才说「等你验收」', async () => {
+        const auto = envelopeHint(ALL, { empty: false, humanSince: false, waiting: ['2'], inProgress: [], openCount: 0 });
+        expect(auto).toContain('批 2');
+        expect(auto).toContain('自动挡');
+        expect(auto).toContain('batch({ action: "accept"');
+        expect(auto).not.toContain('等你验收');
+        const human = envelopeHint(ALL, {
+            empty: false,
+            humanSince: false,
+            waiting: ['2'],
+            inProgress: [],
+            openCount: 0,
+            approvalMode: 'human',
+        });
+        expect(human).toContain('等你验收');
+        expect(human).toContain('人参与挡');
     });
 
     it('flow 还没走完（批 22 / u74）⇒ 提醒当前步去推 flow，不说「等你验收」', async () => {
@@ -129,6 +141,7 @@ describe('B 档的触发条件', () => {
         });
         expect(hint).toContain('批 2（flow 还没走完，当前阶段：开发）');
         expect(hint).toContain('batch({ action: "advance"');
+        expect(hint).toContain('batch({ action: "accept"');
         expect(hint).not.toContain('等你验收');
     });
 

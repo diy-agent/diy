@@ -49,14 +49,18 @@ import {
     loopModeViewsOf,
     readLoopModes,
     readFlowCatalog,
+    readFlowSettings,
+    readFlowSource,
     readLegacyFlows,
     removeLoopMode,
     archiveFlow,
     unarchiveFlow,
-    removeWorkForm,
+    removeWorkSpec,
     resetFlow,
+    resetWorkSpec,
     saveFlow,
-    saveWorkForm,
+    saveFlowSettings,
+    saveWorkSpec,
     saveLoopMode,
     type LoopModeDef,
 } from '@diy-agent/diy2-runtime';
@@ -137,7 +141,10 @@ import {
     batchFlowView,
     batchesContextText,
     defaultFlowCatalog,
+    effectiveApprovalMode,
+    flowInSpec,
     legacyTypeToFlowMap,
+    specOfProject,
     statusWithFlow,
     transitionFlow,
     sourceQuotesOf,
@@ -190,6 +197,7 @@ import type {
     BatchFlowView,
     FlowCatalog,
     FlowEventRecord,
+    FlowSettings,
     Bot,
     BotRow,
     BotPhase,
@@ -454,6 +462,8 @@ const loopPolicies: Record<string, LoopPolicy<any>> = { 'dev-review': devReviewP
  * 上下文（vars.batches）/ 验收闸门 / RPC 回包读的是同一份内存配置，不各自读盘。
  */
 let flowsConfig: FlowCatalog = defaultFlowCatalog();
+/** 全局审批挡默认（`<home>/flow/settings.json`）：启动读一次，RPC 写后就地换 */
+let flowSettings: FlowSettings = { approvalMode: 'auto' };
 
 /**
  * 批 + 派生 flow 视图（RPC 回包统一带 `flowView`；UI 直接读）。
@@ -1549,8 +1559,10 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             stopWhen: chatToolsStopWhen,
             // 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式默认；dev-review 内置；自定义模式由 applyLoopModes 同步
             loopPolicies,
-            // 工作形式 + 工作流目录：上下文 vars.batches 与 batch 工具读它
+            // 工作规范 + 工作流目录：上下文 vars.batches 与 batch 工具读它
             catalog: () => flowsConfig,
+            // 全局审批挡默认（任务可覆写）：上下文 / batch 工具读它
+            flowSettings: () => flowSettings,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
@@ -2848,6 +2860,7 @@ export async function createDiy2App(opts: {
     applyLoopModes(await readLoopModes(config.home));
     // 工作形式 + 工作流目录（全局配置 `<home>/flow/`）：读盘（旧 flows.json 首次读自动拆目录 + .bak）
     flowsConfig = (await readFlowCatalog(config.home)).catalog;
+    flowSettings = await readFlowSettings(config.home);
     // 版本 / commit 读不到或非法 → 抛错拒绝启动（2026-12-20：构建版 version 含 stamp+commit，每次构建可区分）
     const identity = await buildIdentityOf(config.appRoot);
     currentAppVersion = identity.version;
@@ -3778,31 +3791,45 @@ export async function createDiy2App(opts: {
                     return { task: child, batch: savedBatch };
                 },
                 update: async ({ input }) => {
-                    // 批 24：task 级工作流（显式启用工作 / 换流 / 关闭工作）
+                    // 批 24 v3：task 级工作流（默认工作态：选流 = 工作流态 / null = 普通需求态）+ 审批挡覆写
                     let flowIdPatch: { flowId: string | null } | Record<string, never> = {};
                     if (input.flowId !== undefined) {
                         const before = (await store.taskOf(input.id))?.flowId ?? null;
                         if (input.flowId !== null) {
                             const task = await store.taskOf(input.id);
                             const project = task === undefined ? undefined : await store.projectOf(task.projectId);
-                            const formId = project?.workFormId ?? flowsConfig.workForms[0]?.id ?? null;
-                            const flow = flowsConfig.flows.find((item) => item.id === input.flowId);
+                            const spec = specOfProject(flowsConfig, project?.workSpecId ?? null);
+                            const flow = flowInSpec(flowsConfig, spec, input.flowId);
                             if (flow === undefined) {
-                                throw new Error(`工作流不存在：${input.flowId}`, { cause: { code: 'agent/flow-not-found' } });
-                            }
-                            if (flow.archived === true) {
-                                throw new Error(`工作流「${flow.name}」已归档：先取消归档再选`, {
-                                    cause: { code: 'agent/flow-archived' },
-                                });
-                            }
-                            if (formId !== null && flow.formId !== formId) {
-                                throw new Error(`工作流「${flow.name}」不属于该项目的工作形式（${formId}）`, {
-                                    cause: { code: 'agent/flow-form-mismatch' },
+                                const exists = flowsConfig.flows.find((item) => item.id === input.flowId);
+                                if (exists === undefined) {
+                                    throw new Error(`工作流不存在：${input.flowId}`, { cause: { code: 'agent/flow-not-found' } });
+                                }
+                                if (exists.archived === true) {
+                                    throw new Error(`工作流「${exists.name}」已归档：先取消归档再选`, {
+                                        cause: { code: 'agent/flow-archived' },
+                                    });
+                                }
+                                throw new Error(`工作流「${exists.name}」不属于项目的工作规范（${spec?.name ?? '默认规范'}）`, {
+                                    cause: { code: 'agent/flow-spec-mismatch' },
                                 });
                             }
                         }
                         await switchTaskFlow(input.id, before, input.flowId);
                         flowIdPatch = { flowId: input.flowId };
+                    }
+                    let approvalModePatch: { approvalMode: 'auto' | 'human' | null } | Record<string, never> = {};
+                    if (input.approvalMode !== undefined) {
+                        if (
+                            input.approvalMode !== null &&
+                            input.approvalMode !== 'auto' &&
+                            input.approvalMode !== 'human'
+                        ) {
+                            throw new Error('approvalMode 只能是 auto / human / null', {
+                                cause: { code: 'agent/bad-approval-mode' },
+                            });
+                        }
+                        approvalModePatch = { approvalMode: input.approvalMode };
                     }
                     // 子任务不能单独 pin：pin 随父任务（父 pin 时子任务跟着归到父下面）
                     if (
@@ -3829,13 +3856,15 @@ export async function createDiy2App(opts: {
                         ...(input.title === undefined ? {} : { name: input.title }),
                         data: {
                             ...(input.status === undefined ? {} : { status: input.status }),
-                            // flowId 只认顶层字段（走校验 + 换流评估）；data.flowId 不能绕过（批 24 review）
+                            // flowId / approvalMode 只认顶层字段（走校验 + 换流评估）；data 里的同名键不能绕过（批 24 review）
                             ...(() => {
                                 const rest = { ...input.data };
                                 delete rest['flowId'];
+                                delete rest['approvalMode'];
                                 return rest;
                             })(),
                             ...flowIdPatch,
+                            ...approvalModePatch,
                         },
                     });
                     // 子生命期随父：父任务关闭 / 重开级联到整棵委派子树（子任务不能独立存活）
@@ -3864,58 +3893,57 @@ export async function createDiy2App(opts: {
             },
             projects: {
                 create: async ({ input }) => {
-                    // 批 24：项目选一种工作形式（缺省 = catalog 第一个）
-                    const workFormId = input.workFormId ?? flowsConfig.workForms[0]?.id ?? '';
-                    if (!flowsConfig.workForms.some((form) => form.id === workFormId)) {
-                        throw new Error(`工作形式不存在：${workFormId}`, { cause: { code: 'agent/workform-not-found' } });
+                    // 批 24 v3：项目选一个工作规范（缺省 = 系统默认演示规范）
+                    const workSpecId = input.workSpecId ?? flowsConfig.specs.find((spec) => spec.builtin === true)?.id ?? flowsConfig.specs[0]?.id ?? '';
+                    if (!flowsConfig.specs.some((spec) => spec.id === workSpecId)) {
+                        throw new Error(`工作规范不存在：${workSpecId}`, { cause: { code: 'agent/spec-not-found' } });
                     }
                     return createDomainBot({
                         type: 'project',
                         name: input.name,
                         data: {
-                            workFormId,
+                            workSpecId,
                             ...(input.dir === undefined ? {} : { dir: input.dir }),
                         },
                     });
                 },
                 update: async ({ input }) => {
-                    let workFormPatch: { workFormId: string } | Record<string, never> = {};
-                    if (input.workFormId !== undefined) {
-                        const form = flowsConfig.workForms.find((item) => item.id === input.workFormId);
-                        if (form === undefined) {
-                            throw new Error(`工作形式不存在：${input.workFormId}`, {
-                                cause: { code: 'agent/workform-not-found' },
+                    let workSpecPatch: { workSpecId: string } | Record<string, never> = {};
+                    if (input.workSpecId !== undefined) {
+                        const spec = flowsConfig.specs.find((item) => item.id === input.workSpecId);
+                        if (spec === undefined) {
+                            throw new Error(`工作规范不存在：${input.workSpecId}`, {
+                                cause: { code: 'agent/spec-not-found' },
                             });
                         }
-                        // 批 24：换形式遇不兼容任务（已启用工作且 flow 不属于新形式）→ 拒绝并列出受影响任务
+                        // 批 24 v3：换规范遇不兼容任务（任务选了流但该流不在新规范里）→ 拒绝并列出受影响任务
                         const chats = await store.listChats();
                         const conflicts: string[] = [];
                         for (const chat of chats) {
                             if (chat.type !== 'task' || chat.data['projectId'] !== input.id) continue;
                             const flowId = typeof chat.data['flowId'] === 'string' ? chat.data['flowId'] : '';
                             if (flowId === '') continue;
-                            const flow = flowsConfig.flows.find((item) => item.id === flowId);
-                            if (flow === undefined || flow.formId !== form.id) {
+                            if (!spec.flows.includes(flowId)) {
                                 conflicts.push(String(chat.data['title'] ?? chat.id));
                             }
                         }
                         if (conflicts.length > 0) {
                             throw new Error(
-                                `工作形式「${form.name}」装不下这些已启用工作的任务，请先处理：${conflicts.join('、')}`,
-                                { cause: { code: 'agent/workform-conflict' } },
+                                `工作规范「${spec.name}」装不下这些任务所用的工作流，请先处理：${conflicts.join('、')}`,
+                                { cause: { code: 'agent/spec-conflict' } },
                             );
                         }
-                        workFormPatch = { workFormId: input.workFormId };
+                        workSpecPatch = { workSpecId: input.workSpecId };
                     }
-                    // workFormId 只认顶层字段（走冲突校验）；data.workFormId 不能绕过（批 24 review）
+                    // workSpecId 只认顶层字段（走冲突校验）；data.workSpecId 不能绕过（批 24 review）
                     const restData = { ...input.data };
-                    delete restData['workFormId'];
+                    delete restData['workSpecId'];
                     return updateDomainBot({
                         id: input.id,
                         ...(input.name === undefined ? {} : { name: input.name }),
-                        ...(input.workFormId === undefined && input.data === undefined
+                        ...(input.workSpecId === undefined && input.data === undefined
                             ? {}
-                            : { data: { ...restData, ...workFormPatch } }),
+                            : { data: { ...restData, ...workSpecPatch } }),
                     });
                 },
                 remove: async ({ input }) => removeDomainBot({ id: input.id }),
@@ -4580,24 +4608,29 @@ export async function createDiy2App(opts: {
              */
             flows: {
                 list: async () => flowsConfig,
-                saveWorkForm: async ({ input }) => {
-                    const { workForm, catalog } = await saveWorkForm(config.home, {
+                saveSpec: async ({ input }) => {
+                    const { spec, catalog } = await saveWorkSpec(config.home, {
                         ...(input.id === undefined ? {} : { id: input.id }),
                         name: input.name,
+                        flows: input.flows,
                     });
                     flowsConfig = catalog;
-                    return { ...catalog, workForm };
+                    return { ...catalog, spec };
                 },
-                removeWorkForm: async ({ input }) => {
+                removeSpec: async ({ input }) => {
                     const projects = await store.listProjects();
-                    const inUse = projects.filter((project) => (project.workFormId ?? null) === input.id);
+                    const inUse = projects.filter((project) => (project.workSpecId ?? null) === input.id);
                     if (inUse.length > 0) {
                         throw new Error(
-                            `工作形式 ${input.id} 还被项目引用：${inUse.map((p) => p.name).join('、')}——先改这些项目的工作形式`,
+                            `工作规范 ${input.id} 还被项目引用：${inUse.map((p) => p.name).join('、')}——先改这些项目的工作规范`,
                             { cause: { code: 'flows/in-use' } },
                         );
                     }
-                    flowsConfig = await removeWorkForm(config.home, input.id);
+                    flowsConfig = await removeWorkSpec(config.home, input.id);
+                    return flowsConfig;
+                },
+                resetSpec: async ({ input }) => {
+                    flowsConfig = await resetWorkSpec(config.home, input.id);
                     return flowsConfig;
                 },
                 saveFlow: async ({ input }) => {
@@ -4605,7 +4638,6 @@ export async function createDiy2App(opts: {
                     const { flow, catalog } = await saveFlow(config.home, {
                         ...(input.id === undefined ? {} : { id: input.id }),
                         name: input.name,
-                        formId: input.formId,
                         steps: input.steps,
                     });
                     flowsConfig = catalog;
@@ -4635,6 +4667,12 @@ export async function createDiy2App(opts: {
                         before.steps.map((step) => step.id).join('/') !== after.steps.map((step) => step.id).join('/');
                     await reassessBatchesOfFlow(input.id, structural ? '模板阶段变更' : '阶段已失效', structural);
                     return flowsConfig;
+                },
+                source: async () => ({ files: await readFlowSource(config.home) }),
+                settings: async () => flowSettings,
+                saveSettings: async ({ input }) => {
+                    flowSettings = await saveFlowSettings(config.home, { approvalMode: input.approvalMode });
+                    return flowSettings;
                 },
             },
             loopModes: {
@@ -4888,13 +4926,17 @@ export async function createDiy2App(opts: {
                  * 两边迟早在溢出退化 / 哪些条目点名上分叉，而人看这一页恰恰是在核对
                  * 「模型到底读到了什么」。
                  */
-                text: async ({ input }) =>
-                    batchesContextText({
+                text: async ({ input }) => {
+                    const task = await store.taskOf(input.id);
+                    return batchesContextText({
                         requirements: await store.listRequirements(input.id),
                         batches: await store.listBatches(input.id),
                         catalog: flowsConfig,
-                        taskFlowId: (await store.taskOf(input.id))?.flowId ?? null,
-                    }),
+                        taskFlowId: task?.flowId ?? null,
+                        flowEvents: await store.listFlowEvents(input.id),
+                        approvalMode: effectiveApprovalMode(task?.approvalMode ?? null, flowSettings),
+                    });
+                },
                 /**
                  * **库里那几行**（2026-12-13 用户要「真数据，不要为 UI 拼的」）：
                  * `work_requirements` 与 `work_batches` 的原始行，不补缺省、不做视图投影。

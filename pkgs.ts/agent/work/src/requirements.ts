@@ -21,7 +21,7 @@
  * 以前这几条要按「叶子 / 容器」分流、容器状态由子派生 —— 现在每个条目自己说了算。
  */
 import { toYaml } from '@diy-agent/context';
-import type { BatchFlowState, BatchStatus, FlowCatalog, FlowEventRecord, Item } from '@diy-agent/protocol';
+import type { ApprovalMode, BatchFlowState, BatchStatus, FlowCatalog, FlowEventRecord, Item } from '@diy-agent/protocol';
 import { batchFlowView, statusWithFlow } from './flows.js';
 export type { BatchStatus };
 
@@ -495,8 +495,8 @@ export interface BatchContextValue {
     flow?: {
         id: string;
         name: string;
-        /** 所属工作形式 */
-        form?: { id: string; name: string };
+        /** 所属工作规范 */
+        spec?: { id: string; name: string };
         /** 每步状态：done（当前阶段之前）/ current（当前阶段）/ pending（后面） */
         steps: Array<{
             id: string;
@@ -525,10 +525,12 @@ export interface BatchContextValue {
 export interface RequirementsContextSource {
     readonly requirements: readonly RequirementFacts[];
     readonly batches: readonly BatchFacts[];
-    /** 工作形式 + 工作流目录（`<home>/flow/`）；不给 = 没有 flow 视图 */
+    /** 工作规范 + 工作流目录（`<home>/flow/`）；不给 = 没有 flow 视图 */
     readonly catalog?: FlowCatalog;
-    /** 这个任务的 flowId（task 级统一；null / 缺省 = 普通聊天，不显示 flow） */
+    /** 这个任务的 flowId（task 级统一；null / 缺省 = 普通需求态） */
     readonly taskFlowId?: string | null;
+    /** 生效的审批挡（auto = 自动挡，默认；human = 人参与） */
+    readonly approvalMode?: ApprovalMode;
     /** 这个任务的执行事件（时间正序；补最近打回 / 步骤时间 / 跳过标记 —— 可选） */
     readonly flowEvents?: readonly FlowEventRecord[];
 }
@@ -564,7 +566,7 @@ function batchContextValue(
                   flow: {
                       id: view.flow.id,
                       name: view.flow.name,
-                      ...(view.form === null ? {} : { form: { id: view.form.id, name: view.form.name } }),
+                      ...(view.spec === null ? {} : { spec: { id: view.spec.id, name: view.spec.name } }),
                       steps: view.steps.map((step) => ({
                           id: step.id,
                           title: step.title,
@@ -632,6 +634,8 @@ export function batchesContextValue(src: RequirementsContextSource): Record<stri
 /** `vars.requirements`：只剩汇总 + 提醒 (hint)；账本空且无 hint = 整节缺席 */
 export interface RequirementsSummaryValue {
     counts?: { open: number; done: number; closed: number };
+    /** 生效的审批挡（auto = 自动挡，默认；human = 人参与） */
+    approvalMode?: ApprovalMode;
     hint?: string;
 }
 
@@ -642,9 +646,10 @@ export function requirementsSummaryValue(
     const counts = { open: 0, done: 0, closed: 0 };
     for (const requirement of src.requirements) counts[requirement.status] += 1;
     const empty = src.requirements.length === 0;
-    if (empty && hint === undefined) return undefined;
+    if (empty && hint === undefined && src.approvalMode === undefined) return undefined;
     return {
         ...(empty ? {} : { counts }),
+        ...(src.approvalMode === undefined ? {} : { approvalMode: src.approvalMode }),
         ...(hint === undefined ? {} : { hint }),
     };
 }

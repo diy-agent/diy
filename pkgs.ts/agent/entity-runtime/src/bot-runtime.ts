@@ -47,6 +47,7 @@ import {
 
 import {
     batchFlowView,
+    effectiveApprovalMode,
     mentionsOf,
     statusWithFlow,
     stripMentionLinks,
@@ -55,9 +56,11 @@ import {
     type ChatRef,
     type CompactEstimate,
     type CompactNotice,
+    type ApprovalMode,
     type EventOrigin,
     type EventScope,
     type FlowCatalog,
+    type FlowSettings,
     type LoopMode,
     type LoopState,
     type ProgressStage,
@@ -413,10 +416,12 @@ export interface BotRuntimeDeps {
     /** 当前运行的 app 版本（请求账带 app_version；花费分析按版本收敛 bug 提示，2026-12-19 用户） */
     appVersion?: string;
     /**
-     * 工作形式 + 工作流目录（`<home>/flow/`）的现读函数：上下文 `vars.batches` 带 flow 进度、
+     * 工作规范 + 工作流目录（`<home>/flow/`）的现读函数：上下文 `vars.batches` 带 flow 进度、
      * 工具 `batch` 靠它算阶段流转。不传 = 没有 flow 视图。
      */
     catalog?: () => FlowCatalog | undefined;
+    /** 全局审批挡默认（`<home>/flow/settings.json` 现读）；不传 = auto */
+    flowSettings?: () => FlowSettings;
 }
 
 /**
@@ -2404,6 +2409,7 @@ export class BotRuntime {
                                     // 工作形式 + 工作流目录（batch 阶段动作 / 摘要里的 flow 进度）：装配方注入
                                     ...(this.deps.catalog === undefined ? {} : { catalog: this.deps.catalog }),
                                     taskFlowId: () => this.taskFlowIdCache,
+                                    approvalMode: () => this.approvalModeCache,
                                     /*
                                      * 账本变了**不再投递进会话窗口**（2026-12-10 用户裁，##236）：
                                      * 以前每次 `requirement_upsert` / `requirement_upsert` 都发一条「账本新增：…」的
@@ -2485,6 +2491,7 @@ export class BotRuntime {
         lastHuman: number,
         catalog?: FlowCatalog,
         taskFlowId?: string | null,
+        approvalMode: ApprovalMode = 'auto',
     ): RemindState {
         // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(chatId)` 把房间**全部**消息读出来
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
@@ -2512,6 +2519,7 @@ export class BotRuntime {
             waiting,
             inProgress,
             openCount,
+            approvalMode,
             ...(flowPending.length === 0 ? {} : { flowPending }),
         };
     }
@@ -2612,6 +2620,8 @@ export class BotRuntime {
     private requirementsContextCache: RequirementsContextSource = { requirements: [], batches: [] };
     /** 当前任务的 flowId（批 24，task 级统一）：每次刷新上下文时从 task 读，工具 host 现读它 */
     private taskFlowIdCache: string | null = null;
+    /** 当前任务生效的审批挡（任务覆写 → 全局默认；批 24 v3）：每次刷新上下文时算，工具 host 现读它 */
+    private approvalModeCache: ApprovalMode = 'auto';
     /** 上下文 provider 是同步的（ContextSession 同步门面）：库读在每次 step / open / preview 前预取 */
     private journalContextCache: readonly JournalEntry[] = [];
     private requirementsHintCache: string | undefined;
@@ -2626,6 +2636,7 @@ export class BotRuntime {
         const taskFlowId = task?.flowId ?? null;
         const flowEvents = await this.deps.store.listFlowEvents(this.id);
         this.taskFlowIdCache = taskFlowId;
+        this.approvalModeCache = effectiveApprovalMode(task?.approvalMode ?? null, this.deps.flowSettings?.() ?? null);
         // 批 24：批状态接上 task.flowId（flow 没走完 → 进行中）—— 上下文与提醒看同一份
         const batches = rawBatches.map((batch) => {
             const status = statusWithFlow(batch.status, batchFlowView(catalog, taskFlowId, batch.flow));
@@ -2636,11 +2647,12 @@ export class BotRuntime {
             batches,
             ...(catalog === undefined ? {} : { catalog }),
             taskFlowId,
+            approvalMode: this.approvalModeCache,
             flowEvents,
         };
         this.requirementsHintCache = envelopeHint(
             this.remindMode,
-            this.requirementsRemindStateOf(requirements, batches, lastHuman, catalog, taskFlowId),
+            this.requirementsRemindStateOf(requirements, batches, lastHuman, catalog, taskFlowId, this.approvalModeCache),
         );
     }
 

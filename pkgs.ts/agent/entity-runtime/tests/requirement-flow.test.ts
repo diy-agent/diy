@@ -5,7 +5,7 @@
 //   · 视图（batchFlowView）/ 验收闸（current === null）/ 状态派生（flow 没走完 → 进行中）；
 //   · transitionFlow：advance / skip / reject（只能往回）/ assess；
 //   · batch 工具：create 带首阶段、advance / skip / reject / assess 各落一条 bot 事件；
-//   · 普通聊天（task.flowId = null）不能建批；上下文 vars.batches 带 flow 视图。
+//   · 普通需求态（task.flowId = null）建无 flow 批；自动挡 batch accept；上下文 vars.batches 带 flow 视图。
 
 import { describe, expect, it } from 'vitest';
 
@@ -29,7 +29,7 @@ import { buildWorkTools } from '../../work-tools/src/index';
 
 type Executable = { execute: (input: unknown) => Promise<unknown> };
 
-function setup(taskFlowId: string | null = 'dev', taskId = 't1') {
+function setup(taskFlowId: string | null = 'dev', taskId = 't1', approvalMode: 'auto' | 'human' = 'auto') {
     const store = openTestStore(':memory:');
     store.saveTask({
         id: taskId,
@@ -42,7 +42,7 @@ function setup(taskFlowId: string | null = 'dev', taskId = 't1') {
     });
     const catalog = defaultFlowCatalog();
     const tools = buildWorkTools({
-        requirements: { store, taskId, catalog: () => catalog, taskFlowId: () => taskFlowId },
+        requirements: { store, taskId, catalog: () => catalog, taskFlowId: () => taskFlowId, approvalMode: () => approvalMode },
     });
     const req = store.saveRequirement({ taskId, requirement: '要做的事', status: 'done' });
     return { store, taskId, catalog, tools, req };
@@ -66,7 +66,7 @@ describe('批 24：task 级工作流 + 批只记当前阶段', () => {
         const catalog = defaultFlowCatalog();
         const view = batchFlowView(catalog, 'dev', { current: 'verify' });
         expect(view.flow).toEqual({ id: 'dev', name: '需求开发' });
-        expect(view.form).toEqual({ id: 'dev', name: '开发' });
+        expect(view.spec).toEqual({ id: 'default', name: '默认规范' });
         expect(view.steps.map((step) => step.state)).toEqual(['done', 'current', 'pending', 'pending', 'pending']);
         expect(view.done).toBe(false);
         expect(view.doneCount).toBe(1);
@@ -197,8 +197,36 @@ describe('批 24：task 级工作流 + 批只记当前阶段', () => {
         expect(events.map((event) => event.kind)).toEqual(['advance', 'skip', 'reject', 'assess']);
         expect(events.every((event) => event.by === 'bot')).toBe(true);
 
+        // 默认工作态：普通需求态（没选流）也能建批（不带 flow），推阶段才报错
         const plain = setup(null, 't2');
-        await expect(exec(plain.tools, 'batch', { action: 'create', title: '批' })).rejects.toThrow('还没启用工作');
+        const plainBatch = (await exec(plain.tools, 'batch', { action: 'create', title: '普通需求批' })) as {
+            id: string;
+            flow?: unknown;
+        };
+        expect(plainBatch.flow).toBeUndefined();
+        await expect(exec(plain.tools, 'batch', { action: 'advance', batch: plainBatch.id })).rejects.toThrow('普通需求态');
+    });
+
+    it('自动挡（默认）：闸过了 batch action=accept 自行验收收批；人参与挡拒绝', async () => {
+        const auto = setup('dev', 't-auto', 'auto');
+        const created = (await exec(auto.tools, 'batch', {
+            action: 'create',
+            title: '自动验收批',
+            requirements: [auto.req.id],
+        })) as { id: string };
+        for (let i = 0; i < 5; i += 1) await exec(auto.tools, 'batch', { action: 'advance', batch: created.id });
+        const accepted = (await exec(auto.tools, 'batch', { action: 'accept', batch: created.id })) as { status?: string };
+        expect(accepted.status).toBe('closed');
+        expect(auto.store.batchOf(auto.taskId, created.id)?.status).toBe('closed');
+
+        const human = setup('dev', 't-human', 'human');
+        const hCreated = (await exec(human.tools, 'batch', {
+            action: 'create',
+            title: '人工验收批',
+            requirements: [human.req.id],
+        })) as { id: string };
+        for (let i = 0; i < 5; i += 1) await exec(human.tools, 'batch', { action: 'advance', batch: hCreated.id });
+        await expect(exec(human.tools, 'batch', { action: 'accept', batch: hCreated.id })).rejects.toThrow('人参与');
     });
 
     it('上下文 vars.batches：flow 视图带步骤 state / current / assess；旧配置拆目录与 type 映射', () => {
@@ -220,8 +248,8 @@ describe('批 24：task 级工作流 + 批只记当前阶段', () => {
             flows: [{ id: 'dev', name: '需求开发', scope: 'dev', builtin: true, steps: [{ id: 'a', title: 'A' }] }],
         };
         const catalog = legacyToCatalog(legacy);
-        expect(catalog.workForms).toEqual([{ id: 'dev', name: '开发' }]);
-        expect(catalog.flows[0]?.formId).toBe('dev');
+        expect(catalog.specs).toEqual([{ id: 'dev', name: '开发', flows: ['dev'] }]);
+        expect(catalog.flows[0]?.name).toBe('需求开发');
         expect(legacyTypeToFlowMap(legacy).get('dev')).toBe('dev');
         void taskId;
     });
