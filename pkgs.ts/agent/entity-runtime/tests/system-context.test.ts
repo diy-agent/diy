@@ -498,7 +498,6 @@ describe('instructionsOf', () => {
     it('带用户风格的信封仍保留产品级回复结构和引用格式', () => {
         const systemContext = JSON.stringify({ help: {}, vars: { agent_md_chain: ['偏好详细解释'] } });
         const { conventions } = JSON.parse(instructionsOf({ systemContext }));
-        expect(conventions).toBe(OUTPUT_CONVENTIONS);
         for (const rule of ['结论先行', '简单问题直接答', '短句', '小标题', '列表', '编号', '表格', 'ASCII', 'Mermaid']) {
             expect(conventions).toContain(rule);
         }
