@@ -560,6 +560,8 @@ export class TurnEngine {
     private modelKey: string;
     /** 不可控前缀（tools）变了：下一轮开跑前先自动压缩换段 */
     private uncontrolledReason: string | null = null;
+    /** 记下不可控原因的那个模块（结算行 source；`instructions` / `turn-engine` / `bot-runtime`） */
+    private uncontrolledSource: string | null = null;
     /** 上一条真请求的整请求摘要预检判定（BotRuntime 交来）；随下一条 usage 落请求账（u11） */
     private pendingRequestVerdict: RequestBreakVerdict | undefined;
     /**
@@ -736,10 +738,11 @@ export class TurnEngine {
      * 多个原因（同一次重启里 help 变了又一 tools 变了）**并列不丢**：后到的与已记的不同就拼上（
      * 重复调用按同一句判重）—— 否则第一句会默默盖掉第二句（2026-12-21 u14 审查）。
      */
-    noteUncontrolledChange(reason: string): void {
+    noteUncontrolledChange(reason: string, source = 'bot-runtime'): void {
         if (reason === '') return;
         if (this.uncontrolledReason === null) {
             this.uncontrolledReason = reason;
+            this.uncontrolledSource = source;
             return;
         }
         if (!this.uncontrolledReason.includes(reason)) this.uncontrolledReason = `${this.uncontrolledReason} + ${reason}`;
@@ -1774,8 +1777,10 @@ export class TurnEngine {
          * 折叠说明 + 新 system 快照找回；换段后宿主会重建 system 与新 cursor。
          */
         const uncontrolled = this.uncontrolledReason;
+        const uncontrolledSource = this.uncontrolledSource;
         if (uncontrolled !== null) {
             this.uncontrolledReason = null;
+            this.uncontrolledSource = null;
             await this.deps.journal?.step({
                 turn: turn.turn,
                 turnId: turn.turnId,
@@ -1797,7 +1802,7 @@ export class TurnEngine {
                 // 为什么压 / 哪个模块干的（自动压缩卡上要显示；2026-12-19 用户）
                 ...(uncontrolled === null
                     ? { reason: '轮首水位到触发线', source: 'turn-engine' }
-                    : { reason: uncontrolled, source: 'bot-runtime' }),
+                    : { reason: uncontrolled, source: uncontrolledSource ?? 'bot-runtime' }),
                 ...(forcedKeepTurns === undefined
                     ? {}
                     : { force: true, budget: this.budgetWith({ keepTurns: forcedKeepTurns }) }),
@@ -1822,6 +1827,7 @@ export class TurnEngine {
                         compacted.dropped,
                         'auto',
                         this.deps.chatId,
+                        compacted.position === undefined ? {} : { position: compacted.position },
                     ),
                 );
             }
@@ -2193,6 +2199,7 @@ export class TurnEngine {
                                         compressed.dropped,
                                         'auto',
                                         this.deps.chatId,
+                                        compressed.position === undefined ? {} : { position: compressed.position },
                                     ),
                                 );
                             }
@@ -2221,7 +2228,13 @@ export class TurnEngine {
                                 });
                                 if (compressed !== null && compressed.summarized !== true && compressed.dropped > 0) {
                                     this.appendSelfcheckNote(
-                                        selfcheckInstruction(0, compressed.dropped, 'auto', this.deps.chatId),
+                                        selfcheckInstruction(
+                                            0,
+                                            compressed.dropped,
+                                            'auto',
+                                            this.deps.chatId,
+                                            compressed.position === undefined ? {} : { position: compressed.position },
+                                        ),
                                     );
                                 }
                             } finally {
@@ -2643,6 +2656,7 @@ export class TurnEngine {
             ...(result.summary === undefined ? {} : { summary: result.summary }),
             ...(result.summaryError === undefined ? {} : { summaryError: result.summaryError }),
             ...(result.summaryUsage === undefined ? {} : { summaryUsage: result.summaryUsage }),
+            ...(Object.keys(position).length === 0 ? {} : { position }),
             ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
         };
         this.events.push(event);

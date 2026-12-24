@@ -17,6 +17,7 @@ import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import type { Span } from '@opentelemetry/api';
 import { z } from 'zod';
 import { localISOString } from '@diy-agent/time';
+import { sha256Hex } from './sha256';
 
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
 import { estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
@@ -333,13 +334,7 @@ export function instructionsOf(opts: {
     systemNote?: string;
     toolsHint?: ToolsHint;
 }): string {
-    const head: Record<string, string> = {};
-    if (opts.systemNote !== undefined && opts.systemNote.trim() !== '') head['context'] = opts.systemNote;
-    const tail: Record<string, unknown> = {
-        tools: toolsSectionOf(opts.toolsHint),
-        conventions: OUTPUT_CONVENTIONS,
-    };
-    const base: Record<string, unknown> = { ...head, ...tail };
+    const base = staticObjectOf(opts);
     const ctxText = (opts.systemContext ?? '').trim();
     if (ctxText === '') return JSON.stringify(base);
     const parsed = parseEnvelopeObject(ctxText);
@@ -347,6 +342,33 @@ export function instructionsOf(opts: {
     if (parsed !== null) return JSON.stringify({ ...base, ...parsed });
     // 不是 JSON（宿主给了普通文本）：原样接在后面（保底，与旧行为一致）
     return `${JSON.stringify(base)}\n${ctxText}`;
+}
+
+/** 静态段的对象形态（`context?` → `tools` → `conventions`），供 instructionsOf / staticSectionsOf 共用 */
+function staticObjectOf(opts: { systemNote?: string; toolsHint?: ToolsHint } = {}): Record<string, unknown> {
+    const head: Record<string, string> = {};
+    if (opts.systemNote !== undefined && opts.systemNote.trim() !== '') head['context'] = opts.systemNote;
+    const tail: Record<string, unknown> = {
+        tools: toolsSectionOf(opts.toolsHint),
+        conventions: OUTPUT_CONVENTIONS,
+    };
+    return { ...head, ...tail };
+}
+
+/**
+ * system 的**静态段**（不含信封 `help` / `vars`）：`context?` → `tools` → `conventions`（紧凑 JSON）。
+ *
+ * 与上下文信封分开：静态段由代码现拼（toolsHint / OUTPUT_CONVENTIONS / systemNote），
+ * 改一个字节旧前缀就不可命中 —— 需要单独的指纹（`staticSigOf`），见 bot-runtime 的
+ * 重启换段判据（2026-12-22 30071 事故：改一句 A2UI hint，4 个长会话全价重算）。
+ */
+export function staticSectionsOf(opts: { systemNote?: string; toolsHint?: ToolsHint } = {}): string {
+    return JSON.stringify(staticObjectOf(opts));
+}
+
+/** system 静态段指纹（sha256 前 12 位）—— 与上下文信封的 `helpSig` 并列的换段判据 */
+export function staticSigOf(opts: { systemNote?: string; toolsHint?: ToolsHint } = {}): string {
+    return sha256Hex(staticSectionsOf(opts)).slice(0, 12);
 }
 
 /**

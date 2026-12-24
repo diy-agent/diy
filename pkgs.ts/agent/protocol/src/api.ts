@@ -934,6 +934,69 @@ export const flowsApi = RpcSchema.group({
     },
 });
 
+/**
+ * 压缩结算账（`agent_context_compactions`）：每次压缩 = 关一个上下文段，落一行结算。
+ *
+ * 只读：面板「压缩记录」与审计用（谁因为什么触发、压掉多少、摘要花了多少）；
+ * 写入口在会话日志（`recordCompact`），不在 RPC。
+ */
+export const compactionsApi = RpcSchema.group({
+    children: {
+        list: RpcSchema.unary({
+            input: {
+                chatId: z.string().optional().describe('只看这个房间'),
+                botId: z.string().optional().describe('只看这个 bot'),
+                contextId: z.string().optional().describe('只看这个上下文段（context_id）'),
+                limit: z
+                    .number()
+                    .int()
+                    .positive()
+                    .max(2000)
+                    .optional()
+                    .describe('最多取最近多少条（缺省 200，上限 2000）'),
+            },
+            output: Any,
+        }),
+        /** 压缩后召回指标：压缩后 N 轮内是否调了 history.timeline / history.messages（只读） */
+        recall: RpcSchema.unary({
+            input: {
+                chatId: z.string().optional().describe('只看这个房间'),
+                botId: z.string().optional().describe('只看这个 bot'),
+                limit: z
+                    .number()
+                    .int()
+                    .positive()
+                    .max(500)
+                    .optional()
+                    .describe('最多看最近多少条压缩（缺省 50，上限 500）'),
+                withinTurns: z
+                    .number()
+                    .int()
+                    .positive()
+                    .max(20)
+                    .optional()
+                    .describe('压缩后看多少轮（缺省 3，上限 20）'),
+            },
+            output: Any,
+        }),
+        /** 只读诊断：origin/reason/source 分布、每 bot 频率、平均 dropped、摘要用量 + 建议（不改配置） */
+        diagnose: RpcSchema.unary({
+            input: {
+                chatId: z.string().optional().describe('只看这个房间'),
+                botId: z.string().optional().describe('只看这个 bot'),
+                limit: z
+                    .number()
+                    .int()
+                    .positive()
+                    .max(2000)
+                    .optional()
+                    .describe('最多取最近多少条来算统计（缺省 500，上限 2000）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const loopModesApi = RpcSchema.group({
     children: {
         list: RpcSchema.unary({ input: {}, output: Any }),
@@ -1286,6 +1349,9 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'models.saveDefaultModel': '设 / 清默认模型（null = 清掉）',
     'models.saveVisionModel': '设 / 清全局视觉模型（null = 清掉）',
     'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy2 usage` 同一份数）',
+    'compactions.list': '压缩结算记录：按房间 / bot / 上下文段查每次压缩（origin/reason/source、dropped、前后、摘要用量）',
+    'compactions.diagnose': '压缩策略只读诊断：origin/reason/source 分布、每 bot 频率、平均 dropped、摘要用量 + 建议（不改配置）',
+    'compactions.recall': '压缩后召回指标：压缩后 N 轮内是否调了 history.timeline / history.messages（召回率 / 折叠多寡分组）',
     'models.refreshSnapshot': '拉一次 models.dev 目录快照（ETag 条件请求，回整页配置）',
     // dev 专用（生产实例不绑；见 devApi 的注释）
     'dev.state': '当前注入剧本（生效中 / 命中次数 / 最近一次触发）',
@@ -1333,6 +1399,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     requirements: '需求账本：条目 / 批 / 修改要求 / 产物 / 收批',
     usage: '用量花费聚合（看板与 diy2 usage 同一份数）',
     telemetry: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',
+    compactions: '压缩结算账：读（每次压缩一行，按房间 / bot / 上下文段）',
 };
 
 /**
@@ -1873,6 +1940,7 @@ export const diy2Api = RpcSchema.group({
         loopModes: loopModesApi,
         flows: flowsApi,
         usage: usageApi,
+        compactions: compactionsApi,
         requirements: requirementsApi,
         batches: batchesApi,
         skills: skillsApi,

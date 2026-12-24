@@ -529,6 +529,22 @@ describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别�
         expect(text).not.toContain('计划与任务树');
     });
 
+    it('折叠少（dropped < 8）不强行要求拉 timeline，改按需 search / messages；范围写进指令', () => {
+        const heavy = selfcheckInstruction(2, 12, 'auto', 'chat-1', { position: { turnFrom: 1, turnTo: 4 } });
+        expect(heavy).toContain('第一步（必做');
+        expect(heavy).toContain('api.history.timeline');
+        expect(heavy).toContain('第 1–4 轮');
+        const light = selfcheckInstruction(2, 3, 'auto', 'chat-1', { position: { turnFrom: 5, turnTo: 6 } });
+        expect(light).toContain('折叠很少（3 条');
+        expect(light).toContain('第 5–6 轮');
+        expect(light).not.toContain('第一步（必做');
+        expect(light).not.toContain('api.history.timeline');
+        expect(light).toContain('api.history.messages');
+        expect(light).toContain('按需');
+        // 阈值边界：8 条算多（回到必须拉 timeline）
+        expect(selfcheckInstruction(0, 8, 'auto', 'chat-1')).toContain('第一步（必做');
+    });
+
     it('auto / manual 都带第一步；结尾措辞各自对应', async () => {
         const auto = selfcheckInstruction(2, 12, 'auto');
         const manual = selfcheckInstruction(2, 12, 'manual');

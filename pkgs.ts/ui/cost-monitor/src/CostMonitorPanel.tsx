@@ -257,6 +257,14 @@ export function CostMonitorPanel({
         }
         return local;
     }, [provider, model, range, data, versionRows, currentVersion]);
+    /** 压缩记录：按段（段尾有压缩的段），全局按压缩时刻最近在前（scope=all 多房间也按时间排） */
+    const compactionSegments = React.useMemo(
+        () =>
+            (data?.byContext ?? [])
+                .filter((seg) => seg.compaction !== null)
+                .sort((a, b) => (b.compaction?.at ?? 0) - (a.compaction?.at ?? 0)),
+        [data],
+    );
     const gapStats = React.useMemo(() => aggregateByGap(inRange).filter((s) => s.n > 0), [inRange]);
     const tableRows = React.useMemo(() => selectRows(inRange, { cat, region }), [inRange, cat, region]);
     const tableSorted = React.useMemo(() => {
@@ -644,6 +652,71 @@ export function CostMonitorPanel({
                                                         {num(v.attrs.provider)}
                                                     </button>
                                                 </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </section>
+
+                {/* 压缩记录（agent_context_compactions）：一眼看清每次压缩谁触发、压了多少、摘要花了多少 */}
+                <section className="rounded-lg border border-border bg-card p-2.5" data-testid="cost-compactions">
+                    <div className="mb-1 flex flex-wrap items-baseline gap-2">
+                        <h3 className="text-xs font-medium">压缩记录 · 按上下文段</h3>
+                        <span className="text-xs text-muted-foreground">
+                            每次压缩 = 关一个上下文段（agent_context_compactions）· 段花费 = 该段内请求之和
+                        </span>
+                    </div>
+                    {compactionSegments.length === 0 ? (
+                        <div className="py-4 text-center text-xs text-muted-foreground">还没有压缩记录</div>
+                    ) : (
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-xs">
+                                <thead className="text-muted-foreground">
+                                    <tr className="border-b border-border">
+                                        <th className="px-1 py-1 text-left">时间</th>
+                                        <th className="px-1 py-1 text-left">来源</th>
+                                        <th className="px-1 py-1 text-left">原因</th>
+                                        <th className="px-1 py-1 text-right">压掉</th>
+                                        <th className="px-1 py-1 text-right">前→后</th>
+                                        <th className="px-1 py-1 text-right">耗时</th>
+                                        <th className="px-1 py-1 text-left">摘要</th>
+                                        <th className="px-1 py-1 text-right">段花费</th>
+                                        <th className="px-1 py-1 text-right">段命中率</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {compactionSegments.map((seg) => {
+                                        const c = seg.compaction!;
+                                        const usage = c.summaryUsage;
+                                        return (
+                                            <tr
+                                                key={`${c.contextId}-${String(c.at)}`}
+                                                className="border-b border-border/50"
+                                                data-testid={`cost-compaction-${c.contextId}`}
+                                            >
+                                                <td className="px-1 py-1 whitespace-nowrap">{timeStr(c.at)}</td>
+                                                <td className="px-1 py-1 whitespace-nowrap">
+                                                    {c.origin === 'auto' ? '自动' : c.origin === 'manual' ? '手动' : '—'}
+                                                    {c.source === null ? '' : ` · ${c.source}`}
+                                                </td>
+                                                <td className="px-1 py-1">{c.reason ?? '—'}</td>
+                                                <td className="px-1 py-1 text-right tabular-nums">{num(c.dropped)}</td>
+                                                <td className="px-1 py-1 text-right tabular-nums whitespace-nowrap">
+                                                    {num(c.before.entries)} → {num(c.after.entries)}
+                                                </td>
+                                                <td className="px-1 py-1 text-right tabular-nums whitespace-nowrap">
+                                                    {durationWords(c.durationMs)}
+                                                </td>
+                                                <td className="px-1 py-1 whitespace-nowrap">
+                                                    {c.summarized
+                                                        ? `摘要 ${num(c.summaryChars ?? 0)} 字${usage === null ? '' : ` · ${num(usage.inputTokens)}/${num(usage.outputTokens)} tok`}`
+                                                        : '不摘要'}
+                                                </td>
+                                                <td className="px-1 py-1 text-right tabular-nums">{money(seg.cost)}</td>
+                                                <td className="px-1 py-1 text-right tabular-nums">{pct(seg.hitRatio)}</td>
                                             </tr>
                                         );
                                     })}

@@ -8,6 +8,8 @@ export type CostAttr = 'hit' | 'known-reset' | 'self' | 'provider' | 'unknown';
 export interface CostRequest {
     readonly id: number;
     readonly chatId: string;
+    /** 这个房间里的哪个 bot（花费按 (chat, bot) 切上下文段用；旧数据可缺） */
+    readonly botId?: string;
     readonly turn: number;
     readonly turnId: string;
     readonly step: number;
@@ -56,6 +58,48 @@ export interface CostVersionStat {
     readonly lastAt: number | null;
 }
 
+/** 一段结尾那次压缩的结算（与 apps/diy2/server 的 ContextSegmentCompaction 同形） */
+export interface CostContextCompaction {
+    readonly contextId: string;
+    readonly at: number;
+    readonly turn: number;
+    readonly turnId: string;
+    readonly origin: 'auto' | 'manual' | null;
+    readonly reason: string | null;
+    readonly source: string | null;
+    readonly dropped: number;
+    readonly before: { entries: number; chars: number };
+    readonly after: { entries: number; chars: number };
+    readonly durationMs: number;
+    readonly summarized: boolean;
+    readonly summaryChars: number | null;
+    readonly summaryError: string | null;
+    readonly summaryUsage: {
+        readonly inputTokens: number;
+        readonly outputTokens: number;
+        readonly cacheReadTokens: number | null;
+        readonly cacheWriteTokens: number | null;
+    } | null;
+}
+
+/** 一个上下文段的花费聚合（cost-by-context）：两次压缩之间的请求之和；末段还没被压过 */
+export interface CostContextSegment {
+    readonly chatId: string;
+    readonly botId: string;
+    readonly contextId: string | null;
+    readonly fromAt: number | null;
+    readonly toAt: number | null;
+    readonly requests: number;
+    readonly unpricedRequests: number;
+    readonly cost: number;
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+    readonly cacheReadTokens: number;
+    readonly cacheWriteTokens: number;
+    readonly hitRatio: number;
+    readonly compaction: CostContextCompaction | null;
+}
+
 export interface CostAnalysisData {
     readonly generatedAt: number;
     readonly scope: 'chat' | 'all';
@@ -64,6 +108,8 @@ export interface CostAnalysisData {
     readonly requests: readonly CostRequest[];
     /** 版本维度：按请求当时的 app 版本聚合（当前版本排首位） */
     readonly byVersion?: readonly CostVersionStat[];
+    /** 上下文段维度（cost-by-context）：按 (chat, bot) 用压缩结算行切段 */
+    readonly byContext?: readonly CostContextSegment[];
     /** 当前运行的 app 版本（bug 告警只提报当前版本发生的；2026-12-19 用户） */
     readonly currentVersion?: string;
     /** 当前构建标识（git 短 commit；单独的构建标识，不混进 version；供显示 / 排障） */

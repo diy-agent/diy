@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { PRESENTATION_STRATEGIES } from '@diy-agent/context';
 import { assertWireContinuity, type WireStep } from '@diy-agent/context/testing';
 
+import { readContextCompactions } from '../src/context-compactions';
 import type { ContextFaultAction, ContextFaultDigest } from '../src/context-faults';
 import { BOT_A, HUMAN, makeChat, waitFor } from './support/harness';
 
@@ -245,6 +246,41 @@ describe('typed 故障注入（ContextFaultDigest）', () => {
         (await s.h.chat.compactEstimate(BOT_A.id));
         await s.say('第二句');
         expect(s.lastRequest().system).toContain('# chaos: undetected-prefix-break');
+    });
+
+    it('system 静态段指纹变了（staticSig 失配）→ static-changed 换段 + 结算行 source=instructions', async () => {
+        const s = await openScenario();
+        await s.say('第一句');
+        const journal = s.h.store.sessionJournal(BOT_A.id);
+        const persisted = journal.loadContextState?.();
+        // 落盘里有静态段指纹（12 位 sha）
+        expect(persisted?.staticSig).toMatch(/^[0-9a-f]{12}$/);
+        // 模拟「部署改了 OUTPUT_CONVENTIONS / toolsHint」：上次落盘的指纹是旧值
+        journal.saveContextState?.({ ...persisted!, staticSig: '000000000000' });
+        const restarted = await restartOf(s);
+        await restarted.chat.say({ text: '@diy 重启后的第一句', author: HUMAN });
+        await waitFor(async () => restarted.modelCalls.length >= 1, 8_000);
+        await waitFor(async () => !restarted.chat.busy(), 8_000);
+        const resets = restarted.store.sessionJournal(BOT_A.id).loadContextState?.()?.resets ?? [];
+        expect(resets.at(-1)?.kind).toBe('static-changed');
+        // 压缩结论卡：自动压缩 + 原因 + 来源 `instructions`
+        const notice = restarted
+            .items()
+            .find(
+                (item) =>
+                    item.type === 'notice' &&
+                    (item.data as { kind?: unknown } | undefined)?.kind === 'compact-result',
+            );
+        const compact = (notice?.data as { compact?: { auto?: boolean; reason?: string; source?: string } })
+            ?.compact;
+        expect(compact?.auto).toBe(true);
+        expect(compact?.reason).toContain('静态段');
+        expect(compact?.source).toBe('instructions');
+        // 结算行：origin=auto / reason / source=instructions
+        const rows = readContextCompactions(restarted.store.db, { botId: BOT_A.id });
+        const last = rows.at(-1);
+        expect(last).toMatchObject({ origin: 'auto', source: 'instructions' });
+        expect(last?.reason).toContain('静态段');
     });
 
     it('切换呈现策略 = 换段（strategy-changed + known reset），内容落到新位置', async () => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { instructionsOf, OUTPUT_CONVENTIONS } from '@diy-agent/agent';
+import { instructionsOf, OUTPUT_CONVENTIONS, staticSectionsOf, staticSigOf } from '@diy-agent/agent';
 import type { BatchFacts, RequirementFacts } from '@diy-agent/work';
 import { buildChatSystemContext, createChatContext, dirsOfChat } from '../src/system-context';
 import { docMountKeyOf, writeDocMountPaths } from '../src/docs-mounts';
@@ -482,6 +482,17 @@ describe('instructionsOf', () => {
         const parsed = JSON.parse(text) as Record<string, unknown>;
         expect(parsed['context']).toBe('当前处于「数据迁移态」。\n待迁移 2 项');
         expect((JSON.parse(instructionsOf({ systemNote: '  ' })) as Record<string, unknown>)['context']).toBeUndefined();
+    });
+
+    it('staticSigOf：静态段（tools / conventions / systemNote）的指纹，信封不进；改一字节就变', () => {
+        expect(staticSectionsOf({ toolsHint: { files: 'F' } })).toBe(instructionsOf({ toolsHint: { files: 'F' } }));
+        expect(staticSectionsOf({})).not.toContain('help:');
+        expect(staticSigOf({})).toMatch(/^[0-9a-f]{12}$/);
+        expect(staticSigOf({})).toBe(staticSigOf({}));
+        expect(staticSigOf({ toolsHint: { files: 'F' } })).not.toBe(staticSigOf({ toolsHint: { files: 'F ' } }));
+        expect(staticSigOf({ systemNote: '注 A' })).not.toBe(staticSigOf({ systemNote: '注 B' }));
+        // 信封（systemContext）变了不影响静态段指纹（那是 helpSig 的职责）
+        expect(staticSigOf({}).length).toBe(12);
     });
 
     it('输出约定里钉住最要紧的一条：地址要裸写、别裹强调/反引号/中文括号', async () => {
