@@ -83,7 +83,7 @@ export const SystemSectionsSchema = z
             .describe(
                 '工具用法（结构化 map：键 = 主题，如 files / journal / ask / requirements / jobs / vision / run_code / a2ui，每值一条）',
             ),
-        conventions: z.string().describe('输出约定：产品级写法（地址 / 代码 / 引用）；与风格冲突时以它为准'),
+        conventions: z.string().describe('输出约定：产品级写法（回复结构 / 地址 / 代码 / 引用）；与用户风格冲突时以它为准'),
     })
     .describe('role:system 的静态指令段（与 help / vars 并列）');
 
