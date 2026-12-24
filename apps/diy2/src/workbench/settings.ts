@@ -42,10 +42,10 @@ export const SETTINGS_SECTIONS = {
      */
     loop: { id: 'loop', label: 'Loop 模式', address: addressOf(SETTINGS_PAGE, 'loop') },
     /**
-     * flow 模板（批 22，2026-12-23）：全局 flow 模板 + 批次类型（类型绑默认 flow）。
-     * 落盘 `<home>/flows.json`；改模板后已开批跟随最新。
+     * 工作流与规范（批 24 v3）：共享工作流定义 + 工作规范 + 项目分配 + 全局审批挡。
+     * 落盘 `<home>/flow/`；改模板后已开批跟随最新。
      */
-    flow: { id: 'flow', label: 'flow 模板', address: addressOf(SETTINGS_PAGE, 'flow') },
+    flow: { id: 'flow', label: '工作流与规范', address: addressOf(SETTINGS_PAGE, 'flow') },
     /**
      * 维护任务（#136）：执行内容清理 / 调试产物清理 / 正文仓滚动淘汰这类后台维护活。
      *

@@ -1,24 +1,39 @@
-// flows.ts —— 工作形式 / 工作流定义与存储（目录真源 `<home>/flow/`，批 24 定稿 §2.1）。
+// flows.ts —— 工作流（flow）定义 + 工作规范（workSpec）与存储（目录真源 `<home>/flow/`，批 24 定稿 v3）。
 //
 // 为什么真源是文件目录：全局配置不属于某个库的状态；目录里每条 flow 还能带自己的扩展文件
-// （`flow/specs/<flowId>/` 预留给该 flow 的脚本 / 其它扩展）。形状在 @diy-agent/protocol。
+// （`flow/flows/<flowId>/` 预留给该 flow 的脚本 / 其它扩展）。形状在 @diy-agent/protocol。
 //
-// 布局：
-//   <home>/flow/index.json                 { workForms: [{id,name}], flows: [有序 flowId] }
-//   <home>/flow/specs/<flowId>/flow.json   FlowDef（id / name / formId / builtin / archived / steps）
+// 布局（v3）：
+//   <home>/flow/index.json                   { flows: [有序 flowId], specs: [有序 specId] }
+//   <home>/flow/flows/<flowId>/flow.json     FlowDef（id / name / builtin / archived / steps）—— 独立共享
+//   <home>/flow/specs/<specId>/spec.json     WorkSpecDef（id / name / builtin / flows: [flowId…] + 预留扩展字段）
+//   <home>/flow/settings.json                FlowSettings（{ approvalMode: 'auto' | 'human' }）
 //
-// 兼容（迁移 142 时代）：首次读到旧 `<home>/flows.json`（scopes / types / flows）自动拆成目录
-// （scopes→workForms、scope→formId、types 丢弃，回填靠调用方读旧文件），留一份 flows.json.bak。
+// 兼容：
+//   · 旧 `<home>/flows.json`（迁移 142 时代：scopes / types / flows）→ 首次读拆成目录，留 `.bak`；
+//   · 批 24 v2 的旧目录布局（index.json 的 `workForms` + `specs/<flowId>/flow.json` 带 `formId`）
+//     → 读时转成 v3 并落盘（workForm → 规范（含该 formId 的流）；flow 去掉 formId）。
 //
 // 内置：示范 flow 模板 dev / bug 可改、不可删，可恢复默认；flow 只能归档（archived）不能删；
-// 工作形式有 flow 引用时不能删（项目引用由调用方在 DB 里查了再拦 —— 这里不认识数据库）。
+// 工作规范（内置默认规范 `default`）可改、不可删；删除规范 / 删形式由调用方先查项目引用。
 
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile, copyFile, constants } from 'node:fs/promises';
+import { mkdir, readFile, rename, readdir, writeFile, copyFile, constants } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type { FlowCatalog, FlowDef, FlowStepDef, LegacyFlowsConfig, WorkFormDef } from '@diy-agent/protocol';
+import type {
+    ApprovalMode,
+    FlowCatalog,
+    FlowDef,
+    FlowIndexFile,
+    FlowSettings,
+    FlowStepDef,
+    LegacyFlowsConfig,
+    WorkSpecDef,
+} from '@diy-agent/protocol';
 import {
+    DEFAULT_APPROVAL_MODE,
+    DEFAULT_SPEC_ID,
     defaultFlowCatalog,
     isBuiltinFlowId,
     isValidFlowId,
@@ -28,11 +43,12 @@ import {
 
 export const FLOW_DIR = 'flow';
 export const FLOW_INDEX_FILE = 'index.json';
+export const FLOW_SETTINGS_FILE = 'settings.json';
 export const LEGACY_FLOWS_FILE = 'flows.json';
 
 const FLOW_NAME_MAX = 80;
 const STEP_ID_MAX = 48;
-const WORK_FORM_NAME_MAX = 40;
+const SPEC_NAME_MAX = 40;
 
 function fail(message: string, code: string): never {
     // error-code-ok: fail() 统一把 code 塞进 cause.code（每个调用点传的 code 都是 flows/*）
@@ -88,23 +104,55 @@ function normalizeStepsForSave(raw: unknown): FlowStepDef[] {
     return normalizeSteps(raw);
 }
 
-function validateCatalog(catalog: FlowCatalog): void {
-    if (catalog.workForms.length === 0) fail('至少保留一个工作形式', 'flows/bad-catalog');
-    const formSeen = new Set<string>();
-    for (const form of catalog.workForms) {
-        if (!isValidFlowId(form.id) || form.name.trim() === '' || formSeen.has(form.id)) {
-            fail(`工作形式 id / 名称不合法或重复：${form.id || '(空)'}`, 'flows/bad-catalog');
-        }
-        formSeen.add(form.id);
+/** 规范上的扩展字段：只认自己知道的键，其余原样留着（预留扩展） */
+function specExtras(raw: Record<string, unknown>): Record<string, unknown> {
+    const extras: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(raw)) {
+        if (key === 'id' || key === 'name' || key === 'builtin' || key === 'flows') continue;
+        extras[key] = value;
     }
+    return extras;
+}
+
+function normalizeSpec(raw: Record<string, unknown>): WorkSpecDef | undefined {
+    const id = typeof raw['id'] === 'string' ? raw['id'].trim() : '';
+    const name = typeof raw['name'] === 'string' ? raw['name'].trim() : '';
+    if (!isValidFlowId(id) || name === '') return undefined;
+    const flows = Array.isArray(raw['flows'])
+        ? raw['flows'].filter((item): item is string => typeof item === 'string' && item !== '')
+        : [];
+    const deduped = [...new Set(flows)];
+    return {
+        ...specExtras(raw),
+        id,
+        name,
+        ...(raw['builtin'] === true ? { builtin: true } : {}),
+        flows: deduped,
+    };
+}
+
+function validateCatalog(catalog: FlowCatalog): void {
     const flowSeen = new Set<string>();
     for (const flow of catalog.flows) {
         if (!isValidFlowId(flow.id) || flow.name.trim() === '' || flowSeen.has(flow.id)) {
             fail(`flow id / 名称不合法或重复：${flow.id || '(空)'}`, 'flows/bad-catalog');
         }
-        if (!formSeen.has(flow.formId)) fail(`flow ${flow.id} 的工作形式不存在：${flow.formId}`, 'flows/bad-catalog');
         flowSeen.add(flow.id);
         normalizeSteps(flow.steps);
+    }
+    if (catalog.specs.length === 0) fail('至少保留一个工作规范', 'flows/bad-catalog');
+    const specSeen = new Set<string>();
+    for (const spec of catalog.specs) {
+        if (!isValidFlowId(spec.id) || spec.name.trim() === '' || specSeen.has(spec.id)) {
+            fail(`规范 id / 名称不合法或重复：${spec.id || '(空)'}`, 'flows/bad-catalog');
+        }
+        specSeen.add(spec.id);
+        if (spec.id === DEFAULT_SPEC_ID && spec.builtin !== true) {
+            fail('默认规范要标 builtin', 'flows/bad-catalog');
+        }
+        for (const flowId of spec.flows) {
+            if (!flowSeen.has(flowId)) fail(`规范 ${spec.id} 引用了不存在的工作流：${flowId}`, 'flows/bad-catalog');
+        }
     }
 }
 
@@ -127,47 +175,120 @@ export async function readLegacyFlows(home: string): Promise<LegacyFlowsConfig |
     return undefined;
 }
 
+/** 读一条 flow 定义（v3 路径；兼容 v2 的 specs/<id>/flow.json 位置） */
+async function readFlowFile(root: string, id: string): Promise<FlowDef | undefined> {
+    for (const rel of [join('flows', id, 'flow.json'), join('specs', id, 'flow.json')]) {
+        try {
+            const raw = JSON.parse(await readFile(join(root, rel), 'utf8')) as Record<string, unknown>;
+            const flowId = typeof raw['id'] === 'string' && raw['id'] !== '' ? raw['id'] : id;
+            const name = typeof raw['name'] === 'string' ? raw['name'] : '';
+            if (name.trim() === '' || !Array.isArray(raw['steps'])) continue;
+            return {
+                id: flowId,
+                name,
+                ...(raw['builtin'] === true ? { builtin: true } : {}),
+                ...(raw['archived'] === true ? { archived: true } : {}),
+                steps: Array.isArray(raw['steps']) ? (raw['steps'] as FlowStepDef[]) : [],
+            };
+        } catch {
+            /* 试下一个位置 */
+        }
+    }
+    return undefined;
+}
+
+/** v2 目录布局（index 里有 workForms）→ v3 形状（workForm 变成工作规范） */
+async function convertV2Layout(root: string, doc: Record<string, unknown>): Promise<FlowCatalog | undefined> {
+    const workForms = Array.isArray(doc['workForms'])
+        ? doc['workForms'].filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+        : [];
+    const ids = Array.isArray(doc['flows']) ? doc['flows'].filter((id): id is string => typeof id === 'string') : [];
+    const flows: Array<FlowDef & { formId?: string }> = [];
+    for (const id of ids) {
+        try {
+            const raw = JSON.parse(await readFile(join(root, 'specs', id, 'flow.json'), 'utf8')) as Record<string, unknown>;
+            const steps = Array.isArray(raw['steps']) ? (raw['steps'] as FlowStepDef[]) : [];
+            flows.push({
+                id: String(raw['id'] ?? id),
+                name: String(raw['name'] ?? ''),
+                ...(raw['builtin'] === true ? { builtin: true } : {}),
+                ...(raw['archived'] === true ? { archived: true } : {}),
+                steps,
+                ...(typeof raw['formId'] === 'string' ? { formId: raw['formId'] } : {}),
+            });
+        } catch {
+            /* 缺文件的流丢掉 */
+        }
+    }
+    const specs: WorkSpecDef[] = workForms.map((form) => {
+        const id = String(form['id'] ?? '');
+        const name = String(form['name'] ?? id);
+        return {
+            id,
+            name,
+            ...(id === DEFAULT_SPEC_ID ? { builtin: true } : {}),
+            flows: flows.filter((flow) => flow.formId === id).map((flow) => flow.id),
+        };
+    });
+    const looseFlows = flows.filter((flow) => flow.formId === undefined || !specs.some((spec) => spec.id === flow.formId));
+    if (looseFlows.length > 0) {
+        const first = specs[0] ?? { id: DEFAULT_SPEC_ID, name: '默认规范', builtin: true, flows: [] as string[] };
+        if (specs.length === 0) specs.push(first);
+        for (const flow of looseFlows) if (!first.flows.includes(flow.id)) first.flows.push(flow.id);
+    }
+    const cleanedFlows: FlowDef[] = flows.map(({ formId: _formId, ...flow }) => flow);
+    return { specs, flows: cleanedFlows };
+}
+
 /**
  * 读目录真源：
- *   · `<home>/flow/index.json` 存在 → 读 index + 每条 spec（校验）；
+ *   · `<home>/flow/index.json` 存在 → 读 index + 每条 flow / 规范（校验）；v2 布局顺带转 v3 落盘；
  *   · 否则（首次 / 旧版）：旧 flows.json → 拆成目录（留 .bak），没有旧配置 → 默认目录。
- * 返回 migrated（本次是不是做了旧配置迁移），供装配层把迁移结果顺手落回填。
+ * 返回 migrated（本次是不是做了旧配置 / 旧布局迁移），供装配层把迁移结果顺手落回填。
  */
 export async function readFlowCatalog(home: string): Promise<{ catalog: FlowCatalog; migrated: boolean }> {
     const root = join(home, FLOW_DIR);
     const indexPath = join(root, FLOW_INDEX_FILE);
     if (await exists(indexPath)) {
-        let index: unknown;
+        let doc: Record<string, unknown>;
         try {
-            index = JSON.parse(await readFile(indexPath, 'utf8'));
+            doc = JSON.parse(await readFile(indexPath, 'utf8')) as Record<string, unknown>;
         } catch {
             return { catalog: defaultFlowCatalog(), migrated: false };
         }
-        const doc = index as { workForms?: unknown; flows?: unknown };
-        const workForms = Array.isArray(doc.workForms)
-            ? doc.workForms.filter((item): item is WorkFormDef => typeof item === 'object' && item !== null)
-            : [];
-        const ids = Array.isArray(doc.flows) ? doc.flows.filter((id): id is string => typeof id === 'string') : [];
-        const flows: FlowDef[] = [];
-        for (const id of ids) {
-            try {
-                const flow = JSON.parse(await readFile(join(root, 'specs', id, 'flow.json'), 'utf8')) as FlowDef;
-                flows.push(flow);
-            } catch {
-                /* 缺 spec 的 flow 丢掉（不让一条坏文件拖垮整个启动） */
+        // v2 布局（workForms + specs/<flowId>/flow.json）→ 转 v3
+        if (Array.isArray(doc['workForms']) && !Array.isArray(doc['specs'])) {
+            const converted = await convertV2Layout(root, doc);
+            if (converted !== undefined) {
+                try {
+                    validateCatalog(converted);
+                    await writeFlowCatalog(home, converted);
+                    return { catalog: converted, migrated: true };
+                } catch {
+                    return { catalog: defaultFlowCatalog(), migrated: false };
+                }
             }
         }
-        const catalog: FlowCatalog = {
-            workForms: workForms.map((form) => ({ id: String(form.id ?? ''), name: String(form.name ?? '') })),
-            flows: flows.map((flow) => ({
-                id: String(flow.id ?? ''),
-                name: String(flow.name ?? ''),
-                formId: String(flow.formId ?? ''),
-                ...(flow.builtin === true ? { builtin: true } : {}),
-                ...(flow.archived === true ? { archived: true } : {}),
-                steps: Array.isArray(flow.steps) ? flow.steps : [],
-            })),
-        };
+        const flowIds = Array.isArray(doc['flows']) ? doc['flows'].filter((id): id is string => typeof id === 'string') : [];
+        const flows: FlowDef[] = [];
+        for (const id of flowIds) {
+            const flow = await readFlowFile(root, id);
+            if (flow !== undefined) flows.push(flow);
+        }
+        const specIds = Array.isArray(doc['specs']) ? doc['specs'].filter((id): id is string => typeof id === 'string') : [];
+        const specs: WorkSpecDef[] = [];
+        for (const id of specIds) {
+            try {
+                const raw = JSON.parse(await readFile(join(root, 'specs', id, 'spec.json'), 'utf8')) as Record<string, unknown>;
+                const spec = normalizeSpec({ ...raw, id });
+                if (spec !== undefined && spec.flows.every((flowId) => flows.some((flow) => flow.id === flowId))) {
+                    specs.push(spec);
+                }
+            } catch {
+                /* 缺文件的规范丢掉（不让一条坏文件拖垮整个启动） */
+            }
+        }
+        const catalog: FlowCatalog = { specs, flows };
         try {
             validateCatalog(catalog);
             return { catalog, migrated: false };
@@ -198,14 +319,42 @@ export async function writeFlowCatalog(home: string, catalog: FlowCatalog): Prom
     const root = join(home, FLOW_DIR);
     await mkdir(root, { recursive: true });
     for (const flow of catalog.flows) {
-        const dir = join(root, 'specs', flow.id);
+        const dir = join(root, 'flows', flow.id);
         await mkdir(dir, { recursive: true });
         await atomicWrite(join(dir, 'flow.json'), `${JSON.stringify(flow, null, 2)}\n`);
     }
-    await atomicWrite(
-        join(root, FLOW_INDEX_FILE),
-        `${JSON.stringify({ workForms: catalog.workForms, flows: catalog.flows.map((flow) => flow.id) }, null, 2)}\n`,
-    );
+    for (const spec of catalog.specs) {
+        const dir = join(root, 'specs', spec.id);
+        await mkdir(dir, { recursive: true });
+        await atomicWrite(join(dir, 'spec.json'), `${JSON.stringify(spec, null, 2)}\n`);
+    }
+    const index: FlowIndexFile = {
+        flows: catalog.flows.map((flow) => flow.id),
+        specs: catalog.specs.map((spec) => spec.id),
+    };
+    await atomicWrite(join(root, FLOW_INDEX_FILE), `${JSON.stringify(index, null, 2)}\n`);
+}
+
+/** 全局设置（审批挡默认）：没有 / 损坏 → 默认 auto */
+export async function readFlowSettings(home: string): Promise<FlowSettings> {
+    try {
+        const raw = JSON.parse(await readFile(join(home, FLOW_DIR, FLOW_SETTINGS_FILE), 'utf8')) as Record<string, unknown>;
+        const mode = raw['approvalMode'];
+        return { approvalMode: mode === 'human' ? 'human' : DEFAULT_APPROVAL_MODE };
+    } catch {
+        return { approvalMode: DEFAULT_APPROVAL_MODE };
+    }
+}
+
+export async function saveFlowSettings(home: string, input: { approvalMode: ApprovalMode }): Promise<FlowSettings> {
+    if (input.approvalMode !== 'auto' && input.approvalMode !== 'human') {
+        fail('approvalMode 只能是 auto / human', 'flows/bad-settings');
+    }
+    const next: FlowSettings = { approvalMode: input.approvalMode };
+    const root = join(home, FLOW_DIR);
+    await mkdir(root, { recursive: true });
+    await atomicWrite(join(root, FLOW_SETTINGS_FILE), `${JSON.stringify(next, null, 2)}\n`);
+    return next;
 }
 
 function newFlowId(taken: Set<string>): string {
@@ -216,32 +365,30 @@ function newFlowId(taken: Set<string>): string {
     return `flow-${Date.now().toString(36)}`;
 }
 
-function newWorkFormId(taken: Set<string>): string {
+function newSpecId(taken: Set<string>): string {
     for (let i = 0; i < 32; i += 1) {
-        const id = `form-${randomBytes(3).toString('hex')}`;
+        const id = `spec-${randomBytes(3).toString('hex')}`;
         if (!taken.has(id)) return id;
     }
-    return `form-${Date.now().toString(36)}`;
+    return `spec-${Date.now().toString(36)}`;
 }
 
 /** 新建 / 修改一条工作流模板（内置 id 可改，保留 builtin / archived 标记） */
 export async function saveFlow(
     home: string,
-    input: { id?: string; name: string; formId: string; steps: unknown },
+    input: { id?: string; name: string; steps: unknown },
 ): Promise<{ flow: FlowDef; catalog: FlowCatalog }> {
     const { catalog } = await readFlowCatalog(home);
     const name = nonEmpty(input.name, '模板名称', 'flows/bad-name');
     if (name.length > FLOW_NAME_MAX) fail(`模板名称过长（最多 ${FLOW_NAME_MAX} 字）`, 'flows/bad-name');
-    const formId = nonEmpty(input.formId, '工作形式', 'flows/bad-form');
-    if (!catalog.workForms.some((form) => form.id === formId)) fail(`工作形式不存在：${formId}`, 'flows/bad-form');
     const steps = normalizeStepsForSave(input.steps);
-    const id = input.id === undefined ? newFlowId(new Set(catalog.flows.map((flow) => flow.id))) : nonEmpty(input.id, 'flow id', 'flows/bad-id');
+    const id =
+        input.id === undefined ? newFlowId(new Set(catalog.flows.map((flow) => flow.id))) : nonEmpty(input.id, 'flow id', 'flows/bad-id');
     if (!isValidFlowId(id)) fail(`flow id 不合法：${id}（小写字母 / 数字 / 连字符）`, 'flows/bad-id');
     const existing = catalog.flows.find((flow) => flow.id === id);
     const next: FlowDef = {
         id,
         name,
-        formId,
         ...(existing?.builtin === true || isBuiltinFlowId(id) ? { builtin: true } : {}),
         ...(existing?.archived === true ? { archived: true } : {}),
         steps,
@@ -252,33 +399,68 @@ export async function saveFlow(
     return { flow: next, catalog: nextCatalog };
 }
 
-/** 新建 / 改名一个工作形式 */
-export async function saveWorkForm(
+/** 新建 / 改名一个工作规范（flows = 规范包含的流 id；保留已有扩展字段） */
+export async function saveWorkSpec(
     home: string,
-    input: { id?: string; name: string },
-): Promise<{ workForm: WorkFormDef; catalog: FlowCatalog }> {
+    input: { id?: string; name: string; flows: string[] },
+): Promise<{ spec: WorkSpecDef; catalog: FlowCatalog }> {
     const { catalog } = await readFlowCatalog(home);
-    const name = nonEmpty(input.name, '工作形式名称', 'flows/bad-name');
-    if (name.length > WORK_FORM_NAME_MAX) fail(`工作形式名称过长（最多 ${WORK_FORM_NAME_MAX} 字）`, 'flows/bad-name');
-    const id = input.id === undefined ? newWorkFormId(new Set(catalog.workForms.map((form) => form.id))) : nonEmpty(input.id, '工作形式 id', 'flows/bad-id');
-    if (!isValidFlowId(id)) fail(`工作形式 id 不合法：${id}`, 'flows/bad-id');
-    const existing = catalog.workForms.find((form) => form.id === id);
-    if (existing === undefined && catalog.workForms.length >= 32) fail('工作形式太多（最多 32 个）', 'flows/bad-form');
-    const next: WorkFormDef = { id, name };
-    const workForms = existing === undefined ? [...catalog.workForms, next] : catalog.workForms.map((form) => (form.id === id ? next : form));
-    const nextCatalog: FlowCatalog = { ...catalog, workForms };
+    const name = nonEmpty(input.name, '规范名称', 'flows/bad-name');
+    if (name.length > SPEC_NAME_MAX) fail(`规范名称过长（最多 ${SPEC_NAME_MAX} 字）`, 'flows/bad-name');
+    const id =
+        input.id === undefined
+            ? newSpecId(new Set(catalog.specs.map((spec) => spec.id)))
+            : nonEmpty(input.id, '工作规范 id', 'flows/bad-id');
+    if (!isValidFlowId(id)) fail(`工作规范 id 不合法：${id}`, 'flows/bad-id');
+    const existing = catalog.specs.find((spec) => spec.id === id);
+    if (existing === undefined && catalog.specs.length >= 32) fail('工作规范太多（最多 32 个）', 'flows/bad-spec');
+    const flowIds: string[] = [];
+    for (const raw of input.flows) {
+        const flowId = raw.trim();
+        if (flowId === '' || flowIds.includes(flowId)) continue;
+        if (!catalog.flows.some((flow) => flow.id === flowId)) fail(`工作流不存在：${flowId}`, 'flows/not-found');
+        flowIds.push(flowId);
+    }
+    if (flowIds.length === 0) fail('工作规范至少要包含一条工作流', 'flows/bad-spec');
+    const next: WorkSpecDef = {
+        ...(existing === undefined ? {} : { ...existing }),
+        id,
+        name,
+        ...(existing?.builtin === true || id === DEFAULT_SPEC_ID ? { builtin: true } : {}),
+        flows: flowIds,
+    };
+    const specs = existing === undefined ? [...catalog.specs, next] : catalog.specs.map((spec) => (spec.id === id ? next : spec));
+    const nextCatalog: FlowCatalog = { ...catalog, specs };
     await writeFlowCatalog(home, nextCatalog);
-    return { workForm: next, catalog: nextCatalog };
+    return { spec: next, catalog: nextCatalog };
 }
 
-/** 删一个工作形式：还有 flow 引用 → 拒（项目引用由调用方先查） */
-export async function removeWorkForm(home: string, id: string): Promise<FlowCatalog> {
+/** 删一个工作规范（内置规范 / 被项目引用由调用方先查并拦） */
+export async function removeWorkSpec(home: string, id: string): Promise<FlowCatalog> {
     const { catalog } = await readFlowCatalog(home);
-    if (!catalog.workForms.some((form) => form.id === id)) fail(`没有这个工作形式：${id}`, 'flows/not-found');
-    const bound = catalog.flows.find((flow) => flow.formId === id);
-    if (bound !== undefined) fail(`工作形式 ${id} 下还有工作流（${bound.name}），先移走或归档后再删`, 'flows/in-use');
-    if (catalog.workForms.length <= 1) fail('至少保留一个工作形式', 'flows/bad-form');
-    const nextCatalog: FlowCatalog = { ...catalog, workForms: catalog.workForms.filter((form) => form.id !== id) };
+    const spec = catalog.specs.find((item) => item.id === id);
+    if (spec === undefined) fail(`没有这个工作规范：${id}`, 'flows/not-found');
+    if (spec.builtin === true || id === DEFAULT_SPEC_ID) fail('内置默认规范不能删除', 'flows/builtin');
+    if (catalog.specs.length <= 1) fail('至少保留一个工作规范', 'flows/bad-spec');
+    const nextCatalog: FlowCatalog = { ...catalog, specs: catalog.specs.filter((item) => item.id !== id) };
+    await writeFlowCatalog(home, nextCatalog);
+    return nextCatalog;
+}
+
+/** 恢复内置默认规范的内容（flows 列表回默认） */
+export async function resetWorkSpec(home: string, id: string): Promise<FlowCatalog> {
+    if (id !== DEFAULT_SPEC_ID) fail('只有内置默认规范可以恢复默认', 'flows/not-builtin');
+    const { catalog } = await readFlowCatalog(home);
+    const def = defaultFlowCatalog().specs.find((spec) => spec.id === id);
+    if (def === undefined) fail(`没有这个内置规范：${id}`, 'flows/not-found');
+    const existing = catalog.specs.find((spec) => spec.id === id);
+    const next: WorkSpecDef = {
+        ...(existing === undefined ? {} : existing),
+        ...def,
+        flows: def.flows.filter((flowId) => catalog.flows.some((flow) => flow.id === flowId)),
+    };
+    const specs = existing === undefined ? [next, ...catalog.specs] : catalog.specs.map((spec) => (spec.id === id ? next : spec));
+    const nextCatalog: FlowCatalog = { ...catalog, specs };
     await writeFlowCatalog(home, nextCatalog);
     return nextCatalog;
 }
@@ -287,7 +469,7 @@ export async function removeWorkForm(home: string, id: string): Promise<FlowCata
 export async function archiveFlow(home: string, id: string, archived = true): Promise<FlowCatalog> {
     const { catalog } = await readFlowCatalog(home);
     if (!catalog.flows.some((flow) => flow.id === id)) fail(`没有这个工作流：${id}`, 'flows/not-found');
-    const flows = catalog.flows.map((flow) => (flow.id === id ? { ...flow, ...(archived ? { archived: true } : { archived: undefined }) } : flow));
+    const flows = catalog.flows.map((flow) => (flow.id === id ? { ...flow, ...(archived ? { archived: true } : {}) } : flow));
     const cleaned = flows.map((flow) => {
         if (flow.archived !== undefined) return flow;
         const { archived: _archived, ...rest } = flow;
@@ -318,4 +500,40 @@ export async function resetFlow(home: string, id: string): Promise<FlowCatalog> 
     const nextCatalog: FlowCatalog = { ...catalog, flows };
     await writeFlowCatalog(home, nextCatalog);
     return nextCatalog;
+}
+
+export interface FlowSourceFile {
+    /** `<home>/flow/` 下的相对路径（`index.json` / `flows/dev/flow.json` …） */
+    path: string;
+    content: string;
+}
+
+/** 配置页「源码」视图：实际落盘文件的原文（v3 布局的几类文件，按路径排序） */
+export async function readFlowSource(home: string): Promise<FlowSourceFile[]> {
+    const root = join(home, FLOW_DIR);
+    const files: FlowSourceFile[] = [];
+    const add = async (rel: string): Promise<void> => {
+        try {
+            const content = await readFile(join(root, rel), 'utf8');
+            files.push({ path: rel, content });
+        } catch {
+            /* 文件不存在就跳过 */
+        }
+    };
+    await add(FLOW_INDEX_FILE);
+    await add(FLOW_SETTINGS_FILE);
+    const list = async (dir: string): Promise<string[]> => {
+        try {
+            return (await readdir(join(root, dir))).filter((name) => !name.startsWith('.')).sort();
+        } catch {
+            return [];
+        }
+    };
+    for (const id of await list('flows')) {
+        await add(join('flows', id, 'flow.json'));
+    }
+    for (const id of await list('specs')) {
+        await add(join('specs', id, 'spec.json'));
+    }
+    return files.sort((a, b) => a.path.localeCompare(b.path));
 }

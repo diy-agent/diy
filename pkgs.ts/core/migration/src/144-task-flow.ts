@@ -1,14 +1,15 @@
 import type { Migration, MigrationRuntime } from './types.js';
 
 /**
- * task 级工作流（批 24，2026-12-24 用户裁）—— 结构落地：
+ * task 级工作流 + 工作规范（批 24，2026-12-24 用户裁）—— 结构落地：
  *
- *   · `work_projects.work_form_id TEXT`（项目选一种工作形式；回填 = catalog 第一个形式）；
- *   · `work_tasks.flow_id TEXT`（task 挂一条 flow；NULL = 普通聊天 / 未启用工作；回填 = 旧 type 映射）；
+ *   · `work_projects.work_spec_id TEXT`（项目选一个工作规范；NULL = 默认演示规范）；
+ *   · `work_tasks.flow_id TEXT`（task 选一条 flow；NULL = 普通需求态；回填 = 旧 type 映射）；
+ *   · `work_tasks.approval_mode TEXT`（审批挡覆写：NULL = 跟随全局；'auto' 自动挡 / 'human' 人参与）；
  *   · `work_flow_events`（执行事件，append-only：advance/skip/reject/switch/assess；触发器拒 UPDATE/DELETE）；
  *   · `work_backfill(id TEXT PRIMARY KEY, at INTEGER)`（一次性回填的幂等标记）。
  *
- * 回填（work_form_id / flow_id / 批的打勾态 → `{ current }`）与删 `work_batches.type` 列在
+ * 回填（work_spec_id / flow_id / 批的打勾态 → `{ current }`）与删 `work_batches.type` 列在
  * 应用启动里做（`backfillFlowTaskLevel`，需要读 `<home>/flows.json` 的 types 映射，迁移文件碰不到文件）：
  * 判据是 `work_backfill` 里的 `flow-task-level` 标记；这里只建结构。
  */
@@ -18,10 +19,10 @@ function hasColumn(rt: MigrationRuntime, table: string, column: string): boolean
 
 export const migration: Migration = {
     id: 'task-flow',
-    title: 'task 级工作流 + 工作形式（work_projects.work_form_id / work_tasks.flow_id / work_flow_events / work_backfill）',
+    title: 'task 级工作流 + 工作规范（work_projects.work_spec_id / work_tasks.flow_id / approval_mode / work_flow_events / work_backfill）',
     plan: {
-        from: '工作流挂在 work_batches.type 上（批次类型）；没有工作形式、没有执行事件表',
-        to: 'work_projects.work_form_id + work_tasks.flow_id + work_flow_events（append-only）+ work_backfill 标记表',
+        from: '工作流挂在 work_batches.type 上（批次类型）；没有工作规范、没有执行事件表',
+        to: 'work_projects.work_spec_id + work_tasks.flow_id + work_tasks.approval_mode + work_flow_events（append-only）+ work_backfill 标记表',
         note: '只加列 / 建表；回填与删 work_batches.type 在应用启动里做（需要读旧 flows.json 的 types 映射）；幂等',
         rows: (rt) => {
             const tasks = rt.hasTable('work_tasks') ? (rt.db.prepare('SELECT COUNT(*) AS n FROM work_tasks').get() as { n: number }).n : 0;
@@ -30,15 +31,22 @@ export const migration: Migration = {
     },
     done: (rt) => {
         if (!rt.hasTable('work_flow_events') || !rt.hasTable('work_backfill')) return false;
-        return hasColumn(rt, 'work_projects', 'work_form_id') && hasColumn(rt, 'work_tasks', 'flow_id');
+        return (
+            hasColumn(rt, 'work_projects', 'work_spec_id') &&
+            hasColumn(rt, 'work_tasks', 'flow_id') &&
+            hasColumn(rt, 'work_tasks', 'approval_mode')
+        );
     },
     up: (rt) => {
         rt.transaction(() => {
-            if (rt.hasTable('work_projects') && !rt.columns('work_projects').has('work_form_id')) {
-                rt.db.exec('ALTER TABLE work_projects ADD COLUMN work_form_id TEXT');
+            if (rt.hasTable('work_projects') && !rt.columns('work_projects').has('work_spec_id')) {
+                rt.db.exec('ALTER TABLE work_projects ADD COLUMN work_spec_id TEXT');
             }
             if (rt.hasTable('work_tasks') && !rt.columns('work_tasks').has('flow_id')) {
                 rt.db.exec('ALTER TABLE work_tasks ADD COLUMN flow_id TEXT');
+            }
+            if (rt.hasTable('work_tasks') && !rt.columns('work_tasks').has('approval_mode')) {
+                rt.db.exec('ALTER TABLE work_tasks ADD COLUMN approval_mode TEXT');
             }
             rt.db.exec(`
                 CREATE TABLE IF NOT EXISTS work_flow_events (
@@ -60,7 +68,7 @@ export const migration: Migration = {
                     BEGIN SELECT RAISE(ABORT, 'work_flow_events is append-only'); END;
                 CREATE TABLE IF NOT EXISTS work_backfill (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
             `);
-            rt.log('task-flow：work_projects.work_form_id / work_tasks.flow_id / work_flow_events / work_backfill');
+            rt.log('task-flow：work_projects.work_spec_id / work_tasks.flow_id / work_tasks.approval_mode / work_flow_events / work_backfill');
         });
     },
 };

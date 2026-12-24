@@ -4,7 +4,7 @@
 // 上游（entity-runtime 的 Store 门面）只做委托。字段语义、判据与历史都随注释原文搬移，行为未改。
 
 import type { DbWriter } from '@diy-agent/sqlite';
-import type { BatchFlowState, FlowCatalog, FlowEventRecord, FlowMove } from '@diy-agent/protocol';
+import type { ApprovalMode, BatchFlowState, FlowCatalog, FlowEventRecord, FlowMove } from '@diy-agent/protocol';
 
 import {
     batchFlowView,
@@ -965,16 +965,19 @@ export interface TaskRecord {
     createdAt: number;
     /** 最后一次**内容变化**的时刻（启动时的重复保存不算） */
     updatedAt: number;
-    /** 工作流（批 24）：task 级统一；null = 普通聊天（未启用工作，不显示账本 / 不能建批） */
+    /** 工作流（批 24）：task 级统一；null = 普通需求态（默认工作态；有值 = 工作流态） */
     flowId?: string | null;
+    /** 审批挡覆写（批 24 v3）：null = 跟随全局默认；'auto' 自动挡（agent 自行决定）| 'human' 人参与 */
+    approvalMode?: ApprovalMode | null;
 }
 
 /** 写任务：`number` / `createdAt` / `updatedAt` 缺省由 store 补（number 走 counters，永不回收） */
-export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt' | 'flowId'> & {
+export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt' | 'flowId' | 'approvalMode'> & {
     number?: number;
     createdAt?: number;
     updatedAt?: number;
     flowId?: string | null;
+    approvalMode?: ApprovalMode | null;
 };
 
 /**
@@ -989,13 +992,13 @@ export interface ProjectRecord {
     /** 项目目录；任务新建时可继承，但不是外键关系 */
     dir: string | null;
     createdAt: number;
-    /** 工作形式（批 24）：项目选一种，其下任务只能选这个形式里的 flow；null = 用 catalog 第一个（旧数据回填后不应为 null） */
-    workFormId?: string | null;
+    /** 工作规范（批 24 v3）：项目选一种，其下任务只能选该规范里的 flow；null = 用系统默认演示规范 */
+    workSpecId?: string | null;
 }
 
-export type ProjectInput = Omit<ProjectRecord, 'createdAt' | 'workFormId'> & {
+export type ProjectInput = Omit<ProjectRecord, 'createdAt' | 'workSpecId'> & {
     createdAt?: number;
-    workFormId?: string | null;
+    workSpecId?: string | null;
 };
 
 /** 一条实体关系（有向）：`from --kind--> to` */
@@ -1050,6 +1053,9 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
         flowId: row['flow_id'] === null || row['flow_id'] === undefined ? null : String(row['flow_id']),
+        ...(row['approval_mode'] === 'auto' || row['approval_mode'] === 'human'
+            ? { approvalMode: row['approval_mode'] as ApprovalMode }
+            : {}),
     });
 
     const readProjectRow = (row: Record<string, unknown>): ProjectRecord => ({
@@ -1057,9 +1063,9 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         name: String(row['name']),
         dir: row[dirColumn] === null ? null : String(row[dirColumn]),
         createdAt: Number(row['created_at']),
-        ...(row['work_form_id'] === null || row['work_form_id'] === undefined
+        ...(row['work_spec_id'] === null || row['work_spec_id'] === undefined
             ? {}
-            : { workFormId: String(row['work_form_id']) }),
+            : { workSpecId: String(row['work_spec_id']) }),
     });
 
     const readTask = (id: string): TaskRecord | undefined => {
@@ -1077,7 +1083,8 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         // 置顶也算内容：不改这里的话，pin 落库后 `updatedAt` 不动（看着像没生效），
         // 而且启动重存时的「没变就不写」会把刚 pin 的那次静默跳过。
         a.pinnedAt === b.pinnedAt &&
-        (a.flowId ?? null) === (b.flowId ?? null);
+        (a.flowId ?? null) === (b.flowId ?? null) &&
+        (a.approvalMode ?? null) === (b.approvalMode ?? null);
 
     const writeTask = (task: TaskInput): TaskRecord => {
         // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
@@ -1113,6 +1120,7 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
             pinnedAt: task.pinnedAt ?? null,
             updatedAt: task.updatedAt ?? Date.now(),
             flowId: task.flowId ?? null,
+            approvalMode: task.approvalMode ?? null,
         };
         // 启动时会把所有任务重存一遍：内容没变就不该盖「最后更新」、也不该重写文件
         const changed = previous === undefined || !sameTaskContent(previous, draft);
@@ -1122,7 +1130,28 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         deps.transaction(() => {
             // 同 writeProject：老库搬家期补一行身份（新库里没有那张表，直接跳过）
             deps.writeLegacyIdentity(task.id, 'task', createdAt);
-            if (hasColumn(tables.tasks, 'flow_id')) {
+            if (hasColumn(tables.tasks, 'flow_id') && hasColumn(tables.tasks, 'approval_mode')) {
+                db.prepare(
+                    `INSERT INTO ${tables.tasks} (id, number, title, project_id, ${dirColumn}, status, closed_at, pinned_at, created_at, updated_at, flow_id, approval_mode) ` +
+                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                        `title=excluded.title, project_id=excluded.project_id, ` +
+                        `${dirColumn}=excluded.${dirColumn}, status=excluded.status, closed_at=excluded.closed_at, ` +
+                        'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at, flow_id=excluded.flow_id, approval_mode=excluded.approval_mode',
+                ).run(
+                    task.id,
+                    number,
+                    task.title,
+                    projectId,
+                    task.dir ?? null,
+                    task.status,
+                    task.closedAt ?? null,
+                    task.pinnedAt ?? null,
+                    createdAt,
+                    updatedAt,
+                    task.flowId ?? null,
+                    task.approvalMode ?? null,
+                );
+            } else if (hasColumn(tables.tasks, 'flow_id')) {
                 db.prepare(
                     `INSERT INTO ${tables.tasks} (id, number, title, project_id, ${dirColumn}, status, closed_at, pinned_at, created_at, updated_at, flow_id) ` +
                         'VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
@@ -1175,11 +1204,11 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         deps.transaction(() => {
             // 老库的外键还指着 `entities`（093 才删它）—— 搬家期先补身份，新库里这句是空操作
             deps.writeLegacyIdentity(project.id, 'project', createdAt);
-            if (hasColumn(tables.projects, 'work_form_id')) {
+            if (hasColumn(tables.projects, 'work_spec_id')) {
                 db.prepare(
-                    `INSERT INTO ${tables.projects} (id, name, ${dirColumn}, created_at, work_form_id) VALUES (?,?,?,?,?) ` +
-                        `ON CONFLICT(id) DO UPDATE SET name=excluded.name, ${dirColumn}=excluded.${dirColumn}, work_form_id=excluded.work_form_id`,
-                ).run(project.id, project.name, project.dir ?? null, createdAt, project.workFormId ?? null);
+                    `INSERT INTO ${tables.projects} (id, name, ${dirColumn}, created_at, work_spec_id) VALUES (?,?,?,?,?) ` +
+                        `ON CONFLICT(id) DO UPDATE SET name=excluded.name, ${dirColumn}=excluded.${dirColumn}, work_spec_id=excluded.work_spec_id`,
+                ).run(project.id, project.name, project.dir ?? null, createdAt, project.workSpecId ?? null);
             } else {
                 db.prepare(
                     `INSERT INTO ${tables.projects} (id, name, ${dirColumn}, created_at) VALUES (?,?,?,?) ` +
@@ -1187,7 +1216,7 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
                 ).run(project.id, project.name, project.dir ?? null, createdAt);
             }
         });
-        return { ...project, createdAt, ...(project.workFormId == null ? {} : { workFormId: project.workFormId }) };
+        return { ...project, createdAt, ...(project.workSpecId == null ? {} : { workSpecId: project.workSpecId }) };
     };
 
 

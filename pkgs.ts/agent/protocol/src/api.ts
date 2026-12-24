@@ -129,7 +129,12 @@ export const tasksApi = RpcSchema.group({
                     .string()
                     .nullable()
                     .optional()
-                    .describe('工作流（批 24）：显式「启用工作」= 该项目工作形式下的一条 flow id；null = 关闭工作（普通聊天）'),
+                    .describe('工作流（批 24）：该项目工作规范里的一条 flow id = 工作流态；null = 普通需求态'),
+                approvalMode: z
+                    .enum(['auto', 'human'])
+                    .nullable()
+                    .optional()
+                    .describe('审批挡覆写（批 24 v3）：auto 自动挡（agent 自行决定）| human 人参与 | null = 跟随全局默认'),
                 data: Data.optional().describe('其余要写的键（与现有合并；pin 等走这里）'),
             },
             output: Any,
@@ -147,10 +152,10 @@ export const projectsApi = RpcSchema.group({
                 name: z.string().min(1).describe('项目名'),
                 modelKey: z.string().min(1).optional().describe('这个项目用的模型（缺省继承）'),
                 dir: z.string().min(1).optional().describe('项目目录'),
-                workFormId: z
+                workSpecId: z
                     .string()
                     .optional()
-                    .describe('工作形式 id（批 24；缺省 = catalog 的第一个工作形式）'),
+                    .describe('工作规范 id（批 24 v3；缺省 = 系统默认演示规范）'),
             },
             output: Any,
         }),
@@ -159,10 +164,10 @@ export const projectsApi = RpcSchema.group({
                 id: Id.describe('项目 id'),
                 name: z.string().optional().describe('新项目名'),
                 modelKey: z.string().min(1).optional().describe('换模型'),
-                workFormId: z
+                workSpecId: z
                     .string()
                     .optional()
-                    .describe('换工作形式（批 24；其下已启用工作的任务里，flow 不属于新形式 → 拒绝并列出受影响任务）'),
+                    .describe('换工作规范（批 24 v3；其下任务里有 flow 不属于新规范 → 拒绝并列出受影响任务）'),
                 data: Data.optional().describe('其余要写的键（与现有合并）'),
             },
             output: Any,
@@ -932,25 +937,26 @@ export const compactApi = RpcSchema.group({
  * 每个写方法都回整张配置（界面一次刷新到位）。
  */
 export const flowsApi = RpcSchema.group({
-    desc: '工作形式 + 工作流（全局配置 <home>/flow/）：列 / 存删工作形式 / 存 flow / 归档 / 恢复默认',
+    desc: '工作流 + 工作规范（全局配置 <home>/flow/）：列 / 存删规范 / 存 flow / 归档 / 恢复默认 / 源码 / 审批挡设置',
     children: {
         list: RpcSchema.unary({ input: {}, output: Any }),
-        saveWorkForm: RpcSchema.unary({
+        saveSpec: RpcSchema.unary({
             input: {
-                id: z.string().optional().describe('已有工作形式 id（不传 = 新建）'),
-                name: z.string().min(1).describe('工作形式名称（如 开发 / 金融）'),
+                id: z.string().optional().describe('已有工作规范 id（不传 = 新建）'),
+                name: z.string().min(1).describe('规范名称（如 默认规范 / 金融）'),
+                flows: z.array(z.string().min(1)).min(1).describe('规范包含的工作流 id（有序）'),
             },
             output: Any,
         }),
-        removeWorkForm: RpcSchema.unary({
-            input: { id: Id.describe('要删的工作形式 id（仍有 flow 或项目引用 → 拒）') },
+        removeSpec: RpcSchema.unary({
+            input: { id: Id.describe('要删的工作规范 id（内置 / 仍被项目引用 → 拒）') },
             output: Any,
         }),
+        resetSpec: RpcSchema.unary({ input: { id: Id.describe('要恢复默认的内置规范 id') }, output: Any }),
         saveFlow: RpcSchema.unary({
             input: {
                 id: z.string().optional().describe('已有 flow id（不传 = 新建；内置示范模板可改）'),
                 name: z.string().min(1).describe('模板名称'),
-                formId: z.string().min(1).describe('所属工作形式 id'),
                 steps: z.array(
                     z.object({
                         id: z.string().min(1),
@@ -964,6 +970,12 @@ export const flowsApi = RpcSchema.group({
         archiveFlow: RpcSchema.unary({ input: { id: Id.describe('要归档的 flow id') }, output: Any }),
         unarchiveFlow: RpcSchema.unary({ input: { id: Id.describe('要取消归档的 flow id') }, output: Any }),
         resetFlow: RpcSchema.unary({ input: { id: Id.describe('要恢复默认的内置 flow 模板 id') }, output: Any }),
+        source: RpcSchema.unary({ input: {}, output: Any }),
+        settings: RpcSchema.unary({ input: {}, output: Any }),
+        saveSettings: RpcSchema.unary({
+            input: { approvalMode: z.enum(['auto', 'human']).describe('全局审批挡默认：auto 自动挡（默认）| human 人参与') },
+            output: Any,
+        }),
     },
 });
 
@@ -1374,13 +1386,17 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 其它 ——
     'compact.get': '压缩运行配置（自动压缩触发线 + 默认保留轮次）',
     'compact.save': '改压缩运行配置（triggerTokens / keepTurns；null = 恢复缺省）',
-    'flows.list': '工作形式 + 工作流（workForms / flows；flows 带 formId / archived / steps）',
-    'flows.saveWorkForm': '新建 / 修改工作形式（名称），回整张配置',
-    'flows.removeWorkForm': '删一个工作形式（仍有 flow / 项目引用 → 拒），回整张配置',
-    'flows.saveFlow': '新建 / 修改工作流模板（名称 / formId / 步骤），回整张配置',
+    'flows.list': '工作流 + 工作规范（specs / flows；规范 = 工作流集合 + 预留扩展字段）',
+    'flows.saveSpec': '新建 / 修改工作规范（名称 / 所含工作流），回整张配置',
+    'flows.removeSpec': '删一个工作规范（内置默认规范 / 仍被项目引用 → 拒），回整张配置',
+    'flows.resetSpec': '内置默认规范恢复默认，回整张配置',
+    'flows.saveFlow': '新建 / 修改工作流模板（名称 / 步骤），回整张配置',
     'flows.archiveFlow': '归档一条工作流（不再可选；旧批仍可解析），回整张配置',
     'flows.unarchiveFlow': '取消归档一条工作流，回整张配置',
     'flows.resetFlow': '内置示范工作流恢复默认，回整张配置',
+    'flows.source': '读取 <home>/flow/ 实际落盘文件原文（配置页源码视图）',
+    'flows.settings': '读全局审批挡（approvalMode）',
+    'flows.saveSettings': '写全局审批挡（auto 自动挡 / human 人参与）',
     'loopModes.list': 'Loop 工作模式清单（内置 + 自定义；名称 / 模式文本 / 是否内置）',
     'loopModes.save': '新建 / 修改 loop 工作模式（名称 + 模式文本），回整张清单',
     'loopModes.remove': '删一个自定义 loop 工作模式，回整张清单',
@@ -1427,7 +1443,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
     compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
     loopModes: 'Loop 工作模式：列 / 存 / 删（名称 + 模式文本；内置模式只读）',
-    flows: '工作形式 + 工作流（全局配置 <home>/flow/）：列 / 存删形式 / 存 flow / 归档 / 恢复默认',
+    flows: '工作流 + 工作规范（全局配置 <home>/flow/）：列 / 存删规范 / 存 flow / 归档 / 恢复默认 / 源码 / 审批挡设置',
     db: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口）',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
     drafts: '输入框草稿：列 / 存 / 删',

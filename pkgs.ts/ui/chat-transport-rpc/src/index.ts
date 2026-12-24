@@ -28,6 +28,7 @@ import type {
 
 import type {
     ActivityFrame,
+    ApprovalMode,
     AttachmentRef,
     BatchFlowView,
     Bot,
@@ -35,6 +36,8 @@ import type {
     FlowCatalog,
     FlowDef,
     FlowEventRecord,
+    FlowSettings,
+    WorkSpecDef,
     JobRunRow,
     ModelCatalogSnapshot,
     ModelConfigSnapshot,
@@ -526,8 +529,10 @@ export class RpcChatClient implements ChatClient {
             id: string;
             title?: string;
             status?: 'open' | 'closed';
-            /** 批 24：启用工作 / 换流（flow id）；null = 关闭工作（普通聊天） */
+            /** 批 24 v3：工作流（flow id）= 工作流态；null = 普通需求态（默认工作态） */
             flowId?: string | null;
+            /** 批 24 v3：审批挡覆写（auto / human）；null = 跟随全局默认 */
+            approvalMode?: ApprovalMode | null;
             data?: Record<string, unknown>;
         }): Promise<Chat> => this.call('tasks.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('tasks.remove', { id }),
@@ -535,9 +540,9 @@ export class RpcChatClient implements ChatClient {
 
     /** 项目的增删改（同上） */
     readonly projects = {
-        create: (input: { name: string; dir?: string; workFormId?: string }): Promise<Chat> =>
+        create: (input: { name: string; dir?: string; workSpecId?: string }): Promise<Chat> =>
             this.call('projects.create', input),
-        update: (input: { id: string; name?: string; workFormId?: string; data?: Record<string, unknown> }): Promise<Chat> =>
+        update: (input: { id: string; name?: string; workSpecId?: string; data?: Record<string, unknown> }): Promise<Chat> =>
             this.call('projects.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('projects.remove', { id }),
     };
@@ -903,22 +908,26 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
-     * 工作形式 + 工作流（全局配置 `<home>/flow/`，批 24）：每个写方法都回整张配置。
+     * 工作流 + 工作规范（全局配置 `<home>/flow/`，批 24 v3）：每个写方法都回整张配置。
      */
     readonly flows = {
         list: (): Promise<FlowCatalog> => this.call('flows.list', {}),
-        saveWorkForm: (input: { id?: string; name: string }): Promise<FlowCatalog & { workForm: { id: string; name: string } }> =>
-            this.call('flows.saveWorkForm', input),
-        removeWorkForm: (id: string): Promise<FlowCatalog> => this.call('flows.removeWorkForm', { id }),
+        saveSpec: (input: { id?: string; name: string; flows: string[] }): Promise<FlowCatalog & { spec: WorkSpecDef }> =>
+            this.call('flows.saveSpec', input),
+        removeSpec: (id: string): Promise<FlowCatalog> => this.call('flows.removeSpec', { id }),
+        resetSpec: (id: string): Promise<FlowCatalog> => this.call('flows.resetSpec', { id }),
         saveFlow: (input: {
             id?: string;
             name: string;
-            formId: string;
             steps: Array<{ id: string; title: string; hint?: string }>;
         }): Promise<FlowCatalog & { flow: FlowDef }> => this.call('flows.saveFlow', input),
         archiveFlow: (id: string): Promise<FlowCatalog> => this.call('flows.archiveFlow', { id }),
         unarchiveFlow: (id: string): Promise<FlowCatalog> => this.call('flows.unarchiveFlow', { id }),
         resetFlow: (id: string): Promise<FlowCatalog> => this.call('flows.resetFlow', { id }),
+        /** 配置页「源码」视图：`<home>/flow/` 实际落盘文件原文 */
+        source: (): Promise<{ files: Array<{ path: string; content: string }> }> => this.call('flows.source', {}),
+        settings: (): Promise<FlowSettings> => this.call('flows.settings', {}),
+        saveSettings: (input: FlowSettings): Promise<FlowSettings> => this.call('flows.saveSettings', input),
     };
 
     /**

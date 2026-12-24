@@ -1478,6 +1478,17 @@ export const actions = {
             });
     },
 
+    /** 任务级审批挡覆写（批 24 v3）：'auto' | 'human' | null（null = 跟随全局默认）；写后重拉房间列表 */
+    setTaskApprovalMode(id: string, approvalMode: 'auto' | 'human' | null): Promise<void> {
+        return client.tasks
+            .update({ id, approvalMode })
+            .then(() => refresh())
+            .catch((error: unknown) => {
+                emit({ ...state, error: `改审批挡失败：${messageOf(error)}` });
+                throw error;
+            });
+    },
+
     /**
      * 给某个房间的 bot 换模型。
      *
@@ -1596,4 +1607,9 @@ export function openEntity(target: NavAddress): Promise<void> {
  */
 export function setTaskFlow(id: string, flowId: string | null): Promise<void> {
     return actions.setTaskFlow(id, flowId);
+}
+
+/** 任务级审批挡覆写（'auto' / 'human' / null=跟随全局）；写后重拉房间列表。 */
+export function setTaskApprovalMode(id: string, approvalMode: 'auto' | 'human' | null): Promise<void> {
+    return actions.setTaskApprovalMode(id, approvalMode);
 }

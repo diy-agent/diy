@@ -983,8 +983,13 @@ function chatToTask(chat: Chat): TaskInput {
         closedAt: typeof closedAt === 'number' ? closedAt : null,
         // 非正数 / 非数一律当没置顶（与 UI 侧 `pinnedAtOf` 同一判据，手改库也不会多出脏行）
         pinnedAt: typeof pinnedAt === 'number' && pinnedAt > 0 ? pinnedAt : null,
-        // 批 24：task 级工作流（null = 普通聊天 / 未启用工作）
+        // 批 24：task 级工作流（null = 普通需求态；有值 = 工作流态）
         flowId: typeof chat.data['flowId'] === 'string' && chat.data['flowId'] !== '' ? chat.data['flowId'] : null,
+        // 批 24 v3：审批挡覆写（null = 跟随全局默认）
+        approvalMode:
+            chat.data['approvalMode'] === 'auto' || chat.data['approvalMode'] === 'human'
+                ? chat.data['approvalMode']
+                : null,
     };
 }
 
@@ -993,10 +998,10 @@ function chatToProject(chat: Chat): ProjectInput {
         id: chat.id,
         name: dataText(chat, 'name'),
         dir: dataText(chat, 'dir') || null,
-        // 批 24：项目选一种工作形式
-        workFormId:
-            typeof chat.data['workFormId'] === 'string' && chat.data['workFormId'] !== ''
-                ? chat.data['workFormId']
+        // 批 24 v3：项目选一个工作规范
+        workSpecId:
+            typeof chat.data['workSpecId'] === 'string' && chat.data['workSpecId'] !== ''
+                ? chat.data['workSpecId']
                 : null,
     };
 }
@@ -1010,8 +1015,9 @@ function taskToChat(task: TaskRecord, botId: string, taskDir?: string): Chat {
     if (task.dir !== null) data['dir'] = task.dir;
     if (task.closedAt !== null) data['closedAt'] = task.closedAt;
     if (task.pinnedAt !== null) data['pinnedAt'] = task.pinnedAt;
-    // 批 24：task 级工作流（有值才写；null = 普通聊天）
+    // 批 24：task 级工作流（有值才写；null = 普通需求态）
     if (task.flowId !== undefined && task.flowId !== null) data['flowId'] = task.flowId;
+    if (task.approvalMode !== undefined && task.approvalMode !== null) data['approvalMode'] = task.approvalMode;
     // 容器名跟着容器走：任务的标题就在 data.title（Chat 本身没有 name）
     data['title'] = task.title;
     // 只读：产物目录由创建日派生（不落库、不参与保存）
@@ -1022,7 +1028,7 @@ function taskToChat(task: TaskRecord, botId: string, taskDir?: string): Chat {
 function projectToChat(project: ProjectRecord, botId: string): Chat {
     const data: Record<string, unknown> = { name: project.name };
     if (project.dir !== null) data['dir'] = project.dir;
-    if (project.workFormId !== undefined && project.workFormId !== null) data['workFormId'] = project.workFormId;
+    if (project.workSpecId !== undefined && project.workSpecId !== null) data['workSpecId'] = project.workSpecId;
     return { id: project.id, type: 'project', data, botId };
 }
 

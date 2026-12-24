@@ -335,7 +335,7 @@ describe('批次中心（2026-12-16）', () => {
     it('批 24：批卡显示工作流名（无批次类型下拉）；首阶段有推进/跳过、不给打回', async () => {
         const flowView = {
             flow: { id: 'dev', name: '需求开发' },
-            form: { id: 'dev', name: '开发' },
+            spec: { id: 'default', name: '默认规范' },
             steps: [
                 { id: 'dev', title: '开发', state: 'current' as const },
                 { id: 'verify', title: '自审', state: 'pending' as const },
@@ -383,7 +383,7 @@ describe('批次中心（2026-12-16）', () => {
     it('打回（批 24）：只有当前阶段之前有阶段时才有「打回」入口；待评估给「评估」；已收的批没有', async () => {
         const flowView = {
             flow: { id: 'dev', name: '需求开发' },
-            form: { id: 'dev', name: '开发' },
+            spec: { id: 'default', name: '默认规范' },
             steps: [
                 { id: 'dev', title: '开发', hint: '按需求完成实现', state: 'done' as const },
                 { id: 'verify', title: '自审', state: 'done' as const },

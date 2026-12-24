@@ -15,7 +15,7 @@ export { chatTitle, statusInkOf } from './model';
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
-export { conversationOf, navigate, openEntity, setTaskFlow, useStore } from './store';
+export { conversationOf, navigate, openEntity, setTaskApprovalMode, setTaskFlow, useStore } from './store';
 export { useComposerMentions } from './composerMentions';
 
 // dev / 测试用：把传输换成内存实现（`chat-core` 的 MockChatClient）。
@@ -98,6 +98,7 @@ export { RequirementBoardView } from './components/RequirementBoardView';
 // 任务页「委派关系」：被谁委派 / 派了哪些子任务（侧栏归拢之外的另一半，可点互跳）
 export { DelegationCard } from './components/DelegationCard';
 export { RequirementSourceToggle } from './components/RequirementSourceToggle';
+export { CodePane } from './components/CodePane';
 export { setLocator, locateBatch, locateRequirement, locateTask, onLocateBatch } from './requirementLocate';
 // 标题栏右端的两颗活动图标（会话 N / 作业 M）：壳只负责把它们摆进 tools，
 // 数字由组件自己订阅（全实例活动流）—— 宿主不会为「有人开跑」重渲一遍。
