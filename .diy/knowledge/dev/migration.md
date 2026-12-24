@@ -21,7 +21,7 @@ updated: 2026-12-21
 
 - 幂等：`CREATE TABLE IF NOT EXISTS ...` / `ADD COLUMN` 前查列；
 - `done(rt)` 必须覆盖新资源（如 `rt.hasTable('x')`），否则老库基线认定「已完成」而不建；
-- 改/加任何迁移文件后**重跑** `node scripts/gen-migration-checksums.mjs`（`check-migration-checksums` 护栏会拦不一致）；
+- 改/加任何迁移文件后**重跑** `./sha.sh migrate checksums`（`check-migration-checksums` 护栏会拦不一致）；
 - **禁止**只改 `createSchema`；**禁止**改已 applied 的旧迁移（不重放，只产生 checksum drift 告警）。
 
 ## checksum-scope
@@ -36,7 +36,7 @@ updated: 2026-12-21
 
 改/加任何迁移（或动 `entity-runtime/src/db.ts` 的 `createSchema`）后、**合入前**必须在 **prod 副本**上演练：
 
-- `npx tsx scripts/verify-migration-prod.mts` —— 自动克隆 `~/.diy2/diy2.db` + `sessions/` 到临时目录（源库不动），在副本上跑完整迁移，成功且真跑了迁移 → 写戳 `node_modules/.cache/migration-rehearsal.json`；
+- `./sha.sh migrate verify` —— 自动克隆 `~/.diy2/diy2.db` + `sessions/` 到临时目录（源库不动），在副本上跑完整迁移，成功且真跑了迁移 → 写戳 `node_modules/.cache/migration-rehearsal.json`；
 - `./sha.sh check` 的 `check-migration-rehearsal` 护栏按戳判：本分支动了迁移面却没演练 / 演练后又改了文件 / 演练一条迁移都没跑到 → 红；
 - prod 已跑过这条迁移（紧急修已上线迁移）时，用迁移前的备份副本：`--db ~/.diy2/migration/run/<批次>/diy2.db`（`executed` 必须 ≥ 1，对已迁到最新的库跑等于没测到）；
 - 规范判据：`docs/standards/build-and-deps.md#migration-rehearsal`。

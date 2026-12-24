@@ -1,6 +1,6 @@
 ---
 desc: 项目构建脚本 sha.sh 的机制、改法与 vendor/sha 同步
-updated: 2026-12-20
+updated: 2026-12-23
 ---
 
 ## entry
@@ -26,6 +26,20 @@ updated: 2026-12-20
 **加命令/参数的最小动作**：① 写函数（函数名即命令；`.` 是父子分隔符，`run.lab()` → `./sha.sh run lab` 或 `./sha.sh run.lab`）；② 要选项/位置参数就在顶层写一行 `sha.def "run.lab" --opt "--slot:string=1:说明" --arg "TARGET!:说明" --desc "一句话"`（`--opt`/`--arg` 在前，`--desc` 最后；`名字!` = 必填，`名字...` = 变长）；③ 函数体内 `local slot TARGET` + `sha.parse "$@" || return $?` —— 解析结果写回同名 `local`，漏 `local` 会当场报错。`sha.parse`/`sha.def` 在 `vendor/sha/sha_opt.bash`（`sha.common.sh` 只 source 了 `sha.bash`，用到时自己补 source）。
 
 **`--arg` 没有 `?` 写法**：只认 `名字` / `名字!`（必填）/ `名字...`（变长）/ `名字!...`。选填就是不带 `!`；写成 `TARGET?` 会报「非法位置参数定义」（框架用 `^[A-Za-z_][A-Za-z0-9_]*$` 校验名字）。
+
+## scripts-entry
+
+**规矩（2026-12-23）**：`scripts/*.mjs|mts|sh` **不直接跑给人和 bot 看** —— 面向人的入口一律接进 `./sha.sh` 父子命令（函数名带 `.` + `sha.def "父.子"`，默认参数给好、少写参数）；直接 `node scripts/…` 只限非正式调试。机器护栏：`check-standards.mjs` 的 G6 会拦 `docs/standards/*.md` 里直呼 `node|bash|npx tsx scripts/…` 的命令。
+
+- 人只记这几条：`./sha.sh standards <key> [flags…]`（单条规范，flags 透传给该规范的脚本；`--list` 列规范表）；`./sha.sh migrate checksums` / `./sha.sh migrate verify`（迁移指纹 / prod 副本演练）；`./sha.sh publish app [--app <name>]`；`./sha.sh doc-stats <file>`；`./sha.sh worktrees`。
+- **新增脚本**：① 函数 + `sha.def`（父子用 `.`）② 不给参数就能跑 ③ 加进 `_sha_help_list` 的某一组（漏加 = `-h` 里消失）④ 接进规范表时在 README 写一行。
+- 规范类核查脚本由 `check-standards.mjs --run` 统一调度（`./sha.sh standards`），不用各自再挂顶层命令。
+
+**没接 sha.sh 的（内部库 / 被调 / 一次性）**：
+
+- 内部库（被别的脚本 / 构建引）：`workspace-dirs.mjs`、`build-order.mjs`、`changed-plan.mjs`、`related-tests.mjs`、`npm-publish-common.mjs`、`publish-targets.mjs`、`scripts/lib/*`、`electron-bootstrap.mjs`、`ensure-electron.mjs`、`ensure-merge-driver.mjs`
+- 钩子 / 被调度：`git-hook.sh`（core.hooksPath）、`lint-env.sh`；guard 脚本（`check-*.mjs|sh`）入 `./sha.sh check all` / `./sha.sh standards <key>`；`gen-tsconfig-build-all.mjs` 由 `./sha.sh build-pkgs` 调；`seed-run-home.sh` / `seed-test-llm.mjs` 由 `./sha.sh sync` 调；`seed-diy2-sample.mts` 由 `./sha.sh seed` 调（经 `apps/diy2/sha.sh seed`）
+- 一次性迁移 / 回填 / 实验 / 统计：`migrate-diy2-home.sh`、`migrate-run-home.sh`、`migrate-persona-*.mts`、`migrate-task-fields.mts`、`backfill-tool-duration.mjs`、`backfill-cost.mts`、`exp-compact-fn.mts`、`cdp-colorscheme-demo.mts`、`facts-project.mts`、`find-orphan-tests.mjs`、`warm-wait-stats.mjs`、`doctor-env.sh`、`doctor-release.sh`、`open-on-sidecar.sh`、`watch-agents.sh`
 
 ## vendor
 

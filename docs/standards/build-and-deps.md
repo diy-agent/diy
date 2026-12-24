@@ -6,19 +6,19 @@
 ## build-config-generated：tsconfig 的构建图是生成物
 
 **判据**：`build/tsconfig.build-all.json` 与各包 `tsconfig.build.json` 的 `composite` / `references`
-由 `node scripts/gen-tsconfig-build-all.mjs` 生成；`--check` 下与现场重算不一致即违反。
+由 `scripts/gen-tsconfig-build-all.mjs` 生成（人经 `./sha.sh build-pkgs` 重跑）；`--check` 下与现场重算不一致即违反。
 文件不存在（clean 后 / 新 worktree）⇒ 先生成、不判漂移。
 
 **为什么**：手改一份、另一份不跟，构建顺序与真实依赖脱节 —— 表现是「本地 build 过了、CI 编不过」或反过来。
 
-**正例**：加包 / 改依赖后跑 `node scripts/gen-tsconfig-build-all.mjs`，把生成物一起提交。
+**正例**：加包 / 改依赖后跑 `./sha.sh build-pkgs`（开头会重跑生成器），把 `tsconfig.build.json` 生成物一起提交。
 **反例**：手动往某个 `references` 里补一行。
 
-**怎么查**：`node scripts/gen-tsconfig-build-all.mjs --check`。
+**怎么查**：`./sha.sh standards build-config-generated`。
 
 ## dist-fresh：运行时读 dist 的包，dist 不许落后于源码
 
-**判据**：`node scripts/check-dist-fresh.mjs` 用 `tsc -b <build-all> --dry` 问编译器「哪个 project 过期了」。
+**判据**：`scripts/check-dist-fresh.mjs` 用 `tsc -b <build-all> --dry` 问编译器「哪个 project 过期了」。
 有落后的即违反。
 
 **为什么**：30+ 个包的 `exports` 指向 `dist/*.js` —— 运行时读的是 dist，不是 src；而 `./sha.sh check all` 是
@@ -31,11 +31,11 @@ mtime 判法会永久假红。`tsc -b --dry` 才是权威。
 **正例**：改完包跑 `./sha.sh build-pkgs`。
 **反例**：改了 `pkgs.ts/` 直接 `./sha.sh dev`，跑的是旧 dist。
 
-**怎么查**：`node scripts/check-dist-fresh.mjs`；`--build` 顺手增量重建（dev 入口会自动带）。
+**怎么查**：`./sha.sh standards dist-fresh`（`--build` 透传：`./sha.sh standards dist-fresh --build` 顺手增量重建；dev 入口会自动带）。
 
 ## build-warnings：build prod 不许有构建告警
 
-**判据**：`node scripts/check-build-warnings.mjs` 在 `apps/diy2` 跑三次 vite build（web / server / cli，
+**判据**：`scripts/check-build-warnings.mjs` 在 `apps/diy2` 跑三次 vite build（web / server / cli，
 `--logLevel warn`，产物写临时 outDir、**不碰 `build/prod`**）：退出码非 0（构建失败）或仍然输出任何文本
 （warn 级别下 vite 只吐告警）⇒ 违反。
 
@@ -49,7 +49,7 @@ PR 前就能拦住新告警。根因修法见 `apps/diy2/vite.config.ts`：react
 **正例**：清了告警再提交；新告警出现时改掉根因（确实来自第三方 node_modules 才做窄豁免）。
 **反例**：把新 warning 当背景噪音，或调 logLevel / 吞掉所有 warning 混过去。
 
-**怎么查**：`node scripts/check-build-warnings.mjs`（约 9s；check all 里自动跑）。
+**怎么查**：`./sha.sh standards build-warnings`（约 9s；check all 里自动跑）。
 
 ## pkg-visibility：对外只有 rpc / ui
 
@@ -65,7 +65,7 @@ PR 前就能拦住新告警。根因修法见 `apps/diy2/vite.config.ts`：react
 **正例**：`@diy-agent/workbench-plugin` 带 `private: true`。
 **反例**：`@diy-agent/rpc` 的 dependencies 里出现 `@diy-agent/dev-paths`。
 
-**怎么查**：`node scripts/check-pkg-visibility.mjs`（`--list` 看现状）。
+**怎么查**：`./sha.sh standards pkg-visibility`（`--list` 透传看现状）。
 
 ## pkg-imports：实际 import ⊆ package.json 声明的依赖
 
@@ -80,7 +80,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 **正例**：源码 `import { z } from 'zod'` ⇒ `dependencies` 里有 `zod`。
 **反例**：生产源码 `import { z } from 'zod'` 但 `package.json` 没声明 `zod`。
 
-**怎么查**：`node scripts/check-pkg-imports.mjs`（`--list` 看现状，`--self-test` 自检）。
+**怎么查**：`./sha.sh standards pkg-imports`（`--list` 看现状，`--self-test` 自检，透传即可）。
 
 ## barrel-closure：`.` 入口的值 import 闭包不许含域包
 
@@ -96,7 +96,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 **正例**：barrel 只导出工具本体与纯判据，域相关能力留在域包或子路径。
 **反例**：`index.ts` 里 `export * from './requirements'`，而后者值 import 了域包的类型/函数（非 `import type`）。
 
-**怎么查**：`node scripts/check-barrel-closure.mjs`（`--list` 看现状，`--self-test` 自检）。
+**怎么查**：`./sha.sh standards barrel-closure`（`--list` 看现状，`--self-test` 自检，透传即可）。
 
 ## runtime-closure：runtime 里的依赖闭包必须完整
 
@@ -110,7 +110,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 **正例**：runtime 里 `@diy-agent/tools` 依赖的 `@diy-agent/model-catalog` 也在 `runtime/node_modules` 下。
 **反例**：`package.json` 新加了一个 `@diy-agent/*` 依赖，但打包清单没同步。
 
-**怎么查**：`node scripts/check-runtime-closure.mjs`（`--list`）。
+**怎么查**：已退役（检查脚本已删，无命令）。
 
 ## no-foreign-link：node_modules 的软链只能指向本仓自己
 
@@ -124,7 +124,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 **正例**：worktree 的 `node_modules/@diy-agent/bot → ../../pkgs.ts/agent/bot`（指向自己）。
 **反例**：`ln -s /Users/ccc/git/diy/diy/pkgs.ts/agent/bot node_modules/@diy-agent/bot`（指向主仓），或指向 `diy.worktrees/<别的标识>`。
 
-**怎么查**：`node scripts/check-sync.mjs --links-only`（`check all` 的护栏之一）。
+**怎么查**：`./sha.sh standards no-foreign-link`（`check all` 的护栏之一）。
 **怎么修**：在**本仓** `rm -rf node_modules && ./sha.sh sync` 重建，不要跨仓 `npm link`。
 
 ## atomic-write：整文件覆盖写必须走 `writeFileAtomic`
@@ -137,7 +137,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 **正例**：`writeFileAtomic(path, yaml.dump(doc))`。
 **反例**：`writeFileSync(join(home, 'state.yaml'), yaml.dump(next))`。
 
-**怎么查**：`bash scripts/check-atomic-write.sh`（内含 `--self-test` 正反例自检）。
+**怎么查**：`./sha.sh standards atomic-write`（内含 `--self-test` 正反例自检；`./sha.sh standards atomic-write --self-test`）。
 
 ## migration-checksums：迁移指纹表要跟得上源文件
 
@@ -145,10 +145,10 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 
 **为什么**：运行时靠这张表判断「迁移文件事后被改过」。表一旦过期，那个判断就是错的 —— 改了却没更新表 = 检查不出来。
 
-**正例**：改迁移 → `node scripts/gen-migration-checksums.mjs` → 一起提交。
+**正例**：改迁移 → `./sha.sh migrate checksums` → 一起提交。
 **反例**：只改迁移文件、忘了重新生成。
 
-**怎么查**：`node scripts/check-migration-checksums.mjs`。
+**怎么查**：`./sha.sh standards migration-checksums`。
 
 ## migration-order：迁移只能追加
 
@@ -162,7 +162,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 **正例**：新增迁移 = `087-xxx.ts` + 加到 `index-list.ts` 末尾。
 **反例**：删掉一条旧迁移文件（跳号）、或把新迁移插到数组中间。
 
-**怎么查**：`node scripts/check-migration-order.mjs`。
+**怎么查**：`./sha.sh standards migration-order`。
 
 ## migration-gate：产物态的迁移闸门端到端
 
@@ -175,7 +175,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 **正例**：迁移相关改动先 `./sha.sh build prod` 再跑这条。
 **反例**：只在 `./sha.sh dev` 下验证过迁移流程。
 
-**怎么查**：`node scripts/check-migration-gate.mjs`（约 6~10s）。
+**怎么查**：`./sha.sh standards migration-gate`（约 6~10s）。
 
 ## migration-rehearsal：改迁移前先在 prod 副本上演练
 
@@ -191,8 +191,8 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 
 **正例**：
 ```bash
-npx tsx scripts/verify-migration-prod.mts                 # 自动克隆 prod 副本，源库不动；成功写戳
-npx tsx scripts/verify-migration-prod.mts --db ~/.diy2/migration/run/<批次>/diy2.db   # prod 已跑过它时用迁移前备份
+./sha.sh migrate verify                 # 自动克隆 prod 副本，源库不动；成功写戳
+./sha.sh migrate verify --db ~/.diy2/migration/run/<批次>/diy2.db   # prod 已跑过它时用迁移前备份
 ```
 **反例**：只跑 `:memory:` / 合成 fixture 单测就往 main 合；或演练之后又改了迁移文件（戳过期）。
 **自查动作**：除了演练成功，还要逐条对一遍旧库真实数据（撞 UNIQUE 的候选对、空值、缺列）；改写到
@@ -200,7 +200,7 @@ npx tsx scripts/verify-migration-prod.mts --db ~/.diy2/migration/run/<批次>/di
 `work_requirements(task_id,number)`、`task_units(task_id,number)`、`turns(entity_id,bot_id) WHERE ended_at IS NULL`、
 `task_batches(task_id) WHERE status='active'`）时必须先查重：先到先得，后到者合并字段再删行。
 
-**怎么查**：`node scripts/check-migration-rehearsal.mjs`。
+**怎么查**：`./sha.sh standards migration-rehearsal`。
 
 ## exec-bit：shell 脚本在 git 索引里必须 100755
 
@@ -213,7 +213,7 @@ npx tsx scripts/verify-migration-prod.mts --db ~/.diy2/migration/run/<批次>/di
 **正例**：`git update-index --chmod=+x scripts/foo.sh`（在 Windows 之外的平台提交）。
 **反例**：在 Windows 上新增脚本、直接 commit。
 
-**怎么查**：`bash scripts/check-exec-bit.sh`。
+**怎么查**：`./sha.sh standards exec-bit`。
 
 ## git-state：hooksPath 与本地 main 的可解释性
 
@@ -227,4 +227,4 @@ npx tsx scripts/verify-migration-prod.mts --db ~/.diy2/migration/run/<批次>/di
 
 **为什么只告警**：check 是「能不能提交」的门槛，不该被本机配置或别人的进度卡住。
 
-**怎么查**：`bash scripts/check-git-state.sh`。
+**怎么查**：`./sha.sh standards git-state`。

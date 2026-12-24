@@ -68,7 +68,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 2. **build-pkgs**：先编能力包 `dist/`（apps 的 build 读它）。
 3. **app dist**：`apps/*` 里声明了 `dist()` 的跑 `sha.sh dist`；没有 `dist()` 但声明了 `build()` 的至少 build（diy2 = `build/prod/`）。`--app` 可只打一个；`--` 之后的参数原样透传。
 
-它只打包、不上传；上传仍走 `./sha.sh publish` / app 的 `npm-publish-app.mjs`。
+它只打包、不上传；上传仍走 `./sha.sh publish` / `./sha.sh publish app <app>`。
 
 ## 数据根迁移（diy2 → diy，2026-12-23）
 
@@ -91,7 +91,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
   · 缺省发两个 app（`@diy-agent/app-diy2`、`@diy-agent/diy`）+ 相对 `main` 改过的库包（忽略文档/测试）；
   · 其他机器：`npm i -g @diy-agent/diy@canary`（或 `@diy-agent/app-diy2@canary`）。
 - 能力包 publish = `tsc -p tsconfig.build.json` + `scripts/npm-publish.mjs`：在 `dist/` 生成发行版 `package.json`（`exports` 指 `*.js` + `.d.ts`）→ `npm publish dist`。**产物目录只有 `build/` 与 `dist/` 两种**（2026-11-15 起老包的 `lib/` 也迁完了；`.gitignore` 不再拦 `lib/`，落错地方会以未跟踪文件露出来）。
-- app publish = `node scripts/npm-publish-app.mjs <appDir>`：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`）。
+- app publish = `./sha.sh publish app <app>`（缺省 `diy2`；实现 scripts/npm-publish-app.mjs）：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`）。
   · 服务端 app（`apps/diy2`）：`build/prod/{web,server,cli}`，`bin/` 是 node CLI。
   · Electron 薄壳（`pkgs.ts/app/diy`，包名 `@diy-agent/diy`）：`build/prod/{main/index.mjs, electron-bootstrap.mjs}`，
     `bin/diy.mjs` 是合并后的统一 `diy` 命令（`diy app` 起窗 / `diy web` 等转给 @diy-agent/app-diy2 CLI / `diy electron` 准备二进制）（`electron-bootstrap.mjs` 从 `scripts/` 拷进产物）再起窗口；
@@ -99,7 +99,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 - **版本规则（SemVer 2.0.0 + npm dist-tag 业界约定）**：
   · 正式版 `MAJOR.MINOR.PATCH`（`release bump patch|minor|major`）发 `latest`；
   · 实验版 `<下一正式版>-next.<序号>`（如 `0.0.3-next.0`）发 **`next`** dist-tag：
-    `node scripts/npm-publish-app.mjs pkgs.ts/app/diy --version 0.0.3-next.0 --tag next`
+    `./sha.sh publish app --app diy --version 0.0.3-next.0 --tag next`
     （`--version` 只改发行物 `dist/package.json`，不动仓内版本；序号只增不复用）；
   · `latest` 永远指稳定版：`npm i pkg` / `npm i -g pkg` 拿正式版，`npm i pkg@next` / `npx pkg@next` 才拿实验版；
     semver 里同核心正式版 > prerelease（`0.0.3 > 0.0.3-next.0`），依赖范围 `^0.0.3` 默认不匹配 prerelease；

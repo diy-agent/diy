@@ -650,12 +650,23 @@ _check_full_body() {
   _check_guards "${guards[@]}" || return 1
 }
 sha.def "standards" \
-  --desc "开发规范：按规范名跑核查（缺省 = 全跑）；索引与正文真源在 docs/standards/README.md"
+  --desc "开发规范：按规范名跑核查（缺省 = 全跑）；索引与正文真源在 docs/standards/README.md
+
+用法: ./sha.sh standards                          全跑
+      ./sha.sh standards <key>                    只跑一条（如 ui-tokens）
+      ./sha.sh standards <key> --list|--self-test 透传 flag 给该规范的核查脚本
+      ./sha.sh standards --list                   只列规范表（不跑）
+      ./sha.sh standards --self-test              索引护栏自己的判据自检"
 
 # 规范体系（##52）：总纲 / 正文 / 核查脚本三件套。本命令从 README 的表读「规范 → 检查脚本」映射，
-# 所以**加规范只需改文档 + 放脚本**，不必动这里。`--list` 看有哪些规范，`--run <key>` 只跑一条。
+# 所以**加规范只需改文档 + 放脚本**，不必动这里。
+# 路由：`--list` / `--self-test` / `--run` 开头的直接给 check-standards 自己；其余（<key> [flags…]）
+# 加 `--run` 前缀 —— 否则 `standards --list` 会被 --run 当成全跑（2026-12-23 实测跑了 39s）。
 standards() {
-    run node scripts/check-standards.mjs --run "$@"
+    case "${1-}" in
+        --list|--self-test|--run) run node scripts/check-standards.mjs "$@" ;;
+        *) run node scripts/check-standards.mjs --run "$@" ;;
+    esac
 }
 
 # 全仓唯一自动修复入口：格式化 + lint 可修项，能修的全修
@@ -666,6 +677,27 @@ sha.def "doc-stats" \
 # 不同时刻的数字当事实，迁移按它排会漏 10 个房）。判据与用法见 scripts/doc-stats.mjs 头注。
 doc-stats() {
     run node scripts/doc-stats.mjs "$@"
+}
+
+sha.def "migrate" --desc "迁移工具：checksums（重算指纹）/ verify（prod 副本演练）；不带参数打用法"
+sha.def "migrate.checksums" --desc "重算迁移指纹表（改 / 加迁移后跑；不跑 check-migration-checksums 会红）"
+sha.def "migrate.verify" --desc "拿生产库副本跑一遍完整迁移（缺省 ~/.diy2；可透传 --home / --db / --keep）"
+
+# 迁移的两条人肉入口（= scripts/gen-migration-checksums.mjs / scripts/verify-migration-prod.mts）：
+# 人只记 `./sha.sh migrate checksums` / `./sha.sh migrate verify`，缺省参数即可跑。
+migrate() {
+  cat >&2 <<'EOF'
+用法：./sha.sh migrate <子命令>
+  checksums   重算迁移指纹表（改了 pkgs.ts/core/migration/src/NNN-*.ts 后跑）
+  verify      拿生产库副本跑一遍完整迁移（缺省 ~/.diy2；可加 --home / --db / --keep）
+EOF
+  return 2
+}
+migrate.checksums() {
+    run node scripts/gen-migration-checksums.mjs "$@"
+}
+migrate.verify() {
+    run npx tsx scripts/verify-migration-prod.mts "$@"
 }
 
 sha.def "fix" \
@@ -1138,6 +1170,30 @@ publish() {
   done
 }
 
+sha.def "publish.app" --desc "发一个 app 到 npm（缺省 diy2；可加 --app <name>（apps/<name> 或 pkgs.ts/app/<name>）/ --prepare-only / --dry-run）"
+
+# app 发布 = scripts/npm-publish-app.mjs（能力包走上面的 publish 清单，apps 不在清单里）。
+# 在这里收成 `./sha.sh publish app [--app <name>] …`，人不用再去记脚本路径。
+publish.app() {
+  local app_name="diy2"
+  local -a rest=()
+  while (($#)); do
+    case "$1" in
+      --app) [[ -n "${2:-}" ]] || { echo "${error}用法：./sha.sh publish app [--app <name>] [--prepare-only|--dry-run]${reset}" >&2; return 2; }
+             app_name="$2"; shift 2 ;;
+      --app=*) app_name="${1#--app=}"; shift ;;
+      *) rest+=("$1"); shift ;;
+    esac
+  done
+  # app 可能在 apps/<name>（diy2）或 pkgs.ts/app/<name>（Electron 薄壳 diy）
+  local app_dir=""
+  for cand in "apps/$app_name" "pkgs.ts/app/$app_name"; do
+    if [[ -d "$cand" ]]; then app_dir="$cand"; break; fi
+  done
+  [[ -n "$app_dir" ]] || { echo "${error}✗ 没有这个 app：${app_name}（查 apps/<name> 或 pkgs.ts/app/<name>）${reset}" >&2; return 2; }
+  run node scripts/npm-publish-app.mjs "$app_dir" "${rest[@]}"
+}
+
 # mono所有workspace的ci持续集成,包括check;test;
 github-actions-cicd()    {
     # github actions 安装 playwright 依赖
@@ -1259,7 +1315,7 @@ _sha_help_list() {
   _sha_help_group "构建与产物" build-pkgs build dist dist-fresh gen-models
   _sha_help_group "依赖与同步" sync sync-deps sync-status ensure-sync link unlink
   _sha_help_group "发布" release publish ci github-actions-cicd
-  _sha_help_group "维护" clean exec vendor preview test-unit
+  _sha_help_group "维护" clean exec vendor preview test-unit migrate standards doc-stats worktrees
   if (( depth == 0 )); then
     # -hh：展开有子命令的几族（check / test / vendor）；别的都是叶子命令
     echo
@@ -1271,6 +1327,12 @@ _sha_help_list() {
     echo
     echo "vendor 的子命令："
     _sha_help_rows "vendor" 1 ""
+    echo
+    echo "migrate 的子命令："
+    _sha_help_rows "migrate" 1 ""
+    echo
+    echo "publish 的子命令："
+    _sha_help_rows "publish" 1 ""
   fi
   echo
   echo "看单条：./sha.sh <命令> -h      看全部（含子命令）：./sha.sh -hh"

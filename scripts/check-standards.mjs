@@ -11,17 +11,23 @@
 //   G4 强度与检查列一致：非「靠 review」的行必须给出具体脚本（不能是 `—`，也不许指向本脚本自己 ——
 //      自指 = 「我检查我自己」，等于没有检查）。
 //   G5 反向：`sha.sh` 的 check 护栏区里每条 `scripts/*` 都要在表里出现一次（加了护栏没人知道 = 白加）。
+//   G6 文档不教人直接跑脚本：`docs/standards/*.md` 正文里出现 `node scripts/…` / `bash scripts/…` /
+//      `npx tsx scripts/…` 这类运行命令即违反 —— 面向人的入口一律经 `./sha.sh …`（脚本要接进 sha.sh 父子命令；
+//      人 / bot 只写 `./sha.sh …`，直接 node 只限非正式调试）。
 //
 // 为什么这条值得进 check：规范体系最典型的烂法是「表里写着、正文没有」和「脚本加了、表里没写」——
 // 都是三个月后才被发现的那种坏，那时已经没人记得原意。这条护栏让两种烂法在提交时就红。
 //
-// 用法：
-//   node scripts/check-standards.mjs              # 判（有问题 exit 1）
-//   node scripts/check-standards.mjs --list       # 只列表层摘要，不判
-//   node scripts/check-standards.mjs --self-test  # 判据正反例自检（护栏坏了要立刻发现）
+// 用法（人是经 ./sha.sh standards 调的；直接 node 只限临时调试）：
+//   ./sha.sh standards                  # 全跑（--run）
+//   ./sha.sh standards ui-tokens        # 只跑一条
+//   ./sha.sh standards ui-tokens --list # 把 flags 透传给该规范的核查脚本（--list / --self-test / --by-file …）
+//   ./sha.sh standards --list           # 只列规范表，不跑（本脚本自己的 --list）
+//   ./sha.sh standards --self-test      # 本脚本判据正反例自检
+//   node scripts/check-standards.mjs    # 判索引自洽（护栏；check all 直接调这个）
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -118,6 +124,16 @@ export function validate(rows, io) {
     return errors;
 }
 
+/** G6 纯粹判据：一段文字里直呼 `node|npx|tsx|bash|sh scripts/…` 的运行命令行（行号 + 原文） */
+export function directScriptCommands(text) {
+    const pattern = /(?:^|[^A-Za-z0-9_.-])(?:node|npx(?:\s+tsx)?|tsx|bash|sh)\s+scripts\/[A-Za-z0-9._/-]+/;
+    const hits = [];
+    text.split('\n').forEach((line, index) => {
+        if (pattern.test(line)) hits.push({ line: index + 1, text: line.trim() });
+    });
+    return hits;
+}
+
 /** 抠 sha.sh 的 check 护栏区（`local -a guards=(` 到 `_check_guards` 调用之间）里出现的脚本 */
 export function guardScripts(shaText) {
     const begin = shaText.indexOf('local -a guards=(');
@@ -166,6 +182,32 @@ const SELF_CASES = [
 
 function selfTest() {
     let failed = 0;
+    // parseRunArgs 判定：key + 透传 flags 怎么切
+    const argCases = [
+        ['空参数 = 全跑', [], { want: undefined, passthrough: [] }],
+        ['单条 key', ['ui-tokens'], { want: 'ui-tokens', passthrough: [] }],
+        ['key + flag 透传', ['ui-tokens', '--list'], { want: 'ui-tokens', passthrough: ['--list'] }],
+    ];
+    for (const [name, argv, want] of argCases) {
+        const got = parseRunArgs(argv);
+        const ok = got.want === want.want && JSON.stringify(got.passthrough) === JSON.stringify(want.passthrough);
+        console.log(`${ok ? '✓' : '✗'} ${name}`);
+        if (!ok) failed++;
+    }
+    // G6 判定：直呼 scripts 的运行命令要报；只是提文件名（实现见 scripts/…）不算
+    const cmdCases = [
+        ['反例：node scripts/… 要报', '**怎么查**：`node scripts/check-ui-tokens.mjs --list`', 1],
+        ['反例：bash scripts/… 要报', '**怎么查**：`bash scripts/check-exec-bit.sh`', 1],
+        ['反例：npx tsx scripts/… 要报', '`npx tsx scripts/check-specs.mts`', 1],
+        ['正例：./sha.sh 放行', '**怎么查**：`./sha.sh standards ui-tokens --list`', 0],
+        ['正例：只提文件名放行', '实现见 `scripts/check-docs.mjs` 头注', 0],
+    ];
+    for (const [name, text, expect] of cmdCases) {
+        const n = directScriptCommands(text).length;
+        const ok = n === expect;
+        console.log(`${ok ? '✓' : '✗'} ${name}（命中 ${n}，期望 ${expect}）`);
+        if (!ok) failed++;
+    }
     for (const testCase of SELF_CASES) {
         const errors = validate(testCase.rows, {
             readText: (path) => {
@@ -185,15 +227,29 @@ function selfTest() {
     return failed === 0;
 }
 
+/** `--run <key> [flags…]` 的参数：第一个非 `--` 是规范 key，其余 `--flag` 原样透传给该规范的核查脚本 */
+export function parseRunArgs(argv) {
+    return {
+        want: argv.find((arg) => !arg.startsWith('--')),
+        passthrough: argv.filter((arg) => arg.startsWith('--')),
+    };
+}
+
 /**
- * `--run [key]`：按规范名分组跑各自的判据（`./sha.sh standards` 的实体）。
+ * `--run [key] [flags…]`：按规范名分组跑各自的判据（`./sha.sh standards` 的实体）。
+ * flags 透传给该规范的核查脚本（如 `./sha.sh standards ui-tokens --list`）；
+ * 不给 key 时不许带 flags（否则不知道透传给谁）。
  * 靠 review 的行没有可跑的判据，只打印指到正文，不算失败。
  */
 function runStandards(argv) {
-    const want = argv.find((arg) => !arg.startsWith('--'));
+    const { want, passthrough } = parseRunArgs(argv);
     const { rows, error } = parseTable(readFileSync(README, 'utf8'));
     if (error !== null) {
         console.error(`✗ ${error}`);
+        return 1;
+    }
+    if (want === undefined && passthrough.length > 0) {
+        console.error(`✗ 透传参数要给规范 key：./sha.sh standards <key> ${passthrough.join(' ')}`);
         return 1;
     }
     const targets = want === undefined ? rows : rows.filter((row) => row.key === want);
@@ -209,12 +265,13 @@ function runStandards(argv) {
             continue;
         }
         const runner = script.endsWith('.sh') ? 'bash' : script.endsWith('.mts') ? 'npx' : 'node';
-        const args = runner === 'npx' ? ['tsx', script, ...extra] : [script, ...extra];
+        const args = runner === 'npx' ? ['tsx', script, ...extra, ...passthrough] : [script, ...extra, ...passthrough];
         const result = spawnSync(runner, args, { cwd: ROOT, encoding: 'utf8' });
         const ok = result.status === 0;
         if (!ok) failed++;
-        console.log(`${ok ? '✓' : '✗'} ${row.key.padEnd(22)} ${row.strength.padEnd(5)} → ${row.check}`);
-        if (!ok) {
+        console.log(`${ok ? '✓' : '✗'} ${row.key.padEnd(22)} ${row.strength.padEnd(5)} → ${row.check}${passthrough.length > 0 ? ` ${passthrough.join(' ')}` : ''}`);
+        // 失败贴输出；带透传 flag（--list / --by-file …）时哪怕通过也把脚本输出贴出来（人就是来看它）
+        if (!ok || passthrough.length > 0) {
             const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim();
             if (output !== '') console.log(output.split('\n').map((line) => `    ${line}`).join('\n'));
         }
@@ -225,10 +282,11 @@ function runStandards(argv) {
 
 function main() {
     const argv = process.argv.slice(2);
-    if (argv.includes('--self-test')) process.exit(selfTest() ? 0 : 1);
+    // 先判 --run：`--run <key> --self-test` 里的 flag 是要透传给规范脚本的，不能被本脚本的 --self-test 拦走
     if (argv.includes('--run')) {
         process.exit(runStandards(argv.filter((arg) => arg !== '--run')));
     }
+    if (argv.includes('--self-test')) process.exit(selfTest() ? 0 : 1);
 
     const readmeText = readFileSync(README, 'utf8');
     const { rows, error: tableError } = parseTable(readmeText);
@@ -258,11 +316,18 @@ function main() {
         exists: (path) => existsSync(path),
         guards: scripts,
     });
+    // G6：docs/standards 正文不许直呼 node/bash/npx scripts/…（要教人跑就走 ./sha.sh …）
+    for (const file of readdirSync(STANDARDS_DIR).filter((name) => name.endsWith('.md'))) {
+        const text = readFileSync(join(STANDARDS_DIR, file), 'utf8');
+        for (const hit of directScriptCommands(text)) {
+            errors.push(`G6 docs/standards/${file}:${String(hit.line)} 直接写运行命令（改成 ./sha.sh …）：${hit.text}`);
+        }
+    }
     if (errors.length > 0) {
         for (const error of errors) console.error(`✗ ${error}`);
         process.exit(1);
     }
-    console.log(`✓ 规范索引自洽（${rows.length} 条；护栏区 ${scripts.length} 个脚本都在表里）`);
+    console.log(`✓ 规范索引自洽（${rows.length} 条；护栏区 ${scripts.length} 个脚本都在表里；正文无直呼 scripts 的运行命令）`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();

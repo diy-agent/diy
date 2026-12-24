@@ -8,5 +8,9 @@
 # 判据、逃生口、基线刷新方式见 scripts/check-sync-io.mjs 头注。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# 带 flag（--list / --by-file / --self-test）时直接给 .mjs（透传）；不带 = 自检 + 扫
+if [[ $# -gt 0 ]]; then
+  exec node scripts/check-sync-io.mjs "$@"
+fi
 node scripts/check-sync-io.mjs --self-test
 node scripts/check-sync-io.mjs
