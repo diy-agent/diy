@@ -27,6 +27,7 @@ import {
     DelegationCard,
     RequirementBoardView,
     RequirementSourceToggle,
+    setTaskFlow,
     useAddress,
     useSelectedChat,
     ChaosPanel,
@@ -387,6 +388,7 @@ function WorkflowBar({
     const [picking, setPicking] = React.useState(false);
     const [picked, setPicked] = React.useState('');
     const [active, setActive] = React.useState<string | null>(null);
+    const [error, setError] = React.useState<string | null>(null);
     const [seq, setSeq] = React.useState(0);
     React.useEffect(() => {
         let alive = true;
@@ -406,7 +408,9 @@ function WorkflowBar({
     const flow = catalog?.flows.find((item) => item.id === flowId);
     const update = (next: string | null): void => {
         setBusy(true);
-        void diy2.tasks.update({ id: taskId, flowId: next }).then(
+        setError(null);
+        // 走 store 的 setTaskFlow（写后立刻 refresh 房间列表）—— 直接发 tasks.update 要等 30s 轮询才变
+        void setTaskFlow(taskId, next).then(
             () => {
                 setBusy(false);
                 setPicking(false);
@@ -414,7 +418,10 @@ function WorkflowBar({
                 setActive(null);
                 onFilter(null);
             },
-            () => setBusy(false),
+            (cause: unknown) => {
+                setBusy(false);
+                setError(cause instanceof Error ? cause.message : String(cause));
+            },
         );
     };
     if (flowId === null || flow === undefined) {
@@ -459,6 +466,7 @@ function WorkflowBar({
                         启用工作
                     </Button>
                 )}
+                {error === null ? null : <span className="text-destructive">{error}</span>}
             </div>
         );
     }
@@ -523,6 +531,7 @@ function WorkflowBar({
                         </Button>
                     </>
                 )}
+                {error === null ? null : <span className="text-destructive">{error}</span>}
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-1">
                 {flow.steps.map((step, index) => (

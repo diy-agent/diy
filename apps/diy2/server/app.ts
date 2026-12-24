@@ -3081,9 +3081,16 @@ export async function createDiy2App(opts: {
             }
         }
     };
-    /** task 换 flow（或关闭工作）：未收批置待评估（不清历史事件）；已收 / 已取消批不动 */
+    /**
+     * task 启用工作 / 换流：未收批置待评估（不清历史事件）；已收 / 已取消批不动。
+     *
+     * 关闭工作（next === null）：账本隐藏、批数据原样保留；再启用时走这里统一置待评估。
+     * 启用工作（prev === null）也必须走这段：老批 flow 是 null，batchFlowView 会把它当
+     * current=null（= flow 全走完）→ 全部 ✓ 且验收闸放行（2026-12-24 lab review 抓的漏洞）。
+     */
     const switchTaskFlow = async (taskId: string, prevFlowId: string | null, nextFlowId: string | null): Promise<void> => {
-        if (prevFlowId === null || nextFlowId === null || prevFlowId === nextFlowId) return;
+        if (prevFlowId === nextFlowId) return;
+        if (nextFlowId === null) return;
         const batches = await store.listBatches(taskId);
         for (const batch of batches) {
             if (batch.status === 'closed') continue;
@@ -3099,7 +3106,7 @@ export async function createDiy2App(opts: {
                 to: ASSESS_STAGE,
                 flowId: nextFlowId,
                 by: 'human',
-                reason: '切换工作流',
+                reason: prevFlowId === null ? '启用工作' : '切换工作流',
             });
         }
     };
@@ -3736,10 +3743,16 @@ export async function createDiy2App(opts: {
                     if (typeof projectId !== 'string' || projectId === '') {
                         throw new Error('父任务没有归属项目，不能派活', { cause: { code: 'task/spawn-parent-no-project' } });
                     }
+                    // 子任务继承父任务的 flowId（批 24）：不继承会变成「普通聊天」——账本被隐藏、
+                    // bot 的 batch 工具拒建批（2026-12-24 lab review P1）
+                    const parentFlowId = parent.spec.data['flowId'];
                     const child = await createDomainBot({
                         type: 'task',
                         name: input.title,
-                        data: { projectId },
+                        data: {
+                            projectId,
+                            ...(typeof parentFlowId === 'string' && parentFlowId !== '' ? { flowId: parentFlowId } : {}),
+                        },
                     });
                     const childId = child.id;
                     const batch = await store.saveBatch({
@@ -3816,8 +3829,13 @@ export async function createDiy2App(opts: {
                         ...(input.title === undefined ? {} : { name: input.title }),
                         data: {
                             ...(input.status === undefined ? {} : { status: input.status }),
+                            // flowId 只认顶层字段（走校验 + 换流评估）；data.flowId 不能绕过（批 24 review）
+                            ...(() => {
+                                const rest = { ...input.data };
+                                delete rest['flowId'];
+                                return rest;
+                            })(),
                             ...flowIdPatch,
-                            ...input.data,
                         },
                     });
                     // 子生命期随父：父任务关闭 / 重开级联到整棵委派子树（子任务不能独立存活）
@@ -3889,12 +3907,15 @@ export async function createDiy2App(opts: {
                         }
                         workFormPatch = { workFormId: input.workFormId };
                     }
+                    // workFormId 只认顶层字段（走冲突校验）；data.workFormId 不能绕过（批 24 review）
+                    const restData = { ...input.data };
+                    delete restData['workFormId'];
                     return updateDomainBot({
                         id: input.id,
                         ...(input.name === undefined ? {} : { name: input.name }),
                         ...(input.workFormId === undefined && input.data === undefined
                             ? {}
-                            : { data: { ...workFormPatch, ...input.data } }),
+                            : { data: { ...restData, ...workFormPatch } }),
                     });
                 },
                 remove: async ({ input }) => removeDomainBot({ id: input.id }),

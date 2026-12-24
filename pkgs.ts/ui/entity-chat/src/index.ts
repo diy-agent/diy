@@ -15,7 +15,7 @@ export { chatTitle, statusInkOf } from './model';
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
-export { conversationOf, navigate, openEntity, useStore } from './store';
+export { conversationOf, navigate, openEntity, setTaskFlow, useStore } from './store';
 export { useComposerMentions } from './composerMentions';
 
 // dev / 测试用：把传输换成内存实现（`chat-core` 的 MockChatClient）。

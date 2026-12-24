@@ -1462,6 +1462,23 @@ export const actions = {
     },
 
     /**
+     * 任务级工作流（批 24）：启用工作 / 切换工作流 / 关闭工作（`flowId: null`）。
+     *
+     * 为什么不能只发 `tasks.update`：工作流条读的是 store 里的 chat（`data.flowId`），
+     * 写完后若不立刻 `refresh()`，条要等房间列表的 30s 轮询才变（2026-12-24 lab 实测
+     * 「点了启用工作很久没反应」）。
+     */
+    setTaskFlow(id: string, flowId: string | null): Promise<void> {
+        return client.tasks
+            .update({ id, flowId })
+            .then(() => refresh())
+            .catch((error: unknown) => {
+                emit({ ...state, error: `改工作流失败：${messageOf(error)}` });
+                throw error;
+            });
+    },
+
+    /**
      * 给某个房间的 bot 换模型。
      *
      * 老实现走的是 `chats.update({ modelKey })` —— 而服务端那个 handler 从来**没落过**
@@ -1571,4 +1588,12 @@ export function navigate(target: NavAddress, options: { replace?: boolean } = {}
  */
 export function openEntity(target: NavAddress): Promise<void> {
     return actions.openEntity(target);
+}
+
+/**
+ * 任务级工作流（批 24）：启用 / 切换 / 关闭（`flowId: null`）。写后重拉房间列表，
+ * 返回的 promise 解析时工作流条已是新状态（不等 30s 轮询）。
+ */
+export function setTaskFlow(id: string, flowId: string | null): Promise<void> {
+    return actions.setTaskFlow(id, flowId);
 }
