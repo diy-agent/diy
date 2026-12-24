@@ -608,7 +608,7 @@
     },
     "pkgs.ts/core/dev-paths": {
       "name": "@diy-agent/dev-paths",
-      "version": "0.1.2",
+      "version": "0.1.3-next.0",
     },
     "pkgs.ts/core/facts": {
       "name": "@diy-agent/facts",
