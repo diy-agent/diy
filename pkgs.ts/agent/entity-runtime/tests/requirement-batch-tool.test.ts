@@ -74,6 +74,7 @@ describe('batch 工具', () => {
             'reject',
             'reply',
             'restore',
+            'skip',
             'step',
             'update',
         ]);

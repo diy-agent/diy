@@ -18,7 +18,15 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
 import type { BatchRecord, RequirementTodo } from '@diy-agent/work/store';
-import { batchFlowView, DEFAULT_BATCH_TYPE_ID, nextFlowState, rejectFlowState, statusWithFlow } from '@diy-agent/protocol';
+import {
+    batchFlowView,
+    DEFAULT_BATCH_TYPE_ID,
+    flowResetsOnTypeChange,
+    nextFlowState,
+    rejectFlowState,
+    skipFlowState,
+    statusWithFlow,
+} from '@diy-agent/protocol';
 import { ACCOUNT_FLOW } from './requirements';
 import type { RequirementHost } from '@diy-agent/work-contracts';
 
@@ -51,7 +59,12 @@ async function summarize(
                   flow: {
                       id: view.flow.id,
                       name: view.flow.name,
-                      steps: view.steps.map((step) => ({ id: step.id, title: step.title, done: step.done })),
+                      steps: view.steps.map((step) => ({
+                          id: step.id,
+                          title: step.title,
+                          done: step.done,
+                          ...(step.skipped === true ? { skipped: true } : {}),
+                      })),
                       current: view.current,
                       done: view.done,
                       ...(view.reject === undefined ? {} : { reject: view.reject }),
@@ -114,14 +127,15 @@ export function batchTools(host: RequirementHost): ToolSet {
                 '`action`：',
                 '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）；可带 `type`（批次类型，如 dev / bug / chat，不传用缺省 dev —— dev / bug 带 flow 步骤，一次性 / 非仓库 / 不用提交的活选 `chat` 无 flow；人也能在批卡上换类型）。',
                 '· `update` —— 改这批的字段（`title` / `type` / `requirements` / `plan` / `todos` / `git`）；`git` 是**现场列表**（每项 `worktree` / `branch` / `pr`，可多条跨仓库；传了整列替换）；',
-                '· `step`   —— 把 flow 的**当前步**标完成（`step` = 当前步 id；只能按顺序推进，跳步会报错）；有 flow 的批必须全部步骤 done 才能验收，按步骤 hint 推进；',
+                '· `step`   —— 把 flow 的**当前步**标完成（`step` = 当前步 id；只能按顺序推进，跳步会报错）；有 flow 的批必须把可做步骤做完才能验收（末步由「人点验收」补勾），按步骤 hint 推进；',
+                '· `skip`   —— 把 flow 的**当前步**标「不适用 / 跳过」（`step` = 当前步 id）：不适用步骤不算未完成、不挡验收（如没走 lab / 无 PR 项目）；',
                 '· `reject` —— **打回**到某个更早的阶段（`to` = 目标步骤 id，只能选**当前步之前**的；flow 全 done 时任意步；可带 `reason`）：一次调用把 `to` 及之后的勾全部清掉（级联），并记下这次打回（时间 / 从哪步 / 到哪步 / 原因）；要回退用这个，不要逐步 `step`；',
                 '· `reply`  —— 回应人写的修改要求：`noteId` + 一句「改在哪」；',
                 '· `close`  —— 取消这批（成员留在批上不动）。',
                 '· `restore`—— 恢复取消的批（要 `batch`，成员原样还在）。',
             ].join('\n'),
             inputSchema: z.object({
-                action: z.enum(['create', 'update', 'step', 'reject', 'reply', 'close', 'restore']),
+                action: z.enum(['create', 'update', 'step', 'skip', 'reject', 'reply', 'close', 'restore']),
                 batch: z
                     .string()
                     .optional()
@@ -181,17 +195,21 @@ export function batchTools(host: RequirementHost): ToolSet {
                 if (action === 'update') {
                     const current = await batchOr(input.batch);
                     const type = typeOf(input.type, false);
+                    // 批 22 / u85：换到另一个 flow 模板时清掉旧打勾（按 step id 继承会错序）
+                    const resetFlow =
+                        type !== undefined && flowResetsOnTypeChange(host.flows?.(), current.type, type);
                     const updated = await host.store.saveBatch({
                         taskId: host.taskId,
                         id: current.id,
                         ...(input.title === undefined ? {} : { title: input.title }),
                         ...(type === undefined ? {} : { type }),
+                        ...(resetFlow ? { flow: null } : {}),
                         ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined ? {} : { todos: todosOf(input.todos) }),
                         ...(input.git === undefined ? {} : { git: input.git }),
                     });
-                    return after(updated);
+                    return after(updated, resetFlow ? '已换批次类型：旧 flow 的步骤勾选已清空（按新模板从头走）' : undefined);
                 }
 
                 if (action === 'step') {
@@ -227,6 +245,35 @@ export function batchTools(host: RequirementHost): ToolSet {
                     const next = nextFlowState(current.flow, step.id, true, Date.now());
                     const updated = await host.store.saveBatch({ taskId: host.taskId, id: current.id, flow: next });
                     return after(updated, `步骤「${step.title}」已标完成`);
+                }
+
+                if (action === 'skip') {
+                    if (input.step === undefined || input.step === '') throw new Error('skip 要给 step：标哪个步骤为不适用');
+                    const current = await batchOr(input.batch);
+                    const view = batchFlowView(host.flows?.(), current);
+                    if (view.flow === null) {
+                        throw new Error(
+                            `批 ${current.id} 没有 flow（type 没设 / 普通聊天类型 / 模板缺）——没有步骤可标不适用`,
+                        );
+                    }
+                    const step = view.steps.find((item) => item.id === input.step);
+                    if (step === undefined) {
+                        const ids = view.steps.map((item) => `${item.id}（${item.title}）`).join(' / ');
+                        throw new Error(`批 ${current.id} 的 flow 没有步骤 ${input.step}（可用：${ids}）`);
+                    }
+                    if (view.current !== step.id) {
+                        const currentTitle = view.current === null
+                            ? null
+                            : (view.steps.find((item) => item.id === view.current)?.title ?? view.current);
+                        throw new Error(
+                            currentTitle === null
+                                ? `这个批的 flow 已经全部完成（没有当前步）——要重做用 action="reject"（to=${step.id}）`
+                                : `步骤「${step.title}」不是当前步（当前步是「${currentTitle}」）——按顺序只标当前步；要退回到这一步用 action="reject"（to=${step.id}）`,
+                        );
+                    }
+                    const next = skipFlowState(current.flow, step.id, Date.now());
+                    const updated = await host.store.saveBatch({ taskId: host.taskId, id: current.id, flow: next });
+                    return after(updated, `步骤「${step.title}」已标不适用（跳过）`);
                 }
 
                 if (action === 'reject') {

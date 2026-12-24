@@ -378,6 +378,28 @@ describe('批次中心（2026-12-16）', () => {
         batches.value = [];
     });
 
+    it('flow 汇总行默认收起（批 22 / u85）：只显示 flow N/M · 当前 X + 「步骤」按钮，步骤胶囊不铺开', async () => {
+        const flowView = {
+            type: { id: 'dev', name: '需求开发' },
+            flow: { id: 'dev', name: '需求开发' },
+            steps: [
+                { id: 'dev', title: '开发', done: true, at: 1 },
+                { id: 'verify', title: '自审', done: false, at: null },
+            ],
+            current: 'verify',
+            done: false,
+            doneCount: 1,
+            total: 2,
+        };
+        board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
+        batches.value = [batchFull({ id: '1', type: 'dev', requirements: ['a'], status: 'in_progress', flowView })];
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
+        expect(html).toContain('flow 1/2 · 当前 自审');
+        expect(html).toContain('>步骤<');
+        expect(html).not.toContain('✓ 开发');
+        expect(html).not.toContain('○ 自审');
+    });
+
     it('打回（批 22 / u70 / u72）：只有当前步之前有阶段时才有「打回」入口 + 显示最近打回记录；已收的批没有', async () => {
         const flowView = {
             type: { id: 'dev', name: '需求开发' },

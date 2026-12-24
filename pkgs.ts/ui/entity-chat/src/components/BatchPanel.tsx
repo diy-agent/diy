@@ -26,7 +26,7 @@ import {
     SelectValue,
     Textarea,
 } from '@diy-agent/ui-shadcn';
-import { rejectTargets } from '@diy-agent/protocol';
+import { gatePendingSteps, rejectTargets } from '@diy-agent/protocol';
 import { CheckCircle2, ChevronRight, Circle, GitBranch, Package, Pencil, Trash2, Undo2 } from 'lucide-react';
 
 import type { RequirementBatchView, RequirementItem } from '@diy-agent/chat-transport-rpc';
@@ -483,10 +483,11 @@ export function BatchCard({
     const notesPending = notes.filter((note) => note.state !== 'done').length;
     const allChecked = stats.total > 0 && stats.checked === stats.total;
     const isClosed = batch.status === 'closed';
-    // flow 闸门（批 22）：有 flow 且步骤没全 done 不能验收（无 flow / 旧批不挡）
+    // flow 闸门（批 22）：有 flow 且还有要补的步骤不能验收（无 flow / 旧批不挡）
+    // 批 22 / u85：不适用（skipped）不算；末步留给「人点验收」自动补勾（gatePendingSteps 同一份判据）
     const flowView = batch.flowView ?? null;
-    const isFlowOpen = flowView?.flow != null && !flowView.done;
-    const flowPending = flowView === null ? [] : flowView.steps.filter((step) => !step.done);
+    const flowPending = flowView === null ? [] : gatePendingSteps(flowView);
+    const isFlowOpen = flowPending.length > 0;
     // 待验收最需要人看见 → 强调；进行中次之；未开始 / 已收弱化
     const emphasized = batch.status === 'awaiting_accept';
     const active = batch.status === 'in_progress' || emphasized;
@@ -497,6 +498,8 @@ export function BatchCard({
     const updatedAgo = formatActivityAgo(batch.updatedAt, Date.now());
     const [recordsOpen, setRecordsOpen] = React.useState(false);
     const todosDone = batch.todos.filter((todo) => todo.done).length;
+    // flow 步骤行默认收起（批 22 / u85）：9 步胶囊在窄中栏折 5~6 行、把卡撑太高 —— 只留一行汇总，点开看各步
+    const [flowOpen, setFlowOpen] = React.useState(false);
     // 打回到某个阶段（批 22 / u68）：点「打回」才开表单（选目标阶段 + 一句话原因）
     const [rejectOpen, setRejectOpen] = React.useState(false);
     const [rejectTo, setRejectTo] = React.useState<string | null>(null);
@@ -546,7 +549,7 @@ export function BatchCard({
             }`}
         >
             {/* 标题行：批号 + 状态 + （历史）收于时间 + 动作；历史批用同一张卡（2026-12-16 用户：同构） */}
-            <div className="flex min-w-0 items-center gap-2 text-xs">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                 <Package
                     className={`size-3.5 shrink-0 ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}
                     aria-hidden
@@ -679,34 +682,55 @@ export function BatchCard({
                 </div>
             )}
 
-            {/* flow 步骤行（批 22）：只读 chips（开发 ✓ 自审 ✓ review ○ …）；无 flow 的批 / 普通聊天不画 */}
+            {/* flow 汇总行 + 可展开步骤行（批 22 / u85）：默认收起只留 flow N/M · 当前 X（9 步胶囊不再把卡撑高），
+                点「步骤」展开看各步状态 / hint；无 flow 的批 / 普通聊天不画 */}
             {flowView?.flow != null && flowView.steps.length > 0 && (
-                <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs" data-flow-row={flowView.flow.id}>
-                    {flowView.steps.map((step) => (
-                        <span
-                            key={step.id}
-                            title={
-                                step.done
-                                    ? `${step.title}：已完成${step.at === null ? '' : `（${formatAtAbsolute(step.at) ?? ''}）`}`
-                                    : `${step.title}：未完成${step.hint === undefined ? '' : `——${step.hint}`}`
-                            }
-                            className={`inline-flex shrink-0 items-center gap-0.5 rounded-sm border px-1.5 py-0.5 ${
-                                step.done
-                                    ? 'border-border bg-muted text-foreground/70'
-                                    : step.id === flowView.current
-                                      ? 'border-foreground/25 text-foreground'
-                                      : 'border-border text-muted-foreground'
-                            }`}
+                <div className="flex min-w-0 flex-col gap-1 text-xs" data-flow-row={flowView.flow.id}>
+                    <div className="flex min-w-0 flex-wrap items-center gap-1">
+                        <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => setFlowOpen((open) => !open)}
+                            aria-expanded={flowOpen}
+                            title={flowOpen ? '收起 flow 步骤' : '展开 flow 步骤（每步状态 / hint）'}
+                            className="shrink-0 text-muted-foreground"
                         >
-                            {step.done ? '✓' : '○'} {step.title}
+                            {flowOpen ? '收起步骤' : '步骤'}
+                        </Button>
+                        <span className="shrink-0 text-muted-foreground">
+                            {`flow ${String(flowView.doneCount)}/${String(flowView.total)}`}
+                            {flowView.current === null
+                                ? ' · 全部完成'
+                                : ` · 当前 ${flowView.steps.find((step) => step.id === flowView.current)?.title ?? flowView.current}`}
                         </span>
-                    ))}
-                    <span className="shrink-0 text-muted-foreground">
-                        {`flow ${String(flowView.doneCount)}/${String(flowView.total)}`}
-                        {flowView.current === null
-                            ? ''
-                            : ` · 当前 ${flowView.steps.find((step) => step.id === flowView.current)?.title ?? flowView.current}`}
-                    </span>
+                    </div>
+                    {flowOpen && (
+                        <div className="flex min-w-0 flex-wrap items-center gap-1">
+                            {flowView.steps.map((step) => (
+                                <span
+                                    key={step.id}
+                                    title={
+                                        step.skipped === true
+                                            ? `${step.title}：不适用（已跳过）${step.at === null ? '' : `（${formatAtAbsolute(step.at) ?? ''}）`}`
+                                            : step.done
+                                              ? `${step.title}：已完成${step.at === null ? '' : `（${formatAtAbsolute(step.at) ?? ''}）`}`
+                                              : `${step.title}：未完成${step.hint === undefined ? '' : `——${step.hint}`}`
+                                    }
+                                    className={`inline-flex shrink-0 items-center gap-0.5 rounded-sm border px-1.5 py-0.5 ${
+                                        step.done
+                                            ? 'border-border bg-muted text-foreground/70'
+                                            : step.skipped === true
+                                              ? 'border-border bg-muted text-muted-foreground'
+                                              : step.id === flowView.current
+                                                ? 'border-foreground/25 text-foreground'
+                                                : 'border-border text-muted-foreground'
+                                    }`}
+                                >
+                                    {step.done ? '✓' : step.skipped === true ? '–' : '○'} {step.title}
+                                </span>
+                            ))}
+                        </div>
+                    )}
                 </div>
             )}
 

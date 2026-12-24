@@ -16,6 +16,9 @@ export {
     deriveBatchStatus,
     flowDefOf,
     flowGateError,
+    flowIdOfBatchType,
+    flowResetsOnTypeChange,
+    gatePendingSteps,
     isBuiltinBatchTypeId,
     isBuiltinFlowId,
     isValidFlowId,
@@ -23,6 +26,7 @@ export {
     parseFlowsConfig,
     rejectFlowState,
     rejectTargets,
+    skipFlowState,
     statusWithFlow,
 } from '@diy-agent/protocol';
 export type { BatchFlowFacts, BatchStatus, FlowRejectRecord } from '@diy-agent/protocol';
