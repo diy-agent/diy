@@ -6,14 +6,26 @@
 //   · 项目选一个工作规范（默认演示规范）；
 //   · 全局审批挡默认：自动挡（agent 自行决定阶段推进 / 验收）/ 人参与。
 //
-// 落盘 `<home>/flow/`（文件真源）：index.json + flows/<id>/flow.json + specs/<id>/spec.json + settings.json。
-// 界面：左列规范；右侧规范编辑（名称 + 包含的工作流）→ 工作流编辑（整页纵向阶段卡片，可拖动排序，
-// 阶段指令用多行编辑器）→ 项目规范分配；顶部可切「源码」查看实际落盘原文。
+// 左侧树形目录（2026-12-24 用户裁：把配置项分成「工作流」「工作规范」两组树节点，别用横向 tab）：
+//   · 工作流 —— 该组下每条工作流 + 「新建工作流」；选中 → 右侧阶段卡片编辑器；
+//   · 工作规范 —— 该组下每个规范 + 「新建工作规范」；选中 → 右侧规范编辑 / 项目分配 / 全局默认审批挡。
+// 顶部「可视化 / 源码」：源码 = `<home>/flow/` 实际落盘文件原文。
 import { diy2, useChats, CodePane } from '@diy-agent/entity-chat';
 import { specOfProject, type FlowCatalog, type FlowDef, type FlowSettings } from '@diy-agent/protocol';
 import * as React from 'react';
 
-import { Badge, Button, Card, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@diy-agent/ui-shadcn';
+import {
+    Badge,
+    Button,
+    Card,
+    Input,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+    Textarea,
+} from '@diy-agent/ui-shadcn';
 import { useSemanticView, type SemanticNode } from '@diy-agent/workbench-shell';
 
 interface StepDraft {
@@ -32,6 +44,8 @@ export function FlowTemplatesView(): React.JSX.Element {
     const chats = useChats();
     const projects = chats.filter((chat) => chat.type === 'project');
 
+    const [pane, setPane] = React.useState<'flow' | 'spec'>('flow');
+    const [creatingSpec, setCreatingSpec] = React.useState(false);
     const [catalog, setCatalog] = React.useState<FlowCatalog | null>(null);
     const [settings, setSettings] = React.useState<FlowSettings | null>(null);
     const [specId, setSpecId] = React.useState<string | undefined>(undefined);
@@ -50,22 +64,23 @@ export function FlowTemplatesView(): React.JSX.Element {
     const [dragFrom, setDragFrom] = React.useState<number | null>(null);
     const [dragOver, setDragOver] = React.useState<number | null>(null);
 
-    const pickSpec = (next: FlowCatalog, id: string | undefined): void => {
-        const spec = next.specs.find((item) => item.id === id) ?? next.specs[0];
-        setSpecId(spec?.id);
-        setSpecName(spec?.name ?? '');
-        setSpecFlows([...(spec?.flows ?? [])]);
-        const firstFlow = next.flows.find((flow) => spec?.flows.includes(flow.id)) ?? next.flows[0];
-        pickFlow(next, firstFlow?.id);
-    };
-
     const pickFlow = (next: FlowCatalog, id: string | undefined): void => {
+        setPane('flow');
         setCreatingFlow(false);
         const flow = next.flows.find((item) => item.id === id) ?? next.flows[0];
         setFlowId(flow?.id);
         setFlowName(flow?.name ?? '');
         setSteps(stepsOf(flow));
         setNote(null);
+    };
+
+    const pickSpec = (next: FlowCatalog, id: string | undefined): void => {
+        setPane('spec');
+        setCreatingSpec(false);
+        const spec = next.specs.find((item) => item.id === id) ?? next.specs[0];
+        setSpecId(spec?.id);
+        setSpecName(spec?.name ?? '');
+        setSpecFlows([...(spec?.flows ?? [])]);
     };
 
     React.useEffect(() => {
@@ -79,7 +94,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                 setSpecId(spec?.id);
                 setSpecName(spec?.name ?? '');
                 setSpecFlows([...(spec?.flows ?? [])]);
-                const flow = nextCatalog.flows.find((item) => spec?.flows.includes(item.id)) ?? nextCatalog.flows[0];
+                const flow = nextCatalog.flows[0];
                 setFlowId(flow?.id);
                 setFlowName(flow?.name ?? '');
                 setSteps(stepsOf(flow));
@@ -149,6 +164,8 @@ export function FlowTemplatesView(): React.JSX.Element {
         run(diy2.flows.saveSpec({ name, flows }), '已新建工作规范', (next) => {
             const created = next.specs.find((spec) => spec.name === name);
             if (created !== undefined) {
+                setPane('spec');
+                setCreatingSpec(false);
                 setSpecId(created.id);
                 setSpecName(created.name);
                 setSpecFlows([...created.flows]);
@@ -182,15 +199,19 @@ export function FlowTemplatesView(): React.JSX.Element {
             setNote({ text: '工作流至少要有 1 个阶段（阶段要填 id 和标题）', error: true });
             return;
         }
-        run(diy2.flows.saveFlow(payload), creatingFlow ? '已新建工作流' : '已保存工作流（阶段结构变了 → 在办批转待评估）', (next) => {
-            const saved = next.flows.find((flow) => flow.name === flowName.trim()) ?? next.flows.find((flow) => flow.id === flowId);
-            if (saved !== undefined) {
-                setCreatingFlow(false);
-                setFlowId(saved.id);
-                setFlowName(saved.name);
-                setSteps(stepsOf(saved));
-            }
-        });
+        run(
+            diy2.flows.saveFlow(payload),
+            creatingFlow ? '已新建工作流' : '已保存工作流（阶段结构变了 → 在办批转待评估）',
+            (next) => {
+                const saved = next.flows.find((flow) => flow.name === flowName.trim()) ?? next.flows.find((flow) => flow.id === flowId);
+                if (saved !== undefined) {
+                    setCreatingFlow(false);
+                    setFlowId(saved.id);
+                    setFlowName(saved.name);
+                    setSteps(stepsOf(saved));
+                }
+            },
+        );
     };
 
     const archiveFlow = (archived: boolean): void => {
@@ -263,7 +284,7 @@ export function FlowTemplatesView(): React.JSX.Element {
 
     const specs = catalog?.specs ?? [];
     const flows = catalog?.flows ?? [];
-    const currentSpec = creatingFlow ? undefined : specs.find((spec) => spec.id === specId);
+    const currentSpec = specs.find((spec) => spec.id === specId);
     const currentFlow = flows.find((flow) => flow.id === flowId);
     const selectedSource = source?.find((file) => file.path === sourcePath);
 
@@ -273,39 +294,16 @@ export function FlowTemplatesView(): React.JSX.Element {
         id: 'flow-templates',
         domain: 'settings.flow',
         title: '工作流与规范',
-        summary: `${String(specs.length)} 个工作规范 · ${String(flows.length)} 条工作流`,
+        summary: `${String(specs.length)} 个工作规范 · ${String(flows.length)} 条工作流 · 当前：${pane === 'flow' ? '工作流' : '工作规范'}`,
         children: [
             {
                 kind: 'list',
-                id: 'flow.specs',
-                title: '工作规范列表',
-                summary: `${String(specs.length)} 个规范`,
-                actions: [{ title: '新建规范', target: 'flow.spec.create', disabled: busy }],
-                items: specs.map((spec) => ({
-                    kind: 'item' as const,
-                    id: `spec:${spec.id}`,
-                    title: spec.name,
-                    fields: [
-                        { label: 'id', value: spec.id },
-                        { label: '工作流数', value: String(spec.flows.length) },
-                    ],
-                    actions: [{ title: '选中查看', target: `flow.spec.${spec.id}` }],
-                })),
-            },
-            {
-                kind: 'form',
-                id: 'flow.spec.details',
-                title: '当前工作规范',
-                state: { editing: true, busy },
-                fields: [
-                    { label: '名称', value: specName, target: 'flow.spec.name', editable: !busy },
-                    { label: '包含工作流', value: specFlows.join(', '), editable: !busy },
-                ],
-                actions: [
-                    { title: '保存规范', target: 'flow.spec.save', disabled: busy },
-                    ...(currentSpec?.builtin === true
-                        ? [{ title: '恢复默认', target: 'flow.spec.reset', disabled: busy }]
-                        : [{ title: '删除规范', target: 'flow.spec.remove', disabled: busy }]),
+                id: 'flow.tree',
+                title: '配置目录（左侧树）',
+                summary: `工作流 ${String(flows.length)} 条 · 工作规范 ${String(specs.length)} 个`,
+                items: [
+                    { kind: 'item', id: 'tree.group.flows', title: '工作流', fields: [{ label: '数量', value: String(flows.length) }] },
+                    { kind: 'item', id: 'tree.group.specs', title: '工作规范', fields: [{ label: '数量', value: String(specs.length) }] },
                 ],
             },
             {
@@ -371,15 +369,49 @@ export function FlowTemplatesView(): React.JSX.Element {
             },
             {
                 kind: 'list',
+                id: 'flow.specs',
+                title: '工作规范列表',
+                summary: `${String(specs.length)} 个规范`,
+                actions: [{ title: '新建规范', target: 'flow.spec.create', disabled: busy }],
+                items: specs.map((spec) => ({
+                    kind: 'item' as const,
+                    id: `spec:${spec.id}`,
+                    title: spec.name,
+                    fields: [
+                        { label: 'id', value: spec.id },
+                        { label: '工作流数', value: String(spec.flows.length) },
+                    ],
+                    actions: [{ title: '选中查看', target: `flow.spec.${spec.id}` }],
+                })),
+            },
+            {
+                kind: 'form',
+                id: 'flow.spec.details',
+                title: '当前工作规范',
+                state: { editing: true, busy },
+                fields: [
+                    { label: '名称', value: specName, target: 'flow.spec.name', editable: !busy },
+                    { label: '包含工作流', value: specFlows.join(', '), editable: !busy },
+                ],
+                actions: [
+                    { title: '保存规范', target: 'flow.spec.save', disabled: busy },
+                    ...(currentSpec?.builtin === true
+                        ? [{ title: '恢复默认', target: 'flow.spec.reset', disabled: busy }]
+                        : [{ title: '删除规范', target: 'flow.spec.remove', disabled: busy }]),
+                ],
+            },
+            {
+                kind: 'list',
                 id: 'flow.projects',
                 title: '项目规范分配',
                 summary: `${String(projects.length)} 个项目`,
                 items: projects.map((project) => {
-                    const spec = specOfProject(catalog, (project as unknown as Record<string, unknown>)['workSpecId'] as string | undefined);
+                    const fields = project as unknown as Record<string, unknown>;
+                    const spec = specOfProject(catalog, fields['workSpecId'] as string | undefined);
                     return {
                         kind: 'item' as const,
                         id: `project:${project.id}`,
-                        title: String((project as unknown as Record<string, unknown>)['name'] ?? project.id),
+                        title: String(fields['name'] ?? project.id),
                         fields: [{ label: '工作规范', value: spec?.name ?? '（未选）' }],
                         actions: [{ title: '设置规范', target: `flow.project.${project.id}`, disabled: busy }],
                     };
@@ -408,11 +440,9 @@ export function FlowTemplatesView(): React.JSX.Element {
 
     return (
         <div className="flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden p-4 text-sm">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div className="flex shrink-0 min-w-0 flex-wrap items-center gap-3">
                 <h2 className="text-base font-semibold">工作流与规范</h2>
-                <span className="text-xs text-muted-foreground">
-                    工作流（阶段模板，独立共享）· 工作规范（工作流集合）· 项目选规范；默认为自动挡
-                </span>
+                <span className="text-xs text-muted-foreground">左侧树里选一项配置</span>
                 <div className="ml-auto flex items-center gap-1">
                     <Button
                         size="xs"
@@ -435,7 +465,7 @@ export function FlowTemplatesView(): React.JSX.Element {
 
             {note === null ? null : (
                 <div
-                    className={`rounded-md border px-2 py-1 text-xs ${note.error === true ? 'border-destructive/40 text-destructive' : 'border-border text-muted-foreground'}`}
+                    className={`shrink-0 rounded-md border px-2 py-1 text-xs ${note.error === true ? 'border-destructive/40 text-destructive' : 'border-border text-muted-foreground'}`}
                     data-flow-note
                 >
                     {note.text}
@@ -446,7 +476,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                 <div className="text-xs text-muted-foreground">读取中…</div>
             ) : view === 'source' ? (
                 <div className="flex min-h-0 min-w-0 flex-1 gap-3">
-                    <Card className="flex w-56 shrink-0 flex-col gap-1 p-2">
+                    <Card className="flex w-56 shrink-0 flex-col gap-1 overflow-auto p-2">
                         <div className="px-1 text-xs font-medium text-muted-foreground">落盘文件（&lt;home&gt;/flow）</div>
                         {source === null ? (
                             <div className="px-1 text-xs text-muted-foreground">读取中…</div>
@@ -466,378 +496,437 @@ export function FlowTemplatesView(): React.JSX.Element {
                             ))
                         )}
                     </Card>
-                    <Card className="flex min-w-0 flex-1 flex-col gap-1 p-2">
+                    <Card className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 p-2">
                         <div className="px-1 font-mono text-xs text-muted-foreground">{selectedSource?.path ?? '—'}</div>
                         <CodePane text={selectedSource?.content ?? ''} empty="没有文件" height="min-h-0 flex-1" />
                     </Card>
                 </div>
             ) : (
                 <div className="flex min-h-0 min-w-0 flex-1 gap-3">
-                    {/* 左列：工作规范 */}
-                    <div className="flex h-full min-h-0 w-52 shrink-0 flex-col gap-2 overflow-auto">
-                        <Card className="flex min-w-0 shrink-0 flex-col gap-1 p-2">
-                            <div className="px-1 text-xs font-medium text-muted-foreground">工作规范</div>
-                            {specs.map((spec) => (
-                                <button
-                                    key={spec.id}
-                                    type="button"
-                                    data-agent-id={`flow.spec.${spec.id}`}
-                                    onClick={() => pickSpec(catalog, spec.id)}
-                                    className={`flex min-w-0 items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs ${
-                                        spec.id === specId ? 'bg-muted font-medium' : 'hover:bg-muted/60'
-                                    }`}
-                                >
-                                    <span className="truncate">{spec.name}</span>
-                                    {spec.builtin === true ? (
-                                        <Badge variant="secondary" className="ml-1 shrink-0">
-                                            默认
-                                        </Badge>
-                                    ) : null}
-                                    <span className="ml-auto shrink-0 text-muted-foreground">{spec.flows.length}</span>
-                                </button>
-                            ))}
-                            <div className="mt-1 flex min-w-0 items-center gap-1 border-t border-border pt-2">
-                                <Input
-                                    data-agent-id="flow.spec.create.name"
-                                    placeholder="新规范名称"
-                                    value={newSpecName}
-                                    onChange={(event) => setNewSpecName(event.target.value)}
-                                    className="h-7 min-w-0 flex-1 text-xs"
-                                />
-                                <Button
-                                    size="xs"
-                                    data-agent-id="flow.spec.create"
-                                    disabled={busy || newSpecName.trim() === ''}
-                                    onClick={createSpec}
-                                >
-                                    新建
-                                </Button>
+                    {/* 左侧树形目录：工作流 / 工作规范 */}
+                    <Card className="flex h-full w-60 shrink-0 flex-col gap-2 overflow-auto p-2 text-xs">
+                        <div>
+                            <div className="flex items-center gap-1 px-1 py-1 font-medium text-muted-foreground">
+                                <span aria-hidden>▾</span>
+                                <span>工作流</span>
+                                <span className="ml-auto font-normal">{flows.length}</span>
                             </div>
-                        </Card>
-                        <Card className="flex min-w-0 shrink-0 flex-col gap-1 p-2 text-xs">
-                            <div className="px-1 font-medium text-muted-foreground">全局默认审批挡</div>
-                            <div className="flex items-center gap-1 px-1">
-                                <Button
-                                    size="xs"
-                                    variant={settings?.approvalMode === 'human' ? 'outline' : 'default'}
-                                    data-agent-id="flow.settings.auto"
-                                    disabled={busy || settings?.approvalMode === 'auto'}
-                                    onClick={() => saveApprovalMode('auto')}
-                                >
-                                    自动挡
-                                </Button>
-                                <Button
-                                    size="xs"
-                                    variant={settings?.approvalMode === 'human' ? 'default' : 'outline'}
-                                    data-agent-id="flow.settings.human"
-                                    disabled={busy || settings?.approvalMode === 'human'}
-                                    onClick={() => saveApprovalMode('human')}
-                                >
-                                    人参与
-                                </Button>
-                            </div>
-                            <p className="px-1 leading-relaxed text-muted-foreground">
-                                自动挡：agent 自行决定阶段推进与验收；任务可单独覆写。
-                            </p>
-                        </Card>
-                    </div>
-
-                    {/* 右侧主区 */}
-                    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
-                        {/* 规范编辑 */}
-                        <Card className="flex min-w-0 shrink-0 flex-col gap-2 p-3">
-                            <div className="flex min-w-0 items-center gap-2">
-                                <span className="w-16 shrink-0 text-xs text-muted-foreground">规范</span>
-                                <Input
-                                    data-agent-id="flow.spec.name"
-                                    value={specName}
-                                    onChange={(event) => setSpecName(event.target.value)}
-                                    className="h-7 min-w-0 flex-1 text-xs"
-                                />
-                                <Button size="xs" data-agent-id="flow.spec.save" disabled={busy || specId === undefined} onClick={saveSpec}>
-                                    保存规范
-                                </Button>
-                                {currentSpec?.builtin === true ? (
-                                    <Button size="xs" variant="ghost" data-agent-id="flow.spec.reset" disabled={busy} onClick={resetSpec}>
-                                        恢复默认
-                                    </Button>
-                                ) : (
-                                    <Button
-                                        size="xs"
-                                        variant="ghost"
-                                        data-agent-id="flow.spec.remove"
-                                        disabled={busy || specId === undefined}
-                                        onClick={removeSpec}
-                                    >
-                                        删除
-                                    </Button>
-                                )}
-                            </div>
-                            <div className="flex min-w-0 flex-wrap items-center gap-1">
-                                <span className="mr-1 w-16 shrink-0 text-xs text-muted-foreground">包含流</span>
+                            <div className="ml-2 flex flex-col border-l border-border pl-1">
                                 {flows.map((flow) => {
-                                    const on = specFlows.includes(flow.id);
+                                    const active = pane === 'flow' && !creatingFlow && flow.id === flowId;
                                     return (
                                         <button
                                             key={flow.id}
                                             type="button"
-                                            data-agent-id={`flow.spec.flow.${flow.id}`}
-                                            onClick={() => toggleSpecFlow(flow.id)}
-                                            className={`rounded-md border px-1.5 py-0.5 text-xs ${
-                                                on
-                                                    ? 'border-foreground/30 bg-foreground/10 text-foreground'
-                                                    : 'border-border text-muted-foreground hover:bg-muted'
+                                            data-agent-id={`flow.item.${flow.id}`}
+                                            onClick={() => pickFlow(catalog, flow.id)}
+                                            className={`flex min-w-0 items-center gap-1 rounded-md px-2 py-1.5 text-left ${
+                                                active ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'
                                             }`}
                                         >
-                                            {flow.name}
-                                            {flow.archived === true ? '（已归档）' : ''}
+                                            <span className="truncate">{flow.name}</span>
+                                            {flow.archived === true ? (
+                                                <span className="ml-auto shrink-0 text-muted-foreground">已归档</span>
+                                            ) : null}
                                         </button>
                                     );
                                 })}
-                            </div>
-                        </Card>
-
-                        {/* 工作流编辑 */}
-                        <Card className="flex min-w-0 shrink-0 flex-col gap-3 p-3">
-                            <div className="flex min-w-0 flex-wrap items-center gap-1">
-                                <span className="mr-1 text-xs text-muted-foreground">工作流</span>
-                                {flows.map((flow) => (
-                                    <button
-                                        key={flow.id}
-                                        type="button"
-                                        data-agent-id={`flow.item.${flow.id}`}
-                                        onClick={() => pickFlow(catalog, flow.id)}
-                                        className={`rounded-md px-2 py-1 text-xs ${
-                                            !creatingFlow && flow.id === flowId
-                                                ? 'bg-muted font-medium'
-                                                : 'text-muted-foreground hover:bg-muted/60'
-                                        }`}
-                                    >
-                                        {flow.name}
-                                    </button>
-                                ))}
-                                <Button
-                                    size="xs"
-                                    variant="outline"
+                                <button
+                                    type="button"
                                     data-agent-id="flow.new"
                                     disabled={busy}
                                     onClick={() => {
+                                        setPane('flow');
                                         setCreatingFlow(true);
                                         setFlowId(undefined);
                                         setFlowName('');
                                         setSteps([{ id: 'step-1', title: '', hint: '' }]);
                                         setNote(null);
                                     }}
+                                    className="rounded-md px-2 py-1.5 text-left text-muted-foreground hover:bg-muted/60"
                                 >
                                     ＋ 新建工作流
-                                </Button>
-                            </div>
-
-                            <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border pt-2">
-                                <span className="w-16 shrink-0 text-xs text-muted-foreground">名称</span>
-                                <Input
-                                    data-agent-id="flow.name"
-                                    value={flowName}
-                                    onChange={(event) => setFlowName(event.target.value)}
-                                    className="h-7 min-w-0 flex-1 text-xs"
-                                />
-                                {!creatingFlow && currentFlow?.builtin === true ? <Badge variant="secondary">内置</Badge> : null}
-                                {!creatingFlow && currentFlow?.archived === true ? <Badge variant="outline">已归档</Badge> : null}
-                                {!creatingFlow && flowId === undefined ? null : (
-                                    <span className="font-mono text-xs text-muted-foreground">{flowId ?? '（新建）'}</span>
-                                )}
-                            </div>
-
-                            <div className="flex flex-col gap-2">
-                                {steps.map((step, index) => (
-                                    <div
-                                        key={index}
-                                        data-agent-id={`flow.step.card.${String(index)}`}
-                                        draggable
-                                        onDragStart={(event) => {
-                                            setDragFrom(index);
-                                            event.dataTransfer.effectAllowed = 'move';
-                                            event.dataTransfer.setData('text/plain', String(index));
-                                        }}
-                                        onDragOver={(event) => {
-                                            event.preventDefault();
-                                            setDragOver(index);
-                                        }}
-                                        onDrop={(event) => {
-                                            event.preventDefault();
-                                            const raw = dragFrom ?? Number(event.dataTransfer.getData('text/plain'));
-                                            moveStepTo(Number.isInteger(raw) ? raw : index, index);
-                                            setDragFrom(null);
-                                            setDragOver(null);
-                                        }}
-                                        onDragEnd={() => {
-                                            setDragFrom(null);
-                                            setDragOver(null);
-                                        }}
-                                        className={`flex min-w-0 flex-col gap-2 rounded-lg border bg-background p-2 ${
-                                            dragOver === index ? 'border-foreground/40 ring-1 ring-foreground/20' : 'border-border'
-                                        }`}
-                                    >
-                                        <div className="flex min-w-0 items-center gap-2">
-                                            <span
-                                                className="cursor-grab select-none px-1 text-muted-foreground"
-                                                title="拖动排序"
-                                                aria-hidden
-                                            >
-                                                ⠿
-                                            </span>
-                                            <span className="w-6 shrink-0 text-right text-xs font-medium text-muted-foreground">
-                                                {index + 1}
-                                            </span>
-                                            <Input
-                                                data-agent-id={`flow.step.${String(index)}.title`}
-                                                placeholder="阶段名（如 开发 / 自审）"
-                                                value={step.title}
-                                                onChange={(event) => setStep(index, { title: event.target.value })}
-                                                className="h-7 min-w-0 flex-1 text-xs"
-                                            />
-                                            <Input
-                                                data-agent-id={`flow.step.${String(index)}.id`}
-                                                placeholder="id（小写字母 / 数字 / 连字符）"
-                                                value={step.id}
-                                                onChange={(event) => setStep(index, { id: event.target.value })}
-                                                className="h-7 w-40 shrink-0 font-mono text-xs"
-                                            />
-                                            <Button
-                                                size="xs"
-                                                variant="ghost"
-                                                data-agent-id={`flow.step.${String(index)}.up`}
-                                                disabled={busy || index === 0}
-                                                title="上移"
-                                                onClick={() => moveStepTo(index, index - 1)}
-                                            >
-                                                ↑
-                                            </Button>
-                                            <Button
-                                                size="xs"
-                                                variant="ghost"
-                                                data-agent-id={`flow.step.${String(index)}.down`}
-                                                disabled={busy || index === steps.length - 1}
-                                                title="下移"
-                                                onClick={() => moveStepTo(index, index + 1)}
-                                            >
-                                                ↓
-                                            </Button>
-                                            <Button
-                                                size="xs"
-                                                variant="ghost"
-                                                data-agent-id={`flow.step.${String(index)}.remove`}
-                                                title="删除这个阶段"
-                                                onClick={() => setSteps((list) => list.filter((_, i) => i !== index))}
-                                            >
-                                                删除
-                                            </Button>
-                                        </div>
-                                        <Textarea
-                                            data-agent-id={`flow.step.${String(index)}.hint`}
-                                            placeholder="阶段指令：告诉 agent 这一步做什么 / 做到什么算完成（可多行）"
-                                            value={step.hint}
-                                            onChange={(event) => setStep(index, { hint: event.target.value })}
-                                            rows={2}
-                                            className="min-h-16 font-mono text-xs"
-                                        />
-                                    </div>
-                                ))}
-                                <button
-                                    type="button"
-                                    data-agent-id="flow.step.add"
-                                    disabled={busy}
-                                    onClick={() => setSteps((list) => [...list, { id: '', title: '', hint: '' }])}
-                                    className="rounded-lg border border-dashed border-border px-2 py-2 text-xs text-muted-foreground hover:bg-muted/60"
-                                >
-                                    ＋ 添加阶段
                                 </button>
                             </div>
+                        </div>
 
-                            <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border pt-2">
-                                <Button size="sm" data-agent-id="flow.save" disabled={busy || flowName.trim() === ''} onClick={saveFlow}>
-                                    {creatingFlow ? '新建工作流' : '保存工作流'}
-                                </Button>
-                                {!creatingFlow && currentFlow !== undefined ? (
-                                    <>
-                                        {currentFlow.archived === true ? (
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                data-agent-id="flow.unarchive"
-                                                disabled={busy}
-                                                onClick={() => archiveFlow(false)}
+                        <div className="border-t border-border pt-1">
+                            <div className="flex items-center gap-1 px-1 py-1 font-medium text-muted-foreground">
+                                <span aria-hidden>▾</span>
+                                <span>工作规范</span>
+                                <span className="ml-auto font-normal">{specs.length}</span>
+                            </div>
+                            <div className="ml-2 flex flex-col border-l border-border pl-1">
+                                {specs.map((spec) => {
+                                    const active = pane === 'spec' && !creatingSpec && spec.id === specId;
+                                    return (
+                                        <button
+                                            key={spec.id}
+                                            type="button"
+                                            data-agent-id={`flow.spec.${spec.id}`}
+                                            onClick={() => pickSpec(catalog, spec.id)}
+                                            className={`flex min-w-0 items-center gap-1 rounded-md px-2 py-1.5 text-left ${
+                                                active ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'
+                                            }`}
+                                        >
+                                            <span className="truncate">{spec.name}</span>
+                                            {spec.builtin === true ? <span className="shrink-0 text-muted-foreground">·默认</span> : null}
+                                            <span className="ml-auto shrink-0">{spec.flows.length}</span>
+                                        </button>
+                                    );
+                                })}
+                                <button
+                                    type="button"
+                                    data-agent-id="flow.spec.create"
+                                    disabled={busy}
+                                    onClick={() => {
+                                        setPane('spec');
+                                        setCreatingSpec(true);
+                                        setNewSpecName('');
+                                        const first = flows.find((flow) => flow.archived !== true);
+                                        setSpecFlows(first === undefined ? [] : [first.id]);
+                                        setNote(null);
+                                    }}
+                                    className="rounded-md px-2 py-1.5 text-left text-muted-foreground hover:bg-muted/60"
+                                >
+                                    ＋ 新建工作规范
+                                </button>
+                            </div>
+                        </div>
+                    </Card>
+
+                    {/* 右侧内容区 */}
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+                        {pane === 'flow' ? (
+                            <Card className="flex min-w-0 shrink-0 flex-col gap-3 p-3">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                    <span className="w-16 shrink-0 text-xs text-muted-foreground">名称</span>
+                                    <Input
+                                        data-agent-id="flow.name"
+                                        value={flowName}
+                                        onChange={(event) => setFlowName(event.target.value)}
+                                        className="h-7 min-w-0 flex-1 text-xs"
+                                    />
+                                    {!creatingFlow && currentFlow?.builtin === true ? <Badge variant="secondary">内置</Badge> : null}
+                                    {!creatingFlow && currentFlow?.archived === true ? <Badge variant="outline">已归档</Badge> : null}
+                                    {!creatingFlow && flowId !== undefined ? (
+                                        <span className="font-mono text-xs text-muted-foreground">{flowId}</span>
+                                    ) : null}
+                                </div>
+
+                                <div className="flex flex-col gap-2">
+                                    {steps.map((step, index) => (
+                                        <div
+                                            key={index}
+                                            data-agent-id={`flow.step.card.${String(index)}`}
+                                            draggable
+                                            onDragStart={(event) => {
+                                                setDragFrom(index);
+                                                event.dataTransfer.effectAllowed = 'move';
+                                                event.dataTransfer.setData('text/plain', String(index));
+                                            }}
+                                            onDragOver={(event) => {
+                                                event.preventDefault();
+                                                setDragOver(index);
+                                            }}
+                                            onDrop={(event) => {
+                                                event.preventDefault();
+                                                const raw = dragFrom ?? Number(event.dataTransfer.getData('text/plain'));
+                                                moveStepTo(Number.isInteger(raw) ? raw : index, index);
+                                                setDragFrom(null);
+                                                setDragOver(null);
+                                            }}
+                                            onDragEnd={() => {
+                                                setDragFrom(null);
+                                                setDragOver(null);
+                                            }}
+                                            className={`flex min-w-0 flex-col gap-2 rounded-lg border bg-background p-2 ${
+                                                dragOver === index ? 'border-foreground/40 ring-1 ring-foreground/20' : 'border-border'
+                                            }`}
+                                        >
+                                            <div className="flex min-w-0 items-center gap-2">
+                                                <span
+                                                    className="cursor-grab select-none px-1 text-muted-foreground"
+                                                    title="拖动排序"
+                                                    aria-hidden
+                                                >
+                                                    ⠿
+                                                </span>
+                                                <span className="w-6 shrink-0 text-right text-xs font-medium text-muted-foreground">
+                                                    {index + 1}
+                                                </span>
+                                                <Input
+                                                    data-agent-id={`flow.step.${String(index)}.title`}
+                                                    placeholder="阶段名（如 开发 / 自审）"
+                                                    value={step.title}
+                                                    onChange={(event) => setStep(index, { title: event.target.value })}
+                                                    className="h-7 min-w-0 flex-1 text-xs"
+                                                />
+                                                <Input
+                                                    data-agent-id={`flow.step.${String(index)}.id`}
+                                                    placeholder="id（小写字母 / 数字 / 连字符）"
+                                                    value={step.id}
+                                                    onChange={(event) => setStep(index, { id: event.target.value })}
+                                                    className="h-7 w-40 shrink-0 font-mono text-xs"
+                                                />
+                                                <Button
+                                                    size="xs"
+                                                    variant="ghost"
+                                                    data-agent-id={`flow.step.${String(index)}.up`}
+                                                    disabled={busy || index === 0}
+                                                    title="上移"
+                                                    onClick={() => moveStepTo(index, index - 1)}
+                                                >
+                                                    ↑
+                                                </Button>
+                                                <Button
+                                                    size="xs"
+                                                    variant="ghost"
+                                                    data-agent-id={`flow.step.${String(index)}.down`}
+                                                    disabled={busy || index === steps.length - 1}
+                                                    title="下移"
+                                                    onClick={() => moveStepTo(index, index + 1)}
+                                                >
+                                                    ↓
+                                                </Button>
+                                                <Button
+                                                    size="xs"
+                                                    variant="ghost"
+                                                    data-agent-id={`flow.step.${String(index)}.remove`}
+                                                    title="删除这个阶段"
+                                                    onClick={() => setSteps((list) => list.filter((_, i) => i !== index))}
+                                                >
+                                                    删除
+                                                </Button>
+                                            </div>
+                                            <Textarea
+                                                data-agent-id={`flow.step.${String(index)}.hint`}
+                                                placeholder="阶段指令：告诉 agent 这一步做什么 / 做到什么算完成（可多行）"
+                                                value={step.hint}
+                                                onChange={(event) => setStep(index, { hint: event.target.value })}
+                                                rows={2}
+                                                className="min-h-16 font-mono text-xs"
+                                            />
+                                        </div>
+                                    ))}
+                                    <button
+                                        type="button"
+                                        data-agent-id="flow.step.add"
+                                        disabled={busy}
+                                        onClick={() => setSteps((list) => [...list, { id: '', title: '', hint: '' }])}
+                                        className="rounded-lg border border-dashed border-border px-2 py-2 text-xs text-muted-foreground hover:bg-muted/60"
+                                    >
+                                        ＋ 添加阶段
+                                    </button>
+                                </div>
+
+                                <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border pt-2">
+                                    <Button size="sm" data-agent-id="flow.save" disabled={busy || flowName.trim() === ''} onClick={saveFlow}>
+                                        {creatingFlow ? '新建工作流' : '保存工作流'}
+                                    </Button>
+                                    {!creatingFlow && currentFlow !== undefined ? (
+                                        <>
+                                            {currentFlow.archived === true ? (
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline"
+                                                    data-agent-id="flow.unarchive"
+                                                    disabled={busy}
+                                                    onClick={() => archiveFlow(false)}
+                                                >
+                                                    取消归档
+                                                </Button>
+                                            ) : (
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline"
+                                                    data-agent-id="flow.archive"
+                                                    disabled={busy}
+                                                    onClick={() => archiveFlow(true)}
+                                                >
+                                                    归档
+                                                </Button>
+                                            )}
+                                            {currentFlow.builtin === true ? (
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    data-agent-id="flow.reset"
+                                                    disabled={busy}
+                                                    onClick={resetFlow}
+                                                >
+                                                    恢复默认
+                                                </Button>
+                                            ) : null}
+                                        </>
+                                    ) : null}
+                                </div>
+                            </Card>
+                        ) : creatingSpec ? (
+                            <Card className="flex min-w-0 shrink-0 flex-col gap-3 p-3">
+                                <div className="text-xs font-medium text-muted-foreground">新建工作规范</div>
+                                <div className="flex min-w-0 items-center gap-2">
+                                    <span className="w-16 shrink-0 text-xs text-muted-foreground">名称</span>
+                                    <Input
+                                        data-agent-id="flow.spec.create.name"
+                                        placeholder="规范名称（如 默认规范 / 金融）"
+                                        value={newSpecName}
+                                        onChange={(event) => setNewSpecName(event.target.value)}
+                                        className="h-7 min-w-0 flex-1 text-xs"
+                                    />
+                                </div>
+                                <div className="flex min-w-0 flex-wrap items-center gap-1">
+                                    <span className="mr-1 text-xs text-muted-foreground">包含流</span>
+                                    {flows.map((flow) => {
+                                        const on = specFlows.includes(flow.id);
+                                        return (
+                                            <button
+                                                key={flow.id}
+                                                type="button"
+                                                onClick={() => toggleSpecFlow(flow.id)}
+                                                className={`rounded-md border px-1.5 py-0.5 text-xs ${
+                                                    on
+                                                        ? 'border-foreground/30 bg-foreground/10 text-foreground'
+                                                        : 'border-border text-muted-foreground hover:bg-muted'
+                                                }`}
                                             >
-                                                取消归档
+                                                {flow.name}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <Button size="sm" data-agent-id="flow.spec.create.submit" disabled={busy || newSpecName.trim() === ''} onClick={createSpec}>
+                                        创建工作规范
+                                    </Button>
+                                    <Button size="sm" variant="ghost" onClick={() => setCreatingSpec(false)}>
+                                        取消
+                                    </Button>
+                                </div>
+                            </Card>
+                        ) : (
+                            <>
+                                <Card className="flex min-w-0 shrink-0 flex-col gap-2 p-3">
+                                    <div className="flex min-w-0 items-center gap-2">
+                                        <span className="w-16 shrink-0 text-xs text-muted-foreground">规范</span>
+                                        <Input
+                                            data-agent-id="flow.spec.name"
+                                            value={specName}
+                                            onChange={(event) => setSpecName(event.target.value)}
+                                            className="h-7 min-w-0 flex-1 text-xs"
+                                        />
+                                        <Button size="xs" data-agent-id="flow.spec.save" disabled={busy || specId === undefined} onClick={saveSpec}>
+                                            保存规范
+                                        </Button>
+                                        {currentSpec?.builtin === true ? (
+                                            <Button size="xs" variant="ghost" data-agent-id="flow.spec.reset" disabled={busy} onClick={resetSpec}>
+                                                恢复默认
                                             </Button>
                                         ) : (
                                             <Button
-                                                size="sm"
-                                                variant="outline"
-                                                data-agent-id="flow.archive"
-                                                disabled={busy}
-                                                onClick={() => archiveFlow(true)}
+                                                size="xs"
+                                                variant="ghost"
+                                                data-agent-id="flow.spec.remove"
+                                                disabled={busy || specId === undefined}
+                                                onClick={removeSpec}
                                             >
-                                                归档
+                                                删除
                                             </Button>
                                         )}
-                                        {currentFlow.builtin === true ? (
-                                            <Button
-                                                size="sm"
-                                                variant="ghost"
-                                                data-agent-id="flow.reset"
-                                                disabled={busy}
-                                                onClick={resetFlow}
-                                            >
-                                                恢复默认
-                                            </Button>
-                                        ) : null}
-                                    </>
-                                ) : null}
-                            </div>
-                        </Card>
-
-                        {/* 项目 → 规范 */}
-                        <Card className="flex min-w-0 shrink-0 flex-col gap-2 p-3">
-                            <div className="text-xs font-medium text-muted-foreground">项目的工作规范</div>
-                            {projects.length === 0 ? (
-                                <div className="text-xs text-muted-foreground">还没有项目</div>
-                            ) : (
-                                projects.map((project) => {
-                                    const fields = project as unknown as Record<string, unknown>;
-                                    const projectSpec = specOfProject(
-                                        catalog,
-                                        typeof fields['workSpecId'] === 'string' ? (fields['workSpecId'] as string) : null,
-                                    );
-                                    return (
-                                        <div key={project.id} className="flex min-w-0 items-center gap-2 text-xs">
-                                            <span className="min-w-0 flex-1 truncate">{String(fields['name'] ?? project.id)}</span>
-                                            <Select
-                                                items={specs.map((spec) => ({ value: spec.id, label: spec.name }))}
-                                                value={projectSpec?.id ?? ''}
-                                                onValueChange={(next) => assignProjectSpec(project.id, String(next))}
-                                            >
-                                                <SelectTrigger
-                                                    size="sm"
-                                                    className="w-44"
-                                                    aria-label={`项目 ${String(fields['name'] ?? project.id)} 的工作规范`}
-                                                    data-agent-id={`flow.project.${project.id}`}
+                                    </div>
+                                    <div className="flex min-w-0 flex-wrap items-center gap-1 border-t border-border pt-2">
+                                        <span className="mr-1 text-xs text-muted-foreground">包含流</span>
+                                        {flows.map((flow) => {
+                                            const on = specFlows.includes(flow.id);
+                                            return (
+                                                <button
+                                                    key={flow.id}
+                                                    type="button"
+                                                    data-agent-id={`flow.spec.flow.${flow.id}`}
+                                                    onClick={() => toggleSpecFlow(flow.id)}
+                                                    className={`rounded-md border px-1.5 py-0.5 text-xs ${
+                                                        on
+                                                            ? 'border-foreground/30 bg-foreground/10 text-foreground'
+                                                            : 'border-border text-muted-foreground hover:bg-muted'
+                                                    }`}
                                                 >
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {specs.map((spec) => (
-                                                        <SelectItem key={spec.id} value={spec.id}>
-                                                            {spec.name}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                    );
-                                })
-                            )}
-                        </Card>
+                                                    {flow.name}
+                                                    {flow.archived === true ? '（已归档）' : ''}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </Card>
+
+                                <Card className="flex min-w-0 shrink-0 flex-col gap-2 p-3">
+                                    <div className="text-xs font-medium text-muted-foreground">项目的工作规范</div>
+                                    {projects.length === 0 ? (
+                                        <div className="text-xs text-muted-foreground">还没有项目</div>
+                                    ) : (
+                                        projects.map((project) => {
+                                            const fields = project as unknown as Record<string, unknown>;
+                                            const projectSpec = specOfProject(
+                                                catalog,
+                                                typeof fields['workSpecId'] === 'string' ? (fields['workSpecId'] as string) : null,
+                                            );
+                                            return (
+                                                <div key={project.id} className="flex min-w-0 items-center gap-2 text-xs">
+                                                    <span className="min-w-0 flex-1 truncate">{String(fields['name'] ?? project.id)}</span>
+                                                    <Select
+                                                        items={specs.map((spec) => ({ value: spec.id, label: spec.name }))}
+                                                        value={projectSpec?.id ?? ''}
+                                                        onValueChange={(next) => assignProjectSpec(project.id, String(next))}
+                                                    >
+                                                        <SelectTrigger
+                                                            size="sm"
+                                                            className="w-44"
+                                                            aria-label={`项目 ${String(fields['name'] ?? project.id)} 的工作规范`}
+                                                            data-agent-id={`flow.project.${project.id}`}
+                                                        >
+                                                            <SelectValue />
+                                                        </SelectTrigger>
+                                                        <SelectContent>
+                                                            {specs.map((spec) => (
+                                                                <SelectItem key={spec.id} value={spec.id}>
+                                                                    {spec.name}
+                                                                </SelectItem>
+                                                            ))}
+                                                        </SelectContent>
+                                                    </Select>
+                                                </div>
+                                            );
+                                        })
+                                    )}
+                                </Card>
+
+                                <Card className="flex min-w-0 shrink-0 flex-col gap-2 p-3 text-xs">
+                                    <div className="font-medium text-muted-foreground">全局默认审批挡</div>
+                                    <div className="flex items-center gap-1">
+                                        <Button
+                                            size="xs"
+                                            variant={settings?.approvalMode === 'human' ? 'outline' : 'default'}
+                                            data-agent-id="flow.settings.auto"
+                                            disabled={busy || settings?.approvalMode === 'auto'}
+                                            onClick={() => saveApprovalMode('auto')}
+                                        >
+                                            自动挡
+                                        </Button>
+                                        <Button
+                                            size="xs"
+                                            variant={settings?.approvalMode === 'human' ? 'default' : 'outline'}
+                                            data-agent-id="flow.settings.human"
+                                            disabled={busy || settings?.approvalMode === 'human'}
+                                            onClick={() => saveApprovalMode('human')}
+                                        >
+                                            人参与
+                                        </Button>
+                                    </div>
+                                    <p className="leading-relaxed text-muted-foreground">
+                                        自动挡：agent 自行决定阶段推进与验收；任务可单独覆写。人参与：批验收由人点。
+                                    </p>
+                                </Card>
+                            </>
+                        )}
                     </div>
                 </div>
             )}
