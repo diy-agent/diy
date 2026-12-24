@@ -94,7 +94,7 @@ describe('healthOf', () => {
     it('H3 一切正常时不出任何 finding，verdict = ok', () => {
         const report = healthOf({
             footprint: footprintWith([{ kind: 'sessions', bytes: 1024, files: 1 }]),
-            lag: { max: 0.01, mean: 0.002, cpuRatio: 0.1 },
+            lagMs: { max: 10, mean: 2, cpuRatio: 0.1 },
             rssBytes: 200 * 1024 * 1024,
         });
         expect(report.verdict).toBe('ok');
@@ -105,7 +105,7 @@ describe('healthOf', () => {
     it('H2 事件循环延迟高 → 说清是「自己在算」还是「在等」', () => {
         const busy = healthOf({
             footprint: footprintWith([]),
-            lag: { max: 6.5, mean: 0.3, cpuRatio: 0.9 },
+            lagMs: { max: 6500, mean: 300, cpuRatio: 0.9 },
         });
         expect(busy.verdict).toBe('bad');
         const lag = busy.checks.find((check) => check.what === 'lag');
@@ -114,7 +114,7 @@ describe('healthOf', () => {
 
         const starved = healthOf({
             footprint: footprintWith([]),
-            lag: { max: 0.1, mean: 0.05, cpuRatio: 0.05 },
+            lagMs: { max: 100, mean: 50, cpuRatio: 0.05 },
         });
         expect(starved.checks.find((check) => check.what === 'lag')?.hint).toContain('同步 IO');
     });
@@ -156,10 +156,22 @@ describe('healthOf', () => {
         expect(report.verdict).toBe('warn');
     });
 
+    it('H2f lagMs 按毫秒收：84.35ms 记作 0.08s（不能虚报成 84.35s / bad）', () => {
+        const report = healthOf({
+            footprint: footprintWith([]),
+            lagMs: { max: 84.35, mean: 14.105, cpuRatio: 0.27 },
+            uptimeMs: 600_000,
+        });
+        const lag = report.checks.find((check) => check.what === 'lag');
+        expect(lag?.level).toBe('ok');
+        expect(lag?.detail).toContain('0.08s');
+        expect(report.verdict).toBe('ok');
+    });
+
     it('H2d 启动 60 秒内的 lag 尖峰不算故障（否则刚起来的实例一看就是 bad）', () => {
         const warm = healthOf({
             footprint: footprintWith([]),
-            lag: { max: 1.06, mean: 0.326, cpuRatio: 0.05 },
+            lagMs: { max: 1060, mean: 326, cpuRatio: 0.05 },
             uptimeMs: 8_000,
         });
         const lagCheck = warm.checks.find((check) => check.what === 'lag');
@@ -169,7 +181,7 @@ describe('healthOf', () => {
 
         const settled = healthOf({
             footprint: footprintWith([]),
-            lag: { max: 1.06, mean: 0.326, cpuRatio: 0.05 },
+            lagMs: { max: 1060, mean: 326, cpuRatio: 0.05 },
             uptimeMs: 600_000,
         });
         expect(settled.checks.find((check) => check.what === 'lag')?.level).toBe('bad');
@@ -288,7 +300,7 @@ describe('启动风暴（restarts）', () => {
         const report = healthOf({
             footprint: empty,
             restarts: { count: 3, windowMs: 10 * 60_000, avgUptimeMs: 200_000 }, // warn
-            lag: { max: 6, mean: 1, cpuRatio: 0.9 }, // bad
+            lagMs: { max: 6000, mean: 1000, cpuRatio: 0.9 }, // bad
         });
         expect(healthLine(report)).toContain('lag');
         expect(report.checks.find((item) => item.what === 'restarts')?.level).toBe('warn');

@@ -213,7 +213,14 @@ export interface HealthReport {
 
 export interface HealthInput {
     readonly footprint: Footprint;
-    readonly lag?: { readonly max: number; readonly mean: number; readonly cpuRatio: number } | undefined;
+    /**
+     * 事件循环延迟快照（**毫秒** —— 直接传 `loop-lag` 的快照）。
+     *
+     * 单位写进字段名：`healthOf` 的判据 / 文案都按**秒**（与 `/metrics` 的
+     * `diy2_event_loop_lag_*` 同量纲，见 `prom-metrics.ts`）；2026-12-24 踩过
+     * 「调用方把毫秒快照当秒传 → 84ms 被报成 84.35s / bad」的坑，所以不再叫 `lag`。
+     */
+    readonly lagMs?: { readonly max: number; readonly mean: number; readonly cpuRatio: number } | undefined;
     readonly dbBytes?: number | undefined;
     /**
      * 进程已经跑了多久（毫秒）。启动那一两秒里装配会同步卡一下（真机实测 1.06s），
@@ -245,7 +252,7 @@ function mb(bytes: number): string {
 /** 纯函数：给一堆读数 → 结论 + 逐条 finding（可测，不碰 IO） */
 export function healthOf(input: HealthInput): HealthReport {
     const checks: HealthCheck[] = [];
-    const { footprint, lag } = input;
+    const { footprint, lagMs } = input;
 
     // 启动风暴排在 lag 之前：它比「慢」更该先被看见 —— 慢可能是症状，重启才是病因。
     // 阈值与 `./boot-history` 同源（那里也负责落盘与读盘），这里只做判断。
@@ -269,9 +276,12 @@ export function healthOf(input: HealthInput): HealthReport {
         });
     }
 
-    if (lag !== undefined) {
-        // 0.5s 以上算 bad（真机上 6~9s 的冻结那次是这个量级）；0.1s 起提醒（Mac 上负载高时常见）
-        const measured: HealthLevel = lag.max >= 0.5 ? 'bad' : lag.max >= 0.1 ? 'warn' : 'ok';
+    if (lagMs !== undefined) {
+        // 入参是毫秒（loop-lag 的采样值），判据与文案按秒：0.5s 以上算 bad（真机上 6~9s 的
+        // 冻结那次是这个量级）；0.1s 起提醒（Mac 上负载高时常见）。
+        const maxSeconds = lagMs.max / 1000;
+        const meanSeconds = lagMs.mean / 1000;
+        const measured: HealthLevel = maxSeconds >= 0.5 ? 'bad' : maxSeconds >= 0.1 ? 'warn' : 'ok';
         // 启动 60 秒内的尖峰不算故障：装配期（开库迁移、全房间重写）本来就同步卡一下，
         // 而它恰好落在 lag 的第一个汇总窗口里 —— 真机上刚起来的实例因此显示 verdict=bad，
         // 这正是「第一次看健康面板就被告知坏了」的来源。
@@ -281,12 +291,12 @@ export function healthOf(input: HealthInput): HealthReport {
         checks.push({
             level,
             what: 'lag',
-            detail: `事件循环最大延迟 ${lag.max.toFixed(2)}s（均值 ${lag.mean.toFixed(3)}s，CPU 占比 ${(lag.cpuRatio * 100).toFixed(0)}%）${warmNote}`,
+            detail: `事件循环最大延迟 ${maxSeconds.toFixed(2)}s（均值 ${meanSeconds.toFixed(3)}s，CPU 占比 ${(lagMs.cpuRatio * 100).toFixed(0)}%）${warmNote}`,
             ...(level === 'ok'
                 ? {}
                 : {
                       hint:
-                          lag.cpuRatio >= 0.5
+                          lagMs.cpuRatio >= 0.5
                               ? '延迟与 CPU 同高 → 是本进程自己在算重活（先看下面的最慢项）'
                               : 'CPU 不高却在等 → 多半是同步 IO / 系统层面的停顿（看最慢项与磁盘）',
                   }),
