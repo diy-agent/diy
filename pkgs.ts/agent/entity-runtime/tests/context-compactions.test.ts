@@ -7,9 +7,11 @@
 //   2. 读得回来（`readContextCompactions`），缺省字段落 NULL 而不是 0 / 空串；
 //   3. 能按 bot / 会话聚合（`aggregateContextCompactions`）；
 //   4. 压缩账是旁证：不改快照（`load()` 的 turn / collapsed 只由 `commit` 推进）。
+import { logs } from '@opentelemetry/api-logs';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+    COMPACTION_LOOP_WINDOW_MS,
     aggregateContextCompactions,
     aggregateRequestsByContext,
     detectCompactionLoop,
@@ -337,6 +339,17 @@ describe('cost-by-context（请求按压缩切段聚合）', () => {
 });
 
 
+// 假 OTel logger：把 journalLog.emit 的记录收起来（api-logs 的全局 provider 只能设一次）
+const captured: Array<{ body?: unknown; attributes?: Record<string, unknown> }> = [];
+logs.setGlobalLoggerProvider({
+    getLogger: () => ({
+        emit: (record: { body?: unknown; attributes?: Record<string, unknown> }) => {
+            captured.push(record);
+        },
+        enabled: () => true,
+    }),
+} as unknown as Parameters<typeof logs.setGlobalLoggerProvider>[0]);
+
 describe('压缩策略只读诊断（diagnoseCompactions，strategy-tuning）', () => {
     const row = (id: number, at: number, chatId: string, botId: string, over: Record<string, unknown> = {}) =>
         parseContextCompactionRow({
@@ -410,6 +423,26 @@ describe('压缩策略只读诊断（diagnoseCompactions，strategy-tuning）', 
         expect(d.advice.some((line) => line.includes('摘要'))).toBe(true);
     });
 
+    it('连续压缩命中（loops）：同 (chat,bot) 10 分钟内 ≥2 次就计数（数据面可查，不依赖日志）', () => {
+        const rows = [
+            row(1, 0, 'chat-a', 'bot-a'),
+            row(2, 100, 'chat-a', 'bot-a'), // 距上次 100ms → 命中
+            row(3, 600_000, 'chat-a', 'bot-a'), // 距 100 不到 10 分钟 → 命中
+            row(4, 600_000 + 600_001, 'chat-a', 'bot-a'), // 隔 10 分钟多 → 不算
+            row(5, 0, 'chat-b', 'bot-b'),
+        ];
+        const d = diagnoseCompactions(rows);
+        expect(d.loops.windowMs).toBe(COMPACTION_LOOP_WINDOW_MS);
+        expect(d.loops.count).toBe(2);
+        expect(d.loops.items.map((x) => [x.botId, x.gapMs])).toEqual([
+            ['bot-a', 100],
+            ['bot-a', 599_900],
+        ]);
+        expect(d.advice.some((line) => line.includes('连续压缩'))).toBe(true);
+        // 窗口内只一次 → 不命中
+        expect(diagnoseCompactions([row(1, 0, 'chat-a', 'bot-a')]).loops).toMatchObject({ count: 0, items: [] });
+    });
+
     it('空窗口：全 0、window null、给一句提示', () => {
         const d = diagnoseCompactions([]);
         expect(d).toMatchObject({
@@ -445,29 +478,29 @@ describe('连续压缩保护（loop-guard）', () => {
         });
     });
 
-    it('表版日志连续两次压缩（10 分钟内）→ console.warn 告警；隔得久不告警', () => {
+    it('表版日志连续两次压缩（10 分钟内）→ 走 app logger 告警（[compact-loop] + 字段）；隔得久不告警', () => {
         const store = openTestStore(':memory:');
         seedBot(store, { id: 'bot-loop', type: 'task', domainId: 'task-loop' });
         seedBot(store, { id: 'bot-far', type: 'task', domainId: 'task-far' });
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        try {
-            const journal = store.sessionJournal('bot-loop');
-            journal.recordCompact({ ...fullDetail(), contextId: 'ctx-1', at: '2026-12-22T10:00:00.000Z' });
-            expect(warn).not.toHaveBeenCalled();
-            journal.recordCompact({ ...fullDetail(), contextId: 'ctx-2', at: '2026-12-22T10:05:00.000Z' });
-            expect(warn).toHaveBeenCalledTimes(1);
-            const line = String(warn.mock.calls[0]?.[0] ?? '');
-            expect(line).toContain('[compact-loop]');
-            expect(line).toContain('bot-loop');
-            expect(line).toContain('2 次');
-            // 隔 11 分钟：不告警
-            const far = store.sessionJournal('bot-far');
-            far.recordCompact({ ...fullDetail(), contextId: 'ctx-3', at: '2026-12-22T10:00:00.000Z' });
-            far.recordCompact({ ...fullDetail(), contextId: 'ctx-4', at: '2026-12-22T10:11:00.000Z' });
-            expect(warn).toHaveBeenCalledTimes(1);
-        } finally {
-            warn.mockRestore();
-        }
+        captured.length = 0;
+        const journal = store.sessionJournal('bot-loop');
+        journal.recordCompact({ ...fullDetail(), contextId: 'ctx-1', at: '2026-12-22T10:00:00.000Z' });
+        expect(captured).toHaveLength(0);
+        journal.recordCompact({ ...fullDetail(), contextId: 'ctx-2', at: '2026-12-22T10:05:00.000Z' });
+        expect(captured).toHaveLength(1);
+        const line = String(captured[0]?.body ?? '');
+        expect(line).toContain('[compact-loop]');
+        expect(line).toContain('bot-loop');
+        expect(line).toContain('2 次');
+        expect(captured[0]?.attributes).toMatchObject({
+            'diy2.compact_loop.bot_id': 'bot-loop',
+            'diy2.compact_loop.count': 2,
+        });
+        // 隔 11 分钟：不告警
+        const far = store.sessionJournal('bot-far');
+        far.recordCompact({ ...fullDetail(), contextId: 'ctx-3', at: '2026-12-22T10:00:00.000Z' });
+        far.recordCompact({ ...fullDetail(), contextId: 'ctx-4', at: '2026-12-22T10:11:00.000Z' });
+        expect(captured).toHaveLength(1);
         // 告警不改落账：4 行都写进去了
         const n = store.db.prepare('SELECT COUNT(*) AS n FROM agent_context_compactions').get() as { n: number };
         expect(Number(n.n)).toBe(4);

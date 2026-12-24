@@ -441,6 +441,15 @@ export interface CompactionDiagnosisCount {
     readonly compactions: number;
 }
 
+/** 连续压缩（loop-guard）在数据面上的命中：同一 (chat,bot) 上一次压缩后不到窗口就又压了一次 */
+export interface CompactionDiagnosisLoop {
+    readonly chatId: string;
+    readonly botId: string;
+    readonly at: number;
+    readonly prevAt: number;
+    readonly gapMs: number;
+}
+
 export interface CompactionDiagnosis {
     /** 窗口：最早 / 最晚压缩时刻 + 小时数（空 = null） */
     readonly window: { readonly from: number | null; readonly to: number | null; readonly hours: number | null };
@@ -461,6 +470,13 @@ export interface CompactionDiagnosis {
     readonly summarized: number;
     readonly summaryInputTokens: number;
     readonly summaryOutputTokens: number;
+    /** 连续压缩命中：同 (chat,bot) 短窗口内 ≥2 次（数据面可查，不依赖日志） */
+    readonly loops: {
+        readonly windowMs: number;
+        readonly count: number;
+        /** 最近若干条（最多 20 条）；count 为全部命中数 */
+        readonly items: readonly CompactionDiagnosisLoop[];
+    };
     /** 给人看的建议（只读：不自动改配置） */
     readonly advice: readonly string[];
 }
@@ -550,6 +566,32 @@ export function diagnoseCompactions(rows: readonly ContextCompactionRow[]): Comp
     const from = sorted.length === 0 ? null : sorted[0]!.at;
     const to = sorted.length === 0 ? null : sorted[sorted.length - 1]!.at;
     const hours = from === null || to === null ? null : Math.max(1 / 60, (to - from) / 3_600_000);
+    // 连续压缩（loop-guard）命中：按 (chat,bot) 时间序比相邻两次（与 recordCompact 里的告警同一窗口）
+    const loopHits: CompactionDiagnosisLoop[] = [];
+    {
+        const byBot = new Map<string, ContextCompactionRow[]>();
+        for (const row of sorted) {
+            const key = `${row.chatId}|${row.botId}`;
+            const list = byBot.get(key);
+            if (list === undefined) byBot.set(key, [row]);
+            else list.push(row);
+        }
+        for (const list of byBot.values()) {
+            for (let i = 1; i < list.length; i += 1) {
+                const prev = list[i - 1]!;
+                const cur = list[i]!;
+                const gapMs = cur.at - prev.at;
+                if (gapMs >= 0 && gapMs <= COMPACTION_LOOP_WINDOW_MS) {
+                    loopHits.push({ chatId: cur.chatId, botId: cur.botId, at: cur.at, prevAt: prev.at, gapMs });
+                }
+            }
+        }
+    }
+    const loops = {
+        windowMs: COMPACTION_LOOP_WINDOW_MS,
+        count: loopHits.length,
+        items: loopHits.slice(0, 20),
+    };
     const countList = (map: Map<string, number>): CompactionDiagnosisCount[] =>
         [...map.entries()]
             .map(([key, compactions]) => ({ key, compactions }))
@@ -598,6 +640,16 @@ export function diagnoseCompactions(rows: readonly ContextCompactionRow[]): Comp
         if (manualShare >= 0.5 && total >= 2) {
             advice.push(`手动压缩占 ${String(Math.round(manualShare * 100))}%：多为轮内水位 / 超窗前的主动干预，可看原因分布调触发线`);
         }
+        if (loops.count > 0) {
+            const latest = loops.items[loops.items.length - 1];
+            advice.push(
+                `有 ${String(loops.count)} 次连续压缩（同 (chat,bot) ${String(Math.round(loops.windowMs / 60_000))} 分钟内 ≥2 次）` +
+                    (latest === undefined
+                        ? ''
+                        : `，最近一次 chat=${latest.chatId} bot=${latest.botId} 间隔 ${String(Math.round(latest.gapMs / 1000))} 秒`) +
+                    '：看 byReason 是不是前缀（help / 工具定义）反复变，或触发线偏低',
+            );
+        }
     }
     return {
         window: { from, to, hours: hours === null ? null : round2(hours) },
@@ -614,6 +666,7 @@ export function diagnoseCompactions(rows: readonly ContextCompactionRow[]): Comp
         summarized,
         summaryInputTokens,
         summaryOutputTokens,
+        loops,
         advice,
     };
 }

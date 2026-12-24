@@ -858,16 +858,19 @@ async function waitOpOf(opId: string, timeoutMs: number, signal: AbortSignal): P
     for (;;) {
         const remaining = deadline - Date.now();
         if (remaining <= 0 || signal.aborted) return { ...snapshot, timedOut: true };
+        // 先取 cursor 再查状态（顺序不能反）：若在「查状态」与「进入 watch」之间 settle 了，
+        // 事件 cursor > 已取到的 cursor → backlog 立刻命中（不会白等到超时）
+        const since = changeBus.cursor;
+        const next = lookupOp(opId);
+        if (next === undefined) return { opId, state: 'pending', timedOut: true };
+        if (next['state'] !== 'pending') return { ...next, timedOut: false };
         await changeBus.watch({
-            afterCursor: changeBus.cursor,
+            afterCursor: since,
             filter: (event) => event.scope === `op:${opId}` || event.scope === `job:${runId}`,
             timeoutMs: remaining,
             signal,
         });
-        const next = lookupOp(opId);
-        if (next === undefined) return { opId, state: 'pending', timedOut: true };
-        if (next['state'] !== 'pending') return { ...next, timedOut: false };
-        // 等了别的作业事件 / 其他 op 事件 → 没到终态，继续等（时间尚有余额）
+        // 等了别的作业事件 / 其他 op 事件 / 超时 → 回到循环开头再查一次终态（时间尚有余额就继续等）
         snapshot['state'] = next['state'];
     }
 }
@@ -2185,6 +2188,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             const tabId = url.searchParams.get('tabId') ?? undefined;
             const visibleParam = url.searchParams.get('visible');
             const focusedParam = url.searchParams.get('focused');
+            const activeAgoRaw = url.searchParams.get('activeAgoMs');
+            const activeAgoMs = activeAgoRaw === null ? undefined : Number(activeAgoRaw);
             // 页面断开（刷新 / 关页 / StrictMode 重跑 effect abort 旧 fetch）→ 立刻把 waiter 摘掉，
             // 否则下一条命令会发给这个死连接、白等超时
             const pollAbort = new AbortController();
@@ -2195,6 +2200,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 ...(tabId === undefined ? {} : { tabId }),
                 ...(visibleParam === null ? {} : { visible: visibleParam === '1' }),
                 ...(focusedParam === null ? {} : { focused: focusedParam === '1' }),
+                ...(activeAgoMs === undefined || !Number.isFinite(activeAgoMs) ? {} : { activeAgoMs }),
                 signal: pollAbort.signal,
             });
             if (command === null) {

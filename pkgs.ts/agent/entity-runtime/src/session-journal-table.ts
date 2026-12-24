@@ -22,6 +22,8 @@ import type {
     SessionLog,
     TurnUsageTotal,
 } from '@diy-agent/agent/session-journal';
+import { localISOString } from '@diy-agent/time';
+
 import { COMPACTION_LOOP_WINDOW_MS, detectCompactionLoop } from './context-compactions';
 
 /** 日志句柄：业务包只碰 OTel 接口（装配层装了 provider 才落地：jsonl + 终端行 + OTLP） */
@@ -488,11 +490,24 @@ export function createTableSessionJournal(db: DbWriter, botId: string): SessionL
                     { windowMs: COMPACTION_LOOP_WINDOW_MS },
                 );
                 if (hit.loop) {
-                    console.warn(
-                        `[compact-loop] 连续压缩：chat=${chatId} bot=${botId} ${String(hit.count)} 次 / ${String(
+                    // 走和压缩结算行同一个 app logger（不再用 console.warn：裸 stderr 行进不了 app log，
+                    // 也没有 level / source / 字段可查）
+                    journalLog.emit({
+                        severityNumber: SeverityNumber.WARN,
+                        body: `[compact-loop] 连续压缩：chat=${chatId} bot=${botId} ${String(hit.count)} 次 / ${String(
                             Math.round(hit.windowMs / 60_000),
                         )} 分钟（本次 turn=${detail.turnId} context=${detail.contextId ?? '-'}）`,
-                    );
+                        attributes: {
+                            'diy2.compact_loop.chat_id': chatId,
+                            'diy2.compact_loop.bot_id': botId,
+                            'diy2.compact_loop.count': hit.count,
+                            'diy2.compact_loop.window_ms': hit.windowMs,
+                            'diy2.compact_loop.at': localISOString(new Date(at)),
+                            ...(hit.since === null ? {} : { 'diy2.compact_loop.prev_at': localISOString(new Date(hit.since)) }),
+                            'diy2.compact_loop.turn_id': detail.turnId,
+                            'diy2.compact_loop.context_id': detail.contextId ?? '-',
+                        },
+                    });
                 }
             } catch {
                 /* 告警是旁证：查不到不挡落账 */

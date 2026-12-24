@@ -34,6 +34,7 @@ import {
     RESET_KIND_ORDER,
     aggregateByGap,
     aggregateByVersion,
+    durationMsWords,
     durationWords,
     enrichRows,
     filterRows,
@@ -708,7 +709,7 @@ export function CostMonitorPanel({
                                                     {num(c.before.entries)} → {num(c.after.entries)}
                                                 </td>
                                                 <td className="px-1 py-1 text-right tabular-nums whitespace-nowrap">
-                                                    {durationWords(c.durationMs)}
+                                                    {durationMsWords(c.durationMs)}
                                                 </td>
                                                 <td className="px-1 py-1 whitespace-nowrap">
                                                     {c.summarized
@@ -1174,7 +1175,7 @@ function RequestDetail({
                 />
                 <DetailKv
                     k="时间 / 耗时"
-                    v={`${fullTime(row.at)} · ${durationWords(row.durationMs / 60_000)} · ${row.status}`}
+                    v={`${fullTime(row.at)} · ${durationMsWords(row.durationMs)} · ${row.status}`}
                 />
                 <DetailKv k="供应商 / 账号" v={`${row.provider} · ${row.account}`} />
                 <DetailKv k="模型" v={row.modelKey ?? '—'} mono />

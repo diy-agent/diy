@@ -166,6 +166,12 @@ export interface PagePollOptions {
     /** 该页此刻是否有焦点（document.hasFocus()）—— 多窗口都可见时用它选活跃页；缺省 = 沿用上次/ false */
     focused?: boolean;
     /**
+     * 距该页最近一次用户交互（点击 / 按键 / 滚轮 / 焦点 / 可见性变化）多久（毫秒，客户端算的相对值）。
+     * 为什么还要它（2026-12-24 生产 review）：多个 tab 都报 focused=true（document.hasFocus 不区分），
+     * 只靠「谁最近 poll」会随机投到另一个窗口；有了它就优先投给用户最近真动过的那个 tab。
+     */
+    activeAgoMs?: number;
+    /**
      * 客户端断开（标签页关了 / 重载 / effect 被 StrictMode 重跑 abort 了旧的 fetch）：
      * 立刻把这个 waiter 从队列里摘掉，否则下一条命令会发给这个死连接、白等 8s 超时
      * （2026-12-22 实测：lab 里刷新后第一条 act_page/read_page 必报「页面没有响应」）。
@@ -204,6 +210,8 @@ export interface PageTabState {
     caps: string[];
     /** 最近一次 poll 到达的时间（ms） */
     lastSeenAt: number;
+    /** 最近一次用户交互的服务端估算时间（ms；没报过 = 0，退化为按 lastSeenAt 排） */
+    lastActiveAt: number;
 }
 
 export interface PageBridgeStatus {
@@ -214,6 +222,8 @@ export interface PageBridgeStatus {
         focused: boolean;
         caps: string[];
         lastSeenAgoMs: number;
+        /** 距最近一次用户交互多久（ms）；页面没报过 = null */
+        lastActiveAgoMs: number | null;
         waitingPoll: boolean;
     }>;
     queued: Array<{ method: string; queuedMs: number }>;
@@ -306,14 +316,23 @@ export function createPageA11yBridge(): PageA11yBridge {
         }
     };
 
-    /** 当前活跃标签页：前台可见里带焦点的优先（多窗口）；都没有焦点就取最近一次 poll 的那个 */
+    /**
+     * 当前活跃标签页：
+     *   1. 前台可见里带焦点的优先（多窗口）；
+     *   2. 多个都报 focused（生产 4/4 全 true，document.hasFocus 不区分）→ 取用户最近真动过的那个
+     *      （lastActiveAt，客户端报的相对时间）；
+     *   3. 都没报过交互时间 → 退化为最近一次 poll 的那个。
+     */
     const activeTab = (): PageTabState | undefined => {
         pruneTabs();
         const visible = [...tabs.values()].filter((tab) => tab.visible);
         if (visible.length === 0) return undefined;
         const focused = visible.filter((tab) => tab.focused);
         const pool = focused.length > 0 ? focused : visible;
-        return pool.reduce((best, tab) => (tab.lastSeenAt >= best.lastSeenAt ? tab : best));
+        return pool.reduce((best, tab) => {
+            if (tab.lastActiveAt !== best.lastActiveAt) return tab.lastActiveAt > best.lastActiveAt ? tab : best;
+            return tab.lastSeenAt >= best.lastSeenAt ? tab : best;
+        });
     };
 
     /** 当前活跃页自报的 caps（evalPage 预检用：没报 eval = 页面开关关着，快速拒掉） */
@@ -365,12 +384,18 @@ export function createPageA11yBridge(): PageA11yBridge {
                 if (old.tabId === tabId) old.settle(null);
             }
             const prev = tabs.get(tabId);
+            const activeAgoMs = opts?.activeAgoMs;
+            const lastActiveAt =
+                activeAgoMs === undefined || !Number.isFinite(activeAgoMs)
+                    ? (prev?.lastActiveAt ?? 0)
+                    : now - Math.max(0, activeAgoMs);
             tabs.set(tabId, {
                 tabId,
                 visible,
                 focused: opts?.focused === undefined ? (prev?.focused ?? false) : opts.focused === true,
                 caps: [...caps],
                 lastSeenAt: now,
+                lastActiveAt,
             });
         } else if (visible) {
             legacyVisibleCaps = caps;
@@ -545,6 +570,7 @@ export function createPageA11yBridge(): PageA11yBridge {
                 focused: tab.focused,
                 caps: [...tab.caps],
                 lastSeenAgoMs: now - tab.lastSeenAt,
+                lastActiveAgoMs: tab.lastActiveAt === 0 ? null : now - tab.lastActiveAt,
                 waitingPoll: polls.some((waiter) => waiter.tabId === tab.tabId),
             })),
             queued: queued.map((entry) => ({ method: entry.command.method, queuedMs: now - entry.createdAt })),

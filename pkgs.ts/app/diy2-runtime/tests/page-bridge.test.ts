@@ -325,6 +325,23 @@ describe('createPageA11yBridge：可见性 / 焦点 / 诊断（批 8）', () => 
         await expect(pollA).resolves.toBeNull();
     });
 
+    it('多个 tab 都报 focused（生产 4/4 全 true）：按最近用户交互 activeAgoMs 选活跃页，不是谁最近 poll', async () => {
+        const bridge = createPageA11yBridge();
+        // A 用户刚动过（activeAgoMs=1s）；B 虽然 poll 得更晚但 60s 没动过
+        const pollA = bridge.poll(400, CAPS, { tabId: 'A', visible: true, focused: true, activeAgoMs: 1000 });
+        const pollB = bridge.poll(400, CAPS, { tabId: 'B', visible: true, focused: true, activeAgoMs: 60_000 });
+        const snap = bridge.snapshot(400);
+        const command = await pollA;
+        expect(command?.method).toBe('a11y.snapshot');
+        const st = bridge.status();
+        expect(st.activeTabId).toBe('A');
+        expect(st.tabs.find((tab) => tab.tabId === 'A')?.lastActiveAgoMs).not.toBeNull();
+        expect(st.tabs.find((tab) => tab.tabId === 'B')?.lastActiveAgoMs).not.toBeNull();
+        bridge.reply({ requestId: command?.id ?? '', result: 'from-A' });
+        await expect(snap).resolves.toBe('from-A');
+        await expect(pollB).resolves.toBeNull();
+    });
+
     it('已送达但没回包 → cause.code=page-bridge/no-reply（带被送达的 tab 与在途诊断）', async () => {
         const bridge = createPageA11yBridge();
         const poll = bridge.poll(1000, CAPS, { tabId: 'T', visible: true, focused: true });

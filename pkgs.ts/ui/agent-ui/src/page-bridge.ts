@@ -256,6 +256,18 @@ export function usePageBridge(options: PageBridgeOptions): void {
         const base = endpoint.replace(/\/+$/, '');
         const abort = new AbortController();
         let stopped = false;
+        // 用户最近一次在这个标签页里真交互的时间（点击 / 按键 / 滚轮 / 视窗获得焦点）——
+        // 随 poll 报成相对值 activeAgoMs；服务端在多个 tab 都报 focused 时用它选活跃页
+        // （2026-12-24 生产 review：document.hasFocus() 实测不区分，只靠「谁最近 poll」会投错窗口）
+        let lastActiveAt = Date.now();
+        const touch = (): void => {
+            lastActiveAt = Date.now();
+        };
+        document.addEventListener('pointerdown', touch, { capture: true, passive: true });
+        document.addEventListener('keydown', touch, { capture: true, passive: true });
+        document.addEventListener('wheel', touch, { capture: true, passive: true });
+        window.addEventListener('focus', touch);
+        document.addEventListener('visibilitychange', touch);
         let pageController: PageController | undefined;
         let sightline: Sightline | undefined;
         let pcModule: Promise<PageControllerModule> | undefined;
@@ -411,12 +423,13 @@ export function usePageBridge(options: PageBridgeOptions): void {
                 window.addEventListener('focus', kick);
                 window.addEventListener('blur', kick);
                 try {
-                    // 自报能力 + 标签页身份 + 是否前台可见 / 有焦点
+                    // 自报能力 + 标签页身份 + 是否前台可见 / 有焦点 + 距最近一次用户交互多久
                     const visible = document.visibilityState === 'visible' ? '1' : '0';
                     const focused = typeof document.hasFocus === 'function' && document.hasFocus() ? '1' : '0';
+                    const activeAgoMs = Math.max(0, Date.now() - lastActiveAt);
                     const response = await fetch(
                         `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act,cap,semantic${evalEnabled ? ',eval' : ''}` +
-                            `&tabId=${encodeURIComponent(tabId)}&visible=${visible}&focused=${focused}`,
+                            `&tabId=${encodeURIComponent(tabId)}&visible=${visible}&focused=${focused}&activeAgoMs=${String(activeAgoMs)}`,
                         { signal: pollAbort.signal, cache: 'no-store' },
                     );
                     if (response.status === 204) continue;
@@ -452,6 +465,11 @@ export function usePageBridge(options: PageBridgeOptions): void {
         return () => {
             stopped = true;
             abort.abort();
+            document.removeEventListener('pointerdown', touch, { capture: true });
+            document.removeEventListener('keydown', touch, { capture: true });
+            document.removeEventListener('wheel', touch, { capture: true });
+            window.removeEventListener('focus', touch);
+            document.removeEventListener('visibilitychange', touch);
             pageController?.dispose();
         };
     }, [endpoint, pollTimeoutMs, tabId, enabled, evalEnabled, registry]);

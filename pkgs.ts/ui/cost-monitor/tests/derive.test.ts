@@ -9,6 +9,7 @@ import {
     aggregateByVersion,
     aggregateFlow,
     classHighlighted,
+    durationMsWords,
     durationWords,
     enrichRows,
     filterRows,
@@ -273,6 +274,12 @@ describe('derive 纯口径', () => {
         expect(durationWords(120)).toBe('2 小时');
         expect(durationWords(2880)).toBe('2 天');
         expect(durationWords(Number.NaN)).toBe('—');
+        // 毫秒入参走 durationMsWords（2026-12-24 生产 review：耗时列把 durationMs 当分钟 → 50ms 显示 50 分钟）
+        expect(durationMsWords(50)).toBe('50 毫秒');
+        expect(durationMsWords(16.6)).toBe('16.6 毫秒');
+        expect(durationMsWords(21000)).toBe('21 秒');
+        expect(durationMsWords(300_000)).toBe('5 分钟');
+        expect(durationMsWords(Number.NaN)).toBe('—');
         expect(usdTick(0.02)).toBe('$0.02');
         expect(usdTick(0.2)).toBe('$0.2');
         expect(usdTick(2)).toBe('$2');

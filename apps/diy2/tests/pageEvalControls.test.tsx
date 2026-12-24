@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { _resetAssistantEvalForTest } from '../src/workbench/assistantEval';
+import { _resetAssistantEvalForTest, useAssistantEval } from '../src/workbench/assistantEval';
 import { FloatingAssistant } from '../src/workbench/FloatingAssistant';
 import { EvalAvatarAux, PageEvalSwitch } from '../src/workbench/PageEvalControls';
 
@@ -29,6 +29,40 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount());
     container.remove();
+});
+
+describe('page.eval 开关跨标签页同步', () => {
+    function Probe(): React.JSX.Element {
+        return <span data-testid="eval-state">{String(useAssistantEval())}</span>;
+    }
+
+    it('别的 tab 改 localStorage（storage 事件）→ 本页开关态立刻跟上；无关 key 不动', async () => {
+        await act(async () => {
+            root.render(<Probe />);
+        });
+        expect(container.querySelector('[data-testid="eval-state"]')?.textContent).toBe('false');
+
+        await act(async () => {
+            localStorage.setItem('diy2:page-assistant.eval', '1');
+            window.dispatchEvent(
+                new StorageEvent('storage', { key: 'diy2:page-assistant.eval', newValue: '1' }),
+            );
+        });
+        expect(container.querySelector('[data-testid="eval-state"]')?.textContent).toBe('true');
+
+        await act(async () => {
+            window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated-key', newValue: 'x' }));
+        });
+        expect(container.querySelector('[data-testid="eval-state"]')?.textContent).toBe('true');
+
+        await act(async () => {
+            localStorage.setItem('diy2:page-assistant.eval', '0');
+            window.dispatchEvent(
+                new StorageEvent('storage', { key: 'diy2:page-assistant.eval', newValue: '0' }),
+            );
+        });
+        expect(container.querySelector('[data-testid="eval-state"]')?.textContent).toBe('false');
+    });
 });
 
 describe('page.eval 开关入口', () => {
