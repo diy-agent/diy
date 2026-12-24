@@ -318,6 +318,47 @@ export function closedTasksOf(chats: Chat[]): Chat[] {
     return chats.filter(isClosed).sort((a, b) => (closedAtOf(b) ?? 0) - (closedAtOf(a) ?? 0));
 }
 
+/** 历史区的一行：`depth` 0 = 根行（父任务 / 独立任务），1+ = 委派子树缩进层级（同项目树口径） */
+export interface HistoryRow {
+    chat: Chat;
+    depth: number;
+}
+
+/**
+ * 历史区的行序：已关闭任务按关闭时刻倒序，**委派子任务缩进挂在父任务行下面**（不各自散成根行）。
+ *
+ * 父任务不在历史区（还开着 / 被删 / 老数据没边）时子任务兜底当根 —— 宁可平铺也不能把它藏没。
+ * 成环（脏数据）用 `seen` 兜住，不会无限递归。
+ */
+export function historyRowsOf(chats: readonly Chat[]): HistoryRow[] {
+    const closed = closedTasksOf([...chats]);
+    const closedIds = new Set(closed.map((item) => item.id));
+    const childrenOf = new Map<string, Chat[]>();
+    const roots: Chat[] = [];
+    for (const task of closed) {
+        const parent = task.delegatedBy;
+        if (parent !== undefined && parent !== task.id && closedIds.has(parent)) {
+            const list = childrenOf.get(parent);
+            if (list === undefined) childrenOf.set(parent, [task]);
+            else list.push(task);
+        } else {
+            roots.push(task);
+        }
+    }
+    const rows: HistoryRow[] = [];
+    const seen = new Set<string>();
+    const walk = (task: Chat, depth: number): void => {
+        if (seen.has(task.id)) return;
+        seen.add(task.id);
+        rows.push({ chat: task, depth });
+        for (const child of childrenOf.get(task.id) ?? []) walk(child, depth + 1);
+    };
+    for (const root of roots) walk(root, 0);
+    // 成环的脏数据（互为父）：上面没有根可以起头 —— 剩下的当根铺完，不能把它们藏没
+    for (const task of closed) walk(task, 0);
+    return rows;
+}
+
 /**
  * 侧栏顶部「置顶」区的行：被 pin 的**任务**，按 pin 时刻倒序（最后 pin 的在最上面）。
  *

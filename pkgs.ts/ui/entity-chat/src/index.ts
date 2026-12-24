@@ -93,6 +93,8 @@ export { JobCard } from './components/JobCard';
 export { CompactRequestCard, CompactResultCard } from './components/CompactCard';
 export { ListRow, LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE } from './components/ListRow';
 export { RequirementBoardView } from './components/RequirementBoardView';
+// 任务页「委派关系」：被谁委派 / 派了哪些子任务（侧栏归拢之外的另一半，可点互跳）
+export { DelegationCard } from './components/DelegationCard';
 export { RequirementSourceToggle } from './components/RequirementSourceToggle';
 export { setLocator, locateBatch, locateRequirement, locateTask, onLocateBatch } from './requirementLocate';
 // 标题栏右端的两颗活动图标（会话 N / 作业 M）：壳只负责把它们摆进 tools，
