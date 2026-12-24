@@ -107,4 +107,4 @@ UI `RefChip` 按 type 分派到对应卡片。旧写法仍兼容读（不只推�
 `journal_entries_v0` 也已随迁移 101（u271）删掉 —— 留档表的口径是「留到对账对象不再变」，
 不是留到天荒地老（u259）。状态归一：`todo/doing → open`、`done → closed`。
 
-设计全文 `~/.diy2/docs-archive/plans/2026-11-21-identity.md`。
+设计全文 `~/.diy/docs-archive/plans/2026-11-21-identity.md`。

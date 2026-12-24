@@ -8,7 +8,7 @@
 //   · 可刷新回来（关掉浏览器再开还在这一页）
 //   · 可开第二个（两个标签页，一个按天看、一个按模型看）
 //
-// 数据与 `diy2 usage summary` **同一份数**（都走 entity-runtime 的 `usageSummary`）。
+// 数据与 `diy usage summary` **同一份数**（都走 entity-runtime 的 `usageSummary`）。
 
 import { addressOf, registerPage, type NavAddress } from '@diy-agent/entity-chat';
 

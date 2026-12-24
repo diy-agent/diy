@@ -3,9 +3,6 @@
     "version": "0.0.4",
     "private": true,
     "description": "diy2：实体即对话的新客户端（实验）—— Vite + React + @diy-agent/entity-chat",
-    "bin": {
-        "diy2": "bin/diy2"
-    },
     "files": [
         "bin/",
         "build/prod/"

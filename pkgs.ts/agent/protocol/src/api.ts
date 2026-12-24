@@ -1061,7 +1061,7 @@ const ModelPatchInput = z.object({
 });
 
 /**
- * 用量花费（看板与 `diy2 usage` 命令共用同一份数）。
+ * 用量花费（看板与 `diy usage` 命令共用同一份数）。
  *
  * 只读 `turn_settlements.cost`（金额在写库时按当时价算好了），**不重新计价** ——
  * 否则看板与结算行会变成两份口径。`groupBy` 的四维：天（本地时区）/ 模型 / 房间 / bot。
@@ -1358,7 +1358,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'models.removeAccount': '删一个账号，回整页快照',
     'models.saveDefaultModel': '设 / 清默认模型（null = 清掉）',
     'models.saveVisionModel': '设 / 清全局视觉模型（null = 清掉）',
-    'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy2 usage` 同一份数）',
+    'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy usage` 同一份数）',
     'compactions.list': '压缩结算记录：按房间 / bot / 上下文段查每次压缩（origin/reason/source、dropped、前后、摘要用量）',
     'compactions.diagnose': '压缩策略只读诊断：origin/reason/source 分布、每 bot 频率、平均 dropped、摘要用量 + 建议（不改配置）',
     'compactions.recall': '压缩后召回指标：压缩后 N 轮内是否调了 history.timeline / history.messages（召回率 / 折叠多寡分组）',
@@ -1407,7 +1407,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     tasks: '任务：建 / 改 / 删',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
     requirements: '需求账本：条目 / 批 / 修改要求 / 产物 / 收批',
-    usage: '用量花费聚合（看板与 diy2 usage 同一份数）',
+    usage: '用量花费聚合（看板与 diy usage 同一份数）',
     telemetry: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',
     compactions: '压缩结算账：读（每次压缩一行，按房间 / bot / 上下文段）',
     wait: '通用等待：任何变化（watch）/ 作用域静默（idle）/ 受理操作的完成认领（op）',
@@ -1448,13 +1448,13 @@ export const devApi = RpcSchema.group({
  *
  * 状态是**现算**的：`list` 每次都重新探端口与 pid，所以界面刷新 = 拿到真相，不靠推送。
  *
- * 回包形状用上面那份 `ServiceStatusSchema`，CLI（`diy2 service list`）取同一份 ——
+ * 回包形状用上面那份 `ServiceStatusSchema`，CLI（`diy service list`）取同一份 ——
  * 两边各写一份 zod 就会漂（##71 遗留）。
  */
 /**
  * 受管服务的状态行（##71 遗留：CLI 与浏览器 RPC 共用这**一份** zod）。
  *
- * 为什么形状在协议包而不是能力包：两个消费方（`diy2.services.*` 与 `diy2 service list`）
+ * 为什么形状在协议包而不是能力包：两个消费方（`diy2.services.*` 与 `diy service list`）
  * 都从这里取；而且 `@diy-agent/protocol` 是纯契约（`types: []`、零 node），被 capability 包
  * 反过来 import 也不会把 node 代码拖进来 —— 反方向会把 `types: []` 的工程去啃
  * `node:child_process`，报一堆假的 TS2591。

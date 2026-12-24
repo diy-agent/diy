@@ -1,4 +1,4 @@
-// sessions.ts —— 会话数据的「不定期清理」命令（`diy2 sessions prune`）。
+// sessions.ts —— 会话数据的「不定期清理」命令（`diy sessions prune`）。
 //
 // 为什么不做定时任务：用户 2026-12-12 定的是「**不定期删除**」—— 删掉就不可恢复
 // （thinking 只存在于 `bot_messages`，会话文件退役后没有第二份），所以删的动作必须是人

@@ -1,4 +1,4 @@
-// docs.ts —— 项目文档挂载（`diy2 docs list|add|remove`，2026-12-22 批 10）。
+// docs.ts —— 项目文档挂载（`diy docs list|add|remove`，2026-12-22 批 10）。
 //
 // 真源 = `<项目目录>/.diy/mounts.yaml`（`mounts: [path...]`）；默认只挂项目 `docs`
 // （不写进配置）。上下文里的 `vars.docs` 就是这些挂载根目录的文档树（path + size + desc），

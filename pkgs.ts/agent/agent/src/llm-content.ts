@@ -600,7 +600,7 @@ export function requestAttributesOf(digest: RequestDigest): Record<string, strin
     }
     if (digest.systemInstructions !== undefined) {
         // system 全文（semconv 标准键）。以前只打了字节与指纹 —— 于是「这一轮的 system
-        // 到底是什么」在 span 上根本查不到（`diy2 traces inspect` 的 system 字段因此一直是空）
+        // 到底是什么」在 span 上根本查不到（`diy traces inspect` 的 system 字段因此一直是空）
         out['gen_ai.system_instructions'] = digest.systemInstructions;
     }
     return out;

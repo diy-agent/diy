@@ -148,7 +148,7 @@ export const statusPage = definePage({
 /**
  * 「用量花费」页（##49）：单区域 —— 它只回答一件事「钱花在哪、多少」。
  *
- * 与 `diy2 usage summary` 同一份数（都读 `turn_settlements.cost`）；这里不做二次计算。
+ * 与 `diy usage summary` 同一份数（都读 `turn_settlements.cost`）；这里不做二次计算。
  */
 export const usagePage = definePage({
     type: USAGE_PAGE,
@@ -614,7 +614,7 @@ export const wbViews = [
         placement: { [STATUS_PAGE]: { area: 'rooms' } },
         render: () => <ChatStatusBoard />,
     }),
-    // 用量花费（##49）：合计 + 四维分桶表；数据与 `diy2 usage summary` 同一份数
+    // 用量花费（##49）：合计 + 四维分桶表；数据与 `diy usage summary` 同一份数
     defineView({
         id: 'usage',
         title: '用量花费',

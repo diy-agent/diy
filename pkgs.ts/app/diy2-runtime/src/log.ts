@@ -76,7 +76,7 @@ export function terminalLineOf(record: ExportedLogRecord): { readonly line: stri
 class TerminalLogRecordExporter {
     export(records: readonly ExportedLogRecord[], resultCallback: ExportResultCallback): void {
         for (const record of records) {
-            // error 走 stderr（`diy2 web` 会把子进程 stderr 标红，一眼能看见）；
+            // error 走 stderr（`diy web` 会把子进程 stderr 标红，一眼能看见）；
             // 其余走 stdout —— 与改造前 `console.log` / `console.error` 的分工一致。
             const { line, error } = terminalLineOf(record);
             const stream = error ? process.stderr : process.stdout;

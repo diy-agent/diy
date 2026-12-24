@@ -36,7 +36,7 @@ updated: 2026-12-21
 
 改/加任何迁移（或动 `entity-runtime/src/db.ts` 的 `createSchema`）后、**合入前**必须在 **prod 副本**上演练：
 
-- `./sha.sh migrate verify` —— 自动克隆 `~/.diy2/diy2.db` + `sessions/` 到临时目录（源库不动），在副本上跑完整迁移，成功且真跑了迁移 → 写戳 `node_modules/.cache/migration-rehearsal.json`；
+- `./sha.sh migrate verify` —— 自动克隆 `~/.diy/diy2.db` + `sessions/` 到临时目录（源库不动），在副本上跑完整迁移，成功且真跑了迁移 → 写戳 `node_modules/.cache/migration-rehearsal.json`；
 - `./sha.sh check` 的 `check-migration-rehearsal` 护栏按戳判：本分支动了迁移面却没演练 / 演练后又改了文件 / 演练一条迁移都没跑到 → 红；
 - prod 已跑过这条迁移（紧急修已上线迁移）时，用迁移前的备份副本：`--db ~/.diy2/migration/run/<批次>/diy2.db`（`executed` 必须 ≥ 1，对已迁到最新的库跑等于没测到）；
 - 规范判据：`docs/standards/build-and-deps.md#migration-rehearsal`。
@@ -57,4 +57,4 @@ updated: 2026-12-21
 
 ## incident-turn-facts
 
-2026-11-28：老库 `~/.diy2/diy2.db`（`schema_migrations` 19 条含 `create-tables`、无 `turn_facts`）启动即 `no such table: turn_facts`。根因 = `6c1944b8 feat(chat): 落盘每轮的结算事实` 把 `CREATE TABLE turn_facts` 加进 `createSchema` 却未配独立迁移。修 = 新增 `020-turn-facts` 迁移（幂等建表 + `done=hasTable`），真实库副本验证 `[migrate] 本次跑了 1 条：turn-facts`。PR #632。
+2026-11-28：老库 `~/.diy/diy2.db`（`schema_migrations` 19 条含 `create-tables`、无 `turn_facts`）启动即 `no such table: turn_facts`。根因 = `6c1944b8 feat(chat): 落盘每轮的结算事实` 把 `CREATE TABLE turn_facts` 加进 `createSchema` 却未配独立迁移。修 = 新增 `020-turn-facts` 迁移（幂等建表 + `done=hasTable`），真实库副本验证 `[migrate] 本次跑了 1 条：turn-facts`。PR #632。

@@ -8,9 +8,9 @@
 //   4. 进程内的房间与 bot 装配（种子数据）
 //
 // 为什么不再是「import 即 listen」（##dev-app 构建对齐）：老写法把「监听哪个端口 / 读哪个
-// 数据根 / 要不要静态服务」焊死在模块顶层，于是三个入口（bin/diy2、tsx 直跑、vite）各写一份
+// 数据根 / 要不要静态服务」焊死在模块顶层，于是三个入口（bin/cli.mjs、tsx 直跑、vite）各写一份
 // 装配逻辑，端口散在 5 处。现在端口 / 数据根 / 变体只从 `./config` 来（唯一真源），
-// 监听由调用方做：`server/index.ts`（生产）、`server/dev.ts`（单端口 dev）、`bin/diy2`（全局命令）。
+// 监听由调用方做：`server/index.ts`（生产）、`server/dev.ts`（单端口 dev）、`bin/cli.mjs`（开发入口）。
 
 import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
@@ -2500,7 +2500,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
         // 的 system 是 38 KB，读出来是 `<省略 4196 字节>` —— 界面上「点开看全文」就永远看
         // 不到正文。所以配比是：**指标看内存（即时、已压过），全文看这里（落盘、按需点开）**。
         //
-        // 为什么不走 `traces.inspect` 那条 RPC：那个 handler 的 `home` 缺省是 `~/.diy2`
+        // 为什么不走 `traces.inspect` 那条 RPC：那个 handler 的 `home` 缺省是 `~/.diy`
         // （CLI 视角），从实例内调用会读到**另一个数据根**；这里 `config.home` 才是本实例的。
         if (req.method === 'GET' && url.pathname === '/api/traces/inspect') {
             const turnId = url.searchParams.get('turn');

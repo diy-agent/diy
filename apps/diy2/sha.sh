@@ -51,7 +51,7 @@ BUILD_ROOT="$SCRIPT_DIR/build/prod"
 # 路径**只在这里算**：server/config.ts 非生产只认显式 --home（缺了报错），不再按 launch 推导。
 _run_home() { echo "$REPO_ROOT/run/diy2/${1:-lab}"; }
 
-# 产物齐不齐（静默；返回 1 = 缺）：start / stop / port / list / status 都走 bin/diy2 →
+# 产物齐不齐（静默；返回 1 = 缺）：start / stop / port / list / status 都走 bin/cli.mjs →
 # CLI 产物，staging 走服务端产物 —— 两者都算「已构建」，缺任一个都得先 build。
 _has_build() {
   local f
@@ -196,7 +196,7 @@ build-server() {
   ensure_sync
   run npx vite build --config vite.server.config.ts
 }
-# CLI 产物（build/prod/cli/index.mjs）：bin/diy2 直接 import 它，命令树在 src/cli
+# CLI 产物（build/prod/cli/index.mjs）：bin/cli.mjs 直接 import 它，命令树在 src/cli
 build-cli() {
   ensure_sync
   run npx vite build --config vite.cli.config.ts
@@ -321,7 +321,7 @@ seed() {
 # 有待迁移就停在迁移屏（工作台不会挂载，也就不会拉 chats/bots/models 糊屏），
 # 迁完自动换成真 app、同一个端口。
 #   mkdir -p /tmp/rehearsal
-#   sqlite3 ~/.diy2/diy2.db ".backup /tmp/rehearsal/diy2.db"   # 库已是 WAL：别用 cp（-wal 里的事务会丢）
+#   sqlite3 ~/.diy/diy2.db ".backup /tmp/rehearsal/diy2.db"   # 库已是 WAL：别用 cp（-wal 里的事务会丢）
 #   ./sha.sh migrate --db /tmp/rehearsal/diy2.db
 migrate() {
   local db port home
@@ -369,7 +369,7 @@ staging() {
   run node "${args[@]}"
 }
 
-# 真生产：全局命令语义（`bin/diy2`）—— 数据根 ~/.diy、端口 5192、生产环境。
+# 真生产：全局命令语义（`bin/cli.mjs`）—— 数据根 ~/.diy、端口 5192、生产环境。
 # 要构建产物先 ./sha.sh build。
 start() {
   local home port name detach open
@@ -384,7 +384,7 @@ start() {
   [[ -n $name ]] && args+=(--name "$name")
   (( detach )) && args+=(--detach)
   (( open )) && args+=(--open)
-  run node ./bin/diy2 "${args[@]}" "${REST[@]}"
+  run node ./bin/cli.mjs "${args[@]}" "${REST[@]}"
 }
 
 ####################################################################################
@@ -397,7 +397,7 @@ list() {
   sha.parse "$@" || return $?
   local -a args=(list)
   (( json )) && args+=(--json)
-  run node ./bin/diy2 "${args[@]}"
+  run node ./bin/cli.mjs "${args[@]}"
 }
 
 # 停**本 worktree** 起的全部 diy2 实例（lab / staging 一起停）；`--all` = 本机全部。
@@ -415,12 +415,12 @@ stop() {
   else
     args+=(--worktree "$REPO_ROOT")
   fi
-  run node ./bin/diy2 "${args[@]}"
+  run node ./bin/cli.mjs "${args[@]}"
 }
 
 # 本 worktree × 本标签的数据根（run/diy2/<label>）。
 #
-# 这里**自己算**而不问 `diy2 home`：CLI 是发布形态入口（环境固定 production），它的缺省
+# 这里**自己算**而不问 `diy home`：CLI 是发布形态入口（环境固定 production），它的缺省
 # 数据根是 ~/.diy。非生产侧没有「缺省」可问 —— server/config.ts 只认显式 --home，
 # 路径就该由入口脚本按 `run/<app>/<label>` 约定算出来传下去。
 home() {
@@ -438,7 +438,7 @@ port() {
   sha.parse "$@" || return $?
   local -a args=(port)
   (( json )) && args+=(--json)
-  run node ./bin/diy2 "${args[@]}" --launch "${launch:-lab}" --home "${home:-$(_run_home "${launch:-lab}")}"
+  run node ./bin/cli.mjs "${args[@]}" --launch "${launch:-lab}" --home "${home:-$(_run_home "${launch:-lab}")}"
 }
 
 # 一眼看清：本 launch 的运行空间 + 本机实例表
@@ -454,8 +454,8 @@ status() {
   else
     echo "上次用的端口：（无记录）"
   fi
-  echo "现在在跑：$(node ./bin/diy2 port --home "$data_home" 2>/dev/null || echo '否（没有本数据根的实例应答）')"
-  node ./bin/diy2 list
+  echo "现在在跑：$(node ./bin/cli.mjs port --home "$data_home" 2>/dev/null || echo '否（没有本数据根的实例应答）')"
+  node ./bin/cli.mjs list
 }
 
 sha "$@"

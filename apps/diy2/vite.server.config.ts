@@ -4,7 +4,7 @@ import { defineConfig, type UserConfig } from 'vite';
 import { buildIdentityOf } from '../../pkgs.ts/app/diy2-runtime/src/version';
 
 // 服务端产物：把 server/index.ts（含 @diy-agent/* 工作区包）打成单个 ESM 文件，
-// 给 `bin/diy2` 用。node: 内建保持 external，其余依赖一律打进来 ——
+// 给 `bin/cli.mjs` 用。node: 内建保持 external，其余依赖一律打进来 ——
 // 工作区包都是 private，发布时不作为 dependency 存在，留着 import 就装不起来。
 const builtins = new Set([...builtinModules, ...builtinModules.map((name) => `node:${name}`)]);
 

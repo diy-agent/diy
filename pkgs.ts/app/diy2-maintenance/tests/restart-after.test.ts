@@ -203,7 +203,7 @@ describe('启动行展示', () => {
     it('`--after` 派出的进程先说清来源，再附父链', () => {
         const plan = { seconds: 20, victimPid: 9, home: '/tmp/x', port: 6000 };
         const text = describeLauncher({ hops: [], fromLaunchd: true }, plan);
-        expect(text.startsWith('diy2 web --after 20s')).toBe(true);
+        expect(text.startsWith('diy web --after 20s')).toBe(true);
         expect(text).toContain('父链：launchd');
     });
 });

@@ -48,7 +48,7 @@ curl -s "http://127.0.0.1:$PORT/api/chats"  # 数据面
 | -------------------------------- | ------- | --------------------- | ----------- | ----------------------------------- |
 | `./sha.sh dev` / `lab`           | lab     | `run/diy2/lab`        | development | 0（内核分配，落 `<home>/app.port`） |
 | `./sha.sh staging [--build]`     | staging | `run/diy2/staging`    | development | 0                                   |
-| `./sha.sh start`（= `diy2 web`） | prod    | `~/.diy`             | production  | 5192                                |
+| `./sha.sh start`（= `diy web`） | prod    | `~/.diy`             | production  | 5192                                |
 
 产物目录**固定** `apps/diy2/build/prod/{web,server,cli}`（一个包目录一份产物）：多份并存靠
 worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目录。
@@ -72,7 +72,7 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
 
 - **端口不承载身份，也不证明存活**：`app.port` 只是「上次用的端口」，判据是 `GET /api/info`
   自报的 `home`（+ 注册表 `pid`）。
-  所以 `diy2 web` 第二次敲会**复用**在跑的实例（`--restart` 才先停再起），不会 EADDRINUSE 崩，
+  所以 `diy web` 第二次敲会**复用**在跑的实例（`--restart` 才先停再起），不会 EADDRINUSE 崩，
   也不会连到别的数据根/别的 worktree 的实例上。
 - **非生产拒绝生产数据根**：`--home ~/.diy` 在 dev 入口直接报错（`--allow-prod-home` 才放行）。
   非生产也**不吃**记录里的 5192 —— 那会把生产门牌占住。
@@ -85,41 +85,44 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
 口径来自 `@diy-agent/dev-paths`）：dev 启动器、remote 发现、`./sha.sh list` 都读它。
 `stop` 按注册表停（不按端口 kill —— 那会误杀连着的浏览器与 SSE）。
 
-## 全局命令 `diy2`（一条命令起服务）
+## 全局命令 `diy`（一条命令起服务）
+
+> 对外只认统一命令 **`diy`**（`@diy-agent/diy` 的 bin：`diy app` 走 Electron 薄壳，其余子命令转给本包的 CLI 命令树）。
+> 旧命令名 `diy2` 已退休（2026-12-24）；本包不再声明 `bin`，`bin/cli.mjs` 只是仓内 dev 入口。
 
 ```bash
 ./sha.sh build prod                # → build/prod/{web,server,cli}（生产完整产物）
 cd apps/diy2 && ./sha.sh build     # 同上（在包目录里的简写）
 ./sha.sh link                      # 根入口：build prod + npm link（装完即可用）
 
-diy2 web                # 起服务（前台，Ctrl-C 停）；已有同数据根实例 → 复用。别名 `diy2 start`
-diy2 web --open         # 就绪后打开浏览器（缺省不开；macOS 有副屏优先落到副屏，无副屏/其它 OS 走系统默认）
-diy2 web -p 6000        # 换端口（0 = 内核分配）
-diy2 web --restart      # 先停同数据根实例再起
-diy2 web --after 20     # 20 秒后停旧起新（**已有实例时先返回**，不杀调用者；agent / 脚本用）
-diy2 web --home /tmp/x  # 换数据根（缺省 ~/.diy）
-diy2 web --detach       # 起在后台（脚本 / 启动器用）；输出落 <home>/log/stdout.log
-diy2 list               # 本机所有 diy2 实例（`-j` / `--json` = 单行 JSON）
-diy2 stop [--all]       # 停本数据根（或本机全部；--worktree <dir> 只停那个 worktree）
-diy2 port | diy2 home   # 脚本用：打印端口 / 数据根（裸值）
-diy2 --help             # 命令树。裸 `diy2` 同上 —— **不会**起服务（没有隐式子命令）
+diy web                # 起服务（前台，Ctrl-C 停）；已有同数据根实例 → 复用。别名 `diy start`
+diy web --open         # 就绪后打开浏览器（缺省不开；macOS 有副屏优先落到副屏，无副屏/其它 OS 走系统默认）
+diy web -p 6000        # 换端口（0 = 内核分配）
+diy web --restart      # 先停同数据根实例再起
+diy web --after 20     # 20 秒后停旧起新（**已有实例时先返回**，不杀调用者；agent / 脚本用）
+diy web --home /tmp/x  # 换数据根（缺省 ~/.diy）
+diy web --detach       # 起在后台（脚本 / 启动器用）；输出落 <home>/log/stdout.log
+diy list               # 本机所有 diy 实例（`-j` / `--json` = 单行 JSON）
+diy stop [--all]       # 停本数据根（或本机全部；--worktree <dir> 只停那个 worktree）
+diy port | diy home   # 脚本用：打印端口 / 数据根（裸值）
+diy --help             # 命令树。裸 `diy` 同上 —— **不会**起服务（没有隐式子命令）
 ```
 
 **全部命令**（含 `web` 的进程生命周期）都在 `build/prod/cli/index.mjs` 里：命令树 / help /
 `--json` / 退出码由 `@diy-agent/rpc/cli` 从 zod 声明生成，本地命令走 **mem 传输**（进程内，
-不起服务、不开端口）。`bin/diy2` 只做三件事：找到 CLI 产物、清掉继承来的 `DIY2_*`、把 argv
+不起服务、不开端口）。`bin/cli.mjs`（仓内 dev 入口）只做三件事：找到 CLI 产物、清掉继承来的 `DIY2_*`、把 argv
 原样交过去 —— 它自己不解析一个参数。
 
-### 文档挂载：`diy2 docs`（2026-12-22 批 10，取代旧的 `diy2 facts`）
+### 文档挂载：`diy docs`（2026-12-22 批 10，取代旧的 `diy2 facts`）
 
 文档树 = 挂载目录（真源是目录里的 `.md`，不是新的数据模型）：上下文 `vars.docs` 里每个挂载根
 一棵树（相对路径 → `{ size, desc }`，desc 只取 frontmatter）。默认只挂项目 `docs`；其余目录写进
 `<项目目录>/.diy/mounts.yaml` 的 `mounts: [path...]`。
 
 ```bash
-diy2 docs list              # 当前项目的挂载根（path / 目录 / 文档数 / 是否默认）
-diy2 docs add .diy/knowledge # 加一个挂载目录（写 .diy/mounts.yaml）
-diy2 docs remove .diy/knowledge # 删一个自定义挂载目录（默认 docs 删不掉）
+diy docs list              # 当前项目的挂载根（path / 目录 / 文档数 / 是否默认）
+diy docs add .diy/knowledge # 加一个挂载目录（写 .diy/mounts.yaml）
+diy docs remove .diy/knowledge # 删一个自定义挂载目录（默认 docs 删不掉）
 ```
 
 查文档正文用 `fd` / `rg` / `read`（旧的 `diy2 facts brief|get|find|status` 已退役）。
@@ -139,14 +142,14 @@ diy2 docs remove .diy/knowledge # 删一个自定义挂载目录（默认 docs �
 | `log/job/runs/<日期>/<id>/out.log`                                              | 后台作业                                                          | 每条 run 自己的输出（`jobs.tail` RPC 能读尾巴）                                                                    |
 | `log/network/` · `log/error/` · `log/main.log` · `log/cli.log` · `log/crashes/` | **diy-app**（Electron 侧，共用数据根时）                          | 不是 diy2 server 写的；排查 Electron 侧才看                                                                        |
 
-前台 `diy2 web` 的输出直接进终端（Ctrl-C 一起退），**不落** `stdout.log` —— 要留档用
+前台 `diy web` 的输出直接进终端（Ctrl-C 一起退），**不落** `stdout.log` —— 要留档用
 `--detach`，或前台自己 `| tee`。日志写盘失败不带崩进程（旁路，只往 stderr 报一行）。
 
 标准重启 / 观察姿势：
 
 ```bash
-diy2 web --restart --detach          # 先停同数据根实例再后台起；输出自动落 <home>/log/stdout.log
-# ⚠️ 生产根（~/.diy）的 `diy2 web` / `diy2 stop` 只给人手动敲；agent 工具里跑会被 CLI 拒
+diy web --restart --detach          # 先停同数据根实例再后台起；输出自动落 <home>/log/stdout.log
+# ⚠️ 生产根（~/.diy）的 `diy web` / `diy stop` 只给人手动敲；agent 工具里跑会被 CLI 拒
 #   （#119：重启会掐掉页面的 WS、也把正在跑的轮 SIGTERM 掉）。lab / test 数据根不受限。
 tail -f ~/.diy/log/stdout.log       # 看人读输出（启动期端口 / UI 路径 / ERROR 都在这）
 grep '"level":"error"' ~/.diy/log/app/$(date +%F).log   # 结构化错误（机器 grep）
@@ -157,8 +160,8 @@ grep <trace_id> ~/.diy/log/trace/$(date +%F).jsonl        # 一条调用链（�
 （不需要真的起一个 OTLP 接收端）。要接外部监控再加一条出口，本地文件照写：
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 diy2 web --restart --detach  # 本地文件 + OTLP
-DIY2_TRACES=0 diy2 web                                                        # 全关（压测时用）
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 diy web --restart --detach  # 本地文件 + OTLP
+DIY2_TRACES=0 diy web                                                        # 全关（压测时用）
 ```
 
 构建产物是三件：`build/prod/web/`（vite build 的 UI）、`build/prod/server/index.mjs`
@@ -167,14 +170,13 @@ DIY2_TRACES=0 diy2 web                                                        # 
 
 一键试跑构建产物（不装全局）：`./sha.sh start`；沙箱验收：`./sha.sh staging`。
 
-### 老机器上的 `diy2` 冲突
+### 老机器上的旧命令残留
 
-如果之前装过旧的 `@diy-agent/app-chat`（##478 已删除），全局会留一条**悬空**软链，
-`npm link` / `npm i -g` 会报 `EEXIST: file already exists`：
+老的全局命令 `diy2` 已退休（2026-12-24，统一 `diy`）。以前装过旧包的机器上可能还留着
+悬空 / 过期的 `diy2` 软链，`npm link` / `npm i -g` 会报 `EEXIST: file already exists` —— 删掉即可：
 
 ```bash
-rm -f "$(npm prefix -g)/bin/diy2"   # 目标已不存在，删掉无副作用
-cd apps/diy2 && npm link
+rm -f "$(npm prefix -g)/bin/diy2"   # 退休的旧命令，删掉无副作用
 ```
 
 ### 发包

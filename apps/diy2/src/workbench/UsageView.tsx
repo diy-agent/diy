@@ -1,7 +1,7 @@
 // UsageView.tsx —— 用量花费看板（##49，2026-11-30）。
 //
 // 数据面只有一处：`diy2.usage.summary`（= entity-runtime 的 `usageSummary`，只读
-// `turn_settlements.cost`，桶花费按写库时的 pricing 快照拆）—— 与 `diy2 usage summary`
+// `turn_settlements.cost`，桶花费按写库时的 pricing 快照拆）—— 与 `diy usage summary`
 // 命令**同一份数**，这里不做任何二次计算（不再乘价、不再估）。
 //
 // 口径（词表见 KB `kb/vocab.md`）：
@@ -196,7 +196,7 @@ export function UsageView() {
             )}
 
             <p className="text-muted-foreground text-xs">
-                与 <code>diy2 usage summary</code> 同一份数；金额来自写库时的计价快照（按桶拆分），这里不重新计价。
+                与 <code>diy usage summary</code> 同一份数；金额来自写库时的计价快照（按桶拆分），这里不重新计价。
             </p>
         </div>
     );

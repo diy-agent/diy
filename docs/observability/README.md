@@ -33,12 +33,12 @@
 - `slowest` 来自内存 span 环，排除了 `diy2.turn` / `diy2.step` 这类容器 span（它们永远最“慢”，却指不出东西）
 - 体积读数有 15 秒缓存 —— 观测自己不许变成热路径
 
-### 2. `diy2 ops health` —— bot 自己用
+### 2. `diy ops health` —— bot 自己用
 
 ```bash
-diy2 ops health                 # 读 <home>/app.port，打 /api/health
-diy2 ops health --port 5192     # 显式指定
-diy2 ops health --port 0        # 实例没跑：只报数据体积（读文件系统，不需要进程）
+diy ops health                 # 读 <home>/app.port，打 /api/health
+diy ops health --port 5192     # 显式指定
+diy ops health --port 0        # 实例没跑：只报数据体积（读文件系统，不需要进程）
 ```
 
 退出即给一句话，例如：`健康：bad · lag —— 事件循环最大延迟 6.50s（…）｜CPU 不高却在等 → …`

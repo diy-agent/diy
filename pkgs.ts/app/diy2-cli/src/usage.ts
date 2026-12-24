@@ -1,4 +1,4 @@
-// usage.ts —— 用量花费的命令出口（`diy2 usage summary`）。
+// usage.ts —— 用量花费的命令出口（`diy usage summary`）。
 //
 // 唯一的数据来源是 entity-runtime 的 `usageSummary`（只读 `turn_settlements.cost`）——
 // 与看板、结算行**同一份数**。这里不再计价，也不在 CLI 里另算一遍比例。

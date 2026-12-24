@@ -90,7 +90,7 @@ const DIRS: readonly { kind: string; path: string; budget: number | undefined }[
  * 跨调用共享的缓存，**按数据根分开**（测试里用 `resetFootprintCache()` 清）。
  *
  * 为什么按 home 分而不是一个全局变量：同一个进程里换数据根的场景是存在的
- * （测试、以及 `diy2 traces … --home <dir>` 这类本地命令），一个全局缓存会把
+ * （测试、以及 `diy traces … --home <dir>` 这类本地命令），一个全局缓存会把
  * A 根的体积报给 B 根 —— 这种错**看起来完全正常**，最难发现。
  */
 const cache = new Map<string, Footprint>();
@@ -264,8 +264,8 @@ export function healthOf(input: HealthInput): HealthReport {
             hint:
                 bursting
                     ? '每次都没活过一分钟：有外部 keepalive 在循环拉起（launchd job / 定时任务 / while 循环）。' +
-                      '`diy2 ops health` 会列出可疑的 launchd job（拆法：launchctl bootout <domain>/<label>）—— 拆它，比继续重启更快'
-                    : '如果不是你自己刚 restart 过几次，值得查一下是谁在重启（`diy2 ops health` 会列出可疑的 launchd job）',
+                      '`diy ops health` 会列出可疑的 launchd job（拆法：launchctl bootout <domain>/<label>）—— 拆它，比继续重启更快'
+                    : '如果不是你自己刚 restart 过几次，值得查一下是谁在重启（`diy ops health` 会列出可疑的 launchd job）',
         });
     }
 

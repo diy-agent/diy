@@ -50,7 +50,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 - 布局收口在 `scripts/ensure-electron.mjs`：全机一份 store + worktree 的 `dist` 只留软链 + 补 `path.txt`。
 - 跑点：`sync-deps` 末尾自动跑且**不联网**；旧 `apps/diy-app` 的校验入口已随 diy1 清理。
 - **缓存里明明有 zip 却重下**：`@electron/get` 缓存键 = 下载 URL 目录的 sha256；`~/.npmrc` 的 `electron_mirror` 只在 npm 上下文生效（运行时直接 node 没有 `npm_config_electron_mirror`）⇒ 走 GitHub 键必 miss。`ensure-electron` 显式读 npmrc 把镜像传下去，键才与 npm 安装时一致。
-- **发行 CLI 不走惰性下载**（##478）：`diy2` 用 `scripts/electron-bootstrap.mjs` 自己收口 —— 每个阶段先打印、镜像**并发探测**（各 3s 超时，逐个 ✓/✗ + 毫秒）、选**最快**的源、下载带百分比/速度/ETA、sha256 校验、解压心跳（静默 ≤ 2s）。`scripts/ensure-electron.mjs` 与它共用同一份探测/下载实现。
+- **发行 CLI 不走惰性下载**（##478）：`diy` 用 `scripts/electron-bootstrap.mjs` 自己收口 —— 每个阶段先打印、镜像**并发探测**（各 3s 超时，逐个 ✓/✗ + 毫秒）、选**最快**的源、下载带百分比/速度/ETA、sha256 校验、解压心跳（静默 ≤ 2s）。`scripts/ensure-electron.mjs` 与它共用同一份探测/下载实现。
 - 开关 / store 位置详见脚本头注。
 
 ## dist — 发布打包（根入口）
@@ -58,7 +58,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 `./sha.sh dist [--app <name>] [--skip-gen] [-- <app dist 参数>]`
 
 > 概念边界（2026-11-29）：**`build prod` = 生产完整产物（不打包）**，`dist` = gen + 生产构建 + 安装包。
-> 只想让全局 `diy2` 与用户安装同构、不需要安装包时，跑 `./sha.sh build prod` 即可。
+> 只想让全局 `diy` 与用户安装同构、不需要安装包时，跑 `./sha.sh build prod` 即可。（旧命令名 `diy2` 已退休：2026-12-24 起 @diy-agent/app-diy2 不再声明 `bin`。）
 
 一次性做完发布前打包，顺序固定：
 
@@ -120,5 +120,5 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 ## 其他
 
-- 真实 UI 验证走 CDP：`playwright-cli attach --cdp=…`（端口/数据根看 `diy2 home` / `diy2 port`）。
+- 真实 UI 验证走 CDP：`playwright-cli attach --cdp=…`（端口/数据根看 `diy home` / `diy port`）。
 - 破坏性操作的应用内二次确认走 `@diy-agent/ui-shadcn` 的 Dialog 组合件（不再手写 / 不用原生 dialog）；**禁用原生 `window.confirm`**（窗口级模态：卡住整个渲染进程，且非 DOM 节点 —— 自动化点不到）。

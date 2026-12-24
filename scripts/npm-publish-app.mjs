@@ -4,7 +4,7 @@
 // 与 scripts/npm-publish.mjs（能力包）的区别：
 //   · 能力包发的是 dist/（`tsc` 产物，`exports` 指 `*.js`）；
 //   · app 发的是 `build/prod/{web,server,cli}`（vite 产物，自包含 bundle）+ `bin/` 入口，
-//     没有 `exports`，`main` 指 `build/prod/server/index.mjs`，`bin` 指 `bin/diy2`（2026-12-22：
+//     没有 `exports`，`main` 指 `build/prod/server/index.mjs`，`bin` 指 `bin/diy.mjs`（@diy-agent/diy）（2026-12-22：
 //     对齐 diy2 现行产物根；旧 Electron 的 main/preload/renderer 形态已随 diy-app 删除）。
 // 共同部分（认证 / registry / 内部依赖版本）走 ./npm-publish-common.mjs。
 //

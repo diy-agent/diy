@@ -26,7 +26,7 @@ OLD="$HOME/.diy/diy2"
 NEW="$HOME/.diy2"
 OLD_KB="$HOME/.diy/knowledge"
 NEW_KB="$NEW/knowledge"
-CLI="$REPO/apps/diy2/bin/diy2"
+CLI="$REPO/apps/diy2/bin/cli.mjs"
 DRY_RUN="${DRY_RUN:-0}"
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -158,7 +158,7 @@ say "完成"
 cat <<'EOF'
   回滚（任一步出错、或你想退回去）：
     # 先停实例
-    node ~/git/diy/diy/apps/diy2/bin/diy2 stop --all
+    node ~/git/diy/diy/apps/diy2/bin/cli.mjs stop --all
     rm -f ~/.diy/knowledge                 # 兼容 symlink
     mv ~/.diy2 ~/.diy/diy2                 # 数据中心退回
     ln -s ~/.diy/diy2/knowledge ~/.diy/knowledge

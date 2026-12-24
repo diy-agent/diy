@@ -5,7 +5,7 @@
 // schema 一直在 meta 上（`_makeMeta` 存、`_flattenRouter` 原样返回），只是没人取。
 //
 // 为什么是**签名**而不是 JSON Schema / d.ts（2026-12-01 实测，见
-// ~/.diy2/docs-archive/plans/2026-12-01-apihelp-format-bench.md）：
+// ~/.diy/docs-archive/plans/2026-12-01-apihelp-format-bench.md）：
 //   · `z.toJSONSchema` 出来是给机器校验的（minLength / pattern / $defs…），投给模型白烧 token
 //   · d.ts 只有类型、没有 `desc`（模型是靠 desc 判断"该不该用"），且要构建期快照 → 会漂移
 //   · 签名行：52 个方法 4564 B，两个模型各 20/20；表格 7280 B、弱模型 18/20

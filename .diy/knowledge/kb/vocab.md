@@ -21,7 +21,7 @@ token 用量（input / output / cacheRead / cacheWrite 四桶），**不含钱**
 
 ## board
 
-**看板** = 把 settlement 聚合出来给人看的界面（工作台 `/usage/all`）；命令出口 `diy2 usage summary` 与它**同一份数**（都走 `usageSummary`）。反例：board 不是表名、也不是接口名
+**看板** = 把 settlement 聚合出来给人看的界面（工作台 `/usage/all`）；命令出口 `diy usage summary` 与它**同一份数**（都走 `usageSummary`）。反例：board 不是表名、也不是接口名
 
 ## cache-only
 

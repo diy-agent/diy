@@ -6,7 +6,7 @@
 //   · 进程：CPU 秒数、uptime
 //
 // 为什么手写在装配层而不是先上 OTel Metrics SDK：这一版只服务“本机观察”；
-// 指标名 / 单位按 ~/.diy2/docs-archive/plans/2026-11-28-observability-metrics-export.md 的约定
+// 指标名 / 单位按 ~/.diy/docs-archive/plans/2026-11-28-observability-metrics-export.md 的约定
 // （单位一律秒 / 1 / 字节），以后换成 OTel SDK 时导出格式保持不变。
 //
 // 只导出**进程级聚合**：没有 chatId / botId / 消息内容，基数可控。
@@ -135,7 +135,7 @@ function processLines(): string[] {
 }
 
 // ── HTTP 请求耗时 ──────────────────────────────────────────────────
-// 规格见 ~/.diy2/docs-archive/plans/2026-11-28-observability-metrics-export.md §4.4：
+// 规格见 ~/.diy/docs-archive/plans/2026-11-28-observability-metrics-export.md §4.4：
 // 只按**路由白名单**记，原始 path（chatId / botId）绝不进指标，避免高基数。
 const HTTP_ROUTES = ['/api/info', '/api/metrics', '/api/migrate/state', '/metrics', '/rpc', '/static'] as const;
 const HTTP_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10] as const;

@@ -10,7 +10,7 @@
 // 默认挂载：**只挂项目 `docs`**（`<项目目录>/docs`，存在才有，不写进配置）。
 // 其余目录（项目 kb `.diy/knowledge`、设备 kb、别的项目 docs…）一律要显式挂：
 //   · 真源 = `<项目目录>/.diy/mounts.yaml` 的 `mounts: [path...]`
-//   · 编辑入口 = `diy2 docs add/remove` / RPC `docs.*` / 项目页「文档挂载」UI
+//   · 编辑入口 = `diy docs add/remove` / RPC `docs.*` / 项目页「文档挂载」UI
 //
 // 为什么是一棵「目录 → 文档树」而不是每类内容一个专用索引（kb / docs 各一份）：
 // 索引就是「挂载目录树」，以后要挂别的扩展内容也是加一个挂载目录，不用再写一套 provider。

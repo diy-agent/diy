@@ -58,9 +58,6 @@
     "apps/diy2": {
       "name": "@diy-agent/app-diy2",
       "version": "0.0.4",
-      "bin": {
-        "diy2": "bin/diy2",
-      },
       "dependencies": {
         "@diy-agent/a2ui": "*",
         "@diy-agent/agent": "*",

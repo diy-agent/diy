@@ -1,5 +1,5 @@
 ---
-desc: 受管外部服务（Bugsink 这类后台进程）怎么登记 / 起停 / 看状态（diy2 service）
+desc: 受管外部服务（Bugsink 这类后台进程）怎么登记 / 起停 / 看状态（diy service）
 updated: 2026-12-15
 ---
 
@@ -13,7 +13,7 @@ updated: 2026-12-15
 
 登记就是磁盘上一份 JSON，人能直接编辑（不需要任何「注册命令」）：
 
-`~/.diy2/services/<name>/service.json`
+`~/.diy/services/<name>/service.json`
 
 ```json
 {
@@ -30,24 +30,24 @@ updated: 2026-12-15
 }
 ```
 
-- `command` / `args` / `cwd` / `env` 里可用占位：`${DIY2_DEVICE_HOME}`（= `~/.diy2`）、`${DIY2_SERVICE_DIR}`（= 这个服务的目录）、`${DIY2_SERVICE_NAME}`
+- `command` / `args` / `cwd` / `env` 里可用占位：`${DIY2_DEVICE_HOME}`（= `~/.diy`）、`${DIY2_SERVICE_DIR}`（= 这个服务的目录）、`${DIY2_SERVICE_NAME}`
 - `port`：null = 不占端口（只能靠 pid 判活）；`path`：HTTP 健康路径，`2xx/3xx` 算健康；空串 = 只看 TCP 通不通
 - `autoStart` 缺省 **true**（dev / lab / 生产起来就拉），`stopWithApp` 缺省 **false**（守护进程不随实例死）
 - `dsn`（可选）：这个服务**自带的 DSN**（Bugsink 的 Sentry DSN）。服务 `running` 时 `/api/info` 的 `monitor` 字段就取它 —— 于是「dev 开、崩溃监控开」不需要任何人导出环境变量；显式 `DIY_SENTRY_DSN` 仍然优先。服务没跑就**不发** DSN（不假装能上报）
-- 缺 `command` 的登记当**不存在**（不是「用缺省命令」），`diy2 service list` 里不会出现
+- 缺 `command` 的登记当**不存在**（不是「用缺省命令」），`diy service list` 里不会出现
 
 ## cli
 
 ```
-diy2 service list                 # 全部服务 + 状态（stopped / starting / running / failed / blocked）
-diy2 service status <name>        # 含 pid / 端口 / 上次退出的原因 / 日志路径
-diy2 service start <name> [--wait ms]
-diy2 service stop  <name> [--force]
-diy2 service restart <name>
-diy2 service logs <name> [--lines 40]
+diy service list                 # 全部服务 + 状态（stopped / starting / running / failed / blocked）
+diy service status <name>        # 含 pid / 端口 / 上次退出的原因 / 日志路径
+diy service start <name> [--wait ms]
+diy service stop  <name> [--force]
+diy service restart <name>
+diy service logs <name> [--lines 40]
 ```
 
-`--home <dir>` 换设备根（缺省 `~/.diy2`）。日志在 `<服务目录>/run/service.log`（子进程的 stdout/stderr 直接落这里，不经应用转发）。
+`--home <dir>` 换设备根（缺省 `~/.diy`）。日志在 `<服务目录>/run/service.log`（子进程的 stdout/stderr 直接落这里，不经应用转发）。
 
 ## lifecycle
 
@@ -56,14 +56,14 @@ diy2 service logs <name> [--lines 40]
 - **端口被别人占着**：健康路径不通 ⇒ `blocked`，**不抢占**；`stop` 也拒绝，除非 `--force`
 - 启动失败（秒退 / 起不来）→ `failed`，`message` 里带 exit 码与日志最后一行；**留档在 `<服务目录>/run/state.json`**，进程没了以后再查仍知道为什么
 - 起服务是 detached 独立进程组：停的时候整组收（`SIGTERM` → 等 → `SIGKILL`），然后再等端口真的放开才报 `stopped`
-- **自愈**（实例在跑时每 5s 巡检一次，只看 `autoStart` 的服务）：进程不在了（且留档不是 `stopped` —— 也就是**不是人停的**）→ 退避重起（2s / 10s / 30s），连续崩到 3 次就**停手**，留一条 `failed`：「连续崩溃 N 次，已停止自愈」。人 `diy2 service stop` 之后**永远不会**被复活（判据就是留档 `stopped`）；端口被别人占着时也不重起（起了也起不来，只会刷屏）
+- **自愈**（实例在跑时每 5s 巡检一次，只看 `autoStart` 的服务）：进程不在了（且留档不是 `stopped` —— 也就是**不是人停的**）→ 退避重起（2s / 10s / 30s），连续崩到 3 次就**停手**，留一条 `failed`：「连续崩溃 N 次，已停止自愈」。人 `diy service stop` 之后**永远不会**被复活（判据就是留档 `stopped`）；端口被别人占着时也不重起（起了也起不来，只会刷屏）
 
 ## caveats
 
 - **不起的两种情形**：`env === 'test'`（单测不去碰真机的端口与服务）、`DIY2_SERVICES=off`（临时关）
 - 找不到 `lsof`（精简 PATH）时，占用者信息会缺 pid —— 只影响提示，不影响启停
 - 自动拉起**不 await**：它慢不该把实例的可用时间往后推；进展看 boot 日志的 `外部服务 ... → running :<port>` 与 `<服务目录>/run/service.log`
-- 登记里写相对路径没有意义（`cwd` 缺省 = 服务目录），数据请落在 `cwd` 下或 `~/.diy2/monitor/...`
+- 登记里写相对路径没有意义（`cwd` 缺省 = 服务目录），数据请落在 `cwd` 下或 `~/.diy/monitor/...`
 
 ## builtin
 
@@ -71,13 +71,13 @@ diy2 service logs <name> [--lines 40]
 **2026-12-15 已把它的管理搬去 dev 项目**（#101）：dev 启动即拉起 / 自愈 / 看护它
 （`~/git/diy/dev` 的 `pkgs/dev-core/src/bugsink.ts` + `./sha.sh bugsink`，说明见 `dev/docs/bugsink.md`）。
 
-- diy2 这边**不再**拉起、巡检、自愈它：`~/.diy2/services/bugsink/service.json` 的 `autoStart` 已置 `false`，
+- diy2 这边**不再**拉起、巡检、自愈它：`~/.diy/services/bugsink/service.json` 的 `autoStart` 已置 `false`，
   这份登记只留着两件事：`dsn` 字段（服务在跑时 `/api/info` 的 `monitor` 取这一份 → 前端上报）
   和端口 / 健康路径（判断「它在跑没有」）。
-- 安装目录不变：`~/.diy2/monitor/bugsink/{venv,app}`（app 里 `db.sqlite3` 是数据，别删）。
+- 安装目录不变：`~/.diy/monitor/bugsink/{venv,app}`（app 里 `db.sqlite3` 是数据，别删）。
   面板 http://127.0.0.1:8765/ （admin / `diy2-bugsink`），项目 `diy-app`。
 - 重建步骤也以 `dev/docs/bugsink.md` 为准（venv 用本机 python3 建；别再写死 mise 路径——
   那个解释器被换掉后 venv 软链悬空，会把「受管服务连续崩溃」刷成天文数字）。
 
 判定「上报是不是真的通」不要看页面有没有报错，看两处：`/api/info` 的 `monitor.dsn` 有没有值，
-以及 `sqlite3 ~/.diy2/monitor/bugsink/app/db.sqlite3 "select count(*) from events_event;"` 有没有涨。
+以及 `sqlite3 ~/.diy/monitor/bugsink/app/db.sqlite3 "select count(*) from events_event;"` 有没有涨。
