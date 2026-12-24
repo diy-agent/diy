@@ -24,6 +24,19 @@ function load(): boolean {
 let current: boolean = load();
 const listeners = new Set<() => void>();
 
+// 跨标签页同步（2026-12-24 生产 review）：localStorage 同源共享，但内存 `current` 只在本页改时
+// 通知订阅者 —— 别的 tab 改了开关，这里不跟上就会：poll caps 还报旧值、按钮态还是旧的，
+// 服务端看活跃页是谁就可能误判「开关未开启」（或反之还在报 eval）。
+if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (event) => {
+        if (event.key !== null && event.key !== KEY) return;
+        const next = load();
+        if (next === current) return;
+        current = next;
+        for (const listener of listeners) listener();
+    });
+}
+
 function subscribe(listener: () => void): () => void {
     listeners.add(listener);
     return () => {
