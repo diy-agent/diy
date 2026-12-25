@@ -13,7 +13,7 @@
 //                  带拒绝回调的 `.then` 处理 —— 抛出的错会变成 unhandledRejection。
 //
 // 逃生口：该行或上一行写 `// await-required-ok: <非空理由>`。
-// 不扫 tests / 夹具、不扫 node_modules / 产物目录。
+// 扫描范围：`pkgs.ts/**` / `apps/**` 下各 `tsconfig*.json` 覆盖的源码（不含 tests / .d.ts / 无 tsconfig 的独立脚本 / node_modules / 产物目录）。
 //
 // 用法：
 //   ./sha.sh standards await-required       # 判（有违规 exit 1）
@@ -45,11 +45,17 @@ function inScopeName(rel) {
     return /\.(ts|tsx|mts)$/.test(rel);
 }
 
-/** 递归找 tsconfig.json（pkgs.ts/** / apps/**，depth ≤ 3，跳过 node_modules） */
+/**
+ * 递归找所有 tsconfig*.json（pkgs.ts/** / apps/**，任意深度，跳过 node_modules / 产物目录）。
+ *
+ * 为什么要连 `tsconfig.build.json` 一起收：有的包只有发布构建配置没有 `tsconfig.json`
+ * （如 `pkgs.ts/core/os`）—— 只认 `tsconfig.json` 会把整个包漏出扫描范围（prod.review 2026-12-25 指出）。
+ * 同一个文件被两份 config 收录时靠 `seen` 去重。
+ * 没有 tsconfig 的独立脚本（`pkgs.ts/core/rpc/probes`、`rpc/examples`）不参与构建链，明确不扫（见规范正文）。
+ */
 function collectTsconfigs(root) {
     const out = [];
-    const walk = (dir, depth) => {
-        if (depth > 3) return;
+    const walk = (dir) => {
         let names;
         try {
             names = readdirSync(dir);
@@ -65,11 +71,11 @@ function collectTsconfigs(root) {
             } catch {
                 continue;
             }
-            if (st.isDirectory()) walk(full, depth + 1);
-            else if (name === 'tsconfig.json') out.push(full);
+            if (st.isDirectory()) walk(full);
+            else if (/^tsconfig.*\.json$/.test(name)) out.push(full);
         }
     };
-    for (const r of SCAN_ROOTS) walk(join(root, r), 1);
+    for (const r of SCAN_ROOTS) walk(join(root, r));
     return out.sort();
 }
 
