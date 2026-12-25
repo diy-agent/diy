@@ -211,18 +211,129 @@ export function requirementsChangePolicy(): ChangePolicy {
     };
 }
 
+// ── 第二批：标量单元（skills / api / guard / history / identity）───────
+
+/**
+ * 标量值单元的变化策略（map 的每个 key 是一个单元时值就是 desc / 域摘要串；
+ * guard / history / identity 则是整节一个字符串）：
+ * 新增 → added + 新值；改值 → updated + 新值；删除 → deleted；值不是字符串 → vars。
+ */
+export function scalarChangePolicy(): ChangePolicy {
+    return (change) => {
+        if (change.kind === 'remove') return { via: 'updates', items: [{ op: 'deleted', path: change.path }] };
+        if (typeof change.next !== 'string') return { via: 'vars' };
+        if (change.kind === 'add' || change.prev === undefined || change.prev === null) {
+            return { via: 'updates', items: [{ op: 'added', path: change.path, value: change.next }] };
+        }
+        if (typeof change.prev !== 'string') return { via: 'vars' };
+        if (change.prev === change.next) return { via: 'vars' };
+        return { via: 'updates', items: [{ op: 'updated', path: change.path, value: change.next }] };
+    };
+}
+
+// ── mounts（挂载项：`mounts['skill:名']` → { path, dir, content }）──────
+
+/**
+ * mounts 的变化策略（单元 = 一个挂载项）：
+ * - 新增：`added` + 整项（新挂上的技能正文本来就该给全文）；
+ * - 正文变了：`updated` + 行级 `diff`（不重发整份正文）+ 其余字段变化（path / dir 等）走 `value`；
+ * - 卸载：`deleted`；形状不对 / 无法损失表达 → vars。
+ */
+export function mountsChangePolicy(): ChangePolicy {
+    return (change) => {
+        if (change.kind === 'remove') return { via: 'updates', items: [{ op: 'deleted', path: change.path }] };
+        const next = change.next;
+        if (!isRecord(next)) return { via: 'vars' };
+        if (change.kind === 'add' || change.prev === undefined || change.prev === null) {
+            return { via: 'updates', items: [{ op: 'added', path: change.path, value: next }] };
+        }
+        const prev = change.prev;
+        if (!isRecord(prev)) return { via: 'vars' };
+        const changed = changedFieldsOf(prev, next);
+        if (changed === null) return { via: 'vars' };
+        let diff: string | undefined;
+        const rest: Record<string, unknown> = { ...changed };
+        const prevContent = prev['content'];
+        const nextContent = next['content'];
+        if (typeof prevContent === 'string' && typeof nextContent === 'string' && prevContent !== nextContent) {
+            diff = lineDiffOf(prevContent, nextContent);
+            delete rest['content'];
+            if (diff === '') return { via: 'vars' };
+        } else if ('content' in changed) {
+            // 正文形状变了（非字符串）→ 无法无损表达，回退 vars
+            return { via: 'vars' };
+        }
+        const hasRest = Object.keys(rest).length > 0;
+        if (diff === undefined && !hasRest) return { via: 'vars' };
+        return {
+            via: 'updates',
+            items: [
+                {
+                    op: 'updated',
+                    path: change.path,
+                    ...(diff === undefined ? {} : { diff }),
+                    ...(hasRest ? { value: rest } : {}),
+                },
+            ],
+        };
+    };
+}
+
+// ── 顶层对象单元（chat / loop / dirs / diy / cwd）────────────────────
+
+/**
+ * 顶层对象单元的变化策略：只给变了的顶层字段（不重发整节）。
+ * 与 batches 的区别：这些单元不会「从视图消失」以外的理由变化，`deleted` 不带 why。
+ */
+export function recordFieldsChangePolicy(): ChangePolicy {
+    return (change) => {
+        if (change.kind === 'remove') return { via: 'updates', items: [{ op: 'deleted', path: change.path }] };
+        const next = change.next;
+        if (!isRecord(next)) return { via: 'vars' };
+        if (change.kind === 'add' || change.prev === undefined || change.prev === null) {
+            return { via: 'updates', items: [{ op: 'added', path: change.path, value: next }] };
+        }
+        if (!isRecord(change.prev)) return { via: 'vars' };
+        const changed = changedFieldsOf(change.prev, next);
+        if (changed === null) return { via: 'vars' };
+        return { via: 'updates', items: [{ op: 'updated', path: change.path, value: changed }] };
+    };
+}
+
 /** 环境开关（lab）：`DIY_CONTEXT_UPDATES=1` 才启用 updates 段（缺省关，保持旧 help 与 wire） */
 export function contextUpdatesFromEnv(env: Record<string, string | undefined> = process.env): boolean {
     return env['DIY_CONTEXT_UPDATES'] === '1';
 }
 
-/** 第一批事件化单元的策略表（根键 → 翻译器） */
+/**
+ * 事件化单元的策略表（根键 → 翻译器）。
+ * 第一批（2026-12-25）：journal / agent_md_chain / docs / batches / requirements；
+ * 第二批（u35）：skills / api / mounts / chat / loop / dirs / diy / cwd / task / guard / history / identity。
+ * 注意粒度：`task.*` 是逐字段单元（值是标量，如 `task.state`），所以 task 也走标量策略；
+ * `chat.members` 是对象单元，走 record 策略。
+ * 唯一不事件化的是 `self`：每步都变、体积也小 —— 转成 updates 只是把同一份数换个信封键，
+ * 还会每步制造一条事件噪点；静态节也顺带给策略（它们不变，不会产生事件）。
+ */
 export function chatChangePolicies(): ReadonlyMap<string, ChangePolicy> {
+    const scalar = scalarChangePolicy();
+    const record = recordFieldsChangePolicy();
     return new Map<string, ChangePolicy>([
         ['journal', journalChangePolicy()],
         ['agent_md_chain', agentMdChainChangePolicy()],
         ['docs', docsChangePolicy()],
         ['batches', batchesChangePolicy()],
         ['requirements', requirementsChangePolicy()],
+        ['skills', scalar],
+        ['api', scalar],
+        ['guard', scalar],
+        ['history', scalar],
+        ['identity', scalar],
+        ['task', scalar],
+        ['mounts', mountsChangePolicy()],
+        ['chat', record],
+        ['loop', record],
+        ['dirs', record],
+        ['diy', record],
+        ['cwd', record],
     ]);
 }
