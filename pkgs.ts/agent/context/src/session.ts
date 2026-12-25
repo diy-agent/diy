@@ -29,6 +29,7 @@ import { assembleFromProviders, helpsOf, type ContextProvider } from './provider
 import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
 import { presentOpen, type PresentationStrategy } from './presentation.js';
 import { stepDeltaOf, type DeltaSnapshot, type StepDelta } from './step-delta.js';
+import type { ChangePolicies } from './change-policy.js';
 import type { ContextPath } from './types.js';
 
 /**
@@ -95,6 +96,12 @@ export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
      * “下一轮拿来比的单元”会对不上。
      */
     readonly units?: (globals: Record<string, unknown>) => readonly ContextPath[];
+    /**
+     * 变更策略（u34 2026-12-25）：根键 → 翻译器（把 `mode → updates` 还是 `vars` 的决策交给宿主）。
+     *
+     * 给了 = 启用 `updates` 段（help 多一段说明 + about 加行为句）；不给 = 行为与旧版逐字节一致。
+     */
+    readonly changePolicies?: ChangePolicies;
 }
 
 export interface ContextOpenResult {
@@ -162,13 +169,15 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
      * 就等于「组装这一步的 system 和真发出去那份不一样」。
      */
     const helps = resolveHelps(opts.providers, opts.schema);
+    /** 启用 `updates` 段：开关**固定在会话创建时**（不能段中变 → help 变成段身份要变） */
+    const updatesEnabled = opts.changePolicies !== undefined && opts.changePolicies.size > 0;
 
     /** 现算一次全量（provider 无状态，值便宜；贵的只有 system 渲染，只发生在 open） */
     function assemble(): { delivery: Delivery; snapshot: DeltaSnapshot; units: readonly ContextPath[] | undefined } {
         const globals = assembleFromProviders(opts.providers, opts.schema as T);
         const asObject = globals as unknown as Record<string, unknown>;
         const units = opts.units?.(asObject);
-        const delivery = buildDelivery(asObject, helps, units);
+        const delivery = buildDelivery(asObject, helps, units, updatesEnabled);
         return { delivery, snapshot: { tree: delivery.tree, valueHashes: delivery.valueHashes }, units };
     }
 
@@ -228,13 +237,13 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
         step() {
             const { snapshot, units } = assemble();
             // 用本轮算出的单元去比（缺省时 stepDeltaOf 自己退回静态名单）
-            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units);
+            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units, opts.changePolicies);
             pending = snapshot;
             return { user: delta === null ? '' : delta.text, delta, snapshot };
         },
         preview() {
             const { snapshot, units } = assemble();
-            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units);
+            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units, opts.changePolicies);
             return { user: delta === null ? '' : delta.text, delta, snapshot };
         },
         commit() {
