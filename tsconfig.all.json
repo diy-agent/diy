@@ -129,6 +129,12 @@
     },
     {
       "path": "pkgs.ts/app/diy"
+    },
+    {
+      "path": "pkgs.ts/agent/subagent-contracts"
+    },
+    {
+      "path": "pkgs.ts/agent/subagent"
     }
   ]
 }

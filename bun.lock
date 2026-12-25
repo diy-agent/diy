@@ -410,6 +410,23 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/agent/subagent": {
+      "name": "@diy-agent/subagent",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/subagent-contracts": "*",
+      },
+      "devDependencies": {
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/subagent-contracts": {
+      "name": "@diy-agent/subagent-contracts",
+      "version": "0.1.0",
+      "devDependencies": {
+        "typescript": "^7.0.2",
+      },
+    },
     "pkgs.ts/agent/tools": {
       "name": "@diy-agent/tools",
       "version": "0.1.1",
@@ -1143,6 +1160,10 @@
     "@diy-agent/skills": ["@diy-agent/skills@workspace:pkgs.ts/agent/skills"],
 
     "@diy-agent/sqlite": ["@diy-agent/sqlite@workspace:pkgs.ts/core/sqlite"],
+
+    "@diy-agent/subagent": ["@diy-agent/subagent@workspace:pkgs.ts/agent/subagent"],
+
+    "@diy-agent/subagent-contracts": ["@diy-agent/subagent-contracts@workspace:pkgs.ts/agent/subagent-contracts"],
 
     "@diy-agent/template": ["@diy-agent/template@workspace:pkgs.ts/core/template"],
 

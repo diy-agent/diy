@@ -1,0 +1,27 @@
+{
+    "name": "@diy-agent/subagent",
+    "version": "0.1.0",
+    "private": true,
+    "description": "子 agent 基础模块：树身份 / 生命周期 / 消息投递 / 结算等待 / 生命周期事件（无上层概念）；通过 subagent-contracts 的端口接受上层注入的附加值 + 控制",
+    "files": [
+        "src/"
+    ],
+    "type": "module",
+    "scripts": {
+        "test": "vitest run"
+    },
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "dependencies": {
+        "@diy-agent/subagent-contracts": "*"
+    },
+    "devDependencies": {
+        "vitest": "^4.1.10"
+    }
+}
