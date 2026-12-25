@@ -1,0 +1,461 @@
+// swipe.tsx —— 通用「横向滑动逐栏收起/恢复」手势（macOS 触控板手势感）。
+//
+// 2026-12-25 用户：把 quant /stock 的三栏滑动设计做成 workbench 通用能力；
+//   · 栏 = 横向 viewset 栏（left / right 区域）+ 左侧导航（host 通过 navLane 传进来）
+//   · 有几个栏算几档 —— 不写死三栏；顺序 = 画面从左到右（导航 → 左 → 右）
+//   · 左滑从最左逐个收起、右滑从最右逐个恢复；上下区域不参与（只认横向 deltaX）
+//
+// 为什么不用 carousel 类库（embla / swiper）：它们是「等宽 slide 轮播」模型，
+// 不适合可变宽的分栏收起；react-resizable-panels 只管尺寸、没有手势。选 `motion`：
+// MotionValue + 弹簧吸附（与 quant 同库），但实现上规避了 quant 的抖动来源：
+//   · 手势期间**直接改栏元素的内联 flex**（不经 React 重渲染）；落档后才提交开合状态
+//   · 栏内内容保持「展开宽度」（`--wb-lane-full` + `min-width`），只有外层宽在变 ——
+//     内容不逐帧 reflow
+//   · wheel 事件按 rAF 合并；吸附用带速度投影的弹簧（打断时可以接着滑）
+//   · 越界橡皮筋（iOS 式），松手/停手 110ms 后按位移 + 速度投影吸附到最近一档
+
+import * as React from 'react';
+
+import { animate, motionValue, type AnimationPlaybackControls, type MotionValue } from 'motion/react';
+
+/** 一栏（手势可收起的横向栏）*/
+export interface SwipeFoldLane {
+    /** 稳定 id（日志 / 调试用） */
+    id: string;
+    /** 当前展开态（React 权威态） */
+    open: boolean;
+    /** 提交开合（手势落档后调；只有确实变化时消费者才应切换） */
+    onOpenChange(open: boolean): void;
+    /** 栏元素选择器（手势期间直接写它的 style，绕开 React 重渲染） */
+    selector: string;
+    /** 收起态占的宽度（bar = 0 / strip = 28） */
+    collapsedWidth?: number;
+    /** 展开态宽度提示（DOM 量不到时的兜底） */
+    widthHint?: number;
+    /** 连宽度提示都没有时的兜底值 */
+    fallbackWidth?: number;
+}
+
+export interface LaneGeom {
+    id: string;
+    selector: string;
+    /** 展开宽度 */
+    full: number;
+    /** 收起宽度 */
+    cw: number;
+    /** 手势开始时的实际宽度 */
+    start: number;
+    /** 手势开始时的开合状态（提交时对比用；乐观打开后以最新 lanesRef 为准） */
+    openAtStart: boolean;
+    /** x > 0（收起方向）的分配起点 / 可收量 */
+    shrinkStart: number;
+    shrinkCap: number;
+    /** x < 0（展开方向）的分配起点 / 可展量 */
+    growStart: number;
+    growCap: number;
+}
+
+interface GestureState {
+    lanes: LaneGeom[];
+    stops: number[];
+    x: number;
+    samples: Array<{ t: number; dx: number }>;
+    settle: number | null;
+    raf: number | null;
+    pending: number | null;
+    token: number;
+    saved: Array<{ el: HTMLElement; flex: string; width: string; maxWidth: string; minWidth: string; fullVar: string }>;
+}
+
+const SETTLE_MS = 110;
+const VELOCITY_WINDOW_MS = 90;
+const FLICK_PX_PER_MS = 0.8;
+const PROJECT_MS = 130;
+const RUBBER_DIM = 140;
+
+/** 越界橡皮筋（iOS 式）：越界 v px → 实际位移（增益递减） */
+export function rubber(v: number): number {
+    const over = Math.max(0, v);
+    return RUBBER_DIM * (1 - 1 / ((over * 0.55) / RUBBER_DIM + 1));
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+    return Math.min(hi, Math.max(lo, v));
+}
+
+/** 这类元素上的横向滚动属于它自己（不抢手势）：输入框 / 可横向滚动容器 */
+const IGNORE_SELECTOR = 'input,textarea,select,[contenteditable="true"],[data-swipe-ignore]';
+
+const overflowCache = new WeakMap<Element, string>();
+function overflowXOf(el: Element): string {
+    let value = overflowCache.get(el);
+    if (value === undefined) {
+        value = getComputedStyle(el).overflowX;
+        overflowCache.set(el, value);
+    }
+    return value;
+}
+
+function blockedByTarget(target: EventTarget | null, container: HTMLElement): boolean {
+    if (!(target instanceof Element)) return false;
+    if (target.closest(IGNORE_SELECTOR) !== null) return true;
+    let el: Element | null = target;
+    while (el !== null && el !== container) {
+        if (el instanceof HTMLElement) {
+            const ox = overflowXOf(el);
+            if ((ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 1) return true;
+        }
+        el = el.parentElement;
+    }
+    return false;
+}
+
+/** 把 x（收起行程 px）换算成某一栏的宽度 */
+export function widthAt(geom: LaneGeom, x: number): number {
+    if (x > 0 && geom.shrinkCap > 0) {
+        const amt = clamp(x - geom.shrinkStart, 0, geom.shrinkCap);
+        return geom.start - amt;
+    }
+    if (x < 0 && geom.growCap > 0) {
+        const amt = clamp(-x - geom.growStart, 0, geom.growCap);
+        return geom.start + amt;
+    }
+    return geom.start;
+}
+
+export interface UseSwipeFoldsResult {
+    /** 是否正在手势 / 吸附中（可用来画提示、禁用其它过渡） */
+    swiping: boolean;
+}
+
+/**
+ * 绑定横向手势：在 `containerRef` 上监听 wheel（触控板双指左右滑），
+ * 驱动 `lanes` 里各栏的宽度（直接写 DOM），落档后提交各栏开合状态。
+ */
+export function useSwipeFolds({
+    containerRef,
+    lanes,
+    enabled = true,
+}: {
+    containerRef: React.RefObject<HTMLElement | null>;
+    lanes: readonly SwipeFoldLane[];
+    enabled?: boolean;
+}): UseSwipeFoldsResult {
+    const [swiping, setSwiping] = React.useState(false);
+    const lanesRef = React.useRef(lanes);
+    lanesRef.current = lanes;
+    const enabledRef = React.useRef(enabled);
+    enabledRef.current = enabled;
+
+    /** 记忆每栏展开宽度（收起时 DOM 量不到完整宽度） */
+    const fullMemo = React.useRef<globalThis.Map<string, number>>(new globalThis.Map());
+    const travel: MotionValue<number> = React.useMemo(() => motionValue(0), []);
+    const activeRef = React.useRef<GestureState | null>(null);
+    const animRef = React.useRef<AnimationPlaybackControls | null>(null);
+
+    const findLaneEl = React.useCallback(
+        (selector: string): HTMLElement | null => {
+            const container = containerRef.current;
+            if (container === null) return null;
+            return container.querySelector<HTMLElement>(selector);
+        },
+        [containerRef],
+    );
+
+    /** 把当前行程 x 写到各栏 DOM（宽度 + 保持内容不 reflow 的 --wb-lane-full） */
+    const applyGeometry = React.useCallback(
+        (gesture: GestureState, x: number): void => {
+            const container = containerRef.current;
+            if (container === null) return;
+            for (const geom of gesture.lanes) {
+                const width = widthAt(geom, x);
+                const el = findLaneEl(geom.selector);
+                if (el === null) {
+                    // 收起态（bar 模式）不渲染元素：往展开方向拉时乐观打开它；下一帧再写宽度
+                    if (width > geom.cw + 0.5) {
+                        const lane = lanesRef.current.find((item) => item.id === geom.id);
+                        if (lane !== undefined && !lane.open) lane.onOpenChange(true);
+                        requestAnimationFrame(() => {
+                            const active = activeRef.current;
+                            if (active === gesture) applyGeometryRef.current(gesture, travel.get());
+                        });
+                    }
+                    continue;
+                }
+                const saved = gesture.saved.find((item) => item.el === el);
+                if (saved === undefined) {
+                    gesture.saved.push({
+                        el,
+                        flex: el.style.flex,
+                        width: el.style.width,
+                        maxWidth: el.style.maxWidth,
+                        minWidth: el.style.minWidth,
+                        fullVar: el.style.getPropertyValue('--wb-lane-full'),
+                    });
+                }
+                el.style.flex = `0 0 ${width.toFixed(1)}px`;
+                el.style.width = `${width.toFixed(1)}px`;
+                el.style.maxWidth = `${width.toFixed(1)}px`;
+                el.style.minWidth = '0';
+                el.style.setProperty('--wb-lane-full', `${geom.full.toFixed(1)}px`);
+            }
+            void container;
+        },
+        [containerRef, findLaneEl],
+    );
+    const applyGeometryRef = React.useRef(applyGeometry);
+    applyGeometryRef.current = applyGeometry;
+
+    /** 手势开始：按当前实际宽度建快照（长度 / 档位都随实际存在的栏动态算） */
+    const beginGesture = React.useCallback((): GestureState => {
+        const container = containerRef.current;
+        const lanesNow = lanesRef.current;
+        const geoms: LaneGeom[] = [];
+        for (const lane of lanesNow) {
+            const cw = lane.collapsedWidth ?? 0;
+            const el = container === null ? null : container.querySelector<HTMLElement>(lane.selector);
+            let start = cw;
+            if (el !== null) {
+                const rect = el.getBoundingClientRect();
+                if (rect.width > 0.5 && lane.open) start = rect.width;
+            }
+            if (lane.open && start > cw) {
+                fullMemo.current.set(lane.id, start);
+            }
+            const remembered = fullMemo.current.get(lane.id);
+            const full = Math.max(
+                start,
+                cw,
+                remembered ??
+                    lane.widthHint ??
+                    lane.fallbackWidth ??
+                    Math.max(320, cw),
+            );
+            geoms.push({
+                id: lane.id,
+                selector: lane.selector,
+                full,
+                cw,
+                start: clamp(start, cw, full),
+                openAtStart: lane.open,
+                shrinkStart: 0,
+                shrinkCap: 0,
+                growStart: 0,
+                growCap: 0,
+            });
+        }
+        // 收起方向：从左到右逐个收（画面顺序 = lanes 顺序）
+        let acc = 0;
+        for (const geom of geoms) {
+            const cap = Math.max(0, geom.start - geom.cw);
+            geom.shrinkStart = acc;
+            geom.shrinkCap = cap;
+            acc += cap;
+        }
+        const shrinkTotal = acc;
+        // 展开方向：从右到左逐个展开（与收起镜像）
+        acc = 0;
+        for (let i = geoms.length - 1; i >= 0; i -= 1) {
+            const geom = geoms[i]!;
+            const cap = Math.max(0, geom.full - geom.start);
+            geom.growStart = acc;
+            geom.growCap = cap;
+            acc += cap;
+        }
+        const growTotal = acc;
+        const stops: number[] = [];
+        let accNeg = 0;
+        for (let i = geoms.length - 1; i >= 0; i -= 1) {
+            const geom = geoms[i]!;
+            if (geom.growCap > 0) {
+                accNeg += geom.growCap;
+                stops.push(-accNeg);
+            }
+        }
+        stops.sort((a, b) => a - b);
+        stops.push(0);
+        let accPos = 0;
+        for (const geom of geoms) {
+            if (geom.shrinkCap > 0) {
+                accPos += geom.shrinkCap;
+                stops.push(accPos);
+            }
+        }
+        void shrinkTotal;
+        void growTotal;
+        return {
+            lanes: geoms,
+            stops,
+            x: 0,
+            samples: [],
+            settle: null,
+            raf: null,
+            pending: null,
+            token: 0,
+            saved: [],
+        };
+    }, [containerRef]);
+
+    const cleanup = React.useCallback(
+        (gesture: GestureState): void => {
+            if (gesture.settle !== null) window.clearTimeout(gesture.settle);
+            if (gesture.raf !== null) cancelAnimationFrame(gesture.raf);
+            for (const item of gesture.saved) {
+                item.el.style.flex = item.flex;
+                item.el.style.width = item.width;
+                item.el.style.maxWidth = item.maxWidth;
+                item.el.style.minWidth = item.minWidth;
+                if (item.fullVar === '') item.el.style.removeProperty('--wb-lane-full');
+                else item.el.style.setProperty('--wb-lane-full', item.fullVar);
+            }
+            containerRef.current?.removeAttribute('data-wb-swiping');
+            if (activeRef.current === gesture) activeRef.current = null;
+            animRef.current = null;
+            setSwiping(false);
+        },
+        [containerRef],
+    );
+
+    /** 吸附结束：按最终宽度决定各栏开合并提交 */
+    const finish = React.useCallback(
+        (gesture: GestureState, target: number): void => {
+            if (activeRef.current !== gesture || gesture.token !== 0) return;
+            gesture.token = 1;
+            for (const geom of gesture.lanes) {
+                const finalWidth = widthAt(geom, target);
+                const desired = finalWidth > geom.cw + 0.5;
+                const lane = lanesRef.current.find((item) => item.id === geom.id);
+                if (lane !== undefined && lane.open !== desired) lane.onOpenChange(desired);
+            }
+            setSwiping(false);
+            // 等 React 提交新开合状态后再还原内联样式（同帧清会闪一帧全宽）
+            const gestureAtFinish = gesture;
+            requestAnimationFrame(() => {
+                if (activeRef.current === gestureAtFinish) cleanup(gestureAtFinish);
+            });
+        },
+        [cleanup],
+    );
+
+    // travel 变化 → 写 DOM（弹簧动画每帧与手势 rAF 合并都走这里）
+    React.useEffect(() => {
+        const unsubscribe = travel.on('change', (value) => {
+            const gesture = activeRef.current;
+            if (gesture === null) return;
+            applyGeometryRef.current(gesture, value);
+        });
+        return () => unsubscribe();
+    }, [travel]);
+
+    // wheel 手势（非 passive：要 preventDefault 掉横向滚动）
+    React.useEffect(() => {
+        const container = containerRef.current;
+        if (container === null) return;
+
+        const settle = (): void => {
+            const gesture = activeRef.current;
+            if (gesture === null) return;
+            gesture.settle = null;
+            const lastT = gesture.samples.length > 0 ? gesture.samples[gesture.samples.length - 1]!.t : 0;
+            const recent = gesture.samples.filter((sample) => lastT - sample.t < VELOCITY_WINDOW_MS);
+            const totalDx = recent.reduce((sum, sample) => sum + sample.dx, 0);
+            const span = recent.length > 0 ? Math.max(16, lastT - recent[0]!.t) : VELOCITY_WINDOW_MS;
+            const velocity = totalDx / span; // px/ms
+            gesture.samples = [];
+            let target = gesture.stops[0] ?? 0;
+            let bestDist = Number.POSITIVE_INFINITY;
+            const flick = Math.abs(velocity) >= FLICK_PX_PER_MS;
+            const projected = travel.get() + (flick ? velocity * PROJECT_MS : 0);
+            for (const stop of gesture.stops) {
+                const dist = Math.abs(stop - projected);
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    target = stop;
+                }
+            }
+            animRef.current?.stop();
+            const controls = animate(travel, target, {
+                type: 'spring',
+                stiffness: 460,
+                damping: 34,
+                mass: 1,
+                velocity: velocity * 1000,
+                restDelta: 0.05,
+                restSpeed: 0.05,
+            });
+            animRef.current = controls;
+            void Promise.resolve(controls).then(
+                () => {
+                    if (animRef.current === controls) {
+                        animRef.current = null;
+                        finish(gesture, target);
+                    }
+                },
+                () => undefined,
+            );
+        };
+
+        const onWheel = (event: WheelEvent): void => {
+            if (!enabledRef.current) return;
+            if (lanesRef.current.length === 0) return;
+            // 只认横向手势（触控板双指左右滑）；竖滑仍归页面滚动
+            if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.15) return;
+            if (blockedByTarget(event.target, container)) return;
+            if (event.cancelable) event.preventDefault();
+
+            // 正在吸附时被手指打断：停掉弹簧，按当前 x 接着滑（同一份快照）
+            if (animRef.current !== null) {
+                animRef.current.stop();
+                animRef.current = null;
+            }
+            let gesture = activeRef.current;
+            if (gesture === null) {
+                gesture = beginGesture();
+                gesture.x = 0;
+                travel.set(0);
+                activeRef.current = gesture;
+                container.setAttribute('data-wb-swiping', 'true');
+                setSwiping(true);
+            }
+            const min = gesture.stops[0] ?? 0;
+            const max = gesture.stops[gesture.stops.length - 1] ?? 0;
+            const raw = gesture.x + event.deltaX;
+            let next = raw;
+            if (raw < min) next = min - rubber(min - raw);
+            else if (raw > max) next = max + rubber(raw - max);
+            gesture.x = next;
+            gesture.samples.push({ t: performance.now(), dx: event.deltaX });
+            if (gesture.samples.length > 8) gesture.samples.shift();
+            if (gesture.settle !== null) window.clearTimeout(gesture.settle);
+            gesture.settle = window.setTimeout(settle, SETTLE_MS);
+            // wheel 事件按 rAF 合并（一帧只写一次 DOM）
+            gesture.pending = next;
+            if (gesture.raf === null) {
+                gesture.raf = requestAnimationFrame(() => {
+                    if (activeRef.current !== gesture) return;
+                    gesture.raf = null;
+                    const value = gesture.pending ?? gesture.x;
+                    gesture.pending = null;
+                    travel.set(value);
+                });
+            }
+        };
+
+        container.addEventListener('wheel', onWheel, { passive: false });
+        return () => {
+            container.removeEventListener('wheel', onWheel);
+            const gesture = activeRef.current;
+            if (gesture !== null) cleanup(gesture);
+        };
+    }, [containerRef, beginGesture, cleanup, finish, travel]);
+
+    React.useEffect(
+        () => () => {
+            animRef.current?.stop();
+            animRef.current = null;
+        },
+        [],
+    );
+
+    return { swiping };
+}

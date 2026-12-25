@@ -21,7 +21,8 @@
     },
     "dependencies": {
         "@diy-agent/ui-shadcn": "*",
-        "lucide-react": "^0.545.0"
+        "lucide-react": "^0.545.0",
+        "motion": "^15.0.3"
     },
     "peerDependencies": {
         "react": "^19.3.1",

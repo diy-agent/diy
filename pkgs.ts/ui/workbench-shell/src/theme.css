@@ -159,6 +159,27 @@ body {
     min-height: 0;
 }
 
+/* 导航栏：给手势引擎一个可调宽度的外框（内部 Sidebar 仍自己管宽度；手势时外框
+ * overflow:hidden 把内容裁在缩小的宽度里，内部不重排）。 */
+.wb-nav-lane {
+    display: flex;
+    flex: 0 0 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.wb-nav-lane > * {
+    height: 100%;
+}
+
+/* 批 32 横向滑动收栏：手势期间栏内内容保持展开宽度（`--wb-lane-full`），只有外层宽在缩
+ * —— 内容不逐帧 reflow（quant 抖动的来源之一）。 */
+.wb-body[data-wb-swiping='true'] .wb-nav-lane > *,
+.wb-body[data-wb-swiping='true'] [data-area] > * {
+    min-width: var(--wb-lane-full, auto);
+}
+
 .wb-splash {
     flex: 1 1 auto;
     display: flex;
