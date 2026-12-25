@@ -131,6 +131,20 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 ## 版本规则（SemVer 2.0.0 + npm dist-tag 业界约定）
 
+四个「版本词」各管一段（2026-12-24 与 prod.review 对齐）：
+
+| 词 | 形态 | 谁生成 | 发布？ | 用途 |
+|---|---|---|---|---|
+| 正式版 | `X.Y.Z` | changesets `release version` → `./sha.sh publish` | `latest` + git tag `<pkg>@X.Y.Z` | 对外发布线 |
+| next 候选 | `X.Y.Z-next.N` | changeset pre 模式（`pre enter next`） | `next` dist-tag | 候选通道 |
+| canary | `<仓内版本>-canary.<id>`（id 缺省 7 位短 sha，`release canary --id` 可覆盖） | `./sha.sh release canary` | `canary` dist-tag，**不改仓内 package.json** | 发出去的测试包（测完即弃，不占版本号） |
+| dev 构建身份 | `<base>-dev.<UTC yyyyMMddHHmm>.<7~40 位小写 hex sha>[.dirty]` | `pkgs.ts/app/diy2-runtime/src/version.ts` | **不发布**（不进 npm） | 本地 / 生产运行时身份：`agent_turn_requests.app_version`、花费分析版本维度表、缓存告警收敛 |
+
+- `dev` 的 `base` = `@diy-agent/app-diy2` 的仓内版本（`apps/diy2/package.json`，changesets 管）—— **dev 构建版 = 仓内版本的 `-dev.` 后缀**，changesets bump 后自动跟随；pre 模式把 app 版本写成 `X.Y.Z-next.N` 时取核心三段 `X.Y.Z` 拼 dev 后缀。
+- `dev` 的 stamp **用 UTC**（semver 预发布号数字段要有稳定排序、跨时区可比）—— 这是全仓时间口径的**唯一例外**；日志 / 文档 / 时间戳仍守 `docs/standards/time.md` 的本地时区+偏移。
+- 汇报里的叫法：`-dev.` 那串一律叫「**app 构建身份**」（例 `app 构建身份 0.0.4-dev.202612241644.7fde98b70`），不叫「版本」；「版本」专指 changesets 的发布数字。
+- `-dev.`（本地/生产身份，不发布）与 `-canary.`（发出去的测试包）互不重叠，别混用。
+
   · 正式版 `MAJOR.MINOR.PATCH`（changesets 正式版 / 应急 `release bump patch|minor|major`）发 `latest`；
   · 实验版 `<下一正式版>-next.<序号>`（如 `0.0.3-next.0`）发 **`next`** dist-tag：
     `./sha.sh publish app --app diy --version 0.0.3-next.0 --tag next`
