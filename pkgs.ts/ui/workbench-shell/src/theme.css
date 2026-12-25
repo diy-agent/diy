@@ -319,7 +319,10 @@ body.wb-resizing-y * {
     flex: 1 1 auto;
     min-height: 0;
     min-width: 0;
-    overflow: auto;
+    overflow-y: auto;
+    /* 不要横向滚动条（u89）：区域内容里的横向溢出（宽代码块/表格）由它们自己内部滚，
+       整块出横条会在滑动切换栏时跟手势抢横向滚动。 */
+    overflow-x: hidden;
 }
 
 /* 骨架调试：看清哪块是哪块。
