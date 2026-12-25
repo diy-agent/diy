@@ -91,9 +91,9 @@ function readLaneStyle(el: HTMLElement): SavedLaneStyle['prev'] {
     };
 }
 
-const SETTLE_MS = 110;
+const SETTLE_MS = 70;
 const VELOCITY_WINDOW_MS = 90;
-const FLICK_PX_PER_MS = 0.8;
+const FLICK_PX_PER_MS = 0.45;
 /** 非 macOS 的慢速落档等待（没有手势结束事件，只能靠停顿判停手） */
 const SETTLE_SLOW_MS = 420;
 /** macOS 慢速手势的兜底超时：正常靠手势结束的零 delta wheel 事件落档；
@@ -103,7 +103,7 @@ const SETTLE_MAC_FALLBACK_MS = 4000;
 const SLOW_SPEED_PX_PER_MS = 0.22;
 /** macOS（Chrome / Safari）：手势结束会补一个零 delta 的 wheel 事件 */
 const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
-const PROJECT_MS = 130;
+const PROJECT_MS = 160;
 const RUBBER_DIM = 140;
 
 /** 越界橡皮筋（iOS 式）：越界 v px → 实际位移（增益递减） */
@@ -446,7 +446,7 @@ export function useSwipeFolds({
             const controls = animate(travel, target, {
                 type: 'spring',
                 bounce: 0,
-                duration: Math.min(0.26, Math.max(0.14, 0.1 + dist / 1500)),
+                duration: Math.min(0.2, Math.max(0.1, 0.06 + dist / 1800)),
                 velocity: velocity * 1000,
                 restDelta: 0.1,
                 restSpeed: 0.1,
@@ -481,7 +481,8 @@ export function useSwipeFolds({
                 return;
             }
             // 只认横向手势（触控板双指左右滑）；竖滑仍归页面滚动
-            if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.15) return;
+            // 横向为主就认手势：原 1.15 倍门槛会把带一点竖向抖动的快速横滑事件丢掉（阻滞感）
+            if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 0.8) return;
             // blockedByTarget 要读 scrollWidth/clientWidth（强制同步布局）。手势开始后
             // 每帧再查一次会在长对话上每个 wheel 事件都强制一次 layout → 掉帧。
             // 只在「还没开始手势」时判一次（手势中已经 preventDefault 了）。
