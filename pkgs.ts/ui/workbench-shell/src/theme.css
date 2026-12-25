@@ -324,7 +324,9 @@ body.wb-resizing-y * {
     gap: 8px;
     height: 28px;
     padding: 0 3px 0 8px;
-    background: var(--wb-bg-2);
+    /* u77：区域/viewset 标题栏 = 画布上叠 10% 前景色（浅色下是可见的浅灰带、
+       深色下比画布亮一档），与主标题栏的 --wb-bg 拉开对比 */
+    background: color-mix(in oklch, var(--wb-fg) 10%, var(--wb-bg));
     border-bottom: 1px solid var(--wb-line);
     font-size: 11.5px;
     color: var(--wb-fg-2);
@@ -772,7 +774,8 @@ body.wb-resizing-y * {
     gap: 6px;
     padding: 0 6px;
     border-bottom: 1px solid var(--wb-line);
-    background: var(--wb-bg-2);
+    /* u77：主标题栏用画布色（--wb-bg），与区域/viewset 标题栏的 --wb-bg-2 拉开对比 */
+    background: var(--wb-bg);
     font-size: 11px;
     color: var(--wb-dim);
     user-select: none;

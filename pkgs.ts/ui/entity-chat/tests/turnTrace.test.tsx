@@ -34,9 +34,13 @@ describe('T1 「执行链」按钮已经删掉（2026-12-11）', () => {
         expect(html).not.toContain('执行链');
     });
 
-    it('底栏其它 chip 还在（删一枚入口不是把整行清空）', () => {
+    it('底栏其它 chip 还在（删一枚入口不是把整行清空）—— 后台任务 chip 已并入标题栏（u67）', () => {
         const html = renderToStaticMarkup(<ComposerBar chat={chat} />);
-        expect(html).toContain('后台任务');
+        // 上下文 / 模型 chip 仍在底栏
+        expect(html).toContain('上下文');
+        expect(html).toContain('未配置模型');
+        // 后台任务入口只剩标题栏那一颗（底栏不再重复画）
+        expect(html).not.toContain('后台任务');
     });
 });
 

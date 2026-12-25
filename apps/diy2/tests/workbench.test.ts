@@ -83,8 +83,8 @@ describe('标题栏的活动入口', () => {
         // 2026-11-29 起标题栏按 **chat** 计数（用户：「投递状态 / bot 都太小太细了」），
         // 原来那两颗 `bot` / `bot-status` 被这一组替代
         expect(GLOBAL_ACTIVITY_IDS).toContain('chat-status');
-        // 「所有房间」页入口：与设置齿轮同一套「代表当前页」的表达（进了就高亮）
-        expect(GLOBAL_ACTIVITY_IDS).toContain('status');
+        // u78：「所有房间」单独那颗按钮已删（与 chat-status 弹层的「所有房间」入口重复）
+        expect(GLOBAL_ACTIVITY_IDS).not.toContain('status');
         expect(GLOBAL_ACTIVITY_IDS).toContain('jobs');
     });
 

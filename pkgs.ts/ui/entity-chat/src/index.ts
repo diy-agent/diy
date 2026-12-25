@@ -74,6 +74,8 @@ export { Sidebar, nextNavMode, type NavMode } from './components/Sidebar';
 export { ChatMenu, chatMenuItems } from './components/ConversationBar';
 export { ComposerBar, ComposerBarForChat } from './components/ComposerBar';
 export { CostAlertBanner } from './components/CostAlertBanner';
+// u68：金额面板（标题栏金额入口打开的合并多 tab 面板：当前会话 / 全部会话 / 全局助手）
+export { CostPanel } from './components/CostChip';
 export { TraceLedger } from './components/TraceLedger';
 export { TraceTree } from './components/TraceTree';
 // 工作流页要嵌一段「这个 chat 的对话」：直接复用同一份 shadcn 面，不另写一套消息流
@@ -116,12 +118,12 @@ export {
 } from './statusMotion';
 export { chatsOfStatus, useChatStatusCounts, type ChatStatusCounts, type ChatStatusKind } from './store';
 export { needsYou, outcomeTextOf, sortRows, STATE_TEXT, useBotRows } from './bots';
-// 全局作业面板：房间内入口是输入框底栏的 `JobsChip`（抽屉），而「结局无人接」发生在
-// 房间被删之后 —— 那时没有会话面，只能从标题栏那颗「作业 N」打开这一份。
-export { JobsChip, JobsPanel } from './components/JobsChip';
+// 后台任务面板（u67）：标题栏那颗是唯一入口（原输入框底栏 chip 已合并进来，
+// 面板里按当前会话 / 全部会话过滤）——「结局无人接」发生在房间被删之后，没有会话面也能开。
+export { JobsPanel } from './components/JobsChip';
 // 判据也放出来：工作流页的「每席位一行」要自己按 bot 收窄作业（`origin.taskUri` 的
 // `<房间>#<bot>`），那份切分只该有一处实现 —— 各页各写一遍必然漂。
-export { belongsToBot, belongsToChat } from './components/JobsChip';
+export { belongsToBot, belongsToChat, jobSourceOf, type JobSource } from './components/JobsChip';
 export { DialogsProvider, useChatDialogs, useChatDialogsContext } from './useChatDialogs';
 export type { Dialogs } from './useChatDialogs';
 

@@ -13,10 +13,11 @@
 //   · `strip` —— 收起 = 留一条，就地可点（单击展开 / 双击最大化）。
 // 只换「收起来长什么样」，共用同一份开合状态 —— 所以随时可以切、状态不丢。
 //
-// 导航自己的收起按钮已停用（`showToggle={false}`）：标题栏左端那颗做的是同一件事。
+// 导航自己的收起按钮已删（u72，与小把手冲突）：收起/展开归侧栏边缘下把手与 ⌘B；标题栏左端那颗做的是同一件事。
 
 import {
     ChaosDock,
+    CostPanel,
     JobsPanel,
     DialogsProvider,
     Sidebar,
@@ -147,10 +148,6 @@ function NavRail({ nav }: { nav: NavState }) {
         <Sidebar
             open={nav.open}
             onToggle={nav.toggle}
-            // 收起 / 展开按钮长在**导航自己的标题栏右端**（2026-12-03 用户：从主标题栏挪过来）——
-            // 收回它原来的位置：动作属于导航，离操作对象近一点。侧栏收起后这颗居中显示，
-            // 仍然是展开的唯一入口。
-            showToggle
             navMode={nav.mode}
             onCycleNavMode={nav.cycleMode}
             onCreateProject={dialogs.openProject}
@@ -319,6 +316,8 @@ function Host() {
     // 全局作业面板：标题栏那颗「作业 N」打开的。不挂在任何页里 —— 它要能在**没有房间**时也打开
     // （应用刚删完房间、或没人接的作业还在跑，正是需要看它的时候）
     const [jobsOpen, setJobsOpen] = useState(false);
+    // u68：标题栏「费用」入口打开的合并面板（当前会话 / 全部会话 / 全局助手）
+    const [costOpen, setCostOpen] = useState(false);
 
     // 全局层向标题栏**注册**的按钮：导航开关 + 活动区（Bot / 后台任务）+ 设置。
     // 清单本身住在 `global.tsx`（有洞就填在那里，别在壳里各写一份）—— 测试钉住
@@ -334,6 +333,9 @@ function Host() {
                 usage: { on: isUsage },
                 onOpenJobs: () => {
                     setJobsOpen(true);
+                },
+                onOpenCost: () => {
+                    setCostOpen(true);
                 },
             }),
         [open, toggle, isSettings, isStatus, isUsage, backTo],
@@ -382,6 +384,7 @@ function Host() {
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
+                {costOpen && <CostPanel onClose={() => setCostOpen(false)} />}
             </DialogsProvider>
         );
     }
@@ -403,6 +406,7 @@ function Host() {
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
+                {costOpen && <CostPanel onClose={() => setCostOpen(false)} />}
             </DialogsProvider>
         );
     }
@@ -426,6 +430,7 @@ function Host() {
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
+                {costOpen && <CostPanel onClose={() => setCostOpen(false)} />}
             </DialogsProvider>
         );
     }
@@ -447,6 +452,7 @@ function Host() {
             </ShellFrame>
             {dialogs.element}
             {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
+            {costOpen && <CostPanel onClose={() => setCostOpen(false)} />}
         </DialogsProvider>
     );
 }

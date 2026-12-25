@@ -664,9 +664,19 @@ export type ChatStatusKind = keyof ChatStatusCounts;
 
 let countsCache: ChatStatusCounts = { asking: 0, attention: 0, running: 0, unread: 0 };
 
+/**
+ * u69：已关闭会话不算状态指示（ask / 未读 / 出错 / 在跑）——
+ * 例外 = 已关闭但**还在跑**的会话（偶尔会有点关闭仍在运行中的会话），那算活跃会话。
+ */
+function countsForStatus(chat: Chat, snapshot: ShellState): boolean {
+    if (!isClosed(chat)) return true;
+    return (snapshot.running[chat.id] ?? 0) > 0;
+}
+
 function countsOf(snapshot: ShellState): ChatStatusCounts {
     const next: ChatStatusCounts = { asking: 0, attention: 0, running: 0, unread: 0 };
     for (const chat of snapshot.chats) {
+        if (!countsForStatus(chat, snapshot)) continue;
         if ((snapshot.pendingAsks[chat.id] ?? 0) > 0) next.asking += 1;
         if ((snapshot.broken[chat.id] ?? 0) > 0) next.attention += 1;
         if ((snapshot.running[chat.id] ?? 0) > 0) next.running += 1;
@@ -716,7 +726,8 @@ export function chatsOfStatus(kind: ChatStatusKind): Chat[] {
                 return (snapshot.unread[chatId] ?? 0) > 0;
         }
     };
-    return snapshot.chats.filter((chat) => hit(chat.id));
+    // u69：与 countsOf 同一口径（已关闭会话不算；已关闭但在跑的例外）
+    return snapshot.chats.filter((chat) => countsForStatus(chat, snapshot) && hit(chat.id));
 }
 
 /** 只订阅「全实例有几个后台作业在跑」（标题栏那颗图标） */

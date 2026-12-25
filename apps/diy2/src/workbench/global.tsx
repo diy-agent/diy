@@ -16,7 +16,7 @@
 // 点进去也不知道该看哪儿。两颗哪怕都是 0 也常显（否则人分不清「没在跑」和「坏了」）。
 
 import { ActiveJobsGlyph, ChatStatusChips, navigate } from '@diy-agent/entity-chat';
-import { CircleDollarSign, LayoutList, Settings } from 'lucide-react';
+import { CircleDollarSign, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
 import { ThemePicker } from './ThemePicker';
@@ -30,7 +30,6 @@ import type { WindowContribution } from '@diy-agent/workbench-shell';
 // 「出错图标 + 数字」（CircleAlert）重复，同一件事在标题栏显示了两遍。
 export const GLOBAL_ACTIVITY_IDS = [
     'chat-status',
-    'status',
     'usage',
     'jobs',
     'theme',
@@ -57,11 +56,13 @@ export interface GlobalChrome {
     backToAddress?: NavAddress | undefined;
     /** 活动区那颗「后台任务」点击后要打开的（作业面板不挂任何页，没房间时也要能开） */
     onOpenJobs: () => void;
+    /** u68：活动区那颗「金额」点击后打开的合并面板（缺省退回旧行为：导航到用量花费页） */
+    onOpenCost?: () => void;
 }
 
 /** 全局层向标题栏注册的贡献（导航开关 + 活动区） */
 export function globalContributions(input: GlobalChrome): WindowContribution[] {
-    const { settings, status, usage, backToAddress, onOpenJobs } = input;
+    const { settings, usage, backToAddress, onOpenJobs, onOpenCost } = input;
 
     /**
      * 「整页」按钮的共同行为：没在这一页 → 进去；已经在这一页 → 回到进来之前那间房。
@@ -91,26 +92,15 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     standalone: true,
                 },
                 {
-                    // 「所有房间」页的入口：**代表当前页**（进了就高亮，和设置齿轮同一套表达）。
-                    // 它和上面四颗不是一回事 —— 四颗是「现在有几件事」的计数（任何页都在），
-                    // 这一颗是「我在哪一页」。所以独立成一颗，不做成五颗里的第五个数字。
-                    id: 'status',
-                    label: status.on ? '返回刚才浏览的页面' : '所有房间：每个房间在等你 / 出错 / 在跑 / 有未读',
-                    glyph: <LayoutList className="wb-glyph" />,
-                    on: status.on,
-                    onClick: () => {
-                        togglePage(STATUS_ADDRESS, status.on);
-                    },
-                },
-                {
                     // 「用量花费」页入口（##49）：能寻址（/usage/all）、能刷新回来、能开第二个 ——
                     // 判据与「所有房间」页相同（docs/standards/design.md §6.5），所以也是独立一页、不塞 Sheet。
                     id: 'usage',
-                    label: usage.on ? '返回刚才浏览的页面' : '用量花费：按天 / 模型 / 房间 / bot 看花了多少',
+                    label: usage.on ? '返回刚才浏览的页面' : '费用：当前会话 / 全部会话 / 全局助手',
                     glyph: <CircleDollarSign className="wb-glyph" />,
                     on: usage.on,
                     onClick: () => {
-                        togglePage(USAGE_ADDRESS, usage.on);
+                        if (onOpenCost !== undefined) onOpenCost();
+                        else togglePage(USAGE_ADDRESS, usage.on);
                     },
                 },
                 {

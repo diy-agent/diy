@@ -3,14 +3,19 @@
 // 两侧侧栏（左导航 / 右黏合助手）共用一份：
 //   · 位置：贴侧栏内侧边缘、竖直方向默认居中；按住可沿边缘上下拖拉移动（记 localStorage，按高度比例存）；
 //   · 点击：展开 / 缩回（不拖时算点击，拖过 3px 算移动、不触发切换）；
-//   · 透明度：默认半透明，鼠标靠近（hover 所在侧栏 / 把手本身）时变不透明。
+//   · 透明度：默认 60%（淡而不隐形，不遮挡底下图标），鼠标靠近（hover 所在侧栏 / 把手本身）时变不透明；
+//   · 颜色（u76）：用侧栏 surface token（bg-sidebar-accent / border-sidebar-ring / text-sidebar-foreground），
+//     不用 bg-popover —— 在暗色下 popover 与 sidebar 几乎同色。 
+//   · 形状（u71）：不是一根细条 —— 圆角小牌 + 箭头（收缩/展开时箭头方向翻转），
+//     用伸缩箭头隐喻表示「点了会把侧栏往哪边收 / 展开」。
 
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
 import { cn } from '@diy-agent/ui-shadcn';
 
 const HANDLE_H = 48;
-const HANDLE_W = 8;
+const HANDLE_W = 12;
 const KEY_PREFIX = 'diy2:edge-handle:';
 const DRAG_THRESHOLD = 3;
 
@@ -139,7 +144,7 @@ export function EdgeHandle({
             aria-expanded={expanded}
             data-edge-handle={side}
             className={cn(
-                'absolute top-0 z-40 flex items-center justify-center rounded-full text-muted-foreground opacity-40 transition-opacity hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100',
+                'absolute top-0 z-40 flex items-center justify-center rounded-full border border-sidebar-ring bg-sidebar-accent text-sidebar-foreground shadow-sm opacity-60 transition-opacity hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100',
                 dragging ? 'cursor-grabbing opacity-100' : 'cursor-grab',
                 side === 'left' ? 'right-0' : 'left-0',
                 className,
@@ -160,13 +165,16 @@ export function EdgeHandle({
                 onToggle();
             }}
         >
-            <span
-                aria-hidden
-                className={cn(
-                    'block h-8 w-1 rounded-full bg-current',
-                    dragging && 'bg-foreground/60',
-                )}
-            />
+            {/* u71：伸缩箭头 —— 左侧栏展开时指向收起方向（左），收起时指向展开方向（右）；
+                右侧栏反过来（往右收 / 往左展） */}
+            {(() => {
+                const pointsLeft = side === 'left' ? expanded : !expanded;
+                return pointsLeft ? (
+                    <ChevronLeft data-handle-arrow="left" className="size-2.5" aria-hidden />
+                ) : (
+                    <ChevronRight data-handle-arrow="right" className="size-2.5" aria-hidden />
+                );
+            })()}
         </button>
     );
 }

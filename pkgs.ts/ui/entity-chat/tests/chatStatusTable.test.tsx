@@ -115,6 +115,25 @@ describe('所有房间总表', () => {
         expect(text).not.toContain('要看的');
     });
 
+    it('u78：状态筛选带图标和房间数（与标题栏弹层同构）', () => {
+        const filters = container.querySelector('[data-status-filters]');
+        const text = filters?.textContent ?? '';
+        expect(text).toContain('等你回答');
+        expect(text).toContain('1 个房间');
+        expect(filters?.querySelectorAll('svg').length).toBeGreaterThanOrEqual(4);
+    });
+
+    it('u79：批量动作按钮在列表上方（不在底栏）', async () => {
+        await act(async () => {
+            tab('上一轮出错').click();
+        });
+        await flush();
+        const text = container.textContent ?? '';
+        const actionAt = text.indexOf('继续所有');
+        expect(actionAt).toBeGreaterThan(-1);
+        expect(actionAt).toBeLessThan(text.indexOf('乙项目'));
+    });
+
     it('两个房间各占一行，四列都能读到自己的数', () => {
         const text = container.textContent ?? '';
         expect(text).toContain('甲任务');

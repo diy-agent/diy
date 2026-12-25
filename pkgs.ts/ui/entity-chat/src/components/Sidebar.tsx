@@ -3,7 +3,7 @@
 // 置顶 / 项目 / 历史 / 未归属 四块在 `src/nav/` 里，各自是一个 `NavSource`；壳只负责
 // 按数组顺序铺开 `render(context)`（2026-12-21：公开注册插槽已删，只剩这个普通常量数组）。
 
-import { PanelLeftClose, PanelLeftOpen, Pin, PinOff, Plus, Settings } from 'lucide-react';
+import { Pin, PinOff, Plus, Settings } from 'lucide-react';
 import * as React from 'react';
 
 import type { Chat } from '../model';
@@ -60,7 +60,6 @@ export function Sidebar({
     onRequestDelete,
     onOpenSettings,
     widthMode = 'own',
-    showToggle = true,
     navMode = 'pinned',
     onCycleNavMode,
 }: {
@@ -76,14 +75,6 @@ export function Sidebar({
      * 侧栏底部再来一颗（左下角）做的是同一个动作，两个入口隔着半屏反而让人犹豫点哪个。
      */
     onOpenSettings?: () => void;
-    /**
-     * 侧栏自己的收起 / 展开按钮（头部那颗）。
-     *
-     * `false` 用于**宿主已经有自己的开关**的情形（如工作台的标题栏左端那颗）：
-     * 两个入口做同一件事、还挨得很近，用户会分不清哪个在管什么。
-     * `onToggle` 仍需传 —— 它还是 `⌘B` 与空态里的「展开侧栏」要用的。
-     */
-    showToggle?: boolean;
     /**
      * 宽度归谁管。
      *
@@ -200,7 +191,7 @@ export function Sidebar({
                 {/* 头：**只留动作**（用户 2026-11-24：「diy」「容器对话」两个字符串删掉，新建入口放到外面）。
                     品牌名和副标题每轮都在、却从不提供任何信息；房间名在下面的树里已经高亮了。
                     新建项目从「项目」小标题那行搬到这 —— 它是侧栏级动作，不该长在某个分组里。 */}
-                {(expanded || showToggle || onCycleNavMode !== undefined) && (
+                {(expanded || onCycleNavMode !== undefined) && (
                     <div className={`flex items-center border-b border-sidebar-border py-2 ${expanded ? 'gap-2 px-3' : 'flex-col justify-center gap-0.5 px-0.5'}`}>
                         {expanded && (
                             <Button
@@ -226,21 +217,8 @@ export function Sidebar({
                                     <PinIcon className="size-4" />
                                 </Button>
                             )}
-                            {showToggle && !hoverable && (
-                                <Button
-                                    variant="ghost"
-                                    size="icon-xs"
-                                    onClick={onToggle}
-                                    title={expanded ? '收起侧栏（⌘B）' : '展开侧栏（⌘B）'}
-                                    className="text-muted-foreground"
-                                >
-                                    {expanded ? (
-                                        <PanelLeftClose className="size-4" />
-                                    ) : (
-                                        <PanelLeftOpen className="size-4" />
-                                    )}
-                                </Button>
-                            )}
+                            {/* u72：上边栏的收缩/展开按钮已删（与边缘小把手 EdgeHandle 冲突，
+                                收起/展开归把手与 ⌘B） */}
                         </div>
                     </div>
                 )}
@@ -293,6 +271,9 @@ export function Sidebar({
                 side="left"
                 storageKey="sidebar"
                 data-agent-id="sidebar.handle"
+                // u80：悬浮展开态（hover-float）下 aside 只占 rail 宽，展开面板是 absolute 浮出来的；
+                // 把手要跟着面板右缘跑，不能停在 rail 边上（否则看起来钉死在固定位置）
+                style={float ? { right: SIDEBAR_RAIL_W - sideWidth } : undefined}
                 expanded={expanded}
                 onToggle={() => {
                     if (hoverable) setHovered((value) => !value);

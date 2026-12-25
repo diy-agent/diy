@@ -406,6 +406,12 @@ function DockedAssistant({ openSignal }: { openSignal: number }): React.JSX.Elem
         };
     }, [hoverable, hovered, ballOpen]);
 
+    // u70：固定态收起时彻底不占窄栏（彻底消失，通过头像球拉起）；
+    // 只有浮动面板态（hover-float）才保留 28px 窄栏占位防遮挡。
+    if (!hoverable && !expanded) {
+        return <FloatingAvatarBall expanded={false} onToggle={toggleFromBall} />;
+    }
+
     return (
         <>
             <aside
@@ -430,7 +436,7 @@ function DockedAssistant({ openSignal }: { openSignal: number }): React.JSX.Elem
                     // ui-token-ok: 固定态展开/收起与左侧导航栏同一套宽度过渡（Sidebar 的 transition-[width]）
                     !hoverable && !resizing && 'transition-[width] duration-200',
                 )}
-                style={{ width: hoverable ? ASSISTANT_RAIL_W : panelWidth }}
+                style={{ width: hoverable ? ASSISTANT_RAIL_W : width }}
             >
                 <div
                     data-docked-panel

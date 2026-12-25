@@ -1,14 +1,15 @@
 // model-chip.tsx —— 聊天页输入框底栏的模型 / 推理强度入口（可复用，纯 props）。
 //
-// 从 entity-chat 的 BotConfigChip 抽离：两枚 chip（模型名 + effort），
-// 模型 chip → ModelSelectPanel（搜索表格）；effort chip → 弹窗（EffortButtons + 提示 + 附加入口）。
+// 从 entity-chat 的 BotConfigChip 抽离：2026-12-24 u66 起**合成一枚 chip** ——
+// 模型名为主、effort 值作角标小 label；点开 ModelSelectPanel（搜索表格），
+// 推理强度（EffortButtons + 提示 + 附加入口）挪到模型面板里配置。
 // entity-chat 与 demo 共用这一份，避免为 demo 重写简化版。
 
 import { ArrowLeft, ArrowRight, ChevronRight } from 'lucide-react';
 import * as React from 'react';
 import type { ReactNode } from 'react';
 
-import { Button, Dialog, DialogContent, DialogHeader, DialogTitle } from '@diy-agent/ui-shadcn';
+import { Button } from '@diy-agent/ui-shadcn';
 
 import { EffortButtons } from './model';
 import { ModelSelectPanel } from './model-select';
@@ -16,8 +17,10 @@ import type { ModelSelectOption } from './model-table';
 
 // ui-token-ok: 与 entity-chat 原 BotConfigChip 字号一致（10px 小 chip）
 const CHIP_TEXT = 'text-[10px]';
-// ui-token-ok: 与 entity-chat 原 BotConfigChip 宽度一致（240px 截断）
-const CHIP_MAX_W = 'max-w-[240px]';
+// ui-token-ok: 模型名按「前 8 后 8」中间隐藏，宽度上限留 8px 余量给角标（u74）
+const CHIP_MAX_W = 'max-w-[160px]';
+// u74：模型名太长 —— 前 8 后 8 字符、中间省略（而不是 32 字符宽截断）
+const MODEL_LABEL_MAX = 17;
 // ui-token-ok: 与 entity-chat 原 BotConfigChip 错误文案宽度一致（120px）
 const ERR_MAX_W = 'max-w-[120px]';
 // ui-token-ok: 与 entity-chat 原 BotConfigChip effort 提示字号一致（11px）
@@ -193,24 +196,49 @@ export function ModelConfigChip(props: ModelConfigChipProps): ReactNode {
         error,
     } = props;
     const [modelOpen, setModelOpen] = React.useState(false);
-    const [effortOpen, setEffortOpen] = React.useState(false);
     const effortLabel = effort === '' ? '缺省' : effort;
+    // u74：缺省也要有角标（否则第一层按钮上看不出 effort 状态）；缺省用淡色，设了值用主色
+    const effortBadge = (
+        <span
+            data-effort-badge
+            data-effort-default={effort === '' ? 'true' : undefined}
+            className={`pointer-events-none absolute -top-1.5 -right-1.5 rounded-sm px-0.5 font-mono ${CHIP_TEXT} leading-tight ${
+                effort === ''
+                    ? 'bg-muted text-muted-foreground'
+                    : 'bg-primary text-primary-foreground'
+            }`}
+        >
+            {effortLabel}
+        </span>
+    );
+    const effortSection = (
+        <div className="rounded-xl border border-border bg-muted/30 p-3" data-effort-config>
+            <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-muted-foreground">
+                    {`推理强度 · ${effortTitle ?? '机器人'}`}
+                </span>
+                <span className="text-xs text-muted-foreground/70">{effortLabel}</span>
+            </div>
+            <div className="mt-1.5">
+                <EffortButtons value={effort} efforts={efforts} busy={busy} onChange={onChangeEffort} />
+            </div>
+            <p className={`mt-1.5 ${HINT_TEXT} text-muted-foreground`}>
+                {effortHint ?? '「缺省」= 不指定，交给模型/服务商。'}
+            </p>
+            {error === undefined ? null : <p className={`${HINT_TEXT} text-destructive`}>{error}</p>}
+            {effortFooter}
+        </div>
+    );
     return (
         <>
             <div className={`flex items-center gap-1 ${props.className ?? ''}`}>
                 <button
                     onClick={() => setModelOpen(true)}
-                    title={modelTitle ?? `模型：${modelLabel} · 点击直接选`}
-                    className={`flex ${CHIP_MAX_W} items-center rounded-md border px-1.5 py-0.5 font-mono ${CHIP_TEXT} text-muted-foreground hover:bg-muted`}
+                    title={`${modelTitle ?? `模型：${modelLabel} · 点击直接选`} · 推理强度：${effortLabel}`}
+                    className={`relative flex ${CHIP_MAX_W} items-center rounded-md border px-1.5 py-0.5 font-mono ${CHIP_TEXT} text-muted-foreground hover:bg-muted`}
                 >
-                    <span className="truncate">{middleTruncate(modelLabel, 32)}</span>
-                </button>
-                <button
-                    onClick={() => setEffortOpen(true)}
-                    title={`推理强度：${effortLabel} · 点击切换`}
-                    className={`flex items-center rounded-md border px-1.5 py-0.5 font-mono ${CHIP_TEXT} text-muted-foreground hover:bg-muted`}
-                >
-                    <span>{effortLabel}</span>
+                    <span className="truncate">{middleTruncate(modelLabel, MODEL_LABEL_MAX)}</span>
+                    {effortBadge}
                 </button>
                 {error === undefined ? null : (
                     <span className={`${ERR_MAX_W} truncate ${CHIP_TEXT} text-destructive`} title={error}>
@@ -223,7 +251,12 @@ export function ModelConfigChip(props: ModelConfigChipProps): ReactNode {
                 <ModelSelectPanel
                     options={options}
                     current={modelValue}
-                    {...(modelPanelHeader === undefined ? {} : { header: modelPanelHeader })}
+                    header={
+                        <>
+                            {modelPanelHeader}
+                            {effortSection}
+                        </>
+                    }
                     {...(onToggleModelEnabled === undefined ? {} : { onToggleEnabled: onToggleModelEnabled })}
                     onPick={(key) => {
                         setModelOpen(false);
@@ -231,34 +264,6 @@ export function ModelConfigChip(props: ModelConfigChipProps): ReactNode {
                     }}
                     onClose={() => setModelOpen(false)}
                 />
-            ) : null}
-
-            {effortOpen ? (
-                <Dialog
-                    open
-                    onOpenChange={(next) => {
-                        if (!next) setEffortOpen(false);
-                    }}
-                >
-                    <DialogContent className="sm:max-w-md">
-                        <DialogHeader>
-                            <DialogTitle>{`推理强度 · ${effortTitle ?? '机器人'}`}</DialogTitle>
-                        </DialogHeader>
-                        <div className="space-y-3 text-xs">
-                            <p className={`${HINT_TEXT} text-muted-foreground`}>
-                                {effortHint ?? '「缺省」= 不指定，交给模型/服务商。'}
-                            </p>
-                            {error === undefined ? null : <p className={`${HINT_TEXT} text-destructive`}>{error}</p>}
-                            <EffortButtons
-                                value={effort}
-                                efforts={efforts}
-                                busy={busy}
-                                onChange={(value) => onChangeEffort(value)}
-                            />
-                            {effortFooter}
-                        </div>
-                    </DialogContent>
-                </Dialog>
             ) : null}
         </>
     );

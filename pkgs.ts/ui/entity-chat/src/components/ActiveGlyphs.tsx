@@ -120,7 +120,7 @@ export function ActiveJobsGlyph() {
             icon={<SquareTerminal className="size-3.5" />}
             label="后台任务"
             count={count}
-            title={count === 0 ? '没有后台任务在跑' : `${count} 个后台任务在跑（本实例全部，点击看全部）`}
+            title={count === 0 ? '没有后台任务在跑（点击打开面板，可按当前 / 全部会话过滤）' : `${count} 个后台任务在跑（点击打开面板，可按当前 / 全部会话过滤）`}
         />
     );
 }

@@ -10,8 +10,6 @@
 import { useChats } from '../store';
 import { BotConfigChip } from './BotConfigChip';
 import { ContextPanel } from './ContextPanel';
-import { CostChip } from './CostChip';
-import { JobsChip } from './JobsChip';
 import type { Chat } from '../model';
 
 export function ComposerBar({
@@ -39,13 +37,14 @@ export function ComposerBar({
             {/* 底栏原来有枚「执行链」按钮（u28）：弹一个小树看这一轮怎么跑的。
                 2026-12-11 用户：「顺便把『执行链』这个按钮删掉」—— 区域 tab「执行」就是
                 同一份数据（而且能排序、能看详情），底栏这枚是重复入口，白占一格。 */}
-            <CostChip chat={chat} />
+            {/* u68：原底栏花费 chip 与标题栏金额合并为多 tab 面板（CostPanel，当前会话 / 全部会话 / 全局助手）。 */}
             <BotConfigChip
                 chat={chat}
                 onManageRoles={onManageRoles}
                 {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
             />
-            <JobsChip />
+            {/* u67：底栏「后台任务」chip 与标题栏那颗合并成标题栏唯一入口（JobsPanel，可按当前/全部会话过滤）——
+                这里不再重复画一份。 */}
             {/* 「全部停止」已删（2026-12-15 用户：chat 已消除，暂时不要这个概念）——
                 停止仍走各自那一轮底行的单停。 */}
         </div>
