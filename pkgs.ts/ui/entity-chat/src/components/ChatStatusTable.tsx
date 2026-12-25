@@ -25,29 +25,17 @@ import {
     markRead,
     useBrokenOf,
     usePendingAskOf,
+    useChatStatusCounts,
     useChats,
     useRunningOf,
     useUnreadByChat,
     useUnreadOf,
 } from '../store';
+import { STATUS_KINDS } from './ChatStatusChips';
 import { retryRows, useBotRows } from '../bots';
 
 type Filter = 'all' | 'asking' | 'attention' | 'running' | 'unread';
 
-const _KINDS: ReadonlyArray<{ key: Exclude<Filter, 'all'>; sym: string; label: string; on: string }> = [
-    { key: 'asking', sym: '?', label: '等你回答', on: 'text-sky-400' },
-    { key: 'attention', sym: '!', label: '上一轮出错', on: 'text-destructive' },
-    { key: 'running', sym: '▶', label: '在跑', on: 'text-emerald-400' },
-    { key: 'unread', sym: '●', label: '有未读', on: 'text-blue-400' },
-];
-
-const FILTERS: ReadonlyArray<{ id: Filter; label: string; sym?: string }> = [
-    { id: 'all', label: '全部' },
-    { id: 'asking', label: '等你回答', sym: '?' },
-    { id: 'attention', label: '上一轮出错', sym: '!' },
-    { id: 'running', label: '在跑', sym: '▶' },
-    { id: 'unread', label: '有未读', sym: '●' },
-];
 
 /** 一个房间在这一类上的「有几件事」——四列与标题栏同构 */
 function ChatRow({ chatId, checked, onCheck }: { chatId: string; checked: boolean; onCheck: (on: boolean) => void }) {
@@ -87,6 +75,7 @@ export function ChatStatusBoard() {
     const chats = useChats();
     const unread = useUnreadByChat();
     const { rows, loaded, reload } = useBotRows(true);
+    const counts = useChatStatusCounts();
     const [filter, setFilter] = React.useState<Filter>('all');
     const [checked, setChecked] = React.useState<ReadonlySet<string>>(new Set());
     const [busy, setBusy] = React.useState(false);
@@ -173,72 +162,48 @@ export function ChatStatusBoard() {
     // 关闭按钮由 page 自己不需要，离开这一页就是导航走。
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
                 <span className="text-sm font-medium">所有房间</span>
                 <span className="text-xs text-muted-foreground">{loaded ? `${shown.length} 个房间` : '正在读…'}</span>
-                <div className="ml-2 flex items-center gap-1">
-                    {FILTERS.map((item) => (
-                        <Button
-                            key={item.id}
-                            variant={filter === item.id ? 'secondary' : 'ghost'}
-                            size="xs"
-                            onClick={() => {
-                                setFilter(item.id);
-                                setChecked(new Set());
-                                setNote(null);
-                            }}
-                        >
-                            {item.sym === undefined ? null : (
-                                <span className={item.id === filter ? '' : 'opacity-70'}>{item.sym}</span>
-                            )}
-                            {item.label}
-                        </Button>
-                    ))}
+                <div className="ml-2 flex flex-wrap items-center gap-1" data-status-filters>
+                    <Button
+                        variant={filter === 'all' ? 'secondary' : 'ghost'}
+                        size="xs"
+                        onClick={() => {
+                            setFilter('all');
+                            setChecked(new Set());
+                            setNote(null);
+                        }}
+                    >
+                        全部
+                    </Button>
+                    {STATUS_KINDS.map((kind) => {
+                        const Icon = kind.icon;
+                        const count = counts[kind.key];
+                        return (
+                            <Button
+                                key={kind.key}
+                                variant={filter === kind.key ? 'secondary' : 'ghost'}
+                                size="xs"
+                                onClick={() => {
+                                    setFilter(kind.key);
+                                    setChecked(new Set());
+                                    setNote(null);
+                                }}
+                            >
+                                <Icon
+                                    className={`size-3.5 ${count > 0 ? kind.tone : 'text-muted-foreground/60'}`}
+                                    aria-hidden
+                                />
+                                {kind.label}
+                                <span className="tabular-nums text-muted-foreground">{count} 个房间</span>
+                            </Button>
+                        );
+                    })}
                 </div>
-                <span className="ml-auto" />
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2 border-b px-4 py-1 text-xs text-muted-foreground">
-                <Checkbox
-                    checked={shown.length > 0 && selected.length === shown.length}
-                    onCheckedChange={(next) => checkAll(next === true)}
-                    aria-label="全选"
-                />
-                <span className="w-8 text-center">?</span>
-                <span className="w-8 text-center">!</span>
-                <span className="w-8 text-center">▶</span>
-                <span className="w-8 text-center">●</span>
-                <span className="ml-auto">{selected.length === 0 ? '' : `已选 ${selected.length}`}</span>
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto">
-                {!loaded ? (
-                    <p className="px-4 py-6 text-xs text-muted-foreground">正在读…</p>
-                ) : shown.length === 0 ? (
-                    <p className="px-4 py-6 text-xs text-muted-foreground">
-                        {filter === 'all' ? '还没有房间' : '这一类现在没有房间'}
-                    </p>
-                ) : (
-                    shown.map((chat) => (
-                        <ChatRow
-                            key={chat.id}
-                            chatId={chat.id}
-                            checked={checked.has(chat.id)}
-                            onCheck={(on) => toggle(chat.id, on)}
-                        />
-                    ))
-                )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2 border-t px-4 py-2">
-                {note === null ? (
-                    <span className="text-xs text-muted-foreground">
-                        {allLabel === null ? '在"等你回答 / 上一轮出错 / 有未读"这几档下有批量动作' : ''}
-                    </span>
-                ) : (
-                    <span className="text-xs text-muted-foreground">{note}</span>
-                )}
+                {/* u79：批量动作从底栏挪到上面（列表很长时底栏太远） */}
                 <div className="ml-auto flex items-center gap-2">
+                    {note === null ? null : <span className="text-xs text-muted-foreground">{note}</span>}
                     {allLabel === null ? null : (
                         <Button
                             variant="ghost"
@@ -262,6 +227,43 @@ export function ChatStatusBoard() {
                     )}
                 </div>
             </div>
+
+            <div className="flex shrink-0 items-center gap-2 border-b px-4 py-1 text-xs text-muted-foreground">
+                <Checkbox
+                    checked={shown.length > 0 && selected.length === shown.length}
+                    onCheckedChange={(next) => checkAll(next === true)}
+                    aria-label="全选"
+                />
+                {STATUS_KINDS.map((kind) => {
+                    const Icon = kind.icon;
+                    return (
+                        <span key={kind.key} className="flex w-8 justify-center" title={kind.label}>
+                            <Icon className="size-3.5" aria-label={kind.label} />
+                        </span>
+                    );
+                })}
+                <span className="ml-auto">{selected.length === 0 ? '' : `已选 ${selected.length}`}</span>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                {!loaded ? (
+                    <p className="px-4 py-6 text-xs text-muted-foreground">正在读…</p>
+                ) : shown.length === 0 ? (
+                    <p className="px-4 py-6 text-xs text-muted-foreground">
+                        {filter === 'all' ? '还没有房间' : '这一类现在没有房间'}
+                    </p>
+                ) : (
+                    shown.map((chat) => (
+                        <ChatRow
+                            key={chat.id}
+                            chatId={chat.id}
+                            checked={checked.has(chat.id)}
+                            onCheck={(on) => toggle(chat.id, on)}
+                        />
+                    ))
+                )}
+            </div>
+
         </div>
     );
 }

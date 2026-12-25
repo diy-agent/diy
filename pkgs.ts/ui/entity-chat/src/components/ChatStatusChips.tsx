@@ -25,7 +25,7 @@ import { StatusMotionMark, useStatusMotion } from '../statusMotion';
 import { useChatStatusCounts, type ChatStatusKind } from '../store';
 import { PendingAskBadge, UnreadBadge } from './StatusBadges';
 
-interface Kind {
+export interface StatusKind {
     key: ChatStatusKind;
     icon: typeof CircleAlert;
     label: string;
@@ -33,7 +33,7 @@ interface Kind {
     tone: string;
 }
 
-const KINDS: readonly Kind[] = [
+export const STATUS_KINDS: readonly StatusKind[] = [
     { key: 'asking', icon: CircleHelp, label: '等你回答', tone: 'text-sky-500' },
     { key: 'attention', icon: CircleAlert, label: '上一轮出错', tone: 'text-destructive' },
     { key: 'running', icon: Play, label: '在跑', tone: 'text-emerald-500' },
@@ -90,7 +90,7 @@ export function ChatStatusChips({ onOpenAll }: { onOpenAll?: () => void } = {}) 
                 </span>
             </PopoverTrigger>
             <PopoverContent side="bottom" align="end" aria-label="房间状态汇总" className="w-64 p-1">
-                {KINDS.map((kind) => {
+                {STATUS_KINDS.map((kind) => {
                     const count = counts[kind.key];
                     const Icon = kind.icon;
                     const live = count > 0;

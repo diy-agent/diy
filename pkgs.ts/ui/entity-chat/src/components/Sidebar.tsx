@@ -271,6 +271,9 @@ export function Sidebar({
                 side="left"
                 storageKey="sidebar"
                 data-agent-id="sidebar.handle"
+                // u80：悬浮展开态（hover-float）下 aside 只占 rail 宽，展开面板是 absolute 浮出来的；
+                // 把手要跟着面板右缘跑，不能停在 rail 边上（否则看起来钉死在固定位置）
+                style={float ? { right: SIDEBAR_RAIL_W - sideWidth } : undefined}
                 expanded={expanded}
                 onToggle={() => {
                     if (hoverable) setHovered((value) => !value);
