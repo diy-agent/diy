@@ -272,6 +272,66 @@ describe('readCostAnalysis 端到端', () => {
         expect(chatV2.requests[1]?.appVersion).toBe('v1');
     });
 
+    it('异步 db 端口（store.db = AsyncDbWriter）下 prefix_verdict 列仍被读到 —— PRAGMA 探测必须 await', async () => {
+        // 2026-12-25 事故：`PRAGMA table_info(...).all() as Array<…>` 在异步 db 下 .all() 是 Promise，
+        // `.some` 抛错被 catch 吞成 false → prefix_verdict 列从来没被 SELECT → known-reset 被判 self。
+        home = mkdtempSync(join(tmpdir(), 'diy2-cost-asyncdb-'));
+        const db = new DatabaseSync(':memory:');
+        db.exec(`CREATE TABLE agent_turn_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
+            step INTEGER, kind TEXT, model_key TEXT, input_tokens INTEGER, output_tokens INTEGER,
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
+            status TEXT, finish_reason TEXT, at INTEGER, app_version TEXT, prefix_verdict TEXT
+        )`);
+        const t0 = 1797580000000;
+        db.prepare(
+            'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, prefix_verdict) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        ).run(
+            'c1',
+            'b1',
+            1,
+            't1',
+            0,
+            'main',
+            null,
+            1000,
+            100,
+            0,
+            0,
+            0.01,
+            100,
+            'ok',
+            'stop',
+            t0,
+            JSON.stringify({ kind: 'known-reset', reason: 'uncontrolled-change · 前缀预检未过' }),
+        );
+        // 只是把同步端口包成异步端口：.all()/.get() 返回 Promise（与生产 store.db 同形）
+        const asyncDb = {
+            prepare(sql: string) {
+                const st = db.prepare(sql);
+                return {
+                    get: async (...params: unknown[]) => st.get(...(params as never[])),
+                    all: async (...params: unknown[]) => st.all(...(params as never[])),
+                };
+            },
+            close: async () => {},
+        };
+        const chat = await readCostAnalysis({
+            pricing,
+            db: asyncDb as never,
+            home,
+            scope: 'chat',
+            chatId: 'c1',
+            env: {} as NodeJS.ProcessEnv,
+        });
+        // 没有任何 resets 记录；known-reset 只能来自 prefix_verdict 列
+        expect(chat.requests[0]?.attr).toBe('known-reset');
+        expect(chat.requests[0]?.cmpState).toBe('known-reset');
+        expect(chat.requests[0]?.knownReset).toContain('前缀预检未过');
+    });
+
     it('版本维度 byVersion：按 app_version 聚合（当前版本置顶、没请求也占 0 次一行、未记录归 null）', async () => {
         home = mkdtempSync(join(tmpdir(), 'diy2-cost-version-'));
         const db = new DatabaseSync(':memory:');

@@ -2337,7 +2337,7 @@ export class TurnEngine {
                              * 发前预检未过（u10）：这份请求字节**根本没发出去**（fetch 出口拦的），
                              * 没有产出要重放；旧前缀已破 ⇒ 压 0 轮换段 + 记一条换段（白名单）再重发。
                              */
-                            this.deps.journal?.step({
+                            await this.deps.journal?.step({
                                 turn: turn.turn,
                                 turnId: turn.turnId,
                                 step: 'prefix-break',

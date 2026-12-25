@@ -18,7 +18,7 @@ import type { JournalKind } from '@diy-agent/work-contracts';
 export type JournalKindList = readonly [JournalKind, ...JournalKind[]];
 
 export function journalTool(
-    onJournal: (input: { kind: JournalKind; text: string; requirement?: string }) => void,
+    onJournal: (input: { kind: JournalKind; text: string; requirement?: string }) => void | Promise<void>,
     kinds: JournalKindList,
 ) {
     return tool({
@@ -35,7 +35,7 @@ export function journalTool(
             requirement: z.string().optional().describe('可选：这条日志属于哪条需求（账本条目的 id）'),
         }),
         execute: async ({ kind, text, requirement }) => {
-            onJournal({ kind, text, ...(requirement === undefined || requirement === '' ? {} : { requirement }) });
+            await onJournal({ kind, text, ...(requirement === undefined || requirement === '' ? {} : { requirement }) });
             return { ok: true };
         },
     });

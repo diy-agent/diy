@@ -98,8 +98,8 @@ export class ChannelServerBinding extends ServerBindingCore implements ServerBin
       // Client 请求分配 streamId，从 msg.method 获取方法名
       const mode = this._modeOf(msg.method!);
       if (mode === 'server') this._startServerStream(msg);
-      else if (mode === 'client') this._startClientStream(msg);
-      else if (mode === 'bidi') this._startBidiStream(msg);
+      else if (mode === 'client') void this._startClientStream(msg);
+      else if (mode === 'bidi') void this._startBidiStream(msg);
       else {
         // 未知方法/模式不匹配：必须回错误，否则未设 timeout 的客户端永久 pending
         // （对齐 http 侧的 UNIMPLEMENTED，review P2）
@@ -199,7 +199,7 @@ export class ChannelServerBinding extends ServerBindingCore implements ServerBin
     });
     this._send({ type: 'call', id: msg.id, stream: streamId });
 
-    (async () => {
+    void (async () => {
       try {
         gen = fn(msg.params, ctrl.signal);
         for await (const value of gen) {
