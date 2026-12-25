@@ -34,7 +34,8 @@ export const migration: Migration = {
         return (
             hasColumn(rt, 'work_projects', 'work_spec_id') &&
             hasColumn(rt, 'work_tasks', 'flow_id') &&
-            hasColumn(rt, 'work_tasks', 'approval_mode')
+            hasColumn(rt, 'work_tasks', 'approval_mode') &&
+            hasColumn(rt, 'work_batches', 'closed_reason')
         );
     },
     up: (rt) => {
@@ -47,6 +48,10 @@ export const migration: Migration = {
             }
             if (rt.hasTable('work_tasks') && !rt.columns('work_tasks').has('approval_mode')) {
                 rt.db.exec('ALTER TABLE work_tasks ADD COLUMN approval_mode TEXT');
+            }
+            // 收批原因：'accept'（人验收）/ 'cancel'（取消）—— restore 只允许恢复取消的批
+            if (rt.hasTable('work_batches') && !rt.columns('work_batches').has('closed_reason')) {
+                rt.db.exec('ALTER TABLE work_batches ADD COLUMN closed_reason TEXT');
             }
             rt.db.exec(`
                 CREATE TABLE IF NOT EXISTS work_flow_events (

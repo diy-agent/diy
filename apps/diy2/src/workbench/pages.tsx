@@ -632,7 +632,7 @@ function WorkflowBar({
                 <button
                     type="button"
                     onClick={() => toggle('__assess__')}
-                    title="待评估的批（换流 / 模板改版后）"
+                    title="待评估的批：换流 / 改模板 / 启用工作后，要先给批选一个阶段"
                     className={`rounded-md border px-1.5 py-0.5 ${
                         active === '__assess__'
                             ? 'border-foreground/30 bg-foreground/10 text-foreground'

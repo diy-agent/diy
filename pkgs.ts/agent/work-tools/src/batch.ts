@@ -293,7 +293,15 @@ export function batchTools(host: RequirementHost): ToolSet {
                     if (input.batch === undefined || input.batch === '') throw new Error('restore 要给 batch：恢复哪一批');
                     const current = await batchOr(input.batch);
                     if (current.status !== 'closed') throw new Error(`批 ${current.id} 还没取消（只有取消的批可以恢复）`);
-                    const restored = await host.store.saveBatch({ taskId: host.taskId, id: current.id, closedAt: null });
+                    if (current.closedReason === 'accept') {
+                        throw new Error(`批 ${current.id} 已经验收收口了，不能恢复（只有取消的批可以恢复）`);
+                    }
+                    const restored = await host.store.saveBatch({
+                        taskId: host.taskId,
+                        id: current.id,
+                        closedAt: null,
+                        closedReason: null,
+                    });
                     return after(restored, '已恢复（未关闭）');
                 }
 
@@ -304,6 +312,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                     taskId: host.taskId,
                     id: current.id,
                     closedAt: Date.now(),
+                    closedReason: 'cancel',
                 });
                 return after(closed, '这批已取消');
             },

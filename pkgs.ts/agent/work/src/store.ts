@@ -232,7 +232,11 @@ export interface BatchRecord {
     updatedAt: number;
     /** 收批时刻；`null` = 还开着 */
     closedAt: number | null;
+    /** 收批原因：accept = 验收收口（人点验收 / 自动挡 accept）；cancel = 取消（可 restore）；null = 开着 / 旧数据 */
+    closedReason: BatchCloseReason | null;
 }
+
+export type BatchCloseReason = 'accept' | 'cancel';
 
 /**
  * 写一批：`id` 不给 = 开新的一批（由 counters 发号）；给了 = 改已有的（键不存在就报错）。
@@ -252,6 +256,7 @@ export interface BatchInput {
     /** 整列替换；空项（三字段全空）会被丢掉 */
     git?: readonly BatchGitInput[];
     closedAt?: number | null;
+    closedReason?: BatchCloseReason | null;
     createdAt?: number;
 }
 
@@ -553,6 +558,9 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
     const readBatchRow = (row: Record<string, unknown>, statusOf: ReadonlyMap<string, RequirementStatus>): BatchRecord => {
         const requirements = parseBatchRequirements(row['requirements']);
         const closedAt = row['closed_at'] === null || row['closed_at'] === undefined ? null : Number(row['closed_at']);
+        const rawReason = row['closed_reason'];
+        const closedReason: BatchCloseReason | null =
+            rawReason === 'accept' || rawReason === 'cancel' ? rawReason : null;
         const createdAt = Number(row['created_at']);
         return {
             taskId: String(row['task_id']),
@@ -568,6 +576,7 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             createdAt,
             updatedAt: Number(row['updated_at'] ?? createdAt),
             closedAt,
+            closedReason,
         };
     };
 
@@ -619,6 +628,9 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
                 : normalizeRequirements(input.taskId, input.requirements);
         // 落库只记 closed_at（null = 开着）；展示态在读出时派生。改 closedAt = 收 / 恢复。
         const closedAt = input.closedAt !== undefined ? input.closedAt : previous?.closedAt ?? null;
+        // 收批原因：开着（closedAt=null）不记；恢复时不删原因（保持与 closedAt 同进同退）
+        const closedReason =
+            closedAt === null ? null : input.closedReason !== undefined ? input.closedReason : previous?.closedReason ?? null;
         const flow = input.flow === undefined ? previous?.flow ?? null : input.flow;
         const record: BatchRecord = {
             taskId: input.taskId,
@@ -634,12 +646,13 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             createdAt: previous?.createdAt ?? input.createdAt ?? now,
             updatedAt: now,
             closedAt,
+            closedReason,
         };
         db.prepare(
-            'INSERT INTO work_batches (task_id, id, title, flow, requirements, plan, todos, git, notes, status, created_at, closed_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO work_batches (task_id, id, title, flow, requirements, plan, todos, git, notes, status, created_at, closed_at, closed_reason, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 'ON CONFLICT(task_id, id) DO UPDATE SET title=?, flow=?, requirements=?, plan=?, todos=?, ' +
-                'git=?, notes=?, status=?, closed_at=?, updated_at=?',
+                'git=?, notes=?, status=?, closed_at=?, closed_reason=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
@@ -653,6 +666,7 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             record.closedAt === null ? 'open' : 'closed',
             record.createdAt,
             record.closedAt,
+            record.closedReason,
             record.updatedAt,
             record.title,
             record.flow === null ? null : JSON.stringify(record.flow),
@@ -663,6 +677,7 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             JSON.stringify(record.notes),
             record.closedAt === null ? 'open' : 'closed',
             record.closedAt,
+            record.closedReason,
             record.updatedAt,
         );
         notifyLedger(input.taskId);
@@ -722,7 +737,7 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             writeRequirement({ ...requirement, status: 'closed' });
             closed.push(requirementId);
         }
-        const next = writeBatch({ taskId, id: batch.id, closedAt: Date.now() });
+        const next = writeBatch({ taskId, id: batch.id, closedAt: Date.now(), closedReason: 'accept' });
         return { batch: next, closed };
     };
 

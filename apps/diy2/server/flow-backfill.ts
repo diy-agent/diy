@@ -115,9 +115,16 @@ export async function backfillFlowTaskLevel(
             if (flowId !== null) {
                 result.tasksWithFlow += 1;
                 await db.prepare('UPDATE work_tasks SET flow_id = ? WHERE id = ? AND flow_id IS NULL').run(flowId, taskId);
-                // 项目的工作规范跟 task 的 flow 走（含该流的第一个规范；没有则默认规范）
+                // 项目的工作规范跟 task 的 flow 走：优先按旧 flow 的 scope（工作形式）对同名规范；
+                // 对不上再找包含该流的第一个规范；都没有则默认规范
                 const projectId = String(task['project'] ?? '');
-                const specId = catalog.specs.find((spec) => spec.flows.includes(flowId))?.id ?? defaultSpec;
+                const legacyScope = legacyRaw?.flows.find((item) => item.id === flowId)?.scope;
+                const scopeSpec =
+                    typeof legacyScope === 'string'
+                        ? catalog.specs.find((spec) => spec.id === legacyScope && spec.flows.includes(flowId))
+                        : undefined;
+                const specId =
+                    scopeSpec?.id ?? catalog.specs.find((spec) => spec.flows.includes(flowId))?.id ?? defaultSpec;
                 if (specId !== null && projectSpecById.get(projectId) === null) {
                     projectSpecById.set(projectId, specId);
                     await db
@@ -135,23 +142,30 @@ export async function backfillFlowTaskLevel(
                         .run(null, taskId, String(row['id']));
                     continue;
                 }
-                const mapped = typeof row['type'] === 'string' && row['type'] !== '' ? typeMap.get(row['type']) ?? null : null;
-                const terminal = row['closed_at'] !== null;
                 const alreadyNew = newShapeCurrentOf(row['flow']);
-                let current: string | null;
-                if (alreadyNew !== undefined) {
-                    current = alreadyNew; // 已经是 { current } 形状：原样保留（不拿旧打勾逻辑覆盖）
-                } else if (!terminal && mapped !== null && mapped !== flowDef.id) {
-                    current = ASSESS_STAGE; // 异流在办批 → 待评估
+                if (alreadyNew !== undefined) continue; // 已经是 { current } 形状（含 exempt）：原样保留
+                const type = typeof row['type'] === 'string' ? row['type'] : '';
+                const mapped = type === '' ? null : typeMap.get(type) ?? null;
+                const terminal = row['closed_at'] !== null;
+                let flowJson: string;
+                if (type === 'chat') {
+                    // 旧 chat 批（普通聊天，不属流程）：不参与 flow，不拿任务流的第一步套它
+                    flowJson = JSON.stringify({ current: null, exempt: true });
                 } else {
-                    const steps = legacyStateOf(row['flow']) ?? {};
-                    current =
-                        flowDef.steps.find((step) => steps[step.id]?.done !== true && steps[step.id]?.skipped !== true)?.id ??
-                        null;
+                    let current: string | null;
+                    if (!terminal && mapped !== null && mapped !== flowDef.id) {
+                        current = ASSESS_STAGE; // 异流在办批 → 待评估
+                    } else {
+                        const steps = legacyStateOf(row['flow']) ?? {};
+                        current =
+                            flowDef.steps.find((step) => steps[step.id]?.done !== true && steps[step.id]?.skipped !== true)?.id ??
+                            null;
+                    }
+                    flowJson = JSON.stringify({ current });
                 }
                 await db
                     .prepare('UPDATE work_batches SET flow = ? WHERE task_id = ? AND id = ?')
-                    .run(JSON.stringify({ current }), taskId, String(row['id']));
+                    .run(flowJson, taskId, String(row['id']));
             }
         }
         // 没被任何 task 推到的项目：默认演示规范

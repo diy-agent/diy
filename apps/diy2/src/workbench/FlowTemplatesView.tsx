@@ -209,7 +209,7 @@ export function FlowTemplatesView(): React.JSX.Element {
         }
         run(
             diy2.flows.saveFlow(payload),
-            creatingFlow ? '已新建工作流' : '已保存工作流（阶段结构变了 → 在办批转待评估）',
+            creatingFlow ? '已新建工作流' : '已保存工作流',
             (next) => {
                 const saved = next.flows.find((flow) => flow.name === flowName.trim()) ?? next.flows.find((flow) => flow.id === flowId);
                 if (saved !== undefined) {
