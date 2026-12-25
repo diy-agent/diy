@@ -10,7 +10,10 @@ import {
     contextUpdatesFromEnv,
     docsChangePolicy,
     journalChangePolicy,
+    mountsChangePolicy,
+    recordFieldsChangePolicy,
     requirementsChangePolicy,
+    scalarChangePolicy,
 } from '../src/context-change-policies';
 import { createChatContext } from '../src/system-context';
 import { clearWatchCache } from '../src/watch-cache';
@@ -97,14 +100,28 @@ describe('journalChangePolicy（u34 lab）', () => {
         expect(contextUpdatesFromEnv({ DIY_CONTEXT_UPDATES: '1' })).toBe(true);
     });
 
-    it('策略表包含第一批五个单元', () => {
-        expect([...chatChangePolicies().keys()].sort()).toEqual([
+    it('策略表覆盖除 self 外的全部单元（第一批 + 第二批）', () => {
+        const keys = [...chatChangePolicies().keys()].sort();
+        expect(keys).toEqual([
             'agent_md_chain',
+            'api',
             'batches',
+            'chat',
+            'cwd',
+            'dirs',
+            'diy',
             'docs',
+            'guard',
+            'history',
+            'identity',
             'journal',
+            'loop',
+            'mounts',
             'requirements',
+            'skills',
+            'task',
         ]);
+        expect(keys).not.toContain('self');
     });
 });
 
@@ -218,6 +235,105 @@ describe('其他第一批单元的策略（u34 dev）', () => {
     });
 });
 
+describe('第二批单元的策略（u35）', () => {
+    it('skills / api（标量 map）：增 / 改 / 删都是单个 key 的事件', () => {
+        const policy = scalarChangePolicy();
+        const path = "skills['diy-dev']";
+        expect(policy({ path, root: 'skills', kind: 'add', prev: undefined, next: '写代码用' })).toEqual({
+            via: 'updates',
+            items: [{ op: 'added', path, value: '写代码用' }],
+        });
+        expect(policy({ path, root: 'skills', kind: 'update', prev: '写代码用', next: '写代码 / 提 PR 用' })).toEqual({
+            via: 'updates',
+            items: [{ op: 'updated', path, value: '写代码 / 提 PR 用' }],
+        });
+        expect(policy({ path, root: 'skills', kind: 'remove', prev: '写代码用', next: undefined })).toEqual({
+            via: 'updates',
+            items: [{ op: 'deleted', path }],
+        });
+        // 值不是字符串（形状不对）→ 回退 vars
+        expect(policy({ path, root: 'skills', kind: 'update', prev: '用', next: { a: 1 } })).toEqual({ via: 'vars' });
+        expect(policy({ path, root: 'skills', kind: 'update', prev: 1, next: '用' })).toEqual({ via: 'vars' });
+    });
+
+    it('guard / history / identity（整节一个字符串）：更新 → updated + 新值', () => {
+        const policy = scalarChangePolicy();
+        expect(policy({ path: 'guard', root: 'guard', kind: 'update', prev: '旧', next: '新' })).toEqual({
+            via: 'updates',
+            items: [{ op: 'updated', path: 'guard', value: '新' }],
+        });
+        expect(policy({ path: 'identity', root: 'identity', kind: 'add', prev: undefined, next: '你是 x' })).toEqual({
+            via: 'updates',
+            items: [{ op: 'added', path: 'identity', value: '你是 x' }],
+        });
+    });
+
+    it('mounts：正文变了 → updated + 行级 diff；其余字段一起进 value；卸载 → deleted', () => {
+        const policy = mountsChangePolicy();
+        const path = "mounts['skill:diy-dev']";
+        const prev = { path: '/a/SKILL.md', dir: '/a', content: '第一行\n旧规则\n尾行' };
+        const next = { path: '/a/SKILL.md', dir: '/a', content: '第一行\n新规则\n尾行' };
+        expect(policy({ path, root: 'mounts', kind: 'update', prev, next })).toEqual({
+            via: 'updates',
+            items: [{ op: 'updated', path, diff: '-旧规则\n+新规则' }],
+        });
+        expect(
+            policy({ path, root: 'mounts', kind: 'update', prev, next: { ...next, dir: '/b' } }),
+        ).toEqual({
+            via: 'updates',
+            items: [{ op: 'updated', path, diff: '-旧规则\n+新规则', value: { dir: '/b' } }],
+        });
+        expect(policy({ path, root: 'mounts', kind: 'update', prev, next: { ...prev, dir: '/b' } })).toEqual({
+            via: 'updates',
+            items: [{ op: 'updated', path, value: { dir: '/b' } }],
+        });
+        expect(policy({ path, root: 'mounts', kind: 'add', prev: undefined, next })).toEqual({
+            via: 'updates',
+            items: [{ op: 'added', path, value: next }],
+        });
+        expect(policy({ path, root: 'mounts', kind: 'remove', prev, next: undefined })).toEqual({
+            via: 'updates',
+            items: [{ op: 'deleted', path }],
+        });
+        // 形状不对 → 回退 vars
+        expect(policy({ path, root: 'mounts', kind: 'update', prev, next: 'x' })).toEqual({ via: 'vars' });
+        expect(
+            policy({ path, root: 'mounts', kind: 'update', prev, next: { ...next, content: { not: 'string' } } }),
+        ).toEqual({ via: 'vars' });
+    });
+
+    it('task 逐字段单元（task.state 是标量）：走标量策略 → updated + 新值', () => {
+        const policy = scalarChangePolicy();
+        expect(
+            policy({ path: 'task.state', root: 'task', kind: 'update', prev: 'open', next: 'closed' }),
+        ).toEqual({ via: 'updates', items: [{ op: 'updated', path: 'task.state', value: 'closed' }] });
+    });
+
+    it('chat / loop / dirs（顶层对象）：只带变了的顶层字段；新增整节、删除 deleted', () => {
+        const policy = recordFieldsChangePolicy();
+        const prev = { chatId: 'c1', name: '房', list: [] };
+        const next = { chatId: 'c1', name: '房2', list: [] };
+        expect(
+            policy({ path: 'chat.members', root: 'chat', kind: 'update', prev, next }),
+        ).toEqual({
+            via: 'updates',
+            items: [{ op: 'updated', path: 'chat.members', value: { name: '房2' } }],
+        });
+        expect(policy({ path: 'loop', root: 'loop', kind: 'add', prev: undefined, next: { mode: 'loop', enabled: true } })).toEqual({
+            via: 'updates',
+            items: [{ op: 'added', path: 'loop', value: { mode: 'loop', enabled: true } }],
+        });
+        expect(policy({ path: 'dirs', root: 'dirs', kind: 'remove', prev, next: undefined })).toEqual({
+            via: 'updates',
+            items: [{ op: 'deleted', path: 'dirs' }],
+        });
+        // 形状不对 → 回退 vars
+        expect(policy({ path: 'dirs', root: 'dirs', kind: 'update', prev: 'x', next: { workdir: '/a' } })).toEqual({
+            via: 'vars',
+        });
+    });
+});
+
 describe('createChatContext 接上 journal 策略（u34 lab 端到端）', () => {
     it('开 updates：help 多一段；journal 追加走 updates；改写回退 vars', () => {
         const repo = tmp();
@@ -253,6 +369,30 @@ describe('createChatContext 接上 journal 策略（u34 lab 端到端）', () =>
         expect(rewritten.delta?.varsPaths).toEqual(['journal']);
         expect(rewritten.user).toContain('"vars"');
         expect(rewritten.user).not.toContain('"updates"');
+    });
+
+    it('开 updates：task 字段变了走 updates（只带变化字段），不再走 vars', () => {
+        const repo = tmp();
+        const spec = { id: 'task:t-3', type: 'task' as const, data: { title: '任务三', status: 'open' } };
+        const ctx = createChatContext({
+            spec,
+            cwd: repo,
+            skillsRoot: join(tmp(), 'skills'),
+            contextUpdates: true,
+        });
+        ctx.open();
+        ctx.step();
+        ctx.commit();
+
+        spec.data.status = 'closed';
+        const step = ctx.step();
+        expect(step.delta?.updates).toEqual([
+            { op: 'updated', path: 'task.state', value: 'closed' },
+        ]);
+        expect(step.delta?.varsPaths).toEqual([]);
+        expect(JSON.parse(step.user)).toEqual({
+            updates: [{ op: 'updated', path: 'task.state', value: 'closed' }],
+        });
     });
 
     it('默认（未开）仍走旧路：system 无 updates 段，journal 追加走 vars', () => {
