@@ -643,7 +643,13 @@ describe('TurnEngine', () => {
         // 且默认保留 0 轮：旧轮次全部折叠，不再随请求发
         expect(h.session.compactions()[0]?.budget.keepTurns).toBe(0);
         expect(text).not.toContain('麻烦修改 bug 并提交');
-        expect(text).not.toContain('最新一句');
+        // u33：压前抽的「最近上下文」快照留在自查指令里（最后一条用户消息 + 最后一条 bot 结论）
+        expect(text).toContain('【系统预取的最近上下文】');
+        expect(text).toContain('最后一条用户消息：人: 最新一句');
+        const sansDigest = JSON.stringify(
+            h.seen[0]!.filter((message) => !JSON.stringify(message).includes('【系统预取的最近上下文】')),
+        );
+        expect(sansDigest).not.toContain('最新一句');
         // 指令钉进 transcript：下一轮上下文里还在（以前只进当轮请求 → 下一轮少一条 → 前缀断、归 self）
         expect(JSON.stringify(h.session.context())).toContain('系统自动压了一次');
     });

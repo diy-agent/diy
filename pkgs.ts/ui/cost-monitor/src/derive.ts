@@ -26,6 +26,7 @@ export type ResetKind =
     | 'help-changed'
     | 'static-changed'
     | 'strategy-changed'
+    | 'model-changed'
     | 'reset'
     | 'other';
 
@@ -35,6 +36,7 @@ export const RESET_KIND_ORDER: readonly ResetKind[] = [
     'help-changed',
     'static-changed',
     'strategy-changed',
+    'model-changed',
     'reset',
     'other',
 ];
@@ -45,6 +47,7 @@ export const RESET_KIND_LABEL: Record<ResetKind, string> = {
     'help-changed': 'help 段变',
     'static-changed': '静态段变',
     'strategy-changed': '策略切换',
+    'model-changed': '换模型',
     reset: '清零',
     other: '其他换段',
 };
@@ -58,6 +61,7 @@ export function resetKindOf(row: Pick<CostRequest, 'knownResetKind' | 'knownRese
         raw === 'help-changed' ||
         raw === 'static-changed' ||
         raw === 'strategy-changed' ||
+        raw === 'model-changed' ||
         raw === 'reset'
     ) {
         return raw;
@@ -79,6 +83,7 @@ export const CLASS_ORDER: readonly CostClass[] = [
     'known-reset:help-changed',
     'known-reset:static-changed',
     'known-reset:strategy-changed',
+    'known-reset:model-changed',
     'known-reset:reset',
     'known-reset:other',
     'self',
@@ -93,6 +98,7 @@ export const CLASS_LABEL: Record<CostClass, string> = {
     'known-reset:help-changed': '换段 · help 变',
     'known-reset:static-changed': '换段 · 静态段变',
     'known-reset:strategy-changed': '换段 · 策略切换',
+    'known-reset:model-changed': '换段 · 换模型',
     'known-reset:reset': '换段 · 清零',
     'known-reset:other': '换段 · 其它',
     self: '我们破坏缓存（bug）',
@@ -107,6 +113,7 @@ export const CLASS_VAR: Record<CostClass, string> = {
     'known-reset:help-changed': '--chart-5',
     'known-reset:static-changed': '--chart-4',
     'known-reset:strategy-changed': '--chart-1',
+    'known-reset:model-changed': '--chart-3',
     'known-reset:reset': '--muted-foreground',
     'known-reset:other': '--chart-3',
     self: '--destructive',
@@ -593,6 +600,7 @@ export function kpisOf(rows: readonly CostRow[], options: { currentVersion?: str
         'help-changed': 0,
         'static-changed': 0,
         'strategy-changed': 0,
+        'model-changed': 0,
         reset: 0,
         other: 0,
     };

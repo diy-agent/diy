@@ -225,6 +225,8 @@ export async function makeChat(
     const listeners = new Set<(event: ChatEvent) => void>();
     const runs: string[] = [];
     const models: string[] = [];
+    /** 每次 run 收到的 reasoningEffort（u32：改 effort 时断言它真的传进了 run） */
+    const efforts: string[] = [];
     /** 每次 run 拿到的上下文（信封判据就取在它上面，见 chat-envelope.test.ts） */
     const seen: RunOptions['messages'][] = [];
     /** `realAgent` 模式下每次真实的模型调用（断言点：拼好的请求就在这） */
@@ -260,6 +262,7 @@ export async function makeChat(
     const realRun = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
         runs.push(input.bot.name);
         models.push(input.modelKey);
+        efforts.push(input.reasoningEffort ?? '');
         seen.push(input.messages);
         /*
          * `mockStream` 的序号是**这一轮里的第几步**（不是第几个模型）：
@@ -283,6 +286,7 @@ export async function makeChat(
     const scripted = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
         runs.push(input.bot.name);
         models.push(input.modelKey);
+        efforts.push(input.reasoningEffort ?? '');
         seen.push(input.messages);
         const turnId = input.turnId ?? 'turn';
         yield { seq: 1, type: 'run.started', turnId, messageId: `msg-${runs.length}` };
@@ -367,6 +371,7 @@ export async function makeChat(
         runs,
         seen,
         models,
+        efforts,
         modelCalls,
         // 模拟进程重启：同一个 store 重新装配一个 BotRuntime（房间元数据也从库里读）
         rebuild: () =>

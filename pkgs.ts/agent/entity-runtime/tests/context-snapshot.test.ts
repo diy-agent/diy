@@ -109,8 +109,17 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         expect(newSystem).toContain('工具变更后的新决定');
         // 自动压缩落下的折叠说明进了历史（旧历史被压缩找回）
         expect(packed).toContain('已折叠');
-        // 不可控前缀换段 ⇒ 强制保留 0 轮：旧轮全部折叠，不再随请求发
-        expect(packed).not.toContain('第一句');
+        // 不可控前缀换段 ⇒ 强制保留 0 轮：旧轮全部折叠，不再随请求发（u33：只剩自查指令里的最近上下文快照）
+        const digestOne = (JSON.stringify(prompt) as string).includes('【系统预取的最近上下文】');
+        expect(digestOne).toBe(true);
+        expect(packed).toContain('最后一条用户消息：@diy 第一句');
+        expect(
+            prompt
+                .filter((m) => m.role !== 'system')
+                .map((m) => textOf(m.content))
+                .filter((text) => !text.includes('【系统预取的最近上下文】'))
+                .join('\n'),
+        ).not.toContain('第一句');
         // 同一轮的请求带「找回记忆」自查指令（八维清单）——与手动压缩同一份文案
         expect(packed).toContain('压缩已完成');
         expect(packed).toContain('- 目标');
@@ -153,9 +162,15 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         // 换段 + 新 system
         expect(sysOf(prompt)).not.toBe(firstSystem);
         expect(sysOf(prompt)).toContain('工具变更后的新决定');
-        // 强制 0 轮：最近两轮的旧消息一条不留（无视配置的 keepTurns=2）
-        expect(packed).not.toContain('第一句');
-        expect(packed).not.toContain('第二句');
+        // 强制 0 轮：最近两轮的旧消息一条不留（无视配置的 keepTurns=2）；u33 快照里只留最后一条用户消息
+        expect(packed).toContain('最后一条用户消息：@diy 第二句');
+        const outsideDigest = prompt
+            .filter((m) => m.role !== 'system')
+            .map((m) => textOf(m.content))
+            .filter((text) => !text.includes('【系统预取的最近上下文】'))
+            .join('\n');
+        expect(outsideDigest).not.toContain('第一句');
+        expect(outsideDigest).not.toContain('第二句');
         expect(packed).toContain('已折叠');
         // 本轮用户消息仍在
         expect(packed).toContain('第三句');

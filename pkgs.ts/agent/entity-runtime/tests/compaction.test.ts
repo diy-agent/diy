@@ -556,4 +556,17 @@ describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别�
         expect(manual).toContain('没写 = 没拉');
         expect(auto).toContain('不要写成状态汇报');
     });
+
+    it('带系统预取快照（u33）：列出最后消息/结论，不再硬性要求先拉 timeline', () => {
+        const digest = '- 最后一条用户消息：继续做 u33\n- 最后一条 bot 结论：已完成一半';
+        const text = selfcheckInstruction(0, 12, 'auto', 'chat-1', { digest });
+        expect(text).toContain('【系统预取的最近上下文】');
+        expect(text).toContain('继续做 u33');
+        expect(text).toContain('已完成一半');
+        expect(text).toContain('最近上下文已由系统预取');
+        expect(text).toContain('api.history.messages');
+        expect(text).not.toContain('第一步（必做');
+        // 空 digest 等于没有（回旧口径）
+        expect(selfcheckInstruction(0, 12, 'auto', 'chat-1', { digest: '   ' })).toContain('第一步（必做');
+    });
 });

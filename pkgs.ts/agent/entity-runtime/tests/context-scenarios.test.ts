@@ -209,7 +209,15 @@ describe('typed 故障注入（ContextFaultDigest）', () => {
         const req = s.lastRequest();
         expect(req.bodyTexts.some((text) => text.includes('压缩已完成'))).toBe(true);
         expect(req.bodyTexts.some((text) => text.includes('已折叠'))).toBe(true);
-        expect(req.bodyTexts.some((text) => text.includes('第一句'))).toBe(false);
+        // u33：压缩前抽的「最近上下文」快照留在自查指令里 —— 旧消息正文折叠掉，只这份快照还看得见
+        const digest = req.bodyTexts.filter((text) => text.includes('【系统预取的最近上下文】'));
+        expect(digest).toHaveLength(1);
+        expect(digest[0]).toContain('最后一条用户消息：@diy 第一句');
+        expect(
+            req.bodyTexts
+                .filter((text) => !text.includes('【系统预取的最近上下文】'))
+                .some((text) => text.includes('第一句')),
+        ).toBe(false);
         expect(s.resets().at(-1)?.kind).toBe('uncontrolled-change');
         // 自动压缩结论卡带上了「为何压 / 来源模块」（u20 2026-12-19）
         const notice = s.h

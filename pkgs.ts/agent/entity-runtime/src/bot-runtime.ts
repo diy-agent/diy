@@ -629,6 +629,8 @@ export class BotRuntime {
     private readonly segmentResets = new Map<string, SegmentResetRecord[]>();
     /** 每会话上一条**真正发出去的**整请求摘要（u9；跟 context_state 一起落盘） */
     private readonly lastRequestDigest = new Map<string, PersistedRequestBodyDigest>();
+    /** 每会话上次真发的**有效模型身份**（u32：有效模型键 + 推理强度；跟 context_state 一起落盘） */
+    private readonly sentModelSigs = new Map<string, string>();
     /** 等下一次「引擎换段回调」时使用的语义（tools / help / strategy / chaos 分别标） */
     private readonly pendingResetKind = new Map<string, { kind: SegmentResetKind; detail?: string }>();
     /** 系统自己的身份：「你的提问被挤掉了」这类通知的作者（不能冒充用户） */
@@ -2660,6 +2662,7 @@ export class BotRuntime {
             this.segmentResets.set(bot.id, []);
         }
         if (persisted?.requestDigest !== undefined) this.lastRequestDigest.set(bot.id, persisted.requestDigest);
+        if (persisted?.sentModelSig !== undefined) this.sentModelSigs.set(bot.id, persisted.sentModelSig);
         const presentation = this.desiredPresentation();
         const ctx = createChatContext({
             spec: this.deps.spec,
@@ -2778,6 +2781,8 @@ export class BotRuntime {
         const toolsDigest = this.knownToolsDigest.get(botId);
         const resets = this.segmentResets.get(botId) ?? [];
         const requestDigest = this.lastRequestDigest.get(botId);
+        const sentModelSig = this.engineOf(botId)?.lastSentModelSigOf() ?? this.sentModelSigs.get(botId);
+        if (sentModelSig !== undefined) this.sentModelSigs.set(botId, sentModelSig);
         const saved = this.deps.store.sessionJournal(botId).saveContextState?.({
             system: ctx.system,
             initialUser: ctx.initialUser,
@@ -2789,6 +2794,7 @@ export class BotRuntime {
             ...(toolsDigest === undefined ? {} : { toolsDigest }),
             ...(resets.length === 0 ? {} : { resets: resets.slice(-20) }),
             ...(requestDigest === undefined ? {} : { requestDigest }),
+            ...(sentModelSig === undefined ? {} : { sentModelSig }),
         });
         return Promise.resolve(saved);
     }
@@ -2984,6 +2990,9 @@ export class BotRuntime {
             // 这份 session 现在服务哪个房间：`(房间, seq)` 才是条目的唯一标识
             chatId: this.id,
             modelKey: bot.modelKey,
+            ...(this.sentModelSigs.get(bot.id) === undefined
+                ? {}
+                : { lastSentModelSig: this.sentModelSigs.get(bot.id) }),
             allocateTurn: () => this.newTurn(bot.id),
             ...(saved === undefined ? {} : { seed: () => saved }),
             journal,
@@ -3053,6 +3062,15 @@ export class BotRuntime {
                           this.pendingResetKind.delete(bot.id);
                           // 普通压缩（引擎传 COMPACT_SEGMENT_REASON）：上面的事件链已换完段并登记，不再重置一遍
                           if (pending === undefined && reason === COMPACT_SEGMENT_REASON) return;
+                          // 换模型换段（u32）：引擎传 `model-changed：<from> → <to>` —— 记成显性 kind
+                          if (pending === undefined && reason.startsWith('model-changed')) {
+                              const detail = reason.replace(/^model-changed[：:\s]*/, '');
+                              await this.resetContextSegment(bot.id, {
+                                  kind: 'model-changed',
+                                  ...(detail === '' ? {} : { detail }),
+                              });
+                              return;
+                          }
                           // 没预定原因（如预检未过的 0 轮换段）就把传进来的那句话写成 detail
                           await this.resetContextSegment(bot.id, pending ?? { kind: 'uncontrolled-change', detail: reason });
                       },

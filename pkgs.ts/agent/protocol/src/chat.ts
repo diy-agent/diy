@@ -40,6 +40,7 @@ export function botOf(
         readonly modelKey?: string;
         readonly color?: string;
         readonly instructions?: string;
+        readonly reasoningEffort?: string;
     },
     name: string,
     fallback?: { readonly color?: string; readonly instructions?: string },
@@ -50,6 +51,9 @@ export function botOf(
         color: row.color ?? fallback?.color ?? '',
         persona: row.instructions ?? fallback?.instructions ?? '',
         modelKey: row.modelKey ?? '',
+        ...(row.reasoningEffort === undefined || row.reasoningEffort.trim() === ''
+            ? {}
+            : { reasoningEffort: row.reasoningEffort.trim() }),
         ...(row.domainId === undefined ? {} : { homeChatId: row.domainId }),
     };
 }
