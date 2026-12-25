@@ -21,6 +21,26 @@ const Id = z.string().min(1);
 const Data = z.record(z.string(), Any);
 
 /**
+ * 调用者身份（2026-12-25 过渡期显式参数）。
+ *
+ * 为什么现在要显式传：RPC 此前被当成「人通道」（`by: 'human'` 写死），bot 走 run_code 调 RPC
+ * 就被误记成 human，human 挡也只是提示（挡不住 bot）。现在先让核心写方法**强制带 `actor`**，
+ * 由调用方如实给出：
+ *   · 前端 RPC：`{ kind: 'human' }`（`chat-transport-rpc` 统一填）；
+ *   · bot 工具 / run_code：运行时自动填 `{ kind: 'bot', id: botId }`；
+ *   · 系统 / 监督器：`{ kind: 'system', id: '...' }`。
+ *
+ * **这是过渡参数**：等 RPC 的 ctx / header 身份传递做好（执行环境预装固定身份、调用方不用传参）后，
+ * 这个参数连同各方法的 `actor` 字段一起撤掉，鉴权改读 ctx.actor（判据不变：human 挡只收 human）。
+ */
+const ActorParam = z
+    .object({
+        kind: z.enum(['human', 'bot', 'system']).describe('调用者种类：human = 人；bot = agent；system = 监督器/系统'),
+        id: z.string().optional().describe('身份标识（human 名字 / botId / 系统组件名，可选）'),
+    })
+    .describe('调用者身份（过渡期显式参数；ctx/header 身份做好后撤掉）');
+
+/**
  * 一条附件 ref 的**入参**形状（与 `@diy-agent/attachment` 的 `AttachmentRef` 对齐）。
  *
  * 为什么不直接 `z.unknown()`：附件是网络边界上少有的「形状错了会静默丢图」的输入 ——
@@ -708,7 +728,12 @@ export const requirementsApi = RpcSchema.group({
          * 勾满即视为「我看着都过了」—— 顺手把条目关掉（关闭权在人，这一点等于人亲手关）。
          */
         accept: RpcSchema.unary({
-            input: { id: Id.describe('任务房间 id'), requirementId: Id.describe('需求 id') },
+            input: {
+                id: Id.describe('任务房间 id'),
+                requirementId: Id.describe('需求 id'),
+                // 2026-12-25 过渡参数（见 ActorParam）：必填；ctx/header 身份做好后撤
+                actor: ActorParam,
+            },
             output: Any,
         }),
         /**
@@ -722,6 +747,8 @@ export const requirementsApi = RpcSchema.group({
             input: {
                 id: Id.describe('任务房间 id'),
                 batch: z.string().describe('批号'),
+                // 2026-12-25 过渡参数（见 ActorParam）：必填；ctx/header 身份做好后撤
+                actor: ActorParam,
             },
             output: Any,
         }),
@@ -806,45 +833,69 @@ export const batchesApi = RpcSchema.group({
             },
             output: Any,
         }),
-        /** 人验收：批里需求全 done → 全部 closed + 批 closed（没收掉的修改要求会挡住） */
+        /**
+         * 验收：批里需求全 done + 修改要求收完 + flow 走完 → 全部 closed + 批 closed。
+         * 2026-12-25：带 `actor`（过渡参数，见 ActorParam）—— 人参与挡只收 actor.kind === 'human'。
+         */
         accept: RpcSchema.unary({
-            input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') },
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: Id.describe('批号'),
+                // 2026-12-25 过渡参数（见 ActorParam）：必填；ctx/header 身份做好后撤
+                actor: ActorParam,
+            },
             output: Any,
         }),
-        /** 推进到下一阶段（批 24：批只记当前阶段 current；成功记一条 advance 执行事件） */
+        /** 推进到下一阶段（批 24：批只记当前阶段 current；成功记一条 advance 执行事件）；actor 过渡参数见 ActorParam */
         advance: RpcSchema.unary({
-            input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') },
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: Id.describe('批号'),
+                // 2026-12-25 过渡参数（见 ActorParam）：必填；ctx/header 身份做好后撤
+                actor: ActorParam,
+            },
             output: Any,
         }),
-        /** 跳过当前阶段（这步不做 → 下一阶段；记一条 skip 执行事件） */
+        /** 跳过当前阶段（这步不做 → 下一阶段；记一条 skip 执行事件）；actor 过渡参数见 ActorParam */
         skip: RpcSchema.unary({
-            input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') },
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: Id.describe('批号'),
+                // 2026-12-25 过渡参数（见 ActorParam）：必填；ctx/header 身份做好后撤
+                actor: ActorParam,
+            },
             output: Any,
         }),
-        /** 评估（待评估 → 指定阶段；记一条 assess 执行事件） */
+        /** 评估（待评估 → 指定阶段；记一条 assess 执行事件）；actor 过渡参数见 ActorParam */
         assess: RpcSchema.unary({
             input: {
                 id: Id.describe('任务房间 id'),
                 batch: Id.describe('批号'),
                 to: Id.describe('选哪个阶段（flows 模板的 step id，如 dev）'),
+                // 2026-12-25 过渡参数（见 ActorParam）：必填；ctx/header 身份做好后撤
+                actor: ActorParam,
             },
             output: Any,
         }),
-        /** 批量评估：把任务下全部待评估的未收批一起选到同一阶段（to 缺省 = 当前工作流第一步） */
+        /** 批量评估：把任务下全部待评估的未收批一起选到同一阶段（to 缺省 = 当前工作流第一步）；actor 过渡参数见 ActorParam */
         assessAll: RpcSchema.unary({
             input: {
                 id: Id.describe('任务房间 id'),
                 to: z.string().optional().describe('选哪个阶段（缺省 = 当前工作流的第一步）'),
+                // 2026-12-25 过渡参数（见 ActorParam）：必填；ctx/header 身份做好后撤
+                actor: ActorParam,
             },
             output: Any,
         }),
-        /** 打回到某个更早的阶段（只能往回；记一条 reject 执行事件，可带原因） */
+        /** 打回到某个更早的阶段（只能往回；记一条 reject 执行事件，可带原因）；actor 过渡参数见 ActorParam */
         reject: RpcSchema.unary({
             input: {
                 id: Id.describe('任务房间 id'),
                 batch: Id.describe('批号'),
                 to: Id.describe('打回到哪个阶段 id（flows 模板的 step id，如 dev）'),
                 reason: z.string().optional().describe('为什么打回（可选，一句话）'),
+                // 2026-12-25 过渡参数（见 ActorParam）：必填；ctx/header 身份做好后撤
+                actor: ActorParam,
             },
             output: Any,
         }),

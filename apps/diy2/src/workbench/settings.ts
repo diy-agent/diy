@@ -36,11 +36,8 @@ export const SETTINGS_SECTIONS = {
      * 「什么时候把历史折叠掉」—— 两件事的读者和改法都不一样，挤在一块会互相淹没。
      */
     compact: { id: 'compact', label: '压缩', address: addressOf(SETTINGS_PAGE, 'compact') },
-    /**
-     * Loop 工作模式（2026-12-19 u35）：多个可编辑的「工作模式文本」（名称 + 文本），
-     * 底栏对话模式菜单 / `/loop:<id>` 里可选。自定义模式落 `<home>/loop-modes.json`。
-     */
-    loop: { id: 'loop', label: 'Loop 模式', address: addressOf(SETTINGS_PAGE, 'loop') },
+    // 2026-12-25 用户裁：Loop 停用 —— 「Loop 模式」设置入口先注释掉（恢复时解回）
+    // loop: { id: 'loop', label: 'Loop 模式', address: addressOf(SETTINGS_PAGE, 'loop') },
     /**
      * 工作流与规范（批 24 v3）：共享工作流定义 + 工作规范 + 项目分配 + 全局审批挡。
      * 落盘 `<home>/flow/`；改模板后已开批跟随最新。

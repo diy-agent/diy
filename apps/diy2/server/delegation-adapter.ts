@@ -37,7 +37,8 @@ export function buildDelegationPrompt(input: {
     }
     lines.push(
         '',
-        '完成后用 loop_report 汇报；需要父任务复核时用 post_message 发给 parent（可带 replyTo）。',
+        // 2026-12-25 Loop 停用：loop_report 不可用（工具已摘掉）—— 完成后用 post_message 报请审回执。
+        '完成后用 post_message 发给 parent 报请审回执（可带 replyTo / artifactVersion）；需要父任务复核时同样走它。',
     );
     return lines.join('\n');
 }

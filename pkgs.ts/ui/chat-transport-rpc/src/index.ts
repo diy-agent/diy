@@ -61,6 +61,9 @@ export interface DocMountInfo {
 
 import { StreamHub } from './hub';
 
+/** 2026-12-25 过渡参数（见 protocol ActorParam）：前端（界面）的写操作都是人点的 */
+const HUMAN_ACTOR = { kind: 'human', id: '我' } as const;
+
 export interface RpcChatClientOptions {
     /**
      * 事件流 + 命令的 WS 端点；缺省按当前页推导（`ws(s)://<host>/rpc`）。
@@ -798,7 +801,8 @@ export class RpcChatClient implements ChatClient {
          * todo 上只有 bot 的勾，所以人这一步不需要先勾什么 —— 看一眼觉得行就点。
          */
         accept: (id: string, requirementId: string): Promise<{ ok: boolean; done: number; total: number; status: 'closed' }> =>
-            this.call('requirements.accept', { id, requirementId }),
+            // 2026-12-25 过渡参数：前端 RPC = 人点的动作 → actor { kind: 'human' }
+            this.call('requirements.accept', { id, requirementId, actor: HUMAN_ACTOR }),
         /**
          * **收批**（2026-12-12 批次成实体后按**批号**收）：todo 已全勾 →
          * requirements 里还 open 的一次关掉，这批变 `closed`；没勾完直接报错。
@@ -807,7 +811,11 @@ export class RpcChatClient implements ChatClient {
             id: string,
             batch?: string,
         ): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
-            this.call('requirements.acceptBatch', { id, ...(batch === undefined ? {} : { batch }) }),
+            this.call('requirements.acceptBatch', {
+                id,
+                ...(batch === undefined ? {} : { batch }),
+                actor: HUMAN_ACTOR,
+            }),
         /**
          * 当前工作包（2026-12-12）：看 / 开（改）/ 踢出 / 放弃。
          *
@@ -871,20 +879,25 @@ export class RpcChatClient implements ChatClient {
                 git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
             },
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('batches.upsert', { id, ...input }),
+        // 2026-12-25 过渡参数：前端 RPC = 人点的动作 → actor { kind: 'human' }（见 protocol ActorParam）
         accept: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
-            this.call('batches.accept', { id, batch }),
+            this.call('batches.accept', { id, batch, actor: HUMAN_ACTOR }),
         /** 推进当前阶段（批 24；末阶段 → 走完 current=null） */
         advance: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-            this.call('batches.advance', { id, batch }),
+            this.call('batches.advance', { id, batch, actor: HUMAN_ACTOR }),
         /** 跳过当前阶段（这步不做） */
         skip: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-            this.call('batches.skip', { id, batch }),
+            this.call('batches.skip', { id, batch, actor: HUMAN_ACTOR }),
         /** 待评估 → 选一个阶段 */
         assess: (id: string, batch: string, to: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-            this.call('batches.assess', { id, batch, to }),
+            this.call('batches.assess', { id, batch, to, actor: HUMAN_ACTOR }),
         /** 批量评估：任务下全部待评估批一起选到同一阶段（to 缺省 = 第一步） */
         assessAll: (id: string, to?: string): Promise<{ ok: boolean; batches: RequirementBatchView[] }> =>
-            this.call('batches.assessAll', { id, ...(to === undefined ? {} : { to }) }),
+            this.call('batches.assessAll', {
+                id,
+                ...(to === undefined ? {} : { to }),
+                actor: HUMAN_ACTOR,
+            }),
         /** 打回到更早的阶段（只能往回；记一条 reject 执行事件） */
         reject: (
             id: string,
@@ -892,7 +905,13 @@ export class RpcChatClient implements ChatClient {
             to: string,
             reason?: string,
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-            this.call('batches.reject', { id, batch, to, ...(reason === undefined ? {} : { reason }) }),
+            this.call('batches.reject', {
+                id,
+                batch,
+                to,
+                ...(reason === undefined ? {} : { reason }),
+                actor: HUMAN_ACTOR,
+            }),
         /** 执行事件（只追加历史；可按批筛） */
         events: (id: string, batch?: string): Promise<{ events: FlowEventRecord[] }> =>
             this.call('batches.events', { id, ...(batch === undefined ? {} : { batch }) }),

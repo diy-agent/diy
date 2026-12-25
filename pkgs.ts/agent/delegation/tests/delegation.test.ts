@@ -227,7 +227,7 @@ describe('委派 delegate（幂等 + 绑定）', () => {
         expect(store.rows[0]?.status).toBe('active');
     });
 
-    it('轻量委派（不传 requirements / 不建子批）：meta 带空需求与 withBatch=false，结果无子批', async () => {
+    it('轻量委派（唯一途径，2026-12-25）：不建子批、meta 不再带 requirements / withBatch（子任务默认无批无流）', async () => {
         const { service, recorder } = setup();
         const result = await service.delegate({
             parentTaskId: 'task:p',
@@ -238,25 +238,10 @@ describe('委派 delegate（幂等 + 绑定）', () => {
         expect(result.created).toBe(true);
         expect(result.childTaskId).toBe('child-1');
         expect(result.childBatchId).toBeNull();
-        expect(recorder.spawned[0]?.meta).toMatchObject({
-            title: '轻量子任务',
-            requirements: [],
-            withBatch: false,
-        });
-    });
-
-    it('兼容旧语义（withBatch=true，tasks.spawn）：适配器建子批并回写 childBatchId', async () => {
-        const { service, recorder } = setup();
-        const result = await service.delegate({
-            parentTaskId: 'task:p',
-            requestId: 'req-batch',
-            title: '旧语义子任务',
-            prompt: 'go',
-            requirements: ['a'],
-            withBatch: true,
-        });
-        expect(result.childBatchId).toBe('batch-1');
-        expect(recorder.spawned[0]?.meta).toMatchObject({ requirements: ['a'], withBatch: true });
+        const meta = recorder.spawned[0]?.meta as Record<string, unknown>;
+        expect(meta['title']).toBe('轻量子任务');
+        expect(meta).not.toHaveProperty('requirements');
+        expect(meta).not.toHaveProperty('withBatch');
     });
 
     it('策略拒绝（父子深度超限）→ delegate 抛出，委派记录标 failed 且不留子', async () => {

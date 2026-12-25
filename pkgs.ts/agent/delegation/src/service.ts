@@ -4,7 +4,7 @@
 //
 // 边界：
 //   · 这里全是业务词（任务 / 批 / 需求 / 回执）；下层 subagent 只认 contracts 端口；
-//   · 默认是轻量委派（不建子批 / 子需求，说明走首条消息）；withBatch 只给 tasks.spawn 兼容壳
+//   · 轻量委派（唯一途径）：不建子批 / 子需求，说明走首条消息；子任务默认无流、无批（2026-12-25 用户裁）
 //   · 父复核 / 回收**不写父需求状态**（需求 done 仍由父 bot 自己 requirement_upsert）；
 //   · 不新增无名自动动作：不自动 advance / skip / reject / assess / 验收（所有决策都来自显式调用）；
 //   · `revision` 是委派记录并发版本（CAS），`artifactVersion` 是实际复核的产物版本（两者不混用）。
@@ -73,13 +73,6 @@ export interface DelegateInput {
     title: string;
     /** 首条任务说明（会作为父→子的第一条消息投递） */
     prompt: string;
-    /** 交付需求（可选：轻量委派不建子批 / 子需求，只随 meta 递给适配器） */
-    requirements?: readonly string[];
-    /** 兼容用：让适配器给子建派活批 + 子需求（仅 tasks.spawn 兼容壳用；缺省 false = 轻量委派，不建子批） */
-    withBatch?: boolean;
-    /** 派活批标题（仅 withBatch 时用；缺省用 title） */
-    batchTitle?: string;
-    plan?: string;
     label?: string;
     name?: string;
     /** 子自动开工（设子房间 loop 模式 + 投首条消息）；缺省 true */
@@ -473,10 +466,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
                 parentBatchId: input.parentBatchId ?? null,
                 parentRequirementId: input.parentRequirementId ?? null,
                 title: input.title,
-                requirements: [...(input.requirements ?? [])],
-                ...(input.batchTitle === undefined ? {} : { batchTitle: input.batchTitle }),
-                ...(input.plan === undefined ? {} : { plan: input.plan }),
-                withBatch: input.withBatch === true,
+                // 2026-12-25 用户裁：子任务默认无批无流 —— 不再传 requirements / withBatch / plan 派活批信息
                 autoStart: input.autoStart !== false,
             };
             let started;

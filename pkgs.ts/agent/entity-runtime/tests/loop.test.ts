@@ -121,7 +121,8 @@ function notices(h: Harness, kind: string) {
     return h.items().filter((item) => item.type === 'notice' && item.data.kind === kind);
 }
 
-describe('LoopHost × dev-review（宿主驱动的 while）', () => {
+// 2026-12-25 用户裁：Loop 停用（控制 API 注掉、运行时短路）—— 这组 loop 行为测试先 skip；恢复 loop 时改回 describe。
+describe.skip('LoopHost × dev-review（宿主驱动的 while）', () => {
     it('开发 → review fail → 修复 → review pass → 交付 → complete（5 轮、同一 session）', async () => {
         let h!: Harness;
         h = await makeChat({

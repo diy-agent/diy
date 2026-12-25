@@ -286,6 +286,15 @@ const MAX_LOOP_RETRIES = 2;
 /** 这些 endReason 允许有限重试同一轮（completed = 没报 loop_report → 直接 blocked；interrupted / filtered 不重试） */
 const LOOP_RETRYABLE_END = new Set(['error', 'unknown', 'stalled', 'max-tokens', 'max-steps', 'tool-mismatch']);
 
+/**
+ * 2026-12-25 用户裁：**Loop 停用**（先停用；控制 API 先注释掉，之后重新设计 / 或由运行时的续轮替代）。
+ *
+ * true = loop 的全部入口在本文件里短路：setLoopMode 拒绝、armed 触发不生效、恢复重跑不恢复 loop 轮、
+ * loop_report 不受理（工具也已在 chat-tools 里摘掉）、vars.loop 不注入。
+ * 恢复时改回 false，并把 chat-tools / app.ts / system-context 里注释掉的 LOOP 几处一起解回。
+ */
+const LOOP_DISABLED = true;
+
 /** 异常结束的一句话说明（写进重试说明与终态原因） */
 function loopEndReasonText(reason: TurnEndReason): string {
     const parts: string[] = [reason.type];
@@ -1132,6 +1141,7 @@ export class BotRuntime {
          * 把循环交还人）。
          */
         if (
+            !LOOP_DISABLED && // 2026-12-25 loop 停用
             recipients.length > 0 &&
             text !== '' &&
             input.quiet !== true &&
@@ -1529,6 +1539,7 @@ export class BotRuntime {
                 const item = await this.deps.store.itemOf(this.id, delivery.messageId);
                 const snap = item?.type === 'notice' && item.data.kind === 'loop' ? item.data.loop : undefined;
                 if (
+                    !LOOP_DISABLED && // 2026-12-25 loop 停用：不恢复 loop 轮（旧 notice 投递照常当普通消息处理）
                     item?.type === 'notice' &&
                     item.data.kind === 'loop' &&
                     snap !== undefined &&
@@ -2744,7 +2755,8 @@ export class BotRuntime {
                 return bot === undefined ? [] : [{ id: bot.id, name: bot.name, key: bot.name, main: true }];
             },
             // 对话模式开关（vars.loop）：loop_report 的调用门控
-            loop: () => this.loopContextValue(bot.id),
+            // 2026-12-25 loop 停用：vars.loop 不注入（恢复时解回）
+            // loop: () => this.loopContextValue(bot.id),
             // 任务上下文扩展（上层贡献者，如委派的 parent / children）
             ...(this.deps.taskExtensions === undefined
                 ? {}
@@ -3551,6 +3563,8 @@ export class BotRuntime {
      *   · loop → normal：若循环在跑 = 手工退出（停当前轮 + 取消排队的下一轮 + 落 loop-end）
      */
     async setLoopMode(mode: LoopMode, policyId?: string): Promise<{ ok: true } | { ok: false; error: string }> {
+        // 2026-12-25 loop 停用：控制 API 一律拒绝（恢复时删掉这行）
+        if (LOOP_DISABLED) return { ok: false, error: 'Loop 已停用（控制 API 暂注释，2026-12-25 用户裁）' };
         if (mode === 'loop') {
             if (policyId !== undefined) {
                 if (this.deps.loopPolicies?.[policyId] === undefined) {
@@ -3904,6 +3918,8 @@ export class BotRuntime {
      * 下一轮投递早于本轮结束 → 崩溃/重启由 `recover()` 原路接住，不需要额外检查点表。
      */
     private async acceptLoopReport(botId: string, input: LoopReportInput): Promise<LoopReportOutcome> {
+        // 2026-12-25 loop 停用：loop_report 一律不受理（工具也已摘掉；恢复时删掉这行）
+        if (LOOP_DISABLED) return { ok: false, error: 'Loop 已停用（loop_report 不可调用）' };
         const loop = this.loops.get(botId);
         const running = this.engineOf(botId)?.currentTurn;
         // 判据 = 正在跑的这一轮**带着 loop 指令**（队列项 loop:true），不比 turnId

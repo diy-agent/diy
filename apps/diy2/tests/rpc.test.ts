@@ -265,7 +265,7 @@ describe('/rpc 房间事件流', () => {
             }
             // 2026-12-10 之后「完成」不再回 done（逐条勾没了，只有 ok + status）
             const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy2.requirements.accept', {
-                input: { id: 'task:t-001', requirementId: first },
+                input: { id: 'task:t-001', requirementId: first, actor: { kind: 'human' } },
             });
             expect(accepted).toMatchObject({ ok: true, status: 'closed' });
 
@@ -342,9 +342,11 @@ describe('/rpc 房间事件流', () => {
             expect(kicked.batch.requirements).toEqual([id.a1]);
 
             // 需求还是 open → 验收被拒
-            await expect(binding.invoke('diy2.batches.accept', { input: { id: 'task:t-001', batch: '1' } })).rejects.toThrow(
-                /没标完成/,
-            );
+            await expect(
+                binding.invoke('diy2.batches.accept', {
+                    input: { id: 'task:t-001', batch: '1', actor: { kind: 'human' } },
+                }),
+            ).rejects.toThrow(/没标完成/);
 
             // bot 把需求标 done（工具那条路；这里直接改库模拟）→ 人点验收
             const seed2 = openStore(join(home, 'diy2.db'));
@@ -356,7 +358,7 @@ describe('/rpc 房间事件流', () => {
             }
             const accepted = await binding.invoke<unknown, { batch: { status: string }; closed: string[] }>(
                 'diy2.batches.accept',
-                { input: { id: 'task:t-001', batch: '1' } },
+                { input: { id: 'task:t-001', batch: '1', actor: { kind: 'human' } } },
             );
             expect(accepted.closed).toEqual([id.a1]);
             expect(accepted.batch.status).toBe('closed');
@@ -397,9 +399,11 @@ describe('/rpc 房间事件流', () => {
             expect(written.batch.notes).toEqual([expect.objectContaining({ id: 'n1', state: 'todo' })]);
 
             // ② 还有修改要求没收 ⇒ 验收被拒
-            await expect(binding.invoke('diy2.batches.accept', { input: { id: 'task:t-001', batch: '1' } })).rejects.toThrow(
-                /修改要求/,
-            );
+            await expect(
+                binding.invoke('diy2.batches.accept', {
+                    input: { id: 'task:t-001', batch: '1', actor: { kind: 'human' } },
+                }),
+            ).rejects.toThrow(/修改要求/);
 
             // ③ bot 盖章（工具那条路，这里直接改库模拟）→ 人收掉，从 check 变 done
             const seed2 = openStore(join(home, 'diy2.db'));
@@ -428,7 +432,7 @@ describe('/rpc 房间事件流', () => {
 
             // ④ 收掉之后：修改要求清空 + 需求全 done ⇒ 验收通过
             const accepted = await binding.invoke<unknown, { closed: string[] }>('diy2.batches.accept', {
-                input: { id: 'task:t-001', batch: '1' },
+                input: { id: 'task:t-001', batch: '1', actor: { kind: 'human' } },
             });
             expect(accepted.closed).toEqual([requirementId]);
         } finally {
@@ -525,7 +529,7 @@ describe('委派子任务（tasks.spawn · 生命期随父 · 子不能 pin）',
         try {
             const spawned = await binding.invoke<
                 unknown,
-                { task: { id: string; title?: string }; batch: { id: string } }
+                { task: { id: string; title?: string; flowId?: string | null }; batch: null }
             >('diy2.tasks.spawn', {
                 input: {
                     parentId: 'task:t-001',
@@ -536,12 +540,14 @@ describe('委派子任务（tasks.spawn · 生命期随父 · 子不能 pin）',
             });
             const childId = spawned.task.id;
             expect(spawned.task.title).toBe('子任务：核对账本');
+            // 2026-12-25 用户裁：子任务默认无批无流 —— 不建派活批、不继承父 flow
+            expect(spawned.batch).toBeNull();
+            expect(spawned.task.flowId ?? null).toBeNull();
 
-            // 派活批落在子任务自己的账本里
             const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
                 input: { id: childId },
             });
-            expect(board.rows.map((row) => row.requirement)).toEqual(['列出账本条目']);
+            expect(board.rows).toEqual([]);
 
             // 父子关系投影到 chat.list（侧栏归拢读它）
             const listChats = () =>
@@ -701,12 +707,14 @@ describe('任务级工作流（tasks.update flowId）', () => {
 
             // 待评估时验收被挡
             await expect(
-                binding.invoke('diy2.batches.accept', { input: { id: 'task:t-001', batch: opened.batch.id } }),
+                binding.invoke('diy2.batches.accept', {
+                    input: { id: 'task:t-001', batch: opened.batch.id, actor: { kind: 'human' } },
+                }),
             ).rejects.toThrow();
 
             // 评估选回「开发」阶段
             await binding.invoke('diy2.batches.assess', {
-                input: { id: 'task:t-001', batch: opened.batch.id, to: 'dev' },
+                input: { id: 'task:t-001', batch: opened.batch.id, to: 'dev', actor: { kind: 'human' } },
             });
             expect((await batchView())?.current).toBe('dev');
 
@@ -715,12 +723,12 @@ describe('任务级工作流（tasks.update flowId）', () => {
             await binding.invoke('diy2.tasks.update', { input: { id: 'task:t-001', flowId: 'dev' } });
             expect((await batchView())?.current).toBe('__assess__');
 
-            // spawn 的子任务继承父任务 flowId（否则子任务变普通聊天，账本被藏、batch 工具拒建批）
+            // 2026-12-25 用户裁：spawn 的子任务**不再继承**父任务 flowId（子默认无流无批）
             const spawned = await binding.invoke<unknown, { task: { id: string; flowId?: string | null } }>(
                 'diy2.tasks.spawn',
-                { input: { parentId: 'task:t-001', title: '子任务：继承工作流', requirements: ['子需求'] } },
+                { input: { parentId: 'task:t-001', title: '子任务：不继承工作流', requirements: ['子需求'] } },
             );
-            expect(spawned.task.flowId).toBe('dev');
+            expect(spawned.task.flowId ?? null).toBeNull();
 
             // data.flowId 不能绕过顶层校验（非法值会被丢弃，而不是写进任务）
             const bypassed = await binding.invoke<unknown, { flowId?: string | null }>('diy2.tasks.update', {
@@ -804,7 +812,7 @@ describe('任务级工作流（tasks.update flowId）', () => {
             // 一键：不给 to = 当前流第一步（模板删了 dev → 第一步是 verify）
             const res = await binding.invoke<unknown, { batches: Array<{ id: string; flowView: { current: string } }> }>(
                 'diy2.batches.assessAll',
-                { input: { id: 'task:t-001' } },
+                { input: { id: 'task:t-001', actor: { kind: 'human' } } },
             );
             expect(res.batches.length).toBe(2);
             expect(res.batches.every((b) => b.flowView.current === 'verify')).toBe(true);
@@ -835,7 +843,9 @@ describe('任务级工作流（tasks.update flowId）', () => {
             const accepted = await binding.invoke<unknown, { batch: { id: string } }>('diy2.batches.upsert', {
                 input: { id: 'task:t-001', title: '验收的批' },
             });
-            await binding.invoke('diy2.batches.accept', { input: { id: 'task:t-001', batch: accepted.batch.id } });
+            await binding.invoke('diy2.batches.accept', {
+                input: { id: 'task:t-001', batch: accepted.batch.id, actor: { kind: 'human' } },
+            });
             await expect(
                 binding.invoke('diy2.batches.restore', { input: { id: 'task:t-001', batch: accepted.batch.id } }),
             ).rejects.toThrow('已经验收收口');
@@ -1734,6 +1744,51 @@ describe('委派场景补测（parentRequirementId 产物归属 + 幂等往返�
             );
             expect(inbox.events.map((event) => event.kind)).toEqual(['review-request']);
             await binding.invoke('diy2.tasks.remove', { input: { id: childId } });
+        } finally {
+            transport.close();
+        }
+    });
+});
+
+describe('actor 过渡参数（2026-12-25）', () => {
+    it('人参与挡只收 actor.kind=human（bot actor 收批被拒）；flow 事件 by 按 actor 记', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            await binding.invoke('diy2.tasks.update', {
+                input: { id: 'task:t-001', flowId: 'dev', approvalMode: 'human' },
+            });
+            const opened = await binding.invoke<unknown, { batch: { id: string } }>('diy2.batches.upsert', {
+                input: { id: 'task:t-001', title: 'actor 测试批' },
+            });
+
+            // 推进事件 by 按 actor 记（bot 调 RPC 不再记成 human）
+            await binding.invoke('diy2.batches.advance', {
+                input: { id: 'task:t-001', batch: opened.batch.id, actor: { kind: 'bot', id: 'bot-x' } },
+            });
+            const events = await binding.invoke<unknown, { events: Array<{ kind: string; by: string }> }>(
+                'diy2.batches.events',
+                { input: { id: 'task:t-001' } },
+            );
+            expect(events.events.find((event) => event.kind === 'advance')?.by).toBe('bot');
+
+            // 人参与挡：bot actor 收批被拒（人参与挡只收 actor.kind === 'human'）
+            await expect(
+                binding.invoke('diy2.batches.accept', {
+                    input: { id: 'task:t-001', batch: opened.batch.id, actor: { kind: 'bot', id: 'bot-x' } },
+                }),
+            ).rejects.toThrow(/人参与/);
+
+            // human actor 能过鉴权那道（仍会被 flow 闸门挡住 —— 报的不是「人参与」）
+            let message = '';
+            try {
+                await binding.invoke('diy2.batches.accept', {
+                    input: { id: 'task:t-001', batch: opened.batch.id, actor: { kind: 'human', id: '我' } },
+                });
+            } catch (error) {
+                message = String(error);
+            }
+            expect(message).not.toMatch(/人参与/);
         } finally {
             transport.close();
         }

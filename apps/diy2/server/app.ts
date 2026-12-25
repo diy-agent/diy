@@ -380,6 +380,29 @@ const HUMAN: Author = { id: 'human:我', name: '我', color: '#9ca3af', role: 'h
  * 以后要有「带身份的 bot API」，就在这里包一层（宿主契约的字段不动）。
  */
 export function botScopedApi(baseApi: unknown, botId: string, allowPage = false): unknown {
+    /**
+     * 2026-12-25 过渡期：核心写方法的 `actor` 参数由运行时自动填（bot 身份）——
+     * 与 chat.send 的 source 同一条路：模型代码不用传、硬传也被覆盖。
+     * 鉴权因此看到的是真实调用者（bot），人参与挡才能挡住「bot 借 run_code 收批」。
+     */
+    const botActor = { kind: 'bot', id: botId } as const;
+    const injectActor = (input: object): object => ({ ...input, actor: botActor });
+    const actorMethods: Record<string, readonly string[]> = {
+        batches: ['accept', 'advance', 'skip', 'assess', 'assessAll', 'reject'],
+        requirements: ['accept', 'acceptBatch'],
+    };
+    const wrapGroup = (groupName: string, group: object): object =>
+        new Proxy(group, {
+            get(target, prop, receiver) {
+                const value: unknown = Reflect.get(target, prop, receiver);
+                const names = actorMethods[groupName];
+                if (typeof prop !== 'string' || names === undefined || !names.includes(prop) || typeof value !== 'function') {
+                    return value;
+                }
+                return (input: object, ...rest: unknown[]) =>
+                    (value as (input: object, ...rest: unknown[]) => Promise<unknown>)(injectActor(input), ...rest);
+            },
+        });
     const wrapChat = (chat: object): object =>
         new Proxy(chat, {
             get(target, prop, receiver) {
@@ -396,7 +419,10 @@ export function botScopedApi(baseApi: unknown, botId: string, allowPage = false)
         get(target, prop, receiver) {
             if (prop === 'page' && !allowPage) return undefined;
             const value: unknown = Reflect.get(target, prop, receiver);
-            return prop === 'chat' && typeof value === 'object' && value !== null ? wrapChat(value as object) : value;
+            if (typeof value !== 'object' || value === null) return value;
+            if (prop === 'chat') return wrapChat(value as object);
+            if (typeof prop === 'string' && actorMethods[prop] !== undefined) return wrapGroup(prop, value as object);
+            return value;
         },
     });
 }
@@ -505,7 +531,7 @@ let createChildTaskImpl:
 /** 委派树最大深度（父可派子，子不能再派孙） */
 const DELEGATION_MAX_DEPTH = 1;
 /** 子自动开工用的内置 loop 模式 */
-const DELEGATION_LOOP_POLICY_ID = 'open';
+const DELEGATION_LOOP_POLICY_ID = 'open'; // 2026-12-25 loop 停用（保留常量便于恢复）
 /**
  * 模型请求最底层 fetch 的装饰器（故障注入；缺省由 devChaos.decorate 提供）。
  *
@@ -1631,9 +1657,9 @@ async function createDomainBot(input: {
 }
 
 /**
- * 委派建子（批 25 / P0-2）：子任务（继承项目 / flow）+ delegates 边。
- * 默认是轻量委派：不给子建批 / 子需求（child_batch_id 留空，说明走首条消息）；
- * 只有 `withBatch`（tasks.spawn 兼容壳）才落派活批 + 子需求。
+ * 委派建子（2026-12-25 用户裁）：儿子任务只建任务 + delegates 边 ——
+ * **不继承父 flow、不建派活批 / 子需求**。子默认是「无流无批」的普通任务（flowId = null）；
+ * 子要自己建批 / 选流由它自己决定（不拦）。
  * 失败自己补偿（删刚建的子任务），不留孤儿（R2）。
  */
 async function spawnDelegatedChild(
@@ -1647,40 +1673,11 @@ async function spawnDelegatedChild(
     if (typeof projectId !== 'string' || projectId === '') {
         throw new Error('父任务没有归属项目，不能派活', { cause: { code: 'task/spawn-parent-no-project' } });
     }
-    const parentFlowId = parent.spec.data['flowId'];
-    const inheritedFlowId = typeof parentFlowId === 'string' && parentFlowId !== '' ? parentFlowId : null;
-    const inheritedFlow =
-        inheritedFlowId === null ? undefined : flowsConfig.flows.find((item) => item.id === inheritedFlowId);
-    const child = await createDomainBot({
-        type: 'task',
-        name: input.title,
-        data: {
-            projectId,
-            ...(inheritedFlowId !== null ? { flowId: inheritedFlowId } : {}),
-        },
-    });
+    const child = await createDomainBot({ type: 'task', name: input.title, data: { projectId } });
     const childId = child.id;
     try {
-        let childBatchId: string | null = null;
-        if (input.withBatch) {
-            const batch = await store.saveBatch({
-                taskId: childId,
-                title: input.batchTitle ?? input.title,
-                ...(inheritedFlow === undefined || inheritedFlow.steps.length === 0
-                    ? {}
-                    : { flow: { current: inheritedFlow.steps[0]!.id } }),
-                ...(input.plan === undefined ? {} : { plan: input.plan }),
-            });
-            const requirementIds: string[] = [];
-            for (const text of input.requirements) {
-                const saved = await store.saveRequirement({ taskId: childId, requirement: text, status: 'open' });
-                requirementIds.push(saved.id);
-            }
-            const savedBatch = await store.saveBatch({ taskId: childId, id: batch.id, requirements: requirementIds });
-            childBatchId = savedBatch.id;
-        }
         await store.link(input.parentTaskId, childId, 'delegates');
-        return { childTaskId: childId, childBatchId };
+        return { childTaskId: childId, childBatchId: null };
     } catch (error) {
         // spawn 失败不留孤儿：把刚建的子任务收回去
         try {
@@ -1844,34 +1841,13 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
                 broadcast(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
                 if (event.kind === 'running') broadcastActivity();
+                // 2026-12-25 用户裁：Loop 停用 —— loop-end 通知不再产生；下面这段「loop 退出 → 委派结算」
+                // 接线一并注释掉（恢复 loop 时解回；委派结算后续改成从回执/执行态派生）。
                 // 委派结算信号（D1）：子房间 loop 退出 → 交给 delegation 判定为本次 attempt 的结算
-                if (event.kind === 'item' && event.item.type === 'notice') {
-                    const notice = event.item.data as Record<string, unknown>;
-                    if (notice['kind'] === 'loop-end') {
-                        const outcome = notice['outcome'];
-                        const reason = notice['text'];
-                        if (
-                            outcome === 'complete' ||
-                            outcome === 'blocked' ||
-                            outcome === 'handoff' ||
-                            outcome === 'exited'
-                        ) {
-                            lastLoopEndByChat.set(spec.id, {
-                                at: Date.now(),
-                                outcome,
-                                ...(typeof reason === 'string' && reason !== '' ? { reason } : {}),
-                            });
-                            flowLoopSupervisor?.trigger({ kind: 'event', taskId: spec.id, detail: 'loop-end' });
-                            void delegationService
-                                ?.settleFromLoopEnd({
-                                    childTaskId: spec.id,
-                                    outcome,
-                                    ...(typeof reason === 'string' && reason !== '' ? { reason } : {}),
-                                })
-                                .catch(() => undefined);
-                        }
-                    }
-                }
+                // if (event.kind === 'item' && event.item.type === 'notice') {
+                //     const notice = event.item.data as Record<string, unknown>;
+                //     if (notice['kind'] === 'loop-end') { ... settleFromLoopEnd ... }
+                // }
             },
             budget: config.compact,
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
@@ -3466,11 +3442,16 @@ export async function createDiy2App(opts: {
             });
         }
     };
-    const moveBatchFlowByHuman = async (
+    /**
+     * 2026-12-25 过渡期（用户裁）：核心写方法显式带 `actor`（见 protocol 的 ActorParam），不再把 RPC
+     * 一律记成 human —— 事件 `by` 落真实调用者（human / bot / system）。ctx/header 身份做好后撤掉。
+     */
+    const moveBatchFlowByActor = async (
         taskId: string,
         batchId: string,
         action: 'advance' | 'skip' | 'reject' | 'assess',
         opts: { target?: string; reason?: string },
+        actor: { kind: 'human' | 'bot' | 'system' },
     ): Promise<BatchRecord & { flowView: BatchFlowView }> => {
         const current = await store.batchOf(taskId, batchId);
         if (current === undefined) {
@@ -3497,10 +3478,26 @@ export async function createDiy2App(opts: {
             from: before.current,
             to: next,
             flowId: flowDef.id,
-            by: 'human',
+            by: actor.kind, // 2026-12-25：按调用者 actor 记（不再一律 human）
             ...(opts.reason === undefined || opts.reason === '' ? {} : { reason: opts.reason }),
         });
         return attachFlowView(updated, taskFlowId, await store.listFlowEvents(taskId));
+    };
+    /**
+     * 验收鉴权（2026-12-25 过渡期）：人参与挡只收 actor.kind === 'human'。
+     * 判据写在入口方法定义里（tool / RPC 走同一道）：原来 RPC 一律当 human，bot 走 run_code 就能绕过。
+     */
+    const assertAcceptActor = async (
+        taskId: string,
+        actor: { kind: 'human' | 'bot' | 'system' },
+    ): Promise<void> => {
+        const task = await store.taskOf(taskId);
+        const mode = effectiveApprovalMode(task?.approvalMode ?? null, flowSettings);
+        if (mode === 'human' && actor.kind !== 'human') {
+            throw new Error('当前是「人参与」挡：验收只能由人点（调用者 actor 不是 human）', {
+                cause: { code: 'agent/approval-human-required' },
+            });
+        }
     };
 
 
@@ -3573,10 +3570,9 @@ export async function createDiy2App(opts: {
                 if (sourceBotId === undefined) return { ok: false, error: `发送方任务没有 bot：${fromTaskId}` };
                 return await sendAsBot({ chatId: toTaskId, text, sourceBotId });
             },
-            armChild: async ({ childTaskId, policyId }) => {
-                const actor = await chatOf(childTaskId);
-                if (actor !== undefined) await actor.setLoopMode('loop', policyId);
-            },
+            // 2026-12-25 用户裁：Loop 停用 —— 「子自动开工 = 切 loop 模式」的 armChild 已删；
+            // autoStart 只投首条消息（普通轮）。恢复 loop 时给 SubagentAdapterDeps 加回 armChild（原实现：
+            // const actor = await chatOf(childTaskId); if (actor !== undefined) await actor.setLoopMode('loop', policyId);）。
             attachChild: async ({ delegationId, childTaskId, childBatchId }) => {
                 await store.updateDelegation(delegationId, { childTaskId, childBatchId, status: 'active' });
             },
@@ -3643,17 +3639,11 @@ export async function createDiy2App(opts: {
         eventSink = async (event) => await service.onEvent(event);
         delegationService = service;
         delegationContext = context;
-        // 启动重放（D2/D5）：未收口委派的子记录装回 subagent，并给它们重设 loop 模式
+        // 启动重放（D2/D5）：未收口委派的子记录装回 subagent。
+        // 2026-12-25 用户裁：Loop 停用 —— 重放时不再给子任务重设 loop 模式（恢复时解回原 `setLoopMode` 循环）。
         const open = await bootStageAsync('delegationReplay', () => service.replayOpen());
-        for (const row of open) {
-            if (row.childTaskId === null) continue;
-            try {
-                const actor = await chatOf(row.childTaskId);
-                if (actor !== undefined) await actor.setLoopMode('loop', DELEGATION_LOOP_POLICY_ID);
-            } catch (error) {
-                log.warn(`委派启动重放：重设 ${row.childTaskId} 的 loop 模式失败`, { delegationId: row.id }, error);
-            }
-        }
+        void open;
+        void DELEGATION_LOOP_POLICY_ID;
     }
 
     // flow-loop（上层监督 / 恢复，批 25 / P0-3）装配：默认只读，见 mountFlowLoopSupervisor 头注
@@ -4215,21 +4205,18 @@ export async function createDiy2App(opts: {
                             requirements: input.requirements,
                             ...(input.plan === undefined ? {} : { plan: input.plan }),
                         });
+                    // 2026-12-25 用户裁：子任务默认无批无流 —— 不建派活批/子需求、不继承父 flow；
+                    // requirements 只进首条任务说明（buildDelegationPrompt 已拼进 prompt）。
                     const result = await delegationService.delegate({
                         parentTaskId: input.parentId,
                         requestId,
                         title: input.title,
-                        requirements: input.requirements,
-                        // 兼容壳保留旧语义：给子建派活批 + 子需求
-                        withBatch: true,
                         prompt,
                         autoStart: input.autoStart === true,
                         ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
                         ...(input.parentRequirementId === undefined
                             ? {}
                             : { parentRequirementId: input.parentRequirementId }),
-                        ...(input.batchTitle === undefined ? {} : { batchTitle: input.batchTitle }),
-                        ...(input.plan === undefined ? {} : { plan: input.plan }),
                     });
                     const childId = result.childTaskId;
                     if (childId === null) {
@@ -4238,12 +4225,9 @@ export async function createDiy2App(opts: {
                     const childRow = (await store.listChats()).find((chat) => chat.id === childId);
                     const childSpec = childRow ?? (await requireBot(childId)).spec;
                     const task = domainRowOf(childSpec);
+                    // 子任务默认无批（batch = null）；子要自己建批是它自己的决定
                     const batches = await store.listBatches(childId);
-                    const batch =
-                        batches.find((item) => item.id === result.childBatchId) ?? batches.at(-1);
-                    if (batch === undefined) {
-                        throw new Error('委派未产出子任务批', { cause: { code: 'delegation/missing-batch' } });
-                    }
+                    const batch = batches.find((item) => item.id === result.childBatchId) ?? null;
                     return { task, batch };
                 },
                 update: async ({ input }) => {
@@ -4371,19 +4355,18 @@ export async function createDiy2App(opts: {
                             ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                             ...(input.plan === undefined ? {} : { plan: input.plan }),
                         });
-                    // 轻量委派（默认且唯一途径）：不给子建批 / 子需求，child_batch_id 留空
+                    // 轻量委派（默认且唯一途径）：不给子建批 / 子需求，child_batch_id 留空；
+                    // requirements 只进首条任务说明（上面 buildDelegationPrompt 已拼进 prompt）。
                     const result = await delegationService.delegate({
                         parentTaskId: input.parentTaskId,
                         requestId: input.requestId,
                         title: input.title,
-                        ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                         prompt,
                         autoStart: input.autoStart !== false,
                         ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
                         ...(input.parentRequirementId === undefined
                             ? {}
                             : { parentRequirementId: input.parentRequirementId }),
-                        ...(input.plan === undefined ? {} : { plan: input.plan }),
                     });
                     const childId = result.childTaskId;
                     if (childId === null) {
@@ -4819,25 +4802,22 @@ export async function createDiy2App(opts: {
                     }
                     // ── 人发的：走人类命令解析 + 附件 / skill 挂载 ──
                     const author = humanAuthorOf(input.source);
-                    // `/loop:<策略> <任务>`：宿主驱动的 while 循环（第一版只有 dev-review）；
-                    // 不按普通消息投：直接由 LoopHost 起第 1 轮（后续每轮由策略决定）
-                    const loopMatch = /^\/loop(?::([a-z0-9-]+))?\s+([\s\S]+)$/.exec(input.text.trim());
-                    if (loopMatch !== null) {
-                        const bot = await actor.bot();
-                        if (bot === undefined)
-                            throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
-                        const started = await actor.startLoop(
-                            bot.id,
-                            loopMatch[1] ?? 'open',
-                            loopMatch[2]!.trim(),
-                            // 命令原文要落时间线：拦截了 chat.send 的普通 say，界面得看得见人说了什么
-                            input.text.trim(),
-                        );
-                        if (!started.ok) throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
-                        return { ok: true, ...(started.item === undefined ? {} : { messageId: started.item.id }) };
-                    }
-                    // Loop 模式（房间状态 setLoopMode）不在这里拦：任何叫醒成员的消息都由
-                    // BotRuntime 统一按选中的策略起循环（输入框 / 回答 ask / post_message 同一条路）。
+                    // ── /loop:<策略> <任务>：2026-12-25 用户裁 Loop 停用（控制入口先注释掉；消息按普通文本处理）──
+                    // 恢复时把下面这段解回（并去掉上面注释里的「按普通文本处理」分支）。
+                    // const loopMatch = /^\/loop(?::([a-z0-9-]+))?\s+([\s\S]+)$/.exec(input.text.trim());
+                    // if (loopMatch !== null) {
+                    //     const bot = await actor.bot();
+                    //     if (bot === undefined)
+                    //         throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
+                    //     const started = await actor.startLoop(
+                    //         bot.id,
+                    //         loopMatch[1] ?? 'open',
+                    //         loopMatch[2]!.trim(),
+                    //         input.text.trim(),
+                    //     );
+                    //     if (!started.ok) throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
+                    //     return { ok: true, ...(started.item === undefined ? {} : { messageId: started.item.id }) };
+                    // }
                     // `/skill:<名> …`：剥掉命令 → 人写的话 + 结构化 skills 字段；技能正文走挂载
                     // （u16：不再拼进用户消息；挂载随 vars 增量投递、可卸载、跨轮持久）
                     const parsed = await parseSkillCommand(
@@ -4891,11 +4871,15 @@ export async function createDiy2App(opts: {
                     return { ok: true };
                 },
                 /** 切换房间对话模式（普通 / Loop）：切回普通 = 手工退出当前循环 */
-                setLoopMode: async ({ input }) => {
-                    const actor = await requireBot(input.id);
-                    const result = await actor.setLoopMode(input.mode, input.policyId);
-                    if (!result.ok) throw new Error(result.error, { cause: { code: 'chat/loop-mode-failed' } });
-                    return { ok: true, loop: await actor.loopState() };
+                setLoopMode: async () => {
+                    // 2026-12-25 用户裁：Loop 停用 —— 控制 API 先注释掉（恢复时把下面原实现解回）
+                    // const actor = await requireBot(input.id);
+                    // const result = await actor.setLoopMode(input.mode, input.policyId);
+                    // if (!result.ok) throw new Error(result.error, { cause: { code: 'chat/loop-mode-failed' } });
+                    // return { ok: true, loop: await actor.loopState() };
+                    throw new Error('Loop 已停用（控制 API 暂注释，2026-12-25 用户裁）', {
+                        cause: { code: 'chat/loop-disabled' },
+                    });
                 },
                 sessions: async ({ input }) => ({ sessions: await (await requireBot(input.id)).sessionsInfo() }),
                 /** 会话消息原文（2026-12-20 u37）：按轮看模型实际读到的每条 message（原始 YAML / JSON） */
@@ -5377,21 +5361,25 @@ export async function createDiy2App(opts: {
                     return flowSettings;
                 },
             },
+            // 2026-12-25 用户裁：Loop 停用 —— 控制 API（loopModes 配置）先注释停用（恢复时解回原实现）
             loopModes: {
-                list: async () => ({ modes: loopModeViewsOf(OPEN_LOOP_HINT, await readLoopModes(config.home)) }),
-                save: async ({ input }) => {
-                    const { mode, modes } = await saveLoopMode(config.home, {
-                        ...(input.id === undefined ? {} : { id: input.id }),
-                        name: input.name,
-                        text: input.text,
+                list: async () => {
+                    void loopModeViewsOf;
+                    void OPEN_LOOP_HINT;
+                    void readLoopModes;
+                    throw new Error('Loop 已停用（loopModes 控制 API 暂注释，2026-12-25 用户裁）', {
+                        cause: { code: 'loop/disabled' },
                     });
-                    loopPolicies[mode.id] = createTextLoopPolicy({ id: mode.id, text: mode.text });
-                    return { mode: { ...mode, builtin: false }, modes: loopModeViewsOf(OPEN_LOOP_HINT, modes) };
                 },
-                remove: async ({ input }) => {
-                    const modes = await removeLoopMode(config.home, input.id);
-                    delete loopPolicies[input.id];
-                    return { modes: loopModeViewsOf(OPEN_LOOP_HINT, modes) };
+                save: async () => {
+                    throw new Error('Loop 已停用（loopModes 控制 API 暂注释，2026-12-25 用户裁）', {
+                        cause: { code: 'loop/disabled' },
+                    });
+                },
+                remove: async () => {
+                    throw new Error('Loop 已停用（loopModes 控制 API 暂注释，2026-12-25 用户裁）', {
+                        cause: { code: 'loop/disabled' },
+                    });
                 },
             },
             models: {
@@ -5687,6 +5675,7 @@ export async function createDiy2App(opts: {
                  * 人看一眼觉得行就点。事件照发，模型下一轮看得见。
                  */
                 accept: async ({ input }) => {
+                    await assertAcceptActor(input.id, input.actor);
                     const current = await store.requirementOf(input.id, input.requirementId);
                     if (current === undefined) throw new Error(`没有这条需求：${input.requirementId}`);
                     // 修改要求归批次（2026-12-13）：单条「完成」不再收修改要求 —— 修改要求只在批次卡上收
@@ -5707,6 +5696,7 @@ export async function createDiy2App(opts: {
                  * 不接空串：未分批的条目彼此不相干，一起收等于把一堆活按「没分组」关掉。
                  */
                 acceptBatch: async ({ input }) => {
+                    await assertAcceptActor(input.id, input.actor);
                     // 收批走仓储层那一条（按**批号**收）：需求 / 修改要求 / flow 三闸过了才收；
                     // 逐条验收仍走 `requirements.accept`，这里只是把「点 N 次」变成「点 1 次」。
                     const result = await store.acceptBatch(input.id, input.batch, {
@@ -5871,6 +5861,7 @@ export async function createDiy2App(opts: {
                     return { ok: true, batch: await withFlowFor(input.id, batch) };
                 },
                 accept: async ({ input }) => {
+                    await assertAcceptActor(input.id, input.actor);
                     const result = await store.acceptBatch(input.id, input.batch, {
                         catalog: flowsConfig,
                         taskFlowId: await taskFlowIdOf(input.id),
@@ -5880,17 +5871,17 @@ export async function createDiy2App(opts: {
                 /** 推进当前阶段（批 24）：当前阶段做完 → 下一阶段（末阶段 → 走完 current=null） */
                 advance: async ({ input }) => ({
                     ok: true,
-                    batch: await moveBatchFlowByHuman(input.id, input.batch, 'advance', {}),
+                    batch: await moveBatchFlowByActor(input.id, input.batch, 'advance', {}, input.actor),
                 }),
                 /** 跳过当前阶段（这步不做 → 下一阶段） */
                 skip: async ({ input }) => ({
                     ok: true,
-                    batch: await moveBatchFlowByHuman(input.id, input.batch, 'skip', {}),
+                    batch: await moveBatchFlowByActor(input.id, input.batch, 'skip', {}, input.actor),
                 }),
                 /** 待评估 → 选一个阶段 */
                 assess: async ({ input }) => ({
                     ok: true,
-                    batch: await moveBatchFlowByHuman(input.id, input.batch, 'assess', { target: input.to }),
+                    batch: await moveBatchFlowByActor(input.id, input.batch, 'assess', { target: input.to }, input.actor),
                 }),
                 /** 批量评估：任务下全部待评估批一起选到同一阶段（to 缺省 = 当前流第一步） */
                 assessAll: async ({ input }) => {
@@ -5912,17 +5903,23 @@ export async function createDiy2App(opts: {
                     const pending = list.filter((item) => item.status !== 'closed' && item.flowView.assess);
                     const batches = [];
                     for (const item of pending) {
-                        batches.push(await moveBatchFlowByHuman(input.id, item.id, 'assess', { target }));
+                        batches.push(await moveBatchFlowByActor(input.id, item.id, 'assess', { target }, input.actor));
                     }
                     return { ok: true, batches };
                 },
                 /** 打回到某个更早的阶段（只能往回；记一条执行事件） */
                 reject: async ({ input }) => ({
                     ok: true,
-                    batch: await moveBatchFlowByHuman(input.id, input.batch, 'reject', {
-                        target: input.to,
-                        ...(input.reason === undefined ? {} : { reason: input.reason }),
-                    }),
+                    batch: await moveBatchFlowByActor(
+                        input.id,
+                        input.batch,
+                        'reject',
+                        {
+                            target: input.to,
+                            ...(input.reason === undefined ? {} : { reason: input.reason }),
+                        },
+                        input.actor,
+                    ),
                 }),
                 /** 执行事件（work_flow_events）：只追加历史，按时间正序 */
                 events: async ({ input }) => ({ events: await store.listFlowEvents(input.id, input.batch) }),

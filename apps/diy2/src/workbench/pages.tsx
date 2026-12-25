@@ -41,7 +41,8 @@ import { useWb } from '@diy-agent/workbench-shell';
 import { DIY2_CHAT_COPY } from './chat-copy';
 import { ConversationMenuItems } from './ConversationAreaBar';
 import { CompactConfigView } from './CompactConfigView';
-import { LoopModesView } from './LoopModesView';
+// 2026-12-25 用户裁：Loop 停用 —— 设置页 Loop 模式入口先注释掉（恢复时解回）
+// import { LoopModesView } from './LoopModesView';
 import { FlowTemplatesView } from './FlowTemplatesView';
 import { MaintenanceView } from './MaintenanceView';
 import { ModelConfigView } from './ModelConfigView';
@@ -351,9 +352,8 @@ function SettingsBody() {
                     <MaintenanceView />
                 ) : section === 'compact' ? (
                     <CompactConfigView />
-                ) : section === 'loop' ? (
-                    <LoopModesView />
                 ) : section === 'flow' ? (
+                    // 2026-12-25 用户裁：Loop 停用 —— 设置页 Loop 模式入口先注释掉（恢复时解回）
                     <FlowTemplatesView />
                 ) : section === 'dev' ? (
                     // 故障注入（2026-12-06）：造模型请求的故障，验重试与「重试中」那一行。
