@@ -669,6 +669,51 @@ describe('任务级工作流（tasks.update flowId）', () => {
         }
     });
 
+    it('批量评估 assessAll：全部待评估批一键重设到第一步；flowView.events 带执行事件', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            await binding.invoke('diy2.tasks.update', { input: { id: 'task:t-001', flowId: 'dev' } });
+            await binding.invoke('diy2.batches.upsert', { input: { id: 'task:t-001', title: '批一' } });
+            await binding.invoke('diy2.batches.upsert', { input: { id: 'task:t-001', title: '批二' } });
+            // 删掉当前阶段 dev → 两批都转待评估
+            await binding.invoke('diy2.flows.saveFlow', {
+                input: {
+                    id: 'dev',
+                    name: '需求开发',
+                    steps: [
+                        { id: 'verify', title: '自审' },
+                        { id: 'pr', title: 'PR' },
+                    ],
+                },
+            });
+            const list = async (): Promise<
+                Array<{ id: string; flowView?: { current: string | null; assess: boolean; events: unknown[] } }>
+            > =>
+                (
+                    await binding.invoke<unknown, { batches: Array<{ id: string; flowView?: { current: string | null; assess: boolean; events: unknown[] } }> }>(
+                        'diy2.batches.list',
+                        { input: { id: 'task:t-001' } },
+                    )
+                ).batches;
+            expect((await list()).every((b) => b.flowView?.assess === true)).toBe(true);
+
+            // 一键：不给 to = 当前流第一步（模板删了 dev → 第一步是 verify）
+            const res = await binding.invoke<unknown, { batches: Array<{ id: string; flowView: { current: string } }> }>(
+                'diy2.batches.assessAll',
+                { input: { id: 'task:t-001' } },
+            );
+            expect(res.batches.length).toBe(2);
+            expect(res.batches.every((b) => b.flowView.current === 'verify')).toBe(true);
+
+            // flowView.events 带上了执行事件（assess）
+            const after = await list();
+            expect(after.every((b) => (b.flowView?.events.length ?? 0) >= 1)).toBe(true);
+        } finally {
+            transport.close();
+        }
+    });
+
     it('restore 只允许取消的批；验收收口的批不能恢复', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);

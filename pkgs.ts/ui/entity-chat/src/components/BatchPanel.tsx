@@ -34,6 +34,34 @@ import type { RequirementBatchView, RequirementItem } from '@diy-agent/chat-tran
 import { Markdown } from './Markdown';
 import { formatActivityAgo, formatAtAbsolute } from '../model';
 
+type FlowEventItem = NonNullable<RequirementBatchView['flowView']>['events'][number];
+
+const FLOW_EVENT_LABEL: Record<string, string> = {
+    advance: '推进',
+    skip: '跳过',
+    reject: '打回',
+    assess: '评估',
+    switch: '换流',
+};
+
+/** 一条执行事件的人话：时间 · 谁 · 动作（从哪 → 到哪）· 原因 */
+function flowEventLine(event: FlowEventItem, steps: readonly { id: string; title: string }[]): string {
+    const nameOf = (id: string | null): string =>
+        id === null
+            ? '已走完'
+            : id === '__assess__'
+              ? '待评估'
+              : (steps.find((step) => step.id === id)?.title ?? id);
+    return [
+        formatAtAbsolute(event.at) ?? '',
+        event.by === 'bot' ? 'bot' : event.by === 'system' ? '系统' : '人',
+        `${FLOW_EVENT_LABEL[event.kind] ?? event.kind}：${nameOf(event.from)} → ${nameOf(event.to)}`,
+        event.reason ?? '',
+    ]
+        .filter((part) => part !== '')
+        .join(' · ');
+}
+
 function membersOf(batch: RequirementBatchView, requirements: readonly RequirementItem[]): RequirementItem[] {
     return batch.requirements
         .map((id) => requirements.find((requirement) => requirement.id === id))
@@ -507,6 +535,8 @@ export function BatchCard({
     const todosDone = batch.todos.filter((todo) => todo.done).length;
     // flow 步骤行默认收起（批 22 / u85）：9 步胶囊在窄中栏折 5~6 行、把卡撑太高 —— 只留一行汇总，点开看各步
     const [flowOpen, setFlowOpen] = React.useState(false);
+    // 执行记录（work_flow_events）也默认收起：一行「记录 N 条」点开看时间/操作人/从哪到哪/原因
+    const [eventsOpen, setEventsOpen] = React.useState(false);
     // 打回到某个阶段（批 22 / u68）：点「打回」才开表单（选目标阶段 + 一句话原因）
     const [rejectOpen, setRejectOpen] = React.useState(false);
     const [rejectMode, setRejectMode] = React.useState<'reject' | 'assess'>('reject');
@@ -785,6 +815,39 @@ export function BatchCard({
                             .filter((part) => part !== '')
                             .join(' · ')}
                     </span>
+                </div>
+            )}
+
+            {/* 执行记录（flow 事件）：work_flow_events 只追加历史 —— 谁、何时、从哪到哪、为什么 */}
+            {flowView?.flow != null && flowView.events.length > 0 && (
+                <div className="flex min-w-0 flex-col gap-1 text-xs" data-flow-events={flowView.events.length}>
+                    <div className="flex min-w-0 flex-wrap items-center gap-1">
+                        <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => setEventsOpen((open) => !open)}
+                            aria-expanded={eventsOpen}
+                            title={eventsOpen ? '收起执行记录' : '展开执行记录（work_flow_events）'}
+                            className="shrink-0 text-muted-foreground"
+                        >
+                            {eventsOpen ? '收起记录' : '记录'}
+                        </Button>
+                        <span className="shrink-0 text-muted-foreground">
+                            {`执行记录 ${String(flowView.events.length)} 条`}
+                        </span>
+                    </div>
+                    {eventsOpen && (
+                        <ol className="flex min-w-0 flex-col gap-0.5 pl-1" data-flow-events-list="">
+                            {flowView.events.map((event, index) => (
+                                <li
+                                    key={`${String(event.at)}-${String(index)}`}
+                                    className="min-w-0 break-words text-muted-foreground"
+                                >
+                                    {flowEventLine(event, flowView.steps)}
+                                </li>
+                            ))}
+                        </ol>
+                    )}
                 </div>
             )}
 

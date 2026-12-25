@@ -17,7 +17,7 @@
 // （`requirements.text`），核对上下文预算时离不开它。
 import * as React from 'react';
 
-import { TooltipProvider } from '@diy-agent/ui-shadcn';
+import { Button, TooltipProvider } from '@diy-agent/ui-shadcn';
 
 import type { RequirementItem, RequirementStorageView } from '@diy-agent/chat-transport-rpc';
 import { BatchCard } from './BatchPanel';
@@ -116,6 +116,7 @@ export function RequirementBoardView({
         advanceBatch,
         skipBatch,
         assessBatch,
+        assessAllBatches,
         acceptBatch,
         rejectBatch,
         closeBatch,
@@ -209,6 +210,8 @@ export function RequirementBoardView({
         stageFilter === undefined || stageFilter === null
             ? openBatches
             : openBatches.filter((batch) => (batch.flowView?.current ?? null) === stageFilter);
+    // 待评估的批（换流 / 改模板 / 启用工作后）：支持一键全部从第一步开始重设
+    const assessBatches = openBatches.filter((batch) => batch.flowView?.assess === true);
     const closedBatches = batches
         .filter((batch) => batch.status === 'closed')
         .slice()
@@ -332,6 +335,25 @@ export function RequirementBoardView({
                     </div>
                 ) : (
                     <div className="min-h-0 flex-1 overflow-auto bg-muted p-1.5">
+                        {assessBatches.length > 0 && (
+                            <div
+                                className="mb-2 flex min-w-0 flex-wrap items-center gap-2 rounded-md border border-border bg-background px-2 py-1 text-xs"
+                                data-flow-assess-bar=""
+                            >
+                                <span className="min-w-0 text-muted-foreground">
+                                    待评估 {String(assessBatches.length)} 批（
+                                    {assessBatches.map((batch) => `#B${batch.id}`).join('、')}）
+                                </span>
+                                <Button
+                                    size="xs"
+                                    variant="outline"
+                                    data-agent-id="flow.assess.all"
+                                    onClick={() => void withReload(assessAllBatches())}
+                                >
+                                    全部从第一步开始
+                                </Button>
+                            </div>
+                        )}
                         {/* 未关闭的批（按最近活动倒序）；验收/修改要求都在各自的批次卡上（不再另画横幅） */}
                         <div className="flex flex-col gap-2">
                             {visibleOpenBatches.map((batch) => (

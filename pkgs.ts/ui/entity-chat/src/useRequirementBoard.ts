@@ -33,6 +33,8 @@ export function useRequirementBoard(chatId: string): {
     skipBatch: (batchId: string) => Promise<boolean>;
     /** 待评估 → 选一个阶段 */
     assessBatch: (batchId: string, to: string) => Promise<boolean>;
+    /** 全部待评估批一键重设（to 缺省 = 第一步） */
+    assessAllBatches: (to?: string) => Promise<boolean>;
     /** 人自己关闭 / 重开一条（`closed = false` 重开）—— 关闭权在人 */
     setClosed: (requirement: string, closed: boolean) => void;
     /** 人验收整批：需求全部 done → 全部 closed + 批 closed（有未收修改要求会挡） */
@@ -149,6 +151,20 @@ export function useRequirementBoard(chatId: string): {
         async (batchId: string, to: string): Promise<boolean> => {
             try {
                 await diy2.batches.assess(chatId, batchId, to);
+                load();
+                return true;
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+                return false;
+            }
+        },
+        [chatId, load],
+    );
+
+    const assessAllBatches = React.useCallback(
+        async (to?: string): Promise<boolean> => {
+            try {
+                await diy2.batches.assessAll(chatId, to);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -277,6 +293,7 @@ export function useRequirementBoard(chatId: string): {
         advanceBatch,
         skipBatch,
         assessBatch,
+        assessAllBatches,
         setClosed,
         acceptBatch,
         rejectBatch,

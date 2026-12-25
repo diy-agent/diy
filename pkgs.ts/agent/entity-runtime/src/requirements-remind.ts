@@ -285,7 +285,7 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
     if (flowPending.length > 0)
         return (
             `批 ${flowPending.map((item) => `${item.id}（flow 还没走完，当前阶段：${item.step}）`).join('、')} —— ` +
-            'flow 没走完不算待验收：按当前阶段的 hint 做完后 `batch({ action: "advance", batch })` 推进到下一阶段（不做的阶段用 `action: "skip"` 跳过；退回到更早阶段用 `action: "reject", to`；待评估先用 `action: "assess", to` 选阶段）；flow 走完（current 为 null）后' +
+            'flow 没走完不算待验收：按当前阶段的 hint 做完后 `batch({ action: "advance", batch })` 推进到下一阶段（不做的阶段用 `action: "skip"` 跳过；退回到更早阶段用 `action: "reject", to`；待评估先用 `action: "assess", to` 选阶段（不给 `batch` + `to` 缺省 = 全部待评估批一键重设到第一步））；flow 走完（current 为 null）后' +
             ((state.approvalMode ?? 'auto') === 'auto'
                 ? '直接 `batch({ action: "accept", batch })` 收批（自动挡）'
                 : '才轮到人验收（人参与挡）') +
