@@ -83,6 +83,7 @@
         "@diy-agent/diy2-storage": "*",
         "@diy-agent/entity-chat": "*",
         "@diy-agent/entity-runtime": "*",
+        "@diy-agent/flow-loop": "*",
         "@diy-agent/jobs": "*",
         "@diy-agent/llm-provider": "*",
         "@diy-agent/log": "*",
@@ -377,6 +378,17 @@
       },
       "optionalDependencies": {
         "sharp": "^0.35.6",
+      },
+    },
+    "pkgs.ts/agent/flow-loop": {
+      "name": "@diy-agent/flow-loop",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/protocol": "*",
+      },
+      "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
       },
     },
     "pkgs.ts/agent/jobs": {
@@ -1148,6 +1160,8 @@
     "@diy-agent/entity-runtime": ["@diy-agent/entity-runtime@workspace:pkgs.ts/agent/entity-runtime"],
 
     "@diy-agent/facts": ["@diy-agent/facts@workspace:pkgs.ts/core/facts"],
+
+    "@diy-agent/flow-loop": ["@diy-agent/flow-loop@workspace:pkgs.ts/agent/flow-loop"],
 
     "@diy-agent/jobs": ["@diy-agent/jobs@workspace:pkgs.ts/agent/jobs"],
 

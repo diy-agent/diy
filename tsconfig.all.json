@@ -138,6 +138,9 @@
     },
     {
       "path": "pkgs.ts/agent/delegation"
+    },
+    {
+      "path": "pkgs.ts/agent/flow-loop"
     }
   ]
 }

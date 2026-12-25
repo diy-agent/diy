@@ -44,6 +44,8 @@ import {
 export const FLOW_DIR = 'flow';
 export const FLOW_INDEX_FILE = 'index.json';
 export const FLOW_SETTINGS_FILE = 'settings.json';
+/** flow-loop 配置（只读模式 / 自动挡独立开关等；形状/校验在 @diy-agent/flow-loop 的 normalizeFlowLoopSettings） */
+export const FLOW_LOOP_SETTINGS_FILE = 'flow-loop.json';
 export const LEGACY_FLOWS_FILE = 'flows.json';
 
 const FLOW_NAME_MAX = 80;
@@ -355,6 +357,29 @@ export async function saveFlowSettings(home: string, input: { approvalMode: Appr
     await mkdir(root, { recursive: true });
     await atomicWrite(join(root, FLOW_SETTINGS_FILE), `${JSON.stringify(next, null, 2)}\n`);
     return next;
+}
+
+/**
+ * flow-loop 配置原文（`<home>/flow/flow-loop.json`；没有 / 损坏 → 空对象）。
+ *
+ * 只读写不校验：形状与缺省值归 `@diy-agent/flow-loop` 的 `normalizeFlowLoopSettings`（纯函数、可单测）；
+ * 这里只是落盘口（与 flow settings 同目录，跟 `flows.source` 的目录约定一致）。
+ */
+export async function readFlowLoopConfig(home: string): Promise<Record<string, unknown>> {
+    try {
+        const raw = JSON.parse(await readFile(join(home, FLOW_DIR, FLOW_LOOP_SETTINGS_FILE), 'utf8')) as unknown;
+        return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+            ? (raw as Record<string, unknown>)
+            : {};
+    } catch {
+        return {};
+    }
+}
+
+export async function saveFlowLoopConfig(home: string, value: Record<string, unknown>): Promise<void> {
+    const root = join(home, FLOW_DIR);
+    await mkdir(root, { recursive: true });
+    await atomicWrite(join(root, FLOW_LOOP_SETTINGS_FILE), `${JSON.stringify(value, null, 2)}\n`);
 }
 
 function newFlowId(taken: Set<string>): string {

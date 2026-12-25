@@ -1022,3 +1022,113 @@ describe('压缩面板 UI RPC（compact.ui.contextPanel，依赖倒置挂载）'
         }
     });
 });
+
+describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手动扫描）', () => {
+    it('settings 默认只读 + 自动挡关；saveSettings 落盘 flow/flow-loop.json 并回读', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            interface LoopSettings {
+                readonly: boolean;
+                autoAccept: boolean;
+                notify: boolean;
+                staleAfterMs: number;
+                scanIntervalMs: number;
+                notifyCooldownMs: number;
+            }
+            const settings = await binding.invoke<unknown, LoopSettings>('diy2.flowLoop.settings', { input: {} });
+            expect(settings).toMatchObject({
+                readonly: true,
+                autoAccept: false,
+                notify: true,
+                staleAfterMs: 30 * 60 * 1000,
+                scanIntervalMs: 60 * 1000,
+            });
+            const saved = await binding.invoke<unknown, LoopSettings>('diy2.flowLoop.saveSettings', {
+                input: { scanIntervalMs: 0, staleAfterMs: 5 * 60_000 },
+            });
+            expect(saved).toMatchObject({ scanIntervalMs: 0, staleAfterMs: 5 * 60_000, readonly: true, autoAccept: false });
+            const disk = JSON.parse(readFileSync(join(home, 'flow', 'flow-loop.json'), 'utf8')) as Record<string, unknown>;
+            expect(disk['scanIntervalMs']).toBe(0);
+            expect(disk['readonly']).toBe(true);
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('默认只读只记录不验收；打开自动挡（非只读）→ 重读 + 授权 + CAS 内自动收批', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            interface ScanResult {
+                findings: Array<{
+                    kind: string;
+                    taskId: string;
+                    batchId?: string;
+                    eligibility?: { eligible: boolean };
+                }>;
+                actions: Array<{ state: string; taskId: string; batchId: string }>;
+                notified: unknown[];
+            }
+            // 种一条 done 需求 + 开批（task:t-001 未启用工作流 → flow 闸不挡）
+            const seed = openStore(join(home, 'diy2.db'));
+            let requirementId = '';
+            try {
+                requirementId = seed.saveRequirement({
+                    taskId: 'task:t-001',
+                    requirement: '要收的活',
+                    status: 'done',
+                }).id;
+            } finally {
+                seed.db.close();
+            }
+            const opened = await binding.invoke<unknown, { batch: { id: string } }>('diy2.batches.upsert', {
+                input: { id: 'task:t-001', title: 'flow-loop 自动挡测试', requirements: [requirementId] },
+            });
+
+            // 默认只读：扫到 awaiting-accept，但没有任何动作 / 通知，批仍开着
+            const first = await binding.invoke<unknown, ScanResult>('diy2.flowLoop.scan', { input: {} });
+            const hit = first.findings.find(
+                (item) =>
+                    item.kind === 'awaiting-accept' &&
+                    item.taskId === 'task:t-001' &&
+                    item.batchId === opened.batch.id,
+            );
+            expect(hit?.eligibility?.eligible).toBe(true);
+            expect(first.actions).toEqual([]);
+            expect(first.notified).toEqual([]);
+            const stillOpen = await binding.invoke<unknown, { batch: { status: string } }>('diy2.batches.get', {
+                input: { id: 'task:t-001', batch: opened.batch.id },
+            });
+            expect(stillOpen.batch.status).toBe('awaiting_accept');
+
+            // 打开自动挡（非只读，关通知避免写时间线）→ 配置保存重建监督器（启动扫描立刻生效）
+            await binding.invoke('diy2.flowLoop.saveSettings', {
+                input: { readonly: false, autoAccept: true, notify: false, scanIntervalMs: 0 },
+            });
+            // 手动扫一次（串行排在启动扫描之后）：至少能确认账本已被自动收批
+            const second = await binding.invoke<unknown, ScanResult>('diy2.flowLoop.scan', { input: {} });
+            expect(second.findings.some((item) => item.kind === 'awaiting-accept' && item.taskId === 'task:t-001')).toBe(
+                false,
+            );
+            const after = await binding.invoke<unknown, { batch: { status: string } }>('diy2.batches.get', {
+                input: { id: 'task:t-001', batch: opened.batch.id },
+            });
+            expect(after.batch.status).toBe('closed');
+            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+                input: { id: 'task:t-001' },
+            });
+            expect(board.rows.find((row) => row.id === requirementId)?.status).toBe('closed');
+
+            // 状态 RPC 看得见最近动作
+            const status = await binding.invoke<
+                unknown,
+                { scanCount: number; recentActions: Array<{ state: string }>; findings: unknown[] }
+            >('diy2.flowLoop.status', { input: {} });
+            expect(status.scanCount).toBeGreaterThanOrEqual(2);
+            expect(status.recentActions.some((item) => item.state === 'accepted')).toBe(true);
+        } finally {
+            transport.close();
+        }
+    });
+});

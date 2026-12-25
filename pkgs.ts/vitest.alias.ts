@@ -68,6 +68,7 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/subagent-contracts': { dir: 'pkgs.ts/agent/subagent-contracts', entry: 'src/index.ts' },
     '@diy-agent/subagent': { dir: 'pkgs.ts/agent/subagent', entry: 'src/index.ts' },
     '@diy-agent/delegation': { dir: 'pkgs.ts/agent/delegation', entry: 'src/index.ts' },
+    '@diy-agent/flow-loop': { dir: 'pkgs.ts/agent/flow-loop', entry: 'src/index.ts' },
     '@diy-agent/chat-tools': { dir: 'pkgs.ts/agent/chat-tools', entry: 'src/index.ts' },
     '@diy-agent/work-tools': { dir: 'pkgs.ts/agent/work-tools', entry: 'src/index.ts' },
     '@diy-agent/models-dev-snapshot': { dir: 'pkgs.ts/model/models-dev-snapshot', entry: 'src/index.ts' },

@@ -1318,6 +1318,11 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'delegation.list': '查委派记录（按父 / 子任务筛；含状态 / attempt / 绑定关系）',
     'delegation.inbox': '父任务的回执 inbox（结算 / 请审；增量用 sinceSeq）',
     'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',
+    // —— flow-loop（批 25 / P0-3：只读监督）——
+    'flowLoop.status': 'flow-loop 监督器状态（最近扫描 findings / 最近自动挡动作 / 扫描计数 / 当前配置）',
+    'flowLoop.settings': '读 flow-loop 配置（只读模式 / 自动挡独立开关 / 通知 / 阈值与间隔）',
+    'flowLoop.saveSettings': '改 flow-loop 配置（落 flow/flow-loop.json；默认只读 + 自动挡关）',
+    'flowLoop.scan': '手动跑一次 flow-loop 扫描（只读模式下只记录不动作）',
     // —— 只读查库 ——
     'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限；子进程执行，>2s 超时强杀；大表全文搜索走 *_fts 表，别对基表 search_text 做 LIKE）',
     // —— 房间 ——
@@ -1481,6 +1486,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     projects: '项目：建 / 改 / 删',
     docs: '项目文档挂载：列 / 加 / 删（挂载根 → vars.docs 文档树）',
     delegation: '委派（上层 delegation）：幂等派活 / 记录查询 / 回执 inbox',
+    flowLoop: 'flow-loop（只读监督）：状态 / 配置（只读 + 自动挡开关）/ 手动扫描',
     recovery: '启动时可恢复的房间：清单 / 恢复',
     skills: '技能清单：列（名字 + 说明）',
     history: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
@@ -2162,11 +2168,55 @@ export const delegationApi = RpcSchema.group({
     },
 });
 
+/**
+ * flow-loop（批 25 / P0-3）：上层监督 / 恢复的 RPC 面 —— 状态 / 配置（只读模式 + 独立自动挡开关）/ 手动扫描。
+ *
+ * 不提供 advance / skip / reject / assess——flow-loop 只发现问题、通知责任人，不替执行者决策。
+ */
+export const flowLoopApi = RpcSchema.group({
+    desc: 'flow-loop（上层监督）：状态 / 配置（只读 + 自动挡开关）/ 手动扫描',
+    children: {
+        status: RpcSchema.unary({ input: {}, output: Any }),
+        settings: RpcSchema.unary({ input: {}, output: Any }),
+        saveSettings: RpcSchema.unary({
+            input: {
+                readonly: z.boolean().optional().describe('只读模式（默认 true）：只检测不通知不写账'),
+                autoAccept: z.boolean().optional().describe('自动挡独立开关（默认 false）：资格全过时自动收批'),
+                notify: z.boolean().optional().describe('通知责任人（默认 true；只读模式下不发）'),
+                staleAfterMs: z
+                    .number()
+                    .int()
+                    .min(60_000)
+                    .max(86_400_000)
+                    .optional()
+                    .describe('停滞判定阈值（毫秒，缺省 30 分钟）'),
+                scanIntervalMs: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(86_400_000)
+                    .optional()
+                    .describe('定时兜底扫描间隔（毫秒；0 = 关，缺省 60 秒）'),
+                notifyCooldownMs: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(86_400_000)
+                    .optional()
+                    .describe('同一 finding 的通知去重冷却（毫秒，缺省 10 分钟）'),
+            },
+            output: Any,
+        }),
+        scan: RpcSchema.unary({ input: {}, output: Any }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
         tasks: tasksApi,
         delegation: delegationApi,
+        flowLoop: flowLoopApi,
         projects: projectsApi,
         docs: docsApi,
         chat: chatApi,

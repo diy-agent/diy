@@ -49,6 +49,7 @@ import {
     loopModeViewsOf,
     readLoopModes,
     readFlowCatalog,
+    readFlowLoopConfig,
     readFlowSettings,
     readFlowSource,
     readLegacyFlows,
@@ -59,6 +60,7 @@ import {
     resetFlow,
     resetWorkSpec,
     saveFlow,
+    saveFlowLoopConfig,
     saveFlowSettings,
     saveWorkSpec,
     saveLoopMode,
@@ -236,6 +238,19 @@ import type {
 } from '@diy-agent/subagent-contracts';
 import { createSubagentAdapter, type ChildSpawnInput } from './subagent-adapter';
 import { buildDelegationPrompt, createDelegationAdapter } from './delegation-adapter';
+import {
+    createFlowLoopSupervisor,
+    DEFAULT_FLOW_LOOP_SETTINGS,
+    normalizeFlowLoopSettings,
+    type FlowLoopLoopEndSnapshot,
+    type FlowLoopSettings,
+    type FlowLoopSupervisor,
+} from '@diy-agent/flow-loop';
+import {
+    createFlowLoopAcceptAction,
+    createFlowLoopReader,
+    type FlowLoopStorePort,
+} from './flow-loop-adapter';
 
 /** 装配层（index / dev）已经装好 provider；这里取句柄。未装时是 noop，不报错。 */
 const log = openLog('app');
@@ -446,6 +461,17 @@ let store: AsyncStore;
 let delegationService: DelegationService | undefined;
 let delegationContext: DelegationContext | undefined;
 let subagentRuntime: SubagentRuntime | undefined;
+/**
+ * flow-loop（上层监督 / 恢复，批 25 / P0-3）：组合根装配的进程级一份（createDiy2App 每次重写）。
+ * 默认只读（只检测记录、不通知不写账）；自动挡是独立开关。
+ */
+let flowLoopSupervisor: FlowLoopSupervisor | undefined;
+/** flow-loop 配置（默认只读 + 自动挡关；落 `<home>/flow/flow-loop.json`） */
+let flowLoopSettings: FlowLoopSettings = { ...DEFAULT_FLOW_LOOP_SETTINGS };
+/** 最近一次 loop 退出事实（内存侧；喂 flow-loop 停滞 blockedBy 的异常 / handoff 分类） */
+const lastLoopEndByChat = new Map<string, FlowLoopLoopEndSnapshot>();
+/** flow-loop 通知的作者（进房间时间线，quiet 不叫醒） */
+const FLOW_LOOP_AUTHOR: Author = { id: 'flow-loop', name: 'flow-loop', color: '#a1a1aa', role: 'system' };
 /** 建任务（建房 + 建 bot）的唯一实现由 `bindDiy2Api` 里的 `createDomainBot` 注入（避免第二份建房代码） */
 let createChildTaskImpl:
     | ((input: {
@@ -1008,6 +1034,8 @@ const ledgerChangedPending = new Set<string>();
 let ledgerChangedTimer: ReturnType<typeof setTimeout> | undefined;
 function scheduleLedgerChange(taskId: string): void {
     if (taskId === '') return;
+    // flow-loop 事件触发（账本 / 审批变化不产生执行事件）：去抖合并；只读模式下不动作
+    flowLoopSupervisor?.trigger({ kind: 'ledger', taskId });
     ledgerChangedPending.add(taskId);
     if (ledgerChangedTimer !== undefined) return;
     ledgerChangedTimer = setTimeout(() => {
@@ -1661,6 +1689,81 @@ async function delegatedDepthOf(taskId: string): Promise<number> {
     return depth;
 }
 
+/**
+ * 装配 / 重启 flow-loop 监督器（组合根唯一装配点；saveSettings 改了定时器间隔也调它重启）。
+ *
+ * 口径（批 25 / P0-3）：
+ *   · 判定规则纯函数在 @diy-agent/flow-loop；读端口 / 动作端口由 ./flow-loop-adapter 接账本；
+ *   · 通知走房间时间线（quiet 系统条目，只留痕不叫醒）；
+ *   · 默认只读（只检测记录，不通知不写账）；自动挡是独立开关（且仍需非只读）；
+ *   · 触发：事件（subagent 生命周期 / ledger.changed / loop-end）+ 定时扫描兜底（缺省 60s）。
+ */
+function mountFlowLoopSupervisor(): void {
+    flowLoopSupervisor?.stop();
+    const flowLoopStorePort: FlowLoopStorePort = {
+        listTasks: () => store.listTasks(),
+        taskOf: (taskId) => store.taskOf(taskId),
+        listBatches: (taskId) => store.listBatches(taskId),
+        listRequirements: (taskId) => store.listRequirements(taskId),
+        listDelegations: (filter) => store.listDelegations(filter),
+        lastItemAtByChat: (chatIds) => store.lastItemAtByChat(chatIds),
+        pendingAsksByChat: () => store.pendingAsksByChat(),
+        queuedByChat: () => store.queuedByChat(),
+        acceptBatch: (taskId, batchId, flow) => store.acceptBatch(taskId, batchId, flow),
+    };
+    const flowLoopContext = () => ({ catalog: flowsConfig, approvalMode: flowSettings.approvalMode });
+    const flowLoopReader = createFlowLoopReader({
+        store: flowLoopStorePort,
+        context: flowLoopContext,
+        // 监督范围收窄：只扫「有未收批」的任务（+ 绑了 flow 的）—— 事件触发频繁时不做全库扫
+        openBatchTaskIds: async () => {
+            const rows = (await store.db
+                .prepare('SELECT DISTINCT task_id FROM work_batches WHERE closed_at IS NULL')
+                .all()) as Array<Record<string, unknown>>;
+            return rows.map((row) => String(row['task_id'] ?? '')).filter((id) => id !== '');
+        },
+        // 内存侧粗判（不懒建房间，只看已激活 actor 有没有在跑的进度事实）
+        runningOf: (taskId) => (bots.get(taskId)?.progressFacts().length ?? 0) > 0,
+        lastLoopEndOf: (taskId) => lastLoopEndByChat.get(taskId),
+    });
+    const supervisor = createFlowLoopSupervisor({
+        reader: flowLoopReader,
+        settings: () => flowLoopSettings,
+        notifier: {
+            notify: async ({ finding, text }) => {
+                const actor = await chatOf(finding.taskId);
+                if (actor === undefined) return;
+                await actor.say({
+                    text,
+                    author: FLOW_LOOP_AUTHOR,
+                    kind: 'system',
+                    quiet: true,
+                    quietReason: 'flow-loop 监督通知（只留痕，不叫醒）',
+                    notify: { kind: 'flow-loop', text },
+                });
+            },
+        },
+        authorization: {
+            // 授权检查（重读，不信任发现时的状态）：任务未关 + 审批挡仍是 auto + 开关仍开
+            allowAccept: async ({ finding }) => {
+                const task = await store.taskOf(finding.taskId);
+                if (task === undefined) return false;
+                if (task.status === 'closed' || task.closedAt !== null) return false;
+                if (effectiveApprovalMode(task.approvalMode ?? null, flowSettings) !== 'auto') return false;
+                return !flowLoopSettings.readonly && flowLoopSettings.autoAccept;
+            },
+        },
+        actions: createFlowLoopAcceptAction({
+            store: flowLoopStorePort,
+            reader: flowLoopReader,
+            context: flowLoopContext,
+        }),
+        log: ({ level, text, data }) => (level === 'warn' ? log.warn(text, data ?? {}) : log.info(text, data ?? {})),
+    });
+    flowLoopSupervisor = supervisor;
+    supervisor.start();
+}
+
 /** 组合根实例：算价器 + provider 策略表（进程级一份，沿构造函数往下注入） */
 const modelPricing = builtinModelPricing();
 const providerStrategies = builtinProviderStrategies();
@@ -1725,6 +1828,12 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
                             outcome === 'handoff' ||
                             outcome === 'exited'
                         ) {
+                            lastLoopEndByChat.set(spec.id, {
+                                at: Date.now(),
+                                outcome,
+                                ...(typeof reason === 'string' && reason !== '' ? { reason } : {}),
+                            });
+                            flowLoopSupervisor?.trigger({ kind: 'event', taskId: spec.id, detail: 'loop-end' });
                             void delegationService
                                 ?.settleFromLoopEnd({
                                     childTaskId: spec.id,
@@ -3039,6 +3148,8 @@ export async function createDiy2App(opts: {
     // 工作形式 + 工作流目录（全局配置 `<home>/flow/`）：读盘（旧 flows.json 首次读自动拆目录 + .bak）
     flowsConfig = (await readFlowCatalog(config.home)).catalog;
     flowSettings = await readFlowSettings(config.home);
+    // flow-loop 配置（默认只读 + 自动挡关）：形状 / 缺省归 @diy-agent/flow-loop 的归一函数
+    flowLoopSettings = normalizeFlowLoopSettings(await readFlowLoopConfig(config.home));
     // 版本 / commit 读不到或非法 → 抛错拒绝启动（2026-12-20：构建版 version 含 stamp+commit，每次构建可区分）
     const identity = await buildIdentityOf(config.appRoot);
     currentAppVersion = identity.version;
@@ -3432,6 +3543,8 @@ export async function createDiy2App(opts: {
         const policyPort: SubagentPolicyPort = {
             ...policy,
             onEvent: async (event) => {
+                // flow-loop 事件驱动：子 agent 生命周期事件（去抖合并）
+                flowLoopSupervisor?.trigger({ kind: 'event', taskId: event.id, detail: event.kind });
                 if (eventSink !== undefined) await eventSink(event);
             },
         };
@@ -3469,6 +3582,9 @@ export async function createDiy2App(opts: {
             }
         }
     }
+
+    // flow-loop（上层监督 / 恢复，批 25 / P0-3）装配：默认只读，见 mountFlowLoopSupervisor 头注
+    mountFlowLoopSupervisor();
 
     await bootStageAsync('bootstrap', bootstrapBots);
 
@@ -4227,6 +4343,40 @@ export async function createDiy2App(opts: {
                         timeoutMs: input.timeoutMs ?? 30_000,
                     })) ?? { timedOut: true, events: [], nextSeq: input.sinceSeq ?? 0 },
             },
+            /**
+             * flow-loop（批 25 / P0-3）：只读监督的状态 / 配置 / 手动扫描。
+             * 不提供 advance / skip / reject / assess —— 那些归执行者 / 人；这里只报告与授权内 accept。
+             */
+            flowLoop: {
+                status: async () => {
+                    if (flowLoopSupervisor === undefined) {
+                        throw new Error('flow-loop 监督器尚未装配', { cause: { code: 'flow-loop/not-assembled' } });
+                    }
+                    return flowLoopSupervisor.status();
+                },
+                settings: async () => normalizeFlowLoopSettings(flowLoopSettings),
+                saveSettings: async ({ input }) => {
+                    const merged = normalizeFlowLoopSettings({
+                        readonly: input.readonly ?? flowLoopSettings.readonly,
+                        autoAccept: input.autoAccept ?? flowLoopSettings.autoAccept,
+                        notify: input.notify ?? flowLoopSettings.notify,
+                        staleAfterMs: input.staleAfterMs ?? flowLoopSettings.staleAfterMs,
+                        scanIntervalMs: input.scanIntervalMs ?? flowLoopSettings.scanIntervalMs,
+                        notifyCooldownMs: input.notifyCooldownMs ?? flowLoopSettings.notifyCooldownMs,
+                    });
+                    await saveFlowLoopConfig(config.home, merged as unknown as Record<string, unknown>);
+                    flowLoopSettings = merged;
+                    // 配置变了（含定时器间隔）：重建监督器让新间隔立刻生效（会再跑一次只读启动扫描）
+                    mountFlowLoopSupervisor();
+                    return merged;
+                },
+                scan: async () => {
+                    if (flowLoopSupervisor === undefined) {
+                        throw new Error('flow-loop 监督器尚未装配', { cause: { code: 'flow-loop/not-assembled' } });
+                    }
+                    return await flowLoopSupervisor.scan({ kind: 'manual' });
+                },
+            },
             projects: {
                 create: async ({ input }) => {
                     // 批 24 v3：项目选一个工作规范（缺省 = 系统默认演示规范）
@@ -4979,20 +5129,24 @@ export async function createDiy2App(opts: {
                     flowsConfig = catalog;
                     // 批 24：模板改版 —— 仅「当前阶段已不在新模板里」的在办批转待评估（阶段仍在的保留游标）
                     await reassessBatchesOfFlow(flow.id);
+                    flowLoopSupervisor?.trigger({ kind: 'template', detail: flow.id });
                     return { ...catalog, flow };
                 },
                 archiveFlow: async ({ input }) => {
                     flowsConfig = await archiveFlow(config.home, input.id);
+                    flowLoopSupervisor?.trigger({ kind: 'template', detail: input.id });
                     return flowsConfig;
                 },
                 unarchiveFlow: async ({ input }) => {
                     flowsConfig = await unarchiveFlow(config.home, input.id);
+                    flowLoopSupervisor?.trigger({ kind: 'template', detail: input.id });
                     return flowsConfig;
                 },
                 resetFlow: async ({ input }) => {
                     const catalog = await resetFlow(config.home, input.id);
                     flowsConfig = catalog;
                     await reassessBatchesOfFlow(input.id);
+                    flowLoopSupervisor?.trigger({ kind: 'template', detail: input.id });
                     return flowsConfig;
                 },
                 /**
@@ -5061,6 +5215,8 @@ export async function createDiy2App(opts: {
                 settings: async () => flowSettings,
                 saveSettings: async ({ input }) => {
                     flowSettings = await saveFlowSettings(config.home, { approvalMode: input.approvalMode });
+                    // 审批挡切换不产生执行事件 → 提醒 flow-loop 扫一次
+                    flowLoopSupervisor?.trigger({ kind: 'approval' });
                     return flowSettings;
                 },
             },
@@ -5985,6 +6141,9 @@ export async function createDiy2App(opts: {
         void cpuProfileWatch?.stop();
         cpuProfileWatch = undefined;
         maintenanceScheduler = undefined;
+        flowLoopSupervisor?.stop();
+        flowLoopSupervisor = undefined;
+        lastLoopEndByChat.clear();
         // 异步 Store 门面：isolated 时会让 worker 子进程退出（inline 时关连接）
         void store.close();
         rpc.close();

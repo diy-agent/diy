@@ -35,6 +35,7 @@
         "@diy-agent/compaction": "*",
         "@diy-agent/context": "*",
         "@diy-agent/delegation": "*",
+        "@diy-agent/flow-loop": "*",
         "@diy-agent/subagent": "*",
         "@diy-agent/subagent-contracts": "*",
         "@diy-agent/entity-chat": "*",
