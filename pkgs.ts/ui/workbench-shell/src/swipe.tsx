@@ -94,6 +94,10 @@ function readLaneStyle(el: HTMLElement): SavedLaneStyle['prev'] {
 const SETTLE_MS = 110;
 const VELOCITY_WINDOW_MS = 90;
 const FLICK_PX_PER_MS = 0.8;
+/** 慢速手势（手指慢慢挪）的落档等待：太短会在事件间隙里提前判「停手」→ 自己吸走 */
+const SETTLE_SLOW_MS = 420;
+/** 低于这个速度（px/ms）算慢速手势 */
+const SLOW_SPEED_PX_PER_MS = 0.22;
 const PROJECT_MS = 130;
 const RUBBER_DIM = 140;
 
@@ -396,15 +400,19 @@ export function useSwipeFolds({
         const container = containerRef.current;
         if (container === null) return;
 
-        const settle = (): void => {
-            const gesture = activeRef.current;
-            if (gesture === null) return;
-            gesture.settle = null;
+        const velocityOf = (gesture: GestureState): number => {
             const lastT = gesture.samples.length > 0 ? gesture.samples[gesture.samples.length - 1]!.t : 0;
             const recent = gesture.samples.filter((sample) => lastT - sample.t < VELOCITY_WINDOW_MS);
             const totalDx = recent.reduce((sum, sample) => sum + sample.dx, 0);
             const span = recent.length > 0 ? Math.max(16, lastT - recent[0]!.t) : VELOCITY_WINDOW_MS;
-            const velocity = totalDx / span; // px/ms
+            return totalDx / span; // px/ms
+        };
+
+        const settle = (): void => {
+            const gesture = activeRef.current;
+            if (gesture === null) return;
+            gesture.settle = null;
+            const velocity = velocityOf(gesture);
             gesture.samples = [];
             let target = gesture.stops[0] ?? 0;
             let bestDist = Number.POSITIVE_INFINITY;
@@ -485,8 +493,11 @@ export function useSwipeFolds({
             gesture.x = next;
             gesture.samples.push({ t: performance.now(), dx: event.deltaX });
             if (gesture.samples.length > 8) gesture.samples.shift();
+            // 慢速手势给更长的停顿容限（慢速触控板事件间隔可到 100ms+，110ms 会在中途
+            // 误判停手 → 位置被弹簧吸走，手感「失去控制」）；快滑快速落档。
+            const speed = Math.abs(velocityOf(gesture));
             if (gesture.settle !== null) window.clearTimeout(gesture.settle);
-            gesture.settle = window.setTimeout(settle, SETTLE_MS);
+            gesture.settle = window.setTimeout(settle, speed < SLOW_SPEED_PX_PER_MS ? SETTLE_SLOW_MS : SETTLE_MS);
             // wheel 事件按 rAF 合并（一帧只写一次 DOM）
             gesture.pending = next;
             if (gesture.raf === null) {
