@@ -17,6 +17,7 @@
 import * as React from 'react';
 
 import { animate, motionValue, type AnimationPlaybackControls, type MotionValue } from 'motion/react';
+import { flushSync } from 'react-dom';
 
 /** 一栏（手势可收起的横向栏）*/
 export interface SwipeFoldLane {
@@ -64,7 +65,30 @@ interface GestureState {
     raf: number | null;
     pending: number | null;
     token: number;
-    saved: Array<{ el: HTMLElement; flex: string; width: string; maxWidth: string; minWidth: string; fullVar: string }>;
+    saved: SavedLaneStyle[];
+}
+
+/**
+ * 手势期间直接写的内联样式快照。
+ *
+ * `prev` = 写之前的原值（清理时还原）；`last` = 我们最后写进去的值 —— 清理时只有
+ * **元素上现在还是我们写的那个值**才还原：落档提交开合状态后 React 可能已经重写了
+ * 同一份内联样式（如折叠条 `flex: 0 0 28px`），那时必须以 React 的为准，不能被我们抹掉。
+ */
+interface SavedLaneStyle {
+    el: HTMLElement;
+    prev: { flex: string; width: string; maxWidth: string; minWidth: string; fullVar: string };
+    last: { flex: string; width: string; maxWidth: string; minWidth: string; fullVar: string };
+}
+
+function readLaneStyle(el: HTMLElement): SavedLaneStyle['prev'] {
+    return {
+        flex: el.style.flex,
+        width: el.style.width,
+        maxWidth: el.style.maxWidth,
+        minWidth: el.style.minWidth,
+        fullVar: el.style.getPropertyValue('--wb-lane-full'),
+    };
 }
 
 const SETTLE_MS = 110;
@@ -169,35 +193,31 @@ export function useSwipeFolds({
             if (container === null) return;
             for (const geom of gesture.lanes) {
                 const width = widthAt(geom, x);
-                const el = findLaneEl(geom.selector);
+                let el = findLaneEl(geom.selector);
                 if (el === null) {
-                    // 收起态（bar 模式）不渲染元素：往展开方向拉时乐观打开它；下一帧再写宽度
+                    // 收起态（bar 模式）不渲染元素：往展开方向拉时乐观打开它。
+                    // 用 flushSync 同步提交、同一帧就拿到元素并写宽度 —— 否则新挂载的栏会先以
+                    // 展开全宽画一帧（把中心挤走），下一帧才被压回手势宽度 → 闪一下。
                     if (width > geom.cw + 0.5) {
                         const lane = lanesRef.current.find((item) => item.id === geom.id);
-                        if (lane !== undefined && !lane.open) lane.onOpenChange(true);
-                        requestAnimationFrame(() => {
-                            const active = activeRef.current;
-                            if (active === gesture) applyGeometryRef.current(gesture, travel.get());
-                        });
+                        if (lane !== undefined && !lane.open) flushSync(() => lane.onOpenChange(true));
+                        el = findLaneEl(geom.selector);
                     }
-                    continue;
+                    if (el === null) continue;
                 }
                 const saved = gesture.saved.find((item) => item.el === el);
                 if (saved === undefined) {
-                    gesture.saved.push({
-                        el,
-                        flex: el.style.flex,
-                        width: el.style.width,
-                        maxWidth: el.style.maxWidth,
-                        minWidth: el.style.minWidth,
-                        fullVar: el.style.getPropertyValue('--wb-lane-full'),
-                    });
+                    gesture.saved.push({ el, prev: readLaneStyle(el), last: readLaneStyle(el) });
                 }
-                el.style.flex = `0 0 ${width.toFixed(1)}px`;
-                el.style.width = `${width.toFixed(1)}px`;
-                el.style.maxWidth = `${width.toFixed(1)}px`;
+                const entry = gesture.saved.find((item) => item.el === el)!;
+                const w = `${width.toFixed(1)}px`;
+                const full = `${geom.full.toFixed(1)}px`;
+                el.style.flex = `0 0 ${w}`;
+                el.style.width = w;
+                el.style.maxWidth = w;
                 el.style.minWidth = '0';
-                el.style.setProperty('--wb-lane-full', `${geom.full.toFixed(1)}px`);
+                el.style.setProperty('--wb-lane-full', full);
+                entry.last = { flex: `0 0 ${w}`, width: w, maxWidth: w, minWidth: '0', fullVar: full };
             }
             void container;
         },
@@ -301,12 +321,16 @@ export function useSwipeFolds({
             if (gesture.settle !== null) window.clearTimeout(gesture.settle);
             if (gesture.raf !== null) cancelAnimationFrame(gesture.raf);
             for (const item of gesture.saved) {
-                item.el.style.flex = item.flex;
-                item.el.style.width = item.width;
-                item.el.style.maxWidth = item.maxWidth;
-                item.el.style.minWidth = item.minWidth;
-                if (item.fullVar === '') item.el.style.removeProperty('--wb-lane-full');
-                else item.el.style.setProperty('--wb-lane-full', item.fullVar);
+                // 只还原「还是我们写的值」的属性：React 重渲染后写进去的值（折叠条 flex 等）一律保留
+                const cur = readLaneStyle(item.el);
+                if (cur.flex === item.last.flex) item.el.style.flex = item.prev.flex;
+                if (cur.width === item.last.width) item.el.style.width = item.prev.width;
+                if (cur.maxWidth === item.last.maxWidth) item.el.style.maxWidth = item.prev.maxWidth;
+                if (cur.minWidth === item.last.minWidth) item.el.style.minWidth = item.prev.minWidth;
+                if (cur.fullVar === item.last.fullVar) {
+                    if (item.prev.fullVar === '') item.el.style.removeProperty('--wb-lane-full');
+                    else item.el.style.setProperty('--wb-lane-full', item.prev.fullVar);
+                }
             }
             containerRef.current?.removeAttribute('data-wb-swiping');
             if (activeRef.current === gesture) activeRef.current = null;
@@ -321,18 +345,25 @@ export function useSwipeFolds({
         (gesture: GestureState, target: number): void => {
             if (activeRef.current !== gesture || gesture.token !== 0) return;
             gesture.token = 1;
+            const changes: Array<{ lane: SwipeFoldLane; desired: boolean }> = [];
             for (const geom of gesture.lanes) {
                 const finalWidth = widthAt(geom, target);
                 const desired = finalWidth > geom.cw + 0.5;
                 const lane = lanesRef.current.find((item) => item.id === geom.id);
-                if (lane !== undefined && lane.open !== desired) lane.onOpenChange(desired);
+                if (lane !== undefined && lane.open !== desired) changes.push({ lane, desired });
             }
             setSwiping(false);
-            // 等 React 提交新开合状态后再还原内联样式（同帧清会闪一帧全宽）
-            const gestureAtFinish = gesture;
-            requestAnimationFrame(() => {
-                if (activeRef.current === gestureAtFinish) cleanup(gestureAtFinish);
-            });
+            // 开合状态必须**同步提交**、紧接着同步清理内联宽度（同一帧内）：
+            //   · 先提交、后清理（原来是 rAF 等一帧）→ 中间不会有一帧栏宽由内容撑开又缩回；
+            //   · 提交时 data-wb-swiping 还在 → CSS 里禁掉了栏内过渡（Sidebar 自带
+            //     transition-[width] 200ms），不会从旧宽开始播动画；
+            //   · 清理时只还原仍是我们写的样式值，React 新写的（折叠条 flex）保留。
+            if (changes.length > 0) {
+                flushSync(() => {
+                    for (const change of changes) change.lane.onOpenChange(change.desired);
+                });
+            }
+            cleanup(gesture);
         },
         [cleanup],
     );
