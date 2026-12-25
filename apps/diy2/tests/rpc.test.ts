@@ -628,6 +628,73 @@ describe('任务级工作流（tasks.update flowId）', () => {
         }
     });
 
+    it('改模板：当前阶段还在 → 保留游标；当前阶段被删 → 待评估', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            await binding.invoke('diy2.tasks.update', { input: { id: 'task:t-001', flowId: 'dev' } });
+            const opened = await binding.invoke<unknown, { batch: { id: string } }>('diy2.batches.upsert', {
+                input: { id: 'task:t-001', title: '模板改版测试' },
+            });
+            const currentOf = async (): Promise<string | null | undefined> => {
+                const list = await binding.invoke<
+                    unknown,
+                    { batches: Array<{ id: string; flowView?: { current: string | null } }> }
+                >('diy2.batches.list', { input: { id: 'task:t-001' } });
+                return list.batches.find((item) => item.id === opened.batch.id)?.flowView?.current;
+            };
+            expect(await currentOf()).toBe('dev');
+
+            // 在末尾加一个阶段（结构变了但当前阶段 dev 还在）→ 游标保留
+            const baseSteps = [
+                { id: 'dev', title: '开发' },
+                { id: 'verify', title: '自审' },
+                { id: 'review', title: 'review' },
+                { id: 'pr', title: 'PR' },
+                { id: 'merge', title: '合入' },
+            ];
+            await binding.invoke('diy2.flows.saveFlow', {
+                input: { id: 'dev', name: '需求开发', steps: [...baseSteps, { id: 'extra', title: '附加' }] },
+            });
+            expect(await currentOf()).toBe('dev');
+
+            // 把当前阶段 dev 删掉 → 待评估
+            await binding.invoke('diy2.flows.saveFlow', {
+                input: { id: 'dev', name: '需求开发', steps: baseSteps.slice(1) },
+            });
+            expect(await currentOf()).toBe('__assess__');
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('restore 只允许取消的批；验收收口的批不能恢复', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            // 取消的批 → 可恢复
+            const cancelled = await binding.invoke<unknown, { batch: { id: string } }>('diy2.batches.upsert', {
+                input: { id: 'task:t-001', title: '取消的批' },
+            });
+            await binding.invoke('diy2.batches.close', { input: { id: 'task:t-001', batch: cancelled.batch.id } });
+            const restored = await binding.invoke<unknown, { batch: { status: string } }>('diy2.batches.restore', {
+                input: { id: 'task:t-001', batch: cancelled.batch.id },
+            });
+            expect(restored.batch.status).not.toBe('closed');
+
+            // 验收收口的批 → 不能恢复
+            const accepted = await binding.invoke<unknown, { batch: { id: string } }>('diy2.batches.upsert', {
+                input: { id: 'task:t-001', title: '验收的批' },
+            });
+            await binding.invoke('diy2.batches.accept', { input: { id: 'task:t-001', batch: accepted.batch.id } });
+            await expect(
+                binding.invoke('diy2.batches.restore', { input: { id: 'task:t-001', batch: accepted.batch.id } }),
+            ).rejects.toThrow('已经验收收口');
+        } finally {
+            transport.close();
+        }
+    });
+
     it('归档的流不能再被任务选；取消归档真正生效后可再选', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);

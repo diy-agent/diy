@@ -3065,8 +3065,11 @@ export async function createDiy2App(opts: {
         const events = await store.listFlowEvents(taskId);
         return batches.map((batch) => attachFlowView(batch, fid, events));
     };
-    /** 模板改版后：绑这条流的任务里，在办批按需置待评估（structural = 步骤结构变了；否则只处理 current 失效） */
-    const reassessBatchesOfFlow = async (flowId: string, reason: string, structural: boolean): Promise<void> => {
+    /**
+     * 模板改版后：绑这条流的任务里，只有**当前阶段在新模板里已经不存在**的在办批才置待评估。
+     * 当前阶段还在（改标题 / 改提示 / 后面增删或重排阶段）→ 保留游标，不丢进度（复盘报告 #4）。
+     */
+    const reassessBatchesOfFlow = async (flowId: string): Promise<void> => {
         const flow = flowsConfig.flows.find((item) => item.id === flowId);
         if (flow === undefined) return;
         const chats = await store.listChats();
@@ -3078,7 +3081,7 @@ export async function createDiy2App(opts: {
                 const current = batch.flow?.current ?? null;
                 if (current === ASSESS_STAGE) continue;
                 const orphan = current !== null && !flow.steps.some((step) => step.id === current);
-                if (!structural && !orphan) continue;
+                if (!orphan) continue;
                 await store.saveBatch({ taskId: chat.id, id: batch.id, flow: { current: ASSESS_STAGE } });
                 await store.appendFlowEvent({
                     taskId: chat.id,
@@ -3089,7 +3092,7 @@ export async function createDiy2App(opts: {
                     to: ASSESS_STAGE,
                     flowId,
                     by: 'human',
-                    reason,
+                    reason: '模板阶段已失效',
                 });
             }
         }
@@ -4635,18 +4638,14 @@ export async function createDiy2App(opts: {
                     return flowsConfig;
                 },
                 saveFlow: async ({ input }) => {
-                    const before = flowsConfig.flows.find((flow) => flow.id === input.id);
                     const { flow, catalog } = await saveFlow(config.home, {
                         ...(input.id === undefined ? {} : { id: input.id }),
                         name: input.name,
                         steps: input.steps,
                     });
                     flowsConfig = catalog;
-                    // 批 24：模板改版 —— 绑这条流的任务里，在办批：结构变（增删/重排/换 ID）或 current 失效 → 待评估
-                    const beforeShape = (before?.steps ?? []).map((step) => step.id).join('/');
-                    const afterShape = flow.steps.map((step) => step.id).join('/');
-                    const structural = before !== undefined && beforeShape !== afterShape;
-                    await reassessBatchesOfFlow(flow.id, structural ? '模板阶段变更' : '阶段已失效', structural);
+                    // 批 24：模板改版 —— 仅「当前阶段已不在新模板里」的在办批转待评估（阶段仍在的保留游标）
+                    await reassessBatchesOfFlow(flow.id);
                     return { ...catalog, flow };
                 },
                 archiveFlow: async ({ input }) => {
@@ -4658,15 +4657,9 @@ export async function createDiy2App(opts: {
                     return flowsConfig;
                 },
                 resetFlow: async ({ input }) => {
-                    const before = flowsConfig.flows.find((flow) => flow.id === input.id);
                     const catalog = await resetFlow(config.home, input.id);
                     flowsConfig = catalog;
-                    const after = catalog.flows.find((flow) => flow.id === input.id);
-                    const structural =
-                        before !== undefined &&
-                        after !== undefined &&
-                        before.steps.map((step) => step.id).join('/') !== after.steps.map((step) => step.id).join('/');
-                    await reassessBatchesOfFlow(input.id, structural ? '模板阶段变更' : '阶段已失效', structural);
+                    await reassessBatchesOfFlow(input.id);
                     return flowsConfig;
                 },
                 source: async () => ({ files: await readFlowSource(config.home) }),
@@ -5212,10 +5205,11 @@ export async function createDiy2App(opts: {
                         taskId: input.id,
                         id: current.id,
                         closedAt: Date.now(),
+                        closedReason: 'cancel',
                     });
                     return { ok: true, batch: await withFlowFor(input.id, batch) };
                 },
-                /** 恢复取消的批（closed → 未关闭；成员原样还在批上） */
+                /** 恢复取消的批（closed → 未关闭；成员原样还在批上）—— 只允许恢复「取消」的批（验收收口的不能恢复） */
                 restore: async ({ input }) => {
                     const current = await store.batchOf(input.id, input.batch);
                     if (current === undefined)
@@ -5225,7 +5219,17 @@ export async function createDiy2App(opts: {
                             cause: { code: 'agent/batch-not-closed' },
                         });
                     }
-                    const batch = await store.saveBatch({ taskId: input.id, id: current.id, closedAt: null });
+                    if (current.closedReason === 'accept') {
+                        throw new Error(`批 ${current.id} 已经验收收口了，不能恢复（只有取消的批可以恢复）`, {
+                            cause: { code: 'agent/batch-accepted' },
+                        });
+                    }
+                    const batch = await store.saveBatch({
+                        taskId: input.id,
+                        id: current.id,
+                        closedAt: null,
+                        closedReason: null,
+                    });
                     return { ok: true, batch: await withFlowFor(input.id, batch) };
                 },
                 annotate: async ({ input }) => ({

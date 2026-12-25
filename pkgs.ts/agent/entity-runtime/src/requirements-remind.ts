@@ -112,7 +112,7 @@ export const LEDGER_SHAPE =
     '**done 的判据 = 开发活动完成**（2026-12-23 用户裁）：worktree 里功能做完（测试过、开 PR 交 review）就算 done；' +
     'review / 合入 / 上线是**流程层**的事，不改变需求状态（流程进度在批的 `flow` 步骤里，见下）；' +
     '**没标 done = 你的活没交付**。' +
-    '**默认工作态**（批 24 v3）：所有任务都有账本；**普通需求态**（task.flowId 为空，批 `flow` 为 null）没有阶段，直接需求 / 批；**工作流态**（选了 flow）批按阶段推进：做完当前阶段用 `batch({ action: "advance", batch })` 推进；不做的阶段 `action: "skip"`；退回更早阶段 `action: "reject", to, reason?`；待评估（换流 / 模板改版后）先 `action: "assess", to` 选阶段。**flow 没走完不算待验收**——需求全 done 但 flow 没走完时别停，继续推 flow。' +
+    '**默认工作态**（批 24 v3）：所有任务都有账本；**普通需求态**（task.flowId 为空，批 `flow` 为 null）没有阶段，直接需求 / 批；**工作流态**（选了 flow）批按阶段推进：做完当前阶段用 `batch({ action: "advance", batch })` 推进；不做的阶段 `action: "skip"`；退回更早阶段 `action: "reject", to, reason?`；待评估（换流 / 改模板 / 启用工作后）先 `action: "assess", to` 选阶段。**flow 没走完不算待验收**——需求全 done 但 flow 没走完时别停，继续推 flow。' +
     '**审批挡**：验收闸 = 需求全标 done + 修改要求全收掉 + flow 走完（current 为 null）。`vars.requirements.approvalMode` 是当前挡位：**auto（自动挡，默认）**→ 闸过了你自己 `batch({ action: "accept", batch })` 验收收批（批 closed、需求 closed），不用等人；**human（人参与挡）**→ 闸过了在正文说一句「批 N 等你验收」，**人点验收**（你调不了）。' +
     '**plan / todos 是你的内部记录（人只看批次）**：步骤、检查清单写批上（`batch`），不写进需求；todos 不挡验收，勾不勾都行。' +
     '**要记下来的是非（决策 / 踩坑 / 里程碑 / 学到什么）写 `journal`** —— 批上不再有 `memo`（2026-12-22 删，它与 journal 重复）。' +
@@ -243,7 +243,7 @@ export function flowPendingOf(
         const view = batchFlowView(catalog, taskFlowId, batch.flow);
         if (view.flow === null || view.done) continue;
         const step = view.assess
-            ? '待评估（换流 / 模板改版后要先评估当前阶段）'
+            ? '待评估（换流 / 改模板 / 启用工作后，要先选一个阶段）'
             : (view.steps.find((item) => item.id === view.current)?.title ?? view.current ?? '');
         out.push({ id: batch.id, step });
     }

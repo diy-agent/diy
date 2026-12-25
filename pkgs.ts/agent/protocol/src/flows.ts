@@ -109,6 +109,8 @@ export const ASSESS_STAGE = '__assess__';
 export interface BatchFlowState {
     /** 当前阶段 id | `__assess__` | null（null = 走完） */
     current: string | null;
+    /** 不参与流程（回填时旧 type=chat 的批）：flowView 视为无 flow（不管任务选没选流） */
+    exempt?: true;
 }
 
 export type FlowMove = 'advance' | 'skip' | 'reject' | 'assess';
@@ -373,7 +375,9 @@ export function parseBatchFlowState(raw: unknown): BatchFlowState | null {
         return null;
     }
     if (typeof parsed !== 'object' || parsed === null) return null;
-    const current = (parsed as { current?: unknown }).current;
+    const row = parsed as { current?: unknown; exempt?: unknown };
+    if (row.exempt === true) return { current: null, exempt: true };
+    const current = row.current;
     if (current === null) return { current: null };
     return typeof current === 'string' && current !== '' ? { current } : null;
 }
@@ -394,7 +398,7 @@ export function batchFlowView(
     events?: readonly FlowEventRecord[],
 ): BatchFlowView {
     const flowDef = flowById(catalog, taskFlowId);
-    if (flowDef === undefined) {
+    if (flowDef === undefined || state?.exempt === true) {
         return { flow: null, spec: null, steps: [], current: null, assess: false, done: true, doneCount: 0, total: 0 };
     }
     const raw = state?.current ?? null;

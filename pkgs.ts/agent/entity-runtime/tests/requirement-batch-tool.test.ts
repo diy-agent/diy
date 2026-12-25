@@ -63,12 +63,13 @@ function setup(taskId = 't1') {
 }
 
 describe('batch 工具', () => {
-    it('没有 accept / start 动作：验收是人点的，开始也不是手工动作（状态派生）', async () => {
+    it('batch 动作表：accept 只在自动挡可用（人参与挡拒）；没有 start（状态派生）', async () => {
         const { tools } = setup();
         const batch = toolOf(tools, 'batch') as unknown as {
             inputSchema: { shape: { action: { options: string[] } } };
         };
         expect(batch.inputSchema.shape.action.options.sort()).toEqual([
+            'accept',
             'advance',
             'assess',
             'close',
