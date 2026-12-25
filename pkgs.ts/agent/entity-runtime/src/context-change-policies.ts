@@ -11,14 +11,14 @@ import { hashValue, type ChangePolicy, type UpdateItem } from '@diy-agent/contex
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** 浅比较两个对象：返回「语义变了」的字段子集（没变 → null） */
+/** 浅比较两个对象：返回「语义变了」的字段子集（没变 → null）；字段消失写成 null（undefined 会被 JSON.stringify 丢掉） */
 function changedFieldsOf(prev: unknown, next: unknown): Record<string, unknown> | null {
     if (!isRecord(prev) || !isRecord(next)) return null;
     const out: Record<string, unknown> = {};
     for (const key of new Set([...Object.keys(prev), ...Object.keys(next)])) {
         const a = prev[key];
         const b = next[key];
-        if (hashValue(a) !== hashValue(b)) out[key] = b;
+        if (hashValue(a) !== hashValue(b)) out[key] = b === undefined ? null : b;
     }
     return Object.keys(out).length > 0 ? out : null;
 }
