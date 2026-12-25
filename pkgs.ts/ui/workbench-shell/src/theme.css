@@ -183,10 +183,10 @@ body {
 /* 手势 / 落档同帧禁掉栏内 CSS 过渡。
  * Sidebar 自带 `transition-[width] duration-200`：落档提交 open=false 时 aside 宽 256→28
  * 会播 200ms 动画，而外层栏的手势内联宽度同一帧被还原成自适应 → 栏先弹回 256 再缩回去
- * （用户反馈的「到位后移位抖动再恢复」）。data-wb-swiping 在提交之后、清理内联样式之前才摘，
- * 所以这段过渡在属性改变的那一刻是关着的，属性恢复后也不会补播。 */
-.wb-body[data-wb-swiping='true'],
-.wb-body[data-wb-swiping='true'] * {
+ * （用户反馈的「到位后移位抖动再恢复」）。data-wb-no-transition 比 data-wb-swiping 晚摘一帧（清理：先摘 swiping 让 min-width 生效、
+ * 再强制一次样式计算，最后才摘 no-transition），所以这段过渡在宽度改变的那一刻是关着的。 */
+.wb-body[data-wb-no-transition='true'],
+.wb-body[data-wb-no-transition='true'] * {
     transition: none !important;
 }
 

@@ -332,7 +332,14 @@ export function useSwipeFolds({
                     else item.el.style.setProperty('--wb-lane-full', item.prev.fullVar);
                 }
             }
+            // 摘属性的顺序要分两步（否则过渡会在从旧宽变到新宽的那一刻被重新打开）：
+            //   1. 先摘 data-wb-swiping → 手势期的 min-width: var(--wb-lane-full) 失效
+            //   2. 强制一次样式计算（此时 data-wb-no-transition 还在 → 过渡仍是关的）→ 浏览器
+            //      在无过渡的状态下记下新宽（aside: 28）
+            //   3. 最后摘 data-wb-no-transition → 宽度未变，不会补播 transition-[width]
             containerRef.current?.removeAttribute('data-wb-swiping');
+            void containerRef.current?.getBoundingClientRect();
+            containerRef.current?.removeAttribute('data-wb-no-transition');
             if (activeRef.current === gesture) activeRef.current = null;
             animRef.current = null;
             setSwiping(false);
@@ -446,6 +453,7 @@ export function useSwipeFolds({
                 travel.set(0);
                 activeRef.current = gesture;
                 container.setAttribute('data-wb-swiping', 'true');
+                container.setAttribute('data-wb-no-transition', 'true');
                 setSwiping(true);
             }
             const min = gesture.stops[0] ?? 0;
