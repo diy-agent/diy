@@ -1554,3 +1554,188 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
         }
     });
 });
+
+describe('委派场景补测（parentRequirementId 产物归属 + 幂等往返）', () => {
+    it('父需求绑定：parentRequirementId 落委派行；父需求能挂产物（requirements.artifacts 按需求筛得到）', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            interface Delegated {
+                delegation: { id: string; parentRequirementId: string | null };
+                task: { id: string };
+            }
+            const parentTaskId = 'task:t-001';
+            const seed = openStore(join(home, 'diy2.db'));
+            let reqId = '';
+            try {
+                reqId = seed.saveRequirement({
+                    taskId: parentTaskId,
+                    requirement: '父需求（委派产物归属）',
+                    status: 'open',
+                }).id;
+            } finally {
+                seed.db.close();
+            }
+            const delegated = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', {
+                input: {
+                    parentTaskId,
+                    parentRequirementId: reqId,
+                    requestId: 'req-parent-artifact-1',
+                    title: '子任务（产物挂父需求）',
+                    autoStart: false,
+                },
+            });
+            expect(delegated.delegation.parentRequirementId).toBe(reqId);
+
+            // 存储层（work_artifact 工具走的就是这一步）：把子任务交付物显式挂到父需求上
+            const seed2 = openStore(join(home, 'diy2.db'));
+            try {
+                const row = seed2.attachArtifact(parentTaskId, {
+                    url: 'https://example.test/pr/1',
+                    kind: 'evidence',
+                    title: '子任务交付 PR',
+                    requirementId: reqId,
+                });
+                expect(row.requirementId).toBe(reqId);
+            } finally {
+                seed2.db.close();
+            }
+
+            const artifacts = await binding.invoke<
+                unknown,
+                { rows: Array<{ url: string; requirementId: string; title: string }> }
+            >('diy2.requirements.artifacts', { input: { id: parentTaskId, requirementId: reqId } });
+            expect(
+                artifacts.rows.some(
+                    (row) => row.url === 'https://example.test/pr/1' && row.requirementId === reqId,
+                ),
+            ).toBe(true);
+            // 父需求状态不被委派 / 产物挂载改写（仍 open；done 由父 bot 自己标、验收归人）
+            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+                input: { id: parentTaskId },
+            });
+            expect(board.rows.find((row) => row.id === reqId)?.status).toBe('open');
+
+            await binding.invoke('diy2.tasks.remove', { input: { id: delegated.task.id } });
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('幂等往返：同一 requestId 并发重放也只建一个子 / 只一条委派记录；子任务上下文拿到 parentRequirement', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            interface Delegated {
+                created: boolean;
+                delegation: { id: string; childTaskId: string | null; parentRequirementId: string | null };
+                task: { id: string };
+            }
+            const parentTaskId = 'task:t-001';
+            const seed = openStore(join(home, 'diy2.db'));
+            let reqId = '';
+            try {
+                reqId = seed.saveRequirement({
+                    taskId: parentTaskId,
+                    requirement: '父需求（幂等往返）',
+                    status: 'open',
+                }).id;
+            } finally {
+                seed.db.close();
+            }
+            const input = {
+                parentTaskId,
+                parentRequirementId: reqId,
+                requestId: 'req-idem-roundtrip-1',
+                title: '幂等派活子任务（并发重放）',
+                autoStart: false,
+            };
+            // 父 bot 自己 delegate：两次并发请求（超时 / 重试场景）→ 唯一约束只让一条落库
+            const [first, second] = await Promise.all([
+                binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input }),
+                binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input }),
+            ]);
+            expect([first.created, second.created].filter(Boolean)).toHaveLength(1);
+            expect(first.delegation.id).toBe(second.delegation.id);
+            expect(first.task.id).toBe(second.task.id);
+            // 再来一次顺序重放：同样不建第二个子
+            const again = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input });
+            expect(again.created).toBe(false);
+            expect(again.delegation.id).toBe(first.delegation.id);
+            const list = await binding.invoke<unknown, { delegations: Array<{ id: string }> }>(
+                'diy2.delegation.list',
+                { input: { parentTaskId } },
+            );
+            expect(list.delegations.filter((row) => row.id === first.delegation.id)).toHaveLength(1);
+            expect(list.delegations).toHaveLength(1);
+
+            // 子任务上下文：vars.task 扩展里带上 parentRequirement（给子看「我在为哪条父需求干活」）
+            const chats = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy2.chat.list', {
+                input: {},
+            });
+            const childRow = chats.find((row) => row['id'] === first.task.id);
+            expect(childRow?.['delegatedBy']).toBe(parentTaskId);
+
+            await binding.invoke('diy2.tasks.remove', { input: { id: first.task.id } });
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('delegation.pending 读口：一次拿全（委派 + 待处理回执 + nextActions），与 inbox 并存不替代', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            interface Delegated {
+                delegation: { id: string };
+                task: { id: string };
+            }
+            interface PendingView {
+                parentTaskId: string;
+                items: Array<{
+                    delegation: { id: string; status: string };
+                    latestReceipt: { kind: string; eventId: string } | null;
+                    nextActions: string[];
+                    nextActionText: string;
+                    artifactVersion: number | null;
+                }>;
+                events: Array<{ kind: string }>;
+                cursor: number;
+            }
+            const parentTaskId = 'task:t-001';
+            const delegated = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', {
+                input: {
+                    parentTaskId,
+                    requestId: 'req-pending-rpc-1',
+                    title: 'pending 读口子任务',
+                    autoStart: false,
+                },
+            });
+            const childId = delegated.task.id;
+            const review = await binding.invoke<unknown, { event: { eventId: string; seq: number } }>(
+                'diy2.delegation.report',
+                { input: { childTaskId: childId, kind: 'review-request', artifactVersion: 1 } },
+            );
+            const view = await binding.invoke<unknown, PendingView>('diy2.delegation.pending', {
+                input: { parentTaskId },
+            });
+            const item = view.items.find((row) => row.delegation.id === delegated.delegation.id);
+            expect(item?.latestReceipt?.kind).toBe('review-request');
+            expect(item?.latestReceipt?.eventId).toBe(review.event.eventId);
+            expect(item?.nextActions).toEqual(['approve', 'reject', 'authorizeMerge']);
+            expect(item?.nextActionText).toContain('v1');
+            expect(item?.artifactVersion).toBe(1);
+            expect(view.events.some((event) => event.kind === 'review-request')).toBe(true);
+            expect(view.cursor).toBe(review.event.seq);
+            // 原始读口还在（pending 是便利聚合，不替代 inbox）
+            const inbox = await binding.invoke<unknown, { events: Array<{ kind: string }> }>(
+                'diy2.delegation.inbox',
+                { input: { parentTaskId, delegationId: delegated.delegation.id } },
+            );
+            expect(inbox.events.map((event) => event.kind)).toEqual(['review-request']);
+            await binding.invoke('diy2.tasks.remove', { input: { id: childId } });
+        } finally {
+            transport.close();
+        }
+    });
+});

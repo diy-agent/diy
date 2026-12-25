@@ -104,6 +104,9 @@ updated: 2026-12-24
 - **轻量委派是默认且唯一途径**：`delegation.delegate` 不再给子任务建派活批 / 子需求（`work_delegations.child_batch_id` 留空 = null，返回的 `batch` 为 null）；子任务的说明走首条消息（标题 + 可选 requirements + plan；没给 requirements 就标题 + plan）。`requirements` 入参可选。
 - `tasks.spawn` 兼容壳保持旧语义：仍给子建派活批 + 子需求（内部 delegate 带 `withBatch: true`，只有它这么走）。
 - `vars.task.parent` / `parentRequirement` / `delegationId` 等上下文注入不变。
+- **events 唯一真源**：`work_delegation_events`（append-only）是委派状态的真源；`work_delegations.status` / `summary` 是**投影缓存**（快查用），由事件重放可重建 —— `@diy-agent/delegation` 的 `replayDelegationStatus` / `replayDrift` 做重放一致性机检（事件重放 == 行上缓存，有单测）。
+- **委派 settled / reclaimed ≠ 子账本收口**：delegation 不查子任务的批 / 需求，也不改父需求状态（父需求 done 仍由父 bot 自己 `requirement_upsert`，批的验收归人 / 自动挡）；不要拿委派状态当子批收口判据。
+- **读口有便利聚合 `delegation.pending`**：一次看全父任务的委派待办（每条委派 + 最新回执 + 待处理回执 + `nextActions` 动作提示：`approve` / `reject` / `authorizeMerge` / `reclaim` + `nextActionText` 一句话）；它是纯读的便利视图，**不替代** `list` / `inbox` / `events`（原始读口保留）。
 
 ## 反例（写错格子）
 

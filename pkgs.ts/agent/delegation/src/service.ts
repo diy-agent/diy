@@ -16,6 +16,7 @@ import {
 } from '@diy-agent/subagent-contracts';
 
 import { createDelegationInbox, type DelegationInbox } from './inbox.js';
+import { buildDelegationPending, type DelegationPendingView } from './pending.js';
 import {
     eventOf,
     latestArtifactVersionOf,
@@ -192,6 +193,8 @@ export interface DelegationService {
     }): Promise<DelegationEventRow[]>;
     /** 某条委派的全部事件（回执 + 指令，按 seq 正序；审计 / 子读指令用） */
     events(delegationId: string): Promise<DelegationEventRow[]>;
+    /** 父任务委派待办聚合视图：一次看全（委派 + 待处理回执 + 下一步动作提示） */
+    pending(input: { parentTaskId: string }): Promise<DelegationPendingView>;
     waitInbox(input: {
         parentTaskId: string;
         sinceSeq?: number;
@@ -206,6 +209,25 @@ export interface DelegationService {
 }
 
 const detailOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
+
+/** 等同一条委派创建完成（并发重复派活时：等前一个建完拿同一行，不重试、不建第二个） */
+const CREATION_WAIT_MS = 5_000;
+const CREATION_POLL_MS = 20;
+const waitForDelegationRow = async (
+    store: DelegationStorePort,
+    id: string,
+): Promise<DelegationRow> => {
+    const start = Date.now();
+    let row = await store.delegationOf(id);
+    while (row !== undefined && row.status === 'creating' && Date.now() - start < CREATION_WAIT_MS) {
+        await new Promise<void>((resolve) => setTimeout(resolve, CREATION_POLL_MS));
+        row = await store.delegationOf(id);
+    }
+    if (row === undefined) {
+        throw new Error(`委派记录不见了：${id}`, { cause: { code: 'delegation/not-found' } });
+    }
+    return row;
+};
 
 const delegationError = (code: string, message: string): Error => new Error(message, { cause: { code } });
 
@@ -365,11 +387,19 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
 
         delegate: async (input: DelegateInput): Promise<DelegateResult> => {
             const existing = await deps.store.delegationByRequest(input.parentTaskId, input.requestId);
-            if (
-                existing !== undefined &&
-                existing.status !== 'creating' &&
-                existing.status !== 'failed'
-            ) {
+            if (existing !== undefined && existing.status === 'creating') {
+                // 并发重复派活（同 requestId）：前一个还在建 → 等它建完，返回同一条（created=false，不建第二个）
+                const settled = await waitForDelegationRow(deps.store, existing.id);
+                snapshot.upsert(settled);
+                return {
+                    delegation: settled,
+                    childTaskId: settled.childTaskId,
+                    childBatchId: settled.childBatchId,
+                    messageId: null,
+                    created: false,
+                };
+            }
+            if (existing !== undefined && existing.status !== 'failed') {
                 snapshot.upsert(existing);
                 return {
                     delegation: existing,
@@ -389,11 +419,15 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
                 );
                 if (retried === undefined) {
                     const latest = (await deps.store.delegationOf(existing.id)) ?? existing;
-                    snapshot.upsert(latest);
+                    const settled =
+                        latest.status === 'creating'
+                            ? await waitForDelegationRow(deps.store, latest.id)
+                            : latest;
+                    snapshot.upsert(settled);
                     return {
-                        delegation: latest,
-                        childTaskId: latest.childTaskId,
-                        childBatchId: latest.childBatchId,
+                        delegation: settled,
+                        childTaskId: settled.childTaskId,
+                        childBatchId: settled.childBatchId,
                         messageId: null,
                         created: false,
                     };
@@ -410,11 +444,16 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
                     createdAt: now(),
                 });
                 if (!inserted.created) {
-                    snapshot.upsert(inserted.row);
+                    // 并发插入冲突（唯一键）：同样是「另一个请求正在建」→ 等它建完拿同一行
+                    const settled =
+                        inserted.row.status === 'creating'
+                            ? await waitForDelegationRow(deps.store, inserted.row.id)
+                            : inserted.row;
+                    snapshot.upsert(settled);
                     return {
-                        delegation: inserted.row,
-                        childTaskId: inserted.row.childTaskId,
-                        childBatchId: inserted.row.childBatchId,
+                        delegation: settled,
+                        childTaskId: settled.childTaskId,
+                        childBatchId: settled.childBatchId,
                         messageId: null,
                         created: false,
                     };
@@ -734,6 +773,12 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             }),
 
         events: async (delegationId) => await deps.store.listDelegationEvents({ delegationId }),
+
+        pending: async (input) => {
+            const rows = service.list({ parentTaskId: input.parentTaskId });
+            const events = await deps.store.listDelegationEvents({ parentTaskId: input.parentTaskId });
+            return buildDelegationPending({ parentTaskId: input.parentTaskId, rows, events });
+        },
 
         waitInbox: (input) =>
             inbox.wait({

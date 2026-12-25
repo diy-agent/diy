@@ -1320,6 +1320,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'delegation.inbox': '父任务的回执 inbox（请审 / 阻塞 / 结算 / 合入；按 delegationId 或 sinceSeq 筛；也含父指令事件）',
     'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',
     'delegation.events': '某条委派的全部事件（回执 + 父指令，按 seq 正序；审计 / 查指令用）',
+    'delegation.pending': '父任务委派待办聚合：一次看全（每条委派 + 最新回执 + 待处理回执 + nextActions 动作提示），不替代 list/inbox/events',
     'delegation.report': '子侧回报（review-request 请审 / blocked 阻塞 / merged 合入回执；幂等 eventId；回执带 attempt + artifactVersion）',
     'delegation.approve': '父复核通过（记 review-approved；不自动合入、不改父需求状态、不替人验收）',
     'delegation.reject': '父打回（带原因）→ 委派回 active（子回工作）+ 唤醒式投递指令给子（普通消息，子起一轮按指令走）',
@@ -2178,6 +2179,12 @@ export const delegationApi = RpcSchema.group({
         events: RpcSchema.unary({
             input: {
                 delegationId: Id.describe('委派 id'),
+            },
+            output: Any,
+        }),
+        pending: RpcSchema.unary({
+            input: {
+                parentTaskId: Id.describe('父任务 id'),
             },
             output: Any,
         }),

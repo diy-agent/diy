@@ -10,6 +10,8 @@ import {
     createDelegationPolicy,
     createDelegationService,
     createDelegationSnapshot,
+    replayDelegationStatus,
+    replayDrift,
     type DelegationEventInput,
     type DelegationEventRow,
     type DelegationInsertInput,
@@ -752,5 +754,170 @@ describe('P0-4 可审回执闭环（回执完整 / 父复核 / 授权合入防�
         await service.settle({ childTaskId: childId, outcome: { status: 'completed', summary: 'v2' } });
         events = await service.events(delegation.id);
         expect(events.filter((event) => event.kind === 'settled')).toHaveLength(2);
+    });
+});
+
+describe('重放一致性机检（events 唯一真源 → 行上 status/summary 是投影缓存）', () => {
+    it('复核闭环全链路：每一步事件重放结果 == 行上 status/summary（无漂移）', async () => {
+        const { service, store } = setup();
+        const delegated = await service.delegate({
+            parentTaskId: 'task:p',
+            requestId: 'replay-1',
+            title: '子任务',
+            prompt: 'go',
+        });
+        const id = delegated.delegation.id;
+        const childId = delegated.childTaskId as string;
+        const expectConsistent = async (): Promise<void> => {
+            for (const row of store.rows) {
+                const events = await service.events(row.id);
+                expect(replayDrift(row, events)).toBeNull();
+            }
+        };
+        // delegate 后（active，无事件）→ 跳过推导；不会误报
+        await expectConsistent();
+        await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 1 });
+        await expectConsistent();
+        await service.reject({ delegationId: id, actorTaskId: 'task:p', reason: '再改' });
+        await expectConsistent();
+        await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 2 });
+        await service.approve({ delegationId: id, actorTaskId: 'task:p', artifactVersion: 2 });
+        const authorized = await service.authorizeMerge({ delegationId: id, actorTaskId: 'task:p' });
+        await expectConsistent();
+        await service.report({
+            childTaskId: childId,
+            kind: 'merged',
+            artifactVersion: 2,
+            replyTo: authorized.event.eventId,
+        });
+        // 回收 → 行上 settled；重放也必须得 settled
+        await service.reclaim({ delegationId: id, actorTaskId: 'task:p' });
+        expect(store.rows[0]?.status).toBe('settled');
+        await expectConsistent();
+    });
+
+    it('结算 → 打回 → 再结算：summary 跟着最后一条结算回执；人为制造漂移能被 replayDrift 抓到', async () => {
+        const { service, subagent, store } = setup();
+        const delegated = await service.delegate({
+            parentTaskId: 'task:p',
+            requestId: 'replay-2',
+            title: '子任务',
+            prompt: 'go',
+        });
+        const id = delegated.delegation.id;
+        const childId = delegated.childTaskId as string;
+        await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 1 });
+        await subagent.settle({ id: childId, outcome: { status: 'completed', summary: 'v1 完成' } });
+        let events = await service.events(id);
+        expect(replayDrift(store.rows[0] as DelegationRow, events)).toBeNull();
+        expect(replayDelegationStatus(store.rows[0] as DelegationRow, events)).toMatchObject({
+            status: 'settled',
+            summary: 'v1 完成',
+            derived: true,
+        });
+        await service.reject({ delegationId: id, actorTaskId: 'task:p', reason: '再审' });
+        events = await service.events(id);
+        expect(replayDelegationStatus(store.rows[0] as DelegationRow, events).status).toBe('active');
+        expect(replayDrift(store.rows[0] as DelegationRow, events)).toBeNull();
+        await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 2 });
+        await service.settle({ childTaskId: childId, outcome: { status: 'completed', summary: 'v2 完成' } });
+        events = await service.events(id);
+        expect(replayDelegationStatus(store.rows[0] as DelegationRow, events)).toMatchObject({
+            status: 'settled',
+            summary: 'v2 完成',
+        });
+        expect(replayDrift(store.rows[0] as DelegationRow, events)).toBeNull();
+        // 人为把行上缓存拨错 → 机检必须报飘（证明它不是空转）
+        (store.rows[0] as DelegationRow).status = 'active';
+        const drift = replayDrift(store.rows[0] as DelegationRow, events);
+        expect(drift).not.toBeNull();
+        expect(drift?.status).toContain('replay=settled');
+    });
+});
+
+describe('委派 pending 读口（一次看全：委派 + 待处理回执 + nextActions）', () => {
+    const start = async (service: ReturnType<typeof createDelegationService>) => {
+        const delegated = await service.delegate({
+            parentTaskId: 'task:p',
+            requestId: 'pending-1',
+            title: '子任务',
+            prompt: 'go',
+        });
+        return { delegation: delegated.delegation, childId: delegated.childTaskId as string };
+    };
+
+    it('请审 → 通过 → 授权 → 合入 → 回收：每一步 nextActions / nextActionText / pendingEvents 跟着变', async () => {
+        const { service } = setup();
+        const { delegation, childId } = await start(service);
+        const id = delegation.id;
+        let view = await service.pending({ parentTaskId: 'task:p' });
+        expect(view.items).toHaveLength(1);
+        expect(view.items[0]?.nextActions).toEqual([]);
+        expect(view.items[0]?.nextActionText).toContain('尚未回报');
+        expect(view.events).toEqual([]);
+
+        const review = await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 1 });
+        view = await service.pending({ parentTaskId: 'task:p' });
+        expect(view.items[0]?.latestReceipt?.eventId).toBe(review.event.eventId);
+        expect(view.items[0]?.pendingEvents.map((event) => event.eventId)).toEqual([review.event.eventId]);
+        expect(view.items[0]?.nextActions).toEqual(['approve', 'reject', 'authorizeMerge']);
+        expect(view.items[0]?.nextActionText).toContain('v1');
+        expect(view.items[0]?.artifactVersion).toBe(1);
+        expect(view.events).toHaveLength(1);
+        expect(view.cursor).toBe(review.event.seq);
+
+        await service.approve({ delegationId: id, actorTaskId: 'task:p', artifactVersion: 1 });
+        view = await service.pending({ parentTaskId: 'task:p' });
+        // 父已通过：pendingEvents 清空（最后一条父指令之后没有新回执），但 nextActions 给出下一步
+        expect(view.items[0]?.pendingEvents).toEqual([]);
+        expect(view.items[0]?.nextActions).toEqual(['authorizeMerge', 'reject']);
+        expect(view.items[0]?.nextActionText).toContain('已复核通过');
+
+        const auth = await service.authorizeMerge({ delegationId: id, actorTaskId: 'task:p' });
+        view = await service.pending({ parentTaskId: 'task:p' });
+        expect(view.items[0]?.nextActions).toEqual([]);
+        expect(view.items[0]?.nextActionText).toContain('等子回执 merged');
+
+        await service.report({
+            childTaskId: childId,
+            kind: 'merged',
+            artifactVersion: 1,
+            replyTo: auth.event.eventId,
+        });
+        view = await service.pending({ parentTaskId: 'task:p' });
+        expect(view.items[0]?.latestReceipt?.kind).toBe('merged');
+        expect(view.items[0]?.nextActions).toEqual(['reclaim']);
+        expect(view.items[0]?.nextActionText).toContain('reclaim');
+
+        await service.reclaim({ delegationId: id, actorTaskId: 'task:p' });
+        view = await service.pending({ parentTaskId: 'task:p' });
+        expect(view.items[0]?.nextActions).toEqual([]);
+        expect(view.items[0]?.nextActionText).toContain('已由父任务回收');
+    });
+
+    it('blocked / 结算 回执：nextActions = reject/reclaim 与 reclaim；多个委派各自独立、按父筛', async () => {
+        const { service, subagent } = setup();
+        const a = await service.delegate({ parentTaskId: 'task:p', requestId: 'p-a', title: 'A', prompt: 'go' });
+        const b = await service.delegate({ parentTaskId: 'task:p', requestId: 'p-b', title: 'B', prompt: 'go' });
+        await service.report({ childTaskId: a.childTaskId as string, kind: 'blocked', data: { reason: '等接口' } });
+        await service.report({ childTaskId: b.childTaskId as string, kind: 'review-request', artifactVersion: 1 });
+        let view = await service.pending({ parentTaskId: 'task:p' });
+        expect(view.items).toHaveLength(2);
+        const itemA = view.items.find((item) => item.delegation.id === a.delegation.id);
+        const itemB = view.items.find((item) => item.delegation.id === b.delegation.id);
+        expect(itemA?.nextActions).toEqual(['reject', 'reclaim']);
+        expect(itemA?.nextActionText).toContain('阻塞');
+        expect(itemB?.nextActions).toEqual(['approve', 'reject', 'authorizeMerge']);
+
+        await subagent.settle({ id: b.childTaskId as string, outcome: { status: 'completed', summary: '做完' } });
+        view = await service.pending({ parentTaskId: 'task:p' });
+        const itemBSettled = view.items.find((item) => item.delegation.id === b.delegation.id);
+        expect(itemBSettled?.latestReceipt?.kind).toBe('settled');
+        expect(itemBSettled?.nextActions).toEqual(['reclaim']);
+
+        // 别的父任务看不到这两条
+        const other = await service.pending({ parentTaskId: 'task:other' });
+        expect(other.items).toEqual([]);
+        expect(other.events).toEqual([]);
     });
 });

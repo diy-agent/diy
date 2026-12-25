@@ -4421,6 +4421,14 @@ export async function createDiy2App(opts: {
                 events: async ({ input }) => ({
                     events: (await delegationService?.events(input.delegationId)) ?? [],
                 }),
+                // 父任务委派待办聚合（读口）：一次看全（deput + 最新回执 + nextActions 提示）
+                pending: async ({ input }) =>
+                    (await delegationService?.pending({ parentTaskId: input.parentTaskId })) ?? {
+                        parentTaskId: input.parentTaskId,
+                        items: [],
+                        events: [],
+                        cursor: 0,
+                    },
                 // 子侧回报（review-request / blocked / merged）：幂等 eventId，回执带 attempt + artifactVersion
                 report: async ({ input }) => {
                     if (delegationService === undefined) {
