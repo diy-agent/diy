@@ -345,11 +345,12 @@ export function specOfProject(catalog: FlowCatalog | undefined | null, workSpecI
     );
 }
 
-/** 一个流是否在该规范里（且流存在未归档） */
+/** 一个流是否在该规范里（且流存在未归档）——归档的流不能再被任务选中（旧任务 / 旧批仍按 flowById 解析） */
 export function flowInSpec(catalog: FlowCatalog | undefined | null, spec: WorkSpecDef | undefined, flowId: string): FlowDef | undefined {
     if (catalog === undefined || catalog === null || spec === undefined) return undefined;
     if (!spec.flows.includes(flowId)) return undefined;
-    return catalog.flows.find((flow) => flow.id === flowId);
+    const flow = catalog.flows.find((item) => item.id === flowId);
+    return flow !== undefined && flow.archived !== true ? flow : undefined;
 }
 
 /** 旧类型表 → `type id → flowId(null=普通聊天)` 映射（回填 task.flow_id 用） */
