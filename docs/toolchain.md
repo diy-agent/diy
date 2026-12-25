@@ -96,11 +96,12 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 - 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用；别在文档里抄包名）（应用不在这个清单里，见下面 app publish）。
 - **改版本 = Changesets**（2026-12-24 批 7，见下面「Changesets」节）：PR 里带 `.changeset/*.md`；合并后本地 `./sha.sh release version`（= `changeset version` + lock 版本对齐）出 Version Packages PR；合入后 `./sha.sh publish` 发布。
 - 辅助：`./sha.sh release status`（本地 vs registry）/ `./sha.sh release sync-lock`（把 package.json 版本同步进两个 lock + sync 印记）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（**应急用**的手工改版本，日常用 changesets）——见 `scripts/release.mjs`。
-- **canary 测试版（手动，按需给其他机器测）**：`./sha.sh release canary [--only a,b] [--all] [--id <标识>] [--dry-run] [--skip-build]`
+- **dev 测试包（手动，按需给其他机器测）**：`./sha.sh release dev [--only a,b] [--all] [--stamp <UTC YYYYMMDDHHmm>] [--dry-run] [--skip-build]`
   · 只在需要别的机器测试时手动跑，**不随 merge main 自动发**；
-  · 版本号 = `<仓内版本>-canary.<git 短 sha>`，`npm dist-tag = canary`（不占 `latest`），只改发行物、不动仓内 `package.json`；
-  · 缺省发两个 app（`@diy-agent/app-diy2`、`@diy-agent/diy`）+ 相对 `main` 改过的库包（忽略文档/测试）；
-  · 其他机器：`npm i -g @diy-agent/diy@canary`（或 `@diy-agent/app-diy2@canary`）。
+  · 版本号 = **dev 构建身份** `<base 核心三段>-dev.<UTC stamp>.<git 短 sha>`（与 `version.ts` 同一串：build 用同一个 stamp 注入，npm 版本 == 运行时 `app_version`），`npm dist-tag = dev`（不占 `latest`），只改发行物、不动仓内 `package.json`；
+  · 工作区脏拒发（`.dirty` 不能上 npm）；缺省发两个 app（`@diy-agent/app-diy2`、`@diy-agent/diy`）+ 相对 `main` 改过的库包（忽略文档/测试）；
+  · 其他机器：`npm i -g @diy-agent/diy@dev`（或 `@diy-agent/app-diy2@dev`）；
+  · 旧名 `release canary` / dist-tag `canary` 已退役（子命令留一个版本周期做别名；registry 上旧的 `canary` tag 不再更新，看到就 `npm dist-tag rm <pkg> canary` 清掉）。
 - 能力包 publish = `tsc -p tsconfig.build.json` + `scripts/npm-publish.mjs`：在 `dist/` 生成发行版 `package.json`（`exports` 指 `*.js` + `.d.ts`）→ `npm publish dist`。**产物目录只有 `build/` 与 `dist/` 两种**（2026-11-15 起老包的 `lib/` 也迁完了；`.gitignore` 不再拦 `lib/`，落错地方会以未跟踪文件露出来）。
 - app publish = `./sha.sh publish app <app>`（缺省 `diy2`；实现 scripts/npm-publish-app.mjs）：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`）。
   · 服务端 app（`apps/diy2`）：`build/prod/{web,server,cli}`，`bin/` 是 node CLI。
@@ -119,7 +120,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
   把输出提交成 PR（建议标题 `chore: version packages`）→ 合并。
 - **发布仍走仓内脚本**（本地手跑）：`./sha.sh publish`（库）/ `./sha.sh publish app --app <app>`（app）。
   · 预发布版本（含 `-`）**缺省发 `next`**（不占 `latest`）；正式版不动 dist-tag（= `latest`）；`--tag` 可显式覆盖；
-  · 发布成功后**自动打 git tag** `<包名>@<版本>`（如 `@diy-agent/rpc@0.2.2`，changesets 风格）并 best-effort `git push origin <tag>`（推不上去会打印手动命令）；已存在跳过；`--dry-run` 不打、canary 不发。
+  · 发布成功后**自动打 git tag** `<包名>@<版本>`（如 `@diy-agent/rpc@0.2.2`，changesets 风格）并 best-effort `git push origin <tag>`（推不上去会打印手动命令）；已存在跳过；`--dry-run` 不打、dev 测试包（`--tag dev`）不发。
 - **预发布 next（changesets pre 模式）**：`npx changeset pre enter next`（写 `.changeset/pre.json`）→ 写 changeset → `./sha.sh release version`（版本号变 `x.y.z-next.N`）→ `./sha.sh publish`（自动 `--tag next`）→ `npx changeset pre exit` 退出；退出前每个 changeset 累积到 `-next.N` 序号递增。
 - **正式版流程（u19）：next 候选 soak 后同 commit 出正式版到 latest**：
   1. 预发布：`changeset pre enter next` → changeset → `release version` → 合并 → `publish` → `next` dist-tag（其他机器 `npm i pkg@next` 试用，soak）；
@@ -130,6 +131,19 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
   4. `CHANGELOG.md` 由 changesets 在各包目录生成/追加（`@changesets/cli/changelog`，内置生成器，无 GitHub 链接）。
 
 ## 版本规则（SemVer 2.0.0 + npm dist-tag 业界约定）
+
+三个「版本词」各管一段（2026-12-24 与 prod.review 对齐；canary 一词已退役）：
+
+| 词 | 形态 | 谁生成 | 发布？ | 用途 |
+|---|---|---|---|---|
+| 正式版 | `X.Y.Z` | changesets `release version` → `./sha.sh publish` | `latest` + git tag `<pkg>@X.Y.Z` | 对外发布线 |
+| next 候选 | `X.Y.Z-next.N` | changeset pre 模式（`pre enter next`） | `next` dist-tag | 候选通道 |
+| dev 构建身份 | `<base 核心三段>-dev.<UTC yyyyMMddHHmm>.<7~40 位小写 hex sha>[.dirty]` | `pkgs.ts/app/diy2-runtime/src/version.ts`（build 注入）；`./sha.sh release dev` 用它作发行版本号 | 本地/生产：**不发布**；发测试包时 → `dev` dist-tag（`npm i pkg@dev`），不改仓内 package.json | 运行时身份 `agent_turn_requests.app_version`、花费分析版本表、缓存告警收敛；发出去的测试包（测完即弃，不占版本号） |
+
+- `dev` 的 `base` = `@diy-agent/app-diy2` 的仓内版本（`apps/diy2/package.json`，changesets 管）的核心三段 `X.Y.Z` —— **dev 构建版 = 仓内版本的 `-dev.` 后缀**，changesets bump 后自动跟随；pre 模式把 app 版本写成 `X.Y.Z-next.N` 时取核心三段 `X.Y.Z` 拼 dev 后缀（同 version.ts 的 base 规则）。
+- `dev` 的 stamp **用 UTC**（semver 预发布号数字段要有稳定排序、跨时区可比）—— 这是全仓时间口径的**唯一例外**；日志 / 文档 / 时间戳仍守 `docs/standards/time.md` 的本地时区+偏移。
+- 汇报里的叫法：`-dev.` 那串一律叫「**app 构建身份**」（例 `app 构建身份 0.0.4-dev.202612241644.7fde98b70`），不叫「版本」；「版本」专指 changesets 的发布数字。
+- 发测试包（`./sha.sh release dev`）就是**把构建身份发到 npm**：同一个 stamp+commit 先定再传给 build → bundle 注入的 `__DIY2_APP_VERSION__` == npm 版本号；工作区脏拒发（`.dirty` 不上 npm）；同 commit 重发会得新 stamp 新版本（npm 不许重发同版本），不靠自定义 id 区分。
 
   · 正式版 `MAJOR.MINOR.PATCH`（changesets 正式版 / 应急 `release bump patch|minor|major`）发 `latest`；
   · 实验版 `<下一正式版>-next.<序号>`（如 `0.0.3-next.0`）发 **`next`** dist-tag：
