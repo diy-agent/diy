@@ -21,6 +21,34 @@
 
 **怎么查**：`./sha.sh standards sync-io`（`--list` 只列、`--by-file` 刷新基线、`--self-test` 自检，均透传）。
 
+## await-required：异步返回值必须 await，不许当同步值用
+
+**判据**（三条，类型感知）：
+
+- **as-cast**：把「可能返回 Promise」的联合类型（`X | Promise<X>`）用 `as` 断言成不含 Promise 的类型后同步使用。
+  `as` 把 Promise 变没了，tsc / oxlint 都看不见。
+- **sync-use**：对 Promise 类型的值做同步取值/操作 —— `.length` / `[i]` / 当函数调 / spread / for-of /
+  模板插值（`.then` `.catch` `.finally` 不算）。
+- **floating**：表达式语句的结果是 Promise，却既没 `await`、也没 `void` 显式丢弃、也没
+  `.catch` / `.finally` / 带拒绝回调的 `.then` 处理 —— 拒绝会变成 unhandledRejection。
+
+- **逃生口**：该行或上一行写 `// await-required-ok: <非空理由>`。
+- **不扫** tests / 夹具（同步 fake 合法）、node_modules / 产物目录。
+
+**为什么**：2026-12-25 真事故 —— `cost-analysis.ts` 里 `db.prepare('PRAGMA …').all() as Array<…>`：
+`db` 是 `DbReader | AsyncDbReader`，取 `store.db` 时是异步端口（`.all()` 返回 Promise）→
+`cols.some(...)` 在 Promise 上抛 TypeError → 被 `catch { return false }` 静默吞掉 →
+`prefix_verdict` 这一列**从来没被 SELECT**，花费归因全部退回旧路径，一条正常的压缩换段被报成
+「我们破坏缓存（bug）」。tsc 不报（`as` 骗过它）、oxlint 不报（不看类型），只有类型感知检查抓得住。
+同批还查出 9 处浮空 Promise（失败路径少 `await`、async 回调未等），一并修了。
+
+**正例**：`const cols = await db.prepare(…).all()`；明确不等 → `void doAsync()`；
+要 `.then` 就当它带 `.catch` 或第二参。
+
+**反例**：`db.prepare(…).all() as Array<…>`；`asyncFn();`（既不 await 也不 void）。
+
+**怎么查**：`./sha.sh standards await-required`（`--list` 只列、`--self-test` 自检）。
+
 ## os-boundary：系统假设只许住一处
 
 > ⚠️ 已退役（2026-12-14 随 diy-app 删除）：判据对象与检查脚本均已移除，本节仅存档。

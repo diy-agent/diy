@@ -529,9 +529,10 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     if (hit !== undefined && hit.signature === signature) return hit.data;
 
     // 老 fixture / 还没跑迁移 138 的表没有 prefix_verdict 列：没有就只读旧列（归因退回 manifest 自算）
-    const hasPrefixVerdict = (() => {
+    // ⚠️ `db` 可能是异步端口（store.db = AsyncDbWriter）—— `.all()` 返回 Promise，必须 await（见 await-required 规范）
+    const hasPrefixVerdict = await (async (): Promise<boolean> => {
         try {
-            const cols = db.prepare('PRAGMA table_info(agent_turn_requests)').all() as Array<{ name?: unknown }>;
+            const cols = (await db.prepare('PRAGMA table_info(agent_turn_requests)').all()) as Array<{ name?: unknown }>;
             return cols.some((col) => col.name === 'prefix_verdict');
         } catch {
             return false;

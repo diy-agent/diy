@@ -2378,7 +2378,7 @@ export class BotRuntime {
                           // 跟投影层同一个落位（`runs/tool/…`）：否则同一份原文写两遍
                           chatId: this.id,
                       }),
-                      onJournal: (input) => {
+                      onJournal: async (input) => {
                           /*
                            * 只落库，**不投递到会话窗口**（2026-12-10 用户裁，##236）。
                            *
@@ -2388,7 +2388,7 @@ export class BotRuntime {
                            * 判据：**要不要投递到会话**才决定进不进窗口；`<type>.journal` 事件仍然是
                            * 日志栏（`journalOf`）与账本工具的真源，一分没少。
                            */
-                          this.deps.store.appendJournal(this.id, input);
+                          await this.deps.store.appendJournal(this.id, input);
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
                       // 但那条路只认「当时有 doing 的需求」，用户要改链接/改归属时得走这里。

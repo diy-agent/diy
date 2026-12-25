@@ -260,12 +260,16 @@ export class AskGate implements AskGateContract {
             ...(owner === undefined ? {} : { owner }),
         });
 
-        try {
-            this.deps.request(request);
-        } catch (error) {
+        const requestFailed = (error: unknown): void => {
             // 推不到界面上就别留着这张永远等不到的卡片
             const reason = error instanceof Error ? error.message : String(error);
             this.settle(askId, { cancelled: true, reason: `无法显示提问：${reason}` });
+        };
+        try {
+            // deps.request 可以是 async（返回 Promise）—— 同步 throw 与异步 reject 都得兜住
+            void Promise.resolve(this.deps.request(request)).catch(requestFailed);
+        } catch (error) {
+            requestFailed(error);
         }
         return request;
     }
@@ -405,7 +409,7 @@ export class AskGate implements AskGateContract {
             at: this.deps.now?.() ?? Date.now(),
         });
         if (this.settled.length > AskGate.KEEP) this.settled.splice(0, this.settled.length - AskGate.KEEP);
-        this.deps.settle(entry.request, result, entry.owner);
+        void this.deps.settle(entry.request, result, entry.owner);
         return true;
     }
 }

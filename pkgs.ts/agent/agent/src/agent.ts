@@ -509,7 +509,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         const content = pendingDeltaText;
         pendingDeltaText = undefined;
         const contextDelta: ModelMessage = { role: 'user', content };
-        options.onStepTranscript?.([contextDelta], { contextDelta });
+        await options.onStepTranscript?.([contextDelta], { contextDelta });
         await options.commitDelta?.();
     };
     const forwardAbort = (): void => stall.abort();

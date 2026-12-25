@@ -618,6 +618,9 @@ _check_full_body() {
   # 时间口径护栏（2026-12-21）：记录类时间一律本地时区 + 偏移（`toISOString()` 恒 UTC）；
   # 实现见 scripts/check-time-caliber.mjs，判据见 docs/standards/time.md#time-caliber
     "node scripts/check-time-caliber.mjs"
+  # 异步必须 await 护栏（2026-12-25）：Promise 值被同步取值 / as 断言抹掉 Promise / 浮空 Promise；
+  # 实现见 scripts/check-async-await.mjs，判据见 docs/standards/runtime-boundaries.md#await-required
+    "node scripts/check-async-await.mjs"
   )
   # 构建配置漂移护栏（2026-10-31）：各包 tsconfig.build.json 的 composite/references 与
   # tsconfig.build-all.json 都是**生成物**（node scripts/gen-tsconfig-build-all.mjs）——手改就报。
