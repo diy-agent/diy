@@ -7,7 +7,6 @@ import {
     agentMdChainChangePolicy,
     batchesChangePolicy,
     chatChangePolicies,
-    contextUpdatesFromEnv,
     docsChangePolicy,
     journalChangePolicy,
     mountsChangePolicy,
@@ -92,12 +91,6 @@ describe('journalChangePolicy（u34 lab）', () => {
             via: 'updates',
             items: [{ op: 'added', path: 'journal', value: [e('a')] }],
         });
-    });
-
-    it('开关：只能被 DIY_CONTEXT_UPDATES=1 打开', () => {
-        expect(contextUpdatesFromEnv({})).toBe(false);
-        expect(contextUpdatesFromEnv({ DIY_CONTEXT_UPDATES: '0' })).toBe(false);
-        expect(contextUpdatesFromEnv({ DIY_CONTEXT_UPDATES: '1' })).toBe(true);
     });
 
     it('策略表覆盖除 self 外的全部单元（第一批 + 第二批）', () => {
@@ -334,8 +327,8 @@ describe('第二批单元的策略（u35）', () => {
     });
 });
 
-describe('createChatContext 接上 journal 策略（u34 lab 端到端）', () => {
-    it('开 updates：help 多一段；journal 追加走 updates；改写回退 vars', () => {
+describe('createChatContext 接上变更策略（u34/u35/u36 端到端）', () => {
+    it('正式版默认带 updates：help 多一段；journal 追加走 updates；改写回退 vars', () => {
         const repo = tmp();
         const entries = [{ seq: 1, at: Date.now(), kind: 'decision' as const, text: '选了 A' }];
         const ctx = createChatContext({
@@ -343,7 +336,6 @@ describe('createChatContext 接上 journal 策略（u34 lab 端到端）', () =>
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
             journal: () => entries,
-            contextUpdates: true,
         });
         const open = ctx.open();
         expect(JSON.parse(open.system).help.updates).toBeDefined();
@@ -371,14 +363,13 @@ describe('createChatContext 接上 journal 策略（u34 lab 端到端）', () =>
         expect(rewritten.user).not.toContain('"updates"');
     });
 
-    it('开 updates：task 字段变了走 updates（只带变化字段），不再走 vars', () => {
+    it('task 字段变了走 updates（只带变化字段），不再走 vars', () => {
         const repo = tmp();
         const spec = { id: 'task:t-3', type: 'task' as const, data: { title: '任务三', status: 'open' } };
         const ctx = createChatContext({
             spec,
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            contextUpdates: true,
         });
         ctx.open();
         ctx.step();
@@ -395,23 +386,4 @@ describe('createChatContext 接上 journal 策略（u34 lab 端到端）', () =>
         });
     });
 
-    it('默认（未开）仍走旧路：system 无 updates 段，journal 追加走 vars', () => {
-        const repo = tmp();
-        const entries = [{ seq: 1, at: Date.now(), kind: 'decision' as const, text: '选了 A' }];
-        const ctx = createChatContext({
-            spec: { id: 'task:t-2', type: 'task', data: { title: '任务二' } },
-            cwd: repo,
-            skillsRoot: join(tmp(), 'skills'),
-            journal: () => entries,
-        });
-        const open = ctx.open();
-        expect(open.system).not.toContain('"updates"');
-        ctx.step();
-        ctx.commit();
-        entries.push({ seq: 2, at: Date.now(), kind: 'pitfall' as const, text: 'B 会炸' });
-        const step = ctx.step();
-        expect(step.delta?.updates).toEqual([]);
-        expect(step.delta?.varsPaths).toEqual(['journal']);
-        expect(step.user).toContain('"vars"');
-    });
 });

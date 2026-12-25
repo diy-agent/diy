@@ -61,7 +61,8 @@ describe('R1 mounts 节走动态单元', () => {
         layer.unmount('skill:demo');
         const off = ctx.step();
         expect(off.delta?.paths).toEqual(["mounts['skill:demo']"]);
-        expect(off.user).toContain('null');
+        expect(off.delta?.updates).toEqual([{ op: 'deleted', path: "mounts['skill:demo']" }]);
+        expect(off.user).toContain('"deleted"');
     });
 });
 

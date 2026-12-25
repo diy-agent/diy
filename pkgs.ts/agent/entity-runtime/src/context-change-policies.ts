@@ -300,11 +300,6 @@ export function recordFieldsChangePolicy(): ChangePolicy {
     };
 }
 
-/** 环境开关（lab）：`DIY_CONTEXT_UPDATES=1` 才启用 updates 段（缺省关，保持旧 help 与 wire） */
-export function contextUpdatesFromEnv(env: Record<string, string | undefined> = process.env): boolean {
-    return env['DIY_CONTEXT_UPDATES'] === '1';
-}
-
 /**
  * 事件化单元的策略表（根键 → 翻译器）。
  * 第一批（2026-12-25）：journal / agent_md_chain / docs / batches / requirements；
