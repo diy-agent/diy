@@ -44,6 +44,7 @@ import { TraceLedger } from './components/TraceLedger';
 import { TraceTree } from './components/TraceTree';
 import { useComposerAttachments } from './components/useComposerAttachments';
 import { DEFAULT_CONVERSATION_VIEW, type ConversationView } from './view';
+import { isClosed } from './model';
 import { acceptsImages, modelLabel } from './models';
 import { takeLocate } from './originLocate';
 import { locateBatch, locateRequirement } from './requirementLocate';
@@ -320,9 +321,14 @@ export function Diy2ChatView({
             </button>
         ) : null;
 
+    // u69：已关闭的任务会话题输入框 disable（不能再发消息）
+    const closed = chat !== undefined && isClosed(chat);
     const composer: Omit<ChatViewComposerProps, 'chatId' | 'above'> = {
         running: state.running,
-        // 底栏「对话模式」chip：状态真源在服务端（state.loop），这里只画状态、发切换意图
+        ...(closed
+            ? { disabled: true, disabledReason: '任务已关闭，不能再发送消息（在侧栏任务行上点「重新打开」可恢复）' }
+            : {}),
+        // 「对话模式」chip（u65 起收在输入框「+」菜单里）：状态真源在服务端（state.loop），这里只画状态、发切换意图
         modeChip: (
             <LoopModeChip
                 value={state.loop}

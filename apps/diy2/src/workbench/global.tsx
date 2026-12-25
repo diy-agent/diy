@@ -57,11 +57,13 @@ export interface GlobalChrome {
     backToAddress?: NavAddress | undefined;
     /** 活动区那颗「后台任务」点击后要打开的（作业面板不挂任何页，没房间时也要能开） */
     onOpenJobs: () => void;
+    /** u68：活动区那颗「金额」点击后打开的合并面板（缺省退回旧行为：导航到用量花费页） */
+    onOpenCost?: () => void;
 }
 
 /** 全局层向标题栏注册的贡献（导航开关 + 活动区） */
 export function globalContributions(input: GlobalChrome): WindowContribution[] {
-    const { settings, status, usage, backToAddress, onOpenJobs } = input;
+    const { settings, status, usage, backToAddress, onOpenJobs, onOpenCost } = input;
 
     /**
      * 「整页」按钮的共同行为：没在这一页 → 进去；已经在这一页 → 回到进来之前那间房。
@@ -106,11 +108,12 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     // 「用量花费」页入口（##49）：能寻址（/usage/all）、能刷新回来、能开第二个 ——
                     // 判据与「所有房间」页相同（docs/standards/design.md §6.5），所以也是独立一页、不塞 Sheet。
                     id: 'usage',
-                    label: usage.on ? '返回刚才浏览的页面' : '用量花费：按天 / 模型 / 房间 / bot 看花了多少',
+                    label: usage.on ? '返回刚才浏览的页面' : '费用：当前会话 / 全部会话 / 全局助手',
                     glyph: <CircleDollarSign className="wb-glyph" />,
                     on: usage.on,
                     onClick: () => {
-                        togglePage(USAGE_ADDRESS, usage.on);
+                        if (onOpenCost !== undefined) onOpenCost();
+                        else togglePage(USAGE_ADDRESS, usage.on);
                     },
                 },
                 {

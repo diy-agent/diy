@@ -1,6 +1,8 @@
 // CostMonitorPanel —— 花费分析面板（输入框花费指示器点开的半窗里挂这一个）。
 //
-// 两档范围：本会话（默认）/ 全部花费，对应 `/api/cost/analysis?scope=chat|all`。
+// 三档范围（u68）：当前会话（默认）/ 全部会话 / 全局助手（全局性对话单独列一个 tab）。
+// 当前会话对应 `/api/cost/analysis?scope=chat`；全部会话与全局助手都拉 scope=all，
+// 后者的请求行在本地按 chatId === globalChatId 过滤。
 // 分区（与 demo 的「一页流」一致）：
 //   ① 时序（左右边可拖的时间窗） → ② 阶段剖面（散点框选 / 归因流向 / 花费构成）
 //   → ③ 数据细节（关键请求表 + 请求数据行详情：request id / chatId / turnId + 查询 SQL）。
@@ -59,7 +61,9 @@ export interface CostMonitorPanelProps {
     /** 当前房间 id（本会话档位用它过滤） */
     chatId: string;
     /** 初始档位（缺省 chat） */
-    initialScope?: 'chat' | 'all';
+    initialScope?: Scope;
+    /** 全局助手（全局性对话）的 chatId（缺省 `page-assistant`） */
+    globalChatId?: string;
     /** 覆盖 fetch（测试用） */
     fetchImpl?: typeof fetch;
     className?: string;
@@ -67,7 +71,10 @@ export interface CostMonitorPanelProps {
     onClose?: () => void;
 }
 
-type Scope = 'chat' | 'all';
+type Scope = 'chat' | 'all' | 'global';
+
+/** 全局助手会话 id（与 apps/diy2/server 的 PAGE_ASSISTANT_CHAT_ID 一致） */
+const DEFAULT_GLOBAL_CHAT_ID = 'page-assistant';
 
 type SortKey =
     | 'at'
@@ -144,6 +151,7 @@ function Chip({ text, onClear }: { text: string; onClear: () => void }): React.R
 export function CostMonitorPanel({
     chatId,
     initialScope = 'chat',
+    globalChatId = DEFAULT_GLOBAL_CHAT_ID,
     fetchImpl,
     className,
     onClose,
@@ -173,9 +181,9 @@ export function CostMonitorPanel({
         setError(null);
         const f = fetchImpl ?? fetch;
         const url =
-            scope === 'all'
-                ? '/api/cost/analysis?scope=all'
-                : `/api/cost/analysis?scope=chat&chat=${encodeURIComponent(chatId)}`;
+            scope === 'chat'
+                ? `/api/cost/analysis?scope=chat&chat=${encodeURIComponent(chatId)}`
+                : '/api/cost/analysis?scope=all';
         f(url, { headers: { accept: 'application/json' } })
             .then(async (res) => {
                 if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
@@ -210,7 +218,10 @@ export function CostMonitorPanel({
         setHighlight(null);
     }, [scope, chatId]);
 
-    const rows = React.useMemo(() => enrichRows(data), [data]);
+    const rows = React.useMemo(() => {
+        const all = enrichRows(data);
+        return scope === 'global' ? all.filter((r) => r.chatId === globalChatId) : all;
+    }, [data, scope, globalChatId]);
     const currentVersion = data?.currentVersion;
     const providers = React.useMemo(() => [...new Set(rows.map((r) => r.provider))].sort(), [rows]);
     const models = React.useMemo(
@@ -327,10 +338,16 @@ export function CostMonitorPanel({
             {/* 标题 + 两档切换 */}
             <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
                 <h2 className="text-sm font-medium">花费分析</h2>
-                <Tabs value={scope} onValueChange={(value) => setScope(value === 'all' ? 'all' : 'chat')}>
+                <Tabs
+                    value={scope}
+                    onValueChange={(value) =>
+                        setScope(value === 'all' ? 'all' : value === 'global' ? 'global' : 'chat')
+                    }
+                >
                     <TabsList>
-                        <TabsTrigger value="chat">本会话</TabsTrigger>
-                        <TabsTrigger value="all">全部花费</TabsTrigger>
+                        <TabsTrigger value="chat">当前会话</TabsTrigger>
+                        <TabsTrigger value="all">全部会话</TabsTrigger>
+                        <TabsTrigger value="global">全局助手</TabsTrigger>
                     </TabsList>
                 </Tabs>
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums">
@@ -368,7 +385,7 @@ export function CostMonitorPanel({
                         <CircleAlert className="size-4 shrink-0" />
                         <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="font-medium">
-                                {scope === 'chat' ? '本会话' : '当前范围'}检测到 {num(bugRows.length)} 次「我们破坏缓存」（bug），多付 {money(bugWasted)}
+                                {scope === 'chat' ? '当前会话' : scope === 'global' ? '全局助手' : '全部会话'}检测到 {num(bugRows.length)} 次「我们破坏缓存」（bug），多付 {money(bugWasted)}
                             </div>
                             <div className="text-destructive/80">
                                 这是 diy2 的 bug，不是你的用法问题：请先更新到最新版本再试；仍有就把报告发给开发者。
@@ -1032,7 +1049,7 @@ function bugReportText(
     const models = [...new Set(sample.map((r) => r.modelKey ?? '—'))].join(', ');
     return [
         '【diy2 花费分析 · bug 报告】',
-        `chatId: ${chatId}（范围：${scope === 'chat' ? '本会话' : '全部花费'}）`,
+        `chatId: ${chatId}（范围：${scope === 'chat' ? '当前会话' : scope === 'global' ? '全局助手' : '全部会话'}）`,
         `app 版本: ${currentVersion ?? '未知'}${currentCommit === undefined ? '' : `（构建 ${currentCommit}）`}`,
         `「我们破坏缓存」次数: ${String(rows.length)}，多付: $${wasted.toFixed(4)}`,
         `请求 id: ${sample.map((r) => String(r.id)).join(', ')}`,

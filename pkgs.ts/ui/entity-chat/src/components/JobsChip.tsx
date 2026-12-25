@@ -1,19 +1,10 @@
-// JobsChip —— 「后台作业」的三级披露（2026-11-24 用户定 A 方案 + 要求照 diy1 的 hover 设计）。
+// JobsChip.tsx —— 「后台任务」面板（u67 起标题栏那颗唯一的入口）。
 //
-// 用户原话：tokenwindow / 模型 / 花费「都是通过 3 级窗口的实现那种卡片，即 hover 展示一个
-// 简要卡，点开摘要可以看更细的半屏详情列表」。作业沿用同一套：
+// 2026-12-24 用户：底栏「后台任务」与标题栏「后台任务」合并成一个面板，按
+// 「当前会话 / 全部会话」过滤；表格增加**启动来源**列（全局 bot / 系统级 job / 项目 / 任务），
+// 来源可点击导航，任务显示成「项目名/任务名」（过长截断），展开看详细信息和链接。
 //
-//   L1 收起态（就在输入框底栏，与 上下文 / 模型 同一行）：`◔ 作业 2 · 3m20s`
-//      —— 只给「有几条在跑、最久那条多久」。**跑完的那一刻只失去「在动」，不失去位置**
-//         （2026-11-24 用户裁）：chip 常驻，0 条在跑时退化成空状态 `◔ 作业`（灰点、不跳、
-//         不写数字不写时长）—— 理由是「位置不跳」+「本进程内刚结束的还看得见」，**不是**
-//         「进历史账本」：那张表的真源是内存 Map，重启即空是设计（2026-10-23 口径，
-//         2026-11-25 用户再裁一次）；要翻旧账去 `log/job/runs/` 看产物。
-//   L2 hover 简要卡：每条约一行（状态点 · 标题 · 时长 · 短 id），卡顶右侧「明细 ›」。
-//      卡**向上**开（chip 在屏幕底部），鼠标从 chip 移到卡上不会关（160ms 宽限 + 指入取消）。
-//   L3 半屏抽屉：全宽贴顶、默认 2/3 屏、底边可拖动改高、可最大化、点遮罩 / ✕ 关。
-//      一行一条，点开那一行看**输出尾巴**（`jobs.tail`，与 agent 的 `job output` 同一份）。
-//
+// 全宽贴顶、默认 2/3 屏、底边可拖动改高、可最大化、点遮罩 / ✕ 关；一行一条，点开看输出尾巴。
 // 数据只有一条来源：`diy2.jobs.list` / `jobs.tail` / `jobs.kill` —— 与 agent 的
 // `job list` / `job output` / `job kill` 同属 run 账本，界面不另算一套。
 //
@@ -25,9 +16,11 @@ import * as React from 'react';
 
 import type { JobRunRow } from '@diy-agent/chat-transport-rpc';
 
-import { Button, HoverCard, HoverCardContent, HoverCardTrigger, Sheet, SheetContent } from '@diy-agent/ui-shadcn';
+import { Button, Sheet, SheetContent } from '@diy-agent/ui-shadcn';
 
-import { diy2, useActiveJobs, useAddress } from '../store';
+import { entityAddressOf, formatAddress } from '../address';
+import { chatTitle, type Chat } from '../model';
+import { actions, diy2, useAddress, useChats } from '../store';
 
 /** 在跑时的轮询间隔：秒表要跳得像个秒表，但也不必每帧拉一次 */
 const POLL_RUNNING_MS = 1200;
@@ -72,6 +65,87 @@ export function belongsToChat(row: JobRunRow, chatId: string): boolean {
     const uri = row.origin?.taskUri;
     if (uri === undefined) return true;
     return uri.split('#')[0] === chatId;
+}
+
+/**
+ * 一条作业的启动来源（u67）：全局 bot / 系统级 job / 项目 / 任务。
+ *
+ * `origin.taskUri` 是 `<chatId>#<botId>`（见 entity-runtime/jobs.ts）；按 chatId 反查房间列表：
+ *   · task    → 显示「项目名/任务名」（项目名固定不截断、任务名可截断）
+ *   · project → 项目名
+ *   · global / page-assistant → 全局 bot
+ *   · 没 origin / 查不到房间 → 系统级 job
+ */
+export interface JobSource {
+    kind: 'task' | 'project' | 'global' | 'system';
+    /** 完整展示文本（task = 项目名/任务名） */
+    label: string;
+    projectName?: string;
+    taskName?: string;
+    /** 可导航到的房间（task / project / global 且在 chats 里找到） */
+    chatId?: string;
+    href?: string;
+    /** 展开行里的详细信息 */
+    detail: string;
+}
+
+export function jobSourceOf(row: JobRunRow, chats: readonly Chat[]): JobSource {
+    const uri = row.origin?.taskUri;
+    if (uri === undefined || uri.trim() === '') {
+        return { kind: 'system', label: '系统级 job', detail: '无启动来源（系统 / 宿主启动）' };
+    }
+    const at = uri.lastIndexOf('#');
+    const chatId = at > 0 ? uri.slice(0, at) : uri;
+    const botId = at > 0 ? uri.slice(at + 1) : '';
+    const botText = botId === '' ? '' : ` · bot ${botId}`;
+    const turnText = row.origin?.turnId === undefined ? '' : ` · 轮 ${row.origin.turnId}`;
+    if (chatId === 'page-assistant') {
+        return { kind: 'global', label: '全局 bot', detail: `全局助手（page-assistant）${botText}${turnText}` };
+    }
+    const chat = chats.find((item) => item.id === chatId);
+    if (chat === undefined) {
+        return {
+            kind: 'system',
+            label: '系统级 job',
+            detail: `启动来源 ${chatId} 不在房间列表里（已删 / 非本实例）${botText}${turnText}`,
+        };
+    }
+    const href = formatAddress(entityAddressOf(chat));
+    if (chat.type === 'task') {
+        const project =
+            typeof chat.projectId === 'string' ? chats.find((item) => item.id === chat.projectId) : undefined;
+        const projectName = project === undefined ? undefined : chatTitle(project);
+        const taskName = chatTitle(chat);
+        return {
+            kind: 'task',
+            label: projectName === undefined ? taskName : `${projectName}/${taskName}`,
+            ...(projectName === undefined ? {} : { projectName }),
+            taskName,
+            chatId: chat.id,
+            href,
+            detail: `任务 ${taskName}${projectName === undefined ? '' : ` · 项目 ${projectName}`}${botText}${turnText}`,
+        };
+    }
+    if (chat.type === 'project') {
+        const name = chatTitle(chat);
+        return { kind: 'project', label: name, chatId: chat.id, href, detail: `项目 ${name}${botText}${turnText}` };
+    }
+    if (chat.type === 'global') {
+        return {
+            kind: 'global',
+            label: '全局 bot',
+            chatId: chat.id,
+            href,
+            detail: `全局容器 ${chatTitle(chat)}${botText}${turnText}`,
+        };
+    }
+    return {
+        kind: 'system',
+        label: '系统级 job',
+        chatId: chat.id,
+        href,
+        detail: `房间 ${chatTitle(chat)}（${chat.type}）${botText}${turnText}`,
+    };
 }
 
 /**
@@ -162,30 +236,7 @@ function useJobs(active: boolean): { rows: JobRunRow[]; error: string | null; re
     return { rows, error, reload };
 }
 
-// ─── L2：hover 简要卡 ─────────────────────────────────────────────
-
-function BriefRow({ row, now }: { row: JobRunRow; now: number }) {
-    const state = stateOf(row);
-    const dur = isRunning(row) ? Math.max(0, now - row.startedAt) : row.durationMs;
-    return (
-        <div className="flex items-center gap-2 px-3 py-1">
-            <span className={`size-1.5 shrink-0 rounded-full ${state.dot}`} />
-            <span className="truncate font-mono text-xs" title={row.command}>
-                {titleOf(row)}
-            </span>
-            {/* 结局无人接：房间删了 / 成员退了，通知落空（run 目录里的 done.json 写着） */}
-            {row.delivered === false && (
-                <span className="size-1.5 shrink-0 rounded-full bg-amber-500" title="结局无人接" />
-            )}
-            <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">{fmtDur(dur)}</span>
-            <span className="shrink-0 font-mono text-xs text-muted-foreground/70" title={row.id}>
-                {row.id.slice(-4)}
-            </span>
-        </div>
-    );
-}
-
-// ─── L3：半屏明细抽屉 ─────────────────────────────────────────────
+// ─── 明细抽屉 ─────────────────────────────────────────────
 
 function OutputTail({ row }: { row: JobRunRow }) {
     const [tail, setTail] = React.useState<{ text: string; droppedBytes: number } | null>(null);
@@ -242,10 +293,60 @@ function OutputTail({ row }: { row: JobRunRow }) {
     );
 }
 
-function DetailRow({ row, now, onKilled }: { row: JobRunRow; now: number; onKilled: () => void }) {
+function SourceCell({ source }: { source: JobSource }) {
+    const inner =
+        source.kind === 'task' && source.projectName !== undefined ? (
+            <>
+                <span className="shrink-0 text-muted-foreground">{source.projectName}/</span>
+                <span className="min-w-0 truncate">{source.taskName ?? source.label}</span>
+            </>
+        ) : (
+            <span className="min-w-0 truncate">{source.label}</span>
+        );
+    if (source.chatId === undefined || source.href === undefined) {
+        return (
+            <span
+                data-job-source={source.kind}
+                title={source.detail}
+                className="flex w-[150px] shrink-0 items-center text-xs text-muted-foreground"
+            >
+                {inner}
+            </span>
+        );
+    }
+    const targetId = source.chatId;
+    return (
+        <a
+            href={source.href}
+            data-job-source={source.kind}
+            title={source.detail}
+            onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                actions.select(targetId);
+            }}
+            className="flex w-[150px] shrink-0 items-center text-xs text-foreground underline-offset-2 hover:underline"
+        >
+            {inner}
+        </a>
+    );
+}
+
+function DetailRow({
+    row,
+    now,
+    onKilled,
+    chats,
+}: {
+    row: JobRunRow;
+    now: number;
+    onKilled: () => void;
+    chats: readonly Chat[];
+}) {
     const [open, setOpen] = React.useState(false);
     const [killing, setKilling] = React.useState(false);
     const state = stateOf(row);
+    const source = jobSourceOf(row, chats);
     const running = isRunning(row);
     const dur = running ? Math.max(0, now - row.startedAt) : row.durationMs;
     const kill = () => {
@@ -277,9 +378,11 @@ function DetailRow({ row, now, onKilled }: { row: JobRunRow; now: number; onKill
             >
                 <span className={`size-1.5 shrink-0 rounded-full ${state.dot}`} />
                 <span className={`w-[86px] shrink-0 text-xs ${state.text}`}>{state.label}</span>
-                <span className="truncate font-mono text-xs" title={row.command}>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs" title={row.command}>
                     {titleOf(row)}
                 </span>
+                {/* u67：启动来源（全局 bot / 系统级 job / 项目 / 任务） */}
+                <SourceCell source={source} />
                 {/* 结局无人接：这条跑完了，但起它的房间已不在 —— 没人被叫醒，日志只能自己来翻 */}
                 {row.delivered === false && (
                     <span
@@ -322,6 +425,23 @@ function DetailRow({ row, now, onKilled }: { row: JobRunRow; now: number; onKill
             {open && (
                 <div className="border-t bg-card">
                     <div className="grid grid-cols-[auto_1fr] gap-x-3 px-3 py-1.5 text-xs text-muted-foreground">
+                        <span>来源</span>
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span>{source.detail}</span>
+                            {source.chatId !== undefined && source.href !== undefined && (
+                                <a
+                                    href={source.href}
+                                    onClick={(event) => {
+                                        event.preventDefault();
+                                        event.stopPropagation();
+                                        actions.select(source.chatId ?? '');
+                                    }}
+                                    className="text-primary underline underline-offset-2"
+                                >
+                                    {source.kind === 'project' ? '打开项目' : source.kind === 'task' ? '打开任务' : '打开房间'}
+                                </a>
+                            )}
+                        </span>
                         <span>命令</span>
                         <span className="font-mono">{row.command}</span>
                         <span>目录</span>
@@ -351,20 +471,23 @@ function JobsDrawer({
     now,
     onClose,
     onKilled,
-    scope = 'chat',
+    chats,
+    filter,
+    onFilterChange,
+    chatCount,
+    allCount,
+    hasCurrentChat,
 }: {
     rows: JobRunRow[];
     now: number;
     onClose: () => void;
     onKilled: () => void;
-    /**
-     * 这份表说的是谁的后台任务。
-     *
-     * `chat` = 从房间输入框底栏那颗 chip 打开（房间内入口）；
-     * `instance` = 从标题栏那颗「后台任务 N」打开 —— 数据本来就同源（`jobs.list` 一张表），
-     * 但**口径必须在标题上写清**：用户在 demo 里点出的就是这两个概念不能混。
-     */
-    scope?: 'chat' | 'instance';
+    chats: readonly Chat[];
+    filter: 'chat' | 'all';
+    onFilterChange: (next: 'chat' | 'all') => void;
+    chatCount: number;
+    allCount: number;
+    hasCurrentChat: boolean;
 }) {
     const [height, setHeight] = React.useState(66.666);
     const [max, setMax] = React.useState(false);
@@ -401,9 +524,29 @@ function JobsDrawer({
                 <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
                     <ListTree className="size-3.5 text-muted-foreground" />
                     <span className="text-xs font-medium">后台任务</span>
+                    {/* u67：两个入口合并后的范围过滤（当前会话 / 全部会话） */}
+                    <div className="inline-flex items-center rounded-md border p-0.5" role="tablist" aria-label="后台任务范围">
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={filter === 'chat'}
+                            disabled={!hasCurrentChat}
+                            onClick={() => onFilterChange('chat')}
+                            className={`rounded px-1.5 py-0.5 text-xs disabled:opacity-50 ${filter === 'chat' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                        >
+                            当前会话 {chatCount}
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={filter === 'all'}
+                            onClick={() => onFilterChange('all')}
+                            className={`rounded px-1.5 py-0.5 text-xs ${filter === 'all' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                        >
+                            全部会话 {allCount}
+                        </button>
+                    </div>
                     <span className="text-xs text-muted-foreground">
-                        {/* 口径写在标题上：房间内 = 本房间；标题栏那颗 = 本实例全部 */}
-                        {scope === 'instance' ? '本实例全部' : '本房间'} ·{' '}
                         {running.length === 0 ? '没有在跑的' : `${running.length} 个在跑`} · 共 {rows.length} 条
                     </span>
                     <Button
@@ -422,10 +565,14 @@ function JobsDrawer({
                 <div className="min-h-0 flex-1 overflow-y-auto">
                     {rows.length === 0 ? (
                         <p className="px-4 py-6 text-xs text-muted-foreground">
-                            这张表还是空的 —— agent 起过 `bash` 的后台任务才会出现
+                            {allCount === 0
+                                ? '这张表还是空的 —— agent 起过 `bash` 的后台任务才会出现'
+                                : '当前会话没有后台任务 —— 切到「全部会话」看别的会话'}
                         </p>
                     ) : (
-                        rows.map((row) => <DetailRow key={row.id} row={row} now={now} onKilled={onKilled} />)
+                        rows.map((row) => (
+                            <DetailRow key={row.id} row={row} now={now} onKilled={onKilled} chats={chats} />
+                        ))
                     )}
                 </div>
                 {/* 底边拖拽手柄：向上拖更高（与 diy1 的抽屉同一手势） */}
@@ -439,162 +586,53 @@ function JobsDrawer({
     );
 }
 
-// ─── L1：chip（放进输入框底栏，与 上下文 / 模型 同行）────────────────
-
-export function JobsChip({ botId }: { botId?: string } = {}) {
-    const [drawerOpen, setDrawerOpen] = React.useState(false);
-    // 悬停卡片开着时也要有数据（官方 HoverCard 自己管开合，我们只跟着它的 open 拉数）
-    const [hoverOpen, setHoverOpen] = React.useState(false);
-    const [now, setNow] = React.useState(() => Date.now());
-    // 悬停打开时也要有数据（官方 HoverCard 自己管开合，我们跟着它的 open 拉数）
-    const { rows: allRows, error, reload } = useJobs(drawerOpen || hoverOpen);
-    const activeJobs = useActiveJobs();
-    const { id: chatId } = useAddress();
-
-    // activity 流报的「在跑作业数」变了 ⇒ 立刻拉一次，别等轮询（1.2s / 5s 是兜底，不是主路）。
-    // 只在**真的变了**时拉：首帧与 useJobs 自己的首次 pull 重合时没必要多打一发。
-    const lastJobs = React.useRef(activeJobs);
-    React.useEffect(() => {
-        if (lastJobs.current === activeJobs) return;
-        lastJobs.current = activeJobs;
-        reload();
-    }, [activeJobs, reload]);
-
-    // 房间入口只看本房间起的（标题栏的 JobsPanel 不滤，它要看全实例）；
-    // 传了 botId（工作流的多 bot 场景）再收一层 —— 只看这个 bot 起的
-    const rows = React.useMemo(
-        () =>
-            allRows.filter((row) =>
-                belongsToChat(row, chatId) && (botId === undefined || belongsToBot(row, botId)),
-            ),
-        [allRows, chatId, botId],
-    );
-
-    // 秒表：只在本机跳（服务端给的 durationMs 是「拉的那一刻」，两次拉之间靠它补）
-    React.useEffect(() => {
-        if (!rows.some(isRunning)) return;
-        const timer = setInterval(() => setNow(Date.now()), 1000);
-        return () => clearInterval(timer);
-    }, [rows]);
-
-    const running = rows.filter(isRunning);
-    const oldest = running.reduce<number>((longest, row) => Math.max(longest, now - row.startedAt), 0);
-
-    // 这台实例没有作业账本（老服务端）⇒ 整枚 chip 不出现；有账本就一直占着位置，
-    // 0 条在跑时是空状态（用户 2026-11-24：跑完别消失，留着能点进去看历史）
-    if (jobsApi() === undefined) return null;
-    const idle = running.length === 0;
-
-    return (
-        <>
-            <HoverCard open={hoverOpen} onOpenChange={setHoverOpen}>
-                {/* 这颗 chip 与壳里「后台任务」按钮逐像素对齐（22px）：Button 从 h-6 起，
-                    所以用 h-[20px] 覆盖回来 */}
-                <HoverCardTrigger
-                    render={
-                        <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => setDrawerOpen(true)}
-                            title={
-                                error !== null
-                                    ? `后台任务账本拉取失败：${error}`
-                                    : idle
-                                      ? `后台任务（本房间）：现在没有在跑的，点开看历史（共 ${rows.length} 条）`
-                                      : '后台任务（本房间）：悬停看简要，点开看明细'
-                            }
-                            className="h-[20px] gap-1 border border-transparent px-1.5 text-muted-foreground"
-                        />
-                    }
-                >
-                    <span className="relative flex size-2 items-center justify-center">
-                        {!idle && <span className="absolute size-2 animate-ping rounded-full bg-emerald-500/60" />}
-                        <span
-                            className={
-                                idle
-                                    ? 'size-1.5 rounded-full bg-muted-foreground/40'
-                                    : 'size-1.5 rounded-full bg-emerald-500'
-                            }
-                        />
-                    </span>
-                    后台任务{idle ? '' : ` ${running.length}`}
-                    {!idle && <span className="tabular-nums opacity-60">{fmtDur(oldest)}</span>}
-                </HoverCardTrigger>
-
-                <HoverCardContent side="top" align="start" className="w-[380px] p-0">
-                    <div className="flex items-center gap-2 border-b px-3 py-1.5">
-                        <ListTree className="size-3 text-muted-foreground" />
-                        <span className="text-xs font-medium">后台任务</span>
-                        <span className="text-xs text-muted-foreground">
-                            本房间 · {running.length === 0 ? '没有在跑的' : `${running.length} 个在跑`}
-                        </span>
-                        <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => {
-                                setHoverOpen(false);
-                                setDrawerOpen(true);
-                            }}
-                            className="ml-auto text-muted-foreground"
-                        >
-                            明细 ›
-                        </Button>
-                    </div>
-                    <div className="py-1">
-                        {running.map((row) => (
-                            <BriefRow key={row.id} row={row} now={now} />
-                        ))}
-                        {running.length === 0 && (
-                            <p className="px-3 py-2 text-xs text-muted-foreground">
-                                {rows.filter((row) => !isRunning(row)).length === 0
-                                    ? '还没有后台任务记录'
-                                    : '现在没有在跑的（下面是最近结束的）'}
-                            </p>
-                        )}
-                        {rows.filter((row) => !isRunning(row)).length > 0 && (
-                            <>
-                                <div className="mt-1 border-t px-3 pt-1 pb-0.5 text-xs text-muted-foreground">
-                                    最近结束
-                                </div>
-                                {rows
-                                    .filter((row) => !isRunning(row))
-                                    .slice(0, 3)
-                                    .map((row) => (
-                                        <BriefRow key={row.id} row={row} now={now} />
-                                    ))}
-                            </>
-                        )}
-                    </div>
-                </HoverCardContent>
-            </HoverCard>
-
-            {drawerOpen && <JobsDrawer rows={rows} now={now} onClose={() => setDrawerOpen(false)} onKilled={reload} />}
-        </>
-    );
-}
-
 /**
- * 全局作业面板：**不挂在输入框上**，由外壳（标题栏那颗「作业 N」）打开。
+ * 后台任务面板：**不挂在输入框上**，由外壳（标题栏那颗「后台任务 N」）打开。
  *
- * 为什么需要第二个入口：抽屉里的表本来就是实例级的（`jobs.list` 一个实例一张表），
- * 但入口只在房间的输入框底栏 —— 而「结局无人接」恰恰发生在**房间被删之后**，
- * 那时那个房间的会话面根本不存在，`delivered:false` 的标记就永远没人看见。
- * 这份只负责「没有房间也能打开」，数据与抽屉组件和 chip 共用（不另算一套）。
+ * u67：原输入框底栏那颗「后台任务」chip 与标题栏这颗合并成这一份 ——
+ * 顶部可按「当前会话 / 全部会话」过滤；当前会话档用 `belongsToChat` 收窄。
+ * 「结局无人接」恰恰发生在**房间被删之后** —— 那时没有会话面，这份面板仍然能开、
+ * 切到「全部会话」看得到（房间删了也不丢）。
  *
  * **由宿主条件挂载**（`{open && <JobsPanel … />}`）而不是自带 `open` 开关：`useJobs` 的
  * 轮询是「拉了就一直拉」，关着不卸载就等于每 5s 白跑一趟 —— 账本不该为一张看不见的面板买账。
  */
 export function JobsPanel({ onClose }: { onClose: () => void }) {
     const { rows, reload } = useJobs(true);
+    const { id: chatId } = useAddress();
+    const chats = useChats();
     const [now, setNow] = React.useState(() => Date.now());
+    const [filter, setFilter] = React.useState<'chat' | 'all'>(chatId === '' ? 'all' : 'chat');
 
-    // 秒表：与 chip 同一条规则（只在本机跳）
+    // 没有当前会话（设置 / 用量页）时「当前会话」不可选
+    React.useEffect(() => {
+        if (chatId === '') setFilter('all');
+    }, [chatId]);
+
+    // 秒表：只在本机跳
     React.useEffect(() => {
         if (!rows.some(isRunning)) return;
         const timer = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(timer);
     }, [rows]);
 
-    // 标题栏入口 = 本实例全部（房间被删了也看得到，包括「结局无人接」）
-    return <JobsDrawer rows={rows} now={now} onClose={onClose} onKilled={reload} scope="instance" />;
+    const chatRows = React.useMemo(
+        () => (chatId === '' ? [] : rows.filter((row) => belongsToChat(row, chatId))),
+        [rows, chatId],
+    );
+    const visible = filter === 'chat' ? chatRows : rows;
+    return (
+        <JobsDrawer
+            rows={visible}
+            now={now}
+            onClose={onClose}
+            onKilled={reload}
+            chats={chats}
+            filter={filter}
+            onFilterChange={setFilter}
+            chatCount={chatRows.length}
+            allCount={rows.length}
+            hasCurrentChat={chatId !== ''}
+        />
+    );
 }

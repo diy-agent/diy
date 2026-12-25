@@ -482,8 +482,9 @@ describe('导航态 pin 按钮', () => {
             <Sidebar {...HOST} navMode="pinned" onCycleNavMode={() => undefined} />,
         );
         expect(pinned).toContain('title="导航态：固定（点击切到悬浮态）"');
-        // 固定态保留原本的收起/展开按钮；悬浮态不画它（展开归 hover 管）
-        expect(pinned).toContain('收起侧栏（⌘B）');
+        // u72：上边栏的收起/展开按钮已删（与边缘小把手冲突，展开/收起归把手 + ⌘B）
+        expect(pinned).not.toContain('收起侧栏（⌘B）');
+        expect(pinned).toContain('data-agent-id="sidebar.handle"');
         const float = renderToStaticMarkup(
             <Sidebar {...HOST} navMode="hover-float" onCycleNavMode={() => undefined} />,
         );

@@ -324,6 +324,9 @@ export interface ChatComposerAttachments {
 export interface ChatViewComposerProps {
     chatId: string;
     running?: boolean;
+    /** u69：已关闭会话 —— 输入框 disable（不能再发送） */
+    disabled?: boolean;
+    disabledReason?: string;
     extras?: React.ReactNode;
     above?: React.ReactNode;
     /**
@@ -374,6 +377,8 @@ export interface ChatViewComposerProps {
 export function ChatViewComposer(props: ChatViewComposerProps): React.ReactElement {
     const {
         running,
+        disabled,
+        disabledReason,
         extras,
         above,
         modeChip,
@@ -855,6 +860,20 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         ],
     );
 
+    // u69：已关闭的会话 —— 整个输入区 disable，只留提示，不再接受输入
+    if (disabled === true) {
+        return (
+            <div className="border-t bg-background px-4 py-3" data-composer-disabled>
+                {above}
+                <InputGroup className="pointer-events-none opacity-60">
+                    <div className="flex w-full items-center px-2 py-2.5 text-sm text-muted-foreground">
+                        {disabledReason ?? '该会话已关闭，不能发送消息'}
+                    </div>
+                </InputGroup>
+            </div>
+        );
+    }
+
     return (
         <div className="border-t bg-background px-4 py-3">
             {draft.status === 'error' && (
@@ -1094,6 +1113,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                         <InputGroupAddon align="inline-start" className="shrink-0 gap-0.5 self-start pl-1.5 pt-1.5">
                             <PlusMenu
                                 skills={skills}
+                                {...(modeChip === undefined ? {} : { modeChip })}
                                 attachDisabled={!attachments.supported || submitting}
                                 onAttach={() => fileInputRef.current?.click()}
                                 onInsert={insertCommand}
@@ -1157,10 +1177,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     {/* 第二行：底栏 chips（上下文 / 模型 / 费用 / 作业）。
                         「+」与发送不占这一行（用户 2026-12-09）—— 它们在文本域右侧。 */}
                     <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
-                        <div className="flex w-full flex-wrap items-center gap-1">
-                            {modeChip}
-                            {extras}
-                        </div>
+                        <div className="flex w-full flex-wrap items-center gap-1">{extras}</div>
                     </InputGroupAddon>
                 </InputGroup>
             </div>
@@ -1179,6 +1196,7 @@ export function PlusMenu({
     attachDisabled,
     onInsert,
     skills,
+    modeChip,
     sheetHeight,
     onSheetHeight,
     splitWidth,
@@ -1191,6 +1209,8 @@ export function PlusMenu({
     onInsert: (text: string) => void;
     /** 当前房间能用的技能（`+` 菜单是发现路径，斜杠是熟练后的快路） */
     skills: readonly ChatSkill[];
+    /** u65：对话模式 chip（原底栏那枚「普通对话」）收进 `+` 菜单里 */
+    modeChip?: React.ReactNode;
     /** u103：与 slash/@/# 共用的半屏弹层高度 / 中线宽度 */
     sheetHeight: number | null;
     onSheetHeight: (next: number) => void;
@@ -1362,6 +1382,12 @@ export function PlusMenu({
                             使用技能
                             <span className="ml-auto text-muted-foreground">{skills.length} ›</span>
                         </button>
+                    )}
+                    {modeChip !== undefined && (
+                        <div className="mt-1 flex items-center gap-2 border-t px-2 pt-1.5 pb-1">
+                            <span className="shrink-0 text-xs text-muted-foreground">对话模式</span>
+                            <span className="ml-auto flex min-w-0 items-center">{modeChip}</span>
+                        </div>
                     )}
                 </div>
             ) : null}

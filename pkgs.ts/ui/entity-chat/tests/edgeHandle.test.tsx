@@ -55,6 +55,26 @@ describe('EdgeHandle', () => {
         expect(onToggle).toHaveBeenCalledOnce();
     });
 
+    it('u71：把手是带箭头的圆角小牌（不是细条），收起/展开时箭头方向翻转', () => {
+        const onToggle = vi.fn();
+        const button = mount(onToggle);
+        expect(button.className).not.toContain('w-1');
+        // 左侧栏收起态：箭头指向右（展开方向）
+        expect(button.querySelector('[data-handle-arrow="right"]')).not.toBeNull();
+        act(() => {
+            root.render(<EdgeHandle side="left" storageKey="test-handle" expanded onToggle={onToggle} />);
+        });
+        const expandedButton = container.querySelector<HTMLButtonElement>('[data-edge-handle="left"]');
+        // 左侧栏展开态：箭头指向左（收起方向）
+        expect(expandedButton?.querySelector('[data-handle-arrow="left"]')).not.toBeNull();
+        // 右侧栏（助手）：展开时指向右（往右收）
+        act(() => {
+            root.render(<EdgeHandle side="right" storageKey="test-handle" expanded onToggle={onToggle} />);
+        });
+        const rightButton = container.querySelector<HTMLButtonElement>('[data-edge-handle="right"]');
+        expect(rightButton?.querySelector('[data-handle-arrow="right"]')).not.toBeNull();
+    });
+
     it('上下拖拉移动位置并落盘；拖拉不触发点击', () => {
         const onToggle = vi.fn();
         const button = mount(onToggle);
