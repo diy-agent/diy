@@ -149,7 +149,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                 '· `advance` —— 当前阶段做完了 → 推进到下一阶段（末阶段 → 走完）；**做完一步就推进**；',
                 '· `skip`   —— 当前阶段不做 → 跳过（等同推进但不代表做过）；不要求所有阶段都做；',
                 '· `reject` —— **打回**到某个更早阶段（`to` 必填：只能选当前阶段**之前**的；走完后可选任一阶段；可带 `reason`）；',
-                '· `assess` —— 待评估（换流 / 模板改版后）→ 选一个实际阶段（`to` 必填）；',
+                '· `assess` —— 待评估（换流 / 改模板 / 启用工作后）→ 选一个实际阶段；不给 `batch` = 把任务下**全部待评估批一次重设**（`to` 缺省 = 当前流第一步；你握有全部上下文，可自行规划重设到哪步）；',
                 '· `reply`  —— 回应人写的修改要求：`noteId` + 一句「改在哪」；',
                 '· `accept` —— **自动挡下自行验收收批**（需求全 done + 修改要求全收掉 + flow 走完才过）；人参与挡会拒；',
                 '· `close`  —— 取消这批（成员留在批上不动）。',
@@ -234,11 +234,34 @@ export function batchTools(host: RequirementHost): ToolSet {
                 }
 
                 if (action === 'assess') {
-                    if (input.to === undefined || input.to === '') {
-                        throw new Error('assess 要给 to：选一个阶段（步骤清单见回包 flow.steps）');
+                    const ctx = ctxOf();
+                    const flow = flowById(ctx.catalog, ctx.taskFlowId);
+                    if (flow === undefined) {
+                        throw new Error('任务处于普通需求态（没选工作流）——没有待评估的批');
+                    }
+                    // to 缺省 = 当前流第一步（一键重设）
+                    const to = input.to !== undefined && input.to !== '' ? input.to : flow.steps[0]!.id;
+                    if (input.batch === undefined || input.batch === '') {
+                        // 不给 batch：把任务下全部待评估的未收批一起评估到 to（一键重设）
+                        const all = await host.store.listBatches(host.taskId);
+                        const pending = all.filter((item) => item.status !== 'closed' && flowView(ctx, item).assess);
+                        if (pending.length === 0) {
+                            return { ok: true, assessed: [], count: 0, next: `没有待评估的批（都还在正常阶段里）` };
+                        }
+                        const assessed = [];
+                        for (const item of pending) {
+                            const { updated, message } = await move(item, 'assess', { target: to });
+                            assessed.push({ ...(await summarize(updated, statusOf, ctx)), message });
+                        }
+                        return {
+                            ok: true,
+                            count: assessed.length,
+                            assessed,
+                            next: `已批量评估 ${String(assessed.length)} 个待评估批 → ${to}`,
+                        };
                     }
                     const current = await batchOr(input.batch);
-                    const { updated, message } = await move(current, 'assess', { target: input.to });
+                    const { updated, message } = await move(current, 'assess', { target: to });
                     return after(updated, message);
                 }
 

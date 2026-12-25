@@ -882,6 +882,9 @@ export class RpcChatClient implements ChatClient {
         /** 待评估 → 选一个阶段 */
         assess: (id: string, batch: string, to: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.assess', { id, batch, to }),
+        /** 批量评估：任务下全部待评估批一起选到同一阶段（to 缺省 = 第一步） */
+        assessAll: (id: string, to?: string): Promise<{ ok: boolean; batches: RequirementBatchView[] }> =>
+            this.call('batches.assessAll', { id, ...(to === undefined ? {} : { to }) }),
         /** 打回到更早的阶段（只能往回；记一条 reject 执行事件） */
         reject: (
             id: string,

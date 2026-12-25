@@ -3762,18 +3762,28 @@ export async function createDiy2App(opts: {
                     // 子任务继承父任务的 flowId（批 24）：不继承会变成「普通聊天」——账本被隐藏、
                     // bot 的 batch 工具拒建批（2026-12-24 lab review P1）
                     const parentFlowId = parent.spec.data['flowId'];
+                    const inheritedFlowId = typeof parentFlowId === 'string' && parentFlowId !== '' ? parentFlowId : null;
+                    const inheritedFlow =
+                        inheritedFlowId === null
+                            ? undefined
+                            : flowsConfig.flows.find((item) => item.id === inheritedFlowId);
                     const child = await createDomainBot({
                         type: 'task',
                         name: input.title,
                         data: {
                             projectId,
-                            ...(typeof parentFlowId === 'string' && parentFlowId !== '' ? { flowId: parentFlowId } : {}),
+                            ...(inheritedFlowId !== null ? { flowId: inheritedFlowId } : {}),
                         },
                     });
                     const childId = child.id;
                     const batch = await store.saveBatch({
                         taskId: childId,
                         title: input.batchTitle ?? input.title,
+                        // 批 24：task 有流时批从第一阶段开始（与 bot 的 batch create 同口径）。
+                        // 不写 flow 会被 batchFlowView 当成 current=null = 流已走完 → 子任务跳过全部阶段直接收批。
+                        ...(inheritedFlow === undefined || inheritedFlow.steps.length === 0
+                            ? {}
+                            : { flow: { current: inheritedFlow.steps[0]!.id } }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                     });
                     const requirementIds: string[] = [];
@@ -4661,7 +4671,69 @@ export async function createDiy2App(opts: {
                     await reassessBatchesOfFlow(input.id);
                     return flowsConfig;
                 },
-                source: async () => ({ files: await readFlowSource(config.home) }),
+                /**
+                 * 源码视图：`<home>/flow/` 实际文件 + 运行数据（SQLite，不在文件里）：
+                 * 全局审批挡（生效值）/ 任务选流与审批挡覆写 / 批当前阶段 / 执行事件（work_flow_events）。
+                 */
+                source: async () => {
+                    const files = await readFlowSource(config.home);
+                    const chats = await store.listChats();
+                    const tasks: Array<Record<string, unknown>> = [];
+                    const batches: Array<Record<string, unknown>> = [];
+                    const events: FlowEventRecord[] = [];
+                    for (const chat of chats) {
+                        if (chat.type !== 'task') continue;
+                        const flowId = typeof chat.data['flowId'] === 'string' ? chat.data['flowId'] : null;
+                        const approvalMode =
+                            typeof chat.data['approvalMode'] === 'string' ? chat.data['approvalMode'] : null;
+                        if (flowId !== null || approvalMode !== null) {
+                            tasks.push({
+                                taskId: chat.id,
+                                title: String(chat.data['title'] ?? chat.id),
+                                flowId,
+                                approvalMode,
+                            });
+                        }
+                        for (const batch of await store.listBatches(chat.id)) {
+                            if (batch.flow === null) continue;
+                            batches.push({
+                                taskId: chat.id,
+                                batchId: batch.id,
+                                current: batch.flow.current,
+                                ...(batch.flow.exempt === true ? { exempt: true } : {}),
+                                ...(batch.status === 'closed' ? { closed: true } : {}),
+                            });
+                        }
+                        events.push(...(await store.listFlowEvents(chat.id)));
+                    }
+                    events.sort((a, b) => a.at - b.at);
+                    const EVENT_LIMIT = 500;
+                    const kept = events.slice(-EVENT_LIMIT);
+                    return {
+                        files: [
+                            ...files,
+                            {
+                                path: 'runtime/settings.json',
+                                content: JSON.stringify({ approvalMode: flowSettings.approvalMode }, null, 2),
+                            },
+                            { path: 'runtime/task-flows.json', content: JSON.stringify({ tasks, batches }, null, 2) },
+                            {
+                                path: 'runtime/flow-events.json',
+                                content: JSON.stringify(
+                                    {
+                                        total: events.length,
+                                        ...(events.length > kept.length
+                                            ? { truncated: events.length - kept.length }
+                                            : {}),
+                                        events: kept,
+                                    },
+                                    null,
+                                    2,
+                                ),
+                            },
+                        ],
+                    };
+                },
                 settings: async () => flowSettings,
                 saveSettings: async ({ input }) => {
                     flowSettings = await saveFlowSettings(config.home, { approvalMode: input.approvalMode });
@@ -5183,6 +5255,30 @@ export async function createDiy2App(opts: {
                     ok: true,
                     batch: await moveBatchFlowByHuman(input.id, input.batch, 'assess', { target: input.to }),
                 }),
+                /** 批量评估：任务下全部待评估批一起选到同一阶段（to 缺省 = 当前流第一步） */
+                assessAll: async ({ input }) => {
+                    const taskFlowId = await taskFlowIdOf(input.id);
+                    const flowDef =
+                        taskFlowId === null ? undefined : flowsConfig.flows.find((flow) => flow.id === taskFlowId);
+                    if (flowDef === undefined) return { ok: true, batches: [] };
+                    const target = input.to ?? flowDef.steps[0]?.id;
+                    if (target === undefined) {
+                        throw new Error('任务的工作流没有阶段可评估', { cause: { code: 'agent/batch-no-flow' } });
+                    }
+                    if (!flowDef.steps.some((step) => step.id === target)) {
+                        throw new Error(
+                            `评估目标不是当前工作流的阶段：${target}（可选：${flowDef.steps.map((step) => step.id).join(' / ')}）`,
+                            { cause: { code: 'agent/batch-bad-stage' } },
+                        );
+                    }
+                    const list = await withFlowList(input.id, await store.listBatches(input.id));
+                    const pending = list.filter((item) => item.status !== 'closed' && item.flowView.assess);
+                    const batches = [];
+                    for (const item of pending) {
+                        batches.push(await moveBatchFlowByHuman(input.id, item.id, 'assess', { target }));
+                    }
+                    return { ok: true, batches };
+                },
                 /** 打回到某个更早的阶段（只能往回；记一条执行事件） */
                 reject: async ({ input }) => ({
                     ok: true,

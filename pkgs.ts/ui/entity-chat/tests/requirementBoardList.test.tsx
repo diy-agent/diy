@@ -345,6 +345,7 @@ describe('批次中心（2026-12-16）', () => {
             done: false,
             doneCount: 0,
             total: 2,
+            events: [],
         };
         board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress', flowView })];
@@ -370,6 +371,7 @@ describe('批次中心（2026-12-16）', () => {
             done: false,
             doneCount: 1,
             total: 2,
+            events: [],
         };
         board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
         batches.value = [batchFull({ id: '1', type: 'dev', requirements: ['a'], status: 'in_progress', flowView })];
@@ -394,6 +396,7 @@ describe('批次中心（2026-12-16）', () => {
             done: false,
             doneCount: 2,
             total: 3,
+            events: [],
         };
         board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress', flowView })];

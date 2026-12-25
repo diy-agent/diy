@@ -817,6 +817,14 @@ export const batchesApi = RpcSchema.group({
             },
             output: Any,
         }),
+        /** 批量评估：把任务下全部待评估的未收批一起选到同一阶段（to 缺省 = 当前工作流第一步） */
+        assessAll: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                to: z.string().optional().describe('选哪个阶段（缺省 = 当前工作流的第一步）'),
+            },
+            output: Any,
+        }),
         /** 打回到某个更早的阶段（只能往回；记一条 reject 执行事件，可带原因） */
         reject: RpcSchema.unary({
             input: {
@@ -1351,6 +1359,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'batches.advance': '人推进当前阶段：current → 下一阶段（末阶段 → 走完 null；记一条执行事件）',
     'batches.skip': '人跳过当前阶段：这步不做 → 下一阶段（记一条 skip 执行事件）',
     'batches.assess': '人评估待评估批：待评估（__assess__ / 换流 / 模板改版）→ 选一个阶段',
+    'batches.assessAll': '批量评估：任务下全部待评估批一起选到同一阶段（to 缺省 = 第一步）',
     'batches.reject': '人打回：current 退回到更早阶段（只能往回；记一条 reject 执行事件，可带原因）',
     'batches.events': '批的执行事件（work_flow_events，只追加历史：advance/skip/reject/switch/assess）',
     'batches.close': '取消这批（未关闭的批都能取消；成员不动）',

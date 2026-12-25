@@ -169,6 +169,8 @@ export interface BatchFlowView {
     total: number;
     /** 最近一次打回（事件里有 kind=reject 才有；没传事件 / 没打过 = 无） */
     reject?: FlowRejectView;
+    /** 这一批的执行事件（工作流推进/跳过/打回/评估/换流；时间正序；没传 = 空数组） */
+    events: FlowEventRecord[];
 }
 
 /** 批的派生状态（全仓一份；`@diy-agent/work` 的 BatchStatus 从 protocol 转出） */
@@ -399,7 +401,17 @@ export function batchFlowView(
 ): BatchFlowView {
     const flowDef = flowById(catalog, taskFlowId);
     if (flowDef === undefined || state?.exempt === true) {
-        return { flow: null, spec: null, steps: [], current: null, assess: false, done: true, doneCount: 0, total: 0 };
+        return {
+            flow: null,
+            spec: null,
+            steps: [],
+            current: null,
+            assess: false,
+            done: true,
+            doneCount: 0,
+            total: 0,
+            events: [],
+        };
     }
     const raw = state?.current ?? null;
     const index = raw === null || raw === ASSESS_STAGE ? -1 : flowDef.steps.findIndex((step) => step.id === raw);
@@ -440,6 +452,7 @@ export function batchFlowView(
         done: current === null,
         doneCount: current === null ? steps.length : current === ASSESS_STAGE ? 0 : Math.max(index, 0),
         total: steps.length,
+        events: list.map((event) => ({ ...event })),
         ...(lastReject === undefined
             ? {}
             : {
