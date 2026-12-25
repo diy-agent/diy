@@ -55,7 +55,7 @@ export const PUBLISH_TARGETS = [
 ];
 
 // 应用（app）发布目标：产物形态与能力包不同（build/prod + bin/），走 scripts/npm-publish-app.mjs。
-// 同样只此一份：release canary 等工具从这里取，别在别处硬编码包名。
+// 同样只此一份：release dev 等工具从这里取，别在别处硬编码包名。
 export const PUBLISH_APPS = ['apps/diy2', 'pkgs.ts/app/diy'];
 
 // `node scripts/publish-targets.mjs` ⇒ 一行一个（给 bash 的 mapfile 用）；`--apps` ⇒ 应用目标
