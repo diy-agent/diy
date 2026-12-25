@@ -14,6 +14,7 @@
 import { project as projectTree } from './projection.js';
 import { applyFacts, createTree, setPlaces } from './reducer.js';
 import { controlDeltaEnvelope, dataText, envelopeParts } from './envelope.js';
+import type { UpdateItem } from './change-policy.js';
 import type { SchemaDoc } from './schema/schema-doc.js';
 import { hashValue } from './hash.js';
 import { WIRE_VERSION } from './wire.js';
@@ -95,7 +96,10 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     { path: 'facts', reason: '事实库投影：随 submit 变（稀疏）；结构化键值' },
     // 文档挂载树（2026-12-22 批 10）：`vars.docs` = 挂载根 path → 文档树（path + size + desc）。
     // 真源是文件树；kb 也退化成普通挂载目录（不再有专用 kb 索引）。每项挂载根一个动态单元。
-    { path: 'docs', reason: '文档挂载树（挂载根 path → md 元数据）：随挂载配置 / 文件增删变（低频；每个挂载根一个动态单元）' },
+    {
+        path: 'docs',
+        reason: '文档挂载树（挂载根 path → md 元数据）：随挂载配置 / 文件增删变（低频；每个挂载根一个动态单元）',
+    },
     // 任务日志：append-only 的事件句（决策 / 踩坑 / 评审）
     { path: 'journal', reason: '任务日志：追加才变（低频）；事件句' },
     // 任务的需求账本树：**状态**（要做成哪些东西、现在能挑哪几条），与 journal 的**事件**分开——
@@ -212,6 +216,8 @@ export function buildDelivery(
      * 由调用方（session）把“这一轮到底有哪些单元”算好传进来，这里只管用。
      */
     units?: readonly ContextPath[],
+    /** 启用 `updates` 段（u34）：help 输出 updates 说明 + 行为句 */
+    updatesHelp?: boolean,
 ): Delivery {
     const candidates = units ?? unitPaths();
     const inTree = (p: ContextPath): boolean => {
@@ -241,7 +247,7 @@ export function buildDelivery(
     // 行号键剥掉 `vars.` 前缀，与变量树 path 口径一致。
     // help 的描述取**候选全集**而不是本轮真出现的那些 —— 否则可选单元的出现/消失会改文本，
     // 把前缀缓存扭一次（见 `buildHelpDoc` 注释）。
-    const env = envelopeParts(tree, places, candidates, helps);
+    const env = envelopeParts(tree, places, candidates, helps, updatesHelp);
 
     const part = (p: ContextPath[], t: { text: string; lines: DeliveryPart['lines'] }): DeliveryPart => ({
         places: p,
@@ -270,10 +276,19 @@ export function buildDelivery(
  *
  * 无变化的单元 → 空 places → 空串（调用方跳过注入，不砸前缀缓存）。
  */
-export function controlDeltaDelivery(tree: ContextTreeState, paths: readonly ContextPath[]): DeliveryPart {
+export function controlDeltaDelivery(
+    tree: ContextTreeState,
+    paths: readonly ContextPath[],
+    updates?: readonly UpdateItem[],
+): DeliveryPart {
     const sorted = [...paths].sort();
-    const r = controlDeltaEnvelope(tree, sorted);
-    return { places: sorted, text: r.text, bytes: byteLen(r.text), lines: r.lines };
+    const r = controlDeltaEnvelope(tree, sorted, updates);
+    return {
+        places: sorted,
+        text: r.text,
+        bytes: byteLen(r.text),
+        lines: r.lines,
+    };
 }
 
 /** 调试用：确认投递与 project() 口径一致 */

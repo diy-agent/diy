@@ -22,6 +22,7 @@ import {
     DEFAULT_PRESENTATION_STRATEGY,
     childPathOf,
     unitPaths,
+    type ChangePolicy,
     type ContextPath,
     type ContextProvider,
     type ContextSession,
@@ -29,6 +30,7 @@ import {
     type MountLayer,
     type PresentationStrategy,
 } from '@diy-agent/context';
+import { chatChangePolicies, contextUpdatesFromEnv } from './context-change-policies';
 import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
 import { localTimeText } from '@diy-agent/time';
 import { guardProvider } from '@diy-agent/tools';
@@ -79,6 +81,11 @@ export interface ChatContextOptions {
     readonly initialUser?: string | null;
     /** 可挂载上下文资源（u15）：挂载层（不传 = 这个房间没有 mounts 节） */
     readonly mounts?: MountLayer;
+    /**
+     * 启用上下文显性更新事件（u34）：不传 = 看 `DIY_CONTEXT_UPDATES=1`（缺省关）。
+     * 开关固定在会话创建时（开了 = help 多 updates 段）。
+     */
+    readonly contextUpdates?: boolean;
     /** 任务日志（append-only）：由宿主给取数函数；不传 = 不投 journal 节 */
     readonly journal?: () => readonly JournalEntry[];
     /** 任务的需求与批次（`requirements` + `batches` 两节的事实源）：宿主给取数函数；不传 = 不投这两节 */
@@ -521,11 +528,14 @@ function chatRequirementsOf(globals: Record<string, unknown>): ContextPath[] {
 
 /** 一个房间成员的上下文会话（system 快照 + 每轮增量；每个 bot 各一份 cursor） */
 export function createChatContext(opts: ChatContextOptions): ContextSession {
+    const updates = opts.contextUpdates ?? contextUpdatesFromEnv();
+    const changePolicies: ReadonlyMap<string, ChangePolicy> | undefined = updates ? chatChangePolicies() : undefined;
     return createContextSession({
         providers: chatProviders(opts),
         schema: AssembleGlobalsSchema,
         units: chatRequirementsOf,
         presentation: DEFAULT_PRESENTATION_STRATEGY,
+        ...(changePolicies === undefined ? {} : { changePolicies }),
         ...(opts.initialSnapshot === undefined ? {} : { initialSnapshot: opts.initialSnapshot }),
         ...(opts.initialSystem === undefined ? {} : { initialSystem: opts.initialSystem }),
         ...(opts.presentation === undefined ? {} : { presentation: opts.presentation }),
