@@ -28,6 +28,8 @@ let app: Diy2App;
 let config: Diy2Config;
 let server: Server;
 let rpcUrl = '';
+/** 上一次的模型环境变量（测试把模型配置指向临时数据根，afterEach 恢复） */
+let prevModelEnv: { home: string | undefined; config: string | undefined } | undefined;
 
 beforeEach(async () => {
     home = mkdtempSync(join(tmpdir(), 'diy2-rpc-'));
@@ -37,6 +39,11 @@ beforeEach(async () => {
     seedSampleChats(fixture);
     fixture.db.close();
     config = await resolveConfig({ moduleDir, mode: 'development', overrides: { home } });
+    // 隔离：委派指令是唤醒式投递（会真叫醒子 bot 起一轮）—— 测试把模型环境指到本次临时数据根
+    // （里面没有 model.yaml → 轮次立刻报「没有指定模型」，**不出网、不用生产模型配置**）。
+    prevModelEnv = { home: process.env['DIY_HOME'], config: process.env['DIY_MODEL_CONFIG'] };
+    process.env['DIY_HOME'] = home;
+    process.env['DIY_MODEL_CONFIG'] = config.modelConfigPath;
     app = await createDiy2App({ config, webDir: null });
     server = createServer(app.handle);
     server.on('upgrade', (req, socket, head) => {
@@ -52,6 +59,13 @@ afterEach(async () => {
     app.close();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (prevModelEnv !== undefined) {
+        if (prevModelEnv.home === undefined) delete process.env['DIY_HOME'];
+        else process.env['DIY_HOME'] = prevModelEnv.home;
+        if (prevModelEnv.config === undefined) delete process.env['DIY_MODEL_CONFIG'];
+        else process.env['DIY_MODEL_CONFIG'] = prevModelEnv.config;
+        prevModelEnv = undefined;
+    }
     rmSync(home, { recursive: true, force: true });
 });
 
@@ -1174,6 +1188,43 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
                 delegation: DelegationRow;
             }
             const parentTaskId = 'task:t-001';
+            /** 房间时间线条目（chat.history）：用来分辨 quiet 系统通知 vs 唤醒式指令 */
+            const itemsOf = async (id: string): Promise<Array<Record<string, unknown>>> => {
+                const res = await binding.invoke<unknown, { items: Array<Record<string, unknown>> }>(
+                    'diy2.chat.history',
+                    { input: { id, limit: 200 } },
+                );
+                return res.items;
+            };
+            const findItem = (
+                items: Array<Record<string, unknown>>,
+                needle: string,
+            ): Record<string, unknown> | undefined =>
+                items.find((item) => {
+                    const data = item['data'] as Record<string, unknown> | undefined;
+                    return typeof data?.['text'] === 'string' && (data['text'] as string).includes(needle);
+                });
+            const recipientsOf = (item: Record<string, unknown> | undefined): string[] =>
+                ((item?.['target'] as { recipients?: string[] } | undefined)?.recipients ?? []);
+            const authorRoleOf = (item: Record<string, unknown> | undefined): string | undefined =>
+                (item?.['author'] as { role?: string } | undefined)?.role;
+            const textHas = (needle: string) => (item: Record<string, unknown>): boolean => {
+                const data = item['data'] as Record<string, unknown> | undefined;
+                return typeof data?.['text'] === 'string' && (data['text'] as string).includes(needle);
+            };
+            /** 轮询等一个条目出现（唤醒那一轮的收口是异步的，不能只查一次） */
+            const waitForItem = async (
+                id: string,
+                predicate: (item: Record<string, unknown>) => boolean,
+            ): Promise<Record<string, unknown> | undefined> => {
+                const deadline = Date.now() + 3_000;
+                for (;;) {
+                    const hit = (await itemsOf(id)).find(predicate);
+                    if (hit !== undefined) return hit;
+                    if (Date.now() > deadline) return undefined;
+                    await new Promise((resolve) => setTimeout(resolve, 25));
+                }
+            };
 
             // ① 父任务 + 父批 + 两条父需求（ST-3 / ST-4）
             const seed = openStore(join(home, 'diy2.db'));
@@ -1287,6 +1338,11 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
                 input: { parentTaskId, delegationId: d3 },
             });
             expect(d3Inbox.events.map((event) => event.kind)).toEqual(['review-request']);
+            // 状态类通知（回执进父房间）：quiet 系统条目 —— 作者 system、recipients 为空（不叫醒父轮）
+            const parentReceipt = findItem(await itemsOf(parentTaskId), '【委派回执】');
+            expect(parentReceipt).toBeDefined();
+            expect(authorRoleOf(parentReceipt)).toBe('system');
+            expect(recipientsOf(parentReceipt)).toEqual([]);
 
             // ⑤ 父打回 ST-3 的 v1（带原因）→ 委派回 active；非父任务不能下指令
             const rejected = await binding.invoke<unknown, Decision>('diy2.delegation.reject', {
@@ -1302,6 +1358,14 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
             });
             expect(rejected.event.data?.['reason']).toBe('补多输入验证证据');
             expect(rejected.delegation.status).toBe('active');
+            // 指令类（打回）：唤醒式投递 —— 父 bot → 子房间的普通消息，recipients 非空（叫醒子起一轮按指令走）
+            const rejectItem = await waitForItem(child3, textHas('【父复核 · 打回】'));
+            expect(rejectItem).toBeDefined();
+            expect(authorRoleOf(rejectItem)).toBe('bot');
+            expect(recipientsOf(rejectItem).length).toBeGreaterThan(0);
+            expect((rejectItem?.['data'] as { text?: string } | undefined)?.text).toContain('补多输入验证证据');
+            // 真起了一轮：测试数据根（隔离）没有模型配置 → 这一轮立刻报「没有指定模型」收口（error 条目）
+            expect(await waitForItem(child3, (item) => item['type'] === 'error')).toBeDefined();
             // 同一原因重复打回 → 幂等
             const rejectedAgain = await binding.invoke<unknown, Decision>('diy2.delegation.reject', {
                 input: { delegationId: d3, actorTaskId: parentTaskId, reason: '补多输入验证证据', artifactVersion: 1 },
@@ -1371,6 +1435,13 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
             });
             expect(merge4Again.created).toBe(false);
             expect(merge4Again.event.eventId).toBe(merge4.event.eventId);
+            // 授权合入指令同样是唤醒式投递（子房间普通消息，叫醒子按指令合入并回执）；重复调用不重复投
+            const mergeItem = await waitForItem(child3, textHas('【父复核 · 授权合入】'));
+            expect(mergeItem).toBeDefined();
+            expect(authorRoleOf(mergeItem)).toBe('bot');
+            expect(recipientsOf(mergeItem).length).toBeGreaterThan(0);
+            expect((mergeItem?.['data'] as { text?: string } | undefined)?.text).toContain(merge3.event.eventId);
+            expect((await itemsOf(child3)).filter(textHas('【父复核 · 授权合入】'))).toHaveLength(1);
 
             // ⑨ 子回执 merged：replyTo 指向授权指令 → attempt / artifactVersion 自动对齐
             const merged3 = await binding.invoke<unknown, { created: boolean; event: EventRow }>(
@@ -1413,6 +1484,12 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
             });
             expect(reclaimed4.created).toBe(true);
             expect(reclaimed4.event.artifactVersion).toBe(1);
+            // 回收通知也是唤醒式投递（子房间普通消息）；重复回收不重复投
+            const reclaimItem = await waitForItem(child3, textHas('【父回收】'));
+            expect(reclaimItem).toBeDefined();
+            expect(authorRoleOf(reclaimItem)).toBe('bot');
+            expect(recipientsOf(reclaimItem).length).toBeGreaterThan(0);
+            expect((await itemsOf(child3)).filter(textHas('【父回收】'))).toHaveLength(1);
             await expect(
                 binding.invoke('diy2.delegation.authorizeMerge', {
                     input: { delegationId: d3, actorTaskId: parentTaskId },

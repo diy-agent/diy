@@ -476,8 +476,11 @@ const FLOW_LOOP_AUTHOR: Author = { id: 'flow-loop', name: 'flow-loop', color: '#
 const DELEGATION_AUTHOR: Author = { id: 'delegation', name: '委派回执', color: '#a1a1aa', role: 'system' };
 
 /**
- * 委派通知 / 指令落房间的 quiet 系统条目（协调者裁定：推变化、不打断当前轮，下一轮才 ingress）。
- * 不用会唤醒对方的 post_message：否则会抢断当前轮，也会在测试 / 无模型环境里拉起模型调用。
+ * 委派「状态类」通知（请审进父 inbox / settled 等回执）落房间的 quiet 系统条目：
+ * 推变化、不打断当前轮（下一轮才 ingress），不占模型轮次。
+ *
+ * 注意：「指令类」（打回 / 授权合入 / 回收）不走这里 —— 那些要唤醒子起一轮按指令走
+ * （普通 bot → 子房间消息，见下面 notifyChild）；这里的 quiet 只留给状态通知与降级兜底。
  */
 async function notifyDelegationQuiet(input: { taskId: string; text: string; tag: string }): Promise<void> {
     const actor = await chatOf(input.taskId);
@@ -3601,13 +3604,34 @@ export async function createDiy2App(opts: {
             subagent: subagentRuntime,
             store: delegationStorePort,
             snapshot: delegationSnapshot,
-            // 通知 / 指令都走房间 quiet 系统条目（推变化、不打断父轮 / 子轮；下一轮才 ingress）
+            // 状态类通知（请审进父 inbox / settled 等回执）：quiet 系统条目（推变化、不打断父轮；下一轮才 ingress）
             notifyParent: async ({ delegation, text }) => {
                 await notifyDelegationQuiet({ taskId: delegation.parentTaskId, text, tag: '回执' });
             },
+            //
+            // 指令类（打回 / 授权合入 / 回收）：唤醒式投递 —— 父 bot → 子房间的普通消息
+            // （普通消息会叫醒成员，起一轮让子按指令走；走 sendAsBot 与 post_message 同一条路）。
+            // 父 bot 不在 / 投递失败时退化为 quiet 系统条目（至少留痕，不静默丢指令）。
             notifyChild: async ({ delegation, text }) => {
-                if (delegation.childTaskId === null) return;
-                await notifyDelegationQuiet({ taskId: delegation.childTaskId, text, tag: '指令' });
+                const childTaskId = delegation.childTaskId;
+                if (childTaskId === null) return;
+                const parentBotId = (await store.listBots()).find(
+                    (item) => item.domainId === delegation.parentTaskId,
+                )?.id;
+                if (parentBotId === undefined) {
+                    log.warn('委派指令找不到父 bot，退化 quiet 系统条目', { delegationId: delegation.id });
+                    await notifyDelegationQuiet({ taskId: childTaskId, text, tag: '指令（降级）' });
+                    return;
+                }
+                const sent = await sendAsBot({ chatId: childTaskId, text, sourceBotId: parentBotId });
+                if (!sent.ok) {
+                    log.warn('委派指令唤醒式投递失败，退化 quiet 系统条目', {
+                        delegationId: delegation.id,
+                        childTaskId,
+                        error: sent.error,
+                    });
+                    await notifyDelegationQuiet({ taskId: childTaskId, text, tag: '指令（降级）' });
+                }
             },
         });
         eventSink = async (event) => await service.onEvent(event);

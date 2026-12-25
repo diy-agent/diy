@@ -1321,9 +1321,9 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'delegation.events': '某条委派的全部事件（回执 + 父指令，按 seq 正序；审计 / 查指令用）',
     'delegation.report': '子侧回报（review-request 请审 / blocked 阻塞 / merged 合入回执；幂等 eventId；回执带 attempt + artifactVersion）',
     'delegation.approve': '父复核通过（记 review-approved；不自动合入、不改父需求状态、不替人验收）',
-    'delegation.reject': '父打回（带原因）→ 委派回 active（子回工作）+ 通知子（quiet 系统条目）',
-    'delegation.authorizeMerge': '父授权合入（防重：同 attempt + artifactVersion 只允许一次，重复调用幂等）+ 通知子',
-    'delegation.reclaim': '父回收委派（需已有子侧回执；幂等）+ 通知子；不改父需求状态',
+    'delegation.reject': '父打回（带原因）→ 委派回 active（子回工作）+ 唤醒式投递指令给子（普通消息，子起一轮按指令走）',
+    'delegation.authorizeMerge': '父授权合入（防重：同 attempt + artifactVersion 只允许一次，重复调用幂等）+ 唤醒式投递指令给子',
+    'delegation.reclaim': '父回收委派（需已有子侧回执；幂等）+ 唤醒式投递通知子；不改父需求状态',
     // —— flow-loop（批 25 / P0-3：只读监督）——
     'flowLoop.status': 'flow-loop 监督器状态（最近扫描 findings / 最近自动挡动作 / 扫描计数 / 当前配置）',
     'flowLoop.settings': '读 flow-loop 配置（只读模式 / 自动挡独立开关 / 通知 / 阈值与间隔）',
