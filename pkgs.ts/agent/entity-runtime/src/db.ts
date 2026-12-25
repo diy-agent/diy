@@ -409,6 +409,127 @@ export type CoreStore = Pick<
     | 'turnSettlements'
 >;
 
+// ── 委派记录 + 回执（批 25 / P0-2；迁移 145 建表）──────────────────
+export type DelegationStatus = 'creating' | 'active' | 'settled' | 'failed' | 'stopped';
+
+export interface DelegationRecord {
+    id: string;
+    parentTaskId: string;
+    parentBatchId: string | null;
+    parentRequirementId: string | null;
+    childTaskId: string | null;
+    childBatchId: string | null;
+    requestId: string;
+    revision: number;
+    attempt: number;
+    status: DelegationStatus;
+    summary: string | null;
+    createdAt: number;
+    updatedAt: number;
+}
+
+export interface DelegationEventRecord {
+    seq: number;
+    eventId: string;
+    delegationId: string;
+    parentTaskId: string;
+    kind: string;
+    replyTo: string | null;
+    artifactVersion: number | null;
+    attempt: number;
+    at: number;
+    data: Record<string, unknown> | null;
+}
+
+export interface DelegationInsertInput {
+    id: string;
+    parentTaskId: string;
+    parentBatchId?: string | null;
+    parentRequirementId?: string | null;
+    childTaskId?: string | null;
+    childBatchId?: string | null;
+    requestId: string;
+    attempt?: number;
+    createdAt?: number;
+}
+
+export interface DelegationPatchInput {
+    childTaskId?: string | null;
+    childBatchId?: string | null;
+    status?: DelegationStatus;
+    summary?: string | null;
+    attemptDelta?: number;
+    updatedAt?: number;
+}
+
+export interface DelegationEventInput {
+    eventId: string;
+    delegationId: string;
+    parentTaskId: string;
+    kind: string;
+    replyTo?: string | null;
+    artifactVersion?: number | null;
+    attempt: number;
+    at: number;
+    data?: Record<string, unknown> | null;
+}
+
+export interface DelegationFilter {
+    parentTaskId?: string;
+    childTaskId?: string;
+    status?: DelegationStatus;
+}
+
+export interface DelegationEventFilter {
+    parentTaskId?: string;
+    delegationId?: string;
+    sinceSeq?: number;
+    limit?: number;
+}
+
+function delegationRowOf(row: Record<string, unknown>): DelegationRecord {
+    const text = (key: string): string | null => (row[key] === null || row[key] === undefined ? null : String(row[key]));
+    return {
+        id: String(row['id']),
+        parentTaskId: String(row['parent_task_id']),
+        parentBatchId: text('parent_batch_id'),
+        parentRequirementId: text('parent_requirement_id'),
+        childTaskId: text('child_task_id'),
+        childBatchId: text('child_batch_id'),
+        requestId: String(row['request_id']),
+        revision: Number(row['revision']),
+        attempt: Number(row['attempt']),
+        status: String(row['status']) as DelegationStatus,
+        summary: text('summary'),
+        createdAt: Number(row['created_at']),
+        updatedAt: Number(row['updated_at']),
+    };
+}
+
+function delegationEventRowOf(row: Record<string, unknown>): DelegationEventRecord {
+    const text = (key: string): string | null => (row[key] === null || row[key] === undefined ? null : String(row[key]));
+    let data: Record<string, unknown> | null = null;
+    if (typeof row['data'] === 'string' && row['data'] !== '') {
+        try {
+            data = JSON.parse(row['data']) as Record<string, unknown>;
+        } catch {
+            data = null;
+        }
+    }
+    return {
+        seq: Number(row['seq']),
+        eventId: String(row['event_id']),
+        delegationId: String(row['delegation_id']),
+        parentTaskId: String(row['parent_task_id']),
+        kind: String(row['kind']),
+        replyTo: text('reply_to'),
+        artifactVersion: row['artifact_version'] === null || row['artifact_version'] === undefined ? null : Number(row['artifact_version']),
+        attempt: Number(row['attempt']),
+        at: Number(row['at']),
+        data,
+    };
+}
+
 export interface Store {
     readonly db: DbWriter;
     /**
@@ -556,6 +677,20 @@ export interface Store {
     unlink(from: string, to: string, kind: string): boolean;
     /** 出边 + 入边（入边 = 「谁指向我」，不需要调用方写反向） */
     linksOf(id: string): LinkSets;
+
+    // ── 委派记录 + 回执（批 25 / P0-2）──────────────────────────
+    /** 插入一行；唯一键 `(parent_task_id, request_id)` 冲突时返回已存在那行（created=false） */
+    insertDelegation(input: DelegationInsertInput): { row: DelegationRecord; created: boolean };
+    delegationOf(id: string): DelegationRecord | undefined;
+    delegationByRequest(parentTaskId: string, requestId: string): DelegationRecord | undefined;
+    /** 按 created_at 正序 */
+    listDelegations(filter?: DelegationFilter): DelegationRecord[];
+    /** CAS 更新（revision+1）；对不上返回 undefined */
+    updateDelegation(id: string, patch: DelegationPatchInput, expectedRevision?: number): DelegationRecord | undefined;
+    /** 追加回执（event_id 唯一：已存在返回已存在那行，created=false） */
+    appendDelegationEvent(input: DelegationEventInput): { row: DelegationEventRecord; created: boolean };
+    /** 按 seq 正序 */
+    listDelegationEvents(filter?: DelegationEventFilter): DelegationEventRecord[];
 
     /**
      * 旧容器接口（**兼容层**）：把 `Chat` 拆成/拼回 entities + tasks / projects。
@@ -2664,6 +2799,13 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
     // 磁盘卫生：一次性清掉存量 `task.md` 导出物（2026-12-21 用户裁：值全在库里，文件没用）。
     if (dataRoot !== undefined) mirror(() => sweepTaskDocs(dataRoot));
 
+    const delegationOfDb = (id: string): DelegationRecord | undefined => {
+        const row = db.prepare('SELECT * FROM work_delegations WHERE id = ?').get(id) as
+            | Record<string, unknown>
+            | undefined;
+        return row === undefined ? undefined : delegationRowOf(row);
+    };
+
     return {
         db,
         ensureBot(domainType: string, domainId: string): string {
@@ -3142,6 +3284,164 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 .prepare('DELETE FROM work_links WHERE from_id = ? AND to_id = ? AND kind = ?')
                 .run(from, to, kind);
             return Number(result.changes) > 0;
+        },
+        insertDelegation(input: DelegationInsertInput): { row: DelegationRecord; created: boolean } {
+            const at = input.createdAt ?? Date.now();
+            const result = db
+                .prepare(
+                    'INSERT OR IGNORE INTO work_delegations ' +
+                        '(id, parent_task_id, parent_batch_id, parent_requirement_id, child_task_id, child_batch_id, ' +
+                        'request_id, revision, attempt, status, summary, created_at, updated_at) ' +
+                        "VALUES (?,?,?,?,?,?,?,1,?,'creating',NULL,?,?)",
+                )
+                .run(
+                    input.id,
+                    input.parentTaskId,
+                    input.parentBatchId ?? null,
+                    input.parentRequirementId ?? null,
+                    input.childTaskId ?? null,
+                    input.childBatchId ?? null,
+                    input.requestId,
+                    input.attempt ?? 1,
+                    at,
+                    at,
+                );
+            if (Number(result.changes) === 0) {
+                const existing =
+                    db
+                        .prepare('SELECT * FROM work_delegations WHERE parent_task_id = ? AND request_id = ?')
+                        .get(input.parentTaskId, input.requestId) as Record<string, unknown> | undefined;
+                if (existing === undefined) throw new Error(`委派记录已存在但查不到：${input.id}`);
+                return { row: delegationRowOf(existing), created: false };
+            }
+            const inserted = delegationOfDb(input.id);
+            if (inserted === undefined) throw new Error(`委派记录刚写入却查不到：${input.id}`);
+            return { row: inserted, created: true };
+        },
+        delegationOf(id: string): DelegationRecord | undefined {
+            const row = db.prepare('SELECT * FROM work_delegations WHERE id = ?').get(id) as
+                | Record<string, unknown>
+                | undefined;
+            return row === undefined ? undefined : delegationRowOf(row);
+        },
+        delegationByRequest(parentTaskId: string, requestId: string): DelegationRecord | undefined {
+            const row = db
+                .prepare('SELECT * FROM work_delegations WHERE parent_task_id = ? AND request_id = ?')
+                .get(parentTaskId, requestId) as Record<string, unknown> | undefined;
+            return row === undefined ? undefined : delegationRowOf(row);
+        },
+        listDelegations(filter?: DelegationFilter): DelegationRecord[] {
+            const where: string[] = [];
+            const args: Array<string> = [];
+            if (filter?.parentTaskId !== undefined) {
+                where.push('parent_task_id = ?');
+                args.push(filter.parentTaskId);
+            }
+            if (filter?.childTaskId !== undefined) {
+                where.push('child_task_id = ?');
+                args.push(filter.childTaskId);
+            }
+            if (filter?.status !== undefined) {
+                where.push('status = ?');
+                args.push(filter.status);
+            }
+            const sql =
+                'SELECT * FROM work_delegations' +
+                (where.length === 0 ? '' : ` WHERE ${where.join(' AND ')}`) +
+                ' ORDER BY created_at ASC, rowid ASC';
+            const rows = db.prepare(sql).all(...args) as Record<string, unknown>[];
+            return rows.map(delegationRowOf);
+        },
+        updateDelegation(
+            id: string,
+            patch: DelegationPatchInput,
+            expectedRevision?: number,
+        ): DelegationRecord | undefined {
+            const current = delegationOfDb(id);
+            if (current === undefined) return undefined;
+            if (expectedRevision !== undefined && current.revision !== expectedRevision) return undefined;
+            const next = {
+                childTaskId: patch.childTaskId === undefined ? current.childTaskId : patch.childTaskId,
+                childBatchId: patch.childBatchId === undefined ? current.childBatchId : patch.childBatchId,
+                status: patch.status ?? current.status,
+                summary: patch.summary === undefined ? current.summary : patch.summary,
+                attempt: current.attempt + (patch.attemptDelta ?? 0),
+                revision: current.revision + 1,
+                updatedAt: patch.updatedAt ?? Date.now(),
+            };
+            const result = db
+                .prepare(
+                    'UPDATE work_delegations SET child_task_id = ?, child_batch_id = ?, status = ?, summary = ?, ' +
+                        'attempt = ?, revision = ?, updated_at = ? WHERE id = ? AND revision = ?',
+                )
+                .run(
+                    next.childTaskId,
+                    next.childBatchId,
+                    next.status,
+                    next.summary,
+                    next.attempt,
+                    next.revision,
+                    next.updatedAt,
+                    id,
+                    current.revision,
+                );
+            if (Number(result.changes) === 0) return undefined;
+            return delegationOfDb(id);
+        },
+        appendDelegationEvent(input: DelegationEventInput): { row: DelegationEventRecord; created: boolean } {
+            const data = input.data === undefined || input.data === null ? null : JSON.stringify(input.data);
+            const result = db
+                .prepare(
+                    'INSERT OR IGNORE INTO work_delegation_events ' +
+                        '(event_id, delegation_id, parent_task_id, kind, reply_to, artifact_version, attempt, at, data) ' +
+                        'VALUES (?,?,?,?,?,?,?,?,?)',
+                )
+                .run(
+                    input.eventId,
+                    input.delegationId,
+                    input.parentTaskId,
+                    input.kind,
+                    input.replyTo ?? null,
+                    input.artifactVersion ?? null,
+                    input.attempt,
+                    input.at,
+                    data,
+                );
+            if (Number(result.changes) === 0) {
+                const existing = db
+                    .prepare('SELECT * FROM work_delegation_events WHERE event_id = ?')
+                    .get(input.eventId) as Record<string, unknown> | undefined;
+                if (existing === undefined) throw new Error(`回执已存在但查不到：${input.eventId}`);
+                return { row: delegationEventRowOf(existing), created: false };
+            }
+            const inserted = db
+                .prepare('SELECT * FROM work_delegation_events WHERE event_id = ?')
+                .get(input.eventId) as Record<string, unknown> | undefined;
+            if (inserted === undefined) throw new Error(`回执刚写入却查不到：${input.eventId}`);
+            return { row: delegationEventRowOf(inserted), created: true };
+        },
+        listDelegationEvents(filter?: DelegationEventFilter): DelegationEventRecord[] {
+            const where: string[] = [];
+            const args: Array<string | number> = [];
+            if (filter?.parentTaskId !== undefined) {
+                where.push('parent_task_id = ?');
+                args.push(filter.parentTaskId);
+            }
+            if (filter?.delegationId !== undefined) {
+                where.push('delegation_id = ?');
+                args.push(filter.delegationId);
+            }
+            if (filter?.sinceSeq !== undefined) {
+                where.push('seq > ?');
+                args.push(filter.sinceSeq);
+            }
+            const sql =
+                'SELECT * FROM work_delegation_events' +
+                (where.length === 0 ? '' : ` WHERE ${where.join(' AND ')}`) +
+                ' ORDER BY seq ASC' +
+                (filter?.limit !== undefined ? ` LIMIT ${String(Math.max(0, Math.floor(filter.limit)))}` : '');
+            const rows = db.prepare(sql).all(...args) as Record<string, unknown>[];
+            return rows.map(delegationEventRowOf);
         },
         listRequirements(taskId: string): RequirementRecord[] {
             return requirementStore.listRequirements(taskId);

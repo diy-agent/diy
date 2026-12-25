@@ -74,6 +74,20 @@ export interface SubagentRuntime {
         name?: string;
         meta?: Readonly<Record<string, unknown>>;
     }): SubagentRecord;
+    /**
+     * 宿主恢复：把一个已知存在的子记录（进程重启后由上层从持久化记录重放）装回内存树。
+     * 幂等（已有就返回原记录）；不触发任何生命周期事件；父记录必须已存在（先 registerRoot / adopt 父）。
+     */
+    adopt(input: {
+        id: SubagentId;
+        parentId: SubagentId | null;
+        rootId?: SubagentId;
+        name?: string;
+        label?: string;
+        state?: SubagentState;
+        meta?: Readonly<Record<string, unknown>>;
+        createdAt?: number;
+    }): SubagentRecord;
     start(request: SubagentStartRequest): Promise<SubagentStartResult>;
     send(request: SubagentSendRequest): Promise<{ messageId: string; toId: SubagentId }>;
     get(id: SubagentId): SubagentRecord | undefined;

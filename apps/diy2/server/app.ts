@@ -221,6 +221,21 @@ import {
     saveProvider as writeProvider,
 } from '@diy-agent/model-catalog';
 import { recoverAll, recoverTargets } from '@diy-agent/diy2-maintenance';
+import {
+    createDelegationPolicy,
+    createDelegationService,
+    createDelegationSnapshot,
+    type DelegationContext,
+    type DelegationService,
+    type DelegationStorePort,
+} from '@diy-agent/delegation';
+import { createSubagentService, type SubagentRuntime } from '@diy-agent/subagent';
+import type {
+    SubagentEvent,
+    SubagentPolicyPort,
+} from '@diy-agent/subagent-contracts';
+import { createSubagentAdapter, type ChildSpawnInput } from './subagent-adapter';
+import { buildDelegationPrompt, createDelegationAdapter } from './delegation-adapter';
 
 /** 装配层（index / dev）已经装好 provider；这里取句柄。未装时是 noop，不报错。 */
 const log = openLog('app');
@@ -424,6 +439,25 @@ const _COLORS = ['#7cc4ff', '#f7b267', '#a3e635', '#f472b6', '#c084fc', '#38bdf8
  */
 let config: Diy2Config;
 let store: AsyncStore;
+/**
+ * 上层委派 + 下层 subagent（批 25 / P0-2）：组合根装配的进程级一份（createDiy2App 每次重写）。
+ * 放模块级是因为 `botOf()` / `postMessage` 宿主 / 上下文 provider 都是模块级函数，要现取。
+ */
+let delegationService: DelegationService | undefined;
+let delegationContext: DelegationContext | undefined;
+let subagentRuntime: SubagentRuntime | undefined;
+/** 建任务（建房 + 建 bot）的唯一实现由 `bindDiy2Api` 里的 `createDomainBot` 注入（避免第二份建房代码） */
+let createChildTaskImpl:
+    | ((input: {
+          type: 'task' | 'project';
+          name: string;
+          data?: Record<string, unknown>;
+      }) => Promise<Omit<Chat, 'data'> & Record<string, unknown>>)
+    | undefined;
+/** 委派树最大深度（父可派子，子不能再派孙） */
+const DELEGATION_MAX_DEPTH = 1;
+/** 子自动开工用的内置 loop 模式 */
+const DELEGATION_LOOP_POLICY_ID = 'open';
 /**
  * 模型请求最底层 fetch 的装饰器（故障注入；缺省由 devChaos.decorate 提供）。
  *
@@ -1533,6 +1567,100 @@ function buildDiy2Tools(options: ChatToolsOptions): ToolSet {
     };
 }
 
+async function createDomainBot(input: {
+    type: 'task' | 'project';
+    name: string;
+    data?: Record<string, unknown>;
+}): Promise<Omit<Chat, 'data'> & Record<string, unknown>> {
+    if (createChildTaskImpl === undefined) {
+        throw new Error('createDomainBot 尚未装配（bindDiy2Api 还没跑）', {
+            cause: { code: 'delegation/not-assembled' },
+        });
+    }
+    return await createChildTaskImpl(input);
+}
+
+/**
+ * 委派建子（批 25 / P0-2）：子任务（继承项目 / flow）+ 派活批 + 需求 + delegates 边。
+ * 失败自己补偿（删刚建的子任务），不留孤儿（R2）。
+ */
+async function spawnDelegatedChild(
+    input: ChildSpawnInput,
+): Promise<{ childTaskId: string; childBatchId: string }> {
+    const parent = await requireBot(input.parentTaskId);
+    if (parent.spec.type !== 'task') {
+        throw new Error('只有任务可以派活（父必须是任务）', { cause: { code: 'task/spawn-parent-not-task' } });
+    }
+    const projectId = parent.spec.data['projectId'];
+    if (typeof projectId !== 'string' || projectId === '') {
+        throw new Error('父任务没有归属项目，不能派活', { cause: { code: 'task/spawn-parent-no-project' } });
+    }
+    const parentFlowId = parent.spec.data['flowId'];
+    const inheritedFlowId = typeof parentFlowId === 'string' && parentFlowId !== '' ? parentFlowId : null;
+    const inheritedFlow =
+        inheritedFlowId === null ? undefined : flowsConfig.flows.find((item) => item.id === inheritedFlowId);
+    const child = await createDomainBot({
+        type: 'task',
+        name: input.title,
+        data: {
+            projectId,
+            ...(inheritedFlowId !== null ? { flowId: inheritedFlowId } : {}),
+        },
+    });
+    const childId = child.id;
+    try {
+        const batch = await store.saveBatch({
+            taskId: childId,
+            title: input.batchTitle ?? input.title,
+            ...(inheritedFlow === undefined || inheritedFlow.steps.length === 0
+                ? {}
+                : { flow: { current: inheritedFlow.steps[0]!.id } }),
+            ...(input.plan === undefined ? {} : { plan: input.plan }),
+        });
+        const requirementIds: string[] = [];
+        for (const text of input.requirements) {
+            const saved = await store.saveRequirement({ taskId: childId, requirement: text, status: 'open' });
+            requirementIds.push(saved.id);
+        }
+        const savedBatch = await store.saveBatch({ taskId: childId, id: batch.id, requirements: requirementIds });
+        await store.link(input.parentTaskId, childId, 'delegates');
+        return { childTaskId: childId, childBatchId: savedBatch.id };
+    } catch (error) {
+        // spawn 失败不留孤儿：把刚建的子任务收回去
+        try {
+            bots.get(childId)?.stop();
+            bots.delete(childId);
+            await store.deleteChat(childId);
+        } catch {
+            /* 补偿失败不掩盖原始错误 */
+        }
+        throw error;
+    }
+}
+
+/** 委派树深度：沿 work_links.delegates 的祖先条数（根 = 0；带防环） */
+async function delegatedDepthOf(taskId: string): Promise<number> {
+    const rows = (await store.db
+        .prepare("SELECT from_id, to_id FROM work_links WHERE kind = 'delegates'")
+        .all()) as Array<Record<string, unknown>>;
+    const parentOf = new Map<string, string>();
+    for (const row of rows) {
+        const from = String(row['from_id'] ?? '');
+        const to = String(row['to_id'] ?? '');
+        if (from === '' || to === '' || parentOf.has(to)) continue;
+        parentOf.set(to, from);
+    }
+    let depth = 0;
+    let current = parentOf.get(taskId);
+    const seen = new Set<string>([taskId]);
+    while (current !== undefined && !seen.has(current)) {
+        seen.add(current);
+        depth += 1;
+        current = parentOf.get(current);
+    }
+    return depth;
+}
+
 /** 组合根实例：算价器 + provider 策略表（进程级一份，沿构造函数往下注入） */
 const modelPricing = builtinModelPricing();
 const providerStrategies = builtinProviderStrategies();
@@ -1563,6 +1691,8 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             catalog: () => flowsConfig,
             // 全局审批挡默认（任务可覆写）：上下文 / batch 工具读它
             flowSettings: () => flowSettings,
+            // 任务上下文扩展（委派父子身份）：上层贡献者，现取（改了立刻进增量）
+            taskExtensions: (taskId) => delegationContext?.taskExtensions(taskId),
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
@@ -1583,6 +1713,28 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
                 broadcast(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
                 if (event.kind === 'running') broadcastActivity();
+                // 委派结算信号（D1）：子房间 loop 退出 → 交给 delegation 判定为本次 attempt 的结算
+                if (event.kind === 'item' && event.item.type === 'notice') {
+                    const notice = event.item.data as Record<string, unknown>;
+                    if (notice['kind'] === 'loop-end') {
+                        const outcome = notice['outcome'];
+                        const reason = notice['text'];
+                        if (
+                            outcome === 'complete' ||
+                            outcome === 'blocked' ||
+                            outcome === 'handoff' ||
+                            outcome === 'exited'
+                        ) {
+                            void delegationService
+                                ?.settleFromLoopEnd({
+                                    childTaskId: spec.id,
+                                    outcome,
+                                    ...(typeof reason === 'string' && reason !== '' ? { reason } : {}),
+                                })
+                                .catch(() => undefined);
+                        }
+                    }
+                }
             },
             budget: config.compact,
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
@@ -1630,10 +1782,36 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
                     (await store.listChats())
                         .filter((chat) => chat.id !== excludeBotId)
                         .map((chat) => ({ id: chat.id, name: chatTitleOf(chat) })),
-                post: async ({ fromBotId, toBotId, text }) =>
+                post: async ({ fromBotId, toBotId, text, replyTo }) => {
+                    const fromChatId = (await store.listBots()).find((item) => item.id === fromBotId)?.domainId;
+                    let target = toBotId;
+                    // 委派别名（parent / child）：由上层目标解析端口展开（同树内）
+                    if (fromChatId !== undefined && (toBotId === 'parent' || toBotId === 'child')) {
+                        const resolved = delegationContext?.resolveTargetOf(fromChatId, toBotId);
+                        if (resolved === undefined) {
+                            return {
+                                ok: false,
+                                error: `找不到委派别名「${toBotId}」（当前任务不在委派树里，或没有唯一的对应任务）`,
+                            };
+                        }
+                        target = resolved;
+                    }
                     // 与 `chat.send` 的 bot 分支同一实现（`sendAsBot`）。
                     // （`toBotId` 其实是对方对话的 id —— post-message 工具从 `chat.list` 拿的，老名字是成员时代的遗留。）
-                    sendAsBot({ chatId: toBotId, text, sourceBotId: fromBotId }),
+                    const sent = await sendAsBot({ chatId: target, text, sourceBotId: fromBotId });
+                    if (sent.ok && fromChatId !== undefined) {
+                        // 最小可审回执：子 → 父发消息记一条 review-request（幂等 eventId）
+                        await delegationService
+                            ?.recordReviewRequest({
+                                fromTaskId: fromChatId,
+                                toTaskId: target,
+                                messageId: sent.messageId,
+                                ...(replyTo === undefined ? {} : { replyTo }),
+                            })
+                            .catch(() => undefined);
+                    }
+                    return sent;
+                },
             },
             ...(config.maxSteps === undefined ? {} : { maxSteps: config.maxSteps }),
             bashTimeoutMs: config.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS,
@@ -3209,6 +3387,89 @@ export async function createDiy2App(opts: {
         }),
     );
 
+    /*
+     * 上层委派 + 下层 subagent（批 25 / P0-2）装配。
+     * 依赖倒置：store 端口 → 适配器（建子 / 投递 / 开工）→ 策略 + 上下文端口 → subagent → delegation。
+     * 幂等键 / 委派记录的真源在 work_delegations（迁移 145）；这里只管装配。
+     */
+    {
+        const delegationSnapshot = createDelegationSnapshot();
+        const delegationStorePort: DelegationStorePort = {
+            insertDelegation: (input) => store.insertDelegation(input),
+            delegationOf: (id) => store.delegationOf(id),
+            delegationByRequest: (parentTaskId, requestId) => store.delegationByRequest(parentTaskId, requestId),
+            listDelegations: (filter) => store.listDelegations(filter),
+            updateDelegation: (id, patch, expectedRevision) => store.updateDelegation(id, patch, expectedRevision),
+            appendDelegationEvent: (input) => store.appendDelegationEvent(input),
+            listDelegationEvents: (filter) => store.listDelegationEvents(filter),
+        };
+        const context = createDelegationAdapter({ snapshot: delegationSnapshot });
+        const adapter = createSubagentAdapter({
+            spawnChild: spawnDelegatedChild,
+            deliverMessage: async ({ fromTaskId, toTaskId, text }) => {
+                const sourceBotId = (await store.listBots()).find((item) => item.domainId === fromTaskId)?.id;
+                if (sourceBotId === undefined) return { ok: false, error: `发送方任务没有 bot：${fromTaskId}` };
+                return await sendAsBot({ chatId: toTaskId, text, sourceBotId });
+            },
+            armChild: async ({ childTaskId, policyId }) => {
+                const actor = await chatOf(childTaskId);
+                if (actor !== undefined) await actor.setLoopMode('loop', policyId);
+            },
+            attachChild: async ({ delegationId, childTaskId, childBatchId }) => {
+                await store.updateDelegation(delegationId, { childTaskId, childBatchId, status: 'active' });
+            },
+            stopChild: async ({ taskId }) => {
+                bots.get(taskId)?.stop();
+            },
+        });
+        let eventSink: ((event: SubagentEvent) => Promise<void>) | undefined;
+        const policy = createDelegationPolicy({
+            store: delegationStorePort,
+            depthOf: delegatedDepthOf,
+            isClosed: async (taskId) => (await store.taskOf(taskId))?.status === 'closed',
+            maxDepth: DELEGATION_MAX_DEPTH,
+        });
+        const policyPort: SubagentPolicyPort = {
+            ...policy,
+            onEvent: async (event) => {
+                if (eventSink !== undefined) await eventSink(event);
+            },
+        };
+        subagentRuntime = createSubagentService({
+            adapter,
+            policy: policyPort,
+            context: context.contextPort,
+            resolver: context.resolver,
+            maxDepth: DELEGATION_MAX_DEPTH,
+        });
+        const service = createDelegationService({
+            subagent: subagentRuntime,
+            store: delegationStorePort,
+            snapshot: delegationSnapshot,
+            notifyParent: async ({ delegation, text }) => {
+                const childTaskId = delegation.childTaskId;
+                if (childTaskId === null) return;
+                const sourceBotId = (await store.listBots()).find((item) => item.domainId === childTaskId)?.id;
+                if (sourceBotId === undefined) return;
+                await sendAsBot({ chatId: delegation.parentTaskId, text, sourceBotId });
+            },
+        });
+        eventSink = async (event) => await service.onEvent(event);
+        delegationService = service;
+        delegationContext = context;
+        // 启动重放（D2/D5）：未收口委派的子记录装回 subagent，并给它们重设 loop 模式
+        const open = await bootStageAsync('delegationReplay', () => service.replayOpen());
+        for (const row of open) {
+            if (row.childTaskId === null) continue;
+            try {
+                const actor = await chatOf(row.childTaskId);
+                if (actor !== undefined) await actor.setLoopMode('loop', DELEGATION_LOOP_POLICY_ID);
+            } catch (error) {
+                log.warn(`委派启动重放：重设 ${row.childTaskId} 的 loop 模式失败`, { delegationId: row.id }, error);
+            }
+        }
+    }
+
     await bootStageAsync('bootstrap', bootstrapBots);
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
@@ -3464,6 +3725,9 @@ export async function createDiy2App(opts: {
             // 否则调用方要按「哪条命令」决定读 `chat.data.number` 还是 `chat.number`（2026-12-11 u248）
             return domainRowOf((await store.listChats()).find((chat) => chat.id === id) ?? spec);
         };
+
+        // 模块级口子：delegation 的 spawnChild 复用同一份建房逻辑（不另写第二份）
+        createChildTaskImpl = createDomainBot;
 
         const updateDomainBot = async (input: {
             id: string;
@@ -3746,62 +4010,50 @@ export async function createDiy2App(opts: {
                         },
                     }),
                 /**
-                 * 父任务按需创建子任务（持久化子 agent，lab 骨架）：
-                 *  ① 建子任务（同项目） ② 子任务账本落派活批（需求按输入顺序） ③ 挂 delegates 边。
-                 * 子任务得到自己的账本 / bot / 会话 / turns，天然分账；父页/侧栏按 delegates 边归拢。
+                 * 父任务按需创建子任务（兼容薄壳 → 批 25 / P0-2 委派）：
+                 * 改走上层 delegation + subagent 端口（幂等 requestId / 父批需求绑定 / 委派记录）。
+                 * 不传 autoStart 时保持旧语义（只建不叫醒）；传 requestId 则幂等。
                  */
                 spawn: async ({ input }) => {
-                    const parent = await requireBot(input.parentId);
-                    if (parent.spec.type !== 'task') {
-                        throw new Error('只有任务可以派活（父必须是任务）', { cause: { code: 'task/spawn-parent-not-task' } });
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
                     }
-                    const projectId = parent.spec.data['projectId'];
-                    if (typeof projectId !== 'string' || projectId === '') {
-                        throw new Error('父任务没有归属项目，不能派活', { cause: { code: 'task/spawn-parent-no-project' } });
-                    }
-                    // 子任务继承父任务的 flowId（批 24）：不继承会变成「普通聊天」——账本被隐藏、
-                    // bot 的 batch 工具拒建批（2026-12-24 lab review P1）
-                    const parentFlowId = parent.spec.data['flowId'];
-                    const inheritedFlowId = typeof parentFlowId === 'string' && parentFlowId !== '' ? parentFlowId : null;
-                    const inheritedFlow =
-                        inheritedFlowId === null
-                            ? undefined
-                            : flowsConfig.flows.find((item) => item.id === inheritedFlowId);
-                    const child = await createDomainBot({
-                        type: 'task',
-                        name: input.title,
-                        data: {
-                            projectId,
-                            ...(inheritedFlowId !== null ? { flowId: inheritedFlowId } : {}),
-                        },
-                    });
-                    const childId = child.id;
-                    const batch = await store.saveBatch({
-                        taskId: childId,
-                        title: input.batchTitle ?? input.title,
-                        // 批 24：task 有流时批从第一阶段开始（与 bot 的 batch create 同口径）。
-                        // 不写 flow 会被 batchFlowView 当成 current=null = 流已走完 → 子任务跳过全部阶段直接收批。
-                        ...(inheritedFlow === undefined || inheritedFlow.steps.length === 0
+                    const requestId = input.requestId ?? `spawn:${crypto.randomUUID()}`;
+                    const prompt =
+                        input.prompt ??
+                        buildDelegationPrompt({
+                            title: input.title,
+                            requirements: input.requirements,
+                            ...(input.plan === undefined ? {} : { plan: input.plan }),
+                        });
+                    const result = await delegationService.delegate({
+                        parentTaskId: input.parentId,
+                        requestId,
+                        title: input.title,
+                        requirements: input.requirements,
+                        prompt,
+                        autoStart: input.autoStart === true,
+                        ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
+                        ...(input.parentRequirementId === undefined
                             ? {}
-                            : { flow: { current: inheritedFlow.steps[0]!.id } }),
+                            : { parentRequirementId: input.parentRequirementId }),
+                        ...(input.batchTitle === undefined ? {} : { batchTitle: input.batchTitle }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                     });
-                    const requirementIds: string[] = [];
-                    for (const text of input.requirements) {
-                        const saved = await store.saveRequirement({
-                            taskId: childId,
-                            requirement: text,
-                            status: 'open',
-                        });
-                        requirementIds.push(saved.id);
+                    const childId = result.childTaskId;
+                    if (childId === null) {
+                        throw new Error('委派未产出子任务 id', { cause: { code: 'delegation/missing-child' } });
                     }
-                    const savedBatch = await store.saveBatch({
-                        taskId: childId,
-                        id: batch.id,
-                        requirements: requirementIds,
-                    });
-                    await store.link(input.parentId, childId, 'delegates');
-                    return { task: child, batch: savedBatch };
+                    const childRow = (await store.listChats()).find((chat) => chat.id === childId);
+                    const childSpec = childRow ?? (await requireBot(childId)).spec;
+                    const task = domainRowOf(childSpec);
+                    const batches = await store.listBatches(childId);
+                    const batch =
+                        batches.find((item) => item.id === result.childBatchId) ?? batches.at(-1);
+                    if (batch === undefined) {
+                        throw new Error('委派未产出子任务批', { cause: { code: 'delegation/missing-batch' } });
+                    }
+                    return { task, batch };
                 },
                 update: async ({ input }) => {
                     // 批 24 v3：task 级工作流（默认工作态：选流 = 工作流态 / null = 普通需求态）+ 审批挡覆写
@@ -3888,6 +4140,15 @@ export async function createDiy2App(opts: {
                                 id: childId,
                                 data: { status: nextStatus, closedAt, pinnedAt: null },
                             });
+                            if (nextStatus === 'closed') {
+                                // D1：子任务被关闭 = 一次委派 attempt 的结算（不动父需求状态）
+                                await delegationService
+                                    ?.settle({
+                                        childTaskId: childId,
+                                        outcome: { status: 'aborted', summary: '子任务随父任务关闭' },
+                                    })
+                                    .catch(() => undefined);
+                            }
                         }
                     }
                     return updated;
@@ -3903,6 +4164,68 @@ export async function createDiy2App(opts: {
                     const res = await removeDomainBot({ id: input.id });
                     return { id: input.id, deleted: [...deleted, ...res.deleted] };
                 },
+            },
+            /**
+             * 委派（批 25 / P0-2）：幂等派活 / 记录 / 回执 inbox（上层 delegation）。
+             */
+            delegation: {
+                delegate: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    const prompt =
+                        input.prompt ??
+                        buildDelegationPrompt({
+                            title: input.title,
+                            requirements: input.requirements,
+                            ...(input.plan === undefined ? {} : { plan: input.plan }),
+                        });
+                    const result = await delegationService.delegate({
+                        parentTaskId: input.parentTaskId,
+                        requestId: input.requestId,
+                        title: input.title,
+                        requirements: input.requirements,
+                        prompt,
+                        autoStart: input.autoStart !== false,
+                        ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
+                        ...(input.parentRequirementId === undefined
+                            ? {}
+                            : { parentRequirementId: input.parentRequirementId }),
+                        ...(input.batchTitle === undefined ? {} : { batchTitle: input.batchTitle }),
+                        ...(input.plan === undefined ? {} : { plan: input.plan }),
+                    });
+                    const childId = result.childTaskId;
+                    if (childId === null) {
+                        throw new Error('委派未产出子任务 id', { cause: { code: 'delegation/missing-child' } });
+                    }
+                    const childRow = (await store.listChats()).find((chat) => chat.id === childId);
+                    const childSpec = childRow ?? (await requireBot(childId)).spec;
+                    const task = domainRowOf(childSpec);
+                    const batches = await store.listBatches(childId);
+                    const batch = batches.find((item) => item.id === result.childBatchId) ?? batches.at(-1) ?? null;
+                    return { delegation: result.delegation, task, batch, created: result.created };
+                },
+                list: async ({ input }) => ({
+                    delegations:
+                        delegationService?.list({
+                            ...(input.parentTaskId === undefined ? {} : { parentTaskId: input.parentTaskId }),
+                            ...(input.childTaskId === undefined ? {} : { childTaskId: input.childTaskId }),
+                        }) ?? [],
+                }),
+                inbox: async ({ input }) => ({
+                    events:
+                        (await delegationService?.inbox({
+                            parentTaskId: input.parentTaskId,
+                            ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
+                            ...(input.limit === undefined ? {} : { limit: input.limit }),
+                        })) ?? [],
+                }),
+                wait: async ({ input }) =>
+                    (await delegationService?.waitInbox({
+                        parentTaskId: input.parentTaskId,
+                        ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
+                        timeoutMs: input.timeoutMs ?? 30_000,
+                    })) ?? { timedOut: true, events: [], nextSeq: input.sinceSeq ?? 0 },
             },
             projects: {
                 create: async ({ input }) => {

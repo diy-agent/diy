@@ -374,6 +374,11 @@ export interface BotRuntimeDeps {
      * 不传 = 没这个工具（CLI / 单测自己 new 的会话不该能往别人的会话发东西）。
      */
     postMessage?: import('./tool-host').BotsHost;
+    /**
+     * `vars.task` 的上层扩展（如委派的 parent / children）：**现取**（改了立刻进增量）。
+     * 中立端口 —— 核心不认识委派词，只把返回对象摊进 `vars.task`。
+     */
+    taskExtensions?: (taskId: string) => Record<string, unknown> | undefined;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
     /**
@@ -2354,11 +2359,12 @@ export class BotRuntime {
                           : {
                                 postMessage: {
                                     list: () => this.deps.postMessage!.list(this.id),
-                                    post: (input: { toBotId: string; text: string }) =>
+                                    post: (input: { toBotId: string; text: string; replyTo?: string }) =>
                                         this.deps.postMessage!.post({
                                             fromBotId: botId,
                                             toBotId: input.toBotId,
                                             text: input.text,
+                                            ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
                                         }),
                                 },
                             }),
@@ -2729,6 +2735,10 @@ export class BotRuntime {
             },
             // 对话模式开关（vars.loop）：loop_report 的调用门控
             loop: () => this.loopContextValue(bot.id),
+            // 任务上下文扩展（上层贡献者，如委派的 parent / children）
+            ...(this.deps.taskExtensions === undefined
+                ? {}
+                : { taskExtensions: () => this.deps.taskExtensions?.(this.deps.spec.id) }),
             /**
              * 自量：取数在 `TurnEngine`（只有它同时知道「上一步多大」与「本轮花了多少」）。
              *

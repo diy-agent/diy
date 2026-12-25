@@ -61,6 +61,8 @@ export interface BotsHost {
         fromBotId: string;
         toBotId: string;
         text: string;
+        /** 回复哪条消息（线程关联；委派请审回执用） */
+        replyTo?: string;
     }): Promise<{ ok: true; messageId: string } | { ok: false; error: string }>;
 }
 

@@ -135,6 +135,9 @@
     },
     {
       "path": "pkgs.ts/agent/subagent"
+    },
+    {
+      "path": "pkgs.ts/agent/delegation"
     }
   ]
 }

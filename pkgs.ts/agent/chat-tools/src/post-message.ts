@@ -39,21 +39,35 @@ export function postMessageTool(host: BotPoster) {
             to: z
                 .string()
                 .min(1)
-                .describe('目标 bot：id（task-xxx / proj:xxx）或名字（先用 conversation 里的列表看一眼）'),
+                .describe(
+                    '目标 bot：id（task-xxx / proj:xxx）或名字（先用 conversation 里的列表看一眼）；' +
+                        '委派子任务可用别名 parent（发给父任务）/ child（只有一个直接子时）',
+                ),
             text: z.string().min(1).describe('要对那边说的话（一两句，说明你这边在做什么、需要什么）'),
+            replyTo: z
+                .string()
+                .min(1)
+                .optional()
+                .describe('可选：回复哪条消息的 id（线程关联；委派请审回执用它对齐）'),
         }),
-        execute: async ({ to, text }) => {
+        execute: async ({ to, text, replyTo }) => {
             if (posted >= MAX_POSTS_PER_TURN) {
                 return { ok: false as const, error: `一轮最多发 ${String(MAX_POSTS_PER_TURN)} 条，已经用完了` };
             }
             const targets = await host.list();
             const hit = targets.find((candidate) => candidate.id === to) ?? targets.find((candidate) => candidate.name === to);
-            if (hit === undefined) {
+            // 上层别名（委派的 parent / child）：工具不展开，交给宿主端口解析（与权限判定同一处）
+            const aliased = to === 'parent' || to === 'child';
+            if (hit === undefined && !aliased) {
                 const names = targets.map((candidate) => `${candidate.name}(${candidate.id})`).join('、');
                 return { ok: false as const, error: `找不到「${to}」这个 bot。可投的：${names}` };
             }
             posted += 1;
-            return host.post({ toBotId: hit.id, text });
+            return host.post({
+                toBotId: hit?.id ?? to,
+                text,
+                ...(replyTo === undefined ? {} : { replyTo }),
+            });
         },
     });
 }

@@ -160,6 +160,30 @@ export function createSubagentService(deps: SubagentServiceDeps): SubagentRuntim
             return record;
         },
 
+        adopt: (input): SubagentRecord => {
+            const existing = records.get(input.id);
+            if (existing !== undefined) return existing;
+            const parent = input.parentId === null ? null : (records.get(input.parentId) ?? undefined);
+            if (input.parentId !== null && parent === undefined) {
+                throw new SubagentError('parent-not-found', `父 agent 不存在：${input.parentId}`);
+            }
+            const at = input.createdAt ?? now();
+            const record: SubagentRecord = {
+                id: input.id,
+                ...(input.name === undefined ? {} : { name: input.name }),
+                parentId: parent?.id ?? null,
+                rootId: input.rootId ?? parent?.rootId ?? input.id,
+                depth: parent === null || parent === undefined ? 0 : parent.depth + 1,
+                ...(input.label === undefined ? {} : { label: input.label }),
+                state: input.state ?? 'running',
+                ...(input.meta === undefined ? {} : { meta: input.meta }),
+                createdAt: at,
+                updatedAt: at,
+            };
+            put(record);
+            return record;
+        },
+
         start: async (request: SubagentStartRequest): Promise<SubagentStartResult> => {
             const parent = records.get(request.parentId);
             if (parent === undefined) {

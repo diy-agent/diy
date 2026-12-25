@@ -1,0 +1,28 @@
+{
+    "name": "@diy-agent/delegation",
+    "version": "0.1.0",
+    "private": true,
+    "description": "上层委派（business delegation）：父需求绑定 / 幂等 delegate / 策略与上下文贡献 / 最小可审回执 inbox；只依赖 @diy-agent/subagent-contracts（依赖倒置）",
+    "files": [
+        "src/"
+    ],
+    "type": "module",
+    "scripts": {
+        "test": "vitest run"
+    },
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "dependencies": {
+        "@diy-agent/subagent-contracts": "*"
+    },
+    "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

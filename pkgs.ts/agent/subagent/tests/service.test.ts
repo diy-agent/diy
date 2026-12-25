@@ -516,6 +516,46 @@ describe('list / events', () => {
         expect(seen).toEqual(['created', 'started']);
     });
 
+    it('adopt：把外部恢复的子记录装回树（幂等、不触发事件、父必须存在）', () => {
+        const { service, events } = setup();
+        const child = service.adopt({
+            id: 'child-restored',
+            parentId: 'root',
+            name: '恢复的子',
+            state: 'running',
+            meta: { opaque: 1 },
+            createdAt: 42,
+        });
+        expect(child).toMatchObject({
+            id: 'child-restored',
+            parentId: 'root',
+            rootId: 'root',
+            depth: 1,
+            state: 'running',
+            meta: { opaque: 1 },
+            createdAt: 42,
+        });
+        // 幂等：再 adopt 一次返回原记录（不覆盖）
+        expect(service.adopt({ id: 'child-restored', parentId: 'root', name: '另一个名字' }).name).toBe('恢复的子');
+        // 不触发生命周期事件
+        expect(events).toEqual([]);
+        // 父不存在 → parent-not-found
+        expect(() => service.adopt({ id: 'orphan', parentId: 'nope' })).toThrow(SubagentError);
+    });
+
+    it('adopt 的节点可被 send / settle 正常使用（恢复后不是死记录）', async () => {
+        const { service } = setup();
+        service.adopt({ id: 'child-restored', parentId: 'root' });
+        const sent = await service.send({ fromId: 'child-restored', to: 'root', text: '我回来了' });
+        expect(sent.toId).toBe('root');
+        const settled = await service.settle({
+            id: 'child-restored',
+            outcome: { status: 'completed', summary: '完成' },
+        });
+        expect(settled).toBeUndefined();
+        expect(service.get('child-restored')?.state).toBe('settled');
+    });
+
     it('policy.onEvent 收到全部生命周期事件；它抛错不影响基础层', async () => {
         const kinds: string[] = [];
         const { service } = setup({

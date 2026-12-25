@@ -117,6 +117,23 @@ export const AssembleGlobalsSchema = z.object({
             // TASK_HEAD_FIELDS 派生（##322 review R3）—— 三处手抄必漏一处。它们是任务文件
             // frontmatter 的同一份；空串 = 文件头里没有这个键。
             ...TASK_HEAD_SHAPE,
+            // 委派父子上下文（批 25 / P0-2）：`parent` 仍是字符串（老读法兼容），结构化信息另放
+            parentBatch: z.string().nullable().optional().describe('父批 id（委派子任务才有）'),
+            parentRequirement: z.string().nullable().optional().describe('父需求 id（委派子任务才有）'),
+            delegationId: z.string().optional().describe('委派记录 id（子侧）'),
+            attempt: z.number().optional().describe('第几次执行尝试'),
+            children: z
+                .array(
+                    z.object({
+                        taskId: z.string(),
+                        batchId: z.string().nullable(),
+                        requirementId: z.string().nullable(),
+                        status: z.string(),
+                        attempt: z.number(),
+                    }),
+                )
+                .optional()
+                .describe('直接子委派摘要'),
             dir: z.string().describe('任务目录'),
         })
         .optional()

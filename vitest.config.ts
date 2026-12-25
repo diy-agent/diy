@@ -32,6 +32,7 @@ export default defineConfig({
         'pkgs.ts/ui/entity-chat',
         'pkgs.ts/agent/entity-runtime',
         'pkgs.ts/agent/subagent',
+        'pkgs.ts/agent/delegation',
         'pkgs.ts/agent/orchestrator',
         'pkgs.ts/agent/code-runtime',
         'pkgs.ts/model/catalog',

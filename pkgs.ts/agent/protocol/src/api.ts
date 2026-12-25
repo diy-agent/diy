@@ -116,6 +116,18 @@ export const tasksApi = RpcSchema.group({
                 requirements: z.array(z.string().min(1)).min(1).describe('派给子任务的交付需求（每条一条）'),
                 batchTitle: z.string().min(1).optional().describe('派活批的一句话（缺省用子任务标题）'),
                 plan: z.string().optional().describe('派活约束 / 验收场景（写进子任务批的 plan）'),
+                requestId: z
+                    .string()
+                    .min(1)
+                    .optional()
+                    .describe('幂等派活键（批 25 / P0-2：同一父任务 + requestId 只建一个子；不给 = 不幂等）'),
+                parentBatchId: Id.optional().describe('父批 id（委派绑定）'),
+                parentRequirementId: Id.optional().describe('父需求 id（委派绑定）'),
+                prompt: z.string().optional().describe('给子的首条任务说明（缺省自动拼）'),
+                autoStart: z
+                    .boolean()
+                    .optional()
+                    .describe('子自动开工（缺省 false：兼容旧语义只建不叫醒；true = 设 loop 模式 + 投首条消息）'),
             },
             output: Any,
         }),
@@ -1301,6 +1313,11 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'history.related': '从一条记录追关联：讨论它的对话 / 实现它的需求与批次 / 产出的产物 / model supersedes',
     'history.messages': '拉回发给 LLM 的消息历史：按房间 + 最近 N 轮直接回可读消息文本（user / assistant 正文；include 加 reasoning / tools / deltas）',
     'history.timeline': '压缩/老历史找回的第一个调用口：两档预算（tier1 房间主时间线：user 发言 + agent 结论 + notice，工具/思考折成 steps-index 带 ref，缺省 30K token；tier2 向前更早的 user 发言，缺省 10K）',
+    // —— 委派（批 25 / P0-2）——
+    'delegation.delegate': '父任务幂等派一个子任务（唯一键 parentTaskId + requestId；落 work_delegations + 派活批 + delegates 边；子默认自动开工）',
+    'delegation.list': '查委派记录（按父 / 子任务筛；含状态 / attempt / 绑定关系）',
+    'delegation.inbox': '父任务的回执 inbox（结算 / 请审；增量用 sinceSeq）',
+    'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',
     // —— 只读查库 ——
     'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限；子进程执行，>2s 超时强杀；大表全文搜索走 *_fts 表，别对基表 search_text 做 LIKE）',
     // —— 房间 ——
@@ -1463,6 +1480,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     models: '模型配置：目录 / provider / 账号 / 默认 / 视觉模型',
     projects: '项目：建 / 改 / 删',
     docs: '项目文档挂载：列 / 加 / 删（挂载根 → vars.docs 文档树）',
+    delegation: '委派（上层 delegation）：幂等派活 / 记录查询 / 回执 inbox',
     recovery: '启动时可恢复的房间：清单 / 恢复',
     skills: '技能清单：列（名字 + 说明）',
     history: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
@@ -2097,10 +2115,58 @@ export const pageApi = RpcSchema.group({
     },
 });
 
+/**
+ * 委派（批 25 / P0-2）：上层 delegation 的 RPC 面 —— 幂等派活 / 绑定记录 / 回执 inbox。
+ */
+export const delegationApi = RpcSchema.group({
+    desc: '委派（上层 delegation）：幂等派活 / 记录查询 / 回执 inbox',
+    children: {
+        delegate: RpcSchema.unary({
+            input: {
+                parentTaskId: Id.describe('父任务 id'),
+                parentBatchId: Id.optional().describe('父批 id'),
+                parentRequirementId: Id.optional().describe('父需求 id'),
+                requestId: z.string().min(1).describe('幂等派活键（同一父任务 + requestId 只会有一个子）'),
+                title: z.string().min(1).describe('子任务标题'),
+                requirements: z.array(z.string().min(1)).min(1).describe('派给子任务的交付需求（每条一条）'),
+                prompt: z.string().optional().describe('给子的首条任务说明（缺省按标题 / 需求自动拼）'),
+                batchTitle: z.string().min(1).optional().describe('派活批的一句话（缺省用子任务标题）'),
+                plan: z.string().optional().describe('派活约束 / 验收场景（写进子任务批的 plan）'),
+                autoStart: z.boolean().optional().describe('子自动开工（缺省 true）'),
+            },
+            output: Any,
+        }),
+        list: RpcSchema.unary({
+            input: {
+                parentTaskId: Id.optional().describe('只看这个父任务的委派'),
+                childTaskId: Id.optional().describe('只看这个子任务的委派'),
+            },
+            output: Any,
+        }),
+        inbox: RpcSchema.unary({
+            input: {
+                parentTaskId: Id.describe('父任务 id'),
+                sinceSeq: z.number().int().min(0).optional().describe('只取 seq 大于它的回执'),
+                limit: z.number().int().min(1).max(200).optional(),
+            },
+            output: Any,
+        }),
+        wait: RpcSchema.unary({
+            input: {
+                parentTaskId: Id.describe('父任务 id'),
+                sinceSeq: z.number().int().min(0).optional().describe('从哪条之后开始等'),
+                timeoutMs: z.number().int().min(0).max(600_000).optional().describe('最多等多久（缺省 30s）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
         tasks: tasksApi,
+        delegation: delegationApi,
         projects: projectsApi,
         docs: docsApi,
         chat: chatApi,

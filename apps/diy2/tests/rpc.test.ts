@@ -573,6 +573,87 @@ describe('委派子任务（tasks.spawn · 生命期随父 · 子不能 pin）',
     });
 });
 
+describe('委派（delegation.delegate · 幂等键落库）', () => {
+    it('同一 parentTaskId + requestId 再 delegate：不建第二个子，返回同一条委派记录', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            interface Delegated {
+                created: boolean;
+                delegation: {
+                    id: string;
+                    parentTaskId: string;
+                    parentBatchId: string | null;
+                    parentRequirementId: string | null;
+                    childTaskId: string | null;
+                    childBatchId: string | null;
+                    requestId: string;
+                    status: string;
+                };
+                task: { id: string; title?: string };
+                batch: { id: string } | null;
+            }
+            const input = {
+                parentTaskId: 'task:t-001',
+                parentBatchId: 'batch-x',
+                parentRequirementId: 'u1',
+                requestId: 'rpc-idem-1',
+                title: '幂等派活子任务',
+                requirements: ['子需求一', '子需求二'],
+                prompt: '做这两件事',
+                autoStart: false,
+            };
+            const first = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input });
+            expect(first.created).toBe(true);
+            expect(first.task.title).toBe('幂等派活子任务');
+            expect(first.delegation).toMatchObject({
+                parentTaskId: 'task:t-001',
+                parentBatchId: 'batch-x',
+                parentRequirementId: 'u1',
+                requestId: 'rpc-idem-1',
+                status: 'active',
+            });
+            expect(first.delegation.childTaskId).toBe(first.task.id);
+            expect(first.delegation.childBatchId).toBe(first.batch?.id);
+
+            const second = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input });
+            expect(second.created).toBe(false);
+            expect(second.task.id).toBe(first.task.id);
+            expect(second.delegation.id).toBe(first.delegation.id);
+
+            const list = await binding.invoke<
+                unknown,
+                { delegations: Array<{ id: string; childTaskId: string | null }> }
+            >('diy2.delegation.list', { input: { parentTaskId: 'task:t-001' } });
+            expect(list.delegations).toHaveLength(1);
+            expect(list.delegations[0]?.childTaskId).toBe(first.task.id);
+
+            // 子账本有两条需求；delegates 边投影到 chat.list（侧栏归弄）
+            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+                input: { id: first.task.id },
+            });
+            expect(board.rows.map((row) => row.requirement)).toEqual(['子需求一', '子需求二']);
+            const chats = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy2.chat.list', {
+                input: {},
+            });
+            expect(chats.find((row) => row['id'] === first.task.id)?.['delegatedBy']).toBe('task:t-001');
+
+            // 幂等键真的落库：换 requestId 才建第二个子
+            const third = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', {
+                input: { ...input, requestId: 'rpc-idem-2', title: '第二个子', requirements: ['另一个需求'] },
+            });
+            expect(third.created).toBe(true);
+            expect(third.task.id).not.toBe(first.task.id);
+
+            // 清理这两个子（不改 seed 的父任务）
+            await binding.invoke('diy2.tasks.remove', { input: { id: first.task.id } });
+            await binding.invoke('diy2.tasks.remove', { input: { id: third.task.id } });
+        } finally {
+            transport.close();
+        }
+    });
+});
+
 describe('任务级工作流（tasks.update flowId）', () => {
     it('启用工作 → 旧未收批置待评估（不算 flow 走完）；关闭再启用同样置待评估；spawn 继承父 flowId', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));

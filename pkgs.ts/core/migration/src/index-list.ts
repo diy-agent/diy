@@ -154,6 +154,7 @@ import { migration as m141 } from './141-drop-batch-memo.js';
 import { migration as m142 } from './142-batch-flow.js';
 import { migration as m143 } from './143-fts-contentless.js';
 import { migration as m144 } from './144-task-flow.js';
+import { migration as m145 } from './145-delegations.js';
 import type { Migration } from './types.js';
 
 /**
@@ -308,6 +309,7 @@ export const migrations: readonly Migration[] = [
     m142,
     m143,
     m144,
+    m145,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */
