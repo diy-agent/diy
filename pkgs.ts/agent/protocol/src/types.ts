@@ -132,6 +132,8 @@ export interface Bot {
     /** bot 自己的目录（可选） */
     homeDir?: string;
     modelKey: string;
+    /** 推理强度（如 low / medium / high；缺省/空 = 不传，交给模型/服务商） */
+    reasoningEffort?: string;
 }
 
 /**

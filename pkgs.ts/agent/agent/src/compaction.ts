@@ -878,8 +878,12 @@ export function selfcheckInstruction(
     /** 本房间 id：直接写进指令里（2026-12-19 u44）—— 不写的话 bot 会写 `vars.chat.chatId`，
      * 而 `run_code` 里根本没有 `vars` 变量（lab 实测 ReferenceError）。 */
     chatId?: string,
-    /** 结算行里的位置 / 范围（可选）：轮号范围写进指令，帮助 bot 知道去哪段找 */
-    options: { position?: CompactPosition } = {},
+    /**
+     * 结算行里的位置 / 范围（可选）：轮号范围写进指令，帮助 bot 知道去哪段找。
+     * `digest` = 系统预取的最近上下文快照（u33）：最后一条用户消息 + 最后一条 bot 结论 ——
+     * 有了它就不必默认整段拉 history.timeline（更可靠、更省）。
+     */
+    options: { position?: CompactPosition; digest?: string } = {},
 ): string {
     // 无摘要 = 不把状态写成摘要，但**要找到的东西一样不能少**（2026-12-02 用户要求）：
     // 把摘要模板的八个维度拿过来当「自查清单」，获取方式换成「先拉回历史原文，再按需查工具」。
@@ -894,6 +898,8 @@ export function selfcheckInstruction(
     const idLiteral = chatId === undefined ? '<本房间 chatId>' : `'${chatId}'`;
     const heavy = dropped >= SELFCHECK_HEAVY_DROPPED;
     const pos = options.position;
+    const digestText = options.digest?.trim() ?? '';
+    const hasDigest = digestText !== '';
     const rangeText =
         pos?.turnFrom === undefined || pos?.turnTo === undefined
             ? ''
@@ -907,8 +913,16 @@ export function selfcheckInstruction(
         '',
         '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了）。',
         '',
-        ...(heavy
+        ...(hasDigest ? ['【系统预取的最近上下文】（压缩前自动提取，可直接用）', digestText, ''] : []),
+        ...(hasDigest
             ? [
+                  '**最近上下文已由系统预取（见上面「系统预取的最近上下文」）**：先看它（含着最后一条用户消息 + 最后一条 bot 结论）——通常不必再拉整段历史；',
+                  `只有它不够时，才按需补更早原文：\`api.history.messages({ id: ${idLiteral}, turnFrom, turnTo, include: ['tools','reasoning'] })\` 或 \`api.history.search({ q: '关键词', filters: { chatId: ${idLiteral} } })\` 定位拿 ref → \`api.history.get({ ref })\` 原文${rangeText}；要整段看：\`api.history.timeline({ id: ${idLiteral} })\`（tier1 主时间线 + tier2 更早 user 发言，带预算）。`,
+                  '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
+                  '被折叠的旧对话**原文没丢**（就靠上面那几个接口拿），别只凭印象猜；旧入口 `api.chat.sessionHistory({ id, q })` 仍可用。',
+              ]
+            : heavy
+              ? [
                   '**第一步（必做，别跳过）——先把最近的历史原文拉回来**（按两档预算一次拿回，不是元数据）：',
                   `1. \`run_code\` 调 \`api.history.timeline({ id: ${idLiteral} })\` —— tier1 房间主时间线（user 发言 + agent 结论 + notice，工具 / 思考折成 steps-index 带 ref，缺省 ~30K token）+ tier2 更早的 user 发言（~10K），按时间正序：**至少看清最后一条用户消息 + 最后一条 bot 结论**${rangeText}；`,
                   `   细节（工具调用 / 思考 / 被折叠的原文）：\`api.history.messages({ id: ${idLiteral}, turnFrom, turnTo, include: ['tools','reasoning'] })\` 或 \`api.history.search({ q: '关键词', filters: { chatId: ${idLiteral} } })\` 定位拿 ref → \`api.history.get({ ref })\` 原文；结果里 \`older.remainingEntries > 0\` = 更早还有没装下的，用它们继续查。`,

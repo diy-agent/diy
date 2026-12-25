@@ -62,6 +62,7 @@ export type SegmentResetKind =
     | 'help-changed'
     | 'static-changed'
     | 'strategy-changed'
+    | 'model-changed'
     | 'reset';
 
 export interface SegmentResetRecord {
@@ -100,6 +101,11 @@ export interface PersistedContextState {
     readonly resets?: readonly SegmentResetRecord[];
     /** 上一条真正发出去的整请求摘要（每会话一份，u9） */
     readonly requestDigest?: PersistedRequestBodyDigest;
+    /**
+     * 最近一次请求（准备发时）用的**有效模型身份**（u32：有效模型键 + 推理强度）：
+     * 下次开轮时跟当前有效身份比，变了 → 强制 0 轮压缩换段（原因/ source 标 `model-changed`）。
+     */
+    readonly sentModelSig?: string;
 }
 
 /** 日志里的一行。判别键 = `type`。 */

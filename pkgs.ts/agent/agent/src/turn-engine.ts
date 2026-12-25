@@ -323,6 +323,8 @@ export interface SessionDeps {
     providerStrategies: ProviderStrategies;
     /** 房间显式选过的模型键（空串 = 没选，实际用哪个由 `effectiveModelKey` 回退） */
     modelKey: string;
+    /** 上次真正发出请求的有效模型身份（重启恢复；判「换模型换段」用）。不传 = 未知（不算切换） */
+    lastSentModelSig?: string;
     /** 房间分配的回合号（唯一来源；session 自己不开新回合） */
     allocateTurn: () => Turn | Promise<Turn>;
     /** 从持久化恢复（重启 / 后加入） */
@@ -558,6 +560,11 @@ export class TurnEngine {
     private turnNow = 0;
     /** 当前使用的模型：房间改模型时要能推下来（构造时的 deps.modelKey 只是初值） */
     private modelKey: string;
+    /**
+     * **上次真正发出请求**的有效模型身份（u32：有效模型键 + 推理强度）。开轮时跟当前比：变了 → `model-changed` 换段。
+     * 只在请求预检通过（即将发出）时更新；没发过 / 并回原身份 → 不算切换。
+     */
+    private lastSentModelSig: string | undefined;
     /** 不可控前缀（tools）变了：下一轮开跑前先自动压缩换段 */
     private uncontrolledReason: string | null = null;
     /** 记下不可控原因的那个模块（结算行 source；`instructions` / `turn-engine` / `bot-runtime`） */
@@ -635,6 +642,7 @@ export class TurnEngine {
             this.logSeqs.set(chat === '' ? deps.chatId : chat, seq);
         }
         this.modelKey = deps.modelKey;
+        this.lastSentModelSig = deps.lastSentModelSig;
     }
 
     /**
@@ -784,6 +792,77 @@ export class TurnEngine {
     /** 实际生效的模型键（房间没定 → 数据根 defaultModel）；面板按它算窗口 */
     effectiveModelKey(): string {
         return effectiveModelKeyOf(this.modelKey);
+    }
+
+    /** 有效模型身份 = 有效模型键 + 推理强度（u32：两者任一变了都算换模型） */
+    private effectiveModelSig(effort: string | undefined = this.deps.bot.reasoningEffort): string {
+        const trimmed = effort?.trim() ?? '';
+        const key = this.effectiveModelKey();
+        return trimmed === '' ? key : `${key} (effort=${trimmed})`;
+    }
+
+    /** 上次真正发出请求的有效模型身份（宿主落盘用；没发过 = undefined） */
+    lastSentModelSigOf(): string | undefined {
+        return this.lastSentModelSig;
+    }
+
+    /**
+     * 压缩前从 transcript 抽「最近上下文」摘要（u33）：最后一条用户消息（chat 原话）+ 最后一条
+     * bot 结论，各截 800 字 —— 写进自查指令，压缩后即使不调 history.* 也先知道刚才在干什么。
+     * 跳过压缩占位说明 / 变量增量这类非发言条。
+     */
+    private recallDigestText(): string | undefined {
+        const MAX = 800;
+        const clip = (text: string): string => {
+            const one = text.replace(/\s+/g, ' ').trim();
+            return one.length <= MAX ? one : `${one.slice(0, MAX)}…`;
+        };
+        const textOf = (message: ModelMessage): string => {
+            const content = (message as { content?: unknown }).content;
+            if (typeof content === 'string') return content;
+            if (!Array.isArray(content)) return '';
+            const parts: string[] = [];
+            for (const part of content) {
+                const rec = part as { type?: string; text?: string };
+                if (rec?.type === 'text' && typeof rec.text === 'string') parts.push(rec.text);
+            }
+            return parts.join('\n');
+        };
+        /** 用户消息可能是信封 JSON：抽 chat 段原话；纯变量增量 / 非信封 → 不当发言 */
+        const userTextOf = (text: string): string => {
+            const trimmed = text.trim();
+            if (!trimmed.startsWith('{')) return text;
+            try {
+                const obj = JSON.parse(trimmed) as { chat?: Array<{ text?: unknown }> };
+                if (Array.isArray(obj.chat)) {
+                    return obj.chat
+                        .map((c) => (typeof c?.text === 'string' ? c.text : ''))
+                        .filter((t) => t !== '')
+                        .join('\n');
+                }
+                return '';
+            } catch {
+                return text;
+            }
+        };
+        let lastUser: string | undefined;
+        let lastAssistant: string | undefined;
+        for (const entry of this.transcript) {
+            if (entry.origin === 'note') continue;
+            const text = textOf(entry.message);
+            if (text.trim() === '') continue;
+            if (entry.message.role === 'user') {
+                const u = userTextOf(text).trim();
+                if (u !== '') lastUser = u;
+            } else if (entry.message.role === 'assistant') {
+                const a = text.trim();
+                if (a !== '') lastAssistant = a;
+            }
+        }
+        const lines: string[] = [];
+        if (lastUser !== undefined) lines.push(`- 最后一条用户消息：${clip(lastUser)}`);
+        if (lastAssistant !== undefined) lines.push(`- 最后一条 bot 结论：${clip(lastAssistant)}`);
+        return lines.length === 0 ? undefined : lines.join('\n');
     }
 
     /**
@@ -1788,21 +1867,55 @@ export class TurnEngine {
                 text: uncontrolled,
             });
         }
+        /*
+         * 换模型（有效模型键变了）也是「旧段前缀不可能再命中」的一类（2026-12-25 批 17 / u32）：
+         * 与不可控变更同一条路 —— **强制 0 轮压缩换段**，但原因 / source 显性标 `model-changed`。
+         *
+         * 判据 = **上次真发**的有效模型键 vs 现在的有效键：
+         *   · 没发过（新会话 / 重启后尚无请求）→ 不算切换；
+         *   · 未发前 A→B→A 并回去 → 有效键没变 → 不算切换；
+         *   · 轮内切模型的场景不在这里（首个新模型请求由发前预检兑底，见 request-digest）。
+         */
+        const modelNow = this.effectiveModelSig();
+        const modelChangedDetail =
+            this.lastSentModelSig !== undefined && this.lastSentModelSig !== modelNow
+                ? `model-changed：${this.lastSentModelSig} → ${modelNow}`
+                : null;
+        if (modelChangedDetail !== null) {
+            await this.deps.journal?.step({
+                turn: turn.turn,
+                turnId: turn.turnId,
+                step: 'model-changed',
+                text: modelChangedDetail,
+            });
+        }
+        const forceReason =
+            uncontrolled !== null && modelChangedDetail !== null
+                ? `${uncontrolled} + ${modelChangedDetail}`
+                : (uncontrolled ?? modelChangedDetail);
+        const forceSource =
+            uncontrolled !== null
+                ? (uncontrolledSource ?? 'bot-runtime')
+                : modelChangedDetail !== null
+                  ? 'model-changed'
+                  : null;
         try {
             /*
-             * 不可控前缀变了 ⇒ 旧段整段作废：**强制保留 0 轮**（不看配置的 keepTurns）。
+             * 不可控前缀变了 / 换模型 ⇒ 旧段整段作废：**强制保留 0 轮**（不看配置的 keepTurns）。
              * 原段前缀已不可命中，留最近 N 轮也救不回缓存，只会让旧历史与新 system 混着发；
              * 自查指令也按同一口径（0 轮）给模型。
              */
-            const forcedKeepTurns = uncontrolled === null ? undefined : 0;
+            const forcedKeepTurns = forceReason === null ? undefined : 0;
+            // 压缩前先把最近上下文抽出来（u33）—— 压缩后照样进自查指令
+            const recallDigest = this.recallDigestText();
             const compacted = await this.compact({
                 turn: turn.turn,
                 turnId: turn.turnId,
                 origin: 'auto',
                 // 为什么压 / 哪个模块干的（自动压缩卡上要显示；2026-12-19 用户）
-                ...(uncontrolled === null
+                ...(forceReason === null
                     ? { reason: '轮首水位到触发线', source: 'turn-engine' }
-                    : { reason: uncontrolled, source: uncontrolledSource ?? 'bot-runtime' }),
+                    : { reason: forceReason, source: forceSource ?? 'bot-runtime' }),
                 ...(forcedKeepTurns === undefined
                     ? {}
                     : { force: true, budget: this.budgetWith({ keepTurns: forcedKeepTurns }) }),
@@ -1811,6 +1924,7 @@ export class TurnEngine {
             // 以前只有 uncontrolled 才 await，轮首自动压缩靠异步事件链登记，和紧接着的发前预检
             // 赛跑输了就被误判成 unexpected（2026-12-22 用户报「每次发消息黄色 1/5 一闪而过」）。
             if (uncontrolled !== null) await this.deps.onSegmentReset?.(uncontrolled);
+            else if (modelChangedDetail !== null) await this.deps.onSegmentReset?.(modelChangedDetail);
             else if (compacted !== null) await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
             /*
              * 自动压缩压完要**和手动一样**让 bot 把状态找回来（2026-12-09 用户：
@@ -1827,7 +1941,10 @@ export class TurnEngine {
                         compacted.dropped,
                         'auto',
                         this.deps.chatId,
-                        compacted.position === undefined ? {} : { position: compacted.position },
+                        {
+                            ...(compacted.position === undefined ? {} : { position: compacted.position }),
+                            ...(recallDigest === undefined ? {} : { digest: recallDigest }),
+                        },
                     ),
                 );
             }
@@ -2003,13 +2120,20 @@ export class TurnEngine {
                 /** 这次重试前要等多久（预检重建 / 超窗 = 0；不依赖 retryLog，静默重建没有条目） */
                 let retryWaitMs = 0;
                 const systemContextNow = this.systemContextOf('request');
+                // 推理强度（u32：和模型键一起构成有效模型身份；本轮所有步骤共用这一份）
+                const effortNow = this.deps.bot.reasoningEffort?.trim() ?? '';
                 for await (const event of run({
                     bot: this.deps.bot,
                     pricing: this.deps.pricing,
                     providerStrategies: this.deps.providerStrategies,
                     modelKey: this.modelKey,
+                    ...(effortNow === '' ? {} : { reasoningEffort: effortNow }),
                     // 每步读一次：切模型后当前轮的下一次 LLM 请求就生效（不等下一轮）
-                    getModelKey: () => this.modelKey,
+                    // 兼记「最近一次请求准备用的有效模型身份」—— 下次开轮拿它判「换模型换段」（u32）
+                    getModelKey: () => {
+                        this.lastSentModelSig = this.effectiveModelSig(effortNow);
+                        return this.modelKey;
+                    },
                     messages,
                     turnId: turn.turnId,
                     // provider 的会话亲和键 = **bot**（不是轮次）：同一实体跨轮复用同一会话，
@@ -2177,6 +2301,7 @@ export class TurnEngine {
                              */
                             watch.enter('compact');
                             let compressed: CompactEvent | null;
+                            const recallDigest = this.recallDigestText();
                             try {
                                 compressed = await this.compact({
                                     turn: turn.turn,
@@ -2199,7 +2324,10 @@ export class TurnEngine {
                                         compressed.dropped,
                                         'auto',
                                         this.deps.chatId,
-                                        compressed.position === undefined ? {} : { position: compressed.position },
+                                        {
+                                            ...(compressed.position === undefined ? {} : { position: compressed.position }),
+                                            ...(recallDigest === undefined ? {} : { digest: recallDigest }),
+                                        },
                                     ),
                                 );
                             }
@@ -2216,6 +2344,7 @@ export class TurnEngine {
                                 text: event.message,
                             });
                             watch.enter('compact');
+                            const recallDigest = this.recallDigestText();
                             try {
                                 const compressed = await this.compact({
                                     turn: turn.turn,
@@ -2233,7 +2362,10 @@ export class TurnEngine {
                                             compressed.dropped,
                                             'auto',
                                             this.deps.chatId,
-                                            compressed.position === undefined ? {} : { position: compressed.position },
+                                            {
+                                                ...(compressed.position === undefined ? {} : { position: compressed.position }),
+                                                ...(recallDigest === undefined ? {} : { digest: recallDigest }),
+                                            },
                                         ),
                                     );
                                 }
