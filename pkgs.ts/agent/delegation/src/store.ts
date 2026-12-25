@@ -28,13 +28,13 @@ export interface DelegationRow {
     updatedAt: number;
 }
 
-/** 一条回执 / inbox 事件（最小可审回执） */
+/** 一条回执 / inbox 事件（子 → 父回执 + 父 → 子指令都落这张 append-only 表；eventId 唯一 → 重复事件幂等） */
 export interface DelegationEventRow {
     seq: number;
     eventId: string;
     delegationId: string;
     parentTaskId: string;
-    /** `settled` / `failed` / `stopped` / `review-request` */
+    /** 回执：`review-request` / `blocked` / `settled` / `failed` / `stopped` / `merged`；指令：`review-approved` / `reject` / `merge-authorized` / `reclaimed` */
     kind: string;
     replyTo: string | null;
     /** 实际复核的产物版本（与 revision 不混用） */

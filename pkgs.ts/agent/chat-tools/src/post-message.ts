@@ -49,8 +49,21 @@ export function postMessageTool(host: BotPoster) {
                 .min(1)
                 .optional()
                 .describe('可选：回复哪条消息的 id（线程关联；委派请审回执用它对齐）'),
+            kind: z
+                .enum(['review-request', 'blocked', 'merged'])
+                .optional()
+                .describe(
+                    '可选：委派回执种类 —— 缺省 review-request（交可审版本，请父复核）；' +
+                        'blocked（阻塞，需父做决定）；merged（按父的授权合入指令合入完毕）',
+                ),
+            artifactVersion: z
+                .number()
+                .int()
+                .min(1)
+                .optional()
+                .describe('可选：实际复核 / 合入的产物版本（委派回执带上，父据此对齐版本；已合入回执必带它或靠 replyTo 指向授权指令）'),
         }),
-        execute: async ({ to, text, replyTo }) => {
+        execute: async ({ to, text, replyTo, kind, artifactVersion }) => {
             if (posted >= MAX_POSTS_PER_TURN) {
                 return { ok: false as const, error: `一轮最多发 ${String(MAX_POSTS_PER_TURN)} 条，已经用完了` };
             }
@@ -67,6 +80,8 @@ export function postMessageTool(host: BotPoster) {
                 toBotId: hit?.id ?? to,
                 text,
                 ...(replyTo === undefined ? {} : { replyTo }),
+                ...(kind === undefined ? {} : { kind }),
+                ...(artifactVersion === undefined ? {} : { artifactVersion }),
             });
         },
     });

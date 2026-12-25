@@ -4,5 +4,6 @@
 export * from './context.js';
 export * from './inbox.js';
 export * from './policy.js';
+export * from './review.js';
 export * from './service.js';
 export * from './store.js';

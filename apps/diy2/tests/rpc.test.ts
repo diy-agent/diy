@@ -1132,3 +1132,329 @@ describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手�
         }
     });
 });
+
+describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
+    it('父批 + 两子 → 请审 → 父 inbox → 打回 / 通过 → 授权合入防重 → 子回执 → 父回收', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            interface DelegationRow {
+                id: string;
+                parentTaskId: string;
+                parentBatchId: string | null;
+                parentRequirementId: string | null;
+                childTaskId: string | null;
+                childBatchId: string | null;
+                requestId: string;
+                revision: number;
+                attempt: number;
+                status: string;
+            }
+            interface Delegated {
+                created: boolean;
+                delegation: DelegationRow;
+                task: { id: string };
+                batch: { id: string } | null;
+            }
+            interface EventRow {
+                seq: number;
+                eventId: string;
+                delegationId: string;
+                parentTaskId: string;
+                kind: string;
+                replyTo: string | null;
+                artifactVersion: number | null;
+                attempt: number;
+                at: number;
+                data: Record<string, unknown> | null;
+            }
+            interface Decision {
+                created: boolean;
+                event: EventRow;
+                delegation: DelegationRow;
+            }
+            const parentTaskId = 'task:t-001';
+
+            // ① 父任务 + 父批 + 两条父需求（ST-3 / ST-4）
+            const seed = openStore(join(home, 'diy2.db'));
+            let req3 = '';
+            let req4 = '';
+            try {
+                req3 = seed.saveRequirement({
+                    taskId: parentTaskId,
+                    requirement: 'ST-3 行级 provenance（父需求：父复核后仍由父 bot 自己标 done）',
+                    status: 'open',
+                }).id;
+                req4 = seed.saveRequirement({
+                    taskId: parentTaskId,
+                    requirement: 'ST-4 TS 读取选择 API（父需求）',
+                    status: 'open',
+                }).id;
+            } finally {
+                seed.db.close();
+            }
+            const savedBatch = await binding.invoke<unknown, { batch: { id: string } }>('diy2.batches.upsert', {
+                input: { id: parentTaskId, title: 'quant #143 父批（P1 wave2）', requirements: [req3, req4] },
+            });
+            const parentBatchId = savedBatch.batch.id;
+
+            // ② 一次幂等 delegate 启动两个子（各绑一条父需求）；重复 requestId 不重复建
+            const base = { parentTaskId, parentBatchId, autoStart: false };
+            const st3Input = {
+                ...base,
+                parentRequirementId: req3,
+                requestId: 'quant-P1-ST3-v1',
+                title: 'ST-3 行级 provenance 与 PEG 多输入',
+                requirements: ['来源可追溯', '多输入验证证据'],
+                plan: '交 PR 后等父复核再合入',
+            };
+            const st4Input = {
+                ...base,
+                parentRequirementId: req4,
+                requestId: 'quant-P1-ST4-v1',
+                title: 'ST-4 TS 读取选择 API',
+                requirements: ['读取选择行为', '契约验证'],
+                plan: '单独工作树和分支',
+            };
+            const st3 = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input: st3Input });
+            const st4 = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input: st4Input });
+            expect(st3.created).toBe(true);
+            expect(st4.created).toBe(true);
+            expect(st3.delegation).toMatchObject({
+                parentTaskId,
+                parentBatchId,
+                parentRequirementId: req3,
+                attempt: 1,
+                status: 'active',
+            });
+            expect(st4.delegation).toMatchObject({ parentBatchId, parentRequirementId: req4, attempt: 1, status: 'active' });
+            expect(st3.delegation.id).not.toBe(st4.delegation.id);
+            expect(st3.task.id).not.toBe(st4.task.id);
+            const d3 = st3.delegation.id;
+            const d4 = st4.delegation.id;
+            const child3 = st3.task.id;
+            const child4 = st4.task.id;
+
+            // 重复 requestId（超时补发 / 重试）→ 不建第二个子，返回同一条委派
+            const st3Again = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input: st3Input });
+            expect(st3Again.created).toBe(false);
+            expect(st3Again.delegation.id).toBe(d3);
+            expect(st3Again.task.id).toBe(child3);
+            const listed = await binding.invoke<unknown, { delegations: DelegationRow[] }>('diy2.delegation.list', {
+                input: { parentTaskId },
+            });
+            expect(listed.delegations.filter((row) => row.id === d3 || row.id === d4)).toHaveLength(2);
+
+            // ③ 子请审：ST-3 交 v1；ST-4 先报 blocked（等接口冻结）再交 v1
+            const r3v1 = await binding.invoke<unknown, { created: boolean; event: EventRow }>('diy2.delegation.report', {
+                input: { childTaskId: child3, kind: 'review-request', artifactVersion: 1, data: { head: 'V1' } },
+            });
+            expect(r3v1.created).toBe(true);
+            // 重复同一份请审 → 幂等（不重复落行 / 不重复通知）
+            const r3v1Again = await binding.invoke<unknown, { created: boolean; event: EventRow }>(
+                'diy2.delegation.report',
+                { input: { childTaskId: child3, kind: 'review-request', artifactVersion: 1, data: { head: 'V1' } } },
+            );
+            expect(r3v1Again.created).toBe(false);
+            expect(r3v1Again.event.eventId).toBe(r3v1.event.eventId);
+            const r4Blocked = await binding.invoke<unknown, { created: boolean; event: EventRow }>(
+                'diy2.delegation.report',
+                { input: { childTaskId: child4, kind: 'blocked', data: { reason: '等接口冻结' } } },
+            );
+            expect(r4Blocked.created).toBe(true);
+            const r4v1 = await binding.invoke<unknown, { created: boolean; event: EventRow }>('diy2.delegation.report', {
+                input: { childTaskId: child4, kind: 'review-request', artifactVersion: 1, data: { head: 'V1' } },
+            });
+            expect(r4v1.created).toBe(true);
+
+            // ④ 父收 inbox：两条请审 + 一条 blocked 各带完整字段；各归各的委派（不串绑）
+            const fullInbox = await binding.invoke<unknown, { events: EventRow[] }>('diy2.delegation.inbox', {
+                input: { parentTaskId },
+            });
+            const review3 = fullInbox.events.find((event) => event.delegationId === d3 && event.kind === 'review-request');
+            const review4 = fullInbox.events.find((event) => event.delegationId === d4 && event.kind === 'review-request');
+            const blocked4 = fullInbox.events.find((event) => event.delegationId === d4 && event.kind === 'blocked');
+            expect(review3).toMatchObject({ delegationId: d3, kind: 'review-request', artifactVersion: 1, attempt: 1 });
+            expect(review3?.eventId).toBeTruthy();
+            expect(review3?.at).toBeGreaterThan(0);
+            expect(review3?.parentTaskId).toBe(parentTaskId);
+            expect('replyTo' in (review3 ?? {})).toBe(true);
+            expect(review4?.artifactVersion).toBe(1);
+            expect(blocked4).toMatchObject({ delegationId: d4, kind: 'blocked', attempt: 1, artifactVersion: null });
+            expect(review3?.eventId).not.toBe(review4?.eventId);
+            // 按 delegationId 筛 inbox：ST-3 只有自己那一条请审（不串到 ST-4）
+            const d3Inbox = await binding.invoke<unknown, { events: EventRow[] }>('diy2.delegation.inbox', {
+                input: { parentTaskId, delegationId: d3 },
+            });
+            expect(d3Inbox.events.map((event) => event.kind)).toEqual(['review-request']);
+
+            // ⑤ 父打回 ST-3 的 v1（带原因）→ 委派回 active；非父任务不能下指令
+            const rejected = await binding.invoke<unknown, Decision>('diy2.delegation.reject', {
+                input: { delegationId: d3, actorTaskId: parentTaskId, reason: '补多输入验证证据', artifactVersion: 1 },
+            });
+            expect(rejected.created).toBe(true);
+            expect(rejected.event).toMatchObject({
+                kind: 'reject',
+                delegationId: d3,
+                artifactVersion: 1,
+                attempt: 1,
+                replyTo: review3?.eventId ?? '',
+            });
+            expect(rejected.event.data?.['reason']).toBe('补多输入验证证据');
+            expect(rejected.delegation.status).toBe('active');
+            // 同一原因重复打回 → 幂等
+            const rejectedAgain = await binding.invoke<unknown, Decision>('diy2.delegation.reject', {
+                input: { delegationId: d3, actorTaskId: parentTaskId, reason: '补多输入验证证据', artifactVersion: 1 },
+            });
+            expect(rejectedAgain.created).toBe(false);
+            await expect(
+                binding.invoke('diy2.delegation.reject', {
+                    input: { delegationId: d3, actorTaskId: child3, reason: '子不能自己打回' },
+                }),
+            ).rejects.toThrow(/只有父任务/);
+
+            // ⑥ ST-3 重做后交 v2；旧版本 v1 被新提交取代 → 授权合入传 v1 报 stale
+            const r3v2 = await binding.invoke<unknown, { created: boolean; event: EventRow }>('diy2.delegation.report', {
+                input: { childTaskId: child3, kind: 'review-request', artifactVersion: 2, replyTo: r3v1.event.eventId },
+            });
+            expect(r3v2.created).toBe(true);
+            await expect(
+                binding.invoke('diy2.delegation.authorizeMerge', {
+                    input: { delegationId: d3, actorTaskId: parentTaskId, artifactVersion: 1 },
+                }),
+            ).rejects.toThrow(/版本已过期/);
+
+            // ⑦ 父通过 ST-3 v2（通过一次）+ 通过 ST-4 v1；重复通过幂等
+            const approved3 = await binding.invoke<unknown, Decision>('diy2.delegation.approve', {
+                input: { delegationId: d3, actorTaskId: parentTaskId, artifactVersion: 2, note: 'v2 证据齐了' },
+            });
+            expect(approved3.created).toBe(true);
+            expect(approved3.event).toMatchObject({
+                kind: 'review-approved',
+                delegationId: d3,
+                artifactVersion: 2,
+                attempt: 1,
+                replyTo: r3v2.event.eventId,
+            });
+            const approved3Again = await binding.invoke<unknown, Decision>('diy2.delegation.approve', {
+                input: { delegationId: d3, actorTaskId: parentTaskId },
+            });
+            expect(approved3Again.created).toBe(false);
+            const approved4 = await binding.invoke<unknown, Decision>('diy2.delegation.approve', {
+                input: { delegationId: d4, actorTaskId: parentTaskId, artifactVersion: 1 },
+            });
+            expect(approved4.event).toMatchObject({ kind: 'review-approved', delegationId: d4, artifactVersion: 1 });
+
+            // ⑧ 授权合入（ST-3 v2 / ST-4 v1）：同 attempt + 版本只允许一次 → 重复调用幂等
+            const merge3 = await binding.invoke<unknown, Decision>('diy2.delegation.authorizeMerge', {
+                input: { delegationId: d3, actorTaskId: parentTaskId },
+            });
+            expect(merge3.created).toBe(true);
+            expect(merge3.event).toMatchObject({
+                kind: 'merge-authorized',
+                delegationId: d3,
+                artifactVersion: 2,
+                attempt: 1,
+                replyTo: r3v2.event.eventId,
+            });
+            const merge3Again = await binding.invoke<unknown, Decision>('diy2.delegation.authorizeMerge', {
+                input: { delegationId: d3, actorTaskId: parentTaskId },
+            });
+            expect(merge3Again.created).toBe(false);
+            expect(merge3Again.event.eventId).toBe(merge3.event.eventId);
+            const merge4 = await binding.invoke<unknown, Decision>('diy2.delegation.authorizeMerge', {
+                input: { delegationId: d4, actorTaskId: parentTaskId, artifactVersion: 1 },
+            });
+            expect(merge4.created).toBe(true);
+            const merge4Again = await binding.invoke<unknown, Decision>('diy2.delegation.authorizeMerge', {
+                input: { delegationId: d4, actorTaskId: parentTaskId, artifactVersion: 1 },
+            });
+            expect(merge4Again.created).toBe(false);
+            expect(merge4Again.event.eventId).toBe(merge4.event.eventId);
+
+            // ⑨ 子回执 merged：replyTo 指向授权指令 → attempt / artifactVersion 自动对齐
+            const merged3 = await binding.invoke<unknown, { created: boolean; event: EventRow }>(
+                'diy2.delegation.report',
+                { input: { childTaskId: child3, kind: 'merged', replyTo: merge3.event.eventId, data: { mergeCommit: 'abc123' } } },
+            );
+            expect(merged3.event).toMatchObject({
+                kind: 'merged',
+                delegationId: d3,
+                artifactVersion: 2,
+                attempt: 1,
+                replyTo: merge3.event.eventId,
+            });
+            const merged4 = await binding.invoke<unknown, { created: boolean; event: EventRow }>(
+                'diy2.delegation.report',
+                { input: { childTaskId: child4, kind: 'merged', artifactVersion: 1, replyTo: merge4.event.eventId } },
+            );
+            expect(merged4.event).toMatchObject({ kind: 'merged', delegationId: d4, artifactVersion: 1, attempt: 1 });
+            // 合入回执缺版本（既不显式给、replyTo 也不指向授权指令）→ 明确拒
+            await expect(
+                binding.invoke('diy2.delegation.report', {
+                    input: { childTaskId: child4, kind: 'merged', eventId: 'merged-without-version' },
+                }),
+            ).rejects.toThrow(/artifactVersion/);
+
+            // ⑩ 父回收两个子；重复回收幂等；回收后不再接受新指令
+            const reclaimed3 = await binding.invoke<unknown, Decision>('diy2.delegation.reclaim', {
+                input: { delegationId: d3, actorTaskId: parentTaskId, note: '核对主线：v2 已合' },
+            });
+            expect(reclaimed3.created).toBe(true);
+            expect(reclaimed3.event).toMatchObject({ kind: 'reclaimed', delegationId: d3, artifactVersion: 2, attempt: 1 });
+            expect(reclaimed3.delegation.status).toBe('settled');
+            const reclaimed3Again = await binding.invoke<unknown, Decision>('diy2.delegation.reclaim', {
+                input: { delegationId: d3, actorTaskId: parentTaskId },
+            });
+            expect(reclaimed3Again.created).toBe(false);
+            expect(reclaimed3Again.event.eventId).toBe(reclaimed3.event.eventId);
+            const reclaimed4 = await binding.invoke<unknown, Decision>('diy2.delegation.reclaim', {
+                input: { delegationId: d4, actorTaskId: parentTaskId },
+            });
+            expect(reclaimed4.created).toBe(true);
+            expect(reclaimed4.event.artifactVersion).toBe(1);
+            await expect(
+                binding.invoke('diy2.delegation.authorizeMerge', {
+                    input: { delegationId: d3, actorTaskId: parentTaskId },
+                }),
+            ).rejects.toThrow(/已由父任务回收/);
+
+            // 父需求仍 open：父复核 / 父回收不自动改父需求状态（done 由父 bot 自己 requirement_upsert，验收归人）
+            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+                input: { id: parentTaskId },
+            });
+            expect(board.rows.find((row) => row.id === req3)?.status).toBe('open');
+            expect(board.rows.find((row) => row.id === req4)?.status).toBe('open');
+
+            // 审计：整条委派的事件按 seq 正序（回执 + 父指令同表，字段完整）
+            const trail = await binding.invoke<unknown, { events: EventRow[] }>('diy2.delegation.events', {
+                input: { delegationId: d3 },
+            });
+            expect(trail.events.map((event) => event.kind)).toEqual([
+                'review-request',
+                'reject',
+                'review-request',
+                'review-approved',
+                'merge-authorized',
+                'merged',
+                'reclaimed',
+            ]);
+            for (const event of trail.events) {
+                expect(event.delegationId).toBe(d3);
+                expect(event.attempt).toBe(1);
+                expect(event.eventId).toBeTruthy();
+                expect('replyTo' in event).toBe(true);
+                expect('artifactVersion' in event).toBe(true);
+                expect(event.at).toBeGreaterThan(0);
+            }
+            const seqs = trail.events.map((event) => event.seq);
+            expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+
+            // 清理：删两个子（不动 seed 父任务 / 父批）
+            await binding.invoke('diy2.tasks.remove', { input: { id: child3 } });
+            await binding.invoke('diy2.tasks.remove', { input: { id: child4 } });
+        } finally {
+            transport.close();
+        }
+    });
+});

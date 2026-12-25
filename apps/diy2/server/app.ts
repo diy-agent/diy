@@ -472,6 +472,25 @@ let flowLoopSettings: FlowLoopSettings = { ...DEFAULT_FLOW_LOOP_SETTINGS };
 const lastLoopEndByChat = new Map<string, FlowLoopLoopEndSnapshot>();
 /** flow-loop 通知的作者（进房间时间线，quiet 不叫醒） */
 const FLOW_LOOP_AUTHOR: Author = { id: 'flow-loop', name: 'flow-loop', color: '#a1a1aa', role: 'system' };
+/** 委派回执 / 父指令的作者（进房间时间线，quiet 不叫醒） */
+const DELEGATION_AUTHOR: Author = { id: 'delegation', name: '委派回执', color: '#a1a1aa', role: 'system' };
+
+/**
+ * 委派通知 / 指令落房间的 quiet 系统条目（协调者裁定：推变化、不打断当前轮，下一轮才 ingress）。
+ * 不用会唤醒对方的 post_message：否则会抢断当前轮，也会在测试 / 无模型环境里拉起模型调用。
+ */
+async function notifyDelegationQuiet(input: { taskId: string; text: string; tag: string }): Promise<void> {
+    const actor = await chatOf(input.taskId);
+    if (actor === undefined) return;
+    await actor.say({
+        text: input.text,
+        author: DELEGATION_AUTHOR,
+        kind: 'system',
+        quiet: true,
+        quietReason: `委派${input.tag}（只留痕、不打断；下一轮才 ingress）`,
+        notify: { kind: 'delegation', text: input.text },
+    });
+}
 /** 建任务（建房 + 建 bot）的唯一实现由 `bindDiy2Api` 里的 `createDomainBot` 注入（避免第二份建房代码） */
 let createChildTaskImpl:
     | ((input: {
@@ -1891,7 +1910,7 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
                     (await store.listChats())
                         .filter((chat) => chat.id !== excludeBotId)
                         .map((chat) => ({ id: chat.id, name: chatTitleOf(chat) })),
-                post: async ({ fromBotId, toBotId, text, replyTo }) => {
+                post: async ({ fromBotId, toBotId, text, replyTo, kind, artifactVersion }) => {
                     const fromChatId = (await store.listBots()).find((item) => item.id === fromBotId)?.domainId;
                     let target = toBotId;
                     // 委派别名（parent / child）：由上层目标解析端口展开（同树内）
@@ -1909,15 +1928,38 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
                     // （`toBotId` 其实是对方对话的 id —— post-message 工具从 `chat.list` 拿的，老名字是成员时代的遗留。）
                     const sent = await sendAsBot({ chatId: target, text, sourceBotId: fromBotId });
                     if (sent.ok && fromChatId !== undefined) {
-                        // 最小可审回执：子 → 父发消息记一条 review-request（幂等 eventId）
-                        await delegationService
-                            ?.recordReviewRequest({
-                                fromTaskId: fromChatId,
-                                toTaskId: target,
-                                messageId: sent.messageId,
-                                ...(replyTo === undefined ? {} : { replyTo }),
-                            })
-                            .catch(() => undefined);
+                        // 可审回执（P0-4）：子 → 父发消息记一条回执（review-request / blocked / merged；幂等 eventId）
+                        const parentOfFrom = delegationContext?.resolveTargetOf(fromChatId, 'parent');
+                        if (parentOfFrom === target) {
+                            if (kind === undefined || kind === 'review-request') {
+                                await delegationService
+                                    ?.recordReviewRequest({
+                                        fromTaskId: fromChatId,
+                                        toTaskId: target,
+                                        messageId: sent.messageId,
+                                        ...(replyTo === undefined ? {} : { replyTo }),
+                                        ...(artifactVersion === undefined ? {} : { artifactVersion }),
+                                    })
+                                    .catch((error: unknown) =>
+                                        log.warn('post_message 回执落库失败（消息已送达）', { fromChatId, kind }, error),
+                                    );
+                            } else {
+                                await delegationService
+                                    ?.report({
+                                        childTaskId: fromChatId,
+                                        kind,
+                                        eventId: `msg:${sent.messageId}`,
+                                        // 消息本身已投到父房间：不再另发 quiet 系统通知（时间线不重复一条）
+                                        notifyParent: false,
+                                        ...(replyTo === undefined ? {} : { replyTo }),
+                                        ...(artifactVersion === undefined ? {} : { artifactVersion }),
+                                        data: { messageId: sent.messageId },
+                                    })
+                                    .catch((error: unknown) =>
+                                        log.warn('post_message 回执落库失败（消息已送达）', { fromChatId, kind }, error),
+                                    );
+                            }
+                        }
                     }
                     return sent;
                 },
@@ -3559,12 +3601,13 @@ export async function createDiy2App(opts: {
             subagent: subagentRuntime,
             store: delegationStorePort,
             snapshot: delegationSnapshot,
+            // 通知 / 指令都走房间 quiet 系统条目（推变化、不打断父轮 / 子轮；下一轮才 ingress）
             notifyParent: async ({ delegation, text }) => {
-                const childTaskId = delegation.childTaskId;
-                if (childTaskId === null) return;
-                const sourceBotId = (await store.listBots()).find((item) => item.domainId === childTaskId)?.id;
-                if (sourceBotId === undefined) return;
-                await sendAsBot({ chatId: delegation.parentTaskId, text, sourceBotId });
+                await notifyDelegationQuiet({ taskId: delegation.parentTaskId, text, tag: '回执' });
+            },
+            notifyChild: async ({ delegation, text }) => {
+                if (delegation.childTaskId === null) return;
+                await notifyDelegationQuiet({ taskId: delegation.childTaskId, text, tag: '指令' });
             },
         });
         eventSink = async (event) => await service.onEvent(event);
@@ -4332,6 +4375,7 @@ export async function createDiy2App(opts: {
                     events:
                         (await delegationService?.inbox({
                             parentTaskId: input.parentTaskId,
+                            ...(input.delegationId === undefined ? {} : { delegationId: input.delegationId }),
                             ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
                             ...(input.limit === undefined ? {} : { limit: input.limit }),
                         })) ?? [],
@@ -4342,6 +4386,79 @@ export async function createDiy2App(opts: {
                         ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
                         timeoutMs: input.timeoutMs ?? 30_000,
                     })) ?? { timedOut: true, events: [], nextSeq: input.sinceSeq ?? 0 },
+                events: async ({ input }) => ({
+                    events: (await delegationService?.events(input.delegationId)) ?? [],
+                }),
+                // 子侧回报（review-request / blocked / merged）：幂等 eventId，回执带 attempt + artifactVersion
+                report: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    return await delegationService.report({
+                        childTaskId: input.childTaskId,
+                        kind: input.kind,
+                        ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                        ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
+                        ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
+                        ...(input.data === undefined ? {} : { data: input.data }),
+                    });
+                },
+                // 父复核通过：只记决策（不自动合入、不改父需求状态、不替人验收）
+                approve: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    return await delegationService.approve({
+                        delegationId: input.delegationId,
+                        actorTaskId: input.actorTaskId,
+                        ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
+                        ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                        ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
+                        ...(input.note === undefined ? {} : { note: input.note }),
+                    });
+                },
+                // 父打回（带原因）→ 委派回 active + 通知子回到工作
+                reject: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    return await delegationService.reject({
+                        delegationId: input.delegationId,
+                        actorTaskId: input.actorTaskId,
+                        reason: input.reason,
+                        ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
+                        ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                        ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
+                    });
+                },
+                // 父授权合入（同 attempt + 版本只允许一次；重复调用幂等）+ 通知子
+                authorizeMerge: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    return await delegationService.authorizeMerge({
+                        delegationId: input.delegationId,
+                        actorTaskId: input.actorTaskId,
+                        ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
+                        ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                        ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
+                        ...(input.note === undefined ? {} : { note: input.note }),
+                    });
+                },
+                // 父回收（需已有子侧回执；幂等）+ 通知子；不改父需求状态
+                reclaim: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    return await delegationService.reclaim({
+                        delegationId: input.delegationId,
+                        actorTaskId: input.actorTaskId,
+                        ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
+                        ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                        ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
+                        ...(input.note === undefined ? {} : { note: input.note }),
+                    });
+                },
             },
             /**
              * flow-loop（批 25 / P0-3）：只读监督的状态 / 配置 / 手动扫描。

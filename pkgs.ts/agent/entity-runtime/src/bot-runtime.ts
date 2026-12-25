@@ -2359,12 +2359,22 @@ export class BotRuntime {
                           : {
                                 postMessage: {
                                     list: () => this.deps.postMessage!.list(this.id),
-                                    post: (input: { toBotId: string; text: string; replyTo?: string }) =>
+                                    post: (input: {
+                                        toBotId: string;
+                                        text: string;
+                                        replyTo?: string;
+                                        kind?: 'review-request' | 'blocked' | 'merged';
+                                        artifactVersion?: number;
+                                    }) =>
                                         this.deps.postMessage!.post({
                                             fromBotId: botId,
                                             toBotId: input.toBotId,
                                             text: input.text,
                                             ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                                            ...(input.kind === undefined ? {} : { kind: input.kind }),
+                                            ...(input.artifactVersion === undefined
+                                                ? {}
+                                                : { artifactVersion: input.artifactVersion }),
                                         }),
                                 },
                             }),

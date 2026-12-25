@@ -1316,8 +1316,14 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 委派（批 25 / P0-2）——
     'delegation.delegate': '父任务幂等派一个子任务（唯一键 parentTaskId + requestId；落 work_delegations + 派活批 + delegates 边；子默认自动开工）',
     'delegation.list': '查委派记录（按父 / 子任务筛；含状态 / attempt / 绑定关系）',
-    'delegation.inbox': '父任务的回执 inbox（结算 / 请审；增量用 sinceSeq）',
+    'delegation.inbox': '父任务的回执 inbox（请审 / 阻塞 / 结算 / 合入；按 delegationId 或 sinceSeq 筛；也含父指令事件）',
     'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',
+    'delegation.events': '某条委派的全部事件（回执 + 父指令，按 seq 正序；审计 / 查指令用）',
+    'delegation.report': '子侧回报（review-request 请审 / blocked 阻塞 / merged 合入回执；幂等 eventId；回执带 attempt + artifactVersion）',
+    'delegation.approve': '父复核通过（记 review-approved；不自动合入、不改父需求状态、不替人验收）',
+    'delegation.reject': '父打回（带原因）→ 委派回 active（子回工作）+ 通知子（quiet 系统条目）',
+    'delegation.authorizeMerge': '父授权合入（防重：同 attempt + artifactVersion 只允许一次，重复调用幂等）+ 通知子',
+    'delegation.reclaim': '父回收委派（需已有子侧回执；幂等）+ 通知子；不改父需求状态',
     // —— flow-loop（批 25 / P0-3：只读监督）——
     'flowLoop.status': 'flow-loop 监督器状态（最近扫描 findings / 最近自动挡动作 / 扫描计数 / 当前配置）',
     'flowLoop.settings': '读 flow-loop 配置（只读模式 / 自动挡独立开关 / 通知 / 阈值与间隔）',
@@ -1485,7 +1491,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     models: '模型配置：目录 / provider / 账号 / 默认 / 视觉模型',
     projects: '项目：建 / 改 / 删',
     docs: '项目文档挂载：列 / 加 / 删（挂载根 → vars.docs 文档树）',
-    delegation: '委派（上层 delegation）：幂等派活 / 记录查询 / 回执 inbox',
+    delegation: '委派（上层 delegation）：幂等派活 / 记录查询 / 回执 inbox / 复核打回授权合入回收',
     flowLoop: 'flow-loop（只读监督）：状态 / 配置（只读 + 自动挡开关）/ 手动扫描',
     recovery: '启动时可恢复的房间：清单 / 恢复',
     skills: '技能清单：列（名字 + 说明）',
@@ -2125,7 +2131,7 @@ export const pageApi = RpcSchema.group({
  * 委派（批 25 / P0-2）：上层 delegation 的 RPC 面 —— 幂等派活 / 绑定记录 / 回执 inbox。
  */
 export const delegationApi = RpcSchema.group({
-    desc: '委派（上层 delegation）：幂等派活 / 记录查询 / 回执 inbox',
+    desc: '委派（上层 delegation）：幂等派活 / 记录查询 / 回执 inbox / 复核打回授权合入回收',
     children: {
         delegate: RpcSchema.unary({
             input: {
@@ -2152,6 +2158,7 @@ export const delegationApi = RpcSchema.group({
         inbox: RpcSchema.unary({
             input: {
                 parentTaskId: Id.describe('父任务 id'),
+                delegationId: Id.optional().describe('只看这条委派的事件（回执 + 父指令）'),
                 sinceSeq: z.number().int().min(0).optional().describe('只取 seq 大于它的回执'),
                 limit: z.number().int().min(1).max(200).optional(),
             },
@@ -2162,6 +2169,79 @@ export const delegationApi = RpcSchema.group({
                 parentTaskId: Id.describe('父任务 id'),
                 sinceSeq: z.number().int().min(0).optional().describe('从哪条之后开始等'),
                 timeoutMs: z.number().int().min(0).max(600_000).optional().describe('最多等多久（缺省 30s）'),
+            },
+            output: Any,
+        }),
+        events: RpcSchema.unary({
+            input: {
+                delegationId: Id.describe('委派 id'),
+            },
+            output: Any,
+        }),
+        report: RpcSchema.unary({
+            input: {
+                childTaskId: Id.describe('子任务 id（委派记录里的 child_task_id）'),
+                kind: z
+                    .enum(['review-request', 'blocked', 'merged'])
+                    .describe('回执种类：请审 / 阻塞 / 合入回执'),
+                replyTo: z.string().min(1).optional().describe('回复指的是哪条事件（请审事件 / 授权合入指令事件）'),
+                artifactVersion: z
+                    .number()
+                    .int()
+                    .min(1)
+                    .optional()
+                    .describe('实际复核的产物版本（merged 必带，或由 replyTo 指向授权指令继承）'),
+                eventId: z.string().min(1).optional().describe('幂等键；缺省按 (委派, 种类, attempt, replyTo, 版本) 派生'),
+                data: z.record(z.string(), z.unknown()).optional().describe('结构化附加信息（原因 / 证据等）'),
+            },
+            output: Any,
+        }),
+        approve: RpcSchema.unary({
+            input: {
+                delegationId: Id.describe('委派 id'),
+                actorTaskId: Id.describe('来复核的任务 id（必须是该委派的父任务）'),
+                artifactVersion: z.number().int().min(1).optional().describe('复核的产物版本（缺省取最新请审版本）'),
+                replyTo: z.string().min(1).optional().describe('回复的请审事件 id（缺省取最新请审回执）'),
+                eventId: z.string().min(1).optional().describe('幂等键（缺省按 attempt + 版本 + replyTo 派生）'),
+                note: z.string().optional().describe('复核备注'),
+            },
+            output: Any,
+        }),
+        reject: RpcSchema.unary({
+            input: {
+                delegationId: Id.describe('委派 id'),
+                actorTaskId: Id.describe('来复核的任务 id（必须是该委派的父任务）'),
+                reason: z.string().min(1).describe('打回原因（必填）'),
+                artifactVersion: z.number().int().min(1).optional().describe('打回的产物版本（缺省取最新请审版本）'),
+                replyTo: z.string().min(1).optional().describe('回复的请审事件 id（缺省取最新请审回执）'),
+                eventId: z.string().min(1).optional().describe('幂等键（缺省按 attempt + 版本 + replyTo + 原因派生）'),
+            },
+            output: Any,
+        }),
+        authorizeMerge: RpcSchema.unary({
+            input: {
+                delegationId: Id.describe('委派 id'),
+                actorTaskId: Id.describe('下指令的任务 id（必须是该委派的父任务）'),
+                artifactVersion: z
+                    .number()
+                    .int()
+                    .min(1)
+                    .optional()
+                    .describe('授权合入的产物版本（缺省取最新请审版本；旧版本会被新提交判 stale）'),
+                replyTo: z.string().min(1).optional().describe('回复的请审事件 id（缺省取最新请审回执）'),
+                eventId: z.string().min(1).optional().describe('幂等键（缺省 = attempt + 版本；重复调用幂等）'),
+                note: z.string().optional().describe('授权备注'),
+            },
+            output: Any,
+        }),
+        reclaim: RpcSchema.unary({
+            input: {
+                delegationId: Id.describe('委派 id'),
+                actorTaskId: Id.describe('来回收的任务 id（必须是该委派的父任务）'),
+                artifactVersion: z.number().int().min(1).optional().describe('回收对应的产物版本（缺省取最新）'),
+                replyTo: z.string().min(1).optional().describe('回收对应的回执事件 id'),
+                eventId: z.string().min(1).optional().describe('幂等键（缺省 = attempt + 版本；重复调用幂等）'),
+                note: z.string().optional().describe('回收备注（父核对结论）'),
             },
             output: Any,
         }),

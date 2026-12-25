@@ -15,7 +15,11 @@
 // 为什么域扩展还在 core：`BotRuntimeDeps.buildTools` 的签名要用它，而核心**不 import 工具包的
 // 实现**（`buildTools` 由装配方注入）。通用类型仍从本文件 re-export，纯类型、运行时零成本。
 
-import type { BotBrief, ChatToolsOptions as BaseChatToolsOptions } from '@diy-agent/agent-tools-contracts';
+import type {
+    BotBrief,
+    ChatToolsOptions as BaseChatToolsOptions,
+    PostMessageReceiptKind,
+} from '@diy-agent/agent-tools-contracts';
 import type { ArtifactHost, JournalKind, RequirementHost } from '@diy-agent/work-contracts';
 
 // ── 通用端口的转发（真源在 @diy-agent/agent-tools-contracts）─────────────
@@ -27,6 +31,7 @@ export type {
     AskQuestionInput,
     BotBrief,
     BotPoster,
+    PostMessageReceiptKind,
     ChatJobs,
     ChatToolsOptions as GenericChatToolsOptions,
     CompressHost,
@@ -63,6 +68,10 @@ export interface BotsHost {
         text: string;
         /** 回复哪条消息（线程关联；委派请审回执用） */
         replyTo?: string;
+        /** 委派回执种类（缺省 = review-request 请审；blocked 阻塞 / merged 按授权合入完成） */
+        kind?: PostMessageReceiptKind;
+        /** 实际复核的产物版本（委派回执带 artifactVersion） */
+        artifactVersion?: number;
     }): Promise<{ ok: true; messageId: string } | { ok: false; error: string }>;
 }
 

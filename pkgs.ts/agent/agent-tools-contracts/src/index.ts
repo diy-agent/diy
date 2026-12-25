@@ -158,8 +158,15 @@ export interface BotPoster {
         text: string;
         /** 回复哪条消息（线程关联；委派请审回执用） */
         replyTo?: string;
+        /** 委派回执种类（缺省 = review-request 请审；blocked 阻塞 / merged 按授权合入完成） */
+        kind?: PostMessageReceiptKind;
+        /** 实际复核的产物版本（委派回执带 artifactVersion；host 落回执用） */
+        artifactVersion?: number;
     }): Promise<{ ok: true; messageId: string } | { ok: false; error: string }>;
 }
+
+/** post_message 的结构化回执种类（委派场景；缺省 = review-request 请审） */
+export type PostMessageReceiptKind = 'review-request' | 'blocked' | 'merged';
 
 // ── 压缩（compress）──────────────────────────────────────────
 
