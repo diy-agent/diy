@@ -418,14 +418,25 @@ export function useSwipeFolds({
                 }
             }
             animRef.current?.stop();
+            const from = travel.get();
+            const dist = Math.abs(target - from);
+            // 已经停在目标档（滑到停点附近停手）：不用再播动画，直接落档 —— 否则白白等
+            // 110ms settle + 260ms 弹簧才切开合状态，看起来就是「缩到位了过会儿才刷新」。
+            if (dist < 1) {
+                animRef.current = null;
+                finish(gesture, target);
+                return;
+            }
+            // 临界阻尼（bounce: 0）：绝不能过冲 —— 过冲越过某一档的停点会让**相邻栏**
+            // 先缩一点再弹回（用户反馈的「滑入紧缩状态还在抖」），而且欠阻尼要 ~0.7s 才
+            // 收敛 → 开合状态提交得晚。时长按距离缩：近的档 0.14s 就吸完。
             const controls = animate(travel, target, {
                 type: 'spring',
-                stiffness: 460,
-                damping: 34,
-                mass: 1,
+                bounce: 0,
+                duration: Math.min(0.26, Math.max(0.14, 0.1 + dist / 1500)),
                 velocity: velocity * 1000,
-                restDelta: 0.05,
-                restSpeed: 0.05,
+                restDelta: 0.1,
+                restSpeed: 0.1,
             });
             animRef.current = controls;
             void Promise.resolve(controls).then(
