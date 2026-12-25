@@ -94,10 +94,15 @@ function readLaneStyle(el: HTMLElement): SavedLaneStyle['prev'] {
 const SETTLE_MS = 110;
 const VELOCITY_WINDOW_MS = 90;
 const FLICK_PX_PER_MS = 0.8;
-/** 慢速手势（手指慢慢挪）的落档等待：太短会在事件间隙里提前判「停手」→ 自己吸走 */
+/** 非 macOS 的慢速落档等待（没有手势结束事件，只能靠停顿判停手） */
 const SETTLE_SLOW_MS = 420;
+/** macOS 慢速手势的兜底超时：正常靠手势结束的零 delta wheel 事件落档；
+ * 这个只是「万一没收到结束事件」的安全网，必须很长 —— 双指停在触控板上不算离开。 */
+const SETTLE_MAC_FALLBACK_MS = 4000;
 /** 低于这个速度（px/ms）算慢速手势 */
 const SLOW_SPEED_PX_PER_MS = 0.22;
+/** macOS（Chrome / Safari）：手势结束会补一个零 delta 的 wheel 事件 */
+const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
 const PROJECT_MS = 130;
 const RUBBER_DIM = 140;
 
@@ -461,6 +466,20 @@ export function useSwipeFolds({
         const onWheel = (event: WheelEvent): void => {
             if (!enabledRef.current) return;
             if (lanesRef.current.length === 0) return;
+            // macOS 触控板手势结束时补发一个零 delta 的 wheel 事件（双指离开 / 动量结束）——
+            // 这才是「手势结束」的信号：停手但双指还在板上时不会有它，宽度必须保持不动
+            // （用户：停住都稳定、和手势一致，只有快速滑后离开才会自动吸附）。
+            if (event.deltaX === 0 && event.deltaY === 0) {
+                const active = activeRef.current;
+                if (active !== null) {
+                    if (active.settle !== null) {
+                        window.clearTimeout(active.settle);
+                        active.settle = null;
+                    }
+                    settle();
+                }
+                return;
+            }
             // 只认横向手势（触控板双指左右滑）；竖滑仍归页面滚动
             if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.15) return;
             // blockedByTarget 要读 scrollWidth/clientWidth（强制同步布局）。手势开始后
@@ -493,11 +512,20 @@ export function useSwipeFolds({
             gesture.x = next;
             gesture.samples.push({ t: performance.now(), dx: event.deltaX });
             if (gesture.samples.length > 8) gesture.samples.shift();
-            // 慢速手势给更长的停顿容限（慢速触控板事件间隔可到 100ms+，110ms 会在中途
-            // 误判停手 → 位置被弹簧吸走，手感「失去控制」）；快滑快速落档。
+            // 落档计时：
+            //   · 快滑（≥ 0.22 px/ms，含快速甩后离开的动量）→ 110ms 内落档吸附；
+            //   · 慢速：macOS 上不设短超时 —— 双指停在板上时本来就没有 wheel 事件，
+            //     靠「手势结束」的零 delta 事件落档；只留一个很长的兜底。
+            //     其它平台没有结束事件，才用 420ms 停顿容限。
             const speed = Math.abs(velocityOf(gesture));
             if (gesture.settle !== null) window.clearTimeout(gesture.settle);
-            gesture.settle = window.setTimeout(settle, speed < SLOW_SPEED_PX_PER_MS ? SETTLE_SLOW_MS : SETTLE_MS);
+            if (speed >= SLOW_SPEED_PX_PER_MS) {
+                gesture.settle = window.setTimeout(settle, SETTLE_MS);
+            } else if (IS_MAC) {
+                gesture.settle = window.setTimeout(settle, SETTLE_MAC_FALLBACK_MS);
+            } else {
+                gesture.settle = window.setTimeout(settle, SETTLE_SLOW_MS);
+            }
             // wheel 事件按 rAF 合并（一帧只写一次 DOM）
             gesture.pending = next;
             if (gesture.raf === null) {
