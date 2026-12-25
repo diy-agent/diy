@@ -5218,10 +5218,14 @@ export async function createDiy2App(opts: {
                             cause: { code: 'agent/batch-not-closed' },
                         });
                     }
-                    if (current.closedReason === 'accept') {
-                        throw new Error(`批 ${current.id} 已经验收收口了，不能恢复（只有取消的批可以恢复）`, {
-                            cause: { code: 'agent/batch-accepted' },
-                        });
+                    if (current.closedReason !== 'cancel') {
+                        // accept = 验收收口；null = 旧数据分不清，保守当已收口（迁移 144 会回填 accept）
+                        throw new Error(
+                            current.closedReason === 'accept'
+                                ? `批 ${current.id} 已经验收收口了，不能恢复（只有取消的批可以恢复）`
+                                : `批 ${current.id} 是旧的已收批（没有取消记录，按已收口处理），不能恢复`,
+                            { cause: { code: current.closedReason === 'accept' ? 'agent/batch-accepted' : 'agent/batch-close-unknown' } },
+                        );
                     }
                     const batch = await store.saveBatch({
                         taskId: input.id,
