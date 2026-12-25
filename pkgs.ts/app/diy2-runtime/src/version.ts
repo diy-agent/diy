@@ -5,10 +5,11 @@
 // 版本维度表按 version 聚合，于是把旧构建的 self bug 当「当前版本」，总搞错。
 //
 // 统一版本规范（2026-12-24 与 diy.release 对齐，全仓一张表见 `docs/toolchain.md`「版本规则」）：
-//   正式版 `X.Y.Z`（latest）· next 候选 `X.Y.Z-next.N`（next）· canary `<仓内版本>-canary.<id>`（canary，
-//   发出去的测试包）—— 这三个是发布线的词，归 changesets / `./sha.sh release` 管；
-//   本文件只定义第四个词：**dev 构建身份**（不发布，只作本地/生产 `app_version`）。汇报里说「app 构建身份」，
-//   不要裸叫「版本」（正式版本号以 changesets 的数字为准）。
+//   三词各管一段 —— 正式版 `X.Y.Z`（`latest`）· next 候选 `X.Y.Z-next.N`（`next`）· **dev 构建身份**
+//   `<base 核心三段>-dev.<stamp>.<commit>[.dirty]`（本文件定义的这一串）。前两个是发布线，归 changesets /
+//   `./sha.sh release` 管；dev 构建身份平时只作本地/生产 `app_version`（不发布），发测试包时由
+//   `./sha.sh release dev` 原样拿它当发行版本号 → dist-tag `dev`（`canary` 一词已退役）。
+//   汇报里说「app 构建身份」，不要裸叫「版本」（正式版本号以 changesets 的数字为准）。
 //
 // · **base = `apps/diy2/package.json` 的 `version`**（同源于发布线；发布线自己怎么变它都跟随）。
 //   changesets pre 模式会把它写成 `0.0.5-next.0` 这类带 prerelease 的值 → 取**核心三段 X.Y.Z** 拼 dev 后缀。
