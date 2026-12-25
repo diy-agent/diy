@@ -11,8 +11,8 @@
 //   默认            先生成，再 `npm publish <pkg>/dist`
 //
 // 用法：node scripts/npm-publish.mjs <pkgDir> [--prepare-only] [--dry-run] [--out=<dir>] [--tag <t>] [--version <v>]
-//   `--version` 只改发行物（dist/package.json），不动仓内 package.json；`--tag` 选 dist-tag（canary / next）。
-//   版本覆盖（连同内部依赖重写）也可由 env `DIY_PUBLISH_VERSION_OVERRIDES`（JSON：包名→版本）传入（release canary 用）。
+//   `--version` 只改发行物（dist/package.json），不动仓内 package.json；`--tag` 选 dist-tag（dev / next）。
+//   版本覆盖（连同内部依赖重写）也可由 env `DIY_PUBLISH_VERSION_OVERRIDES`（JSON：包名→版本）传入（release dev 用）。
 //
 // 约定（脚本假设，见各包 tsconfig.build.json）：
 //   * `tsc -p tsconfig.build.json` 的 rootDir = src、outDir = dist（2026-11-15 起**所有**包都是

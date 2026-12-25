@@ -16,10 +16,11 @@
 //       [--only a,b]       只 bump 这几个（仓相对目录或包名）
 //       [--set 包=版本]    指定成品版本（不跑 bump 算法），可与 --only 混用
 //       [--dry-run]        只打印将改什么，不落盘
-//   node scripts/release.mjs canary [--only a,b] [--all] [--id <标识>] [--dry-run] [--skip-build]
-//       手动发 canary 测试版（给其他机器测，不随 merge main 自动发）：
-//       版本 = `<仓内版本>-canary.<git 短 sha>`（只改发行物，不动仓内 package.json），
-//       npm dist-tag = `canary`（不占 latest）；缺省 = 两个 app + 本次改动的库包（相对 main）。
+//   node scripts/release.mjs dev [--only a,b] [--all] [--stamp <UTC YYYYMMDDHHmm>] [--dry-run] [--skip-build]
+//       手动发 dev 测试包（给其他机器测，不随 merge main 自动发）：
+//       版本 = dev 构建身份 `<base 核心三段>-dev.<UTC stamp>.<git 短 sha>`（只改发行物，不动仓内 package.json；
+//       与 version.ts 的构建身份同一串，build 时用同一个 stamp 注入 → npm 版本 == 运行时 app_version），
+//       npm dist-tag = `dev`（不占 latest）；缺省 = 两个 app + 本次改动的库包（相对 main）；工作区脏时拒发。
 //   node scripts/release.mjs self-test                   纯逻辑自检
 //
 // 边界：**只改文件、不提交、不打 tag、不发包**。理由：版本号是人对外的承诺，交给 git
@@ -61,14 +62,28 @@ export function followRange(range, oldVersion, newVersion) {
 }
 
 /**
- * canary 版本号：`0.1.2` + `abc1234` → `0.1.2-canary.abc1234`（SemVer 预发布语法，数字无前导零）。
- * 标识只能含 [0-9A-Za-z-]，可点分多段 —— 它同时也是 npm 上区一分文件的依据。
+ * dev 构建身份版本串：`0.0.4` + `202612250900` + `7fde98b70` → `0.0.4-dev.202612250900.7fde98b70`。
+ * 与 `pkgs.ts/app/diy2-runtime/src/version.ts` 的 `formatDevVersion` 同一格式（semver 预发布语法）：
+ *   · base 取**核心三段** `X.Y.Z`（仓内版本带 `-next.N` 时先剥掉预发布后缀，与 version.ts 同规则）
+ *   · stamp = UTC `YYYYMMDDHHmm`（12 位数字，可预发布号排序）；commit = 7~40 位小写 hex
+ * 同一 commit 重发 → stamp 不同就是新版本号（npm 不许重发同版本）。
  */
-export function canaryVersion(version, id) {
-    if (typeof id !== 'string' || !/^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$/.test(id)) {
-        throw new Error(`canary 标识不合法（只许字母数字、- 与点分，非空）：${JSON.stringify(id)}`);
+export function devBuildVersion(base, stamp, commit) {
+    const core = /^(\d+\.\d+\.\d+)/.exec(base)?.[1];
+    if (!core) throw new Error(`dev 版本串的 base 不是合法 semver：${JSON.stringify(base)}`);
+    if (typeof stamp !== 'string' || !/^\d{12}$/.test(stamp)) {
+        throw new Error(`dev 版本串的 stamp 非法（要 UTC YYYYMMDDHHmm 12 位数字）：${JSON.stringify(stamp)}`);
     }
-    return `${version}-canary.${id}`;
+    if (typeof commit !== 'string' || !/^[0-9a-f]{7,40}$/.test(commit)) {
+        throw new Error(`dev 版本串的 commit 非法（要 7~40 位小写 hex）：${JSON.stringify(commit)}`);
+    }
+    return `${core}-dev.${stamp}.${commit}`;
+}
+
+/** 当前时刻的 UTC stamp `YYYYMMDDHHmm`（与 version.ts 的 buildStampOf 同口径） */
+export function currentUtcStamp(date = new Date()) {
+    const iso = date.toISOString();
+    return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}${iso.slice(11, 13)}${iso.slice(14, 16)}`;
 }
 
 /** 文件路径 → 所属包目录（最长前缀匹配；不属于任何包目录的文件忽略，返回排序后的目录列表） */
@@ -338,7 +353,7 @@ function bump(kind, { only, sets, dryRun }) {
     console.log('下一步：./sha.sh build && ./sha.sh publish --dry-run（先演练一遍）→ ./sha.sh publish → git commit');
 }
 
-// ── canary 发布（给其他机器测试用；手动按需触发，不随 merge main 自动发）────────────
+// ── dev 测试包发布（给其他机器测试用；手动按需触发，不随 merge main 自动发）───────────
 
 const gitOut = (args) => {
     try {
@@ -378,7 +393,7 @@ function changedFilesSinceMain() {
     return [...files];
 }
 
-/** 选 canary 目标：--only 指定；--all 全量；缺省 = 两个 app + 相对 main 改过的库包 */
+/** 选 dev 测试包目标：--only 指定；--all 全量；缺省 = 两个 app + 相对 main 改过的库包 */
 function selectCanaryTargets({ only, all }) {
     const targets = allPublishTargets();
     const byDir = new Map(targets.map((t) => [t.dir, t]));
@@ -407,19 +422,36 @@ function runCmd(cmd, args, env) {
     execFileSync(cmd, args, { cwd: REPO_ROOT, stdio: 'inherit', env });
 }
 
-function canary({ only, all, dryRun, skipBuild, id }) {
+function dev({ only, all, dryRun, skipBuild, stamp }) {
     const targets = selectCanaryTargets({ only, all });
     if (!targets.length) {
         console.log('没有要发的目标（可用 --only / --all 指定）');
         return;
     }
-    const tagId = id ?? (gitOut(['rev-parse', '--short=7', 'HEAD']) || 'local');
-    const versions = new Map(targets.map((t) => [t.name, canaryVersion(t.version, tagId)]));
-    console.log(`canary 发布（id=${tagId}，dist-tag=canary${dryRun ? '，dry-run' : ''}）：`);
+    // 发布进 npm 的版本 = dev 构建身份：必须是干净工作区的 HEAD，`.dirty` 不许上 npm
+    const dirty = gitOut(['status', '--porcelain']);
+    if (dirty && !dryRun) {
+        throw new Error(
+            `工作区有未提交改动，拒绝发 dev 构建身份（.dirty 不能上 npm；先 commit / stash）：\n${dirty.split('\n').slice(0, 10).join('\n')}`,
+        );
+    }
+    const commit = gitOut(['rev-parse', '--short=7', 'HEAD']);
+    if (!/^[0-9a-f]{7,40}$/.test(commit)) throw new Error(`取不到 git commit（git rev-parse --short=7 HEAD 输出：${JSON.stringify(commit)}）`);
+    const tagStamp = stamp ?? currentUtcStamp();
+    const versions = new Map(targets.map((t) => [t.name, devBuildVersion(t.version, tagStamp, commit)]));
+    console.log(`dev 测试包发布（stamp=${tagStamp}，commit=${commit}，dist-tag=dev${dryRun ? '，dry-run' : ''}）：`);
     for (const t of targets) console.log(`  ${t.name}  ${t.version} → ${versions.get(t.name)}  (${t.dir})`);
 
-    // 版本覆盖走环境变量：只影响发行物与内部依赖范围，不动仓内 package.json
-    const env = { ...process.env, DIY_PUBLISH_VERSION_OVERRIDES: JSON.stringify(Object.fromEntries(versions)) };
+    // 版本覆盖走环境变量：只影响发行物与内部依赖范围，不动仓内 package.json。
+    // 同一个 stamp / commit 传给 build → bundle 里注入的 __DIY2_APP_VERSION__ == 发行版本号
+    // （否则 build 现算的 stamp 可能跨一分钟，npm 版本与运行时 app_version 又对不上）。
+    const env = {
+        ...process.env,
+        DIY2_BUILD_STAMP: tagStamp,
+        DIY2_BUILD_COMMIT: commit,
+        DIY2_BUILD_DIRTY: 'false',
+        DIY_PUBLISH_VERSION_OVERRIDES: JSON.stringify(Object.fromEntries(versions)),
+    };
     if (!skipBuild) {
         if (targets.some((t) => t.kind === 'lib')) {
             runCmd('node', ['scripts/gen-tsconfig-build-all.mjs'], env);
@@ -432,14 +464,14 @@ function canary({ only, all, dryRun, skipBuild, id }) {
     for (const t of targets) {
         const args =
             t.kind === 'app'
-                ? ['scripts/npm-publish-app.mjs', t.dir, '--tag', 'canary', '--version', versions.get(t.name)]
-                : ['scripts/npm-publish.mjs', t.dir, '--tag', 'canary', '--version', versions.get(t.name)];
+                ? ['scripts/npm-publish-app.mjs', t.dir, '--tag', 'dev', '--version', versions.get(t.name)]
+                : ['scripts/npm-publish.mjs', t.dir, '--tag', 'dev', '--version', versions.get(t.name)];
         if (dryRun) args.push('--dry-run');
         runCmd('node', args, env);
     }
     const appNames = targets.filter((t) => t.kind === 'app').map((t) => t.name);
-    console.log(`\n✓ canary 完成：${targets.length} 个包 → dist-tag canary`);
-    for (const name of appNames) console.log(`  其他机器测试：npm i -g ${name}@canary`);
+    console.log(`\n✓ dev 测试包完成：${targets.length} 个包 → dist-tag dev`);
+    for (const name of appNames) console.log(`  其他机器测试：npm i -g ${name}@dev`);
 }
 
 // ── 自检 ────────────────────────────────────────────────────────────────────
@@ -464,15 +496,23 @@ function selfTest() {
     bumpLock(lock, ['pkgs.ts/a', 'nope/z'], new Map([['pkgs.ts/a', '0.1.1'], ['nope/z', '9.9.9']]));
     eq(lock.packages['pkgs.ts/a'].version, '0.1.1', 'lock 条目跟随');
     eq(lock.packages['nope/z'], undefined, 'lock 里没有的目录不凭空造');
-    eq(canaryVersion('0.1.2', 'abc1234'), '0.1.2-canary.abc1234', 'canary 版本号');
-    eq(canaryVersion('0.0.4', '20261223-1'), '0.0.4-canary.20261223-1', 'canary 标识可含连字符');
+    eq(devBuildVersion('0.0.4', '202612250900', '7fde98b70'), '0.0.4-dev.202612250900.7fde98b70', 'dev 构建身份版本串');
+    eq(devBuildVersion('0.0.5-next.0', '202612250900', 'abc1234'), '0.0.5-dev.202612250900.abc1234', 'base 带预发布后缀取核心三段');
+    eq(currentUtcStamp(new Date('2026-12-25T09:00:30Z')), '202612250900', 'UTC stamp 格式');
     let threw = false;
     try {
-        canaryVersion('0.1.2', 'bad id');
+        devBuildVersion('0.0.4', '2026-12-25', 'abc1234');
     } catch {
         threw = true;
     }
-    eq(threw, true, 'canary 标识非法要报错');
+    eq(threw, true, 'stamp 非法要报错');
+    threw = false;
+    try {
+        devBuildVersion('0.0.4', '202612250900', 'XYZ');
+    } catch {
+        threw = true;
+    }
+    eq(threw, true, 'commit 非法要报错');
     eq(
         matchPackageDirs(
             ['pkgs.ts/app/diy2-runtime/src/a.ts', 'docs/x.md', 'pkgs.ts/app/diy/src/index.ts'],
@@ -486,7 +526,7 @@ function selfTest() {
         '"workspaces": {\n  "pkgs.ts/a": {\n    "name": "@diy-agent/a",\n    "version": "0.1.1",\n  },\n}',
         'bun.lock 的 workspace version 跟着改',
     );
-    console.log('✓ release.mjs 自检通过（18 例）');
+    console.log('✓ release.mjs 自检通过（21 例）');
 }
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
@@ -514,8 +554,9 @@ const USAGE = `用法：./sha.sh release <子命令>
                                             + 把 lock 的 workspace 版本对齐；输出提成 Version Packages PR
   sync-lock [--dry-run]                     只把各包 package.json 版本号同步进 package-lock/bun.lock + sync 印记
   bump patch|minor|major [--only a,b] [--set 包=版本] [--dry-run]   手工改版本（紧急用；日常用 version）
-  canary [--only a,b] [--all] [--id <标识>] [--dry-run] [--skip-build]
-                                            手动发 canary 测试版到 dist-tag canary（不占 latest）
+  dev [--only a,b] [--all] [--stamp <UTC YYYYMMDDHHmm>] [--dry-run] [--skip-build]
+                                            手动发 dev 测试包：版本 = dev 构建身份
+                                            base 核心三段 + -dev.<stamp>.<sha> → dist-tag dev（不占 latest）
   self-test                                 纯逻辑自检`;
 
 try {
@@ -528,9 +569,11 @@ try {
         const kind = argv[1];
         if (!['patch', 'minor', 'major'].includes(kind)) throw new Error('用法：release bump patch|minor|major');
         bump(kind, { only, sets, dryRun });
-    } else if (cmd === 'canary') {
-        const id = valuesOf('id')[0];
-        canary({ only, all: argv.includes('--all'), dryRun, skipBuild: argv.includes('--skip-build'), id });
+    } else if (cmd === 'dev' || cmd === 'canary') {
+        if (cmd === 'canary') console.warn('⚠ `release canary` 已改名 `release dev`（版本串 = dev 构建身份，dist-tag = dev）；别名为过渡保留');
+        if (valuesOf('id').length) throw new Error('`--id` 已废弃：dev 版本串用 UTC stamp + HEAD 短 sha，换时刻用 `--stamp <UTC YYYYMMDDHHmm>`');
+        const stamp = valuesOf('stamp')[0];
+        dev({ only, all: argv.includes('--all'), dryRun, skipBuild: argv.includes('--skip-build'), stamp });
     } else {
         console.error(USAGE);
         process.exit(2);

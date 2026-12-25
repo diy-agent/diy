@@ -37,7 +37,7 @@ export function publishDir(dir, { dryRun = false, tag } = {}) {
     // 预发布版本（changesets pre 模式 / next）缺省发 `next` —— 不能默默把 latest 打走
     // （`npm publish` 不传 --tag 就指 latest；`0.1.3-next.0` 会把 `npm i pkg` 的人拉去预发布版）。
     const effectiveTag = tag ?? (manifest.version.includes('-') ? 'next' : undefined);
-    const shouldTag = !dryRun && effectiveTag !== 'canary';
+    const shouldTag = !dryRun && effectiveTag !== 'dev' && effectiveTag !== 'canary';
     if (alreadyPublished(manifest.name, manifest.version)) {
         console.log(`= ${manifest.name}@${manifest.version} 已在 registry 上，跳过（npm 不允许重发同版本）`);
         if (shouldTag) tagPublished(manifest);
@@ -109,7 +109,7 @@ function alreadyPublished(name, version) {
 }
 
 /**
- * 发行版本覆盖（canary 等预发布用）：env `DIY_PUBLISH_VERSION_OVERRIDES` = JSON 对象（包名 → 版本）。
+ * 发行版本覆盖（dev 测试包等预发布用）：env `DIY_PUBLISH_VERSION_OVERRIDES` = JSON 对象（包名 → 版本）。
  * 只影响发行物：仓内 package.json 不改；内部依赖范围按覆盖后的版本重写（`^<覆盖版本>`）。
  * @returns {Map<string, string>} 包名 → 覆盖版本
  */
@@ -165,7 +165,7 @@ export function resolveInternalDeps(deps, versions) {
         if (!wildcard && range !== `^${local.version}` && range !== local.version) {
             console.log(`  · ${name}: 仓内写的是 ${range}，按仓内版本改成 ^${local.version}`);
         }
-        // 预发布版本（canary / next 等含 `-`）必须精确 pin：`^0.0.4-canary.x` 包含更高的正式版 0.0.4，
+        // 预发布版本（dev / next 等含 `-`）必须精确 pin：`^0.0.4-dev.x` 包含更高的正式版 0.0.4，
         // 安装时会挑到正式版而不是预发布版
         out[name] = local.version.includes('-') ? local.version : `^${local.version}`;
     }
