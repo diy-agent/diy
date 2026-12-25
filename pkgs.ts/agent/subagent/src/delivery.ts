@@ -33,7 +33,7 @@ export interface SubagentDeliveryDeps {
 export interface SubagentDelivery {
     /** 造一条消息（不投递、不进流水） */
     compose(input: SubagentComposeInput): SubagentMessage;
-    /** 投递一条消息；first=true 表示「开子时的首条任务说明」。失败抛 SubagentError('adapter-failed') */
+    /** 投递一条消息；first=true 表示「开子时的首条任务说明」。失败抛 SubagentError('adapter-failed')，message 只带底层原因（前缀由调用方加） */
     deliver(message: SubagentMessage, options?: { first?: boolean }): Promise<void>;
     /** compose + deliver；投递成功才进流水 */
     send(input: SubagentComposeInput, options?: { first?: boolean }): Promise<SubagentMessage>;
@@ -75,7 +75,7 @@ export function createSubagentDelivery(deps: SubagentDeliveryDeps): SubagentDeli
         try {
             await deps.adapter.deliver({ message, first: options?.first === true });
         } catch (cause) {
-            throw new SubagentError('adapter-failed', `消息投递失败：${detailOf(cause)}`);
+            throw new SubagentError('adapter-failed', detailOf(cause));
         }
         record(message);
     };

@@ -92,7 +92,7 @@ describe('createSubagentDelivery', () => {
         const error = await delivery.deliver(message, { first: true }).catch((e: unknown) => e);
         expect(error).toBeInstanceOf(SubagentError);
         expect((error as SubagentError).code).toBe('adapter-failed');
-        expect((error as SubagentError).message).toContain('通道断了');
+        expect((error as SubagentError).message).toBe('通道断了');
         expect(delivery.messages()).toEqual([]);
     });
 

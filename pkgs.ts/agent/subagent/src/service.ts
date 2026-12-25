@@ -239,13 +239,17 @@ export function createSubagentService(deps: SubagentServiceDeps): SubagentRuntim
             if (deps.policy?.allowSend !== undefined) {
                 decide(await deps.policy.allowSend(request, { from, to }), '发消息');
             }
-            const message = await delivery.send({
-                fromId: from.id,
-                toId: to.id,
-                text: request.text,
-                ...(request.replyTo === undefined ? {} : { replyTo: request.replyTo }),
-                ...(request.meta === undefined ? {} : { meta: request.meta }),
-            });
+            const message = await delivery
+                .send({
+                    fromId: from.id,
+                    toId: to.id,
+                    text: request.text,
+                    ...(request.replyTo === undefined ? {} : { replyTo: request.replyTo }),
+                    ...(request.meta === undefined ? {} : { meta: request.meta }),
+                })
+                .catch((cause: unknown) => {
+                    throw new SubagentError('adapter-failed', `消息投递失败：${detailOf(cause)}`);
+                });
             await emit('message', to, { message });
             return { messageId: message.id, toId: to.id };
         },
@@ -320,6 +324,9 @@ export function createSubagentService(deps: SubagentServiceDeps): SubagentRuntim
                 if (timeoutMs !== undefined) {
                     waiter.timer = setTimeout(() => {
                         removeWaiter(id, waiter);
+                        if (waiter.onAbort !== undefined && signal !== undefined) {
+                            signal.removeEventListener('abort', waiter.onAbort);
+                        }
                         resolve({ timedOut: true, state: records.get(id)?.state ?? 'starting' });
                     }, timeoutMs);
                 }

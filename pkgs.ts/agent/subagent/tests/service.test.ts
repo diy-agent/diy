@@ -1,5 +1,6 @@
 // service.test.ts —— 子 agent 基础模块：树身份 / 生命周期 / 消息 / 结算等待 / 事件（纯内存 adapter，无宿主）。
 
+import { getEventListeners } from 'node:events';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -216,7 +217,7 @@ describe('start', () => {
 
         const error = await errorOf(service.start({ parentId: 'root', prompt: 'p' }));
         expect(error.code).toBe('adapter-failed');
-        expect(error.message).toContain('通道断了');
+        expect(error.message).toBe('首条消息投递失败：通道断了');
         expect(service.get('child-1')?.state).toBe('failed');
         expect(events.map((e) => e.kind)).toEqual(['created', 'failed']);
         expect(events[1]?.reason).toContain('通道断了');
@@ -308,6 +309,7 @@ describe('send', () => {
         service.on((e) => events.push(e));
         const error = await errorOf(service.send({ fromId: child.childId, to: 'root', text: 'x' }));
         expect(error.code).toBe('adapter-failed');
+        expect(error.message).toBe('消息投递失败：断了');
         expect(events).toEqual([]);
         expect(service.messages()).toHaveLength(1);
     });
@@ -413,8 +415,34 @@ describe('waitSettled', () => {
         const child = await service.start({ parentId: 'root', prompt: 'go' });
         const controller = new AbortController();
         const waited = service.waitSettled({ id: child.childId, timeoutMs: 10_000, signal: controller.signal });
+        expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
         controller.abort();
         await expect(waited).resolves.toEqual({ timedOut: true, state: 'running' });
+        expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+    });
+
+    it('超时后再 abort：监听器不残留、不抛错、不改变已返回的结果', async () => {
+        const { service } = setup();
+        const child = await service.start({ parentId: 'root', prompt: 'go' });
+        const controller = new AbortController();
+        const waited = await service.waitSettled({ id: child.childId, timeoutMs: 1, signal: controller.signal });
+        expect(waited).toEqual({ timedOut: true, state: 'running' });
+        expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+        expect(() => {
+            controller.abort();
+        }).not.toThrow();
+        expect(service.get(child.childId)?.state).toBe('running');
+    });
+
+    it('被结算唤醒后同样摘掉 abort 监听', async () => {
+        const { service } = setup();
+        const child = await service.start({ parentId: 'root', prompt: 'go' });
+        const controller = new AbortController();
+        const waited = service.waitSettled({ id: child.childId, timeoutMs: 10_000, signal: controller.signal });
+        expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
+        await service.settle({ id: child.childId, outcome: { status: 'completed' } });
+        await expect(waited).resolves.toEqual({ timedOut: false, state: 'settled' });
+        expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
     });
 
     it('未知 id → not-found', async () => {
