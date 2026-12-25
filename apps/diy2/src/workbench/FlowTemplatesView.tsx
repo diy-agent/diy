@@ -931,6 +931,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                                 }`}
                                             >
                                                 {flow.name}
+                                                {flow.archived === true ? '（已归档）' : ''}
                                             </button>
                                         );
                                     })}

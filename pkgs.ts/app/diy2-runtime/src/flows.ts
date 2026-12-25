@@ -469,13 +469,14 @@ export async function resetWorkSpec(home: string, id: string): Promise<FlowCatal
 export async function archiveFlow(home: string, id: string, archived = true): Promise<FlowCatalog> {
     const { catalog } = await readFlowCatalog(home);
     if (!catalog.flows.some((flow) => flow.id === id)) fail(`没有这个工作流：${id}`, 'flows/not-found');
-    const flows = catalog.flows.map((flow) => (flow.id === id ? { ...flow, ...(archived ? { archived: true } : {}) } : flow));
-    const cleaned = flows.map((flow) => {
-        if (flow.archived !== undefined) return flow;
-        const { archived: _archived, ...rest } = flow;
+    // 取消归档必须真的把 archived 键摘掉（此前写成「展开原对象」→ archived:true 原样留下，取消归档不生效）
+    const flows = catalog.flows.map((flow) => {
+        if (flow.id !== id) return flow;
+        if (archived) return { ...flow, archived: true };
+        const { archived: _removed, ...rest } = flow;
         return rest;
     });
-    const nextCatalog: FlowCatalog = { ...catalog, flows: cleaned };
+    const nextCatalog: FlowCatalog = { ...catalog, flows };
     await writeFlowCatalog(home, nextCatalog);
     return nextCatalog;
 }
@@ -510,6 +511,8 @@ export interface FlowSourceFile {
 
 /** 配置页「源码」视图：实际落盘文件的原文（v3 布局的几类文件，按路径排序） */
 export async function readFlowSource(home: string): Promise<FlowSourceFile[]> {
+    // 先确保默认目录已落盘（首次打开配置页源码视图时也能看到真实文件，而不是空列表）
+    await readFlowCatalog(home);
     const root = join(home, FLOW_DIR);
     const files: FlowSourceFile[] = [];
     const add = async (rel: string): Promise<void> => {

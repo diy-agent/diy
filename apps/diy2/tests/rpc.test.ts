@@ -627,6 +627,30 @@ describe('任务级工作流（tasks.update flowId）', () => {
             transport.close();
         }
     });
+
+    it('归档的流不能再被任务选；取消归档真正生效后可再选', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            await binding.invoke('diy2.flows.archiveFlow', { input: { id: 'dev' } });
+            await expect(
+                binding.invoke('diy2.tasks.update', { input: { id: 'task:t-001', flowId: 'dev' } }),
+            ).rejects.toThrow('已归档');
+
+            // 取消归档后：流回到可选（archived 真被摘掉，不是仍标已归档）
+            const restored = await binding.invoke<unknown, { flows: Array<{ id: string; archived?: boolean }> }>(
+                'diy2.flows.unarchiveFlow',
+                { input: { id: 'dev' } },
+            );
+            expect(restored.flows.find((flow) => flow.id === 'dev')?.archived).toBeUndefined();
+            const task = await binding.invoke<unknown, { flowId?: string | null }>('diy2.tasks.update', {
+                input: { id: 'task:t-001', flowId: 'dev' },
+            });
+            expect(task.flowId).toBe('dev');
+        } finally {
+            transport.close();
+        }
+    });
 });
 
 describe('附件：字节进 / 字节出', () => {
