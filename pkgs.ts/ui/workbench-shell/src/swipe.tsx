@@ -193,31 +193,37 @@ export function useSwipeFolds({
             if (container === null) return;
             for (const geom of gesture.lanes) {
                 const width = widthAt(geom, x);
-                let el = findLaneEl(geom.selector);
-                if (el === null) {
-                    // 收起态（bar 模式）不渲染元素：往展开方向拉时乐观打开它。
-                    // 用 flushSync 同步提交、同一帧就拿到元素并写宽度 —— 否则新挂载的栏会先以
-                    // 展开全宽画一帧（把中心挤走），下一帧才被压回手势宽度 → 闪一下。
-                    if (width > geom.cw + 0.5) {
-                        const lane = lanesRef.current.find((item) => item.id === geom.id);
-                        if (lane !== undefined && !lane.open) flushSync(() => lane.onOpenChange(true));
-                        el = findLaneEl(geom.selector);
-                    }
-                    if (el === null) continue;
+                // 展开方向：宽度一超过收起宽就乐观打开（不管元素在不在 —— nav 常驻 rail、strip
+                // 折叠条也是常驻元素）。只在 el 不存在时才开的话，这些栏会一直到吸附完成
+                // 才切展开内容 → 看起来「展开了但半秒后才刷新」。
+                // flushSync 同步提交：新挂载的 bar 栏同一帧就写宽度，不会先画一帧全宽。
+                if (width > geom.cw + 0.5) {
+                    const lane = lanesRef.current.find((item) => item.id === geom.id);
+                    if (lane !== undefined && !lane.open) flushSync(() => lane.onOpenChange(true));
                 }
-                const saved = gesture.saved.find((item) => item.el === el);
-                if (saved === undefined) {
-                    gesture.saved.push({ el, prev: readLaneStyle(el), last: readLaneStyle(el) });
-                }
-                const entry = gesture.saved.find((item) => item.el === el)!;
+                const el = findLaneEl(geom.selector);
+                if (el === null) continue;
+                if (width <= geom.cw && geom.start <= geom.cw) continue;
+                let entry = gesture.saved.find((item) => item.el === el);
                 const w = `${width.toFixed(1)}px`;
                 const full = `${geom.full.toFixed(1)}px`;
+                // 自定义属性是继承的：每帧重写会 invalidation 整棵子树样式；只在首次写入。
+                // min-width 也不变（恒为 '0'），同首次写。
+                if (entry === undefined) {
+                    const prev = readLaneStyle(el);
+                    el.style.minWidth = '0';
+                    el.style.setProperty('--wb-lane-full', full);
+                    entry = {
+                        el,
+                        prev,
+                        last: { ...prev, width: w, maxWidth: w, flex: `0 0 ${w}`, minWidth: '0', fullVar: full },
+                    };
+                    gesture.saved.push(entry);
+                }
                 el.style.flex = `0 0 ${w}`;
                 el.style.width = w;
                 el.style.maxWidth = w;
-                el.style.minWidth = '0';
-                el.style.setProperty('--wb-lane-full', full);
-                entry.last = { flex: `0 0 ${w}`, width: w, maxWidth: w, minWidth: '0', fullVar: full };
+                entry.last = { ...entry.last, flex: `0 0 ${w}`, width: w, maxWidth: w };
             }
             void container;
         },
@@ -438,7 +444,11 @@ export function useSwipeFolds({
             if (lanesRef.current.length === 0) return;
             // 只认横向手势（触控板双指左右滑）；竖滑仍归页面滚动
             if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.15) return;
-            if (blockedByTarget(event.target, container)) return;
+            // blockedByTarget 要读 scrollWidth/clientWidth（强制同步布局）。手势开始后
+            // 每帧再查一次会在长对话上每个 wheel 事件都强制一次 layout → 掉帧。
+            // 只在「还没开始手势」时判一次（手势中已经 preventDefault 了）。
+            let gesture = activeRef.current;
+            if (gesture === null && blockedByTarget(event.target, container)) return;
             if (event.cancelable) event.preventDefault();
 
             // 正在吸附时被手指打断：停掉弹簧，按当前 x 接着滑（同一份快照）
@@ -446,7 +456,6 @@ export function useSwipeFolds({
                 animRef.current.stop();
                 animRef.current = null;
             }
-            let gesture = activeRef.current;
             if (gesture === null) {
                 gesture = beginGesture();
                 gesture.x = 0;
