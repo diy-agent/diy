@@ -5,6 +5,7 @@
 
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -690,6 +691,17 @@ describe('任务级工作流（tasks.update flowId）', () => {
             await expect(
                 binding.invoke('diy2.batches.restore', { input: { id: 'task:t-001', batch: accepted.batch.id } }),
             ).rejects.toThrow('已经验收收口');
+
+            // 旧数据：closed 但 closed_reason = null（迁移前收的批）→ 保守按已收口，也不能恢复
+            const db = new DatabaseSync(join(home, 'diy2.db'));
+            db.prepare("UPDATE work_batches SET closed_reason = NULL WHERE task_id = ? AND id = ?").run(
+                'task:t-001',
+                accepted.batch.id,
+            );
+            db.close();
+            await expect(
+                binding.invoke('diy2.batches.restore', { input: { id: 'task:t-001', batch: accepted.batch.id } }),
+            ).rejects.toThrow('旧的已收批');
         } finally {
             transport.close();
         }

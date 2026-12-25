@@ -53,6 +53,12 @@ export const migration: Migration = {
             if (rt.hasTable('work_batches') && !rt.columns('work_batches').has('closed_reason')) {
                 rt.db.exec('ALTER TABLE work_batches ADD COLUMN closed_reason TEXT');
             }
+            // 旧 closed 批分不清验收 / 取消 → 保守按 accept 回填（不可 restore）
+            if (rt.hasTable('work_batches') && rt.columns('work_batches').has('closed_reason')) {
+                rt.db.exec(
+                    "UPDATE work_batches SET closed_reason = 'accept' WHERE closed_at IS NOT NULL AND closed_reason IS NULL",
+                );
+            }
             rt.db.exec(`
                 CREATE TABLE IF NOT EXISTS work_flow_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
