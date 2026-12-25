@@ -226,6 +226,18 @@ describe('其他第一批单元的策略（u34 dev）', () => {
             items: [{ op: 'updated', path: 'requirements', value: { counts: next.counts } }],
         });
     });
+
+    it('字段消失写成 null（JSON.stringify 不丢）：requirements.hint 没了 → value.hint = null', () => {
+        const policy = requirementsChangePolicy();
+        const prev = { counts: { open: 1, done: 0, closed: 0 }, hint: '账本空' };
+        const next = { counts: { open: 1, done: 0, closed: 0 } };
+        const res = policy({ path: 'requirements', root: 'requirements', kind: 'update', prev, next });
+        expect(res).toEqual({
+            via: 'updates',
+            items: [{ op: 'updated', path: 'requirements', value: { hint: null } }],
+        });
+        expect(JSON.parse(JSON.stringify(res))).toEqual(res);
+    });
 });
 
 describe('第二批单元的策略（u35）', () => {
