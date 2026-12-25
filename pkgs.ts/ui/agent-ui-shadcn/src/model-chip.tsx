@@ -17,8 +17,10 @@ import type { ModelSelectOption } from './model-table';
 
 // ui-token-ok: 与 entity-chat 原 BotConfigChip 字号一致（10px 小 chip）
 const CHIP_TEXT = 'text-[10px]';
-// ui-token-ok: 与 entity-chat 原 BotConfigChip 宽度一致（240px 截断）
-const CHIP_MAX_W = 'max-w-[240px]';
+// ui-token-ok: 模型名按「前 8 后 8」中间隐藏，宽度上限留 8px 余量给角标（u74）
+const CHIP_MAX_W = 'max-w-[160px]';
+// u74：模型名太长 —— 前 8 后 8 字符、中间省略（而不是 32 字符宽截断）
+const MODEL_LABEL_MAX = 17;
 // ui-token-ok: 与 entity-chat 原 BotConfigChip 错误文案宽度一致（120px）
 const ERR_MAX_W = 'max-w-[120px]';
 // ui-token-ok: 与 entity-chat 原 BotConfigChip effort 提示字号一致（11px）
@@ -195,15 +197,20 @@ export function ModelConfigChip(props: ModelConfigChipProps): ReactNode {
     } = props;
     const [modelOpen, setModelOpen] = React.useState(false);
     const effortLabel = effort === '' ? '缺省' : effort;
-    const effortBadge =
-        effort === '' ? null : (
-            <span
-                data-effort-badge
-                className={`pointer-events-none absolute -top-1.5 -right-1.5 rounded-sm bg-primary px-0.5 font-mono ${CHIP_TEXT} leading-tight text-primary-foreground`}
-            >
-                {effortLabel}
-            </span>
-        );
+    // u74：缺省也要有角标（否则第一层按钮上看不出 effort 状态）；缺省用淡色，设了值用主色
+    const effortBadge = (
+        <span
+            data-effort-badge
+            data-effort-default={effort === '' ? 'true' : undefined}
+            className={`pointer-events-none absolute -top-1.5 -right-1.5 rounded-sm px-0.5 font-mono ${CHIP_TEXT} leading-tight ${
+                effort === ''
+                    ? 'bg-muted text-muted-foreground'
+                    : 'bg-primary text-primary-foreground'
+            }`}
+        >
+            {effortLabel}
+        </span>
+    );
     const effortSection = (
         <div className="rounded-xl border border-border bg-muted/30 p-3" data-effort-config>
             <div className="flex items-center justify-between gap-2">
@@ -230,7 +237,7 @@ export function ModelConfigChip(props: ModelConfigChipProps): ReactNode {
                     title={`${modelTitle ?? `模型：${modelLabel} · 点击直接选`} · 推理强度：${effortLabel}`}
                     className={`relative flex ${CHIP_MAX_W} items-center rounded-md border px-1.5 py-0.5 font-mono ${CHIP_TEXT} text-muted-foreground hover:bg-muted`}
                 >
-                    <span className="truncate">{middleTruncate(modelLabel, 32)}</span>
+                    <span className="truncate">{middleTruncate(modelLabel, MODEL_LABEL_MAX)}</span>
                     {effortBadge}
                 </button>
                 {error === undefined ? null : (

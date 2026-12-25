@@ -46,7 +46,8 @@ describe('EdgeHandle', () => {
         expect(button.getAttribute('aria-label')).toBe('展开侧栏');
         // 缺省垂直居中（null 当 0 会被当成顶部 —— 牛角尖回归网）
         expect(button.style.top).toBe('calc(50% - 24px)');
-        expect(button.className).toContain('opacity-20');
+        expect(button.className).toContain('opacity-60');
+        expect(button.className).toContain('bg-sidebar-accent');
         // u73：更窄（12px）且箭头图标跟着收小
         expect(button.style.width).toBe('12px');
         expect(button.className).toContain('group-hover:opacity-100');

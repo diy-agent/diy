@@ -3,7 +3,9 @@
 // 两侧侧栏（左导航 / 右黏合助手）共用一份：
 //   · 位置：贴侧栏内侧边缘、竖直方向默认居中；按住可沿边缘上下拖拉移动（记 localStorage，按高度比例存）；
 //   · 点击：展开 / 缩回（不拖时算点击，拖过 3px 算移动、不触发切换）；
-//   · 透明度：默认很淡（opacity-20，不遮挡底下图标），鼠标靠近（hover 所在侧栏 / 把手本身）时变不透明；
+//   · 透明度：默认 60%（淡而不隐形，不遮挡底下图标），鼠标靠近（hover 所在侧栏 / 把手本身）时变不透明；
+//   · 颜色（u76）：用侧栏 surface token（bg-sidebar-accent / border-sidebar-ring / text-sidebar-foreground），
+//     不用 bg-popover —— 在暗色下 popover 与 sidebar 几乎同色。 
 //   · 形状（u71）：不是一根细条 —— 圆角小牌 + 箭头（收缩/展开时箭头方向翻转），
 //     用伸缩箭头隐喻表示「点了会把侧栏往哪边收 / 展开」。
 
@@ -142,7 +144,7 @@ export function EdgeHandle({
             aria-expanded={expanded}
             data-edge-handle={side}
             className={cn(
-                'absolute top-0 z-40 flex items-center justify-center rounded-full border border-border bg-popover text-muted-foreground shadow-sm opacity-20 transition-opacity hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100',
+                'absolute top-0 z-40 flex items-center justify-center rounded-full border border-sidebar-ring bg-sidebar-accent text-sidebar-foreground shadow-sm opacity-60 transition-opacity hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100',
                 dragging ? 'cursor-grabbing opacity-100' : 'cursor-grab',
                 side === 'left' ? 'right-0' : 'left-0',
                 className,

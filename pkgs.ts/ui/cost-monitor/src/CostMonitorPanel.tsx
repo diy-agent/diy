@@ -334,7 +334,7 @@ export function CostMonitorPanel({
     };
 
     return (
-        <div className={cn('flex h-full min-h-0 flex-col bg-background text-foreground', className)} data-testid="cost-monitor">
+        <div className={cn('flex h-full min-h-0 w-full min-w-0 flex-1 flex-col bg-background text-foreground', className)} data-testid="cost-monitor">
             {/* 标题 + 两档切换 */}
             <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
                 <h2 className="text-sm font-medium">花费分析</h2>

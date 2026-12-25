@@ -58,9 +58,31 @@ describe('u66 模型 + effort 合成一枚 chip', () => {
         expect(buttons[0]?.getAttribute('title')).toContain('推理强度：high');
     });
 
-    it('effort 缺省时没有角标', () => {
+    it('u74：effort 缺省时角标显示「缺省」（淡色），不是消失', () => {
         render('');
-        expect(container.querySelector('[data-effort-badge]')).toBeNull();
+        const badge = container.querySelector('[data-effort-badge]');
+        expect(badge?.textContent).toBe('缺省');
+        expect(badge?.getAttribute('data-effort-default')).toBe('true');
+        expect(badge?.className).toContain('bg-muted');
+    });
+
+    it('u74：模型名过长时前 8 后 8 字符、中间省略', () => {
+        act(() => {
+            root.render(
+                <ModelConfigChip
+                    modelValue="main@tencent-tokenhub/deepseek-v4.1-flash-economy"
+                    modelLabel="main@tencent-tokenhub/deepseek-v4.1-flash-economy"
+                    effort="high"
+                    efforts={['low', 'high']}
+                    options={[]}
+                    onPickModel={() => {}}
+                    onChangeEffort={() => {}}
+                />,
+            );
+        });
+        const text = container.querySelector('button span')?.textContent ?? '';
+        expect(text).toBe('main@ten…-economy');
+        expect(text.length).toBe(17);
     });
 
     it('点开模型 chip，推理强度配置在面板里', async () => {
