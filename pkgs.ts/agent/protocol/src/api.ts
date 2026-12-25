@@ -106,8 +106,9 @@ export const tasksApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 父任务按需创建子任务（持久化子 agent，lab 骨架）：建子任务 + 在子任务账本里落派活批
+         * 父任务按需创建子任务（兼容薄壳）：建子任务 + 在子任务账本里落派活批
          * （requirements 有序）+ 挂父→子委派边（work_links kind='delegates'）。
+         * 轻量委派走 `delegation.delegate`（不建子批）；这里保留旧语义供兼容。
          */
         spawn: RpcSchema.unary({
             input: {
@@ -1314,7 +1315,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'history.messages': '拉回发给 LLM 的消息历史：按房间 + 最近 N 轮直接回可读消息文本（user / assistant 正文；include 加 reasoning / tools / deltas）',
     'history.timeline': '压缩/老历史找回的第一个调用口：两档预算（tier1 房间主时间线：user 发言 + agent 结论 + notice，工具/思考折成 steps-index 带 ref，缺省 30K token；tier2 向前更早的 user 发言，缺省 10K）',
     // —— 委派（批 25 / P0-2）——
-    'delegation.delegate': '父任务幂等派一个子任务（唯一键 parentTaskId + requestId；落 work_delegations + 派活批 + delegates 边；子默认自动开工）',
+    'delegation.delegate': '父任务幂等派一个子任务（唯一键 parentTaskId + requestId；落 work_delegations + delegates 边；轻量委派不建子批 / 子需求；子默认自动开工）',
     'delegation.list': '查委派记录（按父 / 子任务筛；含状态 / attempt / 绑定关系）',
     'delegation.inbox': '父任务的回执 inbox（请审 / 阻塞 / 结算 / 合入；按 delegationId 或 sinceSeq 筛；也含父指令事件）',
     'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',
@@ -2140,10 +2141,12 @@ export const delegationApi = RpcSchema.group({
                 parentRequirementId: Id.optional().describe('父需求 id'),
                 requestId: z.string().min(1).describe('幂等派活键（同一父任务 + requestId 只会有一个子）'),
                 title: z.string().min(1).describe('子任务标题'),
-                requirements: z.array(z.string().min(1)).min(1).describe('派给子任务的交付需求（每条一条）'),
-                prompt: z.string().optional().describe('给子的首条任务说明（缺省按标题 / 需求自动拼）'),
-                batchTitle: z.string().min(1).optional().describe('派活批的一句话（缺省用子任务标题）'),
-                plan: z.string().optional().describe('派活约束 / 验收场景（写进子任务批的 plan）'),
+                requirements: z
+                    .array(z.string().min(1))
+                    .optional()
+                    .describe('交付需求（可选：轻量委派不建子批 / 子需求，仅写进首条消息说明；不给就只按标题 + plan）'),
+                prompt: z.string().optional().describe('给子的首条任务说明（缺省按标题 / 需求 / plan 自动拼）'),
+                plan: z.string().optional().describe('派活约束 / 验收场景（写进首条消息说明）'),
                 autoStart: z.boolean().optional().describe('子自动开工（缺省 true）'),
             },
             output: Any,

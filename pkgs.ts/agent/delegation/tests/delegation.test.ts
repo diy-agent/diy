@@ -111,6 +111,7 @@ function memoryStore(): DelegationStorePort & { rows: DelegationRow[]; events: D
 interface Spawned {
     childId: string;
     parentId: string;
+    meta?: Readonly<Record<string, unknown>>;
 }
 
 function makeAdapter(store: DelegationStorePort): {
@@ -129,12 +130,12 @@ function makeAdapter(store: DelegationStorePort): {
             const id = `child-${String(seq)}`;
             const meta = request.meta ?? {};
             const delegationId = String(meta['delegationId'] ?? '');
-            spawned.push({ childId: id, parentId: parent.id });
+            spawned.push({ childId: id, parentId: parent.id, meta });
             armed.push({ delegationId });
-            // 模拟组合根适配器回写 work_delegations（childTaskId / active）
+            // 模拟组合根适配器回写 work_delegations（childTaskId / active；只有 withBatch 才建子批）
             await store.updateDelegation(delegationId, {
                 childTaskId: id,
-                childBatchId: `batch-${String(seq)}`,
+                childBatchId: meta['withBatch'] === true ? `batch-${String(seq)}` : null,
                 status: 'active',
             });
             return { id };
@@ -205,7 +206,8 @@ describe('委派 delegate（幂等 + 绑定）', () => {
         });
         expect(first.created).toBe(true);
         expect(first.childTaskId).toBe('child-1');
-        expect(first.childBatchId).toBe('batch-1');
+        // 轻量委派（缺省）：不建子批，child_batch_id 留空
+        expect(first.childBatchId).toBeNull();
         expect(recorder.spawned).toHaveLength(1);
 
         const second = await service.delegate({
@@ -221,6 +223,38 @@ describe('委派 delegate（幂等 + 绑定）', () => {
         expect(recorder.spawned).toHaveLength(1);
         expect(store.rows[0]?.parentRequirementId).toBe('u1');
         expect(store.rows[0]?.status).toBe('active');
+    });
+
+    it('轻量委派（不传 requirements / 不建子批）：meta 带空需求与 withBatch=false，结果无子批', async () => {
+        const { service, recorder } = setup();
+        const result = await service.delegate({
+            parentTaskId: 'task:p',
+            requestId: 'req-light',
+            title: '轻量子任务',
+            prompt: '按标题做',
+        });
+        expect(result.created).toBe(true);
+        expect(result.childTaskId).toBe('child-1');
+        expect(result.childBatchId).toBeNull();
+        expect(recorder.spawned[0]?.meta).toMatchObject({
+            title: '轻量子任务',
+            requirements: [],
+            withBatch: false,
+        });
+    });
+
+    it('兼容旧语义（withBatch=true，tasks.spawn）：适配器建子批并回写 childBatchId', async () => {
+        const { service, recorder } = setup();
+        const result = await service.delegate({
+            parentTaskId: 'task:p',
+            requestId: 'req-batch',
+            title: '旧语义子任务',
+            prompt: 'go',
+            requirements: ['a'],
+            withBatch: true,
+        });
+        expect(result.childBatchId).toBe('batch-1');
+        expect(recorder.spawned[0]?.meta).toMatchObject({ requirements: ['a'], withBatch: true });
     });
 
     it('策略拒绝（父子深度超限）→ delegate 抛出，委派记录标 failed 且不留子', async () => {
@@ -290,7 +324,7 @@ describe('上下文贡献 / 目标解析 / 策略 allowSend', () => {
 
         const parentExt = context.taskExtensions('task:p');
         expect(parentExt?.['children']).toEqual([
-            { taskId: 'child-1', batchId: 'batch-1', requirementId: 'u1', status: 'active', attempt: 1 },
+            { taskId: 'child-1', batchId: null, requirementId: 'u1', status: 'active', attempt: 1 },
         ]);
         expect(context.taskExtensions('unrelated')).toBeUndefined();
     });

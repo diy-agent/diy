@@ -1,7 +1,7 @@
 // subagent-adapter.ts —— 组合根适配：把 @diy-agent/subagent 的宿主端口接到 diy2 的
 // 「任务 = 房间 = bot」实现上（建子任务 / 投消息 / 停子）。
 //
-// 这里只做翻译（SubagentStartRequest → 建任务 + 批 + 需求 + delegates 边），不含业务判断：
+// 这里只做翻译（SubagentStartRequest → 建任务 + delegates 边；withBatch 时才额外建派活批 + 子需求），不含业务判断：
 // 策略（allowStart / allowSend）在 @diy-agent/delegation；房间与 BotRuntime 细节留在 app.ts
 // 注入的回调里（本文件不 import app.ts，避免互相纠缠）。
 import type { SubagentAdapter, SubagentStartRequest } from '@diy-agent/subagent-contracts';
@@ -13,6 +13,8 @@ export interface ChildSpawnInput {
     requestId: string;
     title: string;
     requirements: string[];
+    /** true = 兼容旧语义给子建派活批 + 子需求（tasks.spawn）；false = 轻量委派（不建子批） */
+    withBatch: boolean;
     batchTitle?: string;
     plan?: string;
     parentBatchId?: string | null;
@@ -20,8 +22,8 @@ export interface ChildSpawnInput {
 }
 
 export interface SubagentAdapterDeps {
-    /** 建子任务 + 派活批 + 需求 + delegates 边；失败自己收口（不留孤儿） */
-    spawnChild(input: ChildSpawnInput): Promise<{ childTaskId: string; childBatchId: string }>;
+    /** 建子任务 + delegates 边（withBatch 时另建派活批 + 需求）；失败自己收口（不留孤儿） */
+    spawnChild(input: ChildSpawnInput): Promise<{ childTaskId: string; childBatchId: string | null }>;
     /** 投一条消息（首条任务说明也走这里）；失败回 ok:false + 人话 */
     deliverMessage(input: {
         fromTaskId: string;
@@ -31,8 +33,12 @@ export interface SubagentAdapterDeps {
     }): Promise<{ ok: true; messageId: string } | { ok: false; error: string }>;
     /** 子自动开工：把子房间切到 loop 模式（上层策略决定 policyId） */
     armChild(input: { childTaskId: string; delegationId: string; policyId: string }): Promise<void>;
-    /** spawn 成功后回写委派记录（childTaskId / childBatchId / active） */
-    attachChild(input: { delegationId: string; childTaskId: string; childBatchId: string }): Promise<void>;
+    /** spawn 成功后回写委派记录（childTaskId / childBatchId / active；轻量委派 childBatchId 为 null） */
+    attachChild(input: {
+        delegationId: string;
+        childTaskId: string;
+        childBatchId: string | null;
+    }): Promise<void>;
     stopChild?(input: { taskId: string; reason?: string }): Promise<void>;
     /** spawn 失败后的补偿（删刚建的子任务，防孤儿） */
     cleanupChild?(input: { childTaskId: string }): Promise<void>;
@@ -64,7 +70,7 @@ export function createSubagentAdapter(deps: SubagentAdapterDeps): SubagentAdapte
         const parentRequirementId = meta['parentRequirementId'];
         const batchTitle = meta['batchTitle'];
         const plan = meta['plan'];
-        let spawned: { childTaskId: string; childBatchId: string };
+        let spawned: { childTaskId: string; childBatchId: string | null };
         try {
             spawned = await deps.spawnChild({
                 delegationId,
@@ -72,6 +78,7 @@ export function createSubagentAdapter(deps: SubagentAdapterDeps): SubagentAdapte
                 requestId,
                 title,
                 requirements: strArray(meta['requirements']),
+                withBatch: meta['withBatch'] === true,
                 ...(typeof batchTitle === 'string' && batchTitle !== '' ? { batchTitle } : {}),
                 ...(typeof plan === 'string' ? { plan } : {}),
                 parentBatchId: typeof parentBatchId === 'string' ? parentBatchId : null,

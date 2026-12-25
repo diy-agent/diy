@@ -613,8 +613,8 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
                 parentRequirementId: 'u1',
                 requestId: 'rpc-idem-1',
                 title: '幂等派活子任务',
-                requirements: ['子需求一', '子需求二'],
-                prompt: '做这两件事',
+                plan: '轻量委派：不传 requirements 也不建子批',
+                prompt: '做这件事',
                 autoStart: false,
             };
             const first = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input });
@@ -628,7 +628,9 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
                 status: 'active',
             });
             expect(first.delegation.childTaskId).toBe(first.task.id);
-            expect(first.delegation.childBatchId).toBe(first.batch?.id);
+            // 轻量委派：子任务不建派活批（child_batch_id 空 / 返回的 batch 为 null）
+            expect(first.batch).toBeNull();
+            expect(first.delegation.childBatchId).toBeNull();
 
             const second = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input });
             expect(second.created).toBe(false);
@@ -642,11 +644,17 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
             expect(list.delegations).toHaveLength(1);
             expect(list.delegations[0]?.childTaskId).toBe(first.task.id);
 
-            // 子账本有两条需求；delegates 边投影到 chat.list（侧栏归弄）
+            // 轻量委派：子账本没有派活批 / 子需求；delegates 边投影到 chat.list（侧栏归弄）
             const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
                 input: { id: first.task.id },
             });
-            expect(board.rows.map((row) => row.requirement)).toEqual(['子需求一', '子需求二']);
+            expect(board.rows).toEqual([]);
+            expect(board.batch ?? null).toBeNull();
+            const childBatches = await binding.invoke<unknown, { batches: Array<{ id: string }> }>(
+                'diy2.batches.list',
+                { input: { id: first.task.id } },
+            );
+            expect(childBatches.batches).toEqual([]);
             const chats = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy2.chat.list', {
                 input: {},
             });
@@ -654,7 +662,7 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
 
             // 幂等键真的落库：换 requestId 才建第二个子
             const third = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', {
-                input: { ...input, requestId: 'rpc-idem-2', title: '第二个子', requirements: ['另一个需求'] },
+                input: { ...input, requestId: 'rpc-idem-2', title: '第二个子' },
             });
             expect(third.created).toBe(true);
             expect(third.task.id).not.toBe(first.task.id);
@@ -1256,7 +1264,6 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
                 parentRequirementId: req3,
                 requestId: 'quant-P1-ST3-v1',
                 title: 'ST-3 行级 provenance 与 PEG 多输入',
-                requirements: ['来源可追溯', '多输入验证证据'],
                 plan: '交 PR 后等父复核再合入',
             };
             const st4Input = {
@@ -1264,7 +1271,6 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
                 parentRequirementId: req4,
                 requestId: 'quant-P1-ST4-v1',
                 title: 'ST-4 TS 读取选择 API',
-                requirements: ['读取选择行为', '契约验证'],
                 plan: '单独工作树和分支',
             };
             const st3 = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input: st3Input });
@@ -1285,6 +1291,19 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
             const d4 = st4.delegation.id;
             const child3 = st3.task.id;
             const child4 = st4.task.id;
+            // 轻量委派：子任务无子批（child_batch_id 空 / batches.list 空）；其余链路不变
+            expect(st3.delegation.childBatchId).toBeNull();
+            expect(st4.delegation.childBatchId).toBeNull();
+            expect(st3.batch).toBeNull();
+            expect(st4.batch).toBeNull();
+            const child3Batches = await binding.invoke<unknown, { batches: unknown[] }>('diy2.batches.list', {
+                input: { id: child3 },
+            });
+            expect(child3Batches.batches).toEqual([]);
+            const child3Board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+                input: { id: child3 },
+            });
+            expect(child3Board.rows).toEqual([]);
 
             // 重复 requestId（超时补发 / 重试）→ 不建第二个子，返回同一条委派
             const st3Again = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', { input: st3Input });

@@ -18,16 +18,17 @@ export function createDelegationAdapter(deps: DelegationAdapterDeps): Delegation
     return createDelegationContext(deps.snapshot);
 }
 
-/** 给子任务的首条任务说明（父→子第一条消息）：标题 + 需求清单 + plan */
+/** 给子任务的首条任务说明（父→子第一条消息）：标题 + 需求清单（可选）+ plan */
 export function buildDelegationPrompt(input: {
     title: string;
-    requirements: readonly string[];
+    requirements?: readonly string[];
     plan?: string;
 }): string {
     const lines: string[] = [`你是被委派的子任务「${input.title}」。`];
-    if (input.requirements.length > 0) {
+    const requirements = input.requirements ?? [];
+    if (requirements.length > 0) {
         lines.push('交付需求（按顺序做）：');
-        input.requirements.forEach((requirement, index) => {
+        requirements.forEach((requirement, index) => {
             lines.push(`${String(index + 1)}. ${requirement}`);
         });
     }

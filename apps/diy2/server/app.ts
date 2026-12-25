@@ -1631,12 +1631,14 @@ async function createDomainBot(input: {
 }
 
 /**
- * 委派建子（批 25 / P0-2）：子任务（继承项目 / flow）+ 派活批 + 需求 + delegates 边。
+ * 委派建子（批 25 / P0-2）：子任务（继承项目 / flow）+ delegates 边。
+ * 默认是轻量委派：不给子建批 / 子需求（child_batch_id 留空，说明走首条消息）；
+ * 只有 `withBatch`（tasks.spawn 兼容壳）才落派活批 + 子需求。
  * 失败自己补偿（删刚建的子任务），不留孤儿（R2）。
  */
 async function spawnDelegatedChild(
     input: ChildSpawnInput,
-): Promise<{ childTaskId: string; childBatchId: string }> {
+): Promise<{ childTaskId: string; childBatchId: string | null }> {
     const parent = await requireBot(input.parentTaskId);
     if (parent.spec.type !== 'task') {
         throw new Error('只有任务可以派活（父必须是任务）', { cause: { code: 'task/spawn-parent-not-task' } });
@@ -1659,22 +1661,26 @@ async function spawnDelegatedChild(
     });
     const childId = child.id;
     try {
-        const batch = await store.saveBatch({
-            taskId: childId,
-            title: input.batchTitle ?? input.title,
-            ...(inheritedFlow === undefined || inheritedFlow.steps.length === 0
-                ? {}
-                : { flow: { current: inheritedFlow.steps[0]!.id } }),
-            ...(input.plan === undefined ? {} : { plan: input.plan }),
-        });
-        const requirementIds: string[] = [];
-        for (const text of input.requirements) {
-            const saved = await store.saveRequirement({ taskId: childId, requirement: text, status: 'open' });
-            requirementIds.push(saved.id);
+        let childBatchId: string | null = null;
+        if (input.withBatch) {
+            const batch = await store.saveBatch({
+                taskId: childId,
+                title: input.batchTitle ?? input.title,
+                ...(inheritedFlow === undefined || inheritedFlow.steps.length === 0
+                    ? {}
+                    : { flow: { current: inheritedFlow.steps[0]!.id } }),
+                ...(input.plan === undefined ? {} : { plan: input.plan }),
+            });
+            const requirementIds: string[] = [];
+            for (const text of input.requirements) {
+                const saved = await store.saveRequirement({ taskId: childId, requirement: text, status: 'open' });
+                requirementIds.push(saved.id);
+            }
+            const savedBatch = await store.saveBatch({ taskId: childId, id: batch.id, requirements: requirementIds });
+            childBatchId = savedBatch.id;
         }
-        const savedBatch = await store.saveBatch({ taskId: childId, id: batch.id, requirements: requirementIds });
         await store.link(input.parentTaskId, childId, 'delegates');
-        return { childTaskId: childId, childBatchId: savedBatch.id };
+        return { childTaskId: childId, childBatchId };
     } catch (error) {
         // spawn 失败不留孤儿：把刚建的子任务收回去
         try {
@@ -4214,6 +4220,8 @@ export async function createDiy2App(opts: {
                         requestId,
                         title: input.title,
                         requirements: input.requirements,
+                        // 兼容壳保留旧语义：给子建派活批 + 子需求
+                        withBatch: true,
                         prompt,
                         autoStart: input.autoStart === true,
                         ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
@@ -4360,21 +4368,21 @@ export async function createDiy2App(opts: {
                         input.prompt ??
                         buildDelegationPrompt({
                             title: input.title,
-                            requirements: input.requirements,
+                            ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                             ...(input.plan === undefined ? {} : { plan: input.plan }),
                         });
+                    // 轻量委派（默认且唯一途径）：不给子建批 / 子需求，child_batch_id 留空
                     const result = await delegationService.delegate({
                         parentTaskId: input.parentTaskId,
                         requestId: input.requestId,
                         title: input.title,
-                        requirements: input.requirements,
+                        ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                         prompt,
                         autoStart: input.autoStart !== false,
                         ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
                         ...(input.parentRequirementId === undefined
                             ? {}
                             : { parentRequirementId: input.parentRequirementId }),
-                        ...(input.batchTitle === undefined ? {} : { batchTitle: input.batchTitle }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                     });
                     const childId = result.childTaskId;

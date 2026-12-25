@@ -99,6 +99,12 @@ updated: 2026-12-24
 - 账本界面**不轮询**：服务端在 store 写钩子上广播房间事件 `ledger.changed`（30ms 合并同一 tick 的多次写），
   界面 `useLedgerChange` 收到（或重连 `ready`）就重拉 `requirements.list` / `batches.list`；本机写操作也立刻重拉一次。
 
+## 委派（delegation）与子批（2026-12-25 用户裁）
+
+- **轻量委派是默认且唯一途径**：`delegation.delegate` 不再给子任务建派活批 / 子需求（`work_delegations.child_batch_id` 留空 = null，返回的 `batch` 为 null）；子任务的说明走首条消息（标题 + 可选 requirements + plan；没给 requirements 就标题 + plan）。`requirements` 入参可选。
+- `tasks.spawn` 兼容壳保持旧语义：仍给子建派活批 + 子需求（内部 delegate 带 `withBatch: true`，只有它这么走）。
+- `vars.task.parent` / `parentRequirement` / `delegationId` 等上下文注入不变。
+
 ## 反例（写错格子）
 
 - 把步骤拆成多条 requirement —— 步骤进批次的 `plan`，需求只放「做完能被验收的产出」。
