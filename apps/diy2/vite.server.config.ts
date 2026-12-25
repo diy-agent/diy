@@ -11,7 +11,7 @@ const builtins = new Set([...builtinModules, ...builtinModules.map((name) => `no
 // 产物目录固定（与 vite.config.ts 同一条规则）：`build/prod/server`
 //
 // 构建期定下两个常量（见 server/version.ts，2026-12-20 用户裁——开发构建每次可区分）：
-//   · `__DIY2_APP_VERSION__` = 构建版 version `<base>-dev.<stamp>.<commit>[.dirty]`（每次构建不同；非法 → 构建失败）
+//   · `__DIY2_APP_VERSION__` = 构建身份 version `<base 核心三段>-dev.<stamp>.<commit>[.dirty]`（每次构建不同；非法 → 构建失败）
 //   · `__DIY2_BUILD_COMMIT__` = 构建时的 git 短 commit（显示 / 排障；version 里也带着）
 // 运行期 version.ts 直接读这两个常量；`agent_turn_requests.app_version` 记 version → 花费分析 bug 告警按它收敛。
 export default defineConfig(async () => {

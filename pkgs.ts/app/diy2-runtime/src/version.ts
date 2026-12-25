@@ -1,20 +1,26 @@
-// version.ts —— app 版本与构建身份（2026-12-20 用户裁：开发构建必须每次可区分）。
+// version.ts —— app 构建身份（2026-12-20 用户裁：开发构建必须每次可区分）。
 //
 // 背景（上一个口径的毛病）：version 直接取 `apps/diy2/package.json` 的 `version`（恒 `0.0.1`），
 // 本地 `./sha.sh build prod` 发布很多次仍是同一个 `0.0.1` —— 花费分析按 version 收敛 bug 告警、
 // 版本维度表按 version 聚合，于是把旧构建的 self bug 当「当前版本」，总搞错。
 //
-// 新口径（调研见 journal 2026-12-20 u34 / decision；业界：opencode preview `0.0.0-<channel>-<buildNo>`、
-// pi 用 commit 时间、deepseek-harness 另列 commit+dirty）：
+// 统一版本规范（2026-12-24 与 diy.release 对齐，全仓一张表见 `docs/toolchain.md`「版本规则」）：
+//   正式版 `X.Y.Z`（latest）· next 候选 `X.Y.Z-next.N`（next）· canary `<仓内版本>-canary.<id>`（canary，
+//   发出去的测试包）—— 这三个是发布线的词，归 changesets / `./sha.sh release` 管；
+//   本文件只定义第四个词：**dev 构建身份**（不发布，只作本地/生产 `app_version`）。汇报里说「app 构建身份」，
+//   不要裸叫「版本」（正式版本号以 changesets 的数字为准）。
 //
-// · **base 版本 = 包（`apps/diy2/package.json`）的 `version`** —— 人读的发布线（X.Y.Z，里程碑时手工 bump）。
-//   读不到 / 非法 / 带 prerelease 或 build metadata → 构建失败 / 启动失败（不兜底）。
+// · **base = `apps/diy2/package.json` 的 `version`**（同源于发布线；发布线自己怎么变它都跟随）。
+//   changesets pre 模式会把它写成 `0.0.5-next.0` 这类带 prerelease 的值 → 取**核心三段 X.Y.Z** 拼 dev 后缀。
+//   读不到 / 不是合法 semver → 构建失败 / 启动失败（不兜底）。
 //
-// · **构建版 version = `<base>-dev.<stamp>.<commit>[.dirty]`** —— 每次构建一个可区分的 semver
+// · **构建身份 version = `<base 核心三段>-dev.<stamp>.<commit>[.dirty]`** —— 每次构建一个可区分的 semver
 //   prerelease（排序按 stamp 数字段 = 构建先后；commit 供识别代码；工作区脏加 `.dirty`）：
 //     · stamp  = 构建时刻 UTC `YYYYMMDDHHmm`（12 位数字段；环境变量 `DIY2_BUILD_STAMP` 可覆盖）
 //     · commit = 构建期 `git rev-parse --short HEAD`（7~40 位小写 hex；`DIY2_BUILD_COMMIT` 可覆盖）
 //     · dirty  = 工作区有没有未提交改动（`git status --porcelain`；`DIY2_BUILD_DIRTY` true/false 可覆盖）
+//   **仅版本号这一处 stamp 用 UTC**（semver 预发布号数字段要跨时区可比、排序稳定）；日志 / 文档 / 其它时间戳
+//   仍守 `docs/standards/time.md` 的本地时区+偏移。
 //   构建期 `vite.server.config.ts` 读一次 → `define` 注入 `__DIY2_APP_VERSION__` / `__DIY2_BUILD_COMMIT__`；
 //   源码直跑（dev，没有 define）→ 启动时按同一套公式现算（每次进程启动一个构建身份）。
 //
@@ -33,8 +39,13 @@ const execFileP = promisify(execFile);
 
 /** 合法 semver（含 prerelease / build metadata，与 node-semver 的接受面一致） */
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-/** base 版本：只允许 X.Y.Z（dev 后缀由构建期追加；自带 prerelease / build metadata 会拼出非法 semver） */
-const BASE_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+/** base 的核心三段 X.Y.Z：package.json 的 version 可能是 `0.0.5-next.0`（changesets pre 模式），拼 dev 后缀只用核心三段 */
+function coreOf(base: string): string {
+    const m = SEMVER_RE.exec(base);
+    if (m === null) return '';
+    return `${m[1]}.${m[2]}.${m[3]}`;
+}
 /** 构建时刻：UTC YYYYMMDDHHmm（12 位数字，作为 semver prerelease 的数字段） */
 const STAMP_RE = /^\d{12}$/;
 /** commit 标识：7~40 位小写十六进制（`git rev-parse --short HEAD` 缺省 7 位） */
@@ -42,7 +53,7 @@ const COMMIT_RE = /^[0-9a-f]{7,40}$/;
 
 /** 一次构建的身份：构建版 version + commit */
 export interface BuildIdentity {
-    /** 构建版 version（`<base>-dev.<stamp>.<commit>[.dirty]`） */
+    /** 构建身份 version（`<base 核心三段>-dev.<stamp>.<commit>[.dirty]`） */
     readonly version: string;
     /** git 短 commit */
     readonly commit: string;
@@ -162,22 +173,24 @@ export function buildStampOf(env: NodeJS.ProcessEnv = process.env, now: Date = n
     return assertStamp(`${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}${iso.slice(11, 13)}${iso.slice(14, 16)}`, 'now');
 }
 
-/** 拼构建版 version：`<base>-dev.<stamp>.<commit>[.dirty]`（合法 semver prerelease） */
+/** 拼构建身份 version：`<base 核心三段>-dev.<stamp>.<commit>[.dirty]`（合法 semver prerelease） */
 export function formatDevVersion(input: {
     readonly base: string;
     readonly commit: string;
     readonly stamp: string;
     readonly dirty: boolean;
 }): string {
-    if (typeof input.base !== 'string' || !BASE_RE.test(input.base)) {
+    const core = typeof input.base === 'string' ? coreOf(input.base) : '';
+    if (core === '') {
         throw new Error(
-            `base 版本非法（package.json version）：${JSON.stringify(input.base)} 必须是 X.Y.Z（dev 后缀由构建期追加）`,
+            `base 版本非法（package.json version）：${JSON.stringify(input.base)} 必须是合法 semver（X.Y.Z，允许 ` +
+                `-next.N 之类 prerelease；拼 dev 后缀取核心三段）`,
             { cause: { code: 'diy2/app-version-base-invalid' } },
         );
     }
     const commit = assertCommit(input.commit, 'formatDevVersion');
     const stamp = assertStamp(input.stamp, 'formatDevVersion');
-    const version = `${input.base}-dev.${stamp}.${commit}${input.dirty ? '.dirty' : ''}`;
+    const version = `${core}-dev.${stamp}.${commit}${input.dirty ? '.dirty' : ''}`;
     return assertSemver(version, 'formatDevVersion');
 }
 
@@ -210,7 +223,7 @@ export async function buildIdentityOf(
     return { version: formatDevVersion({ base, commit, stamp, dirty }), commit, dirty, stamp };
 }
 
-/** 当前 app 的构建版 version（构建注入优先，否则现算 dev 版本） */
+/** 当前 app 的构建身份 version（构建注入优先，否则现算 dev 版本） */
 export async function appVersionOf(
     appRoot: string,
     env: NodeJS.ProcessEnv = process.env,

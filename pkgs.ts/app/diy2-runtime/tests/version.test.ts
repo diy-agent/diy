@@ -1,6 +1,7 @@
-// version.test.ts —— app 构建版本 / 构建身份的口径（2026-12-20 用户裁：开发构建每次可区分）：
-//   · base = package.json 的 version（X.Y.Z，合法 semver；带 prerelease / build metadata → 拼 dev 版时抛错）
-//   · 构建版 version = `<base>-dev.<stamp>.<commit>[.dirty]`（stamp=UTC YYYYMMDDHHmm，commit=git 短 sha）
+// version.test.ts —— app 构建身份的口径（2026-12-20 用户裁：开发构建每次可区分；2026-12-24 与 diy.release 统一版本规范）：
+//   · base = package.json 的 version（合法 semver；带 prerelease/build metadata 如 changesets pre 模式的
+//     `0.0.5-next.0` 时取核心三段 X.Y.Z 拼 dev 后缀）
+//   · 构建身份 version = `<base 核心三段>-dev.<stamp>.<commit>[.dirty]`（stamp=UTC YYYYMMDDHHmm，commit=git 短 sha）
 //   · commit / dirty / stamp 都可 env 覆盖；读不到 / 非法 → 抛错（不兜底）
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -48,7 +49,7 @@ describe('base 版本（package.json version）', () => {
     });
 });
 
-describe('构建版 version（<base>-dev.<stamp>.<commit>[.dirty]）', () => {
+describe('构建身份 version（<base 核心三段>-dev.<stamp>.<commit>[.dirty]）', () => {
     it('拼成合法 semver prerelease；dirty 加 .dirty 段', () => {
         expect(formatDevVersion({ base: '0.0.1', commit: '696fecb', stamp: '202612200705', dirty: false })).toBe(
             '0.0.1-dev.202612200705.696fecb',
@@ -58,8 +59,22 @@ describe('构建版 version（<base>-dev.<stamp>.<commit>[.dirty]）', () => {
         );
     });
 
-    it('base 带 prerelease / build metadata → 抛错（dev 后缀由构建期追加）', () => {
-        for (const base of ['1.2.3-rc.1', '1.2.3+sha', 'v1.2.3', '1.0']) {
+    it('base 带 prerelease / build metadata（changesets pre 模式）→ 只取核心三段', () => {
+        // `changeset pre enter next` + `release version` 会把 package.json 写成 `0.0.5-next.0` ——
+        // 不取核心三段的话 next 候选期间构建全挂
+        for (const [base, core] of [
+            ['1.2.3-rc.1', '1.2.3'],
+            ['0.0.5-next.0', '0.0.5'],
+            ['1.2.3+sha', '1.2.3'],
+        ]) {
+            expect(formatDevVersion({ base, commit: '696fecb', stamp: '202612200705', dirty: false })).toBe(
+                `${core}-dev.202612200705.696fecb`,
+            );
+        }
+    });
+
+    it('base 不是合法 semver → 抛错', () => {
+        for (const base of ['v1.2.3', '1.0', '', 'latest']) {
             expect(() => formatDevVersion({ base, commit: '696fecb', stamp: '202612200705', dirty: false })).toThrow(
                 /base 版本非法/,
             );
@@ -130,7 +145,12 @@ describe('buildIdentityOf / appVersionOf（无构建注入时现算）', () => {
         await expect(buildIdentityOf(tmp({ version: '0.0.1' }), {})).rejects.toThrow(/取不到 build commit/);
     });
 
-    it('base 带 prerelease → 抛错', async () => {
-        await expect(buildIdentityOf(tmp({ version: '0.0.1-rc.1' }), env)).rejects.toThrow(/base 版本非法/);
+    it('base 带 prerelease（changesets pre 模式）→ 取核心三段拼 dev 版', async () => {
+        expect(await buildIdentityOf(tmp({ version: '0.0.5-next.0' }), env)).toEqual({
+            version: '0.0.5-dev.202612200705.abc1234',
+            commit: 'abc1234',
+            dirty: false,
+            stamp: '202612200705',
+        });
     });
 });
