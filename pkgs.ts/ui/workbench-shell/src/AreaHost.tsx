@@ -1017,7 +1017,9 @@ export function Workbench({
                 {notice}
                 <div className="wb-body" ref={bodyRef}>
                     {navRail === null || navRail === undefined ? null : (
-                        <div className="wb-nav-lane">{navRail}</div>
+                        <div className="wb-nav-lane" data-wb-nav-lane={navLane === undefined ? 'float' : 'fold'}>
+                            {navRail}
+                        </div>
                     )}
                     <Skeleton api={api} views={views} chrome={chrome} />
                 </div>

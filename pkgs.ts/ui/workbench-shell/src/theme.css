@@ -160,12 +160,18 @@ body {
 }
 
 /* 导航栏：给手势引擎一个可调宽度的外框（内部 Sidebar 仍自己管宽度；手势时外框
- * overflow:hidden 把内容裁在缩小的宽度里，内部不重排）。 */
+ * overflow:hidden 把内容裁在缩小的宽度里，内部不重排）。
+ * 只给「可滑动收起」的固定态（data-wb-nav-lane='fold'）裁剪：悬浮态的展开面板是
+ * 靠 absolute 浮出 rail 的，裁了就像「hover 无法展开」。 */
 .wb-nav-lane {
     display: flex;
     flex: 0 0 auto;
     min-width: 0;
     min-height: 0;
+    overflow: visible;
+}
+
+.wb-nav-lane[data-wb-nav-lane='fold'] {
     overflow: hidden;
 }
 
