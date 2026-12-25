@@ -330,8 +330,10 @@ describe('a2：改一条能被 provider 投影出来的值，下一个 step 的�
         const texts = userTexts(model.doStreamCalls[0]!.prompt as unknown[]);
         const delta = texts.find((text) => text.includes('第二版模块'));
         expect(delta).toBeDefined();
-        const parsed = asEnvelope(delta!) as { vars?: { task?: { module?: string } } };
-        expect(parsed.vars?.task?.module).toBe('第二版模块');
+        const parsed = asEnvelope(delta!) as {
+            updates?: Array<{ op?: string; path?: string; value?: unknown }>;
+        };
+        expect(parsed.updates).toEqual([{ op: 'updated', path: 'task.module', value: '第二版模块' }]);
         // 新值就位，旧值不再以「当前值」的形态出现（同一段里不该同时有两个模块）
         expect(delta).not.toContain('第一版模块');
 

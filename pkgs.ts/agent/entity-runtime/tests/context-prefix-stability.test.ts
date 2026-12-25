@@ -57,7 +57,8 @@ function deltaTextsOf(prompt: readonly unknown[]): string[] {
         .filter((text) => {
             try {
                 const v = JSON.parse(text) as Record<string, unknown>;
-                return v !== null && typeof v === 'object' && 'vars' in v;
+                // 增量信封可能是 vars / updates 两段之一（u36 起 updates 是正式路径）
+                return v !== null && typeof v === 'object' && ('vars' in v || 'updates' in v);
             } catch {
                 return false;
             }

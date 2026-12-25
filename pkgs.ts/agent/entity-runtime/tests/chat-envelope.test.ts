@@ -445,8 +445,10 @@ describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真
         const texts = promptUserTexts(h.modelCalls.at(-1)!);
         const delta = texts.find((text) => text.includes('第二版模块'));
         expect(delta).toBeDefined();
-        const parsed = asEnvelope(delta!) as { vars?: { task?: { module?: string } } };
-        expect(parsed.vars?.task?.module).toBe('第二版模块');
+        const parsed = asEnvelope(delta!) as {
+            updates?: Array<{ op?: string; path?: string; value?: unknown }>;
+        };
+        expect(parsed.updates).toEqual([{ op: 'updated', path: 'task.module', value: '第二版模块' }]);
         expect(delta).not.toContain('第一版模块');
     });
 
