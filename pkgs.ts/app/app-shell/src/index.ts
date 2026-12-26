@@ -14,7 +14,7 @@
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { app, BrowserWindow, dialog, shell as electronShell } from 'electron';
+import { app, BrowserWindow, dialog, shell as electronShell, type WebPreferences } from 'electron';
 
 import {
     cdpConfigFromEnv,
@@ -60,6 +60,11 @@ export interface AppShellOptions<S extends ServerHandle = ServerHandle> {
         probe?(): Promise<{ url: string; port?: number } | null>;
     };
     window?: Partial<WindowDefaults>;
+    /**
+     * 缺省窗口的 webPreferences 追加项（默认已是 contextIsolation:true / nodeIntegration:false）。
+     * 典型用法：传 `preload` 把宿主 API 经 contextBridge 暴露给页面（如自动更新的 diyUpdater）。
+     */
+    webPreferences?: WebPreferences;
     /** 自定义窗口创建（要设 webPreferences / 嵌 WebContentsView 时）；缺省用 app-shell 的默认窗口 */
     createWindow?: (parts: { options: WindowDefaults; home: string }) => BrowserWindow;
     /** 窗口加载地址；缺省 server.url */
@@ -197,7 +202,7 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
                       ...defaults,
                       title: defaults.title,
                       show: false,
-                      webPreferences: { contextIsolation: true, nodeIntegration: false },
+                      webPreferences: { contextIsolation: true, nodeIntegration: false, ...opts.webPreferences },
                   });
             wireWindow(win);
             return win;

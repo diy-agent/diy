@@ -20,7 +20,8 @@
     "dependencies": {
         "@diy-agent/app-diy2": "*",
         "@diy-agent/app-shell": "*",
-        "@diy-agent/diy2-runtime": "*"
+        "@diy-agent/diy2-runtime": "*",
+        "electron-updater": "^6.8.11"
     },
     "devDependencies": {
         "@types/node": "^26.1.0",

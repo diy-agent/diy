@@ -2596,6 +2596,15 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             return;
         }
 
+        // GET /api/idle —— 全局「还有没有活在跑」（壳的自动更新用它判「等到轮末再退」）：
+        // `{ running, queued, jobs }`，idle 判据 = running + queued 都 0（后台作业不挡重启；
+        // 与 wait.idle 的 global scope 同一份 scopeActivityOf，不另算一份）。
+        // 探活（/api/info）不走这里；只有更新安装前会低频轮询它。
+        if (req.method === 'GET' && url.pathname === '/api/idle') {
+            json(res, 200, await scopeActivityOf('global'));
+            return;
+        }
+
         // GET /api/tool-output?call=<itemId> —— 工具输出的**原文**。
         //
         // 为什么必须经过库：调用方只给条目 id（`tool-<toolCallId>`，全局唯一），路径从
