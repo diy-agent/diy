@@ -170,6 +170,8 @@ function setup() {
     });
     const notified: string[] = [];
     const notifiedChild: string[] = [];
+    const concluded: Array<{ cause: string; childTaskId: string | null }> = [];
+    const reactivated: Array<{ childTaskId: string | null }> = [];
     serviceRef = createDelegationService({
         subagent,
         store,
@@ -179,6 +181,12 @@ function setup() {
         },
         notifyChild: ({ text }) => {
             notifiedChild.push(text);
+        },
+        onConcluded: ({ delegation, cause }) => {
+            concluded.push({ cause, childTaskId: delegation.childTaskId });
+        },
+        onReactivated: ({ delegation }) => {
+            reactivated.push({ childTaskId: delegation.childTaskId });
         },
     });
     return {
@@ -191,6 +199,8 @@ function setup() {
         events,
         notified,
         notifiedChild,
+        concluded,
+        reactivated,
     };
 }
 
@@ -921,5 +931,43 @@ describe('委派 pending 读口（一次看全：委派 + 待处理回执 + next
         const other = await service.pending({ parentTaskId: 'task:other' });
         expect(other.items).toEqual([]);
         expect(other.events).toEqual([]);
+    });
+});
+
+describe('委派收口 / 打回：子任务生命周期钩子（2026-12-26 子任务自动关）', () => {
+    it('子回报 merged / 父 reclaim → onConcluded；打回 → onReactivated；重复调用不重复触发', async () => {
+        const { service, concluded, reactivated } = setup();
+        const d = await service.delegate({ parentTaskId: 'task:p', requestId: 'req-hook', title: '子', prompt: '做' });
+        const delegationId = d.delegation.id;
+        const childTaskId = d.childTaskId as string;
+        await service.report({ childTaskId, kind: 'review-request', artifactVersion: 1 });
+        const auth = await service.authorizeMerge({ delegationId, actorTaskId: 'task:p', artifactVersion: 1 });
+        // 打回（子返工）→ onReactivated（上层重开子任务）
+        await service.reject({ delegationId, actorTaskId: 'task:p', reason: '再改', artifactVersion: 1 });
+        expect(reactivated).toEqual([{ childTaskId }]);
+        // 子回报 merged → onConcluded(merged)
+        await service.report({ childTaskId, kind: 'merged', replyTo: auth.event.eventId });
+        expect(concluded.at(-1)).toEqual({ cause: 'merged', childTaskId });
+        // 父 reclaim → onConcluded(reclaimed)
+        await service.reclaim({ delegationId, actorTaskId: 'task:p' });
+        expect(concluded.at(-1)).toEqual({ cause: 'reclaimed', childTaskId });
+        // 重复报告 / 重复回收：幂等，不重复触发钩子
+        const count = concluded.length;
+        await service.report({ childTaskId, kind: 'merged', replyTo: auth.event.eventId });
+        await service.reclaim({ delegationId, actorTaskId: 'task:p' });
+        expect(concluded.length).toBe(count);
+    });
+
+    it('子结算（settled / failed / stopped）→ onConcluded 带状态', async () => {
+        const { service, subagent, concluded } = setup();
+        const d = await service.delegate({ parentTaskId: 'task:p', requestId: 'req-hook2', title: '子2', prompt: '做' });
+        const childTaskId = d.childTaskId as string;
+        await subagent.settle({ id: childTaskId, outcome: { status: 'completed', summary: '做完' } });
+        expect(concluded.at(-1)).toEqual({ cause: 'settled', childTaskId });
+
+        const d2 = await service.delegate({ parentTaskId: 'task:p', requestId: 'req-hook3', title: '子3', prompt: '做' });
+        const child2 = d2.childTaskId as string;
+        await service.settle({ childTaskId: child2, outcome: { status: 'failed', summary: '炸了' } });
+        expect(concluded.at(-1)).toEqual({ cause: 'failed', childTaskId: child2 });
     });
 });

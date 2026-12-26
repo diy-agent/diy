@@ -106,6 +106,7 @@ updated: 2026-12-24
 - `vars.task.parent` / `parentRequirement` / `delegationId` 等上下文注入不变。
 - **events 唯一真源**：`work_delegation_events`（append-only）是委派状态的真源；`work_delegations.status` / `summary` 是**投影缓存**（快查用），由事件重放可重建 —— `@diy-agent/delegation` 的 `replayDelegationStatus` / `replayDrift` 做重放一致性机检（事件重放 == 行上缓存，有单测）。
 - **委派 settled / reclaimed ≠ 子账本收口**：delegation 不查子任务的批 / 需求，也不改父需求状态（父需求 done 仍由父 bot 自己 `requirement_upsert`，批的验收归人 / 自动挡）；不要拿委派状态当子批收口判据。
+- **子任务的生命期随父 + 委派收口自动关闭（2026-12-26 用户裁）**：子任务不能单独关闭 / 打开（`tasks.update` 拒 `task/status-child-not-allowed`，UI 也藏按钮）；父关 / 重开仍级联整棵子树。另外**委派收口时自动把子任务标 `closed` 收进历史**——子回报 `merged`、父 `reclaim`、结算回执（`settled` / `failed` / `stopped`）；父打回（`reject`，委派回到 active）时自动重新打开子任务让子返工（`delegation` 的 `onConcluded` / `onReactivated` 钩子，diy2 组合根注入）。
 - **读口有便利聚合 `delegation.pending`**：一次看全父任务的委派待办（每条委派 + 最新回执 + 待处理回执 + `nextActions` 动作提示：`approve` / `reject` / `authorizeMerge` / `reclaim` + `nextActionText` 一句话）；它是纯读的便利视图，**不替代** `list` / `inbox` / `events`（原始读口保留）。
 
 ## 反例（写错格子）

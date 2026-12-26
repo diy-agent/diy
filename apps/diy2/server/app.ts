@@ -3605,6 +3605,31 @@ export async function createDiy2App(opts: {
                     await notifyDelegationQuiet({ taskId: childTaskId, text, tag: '指令（降级）' });
                 }
             },
+            // 2026-12-26（用户裁）子任务关闭：子任务仍不能单独关闭（生命期随父），但委派收口时自动关闭子任务
+            // —— 子回报 merged / 父 reclaim / 结算回执（settled / failed / stopped）→ 子任务标 closed 收进历史
+            // （收进历史后仍可点开看时间线）；父打回（回到 active）→ 重开子任务让它返工。
+            onConcluded: async ({ delegation }) => {
+                const childTaskId = delegation.childTaskId;
+                if (childTaskId === null) return;
+                const actor = await chatOf(childTaskId);
+                if (actor === undefined) return;
+                await actor
+                    .update({ data: { status: 'closed', closedAt: Date.now(), pinnedAt: null } })
+                    .catch((error: unknown) =>
+                        log.warn('委派收口自动关闭子任务失败', { delegationId: delegation.id, childTaskId }, error),
+                    );
+            },
+            onReactivated: async ({ delegation }) => {
+                const childTaskId = delegation.childTaskId;
+                if (childTaskId === null) return;
+                const actor = await chatOf(childTaskId);
+                if (actor === undefined) return;
+                await actor
+                    .update({ data: { status: 'open', closedAt: null } })
+                    .catch((error: unknown) =>
+                        log.warn('委派打回重新打开子任务失败', { delegationId: delegation.id, childTaskId }, error),
+                    );
+            },
         });
         eventSink = async (event) => await service.onEvent(event);
         delegationService = service;

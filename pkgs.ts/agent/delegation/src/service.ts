@@ -63,6 +63,19 @@ export interface DelegationServiceDeps {
         event: DelegationEventRow;
         text: string;
     }) => void | Promise<void>;
+    /**
+     * 委派收口钩子（组合根注入；可选）：委派到达终态 / 收口时调 ——
+     * `merged`（子回报合入）/ `reclaimed`（父回收）/ `settled`·`failed`·`stopped`（结算回执）。
+     * 上层据此关闭子任务（收进历史）；重复调用 / 幂等由上层保证，失败不改委派状态。
+     */
+    onConcluded?: (input: {
+        delegation: DelegationRow;
+        cause: 'merged' | 'reclaimed' | 'settled' | 'failed' | 'stopped';
+    }) => void | Promise<void>;
+    /**
+     * 委派重新激活钩子（可选）：委派被父打回（reject）回 active 时调 —— 上层据此重新打开子任务（返工）。
+     */
+    onReactivated?: (input: { delegation: DelegationRow }) => void | Promise<void>;
 }
 
 export interface DelegateInput {
@@ -287,6 +300,27 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
         }
     };
 
+    /** 收口钩子（失败不改委派状态：事件已落库，上层可用 RPC 读到） */
+    const fireConcluded = async (
+        delegation: DelegationRow,
+        cause: 'merged' | 'reclaimed' | 'settled' | 'failed' | 'stopped',
+    ): Promise<void> => {
+        try {
+            await deps.onConcluded?.({ delegation, cause });
+        } catch {
+            /* 钩子失败不挡收口 */
+        }
+    };
+
+    /** 重新激活钩子（打回返工 → 重开子任务） */
+    const fireReactivated = async (delegation: DelegationRow): Promise<void> => {
+        try {
+            await deps.onReactivated?.({ delegation });
+        } catch {
+            /* 钩子失败不挡打回 */
+        }
+    };
+
     const applySettled = async (
         row: DelegationRow,
         status: Extract<DelegationStatus, 'settled' | 'failed' | 'stopped'>,
@@ -301,7 +335,9 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             // 这个 attempt + 结果 + 版本已经落过结算回执（重复结算 / 打回后没换版本又结算）
             if (row.status === status) return row;
             // 回执不重复落 / 不重复通知；只把委派状态拨回结算态
-            return await patchRow(row, { status });
+            const patched = await patchRow(row, { status });
+            await fireConcluded(patched, status);
+            return patched;
         }
         const next = await patchRow(row, { status, summary });
         const { event, created } = await inbox.receipt({
@@ -317,6 +353,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             },
         });
         if (created) await notifyOnce('parent', next, event, receiptTextOf(next, event));
+        await fireConcluded(next, status);
         return next;
     };
 
@@ -590,6 +627,8 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             if (created && input.notifyParent !== false) {
                 await notifyOnce('parent', row, event, receiptTextOf(row, event));
             }
+            // 子回报 merged（合入完成）→ 委派收口：上层可据此关闭子任务
+            if (created && input.kind === 'merged') await fireConcluded(row, 'merged');
             return { event, created, delegation: row };
         },
 
@@ -656,6 +695,8 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
                 // 打回 → 回到工作：委派回到 active（子可在当前 attempt 里改完再请审新版本）
                 if (row.status !== 'active') row = await patchRow(row, { status: 'active' });
                 await notifyOnce('child', row, event, rejectCommandText(row, event, reason));
+                // 打回返工：上层据此重开子任务（之前收口时可能已被关闭）
+                await fireReactivated(row);
             }
             return { event, created, delegation: row };
         },
@@ -723,6 +764,8 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
                 // 委派收口：还在 active 的记成 settled（failed / stopped 等原样保留，不粉饰）
                 if (row.status === 'active') row = await patchRow(row, { status: 'settled' });
                 await notifyOnce('child', row, event, reclaimText(row, event));
+                // 回收收口：上层据此关闭子任务
+                await fireConcluded(row, 'reclaimed');
             }
             return { event, created, delegation: row };
         },

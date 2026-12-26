@@ -1513,6 +1513,15 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
             });
             expect(reclaimed4.created).toBe(true);
             expect(reclaimed4.event.artifactVersion).toBe(1);
+            // 2026-12-26：委派收口（子回报 merged / 父 reclaim）自动关闭子任务（收进历史）
+            const chatsAfterReclaim = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy2.chat.list', {
+                input: {},
+            });
+            const rowOfChat = (id: string): Record<string, unknown> | undefined =>
+                chatsAfterReclaim.find((row) => row['id'] === id);
+            expect(rowOfChat(child3)?.['status']).toBe('closed');
+            expect(typeof rowOfChat(child3)?.['closedAt']).toBe('number');
+            expect(rowOfChat(child4)?.['status']).toBe('closed');
             // 回收通知是 quiet 系统条目（F3：只留痕、不唤醒子再干活）；重复回收不重复投
             const reclaimItem = await waitForItem(child3, textHas('【父回收】'));
             expect(reclaimItem).toBeDefined();
