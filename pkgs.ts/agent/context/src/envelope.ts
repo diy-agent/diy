@@ -15,7 +15,7 @@
 //     vars:  ← 上下文变量树（**只有这一份**，全量；##520 删掉了 system/runtime 两容器）
 //
 //   **所有** user 消息（历史 / 本轮 / 轮内增量都用同一形，UI 显示 chat / notify）
-//     vars:    ← 变量增量（隐藏）：只列变化原子单元的新值；`path: null` = 单元已消失
+//     vars:    ← 变量增量（隐藏）：`[{path:[键,…], set:新值} | {path:[键,…], delete:true}]`
 //     notify:  ← 机器事件（可见）：compact / job-done
 //     chat:    ← 人 / agent 发言（可见）：{ from, text }
 //
@@ -37,7 +37,7 @@
 
 import { z } from 'zod';
 import { describeSchema, pruneSchemaDoc, type SchemaDoc } from './schema/schema-doc.js';
-import { emitJsonTraced, renderPaths, subsetOf, subsetOfDelta } from './wire-render.js';
+import { deltaChangesOf, emitJsonTraced, renderPaths, subsetOf } from './wire-render.js';
 import type { UpdateItem } from './change-policy.js';
 import type { ContextPath, ContextTreeState } from './types.js';
 
@@ -60,8 +60,9 @@ function envelopeAboutOf(withUpdates: boolean): string {
         withUpdates
             ? '· role:user 的键：vars（增量）/ updates（上下文数据更新事件）/ notify（机器事件）/ chat（人 / agent 发言）。'
             : '· role:user 的键：vars（增量）/ notify（机器事件）/ chat（人 / agent 发言）。',
-        '· vars = 上下文变量树（UI 不显示）：全量在 system 消息里；user 里只列变化 path 的新值，',
-        '  后出现者覆盖，`path: null` = 该单元已消失。数组 / map 按整单元替换，不按下标 / key 打补丁。',
+        '· vars = 上下文变量树（UI 不显示）：全量在 system 消息里；user 里是变更列表 `vars: [{path, set?, delete?}]`：',
+        '  path 是键名数组（从变量树根开始；对象键原样写、不转义，数组元素是数字下标）；',
+        '  带 set = 把该路径设为给定值（可为 null）；delete:true = 该单元已消失。数组 / map 按整单元替换。',
         ...(withUpdates
             ? [
                   '· updates = 上下文数据变化（**不是新指令**，是环境信息）：op=added/updated/deleted，path=变化的单元，',
@@ -114,7 +115,7 @@ export const SYSTEM_SECTION_KEYS = ['context', 'tools', 'conventions'] as const;
 /** 上下文变量树（`system` 消息里是全量；`user` 消息里是增量） */
 export const VarsSchema = z
     .record(z.string(), z.unknown())
-    .describe('上下文变量树（全量在 system 消息；user 里只列变化 path 的新值；键 = 原子单元路径）');
+    .describe('上下文变量树（全量在 system 消息；user 里是变更列表 [{path:[键,…], set?|delete?}]，path 为键名数组）');
 
 /**
  * 历史摘要（作为信封的 `summary` 键；被压缩掉那段的结论）。
@@ -612,7 +613,8 @@ export type EnvelopeUpdateItem = z.infer<typeof UpdateItemSchema>;
 /**
  * **变量增量**（user 消息里的 `vars:` 一段）。
  *
- * 只列**变化的原子单元**，值是变更后的新值；单元整体消失 ⇒ `path: null`（见 `subsetOfDelta`）。
+ * 只列**变化的原子单元**：`[{path:[键,…], set:新值}]`；单元整体消失 ⇒ `{path:[键,…], delete:true}`。
+ * `path` 是键名数组（不经点分路径、不转义；见 `deltaChangesOf`）。
  * 数组 / map 按整单元替换 —— 与 `changelog.ts` 的「原子单元、数组不下钻」同一口径。
  *
  * 空 paths → 空串（调用方不注入）。
@@ -627,7 +629,7 @@ export function controlDeltaEnvelope(
     const up = updates ?? [];
     if (sorted.length === 0 && up.length === 0) return { text: '', lines: {} };
     const parts: Record<string, unknown> = {};
-    if (sorted.length > 0) parts['vars'] = subsetOfDelta(tree, sorted);
+    if (sorted.length > 0) parts['vars'] = deltaChangesOf(tree, sorted);
     if (up.length > 0) parts['updates'] = up;
     const r = emitJsonTraced(parts);
     return { text: r.text, lines: strip(r.lines as never, 'vars') };

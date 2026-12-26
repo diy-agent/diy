@@ -66,11 +66,14 @@ describe('self 进 vars：只走 user 增量，system 不动', () => {
                     return false;
                 }
             })
-            .map((text) => JSON.parse(text) as { vars?: Record<string, unknown> });
-        const withSelf = deltas.filter((parsed) => parsed.vars?.['self'] !== undefined);
+            .map((text) => JSON.parse(text) as { vars?: Array<{ path: string[]; set?: unknown }> });
+        const withSelf = deltas.filter((parsed) => parsed.vars?.some((c) => c.path[0] === 'self' && c.set !== undefined));
         expect(withSelf.length).toBeGreaterThan(0);
 
-        const self = withSelf[0]!.vars!['self'] as { last?: { output?: number }; turn?: unknown };
+        const self = withSelf[0]!.vars!.find((c) => c.path[0] === 'self')!.set as {
+            last?: { output?: number };
+            turn?: unknown;
+        };
         // 上一步的输出 token 是真数（mock 每步 output=5，见 harness 的 mockUsage）
         expect(self.last?.output).toBeGreaterThan(0);
         // 第一轮已经收尾 ⇒ 第二轮首步时本轮步数是 0，所以 turn 缺席（不编 0）
