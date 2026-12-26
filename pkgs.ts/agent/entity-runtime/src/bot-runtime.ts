@@ -2623,9 +2623,6 @@ export class BotRuntime {
                 const bot = this.bot();
                 return bot === undefined ? [] : [{ id: bot.id, name: bot.name, key: bot.name, main: true }];
             },
-            // 对话模式开关（vars.loop）：loop_report 的调用门控
-            // 2026-12-25 loop 停用：vars.loop 不注入（恢复时解回）
-            // loop: () => this.loopContextValue(bot.id),
             // 任务上下文扩展（上层贡献者，如委派的 parent / children）
             ...(this.deps.taskExtensions === undefined
                 ? {}
