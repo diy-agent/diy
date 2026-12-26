@@ -2566,6 +2566,9 @@ export class BotRuntime {
             jobsEnabled: this.deps.jobs !== undefined,
             visionAvailable: effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? '')) !== undefined,
         });
+        // 2026-12-26（第二轮实验 F1）：委派子任务不注入「先看账本再回答 / 每轮从账本里挑活」的 A 档提示
+        // （子默认无批无流；子要自己建账本由它决定，不主动推）。
+        if (this.isDelegatedChild()) delete out['requirements'];
         out['mounts'] =
             '可挂载上下文资源：要把现成的资源（如 `skill:<名>`）挂进上下文时，先 `mount_list` 看可挂什么（**别猜 id**），' +
             '再用 `mount` / `unmount`；挂上的项进 `vars.mounts` 随下一步增量投递，不要自己拼路径读文件。';
@@ -2679,10 +2682,24 @@ export class BotRuntime {
             approvalMode: this.approvalModeCache,
             flowEvents,
         };
-        this.requirementsHintCache = envelopeHint(
-            this.remindMode,
-            this.requirementsRemindStateOf(requirements, batches, lastHuman, catalog, taskFlowId, this.approvalModeCache),
+        const remindState = this.requirementsRemindStateOf(
+            requirements,
+            batches,
+            lastHuman,
+            catalog,
+            taskFlowId,
+            this.approvalModeCache,
         );
+        // 2026-12-26（第二轮实验 F1）：委派子任务默认无批无流 —— 账本空着时不再催它自建需求账本
+        // （子要自己建账本/流也行，是它的决定；只是不主动推）。有账本了就照常给提醒。
+        this.requirementsHintCache =
+            this.isDelegatedChild() && remindState.empty ? undefined : envelopeHint(this.remindMode, remindState);
+    }
+
+    /** 是不是委派子任务（上层 taskExtensions 带 delegationId） */
+    private isDelegatedChild(): boolean {
+        const ext = this.deps.taskExtensions?.(this.deps.spec.id);
+        return ext !== undefined && typeof ext['delegationId'] === 'string';
     }
 
     private requirementsContextSource(): RequirementsContextSource {

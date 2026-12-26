@@ -880,6 +880,23 @@ describe('委派 pending 读口（一次看全：委派 + 待处理回执 + next
         expect(view.items[0]?.nextActionText).toContain('已由父任务回收');
     });
 
+    it('打回后 pending 刷新（F2）：nextActions 清空 + 文案「已打回，等子返工」；子提交 v2 请审后恢复动作', async () => {
+        const { service } = setup();
+        const { delegation, childId } = await start(service);
+        const id = delegation.id;
+        await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 1 });
+        await service.reject({ delegationId: id, actorTaskId: 'task:p', reason: '补用例', artifactVersion: 1 });
+        let view = await service.pending({ parentTaskId: 'task:p' });
+        expect(view.items[0]?.nextActions).toEqual([]);
+        expect(view.items[0]?.nextActionText).toContain('已打回');
+        expect(view.items[0]?.nextActionText).toContain('v1');
+        // 子返工后提交 v2 请审 → 动作恢复
+        await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 2 });
+        view = await service.pending({ parentTaskId: 'task:p' });
+        expect(view.items[0]?.nextActions).toEqual(['approve', 'reject', 'authorizeMerge']);
+        expect(view.items[0]?.nextActionText).toContain('v2');
+    });
+
     it('blocked / 结算 回执：nextActions = reject/reclaim 与 reclaim；多个委派各自独立、按父筛', async () => {
         const { service, subagent } = setup();
         const a = await service.delegate({ parentTaskId: 'task:p', requestId: 'p-a', title: 'A', prompt: 'go' });

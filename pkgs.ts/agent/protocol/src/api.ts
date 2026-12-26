@@ -1380,7 +1380,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— flow-loop（批 25 / P0-3：只读监督）——
     'flowLoop.status': 'flow-loop 监督器状态（最近扫描 findings / 最近自动挡动作 / 扫描计数 / 当前配置）',
     'flowLoop.settings': '读 flow-loop 配置（只读模式 / 自动挡独立开关 / 通知 / 阈值与间隔）',
-    'flowLoop.saveSettings': '改 flow-loop 配置（落 flow/flow-loop.json；默认只读 + 自动挡关）',
+    'flowLoop.saveSettings': '改 flow-loop 配置（落 flow/flow-loop.json；默认只读 + 自动挡关）；**保存即重建监督器并马上扫描一次**（非只读 + 自动挡时可能当场收批）',
     'flowLoop.scan': '手动跑一次 flow-loop 扫描（只读模式下只记录不动作）',
     // —— 只读查库 ——
     'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限；子进程执行，>2s 超时强杀；大表全文搜索走 *_fts 表，别对基表 search_text 做 LIKE）',
@@ -2319,6 +2319,10 @@ export const flowLoopApi = RpcSchema.group({
     children: {
         status: RpcSchema.unary({ input: {}, output: Any }),
         settings: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 改配置（落 `flow/flow-loop.json`）。**保存后立即重建监督器并扫描一次** ——
+         * 非只读 + autoAccept 时可能当场收批（无需再手动 `scan`）。
+         */
         saveSettings: RpcSchema.unary({
             input: {
                 readonly: z.boolean().optional().describe('只读模式（默认 true）：只检测不通知不写账'),

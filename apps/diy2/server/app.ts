@@ -3611,12 +3611,18 @@ export async function createDiy2App(opts: {
                 await notifyDelegationQuiet({ taskId: delegation.parentTaskId, text, tag: '回执' });
             },
             //
-            // 指令类（打回 / 授权合入 / 回收）：唤醒式投递 —— 父 bot → 子房间的普通消息
+            // 指令类（打回 / 授权合入）：唤醒式投递 —— 父 bot → 子房间的普通消息
             // （普通消息会叫醒成员，起一轮让子按指令走；走 sendAsBot 与 post_message 同一条路）。
+            // 2026-12-26（第二轮实验 F3）：`reclaimed`（回收）是**收口信息**，不需要子再干活 →
+            // 走 quiet 系统条目（只留痕，不唤醒子多跑一轮）。
             // 父 bot 不在 / 投递失败时退化为 quiet 系统条目（至少留痕，不静默丢指令）。
-            notifyChild: async ({ delegation, text }) => {
+            notifyChild: async ({ delegation, event, text }) => {
                 const childTaskId = delegation.childTaskId;
                 if (childTaskId === null) return;
+                if (event.kind === 'reclaimed') {
+                    await notifyDelegationQuiet({ taskId: childTaskId, text, tag: '回收（只留痕）' });
+                    return;
+                }
                 const parentBotId = (await store.listBots()).find(
                     (item) => item.domainId === delegation.parentTaskId,
                 )?.id;

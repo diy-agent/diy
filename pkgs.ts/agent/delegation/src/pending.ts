@@ -75,21 +75,29 @@ export function pendingItemOf(
         nextActionText = '子任务尚未回报，继续等子侧请审 / 阻塞 / 结算回执。';
     } else if (latestReceipt.kind === 'review-request') {
         const receiptVersion = latestReceipt.artifactVersion;
-        const after = events.filter((event) => event.seq > latestReceipt.seq);
-        const approved = after.some(
-            (event) => event.kind === 'review-approved' && event.artifactVersion === receiptVersion,
-        );
-        const authorized = after.some(
-            (event) => event.kind === 'merge-authorized' && event.artifactVersion === receiptVersion,
-        );
+        const after = events
+            .filter((event) => event.seq > latestReceipt.seq)
+            .slice()
+            .sort((a, b) => a.seq - b.seq);
+        // 2026-12-26（第二轮实验 F2）：按**最新一条决策**算，不按「曾经有过 approve」算 ——
+        // 先 approve 后又 reject 的，最后动作是 reject → 该等子返工（不是再让父 approve 同一版）。
+        const lastDecision = after.filter((event) => DECISION_KINDS.has(event.kind)).at(-1);
         const vtag = receiptVersion === null ? '' : ` v${String(receiptVersion)}`;
-        if (authorized) {
+        if (lastDecision === undefined) {
+            nextActions = ['approve', 'reject', 'authorizeMerge'];
+            nextActionText = `子提交${vtag} 请审，可 approve / reject / authorizeMerge。`;
+        } else if (lastDecision.kind === 'merge-authorized') {
             nextActions = [];
             nextActionText = `已授权合入${vtag}，等子回执 merged。`;
-        } else if (approved) {
+        } else if (lastDecision.kind === 'review-approved' && lastDecision.artifactVersion === receiptVersion) {
             nextActions = ['authorizeMerge', 'reject'];
             nextActionText = `已复核通过${vtag}，可 authorizeMerge 授权合入，或 reject 打回。`;
+        } else if (lastDecision.kind === 'reject') {
+            // 已打回、等子按 reason 返工后重新请审（同一版本不重复给动作，防对同一 v1 重复发指令）
+            nextActions = [];
+            nextActionText = `已打回${vtag}，等子返工后重新请审（子提交新版本会刷新此处）。`;
         } else {
+            // review-approved 但版本对不上（旧版审核）→ 回默认建议
             nextActions = ['approve', 'reject', 'authorizeMerge'];
             nextActionText = `子提交${vtag} 请审，可 approve / reject / authorizeMerge。`;
         }
