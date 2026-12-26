@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { InProcessVmRuntime } from '../src/in-process.js';
+import { InProcessVmRuntime, type UnhandledRejectionInfo } from '../src/in-process.js';
 import { DEFAULT_LIMITS } from '../src/types.js';
+
+/** Node 的 unhandledRejection 在下个 tick 才发 —— 等一小会再断言 */
+const tick = (ms = 20): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const runtime = new InProcessVmRuntime(DEFAULT_LIMITS);
 
@@ -84,5 +87,64 @@ describe('InProcessVmRuntime', () => {
             globals: {},
         });
         expect(r.value).toEqual({ hasProcess: 'undefined', hasRequire: 'undefined' });
+    });
+
+    it('await import() 不再丢 Node 裸错：按 error 收场，消息翻译成人话', async () => {
+        const r = await runtime.run('const m = await import("node:fs"); return typeof m;', {
+            timeoutMs: 1000,
+            globals: {},
+        });
+        expect(r.outcome).toBe('error');
+        const text = String(r.value);
+        expect(text).toContain('不支持 import()');
+        expect(text).toContain('read');
+        expect(text).toContain('api.*');
+        expect(text).not.toContain('ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING');
+    });
+
+    it('未 await 的 rejection 不杀进程，且能归因到那次 run', async () => {
+        const events: UnhandledRejectionInfo[] = [];
+        const local = new InProcessVmRuntime(DEFAULT_LIMITS, {
+            onUnhandledRejection: (info) => events.push(info),
+        });
+        const r = await local.run('void Promise.reject(new Error("fire-and-forget")); return 1;', {
+            timeoutMs: 1000,
+            globals: {},
+        });
+        expect(r.outcome).toBe('ok');
+        await tick();
+        const hit = events.find((e) => e.message.includes('fire-and-forget'));
+        expect(hit).toBeDefined();
+        expect(hit?.runId).toBeGreaterThan(0);
+    });
+
+    it('未 await 的 import() 也不杀进程，rejection 消息也翻译成人话', async () => {
+        const events: UnhandledRejectionInfo[] = [];
+        const local = new InProcessVmRuntime(DEFAULT_LIMITS, {
+            onUnhandledRejection: (info) => events.push(info),
+        });
+        const r = await local.run('void import("node:fs"); return 1;', { timeoutMs: 1000, globals: {} });
+        expect(r.outcome).toBe('ok');
+        await tick();
+        expect(events.some((e) => e.message.includes('不支持 import()'))).toBe(true);
+    });
+
+    it('还在跑的时候到的未捕获 rejection 记进那次 run 的 logs', async () => {
+        const r = await runtime.run(
+            'void Promise.reject(new Error("late-but-active")); await new Promise((r) => setTimeout(r, 30)); return "done";',
+            { timeoutMs: 1000, globals: {} },
+        );
+        expect(r.outcome).toBe('ok');
+        expect(r.value).toBe('done');
+        expect(r.logs.some((l) => l.level === 'warn' && l.text.includes('late-but-active'))).toBe(true);
+    });
+
+    it('await 后 reject → 正常走 error 分支', async () => {
+        const r = await runtime.run('await Promise.reject(new Error("awaited-boom"));', {
+            timeoutMs: 1000,
+            globals: {},
+        });
+        expect(r.outcome).toBe('error');
+        expect(String(r.value)).toContain('awaited-boom');
     });
 });

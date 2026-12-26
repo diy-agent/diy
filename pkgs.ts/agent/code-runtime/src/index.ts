@@ -12,7 +12,11 @@ export {
     type RunOptions,
     type RunResult,
 } from './types.js';
-export { InProcessVmRuntime } from './in-process.js';
+export {
+    InProcessVmRuntime,
+    type InProcessVmOptions,
+    type UnhandledRejectionInfo,
+} from './in-process.js';
 export { formatApiHelp, makeGlobals, type ApiHelpItem, type GlobalsOptions } from './globals.js';
 export { apiHelpOf } from './api-help.js';
 
