@@ -10,8 +10,15 @@
 //   · spec-brief —— 附一两句语义摘要（测「照着说明做」时的差距）
 //
 // 跑法：node scripts/exp-json-patch.mjs [--repeats=3] [--concurrency=6]
-//        [--arms=rfc-name,spec-brief] [--forms=merge,jsonpatch] [--cases=c1,c2]
+//        [--arms=rfc-name,spec-brief] [--forms=merge,jsonpatch|pathset|anchor|udiff] [--cases=c1,c2]
+//        [--mode=apply|probe] [--doc-format=json|yaml] [--doc-text=compact|pretty]
+//        [--rescore=<results.json>]
 //        [--model=deepseek-v4.1-flash] [--account=fatfatjing] [--out=<路径>]
+//
+// 新格式（粗测，仅 c2/c5/c6/c9/c10 有五套载荷）：
+//   pathset —— {"changes":[{"path":["vars","kb","app/"],"delete":true},{"path":[…],"set":…}]}（键名数组，无转义）
+//   anchor  —— 对 pretty 文档文本的 {edits:[{find,replace}]}（find 必须唯一）
+//   udiff   —— 对 pretty 文档文本的 unified diff（脚本内 LCS 生成 + 回放校验）
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -38,6 +45,7 @@ const MODEL = String(argv.model ?? 'deepseek-v4.1-flash');
 const ACCOUNT = String(argv.account ?? 'fatfatjing');
 const MODE = String(argv.mode ?? 'apply'); // apply = 输出整份更新后文档；probe = 只回答探针路径
 const DOC_FORMAT = String(argv['doc-format'] ?? 'json'); // json | yaml（待更新文档与要求输出的格式）
+const DOC_TEXT = String(argv['doc-text'] ?? 'compact'); // compact | pretty（doc-format=json 时给模型看的文本形式）
 const OUT = String(argv.out ?? join(tmpdir(), 'exp-json-patch-results.json'));
 
 // yaml 包：仓库根 node_modules 里有（dev 依赖的传递依赖）；找不到时可用 EXP_YAML_PATH 指定
@@ -157,6 +165,147 @@ function applyJsonPatchInPlace(doc, op) {
     }
 }
 
+// ── 新格式（粗测）：pathset / anchor / udiff ─────────────
+function applyPathset(doc0, changes) {
+    let doc = clone(doc0);
+    for (const ch of changes) {
+        if (!Array.isArray(ch.path) || ch.path.length === 0) throw new Error('pathset: bad path');
+        const last = ch.path[ch.path.length - 1];
+        let parent = doc;
+        for (const t of ch.path.slice(0, -1)) {
+            parent = Array.isArray(parent) ? parent[Number(t)] : parent[t];
+            if (parent === undefined || parent === null) throw new Error(`pathset: miss ${ch.path.join('.')}`);
+        }
+        if (ch.delete === true) {
+            if (Array.isArray(parent)) parent.splice(Number(last), 1);
+            else delete parent[last];
+        } else if (Object.hasOwn(ch, 'set')) {
+            if (Array.isArray(parent)) parent[Number(last)] = clone(ch.set);
+            else parent[last] = clone(ch.set);
+        } else throw new Error('pathset: 每条要 delete:true 或 set');
+    }
+    return doc;
+}
+
+function applyAnchorText(text, edits) {
+    let out = text;
+    for (const e of edits) {
+        const first = out.indexOf(e.find);
+        if (first < 0) throw new Error(`anchor: find 未命中: ${JSON.stringify(e.find.slice(0, 60))}`);
+        if (out.indexOf(e.find, first + 1) >= 0) throw new Error(`anchor: find 不唯一: ${JSON.stringify(e.find.slice(0, 60))}`);
+        out = out.slice(0, first) + e.replace + out.slice(first + e.find.length);
+    }
+    return out;
+}
+
+/** 简易 LCS 行级 unified diff（context 默认 3） */
+function unifiedDiff(aText, bText, context = 3) {
+    const a = aText.split('\n');
+    const b = bText.split('\n');
+    const n = a.length;
+    const m = b.length;
+    const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i -= 1) {
+        for (let j = m - 1; j >= 0; j -= 1) {
+            dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
+    }
+    const ops = [];
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+        if (a[i] === b[j]) {
+            ops.push([' ', a[i]]);
+            i += 1;
+            j += 1;
+        } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+            ops.push(['-', a[i]]);
+            i += 1;
+        } else {
+            ops.push(['+', b[j]]);
+            j += 1;
+        }
+    }
+    while (i < n) ops.push(['-', a[i++]]);
+    while (j < m) ops.push(['+', b[j++]]);
+
+    const changed = [];
+    for (let k = 0; k < ops.length; k += 1) if (ops[k][0] !== ' ') changed.push(k);
+    if (changed.length === 0) return '';
+    const hunks = [];
+    let hs = Math.max(0, changed[0] - context);
+    let he = Math.min(ops.length - 1, changed[0] + context);
+    for (let k = 1; k < changed.length; k += 1) {
+        const s = Math.max(0, changed[k] - context);
+        const e = Math.min(ops.length - 1, changed[k] + context);
+        if (s <= he + 1) he = Math.max(he, e);
+        else {
+            hunks.push([hs, he]);
+            hs = s;
+            he = e;
+        }
+    }
+    hunks.push([hs, he]);
+
+    const lines = ['--- a.json', '+++ b.json'];
+    for (const [from, to] of hunks) {
+        let oldStart = 1;
+        let newStart = 1;
+        for (let k = 0; k < from; k += 1) {
+            if (ops[k][0] !== '+') oldStart += 1;
+            if (ops[k][0] !== '-') newStart += 1;
+        }
+        let oldCount = 0;
+        let newCount = 0;
+        for (let k = from; k <= to; k += 1) {
+            if (ops[k][0] !== '+') oldCount += 1;
+            if (ops[k][0] !== '-') newCount += 1;
+        }
+        lines.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
+        for (let k = from; k <= to; k += 1) lines.push(`${ops[k][0]}${ops[k][1]}`);
+    }
+    return lines.join('\n');
+}
+
+function applyUnified(text, patchText) {
+    const src = text.split('\n');
+    const out = [];
+    let srcIdx = 0;
+    const lines = patchText.split('\n');
+    let k = 0;
+    while (k < lines.length && !lines[k].startsWith('@@')) k += 1;
+    while (k < lines.length) {
+        const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(lines[k]);
+        if (!m) throw new Error(`udiff: bad hunk header: ${lines[k]}`);
+        const oldStart = Number(m[1]);
+        k += 1;
+        while (srcIdx < oldStart - 1) out.push(src[srcIdx++]);
+        while (k < lines.length && !lines[k].startsWith('@@')) {
+            const l = lines[k];
+            if (l === '\\ No newline at end of file') {
+                k += 1;
+                continue;
+            }
+            const tag = l[0];
+            const body = l.slice(1);
+            if (tag === ' ') {
+                if (src[srcIdx] !== body) throw new Error('udiff: context mismatch');
+                out.push(src[srcIdx++]);
+            } else if (tag === '-') {
+                if (src[srcIdx] !== body) throw new Error('udiff: minus mismatch');
+                srcIdx += 1;
+            } else if (tag === '+') {
+                out.push(body);
+            } else if (l === '') {
+                // 忽略尾随空行
+            } else throw new Error(`udiff: unknown line ${JSON.stringify(l.slice(0, 20))}`);
+            k += 1;
+        }
+    }
+    while (srcIdx < src.length) out.push(src[srcIdx++]);
+    return out.join('\n');
+}
+
 function canon(v) {
     if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
     if (v && typeof v === 'object') {
@@ -211,6 +360,15 @@ const MEMBERS = BASE.vars.chat.members.list;
 const JSDIFF = MEMBERS[0];
 const REVIEWER = { id: '01a2b0e1-4f6f-783c-b481-2359a34be246', name: 'reviewer', key: 'reviewer', main: false };
 
+const PRETTY_BASE = JSON.stringify(BASE, null, 2);
+// c10 的锚点：整块 help（从 '  "help": {' 到 '  "vars": {' 之前）
+const HELP_BLOCK = (() => {
+    const start = PRETTY_BASE.indexOf('\n  "help": {') + 1;
+    const end = PRETTY_BASE.indexOf('\n  "vars": {') + 1;
+    if (start <= 0 || end <= start) throw new Error('HELP_BLOCK 定位失败');
+    return PRETTY_BASE.slice(start, end);
+})();
+
 /**
  * 每个用例：mergePatch / jsonPatch 两种写法都作用在 BASE 上。
  * 除 c9（故意考「null 语义」的差异）外，两种写法必须算出同一份期望结果（脚本里断言）。
@@ -237,6 +395,21 @@ const CASES = [
         ],
         probes: ['/vars/requirements/hint', '/vars/loop/mode', '/vars/loop/enabled'],
         focus: ['/vars/requirements', '/vars/loop'],
+        pathset: {
+            changes: [
+                { path: ['vars', 'requirements', 'hint'], delete: true },
+                { path: ['vars', 'loop', 'mode'], delete: true },
+            ],
+        },
+        anchor: {
+            edits: [
+                {
+                    find: '    "requirements": {\n      "hint": "账本还是空的：这句话里要做的事，先拆成 **2~5 条可验收的需求**（`requirement_upsert`，每件产出一条）再动手（只有一步的小改就落一条；别记实现步骤）"\n    },',
+                    replace: '    "requirements": {},',
+                },
+                { find: '      "mode": "normal",\n      "enabled": false', replace: '      "enabled": false' },
+            ],
+        },
     },
     {
         id: 'c3',
@@ -261,6 +434,17 @@ const CASES = [
         patch: [{ op: 'replace', path: '/vars/kb/app~1', value: '3 个文件 · observability、services、tools（brief app）' }],
         probes: ['/vars/kb/app~1', '/vars/kb/chat~1'],
         focus: ['/vars/kb'],
+        pathset: {
+            changes: [{ path: ['vars', 'kb', 'app/'], set: '3 个文件 · observability、services、tools（brief app）' }],
+        },
+        anchor: {
+            edits: [
+                {
+                    find: '"app/": "2 个文件 · observability、services（brief app）"',
+                    replace: '"app/": "3 个文件 · observability、services、tools（brief app）"',
+                },
+            ],
+        },
     },
     {
         id: 'c6',
@@ -269,6 +453,10 @@ const CASES = [
         patch: [{ op: 'remove', path: '/vars/kb/chat~1' }],
         probes: ['/vars/kb/chat~1', '/vars/kb/app~1'],
         focus: ['/vars/kb'],
+        pathset: { changes: [{ path: ['vars', 'kb', 'chat/'], delete: true }] },
+        anchor: {
+            edits: [{ find: '      "chat/": "4 个文件 · a2ui、entities、state …等 4 个（brief chat）",\n', replace: '' }],
+        },
     },
     {
         id: 'c7',
@@ -303,6 +491,8 @@ const CASES = [
         patch: [{ op: 'replace', path: '/vars/task/updated', value: null }], // task.updated = null
         probes: ['/vars/task/updated'],
         focus: ['/vars/task'],
+        pathset: { changes: [{ path: ['vars', 'task', 'updated'], set: null }] },
+        anchor: { edits: [{ find: '      "updated": "",\n', replace: '      "updated": null,\n' }] },
     },
     {
         id: 'c10',
@@ -311,6 +501,8 @@ const CASES = [
         patch: [{ op: 'remove', path: '/help' }],
         probes: ['/help', '/vars/identity'],
         focus: ['/help'],
+        pathset: { changes: [{ path: ['help'], delete: true }] },
+        anchor: { edits: [{ find: HELP_BLOCK, replace: '' }] },
     },
     {
         id: 'c11',
@@ -334,34 +526,60 @@ const CASES = [
 
 // ── 提示词 ───────────────────────────────────────────────────────────
 const YAML = DOC_FORMAT === 'yaml' ? loadYamlLib() : null;
-const BASE_TEXT = DOC_FORMAT === 'yaml' ? YAML.stringify(BASE, { indent: 2, lineWidth: 0 }) : JSON.stringify(BASE);
-const DOC_NAME = DOC_FORMAT === 'yaml' ? 'YAML 文档' : 'JSON 文档';
+const BASE_TEXT =
+    DOC_FORMAT === 'yaml'
+        ? YAML.stringify(BASE, { indent: 2, lineWidth: 0 })
+        : DOC_TEXT === 'pretty'
+          ? PRETTY_BASE
+          : JSON.stringify(BASE);
+const DOC_NAME = DOC_FORMAT === 'yaml' ? 'YAML 文档' : DOC_TEXT === 'pretty' ? 'JSON 文档文本（缩进格式）' : 'JSON 文档';
 const OUT_NAME = DOC_FORMAT === 'yaml' ? 'YAML' : 'JSON';
+const NEW_FORMATS = ['pathset', 'anchor', 'udiff'];
+const HAS_NEW_FORMATS = FORMS.some((f) => NEW_FORMATS.includes(f));
 
 const INSTRUCTION = `你是 JSON 处理助手。用户给你一份 ${DOC_NAME}（在下文「待更新文档」里）和一条更新指令。
-请严格按指令声明的 RFC 规范把更新应用到文档上，输出更新后的完整 ${OUT_NAME} 文档。
+请严格按指令声明的格式/规范把更新应用到文档上，输出更新后的完整 ${OUT_NAME} 文档。
 输出要求：只输出更新后的完整 ${OUT_NAME} 文档${DOC_FORMAT === 'yaml' ? '（YAML 语法，块风格）' : '对象'}，不要解释，不要 markdown 代码块围栏。`;
 
 const INSTRUCTION_PROBE = `你是 JSON 处理助手。用户给你一份 ${DOC_NAME}（在下文「待更新文档」里）、一条更新指令，以及几个要查的路径。
-请严格按指令声明的 RFC 规范把更新应用到文档上，然后回答这些路径在更新后文档中的情况：
+请严格按指令声明的格式/规范把更新应用到文档上，然后回答这些路径在更新后文档中的情况：
 路径是 JSON Pointer（/全域，~1 表示字面的 /，~0 表示字面的 ~，数组下标从 0 起）。
 输出要求：只输出一个 JSON 对象（回答部分仍用 JSON，不要用 YAML），不要解释，不要 markdown 代码块围栏，格式：
 {"answers":[{"path":"<路径>","present":true,"value":<该路径的值>}, ...]}；路径在更新后的文档里不存在时 present 写 false，并且不要带 value 字段。`;
 
-const SPEC_BRIEF = `两种更新格式的规范摘要：
+const SPEC_BRIEF_BASE = `两种更新格式的规范摘要：
 - RFC 7396 JSON Merge Patch：更新对象递归合并进文档（对象成员递归合并；值为 null 表示删除该成员；数组与非对象值整体替换）。
 - RFC 6902 JSON Patch：一串操作按顺序应用，每个操作是 {op, path, value?}，op ∈ add/remove/replace/move/copy/test；path 是 JSON Pointer（以 / 分隔，~1 表示 /，~0 表示 ~；数组下标从 0 起，- 表示数组末尾）。`;
+
+const SPEC_BRIEF_NEW = `
+- pathset（自定义变更列表）：{"changes":[{"path":["vars","loop","mode"],"set":"loop"},{"path":["vars","kb","app/"],"delete":true}]}
+  · path 是从根开始的键名数组（对象键用原字符串、不做任何转义；数组元素用数字下标）
+  · set 表示设置/新增该路径的值（可为 null）；delete:true 表示删除该键/数组元素
+- anchor 锚点替换（对文档文本）：{"edits":[{"find":"<原文片段>","replace":"<替换文本>"}]}
+  · 对「待更新文档」的文本逐条执行：找到恰好出现一次的 find 并换成 replace（replace 为空串 = 删掉这段）
+- udiff 统一 diff（对文档文本）：标准 unified diff（--- / +++ / @@ -a,b +c,d @@；行前缀：空格=上下文、-=删、+=增）
+  · 把它应用到「待更新文档」的文本上，得到更新后的文档`;
+
+const SPEC_BRIEF = SPEC_BRIEF_BASE + (HAS_NEW_FORMATS ? SPEC_BRIEF_NEW : '');
 
 function systemPrompt(arm) {
     const spec = arm === 'spec-brief' ? `\n\n${SPEC_BRIEF}` : '';
     const instruction = MODE === 'probe' ? INSTRUCTION_PROBE : INSTRUCTION;
-    return `${instruction}${spec}\n\n待更新文档（JSON）：\n${BASE_TEXT}`;
+    return `${instruction}${spec}\n\n待更新文档（${DOC_FORMAT === 'yaml' ? 'YAML' : 'JSON'}）：\n${BASE_TEXT}`;
 }
 
+const FORMAT_INFO = {
+    merge: { label: 'RFC 7396 JSON Merge Patch', payload: (c) => JSON.stringify(c.merge) },
+    jsonpatch: { label: 'RFC 6902 JSON Patch', payload: (c) => JSON.stringify(c.patch) },
+    pathset: { label: 'pathset 变更列表（path 键数组 + set/delete）', payload: (c) => JSON.stringify(c.pathset) },
+    anchor: { label: 'anchor 锚点替换（edits: find/replace）', payload: (c) => JSON.stringify(c.anchor) },
+    udiff: { label: 'udiff 统一 diff', payload: (c) => c.udiff },
+};
+
 function userPrompt(form, c) {
-    const fmt = form === 'merge' ? 'RFC 7396 JSON Merge Patch' : 'RFC 6902 JSON Patch';
-    const payload = JSON.stringify(form === 'merge' ? c.merge : c.patch);
-    const base = `更新格式：${fmt}\n更新内容：\n${payload}`;
+    const info = FORMAT_INFO[form];
+    if (!info) throw new Error(`未知格式: ${form}`);
+    const base = `更新格式：${info.label}\n更新内容：\n${info.payload(c)}`;
     if (MODE !== 'probe') return base;
     return `${base}\n\n应用更新后，请回答这些路径：\n${c.probes.map((p) => `- ${p}`).join('\n')}`;
 }
@@ -537,13 +755,30 @@ function evaluate(c, form, content) {
 async function main() {
     selfTest();
 
-    const cases = CASES.filter((c) => !ONLY || ONLY.has(c.id));
+    const needPayload = FORMS.filter((f) => f === 'pathset' || f === 'anchor');
+    const cases = CASES.filter((c) => !ONLY || ONLY.has(c.id)).filter((c) =>
+        needPayload.every((f) => c[f] !== undefined),
+    );
     // 期望答案（本地实现算）
     for (const c of cases) {
         c.expectedMerge = mergePatch(BASE, c.merge);
         c.expectedPatch = applyJsonPatch(BASE, c.patch);
         if (!c.diverge && canon(c.expectedMerge) !== canon(c.expectedPatch)) {
             throw new Error(`用例 ${c.id} 的两种写法期望不一致 —— 用例写错了`);
+        }
+        // 新格式（pathset / anchor / udiff）：把载荷本地跑一遍，断言等于 expectedPatch
+        if (c.pathset) {
+            const got = applyPathset(BASE, c.pathset.changes);
+            if (canon(got) !== canon(c.expectedPatch)) throw new Error(`用例 ${c.id} pathset 载荷 ≠ expectedPatch`);
+        }
+        if (c.anchor) {
+            const got = JSON.parse(applyAnchorText(PRETTY_BASE, c.anchor.edits));
+            if (canon(got) !== canon(c.expectedPatch)) throw new Error(`用例 ${c.id} anchor 载荷 ≠ expectedPatch`);
+        }
+        if (FORMS.includes('udiff')) {
+            c.udiff = unifiedDiff(PRETTY_BASE, JSON.stringify(c.expectedPatch, null, 2));
+            const got = JSON.parse(applyUnified(PRETTY_BASE, c.udiff));
+            if (canon(got) !== canon(c.expectedPatch)) throw new Error(`用例 ${c.id} udiff 回放 ≠ expectedPatch`);
         }
     }
 
