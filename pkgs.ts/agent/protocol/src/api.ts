@@ -1830,6 +1830,7 @@ export const telemetryApi = RpcSchema.group({
                 severity: z.enum(['blocking', 'non-blocking']).describe('是否障碍性'),
                 occurrences: z.number().int().positive().optional().describe('同类事件窗口内累计次数'),
                 message: z.string().optional().describe('错误原文（截断）'),
+                stack: z.string().optional().describe('错误调用栈 error.stack（截断）'),
                 componentStack: z.string().optional().describe('React componentStack（截断）'),
                 evidence: Data.optional().describe('取证摘要（节点 / 资源 / 痕迹，不含正文）'),
             },

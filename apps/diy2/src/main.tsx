@@ -20,6 +20,7 @@ import { MigrationScreen } from './workbench/MigrationScreen';
 import { DomInterferenceNotice } from './lib/DomInterferenceNotice';
 import { installDomForensics } from './lib/dom-forensics';
 import { configureDomIncidentTelemetry } from './lib/dom-incidents';
+import { installGlobalErrorCapture } from './lib/global-errors';
 import { installPinchPan } from './lib/pinch-pan';
 import { GATE_POLL_MS, type GateMode, probeGateMode, watchGateMode } from './lib/migrate-gate';
 
@@ -40,6 +41,8 @@ installPinchPan();
 // 发版 / 重建后旧页面的 lazy chunk 失效（如 mermaid 报 Failed to fetch dynamically
 // imported module）：未被组件接住的那些也自动刷新一次恢复（见 @diy-agent/a2ui 的 staleChunk.ts）
 installStaleChunkGuard();
+// 其它没被组件接住的 window error / unhandledrejection 也汇到同一处上报入口（不自己弹 UI）
+installGlobalErrorCapture();
 
 // dev 专用：`?mock=1` 时把传输换成内存实现 —— 无后端、无模型也能看见工具行 /
 // 作业卡片 / 待答卡 / 错误条（它们不来自文本，真实模型不便宜也不可控）。

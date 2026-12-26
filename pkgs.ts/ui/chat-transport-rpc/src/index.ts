@@ -666,6 +666,7 @@ export class RpcChatClient implements ChatClient {
             severity: 'blocking' | 'non-blocking';
             occurrences?: number;
             message?: string;
+            stack?: string;
             componentStack?: string;
             evidence?: Record<string, unknown>;
         }): Promise<unknown> => this.call('telemetry.domIncident', input),

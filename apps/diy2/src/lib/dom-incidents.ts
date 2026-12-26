@@ -33,6 +33,7 @@ export interface DomIncidentTelemetry {
     readonly severity: DomIncidentSeverity;
     readonly occurrences: number;
     readonly message: string;
+    readonly stack?: string;
     readonly componentStack?: string;
     readonly evidence: Record<string, unknown>;
 }
@@ -45,6 +46,7 @@ export interface DomIncident {
     readonly attribution: DomIncidentAttribution;
     readonly occurrences: number;
     readonly message: string;
+    readonly stack?: string;
     readonly evidence: DomEvidence;
     readonly componentStack?: string;
 }
@@ -149,6 +151,8 @@ export function reportDomIncident(input: {
         input.error instanceof Error ? input.error.message : String(input.error),
         300,
     );
+    const rawStack = input.error instanceof Error ? input.error.stack : undefined;
+    const stack = rawStack === undefined || rawStack === '' ? undefined : truncate(rawStack, 2000);
     const componentStack =
         input.componentStack === undefined ? undefined : truncate(input.componentStack, 1200);
     const incident: DomIncident = {
@@ -159,6 +163,7 @@ export function reportDomIncident(input: {
         attribution: classification.attribution,
         occurrences: stamps.length,
         message,
+        ...(stack === undefined ? {} : { stack }),
         evidence,
         ...(componentStack === undefined ? {} : { componentStack }),
     };
@@ -171,6 +176,7 @@ export function reportDomIncident(input: {
         severity: incident.severity,
         occurrences: incident.occurrences,
         message,
+        ...(stack === undefined ? {} : { stack }),
         ...(componentStack === undefined ? {} : { componentStack }),
         evidence: evidenceToJSON(evidence),
     };
