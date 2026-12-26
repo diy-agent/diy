@@ -498,6 +498,19 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/app/app-shell": {
+      "name": "@diy-agent/app-shell",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@types/node": "^26.1.0",
+        "electron": "43.8.6",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+      "peerDependencies": {
+        "electron": ">=43.0.0",
+      },
+    },
     "pkgs.ts/app/diy": {
       "name": "@diy-agent/diy",
       "version": "0.1.2",
@@ -506,6 +519,7 @@
       },
       "dependencies": {
         "@diy-agent/app-diy2": "*",
+        "@diy-agent/app-shell": "*",
         "@diy-agent/diy2-runtime": "*",
       },
       "devDependencies": {
@@ -1112,6 +1126,8 @@
     "@diy-agent/agui-compat": ["@diy-agent/agui-compat@workspace:pkgs.ts/agent/agui-compat"],
 
     "@diy-agent/app-diy2": ["@diy-agent/app-diy2@workspace:apps/diy2"],
+
+    "@diy-agent/app-shell": ["@diy-agent/app-shell@workspace:pkgs.ts/app/app-shell"],
 
     "@diy-agent/attachment": ["@diy-agent/attachment@workspace:pkgs.ts/agent/attachment"],
 

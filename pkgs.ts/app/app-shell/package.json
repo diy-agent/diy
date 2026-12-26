@@ -1,0 +1,31 @@
+{
+    "name": "@diy-agent/app-shell",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Electron 薄壳装配层：userData 顺序 / 单实例锁 / 窗口默认 / CDP / server 探活 / 退出收尾（与业务无关）",
+    "files": [
+        "src/"
+    ],
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "test": "vitest run"
+    },
+    "peerDependencies": {
+        "electron": ">=43.0.0"
+    },
+    "devDependencies": {
+        "@types/node": "^26.1.0",
+        "electron": "43.8.6",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

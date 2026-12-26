@@ -19,6 +19,7 @@
     },
     "dependencies": {
         "@diy-agent/app-diy2": "*",
+        "@diy-agent/app-shell": "*",
         "@diy-agent/diy2-runtime": "*"
     },
     "devDependencies": {

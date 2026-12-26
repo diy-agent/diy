@@ -1,0 +1,298 @@
+// index.ts —— @diy-agent/app-shell：Electron 薄壳的主进程装配层。
+//
+// 只做与业务无关的通用件（详见 docs/plans/2026-12-26-app-shell.md）：
+//   · userData / sessionData 必须在 whenReady / singleInstanceLock 之前设（setAppUserDataEarly）
+//   · 按数据根的单实例锁 + 第二实例激活已有窗口
+//   · 窗口安全默认（外链走系统浏览器 / page-title-updated 防覆盖 / ready-to-show 再 show）
+//   · CDP：只有 cdpPortEnv 对应的 env 设了才开；空串/0 → 端口 0 并从 DevToolsActivePort 回填
+//   · 窗口先于 server：createWindow → probe? → start({ win, home, argv })
+//   · 钩子：onBeforeLoad（loadURL 前）/ onReady（loadURL 后）
+//   · 退出收尾：只 stop 自己 start 的（复用外部实例不杀）；stayAliveOnClose 语义显式化
+//
+// 业务（server 怎么起、迁移、preload、宿主）留在各 app 的 adapter / 钩子里。
+
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import { app, BrowserWindow, dialog, shell as electronShell } from 'electron';
+
+import {
+    cdpConfigFromEnv,
+    waitForDevToolsPort,
+    waitForInstance,
+    windowDefaultsFor,
+    type WindowDefaults,
+} from './shell.js';
+
+// 显式 .js 后缀：发行产物 dist/index.js 供 Node ESM 直接 import（bundler 会解析 .js → .ts）；
+// 源码写 `./shell` 会被 tsc 原样 emit 成 `./shell` → `ERR_MODULE_NOT_FOUND`（xx 第二 consumer 实测踩到）。
+export * from './shell.js';
+
+const READY_TIMEOUT_MS = 15_000;
+const READY_POLL_MS = 120;
+const STOP_BUDGET_MS = 2_500;
+
+export interface ServerHandle {
+    /** 加载到窗口的地址（UI 与 RPC 同源） */
+    url: string;
+    port?: number;
+    /** 自己起的进程是否还活着（给了 probe 时用于提前放弃等待） */
+    isAlive?(): boolean;
+    /** 收尾；app-shell 只在「自己 start 的」路径上调用，带 STOP_BUDGET_MS 预算 */
+    stop?(): Promise<void> | void;
+}
+
+export interface ServerStartInfo {
+    win: BrowserWindow;
+    home: string;
+    argv: string[];
+}
+
+export interface AppShellOptions<S extends ServerHandle = ServerHandle> {
+    name: string;
+    appUserModelId?: string;
+    /** 已解析的数据根（--home / env 的裁决留在 app） */
+    home: string;
+    /** 服务适配器（必须）：start 在窗口建好之后调（拿到 win） */
+    server: {
+        start(info: ServerStartInfo): Promise<S>;
+        /** 复用已有实例时的探活。**可省**：给了 = 先探，命中则不 start；缺省 = 总 start */
+        probe?(): Promise<{ url: string; port?: number } | null>;
+    };
+    window?: Partial<WindowDefaults>;
+    /** 自定义窗口创建（要设 webPreferences / 嵌 WebContentsView 时）；缺省用 app-shell 的默认窗口 */
+    createWindow?: (parts: { options: WindowDefaults; home: string }) => BrowserWindow;
+    /** 窗口加载地址；缺省 server.url */
+    loadUrl?: (info: { server: S; home: string }) => string;
+    /** start 之前的 app 侧前置（配置裁决 / 迁移门）；返回 'cancel' = 已自行退出 */
+    preReady?: (info: { home: string; argv: string[] }) => Promise<void | 'cancel'>;
+    /** loadURL **之前**（窗口与 server 就绪后）：主机注入 / 证书监听 / 站点桥接线 */
+    onBeforeLoad?: (info: { win: BrowserWindow; server: S; home: string; cdpPort?: number }) => void | Promise<void>;
+    /** loadURL **之后**的就绪回调（可省） */
+    onReady?: (info: { win: BrowserWindow; server: S; home: string; cdpPort?: number }) => void | Promise<void>;
+    /**
+     * 缺省 false：关最后一个窗口即退出（含 macOS）。
+     * true：macOS 关窗后进程与 server 保持存活，activate 时用同一 server 重建窗口
+     *（重走 createWindow + onBeforeLoad + loadURL + onReady；consumer 钩子须幂等）。
+     */
+    stayAliveOnClose?: boolean;
+    /**
+     * CDP 开关：给 env 名（如 XX_CDP_PORT）。**只有对应 env 设了才开**；env 未设 → 不开、cdpPort 为 undefined。
+     * env 设为空串 / 0 → 端口 0（Chromium 挑）并从 `<userData>/DevToolsActivePort` 回填。
+     */
+    cdpPortEnv?: string;
+    /** 第二实例到达时回调（缺省：恢复并聚焦第一个窗口） */
+    onSecondInstance?: (win: BrowserWindow | null) => void;
+}
+
+/**
+ * 必须在模块顶层（任何 await 之前）同步调用；**显式同时设 `userData` 与 `sessionData`**
+ *（Electron 缺省 sessionData = userData，但明确两处都设，保证 Cookies/profile 落在数据根下）。
+ * 参数就是 userData 目录：xx 传自己的 home；diy 传 `join(home, 'electron_user_data')`。
+ */
+export function setAppUserDataEarly(userDataDir: string): void {
+    const dir = resolve(userDataDir);
+    mkdirSync(dir, { recursive: true });
+    app.setPath('userData', dir);
+    app.setPath('sessionData', dir);
+}
+
+function log(name: string, message: string): void {
+    console.log(`[${name}] ${message}`);
+}
+
+async function withTimeout(promise: Promise<void>, ms: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        await Promise.race([
+            promise,
+            new Promise<void>((done) => {
+                timer = setTimeout(done, ms);
+            }),
+        ]);
+    } finally {
+        if (timer !== undefined) clearTimeout(timer);
+    }
+}
+
+/**
+ * 一站式：设 userData → 锁 → preReady → whenReady → 建窗 → probe?→start → beforeLoad → loadURL → onReady。
+ * 退出时收尾（只 stop 自己 start 的）。
+ */
+export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts: AppShellOptions<S>): Promise<void> {
+    const argv = process.argv;
+    let owned: S | null = null;
+    let stopping = false;
+
+    const stopOwned = async (): Promise<void> => {
+        const handle = owned;
+        owned = null;
+        if (handle?.stop === undefined) return;
+        try {
+            await withTimeout(Promise.resolve(handle.stop()), STOP_BUDGET_MS);
+        } catch (error) {
+            log(opts.name, `stop 失败：${error instanceof Error ? error.message : String(error)}`);
+        }
+    };
+
+    try {
+        if (!app.requestSingleInstanceLock()) {
+            log(opts.name, '已有同数据根的窗口在跑 → 退出');
+            app.quit();
+            return;
+        }
+
+        app.on('second-instance', () => {
+            const win = BrowserWindow.getAllWindows()[0] ?? null;
+            if (opts.onSecondInstance !== undefined) {
+                opts.onSecondInstance(win);
+                return;
+            }
+            if (win !== null) {
+                if (win.isMinimized()) win.restore();
+                win.focus();
+            }
+        });
+
+        if (opts.preReady !== undefined) {
+            const outcome = await opts.preReady({ home: opts.home, argv });
+            if (outcome === 'cancel') {
+                app.quit();
+                return;
+            }
+        }
+
+        // CDP switch 必须在 app ready 前 append
+        const cdp = cdpConfigFromEnv(process.env, opts.cdpPortEnv);
+        if (cdp.enabled) app.commandLine.appendSwitch('remote-debugging-port', cdp.flagPort);
+
+        await app.whenReady();
+
+        let cdpPort: number | undefined;
+        if (cdp.enabled) {
+            cdpPort = cdp.explicitPort ?? (await waitForDevToolsPort(app.getPath('userData'))) ?? undefined;
+        }
+
+        const defaults = windowDefaultsFor(opts.name, opts.window);
+
+        const wireWindow = (win: BrowserWindow): void => {
+            win.on('page-title-updated', (event) => event.preventDefault());
+            win.once('ready-to-show', () => {
+                if (!win.isDestroyed()) win.show();
+            });
+            win.webContents.setWindowOpenHandler(({ url }) => {
+                if (/^https?:/i.test(url)) void electronShell.openExternal(url);
+                return { action: 'deny' };
+            });
+        };
+
+        const makeWindow = (): BrowserWindow => {
+            const win = opts.createWindow
+                ? opts.createWindow({ options: defaults, home: opts.home })
+                : new BrowserWindow({
+                      ...defaults,
+                      title: defaults.title,
+                      show: false,
+                      webPreferences: { contextIsolation: true, nodeIntegration: false },
+                  });
+            wireWindow(win);
+            return win;
+        };
+
+        const openWindow = async (win: BrowserWindow, server: S): Promise<void> => {
+            if (opts.onBeforeLoad !== undefined) {
+                await opts.onBeforeLoad({ win, server, home: opts.home, cdpPort });
+            }
+            const target = opts.loadUrl !== undefined ? opts.loadUrl({ server, home: opts.home }) : server.url;
+            await win.loadURL(target);
+            if (opts.onReady !== undefined) {
+                await opts.onReady({ win, server, home: opts.home, cdpPort });
+            }
+        };
+
+        // 窗口先于 server（xx 的宿主 / ctx 需要 win）
+        const firstWin = makeWindow();
+
+        if (opts.server.probe !== undefined) {
+            let existing: { url: string; port?: number } | null = null;
+            try {
+                existing = await opts.server.probe();
+            } catch {
+                existing = null; // 探活本身出错 → 当作没有现有实例，继续 start
+            }
+            if (existing !== null) {
+                loggingReuse();
+                const reused: ServerHandle = { url: existing.url, port: existing.port };
+                await openWindow(firstWin, reused as S);
+                installLifecycle(reused as S);
+                return;
+            }
+        }
+
+        const started = await opts.server.start({ win: firstWin, home: opts.home, argv });
+        owned = started;
+
+        if (opts.server.probe !== undefined) {
+            const probe = opts.server.probe;
+            const ready = await waitForInstance({
+                probe: async () => {
+                    try {
+                        return await probe();
+                    } catch {
+                        return null;
+                    }
+                },
+                timeoutMs: READY_TIMEOUT_MS,
+                pollMs: READY_POLL_MS,
+                isAlive: started.isAlive,
+            });
+            if (ready === null) {
+                const why =
+                    started.isAlive !== undefined && !started.isAlive()
+                        ? 'server 进程提前退出'
+                        : `${String(READY_TIMEOUT_MS / 1000)}s 内没等到服务应答`;
+                throw new Error(why);
+            }
+        }
+
+        await openWindow(firstWin, started);
+        installLifecycle(started);
+
+        function loggingReuse(): void {
+            log(opts.name, '复用已在跑的同数据根实例');
+        }
+
+        function installLifecycle(server: S): void {
+            app.on('window-all-closed', () => {
+                if (opts.stayAliveOnClose === true && process.platform === 'darwin') return;
+                app.quit();
+            });
+            app.on('activate', () => {
+                if (opts.stayAliveOnClose !== true || process.platform !== 'darwin') return;
+                if (BrowserWindow.getAllWindows().length > 0) return;
+                if (server === undefined || server === null) return;
+                void (async () => {
+                    const win = makeWindow();
+                    await openWindow(win, server);
+                })().catch((error: unknown) => {
+                    log(opts.name, `activate 重建窗口失败：${error instanceof Error ? error.message : String(error)}`);
+                });
+            });
+            app.on('before-quit', (event) => {
+                if (stopping) return;
+                if (owned === null) return;
+                stopping = true;
+                event.preventDefault();
+                void stopOwned().finally(() => {
+                    app.quit();
+                });
+            });
+        }
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`[${opts.name}] 启动失败：${message}`);
+        await stopOwned();
+        if (app.isReady()) dialog.showErrorBox(`${opts.name}：启动失败`, message);
+        app.exit(1);
+    }
+}

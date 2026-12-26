@@ -51,6 +51,8 @@ export const PUBLISH_TARGETS = [
     'pkgs.ts/ui/entity-chat',
     'pkgs.ts/ui/shadcn',
     'pkgs.ts/ui/workbench-shell',
+    // Electron 薄壳装配层（diy 与 xx-applib 两个 consumer）
+    'pkgs.ts/app/app-shell',
 ];
 
 // 应用（app）发布目标：产物形态与能力包不同（build/prod + bin/），走 scripts/npm-publish-app.mjs。
