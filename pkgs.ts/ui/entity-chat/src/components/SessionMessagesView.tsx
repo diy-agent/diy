@@ -58,6 +58,7 @@ export function labelOf(row: SessionRawMessageRow): string {
                 if ('chat' in obj) return 'chat 发言';
                 if ('notify' in obj) return 'notify 事件';
                 if ('help' in obj) return 'system 信封'; // help+vars 合一份 → 先认 system
+                if ('updates' in obj) return 'updates 增量';
                 if ('vars' in obj) return 'vars 增量';
             }
         } catch {

@@ -22,7 +22,6 @@ import {
     DEFAULT_PRESENTATION_STRATEGY,
     childPathOf,
     unitPaths,
-    type ChangePolicy,
     type ContextPath,
     type ContextProvider,
     type ContextSession,
@@ -30,7 +29,6 @@ import {
     type MountLayer,
     type PresentationStrategy,
 } from '@diy-agent/context';
-import { chatChangePolicies } from './context-change-policies';
 import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
 import { localTimeText } from '@diy-agent/time';
 import { guardProvider } from '@diy-agent/tools';
@@ -39,7 +37,7 @@ import type { ApiHelpItem } from '@diy-agent/code-runtime';
 
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
-import type { SelfValue } from '@diy-agent/agent';
+import { OUTPUT_CONVENTIONS, type SelfValue } from '@diy-agent/agent';
 import { batchesContextValue, requirementsSummaryValue, type RequirementsContextSource } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
 import { docsMountsProvider } from './docs-mounts';
@@ -520,13 +518,13 @@ function chatRequirementsOf(globals: Record<string, unknown>): ContextPath[] {
 
 /** 一个房间成员的上下文会话（system 快照 + 每轮增量；每个 bot 各一份 cursor） */
 export function createChatContext(opts: ChatContextOptions): ContextSession {
-    const changePolicies: ReadonlyMap<string, ChangePolicy> = chatChangePolicies();
     return createContextSession({
         providers: chatProviders(opts),
         schema: AssembleGlobalsSchema,
         units: chatRequirementsOf,
         presentation: DEFAULT_PRESENTATION_STRATEGY,
-        changePolicies,
+        // u37：输出约定也当变量（与 help 同域 participation）—— 变化走 updates，不因它换段
+        sections: () => ({ conventions: OUTPUT_CONVENTIONS }),
         ...(opts.initialSnapshot === undefined ? {} : { initialSnapshot: opts.initialSnapshot }),
         ...(opts.initialSystem === undefined ? {} : { initialSystem: opts.initialSystem }),
         ...(opts.presentation === undefined ? {} : { presentation: opts.presentation }),

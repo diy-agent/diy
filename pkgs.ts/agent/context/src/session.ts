@@ -25,12 +25,13 @@
 import type { z } from 'zod';
 
 import { buildDelivery, type Delivery } from './delivery.js';
+import { parseEnvelopeObject } from './envelope.js';
 import { assembleFromProviders, helpsOf, type ContextProvider } from './provider.js';
 import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
 import { presentOpen, type PresentationStrategy } from './presentation.js';
 import { stepDeltaOf, type DeltaSnapshot, type StepDelta } from './step-delta.js';
-import type { ChangePolicies } from './change-policy.js';
 import type { ContextPath } from './types.js';
+import type { ChangeSignal } from './updates.js';
 
 /**
  * 每个 provider 的**结构说明**：声明的优先，缺的按 schema 补。
@@ -97,11 +98,11 @@ export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
      */
     readonly units?: (globals: Record<string, unknown>) => readonly ContextPath[];
     /**
-     * 变更策略（u34 2026-12-25）：根键 → 翻译器（把 `mode → updates` 还是 `vars` 的决策交给宿主）。
+     * 变量化的静态段（u37）：顶层系统段（help 以外，如 conventions / context）的**当前值**。
      *
-     * 给了 = 启用 `updates` 段（help 多一段说明 + about 加行为句）；不给 = 行为与旧版逐字节一致。
+     * 它们与 vars 顶层键同域参与 updates diff；system 快照冻结在段首，之后变化走 updates。
      */
-    readonly changePolicies?: ChangePolicies;
+    readonly sections?: () => Record<string, unknown>;
 }
 
 export interface ContextOpenResult {
@@ -147,6 +148,8 @@ export interface ContextSession {
     reset(): void;
     /** 切换呈现策略（= 换段）：改策略并清段（下一次 open 按新策略重建） */
     setPresentation(strategy: PresentationStrategy): void;
+    /** 记一条信号（只服务唤醒/UI + 给单元挂 causes；内容不进上下文） */
+    signal(signal: ChangeSignal): void;
 }
 
 export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
@@ -162,6 +165,8 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
     let resumeHelpSig = opts.initialHelpSig ?? '';
     let resumeInitialUser: string | null | undefined = opts.initialUser;
     let pending: DeltaSnapshot | null = null;
+    /** 待本步使用的信号（step / preview 读；commit 清） */
+    let pendingSignals: ChangeSignal[] = [];
     /**
      * help 是**常量**（provider 名单 + schema 都不变）：算一次就锁住。
      *
@@ -169,16 +174,15 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
      * 就等于「组装这一步的 system 和真发出去那份不一样」。
      */
     const helps = resolveHelps(opts.providers, opts.schema);
-    /** 启用 `updates` 段：开关**固定在会话创建时**（不能段中变 → help 变成段身份要变） */
-    const updatesEnabled = opts.changePolicies !== undefined && opts.changePolicies.size > 0;
 
     /** 现算一次全量（provider 无状态，值便宜；贵的只有 system 渲染，只发生在 open） */
     function assemble(): { delivery: Delivery; snapshot: DeltaSnapshot; units: readonly ContextPath[] | undefined } {
         const globals = assembleFromProviders(opts.providers, opts.schema as T);
         const asObject = globals as unknown as Record<string, unknown>;
         const units = opts.units?.(asObject);
-        const delivery = buildDelivery(asObject, helps, units, updatesEnabled);
-        return { delivery, snapshot: { tree: delivery.tree, valueHashes: delivery.valueHashes }, units };
+        const extraSections = opts.sections?.() ?? {};
+        const delivery = buildDelivery(asObject, helps, units, extraSections);
+        return { delivery, snapshot: { tree: delivery.tree, sections: delivery.sections }, units };
     }
 
     return {
@@ -207,8 +211,21 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
              * 老落盘（YAML 时代没存 presentation / helpSig）不再兼容：wire 格式变了（WIRE_VERSION）
              * 本来就得 rebaseline → 重建段。
              */
+            /*
+             * 重启恢复：同段复用判据（u37）——
+             *   · 呈现策略一致 + 旧 system 是现行 JSON 信封（legacy YAML → 重建）；
+             *   · 协议版本一致（`WIRE_VERSION` 变了 = 协议破坏性变更 → rebaseline 重建）；
+             *   · **help 不再参与判据**：help / conventions 已变量化，变化走 updates（不换段）。
+             */
+            const sameVersion = cursor === null || cursor.tree.wireVersion === delivery.tree.wireVersion;
+            // 非 all-in-first-user 策略的 system 必须是现行 JSON 信封（legacy YAML → 重建）
+            const systemOk = strategy === 'all-in-first-user' || parseEnvelopeObject(resumeSystem) !== null;
             const reused =
-                resumePresentation !== undefined && resumePresentation === strategy && resumeHelpSig === live.helpSig;
+                resumePresentation !== undefined &&
+                resumePresentation === strategy &&
+                systemOk &&
+                (resumeSystem.trim() !== '' || strategy === 'all-in-first-user') &&
+                sameVersion;
             if (reused) {
                 system = resumeSystem;
                 initialUser = resumeInitialUser ?? live.initialUser;
@@ -218,14 +235,7 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
                 system = live.system;
                 initialUser = live.initialUser;
                 helpSig = live.helpSig;
-                if (
-                    resumeSystem !== '' ||
-                    resumePresentation !== undefined ||
-                    resumeInitialUser !== undefined ||
-                    cursor === null
-                ) {
-                    cursor = snapshot;
-                }
+                cursor = snapshot;
             }
             resumeSystem = '';
             resumePresentation = undefined;
@@ -237,13 +247,13 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
         step() {
             const { snapshot, units } = assemble();
             // 用本轮算出的单元去比（缺省时 stepDeltaOf 自己退回静态名单）
-            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units, opts.changePolicies);
+            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units, pendingSignals);
             pending = snapshot;
             return { user: delta === null ? '' : delta.text, delta, snapshot };
         },
         preview() {
             const { snapshot, units } = assemble();
-            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units, opts.changePolicies);
+            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units, pendingSignals);
             return { user: delta === null ? '' : delta.text, delta, snapshot };
         },
         commit() {
@@ -251,6 +261,7 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
                 cursor = pending;
                 pending = null;
             }
+            pendingSignals = [];
         },
         reset() {
             system = '';
@@ -262,6 +273,7 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
             resumeInitialUser = undefined;
             cursor = null;
             pending = null;
+            pendingSignals = [];
         },
         setPresentation(next: PresentationStrategy) {
             strategy = next;
@@ -275,6 +287,10 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
             resumeInitialUser = undefined;
             cursor = null;
             pending = null;
+            pendingSignals = [];
+        },
+        signal(signal: ChangeSignal) {
+            pendingSignals = [...pendingSignals, signal];
         },
     };
 }

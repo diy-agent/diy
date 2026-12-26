@@ -154,7 +154,7 @@ describe('M5 动态单元进 vars：挂载 / 改值 / 卸载落 null', () => {
         layer.unmount('skill:demo');
         const off = session.step();
         expect(off.delta?.paths).toEqual(["mounts['skill:demo']"]);
-        expect(off.user).toContain('null');
+        expect(off.user).toContain('"delete":true');
     });
 
     it('首轮就挂着（initial）⇒ system 的 vars 里就有那一条', () => {

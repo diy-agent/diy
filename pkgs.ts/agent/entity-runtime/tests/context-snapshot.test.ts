@@ -71,12 +71,12 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
             .filter((text) => {
                 try {
                     const v = JSON.parse(text) as Record<string, unknown>;
-                    return v !== null && typeof v === 'object' && 'vars' in v;
+                    return v !== null && typeof v === 'object' && 'updates' in v;
                 } catch {
                     return false;
                 }
             })
-            .map((text) => JSON.parse(text) as { vars?: Record<string, unknown> });
+            .map((text) => JSON.parse(text) as { updates?: Record<string, unknown> });
         expect(JSON.stringify(deltas)).toContain('重启期间的新决定');
     });
 

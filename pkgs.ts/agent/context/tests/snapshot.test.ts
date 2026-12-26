@@ -77,7 +77,7 @@ describe('变量增量：只发变化的原子单元，不改 system / 历史', 
         const next = deliveryOf({ body: '正文二' });
         const delta = stepDeltaOf(prev, next, UNITS);
         expect(delta.paths).toEqual(['task.body']);
-        expect(delta.text).toBe('{"vars":{"task":{"body":"正文二"}}}');
+        expect(delta.text).toBe('{"updates":{"task":{"changes":[{"path":["body"],"set":"正文二"}]}}}');
         expect(delta.text).not.toContain('正文一');
         expect(delta.text).not.toContain('"state"');
         expect(next.text.text).not.toBe(prev.text.text); // 全量渲染会变，但段首由快照冻结
@@ -88,7 +88,7 @@ describe('变量增量：只发变化的原子单元，不改 system / 历史', 
         const next = deliveryOf({ state: 'closed', body: '正文二' });
         const delta = stepDeltaOf(prev, next, UNITS);
         expect(delta.paths).toEqual(['task.body', 'task.state']);
-        expect(delta.text.startsWith('{"vars":{')).toBe(true);
+        expect(delta.text.startsWith('{"updates":{')).toBe(true);
         expect(delta.text).not.toContain('\n');
     });
 
@@ -104,7 +104,7 @@ describe('变量增量：只发变化的原子单元，不改 system / 历史', 
         const next = buildDelivery({ task: { state: 'open', body: '正文一' } }, undefined, UNITS);
         const delta = stepDeltaOf(prev, next, UNITS);
         expect(delta.paths).toContain('self');
-        expect(delta.text).toContain('"self":null');
+        expect(delta.text).toContain('"self":{"changes":[{"path":[],"delete":true}]}');
     });
 
     it('增量 + 当轮发言都是合法 JSON 信封，可合成一份；历史消息一条不变、只追加尾部', () => {
@@ -115,8 +115,8 @@ describe('变量增量：只发变化的原子单元，不改 system / 历史', 
         const parsed = {
             ...(JSON.parse(delta.text) as Record<string, unknown>),
             ...(JSON.parse(inbound) as Record<string, unknown>),
-        } as { vars?: { task?: { body?: string } }; chat?: Array<{ text: string }> };
-        expect(parsed.vars?.task?.body).toBe('正文二');
+        } as { updates?: Record<string, unknown>; chat?: Array<{ text: string }> };
+        expect(JSON.stringify(parsed.updates)).toContain('正文二');
         expect(parsed.chat?.[0]?.text).toBe('下一句');
         const nextMessages = [...history, { role: 'user', content: JSON.stringify(parsed) }];
         expect(nextMessages.slice(0, history.length)).toEqual(history);
