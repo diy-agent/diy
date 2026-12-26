@@ -9,8 +9,8 @@ import { CircleCheck, CircleDot, Folder } from 'lucide-react';
 import * as React from 'react';
 
 import { useEnterSubmit } from '@diy-agent/agent-ui';
-import { navInkOf, statusMeta, taskStatusOf, type Chat } from '../model';
-import { StatusMotionMark } from '../statusMotion';
+import { chatTitle, navInkOf, statusMeta, taskStatusOf, type Chat } from '../model';
+import { StatusMotionMark, useStatusMotion } from '../statusMotion';
 import { isPlainLeftClick } from './link';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
@@ -245,6 +245,62 @@ export function StatusGlyph({
             ) : (
                 <Icon className={iconClass} strokeWidth={2.4} />
             )}
+        </span>
+    );
+}
+
+/**
+ * 收起态（rail）图标里的首字：会话标题的第一个字符（拉丁字母转大写），
+ * 让收窄成一列的多个房间能靠首字区分（u84）。标题为空时画 `?`。
+ */
+export function railInitialOf(chat: Chat): string {
+    const first = Array.from(chatTitle(chat).trim())[0];
+    return first === undefined ? '?' : first.toUpperCase();
+}
+
+/**
+ * 收起态（rail）的会话图标：**中间是会话标题首字**（u84）—— 取代原先按容器种类画的形状
+ * （任务圆点/勾、项目文件夹），多种类型的房间在窄栏里也能区分开。
+ * 颜色与「在跑」动效沿用 `navInkOf` + Theme 面板里的状态动效偏好（出错红 / 在跑绿 / 常态灰）。
+ */
+export function RailInitialGlyph({
+    chat,
+    running = false,
+    broken = false,
+}: {
+    chat: Chat;
+    running?: boolean;
+    broken?: boolean;
+}) {
+    const ink = navInkOf(chat, broken, running);
+    const motion = useStatusMotion();
+    const initial = railInitialOf(chat);
+    const initialClass = 'text-xs font-medium leading-none';
+    let content: React.ReactNode = <span className={initialClass}>{initial}</span>;
+    if (running) {
+        if (motion === 'ping') {
+            content = (
+                <span className="relative inline-flex items-center justify-center">
+                    <span aria-hidden className="absolute inset-0 animate-ping rounded-full bg-emerald-500/40" />
+                    <span className={initialClass}>{initial}</span>
+                </span>
+            );
+        } else if (motion === 'spin') {
+            content = (
+                <span className="wb-status-spin relative inline-flex items-center justify-center">
+                    <span className={initialClass}>{initial}</span>
+                </span>
+            );
+        } else {
+            content = <span className={`${initialClass} animate-pulse wb-status-glow`}>{initial}</span>;
+        }
+    }
+    return (
+        <span
+            className={`relative inline-flex size-4 shrink-0 items-center justify-center ${ink}`}
+            title={`${broken ? '上一轮出错 · ' : ''}${running ? '正在运行 · ' : ''}${chatTitle(chat)}`}
+        >
+            {content}
         </span>
     );
 }

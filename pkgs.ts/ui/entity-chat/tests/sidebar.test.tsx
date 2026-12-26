@@ -8,6 +8,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { railInitialOf } from '../src/components/ChatName';
 import { Sidebar, nextNavMode, type NavMode } from '../src/components/Sidebar';
 import type { Chat } from '../src/model';
 import { actions, setDiy2Client } from '../src/store';
@@ -450,6 +451,31 @@ describe('侧栏顶部「置顶」区', () => {
         const html = renderToStaticMarkup(<Sidebar {...HOST} open={false} />);
         expect(html).toContain('data-sidebar-pinned');
         expect(html).toContain('href="/chat/task/t-pin"');
+    });
+});
+
+// u84：导航栏收起成 rail 后，图标中间改显会话标题首字（区分多个房间）
+describe('rail 收起态图标：会话首字（u84）', () => {
+    /** SSR 出来的 HTML 里按 href 切出一段（链接起点之后的上下文） */
+    function anchorOf(html: string, href: string): string {
+        const index = html.indexOf(`href="${href}"`);
+        return index < 0 ? '' : html.slice(index, index + 600);
+    }
+
+    it('railInitialOf 取标题首字（拉丁字母转大写）', () => {
+        expect(railInitialOf({ id: 'x', type: 'task', title: '在跑的任务', botIds: [] } as Chat)).toBe('在');
+        expect(railInitialOf({ id: 'x', type: 'project', name: 'diy', botIds: [] } as Chat)).toBe('D');
+    });
+
+    it('收起态每个会话行中间显示首字，不再画容器形状图标', () => {
+        const html = renderToStaticMarkup(<Sidebar {...HOST} open={false} />);
+        // 项目 diy → D；未关闭任务「在跑的任务」→ 在；未归属「孤儿容器」→ 孤
+        expect(anchorOf(html, '/chat/proj/diy')).toContain('>D<');
+        expect(anchorOf(html, '/chat/task/t-open')).toContain('>在<');
+        expect(anchorOf(html, '/chat/stock-1')).toContain('>孤<');
+        // 收起态不再用 lucide 形状图标充当图标
+        expect(html).not.toContain('lucide-folder');
+        expect(html).not.toContain('lucide-circle-dot');
     });
 });
 

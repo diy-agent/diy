@@ -59,7 +59,7 @@ import { isPlainLeftClick } from './link';
 
 import { LIST_ROW_BASE } from './ListRow';
 import { MenuButton } from './Menu';
-import { EditableName, StatusGlyph } from './ChatName';
+import { EditableName, RailInitialGlyph, StatusGlyph } from './ChatName';
 
 // 行尾的低频动作收进 `MenuButton`（components/Menu.tsx，与房间头 kebab 共用）。
 //
@@ -202,7 +202,8 @@ export function ChatRowView({
                 }`}
             >
                 <span className="relative inline-flex shrink-0">
-                    <StatusGlyph chat={chat} iconClass="size-4" running={running} broken={broken > 0} />
+                    {/* u84：收起态图标改为会话标题首字（中间是首字，区分多个房间） */}
+                    <RailInitialGlyph chat={chat} running={running} broken={broken > 0} />
                     {unread > 0 && <UnreadBadge count={unread} />}
                     {/* 提问等你答：与标题栏同一颗 ? 角标（u8；批 26 收成共享 StatusBadges） */}
                     {pendingAsk > 0 && <PendingAskBadge title={askHint} />}
