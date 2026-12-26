@@ -15,7 +15,8 @@
 |---|---|---|---|
 | **页面/装配** | 窗口、preload、index.html、打包入口 | `apps/<app>/`（**只装配，不写业务 UI**） | → UI 包 → core（仅类型） |
 | **UI 包** | React 组件、无框架 store、领域 rpc 客户端 | 主仓 `pkgs.ts/ui/chat-page`（= diy2 的 UI 包）；dev 参照实现在 `~/git/diy/_diy/pkgs/dev-ui` | → core **只 import 类型** |
-| **外壳** | 窗口与页面宿主、实例注册、单实例锁、CDP、`/ping` | `pkgs.ts/ui/workbench` | ← apps 用，不反向依赖 |
+| **UI 骨架（renderer）** | 标题栏 + 区域布局 + `page / area / view` 模型（纯展示，零业务） | `pkgs.ts/ui/workbench-shell` | ← app 的 UI 包用 |
+| **壳（Electron 主进程）** | 窗口、单实例锁、拉起/复用服务端、CDP（通用装配待抽 `@diy-agent/app-shell`，见 §6） | `pkgs.ts/app/<app>`、`apps/<app>` | ← apps 用，不反向依赖 |
 | **core** | 数据与规则（快照、启停、git/fs 编排） | `pkgs/dev-core`、`pkgs.ts/ui/*/api.ts` | 不知道 React 存在 |
 
 参照实现：DeepSeek harness（本机 `~/git-ref/deepseek-harness`）的 `packages/client/{store,ui-slots,ui-renderer}`
@@ -113,28 +114,40 @@
   `requestSingleInstanceLock()` 与 `whenReady()` **之前**；锁按 userData 分家，天然「一个数据根一个实例」。
 - 拿不到锁要打印**为什么 + 下一步**（`lockAdvice()` 区分活实例 / 陈旧锁 / 跨机锁），不要静默退出。
 - **CDP 端口不写死**：缺省 `0` 让 Chromium 挑，实际端口从 `<userData>/DevToolsActivePort` 读
-  （`@diy-agent/workbench` 的 `cdp.ts`）。写死时第二个实例 `bind() failed`，CDP 静默不可用。
+  （原 `@diy-agent/workbench` 的 `cdp.ts`，该包 2026-12-14 已删；规则随 app-shell 抽取带过去，
+  见 `docs/plans/2026-12-26-app-shell.md`）。写死时第二个实例 `bind() failed`，CDP 静默不可用。
 - 对外发现面：只开 `/ping`（无鉴权、缺省绑回环），拿到端口后 `updateSelfRecord({ pingPort })` 回填注册表。
 
-## 6. 现状与待办（标注）
+## 6. 现状与待办（2026-12-26 重核）
+
+> 2026-12-14（#73）删掉了 diy-app 时代零消费者的包：`@diy-agent/workbench-plugin`、
+> `@diy-agent/workbench-dock`、`@diy-agent/workbench-ui`、`@diy-agent/workbench`（旧 Electron 主进程壳）
+> 与 `@diy-agent/ui-design`（跨包视觉令牌生成）。
+> 当下**公共层只有三个包**：`@diy-agent/ui-shadcn`（0.1.1，组件 + 语义变量）、
+> `@diy-agent/workbench-shell`（0.1.1，纯 renderer 骨架）、`@diy-agent/rpc`（0.2.1，声明式 RPC + 传输）。
+> 三者都在 `scripts/publish-targets.mjs` 清单里，已发布到 npm。
 
 | 项 | 状态 |
 |---|---|
-| `dev` 的 React UI（`pkgs/dev-ui`） | ✅ 已迁移并作为默认界面；老手写 DOM 入口已删 |
-| `dev` 的 `/ping` + 注册表回填 + CDP 端口 0 + 数据根级单实例 | ✅ 已落地 |
-| `dev` 的 h2c RPC 端口（`port` 字段） | ⏳ 未做；`page:invoke` 仍只走 Electron IPC，`diy remote` 还不能把 dev 当远端操作 |
-| 旧 `diy-app`（44k 行 SolidJS） | 🗑 已清理（2026-12，diy1 移除） |
-| `diy2`（`apps/chat`） | ✅ ##526 已换 React 19 + shadcn 组件（`chat-page/src/renderer-react.tsx`，CDP 判据 1–6 全过） |
-| diy2 的 renderer 版本冗余 | ✅ 已删裸 DOM / diyui 两版；`@diy-agent/ui` 依赖一并去掉，三个宿主（chat / minimal / web）都指向 `renderer-react` |
+| 公共三包（ui-shadcn / workbench-shell / rpc）npm 发布 | ✅ 0.1.1 / 0.1.1 / 0.2.1；已被跨 app 消费（xx：web / app / cli 三形态） |
+| `workbench-shell` renderer 骨架（Window / Workbench / 五槽位 page / definePage·defineView / swipe / semantic） | ✅ 3.6k 行；依赖白名单 react / lucide-react / ui-shadcn / motion，零业务；barrel 对 renderer 安全 |
+| diy2 的 workbench 装配（`apps/diy2/src/workbench/`） | ✅ 页面模板与视图全在宿主侧；workbench-shell 不提供业务页 |
+| `apps/diy` Electron 薄壳（数据根 → userData → 单实例锁 → 拉起/复用 server 子进程 → loadURL） | ✅ 纯函数层在 `pkgs.ts/app/diy/src/shell.ts`（不 import electron，可单测） |
+| 视觉真源 | ✅ `ui-shadcn` 的 `styles.css` / `themes.css` 语义变量（`ui-design` 已删） |
+| 跨 app 装配层 `@diy-agent/app-shell`（userData 顺序 / 单实例锁 / 窗口 / CDP / 探活 / 收尾） | ⏳ 设计草稿 `docs/plans/2026-12-26-app-shell.md`；等第二个消费者（xx-applib）一起落 0.1.0 |
+| CDP 端口 0 + `DevToolsActivePort` | ⏳ 原 `workbench/cdp.ts` 随包删除；纳入 app-shell 抽取，不各 app 重写 |
+| 插件机制（manifest / registry） | ⛔ 不做大一统 `workbench-plugin`：服务端能力走 `@diy-agent/rpc` 的 service 前缀挂载，页面/视图走装配期 `defineView`；等真实消费者再议 |
 | diy2 的 tailwind 构建 | ✅ 走 `@tailwindcss/vite`（`apps/diy2/vite.config.ts`），2026-11-28 删掉无调用点的 `@tailwindcss/cli` |
-| `@material/web` / Web Awesome 在 `dev` 的残留依赖 | ⏳ 组件替换后清理 |
-| `@diy-agent/ui`（diy-ui 运行时：Signal / GenApp / DOM DSL） | ⏳ **已无使用方**（##526 删掉 diyui 版后）。要么明确留作插件/终端渲染的公开包并写清用途，要么冻结下架 —— 别让它半活 |
-| dockview 分屏 POC | ⏳ 未做 |
+| `@diy-agent/ui`（旧 diy-ui 运行时）/ `@material/web` 残留 / dockview 分屏 | 🗑 旧运行时已无使用方（按零消费者清）；dockview 未做，暂不做 |
+| dev 启动器（`~/git/diy/_diy`：`pkgs/dev-ui` / `pkgs/dev-core`） | 不在本仓（§2 / §5.1 描述的是那个 checkout）；旧 `diy-app` / `diy-ui` 已清 |
 
 ## 7. 新 app 的落地清单
 
-1. `apps/<app>/` 只放 `main.ts`（装配 + 单实例 + CDP + `/ping`）、`preload.ts`、`index.html`、`renderer.ts`（一行引 UI 包）。
-2. 建 `pkgs/<app>-ui/`：`store` / `slots` / `client` / `chrome` / 页面组件；`client.ts` 是唯一的协议面。
-3. 用 `@diy-agent/workbench` 的外壳能力：实例记录、单实例锁、`cdp.ts`、`instance-home.ts` —— 别自己再写一份。
-4. 视觉只吃 `@diy-agent/ui-design` 的令牌；需要 tailwind 时 `@source` 自己声明。
-5. 写页面时先想三件事：**数据从哪个 store 来、扩展点要不要 Slot、这个动作属于哪个 client 方法**。
+1. **分层固定**：`<app>-core`（领域模型 + `RpcSchema` apiDef + handler）→ `<app>-server`（http / WS 装配、业务宿主）→ `<app>-ui`（store / client / pages / views）→ `apps/<app>` 或 `apps/<app>-{web,app,cli}`（只装配）。协议定义只放 core；组件里不出现 RPC 字符串（一律走 `client.ts`）。
+2. **UI 包**：`store.ts`（无框架快照）、`client.ts`（唯一协议面：`createTypedClient(binding, apiDef, { prefix })`）、`pages.tsx`（`definePage` / `defineView` 装配；页面模板与导航本体都在 app 侧）、`views/`。视觉只吃 `@diy-agent/ui-shadcn`（语义变量 + `cn()`）。
+3. **服务端能力**：用 `@diy-agent/rpc` 声明（`RpcSchema.group`），`bind` 到同一 server、按前缀挂载；前端同源 `/rpc`（WS）+ 静态 UI 同端口（一个 `startServer` 同时服务 web / app / cli）。**不要**为插件另造 manifest / registry。
+4. **壳只装配**：web 壳 = vite 配置 + 一行 `mount<App>Ui`；Electron 壳 = 薄入口调 `launchAppShell`（过渡期照 `pkgs.ts/app/diy` / `apps/app` 抄）；单实例锁按数据根（userData 在 `whenReady` / `requestSingleInstanceLock` 之前设）；窗口 / CDP / 探活 / 收尾交给 app-shell，各 app 不复制。
+5. **站点 / 浏览器内应类宿主**：留在 app 自己的 `BrowserHost` / `CaptureBus`（Electron 用内嵌宿主，web 用 CDP 外部 Chrome）；页面桥只保留一份契约，CDP 与 preload 共用（xx 的 SiteBridge 经验）。
+6. **调试用组件隔离挂载**：`?view=<id>` 单视图挂载（不挂整套 Workbench）——组件级调试、HMR 只重编一页（xx 的 `mountXxView`）。
+7. **边界判据**：renderer 不 import barrel（`./sha.sh standards renderer-boundary`）；壳只 import 装配库 + UI 包，不 import core / server；跨 app 公共件至少两个 app 消费才下沉。
+8. 写页面先想三件事：**数据从哪个 store 来、扩展点要不要 Slot、这个动作属于哪个 client 方法**。
