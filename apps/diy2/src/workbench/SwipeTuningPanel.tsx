@@ -87,7 +87,7 @@ export function SwipeTuningPanel(): React.JSX.Element | null {
                     </Button>
                 </div>
             </div>
-            <div className="max-h-[70vh] space-y-2 overflow-y-auto pr-1">
+            <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
                 {FIELDS.map((field) => {
                     const value = params[field.key];
                     const changed = value !== DEFAULT_SWIPE_PARAMS[field.key];
