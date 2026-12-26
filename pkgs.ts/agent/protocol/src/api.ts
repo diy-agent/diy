@@ -174,6 +174,23 @@ export const tasksApi = RpcSchema.group({
         }),
         /** 返回 { id, deleted: string[] }（任务只删自己） */
         remove: RpcSchema.unary({ input: { id: Id.describe('任务 id') }, output: Any }),
+        /**
+         * 批量收口（2026-12-26）：把父任务名下「已完成」的 delegate 子任务一次关闭（供 hub / 人收尾用）。
+         *
+         * 判据与单条 `tasks.update status=closed` 同一条（无未结需求 + 批全收 + 有委派记录时已收口）；
+         * 逐条返回结果：真关掉的 / 本来就关着的 / 跳过的并给原因（不静默只关一半）。
+         */
+        closeCompleted: RpcSchema.unary({
+            input: {
+                parentId: Id.describe('父任务 id：收口它名下已完成的 delegate 子任务'),
+                ids: z
+                    .array(Id)
+                    .min(1)
+                    .optional()
+                    .describe('只处理这些任务（缺省 = 该父任务名下全部 delegate 子任务；非其名下的进 skipped）'),
+            },
+            output: Any,
+        }),
     },
 });
 
