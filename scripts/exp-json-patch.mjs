@@ -14,6 +14,7 @@
 //        [--model=deepseek-v4.1-flash] [--account=fatfatjing] [--out=<路径>]
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,7 +37,29 @@ const ONLY = argv.cases ? new Set(String(argv.cases).split(',')) : null;
 const MODEL = String(argv.model ?? 'deepseek-v4.1-flash');
 const ACCOUNT = String(argv.account ?? 'fatfatjing');
 const MODE = String(argv.mode ?? 'apply'); // apply = 输出整份更新后文档；probe = 只回答探针路径
+const DOC_FORMAT = String(argv['doc-format'] ?? 'json'); // json | yaml（待更新文档与要求输出的格式）
 const OUT = String(argv.out ?? join(tmpdir(), 'exp-json-patch-results.json'));
+
+// yaml 包：仓库根 node_modules 里有（dev 依赖的传递依赖）；找不到时可用 EXP_YAML_PATH 指定
+let yamlLib = null;
+function loadYamlLib() {
+    if (yamlLib) return yamlLib;
+    const req = createRequire(import.meta.url);
+    const candidates = [
+        'yaml',
+        process.env.EXP_YAML_PATH,
+        join(process.env.USERPROFILE ?? homedir(), 'git/diy/diy/node_modules/yaml'),
+    ].filter(Boolean);
+    for (const c of candidates) {
+        try {
+            yamlLib = req(c);
+            return yamlLib;
+        } catch {
+            /* 试下一个 */
+        }
+    }
+    throw new Error('找不到 yaml 包（请设 EXP_YAML_PATH 或从带 node_modules 的仓库根跑）');
+}
 
 // ── 模型 key（读 ~/.diy2/model.yaml 里 opencode-go 的那个 account，不引第三方解析器）──
 function readKey() {
@@ -310,16 +333,19 @@ const CASES = [
 ];
 
 // ── 提示词 ───────────────────────────────────────────────────────────
-const BASE_TEXT = JSON.stringify(BASE);
+const YAML = DOC_FORMAT === 'yaml' ? loadYamlLib() : null;
+const BASE_TEXT = DOC_FORMAT === 'yaml' ? YAML.stringify(BASE, { indent: 2, lineWidth: 0 }) : JSON.stringify(BASE);
+const DOC_NAME = DOC_FORMAT === 'yaml' ? 'YAML 文档' : 'JSON 文档';
+const OUT_NAME = DOC_FORMAT === 'yaml' ? 'YAML' : 'JSON';
 
-const INSTRUCTION = `你是 JSON 处理助手。用户给你一份 JSON 文档（在下文「待更新文档」里）和一条更新指令。
-请严格按指令声明的 RFC 规范把更新应用到文档上，输出更新后的完整 JSON 文档。
-输出要求：只输出更新后的完整 JSON 对象，不要解释，不要 markdown 代码块围栏。`;
+const INSTRUCTION = `你是 JSON 处理助手。用户给你一份 ${DOC_NAME}（在下文「待更新文档」里）和一条更新指令。
+请严格按指令声明的 RFC 规范把更新应用到文档上，输出更新后的完整 ${OUT_NAME} 文档。
+输出要求：只输出更新后的完整 ${OUT_NAME} 文档${DOC_FORMAT === 'yaml' ? '（YAML 语法，块风格）' : '对象'}，不要解释，不要 markdown 代码块围栏。`;
 
-const INSTRUCTION_PROBE = `你是 JSON 处理助手。用户给你一份 JSON 文档（在下文「待更新文档」里）、一条更新指令，以及几个要查的路径。
+const INSTRUCTION_PROBE = `你是 JSON 处理助手。用户给你一份 ${DOC_NAME}（在下文「待更新文档」里）、一条更新指令，以及几个要查的路径。
 请严格按指令声明的 RFC 规范把更新应用到文档上，然后回答这些路径在更新后文档中的情况：
 路径是 JSON Pointer（/全域，~1 表示字面的 /，~0 表示字面的 ~，数组下标从 0 起）。
-输出要求：只输出一个 JSON 对象，不要解释，不要 markdown 代码块围栏，格式：
+输出要求：只输出一个 JSON 对象（回答部分仍用 JSON，不要用 YAML），不要解释，不要 markdown 代码块围栏，格式：
 {"answers":[{"path":"<路径>","present":true,"value":<该路径的值>}, ...]}；路径在更新后的文档里不存在时 present 写 false，并且不要带 value 字段。`;
 
 const SPEC_BRIEF = `两种更新格式的规范摘要：
@@ -422,6 +448,22 @@ function parseModelJson(text) {
     return { ok: false };
 }
 
+/** apply 模式解析模型输出的文档（JSON 或 YAML） */
+function parseModelDoc(text) {
+    if (DOC_FORMAT !== 'yaml') return parseModelJson(text);
+    if (typeof text !== 'string') return { ok: false };
+    let t = text.trim();
+    const fence = /^```(?:yaml|yml)?\s*([\s\S]*?)\s*```$/.exec(t);
+    if (fence) t = fence[1].trim();
+    try {
+        const value = YAML.parse(t, { schema: 'core' });
+        if (value === null || typeof value !== 'object' || Array.isArray(value)) return { ok: false };
+        return { ok: true, value };
+    } catch {
+        return { ok: false };
+    }
+}
+
 // ── 请求 ─────────────────────────────────────────────────────────────
 async function callModel(key, system, user) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -476,7 +518,7 @@ async function callModel(key, system, user) {
 // ── 评分（apply / probe 两种模式共用；--rescore 时也走这里）──
 function evaluate(c, form, content) {
     const expected = form === 'merge' ? c.expectedMerge : c.expectedPatch;
-    const parsed = parseModelJson(content);
+    const parsed = MODE === 'probe' ? parseModelJson(content) : parseModelDoc(content);
     if (MODE === 'probe') {
         if (!parsed.ok) return { verdict: 'unparsable', detail: null, focusedOk: null };
         const check = checkProbeAnswer(parsed.value, probeAnswers(expected, c.probes));
@@ -511,6 +553,9 @@ async function main() {
         const prev = JSON.parse(readFileSync(file, 'utf8'));
         if (prev.mode && prev.mode !== MODE) {
             throw new Error(`这个结果文件是 mode=${prev.mode} 跑的，rescore 时请带上 --mode=${prev.mode}`);
+        }
+        if (prev.docFormat && prev.docFormat !== DOC_FORMAT) {
+            throw new Error(`这个结果文件是 doc-format=${prev.docFormat} 跑的，rescore 时请带上 --doc-format=${prev.docFormat}`);
         }
         const byId = new Map(cases.map((c) => [c.id, c]));
         for (const r of prev.results) {
@@ -564,7 +609,7 @@ async function main() {
     };
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, () => worker()));
 
-    summarize(results, cases, OUT, { model: MODEL, account: ACCOUNT, mode: MODE, repeats: REPEATS, arms: ARMS, forms: FORMS });
+    summarize(results, cases, OUT, { model: MODEL, account: ACCOUNT, mode: MODE, docFormat: DOC_FORMAT, repeats: REPEATS, arms: ARMS, forms: FORMS });
 }
 
 function summarize(results, cases, outFile, meta) {
