@@ -3583,7 +3583,15 @@ export async function createDiy2App(opts: {
             // autoStart 只投首条消息（普通轮）。恢复 loop 时给 SubagentAdapterDeps 加回 armChild（原实现：
             // const actor = await chatOf(childTaskId); if (actor !== undefined) await actor.setLoopMode('loop', policyId);）。
             attachChild: async ({ delegationId, childTaskId, childBatchId }) => {
-                await store.updateDelegation(delegationId, { childTaskId, childBatchId, status: 'active' });
+                const updated = await store.updateDelegation(delegationId, {
+                    childTaskId,
+                    childBatchId,
+                    status: 'active',
+                });
+                // 2026-12-26（第三轮实验 F1）：内存快照也要立刻更新 —— attachChild 在首投消息之前跑；
+                // 若等 delegate() 里那份 upsert（在子被叫醒之后），子首轮建上下文时 snapshot.byChild
+                // 还是 undefined → isDelegatedChild() 假 → 账本提示照旧注入（system 快照固化整会话）。
+                if (updated !== undefined) delegationSnapshot.upsert(updated);
             },
             stopChild: async ({ taskId }) => {
                 bots.get(taskId)?.stop();

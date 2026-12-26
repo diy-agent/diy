@@ -112,9 +112,12 @@ export function receiptTextOf(row: DelegationRow, event: DelegationEventRow): st
 
 /** 打回指令文案（落子房间 quiet 系统条目） */
 export function rejectCommandText(row: DelegationRow, event: DelegationEventRow, reason: string): string {
+    // 2026-12-26（第三轮实验 F3）：reason 已带句末标点（。 / . / !）时不再补一个（否则出现「。。」）
+    const trimmed = reason.trim();
+    const reasonText = /[。.!?！？）」]$/.test(trimmed) ? trimmed : `${trimmed}。`;
     return (
         `【父复核 · 打回】委派 ${row.id} 第 ${String(row.attempt)} 次尝试${versionTag(event.artifactVersion)} 未通过复核：` +
-        `${reason}。请按原因修改后重新请审（post_message to:'parent' 带 artifactVersion，或用 delegation.report）。` +
+        `${reasonText}请按原因修改后重新请审（post_message to:'parent' 带 artifactVersion，或用 delegation.report）。` +
         '这是父 bot 的复核记录，不代表人工验收结论。'
     );
 }

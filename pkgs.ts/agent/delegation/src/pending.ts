@@ -95,7 +95,15 @@ export function pendingItemOf(
         } else if (lastDecision.kind === 'reject') {
             // 已打回、等子按 reason 返工后重新请审（同一版本不重复给动作，防对同一 v1 重复发指令）
             nextActions = [];
-            nextActionText = `已打回${vtag}，等子返工后重新请审（子提交新版本会刷新此处）。`;
+            // 2026-12-26（第三轮实验 F6）：把打回原因带上一行（父回顾时不用再翻 events）
+            const decisionData = lastDecision.data;
+            const rejectReason =
+                decisionData !== null && typeof decisionData['reason'] === 'string'
+                    ? decisionData['reason'].trim()
+                    : '';
+            nextActionText =
+                `已打回${vtag}，等子返工后重新请审（子提交新版本会刷新此处）。` +
+                (rejectReason === '' ? '' : `打回原因：${rejectReason}`);
         } else {
             // review-approved 但版本对不上（旧版审核）→ 回默认建议
             nextActions = ['approve', 'reject', 'authorizeMerge'];
