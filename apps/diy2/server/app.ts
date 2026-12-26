@@ -5934,7 +5934,7 @@ export async function createDiy2App(opts: {
              */
             telemetry: {
                 domIncident: async ({ input }) => {
-                    log.warn('前端 DOM 干扰事件', {
+                    log.warn(input.attribution === 'app_error' ? '前端渲染错误' : '前端 DOM 干扰事件', {
                         signature: input.signature,
                         attribution: input.attribution,
                         source: input.source,
