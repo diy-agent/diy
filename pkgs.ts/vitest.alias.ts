@@ -31,6 +31,7 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/llm-provider': { dir: 'pkgs.ts/model/provider', entry: 'src/index.ts' },
     '@diy-agent/template': { dir: 'pkgs.ts/core/template', entry: 'src/index.ts' },
     '@diy-agent/rpc': { dir: 'pkgs.ts/core/rpc', entry: 'src/index.ts' },
+    '@diy-agent/app-shell': { dir: 'pkgs.ts/app/app-shell', entry: 'src/index.ts' },
     '@diy-agent/workbench-shell': { dir: 'pkgs.ts/ui/workbench-shell', entry: 'src/index.ts' },
     '@diy-agent/migration': { dir: 'pkgs.ts/core/migration', entry: 'src/index.ts' },
     '@diy-agent/model-catalog': { dir: 'pkgs.ts/model/catalog', entry: 'src/index.ts' },

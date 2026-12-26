@@ -16,6 +16,7 @@
     "exclude": ["tests/**/*"]
 ,
   "references": [
+    { "path": "../app-shell/tsconfig.build.json" },
     { "path": "../diy2-runtime/tsconfig.build.json" }
   ]
 }
