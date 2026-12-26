@@ -13,7 +13,7 @@ export * from './delivery.js';
 export * from './provider.js';
 export * from './mount.js';
 export * from './changelog.js';
-export * from './change-policy.js';
+export * from './updates.js';
 export * from './step-delta.js';
 export * from './session.js';
 export * from './snapshot.js';

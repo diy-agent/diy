@@ -148,7 +148,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         expect(resumed.system).toBe(opened.system);
     });
 
-    it('help 段变了：不复用旧 system（新段重建）', () => {
+    it('help 段变了（u37）：help 已变量化 → 复用旧 system，不换段；变化走 updates.help', () => {
         const { ctx, state } = make();
         const opened = ctx.open();
         const snap = ctx.step().snapshot;
@@ -169,8 +169,10 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
             initialHelpSig: opened.helpSig,
         });
         const reopened = resumed.open();
-        expect(reopened.system).not.toBe(opened.system);
-        expect(reopened.system).toContain('状态（改过说明）');
+        expect(reopened.system).toBe(opened.system);
+        const step = resumed.step();
+        expect(step.delta?.updates.help).toBeDefined();
+        expect(step.user).toContain('状态（改过说明）');
     });
 });
 

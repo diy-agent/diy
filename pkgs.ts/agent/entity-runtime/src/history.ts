@@ -2576,7 +2576,7 @@ function envelopeTextOf(meta: Record<string, unknown>, prefix: string): string |
 }
 
 /** 一段 user 正文是哪类信封：现行紧凑 JSON 信封 / legacy YAML 信封 → `vars` / `chat` / `notify` / null */
-function envelopeKindOf(content: string): 'vars' | 'chat' | 'notify' | null {
+function envelopeKindOf(content: string): 'vars' | 'updates' | 'chat' | 'notify' | null {
     const t = content.trimStart();
     if (t.startsWith('{')) {
         try {
@@ -2585,6 +2585,7 @@ function envelopeKindOf(content: string): 'vars' | 'chat' | 'notify' | null {
                 const obj = v as Record<string, unknown>;
                 if ('chat' in obj) return 'chat';
                 if ('notify' in obj) return 'notify';
+                if ('updates' in obj) return 'updates';
                 if ('vars' in obj) return 'vars';
             }
         } catch {
@@ -2606,7 +2607,7 @@ function extractMessageParts(raw: unknown, meta: Record<string, unknown>, includ
     if (typeof content === 'string') {
         if (content === '') return out;
         const envKind = envelopeKindOf(content);
-        if (envKind === 'vars') {
+        if (envKind === 'vars' || envKind === 'updates') {
             if (include.has('deltas')) out.push({ role, kind: 'delta', text: content });
             return out;
         }

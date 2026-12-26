@@ -54,26 +54,27 @@ describe('self 进 vars：只走 user 增量，system 不动', () => {
         // 开段时 self 缺席 ⇒ 它绝不冻在 system 快照里
         expect(JSON.stringify((JSON.parse(sysOf(second)) as { vars?: Record<string, unknown> }).vars ?? {})).not.toContain('"self"');
 
-        // ② 第二轮确实来了一条 `vars: self` 的 user 增量
+        // ② 第二轮确实来了一条 `updates: self` 的 user 增量
         const deltas = second
             .filter((m) => m.role === 'user')
             .map((m) => textOf(m.content))
             .filter((text) => {
                 try {
                     const v = JSON.parse(text) as Record<string, unknown>;
-                    return v !== null && typeof v === 'object' && 'vars' in v;
+                    return v !== null && typeof v === 'object' && 'updates' in v;
                 } catch {
                     return false;
                 }
             })
-            .map((text) => JSON.parse(text) as { vars?: Record<string, unknown> });
-        const withSelf = deltas.filter((parsed) => parsed.vars?.['self'] !== undefined);
+            .map((text) => JSON.parse(text) as { updates?: Record<string, unknown> });
+        const withSelf = deltas.filter((parsed) => parsed.updates?.['self'] !== undefined);
         expect(withSelf.length).toBeGreaterThan(0);
 
-        const self = withSelf[0]!.vars!['self'] as { last?: { output?: number }; turn?: unknown };
+        const selfUpdate = withSelf[0]!.updates!['self'] as { changes?: Array<{ path: unknown[]; set?: unknown }> };
+        const self = selfUpdate.changes?.[0]?.set as { last?: { output?: number }; turn?: unknown } | undefined;
         // 上一步的输出 token 是真数（mock 每步 output=5，见 harness 的 mockUsage）
-        expect(self.last?.output).toBeGreaterThan(0);
+        expect(self?.last?.output).toBeGreaterThan(0);
         // 第一轮已经收尾 ⇒ 第二轮首步时本轮步数是 0，所以 turn 缺席（不编 0）
-        expect(self.turn).toBeUndefined();
+        expect(self?.turn).toBeUndefined();
     });
 });

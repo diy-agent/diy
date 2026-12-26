@@ -131,16 +131,16 @@ describe('a1：每条 user 消息都是合法 JSON 信封，键序固定', () =>
         expect(parsed.chat[0]!.from).toBe('human:我');
     });
 
-    it('vars 与 chat 同时存在时，键序是 vars → notify → chat', async () => {
-        // 变量增量（vars）由 ContextSession 单独产；这里直接钉它们的拼装顺序口径
+    it('updates 与 chat 同时存在时，键序是 updates → notify → chat', async () => {
+        // 增量（updates）由 ContextSession 单独产；这里直接钉它们的拼装顺序口径
         const out = userEnvelope({
-            vars: { 'task.body': '新版正文' },
+            updates: { task: { changes: [{ path: ['body'], set: '新版正文' }] } },
             notify: [{ kind: 'job-done', run: 'r-1', state: 'exited' }],
             chat: [{ from: 'human:我', text: '说一句' }],
         });
-        expect(topKeyOrder(out)).toEqual(['vars', 'notify', 'chat']);
+        expect(topKeyOrder(out)).toEqual(['updates', 'notify', 'chat']);
         const parsed = asEnvelope(out);
-        expect(Object.keys(parsed)).toEqual(['vars', 'notify', 'chat']);
+        expect(Object.keys(parsed)).toEqual(['updates', 'notify', 'chat']);
     });
 
     it('只有 notify 时不出 chat 段（不是空数组）', async () => {
@@ -330,10 +330,10 @@ describe('a2：改一条能被 provider 投影出来的值，下一个 step 的�
         const texts = userTexts(model.doStreamCalls[0]!.prompt as unknown[]);
         const delta = texts.find((text) => text.includes('第二版模块'));
         expect(delta).toBeDefined();
-        const parsed = asEnvelope(delta!) as {
-            updates?: Array<{ op?: string; path?: string; value?: unknown }>;
-        };
-        expect(parsed.updates).toEqual([{ op: 'updated', path: 'task.module', value: '第二版模块' }]);
+        const parsed = asEnvelope(delta!) as { updates?: Record<string, unknown> };
+        expect(parsed.updates?.['task']).toEqual({
+            changes: [{ path: ['module'], set: '第二版模块' }],
+        });
         // 新值就位，旧值不再以「当前值」的形态出现（同一段里不该同时有两个模块）
         expect(delta).not.toContain('第一版模块');
 

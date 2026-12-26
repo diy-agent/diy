@@ -2660,8 +2660,6 @@ export class BotRuntime {
                     kind: 'strategy-changed',
                     detail: `${persisted.presentation} → ${ctx.presentation}`,
                 });
-            } else if (persisted.helpSig !== undefined && persisted.helpSig !== ctx.helpSig) {
-                this.pendingResetKind.set(bot.id, { kind: 'help-changed', detail: 'help 段变了（重启重建 system）' });
             } else if (persisted.staticSig !== undefined && persisted.staticSig !== this.staticSigOfBot(bot.id)) {
                 this.pendingResetKind.set(bot.id, {
                     kind: 'static-changed',
@@ -2712,7 +2710,7 @@ export class BotRuntime {
             presentation: ctx.presentation,
             helpSig: ctx.helpSig,
             staticSig: this.staticSigOfBot(botId),
-            snapshot: { tree: snapshot.tree, valueHashes: snapshot.valueHashes },
+            snapshot,
             ...(toolsHash === undefined ? {} : { toolsHash }),
             ...(toolsDigest === undefined ? {} : { toolsDigest }),
             ...(resets.length === 0 ? {} : { resets: resets.slice(-20) }),

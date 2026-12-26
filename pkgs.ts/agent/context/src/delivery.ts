@@ -14,12 +14,10 @@
 import { project as projectTree } from './projection.js';
 import { applyFacts, createTree, setPlaces } from './reducer.js';
 import { controlDeltaEnvelope, dataText, envelopeParts } from './envelope.js';
-import type { UpdateItem } from './change-policy.js';
+import type { Updates } from './updates.js';
 import type { SchemaDoc } from './schema/schema-doc.js';
-import { hashValue } from './hash.js';
 import { WIRE_VERSION } from './wire.js';
-import { isPlainObject } from './tree.js';
-import { joinPath, parsePath } from './path.js';
+import { parsePath } from './path.js';
 import type { ContextFact, ContextPath, ContextTreeState } from './types.js';
 import { TASK_HEAD_FIELDS } from './schema/task-head.js';
 import { emptyCursor } from './projection.js';
@@ -151,8 +149,8 @@ export interface Delivery {
     vars: DeliveryPart;
     /** 变量树的**纯数据**部分（只有变量树、不带 help 段）—— golden 比对与调试用 */
     data: DeliveryPart;
-    /** path → 子树值 hash（前 12 位）：步间比较"哪些变量变了" */
-    valueHashes: Record<ContextPath, string>;
+    /** 变量化的静态段（help / conventions …）的当前值：与 vars 顶层键同域，参与 updates diff */
+    sections: Record<string, unknown>;
     wireVersion: string;
 }
 
@@ -170,27 +168,6 @@ export function treeOfGlobals(globals: Record<string, unknown>): ContextTreeStat
     }));
     tree = applyFacts(tree, facts).state;
     return tree;
-}
-
-/** 值树里每个节点一条 hash（含中间容器；父的 hash 就是它整棵子树的 hash） */
-function valueHashesOf(state: ContextTreeState): Record<ContextPath, string> {
-    const out: Record<ContextPath, string> = {};
-    /*
-     * hash 的键用 `joinPath` 拼（引号感知）—— 2026-12-13，`#18`：
-     * map 型数据的键是真路径（`/a/b.md`）或带点的键，裸拼接会拼出一个**取不到值**的路径
-     * （`files.b.md` 会被 parsePath 拆成两段）。而单元（units）用的就是这套路径，
-     * 两边拼法不一致 ⇒ 单元永远比不出变化（实测：动态单元永远是空增量）。
-     */
-    const walk = (node: unknown, base: ContextPath): void => {
-        if (base !== '') out[base] = hashValue(node).slice(0, 12);
-        if (isPlainObject(node)) {
-            for (const [k, v] of Object.entries(node)) walk(v, joinPath(base === '' ? [k] : [base, k]));
-        } else if (Array.isArray(node)) {
-            node.forEach((v, i) => walk(v, joinPath(base === '' ? [String(i)] : [base, String(i)])));
-        }
-    };
-    walk(state.values, '');
-    return out;
 }
 
 /**
@@ -213,8 +190,8 @@ export function buildDelivery(
      * 由调用方（session）把“这一轮到底有哪些单元”算好传进来，这里只管用。
      */
     units?: readonly ContextPath[],
-    /** 启用 `updates` 段（u34）：help 输出 updates 说明 + 行为句 */
-    updatesHelp?: boolean,
+    /** 变量化的静态段（help 以外的顶层系统段，如 conventions / context） */
+    extraSections?: Record<string, unknown>,
 ): Delivery {
     const candidates = units ?? unitPaths();
     const inTree = (p: ContextPath): boolean => {
@@ -244,7 +221,9 @@ export function buildDelivery(
     // 行号键剥掉 `vars.` 前缀，与变量树 path 口径一致。
     // help 的描述取**候选全集**而不是本轮真出现的那些 —— 否则可选单元的出现/消失会改文本，
     // 把前缀缓存扭一次（见 `buildHelpDoc` 注释）。
-    const env = envelopeParts(tree, places, candidates, helps, updatesHelp);
+    // help 的裁剪名单必须**稳定**（u37：help 进了 updates diff，不能因为动态单元出现/消失而变）
+    const helpPlaces = [...new Set([...unitPaths(), ...Object.keys(helps ?? {})])];
+    const env = envelopeParts(tree, places, helpPlaces, helps, extraSections);
 
     const part = (p: ContextPath[], t: { text: string; lines: DeliveryPart['lines'] }): DeliveryPart => ({
         places: p,
@@ -258,30 +237,21 @@ export function buildDelivery(
         help: part(places, env.help),
         vars: part(places, env.vars),
         data: part(places, { text: dataText(tree, places), lines: {} }),
-        valueHashes: valueHashesOf(tree),
+        sections: env.sections,
         wireVersion: WIRE_VERSION,
     };
 }
 
 /**
- * **变量增量**：只列变化的原子单元，值 = 变更后的新值。
- * 单元整体消失 ⇒ 该 path 落 `null`（见 `envelope.subsetOfDelta`）。
+ * **本步增量**（`updates` 段）：单元名 → { causes?, changes }。
  *
- * 为什么是「变更后的当前值」而不是 before/after 摘要：这一步的作用是**纠正模型手里的数据**
- * ——它要的是新值；旧值它本来就在上下文里（该轮首步的全量）。给截断的 before/after
- * 只会让它继续按旧值干活（那正是「几小时的会话建立在错误数据上」这个 bug 的形态）。
- *
- * 无变化的单元 → 空 places → 空串（调用方跳过注入，不砸前缀缓存）。
+ * 无变化（空对象）→ 空串（调用方跳过注入，不砸前缀缓存）。
  */
-export function controlDeltaDelivery(
-    tree: ContextTreeState,
-    paths: readonly ContextPath[],
-    updates?: readonly UpdateItem[],
-): DeliveryPart {
-    const sorted = [...paths].sort();
-    const r = controlDeltaEnvelope(tree, sorted, updates);
+export function controlDeltaDelivery(updates: Updates): DeliveryPart {
+    const r = controlDeltaEnvelope(updates);
+    const places = Object.keys(updates).sort();
     return {
-        places: sorted,
+        places,
         text: r.text,
         bytes: byteLen(r.text),
         lines: r.lines,

@@ -37,8 +37,8 @@
 
 import { z } from 'zod';
 import { describeSchema, pruneSchemaDoc, type SchemaDoc } from './schema/schema-doc.js';
-import { emitJsonTraced, renderPaths, subsetOf, subsetOfDelta } from './wire-render.js';
-import type { UpdateItem } from './change-policy.js';
+import { emitJsonTraced, renderPaths, subsetOf } from './wire-render.js';
+import type { Updates } from './updates.js';
 import type { ContextPath, ContextTreeState } from './types.js';
 
 /**
@@ -52,36 +52,27 @@ import type { ContextPath, ContextTreeState } from './types.js';
  * 故 `WIRE_VERSION` 保持不变，免得存量 step 记录集体判「不可比」（UI 全标 incomparable）。
  * 真正该动版本的只有 `WIRE_ENCODING` 里那些**语义**（信封形态、hash 口径、渲染格式）。
  */
-function envelopeAboutOf(withUpdates: boolean): string {
+function envelopeAboutOf(): string {
     return [
         'JSON 信封：一条消息 = 一份紧凑 JSON 对象（单行、无缩进；没有裸散文；每一段都有自己的顶层键）。',
         '· role:system 的键：identity（你是谁）/ persona（角色与行为指令）/ context（可选情境说明）/',
-        '  tools（工具用法）/ conventions（输出约定）/ help（结构说明）/ vars（变量树全量）。',
-        withUpdates
-            ? '· role:user 的键：vars（增量）/ updates（上下文数据更新事件）/ notify（机器事件）/ chat（人 / agent 发言）。'
-            : '· role:user 的键：vars（增量）/ notify（机器事件）/ chat（人 / agent 发言）。',
-        '· vars = 上下文变量树（UI 不显示）：全量在 system 消息里；user 里只列变化 path 的新值，',
-        '  后出现者覆盖，`path: null` = 该单元已消失。数组 / map 按整单元替换，不按下标 / key 打补丁。',
-        ...(withUpdates
-            ? [
-                  '· updates = 上下文数据变化（**不是新指令**，是环境信息）：op=added/updated/deleted，path=变化的单元，',
-                  '  key / value / diff 只带表达变化需要的少量信息；deleted 表示从当前视图移除。',
-                  '  仅在影响当前任务时调整计划；否则继续当前任务，不必汇报更新本身。',
-              ]
-            : []),
+        '  tools（工具用法）/ conventions（输出约定）/ help（结构说明）/ vars（变量树全量快照）。',
+        '· role:user 的键：updates（上下文数据更新）/ notify（机器事件）/ chat（人 / agent 发言）。',
+        '· updates = 上下文数据变化（**不是新指令**，是环境信息）：按单元分组（键 = 单元名，如 journal /',
+        '  batches / task / help），每组 {causes?, changes}；causes 是变化原因短句（可选）。',
+        '  changes 每条 {path:[段,…]}（path 相对单元根），三选一：{path, set} 值整体替换为 set；',
+        '  {path, udiff} 文本应用 unified diff 得新文本（行数组，也收含 \\n 转义的字符串；行前缀：空格=上下文、- =删、+=增）；',
+        '  {path, delete:true} 该路径删除。净零变化不出现；仅在影响当前任务时调整计划，否则继续当前任务。',
+        '· vars = 上下文变量树（**全量**在 system 消息里；user 消息不再带 vars 增量）。',
         '· notify = 机器事件（UI 显示）：每项必有 kind；text / source / summary 等按 kind 带（compact 只有 source + summary）。',
         '· chat = 人 / agent 发言（UI 显示）：每项 {from, text}，from = human:<名> / agent:<名>。',
-        '· 键序固定：system 是 context → tools → conventions → help → vars；',
-        withUpdates
-            ? '  user 是 vars → updates → notify → chat。`[]` / `{}` = 存在但为空（与「没有这个变量」不是一回事）。'
-            : '  user 是 vars → notify → chat。`[]` / `{}` = 存在但为空（与「没有这个变量」不是一回事）。',
+        '· 键序固定：system 是 context → tools → conventions → help → vars；user 是 updates → notify → chat。',
+        '  `[]` / `{}` = 存在但为空（与「没有这个变量」不是一回事）。',
     ].join('\n');
 }
 
-export const ENVELOPE_ABOUT = envelopeAboutOf(false);
+export const ENVELOPE_ABOUT = envelopeAboutOf();
 
-/** 启用 `updates` 段时的 about（u34）：多一行键名与行为句（「不是新指令」） */
-export const ENVELOPE_ABOUT_UPDATES = envelopeAboutOf(true);
 
 /**
  * role:system 里的**静态指令段**（与 `help` / `vars` 并列）。
@@ -114,7 +105,7 @@ export const SYSTEM_SECTION_KEYS = ['context', 'tools', 'conventions'] as const;
 /** 上下文变量树（`system` 消息里是全量；`user` 消息里是增量） */
 export const VarsSchema = z
     .record(z.string(), z.unknown())
-    .describe('上下文变量树（全量在 system 消息；user 里只列变化 path 的新值；键 = 原子单元路径）');
+    .describe('上下文变量树（**全量**在 system 消息；变化走 user 消息的 updates 段，不再有 vars 增量）');
 
 /**
  * 历史摘要（作为信封的 `summary` 键；被压缩掉那段的结论）。
@@ -231,32 +222,41 @@ export const NotifyItemSchema = z
     })
     .describe('一条机器事件（UI 可见）');
 
-/**
- * 一条**上下文数据更新事件**（`updates` 数组的元素；u34 批 17）。
- *
- * 与 `notify` 的区别：`notify` 说「发生了一件事」（通常要你看），`updates` 说「某个值变了」
- * （环境信息，不必回应；仅在影响当前任务时调整计划）。
- *
- * 同样用**扁平单对象**（zod union 会被 help 派生压扁）。P0 只用到：op / path / value。
- */
-export const UpdateItemSchema = z
+/** 一条上下文变化（`updates.<单元>.changes` 的元素；u37 批 17） */
+export const UpdateChangeSchema = z
     .object({
-        op: z
-            .enum(['added', 'updated', 'deleted'])
-            .describe('变化动作：added 新增 / updated 变更 / deleted 从当前视图消失'),
-        path: z.string().describe('变化的上下文变量单元路径（与 vars 增量同一口径，如 `journal`）'),
-        key: z.string().optional().describe('单元内部的稳定项键（可选；由各单元策略定义）'),
-        value: z.unknown().optional().describe('新增 / 变更的少量值（只表达变化需要的那部分）'),
-        diff: z.string().optional().describe('updated 时的字段级差异（有就带）'),
-        why: z.string().optional().describe('deleted 时的原因（有可靠来源才给）'),
+        path: z
+            .array(z.union([z.string(), z.number()]))
+            .describe('相对单元根的路径段数组（空数组 = 单元根本身）'),
+        set: z.unknown().optional().describe('值整体替换为 set 的值（与 delete / udiff 三选一）'),
+        delete: z.boolean().optional().describe('true = 该路径的值/键删除（与 set / udiff 三选一）'),
+        udiff: z
+            .array(z.string())
+            .optional()
+            .describe(
+                '文本的 unified diff 行数组（与 set / delete 三选一；也接受含 \\n 的单个字符串）',
+            ),
     })
-    .describe('一条上下文数据更新事件（上下文数据变化，不是新指令）');
+    .describe('一条上下文变化（set / delete / udiff 三选一）');
+
+/** 一个单元的变化组（`updates` 对象的值；u37） */
+export const UnitUpdateSchema = z
+    .object({
+        causes: z.array(z.string()).optional().describe('变化原因短句（来自信号层；去重；没有就省）'),
+        changes: z.array(UpdateChangeSchema).describe('该单元的变化列表（path 相对单元根）'),
+    })
+    .describe('一个单元的变化组');
+
+/** `updates` 整段：单元名 → 变化组（u37） */
+export const UpdatesSchema = z
+    .record(z.string(), UnitUpdateSchema)
+    .describe('上下文数据变化（不是新指令）：单元名 → { causes?, changes }');
 
 /** 信封顶层键的 zod（唯一真源；`help` 由它 + 各值段 schema 派生，见 `buildHelpDoc`） */
 export const EnvelopeSchema = z
     .object({
         vars: VarsSchema,
-        updates: z.array(UpdateItemSchema).describe('上下文数据更新事件列表（环境信息，不是新指令）'),
+        updates: UpdatesSchema,
         notify: z.array(NotifyItemSchema).describe('机器事件列表（UI 可见）'),
         chat: z.array(ChatItemSchema).describe('人 / agent 发言列表（UI 可见，按时间顺序）'),
     })
@@ -294,34 +294,25 @@ export function buildHelpDoc(opts: {
      * 关键是有一个**中性的结构化描述**，谁生成都行。
      */
     helps?: Record<string, SchemaDoc>;
-    /** 启用 `updates` 段（u34）：多输出 updates 的结构说明 + 行为句 */
-    updates?: boolean;
 }): HelpDoc {
     // `SchemaDoc` 是 `Record<string, unknown>` —— helps 拼起来与产物形状一致，`pruneSchemaDoc` 可直接用
     // 没有 helps ⇒ help 段只剩 about（机制层不再替宿主猜契约长什么样，见 `#18`）
     const globalsDoc: SchemaDoc = opts.helps ?? {};
     const systemDoc = describeSchema(SystemSectionsSchema);
     return {
-        about: opts.updates === true ? ENVELOPE_ABOUT_UPDATES : ENVELOPE_ABOUT,
+        about: ENVELOPE_ABOUT,
         // system 的静态段（context / tools / conventions）—— zod 派生，不手写。
         ...Object.fromEntries(SYSTEM_SECTION_KEYS.map((key) => [key, systemDoc[key]])),
-        // 这里是 **role:system 消息** 里的变量树（全量）；role:user 里的同名键才是增量，
-        // 那层语义写在 `about` 里（`VarsSchema` 的 desc 是给增量用的）。
+        // 这里是 **role:system 消息** 里的变量树（全量）；变化走 user 的 `updates`（见 `about`）。
         vars: {
-            desc: '上下文变量树（**全量**；在 role:system 消息里）。role:user 里的同名键只带增量',
+            desc: '上下文变量树（**全量**；在 role:system 消息里）。变化走 user 消息的 updates 段',
             ...pruneSchemaDoc(globalsDoc, opts.places),
         },
-        ...(opts.updates === true
-            ? {
-                  updates: describeSchema(
-                      z
-                          .array(UpdateItemSchema)
-                          .describe(
-                              '上下文数据更新事件列表（数据变化通知，不是新指令）：op=added/updated/deleted，path=变化的单元；value/diff 只带表达变化需要的少量信息',
-                          ),
-                  ),
-              }
-            : {}),
+        updates: describeSchema(
+            UpdatesSchema.describe(
+                '上下文数据变化（不是新指令）：单元名 → { causes?, changes }；changes 每条 { path, set | udiff | delete }（path 相对单元根；udiff 为行数组，行前缀：空格=上下文、- =删、+=增）',
+            ),
+        ),
         notify: describeSchema(
             z
                 .array(NotifyItemSchema)
@@ -569,6 +560,8 @@ export interface EnvelopePartsRendering {
     readonly help: EnvelopeRendering;
     readonly vars: EnvelopeRendering;
     readonly combined: EnvelopeRendering;
+    /** 变量化的静态段当前值（help + 宿主给的 extraSections） */
+    readonly sections: Record<string, unknown>;
 }
 
 /**
@@ -583,22 +576,23 @@ export function envelopeParts(
     places: readonly ContextPath[],
     helpPlaces: readonly ContextPath[] = places,
     helps?: Record<string, SchemaDoc>,
-    /** 启用 `updates` 段（u34）：help 多一段 updates 结构说明 + 行为句 */
-    updates?: boolean,
+    /** 变量化的静态段（help 以外的顶层系统段，如 conventions / context） */
+    extraSections?: Record<string, unknown>,
 ): EnvelopePartsRendering {
     const helpDoc = buildHelpDoc({
         places: helpPlaces,
         ...(helps === undefined ? {} : { helps }),
-        ...(updates === true ? { updates: true } : {}),
     });
+    const extra = extraSections ?? {};
     const vars = subsetOf(tree, places);
-    const combined = emitJsonTraced({ help: helpDoc, vars });
-    const help = emitJsonTraced({ help: helpDoc });
+    const combined = emitJsonTraced({ ...extra, help: helpDoc, vars });
+    const help = emitJsonTraced({ ...extra, help: helpDoc });
     const varsOnly = emitJsonTraced({ vars });
     return {
         help: { text: help.text, lines: {} },
         vars: { text: varsOnly.text, lines: strip(varsOnly.lines as never, 'vars') },
         combined: { text: combined.text, lines: strip(combined.lines as never, 'vars') },
+        sections: { ...extra, help: helpDoc },
     };
 }
 
@@ -606,31 +600,17 @@ export function envelopeParts(
 export type ChatItem = z.infer<typeof ChatItemSchema>;
 /** `notify` 数组的元素（机器事件） */
 export type NotifyItem = z.infer<typeof NotifyItemSchema>;
-/** `updates` 数组的元素（类型真源在 `change-policy.ts` 的 `UpdateItem`，这里只导出 schema） */
-export type EnvelopeUpdateItem = z.infer<typeof UpdateItemSchema>;
+/** `updates` 一段的类型真源在 `updates.ts`（这里是转发，保持既有导出名） */
+export type EnvelopeUpdateItem = z.infer<typeof UpdateChangeSchema>;
 
 /**
- * **变量增量**（user 消息里的 `vars:` 一段）。
- *
- * 只列**变化的原子单元**，值是变更后的新值；单元整体消失 ⇒ `path: null`（见 `subsetOfDelta`）。
- * 数组 / map 按整单元替换 —— 与 `changelog.ts` 的「原子单元、数组不下钻」同一口径。
- *
- * 空 paths → 空串（调用方不注入）。
+ * **本步增量**（user 消息里的 `updates:` 一段；u37）：
+ * 空对象 → 空串（调用方不注入）。
  */
-export function controlDeltaEnvelope(
-    tree: ContextTreeState,
-    paths: readonly ContextPath[],
-    /** `updates` 段的条目（u34）：有则与 vars 同条、键序 vars → updates */
-    updates?: readonly UpdateItem[],
-): EnvelopeRendering {
-    const sorted = [...paths].sort();
-    const up = updates ?? [];
-    if (sorted.length === 0 && up.length === 0) return { text: '', lines: {} };
-    const parts: Record<string, unknown> = {};
-    if (sorted.length > 0) parts['vars'] = subsetOfDelta(tree, sorted);
-    if (up.length > 0) parts['updates'] = up;
-    const r = emitJsonTraced(parts);
-    return { text: r.text, lines: strip(r.lines as never, 'vars') };
+export function controlDeltaEnvelope(updates: Updates): EnvelopeRendering {
+    if (Object.keys(updates).length === 0) return { text: '', lines: {} };
+    const r = emitJsonTraced({ updates });
+    return { text: r.text, lines: {} };
 }
 
 /**
@@ -640,15 +620,13 @@ export function controlDeltaEnvelope(
  * 而 `normalizeUserRuns` 只会把相邻 user 文本粘起来（粘出来既不是合法 YAML、顺序也丢）。
  */
 export function userEnvelope(parts: {
-    vars?: Record<string, unknown>;
-    updates?: readonly UpdateItem[];
+    updates?: Updates;
     notify?: readonly NotifyItem[];
     chat?: readonly ChatItem[];
 }): string {
-    // 键序固定（模型按 JSON 键序读）：vars → updates → notify → chat；空段不出现
+    // 键序固定（模型按 JSON 键序读）：updates → notify → chat；空段不出现
     const out: Record<string, unknown> = {};
-    if (parts.vars && Object.keys(parts.vars).length > 0) out['vars'] = parts.vars;
-    if (parts.updates && parts.updates.length > 0) out['updates'] = parts.updates;
+    if (parts.updates && Object.keys(parts.updates).length > 0) out['updates'] = parts.updates;
     if (parts.notify && parts.notify.length > 0) out['notify'] = parts.notify;
     if (parts.chat && parts.chat.length > 0) out['chat'] = parts.chat;
     return JSON.stringify(out);
@@ -671,7 +649,6 @@ export function withNotify(text: string, item: NotifyItem): string {
     if (obj !== null) {
         // 现行形态（JSON）：插在 vars 之后、chat 之前，其余键原样带上
         const out: Record<string, unknown> = {};
-        if ('vars' in obj) out['vars'] = obj['vars'];
         if ('updates' in obj) out['updates'] = obj['updates'];
         out['notify'] = [...(Array.isArray(obj['notify']) ? (obj['notify'] as unknown[]) : []), item];
         if ('chat' in obj) out['chat'] = obj['chat'];

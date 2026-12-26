@@ -371,7 +371,12 @@ export function staticSectionsOf(opts: { systemNote?: string; toolsHint?: ToolsH
 
 /** system 静态段指纹（sha256 前 12 位）—— 与上下文信封的 `helpSig` 并列的换段判据 */
 export function staticSigOf(opts: { systemNote?: string; toolsHint?: ToolsHint } = {}): string {
-    return sha256Hex(staticSectionsOf(opts)).slice(0, 12);
+    // u37：`conventions` 已变量化（context 会话的 sections 走 updates）—— 换段判据不再含它；
+    // 这里只哈希真正的静态段：context（systemNote）+ tools（toolsHint）。
+    const head: Record<string, unknown> = {};
+    if (opts.systemNote !== undefined && opts.systemNote.trim() !== '') head['context'] = opts.systemNote;
+    const core = { ...head, tools: toolsSectionOf(opts.toolsHint) };
+    return sha256Hex(JSON.stringify(core)).slice(0, 12);
 }
 
 /**
