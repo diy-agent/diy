@@ -21,6 +21,8 @@ import type { SQLInputValue } from 'node:sqlite';
 
 import Tinypool from 'tinypool';
 
+import { nodeChildEnv } from '@diy-agent/os';
+
 import {
     openDb,
     type DbReadStatement,
@@ -141,8 +143,8 @@ function workerEnv(file: string, options: OpenAsyncDbOptions): Record<string, st
     env[ENV.busyTimeout] = String(options.busyTimeout ?? 5000);
     env[ENV.wal] = options.wal === false ? '0' : '1';
     env[ENV.parentPid] = String(process.pid);
-    if (process.versions.electron !== undefined) env['ELECTRON_RUN_AS_NODE'] = '1';
-    return env;
+    // Electron 里 fork 的 Node 子进程要带 ELECTRON_RUN_AS_NODE=1（环境事实在 @diy-agent/os）
+    return nodeChildEnv(env);
 }
 
 interface WorkerTask {

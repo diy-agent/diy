@@ -26,6 +26,7 @@
     { "path": "../../model/provider/tsconfig.build.json" },
     { "path": "../../core/migration/tsconfig.build.json" },
     { "path": "../../model/runtime/tsconfig.build.json" },
+    { "path": "../../core/os/tsconfig.build.json" },
     { "path": "../../agent/protocol/tsconfig.build.json" },
     { "path": "../../core/sqlite/tsconfig.build.json" },
     { "path": "../../test/llm/tsconfig.build.json" }

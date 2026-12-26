@@ -17,6 +17,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { nodeChildEnv } from '@diy-agent/os';
 import { openDb } from '@diy-agent/sqlite';
 
 import { sweepContent, summarizeContentSweep, type ContentConfig } from '@diy-agent/diy2-storage';
@@ -112,7 +113,7 @@ function spawnWorker(args: readonly string[]): ChildProcess {
             env: process.env,
         });
     }
-    const env = process.versions.electron === undefined ? process.env : { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
+    const env = nodeChildEnv(process.env);
     return spawn(process.execPath, [ENTRY_MJS, MAINTENANCE_WORKER_FLAG, ...args], { cwd: import.meta.dirname, env });
 }
 

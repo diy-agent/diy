@@ -53,7 +53,7 @@ export const PUBLISH_TARGETS = [
     'pkgs.ts/ui/entity-chat',
     'pkgs.ts/ui/shadcn',
     'pkgs.ts/ui/workbench-shell',
-    // Electron 薄壳装配层（diy 与 xx-applib 两个 consumer）
+    // Electron 薄壳装配层（diy 与私有 consumer app 两个 consumer）
     'pkgs.ts/app/app-shell',
 ];
 

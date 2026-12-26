@@ -29,6 +29,12 @@ export function osKindOf(raw: string | undefined, platform: NodeJS.Platform): 'p
  */
 export const hostPlatform: NodeJS.Platform = process.platform;
 
+/**
+ * 是否跑在 Electron 里（`process.versions.electron` 的唯一读取点）。
+ * 用途：fork 的 Node 子进程必须带 `ELECTRON_RUN_AS_NODE=1`（见 runtime-env.ts）。
+ */
+export const hostIsElectron: boolean = process.versions.electron !== undefined;
+
 /** 本进程生效的 OS 策略（单例；无状态，可安全共享）。 */
 export const os: OsStrategy =
     osKindOf(process.env['DIY_OS_STRATEGY'], hostPlatform) === 'win32'

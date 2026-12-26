@@ -94,8 +94,12 @@ function readLaneStyle(el: HTMLElement): SavedLaneStyle['prev'] {
 }
 
 const VELOCITY_WINDOW_MS = 90;
-/** macOS（Chrome / Safari）：手势结束会补一个零 delta 的 wheel 事件 */
-const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
+/**
+ * 本浏览器是否会补发「手势结束」的零 delta wheel 事件（有些平台/浏览器会，例如 macOS 的 Chrome / Safari）。
+ * **用观察到的行为事实判决，不按平台名猜**（平台名属 OS 策略层的事，renderer 也没有 OS 策略层）。
+ * 首次到手势结束事件前按不支持（= 短停顿容限）处理。
+ */
+let wheelEndEventSeen = false;
 
 /** 越界橡皮筋（iOS 式）：越界 v px → 实际位移（增益递减） */
 export function rubber(v: number): number {
@@ -482,6 +486,8 @@ export function useSwipeFolds({
             // 这才是「手势结束」的信号：停手但双指还在板上时不会有它，宽度必须保持不动
             // （用户：停住都稳定、和手势一致，只有快速滑后离开才会自动吸附）。
             if (event.deltaX === 0 && event.deltaY === 0) {
+                // 观察到「手势结束」信号：本浏览器支持零 delta 结束事件（之后慢速手势可等它落档）
+                wheelEndEventSeen = true;
                 const active = activeRef.current;
                 if (active !== null) {
                     if (active.settle !== null) {
@@ -529,14 +535,14 @@ export function useSwipeFolds({
             if (gesture.samples.length > 8) gesture.samples.shift();
             // 落档计时：
             //   · 快滑（≥ 0.22 px/ms，含快速甩后离开的动量）→ 110ms 内落档吸附；
-            //   · 慢速：macOS 上不设短超时 —— 双指停在板上时本来就没有 wheel 事件，
-            //     靠「手势结束」的零 delta 事件落档；只留一个很长的兜底。
-            //     其它平台没有结束事件，才用 420ms 停顿容限。
+            //   · 慢速且本浏览器会补零 delta 结束事件（已观察到）：双指停在板上时本来就没有
+            //     wheel 事件，靠「手势结束」事件落档，只留一个很长的兑底；
+            //   · 其它情况（没有结束事件）：用 420ms 停顿容限。
             const speed = Math.abs(velocityOf(gesture));
             if (gesture.settle !== null) window.clearTimeout(gesture.settle);
             if (speed >= params.slowSpeed) {
                 gesture.settle = window.setTimeout(settle, params.settleMs);
-            } else if (IS_MAC) {
+            } else if (wheelEndEventSeen) {
                 gesture.settle = window.setTimeout(settle, params.macFallbackMs);
             } else {
                 gesture.settle = window.setTimeout(settle, params.settleSlowMs);

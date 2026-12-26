@@ -35,3 +35,4 @@ export * from './process-health.js';
 export * from './process-sampler.js';
 export * from './rm.js';
 export * from './fs-lock.js';
+export * from './runtime-env.js';

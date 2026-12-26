@@ -53,8 +53,8 @@
 
 ## os-boundary：平台事实只许住在 `@diy-agent/os` 策略层
 
-**判据**：`pkgs.ts/**` 与 `apps/**` 的源码（不含测试、依赖/产物目录）的**代码区**出现平台事实读取即违反：
-`process.platform` · `process.arch` · `os.platform()` · `os.arch()` · `os.type()` ·
+**判据**：`pkgs.ts/**` 与 `apps/**` 的源码（不含测试、依赖/产物目录）的**代码区**出现平台/运行环境事实读取即违反：
+`process.platform` · `process.arch` · `process.versions.electron` · `os.platform()` · `os.arch()` · `os.type()` ·
 `import { platform | arch | type } from 'node:os'`。注释与字符串内容不参与匹配（历史说明是合法引用；模板 `${}` 里的代码仍算）。
 
 **豁免**：`pkgs.ts/core/os/`（策略层；唯一读 `process.platform` 的是 `os-instance.ts`）· 测试（`tests/` /
@@ -68,8 +68,10 @@
 
 **正例**：`import { os } from '@diy-agent/os'` 之后按 `os.caps.keepRunningOnWindowClose` /
 `os.caps.sips` / `os.caps.launchd` / `os.caps.windowPlacement` 等能力位分支；平台命令由策略给
-（`os.openUrlCommand(target)` / `os.openDirCommand(dir)`）。
-**反例**：业务代码里 `process.platform === 'darwin' ? 'open' : 'x'`；`import { platform } from 'node:os'`。
+（`os.openUrlCommand(target)` / `os.openDirCommand(dir)`）；子进程环境走 `nodeChildEnv(env)`
+（Electron 里 fork 的 Node 子进程要带 `ELECTRON_RUN_AS_NODE=1`）。
+**反例**：业务代码里 `process.platform === 'darwin' ? 'open' : 'x'`；`import { platform } from 'node:os'`；
+`process.versions.electron ? { ...env, ELECTRON_RUN_AS_NODE: '1' } : env`。
 **逃生口**：`// os-boundary-ok: <非空理由>`（本行或上一行）。
 
 **怎么查**：`./sha.sh standards os-boundary`（`--list` 只列、`--self-test` 自检）。

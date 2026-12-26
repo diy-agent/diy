@@ -2,8 +2,9 @@
 // scripts/check-os-boundary.mjs —— OS 边界护栏（平台调用只许住在 @diy-agent/os 策略层）
 //
 // 规则（见 docs/standards/runtime-boundaries.md#os-boundary）：
-//   · 平台事实（`process.platform` / `process.arch` / `node:os` 的 `platform()` / `arch()` / `type()`）
-//     只允许出现在 `pkgs.ts/core/os/`（策略层；唯一读 `process.platform` 的是 os-instance.ts）；
+//   · 平台/运行环境事实（`process.platform` / `process.arch` / `process.versions.electron` /
+//     `node:os` 的 `platform()` / `arch()` / `type()`）只允许出现在 `pkgs.ts/core/os/`
+//    （策略层；唯一读 `process.platform` / `process.versions.electron` 的是 os-instance.ts）；
 //   · 其余 `pkgs.ts` / `apps` 源码一律走 `os.caps.*` / `os.*` 能力 API（按能力降级，不自己判平台）。
 //
 // 判据：
@@ -11,7 +12,7 @@
 //   · 跳过：`pkgs.ts/core/os/`（策略层豁免）、测试（`tests/` / `__tests__/` / `*.test.*` / `*.spec.*`）、
 //     依赖与产物目录（node_modules / dist / build / coverage）；
 //   · 去注释、抹掉字符串**内容**（保留模板 `${}` 里的代码）后在代码上匹配令牌：
-//       process.platform · process.arch · os.platform() · os.arch() · os.type()
+//       process.platform · process.arch · process.versions.electron · os.platform() · os.arch() · os.type()
 //     （浏览器端 `navigator.platform` 不在本规则内：renderer 没有 OS 策略层，属浏览器特性检测）；
 //   · 逃生口：`// os-boundary-ok: <非空理由>`（本行或上一行）。
 //
@@ -31,8 +32,8 @@ const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage', 'tests',
 const SOURCE_EXT = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
-/** 平台调用令牌（代码区）：只认「平台事实读取」，不认同形变量名 / 注释 / 字符串 */
-const TOKENS = /\bprocess\.(?:platform|arch)\b|\bos\.(?:platform|arch|type)\s*\(/g;
+/** 平台/运行环境事实读取令牌（代码区）：不认同形变量名 / 注释 / 字符串 */
+const TOKENS = /\bprocess\.(?:platform|arch)\b|\bprocess\.versions\.electron\b|\bos\.(?:platform|arch|type)\s*\(/g;
 /** `import { platform } from 'node:os'` —— 具名引入平台事实也算越界（即使从没调用） */
 const NODE_OS_FACT_IMPORT = /import\s*(?:type\s*)?\{[^{}]*\}\s*from\s*['"]node:os['"]/g;
 const OS_FACT_NAME = /\b(?:platform|arch|type)\b/;
@@ -210,6 +211,7 @@ function selfTest() {
     const cases = [
         ['平台分支', `if (process.platform === 'win32') x();`, 1],
         ['process.arch', `const a = process.arch;`, 1],
+        ['process.versions.electron', `const inElectron = process.versions.electron !== undefined;`, 1],
         ['node:os 具名引入 platform', `import { platform } from 'node:os';\nconst p = platform();`, 1],
         ['node:os type()', `import os from 'node:os';\nos.type();`, 1],
         ['node:os 其它函数不算（homedir/tmpdir）', `import { homedir, tmpdir } from 'node:os';`, 0],

@@ -23,6 +23,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { SessionLog } from '@diy-agent/agent/session-journal';
+import { nodeChildEnv } from '@diy-agent/os';
 import {
     wrapAsyncDb,
     type AsyncDbStatement,
@@ -168,8 +169,8 @@ function createWorkerTransport(file: string, options: OpenAsyncStoreOptions): Wo
         out[ENV.dbPath] = file;
         if (options.dbTracing !== undefined) out[ENV.slowMs] = String(options.dbTracing.slowMs);
         if (options.backupBeforeMigrate === false) out[ENV.backupBeforeMigrate] = '0';
-        if (process.versions.electron !== undefined) out['ELECTRON_RUN_AS_NODE'] = '1';
-        return out;
+        // Electron 里 fork 的 Node 子进程要带 ELECTRON_RUN_AS_NODE=1（环境事实在 @diy-agent/os）
+        return nodeChildEnv(out);
     };
 
     const spawn = (): Promise<void> => {

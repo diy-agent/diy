@@ -28,6 +28,7 @@
         "@diy-agent/llm-provider": "*",
         "@diy-agent/migration": "*",
         "@diy-agent/model-runtime": "*",
+        "@diy-agent/os": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/sqlite": "*",
         "@diy-agent/test-llm": "*",

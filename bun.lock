@@ -352,6 +352,7 @@
         "@diy-agent/migration": "*",
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
+        "@diy-agent/os": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/skills": "*",
         "@diy-agent/sqlite": "*",
@@ -576,6 +577,7 @@
         "@diy-agent/llm-provider": "*",
         "@diy-agent/migration": "*",
         "@diy-agent/model-runtime": "*",
+        "@diy-agent/os": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/sqlite": "*",
         "@diy-agent/test-llm": "*",
@@ -649,6 +651,7 @@
       "dependencies": {
         "@diy-agent/diy2-runtime": "*",
         "@diy-agent/log": "*",
+        "@diy-agent/os": "*",
         "@diy-agent/sqlite": "*",
         "@opentelemetry/core": "^3.1.1",
         "@opentelemetry/otlp-transformer": "^0.301.2",
@@ -742,6 +745,7 @@
       "name": "@diy-agent/sqlite",
       "version": "0.1.1",
       "dependencies": {
+        "@diy-agent/os": "*",
         "tinypool": "^2.1.0",
       },
       "devDependencies": {

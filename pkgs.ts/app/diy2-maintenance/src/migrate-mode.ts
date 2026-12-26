@@ -16,6 +16,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { nodeChildEnv } from '@diy-agent/os';
 import { openDb, type DbReader } from '@diy-agent/sqlite';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -200,8 +201,8 @@ function spawnWorker(dbPath: string): ChildProcess {
             env: process.env,
         });
     }
-    // Electron 里 process.execPath 是 Electron 本体，要显式降级成 node 语义
-    const env = process.versions.electron === undefined ? process.env : { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
+    // Electron 里 process.execPath 是 Electron 本体，要显式降级成 node 语义（环境事实在 @diy-agent/os）
+    const env = nodeChildEnv(process.env);
     return spawn(process.execPath, [ENTRY_MJS, '--migrate-worker', dbPath], { cwd: import.meta.dirname, env });
 }
 

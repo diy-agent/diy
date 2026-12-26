@@ -28,7 +28,7 @@ import {
 import { retainWindow, showWhenReady } from './window.js';
 
 // 显式 .js 后缀：发行产物 dist/index.js 供 Node ESM 直接 import（bundler 会解析 .js → .ts）；
-// 源码写 `./shell` 会被 tsc 原样 emit 成 `./shell` → `ERR_MODULE_NOT_FOUND`（xx 第二 consumer 实测踩到）。
+// 源码写 `./shell` 会被 tsc 原样 emit 成 `./shell` → `ERR_MODULE_NOT_FOUND`（第二 consumer 实测踩到）。
 export * from './shell.js';
 // 副屏落位（选屏 / 几何 / 能力）与窗口寿命 / 显示（强引用 / 兜底 show）
 export * from './placement.js';
@@ -88,7 +88,7 @@ export interface AppShellOptions<S extends ServerHandle = ServerHandle> {
      */
     stayAliveOnClose?: boolean;
     /**
-     * CDP 开关：给 env 名（如 XX_CDP_PORT）。**只有对应 env 设了才开**；env 未设 → 不开、cdpPort 为 undefined。
+     * CDP 开关：给 env 名（如 APP_CDP_PORT）。**只有对应 env 设了才开**；env 未设 → 不开、cdpPort 为 undefined。
      * env 设为空串 / 0 → 端口 0（Chromium 挑）并从 `<userData>/DevToolsActivePort` 回填。
      */
     cdpPortEnv?: string;
@@ -99,7 +99,7 @@ export interface AppShellOptions<S extends ServerHandle = ServerHandle> {
 /**
  * 必须在模块顶层（任何 await 之前）同步调用；**显式同时设 `userData` 与 `sessionData`**
  *（Electron 缺省 sessionData = userData，但明确两处都设，保证 Cookies/profile 落在数据根下）。
- * 参数就是 userData 目录：xx 传自己的 home；diy 传 `join(home, 'electron_user_data')`。
+ * 参数就是 userData 目录：第二 consumer 传自己的 home；diy 传 `join(home, 'electron_user_data')`。
  */
 export function setAppUserDataEarly(userDataDir: string): void {
     const dir = resolve(userDataDir);
@@ -224,7 +224,7 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
             }
         };
 
-        // 窗口先于 server（xx 的宿主 / ctx 需要 win）
+        // 窗口先于 server（第二 consumer 的宿主 / ctx 需要 win）
         const firstWin = makeWindow();
 
         if (opts.server.probe !== undefined) {

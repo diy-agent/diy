@@ -605,8 +605,8 @@ _check_full_body() {
   #（实现见 scripts/check-sync-io.sh；用户口径「app 不允许有 sync 的 io 操作」；存量按
   # LEGACY_SYNC_IO_BASELINE 棘轮递减，逃生口 `// sync-io-ok: <理由>`）
     "bash scripts/check-sync-io.sh"
-  # OS 边界护栏（2026-12-27 重启；批 7 u24）：平台事实（process.platform / process.arch /
-  # node:os 的 platform()/arch()/type()）只许出现在 pkgs.ts/core/os/；其余 pkgs.ts / apps 源码
+  # OS 边界护栏（2026-12-27 重启；批 7 u24）：平台/运行环境事实（process.platform / process.arch /
+  # process.versions.electron / node:os 的 platform()/arch()/type()）只许出现在 pkgs.ts/core/os/；其余 pkgs.ts / apps 源码
   # 走 os.caps.* / os.* 能力 API。实现见 scripts/check-os-boundary.mjs，判据见
   # docs/standards/runtime-boundaries.md#os-boundary（逃生口 `// os-boundary-ok: <理由>`）
     "node scripts/check-os-boundary.mjs"
