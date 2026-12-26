@@ -7,10 +7,10 @@
 // 没有错误边界时 React 把整棵树卸掉 → <div id="root"> 变空 → dark 主题下就是一片黑。
 //
 // 2026-12-23 用户：「这种第三方的我们又控制不了，不要影响当前app」——所以只记日志，不弹卡。
-//   · **DOM 不一致类**（isDomMismatchError）：**只记日志，不动页面** —— 第三方脚本我们管不了，也没必要
-//     为它把人挡在错误页（不弹卡、不重挂、不刷页）。继续渲染子树，人该干什么干什么。
-//     （同一时间窗里反复炸才认输，见 IGNORE_* —— 那是真出了恶性循环。）
-//   · 其它错误：依然显示错误卡（一句人话 + 错误消息 + 「重新加载」）—— 这是不让人看黑屏的最后防线。
+// 2026-12-26 用户再次确认：**所有**边界错误都只记日志 / 提示，不要整页错误卡把人挡死
+// （上一版只有 DOM 不一致类这么做，其它错误仍弹卡 —— 用户 12-26 撞上一次 TypeError 后整页被卡住）。
+//   · 一律：上报服务端遥测（含 componentStack）+ 继续渲染子树（下一次渲染自行恢复）；
+//   · 同一时间窗内炸够 IGNORE_LIMIT 次（真恶性循环，再渲染也过不去）才退到兜底错误卡。
 //
 // 样式写内联：错误可能发生在应用 CSS / 组件没挂全的时候，不能依赖它们。
 
@@ -34,24 +34,28 @@ export function errorTextOf(error: unknown): string {
 
 /** 认输的时间窗（毫秒）：窗外的不算数 */
 export const IGNORE_WINDOW_MS = 5_000;
-/** 一个时间窗内同一个 DOM 不一致错误最多无视几次；超了才当真的崩了（显错误卡） */
+/** 一个时间窗内同一个错误最多无视几次；超了才当真的崩了（显兜底错误卡） */
 export const IGNORE_LIMIT = 3;
 
 /**
  * 这条错误要不要「只记日志、不动页面」（纯函数，便于测）。
  *
- * 是 DOM 不一致 + 时间窗内还没炸够 IGNORE_LIMIT 次 → 无视；否则当真的崩了（显错误卡）。
+ * 所有错误一律先无视（重挂子树重试）；只有时间窗内炸够 IGNORE_LIMIT 次才当真的崩了（显兜底卡）。
  */
-export function shouldIgnoreMismatch(error: unknown, hits: readonly number[], now: number): boolean {
-    if (!isDomMismatchError(error)) return false;
+export function shouldIgnoreError(hits: readonly number[], now: number): boolean {
     return hits.filter((at) => now - at < IGNORE_WINDOW_MS).length < IGNORE_LIMIT;
 }
+
+/** 自动重试的延迟（毫秒）：等这一帧错误渲染结束，下一拍再重挂子树（同步重挂会再抛成未捕获） */
+export const RETRY_DELAY_MS = 50;
 
 export class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, RootErrorBoundaryState> {
     state: RootErrorBoundaryState = { error: null };
 
-    /** DOM 不一致错误的时间戳（只用来判断「是不是炸得太频繁了」） */
+    /** 错误的时间戳（只用来判断「是不是炸得太频繁了」） */
     private readonly hits: number[] = [];
+
+    private retryTimer: ReturnType<typeof setTimeout> | undefined;
 
     static getDerivedStateFromError(error: unknown): RootErrorBoundaryState {
         return { error: error instanceof Error ? error : new Error(String(error)) };
@@ -60,18 +64,83 @@ export class RootErrorBoundary extends React.Component<{ children: React.ReactNo
     componentDidCatch(error: unknown, info: React.ErrorInfo): void {
         // 始终记账（console + OTel/指标）—— 不管弹不弹卡
         console.error('[root-error-boundary]', error, info.componentStack);
-        if (isDomMismatchError(error)) {
-            this.hits.push(Date.now());
-            // DOM 不一致：取证 → 分级 →（确认外部干扰才提示用户）+ OTel/指标
-            reportDomIncident({ error, componentStack: info.componentStack ?? '' });
-            return;
+        this.hits.push(Date.now());
+        // 所有错误一律上报（DOM 不一致 → external_interference；其它 → app_error）
+        reportDomIncident({ error, componentStack: info.componentStack ?? '' });
+        if (shouldIgnoreError(this.hits, Date.now())) {
+            // 还没炸够：安排一拍后重挂子树（自动恢复）
+            this.scheduleRetry();
+        } else {
+            // 炸够了（恶性循环）：重渲染一次，让 render 输出兜底错误卡
+            this.forceUpdate();
         }
     }
 
+    componentWillUnmount(): void {
+        if (this.retryTimer !== undefined) {
+            clearTimeout(this.retryTimer);
+            this.retryTimer = undefined;
+        }
+    }
+
+    private scheduleRetry(): void {
+        if (this.retryTimer !== undefined) return;
+        this.retryTimer = setTimeout(() => {
+            this.retryTimer = undefined;
+            this.setState({ error: null });
+        }, RETRY_DELAY_MS);
+    }
+
+    /** 兜底卡上点「重试」：清计数，重挂子树 */
+    private retryNow = (): void => {
+        this.hits.length = 0;
+        if (this.retryTimer !== undefined) {
+            clearTimeout(this.retryTimer);
+            this.retryTimer = undefined;
+        }
+        this.setState({ error: null });
+    };
+
     render(): React.ReactNode {
         const { error } = this.state;
-        // DOM 不一致：第三方动的手，不挡人、不改页面 —— 照常渲染子树
-        if (error === null || shouldIgnoreMismatch(error, this.hits, Date.now())) return this.props.children;
+        if (error === null) return this.props.children;
+        // 炸得不多：非阻断的「正在自动恢复」小提示（不占屏），不把人挡在错误页
+        if (shouldIgnoreError(this.hits, Date.now())) {
+            return (
+                <div
+                    role="status"
+                    data-root-error-boundary-retry
+                    style={{
+                        position: 'fixed',
+                        top: 12,
+                        right: 12,
+                        maxWidth: 420,
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        border: '1px solid var(--border, #333)',
+                        background: 'var(--card, #141416)',
+                        color: 'var(--card-foreground, #f5f5f5)',
+                        fontSize: 12,
+                        lineHeight: 1.5,
+                        fontFamily: 'system-ui, -apple-system, sans-serif',
+                        zIndex: 2147483647,
+                    }}
+                >
+                    <div style={{ fontWeight: 600 }}>界面报错了，正在自动恢复…</div>
+                    <div
+                        style={{
+                            marginTop: 2,
+                            color: 'var(--muted-foreground, #a1a1aa)',
+                            whiteSpace: 'pre-wrap',
+                            wordBreak: 'break-word',
+                        }}
+                    >
+                        {errorTextOf(error)}
+                    </div>
+                </div>
+            );
+        }
+        // 恶性循环（短时间炸够 IGNORE_LIMIT 次）：只有这时才显兜底错误卡
         return (
             <div
                 role="alert"
@@ -104,8 +173,8 @@ export class RootErrorBoundary extends React.Component<{ children: React.ReactNo
                 >
                     <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>界面出错了</h1>
                     <p style={{ margin: '8px 0 12px', color: 'var(--muted-foreground, #a1a1aa)' }}>
-                        页面渲染时抛了未捕获的错误，已被根错误边界拦下（不会整页黑屏）。刷新一般即可恢复，
-                        草稿存在服务端不会丢。
+                        页面渲染连续出错，已自动重试仍恢复不了。可以点「重试」再试一次；刷新一般即可恢复，
+                        草稿存在服务端不会丢。错误已记入日志。
                     </p>
                     <pre
                         style={{
@@ -123,22 +192,40 @@ export class RootErrorBoundary extends React.Component<{ children: React.ReactNo
                     >
                         {errorTextOf(error)}
                     </pre>
-                    <button
-                        type="button"
-                        onClick={() => window.location.reload()}
-                        style={{
-                            appearance: 'none',
-                            border: '1px solid var(--primary, #3b82f6)',
-                            background: 'var(--primary, #3b82f6)',
-                            color: 'var(--primary-foreground, #fff)',
-                            borderRadius: 8,
-                            padding: '6px 14px',
-                            fontSize: 14,
-                            cursor: 'pointer',
-                        }}
-                    >
-                        重新加载
-                    </button>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                            type="button"
+                            onClick={this.retryNow}
+                            style={{
+                                appearance: 'none',
+                                border: '1px solid var(--border, #333)',
+                                background: 'transparent',
+                                color: 'var(--foreground, #f5f5f5)',
+                                borderRadius: 8,
+                                padding: '6px 14px',
+                                fontSize: 14,
+                                cursor: 'pointer',
+                            }}
+                        >
+                            重试
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => window.location.reload()}
+                            style={{
+                                appearance: 'none',
+                                border: '1px solid var(--primary, #3b82f6)',
+                                background: 'var(--primary, #3b82f6)',
+                                color: 'var(--primary-foreground, #fff)',
+                                borderRadius: 8,
+                                padding: '6px 14px',
+                                fontSize: 14,
+                                cursor: 'pointer',
+                            }}
+                        >
+                            重新加载
+                        </button>
+                    </div>
                 </div>
             </div>
         );
