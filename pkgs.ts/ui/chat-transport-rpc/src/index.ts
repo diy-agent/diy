@@ -20,7 +20,6 @@ import type {
     Delivery,
     Item,
     Chat,
-    LoopModeView,
     SessionInfo,
     Snapshot,
     StreamEvent,
@@ -28,13 +27,16 @@ import type {
 
 import type {
     ActivityFrame,
+    ApprovalMode,
     AttachmentRef,
     BatchFlowView,
-    BatchTypeDef,
     Bot,
     BotRow,
+    FlowCatalog,
     FlowDef,
-    FlowsConfig,
+    FlowEventRecord,
+    FlowSettings,
+    WorkSpecDef,
     JobRunRow,
     ModelCatalogSnapshot,
     ModelConfigSnapshot,
@@ -57,6 +59,9 @@ export interface DocMountInfo {
 }
 
 import { StreamHub } from './hub';
+
+/** 2026-12-25 过渡参数（见 protocol ActorParam）：前端（界面）的写操作都是人点的 */
+const HUMAN_ACTOR = { kind: 'human', id: '我' } as const;
 
 export interface RpcChatClientOptions {
     /**
@@ -289,9 +294,7 @@ export interface RequirementBatchView {
     id: string;
     /** 这批的一句话 */
     title: string;
-    /** 批次类型 id（`flows.json` 的 types；缺省 / null = 未设 → 无 flow） */
-    type?: string | null;
-    /** 派生的 flow 视图（类型 + 步骤 + 当前步 + done；无 flow = null） */
+    /** 派生的 flow 视图（task.flowId + 批上的 current → 步骤 done/current/pending；无 flow = null） */
     flowView?: BatchFlowView | null;
     /** 这一批是哪几条 requirement：**有序 = 做的顺序** */
     requirements: string[];
@@ -528,6 +531,10 @@ export class RpcChatClient implements ChatClient {
             id: string;
             title?: string;
             status?: 'open' | 'closed';
+            /** 批 24 v3：工作流（flow id）= 工作流态；null = 普通需求态（默认工作态） */
+            flowId?: string | null;
+            /** 批 24 v3：审批挡覆写（auto / human）；null = 跟随全局默认 */
+            approvalMode?: ApprovalMode | null;
             data?: Record<string, unknown>;
         }): Promise<Chat> => this.call('tasks.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('tasks.remove', { id }),
@@ -535,8 +542,9 @@ export class RpcChatClient implements ChatClient {
 
     /** 项目的增删改（同上） */
     readonly projects = {
-        create: (input: { name: string; dir?: string }): Promise<Chat> => this.call('projects.create', input),
-        update: (input: { id: string; name?: string; data?: Record<string, unknown> }): Promise<Chat> =>
+        create: (input: { name: string; dir?: string; workSpecId?: string }): Promise<Chat> =>
+            this.call('projects.create', input),
+        update: (input: { id: string; name?: string; workSpecId?: string; data?: Record<string, unknown> }): Promise<Chat> =>
             this.call('projects.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('projects.remove', { id }),
     };
@@ -589,16 +597,6 @@ export class RpcChatClient implements ChatClient {
             triggerTokens?: number | null;
             keepTurns?: number | null;
         }): Promise<{ triggerTokens: number | null; keepTurns: number }> => this.call('compact.save', input),
-    };
-
-    /** Loop 工作模式配置（设置 → Loop 模式 页 / 模式选择器） */
-    readonly loopModes = {
-        list: (): Promise<{ modes: LoopModeView[] }> => this.call('loopModes.list', {}),
-        save: (input: { id?: string; name: string; text: string }): Promise<{
-            mode: LoopModeView;
-            modes: LoopModeView[];
-        }> => this.call('loopModes.save', input),
-        remove: (id: string): Promise<{ modes: LoopModeView[] }> => this.call('loopModes.remove', { id }),
     };
 
     /** 项目文档挂载（项目页「文档挂载」）：真源 = `<项目目录>/.diy/mounts.yaml` */
@@ -792,7 +790,8 @@ export class RpcChatClient implements ChatClient {
          * todo 上只有 bot 的勾，所以人这一步不需要先勾什么 —— 看一眼觉得行就点。
          */
         accept: (id: string, requirementId: string): Promise<{ ok: boolean; done: number; total: number; status: 'closed' }> =>
-            this.call('requirements.accept', { id, requirementId }),
+            // 2026-12-25 过渡参数：前端 RPC = 人点的动作 → actor { kind: 'human' }
+            this.call('requirements.accept', { id, requirementId, actor: HUMAN_ACTOR }),
         /**
          * **收批**（2026-12-12 批次成实体后按**批号**收）：todo 已全勾 →
          * requirements 里还 open 的一次关掉，这批变 `closed`；没勾完直接报错。
@@ -801,46 +800,11 @@ export class RpcChatClient implements ChatClient {
             id: string,
             batch?: string,
         ): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
-            this.call('requirements.acceptBatch', { id, ...(batch === undefined ? {} : { batch }) }),
-        /**
-         * 当前工作包（2026-12-12）：看 / 开（改）/ 踢出 / 放弃。
-         *
-         * 一个任务同时只有一批（服务端唯一索引兜底），所以没有排队 / 优先级 / 多批并行。
-         */
-        batches: {
-            list: (id: string): Promise<{ batches: RequirementBatchView[]; active: RequirementBatchView | null }> =>
-                this.call('requirements.batch.list', { id }),
-            save: (
-                id: string,
-                input: {
-                    batchId?: string;
-                    title?: string;
-                    type?: string | null;
-                    requirements?: string[];
-                    plan?: string;
-                    todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
-                    git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
-                },
-            ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('requirements.batch.save', { id, ...input }),
-            remove: (
-                id: string,
-                requirementId: string,
-                batchId?: string,
-            ): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-                this.call('requirements.batch.remove', {
-                    id,
-                    requirementId,
-                    ...(batchId === undefined ? {} : { batchId }),
-                }),
-            close: (id: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-                this.call('requirements.batch.close', { id, ...(batchId === undefined ? {} : { batchId }) }),
-            /** 写一条修改要求（**对整批**，2026-12-13 用户裁）；没收掉会挡住收批 */
-            annotate: (id: string, text: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-                this.call('requirements.batch.annotate', { id, text, ...(batchId === undefined ? {} : { batchId }) }),
-            /** 收掉一条修改要求（按修改要求改完、复查通过） */
-            resolveNote: (id: string, noteId: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-                this.call('requirements.batch.resolveNote', { id, noteId, ...(batchId === undefined ? {} : { batchId }) }),
-        },
+            this.call('requirements.acceptBatch', {
+                id,
+                ...(batch === undefined ? {} : { batch }),
+                actor: HUMAN_ACTOR,
+            }),
     };
 
 
@@ -860,23 +824,48 @@ export class RpcChatClient implements ChatClient {
             input: {
                 batch?: string;
                 title?: string;
-                type?: string | null;
                 requirements?: string[];
                 plan?: string;
                 todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
                 git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
             },
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('batches.upsert', { id, ...input }),
+        // 2026-12-25 过渡参数：前端 RPC = 人点的动作 → actor { kind: 'human' }（见 protocol ActorParam）
         accept: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
-            this.call('batches.accept', { id, batch }),
-        /** 人打回（批 22 / u68）：把 flow 打回到 `to` 步骤（该步及之后的勾级联清掉，留打回记录） */
+            this.call('batches.accept', { id, batch, actor: HUMAN_ACTOR }),
+        /** 推进当前阶段（批 24；末阶段 → 走完 current=null） */
+        advance: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+            this.call('batches.advance', { id, batch, actor: HUMAN_ACTOR }),
+        /** 跳过当前阶段（这步不做） */
+        skip: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+            this.call('batches.skip', { id, batch, actor: HUMAN_ACTOR }),
+        /** 待评估 → 选一个阶段 */
+        assess: (id: string, batch: string, to: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+            this.call('batches.assess', { id, batch, to, actor: HUMAN_ACTOR }),
+        /** 批量评估：任务下全部待评估批一起选到同一阶段（to 缺省 = 第一步） */
+        assessAll: (id: string, to?: string): Promise<{ ok: boolean; batches: RequirementBatchView[] }> =>
+            this.call('batches.assessAll', {
+                id,
+                ...(to === undefined ? {} : { to }),
+                actor: HUMAN_ACTOR,
+            }),
+        /** 打回到更早的阶段（只能往回；记一条 reject 执行事件） */
         reject: (
             id: string,
             batch: string,
             to: string,
             reason?: string,
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-            this.call('batches.reject', { id, batch, to, ...(reason === undefined ? {} : { reason }) }),
+            this.call('batches.reject', {
+                id,
+                batch,
+                to,
+                ...(reason === undefined ? {} : { reason }),
+                actor: HUMAN_ACTOR,
+            }),
+        /** 执行事件（只追加历史；可按批筛） */
+        events: (id: string, batch?: string): Promise<{ events: FlowEventRecord[] }> =>
+            this.call('batches.events', { id, ...(batch === undefined ? {} : { batch }) }),
         close: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.close', { id, batch }),
         /** 恢复取消的批（重新打开；成员还在） */
@@ -892,24 +881,26 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
-     * flow 模板 / 批次类型（全局配置 `<home>/flows.json`）：每个写方法都回整张配置。
+     * 工作流 + 工作规范（全局配置 `<home>/flow/`，批 24 v3）：每个写方法都回整张配置。
      */
     readonly flows = {
-        list: (): Promise<FlowsConfig> => this.call('flows.list', {}),
+        list: (): Promise<FlowCatalog> => this.call('flows.list', {}),
+        saveSpec: (input: { id?: string; name: string; flows: string[] }): Promise<FlowCatalog & { spec: WorkSpecDef }> =>
+            this.call('flows.saveSpec', input),
+        removeSpec: (id: string): Promise<FlowCatalog> => this.call('flows.removeSpec', { id }),
+        resetSpec: (id: string): Promise<FlowCatalog> => this.call('flows.resetSpec', { id }),
         saveFlow: (input: {
             id?: string;
             name: string;
-            scope: string;
             steps: Array<{ id: string; title: string; hint?: string }>;
-        }): Promise<FlowsConfig & { flow: FlowDef }> => this.call('flows.saveFlow', input),
-        removeFlow: (id: string): Promise<FlowsConfig> => this.call('flows.removeFlow', { id }),
-        resetFlow: (id: string): Promise<FlowsConfig> => this.call('flows.resetFlow', { id }),
-        saveType: (input: {
-            id?: string;
-            name: string;
-            flowId: string | null;
-        }): Promise<FlowsConfig & { type: BatchTypeDef }> => this.call('flows.saveType', input),
-        removeType: (id: string): Promise<FlowsConfig> => this.call('flows.removeType', { id }),
+        }): Promise<FlowCatalog & { flow: FlowDef }> => this.call('flows.saveFlow', input),
+        archiveFlow: (id: string): Promise<FlowCatalog> => this.call('flows.archiveFlow', { id }),
+        unarchiveFlow: (id: string): Promise<FlowCatalog> => this.call('flows.unarchiveFlow', { id }),
+        resetFlow: (id: string): Promise<FlowCatalog> => this.call('flows.resetFlow', { id }),
+        /** 配置页「源码」视图：`<home>/flow/` 实际落盘文件原文 */
+        source: (): Promise<{ files: Array<{ path: string; content: string }> }> => this.call('flows.source', {}),
+        settings: (): Promise<FlowSettings> => this.call('flows.settings', {}),
+        saveSettings: (input: FlowSettings): Promise<FlowSettings> => this.call('flows.saveSettings', input),
     };
 
     /**
@@ -949,7 +940,6 @@ export class RpcChatClient implements ChatClient {
             runningTurns?: Snapshot['runningTurns'];
             progress?: Snapshot['progress'];
             turnSettlements?: Snapshot['turnSettlements'];
-            loop?: Snapshot['loop'];
             total?: number;
             hasMore?: boolean;
         }>('chat.history', { id: entityId, ...(options?.limit === undefined ? {} : { limit: options.limit }) });
@@ -968,8 +958,6 @@ export class RpcChatClient implements ChatClient {
             ...(history.progress === undefined ? {} : { progress: history.progress }),
             // 每一轮的结算事实（落盘）：没有它的老服务端 = 历史轮次没有结算行（与 11-27 之前同形）
             ...(history.turnSettlements === undefined ? {} : { turnSettlements: history.turnSettlements }),
-            // 房间对话模式（普通 / Loop）：刷新后 chip 靠快照恢复
-            ...(history.loop === undefined ? {} : { loop: history.loop }),
         };
     }
 
@@ -986,15 +974,6 @@ export class RpcChatClient implements ChatClient {
     /** WS 连接状态（首次连上 / 重连 / 断开）：恢复提示等旁路 UI 靠它重拉 */
     subscribeConnection(listener: (connected: boolean) => void): () => void {
         return this.hub.onConnectionChange(listener);
-    }
-
-    /** 切换房间对话模式（普通 / Loop）；服务端改了会广播 `loop.mode` 事件 */
-    async setLoopMode(entityId: string, mode: 'normal' | 'loop', policyId?: string): Promise<void> {
-        await this.call('chat.setLoopMode', {
-            id: entityId,
-            mode,
-            ...(policyId === undefined ? {} : { policyId }),
-        });
     }
 
     async sessions(entityId: string): Promise<SessionInfo[]> {

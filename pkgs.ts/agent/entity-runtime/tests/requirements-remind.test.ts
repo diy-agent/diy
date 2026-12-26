@@ -19,7 +19,7 @@ import {
     toolReminder,
     type RemindMode,
 } from '../src/requirements-remind';
-import { defaultFlowsConfig } from '@diy-agent/protocol';
+import { defaultFlowCatalog } from '@diy-agent/protocol';
 import { batchesContextValue, requirementsSummaryValue, type RequirementsContextSource } from '@diy-agent/work';
 
 const ALL: RemindMode = { prompt: true, envelope: true, tool: true };
@@ -63,7 +63,8 @@ describe('三档措辞', () => {
         // 2026-12-17 用户：人界面没有勾选能力，勾选只有 AI 能做（不能只说「你只负责标 done」）
         expect(LEDGER_SHAPE).toContain('人界面没有打勾');
         expect(LEDGER_SHAPE).toContain('人只写修改要求');
-        expect(LEDGER_SHAPE).toContain('没标 done = 人无法验收');
+        expect(LEDGER_SHAPE).toContain('没标 done = 你的活没交付');
+        expect(LEDGER_SHAPE).toContain('审批挡');
         // 2026-12-23 用户裁：done 的判据 = 开发活动完成（worktree 里功能做完、开 PR 交 review）；
         // review / 合入 / 上线 / 验收属流程层，不改变需求状态（流程态仍在设计中）
         expect(LEDGER_SHAPE).toContain('开发活动完成');
@@ -111,11 +112,22 @@ describe('B 档的触发条件', () => {
         ).toContain('有人发言');
     });
 
-    it('有批需求全标 done ⇒ 提醒去喊一句「等你验收」（验收是人点一下）', async () => {
-        const hint = envelopeHint(ALL, { empty: false, humanSince: false, waiting: ['2'], inProgress: [], openCount: 0 });
-        expect(hint).toContain('批 2');
-        expect(hint).toContain('等你验收');
-        expect(hint).toContain('验收是人点一下');
+    it('有批需求全标 done ⇒ 自动挡（默认）提醒直接 accept；人参与挡才说「等你验收」', async () => {
+        const auto = envelopeHint(ALL, { empty: false, humanSince: false, waiting: ['2'], inProgress: [], openCount: 0 });
+        expect(auto).toContain('批 2');
+        expect(auto).toContain('自动挡');
+        expect(auto).toContain('batch({ action: "accept"');
+        expect(auto).not.toContain('等你验收');
+        const human = envelopeHint(ALL, {
+            empty: false,
+            humanSince: false,
+            waiting: ['2'],
+            inProgress: [],
+            openCount: 0,
+            approvalMode: 'human',
+        });
+        expect(human).toContain('等你验收');
+        expect(human).toContain('人参与挡');
     });
 
     it('flow 还没走完（批 22 / u74）⇒ 提醒当前步去推 flow，不说「等你验收」', async () => {
@@ -127,43 +139,27 @@ describe('B 档的触发条件', () => {
             openCount: 0,
             flowPending: [{ id: '2', step: '开发' }],
         });
-        expect(hint).toContain('批 2（flow 还没走完，当前步：开发）');
-        expect(hint).toContain('batch({ action: "step"');
+        expect(hint).toContain('批 2（flow 还没走完，当前阶段：开发）');
+        expect(hint).toContain('batch({ action: "advance"');
+        expect(hint).toContain('batch({ action: "accept"');
         expect(hint).not.toContain('等你验收');
     });
 
-    it('flowPendingOf：只算进行中的批（未开始 / 待验收 / 无 flow 不催），点出当前步标题', async () => {
-        const flows = defaultFlowsConfig();
+    it('flowPendingOf：只算进行中的批（未开始 / 待验收 / 无 flow 不催），点出当前阶段标题', async () => {
+        const catalog = defaultFlowCatalog();
         const list = flowPendingOf(
             [
                 // 未开始（还没落需求的空批）：就算 flow 没走完也不催
-                { id: '1', status: 'not_started', type: 'dev', flow: { steps: {} } },
-                // 进行中 + flow 没走完：进（当前步 = 自审）
-                {
-                    id: '2',
-                    status: 'in_progress',
-                    type: 'dev',
-                    flow: { steps: { dev: { done: true, at: 1 } } },
-                },
+                { id: '1', status: 'not_started', flow: { current: 'dev' } },
+                // 进行中 + flow 没走完：进（当前阶段 = 自审）
+                { id: '2', status: 'in_progress', flow: { current: 'verify' } },
                 // 待验收 / 无 flow：不进
-                { id: '3', status: 'awaiting_accept', type: 'chat', flow: null },
+                { id: '3', status: 'awaiting_accept', flow: null },
                 // flow 走完：不进
-                {
-                    id: '4',
-                    status: 'in_progress',
-                    type: 'dev',
-                    flow: {
-                        steps: {
-                            dev: { done: true, at: 1 },
-                            verify: { done: true, at: 2 },
-                            review: { done: true, at: 3 },
-                            pr: { done: true, at: 4 },
-                            merge: { done: true, at: 5 },
-                        },
-                    },
-                },
+                { id: '4', status: 'in_progress', flow: { current: null } },
             ],
-            flows,
+            catalog,
+            'dev',
         );
         expect(list).toEqual([{ id: '2', step: '自审' }]);
     });

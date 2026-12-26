@@ -1,22 +1,26 @@
-// requirement-flow.test.ts —— 批次类型 + flow 打勾态（批 22，2026-12-23）。
+// requirement-flow.test.ts —— task 级工作流（批 24，2026-12-24 定稿 §7）。
 //
 // 锁：
-//   · work_batches.type / flow 读写往返；旧批 type null 不挡验收；
-//   · flow 派生视图（步骤 / 当前步 / done）与验收闸门（flow 未全 done 拒收，全 done 才过）；
-//   · batch 工具：create 缺省 type=dev，可带 type；action=step 标 done / 回退；未知步骤报错。
+//   · 批只记当前阶段 `{ current }`（stageId | __assess__ | null）：store 往返 + moveBatchFlow 落事件；
+//   · 视图（batchFlowView）/ 验收闸（current === null）/ 状态派生（flow 没走完 → 进行中）；
+//   · transitionFlow：advance / skip / reject（只能往回）/ assess；
+//   · batch 工具：create 带首阶段、advance / skip / reject / assess 各落一条 bot 事件；
+//   · 普通需求态（task.flowId = null）建无 flow 批；自动挡 batch accept；上下文 vars.batches 带 flow 视图。
 
 import { describe, expect, it } from 'vitest';
 
 import {
+    ASSESS_STAGE,
     batchFlowView,
-    defaultFlowsConfig,
+    defaultFlowCatalog,
     deriveBatchStatus,
-    flowResetsOnTypeChange,
-    gatePendingSteps,
-    rejectFlowState,
+    flowGateError,
+    legacyToCatalog,
+    legacyTypeToFlowMap,
+    parseBatchFlowState,
     rejectTargets,
-    skipFlowState,
     statusWithFlow,
+    transitionFlow,
 } from '@diy-agent/protocol';
 import { batchesContextValue } from '@diy-agent/work';
 
@@ -25,7 +29,7 @@ import { buildWorkTools } from '../../work-tools/src/index';
 
 type Executable = { execute: (input: unknown) => Promise<unknown> };
 
-function setup(taskId = 't1') {
+function setup(taskFlowId: string | null = 'dev', taskId = 't1', approvalMode: 'auto' | 'human' = 'auto') {
     const store = openTestStore(':memory:');
     store.saveTask({
         id: taskId,
@@ -34,336 +38,219 @@ function setup(taskId = 't1') {
         dir: null,
         status: 'open',
         closedAt: null,
-        modelKey: 'm',
+        flowId: taskFlowId,
     });
-    const flows = defaultFlowsConfig();
-    const tools = buildWorkTools({ requirements: { store, taskId, flows: () => flows } });
+    const catalog = defaultFlowCatalog();
+    const tools = buildWorkTools({
+        requirements: { store, taskId, catalog: () => catalog, taskFlowId: () => taskFlowId, approvalMode: () => approvalMode },
+    });
     const req = store.saveRequirement({ taskId, requirement: '要做的事', status: 'done' });
-    return { store, taskId, flows, tools, req };
+    return { store, taskId, catalog, tools, req };
 }
 
 const exec = async (tools: ReturnType<typeof buildWorkTools>, name: string, input: unknown): Promise<unknown> =>
     (tools[name] as unknown as Executable).execute(input);
 
-describe('批次类型 + flow', () => {
-    it('store：type / flow 往返；旧批 type = null；未设 flow = null', () => {
+describe('批 24：task 级工作流 + 批只记当前阶段', () => {
+    it('store：flow 只存 { current }，往返一致；parseBatchFlowState 容错旧形状', () => {
         const { store, taskId } = setup();
-        const old = store.saveBatch({ taskId, title: '旧批' });
-        expect(old.type).toBeNull();
-        expect(old.flow).toBeNull();
-        const created = store.saveBatch({ taskId, title: '新批', type: 'dev' });
-        expect(created.type).toBe('dev');
-        const marked = store.saveBatch({
-            taskId,
-            id: created.id,
-            flow: { steps: { dev: { done: true, at: 123 } } },
-        });
-        expect(marked.flow).toEqual({ steps: { dev: { done: true, at: 123 } } });
-        const reread = store.batchOf(taskId, created.id);
-        expect(reread?.type).toBe('dev');
-        expect(reread?.flow).toEqual({ steps: { dev: { done: true, at: 123 } } });
-        // 不适用（skipped）也原样往返
-        const skippedSaved = store.saveBatch({
-            taskId,
-            id: created.id,
-            flow: { steps: { dev: { done: false, skipped: true, at: 321 } } },
-        });
-        expect(store.batchOf(taskId, created.id)?.flow).toEqual({
-            steps: { dev: { done: false, skipped: true, at: 321 } },
-        });
-        expect(skippedSaved.flow?.steps['dev']?.skipped).toBe(true);
-        // 批 22 / u85：换到另一个 flow 模板要清旧勾（判据在 protocol；上层批次入口按它传 flow: null）
-        expect(flowResetsOnTypeChange(defaultFlowsConfig(), 'dev', 'bug')).toBe(true);
-        expect(flowResetsOnTypeChange(defaultFlowsConfig(), 'dev', 'dev')).toBe(false);
-        expect(flowResetsOnTypeChange(defaultFlowsConfig(), null, 'bug')).toBe(true);
-        const changed = store.saveBatch({ taskId, id: created.id, type: 'bug', flow: null });
-        expect(changed.flow).toBeNull();
-        expect(batchFlowView(defaultFlowsConfig(), changed).steps.map((step) => step.done)).toEqual([
-            false,
-            false,
-            false,
-            false,
-            false,
-        ]);
+        const created = store.saveBatch({ taskId, title: '批', flow: { current: 'dev' } });
+        expect(created.flow).toEqual({ current: 'dev' });
+        expect(store.batchOf(taskId, created.id)?.flow).toEqual({ current: 'dev' });
+        expect(parseBatchFlowState(JSON.stringify({ current: null }))).toEqual({ current: null });
+        expect(parseBatchFlowState(JSON.stringify({ steps: { dev: { done: true } } }))).toBeNull();
+        expect(parseBatchFlowState('not json')).toBeNull();
     });
 
-    it('派生视图：有 flow → steps / current / done；普通聊天类型 → 无 flow 直接 done', () => {
-        const flows = defaultFlowsConfig();
-        const dev = batchFlowView(flows, { type: 'dev', flow: { steps: { dev: { done: true, at: 5 } } } });
-        expect(dev.type).toEqual({ id: 'dev', name: '需求开发' });
-        expect(dev.flow).toEqual({ id: 'dev', name: '需求开发' });
-        expect(dev.total).toBe(5);
-        expect(dev.doneCount).toBe(1);
-        expect(dev.current).toBe('verify');
-        expect(dev.done).toBe(false);
-        const chat = batchFlowView(flows, { type: 'chat', flow: null });
-        expect(chat.flow).toBeNull();
-        expect(chat.done).toBe(true);
-        expect(chat.steps).toEqual([]);
-        const legacy = batchFlowView(flows, { type: null, flow: null });
-        expect(legacy.type).toBeNull();
-        expect(legacy.done).toBe(true);
+    it('batchFlowView：步骤按 current 位置派生 done / current / pending；未知阶段视作待评估', () => {
+        const catalog = defaultFlowCatalog();
+        const view = batchFlowView(catalog, 'dev', { current: 'verify' });
+        expect(view.flow).toEqual({ id: 'dev', name: '需求开发' });
+        expect(view.spec).toEqual({ id: 'default', name: '默认规范' });
+        expect(view.steps.map((step) => step.state)).toEqual(['done', 'current', 'pending', 'pending', 'pending']);
+        expect(view.done).toBe(false);
+        expect(view.doneCount).toBe(1);
+        expect(view.current).toBe('verify');
+
+        const done = batchFlowView(catalog, 'dev', { current: null });
+        expect(done.done).toBe(true);
+        expect(done.doneCount).toBe(5);
+        expect(done.steps.every((step) => step.state === 'done')).toBe(true);
+
+        const assess = batchFlowView(catalog, 'dev', { current: 'ghost' });
+        expect(assess.assess).toBe(true);
+        expect(assess.current).toBe(ASSESS_STAGE);
+        expect(assess.done).toBe(false);
+
+        const plain = batchFlowView(catalog, null, { current: 'dev' });
+        expect(plain.flow).toBeNull();
+        expect(plain.done).toBe(true);
+        expect(flowGateError(plain)).toBeUndefined();
     });
 
-    it('验收闸门：flow 未全 done 拒收（说差哪步）；全 done 才收；旧批 / 普通聊天不受影响', () => {
-        const { store, taskId, req } = setup();
-        const flows = defaultFlowsConfig();
-        const batch = store.saveBatch({ taskId, title: '开发批', type: 'dev', requirements: [req.id] });
-        expect(() => store.acceptBatch(taskId, batch.id, flows)).toThrow(/flow 还没走完：开发、自审/);
-        store.saveBatch({
-            taskId,
-            id: batch.id,
-            flow: {
-                steps: {
-                    dev: { done: true, at: 1 },
-                    verify: { done: true, at: 2 },
-                    review: { done: true, at: 3 },
-                    pr: { done: true, at: 4 },
-                    merge: { done: true, at: 5 },
-                },
+    it('验收闸：flow 侧只认 current === null（阶段未走完 / 待评估都挡）', () => {
+        const catalog = defaultFlowCatalog();
+        const midway = batchFlowView(catalog, 'dev', { current: 'verify' });
+        expect(flowGateError(midway)).toContain('flow 还没走完');
+        expect(flowGateError(midway)).toContain('自审');
+        const assess = batchFlowView(catalog, 'dev', { current: ASSESS_STAGE });
+        expect(flowGateError(assess)).toContain('待评估');
+        expect(flowGateError(batchFlowView(catalog, 'dev', { current: null }))).toBeUndefined();
+        expect(statusWithFlow('awaiting_accept', midway)).toBe('in_progress');
+        expect(statusWithFlow('awaiting_accept', batchFlowView(catalog, 'dev', { current: null }))).toBe(
+            'awaiting_accept',
+        );
+        expect(deriveBatchStatus({ closed: false, requirementStatuses: ['done'], flowDone: false })).toBe('in_progress');
+    });
+
+    it('transitionFlow：advance / skip 到下一阶段（末阶段 → null）；reject 只能往回；assess 待评估才可', () => {
+        const flow = defaultFlowCatalog().flows[0]!;
+        expect(transitionFlow(flow, { current: 'dev' }, 'advance')).toBe('verify');
+        expect(transitionFlow(flow, { current: 'verify' }, 'skip')).toBe('review');
+        expect(transitionFlow(flow, { current: 'merge' }, 'advance')).toBeNull();
+        expect(() => transitionFlow(flow, { current: null }, 'advance')).toThrow('已经走完');
+        expect(transitionFlow(flow, { current: null }, 'reject', 'verify')).toBe('verify');
+        expect(transitionFlow(flow, { current: 'review' }, 'reject', 'dev')).toBe('dev');
+        expect(() => transitionFlow(flow, { current: 'dev' }, 'reject', 'pr')).toThrow('只能打回到更早');
+        expect(() => transitionFlow(flow, { current: 'ghost' }, 'assess', 'dev')).not.toThrow();
+        expect(transitionFlow(flow, { current: ASSESS_STAGE }, 'assess', 'review')).toBe('review');
+        expect(() => transitionFlow(flow, { current: ASSESS_STAGE }, 'skip')).toThrow('待评估');
+        expect(() => transitionFlow(flow, { current: 'dev' }, 'assess', 'dev')).toThrow('只有待评估');
+        const view = batchFlowView(defaultFlowCatalog(), 'dev', { current: 'review' });
+        expect(rejectTargets(view).map((step) => step.id)).toEqual(['dev', 'verify']);
+    });
+
+    it('执行事件补视图：reject → flowView.reject；skip → skipped；at = 离开/进入时刻', () => {
+        const catalog = defaultFlowCatalog();
+        const events = [
+            { taskId: 't', batchId: '1', at: 100, kind: 'advance' as const, from: 'dev', to: 'verify', flowId: 'dev', by: 'bot' as const },
+            { taskId: 't', batchId: '1', at: 200, kind: 'skip' as const, from: 'verify', to: 'review', flowId: 'dev', by: 'human' as const },
+            {
+                taskId: 't',
+                batchId: '1',
+                at: 300,
+                kind: 'reject' as const,
+                from: 'review',
+                to: 'dev',
+                flowId: 'dev',
+                by: 'human' as const,
+                reason: '重来',
             },
-        });
-        const accepted = store.acceptBatch(taskId, batch.id, flows);
-        expect(accepted.batch.status).toBe('closed');
-
-        // 旧批（type null）：即使传了 flows 也不被 flow 闸门挡
-        const req2 = store.saveRequirement({ taskId, requirement: '旧批需求', status: 'done' });
-        const old = store.saveBatch({ taskId, title: '旧批', requirements: [req2.id] });
-        expect(store.acceptBatch(taskId, old.id, flows).batch.status).toBe('closed');
-
-        // 普通聊天类型（flowId null）：无 flow、不挡
-        const req3 = store.saveRequirement({ taskId, requirement: '聊天批需求', status: 'done' });
-        const chat = store.saveBatch({ taskId, title: '聊天批', type: 'chat', requirements: [req3.id] });
-        const chatView = batchFlowView(flows, chat);
-        expect(chatView.flow).toBeNull();
-        expect(store.acceptBatch(taskId, chat.id, flows).batch.status).toBe('closed');
+        ];
+        const view = batchFlowView(catalog, 'dev', { current: 'dev' }, events);
+        expect(view.current).toBe('dev');
+        expect(view.steps[0]?.state).toBe('current');
+        expect(view.steps[0]?.at).toBe(300);
+        expect(view.steps[1]?.skipped).toBe(true);
+        expect(view.steps[1]?.at).toBeNull();
+        expect(view.reject).toEqual({ at: 300, from: 'review', to: 'dev', reason: '重来', by: 'human' });
     });
 
-    it('batch 工具：create 缺省 type=dev / 可指定；action=step 只能按顺序标当前步；action=reject 一次打回（级联清勾 + 留痕）', async () => {
-        const { tools, store, taskId, req } = setup();
-        const schema = (tools['batch'] as unknown as { inputSchema: { shape: { action: { options: string[] } } } }).inputSchema;
-        expect(schema.shape.action.options).toContain('step');
-        expect(schema.shape.action.options).toContain('reject');
+    it('store.moveBatchFlow：改 current + 追加一条执行事件（history 只追加，不改需求态）', () => {
+        const { store, taskId, catalog } = setup();
+        const batch = store.saveBatch({ taskId, title: '批', flow: { current: 'dev' } });
+        const moved = store.moveBatchFlow(taskId, batch.id, 'advance', { by: 'human' }, { catalog, taskFlowId: 'dev' });
+        expect(moved.flow).toEqual({ current: 'verify' });
+        store.moveBatchFlow(taskId, batch.id, 'reject', { target: 'dev', reason: '复核', by: 'bot' }, { catalog, taskFlowId: 'dev' });
+        const events = store.listFlowEvents(taskId, batch.id);
+        expect(events.map((event) => event.kind)).toEqual(['advance', 'reject']);
+        expect(events[1]).toMatchObject({ from: 'verify', to: 'dev', by: 'bot', reason: '复核', flowId: 'dev' });
+        expect(store.listFlowEvents(taskId)).toHaveLength(2);
+    });
 
-        const created = (await exec(tools, 'batch', { action: 'create', title: '开发批', requirements: [req.id] })) as {
+    it('验收闸三闸联动：flow 走完（current null）+ 需求 done 才可收批', () => {
+        const { store, taskId, catalog, req } = setup();
+        const batch = store.saveBatch({ taskId, title: '批', requirements: [req.id], flow: { current: 'merge' } });
+        expect(() => store.acceptBatch(taskId, batch.id, { catalog, taskFlowId: 'dev' })).toThrow('flow 还没走完');
+        store.moveBatchFlow(taskId, batch.id, 'advance', { by: 'bot' }, { catalog, taskFlowId: 'dev' });
+        expect(store.batchOf(taskId, batch.id)?.flow).toEqual({ current: null });
+        const result = store.acceptBatch(taskId, batch.id, { catalog, taskFlowId: 'dev' });
+        expect(result.batch.status).toBe('closed');
+    });
+
+    it('batch 工具：create 带首阶段；advance / skip / reject / assess 各落一条 bot 事件；普通聊天不能建批', async () => {
+        const { store, tools, taskId } = setup();
+        const created = (await exec(tools, 'batch', { action: 'create', title: '批 1' })) as {
             id: string;
-            type?: string;
-            typeName?: string;
-            flow?: { id: string; steps: Array<{ id: string; done: boolean }>; current: string | null; done: boolean };
+            flow?: { current: string };
         };
-        expect(created.type).toBe('dev');
-        expect(created.typeName).toBe('需求开发');
-        expect(created.flow?.steps).toHaveLength(5);
         expect(created.flow?.current).toBe('dev');
-        expect(created.flow?.done).toBe(false);
-
-        const chat = (await exec(tools, 'batch', { action: 'create', title: '聊', type: 'chat' })) as {
-            id: string;
-            type?: string;
-            flow?: unknown;
+        const advanced = (await exec(tools, 'batch', { action: 'advance', batch: created.id })) as {
+            flow?: { current: string | null };
         };
-        expect(chat.type).toBe('chat');
-        expect(chat.flow).toBeUndefined();
-        await expect(
-            exec(tools, 'batch', { action: 'create', title: '坏', type: 'missing' }),
-        ).rejects.toThrow(/批次类型不存在/);
-
-        const step = (await exec(tools, 'batch', { action: 'step', batch: created.id, step: 'dev' })) as {
-            flow?: { steps: Array<{ id: string; done: boolean }>; current: string | null };
-        };
-        expect(step.flow?.steps.find((item) => item.id === 'dev')?.done).toBe(true);
-        expect(step.flow?.current).toBe('verify');
-        expect(store.batchOf(taskId, created.id)?.flow?.steps['dev']?.done).toBe(true);
-
-        // 跳步：不是当前步 → 报错并指路 reject
-        await expect(
-            exec(tools, 'batch', { action: 'step', batch: created.id, step: 'review' }),
-        ).rejects.toThrow(/不是当前步（当前步是「自审」）/);
-        // 回退不走 step（done: false）→ 报错并指路 reject
-        await expect(
-            exec(tools, 'batch', { action: 'step', batch: created.id, step: 'dev', done: false }),
-        ).rejects.toThrow(/action="reject"/);
-        // 未知步骤 / 无 flow
-        await expect(
-            exec(tools, 'batch', { action: 'step', batch: created.id, step: 'nope' }),
-        ).rejects.toThrow(/没有步骤 nope/);
-        await expect(exec(tools, 'batch', { action: 'step', batch: chat.id, step: 'dev' })).rejects.toThrow(/没有 flow/);
-
-        // reject：打回到 dev —— 先推进到 verify 已 done，再打回（级联清掉 verify 的勾）
-        await exec(tools, 'batch', { action: 'step', batch: created.id, step: 'verify' });
-        const rejected = (await exec(tools, 'batch', {
-            action: 'reject',
-            batch: created.id,
-            to: 'dev',
-            reason: '方向不对重做',
-        })) as {
-            status: string;
-            flow?: { current: string | null; steps: Array<{ id: string; done: boolean }>; reject?: { to: string; from: string | null; reason?: string; by?: string } };
+        expect(advanced.flow?.current).toBe('verify');
+        await expect(exec(tools, 'batch', { action: 'reject', batch: created.id, to: 'merge' })).rejects.toThrow(
+            '只能打回到更早',
+        );
+        await exec(tools, 'batch', { action: 'skip', batch: created.id });
+        const rejected = (await exec(tools, 'batch', { action: 'reject', batch: created.id, to: 'dev', reason: '重来' })) as {
+            flow?: { current: string };
         };
         expect(rejected.flow?.current).toBe('dev');
-        expect(rejected.flow?.steps.every((item) => !item.done)).toBe(true);
-        expect(rejected.flow?.reject).toMatchObject({ to: 'dev', from: 'review', reason: '方向不对重做', by: 'bot' });
-        // 打回后需求仍 done，但批状态归「进行中」（flow 没走完不算待验收）
-        expect(rejected.status).toBe('in_progress');
-        // 落库留痕（store 读回归同一份）
-        expect(store.batchOf(taskId, created.id)?.flow?.reject?.to).toBe('dev');
+        // 待评估 → assess
+        store.saveBatch({ taskId, id: created.id, flow: { current: ASSESS_STAGE } });
+        const assessed = (await exec(tools, 'batch', { action: 'assess', batch: created.id, to: 'pr' })) as {
+            flow?: { current: string };
+        };
+        expect(assessed.flow?.current).toBe('pr');
+        const events = store.listFlowEvents(taskId, created.id);
+        expect(events.map((event) => event.kind)).toEqual(['advance', 'skip', 'reject', 'assess']);
+        expect(events.every((event) => event.by === 'bot')).toBe(true);
 
-        // reject 校验：未知目标 / 无 flow / 缺 to
-        await expect(
-            exec(tools, 'batch', { action: 'reject', batch: created.id, to: 'nope' }),
-        ).rejects.toThrow(/没有步骤 nope/);
-        await expect(exec(tools, 'batch', { action: 'reject', batch: chat.id, to: 'dev' })).rejects.toThrow(/没有 flow/);
-        await expect(exec(tools, 'batch', { action: 'reject', batch: created.id })).rejects.toThrow(/reject 要给 to/);
+        // 默认工作态：普通需求态（没选流）也能建批（不带 flow），推阶段才报错
+        const plain = setup(null, 't2');
+        const plainBatch = (await exec(plain.tools, 'batch', { action: 'create', title: '普通需求批' })) as {
+            id: string;
+            flow?: unknown;
+        };
+        expect(plainBatch.flow).toBeUndefined();
+        await expect(exec(plain.tools, 'batch', { action: 'advance', batch: plainBatch.id })).rejects.toThrow('普通需求态');
     });
 
-    it('不适用（skip）与末步闸门（批 22 / u85）：skip 当前步不挡验收；验收自动补勾末步', async () => {
-        const { store, taskId, flows, tools, req } = setup();
-        const created = (await exec(tools, 'batch', {
+    it('自动挡（默认）：闸过了 batch action=accept 自行验收收批；人参与挡拒绝', async () => {
+        const auto = setup('dev', 't-auto', 'auto');
+        const created = (await exec(auto.tools, 'batch', {
             action: 'create',
-            title: '跳步批',
-            requirements: [req.id],
+            title: '自动验收批',
+            requirements: [auto.req.id],
         })) as { id: string };
+        for (let i = 0; i < 5; i += 1) await exec(auto.tools, 'batch', { action: 'advance', batch: created.id });
+        const accepted = (await exec(auto.tools, 'batch', { action: 'accept', batch: created.id })) as { status?: string };
+        expect(accepted.status).toBe('closed');
+        expect(auto.store.batchOf(auto.taskId, created.id)?.status).toBe('closed');
 
-        const skipped = (await exec(tools, 'batch', { action: 'skip', batch: created.id, step: 'dev' })) as {
-            flow?: { current: string | null; steps: Array<{ id: string; done: boolean; skipped?: boolean }> };
-        };
-        const devStep = skipped.flow?.steps.find((step) => step.id === 'dev');
-        expect(devStep?.done).toBe(false);
-        expect(devStep?.skipped).toBe(true);
-        expect(skipped.flow?.current).toBe('verify');
-        expect(store.batchOf(taskId, created.id)?.flow?.steps['dev']?.skipped).toBe(true);
-
-        // 非当前步 / 无 flow 跳步 → 报错
-        await expect(
-            exec(tools, 'batch', { action: 'skip', batch: created.id, step: 'merge' }),
-        ).rejects.toThrow(/不是当前步/);
-        const chat = (await exec(tools, 'batch', { action: 'create', title: '聊', type: 'chat' })) as { id: string };
-        await expect(exec(tools, 'batch', { action: 'skip', batch: chat.id, step: 'dev' })).rejects.toThrow(/没有 flow/);
-
-        // skip 掉的步骤不算闸门待补（gatePendingSteps）；末步不看闸门
-        expect(
-            gatePendingSteps(
-                batchFlowView(flows, {
-                    type: 'dev',
-                    flow: { steps: { dev: { done: false, skipped: true, at: 1 } } },
-                }),
-            ).map((step) => step.id),
-        ).toEqual(['verify', 'review', 'pr']);
-        expect(skipFlowState({ steps: {} }, 'dev', 5).steps['dev']).toEqual({
-            done: false,
-            skipped: true,
-            at: 5,
-        });
-
-        // 把除末步（merge）外全跳过：闸门放行；验收自动把末步补勾并收批
-        for (const step of ['verify', 'review', 'pr']) {
-            await exec(tools, 'batch', { action: 'skip', batch: created.id, step });
-        }
-        const accepted = store.acceptBatch(taskId, created.id, flows);
-        expect(accepted.batch.status).toBe('closed');
-        expect(accepted.batch.flow?.steps['merge']).toMatchObject({ done: true });
-    });
-
-    it('换类型（batch 工具）：换到另一个 flow 模板时清掉旧打勾', async () => {
-        const { tools, store, taskId, req } = setup();
-        const created = (await exec(tools, 'batch', {
+        const human = setup('dev', 't-human', 'human');
+        const hCreated = (await exec(human.tools, 'batch', {
             action: 'create',
-            title: '开发批',
-            requirements: [req.id],
+            title: '人工验收批',
+            requirements: [human.req.id],
         })) as { id: string };
-        await exec(tools, 'batch', { action: 'step', batch: created.id, step: 'dev' });
-        expect(store.batchOf(taskId, created.id)?.flow?.steps['dev']?.done).toBe(true);
-
-        const switched = (await exec(tools, 'batch', { action: 'update', batch: created.id, type: 'bug' })) as {
-            next?: string;
-            flow?: { steps: Array<{ id: string; done: boolean }>; current: string | null };
-        };
-        expect(switched.next).toMatch(/旧 flow 的步骤勾选已清空/);
-        expect(switched.flow?.current).toBe('repro');
-        expect(switched.flow?.steps.every((step) => !step.done)).toBe(true);
-        expect(store.batchOf(taskId, created.id)?.flow).toBeNull();
+        for (let i = 0; i < 5; i += 1) await exec(human.tools, 'batch', { action: 'advance', batch: hCreated.id });
+        await expect(exec(human.tools, 'batch', { action: 'accept', batch: hCreated.id })).rejects.toThrow('人参与');
     });
 
-    it('打回语义：rejectFlowState 级联清 to 及之后（保留前面）；from = 打回前的当前步（全 done = null）', () => {
-        const flows = defaultFlowsConfig();
-        const full = {
-            steps: {
-                dev: { done: true, at: 1 },
-                verify: { done: true, at: 2 },
-                review: { done: true, at: 3 },
-                pr: { done: true, at: 4 },
-                merge: { done: true, at: 5 },
-            },
-        };
-        const view = batchFlowView(flows, { type: 'dev', flow: full });
-        expect(view.current).toBeNull();
-        const next = rejectFlowState(full, view, 'review', 99, { reason: '评审没过', by: 'human' });
-        // 前面（dev / verify）保留，review 及之后清掉
-        expect(Object.keys(next.steps).sort()).toEqual(['dev', 'verify']);
-        expect(next.reject).toEqual({ at: 99, from: null, to: 'review', reason: '评审没过', by: 'human' });
-        // 再打一次：from = 当时当前步
-        const mid = batchFlowView(flows, { type: 'dev', flow: next });
-        expect(mid.current).toBe('review');
-        expect(mid.reject?.to).toBe('review');
-        const again = rejectFlowState(next, mid, 'dev', 100, { by: 'bot' });
-        expect(again.steps).toEqual({});
-        expect(again.reject).toEqual({ at: 100, from: 'review', to: 'dev', by: 'bot' });
-        // 未知步骤报错（列出可用步骤）
-        expect(() => rejectFlowState(full, view, 'nope', 1)).toThrow(/没有步骤 nope（可用：dev（开发）/);
-
-        // u72：打回只能往回（当前步之前的阶段）；flow 全 done 时任意步
-        expect(rejectTargets(view).map((step) => step.id)).toEqual(['dev', 'verify', 'review', 'pr', 'merge']);
-        const partialFlow = { steps: { dev: { done: true, at: 1 } } };
-        const partial = batchFlowView(flows, { type: 'dev', flow: partialFlow });
-        expect(partial.current).toBe('verify');
-        expect(rejectTargets(partial).map((step) => step.id)).toEqual(['dev']);
-        // 当前在「自审」：不能打回到 PR（往前）也不能打回到自审自己
-        expect(() => rejectFlowState(partialFlow, partial, 'pr', 5)).toThrow(
-            /只能打回到更早的阶段（现在是「自审」，不能打回到「PR」）/,
-        );
-        expect(() => rejectFlowState(partialFlow, partial, 'verify', 5)).toThrow(/只能打回到更早的阶段/);
-        // 第一步还没推进 → 没有可打回的目标
-        expect(rejectTargets(batchFlowView(flows, { type: 'dev', flow: { steps: {} } }))).toEqual([]);
-    });
-
-    it('状态派生接上 flow：flow 没走完 → 进行中（不会出现待验收 + 当前阶段=开发）', () => {
-        expect(deriveBatchStatus({ closed: false, requirementStatuses: ['done'], flowDone: false })).toBe('in_progress');
-        expect(deriveBatchStatus({ closed: false, requirementStatuses: ['done'], flowDone: true })).toBe('awaiting_accept');
-        expect(deriveBatchStatus({ closed: false, requirementStatuses: ['open'], flowDone: true })).toBe('in_progress');
-        expect(deriveBatchStatus({ closed: false, requirementStatuses: [], flowDone: false })).toBe('not_started');
-        expect(deriveBatchStatus({ closed: true, requirementStatuses: ['done'], flowDone: false })).toBe('closed');
-
-        const flows = defaultFlowsConfig();
-        const view = batchFlowView(flows, { type: 'dev', flow: { steps: { dev: { done: true, at: 1 } } } });
-        expect(view.done).toBe(false);
-        expect(statusWithFlow('awaiting_accept', view)).toBe('in_progress');
-        expect(statusWithFlow('in_progress', view)).toBe('in_progress');
-        expect(statusWithFlow('closed', view)).toBe('closed');
-        // 无 flow（旧批 / chat 类型）：不动
-        expect(statusWithFlow('awaiting_accept', batchFlowView(flows, { type: null, flow: null }))).toBe('awaiting_accept');
-
-        // 上下文 vars.batches：同一份状态 + flow.reject 透出
-        const ctx = batchesContextValue({
-            requirements: [{ id: 'u1', requirement: '做一件事', status: 'done', seq: 1, number: 1 }],
-            batches: [
-                {
-                    id: '1',
-                    title: '开发批',
-                    status: 'awaiting_accept',
-                    type: 'dev',
-                    flow: { steps: {}, reject: { at: 5, from: 'verify', to: 'dev', reason: '返工', by: 'bot' } },
-                    requirements: ['u1'],
-                    plan: '',
-                    todos: [],
-                    git: [],
-                    notes: [],
-                },
-            ],
-            flows,
+    it('上下文 vars.batches：flow 视图带步骤 state / current / assess；旧配置拆目录与 type 映射', () => {
+        const { req, taskId } = setup();
+        const batch = { id: '1', title: '批', status: 'in_progress' as const, flow: { current: 'verify' }, requirements: [req.id], plan: '', todos: [], git: [], notes: [] };
+        const value = batchesContextValue({
+            requirements: [req],
+            batches: [batch],
+            catalog: defaultFlowCatalog(),
+            taskFlowId: 'dev',
         });
-        expect(ctx?.['1']?.status).toBe('in_progress');
-        expect(ctx?.['1']?.flow?.reject).toMatchObject({ from: 'verify', to: 'dev', reason: '返工' });
-        // u74：flow 步骤带 hint 原文（模型靠它知道当前步要做到啥）
-        expect(ctx?.['1']?.flow?.steps.find((step) => step.id === 'dev')?.hint).toContain('按需求完成实现');
+        expect(value?.['1']?.flow?.current).toBe('verify');
+        expect(value?.['1']?.flow?.steps.map((step) => step.state)).toEqual(['done', 'current', 'pending', 'pending', 'pending']);
+        expect(value?.['1']?.flow?.done).toBe(false);
+
+        const legacy = {
+            scopes: [{ id: 'dev', name: '开发' }],
+            types: [{ id: 'dev', name: '需求开发', flowId: 'dev', builtin: true }],
+            flows: [{ id: 'dev', name: '需求开发', scope: 'dev', builtin: true, steps: [{ id: 'a', title: 'A' }] }],
+        };
+        const catalog = legacyToCatalog(legacy);
+        expect(catalog.specs).toEqual([{ id: 'dev', name: '开发', flows: ['dev'] }]);
+        expect(catalog.flows[0]?.name).toBe('需求开发');
+        expect(legacyTypeToFlowMap(legacy).get('dev')).toBe('dev');
+        void taskId;
     });
 });

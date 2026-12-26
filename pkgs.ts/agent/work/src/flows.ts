@@ -1,32 +1,50 @@
-// flows.ts —— 纯 flow 判据的转发（真源已并进 @diy-agent/protocol 的 flows.ts）。
+// flows.ts —— 纯 flow 判据的转发（真源在 @diy-agent/protocol 的 flows.ts）。
 //
-// 为什么搬去 protocol（批 22 / u65，依赖倒置）：`work-tools` 的 barrel 也要值导入这些纯函数
-// （`batch action=step` 算步骤、摘要带 flow），而工具包 barrel 的值导入闭包不许经过域包
-// （`@diy-agent/work` 在 check-barrel-closure 的域包名单里）。搬到中立契约包后：
-//   · 形状 + 纯判据 → @diy-agent/protocol（protocol/flows.ts）
-//   · 存储 + 闸门接线 → @diy-agent/work（store.ts 从这里取 flowGateError）
-//   · 文件读写 → @diy-agent/diy2-runtime
+// 批 22 / u65 起：形状 + 纯判据都放中立契约包（工具包 barrel 也值导入这些纯函数，见 check-barrel-closure）；
+// 批 24：批次类型（types）退役 → 工作形式（workForms）+ 工作流（flows，task 级）；批只记当前阶段。
+// 这里只做 `@diy-agent/work` 侧的再导出（work / entity-runtime 的历史引用面）。
 export {
+    ASSESS_STAGE,
+    assessTargets,
     batchFlowView,
-    batchTypeOf,
-    BUILTIN_BATCH_TYPE_IDS,
     BUILTIN_FLOW_IDS,
-    DEFAULT_BATCH_TYPE_ID,
-    defaultFlowsConfig,
+    DEFAULT_APPROVAL_MODE,
+    DEFAULT_SPEC_ID,
+    defaultFlowCatalog,
     deriveBatchStatus,
-    flowDefOf,
+    effectiveApprovalMode,
+    flowById,
     flowGateError,
-    flowIdOfBatchType,
-    flowResetsOnTypeChange,
-    gatePendingSteps,
-    isBuiltinBatchTypeId,
+    flowInSpec,
     isBuiltinFlowId,
     isValidFlowId,
-    nextFlowState,
-    parseFlowsConfig,
-    rejectFlowState,
+    legacyToCatalog,
+    legacyTypeToFlowMap,
+    parseBatchFlowState,
+    parseLegacyFlowsConfig,
     rejectTargets,
-    skipFlowState,
+    specById,
+    specOfProject,
     statusWithFlow,
+    transitionFlow,
 } from '@diy-agent/protocol';
-export type { BatchFlowFacts, BatchStatus, FlowRejectRecord } from '@diy-agent/protocol';
+export type {
+    ApprovalMode,
+    BatchFlowState,
+    BatchFlowStepView,
+    BatchFlowView,
+    BatchStatus,
+    FlowCatalog,
+    FlowDef,
+    FlowEventKind,
+    FlowEventRecord,
+    FlowIndexFile,
+    FlowMove,
+    FlowScopeDef,
+    FlowSettings,
+    FlowStepDef,
+    LegacyBatchTypeDef,
+    LegacyFlowDef,
+    LegacyFlowsConfig,
+    WorkSpecDef,
+} from '@diy-agent/protocol';

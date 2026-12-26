@@ -131,11 +131,11 @@ export { stateLabel, formatDuration, exitText } from "@diy-agent/jobs/run-status
 | `@diy-agent/skills` | `catalog` → `node:fs` |
 | `@diy-agent/tools` | `file-edit` → `node:fs` |
 
-### ✅ barrel 安全（纯数据 / 纯函数）—— 25 个
+### ✅ barrel 安全（纯数据 / 纯函数）—— 24 个
 
 `a2ui` `agent-client` `agent-protocol` `agent-tools-contracts` `agent-ui` `agent-ui-shadcn`
 `chat-core` `chat-transport-rpc` `compaction` `context` `cost-monitor` `entity-chat` `facts`
-`jobs` `llm-provider` `orchestrator` `protocol` `rpc` `template` `test-llm` `time` `ui-shadcn`
+`jobs` `llm-provider` `protocol` `rpc` `template` `test-llm` `time` `ui-shadcn`
 `work` `work-tools` `workbench-shell`（均为 `@diy-agent/` 前缀）
 
 > `@diy-agent/rpc` 是安全的 —— 它虽然有 `./http` `./ws` `./electron` 子路径，

@@ -1,159 +1,210 @@
-// flows.ts —— 批次类型 + flow（流程模板）的**契约形状**（纯类型，无运行时实现）。
+// flows.ts —— 工作流（flow）+ 工作规范（workSpec）的**契约形状与纯判据**（批 24 定稿 v3）。
 //
-// 为什么放在 protocol（而不是 work / server / UI 各一份）：
-//   · 这些形状跨 server / 运行时 / UI 共用 —— 落中立契约包，谁都不用反向依赖谁；
-//   · 纯判据（怎么算当前步 / 闸门）在 @diy-agent/work（纯函数），文件读写（flows.json）在
-//     @diy-agent/diy2-runtime，装配在 apps/diy2 —— 各归各的层。
+// 为什么放 protocol（而不是 work / server / UI 各一份）：形状 + 纯判据跨 server / 运行时 / UI 共用 ——
+// 落中立契约包，谁都不用反向依赖谁（工具包 barrel 也能值导入这些纯函数，见 check-barrel-closure）。
+//
+// 批 24 口径（2026-12-24 用户定；v3 改为工作规范 + 默认工作态）：
+//   · 工作流定义**独立共享**（flow 不带所属分组，可被多个规范引用）；flow 可归档不可删。
+//   · **工作规范**（workSpec，风格）= 一组工作流 + 预留扩展字段（目前无）；系统自带一套默认演示规范。
+//   项目选一个规范（默认演示规范），任务的 flow 只能从项目规范的流里选。
+//   · 工作流挂 **task 级**（task.flowId；null = 普通需求态，**默认工作态**不再有启用开关）。
+//   · 批的 flow **只记当前阶段** `{ current: stageId | '__assess__' | null }`（不做步骤打勾集合）。
+//   · 阶段动作 advance / skip / reject / assess；历史落 work_flow_events（只追加，不作闸门）。
+//   · 验收闸 flow 侧只看 `current === null`（走完）；`__assess__` / 阶段未走完都挡住验收。
+//   · 模板改版：增删 / 重排 / 换阶段 ID → 绑定的在办批置待评估；只改标题 / 提示 → 保留游标。
+//   · 审批挡：`auto`（默认，agent 自行决定阶段推进 / 验收）| `human`（人参与）；全局默认 + 任务可覆写。
 
-/** 一个 flow 步骤的定义（模板里的一份；步骤 id 用于批上打勾态的 key） */
+/** 一个 flow 步骤的定义（模板里的一份） */
 export interface FlowStepDef {
     id: string;
     title: string;
-    /** 给 bot 的判定提示（文字，不参与校验） */
+    /** 给 bot 的判定提示 / 阶段指令（文字，不参与校验） */
     hint?: string;
 }
 
-/** 一个 flow 模板（全局配置；批按类型的 flowId 引用它） */
+/** 工作规范（风格）= 一组工作流 + 预留扩展字段（目前无额外字段；未知字段读写原样保留） */
+export interface WorkSpecDef {
+    id: string;
+    name: string;
+    /** 内置演示规范（系统默认；可改、不可删，可恢复默认） */
+    builtin?: boolean;
+    /** 该规范包含的工作流 id（有序） */
+    flows: string[];
+    /** 预留扩展字段（未来可能加；读写原样保留） */
+    [key: string]: unknown;
+}
+
+/** 一条工作流（阶段模板）：独立共享，不和某个规范绑定 */
 export interface FlowDef {
     id: string;
     name: string;
-    /** 所属 scope（如 dev = 开发） */
-    scope: string;
     /** 内置示范模板：默认自带（可改、不可删，可恢复默认） */
     builtin?: boolean;
+    /** 归档：不再出现在可选列表（旧批仍可解析定义 / 事件）；不可删 */
+    archived?: boolean;
     steps: FlowStepDef[];
 }
 
-/** 批次类型：绑定一个默认 flow（flowId = null = 无 flow，如普通聊天） */
-export interface BatchTypeDef {
-    id: string;
-    name: string;
-    flowId: string | null;
-    /** 内置类型：不可删 */
-    builtin?: boolean;
+/** `<home>/flow/index.json` —— 目录真源的总索引（有序 id） */
+export interface FlowIndexFile {
+    flows: string[];
+    specs: string[];
 }
 
-/** flow 模板 / 类型的 scope 分组（如 开发 / 金融） */
+/** 目录读出来的整张配置（flows / specs 按 index 顺序） */
+export interface FlowCatalog {
+    specs: WorkSpecDef[];
+    flows: FlowDef[];
+}
+
+/** 审批挡：auto = 默认自动挡（agent 自行决定阶段推进 / 验收），human = 人参与 */
+export type ApprovalMode = 'auto' | 'human';
+
+/** `<home>/flow/settings.json`（全局审批挡默认） */
+export interface FlowSettings {
+    approvalMode: ApprovalMode;
+}
+
+/** 系统默认演示规范 id（项目未选规范时用它） */
+export const DEFAULT_SPEC_ID = 'default';
+
+export const DEFAULT_APPROVAL_MODE: ApprovalMode = 'auto';
+
+/** 生效的审批挡：任务覆写优先 → 全局设置 → 默认 auto */
+export function effectiveApprovalMode(
+    taskMode?: ApprovalMode | null,
+    settings?: { approvalMode?: ApprovalMode } | null,
+): ApprovalMode {
+    return taskMode ?? settings?.approvalMode ?? DEFAULT_APPROVAL_MODE;
+}
+
+/** 旧 `<home>/flows.json`（迁移 142 时代）—— 只给迁移拆分 / 回填读，新代码不写 */
 export interface FlowScopeDef {
     id: string;
     name: string;
 }
-
-/** `<home>/flows.json` 的整张配置（也是 `flows.list` 的返回） */
-export interface FlowsConfig {
+export interface LegacyBatchTypeDef {
+    id: string;
+    name: string;
+    flowId: string | null;
+    builtin?: boolean;
+}
+export interface LegacyFlowDef {
+    id: string;
+    name: string;
+    scope: string;
+    builtin?: boolean;
+    steps: FlowStepDef[];
+}
+export interface LegacyFlowsConfig {
     scopes: FlowScopeDef[];
-    types: BatchTypeDef[];
-    flows: FlowDef[];
+    types: LegacyBatchTypeDef[];
+    flows: LegacyFlowDef[];
 }
 
-/** 批上一格步骤的打勾态（落 `work_batches.flow` 的 JSON） */
-export interface FlowStepState {
-    done: boolean;
-    at?: number;
-    /** 不适用（跳过）：不再算「未完成」、不挡验收（批 22 / u85）；与 done 互斥 */
-    skipped?: boolean;
-}
+/** 待评估：批需要先「评估」选一个实际阶段（换流 / 模板改版 / 异常阶段） */
+export const ASSESS_STAGE = '__assess__';
 
-/**
- * 批上最近一次打回（留痕，批 22 / u68）：从哪步回到哪步、什么时候、为什么、谁打的。
- * 只留最近一次（更早的进 journal）；没打过 = 无此键。
- */
-export interface FlowRejectRecord {
-    at: number;
-    /** 打回前在哪个步骤；null = 当时 flow 已全部完成（已到待验收） */
-    from: string | null;
-    /** 打回到哪个步骤 */
-    to: string;
-    reason?: string;
-    /** 谁打回的：人在批次卡上点的 = human；bot 调工具 = bot */
-    by?: 'human' | 'bot';
-}
-
-/** 批上的 flow 打勾态（只存打勾，不存步骤清单 —— 模板改动跟随最新） */
+/** 批上的 flow 状态（落 `work_batches.flow` 的 JSON）：只记当前阶段 */
 export interface BatchFlowState {
-    steps: Record<string, FlowStepState>;
-    /** 最近一次打回（批 22 / u68） */
-    reject?: FlowRejectRecord;
+    /** 当前阶段 id | `__assess__` | null（null = 走完） */
+    current: string | null;
+    /** 不参与流程（回填时旧 type=chat 的批）：flowView 视为无 flow（不管任务选没选流） */
+    exempt?: true;
 }
 
-/** 派生的一个步骤（模板步骤 + 打勾态） */
+export type FlowMove = 'advance' | 'skip' | 'reject' | 'assess';
+export type FlowEventKind = FlowMove | 'switch';
+
+/** 执行事件（`work_flow_events` 一行）：历史，只追加，不作闸门 / 勾选 */
+export interface FlowEventRecord {
+    taskId: string;
+    batchId: string;
+    at: number;
+    kind: FlowEventKind;
+    /** 动作前的 current（null = 当时走完；null 也是「无」） */
+    from: string | null;
+    to: string | null;
+    /** 动作后的 flow 模板 id（换流时 = 新流） */
+    flowId: string;
+    by: 'human' | 'bot' | 'system';
+    reason?: string;
+}
+
+/** 派生的一个步骤（按 current 位置推 done / current / pending） */
 export interface BatchFlowStepView {
     id: string;
     title: string;
     hint?: string;
-    done: boolean;
-    /** 不适用（跳过）：与 done 互斥（批 22 / u85） */
+    state: 'done' | 'current' | 'pending';
+    /** 离开 / 进入这一步的时刻（来自执行事件；没有事件 = null） */
+    at?: number | null;
+    /** 这一步是被「跳过（skip）」越过的（来自执行事件） */
     skipped?: boolean;
-    /** 打勾 / 标不适用的时刻；没标 = null */
-    at: number | null;
+}
+
+/** 最近一次打回的人话视图（来自执行事件 kind=reject） */
+export interface FlowRejectView {
+    at: number;
+    from: string | null;
+    to: string;
+    reason?: string;
+    by?: 'human' | 'bot' | 'system';
 }
 
 /** 批级 flow 派生视图（上下文 / RPC / 闸门 / UI 共用一份算出来的东西） */
 export interface BatchFlowView {
-    /** 类型（没设 = null） */
-    type: { id: string; name: string } | null;
-    /** flow 模板（类型 flowId 为空 / 找不到 = null = 无 flow，不挡验收） */
+    /** flow 模板（task.flowId 为空 / 找不到 = null = 无 flow，不挡验收） */
     flow: { id: string; name: string } | null;
+    /** 所属工作规范（一个流可能被多个规范引用 → 取第一个；找不到 = null） */
+    spec: { id: string; name: string } | null;
     steps: BatchFlowStepView[];
-    /** 当前步（第一个没 done 的）；全 done = null */
+    /** 当前阶段 id | `__assess__` | null（走完） */
     current: string | null;
-    /** flow 是否走完（无 flow / 步骤全 done = true） */
+    /** 待评估（current === `__assess__` 或游标已不在模板里） */
+    assess: boolean;
+    /** flow 是否走完（无 flow / current === null = true） */
     done: boolean;
     doneCount: number;
     total: number;
-    /** 最近一次打回（没打过 = 不带此键） */
-    reject?: FlowRejectRecord;
+    /** 最近一次打回（事件里有 kind=reject 才有；没传事件 / 没打过 = 无） */
+    reject?: FlowRejectView;
+    /** 这一批的执行事件（工作流推进/跳过/打回/评估/换流；时间正序；没传 = 空数组） */
+    events: FlowEventRecord[];
 }
 
 /** 批的派生状态（全仓一份；`@diy-agent/work` 的 BatchStatus 从 protocol 转出） */
 export type BatchStatus = 'not_started' | 'in_progress' | 'awaiting_accept' | 'closed';
 
-// ── 纯判据（默认配置 / 解析归一 / 批的 flow 派生视图 / 验收闸门）────────────────
-//
-// 为什么放协议包而不是 work：工具包（work-tools）的 barrel 也要用这些纯函数，
-// 而 barrel 值 import 不许经过域包（@diy-agent/work 在域包名单里，见 check-barrel-closure）。
-// 放中立契约包（protocol）后：data 形状与纯判据同处一份，谁都能用、不制造反向依赖。
-
-/** id 的合法形状（类型 / flow 模板 / scope / 步骤 id 同一口径） */
+/** id 的合法形状（工作形式 / flow 模板 / 步骤 id 同一口径） */
 const FLOW_ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 export function isValidFlowId(id: string): boolean {
     return FLOW_ID_RE.test(id);
 }
 
-/** 内置类型 id（不可删；默认 dev） */
-export const BUILTIN_BATCH_TYPE_IDS = ['dev', 'bug', 'chat'] as const;
 /** 内置示范 flow 模板 id（可改、不可删，可恢复默认） */
 export const BUILTIN_FLOW_IDS = ['dev', 'bug'] as const;
-/** 新批未指定类型时的缺省 */
-export const DEFAULT_BATCH_TYPE_ID = 'dev';
-
-export function isBuiltinBatchTypeId(id: string): boolean {
-    return (BUILTIN_BATCH_TYPE_IDS as readonly string[]).includes(id);
-}
 
 export function isBuiltinFlowId(id: string): boolean {
     return (BUILTIN_FLOW_IDS as readonly string[]).includes(id);
 }
 
-/**
- * 默认示范配置（`<home>/flows.json` 不存在 / 损坏时用这一份）。
- *
- * 内置模板是**面向用户的通用示范 / 测试模板**（不专为 diy；文案不写 diy 自己的 skill / 命令）。
- */
-export function defaultFlowsConfig(): FlowsConfig {
+/** 默认示范配置（`<home>/flow/` 不存在 / 损坏时用这一份；内置模板是面向用户的通用示范） */
+export function defaultFlowCatalog(): FlowCatalog {
     return {
-        scopes: [{ id: 'dev', name: '开发' }],
-        types: [
-            { id: 'dev', name: '需求开发', flowId: 'dev', builtin: true },
-            { id: 'bug', name: 'bug 修复', flowId: 'bug', builtin: true },
-            { id: 'chat', name: '普通聊天', flowId: null, builtin: true },
+        specs: [
+            {
+                id: DEFAULT_SPEC_ID,
+                name: '默认规范',
+                builtin: true,
+                flows: ['dev', 'bug'],
+            },
         ],
         flows: [
             {
                 id: 'dev',
                 name: '需求开发',
-                scope: 'dev',
                 builtin: true,
                 steps: [
                     { id: 'dev', title: '开发', hint: '按需求完成实现与本地验证' },
@@ -166,7 +217,6 @@ export function defaultFlowsConfig(): FlowsConfig {
             {
                 id: 'bug',
                 name: 'bug 修复',
-                scope: 'dev',
                 builtin: true,
                 steps: [
                     { id: 'repro', title: '复现', hint: '最小复现并确认问题' },
@@ -184,7 +234,7 @@ function str(value: unknown): string {
     return typeof value === 'string' ? value : '';
 }
 
-function parseSteps(raw: unknown): FlowStepDef[] | undefined {
+export function parseSteps(raw: unknown): FlowStepDef[] | undefined {
     if (!Array.isArray(raw)) return undefined;
     const out: FlowStepDef[] = [];
     const seen = new Set<string>();
@@ -202,10 +252,10 @@ function parseSteps(raw: unknown): FlowStepDef[] | undefined {
 }
 
 /**
- * 解析 / 归一一份 flows 配置（读文件与 RPC 入参共用）。
- * 顶层不是对象 / 三张表缺一张 → `undefined`（调用方回退默认配置）；行级脏数据丢掉。
+ * 解析 / 归一一份**旧** flows 配置（`<home>/flows.json`，迁移 142 时代）—— 只给迁移读。
+ * 顶层不是对象 / 三张表缺一张 → undefined（调用方回退默认配置）；行级脏数据丢掉。
  */
-export function parseFlowsConfig(raw: unknown): FlowsConfig | undefined {
+export function parseLegacyFlowsConfig(raw: unknown): LegacyFlowsConfig | undefined {
     if (typeof raw !== 'object' || raw === null) return undefined;
     const doc = raw as Record<string, unknown>;
     if (!Array.isArray(doc['scopes']) || !Array.isArray(doc['types']) || !Array.isArray(doc['flows'])) {
@@ -223,7 +273,7 @@ export function parseFlowsConfig(raw: unknown): FlowsConfig | undefined {
         scopes.push({ id, name });
     }
     const seenFlows = new Set<string>();
-    const flows: FlowDef[] = [];
+    const flows: LegacyFlowDef[] = [];
     for (const item of doc['flows']) {
         if (typeof item !== 'object' || item === null) continue;
         const row = item as Record<string, unknown>;
@@ -238,7 +288,7 @@ export function parseFlowsConfig(raw: unknown): FlowsConfig | undefined {
     }
     const flowIds = new Set(flows.map((flow) => flow.id));
     const seenTypes = new Set<string>();
-    const types: BatchTypeDef[] = [];
+    const types: LegacyBatchTypeDef[] = [];
     for (const item of doc['types']) {
         if (typeof item !== 'object' || item === null) continue;
         const row = item as Record<string, unknown>;
@@ -254,85 +304,244 @@ export function parseFlowsConfig(raw: unknown): FlowsConfig | undefined {
     return { scopes, types, flows };
 }
 
-/** 批里能参与 flow 派生的字段（store 的 BatchRecord 原样传得进来） */
-export interface BatchFlowFacts {
-    readonly type?: string | null;
-    readonly flow?: BatchFlowState | null;
+/** 旧配置 → 新目录形状（scopes→specs（每个 scope 一个规范，含它名下的 flow）；types 丢掉） */
+export function legacyToCatalog(old: LegacyFlowsConfig): FlowCatalog {
+    const specs: WorkSpecDef[] = old.scopes.map((scope) => ({
+        id: scope.id,
+        name: scope.name,
+        flows: old.flows.filter((flow) => flow.scope === scope.id).map((flow) => flow.id),
+    }));
+    const seenSpec = new Set(specs.map((spec) => spec.id));
+    const flows: FlowDef[] = old.flows.map((flow) => {
+        if (!seenSpec.has(flow.scope)) {
+            seenSpec.add(flow.scope);
+            specs.push({ id: flow.scope, name: flow.scope, flows: [flow.id] });
+        } else {
+            const spec = specs.find((item) => item.id === flow.scope);
+            if (spec !== undefined && !spec.flows.includes(flow.id)) spec.flows.push(flow.id);
+        }
+        return {
+            id: flow.id,
+            name: flow.name,
+            ...(flow.builtin === true ? { builtin: true } : {}),
+            steps: flow.steps,
+        };
+    });
+    if (specs.length === 0) {
+        specs.push({ id: DEFAULT_SPEC_ID, name: '默认规范', builtin: true, flows: flows.map((flow) => flow.id) });
+    }
+    return { specs, flows };
+}
+
+/** 按 id 找工作规范 */
+export function specById(catalog: FlowCatalog | undefined | null, specId: string | null | undefined): WorkSpecDef | undefined {
+    if (!specId) return undefined;
+    return catalog?.specs.find((spec) => spec.id === specId);
+}
+
+/** 项目的规范（未选 / 找不到 → 默认演示规范；没有默认取第一个） */
+export function specOfProject(catalog: FlowCatalog | undefined | null, workSpecId: string | null | undefined): WorkSpecDef | undefined {
+    if (catalog === undefined || catalog === null) return undefined;
+    return (
+        specById(catalog, workSpecId) ??
+        catalog.specs.find((spec) => spec.id === DEFAULT_SPEC_ID) ??
+        catalog.specs[0]
+    );
+}
+
+/** 一个流是否在该规范里（且流存在未归档）——归档的流不能再被任务选中（旧任务 / 旧批仍按 flowById 解析） */
+export function flowInSpec(catalog: FlowCatalog | undefined | null, spec: WorkSpecDef | undefined, flowId: string): FlowDef | undefined {
+    if (catalog === undefined || catalog === null || spec === undefined) return undefined;
+    if (!spec.flows.includes(flowId)) return undefined;
+    const flow = catalog.flows.find((item) => item.id === flowId);
+    return flow !== undefined && flow.archived !== true ? flow : undefined;
+}
+
+/** 旧类型表 → `type id → flowId(null=普通聊天)` 映射（回填 task.flow_id 用） */
+export function legacyTypeToFlowMap(old: LegacyFlowsConfig): Map<string, string | null> {
+    return new Map(old.types.map((type) => [type.id, type.flowId] as const));
+}
+
+export function flowById(catalog: FlowCatalog | undefined | null, flowId: string | null | undefined): FlowDef | undefined {
+    if (!flowId) return undefined;
+    return catalog?.flows.find((flow) => flow.id === flowId);
+}
+
+/** `work_batches.flow` 列（JSON）→ BatchFlowState；解析不了 = null */
+export function parseBatchFlowState(raw: unknown): BatchFlowState | null {
+    if (typeof raw !== 'string' || raw.trim() === '') return null;
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(raw);
+    } catch {
+        return null;
+    }
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const row = parsed as { current?: unknown; exempt?: unknown };
+    if (row.exempt === true) return { current: null, exempt: true };
+    const current = row.current;
+    if (current === null) return { current: null };
+    return typeof current === 'string' && current !== '' ? { current } : null;
 }
 
 /**
  * 批的 flow 派生视图（**唯一算法**：上下文 / RPC / 闸门 / UI 都看这一份）。
  *
- *   batchType = types.find(id === batch.type) ?? null
- *   flow      = batchType?.flowId ? flows.find(id === flowId) : null
- *   steps     = flow.steps.map(s => ({ id, title, hint, done, at }))
- *   current   = steps.find(!done) ?? null
- *   done      = flow === null || steps.every(done)
+ *   flow    = task.flowId ? catalog.flows.find(id) : undefined
+ *   current = 批上的 current（不在模板里 → 视作待评估）
+ *   steps   = 模板步骤按 current 位置标 done / current / pending
+ *   done    = flow === null || current === null
  */
-export function batchFlowView(config: FlowsConfig | undefined | null, batch: BatchFlowFacts): BatchFlowView {
-    const typeId = batch.type ?? null;
-    const typeDef = typeId === null ? undefined : config?.types.find((type) => type.id === typeId);
-    const flowDef = typeDef?.flowId ? config?.flows.find((flow) => flow.id === typeDef.flowId) : undefined;
-    if (typeDef === undefined && flowDef === undefined) {
+export function batchFlowView(
+    catalog: FlowCatalog | undefined | null,
+    taskFlowId: string | null | undefined,
+    state: BatchFlowState | null | undefined,
+    /** 这一批的执行事件（时间正序；用来补 at / skipped / reject —— 可选，不传就只看 current） */
+    events?: readonly FlowEventRecord[],
+): BatchFlowView {
+    const flowDef = flowById(catalog, taskFlowId);
+    if (flowDef === undefined || state?.exempt === true) {
         return {
-            type: typeId === null ? null : { id: typeId, name: typeId },
             flow: null,
+            spec: null,
             steps: [],
             current: null,
+            assess: false,
             done: true,
             doneCount: 0,
             total: 0,
+            events: [],
         };
     }
-    const stateOf = (stepId: string): { done: boolean; skipped: boolean; at: number | null } => {
-        const state = batch.flow?.steps?.[stepId];
-        if (state?.skipped === true) {
-            return { done: false, skipped: true, at: typeof state.at === 'number' ? state.at : null };
+    const raw = state?.current ?? null;
+    const index = raw === null || raw === ASSESS_STAGE ? -1 : flowDef.steps.findIndex((step) => step.id === raw);
+    let current: string | null;
+    if (raw === null) current = null;
+    else if (raw === ASSESS_STAGE) current = ASSESS_STAGE;
+    else current = index >= 0 ? raw : ASSESS_STAGE;
+    const list = events ?? [];
+    const timeOf = (stepId: string, state: 'done' | 'current' | 'pending'): number | null => {
+        let at: number | null = null;
+        for (const e of list) {
+            if (state === 'done' && e.from === stepId && (e.kind === 'advance' || e.kind === 'skip')) at = e.at;
+            if (state === 'current' && e.to === stepId) at = e.at;
         }
-        if (state?.done !== true) return { done: false, skipped: false, at: null };
-        return { done: true, skipped: false, at: typeof state.at === 'number' ? state.at : null };
+        return at;
     };
-    const steps: BatchFlowStepView[] = (flowDef?.steps ?? []).map((step) => {
-        const state = stateOf(step.id);
+    const steps: BatchFlowStepView[] = flowDef.steps.map((step, i) => {
+        const state: 'done' | 'current' | 'pending' =
+            current === null ? 'done' : current === ASSESS_STAGE ? 'pending' : i < index ? 'done' : i === index ? 'current' : 'pending';
+        const at = timeOf(step.id, state);
         return {
             id: step.id,
             title: step.title,
             ...(step.hint === undefined ? {} : { hint: step.hint }),
-            done: state.done,
-            ...(state.skipped ? { skipped: true } : {}),
-            at: state.at,
+            state,
+            at,
+            ...(list.some((e) => e.kind === 'skip' && e.from === step.id) ? { skipped: true } : {}),
         };
     });
-    const resolved = (step: BatchFlowStepView): boolean => step.done || step.skipped === true;
-    const doneCount = steps.filter(resolved).length;
-    const current = steps.find((step) => !resolved(step))?.id ?? null;
+    const specDef = catalog?.specs.find((spec) => spec.flows.includes(flowDef.id));
+    const lastReject = [...list].reverse().find((e) => e.kind === 'reject');
     return {
-        type: typeDef === undefined ? { id: typeId ?? '', name: typeId ?? '' } : { id: typeDef.id, name: typeDef.name },
-        flow: flowDef === undefined ? null : { id: flowDef.id, name: flowDef.name },
+        flow: { id: flowDef.id, name: flowDef.name },
+        spec: specDef === undefined ? null : { id: specDef.id, name: specDef.name },
         steps,
         current,
-        done: flowDef === undefined || steps.every(resolved),
-        doneCount,
+        assess: current === ASSESS_STAGE,
+        done: current === null,
+        doneCount: current === null ? steps.length : current === ASSESS_STAGE ? 0 : Math.max(index, 0),
         total: steps.length,
-        ...(batch.flow?.reject === undefined ? {} : { reject: batch.flow.reject }),
+        events: list.map((event) => ({ ...event })),
+        ...(lastReject === undefined
+            ? {}
+            : {
+                  reject: {
+                      at: lastReject.at,
+                      from: lastReject.from,
+                      to: lastReject.to ?? lastReject.from ?? '',
+                      ...(lastReject.reason === undefined ? {} : { reason: lastReject.reason }),
+                      by: lastReject.by,
+                  },
+              }),
     };
 }
 
 /**
- * 批状态派生（唯一算法，批 22 / u69）：
+ * 验收闸的 flow 判据：flow 侧要求 `current === null`（走完）。返回人话错误；通过 = undefined。
+ * 无 flow（task.flowId 为空 / 找不到模板）→ 不挡验收。
+ */
+export function flowGateError(view: BatchFlowView): string | undefined {
+    if (view.flow === null) return undefined;
+    if (view.current === null) return undefined;
+    if (view.assess) return 'flow 待评估：请先评估当前阶段（选一个阶段再走）';
+    const title = view.steps.find((step) => step.id === view.current)?.title ?? view.current;
+    return `flow 还没走完（当前：「${title}」）——推进 / 跳过到走完（current 为 null）才能验收`;
+}
+
+/**
+ * 阶段动作的纯判据：给定 flow 模板 + 当前 state + 动作（+ 目标阶段）→ 新的 current。
+ * 校验不过抛错（错误文案给人看，RPC / 工具原样透出）。
+ */
+export function transitionFlow(
+    flow: FlowDef,
+    state: BatchFlowState | null | undefined,
+    action: FlowMove,
+    target?: string,
+): string | null {
+    const steps = flow.steps;
+    const index = (id: string | null | undefined): number => steps.findIndex((step) => step.id === id);
+    const raw = state?.current ?? null;
+    const current = raw !== null && raw !== ASSESS_STAGE && index(raw) < 0 ? ASSESS_STAGE : raw;
+    if (action === 'assess') {
+        if (current !== ASSESS_STAGE) throw new Error('只有待评估的批可以评估（先换流或模板改版）');
+        if (target === undefined || index(target) < 0) {
+            const ids = steps.map((step) => `${step.id}（${step.title}）`).join(' / ');
+            throw new Error(`评估要给有效的目标阶段（可选：${ids}）`);
+        }
+        return target;
+    }
+    if (current === ASSESS_STAGE) throw new Error('这个批在待评估状态：先用 action=assess 选一个阶段');
+    if (action === 'reject') {
+        if (target === undefined || index(target) < 0) {
+            const ids = steps.map((step) => `${step.id}（${step.title}）`).join(' / ');
+            throw new Error(`打回要给有效的目标阶段（可选：${ids}）`);
+        }
+        if (current !== null && index(target) >= index(current)) {
+            const currentTitle = steps[index(current)]?.title ?? current;
+            const targetTitle = steps[index(target)]?.title ?? target;
+            throw new Error(`只能打回到更早的阶段（现在是「${currentTitle}」，不能打回到「${targetTitle}」）`);
+        }
+        return target;
+    }
+    if (current === null) throw new Error('这个批的 flow 已经走完（没有当前阶段）——要重做用 action=reject');
+    const next = steps[index(current) + 1]?.id ?? null;
+    return next;
+}
+
+/** 可打回的目标阶段：当前阶段**之前**的步骤；已走完 = 全部；待评估 / 无 flow = 空 */
+export function rejectTargets(view: BatchFlowView): BatchFlowStepView[] {
+    if (view.flow === null || view.assess || view.steps.length === 0) return [];
+    if (view.current === null) return view.steps;
+    const index = view.steps.findIndex((step) => step.id === view.current);
+    return index <= 0 ? [] : view.steps.slice(0, index);
+}
+
+/** 评估时可选的目标阶段（只有待评估时有） */
+export function assessTargets(view: BatchFlowView): BatchFlowStepView[] {
+    return view.assess ? view.steps : [];
+}
+
+/**
+ * 批状态派生（唯一算法）：
  *   · closed → `closed`
  *   · 批里还没有（存在的）需求 → `not_started`
  *   · 有需求 open **或 flow 没走完** → `in_progress`
- *   · 需求全 done 且 flow 走完（无 flow / 无配置 = 算走完）→ `awaiting_accept`
- *
- * 为什么要看 flow（2026-12-23 用户裁）：flow 没走完但需求全 done 时若派生成「待验收」，
- * 批卡的「待验收」会和「当前阶段 = 开发」自相矛盾（打回后就是这样）。
+ *   · 需求全 done 且 flow 走完（无 flow / current null = 算走完）→ `awaiting_accept`
  */
 export function deriveBatchStatus(input: {
     closed: boolean;
-    /** 批里引用的、库里真存在的需求的状态（缺失的不算） */
     requirementStatuses: readonly string[];
-    /** flow 是否走完（无 flow / 无配置 = true） */
     flowDone: boolean;
 }): BatchStatus {
     if (input.closed) return 'closed';
@@ -341,157 +550,7 @@ export function deriveBatchStatus(input: {
     return input.flowDone ? 'awaiting_accept' : 'in_progress';
 }
 
-/**
- * 给「只按需求算出来的状态」补上 flow（批 22 / u69）：待验收但 flow 没走完 → 进行中。
- * 边界层（RPC / 上下文 / 工具摘要）手里已有 store 算的状态 + 批记录时用这一句；
- * 直接有需求状态清单的地方用 `deriveBatchStatus`。
- */
+/** 给「只按需求算出来的状态」补上 flow：待验收但 flow 没走完 → 进行中 */
 export function statusWithFlow(status: BatchStatus, view: BatchFlowView): BatchStatus {
     return status === 'awaiting_accept' && view.flow !== null && !view.done ? 'in_progress' : status;
-}
-
-/**
- * 验收闸门还差哪些步骤（`flowGateError` / 验收按钮 / 闸门共用一份）：
- *   · 已完成 / 不适用（skipped）→ 不算；
- *   · 末步留给「人点验收」本身（`acceptBatch` 通过后会自动把它补勾）→ 不算，
- *     否则末步「人验收完成」会把自己挡在验收闸门之外（批 22 / u85）。
- */
-export function gatePendingSteps(view: BatchFlowView): BatchFlowStepView[] {
-    if (view.flow === null) return [];
-    const lastIndex = view.steps.length - 1;
-    return view.steps.filter((step, index) => index < lastIndex && !step.done && step.skipped !== true);
-}
-
-/**
- * 验收闸门的 flow 判据：有 flow 且还有要补的步骤 → 返回人话错误（差哪几步）；否则 `undefined`。
- * 无 flow（旧批 type NULL / 普通聊天类型 / 找不到模板）→ 不挡验收。
- */
-export function flowGateError(
-    config: FlowsConfig | undefined | null,
-    batch: BatchFlowFacts & { readonly id?: string },
-): string | undefined {
-    const view = batchFlowView(config, batch);
-    if (view.flow === null) return undefined;
-    const pending = gatePendingSteps(view).map((step) => step.title);
-    if (pending.length === 0) return undefined;
-    return `flow 还没走完：${pending.join('、')}`;
-}
-
-/** 批上某一步的下一份打勾态（工具 `batch action=step` 用；返回新对象，不改原值） */
-export function nextFlowState(
-    current: BatchFlowState | null | undefined,
-    stepId: string,
-    done: boolean,
-    at: number,
-): BatchFlowState {
-    const steps = { ...(current?.steps ?? {}) };
-    if (done) steps[stepId] = { done: true, at };
-    else delete steps[stepId];
-    // 最近打回记录原样保留（推进步骤不清掉它）
-    return { ...(current?.reject === undefined ? {} : { reject: current.reject }), steps };
-}
-
-/**
- * 把当前步标「不适用 / 跳过」（批 22 / u85；工具 `batch action=skip` 用）：
- * 不适用步骤不再算「未完成」、不挡验收（`gatePendingSteps` 不看它）；与 done 互斥。
- */
-export function skipFlowState(
-    current: BatchFlowState | null | undefined,
-    stepId: string,
-    at: number,
-): BatchFlowState {
-    const steps = { ...(current?.steps ?? {}) };
-    steps[stepId] = { done: false, skipped: true, at };
-    return { ...(current?.reject === undefined ? {} : { reject: current.reject }), steps };
-}
-
-/**
- * 打回到 `to` 步骤后的新 flow 打勾态（批 22 / u68）：
- *   · **级联清空**：`to` 及之后的步骤勾一律清掉（模板顺序，不是传进来的打勾顺序）；
- *   · `to` 之前的勾保留（前面确实验收过的阶段不重做）；
- *   · 记下这次打回：at / from（打回前的当前步，全 done = null）/ to / reason / by。
- */
-export function rejectFlowState(
-    current: BatchFlowState | null | undefined,
-    view: BatchFlowView,
-    to: string,
-    at: number,
-    extra: { reason?: string; by?: 'human' | 'bot' } = {},
-): BatchFlowState {
-    const index = view.steps.findIndex((step) => step.id === to);
-    if (index < 0) {
-        const ids = view.steps.map((step) => `${step.id}（${step.title}）`).join(' / ');
-        throw new Error(`flow 没有步骤 ${to}（可用：${ids}）`);
-    }
-    // 只能往回（批 22 / u72）：目标必须早于当前步（flow 全 done = 任意步）——
-    // 当前在「开发」却打回到「PR」是往前跳，不是打回（2026-12-23 lab 真踩过）
-    if (view.current !== null) {
-        const currentIndex = view.steps.findIndex((step) => step.id === view.current);
-        if (index >= currentIndex) {
-            const currentTitle = view.steps[currentIndex]?.title ?? view.current;
-            const targetTitle = view.steps[index]?.title ?? to;
-            throw new Error(`只能打回到更早的阶段（现在是「${currentTitle}」，不能打回到「${targetTitle}」）`, {
-                cause: { code: 'agent/flow-reject-forward' },
-            });
-        }
-    }
-    const steps: BatchFlowState['steps'] = { ...(current?.steps ?? {}) };
-    for (const step of view.steps.slice(index)) delete steps[step.id];
-    const reason = (extra.reason ?? '').trim();
-    const reject: FlowRejectRecord = {
-        at,
-        from: view.current,
-        to,
-        ...(extra.by === undefined ? {} : { by: extra.by }),
-        ...(reason === '' ? {} : { reason }),
-    };
-    return { steps, reject };
-}
-
-/**
- * 可打回的目标阶段（批 22 / u72）：当前步**之前**的步骤；flow 已全 done（current = null）= 全部步骤。
- * 第一步还没推进（没有可打回的） = 空数组（UI 不给打回入口）。
- */
-export function rejectTargets(view: BatchFlowView): BatchFlowStepView[] {
-    if (view.flow === null) return [];
-    if (view.current === null) return view.steps;
-    const index = view.steps.findIndex((step) => step.id === view.current);
-    return index <= 0 ? [] : view.steps.slice(0, index);
-}
-
-/** 按 id 找 flow 模板（找不到 = undefined） */
-export function flowDefOf(config: FlowsConfig | undefined | null, flowId: string | null | undefined): FlowDef | undefined {
-    if (!flowId) return undefined;
-    return config?.flows.find((flow) => flow.id === flowId);
-}
-
-/** 按 id 找批次类型（找不到 = undefined） */
-export function batchTypeOf(
-    config: FlowsConfig | undefined | null,
-    typeId: string | null | undefined,
-): BatchTypeDef | undefined {
-    if (!typeId) return undefined;
-    return config?.types.find((type) => type.id === typeId);
-}
-
-/** 类型绑定的 flow 模板 id（无类型 / 找不到 / 无 flow = null） */
-export function flowIdOfBatchType(
-    config: FlowsConfig | undefined | null,
-    typeId: string | null | undefined,
-): string | null {
-    return batchTypeOf(config, typeId)?.flowId ?? null;
-}
-
-/**
- * 换批次类型时旧 flow 勾选要不要清掉（批 22 / u85）：
- * 换到另一个 flow 模板（或无 flow）就清 —— 只存打勾态按 step id 对，id 撞名会把旧流程的勾
- * 误继承成错序状态（2026-12-24 批 23 真遇到：dev/verify 被带过来、current 退回 req）。
- */
-export function flowResetsOnTypeChange(
-    config: FlowsConfig | undefined | null,
-    prevType: string | null | undefined,
-    nextType: string | null | undefined,
-): boolean {
-    if (prevType === nextType) return false;
-    return flowIdOfBatchType(config, prevType) !== flowIdOfBatchType(config, nextType);
 }

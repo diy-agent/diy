@@ -17,7 +17,7 @@
 // （`requirements.text`），核对上下文预算时离不开它。
 import * as React from 'react';
 
-import { TooltipProvider } from '@diy-agent/ui-shadcn';
+import { Button, TooltipProvider } from '@diy-agent/ui-shadcn';
 
 import type { RequirementItem, RequirementStorageView } from '@diy-agent/chat-transport-rpc';
 import { BatchCard } from './BatchPanel';
@@ -86,7 +86,14 @@ function OrphanRow({ requirement }: { requirement: RequirementItem }): React.JSX
     );
 }
 
-export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Element {
+export function RequirementBoardView({
+    chat,
+    stageFilter,
+}: {
+    chat: Chat;
+    /** 批 24：只显示当前阶段 === 这个值的在办批（顶部阶段条点击筛选；null / 缺省 = 不筛） */
+    stageFilter?: string | null;
+}): React.JSX.Element {
     // 源码开关在区域标题栏（`RequirementSourceToggle`），两边共用这一份状态（requirementsSource.ts）
     const [source] = useRequirementsSource();
     // 需求全文展开态（点需求行切换；折叠态 line-clamp-2）
@@ -106,7 +113,10 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
     const {
         board,
         error,
-        flowTypes,
+        advanceBatch,
+        skipBatch,
+        assessBatch,
+        assessAllBatches,
         acceptBatch,
         rejectBatch,
         closeBatch,
@@ -196,6 +206,12 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
         .filter((batch) => batch.status !== 'closed')
         .slice()
         .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id, undefined, { numeric: true }));
+    const visibleOpenBatches =
+        stageFilter === undefined || stageFilter === null
+            ? openBatches
+            : openBatches.filter((batch) => (batch.flowView?.current ?? null) === stageFilter);
+    // 待评估的批（换流 / 改模板 / 启用工作后）：支持一键全部从第一步开始重设
+    const assessBatches = openBatches.filter((batch) => batch.flowView?.assess === true);
     const closedBatches = batches
         .filter((batch) => batch.status === 'closed')
         .slice()
@@ -319,9 +335,28 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                     </div>
                 ) : (
                     <div className="min-h-0 flex-1 overflow-auto bg-muted p-1.5">
+                        {assessBatches.length > 0 && (
+                            <div
+                                className="mb-2 flex min-w-0 flex-wrap items-center gap-2 rounded-md border border-border bg-background px-2 py-1 text-xs"
+                                data-flow-assess-bar=""
+                            >
+                                <span className="min-w-0 text-muted-foreground">
+                                    待评估 {String(assessBatches.length)} 批（
+                                    {assessBatches.map((batch) => `#B${batch.id}`).join('、')}）
+                                </span>
+                                <Button
+                                    size="xs"
+                                    variant="outline"
+                                    data-agent-id="flow.assess.all"
+                                    onClick={() => void withReload(assessAllBatches())}
+                                >
+                                    全部从第一步开始
+                                </Button>
+                            </div>
+                        )}
                         {/* 未关闭的批（按最近活动倒序）；验收/修改要求都在各自的批次卡上（不再另画横幅） */}
                         <div className="flex flex-col gap-2">
-                            {openBatches.map((batch) => (
+                            {visibleOpenBatches.map((batch) => (
                                 <BatchCard
                                     key={batch.id}
                                     batch={batch}
@@ -335,8 +370,9 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                     onRemoveRequirement={removeRequirement}
                                     onAccept={() => void withReload(acceptBatch(batch.id))}
                                     onReject={(to, reason) => withReload(rejectBatch(batch.id, to, reason))}
-                                    typeOptions={flowTypes}
-                                    onChangeType={(type) => withReload(saveBatch({ batch: batch.id, type }))}
+                                    onAdvance={() => withReload(advanceBatch(batch.id))}
+                                    onSkip={() => withReload(skipBatch(batch.id))}
+                                    onAssess={(to) => withReload(assessBatch(batch.id, to))}
                                     onClose={() => void withReload(closeBatch(batch.id))}
                                     onRestore={() => void withReload(restoreBatch(batch.id))}
                                     onAnnotate={(text) => withReload(annotate(batch.id, text))}
@@ -391,8 +427,9 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                                 onRemoveRequirement={removeRequirement}
                                                 onAccept={() => void withReload(acceptBatch(item.id))}
                                                 onReject={(to, reason) => withReload(rejectBatch(item.id, to, reason))}
-                                                typeOptions={flowTypes}
-                                                onChangeType={(type) => withReload(saveBatch({ batch: item.id, type }))}
+                                                onAdvance={() => withReload(advanceBatch(item.id))}
+                                                onSkip={() => withReload(skipBatch(item.id))}
+                                                onAssess={(to) => withReload(assessBatch(item.id, to))}
                                                 onClose={() => void withReload(closeBatch(item.id))}
                                                 onRestore={() => void withReload(restoreBatch(item.id))}
                                                 onAnnotate={(text) => withReload(annotate(item.id, text))}

@@ -1,19 +1,32 @@
-// flows.test.ts —— flow 模板 / 批次类型的存储与 CRUD（`<home>/flows.json`，批 22）。
+// flows.test.ts —— 工作流 / 工作规范的目录真源存储与 CRUD（`<home>/flow/`，批 24 v3）。
 //
-// 锁：默认示范配置（dev / bug / chat + 两个模板）；文件不存在 → 写默认并读回；
-// 新建 / 编辑 / 删除 / 恢复默认；内置保护（类型不可删、示范模板可改不可删）；
-// 被类型引用的模板不可删；steps 校验。
+// 锁：默认目录（specs 默认规范 + flows dev/bug）；旧 flows.json / v2 目录自动迁移；
+// 写入（保存 / 规范 CRUD / 归档不可删 / 恢复默认 / 校验）；审批挡设置；源码视图。
 
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { defaultFlowsConfig } from '@diy-agent/protocol';
+import { defaultFlowCatalog, parseLegacyFlowsConfig } from '@diy-agent/protocol';
 
-import { FLOWS_FILE, readFlows, removeFlow, removeType, resetFlow, saveFlow, saveType } from '../src/flows';
+import {
+    archiveFlow,
+    LEGACY_FLOWS_FILE,
+    readFlowCatalog,
+    readFlowSettings,
+    readFlowSource,
+    removeWorkSpec,
+    resetFlow,
+    resetWorkSpec,
+    saveFlow,
+    saveFlowSettings,
+    saveWorkSpec,
+    unarchiveFlow,
+    writeFlowCatalog,
+} from '../src/flows';
 
-describe('flows 存储与 CRUD', () => {
+describe('flow / 规范目录真源与 CRUD', () => {
     let home: string;
 
     beforeEach(async () => {
@@ -24,20 +37,73 @@ describe('flows 存储与 CRUD', () => {
         await rm(home, { recursive: true, force: true });
     });
 
-    it('空目录：读 = 默认示范配置，并落盘 flows.json；再读同一份', async () => {
-        const first = await readFlows(home);
-        expect(first).toEqual(defaultFlowsConfig());
-        expect(first.types.map((type) => type.id)).toEqual(['dev', 'bug', 'chat']);
-        expect(first.types.find((type) => type.id === 'chat')?.flowId).toBeNull();
-        const raw = JSON.parse(await readFile(join(home, FLOWS_FILE), 'utf8')) as unknown;
-        expect(raw).toEqual(first);
-        expect(await readFlows(home)).toEqual(first);
+    it('空目录：读 = 默认示范目录，并落盘 index / flows / specs', async () => {
+        const { catalog, migrated } = await readFlowCatalog(home);
+        expect(catalog).toEqual(defaultFlowCatalog());
+        expect(migrated).toBe(false);
+        const index = JSON.parse(await readFile(join(home, 'flow/index.json'), 'utf8')) as {
+            flows: string[];
+            specs: string[];
+        };
+        expect(index).toEqual({ flows: ['dev', 'bug'], specs: ['default'] });
+        const dev = JSON.parse(await readFile(join(home, 'flow/flows/dev/flow.json'), 'utf8')) as Record<string, unknown>;
+        expect(dev['name']).toBe('需求开发');
+        expect(dev['formId']).toBeUndefined();
+        const spec = JSON.parse(await readFile(join(home, 'flow/specs/default/spec.json'), 'utf8')) as Record<string, unknown>;
+        expect(spec).toMatchObject({ id: 'default', name: '默认规范', builtin: true, flows: ['dev', 'bug'] });
+        const again = await readFlowCatalog(home);
+        expect(again.catalog).toEqual(catalog);
     });
 
-    it('saveFlow：新建自定义模板（生成 flow-xxxxxx）；编辑示范模板保留 builtin；step 校验', async () => {
+    it('首次读到旧 flows.json：拆成目录 + 留 flows.json.bak（scopes→specs）', async () => {
+        const legacy = {
+            scopes: [{ id: 'dev', name: '开发' }],
+            types: [
+                { id: 'dev', name: '需求开发', flowId: 'dev', builtin: true },
+                { id: 'chat', name: '普通聊天', flowId: null, builtin: true },
+            ],
+            flows: [{ id: 'dev', name: '需求开发', scope: 'dev', builtin: true, steps: [{ id: 'a', title: 'A' }] }],
+        };
+        await writeFile(join(home, LEGACY_FLOWS_FILE), JSON.stringify(legacy), 'utf8');
+        const { catalog, migrated } = await readFlowCatalog(home);
+        expect(migrated).toBe(true);
+        expect(catalog.specs).toEqual([{ id: 'dev', name: '开发', flows: ['dev'] }]);
+        expect(catalog.flows[0]?.name).toBe('需求开发');
+        expect(JSON.parse(await readFile(join(home, `${LEGACY_FLOWS_FILE}.bak`), 'utf8'))).toEqual(legacy);
+    });
+
+    it('v2 旧目录布局（workForms + specs/<flowId>/flow.json 带 formId）自动转 v3', async () => {
+        await mkdir(join(home, 'flow/specs/dev'), { recursive: true });
+        await writeFile(
+            join(home, 'flow/index.json'),
+            JSON.stringify({ workForms: [{ id: 'dev', name: '开发' }], flows: ['dev'] }),
+            'utf8',
+        );
+        await writeFile(
+            join(home, 'flow/specs/dev/flow.json'),
+            JSON.stringify({ id: 'dev', name: '需求开发', formId: 'dev', builtin: true, steps: [{ id: 'a', title: 'A' }] }),
+            'utf8',
+        );
+        const { catalog, migrated } = await readFlowCatalog(home);
+        expect(migrated).toBe(true);
+        expect(catalog.specs).toEqual([{ id: 'dev', name: '开发', flows: ['dev'] }]);
+        expect(catalog.flows[0]).toMatchObject({ id: 'dev', name: '需求开发' });
+        expect((catalog.flows[0] as unknown as Record<string, unknown>)['formId']).toBeUndefined();
+    });
+
+    it('parseLegacyFlowsConfig：读旧形状（types 里悬空 flowId 归一成 null）', () => {
+        const parsed = parseLegacyFlowsConfig({
+            scopes: [{ id: 'dev', name: '开发' }],
+            types: [{ id: 't1', name: 'T', flowId: 'missing' }],
+            flows: [],
+        });
+        expect(parsed?.types[0]?.flowId).toBeNull();
+        expect(parseLegacyFlowsConfig({ nope: true })).toBeUndefined();
+    });
+
+    it('saveFlow：新建 / 编辑保留 builtin+archived；step 校验', async () => {
         const created = await saveFlow(home, {
             name: ' 金融研究 ',
-            scope: 'dev',
             steps: [
                 { id: 'collect', title: '收集' },
                 { id: 'analyze', title: '分析', hint: '写清依据' },
@@ -48,22 +114,17 @@ describe('flows 存储与 CRUD', () => {
         expect(created.flow.builtin).toBeUndefined();
         expect(created.flow.steps[1]).toEqual({ id: 'analyze', title: '分析', hint: '写清依据' });
 
-        const edited = await saveFlow(home, {
-            id: 'dev',
-            name: '需求开发（改）',
-            scope: 'dev',
-            steps: [{ id: 'dev', title: '开发' }],
-        });
+        await archiveFlow(home, 'dev');
+        const edited = await saveFlow(home, { id: 'dev', name: '需求开发（改）', steps: [{ id: 'dev', title: '开发' }] });
         expect(edited.flow.builtin).toBe(true);
-        expect(edited.config.flows.find((flow) => flow.id === 'dev')?.steps).toHaveLength(1);
+        expect(edited.flow.archived).toBe(true);
+        expect(edited.catalog.flows.find((flow) => flow.id === 'dev')?.steps).toHaveLength(1);
 
-        await expect(saveFlow(home, { name: '', scope: 'dev', steps: [] })).rejects.toThrow('模板名称不能为空');
-        await expect(saveFlow(home, { name: 'X', scope: 'nope', steps: [] })).rejects.toThrow('scope 不存在');
-        await expect(saveFlow(home, { name: 'X', scope: 'dev', steps: [] })).rejects.toThrow('至少要有一个步骤');
+        await expect(saveFlow(home, { name: '', steps: [] })).rejects.toThrow('模板名称不能为空');
+        await expect(saveFlow(home, { name: 'X', steps: [] })).rejects.toThrow('至少要有一个步骤');
         await expect(
             saveFlow(home, {
                 name: 'X',
-                scope: 'dev',
                 steps: [
                     { id: 'a', title: 'A' },
                     { id: 'a', title: 'B' },
@@ -72,35 +133,58 @@ describe('flows 存储与 CRUD', () => {
         ).rejects.toThrow('步骤 id 重复');
     });
 
-    it('removeFlow：内置不可删；被类型引用的拒掉；未引用的自定义可删', async () => {
-        await expect(removeFlow(home, 'dev')).rejects.toThrow('内置示范 flow 模板不可删除');
-        const custom = await saveFlow(home, { name: '自定义', scope: 'dev', steps: [{ id: 's1', title: '第一步' }] });
-        const bound = await saveType(home, { name: '自定义类型', flowId: custom.flow.id });
-        expect(bound.type.flowId).toBe(custom.flow.id);
-        await expect(removeFlow(home, custom.flow.id)).rejects.toThrow('引用');
-        await saveType(home, { id: bound.type.id, name: '自定义类型', flowId: null });
-        const next = await removeFlow(home, custom.flow.id);
-        expect(next.flows.some((flow) => flow.id === custom.flow.id)).toBe(false);
-        await expect(removeFlow(home, 'nope')).rejects.toThrow('没有这个 flow 模板');
-    });
+    it('归档不可删：archiveFlow / unarchiveFlow 不删定义；resetFlow 内置恢复默认、自定义拒', async () => {
+        const archived = await archiveFlow(home, 'bug');
+        expect(archived.flows.find((flow) => flow.id === 'bug')?.archived).toBe(true);
+        expect(archived.flows.some((flow) => flow.id === 'bug')).toBe(true);
+        const restored = await unarchiveFlow(home, 'bug');
+        expect(restored.flows.find((flow) => flow.id === 'bug')?.archived).toBeUndefined();
 
-    it('resetFlow：内置示范模板恢复默认；自定义拒绝', async () => {
-        await saveFlow(home, { id: 'bug', name: '改了', scope: 'dev', steps: [{ id: 'x', title: 'X' }] });
+        await saveFlow(home, { id: 'bug', name: '改了', steps: [{ id: 'x', title: 'X' }] });
         const next = await resetFlow(home, 'bug');
-        expect(next.flows.find((flow) => flow.id === 'bug')).toEqual(defaultFlowsConfig().flows[1]);
+        expect(next.flows.find((flow) => flow.id === 'bug')?.steps).toEqual(defaultFlowCatalog().flows[1]?.steps);
         await expect(resetFlow(home, 'custom')).rejects.toThrow('只有内置示范 flow 模板可以恢复默认');
     });
 
-    it('saveType：新建自定义类型 / 改绑 flow / 内置保护；flowId 校验', async () => {
-        const created = await saveType(home, { name: '金融分析', flowId: null });
-        expect(created.type.id).toMatch(/^type-[0-9a-f]{6}$/);
-        expect(created.type.flowId).toBeNull();
-        const edited = await saveType(home, { id: 'chat', name: '闲聊', flowId: 'dev' });
-        expect(edited.type.builtin).toBe(true);
-        expect(edited.type.flowId).toBe('dev');
-        await expect(saveType(home, { name: 'X', flowId: 'missing' })).rejects.toThrow('flow 模板不存在');
-        await expect(removeType(home, 'dev')).rejects.toThrow('内置批次类型不可删除');
-        const next = await removeType(home, created.type.id);
-        expect(next.types.some((type) => type.id === created.type.id)).toBe(false);
+    it('工作规范：新建 / 改名 / 删除（内置默认拒、至少一个）；引用未知 flow 拒；writeFlowCatalog 校验', async () => {
+        const created = await saveWorkSpec(home, { name: '金融', flows: ['dev'] });
+        expect(created.spec.id).toMatch(/^spec-[0-9a-f]{6}$/);
+        expect(created.spec.flows).toEqual(['dev']);
+        const renamed = await saveWorkSpec(home, { id: created.spec.id, name: '金融（改）', flows: ['dev', 'bug'] });
+        expect(renamed.spec.name).toBe('金融（改）');
+        expect(renamed.spec.flows).toEqual(['dev', 'bug']);
+
+        await expect(saveWorkSpec(home, { name: 'X', flows: ['missing'] })).rejects.toThrow('工作流不存在');
+        await expect(saveWorkSpec(home, { name: 'X', flows: [] })).rejects.toThrow('至少要包含一条工作流');
+
+        await expect(removeWorkSpec(home, 'default')).rejects.toThrow('内置默认规范不能删除');
+        const afterRemove = await removeWorkSpec(home, created.spec.id);
+        expect(afterRemove.specs.some((spec) => spec.id === created.spec.id)).toBe(false);
+
+        const reset = await resetWorkSpec(home, 'default');
+        expect(reset.specs.find((spec) => spec.id === 'default')?.flows).toEqual(['dev', 'bug']);
+
+        await expect(writeFlowCatalog(home, { specs: [], flows: [] })).rejects.toThrow('至少保留一个工作规范');
+        await expect(
+            writeFlowCatalog(home, {
+                specs: [{ id: 'x', name: 'X', flows: ['nope'] }],
+                flows: [],
+            }),
+        ).rejects.toThrow('引用了不存在的工作流');
+    });
+
+    it('审批挡设置：默认 auto；saveFlowSettings 落盘回读；非法值拒', async () => {
+        expect(await readFlowSettings(home)).toEqual({ approvalMode: 'auto' });
+        expect(await saveFlowSettings(home, { approvalMode: 'human' })).toEqual({ approvalMode: 'human' });
+        expect(await readFlowSettings(home)).toEqual({ approvalMode: 'human' });
+        await expect(saveFlowSettings(home, { approvalMode: 'nope' as never })).rejects.toThrow('auto / human');
+    });
+
+    it('readFlowSource：返回实际落盘文件原文（index / settings / flows / specs）', async () => {
+        await saveFlowSettings(home, { approvalMode: 'human' });
+        const files = await readFlowSource(home);
+        const paths = files.map((file) => file.path);
+        expect(paths).toEqual(expect.arrayContaining(['index.json', 'settings.json', 'flows/dev/flow.json', 'specs/default/spec.json']));
+        expect(files.find((file) => file.path === 'settings.json')?.content).toContain('"human"');
     });
 });

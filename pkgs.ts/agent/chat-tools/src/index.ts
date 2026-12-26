@@ -28,7 +28,6 @@ import { capEveryTool } from './delivery';
 import { skillTool } from './skills';
 import { mountTools } from './mounts';
 import { postMessageTool } from './post-message';
-import { loopReportTool, loopReportStopWhen, LOOP_REPORT_TOOL } from './loop-report';
 import type { RunStopWhen } from '@diy-agent/agent';
 import { runCodeTool } from './run-code';
 import { readImageTool } from './read-image';
@@ -46,9 +45,6 @@ import type {
     ChatToolsOptions,
     CompressHost,
     CompressOutcome,
-    LoopReportHost,
-    LoopReportInput,
-    LoopReportOutcome,
     MountHost,
     ReadImageOptions,
     RunCodeHost,
@@ -69,9 +65,6 @@ export type {
     ChatToolsOptions,
     CompressHost,
     CompressOutcome,
-    LoopReportHost,
-    LoopReportInput,
-    LoopReportOutcome,
     MountHost,
     ReadImageOptions,
     RunCodeHost,
@@ -81,17 +74,14 @@ export type {
     VisionReadResult,
 };
 export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
-export { LOOP_REPORT_TOOL, loopReportStopWhen, loopReportTool } from './loop-report';
 export { ASK_CANCEL_TOOL, ASK_TOOL, askCancelTool, askStopWhen } from './ask';
 
 /**
- * 房间工具循环的完整停止条件：`ask` 发出提问（停下等回答）/ `loop_report` 受理（单 Agent loop
- * 一轮报完）。宿主把它装到 `RunOptions.stopWhen`。
+ * 房间工具循环的完整停止条件：`ask` 发出提问（停下等回答）。宿主把它装到 `RunOptions.stopWhen`。
  *
- * （`step_next` 已于 2026-12-19 退役：模型自己排下一轮统一走 `loop_report` + 循环策略。）
+ * （`step_next` / `loop_report` 已退役：2026-12-19 去 step_next，2026-12-26 去 loop。）
  */
-export const chatToolsStopWhen: RunStopWhen = async (context) =>
-    (await askStopWhen(context)) || loopReportStopWhen(context);
+export const chatToolsStopWhen: RunStopWhen = async (context) => askStopWhen(context);
 
 /**
  * 一条 bash 命令的缺省预算（毫秒）。
@@ -240,9 +230,6 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
     // 压缩：同上，没给宿主就没有这个工具
     const compress = compressTool(options.compress);
     if (compress !== undefined) extra.compress = compress;
-    // 单 Agent loop 的结果出口（常驻工具表，不随模式增删；能不能调看 vars.loop.enabled 开关）
-    if (options.loopReport !== undefined) extra[LOOP_REPORT_TOOL] = loopReportTool(options.loopReport);
-
     // 技能：按名字取全文（索引里的 location 给了路径，这里再给一个不靠拼路径的入口）
     if (options.skills !== undefined) extra.skill = skillTool(options.skills);
     // 可挂载上下文资源（u17）：bot 自己看可挂什么、挂上/卸下（`vars.mounts` 动态单元）

@@ -50,7 +50,6 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/agent': { dir: 'pkgs.ts/agent/agent', entry: 'src/index.ts' },
     '@diy-agent/entity-runtime': { dir: 'pkgs.ts/agent/entity-runtime', entry: 'src/index.ts' },
     '@diy-agent/agents-chain': { dir: 'pkgs.ts/agent/agents-chain', entry: 'src/index.ts' },
-    '@diy-agent/orchestrator': { dir: 'pkgs.ts/agent/orchestrator', entry: 'src/index.ts' },
     '@diy-agent/skills': { dir: 'pkgs.ts/agent/skills', entry: 'src/index.ts' },
     '@diy-agent/code-runtime': { dir: 'pkgs.ts/agent/code-runtime', entry: 'src/index.ts' },
     '@diy-agent/work': { dir: 'pkgs.ts/agent/work', entry: 'src/index.ts' },
@@ -65,6 +64,10 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     // 2026-12-22：#1208 把 exports 默认入口改成 dist/*.js 后，这五个包不在表里 → 单测加载期
     // `Failed to resolve entry`（main 上也一样）。补上，按本文件头注的规矩「新增能力包 = 这里加一行」。
     '@diy-agent/agent-tools-contracts': { dir: 'pkgs.ts/agent/agent-tools-contracts', entry: 'src/index.ts' },
+    '@diy-agent/subagent-contracts': { dir: 'pkgs.ts/agent/subagent-contracts', entry: 'src/index.ts' },
+    '@diy-agent/subagent': { dir: 'pkgs.ts/agent/subagent', entry: 'src/index.ts' },
+    '@diy-agent/delegation': { dir: 'pkgs.ts/agent/delegation', entry: 'src/index.ts' },
+    '@diy-agent/flow-loop': { dir: 'pkgs.ts/agent/flow-loop', entry: 'src/index.ts' },
     '@diy-agent/chat-tools': { dir: 'pkgs.ts/agent/chat-tools', entry: 'src/index.ts' },
     '@diy-agent/work-tools': { dir: 'pkgs.ts/agent/work-tools', entry: 'src/index.ts' },
     '@diy-agent/models-dev-snapshot': { dir: 'pkgs.ts/model/models-dev-snapshot', entry: 'src/index.ts' },

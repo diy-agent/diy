@@ -21,7 +21,7 @@
  * 以前这几条要按「叶子 / 容器」分流、容器状态由子派生 —— 现在每个条目自己说了算。
  */
 import { toYaml } from '@diy-agent/context';
-import type { BatchFlowState, BatchStatus, FlowsConfig, FlowRejectRecord, Item } from '@diy-agent/protocol';
+import type { ApprovalMode, BatchFlowState, BatchStatus, FlowCatalog, FlowEventRecord, Item } from '@diy-agent/protocol';
 import { batchFlowView, statusWithFlow } from './flows.js';
 export type { BatchStatus };
 
@@ -75,9 +75,7 @@ export interface BatchFacts {
     readonly title: string;
     /** 批状态（派生：closed / awaiting_accept / in_progress / not_started）；缺省当 `in_progress` */
     readonly status?: BatchStatus;
-    /** 批次类型 id（`flows.json` 的 types；缺省 / null = 未设 → 无 flow） */
-    readonly type?: string | null;
-    /** flow 打勾态（只存打勾；缺省 / null = 无 flow） */
+    /** 批只记当前阶段（`{ current }`；缺省 / null = 无 flow 状态） */
     readonly flow?: BatchFlowState | null;
     readonly requirements: readonly string[];
     readonly plan: string;
@@ -497,12 +495,24 @@ export interface BatchContextValue {
     flow?: {
         id: string;
         name: string;
-        /** 每步的判定提示（模板里写的 hint；模型靠它知道这一步要做到啥） */
-        steps: Array<{ id: string; title: string; done: boolean; skipped?: boolean; hint?: string }>;
+        /** 所属工作规范 */
+        spec?: { id: string; name: string };
+        /** 每步状态：done（当前阶段之前）/ current（当前阶段）/ pending（后面） */
+        steps: Array<{
+            id: string;
+            title: string;
+            state: 'done' | 'current' | 'pending';
+            hint?: string;
+            at?: number | null;
+            skipped?: boolean;
+        }>;
+        /** 当前阶段 id | `__assess__` | null（走完） */
         current: string | null;
+        /** 待评估（换流 / 模板改版后） */
+        assess: boolean;
         done: boolean;
-        /** 最近一次打回（没打过 = 不带此键） */
-        reject?: FlowRejectRecord;
+        /** 最近一次打回（执行事件里有 reject 才有） */
+        reject?: { at: number; from: string | null; to: string; reason?: string; by?: string };
     };
     requirements: BatchContextRequirement[];
     plan?: string;
@@ -515,16 +525,24 @@ export interface BatchContextValue {
 export interface RequirementsContextSource {
     readonly requirements: readonly RequirementFacts[];
     readonly batches: readonly BatchFacts[];
-    /** flows 配置（批次类型 + flow 模板）；不给 = 旧口径（只有 type id，无步骤） */
-    readonly flows?: FlowsConfig;
+    /** 工作规范 + 工作流目录（`<home>/flow/`）；不给 = 没有 flow 视图 */
+    readonly catalog?: FlowCatalog;
+    /** 这个任务的 flowId（task 级统一；null / 缺省 = 普通需求态） */
+    readonly taskFlowId?: string | null;
+    /** 生效的审批挡（auto = 自动挡，默认；human = 人参与） */
+    readonly approvalMode?: ApprovalMode;
+    /** 这个任务的执行事件（时间正序；补最近打回 / 步骤时间 / 跳过标记 —— 可选） */
+    readonly flowEvents?: readonly FlowEventRecord[];
 }
 
 function batchContextValue(
     batch: BatchFacts,
     rowOf: ReadonlyMap<string, RequirementBoardRow>,
-    flows: FlowsConfig | undefined,
+    catalog: FlowCatalog | undefined,
+    taskFlowId: string | null | undefined,
+    events?: readonly FlowEventRecord[],
 ): BatchContextValue {
-    const view = batchFlowView(flows, batch);
+    const view = batchFlowView(catalog, taskFlowId, batch.flow, events);
     const openNotes = batch.notes.filter((note) => note.state !== 'done');
     const git = batch.git.filter((site) => site.worktree !== '' || site.branch !== '' || site.pr !== '');
     const requirements: BatchContextRequirement[] = [];
@@ -542,21 +560,23 @@ function batchContextValue(
         title: batch.title,
         // 批 22 / u69：flow 没走完就不算待验收（归进行中）—— 与 store 按需求派生的结果合并
         status: statusWithFlow(batch.status ?? 'in_progress', view),
-        ...(view.type === null ? {} : { type: { id: view.type.id, name: view.type.name } }),
         ...(view.flow === null
             ? {}
             : {
                   flow: {
                       id: view.flow.id,
                       name: view.flow.name,
+                      ...(view.spec === null ? {} : { spec: { id: view.spec.id, name: view.spec.name } }),
                       steps: view.steps.map((step) => ({
                           id: step.id,
                           title: step.title,
-                          done: step.done,
-                          ...(step.skipped === true ? { skipped: true } : {}),
+                          state: step.state,
                           ...(step.hint === undefined ? {} : { hint: step.hint }),
+                          ...(step.at === undefined || step.at === null ? {} : { at: step.at }),
+                          ...(step.skipped === true ? { skipped: true } : {}),
                       })),
                       current: view.current,
+                      assess: view.assess,
                       done: view.done,
                       ...(view.reject === undefined ? {} : { reject: view.reject }),
                   },
@@ -600,7 +620,13 @@ export function batchesContextValue(src: RequirementsContextSource): Record<stri
     const out: Record<string, BatchContextValue> = {};
     for (const batch of src.batches) {
         if (batch.status === 'closed') continue;
-        out[batch.id] = batchContextValue(batch, rowOf, src.flows);
+        out[batch.id] = batchContextValue(
+            batch,
+            rowOf,
+            src.catalog,
+            src.taskFlowId,
+            src.flowEvents?.filter((event) => event.batchId === batch.id),
+        );
     }
     return Object.keys(out).length === 0 ? undefined : out;
 }
@@ -608,6 +634,8 @@ export function batchesContextValue(src: RequirementsContextSource): Record<stri
 /** `vars.requirements`：只剩汇总 + 提醒 (hint)；账本空且无 hint = 整节缺席 */
 export interface RequirementsSummaryValue {
     counts?: { open: number; done: number; closed: number };
+    /** 生效的审批挡（auto = 自动挡，默认；human = 人参与） */
+    approvalMode?: ApprovalMode;
     hint?: string;
 }
 
@@ -618,9 +646,10 @@ export function requirementsSummaryValue(
     const counts = { open: 0, done: 0, closed: 0 };
     for (const requirement of src.requirements) counts[requirement.status] += 1;
     const empty = src.requirements.length === 0;
-    if (empty && hint === undefined) return undefined;
+    if (empty && hint === undefined && src.approvalMode === undefined) return undefined;
     return {
         ...(empty ? {} : { counts }),
+        ...(src.approvalMode === undefined ? {} : { approvalMode: src.approvalMode }),
         ...(hint === undefined ? {} : { hint }),
     };
 }

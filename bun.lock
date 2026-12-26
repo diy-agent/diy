@@ -75,6 +75,7 @@
         "@diy-agent/code-runtime": "*",
         "@diy-agent/compaction": "*",
         "@diy-agent/context": "*",
+        "@diy-agent/delegation": "*",
         "@diy-agent/diy2-cli": "*",
         "@diy-agent/diy2-maintenance": "*",
         "@diy-agent/diy2-observability": "*",
@@ -82,6 +83,7 @@
         "@diy-agent/diy2-storage": "*",
         "@diy-agent/entity-chat": "*",
         "@diy-agent/entity-runtime": "*",
+        "@diy-agent/flow-loop": "*",
         "@diy-agent/jobs": "*",
         "@diy-agent/llm-provider": "*",
         "@diy-agent/log": "*",
@@ -89,11 +91,12 @@
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/models-dev-snapshot": "*",
-        "@diy-agent/orchestrator": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/skills": "*",
         "@diy-agent/sqlite": "*",
+        "@diy-agent/subagent": "*",
+        "@diy-agent/subagent-contracts": "*",
         "@diy-agent/test-llm": "*",
         "@diy-agent/time": "*",
         "@diy-agent/ui-shadcn": "*",
@@ -317,6 +320,17 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/agent/delegation": {
+      "name": "@diy-agent/delegation",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/subagent-contracts": "*",
+      },
+      "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/agent/entity-runtime": {
       "name": "@diy-agent/entity-runtime",
       "version": "0.0.2",
@@ -337,7 +351,6 @@
         "@diy-agent/migration": "*",
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
-        "@diy-agent/orchestrator": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/skills": "*",
         "@diy-agent/sqlite": "*",
@@ -365,6 +378,17 @@
         "sharp": "^0.35.6",
       },
     },
+    "pkgs.ts/agent/flow-loop": {
+      "name": "@diy-agent/flow-loop",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/protocol": "*",
+      },
+      "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/agent/jobs": {
       "name": "@diy-agent/jobs",
       "version": "0.1.1",
@@ -379,14 +403,6 @@
       "devDependencies": {
         "oxfmt": "^0.57.0",
         "oxlint": "^1.72.0",
-        "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
-      },
-    },
-    "pkgs.ts/agent/orchestrator": {
-      "name": "@diy-agent/orchestrator",
-      "version": "0.1.1",
-      "devDependencies": {
         "typescript": "^7.0.2",
         "vitest": "^4.1.10",
       },
@@ -408,6 +424,23 @@
         "oxlint": "^1.72.0",
         "typescript": "^7.0.2",
         "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/subagent": {
+      "name": "@diy-agent/subagent",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/subagent-contracts": "*",
+      },
+      "devDependencies": {
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/subagent-contracts": {
+      "name": "@diy-agent/subagent-contracts",
+      "version": "0.1.0",
+      "devDependencies": {
+        "typescript": "^7.0.2",
       },
     },
     "pkgs.ts/agent/tools": {
@@ -1096,6 +1129,8 @@
 
     "@diy-agent/cost-monitor": ["@diy-agent/cost-monitor@workspace:pkgs.ts/ui/cost-monitor"],
 
+    "@diy-agent/delegation": ["@diy-agent/delegation@workspace:pkgs.ts/agent/delegation"],
+
     "@diy-agent/dev-paths": ["@diy-agent/dev-paths@workspace:pkgs.ts/core/dev-paths"],
 
     "@diy-agent/diy": ["@diy-agent/diy@workspace:pkgs.ts/app/diy"],
@@ -1116,6 +1151,8 @@
 
     "@diy-agent/facts": ["@diy-agent/facts@workspace:pkgs.ts/core/facts"],
 
+    "@diy-agent/flow-loop": ["@diy-agent/flow-loop@workspace:pkgs.ts/agent/flow-loop"],
+
     "@diy-agent/jobs": ["@diy-agent/jobs@workspace:pkgs.ts/agent/jobs"],
 
     "@diy-agent/kb": ["@diy-agent/kb@workspace:pkgs.ts/core/kb"],
@@ -1132,8 +1169,6 @@
 
     "@diy-agent/models-dev-snapshot": ["@diy-agent/models-dev-snapshot@workspace:pkgs.ts/model/models-dev-snapshot"],
 
-    "@diy-agent/orchestrator": ["@diy-agent/orchestrator@workspace:pkgs.ts/agent/orchestrator"],
-
     "@diy-agent/os": ["@diy-agent/os@workspace:pkgs.ts/core/os"],
 
     "@diy-agent/protocol": ["@diy-agent/protocol@workspace:pkgs.ts/agent/protocol"],
@@ -1143,6 +1178,10 @@
     "@diy-agent/skills": ["@diy-agent/skills@workspace:pkgs.ts/agent/skills"],
 
     "@diy-agent/sqlite": ["@diy-agent/sqlite@workspace:pkgs.ts/core/sqlite"],
+
+    "@diy-agent/subagent": ["@diy-agent/subagent@workspace:pkgs.ts/agent/subagent"],
+
+    "@diy-agent/subagent-contracts": ["@diy-agent/subagent-contracts@workspace:pkgs.ts/agent/subagent-contracts"],
 
     "@diy-agent/template": ["@diy-agent/template@workspace:pkgs.ts/core/template"],
 

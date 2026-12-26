@@ -210,8 +210,6 @@ export interface TurnResult extends Turn {
      * 否则「被截断」和「说完了」在数据里没有区别（就是「执行一半停下」那个 bug）。
      */
     endReason: TurnEndReason;
-    /** 这一轮里带了 loop 指令（队列项 `loop:true`）：LoopHost 的结算判据看它，不看 turnId */
-    loop?: boolean;
 }
 
 /** session 对外的全部输出（房间订阅它） */
@@ -481,13 +479,6 @@ interface QueueItem {
     attachments?: readonly AttachmentRef[];
     /** 谁发的：`human` 能并进当前轮就并，`system` 永远等下一轮 */
     kind: MessageKind;
-    /**
-     * 这条投递是 loop 的一轮（`notify.kind === 'loop'`）。
-     *
-     * 本轮的身份标记：`loop_report` 受理 / 轮末结算 / `vars.loop.enabled` 都看它 ——
-     * **不再比 `turnId`**（预分配 turn 曾被 pump 并进别的轮吞掉，turnId 对不上 → 报告被拒、loop 悬空）。
-     */
-    loop?: boolean;
     /** 容器分配的轮次（同一条用户消息的所有 bot 共享） */
     turn?: Turn;
     /** 这条消息在房间日志里的条目：steering 没送到时兜底 ingest，避免丢掉 */
@@ -522,7 +513,7 @@ export class TurnEngine {
      * （发号的地方），「进程死了哪一轮没收尾」的兜底是 `turns.ended_at IS NULL`（只有构造与
      * 续跑读）。三者分工见 `.diy/knowledge/chat/state.md`。
      */
-    private activeTurn: { turnId: string; startedAt: number; loop: boolean } | null = null;
+    private activeTurn: { turnId: string; startedAt: number } | null = null;
     /**
      * 本轮的进展账本（`ProgressWatch`）：存着不只为了 tick 自己用 ——
      * **新订阅的房间流 / 首屏快照要问它「此刻在干什么」**，否则只能等到下一次事实变化
@@ -668,22 +659,8 @@ export class TurnEngine {
     }
 
     /** 本轮的 turnId 与开始时刻（没在跑就是 undefined）—— 房间的快照直接读这个 */
-    get currentTurn(): { turnId: string; startedAt: number; loop: boolean } | undefined {
+    get currentTurn(): { turnId: string; startedAt: number } | undefined {
         return this.activeTurn ?? undefined;
-    }
-
-    /**
-     * 把正在跑的这一轮标成 loop 轮（运行中切到 Loop 模式：不等下一条消息、不取消当前轮）。
-     *
-     * 循环轮的身份判据是 `activeTurn.loop`（`vars.loop.enabled` / `loop_report` 受理 /
-     * `turn.end` 的 loop 标记都看它）。正常轮一开始没带 loop 指令，但运行中可以用
-     * 「插话（steering）」把策略首轮指令从下一个 step 起投进来 —— 那就要把本轮翻成 loop 轮。
-     * 没有在跑的轮 → false。
-     */
-    markCurrentTurnLoop(): boolean {
-        if (this.activeTurn === null) return false;
-        this.activeTurn.loop = true;
-        return true;
     }
 
     /**
@@ -1530,7 +1507,6 @@ export class TurnEngine {
                     prompt,
                     parts,
                     kind,
-                    ...(input.notify?.kind === 'loop' ? { loop: true } : {}),
                     turn: input.turn,
                     entry: input.entry,
                     alreadyInContext,
@@ -1566,7 +1542,6 @@ export class TurnEngine {
             parts,
             ...(attachments === undefined ? {} : { attachments }),
             kind,
-            ...(input.notify?.kind === 'loop' ? { loop: true } : {}),
             turn: input.turn,
             entry: input.entry,
             alreadyInContext,
@@ -1773,9 +1748,7 @@ export class TurnEngine {
         // 这一轮的起止时刻：**一个来源**（广播、turn.end、界面消息头 / 结算行全从这里来）。
         // 不让客户端各自 `Date.now()`：跨刷新、跨 surface 的两个数字必须说的是同一件事。
         const startedAt = Date.now();
-        // 本轮是不是 loop 的一轮：看这一批队列项里有没有 loop 投递（不是比 turnId）
-        const loopTurn = items.some((item) => item.loop === true);
-        this.activeTurn = { turnId: turn.turnId, startedAt, loop: loopTurn };
+        this.activeTurn = { turnId: turn.turnId, startedAt };
         this.turnUsage = undefined;
         this.stepUsages = [];
         this.visionCalls = [];
@@ -2564,7 +2537,6 @@ export class TurnEngine {
                     text: text.trim(),
                     failed: endReason.type === 'error' || endReason.type === 'unknown',
                     endReason,
-                    ...(loopTurn || this.activeTurn?.loop === true ? { loop: true } : {}),
                     startedAt,
                     endedAt,
                     // **实际生效**的模型键 —— 必须走 `effectiveModelKey()`，不能直接写 `this.modelKey`：

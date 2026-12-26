@@ -4,10 +4,16 @@
 // 上游（entity-runtime 的 Store 门面）只做委托。字段语义、判据与历史都随注释原文搬移，行为未改。
 
 import type { DbWriter } from '@diy-agent/sqlite';
-import type { BatchFlowState, FlowsConfig } from '@diy-agent/protocol';
+import type { ApprovalMode, BatchFlowState, FlowCatalog, FlowEventRecord, FlowMove } from '@diy-agent/protocol';
 
-import { batchFlowView, flowGateError, deriveBatchStatus as deriveBatchStatusOf, nextFlowState } from './flows.js';
-import type { FlowRejectRecord } from './flows.js';
+import {
+    batchFlowView,
+    flowGateError,
+    deriveBatchStatus as deriveBatchStatusOf,
+    flowById,
+    parseBatchFlowState,
+    transitionFlow,
+} from './flows.js';
 
 /**
  * 需求三态（2026-12-16 用户裁：bot 标注完成、人只验收整批）：
@@ -208,9 +214,7 @@ export interface BatchRecord {
     id: string;
     /** 这批的一句话（「执行视图的表格重做」） */
     title: string;
-    /** 批次类型 id（`flows.json` 的 types；NULL = 未设（旧批，无 flow）） */
-    type: string | null;
-    /** flow 打勾态（只存打勾、不存步骤清单：模板改动跟随最新）；NULL = 无 flow */
+    /** 批只记当前阶段（批 24）：`{ current: stageId | '__assess__' | null }`；NULL = 无 flow（任务未启用工作） */
     flow: BatchFlowState | null;
     /** 这一批是哪几条 requirement：**有序 = 做的顺序**（不是集合，顺序是信息） */
     requirements: string[];
@@ -228,7 +232,11 @@ export interface BatchRecord {
     updatedAt: number;
     /** 收批时刻；`null` = 还开着 */
     closedAt: number | null;
+    /** 收批原因：accept = 验收收口（人点验收 / 自动挡 accept）；cancel = 取消（可 restore）；null = 开着 / 旧数据 */
+    closedReason: BatchCloseReason | null;
 }
+
+export type BatchCloseReason = 'accept' | 'cancel';
 
 /**
  * 写一批：`id` 不给 = 开新的一批（由 counters 发号）；给了 = 改已有的（键不存在就报错）。
@@ -240,9 +248,7 @@ export interface BatchInput {
     /** 整列替换（只有修改要求的写手该动它：`annotateBatchNote` / `replyBatchNote` / `resolveBatchNote`） */
     notes?: BatchNote[];
     title?: string;
-    /** 批次类型 id；`null` = 清空（无 flow）；缺省 = 沿用库里已有的 */
-    type?: string | null;
-    /** flow 打勾态整份替换；`null` = 清空；缺省 = 沿用 */
+    /** flow 状态整份替换（`{ current }`）；`null` = 清空；缺省 = 沿用 */
     flow?: BatchFlowState | null;
     requirements?: readonly string[];
     plan?: string;
@@ -250,6 +256,7 @@ export interface BatchInput {
     /** 整列替换；空项（三字段全空）会被丢掉 */
     git?: readonly BatchGitInput[];
     closedAt?: number | null;
+    closedReason?: BatchCloseReason | null;
     createdAt?: number;
 }
 
@@ -548,66 +555,18 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         });
     };
 
-    /** `work_batches.flow` 列（JSON 打勾态）→ `BatchFlowState | null` */
-    const parseBatchFlow = (value: unknown): BatchFlowState | null => {
-        if (typeof value !== 'string' || value.trim() === '') return null;
-        let raw: unknown;
-        try {
-            raw = JSON.parse(value);
-        } catch {
-            return null;
-        }
-        if (typeof raw !== 'object' || raw === null) return null;
-        const stepsRaw = (raw as { steps?: unknown }).steps;
-        if (typeof stepsRaw !== 'object' || stepsRaw === null) return null;
-        const steps: BatchFlowState['steps'] = {};
-        for (const [stepId, stateRaw] of Object.entries(stepsRaw as Record<string, unknown>)) {
-            if (typeof stateRaw !== 'object' || stateRaw === null) continue;
-            const state = stateRaw as { done?: unknown; skipped?: unknown; at?: unknown };
-            const skipped = state.skipped === true;
-            const done = !skipped && state.done === true;
-            if (!done && !skipped) continue;
-            steps[stepId] = {
-                done,
-                ...(skipped ? { skipped: true } : {}),
-                ...(typeof state.at === 'number' ? { at: state.at } : {}),
-            };
-        }
-        // 批 22 / u68：最近一次打回记录（形状不对就当没有）
-        const rejectRaw = (raw as { reject?: unknown }).reject;
-        let reject: FlowRejectRecord | undefined;
-        if (typeof rejectRaw === 'object' && rejectRaw !== null) {
-            const rec = rejectRaw as Record<string, unknown>;
-            const at = typeof rec['at'] === 'number' ? rec['at'] : undefined;
-            const to = typeof rec['to'] === 'string' ? rec['to'] : '';
-            const from =
-                rec['from'] === null || typeof rec['from'] === 'string' ? (rec['from'] as string | null) : undefined;
-            if (at !== undefined && to !== '' && from !== undefined) {
-                const reason = typeof rec['reason'] === 'string' && rec['reason'] !== '' ? rec['reason'] : undefined;
-                const by = rec['by'] === 'human' || rec['by'] === 'bot' ? rec['by'] : undefined;
-                reject = {
-                    at,
-                    from,
-                    to,
-                    ...(reason === undefined ? {} : { reason }),
-                    ...(by === undefined ? {} : { by }),
-                };
-            }
-        }
-        return { steps, ...(reject === undefined ? {} : { reject }) };
-    };
-
     const readBatchRow = (row: Record<string, unknown>, statusOf: ReadonlyMap<string, RequirementStatus>): BatchRecord => {
         const requirements = parseBatchRequirements(row['requirements']);
         const closedAt = row['closed_at'] === null || row['closed_at'] === undefined ? null : Number(row['closed_at']);
+        const rawReason = row['closed_reason'];
+        const closedReason: BatchCloseReason | null =
+            rawReason === 'accept' || rawReason === 'cancel' ? rawReason : null;
         const createdAt = Number(row['created_at']);
-        const typeRaw = row['type'];
         return {
             taskId: String(row['task_id']),
             id: String(row['id']),
             title: String(row['title'] ?? ''),
-            type: typeof typeRaw === 'string' && typeRaw.trim() !== '' ? typeRaw.trim() : null,
-            flow: parseBatchFlow(row['flow']),
+            flow: parseBatchFlowState(row['flow']),
             requirements,
             plan: String(row['plan'] ?? ''),
             todos: parseRequirementTodos(row['todos']),
@@ -617,6 +576,7 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             createdAt,
             updatedAt: Number(row['updated_at'] ?? createdAt),
             closedAt,
+            closedReason,
         };
     };
 
@@ -668,20 +628,14 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
                 : normalizeRequirements(input.taskId, input.requirements);
         // 落库只记 closed_at（null = 开着）；展示态在读出时派生。改 closedAt = 收 / 恢复。
         const closedAt = input.closedAt !== undefined ? input.closedAt : previous?.closedAt ?? null;
-        const type =
-            input.type === undefined
-                ? previous?.type ?? null
-                : input.type === null
-                  ? null
-                  : input.type.trim() === ''
-                    ? null
-                    : input.type.trim();
+        // 收批原因：开着（closedAt=null）不记；恢复时不删原因（保持与 closedAt 同进同退）
+        const closedReason =
+            closedAt === null ? null : input.closedReason !== undefined ? input.closedReason : previous?.closedReason ?? null;
         const flow = input.flow === undefined ? previous?.flow ?? null : input.flow;
         const record: BatchRecord = {
             taskId: input.taskId,
             id,
             title: input.title ?? previous?.title ?? '',
-            type,
             flow,
             requirements,
             plan: input.plan ?? previous?.plan ?? '',
@@ -692,17 +646,17 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             createdAt: previous?.createdAt ?? input.createdAt ?? now,
             updatedAt: now,
             closedAt,
+            closedReason,
         };
         db.prepare(
-            'INSERT INTO work_batches (task_id, id, title, type, flow, requirements, plan, todos, git, notes, status, created_at, closed_at, updated_at) ' +
+            'INSERT INTO work_batches (task_id, id, title, flow, requirements, plan, todos, git, notes, status, created_at, closed_at, closed_reason, updated_at) ' +
                 'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
-                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, type=?, flow=?, requirements=?, plan=?, todos=?, ' +
-                'git=?, notes=?, status=?, closed_at=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, flow=?, requirements=?, plan=?, todos=?, ' +
+                'git=?, notes=?, status=?, closed_at=?, closed_reason=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
             record.title,
-            record.type,
             record.flow === null ? null : JSON.stringify(record.flow),
             JSON.stringify(record.requirements),
             record.plan,
@@ -712,9 +666,9 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             record.closedAt === null ? 'open' : 'closed',
             record.createdAt,
             record.closedAt,
+            record.closedReason,
             record.updatedAt,
             record.title,
-            record.type,
             record.flow === null ? null : JSON.stringify(record.flow),
             JSON.stringify(record.requirements),
             record.plan,
@@ -723,6 +677,7 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             JSON.stringify(record.notes),
             record.closedAt === null ? 'open' : 'closed',
             record.closedAt,
+            record.closedReason,
             record.updatedAt,
         );
         notifyLedger(input.taskId);
@@ -746,7 +701,7 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
     const acceptBatchRequirements = (
         taskId: string,
         batchId: string | undefined,
-        flows?: FlowsConfig | null,
+        flow?: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
     ): { batch: BatchRecord; closed: string[] } => {
         const batch = batchOrThrow(taskId, batchId);
         if (batch.status === 'closed') throw new Error(`批 ${batch.id} 已经收过了`);
@@ -769,20 +724,11 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
                     '——bot 标完成（status: done）后，人才能验收',
             );
         }
-        // 第三道闸（2026-12-23 批 22）：有 flow 的批必须 flow 步骤全 done 才能验收
-        const flowError = flowGateError(flows, batch);
+        // 第三道闸（批 24）：flow 侧要求 current === null（走完；不做的阶段用 skip 跳过）
+        const view = batchFlowView(flow?.catalog, flow?.taskFlowId ?? null, batch.flow);
+        const flowError = flowGateError(view);
         if (flowError !== undefined) {
-            throw new Error(`批 ${batch.id} ${flowError}——flow 步骤全 done 后才能验收`);
-        }
-        // 批 22 / u85：验收闸门不看末步（「末步人验收完成」不能把自己挡在闸门外）——
-        // 人点验收通过后，把没标完成的末步一并补勾，flow 收口。
-        const view = batchFlowView(flows, batch);
-        let acceptedFlow = batch.flow;
-        if (view.flow !== null && view.steps.length > 0) {
-            const lastStep = view.steps[view.steps.length - 1]!;
-            if (!lastStep.done && lastStep.skipped !== true) {
-                acceptedFlow = nextFlowState(batch.flow, lastStep.id, true, Date.now());
-            }
+            throw new Error(`批 ${batch.id} ${flowError}`);
         }
         const closed: string[] = [];
         for (const requirementId of batch.requirements) {
@@ -791,13 +737,81 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             writeRequirement({ ...requirement, status: 'closed' });
             closed.push(requirementId);
         }
-        const next = writeBatch({
-            taskId,
-            id: batch.id,
-            closedAt: Date.now(),
-            ...(acceptedFlow === batch.flow ? {} : { flow: acceptedFlow }),
-        });
+        const next = writeBatch({ taskId, id: batch.id, closedAt: Date.now(), closedReason: 'accept' });
         return { batch: next, closed };
+    };
+
+    // ── 执行事件（work_flow_events，批 24）：只追加历史，不作闸门 ──────────────
+
+    const appendFlowEvent = (event: FlowEventRecord): void => {
+        db.prepare(
+            'INSERT INTO work_flow_events (task_id, batch_id, at, kind, from_stage, to_stage, flow_id, "by", reason) VALUES (?,?,?,?,?,?,?,?,?)',
+        ).run(
+            event.taskId,
+            event.batchId,
+            event.at,
+            event.kind,
+            event.from,
+            event.to,
+            event.flowId,
+            event.by,
+            event.reason ?? null,
+        );
+    };
+
+    const readFlowEventRow = (row: Record<string, unknown>): FlowEventRecord => ({
+        taskId: String(row['task_id']),
+        batchId: String(row['batch_id']),
+        at: Number(row['at']),
+        kind: String(row['kind']) as FlowEventRecord['kind'],
+        from: row['from_stage'] === null ? null : String(row['from_stage']),
+        to: row['to_stage'] === null ? null : String(row['to_stage']),
+        flowId: String(row['flow_id']),
+        by: String(row['by']) as FlowEventRecord['by'],
+        ...(row['reason'] === null || row['reason'] === undefined ? {} : { reason: String(row['reason']) }),
+    });
+
+    const listFlowEvents = (taskId: string, batchId?: string): FlowEventRecord[] => {
+        const cols =
+            'SELECT task_id, batch_id, at, kind, from_stage, to_stage, flow_id, "by", reason FROM work_flow_events';
+        const rows = (
+            batchId === undefined
+                ? db.prepare(`${cols} WHERE task_id = ? ORDER BY at ASC, rowid ASC`).all(taskId)
+                : db.prepare(`${cols} WHERE task_id = ? AND batch_id = ? ORDER BY at ASC, rowid ASC`).all(taskId, batchId)
+        ) as Array<Record<string, unknown>>;
+        return rows.map(readFlowEventRow);
+    };
+
+    /**
+     * 阶段动作（批 24）：advance / skip / reject / assess —— 纯判据在 protocol.transitionFlow；
+     * 一次落库：改 `work_batches.flow = { current }` + 追加一条执行事件（只追加，不作闸门）。
+     */
+    const moveBatchFlow = (
+        taskId: string,
+        batchId: string,
+        action: FlowMove,
+        opts: { target?: string; reason?: string; by?: 'human' | 'bot' },
+        ctx: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
+    ): BatchRecord => {
+        const batch = batchOrThrow(taskId, batchId);
+        if (batch.status === 'closed') throw new Error(`批 ${batch.id} 已经收过了`);
+        const flowDef = flowById(ctx.catalog, ctx.taskFlowId ?? null);
+        if (flowDef === undefined) throw new Error(`批 ${batch.id} 没有 flow（任务未启用工作）——没有阶段可操作`);
+        const before = batchFlowView(ctx.catalog, ctx.taskFlowId, batch.flow);
+        const next = transitionFlow(flowDef, batch.flow, action, opts.target);
+        const updated = writeBatch({ taskId, id: batch.id, flow: { current: next } });
+        appendFlowEvent({
+            taskId,
+            batchId: batch.id,
+            at: Date.now(),
+            kind: action,
+            from: before.current,
+            to: next,
+            flowId: flowDef.id,
+            by: opts.by ?? 'human',
+            ...(opts.reason === undefined || opts.reason === '' ? {} : { reason: opts.reason }),
+        });
+        return updated;
     };
 
     /** 批内下一个修改要求号（`n1` / `n2`…）：号不回收，已收掉的也占着 */
@@ -902,6 +916,9 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         readBatch,
         writeBatch,
         acceptBatch: acceptBatchRequirements,
+        appendFlowEvent,
+        listFlowEvents,
+        moveBatchFlow,
         annotateBatchNote: annotateBatchNoteRow,
         replyBatchNote: replyBatchNoteRow,
         resolveBatchNote: resolveBatchNoteRow,
@@ -963,13 +980,19 @@ export interface TaskRecord {
     createdAt: number;
     /** 最后一次**内容变化**的时刻（启动时的重复保存不算） */
     updatedAt: number;
+    /** 工作流（批 24）：task 级统一；null = 普通需求态（默认工作态；有值 = 工作流态） */
+    flowId?: string | null;
+    /** 审批挡覆写（批 24 v3）：null = 跟随全局默认；'auto' 自动挡（agent 自行决定）| 'human' 人参与 */
+    approvalMode?: ApprovalMode | null;
 }
 
 /** 写任务：`number` / `createdAt` / `updatedAt` 缺省由 store 补（number 走 counters，永不回收） */
-export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt'> & {
+export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt' | 'flowId' | 'approvalMode'> & {
     number?: number;
     createdAt?: number;
     updatedAt?: number;
+    flowId?: string | null;
+    approvalMode?: ApprovalMode | null;
 };
 
 /**
@@ -984,9 +1007,14 @@ export interface ProjectRecord {
     /** 项目目录；任务新建时可继承，但不是外键关系 */
     dir: string | null;
     createdAt: number;
+    /** 工作规范（批 24 v3）：项目选一种，其下任务只能选该规范里的 flow；null = 用系统默认演示规范 */
+    workSpecId?: string | null;
 }
 
-export type ProjectInput = Omit<ProjectRecord, 'createdAt'> & { createdAt?: number };
+export type ProjectInput = Omit<ProjectRecord, 'createdAt' | 'workSpecId'> & {
+    createdAt?: number;
+    workSpecId?: string | null;
+};
 
 /** 一条实体关系（有向）：`from --kind--> to` */
 
@@ -1008,6 +1036,15 @@ export const TASK_STORE_TABLES: TaskStoreTables = {
 
 export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskStoreTables) {
     const dirColumn = tables.dirColumn ?? 'dir';
+    /** 旧库迁移途中表还没 ALTER 出新列（批 24：flow_id / work_form_id 在迁移 144 才加）→ 写语句去掉那一列 */
+    const hasColumn = (table: string, column: string): boolean => {
+        try {
+            const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>;
+            return cols.some((col) => col.name === column);
+        } catch {
+            return false;
+        }
+    };
     const allocateTaskNumber = (): number => {
         const row = db
             .prepare(
@@ -1030,6 +1067,10 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         pinnedAt: typeof row['pinned_at'] === 'number' ? (row['pinned_at'] as number) : null,
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
+        flowId: row['flow_id'] === null || row['flow_id'] === undefined ? null : String(row['flow_id']),
+        ...(row['approval_mode'] === 'auto' || row['approval_mode'] === 'human'
+            ? { approvalMode: row['approval_mode'] as ApprovalMode }
+            : {}),
     });
 
     const readProjectRow = (row: Record<string, unknown>): ProjectRecord => ({
@@ -1037,6 +1078,9 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         name: String(row['name']),
         dir: row[dirColumn] === null ? null : String(row[dirColumn]),
         createdAt: Number(row['created_at']),
+        ...(row['work_spec_id'] === null || row['work_spec_id'] === undefined
+            ? {}
+            : { workSpecId: String(row['work_spec_id']) }),
     });
 
     const readTask = (id: string): TaskRecord | undefined => {
@@ -1053,7 +1097,9 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         a.closedAt === b.closedAt &&
         // 置顶也算内容：不改这里的话，pin 落库后 `updatedAt` 不动（看着像没生效），
         // 而且启动重存时的「没变就不写」会把刚 pin 的那次静默跳过。
-        a.pinnedAt === b.pinnedAt;
+        a.pinnedAt === b.pinnedAt &&
+        (a.flowId ?? null) === (b.flowId ?? null) &&
+        (a.approvalMode ?? null) === (b.approvalMode ?? null);
 
     const writeTask = (task: TaskInput): TaskRecord => {
         // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
@@ -1088,6 +1134,8 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
             // 不归一的话 `sameTaskContent` 会把 undefined ≠ null 当成内容变化、白盖一次 updatedAt
             pinnedAt: task.pinnedAt ?? null,
             updatedAt: task.updatedAt ?? Date.now(),
+            flowId: task.flowId ?? null,
+            approvalMode: task.approvalMode ?? null,
         };
         // 启动时会把所有任务重存一遍：内容没变就不该盖「最后更新」、也不该重写文件
         const changed = previous === undefined || !sameTaskContent(previous, draft);
@@ -1097,24 +1145,67 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         deps.transaction(() => {
             // 同 writeProject：老库搬家期补一行身份（新库里没有那张表，直接跳过）
             deps.writeLegacyIdentity(task.id, 'task', createdAt);
-            db.prepare(
-                `INSERT INTO ${tables.tasks} (id, number, title, project_id, ${dirColumn}, status, closed_at, pinned_at, created_at, updated_at) ` +
-                    'VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
-                    `title=excluded.title, project_id=excluded.project_id, ` +
-                    `${dirColumn}=excluded.${dirColumn}, status=excluded.status, closed_at=excluded.closed_at, ` +
-                    'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at',
-            ).run(
-                task.id,
-                number,
-                task.title,
-                projectId,
-                task.dir ?? null,
-                task.status,
-                task.closedAt ?? null,
-                task.pinnedAt ?? null,
-                createdAt,
-                updatedAt,
-            );
+            if (hasColumn(tables.tasks, 'flow_id') && hasColumn(tables.tasks, 'approval_mode')) {
+                db.prepare(
+                    `INSERT INTO ${tables.tasks} (id, number, title, project_id, ${dirColumn}, status, closed_at, pinned_at, created_at, updated_at, flow_id, approval_mode) ` +
+                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                        `title=excluded.title, project_id=excluded.project_id, ` +
+                        `${dirColumn}=excluded.${dirColumn}, status=excluded.status, closed_at=excluded.closed_at, ` +
+                        'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at, flow_id=excluded.flow_id, approval_mode=excluded.approval_mode',
+                ).run(
+                    task.id,
+                    number,
+                    task.title,
+                    projectId,
+                    task.dir ?? null,
+                    task.status,
+                    task.closedAt ?? null,
+                    task.pinnedAt ?? null,
+                    createdAt,
+                    updatedAt,
+                    task.flowId ?? null,
+                    task.approvalMode ?? null,
+                );
+            } else if (hasColumn(tables.tasks, 'flow_id')) {
+                db.prepare(
+                    `INSERT INTO ${tables.tasks} (id, number, title, project_id, ${dirColumn}, status, closed_at, pinned_at, created_at, updated_at, flow_id) ` +
+                        'VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                        `title=excluded.title, project_id=excluded.project_id, ` +
+                        `${dirColumn}=excluded.${dirColumn}, status=excluded.status, closed_at=excluded.closed_at, ` +
+                        'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at, flow_id=excluded.flow_id',
+                ).run(
+                    task.id,
+                    number,
+                    task.title,
+                    projectId,
+                    task.dir ?? null,
+                    task.status,
+                    task.closedAt ?? null,
+                    task.pinnedAt ?? null,
+                    createdAt,
+                    updatedAt,
+                    task.flowId ?? null,
+                );
+            } else {
+                db.prepare(
+                    `INSERT INTO ${tables.tasks} (id, number, title, project_id, ${dirColumn}, status, closed_at, pinned_at, created_at, updated_at) ` +
+                        'VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                        `title=excluded.title, project_id=excluded.project_id, ` +
+                        `${dirColumn}=excluded.${dirColumn}, status=excluded.status, closed_at=excluded.closed_at, ` +
+                        'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at',
+                ).run(
+                    task.id,
+                    number,
+                    task.title,
+                    projectId,
+                    task.dir ?? null,
+                    task.status,
+                    task.closedAt ?? null,
+                    task.pinnedAt ?? null,
+                    createdAt,
+                    updatedAt,
+                );
+            }
         });
         return record;
     };
@@ -1128,12 +1219,19 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         deps.transaction(() => {
             // 老库的外键还指着 `entities`（093 才删它）—— 搬家期先补身份，新库里这句是空操作
             deps.writeLegacyIdentity(project.id, 'project', createdAt);
-            db.prepare(
-                `INSERT INTO ${tables.projects} (id, name, ${dirColumn}, created_at) VALUES (?,?,?,?) ` +
-                    `ON CONFLICT(id) DO UPDATE SET name=excluded.name, ${dirColumn}=excluded.${dirColumn}`,
-            ).run(project.id, project.name, project.dir ?? null, createdAt);
+            if (hasColumn(tables.projects, 'work_spec_id')) {
+                db.prepare(
+                    `INSERT INTO ${tables.projects} (id, name, ${dirColumn}, created_at, work_spec_id) VALUES (?,?,?,?,?) ` +
+                        `ON CONFLICT(id) DO UPDATE SET name=excluded.name, ${dirColumn}=excluded.${dirColumn}, work_spec_id=excluded.work_spec_id`,
+                ).run(project.id, project.name, project.dir ?? null, createdAt, project.workSpecId ?? null);
+            } else {
+                db.prepare(
+                    `INSERT INTO ${tables.projects} (id, name, ${dirColumn}, created_at) VALUES (?,?,?,?) ` +
+                        `ON CONFLICT(id) DO UPDATE SET name=excluded.name, ${dirColumn}=excluded.${dirColumn}`,
+                ).run(project.id, project.name, project.dir ?? null, createdAt);
+            }
         });
-        return { ...project, createdAt };
+        return { ...project, createdAt, ...(project.workSpecId == null ? {} : { workSpecId: project.workSpecId }) };
     };
 
 

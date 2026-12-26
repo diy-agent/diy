@@ -1,0 +1,28 @@
+{
+    "name": "@diy-agent/flow-loop",
+    "version": "0.1.0",
+    "private": true,
+    "description": "flow-loop（上层监督 / 恢复）：只读监督为主 + 事件/定时触发 + 去重抑制；停滞检测（blockedBy）/ 待评估与未收批通知 / 授权内自动挡 accept（重读 + CAS + 幂等）。不自动 advance/skip/reject/assess，不改 flow 语义",
+    "files": [
+        "src/"
+    ],
+    "type": "module",
+    "scripts": {
+        "test": "vitest run"
+    },
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "dependencies": {
+        "@diy-agent/protocol": "*"
+    },
+    "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

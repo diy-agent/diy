@@ -40,7 +40,6 @@ export const DOMAIN_PACKAGES = new Set([
     '@diy-agent/entity-runtime',
     '@diy-agent/work',
     '@diy-agent/kb',
-    '@diy-agent/orchestrator',
     '@diy-agent/agents-chain',
     // 2026-12-22：diy2 服务端拆包（apps/diy2 → pkgs.ts/app/diy2-*）—— 它们本来就是 app 的域侧服务端库
     // （直接值 import entity-runtime / kb）。登记成域包 = 自身 barrel 不判，且**别的包**的 barrel 不许拉它们。

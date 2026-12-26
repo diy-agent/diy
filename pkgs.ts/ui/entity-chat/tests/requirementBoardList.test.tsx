@@ -21,7 +21,9 @@ vi.mock('../src/useRequirementBoard', () => ({
     useRequirementBoard: () => ({
         board: board.value,
         error: null,
-        flowTypes: [],
+        advanceBatch: async () => true,
+        skipBatch: async () => true,
+        assessBatch: async () => true,
         setClosed: () => undefined,
         acceptBatch: async () => true,
         rejectBatch: async () => true,
@@ -262,8 +264,9 @@ describe('批次中心（2026-12-16）', () => {
                 onRemoveRequirement={async () => true}
                 onAccept={noop}
                 onReject={async () => true}
-                typeOptions={[]}
-                onChangeType={async () => true}
+                onAdvance={async () => true}
+                onSkip={async () => true}
+                onAssess={async () => true}
                 onClose={noop}
                 onRestore={noop}
                 onAnnotate={async () => true}
@@ -329,51 +332,29 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).not.toContain('## 小节');
     });
 
-    it('批次类型下拉（批 22 / u73）：有类型选项时批卡渲染类型 select；当前在第一步不打回', async () => {
+    it('批 24：批卡显示工作流名（无批次类型下拉）；首阶段有推进/跳过、不给打回', async () => {
         const flowView = {
-            type: { id: 'dev', name: '需求开发' },
             flow: { id: 'dev', name: '需求开发' },
+            spec: { id: 'default', name: '默认规范' },
             steps: [
-                { id: 'dev', title: '开发', done: false, at: null },
-                { id: 'verify', title: '自审', done: false, at: null },
+                { id: 'dev', title: '开发', state: 'current' as const },
+                { id: 'verify', title: '自审', state: 'pending' as const },
             ],
             current: 'dev',
+            assess: false,
             done: false,
             doneCount: 0,
             total: 2,
+            events: [],
         };
         board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
-        batches.value = [batchFull({ id: '1', type: 'dev', requirements: ['a'], status: 'in_progress', flowView })];
-        const { BatchCard } = await import('../src/components/BatchPanel');
-        const noop = (): void => undefined;
-        const html = renderToStaticMarkup(
-            <BatchCard
-                batch={batches.value[0]!}
-                requirements={[requirement('a', { number: 1, status: 'done' })]}
-                expanded={new Set()}
-                onToggleRequirement={noop}
-                editingRequirement={null}
-                onEditRequirement={noop}
-                onEndEdit={noop}
-                onSaveRequirement={async () => true}
-                onAccept={noop}
-                onReject={async () => true}
-                typeOptions={[
-                    { id: 'dev', name: '需求开发' },
-                    { id: 'chat', name: '普通聊天' },
-                ]}
-                onChangeType={async () => true}
-                onClose={noop}
-                onRestore={noop}
-                onAnnotate={async () => true}
-                onResolveNote={async () => true}
-                onRemoveNote={async () => true}
-                onSaveGit={async () => true}
-            />,
-        );
-        expect(html).toContain('aria-label="批次类型"');
-        expect(html).toContain('role="combobox"');
-        // 当前步是第一步（开发）→ 没有更早阶段可打回：不给打回按钮
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress', flowView })];
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
+        expect(html).toContain('需求开发');
+        expect(html).not.toContain('aria-label="批次类型"');
+        expect(html).toContain('>推进<');
+        expect(html).toContain('>跳过<');
+        // 当前阶段是第一步（开发）→ 没有更早阶段可打回：不给打回按钮
         expect(html).not.toContain('>打回<');
         batches.value = [];
     });
@@ -390,6 +371,7 @@ describe('批次中心（2026-12-16）', () => {
             done: false,
             doneCount: 1,
             total: 2,
+            events: [],
         };
         board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
         batches.value = [batchFull({ id: '1', type: 'dev', requirements: ['a'], status: 'in_progress', flowView })];
@@ -400,28 +382,36 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).not.toContain('○ 自审');
     });
 
-    it('打回（批 22 / u70 / u72）：只有当前步之前有阶段时才有「打回」入口 + 显示最近打回记录；已收的批没有', async () => {
+    it('打回（批 24）：只有当前阶段之前有阶段时才有「打回」入口；待评估给「评估」；已收的批没有', async () => {
         const flowView = {
-            type: { id: 'dev', name: '需求开发' },
             flow: { id: 'dev', name: '需求开发' },
+            spec: { id: 'default', name: '默认规范' },
             steps: [
-                { id: 'dev', title: '开发', hint: '按需求完成实现', done: true, at: 1 },
-                { id: 'verify', title: '自审', done: true, at: 2 },
-                { id: 'merge', title: '合入', done: false, at: null },
+                { id: 'dev', title: '开发', hint: '按需求完成实现', state: 'done' as const },
+                { id: 'verify', title: '自审', state: 'done' as const },
+                { id: 'merge', title: '合入', state: 'current' as const },
             ],
             current: 'merge',
+            assess: false,
             done: false,
             doneCount: 2,
             total: 3,
-            reject: { at: 1798000000000, from: null, to: 'dev', reason: '方向不对重做', by: 'bot' as const },
+            events: [],
         };
         board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress', flowView })];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('>打回<');
-        expect(html).toContain('data-flow-reject="dev"');
-        expect(html).toContain('上次打回（bot）：已完成 → 开发');
-        expect(html).toContain('方向不对重做');
+        expect(html).not.toContain('>评估<');
+
+        // 待评估：给「评估」按钮、不给推进/跳过/打回
+        const assessView = { ...flowView, current: '__assess__', assess: true, doneCount: 0, total: 3 };
+        board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress', flowView: assessView })];
+        const assessHtml = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
+        expect(assessHtml).toContain('>评估<');
+        expect(assessHtml).not.toContain('>打回<');
+        expect(assessHtml).not.toContain('>推进<');
 
         // 已收的批不显示打回入口
         const { BatchCard } = await import('../src/components/BatchPanel');
@@ -438,8 +428,9 @@ describe('批次中心（2026-12-16）', () => {
                 onSaveRequirement={async () => true}
                 onAccept={noop}
                 onReject={async () => true}
-                typeOptions={[]}
-                onChangeType={async () => true}
+                onAdvance={async () => true}
+                onSkip={async () => true}
+                onAssess={async () => true}
                 onClose={noop}
                 onRestore={noop}
                 onAnnotate={async () => true}
@@ -451,4 +442,3 @@ describe('批次中心（2026-12-16）', () => {
         expect(closedHtml).not.toContain('>打回<');
     });
 });
-

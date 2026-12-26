@@ -1,0 +1,21 @@
+{
+    "name": "@diy-agent/subagent-contracts",
+    "version": "0.1.0",
+    "private": true,
+    "description": "子 agent 基础设施的中立契约（类型 + 端口，纯类型/接口，不放运行时代码）：实现层 @diy-agent/subagent 与上层调用方都只依赖它（依赖倒置）；不含上层概念",
+    "files": [
+        "src/"
+    ],
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "devDependencies": {
+        "typescript": "^7.0.2"
+    }
+}

@@ -3,7 +3,6 @@
 export type {
     ChatClient,
     CompactEventInfo,
-    LoopModeView,
     CompactOutcome,
     SessionInfo,
     SessionStats,
@@ -113,8 +112,6 @@ export {
     type Chat,
     type Item,
     type JobNotice,
-    type LoopMode,
-    type LoopState,
     type ProgressStage,
     type Snapshot,
     type StreamEvent,

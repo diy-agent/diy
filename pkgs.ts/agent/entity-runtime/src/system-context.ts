@@ -119,11 +119,12 @@ export interface ChatContextOptions {
      * 不传 = 不投 `api` 节（测试 / 无 code 宿主的房间）。
      */
     readonly apiHelp?: () => readonly ApiHelpItem[] | undefined;
+    // 2026-12-25 用户裁：Loop 停用 —— `vars.loop` 不再注入（选项与 provider 已去；恢复时从 git 历史解回）。
     /**
-     * 对话模式开关（vars.loop）：mode = 普通 / Loop；enabled = 当前在循环轮里才为 true。
-     * 不传 = 不投 loop 节（测试 / 无 loop 宿主的房间）。
+     * 任务上下文扩展（上层贡献者，如委派的 parent / children）：合并进 `vars.task`。
+     * 不传 = 不注入任何扩展字段（与接入前逐字不变）。
      */
-    readonly loop?: () => { readonly mode: 'normal' | 'loop'; readonly enabled: boolean } | undefined;
+    readonly taskExtensions?: () => Record<string, unknown> | undefined;
 }
 
 /** 从 cwd 到 `$HOME`（含）的目录；cwd 不在 home 下时只取自己 */
@@ -327,7 +328,11 @@ function chatProvider(opts: ChatContextOptions): ContextProvider {
  *
  * 归属要由人 / 工具登记（见 `dirs`），而不是从目录名推。
  */
-function taskProvider(spec: ChatContextSpec, cwd: string): ContextProvider {
+function taskProvider(
+    spec: ChatContextSpec,
+    cwd: string,
+    extensions?: () => Record<string, unknown> | undefined,
+): ContextProvider {
     return {
         key: 'task',
         provide: () => {
@@ -348,6 +353,7 @@ function taskProvider(spec: ChatContextSpec, cwd: string): ContextProvider {
                 priority: str('priority'),
                 persona: str('persona'),
                 dir: str('dir') || cwd,
+                ...(extensions?.() ?? {}),
             };
         },
     };
@@ -481,19 +487,10 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         journalProvider(opts.journal),
         batchesProvider(opts.requirements),
         requirementsSummaryProvider(opts.requirements, opts.requirementsHint),
-        loopProvider(opts.loop),
         selfProvider(opts.self),
-        taskProvider(opts.spec, opts.cwd),
+        taskProvider(opts.spec, opts.cwd, opts.taskExtensions),
         ...(opts.mounts === undefined ? [] : [opts.mounts.provider]),
     ];
-}
-
-/** 对话模式开关（vars.loop）：loop_report 的调用门控，值随模式 / 循环轮变化 */
-function loopProvider(get?: ChatContextOptions['loop']): ContextProvider {
-    return {
-        key: 'loop',
-        provide: () => get?.(),
-    };
 }
 
 /** 普通对象判定（这里只关心「能不能按 key 迭代」，与 zod 的口径无关） */

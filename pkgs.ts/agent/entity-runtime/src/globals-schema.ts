@@ -117,6 +117,23 @@ export const AssembleGlobalsSchema = z.object({
             // TASK_HEAD_FIELDS 派生（##322 review R3）—— 三处手抄必漏一处。它们是任务文件
             // frontmatter 的同一份；空串 = 文件头里没有这个键。
             ...TASK_HEAD_SHAPE,
+            // 委派父子上下文（批 25 / P0-2）：`parent` 仍是字符串（老读法兼容），结构化信息另放
+            parentBatch: z.string().nullable().optional().describe('父批 id（委派子任务才有）'),
+            parentRequirement: z.string().nullable().optional().describe('父需求 id（委派子任务才有）'),
+            delegationId: z.string().optional().describe('委派记录 id（子侧）'),
+            attempt: z.number().optional().describe('第几次执行尝试'),
+            children: z
+                .array(
+                    z.object({
+                        taskId: z.string(),
+                        batchId: z.string().nullable(),
+                        requirementId: z.string().nullable(),
+                        status: z.string(),
+                        attempt: z.number(),
+                    }),
+                )
+                .optional()
+                .describe('直接子委派摘要'),
             dir: z.string().describe('任务目录'),
         })
         .optional()
@@ -363,24 +380,8 @@ export const AssembleGlobalsSchema = z.object({
         })
         .optional()
         .describe('需求账本汇总（counts + hint）；全量需求在 batches 里。空账本且无 hint 则整节缺席'),
-    /**
-     * **对话模式开关**（2026-12-19）：普通对话 / Loop 模式。
-     *
-     * `loop_report` 工具**常驻工具表**（不随模式增删，否则工具指纹变了会触发自动换段压缩），
-     * 能不能调用看这里：`enabled: true`（当前在循环轮里）才允许，`false` 调用会报错。
-     */
-    loop: z
-        .object({
-            mode: z.enum(['normal', 'loop']).describe('房间对话模式：normal = 普通对话；loop = Loop 模式（自主循环）'),
-            enabled: z
-                .boolean()
-                .describe('开关：true = 当前在循环轮里，允许调用 loop_report；false = 不允许（调用会报错）'),
-        })
-        .optional()
-        .describe(
-            '对话模式（普通 / Loop）：loop_report 的调用开关。loop_report 工具常驻（不随模式增删，避免触发压缩）；' +
-                '只有 enabled=true 才允许调用，false 调用会报错',
-        ),
+    // 2026-12-25 用户裁：Loop 停用 —— `vars.loop` 不再注入（schema 里也不留这个字段的描述，
+    // 否则上下文 help 还会指导模型「看 vars.loop.enabled 调 loop_report」）。恢复 loop 时从 git 历史解回。
     chat: z
         .object({
             members: z

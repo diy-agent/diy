@@ -39,6 +39,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'context-compactions': 'd2333a5585c9768e', /* 140-context-compactions.ts */
     'context-state': 'd8cd0f1eb302ee8c', /* 126-context-state.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
+    'delegations': '0456a62dd5a7bc18', /* 145-delegations.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
     'deliveries-into-events': 'ef3604028e57c45b', /* 072-deliveries-into-events.ts */
     'delivery-states': '5c039d23214a4bc9', /* 025-delivery-states.ts */
@@ -113,6 +114,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'table-prefix': 'ab23bbbeef065edd', /* 116-table-prefix.ts */
     'target-recipients': '33f19741579d49a3', /* 115-target-recipients.ts */
     'task-dir-rename': '3330d95ab690399e', /* 137-task-dir.ts */
+    'task-flow': '05d4b3dee50c8b3f', /* 144-task-flow.ts */
     'task-project-required': 'ca495e1f4c00a247', /* 060-task-project-required.ts */
     'task-status-two-states': '82f0a40a8f7332d5', /* 061-task-status-two-states.ts */
     'task-units-kind': 'e697d0ea1d3cfc9d', /* 018-task-units-kind.ts */

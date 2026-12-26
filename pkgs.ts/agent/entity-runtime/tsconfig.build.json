@@ -30,7 +30,6 @@
     { "path": "../../core/migration/tsconfig.build.json" },
     { "path": "../../model/catalog/tsconfig.build.json" },
     { "path": "../../model/runtime/tsconfig.build.json" },
-    { "path": "../orchestrator/tsconfig.build.json" },
     { "path": "../protocol/tsconfig.build.json" },
     { "path": "../skills/tsconfig.build.json" },
     { "path": "../../core/sqlite/tsconfig.build.json" },

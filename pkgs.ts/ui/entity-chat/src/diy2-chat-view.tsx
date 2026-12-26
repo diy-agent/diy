@@ -11,7 +11,6 @@ import {
     botDisplayName,
     buildTimeline,
     type AttachmentRef,
-    type LoopModeView,
     type MentionCandidate,
 } from '@diy-agent/chat-core';
 import {
@@ -23,7 +22,6 @@ import {
 
 import { AskCard } from './components/AskCard';
 import { ChatStatusBar } from './components/ChatStatusBar';
-import { LoopModeChip } from './components/LoopModeChip';
 
 import { ErrorBar } from './components/ErrorBar';
 import { ErrorCard, ORIGIN_LABEL } from './components/ErrorCard';
@@ -144,20 +142,6 @@ export function Diy2ChatView({
     const queued = useQueuedOf(chatId);
     const conversation = useConversationOf(chatId);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
-    // Loop 工作模式清单（内置 + 自定义）：底栏模式菜单列它们；菜单打开时重拉（设置页改完立即看见）
-    const [loopModes, setLoopModes] = React.useState<readonly LoopModeView[] | undefined>(undefined);
-    const reloadLoopModes = React.useCallback((): void => {
-        const api = diy2.loopModes;
-        if (api === undefined) return;
-        void api.list().then(
-            (back) => setLoopModes(back.modes),
-            () => undefined,
-        );
-    }, []);
-    React.useEffect(() => {
-        reloadLoopModes();
-    }, [chatId, reloadLoopModes]);
-
     const providers = useProviders();
     const bots = useBots();
     const chatViewPorts = React.useMemo<ChatViewPorts>(() => {
@@ -328,17 +312,6 @@ export function Diy2ChatView({
         ...(closed
             ? { disabled: true, disabledReason: '任务已关闭，不能再发送消息（在侧栏任务行上点「重新打开」可恢复）' }
             : {}),
-        // 「对话模式」chip（u65 起收在输入框「+」菜单里）：状态真源在服务端（state.loop），这里只画状态、发切换意图
-        modeChip: (
-            <LoopModeChip
-                value={state.loop}
-                {...(loopModes === undefined ? {} : { modes: loopModes })}
-                onOpen={reloadLoopModes}
-                onChange={(mode, policyId) => {
-                    void conversation.setLoopMode(mode, policyId).catch(() => undefined);
-                }}
-            />
-        ),
         ...(composerExtras === undefined ? {} : { extras: composerExtras }),
         draft,
         skills,
