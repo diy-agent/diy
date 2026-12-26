@@ -88,7 +88,7 @@ export interface DelegateInput {
     prompt: string;
     label?: string;
     name?: string;
-    /** 子自动开工（设子房间 loop 模式 + 投首条消息）；缺省 true */
+    /** 子自动开工（投首条消息叫醒子）；缺省 true */
     autoStart?: boolean;
     meta?: Readonly<Record<string, unknown>>;
 }

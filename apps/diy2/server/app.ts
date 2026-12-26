@@ -5211,8 +5211,8 @@ export async function createDiy2App(opts: {
                 },
             },
             /**
-             * Loop 工作模式（设置 → Loop 模式 页）：两个内置（open / dev-review，只读）+ 自定义模式（`<home>/loop-modes.json`）。
-             * 写盘之后同步进程内策略表（只动命中的那条，房间无需重建）。
+             * 工作流 + 工作规范（全局配置 `<home>/flow/`）：列 / 存删规范 / 存 flow / 归档 / 源码 / 审批挡。
+             * 写盘之后同步进程内配置（房间无需重建）。
              */
             flows: {
                 list: async () => flowsConfig,
