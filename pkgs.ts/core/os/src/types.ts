@@ -15,11 +15,27 @@ import type { ConnectionInfo } from './process-health.js';
 /**
  * 一次 shell 能力探测的结果（bash / pwsh 是**两种能力**，语法与退出码语义都不同）。
  *
- * 形状的真源在 `@diy-agent/tools`（##515 搬包：工具层要按它选工具名与拼命令）——
- * 这里只重导出，别在本文件再写一份（两份结构一漂，探测与执行就对不上）。
+ * 形状的真源在这里（2026-12-27：探测跟平台走，搬进 os；`@diy-agent/tools` 从 os 取类型，
+ * 两边不再各写一份 —— 两份结构一漂，探测与执行就对不上）。
  */
-import type { ShellSpec } from '@diy-agent/tools';
-export type { ShellSpec };
+export interface ShellSpec {
+    /** 能力种类：决定工具名（`bash` / `pwsh`）与命令拼装方式 */
+    kind: 'bash' | 'pwsh';
+    /** 可执行文件路径 */
+    file: string;
+    /** 给人看的名字（错误文案里用） */
+    label: string;
+    /** 本平台确实没找到这个能力 */
+    missing: boolean;
+    /** 找过哪些位置（`missing` 时写进错误文案） */
+    tried: string[];
+}
+
+/** 一次命令拼装的形状（shell 调用 / 打开 URL 共用：command + args） */
+export interface Invocation {
+    file: string;
+    args: string[];
+}
 
 /** 进程表的一行（策略层归一化后的形状；列名不带任何 ps 痕迹）。 */
 export interface ProcessRow {
@@ -121,6 +137,10 @@ export interface OsCapabilities {
      * 业务 / 壳按它判断（`os.caps.windowPlacement`），不读平台名。
      */
     readonly windowPlacement: WindowPlacementCapability;
+    /** 系统自带 `sips` 图片缩放工具（macOS）：不可用就跳至其它路径（sharp 等） */
+    readonly sips: boolean;
+    /** 系统任务/服务走 launchd（macOS）：`launchctl` 可查本机 job */
+    readonly launchd: boolean;
 }
 
 /** 一次进程现场采集（**观测类**，不是机制；R2 修订后允许在 L2 出现）。 */
@@ -199,4 +219,14 @@ export interface OsStrategy {
     // ── 系统能力（非进程意图，但需要平台实现）──
     gpu(): GpuInfo;
     focusProcess(pid: number): boolean;
+    /**
+     * 打开 URL 的系统命令（macOS `open` / Windows `cmd /c start` / Linux `xdg-open`）。
+     * 平台差异只在这里；调用方（`diy2 web` 等）只管 spawn。
+     */
+    openUrlCommand(target: string): { command: string; args: string[] };
+    /**
+     * 打开目录（文件管理器）的系统命令
+     *（macOS `open` / Windows `explorer.exe` / Linux `xdg-open`）。
+     */
+    openDirCommand(dir: string): { command: string; args: string[] };
 }

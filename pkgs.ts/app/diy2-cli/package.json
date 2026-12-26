@@ -24,6 +24,7 @@
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/kb": "*",
         "@diy-agent/model-catalog": "*",
+        "@diy-agent/os": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/sqlite": "*",

@@ -22,6 +22,7 @@
     { "path": "../../agent/entity-runtime/tsconfig.build.json" },
     { "path": "../../core/kb/tsconfig.build.json" },
     { "path": "../../model/catalog/tsconfig.build.json" },
+    { "path": "../../core/os/tsconfig.build.json" },
     { "path": "../../agent/protocol/tsconfig.build.json" },
     { "path": "../../core/rpc/tsconfig.build.json" },
     { "path": "../../core/sqlite/tsconfig.build.json" },

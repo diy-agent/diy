@@ -250,13 +250,13 @@ export function parseCimRows(stdout: string, now: number): ProcessRow[] {
 }
 
 /**
- * Windows 的 shell 能力探测 — **实现已搬到 `@diy-agent/tools`**（##515 第 2 步：bot / CLI 这类
- * 没有 os 策略层的宿主也要探测，候选清单只能有一份）。这里原样重导出，单测 import 路径不变。
+ * Windows 的 shell 能力探测在 `./shell-detect.ts`（2026-12-27 从 `@diy-agent/tools` 搬回 os：
+ * 探测要看平台与安装位置，平台差异只住 os 策略层）。这里原样重导出，单测 import 路径不变。
  *
  * 候选顺序（R6/R7）：`DIY_SHELL` → Git Bash 已知位置 → `pwsh.exe` → `powershell.exe`；
  * **bash 缺席不是错误** —— 有 pwsh 就够用；两者都有时都返回（工具面并存）。
  */
-import { discoverShellSpecs, pwshCandidates, winShellCandidates } from '@diy-agent/tools';
+import { discoverShellSpecs, pwshCandidates, winShellCandidates } from './shell-detect.js';
 export { discoverShellSpecs, pwshCandidates, winShellCandidates as shellCandidates };
 
 /** 「这是观测工具自己」：两种取数方式（wmic 优先 / CIM 回退）各自会出现在自己的快照里。 */
@@ -312,10 +312,21 @@ export function createWin32Os(deps: Win32Deps): OsStrategy {
             orphanRecovery: 'lineage',
             // Windows：有扩展桌面可投副屏（无随航语义），但窗口只属当前虚拟桌面
             windowPlacement: { multiDisplay: true, sidecarDisplay: false, virtualDesktopScoped: true },
+            // Windows 无 sips / 无 launchd（服务走 SCM / 计划任务）
+            sips: false,
+            launchd: false,
         },
 
         resolveShells(): ShellSpec[] {
             return discoverShellSpecs(deps.env, deps.exists);
+        },
+
+        openUrlCommand(target: string) {
+            return { command: 'cmd', args: ['/c', 'start', '', target] };
+        },
+
+        openDirCommand(dir: string) {
+            return { command: 'explorer.exe', args: [dir] };
         },
 
         async ownProcesses(query) {

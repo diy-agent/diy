@@ -61,21 +61,21 @@ describe('waitForInstance', () => {
 
 describe('CDP env 解析（只有设了 env 才开）', () => {
     it('没给 env 名 / env 未设 → 不开', () => {
-        expect(cdpConfigFromEnv({}, 'XX_CDP_PORT')).toEqual({ enabled: false, flagPort: '', explicitPort: null });
-        expect(cdpConfigFromEnv({ XX_CDP_PORT: '9222' }, undefined).enabled).toBe(false);
+        expect(cdpConfigFromEnv({}, 'APP_CDP_PORT')).toEqual({ enabled: false, flagPort: '', explicitPort: null });
+        expect(cdpConfigFromEnv({ APP_CDP_PORT: '9222' }, undefined).enabled).toBe(false);
     });
 
     it('空串 / 0 → 端口 0（Chromium 挑，之后从 DevToolsActivePort 回填）', () => {
-        expect(cdpConfigFromEnv({ XX_CDP_PORT: '' }, 'XX_CDP_PORT')).toEqual({
+        expect(cdpConfigFromEnv({ APP_CDP_PORT: '' }, 'APP_CDP_PORT')).toEqual({
             enabled: true,
             flagPort: '0',
             explicitPort: null,
         });
-        expect(cdpConfigFromEnv({ XX_CDP_PORT: '0' }, 'XX_CDP_PORT').explicitPort).toBeNull();
+        expect(cdpConfigFromEnv({ APP_CDP_PORT: '0' }, 'APP_CDP_PORT').explicitPort).toBeNull();
     });
 
     it('显式端口 → 用该端口', () => {
-        expect(cdpConfigFromEnv({ XX_CDP_PORT: '9222' }, 'XX_CDP_PORT')).toEqual({
+        expect(cdpConfigFromEnv({ APP_CDP_PORT: '9222' }, 'APP_CDP_PORT')).toEqual({
             enabled: true,
             flagPort: '9222',
             explicitPort: 9222,
@@ -83,8 +83,8 @@ describe('CDP env 解析（只有设了 env 才开）', () => {
     });
 
     it('非法值 → 不开', () => {
-        expect(cdpConfigFromEnv({ XX_CDP_PORT: 'abc' }, 'XX_CDP_PORT').enabled).toBe(false);
-        expect(cdpConfigFromEnv({ XX_CDP_PORT: '70000' }, 'XX_CDP_PORT').enabled).toBe(false);
+        expect(cdpConfigFromEnv({ APP_CDP_PORT: 'abc' }, 'APP_CDP_PORT').enabled).toBe(false);
+        expect(cdpConfigFromEnv({ APP_CDP_PORT: '70000' }, 'APP_CDP_PORT').enabled).toBe(false);
     });
 });
 
@@ -122,7 +122,7 @@ describe('windowDefaultsFor', () => {
             minHeight: 600,
             backgroundColor: '#ffffff',
         });
-        expect(windowDefaultsFor('xx', { title: 'xx — 工具', width: 1440 }).title).toBe('xx — 工具');
+        expect(windowDefaultsFor('demo', { title: 'demo — 工具', width: 1440 }).title).toBe('demo — 工具');
     });
 });
 

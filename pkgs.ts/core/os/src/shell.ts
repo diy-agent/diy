@@ -3,15 +3,12 @@
 // 探测本身在策略里（POSIX 固定 /bin/bash；Windows 试 Git Bash → pwsh → powershell）。
 // 这里只缓存一次 —— shell 路径不会变。
 //
-// 命令拼装（`buildInvocation`）与工具名（`shellToolName`）已搬到 `@diy-agent/tools`（##515 第 1 步）：
-// 那是工具语义，任何宿主（bot / diy-app）都该用同一份。本文件只留"看平台/看安装位置"的那一半，
-// 并原样再导出，免得调用方各记一套 import。
+// 命令拼装（`buildInvocation`）与工具名（`shellToolName`）在 `@diy-agent/tools`（##515 第 1 步）：
+// 那是工具语义，任何宿主都该用同一份。本文件只留“本机有哪些 shell”的缓存 +
+// `@diy-agent/os` 的探测入口（2026-12-27：探测从 tools 上移到这里，平台差异只在 os）。
 
 import { os } from './index.js';
 import type { ShellSpec } from './types.js';
-
-export { buildInvocation, noShellHint, shellToolName } from '@diy-agent/tools';
-export type { Invocation } from '@diy-agent/tools';
 
 let cached: ShellSpec[] | undefined;
 

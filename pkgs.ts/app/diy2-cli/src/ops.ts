@@ -15,6 +15,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import { z } from 'zod';
+import { os } from '@diy-agent/os';
 import { RpcSchema } from '@diy-agent/rpc';
 
 import { footprintOf, healthLine, healthOf, type HealthReport } from '@diy-agent/diy2-observability';
@@ -59,7 +60,7 @@ export function suspectsFromLaunchctl(text: string): string[] {
  * 而漏掉的恰恰是最像「事故里那条」的用法。`system` 域要 root，这里不碰。
  */
 export async function listLaunchdSuspects(): Promise<LaunchdSuspect[]> {
-    if (process.platform !== 'darwin') return [];
+    if (!os.caps.launchd) return [];
     const uid = process.getuid?.() ?? 0;
     const out: LaunchdSuspect[] = [];
     for (const domain of [`gui/${String(uid)}`, `user/${String(uid)}`]) {

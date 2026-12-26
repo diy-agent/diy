@@ -1,17 +1,17 @@
-// @diy-agent/tools/src/shell/detect.ts — shell 能力的**探测**（候选清单的真源）
+// shell-detect.ts —— shell 能力的**探测**（候选清单的真源）
 //
-// 为什么在包里（##515 第 2 步）：bot / CLI 这类宿主**没有 os 策略层**，但同样需要「本机有哪些
-// shell 能力」。探测逻辑原先在 `apps/diy-app/src/main/os/win32.ts`（`discoverShellSpecs` 等），
-// 搬到这里做**唯一真源** —— diy-app 改为从这里 import + 重导出（单测 import 路径不变），
-// 别在两处各写一份候选清单（两份必然漂）。
+// 为什么在 os 包里（2026-12-27 从 `@diy-agent/tools` 上移）：探测要看平台与安装位置 —— 那是
+// OS 策略的事（全仓只有 os 策略层可以读平台，机器护栏见 scripts/check-os-boundary.mjs）。
+// `@diy-agent/tools` 只留代码拼装 / 执行器 / 工具定义，并把这里的函数从 os 重导出（出口不变）。
 //
-// 边界：本文件只做「看平台 / 看安装位置」这一件事（`process.platform` / `existsSync` /
-// `DIY_SHELL`），不跑进程、不拼命令 —— 命令拼装在 spec.ts，执行在 run.ts。
-// `diy-app` 侧仍遵守它的 R 规则：那边只调 `os.*`，不直接看平台（见 os/README.md）。
+// 边界：本文件只做「看平台 / 看安装位置」这一件事（平台事实取自 `hostPlatform` / `existsSync` /
+// `DIY_SHELL`），不跑进程、不拼命令 —— 命令拼装在 tools 的 spec.ts，执行在 run.ts。
 
 import { existsSync } from 'node:fs';
 import { win32 as winPath } from 'node:path';
-import type { ShellSpec } from './spec.js';
+
+import { hostPlatform } from './os-instance.js';
+import type { ShellSpec } from './types.js';
 
 /** 按可执行文件名判定能力种类（bash/sh vs pwsh/powershell）。 */
 function shellKindOf(file: string): 'bash' | 'pwsh' {
@@ -100,8 +100,8 @@ export function discoverShellSpecs(env: NodeJS.ProcessEnv, exists: (p: string) =
 /**
  * POSIX 的 shell 能力（`DIY_SHELL` 覆盖 → `/bin/bash`）。
  *
- * 与 diy-app 的 posix 策略同口径：`/bin/bash` 一定存在（macOS / Linux 都是），
- * 所以不做存在性检查 —— 真缺了会在 spawn 时报「命令未能启动」（③ 档），比这里猜更诚实。
+ * `/bin/bash` 一定存在（macOS / Linux 都是），所以不做存在性检查 ——
+ * 真缺了会在 spawn 时报「命令未能启动」（③ 档），比这里猜更诚实。
  */
 export function posixShellSpecs(env: NodeJS.ProcessEnv = process.env): ShellSpec[] {
     const diy = (env['DIY_SHELL'] ?? '').trim();
@@ -117,11 +117,11 @@ export interface DetectDeps {
 }
 
 /**
- * 本机可用的 shell 能力（首选在前）。**没有 os 策略层的宿主**（bot / CLI）用它；
- * diy-app 走自己的 `os.resolveShells()`（那边还要考虑 caps 与策略覆盖）。
+ * 本机可用的 shell 能力（首选在前）。宿主没有自己的 `os` 策略层（bot / CLI / 单测）时用它；
+ * 有策略层的宿主直接走 `os.resolveShells()`（策略覆盖 / caps 都在那边）。
  */
 export function detectShells(deps: DetectDeps = {}): ShellSpec[] {
-    const platform = deps.platform ?? process.platform;
+    const platform = deps.platform ?? hostPlatform;
     const env = deps.env ?? process.env;
     if (platform !== 'win32') return posixShellSpecs(env);
     return discoverShellSpecs(env, deps.exists ?? existsSync);

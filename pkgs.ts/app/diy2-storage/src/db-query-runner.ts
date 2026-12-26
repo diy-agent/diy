@@ -25,6 +25,8 @@ import { join } from 'node:path';
 
 import Tinypool from 'tinypool';
 
+import { nodeChildEnv } from '@diy-agent/os';
+
 import { DB_QUERY_ENV } from './db-query-env';
 import type { DbQueryInput, DbQueryResult } from './db-read';
 
@@ -68,8 +70,8 @@ function workerEnv(dbPath: string, timeoutMs: number): Record<string, string> {
     env[DB_QUERY_ENV.dbPath] = dbPath;
     env[DB_QUERY_ENV.timeoutMs] = String(timeoutMs);
     env[DB_QUERY_ENV.parentPid] = String(process.pid);
-    if (process.versions.electron !== undefined) env['ELECTRON_RUN_AS_NODE'] = '1';
-    return env;
+    // Electron 里 fork 的 Node 子进程要带 ELECTRON_RUN_AS_NODE=1（环境事实在 @diy-agent/os）
+    return nodeChildEnv(env);
 }
 
 /**

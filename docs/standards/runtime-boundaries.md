@@ -51,22 +51,30 @@
 
 **怎么查**：`./sha.sh standards await-required`（`--list` 只列、`--self-test` 自检）。
 
-## os-boundary：系统假设只许住一处
+## os-boundary：平台事实只许住在 `@diy-agent/os` 策略层
 
-> ⚠️ 已退役（2026-12-14 随 diy-app 删除）：判据对象与检查脚本均已移除，本节仅存档。
+**判据**：`pkgs.ts/**` 与 `apps/**` 的源码（不含测试、依赖/产物目录）的**代码区**出现平台/运行环境事实读取即违反：
+`process.platform` · `process.arch` · `process.versions.electron` · `os.platform()` · `os.arch()` · `os.type()` ·
+`import { platform | arch | type } from 'node:os'`。注释与字符串内容不参与匹配（历史说明是合法引用；模板 `${}` 里的代码仍算）。
 
-**判据**：`apps/diy-app/src/main`（不含 `os/`）里出现 `process.platform` / `win32` / `darwin` / `wmic` /
-`taskkill` / `tasklist` / `powershell` / `osascript` / `system_profiler` / `Get-CimInstance` / `/bin/bash` /
-`bash.exe` 即违反。注释与字符串不参与匹配（历史说明是合法引用）。
+**豁免**：`pkgs.ts/core/os/`（策略层；唯一读 `process.platform` 的是 `os-instance.ts`）· 测试（`tests/` /
+`__tests__/` / `*.test.*` / `*.spec.*`）· `scripts/` 构建工具（不在扫描范围）。
+浏览器端的 `navigator.platform` 不算：renderer 没有 OS 策略层，属浏览器特性检测。
 
-**为什么**：平台判断散在十处时，「Windows 上为什么不对」要读十个文件才知道从哪分叉。住进 `src/main/os/**` 之后，
-其余代码走 `os.*` + `caps`，跨平台行为只有一处可推导。
+**为什么**：平台判断散在多处时，「Windows 上为什么不对」要读十个文件才知道从哪分叉，
+而且每个判断都是一个要单独测的平台分支。住进 `@diy-agent/os` 策略层之后，其余代码按能力位/
+策略 API 降级（`os.caps.*` · `os.resolveShells()` · `os.openUrlCommand()` …），跨平台行为只有一处可推导。
+（2026-12-14 旧版随 diy-app 删除而退役；2026-12-27 以全仓 `pkgs.ts`/`apps` 为扫描对象重启。）
 
-**正例**：`import { os, caps } from './os'` 之后按能力分支。
-**反例**：业务代码里 `process.platform === 'darwin' ? 'open' : 'start'`。
-**逃生口**：`// os-boundary-ok: <非空理由>`。
+**正例**：`import { os } from '@diy-agent/os'` 之后按 `os.caps.keepRunningOnWindowClose` /
+`os.caps.sips` / `os.caps.launchd` / `os.caps.windowPlacement` 等能力位分支；平台命令由策略给
+（`os.openUrlCommand(target)` / `os.openDirCommand(dir)`）；子进程环境走 `nodeChildEnv(env)`
+（Electron 里 fork 的 Node 子进程要带 `ELECTRON_RUN_AS_NODE=1`）。
+**反例**：业务代码里 `process.platform === 'darwin' ? 'open' : 'x'`；`import { platform } from 'node:os'`；
+`process.versions.electron ? { ...env, ELECTRON_RUN_AS_NODE: '1' } : env`。
+**逃生口**：`// os-boundary-ok: <非空理由>`（本行或上一行）。
 
-**怎么查**：已退役（检查脚本已删，无命令）。
+**怎么查**：`./sha.sh standards os-boundary`（`--list` 只列、`--self-test` 自检）。
 
 ## renderer-boundary：renderer 的 import 图里不许有 node / electron
 

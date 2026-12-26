@@ -19,6 +19,7 @@
         "test": "vitest run"
     },
     "dependencies": {
+        "@diy-agent/os": "*",
         "tinypool": "^2.1.0"
     },
     "devDependencies": {

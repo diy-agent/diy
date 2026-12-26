@@ -229,10 +229,22 @@ export function createPosixOs(deps: PosixDeps): OsStrategy {
             windowPlacement: mac
                 ? { multiDisplay: true, sidecarDisplay: true, virtualDesktopScoped: false }
                 : { multiDisplay: false, sidecarDisplay: false, virtualDesktopScoped: false },
+            // macOS 带 sips 图片缩放 / launchd 服务管理；Linux 都没有
+            sips: mac,
+            launchd: mac,
         },
 
         resolveShells(): ShellSpec[] {
             return [{ kind: 'bash', file: '/bin/bash', label: '/bin/bash', missing: false, tried: ['/bin/bash'] }];
+        },
+
+        openUrlCommand(target: string) {
+            // macOS 用 open；其它 POSIX 用 xdg-open
+            return mac ? { command: 'open', args: [target] } : { command: 'xdg-open', args: [target] };
+        },
+
+        openDirCommand(dir: string) {
+            return mac ? { command: 'open', args: [dir] } : { command: 'xdg-open', args: [dir] };
         },
 
         async ownProcesses(query) {

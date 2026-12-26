@@ -167,6 +167,20 @@ describe('createWin32Os —— 意图级接口', () => {
             gracefulSignals: false,
             orphanRecovery: 'lineage',
             windowPlacement: { multiDisplay: true, sidecarDisplay: false, virtualDesktopScoped: true },
+            sips: false,
+            launchd: false,
+        });
+    });
+
+    it('openUrlCommand / openDirCommand：Windows → cmd /c start "" URL；explorer.exe <dir>', () => {
+        const os = createWin32Os(deps({}));
+        expect(os.openUrlCommand('http://127.0.0.1:5192')).toEqual({
+            command: 'cmd',
+            args: ['/c', 'start', '', 'http://127.0.0.1:5192'],
+        });
+        expect(os.openDirCommand('C:\\tmp\\demo')).toEqual({
+            command: 'explorer.exe',
+            args: ['C:\\tmp\\demo'],
         });
     });
 

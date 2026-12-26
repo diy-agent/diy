@@ -25,6 +25,7 @@ import { generateText, tool } from 'ai';
 import { z } from 'zod';
 
 import type { ReadImageOptions, VisionReadInput, VisionReadResult } from '@diy-agent/agent-tools-contracts';
+import { os } from '@diy-agent/os';
 
 
 import {
@@ -122,8 +123,8 @@ async function resizeForVision(
     const landscape = size.width >= size.height;
     const out = join(dir, 'image.png');
 
-    // ① macOS sips
-    if (process.platform === 'darwin') {
+    // ① macOS sips（能力位说系统带这个工具；不可用就跳至② sharp）
+    if (os.caps.sips) {
         try {
             await execFileAsync('sips', ['-Z', String(MAX_VISION_EDGE), path, '--out', out], { timeout: 5_000 });
             const bytes = await readResized(out);

@@ -55,6 +55,7 @@
         "@diy-agent/jobs": "*",
         "@diy-agent/llm-provider": "*",
         "@diy-agent/model-runtime": "*",
+        "@diy-agent/os": "*",
         "@diy-agent/tools": "*",
         "ai": "^7.0.173",
         "zod": "^4.4.3"

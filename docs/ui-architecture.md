@@ -129,12 +129,12 @@
 
 | 项 | 状态 |
 |---|---|
-| 公共三包（ui-shadcn / workbench-shell / rpc）npm 发布 | ✅ 0.1.1 / 0.1.1 / 0.2.1；已被跨 app 消费（xx：web / app / cli 三形态） |
+| 公共三包（ui-shadcn / workbench-shell / rpc）npm 发布 | ✅ 0.1.1 / 0.1.1 / 0.2.1；已被跨 app 消费（私有 consumer app：web / app / cli 三形态） |
 | `workbench-shell` renderer 骨架（Window / Workbench / 五槽位 page / definePage·defineView / swipe / semantic） | ✅ 3.6k 行；依赖白名单 react / lucide-react / ui-shadcn / motion，零业务；barrel 对 renderer 安全 |
 | diy2 的 workbench 装配（`apps/diy2/src/workbench/`） | ✅ 页面模板与视图全在宿主侧；workbench-shell 不提供业务页 |
 | `apps/diy` Electron 薄壳（数据根 → userData → 单实例锁 → 拉起/复用 server 子进程 → loadURL） | ✅ 纯函数层在 `pkgs.ts/app/diy/src/shell.ts`（不 import electron，可单测） |
 | 视觉真源 | ✅ `ui-shadcn` 的 `styles.css` / `themes.css` 语义变量（`ui-design` 已删） |
-| 跨 app 装配层 `@diy-agent/app-shell`（userData 顺序 / 单实例锁 / 窗口 / CDP / 探活 / 收尾） | ⏳ 设计草稿 `docs/plans/2026-12-26-app-shell.md`；等第二个消费者（xx-applib）一起落 0.1.0 |
+| 跨 app 装配层 `@diy-agent/app-shell`（userData 顺序 / 单实例锁 / 窗口 / CDP / 探活 / 收尾） | ✅ 已发布，diy 与私有 consumer app 两个 consumer 接入（设计草稿 `docs/plans/2026-12-26-app-shell.md`） |
 | CDP 端口 0 + `DevToolsActivePort` | ⏳ 原 `workbench/cdp.ts` 随包删除；纳入 app-shell 抽取，不各 app 重写 |
 | 插件机制（manifest / registry） | ⛔ 不做大一统 `workbench-plugin`：服务端能力走 `@diy-agent/rpc` 的 service 前缀挂载，页面/视图走装配期 `defineView`；等真实消费者再议 |
 | diy2 的 tailwind 构建 | ✅ 走 `@tailwindcss/vite`（`apps/diy2/vite.config.ts`），2026-11-28 删掉无调用点的 `@tailwindcss/cli` |
@@ -147,8 +147,8 @@
 2. **UI 包**：`store.ts`（无框架快照）、`client.ts`（唯一协议面：`createTypedClient(binding, apiDef, { prefix })`）、`pages.tsx`（`definePage` / `defineView` 装配；页面模板与导航本体都在 app 侧）、`views/`。视觉只吃 `@diy-agent/ui-shadcn`（语义变量 + `cn()`）。
 3. **服务端能力**：用 `@diy-agent/rpc` 声明（`RpcSchema.group`），`bind` 到同一 server、按前缀挂载；前端同源 `/rpc`（WS）+ 静态 UI 同端口（一个 `startServer` 同时服务 web / app / cli）。**不要**为插件另造 manifest / registry。
 4. **壳只装配**：web 壳 = vite 配置 + 一行 `mount<App>Ui`；Electron 壳 = 薄入口调 `launchAppShell`（过渡期照 `pkgs.ts/app/diy` / `apps/app` 抄）；单实例锁按数据根（userData 在 `whenReady` / `requestSingleInstanceLock` 之前设）；窗口 / CDP / 探活 / 收尾交给 app-shell，各 app 不复制。
-5. **站点 / 浏览器内应类宿主**：留在 app 自己的 `BrowserHost` / `CaptureBus`（Electron 用内嵌宿主，web 用 CDP 外部 Chrome）；页面桥只保留一份契约，CDP 与 preload 共用（xx 的 SiteBridge 经验）。
-6. **调试用组件隔离挂载**：`?view=<id>` 单视图挂载（不挂整套 Workbench）——组件级调试、HMR 只重编一页（xx 的 `mountXxView`）。
+5. **站点 / 浏览器内应类宿主**：留在 app 自己的 `BrowserHost` / `CaptureBus`（Electron 用内嵌宿主，web 用 CDP 外部 Chrome）；页面桥只保留一份契约，CDP 与 preload 共用（私有 consumer app 的站点桥经验）。
+6. **调试用组件隔离挂载**：`?view=<id>` 单视图挂载（不挂整套 Workbench）——组件级调试、HMR 只重编一页（私有 consumer app 的隔离挂载经验）。
 7. **边界判据**：renderer 不 import barrel（`./sha.sh standards renderer-boundary`）；壳只 import 装配库 + UI 包，不 import core / server；跨 app 公共件至少两个 app 消费才下沉。
    - 暂不在 `workbench-shell` 加 `renderOverride` / `customLayout` 扩展点：自定义布局的页面以「Page 级组件 + 复用 Window / 主题 / 快捷键」实现，不破坏固定槽位模型（`workbench-shell/src/model.ts`）；真有 2 个 app consumer 再抽象。
    - 插件路线：① 内部装配（`defineView` + `@diy-agent/rpc` service 编译期注册，现在这样）→ ② 受信任扩展 manifest → ③ 第三方权限/隔离；铁律 **View 注册权 ≠ RPC 调用权**，不向插件开放 Electron API（详细取舍见 `docs/plans/2026-12-26-app-shell.md` §11）。
