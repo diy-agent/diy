@@ -406,6 +406,8 @@ export function botScopedApi(baseApi: unknown, botId: string, allowPage = false)
     const wrapChat = (chat: object): object =>
         new Proxy(chat, {
             get(target, prop, receiver) {
+                // 2026-12-26：Loop 停用 —— 控制 API 对 bot 也不暴露（模型上下文里的 apiHelp 也不列）
+                if (prop === 'setLoopMode') return undefined;
                 if (prop !== 'send') return Reflect.get(target, prop, receiver);
                 const send = Reflect.get(target, prop, receiver) as (
                     input: object,
@@ -418,6 +420,8 @@ export function botScopedApi(baseApi: unknown, botId: string, allowPage = false)
     return new Proxy(baseApi as object, {
         get(target, prop, receiver) {
             if (prop === 'page' && !allowPage) return undefined;
+            // 2026-12-26：Loop 停用 —— loopModes 配置域对 bot 不暴露
+            if (prop === 'loopModes') return undefined;
             const value: unknown = Reflect.get(target, prop, receiver);
             if (typeof value !== 'object' || value === null) return value;
             if (prop === 'chat') return wrapChat(value as object);
@@ -446,7 +450,12 @@ export function botApiHelpOf(
     return items
         .filter((item) => {
             if (item.path.startsWith('page.') && !allowPage) return false;
-            return allowEval || item.path !== 'page.eval';
+            if (allowEval === false && item.path === 'page.eval') return false;
+            // 2026-12-26：Loop 停用 —— 控制 API（chat.setLoopMode / loopModes.*）不进模型上下文
+            // （apiHelp / vars.api 都不列，免得模型去调一个只会报「Loop 已停用」的接口）
+            if (item.path === 'chat.setLoopMode') return false;
+            if (item.path.startsWith('loopModes.')) return false;
+            return true;
         })
         .map((item) => {
         if (item.path !== 'chat.send') return item;

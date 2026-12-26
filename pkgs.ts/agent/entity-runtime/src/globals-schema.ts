@@ -380,24 +380,8 @@ export const AssembleGlobalsSchema = z.object({
         })
         .optional()
         .describe('需求账本汇总（counts + hint）；全量需求在 batches 里。空账本且无 hint 则整节缺席'),
-    /**
-     * **对话模式开关**（2026-12-19）：普通对话 / Loop 模式。
-     *
-     * `loop_report` 工具**常驻工具表**（不随模式增删，否则工具指纹变了会触发自动换段压缩），
-     * 能不能调用看这里：`enabled: true`（当前在循环轮里）才允许，`false` 调用会报错。
-     */
-    loop: z
-        .object({
-            mode: z.enum(['normal', 'loop']).describe('房间对话模式：normal = 普通对话；loop = Loop 模式（自主循环）'),
-            enabled: z
-                .boolean()
-                .describe('开关：true = 当前在循环轮里，允许调用 loop_report；false = 不允许（调用会报错）'),
-        })
-        .optional()
-        .describe(
-            '对话模式（普通 / Loop）：loop_report 的调用开关。loop_report 工具常驻（不随模式增删，避免触发压缩）；' +
-                '只有 enabled=true 才允许调用，false 调用会报错',
-        ),
+    // 2026-12-25 用户裁：Loop 停用 —— `vars.loop` 不再注入（schema 里也不留这个字段的描述，
+    // 否则上下文 help 还会指导模型「看 vars.loop.enabled 调 loop_report」）。恢复 loop 时从 git 历史解回。
     chat: z
         .object({
             members: z

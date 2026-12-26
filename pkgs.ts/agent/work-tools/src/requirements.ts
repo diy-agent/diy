@@ -108,7 +108,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
                 // 工具层不 import 提醒函数（审计 ②「toolReminder 走 RequirementHost 注入」）。
                 ...(host.toolReminder === undefined || host.toolReminder === '' ? [] : [host.toolReminder]),
                 '**何时用**：用户给了新需求、需求变了、或要把一条需求标完成（`status: "done"`）时用。',
-                '**一次多条**：`items` 里每条给 `id`（改已有）或 `requirement`（新建）；新建的会自动分配 id（`u<n>`）。',
+                '**效果**：新建/改需求行（**一次多条**：`items` 里每条给 `id`（改已有）或 `requirement`（新建）；新建的自动分配 id `u<n>` 并挂进 `batch`）；回包只给确认 + 变化，全量在下一轮 `vars.batches`。',
                 '**`batch` 参数**：新建需求**必须**给批号（批先由 `batch create` 显式建好）；改已有需求（给了 id）时给了 = 把它挪进这一批。',
                 '做完一条把它的 `status` 标 `"done"`（人看它就是打勾）—— **不要试图标 `closed`**（验收走 `batch action=accept`（自动挡）或人点验收）。',
                 '',
@@ -227,7 +227,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
         requirement_get: tool({
             description:
                 '**何时用**：要核对 / 复述某几条需求（一次可以多条），或看一批里所有需求的全文时用。' +
-                '给 `ids`（多条 id）或 `batch`（整批）二选一；带上它会回 `batch`（批级做法 / todos）。',
+                '给 `ids`（多条 id）或 `batch`（整批）二选一；**效果**：回需求（id / 编号 / 状态 / 所在批）+ `batch`（批级做法 / todos），只读不改。',
             inputSchema: z.object({
                 ids: z.array(z.string()).optional().describe('要看的需求 id（一次可多条）'),
                 batch: z.string().optional().describe('看这一批的全部需求（批号）'),
@@ -260,7 +260,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
         requirement_list: tool({
             description:
                 '**何时用**：要看整本账（所有需求）或按状态 / 批筛选时用。' +
-                '**每轮 system 的 `vars.batches` 已有未完成批次**，只在要拿准 id / 查已收的时才用。',
+                '**每轮 system 的 `vars.batches` 已有未完成批次**，只在要拿准 id / 查已收的时才用；**效果**：回 `items` + 三态 counts，只读不改。',
             inputSchema: z.object({
                 batch: z.string().optional().describe('只看这一批（批号）'),
                 status: z.enum(['open', 'done', 'closed']).optional().describe('按状态筛'),
@@ -284,7 +284,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
         requirement_drop: tool({
             description:
                 '**何时用**：这条需求不做了 / 记错了 / 与别条重复时用（真删，可一次多条）。' +
-                '**别拿它干什么**：不是「这条做完了」（做完标 done）；它从账本里真删掉、并从所在批移走。必须给 reason。',
+                '**别拿它干什么**：不是「这条做完了」（做完标 done）；它从账本里真删掉、并从所在批移走，必须给 reason。**效果**：删需求行 + 移出批 + 记 journal。',
             inputSchema: z.object({
                 ids: z.array(z.string()).min(1).describe('要删的需求 id（可多条）'),
                 reason: z.string().min(1).describe('为什么取消（一句话，给未来的自己看）'),
