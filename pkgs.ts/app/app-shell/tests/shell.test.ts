@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -123,5 +123,14 @@ describe('windowDefaultsFor', () => {
             backgroundColor: '#ffffff',
         });
         expect(windowDefaultsFor('xx', { title: 'xx — 工具', width: 1440 }).title).toBe('xx — 工具');
+    });
+});
+
+describe('ESM 产物可用性（Node 直接 import dist）', () => {
+    it('源码相对 import / export 带显式 .js 后缀（否则 tsc emit 后 ERR_MODULE_NOT_FOUND）', async () => {
+        const src = await readFile(new URL('../src/index.ts', import.meta.url), 'utf8');
+        const specs = [...src.matchAll(/(?:from|import)\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
+        expect(specs.length).toBeGreaterThan(0);
+        for (const spec of specs) expect(spec?.endsWith('.js')).toBe(true);
     });
 });
