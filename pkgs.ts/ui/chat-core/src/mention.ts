@@ -35,6 +35,11 @@ export interface MentionCandidate {
     /** 任务候选：状态（open / closed） */
     status?: string;
     /**
+     * 项目候选：目录（u97）。**只在项目重名时装** —— 两个同名项目在 @ 列表里本来
+     * 长得一模一样，靠目录区分（显示、搜索、插入的 chip 文本都带上它）。
+     */
+    dir?: string;
+    /**
      * 面包屑上层（2026-12-22 批 31 修改要求：`@` 显示 项目-任务，`#` 显示 批-需求）：
      *   · task：所属项目名（如 `diy`）
      *   · requirement：所在批号数字串（如 `31` → `#B31`）
@@ -65,6 +70,11 @@ export function filterMentionCandidates(candidates: readonly MentionCandidate[],
     if (lower === '') return [...candidates];
     const bare = lower.replace(/^[#@]/, '');
     return candidates.filter((candidate) => {
+        // 重名项目的目录也当搜索键（u97）：@ 列表里可以直接敲路径片段挑
+        if (candidate.dir !== undefined && candidate.dir !== '') {
+            const dir = candidate.dir.toLowerCase();
+            if (dir.includes(lower) || dir.includes(bare)) return true;
+        }
         if (candidate.kind === 'task') {
             const number = candidate.number === undefined ? '' : String(candidate.number);
             const title = (candidate.title ?? '').toLowerCase();
@@ -114,7 +124,7 @@ export function dismissMention(text: string): string {
  *   · 项目 / bot：`@名字`
  */
 export function mentionLabelOf(
-    candidate: Pick<MentionCandidate, 'kind' | 'name' | 'number' | 'title' | 'parent'>,
+    candidate: Pick<MentionCandidate, 'kind' | 'name' | 'number' | 'title' | 'parent' | 'dir'>,
 ): string {
     if (candidate.kind === 'task') {
         const parent = candidate.parent ?? '';
@@ -132,6 +142,10 @@ export function mentionLabelOf(
         return candidate.parent !== undefined && candidate.parent !== '' ? `#B${candidate.parent}-${own}` : own;
     }
     if (candidate.kind === 'batch') return candidate.number === undefined ? `#B${candidate.name}` : `#B${candidate.number}`;
+    if (candidate.kind === 'project' && candidate.dir !== undefined && candidate.dir !== '') {
+        // 同名项目：chip 文本带目录，不然消息里只看到两个一样的 `@diy`
+        return `@${candidate.name}（${candidate.dir}）`;
+    }
     return `@${candidate.name}`;
 }
 

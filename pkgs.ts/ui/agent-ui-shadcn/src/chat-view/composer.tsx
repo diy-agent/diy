@@ -107,6 +107,11 @@ function MentionDetailPane({ candidate }: { candidate: MentionCandidate | null }
                     {`所属项目 ${candidate.parent}`}
                 </div>
             )}
+            {candidate.kind === 'project' && candidate.dir !== undefined && (
+                <div className="shrink-0 break-all font-mono text-xs text-muted-foreground">
+                    {`目录 ${candidate.dir}`}
+                </div>
+            )}
             <div className="min-h-0 flex-1" />
             <div className="shrink-0 text-xs text-muted-foreground">Enter / Tab 插入 · ↑↓ 切换 · Esc 收起</div>
         </div>
@@ -285,7 +290,12 @@ export function MentionMenu({
                         ) : candidate.kind === 'project' || candidate.kind === 'global' ? (
                             <>
                                 <span className="shrink-0 font-mono text-muted-foreground">@{candidate.name}</span>
-                                <span className="min-w-0 truncate">{candidate.title ?? candidate.name}</span>
+                                {/* 同名项目（u97）：次列显示目录（靠它区分），没重名才显示名字 */}
+                                <span className="min-w-0 truncate">
+                                    {candidate.kind === 'project' && candidate.dir !== undefined
+                                        ? candidate.dir
+                                        : (candidate.title ?? candidate.name)}
+                                </span>
                                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                                     {candidate.kind === 'global' ? '全局' : '项目'}
                                 </span>
