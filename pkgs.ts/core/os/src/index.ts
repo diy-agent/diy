@@ -18,6 +18,7 @@ export type {
     ProcessRow,
     ProcessTree,
     ShellSpec,
+    WindowPlacementCapability,
 } from './types.js';
 
 export { formatEtime, parseEtime } from './duration.js';

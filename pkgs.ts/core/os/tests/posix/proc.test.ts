@@ -237,4 +237,19 @@ describe('createPosixOs —— 采集编排（注入命令输出）', () => {
         expect(os.caps.orphanRecovery).toBe('groups');
         expect(os.focusProcess(42)).toBe(false);
     });
+
+    it('windowPlacement 能力位：macOS 可投副屏（随航作为普通显示器暴露）；非 macOS 保守单屏', () => {
+        const mac = createPosixOs(deps({}, 'darwin'));
+        expect(mac.caps.windowPlacement).toEqual({
+            multiDisplay: true,
+            sidecarDisplay: true,
+            virtualDesktopScoped: false,
+        });
+        const linux = createPosixOs(deps({}, 'linux'));
+        expect(linux.caps.windowPlacement).toEqual({
+            multiDisplay: false,
+            sidecarDisplay: false,
+            virtualDesktopScoped: false,
+        });
+    });
 });

@@ -1,6 +1,6 @@
 # changesets（版本管理）
 
-纳入的包：`scripts/publish-targets.mjs` 的 43 个库 + `PUBLISH_APPS` 的两个 app（`@diy-agent/app-diy2`、`@diy-agent/diy`）。
+纳入的包：`scripts/publish-targets.mjs` 的 44 个库 + `PUBLISH_APPS` 的两个 app（`@diy-agent/app-diy2`、`@diy-agent/diy`）。
 其余 workspace 包在 `config.json` 的 `ignore` 里（不发布，不参与版本）。
 
 ## 平时：PR 里带一个 changeset

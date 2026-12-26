@@ -166,6 +166,7 @@ describe('createWin32Os —— 意图级接口', () => {
             runLifetime: 'root',
             gracefulSignals: false,
             orphanRecovery: 'lineage',
+            windowPlacement: { multiDisplay: true, sidecarDisplay: false, virtualDesktopScoped: true },
         });
     });
 
