@@ -5941,6 +5941,7 @@ export async function createDiy2App(opts: {
                         severity: input.severity,
                         ...(input.occurrences === undefined ? {} : { occurrences: input.occurrences }),
                         ...(input.message === undefined ? {} : { message: input.message }),
+                        ...(input.stack === undefined ? {} : { stack: input.stack }),
                         ...(input.componentStack === undefined ? {} : { componentStack: input.componentStack }),
                         ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
                     });
