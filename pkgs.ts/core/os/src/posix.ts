@@ -225,6 +225,10 @@ export function createPosixOs(deps: PosixDeps): OsStrategy {
             runLifetime: 'groups',
             gracefulSignals: true,
             orphanRecovery: 'groups',
+            // macOS：可投副屏，随航/投屏副屏由系统作为普通显示器暴露；非 macOS 未验证 → 保守声明不支持
+            windowPlacement: mac
+                ? { multiDisplay: true, sidecarDisplay: true, virtualDesktopScoped: false }
+                : { multiDisplay: false, sidecarDisplay: false, virtualDesktopScoped: false },
         },
 
         resolveShells(): ShellSpec[] {

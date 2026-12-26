@@ -310,6 +310,8 @@ export function createWin32Os(deps: Win32Deps): OsStrategy {
             runLifetime: 'root',
             gracefulSignals: false,
             orphanRecovery: 'lineage',
+            // Windows：有扩展桌面可投副屏（无随航语义），但窗口只属当前虚拟桌面
+            windowPlacement: { multiDisplay: true, sidecarDisplay: false, virtualDesktopScoped: true },
         },
 
         resolveShells(): ShellSpec[] {

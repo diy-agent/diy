@@ -3,7 +3,8 @@
 // 只做与业务无关的通用件（详见 docs/plans/2026-12-26-app-shell.md）：
 //   · userData / sessionData 必须在 whenReady / singleInstanceLock 之前设（setAppUserDataEarly）
 //   · 按数据根的单实例锁 + 第二实例激活已有窗口
-//   · 窗口安全默认（外链走系统浏览器 / page-title-updated 防覆盖 / ready-to-show 再 show）
+//   · 窗口安全默认（外链走系统浏览器 / page-title-updated 防覆盖 / ready-to-show 再 show + did-finish-load 兜底）
+//   · 窗口强引用（retainWindow：不持有 JS 引用会被 GC → 窗口无声消失）
 //   · CDP：只有 cdpPortEnv 对应的 env 设了才开；空串/0 → 端口 0 并从 DevToolsActivePort 回填
 //   · 窗口先于 server：createWindow → probe? → start({ win, home, argv })
 //   · 钩子：onBeforeLoad（loadURL 前）/ onReady（loadURL 后）
@@ -23,10 +24,14 @@ import {
     windowDefaultsFor,
     type WindowDefaults,
 } from './shell.js';
+import { retainWindow, showWhenReady } from './window.js';
 
 // 显式 .js 后缀：发行产物 dist/index.js 供 Node ESM 直接 import（bundler 会解析 .js → .ts）；
 // 源码写 `./shell` 会被 tsc 原样 emit 成 `./shell` → `ERR_MODULE_NOT_FOUND`（xx 第二 consumer 实测踩到）。
 export * from './shell.js';
+// 副屏落位（选屏 / 几何 / 能力）与窗口寿命 / 显示（强引用 / 兜底 show）
+export * from './placement.js';
+export * from './window.js';
 
 const READY_TIMEOUT_MS = 15_000;
 const READY_POLL_MS = 120;
@@ -185,10 +190,9 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
         const defaults = windowDefaultsFor(opts.name, opts.window);
 
         const wireWindow = (win: BrowserWindow): void => {
+            retainWindow(win);
             win.on('page-title-updated', (event) => event.preventDefault());
-            win.once('ready-to-show', () => {
-                if (!win.isDestroyed()) win.show();
-            });
+            showWhenReady(win);
             win.webContents.setWindowOpenHandler(({ url }) => {
                 if (/^https?:/i.test(url)) void electronShell.openExternal(url);
                 return { action: 'deny' };

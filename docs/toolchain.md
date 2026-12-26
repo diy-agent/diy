@@ -111,7 +111,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 ## Changesets（版本管理，2026-12-24 批 7）
 
 - 配置：`.changeset/config.json`（`privatePackages.version:true` —— 仓内包都带 `private:true` 护栏；`privatePackages.tag:false`；`updateInternalDependencies:patch`；`access:public`；`commit:false`）。
-  纳入 = `scripts/publish-targets.mjs` 的 43 个库 + `PUBLISH_APPS` 的两个 app；不发布的 workspace（diy2-runtime/storage/maintenance/observability/cli、facts、os、work-contracts、agui-compat、agent-demo）写在 `ignore`。
+  纳入 = `scripts/publish-targets.mjs` 的 44 个库 + `PUBLISH_APPS` 的两个 app；不发布的 workspace（diy2-runtime/storage/maintenance/observability/cli、facts、work-contracts、agui-compat、agent-demo）写在 `ignore`。
 - **PR 写 changeset**：改了要发布的包 → PR 里带一个 `.changeset/<名字>.md`（`npx changeset` 交互生成，或手写 frontmatter `"@diy-agent/rpc": patch` + 一句话）；`npx changeset --empty` 占位。
 - **Version Packages PR（本地手跑，不接 GitHub Actions）**：合并后跑 `./sha.sh release version` ——
   = `npx changeset version`（消费 `.changeset/*.md` → 改各包 `package.json` 的 version + 写/追加各包 `CHANGELOG.md`）

@@ -20,7 +20,6 @@
         "@diy-agent/diy2-observability",
         "@diy-agent/diy2-runtime",
         "@diy-agent/diy2-storage",
-        "@diy-agent/facts",
-        "@diy-agent/os"
+        "@diy-agent/facts"
     ]
 }

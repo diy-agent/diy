@@ -64,6 +64,21 @@ export interface GpuInfo {
     shouldUseAngle: boolean;
 }
 
+/**
+ * 窗口落位 / 多屏能力（给 Electron 主进程 / 壳用）：
+ *
+ * 平台差异**只在这里声明** —— 调用方按能力降级，不去读 `process.platform`。
+ * 选副屏时也不看显示器 label 文字（系统语言 / 设备名会漂），只用这里的系统事实。
+ */
+export interface WindowPlacementCapability {
+    /** 能把窗口投到副屏（可枚举显示器并设几何）：macOS 随航/外接屏、Windows 扩展桌面 */
+    readonly multiDisplay: boolean;
+    /** 随航/投屏类副屏由系统作为**普通显示器**暴露（macOS）：选屏按 `display.internal` 属性，不靠 label 文字 */
+    readonly sidecarDisplay: boolean;
+    /** 窗口只属于当前虚拟桌面（Windows）：不能跨虚拟桌面落位（切桌面看不到） */
+    readonly virtualDesktopScoped: boolean;
+}
+
 /** 平台能力声明：调用方按能力降级，**不许按平台名分支**。 */
 export interface OsCapabilities {
     /** 有 POSIX 进程组语义（`kill(-pgid)`） */
@@ -101,6 +116,11 @@ export interface OsCapabilities {
      *   · `none`     = 认不出来（能力缺失时如实说）
      */
     readonly orphanRecovery: 'groups' | 'lineage' | 'none';
+    /**
+     * 窗口落位 / 多屏能力（把窗口投到副屏：显示器选择 + 几何）。
+     * 业务 / 壳按它判断（`os.caps.windowPlacement`），不读平台名。
+     */
+    readonly windowPlacement: WindowPlacementCapability;
 }
 
 /** 一次进程现场采集（**观测类**，不是机制；R2 修订后允许在 L2 出现）。 */

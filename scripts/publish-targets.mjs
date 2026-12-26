@@ -33,6 +33,8 @@ export const PUBLISH_TARGETS = [
     'pkgs.ts/core/kb',
     'pkgs.ts/core/log',
     'pkgs.ts/core/migration',
+    // OS 平台策略层（app-shell 的窗口落位能力位依赖它；2026-12-27 纳入发布清单）
+    'pkgs.ts/core/os',
     'pkgs.ts/core/rpc',
     'pkgs.ts/core/sqlite',
     'pkgs.ts/core/template',
