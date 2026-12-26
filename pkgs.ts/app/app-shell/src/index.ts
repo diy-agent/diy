@@ -22,9 +22,11 @@ import {
     waitForInstance,
     windowDefaultsFor,
     type WindowDefaults,
-} from './shell';
+} from './shell.js';
 
-export * from './shell';
+// 显式 .js 后缀：发行产物 dist/index.js 供 Node ESM 直接 import（bundler 会解析 .js → .ts）；
+// 源码写 `./shell` 会被 tsc 原样 emit 成 `./shell` → `ERR_MODULE_NOT_FOUND`（xx 第二 consumer 实测踩到）。
+export * from './shell.js';
 
 const READY_TIMEOUT_MS = 15_000;
 const READY_POLL_MS = 120;
