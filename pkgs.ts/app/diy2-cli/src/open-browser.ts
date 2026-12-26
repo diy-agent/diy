@@ -1,16 +1,16 @@
-// open-browser.ts —— 「打开一个 URL」的宿主实现（平台差异只住在这里）。
+// open-browser.ts —— 「打开一个 URL」的宿主实现（平台命令由 `@diy-agent/os` 策略给，本文件不读平台）。
 //
-// 三个平台三种命令：
-//   macOS   → 有 scripts/open-on-sidecar.sh 就交给它（有副屏落副屏、单屏退回系统默认浏览器）；
-//             仓库外的发布形态（npm 安装）没有这个脚本 → 退回 `open`
-//   Windows → cmd /c start "" URL（**不**跑 sidecar 脚本：里面是 osascript / open）
-//   其它    → xdg-open URL
-//
-// 打不开一律不抛（无桌面环境 / 缺命令都不能把服务本身带崩）。
+// 三层：
+//   · 平台命令（macOS `open` / Windows `cmd /c start` / Linux `xdg-open`）→ `os.openUrlCommand(target)`；
+//   · 仓库里的 `scripts/open-on-sidecar.sh`（有副屏落副屏，脚本自己按平台降级）→ 仅当
+//     `os.caps.windowPlacement.sidecarDisplay`（随航是系统能力的平台，即 macOS）且仓库里真有脚本时用；
+//   · 打不开一律不抛（无桌面环境 / 缺命令都不能把服务本身带崩）。
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { os } from '@diy-agent/os';
 
 export interface OpenBrowserCommand {
     readonly command: string;
@@ -24,27 +24,23 @@ export function sidecarScriptOf(repoRoot: string | null | undefined): string | n
     return existsSync(path) ? path : null;
 }
 
-/** 平台 → 打开 URL 的命令（纯函数：单测钉三种平台，不真起进程） */
+/**
+ * 打开 URL 的命令（纯函数）：`sidecarScript` 给了就走它（`bash <script> <url>`），
+ * 否则用注入的 `opener`（缺省 `os.openUrlCommand` —— 平台差异在 os 策略层）。
+ */
 export function openBrowserCommandOf(
-    platformName: NodeJS.Platform,
     target: string,
     sidecarScript: string | null = null,
+    opener: (target: string) => OpenBrowserCommand = (url) => os.openUrlCommand(url),
 ): OpenBrowserCommand {
-    if (platformName === 'darwin') {
-        if (sidecarScript) return { command: 'bash', args: [sidecarScript, target] };
-        return { command: 'open', args: [target] };
-    }
-    if (platformName === 'win32') return { command: 'cmd', args: ['/c', 'start', '', target] };
-    return { command: 'xdg-open', args: [target] };
+    if (sidecarScript !== null) return { command: 'bash', args: [sidecarScript, target] };
+    return opener(target);
 }
 
 /** 打开浏览器：打不开就算了（不影响服务本身） */
 export function openBrowser(target: string, opts: { readonly repoRoot?: string | null } = {}): void {
-    const { command, args } = openBrowserCommandOf(
-        process.platform,
-        target,
-        process.platform === 'darwin' ? sidecarScriptOf(opts.repoRoot) : null,
-    );
+    const script = os.caps.windowPlacement.sidecarDisplay ? sidecarScriptOf(opts.repoRoot) : null;
+    const { command, args } = openBrowserCommandOf(target, script);
     try {
         const child = spawn(command, args, { detached: true, stdio: 'ignore' });
         // spawn 失败是异步 error 事件（命令不存在等）；不挂监听会成为 uncaughtException

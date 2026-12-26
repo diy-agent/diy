@@ -605,8 +605,11 @@ _check_full_body() {
   #（实现见 scripts/check-sync-io.sh；用户口径「app 不允许有 sync 的 io 操作」；存量按
   # LEGACY_SYNC_IO_BASELINE 棘轮递减，逃生口 `// sync-io-ok: <理由>`）
     "bash scripts/check-sync-io.sh"
-  # OS 边界护栏（2026-10-31）随 diy-app 的 main/os/ 分层一起退役（2026-12-14 #73）：
-  # diy2 是单一 Node 服务，没有「主进程 vs 渲染进程」之分，那条规则的扫描对象已不存在
+  # OS 边界护栏（2026-12-27 重启；批 7 u24）：平台事实（process.platform / process.arch /
+  # node:os 的 platform()/arch()/type()）只许出现在 pkgs.ts/core/os/；其余 pkgs.ts / apps 源码
+  # 走 os.caps.* / os.* 能力 API。实现见 scripts/check-os-boundary.mjs，判据见
+  # docs/standards/runtime-boundaries.md#os-boundary（逃生口 `// os-boundary-ok: <理由>`）
+    "node scripts/check-os-boundary.mjs"
   # renderer 图里不许出现 node/electron（2026-11-04 黑屏事故：barrel 带出 node:child_process）；
   # 实现见 scripts/check-renderer-boundary.mjs。tsc/oxlint 都抓不到
   # 「经由哪个包拉进来的」，只有遍历 import 图才行。

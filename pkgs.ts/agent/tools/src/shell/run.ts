@@ -6,11 +6,14 @@
 //   · 「杀整组」与「detached 能力位」（`os.caps.processGroups` / `os.killOwned`）→ `ShellRuntime`。
 // 其余（结算判据 / 退出宽限 / 转后台句柄 / 结果头）逐字保留 —— 见各段头注。
 //
-// 宿主不传 `runtime` 时用包内兜底（POSIX 杀进程组 / Windows 只杀直接子进程）：
+// 宿主不传 `runtime` 时用包内兜底（= `@diy-agent/os` 的能力位 + `os.killOwned`）：
 // diy-app 传自己的 `os` 策略（`killOwned` 能整树 `taskkill /T`），bot 用兜底即可。
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+
+import { os } from '@diy-agent/os';
+
 import { buildInvocation, noShellHint, type ShellSpec } from './spec.js';
 import { BASH_MAX_BUFFER_BYTES, fmtBytes, renderBashHead, type BashRun } from './result.js';
 
@@ -32,25 +35,21 @@ export interface ShellRuntime {
     killGroup(child: ChildProcess): void;
 }
 
-/** 包内兜底：POSIX 杀进程组，Windows 只能杀直接子进程（宿主应传更完整的实现）。 */
-export const defaultShellRuntime: ShellRuntime = (() => {
-    const processGroups = process.platform !== 'win32';
-    return {
-        processGroups,
-        killGroup(child: ChildProcess): void {
-            if (child.pid == null) return;
-            // ⚠️ 已收尸就不再动它：pid 是**可复用**的，此时 `-pid` 可能指向一个毫不相干的进程组
-            //    （取消信号比命令活得久是常态 —— 用户可能在这条命令早就跑完之后才点停止）。
-            if (child.exitCode !== null || child.signalCode !== null) return;
-            try {
-                // POSIX：组 id = 子进程 pid（detached 起的）；Windows：没有组概念，降级成直接子进程
-                process.kill(processGroups ? -child.pid : child.pid, 'SIGKILL');
-            } catch {
-                // ESRCH（组已空）/ EPERM 都无害 —— 想杀的都已经不在了
-            }
-        },
-    };
-})();
+/**
+ * 包内兜底：能力位取 `os.caps.processGroups`，杀进程走 `os.killOwned`
+ *（POSIX 杀进程组；Windows `taskkill /T /F`）—— 平台差异只在 os 策略层，本包不读平台。
+ */
+export const defaultShellRuntime: ShellRuntime = {
+    processGroups: os.caps.processGroups,
+    killGroup(child: ChildProcess): void {
+        if (child.pid == null) return;
+        // ⚠️ 已收尸就不再动它：pid 是**可复用**的，此时 `-pid` 可能指向一个毫不相干的进程组
+        //    （取消信号比命令活得久是常态 —— 用户可能在这条命令早就跑完之后才点停止）。
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        // 组 id = 子进程 pid（detached 起的）；怎么杀由策略层决定（POSIX 整组 / taskkill）
+        os.killOwned([{ pid: child.pid, pgid: child.pid }], 'SIGKILL');
+    },
+};
 
 /**
  * runBash 的**外部观察口**（##408 刀 5）：只被动接收事实，不影响判据。

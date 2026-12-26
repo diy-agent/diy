@@ -22,6 +22,7 @@
 ,
   "references": [
     { "path": "../compaction/tsconfig.build.json" },
-    { "path": "../context/tsconfig.build.json" }
+    { "path": "../context/tsconfig.build.json" },
+    { "path": "../../core/os/tsconfig.build.json" }
   ]
 }

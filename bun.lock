@@ -267,6 +267,7 @@
         "@diy-agent/jobs": "*",
         "@diy-agent/llm-provider": "*",
         "@diy-agent/model-runtime": "*",
+        "@diy-agent/os": "*",
         "@diy-agent/tools": "*",
         "ai": "^7.0.173",
         "zod": "^4.4.3",
@@ -394,6 +395,7 @@
       "version": "0.1.1",
       "dependencies": {
         "@diy-agent/context": "^0.1.1",
+        "@diy-agent/os": "*",
         "@diy-agent/time": "*",
         "@diy-agent/tools": "^0.1.1",
         "@opentelemetry/api-logs": "^0.223.0",
@@ -449,6 +451,7 @@
       "dependencies": {
         "@diy-agent/compaction": "^0.1.1",
         "@diy-agent/context": "^0.1.1",
+        "@diy-agent/os": "*",
         "ai": "^7.0.113",
         "zod": "^4.4.3",
       },
@@ -546,6 +549,7 @@
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/kb": "*",
         "@diy-agent/model-catalog": "*",
+        "@diy-agent/os": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/sqlite": "*",
@@ -617,6 +621,7 @@
         "@diy-agent/agent": "*",
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/log": "*",
+        "@diy-agent/os": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/sqlite": "*",
@@ -717,9 +722,6 @@
     "pkgs.ts/core/os": {
       "name": "@diy-agent/os",
       "version": "0.1.0",
-      "dependencies": {
-        "@diy-agent/tools": "*",
-      },
     },
     "pkgs.ts/core/rpc": {
       "name": "@diy-agent/rpc",

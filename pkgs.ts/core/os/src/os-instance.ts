@@ -23,8 +23,14 @@ export function osKindOf(raw: string | undefined, platform: NodeJS.Platform): 'p
     return platform === 'win32' ? 'win32' : 'posix';
 }
 
+/**
+ * 本进程的平台事实（`process.platform` 的唯一读取点）。
+ * 其它文件（包括 os 包内的 shell-detect）需要平台事实就从这里取，不直接读 `process.platform`。
+ */
+export const hostPlatform: NodeJS.Platform = process.platform;
+
 /** 本进程生效的 OS 策略（单例；无状态，可安全共享）。 */
 export const os: OsStrategy =
-    osKindOf(process.env['DIY_OS_STRATEGY'], process.platform) === 'win32'
+    osKindOf(process.env['DIY_OS_STRATEGY'], hostPlatform) === 'win32'
         ? createWin32Os(defaultWin32Deps(process.env, Date.now))
-        : createPosixOs(defaultPosixDeps(process.platform));
+        : createPosixOs(defaultPosixDeps(hostPlatform));

@@ -15,6 +15,7 @@
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import { os } from '@diy-agent/os';
 import { app, BrowserWindow, dialog, shell as electronShell, type WebPreferences } from 'electron';
 
 import {
@@ -277,11 +278,12 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
 
         function installLifecycle(server: S): void {
             app.on('window-all-closed', () => {
-                if (opts.stayAliveOnClose === true && process.platform === 'darwin') return;
+                // macOS Dock 语义（关窗后进程常驻）看能力位，不读平台名
+                if (opts.stayAliveOnClose === true && os.caps.keepRunningOnWindowClose) return;
                 app.quit();
             });
             app.on('activate', () => {
-                if (opts.stayAliveOnClose !== true || process.platform !== 'darwin') return;
+                if (opts.stayAliveOnClose !== true || !os.caps.keepRunningOnWindowClose) return;
                 if (BrowserWindow.getAllWindows().length > 0) return;
                 if (server === undefined || server === null) return;
                 void (async () => {

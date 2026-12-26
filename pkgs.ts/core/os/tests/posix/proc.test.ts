@@ -252,4 +252,32 @@ describe('createPosixOs —— 采集编排（注入命令输出）', () => {
             virtualDesktopScoped: false,
         });
     });
+
+    it('sips / launchd 能力位：只有 macOS 有；Linux 恒 false', () => {
+        const mac = createPosixOs(deps({}, 'darwin'));
+        expect(mac.caps.sips).toBe(true);
+        expect(mac.caps.launchd).toBe(true);
+        const linux = createPosixOs(deps({}, 'linux'));
+        expect(linux.caps.sips).toBe(false);
+        expect(linux.caps.launchd).toBe(false);
+    });
+
+    it('openUrlCommand / openDirCommand：macOS `open` / Linux `xdg-open`（平台差异只在策略层）', () => {
+        expect(createPosixOs(deps({}, 'darwin')).openUrlCommand('http://127.0.0.1:5192')).toEqual({
+            command: 'open',
+            args: ['http://127.0.0.1:5192'],
+        });
+        expect(createPosixOs(deps({}, 'linux')).openUrlCommand('http://127.0.0.1:5192')).toEqual({
+            command: 'xdg-open',
+            args: ['http://127.0.0.1:5192'],
+        });
+        expect(createPosixOs(deps({}, 'darwin')).openDirCommand('/tmp/demo')).toEqual({
+            command: 'open',
+            args: ['/tmp/demo'],
+        });
+        expect(createPosixOs(deps({}, 'linux')).openDirCommand('/tmp/demo')).toEqual({
+            command: 'xdg-open',
+            args: ['/tmp/demo'],
+        });
+    });
 });

@@ -7,24 +7,9 @@
 // 判据：本文件不许出现 process.platform / 子进程 / 文件系统 —— 它只把「一条命令」翻译成
 // 「某个已探测到的能力怎么调」（R8）。
 
-/** 一次 shell 能力探测的结果（bash / pwsh 是**两种能力**，语法与退出码语义都不同）。 */
-export interface ShellSpec {
-    /** 能力种类：决定工具名（`bash` / `pwsh`）与命令拼装方式 */
-    kind: 'bash' | 'pwsh';
-    /** 可执行文件路径 */
-    file: string;
-    /** 给人看的名字（错误文案里用） */
-    label: string;
-    /** 本平台确实没找到这个能力 */
-    missing: boolean;
-    /** 找过哪些位置（`missing` 时写进错误文案） */
-    tried: string[];
-}
-
-export interface Invocation {
-    file: string;
-    args: string[];
-}
+// 探测结果的类型真源在 `@diy-agent/os`（平台探测属于 OS 策略层）：这里从 os 取并保持出口不变。
+import type { Invocation, ShellSpec } from '@diy-agent/os';
+export type { Invocation, ShellSpec };
 
 /**
  * 包内**兜底**能力：宿主正常应显式传 `shell`（探测是宿主的事）。
@@ -88,16 +73,5 @@ export function buildInvocation(spec: ShellSpec, command: string, logPath?: stri
     return { file: spec.file, args: ['-NoProfile', '-NonInteractive', '-Command', script] };
 }
 
-/**
- * shell 能力缺失时的**事实句**（不是「去装 Git Bash」的劝告）。
- *
- * 用户 2026-10-31 裁定：bash 与 pwsh 是两种能力；没有 bash 不是错误，降级到 pwsh 即可。
- * 只有当**两种都没有**时才需要这条文案（正常 Windows 一定有 powershell.exe）。
- */
-export function noShellHint(specs: readonly ShellSpec[]): string {
-    const tried = specs.flatMap((s) => s.tried);
-    return (
-        '本机没有可用的命令 shell（bash 与 PowerShell 都探测不到）。' +
-        (tried.length > 0 ? `已尝试：${[...new Set(tried)].join('；')}` : '')
-    );
-}
+// shell 能力缺失时的**事实句**（2026-12-27 搬进 `@diy-agent/os` 的 shell-hint.ts，这里重导出出口不变）
+export { noShellHint } from '@diy-agent/os';

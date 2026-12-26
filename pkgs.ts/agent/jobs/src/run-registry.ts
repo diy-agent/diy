@@ -63,6 +63,7 @@ import {
     type TailResult,
 } from './run-status.js';
 import type { NotifyItem } from '@diy-agent/context/envelope';
+import { os } from '@diy-agent/os';
 import { buildInvocation, detectShells, noShellHint, type ShellSpec } from '@diy-agent/tools';
 import { localISOString } from '@diy-agent/time';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
@@ -270,12 +271,18 @@ function winPidAlive(pid: number): boolean {
 }
 
 /**
- * 缺省能力位 = **按平台选**（同 `detectShells` 的口径：平台是运行环境事实，不该由调用方猜）。
+ * 缺省能力位 = 直接取 `@diy-agent/os` 的能力位与进程原语（平台差异只在 os 策略层，本包不读平台）。
  *
  * 宿主有自己的 `os` 策略层时**应当显式传** `caps`（diy-app 就是这么做的）——
  * 这里只是让「没有策略层的宿主 / 单测」拿到一个语义正确的缺省值。
  */
-export const defaultJobCaps: JobOsCaps = process.platform === 'win32' ? windowsJobCaps : posixJobCaps;
+export const defaultJobCaps: JobOsCaps = {
+    processGroups: os.caps.processGroups,
+    shellRedirectsLog: os.caps.shellRedirectsLog,
+    gracefulSignals: os.caps.gracefulSignals,
+    killOwned: (targets, signal) => os.killOwned(targets, signal),
+    jobAlive: (pid) => os.jobAlive(pid),
+};
 
 /** 任务结束时投给宿主的**事件**（整条给出去，免得每加一个字段就改签名）。 */
 export interface JobDoneEvent {

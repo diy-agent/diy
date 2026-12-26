@@ -266,9 +266,9 @@ export function judgeSelfKill(
 /**
  * `hopOf(pid)` —— 读一个 pid 的 `{ pid, ppid, command }`。
  *
- * ⚠️ 为什么是**注入**而不是 import `@diy-agent/os`：`os` 包依赖本包（用 ShellSpec），
- * 反过来引就成环。本函数只做进程树采样，用哪种方式读 ps 是宿主的事
- * （diy 传 `os.hopSync`，测试传假实现）。
+ * ⚠️ 为什么是**注入**而不是 import `@diy-agent/os`：本模块保持纯函数形状（单测传假实现）；
+ * 用哪种方式读进程树是宿主的事（diy 传 `os.hopSync`）。
+ *（2026-12-27 起依赖方向已反：tools → os，不再有环，注入形状不变。）
  *
  * `_home` 目前没用（判据只看进程树）；留着是因为「按数据根判家人」是下一步要做的
  * —— 那时它会变成 `ps eww` 读 DIY_HOME 的入参。

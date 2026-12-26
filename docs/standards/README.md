@@ -36,6 +36,7 @@
 |---|---|---|---|---|
 | `sync-io` | 主进程/服务端是单线程事件循环，一次 `*Sync` 把渲染、RPC、流式输出一起按停 | `runtime-boundaries.md#sync-io` | 棘轮存量 | `scripts/check-sync-io.sh` |
 | `await-required` | 异步返回 Promise 被当同步值用（漏 await / `as` 抹掉 Promise / 浮空 Promise）→ tsc 看不见、静默吞错 | `runtime-boundaries.md#await-required` | 机器强判 | `scripts/check-async-await.mjs` |
+| `os-boundary` | 平台事实散在多处 = 每个平台各分叉一次；只许住在 `@diy-agent/os` 策略层，业务按能力位/策略 API 降级 | `runtime-boundaries.md#os-boundary` | 机器强判 | `scripts/check-os-boundary.mjs` |
 | `renderer-boundary` | renderer 的 import 图里出现 node/electron = 生产白屏（真事故） | `runtime-boundaries.md#renderer-boundary` | 机器强判 | `scripts/check-renderer-boundary.mjs` |
 | `no-repo-script` | 发布产物不含 `scripts/`，运行时提示与初始化不许依赖仓内脚本 | `runtime-boundaries.md#no-repo-script` | 靠 review | `scripts/check-standards.mjs` |
 | `no-emit` | 编译产物落在源码旁会被无扩展名解析优先命中，静默跑旧代码 | `runtime-boundaries.md#no-emit` | 机器强判 | `scripts/check-no-emit.sh` |

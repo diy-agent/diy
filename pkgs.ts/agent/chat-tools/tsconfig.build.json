@@ -22,6 +22,7 @@
     { "path": "../jobs/tsconfig.build.json" },
     { "path": "../../model/provider/tsconfig.build.json" },
     { "path": "../../model/runtime/tsconfig.build.json" },
+    { "path": "../../core/os/tsconfig.build.json" },
     { "path": "../tools/tsconfig.build.json" }
   ]
 }

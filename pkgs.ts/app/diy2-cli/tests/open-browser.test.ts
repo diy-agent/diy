@@ -1,32 +1,26 @@
-// open-browser.test.ts —— 打开 URL 的平台映射：macOS 有 sidecar 脚本就走它、Windows / Linux 不碰。
+// open-browser.test.ts —— 打开 URL 的命令拼装：有 sidecar 脚本走脚本，没脚本交给 os 策略给命令。
 //
-// 判据：三平台命令正确；Windows 永远不会拿到 bash/osascript（不崩）；缺脚本时 macOS 退回 `open`。
+// 判据：给了脚本 → `bash <script> <url>`；没给 → 用注入的 opener（平台命令在 os 策略层，不在这里测）；
+// 只有仓库里真有脚本才拿到脚本路径。
 import { describe, expect, it } from 'vitest';
 
 import { openBrowserCommandOf, sidecarScriptOf } from '../src/open-browser';
 
-describe('openBrowserCommandOf：macOS / Windows / Linux', () => {
-    it('macOS 有 sidecar 脚本 → bash 脚本', () => {
-        expect(openBrowserCommandOf('darwin', 'http://127.0.0.1:50190', '/repo/scripts/open-on-sidecar.sh')).toEqual({
+const fakeOpener = (target: string) => ({ command: 'fake-open', args: [target] });
+
+describe('openBrowserCommandOf（脚本优先，其余交给 os 策略命令）', () => {
+    it('有 sidecar 脚本 → bash 脚本', () => {
+        expect(
+            openBrowserCommandOf('http://127.0.0.1:50190', '/repo/scripts/open-on-sidecar.sh', fakeOpener),
+        ).toEqual({
             command: 'bash',
             args: ['/repo/scripts/open-on-sidecar.sh', 'http://127.0.0.1:50190'],
         });
     });
-    it('macOS 没有脚本（发布形态）→ open', () => {
-        expect(openBrowserCommandOf('darwin', 'http://127.0.0.1:50190')).toEqual({
-            command: 'open',
-            args: ['http://127.0.0.1:50190'],
-        });
-    });
-    it('Windows → cmd start（不碰 sidecar 脚本）', () => {
-        expect(openBrowserCommandOf('win32', 'http://127.0.0.1:50190', '/repo/scripts/open-on-sidecar.sh')).toEqual({
-            command: 'cmd',
-            args: ['/c', 'start', '', 'http://127.0.0.1:50190'],
-        });
-    });
-    it('Linux / 其它 → xdg-open', () => {
-        expect(openBrowserCommandOf('linux', 'http://127.0.0.1:50190')).toEqual({
-            command: 'xdg-open',
+
+    it('没有 sidecar 脚本 → 用 opener（缺省 = os.openUrlCommand，平台差异在 os 策略层）', () => {
+        expect(openBrowserCommandOf('http://127.0.0.1:50190', null, fakeOpener)).toEqual({
+            command: 'fake-open',
             args: ['http://127.0.0.1:50190'],
         });
     });

@@ -1,5 +1,6 @@
-// tests/os/shell.test.ts
+// tests/shell-spec.test.ts
 // 🎯 shell 命令拼装（R8）：pwsh 必须透传退出码；多行走 -EncodedCommand。
+//（2026-12-27 从 os 的单测搬回来：`buildInvocation` 住在 tools，os 只留探测）
 
 import { describe, expect, it } from 'vitest';
 import { buildInvocation } from '../src/index.js';
