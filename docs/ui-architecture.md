@@ -150,4 +150,6 @@
 5. **站点 / 浏览器内应类宿主**：留在 app 自己的 `BrowserHost` / `CaptureBus`（Electron 用内嵌宿主，web 用 CDP 外部 Chrome）；页面桥只保留一份契约，CDP 与 preload 共用（xx 的 SiteBridge 经验）。
 6. **调试用组件隔离挂载**：`?view=<id>` 单视图挂载（不挂整套 Workbench）——组件级调试、HMR 只重编一页（xx 的 `mountXxView`）。
 7. **边界判据**：renderer 不 import barrel（`./sha.sh standards renderer-boundary`）；壳只 import 装配库 + UI 包，不 import core / server；跨 app 公共件至少两个 app 消费才下沉。
+   - 暂不在 `workbench-shell` 加 `renderOverride` / `customLayout` 扩展点：自定义布局的页面以「Page 级组件 + 复用 Window / 主题 / 快捷键」实现，不破坏固定槽位模型（`workbench-shell/src/model.ts`）；真有 2 个 app consumer 再抽象。
+   - 插件路线：① 内部装配（`defineView` + `@diy-agent/rpc` service 编译期注册，现在这样）→ ② 受信任扩展 manifest → ③ 第三方权限/隔离；铁律 **View 注册权 ≠ RPC 调用权**，不向插件开放 Electron API（详细取舍见 `docs/plans/2026-12-26-app-shell.md` §11）。
 8. 写页面先想三件事：**数据从哪个 store 来、扩展点要不要 Slot、这个动作属于哪个 client 方法**。
