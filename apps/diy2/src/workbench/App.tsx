@@ -58,6 +58,7 @@ import {
 import { domChaos } from '../lib/dom-chaos';
 import { useAssistantEval } from './assistantEval';
 import { useChaosOpenSignal } from './chaosOpen';
+import { SwipeTuningPanel } from './SwipeTuningPanel';
 import { globalContributions } from './global';
 import { PageAssistant } from './PageAssistant';
 import { pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
@@ -91,6 +92,18 @@ function loadNavMode(): NavMode {
 }
 
 const NAV_OPEN_KEY = 'workbench:nav-open';
+
+/** 导航展开宽度的提示（与 entity-chat Sidebar 的 localStorage 键同一份；手势恢复时 DOM 量不到宽度用） */
+const NAV_WIDTH_KEY = 'entity-chat:sidebar-width';
+function loadNavWidthHint(): number {
+    try {
+        const raw = Number(localStorage.getItem(NAV_WIDTH_KEY));
+        if (Number.isFinite(raw) && raw > 0) return Math.min(520, Math.max(200, Math.round(raw)));
+    } catch {
+        /* 存储不可用：用缺省 */
+    }
+    return 256;
+}
 
 /** 缺省展开：第一次进来总得看见房间列表 */
 function loadNavOpen(): boolean {
@@ -227,6 +240,19 @@ function PageShell({
                 api={api}
                 views={wbViews}
                 navRail={<NavRail nav={nav} />}
+                // 批 32：导航作为最左一档参与横向滑动收栏（悬浮态导航无占位可收，不参与）
+                navLane={
+                    nav.mode === 'pinned'
+                        ? {
+                              open: nav.open,
+                              onOpenChange: (next) => {
+                                  if (nav.open !== next) nav.toggle();
+                              },
+                              collapsedWidth: 28,
+                              widthHint: loadNavWidthHint(),
+                          }
+                        : undefined
+                }
                 global={global}
                 chrome={chrome}
                 onChromeChange={onChromeChange}
@@ -552,6 +578,7 @@ export function WorkbenchApp() {
                 <Host />
             </div>
             <PageAssistant />
+            <SwipeTuningPanel />
             {capConfirm !== null && (
                 <Modal title="确认页面能力" onClose={() => settleCapabilityConfirm(false)}>
                     <div className="space-y-3 text-sm">

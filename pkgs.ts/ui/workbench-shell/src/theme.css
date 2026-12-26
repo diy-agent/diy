@@ -159,6 +159,43 @@ body {
     min-height: 0;
 }
 
+/* 导航栏：给手势引擎一个可调宽度的外框（内部 Sidebar 仍自己管宽度；手势时外框
+ * overflow:hidden 把内容裁在缩小的宽度里，内部不重排）。
+ * 只给「可滑动收起」的固定态（data-wb-nav-lane='fold'）裁剪：悬浮态的展开面板是
+ * 靠 absolute 浮出 rail 的，裁了就像「hover 无法展开」。 */
+.wb-nav-lane {
+    display: flex;
+    flex: 0 0 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: visible;
+}
+
+.wb-nav-lane[data-wb-nav-lane='fold'] {
+    overflow: hidden;
+}
+
+.wb-nav-lane > * {
+    height: 100%;
+}
+
+/* 批 32 横向滑动收栏：手势期间栏内内容保持展开宽度（`--wb-lane-full`），只有外层宽在缩
+ * —— 内容不逐帧 reflow（quant 抖动的来源之一）。 */
+.wb-body[data-wb-swiping='true'] .wb-nav-lane > *,
+.wb-body[data-wb-swiping='true'] [data-area] > * {
+    min-width: var(--wb-lane-full, auto);
+}
+
+/* 手势 / 落档同帧禁掉栏内 CSS 过渡。
+ * Sidebar 自带 `transition-[width] duration-200`：落档提交 open=false 时 aside 宽 256→28
+ * 会播 200ms 动画，而外层栏的手势内联宽度同一帧被还原成自适应 → 栏先弹回 256 再缩回去
+ * （用户反馈的「到位后移位抖动再恢复」）。data-wb-no-transition 比 data-wb-swiping 晚摘一帧（清理：先摘 swiping 让 min-width 生效、
+ * 再强制一次样式计算，最后才摘 no-transition），所以这段过渡在宽度改变的那一刻是关着的。 */
+.wb-body[data-wb-no-transition='true'],
+.wb-body[data-wb-no-transition='true'] * {
+    transition: none !important;
+}
+
 .wb-splash {
     flex: 1 1 auto;
     display: flex;
@@ -282,7 +319,10 @@ body.wb-resizing-y * {
     flex: 1 1 auto;
     min-height: 0;
     min-width: 0;
-    overflow: auto;
+    overflow-y: auto;
+    /* 不要横向滚动条（u89）：区域内容里的横向溢出（宽代码块/表格）由它们自己内部滚，
+       整块出横条会在滑动切换栏时跟手势抢横向滚动。 */
+    overflow-x: hidden;
 }
 
 /* 骨架调试：看清哪块是哪块。

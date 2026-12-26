@@ -59,6 +59,8 @@ import {
 } from '@diy-agent/ui-shadcn';
 import { Columns3, Grid2x2, Rows3 } from 'lucide-react';
 
+import { useSwipeFolds, type SwipeFoldLane } from './swipe';
+
 import {
     activeOf,
     areaInSlot,
@@ -881,6 +883,7 @@ export function Workbench({
     api,
     views,
     navRail,
+    navLane,
     global,
     chrome,
     onChromeChange,
@@ -892,6 +895,21 @@ export function Workbench({
     views: readonly ViewDef[];
     /** 导航本体（全局层：宽度与收起跨页类型共享，不进页模板） */
     navRail: ReactNode;
+    /**
+     * 左侧导航作为「可滑动收起的一栏」的描述（缺省不参与滑动）。
+     *
+     * 导航的开合状态归全局层（app）所有，壳不把它搬进 page 模板；这里只接一个
+     * 开合读写口，手势引擎（useSwipeFolds）拿它当最左一档。
+     * 悬浮态导航不参与（它本来就是 rail + hover 浮层，没有「展开占位」可收）。
+     */
+    navLane?: {
+        open: boolean;
+        onOpenChange(open: boolean): void;
+        /** 收起态占的宽度（导航 rail = 28） */
+        collapsedWidth?: number;
+        /** 展开态宽度提示（DOM 量不到时的兑底） */
+        widthHint?: number;
+    };
     /** 全局层贡献：应用壳注册的按钮，页不解释 */
     global: readonly WindowContribution[];
     /** 收起后的样子（window 偏好，骨架与标题栏共用同一位源） */
@@ -956,13 +974,53 @@ export function Workbench({
     // 全局在前：左端因此是「导航 │ 区域」，右端是「区域 │ 工具 │ 把手」
     const contributions = useMemo(() => [...global, page], [global, page]);
 
+    // 横向滑动收栏（批 32）：栏 = 导航（navLane，可选）+ 本页横向 viewset 区域（left/right）
+    // 有几个存在算几档（不写死三栏）；中心的对话区不可收，不进列表。
+    const bodyRef = useRef<HTMLDivElement | null>(null);
+    const swipeLanes = useMemo<readonly SwipeFoldLane[]>(() => {
+        const list: SwipeFoldLane[] = [];
+        if (navLane !== undefined) {
+            list.push({
+                id: 'nav',
+                open: navLane.open,
+                onOpenChange: navLane.onOpenChange,
+                selector: '.wb-nav-lane',
+                ...(navLane.collapsedWidth === undefined ? {} : { collapsedWidth: navLane.collapsedWidth }),
+                ...(navLane.widthHint === undefined ? {} : { widthHint: navLane.widthHint }),
+                fallbackWidth: 256,
+            });
+        }
+        for (const slot of ['left', 'right'] as const) {
+            const def = areaInSlot(api.page, slot);
+            if (def === undefined || api.viewCountOf(def.id) === 0) continue;
+            const size = api.sizeOf(def.id);
+            list.push({
+                id: def.id,
+                open: api.isOpen(def.id),
+                onOpenChange: (open) => {
+                    if (api.isOpen(def.id) !== open) api.toggleArea(def.id);
+                },
+                selector: `[data-area="${def.id}"]`,
+                collapsedWidth: chrome === 'strip' ? FOLD_THICKNESS : 0,
+                ...(typeof size === 'number' ? { widthHint: size } : {}),
+                fallbackWidth: Math.max(def.min ?? 320, 120),
+            });
+        }
+        return list;
+    }, [api, chrome, navLane]);
+    useSwipeFolds({ containerRef: bodyRef, lanes: swipeLanes });
+
     return (
         <Ctx.Provider value={api}>
             <SemanticTreeHost api={api} views={views}>
                 <Window contributions={contributions} chrome={chrome} onChromeChange={onChromeChange} />
                 {notice}
-                <div className="wb-body">
-                    {navRail}
+                <div className="wb-body" ref={bodyRef}>
+                    {navRail === null || navRail === undefined ? null : (
+                        <div className="wb-nav-lane" data-wb-nav-lane={navLane === undefined ? 'float' : 'fold'}>
+                            {navRail}
+                        </div>
+                    )}
                     <Skeleton api={api} views={views} chrome={chrome} />
                 </div>
             </SemanticTreeHost>
