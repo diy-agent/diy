@@ -201,7 +201,18 @@ export {
     useSelectedChat,
     useUnreadOf,
 } from './store';
-export { useHasDraft } from './drafts';
+export {
+    useDraft,
+    useDraftForm,
+    useDraftFormSync,
+    useDraftValue,
+    useHasDraft,
+    dialogOwner,
+    pageOwner,
+    formField,
+    draftValueOf,
+} from './drafts';
+export type { DraftForm, DraftStatus } from './drafts';
 export { DraftBadge, PendingAskBadge, UnreadBadge } from './components/StatusBadges';
 export { EdgeHandle } from './components/EdgeHandle';
 export type { EdgeHandleProps } from './components/EdgeHandle';

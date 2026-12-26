@@ -33,6 +33,7 @@ import type { RequirementBatchView, RequirementItem } from '@diy-agent/chat-tran
 
 import { Markdown } from './Markdown';
 import { formatActivityAgo, formatAtAbsolute } from '../model';
+import { useDraftForm } from '../drafts';
 
 type FlowEventItem = NonNullable<RequirementBatchView['flowView']>['events'][number];
 
@@ -252,11 +253,16 @@ function InternalRecords({
  * 没收掉的会挡住验收（服务端也挡）。
  */
 function BatchNotes({
+    owner,
+    batchId,
     notes,
     onAnnotate,
     onResolveNote,
     onRemoveNote,
 }: {
+    /** 草稿 owner（= 任务 chatId）；提修改要求写到一半刷新 / 误关还在 */
+    owner: string;
+    batchId: string;
     notes: NonNullable<RequirementBatchView['notes']>;
     onAnnotate: (text: string) => Promise<boolean>;
     onResolveNote: (noteId: string) => Promise<boolean>;
@@ -264,16 +270,25 @@ function BatchNotes({
 }): React.JSX.Element {
     // 2026-12-16 用户修改要求：输入框默认不显示 —— 只列已有修改要求；点「提修改要求」再开输入
     const [draftOpen, setDraftOpen] = React.useState(false);
-    const [draft, setDraft] = React.useState('');
+    const form = useDraftForm(owner, `note:${batchId}`, { text: '' });
+    const draft = form.value.text;
     const [busy, setBusy] = React.useState(false);
+    // 有还没提交的草稿（刷新 / 误关后回来）→ 自动把输入框打开
+    const restored = React.useRef(false);
+    React.useEffect(() => {
+        if (restored.current || !form.loaded) return;
+        restored.current = true;
+        if (form.hasDraft) setDraftOpen(true);
+    }, [form.loaded, form.hasDraft]);
     const submit = (): void => {
         const text = draft.trim();
         if (text === '' || busy) return;
         setBusy(true);
+        const submitted = form.value;
         void onAnnotate(text).then((ok) => {
             setBusy(false);
             if (ok) {
-                setDraft('');
+                form.clearIfMatches(submitted);
                 setDraftOpen(false);
             }
         });
@@ -362,7 +377,7 @@ function BatchNotes({
                 <div className="flex items-start gap-1.5">
                     <Textarea
                         value={draft}
-                        onChange={(event) => setDraft(event.target.value)}
+                        onChange={(event) => form.update({ text: event.target.value })}
                         {...enterSubmit}
                         rows={2}
                         placeholder="这一批哪里不行？一句话（bot 下一轮看得到；Enter 提交，Shift+Enter 换行）"
@@ -391,32 +406,44 @@ function fmtClosedAt(at: number | null): string {
  * 点悬浮铅笔 / 双击需求：那一行文本直接换成唯一一个输入框，不再另开详情区里的第二个框。
  */
 function NeedEditor({
+    owner,
+    requirementId,
     initial,
     onSave,
     onCancel,
 }: {
+    /** 草稿 owner（= 任务 chatId）；需求现场编辑写到一半刷新还在 */
+    owner: string;
+    requirementId: string;
     initial: string;
     onSave: (text: string) => Promise<boolean>;
     onCancel: () => void;
 }): React.JSX.Element {
-    const [draft, setDraft] = React.useState(initial);
+    const form = useDraftForm(owner, `requirement:${requirementId}`, { text: initial });
+    const draft = form.value.text;
     const [saving, setSaving] = React.useState(false);
+    const cancel = (): void => {
+        if (form.hasDraft) form.clear();
+        onCancel();
+    };
     const save = (): void => {
         const text = draft.trim();
         if (text === '' || saving) return;
         setSaving(true);
+        const submitted = form.value;
         void onSave(text).then((ok) => {
-            if (!ok) setSaving(false);
+            if (ok) form.clearIfMatches(submitted);
+            else setSaving(false);
         });
     };
     // Esc 取消 / Cmd(Ctrl)+Enter 保存；IME 组合态不触发
-    const enterSubmit = useEnterSubmit({ onSubmit: save, onCancel, modifierOnly: true });
+    const enterSubmit = useEnterSubmit({ onSubmit: save, onCancel: cancel, modifierOnly: true });
     return (
         <div className="flex min-w-0 flex-1 items-start gap-1">
             <textarea
                 autoFocus
                 value={draft}
-                onChange={(event) => setDraft(event.target.value)}
+                onChange={(event) => form.update({ text: event.target.value })}
                 {...enterSubmit}
                 rows={2}
                 className="min-h-12 min-w-0 flex-1 resize-y rounded-md border border-input bg-background px-1.5 py-1 text-xs leading-relaxed text-foreground outline-none focus-visible:border-ring"
@@ -425,7 +452,7 @@ function NeedEditor({
                 <Button variant="outline" size="xs" onClick={save} disabled={saving || draft.trim() === ''}>
                     保存
                 </Button>
-                <Button variant="ghost" size="xs" onClick={onCancel} className="text-muted-foreground">
+                <Button variant="ghost" size="xs" onClick={cancel} className="text-muted-foreground">
                     不改了
                 </Button>
             </span>
@@ -442,6 +469,8 @@ const STATUS_LABEL: Record<RequirementBatchView['status'], string> = {
 };
 
 export interface BatchCardProps {
+    /** 草稿 owner（= 任务 chatId） */
+    owner: string;
     batch: RequirementBatchView;
     requirements: readonly RequirementItem[];
     /** 展开的需求（点需求行展开全文；折叠态 line-clamp-2） */
@@ -487,6 +516,7 @@ export interface BatchCardProps {
  * **不上任何颜色**（DESIGN §1.5：列表里不许填色）。
  */
 export function BatchCard({
+    owner,
     batch,
     requirements,
     expanded,
@@ -541,7 +571,9 @@ export function BatchCard({
     const [rejectOpen, setRejectOpen] = React.useState(false);
     const [rejectMode, setRejectMode] = React.useState<'reject' | 'assess'>('reject');
     const [rejectTo, setRejectTo] = React.useState<string | null>(null);
-    const [rejectReason, setRejectReason] = React.useState('');
+    // 打回原因草稿：写了一半刷新 / 误关还在（owner = chatId，field = form:reject:<batchId>）
+    const rejectForm = useDraftForm(owner, `reject:${batch.id}`, { reason: '' });
+    const rejectReason = rejectForm.value.reason;
     const [rejectBusy, setRejectBusy] = React.useState(false);
     const [stepBusy, setStepBusy] = React.useState(false);
     const flowSteps = flowView?.flow != null ? flowView.steps : [];
@@ -558,7 +590,6 @@ export function BatchCard({
         setRejectMode(mode);
         const choices = mode === 'assess' ? assessChoices : rejectChoices;
         setRejectTo(choices[0]?.id ?? null);
-        setRejectReason('');
         setRejectOpen(true);
     };
     const stepAction = (run: () => Promise<boolean>): void => {
@@ -569,13 +600,14 @@ export function BatchCard({
     const submitReject = (): void => {
         if (rejectTo === null || rejectBusy) return;
         setRejectBusy(true);
+        const submitted = rejectForm.value;
         const run = rejectMode === 'assess' ? onAssess(rejectTo) : onReject(rejectTo, rejectReason.trim());
         void run.then((ok) => {
             setRejectBusy(false);
             if (ok) {
                 setRejectOpen(false);
                 setRejectTo(null);
-                setRejectReason('');
+                rejectForm.clearIfMatches(submitted);
             }
         });
     };
@@ -877,7 +909,7 @@ export function BatchCard({
                         {rejectMode === 'reject' && (
                             <Textarea
                                 value={rejectReason}
-                                onChange={(event) => setRejectReason(event.target.value)}
+                                onChange={(event) => rejectForm.update({ reason: event.target.value })}
                                 rows={2}
                                 placeholder="为什么打回（可选，一句话）"
                                 className="min-h-8 min-w-0 flex-1 resize-y text-xs"
@@ -896,7 +928,10 @@ export function BatchCard({
                             <Button
                                 variant="ghost"
                                 size="xs"
-                                onClick={() => setRejectOpen(false)}
+                                onClick={() => {
+                                    if (rejectForm.hasDraft) rejectForm.clear();
+                                    setRejectOpen(false);
+                                }}
                                 className="text-muted-foreground"
                             >
                                 不改了
@@ -919,6 +954,8 @@ export function BatchCard({
                                 {editing ? (
                                     <div className="flex min-w-0 items-start gap-1.5 px-1 py-1 text-xs">
                                         <NeedEditor
+                                            owner={owner}
+                                            requirementId={requirement.id}
                                             initial={requirement.requirement}
                                             onSave={(text) =>
                                                 onSaveRequirement(requirement.id, text).then((ok) => {
@@ -1023,6 +1060,8 @@ export function BatchCard({
 
             {/* 人的修改要求（独立区域）：默认只列已有修改要求，点「提修改要求」才开输入框 */}
             <BatchNotes
+                owner={owner}
+                batchId={batch.id}
                 notes={notes}
                 onAnnotate={onAnnotate}
                 onResolveNote={onResolveNote}

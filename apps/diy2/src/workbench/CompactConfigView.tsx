@@ -10,19 +10,25 @@
 //     **自动与手工压缩都按它压**。
 // 留空 / 「恢复缺省」= 回到缺省口径（触发线按窗口推算 / 保留轮次 0），**不是关掉压缩**。
 
-import { diy2 } from '@diy-agent/entity-chat';
+import { diy2, pageOwner, useDraftForm } from '@diy-agent/entity-chat';
 import * as React from 'react';
 
 export function CompactConfigView() {
-    const [value, setValue] = React.useState('');
-    const [keep, setKeep] = React.useState('0');
+    /** 服务端口径（读出来 / 保存回来的值）；编辑中的输入走草稿合并 */
+    const [server, setServer] = React.useState({ trigger: '', keep: '0' });
     const [loaded, setLoaded] = React.useState(false);
     const [note, setNote] = React.useState<string | undefined>();
     const [busy, setBusy] = React.useState(false);
+    // 设置页长表单草稿：owner = page:compact；提交成功才清
+    const form = useDraftForm(pageOwner('compact'), 'compact', server);
+    const value = form.value.trigger;
+    const keep = form.value.keep;
 
     const applyBack = (back: { triggerTokens: number | null; keepTurns: number }): void => {
-        setValue(back.triggerTokens === null ? '' : String(back.triggerTokens));
-        setKeep(String(back.keepTurns));
+        setServer({
+            trigger: back.triggerTokens === null ? '' : String(back.triggerTokens),
+            keep: String(back.keepTurns),
+        });
     };
 
     React.useEffect(() => {
@@ -49,7 +55,11 @@ export function CompactConfigView() {
     }, []);
 
     /** 保存两项（null = 该项恢复缺省：触发线按窗口推算 / 保留轮次 0） */
-    const save = (triggerTokens: number | null, keepTurns: number | null): void => {
+    const save = (
+        triggerTokens: number | null,
+        keepTurns: number | null,
+        submitted: { trigger: string; keep: string },
+    ): void => {
         const api = diy2.compactConfig;
         if (api === undefined) {
             setNote('这个服务端没有压缩配置接口（旧版本）');
@@ -60,6 +70,7 @@ export function CompactConfigView() {
         void api.save({ triggerTokens, keepTurns }).then(
             (back) => {
                 applyBack(back);
+                form.clearIfMatches(submitted);
                 setNote(
                     `已保存：触发线 ${back.triggerTokens === null ? '缺省（按窗口推算）' : `${String(back.triggerTokens)} token`}` +
                         ` · 保留轮次 ${back.keepTurns === 0 ? '0（压到头）' : String(back.keepTurns)}`,
@@ -74,7 +85,7 @@ export function CompactConfigView() {
     };
 
     const saveBoth = (): void =>
-        save(value === '' ? null : Number(value), keep === '' ? null : Number(keep));
+        save(value === '' ? null : Number(value), keep === '' ? null : Number(keep), form.value);
 
     return (
         <div className="h-full min-h-0 overflow-auto p-4">
@@ -93,7 +104,7 @@ export function CompactConfigView() {
                             <input
                                 value={value}
                                 disabled={!loaded || busy}
-                                onChange={(event) => setValue(event.target.value.replace(/[^0-9]/g, ''))}
+                                onChange={(event) => form.update({ trigger: event.target.value.replace(/[^0-9]/g, '') })}
                                 placeholder="缺省（按窗口推算）"
                                 inputMode="numeric"
                                 className="w-28 rounded border border-border bg-background px-1.5 py-1 tabular-nums outline-none focus:border-ring"
@@ -112,7 +123,7 @@ export function CompactConfigView() {
                             <input
                                 value={keep}
                                 disabled={!loaded || busy}
-                                onChange={(event) => setKeep(event.target.value.replace(/[^0-9]/g, ''))}
+                                onChange={(event) => form.update({ keep: event.target.value.replace(/[^0-9]/g, '') })}
                                 placeholder="0"
                                 inputMode="numeric"
                                 className="w-28 rounded border border-border bg-background px-1.5 py-1 tabular-nums outline-none focus:border-ring"
@@ -136,7 +147,7 @@ export function CompactConfigView() {
                         <button
                             type="button"
                             disabled={!loaded || busy}
-                            onClick={() => save(null, null)}
+                            onClick={() => save(null, null, form.value)}
                             className="rounded border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"
                         >
                             恢复缺省

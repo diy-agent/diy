@@ -1,17 +1,22 @@
 // drafts.ts —— 未提交输入的客户端缓冲（无 React 依赖，方便单测）。
 //
-// 真源在服务端（GET/PUT/DELETE /api/chats/:id/drafts）；这里只做三件事：
+// 真源在服务端（RPC `drafts.list / put / remove`，表 `chat_drafts`）；这里只做三件事：
 //   1. 内存镜像 + 订阅（输入框、侧栏 ✎ 共用）
 //   2. 600ms 防抖写入，切房间 / 页面隐藏时 flush
 //   3. 提交成功才清（clearIfMatches），失败保留并退避重试
 //
 // 它不是 inbox：草稿在 say() 之前，发送动作才把它变成 InboxItem。
 //
-// 一个容器里可以有多条草稿，用 field 区分：`composer`（发言框）、`ask:<askId>`（提问卡）。
-// owner 就是 chatId —— 两种输入同属一个房间，切房间 / 刷新一起回填。
+// owner 三级约定（详见 docs/drafts-design.md）：
+//   · `<chatId>`                    房间内的输入（field：`composer` / `ask:<askId>`）
+//   · `dlg:<kind>:<chatId>`         对话框（还没有实体 id 的合成作用域，见 dialogOwner）
+//   · `page:<route>`                页面级长表单（设置页等，见 pageOwner）
+// field 命名：`composer` / `ask:<askId>` / `form:<formId>`（见 formField / useDraftForm）。
 //
-// 还有第二种 owner：对话框草稿（`dlg:create-task:<chatId>`，见 dialogOwner）。它提交前
-// 还没有实体 id，所以 owner 是 synthetic scope，走 `/api/drafts/:owner`，不进侧栏 ✎。
+// 入口不变量（2026-12-26 方案 B）：
+//   · 等值写入不标脏（程序化回灌同一份值 = no-op）
+//   · 没有本地草稿时写空值 = no-op（编辑器挂载时的空串同步不是用户输入）
+//   · 卸载瞬间发不出去的写由薄 localStorage 兜底（未确认写，只做兜底不做第二真源，见 pendingStorage）
 
 export type DraftStatus = 'idle' | 'loading' | 'saving' | 'saved' | 'error';
 
@@ -54,6 +59,16 @@ interface OwnerState {
     error?: string;
 }
 
+/** localStorage 的最小形状（便于单测注入假实现） */
+export interface DraftPendingStorage {
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+    removeItem(key: string): void;
+}
+
+/** 未确认写的本地兜底键（整个 store 一份 JSON；成功后立即清，不做第二真源） */
+export const DRAFT_PENDING_KEY = 'diy2:drafts:pending';
+
 export interface DraftStoreOptions {
     /** API 前缀，默认 '/api' */
     base?: string;
@@ -64,7 +79,12 @@ export interface DraftStoreOptions {
     /** 写失败重试基数（1s / 2s / 4s… 封顶 retryMaxMs） */
     retryBaseMs?: number;
     retryMaxMs?: number;
+    /** 未确认写的兜底存储（缺省 = 浏览器 localStorage；传 null 关掉） */
+    pendingStorage?: DraftPendingStorage | null;
 }
+
+/** 一条未确认写：put = 待写值，delete = 待删（clear） */
+type PendingRecord = { op: 'put'; value: unknown; at: number } | { op: 'delete'; at: number };
 
 /**
  * 提问卡草稿的字段前缀（`ask:<askId>`，见 `askDraftOf`）。
@@ -122,6 +142,24 @@ export function dialogOwner(kind: string, chatId: string): string {
     return `${DIALOG_OWNER_PREFIX}${kind}:${chatId}`;
 }
 
+/** `page:` 是保留前缀：页面级长表单（设置页等），不挂任何房间 */
+const PAGE_OWNER_PREFIX = 'page:';
+
+/**
+ * 页面级长表单的 owner：`pageOwner('models')` → `page:models`。
+ * 服务端只按 `dlg:` 前缀做 7 天 TTL；`page:` 靠页面自己「提交成功清」。
+ */
+export function pageOwner(routeKey: string): string {
+    return `${PAGE_OWNER_PREFIX}${routeKey}`;
+}
+
+/** 表单字段前缀：一个 owner 下可以有多个表单，用 `form:<formId>` 区分 */
+export const FORM_FIELD_PREFIX = 'form:';
+
+export function formField(formId: string): string {
+    return `${FORM_FIELD_PREFIX}${formId}`;
+}
+
 /** 草稿通道（RPC）：由 store 在创建客户端后注入 —— 草稿不该自己再开一条连接 */
 export interface DraftsTransport {
     list(owner: string): Promise<{ drafts?: Array<{ field: string; value: unknown; updatedAt: number }> }>;
@@ -145,11 +183,102 @@ export class DraftStore {
     private readonly debounceMs: number;
     private readonly retryBaseMs: number;
     private readonly retryMaxMs: number;
+    /** 未确认写（owner → field → 记录）；同步 localStorage 兜底，不随进程重启丢 */
+    private readonly pending = new Map<string, Map<string, PendingRecord>>();
+    private readonly pendingStorage: DraftPendingStorage | null;
 
     constructor(options: DraftStoreOptions = {}) {
         this.debounceMs = options.debounceMs ?? 600;
         this.retryBaseMs = options.retryBaseMs ?? 1_000;
         this.retryMaxMs = options.retryMaxMs ?? 30_000;
+        this.pendingStorage =
+            options.pendingStorage !== undefined ? options.pendingStorage : browserLocalStorage();
+        this.hydratePending();
+    }
+
+    /**
+     * 把上次页面没发出去的未确认写合并回来（刷新 / 关页那一瞬的兜底）。
+     * 合并后照常进 dirty：下次 ensure 不会被服务端旧值盖掉，并且立刻安排一次 flush。
+     */
+    private hydratePending(): void {
+        const storage = this.pendingStorage;
+        if (storage === null) return;
+        let raw: string | null;
+        try {
+            raw = storage.getItem(DRAFT_PENDING_KEY);
+        } catch {
+            return;
+        }
+        if (raw === null || raw === '') return;
+        let parsed: Record<string, Record<string, PendingRecord>>;
+        try {
+            parsed = JSON.parse(raw) as Record<string, Record<string, PendingRecord>>;
+        } catch {
+            return; // 坏数据不阻断启动
+        }
+        if (parsed === null || typeof parsed !== 'object') return;
+        for (const [owner, fields] of Object.entries(parsed)) {
+            if (!persistable(owner) || fields === null || typeof fields !== 'object') continue;
+            const ownerPending = new Map<string, PendingRecord>();
+            const state = this.stateOf(owner);
+            for (const [field, record] of Object.entries(fields)) {
+                if (record === null || typeof record !== 'object') continue;
+                ownerPending.set(field, record);
+                if (record.op === 'put') {
+                    state.entries.set(field, { value: record.value, updatedAt: record.at });
+                    state.dirty.add(field);
+                } else {
+                    state.entries.delete(field);
+                    state.clearedFields.add(field);
+                    state.dirty.add(field);
+                }
+                this.touched.add(owner);
+            }
+            if (ownerPending.size === 0) continue;
+            this.pending.set(owner, ownerPending);
+            this.refreshFlag(owner);
+            this.scheduleFlush(owner);
+        }
+    }
+
+    private persistPending(): void {
+        const storage = this.pendingStorage;
+        if (storage === null) return;
+        if (this.pending.size === 0) {
+            try {
+                storage.removeItem(DRAFT_PENDING_KEY);
+            } catch {
+                /* 隐私模式等：兜底写不进去不该让输入崩 */
+            }
+            return;
+        }
+        const out: Record<string, Record<string, PendingRecord>> = {};
+        for (const [owner, fields] of this.pending) {
+            out[owner] = Object.fromEntries(fields);
+        }
+        try {
+            storage.setItem(DRAFT_PENDING_KEY, JSON.stringify(out));
+        } catch {
+            /* 配额满等：忽略，服务端写入照常 */
+        }
+    }
+
+    private recordPending(owner: string, field: string, record: PendingRecord): void {
+        let fields = this.pending.get(owner);
+        if (fields === undefined) {
+            fields = new Map();
+            this.pending.set(owner, fields);
+        }
+        fields.set(field, record);
+        this.persistPending();
+    }
+
+    private clearPendingField(owner: string, field: string): void {
+        const fields = this.pending.get(owner);
+        if (fields === undefined) return;
+        fields.delete(field);
+        if (fields.size === 0) this.pending.delete(owner);
+        this.persistPending();
     }
 
     subscribe = (listener: () => void): (() => void) => {
@@ -191,8 +320,8 @@ export class DraftStore {
     ensure(owner: string): Promise<void> {
         const state = this.stateOf(owner);
         if (state.loaded) return Promise.resolve();
-        if (!persistable(owner)) {
-            // 不知道房间就不问服务端；本端照常存内存，界面行为一致
+        if (!persistable(owner) || this.transport === undefined) {
+            // 不知道房间 / 还没 configure（RPC 客户端未注入）：不问服务端；本端照常存内存
             state.loaded = true;
             return Promise.resolve();
         }
@@ -303,12 +432,27 @@ export class DraftStore {
         return false;
     }
 
+    /**
+     * 写一个字段。**入口不变量**：
+     *   · 和当前镜像等值 → no-op（程序化回灌同一份文字不标脏、不反复 PUT）
+     *   · 没有本地草稿时写空内容 → no-op（编辑器挂载时的空串同步不是用户输入，别把服务端草稿删掉）
+     * 两条都是 2026-12-26「刷新页面输入就没了」的根因防线（见 docs/drafts-design.md）。
+     */
     setValue(owner: string, field: string, value: unknown): void {
         const state = this.stateOf(owner);
-        state.entries.set(field, { value, updatedAt: Date.now() });
+        const current = state.entries.get(field);
+        if (current !== undefined) {
+            if (stableKey(current.value) === stableKey(value)) return;
+        } else if (!hasDraftContent(value)) {
+            return;
+        }
+        const now = Date.now();
+        state.entries.set(field, { value, updatedAt: now });
         state.dirty.add(field);
         this.touched.add(owner);
         this.refreshFlag(owner);
+        // 同步落本地兜底：卸载瞬间 WS 发不出去也不丢（成功写回后清掉）
+        this.recordPending(owner, field, { op: 'put', value, at: now });
         this.scheduleFlush(owner);
         this.emit();
         // 首次打开时可能还没拉完：dirty 会让加载结果跳过这个字段
@@ -326,9 +470,10 @@ export class DraftStore {
         state.clearedFields.add(field);
         this.touched.add(owner);
         this.refreshFlag(owner);
+        this.recordPending(owner, field, { op: 'delete', at: Date.now() });
         this.emit();
         // 清空是"立即生效"的：不等防抖，避免切走时又把它写回来
-        void this.flush(owner, false);
+        void this.flush(owner);
     }
 
     /**
@@ -370,7 +515,7 @@ export class DraftStore {
         if (state.timer !== undefined) clearTimeout(state.timer);
         state.timer = setTimeout(() => {
             state.timer = undefined;
-            void this.flush(owner, false);
+            void this.flush(owner);
         }, this.debounceMs);
     }
 
@@ -383,12 +528,18 @@ export class DraftStore {
         );
         state.retryTimer = setTimeout(() => {
             state.retryTimer = undefined;
-            void this.flush(owner, false);
+            void this.flush(owner);
         }, delay);
     }
 
-    /** 立即写（切房间 / 卸载 / pagehide 时调）；不传 owner = 全部 */
-    flush(owner: string | undefined, _keepalive: boolean): Promise<void> {
+    /**
+     * 立即写（切房间 / 卸载 / pagehide 时调）；不传 owner = 全部。
+     *
+     * 旧签名有个 `keepalive` 参数，但它被丢掉了（草稿走 WebSocket RPC，没有 HTTP keepalive 可用）。
+     * 现在的兜底在 setValue / clear 里同步写 localStorage（pending），flush 失败也不会丢，
+     * 所以这里不再收那个假参数；pagehide 仍尽力发一次，发不出去的由下次启动合并补写。
+     */
+    flush(owner?: string): Promise<void> {
         const owners = owner === undefined ? [...this.owners.keys()] : [owner];
         return Promise.all(owners.map((id) => this.flushOwner(id))).then(() => undefined);
     }
@@ -411,6 +562,8 @@ export class DraftStore {
             this.emit();
             return;
         }
+        // 通道还没注入（单测里只挂组件、没接线）：保留 dirty（+ pending 兜底），等 configure 后再说
+        if (this.transport === undefined) return;
 
         state.writing = true;
         try {
@@ -427,6 +580,7 @@ export class DraftStore {
                     if (current === undefined || JSON.stringify(current.value) === serialized) {
                         state.dirty.delete(field);
                         if (!hasContent) state.entries.delete(field);
+                        this.clearPendingFieldFor(owner, field, hasContent ? serialized : undefined);
                     }
                     state.error = undefined;
                     state.retryAttempt = 0;
@@ -453,6 +607,18 @@ export class DraftStore {
         }
     }
 
+    /** 写回成功才清兜底记录；写入期间又改了（记录已更新）就留着 */
+    private clearPendingFieldFor(owner: string, field: string, sentPut: string | undefined): void {
+        const record = this.pending.get(owner)?.get(field);
+        if (record === undefined) return;
+        if (sentPut === undefined) {
+            // remove 写成功：pending 是 delete，或是一条「内容已经空了」的 put 都算已对齐
+            if (record.op === 'delete' || !hasDraftContent(record.value)) this.clearPendingField(owner, field);
+            return;
+        }
+        if (record.op === 'put' && JSON.stringify(record.value) === sentPut) this.clearPendingField(owner, field);
+    }
+
     /** 草稿通道（RPC）由 store 注入；没注入就是配置错误，直接抛 */
     private requireTransport(): DraftsTransport {
         if (this.transport === undefined) throw new Error('草稿通道未配置（RPC 客户端还没初始化）');
@@ -463,14 +629,30 @@ export class DraftStore {
 /** 全局单例：三个 surface + 侧栏共用同一份镜像 */
 export const drafts = new DraftStore();
 
+/** 读某条草稿的当前镜像值（命令式场景：切换实体时决定要不要恢复草稿） */
+export function draftValueOf(owner: string, field: string): unknown {
+    return drafts.valueOf(owner, field);
+}
+
 if (typeof window !== 'undefined') {
-    // 关闭 / 刷新时把还没写出去的字用 keepalive 带出去（正常切房间由组件 flush）
+    // 关闭 / 刷新时尽力把还没写出去的字发一次（正常切房间由组件 flush）。
+    // 这一瞬的 WS 发包不保证到得了服务端 —— 保证不丢的是 setValue/clear 同步写的 localStorage 兜底，
+    // 下次启动 DraftStore 构造函数会把它合并回来并补写。
     window.addEventListener('pagehide', () => {
-        void drafts.flush(undefined, true);
+        void drafts.flush();
     });
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') void drafts.flush(undefined, true);
+        if (document.visibilityState === 'hidden') void drafts.flush();
     });
+}
+
+function browserLocalStorage(): DraftPendingStorage | null {
+    try {
+        if (typeof localStorage === 'undefined') return null;
+        return localStorage;
+    } catch {
+        return null;
+    }
 }
 
 // ─── React 适配（hook 放这里，避免再拆一个文件）────────────────────
@@ -574,4 +756,165 @@ export function useDraftValue<T>(
     );
 
     return { value, setValue, update, clear, clearIfValueMatches, loaded };
+}
+
+// ─── 表单级统一用法（docs/drafts-design.md §方案 B）────────────────────
+
+/** 整表单草稿：value = 草稿值合并 initial（草稿没有的字段用 initial 兜底）；
+ *  生命周期：用户输入 update → 防抖写；提交成功 clearIfMatches；取消 clear；误关（Esc / 遮罩）保留 */
+export interface DraftForm<T> {
+    /** 当前应显示的值：有草稿 = {...initial, ...draft}，否则 = initial */
+    value: T;
+    /** 有没有草稿（✎ / 提示用） */
+    hasDraft: boolean;
+    /** 整份写（用户编辑后调） */
+    set: (value: T) => void;
+    /** 局部改（合并到当前值上） */
+    update: (patch: Partial<T> | ((previous: T) => T)) => void;
+    /** 清掉草稿（显式取消 / 放弃） */
+    clear: () => void;
+    /** 提交成功后只清「还是我发出去那版」的草稿 */
+    clearIfMatches: (expected: T) => void;
+    status: DraftStatus;
+    error?: string;
+    loaded: boolean;
+}
+
+/**
+ * 整表单草稿（对话框 / 设置页长表单）。
+ *
+ * 例子：
+ * ```ts
+ * const form = useDraftForm('dlg:create-task:proj:diy', 'create-task', { name: '' });
+ * // form.value.name / form.update({ name }) / form.clearIfMatches(sent)
+ * ```
+ * owner / formId 约定：owner 见文件头三级约定；field 由 formId 拼成 `form:<formId>`。
+ */
+export function useDraftForm<T extends Record<string, unknown>>(
+    owner: string,
+    formId: string,
+    initial: T,
+): DraftForm<T> {
+    const field = formField(formId);
+    React.useEffect(() => {
+        void drafts.ensure(owner);
+    }, [owner]);
+
+    const stored = React.useSyncExternalStore(
+        drafts.subscribe,
+        () => drafts.valueOf(owner, field) as T | undefined,
+        () => undefined,
+    );
+    const status = React.useSyncExternalStore(
+        drafts.subscribe,
+        () => drafts.statusOf(owner),
+        () => 'idle' as DraftStatus,
+    );
+    const loaded = React.useSyncExternalStore(
+        drafts.subscribe,
+        () => drafts.loadedOf(owner),
+        () => false,
+    );
+    const error = React.useSyncExternalStore(
+        drafts.subscribe,
+        () => drafts.errorOf(owner),
+        () => undefined,
+    );
+
+    // initial 每次渲染都是新字面量：用 effect 同步 ref，回调里读最新值（渲染期不写 ref）
+    const initialRef = React.useRef(initial);
+    React.useEffect(() => {
+        initialRef.current = initial;
+    });
+
+    const set = React.useCallback((next: T) => drafts.setValue(owner, field, next), [owner, field]);
+    const update = React.useCallback(
+        (patch: Partial<T> | ((previous: T) => T)) => {
+            const raw = drafts.valueOf(owner, field) as T | undefined;
+            const base: T = raw === undefined ? initialRef.current : { ...initialRef.current, ...raw };
+            const next: T = typeof patch === 'function' ? patch(base) : { ...base, ...patch };
+            drafts.setValue(owner, field, next);
+        },
+        [owner, field],
+    );
+    const clear = React.useCallback(() => drafts.clear(owner, field), [owner, field]);
+    const clearIfMatches = React.useCallback(
+        (expected: T) => drafts.clearIfValueMatches(owner, field, expected),
+        [owner, field],
+    );
+
+    const value: T = stored === undefined ? initial : { ...initial, ...stored };
+    return {
+        value,
+        hasDraft: stored !== undefined && hasDraftContent(stored),
+        set,
+        update,
+        clear,
+        clearIfMatches,
+        status,
+        ...(error === undefined ? {} : { error }),
+        loaded,
+    };
+}
+
+/**
+ * 给已有局部 state 的表单接草稿（设置页 / TanStack 表单等）：
+ *   · 草稿加载完（或确认没有）后，**一次**把草稿值灌回局部 state（没有草稿不动）；
+ *   · 之后局部 state 变化就写进草稿（挂载时的初始值不算用户编辑，不写）。
+ * 调用方自己决定什么时候 clearIfMatches / clear。
+ */
+export function useDraftFormSync<T extends Record<string, unknown>>(
+    owner: string,
+    formId: string,
+    initial: T,
+    state: T,
+    setState: (next: T) => void,
+): {
+    hasDraft: boolean;
+    loaded: boolean;
+    status: DraftStatus;
+    error?: string;
+    clear: () => void;
+    clearIfMatches: (expected: T) => void;
+} {
+    const draft = useDraftForm(owner, formId, initial);
+    const applied = React.useRef(false);
+    const lastApplied = React.useRef(state);
+    const initialRef = React.useRef(initial);
+
+    React.useEffect(() => {
+        initialRef.current = initial;
+    });
+
+    React.useEffect(() => {
+        if (applied.current || !draft.loaded) return;
+        applied.current = true;
+        if (draft.hasDraft) {
+            lastApplied.current = draft.value;
+            setState(draft.value);
+        }
+    }, [draft.loaded, draft.hasDraft, draft.value, setState]);
+
+    React.useEffect(() => {
+        if (!applied.current) return;
+        if (stableKey(state) === stableKey(lastApplied.current)) return;
+        lastApplied.current = state;
+        // 改回初始值 = 没有草稿（表单空了 / 保存后被 reset）：有旧草稿就清掉，不写新草稿
+        if (stableKey(state) === stableKey(initialRef.current)) {
+            if (draft.hasDraft) draft.clear();
+            return;
+        }
+        draft.set(state);
+        // draft.set 按 owner+formId 稳定；state 变化才跑
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [state]);
+
+    return {
+        hasDraft: draft.hasDraft,
+        loaded: draft.loaded,
+        status: draft.status,
+        ...(draft.error === undefined ? {} : { error: draft.error }),
+        clear: draft.clear,
+        clearIfMatches: draft.clearIfMatches,
+    };
 }

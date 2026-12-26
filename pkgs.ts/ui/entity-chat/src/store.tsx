@@ -1333,7 +1333,7 @@ export const actions = {
         // 地址里的 id 是**实体 id**（任务 id / 项目名），要反解成容器 id 才能订话题
         const chatId = chatOfEntityAddress(next, state.chats)?.id ?? (next.page === DEFAULT_PAGE ? next.id : '');
         // 切走前把输入框里还没写出去的字立即落盘（防抖计时器可能还差几百毫秒）
-        void drafts.flush(state.selectedId === '' ? undefined : state.selectedId, false);
+        void drafts.flush(state.selectedId === '' ? undefined : state.selectedId);
         // 只让当前房间订着话题，其余退订。连接是共用的（一条就够），这里省的是**事件**：
         // 看过的房间不该还在往这条连接上推东西
         for (const [id, store] of conversations) {

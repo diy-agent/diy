@@ -16,12 +16,55 @@
 //
 // 状态是**现算**的（服务端调度器 + 落盘运行记录），刷新就是真相；有任务在跑时 1.5s 自动刷新。
 
-import { diy2, type MaintenanceTaskRow } from '@diy-agent/entity-chat';
+import { diy2, pageOwner, useDraftForm, type MaintenanceTaskRow } from '@diy-agent/entity-chat';
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Input, Switch } from '@diy-agent/ui-shadcn';
 import * as React from 'react';
 
 type RunRecord = MaintenanceTaskRow['recentRuns'][number];
 type ParamRow = MaintenanceTaskRow['params'][number];
+
+/** 维护配置页的草稿 owner（page:<route>） */
+const MAINTENANCE_OWNER = pageOwner('maintenance');
+
+/**
+ * 一根数字输入 + 草稿：失焦 / 回车才提交（跟原来一样），提交成功才清草稿。
+ * 写了一半刷新 / 误关还在（field = form:interval:<taskId> / form:param:<taskId>:<key>）。
+ */
+function DraftTextInput({
+    formId,
+    fallback,
+    disabled,
+    onCommit,
+}: {
+    formId: string;
+    fallback: string;
+    disabled: boolean;
+    onCommit: (text: string) => Promise<boolean>;
+}): React.JSX.Element {
+    const form = useDraftForm(MAINTENANCE_OWNER, formId, { value: fallback });
+    const text = form.value.value;
+    const commit = (): void => {
+        if (text === fallback) {
+            if (form.hasDraft) form.clear();
+            return;
+        }
+        void onCommit(text).then((ok) => {
+            if (ok) form.clearIfMatches({ value: text });
+        });
+    };
+    return (
+        <Input
+            className="w-20"
+            value={text}
+            disabled={disabled}
+            onChange={(event) => form.update({ value: event.target.value })}
+            onBlur={commit}
+            onKeyDown={(event) => {
+                if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
+            }}
+        />
+    );
+}
 
 const STATUS_TEXT: Record<RunRecord['status'], string> = {
     ok: '成功',
@@ -60,10 +103,6 @@ export function MaintenanceView() {
     const [busy, setBusy] = React.useState<string | null>(null);
     /** 按行：这一步没成的错误（行内错误框用） */
     const [errors, setErrors] = React.useState<Record<string, string>>({});
-    /** 按行：周期输入框的草稿（失焦 / 回车才提交） */
-    const [intervalDraft, setIntervalDraft] = React.useState<Record<string, string>>({});
-    /** 按「任务:参数键」：参数输入框的草稿（失焦 / 回车才提交） */
-    const [paramDraft, setParamDraft] = React.useState<Record<string, string>>({});
     /** 按行：展开了「这是啥」折叠说明的 */
     const [docOpen, setDocOpen] = React.useState<Record<string, boolean>>({});
 
@@ -120,59 +159,47 @@ export function MaintenanceView() {
     const patch = async (
         task: MaintenanceTaskRow,
         input: { enabled?: boolean; intervalHours?: number; params?: Record<string, number> },
-    ): Promise<void> => {
+    ): Promise<boolean> => {
         setBusy(`${task.id}:config`);
+        let ok = true;
         try {
             await diy2.maintenance.config({ id: task.id, ...input });
             clearError(task.id);
         } catch (cause) {
+            ok = false;
             failWith(task.id, cause);
         }
         setBusy(null);
         await load();
+        return ok;
     };
 
-    const commitInterval = (task: MaintenanceTaskRow): void => {
-        const draft = intervalDraft[task.id];
-        if (draft === undefined) return;
-        setIntervalDraft((prev) => {
-            const next = { ...prev };
-            delete next[task.id];
-            return next;
-        });
+    const commitInterval = async (task: MaintenanceTaskRow, draft: string): Promise<boolean> => {
         const hours = Number(draft);
         if (!Number.isFinite(hours) || hours <= 0) {
             failWith(task.id, `周期必须是正数（小时）：${draft}`);
-            return;
+            return false;
         }
-        if (hours !== task.intervalHours) void patch(task, { intervalHours: hours });
+        if (hours === task.intervalHours) return true;
+        return patch(task, { intervalHours: hours });
     };
 
-    const draftKey = (task: MaintenanceTaskRow, param: ParamRow): string => `${task.id}:${param.key}`;
-
-    const commitParam = (task: MaintenanceTaskRow, param: ParamRow): void => {
-        const key = draftKey(task, param);
-        const draft = paramDraft[key];
-        if (draft === undefined) return;
-        setParamDraft((prev) => {
-            const next = { ...prev };
-            delete next[key];
-            return next;
-        });
+    const commitParam = async (task: MaintenanceTaskRow, param: ParamRow, draft: string): Promise<boolean> => {
         const value = Number(draft);
         if (!Number.isFinite(value)) {
             failWith(task.id, `${param.label}必须是数字：${draft}`);
-            return;
+            return false;
         }
         if (param.min !== undefined && value < param.min) {
             failWith(task.id, `${param.label}不能小于 ${String(param.min)}：${draft}`);
-            return;
+            return false;
         }
         if (param.max !== undefined && value > param.max) {
             failWith(task.id, `${param.label}不能大于 ${String(param.max)}：${draft}`);
-            return;
+            return false;
         }
-        if (value !== param.value) void patch(task, { params: { [param.key]: value } });
+        if (value === param.value) return true;
+        return patch(task, { params: { [param.key]: value } });
     };
 
     return (
@@ -287,7 +314,6 @@ export function MaintenanceView() {
                                     <div className="border-border flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-2">
                                         <span className="text-muted-foreground text-xs">淘汰参数</span>
                                         {task.params.map((param) => {
-                                            const key = draftKey(task, param);
                                             const range =
                                                 param.min !== undefined || param.max !== undefined
                                                     ? `范围 ${param.min === undefined ? '不限' : String(param.min)} ~ ${param.max === undefined ? '不限' : String(param.max)}；缺省 ${String(param.default)}`
@@ -299,18 +325,11 @@ export function MaintenanceView() {
                                                     title={range}
                                                 >
                                                     {param.label}
-                                                    <Input
-                                                        className="w-20"
-                                                        value={paramDraft[key] ?? String(param.value)}
+                                                    <DraftTextInput
+                                                        formId={`param:${task.id}:${param.key}`}
+                                                        fallback={String(param.value)}
                                                         disabled={busy !== null}
-                                                        onChange={(event) =>
-                                                            setParamDraft((prev) => ({ ...prev, [key]: event.target.value }))
-                                                        }
-                                                        onBlur={() => commitParam(task, param)}
-                                                        onKeyDown={(event) => {
-                                                            if (event.key === 'Enter')
-                                                                (event.target as HTMLInputElement).blur();
-                                                        }}
+                                                        onCommit={(text) => commitParam(task, param, text)}
                                                     />
                                                     {param.unit}
                                                 </label>
@@ -331,17 +350,11 @@ export function MaintenanceView() {
                                     </label>
                                     <label className="text-muted-foreground flex items-center gap-1.5 text-xs">
                                         每
-                                        <Input
-                                            className="w-20"
-                                            value={intervalDraft[task.id] ?? String(task.intervalHours)}
+                                        <DraftTextInput
+                                            formId={`interval:${task.id}`}
+                                            fallback={String(task.intervalHours)}
                                             disabled={busy !== null}
-                                            onChange={(event) =>
-                                                setIntervalDraft((prev) => ({ ...prev, [task.id]: event.target.value }))
-                                            }
-                                            onBlur={() => commitInterval(task)}
-                                            onKeyDown={(event) => {
-                                                if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
-                                            }}
+                                            onCommit={(text) => commitInterval(task, text)}
                                         />
                                         小时
                                     </label>

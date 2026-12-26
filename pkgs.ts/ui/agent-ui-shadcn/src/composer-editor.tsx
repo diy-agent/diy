@@ -402,22 +402,27 @@ function KeyDownPlugin({ onKey }: { onKey: (event: KeyboardEvent) => boolean }):
  *
  * onChange 用 ref 存最新的：外层每次渲染都会新建一个内联回调，如果把它放进 useCallback 依赖，
  * 每次渲染都会重跑「初始同步」→ 把外部状态又「改」一次（batch 18 / u58 实测：加号菜单刚点开
- * 就被这个初始同步的 onChange 关掉）。初始同步只在编辑器挂载时跑一次。
+ * 就被这个初始同步的 onChange 关掉）。
+ *
+ * **不做挂载初始同步**（2026-12-26 草稿持久化方案 B）：挂载时输入框是空的，把空串推给外层
+ * 会被草稿 store 当成「用户把内容删空了」→ 标脏 → 跳过服务端草稿并在 flush 时把它删掉
+ * （用户看到的「刷新页面输入就没了」）。草稿恢复走 ValueSyncPlugin：value 变化 → 程序化改值 →
+ * OnChangePlugin 触发；外层的 store 对等值写入是 no-op，不会回来又标脏。
  */
 function ChangePlugin({ onChange }: { onChange: (text: string) => void }): React.JSX.Element {
-    const [editor] = useLexicalComposerContext();
     const latest = React.useRef(onChange);
+    /** 上次报给外层的文字：同一段文字不重复报（选区变化 / 等值回灌都不算新输入） */
+    const last = React.useRef<string | null>(null);
     // 渲染期不写 ref（React Compiler 规则）：effect 里同步最新回调
     React.useEffect(() => {
         latest.current = onChange;
     }, [onChange]);
     const handle = React.useCallback((state: EditorState) => {
-        latest.current(state.read(() => $getRoot().getTextContent()));
+        const text = state.read(() => $getRoot().getTextContent());
+        if (text === last.current) return;
+        last.current = text;
+        latest.current(text);
     }, []);
-    // 初始也要同步一次（草案从 store 恢复时，第一次挂载不会触发 onChange）
-    React.useEffect(() => {
-        handle(editor.getEditorState());
-    }, [editor, handle]);
     return <OnChangePlugin onChange={handle} ignoreSelectionChange />;
 }
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { draftFieldOf } from '../src/askDraft';
-import { DraftStore, dialogOwner, hasDraftContent } from '../src/drafts';
+import { DRAFT_PENDING_KEY, DraftStore, dialogOwner, hasDraftContent, type DraftStoreOptions } from '../src/drafts';
 
 interface Call {
     url: string;
@@ -18,7 +18,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 /** 默认 GET /drafts 返回空；PUT/DELETE 返回 ok */
-function makeStore(handler?: (call: Call) => Response | Promise<Response>) {
+function makeStore(handler?: (call: Call) => Response | Promise<Response>, options: DraftStoreOptions = {}) {
     const calls: Call[] = [];
     const pathOf = (owner: string): string => {
         const id = encodeURIComponent(owner);
@@ -35,7 +35,7 @@ function makeStore(handler?: (call: Call) => Response | Promise<Response>) {
         if (!response.ok) throw new Error(`草稿保存失败：HTTP ${response.status}`);
         return response.json();
     };
-    const store = new DraftStore({ debounceMs: 600, retryBaseMs: 1_000 });
+    const store = new DraftStore({ debounceMs: 600, retryBaseMs: 1_000, ...options });
     store.configure({
         list: async (owner) =>
             (await check({ url: pathOf(owner), method: 'GET' })) as {
@@ -60,6 +60,21 @@ function makeStore(handler?: (call: Call) => Response | Promise<Response>) {
 afterEach(() => {
     vi.useRealTimers();
 });
+
+/** localStorage 的最小假实现：只给草稿兜底用的那三个方法 */
+function memoryStorage() {
+    const map = new Map<string, string>();
+    return {
+        getItem: (key: string): string | null => map.get(key) ?? null,
+        setItem: (key: string, value: string): void => {
+            map.set(key, value);
+        },
+        removeItem: (key: string): void => {
+            map.delete(key);
+        },
+        raw: (key: string): string | null => map.get(key) ?? null,
+    };
+}
 
 describe('DraftStore', () => {
     it('输入防抖写入：600ms 内只发一次 PUT，内容是 { text }', async () => {
@@ -88,6 +103,97 @@ describe('DraftStore', () => {
         expect(calls.some((call) => call.method === 'DELETE')).toBe(true);
         expect(store.hasDraft('proj:a')).toBe(false);
         expect(store.textOf('proj:a', 'composer')).toBe('');
+    });
+
+    it('编辑器挂载时的空串同步不该把服务端草稿判成脏并删掉', async () => {
+        // 2026-12-26 的致命 bug（用户：刷新页面输入就没了）：
+        // ComposerEditor 挂载时 ChangePlugin 无条件 onChange('') → setText('') →
+        // 该字段标 dirty → load 跳过服务端草稿 → 600ms 后 flush 发现没内容 → remove 删库。
+        const { store, calls } = makeStore((call) =>
+            call.method === 'GET'
+                ? jsonResponse({ drafts: [{ field: 'composer', value: { text: '上次没发' }, updatedAt: 1 }] })
+                : jsonResponse({ ok: true }),
+        );
+        // 挂载先于 list 响应：编辑器把空串推给外层
+        store.setText('proj:a', 'composer', '');
+        await store.ensure('proj:a');
+        await store.flush('proj:a');
+
+        expect(store.textOf('proj:a', 'composer')).toBe('上次没发');
+        expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(0);
+        expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
+    });
+
+    it('等值写入不标脏：程序化回灌同一份文字不反复 PUT', async () => {
+        vi.useFakeTimers();
+        const { store, calls } = makeStore();
+        store.setText('proj:a', 'composer', '同一句');
+        await vi.advanceTimersByTimeAsync(600);
+        expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1);
+
+        // 外部 value 回灌 / 重新渲染再报一次同样的文字（ValueSyncPlugin → OnChangePlugin）
+        store.setText('proj:a', 'composer', '同一句');
+        await vi.advanceTimersByTimeAsync(600);
+        expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1);
+        expect(store.statusOf('proj:a')).toBe('saved');
+    });
+
+    it('卸载瞬间 WS 发不出去的写落本地兜底，重开页面后恢复并补写服务端', async () => {
+        const storage = memoryStorage();
+        // 旧页面：写时连接断了（刷新 / 关页那一瞬）
+        const first = makeStore(
+            (call) => {
+                if (call.method !== 'GET') throw new Error('socket closed');
+                return jsonResponse({ drafts: [] });
+            },
+            { pendingStorage: storage },
+        );
+        first.store.setText('proj:a', 'composer', '卸载前刚打的字');
+        await first.store.ensure('proj:a');
+        await first.store.flush('proj:a');
+        expect(first.store.statusOf('proj:a')).toBe('error');
+        // 本地兜底已同步落盘（不等 RPC）
+        expect(storage.raw(DRAFT_PENDING_KEY)).toContain('卸载前刚打的字');
+
+        // 新页面：同一份 localStorage，连接恢复
+        const second = makeStore(undefined, { pendingStorage: storage });
+        await second.store.ensure('proj:a');
+        expect(second.store.textOf('proj:a', 'composer')).toBe('卸载前刚打的字');
+        await second.store.flush('proj:a');
+        const puts = second.calls.filter((call) => call.method === 'PUT');
+        expect(puts).toHaveLength(1);
+        expect(JSON.parse(puts[0]?.body ?? '{}')).toEqual({ value: { text: '卸载前刚打的字' } });
+        // 写成功后兜底记录清掉（不做第二真源）
+        expect(storage.raw(DRAFT_PENDING_KEY)).toBeNull();
+    });
+
+    it('清空的兜底：卸载前删草稿没发出去，重开后补发 DELETE 且不被服务端旧值灌回', async () => {
+        const storage = memoryStorage();
+        const first = makeStore(
+            (call) => {
+                if (call.method !== 'GET') throw new Error('socket closed');
+                return jsonResponse({ drafts: [] });
+            },
+            { pendingStorage: storage },
+        );
+        first.store.setText('proj:a', 'composer', '旧的');
+        await first.store.ensure('proj:a');
+        await first.store.flush('proj:a');
+        first.store.clear('proj:a', 'composer');
+        await first.store.flush('proj:a');
+
+        const second = makeStore(
+            (call) =>
+                call.method === 'GET'
+                    ? jsonResponse({ drafts: [{ field: 'composer', value: { text: '旧的' }, updatedAt: 1 }] })
+                    : jsonResponse({ ok: true }),
+            { pendingStorage: storage },
+        );
+        await second.store.ensure('proj:a');
+        expect(second.store.textOf('proj:a', 'composer')).toBe('');
+        await second.store.flush('proj:a');
+        expect(second.calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+        expect(storage.raw(DRAFT_PENDING_KEY)).toBeNull();
     });
 
     it('加载服务端草稿；本地已经打了一半时不被旧值覆盖', async () => {

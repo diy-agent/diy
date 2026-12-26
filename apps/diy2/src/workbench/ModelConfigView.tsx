@@ -19,11 +19,36 @@
 
 import { useEnterSubmit } from '@diy-agent/agent-ui';
 import { ModelTable, type ModelSelectOption } from '@diy-agent/agent-ui-shadcn';
-import { Modal, modelConfig, type ModelConfigProvider, type ModelConfigSnapshot } from '@diy-agent/entity-chat';
-import { useForm } from '@tanstack/react-form';
+import {
+    Modal,
+    modelConfig,
+    pageOwner,
+    useDraftForm,
+    useDraftFormSync,
+    type ModelConfigProvider,
+    type ModelConfigSnapshot,
+} from '@diy-agent/entity-chat';
+import { useForm, useStore } from '@tanstack/react-form';
 import * as React from 'react';
 
 import { DefaultModelCard } from './DefaultModelCard';
+
+/** 模型设置页的草稿 owner（page:<route>） */
+const MODELS_OWNER = pageOwner('models');
+
+/** 新建模型表单的初始值（稳定引用：草稿 sync 拿它当 baseline） */
+const ADD_MODEL_DEFAULTS = {
+    id: '',
+    name: '',
+    context: '',
+    input: '',
+    output: '',
+    cacheRead: '',
+    cacheWrite: '',
+};
+
+/** 添加自定义服务商的初始值 */
+const CUSTOM_PROVIDER_DEFAULTS = { id: '', api: '', npm: '@ai-sdk/openai-compatible' };
 
 /** 错误信息：服务端的话原样带出来（catalog 的报错里有 provider id 与原因） */
 function messageOf(error: unknown): string {
@@ -536,6 +561,7 @@ function Accounts({
                         <div className="min-w-0 flex-1">
                             {renaming === account.name ? (
                                 <RenameInput
+                                    draftFormId={`rename:${provider.id}:${account.name}`}
                                     value={account.name}
                                     busy={busy}
                                     // 改成已有的名字 = 两个账号同名，写下去会把那个的 key 盖掉
@@ -547,12 +573,13 @@ function Accounts({
                                         // 名字没变 / 清空都不算改：直接退出编辑态，别发一条空写入
                                         if (next === '' || next === account.name) {
                                             setRenaming('');
-                                            return;
+                                            return true;
                                         }
-                                        void onRun(() =>
+                                        return onRun(() =>
                                             modelConfig.renameAccount({ providerId: provider.id, from: account.name, to: next }),
                                         ).then((ok) => {
                                             if (ok) setRenaming('');
+                                            return ok;
                                         });
                                     }}
                                 />
@@ -671,20 +698,25 @@ function Accounts({
  * 键盘打断 / 恢复。行为照抄那一份：**回车提交、Esc 取消、失焦提交**。
  */
 function RenameInput({
+    draftFormId,
     value,
     busy,
     validate,
     onCommit,
     onCancel,
 }: {
+    /** 改名草稿的 formId（owner = page:models）：写了一半刷新 / 误关还在 */
+    draftFormId: string;
     value: string;
     busy: boolean;
     /** 返回一句人话 = 这个名字不能用：就地标红且**不提交**（提交了也只能等服务端拦下） */
     validate?: (next: string) => string | undefined;
-    onCommit: (next: string) => void;
+    /** 成功回来 true（或同步不改则 undefined）：成功才清草稿 */
+    onCommit: (next: string) => void | boolean | Promise<boolean>;
     onCancel: () => void;
 }) {
-    const [draft, setDraft] = React.useState(value);
+    const form = useDraftForm(MODELS_OWNER, draftFormId, { value });
+    const draft = form.value.value;
     const [error, setError] = React.useState<string>();
     /** 回车已经提交过：紧接着的 blur 不要再提交一次（那次会把刚改好的名字再写一遍） */
     const done = React.useRef(false);
@@ -697,13 +729,16 @@ function RenameInput({
             return;
         }
         done.current = true;
-        onCommit(next);
+        void Promise.resolve(onCommit(next)).then((ok) => {
+            if (ok !== false) form.clear();
+        });
     };
     // Enter 提交 / Esc 取消 / IME 组合态回车不提交（与 EditableName 同一口径）
     const enterSubmit = useEnterSubmit({
         onSubmit: () => commit(draft.trim()),
         onCancel: () => {
             done.current = true;
+            if (form.hasDraft) form.clear();
             onCancel();
         },
     });
@@ -716,7 +751,7 @@ function RenameInput({
                 disabled={busy}
                 aria-invalid={error !== undefined}
                 onChange={(event) => {
-                    setDraft(event.target.value);
+                    form.update({ value: event.target.value });
                     setError(undefined);
                 }}
                 {...enterSubmit}
@@ -762,6 +797,10 @@ function KeyForm({
     onDone?: () => void;
     onRun: (action: () => Promise<ModelConfigSnapshot>) => Promise<boolean>;
 }) {
+    // 只给账号名接草稿：key 是密钥，**绝不经草稿落库**（chat_drafts 是明文 SQLite）
+    const nameDraft = useDraftForm(MODELS_OWNER, `account:${providerId}:${lockName ? defaultName : 'new'}`, {
+        name: defaultName,
+    });
     const form = useForm({
         defaultValues: { name: defaultName, value: '' },
         onSubmit: ({ value }) => {
@@ -778,11 +817,20 @@ function KeyForm({
             }).then((ok) => {
                 if (!ok) return;
                 // 密钥送出去就不再回来：本地立刻清空（名字留着 —— 换钥的人还要看它）
+                if (!lockName) nameDraft.clear();
                 form.setFieldValue('value', '');
                 onDone?.();
             });
         },
     });
+
+    // 账号名草稿加载完（或确认没有）后回填一次 —— 不覆盖用户已经改过的值
+    const nameApplied = React.useRef(false);
+    React.useEffect(() => {
+        if (nameApplied.current || !nameDraft.loaded) return;
+        nameApplied.current = true;
+        if (!lockName && nameDraft.hasDraft) form.setFieldValue('name', nameDraft.value.name);
+    }, [nameDraft.loaded, nameDraft.hasDraft, nameDraft.value.name, lockName, form]);
 
     return (
         <form
@@ -805,7 +853,10 @@ function KeyForm({
                         <Field
                             label="账号名"
                             value={field.state.value}
-                            onChange={field.handleChange}
+                            onChange={(next) => {
+                                field.handleChange(next);
+                                nameDraft.update({ name: next });
+                            }}
                             onBlur={field.handleBlur}
                             error={errorOf(field.state.meta.errors)}
                             placeholder="main"
@@ -949,7 +1000,7 @@ function AddModelForm({
     onRun: (action: () => Promise<ModelConfigSnapshot>) => Promise<boolean>;
 }) {
     const form = useForm({
-        defaultValues: { id: '', name: '', context: '', input: '', output: '', cacheRead: '', cacheWrite: '' },
+        defaultValues: ADD_MODEL_DEFAULTS,
         onSubmit: ({ value }) => {
             const modelId = value.id.trim();
             const contextWindow = value.context.trim() === '' ? undefined : Number(value.context);
@@ -981,11 +1032,20 @@ function AddModelForm({
                 // 失败就留住输入（重打一遍 id 没意义）；成功才收工
             ).then((ok) => {
                 if (!ok) return;
+                drafts.clearIfMatches(value);
                 form.reset();
                 onDone();
             });
         },
     });
+    const values = useStore(form.store, (state) => state.values);
+    const drafts = useDraftFormSync(
+        MODELS_OWNER,
+        `model:${providerId}`,
+        ADD_MODEL_DEFAULTS,
+        values,
+        (next) => form.reset(next),
+    );
 
     /** 两项价格是「只能配对」：只填一半的话库里那个模型的价格就是假的 */
     const pairError = (inputText: string, outputText: string): string | undefined =>
@@ -1219,8 +1279,9 @@ function SpecForm({
     busy: boolean;
     onRun: (action: () => Promise<ModelConfigSnapshot>) => Promise<boolean>;
 }) {
+    const initial = { api: provider.api ?? '', npm: provider.npm ?? '' };
     const form = useForm({
-        defaultValues: { api: provider.api ?? '', npm: provider.npm ?? '' },
+        defaultValues: initial,
         onSubmit: ({ value }) => {
             void onRun(() =>
                 modelConfig.saveProvider({
@@ -1231,9 +1292,13 @@ function SpecForm({
                         ...(value.npm.trim() === '' ? {} : { npm: value.npm.trim() }),
                     },
                 }),
-            );
+            ).then((ok) => {
+                if (ok) drafts.clearIfMatches(value);
+            });
         },
     });
+    const values = useStore(form.store, (state) => state.values);
+    const drafts = useDraftFormSync(MODELS_OWNER, `spec:${provider.id}`, initial, values, (next) => form.reset(next));
 
     if (provider.kind === 'std') {
         return (
@@ -1335,7 +1400,7 @@ function AddCustomProvider({
 }) {
     const [open, setOpen] = React.useState(false);
     const form = useForm({
-        defaultValues: { id: '', api: '', npm: '@ai-sdk/openai-compatible' },
+        defaultValues: CUSTOM_PROVIDER_DEFAULTS,
         onSubmit: ({ value }) => {
             const providerId = value.id.trim();
             void onRun(() =>
@@ -1350,12 +1415,28 @@ function AddCustomProvider({
             ).then((ok) => {
                 // 失败时保留输入（服务端那句错已经在页头，重打一遍 id 没意义）
                 if (!ok) return;
+                drafts.clearIfMatches(value);
                 form.reset();
                 setOpen(false);
                 onAdded(providerId);
             });
         },
     });
+    const values = useStore(form.store, (state) => state.values);
+    const drafts = useDraftFormSync(
+        MODELS_OWNER,
+        'custom-provider',
+        CUSTOM_PROVIDER_DEFAULTS,
+        values,
+        (next) => form.reset(next),
+    );
+    // 有没提交完的草稿 → 自动把表单展开
+    const restoreOpen = React.useRef(false);
+    React.useEffect(() => {
+        if (restoreOpen.current || !drafts.loaded) return;
+        restoreOpen.current = true;
+        if (drafts.hasDraft) setOpen(true);
+    }, [drafts.loaded, drafts.hasDraft]);
 
     if (!open) {
         return (
@@ -1441,7 +1522,15 @@ function AddCustomProvider({
                 )}
             </form.Field>
             <div className="flex justify-end gap-2 pt-0.5">
-                <button type="button" onClick={() => setOpen(false)} className="rounded border border-border px-2 py-1 text-[11px]">
+                <button
+                    type="button"
+                    onClick={() => {
+                        drafts.clear();
+                        form.reset();
+                        setOpen(false);
+                    }}
+                    className="rounded border border-border px-2 py-1 text-[11px]"
+                >
                     取消
                 </button>
                 <button

@@ -12,6 +12,7 @@ import { useEnterSubmit } from '@diy-agent/agent-ui';
 import { chatTitle, navInkOf, statusMeta, taskStatusOf, type Chat } from '../model';
 import { StatusMotionMark, useStatusMotion } from '../statusMotion';
 import { isPlainLeftClick } from './link';
+import { useDraftForm } from '../drafts';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
 /**
@@ -34,6 +35,7 @@ export function EditableName({
     title,
     editing: controlledEditing,
     onEditingChange,
+    draftOwner,
 }: {
     value: string;
     /** 显示前缀（如项目行的 `@`）—— 只影响展示，不进入重命名草稿 / 提交值 */
@@ -43,6 +45,8 @@ export function EditableName({
     className?: string;
     inputClassName?: string;
     onClick?: () => void;
+    /** 改名草稿的 owner（通常是 chatId）：打了一半的标题刷新 / 误关后还在；不给就只存内存 */
+    draftOwner?: string;
     /**
      * 给了就渲染成真正的 `<a>`（侧栏导航项）：中键新标签页、右键复制链接、悬停看地址
      * 这些都是浏览器白给的，用 `<button>` + onClick 得自己写一遍且永远差一截。
@@ -62,14 +66,11 @@ export function EditableName({
         },
         [onEditingChange],
     );
-    const [draft, setDraft] = React.useState(value);
+    // 改名草稿：打了一半的标题刷新后还在（owner = chatId，field = form:rename）
+    const draftForm = useDraftForm(draftOwner ?? '', 'rename', { text: value });
+    const draft = draftForm.value.text;
     /** 已提交过就不再提交：回车会先提交、再触发 input 卸载带来的 blur */
     const committed = React.useRef(false);
-
-    // 外部改名（另一个窗口 / 后端回写）时同步草稿；正在编辑时别抢用户输入
-    React.useEffect(() => {
-        if (!editing) setDraft(value);
-    }, [value, editing]);
 
     /**
      * 每次**进入**编辑态都要把 `committed` 复位。
@@ -86,7 +87,6 @@ export function EditableName({
 
     const start = (): void => {
         committed.current = false;
-        setDraft(value);
         setEditing(true);
     };
 
@@ -94,12 +94,14 @@ export function EditableName({
         if (committed.current) return;
         committed.current = true;
         setEditing(false);
-        if (draft.trim() !== '' && draft.trim() !== value) onCommit(draft.trim());
+        const next = draft.trim();
+        if (draftForm.hasDraft) draftForm.clear();
+        if (next !== '' && next !== value) onCommit(next);
     };
 
     const cancel = (): void => {
         committed.current = true;
-        setDraft(value);
+        if (draftForm.hasDraft) draftForm.clear();
         setEditing(false);
     };
 
@@ -111,7 +113,7 @@ export function EditableName({
             <Input
                 autoFocus
                 value={draft}
-                onChange={(event) => setDraft(event.target.value)}
+                onChange={(event) => draftForm.update({ text: event.target.value })}
                 onFocus={(event) => event.currentTarget.select()}
                 onBlur={commit}
                 {...enterSubmit}
