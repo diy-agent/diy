@@ -108,8 +108,10 @@ function clamp(v: number, lo: number, hi: number): number {
     return Math.min(hi, Math.max(lo, v));
 }
 
-/** 这类元素上的横向滚动属于它自己（不抢手势）：输入框 / 可横向滚动容器 */
-const IGNORE_SELECTOR = 'input,textarea,select,[contenteditable="true"],[data-swipe-ignore]';
+/** 明确标了「这里别抢滑动」的元素（调试面板自己等）；输入框不再一律拦（u95） */
+const IGNORE_SELECTOR = '[data-swipe-ignore]';
+/** 从视口左右边缘多宽内起手 → 优先切栏（不受下面滚动容器阻挡；类似 macOS 边缘手势） */
+const EDGE_PRIORITY_PX = 24;
 
 const overflowCache = new WeakMap<Element, string>();
 function overflowXOf(el: Element): string {
@@ -121,14 +123,26 @@ function overflowXOf(el: Element): string {
     return value;
 }
 
-function blockedByTarget(target: EventTarget | null, container: HTMLElement): boolean {
+function blockedByTarget(
+    target: EventTarget | null,
+    container: HTMLElement,
+    deltaX: number,
+    clientX: number,
+): boolean {
     if (!(target instanceof Element)) return false;
     if (target.closest(IGNORE_SELECTOR) !== null) return true;
+    // 从窗口左右边缘起手：无论指针下是不是编辑器/滚动区，一律切栏
+    if (clientX <= EDGE_PRIORITY_PX || clientX >= window.innerWidth - EDGE_PRIORITY_PX) return false;
     let el: Element | null = target;
     while (el !== null && el !== container) {
         if (el instanceof HTMLElement) {
             const ox = overflowXOf(el);
-            if ((ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 1) return true;
+            // 滚动链：这个容器还能朝手势方向横向滚 → 这一下归它（不 preventDefault）；
+            // 滚到边界后继续滑 → canScroll 为 false → 落到下面 → 接管切栏。
+            if ((ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 1) {
+                const canScroll = deltaX > 0 ? el.scrollLeft + el.clientWidth < el.scrollWidth - 1 : el.scrollLeft > 1;
+                if (canScroll) return true;
+            }
         }
         el = el.parentElement;
     }
@@ -486,7 +500,7 @@ export function useSwipeFolds({
             // 每帧再查一次会在长对话上每个 wheel 事件都强制一次 layout → 掉帧。
             // 只在「还没开始手势」时判一次（手势中已经 preventDefault 了）。
             let gesture = activeRef.current;
-            if (gesture === null && blockedByTarget(event.target, container)) return;
+            if (gesture === null && blockedByTarget(event.target, container, event.deltaX, event.clientX)) return;
             if (event.cancelable) event.preventDefault();
 
             // 正在吸附时被手指打断：停掉弹簧，按当前 x 接着滑（同一份快照）
