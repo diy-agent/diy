@@ -29,9 +29,10 @@ export function chatMenuItems(
     opts: { onAddMember?: (() => void) | undefined; onOpenSettings: () => void },
 ): MenuItem[] {
     const openTask = chat.type !== 'project' && taskStatusOf(chat) === 'open';
-    // 子任务的生命期随父任务（`delegatedBy` 有值）：不给单独关闭入口 —— 服务端也会拒
-    // （`task/status-child-not-allowed`）；给了只会是「点了没反应 / 报错」的假入口。
-    const closeable = openTask && chat.delegatedBy === undefined;
+    // 子任务的关闭入口照给（2026-12-26）：服务端按「已完成」判（无未结需求 + 批已收 + 委派已收口）
+    // —— 放行就关掉收进历史，未完成则拒并说清差什么（错误由 `setChatStatus` 兜到页面 error）。
+    // 重开仍归父任务 / 委派口径，不在本菜单（没关闭的才看得到本菜单）。
+    const closeable = openTask;
     return [
         ...(opts.onAddMember === undefined
             ? []

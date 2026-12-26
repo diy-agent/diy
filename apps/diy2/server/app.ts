@@ -3988,6 +3988,70 @@ export async function createDiy2App(opts: {
             return row !== undefined && row !== null;
         };
 
+        /** 委派子任务的直接子（`work_links kind='delegates'` 出边；顺序按 rowid） */
+        const delegateChildrenOf = async (parentId: string): Promise<string[]> => {
+            const rows = (await store.db
+                .prepare("SELECT to_id FROM work_links WHERE kind = 'delegates' AND from_id = ? ORDER BY rowid ASC")
+                .all(parentId)) as Array<Record<string, unknown>>;
+            return rows.map((row) => String(row['to_id'] ?? '')).filter((id) => id !== '');
+        };
+
+        /**
+         * 「已完成的 delegate 子任务」能不能单独关闭（2026-12-26 用户裁）。
+         *
+         * 返回 `null` = 可以关；否则返回一句人话，点名还差什么。三条都要满足：
+         *   1. 无未结需求（所有 requirement.status === 'closed'）—— done 但批没收的不算收口；
+         *   2. 所有批已收（batch.status === 'closed'）；
+         *   3. 有委派记录（`work_delegations`）时委派已收口（settled / failed / stopped）；
+         *      旧 `tasks.spawn` 建的子任务没有委派记录 → 只看 1、2。
+         * 单条 `tasks.update` 关闭与批量 `tasks.closeCompleted` 共用这一条判据（不另写一套）。
+         */
+        const pendingCloseOf = async (taskId: string): Promise<string | null> => {
+            const openRequirements = (await store.listRequirements(taskId)).filter((item) => item.status !== 'closed');
+            if (openRequirements.length > 0) {
+                const names = openRequirements
+                    .map((item) => `${item.number > 0 ? `#${String(item.number)} ` : ''}${item.id}（${item.status}）`)
+                    .join('、');
+                return `还有未结需求：${names}`;
+            }
+            const openBatches = (await store.listBatches(taskId)).filter((batch) => batch.status !== 'closed');
+            if (openBatches.length > 0) {
+                const names = openBatches.map((batch) => `批 ${batch.id}（${batch.status}）`).join('、');
+                return `还有未收的批：${names}`;
+            }
+            const activeDelegations = (delegationService?.list({ childTaskId: taskId }) ?? []).filter(
+                (row) => row.status !== 'settled' && row.status !== 'failed' && row.status !== 'stopped',
+            );
+            if (activeDelegations.length > 0) {
+                const names = activeDelegations.map((row) => `${row.id}（${row.status}）`).join('、');
+                return `委派还在进行中：${names}`;
+            }
+            return null;
+        };
+
+        /**
+         * 子生命期随父：把 `taskId` 的状态级联到整棵委派子树（不含自己；子改不碰父）。
+         * 关闭时顺手结算子树委派（D1：子任务被关 = 一次委派 attempt 的结算）。
+         */
+        const cascadeStatusToDescendants = async (taskId: string, nextStatus: 'open' | 'closed'): Promise<void> => {
+            const closedAt = nextStatus === 'closed' ? Date.now() : null;
+            for (const childId of await delegateDescendantsOf(taskId)) {
+                await updateDomainBot({
+                    id: childId,
+                    data: { status: nextStatus, closedAt, pinnedAt: null },
+                });
+                if (nextStatus === 'closed') {
+                    // D1：子任务被关闭 = 一次委派 attempt 的结算（不动父需求状态）
+                    await delegationService
+                        ?.settle({
+                            childTaskId: childId,
+                            outcome: { status: 'aborted', summary: '子任务随父任务关闭' },
+                        })
+                        .catch(() => undefined);
+                }
+            }
+        };
+
         /** 项目 id → 项目目录（文档挂载 / 任何按项目读写目录的域共用）；没目录就报一句人话 */
         const projectDirOfId = async (projectId: string): Promise<string> => {
             const project = await store.projectOf(projectId);
@@ -4287,17 +4351,36 @@ export async function createDiy2App(opts: {
                     const nextStatus =
                         input.status ??
                         (rawDataStatus === 'open' || rawDataStatus === 'closed' ? rawDataStatus : undefined);
-                    // 子任务的生命期随父：不能单独关闭 / 打开（级联改子任务走内部 updateDomainBot，不经这里）
+                    // 子任务的生命期随父（2026-12-26 放宽）：
+                    //   · 重开仍不放开（只能走父任务重开 / 委派打回）；
+                    //   · 「已完成」的 delegate 子任务可单独关闭：判据同 pendingCloseOf（无未结需求 + 批全收
+                    //     + 有委派记录时已收口），差不满足就拒并说清差什么；
+                    //   · 子关不碰父；父关 / 重开仍级联整棵子树（cascadeStatusToDescendants）。
+                    let childClosePatch: Record<string, unknown> = {};
                     if (nextStatus !== undefined && (await isDelegatedChild(input.id))) {
-                        throw new Error('子任务的生命期随父任务，不能单独关闭 / 打开', {
-                            cause: { code: 'task/status-child-not-allowed' },
-                        });
+                        if (nextStatus === 'open') {
+                            throw new Error('子任务不能单独重新打开（生命期随父任务：由父任务重开或委派打回）', {
+                                cause: { code: 'task/status-child-not-allowed' },
+                            });
+                        }
+                        const current = await store.taskOf(input.id);
+                        if (current?.status !== 'closed') {
+                            const pending = await pendingCloseOf(input.id);
+                            if (pending !== null) {
+                                throw new Error(`子任务还不能单独关闭：${pending}`, {
+                                    cause: { code: 'task/status-child-not-completed' },
+                                });
+                            }
+                            // 收进历史：盖 closedAt（历史区排序靠它）+ 清 pin（子任务本来也不该有）
+                            childClosePatch = { closedAt: Date.now(), pinnedAt: null };
+                        }
                     }
                     const updated = await updateDomainBot({
                         id: input.id,
                         ...(input.title === undefined ? {} : { name: input.title }),
                         data: {
                             ...(input.status === undefined ? {} : { status: input.status }),
+                            ...childClosePatch,
                             // flowId / approvalMode 只认顶层字段（走校验 + 换流评估）；data 里的同名键不能绕过（批 24 review）
                             ...(() => {
                                 const rest = { ...input.data };
@@ -4310,24 +4393,7 @@ export async function createDiy2App(opts: {
                         },
                     });
                     // 子生命期随父：父任务关闭 / 重开级联到整棵委派子树（子任务不能独立存活）
-                    if (nextStatus !== undefined) {
-                        const closedAt = nextStatus === 'closed' ? Date.now() : null;
-                        for (const childId of await delegateDescendantsOf(input.id)) {
-                            await updateDomainBot({
-                                id: childId,
-                                data: { status: nextStatus, closedAt, pinnedAt: null },
-                            });
-                            if (nextStatus === 'closed') {
-                                // D1：子任务被关闭 = 一次委派 attempt 的结算（不动父需求状态）
-                                await delegationService
-                                    ?.settle({
-                                        childTaskId: childId,
-                                        outcome: { status: 'aborted', summary: '子任务随父任务关闭' },
-                                    })
-                                    .catch(() => undefined);
-                            }
-                        }
-                    }
+                    if (nextStatus !== undefined) await cascadeStatusToDescendants(input.id, nextStatus);
                     return updated;
                 },
                 remove: async ({ input }) => {
@@ -4340,6 +4406,49 @@ export async function createDiy2App(opts: {
                     }
                     const res = await removeDomainBot({ id: input.id });
                     return { id: input.id, deleted: [...deleted, ...res.deleted] };
+                },
+                /**
+                 * 批量收口（2026-12-26）：把父任务名下「已完成」的 delegate 子任务一次关闭（hub / 人收尾用）。
+                 *
+                 * 判据与单条 `tasks.update status=closed` 同一条（pendingCloseOf）；逐条返回：
+                 * `closed`（本次关掉的）/ `alreadyClosed`（本来就关着的，幂等）/ `skipped`（差东西的，带原因）。
+                 * `ids` 缺省 = 该父任务名下全部 delegate 子任务（work_links delegates 出边）；
+                 * 给了 ids 但它们不是该父任务名下的子任务 → 进 skipped（不默默忽略）。
+                 */
+                closeCompleted: async ({ input }) => {
+                    const childIds = await delegateChildrenOf(input.parentId);
+                    const childSet = new Set(childIds);
+                    const targets = input.ids === undefined ? childIds : [...new Set(input.ids)];
+                    const closed: string[] = [];
+                    const alreadyClosed: string[] = [];
+                    const skipped: Array<{ id: string; reason: string }> = [];
+                    for (const id of targets) {
+                        if (!childSet.has(id)) {
+                            skipped.push({ id, reason: `不是任务 ${input.parentId} 名下的 delegate 子任务` });
+                            continue;
+                        }
+                        const task = await store.taskOf(id);
+                        if (task === undefined) {
+                            skipped.push({ id, reason: '任务不存在' });
+                            continue;
+                        }
+                        if (task.status === 'closed') {
+                            alreadyClosed.push(id);
+                            continue;
+                        }
+                        const pending = await pendingCloseOf(id);
+                        if (pending !== null) {
+                            skipped.push({ id, reason: pending });
+                            continue;
+                        }
+                        await updateDomainBot({
+                            id,
+                            data: { status: 'closed', closedAt: Date.now(), pinnedAt: null },
+                        });
+                        await cascadeStatusToDescendants(id, 'closed');
+                        closed.push(id);
+                    }
+                    return { parentId: input.parentId, closed, alreadyClosed, skipped };
                 },
             },
             /**

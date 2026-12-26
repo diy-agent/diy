@@ -43,7 +43,7 @@ beforeEach(async () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
 });
 
-describe('区域菜单：子任务不出「关闭任务」', () => {
+describe('区域菜单：未关闭的子任务也有「关闭任务」（已完成由服务端放行，未完成明确拒绝）', () => {
     const items = (item: Chat): string[] => chatMenuItems(item, { onOpenSettings: () => undefined }).map((i) => i.key);
 
     it('普通未关闭任务仍有「关闭任务」', () => {
@@ -51,8 +51,8 @@ describe('区域菜单：子任务不出「关闭任务」', () => {
         expect(items(chats[0]!)).toContain('close');
     });
 
-    it('被委派的子任务没有「关闭任务」（生命期随父，服务端会拒）', () => {
-        expect(items(chats[1]!)).not.toContain('close');
+    it('被委派的未关闭子任务也有「关闭任务」（服务端按「已完成」判：放行或说清差什么）', () => {
+        expect(items(chats[1]!)).toContain('close');
         // 其余菜单项（房间设置）不动
         expect(items(chats[1]!)).toContain('settings');
     });
