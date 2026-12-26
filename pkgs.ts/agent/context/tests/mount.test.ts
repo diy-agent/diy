@@ -124,7 +124,7 @@ describe('M5 动态单元进 vars：挂载 / 改值 / 卸载落 null', () => {
         ];
     };
 
-    it('挂载 ⇒ 只发这一条增量；改值 ⇒ 再发新值；卸载 ⇒ 单元消失落 null', () => {
+    it('挂载 ⇒ 只发这一条增量；改值 ⇒ 再发新值；卸载 ⇒ 单元消失走 delete:true', () => {
         let text = '正文 v1';
         const layer = createMountLayer();
         layer.register('skill', { entries: () => [{ key: 'demo', read: () => text }] });
@@ -154,7 +154,7 @@ describe('M5 动态单元进 vars：挂载 / 改值 / 卸载落 null', () => {
         layer.unmount('skill:demo');
         const off = session.step();
         expect(off.delta?.paths).toEqual(["mounts['skill:demo']"]);
-        expect(off.user).toContain('null');
+        expect(off.user).toContain('{"path":["mounts","skill:demo"],"delete":true}');
     });
 
     it('首轮就挂着（initial）⇒ system 的 vars 里就有那一条', () => {

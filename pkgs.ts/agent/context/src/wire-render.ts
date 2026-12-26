@@ -452,18 +452,28 @@ export function subsetOf(state: ContextTreeState, paths: readonly ContextPath[])
     return composeSubset(state, [...paths].sort());
 }
 
+/** 变量增量的一条变更（pathset）：`path` 是键名数组（不转义），要么 `set` 新值，要么 `delete: true` */
+export interface VarsDeltaChange {
+    path: string[];
+    set?: unknown;
+    delete?: true;
+}
+
 /**
- * 同 `subsetOf`，但**缺失的 path 落成 `null`** —— 增量信封用它表达「这个单元已消失」。
+ * 一组变化单元 → pathset 变更列表（`path` 键名数组 + `set` / `delete`）。
  *
- * 为什么不能像 `subsetOf` 那样直接跳过：跳过 = 模型上下文里保留旧值（它不知道这是"没了"），
- * 下一轮继续按旧值干活。`null` 是「存在但为空」之外的另一档，见 `ENVELOPE_ABOUT`。
+ * 为什么不用旧形（嵌套对象 + `path: null` 表示消失）：旧形里「单元消失」与「值就是 null」
+ * 撞形，且要把值按点分路径 nest 回去 —— 带 `.` / `/` 的键得靠 `['...']` 引号语法。键数组无转义，
+ * 模型直接用刚读到的键名拼。依据见 `docs/plans/2026-12-26-json-change-format-survey.md`。
  */
-export function subsetOfDelta(state: ContextTreeState, paths: readonly ContextPath[]): unknown {
+export function deltaChangesOf(state: ContextTreeState, paths: readonly ContextPath[]): VarsDeltaChange[] {
     const view = buildView(state, state.values, '');
-    let out: unknown = {};
+    const out: VarsDeltaChange[] = [];
     for (const p of [...paths].sort()) {
+        const segs = parsePath(p);
+        if (segs === null) continue; // 合法注册路径都能 parse；解析不了的不瞎写
         const sub = pick(view, p);
-        out = merge(out, nest(p, sub === undefined ? null : sub));
+        out.push(sub === undefined ? { path: segs, delete: true } : { path: segs, set: sub });
     }
     return out;
 }

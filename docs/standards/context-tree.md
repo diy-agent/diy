@@ -150,5 +150,5 @@ section({ key: 'mounts', provide: (ctx) => registry.value(ctx) })   // 值面照
 
 - **控制面**（挂了哪些 key）是会话状态，记在会话日志的 `mount` / `unmount` 事件里（append-only，重放即得）
 - **值面**每步 `resolve()` 一次 —— 所以"值变了"不需要谁重新 mount，下一大步自然被 hash 发现
-- 每个挂载 key 是一个**动态单元**（等价于 `split: 'by-key'`），`unmount` ⇒ 增量里出 `path: null`
+- 每个挂载 key 是一个**动态单元**（等价于 `split: 'by-key'`），`unmount` ⇒ 增量里出 `{path:[…], delete:true}`
 - 各 namespace（`skill` / `doc` …）自己导出 `MountProvider`（`resolve` + `candidates`），context 不认识它们

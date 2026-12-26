@@ -31,15 +31,14 @@ describe('createAgentContext（结构化上下文机制）', () => {
             ],
         });
         const system = ctx.system();
-        expect(system).toContain('vars:');
+        expect(system).toContain('"vars":');
         expect(system).toContain('你是助手');
         expect(system).toContain('counter');
-        expect(system).toContain('n: 1');
+        expect(system).toContain('"n":1');
 
         n = 2;
         const delta = ctx.step();
-        expect(delta).toContain('counter');
-        expect(delta).toContain('n: 2');
+        expect(delta).toContain('{"path":["counter"],"set":{"n":2}}');
         ctx.commit();
         expect(ctx.step()).toBe('');
         expect(ctx.snapshot()).toMatchObject({ identity: '你是助手', counter: { n: 2 } });
@@ -132,7 +131,7 @@ describe('safe-agent：contextSession 注入 system YAML 信封', () => {
         const prompt = model.doStreamCalls[0]!.prompt as Array<{ role: string; content: unknown }>;
         const system = prompt.find((message) => message.role === 'system');
         const systemText = typeof system?.content === 'string' ? system.content : JSON.stringify(system?.content);
-        expect(systemText).toContain('vars:');
+        expect(systemText).toContain('"vars":');
         expect(systemText).toContain('你是演示助手（来自 vars）');
         expect(systemText).toContain('/tmp/demo');
     });

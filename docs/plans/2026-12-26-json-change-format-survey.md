@@ -76,3 +76,7 @@
 - 花费：compact 45 次 $0.026 + pretty 50 次 $0.010 ≈ $0.04（加预跑共 ~$0.06）。
 - 本轮只跑了「给模型补丁 → 模型回答」；没跑「模型写补丁 → 我们应用」（生成式），也没跑 apply（整份输出）。
 
+## 落地（批 4）
+
+`diy` 自己的 vars 增量已按建议 1 改成 pathset：`controlDeltaEnvelope` 产 `{"vars":[{"path":["task","body"],"set":"…"},{"path":["mounts","skill:demo"],"delete":true}]}`（`envelope.ts` / `wire-render.ts::deltaChangesOf`，旧的嵌套对象＋`path: null` 退役）；`WIRE_ENCODING` rev 2→3 / `delta: 'pathset'`（`WIRE_VERSION` 随之变，投影侧会要求 rebaseline）。help 里的格式说明、`docs/standards/context-tree.md`、相关单测同步更新。
+
