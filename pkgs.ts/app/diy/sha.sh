@@ -58,6 +58,7 @@ start() {
 # （bootstrap 与仓内 scripts/ensure-electron.mjs 共用一份实现，发布时从 scripts/ 拷进产物，别重写）
 bundle() {
   run npx vite build --config vite.main.config.ts
+  run npx vite build --config vite.preload.config.ts
   run cp ../../../scripts/electron-bootstrap.mjs build/prod/electron-bootstrap.mjs
 }
 

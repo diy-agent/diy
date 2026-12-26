@@ -6,6 +6,10 @@
 #   Resources/diy/package.json                  让 server 的 findAppRoot 认出 appRoot（name: @diy-agent/app-diy2）
 #   Resources/diy/node_modules/tinypool         server 产物唯一的 external（tinypool 无运行时依赖）
 #   app.asar/build/prod/main/index.mjs           壳（主进程）
+#
+# 发布：GitHub Releases（public 仓，owner/repo 见 publish 段 —— 客户端 electron-updater 免 token 读）。
+#   tag 触发 `.github/workflows/release.yml` 三平台构建 → `electron-builder --publish always` 上传资产
+#   （安装包 + latest*.yml + .blockmap）。本地只验打包：`./sha.sh dist --mac --dir`（不 publish）。
 appId: com.diy.app
 productName: diy
 copyright: Copyright © 2026
@@ -13,6 +17,9 @@ electronVersion: "43.8.6"
 
 directories:
   output: release
+  # 图标资源目录（res/icon.icns / icon.ico / icon.png，由 scripts/gen-diy-icons.mjs 生成）。
+  # 不能留缺省 build/ —— 那是本包的产物目录（build/prod/main），electron-builder 会把资源当产物处理。
+  buildResources: res
 
 files:
   - build/prod/main/**/*
@@ -33,9 +40,25 @@ extraResources:
   - from: ../../../node_modules/tinypool
     to: diy/node_modules/tinypool
 
+# 自动更新源：GitHub Releases（public 仓 → 免 token）
+publish:
+  provider: github
+  owner: diy-agent
+  repo: diy
+  releaseType: release
+  # tag 沿用旧 app 的 diy-v<version>（electron-builder 缺省是 v<version>）；
+  # 客户端 electron-updater 不看 tag 前缀，只认 GitHub 的「latest release」里的 latest*.yml
+  tagNamePrefix: diy-v
+
 mac:
+  icon: res/icon.icns
   target:
+    # dmg 给人首次安装；zip 给 electron-updater（Squirrel.Mac）用
     - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
       arch:
         - arm64
         - x64
@@ -46,13 +69,23 @@ dmg:
   title: "diy"
 
 linux:
+  icon: res/icon.png
   target:
+    # 只 AppImage 支持自更新（deb 走手动装）
     - AppImage
     - deb
   category: Development
   artifactName: "${productName}-${version}-${arch}.${ext}"
 
 win:
+  icon: res/icon.ico
   target:
-    - portable
+    # portable 不支持自更新 → NSIS 安装包
+    - nsis
   artifactName: "${productName}-${version}-${arch}.${ext}"
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false

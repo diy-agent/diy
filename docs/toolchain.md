@@ -161,6 +161,41 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 - app 的 `bin/` 必须**入库**：##478 事故 = app-chat@0.1.0 是手工攒 `dist/` 发的，`bin/diy2.mjs` 只存在于某台机器的磁盘上，仓库里没有 ⇒ 发布形态无从修。
 - 认证 `NPM_PUBLISH_TOKEN`（环境变量或 `~/.bashrc`）；CI 无则跳过而非报错。registry 恒指 `registry.npmjs.org`（本机 `~/.npmrc` 的淘宝镜像会被临时 userconfig 覆盖）。
 
+## GitHub Releases（桌面整包分发 + 自动更新，2026-12-26 批 11）
+
+Electron 壳（`@diy-agent/diy`）的整包分发走 **GitHub Releases**（public 仓，`owner=diy-agent repo=diy`），客户端由
+**electron-updater** 自更新。npm 全局安装仍是开发/CLI 分发形态，两者不冲突；**不要各自宣布一套版本**：
+Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（changesets 管），tag 统一 `diy-v<version>`。
+
+- **配置**：`pkgs.ts/app/diy/electron-builder.yml`
+  · `publish: { provider: github, owner: diy-agent, repo: diy, releaseType: release, tagNamePrefix: diy-v }`
+  · mac 出 `dmg`（首次安装）+ `zip`（Squirrel.Mac 自更新用）；win 出 `nsis`（portable 不支持自更新）；
+    linux 出 `AppImage`（自更新）+ `deb`（手动装）；图标 `res/{icon.icns,icon.ico,icon.png}`
+    （由 `scripts/gen-diy-icons.mjs` 生成并入库，`--check` 核对最新）。
+- **自动更新**（`pkgs.ts/app/diy/src/updater.ts` + `updater-core.ts`；纯逻辑单测在 `tests/updater-core.test.ts`）：
+  · 只认打包形态（`app.isPackaged`）；启动 30s 后检查一次、之后每 24h；`autoDownload=false` —— 有新版本只提示，
+    用户点「下载」→ `downloaded` → 点「更新并重启」→ 轮询 server 的 `GET /api/idle`
+    （`running=0 && queued=0` 才算空闲；与 `wait.idle(global)` 同一份 `scopeActivityOf` 不另算）→
+    `quitAndInstall()` → app-shell 的 before-quit 优雅停 server 子进程（SIGTERM→SIGKILL）→ 重启新版。
+  · 页面侧经 preload（`src/preload.ts`，产物 `build/prod/main/preload.cjs`）的 `window.diyUpdater`
+    调 `status/check/download/install/onStatus`（IPC 通道 `diy:updater:*`）；浏览器直开 `diy web` 时没有该对象，页面要先判存在。
+- **发版（CI，`.github/workflows/release.yml`）**：
+  1. 合并 changesets 的 Version Packages PR（`pkgs.ts/app/diy` 升到新版本）；
+  2. 在该 main 上打 tag 并推：`git tag diy-v<ver> && git push origin diy-v<ver>`（tag 必须等于 package.json version，prepare 会校验）；
+  3. workflow：`prepare`（校验 + `gh release create --draft`）→ `build`（macos/ubuntu/windows 三平台：`sha.sh sync-deps` →
+     `sha.sh build prod` → `pkgs.ts/app/diy/sha.sh dist --<platform> --publish always`）→ `publish`（草稿转正，此时 latest release 才指向新版）。
+  4. 产物：三平台安装包 + `latest.yml` / `latest-mac.yml` / `latest-linux.yml` + `*.blockmap`。
+- **验证判据**：
+  · `gh release view diy-v<ver> --json isDraft,assets` —— `isDraft=false` 且三平台资产 + latest*.yml 齐；
+  · `curl -L https://github.com/diy-agent/diy/releases/latest/download/latest.yml` 能拿到 `version: <ver>`；
+  · 已装客户端（win NSIS / linux AppImage）「检查更新」→ 下载 → 更新并重启 → 新版起来且正在跑的轮不被切断。
+  · 本机只验打包：`cd pkgs.ts/app/diy && ./sha.sh dist --mac --dir`（不 publish）。
+- **回滚**：`gh release edit <tag> --draft=true` 或把 latest release 指回上一个（`gh release edit <上一 tag> --latest`）；
+  客户端不做降级（electron-updater 只升不降），要退回得手动装旧包。
+- **限制**：macOS 自更新要求 app 已签名（Developer ID + 公证）—— 未签名时 mac 只能手动下 dmg/zip 覆盖，
+  **win / linux 不签名即可自更新**；Windows 未签名会出 SmartScreen 提示；GitHub Releases 国内可达性不稳，
+  以后可换 `provider: generic` 指国内对象存储（客户端同步 `setFeedURL`）。
+
 ## 单包动作
 
 `apps/diy2/sha.sh` 单包动作（dev / staging / build / test…）—— 只动这一个包。

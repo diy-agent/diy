@@ -22,6 +22,7 @@ import {
 } from '@diy-agent/diy2-runtime';
 
 import { diy2DirOf, serverArgvOf, serverEntryOf, serverEnvOf, SHELL_USAGE, webDirOf } from './shell';
+import { installUpdater } from './updater';
 
 const READY_TIMEOUT_MS = 15_000;
 const READY_POLL_MS = 120;
@@ -56,6 +57,8 @@ type ResolvedConfig = Awaited<ReturnType<typeof resolveConfig>>;
 
 let config: ResolvedConfig | null = null;
 let overrides: ConfigOverrides = {};
+/** 当前 server 端口（复用到的或起来后的）：自动更新等轮末看 `/api/idle` 用 */
+let activePort: number | null = null;
 
 /** 收掉自己起的 server 子进程（SIGTERM → STOP_BUDGET_MS 后 SIGKILL） */
 function stopChild(
@@ -88,6 +91,8 @@ void launchAppShell({
     name: 'diy',
     home: earlyHomeOf(shellArgv(), prodHomeDir()),
     window: { title: 'diy', width: 1200, height: 800, minWidth: 900, minHeight: 600 },
+    // preload 与主进程产物同目录（build/prod/main/preload.cjs，打包后在 app.asar 里）
+    webPreferences: { preload: join(import.meta.dirname, 'preload.cjs') },
 
     preReady: async ({ home }) => {
         const parsed = parseEntryOptions(serverOptions, shellArgv(), SHELL_USAGE);
@@ -109,13 +114,19 @@ void launchAppShell({
             dialog.showErrorBox('diy：数据根要先处理', migrated.notes.join('\n'));
             return 'cancel';
         }
+
+        // 自动更新（electron-updater）：IPC / 定时检查 / 等轮末空闲置。
+        // 开发态（app.isPackaged=false）phase 恒为 unsupported，不检查。
+        installUpdater({ getPort: () => activePort, log });
     },
 
     server: {
         probe: async () => {
             if (config === null) return null;
             const mine = await probeMine(config);
-            return mine === null ? null : { url: `http://127.0.0.1:${String(mine.port)}`, port: mine.port };
+            if (mine === null) return null;
+            activePort = mine.port;
+            return { url: `http://127.0.0.1:${String(mine.port)}`, port: mine.port };
         },
 
         async start({ win: _win }) {
@@ -161,6 +172,7 @@ void launchAppShell({
                 throw new Error(why);
             }
             log(`server 已就绪 pid=${String(mine.pid)} port=${String(mine.port)} home=${config.home}`);
+            activePort = mine.port;
             return {
                 url: `http://127.0.0.1:${String(mine.port)}`,
                 port: mine.port,
