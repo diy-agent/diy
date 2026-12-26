@@ -10,6 +10,7 @@
 - **真正的天花板不是格式，是「让模型重写整份 ~24KB JSON」的抄写保真度。** 整份重写模式（apply）132 次里完全相等 107（81%）、10 次吐的 JSON 不合法、15 次结果不等；排除与补丁语义无关的抄写漂移（只比受影响子树）后 119/132（90%），两种写法打平（merge 29–30/33，JSON Patch 30/33）。
 - **失败形态**：apply 模式下 15 次「wrong」基本是把 24KB 中文长文重写一遍时改坏了无关段落（把 help 段 paraphrase 掉、括号层级错位、截断），补丁语义本身错的只有 3 次（全是「该删的键没删」）。
 - **实用建议**：要让模型更新 JSON 上下文，优先 **RFC 6902 JSON Patch**（局部、输出可以很短、不必重发整份大数组），并且**让模型只回答受影响路径**而不是重写整份文档；若用 Merge Patch，要把「`null` = 删除该成员 / 不会整份替换」写明。
+- **换 YAML 没用**（批 2 追加实验，见文末）：YAML 也没有自己的 patch 标准；整份重写成功率 79% vs JSON 81%（打平），但输出 token +25%、贵 25%、还多了「带 `/` 的键」被读错的坑。
 
 ## 设置
 
@@ -82,7 +83,45 @@ node scripts/exp-json-patch.mjs --rescore=<results.json>                        
 
 脚本会读 `~/.diy2/model.yaml` 里 `opencode-go` 对应 account 的 key（`--account=` 可换）；`--model= --arms= --forms= --cases= --out=` 可裁剪。期望答案由脚本内的 RFC 7396 / 6902 实现算出，并在启动时跑 RFC 标准向量自检。
 
+## 附：YAML 的更新 / diff 格式有哪些
+
+YAML 规范**没有**自己的 patch / diff 格式（没有 RFC 级的 YAML Patch）。现实里能用的是这四种：
+
+| 方式 | 是什么 | 优点 | 坑 |
+|---|---|---|---|
+| 整份重写 | 模型输出更新后的整份 YAML | 无语法要学；可读 | 长文档重写保真度（见下节）；缩进敏感；注释 / 锚点 / 排版会被重排 |
+| RFC 6902 / 7396 作用在 YAML 数据模型 | YAML 1.2 的数据模型 ⊇ JSON（映射 / 序列 / 标量），路径仍用 JSON Pointer；工具：`yq`、`yamlpatch`（Go，RFC 6902 on YAML）、Python `jsonpatch` + `ruamel.yaml` | 复用成熟规范与库；改动局部、输出短 | 注释、anchor/alias、tag、非字符串键无法经 JSON 模型无损表达；应用后重序列化会丢排版 |
+| 文本 unified diff | `diff -u` / `git diff` + `git apply` / `patch` | 保留注释与排版；格式无关 | 语义弱（上下文行差一点就 apply 不上）；模型算行号 / 上下文容易错 |
+| K8s Strategic Merge Patch | `kubectl patch --type=strategic`（YAML 原生：`null` 删键、列表按 `patchMergeKey` 合并…） | 对 K8s 清单很自然 | 只在 K8s schema 下成立，不是通用 YAML 标准 |
+
+相近但不属于「diff 格式」：`yq` / `jq` 表达式（脚本）、YAML merge key `<<: *anchor`（复用，不是更新）、`ruamel.yaml` round-trip（工具，保留格式）。
+
+## YAML vs JSON 对照（批 2 追加实验）
+
+同一套 fixture / 用例 / 提示词 / 判分，只把待更新文档序列化成 YAML（`yaml.stringify` 2 空格块风格，25.9 KB，JSON 是 23.9 KB；prompt_tokens 10.5k vs 10.3k），要求模型输出 YAML，用 `yaml` 包解析后深比较。命令加 `--doc-format=yaml`。
+
+### 语义探针（probe）
+
+| 写法 | rfc-name | spec-brief |
+|---|---|---|
+| merge | 32/33 | 31/33 |
+| jsonpatch | 33/33 | 33/33 |
+
+和 JSON 版（31/33·33/33 / 33/33·33/33）基本一致；3 次失败全在 c5：YAML 里 `kb` 的键写成 `chat/: 4 个文件 · …`，模型把整段 `chat/: 4 个文件…` 当成了值（多抄了 `chat/: ` 前缀），JSON 版没有这个错。
+
+### 整份重写（apply）
+
+| 写法 | rfc-name（完全相等） | spec-brief（完全相等） | rfc-name（只看受影响子树） | spec-brief（只看受影响子树） |
+|---|---|---|---|---|
+| merge | 27/33 | 25/33 | 33/33 | 31/33 |
+| jsonpatch | 27/33 | 25/33 | 33/33 | 29/33 |
+
+- 总计：完全相等 **104/132（79%）**（JSON 107/132 = 81%）；只看受影响子树 **126/132（95.5%）**（JSON 119/132 = 90%）。
+- 成本（132 次均值）：completion **15.1k vs 12.0k**（+25%）、reasoning **5.1k vs 2.4k**（2.1×）、每轮 **57s vs 42s**、总花费 **$1.21 vs $0.97**。
+- 失败集中在 c6（删带 `/` 的键 `kb/chat/`）：YAML 下 `chat/: …` 这一行被读错，spec-brief jsonpatch 0/3。
+- **结论：换 YAML 没把成功率抬上去**（完全相等 79% vs 81% 打平，受影响子树略好 95.5% vs 90%），但吐得更多、更慢、更贵，还多一个新坑（带 `/` 的键）。「JSON 成功率不高」不是 JSON 的锅，是「模型重写 24KB 长文档」的锅 —— 解法是局部 patch + 只回受影响路径（probe 下两种格式 / 两种序列化都 ≈ 98%）。
+
 ## 文件
 
-- `scripts/exp-json-patch.mjs` —— 实验脚本（用例、提示词、判分、汇总都在里面）
+- `scripts/exp-json-patch.mjs` —— 实验脚本（用例、提示词、判分、汇总都在里面；`--doc-format=json|yaml`、`--mode=apply|probe`）
 - `scripts/exp-json-patch.fixture.json` —— 真实 system 上下文快照（本轮 step 1 的 `system` 段解析出的 YAML→JSON）
