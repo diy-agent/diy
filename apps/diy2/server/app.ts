@@ -3997,14 +3997,14 @@ export async function createDiy2App(opts: {
         };
 
         /**
-         * 「已完成的 delegate 子任务」能不能单独关闭（2026-12-26 用户裁）。
+         * 「已完成」判定 —— 只给批量便捷口 `tasks.closeCompleted` 用，**不是** `tasks.update` 的闸门
+         * （2026-12-26 用户裁：子任务 open / close 是基本状态，随时可切）。
          *
-         * 返回 `null` = 可以关；否则返回一句人话，点名还差什么。三条都要满足：
-         *   1. 无未结需求（所有 requirement.status === 'closed'）—— done 但批没收的不算收口；
+         * 返回 `null` = 可以算已完成；否则返回一句人话，点名还差什么。三条都满足才算：
+         *   1. 无未结需求（所有 requirement.status === 'closed'）—— done 但批没收的不算；
          *   2. 所有批已收（batch.status === 'closed'）；
          *   3. 有委派记录（`work_delegations`）时委派已收口（settled / failed / stopped）；
          *      旧 `tasks.spawn` 建的子任务没有委派记录 → 只看 1、2。
-         * 单条 `tasks.update` 关闭与批量 `tasks.closeCompleted` 共用这一条判据（不另写一套）。
          */
         const pendingCloseOf = async (taskId: string): Promise<string | null> => {
             const openRequirements = (await store.listRequirements(taskId)).filter((item) => item.status !== 'closed');
@@ -4351,28 +4351,18 @@ export async function createDiy2App(opts: {
                     const nextStatus =
                         input.status ??
                         (rawDataStatus === 'open' || rawDataStatus === 'closed' ? rawDataStatus : undefined);
-                    // 子任务的生命期随父（2026-12-26 放宽）：
-                    //   · 重开仍不放开（只能走父任务重开 / 委派打回）；
-                    //   · 「已完成」的 delegate 子任务可单独关闭：判据同 pendingCloseOf（无未结需求 + 批全收
-                    //     + 有委派记录时已收口），差不满足就拒并说清差什么；
-                    //   · 子关不碰父；父关 / 重开仍级联整棵子树（cascadeStatusToDescendants）。
-                    let childClosePatch: Record<string, unknown> = {};
+                    // 子任务 open / close 是基本状态（2026-12-26 用户裁：像归档一样自由）：
+                    //   · 不设「已完成」闸门、不拒重开（pendingCloseOf 只给批量口 tasks.closeCompleted 当便捷筛子）；
+                    //   · 子关不碰父；父关 / 重开仍级联整棵子树（cascadeStatusToDescendants）；
+                    //   · 子任务关时顺手盖 closedAt + 清 pin，开时清 closedAt（调用方 data 里显式给的优先）。
+                    let childStatusPatch: Record<string, unknown> = {};
                     if (nextStatus !== undefined && (await isDelegatedChild(input.id))) {
-                        if (nextStatus === 'open') {
-                            throw new Error('子任务不能单独重新打开（生命期随父任务：由父任务重开或委派打回）', {
-                                cause: { code: 'task/status-child-not-allowed' },
-                            });
-                        }
                         const current = await store.taskOf(input.id);
-                        if (current?.status !== 'closed') {
-                            const pending = await pendingCloseOf(input.id);
-                            if (pending !== null) {
-                                throw new Error(`子任务还不能单独关闭：${pending}`, {
-                                    cause: { code: 'task/status-child-not-completed' },
-                                });
-                            }
-                            // 收进历史：盖 closedAt（历史区排序靠它）+ 清 pin（子任务本来也不该有）
-                            childClosePatch = { closedAt: Date.now(), pinnedAt: null };
+                        if (current?.status !== nextStatus) {
+                            childStatusPatch =
+                                nextStatus === 'closed'
+                                    ? { closedAt: Date.now(), pinnedAt: null }
+                                    : { closedAt: null };
                         }
                     }
                     const updated = await updateDomainBot({
@@ -4380,7 +4370,7 @@ export async function createDiy2App(opts: {
                         ...(input.title === undefined ? {} : { name: input.title }),
                         data: {
                             ...(input.status === undefined ? {} : { status: input.status }),
-                            ...childClosePatch,
+                            ...childStatusPatch,
                             // flowId / approvalMode 只认顶层字段（走校验 + 换流评估）；data 里的同名键不能绕过（批 24 review）
                             ...(() => {
                                 const rest = { ...input.data };
@@ -4409,13 +4399,19 @@ export async function createDiy2App(opts: {
                 },
                 /**
                  * 批量收口（2026-12-26）：把父任务名下「已完成」的 delegate 子任务一次关闭（hub / 人收尾用）。
+                 * 它是**便捷口**，不是闸门 —— 子任务单独 open / close 随时可走 `tasks.update`。
                  *
-                 * 判据与单条 `tasks.update status=closed` 同一条（pendingCloseOf）；逐条返回：
+                 * 「已完成」判据 pendingCloseOf；逐条返回：
                  * `closed`（本次关掉的）/ `alreadyClosed`（本来就关着的，幂等）/ `skipped`（差东西的，带原因）。
                  * `ids` 缺省 = 该父任务名下全部 delegate 子任务（work_links delegates 出边）；
                  * 给了 ids 但它们不是该父任务名下的子任务 → 进 skipped（不默默忽略）。
+                 * 父任务不存在 → 直接报错（不返回空结果，调用方不用再猜「没子任务」还是「父不存在」）。
                  */
                 closeCompleted: async ({ input }) => {
+                    const parent = await store.taskOf(input.parentId);
+                    if (parent === undefined) {
+                        throw new Error(`任务不存在：${input.parentId}`, { cause: { code: 'task/not-found' } });
+                    }
                     const childIds = await delegateChildrenOf(input.parentId);
                     const childSet = new Set(childIds);
                     const targets = input.ids === undefined ? childIds : [...new Set(input.ids)];

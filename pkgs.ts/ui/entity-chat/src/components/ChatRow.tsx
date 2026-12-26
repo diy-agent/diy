@@ -414,7 +414,8 @@ export function ChatRowView({
                         </Button>
                     )}
 
-                    {isTask && !delegatedChild && (
+                    {/* open / close 是基本状态（2026-12-26）：子任务也照给（pin 仍随父，不上这个入口） */}
+                    {isTask && (
                         <Button
                             variant="ghost"
                             size="icon-2xs"
