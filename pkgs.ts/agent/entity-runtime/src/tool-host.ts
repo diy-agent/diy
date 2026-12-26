@@ -1,7 +1,7 @@
 // tool-host.ts —— 「房间工具集」的**域侧**宿主契约（只有类型）。
 //
 // 2026-12-20 审计 ①（端口搬家）：通用端口（`ChatToolsOptions` / `RunCodeHost` / `MountHost` /
-// `BotPoster` / `CompressHost` / `LoopReportHost` / `SkillLookup` / `ReadImageOptions` /
+// `BotPoster` / `CompressHost` / `SkillLookup` / `ReadImageOptions` /
 // `ChatJobs` / `AdoptImage` / `VisionRead*` / `AskGate` 接口 …）已搬去中立契约包
 // `@diy-agent/agent-tools-contracts`（纯类型）—— 工具包 `@diy-agent/chat-tools` 只依赖那个包，
 // 不再为了类型拖上域运行时。
@@ -36,9 +36,6 @@ export type {
     ChatToolsOptions as GenericChatToolsOptions,
     CompressHost,
     CompressOutcome,
-    LoopReportHost,
-    LoopReportInput,
-    LoopReportOutcome,
     MountHost,
     ReadImageOptions,
     RunCodeHost,

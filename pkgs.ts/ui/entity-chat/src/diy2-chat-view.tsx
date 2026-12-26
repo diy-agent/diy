@@ -11,8 +11,6 @@ import {
     botDisplayName,
     buildTimeline,
     type AttachmentRef,
-    // 2026-12-25 用户裁：Loop 停用（恢复时解回）
-    // type LoopModeView,
     type MentionCandidate,
 } from '@diy-agent/chat-core';
 import {
@@ -24,8 +22,6 @@ import {
 
 import { AskCard } from './components/AskCard';
 import { ChatStatusBar } from './components/ChatStatusBar';
-// 2026-12-25 用户裁：Loop 停用 —— 底栏 Loop 模式 chip 先注释掉（恢复时解回）
-// import { LoopModeChip } from './components/LoopModeChip';
 
 import { ErrorBar } from './components/ErrorBar';
 import { ErrorCard, ORIGIN_LABEL } from './components/ErrorCard';
@@ -146,11 +142,6 @@ export function Diy2ChatView({
     const queued = useQueuedOf(chatId);
     const conversation = useConversationOf(chatId);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
-    // 2026-12-25 用户裁：Loop 停用 —— Loop 工作模式清单 / 模式 chip 先注释掉（恢复时解回原实现）
-    // const [loopModes, setLoopModes] = React.useState<readonly LoopModeView[] | undefined>(undefined);
-    // const reloadLoopModes = React.useCallback((): void => { ... api.list() ... }, []);
-    // React.useEffect(() => { reloadLoopModes(); }, [chatId, reloadLoopModes]);
-
     const providers = useProviders();
     const bots = useBots();
     const chatViewPorts = React.useMemo<ChatViewPorts>(() => {

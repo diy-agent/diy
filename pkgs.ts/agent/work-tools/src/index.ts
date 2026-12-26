@@ -6,7 +6,7 @@
 //
 // 现在拆成两个包、一个装配方：
 //   · `@diy-agent/chat-tools` —— 通用工具（ask / run_code / read_image / compress / mounts /
-//     post_message / loop_report / skills / delivery / shell …），只依赖 `agent-tools-contracts`；
+//     post_message / skills / delivery / shell …），只依赖 `agent-tools-contracts`；
 //   · `@diy-agent/work-tools`（本包）—— 域工具，宿主端口是 `RequirementHost` / `ArtifactHost`；
 //   · 装配方（apps/diy2 / 测试 harness）把两个 `build*` 拼成一个 ToolSet，并把域枚举注入进来
 //     （`journalKinds` = `JOURNAL_KINDS`、`artifactKinds` = `ARTIFACT_KINDS`）。

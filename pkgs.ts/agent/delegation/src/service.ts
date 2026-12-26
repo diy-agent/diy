@@ -149,12 +149,6 @@ export interface DelegationService {
     delegate(input: DelegateInput): Promise<DelegateResult>;
     /** 由适配器在子结算时调（subagent.settle）；没有 subagent 记录时直接落库 */
     settle(input: { childTaskId: string; outcome: SubagentOutcome }): Promise<DelegationRow | undefined>;
-    /** loop 退出信号（adapter 判定为一次 attempt 的结算）：只在有在办委派时生效 */
-    settleFromLoopEnd(input: {
-        childTaskId: string;
-        outcome: 'complete' | 'blocked' | 'handoff' | 'exited';
-        reason?: string;
-    }): Promise<DelegationRow | undefined>;
     /** 下层生命周期事件（policy.onEvent 转发进来）：settled → 回执；子→父消息 → 请审回执 */
     onEvent(event: SubagentEvent): Promise<void>;
     /** 子侧回报（review-request / blocked / merged）——幂等 eventId，通知父（不自动改父需求状态） */
@@ -522,16 +516,6 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             const status: Extract<DelegationStatus, 'settled' | 'failed' | 'stopped'> =
                 outcome.status === 'completed' ? 'settled' : outcome.status === 'failed' ? 'failed' : 'stopped';
             return await applySettled(row, status, outcome.summary ?? null, outcome.status);
-        },
-
-        settleFromLoopEnd: async ({ childTaskId, outcome, reason }): Promise<DelegationRow | undefined> => {
-            const row = snapshot.byChild(childTaskId) ?? (await latestOfChild(childTaskId));
-            if (row === undefined || row.status !== 'active') return undefined;
-            const status = outcome === 'complete' ? 'completed' : 'aborted';
-            return await service.settle({
-                childTaskId,
-                outcome: { status, ...(reason === undefined ? {} : { summary: reason }) },
-            });
         },
 
         onEvent: async (event: SubagentEvent): Promise<void> => {

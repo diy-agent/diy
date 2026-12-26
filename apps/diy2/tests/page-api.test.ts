@@ -226,24 +226,4 @@ describe('page.* RPC（批 5）', () => {
             botApiHelpOf(items, { allowPage: true, allowEval: true }).map((item) => item.path),
         ).toEqual(['page.snapshot', 'page.eval', 'chat.list']);
     });
-
-    it('Loop 停用（2026-12-26）：chat.setLoopMode / loopModes.* 不进 bot 的 apiHelp 与 api 对象', () => {
-        const baseApi = {
-            chat: { send: async () => 'ok', setLoopMode: async () => 'x' },
-            loopModes: { list: async () => 'x' },
-        };
-        const scoped = botScopedApi(baseApi, 'bot-1') as {
-            loopModes?: unknown;
-            chat: { setLoopMode?: unknown; send: unknown };
-        };
-        expect(scoped.loopModes).toBeUndefined();
-        expect(scoped.chat.setLoopMode).toBeUndefined();
-        expect(typeof scoped.chat.send).toBe('function');
-        const items: ApiHelpItem[] = [
-            { path: 'chat.setLoopMode', desc: 'x', mode: 'unary' },
-            { path: 'loopModes.list', desc: 'x', mode: 'unary' },
-            { path: 'chat.list', desc: 'x', mode: 'unary' },
-        ];
-        expect(botApiHelpOf(items).map((item) => item.path)).toEqual(['chat.list']);
-    });
 });

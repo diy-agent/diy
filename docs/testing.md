@@ -124,17 +124,7 @@ apps/<app>/tests/
 
 ## step_next（2026-12-19 已退役）
 
-`step_next` 工具 / `NextTurnHost` / `scheduleNextTurn` 已删：模型要排下一轮统一走 `loop_report` + 循环策略（见下节「单 Agent Orchestrator 冒烟」）；`loop_report` 是唯一轮末出口。
+`step_next` 工具 / `NextTurnHost` / `scheduleNextTurn` 已删（循环机制 loop / orchestrator 也已于 2026-12-26 删除）。
 
 **旧数据只读兼容**：库里已存在的 `notice(kind:'step-next')` / 旧 `chat_deliveries`（pending）仍能被 UI 展示与 `recover()` 重投（`stepNextNotifyOf`）；不再有新的事件产生。
 
-### 单 Agent Orchestrator 冒烟
-
-手工验**宿主驱动的 while 循环**（`pkgs.ts/agent/orchestrator` 的 `dev-review` 策略）：
-
-1. 房间输入 `/loop:dev-review <任务>`：宿主起循环（开发 → 复审 → 交付），**每轮自动推进、同一 session**，不用 `step_next`。
-2. 每轮的话术由策略固定给出，模型结束前**必须调 `loop_report`**（每轮只报一次，受理即结束本轮）报事实（`verdict` / `delivered`）；下一步（打回 / 交付 / 收尾）全由 Policy 决定。
-3. 循环结束（complete / blocked）落一条 `kind: 'loop-end'` 的 notice（带 `outcome` 与人话 `text`），界面不再推进。
-
-判据：每轮都调了 `loop_report` 且被受理；复盘看得到每轮的 loop notice 与最终那条 `loop-end`；未调 `loop_report` 时循环走 blocked 收尾。
-对应单测：`npx vitest run pkgs.ts/agent/entity-runtime/tests/loop.test.ts`。

@@ -41,8 +41,6 @@ import { useWb } from '@diy-agent/workbench-shell';
 import { DIY2_CHAT_COPY } from './chat-copy';
 import { ConversationMenuItems } from './ConversationAreaBar';
 import { CompactConfigView } from './CompactConfigView';
-// 2026-12-25 用户裁：Loop 停用 —— 设置页 Loop 模式入口先注释掉（恢复时解回）
-// import { LoopModesView } from './LoopModesView';
 import { FlowTemplatesView } from './FlowTemplatesView';
 import { MaintenanceView } from './MaintenanceView';
 import { ModelConfigView } from './ModelConfigView';

@@ -34,7 +34,6 @@ export default defineConfig({
         'pkgs.ts/agent/subagent',
         'pkgs.ts/agent/delegation',
         'pkgs.ts/agent/flow-loop',
-        'pkgs.ts/agent/orchestrator',
         'pkgs.ts/agent/code-runtime',
         'pkgs.ts/model/catalog',
         'pkgs.ts/app/diy',

@@ -65,9 +65,6 @@
       "path": "pkgs.ts/agent/attachment"
     },
     {
-      "path": "pkgs.ts/agent/orchestrator"
-    },
-    {
       "path": "pkgs.ts/agent/entity-runtime"
     },
     {

@@ -65,13 +65,6 @@ export interface FlowLoopDelegationSnapshot {
     updatedAt: number;
 }
 
-/** 最近一次 loop 退出事实（内存侧采集；重启丢失是已知的） */
-export interface FlowLoopLoopEndSnapshot {
-    at: number;
-    outcome: 'complete' | 'blocked' | 'handoff' | 'exited';
-    reason?: string;
-}
-
 export interface FlowLoopActivitySnapshot {
     /** 最近一条时间线条目的时刻（房间活动） */
     lastItemAt?: number;
@@ -97,7 +90,6 @@ export interface FlowLoopTaskSnapshot {
     requirements: readonly FlowLoopRequirementSnapshot[];
     delegations: readonly FlowLoopDelegationSnapshot[];
     activity: FlowLoopActivitySnapshot;
-    lastLoopEnd?: FlowLoopLoopEndSnapshot;
 }
 
 export interface FlowLoopContextSnapshot {
@@ -278,7 +270,7 @@ function batchStatusOf(
     return statusWithFlow(raw, view);
 }
 
-/** 停滞判定的「最后一次进展」时刻：时间线 / 账本 / 委派 / loop 退出，取最大 */
+/** 停滞判定的「最后一次进展」时刻：时间线 / 账本 / 委派，取最大 */
 function lastProgressAtOf(snapshot: FlowLoopTaskSnapshot, batch: FlowLoopBatchSnapshot): number {
     const reqUpdated = snapshot.requirements
         .filter((item) => batch.requirements.includes(item.id))
@@ -287,7 +279,6 @@ function lastProgressAtOf(snapshot: FlowLoopTaskSnapshot, batch: FlowLoopBatchSn
         snapshot.activity.lastItemAt ?? 0,
         snapshot.activity.lastLedgerAt ?? 0,
         batch.updatedAt,
-        snapshot.lastLoopEnd?.at ?? 0,
         ...reqUpdated,
         ...snapshot.delegations.map((row) => row.updatedAt),
     ];
@@ -298,9 +289,9 @@ function lastProgressAtOf(snapshot: FlowLoopTaskSnapshot, batch: FlowLoopBatchSn
  * 停滞的 blockedBy 分类（判定顺序：等人 → 异常 → 等子 → 真正无进展）。
  *
  * 分类只看快照里的客观信号：
- *   · 等人：待答提问 / bot 已回复等人复查的修改要求（check）/ 循环 handoff 交还人 /
+ *   · 等人：待答提问 / bot 已回复等人复查的修改要求（check）/
  *           人参与挡且需求已全 done（流程推进或验收归人）
- *   · 异常：循环停在 blocked / exited（有 reason 带上）/ 委派子任务失败或停止
+ *   · 异常：委派子任务失败或停止
  *   · 等子：有在办委派（creating / active）
  *   · 无进展：以上都不是，只是长时间没人动
  */
@@ -314,17 +305,6 @@ function classifyBlockedBy(
     const activity = snapshot.activity;
     if ((activity.pendingAsks ?? 0) > 0) {
         return { kind: 'awaiting-human', reason: `有 ${String(activity.pendingAsks)} 个提问等人回答` };
-    }
-    const lastItemAt = activity.lastItemAt ?? 0;
-    const loopEnd = snapshot.lastLoopEnd;
-    if (loopEnd !== undefined && loopEnd.at >= lastItemAt) {
-        if (loopEnd.outcome === 'handoff') {
-            return { kind: 'awaiting-human', reason: '循环已交还人（handoff）' };
-        }
-        if (loopEnd.outcome === 'blocked' || loopEnd.outcome === 'exited') {
-            const why = loopEnd.reason === undefined || loopEnd.reason === '' ? '' : `：${loopEnd.reason}`;
-            return { kind: 'abnormal', reason: `循环停在 ${loopEnd.outcome}${why}` };
-        }
     }
     const toCheck = batch.notes.filter((note) => note.state === 'check').length;
     if (toCheck > 0) {

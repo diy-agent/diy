@@ -20,7 +20,6 @@ import type {
     Delivery,
     Item,
     Chat,
-    LoopModeView,
     SessionInfo,
     Snapshot,
     StreamEvent,
@@ -600,16 +599,6 @@ export class RpcChatClient implements ChatClient {
         }): Promise<{ triggerTokens: number | null; keepTurns: number }> => this.call('compact.save', input),
     };
 
-    /** Loop 工作模式配置（设置 → Loop 模式 页 / 模式选择器） */
-    readonly loopModes = {
-        list: (): Promise<{ modes: LoopModeView[] }> => this.call('loopModes.list', {}),
-        save: (input: { id?: string; name: string; text: string }): Promise<{
-            mode: LoopModeView;
-            modes: LoopModeView[];
-        }> => this.call('loopModes.save', input),
-        remove: (id: string): Promise<{ modes: LoopModeView[] }> => this.call('loopModes.remove', { id }),
-    };
-
     /** 项目文档挂载（项目页「文档挂载」）：真源 = `<项目目录>/.diy/mounts.yaml` */
     readonly docs = {
         list: (projectId: string): Promise<{ mounts: DocMountInfo[] }> => this.call('docs.list', { projectId }),
@@ -816,44 +805,6 @@ export class RpcChatClient implements ChatClient {
                 ...(batch === undefined ? {} : { batch }),
                 actor: HUMAN_ACTOR,
             }),
-        /**
-         * 当前工作包（2026-12-12）：看 / 开（改）/ 踢出 / 放弃。
-         *
-         * 一个任务同时只有一批（服务端唯一索引兜底），所以没有排队 / 优先级 / 多批并行。
-         */
-        batches: {
-            list: (id: string): Promise<{ batches: RequirementBatchView[]; active: RequirementBatchView | null }> =>
-                this.call('requirements.batch.list', { id }),
-            save: (
-                id: string,
-                input: {
-                    batchId?: string;
-                    title?: string;
-                    requirements?: string[];
-                    plan?: string;
-                    todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
-                    git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
-                },
-            ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('requirements.batch.save', { id, ...input }),
-            remove: (
-                id: string,
-                requirementId: string,
-                batchId?: string,
-            ): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-                this.call('requirements.batch.remove', {
-                    id,
-                    requirementId,
-                    ...(batchId === undefined ? {} : { batchId }),
-                }),
-            close: (id: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-                this.call('requirements.batch.close', { id, ...(batchId === undefined ? {} : { batchId }) }),
-            /** 写一条修改要求（**对整批**，2026-12-13 用户裁）；没收掉会挡住收批 */
-            annotate: (id: string, text: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-                this.call('requirements.batch.annotate', { id, text, ...(batchId === undefined ? {} : { batchId }) }),
-            /** 收掉一条修改要求（按修改要求改完、复查通过） */
-            resolveNote: (id: string, noteId: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-                this.call('requirements.batch.resolveNote', { id, noteId, ...(batchId === undefined ? {} : { batchId }) }),
-        },
     };
 
 
@@ -989,7 +940,6 @@ export class RpcChatClient implements ChatClient {
             runningTurns?: Snapshot['runningTurns'];
             progress?: Snapshot['progress'];
             turnSettlements?: Snapshot['turnSettlements'];
-            loop?: Snapshot['loop'];
             total?: number;
             hasMore?: boolean;
         }>('chat.history', { id: entityId, ...(options?.limit === undefined ? {} : { limit: options.limit }) });
@@ -1008,8 +958,6 @@ export class RpcChatClient implements ChatClient {
             ...(history.progress === undefined ? {} : { progress: history.progress }),
             // 每一轮的结算事实（落盘）：没有它的老服务端 = 历史轮次没有结算行（与 11-27 之前同形）
             ...(history.turnSettlements === undefined ? {} : { turnSettlements: history.turnSettlements }),
-            // 房间对话模式（普通 / Loop）：刷新后 chip 靠快照恢复
-            ...(history.loop === undefined ? {} : { loop: history.loop }),
         };
     }
 
@@ -1026,15 +974,6 @@ export class RpcChatClient implements ChatClient {
     /** WS 连接状态（首次连上 / 重连 / 断开）：恢复提示等旁路 UI 靠它重拉 */
     subscribeConnection(listener: (connected: boolean) => void): () => void {
         return this.hub.onConnectionChange(listener);
-    }
-
-    /** 切换房间对话模式（普通 / Loop）；服务端改了会广播 `loop.mode` 事件 */
-    async setLoopMode(entityId: string, mode: 'normal' | 'loop', policyId?: string): Promise<void> {
-        await this.call('chat.setLoopMode', {
-            id: entityId,
-            mode,
-            ...(policyId === undefined ? {} : { policyId }),
-        });
     }
 
     async sessions(entityId: string): Promise<SessionInfo[]> {

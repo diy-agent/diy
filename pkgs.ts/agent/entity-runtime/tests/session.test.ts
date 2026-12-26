@@ -60,8 +60,6 @@ interface Harness {
         endReason: TurnEndReason;
         /** 实际生效的模型（界面「这条回复是哪个模型跑的」就靠它） */
         modelKey?: string;
-        /** 这一轮带了 loop 指令（turn.end 的 loop 标记） */
-        loop?: boolean;
     }>;
     events: SessionEvent[];
 }
@@ -338,32 +336,6 @@ describe('TurnEngine', () => {
 
         // 三个预分配轮次各跑各的一轮（以前一把 splice 走，后两个预分配 turn 被吞掉）
         expect(h.runs).toEqual(['turn-a', 'turn-b', 'turn-c']);
-    });
-
-    it('带 loop 投递的那一轮：turn.end 带 loop 标记、currentTurn.loop=true（结算判据不看 turnId）', async () => {
-        let release!: () => void;
-        const holdFirstTurn = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-        const h = makeSession({ holdFirstTurn });
-        const done = h.session.post({
-            messageId: 'm1',
-            text: '循环轮',
-            kind: 'system',
-            notify: { kind: 'loop', text: '第 1 轮' },
-        });
-        await sleep(2);
-        const during = h.session.currentTurn?.loop;
-        release();
-        await done;
-
-        expect(during).toBe(true);
-        expect(h.ends[0]?.loop).toBe(true);
-
-        // 普通一轮没有这个标记
-        const plain = makeSession();
-        await plain.session.post({ messageId: 'm1', text: '你好' });
-        expect(plain.ends[0]?.loop).toBeUndefined();
     });
 
     it('vision 子请求的 usage 计入 turn.end（即使主 run 没有 usage）', async () => {

@@ -10,7 +10,6 @@ import {
     type FlowLoopAcceptOutcome,
     type FlowLoopActionPort,
     type FlowLoopContextSnapshot,
-    type FlowLoopLoopEndSnapshot,
     type FlowLoopReaderPort,
     type FlowLoopTaskSnapshot,
 } from '@diy-agent/flow-loop';
@@ -81,8 +80,6 @@ export interface FlowLoopReaderDeps {
     openBatchTaskIds?: () => Promise<readonly string[]>;
     /** 内存侧信号（不懒建房间，只看已激活 actor）：有轮在跑 */
     runningOf?: (taskId: string) => boolean;
-    /** 最近一次 loop 退出事实（app.ts 在 emit 里采集） */
-    lastLoopEndOf?: (taskId: string) => FlowLoopLoopEndSnapshot | undefined;
 }
 
 const maxOf = (values: readonly number[]): number => values.reduce((max, value) => (value > max ? value : max), 0);
@@ -125,7 +122,6 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
                 ...requirements.map((item) => item.updatedAt),
                 ...delegations.map((row) => row.updatedAt),
             ]);
-            const lastLoopEnd = deps.lastLoopEndOf?.(taskId);
             const activity: FlowLoopTaskSnapshot['activity'] = {
                 ...(lastItemAt === undefined ? {} : { lastItemAt }),
                 ...(askCount > 0 ? { pendingAsks: askCount } : {}),
@@ -166,7 +162,6 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
                     updatedAt: row.updatedAt,
                 })),
                 activity,
-                ...(lastLoopEnd === undefined ? {} : { lastLoopEnd }),
             };
         },
 

@@ -1,7 +1,6 @@
 // agent-tools-contracts —— 「房间工具集」的**通用宿主契约**（**纯类型/接口，不放运行时代码**）。
 //
 // 为什么有这个包（2026-12-20 审计 ①）：通用工具（ask / compress / mount / post_message /
-// loop_report / run_code / read_image / skill / delivery）需要的宿主端口类型原本住在
 // `@diy-agent/entity-runtime` 的 `tool-host.ts`（diy2 域运行时）里 —— 于是
 // `@diy-agent/chat-tools`（通用工具包）只能**依赖域运行时**才能拿到类型，连带把
 // `node:sqlite` 拖进每个工具入口。
@@ -193,32 +192,6 @@ export interface CompressHost {
     compress(input: { summary?: string; keepTurns?: number }): Promise<CompressOutcome>;
 }
 
-// （`step_next` 工具 / NextTurnHost 已于 2026-12-19 退役——模型要排下一轮统一走 `loop_report` + 循环策略）
-
-// ── 单 Agent loop（loop_report）───────────────────────────────
-
-/** `loop_report` 的入参（每轮结束前提交的结构化结果；与 `LoopResult` 同形） */
-export interface LoopReportInput {
-    status: 'continue' | 'complete' | 'blocked';
-    summary: string;
-    output?: Record<string, unknown>;
-    /** 下一步指令（可选）：逐字作为下一轮的开场指令（由策略决定怎么用） */
-    next?: string;
-}
-
-/**
- * `loop_report` 的受理回执。
- *
- * `ok:false` = 「本轮不停」（同一轮已经报过 / 当前不在 loop 轮里）：模型还在这一轮、
- * 看得到错误可自己收尾；`ok:true` 时 agent 的 stopWhen 让本轮停在报告这一步。
- */
-export type LoopReportOutcome = { ok: true; round: number; left: number } | { ok: false; error: string };
-
-/** 宿主回调：loop_report 受理（在工具 execute 里同步算 policy.next + 落下一轮投递） */
-export interface LoopReportHost {
-    /** u11 起宿主可能给异步实现（store 在独立进程）；工具 execute 会 await 它 */
-    report(input: LoopReportInput): LoopReportOutcome | Promise<LoopReportOutcome>;
-}
 
 // ── 后台作业 / 技能 / 挂载（job / skill / mount*）────────────────
 
@@ -318,14 +291,7 @@ export interface ChatToolsOptions {
      * 压缩落盘（`compress` 工具：摘要由模型自己写，这里只执行 + 落结论卡）；不传 = 没这个工具。
      * 由房间按成员绑好（压缩 per bot，宿主知道自己有哪些 session / 怎么 appendItem）。
      */
-    compress?: CompressHost;
-    /**
-     * 单 Agent loop 的结构化结果出口（`loop_report` 工具）；不传 = 没这个工具。
-     * 宿主**常驻传入**（工具表不随模式增删，避免工具定义变化触发压缩）；
-     * 能不能调用看 context vars 的 `loop.enabled` 开关：关闭时调用返回错误。
-     */
-    loopReport?: LoopReportHost;
-    /**
+    compress?: CompressHost;    /**
      * 投递层截断（只改"发给模型的那一份"，execute 的返回值仍是全文）；可返回 Promise。
      *
      * **不只是 bash 的**（2026-11-27 改）：装配完 ToolSet 后统一遍历注入，见 `./delivery.ts`。

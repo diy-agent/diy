@@ -29,8 +29,6 @@ export type {
     Item,
     ItemStatus,
     JobNotice,
-    LoopMode,
-    LoopState,
     ProgressStage,
     Snapshot,
     StreamEvent,

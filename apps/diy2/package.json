@@ -47,7 +47,6 @@
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/models-dev-snapshot": "*",
-        "@diy-agent/orchestrator": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/skills": "*",

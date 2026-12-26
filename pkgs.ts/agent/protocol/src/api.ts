@@ -148,7 +148,7 @@ export const tasksApi = RpcSchema.group({
                 autoStart: z
                     .boolean()
                     .optional()
-                    .describe('子自动开工（缺省 false：兼容旧语义只建不叫醒；true = 设 loop 模式 + 投首条消息）'),
+                    .describe('子自动开工（缺省 false：兼容旧语义只建不叫醒；true = 投首条消息叫醒）'),
             },
             output: Any,
         }),
@@ -339,7 +339,7 @@ export const chatApi = RpcSchema.group({
          * 发一条消息到 `chatId` 房间（受理即返；事件从 /rpc 的 chat 流进来）。
          *
          * `source` **必传、没有缺省值**：谁说的话必须由调用方明确写出来，绝不悄悄变成「人说的」。
-         * · human → 走人类命令解析（`/loop:` / `/skill:` / 附件），可燃起 loop；
+         * · human → 走人类命令解析（`/skill:` / 附件）；
          * · bot   → 以来源 bot 身份投递（`kind:'bot'` 不 steer + `origin` 记来源房间），不解析命令、不收附件。
          *   bot 的 `api` 环境由封装自动注入 `source`，模型只填 `chatId` / `text`。
          *
@@ -364,18 +364,6 @@ export const chatApi = RpcSchema.group({
             input: {
                 id: Id.describe('房间 id'),
                 botId: z.string().optional().describe('中止哪个 bot 的轮次（缺省 = 这个房间的主应答席）'),
-            },
-            output: Any,
-        }),
-        /** 切换房间对话模式（普通 / Loop）；从 loop 切回普通 = 退出并停止当前循环 */
-        setLoopMode: RpcSchema.unary({
-            input: {
-                id: Id.describe('房间 id'),
-                mode: z.enum(['normal', 'loop']).describe('目标模式：normal = 普通对话；loop = 步骤算法循环'),
-                policyId: z
-                    .string()
-                    .optional()
-                    .describe('Loop 模式下选择哪个循环模式（open / dev-review / 自定义模式 id；缺省 = 保持当前）'),
             },
             output: Any,
         }),
@@ -576,92 +564,6 @@ export const journalApi = RpcSchema.group({
  */
 export const requirementsApi = RpcSchema.group({
     children: {
-        /**
-         * **工作包**（2026-12-12 用户定：批次升级成独立实体，用法见
-         * `.diy/knowledge/rule/requirements.md`）。
-         *
-         * 2026-12-20 用户裁：批状态**按内容派生**（未开始 / 进行中 / 待验收 / 已收），
-         * 删 prep / active 二态与「唯一进行中」槽位 —— 多条批可同时进行中。
-         * 批级的 plan（含验收 / 约束）/ todos / notes / git 只落在这里一份 —— requirement 只回答「要什么」。
-         */
-        batch: RpcSchema.group({
-            children: {
-                /** 这个任务的批（含已关的，按开批时间正序） */
-                list: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
-                /**
-                 * 开批 / 改批：不传 `batchId` = 开新的一批（发下一个批号）；传了 = 改已有的。
-                 */
-                save: RpcSchema.unary({
-                    input: {
-                        id: Id.describe('任务房间 id'),
-                        batchId: z.string().optional().describe('要改的批号；不给 = 开新的一批'),
-                        title: z.string().optional().describe('这批的一句话'),
-                        requirements: z
-                            .array(Id)
-                            .optional()
-                            .describe('这批是哪几条 requirement（有序 = 做的顺序；整列替换）'),
-                        plan: z.string().optional().describe('这几条怎么做（整批一份；验收场景、跨条约束也写这里）'),
-                        todos: z
-                            .array(
-                                z.object({
-                                    id: z.string().optional(),
-                                    text: z.string().min(1),
-                                    done: z.boolean().optional(),
-                                    note: z.string().optional(),
-                                }),
-                            )
-                            .optional()
-                            .describe('整批统一的勾（整列替换）'),
-                        git: z
-                            .array(
-                                z.object({
-                                    worktree: z.string().optional(),
-                                    branch: z.string().optional(),
-                                    pr: z.string().optional(),
-                                }),
-                            )
-                            .optional()
-                            .describe('这批活落在哪些 git 现场（每项 worktree / branch / pr，可多条；整列替换）'),
-                    },
-                    output: Any,
-                }),
-                /**
-                 * 人写一条修改要求：**只挂在批次上、永远对整批**（2026-12-13 用户裁）。
-                 * 未收掉的修改要求会挡住收批。
-                 */
-                annotate: RpcSchema.unary({
-                    input: {
-                        id: Id.describe('任务房间 id'),
-                        text: z.string().min(1).describe('哪里不行（一句话，bot 下一轮读得到）'),
-                        batchId: z.string().describe('哪一批（必填：没有「当前批」了）'),
-                    },
-                    output: Any,
-                }),
-                /** 人收掉一条修改要求：`check → done`（bot 只能盖章，收掉必须是人） */
-                resolveNote: RpcSchema.unary({
-                    input: {
-                        id: Id.describe('任务房间 id'),
-                        noteId: Id.describe('修改要求 id（`n1` / `n2`…）'),
-                        batchId: z.string().describe('哪一批（必填：没有「当前批」了）'),
-                    },
-                    output: Any,
-                }),
-                /** 踢出：把一条从这批移走（那条回待选池，自己没被关） */
-                remove: RpcSchema.unary({
-                    input: {
-                        id: Id.describe('任务房间 id'),
-                        batchId: z.string().describe('哪一批（必填：没有「当前批」了）'),
-                        requirementId: Id.describe('要踢出的需求 id'),
-                    },
-                    output: Any,
-                }),
-                /** 放弃这批（条目回池、不关）：与「收批」是两件事 */
-                close: RpcSchema.unary({
-                    input: { id: Id.describe('任务房间 id'), batchId: z.string().describe('哪一批（必填）') },
-                    output: Any,
-                }),
-            },
-        }),
         list: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
          * 一条需求的全貌：需求本身 + 它的步骤 + 挂在它上面的决策与其它日志。
@@ -1005,7 +907,7 @@ export const compactApi = RpcSchema.group({
 });
 
 /**
- * flow 模板 / 批次类型（全局配置 `<home>/flows.json`，仿 loopModes）。
+ * flow 模板 / 批次类型（全局配置 `<home>/flow/`）。
  * 每个写方法都回整张配置（界面一次刷新到位）。
  */
 export const flowsApi = RpcSchema.group({
@@ -1109,24 +1011,6 @@ export const compactionsApi = RpcSchema.group({
                     .optional()
                     .describe('最多取最近多少条来算统计（缺省 500，上限 2000）'),
             },
-            output: Any,
-        }),
-    },
-});
-
-export const loopModesApi = RpcSchema.group({
-    children: {
-        list: RpcSchema.unary({ input: {}, output: Any }),
-        save: RpcSchema.unary({
-            input: {
-                id: Id.optional().describe('已有模式 id（不传 = 新建）；内置模式只读不可改'),
-                name: z.string().min(1).describe('模式名称（给人看 / 模式选择器上显示）'),
-                text: z.string().min(1).describe('工作模式文本：指挥 agent 怎么推进、怎么用 loop_report.next'),
-            },
-            output: Any,
-        }),
-        remove: RpcSchema.unary({
-            input: { id: Id.describe('要删的 loop 模式 id（内置模式不可删）') },
             output: Any,
         }),
     },
@@ -1412,7 +1296,6 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'page.eval': '在页面主世界执行一段 JS（Playwright evaluate 式；opt-in：页面助手标题栏「脚本」开关 + 页面确认 + 结果预算）',
     'chat.send': '发一条消息（受理即返，事件从 chat 流回来）；source 必传（人 / bot 身份）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
-    'chat.setLoopMode': '切换房间对话模式（普通 / Loop）；从 loop 切回普通 = 退出并停止当前循环',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
     'chat.sessionHistory': '旧入口（兼容薄壳 → history.search）：按关键词 / 轮号 / seq 检索会话消息原文（含已折叠的退休行），回片段',
     'chat.sessionMessages': '会话消息原文（按轮）：模型真正读到的每条 message（含 vars 增量 / notify / chat / tool / reasoning）',
@@ -1452,14 +1335,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'requirements.text': '账本的纯文本渲染（进提示词用）',
     'requirements.storage': '库里那几行原样（work_requirements / work_batches / work_tasks），给人核对存储用',
     'requirements.setRequirement': '人改需求正文（只动 requirement 一格）',
-    'requirements.batch.annotate': '人写一条修改要求（针对整批）：没收掉会挡住收批',
-    'requirements.batch.resolveNote': '人收掉一条修改要求（复查通过）',
     'requirements.accept': '验收并收口单条需求（actor 必填；人参与挡只收 human）→ 该条 status=closed',
     'requirements.acceptBatch': '收整批（actor 必填）：需求全 done + 修改要求收完 + flow 走完才过 → 需求 closed + 批 closed（有 open 需求 / 未收修改要求会被拒）',
-    'requirements.batch.list': '这个任务的批（含已关）；状态按内容派生（2026-12-20 起可多批同时进行）',
-    'requirements.batch.save': '开批 / 改批：这批是哪几条、怎么做、统一的勾、验收场景、worktree 与 PR',
-    'requirements.batch.remove': '踢出：把一条从这批移走（那条回待选池，自己没被关）',
-    'requirements.batch.close': '放弃这批（条目回池、不关）——与「收批」是两件事',
     'requirements.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'requirements.remove': '人删掉一条需求（真删，并从所在批移走）',
     'requirements.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
@@ -1487,9 +1364,6 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'flows.source': '读取 <home>/flow/ 实际落盘文件原文（配置页源码视图）',
     'flows.settings': '读全局审批挡（approvalMode）',
     'flows.saveSettings': '写全局审批挡（auto 自动挡 / human 人参与）',
-    'loopModes.list': 'Loop 工作模式清单（内置 + 自定义；名称 / 模式文本 / 是否内置）',
-    'loopModes.save': '新建 / 修改 loop 工作模式（名称 + 模式文本），回整张清单',
-    'loopModes.remove': '删一个自定义 loop 工作模式，回整张清单',
     'docs.list': '项目文档挂载根列表（path / 目录 / 文档数 / 是否默认）',
     'docs.add': '加一个文档挂载目录（写 .diy/mounts.yaml），回整张挂载列表',
     'docs.remove': '删一个自定义文档挂载目录（默认 docs 删不掉），回整张挂载列表',
@@ -1532,7 +1406,6 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     attachment: '附件：传内容拿 ref / 按 ref 取回',
     chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
     compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
-    loopModes: 'Loop 工作模式：列 / 存 / 删（名称 + 模式文本；内置模式只读）',
     flows: '工作流 + 工作规范（全局配置 <home>/flow/）：列 / 存删规范 / 存 flow / 归档 / 恢复默认 / 源码 / 审批挡设置',
     db: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口）',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
@@ -2370,7 +2243,6 @@ export const diy2Api = RpcSchema.group({
         journal: journalApi,
         models: modelsApi,
         compact: compactApi,
-        loopModes: loopModesApi,
         flows: flowsApi,
         usage: usageApi,
         compactions: compactionsApi,

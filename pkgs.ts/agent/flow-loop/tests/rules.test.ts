@@ -239,18 +239,6 @@ describe('停滞检测 + blockedBy（等人 / 等子 / 异常 / 无进展）', (
         expect(noteCheck?.blockedBy?.kind).toBe('awaiting-human');
         expect(noteCheck?.blockedBy?.reason).toContain('复查');
 
-        const handoff = evaluateTask({
-            snapshot: taskSnapshot({
-                activity: { lastItemAt: staleAt(), lastLedgerAt: staleAt() },
-                lastLoopEnd: { at: NOW - STALE - 30_000, outcome: 'handoff' },
-            }),
-            context: context(),
-            now: NOW,
-            staleAfterMs: STALE,
-        }).find((item) => item.kind === 'stalled');
-        expect(handoff?.blockedBy?.kind).toBe('awaiting-human');
-        expect(handoff?.blockedBy?.reason).toContain('handoff');
-
         const humanFlow = evaluateTask({
             snapshot: taskSnapshot({
                 batches: [batch({ flow: { current: 'verify' } })],
@@ -266,30 +254,7 @@ describe('停滞检测 + blockedBy（等人 / 等子 / 异常 / 无进展）', (
         expect(stalled?.blockedBy?.kind).toBe('awaiting-human');
     });
 
-    it('异常：循环停在 blocked / exited，或委派子任务失败 / 停止', () => {
-        const blocked = evaluateTask({
-            snapshot: taskSnapshot({
-                activity: { lastItemAt: staleAt(), lastLedgerAt: staleAt() },
-                lastLoopEnd: { at: NOW - STALE - 30_000, outcome: 'blocked', reason: '没有进展' },
-            }),
-            context: context(),
-            now: NOW,
-            staleAfterMs: STALE,
-        }).find((item) => item.kind === 'stalled');
-        expect(blocked?.blockedBy?.kind).toBe('abnormal');
-        expect(blocked?.blockedBy?.reason).toContain('blocked');
-
-        const exited = evaluateTask({
-            snapshot: taskSnapshot({
-                activity: { lastItemAt: staleAt(), lastLedgerAt: staleAt() },
-                lastLoopEnd: { at: NOW - STALE - 30_000, outcome: 'exited' },
-            }),
-            context: context(),
-            now: NOW,
-            staleAfterMs: STALE,
-        }).find((item) => item.kind === 'stalled');
-        expect(exited?.blockedBy?.kind).toBe('abnormal');
-
+    it('异常：委派子任务失败 / 停止', () => {
         const failedChild = evaluateTask({
             snapshot: taskSnapshot({
                 delegations: [delegation({ status: 'failed' })],

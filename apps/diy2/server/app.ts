@@ -43,17 +43,12 @@ import {
 } from '@diy-agent/chat-tools';
 import { buildWorkTools } from '@diy-agent/work-tools';
 import type { RunCodeHost } from '@diy-agent/agent-tools-contracts';
-import { createTextLoopPolicy, devReviewPolicy, openLoopPolicy, OPEN_LOOP_HINT } from '@diy-agent/orchestrator';
-import type { LoopPolicy } from '@diy-agent/orchestrator';
 import {
-    loopModeViewsOf,
-    readLoopModes,
     readFlowCatalog,
     readFlowLoopConfig,
     readFlowSettings,
     readFlowSource,
     readLegacyFlows,
-    removeLoopMode,
     archiveFlow,
     unarchiveFlow,
     removeWorkSpec,
@@ -63,8 +58,6 @@ import {
     saveFlowLoopConfig,
     saveFlowSettings,
     saveWorkSpec,
-    saveLoopMode,
-    type LoopModeDef,
 } from '@diy-agent/diy2-runtime';
 import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy2-runtime';
 import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } from './wait-bus';
@@ -242,7 +235,6 @@ import {
     createFlowLoopSupervisor,
     DEFAULT_FLOW_LOOP_SETTINGS,
     normalizeFlowLoopSettings,
-    type FlowLoopLoopEndSnapshot,
     type FlowLoopSettings,
     type FlowLoopSupervisor,
 } from '@diy-agent/flow-loop';
@@ -406,8 +398,6 @@ export function botScopedApi(baseApi: unknown, botId: string, allowPage = false)
     const wrapChat = (chat: object): object =>
         new Proxy(chat, {
             get(target, prop, receiver) {
-                // 2026-12-26：Loop 停用 —— 控制 API 对 bot 也不暴露（模型上下文里的 apiHelp 也不列）
-                if (prop === 'setLoopMode') return undefined;
                 if (prop !== 'send') return Reflect.get(target, prop, receiver);
                 const send = Reflect.get(target, prop, receiver) as (
                     input: object,
@@ -420,8 +410,6 @@ export function botScopedApi(baseApi: unknown, botId: string, allowPage = false)
     return new Proxy(baseApi as object, {
         get(target, prop, receiver) {
             if (prop === 'page' && !allowPage) return undefined;
-            // 2026-12-26：Loop 停用 —— loopModes 配置域对 bot 不暴露
-            if (prop === 'loopModes') return undefined;
             const value: unknown = Reflect.get(target, prop, receiver);
             if (typeof value !== 'object' || value === null) return value;
             if (prop === 'chat') return wrapChat(value as object);
@@ -451,10 +439,6 @@ export function botApiHelpOf(
         .filter((item) => {
             if (item.path.startsWith('page.') && !allowPage) return false;
             if (allowEval === false && item.path === 'page.eval') return false;
-            // 2026-12-26：Loop 停用 —— 控制 API（chat.setLoopMode / loopModes.*）不进模型上下文
-            // （apiHelp / vars.api 都不列，免得模型去调一个只会报「Loop 已停用」的接口）
-            if (item.path === 'chat.setLoopMode') return false;
-            if (item.path.startsWith('loopModes.')) return false;
             return true;
         })
         .map((item) => {
@@ -503,8 +487,6 @@ let subagentRuntime: SubagentRuntime | undefined;
 let flowLoopSupervisor: FlowLoopSupervisor | undefined;
 /** flow-loop 配置（默认只读 + 自动挡关；落 `<home>/flow/flow-loop.json`） */
 let flowLoopSettings: FlowLoopSettings = { ...DEFAULT_FLOW_LOOP_SETTINGS };
-/** 最近一次 loop 退出事实（内存侧；喂 flow-loop 停滞 blockedBy 的异常 / handoff 分类） */
-const lastLoopEndByChat = new Map<string, FlowLoopLoopEndSnapshot>();
 /** flow-loop 通知的作者（进房间时间线，quiet 不叫醒） */
 const FLOW_LOOP_AUTHOR: Author = { id: 'flow-loop', name: 'flow-loop', color: '#a1a1aa', role: 'system' };
 /** 委派回执 / 父指令的作者（进房间时间线，quiet 不叫醒） */
@@ -539,8 +521,6 @@ let createChildTaskImpl:
     | undefined;
 /** 委派树最大深度（父可派子，子不能再派孙） */
 const DELEGATION_MAX_DEPTH = 1;
-/** 子自动开工用的内置 loop 模式 */
-const DELEGATION_LOOP_POLICY_ID = 'open'; // 2026-12-25 loop 停用（保留常量便于恢复）
 /**
  * 模型请求最底层 fetch 的装饰器（故障注入；缺省由 devChaos.decorate 提供）。
  *
@@ -564,15 +544,6 @@ let rawRequestDir: string | undefined;
 let devChaos: DevChaos | undefined;
 /** 上下文/缓存链路的混沌故障注入（缺省由 `createDiy2App` 建） */
 let contextChaos: ContextChaos | undefined;
-
-/**
- * 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式缺省文本策略；dev-review = 内置固定流程；
- * 自定义 loop 模式（`<home>/loop-modes.json`）由 `applyLoopModes` 同步进来。
- *
- * **模块级同一个对象引用**：房间的 `BotRuntimeDeps.loopPolicies` 拿的就是它 ——
- * 设置页增删改模式时新增 / 替换 / 删除属性，已经起来的房间也立即生效。
- */
-const loopPolicies: Record<string, LoopPolicy<any>> = { 'dev-review': devReviewPolicy, open: openLoopPolicy };
 
 /**
  * 工作形式 + 工作流目录（`<home>/flow/`，批 24）：启动时读一次，RPC 写后就地换。
@@ -601,15 +572,6 @@ function attachFlowView(
         events === undefined ? undefined : events.filter((event) => event.batchId === batch.id),
     );
     return { ...batch, status: statusWithFlow(batch.status, flowView), flowView };
-}
-
-/** 把自定义 loop 模式同步进进程内策略表（内置 open / dev-review 不动） */
-function applyLoopModes(modes: readonly LoopModeDef[]): void {
-    for (const key of Object.keys(loopPolicies)) {
-        if (key === 'open' || key === 'dev-review') continue;
-        delete loopPolicies[key];
-    }
-    for (const mode of modes) loopPolicies[mode.id] = createTextLoopPolicy({ id: mode.id, text: mode.text });
 }
 
 /** 取 dev 注入器；生产实例上它就是没绑（报一句人话，别让人对着 `undefined.xxx` 猜） */
@@ -1758,7 +1720,6 @@ function mountFlowLoopSupervisor(): void {
         },
         // 内存侧粗判（不懒建房间，只看已激活 actor 有没有在跑的进度事实）
         runningOf: (taskId) => (bots.get(taskId)?.progressFacts().length ?? 0) > 0,
-        lastLoopEndOf: (taskId) => lastLoopEndByChat.get(taskId),
     });
     const supervisor = createFlowLoopSupervisor({
         reader: flowLoopReader,
@@ -1822,8 +1783,6 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             }),
             // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识具体工具（依赖倒置）
             stopWhen: chatToolsStopWhen,
-            // 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式默认；dev-review 内置；自定义模式由 applyLoopModes 同步
-            loopPolicies,
             // 工作规范 + 工作流目录：上下文 vars.batches 与 batch 工具读它
             catalog: () => flowsConfig,
             // 全局审批挡默认（任务可覆写）：上下文 / batch 工具读它
@@ -1850,13 +1809,6 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
                 broadcast(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
                 if (event.kind === 'running') broadcastActivity();
-                // 2026-12-25 用户裁：Loop 停用 —— loop-end 通知不再产生；下面这段「loop 退出 → 委派结算」
-                // 接线一并注释掉（恢复 loop 时解回；委派结算后续改成从回执/执行态派生）。
-                // 委派结算信号（D1）：子房间 loop 退出 → 交给 delegation 判定为本次 attempt 的结算
-                // if (event.kind === 'item' && event.item.type === 'notice') {
-                //     const notice = event.item.data as Record<string, unknown>;
-                //     if (notice['kind'] === 'loop-end') { ... settleFromLoopEnd ... }
-                // }
             },
             budget: config.compact,
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
@@ -3179,8 +3131,6 @@ export async function createDiy2App(opts: {
     appBootAt = Date.now();
 
     config = opts.config;
-    // loop 模式定义读盘（自定义模式 → 进程内策略表；重启后下次启动读回来）
-    applyLoopModes(await readLoopModes(config.home));
     // 工作形式 + 工作流目录（全局配置 `<home>/flow/`）：读盘（旧 flows.json 首次读自动拆目录 + .bak）
     flowsConfig = (await readFlowCatalog(config.home)).catalog;
     flowSettings = await readFlowSettings(config.home);
@@ -3579,9 +3529,6 @@ export async function createDiy2App(opts: {
                 if (sourceBotId === undefined) return { ok: false, error: `发送方任务没有 bot：${fromTaskId}` };
                 return await sendAsBot({ chatId: toTaskId, text, sourceBotId });
             },
-            // 2026-12-25 用户裁：Loop 停用 —— 「子自动开工 = 切 loop 模式」的 armChild 已删；
-            // autoStart 只投首条消息（普通轮）。恢复 loop 时给 SubagentAdapterDeps 加回 armChild（原实现：
-            // const actor = await chatOf(childTaskId); if (actor !== undefined) await actor.setLoopMode('loop', policyId);）。
             attachChild: async ({ delegationId, childTaskId, childBatchId }) => {
                 const updated = await store.updateDelegation(delegationId, {
                     childTaskId,
@@ -3663,10 +3610,8 @@ export async function createDiy2App(opts: {
         delegationService = service;
         delegationContext = context;
         // 启动重放（D2/D5）：未收口委派的子记录装回 subagent。
-        // 2026-12-25 用户裁：Loop 停用 —— 重放时不再给子任务重设 loop 模式（恢复时解回原 `setLoopMode` 循环）。
         const open = await bootStageAsync('delegationReplay', () => service.replayOpen());
         void open;
-        void DELEGATION_LOOP_POLICY_ID;
     }
 
     // flow-loop（上层监督 / 恢复，批 25 / P0-3）装配：默认只读，见 mountFlowLoopSupervisor 头注
@@ -4780,8 +4725,6 @@ export async function createDiy2App(opts: {
                         // 跑过的每一轮的结算事实（落盘那份）：刷新后结算行靠它。
                         // 与上面那个分工：`runningTurns` 只含在跑的，这个是历史全量。
                         turnSettlements: await actor.turnSettlements(),
-                        // 房间的对话模式（普通 / Loop）：切换 / 刷新后输入框 chip 靠它恢复
-                        loop: await actor.loopState(),
                     };
                 },
                 wait: async ({ input, signal }) => {
@@ -4892,17 +4835,6 @@ export async function createDiy2App(opts: {
                     // `keepQueue` 已删（2026-11-28）：队列里没被处理的一律标 cancelled。
                     (await requireBot(input.id)).cancel(input.botId === undefined ? {} : { botId: input.botId });
                     return { ok: true };
-                },
-                /** 切换房间对话模式（普通 / Loop）：切回普通 = 手工退出当前循环 */
-                setLoopMode: async () => {
-                    // 2026-12-25 用户裁：Loop 停用 —— 控制 API 先注释掉（恢复时把下面原实现解回）
-                    // const actor = await requireBot(input.id);
-                    // const result = await actor.setLoopMode(input.mode, input.policyId);
-                    // if (!result.ok) throw new Error(result.error, { cause: { code: 'chat/loop-mode-failed' } });
-                    // return { ok: true, loop: await actor.loopState() };
-                    throw new Error('Loop 已停用（控制 API 暂注释，2026-12-25 用户裁）', {
-                        cause: { code: 'chat/loop-disabled' },
-                    });
                 },
                 sessions: async ({ input }) => ({ sessions: await (await requireBot(input.id)).sessionsInfo() }),
                 /** 会话消息原文（2026-12-20 u37）：按轮看模型实际读到的每条 message（原始 YAML / JSON） */
@@ -5384,27 +5316,6 @@ export async function createDiy2App(opts: {
                     return flowSettings;
                 },
             },
-            // 2026-12-25 用户裁：Loop 停用 —— 控制 API（loopModes 配置）先注释停用（恢复时解回原实现）
-            loopModes: {
-                list: async () => {
-                    void loopModeViewsOf;
-                    void OPEN_LOOP_HINT;
-                    void readLoopModes;
-                    throw new Error('Loop 已停用（loopModes 控制 API 暂注释，2026-12-25 用户裁）', {
-                        cause: { code: 'loop/disabled' },
-                    });
-                },
-                save: async () => {
-                    throw new Error('Loop 已停用（loopModes 控制 API 暂注释，2026-12-25 用户裁）', {
-                        cause: { code: 'loop/disabled' },
-                    });
-                },
-                remove: async () => {
-                    throw new Error('Loop 已停用（loopModes 控制 API 暂注释，2026-12-25 用户裁）', {
-                        cause: { code: 'loop/disabled' },
-                    });
-                },
-            },
             models: {
                 // 配置页的「拉取最新目录」按钮：拉完回整页配置 + 这次的结果，界面一次刷新到位
                 refreshSnapshot: async () => ({
@@ -5727,74 +5638,6 @@ export async function createDiy2App(opts: {
                         taskFlowId: await taskFlowIdOf(input.id),
                     });
                     return { ok: true, batch: await withFlowFor(input.id, result.batch), closed: result.closed };
-                },
-                /**
-                 * 批次的读写口（2026-12-12）：一个任务同时只有一批，所以只需要
-                 * 「看 / 开（改）/ 踢出 / 放弃」四个动作 —— 不造排队、优先级、多批并行。
-                 */
-                batch: {
-                    list: async ({ input }) => ({
-                        batches: await withFlowList(input.id, await store.listBatches(input.id)),
-                    }),
-                    save: async ({ input }) => {
-                        const taskFlowId = await taskFlowIdOf(input.id);
-                        const flowDef = taskFlowId === null ? undefined : flowsConfig.flows.find((flow) => flow.id === taskFlowId);
-                        const batch = await store.saveBatch({
-                            taskId: input.id,
-                            ...(input.batchId === undefined ? {} : { id: input.batchId }),
-                            ...(input.title === undefined ? {} : { title: input.title }),
-                            // 批 24：新批的 flow 从第一阶段开始（任务已启用工作时）
-                            ...(input.batchId === undefined && flowDef !== undefined
-                                ? { flow: { current: flowDef.steps[0]!.id } }
-                                : {}),
-                            ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
-                            ...(input.plan === undefined ? {} : { plan: input.plan }),
-                            ...(input.git === undefined ? {} : { git: input.git }),
-                            ...(input.todos === undefined
-                                ? {}
-                                : {
-                                      todos: input.todos.map((todo, index) => ({
-                                          id: todo.id ?? `c${String(index + 1)}`,
-                                          text: todo.text,
-                                          done: todo.done === true,
-                                          note: todo.note ?? '',
-                                      })),
-                                  }),
-                        });
-                        return { ok: true, batch: await withFlowFor(input.id, batch) };
-                    },
-                    remove: async ({ input }) => ({
-                        ok: true,
-                        batch: await withFlowFor(
-                            input.id,
-                            await store.dropBatchRequirement(input.id, input.requirementId, input.batchId),
-                        ),
-                    }),
-                    close: async ({ input }) => {
-                        // 只关批、不动条目（是「不做了」而不是「都做完了」）
-                        return {
-                            ok: true,
-                            batch: await withFlowFor(
-                                input.id,
-                                await store.saveBatch({ taskId: input.id, id: input.batchId, closedAt: Date.now() }),
-                            ),
-                        };
-                    },
-                    /**
-                     * 人写一条修改要求（2026-12-13 用户裁：**只在批次卡上写，永远对整批**）。
-                     *
-                     * 为什么不在条目上写：bot 一轮干的是一整批，两份记录它要读两处；
-                     * 而且「这几条都不行 / 这批方向错了」这类话没有单条可以挂。
-                     */
-                    annotate: async ({ input }) => ({
-                        ok: true,
-                        batch: await withFlowFor(input.id, await store.annotateBatchNote(input.id, input.text, input.batchId)),
-                    }),
-                    /** 人收掉一条修改要求：`check → done`（bot 只能盖章，收掉必须是人） */
-                    resolveNote: async ({ input }) => ({
-                        ok: true,
-                        batch: await withFlowFor(input.id, await store.resolveBatchNote(input.id, input.noteId, input.batchId)),
-                    }),
                 },
                 /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
@@ -6320,7 +6163,6 @@ export async function createDiy2App(opts: {
         maintenanceScheduler = undefined;
         flowLoopSupervisor?.stop();
         flowLoopSupervisor = undefined;
-        lastLoopEndByChat.clear();
         // 异步 Store 门面：isolated 时会让 worker 子进程退出（inline 时关连接）
         void store.close();
         rpc.close();

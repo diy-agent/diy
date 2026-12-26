@@ -2,7 +2,7 @@
     "name": "@diy-agent/chat-tools",
     "version": "0.1.1",
     "private": true,
-    "description": "房间通用工具集（read / write / edit / bash / ask / compress / mount / post_message / loop_report / run_code / read_image / skill …）：宿主契约在中立包 @diy-agent/agent-tools-contracts；域工具（journal / requirement_* / batch / work_artifact）在 @diy-agent/work-tools。每个工具都有子路径 exports，消费者只拿一个时不拉起整棵依赖",
+    "description": "房间通用工具集（read / write / edit / bash / ask / compress / mount / post_message / run_code / read_image / skill …）：宿主契约在中立包 @diy-agent/agent-tools-contracts；域工具（journal / requirement_* / batch / work_artifact）在 @diy-agent/work-tools。每个工具都有子路径 exports，消费者只拿一个时不拉起整棵依赖",
     "files": [
         "src/"
     ],
@@ -37,10 +37,6 @@
         "./post-message": {
             "types": "./src/post-message.ts",
             "default": "./dist/post-message.js"
-        },
-        "./loop-report": {
-            "types": "./src/loop-report.ts",
-            "default": "./dist/loop-report.js"
         },
         "./skills": {
             "types": "./src/skills.ts",

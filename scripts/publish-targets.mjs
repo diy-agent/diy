@@ -24,7 +24,6 @@ export const PUBLISH_TARGETS = [
     'pkgs.ts/agent/context',
     'pkgs.ts/agent/entity-runtime',
     'pkgs.ts/agent/jobs',
-    'pkgs.ts/agent/orchestrator',
     'pkgs.ts/agent/protocol',
     'pkgs.ts/agent/skills',
     'pkgs.ts/agent/tools',

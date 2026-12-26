@@ -334,10 +334,10 @@ describe('/rpc 房间事件流', () => {
             expect(second.batch.id).toBe('2');
             expect(second.batch.status).toBe('in_progress');
 
-            // 踢出：那条从批里移走，不关
+            // 踢出（整列替换 requirements）：那条从批里移走，不关
             const kicked = await binding.invoke<unknown, { batch: { requirements: string[] } }>(
-                'diy2.requirements.batch.remove',
-                { input: { id: 'task:t-001', batchId: '1', requirementId: id.a2 } },
+                'diy2.batches.upsert',
+                { input: { id: 'task:t-001', batch: '1', requirements: [id.a1] } },
             );
             expect(kicked.batch.requirements).toEqual([id.a1]);
 
@@ -1513,11 +1513,11 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
             });
             expect(reclaimed4.created).toBe(true);
             expect(reclaimed4.event.artifactVersion).toBe(1);
-            // 回收通知也是唤醒式投递（子房间普通消息）；重复回收不重复投
+            // 回收通知是 quiet 系统条目（F3：只留痕、不唤醒子再干活）；重复回收不重复投
             const reclaimItem = await waitForItem(child3, textHas('【父回收】'));
             expect(reclaimItem).toBeDefined();
-            expect(authorRoleOf(reclaimItem)).toBe('bot');
-            expect(recipientsOf(reclaimItem).length).toBeGreaterThan(0);
+            expect(authorRoleOf(reclaimItem)).toBe('system');
+            expect(recipientsOf(reclaimItem)).toEqual([]);
             expect((await itemsOf(child3)).filter(textHas('【父回收】'))).toHaveLength(1);
             await expect(
                 binding.invoke('diy2.delegation.authorizeMerge', {
