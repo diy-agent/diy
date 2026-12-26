@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/app-shell",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "Electron 薄壳装配层：userData 顺序 / 单实例锁 / 窗口默认 / CDP / server 探活 / 退出收尾（与业务无关）",
     "files": [

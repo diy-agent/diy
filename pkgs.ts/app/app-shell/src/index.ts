@@ -136,6 +136,10 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
     };
 
     try {
+        if (opts.appUserModelId !== undefined && opts.appUserModelId !== '') {
+            app.setAppUserModelId(opts.appUserModelId);
+        }
+
         if (!app.requestSingleInstanceLock()) {
             log(opts.name, '已有同数据根的窗口在跑 → 退出');
             app.quit();
