@@ -155,3 +155,28 @@ describe('projectMentionCandidatesOf / entityMentionCandidatesOf', () => {
         expect(merged.filter((c) => c.kind === 'global')).toHaveLength(1);
     });
 });
+
+describe('u97：同名项目用目录区分 @ 歧义', () => {
+    const chats = [
+        { id: 'proj:a', type: 'project', name: 'diy', dir: '~/git/diy/diy', botId: 'bot' },
+        { id: 'proj:b', type: 'project', name: 'diy', dir: '~/git/diy/diy-v2', botId: 'bot' },
+        { id: 'proj:c', type: 'project', name: 'cops', dir: '~/git/cops', botId: 'bot' },
+        { id: 'task:a1', type: 'task', projectId: 'proj:a', number: 1, title: '甲', status: 'open', botId: 'bot' },
+        { id: 'task:b2', type: 'task', projectId: 'proj:b', number: 2, title: '乙', status: 'open', botId: 'bot' },
+        { id: 'task:c3', type: 'task', projectId: 'proj:c', number: 3, title: '丙', status: 'open', botId: 'bot' },
+    ] as unknown as Chat[];
+
+    it('重名项目候选带 dir；不重名不带', () => {
+        const got = projectMentionCandidatesOf(chats);
+        expect(got.find((c) => c.id === 'proj:a')?.dir).toBe('~/git/diy/diy');
+        expect(got.find((c) => c.id === 'proj:b')?.dir).toBe('~/git/diy/diy-v2');
+        expect(got.find((c) => c.id === 'proj:c')?.dir).toBeUndefined();
+    });
+
+    it('重名项目的任务面包屑 parent 带目录；不重名保持项目名', () => {
+        const got = taskMentionCandidatesOf(chats);
+        expect(got.find((c) => c.id === 'task:a1')?.parent).toBe('diy（~/git/diy/diy）');
+        expect(got.find((c) => c.id === 'task:b2')?.parent).toBe('diy（~/git/diy/diy-v2）');
+        expect(got.find((c) => c.id === 'task:c3')?.parent).toBe('cops');
+    });
+});
