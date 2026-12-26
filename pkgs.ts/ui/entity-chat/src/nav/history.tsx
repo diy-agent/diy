@@ -55,8 +55,6 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
     const closedAt = closedAtOf(chat);
     const activityAt = useLastActivityOf(chat.id);
     const running = useRunningOf(chat.id) > 0;
-    /** 被委派的子任务：生命期随父 —— 不在历史行上给单独的「重新打开」入口 */
-    const delegatedChild = chat.delegatedBy !== undefined;
     /** 任务编号（非 task / 没编号 = undefined）：与项目树的行同一个字段、同一套显示规则 */
     const number = taskNumberOf(chat);
     // 已关闭的任务一样可能「上一轮出错」：三处（项目树 / 历史 / 三级表格）读同一份
@@ -121,22 +119,21 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
                 </span>
             )}
             {/* 重新打开：历史行上唯一的常驻动作（另一颗「删除」在 hover 之外没有入口，
-                本区本来就不提供删除 —— 要删先去项目树里打开它）。 */}
-            {!delegatedChild && (
-                <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={(event) => {
-                        event.stopPropagation();
-                        void actions.setChatStatus(chat.id, 'open');
-                    }}
-                    title="重新打开这个任务（回到它所属项目的树里）"
-                    aria-label="打开任务"
-                    className="shrink-0 text-muted-foreground"
-                >
-                    <RotateCcw className="size-3.5" />
-                </Button>
-            )}
+                本区本来就不提供删除 —— 要删先去项目树里打开它）。
+                子任务也照给：open / close 是基本状态（2026-12-26 用户裁），不按生命期随父藏起来。 */}
+            <Button
+                variant="ghost"
+                size="icon-xs"
+                onClick={(event) => {
+                    event.stopPropagation();
+                    void actions.setChatStatus(chat.id, 'open');
+                }}
+                title="重新打开这个任务（回到它所属项目的树里）"
+                aria-label="打开任务"
+                className="shrink-0 text-muted-foreground"
+            >
+                <RotateCcw className="size-3.5" />
+            </Button>
             {/* 只有一个时间单元（256px 侧栏里名字 + 项目 tag 已经占满一行）：
                 显示关闭时刻（= 排序键，**绝对时间**），相对写法放悬停。
                 没有 closedAt 的老数据是「—」。 */}

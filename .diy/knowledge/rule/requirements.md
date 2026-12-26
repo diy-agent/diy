@@ -106,12 +106,12 @@ updated: 2026-12-24
 - `vars.task.parent` / `parentRequirement` / `delegationId` 等上下文注入不变。
 - **events 唯一真源**：`work_delegation_events`（append-only）是委派状态的真源；`work_delegations.status` / `summary` 是**投影缓存**（快查用），由事件重放可重建 —— `@diy-agent/delegation` 的 `replayDelegationStatus` / `replayDrift` 做重放一致性机检（事件重放 == 行上缓存，有单测）。
 - **委派 settled / reclaimed ≠ 子账本收口**：delegation 不查子任务的批 / 需求，也不改父需求状态（父需求 done 仍由父 bot 自己 `requirement_upsert`，批的验收归人 / 自动挡）；不要拿委派状态当子批收口判据。
-- **子任务的生命期随父 + 已完成可单独收口（2026-12-26 用户裁，同日放宽）**：
-  - **父→子级联不变**：父关 / 重开级联整棵委派子树（`cascadeStatusToDescendants`）；子关不碰父；删父连带整棵子树。
-  - **已完成的 delegate 子任务可单独关闭**（`tasks.update status='closed'`）：判据 `pendingCloseOf`（单条与批量共用）——① 无未结需求（全部 `closed`；`done` 但批没收不算）② 所有批已收 ③ 有 `work_delegations` 记录时委派已收口（`settled` / `failed` / `stopped`；旧 `tasks.spawn` 建的子任务无委派记录 → 只看 ①②）。不满足 → 拒 `task/status-child-not-completed` 并点名差什么；满足 → 盖 `closedAt` + 清 pin。**重开仍不放开**（拒 `task/status-child-not-allowed`，只能父任务重开 / 委派打回）。
-  - **批量收口**：`tasks.closeCompleted({ parentId, ids? })` → `{ closed, alreadyClosed, skipped: [{ id, reason }] }`（`ids` 缺省 = 该父任务名下全部 delegate 子任务；非其名下 / 已关 / 差东西的逐条归类）。hub / 人收尾用它。
+- **子任务 open / close 是基本状态（2026-12-26 用户裁：像归档一样自由）**：
+  - **随时可单独开 / 关**：`tasks.update status='open'|'closed'` 对 delegate 子任务**没有闸门**（不按「已完成」拦、不拒重开；关时盖 `closedAt` + 清 pin（子关不碰父）；开时清 `closedAt`）；子关不碰父。
+  - **父→子级联保留**：父关 / 重开仍级联整棵委派子树（`cascadeStatusToDescendants`，关时顺手给子树委派结算）；删父连带整棵子树。**pin 仍随父**（子任务不能单独置顶，`task/pin-child-not-allowed`）。
+  - **批量便捷口（不是闸门）**：`tasks.closeCompleted({ parentId, ids? })` → `{ parentId, closed, alreadyClosed, skipped: [{ id, reason }] }` —— 只批量关「已完成」的子任务（`pendingCloseOf`：无未结需求 + 批全收 + 有委派记录时已收口；旧 `tasks.spawn` 无委派记录只看前两条），未完成的进 `skipped` 带原因；幂等；`ids` 缺省 = 该父任务名下全部 delegate 子任务。
   - **委派收口自动关闭**：子回报 `merged`、父 `reclaim`、结算回执（`settled` / `failed` / `stopped`）时自动把子任务标 `closed` 收进历史（`onConcluded`）；父打回（`reject`，委派回到 active）时自动重开子任务让子返工（`onReactivated`）——两钩子在 diy2 组合根注入。
-  - UI：任务页区域菜单对未关闭的子任务也出「关闭任务」（放行 / 拒绝并说明差什么由服务端判）；历史区不给子任务重开入口。
+  - UI：任务页区域菜单对未关闭的子任务也给「关闭任务」；历史区 / 侧栏行内也给子任务的开关入口（只有 pin 仍藏）。
 - **读口有便利聚合 `delegation.pending`**：一次看全父任务的委派待办（每条委派 + 最新回执 + 待处理回执 + `nextActions` 动作提示：`approve` / `reject` / `authorizeMerge` / `reclaim` + `nextActionText` 一句话）；它是纯读的便利视图，**不替代** `list` / `inbox` / `events`（原始读口保留）。
 
 ## 反例（写错格子）

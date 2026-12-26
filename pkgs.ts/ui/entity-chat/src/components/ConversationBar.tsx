@@ -29,9 +29,8 @@ export function chatMenuItems(
     opts: { onAddMember?: (() => void) | undefined; onOpenSettings: () => void },
 ): MenuItem[] {
     const openTask = chat.type !== 'project' && taskStatusOf(chat) === 'open';
-    // 子任务的关闭入口照给（2026-12-26）：服务端按「已完成」判（无未结需求 + 批已收 + 委派已收口）
-    // —— 放行就关掉收进历史，未完成则拒并说清差什么（错误由 `setChatStatus` 兜到页面 error）。
-    // 重开仍归父任务 / 委派口径，不在本菜单（没关闭的才看得到本菜单）。
+    // 子任务的 open / close 是基本状态（2026-12-26 用户裁：像归档一样自由）—— 关闭入口照给，
+    // 不按「已完成」拦（服务端不再拒；父→子级联只管父关时带不带子树）。
     const closeable = openTask;
     return [
         ...(opts.onAddMember === undefined

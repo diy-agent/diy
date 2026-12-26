@@ -555,13 +555,14 @@ describe('委派子任务（tasks.spawn · 生命期随父 · 子不能 pin）',
             const childRow = (await listChats()).find((row) => row['id'] === childId);
             expect(childRow?.['delegatedBy']).toBe('task:t-001');
 
-            // 子任务不能单独 pin / 开关
+            // 子任务不能单独 pin；但 open / close 是基本状态（像归档）——随时能单独关、再开
             await expect(
                 binding.invoke('diy2.tasks.update', { input: { id: childId, data: { pinnedAt: 123 } } }),
             ).rejects.toThrow(/子任务不能单独置顶/);
-            await expect(
-                binding.invoke('diy2.tasks.update', { input: { id: childId, status: 'closed' } }),
-            ).rejects.toThrow(/还不能单独关闭/);
+            await binding.invoke('diy2.tasks.update', { input: { id: childId, status: 'closed' } });
+            expect((await listChats()).find((row) => row['id'] === childId)?.['status']).toBe('closed');
+            await binding.invoke('diy2.tasks.update', { input: { id: childId, status: 'open' } });
+            expect((await listChats()).find((row) => row['id'] === childId)?.['status']).toBe('open');
 
             // 父任务 pin 照常允许
             const pinned = await binding.invoke<unknown, { pinnedAt?: number }>('diy2.tasks.update', {
@@ -593,7 +594,7 @@ describe('委派子任务（tasks.spawn · 生命期随父 · 子不能 pin）',
     });
 });
 
-describe('委派子任务收口（已完成的 delegate 子任务可单独关闭 / 批量收口）', () => {
+describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口）', () => {
     /** 旧 spawn 形态的 delegate 子任务：只有 work_links delegates 边（没有 work_delegations 记录） */
     async function createLegacyChild(binding: ChannelClientBinding, parentId: string, title: string): Promise<string> {
         const created = await binding.invoke<unknown, { id: string }>('diy2.tasks.create', {
@@ -636,77 +637,52 @@ describe('委派子任务收口（已完成的 delegate 子任务可单独关闭
         return requirementId;
     }
 
-    it('旧 spawn 子任务：账本收口后可单独关闭（盖 closedAt、不影响父）；未收口时拒并说清差什么；重开仍拒', async () => {
+    it('子任务 open / close 是基本状态：没完成也能随时关、随时开；关不碰父；父→子级联不变', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             const listChats = () =>
                 binding.invoke<unknown, Array<Record<string, unknown>>>('diy2.chat.list', { input: {} });
-            const childId = await createLegacyChild(binding, 'task:t-001', '已完成的旧派活子任务');
-            const requirementId = await giveChildLedger(binding, childId, { closed: false });
-
-            // 还有未结需求 → 拒绝并点名差什么
-            await expect(
-                binding.invoke('diy2.tasks.update', { input: { id: childId, status: 'closed' } }),
-            ).rejects.toThrow(/还不能单独关闭.*未结需求/);
-
-            // 需求 done 但没收（人没验收） → 仍算未结需求
-            const seed = openStore(join(home, 'diy2.db'));
-            try {
-                const requirement = seed.requirementOf(childId, requirementId)!;
-                seed.saveRequirement({
-                    taskId: childId,
-                    id: requirementId,
-                    requirement: requirement.requirement,
-                    status: 'done',
-                });
-            } finally {
-                seed.db.close();
-            }
-            await expect(
-                binding.invoke('diy2.tasks.update', { input: { id: childId, status: 'closed' } }),
-            ).rejects.toThrow(/未结需求/);
-
-            // 需求 closed 但批还没收 → 仍拒（点名未收的批）
-            await binding.invoke('diy2.requirements.accept', {
-                input: { id: childId, requirementId, actor: { kind: 'human' } },
-            });
-            await expect(
-                binding.invoke('diy2.tasks.update', { input: { id: childId, status: 'closed' } }),
-            ).rejects.toThrow(/未收的批/);
-
-            // 收批 → 账本收口 → 允许单独关闭
-            await binding.invoke('diy2.batches.accept', {
-                input: { id: childId, batch: '1', actor: { kind: 'human' } },
-            });
+            const childId = await createLegacyChild(binding, 'task:t-001', '随时可开关的旧派活子任务');
+            // 还有未结需求 + 未收批（没「完成」）也照关（不设闸门）
+            await giveChildLedger(binding, childId, { closed: false });
             await binding.invoke('diy2.tasks.update', { input: { id: childId, status: 'closed' } });
             const closed = (await listChats()).find((row) => row['id'] === childId);
             expect(closed?.['status']).toBe('closed');
             expect(typeof closed?.['closedAt']).toBe('number');
             expect(closed?.['pinnedAt']).toBeUndefined();
             // 子关不关父
-            const parent = (await listChats()).find((row) => row['id'] === 'task:t-001');
-            expect(parent?.['status']).toBe('open');
+            expect((await listChats()).find((row) => row['id'] === 'task:t-001')?.['status']).toBe('open');
 
-            // 重开仍拒（只能走父任务重开 / 委派打回）
-            await expect(
-                binding.invoke('diy2.tasks.update', { input: { id: childId, status: 'open' } }),
-            ).rejects.toThrow(/不能单独重新打开/);
+            // 随时重开（清 closedAt）
+            await binding.invoke('diy2.tasks.update', { input: { id: childId, status: 'open' } });
+            const reopened = (await listChats()).find((row) => row['id'] === childId);
+            expect(reopened?.['status']).toBe('open');
+            expect(reopened?.['closedAt']).toBeUndefined();
+
+            // 父关仍级联关子树；父重开仍级联重开
+            await binding.invoke('diy2.tasks.update', { input: { id: 'task:t-001', status: 'closed' } });
+            expect((await listChats()).find((row) => row['id'] === childId)?.['status']).toBe('closed');
+            await binding.invoke('diy2.tasks.update', { input: { id: 'task:t-001', status: 'open' } });
+            expect((await listChats()).find((row) => row['id'] === childId)?.['status']).toBe('open');
         } finally {
             transport.close();
         }
     });
 
-    it('委派还在进行中的子任务不能单独关闭（账本为空也不行）', async () => {
+    it('委派还在进行中的子任务也能单独关 / 开（不再有 status 闸门）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
+            const listChats = () =>
+                binding.invoke<unknown, Array<Record<string, unknown>>>('diy2.chat.list', { input: {} });
             const spawned = await binding.invoke<unknown, { task: { id: string } }>('diy2.tasks.spawn', {
                 input: { parentId: 'task:t-001', title: '进行中的委派子任务', requirements: ['做一件事'] },
             });
-            await expect(
-                binding.invoke('diy2.tasks.update', { input: { id: spawned.task.id, status: 'closed' } }),
-            ).rejects.toThrow(/还不能单独关闭.*委派/);
+            await binding.invoke('diy2.tasks.update', { input: { id: spawned.task.id, status: 'closed' } });
+            expect((await listChats()).find((row) => row['id'] === spawned.task.id)?.['status']).toBe('closed');
+            await binding.invoke('diy2.tasks.update', { input: { id: spawned.task.id, status: 'open' } });
+            expect((await listChats()).find((row) => row['id'] === spawned.task.id)?.['status']).toBe('open');
         } finally {
             transport.close();
         }
