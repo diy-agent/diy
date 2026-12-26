@@ -12,7 +12,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import { Bot, MoreHorizontal, Pin, PinOff, Zap } from 'lucide-react';
+import { Bot, MoreHorizontal, Pin, PinOff, SlidersHorizontal, Zap } from 'lucide-react';
 
 import {
     ComposerBar,
@@ -42,6 +42,7 @@ import {
 
 import { AssistantWidthGrip } from './AssistantWidthGrip';
 import { requestChaosOpen } from './chaosOpen';
+import { requestSwipeTuningOpen } from './swipeTuningOpen';
 import {
     ASSISTANT_RAIL_W,
     PAGE_ASSISTANT_CHAT_ID,
@@ -185,6 +186,14 @@ function AssistantMoreMenu(): React.JSX.Element {
                 >
                     <Zap className="size-3.5 text-amber-500" aria-hidden />
                     故障注入
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                    onClick={() => {
+                        requestSwipeTuningOpen();
+                    }}
+                >
+                    <SlidersHorizontal className="size-3.5" aria-hidden />
+                    滑动参数
                 </DropdownMenuItem>
             </DropdownMenuContent>
         </DropdownMenu>

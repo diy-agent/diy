@@ -19,6 +19,8 @@ import * as React from 'react';
 import { animate, motionValue, type AnimationPlaybackControls, type MotionValue } from 'motion/react';
 import { flushSync } from 'react-dom';
 
+import { getSwipeParams } from './swipeParams';
+
 /** 一栏（手势可收起的横向栏）*/
 export interface SwipeFoldLane {
     /** 稳定 id（日志 / 调试用） */
@@ -91,25 +93,15 @@ function readLaneStyle(el: HTMLElement): SavedLaneStyle['prev'] {
     };
 }
 
-const SETTLE_MS = 70;
 const VELOCITY_WINDOW_MS = 90;
-const FLICK_PX_PER_MS = 0.45;
-/** 非 macOS 的慢速落档等待（没有手势结束事件，只能靠停顿判停手） */
-const SETTLE_SLOW_MS = 420;
-/** macOS 慢速手势的兜底超时：正常靠手势结束的零 delta wheel 事件落档；
- * 这个只是「万一没收到结束事件」的安全网，必须很长 —— 双指停在触控板上不算离开。 */
-const SETTLE_MAC_FALLBACK_MS = 4000;
-/** 低于这个速度（px/ms）算慢速手势 */
-const SLOW_SPEED_PX_PER_MS = 0.22;
 /** macOS（Chrome / Safari）：手势结束会补一个零 delta 的 wheel 事件 */
 const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
-const PROJECT_MS = 160;
-const RUBBER_DIM = 140;
 
 /** 越界橡皮筋（iOS 式）：越界 v px → 实际位移（增益递减） */
 export function rubber(v: number): number {
+    const dim = getSwipeParams().rubberDim;
     const over = Math.max(0, v);
-    return RUBBER_DIM * (1 - 1 / ((over * 0.55) / RUBBER_DIM + 1));
+    return dim * (1 - 1 / ((over * 0.55) / dim + 1));
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -419,10 +411,11 @@ export function useSwipeFolds({
             gesture.settle = null;
             const velocity = velocityOf(gesture);
             gesture.samples = [];
+            const params = getSwipeParams();
             let target = gesture.stops[0] ?? 0;
             let bestDist = Number.POSITIVE_INFINITY;
-            const flick = Math.abs(velocity) >= FLICK_PX_PER_MS;
-            const projected = travel.get() + (flick ? velocity * PROJECT_MS : 0);
+            const flick = Math.abs(velocity) >= params.flickSpeed;
+            const projected = travel.get() + (flick ? velocity * params.projectMs : 0);
             for (const stop of gesture.stops) {
                 const dist = Math.abs(stop - projected);
                 if (dist < bestDist) {
@@ -443,10 +436,15 @@ export function useSwipeFolds({
             // 临界阻尼（bounce: 0）：绝不能过冲 —— 过冲越过某一档的停点会让**相邻栏**
             // 先缩一点再弹回（用户反馈的「滑入紧缩状态还在抖」），而且欠阻尼要 ~0.7s 才
             // 收敛 → 开合状态提交得晚。时长按距离缩：近的档 0.14s 就吸完。
+            const durationMs = clamp(
+                params.springBaseMs + dist / params.springPerPx,
+                params.springMinMs,
+                params.springMaxMs,
+            );
             const controls = animate(travel, target, {
                 type: 'spring',
                 bounce: 0,
-                duration: Math.min(0.2, Math.max(0.1, 0.06 + dist / 1800)),
+                duration: durationMs / 1000,
                 velocity: velocity * 1000,
                 restDelta: 0.1,
                 restSpeed: 0.1,
@@ -482,7 +480,8 @@ export function useSwipeFolds({
             }
             // 只认横向手势（触控板双指左右滑）；竖滑仍归页面滚动
             // 横向为主就认手势：原 1.15 倍门槛会把带一点竖向抖动的快速横滑事件丢掉（阻滞感）
-            if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 0.8) return;
+            const params = getSwipeParams();
+            if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * params.directionRatio) return;
             // blockedByTarget 要读 scrollWidth/clientWidth（强制同步布局）。手势开始后
             // 每帧再查一次会在长对话上每个 wheel 事件都强制一次 layout → 掉帧。
             // 只在「还没开始手势」时判一次（手势中已经 preventDefault 了）。
@@ -506,12 +505,13 @@ export function useSwipeFolds({
             }
             const min = gesture.stops[0] ?? 0;
             const max = gesture.stops[gesture.stops.length - 1] ?? 0;
-            const raw = gesture.x + event.deltaX;
+            const dx = event.deltaX * params.gain;
+            const raw = gesture.x + dx;
             let next = raw;
             if (raw < min) next = min - rubber(min - raw);
             else if (raw > max) next = max + rubber(raw - max);
             gesture.x = next;
-            gesture.samples.push({ t: performance.now(), dx: event.deltaX });
+            gesture.samples.push({ t: performance.now(), dx });
             if (gesture.samples.length > 8) gesture.samples.shift();
             // 落档计时：
             //   · 快滑（≥ 0.22 px/ms，含快速甩后离开的动量）→ 110ms 内落档吸附；
@@ -520,12 +520,12 @@ export function useSwipeFolds({
             //     其它平台没有结束事件，才用 420ms 停顿容限。
             const speed = Math.abs(velocityOf(gesture));
             if (gesture.settle !== null) window.clearTimeout(gesture.settle);
-            if (speed >= SLOW_SPEED_PX_PER_MS) {
-                gesture.settle = window.setTimeout(settle, SETTLE_MS);
+            if (speed >= params.slowSpeed) {
+                gesture.settle = window.setTimeout(settle, params.settleMs);
             } else if (IS_MAC) {
-                gesture.settle = window.setTimeout(settle, SETTLE_MAC_FALLBACK_MS);
+                gesture.settle = window.setTimeout(settle, params.macFallbackMs);
             } else {
-                gesture.settle = window.setTimeout(settle, SETTLE_SLOW_MS);
+                gesture.settle = window.setTimeout(settle, params.settleSlowMs);
             }
             // wheel 事件按 rAF 合并（一帧只写一次 DOM）
             gesture.pending = next;

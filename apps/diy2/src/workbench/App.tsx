@@ -58,6 +58,7 @@ import {
 import { domChaos } from '../lib/dom-chaos';
 import { useAssistantEval } from './assistantEval';
 import { useChaosOpenSignal } from './chaosOpen';
+import { SwipeTuningPanel } from './SwipeTuningPanel';
 import { globalContributions } from './global';
 import { PageAssistant } from './PageAssistant';
 import { pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
@@ -577,6 +578,7 @@ export function WorkbenchApp() {
                 <Host />
             </div>
             <PageAssistant />
+            <SwipeTuningPanel />
             {capConfirm !== null && (
                 <Modal title="确认页面能力" onClose={() => settleCapabilityConfirm(false)}>
                     <div className="space-y-3 text-sm">

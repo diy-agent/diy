@@ -17,6 +17,15 @@ export type { AreaContribution, ButtonContribution, WindowContribution, WindowPa
 export { ShellFrame } from './frame';
 
 export { rubber, useSwipeFolds, widthAt } from './swipe';
+export {
+    DEFAULT_SWIPE_PARAMS,
+    getSwipeParams,
+    resetSwipeParams,
+    setSwipeParam,
+    SWIPE_PARAMS_KEY,
+    useSwipeParams,
+} from './swipeParams';
+export type { SwipeParams } from './swipeParams';
 export type { LaneGeom, SwipeFoldLane, UseSwipeFoldsResult } from './swipe';
 
 export { FarGlyph } from './glyphs';
