@@ -251,10 +251,21 @@ export function MentionMenu({
     return (
         <ul ref={listRef} role="listbox" className="min-w-full">
             {candidates.map((candidate, index) => {
-                // 2026-12-22 批 31 修改要求：task / requirement 的 label 是面包屑（项目-任务 / 批-需求），
-                // 任务的面包屑已经含标题，不再重复显示一列；需求 / 批的标题另列一行方便认。
+                // u85：前缀序号 / 签注名淡色（mono muted），描述普通色 —— 三个触发符面板统一这套读法。
+                //   · task：`@23` 淡色 + `项目 - 标题` 普通色（没有项目时只给标题）；
+                //   · requirement / batch：`#R5` / `#B31`（面包屑）淡色 + 标题普通色；
+                //   · project / global / bot：本就是 名（淡色）+ 描述（普通色）。
                 const label = mentionLabelOf(candidate);
-                const showTitle = candidate.kind === 'task' ? candidate.parent === undefined : true;
+                const taskPrefix =
+                    candidate.number === undefined ? `@${candidate.name}` : `@${candidate.number}`;
+                const taskTitle = candidate.title ?? '';
+                const taskDesc =
+                    candidate.parent !== undefined && candidate.parent !== ''
+                        ? taskTitle === ''
+                            ? candidate.parent
+                            : `${candidate.parent} - ${taskTitle}`
+                        : taskTitle;
+                const showTitle = candidate.kind === 'task' ? taskDesc !== '' : true;
                 return (
                 <li key={candidate.id}>
                     <button
@@ -275,8 +286,14 @@ export function MentionMenu({
                         candidate.kind === 'requirement' ||
                         candidate.kind === 'batch' ? (
                             <>
-                                <span className="shrink-0 font-mono text-muted-foreground">{label}</span>
-                                {showTitle && <span className="min-w-0 truncate">{candidate.title ?? ''}</span>}
+                                <span className="shrink-0 font-mono text-muted-foreground">
+                                    {candidate.kind === 'task' ? taskPrefix : label}
+                                </span>
+                                {showTitle && (
+                                    <span className="min-w-0 truncate">
+                                        {candidate.kind === 'task' ? taskDesc : (candidate.title ?? '')}
+                                    </span>
+                                )}
                                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                                     {candidate.kind === 'requirement'
                                         ? (REQUIREMENT_STATUS_TEXT[candidate.status ?? ''] ?? '')
@@ -997,14 +1014,14 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                                         : 'hover:bg-muted/60'
                                                 }`}
                                             >
-                                                <span className="shrink-0 font-mono">
+                                                <span className="shrink-0 font-mono text-muted-foreground">
                                                     /skill:
                                                     <HighlightedText
                                                         text={item.skill.name}
                                                         ranges={item.nameRanges}
                                                     />
                                                 </span>
-                                                <span className="shrink-0 text-muted-foreground">
+                                                <span className="shrink-0 text-foreground">
                                                     <HighlightedText
                                                         text={item.hint}
                                                         ranges={item.descRanges}
