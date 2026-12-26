@@ -359,6 +359,7 @@ export function RequirementBoardView({
                             {visibleOpenBatches.map((batch) => (
                                 <BatchCard
                                     key={batch.id}
+                                    owner={chat.id}
                                     batch={batch}
                                     requirements={requirements}
                                     expanded={expanded}
@@ -416,6 +417,7 @@ export function RequirementBoardView({
                                         {closedBatches.map((item) => (
                                             <BatchCard
                                                 key={item.id}
+                                                owner={chat.id}
                                                 batch={item}
                                                 requirements={requirements}
                                                 expanded={expanded}

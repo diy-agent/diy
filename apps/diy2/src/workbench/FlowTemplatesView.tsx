@@ -12,7 +12,15 @@
 //   · 项目 —— 「项目的工作规范」单独页：表格列全部项目 × 其规范（一眼看全，不用点进某个规范）；
 //   · 全局 —— 「全局默认审批挡」独立一页（全局一个配置，不属于某个规范）。
 // 顶部「可视化 / 源码」：源码 = `<home>/flow/` 实际落盘文件原文。
-import { diy2, useChats, CodePane } from '@diy-agent/entity-chat';
+import {
+    diy2,
+    draftValueOf,
+    formField,
+    pageOwner,
+    useChats,
+    useDraftValue,
+    CodePane,
+} from '@diy-agent/entity-chat';
 import { specOfProject, type FlowCatalog, type FlowDef, type FlowSettings } from '@diy-agent/protocol';
 import * as React from 'react';
 
@@ -48,6 +56,19 @@ function stepsOf(flow: FlowDef | undefined): StepDraft[] {
 
 const fmtError = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
+/** 工作流设置页的草稿 owner（page:<route>）；一条 flow / 一个 spec 各占一个 `form:<id>` 槽 */
+const FLOWS_OWNER = pageOwner('flows');
+interface FlowDraft {
+    name: string;
+    steps: StepDraft[];
+}
+interface SpecDraft {
+    name: string;
+    flows: string[];
+}
+const flowFieldOf = (id: string | undefined): string => formField(`flow:${id ?? 'new'}`);
+const specFieldOf = (id: string | undefined): string => formField(`spec:${id ?? 'new'}`);
+
 export function FlowTemplatesView(): React.JSX.Element {
     const chats = useChats();
     const projects = chats.filter((chat) => chat.type === 'project');
@@ -72,13 +93,31 @@ export function FlowTemplatesView(): React.JSX.Element {
     const [dragFrom, setDragFrom] = React.useState<number | null>(null);
     const [dragOver, setDragOver] = React.useState<number | null>(null);
 
+    // 草稿（每个 flow / spec 一条；新建用 `new` 槽）：写到一半刷新 / 误关还在，保存成功才清
+    const flowDraft = useDraftValue<FlowDraft>(FLOWS_OWNER, flowFieldOf(creatingFlow ? undefined : flowId));
+    const specDraft = useDraftValue<SpecDraft>(FLOWS_OWNER, specFieldOf(specId));
+    const newSpecDraft = useDraftValue<{ name: string }>(FLOWS_OWNER, formField('spec-new'));
+
+    /** 当前 flow / spec 的草稿是否已经盖到编辑态上（首次加载完草稿后补水） */
+    const flowAppliedFor = React.useRef<string | undefined>(undefined);
+    const specAppliedFor = React.useRef<string | undefined>(undefined);
+
     const pickFlow = (next: FlowCatalog, id: string | undefined): void => {
         setPane('flow');
         setCreatingFlow(false);
         const flow = next.flows.find((item) => item.id === id) ?? next.flows[0];
         setFlowId(flow?.id);
-        setFlowName(flow?.name ?? '');
-        setSteps(stepsOf(flow));
+        // 该 flow 有未保存的草稿 → 恢复草稿；否则用服务端的（草稿还没拉回来时交给 effect 补水）
+        const ready = flowDraft.loaded;
+        const saved = ready ? (draftValueOf(FLOWS_OWNER, flowFieldOf(flow?.id)) as FlowDraft | undefined) : undefined;
+        flowAppliedFor.current = ready ? flow?.id : undefined;
+        if (saved !== undefined && Array.isArray(saved.steps)) {
+            setFlowName(saved.name);
+            setSteps(saved.steps);
+        } else {
+            setFlowName(flow?.name ?? '');
+            setSteps(stepsOf(flow));
+        }
         setNote(null);
     };
 
@@ -87,8 +126,16 @@ export function FlowTemplatesView(): React.JSX.Element {
         setCreatingSpec(false);
         const spec = next.specs.find((item) => item.id === id) ?? next.specs[0];
         setSpecId(spec?.id);
-        setSpecName(spec?.name ?? '');
-        setSpecFlows([...(spec?.flows ?? [])]);
+        const ready = specDraft.loaded;
+        const saved = ready ? (draftValueOf(FLOWS_OWNER, specFieldOf(spec?.id)) as SpecDraft | undefined) : undefined;
+        specAppliedFor.current = ready ? spec?.id : undefined;
+        if (saved !== undefined && Array.isArray(saved.flows)) {
+            setSpecName(saved.name);
+            setSpecFlows([...saved.flows]);
+        } else {
+            setSpecName(spec?.name ?? '');
+            setSpecFlows([...(spec?.flows ?? [])]);
+        }
     };
 
     React.useEffect(() => {
@@ -113,6 +160,31 @@ export function FlowTemplatesView(): React.JSX.Element {
             alive = false;
         };
     }, []);
+
+    // 草稿首次加载完（或切换到另一条 flow / spec）→ 把草稿盖到编辑态上（没有草稿就不动）
+    React.useEffect(() => {
+        if (!flowDraft.loaded || creatingFlow) return;
+        const key = flowId;
+        if (key === undefined || flowAppliedFor.current === key) return;
+        flowAppliedFor.current = key;
+        const saved = flowDraft.value;
+        if (saved !== undefined && Array.isArray(saved.steps)) {
+            setFlowName(saved.name);
+            setSteps(saved.steps);
+        }
+    }, [flowDraft.loaded, flowDraft.value, flowId, creatingFlow]);
+
+    React.useEffect(() => {
+        if (!specDraft.loaded || creatingSpec) return;
+        const key = specId;
+        if (key === undefined || specAppliedFor.current === key) return;
+        specAppliedFor.current = key;
+        const saved = specDraft.value;
+        if (saved !== undefined && Array.isArray(saved.flows)) {
+            setSpecName(saved.name);
+            setSpecFlows([...saved.flows]);
+        }
+    }, [specDraft.loaded, specDraft.value, specId, creatingSpec]);
 
     const reloadSource = React.useCallback((): void => {
         void diy2.flows.source().then(
@@ -154,6 +226,7 @@ export function FlowTemplatesView(): React.JSX.Element {
             return;
         }
         run(diy2.flows.saveSpec({ id: specId, name, flows: specFlows }), '已保存工作规范', (next) => {
+            specDraft.clear();
             const spec = next.specs.find((item) => item.id === specId);
             setSpecName(spec?.name ?? name);
             setSpecFlows([...(spec?.flows ?? specFlows)]);
@@ -169,12 +242,14 @@ export function FlowTemplatesView(): React.JSX.Element {
             return;
         }
         setNewSpecName('');
+        newSpecDraft.clear();
         run(diy2.flows.saveSpec({ name, flows }), '已新建工作规范', (next) => {
             const created = next.specs.find((spec) => spec.name === name);
             if (created !== undefined) {
                 setPane('spec');
                 setCreatingSpec(false);
                 setSpecId(created.id);
+                specAppliedFor.current = created.id;
                 setSpecName(created.name);
                 setSpecFlows([...created.flows]);
             }
@@ -183,11 +258,14 @@ export function FlowTemplatesView(): React.JSX.Element {
 
     const removeSpec = (): void => {
         if (busy || specId === undefined) return;
+        specDraft.clear();
         run(diy2.flows.removeSpec(specId), '已删除工作规范', (next) => pickSpec(next, undefined));
     };
 
     const toggleSpecFlow = (id: string): void => {
-        setSpecFlows((list) => (list.includes(id) ? list.filter((item) => item !== id) : [...list, id]));
+        const next = specFlows.includes(id) ? specFlows.filter((item) => item !== id) : [...specFlows, id];
+        setSpecFlows(next);
+        specDraft.setValue({ name: specName, flows: next });
     };
 
     const saveFlow = (): void => {
@@ -211,10 +289,12 @@ export function FlowTemplatesView(): React.JSX.Element {
             diy2.flows.saveFlow(payload),
             creatingFlow ? '已新建工作流' : '已保存工作流',
             (next) => {
+                flowDraft.clear();
                 const saved = next.flows.find((flow) => flow.name === flowName.trim()) ?? next.flows.find((flow) => flow.id === flowId);
                 if (saved !== undefined) {
                     setCreatingFlow(false);
                     setFlowId(saved.id);
+                    flowAppliedFor.current = saved.id;
                     setFlowName(saved.name);
                     setSteps(stepsOf(saved));
                 }
@@ -225,6 +305,7 @@ export function FlowTemplatesView(): React.JSX.Element {
     const archiveFlow = (archived: boolean): void => {
         if (busy || flowId === undefined) return;
         run(diy2.flows[archived ? 'archiveFlow' : 'unarchiveFlow'](flowId), archived ? '已归档工作流' : '已取消归档', (next) => {
+            flowDraft.clear();
             const flow = next.flows.find((item) => item.id === flowId);
             if (flow !== undefined) setSteps(stepsOf(flow));
         });
@@ -233,6 +314,7 @@ export function FlowTemplatesView(): React.JSX.Element {
     const resetFlow = (): void => {
         if (busy || flowId === undefined) return;
         run(diy2.flows.resetFlow(flowId), '已恢复默认模板', (next) => {
+            flowDraft.clear();
             const flow = next.flows.find((item) => item.id === flowId);
             if (flow !== undefined) {
                 setFlowName(flow.name);
@@ -275,19 +357,23 @@ export function FlowTemplatesView(): React.JSX.Element {
             .finally(() => setBusy(false));
     };
 
+    /** 改阶段列表 + 把整份编辑态写进草稿（保存成功才清） */
+    const applySteps = (next: StepDraft[]): void => {
+        setSteps(next);
+        flowDraft.setValue({ name: flowName, steps: next });
+    };
+
     const setStep = (index: number, patch: Partial<StepDraft>): void => {
-        setSteps((list) => list.map((step, i) => (i === index ? { ...step, ...patch } : step)));
+        applySteps(steps.map((step, i) => (i === index ? { ...step, ...patch } : step)));
     };
 
     /** 拖动 / ↑↓ 都走这一个：把 from 挪到 to（插在 to 位置） */
     const moveStepTo = (from: number, to: number): void => {
-        setSteps((list) => {
-            if (from < 0 || to < 0 || from >= list.length || to >= list.length || from === to) return list;
-            const next = [...list];
-            const [item] = next.splice(from, 1);
-            if (item !== undefined) next.splice(to, 0, item);
-            return next;
-        });
+        if (from < 0 || to < 0 || from >= steps.length || to >= steps.length || from === to) return;
+        const next = [...steps];
+        const [item] = next.splice(from, 1);
+        if (item !== undefined) next.splice(to, 0, item);
+        applySteps(next);
     };
 
     const specs = catalog?.specs ?? [];
@@ -549,8 +635,16 @@ export function FlowTemplatesView(): React.JSX.Element {
                                         setPane('flow');
                                         setCreatingFlow(true);
                                         setFlowId(undefined);
-                                        setFlowName('');
-                                        setSteps([{ id: 'step-1', title: '', hint: '' }]);
+                                        flowAppliedFor.current = undefined;
+                                        // 上次没建完的新工作流草稿还在 → 接着填
+                                        const saved = draftValueOf(FLOWS_OWNER, flowFieldOf(undefined)) as FlowDraft | undefined;
+                                        if (saved !== undefined && Array.isArray(saved.steps)) {
+                                            setFlowName(saved.name);
+                                            setSteps(saved.steps);
+                                        } else {
+                                            setFlowName('');
+                                            setSteps([{ id: 'step-1', title: '', hint: '' }]);
+                                        }
                                         setNote(null);
                                     }}
                                     className="rounded-md px-2 py-1.5 text-left text-muted-foreground hover:bg-muted/60"
@@ -592,7 +686,11 @@ export function FlowTemplatesView(): React.JSX.Element {
                                     onClick={() => {
                                         setPane('spec');
                                         setCreatingSpec(true);
-                                        setNewSpecName('');
+                                        // 上次没建完的新规范草稿还在 → 恢复名称
+                                        const saved = draftValueOf(FLOWS_OWNER, formField('spec-new')) as
+                                            | { name?: unknown }
+                                            | undefined;
+                                        setNewSpecName(typeof saved?.name === 'string' ? saved.name : '');
                                         const first = flows.find((flow) => flow.archived !== true);
                                         setSpecFlows(first === undefined ? [] : [first.id]);
                                         setNote(null);
@@ -653,7 +751,11 @@ export function FlowTemplatesView(): React.JSX.Element {
                                     <Input
                                         data-agent-id="flow.name"
                                         value={flowName}
-                                        onChange={(event) => setFlowName(event.target.value)}
+                                        onChange={(event) => {
+                                            const next = event.target.value;
+                                            setFlowName(next);
+                                            flowDraft.setValue({ name: next, steps });
+                                        }}
                                         className="h-7 min-w-0 flex-1 text-xs"
                                     />
                                     {!creatingFlow && currentFlow?.builtin === true ? <Badge variant="secondary">内置</Badge> : null}
@@ -743,7 +845,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                                     variant="ghost"
                                                     data-agent-id={`flow.step.${String(index)}.remove`}
                                                     title="删除这个阶段"
-                                                    onClick={() => setSteps((list) => list.filter((_, i) => i !== index))}
+                                                    onClick={() => applySteps(steps.filter((_, i) => i !== index))}
                                                 >
                                                     删除
                                                 </Button>
@@ -762,7 +864,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                         type="button"
                                         data-agent-id="flow.step.add"
                                         disabled={busy}
-                                        onClick={() => setSteps((list) => [...list, { id: '', title: '', hint: '' }])}
+                                        onClick={() => applySteps([...steps, { id: '', title: '', hint: '' }])}
                                         className="rounded-lg border border-dashed border-border px-2 py-2 text-xs text-muted-foreground hover:bg-muted/60"
                                     >
                                         ＋ 添加阶段
@@ -911,7 +1013,10 @@ export function FlowTemplatesView(): React.JSX.Element {
                                         data-agent-id="flow.spec.create.name"
                                         placeholder="规范名称（如 默认规范 / 金融）"
                                         value={newSpecName}
-                                        onChange={(event) => setNewSpecName(event.target.value)}
+                                        onChange={(event) => {
+                                            setNewSpecName(event.target.value);
+                                            newSpecDraft.setValue({ name: event.target.value });
+                                        }}
                                         className="h-7 min-w-0 flex-1 text-xs"
                                     />
                                 </div>
@@ -940,7 +1045,14 @@ export function FlowTemplatesView(): React.JSX.Element {
                                     <Button size="sm" data-agent-id="flow.spec.create.submit" disabled={busy || newSpecName.trim() === ''} onClick={createSpec}>
                                         创建工作规范
                                     </Button>
-                                    <Button size="sm" variant="ghost" onClick={() => setCreatingSpec(false)}>
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => {
+                                            newSpecDraft.clear();
+                                            setCreatingSpec(false);
+                                        }}
+                                    >
                                         取消
                                     </Button>
                                 </div>
@@ -953,7 +1065,10 @@ export function FlowTemplatesView(): React.JSX.Element {
                                         <Input
                                             data-agent-id="flow.spec.name"
                                             value={specName}
-                                            onChange={(event) => setSpecName(event.target.value)}
+                                            onChange={(event) => {
+                                                setSpecName(event.target.value);
+                                                specDraft.setValue({ name: event.target.value, flows: specFlows });
+                                            }}
                                             className="h-7 min-w-0 flex-1 text-xs"
                                         />
                                         <Button size="xs" data-agent-id="flow.spec.save" disabled={busy || specId === undefined} onClick={saveSpec}>

@@ -38,6 +38,7 @@ import {
     type ModelSelectOption,
 } from '@diy-agent/agent-ui-shadcn';
 import { moneyText, tokenText } from '@diy-agent/chat-core';
+import { pageOwner, useDraft } from '@diy-agent/entity-chat';
 import {
     Badge,
     Button,
@@ -713,7 +714,8 @@ const MIGRATE_PORTS: ChatViewPorts = {
 function MigrateAssistantChat(): React.JSX.Element {
     const { items, running, streaming, liveTurn, contextUsage, compact, model, models, skills } = useAgent();
     const agentContext = useAgentContext();
-    const [draftText, setDraftText] = useState('');
+    // 迁移助手的输入框也走同一套草稿（owner = page:migration-assistant）：刷新 / 误关还在
+    const assistantDraft = useDraft(pageOwner('migration-assistant'), 'composer');
     const [ctxTab, setCtxTab] = useState<'recall' | 'summary' | 'reset'>('recall');
     const [keepTurns, setKeepTurns] = useState(2);
     const [compacting, setCompacting] = useState(false);
@@ -806,16 +808,11 @@ function MigrateAssistantChat(): React.JSX.Element {
         ...(upload === undefined ? {} : { putAttachment: upload }),
         resetKey: agentContext.threadId,
     });
-    const draft = useMemo(
-        () => ({
-            text: draftText,
-            setText: setDraftText,
-            clearIfMatches: (text: string) => {
-                setDraftText((prev) => (prev === text || prev.trim() === text ? '' : prev));
-            },
-        }),
-        [draftText],
-    );
+    const draft = {
+        text: assistantDraft.text,
+        setText: assistantDraft.setText,
+        clearIfMatches: assistantDraft.clearIfMatches,
+    };
 
     const runCompact = async (): Promise<void> => {
         setCompacting(true);

@@ -4,7 +4,7 @@
 // 真源是 `<项目目录>/.diy/mounts.yaml`（`mounts: [path...]`）；默认只挂项目 `docs`
 // （不写进配置、删不掉）。增删走 RPC `docs.list / add / remove`（回整张挂载列表）。
 
-import { diy2 } from '@diy-agent/entity-chat';
+import { diy2, pageOwner, useDraftForm } from '@diy-agent/entity-chat';
 import type { DocMountInfo } from '@diy-agent/chat-transport-rpc';
 import * as React from 'react';
 
@@ -12,7 +12,9 @@ import { Badge, Button, Input } from '@diy-agent/ui-shadcn';
 
 export function DocsMountsCard({ projectId }: { projectId: string }) {
     const [mounts, setMounts] = React.useState<DocMountInfo[] | undefined>(undefined);
-    const [path, setPath] = React.useState('');
+    // 路径输入框接草稿：写到一半刷新 / 误关还在（owner = page:docs:<projectId>）
+    const form = useDraftForm(pageOwner(`docs:${projectId}`), 'add-path', { path: '' });
+    const path = form.value.path;
     const [note, setNote] = React.useState<string | undefined>(undefined);
     const [busy, setBusy] = React.useState(false);
 
@@ -43,7 +45,7 @@ export function DocsMountsCard({ projectId }: { projectId: string }) {
         void diy2.docs.add(projectId, trimmed).then(
             (back) => {
                 setMounts(back.mounts);
-                setPath('');
+                form.clearIfMatches(form.value);
                 if (!back.added) setNote('已经在挂载列表里（或写的是默认 docs）');
             },
             fail,
@@ -98,7 +100,7 @@ export function DocsMountsCard({ projectId }: { projectId: string }) {
                 <Input
                     value={path}
                     placeholder="加目录：.diy/knowledge / ../x/docs / ~/notes"
-                    onChange={(event) => setPath(event.target.value)}
+                    onChange={(event) => form.update({ path: event.target.value })}
                     onKeyDown={(event) => {
                         if (event.key === 'Enter') add();
                     }}

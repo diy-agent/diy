@@ -4,6 +4,7 @@ import { useEnterSubmit } from '@diy-agent/agent-ui';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
 import { DIR_SUGGESTIONS, chatTitle, type Chat } from '../model';
+import { dialogOwner, useDraftForm } from '../drafts';
 import { ModelPicker } from './ModelPicker';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@diy-agent/ui-shadcn';
 
@@ -52,8 +53,13 @@ export function CreateProjectDialog({
     onClose: () => void;
     onSubmit: (input: { name: string; dir: string }) => void;
 }) {
-    const [name, setName] = React.useState('');
-    const [dir, setDir] = React.useState(DIR_SUGGESTIONS[0] ?? '');
+    // 草稿：误点遮罩 / 按 Esc 关掉保留；显式「取消」或创建成功才清（docs/drafts-design.md）
+    const form = useDraftForm(dialogOwner('create-project', 'global'), 'create-project', {
+        name: '',
+        dir: DIR_SUGGESTIONS[0] ?? '',
+    });
+    const name = form.value.name;
+    const dir = form.value.dir;
 
     return (
         <Modal title="从本机目录新建项目" onClose={onClose}>
@@ -63,7 +69,7 @@ export function CreateProjectDialog({
                     <Input
                         autoFocus
                         value={name}
-                        onChange={(event) => setName(event.target.value)}
+                        onChange={(event) => form.update({ name: event.target.value })}
                         placeholder="例如 diy"
                         className="w-full rounded-lg border bg-card px-2 py-1.5 outline-none"
                     />
@@ -72,7 +78,7 @@ export function CreateProjectDialog({
                     <span className="mb-1 block text-xs text-muted-foreground">目录</span>
                     <Input
                         value={dir}
-                        onChange={(event) => setDir(event.target.value)}
+                        onChange={(event) => form.update({ dir: event.target.value })}
                         className="w-full rounded-lg border bg-card px-2 py-1.5 font-mono text-xs outline-none"
                     />
                     <div className="mt-1.5 flex flex-wrap gap-1">
@@ -81,7 +87,7 @@ export function CreateProjectDialog({
                                 key={item}
                                 variant="outline"
                                 size="xs"
-                                onClick={() => setDir(item)}
+                                onClick={() => form.update({ dir: item })}
                                 className="text-muted-foreground"
                             >
                                 {item}
@@ -94,13 +100,22 @@ export function CreateProjectDialog({
                 </p>
             </div>
             <div className="mt-4 flex justify-end gap-2">
-                <Button variant="outline" size="lg" onClick={onClose}>
+                <Button
+                    variant="outline"
+                    size="lg"
+                    onClick={() => {
+                        form.clear();
+                        onClose();
+                    }}
+                >
                     取消
                 </Button>
                 <Button
                     disabled={name.trim() === '' || dir.trim() === ''}
                     onClick={() => {
-                        onSubmit({ name: name.trim(), dir: dir.trim() });
+                        const submitted = { name: name.trim(), dir: dir.trim() };
+                        onSubmit(submitted);
+                        form.clearIfMatches(form.value);
                         onClose();
                     }}
                     variant="default"
@@ -116,10 +131,10 @@ export function CreateProjectDialog({
 /**
  * 新建任务。
  *
- * **描述进草稿，任务名不进**：描述是长文本，误关一次就白写；任务名几个字、而且默认值
- * 是「新任务 N」这种跟着上下文变的东西 —— 存下来的旧名字反而会盖掉新的建议。
- * 草稿 owner 是 `dlg:create-task:<projectId>`（synthetic scope）：任务还不存在，
- * 没有实体 id 可挂。提交 / 明确取消才清，点外面或 Esc 关掉保留（那是误关）。
+ * 标题进草稿（本表单唯一的一根输入；误关一次就白写）。草稿 owner 是
+ * `dlg:create-task:<projectId>`（synthetic scope，7 天 TTL，删项目时一起清）。
+ * 默认名 `suggestedName` 只在没有草稿时当初始值 —— 用户打了一半的标题优先。
+ * 提交成功 / 明确取消才清，点外面或 Esc 关掉保留（那是误关）。
  */
 export function CreateTaskDialog({
     project,
@@ -133,7 +148,8 @@ export function CreateTaskDialog({
     /** 成功才 resolve：失败时草稿要留着（见 submit） */
     onSubmit: (input: { name: string }) => void | Promise<void>;
 }) {
-    const [name, setName] = React.useState(suggestedName);
+    const form = useDraftForm(dialogOwner('create-task', project.id), 'create-task', { name: suggestedName });
+    const name = form.value.name;
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState<string | null>(null);
     // 标题就是描述（2026-11-22）：不再有「任务名 + 可选描述」两栏 —— 建任务时写的那句
@@ -142,8 +158,12 @@ export function CreateTaskDialog({
         if (name.trim() === '' || busy) return;
         setBusy(true);
         setError(null);
+        const submitted = form.value;
         void Promise.resolve(onSubmit({ name: name.trim() }))
-            .then(() => onClose())
+            .then(() => {
+                form.clearIfMatches(submitted);
+                onClose();
+            })
             .catch(() => {
                 setError('创建失败');
                 setBusy(false);
@@ -160,7 +180,7 @@ export function CreateTaskDialog({
                     <Input
                         autoFocus
                         value={name}
-                        onChange={(event) => setName(event.target.value)}
+                        onChange={(event) => form.update({ name: event.target.value })}
                         onFocus={(event) => event.currentTarget.select()}
                         {...enterSubmit}
                         placeholder="要做到什么程度算完成…"
@@ -178,7 +198,14 @@ export function CreateTaskDialog({
                 </p>
             </div>
             <div className="mt-4 flex justify-end gap-2">
-                <Button variant="outline" size="lg" onClick={onClose}>
+                <Button
+                    variant="outline"
+                    size="lg"
+                    onClick={() => {
+                        form.clear();
+                        onClose();
+                    }}
+                >
                     取消
                 </Button>
                 <Button disabled={name.trim() === '' || busy} onClick={submit} variant="default" size="lg">

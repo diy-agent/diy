@@ -311,6 +311,7 @@ export function ChatRowView({
                 mode="double"
                 editing={renaming}
                 onEditingChange={setRenaming}
+                draftOwner={renaming ? chat.id : undefined}
                 onClick={() => openChat(chat)}
                 href={href}
                 onCommit={(next) => void actions.renameChat(chat.id, next)}
