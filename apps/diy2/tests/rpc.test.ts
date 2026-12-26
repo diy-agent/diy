@@ -731,6 +731,11 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
                     expect.objectContaining({ id: 'task:t-001' }),
                 ]),
             );
+
+            // 父任务不存在 → 报错（不静默返回空结果）
+            await expect(
+                binding.invoke('diy2.tasks.closeCompleted', { input: { parentId: 'task:t-404' } }),
+            ).rejects.toThrow(/任务不存在/);
         } finally {
             transport.close();
         }

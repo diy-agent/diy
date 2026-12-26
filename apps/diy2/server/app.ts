@@ -4405,8 +4405,13 @@ export async function createDiy2App(opts: {
                  * `closed`（本次关掉的）/ `alreadyClosed`（本来就关着的，幂等）/ `skipped`（差东西的，带原因）。
                  * `ids` 缺省 = 该父任务名下全部 delegate 子任务（work_links delegates 出边）；
                  * 给了 ids 但它们不是该父任务名下的子任务 → 进 skipped（不默默忽略）。
+                 * 父任务不存在 → 直接报错（不返回空结果，调用方不用再猜「没子任务」还是「父不存在」）。
                  */
                 closeCompleted: async ({ input }) => {
+                    const parent = await store.taskOf(input.parentId);
+                    if (parent === undefined) {
+                        throw new Error(`任务不存在：${input.parentId}`, { cause: { code: 'task/not-found' } });
+                    }
                     const childIds = await delegateChildrenOf(input.parentId);
                     const childSet = new Set(childIds);
                     const targets = input.ids === undefined ? childIds : [...new Set(input.ids)];
