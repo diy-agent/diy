@@ -70,6 +70,9 @@ dmg:
 
 linux:
   icon: res/icon.png
+  # 包名是 @diy-agent/diy，electron-builder 缺省拼成 @diy-agentdiy —— AppImage 不收非法字符，
+  # 显式给可执行名（desktop 里显示的也是它）
+  executableName: diy
   target:
     # 只 AppImage 支持自更新（deb 走手动装）
     - AppImage

@@ -61,6 +61,17 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
+          # 同 tag 重跑（修 CI 后重推 tag）：已有 draft 清掉重建，保证资产是这一轮的新产物；
+          # 已有**转正**的 release 则拒绝覆盖（版本不可复用，换新版本号）
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            draft="$(gh release view "${tag}" --json isDraft --jq .isDraft)"
+            if [ "${draft}" != "true" ]; then
+              echo "::error::${tag} 已有正式 release，不能覆盖（请换版本号）" >&2
+              exit 1
+            fi
+            echo "复用 tag ${tag}：删掉旧 draft 重建（清掉上一轮的资产）"
+            gh release delete "${tag}" --yes
+          fi
           gh release create "${tag}" --draft --title "diy ${tag#diy-v}" --generate-notes
 
   build:
@@ -87,6 +98,17 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+
+      # macOS 自带 bash 3.2 没有 globstar（sha.sh source 时会失败）→ 装 brew bash 5 并放到 PATH 前面
+      - name: macOS 用 bash 5
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+            brew install bash
+            echo "$(brew --prefix)/bin" >> "${GITHUB_PATH}"
+            "$(brew --prefix)/bin/bash" --version | head -1
+          fi
 
       # 装依赖（bun install；Git Bash 里用 `bash sha.sh`）
       - name: 装依赖
