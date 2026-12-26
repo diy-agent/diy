@@ -70,20 +70,36 @@ interface GestureState {
     saved: SavedLaneStyle[];
 }
 
+/** 栏元素手势期会碰到的内联样式快照（五项一起读 / 一起比） */
+export interface LaneStyleSnapshot {
+    flex: string;
+    width: string;
+    maxWidth: string;
+    minWidth: string;
+    fullVar: string;
+}
+
 /**
  * 手势期间直接写的内联样式快照。
  *
- * `prev` = 写之前的原值（清理时还原）；`last` = 我们最后写进去的值 —— 清理时只有
- * **元素上现在还是我们写的那个值**才还原：落档提交开合状态后 React 可能已经重写了
- * 同一份内联样式（如折叠条 `flex: 0 0 28px`），那时必须以 React 的为准，不能被我们抹掉。
+ * `prev` = 写之前的原值（清理时还原）；`last` = 我们最后写进去的值（**写后读回**，
+ * 即浏览器实际序列化出来的那份，见 applyLaneStyle）—— 清理时只有**元素上现在还是
+ * 我们写的那个值**才还原：落档提交开合状态后 React 可能已经重写了同一份内联样式
+ * （如折叠条 `flex: 0 0 28px`），那时必须以 React 的为准，不能被我们抹掉。
  */
-interface SavedLaneStyle {
+export interface SavedLaneStyle {
     el: HTMLElement;
-    prev: { flex: string; width: string; maxWidth: string; minWidth: string; fullVar: string };
-    last: { flex: string; width: string; maxWidth: string; minWidth: string; fullVar: string };
+    prev: LaneStyleSnapshot;
+    last: LaneStyleSnapshot;
+    /**
+     * 落档提交后 React 重渲染过这枚元素的内联 `flex`（区域折叠条 / 展开态）——
+     * 那时 DOM 上的 `flex` 是 React 的权威值，不能按「还是我们写的值」盖回 `prev`：
+     * 折叠宽正好等于手势最后那一帧时两串完全一样，会误判成我们写的。
+     */
+    reactStyled?: boolean;
 }
 
-function readLaneStyle(el: HTMLElement): SavedLaneStyle['prev'] {
+function readLaneStyle(el: HTMLElement): LaneStyleSnapshot {
     return {
         flex: el.style.flex,
         width: el.style.width,
@@ -91,6 +107,51 @@ function readLaneStyle(el: HTMLElement): SavedLaneStyle['prev'] {
         minWidth: el.style.minWidth,
         fullVar: el.style.getPropertyValue('--wb-lane-full'),
     };
+}
+
+/**
+ * 手势期间把栏宽写到元素内联样式上（首次写时记下原值；之后每帧只改宽度三项）。
+ * 自定义属性与 min-width 只在首次写：它们在整个手势里不变，每帧重写会 invalidation 整棵子树。
+ */
+export function applyLaneStyle(
+    el: HTMLElement,
+    saved: SavedLaneStyle[],
+    width: number,
+    full: number,
+): SavedLaneStyle {
+    const w = `${width.toFixed(1)}px`;
+    const fullStr = `${full.toFixed(1)}px`;
+    let entry = saved.find((item) => item.el === el);
+    if (entry === undefined) {
+        const prev = readLaneStyle(el);
+        el.style.minWidth = '0';
+        el.style.setProperty('--wb-lane-full', fullStr);
+        entry = { el, prev, last: readLaneStyle(el) };
+        saved.push(entry);
+    }
+    el.style.flex = `0 0 ${w}`;
+    el.style.width = w;
+    el.style.maxWidth = w;
+    // `last` 必须记「浏览器实际序列化出来的值」而不是我们给的字符串：CSSOM 会把
+    // `450.0px` 归一成 `450px`（width / flex 简写都会），清理时拿字符串比对就永远不等
+    // → 内联宽度永远不被还原 → 栏宽冻结在最后一次手势的宽度（批 32 之后实测：滑动
+    // 收栏后再拖宽侧栏，超出的部分被 overflow:hidden 裁掉、把手也点不到）。读回比对
+    // 才对得上浏览器真正存下来的那份值。
+    entry.last = readLaneStyle(el);
+    return entry;
+}
+
+/** 清理一条：只还原「还是我们写的值」的属性（React 重渲染后写进去的值一律保留） */
+export function restoreLaneStyle(item: SavedLaneStyle): void {
+    const cur = readLaneStyle(item.el);
+    if (item.reactStyled !== true && cur.flex === item.last.flex) item.el.style.flex = item.prev.flex;
+    if (cur.width === item.last.width) item.el.style.width = item.prev.width;
+    if (cur.maxWidth === item.last.maxWidth) item.el.style.maxWidth = item.prev.maxWidth;
+    if (cur.minWidth === item.last.minWidth) item.el.style.minWidth = item.prev.minWidth;
+    if (cur.fullVar === item.last.fullVar) {
+        if (item.prev.fullVar === '') item.el.style.removeProperty('--wb-lane-full');
+        else item.el.style.setProperty('--wb-lane-full', item.prev.fullVar);
+    }
 }
 
 const VELOCITY_WINDOW_MS = 90;
@@ -223,26 +284,7 @@ export function useSwipeFolds({
                 const el = findLaneEl(geom.selector);
                 if (el === null) continue;
                 if (width <= geom.cw && geom.start <= geom.cw) continue;
-                let entry = gesture.saved.find((item) => item.el === el);
-                const w = `${width.toFixed(1)}px`;
-                const full = `${geom.full.toFixed(1)}px`;
-                // 自定义属性是继承的：每帧重写会 invalidation 整棵子树样式；只在首次写入。
-                // min-width 也不变（恒为 '0'），同首次写。
-                if (entry === undefined) {
-                    const prev = readLaneStyle(el);
-                    el.style.minWidth = '0';
-                    el.style.setProperty('--wb-lane-full', full);
-                    entry = {
-                        el,
-                        prev,
-                        last: { ...prev, width: w, maxWidth: w, flex: `0 0 ${w}`, minWidth: '0', fullVar: full },
-                    };
-                    gesture.saved.push(entry);
-                }
-                el.style.flex = `0 0 ${w}`;
-                el.style.width = w;
-                el.style.maxWidth = w;
-                entry.last = { ...entry.last, flex: `0 0 ${w}`, width: w, maxWidth: w };
+                applyLaneStyle(el, gesture.saved, width, geom.full);
             }
             void container;
         },
@@ -345,18 +387,7 @@ export function useSwipeFolds({
         (gesture: GestureState): void => {
             if (gesture.settle !== null) window.clearTimeout(gesture.settle);
             if (gesture.raf !== null) cancelAnimationFrame(gesture.raf);
-            for (const item of gesture.saved) {
-                // 只还原「还是我们写的值」的属性：React 重渲染后写进去的值（折叠条 flex 等）一律保留
-                const cur = readLaneStyle(item.el);
-                if (cur.flex === item.last.flex) item.el.style.flex = item.prev.flex;
-                if (cur.width === item.last.width) item.el.style.width = item.prev.width;
-                if (cur.maxWidth === item.last.maxWidth) item.el.style.maxWidth = item.prev.maxWidth;
-                if (cur.minWidth === item.last.minWidth) item.el.style.minWidth = item.prev.minWidth;
-                if (cur.fullVar === item.last.fullVar) {
-                    if (item.prev.fullVar === '') item.el.style.removeProperty('--wb-lane-full');
-                    else item.el.style.setProperty('--wb-lane-full', item.prev.fullVar);
-                }
-            }
+            for (const item of gesture.saved) restoreLaneStyle(item);
             // 摘属性的顺序要分两步（否则过渡会在从旧宽变到新宽的那一刻被重新打开）：
             //   1. 先摘 data-wb-swiping → 手势期的 min-width: var(--wb-lane-full) 失效
             //   2. 强制一次样式计算（此时 data-wb-no-transition 还在 → 过渡仍是关的）→ 浏览器
@@ -394,6 +425,14 @@ export function useSwipeFolds({
                 flushSync(() => {
                     for (const change of changes) change.lane.onOpenChange(change.desired);
                 });
+                // 提交之后 React 重渲染的区域会用内联 style 写回它的权威 flex（折叠条 /
+                // 展开态）；标一下，清理时不再拿手势前的 `prev` 盖回去（见 SavedLaneStyle）。
+                for (const change of changes) {
+                    const el = findLaneEl(change.lane.selector);
+                    if (el === null || !el.hasAttribute('data-area')) continue;
+                    const item = gesture.saved.find((saved) => saved.el === el);
+                    if (item !== undefined) item.reactStyled = true;
+                }
             }
             cleanup(gesture);
         },
