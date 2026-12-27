@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/a2ui",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "private": true,
     "description": "A2UI 聊天 UI 渲染包：a2ui / a2ui-express 围栏、富组件渲染器（CopilotKit 风格）、图表（Recharts）、Mermaid 图形",
     "type": "module",

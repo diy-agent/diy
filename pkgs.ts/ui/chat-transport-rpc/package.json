@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/chat-transport-rpc",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "private": true,
     "description": "ChatClient 的 RPC 实现：命令与事件都走 diy-rpc（WebSocket）",
     "type": "module",

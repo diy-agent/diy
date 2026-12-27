@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/agent-ui",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "private": true,
     "description": "agent 轻量化组件的 React api 包：AgentProvider + hooks（useAgent / useAgentAction / useAgentState）+ 无皮肤 AgentChat 与槽位。不依赖 node/fs/sqlite/域概念",
     "type": "module",
