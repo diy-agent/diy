@@ -2,6 +2,8 @@
 >
 > 结论来源：用户多轮核定 + ChatGPT / 豆包 / 内部任务 agent #239 三方 review（3 轮）+ flow 辩论（3 轮）。
 > 用户基本同意；细节（字段名 / 编号 / 迁移 / 核心状态枚举 / UI 呈现…）开发中再确认调整。
+>
+> 实施：§11 现状映射与改造路线（2026-12-27 用户拍板）。
 
 # diy 架构 · Bot 第一口径（2026-12-27）
 
@@ -136,3 +138,38 @@ Work 是唯一对外真相；bot.home 是私有草稿，不进 Work。
 ## 10. 参考
 
 - 讨论与 review 全文：任务 artifacts 目录（`architecture-brainstorm-compare.md`、`arch-review-*.md`、`arch-debate-*.txt`、`arch-one-page.html`）
+
+## 11. 现状映射与改造路线（2026-12-27 拍板）
+
+用户拍板（2026-12-27）：**走「现有表语义改造」**，不新建 space / worker 表。
+
+| 现状（生产库实测） | 新模型 | 怎么改 |
+|---|---|---|
+| `work_projects`（11）+ project bot | **dir bot**（entity bot） | `origin=entity` · `entityKind=dir` · `ref=目录` |
+| `work_tasks`（219）+ 账本 | **Work** | task 即 Work（不新建 Work 表）；`owner_bot_id`（过渡 = 该 task 的 bot） |
+| `work_requirements`（2589） | **WorkItem** | requirement 改名 / 并入 WorkItem（**一套**，不并存） |
+| task bot（219）+ task room（257,980 条） | 过渡保留 | 暂当 Work 的 owner bot / Session；以后再收敛到 dir bot |
+| `work_delegations`（15） | worker 原型 | 子任务 → worker（租约）的最近原型 |
+
+- `entityKind` 取值短名：`dir`（不是 `directory`）。
+- 「space」「subbot」不进数据模型：space 并入 entity bot；subbot 已叫 worker。
+- **不能硬对**：一个 task 的会话装整个 Work（需求数 1–137），不是 1:1 WorkItem → 不把 task / task session 改叫 WorkItem / worker。
+
+### 11.1 改造阶段（逐条可验收）
+
+1. **文档拍板**：本节合入。
+2. **数据层地基**：`agent_bots` 加 `origin` / `entity_kind` / `entity_ref` / `parent_bot_id` 列；11 个 project bot 回填 `origin=entity`、`entity_kind=dir`、`entity_ref=目录`；`work_tasks` 补 `owner_bot_id`（过渡 = 该 task 的 bot）。
+3. **requirement → WorkItem**：`work_requirements` → `work_items`（类型 / 工具 / RPC / UI 文案一并改名；不并存两套）。
+4. **worker 租约**：worker bot（`origin=worker`、`parentBotId`）+ 租约（`work_id`、`workitem_id`、心跳、fencing token）+ Session 1:1 WorkItem；`work_delegations` 迁到它。
+5. **task bot 收敛**：`Work.ownerBotId` 从 task bot 收到 dir bot；task bot / task room 退场（per-task 模型 / 指令降为 Work 级覆盖）。
+
+### 11.2 现状盘点（2026-12-27，生产库）
+
+- `agent_bots` 235：assistant 1 / global 1 / project 11 / task 222（219 活 + 3 已删）；`id` 独立，`domain_id` → task / project（1:1）。
+- `work_projects` 11：name + dir（11/11 有）+ `work_spec_id` 全 `dev`。
+- `work_tasks` 219：number 1–241；open 24 / closed 195；`dir` 162 有 / 57 空；全部有 `project_id`。
+- 账本：`work_requirements` 2589、`work_batches` 764——全部挂 `task_id`（挂 project 上 0 条）。
+- `chat_entries` 260,640：task 房 257,980 / project 房 2,128 / page-assistant 545；room id = task.id / project.id。
+- `work_delegations` 15（2 个父 task；child 是完整 task，13 closed / 2 open）。
+- 会话：`agent_session_state` 214 task bot + 8 project bot + 1 assistant；`agent_turns` 5,018。
+- 代码侧：project / task 跑同一套 entity-runtime（差异：task 房才有 requirements 账本工具 / 上下文 + `isTaskDir`）；`=== 'task' / 'project'` 分支约 57 处。
