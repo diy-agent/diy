@@ -2,11 +2,11 @@
 //
 // 三方（agent-runtime 服务端 / agent-client 传输 / agent-ui 前端）只依赖这一份类型：
 // 换传输（HTTP + NDJSON/SSE ↔ diy-rpc）不换事件形状；别的 app 自己写 runtime / client
-// 也照这套对接。这里**不认识** diy2 的域概念（task / unit / batch / artifact / job / compact）——
+// 也照这套对接。这里**不认识** diy 的域概念（task / unit / batch / artifact / job / compact）——
 // 那些挂在 `AgentItem.data` 扩展命名空间里，protocol 不校验。
 //
 // 参考：AG-UI（`@ag-ui/core`）/ CopilotKit 的 wire 事件；命名故意用 `Agent*` 前缀，
-// 与 diy2 的 `@diy-agent/protocol`（实体对话：Item / StreamEvent / Command）分开。
+// 与 diy 的 `@diy-agent/protocol`（实体对话：Item / StreamEvent / Command）分开。
 
 export const AGENT_PROTOCOL_VERSION = 1;
 
@@ -190,7 +190,7 @@ export interface AgentItem {
     author?: AgentAuthor;
     status?: AgentItemStatus;
     text?: string;
-    /** 域扩展载荷（diy2 的 units / artifacts / job / compact… 全在这里，protocol 不校验） */
+    /** 域扩展载荷（diy 的 units / artifacts / job / compact… 全在这里，protocol 不校验） */
     data?: Record<string, unknown>;
 }
 
@@ -198,7 +198,7 @@ export interface AgentItem {
 
 export type AgentRunEndReason = 'done' | 'cancelled' | 'max-steps' | 'failed' | 'stalled' | (string & {});
 
-/** 进展档位（与 diy2 的 ProgressStage 同词表：UI 靠它定样式，阈值只由服务端算） */
+/** 进展档位（与 diy 的 ProgressStage 同词表：UI 靠它定样式，阈值只由服务端算） */
 export type AgentProgressStage = 'quiet' | 'slow' | 'stalled';
 
 /** 一次轮内实时的用量（`turn.usage` 事件：轮次没跑完就能看见花费在涨） */

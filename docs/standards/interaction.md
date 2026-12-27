@@ -46,7 +46,7 @@ chat.command({ roomId: 'task:t-1', text: '/workflow/dev-review 输出pwd' })
 <Button onClick={() => navigate(addressOf('task', id))}>任务详情</Button>
 
 // 停止：立即执行 + 系统留痕（不是指令）
-<Button onClick={() => { void diy2.rooms.cancel({ id: roomId }); }}>停止</Button>
+<Button onClick={() => { void diy.rooms.cancel({ id: roomId }); }}>停止</Button>
 // 房间内落一条系统消息：「10:32 人停止了本轮」
 ```
 
@@ -54,7 +54,7 @@ chat.command({ roomId: 'task:t-1', text: '/workflow/dev-review 输出pwd' })
 
 ```ts
 // ❌ 按钮直调 service：对话里没有痕迹，换入口要改后端
-<Button onClick={() => diy2.flow.start({ taskId, title, doc })}>新建工作流</Button>
+<Button onClick={() => diy.flow.start({ taskId, title, doc })}>新建工作流</Button>
 
 // ❌ 用意图识别把自然语言当指令
 if (/停|别做|先不/.test(text)) await flow.stop(runId);   // 「先别做了，我等下再说」被误停

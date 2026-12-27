@@ -1,7 +1,7 @@
 // BotConfigChip.tsx —— 聊天页底栏模型 / effort 入口（entity-chat 适配层）。
 //
 // UI 已抽进 @diy-agent/agent-ui-shadcn 的 ModelConfigChip / SessionModelHead / middleTruncate；
-// 这里只负责把 diy2 的 bot 配置（store / actions / modelConfig）接到通用组件上。
+// 这里只负责把 diy 的 bot 配置（store / actions / modelConfig）接到通用组件上。
 
 import { ChevronRight } from 'lucide-react';
 import * as React from 'react';

@@ -13,11 +13,11 @@ import type { SQLInputValue } from 'node:sqlite';
 import { openDb, type DbReader, type DbReadStatement, type DbWriter, type DbWriteStatement } from './index';
 
 const ENV = {
-    dbPath: 'DIY2_ASYNC_DB_PATH',
-    readOnly: 'DIY2_ASYNC_DB_READONLY',
-    busyTimeout: 'DIY2_ASYNC_DB_BUSY_TIMEOUT',
-    wal: 'DIY2_ASYNC_DB_WAL',
-    parentPid: 'DIY2_ASYNC_DB_PARENT_PID',
+    dbPath: 'DIY_ASYNC_DB_PATH',
+    readOnly: 'DIY_ASYNC_DB_READONLY',
+    busyTimeout: 'DIY_ASYNC_DB_BUSY_TIMEOUT',
+    wal: 'DIY_ASYNC_DB_WAL',
+    parentPid: 'DIY_ASYNC_DB_PARENT_PID',
 } as const;
 
 interface WorkerTask {

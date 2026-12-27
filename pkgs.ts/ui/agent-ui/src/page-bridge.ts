@@ -61,7 +61,7 @@ export interface PageBridgeOptions {
 
 /** 页面能力确认请求（给页面弹窗展示） */
 export interface PageConfirmRequest {
-    /** 能力名（如 `diy2.open-settings`） */
+    /** 能力名（如 `diy.open-settings`） */
     name: string;
     /** 确认文案（注册表给的 prompt） */
     prompt: string;

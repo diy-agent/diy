@@ -11,7 +11,7 @@ import * as React from 'react';
 
 import type { GoLimitMeterPayload, GoUsageAccountPayload, GoUsageSnapshotPayload } from '@diy-agent/chat-transport-rpc';
 
-import { diy2 } from './store';
+import { diy } from './store';
 
 export const GO_PROVIDER_ID = 'opencode-go';
 
@@ -106,7 +106,7 @@ function notify(): void {
 
 /** 手动/定时拉一次（同一时刻只发一次 RPC；`refresh` 跳过服务端 60s 缓存） */
 export function loadGoUsage(refresh = false): Promise<void> {
-    const api = (diy2 as { models?: { goUsage?: (input?: { refresh?: boolean }) => Promise<GoUsageSnapshotPayload> } })
+    const api = (diy as { models?: { goUsage?: (input?: { refresh?: boolean }) => Promise<GoUsageSnapshotPayload> } })
         .models;
     if (api?.goUsage === undefined) return Promise.resolve();
     if (inflight !== undefined) return inflight;

@@ -1,6 +1,6 @@
 // node-handler.ts —— node:http ↔ WHATWG Request/Response 适配器（批 21 / u71）。
 //
-// 宿主（agent-demo / diy2 等 Node 服务）用 node:http 的 createServer 时，把 WHATWG handler
+// 宿主（agent-demo / diy 等 Node 服务）用 node:http 的 createServer 时，把 WHATWG handler
 // （createAgentService(...).handler / createAgentRuntimeHandler(...)）一行挂进来：
 //
 //   const nodeHandler = createNodeHandler(handler);

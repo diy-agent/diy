@@ -301,17 +301,17 @@ describe('环境变量', () => {
     it('能改，0 = 关掉，非法值退回缺省', async () => {
         expect(
             stallTimeoutsFromEnv({
-                DIY2_LLM_STALL_FIRST_MS: '10',
-                DIY2_LLM_STALL_IDLE_MS: '0',
-                DIY2_LLM_STALL_TOOL_MS: 'oops',
+                DIY_LLM_STALL_FIRST_MS: '10',
+                DIY_LLM_STALL_IDLE_MS: '0',
+                DIY_LLM_STALL_TOOL_MS: 'oops',
             }),
         ).toEqual({ firstMs: 10, idleMs: 0, toolMs: DEFAULT_STALL.toolMs });
     });
 
     it('豁免名单：未设置 = 缺省名单；显式给空串 = 没有豁免', async () => {
         expect([...unboundedToolsFromEnv({})]).toEqual(['ask']);
-        expect([...unboundedToolsFromEnv({ DIY2_LLM_STALL_TOOL_UNBOUNDED: '' })]).toEqual([]);
-        expect([...unboundedToolsFromEnv({ DIY2_LLM_STALL_TOOL_UNBOUNDED: 'ask, job wait' })]).toEqual([
+        expect([...unboundedToolsFromEnv({ DIY_LLM_STALL_TOOL_UNBOUNDED: '' })]).toEqual([]);
+        expect([...unboundedToolsFromEnv({ DIY_LLM_STALL_TOOL_UNBOUNDED: 'ask, job wait' })]).toEqual([
             'ask',
             'job wait',
         ]);

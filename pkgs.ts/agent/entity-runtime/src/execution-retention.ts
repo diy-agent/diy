@@ -9,7 +9,7 @@
 //      防御测试见 `tests/execution-retention.test.ts`。
 //   2. **tool 调用**：会话完成（closed 或空闲归档）后再保留 `toolKeepDays`（缺省 30 天），
 //      到期删 `chat_entries` 里该 chat 的 `type='tool'` 行；盘上的 `runs/tool/<日>/<chat>/`
-//      与历史 `toolout/` 文件由宿主侧同一份 sweep 一并清（见 `apps/diy2/server/retention.ts`）。
+//      与历史 `toolout/` 文件由宿主侧同一份 sweep 一并清（见 `apps/diy/server/retention.ts`）。
 //
 // ## 归档判据（用户 2026-12-17 定：closed-or-idle）
 //
@@ -104,7 +104,7 @@ export function stripReasoningFromMessage(message: unknown): { value: unknown; r
 /**
  * 按策略清一遍业务存储里的执行内容（幂等；重复跑不会多删 / 报错）。
  *
- * 调用方：`apps/diy2/server/retention.ts::sweepExecutionRetention`（server 启动 + 定时）；
+ * 调用方：`apps/diy/server/retention.ts::sweepExecutionRetention`（server 启动 + 定时）；
  * 测试可直接调本函数。
  */
 export function pruneExecutionContent(

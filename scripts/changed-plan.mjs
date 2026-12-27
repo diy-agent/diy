@@ -325,7 +325,7 @@ guards.push({
 });
 
 // 原子写：扫描根 = pkgs.ts/core/facts/src（2026-12-14 #73：diy-app 删除后只剩它；
-// diy2/server 的三处存量未原子化之前不纳入，见 scripts/check-atomic-write.mjs 头注）
+// diy/server 的三处存量未原子化之前不纳入，见 scripts/check-atomic-write.mjs 头注）
 const factsSrc = fileList.filter((f) => f.startsWith('pkgs.ts/core/facts/src/'));
 guards.push({
   id: 'atomic-write',
@@ -347,15 +347,15 @@ guards.push({
   why: testFiles.length ? `${testFiles.length} 个测试文件改动` : '没碰测试文件',
 });
 
-// 异常码：扫描根 = apps/diy2/server；只看**该扫描根下**新增的 `throw new`
+// 异常码：扫描根 = apps/diy/server；只看**该扫描根下**新增的 `throw new`
 // （删/改不会让存量基线变差，故不必跑）
-const ecRoot = fileList.filter((f) => f.startsWith('apps/diy2/server/'));
+const ecRoot = fileList.filter((f) => f.startsWith('apps/diy/server/'));
 const throwsNew = addedMatches(ecRoot, /\bthrow new\b/);
 guards.push({
   id: 'error-code',
   script: 'bash scripts/check-error-code.sh',
   run: throwsNew,
-  why: throwsNew ? 'apps/diy2/server 下有新增的 `throw new`' : 'apps/diy2/server 下没有新增的 `throw new`（删/改不会让基线变差）',
+  why: throwsNew ? 'apps/diy/server 下有新增的 `throw new`' : 'apps/diy/server 下没有新增的 `throw new`（删/改不会让基线变差）',
 });
 
 const manifestTouched = fileList.filter((f) => f.endsWith('package.json'));
@@ -366,12 +366,12 @@ guards.push({
   why: manifestTouched.length ? `${manifestTouched.length} 个 package.json 改动` : '没改 package.json',
 });
 
-const syncIo = fileList.filter((f) => f.startsWith('apps/diy2/server/'));
+const syncIo = fileList.filter((f) => f.startsWith('apps/diy/server/'));
 guards.push({
   id: 'sync-io',
   script: 'bash scripts/check-sync-io.sh',
   run: syncIo.length > 0,
-  why: syncIo.length ? `${syncIo.length} 个 apps/diy2/server 文件改动` : '没碰 apps/diy2/server',
+  why: syncIo.length ? `${syncIo.length} 个 apps/diy/server 文件改动` : '没碰 apps/diy/server',
 });
 
 // 迁移指纹表：扫描根 = pkgs.ts/core/migration/src（改了迁移文件就必须重新生成 → 否则运行时比对是错的）
@@ -388,8 +388,8 @@ guards.push({
 // 迁移闸门 e2e：扫描根 = 闸门 / 迁移器 / 迁移包（只有这几处会改变「启动进不进迁移页」）
 const gateTouched = fileList.filter(
   (f) =>
-    f.startsWith('apps/diy2/server/') ||
-    f.startsWith('apps/diy2/src/workbench/MigrationScreen') ||
+    f.startsWith('apps/diy/server/') ||
+    f.startsWith('apps/diy/src/workbench/MigrationScreen') ||
     f.startsWith('pkgs.ts/core/migration/') ||
     f.startsWith('pkgs.ts/agent/entity-runtime/src/db') ||
     f.startsWith('pkgs.ts/agent/entity-runtime/src/verify-migrations') ||
@@ -416,14 +416,14 @@ guards.push({
       : '没碰任何 AGENTS.md、也没删文件（它是按链扫的）',
 });
 
-// 构建告警：凡是能让 bundle 变样 / 变大的改动（diy2 前端源码 / vite 配置 / pkgs.ts 源码）
+// 构建告警：凡是能让 bundle 变样 / 变大的改动（diy 前端源码 / vite 配置 / pkgs.ts 源码）
 // 都可能长出新的构建告警（react-compiler 诊断、chunk 过大、eval……）
-const buildWarnTouched = fileList.filter((f) => f.startsWith('apps/diy2/') || f.startsWith('pkgs.ts/'));
+const buildWarnTouched = fileList.filter((f) => f.startsWith('apps/diy/') || f.startsWith('pkgs.ts/'));
 guards.push({
   id: 'build-warnings',
   script: 'node scripts/check-build-warnings.mjs',
   run: buildWarnTouched.length > 0,
-  why: buildWarnTouched.length ? `${buildWarnTouched.length} 个 apps/diy2 / pkgs.ts 文件改动` : '没碰 apps/diy2 / pkgs.ts',
+  why: buildWarnTouched.length ? `${buildWarnTouched.length} 个 apps/diy / pkgs.ts 文件改动` : '没碰 apps/diy / pkgs.ts',
 });
 
 const full = mode === 'full';

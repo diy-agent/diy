@@ -8,7 +8,7 @@
 // 分层后的依赖方向：
 //   · 工具包（work-tools）      ──类型──▶ work-contracts
 //   · 域运行时（entity-runtime）──实现──▶ 消费同一个端口（结构类型，AsyncStore 原样满足）
-//   · 装配方（apps/diy2）        ──实现──▶ 填 host（store + 注入项）
+//   · 装配方（apps/diy）        ──实现──▶ 填 host（store + 注入项）
 //
 // 边界：这里只放「工具消费宿主要的那一面」（窄接口）—— 不引用 entity-runtime 的 AsyncStore /
 // 整张 Store；宿主那边怎么实现（inline / worker / 远端）与本包无关。

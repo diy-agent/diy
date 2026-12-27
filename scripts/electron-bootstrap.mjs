@@ -311,8 +311,8 @@ export async function ensureElectronBinary({
                 ...results.map((r) => `  ✗ ${r.label} ${r.url}：${r.error}`),
                 "手动下载后用本地 zip 离线安装：",
                 `  curl -L -o /tmp/${zip} ${mirrorUrl(DEFAULT_MIRRORS[0], { version, zip })}`,
-                `  DIY_ELECTRON_ZIP=/tmp/${zip} diy2`,
-                "或指定镜像：ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ diy2",
+                `  DIY_ELECTRON_ZIP=/tmp/${zip} diy`,
+                "或指定镜像：ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ diy",
             ].join("\n"),
         );
     }

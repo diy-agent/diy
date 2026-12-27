@@ -5,7 +5,7 @@
 //      拿它做阈值 / 计费对账会算错（他们自己发现并告知）。
 //   2. **工具名从 `function.name` 挖** —— ai-sdk 请求体里 tools 是数组，`tool.name` 恒空，
 //      46 房实测 span 里显示成 `[4]` `[13]`。
-//   3. **开关三级裁决** —— `DIY2_OTEL_CONTENT` > 标准 semconv 变量 > 按 `DIY_ENV`；
+//   3. **开关三级裁决** —— `DIY_OTEL_CONTENT` > 标准 semconv 变量 > 按 `DIY_ENV`；
 //      关着时正文键**一个都不出现**（能靠「键在不在」直接判）。
 //   4. **system 从 messages 里挑出来就必须剔除** —— 否则同一段算两遍。
 
@@ -27,9 +27,9 @@ const ON = { enabled: true, maxChars: 4000, maxMessages: 60, maxBytes: 8192 };
 const OFF = { enabled: false, maxChars: 4000, maxMessages: 60, maxBytes: 8192 };
 
 describe('contentCapturePlanOf：开关三级裁决', () => {
-    it('DIY2_OTEL_CONTENT 最高优先（能压过标准变量与环境缺省）', async () => {
-        expect(contentCapturePlanOf({ DIY2_OTEL_CONTENT: '1', DIY_ENV: 'production' }).enabled).toBe(true);
-        expect(contentCapturePlanOf({ DIY2_OTEL_CONTENT: '0', DIY_ENV: 'development' }).enabled).toBe(false);
+    it('DIY_OTEL_CONTENT 最高优先（能压过标准变量与环境缺省）', async () => {
+        expect(contentCapturePlanOf({ DIY_OTEL_CONTENT: '1', DIY_ENV: 'production' }).enabled).toBe(true);
+        expect(contentCapturePlanOf({ DIY_OTEL_CONTENT: '0', DIY_ENV: 'development' }).enabled).toBe(false);
     });
 
     it('其次认标准 semconv 变量', async () => {
@@ -49,7 +49,7 @@ describe('contentCapturePlanOf：开关三级裁决', () => {
         expect(contentCapturePlanOf({ DIY_ENV: 'development' }).enabled).toBe(true);
         expect(contentCapturePlanOf({ DIY_ENV: 'test' }).enabled).toBe(true);
         expect(contentCapturePlanOf({ DIY_ENV: 'production' }).enabled).toBe(false);
-        // 「没设」= 生产口径（与 apps/diy2/server/config.ts 一致：缺省 production）
+        // 「没设」= 生产口径（与 apps/diy/server/config.ts 一致：缺省 production）
         expect(contentCapturePlanOf({}).enabled).toBe(false);
     });
 
@@ -61,9 +61,9 @@ describe('contentCapturePlanOf：开关三级裁决', () => {
     });
 
     it('上限可覆盖，非法值回落缺省', async () => {
-        expect(contentCapturePlanOf({ DIY2_OTEL_CONTENT_MAX_CHARS: '50' }).maxChars).toBe(50);
-        expect(contentCapturePlanOf({ DIY2_OTEL_CONTENT_MAX_CHARS: '0' }).maxChars).toBe(4000);
-        expect(contentCapturePlanOf({ DIY2_OTEL_CONTENT_MAX_CHARS: 'abc' }).maxChars).toBe(4000);
+        expect(contentCapturePlanOf({ DIY_OTEL_CONTENT_MAX_CHARS: '50' }).maxChars).toBe(50);
+        expect(contentCapturePlanOf({ DIY_OTEL_CONTENT_MAX_CHARS: '0' }).maxChars).toBe(4000);
+        expect(contentCapturePlanOf({ DIY_OTEL_CONTENT_MAX_CHARS: 'abc' }).maxChars).toBe(4000);
     });
 });
 
@@ -97,7 +97,7 @@ describe('digestRequest：构成永远有，正文看开关', () => {
         const attrs = requestAttributesOf(
             digestRequest({ system: 's', messages: [{ role: 'user', content: 'u' }] }, OFF),
         );
-        expect(attrs['diy2.request.bytes']).toBeGreaterThan(0);
+        expect(attrs['diy.request.bytes']).toBeGreaterThan(0);
         expect(attrs['gen_ai.input.messages']).toBeUndefined();
     });
 
@@ -108,9 +108,9 @@ describe('digestRequest：构成永远有，正文看开关', () => {
         const empty = fingerprint('');
         const a = requestAttributesOf(digestRequest({ system: '甲乙丙', messages: [] }, OFF));
         const b = requestAttributesOf(digestRequest({ system: '甲乙丙丁', messages: [] }, OFF));
-        expect(a['diy2.request.system_hash']).toBe(fingerprint('甲乙丙'));
-        expect(a['diy2.request.system_hash']).not.toBe(empty);
-        expect(a['diy2.request.system_hash']).not.toBe(b['diy2.request.system_hash']);
+        expect(a['diy.request.system_hash']).toBe(fingerprint('甲乙丙'));
+        expect(a['diy.request.system_hash']).not.toBe(empty);
+        expect(a['diy.request.system_hash']).not.toBe(b['diy.request.system_hash']);
     });
 
     it('开关开着：带 semconv 形状的正文', async () => {
@@ -169,7 +169,7 @@ describe('digestRequestBody：system 从 messages 里挑出后必须剔除', () 
 
     it('顶层 system 与列表 system **合并**（不能二选一：那会漏算字节）', async () => {
         // 旧实现是 `top ?? listSystem`，于是「两者同时存在」时列表里那段既不在 system 段、
-        // 也不在 messages 段 —— `diy2.request.bytes` 直接漏算（实测 12 vs 真实 192）。
+        // 也不在 messages 段 —— `diy.request.bytes` 直接漏算（实测 12 vs 真实 192）。
         const digest = digestRequestBody(
             {
                 system: '顶层',
@@ -312,11 +312,11 @@ describe('capturePlanOf：捕获永远开（u47：本地要能看全文）', () 
         // 捕获计划永远开着
         expect(capturePlanOf(env).enabled).toBe(true);
         // 显式关掉外送也不影响捕获
-        expect(capturePlanOf({ ...env, DIY2_OTEL_CONTENT: '0' }).enabled).toBe(true);
+        expect(capturePlanOf({ ...env, DIY_OTEL_CONTENT: '0' }).enabled).toBe(true);
     });
 
     it('预算仍可调（沿用的是同一组 env）', async () => {
-        const plan = capturePlanOf({ DIY2_OTEL_CONTENT_MAX_CHARS: '50' });
+        const plan = capturePlanOf({ DIY_OTEL_CONTENT_MAX_CHARS: '50' });
         expect(plan.maxChars).toBe(50);
     });
 });

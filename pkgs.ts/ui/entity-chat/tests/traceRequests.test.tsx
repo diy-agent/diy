@@ -1,7 +1,7 @@
 // traceRequests.test.tsx —— 执行视图「请求」行的数据口径。
 //
 // 2026-12-19 口径 A（用户裁：外部 trace 拥有数据）：
-//   · 结构/请求行**主读 span**（含 `diy2.vision.request`）—— span 是唯一结构真源，
+//   · 结构/请求行**主读 span**（含 `diy.vision.request`）—— span 是唯一结构真源，
 //     外部 trace 分析系统（Langfuse / Jaeger）看的就是同一份；
 //   · DB `agent_turn_requests` 只做持久花费账本 / 无 span 的旧轮兜底；
 //   · 有 span 请求的轮不再拿 DB 行反画（不覆盖 span、不重复、不把缺失的旧 vision 补出来）。
@@ -14,7 +14,7 @@ const span = (overrides: Partial<RecentSpan> & { name: string; at: string }): Re
     span_id: 's-1',
     seq: 1,
     ...overrides,
-    attrs: { 'diy2.turn.id': 't1', ...overrides.attrs },
+    attrs: { 'diy.turn.id': 't1', ...overrides.attrs },
 });
 
 const request = (overrides: Partial<TurnRequestView> = {}): TurnRequestView => ({
@@ -41,9 +41,9 @@ const request = (overrides: Partial<TurnRequestView> = {}): TurnRequestView => (
 describe('buildLedger：口径 A —— span 主读（含 vision span），DB 只兜底无 span 的旧轮', () => {
     it('有 span 请求时以 span 成行（tok / 花费 / 耗时 / 结束原因都在 span 上）；DB 行不重复画', () => {
         const spans = [
-            span({ name: 'diy2.turn', at: '2026-12-17T09:59:59.000+08:00', duration_ms: 5000 }),
+            span({ name: 'diy.turn', at: '2026-12-17T09:59:59.000+08:00', duration_ms: 5000 }),
             span({
-                name: 'diy2.llm.request',
+                name: 'diy.llm.request',
                 at: '2026-12-17T10:00:00.000+08:00',
                 duration_ms: 999,
                 attrs: {
@@ -51,10 +51,10 @@ describe('buildLedger：口径 A —— span 主读（含 vision span），DB �
                     'gen_ai.usage.input_tokens': 1000,
                     'gen_ai.usage.output_tokens': 50,
                     'gen_ai.usage.cost': 0.02,
-                    'diy2.llm.finish_reason': 'stop',
-                    'diy2.request.system_bytes': 2048,
-                    'diy2.request.messages_count': 3,
-                    'diy2.llm.ttfb_ms': 120,
+                    'diy.llm.finish_reason': 'stop',
+                    'diy.request.system_bytes': 2048,
+                    'diy.request.messages_count': 3,
+                    'diy.llm.ttfb_ms': 120,
                 },
             }),
         ];
@@ -118,12 +118,12 @@ describe('buildLedger：口径 A —— span 主读（含 vision span），DB �
     it('vision span 不占主请求序号（主请求 1..N，与 inspect / 内容仓 seq 对齐）', () => {
         const spans = [
             span({
-                name: 'diy2.llm.request',
+                name: 'diy.llm.request',
                 at: '2026-12-17T10:00:00.000+08:00',
-                attrs: { 'diy2.request.system_bytes': 100 },
+                attrs: { 'diy.request.system_bytes': 100 },
             }),
             span({
-                name: 'diy2.vision.request',
+                name: 'diy.vision.request',
                 at: '2026-12-17T10:00:02.000+08:00',
                 duration_ms: 500,
                 attrs: {
@@ -133,9 +133,9 @@ describe('buildLedger：口径 A —— span 主读（含 vision span），DB �
                 },
             }),
             span({
-                name: 'diy2.llm.request',
+                name: 'diy.llm.request',
                 at: '2026-12-17T10:00:03.000+08:00',
-                attrs: { 'diy2.request.system_bytes': 200 },
+                attrs: { 'diy.request.system_bytes': 200 },
             }),
         ];
         const rows = buildLedger(spans, undefined, undefined, [
@@ -149,14 +149,14 @@ describe('buildLedger：口径 A —— span 主读（含 vision span），DB �
         expect(vision.subtitle).toBe('vision-1');
         expect(vision.durationMs).toBe(500);
         expect(vision.metrics).toContainEqual({ key: 'tok', text: '7→1' });
-        expect(rows[2]!.attrs['diy2.request.system_bytes']).toBe(200);
+        expect(rows[2]!.attrs['diy.request.system_bytes']).toBe(200);
         expect(rows[2]!.deltaBadge).toContain('system');
     });
 
     it('有请求 span 的轮不看 DB：旧轮缺 vision span 时不会拿 DB vision 行补（口径 A，结构只认 span）', () => {
         const spans = [
             span({
-                name: 'diy2.llm.request',
+                name: 'diy.llm.request',
                 at: '2026-12-17T10:00:00.000+08:00',
                 attrs: { 'gen_ai.request.model': 'm', 'gen_ai.usage.input_tokens': 1, 'gen_ai.usage.output_tokens': 1 },
             }),
@@ -172,10 +172,10 @@ describe('buildLedger：口径 A —— span 主读（含 vision span），DB �
     it('DB 没有该轮的请求行时就用 span 请求行（老轮次 / 新数据兼容）', () => {
         const spans = [
             span({
-                name: 'diy2.llm.request',
+                name: 'diy.llm.request',
                 at: '2026-12-17T10:00:00.000+08:00',
                 attrs: {
-                    'diy2.turn.id': 't-old',
+                    'diy.turn.id': 't-old',
                     'gen_ai.request.model': 'old/model',
                     'gen_ai.usage.input_tokens': 10,
                     'gen_ai.usage.output_tokens': 2,

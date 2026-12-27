@@ -24,9 +24,9 @@ function chat(over: Partial<Chat>): Chat {
 describe('chatTitle', () => {
     it('task 用 data.title（编号只做句柄，不进名字）', () => {
         expect(chatTitle(chat(({
-	title: '接工作台进 diy2',
+	title: '接工作台进 diy',
 	number: 14
-})))).toBe('接工作台进 diy2');
+})))).toBe('接工作台进 diy');
     });
 
     it('project 用 data.name', () => {

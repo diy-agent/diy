@@ -1,7 +1,7 @@
 // fences.tsx —— 围栏代码块渲染器的注册端口（与 entity-chat/extensions/fences 同接口的通用版）。
 //
 // Markdown 文本里 ```lang 的围栏块按语言查这张进程级注册表：有注册渲染器就交给它
-// （A2UI / Mermaid 等在宿主装配时注册，如 apps/diy2 的 a2ui-extensions），没注册就走默认
+// （A2UI / Mermaid 等在宿主装配时注册，如 apps/diy 的 a2ui-extensions），没注册就走默认
 // `<pre><code>`。agent-ui 本身不认识任何具体渲染实现（不 import @diy-agent/a2ui）。
 
 import type { ReactNode } from 'react';

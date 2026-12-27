@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 
 /**
  * model.yaml 的路径（两档，优先级从高到低）：
- *   1. `DIY_MODEL_CONFIG` —— 显式文件（diy2 用它把「本实例的数据根」投影进来）；
+ *   1. `DIY_MODEL_CONFIG` —— 显式文件（diy 用它把「本实例的数据根」投影进来）；
  *   2. `DIY_HOME/model.yaml` —— 仓库口径：数据根下的配置（diy-app 的 AppConfig.diyHome 同一口径）。
  *   3. 都没有 → `undefined`：**不读任何文件**（key 只能从 env 拿）。
  *
@@ -32,7 +32,7 @@ export function modelConfigPath(env: NodeJS.ProcessEnv = process.env): string | 
  * 模型目录根 = `model.yaml` 所在目录。
  *
  * `@diy-agent/model-catalog` 是按**目录**读的（`<home>/model.yaml` + `<home>/providers.custom.yaml`
- * + `<home>/data/models.dev.json`），而 diy2 的配置入口是「一个文件」（`DIY_MODEL_CONFIG`）。
+ * + `<home>/data/models.dev.json`），而 diy 的配置入口是「一个文件」（`DIY_MODEL_CONFIG`）。
  * 两者的连接点就是 `dirname` —— 所以这三个文件必须落在同一目录（`sha.sh sync` 与
  * `~/.diy/` 都是这个布局）。
  */

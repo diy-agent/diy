@@ -8,9 +8,9 @@
 |---|---|---|
 | 对话模式（普通 / Loop） | `pkgs.ts/agent/entity-runtime/src/bot-runtime.ts` `loopMode` / `loopPolicyId` | **只在进程内存**：重启回 `normal` / `open`（`setLoopMode`、`startLoop` 改的都是字段） |
 | 进行中的循环 | 同文件 `loops: Map<botId, ActiveLoopTurn>` | **只在进程内存**；快照只藏在每轮 notice 的 `data.loop` 里（`enqueueLoopTurn`），没有权威的「这个房间是否在循环」记录 |
-| 恢复清单 | `apps/diy2/server/app.ts` `recovery.list`（`store.interruptedByChat(appBootAt)`） | 只认「上一进程留下的未投递/未收尾投递」：`pending` 早于本轮启动，或 `working` + 未收尾轮。**一次/进程**（`recoveryServed`） |
+| 恢复清单 | `apps/diy/server/app.ts` `recovery.list`（`store.interruptedByChat(appBootAt)`） | 只认「上一进程留下的未投递/未收尾投递」：`pending` 早于本轮启动，或 `working` + 未收尾轮。**一次/进程**（`recoveryServed`） |
 | 恢复动作 | 同文件 `recovery.run` → `BotRuntime.recover()` | 只重投 `pendingDeliveries`；若投递对应 notice 是 `kind:'loop'`，从 `notice.data.loop` 还原 `loops` 快照与 `loopMode='loop'` 后重投（`bot-runtime.ts` recoverOnce 内） |
-| 恢复提示卡 | `apps/diy2/src/workbench/RecoveryNotice.tsx` | 挂载时拉一次 `recovery.list`（结果缓存进模块级 `view.cached`，重挂载不重拉）；挂在 `App.tsx` 壳里 |
+| 恢复提示卡 | `apps/diy/src/workbench/RecoveryNotice.tsx` | 挂载时拉一次 `recovery.list`（结果缓存进模块级 `view.cached`，重挂载不重拉）；挂在 `App.tsx` 壳里 |
 
 ### 为什么「loop 会话重启后恢复不了」
 
@@ -72,7 +72,7 @@ updated_at   INTEGER NOT NULL
 - 读到 `agent_loops`：`mode='loop'` → `this.loopMode='loop'`、`loopPolicyId`、`status='active'` 时把快照装回 `this.loops`（`accepted=false`、`turnId` 先记旧值，等新轮建立时替换）。
 - **不改任何投递状态、不发指令**（恢复清单仍只读）。是否真正续跑由 `recovery.run` 决定。
 
-### 3. 恢复清单（`diy2.recovery.list`）扩展
+### 3. 恢复清单（`diy.recovery.list`）扩展
 
 - 房间入清单的判据 = 现有 `interruptedByChat` 的并集 **加上** `agent_loops.status='active'`（覆盖「没有 pending delivery 但循环 active」的崩溃窗口，例如 loop_report 受理后还没落下一轮投递、或轮已 delivered 但 turn.end 未落盘）。
 - 每条聊天加字段（additive，旧客户端忽略即可）：
@@ -88,7 +88,7 @@ interface RecoverableChat {
 - 排序不变（messages 倒序）；loop 项在提示卡上带徽章「Loop · 第 N 轮 · 策略名」。
 - **不**在 `list` 里改 DB（仍是只读）。
 
-### 4. 恢复处置（`diy2.recovery.run` 增加可选 `choices`）
+### 4. 恢复处置（`diy.recovery.run` 增加可选 `choices`）
 
 ```ts
 recovery.run({ chats: string[], choices?: Record<string, 'resume-loop' | 'resume-normal' | 'skip'> })
@@ -130,16 +130,16 @@ recovery.run({ chats: string[], choices?: Record<string, 'resume-loop' | 'resume
 ### 7. 测试
 
 - `entity-runtime`：`agent_loops` 落库/还原（armed / active / 重启后 `loopState()` 与 `vars.loop`）；各崩溃窗口恢复（上面表格 2–5 场景，mock 模型）；硬约束（人插话 / ask / paused）在 resume-loop 下仍停；策略被删 → blocked。
-- `apps/diy2/tests/recovery.test.ts`：`list` 返回 `loop` 字段（active/armed 均列、ended 不列）；`run` 三种 choice 的效果与幂等。
+- `apps/diy/tests/recovery.test.ts`：`list` 返回 `loop` 字段（active/armed 均列、ended 不列）；`run` 三种 choice 的效果与幂等。
 - `migration`：新增建表迁移的 up/down。
 
 ## u38 —— 恢复提示横条在重连后自动出现（不是 loop 特有）
 
-**根因**：`RecoveryNotice` 只在挂载时拉一次 `diy2.recovery.list`，并把结果缓存进模块级 `view.cached`；后端重启后页面没刷新 → StreamHub 会自己重连（`chat-transport-rpc/src/hub.ts` 的退避循环），重开话题、聊天流收到 `ready` 会补拉快照，但**没有任何人通知 RecoveryNotice 再拉一次 `recovery.list`**。所以提示条只在整页刷新（模块状态重置 → 重新挂载拉取）后才出现。
+**根因**：`RecoveryNotice` 只在挂载时拉一次 `diy.recovery.list`，并把结果缓存进模块级 `view.cached`；后端重启后页面没刷新 → StreamHub 会自己重连（`chat-transport-rpc/src/hub.ts` 的退避循环），重开话题、聊天流收到 `ready` 会补拉快照，但**没有任何人通知 RecoveryNotice 再拉一次 `recovery.list`**。所以提示条只在整页刷新（模块状态重置 → 重新挂载拉取）后才出现。
 
 **修法（小、单一职责）**：
 1. `StreamHub` 在每次 WS 建连成功 / 断开时回调「连接状态」（`onConnectionChange(listener)`，初连与重连都发）；`RpcChatClient` 暴露 `subscribeConnection(listener)`（`ChatClient` 上加可选方法，旧客户端忽略）。
-2. `RecoveryNotice` 在 `useEffect` 里订阅连接状态：`connected=true` 时重新调 `diy2.recovery.list()`；拿到非空清单 → 更新 `view.cached` / `checkedChats`（保留用户已勾选项，新增的默认勾上）并按 `DISMISS_KEY` 指纹重判是否跳过；拿到空（同进程已发过 / 真没有）→ 保留现状，不清已有清单。
+2. `RecoveryNotice` 在 `useEffect` 里订阅连接状态：`connected=true` 时重新调 `diy.recovery.list()`；拿到非空清单 → 更新 `view.cached` / `checkedChats`（保留用户已勾选项，新增的默认勾上）并按 `DISMISS_KEY` 指纹重判是否跳过；拿到空（同进程已发过 / 真没有）→ 保留现状，不清已有清单。
 3. 初次拉取失败（后端还没起来）也不需要额外轮询：第一次连接成功的回调会重试。
 4. 另一个必须澄清的小坑：`recoveryServed` 是**每进程一次**——同一次进程内断线重连再拉会得到空清单（正确）；**重启后的新进程** `recoveryServed` 归零，重连后能拿到清单。这条要在测试里钉住。
 

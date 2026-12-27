@@ -1,8 +1,8 @@
 // useComposerAttachments —— 薄适配层：逻辑已搬到 `@diy-agent/agent-ui-shadcn` 的 attachments.tsx
 // （批 18 / u58 第二刀：主 app 与 demo 共用同一份待发附件规则）。
 //
-// 这里只把 diy2 的 `ConversationModel.putAttachment` 绑成通用上传口；类型直接沿用共享层
-// （ref 是协议最小形状 `AgentAttachmentRef`，diy2 的完整 `AttachmentRef` 是它的子类型）。
+// 这里只把 diy 的 `ConversationModel.putAttachment` 绑成通用上传口；类型直接沿用共享层
+// （ref 是协议最小形状 `AgentAttachmentRef`，diy 的完整 `AttachmentRef` 是它的子类型）。
 // 批 23 / u77：去掉原来的 `as unknown as` —— 共享层契约以 `AgentAttachmentRef` 为准。
 
 import {

@@ -67,7 +67,7 @@ export interface DraftPendingStorage {
 }
 
 /** 未确认写的本地兜底键（整个 store 一份 JSON；成功后立即清，不做第二真源） */
-export const DRAFT_PENDING_KEY = 'diy2:drafts:pending';
+export const DRAFT_PENDING_KEY = 'diy:drafts:pending';
 
 export interface DraftStoreOptions {
     /** API 前缀，默认 '/api' */

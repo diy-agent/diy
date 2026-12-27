@@ -1,8 +1,8 @@
 // server.ts —— 最小 demo 的服务端：只依赖 agent api 包（agent-runtime 的
 // createAgentService / createSafeAgent；安全模式 = 内存 store）。
 //
-// 没有 diy2 的 task / unit / 账本 / sqlite。安全模式唯一外部输入是模型配置（model.yaml）：
-// 没显式给 DIY_HOME / DIY_MODEL_CONFIG 时，借本仓 lab 数据根（run/diy2/lab）的 model.yaml
+// 没有 diy 的 task / unit / 账本 / sqlite。安全模式唯一外部输入是模型配置（model.yaml）：
+// 没显式给 DIY_HOME / DIY_MODEL_CONFIG 时，借本仓 lab 数据根（run/diy/lab）的 model.yaml
 // —— 只读配置，不碰库（demo 没有库）。
 //
 // 隔离（批 20 / u66）：agent 级的状态（身份 / 工作目录 / 工具）按 agent 定义各一份；
@@ -45,7 +45,7 @@ import { buildTools, detectPreferredShell, makeShellTool } from '@diy-agent/tool
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 if (process.env['DIY_HOME'] === undefined && process.env['DIY_MODEL_CONFIG'] === undefined) {
-    const fallback = join(repoRoot, 'run', 'diy2', 'lab');
+    const fallback = join(repoRoot, 'run', 'diy', 'lab');
     if (existsSync(join(fallback, 'model.yaml'))) process.env['DIY_HOME'] = fallback;
 }
 
@@ -59,7 +59,7 @@ const MODEL_STORE_KIND = process.env['DEMO_MODEL_STORE'] ?? 'file';
 /** 工具的工作目录（read / write / edit / bash 的相对路径基准；DEMO_WORKDIR 可换） */
 const WORKDIR = process.env['DEMO_WORKDIR'] ?? join(repoRoot, 'run', 'agent-demo', 'workspace');
 
-/** 聊天里吐 A2UI 的模型侧说明（与 diy2 同一口径：v1.0 消息数组 + 最小例子） */
+/** 聊天里吐 A2UI 的模型侧说明（与 diy 同一口径：v1.0 消息数组 + 最小例子） */
 const A2UI_HINT =
     '要直接给用户看界面（而不只是文字）时，在回复正文里写一个 `a2ui` 围栏代码块：' +
     '内容是 **A2UI 1.0** 消息数组（JSON 数组，每条带 `"version":"1.0"`：`createSurface` → `updateComponents` → `updateDataModel`），' +
@@ -104,7 +104,7 @@ const DEMO_AGENTS: readonly DemoAgentDef[] = [
             name: '演示助手',
             color: '#6366f1',
             persona:
-                '你在一个最小 demo 页面里（不是 diy2）。回答简洁，可用 Markdown 排版；' +
+                '你在一个最小 demo 页面里（不是 diy）。回答简洁，可用 Markdown 排版；' +
                 '问时间用 now 工具，要求回显文本用 echo 工具；读写文件用 read / write / edit，跑命令用 bash；' +
                 '用户要图/表/卡片时，用 ```a2ui 围栏（A2UI 1.0 消息数组）画出来。',
             modelKey: '',

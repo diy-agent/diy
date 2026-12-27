@@ -348,7 +348,7 @@ export function estimateTokens(entries: readonly TranscriptEntry[]): number {
  * （diy1 同一份：触发线 / 保留量 / 吸附 user+轮首 / 空转判据全在那里）。
  *
  * 本函数只负责两件事：把 `TranscriptEntry[]` 映射成判据要的三样（role / content / turn），
- * 以及把「丢哪一段」翻译成结果。**不自己算边界** —— 两份判据是 diy2 之前最大的分叉来源。
+ * 以及把「丢哪一段」翻译成结果。**不自己算边界** —— 两份判据是 diy 之前最大的分叉来源。
  *
  * 不负责生成摘要，由 `createSummaryCompactor` 包装。
  */

@@ -13,7 +13,7 @@
 //          （写变量 = 统计时 grep 不到，等于没码）
 //   · 逃生口：`// error-code-ok: <非空理由>`（写在本行或上一行）—— 理由空着不算数
 //
-// 扫描范围 = `apps/diy2/server`（2026-12-14 #73：diy-app 删除后收回到 diy2 服务端；`.tsx` 不扫：手写 lexer 不认 JSX，
+// 扫描范围 = `apps/diy/server`（2026-12-14 #73：diy-app 删除后收回到 diy 服务端；`.tsx` 不扫：手写 lexer 不认 JSX，
 // 假阴性比不扫更糟 —— 与 `check-atomic-write.mjs` 同一条边界理由）。
 //
 // 用法：
@@ -28,16 +28,16 @@ import { fileURLToPath } from "node:url";
 import { maskNonCode, matchingParen } from "./lib/source-scan.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-// 2026-12-14（#73）：diy-app 已删 —— 扫描对象收回到 diy2 服务端（前端 throw 不进用户可见的
+// 2026-12-14（#73）：diy-app 已删 —— 扫描对象收回到 diy 服务端（前端 throw 不进用户可见的
 // unknown 统计，不扫）。基线随之用 `--by-file` 重算。
-// 2026-12-22：diy2 服务端拆包 → 扫描面 = 壳的 apps/diy2/server + 新包 pkgs.ts/app/diy2-*/src
+// 2026-12-22：diy 服务端拆包 → 扫描面 = 壳的 apps/diy/server + 新包 pkgs.ts/app/diy-*/src
 const SCAN_DIRS = [
-  join(ROOT, "apps/diy2/server"),
+  join(ROOT, "apps/diy/server"),
   ...readdirSync(join(ROOT, "pkgs.ts/app"), { withFileTypes: true })
-    .filter((e) => e.isDirectory() && e.name.startsWith("diy2-"))
+    .filter((e) => e.isDirectory() && e.name.startsWith("diy-"))
     .map((e) => join(ROOT, "pkgs.ts/app", e.name, "src")),
 ];
-/** 豁免文件（错误码定义处自己抛裸 throw 合理）；diy2 没有等价物，留空 */
+/** 豁免文件（错误码定义处自己抛裸 throw 合理）；diy 没有等价物，留空 */
 const SELF = null;
 
 /**
@@ -58,19 +58,19 @@ const LITERAL_RE = /^["'`]([^"'`$]*)["'`]$/;
  * 再写一处裸 throw 立刻红（分母只减不增）。
  */
 const LEGACY_THROW_BASELINE = new Map(Object.entries({
-  // 2026-12-14（#73）：diy-app 已删，扫描对象换成 diy2 服务端；数字由 `--by-file` 重算（37 处 / 7 文件）。
-  // 2026-12-22：diy2 服务端拆包（apps/diy2 → pkgs.ts/app/diy2-*）→ 扫描面扩到新包 + CLI；数字按 `--by-file` 重算
+  // 2026-12-14（#73）：diy-app 已删，扫描对象换成 diy 服务端；数字由 `--by-file` 重算（37 处 / 7 文件）。
+  // 2026-12-22：diy 服务端拆包（apps/diy → pkgs.ts/app/diy-*）→ 扫描面扩到新包 + CLI；数字按 `--by-file` 重算
   // （42 处 / 13 文件：老条目搬家 + 新增 CLI 6 个文件 9 处 + main 新增 docs 挂载 3 处）。改好一处就把数字调小，**不要往上调**。
-  "apps/diy2/server/app.ts": 23,
-  "pkgs.ts/app/diy2-cli/src/web.ts": 4,
-  "pkgs.ts/app/diy2-maintenance/src/restart-after.ts": 3,
-  "pkgs.ts/app/diy2-maintenance/src/migrate-worker.ts": 2,
-  "pkgs.ts/app/diy2-runtime/src/probe.ts": 2,
-  "pkgs.ts/app/diy2-cli/src/instance.ts": 1,
-  "pkgs.ts/app/diy2-cli/src/prod-guard.ts": 1,
-  "pkgs.ts/app/diy2-cli/src/sessions.ts": 1,
-  "pkgs.ts/app/diy2-cli/src/usage.ts": 1,
-  "pkgs.ts/app/diy2-runtime/src/rpc.ts": 1,
+  "apps/diy/server/app.ts": 23,
+  "pkgs.ts/app/diy-cli/src/web.ts": 4,
+  "pkgs.ts/app/diy-maintenance/src/restart-after.ts": 3,
+  "pkgs.ts/app/diy-maintenance/src/migrate-worker.ts": 2,
+  "pkgs.ts/app/diy-runtime/src/probe.ts": 2,
+  "pkgs.ts/app/diy-cli/src/instance.ts": 1,
+  "pkgs.ts/app/diy-cli/src/prod-guard.ts": 1,
+  "pkgs.ts/app/diy-cli/src/sessions.ts": 1,
+  "pkgs.ts/app/diy-cli/src/usage.ts": 1,
+  "pkgs.ts/app/diy-runtime/src/rpc.ts": 1,
 }));
 
 /** 掩码文本上的 `throw new X(` —— 注释/字符串里的 `throw new` 天然不算 */

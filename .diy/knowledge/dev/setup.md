@@ -15,7 +15,7 @@ updated: 2026-12-23
 
 重复跑很便宜：`./sha.sh sync` 幂等短路 ~1.2s（stamp 命中就不装），`./sha.sh check all` 热态 **4–8s**（护栏已并行、迁移 e2e 有输入指纹缓存）；只想快速看一眼用 `./sha.sh check fast`。
 
-开发时**不需要给 apps 打产物**：diy2 用 `./sha.sh dev`（vite 挂进服务端做 HMR）；`./sha.sh build` 缺省只编能力包 dist（= `build dev`），要完整生产产物（全局 `diy2` / 产物态验证）才 `./sha.sh build prod`。根 `./sha.sh link` 会先 `build prod` 再 npm link，不会链出半成品。
+开发时**不需要给 apps 打产物**：diy 用 `./sha.sh dev`（vite 挂进服务端做 HMR）；`./sha.sh build` 缺省只编能力包 dist（= `build dev`），要完整生产产物（全局 `diy` / 产物态验证）才 `./sha.sh build prod`。根 `./sha.sh link` 会先 `build prod` 再 npm link，不会链出半成品。
 
 装依赖的量级（同机同提交、先 `rm -rf node_modules`）：bun 9–15s / 幂等 0.34s / 磁盘 575M；npm 45s / 5.9s / 722M。两份 lock 并存：`bun.lock` 主用、`package-lock.json` 留给 npm 兜底（stamp 哈希两份都算）。
 
@@ -51,11 +51,11 @@ updated: 2026-12-23
 
 ## sample-data
 
-示例 / 测试数据**不进应用启动路径**（2026-11-29 用户裁）。反例就是 diy2 的 `seed()`：写死 `proj:diy` / `proj:cops` / `task:t-001` 三个常量、每次启动无条件 `saveRoom` 回去 —— 注释说「只在全新数据根里建」，实际删掉的示例房间一重启就复活。
+示例 / 测试数据**不进应用启动路径**（2026-11-29 用户裁）。反例就是 diy 的 `seed()`：写死 `proj:diy` / `proj:cops` / `task:t-001` 三个常量、每次启动无条件 `saveRoom` 回去 —— 注释说「只在全新数据根里建」，实际删掉的示例房间一重启就复活。
 
 口径：
 
-- **diy2**：示例容器住 `pkgs.ts/app/diy2-maintenance/src/sample-chats.ts`（**只有** `scripts/seed-diy2-sample.mts` 与 `tests/rpc.test.ts` 引用，`app.ts` / `index.ts` / `dev.ts` 不得 import）。入口 `./sha.sh seed`（= `apps/diy2/sha.sh seed`），缺省种进 `run/diy2/lab`，幂等、`--force` 才覆盖、**拒绝生产根** `~/.diy`。启动装配只做两件事：角色兜底（新库默认三份人格 + 某类角色被删光就补一个）与实例化库里的房间；`tests/seed-boot.test.ts` 钉住「空数据根启动后库里没有房间」。
+- **diy**：示例容器住 `pkgs.ts/app/diy-maintenance/src/sample-chats.ts`（**只有** `scripts/seed-diy-sample.mts` 与 `tests/rpc.test.ts` 引用，`app.ts` / `index.ts` / `dev.ts` 不得 import）。入口 `./sha.sh seed`（= `apps/diy/sha.sh seed`），缺省种进 `run/diy/lab`，幂等、`--force` 才覆盖、**拒绝生产根** `~/.diy`。启动装配只做两件事：角色兜底（新库默认三份人格 + 某类角色被删光就补一个）与实例化库里的房间；`tests/seed-boot.test.ts` 钉住「空数据根启动后库里没有房间」。
 - **判据**：要加示例数据时，先问「它会不会在没人要求时自动出现？」会 ⇒ 放 `scripts/` 或显式 API，别放启动路径。
 
 ## check-entry

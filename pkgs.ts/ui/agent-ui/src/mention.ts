@@ -1,10 +1,10 @@
 // mention.ts —— @ 提及的纯逻辑（与皮肤 / 传输无关，批 18 / u58）。
 //
 // 从主 app 的 `@diy-agent/chat-core` mention.ts 抽出来的通用规则：输入框里 `@` 的查询解析、
-// 候选过滤、补全、键盘高亮移动。diy2 的多 bot 候选与 demo 的单 bot 候选共用这一份判据，
+// 候选过滤、补全、键盘高亮移动。diy 的多 bot 候选与 demo 的单 bot 候选共用这一份判据，
 // 皮肤（AgentComposerShadcn）只做 UI。
 
-/** 一个可 @ 的对象（diy2 的 bot / demo 的助手…） */
+/** 一个可 @ 的对象（diy 的 bot / demo 的助手…） */
 export interface AgentMentionCandidate {
     id: string;
     name: string;

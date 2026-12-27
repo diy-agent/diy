@@ -58,7 +58,7 @@ vi.mock('../src/components/ChatRow', async () => {
 });
 
 const { Sidebar } = await import('../src/components/Sidebar');
-const { actions, setDiy2Client, useIsCurrentChat, useChats } = await import('../src/store');
+const { actions, setDiyClient, useIsCurrentChat, useChats } = await import('../src/store');
 const { NAV_SOURCES } = await import('../src/nav/index');
 
 const chats: Chat[] = [
@@ -156,7 +156,7 @@ beforeEach(async () => {
     // 命令面走 RPC：注入假客户端，喂一份固定的房间列表
     // 每次都回**新对象**（网络反序列化就是这样）：返回同一个 `chats` 数组的话，
     // `refresh` 之后 `state.chats` 引用不变，「列表换了一份」这件事根本测不出来。
-    setDiy2Client({
+    setDiyClient({
         chat: {
             list: async () => chats.map((chat) => (({
 	...chat,

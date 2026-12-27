@@ -28,7 +28,7 @@ import { estimateTokensOf, retainTokensOf, triggerTokensOf } from '@diy-agent/co
  *
  * 参照：dsh 在 `agent/pre-step` 每步用 tokenMeter 对比 `W × thresholdRatio(0.8)`；
  * diy1（Electron）在发请求前用 `PREFLIGHT_RATIO = 0.8` 预检 system+tools+messages。
- * diy2 的 entity-runtime 两样都没搬过来（2026-11-27 实证的漏网），本文件补的就是这一段。
+ * diy 的 entity-runtime 两样都没搬过来（2026-11-27 实证的漏网），本文件补的就是这一段。
  */
 
 /** 太小的工具输出折了没意义，反而多一行噪音 */

@@ -16,7 +16,7 @@ afterEach(() => {
 
 describe('@diy-agent/sqlite 异步端口（inline / isolated）', () => {
     it('inline 模式：await 读写正常；只读连接拒写', async () => {
-        dir = mkdtempSync(join(tmpdir(), 'diy2-async-inline-'));
+        dir = mkdtempSync(join(tmpdir(), 'diy-async-inline-'));
         const file = join(dir, 'x.db');
         const db = openAsyncDb(file);
         await db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
@@ -32,7 +32,7 @@ describe('@diy-agent/sqlite 异步端口（inline / isolated）', () => {
     });
 
     it('isolated 模式：tinypool child_process 里读写；只读拒写', async () => {
-        dir = mkdtempSync(join(tmpdir(), 'diy2-async-worker-'));
+        dir = mkdtempSync(join(tmpdir(), 'diy-async-worker-'));
         const file = join(dir, 'x.db');
         const db = openAsyncDb(file, { isolated: true });
         await db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
@@ -47,7 +47,7 @@ describe('@diy-agent/sqlite 异步端口（inline / isolated）', () => {
     }, 20_000);
 
     it('isolated 慢查询不阻塞主线程：timer 照常转；超时杀 worker；下一查询自动重起', async () => {
-        dir = mkdtempSync(join(tmpdir(), 'diy2-async-slow-'));
+        dir = mkdtempSync(join(tmpdir(), 'diy-async-slow-'));
         const file = join(dir, 'x.db');
         const db = openAsyncDb(file, { isolated: true, timeoutMs: 1200 });
         await db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY)');

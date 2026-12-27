@@ -4,7 +4,7 @@
 //   · 只放类型与纯函数，不放运行时代码（与 @diy-agent/agent-tools-contracts 同一套路）；
 //   · 本包不出现上层概念：上层贴进 `meta` 的东西，下层只透传、不解释；
 //   · 依赖倒置：实现层（@diy-agent/subagent）与上层调用方都只依赖本包；
-//     控制与附加值由上层通过 ports.ts 的端口注入实现层，由组合根（apps/diy2）装配。
+//     控制与附加值由上层通过 ports.ts 的端口注入实现层，由组合根（apps/diy）装配。
 
 /** 子 agent 的实例 id（不透明 string；具体用什么 id 由组合根决定） */
 export type SubagentId = string;

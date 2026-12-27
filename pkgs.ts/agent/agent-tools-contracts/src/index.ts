@@ -1,14 +1,14 @@
 // agent-tools-contracts —— 「房间工具集」的**通用宿主契约**（**纯类型/接口，不放运行时代码**）。
 //
 // 为什么有这个包（2026-12-20 审计 ①）：通用工具（ask / compress / mount / post_message /
-// `@diy-agent/entity-runtime` 的 `tool-host.ts`（diy2 域运行时）里 —— 于是
+// `@diy-agent/entity-runtime` 的 `tool-host.ts`（diy 域运行时）里 —— 于是
 // `@diy-agent/chat-tools`（通用工具包）只能**依赖域运行时**才能拿到类型，连带把
 // `node:sqlite` 拖进每个工具入口。
 //
 // 分层后的依赖方向：
 //   · 工具包（chat-tools）      ──类型──▶ agent-tools-contracts
 //   · 域运行时（entity-runtime）──类型──▶ agent-tools-contracts + 域端口（WorkItemHost 等）
-//   · 装配方（apps/diy2）        ──实现──▶ 两边都填
+//   · 装配方（apps/diy）        ──实现──▶ 两边都填
 //
 // 边界：**这里只放通用概念**（工具怎么问人 / 怎么压缩 / 怎么挂载 / 怎么跑代码 / 怎么发消息 /
 // 怎么建 job …）。域专属端口（`WorkItemHost` / `BotsHost` / `ArtifactHost`）留域侧

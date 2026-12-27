@@ -32,7 +32,7 @@ import { useWorkItemBoard } from '../useWorkItemBoard';
 import { useWorkItemText } from '../useWorkItemText';
 import { useWorkItemBatches } from '../useWorkItemBatches';
 import { useLedgerChange } from '../useLedgerChange';
-import { diy2 } from '../store';
+import { diy } from '../store';
 
 /** 与服务端同一口径的粗略估算（中文 + 结构下约 0.78 tok / 字符，见 ContextPanel） */
 const TOKENS_PER_CHAR = 0.78;
@@ -151,7 +151,7 @@ export function WorkItemBoardView({
     React.useEffect(() => {
         if (!storageEnabled) return;
         let alive = true;
-        void diy2.workItems
+        void diy.workItems
             .storage(chat.id)
             .then((body) => {
                 if (!alive) return;

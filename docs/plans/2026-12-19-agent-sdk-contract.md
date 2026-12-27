@@ -16,7 +16,7 @@ Instance / Session 新核心对象——现有 `agentId`（执行者）与 `thre
 | 层 | 状态 | 现在住哪 | 生命周期 / 归属 | 契约 |
 |---|---|---|---|---|
 | **Definition**（声明） | agent 身份（bot id/name/color/persona）、工具清单、技能源、toolsHint、情境说明、工作目录策略 | 宿主代码（`createSafeAgent(...)` / `AgentDefinition`） | 进程级、只读；不随会话变 | 宿主声明一次；agent 级隔离（两个 agent 不共用 workdir / tools） |
-| **Model**（模型配置） | 模型目录（models.dev 快照 / 宿主注入）、账号 / provider、`model.yaml` 路径 | `models` / `modelStore` | 进程级；SDK 只接受**宿主给的路径/实例**，不内置数据根 fallback | 与 SDK 解耦：`run/diy2/lab` 这类 fallback 留在宿主（demo / diy2） |
+| **Model**（模型配置） | 模型目录（models.dev 快照 / 宿主注入）、账号 / provider、`model.yaml` 路径 | `models` / `modelStore` | 进程级；SDK 只接受**宿主给的路径/实例**，不内置数据根 fallback | 与 SDK 解耦：`run/diy/lab` 这类 fallback 留在宿主（demo / diy） |
 | **Conversation**（会话） | 线程时间线 `items` / `seq`、`state`、上下文快照（vars / mounts）与步间增量（contextSession）、**线程级模型覆盖**（model.set）与压缩水位 | `AgentStore`（memory / file）+ 宿主 context 工厂 | **按 threadId**；memory = 进程退即失，file = 落盘 | 两种 store 同契约；contextSession 必须是 thread 级（不能模块级共享） |
 | **Runtime**（运行态） | 正在跑的轮（runId / AbortController）、订阅者、流式缓冲、并发占位 | runtime 进程内 `active` Map | 进程内存，不持久 | 进程级、按 threadId 单写者；`run.cancel` 只停本线程当前轮 |
 
@@ -44,7 +44,7 @@ export interface AgentDefinition {
 ```
 
 - `createAgentRuntime({ agents })`：`agents` 可以继续是现有 `AgentAdapter`（适配器即执行器），
-  也接受 `AgentDefinition`（由 runtime 包成 adapter）——**不破坏 diy2 / demo 现有接入**。
+  也接受 `AgentDefinition`（由 runtime 包成 adapter）——**不破坏 diy / demo 现有接入**。
 - `defineAgent(def)` 只做类型收窄 + 冻结（方便 registry），不引入 Instance / Session。
 
 ## 4. session（thread）语义
@@ -103,13 +103,13 @@ createAgentService({
 })
 ```
 
-- **唯一接入入口**：diy2 与 demo 共用（已落，批 18/u57）。
+- **唯一接入入口**：diy 与 demo 共用（已落，批 18/u57）。
 - **Node handler adapter 独立**：现在 `apps/agent-demo/server.ts` 的 `bridge()`（node `IncomingMessage`/`ServerResponse`
   ↔ WHATWG `Request/Response`）应抽成 `agent-runtime` 的 `createNodeHandler`（或 `@diy-agent/agent-node`），
   宿主一行挂载；补 abort / 断连 / 背压语义（client 断开 → unsubscribe → abort run）。
   Express / Hono 按需再加，不预造。
 - **模型路径与 SDK 分离**：SDK 只接受注入的 `modelStore` 实例 / `models` 目录；`DEMO_MODEL_STORE=file`、
-  `run/diy2/lab/model.yaml` fallback 留在宿主。
+  `run/diy/lab/model.yaml` fallback 留在宿主。
 - **2026-12-20 起注册表 / 配置入口已删**：不再有 `storeConfig` / `modelStoreConfig` / `registerAgentStoreStrategy` /
   `registerAgentModelStoreStrategy` —— 装配层直接传 `store` / `modelStore` 实例。
 
@@ -126,7 +126,7 @@ createAgentService({
 |---|---|---|
 | P0（已做，u66） | 隔离测试（2 Agent × 2 用户 × 4 Thread × memory/file）+ demo 去全局共享（contextSession 按线程、workdir 按 agent、同线程单写者、threadId↔agentId 一致） | `isolation.test.ts` 全绿；demo 实测切 agent/会话不串 |
 | P1（本文件 + 下一刀） | 落类型：`AgentDefinition` / `AgentRequestContext` / `AgentRunInput.context`；`createNodeHandler` 抽出（demo 改用它） | 类型 + 单测；demo 接入不退化；check all 0 |
-| P2 | `defineAgent` + registry → 请求上下文与权限（runtime 工具执行处判）→ `AgentChat` features 门面 → 实例级 RendererRegistry | 每步先有测试；diy2 + demo 接入不退化 |
+| P2 | `defineAgent` + registry → 请求上下文与权限（runtime 工具执行处判）→ `AgentChat` features 门面 → 实例级 RendererRegistry | 每步先有测试；diy + demo 接入不退化 |
 | 留后 | YAML Definition、MCP、物理拆包（10 包） | 等 API 稳定 |
 
 ## 9. 待决问题（Open）

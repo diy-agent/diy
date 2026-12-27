@@ -1,7 +1,7 @@
 // ModelPicker —— 房间 / 设置的模型选择（entity-chat 适配层）。
 //
 // UI 已抽进 @diy-agent/agent-ui-shadcn 的 ModelPicker（provider → account → model 三段）；
-// 这里只负责把 diy2 的模型目录（useProviders / useDefaultModelKey）拍平成通用选项。
+// 这里只负责把 diy 的模型目录（useProviders / useDefaultModelKey）拍平成通用选项。
 
 import * as React from 'react';
 

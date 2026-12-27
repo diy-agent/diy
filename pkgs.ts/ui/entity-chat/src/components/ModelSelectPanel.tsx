@@ -1,7 +1,7 @@
 // ModelSelectPanel.tsx —— entity-chat 的模型选择适配层。
 //
 // UI（搜索表格 / 模型 chip / 列选择 / 筛选 / 启用开关）已抽进 @diy-agent/agent-ui-shadcn；
-// 这里只负责把 diy2 的模型目录（useProviders）拍平成通用选项，并把启用/停用写回 modelConfig。
+// 这里只负责把 diy 的模型目录（useProviders）拍平成通用选项，并把启用/停用写回 modelConfig。
 
 import * as React from 'react';
 

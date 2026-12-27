@@ -6,7 +6,7 @@
 //
 // 用法：Next route `export { handler as GET, handler as POST }`；Express/Hono/Node http
 // 各自一行把 `req` 包成 WHATWG `Request`（或直接用 Node 18+ 的 fetch Request 适配）。
-// 传输缺省是 HTTP + NDJSON（AG-UI 风）；diy2 继续用 diy-rpc 时由 `agent-client` 的 rpc 实现
+// 传输缺省是 HTTP + NDJSON（AG-UI 风）；diy 继续用 diy-rpc 时由 `agent-client` 的 rpc 实现
 // 走 runtime.command（同一套事件，不经过这个 handler）。
 
 import { encodeNdjson, type AgentCommandRequest, type AgentEvent } from '@diy-agent/agent-protocol';

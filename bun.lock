@@ -56,9 +56,9 @@
         "vite": "^8.0.0",
       },
     },
-    "apps/diy2": {
-      "name": "@diy-agent/app-diy2",
-      "version": "0.0.5",
+    "apps/diy": {
+      "name": "@diy-agent/app-diy",
+      "version": "0.2.0",
       "dependencies": {
         "@diy-agent/a2ui": "*",
         "@diy-agent/agent": "*",
@@ -76,11 +76,11 @@
         "@diy-agent/compaction": "*",
         "@diy-agent/context": "*",
         "@diy-agent/delegation": "*",
-        "@diy-agent/diy2-cli": "*",
-        "@diy-agent/diy2-maintenance": "*",
-        "@diy-agent/diy2-observability": "*",
-        "@diy-agent/diy2-runtime": "*",
-        "@diy-agent/diy2-storage": "*",
+        "@diy-agent/diy-cli": "*",
+        "@diy-agent/diy-maintenance": "*",
+        "@diy-agent/diy-observability": "*",
+        "@diy-agent/diy-runtime": "*",
+        "@diy-agent/diy-storage": "*",
         "@diy-agent/entity-chat": "*",
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/flow-loop": "*",
@@ -294,7 +294,7 @@
       "name": "@diy-agent/compaction",
       "version": "0.1.2",
       "dependencies": {
-        "@diy-agent/context": "^0.1.1",
+        "@diy-agent/context": "^0.1.2",
         "@diy-agent/rpc": "*",
         "@diy-agent/time": "*",
         "@opentelemetry/api-logs": "^0.223.0",
@@ -396,10 +396,10 @@
       "name": "@diy-agent/jobs",
       "version": "0.1.2",
       "dependencies": {
-        "@diy-agent/context": "^0.1.1",
+        "@diy-agent/context": "^0.1.2",
         "@diy-agent/os": "*",
         "@diy-agent/time": "*",
-        "@diy-agent/tools": "^0.1.1",
+        "@diy-agent/tools": "^0.1.2",
         "@opentelemetry/api-logs": "^0.223.0",
         "ai": "^7.0.113",
         "zod": "^4.4.3",
@@ -451,8 +451,8 @@
       "name": "@diy-agent/tools",
       "version": "0.1.2",
       "dependencies": {
-        "@diy-agent/compaction": "^0.1.1",
-        "@diy-agent/context": "^0.1.1",
+        "@diy-agent/compaction": "^0.1.2",
+        "@diy-agent/context": "^0.1.2",
         "@diy-agent/os": "*",
         "ai": "^7.0.113",
         "zod": "^4.4.3",
@@ -526,9 +526,9 @@
         "diy": "bin/diy.mjs",
       },
       "dependencies": {
-        "@diy-agent/app-diy2": "*",
+        "@diy-agent/app-diy": "*",
         "@diy-agent/app-shell": "*",
-        "@diy-agent/diy2-runtime": "*",
+        "@diy-agent/diy-runtime": "*",
         "electron-updater": "^6.8.11",
       },
       "devDependencies": {
@@ -540,14 +540,14 @@
         "vitest": "^4.1.10",
       },
     },
-    "pkgs.ts/app/diy2-cli": {
-      "name": "@diy-agent/diy2-cli",
+    "pkgs.ts/app/diy-cli": {
+      "name": "@diy-agent/diy-cli",
       "version": "0.0.2",
       "dependencies": {
-        "@diy-agent/diy2-maintenance": "*",
-        "@diy-agent/diy2-observability": "*",
-        "@diy-agent/diy2-runtime": "*",
-        "@diy-agent/diy2-storage": "*",
+        "@diy-agent/diy-maintenance": "*",
+        "@diy-agent/diy-observability": "*",
+        "@diy-agent/diy-runtime": "*",
+        "@diy-agent/diy-storage": "*",
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/kb": "*",
         "@diy-agent/model-catalog": "*",
@@ -563,8 +563,8 @@
         "vitest": "^4.1.10",
       },
     },
-    "pkgs.ts/app/diy2-maintenance": {
-      "name": "@diy-agent/diy2-maintenance",
+    "pkgs.ts/app/diy-maintenance": {
+      "name": "@diy-agent/diy-maintenance",
       "version": "0.0.2",
       "dependencies": {
         "@diy-agent/agent": "*",
@@ -572,8 +572,8 @@
         "@diy-agent/chat-tools": "*",
         "@diy-agent/code-runtime": "*",
         "@diy-agent/context": "*",
-        "@diy-agent/diy2-runtime": "*",
-        "@diy-agent/diy2-storage": "*",
+        "@diy-agent/diy-runtime": "*",
+        "@diy-agent/diy-storage": "*",
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/llm-provider": "*",
         "@diy-agent/migration": "*",
@@ -590,14 +590,14 @@
         "vitest": "^4.1.10",
       },
     },
-    "pkgs.ts/app/diy2-observability": {
-      "name": "@diy-agent/diy2-observability",
+    "pkgs.ts/app/diy-observability": {
+      "name": "@diy-agent/diy-observability",
       "version": "0.0.2",
       "dependencies": {
         "@diy-agent/agent": "*",
-        "@diy-agent/diy2-maintenance": "*",
-        "@diy-agent/diy2-runtime": "*",
-        "@diy-agent/diy2-storage": "*",
+        "@diy-agent/diy-maintenance": "*",
+        "@diy-agent/diy-runtime": "*",
+        "@diy-agent/diy-storage": "*",
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/llm-provider": "*",
         "@diy-agent/log": "*",
@@ -617,8 +617,8 @@
         "vitest": "^4.1.10",
       },
     },
-    "pkgs.ts/app/diy2-runtime": {
-      "name": "@diy-agent/diy2-runtime",
+    "pkgs.ts/app/diy-runtime": {
+      "name": "@diy-agent/diy-runtime",
       "version": "0.0.2",
       "dependencies": {
         "@diy-agent/agent": "*",
@@ -646,11 +646,11 @@
         "vitest": "^4.1.10",
       },
     },
-    "pkgs.ts/app/diy2-storage": {
-      "name": "@diy-agent/diy2-storage",
+    "pkgs.ts/app/diy-storage": {
+      "name": "@diy-agent/diy-storage",
       "version": "0.0.2",
       "dependencies": {
-        "@diy-agent/diy2-runtime": "*",
+        "@diy-agent/diy-runtime": "*",
         "@diy-agent/log": "*",
         "@diy-agent/os": "*",
         "@diy-agent/sqlite": "*",
@@ -1136,7 +1136,7 @@
 
     "@diy-agent/agui-compat": ["@diy-agent/agui-compat@workspace:pkgs.ts/agent/agui-compat"],
 
-    "@diy-agent/app-diy2": ["@diy-agent/app-diy2@workspace:apps/diy2"],
+    "@diy-agent/app-diy": ["@diy-agent/app-diy@workspace:apps/diy"],
 
     "@diy-agent/app-shell": ["@diy-agent/app-shell@workspace:pkgs.ts/app/app-shell"],
 
@@ -1162,15 +1162,15 @@
 
     "@diy-agent/diy": ["@diy-agent/diy@workspace:pkgs.ts/app/diy"],
 
-    "@diy-agent/diy2-cli": ["@diy-agent/diy2-cli@workspace:pkgs.ts/app/diy2-cli"],
+    "@diy-agent/diy-cli": ["@diy-agent/diy-cli@workspace:pkgs.ts/app/diy-cli"],
 
-    "@diy-agent/diy2-maintenance": ["@diy-agent/diy2-maintenance@workspace:pkgs.ts/app/diy2-maintenance"],
+    "@diy-agent/diy-maintenance": ["@diy-agent/diy-maintenance@workspace:pkgs.ts/app/diy-maintenance"],
 
-    "@diy-agent/diy2-observability": ["@diy-agent/diy2-observability@workspace:pkgs.ts/app/diy2-observability"],
+    "@diy-agent/diy-observability": ["@diy-agent/diy-observability@workspace:pkgs.ts/app/diy-observability"],
 
-    "@diy-agent/diy2-runtime": ["@diy-agent/diy2-runtime@workspace:pkgs.ts/app/diy2-runtime"],
+    "@diy-agent/diy-runtime": ["@diy-agent/diy-runtime@workspace:pkgs.ts/app/diy-runtime"],
 
-    "@diy-agent/diy2-storage": ["@diy-agent/diy2-storage@workspace:pkgs.ts/app/diy2-storage"],
+    "@diy-agent/diy-storage": ["@diy-agent/diy-storage@workspace:pkgs.ts/app/diy-storage"],
 
     "@diy-agent/entity-chat": ["@diy-agent/entity-chat@workspace:pkgs.ts/ui/entity-chat"],
 

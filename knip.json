@@ -5,7 +5,7 @@
       "entry": ["scripts/*.{mjs,mts,ts}", "scripts/**/*.{mjs,mts,ts}"],
       "project": ["scripts/**/*.{mjs,mts,ts}"]
     },
-    "apps/diy2": {
+    "apps/diy": {
       // 2026-12-14（#73）：原先没给这个 workspace 配 entry，于是整个 app 的入口链
       // （server/index、cli/index、vite 配置）全被当成「未使用文件」——真报全被噪音掩住了。
       // lab 页（stops / blank）走 html 直接访问（不进 build input），同样算入口。

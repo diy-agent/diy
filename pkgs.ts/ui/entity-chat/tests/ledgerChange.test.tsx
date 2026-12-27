@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ watch: vi.fn() }));
-vi.mock('../src/store', () => ({ diy2: { watch: mocks.watch } }));
+vi.mock('../src/store', () => ({ diy: { watch: mocks.watch } }));
 
 const { useLedgerChange } = await import('../src/useLedgerChange');
 

@@ -1,7 +1,7 @@
 // journal-commit-append.test.ts —— 轮末 commit 不再整份读 + 整份写（2026-12-11，u3）。
 //
 // 原来每轮 `commit()` 都是「读全文件 + parseJournal 全文件 + 原子重写全文件」。会话日志还是
-// 1.4GB 时，一次轮末就是 6~9 秒的主线程冻结（`[diy2:lag]` 里单次 23 秒的源头）。
+// 1.4GB 时，一次轮末就是 6~9 秒的主线程冻结（`[diy:lag]` 里单次 23 秒的源头）。
 //
 // 新契约：
 //   1. 小文件：只 append 一条 checkpoint —— 不读、不解析。文件里可以有多条 checkpoint。

@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Chat } from '../src/model';
-import { actions, setDiy2Client } from '../src/store';
+import { actions, setDiyClient } from '../src/store';
 
 import { ChatStatusBoard } from '../src/components/ChatStatusTable';
 
@@ -57,7 +57,7 @@ const flush = async (): Promise<void> => {
 
 beforeEach(async () => {
     calls.length = 0;
-    setDiy2Client({
+    setDiyClient({
         chat: {
             list: async () => [
                 { ...chats[0], pendingAsks: 1 },

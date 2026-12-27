@@ -8,7 +8,7 @@
 //   · **房间不再加路径规矩**（2026-11-21 用户裁，与 diy1 / 内核同口径）：原先这里有个 `inside`，
 //     只拦 read / write / edit 的 `path` —— 但「任务在 git worktree 里」时文件在房间目录之外，
 //     write / edit 一律拒、只能退回 `bash` 写 —— 文件改动从此没有 diff 摘要、也没走统一的写路径
-//     （diy1 那边还多一层 onAudit 落盘；diy2 本来就没有审计，不拿它当理由），而它本来就不是沙箱
+//     （diy1 那边还多一层 onAudit 落盘；diy 本来就没有审计，不拿它当理由），而它本来就不是沙箱
 //     （bash 从来不受它约束）。房间目录只是相对路径基准与命令的 cwd。
 //   · **宿主能力补在这里**：`ask`（提问闸门）、`job`（后台作业账本）。
 //     作业表由进程级 RunRegistry 提供。
@@ -33,7 +33,7 @@ import { runCodeTool } from './run-code';
 import { readImageTool } from './read-image';
 
 // 宿主契约全在中立契约包（`@diy-agent/agent-tools-contracts`，纯类型）：这里只 re-export，
-// 装配方（apps/diy2）不必为了一个类型多 import 一个包。域端口（WorkItemHost 等）不在本包。
+// 装配方（apps/diy）不必为了一个类型多 import 一个包。域端口（WorkItemHost 等）不在本包。
 import type {
     AdoptImage,
     AskGate,

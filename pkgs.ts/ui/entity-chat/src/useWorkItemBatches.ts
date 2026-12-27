@@ -9,7 +9,7 @@
 // 本机点了一下不该等网络推送绕一圈）。
 import * as React from 'react';
 
-import { diy2 } from './store';
+import { diy } from './store';
 import type { WorkItemBatchView } from '@diy-agent/chat-transport-rpc';
 import { useLedgerChange } from './useLedgerChange';
 
@@ -30,7 +30,7 @@ export function useWorkItemBatches(
 
     const load = React.useCallback((): void => {
         if (!enabled) return;
-        void diy2.batches
+        void diy.batches
             .list(chatId)
             .then((body) => {
                 if (!aliveRef.current) return;

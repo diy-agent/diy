@@ -1,7 +1,7 @@
 // ui-rpc.test.ts —— `<namespace>.ui.*` 的挂载约定（依赖倒置的通用装配）。
 //
 // 钉住两件事：① namespace 格式校验；② withUiRpcs 合并不覆盖同命名空间的已有方法、
-// uiRpcMountOf 摊出的路径就是 `<ns>.ui.<method>`（diy2 服务端与 run_code / apiHelp 共用）。
+// uiRpcMountOf 摊出的路径就是 `<ns>.ui.<method>`（diy 服务端与 run_code / apiHelp 共用）。
 
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';

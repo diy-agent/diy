@@ -37,7 +37,7 @@ rg -n "isComposing|useEnterSubmit" pkgs.ts apps -g '*.tsx' -g '*.ts'
 | `pkgs.ts/ui/entity-chat/src/components/Dialogs.tsx:160-165` | 新建任务弹窗的任务名（`Input`） | `Enter` 提交 | ✓（`useEnterSubmit`） | 有 `dialogEnterIme.test.tsx` |
 | `pkgs.ts/ui/entity-chat/src/components/BatchPanel.tsx:263-266` | 批次「提修改要求」（`Textarea`） | `Enter` 提交 / `Shift+Enter` 换行 | ✓（`useEnterSubmit({ multiline: true })`） | PR #1049 修的就是这里，有 `batchNotesIme.test.tsx` |
 | `pkgs.ts/ui/entity-chat/src/components/BatchPanel.tsx:316-320` | 需求现场编辑（原生 `textarea`） | `Esc` 取消 / `Cmd(Ctrl)+Enter` 保存 | ✓（`useEnterSubmit({ modifierOnly: true })`） | 原生 `textarea` 未走组件层 |
-| `apps/diy2/src/workbench/ModelConfigView.tsx:745-754` | 账号改名 `RenameInput`（原生 `input`） | `Enter` 提交 / `Esc` 取消 / 失焦提交 | ✓（`useEnterSubmit`） | 本轮补上守卫（原先缺） |
+| `apps/diy/src/workbench/ModelConfigView.tsx:745-754` | 账号改名 `RenameInput`（原生 `input`） | `Enter` 提交 / `Esc` 取消 / 失焦提交 | ✓（`useEnterSubmit`） | 本轮补上守卫（原先缺） |
 
 ### 不处理 Enter 的输入框（按钮 / 表单提交，无需 IME 判定）
 
@@ -49,8 +49,8 @@ rg -n "isComposing|useEnterSubmit" pkgs.ts apps -g '*.tsx' -g '*.ts'
 - `pkgs.ts/ui/entity-chat/src/components/BatchPanel.tsx:123`（git 现场字段）
 - `pkgs.ts/ui/entity-chat/src/components/ModelSelectPanel.tsx:446`（搜索过滤）
 - `pkgs.ts/ui/entity-chat/src/surfaces/shadcn/Surface.tsx:1821`（自定义工作规范 `Textarea`，按钮保存）、`:1932`（技能过滤框）
-- `apps/diy2/src/workbench/CompactConfigView.tsx:93,112`（数字输入，按钮保存）
-- `apps/diy2/src/workbench/ModelConfigView.tsx:258,923,1292`（搜索 / 筛选 / 表单字段）
+- `apps/diy/src/workbench/CompactConfigView.tsx:93,112`（数字输入，按钮保存）
+- `apps/diy/src/workbench/ModelConfigView.tsx:258,923,1292`（搜索 / 筛选 / 表单字段）
 
 ### 不是输入框的键盘处理（`role="button"` / 行：`Enter`/`Space` 切换，不过 IME）
 

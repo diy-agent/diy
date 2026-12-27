@@ -1,19 +1,19 @@
 // tracing.ts —— 业务侧的调用链埋点（**只用 @opentelemetry/api**，不 import SDK）
 //
-// 本文件与 `apps/diy2/server/trace.ts` 是一对：
+// 本文件与 `apps/diy/server/trace.ts` 是一对：
 //   · 那边装 provider / exporter（装配层，进程一次）；
 //   · 这边只调 `trace.getTracer(...)` 拿接口 —— 没装 provider 时拿到的是 noop，零成本。
 //
-// 为什么放在 entity-runtime 而不是 diy2：一轮对话的边界（`session.runTurn`）在这里，
+// 为什么放在 entity-runtime 而不是 diy：一轮对话的边界（`session.runTurn`）在这里，
 // 只有这一层知道「turnId / 哪个 bot / 哪个房间」。放上层只能靠调用方传，传漏了就没 span。
 //
-// span 命名（`diy2.` 前缀 = 本应用自己的语义层，不冒充 GenAI semconv）：
-//   diy2.turn              一轮对话（根 span）           session.runTurn
-//   ├─ diy2.compact        压缩（含轮内自愈压）           session.compact
-//   ├─ diy2.step           一步（第 N 步）               agent.ts onStepStart/onStepFinish
-//   │  ├─ diy2.llm.request 一次模型请求（四时刻）        onLanguageModelCallStart/End
-//   │  └─ diy2.tool.<名>   一次工具执行                  onToolExecutionStart/End
-//   └─ （将来）diy2.db.<op> / diy2.rpc.<method>
+// span 命名（`diy.` 前缀 = 本应用自己的语义层，不冒充 GenAI semconv）：
+//   diy.turn              一轮对话（根 span）           session.runTurn
+//   ├─ diy.compact        压缩（含轮内自愈压）           session.compact
+//   ├─ diy.step           一步（第 N 步）               agent.ts onStepStart/onStepFinish
+//   │  ├─ diy.llm.request 一次模型请求（四时刻）        onLanguageModelCallStart/End
+//   │  └─ diy.tool.<名>   一次工具执行                  onToolExecutionStart/End
+//   └─ （将来）diy.db.<op> / diy.rpc.<method>
 //
 // 父子靠 **active context**（不是手动传 parent）：这些钩子都在 turn 的 span 上下文里跑，
 // `startSpan` 自动挂到当前 active span 下。所以**不能**用 `tracer.startSpan` 的第三个
@@ -22,7 +22,7 @@
 import { SpanStatusCode, context, trace, type Span } from '@opentelemetry/api';
 
 /** 取一次 tracer 即可：`getTracer` 返回的是 ProxyTracer，provider 后装也能解析到（实测确认） */
-const tracer = trace.getTracer('diy2:runtime');
+const tracer = trace.getTracer('diy:runtime');
 
 export interface TurnSpanAttrs {
     turnId: string;
@@ -36,7 +36,7 @@ export interface TurnSpanAttrs {
 }
 
 /**
- * 开 `diy2.turn` 的 span（**不**负责结束，也不切换 active context）。
+ * 开 `diy.turn` 的 span（**不**负责结束，也不切换 active context）。
  *
  * 为什么拆开而不是一个 `withTurnSpan` 包住回调：`runTurn` 的收尾顺序被大量用例钉着
  * （`busy()` 什么时候变 false、delivered 什么时候到），多包一层 async 就多一个微任务，
@@ -45,7 +45,7 @@ export interface TurnSpanAttrs {
  */
 export function startTurnSpan(attrs: TurnSpanAttrs): Span {
     pruneEndedTurnSpans();
-    const span = tracer.startSpan('diy2.turn', { attributes: attributesOf(attrs) });
+    const span = tracer.startSpan('diy.turn', { attributes: attributesOf(attrs) });
     openTurnSpans.add(span);
     // 记下这一轮的会话身份，供子 span 继承（见 `startChildSpan`）
     identities.set(span, {
@@ -60,7 +60,7 @@ export function startTurnSpan(attrs: TurnSpanAttrs): Span {
 /**
  * 还没 `end()` 的 turn span（进程退出时要把它们收掉，见 `endOpenTurnSpans`）。
  *
- * 为什么需要（2026-12-12 真机，u81）：`diy2.turn` 只在 `span.end()` 时才交给出口 ——
+ * 为什么需要（2026-12-12 真机，u81）：`diy.turn` 只在 `span.end()` 时才交给出口 ——
  * 一次重启（SIGTERM）砍断的轮，turn span 永远不 end ⇒ **整条 turn 行不落盘**，
  * 而它的子 span（每 5s 一批）都在。盘上于是出现「42 条 llm / 0 条 turn」的孤儿轮，
  * 执行视图按轮找 turn span 就找不到（`turnSpanFound` = false）。
@@ -79,7 +79,7 @@ function pruneEndedTurnSpans(): void {
 /**
  * 收掉所有还没结束的 turn span（进程退出路径调，**必须在 trace provider flush 之前**）。
  *
- * 语义要说清：这不是「这一轮正常结束」—— 标 `diy2.turn.interrupted=<reason>` + `partial=true`，
+ * 语义要说清：这不是「这一轮正常结束」—— 标 `diy.turn.interrupted=<reason>` + `partial=true`，
  * 读的人据此知道「这条 turn 是被砍断的，后面的步骤不在盘上」，而不是以为它安然跑完了。
  *
  * @returns 真的收掉了几条（0 = 没有在跑的轮，或都已正常结束）
@@ -90,8 +90,8 @@ export function endOpenTurnSpans(reason: string): number {
         openTurnSpans.delete(span);
         // 已经 end 过的跳过（重复 end 无害，但计数要诚实：这里说的是「救回来几条」）
         if (!span.isRecording()) continue;
-        span.setAttribute('diy2.turn.interrupted', reason);
-        span.setAttribute('diy2.turn.partial', true);
+        span.setAttribute('diy.turn.interrupted', reason);
+        span.setAttribute('diy.turn.partial', true);
         span.end();
         ended += 1;
     }
@@ -136,7 +136,7 @@ function identityAttrsOf(parent: Span | undefined): Record<string, string> {
         // 这一轮的 id 也要传播（2026-12-09）：界面上手里是 turnId，不是 traceId ——
         // 不传的话「按这一轮筛 span」只能先找 turn span 再拿 trace_id 两跳，
         // 而子 span 本身说不出自己属于哪一轮（读的人只能靠时间猜）。
-        'diy2.turn.id': identity.turn,
+        'diy.turn.id': identity.turn,
     };
 }
 
@@ -180,12 +180,12 @@ function attributesOf(attrs: TurnSpanAttrs): Record<string, string> {
         // 会话 id 用**房间**而不是轮次：semconv 里 conversation 是跨多轮的那条线，
         // 把 turnId 放进去会让每轮都变成一个「新会话」（聚合视图就散了）。没房间时退回轮次。
         'gen_ai.conversation.id': attrs.chatId ?? attrs.turnId,
-        // ── diy2 自己的语义层 ──
-        'diy2.turn.id': attrs.turnId,
-        'diy2.bot.id': attrs.botId,
+        // ── diy 自己的语义层 ──
+        'diy.turn.id': attrs.turnId,
+        'diy.bot.id': attrs.botId,
     };
-    if (attrs.chatId !== undefined) out['diy2.room.id'] = attrs.chatId;
-    if (attrs.modelKey !== undefined) out['diy2.model.key'] = attrs.modelKey;
+    if (attrs.chatId !== undefined) out['diy.room.id'] = attrs.chatId;
+    if (attrs.modelKey !== undefined) out['diy.model.key'] = attrs.modelKey;
     return out;
 }
 /** 当前 active span 的 trace id（日志 / 结果里想带一句「这次的 trace 是哪个」时用） */

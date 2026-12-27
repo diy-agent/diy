@@ -109,15 +109,15 @@ describe('processSummaryOf：过程组标题', () => {
     it('有失败工具 → （K 步失败）；有运行中工具 → 正在执行 N 步…', () => {
         const failed = [run('tool', 'done'), run('tool', 'failed')] as never;
         expect(processSummaryOf(failed)).toBe('执行了 2 步（1 步失败）');
-        // diy2 的 tool 失败在 data.state='error'（item.status 仍是 done）
-        const diy2Failed = [
+        // diy 的 tool 失败在 data.state='error'（item.status 仍是 done）
+        const diyFailed = [
             {
                 kind: 'tool',
                 item: item({ id: 'tool-x', type: 'tool', at: 1, status: 'done', data: { state: 'error' } }),
             },
             { kind: 'tool', item: item({ id: 'tool-y', type: 'tool', at: 2, status: 'done', data: { state: 'ok' } }) },
         ] as never;
-        expect(processSummaryOf(diy2Failed)).toBe('执行了 2 步（1 步失败）');
+        expect(processSummaryOf(diyFailed)).toBe('执行了 2 步（1 步失败）');
         const running = [run('tool', 'streaming'), run('reasoning')] as never;
         expect(processSummaryOf(running)).toBe('正在执行 1 步… · 思考 1 段');
     });

@@ -27,7 +27,7 @@ import {
 
 import { artifactHref } from '../artifactLink';
 import { taskNumberOf, type Chat } from '../model';
-import { diy2, useChats, useSelectedChat } from '../store';
+import { diy, useChats, useSelectedChat } from '../store';
 import { locateBatch, locateTask, locateWorkItem } from '../workItemLocate';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
@@ -86,7 +86,7 @@ function goalOf(chatId: string, number: string): GoalDetail | undefined {
  */
 function ensureGoals(chatId: string, onLoaded: () => void): void {
     if (goalCache.has(chatId) || goalLoading.has(chatId)) return;
-    const loading = diy2.workItems
+    const loading = diy.workItems
         .list(chatId)
         .then((body) => {
             const map = new Map<number, GoalDetail>();
@@ -146,7 +146,7 @@ function ensureBatches(chatId: string, onLoaded: () => void): void {
     waiters.push(onLoaded);
     batchWaiters.set(chatId, waiters);
     if (batchLoading.has(chatId)) return;
-    const loading = diy2.batches
+    const loading = diy.batches
         .list(chatId)
         .then((body) => {
             const map = new Map<string, BatchDetail>();
@@ -279,7 +279,7 @@ function BatchChip({ number, label }: { number: string; label: React.ReactNode }
  */
 export function CiteChip({ target, label }: { target: RefTarget; label: React.ReactNode }): React.JSX.Element {
     const chats = useChats();
-    // 房间 → 项目仓库（行上的 `repo`，由服务端从 `.git/config` 补，见 apps/diy2/server/git-repo.ts）
+    // 房间 → 项目仓库（行上的 `repo`，由服务端从 `.git/config` 补，见 apps/diy/server/git-repo.ts）
     const chat = useSelectedChat();
     const repo = typeof chat?.repo === 'string' ? chat.repo : undefined;
     const [copied, setCopied] = React.useState(false);
@@ -367,7 +367,7 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
     }
 
     // ── path：仓库里的一个文件 ────────────────────────────────────────
-    // 浏览器里用 `/repo/<相对路径>`（服务端 apps/diy2/server/repo-files.ts 把 md/html 发成页面），
+    // 浏览器里用 `/repo/<相对路径>`（服务端 apps/diy/server/repo-files.ts 把 md/html 发成页面），
     // 打不开的（`file://`）才退成复制。宿主注册了 opener 就先交给它（桌面端能开编辑器）。
     const href = artifactHref(target.value);
     const opens = href !== null;

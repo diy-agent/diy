@@ -63,7 +63,7 @@ export interface UsageDetail {
 
 // ── 会话端口契约（2026-12-14 从 `@diy-agent/session` 搬来）──────────────────
 //
-// 为什么搬：`@diy-agent/session` 内核已无消费者（diy2 走 entity-runtime 自己的会话；
+// 为什么搬：`@diy-agent/session` 内核已无消费者（diy 走 entity-runtime 自己的会话；
 // 依赖它的 bot / store-jsonl / store-contract 一并删了），但**本包是实现方** —— 它把上游
 // 流翻译成 `SessionDelta`、产出一个 `LlmPort`。端口形状跟着实现走，比留一个没人用的
 // 内核包只为放类型更诚实。

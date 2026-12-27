@@ -87,15 +87,15 @@ export function sanitizeValue(
  * span 上的**身份键**：超预算时要保住的那几个。
  *
  * 为什么必须保（2026-12-12 真机踩到）：整块超预算就整体换成 `{truncated:true, bytes}`，
- * 于是 `diy2.room.id` / `diy2.turn.id` 跟正文一起消失 —— 实测某个房间（`01a25af7`）
- * 今天 8 条 `diy2.llm.request` 全是这样落盘的，按房间筛 span 一条都找不到，
+ * 于是 `diy.room.id` / `diy.turn.id` 跟正文一起消失 —— 实测某个房间（`01a25af7`）
+ * 今天 8 条 `diy.llm.request` 全是这样落盘的，按房间筛 span 一条都找不到，
  * 用户看到的是「这个房间没有 trace」。身份键是**索引**，不是内容，丢了整条数据就没法归属。
  */
 export const SPAN_IDENTITY_KEYS = [
-    'diy2.room.id',
-    'diy2.turn.id',
-    'diy2.bot.id',
-    'diy2.model.key',
+    'diy.room.id',
+    'diy.turn.id',
+    'diy.bot.id',
+    'diy.model.key',
     'gen_ai.conversation.id',
     'gen_ai.agent.id',
 ] as const;

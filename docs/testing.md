@@ -42,7 +42,7 @@
 |---|---|---|
 | 进程内 rpc（`createMemTransportPair` + `bindAppHandlers`） | 微秒级 | 默认。同进程直连生产实现 |
 | 长连 HTTP/2 rpc（`HttpClientBinding`） | ~1ms | 需要真 app 进程（`diy.ui.*` 要 renderer 在场） |
-| `diy2` CLI 子进程 | **0.68s**（冷启 2.7s） | 仅当被测对象**就是** CLI 进程（启动、退出码、stdio） |
+| `diy` CLI 子进程 | **0.68s**（冷启 2.7s） | 仅当被测对象**就是** CLI 进程（启动、退出码、stdio） |
 | CDP `Input.dispatchMouseEvent` | 分钟级/文件 | 只留给 e2e（像素与命中测试） |
 
 同一批 34 条 persona 用例：CLI 子进程 137.7s → 进程内 rpc <1s。**慢的不是「意图测试」，是「每条断言起一个进程」。**

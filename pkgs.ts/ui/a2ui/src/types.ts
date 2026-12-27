@@ -2,7 +2,7 @@
 //
 // 宿主的围栏渲染器注册表（entity-chat `extensions/fences.tsx`）用同样的形状，
 // 两边只靠结构类型对齐 —— 所以 entity-chat 不需要 import @diy-agent/a2ui，
-// apps/diy2 作为组合根把 A2uiJsonFence / A2uiExpressFence / MermaidFence 注册进去。
+// apps/diy 作为组合根把 A2uiJsonFence / A2uiExpressFence / MermaidFence 注册进去。
 
 import type * as React from 'react';
 

@@ -14,9 +14,9 @@
 
 | 项 | 事实 | 影响 |
 |---|---|---|
-| 主题 | **dark-first**：`apps/diy2/index.html` 写死 `<html class="dark">`，无切换 | 只用 `.dark` 那套变量；不要写死浅色假设 |
+| 主题 | **dark-first**：`apps/diy/index.html` 写死 `<html class="dark">`，无切换 | 只用 `.dark` 那套变量；不要写死浅色假设 |
 | 色板 | shadcn 官方 **neutral** 基准（oklch），未做品牌覆盖 | 想换品牌 → 按同名变量覆盖，**不改包内 styles.css** |
-| 字体 | `system-ui` 栈（`apps/diy2/src/index.css` 的 `body`）；包内 `--font-inter` 未真正加载 | 别在组件里指定字族 |
+| 字体 | `system-ui` 栈（`apps/diy/src/index.css` 的 `body`）；包内 `--font-inter` 未真正加载 | 别在组件里指定字族 |
 | Preflight | **刻意不引**（当时 Astryx 与 shadcn 共用一页只能留一套 reset；Astryx 面已于 2026-11-26 删除，这条约束仍按保守留用） | `<a>` 会回到 UA 默认蓝字+下划线 —— 见 §7 |
 | 组件层 | `@diy-agent/ui-shadcn`，22 个 base-nova 组件（Base UI 原语） | 写 UI 先从这里取，别手写 |
 | 已验证的 showcase | `diy-research/pkgs.ts/ui-shadcn/std-lab`（63/63 组件有展示，`showcase-coverage.mjs` 通过） | 想知道「这个组件长什么样」去那里看 |
@@ -202,7 +202,7 @@ textarea.tsx  min-h-16（多行不跟这条）
 ### 信息深度的三级（看到 → 悬停 → 进专页）
 
 同一件事按「要多深才看得清」分三级，这是 diy1 就定下来的披露方式（`tokenwindow` / 模型 /
-花费那套，见 `~/.diy/docs-archive/plans/2026-11-24-job-ui.md` §结论），diy2 照抄：
+花费那套，见 `~/.diy/docs-archive/plans/2026-11-24-job-ui.md` §结论），diy 照抄：
 
 | 级 | 交互 | 是什么 | 硬约束 |
 |---|---|---|---|
@@ -272,7 +272,7 @@ Sheet 那层壳已删。剩下 `JobsDrawer` 仍是 Sheet —— 它要成 page �
 3. 长内容容器加 `min-w-0` / `overflow-x-auto`。
 4. 弹窗/菜单/选择器一律用组件层，别手写。
 5. 只做在 shadcn 面 —— astryx 面已于 2026-11-26 **删除**（不是冻结），历史见 `~/.diy/docs-archive/plans/2026-11-24-surface-parity.md` §7。
-6. 改完验宽度：**diy2 主壳按 1200×800（缺省窗口）与 1280 验无横向溢出**；组件/面板级的窄屏行为在 std-lab 验 375（主壳本身不响应式：侧栏 + 区域是桌面布局）。
+6. 改完验宽度：**diy 主壳按 1200×800（缺省窗口）与 1280 验无横向溢出**；组件/面板级的窄屏行为在 std-lab 验 375（主壳本身不响应式：侧栏 + 区域是桌面布局）。
 
 **Don't**
 
@@ -304,8 +304,8 @@ Sheet 那层壳已删。剩下 `JobsDrawer` 仍是 Sheet —— 它要成 page �
 ## 10. 怎么验证（每次 UI 改动）
 
 1. `./sha.sh check all`（tsc + lint + 护栏）。
-2. 起 `./sha.sh lab --app diy2`（**单端口、无 Electron**，浏览器直开 `app.port`）。
-3. 无横向溢出：`document.documentElement.scrollWidth <= innerWidth`。**diy2 主壳验 1200 / 1280**（它是桌面 workbench，侧栏 + 区域不响应式，375 下溢出属既有布局，不是本次改动的回归）；**组件级在 std-lab 验 375**。
+2. 起 `./sha.sh lab --app diy`（**单端口、无 Electron**，浏览器直开 `app.port`）。
+3. 无横向溢出：`document.documentElement.scrollWidth <= innerWidth`。**diy 主壳验 1200 / 1280**（它是桌面 workbench，侧栏 + 区域不响应式，375 下溢出属既有布局，不是本次改动的回归）；**组件级在 std-lab 验 375**。
 4. console 零错误；页面加载时 `scrollY === 0`（有组件偷滚动就不对）。
 5. 组件的视觉基准：`diy-research/pkgs.ts/ui-shadcn/std-lab`（`node .../showcase-coverage.mjs src/components/ui src` 应为 `N/N components shown`）。
 6. 交互态过键盘：Tab 能到、focus 环可见、Esc 关最上层、关闭后焦点回到触发元素。

@@ -1,12 +1,12 @@
 // Surface.tsx —— shadcn 面（legacy 入口，批 19 / u64 之后是薄壳）。
 //
 // 渲染树已整体提取到 @diy-agent/agent-ui-shadcn 的 chat-view（ChatViewSurface / MessageList /
-// EntryView / ChatViewComposer…，单一实现）；diy2 的数据与域组件装配在 Diy2ChatView。
+// EntryView / ChatViewComposer…，单一实现）；diy 的数据与域组件装配在 DiyChatView。
 // 这里只保留原导出名与 props，保证既有调用方 / 测试零变化。
 
 import * as React from 'react';
 
-import { Diy2ChatView } from '../../diy2-chat-view';
+import { DiyChatView } from '../../diy-chat-view';
 import type { ConversationView } from '../../view';
 
 export function ShadcnSurface({
@@ -35,7 +35,7 @@ export function ShadcnSurface({
     locate?: { itemId: string; seq: number } | undefined;
 }) {
     return (
-        <Diy2ChatView
+        <DiyChatView
             chatId={targetId}
             {...(placeholder === undefined ? {} : { placeholder })}
             {...(emptyPrompt === undefined ? {} : { emptyPrompt })}

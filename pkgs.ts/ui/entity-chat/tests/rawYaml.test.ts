@@ -153,14 +153,14 @@ describe('Y6 yamlOfValue —— 属性表也排成 YAML，内层 YAML 接成子�
 
     it('数字 / 布尔 / null 按标量写，嵌套对象逐层缩进', () => {
         const text = yamlOfValue({
-            'diy2.llm.ttfb_ms': 2270,
-            'diy2.attrs.truncated': false,
+            'diy.llm.ttfb_ms': 2270,
+            'diy.attrs.truncated': false,
             nested: { a: 1, list: [1, 2] },
             empty: null,
         });
         expect(text.split('\n')).toEqual([
-            'diy2.llm.ttfb_ms: 2270',
-            'diy2.attrs.truncated: false',
+            'diy.llm.ttfb_ms: 2270',
+            'diy.attrs.truncated: false',
             'nested:',
             '  a: 1',
             '  list:',

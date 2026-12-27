@@ -1,8 +1,8 @@
-// agent-adapter.ts —— diy2 的 BotRuntime（聊天后端）→ 通用 agent 协议的 AgentAdapter（批 18 / u57）。
+// agent-adapter.ts —— diy 的 BotRuntime（聊天后端）→ 通用 agent 协议的 AgentAdapter（批 18 / u57）。
 //
-// 目标：diy2 聊天与 demo 共用同一条 agent-runtime 服务入口（createAgentService），差异只剩
+// 目标：diy 聊天与 demo 共用同一条 agent-runtime 服务入口（createAgentService），差异只剩
 // tools / 参数配置。这里**旁路**把 BotRuntime 的 ChatEvent 翻成 AgentEvent（不改 BotRuntime 的
-// emit 行为、不改域表）：diy2 的会话 / 投递 / 领域工具照旧，只是外面多一层通用服务壳。
+// emit 行为、不改域表）：diy 的会话 / 投递 / 领域工具照旧，只是外面多一层通用服务壳。
 //
 // 用法（装配方）：
 //   const hub = new Set<(e: ChatEvent) => void>();
@@ -25,7 +25,7 @@ import type { AskRequest, Author, ChatEvent, Item } from '@diy-agent/agent';
 
 import type { BotRuntime } from './bot-runtime';
 
-/** diy2 的 `Item` → 通用 `AgentItem`（域字段进 data；与 entity-chat/agent-source 的映射同口径） */
+/** diy 的 `Item` → 通用 `AgentItem`（域字段进 data；与 entity-chat/agent-source 的映射同口径） */
 export function botItemToAgentItem(item: Item): AgentItem {
     const envelope: Record<string, unknown> = { turnId: item.turnId };
     if (item.turn !== undefined) envelope['turn'] = item.turn;
@@ -81,7 +81,7 @@ export function botItemToAgentItem(item: Item): AgentItem {
     }
 }
 
-/** diy2 的 `AskRequest` → 通用 `AgentAskRequest`（通用字段子集） */
+/** diy 的 `AskRequest` → 通用 `AgentAskRequest`（通用字段子集） */
 export function botAskToAgentAsk(request: AskRequest): AgentAskRequest {
     const questions: AgentAskQuestion[] = request.questions.map((question) => ({
         id: question.id,
@@ -117,9 +117,9 @@ export function botAskToAgentAsk(request: AskRequest): AgentAskRequest {
 
 /**
  * BotRuntime → `AgentStore`（agent-runtime 的快照 / 追加端口）：
- *   load → `BotRuntime.items()` 映射成 `AgentItem[]`（历史来自 diy2 自己的 chat_entries）；
+ *   load → `BotRuntime.items()` 映射成 `AgentItem[]`（历史来自 diy 自己的 chat_entries）；
  *   append = no-op（BotRuntime.say 已经落库，这里再写就重复）。
- * 用途：diy2 的 `createAgentService` 传上它，`/api/agent/snapshot` 就能看到房间历史。
+ * 用途：diy 的 `createAgentService` 传上它，`/api/agent/snapshot` 就能看到房间历史。
  */
 export function createBotRuntimeAgentStore(options: { resolve(threadId: string): BotRuntime | undefined }): AgentStore {
     return {
@@ -142,7 +142,7 @@ export interface BotRuntimeAgentAdapterOptions {
     subscribe(listener: (event: ChatEvent) => void): () => void;
     /** 房间的 bot id（缺省 `spec.botId` 由装配方给）；不传 = 用 runtime 的默认收件人 */
     botId?: string;
-    /** adapter 在时间线上的身份（缺省 `{ id: botId ?? 'diy2', name: botId ?? 'diy2', role: 'bot' }`） */
+    /** adapter 在时间线上的身份（缺省 `{ id: botId ?? 'diy', name: botId ?? 'diy', role: 'bot' }`） */
     author?: AgentAuthor;
     /** 发消息时用的人的身份（缺省 我） */
     human?: Author;
@@ -153,13 +153,13 @@ export interface BotRuntimeAgentAdapterOptions {
  *   run(user.message) → `runtime.say(...)`（等这一轮跑完），期间把旁路收到的
  *   `item` / `ask` / `error` 翻成通用 `AgentEvent` 推给 observer；say resolve → complete。
  *   abort → `runtime.cancel`；`cancel(runId)` 同上。
- * 其它命令（run.cancel / ask.answer / compact / model.set）不在这里处理 —— 它们走 diy2 自己的入口。
+ * 其它命令（run.cancel / ask.answer / compact / model.set）不在这里处理 —— 它们走 diy 自己的入口。
  */
 export function createBotRuntimeAgentAdapter(options: BotRuntimeAgentAdapterOptions): AgentAdapter {
     const { runtime, subscribe } = options;
     const author: AgentAuthor = options.author ?? {
-        id: options.botId ?? 'diy2',
-        name: options.botId ?? 'diy2',
+        id: options.botId ?? 'diy',
+        name: options.botId ?? 'diy',
         role: 'bot',
     };
     const human: Author = options.human ?? { id: 'human:me', name: '我', color: '#888888', role: 'human' };
@@ -192,7 +192,7 @@ export function createBotRuntimeAgentAdapter(options: BotRuntimeAgentAdapterOpti
                     };
                     const unsubscribe = subscribe((event) => {
                         if (event.kind === 'item') {
-                            // runtime 会自己为 user.message 造一条 `u-<runId>` 用户条目；diy2 的 BotRuntime.say
+                            // runtime 会自己为 user.message 造一条 `u-<runId>` 用户条目；diy 的 BotRuntime.say
                             // 也会落一条人类 chat 条目 —— 跳过后者，否则时间线上两条「我说的话」。
                             if (event.item.type === 'chat' && event.item.author?.role === 'human') return;
                             emit({ type: 'item', item: botItemToAgentItem(event.item) });

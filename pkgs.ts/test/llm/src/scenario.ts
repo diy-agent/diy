@@ -26,7 +26,7 @@ export type FaultAction =
 
 /** 只对满足条件的请求生效（缺省 = 全中） */
 export interface ScenarioMatch {
-    /** provider 的会话路由键（diy2 是 `x-opencode-session`，值 = bot id） */
+    /** provider 的会话路由键（diy 是 `x-opencode-session`，值 = bot id） */
     readonly session?: string;
     /** 请求体里的 `model` */
     readonly model?: string;

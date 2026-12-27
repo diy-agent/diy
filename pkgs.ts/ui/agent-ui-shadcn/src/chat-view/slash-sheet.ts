@@ -4,12 +4,12 @@
 // （混着导出函数 / 常量会让该模块 invalidate，连带上层 main.tsx 整页 reload ——
 // 2026-12-22 用户报「总是不断地刷新屏幕」就是这个）。非组件值放这里。
 
-export const SLASH_SHEET_HEIGHT_KEY = 'diy2:slash-sheet-height';
+export const SLASH_SHEET_HEIGHT_KEY = 'diy:slash-sheet-height';
 export const SLASH_SHEET_MIN_HEIGHT = 160;
 export const SLASH_SHEET_BOTTOM_GAP = 120;
 
 /** 半屏选择器中线（左列表宽）的记忆（u105）——所有选择器共用一份 */
-export const PICKER_SHEET_SPLIT_KEY = 'diy2:picker-sheet-split';
+export const PICKER_SHEET_SPLIT_KEY = 'diy:picker-sheet-split';
 export const PICKER_SPLIT_MIN = 220;
 export const PICKER_SPLIT_DEFAULT = 320;
 /** 右侧详情至少留这么宽（不要把详情挤成一条缝） */

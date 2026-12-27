@@ -79,7 +79,7 @@ afterEach(() => {
 
 async function bootstrapWith(state: { withNew: boolean; chatsList: number }) {
     const store = await import('../src/store');
-    store.setDiy2Client(clientOf(state));
+    store.setDiyClient(clientOf(state));
     store.actions.bootstrap();
     // 首屏那次 refresh 的三个接口都是微任务：冲干净
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -113,7 +113,7 @@ describe('打开刚建出来的实体', () => {
 
     it('刷新失败也照样跳（地址先对，页自己去查数据）', async () => {
         const store = await import('../src/store');
-        store.setDiy2Client({
+        store.setDiyClient({
             ...(clientOf({ withNew: false, chatsList: 0 }) as Record<string, unknown>),
             chat: {
                 list: async () => {

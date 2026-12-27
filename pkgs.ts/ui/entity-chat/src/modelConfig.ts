@@ -15,7 +15,7 @@ import type {
     ModelCostView,
 } from '@diy-agent/protocol';
 
-import { diy2, refreshCatalog } from './store';
+import { diy, refreshCatalog } from './store';
 
 export type { ModelConfigAccount, ModelConfigModel, ModelConfigProvider, ModelConfigSnapshot };
 
@@ -35,24 +35,24 @@ export interface ProviderPatchInput {
 /** 配置页要的全部操作。每个写方法返回写完之后的整页快照 */
 export const modelConfig = {
     read(): Promise<ModelConfigSnapshot> {
-        return diy2.models.config();
+        return diy.models.config();
     },
 
     /** 手动拉一次 models.dev 目录快照（服务端带 ETag 条件请求），回整页配置 */
     async refreshSnapshot(): Promise<ModelConfigSnapshot> {
-        const next = await diy2.models.refreshSnapshot();
+        const next = await diy.models.refreshSnapshot();
         await refreshCatalog();
         return next as ModelConfigSnapshot;
     },
 
     async saveProvider(input: ProviderPatchInput): Promise<ModelConfigSnapshot> {
-        const next = await diy2.models.saveProvider(input);
+        const next = await diy.models.saveProvider(input);
         await refreshCatalog();
         return next;
     },
 
     async removeProvider(providerId: string): Promise<ModelConfigSnapshot> {
-        const next = await diy2.models.removeProvider(providerId);
+        const next = await diy.models.removeProvider(providerId);
         await refreshCatalog();
         return next;
     },
@@ -64,33 +64,33 @@ export const modelConfig = {
         value: string;
         kind?: 'std' | 'custom';
     }): Promise<{ config: ModelConfigSnapshot; saved: { providerId: string; name: string; chars: number } }> {
-        const next = await diy2.models.saveAccount(input);
+        const next = await diy.models.saveAccount(input);
         await refreshCatalog();
         return next;
     },
 
     async renameAccount(input: { providerId: string; from: string; to: string }): Promise<ModelConfigSnapshot> {
-        const next = await diy2.models.renameAccount(input);
+        const next = await diy.models.renameAccount(input);
         await refreshCatalog();
         return next;
     },
 
     async removeAccount(input: { providerId: string; name: string }): Promise<ModelConfigSnapshot> {
-        const next = await diy2.models.removeAccount(input);
+        const next = await diy.models.removeAccount(input);
         await refreshCatalog();
         return next;
     },
 
     /** `null` = 清掉 `defaultModel`（回到「没设」，界面不猜一个） */
     async saveDefaultModel(modelKey: string | null): Promise<ModelConfigSnapshot> {
-        const next = await diy2.models.saveDefaultModel(modelKey);
+        const next = await diy.models.saveDefaultModel(modelKey);
         await refreshCatalog();
         return next;
     },
 
     /** `null` = 清掉全局 `visionModel`（回落到「当前模型 image-capable 才用」） */
     async saveVisionModel(modelKey: string | null): Promise<ModelConfigSnapshot> {
-        const next = await diy2.models.saveVisionModel(modelKey);
+        const next = await diy.models.saveVisionModel(modelKey);
         await refreshCatalog();
         return next;
     },

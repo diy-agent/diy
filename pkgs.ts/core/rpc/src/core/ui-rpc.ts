@@ -6,7 +6,7 @@
 // 命名空间**不设公共 `ui.*` 域**，而是挂在**模块自己的命名空间**下：`compact.ui.*` /
 // `work.ui.*` …… 谁的面板谁负责，不挤在一块、也不跟别人的域撞名。
 //
-// 依赖倒置：宿主（diy2 server / run_code / apiHelp）**不列任何具体模块的 UI RPC** ——
+// 依赖倒置：宿主（diy server / run_code / apiHelp）**不列任何具体模块的 UI RPC** ——
 // 模块导出 `defineUiRpc({ namespace, ui, handlers })`（schema + 端口 handler），组合根只做
 // 通用装配：
 //   · `withUiRpcs(api, pieces)` —— 并进契约树（给 typed client 与 apiHelp 同一份）
@@ -73,10 +73,10 @@ export function withUiRpcs(base: _AnyProcedureMeta | _Router, pieces: readonly U
 }
 
 /**
- * 一块 UI RPC 贡献 → 单独挂载用的 `{ api, handlers }`（`server.use({ prefix: 'diy2', ... })`）。
+ * 一块 UI RPC 贡献 → 单独挂载用的 `{ api, handlers }`（`server.use({ prefix: 'diy', ... })`）。
  *
- * 独立挂（而不是塞进 diy2Api 的大 handlers）是依赖倒置的落点：宿主不认识模块的 ui 方法，
- * 遍历 `pieces` 循环 `server.use` 即可；路径与 diy2Api 里已有方法不冲突（`<ns>.ui.*`）。
+ * 独立挂（而不是塞进 diyApi 的大 handlers）是依赖倒置的落点：宿主不认识模块的 ui 方法，
+ * 遍历 `pieces` 循环 `server.use` 即可；路径与 diyApi 里已有方法不冲突（`<ns>.ui.*`）。
  */
 export function uiRpcMountOf(piece: UiRpcPiece): {
     api: _Router;

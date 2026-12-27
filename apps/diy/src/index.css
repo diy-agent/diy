@@ -1,0 +1,105 @@
+/*
+ * 刻意**不引入 Tailwind 的 preflight**：
+ * 它会把 h1-h6 的字号重置成 inherit、把表格边框清成 0、把 body 背景刷白，
+ * 而 Astryx 的 Markdown/表格/标题排版正是靠这些默认值。两套设计系统共用一页时
+ * 只能留一套 reset —— 这里留 Astryx 的（它自己那份排版 reset，包在 @layer reset 里）。
+ *
+ * 注意：astryx.css 的 `@layer reset` 装的是 `[data-astryx-theme]` 作用域下的标题/正文
+ * 排版，**不是浏览器 reset**（后者在单独的 @astryxdesign/core/reset.css，本壳刻意不引）。
+ * 所以 UA 默认样式还在：链接请靠下面 base 层与 entity-chat 的 base 规则兜。
+ *
+ * 我们自己的壳只需要下面这几条中性规则；不要在这里重置 h1-h6 / p / ul / table。
+ */
+/* 告警级别黄（warn）：花费分析里「服务商侧没给缓存」用它；bug 红用 shadcn 的 --destructive。
+   为什么在 app 层定义：shadcn 的 styles.css 只给官方基准色，语义色由宿主决定（见其文件头注释）。 */
+:root {
+    --warning: oklch(0.769 0.188 70.08);
+}
+
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+/* 指路高亮 / 气泡（driver.js，批 12 / u25）：页面桥的 page.guide 用它画遮罩与气泡 */
+@import 'driver.js/dist/driver.css';
+@import '@diy-agent/entity-chat/styles.css';
+@import '@diy-agent/a2ui/styles.css';
+/* 12 套主题（shadcn 官方 themes.css，已把 HSL 三段值转成 hsl(...) 完整值）：
+   切换方式是给 <html> 挂 .theme-xxx（见 workbench/ThemePicker.tsx），
+   不挂时走 styles.css 的 :root 基准色 */
+@import '@diy-agent/ui-shadcn/themes.css';
+
+@source '../../../pkgs.ts/ui/entity-chat/src';
+/* agent-ui-shadcn 是 #1084 抽离出来的共用皮肤（模型 chip / 模型选择弹窗 / 压缩面板）：
+   它只在 diy 可达（diy 自己 @source 才能扫到）。漏了这一行，该包所有工具类（含
+   `max-h-[54vh]`）不生成 → 模型选择弹窗的表格不限高、把搜索 / 筛选等表单顶出屏幕。
+   2026-12-18 用户报「看不到表单，被表格撑满屏幕」就是这一行。 */
+@source '../../../pkgs.ts/ui/agent-ui-shadcn/src';
+@source '../../../pkgs.ts/ui/cost-monitor/src';
+@source '../../../pkgs.ts/ui/a2ui/src';
+@source '../../../pkgs.ts/ui/shadcn/src';
+@source './';
+
+@layer base {
+    *,
+    ::before,
+    ::after {
+        box-sizing: border-box;
+    }
+
+    html,
+    body,
+    #root {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+    }
+
+    /* 横向滑动别触发浏览器手势导航（判据在 body 上的那条注释里；html 也设一遍 ——
+       Chrome 认的根滚动容器可能是它） */
+    html {
+        overscroll-behavior-x: none;
+    }
+
+    body {
+        font-family: -apple-system, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', sans-serif;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+        /*
+         * 双指 / 鼠标**横向**滑到头后不再交给浏览器 —— 否则继续滑会触发「后退 / 前进」
+         * （macOS Chrome 的手势导航，2026-12-03 用户报「向右滑动导致浏览器后退」）。
+         *
+         * 只关 x 轴：纵向滚动（页面 / 消息流）照常，`auto` 缺省行为不变；
+         * 应用内部的横向滚动（工作流画布）是元素自己的 overflow，不受这条影响。
+         */
+        overscroll-behavior-x: none;
+    }
+
+    /* 原生控件的字体不会继承，壳里的按钮/输入框需要 */
+    button,
+    input,
+    textarea,
+    select {
+        font: inherit;
+        color: inherit;
+    }
+
+    button {
+        background: none;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+    }
+}
+
+/* 悬浮助手（迁移页 / 主 app 全局同一份壳）：固定高度面板里装 ChatViewSurface（与主 app 同一份聊天渲染）——
+   flex 栏 + min-h-0 链条靠这两条撑开，消息区才能在面板内滚动、输入区贴底。 */
+.floating-assistant {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.floating-assistant > * {
+    flex: 1;
+    min-height: 0;
+}

@@ -1,8 +1,8 @@
-// jobs.ts —— 后台作业（`@diy-agent/jobs`）在 diy2 这一侧的接线。
+// jobs.ts —— 后台作业（`@diy-agent/jobs`）在 diy 这一侧的接线。
 //
 // 账本、判活、tail、四态、`job` 工具面全在内核（`@diy-agent/jobs/node`）；
 // 本文件只回答两件内核不知道的事：
-//   1. **一条 run 是谁起的** —— 归属串 `<chatId>#<botId>`（房间 / 成员都是 diy2 的概念）；
+//   1. **一条 run 是谁起的** —— 归属串 `<chatId>#<botId>`（房间 / 成员都是 diy 的概念）；
 //   2. **收口之后叫醒谁** —— 内核只把 `JobDoneEvent` 交出来，路由回房间是宿主的事。
 //
 // 没有房间身份（CLI / 单测自己 new 的账本）时 `taskUri` 对不上，`parseJobOwner` 返回
@@ -54,7 +54,7 @@ export function parseJobOwner(owner: string | undefined): JobOwner | undefined {
 }
 
 export interface ChatJobsHost {
-    /** 运行产物根（账本的 `meta.json` / `out.log` 落这里；diy2 = `<home>/log/job/runs`） */
+    /** 运行产物根（账本的 `meta.json` / `out.log` 落这里；diy = `<home>/log/job/runs`） */
     rootDir: string;
     /**
      * 一条 run 收口之后去哪（房间自己决定是插话还是只留一条 notice）。

@@ -15,12 +15,12 @@ updated: 2026-12-15
 
 ```json
 {"verdict":"bad","checks":[{"level":"bad","what":"lag","detail":"事件循环最大延迟 1.00s（均值 0.345s，CPU 占比 27%）","hint":"CPU 不高却在等 → 多半是同步 IO"}],
- "data":{"entries":[{"kind":"sessions","bytes":1865,"largest":{"name":"proj_diy.jsonl","bytes":1865}}]},"slowest":[{"name":"diy2.llm.request","ms":7300}]}
+ "data":{"entries":[{"kind":"sessions","bytes":1865,"largest":{"name":"proj_diy.jsonl","bytes":1865}}]},"slowest":[{"name":"diy.llm.request","ms":7300}]}
 ```
 
 - `verdict`：`ok` / `warn` / `bad`。**`checks` 只列需要动的**（健康时为空，不拿一堆 ok 淹掉警告）
 - `check.what` 是机器可读的项名：`lag` / `session_file` / `sessions` / `trace` / `request` / `profile` / `data_total` / `db` / `rss` / `slow_span`
-- `slowest` 来自内存 span 环，**已排掉 `diy2.turn` / `diy2.step`**（容器 span 永远最"慢"，却指不出可行动的东西）
+- `slowest` 来自内存 span 环，**已排掉 `diy.turn` / `diy.step`**（容器 span 永远最"慢"，却指不出可行动的东西）
 - `hint` 里给的是下一步（「自己在算还是在等」「去哪个视图看」），照着做即可
 
 ## ops-cli
@@ -39,18 +39,18 @@ updated: 2026-12-15
 
 **「启动一会就挂，但页面和接口都正常」先看这里**：多半不是崩，是有人在外面循环拉起它。
 
-三处同源（都读 `<home>/log/boot.jsonl`，见 `pkgs.ts/app/diy2-observability/src/boot-history.ts`）：
+三处同源（都读 `<home>/log/boot.jsonl`，见 `pkgs.ts/app/diy-observability/src/boot-history.ts`）：
 
 ```text
-[diy2:boot] 由 node ./bin/diy web --detach --restart ← /bin/bash -c sleep 20; … ← launchd 拉起
-[diy2:boot] 启动风暴：最近 10 分钟已启动 12 次，平均存活 21.1s｜有外部 keepalive 在循环拉起…
+[diy:boot] 由 node ./bin/diy web --detach --restart ← /bin/bash -c sleep 20; … ← launchd 拉起
+[diy:boot] 启动风暴：最近 10 分钟已启动 12 次，平均存活 21.1s｜有外部 keepalive 在循环拉起…
 ```
 
 - `GET /api/health`：`checks[].what = "restarts"`。判据看**形状**：平均存活 < 60s（上一任根本没活过）
   或 10 分钟内 ≥6 次 = `bad`；只是 10 分钟内 ≥3 次 = `warn`（手动 restart 两三下也会到这里）
-- `GET /metrics`：`diy2_boots_recent{window="10m"}` / `diy2_boot_avg_uptime_seconds`
+- `GET /metrics`：`diy_boots_recent{window="10m"}` / `diy_boot_avg_uptime_seconds`
 - `diy ops health`：结论里直接带上面那句；macOS 上额外列出 `gui/<uid>` 与 `user/<uid>` 两个域里
-  label 带 `diy2` 的 launchd job（ssh / 非 Aqua 会话的 job 落在 `user/<uid>`）
+  label 带 `diy` 的 launchd job（ssh / 非 Aqua 会话的 job 落在 `user/<uid>`）
 
 **别用 `launchctl submit` 做「延迟重启一次」**（2026-12-12 的事故）：submit 的 job 默认
 **keepalive**，命令一退出就被重跑 —— 「20 秒后重启一次」于是变成每 21 秒一次 SIGTERM，
@@ -66,15 +66,15 @@ updated: 2026-12-15
 
 | 指标 | 什么时候看 |
 |---|---|
-| `diy2_event_loop_lag_max/p99/mean` | **慢的第一证据**。>0.5s 说明真卡过 |
-| `diy2_event_loop_cpu_ratio` | 归因：≈1 = 本进程在算；≈0 = 在等 IO / 被系统饿死 |
-| `diy2_event_loop_stalls_total{verdict=self\|starved}` | 卡了多少次、性质是什么 |
-| `diy2_data_bytes{kind}` / `diy2_data_total_bytes` | sessions / trace / request / profile / spool / backup 各多大 |
-| `diy2_journal_largest_file_bytes{bot}` | 最胖的会话日志 —— **它决定轮末 `commit()` 整份重写的耗时** |
-| `diy2_rpc_server_duration_seconds` / `diy2_op_duration_seconds` | 哪个方法 / 哪类同步重活在占时间（直方图，取 p95） |
-| `diy2_db_size_bytes{db_file}` | 库本身不该胖（胖了 = 又有过程数据被写进业务表） |
+| `diy_event_loop_lag_max/p99/mean` | **慢的第一证据**。>0.5s 说明真卡过 |
+| `diy_event_loop_cpu_ratio` | 归因：≈1 = 本进程在算；≈0 = 在等 IO / 被系统饿死 |
+| `diy_event_loop_stalls_total{verdict=self\|starved}` | 卡了多少次、性质是什么 |
+| `diy_data_bytes{kind}` / `diy_data_total_bytes` | sessions / trace / request / profile / spool / backup 各多大 |
+| `diy_journal_largest_file_bytes{bot}` | 最胖的会话日志 —— **它决定轮末 `commit()` 整份重写的耗时** |
+| `diy_rpc_server_duration_seconds` / `diy_op_duration_seconds` | 哪个方法 / 哪类同步重活在占时间（直方图，取 p95） |
+| `diy_db_size_bytes{db_file}` | 库本身不该胖（胖了 = 又有过程数据被写进业务表） |
 
-面板：`docs/observability/diy2-grafana.json` 直接导入 Grafana（Prometheus 抓 `/metrics` 即可）。
+面板：`docs/observability/diy-grafana.json` 直接导入 Grafana（Prometheus 抓 `/metrics` 即可）。
 
 ## rum
 
@@ -82,8 +82,8 @@ updated: 2026-12-15
 
 - 后台是 Sentry 协议；当前用法是自建 **Bugsink**（单进程 + SQLite，无 PG/Redis/Docker）。
   它的**生命周期由 dev 项目管**（2026-12-15 · #101：dev 启动即拉起 + 自愈，`./sha.sh bugsink`，说明见 `dev/docs/bugsink.md`）；
-  diy2 这边只在 `~/.diy/services/bugsink/service.json`（`autoStart:false`）里留着 dsn / 端口，
-  服务在跑时 `/api/info` 的 `monitor` 取它（`pkgs.ts/app/diy2-runtime/src/monitor-config.ts`）
+  diy 这边只在 `~/.diy/services/bugsink/service.json`（`autoStart:false`）里留着 dsn / 端口，
+  服务在跑时 `/api/info` 的 `monitor` 取它（`pkgs.ts/app/diy-runtime/src/monitor-config.ts`）
 - **开关**：实例启动时给 `DIY_SENTRY_DSN`（服务端经 `/api/info` 的 `monitor` 字段下发给前端）。**不配就完全不启用**：不初始化、不挂钩子、不多一个请求
 - 四类事件：未捕获异常 / `unhandledrejection`（Sentry 默认集成）；**卡顿**（定时器漂移 >1s，10s 内不重复，「未响应」的 web 版）；手动 `reportError(err, ctx)`；面包屑 `breadcrumb(msg, data)`
 - dev 下可直接在控制台打：`window.__diyMonitor.reportError(new Error('x'), {where:'export'})` / `.breadcrumb('点了导出')`；`.lastDrift` 能看到最近一次漂移量
@@ -91,7 +91,7 @@ updated: 2026-12-15
 
 ## budgets
 
-`pkgs.ts/app/diy2-observability/src/health.ts` 的 `DATA_BUDGETS`（一处定义，指标/自检/文档都读它）：
+`pkgs.ts/app/diy-observability/src/health.ts` 的 `DATA_BUDGETS`（一处定义，指标/自检/文档都读它）：
 
 | 数据 | 预算 | 超了会怎样 |
 |---|---|---|
@@ -108,7 +108,7 @@ updated: 2026-12-15
 
 **观测数据不许进业务存储**（2026-12-11 的教训）：那次把每次模型请求的逐条摘要写进了 `sessions/<bot>.jsonl`，
 被当作 sidecar 在每次 `commit()` 保留 → 1.5GB，每步冻结 6~9s。判据：
-- 业务存储 = `sessions/*.jsonl`、`diy2.db`；观测 = `log/trace`、`log/request`、`log/profile`、`/metrics`
+- 业务存储 = `sessions/*.jsonl`、`diy.db`；观测 = `log/trace`、`log/request`、`log/profile`、`/metrics`
 - 每步都跑的写路径上**不许做 O(文件大小) 的活**（整份读 / 整份解析 / 整份重写）
 - 观测是旁路：超预算只许丢自己，不许拖慢主路径（fail-open）
 

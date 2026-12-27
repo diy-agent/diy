@@ -1,11 +1,11 @@
 // service.ts —— 「一个 agent 服务」的统一装配入口（批 18 / u57）。
 //
-// 为什么有这一层：demo 和主 app（diy2 聊天）要**共用同一条服务 runtime**，差别只剩 tools / 参数配置
+// 为什么有这一层：demo 和主 app（diy 聊天）要**共用同一条服务 runtime**，差别只剩 tools / 参数配置
 // （用户 2026-12-18：「后端也要用同样的服务 runtime，只是可配置不同的 tools 参数」）。
 // 以前各 app 自己 createAgentRuntime(...) 再 createAgentRuntimeHandler(...) 拼一遍 —— 两处的
 // 装配参数容易漂。这里把「服务 = runtime + HTTP handler（+ 路由前缀）」收成一个入口，两边都调它。
 //
-// 用法（demo / diy2 各自只传配置；配置结构即 RFC §6 的 createAgentService 最终配置类型）：
+// 用法（demo / diy 各自只传配置；配置结构即 RFC §6 的 createAgentService 最终配置类型）：
 //   const { handler } = createAgentService({
 //       basePath: '/api/agent',
 //       store, modelStore, skills, context,

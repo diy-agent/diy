@@ -1,6 +1,6 @@
 // tools.test.ts —— 房间工具（read / write / edit / bash）的边界。
 //
-// 只测 diy2 自己那一层：路径解析（不设边界）、唯一命中、失败抛异常（不是"返回失败字符串"）。
+// 只测 diy 自己那一层：路径解析（不设边界）、唯一命中、失败抛异常（不是"返回失败字符串"）。
 // 工具语义（读窗口 / 原子写 / diff / 退出码口径）已归 `@diy-agent/tools` 内核 ——
 // 这里断言的是"房间拿到的就是内核那份"，不重复测内核的细节。
 
@@ -26,7 +26,7 @@ function toolOf(tools: ReturnType<typeof buildChatTools>, name: string): Executa
 let dir = '';
 
 beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'diy2-tools-'));
+    dir = await mkdtemp(join(tmpdir(), 'diy-tools-'));
 });
 
 afterAll(async () => {
@@ -91,7 +91,7 @@ describe('房间工具', () => {
     // 文件就在房间目录之外，拦了只能退回 bash 写、绕开 diff 摘要与审计。这条是契约变更的正面证据 ——
     // 防有人把护栏又加回去。
     it('房间外路径不拦：绝对路径与 ../ 都照常读写（房间目录只是相对路径基准）', async () => {
-        const outside = await mkdtemp(join(tmpdir(), 'diy2-tools-outside-'));
+        const outside = await mkdtemp(join(tmpdir(), 'diy-tools-outside-'));
         try {
             const tools = buildChatTools({ cwd: dir, shell: false });
             const target = join(outside, 'far.txt');

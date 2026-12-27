@@ -1,6 +1,6 @@
 // pkgs.ts/app/diy/src/preload.ts —— 页面可见的宿主 API（contextBridge，只暴露自动更新）。
 //
-// 页面（http://127.0.0.1:<port> 的 diy2 Web UI）经 `window.diyUpdater` 触发检查 / 下载 / 安装：
+// 页面（http://127.0.0.1:<port> 的 diy Web UI）经 `window.diyUpdater` 触发检查 / 下载 / 安装：
 //   · status()            当前更新状态（UpdaterStatus，见 updater-core.ts）
 //   · check()             主动检查（有更新 → phase='available'）
 //   · download()          下载更新（下载完 → phase='downloaded'）
@@ -12,6 +12,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const CHANNEL = 'diy:updater';
+const CONTENT_CHANNEL = 'diy:content-updater';
 
 const api = {
     status: (): Promise<unknown> => ipcRenderer.invoke(`${CHANNEL}:status`),
@@ -30,3 +31,21 @@ const api = {
 };
 
 contextBridge.exposeInMainWorld('diyUpdater', api);
+
+// 内容更新（apps/diy 的 server+web+cli）：从 npm 拉新版本，装好后重启 server + reload 窗口（不重启壳）
+const contentApi = {
+    status: (): Promise<unknown> => ipcRenderer.invoke(`${CONTENT_CHANNEL}:status`),
+    check: (): Promise<unknown> => ipcRenderer.invoke(`${CONTENT_CHANNEL}:check`),
+    install: (): Promise<unknown> => ipcRenderer.invoke(`${CONTENT_CHANNEL}:install`),
+    onStatus: (callback: (status: unknown) => void): (() => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, status: unknown): void => {
+            callback(status);
+        };
+        ipcRenderer.on(`${CONTENT_CHANNEL}:status`, listener);
+        return () => {
+            ipcRenderer.removeListener(`${CONTENT_CHANNEL}:status`, listener);
+        };
+    },
+};
+
+contextBridge.exposeInMainWorld('diyContentUpdater', contentApi);

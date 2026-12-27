@@ -38,8 +38,8 @@ updated: 2026-12-23
 **没接 sha.sh 的（内部库 / 被调 / 一次性）**：
 
 - 内部库（被别的脚本 / 构建引）：`workspace-dirs.mjs`、`build-order.mjs`、`changed-plan.mjs`、`related-tests.mjs`、`npm-publish-common.mjs`、`publish-targets.mjs`、`scripts/lib/*`、`electron-bootstrap.mjs`、`ensure-electron.mjs`、`ensure-merge-driver.mjs`
-- 钩子 / 被调度：`git-hook.sh`（core.hooksPath）、`lint-env.sh`；guard 脚本（`check-*.mjs|sh`）入 `./sha.sh check all` / `./sha.sh standards <key>`；`gen-tsconfig-build-all.mjs` 由 `./sha.sh build-pkgs` 调；`seed-run-home.sh` / `seed-test-llm.mjs` 由 `./sha.sh sync` 调；`seed-diy2-sample.mts` 由 `./sha.sh seed` 调（经 `apps/diy2/sha.sh seed`）
-- 一次性迁移 / 回填 / 实验 / 统计：`migrate-diy2-home.sh`、`migrate-run-home.sh`、`migrate-persona-*.mts`、`migrate-task-fields.mts`、`backfill-tool-duration.mjs`、`backfill-cost.mts`、`exp-compact-fn.mts`、`cdp-colorscheme-demo.mts`、`facts-project.mts`、`find-orphan-tests.mjs`、`warm-wait-stats.mjs`、`doctor-env.sh`、`doctor-release.sh`、`open-on-sidecar.sh`、`watch-agents.sh`
+- 钩子 / 被调度：`git-hook.sh`（core.hooksPath）、`lint-env.sh`；guard 脚本（`check-*.mjs|sh`）入 `./sha.sh check all` / `./sha.sh standards <key>`；`gen-tsconfig-build-all.mjs` 由 `./sha.sh build-pkgs` 调；`seed-run-home.sh` / `seed-test-llm.mjs` 由 `./sha.sh sync` 调；`seed-diy-sample.mts` 由 `./sha.sh seed` 调（经 `apps/diy/sha.sh seed`）
+- 一次性迁移 / 回填 / 实验 / 统计：`migrate-diy-home.sh`、`migrate-run-home.sh`、`migrate-persona-*.mts`、`migrate-task-fields.mts`、`backfill-tool-duration.mjs`、`backfill-cost.mts`、`exp-compact-fn.mts`、`cdp-colorscheme-demo.mts`、`facts-project.mts`、`find-orphan-tests.mjs`、`warm-wait-stats.mjs`、`doctor-env.sh`、`doctor-release.sh`、`open-on-sidecar.sh`、`watch-agents.sh`
 
 ## vendor
 
@@ -59,13 +59,13 @@ updated: 2026-12-23
 `./sha.sh build` 用**目标词**区分两档产物（2026-11-29 用户裁，##48）：`dev`（缺省）只编能力包 dist，`prod` 建与用户安装同构的完整产物。
 
     ./sha.sh build           # = build dev / build pkgs：只 build-pkgs（开发日常，快）
-    ./sha.sh build prod      # 生产完整产物（= build apps；diy2 = build/prod/{web,server,cli}）
-    ./sha.sh build diy2      # 只建某一个 app
+    ./sha.sh build prod      # 生产完整产物（= build apps；diy = build/prod/{web,server,cli}）
+    ./sha.sh build diy      # 只建某一个 app
 
 - **能力包 dist 不是可选项**：各包 `main`/`exports` 指 dist，tsc 与 vite 都从 dist 解析，缺了就红一片
-- **diy2 开发不需要产物**：`./sha.sh dev` 把 vite 挂进服务端做 HMR，直接跑 TS 源码——开发时白打一遍包没有意义
+- **diy 开发不需要产物**：`./sha.sh dev` 把 vite 挂进服务端做 HMR，直接跑 TS 源码——开发时白打一遍包没有意义
 - **diy-app（diy1）准备废弃**：`_build_apps` 默认跳过它；要建就显式 `./sha.sh build diy-app`
-- **`link` = 安装**：先 `build prod` 再 npm link，保证全局 `diy2` 与用户安装一样自带完整产物（2026-11-29：根 clean 后只跑 `build` 不会再链出半成品）
+- **`link` = 安装**：先 `build prod` 再 npm link，保证全局 `diy` 与用户安装一样自带完整产物（2026-11-29：根 clean 后只跑 `build` 不会再链出半成品）
 - **`ci` = 产物态流水**：clean → test → `build prod` → 列产物（迁移闸门 e2e 依赖这份产物，别再退回 build 缺省）
 
 ## check
@@ -76,7 +76,7 @@ updated: 2026-12-23
 
 `check std` = `scripts/check-standards.mjs --run`（按 `docs/standards/README.md` 的表跑）；`check fast` 跳过两条慢护栏（迁移产物 e2e、规范总表 `~/SPECS.md`）。`test` 同样拆成 `all / unit / pkg <名> / related / e2e`。
 
-迁移闸门 e2e（起三次真服务，原本 ~10s）带输入指纹缓存：`apps/diy2/{build/prod,server,src}` 的 (路径,size,mtime) 汇总成指纹存 `node_modules/.cache/migration-gate.stamp`，命中就跳过（`--force` 强制重跑）。源码改了但没重建 → 指纹变了 → 照样跑。实测热态 18.2s → 4–8s。
+迁移闸门 e2e（起三次真服务，原本 ~10s）带输入指纹缓存：`apps/diy/{build/prod,server,src}` 的 (路径,size,mtime) 汇总成指纹存 `node_modules/.cache/migration-gate.stamp`，命中就跳过（`--force` 强制重跑）。源码改了但没重建 → 指纹变了 → 照样跑。实测热态 18.2s → 4–8s。
 
 ## where
 

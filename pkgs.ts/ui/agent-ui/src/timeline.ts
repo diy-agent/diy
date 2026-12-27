@@ -1,6 +1,6 @@
 // timeline.ts —— 把扁平的 AgentItem[] 归成「一条消息 + 过程折叠组」的展示块（批 18 / u56 阶段 1d）。
 //
-// 为什么需要：主 app（diy2）的聊天面按**轮**展示 —— 同一轮的 bot 条目归成一条消息，相邻的
+// 为什么需要：主 app（diy）的聊天面按**轮**展示 —— 同一轮的 bot 条目归成一条消息，相邻的
 // 思考 / 工具 / 压缩收进一个 Trace 折叠组，文本正文直接露出（2026-12-18 用户：文本不该被总折叠吃掉）。
 // 共享的 AgentChat 之前是逐 item 平铺；这里把分组规则抽成**纯函数**，供共享组件可选地开「按轮」渲染。
 //
@@ -105,7 +105,7 @@ export function buildAgentTimeline(items: readonly AgentItem[]): AgentTimelineEn
     };
 
     for (const item of items) {
-        // 无 author 的 chat 条目是 diy2 的**结论**（`publishConclusion` 的 `c-*`，scope='trace'、只留档）：
+        // 无 author 的 chat 条目是 diy 的**结论**（`publishConclusion` 的 `c-*`，scope='trace'、只留档）：
         // 同一句话在 msg-* 的流式回复里已经显示过 —— 不进时间线（对齐 chat-core buildTimeline）。
         if (item.type === 'chat' && item.author === undefined) continue;
         const role = roleOf(item);
@@ -187,7 +187,7 @@ export function buildAgentTimeline(items: readonly AgentItem[]): AgentTimelineEn
 }
 
 /**
- * 过程组标题（对齐 diy2 的 ProcessGroup）：
+ * 过程组标题（对齐 diy 的 ProcessGroup）：
  *   「执行了 N 步 · 思考 N 段 · 压缩 N 次」；有工具失败时标上「（K 步失败）」；
  *   运行中（有 streaming/pending 工具）写「正在执行 N 步…」。
  */
@@ -196,7 +196,7 @@ export function processSummaryOf(runs: readonly AgentProcessRun[]): string {
     const thinks = runs.filter((run) => run.kind === 'reasoning').length;
     const compacts = runs.filter((run) => run.kind === 'compact').length;
     const running = tools.filter((run) => run.item.status === 'streaming' || run.item.status === 'pending').length;
-    // 失败判定：通用协议用 status='failed'；diy2 的 tool 条目把失败放在 data.state='error'
+    // 失败判定：通用协议用 status='failed'；diy 的 tool 条目把失败放在 data.state='error'
     const failed = tools.filter(
         (run) => run.item.status === 'failed' || run.item.data?.['state'] === 'error',
     ).length;

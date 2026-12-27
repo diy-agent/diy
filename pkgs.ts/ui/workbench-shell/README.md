@@ -4,7 +4,7 @@
 
 ## 它是什么
 
-diy2 的工作台界面原先住在 `apps/diy2/src/workbench/` 里（1534 行 TS + 921 行 CSS），其中
+diy 的工作台界面原先住在 `apps/diy/src/workbench/` 里（1534 行 TS + 921 行 CSS），其中
 `window.tsx` / `AreaHost.tsx` / `model.ts` / `glyphs.tsx` 本来零业务，却因为「不是包」
 没法给第二个 app 用。这个包就是那四份的搬家 + 三处解耦（##531）。
 
@@ -13,7 +13,7 @@ diy2 的工作台界面原先住在 `apps/diy2/src/workbench/` 里（1534 行 TS
 `react` / `lucide-react` / `@diy-agent/ui-shadcn`。
 
 **禁止**：`entity-chat` / `chat-core` / `rpc` / `dev-core` —— 壳不认识业务。加了就等于把它
-退回成 diy2 的私有件（`apps/diy2/src/workbench/App.tsx` 头部记过这条教训）。
+退回成 diy 的私有件（`apps/diy/src/workbench/App.tsx` 头部记过这条教训）。
 
 ## 导出面
 
@@ -28,7 +28,7 @@ import {
 import '@diy-agent/workbench-shell/theme.css';
 ```
 
-宿主侧三件事（都写在 `apps/diy2/src/workbench/` 的用法里）：
+宿主侧三件事（都写在 `apps/diy/src/workbench/` 的用法里）：
 
 1. **页模板**：`definePage({ type, title, center, sides })`。
 2. **视图**：`defineView({ id, title, placement, render })`；`render` 里画什么都由宿主决定。
@@ -48,7 +48,7 @@ import '@diy-agent/workbench-shell/theme.css';
 
 - `title`：壳不认识它是房间名还是项目名，只负责摆。
 - `areaSlots`：缺省 = 本页模板的四边区域；给清单 = 跨页固定（本页没有的置灰占位）。
-  diy2 用它实现「切页时按钮不跳」。
+  diy 用它实现「切页时按钮不跳」。
 
 ## 主题契约
 

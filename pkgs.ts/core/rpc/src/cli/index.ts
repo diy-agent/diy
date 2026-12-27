@@ -434,7 +434,7 @@ export class CliApp<TRouter extends _Router | _AnyProcedureMeta> {
    *
    * 为什么必须查：`scanGlobalOptions` 在命令解析**之前**跑并吃掉命中的 token ——
    * 于是命令自己那个同名 option 永远拿不到值，且不报任何错（静默失效）。
-   * 例：将来给全局表加 `-C/--cwd`，`diy2 task show --cwd /x` 的 `--cwd` 会被全局吞掉。
+   * 例：将来给全局表加 `-C/--cwd`，`diy task show --cwd /x` 的 `--cwd` 会被全局吞掉。
    */
   private _assertNoGlobalOptionClash(): void {
     if (this._globalTable.length === 0) return;
@@ -843,6 +843,6 @@ export class CliApp<TRouter extends _Router | _AnyProcedureMeta> {
 }
 
 // ── 入口脚本共用的解析面（不进命令树也要同一套写法）──
-// `parseOptions`：裸 zod object 直接解析（服务端 / dev 入口读 argv，见 apps/diy2/src/cli/options.ts）；
+// `parseOptions`：裸 zod object 直接解析（服务端 / dev 入口读 argv，见 apps/diy/src/cli/options.ts）；
 // `CliParseError`：调用方据此区分「用法错」（打 usage、退 2）与真异常。
 export { parseOptions, CliParseError, type ParseArgvOptions, type ParsedInput } from './_parser.js';

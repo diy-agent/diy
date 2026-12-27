@@ -28,7 +28,7 @@ const roots: string[] = [];
 
 /** 一个干净的 blobs 根（用完删） */
 async function tempRoot(): Promise<string> {
-    const root = await mkdtemp(join(tmpdir(), 'diy2-attachment-'));
+    const root = await mkdtemp(join(tmpdir(), 'diy-attachment-'));
     roots.push(root);
     return root;
 }

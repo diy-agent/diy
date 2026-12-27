@@ -1,6 +1,6 @@
 // db.ts —— node:sqlite：实体身份 + 域表 + 记录表。
 //
-// 三层（设计见 ~/.diy2/docs-archive/plans/2026-11-21-identity.md）：
+// 三层（设计见 ~/.diy/docs-archive/plans/2026-11-21-identity.md）：
 //   entities  身份：一切可被引用的东西一行（id / type / created_at）。不做存储。
 //   tasks     任务域：真源。标题、编号、正文、状态、工作目录都是真列。
 //   projects  项目域：真源。项目只是任务的**字段**，不参与目录层级。
@@ -860,7 +860,7 @@ export interface Store {
     /**
      * 撤掉某一轮的「中断」事实（那一轮其实还会续跑 / 续跑完了）。
      *
-     * 误报的来路：重启时看到 `turn_open` 就报「没跑完」，但 diy2 的恢复会**按原 turn 号重放投递**
+     * 误报的来路：重启时看到 `turn_open` 就报「没跑完」，但 diy 的恢复会**按原 turn 号重放投递**
      * （`deliveries.state='delivering'`），同一轮随即续跑 —— 于是磁盘上留下一条与后续内容
      * 自相矛盾的事实，且因为「续跑完成不产条目」它会永远是该轮的最后一条轮级事实（结局被误标）。
      *
@@ -1356,7 +1356,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             return undefined;
         }
     };
-    // 数据根 = 数据库所在目录（`<home>/diy2.db` → `<home>/tasks/...`）；内存库没有磁盘产物
+    // 数据根 = 数据库所在目录（`<home>/diy.db` → `<home>/tasks/...`）；内存库没有磁盘产物
     const dataRoot = file === ':memory:' ? undefined : dirname(resolve(file));
     // 2026-11-30：会话键从「房间 + bot」变成 **bot 一个**（跨房间连续），内存表也跟着单键
     const _journalKey = (botId: string): string => botId;
@@ -1548,7 +1548,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
      */
     const createSchema = (): void => {
         db.exec(`
-        -- 角色：一种工作对象类型上的固定席位（见 ~/.diy2/docs-archive/plans/2026-11-24-bot-role.md）。
+        -- 角色：一种工作对象类型上的固定席位（见 ~/.diy/docs-archive/plans/2026-11-24-bot-role.md）。
         -- 旧的 bots 表按「每个容器一个同名 bot」建，35 行里 27 行 persona 一模一样；
         -- 角色改成类型级：新建任务自动出现在任务房间里，一个房间一份会话。
         CREATE TABLE IF NOT EXISTS bot_profiles (
@@ -2775,7 +2775,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
     // 2026-12-20：自检口径按「本次启动是否真动过库」分两档 —— 没跑迁移的普通启动只跑走索引的
     // 廉价项；全表扫描项（FTS 行数对齐、orphan-entity-items，生产库 2.1GB 上扫 1~2GB）只在
     // `ran / baselined / converged` 非空时跑。根据：当天两次启动 `openStore` 12.3s / 13.2s（日志
-    // `[diy2:boot] 装配完成 total=12353ms … openStore=12298ms`、`[diy2:lag] … 12181ms`，
+    // `[diy:boot] 装配完成 total=12353ms … openStore=12298ms`、`[diy:lag] … 12181ms`，
     // `cpuRatio=23%` 说明在等 IO）—— 刚加的 FTS 行数自检冷缓存全扫把磁盘打满。
     const migrated =
         migrationRun.ran.length > 0 || migrationRun.baselined.length > 0 || migrationRun.converged.length > 0;
@@ -3545,7 +3545,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 return;
             }
             throw new Error(
-                `Chat 只承载 project / task；${chat.type} 是实体类型，payload 应放插件自己的存储（见 ~/.diy2/docs-archive/plans/2026-11-21-identity.md）`,
+                `Chat 只承载 project / task；${chat.type} 是实体类型，payload 应放插件自己的存储（见 ~/.diy/docs-archive/plans/2026-11-21-identity.md）`,
             );
         },
         listChats(): Chat[] {

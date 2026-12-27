@@ -3,7 +3,12 @@
     "changelog": "@changesets/cli/changelog",
     "commit": false,
     "fixed": [],
-    "linked": [],
+    "linked": [
+        [
+            "@diy-agent/app-diy",
+            "@diy-agent/diy"
+        ]
+    ],
     "access": "public",
     "baseBranch": "main",
     "updateInternalDependencies": "patch",
@@ -15,11 +20,11 @@
         "@diy-agent/agent-demo",
         "@diy-agent/agui-compat",
         "@diy-agent/work-contracts",
-        "@diy-agent/diy2-cli",
-        "@diy-agent/diy2-maintenance",
-        "@diy-agent/diy2-observability",
-        "@diy-agent/diy2-runtime",
-        "@diy-agent/diy2-storage",
+        "@diy-agent/diy-cli",
+        "@diy-agent/diy-maintenance",
+        "@diy-agent/diy-observability",
+        "@diy-agent/diy-runtime",
+        "@diy-agent/diy-storage",
         "@diy-agent/facts"
     ]
 }

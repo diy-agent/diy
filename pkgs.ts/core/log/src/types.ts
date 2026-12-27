@@ -68,7 +68,7 @@ export interface FileSpanEntry {
     readonly span_id: string;
     /** 父 span（根 span 没有这个键） */
     readonly parent_id?: string;
-    /** span 名（`diy2.turn` / 将来的 `diy2.step` …） */
+    /** span 名（`diy.turn` / 将来的 `diy.step` …） */
     readonly name: string;
     /** 时长（毫秒） */
     readonly duration_ms: number;

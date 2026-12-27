@@ -1,13 +1,13 @@
 // file-span-exporter.ts —— `FileSpanExporter`：把 OTel span 写成 **一行一条** 的 jsonl。
 //
-// 为什么要有（自包含）：trace 的常规出路是「推到外部 collector」，可 diy2 是单机应用，
+// 为什么要有（自包含）：trace 的常规出路是「推到外部 collector」，可 diy 是单机应用，
 // 本机走一遍 OTLP 环回再落盘纯属折腾 —— 进程内直接落文件，`<home>/log/trace/` 与
 // `<home>/log/app/` 同根同轮转口径（按天切 + 按大小滚 + 按天清），清 home 就清干净。
 // OTLP 仍保留为「额外出口」：给了 `OTEL_EXPORTER_OTLP_ENDPOINT` 就两边同时写。
 //
 // 落盘形态（一行一个 span，字段名就是 grep 契约）：
 //   {"at":"2026-12-01T07:30:00.000+0800","trace_id":"…","span_id":"…","parent_id":"…",
-//    "name":"diy2.turn","duration_ms":1234,"status":"ok","attrs":{…}}
+//    "name":"diy.turn","duration_ms":1234,"status":"ok","attrs":{…}}
 //
 // 与 file-exporter.ts 同样**不 import OTel SDK 的类型**（判据 2 的 grep）：本类按
 // `SpanExporter` 的结构实现（export / forceFlush / shutdown），由装配层做兼容性校验。

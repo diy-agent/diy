@@ -5,7 +5,7 @@
 //   · 能力包发的是 dist/（`tsc` 产物，`exports` 指 `*.js`）；
 //   · app 发的是 `build/prod/{web,server,cli}`（vite 产物，自包含 bundle）+ `bin/` 入口，
 //     没有 `exports`，`main` 指 `build/prod/server/index.mjs`，`bin` 指 `bin/diy.mjs`（@diy-agent/diy）（2026-12-22：
-//     对齐 diy2 现行产物根；旧 Electron 的 main/preload/renderer 形态已随 diy-app 删除）。
+//     对齐 diy 现行产物根；旧 Electron 的 main/preload/renderer 形态已随 diy-app 删除）。
 // 共同部分（认证 / registry / 内部依赖版本）走 ./npm-publish-common.mjs。
 //
 // 为什么非要脚本（2026-10-30 事故）：app-chat@0.1.0 是**手工**攒 dist/ 发出去的 ——
@@ -13,9 +13,9 @@
 // 现在「发布形态」由本脚本定义，源码在 apps/<app>/bin/ 里入库。
 //
 // 两种 app 形态都走这里：
-//   · 服务端 app（apps/diy2）= build/prod/{web,server,cli}；
+//   · 服务端 app（apps/diy）= build/prod/{web,server,cli}；
 //   · Electron 薄壳（pkgs.ts/app/diy）= build/prod/{main/index.mjs, electron-bootstrap.mjs}，
-//     它的 main 是 vite 单文件 bundle（已内联 @diy-agent/diy2-runtime）→ 发行 manifest 去掉那个内联依赖；
+//     它的 main 是 vite 单文件 bundle（已内联 @diy-agent/diy-runtime）→ 发行 manifest 去掉那个内联依赖；
 //     运行时靠 bin/ 的 electron-bootstrap 准备 Electron 二进制。
 //
 // 实验版（dist-tag 隔离，latest 不动）：
@@ -83,8 +83,8 @@ const versions = overrideVersions(workspacePackages(REPO_ROOT), loadVersionOverr
 const manifest = releaseManifest(pkg, versions);
 if (electronShell) {
     manifest.main = './build/prod/main/index.mjs';
-    // 壳的 main 是 vite 单文件 bundle（@diy-agent/diy2-runtime 已内联）—— 运行时不需要、也不该让 npm 装它
-    if (manifest.dependencies) delete manifest.dependencies['@diy-agent/diy2-runtime'];
+    // 壳的 main 是 vite 单文件 bundle（@diy-agent/diy-runtime 已内联）—— 运行时不需要、也不该让 npm 装它
+    if (manifest.dependencies) delete manifest.dependencies['@diy-agent/diy-runtime'];
     // electron 在仓内放 devDependencies（electron-builder 只允许它在那儿）；发行物里必须是运行依赖：
     // bin/diy.mjs 要 resolve('electron') 找版本 + 准备二进制（与旧 app-chat 的 npm 形态同口径）
     const electronRange = pkg.devDependencies?.electron;
@@ -94,7 +94,7 @@ if (electronShell) {
 } else {
     manifest.main = `./${String(pkg.main ?? 'build/prod/server/index.mjs').replace(/^\.\//, '')}`;
     // app 运行产物是自包含 bundle：内联的工作区包不需要装 —— 只留真有发行物的 @diy-agent/* 依赖
-    // （diy2-* 这类内部库没进 publish-targets、不在 npm 上；留着会让 npm i 撞 404）
+    // （diy-* 这类内部库没进 publish-targets、不在 npm 上；留着会让 npm i 撞 404）
     const publishable = new Set(
         PUBLISH_TARGETS.map((dir) => JSON.parse(readFileSync(path.join(REPO_ROOT, dir, 'package.json'), 'utf8')).name),
     );

@@ -7,14 +7,14 @@ import { createCapabilityRegistry, defineTool } from '@diy-agent/agent-ui';
 describe('page-capabilities：registry', () => {
     it('defineTool 校验能力名与说明', () => {
         expect(() => defineTool({ name: 'Bad Name', description: 'x', execute: () => null })).toThrow('页面能力名不合法');
-        expect(() => defineTool({ name: 'diy2.ok', description: '   ', execute: () => null })).toThrow('缺 description');
+        expect(() => defineTool({ name: 'diy.ok', description: '   ', execute: () => null })).toThrow('缺 description');
     });
 
     it('list 报出注解与要不要确认：readOnlyHint 不需要确认，其余默认要', () => {
         const registry = createCapabilityRegistry();
         registry.register(
             defineTool({
-                name: 'diy2.where-am-i',
+                name: 'diy.where-am-i',
                 description: '读当前地址',
                 annotations: { readOnlyHint: true },
                 execute: () => ({ path: '/settings/model' }),
@@ -22,7 +22,7 @@ describe('page-capabilities：registry', () => {
         );
         registry.register(
             defineTool({
-                name: 'diy2.open-settings',
+                name: 'diy.open-settings',
                 description: '打开设置页',
                 inputSchema: { type: 'object', properties: { section: { type: 'string' } } },
                 execute: () => null,
@@ -30,7 +30,7 @@ describe('page-capabilities：registry', () => {
         );
         registry.register(
             defineTool({
-                name: 'diy2.forced-confirm',
+                name: 'diy.forced-confirm',
                 description: '只读但显式要求确认',
                 confirm: true,
                 annotations: { readOnlyHint: true },
@@ -40,9 +40,9 @@ describe('page-capabilities：registry', () => {
 
         const list = registry.list();
         expect(list.map((item) => [item.name, item.needsConfirm])).toEqual([
-            ['diy2.where-am-i', false],
-            ['diy2.open-settings', true],
-            ['diy2.forced-confirm', true],
+            ['diy.where-am-i', false],
+            ['diy.open-settings', true],
+            ['diy.forced-confirm', true],
         ]);
         expect(list[1]?.inputSchema).toEqual({ type: 'object', properties: { section: { type: 'string' } } });
         expect(list[0]?.annotations).toEqual({ readOnlyHint: true });
@@ -53,7 +53,7 @@ describe('page-capabilities：registry', () => {
         let executed = 0;
         registry.register(
             defineTool({
-                name: 'diy2.open-settings',
+                name: 'diy.open-settings',
                 description: '打开设置页',
                 execute: (input) => {
                     executed += 1;
@@ -62,13 +62,13 @@ describe('page-capabilities：registry', () => {
             }),
         );
 
-        const first = await registry.call('diy2.open-settings', { section: 'model' });
+        const first = await registry.call('diy.open-settings', { section: 'model' });
         expect(first.status).toBe('confirm-required');
-        expect(first.prompt).toContain('diy2.open-settings');
+        expect(first.prompt).toContain('diy.open-settings');
         expect(executed).toBe(0);
 
-        const confirmed = await registry.call('diy2.open-settings', { section: 'model' }, { confirmed: true });
-        expect(confirmed).toEqual({ status: 'ok', name: 'diy2.open-settings', result: { opened: 'model' } });
+        const confirmed = await registry.call('diy.open-settings', { section: 'model' }, { confirmed: true });
+        expect(confirmed).toEqual({ status: 'ok', name: 'diy.open-settings', result: { opened: 'model' } });
         expect(executed).toBe(1);
     });
 
@@ -76,7 +76,7 @@ describe('page-capabilities：registry', () => {
         const registry = createCapabilityRegistry();
         registry.register(
             defineTool({
-                name: 'diy2.boom',
+                name: 'diy.boom',
                 description: '会炸的能力',
                 annotations: { readOnlyHint: true },
                 execute: () => {
@@ -85,14 +85,14 @@ describe('page-capabilities：registry', () => {
             }),
         );
 
-        await expect(registry.call('diy2.missing', {})).resolves.toMatchObject({
+        await expect(registry.call('diy.missing', {})).resolves.toMatchObject({
             status: 'error',
-            name: 'diy2.missing',
-            error: expect.stringContaining('没有叫「diy2.missing」'),
+            name: 'diy.missing',
+            error: expect.stringContaining('没有叫「diy.missing」'),
         });
-        await expect(registry.call('diy2.boom', {})).resolves.toEqual({
+        await expect(registry.call('diy.boom', {})).resolves.toEqual({
             status: 'error',
-            name: 'diy2.boom',
+            name: 'diy.boom',
             error: '炸了',
         });
     });

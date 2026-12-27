@@ -46,5 +46,5 @@
 ## 跑在哪
 
 - `pkgs.ts/agent/entity-runtime/src/execution-retention.ts`：`pruneExecutionContent(db, { now, archiveIdleMs, toolKeepMs })`（DB，同步、幂等；返回 `toolPurgedChatIds` 等计数）。
-- `apps/diy2/server/retention.ts`：`sweepExecutionRetention({ home, store, policy })` 做 DB + 盘上文件清理；`startRetentionSweep` 启动即跑一次 + 按 `sweepIntervalHours` 定时（timer unref）。
-- 入口（`server/index.ts` / `server/dev.ts`）在 listen 后启动 sweep、关服/重启时停掉；**不在 `createDiy2App` 内自动跑**（避免测试装配时删掉夹具里的旧数据）。
+- `apps/diy/server/retention.ts`：`sweepExecutionRetention({ home, store, policy })` 做 DB + 盘上文件清理；`startRetentionSweep` 启动即跑一次 + 按 `sweepIntervalHours` 定时（timer unref）。
+- 入口（`server/index.ts` / `server/dev.ts`）在 listen 后启动 sweep、关服/重启时停掉；**不在 `createDiyApp` 内自动跑**（避免测试装配时删掉夹具里的旧数据）。

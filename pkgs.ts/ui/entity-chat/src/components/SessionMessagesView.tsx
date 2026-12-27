@@ -15,7 +15,7 @@ import { Button } from '@diy-agent/ui-shadcn';
 
 import { CopyButton } from './CopyButton';
 import { toYamlText } from '../lib/yaml';
-import { diy2 } from '../store';
+import { diy } from '../store';
 
 /** 与 `chat.sessionMessages` 回包同形（`@diy-agent/entity-runtime` 的 HistoryRawMessageRow） */
 interface SessionRawMessageRow {
@@ -107,7 +107,7 @@ export function SessionMessagesView({ chatId }: { chatId: string }): React.JSX.E
 
     React.useEffect(() => {
         let alive = true;
-        void diy2.chat
+        void diy.chat
             .sessionMessages({ id: chatId, turns, includeRetired })
             .then((value) => {
                 if (!alive) return;

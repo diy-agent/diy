@@ -91,7 +91,7 @@ describe('bot_messages（u256）', () => {
 describe('searchBotMessages：会话历史检索（含已折叠的退休行）', () => {
     it('能按关键词搜回已折叠的旧行，按轮号过滤，includeRetired=false 只看当前上下文', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'bm-search-'));
-        const store = openStore(join(dir, 'diy2.db'));
+        const store = openStore(join(dir, 'diy.db'));
         try {
             const botId = 'bot-s';
             const journal = store.sessionJournal(botId);
@@ -149,7 +149,7 @@ describe('searchBotMessages：会话历史检索（含已折叠的退休行）',
 describe('097 迁移：jsonl 的活条目导进 bot_messages（u256）', () => {
     it('只导「最新 checkpoint + 之后的 append」，public→in / self→out / note→note', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'bm-'));
-        const file = join(dir, 'diy2.db');
+        const file = join(dir, 'diy.db');
         mkdirSync(join(dir, 'sessions'), { recursive: true });
         const lines = [
             // 老 checkpoint（内容已被下一份覆盖）：不该导
@@ -215,7 +215,7 @@ describe('097 迁移：jsonl 的活条目导进 bot_messages（u256）', () => {
 describe('load 只读表（u257）', () => {
     it('删掉会话文件之后仍能载入 —— core 业务读取不再碰 jsonl', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'bm2-'));
-        const file = join(dir, 'diy2.db');
+        const file = join(dir, 'diy.db');
         const first = openStore(file);
         const journal = first.sessionJournal('bot-t');
         journal.append([out('我产出的')]);
@@ -236,7 +236,7 @@ describe('load 只读表（u257）', () => {
 
     it('压缩：老行标 retired_at（不删），活行只剩摘要 + 保留的尾巴', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'bm3-'));
-        const store = openStore(join(dir, 'diy2.db'));
+        const store = openStore(join(dir, 'diy.db'));
         try {
             const journal = store.sessionJournal('bot-c');
             const outs = [out('一', 1), out('二', 1), out('三', 1), out('四', 2), out('五', 2)];

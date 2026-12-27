@@ -84,7 +84,7 @@
 ## 8. 卸载瞬间的兜底（薄 localStorage）
 
 WS RPC 没有 HTTP `keepalive`，刷新 / 关页那一瞬发出的写不保证到服务端。兜底只做一件事：
-**未确认写的本地记录**（`DRAFT_PENDING_KEY = 'diy2:drafts:pending'`）。
+**未确认写的本地记录**（`DRAFT_PENDING_KEY = 'diy:drafts:pending'`）。
 
 - `setValue` / `clear` 时**同步**把 `{ op: 'put' | 'delete', value, at }` 写进 localStorage；
 - `flushOwner` 写回成功后按同值比对清掉该记录（写入期间又改了 → 留着）；

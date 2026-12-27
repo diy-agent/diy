@@ -42,8 +42,8 @@
 ### 2. 页面桥：只读语义快照
 
 - 客户端 `usePageBridge`（`pkgs.ts/ui/agent-ui/src/page-bridge.ts`）新增 `semanticSnapshot?: () => unknown`（用 ref 读最新值，不重起长轮询），poll 的 `caps` 追加 `semantic`，处理 `semantic.snapshot` 命令直接回当前快照；
-- 服务端 `createPageA11yBridge`（`pkgs.ts/app/diy2-runtime/src/page-bridge.ts`）新增 `semantics(timeoutMs)`；`capabilityOf('semantic.snapshot') = 'semantic'`（旧页面不报 `semantic` 不会领到命令）；
-- 页面工具 `createPageTools`（`pkgs.ts/app/diy2-runtime/src/page-tools.ts`）新增只读工具 **`read_semantic_tree`**：
+- 服务端 `createPageA11yBridge`（`pkgs.ts/app/diy-runtime/src/page-bridge.ts`）新增 `semantics(timeoutMs)`；`capabilityOf('semantic.snapshot') = 'semantic'`（旧页面不报 `semantic` 不会领到命令）；
+- 页面工具 `createPageTools`（`pkgs.ts/app/diy-runtime/src/page-tools.ts`）新增只读工具 **`read_semantic_tree`**：
 
 ```
 read_semantic_tree → { tree }                      // 粗粒度业务语义，先看它定位
@@ -52,9 +52,9 @@ act_page           → click / input / select        // 唯一执行通道：真
 list_capabilities / call_capability                // 只留给「界面上没得点」的业务能力
 ```
 
-- `apps/diy2/src/workbench/App.tsx` 的 `usePageBridge` 传 `semanticSnapshot: readSemanticSnapshot`。
+- `apps/diy/src/workbench/App.tsx` 的 `usePageBridge` 传 `semanticSnapshot: readSemanticSnapshot`。
 
-### 3. 示范页：`apps/diy2/src/workbench/FlowTemplatesView.tsx`（设置 → flow 模板）
+### 3. 示范页：`apps/diy/src/workbench/FlowTemplatesView.tsx`（设置 → flow 模板）
 
 在现有组件上加 `data-agent-id` + `useSemanticView(...)`，得到领域化语义树：
 
@@ -95,6 +95,6 @@ page「设置」· domain=workbench.settings
 ## 验证
 
 - 单测：
-  - `apps/diy2/tests/semanticTree.test.tsx`：骨架派生（page → area → view、open/active state）、`useSemanticView` 注册挂到对应 view、target = 真实 `data-agent-id`、卸载清空快照；
-  - `pkgs.ts/app/diy2-runtime/tests/page-bridge.test.ts`：`semantic.snapshot` 命令路由（只发给报了 `semantic` 的页面）与回包。
-- lab 实测（`./sha.sh lab --app diy2`）：打开设置 → flow 模板，确认控件带 `data-agent-id`、语义快照包含上面的领域结构；通过页面助手 `read_semantic_tree` / `act_page` 走一遍读 → 改 → 存 → 再读。
+  - `apps/diy/tests/semanticTree.test.tsx`：骨架派生（page → area → view、open/active state）、`useSemanticView` 注册挂到对应 view、target = 真实 `data-agent-id`、卸载清空快照；
+  - `pkgs.ts/app/diy-runtime/tests/page-bridge.test.ts`：`semantic.snapshot` 命令路由（只发给报了 `semantic` 的页面）与回包。
+- lab 实测（`./sha.sh lab --app diy`）：打开设置 → flow 模板，确认控件带 `data-agent-id`、语义快照包含上面的领域结构；通过页面助手 `read_semantic_tree` / `act_page` 走一遍读 → 改 → 存 → 再读。

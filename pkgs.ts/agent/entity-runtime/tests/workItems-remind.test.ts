@@ -40,7 +40,7 @@ describe('档位解析', () => {
     });
 
     it('环境变量优先于文件；两处都没有 = 全开', async () => {
-        expect(resolveRemindMode({ env: { DIY2_WORKITEMS_REMIND: 'off' }, home: '/nonexistent' })).toEqual({
+        expect(resolveRemindMode({ env: { DIY_WORKITEMS_REMIND: 'off' }, home: '/nonexistent' })).toEqual({
             prompt: false,
             envelope: false,
             tool: false,

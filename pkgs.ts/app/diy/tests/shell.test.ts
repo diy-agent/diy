@@ -1,25 +1,25 @@
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { diy2DirOf, serverArgvOf, serverEntryOf, serverEnvOf, webDirOf } from '../src/shell';
+import { diyDirOf, serverArgvOf, serverEntryOf, serverEnvOf, webDirOf } from '../src/shell';
 
 describe('薄壳路径与启动参数', () => {
-    it('打包态从 Resources/diy 取产物，开发态从仓内 apps/diy2 取', () => {
-        const packaged = diy2DirOf({ packaged: true, resourcesPath: '/App/Contents/Resources', appPath: '/asar/app' });
+    it('打包态从 Resources/diy 取产物，开发态从仓内 apps/diy 取', () => {
+        const packaged = diyDirOf({ packaged: true, resourcesPath: '/App/Contents/Resources', appPath: '/asar/app' });
         expect(packaged).toBe(join('/App/Contents/Resources', 'diy'));
 
-        const dev = diy2DirOf({
+        const dev = diyDirOf({
             packaged: false,
             resourcesPath: '/unused',
             appPath: '/repo/pkgs.ts/app/diy',
         });
-        expect(dev).toBe(resolve('/repo/pkgs.ts/app/diy', '../../..', 'apps', 'diy2'));
+        expect(dev).toBe(resolve('/repo/pkgs.ts/app/diy', '../../..', 'apps', 'diy'));
     });
 
-    it('server / web 产物路径与 diy2 的 build/prod 约定一致', () => {
-        const dir = '/x/diy2';
-        expect(serverEntryOf(dir)).toBe(join('/x/diy2', 'build/prod/server/index.mjs'));
-        expect(webDirOf(dir)).toBe(join('/x/diy2', 'build/prod/web'));
+    it('server / web 产物路径与 diy 的 build/prod 约定一致', () => {
+        const dir = '/x/diy';
+        expect(serverEntryOf(dir)).toBe(join('/x/diy', 'build/prod/server/index.mjs'));
+        expect(webDirOf(dir)).toBe(join('/x/diy', 'build/prod/web'));
     });
 
     it('server argv 固定 production + prod，其余配置原样转', () => {

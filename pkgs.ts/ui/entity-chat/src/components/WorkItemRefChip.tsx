@@ -14,7 +14,7 @@ import * as React from 'react';
 import { mentionLabelOf } from '@diy-agent/chat-core';
 
 import { locateWorkItem } from '../workItemLocate';
-import { diy2 } from '../store';
+import { diy } from '../store';
 import { useSelectedChat } from '../store';
 import { batchIdOfWorkItem, ensureBatchesLoaded } from './CiteChip';
 import { workItemStatusMeta } from './workItemStatus';
@@ -52,7 +52,7 @@ export function WorkItemRefChip({
 
     const load = (): void => {
         if (detail !== null || failed || chat === undefined) return;
-        void diy2.workItems
+        void diy.workItems
             .get(chat.id, workItemId)
             .then((view) => {
                 const need = view.need;

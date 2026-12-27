@@ -5,7 +5,7 @@ updated: 2026-12-15
 
 ## when
 
-**什么时候用它**：要给 diy2 挂一个「一直该在跑」的外部进程（崩溃收集 Bugsink、将来的 Langfuse / VictoriaMetrics 之类），或者有人问「这个东西是谁起的、端口被谁占着、为什么没起来」。
+**什么时候用它**：要给 diy 挂一个「一直该在跑」的外部进程（崩溃收集 Bugsink、将来的 Langfuse / VictoriaMetrics 之类），或者有人问「这个东西是谁起的、端口被谁占着、为什么没起来」。
 
 判据很简单：**它的寿命比实例长**（dev 关掉它还得收东西）→ 它就应该是受管服务，而不是 `nohup` 一下写进某人的 shell 历史。
 
@@ -18,9 +18,9 @@ updated: 2026-12-15
 ```json
 {
     "desc": "崩溃收集（Sentry 兼容）",
-    "command": "${DIY2_SERVICE_DIR}/venv/bin/python",
+    "command": "${DIY_SERVICE_DIR}/venv/bin/python",
     "args": ["-m", "bugsink", "--port", "8765"],
-    "cwd": "${DIY2_SERVICE_DIR}",
+    "cwd": "${DIY_SERVICE_DIR}",
     "port": 8765,
     "path": "/",
     "autoStart": true,
@@ -30,7 +30,7 @@ updated: 2026-12-15
 }
 ```
 
-- `command` / `args` / `cwd` / `env` 里可用占位：`${DIY2_DEVICE_HOME}`（= `~/.diy`）、`${DIY2_SERVICE_DIR}`（= 这个服务的目录）、`${DIY2_SERVICE_NAME}`
+- `command` / `args` / `cwd` / `env` 里可用占位：`${DIY_DEVICE_HOME}`（= `~/.diy`）、`${DIY_SERVICE_DIR}`（= 这个服务的目录）、`${DIY_SERVICE_NAME}`
 - `port`：null = 不占端口（只能靠 pid 判活）；`path`：HTTP 健康路径，`2xx/3xx` 算健康；空串 = 只看 TCP 通不通
 - `autoStart` 缺省 **true**（dev / lab / 生产起来就拉），`stopWithApp` 缺省 **false**（守护进程不随实例死）
 - `dsn`（可选）：这个服务**自带的 DSN**（Bugsink 的 Sentry DSN）。服务 `running` 时 `/api/info` 的 `monitor` 字段就取它 —— 于是「dev 开、崩溃监控开」不需要任何人导出环境变量；显式 `DIY_SENTRY_DSN` 仍然优先。服务没跑就**不发** DSN（不假装能上报）
@@ -60,7 +60,7 @@ diy service logs <name> [--lines 40]
 
 ## caveats
 
-- **不起的两种情形**：`env === 'test'`（单测不去碰真机的端口与服务）、`DIY2_SERVICES=off`（临时关）
+- **不起的两种情形**：`env === 'test'`（单测不去碰真机的端口与服务）、`DIY_SERVICES=off`（临时关）
 - 找不到 `lsof`（精简 PATH）时，占用者信息会缺 pid —— 只影响提示，不影响启停
 - 自动拉起**不 await**：它慢不该把实例的可用时间往后推；进展看 boot 日志的 `外部服务 ... → running :<port>` 与 `<服务目录>/run/service.log`
 - 登记里写相对路径没有意义（`cwd` 缺省 = 服务目录），数据请落在 `cwd` 下或 `~/.diy/monitor/...`
@@ -71,11 +71,11 @@ diy service logs <name> [--lines 40]
 **2026-12-15 已把它的管理搬去 dev 项目**（#101）：dev 启动即拉起 / 自愈 / 看护它
 （`~/git/diy/dev` 的 `pkgs/dev-core/src/bugsink.ts` + `./sha.sh bugsink`，说明见 `dev/docs/bugsink.md`）。
 
-- diy2 这边**不再**拉起、巡检、自愈它：`~/.diy/services/bugsink/service.json` 的 `autoStart` 已置 `false`，
+- diy 这边**不再**拉起、巡检、自愈它：`~/.diy/services/bugsink/service.json` 的 `autoStart` 已置 `false`，
   这份登记只留着两件事：`dsn` 字段（服务在跑时 `/api/info` 的 `monitor` 取这一份 → 前端上报）
   和端口 / 健康路径（判断「它在跑没有」）。
 - 安装目录不变：`~/.diy/monitor/bugsink/{venv,app}`（app 里 `db.sqlite3` 是数据，别删）。
-  面板 http://127.0.0.1:8765/ （admin / `diy2-bugsink`），项目 `diy-app`。
+  面板 http://127.0.0.1:8765/ （admin / `diy-bugsink`），项目 `diy-app`。
 - 重建步骤也以 `dev/docs/bugsink.md` 为准（venv 用本机 python3 建；别再写死 mise 路径——
   那个解释器被换掉后 venv 软链悬空，会把「受管服务连续崩溃」刷成天文数字）。
 

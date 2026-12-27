@@ -7,8 +7,8 @@
 // 判据：不是「所有 workspace 包」，而是**做过 npm 分发准备**的那些（有 build-artifact /
 // dist 发行形态），其余包只 `private: true` 留在仓内。
 //
-// 2026-12-22（批 26）：quant 脱离本地 diy 软链 + 全局 `diy2` 安装 —— 把 quant 与
-// app-diy2 的 @diy-agent/* 依赖闭包全部补齐发行形态并列入本清单（43 个包）。
+// 2026-12-22（批 26）：quant 脱离本地 diy 软链 + 全局 `diy` 安装 —— 把 quant 与
+// app-diy 的 @diy-agent/* 依赖闭包全部补齐发行形态并列入本清单（43 个包）。
 export const PUBLISH_TARGETS = [
     'pkgs.ts/agent/agent',
     'pkgs.ts/agent/agent-client',
@@ -59,7 +59,7 @@ export const PUBLISH_TARGETS = [
 
 // 应用（app）发布目标：产物形态与能力包不同（build/prod + bin/），走 scripts/npm-publish-app.mjs。
 // 同样只此一份：release dev 等工具从这里取，别在别处硬编码包名。
-export const PUBLISH_APPS = ['apps/diy2', 'pkgs.ts/app/diy'];
+export const PUBLISH_APPS = ['apps/diy', 'pkgs.ts/app/diy'];
 
 // `node scripts/publish-targets.mjs` ⇒ 一行一个（给 bash 的 mapfile 用）；`--apps` ⇒ 应用目标
 if (process.argv[1] && process.argv[1].endsWith('publish-targets.mjs')) {

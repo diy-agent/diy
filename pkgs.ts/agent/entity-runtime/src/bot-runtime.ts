@@ -248,7 +248,7 @@ export interface BotRuntimeDeps {
     /** 2026-12-14（#73）：核心逻辑只要 `CoreStore`（31 个方法）—— 域相关的用不上，也不该用（u11 起是异步门面） */
     store: AsyncCoreStore;
     /**
-     * 工具装配：由装配方提供（apps/diy2 传 `buildChatTools`）。**核心不 import tools 的实现**
+     * 工具装配：由装配方提供（apps/diy 传 `buildChatTools`）。**核心不 import tools 的实现**
      * —— 要把「具体有哪些工具」换成另一套（stub / 别的产品），只换这个函数。
      * 不传 = 这个房间没有工具（纯对话）。
      */
@@ -287,7 +287,7 @@ export interface BotRuntimeDeps {
      */
     skillsRoot?: string;
     /**
-     * 应用数据根（diy2 = 实例 home）：`<home>/AGENTS.md` 进规则链首。
+     * 应用数据根（diy = 实例 home）：`<home>/AGENTS.md` 进规则链首。
      * 不传 = 没有应用级规范（测试 / 无 app 宿主）。
      */
     home?: string;
@@ -298,7 +298,7 @@ export interface BotRuntimeDeps {
      * worker / 子进程），房间只负责「把它包成工具」，不该决定它在哪个进程跑。
      *
      * **为什么是函数不是值**：deps 是构造 actor 时的快照，而房间 actor 通常先于
-     * 「进程内 RPC client」就绪（`seed()` 重读存量房间时，`bindDiy2Api` 还没跑）——
+     * 「进程内 RPC client」就绪（`seed()` 重读存量房间时，`bindDiyApi` 还没跑）——
      * 传值的话，重启前就存在的房间永远拿不到 `run_code`（实测：bot 手里根本没这个工具）。
      * 取值的时机跟着 `toolsFor` 走（第一次跑 turn），那时 client 已经在了。
      *
@@ -327,7 +327,7 @@ export interface BotRuntimeDeps {
     maxSteps?: number;
     /**
      * 额外停止条件（装配方注入；原样透传给 `runAgent`）。核心不认识哪个工具会结束本轮：
-     * 比如 step_next 的受理判据（工具名 + ok 形状）归 chat-tools，由装配根（apps/diy2）接线。
+     * 比如 step_next 的受理判据（工具名 + ok 形状）归 chat-tools，由装配根（apps/diy）接线。
      */
     stopWhen?: RunStopWhen;
     /** shell 超时（组合根传 DEFAULT_BASH_TIMEOUT_MS） */
@@ -339,7 +339,7 @@ export interface BotRuntimeDeps {
      * 包在最底层 fetch 外面的装饰器（缺省不装）—— dev 的故障注入用的唯一入口。
      *
      * 为什么这条链要从宿主一路透传到 `modelOf`：故障必须落在**真的 fetch** 上才对，
-     * 而 diy2 里唯一能既看见请求、又不碰业务代码的位置就是那里（详见 providers.ts 的同名参数）。
+     * 而 diy 里唯一能既看见请求、又不碰业务代码的位置就是那里（详见 providers.ts 的同名参数）。
      */
     decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
     /** 原始请求体落盘（u49）：宿主注入，缺省不记 */
@@ -441,7 +441,7 @@ export function chatToolsHint(input: {
     a2uiMode?: A2uiMode;
 }): Record<string, string> {
     const out: Record<string, string> = {};
-    // 任务房间才有账本树。三处提醒的开关在 `workItems-remind.ts`（实验用 `DIY2_WORKITEMS_REMIND`
+    // 任务房间才有账本树。三处提醒的开关在 `workItems-remind.ts`（实验用 `DIY_WORKITEMS_REMIND`
     // 或 `<home>/workItems-remind.txt` 换档）：这里只放 A 档（常驻提示词）那一段。
     const workItemHint = input.chatType === 'task' ? promptReminder(input.remindMode).trim() : '';
     if (workItemHint !== '') out['workItems'] = workItemHint;
@@ -719,7 +719,7 @@ export class BotRuntime {
      *
      * 没有开着的轮时**一次查询就走**（不读 items）—— 正常重启不该为此付 ensureInit 的钱。
      *
-     * ⚠️ 只有「**不会续跑**的开轮」才算中断。diy2 的恢复会按原 turn 号重放还挂在
+     * ⚠️ 只有「**不会续跑**的开轮」才算中断。diy 的恢复会按原 turn 号重放还挂在
      * `queued` / `delivering` 的投递（见 `recover()`），那一轮马上就会重新 `turn.start` ——
      * 对它报「没跑完」会落成一条与紧随其后的续跑内容自相矛盾的事实；更要紧的是续跑完成
      * **不产条目**，于是这条 notice 永远是那一轮的最后一条轮级事实，bot 被永久误标成中断。
@@ -2622,7 +2622,7 @@ export class BotRuntime {
             },
             // 项目目录 / 专属目录（##213/214）：任务房取自己快照好的 data
             dirs: dirsOfChat({ spec: this.deps.spec }),
-            // code API 清单（api 单元）：来自 codeHost 的契约清单（`apiHelpOf(diy2Api)`）——
+            // code API 清单（api 单元）：来自 codeHost 的契约清单（`apiHelpOf(diyApi)`）——
             // 与 run_code 里的 `apiHelp()` 同一份，契约一变自动跟（不写死方法名）
             ...(this.deps.code === undefined ? {} : { apiHelp: () => this.deps.code?.(bot.id)?.apiHelp }),
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),

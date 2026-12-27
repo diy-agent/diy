@@ -15,7 +15,7 @@ afterEach(() => {
 
 describe('openDb —— 唯一开库口', () => {
     it('读写连接：默认 busy_timeout 5000 + WAL；读写正常', () => {
-        dir = mkdtempSync(join(tmpdir(), 'diy2-sqlite-'));
+        dir = mkdtempSync(join(tmpdir(), 'diy-sqlite-'));
         const file = join(dir, 'x.db');
         const db = openDb(file);
         db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
@@ -27,7 +27,7 @@ describe('openDb —— 唯一开库口', () => {
     });
 
     it('只读连接：SQLite 拒写；busy_timeout 也设（不再缺省 0）', () => {
-        dir = mkdtempSync(join(tmpdir(), 'diy2-sqlite-ro-'));
+        dir = mkdtempSync(join(tmpdir(), 'diy-sqlite-ro-'));
         const file = join(dir, 'x.db');
         const w = openDb(file);
         w.exec('CREATE TABLE t (id INTEGER PRIMARY KEY)');

@@ -1,0 +1,38 @@
+{
+    "name": "@diy-agent/diy-cli",
+    "version": "0.0.2",
+    "private": true,
+    "description": "diy 命令行（`diy` 全局命令）：web/stop/ops/traces/facts/sessions/usage/runs/services 各域的实现",
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@diy-agent/diy-maintenance": "*",
+        "@diy-agent/diy-observability": "*",
+        "@diy-agent/diy-runtime": "*",
+        "@diy-agent/diy-storage": "*",
+        "@diy-agent/entity-runtime": "*",
+        "@diy-agent/kb": "*",
+        "@diy-agent/model-catalog": "*",
+        "@diy-agent/os": "*",
+        "@diy-agent/protocol": "*",
+        "@diy-agent/rpc": "*",
+        "@diy-agent/sqlite": "*",
+        "@diy-agent/time": "*",
+        "zod": "^4.4.3"
+    },
+    "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

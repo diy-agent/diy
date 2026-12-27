@@ -22,7 +22,7 @@ export function setLocator(fn: ((target: LocateTarget) => boolean) | undefined):
     locator = fn;
 }
 
-export const LOCATE_WORKITEM_EVENT = 'diy2:locate-workitem';
+export const LOCATE_WORKITEM_EVENT = 'diy:locate-workitem';
 
 /** 请界面把某条WorkItem滚到可见处并闪一下 */
 export function locateWorkItem(workItemId: string): void {
@@ -42,8 +42,8 @@ export function onLocateWorkItem(handler: (workItemId: string) => void): () => v
     return () => window.removeEventListener(LOCATE_WORKITEM_EVENT, listener);
 }
 
-export const LOCATE_TASK_EVENT = 'diy2:locate-task';
-export const LOCATE_BATCH_EVENT = 'diy2:locate-batch';
+export const LOCATE_TASK_EVENT = 'diy:locate-task';
+export const LOCATE_BATCH_EVENT = 'diy:locate-batch';
 
 /** 请侧栏把某个任务号的那一行滚到可见处并闪一下（不改当前页面） */
 export function locateTask(number: string): void {

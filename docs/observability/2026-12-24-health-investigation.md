@@ -1,6 +1,6 @@
 # 2026-12-24 生产健康体检 bad/warn 项调查
 
-> 状态：**候选**（调查结论 + 当次已落地的修复；数据读数为 2026-12-24 12:30–12:50 的 `/api/health`、`~/.diy/log/app/2026-12-24.log`、`~/.diy/diy2.db`、`~/.diy/log/profile/*.cpuprofile`）
+> 状态：**候选**（调查结论 + 当次已落地的修复；数据读数为 2026-12-24 12:30–12:50 的 `/api/health`、`~/.diy/log/app/2026-12-24.log`、`~/.diy/diy.db`、`~/.diy/log/profile/*.cpuprofile`）
 > 来源：release 任务（#180）转发上线体检：`diy ops health` → verdict bad
 
 ## 1. 逐项结论
@@ -8,12 +8,12 @@
 | 体检项 | 结论 | 依据 | 处置 |
 |---|---|---|---|
 | `lag` bad（1.0s~3.84s；更早 245.65s / 均值 24.74s） | **单位错（主因）+ 自伤 + 外部负载** | `app.ts` 把 loop-lag 的**毫秒**快照传给按**秒**判定的 `healthOf`：245.65ms 被印成「245.65s」、阈值按 0.5（>0.5ms 恒 bad）；实际那三次是 245.65ms / 3.84ms / 1.00ms（毫秒级，健康） | 输入字段改名 `lagMs` + 内部换算（**已在主线 #1261 合入**；本批 rebase 后采用其方案）；另修下面两件真问题 |
-| 真 lag：30 秒一次的 0.5–1.7s 卡顿 | **真问题（监控自己）** | 凌晨 01–04 点每小时 40~52 次 `lag>=500ms`，间隔严丝合缝 30s；保存的 `.cpuprofile` 热点是 `node:inspector` 的 `post`（1038~1430ms/窗口）—— `profile-watch` 每 30s 轮转 `Profiler.start/stop` 阻塞主线程 | CPU profile 常开改为**默认关**，`DIY2_CPU_PROFILE=1` 才开（已改） |
+| 真 lag：30 秒一次的 0.5–1.7s 卡顿 | **真问题（监控自己）** | 凌晨 01–04 点每小时 40~52 次 `lag>=500ms`，间隔严丝合缝 30s；保存的 `.cpuprofile` 热点是 `node:inspector` 的 `post`（1038~1430ms/窗口）—— `profile-watch` 每 30s 轮转 `Profiler.start/stop` 阻塞主线程 | CPU profile 常开改为**默认关**，`DIY_CPU_PROFILE=1` 才开（已改） |
 | 真 lag：巨值（1795s / 692s / 558s） | **噪音（macOS 睡眠）** | `pmset -g log` 睡眠时长与 `lagMs=` 逐秒对上，cpuRatio=0% | `loop-lag` 判 `suspend` 不计入窗口（已改） |
 | `maintenance` bad：`content-store-evict` 25s | **真问题** | `sweepBlobs` 串行 `stat` 18.5 万个 blob（184,101 个 < 10KB）；即使「无需淘汰」也要扫完 | 挪进 `maintenance-worker` 子进程 + stat 并发 16（已改） |
 | `db` bad：3011MB | **真问题（历史数据 + FTS）**，不是过程数据泄漏 | `chat_entries` 886MB、`agent_session_messages` 720MB；FTS5 trigram 合计 ~1.37GB；`search_text` 冗余 ~289MB；`freelist` 仅 1.2MB | 见 §4 可执行方案（未擅自删数据） |
 | `request` warn：458MB | **口径错位（旧格式遗留）** | `log/request/2026-12-12.jsonl.zst` 是换正文仓前的旧文件，之后不再写入；新正文仓在 `content/`（~1.5GB），按 `maintenance.json` 的 `maxGB=30` 管 | 改 `keepDays` 或手动删旧文件（见 §4）；不自动删 |
-| `llm_wait` warn 15.9s/55s | **外部** | `diy2.llm.request` 上游模型耗时（provider 返回慢） | 无需处理 |
+| `llm_wait` warn 15.9s/55s | **外部** | `diy.llm.request` 上游模型耗时（provider 返回慢） | 无需处理 |
 | boot warn：Langfuse 403 挂起 + spool 199 批 | **外部账号配额**，熔断生效 | `Ingestion suspended: Usage threshold exceeded`；`export-guard` 已 permanent 挂起、不再写 spool；199 批 844KB 冻结 | 升级套餐，或撤掉 `~/.diy/langfuse.json` / `LANGFUSE_*` 停掉这条出口 |
 | boot warn：迁移 drift 18 条 | **噪音（历史迁移的兼容性修改）** | 已迁 142/142；18 条都是跑过之后为「老迁移在新 schema 下不报错 / 全局改名」改的（如 029 加 `columns().has` 守卫、`roomId`→`chatId`、flow 删除） | 不重放、不改库；保持提示即可（动了要新开迁移） |
 
@@ -31,15 +31,15 @@
 
 ### 2.2 修完单位后仍要处理的真实卡顿
 
-今天 `[diy2:lag]` 日志 229 条（非 sleep）：
+今天 `[diy:lag]` 日志 229 条（非 sleep）：
 
 1. **`profile-watch` 自伤（主因）**：凌晨安静时段 01–04 点每小时 40~52 条，`lagMs` 0.6~1.7s，**间隔几乎精确 30s**。
-   - 同期 `[diy2:profile]` 日志与落盘 profile 时间也踩在 30s 节拍上；
+   - 同期 `[diy:profile]` 日志与落盘 profile 时间也踩在 30s 节拍上；
    - 解析 `.cpuprofile`：00:17 / 02:09 / 02:11 / 03:33 / 03:39 / 03:54 / 04:03 / 04:33 / 05:04 每份窗口里都有一笔 `post@node:inspector` 的 500~1430ms 自耗时，调用链 = `rotate ← sessionPost ← Session.post`；
    - 即 `startCpuProfileWatch` 每 30s 的 `Profiler.stop()/start()` 在真机进程里阻塞主线程 ~1s（隔离小进程实测只要 4~20ms，原因待查；现象与生产 profile 一致）。
-   - 处置：装配层默认**关闭** CPU profile watch，排障时 `DIY2_CPU_PROFILE=1` 临时开。
+   - 处置：装配层默认**关闭** CPU profile watch，排障时 `DIY_CPU_PROFILE=1` 临时开。
 2. **系统睡眠（噪音）**：10:43→10:55、10:56→11:05、08:56→09:26 的睡眠被醒来第一跳记成 691872ms / 557874ms / 1795306ms，cpuRatio≈0%。
-   - 修法：`loop-lag` 新增 `suspendMs`（默认 60s）+ CPU 占比 < 5% ⇒ 记 `[diy2:suspend]`、丢弃睡眠前半窗，不进 max/mean/`systemBusy()`。
+   - 修法：`loop-lag` 新增 `suspendMs`（默认 60s）+ CPU 占比 < 5% ⇒ 记 `[diy:suspend]`、丢弃睡眠前半窗，不进 max/mean/`systemBusy()`。
 3. **整机负载（外部）**：07–08 / 12 点的 0.5–3s 尖峰与 `load1` 5–166 同现（同机 Chrome / 富途 / VS Code 等；8 核），cpuRatio 多为 10–40%（饥饿型）；少数 cpuRatio≥50% 的见 profile（如 07:27 spawn 647ms）。这一部分不是本进程能消掉的；`health` 的 hint 已指向 load / 同步 IO。
    - 另外调查期间的 `sqlite3 dbstat`（读 3GB 库 50s）也会把同机 IO 打起来，读数时要排除自己造成的干扰。
 
@@ -55,7 +55,7 @@
 
 ## 4. 数据体积（db 3.0GB / request 458MB）
 
-**DB 分表**（`dbstat`，总计 ~3.0GB；`sqlite3 -readonly ~/.diy/diy2.db`）：
+**DB 分表**（`dbstat`，总计 ~3.0GB；`sqlite3 -readonly ~/.diy/diy.db`）：
 
 | 对象 | 大小 | 说明 |
 |---|---|---|
@@ -67,7 +67,7 @@
 
 - 增长拐点是 **12-20 的 `history-index`（迁移 128–130）**：给三张表加 `search_text` + FTS5 trigram，
   并回填 35 万行（`agent_history_index_state` 三个 source 都已 indexed）。FTS 索引本身 + 冗余 content + search_text 合计 ~1.6GB。
-- 库文件之外还有一次性备份：`diy2.db.bak-roomvocab-20261215-123438`（455MB）、`backup/diy2-before-078-2158.db`（299MB）、
+- 库文件之外还有一次性备份：`diy.db.bak-roomvocab-20261215-123438`（455MB）、`backup/diy-before-078-2158.db`（299MB）、
   `sessions.bak-roomvocab-...`（67MB）—— 健康报告的 footprint 不算它们。
 - **可执行方案（按代价从低到高）**：
   1. **确认保留期**：`~/.diy/maintenance.json` 现在是 `archiveIdleDays=90 / toolKeepDays=90`（缺省是 30）。

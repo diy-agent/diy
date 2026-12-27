@@ -3,7 +3,7 @@
     "private": true,
     "workspaces": [
         "pkgs.ts/*/*",
-        "apps/diy2",
+        "apps/diy",
         "apps/agent-demo"
     ],
     "devDependencies": {

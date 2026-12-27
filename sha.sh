@@ -245,7 +245,7 @@ _sync_uptodate() {
 
 # ── 同步闸门：入口前置「没 sync 就先 sync」（公开命令；实现见 sha.common.sh::ensure_sync）──
 # 只挂 build/check/test/lab 入口；**sync 自身不挂**（否则递归）。
-# 判据 / 处置策略**不在这里写** —— 包级 sha.sh（apps/diy2）也用同一份实现，
+# 判据 / 处置策略**不在这里写** —— 包级 sha.sh（apps/diy）也用同一份实现，
 # 否则「包级入口能不能自动补」又会两边各说一套（##536）。
 ensure-sync() { ensure_sync; }
 
@@ -301,8 +301,8 @@ _ws_bin_names() {
 # 先删掉本仓会生成的那几个入口（<bin> / <bin>.cmd / <bin>.ps1）再 link，保证可重复执行。
 #
 # link = **安装**（本机全局命令），不是「只建一层软链」：npm 安装的包自带完整 build/prod，
-# 这里链接到源码树也必须先有同一份产物，否则 link 完的 `diy2` 立刻就报「缺 CLI 产物」
-# （2026-11-29 现场：根 clean 后 build 缺省只编 pkgs → 全局 diy2 失效）。
+# 这里链接到源码树也必须先有同一份产物，否则 link 完的 `diy` 立刻就报「缺 CLI 产物」
+# （2026-11-29 现场：根 clean 后 build 缺省只编 pkgs → 全局 diy 失效）。
 # 所以先 `build prod`（增量，热态几秒），再链 —— 概念上「装完即可用」。
 link() {
   local bindir name
@@ -561,7 +561,7 @@ _check_full_body() {
   # 本机 git 状态（##534）：hooksPath 是否还有效（坏路径会让钩子**静默**全部失效）+ local main
   # vs origin/main 漂移。**只告警不失败** —— 实现见 scripts/check-git-state.sh
     "bash scripts/check-git-state.sh"
-  # 原子写护栏：落盘目录（diy2/server、facts）里整文件覆盖写必须走 writeFileAtomic（实现见 scripts/check-atomic-write.sh，详见 ##383(整文件覆盖写加固)）
+  # 原子写护栏：落盘目录（diy/server、facts）里整文件覆盖写必须走 writeFileAtomic（实现见 scripts/check-atomic-write.sh，详见 ##383(整文件覆盖写加固)）
     "bash scripts/check-atomic-write.sh"
   # vi.mock 禁令护栏（##402）：test-unit 跑 `--no-isolate`，vi.mock 改全局模块表会**静默失效**
   #（实现见 scripts/check-no-vi-mock.sh；替代写法 = 注入 / 手写假对象 / server.deps.inline alias）
@@ -687,7 +687,7 @@ doc-stats() {
 
 sha.def "migrate" --desc "迁移工具：checksums（重算指纹）/ verify（prod 副本演练）；不带参数打用法"
 sha.def "migrate.checksums" --desc "重算迁移指纹表（改 / 加迁移后跑；不跑 check-migration-checksums 会红）"
-sha.def "migrate.verify" --desc "拿生产库副本跑一遍完整迁移（缺省 ~/.diy2；可透传 --home / --db / --keep）"
+sha.def "migrate.verify" --desc "拿生产库副本跑一遍完整迁移（缺省 ~/.diy；可透传 --home / --db / --keep）"
 
 # 迁移的两条人肉入口（= scripts/gen-migration-checksums.mjs / scripts/verify-migration-prod.mts）：
 # 人只记 `./sha.sh migrate checksums` / `./sha.sh migrate verify`，缺省参数即可跑。
@@ -695,7 +695,7 @@ migrate() {
   cat >&2 <<'EOF'
 用法：./sha.sh migrate <子命令>
   checksums   重算迁移指纹表（改了 pkgs.ts/core/migration/src/NNN-*.ts 后跑）
-  verify      拿生产库副本跑一遍完整迁移（缺省 ~/.diy2；可加 --home / --db / --keep）
+  verify      拿生产库副本跑一遍完整迁移（缺省 ~/.diy；可加 --home / --db / --keep）
 EOF
   return 2
 }
@@ -747,10 +747,10 @@ _ws_report() {
 
 # 每包内并行几个 worker（默认 min(4, CPU 核数)；`DIY_TEST_WORKERS=1` 回到全串行）
 # 2026-12-20（批 139 u5）：包内改**有界并行**（隔离保持；包与包之间仍串行）。
-#   · 没加 --no-isolate：entity-runtime 的 trace 全局态、diy2 的集成用例会跨文件串台
+#   · 没加 --no-isolate：entity-runtime 的 trace 全局态、diy 的集成用例会跨文件串台
 #     （2026-12-20 实测 --no-isolate 分别红 29 条 / 14 条）。
 #   · 2026-12-09 记的「并发跑偶发超时」是无界并发；有界 4 + 隔离实测（8 核 macOS）：
-#     entity-runtime 346→146s、apps/diy2 176→72s、entity-chat 197→40s；
+#     entity-runtime 346→146s、apps/diy 176→72s、entity-chat 197→40s；
 #   · 时序敏感的固定 sleep 用例已改轮询（entity-runtime watch-cache.test.ts）。
 _test_workers() {
     local n="${DIY_TEST_WORKERS:-}"
@@ -793,9 +793,9 @@ _ws_vitest() {
 }
 
 # 2026-12-01：拆成父子命令（用户裁：all / unit / pkg / related / e2e；无参只打印组列表）。
-#   ./sha.sh test all        全仓：pkgs.ts + apps/diy2 全部 vitest
+#   ./sha.sh test all        全仓：pkgs.ts + apps/diy 全部 vitest
 #   ./sha.sh test unit       只跑单测（与 all 同口径；老的 `test-unit` 命令保留为别名）
-#   ./sha.sh test pkg <名>   只跑匹配的 workspace（如 diy2 / entity-chat / rpc）
+#   ./sha.sh test pkg <名>   只跑匹配的 workspace（如 diy / entity-chat / rpc）
 #   ./sha.sh test related .. 只跑导入链上受影响的测试（判据在 scripts/related-tests.mjs）
 sha.def "test" --desc "跑测试：按组跑（all / unit / pkg / related）；不带参数列出组
 **只认这里列出的组，不接 vitest 自己的参数**：本命令按包逐个起 vitest，
@@ -803,7 +803,7 @@ sha.def "test" --desc "跑测试：按组跑（all / unit / pkg / related）；�
 （直接跑 vitest 时也建议 --maxWorkers<=4（隔离保持）；别无界并发，见下。）"
 sha.def "test.all" \
   --opt "--fail-fast:bool:第一个包失败就停（不再跑后面的）" \
-  --desc "全仓：pkgs.ts + apps/diy2 全部 vitest
+  --desc "全仓：pkgs.ts + apps/diy 全部 vitest
 **每包有界并行、包之间串行**：每包 --maxWorkers=min(4, CPU 核)（隔离保持），
 包与包仍逐个跑。无界并发曾把真实 IO / 定时器时序挤成偶发超时（2026-12-09 实测）；
 要回到全串行：DIY_TEST_WORKERS=1 ./sha.sh test unit。"
@@ -811,7 +811,7 @@ sha.def "test.unit" \
   --opt "--fail-fast:bool:第一个包失败就停（不再跑后面的）" \
   --desc "只跑单测（同 all 口径；test-unit 是它的别名）"
 sha.def "test.pkg" \
-  --arg "NAME:workspace 路径片段（如 diy2 / entity-chat / rpc）" \
+  --arg "NAME:workspace 路径片段（如 diy / entity-chat / rpc）" \
   --desc "只跑匹配的 workspace 的 vitest（同样有界并行）
 比 test all 快，用于盯一个包；口径与 all 一致，不会得出「单跑绿、all 红」的错觉。"
 sha.def "test.related" \
@@ -822,9 +822,9 @@ sha.def "test.related" \
 _test_usage() {
   cat >&2 <<'EOF'
 用法：./sha.sh test <组>
-  all      全仓：pkgs.ts + apps/diy2 全部 vitest
+  all      全仓：pkgs.ts + apps/diy 全部 vitest
   unit     只跑单测（同 all 口径；test-unit 是它的别名）
-  pkg <名> 只跑匹配的 workspace（如 diy2 / entity-chat / rpc）
+  pkg <名> 只跑匹配的 workspace（如 diy / entity-chat / rpc）
   related  只跑导入链上受影响的测试（后面可跟文件；缺省按 git 改动推）
 
 ⚠️ 两条容易踩的：
@@ -1005,8 +1005,8 @@ build() {
     #    都从 dist 解析，缺了就红一片 —— ##453 方案 B 的代价）。这一步永远跑。
     build-pkgs
     # ② 产物有两档，用**目标词**分开，不再靠人记「build 缺省到底建不建 app」：
-    #    · dev / pkgs —— 开发前置，快；diy2 用 `./sha.sh dev` 跑源码（vite HMR），不需要产物
-    #    · prod / apps —— 生产完整产物，与用户安装同构（diy2 = build/prod/{web,server,cli}）
+    #    · dev / pkgs —— 开发前置，快；diy 用 `./sha.sh dev` 跑源码（vite HMR），不需要产物
+    #    · prod / apps —— 生产完整产物，与用户安装同构（diy = build/prod/{web,server,cli}）
     #    · <app 名> —— 只建那一个 app（调它的 sha.sh build）
     local target="${TARGET:-}"
     case "$target" in
@@ -1038,7 +1038,7 @@ build() {
 # 为什么需要一个**根** dist：发布物不止「编译一下」——
 #   ① 生成物（假日表 / 主题 CSS …）必须先重算，否则打进去的是旧数据；
 #   ② 能力包 dist 必须先编（apps 的 build 读 pkgs 的 dist）；
-#   ③ 各 app 的打包姿势可能不同（diy2 是 build/prod；那份 electron-builder 已随 diy-app 删除）。
+#   ③ 各 app 的打包姿势可能不同（diy 是 build/prod；那份 electron-builder 已随 diy-app 删除）。
 # 这些步骤靠人记一定会漏；机器发现（哪个 workspace 声明了 gen() / dist() 就跑哪个）不会。
 #
 # 用法：./sha.sh dist [--app <name>] [--skip-gen] [-- <app dist 参数>]
@@ -1176,12 +1176,12 @@ publish() {
   done
 }
 
-sha.def "publish.app" --desc "发一个 app 到 npm（缺省 diy2；可加 --app <name>（apps/<name> 或 pkgs.ts/app/<name>）/ --prepare-only / --dry-run）"
+sha.def "publish.app" --desc "发一个 app 到 npm（缺省 diy；可加 --app <name>（apps/<name> 或 pkgs.ts/app/<name>）/ --prepare-only / --dry-run）"
 
 # app 发布 = scripts/npm-publish-app.mjs（能力包走上面的 publish 清单，apps 不在清单里）。
 # 在这里收成 `./sha.sh publish app [--app <name>] …`，人不用再去记脚本路径。
 publish.app() {
-  local app_name="diy2"
+  local app_name="diy"
   local -a rest=()
   while (($#)); do
     case "$1" in
@@ -1191,7 +1191,7 @@ publish.app() {
       *) rest+=("$1"); shift ;;
     esac
   done
-  # app 可能在 apps/<name>（diy2）或 pkgs.ts/app/<name>（Electron 薄壳 diy）
+  # app 可能在 apps/<name>（diy）或 pkgs.ts/app/<name>（Electron 薄壳 diy）
   local app_dir=""
   for cand in "apps/$app_name" "pkgs.ts/app/$app_name"; do
     if [[ -d "$cand" ]]; then app_dir="$cand"; break; fi
@@ -1209,9 +1209,9 @@ github-actions-cicd()    {
 }
 
 # lab：HMR 开发实例（人看效果 / agent 实验都用它），数据根 run/<app>/lab，与 test/staging 隔离。
-# lab [--app <name>]：缺省起 diy2；其它 app 走 apps/<name>/sha.sh lab
+# lab [--app <name>]：缺省起 diy；其它 app 走 apps/<name>/sha.sh lab
 lab()     {
-    local app_name="diy2"
+    local app_name="diy"
     while (($#)); do
         case "$1" in
             --app) [[ -n "${2:-}" ]] || { echo "${error}用法：./sha.sh lab --app <name>（可用：$(_apps_list)）${reset}" >&2; exit 2; }
@@ -1228,13 +1228,13 @@ lab()     {
     echo "${error}✗ 没有这个 app：${app_name}（可用：$(_apps_list)）${reset}" >&2
     exit 2
 }
-# seed：把**示例容器**种进开发数据根（diy2 的 lab）。
+# seed：把**示例容器**种进开发数据根（diy 的 lab）。
 #
 # 为什么它在这里而不在应用启动路径（2026-11-29 用户裁）：示例 / 测试数据进 core 代码的后果是
-# 「删不掉的房间」—— diy2 的 seed() 曾无条件把 proj:diy / proj:cops / task:t-001 写回去。
-# 示例只应该是**开发材料**：显式跑一条命令才出现。实现见 apps/diy2/sha.sh::seed。
+# 「删不掉的房间」—— diy 的 seed() 曾无条件把 proj:diy / proj:cops / task:t-001 写回去。
+# 示例只应该是**开发材料**：显式跑一条命令才出现。实现见 apps/diy/sha.sh::seed。
 seed() {
-  local app_name="diy2"
+  local app_name="diy"
   local -a rest=()
   while (($#)); do
     case "$1" in
@@ -1255,7 +1255,7 @@ seed() {
 # apps/ 下可起的 app 名（给 --app 的报错与提示用）
 _apps_list() { for d in apps/*/; do [[ -f "$d/sha.sh" ]] && basename "$d"; done | tr '\n' ' '; }
 # preview：编译后运行（无 watch）的稳定实例 —— 长会话 / 人要持续对话时用它，改码不打断。
-preview() {  ensure-sync; DIY_VARIANT=preview apps/diy2/sha.sh preview "$@"; }
+preview() {  ensure-sync; DIY_VARIANT=preview apps/diy/sha.sh preview "$@"; }
 
 
 ####################################################
@@ -1270,12 +1270,12 @@ sha.def "test-unit" --desc "只跑单测（各 workspace 的 vitest）"
 sha.def "link" --desc "装成本机全局命令：先 build prod（完整产物）再 npm link —— 换 worktree 后想让全局命令指过来时用"
 sha.def "unlink" --desc "撤销 link（npm unlink -g）"
 sha.def "exec" --desc "在每个 workspace 里跑同一条命令（纯批量，不做别的）"
-sha.def "lab" --opt "--app:string=diy2:要起哪个 app（目前只有 diy2）" --desc "起开发实例：缺省 diy2（或进 apps/diy2 跑 ./sha.sh dev）
+sha.def "lab" --opt "--app:string=diy:要起哪个 app（目前只有 diy）" --desc "起开发实例：缺省 diy（或进 apps/diy 跑 ./sha.sh dev）
 ⚠️ 这是个**长时间跑的进程**：别把它接进 head/tail 这类会在拿到头几行后就关管道的命令
 （2026-12-10 实测：./sha.sh dev … 接 head -40，拿到 40 行就关管道 → SIGPIPE 把服务带走，
 看上去像“服务自己崩了”）。要后台起就 > 日志文件 2>&1 &，看日志用 tail。"
-sha.def "seed" --opt "--app:string=diy2:要种哪个 app（目前只有 diy2）" --desc "把示例容器种进开发数据根（diy2 的 lab；幂等）—— 示例数据只住这条，启动路径不种"
-sha.def "preview" --desc "编译后运行 diy2 的稳定实例（无 watch；长会话用它，改码不打断）"
+sha.def "seed" --opt "--app:string=diy:要种哪个 app（目前只有 diy）" --desc "把示例容器种进开发数据根（diy 的 lab；幂等）—— 示例数据只住这条，启动路径不种"
+sha.def "preview" --desc "编译后运行 diy 的稳定实例（无 watch；长会话用它，改码不打断）"
 sha.def "publish" --desc "把可发布包推到 npm（需 NPM_PUBLISH_TOKEN；无 token 时跳过而不报错）"
 sha.def "ci" --desc "本地跑一遍完整流水：clean → test → build prod（生产产物）→ 列产物（会重装依赖，耗时长）"
 sha.def "github-actions-cicd" --desc "GitHub Actions 专用入口：装 playwright 依赖 → ci → publish"
@@ -1286,7 +1286,7 @@ sha.def "vendor.status" --desc "看 vendor/* 的 git 状态（subtree 后就是�
 # app entry script & _root cmd
 ####################################################
 
-# preview（2026-10-23 恢复，##404）：编译后运行的稳定实例，无 watch。见 apps/diy2/sha.sh::preview。
+# preview（2026-10-23 恢复，##404）：编译后运行的稳定实例，无 watch。见 apps/diy/sha.sh::preview。
 
 # ── 帮助：按用途分组（覆盖框架的平铺列表）─────────────────────────────────────
 #

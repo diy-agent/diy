@@ -42,10 +42,10 @@
 
 ## 验证
 
-- 单测：`pkgs.ts/app/diy2-runtime/tests/page-bridge.test.ts`（eval 命令参数 / 能力协商 / 回包归一）、
+- 单测：`pkgs.ts/app/diy-runtime/tests/page-bridge.test.ts`（eval 命令参数 / 能力协商 / 回包归一）、
   `pkgs.ts/ui/agent-ui/tests/page-eval.test.ts`（确认 / 取消 / logs / 预算 / 错误 / 超时）、
-  `apps/diy2/tests/page-api.test.ts`（RPC 接线 / 缺省关 / 会话门控 / apiHelp 过滤）。
+  `apps/diy/tests/page-api.test.ts`（RPC 接线 / 缺省关 / 会话门控 / apiHelp 过滤）。
 - lab 实跑（`http://127.0.0.1:60380`，真浏览器经页面桥）：`snapshot` 拿到真实 a11y 大纲、
-  `callCapability` 调 `diy2.where-am-i` 回真实 URL；`page.eval` 弹确认 → 点确认回 `{answer:42,title}`、
+  `callCapability` 调 `diy.where-am-i` 回真实 URL；`page.eval` 弹确认 → 点确认回 `{answer:42,title}`、
   点取消回 `denied` 且代码未执行、`await` 超时回 `timedOut`、20k 字结果截成 `preview` + `logs`；
   console 零错误；`page.eval 审计` 四行落 lab 日志。

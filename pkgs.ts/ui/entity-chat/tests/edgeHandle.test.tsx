@@ -92,7 +92,7 @@ describe('EdgeHandle', () => {
             button.click();
         });
         expect(onToggle).not.toHaveBeenCalled();
-        const saved = Number(localStorage.getItem('diy2:edge-handle:test-handle'));
+        const saved = Number(localStorage.getItem('diy:edge-handle:test-handle'));
         // usable = 400 - 48 = 352；y = 300 - 24 = 276 → 276/352 ≈ 0.784
         expect(saved).toBeGreaterThan(0.75);
         expect(saved).toBeLessThan(0.81);

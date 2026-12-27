@@ -11,7 +11,7 @@ import { chatMenuItems } from '../src/components/ConversationBar';
 import { DelegationCard } from '../src/components/DelegationCard';
 import type { Chat } from '../src/model';
 import { historyRowsOf } from '../src/model';
-import { actions, setDiy2Client } from '../src/store';
+import { actions, setDiyClient } from '../src/store';
 
 function chat(id: string, type: string, fields: Record<string, unknown> = {}): Chat {
     return { id, type, modelKey: 'm', members: [], name: id, ...fields } as unknown as Chat;
@@ -30,7 +30,7 @@ const chats: Chat[] = [
 ];
 
 beforeEach(async () => {
-    setDiy2Client({
+    setDiyClient({
         chat: { list: async () => chats, bots: async () => [] },
         models: {
             list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),

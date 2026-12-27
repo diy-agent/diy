@@ -1,6 +1,6 @@
 // agent-ui.test.tsx —— React api 包：reducer（纯函数）+ Provider/AgentChat 的静态渲染（SSR）。
 //
-// 钉的判据（不经过 diy2）：
+// 钉的判据（不经过 diy）：
 //   ① 事件归约是纯函数：item upsert / run.started / text.delta / run.finished / state / 未知事件；
 //   ② <AgentProvider initialSnapshot><AgentChat/></AgentProvider> 能静态渲染出时间线与 composer；
 //   ③ 槽位可接管 item 渲染；useAgent 在 Provider 外报错（说清怎么用）。

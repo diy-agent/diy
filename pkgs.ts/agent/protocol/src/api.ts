@@ -1,7 +1,7 @@
 /**
- * api.ts —— diy2 的**完整 RPC 面**（浏览器侧的唯一 API）。
+ * api.ts —— diy 的**完整 RPC 面**（浏览器侧的唯一 API）。
  *
- * 为什么放在 protocol：服务端（apps/diy2）与客户端（chat-transport / entity-chat）
+ * 为什么放在 protocol：服务端（apps/diy）与客户端（chat-transport / entity-chat）
  * 必须拿同一棵树 —— 方法名、入参形状、哪些是流，只有一份定义。protocol 本来就是
  * 两端共用的协议层（纯 TS + zod，无 node / UI 依赖）。
  *
@@ -9,8 +9,8 @@
  * 已有 TS 类型，这里不重复定义一遍 zod（重复就会漂移）；调用方在边界处断言类型。
  * **入参**仍然逐字段校验 —— 那是网络边界，错误必须在这里拦。
  *
- * 挂载：服务端 `server.use({ prefix: 'diy2', api: diy2Api, handlers })`；
- * 客户端 `createTypedClient(binding, diy2Api, { prefix: 'diy2' })`。
+ * 挂载：服务端 `server.use({ prefix: 'diy', api: diyApi, handlers })`；
+ * 客户端 `createTypedClient(binding, diyApi, { prefix: 'diy' })`。
  */
 
 import { RpcSchema } from '@diy-agent/rpc';
@@ -1447,7 +1447,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
  * 每个域的**一句用途**（`vars.api` 域摘要的来源；由 `apiHelpOf({ groupDescOf })` 挂到清单项上）。
  *
  * 与 `METHOD_DESC` 邻居：域级只写「这个域管什么」，不重复方法说明；方法改名不影响它。
- * 键 = `diy2Api` 的一级域（漏写/多写由 `api-domain-desc.test.ts` 钉住）。
+ * 键 = `diyApi` 的一级域（漏写/多写由 `api-domain-desc.test.ts` 钉住）。
  */
 export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     asks: '房间的待答提问：看 / 答 / 撤',
@@ -1456,7 +1456,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
     compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
     flows: '工作流 + 工作规范（全局配置 <home>/flow/）：列 / 存删规范 / 存 flow / 归档 / 恢复默认 / 源码 / 审批挡设置',
-    db: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口）',
+    db: '只读查库：直接 SQL 检索 diy 的 SQLite（没有现成 RPC 时的检索口）',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
     drafts: '输入框草稿：列 / 存 / 删',
     jobs: '后台作业账本：列 / 输出尾巴 / 杀',
@@ -1482,13 +1482,13 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
 };
 
 /**
- * 故障注入（2026-12-21 起 prod 也可用；注入器由 `createDiy2App` 缺省装配）。
+ * 故障注入（2026-12-21 起 prod 也可用；注入器由 `createDiyApp` 缺省装配）。
  *
  * 为什么要进协议层而不是各写一份：界面（设置页那块面板 / 悬浮框）与 CLI 说的是同一套动作，
  * 形状不一致就会出现「面板能点、命令不认」。group 名仍叫 `dev.`（历史名），但已不再按环境门控。
  *
  * 真源仍是 `@diy-agent/test-llm` 的 `scenario.ts`（与自动测试共用一份故障语义，
- * 见 `apps/diy2/server/dev-chaos.ts` 的文件头）。
+ * 见 `apps/diy/server/dev-chaos.ts` 的文件头）。
  */
 export const devApi = RpcSchema.group({
     desc: 'dev 专用：模型请求的故障注入（造 429 / 断流 / 首包长尾，验重试与「重试中」）',
@@ -1597,13 +1597,13 @@ export const skillsApi = RpcSchema.group({
  * 专门 read db，方便没现成 API 时自己 SQL 检索，甚至修复问题」）。
  *
  * 为什么进 RPC 而不是让模型拼 sqlite3：`run_code` 里没有 `process`、也不保证机器上有命令。
- * 护栏在 `apps/diy2/server/db-read.ts`：独立只读连接（`readOnly: true`）+ 单条语句 +
+ * 护栏在 `apps/diy/server/db-read.ts`：独立只读连接（`readOnly: true`）+ 单条语句 +
  * 行数/体积上限；库内写操作会被 sqlite 自己拒。
- * 执行在独立子进程（`apps/diy2/server/db-query-worker.ts`，默认 2s 超时强杀）—— 2026-12-21 事故：
+ * 执行在独立子进程（`apps/diy/server/db-query-worker.ts`，默认 2s 超时强杀）—— 2026-12-21 事故：
  * 主线程同步跑大表 `search_text LIKE '%…%'` 全表扫，事件循环卡死十几分钟。
  */
 export const dbApi = RpcSchema.group({
-    desc: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口；独立子进程执行，>2s 超时强杀。大表全文搜索走对应的 *_fts 表（FTS trigram 索引），别对基表 search_text 做 LIKE 全表扫）',
+    desc: '只读查库：直接 SQL 检索 diy 的 SQLite（没有现成 RPC 时的检索口；独立子进程执行，>2s 超时强杀。大表全文搜索走对应的 *_fts 表（FTS trigram 索引），别对基表 search_text 做 LIKE 全表扫）',
     children: {
         query: RpcSchema.unary({
             input: {
@@ -1861,7 +1861,7 @@ export const historyApi = RpcSchema.group({
 /**
  * 前端遥测（2026-12-23）：浏览器侧发现的异常活动上报到服务端，落两处：
  *   · OTel 应用日志（结构化字段，走 `log.*`）
- *   · `/metrics` 计数（`diy2_client_dom_incidents_total`，按 attribution 分外部干扰 / app 错误）
+ *   · `/metrics` 计数（`diy_client_dom_incidents_total`，按 attribution 分外部干扰 / app 错误）
  *
  * 为什么不让浏览器直接打 OTel：浏览器里没有 OTel SDK，实际落盘 / 外送都在服务端；
  * 走已有的 `/rpc` 一条连接，无新增 HTTP 路由（传输面纪律见 knowledge chat/transport）。
@@ -1896,7 +1896,7 @@ export const telemetryApi = RpcSchema.group({
  *   · watch：带单调 cursor 的变更流（scope 里有任何变化就醒；谓词写在调用方代码里）
  *   · idle ：作用域静默（没有在跑的轮 / 排队投递 / 作业）
  *   · op   ：受理即返的 RPC 回 opId，`op` 由服务端定义什么时候算完
- * 共用一个变更核（apps/diy2/server/wait-bus.ts）：同一份 cursor、同一套唤醒 / 清理。
+ * 共用一个变更核（apps/diy/server/wait-bus.ts）：同一份 cursor、同一套唤醒 / 清理。
  */
 export const waitApi = RpcSchema.group({
     desc: '通用等待：任何变化（watch）/ 作用域静默（idle）/ opId 完成认领（op）',
@@ -2279,8 +2279,8 @@ export const flowLoopApi = RpcSchema.group({
     },
 });
 
-export const diy2Api = RpcSchema.group({
-    desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
+export const diyApi = RpcSchema.group({
+    desc: 'diy 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
         tasks: tasksApi,
         delegation: delegationApi,

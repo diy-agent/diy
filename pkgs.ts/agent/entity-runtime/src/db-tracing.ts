@@ -2,7 +2,7 @@
 //
 // 以前包的是 DatabaseSync 的 Proxy（instrumentDb）；现在 `@diy-agent/sqlite` 的 openDb 把
 // 「每条语句执行完」的钩子交出来（`{ kind, durationMs }`，**不带 SQL 正文**），这里只负责
-// 「慢 → 在 active span 下开一根 `diy2.db` 子 span」。
+// 「慢 → 在 active span 下开一根 `diy.db` 子 span」。
 //
 // 判据（见 tests/db-tracing.test.ts）：
 //   D1 慢才开 span（阈值缺省 10ms：一次请求里几百条点查，全开会把 trace 淹掉）
@@ -45,7 +45,7 @@ function hrTimeOf(epochMs: number): [number, number] {
 }
 
 /**
- * 造一个 `openDb({ onQuery })` 的观察者：超阈值且有 active span 时开一根 `diy2.db` 子 span。
+ * 造一个 `openDb({ onQuery })` 的观察者：超阈值且有 active span 时开一根 `diy.db` 子 span。
  *
  * 为什么必须先看 active span：`startChildSpan` 在无 active span 时会照常起一个**根 span**
  * （它只负责「挂到哪儿」，不负责「该不该有」），于是装配期建表、迁移期批改会各冒一条孤儿
@@ -62,16 +62,16 @@ export function createSlowQueryObserver(options: DbTracingOptions): (event: DbQu
         /*
          * 起点**回拨**到查询真正开始的时刻（`startChildSpan` 的第四个参数）。
          * 查询跑完了才知道「它慢」，于是 span 只能在这时开、立即 end —— 不回拨 duration
-         * 就是 0（读的人会看到「diy2.db 慢 0ms」）。三个出口的 `duration_ms` 都从
+         * 就是 0（读的人会看到「diy.db 慢 0ms」）。三个出口的 `duration_ms` 都从
          * span.startTime 算，所以回拨起点就等于把真实耗时补回去了。
          */
         const span = startChildSpan(
-            'diy2.db',
-            { 'diy2.db.kind': event.kind, 'diy2.db.slow': true },
+            'diy.db',
+            { 'diy.db.kind': event.kind, 'diy.db.slow': true },
             undefined,
             hrTimeOf(startedAt),
         );
-        span.setAttribute('diy2.db.ms', Math.round(event.durationMs));
+        span.setAttribute('diy.db.ms', Math.round(event.durationMs));
         // 终点也显式给（同一把 epoch 尺子）：见 hrTimeOf 的说明
         span.end(hrTimeOf(endedAt));
     };

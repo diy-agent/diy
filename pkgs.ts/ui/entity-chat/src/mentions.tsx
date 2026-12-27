@@ -11,7 +11,7 @@
 import { mentionCandidatesOf, type MentionCandidate } from '@diy-agent/chat-core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { diy2, useBotProfiles, useChats, useStore } from './store';
+import { diy, useBotProfiles, useChats, useStore } from './store';
 import {
     entityMentionCandidatesOf,
     globalBotMentionCandidatesOf,
@@ -75,7 +75,7 @@ export function useRefCandidates(chatId: string): MentionCandidate[] {
         };
     }, []);
     const loadWorkItems = useCallback((): void => {
-        void diy2.workItems
+        void diy.workItems
             .list(chatId)
             .then((body) => {
                 if (!aliveRef.current) return;

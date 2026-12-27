@@ -4,13 +4,13 @@
 // 「算法写好了但没人挂上」正是 ##491 那种死代码，纯函数测试抓不到。
 //
 // 做法：替换 `globalThis.fetch` 截获**真实发出去的请求体**（不出网），用真 provider + 真
-// `streamText` 循环跑 `runAgent`，然后查 `diy2.llm.request` span 的属性。
+// `streamText` 循环跑 `runAgent`，然后查 `diy.llm.request` span 的属性。
 //
 // 锁三件事：
 //   1. span 上**总有** `gen_ai.input.messages`，内容就是真发出去的那些消息
 //      （u47 之后捕获恒开：本地落盘要能看全文，界面才能做逐行 diff）；
-//   2. `DIY2_OTEL_CONTENT` / `DIY_ENV` 不再影响**捕获** —— 它现在只管**外送**
-//      （剔除在导出侧：`apps/diy2/server/content-policy.ts`，由那边的测试钉住）；
+//   2. `DIY_OTEL_CONTENT` / `DIY_ENV` 不再影响**捕获** —— 它现在只管**外送**
+//      （剔除在导出侧：`apps/diy/server/content-policy.ts`，由那边的测试钉住）；
 //   3. 字节是 UTF-8 真字节（中文那条能直接判）。
 
 import { context, trace } from '@opentelemetry/api';
@@ -88,7 +88,7 @@ beforeEach(() => {
 afterEach(() => {
     home.restore();
     globalThis.fetch = realFetch;
-    delete process.env['DIY2_OTEL_CONTENT'];
+    delete process.env['DIY_OTEL_CONTENT'];
     delete process.env['OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT'];
     delete process.env['DIY_ENV'];
 });
@@ -112,14 +112,14 @@ async function runOnce(replyText = '好'): Promise<Record<string, unknown>> {
         }
     });
     turnSpan.end();
-    const llm = spans.getFinishedSpans().find((s) => s.name === 'diy2.llm.request');
-    if (llm === undefined) throw new Error('没有 diy2.llm.request span');
+    const llm = spans.getFinishedSpans().find((s) => s.name === 'diy.llm.request');
+    if (llm === undefined) throw new Error('没有 diy.llm.request span');
     return llm.attributes as Record<string, unknown>;
 }
 
 describe('正文进 span（开关开着）', () => {
     it('gen_ai.input.messages 里就是真发出去的那条用户消息', async () => {
-        process.env['DIY2_OTEL_CONTENT'] = '1';
+        process.env['DIY_OTEL_CONTENT'] = '1';
         const attrs = await runOnce();
         const raw = attrs['gen_ai.input.messages'];
         expect(typeof raw).toBe('string');
@@ -130,7 +130,7 @@ describe('正文进 span（开关开着）', () => {
     });
 
     it('gen_ai.output.messages 里是模型的回复正文', async () => {
-        process.env['DIY2_OTEL_CONTENT'] = '1';
+        process.env['DIY_OTEL_CONTENT'] = '1';
         const attrs = await runOnce('答案是四十二');
         const parsed = JSON.parse(String(attrs['gen_ai.output.messages'])) as {
             role: string;
@@ -141,17 +141,17 @@ describe('正文进 span（开关开着）', () => {
     });
 
     it('system 段有内容（instructionsOf 拼的那份进了请求体，也得进 span）', async () => {
-        process.env['DIY2_OTEL_CONTENT'] = '1';
+        process.env['DIY_OTEL_CONTENT'] = '1';
         const attrs = await runOnce();
         // session 没传 systemContext 时 system 仍非空（身份 + 输出约定）
-        expect(Number(attrs['diy2.request.system_bytes'])).toBeGreaterThan(0);
-        expect(Number(attrs['diy2.request.system_chunks'])).toBeGreaterThan(0);
+        expect(Number(attrs['diy.request.system_bytes'])).toBeGreaterThan(0);
+        expect(Number(attrs['diy.request.system_chunks'])).toBeGreaterThan(0);
     });
 });
 
 describe('dev 缺省全开（u12：不设任何开关，正文照样进 span）', () => {
     it('只把模式说成 development ⇒ gen_ai.input/output.messages 都在', async () => {
-        // 注意：这里**不设** `DIY2_OTEL_CONTENT`，也不设标准 semconv 变量 —— 只交代模式。
+        // 注意：这里**不设** `DIY_OTEL_CONTENT`，也不设标准 semconv 变量 —— 只交代模式。
         // 这就是 lab / dev 实例启动后的真实环境面（入口负责写 DIY_ENV，见 server/runtime-env）。
         process.env['DIY_ENV'] = 'development';
         const attrs = await runOnce('默认就该带正文');
@@ -165,44 +165,44 @@ describe('dev 缺省全开（u12：不设任何开关，正文照样进 span）'
         // 捕获与「外送」已拆开：生产也捕获（本地要能看全文），外送侧再按开关剔
         expect(attrs['gen_ai.input.messages']).toBeDefined();
         // 构成也照样在：能对账「token 涨在哪一段」
-        expect(Number(attrs['diy2.request.bytes'])).toBeGreaterThan(0);
+        expect(Number(attrs['diy.request.bytes'])).toBeGreaterThan(0);
     });
 });
 
 describe('外送开关关着：span 上仍有正文（剔在导出侧）', () => {
     it('gen_ai.input.messages 仍在 —— 本地那份要能看全文', async () => {
-        process.env['DIY2_OTEL_CONTENT'] = '0';
+        process.env['DIY_OTEL_CONTENT'] = '0';
         const attrs = await runOnce();
         expect(attrs['gen_ai.input.messages']).toBeDefined();
-        // 真不许出本机的那一份由 `content-policy.ts` 剔（apps/diy2 的测试钉它）
+        // 真不许出本机的那一份由 `content-policy.ts` 剔（apps/diy 的测试钉它）
     });
 
     it('构成键仍在（关了正文也照样能对账 token 涨在哪一段）', async () => {
-        process.env['DIY2_OTEL_CONTENT'] = '0';
+        process.env['DIY_OTEL_CONTENT'] = '0';
         const attrs = await runOnce();
-        expect(Number(attrs['diy2.request.bytes'])).toBeGreaterThan(0);
-        expect(Number(attrs['diy2.request.messages_count'])).toBeGreaterThan(0);
-        expect(Number(attrs['diy2.request.messages_bytes'])).toBeGreaterThan(0);
+        expect(Number(attrs['diy.request.bytes'])).toBeGreaterThan(0);
+        expect(Number(attrs['diy.request.messages_count'])).toBeGreaterThan(0);
+        expect(Number(attrs['diy.request.messages_bytes'])).toBeGreaterThan(0);
     });
 });
 
 describe('字节是 UTF-8 真字节（中文 3 字节/字）', () => {
     it('「你好世界」占 12 字节而不是 4', async () => {
-        process.env['DIY2_OTEL_CONTENT'] = '0';
+        process.env['DIY_OTEL_CONTENT'] = '0';
         const attrs = await runOnce();
         // 整段 messages 的字节里必然包含这 12 字节；用 system 段做纯中文对照更稳
-        const systemBytes = Number(attrs['diy2.request.system_bytes']);
+        const systemBytes = Number(attrs['diy.request.system_bytes']);
         const systemChars = Buffer.byteLength('x'.repeat(systemBytes), 'utf8');
         expect(systemChars).toBe(systemBytes); // ASCII 校验：字节数确实来自 byteLength 口径
         // 真正的判据：messages 段字节 > 字符数（有中文就必然成立）
-        expect(Number(attrs['diy2.request.messages_bytes'])).toBeGreaterThan('你好世界'.length);
+        expect(Number(attrs['diy.request.messages_bytes'])).toBeGreaterThan('你好世界'.length);
     });
 });
 
 describe('工具数进构成', () => {
     it('默认工具集不算空（tools_count > 0）', async () => {
-        process.env['DIY2_OTEL_CONTENT'] = '0';
+        process.env['DIY_OTEL_CONTENT'] = '0';
         const attrs = await runOnce();
-        expect(Number(attrs['diy2.request.tools_count'])).toBeGreaterThan(0);
+        expect(Number(attrs['diy.request.tools_count'])).toBeGreaterThan(0);
     });
 });

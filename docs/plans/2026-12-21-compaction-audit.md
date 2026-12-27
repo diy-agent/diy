@@ -70,12 +70,12 @@ origin/reason/source）；② 手动压缩的 span 因为是根 span 被生产 1
    `strategy` 都丢了；`logCompact` 只写 before/after/dropped/summarized，**不写 origin / reason / source**。
    → 今天要把 15 次压缩的「为什么压 / 谁压的」找出来，只能去翻 `chat_entries` 的
    `data.kind = 'compact-result'` 卡片（就是上面 §1 表）。
-2. **手动压缩 span 被采样吃掉**：`forceCompact` 在轮外执行 ⇒ `diy2.compact` 是**根 span** ⇒
-   生产 `TraceIdRatioBasedSampler(10%)` 把它采样掉。今日 trace 文件里 50 个 `diy2.compact` span
+2. **手动压缩 span 被采样吃掉**：`forceCompact` 在轮外执行 ⇒ `diy.compact` 是**根 span** ⇒
+   生产 `TraceIdRatioBasedSampler(10%)` 把它采样掉。今日 trace 文件里 50 个 `diy.compact` span
    只有 6 个带 `dropped`（真的压成了），其余 44 个是 `outcome: skipped`；
    **10 次手动压缩里只有 1 次（10:31:08）留下了成功 span**。
    （同上分支已改：**本地全采**，provider 侧恒 AlwaysOn；抽稀只留外送 OTLP 出口的 `sample-gate`，
-   缺省 10% —— `config.traceSampleAll` 随之删掉，`apps/diy2/server/trace.ts`。）
+   缺省 10% —— `config.traceSampleAll` 随之删掉，`apps/diy/server/trace.ts`。）
 3. **「工具定义变了」触发 5 连发**：08:16–08:37 跨 4 个聊天、5 次强制换段（keepTurns=0，整段历史清零）。
    本来机制要求「不可控前缀变了才换段」，但一天里 5 次说明 tools 定义在漂（同日多次改 tools /
    reload）。→ 建议查「工具定义变化」的根因（是否 `canonicalToolsOf` 对顺序/属性有非确定性），
@@ -88,7 +88,7 @@ origin/reason/source）；② 手动压缩的 span 因为是根 span 被生产 1
 ## 3. 建议（本轮没做，留给后续）
 
 - `recordCompact` 接回：至少把 `CompactEvent` 的 `position` / `budget` / `origin` / `reason` / `source`
-  落到 otel span（`diy2.compact` 已有 span，补齐属性即可）或独立账本表；`logCompact` 的 fields 也补 origin/reason/source。
+  落到 otel span（`diy.compact` 已有 span，补齐属性即可）或独立账本表；`logCompact` 的 fields 也补 origin/reason/source。
 - 手动压缩的 span 当前是根 span：要么挂在触发请求的 trace 上，要么给它一个显式的
   `sampling: always-on` 标记（否则生产永远查不到）。
 - 自查指令加一句「先 `api.history.messages({id, turns: 2})` 看最后两轮，再用
@@ -111,7 +111,7 @@ origin/reason/source）；② 手动压缩的 span 因为是根 span 被生产 1
 
 ### 4.2 已改（分支 `fix/time-caliber`）
 
-- 加 `@diy-agent/time` 依赖（`entity-chat` / `service` / `migration` / `apps/diy2` / `agent-demo`）。
+- 加 `@diy-agent/time` 依赖（`entity-chat` / `service` / `migration` / `apps/diy` / `agent-demo`）。
 - `TraceLedger.tsx` / `TraceTree.tsx`：`toISOString()` → `localISOString()`；`localeCompare` /
   `.sort()` 排序 → `compareInstant`。
 - `history.ts`：`date` 改 `localDateKey()`。

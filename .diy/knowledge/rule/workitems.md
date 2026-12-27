@@ -75,7 +75,7 @@ updated: 2026-12-27
   批卡去批次类型下拉、显示「flow N/M · 当前 X」+ 步骤（`✓` done / `→` 当前 / `–` 跳过 / `○` 未到）+ 推进 / 跳过 / 打回（有更早阶段时）/ 评估（待评估时）+ 上次打回行；
   设置页「工作流与规范」：左列规范（新建 / 选）+ 全局默认审批挡；主区：规范编辑（名称 + 包含的工作流）、工作流编辑（整页纵向阶段卡片：可编辑、拖动排序 / ↑↓、阶段指令用多行编辑器）、项目的工作规范分配；顶部「可视化 / 源码」切换（源码 = `<home>/flow/` 实际落盘文件原文）。
 - **上下文 / 提醒**：`vars.batches[批号].flow` 带 `{ id, name, spec?, steps[{id,title,state,hint?,at?,skipped?}], current, assess, done, reject? }`，`status` 接 flow（没走完 → 进行中）；`vars.workItems.approvalMode` = 生效审批挡；提醒文案按挡位（auto → 提醒 `batch action=accept`；human → 提醒「等你验收」）。
-- **依赖层次**：形状 + 纯判据 → `@diy-agent/protocol/src/flows.ts`（`FlowCatalog / WorkSpecDef / defaultFlowCatalog / batchFlowView / transitionFlow / flowGateError / rejectTargets / assessTargets / effectiveApprovalMode / specOfProject / flowInSpec`）；存储 / 闸门 / 事件 → `@diy-agent/work/store`；目录读写 → `@diy-agent/diy2-runtime`；宿主端口 → `@diy-agent/work-contracts`；UI 只依赖 `protocol` + `chat-transport-rpc`。
+- **依赖层次**：形状 + 纯判据 → `@diy-agent/protocol/src/flows.ts`（`FlowCatalog / WorkSpecDef / defaultFlowCatalog / batchFlowView / transitionFlow / flowGateError / rejectTargets / assessTargets / effectiveApprovalMode / specOfProject / flowInSpec`）；存储 / 闸门 / 事件 → `@diy-agent/work/store`；目录读写 → `@diy-agent/diy-runtime`；宿主端口 → `@diy-agent/work-contracts`；UI 只依赖 `protocol` + `chat-transport-rpc`。
 - **迁移 144-task-flow**：加 `work_projects.work_spec_id` / `work_tasks.flow_id` / `work_tasks.approval_mode` / `work_flow_events`（append-only 触发器）/ `work_backfill`；启动回填（`backfillFlowTaskLevel`，幂等标记 `flow-task-level`）：项目规范默认演示规范 / 从 flow 所属规范推、任务 `flow_id` 取最近非 chat 批的 type 映射、批旧打勾态 → `current`（异流在办批 `__assess__`）、无 flow 任务的批 flow 置 null（普通WorkItem态照常显示）、删 `work_batches.type` 列。
 - RPC：`flows.list / saveSpec / removeSpec / resetSpec / saveFlow / archiveFlow / unarchiveFlow / resetFlow / source / settings / saveSettings`；`batches.advance / skip / assess / reject(to, reason?) / events`；`tasks.update flowId / approvalMode`；`projects.create/update workSpecId`。
 
@@ -111,7 +111,7 @@ updated: 2026-12-27
   - **随时可单独开 / 关**：`tasks.update status='open'|'closed'` 对 delegate 子任务**没有闸门**（不按「已完成」拦、不拒重开；关时盖 `closedAt` + 清 pin（子关不碰父）；开时清 `closedAt`）；子关不碰父。
   - **父→子级联保留**：父关 / 重开仍级联整棵委派子树（`cascadeStatusToDescendants`，关时顺手给子树委派结算）；删父连带整棵子树。**pin 仍随父**（子任务不能单独置顶，`task/pin-child-not-allowed`）。
   - **批量便捷口（不是闸门）**：`tasks.closeCompleted({ parentId, ids? })` → `{ parentId, closed, alreadyClosed, skipped: [{ id, reason }] }` —— 只批量关「已完成」的子任务（`pendingCloseOf`：无未结WorkItem + 批全收 + 有委派记录时已收口；旧 `tasks.spawn` 无委派记录只看前两条），未完成的进 `skipped` 带原因；幂等；`ids` 缺省 = 该父任务名下全部 delegate 子任务。
-  - **委派收口自动关闭**：子回报 `merged`、父 `reclaim`、结算回执（`settled` / `failed` / `stopped`）时自动把子任务标 `closed` 收进历史（`onConcluded`）；父打回（`reject`，委派回到 active）时自动重开子任务让子返工（`onReactivated`）——两钩子在 diy2 组合根注入。
+  - **委派收口自动关闭**：子回报 `merged`、父 `reclaim`、结算回执（`settled` / `failed` / `stopped`）时自动把子任务标 `closed` 收进历史（`onConcluded`）；父打回（`reject`，委派回到 active）时自动重开子任务让子返工（`onReactivated`）——两钩子在 diy 组合根注入。
   - UI：任务页区域菜单对未关闭的子任务也给「关闭任务」；历史区 / 侧栏行内也给子任务的开关入口（只有 pin 仍藏）。
 - **读口有便利聚合 `delegation.pending`**：一次看全父任务的委派待办（每条委派 + 最新回执 + 待处理回执 + `nextActions` 动作提示：`approve` / `reject` / `authorizeMerge` / `reclaim` + `nextActionText` 一句话）；它是纯读的便利视图，**不替代** `list` / `inbox` / `events`（原始读口保留）。
 

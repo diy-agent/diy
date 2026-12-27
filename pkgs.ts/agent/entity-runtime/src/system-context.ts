@@ -1,6 +1,6 @@
 // system-context.ts —— 房间 agent 的**规则上下文**：走 @diy-agent/context 的会话门面。
 //
-// 为什么不再手拼字符串（2026-11-20）：diy2 之前只有「你是 X」+ persona + 工具提示，
+// 为什么不再手拼字符串（2026-11-20）：diy 之前只有「你是 X」+ persona + 工具提示，
 // 规则（worktree / GPG / 验证入口）一条都进不来。上一版（#503）把 chain + kb 拼成一个
 // system 字符串 —— 能看见规则，但**没有变量树**：任务正文、status 一变只能重建 system
 // （前缀缓存全废），也没法做增量 / diff。
@@ -63,7 +63,7 @@ export interface ChatContextOptions {
     readonly spec: ChatContextSpec;
     /** 房间的工作目录（`data.dir`） */
     readonly cwd: string;
-    /** 应用数据根（diy2 = 实例 home）：应用级 AGENTS.md 从这里取 */
+    /** 应用数据根（diy = 实例 home）：应用级 AGENTS.md 从这里取 */
     readonly home?: string;
     /** 全局 skills 根；缺省 `~/.agents`（测试可指向临时目录） */
     readonly skillsRoot?: string;
@@ -270,7 +270,7 @@ function dirsProvider(opts: ChatContextOptions): ContextProvider {
  * code API 清单（2026-12-16 用户裁）：**从 `apiHelp` 的契约清单动态生成**，不写死文本。
  *
  * 为什么动态：手写「动词 → 入口」配方会在方法改名时烂掉（`api.tasks.create` → `api.chat.create`）；
- * 这份清单来自 `apiHelpOf(diy2Api)` —— 契约一变它自动跟（与 tools / skills 同类）。
+ * 这份清单来自 `apiHelpOf(diyApi)` —— 契约一变它自动跟（与 tools / skills 同类）。
  * 形状 = 域 →「域用途摘要 — 方法路径」（`chat: "房间对话与运维… — chat.send · chat.wait · …"`），
  * 一域一行（域摘要是 `apiHelpOf({ groupDescOf })` 挂在清单项上的 `groupDesc`，随契约走）；
  * 方法参数与签名不在此展开，用 `apiHelp("域")` / `apiHelp("域.方法")` 按需取。
@@ -502,7 +502,7 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     return [
         {
             key: 'diy',
-            provide: () => ({ cli: 'diy2', home: opts.home ?? '' }),
+            provide: () => ({ cli: 'diy', home: opts.home ?? '' }),
         },
         {
             key: 'cwd',

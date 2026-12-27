@@ -6,7 +6,7 @@
 //   · A2UI 负责交互 UI（卡片 / 表单 / 按钮 / 数据表格）；两者可以同一条回复里并用。
 //
 // 实现：lazy `import('mermaid')`（不进首屏包；SSR 时只出占位），`securityLevel: 'strict'`
-// 生成 SVG；明暗跟 `<html class="dark">`（diy2 主题）走，不再各自用系统偏好。
+// 生成 SVG；明暗跟 `<html class="dark">`（diy 主题）走，不再各自用系统偏好。
 //
 // 顶部 bar（2026-12-19 用户提）：像代码块一样有一条 header —— 左边 `mermaid` 标签，
 // 右边「源码 / 图形」切换键（图形渲染失败或想抄代码时能直接看原文）。
@@ -70,7 +70,7 @@ export function MermaidBlock({
         typeof document === 'undefined' ? false : document.documentElement.classList.contains('dark'),
     );
 
-    // diy2 的明暗是 ThemePicker 挂在 <html class="dark"> 上的（不是 prefers-color-scheme）
+    // diy 的明暗是 ThemePicker 挂在 <html class="dark"> 上的（不是 prefers-color-scheme）
     React.useEffect(() => {
         if (typeof document === 'undefined') return;
         const root = document.documentElement;

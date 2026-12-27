@@ -1,17 +1,17 @@
 // devChaos.ts —— 设置页那块「故障注入」面板的服务端面（2026-12-21 起 prod 也可用）。
 //
 // 为什么它长在设置页而不是单独的 dev 面板：用户 2026-12-06 的原话是「开两个 app 验证很麻烦」。
-// 那一跳（注入模型请求）现在落在 diy2 自己的进程里，控制的入口就必须在**同一个窗口**里 ——
+// 那一跳（注入模型请求）现在落在 diy 自己的进程里，控制的入口就必须在**同一个窗口**里 ——
 // 再开一个页面/进程去开关注入，等于换个地方继续麻烦。
 //
 // 三件纪律：
-//   · 2026-12-21 用户：混沌测试 prod 也可用 —— `diy2.dev.*` 生产实例也绑（缺省装配注入器），
+//   · 2026-12-21 用户：混沌测试 prod 也可用 —— `diy.dev.*` 生产实例也绑（缺省装配注入器），
 //     设置页 / 悬浮框也不再按 `import.meta.env.DEV` 门控；
 //   · 文案与观察点由**服务端给**（`dev.presets` 的 `note`）：写在前端就会与后端的剧本解析漂开；
 //   · 命中次数要显示：那是「注入真的生效了吗」的唯一证据。没有它，人会对着一个没生效的
 //     注入怀疑产品坏了（dev 仓那版代理踩过同样的坑）。
 
-import { diy2 } from './store';
+import { diy } from './store';
 
 export interface ChaosPreset {
     id: string;
@@ -45,16 +45,16 @@ export interface ChaosApplyResult {
 
 export const devChaos = {
     state(): Promise<ChaosState> {
-        return diy2.dev.state() as Promise<ChaosState>;
+        return diy.dev.state() as Promise<ChaosState>;
     },
     apply(faults: readonly string[]): Promise<ChaosApplyResult> {
-        return diy2.dev.apply({ faults: [...faults] }) as Promise<ChaosApplyResult>;
+        return diy.dev.apply({ faults: [...faults] }) as Promise<ChaosApplyResult>;
     },
     off(): Promise<ChaosState> {
-        return diy2.dev.off() as Promise<ChaosState>;
+        return diy.dev.off() as Promise<ChaosState>;
     },
     async presets(): Promise<readonly ChaosPreset[]> {
-        const payload = (await diy2.dev.presets()) as { presets?: readonly ChaosPreset[] };
+        const payload = (await diy.dev.presets()) as { presets?: readonly ChaosPreset[] };
         return payload.presets ?? [];
     },
 };

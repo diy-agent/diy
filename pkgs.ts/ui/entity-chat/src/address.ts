@@ -1,7 +1,7 @@
 // address.ts —— 「现在在看哪儿」的唯一真相：一个能直接写进地址栏的**普通路径**。
 //
 // 为什么是 `/chat/task/t-001` 而不是 `#/chat/task/t-001`：
-//   diy2 的 UI 由我们自己的 node HTTP server 提供，两条路都已经做了 SPA 回退 ——
+//   diy 的 UI 由我们自己的 node HTTP server 提供，两条路都已经做了 SPA 回退 ——
 //     dev  ：vite 以 middleware 挂进同一个 server，`appType:'spa'`（server/dev.ts:52）；
 //     prod ：static.ts「命中文件就发，否则回退 index.html」（server/static.ts:66-68）。
 //   于是 `/chat/xxx` 刷新时服务器给的就是 index.html，有没有 `#` 都能直达。

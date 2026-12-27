@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
     batchesList: vi.fn(),
 }));
 vi.mock('../src/store', () => ({
-    diy2: {
+    diy: {
         watch: mocks.watch,
         workItems: { list: mocks.workItemsList },
         batches: { list: mocks.batchesList },

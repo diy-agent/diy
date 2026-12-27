@@ -156,7 +156,7 @@ export { stateLabel, formatDuration, exitText } from "@diy-agent/jobs/run-status
 
 - [x] `@diy-agent/agent` 的 IO 模块已拆子路径（2026-12-20 u2 后半）：`./output-store` /
       `./session-journal` / `./timeline-log` / `./case-capture`，`. ` 入口不再导出它们，
-      consumer（`entity-runtime` / `apps/diy2`）已迁走；`case-capture` 改由
+      consumer（`entity-runtime` / `apps/diy`）已迁走；`case-capture` 改由
       `RunOptions.onFailureCase` 注入（agent.ts 不静态引它）；`llm-content` 去 node（纯 JS sha256 +
       TextEncoder）。`. ` 入口现在**不再连带 `node:fs`**——它仍在危险清单只因为引
       `@diy-agent/model-runtime`（`node:dns`），不在本批范围

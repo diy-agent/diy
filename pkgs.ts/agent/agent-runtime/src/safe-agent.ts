@@ -202,7 +202,7 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             // 空串 = 跟随数据根缺省模型：算钱 / 窗口 / 事件里的模型键都按实际生效的那个
                             const effectiveModelKey = effectiveModelKeyOf(modelKey) ?? modelKey;
                             const windowTokens = contextWindowOf(effectiveModelKey);
-                            // 轮内进展事实（与 diy2 同一套 ProgressWatch / ProgressBroadcast）：
+                            // 轮内进展事实（与 diy 同一套 ProgressWatch / ProgressBroadcast）：
                             // 只在事实变了时发（awaiting / alive / stage），UI 拿 idleMs 自走。
                             // 档位阈值与看门狗同一套 stallTimeouts（否则自定义超时下界面档位不匹配）。
                             const stallTimeouts = options.stallTimeouts ?? stallTimeoutsFromEnv();
@@ -227,7 +227,7 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                     stage,
                                 });
                             };
-                            // 轮内每步用量 + 金额（与 diy2 的 turn.usage 同形：usage = 本步，running = 累计）
+                            // 轮内每步用量 + 金额（与 diy 的 turn.usage 同形：usage = 本步，running = 累计）
                             const turnUsage = {
                                 inputTokens: 0,
                                 outputTokens: 0,

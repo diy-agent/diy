@@ -20,7 +20,7 @@ describe('run_code 工具', () => {
         const tool = runCodeTool({
             runtime,
             api: { bots: { list: async (): Promise<Array<{ id: string }>> => [{ id: 'b1' }, { id: 'b2' }] } },
-            apiHelp: [{ path: 'diy2.bots.list', desc: '列 bot', mode: 'unary' }],
+            apiHelp: [{ path: 'diy.bots.list', desc: '列 bot', mode: 'unary' }],
         });
         const out = await callTool(tool, {
             code: 'const bots = await api.bots.list({}); return bots.map((b) => b.id);',
@@ -33,7 +33,7 @@ describe('run_code 工具', () => {
         const tool = runCodeTool({
             runtime,
             api: {},
-            apiHelp: [{ path: 'diy2.chats.create', desc: '建房间', mode: 'unary' }],
+            apiHelp: [{ path: 'diy.chats.create', desc: '建房间', mode: 'unary' }],
         });
         const out = await callTool(tool, { code: 'return apiHelp();' });
         expect(out['value']).toContain('chats.create({})');

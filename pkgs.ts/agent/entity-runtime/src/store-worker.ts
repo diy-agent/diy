@@ -25,9 +25,9 @@ import {
 } from './store-worker-protocol';
 
 const ENV = {
-    dbPath: 'DIY2_STORE_DB_PATH',
-    slowMs: 'DIY2_STORE_SLOW_MS',
-    backupBeforeMigrate: 'DIY2_STORE_BACKUP_BEFORE_MIGRATE',
+    dbPath: 'DIY_STORE_DB_PATH',
+    slowMs: 'DIY_STORE_SLOW_MS',
+    backupBeforeMigrate: 'DIY_STORE_BACKUP_BEFORE_MIGRATE',
 } as const;
 
 function send(message: StoreWorkerResponse): void {
@@ -44,7 +44,7 @@ if (dbPath === '') {
     send({
         t: 'initError',
         error: encodeError(
-            new Error('store worker 缺 DIY2_STORE_DB_PATH 环境变量（由 openAsyncStore 传）', {
+            new Error('store worker 缺 DIY_STORE_DB_PATH 环境变量（由 openAsyncStore 传）', {
                 cause: { code: 'store/worker-missing-db-path' },
             }),
         ),

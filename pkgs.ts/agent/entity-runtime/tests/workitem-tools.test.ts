@@ -26,7 +26,7 @@ function toolOf(tools: ReturnType<typeof buildChatTools>, name: string): Executa
 let dir = '';
 
 beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'diy2-workItems-'));
+    dir = await mkdtemp(join(tmpdir(), 'diy-workItems-'));
 });
 
 afterAll(async () => {

@@ -15,7 +15,7 @@ const schema = z.object({
 });
 
 const providersOf = (read: () => Record<string, { content: string }>) => [
-    { key: 'diy', provide: () => ({ cli: 'diy2' }) },
+    { key: 'diy', provide: () => ({ cli: 'diy' }) },
     { key: 'files', provide: read },
 ];
 

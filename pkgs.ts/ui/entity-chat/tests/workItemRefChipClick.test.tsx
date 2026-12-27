@@ -13,7 +13,7 @@ declare global {
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const chat = { id: 'task-1', type: 'task', name: '任务' };
-const diy2Mock = {
+const diyMock = {
     workItems: {
         get: () =>
             Promise.resolve({ need: { workitem: 'WorkItem正文', number: 89, status: 'open' } }),
@@ -26,7 +26,7 @@ vi.mock('../src/store', async () => {
     return {
         ...actual,
         useSelectedChat: () => chat,
-        diy2: diy2Mock,
+        diy: diyMock,
     };
 });
 

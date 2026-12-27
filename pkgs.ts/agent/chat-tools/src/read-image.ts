@@ -264,17 +264,17 @@ async function defaultVisionRead(
 ): Promise<VisionReadResult> {
     const parsed = parseModelKey(input.modelKey);
     const provider = parsed.provider;
-    // `diy2.vision.request` span（2026-12-19）：debug 页签的 span 树里，读图请求要挂在
-    // `diy2.tool.read_image` 下（agent.ts 把工具 execute 包进了 tool span 的 active context）。
-    // 它不是主模型请求：不叫 `diy2.llm.request`、不进主请求序号（执行表里仍单列 vision）。
-    const span = startChildSpan('diy2.vision.request', {
+    // `diy.vision.request` span（2026-12-19）：debug 页签的 span 树里，读图请求要挂在
+    // `diy.tool.read_image` 下（agent.ts 把工具 execute 包进了 tool span 的 active context）。
+    // 它不是主模型请求：不叫 `diy.llm.request`、不进主请求序号（执行表里仍单列 vision）。
+    const span = startChildSpan('diy.vision.request', {
         'gen_ai.operation.name': 'chat',
         'gen_ai.request.model': parsed.model,
         'gen_ai.provider.name': provider,
         'gen_ai.system': provider,
-        'diy2.llm.model': parsed.model,
-        'diy2.llm.provider': provider,
-        'diy2.model.key': input.modelKey,
+        'diy.llm.model': parsed.model,
+        'diy.llm.provider': provider,
+        'diy.model.key': input.modelKey,
     });
     // 先查 models.dev 的 effort 档位：没有 off/none 就不要发 reasoning_effort（xiaomi 实测会 400）。
     // 没 off 的模型用默认档；把 maxOutputTokens 放宽，让默认 reasoning 也有机会把正文写出来。
@@ -310,17 +310,17 @@ async function defaultVisionRead(
         });
         if (result.usage.inputTokens !== undefined) {
             span.setAttribute('gen_ai.usage.input_tokens', result.usage.inputTokens);
-            span.setAttribute('diy2.llm.input_tokens', result.usage.inputTokens);
+            span.setAttribute('diy.llm.input_tokens', result.usage.inputTokens);
         }
         if (result.usage.outputTokens !== undefined) {
             span.setAttribute('gen_ai.usage.output_tokens', result.usage.outputTokens);
-            span.setAttribute('diy2.llm.output_tokens', result.usage.outputTokens);
+            span.setAttribute('diy.llm.output_tokens', result.usage.outputTokens);
         }
         const durationMs = Date.now() - startedAt;
-        span.setAttribute('diy2.llm.ms', durationMs);
+        span.setAttribute('diy.llm.ms', durationMs);
         const usage0 = result.usage;
         if (result.finishReason !== undefined) {
-            span.setAttribute('diy2.llm.finish_reason', String(result.finishReason));
+            span.setAttribute('diy.llm.finish_reason', String(result.finishReason));
         }
         // 花费：与主请求 / DB 请求账同一份价目与峰谷倍率（口径 A：外部 trace 也能看到金额）
         const rates = modelRatesOf(input.modelKey);

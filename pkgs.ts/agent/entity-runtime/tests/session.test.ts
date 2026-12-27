@@ -26,7 +26,7 @@ import { testPricing, testProviderStrategies } from './support/inject';
  * 模型目录必须隔离（2026-12-09 修）。
  *
  * 这些用例原先假设「测试机没有 model.yaml，所以回退结果一定是空串」。但**开发机有**
- * （本进程的 env 里 `DIY_MODEL_CONFIG=~/.diy2/model.yaml` 是 diy2 启动时写进环境的），
+ * （本进程的 env 里 `DIY_MODEL_CONFIG=~/.diy/model.yaml` 是 diy 启动时写进环境的），
  * 于是 `effectiveModelKeyOf('')` 回退到了真实的默认模型 —— 同一份代码在 CI 上绿、
  * 在开发机上红，而红的那个其实**是正确行为**。
  *
@@ -1050,7 +1050,7 @@ describe('turn.end 记下**实际生效**的模型（2026-12-05 用户要求）'
         //   · 真实在跑的是回退到数据根 defaultModel 之后那个。
         // 测试环境必须**真的没有** model.yaml，这条才成立（2026-12-09 修）：
         // 以前假设「环境没配置」，但开发机 shell 里通常有 DIY_MODEL_CONFIG / DIY_HOME
-        // （agent 自己就跑在 ~/.diy2 数据根上），于是回退到了一个真模型 —— 测试在别的机器上绿、
+        // （agent 自己就跑在 ~/.diy 数据根上），于是回退到了一个真模型 —— 测试在别的机器上绿、
         // 在这台机器上红。现在显式清掉两个变量，断言不变：
         // 若实现写成 this.modelKey，字段会是 undefined（没赋值）；
         // 走 effectiveModelKey()，字段是空串（赋了、只是没有默认模型可退）。

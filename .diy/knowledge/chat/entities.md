@@ -1,5 +1,5 @@
 ---
-desc: diy2 的存储分层：身份由域表回答 / tasks·projects 真源 / 插件数据归插件；编号与 id 规则
+desc: diy 的存储分层：身份由域表回答 / tasks·projects 真源 / 插件数据归插件；编号与 id 规则
 updated: 2026-12-16
 ---
 

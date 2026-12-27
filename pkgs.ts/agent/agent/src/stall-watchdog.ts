@@ -83,7 +83,7 @@ function msOf(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
 /**
  * 从环境读时长（测试 / 运维都能改，不用改代码）。
  *
- * `DIY2_LLM_STALL_FIRST_MS` / `DIY2_LLM_STALL_IDLE_MS` / `DIY2_LLM_STALL_TOOL_MS`；
+ * `DIY_LLM_STALL_FIRST_MS` / `DIY_LLM_STALL_IDLE_MS` / `DIY_LLM_STALL_TOOL_MS`；
  * `0` = 关掉那一段（排障时想复现"永远挂住"就这么用）。
  */
 export function stallTimeoutsFromEnv(env: NodeJS.ProcessEnv = process.env): {
@@ -92,9 +92,9 @@ export function stallTimeoutsFromEnv(env: NodeJS.ProcessEnv = process.env): {
     toolMs: number;
 } {
     return {
-        firstMs: msOf(env, 'DIY2_LLM_STALL_FIRST_MS', DEFAULT_STALL.firstMs),
-        idleMs: msOf(env, 'DIY2_LLM_STALL_IDLE_MS', DEFAULT_STALL.idleMs),
-        toolMs: msOf(env, 'DIY2_LLM_STALL_TOOL_MS', DEFAULT_STALL.toolMs),
+        firstMs: msOf(env, 'DIY_LLM_STALL_FIRST_MS', DEFAULT_STALL.firstMs),
+        idleMs: msOf(env, 'DIY_LLM_STALL_IDLE_MS', DEFAULT_STALL.idleMs),
+        toolMs: msOf(env, 'DIY_LLM_STALL_TOOL_MS', DEFAULT_STALL.toolMs),
     };
 }
 
@@ -104,7 +104,7 @@ export function stallTimeoutsFromEnv(env: NodeJS.ProcessEnv = process.env): {
  * 与 `stallTimeoutsFromEnv` 分开返回：那边的返回值有测试钉着严格相等，往里加字段会炸掉无关断言。
  */
 export function unboundedToolsFromEnv(env: NodeJS.ProcessEnv = process.env): Set<string> {
-    const raw = env['DIY2_LLM_STALL_TOOL_UNBOUNDED'];
+    const raw = env['DIY_LLM_STALL_TOOL_UNBOUNDED'];
     if (raw === undefined) return new Set(DEFAULT_UNBOUNDED_TOOLS);
     return new Set(
         raw

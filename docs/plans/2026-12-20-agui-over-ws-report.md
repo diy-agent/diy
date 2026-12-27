@@ -165,7 +165,7 @@ AG-UI 1.0 的 `Event` 联合有 **31 种事件**（`spec/1.0/schema.json`）；d
 
 | 选项 | 是什么 | 代价 | 评价 |
 |---|---|---|---|
-| **A. diy 自己的 store（现状）** | `agent-runtime` 的 `store` 端口（memory / file）；diy2 有 `diy2.db` + 历史索引 + 迁移 | 自己写 schema/迁移 | **推荐先这样**：权威在你手里，协议层不绑存储；AG-UI 出口只在 `agui.snapshot` 读它 |
+| **A. diy 自己的 store（现状）** | `agent-runtime` 的 `store` 端口（memory / file）；diy 有 `diy.db` + 历史索引 + 迁移 | 自己写 schema/迁移 | **推荐先这样**：权威在你手里，协议层不绑存储；AG-UI 出口只在 `agui.snapshot` 读它 |
 | B. TanStack AI persistence / resumable streams | SDK 层的持久化 / 可续流约定（adapter 要自己写） | 引入第二套存储模型；与 diy 的账本/历史索引并存会重复建模 | 之前评估（`pkgs.ts/agent-chat-ui/docs/eval-for-diy.md`）已记：三套框架都不能当 diy 的聊天框架，持久化「需 adapter，我们的 ops 是权威，会重复建模」；**换了内核（TanStack）才值得再评估** |
 | C. CopilotKit / 商用层（Intelligence 等） | 厂商托管存储 / 状态 | 外部依赖、数据出网（腾讯云成本红线也要算） | 不优先 |
 
@@ -186,7 +186,7 @@ AG-UI 1.0 的 `Event` 联合有 **31 种事件**（`spec/1.0/schema.json`）；d
 2. **下一步二选一**（等人拍板）：
    - **单轨**：把 demo / agent-ui 的缺省传输切成 AG-UI/WS，删掉 HTTP+NDJSON 出口（省掉双轨维护，但 diy 客户端就绑死在 `forwardedProps.command` 这些自定义扩展上）；
    - **双轨继续观察**：`/api/agent` 留作兼容，等 conformance + 服务端主动 run + 续流补齐再定。
-3. **存储**另起一条线：继续用 diy store / `diy2.db`；若后续内核换到 TanStack，再评估其 persistence adapter 与现有 store 的融合。
+3. **存储**另起一条线：继续用 diy store / `diy.db`；若后续内核换到 TanStack，再评估其 persistence adapter 与现有 store 的融合。
 4. **待办**（若继续）：① 接官方 conformance runner（拿数字）；② 服务端主动 run 的长流（房间投递）；③ 断线续流（seq/重放 或 durable-streams 语义）；④ 附件 / 前端工具。
 
 ## 9. 怎么复现

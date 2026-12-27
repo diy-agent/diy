@@ -39,7 +39,7 @@ function envOf(): Env | { error: string } {
 }
 
 const FACTS =
-    '已知项目信息：diy 是 TypeScript monorepo：apps/diy2 只做装配（server 是 RPC 面、src 是前端）；' +
+    '已知项目信息：diy 是 TypeScript monorepo：apps/diy 只做装配（server 是 RPC 面、src 是前端）；' +
     'pkgs.ts 下有 ui/*、agent/*、core/*、model/* 与 remote/*；scripts 是 sha.sh 与护栏；docs 是规范与计划；' +
     'pkgs/ 的 Python 包已归档。请用 20 步以内的工作介绍当前项目架构。不要调用工具，直接根据上面信息回答。';
 const PROMPTS = [FACTS, '对比 A2UI 和 mermaid 的适用场景，给我一个建议。'];
@@ -93,7 +93,7 @@ for (const [pi, prompt] of PROMPTS.entries()) {
     for (let i = 0; i < samples; i++) {
         total++;
         try {
-            const out = await chat(env, A2UI_COMPOSER_HINT, prompt, `diy2-a2ui-eval-${Date.now()}-${pi}-${i}`);
+            const out = await chat(env, A2UI_COMPOSER_HINT, prompt, `diy-a2ui-eval-${Date.now()}-${pi}-${i}`);
             const ok = hasA2UI(out);
             if (!ok) failures++;
             console.log(

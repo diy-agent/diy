@@ -493,8 +493,8 @@ describe('连续压缩保护（loop-guard）', () => {
         expect(line).toContain('bot-loop');
         expect(line).toContain('2 次');
         expect(captured[0]?.attributes).toMatchObject({
-            'diy2.compact_loop.bot_id': 'bot-loop',
-            'diy2.compact_loop.count': 2,
+            'diy.compact_loop.bot_id': 'bot-loop',
+            'diy.compact_loop.count': 2,
         });
         // 隔 11 分钟：不告警
         const far = store.sessionJournal('bot-far');

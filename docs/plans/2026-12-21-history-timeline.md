@@ -37,7 +37,7 @@
 - `pkgs.ts/agent/entity-runtime/src/history.ts`：`historyTimeline` / `historyTimelineConfigOf` + 类型
 - `pkgs.ts/agent/entity-runtime/src/index.ts`：导出
 - `pkgs.ts/agent/protocol/src/api.ts`：`historyApi.children.timeline` + `METHOD_DESC['history.timeline']`
-- `apps/diy2/server/app.ts`：`history.timeline` 注册（传 `{ home: config.home }`）
+- `apps/diy/server/app.ts`：`history.timeline` 注册（传 `{ home: config.home }`）
 - 测试：`pkgs.ts/agent/entity-runtime/tests/history.test.ts`（timeline 四条）、`tests/compaction.test.ts`（自查指令）
 
 ## 5. 没做（留给后续）

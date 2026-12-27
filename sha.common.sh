@@ -234,7 +234,7 @@ shopt -s expand_aliases  # bash默认不开启alias 扩展
 # dist/path.txt 缺失只提示不判定（由 sync-deps 的 ensure-electron 补）。
 #   · 命中 → 默认自动 sync 后继续；`DIY_AUTO_SYNC=0` 改为报错停下
 #   · **sync 自身不挂**（否则递归）；只挂 build/check/test/lab 一类入口
-# 为什么收在一处（##536）：根 ensure-sync 与 apps/{diy-app,diy2}/sha.sh 的包级护栏曾各写一份
+# 为什么收在一处（##536）：根 ensure-sync 与 apps/{diy-app,diy}/sha.sh 的包级护栏曾各写一份
 # → 策略不一致（根自动修、包只拦不修），于是「build 入口会自动补」对**直接进包目录**构建的人
 # 是假话，同一件事在不同入口有两种待遇与两套文案。现在谁都不许内联这段判据：要挂闸门就调它。
 # 为什么值得：包改名 / 加依赖后 node_modules 落后，症状是构建报**远离根因**的错，如

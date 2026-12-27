@@ -16,7 +16,7 @@ import * as React from 'react';
 import type { NextRequestPreview } from '@diy-agent/protocol';
 
 import { useDraft } from '../drafts';
-import { diy2 } from '../store';
+import { diy } from '../store';
 import { EditorDiff, REQUEST_DIFF_VIEWS } from './EditorDiff';
 
 export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Element {
@@ -40,7 +40,7 @@ export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Eleme
 
     React.useEffect(() => {
         let alive = true;
-        void diy2.chat
+        void diy.chat
             .nextRequest(chatId, draftForChat === '' ? undefined : draftForChat)
             .then((preview) => {
                 if (!alive) return;

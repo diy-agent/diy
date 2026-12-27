@@ -20,9 +20,9 @@ import type { ApiHelpItem } from './globals.js';
 /**
  * 摊平契约树 → 方法清单。
  *
- * @param tree   契约树（`diy2Api` / `workbenchRoutes` 这种 `RpcSchema.group`）
- * @param opts.prefix  传输层前缀（`diy2`）。**会从 path 里剥掉** —— 前缀是挂载点，
- *                     模型看到的是 `api.bots.list(...)`，不是 `api.diy2.bots.list(...)`；
+ * @param tree   契约树（`diyApi` / `workbenchRoutes` 这种 `RpcSchema.group`）
+ * @param opts.prefix  传输层前缀（`diy`）。**会从 path 里剥掉** —— 前缀是挂载点，
+ *                     模型看到的是 `api.bots.list(...)`，不是 `api.diy.bots.list(...)`；
  *                     不剥的话模型照抄清单必然调错。
  */
 export function apiHelpOf(

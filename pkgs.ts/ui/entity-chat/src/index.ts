@@ -19,8 +19,8 @@ export { conversationOf, navigate, openEntity, setTaskApprovalMode, setTaskFlow,
 export { useComposerMentions } from './composerMentions';
 
 // dev / 测试用：把传输换成内存实现（`chat-core` 的 MockChatClient）。
-// 生产路径永远不调 —— 入口在 apps/diy2 的 `?mock=1` 后面。
-export { diy2, setDiy2Client } from './store';
+// 生产路径永远不调 —— 入口在 apps/diy 的 `?mock=1` 后面。
+export { diy, setDiyClient } from './store';
 export {
     addressOf,
     ENTITY_PAGES,
@@ -37,7 +37,7 @@ export type { NavAddress } from './address';
 
 // ── 通用 agent 协议适配（批 18 / u56）─────────────────────────
 export {
-    createDiy2AgentClient,
+    createDiyAgentClient,
     diffAgentEvents,
     domainStateOf,
     toAgentAskAnswer,
@@ -45,12 +45,12 @@ export {
     toAgentAskRequest,
     toAgentItem,
     toAgentSnapshot,
-    toDiy2AskAnswer,
+    toDiyAskAnswer,
 } from './agent-source';
-export type { Diy2AgentDeps } from './agent-source';
-export { Diy2AgentSurface } from './agent-surface';
-export type { Diy2AgentSurfaceProps } from './agent-surface';
-export { Diy2ChatView } from './diy2-chat-view';
+export type { DiyAgentDeps } from './agent-source';
+export { DiyAgentSurface } from './agent-surface';
+export type { DiyAgentSurfaceProps } from './agent-surface';
+export { DiyChatView } from './diy-chat-view';
 
 // ── 宿主装配用的部件 ──────────────────────────────────────
 //
@@ -146,9 +146,9 @@ export { modelConfig } from './modelConfig';
 /**
  * dev 专用的故障注入面板（**只在 dev 渲染**）。
  *
- * 为什么从 entity-chat 出而不从 diy2 出：它说的话是「模型请求怎么坏」，与 chat 是同一层关注；
- * 而 diy2 那边只负责决定「要不要把这一页显示出来」（`import.meta.env.DEV`）。
- * 生产实例上 `diy2.dev.*` 根本没绑 —— 两个面是同一件事。
+ * 为什么从 entity-chat 出而不从 diy 出：它说的话是「模型请求怎么坏」，与 chat 是同一层关注；
+ * 而 diy 那边只负责决定「要不要把这一页显示出来」（`import.meta.env.DEV`）。
+ * 生产实例上 `diy.dev.*` 根本没绑 —— 两个面是同一件事。
  */
 export { ChaosPanel } from './components/ChaosPanel';
 export { ChaosDock } from './components/ChaosDock';
@@ -222,7 +222,7 @@ export type { EdgeHandleProps } from './components/EdgeHandle';
 // ── 扩展点（依赖倒置的「端口」）：围栏渲染器 ──────────────────
 //
 // 宿主不认识 A2UI / Mermaid 这些具体实现：Markdown 块级代码块按语言查这张注册表，
-// `@diy-agent/a2ui` 里，由 apps/diy2 注册进来。
+// `@diy-agent/a2ui` 里，由 apps/diy 注册进来。
 export {
     registerFenceRenderer,
     getFenceRenderer,

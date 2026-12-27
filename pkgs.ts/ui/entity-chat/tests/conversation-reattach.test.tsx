@@ -79,7 +79,7 @@ describe('navigate 后跨页常驻会话重挂订阅', () => {
         const React = await import('react');
         registerPage('settings');
         const fake = makeClient();
-        store.setDiy2Client(fake.client as never);
+        store.setDiyClient(fake.client as never);
 
         // 模拟一个跨页常驻组件（页面助手）：useConversationOf 让 conversationOf 只在 chatId 变时调用
         function Probe(): React.JSX.Element {
@@ -114,7 +114,7 @@ describe('navigate 后跨页常驻会话重挂订阅', () => {
         const { registerPage } = await import('../src/address');
         registerPage('settings');
         const fake = makeClient();
-        store.setDiy2Client(fake.client as never);
+        store.setDiyClient(fake.client as never);
 
         store.conversationOf('room-a');
         store.conversationOf('room-b');

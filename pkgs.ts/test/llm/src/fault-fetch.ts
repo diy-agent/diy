@@ -14,7 +14,7 @@
 import { ScenarioRunner, type RequestContext, type Scenario } from './scenario.js';
 
 export interface FaultFetchOptions {
-    /** 会话路由头的名字（diy2 用 opencode 的那条；缺省不看会话） */
+    /** 会话路由头的名字（diy 用 opencode 的那条；缺省不看会话） */
     readonly sessionHeader?: string;
     readonly now?: () => number;
 }

@@ -19,7 +19,7 @@ export const STATUS_MOTIONS: readonly (readonly [StatusMotion, string])[] = [
     ['spin', '旋转'],
 ];
 
-const KEY = 'diy2:chat-status.motion';
+const KEY = 'diy:chat-status.motion';
 
 function load(): StatusMotion {
     try {

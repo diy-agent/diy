@@ -21,8 +21,8 @@ let dir = '';
 let file = '';
 
 beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'diy2-backup-'));
-    file = join(dir, 'diy2.db');
+    dir = mkdtempSync(join(tmpdir(), 'diy-backup-'));
+    file = join(dir, 'diy.db');
 });
 
 afterEach(() => {
@@ -65,7 +65,7 @@ describe('启动路径的迁移前备份（u241）', () => {
         expect(batches.length).toBeGreaterThan(0);
         const batch = join(runDir, batches[0]!);
         // 备份里有 DB + manifest + sessions
-        expect(readdirSync(batch)).toContain('diy2.db');
+        expect(readdirSync(batch)).toContain('diy.db');
         expect(readdirSync(batch)).toContain('manifest.json');
         expect(readdirSync(join(batch, 'sessions'))).toContain('bot-demo.jsonl');
     });

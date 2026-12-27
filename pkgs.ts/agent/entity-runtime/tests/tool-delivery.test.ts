@@ -26,7 +26,7 @@ import { createToolOutputCapper, toolOutDir } from '../src/tool-output';
 
 const dirs: string[] = [];
 async function homeOf(): Promise<string> {
-    const dir = await mkdtemp(path.join(tmpdir(), 'diy2-delivery-'));
+    const dir = await mkdtemp(path.join(tmpdir(), 'diy-delivery-'));
     dirs.push(dir);
     return dir;
 }
