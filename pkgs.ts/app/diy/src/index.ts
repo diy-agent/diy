@@ -18,16 +18,23 @@ import {
 } from '@diy-agent/app-shell';
 import {
     autoMigrateHome,
+    clearStartupError,
     parseEntryOptions,
     probeMine,
     prodHomeDir,
+    readStartupError,
     resolveConfig,
     serverOptions,
     toOverrides,
     type ConfigOverrides,
 } from '@diy-agent/diy-runtime';
 
-import { resolveContent, type ResolvedContent } from './content-update';
+import {
+    contentUpdateFailureMessage,
+    resolveContent,
+    restoreContentPointer,
+    type ResolvedContent,
+} from './content-update';
 import { installContentUpdater } from './content-updater';
 import { diyDirOf, serverArgvOf, serverEntryOf, serverEnvOf, SHELL_USAGE, webDirOf } from './shell';
 import { installUpdater } from './updater';
@@ -186,9 +193,28 @@ async function startServer(): Promise<ServerHandle> {
     }
     const serverOverrides = { ...overrides, webDir: overrides.webDir ?? webDirOf(contentDir) };
 
+    // 每次起 server 前清掉旧的启动错误文件（否则可能读到上一次失败的旧原因）
+    clearStartupError(config.home);
+    let stderrTail = '';
     const child = spawn(process.execPath, [serverEntry, ...serverArgvOf(serverOverrides)], {
         env: serverEnvOf(process.env),
-        stdio: ['ignore', 'inherit', 'inherit'],
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+        try {
+            process.stdout.write(chunk);
+        } catch {
+            /* 打包态无控制台时忽略 */
+        }
+    });
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+        const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+        stderrTail = `${stderrTail}${text}`.slice(-4000);
+        try {
+            process.stderr.write(chunk);
+        } catch {
+            /* 打包态无控制台时忽略 */
+        }
     });
     const childState: { exited: { code: number | null; signal: string | null } | null; stopping: boolean } = {
         exited: null,
@@ -209,15 +235,24 @@ async function startServer(): Promise<ServerHandle> {
         isAlive: () => childState.exited === null,
     });
     if (mine === null) {
-        const why =
+        childState.stopping = true;
+        await stopChild(child, childState);
+        // 服务端拒绝启动时会把可读原因落到 <home>/runtime/startup-error.json（如库比内容新）
+        const startupError = readStartupError(config.home);
+        if (startupError !== null) {
+            throw new Error(startupError.message);
+        }
+        const exitInfo =
             childState.exited !== null
                 ? `server 子进程提前退出（code=${String(childState.exited.code)} signal=${String(childState.exited.signal)}）`
                 : `${String(READY_TIMEOUT_MS / 1000)}s 内没等到 /api/info 应答（看终端日志）`;
-        childState.stopping = true;
-        await stopChild(child, childState);
-        throw new Error(why);
+        const tail = stderrTail.trim().split('\n').slice(-2).join(' / ');
+        throw new Error(tail === '' ? exitInfo : `${exitInfo}：${tail}`);
     }
-    log(`server 已就绪 pid=${String(mine.pid)} port=${String(mine.port)} home=${config.home} 内容=${currentContent.version}`);
+    clearStartupError(config.home);
+    log(
+        `server 已就绪 pid=${String(mine.pid)} port=${String(mine.port)} home=${config.home} 内容=${currentContent.version}`,
+    );
     activePort = mine.port;
     return {
         url: `http://127.0.0.1:${String(mine.port)}`,
@@ -238,13 +273,51 @@ async function applyContentUpdate(next: ResolvedContent): Promise<void> {
     const win = mainWin ?? BrowserWindow.getAllWindows()[0];
     if (win === undefined || win === null) throw new Error('没有可刷新的窗口');
     if (latestHandle === null) {
-        throw new Error('当前 server 不是本窗口起的（复用了已有实例）—— 新内容已装好，请手动重启实例生效');
+        throw new Error('当前 server 不是本窗口起的（复用了已有实例）—— 请手动重启实例后重试更新');
     }
+    if (config === null) throw new Error('配置尚未裁决');
+    const before = currentContent;
+    if (before === null) throw new Error('当前内容尚未解析');
+    const home = config.home;
     const previous = latestHandle;
     latestHandle = null;
     if (previous?.stop !== undefined) await previous.stop();
     currentContent = next;
-    const handle = await startServer();
-    latestHandle = handle;
-    await win.loadURL(handle.url);
+    try {
+        const handle = await startServer();
+        latestHandle = handle;
+        await win.loadURL(handle.url);
+    } catch (newError) {
+        const newMsg = newError instanceof Error ? newError.message : String(newError);
+        log(`内容 ${next.version} 启动失败：${newMsg}；回滚指针到 ${before.version}`);
+        if (latestHandle !== null) {
+            const stale = latestHandle;
+            latestHandle = null;
+            try {
+                await stale.stop?.();
+            } catch {
+                /* 已死 */
+            }
+        }
+        await restoreContentPointer(home, before).catch((error: unknown) => {
+            log(`回滚内容指针失败：${error instanceof Error ? error.message : String(error)}`);
+        });
+        currentContent = before;
+        let oldError: string | undefined;
+        try {
+            const handle = await startServer();
+            latestHandle = handle;
+            await win.loadURL(handle.url);
+        } catch (rollbackError) {
+            oldError = rollbackError instanceof Error ? rollbackError.message : String(rollbackError);
+        }
+        const message = contentUpdateFailureMessage({
+            nextVersion: next.version,
+            beforeVersion: before.version,
+            newError: newMsg,
+            ...(oldError === undefined ? {} : { oldError }),
+        });
+        log(message);
+        throw new Error(message);
+    }
 }

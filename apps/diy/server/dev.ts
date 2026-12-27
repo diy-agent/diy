@@ -30,8 +30,8 @@ import { installTracing, traceCapText } from '@diy-agent/diy-observability';
 import { announce, retract } from '@diy-agent/diy-runtime';
 import { createDiyApp } from './app';
 import { resumeIfEnabled, resumeNotice } from '@diy-agent/diy-maintenance';
-import { createMigrateModeApp, probeMigration } from '@diy-agent/diy-maintenance';
-import { listenWithStickyPort } from '@diy-agent/diy-runtime';
+import { createMigrateModeApp, newerDatabaseErrorOf, probeMigration } from '@diy-agent/diy-maintenance';
+import { clearStartupError, listenWithStickyPort, writeStartupError } from '@diy-agent/diy-runtime';
 import { devOptions, parseEntryOptions, toOverrides } from '@diy-agent/diy-runtime';
 import { createDevChaos } from '@diy-agent/diy-maintenance';
 import { createContextChaos } from '@diy-agent/diy-maintenance';
@@ -180,6 +180,18 @@ const buildApp = () =>
 // lab 里根本看不到迁移屏，刷新一问「库已经是新的了」（实测踩到）。
 // 先只读探一次：有待迁移就装「迁移态」，非 /api 的请求仍然交给 vite（页面照常渲染）。
 const migration = probeMigration(config.dbPath);
+const newerDatabase = newerDatabaseErrorOf(migration, config.home);
+if (newerDatabase !== null) {
+    boot.error(newerDatabase.message, { code: newerDatabase.code, unknown: newerDatabase.unknown });
+    writeStartupError(config.home, {
+        code: newerDatabase.code,
+        message: newerDatabase.message,
+        detail: { unknown: newerDatabase.unknown },
+    });
+    await appLog.shutdown();
+    await tracing.shutdown();
+    process.exit(78);
+}
 if (migration.pending) {
     boot.info('库还有未完成的迁移，先停在迁移页', { applied: migration.applied, total: migration.total });
 }
@@ -269,6 +281,7 @@ try {
     boot.error('启动失败', {}, error);
     process.exit(1);
 }
+clearStartupError(config.home);
 boot.info(`${describeConfig(config, port)} → http://127.0.0.1:${port}`);
 boot.info('UI 走 vite（HMR 同端口）；改 server/ 或 entity-runtime 会自动重启，改 UI 不用');
 await announce(config, port);

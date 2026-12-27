@@ -243,7 +243,9 @@ function ContentCard(): React.JSX.Element {
                     {status.error !== undefined ? (
                         <>
                             <dt className="text-muted-foreground">错误</dt>
-                            <dd className="text-destructive">{status.error}</dd>
+                            <dd className="whitespace-pre-line break-words leading-relaxed text-destructive">
+                                {status.error}
+                            </dd>
                         </>
                     ) : null}
                 </dl>
@@ -263,7 +265,9 @@ function ContentCard(): React.JSX.Element {
                     </Button>
                 ) : null}
             </div>
-            {note !== undefined ? <div className="text-xs text-destructive">{note}</div> : null}
+            {note !== undefined ? (
+                <div className="whitespace-pre-line break-words text-xs leading-relaxed text-destructive">{note}</div>
+            ) : null}
         </div>
     );
 }

@@ -102,24 +102,34 @@ export function installContentUpdater(opts: ContentUpdaterOptions): { status(): 
                 home: opts.home,
                 version: dist.version,
                 tarballUrl: dist.tarball,
-                ...(dist.integrity === undefined ? {} : { integrity: dist.integrity }),
+                // fail closed：integrity 必传（ContentDist.integrity 是必填字段）
+                integrity: dist.integrity,
                 bundledContentDir: opts.bundledDir,
             });
             emit({ ...base(), phase: 'restarting', latestVersion: dist.version, registry });
             opts.log(`内容更新：${before.version} → ${installed.version}，重启 server 并刷新窗口`);
             await opts.apply(installed);
-            emit({ phase: 'idle', currentVersion: installed.version, currentSource: installed.source, latestVersion: dist.version, registry });
+            emit({
+                phase: 'idle',
+                currentVersion: installed.version,
+                currentSource: installed.source,
+                latestVersion: dist.version,
+                registry,
+            });
         } catch (error) {
-            // 指针已切但新内容起不来 → 把指针拨回旧版本（下次启动用回得去的那个）
+            // 指针已切但新内容起不来 → 把指针拨回旧版本（下次启动用回得去的那个）。
+            // apply() 已经内部回滚并尝试重启旧内容；这里再拨一次是幂等的兜底（install 失败时指针未切）。
             await restoreContentPointer(opts.home, before).catch(() => undefined);
+            const message = error instanceof Error ? error.message : String(error);
             emit({
                 ...base(),
                 phase: 'error',
                 latestVersion: dist.version,
                 registry,
-                error: error instanceof Error ? error.message : String(error),
+                error: message,
             });
-            throw error;
+            // UI 用 status.error 展示可读中文；这里抛同一句（IPC 调用方也拿得到）
+            throw new Error(message);
         }
         return status;
     };

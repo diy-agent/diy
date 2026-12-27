@@ -16,9 +16,16 @@ import { createServer } from 'node:http';
 import { createDiyApp } from './app';
 import { resumeIfEnabled, resumeNotice } from '@diy-agent/diy-maintenance';
 import { MAINTENANCE_WORKER_FLAG, runMaintenanceWorker } from '@diy-agent/diy-maintenance';
-import { createMigrateModeApp, probeMigration } from '@diy-agent/diy-maintenance';
+import { createMigrateModeApp, newerDatabaseErrorOf, probeMigration } from '@diy-agent/diy-maintenance';
 import { MIGRATE_WORKER_FLAG, runMigrationWorker } from '@diy-agent/diy-maintenance';
-import { adoptLegacyDbFileName, describeConfig, modelConfigHint, resolveConfig } from '@diy-agent/diy-runtime';
+import {
+    adoptLegacyDbFileName,
+    clearStartupError,
+    describeConfig,
+    modelConfigHint,
+    resolveConfig,
+    writeStartupError,
+} from '@diy-agent/diy-runtime';
 import { installAppLog } from '@diy-agent/diy-runtime';
 import { installTracing, traceCapText } from '@diy-agent/diy-observability';
 import { declareRuntimeEnv } from '@diy-agent/diy-runtime';
@@ -231,17 +238,27 @@ const infoOf = (): Record<string, unknown> => ({
 // 所以先只读探一下（不打开 store、不改库）：有待迁移就先把 app 装配成「迁移态」，
 // 只服务迁移页；迁完再换成真 app —— **同一个端口、同一个 server**，不换壳子。
 const migration = probeMigration(config.dbPath);
+// 库比当前内容代码新（库里记了当前代码不认识、代码里已经没有的迁移 id）——
+// 内容回滚只回指针、DB 迁移向前不可逆：新内容迁过库后又回滚到旧内容时，旧内容**不能静默继续跑**
+// （会读写错表 / 丢数据）。拒绝启动 + 落一份可读错误供壳展示，并说清「升级 / 从备份恢复」两条路。
+const newerDatabase = newerDatabaseErrorOf(migration, config.home);
+if (newerDatabase !== null) {
+    boot.error(newerDatabase.message, { code: newerDatabase.code, unknown: newerDatabase.unknown });
+    writeStartupError(config.home, {
+        code: newerDatabase.code,
+        message: newerDatabase.message,
+        detail: { unknown: newerDatabase.unknown },
+    });
+    await appLog.shutdown();
+    await tracing.shutdown();
+    process.exit(78);
+}
 if (migration.pending) {
     boot.info('库还有未完成的迁移，先停在迁移页', {
         applied: migration.applied,
         total: migration.total,
         missing: migration.missing,
     });
-}
-// 库里记了账、代码里已经没有的 id（跑过别的分支）—— 不是待迁移，但要让人知道，
-// 否则「版本 17/16」这种数以后没人对得上
-if (migration.unknown.length > 0) {
-    boot.warn('库里有当前代码不认识的迁移记账（跑过别的分支？）', { unknown: migration.unknown });
 }
 // 迁移跑过之后文件又被改了：已记账的迁移不会重放 `up()` —— 明确说出来，否则人以为改动生效了。
 // 注意只读部分（`plan` 的 rows/detail、`done()`）是**按新代码算的**：性能重写这类只改只读检查的
@@ -337,6 +354,8 @@ function badStartup(error: NodeJS.ErrnoException): never {
 }
 
 const { port } = await listenWithStickyPort(config, server).catch(badStartup);
+// 这一次确实起来了：清掉之前失败留下的启动错误（避免壳读到旧错误）
+clearStartupError(config.home);
 
 // 监听成功之后的运行期错误：没有恢复手段，直提失败
 server.on('error', (error: NodeJS.ErrnoException) => fatal(error));

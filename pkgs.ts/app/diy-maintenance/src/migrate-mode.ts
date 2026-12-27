@@ -109,6 +109,39 @@ export function probeMigration(dbPath: string): MigrationProbe {
     }
 }
 
+/** 库比当前内容代码新（滚回旧内容后撞到新迁移记账）时的稳定错误码 */
+export const DB_NEWER_ERROR_CODE = 'db-newer-than-content';
+
+export interface NewerDatabaseError {
+    code: typeof DB_NEWER_ERROR_CODE;
+    message: string;
+    unknown: string[];
+}
+
+/**
+ * 库里的迁移记账比当前代码新（有当前代码不认识的迁移 id）时，返回可读错误；否则 null。
+ *
+ * 内容回滚只回 `current.json` 指针，而 SQLite 迁移**向前不可逆**：新内容启动时可能已经把库迁到更高版本；
+ * 指针回滚到旧内容后，旧内容遇到不认识的迁移记录**不能静默继续跑**（会读写错表 / 丢数据），必须拒绝启动，
+ * 并给出人看得懂的处理办法（升级到较新内容 / 从迁移前备份恢复）。
+ */
+export function newerDatabaseErrorOf(probe: Pick<MigrationProbe, 'unknown'>, home: string): NewerDatabaseError | null {
+    if (probe.unknown.length === 0) return null;
+    const unknown = [...probe.unknown];
+    const shown =
+        unknown.length > 6
+            ? `${unknown.slice(0, 6).join(', ')} …（共 ${String(unknown.length)} 条）`
+            : unknown.join(', ');
+    const message = [
+        `数据库比当前内容版本新：库里有当前代码不认识的迁移记录（${shown}）。`,
+        '这通常发生在内容更新失败、指针回滚到旧版本之后 —— 新内容已经把数据库迁到更高版本，旧内容无法安全读写它。',
+        '已拒绝启动，避免损坏数据。处理办法（二选一）：',
+        '① 安装并启动较新的内容版本（支持这些迁移的版本）后重开；',
+        `② 或从迁移前备份恢复数据库：先停实例，把 ${home}/migration/run/<最新批次>/ 里的 diy.db（及 -wal/-shm、sessions/）拷回 ${home}（数据根）。`,
+    ].join('\n');
+    return { code: DB_NEWER_ERROR_CODE, message, unknown };
+}
+
 /** 迁移 id → 静态标题（首屏不用读库就能列出「待迁移哪几条」） */
 const TITLE_OF = new Map(MIGRATION_STEPS.map((step) => [step.id, step.title]));
 

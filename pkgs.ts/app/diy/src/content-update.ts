@@ -13,7 +13,7 @@ import { chmod, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from
 import { dirname, join, resolve, sep } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
-import type { ContentFetch } from './content-update-core';
+import { parseIntegrity, type ContentFetch } from './content-update-core';
 
 const POINTER_FILE = 'current.json';
 const KEEP_OLD_VERSIONS = 2;
@@ -104,7 +104,34 @@ export async function resolveContent(home: string, bundledDir: string): Promise<
     return { dir: bundledDir, version: await versionOfContentDir(bundledDir), source: 'bundled' };
 }
 
-// ── tar.gz 解包（npm tarball 是 ustar/gzip；这里只处理普通文件 + 目录 + 长名 / pax）────────────
+// ── tar.gz 解包（npm tarball 是 ustar/gzip；只接受普通文件 + 目录 + pax / GNU 长名）────────────
+//
+// 安全边界（fail closed：异常 / 恶意包整个拒绝，不静默跳过、不写到 dest 外）：
+//   · 只认 type '0' / '\0'（普通文件）、'5'（目录），以及元数据头 'L'（GNU 长名）/ 'x'（pax 本条目）/
+//     'g'（pax global header，只校验语法、显式忽略，不污染后续 path / size）；
+//   · symlink（'2'）、hardlink（'1'）与其他特殊类型（char/block/fifo 等）一律拒绝整包；
+//   · 重复条目、截断 tar、非法头 / 校验和不符、超长路径、超过单文件 / 总量 / 条目数上限 → 拒绝；
+//   · pax 的 `path` / `size` 作用于紧随其后的一个条目；其它 pax 字段忽略；
+//   · mode 只保留权限位（& 0o777，去掉 setuid/setgid/sticky），保留可执行位。
+
+export const MAX_TAR_ENTRIES = 20_000;
+export const MAX_TAR_PATH_BYTES = 1024;
+export const MAX_TAR_FILE_BYTES = 256 * 1024 * 1024;
+export const MAX_TAR_TOTAL_BYTES = 1024 * 1024 * 1024;
+
+export interface ExtractLimits {
+    maxEntries: number;
+    maxPathBytes: number;
+    maxFileBytes: number;
+    maxTotalBytes: number;
+}
+
+const DEFAULT_LIMITS: ExtractLimits = {
+    maxEntries: MAX_TAR_ENTRIES,
+    maxPathBytes: MAX_TAR_PATH_BYTES,
+    maxFileBytes: MAX_TAR_FILE_BYTES,
+    maxTotalBytes: MAX_TAR_TOTAL_BYTES,
+};
 
 function cstr(buf: Uint8Array, offset: number, length: number): string {
     const slice = buf.subarray(offset, offset + length);
@@ -113,15 +140,51 @@ function cstr(buf: Uint8Array, offset: number, length: number): string {
     return Buffer.from(slice.subarray(0, end)).toString('utf8');
 }
 
-function paxPathOf(data: Uint8Array): string | null {
-    const text = Buffer.from(data).toString('utf8');
-    for (const line of text.split('\n')) {
-        const space = line.indexOf(' ');
-        if (space < 0) continue;
-        const kv = line.slice(space + 1);
-        if (kv.startsWith('path=')) return kv.slice('path='.length);
+function octalField(buf: Uint8Array, offset: number, length: number, field: string): number {
+    const text = cstr(buf, offset, length).trim();
+    if (text === '') return 0;
+    if (!/^[0-7]+$/.test(text)) throw new Error(`tar 头 ${field} 不是八进制：${text}`);
+    const value = Number.parseInt(text, 8);
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error(`tar 头 ${field} 数值非法：${text}`);
+    return value;
+}
+
+/** ustar 头校验和（同时接受无符号 / 有符号两种求和口径）；不符 = 损坏或截断 */
+function verifyHeaderChecksum(header: Buffer): void {
+    const expected = octalField(header, 148, 8, 'checksum');
+    let unsigned = 0;
+    let signed = 0;
+    for (let i = 0; i < 512; i += 1) {
+        const byte = i >= 148 && i < 156 ? 32 : (header[i] ?? 0);
+        unsigned += byte;
+        signed += byte > 127 ? byte - 256 : byte;
     }
-    return null;
+    if (expected !== unsigned && expected !== signed) {
+        throw new Error('tar 头校验和不匹配（包损坏或被截断）');
+    }
+}
+
+/** 解析 pax 扩展头（`<len> <key>=<value>\n` 重复）；语法不对直接抛错 */
+function paxFieldsOf(data: Uint8Array, kind: 'x' | 'g'): Record<string, string> {
+    const fields: Record<string, string> = {};
+    const buf = Buffer.from(data);
+    let offset = 0;
+    while (offset < buf.length) {
+        const space = buf.indexOf(0x20, offset);
+        if (space < 0) throw new Error(`pax ${kind} 头格式不对（缺长度分隔）`);
+        const lenText = buf.subarray(offset, space).toString('utf8');
+        if (!/^\d+$/.test(lenText)) throw new Error(`pax ${kind} 头长度不合法：${lenText}`);
+        const len = Number.parseInt(lenText, 10);
+        if (len <= 0 || offset + len > buf.length) throw new Error(`pax ${kind} 头越界或截断`);
+        const record = buf.subarray(offset, offset + len).toString('utf8');
+        const body = record.slice(space - offset + 1);
+        if (!body.endsWith('\n')) throw new Error(`pax ${kind} 头记录缺换行`);
+        const line = body.slice(0, -1);
+        const eq = line.indexOf('=');
+        if (eq > 0) fields[line.slice(0, eq)] = line.slice(eq + 1);
+        offset += len;
+    }
+    return fields;
 }
 
 /** 安全拼路径：只允许落到 `destDir` 里面（拒绝绝对路径 / `..`） */
@@ -134,44 +197,108 @@ function safeJoin(destDir: string, rel: string): string | null {
 
 /**
  * 把 npm tarball（tar.gz，顶层目录 `package/`）解到 `destDir`。
- * 只写普通文件与目录；符号链接等特殊条目忽略（npm 包里没有必须的）。
+ * 只写普通文件与目录；symlink / hardlink / 特殊类型 / 重复 / 超限 / 截断一律拒绝整包。
  */
-export async function extractTarGz(tarGz: Uint8Array, destDir: string): Promise<void> {
-    const tar = gunzipSync(tarGz);
+export async function extractTarGz(
+    tarGz: Uint8Array,
+    destDir: string,
+    limits: Partial<ExtractLimits> = {},
+): Promise<void> {
+    const L: ExtractLimits = { ...DEFAULT_LIMITS, ...limits };
+    let tar: Buffer;
+    try {
+        tar = gunzipSync(tarGz, { maxOutputLength: L.maxTotalBytes });
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (
+            code === 'ERR_BUFFER_TOO_LARGE' ||
+            /larger than|maxOutputLength/i.test(error instanceof Error ? error.message : '')
+        ) {
+            throw new Error(`内容包解压后超过上限（${L.maxTotalBytes} 字节）—— 拒绝 tar bomb`);
+        }
+        throw error;
+    }
     const root = resolve(destDir);
+    const seen = new Set<string>();
     let offset = 0;
     let longName: string | null = null;
     let paxPath: string | null = null;
+    let paxSize: number | null = null;
+    let entryCount = 0;
+    let totalBytes = 0;
 
     while (offset + 512 <= tar.length) {
         const header = tar.subarray(offset, offset + 512);
         if (header.every((byte) => byte === 0)) break;
+        verifyHeaderChecksum(header);
         const name = cstr(header, 0, 100);
-        const mode = Number.parseInt(cstr(header, 100, 8).trim() || '0', 8);
-        const size = Number.parseInt(cstr(header, 124, 12).trim() || '0', 8);
-        const type = String.fromCharCode(header[156] ?? 0);
+        const mode = octalField(header, 100, 8, 'mode');
+        const headerSize = octalField(header, 124, 12, 'size');
+        const typeByte = header[156] ?? 0;
+        const type = typeByte === 0 ? '\0' : String.fromCharCode(typeByte);
         const prefix = cstr(header, 345, 155);
         const dataStart = offset + 512;
 
-        if (type === 'L') {
+        const size = type === 'L' || type === 'x' || type === 'g' ? headerSize : (paxSize ?? headerSize);
+        if (size < 0 || dataStart + size > tar.length) {
+            throw new Error(`tar 截断：条目 ${name || '(unnamed)'} 的数据超出包长度`);
+        }
+
+        if (type === 'L' || type === 'K') {
+            if (type === 'K') throw new Error('tar 含不支持的 longlink 元数据头（K）—— 拒绝安装');
+            if (size > L.maxPathBytes) throw new Error(`tar 长名元数据过长（${size} 字节）`);
             longName = cstr(tar, dataStart, size);
-        } else if (type === 'x' || type === 'g') {
-            paxPath = paxPathOf(tar.subarray(dataStart, dataStart + size)) ?? paxPath;
+        } else if (type === 'x') {
+            if (size > 64 * 1024) throw new Error('pax 扩展头过大');
+            const fields = paxFieldsOf(tar.subarray(dataStart, dataStart + size), 'x');
+            if (fields['path'] !== undefined) paxPath = fields['path'];
+            if (fields['size'] !== undefined) {
+                if (!/^\d+$/.test(fields['size'])) throw new Error(`pax size 非法：${fields['size']}`);
+                paxSize = Number.parseInt(fields['size'], 10);
+                if (!Number.isSafeInteger(paxSize)) throw new Error(`pax size 过大：${fields['size']}`);
+            }
+        } else if (type === 'g') {
+            // pax global header：只校验格式并显式忽略（global 里出现 path/size 不应污染后续条目）
+            if (size > 64 * 1024) throw new Error('pax global 头过大');
+            paxFieldsOf(tar.subarray(dataStart, dataStart + size), 'g');
         } else {
-            const fullName = longName ?? paxPath ?? (prefix !== '' ? `${prefix}/${name}` : name);
+            if (type === '1') throw new Error('内容包含 hardlink 条目 —— 拒绝安装');
+            if (type === '2') throw new Error('内容包含 symlink 条目 —— 拒绝安装');
+            if (type !== '0' && type !== '\0' && type !== '5') {
+                throw new Error(`内容包含不支持的 tar 条目类型 ${JSON.stringify(type)} —— 拒绝安装`);
+            }
+            entryCount += 1;
+            if (entryCount > L.maxEntries) {
+                throw new Error(`内容包条目数超过上限（${L.maxEntries}）—— 拒绝 tar bomb`);
+            }
+            const fullName = paxPath ?? longName ?? (prefix !== '' ? `${prefix}/${name}` : name);
             longName = null;
             paxPath = null;
+            paxSize = null;
+            if (Buffer.byteLength(fullName, 'utf8') > L.maxPathBytes) {
+                throw new Error(`tar 条目路径过长（>${L.maxPathBytes} 字节）`);
+            }
             const rel = fullName.startsWith('package/') ? fullName.slice('package/'.length) : fullName;
             if (rel !== '' && rel !== '.' && !rel.startsWith('/')) {
                 const target = safeJoin(root, rel);
                 if (target !== null) {
+                    if (seen.has(target)) throw new Error(`tar 有重复条目：${rel}`);
+                    seen.add(target);
                     if (type === '5') {
                         await mkdir(target, { recursive: true });
-                    } else if (type === '0' || type === '\0') {
+                    } else {
+                        if (size > L.maxFileBytes) {
+                            throw new Error(`tar 单文件超过上限（${size} > ${L.maxFileBytes}）：${rel}`);
+                        }
+                        totalBytes += size;
+                        if (totalBytes > L.maxTotalBytes) {
+                            throw new Error(`tar 解压总量超过上限（${L.maxTotalBytes}）—— 拒绝 tar bomb`);
+                        }
                         await mkdir(dirname(target), { recursive: true });
                         await writeFile(target, tar.subarray(dataStart, dataStart + size));
                         if (mode > 0) {
                             try {
+                                // 只留权限位（0o777）：去掉 setuid / setgid / sticky，保留可执行位
                                 await chmod(target, mode & 0o777);
                             } catch {
                                 /* 平台不支持可执行位（Windows）：忽略 */
@@ -183,26 +310,34 @@ export async function extractTarGz(tarGz: Uint8Array, destDir: string): Promise<
         }
         offset = dataStart + Math.ceil(size / 512) * 512;
     }
+    // 最后一个条目的 512 padding 被截掉：offset 已越过包尾
+    if (offset > tar.length) {
+        throw new Error('tar 截断：最后一个条目的 padding 不完整');
+    }
+    // 尾巴不是 512 对齐的零块 = 截断（或多余垃圾）
+    if (offset < tar.length && tar.subarray(offset).some((byte) => byte !== 0)) {
+        throw new Error('tar 尾部不完整（截断或含多余数据）');
+    }
 }
 
-/** 校验 SRI 完整性（`sha512-<base64>` / `sha256-…` / `sha1-…`）；不给 integrity 就跳过 */
+/** 校验 SRI 完整性（只接受 `sha512-<base64>` / `sha256-<base64>`；sha1 与未知算法拒绝） */
 export function verifyIntegrity(buffer: Uint8Array, integrity: string): void {
-    const dash = integrity.indexOf('-');
-    if (dash <= 0) throw new Error(`integrity 格式不认识：${integrity}`);
-    const algo = integrity.slice(0, dash);
-    const expected = integrity.slice(dash + 1);
-    if (algo !== 'sha512' && algo !== 'sha256' && algo !== 'sha1') {
-        throw new Error(`integrity 算法不支持：${algo}`);
+    const parsed = parseIntegrity(integrity);
+    if (parsed === null) {
+        const algo = typeof integrity === 'string' ? integrity.slice(0, Math.max(integrity.indexOf('-'), 0)) : '';
+        if (algo === 'sha1') throw new Error('integrity 算法不支持：sha1（只接受 sha512 / sha256）');
+        throw new Error(`integrity 格式不认识或缺失：${String(integrity)}`);
     }
-    const got = createHash(algo).update(buffer).digest('base64');
-    if (got !== expected) throw new Error('内容包校验不通过（integrity 不匹配）');
+    const got = createHash(parsed.algorithm).update(buffer).digest('base64');
+    if (got !== parsed.digest) throw new Error('内容包校验不通过（integrity 不匹配）');
 }
 
 export interface InstallContentOptions {
     home: string;
     version: string;
     tarballUrl: string;
-    integrity?: string;
+    /** SRI 完整性（必填；缺失 / 格式不认识 / 算法不支持 → 拒绝安装，fail closed） */
+    integrity: string;
     /** 壳自带的内容快照目录：拷它的 node_modules（tinypool 等 external）进新版本目录 */
     bundledContentDir: string;
     fetch?: ContentFetch & ((url: string, init?: { signal?: AbortSignal }) => Promise<Response>);
@@ -214,6 +349,10 @@ export interface InstallContentOptions {
  * 失败不切指针、不留半成品（暂存目录清掉）—— 旧版本继续生效。
  */
 export async function installContentVersion(opts: InstallContentOptions): Promise<ResolvedContent> {
+    // fail closed：没有 integrity（或格式 / 算法不认识）拒绝安装 —— 连暂存目录都不建、不下载
+    if (typeof opts.integrity !== 'string' || parseIntegrity(opts.integrity) === null) {
+        throw new Error(`缺少可用的 integrity（${String(opts.integrity)}）—— 拒绝安装内容包`);
+    }
     const root = runtimeRootOf(opts.home);
     await mkdir(root, { recursive: true });
     const finalDir = contentDirOf(opts.home, opts.version);
@@ -225,7 +364,7 @@ export async function installContentVersion(opts: InstallContentOptions): Promis
         const res = await fetchImpl(opts.tarballUrl, { signal: AbortSignal.timeout(opts.timeoutMs ?? 120_000) });
         if (!res.ok) throw new Error(`下载内容包失败：HTTP ${String(res.status)}（${opts.tarballUrl}）`);
         const buffer = new Uint8Array(await res.arrayBuffer());
-        if (opts.integrity !== undefined) verifyIntegrity(buffer, opts.integrity);
+        verifyIntegrity(buffer, opts.integrity);
         await extractTarGz(buffer, staging);
         for (const rel of REQUIRED_FILES) {
             if (!(await pathExists(join(staging, rel)))) {
@@ -255,6 +394,22 @@ export async function restoreContentPointer(home: string, previous: ResolvedCont
     } else {
         await rm(join(runtimeRootOf(home), POINTER_FILE), { force: true });
     }
+}
+
+/**
+ * 壳侧内容更新失败（或回滚后旧内容仍起不来）时，拼给 UI 看的一句话。
+ * 必须说清三件事：目标版本、失败原因、回滚后现在是什么状态。
+ */
+export function contentUpdateFailureMessage(opts: {
+    nextVersion: string;
+    beforeVersion: string;
+    newError: string;
+    oldError?: string;
+}): string {
+    if (opts.oldError !== undefined) {
+        return `内容更新到 ${opts.nextVersion} 失败：${opts.newError}。已回退到旧内容 ${opts.beforeVersion}，但旧内容也无法启动：${opts.oldError}`;
+    }
+    return `内容更新到 ${opts.nextVersion} 失败：${opts.newError}。已回退到旧内容 ${opts.beforeVersion} 并恢复服务。`;
 }
 
 /** 清理很老的版本目录：留 current + 最近 KEEP_OLD_VERSIONS 个（按 mtime） */

@@ -3,9 +3,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    CONTENT_INTEGRITY_ALGORITHMS,
     compareVersions,
     distOf,
     metadataUrlOf,
+    parseIntegrity,
     registriesOf,
     resolveLatestContent,
     type ContentFetch,
@@ -54,7 +56,12 @@ describe('distOf', () => {
     const meta = {
         'dist-tags': { latest: '0.1.3' },
         versions: {
-            '0.1.3': { dist: { tarball: 'https://registry.npmjs.org/@diy-agent/app-diy/-/app-diy-0.1.3.tgz', integrity: 'sha512-abc' } },
+            '0.1.3': {
+                dist: {
+                    tarball: 'https://registry.npmjs.org/@diy-agent/app-diy/-/app-diy-0.1.3.tgz',
+                    integrity: 'sha512-abc',
+                },
+            },
         },
     };
 
@@ -71,12 +78,42 @@ describe('distOf', () => {
         expect(distOf({})).toBeNull();
         expect(distOf({ 'dist-tags': { latest: '1.0.0' }, versions: {} })).toBeNull();
     });
+
+    it('缺 integrity → 抛错（fail closed）', () => {
+        const noIntegrity = {
+            'dist-tags': { latest: '0.1.3' },
+            versions: { '0.1.3': { dist: { tarball: 'https://x/a.tgz' } } },
+        };
+        expect(() => distOf(noIntegrity)).toThrow(/缺 integrity/);
+    });
+
+    it('integrity 格式不认识或算法不支持（含 sha1）→ 抛错', () => {
+        for (const bad of ['sha512', 'sha512-', 'sha1-abc', 'md5-abc', 'sha512-a b']) {
+            const m = {
+                'dist-tags': { latest: '0.1.3' },
+                versions: { '0.1.3': { dist: { tarball: 'https://x/a.tgz', integrity: bad } } },
+            };
+            expect(() => distOf(m)).toThrow(/integrity/);
+        }
+    });
+});
+
+describe('parseIntegrity', () => {
+    it('只接受 sha512 / sha256（sha1 已收紧）', () => {
+        expect(CONTENT_INTEGRITY_ALGORITHMS).toEqual(['sha512', 'sha256']);
+        expect(parseIntegrity('sha512-QUJD')).toEqual({ algorithm: 'sha512', digest: 'QUJD' });
+        expect(parseIntegrity('sha256-QUJD==')).toEqual({ algorithm: 'sha256', digest: 'QUJD==' });
+        expect(parseIntegrity('sha1-QUJD')).toBeNull();
+        expect(parseIntegrity('')).toBeNull();
+        expect(parseIntegrity(undefined)).toBeNull();
+        expect(parseIntegrity('sha512-has space')).toBeNull();
+    });
 });
 
 describe('resolveLatestContent（并发探测选最快）', () => {
     const metaOf = (version: string): unknown => ({
         'dist-tags': { latest: version },
-        versions: { [version]: { dist: { tarball: `https://x/${version}.tgz` } } },
+        versions: { [version]: { dist: { tarball: `https://x/${version}.tgz`, integrity: 'sha512-QUJD' } } },
     });
 
     it('两个 registry 并发：慢的那个被 abort，快的胜出', async () => {
@@ -130,5 +167,40 @@ describe('resolveLatestContent（并发探测选最快）', () => {
         const got = await resolveLatestContent({ registries, fetch: fake, timeoutMs: 1000 });
         expect(seen).toEqual(['https://mirror.example.com/@diy-agent%2fapp-diy']);
         expect(got.registry).toBe('https://mirror.example.com');
+    });
+
+    it('某个源缺 integrity → 换下一个 registry（不拿不可信元数据安装）', async () => {
+        const fake: ContentFetch = async (url) => {
+            if (url.includes('npmmirror')) {
+                // 更快但元数据缺 integrity
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        'dist-tags': { latest: '0.1.4' },
+                        versions: { '0.1.4': { dist: { tarball: 'https://x/0.1.4.tgz' } } },
+                    }),
+                };
+            }
+            await new Promise((r) => setTimeout(r, 20));
+            return { ok: true, status: 200, json: async () => metaOf('0.1.4') };
+        };
+        const got = await resolveLatestContent({ registries: registriesOf({}), fetch: fake, timeoutMs: 1000 });
+        expect(got.registry).toBe('https://registry.npmjs.org');
+        expect(got.dist.integrity).toBe('sha512-QUJD');
+    });
+
+    it('所有源都缺 integrity → 抛错（带各源原因）', async () => {
+        const fake: ContentFetch = async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                'dist-tags': { latest: '0.1.4' },
+                versions: { '0.1.4': { dist: { tarball: 'https://x/0.1.4.tgz' } } },
+            }),
+        });
+        await expect(
+            resolveLatestContent({ registries: registriesOf({}), fetch: fake, timeoutMs: 1000 }),
+        ).rejects.toThrow(/更新源都不可用.*缺 integrity/);
     });
 });
