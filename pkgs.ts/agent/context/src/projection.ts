@@ -11,7 +11,7 @@
 
 import { hashText } from './hash.js';
 import { placeText } from './wire-render.js';
-import { dataText, varsEnvelope } from './envelope.js';
+import { dataText, envelopeParts } from './envelope.js';
 import { WIRE_VERSION } from './wire.js';
 import type {
     ContextPath,
@@ -40,7 +40,7 @@ export function renderedHashes(state: ContextTreeState): Record<ContextPath, str
  * 与真发**同一处产出**（`envelope.ts` 的 `varsEnvelope`）—— 两处各造一份必然漂移。
  */
 export function envelopeText(state: ContextTreeState): string {
-    return varsEnvelope(state, state.places, state.places).text;
+    return envelopeParts(state, state.places).combined.text;
 }
 
 /**

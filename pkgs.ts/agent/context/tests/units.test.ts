@@ -1,16 +1,13 @@
-// 动态单元（`#18` 第一刀，2026-12-13）：单元不再只能是 core 的静态名单。
+// 动态单元（`#18` 第一刀，2026-12-13；2026-12-27 单元节点改版）：单元 = provider 键（缺省）
+// 或调用方给的 places（map 型节一个 key 一个单元）。
 //
 // 判据：
 //   · 传了 `units` ⇒ map 型数据**一个 key 一个单元**，改一个只发那一条（增量检测）
-//   · 没传 ⇒ 退回静态名单（老调用方行为不变）
-//
-// 还差一段（`#18` 下一切片）：`wire-render` 里还有几处 `path.split('.')`，
-// 引号段（`files['b.md']`）走到 YAML 渲染时会被拆成两段 —— 所以下面那条渲染断言
-// 现在是 `it.fails`（**预期失败**）：修好 wire-render 后它会变红，那时把它改成 `it(...)`。
+//   · 没传 ⇒ 每 provider 一个单元（顶层键）—— `files` 整节一个单元，改一个 key 只发那一条（深 diff）
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { createContextSession, DEFAULT_PRESENTATION_STRATEGY, joinPath, unitPaths } from '../src/index.js';
+import { createContextSession, DEFAULT_PRESENTATION_STRATEGY, joinPath } from '../src/index.js';
 
 const schema = z.object({
     diy: z.object({ cli: z.string() }),
@@ -22,10 +19,14 @@ const providersOf = (read: () => Record<string, { content: string }>) => [
     { key: 'files', provide: read },
 ];
 
-/** 只把 `files` 这一节按 key 拆开，其余沿用静态名单 */
-const unitsWithFiles = (g: Record<string, unknown>): string[] => {
-    const files = (g['files'] ?? {}) as Record<string, unknown>;
-    return [...unitPaths().filter((p) => p !== 'files'), ...Object.keys(files).map((k) => joinPath(['files', k]))];
+/** 只把 `files` 这一节按 key 拆开（path 落在单元节点里：files.vars['a.md']），其余顶层键一个单元 */
+const unitsWithFiles = (nodes: Record<string, unknown>): string[] => {
+    const node = nodes['files'] as { vars?: Record<string, unknown> } | undefined;
+    const files = node?.vars ?? {};
+    return [
+        ...Object.keys(nodes).filter((k) => k !== 'files'),
+        ...Object.keys(files).map((k) => joinPath(['files', 'vars', k])),
+    ];
 };
 
 const sessionOf = (read: () => Record<string, { content: string }>, units?: typeof unitsWithFiles) =>
@@ -45,9 +46,9 @@ describe('动态单元', () => {
         files = { 'a.md': { content: 'A' }, 'b.md': { content: 'B2' } };
         const step = session.step();
 
-        expect(step.delta?.paths).toEqual([joinPath(['files', 'b.md'])]);
+        expect(step.delta?.paths).toEqual([joinPath(['files', 'vars', 'b.md'])]);
         // 没变的那个文件不在这一步的变更里
-        expect(step.delta?.paths).not.toContain(joinPath(['files', 'a.md']));
+        expect(step.delta?.paths).not.toContain(joinPath(['files', 'vars', 'a.md']));
     });
 
     it('新增一个 key ⇒ 只有 add 那一条，老 key 不动', () => {
@@ -56,16 +57,18 @@ describe('动态单元', () => {
         session.open();
 
         files = { 'a.md': { content: 'A' }, 'b.md': { content: 'B' } };
-        expect(session.step().delta?.paths).toEqual([joinPath(['files', 'b.md'])]);
+        expect(session.step().delta?.paths).toEqual([joinPath(['files', 'vars', 'b.md'])]);
     });
 
-    it('不传 units ⇒ 退回静态名单：`files` 不在名单里，比不出增量（老行为）', () => {
+    it('不传 units ⇒ 每 provider 一个单元（顶层键）：改 key 只发那一条 diff（path 带 vars 前缀）', () => {
         let files: Record<string, { content: string }> = { 'a.md': { content: 'A' }, 'b.md': { content: 'B' } };
         const session = sessionOf(() => files);
         session.open();
 
         files = { 'a.md': { content: 'A' }, 'b.md': { content: 'B2' } };
-        expect(session.step().delta?.paths ?? []).toEqual([]);
+        const step = session.step();
+        expect(step.delta?.paths).toEqual(['files']);
+        expect(step.delta?.updates.files).toEqual({ changes: [{ path: ['vars', 'b.md', 'content'], set: 'B2' }] });
     });
 
     it('渲染出的增量文本只含那个 key（引号段当整键）', () => {

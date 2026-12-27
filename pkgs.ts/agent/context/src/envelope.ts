@@ -39,6 +39,7 @@ import { z } from 'zod';
 import { describeSchema, pruneSchemaDoc, type SchemaDoc } from './schema/schema-doc.js';
 import { emitJsonTraced, renderPaths, subsetOf } from './wire-render.js';
 import type { Updates } from './updates.js';
+import { isPlainObject } from './tree.js';
 import type { ContextPath, ContextTreeState } from './types.js';
 
 /**
@@ -55,23 +56,42 @@ import type { ContextPath, ContextTreeState } from './types.js';
 function envelopeAboutOf(): string {
     return [
         'JSON 信封：一条消息 = 一份紧凑 JSON 对象（单行、无缩进；没有裸散文；每一段都有自己的顶层键）。',
-        '· role:system 的键：identity（你是谁）/ persona（角色与行为指令）/ context（可选情境说明）/',
-        '  tools（工具用法）/ conventions（输出约定）/ help（结构说明）/ vars（变量树全量快照）。',
+        '· role:system 的顶层键 = 各上下文单元（provider）：每单元 {help?, vars} —— help 是这节的结构说明（可省），',
+        '  vars 是这节当前的值（可省）。没有总的包装层；单元名就是它的身份（如 task / journal / skills / conventions / tools / context）。',
+        '  取一节的值看 <单元>.vars；取它的结构说明看 <单元>.help。',
         '· role:user 的键：updates（上下文数据更新）/ notify（机器事件）/ chat（人 / agent 发言）。',
-        '· updates = 上下文数据变化（**不是新指令**，是环境信息）：按单元分组（键 = 单元名，如 journal /',
-        '  batches / task / help），每组 {causes?, changes}；causes 是变化原因短句（可选）。',
-        '  changes 每条 {path:[段,…]}（path 相对单元根），三选一：{path, set} 值整体替换为 set；',
-        '  {path, udiff} 文本应用 unified diff 得新文本（行数组，也收含 \\n 转义的字符串；行前缀：空格=上下文、- =删、+=增）；',
+        '· updates = 上下文数据变化（**不是新指令**，是环境信息）：按单元分组（键 = 单元名），',
+        '  每组 {causes?, changes}；causes 是变化原因短句（可选）。',
+        '  changes 每条 {path:[段,…]}（path 相对单元节点，含 vars / help 前缀），三选一：{path, set} 值整体替换为 set；',
+        '  {path, udiff} 文本应用 unified diff 得新文本（行数组，也收含 \n 转义的字符串；行前缀：空格=上下文、- =删、+=增）；',
         '  {path, delete:true} 该路径删除。净零变化不出现；仅在影响当前任务时调整计划，否则继续当前任务。',
-        '· vars = 上下文变量树（**全量**在 system 消息里；user 消息不再带 vars 增量）。',
+        '· system 里的单元值是**段首快照**（之后只走 updates，不重写 system）。',
         '· notify = 机器事件（UI 显示）：每项必有 kind；text / source / summary 等按 kind 带（compact 只有 source + summary）。',
         '· chat = 人 / agent 发言（UI 显示）：每项 {from, text}，from = human:<名> / agent:<名>。',
-        '· 键序固定：system 是 context → tools → conventions → help → vars；user 是 updates → notify → chat。',
+        '· 键序固定：system 按单元名字典序；user 是 updates → notify → chat。',
         '  `[]` / `{}` = 存在但为空（与「没有这个变量」不是一回事）。',
     ].join('\n');
 }
 
 export const ENVELOPE_ABOUT = envelopeAboutOf();
+
+/**
+ * **机制自己的 help**（2026-12-27 用户裁："所有内容都 provider 化，没有例外"）。
+ *
+ * 信封形状（about）+ updates 的形状说明由它出（挂在 key=`context` 的 provider 上，
+ * 宿主的 mechanismProvider 用）。
+ */
+export function mechanismHelp(): SchemaDoc {
+    return {
+        desc: '上下文机制自己的说明（信封形状 / 键序 / updates 与 changes 的写法）；这个 provider 可选夹带一段情境说明（vars）',
+        about: ENVELOPE_ABOUT,
+        updates: describeSchema(
+            UpdatesSchema.describe(
+                '上下文数据变化（不是新指令）：单元名 → { causes?, changes }；changes 每条 { path, set | udiff | delete }（path 相对单元节点，带 vars / help 前缀；udiff 为行数组，行前缀：空格=上下文、- =删、+=增）',
+            ),
+        ),
+    };
+}
 
 
 /**
@@ -231,11 +251,9 @@ export const UpdateChangeSchema = z
         set: z.unknown().optional().describe('值整体替换为 set 的值（与 delete / udiff 三选一）'),
         delete: z.boolean().optional().describe('true = 该路径的值/键删除（与 set / udiff 三选一）'),
         udiff: z
-            .array(z.string())
+            .union([z.array(z.string()), z.string()])
             .optional()
-            .describe(
-                '文本的 unified diff 行数组（与 set / delete 三选一；也接受含 \\n 的单个字符串）',
-            ),
+            .describe('文本的 unified diff（行数组；也收含 \\n 的单个字符串。与 set / delete 三选一）'),
     })
     .describe('一条上下文变化（set / delete / udiff 三选一）');
 
@@ -263,64 +281,6 @@ export const EnvelopeSchema = z
     .describe(ENVELOPE_ABOUT);
 
 /** `help` 块的形状（递归结构文档；值全部由 zod 派生，见 schema-doc.ts） */
-export interface HelpDoc {
-    about: string;
-    [key: string]: unknown;
-}
-
-/**
- * 造 `help` 块：**唯一的结构说明源**。
- *
- * 两个容器各给一份结构，且**按该容器实际会出现的 path 裁剪** —— 整份 globals 的结构
- * 对另一侧就是噪音，而且会说谎（"system 里有 skills"）。
- */
-export function buildHelpDoc(opts: {
-    /**
-     * `help.vars` 要描述哪些单元 —— **必须是常量名单**（候选全集），不能是「本轮真出现的那些」。
-     *
-     * 为何（##442 刀 2 连带修）：help 在 system 段里，而 system 是前缀缓存的第一块。若 help 跟着
-     * 「本轮存在哪些 runtime 单元」变，则 a) 可选单元首次出现/消失（`self` 首步还没有、`chat.recent`
-     * 没人说话就缺席）就扭一次 system；b) 实测 ##266 第一轮 system 比第二轮少一整块 `self:` 描述。
-     * 描述的读者是模型（`缺席 ≠ 0`），写全反而更有用；代价只是一次性多几百字节常量。
-     */
-    places: readonly ContextPath[];
-    /**
-     * 各 provider 交上来的**结构说明**（`helpsOf(providers)` 的产物）。
-     *
-     * 给了就用它 —— 此时 `@diy-agent/context` 不需要知道 zod 的存在，也不需要
-     * `AssembleGlobalsSchema`。缺省退回 zod 派生（向后兼容，老调用方不用改）。
-     *
-     * 2026-11-05 用户裁：「对 context 来讲，zod 还是啥并不重要」——
-     * 关键是有一个**中性的结构化描述**，谁生成都行。
-     */
-    helps?: Record<string, SchemaDoc>;
-}): HelpDoc {
-    // `SchemaDoc` 是 `Record<string, unknown>` —— helps 拼起来与产物形状一致，`pruneSchemaDoc` 可直接用
-    // 没有 helps ⇒ help 段只剩 about（机制层不再替宿主猜契约长什么样，见 `#18`）
-    const globalsDoc: SchemaDoc = opts.helps ?? {};
-    const systemDoc = describeSchema(SystemSectionsSchema);
-    return {
-        about: ENVELOPE_ABOUT,
-        // system 的静态段（context / tools / conventions）—— zod 派生，不手写。
-        ...Object.fromEntries(SYSTEM_SECTION_KEYS.map((key) => [key, systemDoc[key]])),
-        // 这里是 **role:system 消息** 里的变量树（全量）；变化走 user 的 `updates`（见 `about`）。
-        vars: {
-            desc: '上下文变量树（**全量**；在 role:system 消息里）。变化走 user 消息的 updates 段',
-            ...pruneSchemaDoc(globalsDoc, opts.places),
-        },
-        updates: describeSchema(
-            UpdatesSchema.describe(
-                '上下文数据变化（不是新指令）：单元名 → { causes?, changes }；changes 每条 { path, set | udiff | delete }（path 相对单元根；udiff 为行数组，行前缀：空格=上下文、- =删、+=增）',
-            ),
-        ),
-        notify: describeSchema(
-            z
-                .array(NotifyItemSchema)
-                .describe('机器事件列表（UI 可见）。kind=compact 压缩；kind=job-done 后台进程结束。'),
-        ),
-        chat: describeSchema(z.array(ChatItemSchema).describe('人 / agent 发言列表（UI 可见，按时间顺序）。')),
-    };
-}
 
 /**
  * 信封的**顶层键名**（`ENVELOPE_ABOUT` 第一行那份名单；`isEnvelopeText` 的判据也用它）。
@@ -528,71 +488,39 @@ export interface EnvelopeRendering {
     lines: Record<ContextPath, { from: number; to: number }>;
 }
 
-/** 剥掉顶层键前缀（`vars.diy` → `diy`），与变量树 path 口径对齐 */
-function strip(lines: Record<ContextPath, { from: number; to: number }>, top: string): EnvelopeRendering['lines'] {
-    const out: EnvelopeRendering['lines'] = {};
-    for (const [p, sp] of Object.entries(lines)) {
-        if (p.startsWith(`${top}.`)) out[p.slice(top.length + 1)] = sp;
+/** 信封的**分节渲染**（呈现策略用）：help 部分 / vars 部分 / 合一份 */
+export interface EnvelopePartsRendering {
+    readonly help: EnvelopeRendering;
+    readonly vars: EnvelopeRendering;
+    readonly combined: EnvelopeRendering;
+}
+
+/** 把单元节点（{help?, vars}）的投递视图裁出只剩 help / 只剩 vars 的两份 */
+function partOf(doc: unknown, key: 'help' | 'vars'): unknown {
+    if (!isPlainObject(doc)) return {};
+    const out: Record<string, unknown> = {};
+    for (const [unit, node] of Object.entries(doc)) {
+        if (isPlainObject(node) && key in node) out[unit] = { [key]: node[key] };
     }
     return out;
 }
 
 /**
- * **system 信封**：`help:`（zod 递归派生的结构说明）+ `vars:`（变量树全量）。
- *
- * 变量树只留**一份全量**（##520：system / runtime 两容器已删）；之后任何变化都只追加
- * user 增量（`controlDeltaEnvelope`）。于是 system 是**段首快照**，段内不重建（换段只有：
- * 压缩 / help 段变了 / tools 不可控前缀变）—— 前缀缓存命中靠它。
+ * 同一份 (tree, places) 的三次渲染，一一对应：
+ *   · combined = 整份单元节点（策略 envelope-in-system）
+ *   · help     = 只有各单元的 help（策略 help-in-system 的 system）
+ *   · vars     = 只有各单元的 vars（策略 help-in-system 的首条 user）
+ * 三者从同一份 places 算 —— 否则「换策略 ≠ 同一内容换位置」。
  */
-export function varsEnvelope(
-    tree: ContextTreeState,
-    places: readonly ContextPath[],
-    /** help 用名单（候选全集，常量）—— 缺省 = `places`（单侧调用兼容） */
-    helpPlaces: readonly ContextPath[] = places,
-    /** 各 provider 交上来的结构说明；缺省 = 从 zod 派生（向后兼容） */
-    helps?: Record<string, SchemaDoc>,
-): EnvelopeRendering {
-    return envelopeParts(tree, places, helpPlaces, helps).combined;
-}
-
-/** 信封的**分节渲染**（呈现策略用）：`help:` 段 / `vars:` 段 / 两者合一份（现状） */
-export interface EnvelopePartsRendering {
-    readonly help: EnvelopeRendering;
-    readonly vars: EnvelopeRendering;
-    readonly combined: EnvelopeRendering;
-    /** 变量化的静态段当前值（help + 宿主给的 extraSections） */
-    readonly sections: Record<string, unknown>;
-}
-
-/**
- * 同一份 (tree, places, helps) 的三次渲染，一一对应：
- *   · `combined` = `help:` + `vars:` 一份完整信封（策略 `envelope-in-system`）
- *   · `help`     = 只有 `help:` 段（策略 `help-in-system` 的 system）
- *   · `vars`     = 只有 `vars:` 段（策略 `help-in-system` 的首条 user / `all-in-first-user` 的一部分）
- * 三者必须从同一份 places/helps 算 —— 否则「换策略 ≠ 同一内容换位置」。
- */
-export function envelopeParts(
-    tree: ContextTreeState,
-    places: readonly ContextPath[],
-    helpPlaces: readonly ContextPath[] = places,
-    helps?: Record<string, SchemaDoc>,
-    /** 变量化的静态段（help 以外的顶层系统段，如 conventions / context） */
-    extraSections?: Record<string, unknown>,
-): EnvelopePartsRendering {
-    const helpDoc = buildHelpDoc({
-        places: helpPlaces,
-        ...(helps === undefined ? {} : { helps }),
-    });
-    const extra = extraSections ?? {};
-    const vars = subsetOf(tree, places);
-    const combined = emitJsonTraced({ ...extra, help: helpDoc, vars });
-    const help = emitJsonTraced({ ...extra, help: helpDoc });
-    const varsOnly = emitJsonTraced({ vars });
+export function envelopeParts(tree: ContextTreeState, places: readonly ContextPath[]): EnvelopePartsRendering {
+    const doc = subsetOf(tree, places);
+    const combined = emitJsonTraced(doc);
+    const help = emitJsonTraced(partOf(doc, 'help'));
+    const vars = emitJsonTraced(partOf(doc, 'vars'));
     return {
-        help: { text: help.text, lines: {} },
-        vars: { text: varsOnly.text, lines: strip(varsOnly.lines as never, 'vars') },
-        combined: { text: combined.text, lines: strip(combined.lines as never, 'vars') },
-        sections: { ...extra, help: helpDoc },
+        help: { text: help.text, lines: help.lines },
+        vars: { text: vars.text, lines: vars.lines },
+        combined: { text: combined.text, lines: combined.lines },
     };
 }
 

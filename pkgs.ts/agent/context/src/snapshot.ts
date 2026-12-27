@@ -24,12 +24,10 @@
 // 约定：本文件只放纯函数，禁止 import node:*（renderer 会打进包）。
 
 /**
- * 这段文本的**顶层**（顶格）键里有 `vars:` 吗。
+ * 这段文本是不是**现行信封**（2026-12-27 wire rev 4：顶层 = 单元，没有顶层 `vars`）。
  *
- * ⚠️ 判据是 `/^vars:/m`（允许 `vars: {}`），**不是** `line === "vars:"`：
- * 变量树为空时信封里落的是 `vars: {}` —— 逐行相等判据会把它当成"老格式"，
- * 于是**每一轮都重建 system**（缓存全废）。
- * help 段里的同名说明是**缩进**的，`^` 不会命中。
+ * 判据（历史名保留）：JSON 对象 → 现行；legacy YAML 信封看有没有顶格 `vars:`。
+ * 空信封 `{}` 也算现行（否则「每一轮都重建 system」）。只服务本文件的老纯函数契约（无生产调用者）。
  */
 export function hasTopLevelVars(text: string): boolean {
     // 现行形态：紧凑 JSON 信封（顶层有 vars 键）；legacy：YAML 的顶格 `vars:` 行
@@ -37,7 +35,8 @@ export function hasTopLevelVars(text: string): boolean {
     if (t.startsWith('{')) {
         try {
             const v = JSON.parse(t) as unknown;
-            return v !== null && typeof v === 'object' && !Array.isArray(v) && 'vars' in v;
+            // 现行信封（rev 4）没有顶层 vars（顶层 = 单元），所以「是 JSON 对象」即算现行格式
+            return v !== null && typeof v === 'object' && !Array.isArray(v);
         } catch {
             return false;
         }

@@ -13,7 +13,6 @@
 //
 // 约定：本文件只放纯函数，禁止 import node:*（renderer 会打进包）。
 
-import { PLACE_CANDIDATES } from './delivery.js';
 import { getValue, removePath, setValue } from './tree.js';
 import type { ContextPath, ContextTreeState } from './types.js';
 
@@ -58,24 +57,6 @@ export interface CtxLogEntry {
     ref: CtxLogRef;
     /** 判别键 `type` 同级 = 公共字段；分支私有数据进 `data`（baseline → tree / changed → changes） */
     data: { tree: ContextTreeState } | { changes: CtxChangeItem[] };
-}
-
-/** 变更单位（原子单元）集：静态（投递与变更历史共用同一份单元口径） */
-export function atomicUnitPaths(): ContextPath[] {
-    return PLACE_CANDIDATES.map((c) => c.path);
-}
-
-/**
- * **变更历史**用的单位集 = 原子单元里"结果来自外部变化"的那些。
- *
- * 与 `atomicUnitPaths` 的差别只有一类：候选显式声明 `changelog: false`（目前仅 `self`）。
- * 它每步必变（窗口占用 / 上一步花费），但它变的原因是"我们刚量了一次"，不是"世界变了" ——
- * 放进变更历史等于每步一条 `changed`，把真变化淹掉。
- *
- * 但**投递仍要它**（模型必须看到最新窗口占用），所以两个口径都留着，别合并。
- */
-export function changelogUnitPaths(): ContextPath[] {
-    return PLACE_CANDIDATES.filter((c) => c.changelog !== false).map((c) => c.path);
 }
 
 /** 参与比较的最小快照（Delivery 结构上满足它；不直接依赖 delivery，避开 render 链） */
@@ -143,7 +124,7 @@ export function summarizeValue(v: unknown): { text: string; truncated: boolean }
 export function changesOf(
     prev: CtxSnapshot,
     next: CtxSnapshot,
-    units: readonly ContextPath[] = atomicUnitPaths(),
+    units: readonly ContextPath[] = [],
 ): CtxChangeItem[] {
     const out: CtxChangeItem[] = [];
     for (const p of [...units].sort()) {

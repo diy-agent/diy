@@ -10,6 +10,8 @@
 //
 // 约定：本文件只放纯函数/纯类型，禁止 import node:*（renderer 会打进包）。
 
+import { structuredPatch } from 'diff';
+
 import { parsePath } from './path.js';
 import { isPlainObject } from './tree.js';
 import type { ContextPath } from './types.js';
@@ -25,8 +27,8 @@ export interface UpdateChange {
     set?: unknown;
     /** true = 该路径被删除（键消失 / 数组元素去掉） */
     delete?: true;
-    /** 文本的行级 unified diff（行数组；见 unifiedDiffLines） */
-    udiff?: string[];
+    /** 文本的行级 unified diff（行数组；见 unifiedDiffLines）。读入时也接受单个含 `\n` 的字符串（normalizeUdiff） */
+    udiff?: string[] | string;
 }
 
 /** 一个单元的变化组 */
@@ -76,96 +78,205 @@ export function deepEqual(a: unknown, b: unknown): boolean {
     return true;
 }
 
-/** udiff 行数上限（两边都超过就退回整值 set；避免大文档做 O(n*m) 的 LCS） */
-const UDIFF_MAX_LINES = 1000;
+/** udiff 行数上限（两边都超过就退回整值 set；jsdiff 是 Myers O(ND)，这个上限只为防病态输入） */
+const UDIFF_MAX_LINES = 5000;
 /** 触发 udiff 的最短文本长度（短串行级 diff 不会比 set 小） */
 const UDIFF_MIN_CHARS = 24;
 /** hunk 上下文行数 */
 const UDIFF_CONTEXT = 3;
-
-type DiffOp = { kind: ' ' | '-' | '+'; line: string };
-
-/** 行级 LCS diff（产出带前缀的操作序列；两边行数超上限返回 null） */
-function diffLinesOf(a: readonly string[], b: readonly string[]): DiffOp[] | null {
-    if (a.length > UDIFF_MAX_LINES || b.length > UDIFF_MAX_LINES) return null;
-    const n = a.length;
-    const m = b.length;
-    const w = m + 1;
-    const dp = new Int32Array((n + 1) * w);
-    for (let i = n - 1; i >= 0; i--) {
-        for (let j = m - 1; j >= 0; j--) {
-            dp[i * w + j] =
-                a[i] === b[j]
-                    ? dp[(i + 1) * w + (j + 1)]! + 1
-                    : Math.max(dp[(i + 1) * w + j]!, dp[i * w + (j + 1)]!);
-        }
-    }
-    const ops: DiffOp[] = [];
-    let i = 0;
-    let j = 0;
-    while (i < n && j < m) {
-        if (a[i] === b[j]) {
-            ops.push({ kind: ' ', line: a[i]! });
-            i++;
-            j++;
-        } else if (dp[(i + 1) * w + j]! >= dp[i * w + (j + 1)]!) {
-            ops.push({ kind: '-', line: a[i]! });
-            i++;
-        } else {
-            ops.push({ kind: '+', line: b[j]! });
-            j++;
-        }
-    }
-    while (i < n) ops.push({ kind: '-', line: a[i++]! });
-    while (j < m) ops.push({ kind: '+', line: b[j++]! });
-    return ops;
-}
+/** jsdiff 的编辑距离 / 时长上限（病态输入不把 CPU 卡死） */
+const UDIFF_MAX_EDIT = 20000;
+/** 「文件末尾没有换行」的标记行（unified diff 标准；jsdiff 会产出） */
+const NO_NEWLINE_MARK = '\\ No newline at end of file';
 
 /**
  * 文本 → unified diff 行数组（`["@@ -旧起,行数 +新起,行数 @@", " 上下文行", "-删行", "+增行"]`）。
  * 改动太小 / diff 不比整值小 / 超行数上限 → 返回 null（调用方用 `set`）。
+ *
+ * 生成器是 jsdiff 的 `structuredPatch`（Myers O(ND) + `maxEditLength`），
+ * 输出形状与手写版一致（行数组），模型侧无需跟着改。
  */
 export function unifiedDiffLines(prev: string, next: string): string[] | null {
     if (prev === next) return null;
     if (prev.length < UDIFF_MIN_CHARS && next.length < UDIFF_MIN_CHARS) return null;
     if (!prev.includes('\n') && !next.includes('\n')) return null;
-    const ops = diffLinesOf(prev.split('\n'), next.split('\n'));
-    if (ops === null) return null;
-    // 找出变化位置，按上下文合并成 hunk 范围
-    const changed: number[] = [];
-    for (let k = 0; k < ops.length; k++) if (ops[k]!.kind !== ' ') changed.push(k);
-    if (changed.length === 0) return null;
-    const ranges: Array<[number, number]> = [];
-    for (const idx of changed) {
-        const start = Math.max(0, idx - UDIFF_CONTEXT);
-        const end = Math.min(ops.length, idx + UDIFF_CONTEXT + 1);
-        const last = ranges[ranges.length - 1];
-        if (last !== undefined && start <= last[1]) last[1] = Math.max(last[1], end);
-        else ranges.push([start, end]);
-    }
+    if (prev.split('\n').length > UDIFF_MAX_LINES || next.split('\n').length > UDIFF_MAX_LINES) return null;
+    const patch = structuredPatch('a', 'b', prev, next, '', '', {
+        context: UDIFF_CONTEXT,
+        maxEditLength: UDIFF_MAX_EDIT,
+    });
+    if (patch === undefined || patch.hunks.length === 0) return null;
     const out: string[] = [];
-    for (const [start, end] of ranges) {
-        let oldBefore = 0;
-        let newBefore = 0;
-        for (let k = 0; k < start; k++) {
-            if (ops[k]!.kind !== '+') oldBefore++;
-            if (ops[k]!.kind !== '-') newBefore++;
-        }
-        const slice = ops.slice(start, end);
-        let oldCount = 0;
-        let newCount = 0;
-        for (const op of slice) {
-            if (op.kind !== '+') oldCount++;
-            if (op.kind !== '-') newCount++;
-        }
-        const oldStart = oldCount > 0 ? oldBefore + 1 : oldBefore;
-        const newStart = newCount > 0 ? newBefore + 1 : newBefore;
-        out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
-        for (const op of slice) out.push(`${op.kind}${op.line}`);
+    for (const hunk of patch.hunks) {
+        out.push(`@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`);
+        out.push(...hunk.lines);
     }
     // 只在小改划算时用 udiff（否则整值 set 更短）
     if (JSON.stringify(out).length >= JSON.stringify(next).length) return null;
     return out;
+}
+
+/** udiff 的两种写法归一成行数组（行数组原样；含 `\n` 的字符串按行拆） */
+export function normalizeUdiff(udiff: string | readonly string[]): string[] {
+    return typeof udiff === 'string' ? udiff.split('\n') : [...udiff];
+}
+
+interface Hunk {
+    oldStart: number;
+    oldCount: number;
+    newStart: number;
+    newCount: number;
+    lines: string[];
+}
+
+const HUNK_HEAD_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
+/** 解析行数组为若干 hunk（只认 `@@ … @@` 头；`\ No newline…` 标记原样带回） */
+function parseHunks(lines: readonly string[]): Hunk[] | null {
+    const hunks: Hunk[] = [];
+    let cur: Hunk | null = null;
+    for (const line of lines) {
+        const m = HUNK_HEAD_RE.exec(line);
+        if (m !== null) {
+            cur = {
+                oldStart: Number(m[1]),
+                oldCount: m[2] === undefined ? 1 : Number(m[2]),
+                newStart: Number(m[3]),
+                newCount: m[4] === undefined ? 1 : Number(m[4]),
+                lines: [],
+            };
+            hunks.push(cur);
+            continue;
+        }
+        if (cur === null) return null; // 第一条不是 hunk 头 ⇒ 不是合法 udiff
+        cur.lines.push(line);
+    }
+    return hunks.length > 0 ? hunks : null;
+}
+
+/**
+ * 把一份 udiff 应用到 `prev` 上，得到新文本；对不上（上下文不匹配 / 格式坏）返回 null。
+ *
+ * 为什么要它：模型**读** udiff 不需要我们的应用器，但「diff 产出 → 应用回去 == 新值」
+ * 是这条 wire 的正确性不变量（单测的 round-trip 与将来的回放 / 校验都要用）。
+ */
+export function applyUdiff(prev: string, udiff: string | readonly string[]): string | null {
+    const hunks = parseHunks(normalizeUdiff(udiff));
+    if (hunks === null) return null;
+    const prevHasNl = prev.endsWith('\n');
+    const src = prev === '' ? [] : (prevHasNl ? prev.slice(0, -1) : prev).split('\n');
+    const out: string[] = [];
+    let at = 0; // 已消费的 src 行数（0 基）
+    // 「文件末尾没有换行」标记紧跟它所修饰的那一行：分别记旧 / 新侧
+    let oldNoNl = false;
+    let newNoNl = false;
+    for (const hunk of hunks) {
+        const start = hunk.oldCount === 0 ? hunk.oldStart : hunk.oldStart - 1;
+        if (start < at || start > src.length) return null;
+        out.push(...src.slice(at, start));
+        at = start;
+        for (let k = 0; k < hunk.lines.length; k++) {
+            const line = hunk.lines[k]!;
+            if (line === NO_NEWLINE_MARK) continue;
+            const marked = hunk.lines[k + 1] === NO_NEWLINE_MARK;
+            const tag = line[0];
+            const body = line.slice(1);
+            if (tag === ' ') {
+                if (src[at] !== body) return null;
+                out.push(src[at]!);
+                at++;
+                if (marked) oldNoNl = newNoNl = true;
+            } else if (tag === '-') {
+                if (src[at] !== body) return null;
+                at++;
+                if (marked) oldNoNl = true;
+            } else if (tag === '+') {
+                out.push(body);
+                if (marked) newNoNl = true;
+            } else {
+                return null; // 未知行前缀
+            }
+        }
+    }
+    out.push(...src.slice(at));
+    // 新文本是否以换行结尾：新侧被标了 no-newline → 不加；旧侧被标了 → 加上；都没标 → 沿用旧文本
+    const nextHasNl = newNoNl ? false : oldNoNl ? true : prevHasNl;
+    return out.join('\n') + (nextHasNl && out.length > 0 ? '\n' : '');
+}
+
+/** 把一条 path 写到克隆出来的值上（对象键 / 数组下标两种段） */
+function setAt(root: unknown, path: readonly ChangeSegment[], value: unknown): unknown {
+    if (path.length === 0) return value;
+    const [head, ...rest] = path;
+    if (Array.isArray(root)) {
+        const copy = root.slice();
+        copy[Number(head)] = setAt(root[Number(head)], rest, value);
+        return copy;
+    }
+    const obj = isPlainObject(root) ? { ...root } : {};
+    obj[String(head)] = setAt(obj[String(head)], rest, value);
+    return obj;
+}
+
+/** 把一条 path 删掉（对象键删除；数组下标由调用方按降序处理） */
+function deleteAt(root: unknown, path: readonly ChangeSegment[]): unknown {
+    if (path.length === 0) return undefined;
+    const [head, ...rest] = path;
+    if (Array.isArray(root)) {
+        const copy = root.slice();
+        const i = Number(head);
+        if (rest.length === 0) {
+            copy.splice(i, 1);
+            return copy;
+        }
+        copy[i] = deleteAt(copy[i], rest);
+        return copy;
+    }
+    if (!isPlainObject(root)) return root;
+    const obj = { ...root };
+    const key = String(head);
+    if (rest.length === 0) delete obj[key];
+    else obj[key] = deleteAt(obj[key], rest);
+    return obj;
+}
+
+/**
+ * 把一组 changes 应用回值上（round-trip 测试 / 回放用；不改入参）。
+ *
+ * 顺序：先处理 delete（数组按下标降序，免得删前面的把后面的位移），再处理 set / udiff。
+ */
+export function applyUpdateChanges<T>(root: T, changes: readonly UpdateChange[]): T {
+    let out: unknown = root;
+    const isDelete = (c: UpdateChange): boolean => c.delete === true;
+    const lastIndex = (c: UpdateChange): number => {
+        const seg = c.path[c.path.length - 1];
+        return typeof seg === 'number' ? seg : 0;
+    };
+    const deletes = changes.filter(isDelete).sort((a, b) => lastIndex(b) - lastIndex(a));
+    const others = changes.filter((c) => !isDelete(c));
+    for (const c of deletes) out = deleteAt(out, c.path);
+    for (const c of others) {
+        if (c.udiff !== undefined) {
+            const cur = getAt(out, c.path);
+            if (typeof cur !== 'string') continue;
+            const next = applyUdiff(cur, c.udiff);
+            if (next !== null) out = setAt(out, c.path, next);
+        } else if (c.set !== undefined) {
+            out = setAt(out, c.path, c.set);
+        }
+    }
+    return out as T;
+}
+
+/** 按 path 取值（applyUpdateChanges 用） */
+function getAt(root: unknown, path: readonly ChangeSegment[]): unknown {
+    let cur: unknown = root;
+    for (const seg of path) {
+        if (cur === null || typeof cur !== 'object') return undefined;
+        if (Array.isArray(cur)) cur = cur[Number(seg)];
+        else cur = (cur as Record<string, unknown>)[String(seg)];
+    }
+    return cur;
 }
 
 /**

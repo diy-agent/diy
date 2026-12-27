@@ -24,7 +24,7 @@
 
 import type { z } from 'zod';
 
-import { buildDelivery, type Delivery } from './delivery.js';
+import { buildDelivery, unitNodesOf, type Delivery } from './delivery.js';
 import { parseEnvelopeObject } from './envelope.js';
 import { assembleFromProviders, helpsOf, type ContextProvider } from './provider.js';
 import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
@@ -96,13 +96,7 @@ export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
      * 投递（places）与增量比对（stepDelta）必须用**同一份**，否则“发出去的段落”和
      * “下一轮拿来比的单元”会对不上。
      */
-    readonly units?: (globals: Record<string, unknown>) => readonly ContextPath[];
-    /**
-     * 变量化的静态段（u37）：顶层系统段（help 以外，如 conventions / context）的**当前值**。
-     *
-     * 它们与 vars 顶层键同域参与 updates diff；system 快照冻结在段首，之后变化走 updates。
-     */
-    readonly sections?: () => Record<string, unknown>;
+    readonly units?: (nodes: Record<string, unknown>) => readonly ContextPath[];
 }
 
 export interface ContextOpenResult {
@@ -167,22 +161,15 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
     let pending: DeltaSnapshot | null = null;
     /** 待本步使用的信号（step / preview 读；commit 清） */
     let pendingSignals: ChangeSignal[] = [];
-    /**
-     * help 是**常量**（provider 名单 + schema 都不变）：算一次就锁住。
-     *
-     * 必须锁住而不是每步现算：它是 system 段首的一部分，`step` 一旦算出不同的 help，
-     * 就等于「组装这一步的 system 和真发出去那份不一样」。
-     */
-    const helps = resolveHelps(opts.providers, opts.schema);
-
     /** 现算一次全量（provider 无状态，值便宜；贵的只有 system 渲染，只发生在 open） */
     function assemble(): { delivery: Delivery; snapshot: DeltaSnapshot; units: readonly ContextPath[] | undefined } {
         const globals = assembleFromProviders(opts.providers, opts.schema as T);
         const asObject = globals as unknown as Record<string, unknown>;
-        const units = opts.units?.(asObject);
-        const extraSections = opts.sections?.() ?? {};
-        const delivery = buildDelivery(asObject, helps, units, extraSections);
-        return { delivery, snapshot: { tree: delivery.tree, sections: delivery.sections }, units };
+        // help 每步现算（help 怎么变是 provider 的事；变了走 updates.help，不重写 system）
+        const helps = resolveHelps(opts.providers, opts.schema);
+        const units = opts.units?.(unitNodesOf(asObject, helps));
+        const delivery = buildDelivery(asObject, helps, units);
+        return { delivery, snapshot: { tree: delivery.tree }, units };
     }
 
     return {

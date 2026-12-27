@@ -5,7 +5,7 @@ import { createContextSession } from '../src/session';
 import { DEFAULT_PRESENTATION_STRATEGY } from '../src/presentation';
 import { assertWireContinuity, volatileHits, type WireStep } from '../src/testing/wire';
 
-/** 最小契约：两个原子单元（task.state / task.title / self） */
+/** 最小契约：两个单元（task / self）—— 顶层键 = provider 键，每单元 `{help?, vars}` */
 const schema = z.object({
     task: z.object({ state: z.string(), title: z.string() }),
     self: z.object({ tokens: z.number() }),
@@ -27,12 +27,15 @@ function wireOf(system: string, messages: readonly unknown[] = []): WireStep {
 }
 
 describe('createContextSession：段内 system 逐字不变，变化只走 user 增量', () => {
-    it('首轮 open 后，什么都没变 ⇒ step 不产消息（空串）', () => {
+    it('首轮 open：顶层 = 单元，每单元 {help?, vars}（没有总的 vars / help 包装层）', () => {
         const { ctx } = make();
         const open = ctx.open();
-        const sys = JSON.parse(open.system) as { help?: unknown; vars?: unknown };
-        expect(sys.vars).toBeDefined();
-        expect(sys.help).toBeDefined();
+        const sys = JSON.parse(open.system) as Record<string, { help?: unknown; vars?: unknown }>;
+        expect(sys.vars).toBeUndefined();
+        expect(sys.help).toBeUndefined();
+        expect(sys.task?.vars).toEqual({ state: 'open', title: '任务正文' });
+        expect(sys.task?.help).toBeDefined();
+        expect(sys.self?.vars).toEqual({ tokens: 1 });
 
         const step = ctx.step();
         expect(step.user).toBe('');
@@ -49,7 +52,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
 
         state.task.state = 'closed';
         const peeked = ctx.preview();
-        expect(peeked.delta?.paths).toEqual(['task.state']);
+        expect(peeked.delta?.paths).toEqual(['task']);
         expect(peeked.user).toContain('closed');
         // 再 preview 一次仍是同一份；真正的 step 也还是同一份（cursor 没被偷推）
         expect(ctx.preview().user).toBe(peeked.user);
@@ -57,7 +60,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         expect(ctx.system).toBe(open.system);
     });
 
-    it('★ 改一个任务字段：system 不动，增量只含该单元（不重发正文）', () => {
+    it('★ 改一个任务字段：system 不动，增量 path 带 vars 前缀（不重发正文）', () => {
         const { ctx, state } = make();
         const open = ctx.open();
         ctx.step();
@@ -65,7 +68,8 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
 
         state.task.state = 'closed';
         const step = ctx.step();
-        expect(step.delta?.paths).toEqual(['task.state']);
+        expect(step.delta?.paths).toEqual(['task']);
+        expect(step.delta?.updates.task).toEqual({ changes: [{ path: ['vars', 'state'], set: 'closed' }] });
         expect(step.user).toContain('closed');
         expect(step.user).not.toContain('任务正文');
         expect(ctx.system).toBe(open.system);
@@ -92,7 +96,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         expect(ctx.system).toBe(open.system);
     });
 
-    it('reset 后 open 重建 system（换段的入口：压缩 / help 变 / 不可控变更都走它）', () => {
+    it('reset 后 open 重建 system（换段的入口：压缩 / 不可控变更都走它）', () => {
         const { ctx, state } = make();
         const first = ctx.open();
         state.task.title = '新正文';
@@ -120,7 +124,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         });
         expect(resumed.system).toBe('');
         const step = resumed.step();
-        expect(step.delta?.paths).toEqual(['task.state']);
+        expect(step.delta?.paths).toEqual(['task']);
     });
 
     it('★ initialSystem：重启同段逐字沿用旧 system，离开期间变化走 user 增量', () => {
@@ -148,7 +152,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         expect(resumed.system).toBe(opened.system);
     });
 
-    it('help 段变了（u37）：help 已变量化 → 复用旧 system，不换段；变化走 updates.help', () => {
+    it('help 变了：复用旧 system 不换段；变化走该单元的 updates（path 以 help 前缀）', () => {
         const { ctx, state } = make();
         const opened = ctx.open();
         const snap = ctx.step().snapshot;
@@ -171,12 +175,13 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         const reopened = resumed.open();
         expect(reopened.system).toBe(opened.system);
         const step = resumed.step();
-        expect(step.delta?.updates.help).toBeDefined();
+        const changes = step.delta?.updates.task?.changes ?? [];
+        expect(changes.some((c) => c.path[0] === 'help')).toBe(true);
         expect(step.user).toContain('状态（改过说明）');
     });
 });
 
-describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
+describe('单元 help：结构说明跟着单元走（不空壳）', () => {
     /** 带字段说明的契约：help 的断言要看 desc，不能只看键名 */
     const described = z.object({
         task: z
@@ -186,7 +191,7 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
             })
             .describe('当前任务'),
         self: z.object({ tokens: z.number().describe('上一步的 token 数') }).describe('自量'),
-        // provider 名单里**没有**这一节：写成契约也不该出现在 help 里（对模型说谎）
+        // provider 名单里**没有**这一节：写成契约也不该出现在 system 里（对模型说谎）
         facts: z
             .object({ claim: z.string().describe('事实库的 claim') })
             .optional()
@@ -198,36 +203,35 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
         { key: 'self', provide: () => ({ tokens: 1 }) },
     ];
 
-    it('provider 没声明 help ⇒ 按 schema 补出字段说明（不再只剩一句 vars.desc）', () => {
+    it('provider 没声明 help ⇒ 按 schema 补出字段说明', () => {
         const ctx = createContextSession({
             presentation: DEFAULT_PRESENTATION_STRATEGY,
             providers: providersOf({ state: 'open', title: '正文' }),
             schema: described,
         });
         const { system } = ctx.open();
-        const help = JSON.stringify((JSON.parse(system) as { help: unknown }).help);
-        expect(help).toContain('任务状态：open / done');
-        expect(help).toContain('任务正文（frontmatter 之后的部分）');
-        expect(help).toContain('上一步的 token 数');
+        expect(system).toContain('任务状态：open / done');
+        expect(system).toContain('任务正文（frontmatter 之后的部分）');
+        expect(system).toContain('上一步的 token 数');
     });
 
-    it('只补本宿主真有的 provider：契约里有一节、provider 名单没有 ⇒ help 里也不该有', () => {
+    it('只补本宿主真有的 provider：契约里有一节、provider 名单没有 ⇒ 系统里也不该有', () => {
         const ctx = createContextSession({
             presentation: DEFAULT_PRESENTATION_STRATEGY,
             providers: providersOf({ state: 'open', title: '正文' }),
             schema: described,
         });
-        const help = ctx.open().system;
-        expect(help).not.toContain('事实库的 claim');
+        expect(ctx.open().system).not.toContain('事实库的 claim');
     });
 
-    it('声明优先：provider 自己给的 help 不被 zod 覆盖', () => {
+    it('声明优先：provider 自己给的 help 不被 zod 覆盖（也可以是函数→每步现算）', () => {
+        let desc = '我自己写的说明';
         const ctx = createContextSession({
             presentation: DEFAULT_PRESENTATION_STRATEGY,
             providers: [
                 {
                     key: 'task',
-                    help: { desc: '我自己写的说明', type: 'object' },
+                    help: () => ({ desc, type: 'object' }),
                     provide: () => ({ state: 'open', title: '正文' }),
                 },
                 // schema 里有 self，缺它会 parse 失败（契约校验不是可选项）
@@ -238,9 +242,17 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
         const help = ctx.open().system;
         expect(help).toContain('我自己写的说明');
         expect(help).not.toContain('任务状态：open / done');
+
+        ctx.step();
+        ctx.commit();
+        desc = '我自己写的说明（改过）';
+        const step = ctx.step();
+        expect(step.delta?.updates.task?.changes.some((c) => c.path[0] === 'help')).toBe(true);
+        expect(step.user).toContain('我自己写的说明（改过）');
+        expect(ctx.system).toBe(help);
     });
 
-    it('★ help 是段首快照的一部分：vars 怎么变都不许重算它（换一次 = 缓存全废）', () => {
+    it('★ help 是段首快照的一部分：vars 怎么变都不许重算 system', () => {
         const values = { state: 'open', title: '正文', tokens: 1 };
         const ctx = createContextSession({
             presentation: DEFAULT_PRESENTATION_STRATEGY,
@@ -251,32 +263,15 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
             schema: described,
         });
         const opened = ctx.open();
-        const helpOf = (text: string): string => JSON.stringify((JSON.parse(text) as { help: unknown }).help);
 
         ctx.step();
         ctx.commit();
-        // 三个单元挨个改一遍（含最高频的 self）
+        // 两个单元挨个改一遍（含最高频的 self）
         values.state = 'closed';
         values.title = '新正文';
         values.tokens = 999;
         const step = ctx.step();
         expect(step.user).not.toBe('');
         expect(ctx.system).toBe(opened.system);
-        expect(helpOf(ctx.system)).toBe(helpOf(opened.system));
-    });
-});
-
-describe('help 段：system 静态段的字段说明（context / tools / conventions）', () => {
-    it('help 由 zod 派生、各键自己有一条 desc', () => {
-        const providers = [
-            { key: 'task', provide: () => ({ state: 'open', title: 'b' }) },
-            { key: 'self', provide: () => ({ tokens: 1 }) },
-        ];
-        const system = createContextSession({ presentation: DEFAULT_PRESENTATION_STRATEGY, providers, schema }).open()
-            .system;
-        const help = (JSON.parse(system) as { help: Record<string, unknown> }).help;
-        for (const key of ['context', 'tools', 'conventions']) {
-            expect(help).toHaveProperty(key);
-        }
     });
 });

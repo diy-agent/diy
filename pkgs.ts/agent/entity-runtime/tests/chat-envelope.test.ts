@@ -447,7 +447,7 @@ describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真
         expect(delta).toBeDefined();
         const parsed = asEnvelope(delta!) as { updates?: Record<string, unknown> };
         expect(parsed.updates?.['task']).toEqual({
-            changes: [{ path: ['module'], set: '第二版模块' }],
+            changes: [{ path: ['vars', 'module'], set: '第二版模块' }],
         });
         expect(delta).not.toContain('第一版模块');
     });

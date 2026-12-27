@@ -71,6 +71,7 @@ import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import {
     createMountLayer,
     DEFAULT_PRESENTATION_STRATEGY,
+    type ChangeSignal,
     type ContextSession,
     type MountLayer,
     type PresentationStrategy,
@@ -561,6 +562,8 @@ export class BotRuntime {
      * 一个成员没被 @ 时只 ingest、不 step；等它下一次跑，增量会一次补齐。
      */
     private readonly contexts = new Map<string, ContextSession>();
+    /** 会话还没建时收到的上下文变化来源（建会话后补发，免得丢了 causes） */
+    private readonly pendingContextSignals: ChangeSignal[] = [];
     /** 每个 bot 上次真发的 tools 定义指纹（不可控前缀；变了触发自动压缩换段） */
     private readonly knownToolsHash = new Map<string, string>();
     /** 上次真发的逐工具摘要（工具名 → 定义指纹）：只用来把「哪个工具变了」说清楚（诊断；不参与判据） */
@@ -1240,6 +1243,26 @@ export class BotRuntime {
              */
             notify: { kind: input.kind ?? 'event', text: input.text },
         });
+    }
+
+    /**
+     * 记一条**上下文变化来源**（UI 操作 / 外部事件）：下一步 updates 里对应单元带 `causes`。
+     *
+     * 会话还没建（房间没跑过轮）→ 先存着，建会话后补发（否则那一条 cause 就丢了）。
+     */
+    signalContext(input: { path: string; cause?: string; wake?: boolean }): void {
+        const signal: ChangeSignal = {
+            path: input.path,
+            ...(input.cause === undefined ? {} : { cause: input.cause }),
+            ...(input.wake === undefined ? {} : { wake: input.wake }),
+        };
+        const bot = this.bot();
+        const ctx = bot === undefined ? undefined : this.contexts.get(bot.id);
+        if (ctx === undefined) {
+            this.pendingContextSignals.push(signal);
+            return;
+        }
+        ctx.signal(signal);
     }
 
     /**
@@ -2081,13 +2104,7 @@ export class BotRuntime {
         const deltaText = peeked === null || peeked.delta === null ? '' : peeked.user;
         const draftText = options.draftText?.trim() ?? '';
         const systemContext = context?.system ?? '';
-        const toolsHint = this.hasTools ? this.toolsHint(bot.id) : undefined;
-        const systemNote = a2uiModeFromEnv() === 'composer' ? A2UI_COMPOSER_SYSTEM_NOTE : undefined;
-        const system = instructionsOf({
-            ...(systemNote === undefined ? {} : { systemNote }),
-            ...(systemContext === '' ? {} : { systemContext }),
-            ...(toolsHint === undefined ? {} : { toolsHint }),
-        });
+        const system = instructionsOf(systemContext === '' ? {} : { systemContext });
         const messages = await engine.previewNextMessages({
             deltaText,
             ...(draftText === '' ? {} : { draftText }),
@@ -2637,9 +2654,13 @@ export class BotRuntime {
              * 上一步的窗口占用写进 system，之后每一步都要发一条增量去纠正它。
              */
             self: () => this.engineOf(bot.id)?.selfValue(),
+            // 2026-12-27（u13）：静态段已是普通 provider（改了走 updates，不再换段）
+            toolsHint: () => (this.hasTools ? this.toolsHint(bot.id) : undefined),
+            systemNote: () => (a2uiModeFromEnv() === 'composer' ? A2UI_COMPOSER_SYSTEM_NOTE : undefined),
         });
         ctx.open();
         this.contexts.set(bot.id, ctx);
+        for (const signal of this.pendingContextSignals.splice(0)) ctx.signal(signal);
         if (!this.knownToolsHash.has(bot.id)) {
             this.knownToolsHash.set(bot.id, toolsFingerprintOf(canonicalToolsOf(this.toolsFor(bot.id))));
             // 只在同时缺 hash 时补摘要（新房间）；有旧 hash 没旧摘要（升级前的老盘）= 不知道谁变了，
@@ -2655,7 +2676,14 @@ export class BotRuntime {
          * 后通过 noteUncontrolledChange 走「自动压缩（0 轮 + 八维自查）+ known reset」。
          */
         if (persisted !== undefined) {
-            if (persisted.presentation !== undefined && persisted.presentation !== ctx.presentation) {
+            const prevWire = persisted.snapshot?.tree.wireVersion;
+            if (prevWire !== undefined && prevWire !== ctx.snapshot?.tree.wireVersion) {
+                // 编码换版（WIRE_ENCODING 变）→ 段首必然重建：登记 known reset，别给预检判成 unexpected
+                this.pendingResetKind.set(bot.id, {
+                    kind: 'uncontrolled-change',
+                    detail: `wire-version-changed（${prevWire} → ${ctx.snapshot?.tree.wireVersion ?? '?'}）`,
+                });
+            } else if (persisted.presentation !== undefined && persisted.presentation !== ctx.presentation) {
                 this.pendingResetKind.set(bot.id, {
                     kind: 'strategy-changed',
                     detail: `${persisted.presentation} → ${ctx.presentation}`,
@@ -2673,7 +2701,9 @@ export class BotRuntime {
 
     /** system 静态段指纹（与信封 helpSig 并列；改了 toolsHint / OUTPUT_CONVENTIONS 就变） */
     private staticSigOfBot(botId: string): string {
-        return staticSigOf(this.hasTools ? { toolsHint: this.toolsHint(botId) } : {});
+        // 2026-12-27（u13）：tools / conventions / systemNote 都搬成 provider 了 → 静态段只剩空
+        void botId;
+        return staticSigOf({});
     }
 
     /** 当前想要用的呈现策略（混沌注入优先；否则配置；缺省 envelope-in-system） */
@@ -2949,8 +2979,6 @@ export class BotRuntime {
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
             ...(tools === undefined ? {} : { tools }),
-            ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),
-            ...(a2uiModeFromEnv() === 'composer' ? { systemNote: A2UI_COMPOSER_SYSTEM_NOTE } : {}),
             ...(context === null
                 ? {}
                 : {

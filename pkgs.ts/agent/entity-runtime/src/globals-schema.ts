@@ -463,6 +463,18 @@ export const AssembleGlobalsSchema = z.object({
         })
         .optional()
         .describe('自量：窗口占用 / 上一步消耗 / 本轮累计（每步都变，只走 user 增量；量不到的子项缺席）'),
+    /*
+     * 2026-12-27（u13）：原来的 system 静态段现在是三个普通 provider（"没有例外"）——
+     * conventions / tools / context（机制 help + 情境说明）。
+     */
+    conventions: z.string().describe('输出约定（产品级）：给地址 / 代码反引号 / 引用写法等；与用户风格冲突时以它为准'),
+    tools: z
+        .record(z.string(), z.string())
+        .describe('工具用法说明（主题 → 一段）：只放工具描述里没有的东西（requirements 提醒 / jobs 取舍 / a2ui / 无视觉模型）'),
+    context: z
+        .string()
+        .optional()
+        .describe('情境说明（可选，如迁移态 / A2UI 模式提示）；这个 provider 的 help 是上下文机制自己的说明'),
 });
 export type AssembleGlobals = z.infer<typeof AssembleGlobalsSchema>;
 

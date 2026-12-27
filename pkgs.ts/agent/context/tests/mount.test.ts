@@ -17,7 +17,6 @@ import {
     MOUNTS_KEY,
     mountIdOf,
     parseMountId,
-    unitPaths,
 } from '../src/index.js';
 
 describe('M1 挂载层：注册 / 清单 / mount / unmount / onChange', () => {
@@ -116,11 +115,12 @@ describe('M5 动态单元进 vars：挂载 / 改值 / 卸载落 null', () => {
         diy: z.string(),
         mounts: z.record(z.string(), z.unknown()).optional(),
     });
-    const units = (g: Record<string, unknown>): string[] => {
-        const mounts = (g[MOUNTS_KEY] ?? {}) as Record<string, unknown>;
+    const units = (nodes: Record<string, unknown>): string[] => {
+        const node = nodes[MOUNTS_KEY] as { vars?: Record<string, unknown> } | undefined;
+        const mounts = node?.vars ?? {};
         return [
-            ...unitPaths().filter((p) => p !== MOUNTS_KEY),
-            ...Object.keys(mounts).map((k) => childPathOf(MOUNTS_KEY, k)),
+            ...Object.keys(nodes).filter((k) => k !== MOUNTS_KEY),
+            ...Object.keys(mounts).map((k) => childPathOf(`${MOUNTS_KEY}.vars`, k)),
         ];
     };
 
@@ -141,19 +141,19 @@ describe('M5 动态单元进 vars：挂载 / 改值 / 卸载落 null', () => {
 
         layer.mount('skill:demo');
         const on = session.step();
-        expect(on.delta?.paths).toEqual(["mounts['skill:demo']"]);
+        expect(on.delta?.paths).toEqual([`mounts.vars['skill:demo']`]);
         expect(on.user).toContain('正文 v1');
         session.commit();
 
         text = '正文 v2';
         const changed = session.step();
-        expect(changed.delta?.paths).toEqual(["mounts['skill:demo']"]);
+        expect(changed.delta?.paths).toEqual([`mounts.vars['skill:demo']`]);
         expect(changed.user).toContain('正文 v2');
         session.commit();
 
         layer.unmount('skill:demo');
         const off = session.step();
-        expect(off.delta?.paths).toEqual(["mounts['skill:demo']"]);
+        expect(off.delta?.paths).toEqual([`mounts.vars['skill:demo']`]);
         expect(off.user).toContain('"delete":true');
     });
 

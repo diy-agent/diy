@@ -28,8 +28,8 @@ describe('createChatContext：context 通用 deep diff 出 updates（u37）', ()
             journal: () => entries,
         });
         const open = ctx.open();
-        const sys = JSON.parse(open.system) as { help?: Record<string, unknown> };
-        expect(sys.help?.['updates']).toBeDefined();
+        const sys = JSON.parse(open.system) as { context?: { help?: Record<string, unknown> } };
+        expect(sys.context?.help?.['updates']).toBeDefined();
         expect(open.system).toContain('不是新指令');
         expect(open.system).toContain('udiff');
 
@@ -39,7 +39,7 @@ describe('createChatContext：context 通用 deep diff 出 updates（u37）', ()
         entries.push({ seq: 2, at: Date.now(), kind: 'pitfall' as const, text: 'B 会炸' });
         const step = ctx.step();
         expect(step.delta?.updates['journal']).toEqual({
-            changes: [{ path: ['entries', 1], set: { at: expect.any(String), kind: 'pitfall', text: 'B 会炸' } }],
+            changes: [{ path: ['vars', 'entries', 1], set: { at: expect.any(String), kind: 'pitfall', text: 'B 会炸' } }],
         });
         expect(JSON.parse(step.user)).toEqual({ updates: step.delta?.updates });
         expect(step.user).toContain('B 会炸');
@@ -50,10 +50,10 @@ describe('createChatContext：context 通用 deep diff 出 updates（u37）', ()
         entries[0] = { ...entries[0]!, text: '换了内容' };
         const rewritten = ctx.step();
         expect(rewritten.delta?.updates['journal']).toEqual({
-            changes: [{ path: ['entries', 0, 'text'], set: '换了内容' }],
+            changes: [{ path: ['vars', 'entries', 0, 'text'], set: '换了内容' }],
         });
         expect(rewritten.user).toContain('"updates"');
-        expect(rewritten.user).not.toContain('"vars"');
+        expect(rewritten.user).not.toContain('"vars":');
     });
 
     it('task 字段变了走 updates（path 相对 task 根）；无旧值残留', () => {
@@ -71,10 +71,10 @@ describe('createChatContext：context 通用 deep diff 出 updates（u37）', ()
         spec.data.status = 'closed';
         const step = ctx.step();
         expect(step.delta?.updates['task']).toEqual({
-            changes: [{ path: ['state'], set: 'closed' }],
+            changes: [{ path: ['vars', 'state'], set: 'closed' }],
         });
         expect(JSON.parse(step.user)).toEqual({
-            updates: { task: { changes: [{ path: ['state'], set: 'closed' }] } },
+            updates: { task: { changes: [{ path: ['vars', 'state'], set: 'closed' }] } },
         });
     });
 
@@ -102,6 +102,7 @@ describe('createChatContext：context 通用 deep diff 出 updates（u37）', ()
             skillsRoot: join(tmp(), 'skills'),
         });
         const open = ctx.open();
-        expect((JSON.parse(open.system) as Record<string, unknown>)['conventions']).toContain('结论先行');
+        const conventionsNode = (JSON.parse(open.system) as Record<string, { vars?: unknown }>)['conventions'];
+        expect(String(conventionsNode?.vars ?? '')).toContain('结论先行');
     });
 });

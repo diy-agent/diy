@@ -13,7 +13,6 @@ import { controlDeltaDelivery, type DeliveryPart } from './delivery.js';
 import { getValue, isPlainObject } from './tree.js';
 import { subsetOf } from './wire-render.js';
 import type { ContextPath, ContextTreeState } from './types.js';
-import { atomicUnitPaths } from './changelog.js';
 import { deepEqual, diffDelivered, type ChangeSignal, type Updates } from './updates.js';
 
 /** 本步增量的全部产出（文本给 wire；paths 给观测/断言；part 给需要行号的调用点） */
@@ -32,20 +31,16 @@ export interface StepDelta {
 
 /**
  * 上一份「模型看过的」快照：
- *   · `tree`：变量树（places 决定哪些原子单元真的投过）；
- *   · `sections`：变量化的静态段（help / conventions …）上次真发的值（与 vars 顶层键同域）。
+ *   · `tree`：单元节点树（places 决定哪些单元 / 子单元真的投过；值里含 help 与 vars）；
  */
 export interface DeltaSnapshot {
     tree: ContextTreeState;
-    sections?: Record<string, unknown>;
 }
 
-/** 快照 → 已投递的顶层值对象（vars 顶层键 + 静态段合并；同名段按段优先） */
+/** 快照 → 已投递的顶层值对象（顶层 = 单元名，值是那个单元的子集） */
 function deliveredValuesOf(snap: DeltaSnapshot): Record<string, unknown> {
     const vars = subsetOf(snap.tree, snap.tree.places);
-    const base = isPlainObject(vars) ? vars : {};
-    const sections = snap.sections ?? {};
-    return Object.keys(sections).length === 0 ? base : { ...base, ...sections };
+    return isPlainObject(vars) ? vars : {};
 }
 
 /** 变化的原子单元路径（单元列表值深比较；含顶层静态段） */
@@ -56,13 +51,7 @@ function changedPathsOf(
 ): ContextPath[] {
     const all = [...new Set([...units, ...prev.tree.places, ...next.tree.places])].sort();
     const out = all.filter((p) => !deepEqual(getValue(prev.tree, p), getValue(next.tree, p)));
-    const prevSections = prev.sections ?? {};
-    const nextSections = next.sections ?? {};
-    const sectionKeys = [...new Set([...Object.keys(prevSections), ...Object.keys(nextSections)])].sort();
-    for (const key of sectionKeys) {
-        if (!deepEqual(prevSections[key], nextSections[key])) out.push(key);
-    }
-    return out.sort();
+    return [...new Set(out)].sort();
 }
 
 /**
@@ -74,10 +63,11 @@ function changedPathsOf(
 export function stepDeltaOf(
     prev: DeltaSnapshot,
     next: DeltaSnapshot,
-    units: readonly ContextPath[] = atomicUnitPaths(),
+    units?: readonly ContextPath[],
     signals: readonly ChangeSignal[] = [],
 ): StepDelta {
-    const paths = changedPathsOf(prev, next, units);
+    const allUnits = units ?? [...new Set([...prev.tree.places, ...next.tree.places])].sort();
+    const paths = changedPathsOf(prev, next, allUnits);
     const updates = diffDelivered(deliveredValuesOf(prev), deliveredValuesOf(next), signals);
     const part = controlDeltaDelivery(updates);
     return { text: part.text, paths, updates, signals: [...signals], part };

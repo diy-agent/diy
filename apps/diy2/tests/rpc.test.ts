@@ -285,6 +285,25 @@ describe('/rpc 房间事件流', () => {
                 input: { id: 'task:t-001' },
             });
             expect(afterRemove.rows.map((row) => row.id)).not.toContain(second);
+
+            /*
+             * 2026-12-27（u15）：人点的操作 → 落一条**房间可见的操作事件**（系统卡片 + 模型侧 `notify` 段），
+             * 同时记一条上下文变化来源（causes）。这里只看事件那半（signal 在 entity-runtime 单测里验）。
+             */
+            const seen = openStore(join(home, 'diy2.db'));
+            try {
+                const notices = seen
+                    .itemsOf('task:t-001', 0)
+                    .map((item) => item.notify)
+                    .filter((notify): notify is NonNullable<typeof notify> => notify !== undefined);
+                expect(notices.some((n) => (n.text ?? '').includes('取消（关闭）需求') && (n.text ?? '').includes('一条需求'))).toBe(true);
+                expect(notices.some((n) => (n.text ?? '').includes('验收通过') && (n.text ?? '').includes('一条需求'))).toBe(true);
+                expect(notices.some((n) => (n.text ?? '').includes('重开了需求') && (n.text ?? '').includes('一条需求'))).toBe(true);
+                expect(notices.some((n) => (n.text ?? '').includes('删掉了需求') && (n.text ?? '').includes('另一条'))).toBe(true);
+                expect(notices.every((n) => typeof n.kind === 'string' && n.kind !== '')).toBe(true);
+            } finally {
+                seen.db.close();
+            }
         } finally {
             transport.close();
         }
