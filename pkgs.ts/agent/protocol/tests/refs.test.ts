@@ -46,7 +46,7 @@ describe('refTokensOf —— 新链接 / 旧链接 / 旧裸文本全认', () => 
             refLinkOf('task', 't-1', '#1 修'),
             refLinkOf('project', 'p-1', 'diy'),
             refLinkOf('global', 'g-1', '助手'),
-            refLinkOf('requirement', 'r-1', '#R1 需求'),
+            refLinkOf('workitem', 'r-1', '#W1 WorkItem'),
             refLinkOf('batch', 'b-1', '#B1 批'),
             refLinkOf('skill', 'diy-spike', '/diy-spike'),
             refLinkOf('gh', '787', 'PR #787'),
@@ -57,7 +57,7 @@ describe('refTokensOf —— 新链接 / 旧链接 / 旧裸文本全认', () => 
             'task',
             'project',
             'global',
-            'requirement',
+            'workitem',
             'batch',
             'skill',
             'gh',
@@ -67,20 +67,22 @@ describe('refTokensOf —— 新链接 / 旧链接 / 旧裸文本全认', () => 
         expect(tokens[7]?.id).toBe('docs/testing.md');
     });
 
-    it('旧 md 链接：mention:task / mention:project / mention:<n> / requirement:<id>', () => {
+    it('旧 md 链接：mention:task / mention:project / mention:<n> / workitem:<id>', () => {
         expect(pick(`看 [@12](mention:task:task%3At-001) 和 [@diy](mention:project:proj%3Adiy)`)).toEqual([
             { type: 'task', id: 'task:t-001', via: 'legacy-link', index: 2 },
             { type: 'project', id: 'proj:diy', via: 'legacy-link', index: 37 },
         ]);
         expect(pick('[@1](mention:1)')).toEqual([{ type: 'task', number: 1, via: 'legacy-link', index: 0 }]);
-        expect(pick('[需求](requirement:r%3A1)')).toEqual([
-            { type: 'requirement', id: 'r:1', via: 'legacy-link', index: 0 },
+        expect(pick('[WorkItem](workitem:r%3A1)')).toEqual([
+            { type: 'workitem', id: 'r:1', via: 'legacy-link', index: 0 },
         ]);
     });
 
-    it('旧裸文本：#R3 / u3 → 需求；#B2 → 批；t23 / @1 → 任务；PR #787 / gh#787 / #962 → gh', () => {
-        expect(pick('#R3')).toEqual([{ type: 'requirement', number: 3, via: 'legacy-text', index: 0 }]);
-        expect(pick('u41')).toEqual([{ type: 'requirement', number: 41, via: 'legacy-text', index: 0 }]);
+    it('旧裸文本：#W3 / u3 → WorkItem；#B2 → 批；t23 / @1 → 任务；PR #787 / gh#787 / #962 → gh', () => {
+        expect(pick('#W3')).toEqual([{ type: 'workitem', number: 3, via: 'legacy-text', index: 0 }]);
+        expect(pick('u41')).toEqual([{ type: 'workitem', number: 41, via: 'legacy-text', index: 0 }]);
+        // 2026-12-27 改名前的旧写法 #R3 仍认
+        expect(pick('#R3')).toEqual([{ type: 'workitem', number: 3, via: 'legacy-text', index: 0 }]);
         expect(pick('#B2')).toEqual([{ type: 'batch', number: 2, via: 'legacy-text', index: 0 }]);
         expect(pick('t23')).toEqual([{ type: 'task', number: 23, via: 'legacy-text', index: 0 }]);
         expect(pick('@1')).toEqual([{ type: 'task', number: 1, via: 'legacy-text', index: 0 }]);
@@ -111,12 +113,12 @@ describe('refTokensOf —— 新链接 / 旧链接 / 旧裸文本全认', () => 
     });
 
     it('多记号按出现顺序 + 下标', () => {
-        const text = '看 #R3、t23 和 [diy](ref:project:proj-1) 以及 #B2';
+        const text = '看 #W3、t23 和 [diy](ref:project:proj-1) 以及 #B2';
         const tokens = refTokensOf(text);
         expect(
             tokens.map((token) => ({ type: token.type, value: token.number ?? token.id, via: token.via })),
         ).toEqual([
-            { type: 'requirement', value: 3, via: 'legacy-text' },
+            { type: 'workitem', value: 3, via: 'legacy-text' },
             { type: 'task', value: 23, via: 'legacy-text' },
             { type: 'project', value: 'proj-1', via: 'ref' },
             { type: 'batch', value: 2, via: 'legacy-text' },

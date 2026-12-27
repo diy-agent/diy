@@ -2,7 +2,7 @@
     "name": "@diy-agent/work-contracts",
     "version": "0.1.0",
     "private": true,
-    "description": "域工具（work-tools）的宿主端口契约（纯类型，不放运行时代码）：工具包与域运行时 / 装配方之间的中立依赖。RequirementHost / ArtifactHost / JournalKind 从 entity-runtime 抽来这里，work-tools 不再依赖 entity-runtime",
+    "description": "域工具（work-tools）的宿主端口契约（纯类型，不放运行时代码）：工具包与域运行时 / 装配方之间的中立依赖。WorkItemHost / ArtifactHost / JournalKind 从 entity-runtime 抽来这里，work-tools 不再依赖 entity-runtime",
     "files": [
         "src/"
     ],

@@ -11,7 +11,7 @@
 // ⚠️ **严肃性（缓存算法契约测试，不许随手改断言）**：
 //   · 这套前缀不变式 = 生产计费红线（命中/未命中实测 ≈18× 价差，见 `.diy/knowledge/dev/context.md#cache-economics`）；
 //   · 改缓存 / 压缩 / 信封相关的任何代码，必须跑本文件 + `context-snapshot.test.ts` + `context/tests/{snapshot,session}.test.ts`；
-//   · 如果需求真的要求换段（重建 system / 重写历史），在测试里显式断「新基线」并在 PR 里写明理由；
+//   · 如果WorkItem真的要求换段（重建 system / 重写历史），在测试里显式断「新基线」并在 PR 里写明理由；
 //   · **禁止**为了让绿而删除/弱化「逐条字节前缀」「只追加 N 条」这类断言（包一层 exists 也不行）。
 
 import { mkdtempSync, writeFileSync } from 'node:fs';

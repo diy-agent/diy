@@ -2,23 +2,23 @@
 // refCandidatesRefresh.test.tsx —— `#` 引用候选的热更新（2026-12-23，批 29 / u63）。
 //
 // 用户报：输入框里敲 `#xxx` 有时候搜不到东西，刷新一下才好。
-// 原来 requirements.list 只在挂载（chatId 变化）时拉一次 —— bot 在会话里写了新需求、
-// 或别的窗口改了账本，这份候选就是旧的，`#R62` 这类刚建的条目根本搜不到；
+// 原来 workItems.list 只在挂载（chatId 变化）时拉一次 —— bot 在会话里写了新WorkItem、
+// 或别的窗口改了账本，这份候选就是旧的，`#W62` 这类刚建的条目根本搜不到；
 // 批次那份却跟着 `ledger.changed` 重拉，两边一新一旧。
-// 判据：收到 `ledger.changed` / 重连 `ready` 就重拉 requirements.list，候选跟着更新。
+// 判据：收到 `ledger.changed` / 重连 `ready` 就重拉 workItems.list，候选跟着更新。
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     watch: vi.fn(),
-    requirementsList: vi.fn(),
+    workItemsList: vi.fn(),
     batchesList: vi.fn(),
 }));
 vi.mock('../src/store', () => ({
     diy2: {
         watch: mocks.watch,
-        requirements: { list: mocks.requirementsList },
+        workItems: { list: mocks.workItemsList },
         batches: { list: mocks.batchesList },
     },
     useChats: () => [],
@@ -45,7 +45,7 @@ describe('useRefCandidates 热更新', () => {
 
     beforeEach(() => {
         mocks.watch.mockReset();
-        mocks.requirementsList.mockReset();
+        mocks.workItemsList.mockReset();
         mocks.batchesList.mockReset();
         mocks.batchesList.mockResolvedValue({ batches: [] });
         container = document.createElement('div');
@@ -62,19 +62,19 @@ describe('useRefCandidates 热更新', () => {
         container.remove();
     });
 
-    it('ledger.changed 后就重拉需求候选（新需求能搜到，不必刷新页面）', async () => {
+    it('ledger.changed 后就重拉WorkItem候选（新WorkItem能搜到，不必刷新页面）', async () => {
         let listener: ((event: { kind: string }) => void) | undefined;
         mocks.watch.mockImplementation((_chatId: string, cb: (event: { kind: string }) => void) => {
             listener = cb;
             return () => undefined;
         });
-        mocks.requirementsList.mockResolvedValueOnce({
-            rows: [{ id: 'u1', number: 1, requirement: '旧需求', status: 'open' }],
+        mocks.workItemsList.mockResolvedValueOnce({
+            rows: [{ id: 'u1', number: 1, workitem: '旧WorkItem', status: 'open' }],
         });
-        mocks.requirementsList.mockResolvedValueOnce({
+        mocks.workItemsList.mockResolvedValueOnce({
             rows: [
-                { id: 'u1', number: 1, requirement: '旧需求', status: 'open' },
-                { id: 'u2', number: 2, requirement: '新需求', status: 'open' },
+                { id: 'u1', number: 1, workitem: '旧WorkItem', status: 'open' },
+                { id: 'u2', number: 2, workitem: '新WorkItem', status: 'open' },
             ],
         });
 
@@ -83,7 +83,7 @@ describe('useRefCandidates 热更新', () => {
         expect(container.textContent).not.toContain('u2');
 
         await act(async () => listener?.({ kind: 'ledger.changed' }));
-        expect(mocks.requirementsList).toHaveBeenCalledTimes(2);
+        expect(mocks.workItemsList).toHaveBeenCalledTimes(2);
         expect(container.textContent).toContain('u2');
     });
 
@@ -93,10 +93,10 @@ describe('useRefCandidates 热更新', () => {
             listener = cb;
             return () => undefined;
         });
-        mocks.requirementsList.mockResolvedValue({ rows: [] });
+        mocks.workItemsList.mockResolvedValue({ rows: [] });
         await act(async () => root.render(<Probe chatId="chat-1" />));
-        expect(mocks.requirementsList).toHaveBeenCalledTimes(1);
+        expect(mocks.workItemsList).toHaveBeenCalledTimes(1);
         await act(async () => listener?.({ kind: 'item' }));
-        expect(mocks.requirementsList).toHaveBeenCalledTimes(1);
+        expect(mocks.workItemsList).toHaveBeenCalledTimes(1);
     });
 });

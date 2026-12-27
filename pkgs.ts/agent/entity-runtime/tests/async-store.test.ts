@@ -69,8 +69,8 @@ describe('openAsyncStore（isolated）', () => {
         await store.saveTask(taskInput('task:1'));
         expect((await store.listTasks()).map((task) => task.id)).toEqual(['task:1']);
 
-        await store.saveRequirement({ taskId: 'task:1', requirement: '需求 1', status: 'open' });
-        expect((await store.listRequirements('task:1')).map((item) => item.requirement)).toEqual(['需求 1']);
+        await store.saveWorkItem({ taskId: 'task:1', workitem: 'WorkItem 1', status: 'open' });
+        expect((await store.listWorkItems('task:1')).map((item) => item.workitem)).toEqual(['WorkItem 1']);
         await until(() => seen.includes('task:1'));
 
         // SessionLog 句柄（方法挂 IPC）

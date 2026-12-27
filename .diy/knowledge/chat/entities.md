@@ -36,8 +36,8 @@ updated: 2026-12-16
 `events(seq, at, event, subject, actor, data)` 曾经是「什么发生了什么」的唯一流水。
 2026-12-12 起它**整张表都没了**（u254 停写 → u271 迁移 101 删表）：
 
-- 日志 → `work_journal(chat_id, at, kind, text, requirement)`（u252，迁移 094）
-- 账本变更 → 旧事件表（u253，后退役；现以 `work_requirements` + `work_batches` 为准）
+- 日志 → `work_journal(chat_id, at, kind, text, workitem)`（u252，迁移 094）
+- 账本变更 → 旧事件表（u253，后退役；现以 `work_items` + `work_batches` 为准）
 - 提问 → `asks`（u242，迁移 090）；投递终态 → `deliveries.state`（本就是真源）
 - 时间线要看的 → `entity_items`
 
@@ -80,7 +80,7 @@ updated: 2026-12-16
 ## 正文引用记号（chip）
 
 **写时唯一形式**（批 31，2026-12-22 用户裁）：`[显示快照](ref:<type>:<id>)`，`type` =
-`task` / `project` / `global` / `requirement` / `batch` / `skill` / `gh` / `path`，`id` 用实体 id
+`task` / `project` / `global` / `workitem` / `batch` / `skill` / `gh` / `path`，`id` 用实体 id
 （task/project/global = 容器 id，skill = 技能名、gh = PR 号、path = 仓库相对路径）。
 
 解析与渲染的唯一实现：`pkgs.ts/agent/protocol/src/refs.ts`（`refTokensOf` / `refLinkOf`）→
@@ -89,13 +89,13 @@ UI `RefChip` 按 type 分派到对应卡片。旧写法仍兼容读（不只推�
 | 旧写法 | 指向 | 备注 |
 | --- | --- | --- |
 | `@23` / `t23` | 任务 23 | 侧栏任务行显示 `@23`（项目行显示 `@diy`）；点击定位 |
-| `#R3` | 需求 3 | 需求编号（旧写法 `u3` 仍兼容）；点击在左栏定位 |
+| `#R3` | WorkItem 3 | WorkItem编号（旧写法 `u3` 仍兼容）；点击在左栏定位 |
 | `#B2` | 批 2 | 批号；悬停看标题 / 状态，点击在左栏定位那张批卡片 |
 | `#2` / `PR #787` / `gh#787` | GitHub PR / issue | 裸 `#` 留给 GitHub |
 | `docs/x.md` | 仓库文件 | 悬停看路径，点击交给宿主 |
-| `[显示](mention:<type>:<id>)` / `requirement:<id>` | 旧富文本提及链接 | 解析后归一成 `ref:` 同形 chip（`mentions` 结构化仍带） |
+| `[显示](mention:<type>:<id>)` / `workitem:<id>` | 旧富文本提及链接 | 解析后归一成 `ref:` 同形 chip（`mentions` 结构化仍带） |
 
-侧栏导航与候选显示沿用同一套符号：任务 `@23`、项目 `@diy`、需求 `#R3`、批 `#B2`；
+侧栏导航与候选显示沿用同一套符号：任务 `@23`、项目 `@diy`、WorkItem `#R3`、批 `#B2`；
 全局助手（`type: global`，没有域表 / 不在房间列表）按 `@助手` 进 `@` 候选。
 
 系统输出约定（`@diy-agent/agent` 的 `OUTPUT_CONVENTIONS`）与测试（`refs.test.ts` /

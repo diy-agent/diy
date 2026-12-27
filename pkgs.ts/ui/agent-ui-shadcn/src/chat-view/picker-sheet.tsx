@@ -3,7 +3,7 @@
 // 一个壳 = 贴视口顶的 fixed 弹层 + 左列表 / 右详情分栏 + 底边拖高度 + 中线拖宽度：
 //   · 高度：所有选择器共用同一份状态与 localStorage 记忆（沿用 slash 弹层的高度 key）；
 //   · 宽度：中线（左右分隔条）可拖 + 键盘 ←/→ 调，存 PICKER_SHEET_SPLIT_KEY；
-//   · 列表：顶部可放筛选条（u104：@ 任务/项目/全局，# 需求/需求批次）；
+//   · 列表：顶部可放筛选条（u104：@ 任务/项目/全局，# WorkItem/WorkItem批次）；
 //   · 详情：右侧占剩余宽，内容由调用方给（SkillDetailPane / MentionDetailPane）。
 //
 // 只导出组件（Vite Fast Refresh 要求），纯函数在 slash-sheet.ts。

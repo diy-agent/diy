@@ -340,7 +340,7 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
                 expect(toolNames).toContain(name);
             }
             // 依赖 DB 的域工具 / 需要宿主的工具一律不装
-            for (const name of ['journal', 'requirement_upsert', 'batch', 'post_message', 'ask']) {
+            for (const name of ['journal', 'workitem_upsert', 'batch', 'post_message', 'ask']) {
                 expect(toolNames).not.toContain(name);
             }
 

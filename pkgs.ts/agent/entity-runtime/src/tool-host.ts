@@ -7,7 +7,7 @@
 // 不再为了类型拖上域运行时。
 //
 // 这里只留**域扩展的装配参数**与 `BotsHost`：
-//   · `RequirementHost` / `ArtifactHost` / `JournalKind` —— 2026-12-23（批 22 / u65）再搬到
+//   · `WorkItemHost` / `ArtifactHost` / `JournalKind` —— 2026-12-23（批 22 / u65）再搬到
 //     中立契约包 `@diy-agent/work-contracts`（`work-tools` 因而不必依赖 entity-runtime）；
 //     本文件从那里转手，既有 `from './tool-host'` 的 import 不用动；
 //   · `BotsHost`        —— 跨 bot 发消息的宿主门面（`BotRuntimeDeps` 用）
@@ -20,7 +20,7 @@ import type {
     ChatToolsOptions as BaseChatToolsOptions,
     PostMessageReceiptKind,
 } from '@diy-agent/agent-tools-contracts';
-import type { ArtifactHost, JournalKind, RequirementHost } from '@diy-agent/work-contracts';
+import type { ArtifactHost, JournalKind, WorkItemHost } from '@diy-agent/work-contracts';
 
 // ── 通用端口的转发（真源在 @diy-agent/agent-tools-contracts）─────────────
 
@@ -47,7 +47,7 @@ export type {
 
 // ── 域端口（真源已搬去 @diy-agent/work-contracts，这里转手）────────────────
 
-export type { ArtifactHost, JournalKind, RequirementHost } from '@diy-agent/work-contracts';
+export type { ArtifactHost, JournalKind, WorkItemHost } from '@diy-agent/work-contracts';
 
 // ── 跨 bot 发消息的宿主门面（`BotRuntimeDeps.postMessage`）──────────────
 
@@ -81,10 +81,10 @@ export interface ChatToolsOptions extends BaseChatToolsOptions {
     /** 任务日志写入口；不传 = 没有 journal 工具（可异步：u11 起 store 可能跨进程） */
     onJournal?: (input: { kind: JournalKind; text: string }) => void | Promise<void>;
     /**
-     * 任务的需求账本宿主；不传 = 没有 `requirement_*` / `batch` 工具。
-     * 非 task 房间不该传：requirement 是 task 私有的，没有任务就没有图。
+     * 任务的WorkItem账本宿主；不传 = 没有 `workitem_*` / `batch` 工具。
+     * 非 task 房间不该传：workitem 是 task 私有的，没有任务就没有图。
      */
-    requirements?: RequirementHost;
+    workItems?: WorkItemHost;
     /**
      * 产物清单的显式维护（`work_artifact` 工具：attach / update / drop）；不传 = 没这个工具。
      * 自动捕获在 `db.appendItem` 里，这条是「用户要求改/挂」时的结构化出口。

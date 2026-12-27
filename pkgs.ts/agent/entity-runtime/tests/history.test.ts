@@ -5,7 +5,7 @@
 //   ② 全文只搜**抽取后的纯文本**：中文 2 字子串可搜（FTS trigram 不够 3 字走 LIKE），
 //      JSON 字段名（`user` / `author`）不会误命中；分页游标稳定、换查询条件再传报 cursor-mismatch；
 //   ③ get 按 ref 取原文，切片带 nextOffset 续读，拼起来逐字等于原文（截断不断链）；
-//   ④ related 沿关系图/既有外键追关联（journal → requirement → batch / artifact），
+//   ④ related 沿关系图/既有外键追关联（journal → workitem → batch / artifact），
 //      coverage 如实报索引状态（无结果 ≠ 不存在）。
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -58,18 +58,18 @@ function addArtifact(
     store: Store,
     id: string,
     chatId: string,
-    requirementId: string,
+    workItemId: string,
     opts: { url?: string; title?: string; createdAt?: number; sourceEntrySeq?: number } = {},
 ): void {
     store.db
         .prepare(
-            'INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, title, status, source_entry_seq, created_at) ' +
+            'INSERT INTO work_artifacts (id, chat_id, workitem_id, kind, url, label, title, status, source_entry_seq, created_at) ' +
                 'VALUES (?,?,?,?,?,?,?,?,?,?)',
         )
         .run(
             id,
             chatId,
-            requirementId,
+            workItemId,
             'doc',
             opts.url ?? `docs/plans/${id}.md`,
             id,
@@ -223,21 +223,21 @@ describe('history.get：按 ref 取原文，切片续读不断链（u35）', () 
 });
 
 describe('history.related / overview：关联图与目录（u37）', () => {
-    it('journal → 需求 belongs_to / 批次 implemented_by；需求 → 产物 produced', async () => {
+    it('journal → WorkItem belongs_to / 批次 implemented_by；WorkItem → 产物 produced', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-r1';
-        const req = store.saveRequirement({ taskId: chatId, requirement: '优化历史查找功能', status: 'open' });
-        const batch = store.saveBatch({ taskId: chatId, title: '历史查找批', requirements: [req.id], status: 'active' });
-        const journal = store.appendJournal(chatId, { kind: 'decision', text: '定了：先做统一入口', requirement: req.id });
+        const req = store.saveWorkItem({ taskId: chatId, workitem: '优化历史查找功能', status: 'open' });
+        const batch = store.saveBatch({ taskId: chatId, title: '历史查找批', workItems: [req.id], status: 'active' });
+        const journal = store.appendJournal(chatId, { kind: 'decision', text: '定了：先做统一入口', workitemId: req.id });
         addArtifact(store, 'art-1', chatId, req.id, { title: '历史查找 RFC' });
 
         const jRef = buildRef('decision', 'journal', chatId, journal.seq);
         const fromJournal = historyRelated(store.db, { ref: jRef });
         const refs = fromJournal.items.map((i) => `${i.relation}→${i.ref}`);
-        expect(refs).toContain(`belongs_to→${buildRef('work', 'requirement', chatId, req.id)}`);
+        expect(refs).toContain(`belongs_to→${buildRef('work', 'workitem', chatId, req.id)}`);
         expect(refs.some((r) => r.startsWith('implemented_by→history://work/batch/'))).toBe(true);
 
-        const reqRef = buildRef('work', 'requirement', chatId, req.id);
+        const reqRef = buildRef('work', 'workitem', chatId, req.id);
         const fromReq = historyRelated(store.db, { ref: reqRef });
         expect(fromReq.items.some((i) => i.relation === 'produced' && i.ref === 'history://artifact/artifact/art-1')).toBe(true);
         expect(fromReq.items.some((i) => i.relation === 'discussed_in' && i.ref === jRef)).toBe(true);
@@ -271,14 +271,14 @@ describe('history.related / overview：关联图与目录（u37）', () => {
         store.db.close();
     });
 
-    it('overview(scope=work, id=…) 把需求与批次混排成一个工作单元目录，并带 budget', async () => {
+    it('overview(scope=work, id=…) 把WorkItem与批次混排成一个工作单元目录，并带 budget', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-o2';
-        const req = store.saveRequirement({ taskId: chatId, requirement: '统一历史入口', status: 'open' });
-        store.saveBatch({ taskId: chatId, title: '历史入口批', requirements: [req.id], status: 'active' });
+        const req = store.saveWorkItem({ taskId: chatId, workitem: '统一历史入口', status: 'open' });
+        store.saveBatch({ taskId: chatId, title: '历史入口批', workItems: [req.id], status: 'active' });
 
         const res = historyOverview(store.db, { id: chatId, scope: 'work' });
-        expect(res.items.some((i) => i.kind === 'requirement')).toBe(true);
+        expect(res.items.some((i) => i.kind === 'workitem')).toBe(true);
         expect(res.items.some((i) => i.kind === 'batch')).toBe(true);
         expect(res.budget.maxResults).toBeGreaterThan(0);
         expect(res.budget.maxOutputChars).toBeGreaterThan(0);
@@ -396,11 +396,11 @@ describe('复审修项：describeRef / 外置工具输出 / supersededBy / adapt
     it('旧决策标 superseded + supersededBy 指向取代它的那条；新决策不标', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-sup';
-        const req = store.saveRequirement({ taskId: chatId, requirement: '规则', status: 'open' });
-        const j1 = store.appendJournal(chatId, { kind: 'decision', text: '先按甲方案', requirement: req.id });
-        const j2 = store.appendJournal(chatId, { kind: 'decision', text: '改成乙方案', requirement: req.id });
+        const req = store.saveWorkItem({ taskId: chatId, workitem: '规则', status: 'open' });
+        const j1 = store.appendJournal(chatId, { kind: 'decision', text: '先按甲方案', workitemId: req.id });
+        const j2 = store.appendJournal(chatId, { kind: 'decision', text: '改成乙方案', workitemId: req.id });
 
-        const rows = historySearch(store.db, { scope: ['decision'], filters: { chatId, requirementId: req.id } }).results;
+        const rows = historySearch(store.db, { scope: ['decision'], filters: { chatId, workItemId: req.id } }).results;
         const r1 = rows.find((r) => r.location.seq === j1.seq)!;
         const r2 = rows.find((r) => r.location.seq === j2.seq)!;
         expect(r1.status).toBe('superseded');

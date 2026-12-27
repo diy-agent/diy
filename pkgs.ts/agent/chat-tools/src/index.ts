@@ -12,7 +12,7 @@
 //     （bash 从来不受它约束）。房间目录只是相对路径基准与命令的 cwd。
 //   · **宿主能力补在这里**：`ask`（提问闸门）、`job`（后台作业账本）。
 //     作业表由进程级 RunRegistry 提供。
-//   · **域工具不在这里**（2026-12-20 审计 ②）：`journal` / `requirement_*` / `batch` /
+//   · **域工具不在这里**（2026-12-20 审计 ②）：`journal` / `workitem_*` / `batch` /
 //     `work_artifact` 搬去 `@diy-agent/work-tools`；本包只依赖中立的 `agent-tools-contracts`。
 //   · **子路径出口**：每个工具都有自己的 exports（`./ask` `/run-code` `/read-image` …），
 //     消费者只拿一个工具时不会拉起整棵依赖（`@diy-agent/jobs` 的 `.`/`./node` 同样做法）。
@@ -33,7 +33,7 @@ import { runCodeTool } from './run-code';
 import { readImageTool } from './read-image';
 
 // 宿主契约全在中立契约包（`@diy-agent/agent-tools-contracts`，纯类型）：这里只 re-export，
-// 装配方（apps/diy2）不必为了一个类型多 import 一个包。域端口（RequirementHost 等）不在本包。
+// 装配方（apps/diy2）不必为了一个类型多 import 一个包。域端口（WorkItemHost 等）不在本包。
 import type {
     AdoptImage,
     AskGate,
@@ -313,7 +313,7 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
     if (ask !== undefined) extra['ask'] = ask;
     const askCancel = askCancelTool(options.ask, options.askOwner);
     if (askCancel !== undefined) extra[ASK_CANCEL_TOOL] = askCancel;
-    // 域工具（journal / requirement_* / batch / work_artifact）不在这里：它们由
+    // 域工具（journal / workitem_* / batch / work_artifact）不在这里：它们由
     // `@diy-agent/work-tools` 装配（装配方把两个 ToolSet 拼起来），通用工具包不依赖域包。
     if (options.code !== undefined) extra['run_code'] = runCodeTool(options.code);
     // 「自己截图自己看」：不给它这个入口，它会去 bash+curl 拼 raw API（实测过）。

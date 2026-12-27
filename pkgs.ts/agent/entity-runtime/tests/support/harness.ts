@@ -89,13 +89,13 @@ export interface Harness {
 
 /** 与 apps/diy2 同一份装配：通用工具（chat-tools）+ 域工具（work-tools，注入域枚举） */
 function buildHarnessTools(options: ChatToolsOptions): ToolSet {
-    const { onJournal, requirements, artifacts, ...generic } = options;
+    const { onJournal, workItems, artifacts, ...generic } = options;
     return {
         ...buildChatTools(generic),
         ...buildWorkTools({
             ...(onJournal === undefined ? {} : { onJournal }),
             journalKinds: JOURNAL_KINDS,
-            ...(requirements === undefined ? {} : { requirements }),
+            ...(workItems === undefined ? {} : { workItems }),
             ...(artifacts === undefined ? {} : { artifacts }),
             artifactKinds: ARTIFACT_KINDS,
         }),

@@ -5,7 +5,7 @@
 // 策略（allowStart / allowSend）在 @diy-agent/delegation；房间与 BotRuntime 细节留在 app.ts
 // 注入的回调里（本文件不 import app.ts，避免互相纠缠）。
 //
-// 2026-12-25 用户裁：子任务默认无批无流（不建派活批 / 子需求 / 不继承父 flow）；Loop 停用——
+// 2026-12-25 用户裁：子任务默认无批无流（不建派活批 / 子WorkItem / 不继承父 flow）；Loop 停用——
 // 「子自动开工」不再切 loop 模式，autoStart 只投首条消息（普通轮）。
 import type { SubagentAdapter, SubagentStartRequest } from '@diy-agent/subagent-contracts';
 
@@ -16,7 +16,7 @@ export interface ChildSpawnInput {
     requestId: string;
     title: string;
     parentBatchId?: string | null;
-    parentRequirementId?: string | null;
+    parentWorkItemId?: string | null;
 }
 
 export interface SubagentAdapterDeps {
@@ -64,7 +64,7 @@ export function createSubagentAdapter(deps: SubagentAdapterDeps): SubagentAdapte
             });
         }
         const parentBatchId = meta['parentBatchId'];
-        const parentRequirementId = meta['parentRequirementId'];
+        const parentWorkItemId = meta['parentWorkItemId'];
         let spawned: { childTaskId: string; childBatchId: string | null };
         try {
             spawned = await deps.spawnChild({
@@ -73,7 +73,7 @@ export function createSubagentAdapter(deps: SubagentAdapterDeps): SubagentAdapte
                 requestId,
                 title,
                 parentBatchId: typeof parentBatchId === 'string' ? parentBatchId : null,
-                parentRequirementId: typeof parentRequirementId === 'string' ? parentRequirementId : null,
+                parentWorkItemId: typeof parentWorkItemId === 'string' ? parentWorkItemId : null,
             });
         } catch (error) {
             throw error instanceof Error ? error : new Error(String(error));

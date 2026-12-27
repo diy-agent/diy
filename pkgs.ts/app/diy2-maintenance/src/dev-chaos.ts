@@ -89,7 +89,7 @@ export const CHAOS_PRESETS: ReadonlyArray<{
         id: 'unknown-error',
         label: '400 无法识别的错误',
         faults: ['status=400'],
-        note: '验需求第一句：**一次都不重试**，直接报错 + 「重试」按钮（重试一百次也不会成功）',
+        note: '验WorkItem第一句：**一次都不重试**，直接报错 + 「重试」按钮（重试一百次也不会成功）',
     },
     {
         category: 'network',

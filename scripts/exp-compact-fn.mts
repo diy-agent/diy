@@ -10,7 +10,7 @@ import { createSummaryCompactor, type TranscriptEntry } from '../pkgs.ts/agent/e
 const modelKey = process.argv[2] ?? 'chen56@opencode-go/deepseek-v4.1-flash';
 
 const entries: TranscriptEntry[] = [
-    { message: { role: 'user', content: '我们定了两层账本：目标（顶层）→ 需求，步骤层退役。' }, origin: 'public', turn: 1 },
+    { message: { role: 'user', content: '我们定了两层账本：目标（顶层）→ WorkItem，步骤层退役。' }, origin: 'public', turn: 1 },
     { message: { role: 'assistant', content: '好的，PR #626 已开，分支 feat/drop-step。' }, origin: 'self', turn: 1 },
     { message: { role: 'tool', content: '测试通过：entity-runtime 517、entity-chat 194。' }, origin: 'self', turn: 2 },
     { message: { role: 'user', content: '那 #625 要不要先合？' }, origin: 'public', turn: 3 },

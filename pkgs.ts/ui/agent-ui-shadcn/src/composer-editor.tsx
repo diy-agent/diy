@@ -352,7 +352,7 @@ function ValueSyncPlugin({ value }: { value: string }): null {
                             (token.type === 'task' ||
                                 token.type === 'project' ||
                                 token.type === 'global' ||
-                                token.type === 'requirement' ||
+                                token.type === 'workitem' ||
                                 token.type === 'batch')
                           ? $createMentionChipNode(token.type, token.id, token.label)
                           : undefined;

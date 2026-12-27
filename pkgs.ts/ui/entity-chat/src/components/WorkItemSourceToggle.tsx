@@ -1,12 +1,12 @@
-// RequirementSourceToggle.tsx —— 任务页「目标」视图标题栏右端的「源码」开关（2026-12-16 用户：
+// WorkItemSourceToggle.tsx —— 任务页「目标」视图标题栏右端的「源码」开关（2026-12-16 用户：
 // 源码按钮放到 view 标题栏 —— 不再在视图体内占一行）。
 import { Code2, ListTree } from 'lucide-react';
 import * as React from 'react';
 
-import { useRequirementsSource } from '../requirementsSource';
+import { useWorkItemsSource } from '../workItemsSource';
 
-export function RequirementSourceToggle(): React.JSX.Element {
-    const [source, setSource] = useRequirementsSource();
+export function WorkItemSourceToggle(): React.JSX.Element {
+    const [source, setSource] = useWorkItemsSource();
     return (
         <button
             type="button"

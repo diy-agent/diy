@@ -1,8 +1,8 @@
-// requirements-context-chat.test.ts —— 房间交给模型的 system 里真的带**未完成批次的 map**（2026-12-16 u21）
+// workItems-context-chat.test.ts —— 房间交给模型的 system 里真的带**未完成批次的 map**（2026-12-16 u21）
 //
-// 为什么单开一条端到端：`requirements.ts` / `system-context.ts` 的单测都只验「给一份源，
+// 为什么单开一条端到端：`workItems.ts` / `system-context.ts` 的单测都只验「给一份源，
 // 拼出来的文本对不对」。可线上真会出的问题是**房间那一层没把批次传下去** ——
-// 模型读到的上下文里没有「这批怎么做 / 需求状态」。
+// 模型读到的上下文里没有「这批怎么做 / WorkItem状态」。
 //
 // 判据取在**拼好的请求**上（`realAgent: true` + mock 模型）：`modelCalls[i].prompt`
 // 就是上游收到的 system —— 不碰真模型。
@@ -38,15 +38,15 @@ function systemTextOf(prompt: unknown): string {
 }
 
 describe('房间注入的 batches 节（未完成批次 map）', () => {
-    it('开批之后 system 里出现 batches.1（标题 / 需求 / plan；memo 已删）', async () => {
+    it('开批之后 system 里出现 batches.1（标题 / WorkItem / plan；memo 已删）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(taskChat());
-        const requirement = store.saveRequirement({ taskId: 'chat:1', requirement: '改导出', status: 'open' });
+        const workitem = store.saveWorkItem({ taskId: 'chat:1', workitem: '改导出', status: 'open' });
         store.saveBatch({
             taskId: 'chat:1',
             title: '导出重做',
             status: 'active',
-            requirements: [requirement.id],
+            workItems: [workitem.id],
             plan: '先改数据层',
             todos: [{ id: 'c1', text: '表建好', done: false, note: '' }],
         });
@@ -63,21 +63,21 @@ describe('房间注入的 batches 节（未完成批次 map）', () => {
         expect(system).toContain('先改数据层');
         expect(system).not.toContain('"memo":');
         expect(system).toContain('改导出');
-        // 全量需求只在 batches 里；旧的待选池字段不再出现
+        // 全量WorkItem只在 batches 里；旧的待选池字段不再出现
         expect(system).not.toContain('pool:');
     });
 
-    it('没有批次时：batches 节缺席，requirements 只剩 counts 汇总', async () => {
+    it('没有批次时：batches 节缺席，workItems 只剩 counts 汇总', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(taskChat());
-        store.saveRequirement({ taskId: 'chat:1', requirement: '改导出', status: 'open' });
+        store.saveWorkItem({ taskId: 'chat:1', workitem: '改导出', status: 'open' });
         const h = await makeChat({ realAgent: true, spec: taskChat(), store, cwd: tmpdir() });
 
         await h.chat.say({ text: '继续', author: HUMAN });
         await waitFor(async () => h.modelCalls.length > 0, 5000);
 
         const system = systemTextOf(h.modelCalls[0]!.doStreamCalls[0]!.prompt);
-        expect(system).toContain('"requirements":');
+        expect(system).toContain('"workItems":');
         expect(system).toContain('"counts":');
         expect(system).not.toContain('"batches"');
     });

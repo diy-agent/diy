@@ -18,7 +18,7 @@ export {
     type MigrationReporter,
     type MigrationStepEvent,
     type BatchRecord,
-    type RequirementTodo,
+    type WorkItemTodo,
     type JournalEntry,
     type JournalKind,
     type ProjectInput,
@@ -32,9 +32,9 @@ export {
     type DelegationStatus,
     type Store,
     type TaskInput,
-    REQUIREMENT_STATUSES,
-    type RequirementRecord,
-    type RequirementStatus,
+    WORKITEM_STATUSES,
+    type WorkItemRecord,
+    type WorkItemStatus,
 } from './db';
 export {
     LINK_KINDS,
@@ -97,7 +97,7 @@ export {
     type DocsMountsValue,
 } from './docs-mounts';
 export { AskGate } from './ask';
-export { toolReminder, type RemindMode } from './requirements-remind';
+export { toolReminder, type RemindMode } from './workItems-remind';
 export { skillLookupOf, type SkillLookup } from './skill-lookup';
 export type {
     AdoptImage,
@@ -112,7 +112,7 @@ export type {
     MountHost,
     ReadImageOptions,
     RunCodeHost,
-    RequirementHost,
+    WorkItemHost,
     VisionReadInput,
     VisionReadResult,
 } from './tool-host';

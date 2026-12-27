@@ -18,7 +18,7 @@ import type { JournalKind } from '@diy-agent/work-contracts';
 export type JournalKindList = readonly [JournalKind, ...JournalKind[]];
 
 export function journalTool(
-    onJournal: (input: { kind: JournalKind; text: string; requirement?: string }) => void | Promise<void>,
+    onJournal: (input: { kind: JournalKind; text: string; workitemId?: string }) => void | Promise<void>,
     kinds: JournalKindList,
 ) {
     return tool({
@@ -27,15 +27,15 @@ export function journalTool(
             '记一条任务日志（append-only，一句话一条，不记流水账）：' +
             'decision=定了什么（含改了主意）/ pitfall=踩了什么坑 / review=评审结论 / progress=里程碑或卡点（一句话，不写流水账） / learn=学到什么。' +
             '批上的 `memo` 已删（2026-12-22）—— 要记下来的是非一律写这里。' +
-            '如果这条讲的是**某条需求**（尤其 decision：这条需求怎么定的、为什么），传 `requirement` 挂上去 —— ' +
-            '界面上它就出现在那条需求的「决策」里，不用另开一份决策清单。',
+            '如果这条讲的是**某条WorkItem**（尤其 decision：这条WorkItem怎么定的、为什么），传 `workitemId` 挂上去 —— ' +
+            '界面上它就出现在那条WorkItem的「决策」里，不用另开一份决策清单。',
         inputSchema: z.object({
             kind: z.enum(kinds).describe('日志种类'),
             text: z.string().min(1).describe('一句事件句（「选了什么 / 为什么 / 代价」）'),
-            requirement: z.string().optional().describe('可选：这条日志属于哪条需求（账本条目的 id）'),
+            workitemId: z.string().optional().describe('可选：这条日志属于哪条WorkItem（账本条目的 id）'),
         }),
-        execute: async ({ kind, text, requirement }) => {
-            await onJournal({ kind, text, ...(requirement === undefined || requirement === '' ? {} : { requirement }) });
+        execute: async ({ kind, text, workitemId }) => {
+            await onJournal({ kind, text, ...(workitemId === undefined || workitemId === '' ? {} : { workitemId }) });
             return { ok: true };
         },
     });

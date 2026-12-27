@@ -156,6 +156,7 @@ import { migration as m143 } from './143-fts-contentless.js';
 import { migration as m144 } from './144-task-flow.js';
 import { migration as m145 } from './145-delegations.js';
 import { migration as m146 } from './146-bot-entity-fields.js';
+import { migration as m147 } from './147-workitem-rename.js';
 import type { Migration } from './types.js';
 
 /**
@@ -312,6 +313,7 @@ export const migrations: readonly Migration[] = [
     m144,
     m145,
     m146,
+    m147,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

@@ -81,10 +81,10 @@ describe('plain scalar 的安全判据：正文里出现「冒号+空格」也�
 });
 
 describe('YAML key 的安全判据：中文 / 非合法 plain key 加单引号（u82）', () => {
-    it('中文 key（如技能名「挖需求」）加单引号，回读恒等', () => {
-        const text = toYaml({ skills: { 挖需求: '挖需求 / 理解需求' } }, 0);
-        expect(text).toBe("skills:\n  '挖需求': \"挖需求 / 理解需求\"");
-        expect(load(text)).toEqual({ skills: { 挖需求: '挖需求 / 理解需求' } });
+    it('中文 key（如技能名「挖WorkItem」）加单引号，回读恒等', () => {
+        const text = toYaml({ skills: { 挖WorkItem: '挖WorkItem / 理解WorkItem' } }, 0);
+        expect(text).toBe("skills:\n  '挖WorkItem': \"挖WorkItem / 理解WorkItem\"");
+        expect(load(text)).toEqual({ skills: { 挖WorkItem: '挖WorkItem / 理解WorkItem' } });
     });
 
     it('保留字 / 数字形 key 也加引号；普通 ASCII key（含路径）保持不加引号', () => {

@@ -3,7 +3,7 @@
 // 正文里所有引用记号（新 `ref:` 链接、旧 md 链接、旧裸文本）都经 `refTokensOf` 识别成
 // `RefToken`，再交给这个组件按 `type` 分派到对应的卡片（复用现有组件，不重复写样式）：
 //   · task / project / global → MentionChip（按实体 id 现查 chats + 快照回退）
-//   · requirement            → RequirementRefChip（有实体 id）或 CiteChip goal（只有号）
+//   · workitem            → WorkItemRefChip（有实体 id）或 CiteChip goal（只有号）
 //   · batch                  → CiteChip batch
 //   · skill                  → SkillInlineCitation（技能卡：正文/源码/打开目录/拖高）
 //   · gh                     → CiteChip gh
@@ -18,15 +18,15 @@ import type { ChatMentionRef, ChatRef, ChatSkillRef, RefType } from '@diy-agent/
 import { isRefType } from '@diy-agent/protocol';
 
 import { CiteChip, refTargetOf } from './CiteChip';
-import { RequirementRefChip } from './RequirementRefChip';
+import { WorkItemRefChip } from './WorkItemRefChip';
 import { SkillInlineCitation } from './SkillCitation';
 import { MentionChip, TaskMentionChip } from './TaskMentionChip';
 
 export interface RefChipProps {
     type: RefType;
-    /** 实体 id（ref: 链接与 requirement:/skill/gh/path 有） */
+    /** 实体 id（ref: 链接与 workitem:/skill/gh/path 有） */
     id?: string;
-    /** 裸号（t23 / #R3 / #B2 / @1 这类旧写法只有号） */
+    /** 裸号（t23 / #W3 / #B2 / @1 这类旧写法只有号） */
     number?: number;
     label: React.ReactNode;
     /** 消息上的统一快照（可选；老消息没有就现查） */
@@ -42,7 +42,7 @@ function decodeId(raw: string): string {
 }
 
 /**
- * 从 markdown 链接 href 解出统一引用（u94）：新 `ref:<type>:<id>` + 旧 `mention:` / `requirement:`
+ * 从 markdown 链接 href 解出统一引用（u94）：新 `ref:<type>:<id>` + 旧 `mention:` / `workitem:`
  * + remark 插件拆出的中间 scheme（goal/batch/task/gh/path）。不是引用链接 → undefined。
  */
 export function refFromHref(href: string | undefined): { type: RefType; id?: string; number?: number } | undefined {
@@ -60,11 +60,11 @@ export function refFromHref(href: string | undefined): { type: RefType; id?: str
     if (mention !== null) return { type: mention[1] as RefType, id: decodeId(mention[2] ?? '') };
     const mentionNumber = /^mention:(\d{1,6})$/.exec(href);
     if (mentionNumber !== null) return { type: 'task', number: Number(mentionNumber[1]) };
-    const requirement = /^requirement:(.+)$/.exec(href);
-    if (requirement !== null) return { type: 'requirement', id: decodeId(requirement[1] ?? '') };
+    const workitem = /^workitem:(.+)$/.exec(href);
+    if (workitem !== null) return { type: 'workitem', id: decodeId(workitem[1] ?? '') };
     const target = refTargetOf(href);
     if (target === undefined) return undefined;
-    if (target.kind === 'goal') return { type: 'requirement', number: Number(target.value) };
+    if (target.kind === 'goal') return { type: 'workitem', number: Number(target.value) };
     if (target.kind === 'batch') return { type: 'batch', number: Number(target.value) };
     if (target.kind === 'task') return { type: 'task', number: Number(target.value) };
     if (target.kind === 'gh') return { type: 'gh', id: target.value };
@@ -73,7 +73,7 @@ export function refFromHref(href: string | undefined): { type: RefType; id?: str
 
 /** 统一引用 chip（u94）：按 type 分派到对应的卡片组件 */
 export function RefChip({ type, id, number, label, ref }: RefChipProps): React.JSX.Element {
-    // 实体 id：token 有 id 用 token 的；只有号（@1 / #R3 裸文本）但快照里解出了 id 时用快照的
+    // 实体 id：token 有 id 用 token 的；只有号（@1 / #W3 裸文本）但快照里解出了 id 时用快照的
     const entityId = id !== undefined && id !== '' ? id : (ref?.id ?? '');
     if (type === 'task') {
         if (entityId !== '') {
@@ -105,8 +105,8 @@ export function RefChip({ type, id, number, label, ref }: RefChipProps): React.J
                   };
         return <MentionChip kind={type} id={entityId} label={label} mention={mention} />;
     }
-    if (type === 'requirement') {
-        if (entityId !== '') return <RequirementRefChip requirementId={entityId} label={label} />;
+    if (type === 'workitem') {
+        if (entityId !== '') return <WorkItemRefChip workItemId={entityId} label={label} />;
         const value = number === undefined ? '' : String(number);
         if (value === '') return <>{label}</>;
         return <CiteChip target={{ kind: 'goal', value }} label={label} />;

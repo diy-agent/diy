@@ -1,4 +1,4 @@
-// requirement-batch-tool.test.ts —— `batch` 工具（批次唯一写入口）的契约（2026-12-16 批次为中心）。
+// workitem-batch-tool.test.ts —— `batch` 工具（批次唯一写入口）的契约（2026-12-16 批次为中心）。
 //
 // 用户 2026-12-16 裁：
 //   · **验收是人点的**：bot 工具里没有 `accept`（`batch` 的 action 只有 create/update/reply/close/restore）；
@@ -8,9 +8,9 @@
 // 2026-12-20 用户裁（批 10 / u33、u34）：
 //   · 批状态**按内容派生**（not_started / in_progress / awaiting_accept / closed）：
 //     没有 start 动作、没有 status 字段、多条批可同时进行中；
-//   · 建批与需求分开：`requirement_upsert` 的 batch 必填（不再自动建批）。
+//   · 建批与WorkItem分开：`workitem_upsert` 的 batch 必填（不再自动建批）。
 //
-// 仓储层边界在 `requirement-batch.test.ts`；这里只测工具层：action 分发、回包、与 requirement_upsert 的配合。
+// 仓储层边界在 `workitem-batch.test.ts`；这里只测工具层：action 分发、回包、与 workitem_upsert 的配合。
 
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -31,7 +31,7 @@ function toolOf(tools: ReturnType<typeof buildChatTools>, name: string): Executa
 let dir = '';
 
 beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'diy2-requirement-batch-tool-'));
+    dir = await mkdtemp(join(tmpdir(), 'diy2-workitem-batch-tool-'));
 });
 
 afterAll(async () => {
@@ -49,11 +49,11 @@ function setup(taskId = 't1') {
         closedAt: null,
         modelKey: 'm',
     });
-    const tools = buildWorkTools({ requirements: { store, taskId } });
-    const add = async (requirements: readonly string[], batch?: string): Promise<string[]> => {
-        const result = (await toolOf(tools, 'requirement_upsert').execute({
+    const tools = buildWorkTools({ workItems: { store, taskId } });
+    const add = async (workItems: readonly string[], batch?: string): Promise<string[]> => {
+        const result = (await toolOf(tools, 'workitem_upsert').execute({
             ...(batch === undefined ? {} : { batch }),
-            items: requirements.map((requirement) => ({ requirement })),
+            items: workItems.map((workitem) => ({ workitem })),
         })) as { items: Array<{ id: string }> };
         return result.items.map((item) => item.id);
     };
@@ -84,7 +84,7 @@ describe('batch 工具', () => {
         expect(names).toEqual(['batch']);
     });
 
-    it('create：新建的批 status = not_started；加了 open 需求 → in_progress；可多条同时进行中', async () => {
+    it('create：新建的批 status = not_started；加了 open WorkItem → in_progress；可多条同时进行中', async () => {
         const { tools, store, taskId, add, createBatch } = setup();
         const created = await createBatch('准备做');
         expect(created).toMatchObject({ id: '1', status: 'not_started' });
@@ -133,22 +133,22 @@ describe('batch 工具', () => {
         expect(planOnly.todos.map((todo) => todo.text)).toEqual(['表建好', '迁移跑通']);
     });
 
-    it('requirement_upsert 不再自动建批：不给 batch 新建需求直接报错（指路 batch create）', async () => {
+    it('workitem_upsert 不再自动建批：不给 batch 新建WorkItem直接报错（指路 batch create）', async () => {
         const { tools, store, taskId } = setup();
-        await expect(toolOf(tools, 'requirement_upsert').execute({ items: [{ requirement: 'A' }] })).rejects.toThrow(
-            /新建需求要给 batch/,
+        await expect(toolOf(tools, 'workitem_upsert').execute({ items: [{ workitem: 'A' }] })).rejects.toThrow(
+            /新建WorkItem要给 batch/,
         );
         expect(store.listBatches(taskId)).toHaveLength(0);
     });
 
-    it('显式建批 + requirement_upsert(batch) 落需求；标 done → awaiting_accept；验收归人', async () => {
+    it('显式建批 + workitem_upsert(batch) 落WorkItem；标 done → awaiting_accept；验收归人', async () => {
         const { store, tools, add, taskId, createBatch } = setup();
         await createBatch('一批');
         const [u1, u2] = await add(['A', 'B'], '1');
         expect(store.batchOf(taskId, '1')?.status).toBe('in_progress');
 
         // bot 标 done
-        await toolOf(tools, 'requirement_upsert').execute({
+        await toolOf(tools, 'workitem_upsert').execute({
             batch: '1',
             items: [
                 { id: u1!, status: 'done' },
@@ -190,22 +190,22 @@ describe('batch 工具', () => {
         };
         expect(closed.status).toBe('closed');
         expect(closed.next).toContain('取消');
-        expect(store.requirementOf(taskId, u1!)?.status).toBe('open');
+        expect(store.workItemOf(taskId, u1!)?.status).toBe('open');
         // 成员留在批上（不挪去收件箱）—— 恢复后原样还在
         const batch1 = store.listBatches(taskId).find((batch) => batch.id === '1');
         expect(batch1?.status).toBe('closed');
-        expect(batch1?.requirements).toEqual([u1]);
+        expect(batch1?.workItems).toEqual([u1]);
 
         // 取消不建收件箱批 → 下一批是 2
         const second = await createBatch('第二批');
         expect(second.id).toBe('2');
 
         const restored = (await toolOf(tools, 'batch').execute({ action: 'restore', batch: '1' })) as { status: string };
-        // 需求还是 open → 派生状态回到 in_progress
+        // WorkItem还是 open → 派生状态回到 in_progress
         expect(restored.status).toBe('in_progress');
         const again = store.listBatches(taskId).find((batch) => batch.id === '1');
         expect(again?.status).toBe('in_progress');
-        expect(again?.requirements).toEqual([u1]);
+        expect(again?.workItems).toEqual([u1]);
     });
 
     it('没有 batch 参数时 update / reply / close 报错（没有「当前批」了）', async () => {

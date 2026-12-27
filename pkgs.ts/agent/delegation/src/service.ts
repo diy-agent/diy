@@ -3,9 +3,9 @@
 // 父复核通过 / 打回 / 授权合入 / 回收，全部带 eventId + attempt + artifactVersion 幂等）+ 启动重放（D2/D5）。
 //
 // 边界：
-//   · 这里全是业务词（任务 / 批 / 需求 / 回执）；下层 subagent 只认 contracts 端口；
-//   · 轻量委派（唯一途径）：不建子批 / 子需求，说明走首条消息；子任务默认无流、无批（2026-12-25 用户裁）
-//   · 父复核 / 回收**不写父需求状态**（需求 done 仍由父 bot 自己 requirement_upsert）；
+//   · 这里全是业务词（任务 / 批 / WorkItem / 回执）；下层 subagent 只认 contracts 端口；
+//   · 轻量委派（唯一途径）：不建子批 / 子WorkItem，说明走首条消息；子任务默认无流、无批（2026-12-25 用户裁）
+//   · 父复核 / 回收**不写父WorkItem状态**（WorkItem done 仍由父 bot 自己 workitem_upsert）；
 //   · 不新增无名自动动作：不自动 advance / skip / reject / assess / 验收（所有决策都来自显式调用）；
 //   · `revision` 是委派记录并发版本（CAS），`artifactVersion` 是实际复核的产物版本（两者不混用）。
 import {
@@ -81,7 +81,7 @@ export interface DelegationServiceDeps {
 export interface DelegateInput {
     parentTaskId: string;
     parentBatchId?: string;
-    parentRequirementId?: string;
+    parentWorkItemId?: string;
     requestId: string;
     title: string;
     /** 首条任务说明（会作为父→子的第一条消息投递） */
@@ -164,7 +164,7 @@ export interface DelegationService {
     settle(input: { childTaskId: string; outcome: SubagentOutcome }): Promise<DelegationRow | undefined>;
     /** 下层生命周期事件（policy.onEvent 转发进来）：settled → 回执；子→父消息 → 请审回执 */
     onEvent(event: SubagentEvent): Promise<void>;
-    /** 子侧回报（review-request / blocked / merged）——幂等 eventId，通知父（不自动改父需求状态） */
+    /** 子侧回报（review-request / blocked / merged）——幂等 eventId，通知父（不自动改父WorkItem状态） */
     report(input: DelegationReportInput): Promise<DelegationReportResult>;
     /** 子向父请审（post_message 走父别名时由组合根调用）→ 写 review-request 回执 */
     recordReviewRequest(input: {
@@ -176,13 +176,13 @@ export interface DelegationService {
         kind?: DelegationReportKind;
         data?: Record<string, unknown>;
     }): Promise<DelegationEventRow | undefined>;
-    /** 父复核通过（记一条 review-approved；不自动合入、不改父需求状态、不替人验收） */
+    /** 父复核通过（记一条 review-approved；不自动合入、不改父WorkItem状态、不替人验收） */
     approve(input: DelegationApproveInput): Promise<DelegationDecisionResult>;
     /** 父打回（带原因）→ 委派回到 active（子回到工作）+ 通知子 */
     reject(input: DelegationRejectInput): Promise<DelegationDecisionResult>;
     /** 父授权合入（防重：同 attempt + artifactVersion 只允许一次；重复调用幂等）+ 通知子 */
     authorizeMerge(input: DelegationAuthorizeMergeInput): Promise<DelegationDecisionResult>;
-    /** 父回收（要求已有子侧回执；幂等）+ 通知子；不改父需求状态 */
+    /** 父回收（要求已有子侧回执；幂等）+ 通知子；不改父WorkItem状态 */
     reclaim(input: DelegationReclaimInput): Promise<DelegationDecisionResult>;
     list(input?: { parentTaskId?: string; childTaskId?: string }): DelegationRow[];
     inbox(input: {
@@ -462,7 +462,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
                     id: newDelegationId(),
                     parentTaskId: input.parentTaskId,
                     parentBatchId: input.parentBatchId ?? null,
-                    parentRequirementId: input.parentRequirementId ?? null,
+                    parentWorkItemId: input.parentWorkItemId ?? null,
                     requestId: input.requestId,
                     attempt: 1,
                     createdAt: now(),
@@ -495,9 +495,9 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
                 requestId: input.requestId,
                 parentTaskId: input.parentTaskId,
                 parentBatchId: input.parentBatchId ?? null,
-                parentRequirementId: input.parentRequirementId ?? null,
+                parentWorkItemId: input.parentWorkItemId ?? null,
                 title: input.title,
-                // 2026-12-25 用户裁：子任务默认无批无流 —— 不再传 requirements / withBatch / plan 派活批信息
+                // 2026-12-25 用户裁：子任务默认无批无流 —— 不再传 workItems / withBatch / plan 派活批信息
                 autoStart: input.autoStart !== false,
             };
             let started;

@@ -105,7 +105,7 @@ export interface WbApi {
     /**
      * 把某个被引用的目标定位到可见处：遍历本页的视图，第一个声明了 `locate`
      * 且接住的生效；所在区域不在前台时先切到那个视图再调（等一帧让 DOM 挂上）。
-     * `target` 是什么（需求 / 任务 / …）由业务包定义，壳只转交。
+     * `target` 是什么（WorkItem / 任务 / …）由业务包定义，壳只转交。
      */
     locate: (target: LocateTarget) => boolean;
     /** 被最大化的区域 id；null = 没在最大化 */

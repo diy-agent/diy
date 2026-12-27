@@ -4,7 +4,7 @@ import type {
     FlowLoopBatchSnapshot,
     FlowLoopContextSnapshot,
     FlowLoopDelegationSnapshot,
-    FlowLoopRequirementSnapshot,
+    FlowLoopWorkItemSnapshot,
     FlowLoopTaskSnapshot,
 } from '../src/rules';
 
@@ -18,9 +18,9 @@ export const context = (overrides: Partial<FlowLoopContextSnapshot> = {}): FlowL
 
 export const req = (
     id: string,
-    status: FlowLoopRequirementSnapshot['status'] = 'done',
+    status: FlowLoopWorkItemSnapshot['status'] = 'done',
     updatedAt = 1_000,
-): FlowLoopRequirementSnapshot => ({ id, requirement: `需求 ${id}`, status, updatedAt });
+): FlowLoopWorkItemSnapshot => ({ id, workitem: `WorkItem ${id}`, status, updatedAt });
 
 export const batch = (overrides: Partial<FlowLoopBatchSnapshot> = {}): FlowLoopBatchSnapshot => ({
     id: 'b1',
@@ -28,7 +28,7 @@ export const batch = (overrides: Partial<FlowLoopBatchSnapshot> = {}): FlowLoopB
     closedAt: null,
     closedReason: null,
     flow: { current: 'dev' },
-    requirements: ['u1'],
+    workItems: ['u1'],
     notes: [],
     status: 'in_progress',
     createdAt: 1_000,
@@ -55,20 +55,20 @@ export const taskSnapshot = (overrides: Partial<FlowLoopTaskSnapshot> = {}): Flo
         closed: false,
     },
     batches: [batch()],
-    requirements: [req('u1', 'open')],
+    workItems: [req('u1', 'open')],
     delegations: [],
     activity: { lastItemAt: 900_000, lastLedgerAt: 900_000 },
     ...overrides,
 });
 
-/** 把批推到「已达收批条件」：flow 走完（current null）+ 需求 done + 无未收修改要求 */
+/** 把批推到「已达收批条件」：flow 走完（current null）+ WorkItem done + 无未收修改要求 */
 export const readyBatch = (overrides: Partial<FlowLoopBatchSnapshot> = {}): FlowLoopBatchSnapshot =>
-    batch({ flow: { current: null }, requirements: ['u1'], ...overrides });
+    batch({ flow: { current: null }, workItems: ['u1'], ...overrides });
 
 export const readySnapshot = (overrides: Partial<FlowLoopTaskSnapshot> = {}): FlowLoopTaskSnapshot =>
     taskSnapshot({
         batches: [readyBatch()],
-        requirements: [req('u1', 'done')],
+        workItems: [req('u1', 'done')],
         ...overrides,
     });
 

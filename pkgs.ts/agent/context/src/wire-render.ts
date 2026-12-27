@@ -34,7 +34,7 @@ function yamlKey(k: string): string {
         YAML_PLAIN_KEY_RE.test(k) &&
         !k.startsWith('-') &&
         !k.startsWith('?') &&
-        // 免引号只留 ASCII：中文 / 非 ASCII 键（如 skill 名「挖需求」）一律单引号（2026-12-22 用户报）
+        // 免引号只留 ASCII：中文 / 非 ASCII 键（如 skill 名「挖WorkItem」）一律单引号（2026-12-22 用户报）
         /^[\x20-\x7E]+$/.test(k) &&
         !YAML_RESERVED.has(k.toLowerCase()) &&
         !YAML_NUMBERISH_RE.test(k);

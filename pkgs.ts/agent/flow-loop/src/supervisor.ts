@@ -67,7 +67,7 @@ export type FlowLoopAcceptOutcomeState =
 export interface FlowLoopAcceptOutcome {
     state: FlowLoopAcceptOutcomeState;
     reason?: string;
-    /** state=accepted 时：被关掉的需求 id */
+    /** state=accepted 时：被关掉的WorkItem id */
     closed?: string[];
 }
 

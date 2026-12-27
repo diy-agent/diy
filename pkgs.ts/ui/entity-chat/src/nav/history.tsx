@@ -21,7 +21,7 @@ import {
 import type { NavContext, NavSource } from '../nav';
 import { actions, useBrokenOf, useIsCurrentChat, useLastActivityOf, useChats, useRunningOf } from '../store';
 import { projectNamesOf } from './projects';
-import { onLocateTask } from '../requirementLocate';
+import { onLocateTask } from '../workItemLocate';
 import { Button } from '@diy-agent/ui-shadcn';
 
 /** 历史任务区展开状态：默认展开（用户要的是“方便回头看”，默认收起等于又藏起来了） */
@@ -70,7 +70,7 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
     if (activityAt !== undefined) detail.push(`最后活动 ${formatCompactAgo(activityAt, Date.now())}`);
     /*
      * 正文里的 `##23` 点一下 → 侧栏这一行滚到可见并闪一圈（2026-12-12 用户：
-     * 「导航树导航到任务，和需求一样框选即可，不需要改变当前页面」）。
+     * 「导航树导航到任务，和WorkItem一样框选即可，不需要改变当前页面」）。
      */
     React.useEffect(() => {
         return onLocateTask((target) => {

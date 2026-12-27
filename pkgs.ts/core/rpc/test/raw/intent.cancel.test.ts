@@ -1,12 +1,12 @@
 /**
- * intent.cancel.test.ts — 取消与生命周期「意图测试」（需求定义即本文件）
+ * intent.cancel.test.ts — 取消与生命周期「意图测试」（WorkItem定义即本文件）
  *
  * 本文件面向「写 handler 的应用作者」与「发调用的应用作者」，
  * 只使用第 3 层公共 API（RpcSchema / createTypedClient / CallOptions.signal / RpcError），
  * 断言**黑盒可观测行为**（调用落定、错误码、流交付、handler 能观察到什么），
  * 不描述实现（不引用内部表、监听器计数、帧结构）。
  *
- * 需求矩阵（C = 契约，N = 已知语义边界）：
+ * WorkItem矩阵（C = 契约，N = 已知语义边界）：
  *
  *   C1  abort 是确定终态：调用/流以 CANCELLED 失败，永不成功（四流模式）
  *   C2  取消对服务端可见：四流 handler 都能收到 signal，abort 后 signal.aborted = true
@@ -41,7 +41,7 @@ import { RpcSchema, RpcError, createTypedClient, type CallOptions } from '../../
 import { channelHarness, httpHarness, wsHarness, type TransportHarness } from '../harness';
 
 // ═══════════════════════════════════════════════════
-//  需求域 API（应用作者视角）
+//  WorkItem域 API（应用作者视角）
 // ═══════════════════════════════════════════════════
 
 const api = RpcSchema.group({

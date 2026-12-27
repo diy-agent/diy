@@ -120,7 +120,7 @@ export function retryLineOf(retry: TurnRetryState, remainMs: number): string {
  * **判据只有一条：有没有可重发的人话**（`retryText !== undefined`）。
  * 与 `facts.retryable` 无关 —— 那一条管的是**自动**重试。
  *
- * 2026-12-06 用户裁（需求原话）：「无法识别的错误就不要重试了，直接停下报错，
+ * 2026-12-06 用户裁（WorkItem原话）：「无法识别的错误就不要重试了，直接停下报错，
  * **但提供重试按钮供人去点即可**」。自动重试拿不准的事，人可能拿得准：
  * `app/unknown` 也许只是上游抖了一下，也许是我们没认出来的可自愈错误 ——
  * 这时给他一个按钮，让他自己决定，比替他关掉这条路好。

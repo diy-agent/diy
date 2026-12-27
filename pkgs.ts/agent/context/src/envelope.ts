@@ -111,7 +111,7 @@ export const SystemSectionsSchema = z
         tools: z
             .record(z.string(), z.string())
             .describe(
-                '工具用法（结构化 map：键 = 主题，如 files / journal / ask / requirements / jobs / vision / run_code / a2ui，每值一条）',
+                '工具用法（结构化 map：键 = 主题，如 files / journal / ask / workItems / jobs / vision / run_code / a2ui，每值一条）',
             ),
         conventions: z
             .string()
@@ -189,13 +189,13 @@ export const ChatItemSchema = z
                 z.object({
                     type: z
                         .string()
-                        .describe('引用概念类型：task / project / global / requirement / batch / skill / gh / path'),
+                        .describe('引用概念类型：task / project / global / workitem / batch / skill / gh / path'),
                     id: z.string().describe('实体 id（skill = 技能名；gh = PR 号；path = 仓库相对路径）'),
                     label: z.string().describe('显示快照（正文 `[显示]` 里那段）'),
-                    number: z.number().optional().describe('裸号（任务号 / 需求号 / 批号 / PR 号）'),
+                    number: z.number().optional().describe('裸号（任务号 / WorkItem号 / 批号 / PR 号）'),
                     title: z.string().optional().describe('名称快照（任务 / 项目 / global / 批）'),
                     status: z.string().optional().describe('状态快照'),
-                    requirement: z.string().optional().describe('需求全文快照（type=requirement）'),
+                    workitem: z.string().optional().describe('WorkItem全文快照（type=workitem）'),
                     desc: z.string().optional().describe('技能说明（type=skill）'),
                     path: z.string().optional().describe('路径（skill 的 SKILL.md / type=path）'),
                     content: z.string().optional().describe('技能正文（type=skill）'),

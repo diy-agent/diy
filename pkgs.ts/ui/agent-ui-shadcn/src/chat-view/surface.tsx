@@ -32,7 +32,7 @@ export interface ChatViewSurfaceProps {
     locate?: { itemId: string; seq: number } | undefined;
     /** 更早消息提示（滚动内容第一条） */
     olderHint?: React.ReactNode;
-    /** 空对话提示（可配：各 app 需求不一样；缺省「还没有消息。发一句，或 @ 一个 bot。」） */
+    /** 空对话提示（可配：各 app WorkItem不一样；缺省「还没有消息。发一句，或 @ 一个 bot。」） */
     emptyPrompt?: React.ReactNode;
     /** 原始条目索引（系统卡「源代码」用） */
     rawItems?: ReadonlyMap<string, Item>;

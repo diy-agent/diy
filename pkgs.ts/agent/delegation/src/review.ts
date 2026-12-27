@@ -106,7 +106,7 @@ export function receiptTextOf(row: DelegationRow, event: DelegationEventRow): st
     return (
         `【委派回执】子任务 ${row.childTaskId ?? '(未建)'}（委派 ${row.id}，第 ${String(row.attempt)} 次尝试` +
         `${versionTag(event.artifactVersion)}）${label}。` +
-        '请父复核（不会自动改父需求状态；答复走 delegation.approve / reject / authorizeMerge / reclaim）。'
+        '请父复核（不会自动改父WorkItem状态；答复走 delegation.approve / reject / authorizeMerge / reclaim）。'
     );
 }
 

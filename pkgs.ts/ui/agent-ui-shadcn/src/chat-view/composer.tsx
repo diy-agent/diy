@@ -41,7 +41,7 @@ import {
 import { slashTriggerOf } from '../slash-trigger';
 
 /** 悬停卡片底部那行状态字（与 entity-chat 的词表对齐；共享包不引业务包，这里直写） */
-const REQUIREMENT_STATUS_TEXT: Record<string, string> = { open: '未开始', done: '已完成', closed: '已验收' };
+const WORKITEM_STATUS_TEXT: Record<string, string> = { open: '未开始', done: '已完成', closed: '已验收' };
 const BATCH_STATUS_TEXT: Record<string, string> = {
     not_started: '未开始',
     in_progress: '进行中',
@@ -52,7 +52,7 @@ const BATCH_STATUS_TEXT: Record<string, string> = {
 function hoverStatusTextOf(candidate: MentionCandidate): string {
     if (candidate.kind === 'project') return '项目';
     if (candidate.kind === 'global') return '全局';
-    if (candidate.kind === 'requirement') return `需求 · ${REQUIREMENT_STATUS_TEXT[candidate.status ?? ''] ?? '未开始'}`;
+    if (candidate.kind === 'workitem') return `WorkItem · ${WORKITEM_STATUS_TEXT[candidate.status ?? ''] ?? '未开始'}`;
     if (candidate.kind === 'batch') return `批 · ${BATCH_STATUS_TEXT[candidate.status ?? ''] ?? '未开始'}`;
     return candidate.status === 'closed' ? 'closed' : 'open';
 }
@@ -66,11 +66,11 @@ const MENTION_FILTERS = [
 ] as const;
 type MentionFilter = (typeof MENTION_FILTERS)[number]['value'];
 
-/** u104：# 候选的类别筛选（需求 / 需求批次） */
+/** u104：# 候选的类别筛选（WorkItem / WorkItem批次） */
 const REF_FILTERS = [
     { value: 'all', label: '全部' },
-    { value: 'requirement', label: '需求' },
-    { value: 'batch', label: '需求批次' },
+    { value: 'workitem', label: 'WorkItem' },
+    { value: 'batch', label: 'WorkItem批次' },
 ] as const;
 type RefFilter = (typeof REF_FILTERS)[number]['value'];
 
@@ -97,7 +97,7 @@ function MentionDetailPane({ candidate }: { candidate: MentionCandidate | null }
             {showTitle && candidate.title !== undefined && candidate.title !== '' && (
                 <div className="shrink-0 break-words text-sm text-foreground">{candidate.title}</div>
             )}
-            {candidate.kind === 'requirement' && candidate.parent !== undefined && candidate.parent !== '' && (
+            {candidate.kind === 'workitem' && candidate.parent !== undefined && candidate.parent !== '' && (
                 <div className="shrink-0 font-mono text-xs text-muted-foreground">
                     {`所在批 #B${candidate.parent}`}
                 </div>
@@ -253,7 +253,7 @@ export function MentionMenu({
             {candidates.map((candidate, index) => {
                 // u85：前缀序号 / 签注名淡色（mono muted），描述普通色 —— 三个触发符面板统一这套读法。
                 //   · task：`@23` 淡色 + `项目 - 标题` 普通色（没有项目时只给标题）；
-                //   · requirement / batch：`#R5` / `#B31`（面包屑）淡色 + 标题普通色；
+                //   · workitem / batch：`#W5` / `#B31`（面包屑）淡色 + 标题普通色；
                 //   · project / global / bot：本就是 名（淡色）+ 描述（普通色）。
                 const label = mentionLabelOf(candidate);
                 const taskPrefix =
@@ -283,7 +283,7 @@ export function MentionMenu({
                         }`}
                     >
                         {candidate.kind === 'task' ||
-                        candidate.kind === 'requirement' ||
+                        candidate.kind === 'workitem' ||
                         candidate.kind === 'batch' ? (
                             <>
                                 <span className="shrink-0 font-mono text-muted-foreground">
@@ -295,8 +295,8 @@ export function MentionMenu({
                                     </span>
                                 )}
                                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                                    {candidate.kind === 'requirement'
-                                        ? (REQUIREMENT_STATUS_TEXT[candidate.status ?? ''] ?? '')
+                                    {candidate.kind === 'workitem'
+                                        ? (WORKITEM_STATUS_TEXT[candidate.status ?? ''] ?? '')
                                         : candidate.kind === 'batch'
                                           ? '批'
                                           : candidate.status === 'closed'
@@ -372,7 +372,7 @@ export interface ChatViewComposerProps {
     skills: readonly ChatSkill[];
     mentionCandidates: readonly MentionCandidate[];
     /**
-     * `#` 引用候选（u95：任务 / 需求 / 批）—— 选中后插入统一引用 chip `[显示](ref:<type>:<id>)`。
+     * `#` 引用候选（u95：任务 / WorkItem / 批）—— 选中后插入统一引用 chip `[显示](ref:<type>:<id>)`。
      * 不传 = 没有 `#` 补全（共享 demo 面）。
      */
     refCandidates?: readonly MentionCandidate[];
@@ -389,7 +389,7 @@ export interface ChatViewComposerProps {
      */
     openTask?: (taskId: string) => void;
     /**
-     * 点击输入框里任意引用 chip 的导航：任务/项目/全局打开对应页面，需求/批次定位账本条目。
+     * 点击输入框里任意引用 chip 的导航：任务/项目/全局打开对应页面，WorkItem/批次定位账本条目。
      * 不传就退回只看 task/project 的 openTask。
      */
     navigateMention?: (candidate: MentionCandidate) => void;
@@ -462,7 +462,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     }, [mentionFilter]);
 
     /**
-     * `#` 引用补全（u95）：任务 / 需求 / 批 —— 选中插入统一引用 chip（`[显示](ref:<type>:<id>)`）。
+     * `#` 引用补全（u95）：任务 / WorkItem / 批 —— 选中插入统一引用 chip（`[显示](ref:<type>:<id>)`）。
      * 规则同 `@`：`@` 正在弹时不让它抢；Esc 收起；查询变回空时自动重开。
      */
     const refCandidates = refCandidateList ?? [];
@@ -613,12 +613,12 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     };
 
     const pick = (candidate: MentionCandidate, tokenLength: number = mentionTokenLength) => {
-        // 任务 / 项目 / 需求 / 批候选 ⇒ 形成统一引用 chip（u95：`[显示](ref:<type>:<id>)`）
+        // 任务 / 项目 / WorkItem / 批候选 ⇒ 形成统一引用 chip（u95：`[显示](ref:<type>:<id>)`）
         if (
             (candidate.kind === 'task' ||
                 candidate.kind === 'project' ||
                 candidate.kind === 'global' ||
-                candidate.kind === 'requirement' ||
+                candidate.kind === 'workitem' ||
                 candidate.kind === 'batch') &&
             candidate.id !== ''
         ) {
@@ -694,7 +694,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         if (!(target instanceof Element)) return undefined;
         const element = target.closest<HTMLElement>('[data-mention-kind]');
         if (element === null) return undefined;
-        // 2026-12-22 批 31 修改要求：批 / 需求 chip 也要有悬停卡片（两套候选一起找）
+        // 2026-12-22 批 31 修改要求：批 / WorkItem chip 也要有悬停卡片（两套候选一起找）
         const candidate = hoverCandidateOf(
             candidates,
             refCandidates,
@@ -1120,8 +1120,8 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                         ? '打开项目'
                                         : taskHover.candidate.kind === 'global'
                                           ? '打开全局'
-                                          : taskHover.candidate.kind === 'requirement'
-                                            ? '定位需求'
+                                          : taskHover.candidate.kind === 'workitem'
+                                            ? '定位WorkItem'
                                             : taskHover.candidate.kind === 'batch'
                                               ? '定位批次'
                                               : '打开任务'}

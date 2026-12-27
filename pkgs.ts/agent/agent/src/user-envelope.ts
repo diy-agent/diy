@@ -45,7 +45,7 @@ export function chatItemOf(input: {
     origin?: EventOrigin | undefined;
     /** 正文里提及记号的结构化引用（u35 → u41 泛化）：进信封让模型直接读结构，不用猜符号 */
     mentions?: readonly ChatMentionRef[] | undefined;
-    /** 统一引用（u93）：`refTokensOf` 解析出的结构化引用（task/project/global/requirement/batch/skill/gh/path） */
+    /** 统一引用（u93）：`refTokensOf` 解析出的结构化引用（task/project/global/workitem/batch/skill/gh/path） */
     refs?: readonly ChatRef[] | undefined;
 }): ChatItem {
     const chat = input.origin?.name ?? input.origin?.chatId ?? input.origin?.roomId;

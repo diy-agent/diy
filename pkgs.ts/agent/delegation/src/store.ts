@@ -9,12 +9,12 @@ export type MaybePromise<T> = T | Promise<T>;
 
 export type DelegationStatus = 'creating' | 'active' | 'settled' | 'failed' | 'stopped';
 
-/** 一条委派记录（父任务 + 父批 + 父需求 ↔ 子任务 + 子交付批） */
+/** 一条委派记录（父任务 + 父批 + 父WorkItem ↔ 子任务 + 子交付批） */
 export interface DelegationRow {
     id: string;
     parentTaskId: string;
     parentBatchId: string | null;
-    parentRequirementId: string | null;
+    parentWorkItemId: string | null;
     childTaskId: string | null;
     childBatchId: string | null;
     requestId: string;
@@ -48,7 +48,7 @@ export interface DelegationInsertInput {
     id: string;
     parentTaskId: string;
     parentBatchId?: string | null;
-    parentRequirementId?: string | null;
+    parentWorkItemId?: string | null;
     childTaskId?: string | null;
     childBatchId?: string | null;
     requestId: string;

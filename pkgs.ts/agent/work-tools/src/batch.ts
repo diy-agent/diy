@@ -1,11 +1,11 @@
-// tools/batch.ts —— 批次（需求批）的**唯一写入口**（2026-12-16：以批次为中心；批 24 改 flow 模型）。
+// tools/batch.ts —— 批次（WorkItem批）的**唯一写入口**（2026-12-16：以批次为中心；批 24 改 flow 模型）。
 //
 // 批 24（2026-12-24 用户裁）：
 //   · 工作流挂 task 级（task.flowId）；批不再有 type（批次类型退役）；
 //   · 批的 flow **只记当前阶段** `{ current: stageId | '__assess__' | null }`（不做步骤打勾集合）；
 //   · 阶段动作：advance（推进）/ skip（跳过）/ reject（打回，只能往回）/ assess（待评估 → 选阶段）；
 //     每次动作落一条执行事件（work_flow_events，只追加历史，不作闸门）；
-//   · 验收闸 flow 侧只看 current === null（走完）；需求 / 修改要求两道闸照旧。
+//   · 验收闸 flow 侧只看 current === null（走完）；WorkItem / 修改要求两道闸照旧。
 //
 // 为什么不拆成多个工具：参数几乎相同（batch + 字段），一个工具 + `action` 判别式就能把
 // 「改批却给了批号外的参数」挡在 schema 外，模型也只用记一个名字。
@@ -13,7 +13,7 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import type { BatchRecord, RequirementTodo } from '@diy-agent/work/store';
+import type { BatchRecord, WorkItemTodo } from '@diy-agent/work/store';
 import {
     batchFlowView,
     flowById,
@@ -23,11 +23,11 @@ import {
     type FlowCatalog,
     type FlowMove,
 } from '@diy-agent/protocol';
-import { ACCOUNT_FLOW } from './requirements';
-import type { RequirementHost } from '@diy-agent/work-contracts';
+import { ACCOUNT_FLOW } from './workItems';
+import type { WorkItemHost } from '@diy-agent/work-contracts';
 
 /** 用户给的一列勾：只有 bot 的内部记录（`todos` 不再挡验收） */
-function todosOf(items: readonly { text: string; done?: boolean; note?: string }[]): RequirementTodo[] {
+function todosOf(items: readonly { text: string; done?: boolean; note?: string }[]): WorkItemTodo[] {
     return items.map((todo, index) => ({
         id: `c${String(index + 1)}`,
         text: todo.text,
@@ -70,7 +70,7 @@ async function summarize(
                       done: view.done,
                   },
               }),
-        requirements: await Promise.all(batch.requirements.map(async (id) => ({ id, status: await statusOf(id) }))),
+        workItems: await Promise.all(batch.workItems.map(async (id) => ({ id, status: await statusOf(id) }))),
         todos: batch.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })),
         ...(batch.notes.filter((note) => note.state !== 'done').length === 0
             ? {}
@@ -87,9 +87,9 @@ async function summarize(
 
 const MOVE_LABEL: Record<FlowMove, string> = { advance: '推进', skip: '跳过', reject: '打回', assess: '评估' };
 
-export function batchTools(host: RequirementHost): ToolSet {
-    const statusOf = async (requirementId: string): Promise<string> =>
-        (await host.store.requirementOf(host.taskId, requirementId))?.status ?? 'missing';
+export function batchTools(host: WorkItemHost): ToolSet {
+    const statusOf = async (workItemId: string): Promise<string> =>
+        (await host.store.workItemOf(host.taskId, workItemId))?.status ?? 'missing';
     const batchOr = async (batchId: string | undefined): Promise<BatchRecord> => {
         if (batchId === undefined) throw new Error('要给 batch：哪一批（现在可以有多批同时进行，没有「当前批」了）');
         const batch = await host.store.batchOf(host.taskId, batchId);
@@ -109,7 +109,7 @@ export function batchTools(host: RequirementHost): ToolSet {
         const flow = flowById(ctx.catalog, ctx.taskFlowId);
         if (flow === undefined) {
             throw new Error(
-                `批 ${current.id} 没有 flow（任务处于普通需求态：没选工作流）——普通需求不用推阶段；要流程化先在任务上选一条工作流`,
+                `批 ${current.id} 没有 flow（任务处于普通态：没选工作流）——普通态不用推阶段；要流程化先在任务上选一条工作流`,
             );
         }
         const before = flowView(ctx, current);
@@ -135,7 +135,7 @@ export function batchTools(host: RequirementHost): ToolSet {
         batch: tool({
             description: [
                 '**何时用**：建 / 改 / 推进一个批次、验收收批，或回应人的修改要求时用（批级内容的唯一写入口）。',
-                '**别拿它干什么**：不要在这里写需求正文（那是 `requirement_upsert`）。',
+                '**别拿它干什么**：不要在这里写WorkItem正文（那是 `workitem_upsert`）。',
                 '',
                 ACCOUNT_FLOW,
                 '',
@@ -144,17 +144,17 @@ export function batchTools(host: RequirementHost): ToolSet {
                 '**人的修改要求（notes）**：人写在批上的修改要求 `state: "todo"` 归你改；改完 `action: "reply"`（`noteId` + 「改在哪」）盖章。',
                 '',
                 '`action`（干什么 + 效果）：',
-                '· `create` —— 建批：`title` 必填；**效果**：任务工作流态时新批 current = 第一阶段，普通需求态建无 flow 批，回包带 `id`（之后 requirement_upsert 的 batch 用它）。',
-                '· `update` —— 改批字段（`title` / `requirements` / `plan` / `todos` / `git`，传的整列替换）——**效果**：只改这批，不动需求状态。',
+                '· `create` —— 建批：`title` 必填；**效果**：任务工作流态时新批 current = 第一阶段，普通态建无 flow 批，回包带 `id`（之后 workitem_upsert 的 batch 用它）。',
+                '· `update` —— 改批字段（`title` / `workItems` / `plan` / `todos` / `git`，传的整列替换）——**效果**：只改这批，不动WorkItem状态。',
                 '· `advance` —— 当前阶段做完 → 下一阶段（末阶段 → 走完 null）——**效果**：记一条 advance 执行事件（by 按调用者）；批状态跟着派生（flow 走完才可能待验收）。',
                 '· `skip`   —— 当前阶段不做 → 跳过（同推进但不代表做过）——**效果**：记一条 skip 执行事件，该阶段不算未完成。',
                 '· `reject` —— 打回到更早阶段（`to` 必填：只能选当前阶段**之前**的；走完后可选任一阶段；可带 `reason`）——**效果**：记一条 reject 执行事件，current 退回 `to`。',
                 '· `assess` —— 待评估（换流 / 改模板 / 启用工作后）→ 选一个实际阶段；不给 `batch` = 把任务下**全部待评估批一次重设**（`to` 缺省 = 当前流第一步；你握有全部上下文，可自行规划重设到哪步）——**效果**：记 assess 事件，批回到正常阶段。',
                 '· `reply`  —— 回应人写的修改要求：`noteId` + 一句「改在哪」——**效果**：该修改要求从 todo 变 check（仍挡验收，等人复查收掉）。',
-                '· `accept` —— 自行验收收批（仅自动挡）——**效果**：需求全 closed + 批 closed；需要 需求全 done + 修改要求全收掉 + flow 走完（current=null）才过，否则报错说明差什么；人参与挡会被拒。',
+                '· `accept` —— 自行验收收批（仅自动挡）——**效果**：WorkItem全 closed + 批 closed；需要 WorkItem全 done + 修改要求全收掉 + flow 走完（current=null）才过，否则报错说明差什么；人参与挡会被拒。',
                 '· `close`  —— 取消这批——**效果**：只打 closed 标记（成员留在批上不动，可 restore）。',
                 '· `restore`—— 恢复取消的批（要 `batch`）——**效果**：重新打开，成员原样还在。',
-                '**验收闸**：需求全标 done + 修改要求全收掉 + flow 走完（current 为 null）才能验收；自动挡（默认）由你 `action: "accept"` 收批，人参与挡由人点。',
+                '**验收闸**：WorkItem全标 done + 修改要求全收掉 + flow 走完（current 为 null）才能验收；自动挡（默认）由你 `action: "accept"` 收批，人参与挡由人点。',
             ].join('\n'),
             inputSchema: z.object({
                 action: z.enum(['create', 'update', 'advance', 'skip', 'reject', 'assess', 'reply', 'accept', 'close', 'restore']),
@@ -163,10 +163,10 @@ export function batchTools(host: RequirementHost): ToolSet {
                     .optional()
                     .describe('批号（必填：没有「当前批」了；create 时不用）'),
                 title: z.string().optional().describe('这批的一句话'),
-                requirements: z
+                workItems: z
                     .array(z.string())
                     .optional()
-                    .describe('这批是哪几条需求（id，**有序 = 做的顺序**；整列替换）'),
+                    .describe('这批是哪几条WorkItem（id，**有序 = 做的顺序**；整列替换）'),
                 plan: z.string().optional().describe('这几条怎么做（整批一份：步骤 / 改哪片代码 / 怎么验 / 验收场景 / 约束）'),
                 todos: z
                     .array(
@@ -200,12 +200,12 @@ export function batchTools(host: RequirementHost): ToolSet {
                     if (title === '') throw new Error('create 要给 title（一句话说清这批是什么）');
                     const ctx = ctxOf();
                     const flow = flowById(ctx.catalog, ctx.taskFlowId);
-                    // 批 24 v3：默认工作态 —— 任务没选流 = 普通需求态，也能建批（不流程化）；选了流 = 工作流态（从第一阶开始）
+                    // 批 24 v3：默认工作态 —— 任务没选流 = 普通态，也能建批（不流程化）；选了流 = 工作流态（从第一阶开始）
                     const created = await host.store.saveBatch({
                         taskId: host.taskId,
                         title,
                         ...(flow === undefined ? {} : { flow: { current: flow.steps[0]!.id } }),
-                        ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
+                        ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined ? {} : { todos: todosOf(input.todos) }),
                         ...(input.git === undefined ? {} : { git: input.git }),
@@ -219,7 +219,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                         taskId: host.taskId,
                         id: current.id,
                         ...(input.title === undefined ? {} : { title: input.title }),
-                        ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
+                        ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined ? {} : { todos: todosOf(input.todos) }),
                         ...(input.git === undefined ? {} : { git: input.git }),
@@ -237,7 +237,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                     const ctx = ctxOf();
                     const flow = flowById(ctx.catalog, ctx.taskFlowId);
                     if (flow === undefined) {
-                        throw new Error('任务处于普通需求态（没选工作流）——没有待评估的批');
+                        throw new Error('任务处于普通态（没选工作流）——没有待评估的批');
                     }
                     // to 缺省 = 当前流第一步（一键重设）
                     const to = input.to !== undefined && input.to !== '' ? input.to : flow.steps[0]!.id;

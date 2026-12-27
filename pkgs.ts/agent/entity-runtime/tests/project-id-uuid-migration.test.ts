@@ -127,17 +127,17 @@ describe('project-id-uuid 迁移', () => {
             .run('proj:diy', 'turn-1', 'bot-diy', 1, 1);
         store.db
             .prepare(
-                'INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, status, source_message_id, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO work_artifacts (id, chat_id, workitem_id, kind, url, label, status, source_message_id, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?)',
             )
             .run('art-1', 'other-room', 'u1', 'link', 'http://127.0.0.1:1/project/proj:diy', 'x/project/diy', 'done', '', 1, '产物');
         store.db
-            .prepare('INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, status, source_message_id, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?)')
+            .prepare('INSERT INTO work_artifacts (id, chat_id, workitem_id, kind, url, label, status, source_message_id, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?)')
             .run('art-2', 'other-room', 'u1', 'link', 'https://x/project/diy-research', 'diy-research', 'done', '', 1, '另一项目');
         // 同房同一端口：旧地址两种写法（/project/cops 与 /project/proj:cops）改写成同一个新 UUID 会撞
         // UNIQUE(chat_id, url) ⇒ 迁移应合并成一条（取并集字段）而不是报错。
         store.db
             .prepare(
-                'INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, status, source_message_id, source_entry_seq, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO work_artifacts (id, chat_id, workitem_id, kind, url, label, status, source_message_id, source_entry_seq, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
             )
             .run(
                 'art-3',
@@ -154,7 +154,7 @@ describe('project-id-uuid 迁移', () => {
             );
         store.db
             .prepare(
-                'INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, status, source_message_id, source_entry_seq, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO work_artifacts (id, chat_id, workitem_id, kind, url, label, status, source_message_id, source_entry_seq, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
             )
             .run(
                 'art-4',
@@ -174,10 +174,13 @@ describe('project-id-uuid 迁移', () => {
         // 135 发生在 137（workspace → dir 改名）之前：把项目表列名临时还原成当时的样子，
         // 模拟真实顺序（先 135，后 137）。
         store.db.exec('ALTER TABLE work_projects RENAME COLUMN dir TO workspace');
+        // 147（WorkItem 改名）在 135 之后：当时 artifacts 的列还叫 requirement_id —— 临时还原再跑
+        store.db.exec('ALTER TABLE work_artifacts RENAME COLUMN workitem_id TO requirement_id');
         const rt = runtimeOf(store);
         expect(migration.done(rt)).toBe(false);
         migration.up(rt);
         store.db.exec('ALTER TABLE work_projects RENAME COLUMN workspace TO dir');
+        store.db.exec('ALTER TABLE work_artifacts RENAME COLUMN requirement_id TO workitem_id');
         expect(migration.done(rt)).toBe(true);
 
         // 新项目 id：UUIDv7；旧行消失；name / dir / createdAt 保留
@@ -269,18 +272,18 @@ describe('project-id-uuid 迁移', () => {
         const art2 = store.db.prepare("SELECT url FROM work_artifacts WHERE id = 'art-2'").get() as { url: string };
         expect(art2.url).toBe('https://x/project/diy-research');
         const mergedRows = store.db
-            .prepare("SELECT id, url, requirement_id, title, source_entry_seq FROM work_artifacts WHERE chat_id = 'other-room' AND url LIKE '%/project/%' ORDER BY id")
+            .prepare("SELECT id, url, workitem_id, title, source_entry_seq FROM work_artifacts WHERE chat_id = 'other-room' AND url LIKE '%/project/%' ORDER BY id")
             .all() as Array<{
             id: string;
             url: string;
-            requirement_id: string;
+            workitem_id: string;
             title: string;
             source_entry_seq: number | null;
         }>;
         expect(mergedRows.filter((row) => row.url === `http://127.0.0.1:2/project/${copsId}`)).toHaveLength(1);
         expect(mergedRows.find((row) => row.url === `http://127.0.0.1:2/project/${copsId}`)).toMatchObject({
             id: 'art-3',
-            requirement_id: 'req-9',
+            workitem_id: 'req-9',
             title: '旧标题',
             source_entry_seq: 42,
         });

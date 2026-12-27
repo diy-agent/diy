@@ -22,7 +22,7 @@ const OVERFLOW =
 /** 一份能真的压出东西的种子：早期一轮里有工具调用 + 大输出（`SessionDeps.seed` 是个工厂） */
 const SEED: NonNullable<ReturnType<NonNullable<SessionDeps['seed']>>> = {
     entries: [
-        { message: { role: 'user' as const, content: '早期需求' }, origin: 'public' as const, turn: 1 },
+        { message: { role: 'user' as const, content: '早期WorkItem' }, origin: 'public' as const, turn: 1 },
         {
             message: {
                 role: 'assistant' as const,
@@ -144,12 +144,12 @@ describe('超窗自愈', () => {
         // 重发的那次历史更短（压缩生效了）
         expect(h.runs[1]!.length).toBeLessThan(h.runs[0]!.length);
         // 超窗压缩同样走「保留 0 轮 + 找回记忆自查」：旧历史折叠掉、请求带自查指令
-        expect(JSON.stringify(h.runs[0])).toContain('早期需求');
+        expect(JSON.stringify(h.runs[0])).toContain('早期WorkItem');
         const retried = JSON.stringify(h.runs[1]);
         expect(retried).toContain('已折叠');
         expect(retried).toContain('压缩已完成');
         expect(retried).toContain('系统自动压了一次');
-        expect(retried).not.toContain('早期需求');
+        expect(retried).not.toContain('早期WorkItem');
         // u33：压缩前抽的最近上下文快照（最后一条用户消息 + 最后一条 bot 结论）留在自查指令里
         expect(retried).toContain('【系统预取的最近上下文】');
         expect(retried).toContain('最后一条 bot 结论：结论：已修复');

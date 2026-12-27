@@ -130,12 +130,12 @@ export const Markdown = React.memo(function Markdown({
         <div className="text-sm leading-relaxed break-words">
             <ReactMarkdown
                 remarkPlugins={[remarkGfm, remarkCitations]}
-                // react-markdown 默认会把**不认识的协议**抹成空串（`requirement:xxx` → ''），
+                // react-markdown 默认会把**不认识的协议**抹成空串（`workitem:xxx` → ''），
                 // 那样 chip 就永远拿不到 id。只给自定义 scheme 放行，其余照旧走默认变换（防 XSS）。
                 // 2026-12-10：`task:` / `gh:` / `path:` 是引用记号的 scheme（见 markdown/citationRefs.ts）。
                 urlTransform={(url) =>
                     url.startsWith('ref:') ||
-                    url.startsWith('requirement:') ||
+                    url.startsWith('workitem:') ||
                     url.startsWith('goal:') ||
                     url.startsWith('batch:') ||
                     url.startsWith('task:') ||
@@ -155,7 +155,7 @@ export const Markdown = React.memo(function Markdown({
                     ol: ({ children }) => <ol className="my-1.5 list-decimal pl-5">{children}</ol>,
                     li: ({ children }) => <li className="my-0.5">{children}</li>,
                     a: ({ children, href }) => {
-                        // 统一引用（u94）：ref: 链接 / 旧 mention: / requirement: / remark 拆出的 scheme → 都走 RefChip
+                        // 统一引用（u94）：ref: 链接 / 旧 mention: / workitem: / remark 拆出的 scheme → 都走 RefChip
                         const ref = refFromHref(href);
                         if (ref !== undefined) {
                             return (

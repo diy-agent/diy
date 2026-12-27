@@ -11,7 +11,7 @@ import {
     globalMentionCandidatesOf,
     projectMentionCandidatesOf,
     refMentionCandidatesOf,
-    requirementMentionCandidatesOf,
+    workItemMentionCandidatesOf,
     taskMentionCandidatesOf,
 } from '../src/taskMentions';
 
@@ -80,27 +80,27 @@ describe('2026-12-22 批 31 修改要求：面包屑上层 + # 不再收任务',
         expect(got.find((c) => c.id === 'task:56')?.parent).toBeUndefined();
     });
 
-    it('需求候选带所在批号（parent），不在批里的没有；批候选带状态', () => {
-        const requirements = [
-            { id: 'u89', number: 89, requirement: '统一引用形式\n细节', status: 'open' },
-            { id: 'u1', number: 1, requirement: '孤儿需求', status: 'open' },
+    it('WorkItem候选带所在批号（parent），不在批里的没有；批候选带状态', () => {
+        const workItems = [
+            { id: 'u89', number: 89, workitem: '统一引用形式\n细节', status: 'open' },
+            { id: 'u1', number: 1, workitem: '孤儿WorkItem', status: 'open' },
         ];
         const batches = [
-            { id: '31', title: '统一引用', requirements: ['u89'], status: 'awaiting_accept' },
+            { id: '31', title: '统一引用', workItems: ['u89'], status: 'awaiting_accept' },
         ];
-        const reqs = requirementMentionCandidatesOf(requirements, batches);
-        expect(reqs[0]).toMatchObject({ kind: 'requirement', number: 89, parent: '31', title: '统一引用形式' });
+        const reqs = workItemMentionCandidatesOf(workItems, batches);
+        expect(reqs[0]).toMatchObject({ kind: 'workitem', number: 89, parent: '31', title: '统一引用形式' });
         expect(reqs[1]?.parent).toBeUndefined();
         const batchesOut = batchMentionCandidatesOf(batches);
         expect(batchesOut[0]).toMatchObject({ kind: 'batch', number: 31, title: '统一引用', status: 'awaiting_accept' });
     });
 
-    it('refMentionCandidatesOf 只给需求 + 批，不再收任务（任务走 @）', () => {
+    it('refMentionCandidatesOf 只给WorkItem + 批，不再收任务（任务走 @）', () => {
         const refs = refMentionCandidatesOf(
-            [{ id: 'u89', number: 89, requirement: '统一引用形式', status: 'open' }],
-            [{ id: '31', title: '统一引用', requirements: ['u89'], status: 'awaiting_accept' }],
+            [{ id: 'u89', number: 89, workitem: '统一引用形式', status: 'open' }],
+            [{ id: '31', title: '统一引用', workItems: ['u89'], status: 'awaiting_accept' }],
         );
-        expect(refs.map((c) => `${c.kind}:${c.id}`)).toEqual(['requirement:u89', 'batch:31']);
+        expect(refs.map((c) => `${c.kind}:${c.id}`)).toEqual(['workitem:u89', 'batch:31']);
     });
 });
 

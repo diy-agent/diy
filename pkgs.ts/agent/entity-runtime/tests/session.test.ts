@@ -203,7 +203,7 @@ function makeSession(
 /** 一份“确实能压出东西”的种子：早期一轮里有工具调用 + 大输出，压缩时会被拓掉 */
 const compressibleSeed = () => ({
     entries: [
-        { message: { role: 'user' as const, content: '早期需求' }, origin: 'public' as const, turn: 1 },
+        { message: { role: 'user' as const, content: '早期WorkItem' }, origin: 'public' as const, turn: 1 },
         {
             message: {
                 role: 'assistant' as const,
@@ -781,7 +781,7 @@ describe('TurnEngine', () => {
         // 2026-12-16 用户：可调保留轮次、默认 0（真 0 轮 = dropAll）
         expect(event?.dropped).toBe(before);
         expect(JSON.stringify(h.session.context())).not.toContain('最新一句');
-        expect(JSON.stringify(h.session.context())).not.toContain('早期需求');
+        expect(JSON.stringify(h.session.context())).not.toContain('早期WorkItem');
     });
 
     it('压缩说明带找回指引：被折轮号 + api.chat.sessionHistory 入口', async () => {
@@ -807,13 +807,13 @@ describe('TurnEngine', () => {
         expect(h.session.stats().entries).toBeLessThan(before);
         // 最后一轮原样留着，上一轮没了
         expect(JSON.stringify(h.session.context())).toContain('最新一句');
-        expect(JSON.stringify(h.session.context())).not.toContain('早期需求');
+        expect(JSON.stringify(h.session.context())).not.toContain('早期WorkItem');
     });
 
     it('手动 forceCompact：单轮且保留 1 轮 ⇒ 没有可压的（切点必须在 user 上）', async () => {
         const seed = () => ({
             entries: [
-                { message: { role: 'user' as const, content: '很短的一句需求' }, origin: 'public' as const, turn: 1 },
+                { message: { role: 'user' as const, content: '很短的一句WorkItem' }, origin: 'public' as const, turn: 1 },
                 {
                     message: { role: 'assistant' as const, content: '很短的一句回复' },
                     origin: 'self' as const,

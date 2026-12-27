@@ -29,7 +29,7 @@ export interface FlowLoopBatchRow {
     id: string;
     title: string;
     flow: BatchFlowState | null;
-    requirements: readonly string[];
+    workItems: readonly string[];
     notes: readonly { id: string; text: string; state: 'todo' | 'check' | 'done' }[];
     status: BatchStatus;
     createdAt: number;
@@ -38,9 +38,9 @@ export interface FlowLoopBatchRow {
     closedReason: string | null;
 }
 
-export interface FlowLoopRequirementRow {
+export interface FlowLoopWorkItemRow {
     id: string;
-    requirement: string;
+    workitem: string;
     status: 'open' | 'done' | 'closed';
     updatedAt: number;
 }
@@ -57,7 +57,7 @@ export interface FlowLoopStorePort {
     listTasks(): Promise<readonly FlowLoopTaskRow[]>;
     taskOf(taskId: string): Promise<FlowLoopTaskRow | undefined>;
     listBatches(taskId: string): Promise<readonly FlowLoopBatchRow[]>;
-    listRequirements(taskId: string): Promise<readonly FlowLoopRequirementRow[]>;
+    listWorkItems(taskId: string): Promise<readonly FlowLoopWorkItemRow[]>;
     listDelegations(filter: { parentTaskId: string }): Promise<readonly FlowLoopDelegationRow[]>;
     lastItemAtByChat(chatIds?: readonly string[]): Promise<Record<string, number>>;
     pendingAsksByChat(): Promise<Record<string, string[]>>;
@@ -106,9 +106,9 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
         readTask: async (taskId): Promise<FlowLoopTaskSnapshot | undefined> => {
             const task = await store.taskOf(taskId);
             if (task === undefined) return undefined;
-            const [batches, requirements, delegations, lastItem, pendingAsks, queued] = await Promise.all([
+            const [batches, workItems, delegations, lastItem, pendingAsks, queued] = await Promise.all([
                 store.listBatches(taskId),
-                store.listRequirements(taskId),
+                store.listWorkItems(taskId),
                 store.listDelegations({ parentTaskId: taskId }),
                 store.lastItemAtByChat([taskId]),
                 store.pendingAsksByChat(),
@@ -119,7 +119,7 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
             const queuedCount = queued[taskId] ?? 0;
             const lastLedgerAt = maxOf([
                 ...batches.map((batch) => batch.updatedAt),
-                ...requirements.map((item) => item.updatedAt),
+                ...workItems.map((item) => item.updatedAt),
                 ...delegations.map((row) => row.updatedAt),
             ]);
             const activity: FlowLoopTaskSnapshot['activity'] = {
@@ -143,15 +143,15 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
                     closedAt: batch.closedAt,
                     closedReason: batch.closedReason,
                     flow: batch.flow,
-                    requirements: [...batch.requirements],
+                    workItems: [...batch.workItems],
                     notes: batch.notes.map((note) => ({ id: note.id, text: note.text, state: note.state })),
                     status: batch.status,
                     createdAt: batch.createdAt,
                     updatedAt: batch.updatedAt,
                 })),
-                requirements: requirements.map((item) => ({
+                workItems: workItems.map((item) => ({
                     id: item.id,
-                    requirement: item.requirement,
+                    workitem: item.workitem,
                     status: item.status,
                     updatedAt: item.updatedAt,
                 })),

@@ -45,9 +45,9 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
     it('① 某次决策 + 原始讨论：search 定位 → get 原文，2 次调用拿全', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a1';
-        const req = store.saveRequirement({ taskId: chatId, requirement: '统一历史检索入口', status: 'open' });
+        const req = store.saveWorkItem({ taskId: chatId, workitem: '统一历史检索入口', status: 'open' });
         store.appendItem(chatId, chatItem('u-1', 1000, '我们讨论一下历史查找用什么接口', { turn: 1 }) as never);
-        store.appendJournal(chatId, { kind: 'decision', text: '定了：用 history 域统一入口，先 search 再 get', requirement: req.id });
+        store.appendJournal(chatId, { kind: 'decision', text: '定了：用 history 域统一入口，先 search 再 get', workitemId: req.id });
 
         let calls = 0;
         const found = historySearch(store.db, { q: 'history 域统一入口', filters: { chatId } });
@@ -97,14 +97,14 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('④ 旧批次 + 产物：overview 目录看到批次，related 追到产物与需求', async () => {
+    it('④ 旧批次 + 产物：overview 目录看到批次，related 追到产物与WorkItem', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a4';
-        const req = store.saveRequirement({ taskId: chatId, requirement: '旧批次里的需求', status: 'done' });
-        const batch = store.saveBatch({ taskId: chatId, title: '旧批次', requirements: [req.id], status: 'active' });
+        const req = store.saveWorkItem({ taskId: chatId, workitem: '旧批次里的WorkItem', status: 'done' });
+        const batch = store.saveBatch({ taskId: chatId, title: '旧批次', workItems: [req.id], status: 'active' });
         store.db
             .prepare(
-                'INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, title, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO work_artifacts (id, chat_id, workitem_id, kind, url, label, title, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
             )
             .run('art-a4', chatId, req.id, 'doc', 'docs/plans/a4.md', 'a4', 'A4 设计稿', 'live', 2000);
 
@@ -114,7 +114,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         expect(batchItem).toBeDefined();
         expect(batchItem.ref).toBe(buildRef('work', 'batch', chatId, batch.id));
 
-        const reqRef = buildRef('work', 'requirement', chatId, req.id);
+        const reqRef = buildRef('work', 'workitem', chatId, req.id);
         const rel = historyRelated(store.db, { ref: reqRef });
         expect(rel.items.some((i) => i.relation === 'produced' && i.ref === 'history://artifact/artifact/art-a4')).toBe(true);
         store.db.close();
@@ -123,12 +123,12 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
     it('⑤ 跨源命中：同一次 search 覆盖 chat / journal / artifact 多个源', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a5';
-        const req = store.saveRequirement({ taskId: chatId, requirement: '历史检索索引重建', status: 'open' });
+        const req = store.saveWorkItem({ taskId: chatId, workitem: '历史检索索引重建', status: 'open' });
         store.appendItem(chatId, chatItem('u-1', 1000, '聊一下 历史检索索引 的事') as never);
-        store.appendJournal(chatId, { kind: 'progress', text: '历史检索索引 已经回填完成', requirement: req.id });
+        store.appendJournal(chatId, { kind: 'progress', text: '历史检索索引 已经回填完成', workitemId: req.id });
         store.db
             .prepare(
-                'INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, title, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO work_artifacts (id, chat_id, workitem_id, kind, url, label, title, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
             )
             .run('art-a5', chatId, req.id, 'doc', 'docs/plans/a5.md', 'a5', '历史检索索引 设计', 'live', 3000);
 
@@ -213,11 +213,11 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
     it('⑩ 新旧决策 supersedes：旧决策带 supersededBy，指向取代它的新决策', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a10';
-        const req = store.saveRequirement({ taskId: chatId, requirement: '路由口径', status: 'open' });
-        store.appendJournal(chatId, { kind: 'decision', text: '旧口径：一律先查账本', requirement: req.id });
-        store.appendJournal(chatId, { kind: 'decision', text: '新口径：按问题类型选域', requirement: req.id });
+        const req = store.saveWorkItem({ taskId: chatId, workitem: '路由口径', status: 'open' });
+        store.appendJournal(chatId, { kind: 'decision', text: '旧口径：一律先查账本', workitemId: req.id });
+        store.appendJournal(chatId, { kind: 'decision', text: '新口径：按问题类型选域', workitemId: req.id });
 
-        const rows = historySearch(store.db, { scope: ['decision'], filters: { chatId, requirementId: req.id } }).results;
+        const rows = historySearch(store.db, { scope: ['decision'], filters: { chatId, workItemId: req.id } }).results;
         const oldOne = rows.find((r) => r.snippet.includes('旧口径'))!;
         expect(oldOne.status).toBe('superseded');
         expect(oldOne.supersededBy).toMatch(/^history:\/\/decision\/journal\//);
