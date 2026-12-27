@@ -20,9 +20,22 @@ import type {
     BatchRecord,
     WorkItemInput,
     WorkItemRecord,
+    WorkerLeaseListFilter,
+    WorkerLeaseRecord,
+    WorkerLeaseWriteResult,
 } from '@diy-agent/work/store';
 
-export type { Artifact, ArtifactKind, BatchInput, BatchRecord, WorkItemInput, WorkItemRecord };
+export type {
+    Artifact,
+    ArtifactKind,
+    BatchInput,
+    BatchRecord,
+    WorkItemInput,
+    WorkItemRecord,
+    WorkerLeaseListFilter,
+    WorkerLeaseRecord,
+    WorkerLeaseWriteResult,
+};
 
 /** 可能同步也可能异步（inline store 是同步，AsyncStore 是 Promise） */
 export type MaybePromise<T> = T | Promise<T>;
@@ -84,6 +97,54 @@ export interface WorkItemHost {
     taskFlowId?: () => string | null;
     /** 这个任务生效的审批挡（任务覆写 → 全局默认）；不传 = auto（默认自动挡） */
     approvalMode?: () => ApprovalMode;
+}
+
+/**
+ * worker 租约工具（`worker_lease_*`）用到的 store 最小面（批 11 / u42）。
+ * 宿主可以拿完整 AsyncStore（结构满足），也可以是测试里的假对象。
+ */
+export interface WorkerLeasePortStore {
+    acquireWorkerLease(input: {
+        workId: string;
+        workitemId: string;
+        parentBotId?: string;
+    }): MaybePromise<WorkerLeaseRecord>;
+    heartbeatWorkerLease(input: {
+        leaseId: string;
+        token: number;
+        callerBotId?: string;
+    }): MaybePromise<WorkerLeaseRecord>;
+    releaseWorkerLease(input: {
+        leaseId: string;
+        token?: number;
+        callerBotId?: string;
+    }): MaybePromise<WorkerLeaseRecord>;
+    revokeWorkerLease(input: {
+        leaseId: string;
+        reason?: string;
+        callerBotId?: string;
+    }): MaybePromise<WorkerLeaseRecord>;
+    listWorkerLeases(filter?: WorkerLeaseListFilter): MaybePromise<WorkerLeaseRecord[]>;
+    writeWorkerOutput(input: {
+        workId: string;
+        workitemId: string;
+        workerBotId: string;
+        fencingToken: number;
+        deliverable?: string;
+        receipt?: string;
+    }): MaybePromise<WorkerLeaseWriteResult>;
+}
+
+/**
+ * worker 租约宿主（`worker_lease_*` 工具用）。
+ *
+ * `botId` = 调用者自己（worker 写时 = workerBotId；owner 派活时 = parentBotId）；
+ * `workId` = 当前房间对应的 Work（任务房 = 任务 id）；worker 的 Session 房没有 Work，不给。
+ */
+export interface WorkerLeaseHost {
+    store: WorkerLeasePortStore;
+    botId: string;
+    workId?: string;
 }
 
 /** 产物清单工具（`work_artifact`）真正用到的 store 最小面 */

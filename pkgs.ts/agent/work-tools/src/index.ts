@@ -19,12 +19,13 @@
 import type { ToolSet } from 'ai';
 
 import type { ArtifactKind } from '@diy-agent/work';
-import type { ArtifactHost, JournalKind, WorkItemHost } from '@diy-agent/work-contracts';
+import type { ArtifactHost, JournalKind, WorkItemHost, WorkerLeaseHost } from '@diy-agent/work-contracts';
 
 import { workArtifactTool, type ArtifactKindList } from './artifacts';
 import { batchTools } from './batch';
 import { journalTool, type JournalKindList } from './journal';
 import { workItemTools } from './workItems';
+import { workerLeaseTools } from './workerLeases';
 
 export interface WorkToolsOptions {
     /** 任务日志写入口；不传 = 没有 journal 工具 */
@@ -40,6 +41,8 @@ export interface WorkToolsOptions {
     artifacts?: ArtifactHost;
     /** 产物种类枚举（宿主注入：`@diy-agent/work` 的 `ARTIFACT_KINDS`）；传了 `artifacts` 必须一并传 */
     artifactKinds?: ArtifactKindList;
+    /** worker 租约宿主（批 11 / u42）；不传 = 没有 `worker_lease_*` 工具 */
+    workerLeases?: WorkerLeaseHost;
 }
 
 /**
@@ -68,11 +71,15 @@ export function buildWorkTools(options: WorkToolsOptions): ToolSet {
         }
         extra['work_artifact'] = workArtifactTool(options.artifacts, options.artifactKinds);
     }
+    if (options.workerLeases !== undefined) {
+        Object.assign(extra, workerLeaseTools(options.workerLeases));
+    }
     return extra;
 }
 
 export { journalTool, type JournalKindList } from './journal';
 export { workItemTools, ACCOUNT_FLOW } from './workItems';
 export { batchTools } from './batch';
+export { workerLeaseTools } from './workerLeases';
 export { ARTIFACT_TOOL_HINT, workArtifactTool, type ArtifactHost, type ArtifactKindList } from './artifacts';
 export type { ArtifactKind };

@@ -1971,3 +1971,44 @@ describe('actor 过渡参数（2026-12-25）', () => {
         }
     });
 });
+
+describe('worker 租约 RPC（workerLeases.*·批 11 / u42 接线）', () => {
+    it('list / reclaimExpired 空跑 + acquire 校验（workitem 不存在 / work 不存在）', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const created = await binding.invoke<unknown, { id: string }>('diy.tasks.create', {
+                input: { title: 'worker 租约 RPC 任务', projectId: 'proj:diy' },
+            });
+            try {
+                const empty = await binding.invoke<unknown, { leases: unknown[] }>('diy.workerLeases.list', {
+                    input: { workId: created.id },
+                });
+                expect(empty.leases).toEqual([]);
+
+                const swept = await binding.invoke<unknown, { expired: number; leases: unknown[] }>(
+                    'diy.workerLeases.reclaimExpired',
+                    { input: { workId: created.id } },
+                );
+                expect(swept.expired).toBe(0);
+
+                // 任务存在、owner bot 从 domain 反查；但 workitem 不存在 → 报 WorkItem 不存在（证 handler 接上了）
+                await expect(
+                    binding.invoke('diy.workerLeases.acquire', {
+                        input: { workId: created.id, workitemId: 'u404' },
+                    }),
+                ).rejects.toThrow(/WorkItem 不存在/);
+
+                await expect(
+                    binding.invoke('diy.workerLeases.acquire', {
+                        input: { workId: 'task:no-such-work', workitemId: 'u1' },
+                    }),
+                ).rejects.toThrow(/Work 不存在/);
+            } finally {
+                await binding.invoke('diy.tasks.remove', { input: { id: created.id } });
+            }
+        } finally {
+            transport.close();
+        }
+    });
+});

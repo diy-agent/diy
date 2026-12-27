@@ -700,6 +700,74 @@ export const workItemsApi = RpcSchema.group({
 });
 
 /**
+ * **worker 租约 API**（批 11 / u42；设计 docs/plans/2026-12-27-worker-lease.md）：
+ * 把「谁在替谁做哪条 WorkItem」做成显式租约（worker bot + fencing token）。
+ * 写 deliverable / receipt 走 `write`（带 fencing token：旧 worker 被回收 / 重派后写不进去）。
+ */
+export const workerLeasesApi = RpcSchema.group({
+    desc: 'worker 租约：派活（acquire）/ 心跳 / 释放 / 回收 / 查 / fencing 写 deliverable·receipt',
+    children: {
+        acquire: RpcSchema.unary({
+            input: {
+                workId: Id.describe('Work（任务）id'),
+                workitemId: Id.describe('被指派的 WorkItem id'),
+                parentBotId: Id.optional().describe('派活者 bot id（缺省 = Work 的 owner bot）'),
+            },
+            output: Any,
+        }),
+        heartbeat: RpcSchema.unary({
+            input: {
+                leaseId: Id.describe('租约 id'),
+                token: z.number().int().describe('fencing token'),
+                callerBotId: Id.optional().describe('调用者 bot id（给了才判 worker 持有者限制）'),
+            },
+            output: Any,
+        }),
+        release: RpcSchema.unary({
+            input: {
+                leaseId: Id.describe('租约 id'),
+                token: z.number().int().optional().describe('fencing token（worker 释放时必带）'),
+                callerBotId: Id.optional().describe('调用者 bot id'),
+            },
+            output: Any,
+        }),
+        revoke: RpcSchema.unary({
+            input: {
+                leaseId: Id.describe('租约 id'),
+                reason: z.string().optional().describe('回收原因（给人看）'),
+                callerBotId: Id.optional().describe('调用者 bot id（worker 不能 revoke）'),
+            },
+            output: Any,
+        }),
+        list: RpcSchema.unary({
+            input: {
+                workId: Id.optional().describe('只看这个 Work 的租约'),
+                workitemId: Id.optional().describe('只看这条 WorkItem 的租约'),
+                workerBotId: Id.optional().describe('只看这个 worker bot 的租约'),
+                parentBotId: Id.optional().describe('只看这个派活者的租约'),
+                status: z.enum(['active', 'released', 'expired', 'revoked']).optional(),
+            },
+            output: Any,
+        }),
+        reclaimExpired: RpcSchema.unary({
+            input: { workId: Id.optional().describe('只扫这个 Work（缺省全库）') },
+            output: Any,
+        }),
+        write: RpcSchema.unary({
+            input: {
+                workId: Id.describe('Work（任务）id'),
+                workitemId: Id.describe('WorkItem id'),
+                workerBotId: Id.describe('worker bot id'),
+                token: z.number().int().describe('fencing token（必须是当前 active 租约的 token）'),
+                deliverable: z.string().optional().describe('交付正文（不给 = 不改）'),
+                receipt: z.string().optional().describe('回执（做了什么 + 证据；不给 = 不改）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
+/**
  * **批次 API**（2026-12-16 u22 用户裁）：批次的查询 / 操作，独立成域。
  *
  * 与 `workItems.*` 的关系：`workItems.*` 面向WorkItem（账本条目），`batches.*` 面向批次（容器）。
@@ -1364,6 +1432,14 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 账本 ——
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'workItems.list': '任务账本树（哪些做完、哪些现在能做）',
+    // —— worker 租约（批 11 / u42）——
+    'workerLeases.acquire': 'owner 派活：建 worker bot（origin=worker · parent_bot_id）+ Session（1:1 WorkItem）+ 租约；fencing token 每 WorkItem 单调 +1；同 WorkItem 已有 active 租约会被拒',
+    'workerLeases.heartbeat': '租约续期（worker 只能续自己的 + token 要匹配；人 / owner 不限）',
+    'workerLeases.release': '释放租约（worker 干完 / owner 代收）：active → released + 清 work_items.assignee_bot_id',
+    'workerLeases.revoke': '回收租约（owner / 人）：active → revoked + 清 assignee；同 WorkItem 可再 acquire（新 token）',
+    'workerLeases.list': '查租约（读前先懒判过期；按 work / workitem / worker / parent / status 筛）',
+    'workerLeases.reclaimExpired': '显式跑一遍过期懒判（active 且 expires_at < now → expired + 清 assignee）',
+    'workerLeases.write': 'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前 active 租约，否则拒）',
     'batches.list': '这个任务的批次（含已收）；可按状态筛',
     'batches.get': '一个批次的全文（WorkItem / 做法 / 待办 / 修改要求）',
     'batches.upsert': '开批 / 改批（整列替换 workItems / todos；新批的 flow 从首阶段开始）',
@@ -1474,6 +1550,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     tasks: '任务：建 / 改 / 删',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
     workItems: 'WorkItem账本：条目 / 批 / 修改要求 / 产物 / 收批',
+    workerLeases: 'worker 租约：派活（acquire）/ 心跳 / 释放 / 回收 / 查 / fencing 写 deliverable·receipt',
     usage: '用量花费聚合（看板与 diy usage 同一份数）',
     telemetry: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',
     compactions: '压缩结算账：读（每次压缩一行，按房间 / bot / 上下文段）',
@@ -2297,6 +2374,7 @@ export const diyApi = RpcSchema.group({
         usage: usageApi,
         compactions: compactionsApi,
         workItems: workItemsApi,
+        workerLeases: workerLeasesApi,
         batches: batchesApi,
         skills: skillsApi,
         links: linksApi,

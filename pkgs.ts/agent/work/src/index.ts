@@ -6,3 +6,13 @@
 export * from './workItems.js';
 export * from './artifacts.js';
 export * from './flows.js';
+// 租约的纯类型 / 常量（实现 `createWorkerLeaseStore` 走 `./store` 子路径，同 WorkItem 账本）
+export {
+    WORKER_LEASE_STATUSES,
+    WORKER_LEASE_TTL_MS,
+    type WorkerLeaseStatus,
+    type WorkerLeaseRecord,
+    type WorkerLeaseAcquireInput,
+    type WorkerLeaseListFilter,
+    type WorkerLeaseWriteResult,
+} from './leases.js';

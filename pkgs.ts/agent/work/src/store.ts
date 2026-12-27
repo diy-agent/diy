@@ -128,6 +128,12 @@ export interface WorkItemRecord {
     seq: number;
     createdAt: number;
     updatedAt: number;
+    /** 当前被指派的 worker bot（= active 租约的 worker_bot_id）；null = 未指派（批 11 / u42） */
+    assigneeBotId: string | null;
+    /** worker 的交付正文（写校验走 fencing token） */
+    deliverable: string;
+    /** worker 的回执（做了什么 + 证据） */
+    receipt: string;
 }
 
 /** 写 workitem：`id` / `seq` / 时间戳缺省由 store 补（新 workitem 的 id 走 counters，永不回收） */
@@ -140,6 +146,9 @@ export type WorkItemInput = Omit<
     | 'updatedAt'
     | 'source'
     | 'workitem'
+    | 'assigneeBotId'
+    | 'deliverable'
+    | 'receipt'
 > & {
     id?: string;
     /** 用户WorkItem全文（这条工作唯一的「名字」）。更新时缺省沿用库里已有的 */
@@ -267,6 +276,8 @@ export interface WorkItemStoreHooks {
     onLedgerChange?: (taskId: string) => void;
 }
 
+export * from './leases.js';
+
 export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}) {
     const notifyLedger = (taskId: string): void => {
         hooks.onLedgerChange?.(taskId);
@@ -293,6 +304,12 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         seq: Number(row['seq']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
+        assigneeBotId:
+            row['assignee_bot_id'] === null || row['assignee_bot_id'] === undefined
+                ? null
+                : String(row['assignee_bot_id']),
+        deliverable: row['deliverable'] == null ? '' : String(row['deliverable']),
+        receipt: row['receipt'] == null ? '' : String(row['receipt']),
     });
 
     const readWorkItem = (taskId: string, workItemId: string): WorkItemRecord | undefined => {
@@ -399,6 +416,9 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
             seq: previous === undefined ? Number(nextSeq) : previous.seq,
             createdAt: previous?.createdAt ?? input.createdAt ?? now,
             updatedAt: input.updatedAt ?? now,
+            assigneeBotId: previous?.assigneeBotId ?? null,
+            deliverable: previous?.deliverable ?? '',
+            receipt: previous?.receipt ?? '',
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
         db.prepare(
