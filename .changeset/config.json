@@ -3,7 +3,12 @@
     "changelog": "@changesets/cli/changelog",
     "commit": false,
     "fixed": [],
-    "linked": [],
+    "linked": [
+        [
+            "@diy-agent/app-diy",
+            "@diy-agent/diy"
+        ]
+    ],
     "access": "public",
     "baseBranch": "main",
     "updateInternalDependencies": "patch",

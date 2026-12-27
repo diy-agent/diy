@@ -20,7 +20,7 @@ diy --version | --help
      `@diy-agent/app-diy` 的 `build/prod/server/index.mjs`，argv = `--mode production --launch prod` + 配置项；
   2. **开窗口**：`BrowserWindow` 加载 `http://127.0.0.1:<port>`；单实例锁按数据根分（`<home>/electron_user_data`）；
   3. **关窗即退出**：`before-quit` 收掉**自己起的** server 子进程（SIGTERM → ≤2.5s → SIGKILL）；复用到的外部实例不杀。
-- 不 import 任何 diy 业务代码（server / UI 都在 `apps/diy`），没有 preload（UI 走 HTTP/WS）。
+- 不 import 任何 diy 业务代码（server / UI 都在 `apps/diy`）；preload 只经 contextBridge 暴露两层更新 API（`window.diyUpdater` / `window.diyContentUpdater`），业务仍走 HTTP/WS。
 
 ## 开发命令（本包 sha.sh）
 
@@ -63,6 +63,25 @@ diy --version
 ## 打包布局（electron-builder.yml）
 
 - 壳：`app.asar/build/prod/main/index.mjs`（单文件 bundle，external 只有 `electron` + node 内建）
-- diy 产物：`Resources/diy/build/prod/{server,web,cli}` + `Resources/diy/package.json`（让 server 的
+- 内嵌内容快照：`Resources/diy/build/prod/{server,web,cli}` + `Resources/diy/package.json`（让 server 的
   `findAppRoot` 认出 appRoot）+ `Resources/diy/node_modules/tinypool`（server 产物唯一的 external）
-- 平台目标：mac dmg（arm64 / x64）、linux AppImage + deb、win portable
+- 平台目标：mac dmg+zip（arm64 / x64）、linux AppImage + deb、win NSIS
+
+## 两层更新（壳 vs 内容）
+
+首次安装包里带着一份内容快照（`Resources/diy`：server + web + cli）做开箱兜底；之后两层分开更新：
+
+| 层 | 包 | 源 | 频率 |
+|---|---|---|---|
+| 壳（Electron 主进程 + preload + updater） | `@diy-agent/diy` | GitHub Releases + electron-updater（`updater.ts`） | 低频（壳代码变才发） |
+| 内容（server + web + cli） | `@diy-agent/app-diy` | npm registry（`content-updater.ts`） | 日常 |
+
+内容更新落点（按数据根，lab 不串生产）：
+
+- `<home>/runtime/app-<version>/`：解出来的内容包；`<home>/runtime/current.json`：指针 `{version, dir}`
+- 解析顺序（`content-update.ts#resolveContent`）：指针指的有效版本 → 否则回退内嵌快照 `Resources/diy`
+- 更新流：`window.diyContentUpdater.check()` 并发探测 registry（缺省 npmmirror → npmjs，`DIY_UPDATE_REGISTRY` 显式覆盖，取最快）
+  → 有新版 → `install()` 下载 tarball（SRI 校验）→ 解到 runtime → 切指针 → 停 server → 新入口起 server → 窗口 `loadURL` 刷新（不重启壳）
+  → 失败则把指针拨回去；旧版本目录留最近 2 份。
+- 版本线：两端统一一个产品版本（`.changeset/config.json` 的 `linked`，同步 bump）。
+- UI 入口：页面经 `window.diyContentUpdater`（status / check / install / onStatus）触发。

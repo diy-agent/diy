@@ -198,6 +198,27 @@ Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（changesets 管）�
   **win / linux 不签名即可自更新**；Windows 未签名会出 SmartScreen 提示；GitHub Releases 国内可达性不稳，
   以后可换 `provider: generic` 指国内对象存储（客户端同步 `setFeedURL`）。
 
+## 内容更新（壳 / 内容分层，2026-12-27）
+
+首次安装包内嵌一份内容快照（`Resources/diy/build/prod`，兜底 + 离线可用）；之后**壳与内容分开更新**：
+
+| 层 | 包 | 源 | 机制 |
+|---|---|---|---|
+| 壳（主进程 + preload + updater） | `@diy-agent/diy` | GitHub Releases | electron-updater 整包（低频） |
+| 内容（server + web + cli） | `@diy-agent/app-diy` | npm registry | `content-updater.ts`（日常） |
+
+- 落盘：`<home>/runtime/app-<ver>/` + 指针 `<home>/runtime/current.json`（按数据根分，lab 不串生产）；
+  解析顺序 `resolveContent`：指针指向且完整的 runtime 版本 → 否则回退内嵌快照。
+- 更新流（`pkgs.ts/app/diy/src/content-update*.ts`；纯逻辑 / 解包单测在 `tests/content-update*.test.ts`）：
+  · **检查**：`resolveLatestContent` 并发探测 registry（缺省 `registry.npmmirror.com` → `registry.npmjs.org`，取最快；
+    `DIY_UPDATE_REGISTRY` 逗号分隔显式覆盖），取 `dist-tags.latest`，比当前内容版本大才算有更新；
+  · **安装**：下 tarball（有 integrity 就 SRI 校验）→ gunzip + 解析 ustar → 解到 `.staging-<ver>`（`build/prod/server` + `web` 必须存在）
+    → 把壳内嵌的 `node_modules`（tinypool）拷进去 → rename 成 `app-<ver>` → 原子写 `current.json`；
+  · **生效**（`index.ts#applyContentUpdate`）：停自己起的 server → 用新目录起 server → 窗口 `loadURL` 刷新（不重启壳）；
+    失败把指针拨回旧版本；复用到的外部实例不杀（报错让人手动重启）。旧版本目录留 2 份，残留暂存目录也清掉。
+  · 页面侧：`window.diyContentUpdater`（`status/check/install/onStatus`，IPC `diy:content-updater:*`）；打包态启动 30s 后自动查一次。
+- 版本线：`@diy-agent/app-diy` 与 `@diy-agent/diy` 统一一个产品版本 —— `.changeset/config.json` 的 `linked`（changesets 同步 bump）。
+
 ## 单包动作
 
 `apps/diy/sha.sh` 单包动作（dev / staging / build / test…）—— 只动这一个包。
