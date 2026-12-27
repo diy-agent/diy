@@ -73,7 +73,7 @@ export interface CostMonitorPanelProps {
 
 type Scope = 'chat' | 'all' | 'global';
 
-/** 全局助手会话 id（与 apps/diy2/server 的 PAGE_ASSISTANT_CHAT_ID 一致） */
+/** 全局助手会话 id（与 apps/diy/server 的 PAGE_ASSISTANT_CHAT_ID 一致） */
 const DEFAULT_GLOBAL_CHAT_ID = 'page-assistant';
 
 type SortKey =
@@ -388,7 +388,7 @@ export function CostMonitorPanel({
                                 {scope === 'chat' ? '当前会话' : scope === 'global' ? '全局助手' : '全部会话'}检测到 {num(bugRows.length)} 次「我们破坏缓存」（bug），多付 {money(bugWasted)}
                             </div>
                             <div className="text-destructive/80">
-                                这是 diy2 的 bug，不是你的用法问题：请先更新到最新版本再试；仍有就把报告发给开发者。
+                                这是 diy 的 bug，不是你的用法问题：请先更新到最新版本再试；仍有就把报告发给开发者。
                                 {historyBugRows.length > 0 ?
                                     `（已按当前版本 ${currentVersion ?? ''} 收敛，旧版本的 ${num(historyBugRows.length)} 次不再提示）` : null}
                             </div>
@@ -1048,7 +1048,7 @@ function bugReportText(
     const wasted = rows.reduce((a, r) => a + (r.wasted ?? 0), 0);
     const models = [...new Set(sample.map((r) => r.modelKey ?? '—'))].join(', ');
     return [
-        '【diy2 花费分析 · bug 报告】',
+        '【diy 花费分析 · bug 报告】',
         `chatId: ${chatId}（范围：${scope === 'chat' ? '当前会话' : scope === 'global' ? '全局助手' : '全部会话'}）`,
         `app 版本: ${currentVersion ?? '未知'}${currentCommit === undefined ? '' : `（构建 ${currentCommit}）`}`,
         `「我们破坏缓存」次数: ${String(rows.length)}，多付: $${wasted.toFixed(4)}`,

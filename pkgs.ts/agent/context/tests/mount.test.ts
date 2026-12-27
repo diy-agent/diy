@@ -131,7 +131,7 @@ describe('M5 动态单元进 vars：挂载 / 改值 / 卸载落 null', () => {
 
         const session = createContextSession({
             presentation: DEFAULT_PRESENTATION_STRATEGY,
-            providers: [{ key: 'diy', provide: () => 'diy2' }, layer.provider],
+            providers: [{ key: 'diy', provide: () => 'diy' }, layer.provider],
             schema,
             units,
         });
@@ -162,7 +162,7 @@ describe('M5 动态单元进 vars：挂载 / 改值 / 卸载落 null', () => {
         layer.register('skill', { entries: () => [{ key: 'demo', read: () => '预挂正文' }] });
         const session = createContextSession({
             presentation: DEFAULT_PRESENTATION_STRATEGY,
-            providers: [{ key: 'diy', provide: () => 'diy2' }, layer.provider],
+            providers: [{ key: 'diy', provide: () => 'diy' }, layer.provider],
             schema,
             units,
         });

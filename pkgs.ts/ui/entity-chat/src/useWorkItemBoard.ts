@@ -10,7 +10,7 @@
 // 收到事件 / 重连 ready 也再拉一次。
 import * as React from 'react';
 
-import { diy2 } from './store';
+import { diy } from './store';
 import type { WorkItemBoardView } from '@diy-agent/chat-transport-rpc';
 import { useLedgerChange } from './useLedgerChange';
 
@@ -62,7 +62,7 @@ export function useWorkItemBoard(chatId: string): {
     const [error, setError] = React.useState<string | null>(null);
 
     const load = React.useCallback(() => {
-        void diy2.workItems
+        void diy.workItems
             .list(chatId)
             .then((body) => {
                 setBoard(body);
@@ -81,7 +81,7 @@ export function useWorkItemBoard(chatId: string): {
 
     const setClosed = React.useCallback(
         (workitem: string, closed: boolean): void => {
-            void diy2.workItems
+            void diy.workItems
                 .close(chatId, workitem, closed)
                 .then(load)
                 .catch((cause: unknown) => {
@@ -94,7 +94,7 @@ export function useWorkItemBoard(chatId: string): {
     const acceptBatch = React.useCallback(
         async (batchId: string): Promise<boolean> => {
             try {
-                await diy2.batches.accept(chatId, batchId);
+                await diy.batches.accept(chatId, batchId);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -108,7 +108,7 @@ export function useWorkItemBoard(chatId: string): {
     const rejectBatch = React.useCallback(
         async (batchId: string, to: string, reason?: string): Promise<boolean> => {
             try {
-                await diy2.batches.reject(chatId, batchId, to, reason);
+                await diy.batches.reject(chatId, batchId, to, reason);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -122,7 +122,7 @@ export function useWorkItemBoard(chatId: string): {
     const advanceBatch = React.useCallback(
         async (batchId: string): Promise<boolean> => {
             try {
-                await diy2.batches.advance(chatId, batchId);
+                await diy.batches.advance(chatId, batchId);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -136,7 +136,7 @@ export function useWorkItemBoard(chatId: string): {
     const skipBatch = React.useCallback(
         async (batchId: string): Promise<boolean> => {
             try {
-                await diy2.batches.skip(chatId, batchId);
+                await diy.batches.skip(chatId, batchId);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -150,7 +150,7 @@ export function useWorkItemBoard(chatId: string): {
     const assessBatch = React.useCallback(
         async (batchId: string, to: string): Promise<boolean> => {
             try {
-                await diy2.batches.assess(chatId, batchId, to);
+                await diy.batches.assess(chatId, batchId, to);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -164,7 +164,7 @@ export function useWorkItemBoard(chatId: string): {
     const assessAllBatches = React.useCallback(
         async (to?: string): Promise<boolean> => {
             try {
-                await diy2.batches.assessAll(chatId, to);
+                await diy.batches.assessAll(chatId, to);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -178,7 +178,7 @@ export function useWorkItemBoard(chatId: string): {
     const closeBatch = React.useCallback(
         async (batchId: string): Promise<boolean> => {
             try {
-                await diy2.batches.close(chatId, batchId);
+                await diy.batches.close(chatId, batchId);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -192,7 +192,7 @@ export function useWorkItemBoard(chatId: string): {
     const restoreBatch = React.useCallback(
         async (batchId: string): Promise<boolean> => {
             try {
-                await diy2.batches.restore(chatId, batchId);
+                await diy.batches.restore(chatId, batchId);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -206,7 +206,7 @@ export function useWorkItemBoard(chatId: string): {
     const saveBatch = React.useCallback(
         async (input: BatchSaveInput): Promise<boolean> => {
             try {
-                await diy2.batches.upsert(chatId, input);
+                await diy.batches.upsert(chatId, input);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -220,7 +220,7 @@ export function useWorkItemBoard(chatId: string): {
     const annotate = React.useCallback(
         async (batchId: string, text: string): Promise<boolean> => {
             try {
-                await diy2.batches.annotate(chatId, batchId, text);
+                await diy.batches.annotate(chatId, batchId, text);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -234,7 +234,7 @@ export function useWorkItemBoard(chatId: string): {
     const resolveNote = React.useCallback(
         async (batchId: string, noteId: string): Promise<boolean> => {
             try {
-                await diy2.batches.resolveNote(chatId, batchId, noteId);
+                await diy.batches.resolveNote(chatId, batchId, noteId);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -248,7 +248,7 @@ export function useWorkItemBoard(chatId: string): {
     const removeNote = React.useCallback(
         async (batchId: string, noteId: string): Promise<boolean> => {
             try {
-                await diy2.batches.removeNote(chatId, batchId, noteId);
+                await diy.batches.removeNote(chatId, batchId, noteId);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -262,7 +262,7 @@ export function useWorkItemBoard(chatId: string): {
     const saveWorkItem = React.useCallback(
         async (workItemId: string, workitem: string): Promise<boolean> => {
             try {
-                await diy2.workItems.setWorkItem(chatId, workItemId, workitem);
+                await diy.workItems.setWorkItem(chatId, workItemId, workitem);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -276,7 +276,7 @@ export function useWorkItemBoard(chatId: string): {
     const removeWorkItem = React.useCallback(
         async (workItemId: string): Promise<boolean> => {
             try {
-                await diy2.workItems.remove(chatId, workItemId);
+                await diy.workItems.remove(chatId, workItemId);
                 load();
                 return true;
             } catch (cause: unknown) {

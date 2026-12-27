@@ -5,7 +5,7 @@
 
 ## 一句话
 
-`vars.docs` 从「docs 根下一级摘要」升级为**挂载目录树集合**：key = 挂载根目录 path，值 = 该目录递归的 md 元数据 `{ [相对路径]: { size, desc } }`。**默认只挂项目的 `docs` 目录**（动态：`<项目目录>/docs`），其余（kb 等）要显式挂（项目配置文件 `.diy/mounts.yaml` / CLI / RPC / UI 添加）；`vars.kb` 与 `diy2 facts brief/get/find` 查询退役，统一 `fd` / `rg` / `read`。
+`vars.docs` 从「docs 根下一级摘要」升级为**挂载目录树集合**：key = 挂载根目录 path，值 = 该目录递归的 md 元数据 `{ [相对路径]: { size, desc } }`。**默认只挂项目的 `docs` 目录**（动态：`<项目目录>/docs`），其余（kb 等）要显式挂（项目配置文件 `.diy/mounts.yaml` / CLI / RPC / UI 添加）；`vars.kb` 与 `diy facts brief/get/find` 查询退役，统一 `fd` / `rg` / `read`。
 
 ## 形状（示例）
 
@@ -52,7 +52,7 @@ mounts:
 
 ## 编辑入口（这次一起做）
 
-- **CLI**：`diy2 docs list`（当前项目挂载根 + 文档数）/ `diy2 docs add <path>` / `diy2 docs remove <path>`（读写 `.diy/mounts.yaml`）
+- **CLI**：`diy docs list`（当前项目挂载根 + 文档数）/ `diy docs add <path>` / `diy docs remove <path>`（读写 `.diy/mounts.yaml`）
   - 命令域用 `docs`，与上下文资源挂载（`vars.mounts` 的 `skill:名`）区分开
 - **RPC**：`docs.list({ projectId? })` / `docs.add({ projectId, path })` / `docs.remove({ projectId, path })`
 - **UI**：项目页（`项目信息` 详情区）加一块「文档挂载」：列当前挂载根（path / 文档数 / 默认或自定义），可添加 / 删除自定义目录
@@ -62,7 +62,7 @@ mounts:
 - `kbProvider` + `docsProvider` → 合成一个 `docsMountsProvider`
 - `vars.kb` 从 globals schema 删掉（整节缺席）
 - `vars.docs` schema 改为 `record<path, record<relpath, { size, desc }>>`
-- `diy2 facts brief|get|find|status` 命令退役（`apps/diy2/src/cli/facts.ts` 与命令注册删掉）
+- `diy facts brief|get|find|status` 命令退役（`apps/diy/src/cli/facts.ts` 与命令注册删掉）
 - `@diy-agent/kb` 保留写侧（write / check / index / move）；只读投影查询退役
 - 文案 / AGENTS.md 指引改：查文档与 kb 一律 `fd` / `rg` / `read`
 
@@ -77,6 +77,6 @@ mounts:
 1. 没配置 `.diy/mounts.yaml` 的项目：`vars.docs` 只有 `docs` 根（目录不存在则整节缺席）
 2. `.diy/mounts.yaml` 配了 `mounts: [.diy/knowledge]`：`vars.docs` 有 `docs` + `.diy/knowledge` 两个根，递归平铺全部 md，带 `size` 与 frontmatter `desc`；`vars.kb` 不再出现
 3. 加一条目录 → 下次请求 `vars.docs` 多一个根（增量只发那一条）
-4. `diy2 docs add/remove/list` 改配置并反映到 vars
+4. `diy docs add/remove/list` 改配置并反映到 vars
 5. 项目页「文档挂载」能加 / 删目录
-6. `diy2 facts brief` 已退役（未知命令）
+6. `diy facts brief` 已退役（未知命令）

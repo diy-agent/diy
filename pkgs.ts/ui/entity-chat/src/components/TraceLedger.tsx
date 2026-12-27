@@ -8,8 +8,8 @@
 // 与 dsh 的关系（照它学的那几点，不是照抄）：
 //   · **一行 = 一个可读步骤**，不是一条原始 span。dsh 的 `TrajectoryCellKind` 是
 //     `system / user / context / compacted / message / tool / subtool`；
-//     我们这边落成 `轮头 / 模型请求 / 工具 / 压缩`，因为 diy2 的一次模型调用本身就
-//     带着「system + 历史 + 本轮 + tools」四段的体量（`diy2.request.*`）。
+//     我们这边落成 `轮头 / 模型请求 / 工具 / 压缩`，因为 diy 的一次模型调用本身就
+//     带着「system + 历史 + 本轮 + tools」四段的体量（`diy.request.*`）。
 //   · **轮是分组单位**：人问的永远是「这一轮为什么这么大 / 为什么慢」，不是「第 37 条 span」。
 //   · **指标挨着行**：耗时、token、花费、首字。不然只是一份日志。
 //
@@ -50,7 +50,7 @@ import {
     TableRow,
 } from '@diy-agent/ui-shadcn';
 
-import { diy2 as client } from '../store';
+import { diy as client } from '../store';
 import { intentFromArgs, toolTargetFromArgs } from '@diy-agent/agent-ui-shadcn';
 import { reconcileSystem, shapeOfRawBody } from '../lib/raw-reconcile';
 import { yamlOfValue } from '../lib/raw-yaml';
@@ -139,7 +139,7 @@ export type RowKind = 'turn' | 'user' | 'request' | 'vision' | 'tool' | 'compact
 /**
  * 一条账本记录。
  *
- * `kind` 不直接等于 span 名：**一次 `diy2.llm.request` 就是人眼里的一行「模型请求」**，
+ * `kind` 不直接等于 span 名：**一次 `diy.llm.request` 就是人眼里的一行「模型请求」**，
  * 而不是「llm span + 它的 8 个属性」。把 span 翻译成人话是这一层的职责。
  */
 export interface LedgerRow {
@@ -169,14 +169,14 @@ export interface LedgerRow {
     /**
      * 相对**上一次模型请求**的增量摘要（u38）：`+2 条 · +685 B · system 未变 · 工具 未变`。
      *
-     * 只从 span 算（`diy2.request.*`）—— 不进 inspect、不等落盘，所以账本一渲染就有；
+     * 只从 span 算（`diy.request.*`）—— 不进 inspect、不等落盘，所以账本一渲染就有；
      * 点开后的全文差异看「差异」页签（请求原文的编辑器 diff，与账本同一份请求）。
      */
     deltaBadge?: string;
 }
 
 /**
- * 这次请求相对上一次变了什么（只用 span 上的 `diy2.request.*`）。
+ * 这次请求相对上一次变了什么（只用 span 上的 `diy.request.*`）。
  *
  * 字节 / 条数来自 span；system 靠 `system_hash`（内容关时也算真指纹，见 llm-content 的修正）；
  * 工具靠 `tools_bytes` + 名单。**判不出就写「未知」** —— 不说成「未变」。
@@ -185,11 +185,11 @@ export function deltaBadgeOf(previous: RecentSpan | undefined, current: RecentSp
     if (previous === undefined) {
         // 第一次请求：说它**带上了什么**（用户 2026-12-10：「第一行不能是空的」）
         const attrs = current.attrs ?? {};
-        const system = num(attrs['diy2.request.system_bytes']);
-        const chunks = num(attrs['diy2.request.system_chunks']);
-        const tools = num(attrs['diy2.request.tools_bytes']);
-        const toolsCount = num(attrs['diy2.request.tools_count']);
-        const count = num(attrs['diy2.request.messages_count']);
+        const system = num(attrs['diy.request.system_bytes']);
+        const chunks = num(attrs['diy.request.system_chunks']);
+        const tools = num(attrs['diy.request.tools_bytes']);
+        const toolsCount = num(attrs['diy.request.tools_count']);
+        const count = num(attrs['diy.request.messages_count']);
         const initial: string[] = [];
         if (system !== undefined) {
             initial.push(
@@ -204,20 +204,20 @@ export function deltaBadgeOf(previous: RecentSpan | undefined, current: RecentSp
     const a = previous.attrs ?? {};
     const b = current.attrs ?? {};
     const parts: string[] = [];
-    const countA = num(a['diy2.request.messages_count']);
-    const countB = num(b['diy2.request.messages_count']);
+    const countA = num(a['diy.request.messages_count']);
+    const countB = num(b['diy.request.messages_count']);
     if (countA !== undefined && countB !== undefined && countA !== countB) {
         const delta = countB - countA;
         parts.push(`${delta > 0 ? '+' : '−'}${String(Math.abs(delta))} 条`);
     }
-    const bytesA = num(a['diy2.request.messages_bytes']);
-    const bytesB = num(b['diy2.request.messages_bytes']);
+    const bytesA = num(a['diy.request.messages_bytes']);
+    const bytesB = num(b['diy.request.messages_bytes']);
     if (bytesA !== undefined && bytesB !== undefined && bytesA !== bytesB) {
         const delta = bytesB - bytesA;
         parts.push(`${delta > 0 ? '+' : '−'}${kb(Math.abs(delta))}`);
     }
-    const hashA = str(a['diy2.request.system_hash']);
-    const hashB = str(b['diy2.request.system_hash']);
+    const hashA = str(a['diy.request.system_hash']);
+    const hashB = str(b['diy.request.system_hash']);
     parts.push(
         hashA === undefined || hashB === undefined
             ? 'system 未知（无指纹）'
@@ -225,10 +225,10 @@ export function deltaBadgeOf(previous: RecentSpan | undefined, current: RecentSp
               ? 'system 未变'
               : 'system 变了',
     );
-    const toolsA = num(a['diy2.request.tools_bytes']);
-    const toolsB = num(b['diy2.request.tools_bytes']);
-    const namesA = str(a['diy2.request.tool_names']);
-    const namesB = str(b['diy2.request.tool_names']);
+    const toolsA = num(a['diy.request.tools_bytes']);
+    const toolsB = num(b['diy.request.tools_bytes']);
+    const namesA = str(a['diy.request.tool_names']);
+    const namesB = str(b['diy.request.tool_names']);
     if (toolsA !== undefined && toolsB !== undefined && namesA !== undefined && namesB !== undefined) {
         parts.push(toolsA === toolsB && namesA === namesB ? '工具 未变' : '工具 变了');
     }
@@ -245,22 +245,22 @@ export function requestRowOf(span: RecentSpan, requestIndex: number): LedgerRow 
     if (tokensIn !== undefined) metrics.push({ key: 'tok', text: `${String(tokensIn)}→${String(tokensOut ?? 0)}` });
     const cost = usd(attrs['gen_ai.usage.cost']);
     if (cost !== undefined) metrics.push({ key: 'cost', text: cost });
-    const ttfb = num(attrs['diy2.llm.ttfb_ms']);
+    const ttfb = num(attrs['diy.llm.ttfb_ms']);
     if (ttfb !== undefined) metrics.push({ key: 'ttfb', text: ms(ttfb) });
     // 四段体量：这是「这一轮为什么这么大」的唯一直接答案
-    const system = num(attrs['diy2.request.system_bytes']);
-    const tools = num(attrs['diy2.request.tools_bytes']);
-    const messages = num(attrs['diy2.request.messages_bytes']);
+    const system = num(attrs['diy.request.system_bytes']);
+    const tools = num(attrs['diy.request.tools_bytes']);
+    const messages = num(attrs['diy.request.messages_bytes']);
     if (system !== undefined) metrics.push({ key: 'sys', text: kb(system) });
     if (tools !== undefined) metrics.push({ key: 'tools', text: kb(tools) });
     if (messages !== undefined) metrics.push({ key: 'msgs', text: kb(messages) });
-    const count = num(attrs['diy2.request.messages_count']);
+    const count = num(attrs['diy.request.messages_count']);
     if (count !== undefined) metrics.push({ key: '条数', text: String(count) });
-    const finish = str(attrs['diy2.llm.finish_reason']);
+    const finish = str(attrs['diy.llm.finish_reason']);
     if (finish !== undefined) metrics.push({ key: '结束', text: finish });
     // 思考量（u103）：span 上只有字数没有正文（正文在对话条目流里）。
     // 先在行上把「这一步想了多少」说出来 —— 完整思考内容要等条目流接进执行视图。
-    const thinkChars = num(attrs['diy2.llm.reasoning_chars']);
+    const thinkChars = num(attrs['diy.llm.reasoning_chars']);
     if (thinkChars !== undefined && thinkChars > 0) metrics.push({ key: '思考', text: `${String(thinkChars)} 字` });
     return {
         kind: 'request',
@@ -281,7 +281,7 @@ function requestRowOfDb(
     span: RecentSpan | undefined,
     requestIndex: number | undefined,
 ): LedgerRow {
-    // 看图请求（vision）没有 `diy2.llm.request` span（它是 read_image 工具里的一次无历史子调用）：
+    // 看图请求（vision）没有 `diy.llm.request` span（它是 read_image 工具里的一次无历史子调用）：
     // span 缺的 token 两列从 DB 行补上 —— 不然表格的 tok 入/出 / 概览就只剩 `—`。
     const spanAttrs = span?.attrs ?? {};
     const attrs: Record<string, unknown> = {
@@ -297,19 +297,19 @@ function requestRowOfDb(
     metrics.push({ key: 'tok', text: `${String(request.inputTokens)}→${String(request.outputTokens)}` });
     const cost = usd(request.cost);
     if (cost !== undefined) metrics.push({ key: 'cost', text: cost });
-    const ttfb = num(attrs['diy2.llm.ttfb_ms']);
+    const ttfb = num(attrs['diy.llm.ttfb_ms']);
     if (ttfb !== undefined) metrics.push({ key: 'ttfb', text: ms(ttfb) });
-    const system = num(attrs['diy2.request.system_bytes']);
-    const tools = num(attrs['diy2.request.tools_bytes']);
-    const messages = num(attrs['diy2.request.messages_bytes']);
+    const system = num(attrs['diy.request.system_bytes']);
+    const tools = num(attrs['diy.request.tools_bytes']);
+    const messages = num(attrs['diy.request.messages_bytes']);
     if (system !== undefined) metrics.push({ key: 'sys', text: kb(system) });
     if (tools !== undefined) metrics.push({ key: 'tools', text: kb(tools) });
     if (messages !== undefined) metrics.push({ key: 'msgs', text: kb(messages) });
-    const count = num(attrs['diy2.request.messages_count']);
+    const count = num(attrs['diy.request.messages_count']);
     if (count !== undefined) metrics.push({ key: '条数', text: String(count) });
-    const finish = request.finishReason ?? str(attrs['diy2.llm.finish_reason']);
+    const finish = request.finishReason ?? str(attrs['diy.llm.finish_reason']);
     if (finish !== undefined) metrics.push({ key: '结束', text: finish });
-    const thinkChars = num(attrs['diy2.llm.reasoning_chars']);
+    const thinkChars = num(attrs['diy.llm.reasoning_chars']);
     if (thinkChars !== undefined && thinkChars > 0) metrics.push({ key: '思考', text: `${String(thinkChars)} 字` });
 
     const rawModel = request.modelKey ?? str(attrs['gen_ai.request.model']);
@@ -386,7 +386,7 @@ function cwdOf(args: unknown): string | undefined {
  */
 export function toolRowOf(span: RecentSpan): LedgerRow {
     const attrs = span.attrs ?? {};
-    const name = str(attrs['gen_ai.tool.name']) ?? span.name.replace('diy2.tool.', '');
+    const name = str(attrs['gen_ai.tool.name']) ?? span.name.replace('diy.tool.', '');
     const args = toolArgsOf(attrs);
     const intent = intentFromArgs(args);
     const target = toolTargetFromArgs(args);
@@ -422,22 +422,22 @@ export function toolRowOf(span: RecentSpan): LedgerRow {
  * 零信息却占了一行。真正发生了压缩（改了上下文）才是要醒目的事。
  */
 export function isNoopCompact(span: RecentSpan): boolean {
-    const outcome = str(span.attrs?.['diy2.compact.outcome']);
+    const outcome = str(span.attrs?.['diy.compact.outcome']);
     return outcome === 'skipped' || outcome === 'skipped-no-gain';
 }
 
 export function compactRowOf(span: RecentSpan): LedgerRow {
     const attrs = span.attrs ?? {};
-    const before = num(attrs['diy2.compact.before.entries']);
-    const after = num(attrs['diy2.compact.after.entries']);
-    const dropped = num(attrs['diy2.compact.dropped']);
-    const outcome = str(attrs['diy2.compact.outcome']);
+    const before = num(attrs['diy.compact.before.entries']);
+    const after = num(attrs['diy.compact.after.entries']);
+    const dropped = num(attrs['diy.compact.dropped']);
+    const outcome = str(attrs['diy.compact.outcome']);
     const metrics: { key: string; text: string }[] = [];
     if (before !== undefined && after !== undefined)
         metrics.push({ key: '条数', text: `${String(before)} → ${String(after)}` });
     else if (before !== undefined) metrics.push({ key: '压前', text: `${String(before)} 条` });
     if (dropped !== undefined) metrics.push({ key: '丢弃', text: `${String(dropped)} 条` });
-    if (attrs['diy2.compact.summarized'] === true) metrics.push({ key: '摘要', text: '有' });
+    if (attrs['diy.compact.summarized'] === true) metrics.push({ key: '摘要', text: '有' });
     if (outcome === 'cancelled') metrics.push({ key: '结果', text: '已取消' });
     return {
         kind: 'compact',
@@ -453,7 +453,7 @@ export function compactRowOf(span: RecentSpan): LedgerRow {
 /** 一轮的账本 */
 export interface LedgerTurn {
     turnId: string;
-    /** 这一轮的起点（`diy2.turn` 的开始时间）；缺 turn span 时退回最早一条 */
+    /** 这一轮的起点（`diy.turn` 的开始时间）；缺 turn span 时退回最早一条 */
     at: string;
     durationMs?: number;
     failed: boolean;
@@ -463,9 +463,9 @@ export interface LedgerTurn {
 /**
  * span 列表 → 按轮分组、按时间排序的账本。
  *
- * 排序规则：轮内按 `at` 升序（读运行过程要从上到下）。子 span 已经带 `diy2.turn.id`（u27），
+ * 排序规则：轮内按 `at` 升序（读运行过程要从上到下）。子 span 已经带 `diy.turn.id`（u27），
  * 所以分组是一次遍历，不需要「靠 parent_id 找根再回溯」。
- * `diy2.step` **不作为一行**：它是「一步」这个循环刻度，人读的价值不如它下面的请求/工具，
+ * `diy.step` **不作为一行**：它是「一步」这个循环刻度，人读的价值不如它下面的请求/工具，
  * 而它的耗时 = 其中最长那条（重复展示会让「这一轮多久」被算两遍）。
  */
 /**
@@ -511,9 +511,9 @@ function toolRowOfItem(item: ToolItemView): LedgerRow {
 }
 
 /**
- * 视觉看图请求（`diy2.vision.request` span）→ 一行。
+ * 视觉看图请求（`diy.vision.request` span）→ 一行。
  *
- * 2026-12-19 口径 A（外部 trace 拥有数据）：看图请求也有自己的 span（挂在 `diy2.tool.read_image` 下，
+ * 2026-12-19 口径 A（外部 trace 拥有数据）：看图请求也有自己的 span（挂在 `diy.tool.read_image` 下，
  * 带 model / tok / cost / 耗时 / 结束原因）—— 执行表也直接读它成行，不再依赖 DB 反向拼。
  */
 export function visionRowOf(span: RecentSpan): LedgerRow {
@@ -524,11 +524,11 @@ export function visionRowOf(span: RecentSpan): LedgerRow {
     if (tokensIn !== undefined) metrics.push({ key: 'tok', text: `${String(tokensIn)}→${String(tokensOut ?? 0)}` });
     const cost = usd(attrs['gen_ai.usage.cost']);
     if (cost !== undefined) metrics.push({ key: 'cost', text: cost });
-    const ttfb = num(attrs['diy2.llm.ttfb_ms']);
+    const ttfb = num(attrs['diy.llm.ttfb_ms']);
     if (ttfb !== undefined) metrics.push({ key: 'ttfb', text: ms(ttfb) });
-    const finish = str(attrs['diy2.llm.finish_reason']);
+    const finish = str(attrs['diy.llm.finish_reason']);
     if (finish !== undefined) metrics.push({ key: '结束', text: finish });
-    const model = str(attrs['gen_ai.request.model']) ?? str(attrs['diy2.llm.model']);
+    const model = str(attrs['gen_ai.request.model']) ?? str(attrs['diy.llm.model']);
     return {
         kind: 'vision',
         title: '看图请求',
@@ -549,7 +549,7 @@ export function buildLedger(
 ): LedgerTurn[] {
     const byTurn = new Map<string, RecentSpan[]>();
     for (const span of spans) {
-        const turnId = str(span.attrs?.['diy2.turn.id']);
+        const turnId = str(span.attrs?.['diy.turn.id']);
         if (turnId === undefined) continue; // rpc 等不属于任何一轮的，不进账本
         const list = byTurn.get(turnId);
         if (list === undefined) byTurn.set(turnId, [span]);
@@ -566,39 +566,39 @@ export function buildLedger(
     for (const turnId of turnIds) {
         const list = byTurn.get(turnId) ?? [];
         const dbRequests = [...(requestsByTurn.get(turnId) ?? [])].sort((a, b) => a.at - b.at || a.id - b.id);
-        const turnSpan = list.find((span) => span.name === 'diy2.turn');
+        const turnSpan = list.find((span) => span.name === 'diy.turn');
         const rows: LedgerRow[] = [];
         // 先排序再编号：`requests[i]` 的顺序必须和 `/api/traces/inspect` 一致（它也按发生顺序），
         // 否则「点第 2 次请求」会拿到第 1 次的 system。
         const ordered = [...list].sort((a, b) => compareInstant(a.at, b.at));
-        // **口径 A（2026-12-19）**：结构/请求行主读 span（含 `diy2.vision.request`）；
+        // **口径 A（2026-12-19）**：结构/请求行主读 span（含 `diy.vision.request`）；
         // 只有这一轮根本没任何请求 span（trace 轮转 / 盘被清 / 历史旧轮）才回退 DB 请求账。
         const hasRequestSpans = ordered.some(
-            (span) => span.name === 'diy2.llm.request' || span.name === 'diy2.vision.request',
+            (span) => span.name === 'diy.llm.request' || span.name === 'diy.vision.request',
         );
         const useDbRequests = !hasRequestSpans && dbRequests.length > 0;
         let requestIndex = 0;
         let previousRequest: RecentSpan | undefined;
         for (const span of ordered) {
-            if (span.name === 'diy2.llm.request') {
+            if (span.name === 'diy.llm.request') {
                 if (useDbRequests) continue;
                 const row = requestRowOf(span, ++requestIndex);
                 row.deltaBadge = deltaBadgeOf(previousRequest, span);
                 previousRequest = span;
                 rows.push(row);
-            } else if (span.name === 'diy2.vision.request') {
+            } else if (span.name === 'diy.vision.request') {
                 if (useDbRequests) continue;
                 rows.push(visionRowOf(span));
-            } else if (span.name.startsWith('diy2.tool.')) rows.push(toolRowOf(span));
-            else if (span.name === 'diy2.compact') {
+            } else if (span.name.startsWith('diy.tool.')) rows.push(toolRowOf(span));
+            else if (span.name === 'diy.compact') {
                 if (!isNoopCompact(span)) rows.push(compactRowOf(span));
             }
         }
         if (useDbRequests) {
             // 无 span 请求的旧轮：光靠 DB 请求账画整轮（tok / 花费 / 耗时 / 结束原因是 DB 真源）。
-            const llmSpans = ordered.filter((span) => span.name === 'diy2.llm.request');
+            const llmSpans = ordered.filter((span) => span.name === 'diy.llm.request');
             // 序号只给**主请求**（kind=main）：`vision`（看图）是辅助请求，不进模型请求序列 ——
-            // 既没有 `diy2.llm.request` span，也没有内容仓正文（seq 是主请求的 1..N）。
+            // 既没有 `diy.llm.request` span，也没有内容仓正文（seq 是主请求的 1..N）。
             // 以前拿 DB 行索引当序号，中间多一条 vision 就把后面全错位一位：
             // 最后一主请求变成「第 23 次」，inspect/内容仓只有 22 次 → 「trace 里没有…」。
             let mainIndex = 0;
@@ -618,7 +618,7 @@ export function buildLedger(
         // 按 `gen_ai.tool.call.id` 对齐，避免同一把工具画两次。
         const spanCalls = new Set(
             list
-                .filter((span) => span.name.startsWith('diy2.tool.'))
+                .filter((span) => span.name.startsWith('diy.tool.'))
                 .map((span) => str(span.attrs?.['gen_ai.tool.call.id']))
                 .filter((id): id is string => id !== undefined),
         );
@@ -1046,8 +1046,8 @@ function contentNoteOf(detail: InspectRequestView | undefined): string | undefin
     if (detail === undefined) return undefined;
     const hasContent = detail.messages.some((message) => message.content !== undefined && message.content !== '');
     if (hasContent) return undefined;
-    // 不再甩锅给 `DIY2_OTEL_CONTENT`（u99）：捕获是恒开的，正文在正文仓里；没有只能是「当时没这一份」
-    return '这一步没有正文：正文仓（`~/.diy2/content/`）里没有这一轮、会话日志也没存 —— 可能早于正文仓（##75，2026-12-12）上线，或已按保留期清掉。下面只有 80 字 preview，做不了逐行 diff。';
+    // 不再甩锅给 `DIY_OTEL_CONTENT`（u99）：捕获是恒开的，正文在正文仓里；没有只能是「当时没这一份」
+    return '这一步没有正文：正文仓（`~/.diy/content/`）里没有这一轮、会话日志也没存 —— 可能早于正文仓（##75，2026-12-12）上线，或已按保留期清掉。下面只有 80 字 preview，做不了逐行 diff。';
 }
 
 /** 「全量」主体：这次实际发出去的全部消息（正文用编辑器的样子铺开） */
@@ -1336,7 +1336,7 @@ export function RowDetail({
         if (pane === 'output') {
             // 只调工具的那一步确实没有文本：`finish_reason=tool-calls` 时`output.messages` 是空的。
             // 这时不说「没留下正文」（听起来像丢了），而是说它干了什么 —— 否则人会去查为什么空了。
-            const finish = str(row.attrs['diy2.llm.finish_reason']);
+            const finish = str(row.attrs['diy.llm.finish_reason']);
             return (
                 <TextBlock
                     text={str(row.attrs['gen_ai.output.messages'])}
@@ -1567,7 +1567,7 @@ export interface LedgerEntry {
     /**
      * 第几步（**这一轮里的第几次模型调用**，1 起）。
      *
-     * 为什么从行序推、不读属性：步号只落在 `diy2.step` 那根 span 上，而账本不展示 step 行
+     * 为什么从行序推、不读属性：步号只落在 `diy.step` 那根 span 上，而账本不展示 step 行
      * （它只是循环刻度）。一次「步」= 一次模型请求 + 它引发的工具调用 —— 正好是行序里
      * 「请求出现就 +1」的语义，不需要额外的 join。
      */
@@ -1672,9 +1672,9 @@ function sortValueOf(entry: LedgerEntry, key: LedgerSortKey): number | null {
     if (key === 'input') return num(attrs['gen_ai.usage.input_tokens']) ?? null;
     if (key === 'output') return num(attrs['gen_ai.usage.output_tokens']) ?? null;
     if (key === 'cost') return num(attrs['gen_ai.usage.cost']) ?? null;
-    if (key === 'ttfb') return num(attrs['diy2.llm.ttfb_ms']) ?? null;
+    if (key === 'ttfb') return num(attrs['diy.llm.ttfb_ms']) ?? null;
     // 体量 = 三段之和：只按 messages 排会漏掉「工具定义突然变大」这种膨胀（真机上 tools 有 32KB）
-    const parts = ['diy2.request.system_bytes', 'diy2.request.tools_bytes', 'diy2.request.messages_bytes']
+    const parts = ['diy.request.system_bytes', 'diy.request.tools_bytes', 'diy.request.messages_bytes']
         .map((name) => num(attrs[name]))
         .filter((value): value is number => value !== undefined);
     return parts.length === 0 ? null : parts.reduce((sum, value) => sum + value, 0);
@@ -1932,7 +1932,7 @@ export function columnTextOf(entry: LedgerEntry, columnId: string): string {
     const time = row.at.length >= 19 ? row.at.slice(11, 19) : row.at;
     const tokensIn = num(row.attrs['gen_ai.usage.input_tokens']);
     const tokensOut = num(row.attrs['gen_ai.usage.output_tokens']);
-    const bytes = ['diy2.request.system_bytes', 'diy2.request.tools_bytes', 'diy2.request.messages_bytes']
+    const bytes = ['diy.request.system_bytes', 'diy.request.tools_bytes', 'diy.request.messages_bytes']
         .map((name) => num(row.attrs[name]))
         .filter((value): value is number => value !== undefined);
     if (columnId === 'type') {
@@ -2101,7 +2101,7 @@ export function LedgerCells({
 }): React.JSX.Element {
     const row = entry.row;
     const metricOf = (key: string): string | undefined => row.metrics.find((metric) => metric.key === key)?.text;
-    const bytes = ['diy2.request.system_bytes', 'diy2.request.tools_bytes', 'diy2.request.messages_bytes']
+    const bytes = ['diy.request.system_bytes', 'diy.request.tools_bytes', 'diy.request.messages_bytes']
         .map((name) => num(row.attrs[name]))
         .filter((value): value is number => value !== undefined);
     const time = row.at.length >= 19 ? row.at.slice(11, 19) : row.at;
@@ -2323,7 +2323,7 @@ export function TraceLedger({
                 const chatSpans = (body.spans ?? []).filter(
                     (span) =>
                         str(span.attrs?.['gen_ai.conversation.id']) === chatId ||
-                        str(span.attrs?.['diy2.room.id']) === chatId,
+                        str(span.attrs?.['diy.room.id']) === chatId,
                 );
                 // **合并不覆盖**：快照在飞的那会儿，推送可能已经到了 —— 直接 `setSpans(快照)`
                 // 会把那几条涃掉，界面上表现为「一闪就没了」。按 `seq` 去重、保新。
@@ -2371,7 +2371,7 @@ export function TraceLedger({
             const span = event.span as RecentSpan;
             setSpans((current) => mergeSpans([span], current));
             // 请求 span 结束 / 整轮收尾时，DB 的请求账可能刚写完：稍等一拍刷新（防与落库抢先后）
-            if (span.name === 'diy2.llm.request' || span.name === 'diy2.turn') {
+            if (span.name === 'diy.llm.request' || span.name === 'diy.turn') {
                 if (refreshTimer !== undefined) clearTimeout(refreshTimer);
                 refreshTimer = setTimeout(() => {
                     void loadRequests();

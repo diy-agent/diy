@@ -65,4 +65,4 @@
 
 - `./sha.sh check all` → 0 违规（tsc / oxlint / 护栏）。
 - `entity-runtime`：`tests/tools.test.ts` 16 passed；`tests/context-scenarios.test.ts` 13 passed；`tests/session.test.ts` 46 passed（含新用例）。
-- `apps/diy2`：`tests/context-chaos.test.ts` 2 passed。
+- `apps/diy`：`tests/context-chaos.test.ts` 2 passed。

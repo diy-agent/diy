@@ -23,7 +23,7 @@
 // 块的内容永远是**生成物**：`check-docs` 会重算一次比对，对不上就报「数字过期，跑 --update」。
 // 快捷键：块写一行 `<!-- stats:tasks -->` 就够，生成时会补表；不知道有哪些名字时 `--list`。
 //
-// 库：`--db <path>` 或 `$DIY2_DB`，缺省 `~/.diy2/diy2.db`。**只读**打开，不写库。
+// 库：`--db <path>` 或 `$DIY_DB`，缺省 `~/.diy/diy.db`。**只读**打开，不写库。
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -105,8 +105,8 @@ export const QUERIES = {
 function dbPath(argv) {
     const index = argv.indexOf('--db');
     if (index !== -1 && argv[index + 1] !== undefined) return argv[index + 1];
-    if (process.env['DIY2_DB'] !== undefined && process.env['DIY2_DB'] !== '') return process.env['DIY2_DB'];
-    return join(homedir(), '.diy2', 'diy2.db');
+    if (process.env['DIY_DB'] !== undefined && process.env['DIY_DB'] !== '') return process.env['DIY_DB'];
+    return join(homedir(), '.diy', 'diy.db');
 }
 
 /** 只读打开（node:sqlite 内置，Node ≥ 22.5；本仓锁 24.x） */
@@ -219,7 +219,7 @@ async function main() {
 
     const path = dbPath(argv);
     if (!existsSync(path)) {
-        console.error(`库不存在：${path}（--db / $DIY2_DB 指定）`);
+        console.error(`库不存在：${path}（--db / $DIY_DB 指定）`);
         process.exitCode = 2;
         return;
     }

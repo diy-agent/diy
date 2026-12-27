@@ -133,12 +133,12 @@ describe('identity 节（u28：从 system 顶层搬回 vars.identity，人物名
     });
 });
 
-describe('模版节 guard（u28 找回；rules 按 u21 分流进 ~/AGENTS.md，diy2 不再投）', () => {
+describe('模版节 guard（u28 找回；rules 按 u21 分流进 ~/AGENTS.md，diy 不再投）', () => {
     it('vars 里有 guard 正文；rules 不单投（provider 在 @diy-agent/tools）', async () => {
         const text = buildChatSystemContext({ cwd: tmp() });
         expect(varsDocOf(text)).toHaveProperty('guard');
         expect(JSON.stringify(varsDocOf(text))).toContain('"guard":"');
-        expect(text).toContain('生产实例（数据根 ~/.diy2）等于宿主，绝不可杀');
+        expect(text).toContain('生产实例（数据根 ~/.diy）等于宿主，绝不可杀');
         expect(text).not.toContain('"rules":');
     });
 });

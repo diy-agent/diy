@@ -14,7 +14,7 @@
 | 轮内水位 | `pkgs.ts/agent/agent/src/context-guard.ts` | 超线时把本轮请求里最早的 tool 输出换成 marker（只影响本次请求） |
 | 摘要输入 | `compaction.ts::createSummaryCompactor` | `droppedText = removedEntries.map(e => JSON.stringify(e.message.content)).join('\n')`，>60k 字就取前 20k + 后 40k |
 
-## 本机实测（~/.diy2/diy2.db，只读）
+## 本机实测（~/.diy2/diy.db，只读）
 
 任务 #131 的 bot（`01a27ce3-3e81-72e5-99a8-423fa152a895`）会话日志：
 
@@ -45,8 +45,8 @@
 
 ## 实测（lab 上跑 prod 数据副本，2026-12-18）
 
-- **实验环境**：prod `~/.diy2/diy2.db` 用 `VACUUM INTO` 拷到 `run/diy2/lab/diy2.db`（657 MB），
-  lab 实例（本 PR 源码，`./sha.sh lab --app diy2 -p 0`，端口 54015）。
+- **实验环境**：prod `~/.diy2/diy.db` 用 `VACUUM INTO` 拷到 `run/diy/lab/diy.db`（657 MB），
+  lab 实例（本 PR 源码，`./sha.sh lab --app diy -p 0`，端口 54015）。
 - **对象**：今天创建的任务 #134「会话上下文增强」（`01a28790-9416-72f5-b170-02456797cd49`），
   压缩前 400 条 / 597,377 字符 / 178,682 tokens（估算）、6 轮，模型 `gh@commandcode/deepseek/deepseek-v4.1-flash`（峰价 2×）。
 - **压缩**：`chat.compact { keepTurns: 0, summarize: false }`（无摘要）→

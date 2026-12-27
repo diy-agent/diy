@@ -115,7 +115,7 @@ jobs:
         shell: bash
         run: bash sha.sh sync-deps
 
-      # 能力包 dist + apps/diy2 的 build/prod/{server,web,cli}（electron-builder 的 extraResources 源）
+      # 能力包 dist + apps/diy 的 build/prod/{server,web,cli}（electron-builder 的 extraResources 源）
       - name: 构建生产产物
         shell: bash
         run: bash sha.sh build prod

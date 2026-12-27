@@ -59,5 +59,5 @@ WS 绑定（`aguiWsApi`）新增一个 unary 方法 **`agui.capabilities`**（`{
 
 - **版本**：`protocolVersion` = 1.0（与 AG-UI 对齐）；`extensionsVersion` 是**本目录**的版本，承诺**只加不删**（字段/枚举加值不升；删/改语义必须升它并在 `notes` 写明）。
 - **全绑定统一**：声明是 `aguiWsApi` 这一份绑定的全局能力（不含宿主自定义扩展）；SSE 出口（`POST /agui`）**没有**挂这个 unary——它是 HTTP 单端点，宿主要用可自行加文档/端点。
-- **当前只挂在 agent-demo 的 `/agui-ws`**（diy2 主服务未挂 AG-UI 面，见盘点表）。
+- **当前只挂在 agent-demo 的 `/agui-ws`**（diy 主服务未挂 AG-UI 面，见盘点表）。
 - 文件：`pkgs.ts/agent/agui-compat/src/capabilities.ts`（骨架 + 自检表）、`src/ws.ts`（方法）、`tests/capabilities.test.ts`。

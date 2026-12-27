@@ -69,8 +69,8 @@ describe('AskGate', () => {
         });
 
         expect(request.questions[0]?.kind).toBe('form');
-        h.gate.answer(request.askId, { answers: [{ id: 'q1', fields: { title: 'diy2 发版' } }] });
-        expect(h.settled[0]?.result.answer).toEqual({ answers: [{ id: 'q1', fields: { title: 'diy2 发版' } }] });
+        h.gate.answer(request.askId, { answers: [{ id: 'q1', fields: { title: 'diy 发版' } }] });
+        expect(h.settled[0]?.result.answer).toEqual({ answers: [{ id: 'q1', fields: { title: 'diy 发版' } }] });
     });
 
     it('未知 askId：返回 false，不影响已有提问', async () => {
@@ -247,7 +247,7 @@ describe('AskGate', () => {
                 {
                     id: 'env',
                     question: '环境变量口径怎么定？',
-                    options: [{ value: 'keep', label: 'B. 全套 DIY2_* 前缀' }],
+                    options: [{ value: 'keep', label: 'B. 全套 DIY_* 前缀' }],
                 },
                 {
                     id: 'topo',

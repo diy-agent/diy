@@ -40,8 +40,8 @@ const BUILTIN = new Set([...builtinModules, ...builtinModules.map((m) => "node:"
 
 /** 入口：renderer 的根文件（页面从这里开始渲染） */
 const ENTRIES = [
-    // 2026-12-14（#73）：diy-app（Electron renderer）已删，入口换成 diy2 的前端。
-    "apps/diy2/src/main.tsx",
+    // 2026-12-14（#73）：diy-app（Electron renderer）已删，入口换成 diy 的前端。
+    "apps/diy/src/main.tsx",
     "pkgs.ts/ui/bot-config/src/renderer.ts",
 ];
 
@@ -160,7 +160,7 @@ if (arg === "--self-test") {
     // 注入事故链：把一个 renderer 可达的转发层改成 barrel 引用，断言脚本能抓到
     // 2026-12-14（#73）：diy-app 已删，旧事故形态（shared/run-view → jobs barrel）没等价物，
     // 探针继续指向一个真实 renderer 入口；不含 `./run-status` 引用时 self-test 会自行跳过。
-    const probe = join(ROOT, "apps/diy2/src/main.tsx");
+    const probe = join(ROOT, "apps/diy/src/main.tsx");
     if (!isFile(probe)) { console.error("self-test 跳过：探针文件不存在"); process.exit(0); }
     const { writeFileSync } = await import("node:fs");
     const original = readFileSync(probe, "utf-8");

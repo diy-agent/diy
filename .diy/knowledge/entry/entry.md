@@ -8,12 +8,12 @@ updated: 2026-12-20
 **先问「操作谁的数据、谁看 UI」**：
 
 - 真实生产数据（`~/.diy`）→ 只读走 `run_code` 的 `api.*` / `diy` 运维命令；不改数据根、不杀进程，重启留给用户。
-- worktree 开发 / 实验 → `./sha.sh lab --app diy2`（隔离数据根 `run/diy2/lab`）；示例数据用 `./sha.sh seed`。
+- worktree 开发 / 实验 → `./sha.sh lab --app diy`（隔离数据根 `run/diy/lab`）；示例数据用 `./sha.sh seed`。
 - 「某能力怎么调」→ `apiHelp()`（RPC 全量签名，唯一真源）或 `diy --help`（运维面）。
 
 ## entry
 
-现行入口：`diy`（统一命令：`diy app` 起 Electron 窗口 · `diy web` 起服务 · 运维子命令 list / stop / port / home / web / migrate-home / runs / usage / sessions / traces / ops / service）· `./sha.sh lab --app diy2`（开发实例）· `run_code` 的 `api.*`（功能主面）。**旧命令名 `diy2` 已退休（2026-12-24，统一 `diy`）；diy1 旧客户端 `./diy.sh` 已删（#73，2026-12）**——以它们为口径的文档一律过期。
+现行入口：`diy`（统一命令：`diy app` 起 Electron 窗口 · `diy web` 起服务 · 运维子命令 list / stop / port / home / web / migrate-home / runs / usage / sessions / traces / ops / service）· `./sha.sh lab --app diy`（开发实例）· `run_code` 的 `api.*`（功能主面）。**命令名已统一 `diy`（2026-12-24）；diy1 旧客户端 `./diy.sh` 已删（#73，2026-12）**——以它们为口径的文档一律过期。
 
 ## prod
 
@@ -21,7 +21,7 @@ updated: 2026-12-20
 
 ## dev
 
-`./sha.sh lab --app diy2`（= `apps/diy2/sha.sh dev`）：单端口、无 Electron，浏览器开 `app.port`；数据根 `run/diy2/lab`（本 worktree 内，`.gitignore` 排除）；`./sha.sh sync` 建数据根并投影真配置。
+`./sha.sh lab --app diy`（= `apps/diy/sha.sh dev`）：单端口、无 Electron，浏览器开 `app.port`；数据根 `run/diy/lab`（本 worktree 内，`.gitignore` 排除）；`./sha.sh sync` 建数据根并投影真配置。
 
 ## data-root
 

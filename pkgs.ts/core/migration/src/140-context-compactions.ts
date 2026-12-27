@@ -14,7 +14,7 @@ import type { Migration } from './types.js';
  * 与 `agent_turn_requests`（117）同一条路数：每发生一次写一行、带归属列，按 bot / 会话
  * 直接聚合，不依赖 OTel trace（trace 有保留期）。
  *   · `context_id`：被这次压缩**关闭的上下文段**的标识。批 12 的 `agent_thread_contexts`
- *     还没落地，现阶段由压缩侧代发（`ctx-…`）；它同时进 span（`diy2.compact.context_id`）
+ *     还没落地，现阶段由压缩侧代发（`ctx-…`）；它同时进 span（`diy.compact.context_id`）
  *     与结算行，两边用同一个值对号。批 12 落地后这张表就是上下文段的**结算行**，
  *     按 `context_id` 挂到 `agent_thread_contexts` 上。
  *   · `position`：`retained_from_seq` / `turn_from` / `turn_to`（见 `CompactPosition`）。

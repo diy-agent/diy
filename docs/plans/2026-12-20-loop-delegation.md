@@ -26,7 +26,7 @@
 
 1. **armed 的 Loop 模式没生效 → 普通轮撞 200 步上限（#150）**
    - turn 2 首条 session message 的 `vars.loop` 是 `mode: loop` / `enabled: false`；chat_entries 无 loop notice；跑 200 步 → `max-steps`（`pkgs.ts/agent/agent/src/agent.ts:247` 的 `DEFAULT_MAX_STEPS=200`），notice「这一轮撞到步数上限（200 步）先停下」。
-   - 根因：人「回答提问」走 `asks.answer → gate.answer → settleAsk → this.say()`（`pkgs.ts/agent/entity-runtime/src/bot-runtime.ts:1568`），不经过 `chat.chat` 的 loop 分支（`apps/diy2/server/app.ts:2707`）→ 没起循环轮。
+   - 根因：人「回答提问」走 `asks.answer → gate.answer → settleAsk → this.say()`（`pkgs.ts/agent/entity-runtime/src/bot-runtime.ts:1568`），不经过 `chat.chat` 的 loop 分支（`apps/diy/server/app.ts:2707`）→ 没起循环轮。
    - 同样形态（`mode: loop` + `enabled: false`）的会话：#51 / #100 / #106 / #127 / #139 / #144 / #150（查 `agent_session_messages.search_text LIKE '%mode: loop%' AND '%enabled: false%'`，2026-12-20 20:25 时点）。
    - 已记账：u45（批 18）。
 2. **起循环入口只有 `chat.chat`（人的入口）**

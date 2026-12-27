@@ -2,7 +2,7 @@
 //
 // 为什么必须用副本：迁移是就地改结构的（重建表、改名留档、写回会话文件）。跑在真库上，
 // 一旦中途炸掉就是「生产数据半迁完」。所以这个脚本只做三件事：
-//   1. 把 `<源数据根>` 里的 `diy2.db` + `sessions/` 克隆到临时目录（macOS 用 APFS 克隆，
+//   1. 把 `<源数据根>` 里的 `diy.db` + `sessions/` 克隆到临时目录（macOS 用 APFS 克隆，
 //      几乎不占空间也不花时间；别的系统退化成普通拷贝）；
 //   2. 在**副本**上 `openStore()` —— 迁移、自检、文件搬家的全部逻辑都在这一句里；
 //   3. 打印每一步的结果 + 迁移前后的行数对比，然后核对源库没被碰过（哈希不变）。
@@ -52,12 +52,12 @@ interface Args {
 }
 
 function parseArgs(argv: readonly string[]): Args {
-    let db = join(homedir(), '.diy', 'diy2.db');
+    let db = join(homedir(), '.diy', 'diy.db');
     let label = 'prod';
     let keep = false;
     for (let i = 0; i < argv.length; i += 1) {
         const arg = argv[i];
-        if (arg === '--home') db = join(String(argv[++i]), 'diy2.db');
+        if (arg === '--home') db = join(String(argv[++i]), 'diy.db');
         else if (arg === '--db') db = resolve(String(argv[++i]));
         else if (arg === '--label') label = String(argv[++i]);
         else if (arg === '--keep') keep = true;
@@ -121,8 +121,8 @@ async function main(): Promise<void> {
     if (!existsSync(args.db)) throw new Error(`找不到库：${args.db}`);
 
     const sourceRoot = resolve(args.db, '..');
-    const work = mkdtempSync(join(tmpdir(), 'diy2-verify-migration-'));
-    const copyDb = join(work, 'diy2.db');
+    const work = mkdtempSync(join(tmpdir(), 'diy-verify-migration-'));
+    const copyDb = join(work, 'diy.db');
 
     const before = fingerprint(args.db);
     // APFS 克隆：`cp -c` 只在同一卷上有效，失败就退回普通拷贝（慢但一样对）

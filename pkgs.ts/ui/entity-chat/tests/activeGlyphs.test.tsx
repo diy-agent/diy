@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import type { Chat } from '../src/model';
-import { bootstrapStore, isRunningSession, setDiy2Client } from '../src/store';
+import { bootstrapStore, isRunningSession, setDiyClient } from '../src/store';
 
 import { ActiveJobsGlyph, ActiveSessionsGlyph } from '../src/components/ActiveGlyphs';
 
@@ -48,7 +48,7 @@ describe('标题栏活动指示器', () => {
 }),
         ];
         let listener: ((frame: never) => void) | undefined;
-        setDiy2Client({
+        setDiyClient({
             chat: { list: async () => chats, bots: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             subscribeActivity: (onFrame: (frame: never) => void) => {

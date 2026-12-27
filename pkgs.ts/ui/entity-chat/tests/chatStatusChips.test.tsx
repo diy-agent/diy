@@ -9,7 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Chat } from '../src/model';
-import { actions, setDiy2Client } from '../src/store';
+import { actions, setDiyClient } from '../src/store';
 
 import { ChatStatusChips } from '../src/components/ChatStatusChips';
 
@@ -47,7 +47,7 @@ const flush = async (): Promise<void> => {
 };
 
 beforeEach(async () => {
-    setDiy2Client({
+    setDiyClient({
         chat: {
             list: async () => [
                 // 甲：2 个席位在跑（房间数应只算 1）+ 1 个提问

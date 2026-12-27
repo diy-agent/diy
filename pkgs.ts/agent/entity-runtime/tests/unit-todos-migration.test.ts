@@ -20,8 +20,8 @@ let dir = '';
 let db: DatabaseSync;
 
 beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'diy2-unit-todos-'));
-    db = new DatabaseSync(join(dir, 'diy2.db'));
+    dir = mkdtempSync(join(tmpdir(), 'diy-unit-todos-'));
+    db = new DatabaseSync(join(dir, 'diy.db'));
     db.exec(`
         CREATE TABLE task_units (
             task_id TEXT NOT NULL,

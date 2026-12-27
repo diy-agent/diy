@@ -357,7 +357,7 @@ export interface ChatViewComposerProps {
     extras?: React.ReactNode;
     above?: React.ReactNode;
     /**
-     * 输入框底栏第一位那颗「对话模式」chip（diy2：Loop/普通 状态切换）。
+     * 输入框底栏第一位那颗「对话模式」chip（diy：Loop/普通 状态切换）。
      * 2026-12-19 用户裁：工作方式（skill/自定义规范）选项已清掉，loop 是房间状态不是指令；
      * 共享包不持有域状态，由宿主经这个槽位注入（缺省不显示）。
      */
@@ -381,7 +381,7 @@ export interface ChatViewComposerProps {
     placeholder: string;
     send(text: string, attachments?: readonly AgentAttachmentRef[]): Promise<void>;
     cancel(): void;
-    /** 输入草稿变化时上报当前 @ 了谁（宿主接线到 diy2 composerMentions） */
+    /** 输入草稿变化时上报当前 @ 了谁（宿主接线到 diy composerMentions） */
     reportMentions?: (text: string) => void;
     /**
      * 任务提及 chip 的导航动作（`taskId` = 任务 chat id）—— 偏移：host 用 store 导航。

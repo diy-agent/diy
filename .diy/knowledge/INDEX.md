@@ -12,9 +12,9 @@
 ## chat/
 
 - `a2ui.md` — A2UI 1.0 聊天吐 UI：a2ui 围栏怎么写 · 18 组件速查 · 绑定与避坑 · 发前校验（8 节 · 2026-12-22）
-- `entities.md` — diy2 的存储分层：身份由域表回答 / tasks·projects 真源 / 插件数据归插件；编号与 id 规则（8 节 · 2026-12-16）
+- `entities.md` — diy 的存储分层：身份由域表回答 / tasks·projects 真源 / 插件数据归插件；编号与 id 规则（8 节 · 2026-12-16）
 - `state.md` — 五个状态机各自的真源：投递 / 轮 / 相位 / 生命周期 / 提问 / 结局，谁权威、谁兜底、读端只走哪一条（4 节 · 2026-12-12）
-- `transport.md` — diy2 的传输面：命令与事件都走 /rpc（WebSocket），HTTP 只剩 /api/info 与静态；不投 chat.recent（6 节 · 2026-12-23）
+- `transport.md` — diy 的传输面：命令与事件都走 /rpc（WebSocket），HTTP 只剩 /api/info 与静态；不投 chat.recent（6 节 · 2026-12-23）
 
 ## data/
 

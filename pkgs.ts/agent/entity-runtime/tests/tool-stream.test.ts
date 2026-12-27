@@ -70,7 +70,7 @@ describe('createToolChunkStreamer', () => {
     });
 
     it('buildChatTools 接了 onToolOutputChunk：bash 输出块带内容送到回调（含 ANSI 原样）', async () => {
-        const dir = await mkdtemp(join(tmpdir(), 'diy2-tool-stream-'));
+        const dir = await mkdtemp(join(tmpdir(), 'diy-tool-stream-'));
         try {
             const chunks: Array<{ tool: string; toolCallId?: string; chunk: string }> = [];
             const tools = buildChatTools({

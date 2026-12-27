@@ -11,7 +11,7 @@ entity-chat（宿主，端口）                    @diy-agent/a2ui（实现，�
                                                   A2uiRichView（富组件）+ A2uiChart（Chart·Sparkline·Heatmap）
                                                   MermaidBlock / styles.css
         ▲                                                ▲
-        └────────── apps/diy2/src/a2ui-extensions.tsx ───┘
+        └────────── apps/diy/src/a2ui-extensions.tsx ───┘
                      （组合根接线；main.tsx 第一帧前 import 一次）
 ```
 
@@ -19,7 +19,7 @@ entity-chat（宿主，端口）                    @diy-agent/a2ui（实现，�
   已不依赖 `@a2ui/*` / `recharts` / `mermaid`。
 - **本包不认识宿主**：不 import `@diy-agent/*`；对外只有 `FenceProps`（`code` / `language` /
   `fallback` / `onAction`）形状的组件。
-- **接线在 app**：`apps/diy2/src/a2ui-extensions.tsx` 注册 `a2ui` / `a2ui-json` / `a2ui-express` /
+- **接线在 app**：`apps/diy/src/a2ui-extensions.tsx` 注册 `a2ui` / `a2ui-json` / `a2ui-express` /
   `mermaid` 四个围栏。
 
 ## 协议 / 库
@@ -33,7 +33,7 @@ entity-chat（宿主，端口）                    @diy-agent/a2ui（实现，�
   `Sparkline`、`Heatmap`，底层 Recharts 3。
 - 图形：`mermaid` 围栏 → `MermaidBlock`（lazy `import('mermaid')`、`securityLevel: 'strict'`）——
   流程图 / 结构图 / 时序图 / 脑图走普通 Markdown，不走 A2UI。
-- 样式：`styles.css`（`.a2ui-scope` 把 `--a2ui-*` 色板对齐 diy2 主题 + `color-scheme` 跟 `html.dark`）；
+- 样式：`styles.css`（`.a2ui-scope` 把 `--a2ui-*` 色板对齐 diy 主题 + `color-scheme` 跟 `html.dark`）；
   app 的 `index.css` 负责 `@import '@diy-agent/a2ui/styles.css'` 与 `@source`。
 
 ## 测试

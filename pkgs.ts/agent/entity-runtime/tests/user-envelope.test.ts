@@ -2,7 +2,7 @@
 //
 // 判据一律取在**模型真正收到的 prompt** 上（`MockLanguageModelV3` 的 `doStreamCalls[i].prompt`），
 // 不是内部函数 —— 与 diy-app 那边同一把尺（`apps/diy-app/tests/core/envelope-v2.test.ts`
-// 是它们的字节级 golden，本文件是 diy2 侧的等价断言）。
+// 是它们的字节级 golden，本文件是 diy 侧的等价断言）。
 //
 // 锁四件事：
 //   a1 · 每条 user 消息都是**合法 JSON**，键序固定 vars → notify → chat
@@ -345,7 +345,7 @@ describe('a2：改一条能被 provider 投影出来的值，下一个 step 的�
 
 describe('老条目（信封之前）读时升级成信封（u222 c1）', () => {
     /*
-     * `~/.diy2/sessions` 实测：69 个文件 / 20956 条条目里 20690 条没有 `envelope`
+     * `~/.diy/sessions` 实测：69 个文件 / 20956 条条目里 20690 条没有 `envelope`
      *（其中 996 条 `role: user`）。这里钉的是**载入时**那条升级规则本身：
      * 折叠标记与错误串归 notify，其余归 chat 且 `from` 诚实写 `system:legacy`
      *（当年没存发言人，猜成人类说的比裸文本更误导）。

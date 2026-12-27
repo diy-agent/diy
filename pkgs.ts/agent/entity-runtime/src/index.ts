@@ -118,7 +118,7 @@ export type {
 } from './tool-host';
 
 // 工具包已切到 @diy-agent/chat-tools（通用工具）+ @diy-agent/work-tools（域工具）（2026-12-20 审计 ①②）：
-// 核心**不**依赖它们、也不再 re-export 实现 —— 装配方（apps/diy2）从两个包拿 buildChatTools / buildWorkTools，
+// 核心**不**依赖它们、也不再 re-export 实现 —— 装配方（apps/diy）从两个包拿 buildChatTools / buildWorkTools，
 // 工具宿主契约（通用部分）在 @diy-agent/agent-tools-contracts；域端口与域扩展 ChatToolsOptions 在 ./tool-host。
 export { createJobRegistry } from './jobs';
 export { verifyDatabase } from './verify-migrations';

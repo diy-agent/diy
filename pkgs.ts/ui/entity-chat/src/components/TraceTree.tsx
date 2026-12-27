@@ -12,8 +12,8 @@
 //   · 表头 / 单元格 / 详情抽屉**与「执行」共用同一份**（`COLUMNS` / `LedgerCells` / `RowDetail`）——
 //     列的口径（时刻 / 轮 / 步 / 类型 / 内容 / tok / 轮耗时 / 耗时 / 花费 / 首字 / 体量）不会两页各说一套；
 //   · 行按 trace 的**原始父子关系**组织（`parent_id` → 子 span），不提供排序（原顺序）：
-//     `diy2.turn` → `diy2.step` → `diy2.llm.request` / `diy2.tool.<名>`，以及
-//     `diy2.tool.read_image` 下嵌套的 `diy2.vision.request`（视觉看图模型请求）；
+//     `diy.turn` → `diy.step` → `diy.llm.request` / `diy.tool.<名>`，以及
+//     `diy.tool.read_image` 下嵌套的 `diy.vision.request`（视觉看图模型请求）；
 //   · 点一行开右侧抽屉看详情（`RowDetail`：概览 / 分节 / 差异 / 全量 / 体量 / 输出 / 入参 / 结果）。
 //
 // 数据源与执行同一份：`/api/traces/recent?chat=<chatId>`（内存环 + 落盘兜底），按 `trace_id`
@@ -24,7 +24,7 @@ import * as React from 'react';
 import { compareInstant, localISOString } from '@diy-agent/time';
 import { Button, Table, TableBody, TableRow } from '@diy-agent/ui-shadcn';
 
-import { diy2 as client } from '../store';
+import { diy as client } from '../store';
 import {
     compactColumnWidths,
     compactRowOf,
@@ -53,14 +53,14 @@ export interface SpanNode {
     children: SpanNode[];
 }
 
-/** 一棵树 = 一条 trace（一轮一条 `diy2.turn`） */
+/** 一棵树 = 一条 trace（一轮一条 `diy.turn`） */
 export interface TraceTreeGroup {
     traceId: string;
-    /** 这一轮的 id（`diy2.turn.id`，从任一带该属性的 span 取） */
+    /** 这一轮的 id（`diy.turn.id`，从任一带该属性的 span 取） */
     turnId?: string;
     /** 这棵树里最早的 span 时刻（毫秒） */
     at: number;
-    /** 树根（正常只有 `diy2.turn` 一个；环截断 / 缺父 span 时可能是多条） */
+    /** 树根（正常只有 `diy.turn` 一个；环截断 / 缺父 span 时可能是多条） */
     roots: SpanNode[];
     spanCount: number;
 }
@@ -127,7 +127,7 @@ export function buildTraceForest(spans: readonly RecentSpan[]): TraceTreeGroup[]
         };
         const seen = new Set<string>();
         const rootNodes = roots.sort(order).map((root) => build(root, seen));
-        const turnId = list.map((s) => str(s.attrs?.['diy2.turn.id'])).find((x) => x !== undefined);
+        const turnId = list.map((s) => str(s.attrs?.['diy.turn.id'])).find((x) => x !== undefined);
         const at = list.reduce((min, s) => Math.min(min, atOf(s)), Number.POSITIVE_INFINITY);
         groups.push({
             traceId,
@@ -143,15 +143,15 @@ export function buildTraceForest(spans: readonly RecentSpan[]): TraceTreeGroup[]
 /** 一条 span 在树上的标题（树本身的名字，不是行上的「类型」标签） */
 export function spanTitleOf(span: RecentSpan): string {
     const name = span.name;
-    if (name === 'diy2.turn') return '轮次';
-    if (name === 'diy2.step') {
-        const n = num(span.attrs?.['diy2.step.number']);
+    if (name === 'diy.turn') return '轮次';
+    if (name === 'diy.step') {
+        const n = num(span.attrs?.['diy.step.number']);
         return n === undefined ? '步骤' : `步骤 ${String(n)}`;
     }
-    if (name === 'diy2.llm.request') return '模型请求';
-    if (name === 'diy2.vision.request') return '看图请求';
-    if (name === 'diy2.compact') return '压缩';
-    if (name.startsWith('diy2.tool.')) return `工具 · ${name.slice('diy2.tool.'.length)}`;
+    if (name === 'diy.llm.request') return '模型请求';
+    if (name === 'diy.vision.request') return '看图请求';
+    if (name === 'diy.compact') return '压缩';
+    if (name.startsWith('diy.tool.')) return `工具 · ${name.slice('diy.tool.'.length)}`;
     return name;
 }
 
@@ -159,24 +159,24 @@ export function spanTitleOf(span: RecentSpan): string {
 export function spanSummaryOf(span: RecentSpan): string {
     const attrs = span.attrs ?? {};
     const bits: string[] = [];
-    const model = str(attrs['diy2.llm.model']) ?? str(attrs['gen_ai.request.model']);
-    if ((span.name === 'diy2.llm.request' || span.name === 'diy2.vision.request') && model !== undefined) {
+    const model = str(attrs['diy.llm.model']) ?? str(attrs['gen_ai.request.model']);
+    if ((span.name === 'diy.llm.request' || span.name === 'diy.vision.request') && model !== undefined) {
         bits.push(model);
     }
-    if (span.name === 'diy2.turn') {
-        const modelKey = str(attrs['diy2.model.key']);
+    if (span.name === 'diy.turn') {
+        const modelKey = str(attrs['diy.model.key']);
         if (modelKey !== undefined) bits.push(modelKey);
     }
-    if (span.name.startsWith('diy2.tool.')) {
-        const brief = str(attrs['diy2.tool.brief']);
+    if (span.name.startsWith('diy.tool.')) {
+        const brief = str(attrs['diy.tool.brief']);
         if (brief !== undefined) bits.push(brief);
     }
-    if (span.name === 'diy2.step') {
-        const calls = num(attrs['diy2.step.tool_calls']);
+    if (span.name === 'diy.step') {
+        const calls = num(attrs['diy.step.tool_calls']);
         if (calls !== undefined && calls > 0) bits.push(`工具 ${String(calls)} 次`);
     }
-    const inTok = num(attrs['gen_ai.usage.input_tokens']) ?? num(attrs['diy2.llm.input_tokens']);
-    const outTok = num(attrs['gen_ai.usage.output_tokens']) ?? num(attrs['diy2.llm.output_tokens']);
+    const inTok = num(attrs['gen_ai.usage.input_tokens']) ?? num(attrs['diy.llm.input_tokens']);
+    const outTok = num(attrs['gen_ai.usage.output_tokens']) ?? num(attrs['diy.llm.output_tokens']);
     if (inTok !== undefined || outTok !== undefined) {
         bits.push(`tok ${String(inTok ?? 0)}/${String(outTok ?? 0)}`);
     }
@@ -193,16 +193,16 @@ export function rowOfSpan(
     opts: { requestIndex?: number; deltaBadge?: string } = {},
 ): LedgerRow {
     const attrs = span.attrs ?? {};
-    if (span.name === 'diy2.llm.request') {
+    if (span.name === 'diy.llm.request') {
         const row = requestRowOf(span, opts.requestIndex ?? 1);
         if (opts.deltaBadge !== undefined) row.deltaBadge = opts.deltaBadge;
         return row;
     }
-    if (span.name.startsWith('diy2.tool.')) return toolRowOf(span);
-    if (span.name === 'diy2.compact') return compactRowOf(span);
-    if (span.name === 'diy2.vision.request') return visionRowOf(span);
-    if (span.name === 'diy2.turn') {
-        const modelKey = str(attrs['diy2.model.key']);
+    if (span.name.startsWith('diy.tool.')) return toolRowOf(span);
+    if (span.name === 'diy.compact') return compactRowOf(span);
+    if (span.name === 'diy.vision.request') return visionRowOf(span);
+    if (span.name === 'diy.turn') {
+        const modelKey = str(attrs['diy.model.key']);
         return {
             kind: 'turn',
             title: '轮次',
@@ -214,7 +214,7 @@ export function rowOfSpan(
             attrs,
         };
     }
-    if (span.name === 'diy2.step') {
+    if (span.name === 'diy.step') {
         return {
             kind: 'step',
             title: spanTitleOf(span),
@@ -261,8 +261,8 @@ function orderedSpansOf(group: TraceTreeGroup): RecentSpan[] {
 /**
  * 森林 → 摊平的行（前序，尊重折叠状态；**不排序** —— 只是把树按原顺序读出来）。
  *
- * 轮号 / 步号与「执行」表同一套编号：轮按时间先后（最老的 = 1），步取最近一层 `diy2.step`
- * 的 `diy2.step.number + 1`（第 0 步 → 步 1）。
+ * 轮号 / 步号与「执行」表同一套编号：轮按时间先后（最老的 = 1），步取最近一层 `diy.step`
+ * 的 `diy.step.number + 1`（第 0 步 → 步 1）。
  */
 export function buildTreeRows(forest: readonly TraceTreeGroup[], collapsedKeys: ReadonlySet<string>): TreeRow[] {
     const rows: TreeRow[] = [];
@@ -276,20 +276,20 @@ export function buildTreeRows(forest: readonly TraceTreeGroup[], collapsedKeys: 
         let requestIndex = 0;
         let previous: RecentSpan | undefined;
         for (const span of ordered) {
-            if (span.name !== 'diy2.llm.request') continue;
+            if (span.name !== 'diy.llm.request') continue;
             requestIndex += 1;
             requestIndexById.set(span.span_id, requestIndex);
             deltaById.set(span.span_id, deltaBadgeOf(previous, span));
             previous = span;
         }
-        const turnSpan = ordered.find((span) => span.name === 'diy2.turn');
+        const turnSpan = ordered.find((span) => span.name === 'diy.turn');
         const turnDurationMs = turnSpan?.duration_ms;
         let rowIndex = 0;
         const visit = (node: SpanNode, depth: number, stepNumber: number | undefined): void => {
             const { span } = node;
             let step = stepNumber;
-            if (span.name === 'diy2.step') {
-                const n = num(span.attrs?.['diy2.step.number']);
+            if (span.name === 'diy.step') {
+                const n = num(span.attrs?.['diy.step.number']);
                 if (n !== undefined) step = n + 1;
             }
             const reqIndex = requestIndexById.get(span.span_id);

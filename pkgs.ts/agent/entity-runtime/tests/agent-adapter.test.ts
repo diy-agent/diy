@@ -12,7 +12,7 @@ import {
 } from '../src/agent-adapter';
 import { BOT_A, makeChat, waitFor } from './support/harness';
 
-describe('botItemToAgentItem：diy2 Item → 通用 AgentItem', () => {
+describe('botItemToAgentItem：diy Item → 通用 AgentItem', () => {
     it('chat / reasoning / notice / tool / error 都映射；域字段进 data', async () => {
         const chat = botItemToAgentItem({
             id: 'i-1',
@@ -52,7 +52,7 @@ describe('botItemToAgentItem：diy2 Item → 通用 AgentItem', () => {
     });
 });
 
-describe('botAskToAgentAsk：diy2 AskRequest → AgentAskRequest', () => {
+describe('botAskToAgentAsk：diy AskRequest → AgentAskRequest', () => {
     it('id = askId；questions 保留通用字段', async () => {
         const ask = botAskToAgentAsk({
             askId: 'a1',

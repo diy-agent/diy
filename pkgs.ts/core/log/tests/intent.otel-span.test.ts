@@ -43,7 +43,7 @@ function spanOf(opts: {
     status?: number;
 }): ExportedSpan {
     return {
-        name: opts.name ?? 'diy2.llm.request',
+        name: opts.name ?? 'diy.llm.request',
         spanContext: () => ({ traceId: 'a'.repeat(32), spanId: 'b'.repeat(16) }),
         ...(opts.parent === undefined ? {} : { parentSpanContext: { traceId: 'a'.repeat(32), spanId: opts.parent } }),
         startTime: [Math.floor(Date.now() / 1000), 0] as const,
@@ -83,7 +83,7 @@ describe('S1 带正文的 span 完整落盘', () => {
                 attrs: {
                     'gen_ai.operation.name': 'chat',
                     'gen_ai.input.messages': body,
-                    'diy2.request.bytes': 19_200,
+                    'diy.request.bytes': 19_200,
                 },
             }),
         ]);
@@ -92,7 +92,7 @@ describe('S1 带正文的 span 完整落盘', () => {
         const attrs = entries[0]?.['attrs'] as Record<string, unknown>;
         expect(attrs).not.toMatchObject({ truncated: true });
         expect(attrs['gen_ai.input.messages']).toBe(body);
-        expect(attrs['diy2.request.bytes']).toBe(19_200);
+        expect(attrs['diy.request.bytes']).toBe(19_200);
     });
 
     it('默认预算容得下上游正文预算（8 KB）—— 这条锁两个默认值不许再对不上', async () => {
@@ -158,7 +158,7 @@ describe('S4 外壳字段照旧', () => {
     it('trace 三件套 / 名字 / 时长 / 状态都在（放大预算没写坏结构）', async () => {
         const exporter = new FileSpanExporter({ dir });
         const entries = await exportAndRead(exporter, [
-            spanOf({ name: 'diy2.step', parent: 'c'.repeat(16), status: 1, attrs: { k: 'v' } }),
+            spanOf({ name: 'diy.step', parent: 'c'.repeat(16), status: 1, attrs: { k: 'v' } }),
         ]);
         await exporter.shutdown();
 
@@ -166,7 +166,7 @@ describe('S4 外壳字段照旧', () => {
         expect(entry['trace_id']).toBe('a'.repeat(32));
         expect(entry['span_id']).toBe('b'.repeat(16));
         expect(entry['parent_id']).toBe('c'.repeat(16));
-        expect(entry['name']).toBe('diy2.step');
+        expect(entry['name']).toBe('diy.step');
         expect(entry['status']).toBe('ok');
         expect(typeof entry['duration_ms']).toBe('number');
         expect(typeof entry['at']).toBe('string');

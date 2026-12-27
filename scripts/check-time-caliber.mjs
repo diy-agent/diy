@@ -7,7 +7,7 @@
 //     —— 不：字符串拼接出 UTC 时间同样是违规，本脚本按**去掉注释后的源码**匹配。
 //   · 逃生口：该行（或上一行）写 `// time-caliber-ok: <非空理由>`。
 //   · 不扫 tests / 测试夹具（断言里要固定 UTC 串是合法的），不扫 dist / node_modules。
-//   · 豁免整文件（accident-free 的少数）：`apps/diy2/server/version.ts` 的 buildStamp 是
+//   · 豁免整文件（accident-free 的少数）：`apps/diy/server/version.ts` 的 buildStamp 是
 //     UTC YYYYMMDDHHmm（semver 预发布号约定），由逃生口注释逐行声明。
 //
 // 为什么要有（2026-12-21 现场）：同一份 trace 表里「模型请求」行是 `toISOString()`（UTC）、

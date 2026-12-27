@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 迁移旧数据根 → run/（一次性；2026-11-23 编译/运行时重构）。
 #
-# 背景：旧布局把运行时数据放在**产物树**里（`build/<variant>/home`、`apps/diy2/build/prod/home`），
+# 背景：旧布局把运行时数据放在**产物树**里（`build/<variant>/home`、`apps/diy/build/prod/home`），
 # 而 `clean` = `rm -rf build` —— 一条自愈命令能删掉库。新布局数据根在 `run/<app>/<label>`，
 # 产物固定 `apps/<app>/build/prod`。
 #
@@ -42,7 +42,7 @@ pairs=(
   "build/staging/home|run/diy-app/staging"
   "build/test/home|run/diy-app/test"
   "build/preview/home|run/diy-app/preview"
-  "apps/diy2/build/prod/home|run/diy2/prod"
+  "apps/diy/build/prod/home|run/diy/prod"
 )
 # staging 是多 slot：build/staging/<slot>/home → run/diy-app/staging/<slot>
 staging_root="$ROOT_DIR/build/staging"

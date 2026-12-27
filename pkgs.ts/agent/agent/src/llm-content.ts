@@ -13,7 +13,7 @@
 //        utf8 真字节（`TextEncoder` 编码长度），键名保留 `*_bytes` 就是真字节；
 //     2. 他们的 `tools[].name` 取 `tool.name` 恒空（ai-sdk 请求体是数组，名字在
 //        `tools[i].function.name`）—— 这里按 schema 挖。
-//   落点也不同：他们落会话日志（`diy2.chat.requests`，2026-12-11 已下线），这里落 span 属性 ——
+//   落点也不同：他们落会话日志（`diy.chat.requests`，2026-12-11 已下线），这里落 span 属性 ——
 //   现在**只有**这一条（会话日志里的 `request` 记录已移出，见 2026-12-11 的卡顿调查）。
 //
 // ── 纪律 ──
@@ -36,10 +36,10 @@ function byteLengthOfJson(value: unknown): number {
     }
 }
 
-/** 每条消息正文最多带多少字；可用 `DIY2_OTEL_CONTENT_MAX_CHARS` 覆盖 */
+/** 每条消息正文最多带多少字；可用 `DIY_OTEL_CONTENT_MAX_CHARS` 覆盖 */
 const DEFAULT_MAX_CHARS = 4000;
 /**
- * 一次请求正文的**总字节预算**（UTF-8），可用 `DIY2_OTEL_CONTENT_MAX_BYTES` 覆盖。
+ * 一次请求正文的**总字节预算**（UTF-8），可用 `DIY_OTEL_CONTENT_MAX_BYTES` 覆盖。
  *
  * 为什么必需：Logfire 按 record 计费、**单条超 5 KB 会收到提醒**，而一次 20 万 token 的
  * 请求原文有几百 KB —— 不设预算就是“默认开着悄悄花钱”。默认 8 KB 留了余量：
@@ -55,7 +55,7 @@ const PREVIEW_CHARS = 80;
  * 正文捕获的裁决结果。
  *
  * 三级优先（前一级给了就用它，后面的不看）：
- *   1. `DIY2_OTEL_CONTENT=1|0` —— 我们自己的强制开关（临时实验 / 排障）
+ *   1. `DIY_OTEL_CONTENT=1|0` —— 我们自己的强制开关（临时实验 / 排障）
  *   2. `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` —— **标准** semconv 开关（'true'/'false'）
  *   3. 按 `DIY_ENV` 推：development / test 缺省**开**，其余（含没设）缺省**关**
  *
@@ -86,7 +86,7 @@ function parseBool(raw: string | undefined): boolean | undefined {
     return undefined;
 }
 
-/** 环境缺省：不是 production 就算开发态（与 `apps/diy2/server/config.ts` 的口径一致：没设 = production） */
+/** 环境缺省：不是 production 就算开发态（与 `apps/diy/server/config.ts` 的口径一致：没设 = production） */
 function isDevLike(env: NodeJS.ProcessEnv): boolean {
     const mode = env['DIY_ENV'];
     return mode === 'development' || mode === 'test';
@@ -95,10 +95,10 @@ function isDevLike(env: NodeJS.ProcessEnv): boolean {
 /**
  * **捕获**用的 plan：永远开（2026-12-10 用户裁）。
  *
- * 为什么拆成两个：原来一个 `DIY2_OTEL_CONTENT` 同时管「本地落盘」和「外送第三方」，
+ * 为什么拆成两个：原来一个 `DIY_OTEL_CONTENT` 同时管「本地落盘」和「外送第三方」，
  * 于是生产上关掉外送 ⇒ 本地也拿不到正文 ⇒ 界面只能看 80 字 preview（「做不了逐行 diff」）。
  * 现在：**本地永远带正文**（数据不出本机，界面 / CLI 要能真的看文本），
- * **外送**仍由 `contentCapturePlanOf` 裁决 —— 外送侧在 `apps/diy2/server/content-policy.ts`
+ * **外送**仍由 `contentCapturePlanOf` 裁决 —— 外送侧在 `apps/diy/server/content-policy.ts`
  * 按这个 plan 把正文属性剔掉，元数据（字节数 / 指纹 / 条数）照发。
  */
 export function capturePlanOf(env: NodeJS.ProcessEnv = process.env): ContentCapturePlan {
@@ -107,11 +107,11 @@ export function capturePlanOf(env: NodeJS.ProcessEnv = process.env): ContentCapt
 }
 
 export function contentCapturePlanOf(env: NodeJS.ProcessEnv = process.env): ContentCapturePlan {
-    const maxChars = parsePositive(env['DIY2_OTEL_CONTENT_MAX_CHARS']) ?? DEFAULT_MAX_CHARS;
-    const maxMessages = parsePositive(env['DIY2_OTEL_CONTENT_MAX_MESSAGES']) ?? DEFAULT_MAX_MESSAGES;
-    const maxBytes = parsePositive(env['DIY2_OTEL_CONTENT_MAX_BYTES']) ?? DEFAULT_MAX_BYTES;
+    const maxChars = parsePositive(env['DIY_OTEL_CONTENT_MAX_CHARS']) ?? DEFAULT_MAX_CHARS;
+    const maxMessages = parsePositive(env['DIY_OTEL_CONTENT_MAX_MESSAGES']) ?? DEFAULT_MAX_MESSAGES;
+    const maxBytes = parsePositive(env['DIY_OTEL_CONTENT_MAX_BYTES']) ?? DEFAULT_MAX_BYTES;
     const limits = { maxChars, maxMessages, maxBytes };
-    const explicit = parseBool(env['DIY2_OTEL_CONTENT']);
+    const explicit = parseBool(env['DIY_OTEL_CONTENT']);
     if (explicit !== undefined) return { enabled: explicit, ...limits };
     const standard = parseBool(env['OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT']);
     if (standard !== undefined) return { enabled: standard, ...limits };
@@ -141,7 +141,7 @@ export interface SystemFacts extends SegmentFacts {
 /** 一次请求的「构成」——不带正文，永远可以打（开关关着也有） */
 export interface RequestComposition {
     readonly system: SystemFacts;
-    /** `names` 会进 `diy2.request.tool_names`（挖了不用 = 白挖，46 房那边的缺陷就是这样留下的） */
+    /** `names` 会进 `diy.request.tool_names`（挖了不用 = 白挖，46 房那边的缺陷就是这样留下的） */
     readonly tools: SegmentFacts & { readonly count: number; readonly names: readonly string[] };
     readonly messages: SegmentFacts & { readonly count: number };
     /** 三段之和（字节）：对账「上游报的 token 涨了，是哪里涨的」 */
@@ -278,7 +278,7 @@ function clip(text: string, maxChars: number): string {
  * 请求体里挑出 system：顶层 `system` + messages 里所有 `role:'system'` 的**全部合并**。
  *
  * 旧实现是 `top ?? listSystem`（二选一），于是「两者同时存在」时列表里那段被剔出 hard
- * 统计却没进 system 段 —— 两处都没算，`diy2.request.bytes` 汇总直接失真（实测 system
+ * 统计却没进 system 段 —— 两处都没算，`diy.request.bytes` 汇总直接失真（实测 system
  * 只报 12 字节、真实 192）。而「token 涨在哪一段」正是这些属性的唯一用途。
  */
 function splitSystem(body: { system?: unknown; messages?: unknown }): {
@@ -302,7 +302,7 @@ function splitSystem(body: { system?: unknown; messages?: unknown }): {
  * 工具段的字节 / 个数 / 名字。
  *
  * 名字从 `function.name` 挖：`tool.name` 在 ai-sdk 请求体里恒空（46 房实测显示成 `[4]`）。
- * 名字会**进 span 属性**（`diy2.request.tool_names`）—— 否则「这次给了哪些工具」永远查不到，
+ * 名字会**进 span 属性**（`diy.request.tool_names`）—— 否则「这次给了哪些工具」永远查不到，
  * 只能看到一个没有信息量的个数。
  */
 function toolsFactsOf(tools: unknown): SegmentFacts & { count: number; names: string[] } {
@@ -578,21 +578,21 @@ export function requestAttributesOf(digest: RequestDigest): Record<string, strin
     const { composition } = digest;
     const out: Record<string, string | number> = {
         // 三段构成：字节一律是 UTF-8 真字节（不是 .length）
-        'diy2.request.bytes': composition.totalBytes,
-        'diy2.request.system_bytes': composition.system.bytes,
-        'diy2.request.system_chunks': composition.system.chunks,
+        'diy.request.bytes': composition.totalBytes,
+        'diy.request.system_bytes': composition.system.bytes,
+        'diy.request.system_chunks': composition.system.chunks,
         // system 指纹：判「system 变了没」不用存两份全文，比字节数敏感得多
         // （取自 composition —— 它在内容关时也有；旧写法读 `digest.systemText`，于是内容关时
         //  永远等于空串 hash，整条属性形同虚设）
-        'diy2.request.system_hash': composition.system.hash,
-        'diy2.request.tools_bytes': composition.tools.bytes,
-        'diy2.request.tools_count': composition.tools.count,
-        'diy2.request.messages_bytes': composition.messages.bytes,
-        'diy2.request.messages_count': composition.messages.count,
+        'diy.request.system_hash': composition.system.hash,
+        'diy.request.tools_bytes': composition.tools.bytes,
+        'diy.request.tools_count': composition.tools.count,
+        'diy.request.messages_bytes': composition.messages.bytes,
+        'diy.request.messages_count': composition.messages.count,
     };
     // 工具名：只有个数的话「这次给了哪些工具」永远查不到（旧实现挖了名字又丢掉）
     if (composition.tools.names.length > 0) {
-        out['diy2.request.tool_names'] = composition.tools.names.join(',');
+        out['diy.request.tool_names'] = composition.tools.names.join(',');
     }
     if (digest.inputMessages !== undefined) {
         // semconv 标准键：AI 面板（Logfire / Phoenix / Langfuse）靠它显示「模型收到了什么」

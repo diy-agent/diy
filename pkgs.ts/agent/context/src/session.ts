@@ -2,7 +2,7 @@
 //
 // 为什么要有它（2026-11-19）：
 //   在此之前，`assembleFromProviders → treeOfGlobals → stepDeltaOf → buildDelivery →
-//   segmentSnapshot` 是一条**每个宿主自己拼**的五步仪式（diy-app / bot 各一份，diy2 将成第三份）。
+//   segmentSnapshot` 是一条**每个宿主自己拼**的五步仪式（diy-app / bot 各一份，diy 将成第三份）。
 //   缓存规则（system 段内逐字复用、变化只走 user 增量、空增量不产消息）散在各处 ⇒
 //   「函数测试全绿、缓存还是失效」是结构必然。
 //
@@ -39,11 +39,11 @@ import type { ChangeSignal } from './updates.js';
  * 为什么必须在门面里补（2026-12-09 实测）：`buildHelpDoc` 的写法是
  * `opts.helps ?? describeSchema(...)` —— 而宿主没挂 help 时 `helpsOf()` 返回的是
  * **空对象**，空对象不是 nullish ⇒ zod 退路永远走不到，`help.vars` 底下只剩一句 `desc`
- * （diy2 实测 2828 B 里 2/3 是 notify/chat 的字段说明，变量树自己的字段一个都没解释）。
+ * （diy 实测 2828 B 里 2/3 是 notify/chat 的字段说明，变量树自己的字段一个都没解释）。
  *
  * 两条判据：
  *   · **只补本宿主真有的 key**（provider 名单），不按 schema 全量写 —— 写进去却永不出现的节
- *     等于对模型说谎（`facts` 在 diy2 就没有）；
+ *     等于对模型说谎（`facts` 在 diy 就没有）；
  *   · **声明优先**：provider 自己给了 help 就用它（它可能比 zod 更准，或它的值不是 zod 形状）。
  */
 function resolveHelps(

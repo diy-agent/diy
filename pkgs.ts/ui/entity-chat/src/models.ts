@@ -1,4 +1,4 @@
-// models.ts —— 模型目录的**视图类型与纯函数**。数据从服务端来（`diy2.models.list`，真源 = model.yaml）。
+// models.ts —— 模型目录的**视图类型与纯函数**。数据从服务端来（`diy.models.list`，真源 = model.yaml）。
 //
 // 这里原先自带一张 `PROVIDERS` 表（端点 / 账号 / 价目 / 上下文窗口），是**第三份真源**：
 // 加一个 provider 要改三处（服务端 `PROVIDERS_API`、这张表、配置），而它们各自演进 ——
@@ -20,7 +20,7 @@ export type ModelCost = ModelCostView;
 export type ModelInfo = ModelCatalogModel;
 export type Provider = ModelCatalogProvider;
 export type ProviderAccount = ModelCatalogProvider['accounts'][number];
-/** `diy2.models.list` 的回包（与协议的 `ModelCatalogSnapshot` 同一个形状） */
+/** `diy.models.list` 的回包（与协议的 `ModelCatalogSnapshot` 同一个形状） */
 export type ModelCatalogPayload = ModelCatalogSnapshot;
 
 /**

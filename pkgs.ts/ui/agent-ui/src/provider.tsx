@@ -1,6 +1,6 @@
 // provider.tsx —— AgentProvider：把 AgentClient + threadId 接进 React（订阅快照 / watch / 事件）。
 //
-// 只认通用 wire（agent-protocol）与 AgentClient 接口：不认识 diy2 域，也不认识传输（HTTP / rpc / mock）。
+// 只认通用 wire（agent-protocol）与 AgentClient 接口：不认识 diy 域，也不认识传输（HTTP / rpc / mock）。
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 

@@ -221,7 +221,7 @@ export interface OsStrategy {
     focusProcess(pid: number): boolean;
     /**
      * 打开 URL 的系统命令（macOS `open` / Windows `cmd /c start` / Linux `xdg-open`）。
-     * 平台差异只在这里；调用方（`diy2 web` 等）只管 spawn。
+     * 平台差异只在这里；调用方（`diy web` 等）只管 spawn。
      */
     openUrlCommand(target: string): { command: string; args: string[] };
     /**

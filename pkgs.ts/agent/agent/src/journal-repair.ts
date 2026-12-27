@@ -20,7 +20,7 @@ import type { TranscriptEntry } from './compaction';
  * 这个函数原来只在 `openTurn !== undefined`（最后一轮未闭合）时才被调。可悬空调用一旦
  * 落进一个**已经闭合**的轮里，就再也不会被碰 —— 于是之后每一轮都带着它去发请求，
  * 每一轮都在 `convertToLanguageModelPrompt` 抛 `AI_MissingToolResultsError`。
- * 现场（`~/.diy2/sessions/bot-01a2227a…jsonl`，checkpoint turn 459）：turn 457 的一条
+ * 现场（`~/.diy/sessions/bot-01a2227a…jsonl`，checkpoint turn 459）：turn 457 的一条
  * `bash` tool-call 没有结果，而那一轮的 checkpoint 已经写了 `closedTurnId`。
  * 所以：**任何一次 load 都全量扫**，与「最后一轮是否闭合」无关。
  *

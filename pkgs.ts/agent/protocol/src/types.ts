@@ -91,7 +91,7 @@ export interface ChatView extends ChatLike {
     pinnedAt?: number;
     /** 任务的工作目录（与 `dir` 的项目目录不是一回事） */
     taskDir?: string;
-    /** 项目目录的 GitHub 仓库（`owner/repo`，服务端从 `.git/config` 补，见 `apps/diy2/server/git-repo.ts`） */
+    /** 项目目录的 GitHub 仓库（`owner/repo`，服务端从 `.git/config` 补，见 `apps/diy/server/git-repo.ts`） */
     repo?: string;
     /** 被谁委派（父任务 id；来自 work_links kind='delegates' 的入边）—— 归拢投影，不是域字段 */
     delegatedBy?: string;
@@ -369,7 +369,7 @@ export interface CompactEstimate {
 }
 
 /**
- * 一条 run 的**列表投影**（`diy2.jobs.list` 的回包项）：界面画「现在在跑什么」用的那一份。
+ * 一条 run 的**列表投影**（`diy.jobs.list` 的回包项）：界面画「现在在跑什么」用的那一份。
  *
  * 为什么不直接发注册表的 `RunInfo`：那份是**账本内部形状**（`notified` / `awaitingGroup` /
  * `hadSurvivingGroup` / `dir` …），界面一个都不用；界面要的是「哪条在跑、跑了多久、什么命令、
@@ -1107,7 +1107,7 @@ export type ChatEvent = Exclude<StreamEvent, { kind: 'done' }>;
  *
  * 口径：`chats` 只列**有在跑成员**的房间（空数组 = 都闲着），`jobs` 是在跑的
  * 后台作业数（实例级账本）。两者都只有「数」和「谁在跑」—— 详情（命令 / 输出 / 卡在哪）
- * 仍旧各回各家（房间流 / `diy2.jobs.list`），这里不当第二个真源。
+ * 仍旧各回各家（房间流 / `diy.jobs.list`），这里不当第二个真源。
  */
 export interface ActivityFrame {
     kind: 'activity';
@@ -1349,7 +1349,7 @@ export interface TurnEndReason {
     idleMs?: number;
 }
 
-// ── bot 状态投影（`diy2.bots.rows`）────────────────────────────────
+// ── bot 状态投影（`diy.bots.rows`）────────────────────────────────
 
 /**
  * 这个 bot 此刻要你干什么 —— **一个值，不是一组标志**。
@@ -1364,7 +1364,7 @@ export interface TurnEndReason {
 export type BotPhase = 'running' | 'asking' | 'needs-attention' | 'idle';
 
 /**
- * 一个 bot 在某个房间里的**一行状态**（`diy2.bots.rows` 的回包项）。
+ * 一个 bot 在某个房间里的**一行状态**（`diy.bots.rows` 的回包项）。
  *
  * 二级弹层（只要人动手的）与三级表格（全量可筛选）共用这一份 —— 两处不再各算一遍，
  * 否则「弹层说有 3 个出错、表格说有 4 个」这种对不上就必然出现。
@@ -1580,7 +1580,7 @@ export interface ModelUnavailableFacts {
     readonly reason: 'disabled' | 'missing';
 }
 
-// ── 模型目录的视图（`diy2.models.list` 的回包）────────────────────
+// ── 模型目录的视图（`diy.models.list` 的回包）────────────────────
 //
 // 为什么放在 protocol：服务端（entity-runtime 从 model.yaml 生成）与客户端（选模型器 /
 // 新建房间的缺省值）必须拿同一个形状 —— 各自定义一遍就会漂移，而这次的问题正是
@@ -1654,7 +1654,7 @@ export interface ModelCatalogProvider {
     models: ModelCatalogModel[];
 }
 
-/** `diy2.models.list` 的回包 */
+/** `diy.models.list` 的回包 */
 export interface ModelCatalogSnapshot {
     providers: ModelCatalogProvider[];
     /** `model.yaml` 的 `defaultModel`；缺省 = 这个实例还没配（界面不猜一个） */
@@ -1675,7 +1675,7 @@ export interface ModelCatalogSnapshot {
     snapshotMissing: boolean;
 }
 
-// ── 配置页的视图（`diy2.models.config` / 写方法的回包）──────────────────
+// ── 配置页的视图（`diy.models.config` / 写方法的回包）──────────────────
 //
 // 与 `ModelCatalogSnapshot` 的区别就一条：**这里列出目录里全部可用的 provider**，
 // 包括还没接进 `model.yaml` 的（`configured: false`）。选模型器只需要「能选的」，
@@ -1722,7 +1722,7 @@ export interface ModelConfigProvider {
     models: ModelConfigModel[];
 }
 
-/** `diy2.models.config` 的回包；写方法的回包也是它（写完重算一份，界面不必自己拼） */
+/** `diy.models.config` 的回包；写方法的回包也是它（写完重算一份，界面不必自己拼） */
 export interface ModelConfigSnapshot {
     /** 数据根（页头说清「这份配置写在哪」） */
     home: string;

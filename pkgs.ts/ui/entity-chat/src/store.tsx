@@ -58,7 +58,7 @@ import { mergePendingAsks } from './pendingAsk';
 // 传输层唯一注入点：换 diy-rpc 时只改这一行
 let client = new RpcChatClient();
 /** 命令面出口：drafts 等用它（同一条 RPC 连接） */
-export { client as diy2 };
+export { client as diy };
 drafts.configure(client.drafts);
 
 /**
@@ -67,7 +67,7 @@ drafts.configure(client.drafts);
  * 收 `ChatClient` 而不是 `RpcChatClient`：任何同契约实现都该能换进来 —— 内存版
  * （chat-core 的 MockChatClient）没有 `drafts` 通道，草稿就保持原样不动。
  */
-export function setDiy2Client(next: ChatClient): void {
+export function setDiyClient(next: ChatClient): void {
     client = next as typeof client;
     const withDrafts = next as { drafts?: DraftsTransport };
     if (withDrafts.drafts !== undefined) drafts.configure(withDrafts.drafts);
@@ -145,7 +145,7 @@ interface ShellState {
     /**
      * 缺省模型（新会话创建时快照进它自己的那一份的来源）。
      *
-     * 真源只有一个：服务端 `diy2.models.list` 的 `defaultModelKey`（= `model.yaml` 的
+     * 真源只有一个：服务端 `diy.models.list` 的 `defaultModelKey`（= `model.yaml` 的
      * `defaultModel`）。不兜底：没设就是空串。
      *
      * 以前还叠一层本端 localStorage 覆盖（设置弹窗里改的），那和服务端用的不是一个值，
@@ -155,7 +155,7 @@ interface ShellState {
     /** `model.yaml` 顶层 `visionModel`（read_image 用它）；空串 = 未配置，走当前模型 */
     visionModelKey: string;
     /**
-     * 模型目录（`diy2.models.list`；真源 `model.yaml`）。页面不再自带 provider 表：
+     * 模型目录（`diy.models.list`；真源 `model.yaml`）。页面不再自带 provider 表：
      * 选模型器 / 上下文窗口 / 模型名全部从这里取，界面只认形状。
      */
     providers: Provider[];
@@ -185,7 +185,7 @@ interface ShellState {
      * 容器 id → 那些待答提问的**第一句题干**（侧栏 `?` 的 tooltip：`?` 只说几个，
      * 这里说问的是什么 —— 用户报的「进会话不知道是哪个」就是这一步缺的）。
      *
-     * 同样来自 `diy2.chat.list` 的投影（服务端一次算好，别逐房间问）；当前房间由会话流同步更新。
+     * 同样来自 `diy.chat.list` 的投影（服务端一次算好，别逐房间问）；当前房间由会话流同步更新。
      */
     pendingAskTitles: Record<string, string[]>;
     /**
@@ -345,7 +345,7 @@ export function useError(): string | undefined {
  *
  * 注意它和「当前房间的 modelKey」是两件事：后者在 `Chat` 对象上，跟着 `useChats()` 走。
  */
-/** 模型目录（`diy2.models.list` 的 providers；形状见 `models.ts`） */
+/** 模型目录（`diy.models.list` 的 providers；形状见 `models.ts`） */
 export function useProviders(): Provider[] {
     return React.useSyncExternalStore(
         subscribeShell,
@@ -1073,7 +1073,7 @@ function watchActivityFeed(): void {
 
 async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     // 模型目录跟着同一趟回来（真源 model.yaml；界面不再自带 provider 表）：
-    // 走 `diy2.models.list`，与 chats / bots 共用同一条 RPC 连接
+    // 走 `diy.models.list`，与 chats / bots 共用同一条 RPC 连接
     const [chats, botRows, catalog] = await Promise.all([
         client.chat.list(),
         // 老客户端 / 测试的假客户端可能还没有这条通道 —— 没有就当空表（房间照样列得出来）
@@ -1186,7 +1186,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
 // ─── 首屏连接：失败就一直退避重试 ────────────────────────────────────
 //
 // 之前只试一次：dev 脚本先起 UI、后起 API（tsx 冷启动要几秒），页面先加载就
-// 永久停在"连接 diy2 后端…"，后端起来了也不会自己接上，只能手动刷新。
+// 永久停在"连接 diy 后端…"，后端起来了也不会自己接上，只能手动刷新。
 //
 // 重试策略：0.5s 起步翻倍、5s 封顶；另外窗口重新可见 / 网络恢复时立刻补一次
 // （最常见的就是切回标签页时后端已经重启完了）。

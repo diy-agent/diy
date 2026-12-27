@@ -1,4 +1,4 @@
-# diy2 健康监控：采集内置，展示与告警外置
+# diy 健康监控：采集内置，展示与告警外置
 
 > 起因（2026-12-11）：会话日志被观测数据灌到 1.5GB，事件循环每步冻结 6~9 秒，
 > 而界面上什么都看不出来 —— lag 只说明「慢过」，没有一条说「慢是日志涨出来的」。
@@ -8,7 +8,7 @@
 
 | 层 | 放在哪 | 为什么 |
 |---|---|---|
-| **采集** | diy2 进程内（`server/health.ts` + `server/loop-lag.ts`） | 事件循环延迟、RSS、每类数据体积这些**只有进程自己能测**；命令行里测到的只是命令行自己 |
+| **采集** | diy 进程内（`server/health.ts` + `server/loop-lag.ts`） | 事件循环延迟、RSS、每类数据体积这些**只有进程自己能测**；命令行里测到的只是命令行自己 |
 | **判断** | 同一处（`healthOf` 纯函数） | 「数据涨了 → 每轮收尾要整份重写」这层因果写进代码才有用；写进面板只能靠人记 |
 | **展示 / 告警** | **外部**（Grafana / VictoriaMetrics）；bot 走 `/api/health` | 业务进程自己卡住时自己看不见；面板挂掉不该影响业务 |
 
@@ -22,20 +22,20 @@
   "checks": [
     { "level": "bad", "what": "lag", "detail": "事件循环最大延迟 1.00s（均值 0.345s，CPU 占比 27%）",
       "hint": "CPU 不高却在等 → 多半是同步 IO / 系统层面的停顿" },
-    { "level": "bad", "what": "slow_span", "detail": "最慢一项 diy2.llm.request 7.3s（trace 75b4c2a9）" }
+    { "level": "bad", "what": "slow_span", "detail": "最慢一项 diy.llm.request 7.3s（trace 75b4c2a9）" }
   ],
   "data": { "entries": [{ "kind": "sessions", "bytes": 1865, "largest": { "name": "proj_diy.jsonl", "bytes": 1865 } }] },
-  "slowest": [{ "name": "diy2.llm.request", "ms": 7300 }]
+  "slowest": [{ "name": "diy.llm.request", "ms": 7300 }]
 }
 ```
 
 - `checks` 只列**需要动的**条目（健康时为空，不拿一堆 ok 淹掉警告）
-- `slowest` 来自内存 span 环，排除了 `diy2.turn` / `diy2.step` 这类容器 span（它们永远最“慢”，却指不出东西）
+- `slowest` 来自内存 span 环，排除了 `diy.turn` / `diy.step` 这类容器 span（它们永远最“慢”，却指不出东西）
 - 体积读数有 15 秒缓存 —— 观测自己不许变成热路径
 - `lag` 的窗口是**最近 10 个 tick（tick=1s → 10 秒窗口）**的 max / mean / cpuRatio：不是进程启动以来累计，
   所以不同时刻读到的数本来就会变；输入是**毫秒**（`lagMs`），判定与展示按**秒**；
-  **系统睡眠 / 进程挂起不计**（墙钟间隔 ≥ 60s 且 CPU 占比 < 5% → 记一行 `[diy2:suspend]` 并丢弃睡眠前的半窗，见 `loop-lag.ts`）
-- CPU profile 采集默认**关**（`DIY2_CPU_PROFILE=1` 才开）：真机上它每 30s 轮转一次 `Profiler.start/stop`，
+  **系统睡眠 / 进程挂起不计**（墙钟间隔 ≥ 60s 且 CPU 占比 < 5% → 记一行 `[diy:suspend]` 并丢弃睡眠前的半窗，见 `loop-lag.ts`）
+- CPU profile 采集默认**关**（`DIY_CPU_PROFILE=1` 才开）：真机上它每 30s 轮转一次 `Profiler.start/stop`，
   实测阻塞主线程 0.5~1.7s，自己会成为 lag 来源（2026-12-24 调查见 `2026-12-24-health-investigation.md`）
 
 ### 2. `diy ops health` —— bot 自己用
@@ -54,25 +54,25 @@ diy ops health --port 0        # 实例没跑：只报数据体积（读文件�
 
 | 指标 | 含义 |
 |---|---|
-| `diy2_data_bytes{kind}` / `diy2_data_files{kind}` | sessions / trace / request / profile / spool / backup / migration 各多大 |
-| `diy2_data_total_bytes` | 观测类合计（spool 不重复算） |
-| `diy2_journal_largest_file_bytes{bot}` | 最胖的会话日志（决定轮末 `commit()` 的成本） |
-| `diy2_journal_file_budget_bytes` / `diy2_data_budget_bytes{kind}` | 预算线，图的阈值线就是它 |
+| `diy_data_bytes{kind}` / `diy_data_files{kind}` | sessions / trace / request / profile / spool / backup / migration 各多大 |
+| `diy_data_total_bytes` | 观测类合计（spool 不重复算） |
+| `diy_journal_largest_file_bytes{bot}` | 最胖的会话日志（决定轮末 `commit()` 的成本） |
+| `diy_journal_file_budget_bytes` / `diy_data_budget_bytes{kind}` | 预算线，图的阈值线就是它 |
 
-已有：`diy2_event_loop_lag_{max,p99,mean}`、`diy2_event_loop_cpu_ratio`、
-`diy2_event_loop_{stalls,blocked}_total{verdict=self|starved}`、`diy2_db_size_bytes{db_file}`、
-`diy2_rpc_server_duration_seconds` / `diy2_op_duration_seconds`（直方图）、`diy2_rss_bytes`。
+已有：`diy_event_loop_lag_{max,p99,mean}`、`diy_event_loop_cpu_ratio`、
+`diy_event_loop_{stalls,blocked}_total{verdict=self|starved}`、`diy_db_size_bytes{db_file}`、
+`diy_rpc_server_duration_seconds` / `diy_op_duration_seconds`（直方图）、`diy_rss_bytes`。
 
 ## 人看：Grafana 导入一个 JSON 就够
 
 ```bash
 # 1) 抓取（Prometheus / VictoriaMetrics 任一）
 scrape_configs:
-  - job_name: diy2
+  - job_name: diy
     static_configs: [{ targets: ['127.0.0.1:5192'] }]
 
 # 2) 面板：Grafana → Dashboards → Import → 上传
-docs/observability/diy2-grafana.json
+docs/observability/diy-grafana.json
 ```
 
 面板内容：延迟（max/p99/mean）、CPU 占比（归因自己在算还是在等）、各数据体积、最胖会话日志 vs 预算、
@@ -109,8 +109,8 @@ RPC p95 按方法、同步重活 p95 按 op、RSS/库体积、卡顿次数（sel
 
 | 条件 | 建议动作 |
 |---|---|
-| `diy2_event_loop_lag_max > 0.5` 持续 1 分钟 | 看 `/api/health` 的 `slowest` 与 `data` |
-| `increase(diy2_event_loop_stalls_total[10m]) > 3` | 同上；`verdict=self` 说明是本进程在算 |
-| `diy2_journal_largest_file_bytes > 16MB` | 归档历史 / 查是不是又有什么写进了会话日志 |
-| `diy2_data_total_bytes > 2GB` | 先看 `kind` 哪类最大 |
-| `diy2_rss_bytes > 2GB` | 多半是「整份读进内存」的路径 |
+| `diy_event_loop_lag_max > 0.5` 持续 1 分钟 | 看 `/api/health` 的 `slowest` 与 `data` |
+| `increase(diy_event_loop_stalls_total[10m]) > 3` | 同上；`verdict=self` 说明是本进程在算 |
+| `diy_journal_largest_file_bytes > 16MB` | 归档历史 / 查是不是又有什么写进了会话日志 |
+| `diy_data_total_bytes > 2GB` | 先看 `kind` 哪类最大 |
+| `diy_rss_bytes > 2GB` | 多半是「整份读进内存」的路径 |

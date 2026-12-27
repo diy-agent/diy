@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { railInitialOf } from '../src/components/ChatName';
 import { Sidebar, nextNavMode, type NavMode } from '../src/components/Sidebar';
 import type { Chat } from '../src/model';
-import { actions, setDiy2Client } from '../src/store';
+import { actions, setDiyClient } from '../src/store';
 
 const chats: Chat[] = [
     ({
@@ -91,7 +91,7 @@ function historyRowOf(html: string, href: string): string {
 
 beforeEach(async () => {
     // 命令面走 RPC：注入假客户端，喂一份固定的房间列表（目录为空 = 用服务端缺省模型）
-    setDiy2Client({
+    setDiyClient({
         chat: { list: async () => chats, bots: async () => [] },
         // 模型目录回包里的 `configured` / `snapshotMissing` 是真状态字段（横幅据此画），不是兼容字段
         models: {
@@ -141,7 +141,7 @@ describe('侧栏按注册表渲染', () => {
     });
 
     it('运行态画在状态图标上：项目行不聚合子任务，行底色只表选中', async () => {
-        setDiy2Client({
+        setDiyClient({
             chat: { list: async () => chats.map((chat) => ({ ...chat, running: chat.id === 'task:t-open' ? 1 : 0 })), bots: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
@@ -170,7 +170,7 @@ describe('侧栏按注册表渲染', () => {
         // 用户 2026-11-26：「项目也是 bot，也需要有和任务一样的状态图标信息」。
         // 项目房间自己就有成员和轮次（实数据里 `proj:diy` 跑了 131 轮），所以「上一轮出错」
         // 「正在运行」「排队」对项目同样成立 —— 注意这三项都是**它自己的**，不是子任务的。
-        setDiy2Client({
+        setDiyClient({
             chat: {
                 list: async () =>
                     chats.map((chat) =>
@@ -200,7 +200,7 @@ describe('侧栏按注册表渲染', () => {
     it('排队中的投递在行上看得到（灰旋转，且不被读成「在跑」）', async () => {
         // 刀 2：以前 `deliveries` 的 queued / delivering（含重启后的待续跑）在界面完全看不见 ——
         // 房间看着“什么都没发生”，其实它排着队
-        setDiy2Client({
+        setDiyClient({
             chat: {
                 list: async () => chats.map((chat) => ({ ...chat, queued: chat.id === 'task:t-open' ? 2 : 0 })),
             },
@@ -227,7 +227,7 @@ describe('侧栏按注册表渲染', () => {
     });
 
     it('未读在行上看得见（蓝点）—— 与「等你回答」的 ? 分得开', async () => {
-        setDiy2Client({
+        setDiyClient({
             chat: {
                 list: async () => chats.map((chat) => ({ ...chat, unread: chat.id === 'task:t-open' ? 3 : 0 })),
             },
@@ -253,7 +253,7 @@ describe('侧栏按注册表渲染', () => {
     });
 
     it('上一轮出错时侧栏任务图标变红（与三级表格同一份事实）', async () => {
-        setDiy2Client({
+        setDiyClient({
             chat: {
                 list: async () => chats.map((chat) => ({ ...chat, broken: chat.id === 'task:t-open' ? 1 : 0 })),
             },
@@ -276,7 +276,7 @@ describe('侧栏按注册表渲染', () => {
     });
 
     it('「没送到」不再出现在侧栏（2026-11-29 用户裁：撤掉这个入口）', async () => {
-        setDiy2Client({
+        setDiyClient({
             chat: {
                 list: async () =>
                     chats.map((chat) => {
@@ -311,7 +311,7 @@ describe('侧栏按注册表渲染', () => {
     });
 
     it('rail 收起态也有未送达红叉（没有文字，靠形状 + 颜色读）', async () => {
-        setDiy2Client({
+        setDiyClient({
             chat: {
                 list: async () => chats.map((chat) => ({ ...chat, failed: chat.id === 'proj:diy' ? 1 : 0 })),
             },
@@ -334,7 +334,7 @@ describe('侧栏按注册表渲染', () => {
 
     it('最后活动用紧凑相对式（刚才 / 5m / 1d），绝对时刻进 tooltip', async () => {
         const fiveMinutesAgo = Date.now() - 5 * 60_000;
-        setDiy2Client({
+        setDiyClient({
             chat: {
                 list: async () =>
                     chats.map((chat) =>
@@ -401,7 +401,7 @@ describe('侧栏顶部「置顶」区', () => {
 
     /** 换一份房间列表再 bootstrap（beforeEach 那份没有 pin，两处都要能各自成立） */
     async function bootWith(list: Chat[]): Promise<void> {
-        setDiy2Client({
+        setDiyClient({
             chat: { list: async () => list, bots: async () => [] },
             models: {
                 list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),

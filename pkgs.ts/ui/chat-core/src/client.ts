@@ -187,7 +187,7 @@ export interface ChatClient {
 
     /**
      * 可选：订阅 WS 连接状态（`true` = 刚连上，含首次与重连；`false` = 刚断开）。
-     * 重连后需要补拉的旁路数据（恢复提示清单 `diy2.recovery.list`）靠它触发。
+     * 重连后需要补拉的旁路数据（恢复提示清单 `diy.recovery.list`）靠它触发。
      */
     subscribeConnection?(listener: (connected: boolean) => void): () => void;
 

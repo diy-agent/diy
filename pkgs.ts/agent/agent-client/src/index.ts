@@ -1,12 +1,12 @@
 // @diy-agent/agent-client —— agent 轻量化组件的传输 api。
 //
-// `AgentClient` 是客户端契约（与 diy2 的 `ChatClient` 同形但只留通用最小集）：
+// `AgentClient` 是客户端契约（与 diy 的 `ChatClient` 同形但只留通用最小集）：
 //   · `snapshot(threadId)`  拉快照（首屏 / 重连 / 重放）
 //   · `post(input, onEvent)` 提交命令；事件经 onEvent 回推（受理即返，不挂到轮结束）
 //   · `watch?` / `cancel?`   可选：常驻订阅 / 取消当前轮
 //
 // 缺省实现是 HTTP + NDJSON（`createHttpClient`，对齐 agent-runtime 的 handler，AG-UI 风）；
-// 别的传输（diy2 的 diy-rpc）实现同一个接口即可，上层（agent-ui / 应用）不换。
+// 别的传输（diy 的 diy-rpc）实现同一个接口即可，上层（agent-ui / 应用）不换。
 // `createMockClient` 是内存实现（测试 / demo，不需要服务端）。
 
 import {

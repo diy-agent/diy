@@ -86,7 +86,7 @@ export function Sidebar({
      */
     widthMode?: 'own' | 'fill';
     /**
-     * 导航态（diy2 工作台）：
+     * 导航态（diy 工作台）：
      *   · pinned（缺省）—— 当前式：手动收起/展开，展开占位；
      *   · hover-float —— 悬浮态：折叠成 rail，hover 时展开的整块浮在页面上不占布局（不挤右侧），离开缩回。
      */

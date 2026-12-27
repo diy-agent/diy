@@ -16,7 +16,7 @@ import * as React from 'react';
 
 import type { BotRow } from '@diy-agent/chat-transport-rpc';
 
-import { diy2 } from './store';
+import { diy } from './store';
 
 /** 有人要你看 / 有东西在跑时的轮询间隔 */
 const POLL_ACTIVE_MS = 1500;
@@ -94,7 +94,7 @@ export interface BotRowsState {
  * 也只实现实际用到的那几项 —— 缺了就当「这台实例没有这份表」，不抛错、不白屏。
  */
 function rowsApi(): { botRows: () => Promise<{ rows: BotRow[] }> } | undefined {
-    return diy2.chat as { botRows?: () => Promise<{ rows: BotRow[] }> } | undefined as
+    return diy.chat as { botRows?: () => Promise<{ rows: BotRow[] }> } | undefined as
         | { botRows: () => Promise<{ rows: BotRow[] }> }
         | undefined;
 }
@@ -106,7 +106,7 @@ export interface RetryResult {
 
 /** 批量「继续」（老客户端没有这条 API 时返回空结果，不抛） */
 export async function retryRows(targets: ReadonlyArray<{ botId: string }>): Promise<RetryResult> {
-    const api = diy2.chat as unknown as {
+    const api = diy.chat as unknown as {
         retry?: (t: ReadonlyArray<{ botId: string }>) => Promise<RetryResult>;
     };
     if (api.retry === undefined) return { started: [], skipped: [] };

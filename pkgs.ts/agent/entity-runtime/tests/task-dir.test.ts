@@ -34,8 +34,8 @@ function input(id: string, extra: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'diy2-taskdir-'));
-    store = openTestStore(join(root, 'diy2.db'));
+    root = mkdtempSync(join(tmpdir(), 'diy-taskdir-'));
+    store = openTestStore(join(root, 'diy.db'));
 });
 
 afterEach(() => {

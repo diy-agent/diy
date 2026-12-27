@@ -16,7 +16,7 @@ import { maskNonCode } from './source-scan.mjs';
 
 const IDENT_CHAR = /[A-Za-z0-9_$]/;
 const SOURCE_EXTS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']);
-// 注意：不跳 `lib` —— `pkgs.ts/ui/shadcn/src/lib`、`apps/diy2/src/lib` 是正经源码目录（不是产物）。
+// 注意：不跳 `lib` —— `pkgs.ts/ui/shadcn/src/lib`、`apps/diy/src/lib` 是正经源码目录（不是产物）。
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage', '.vite', '.cache', '.turbo']);
 
 const isWordAt = (text, i, word) =>

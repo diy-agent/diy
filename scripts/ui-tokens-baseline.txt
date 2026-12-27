@@ -1,11 +1,11 @@
 # UI 任意值存量基线（棘轮：只许减，不许往上调）—— ##52
 # 生成：node scripts/check-ui-tokens.mjs --by-file
 # 判据与白名单见 docs/standards/ui-tokens.md#ui-tokens
-apps/diy2/src/workbench/BotProfilesView.tsx 10
-apps/diy2/src/workbench/DefaultModelCard.tsx 4
-apps/diy2/src/workbench/MigrationScreen.tsx 1
-apps/diy2/src/workbench/ModelConfigView.tsx 37
-apps/diy2/src/workbench/TaskWorkflows.tsx 4
+apps/diy/src/workbench/BotProfilesView.tsx 10
+apps/diy/src/workbench/DefaultModelCard.tsx 4
+apps/diy/src/workbench/MigrationScreen.tsx 1
+apps/diy/src/workbench/ModelConfigView.tsx 37
+apps/diy/src/workbench/TaskWorkflows.tsx 4
 pkgs.ts/ui/entity-chat/src/App.tsx 3
 pkgs.ts/ui/entity-chat/src/components/ActiveGlyphs.tsx 2
 pkgs.ts/ui/entity-chat/src/components/ArtifactRow.tsx 6

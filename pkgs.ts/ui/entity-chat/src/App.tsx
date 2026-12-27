@@ -8,7 +8,7 @@ import { actions, useError, useLoaded, useMarkChatRead, useSelectedChat } from '
 import { ShadcnSurface } from './surfaces/shadcn/Surface';
 import { useChatDialogs } from './useChatDialogs';
 import type { ConversationView } from './view';
-import { Diy2AgentSurface, Diy2TraceView } from './agent-surface';
+import { DiyAgentSurface, DiyTraceView } from './agent-surface';
 
 /**
  * 对话区的**唯一一行头**：右侧能力入口。
@@ -66,12 +66,12 @@ export function App({
     sidebar?: boolean;
     /** 空对话提示（各 app 可传；缺省 agent-ui-shadcn 的 DEFAULT_EMPTY_PROMPT） */
     emptyPrompt?: React.ReactNode;
-    /** 输入框占位（各 app 可传；缺省 Diy2ChatView 的默认文案） */
+    /** 输入框占位（各 app 可传；缺省 DiyChatView 的默认文案） */
     placeholder?: string;
     /**
      * 聊天面用哪一套（批 18 / u56 阶段 1f）：
      *   · `default` = 现有 `Surface`（ShadcnSurface 自家渲染；格式完整，默认走它）；
-     *   · `shared`  = 共享组件（AgentChatWorkspace + Diy2AgentSurface，同时 demo 在用；仍在补 parity）。
+     *   · `shared`  = 共享组件（AgentChatWorkspace + DiyAgentSurface，同时 demo 在用；仍在补 parity）。
      * 只在「对话」视图生效（trace / next 仍走原面）。开关由宿主给（`?surface=shared`，2026-12-19 纠偏后回退为 opt-in）。
      */
     surface?: 'default' | 'shared';
@@ -195,7 +195,7 @@ export function App({
                         <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
                             <span className="flex items-center gap-2">
                                 <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                                连接 diy2 后端…
+                                连接 diy 后端…
                             </span>
                             {error !== undefined && (
                                 <span className="text-[11px] text-destructive">上次失败：{error}（正在重试）</span>
@@ -218,7 +218,7 @@ export function App({
                              */}
                             {surface === 'shared' && (view ?? 'chat') === 'chat' ? (
                                 <div className="flex min-h-0 flex-1 flex-col">
-                                    <Diy2AgentSurface
+                                    <DiyAgentSurface
                                         chatId={chat.id}
                                         {...(emptyPrompt === undefined ? {} : { emptyPrompt })}
                                         {...(placeholder === undefined ? {} : { placeholder })}
@@ -229,7 +229,7 @@ export function App({
                                                       {
                                                           id: 'trace',
                                                           label: '执行',
-                                                          content: <Diy2TraceView chatId={chat.id} />,
+                                                          content: <DiyTraceView chatId={chat.id} />,
                                                       },
                                                   ],
                                               }

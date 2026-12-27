@@ -3,7 +3,7 @@
 // 为什么是一个独立包而不是各 UI 包自带一份（2026-11-23 用户裁）：
 //   · 重复真的发生过 —— entity-chat 的 assistant-ui 分支曾自带 6 个同名组件（369 行），
 //     与后来落盘的 22 个重叠 6 个；同一份 button.tsx 两处存放，改一处就漂一处。
-//   · 消费者不止一家 —— entity-chat（对话/弹窗/表单）与 diy2 的工作台（菜单/tab/resizer）
+//   · 消费者不止一家 —— entity-chat（对话/弹窗/表单）与 diy 的工作台（菜单/tab/resizer）
 //     都要用；若住在 entity-chat 里，工作台得为一个 Button 依赖「实体对话」包，方向反了。
 //   · 加包成本≈0 —— ui 包都是 `main: src/index.ts` 源码直出，由 app 的 vite 编译。
 //

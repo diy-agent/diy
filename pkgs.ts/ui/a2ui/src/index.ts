@@ -5,7 +5,7 @@
 // 渲染风格不再由表面选：Basic Catalog（官方渲染器）之外的组件 / 图表自动走富组件渲染器
 // （`RichA2uiView`）。
 //
-// 依赖方向：entity-chat（宿主）不认识本包；本包不 import entity-chat；apps/diy2 装配。
+// 依赖方向：entity-chat（宿主）不认识本包；本包不 import entity-chat；apps/diy 装配。
 
 export { A2uiBlock, parseA2uiMessages } from './A2uiBlock';
 export { A2uiExpressBlock } from './A2uiExpressBlock';

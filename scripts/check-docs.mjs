@@ -45,8 +45,8 @@ const LEGACY_NUMBER_CLAIMS = (() => {
 })();
 
 function dbPath() {
-    if (process.env['DIY2_DB'] !== undefined && process.env['DIY2_DB'] !== '') return process.env['DIY2_DB'];
-    return join(homedir(), '.diy2', 'diy2.db');
+    if (process.env['DIY_DB'] !== undefined && process.env['DIY_DB'] !== '') return process.env['DIY_DB'];
+    return join(homedir(), '.diy', 'diy.db');
 }
 
 function docFiles() {
@@ -242,7 +242,7 @@ async function main() {
         }
     }
 
-    if (handle === null) console.warn(`· 库不存在（${dbPath()}）→ stats 块新鲜度没判（--db / $DIY2_DB 可指定）`);
+    if (handle === null) console.warn(`· 库不存在（${dbPath()}）→ stats 块新鲜度没判（--db / $DIY_DB 可指定）`);
 
     if (claims > LEGACY_NUMBER_CLAIMS) {
         console.error(

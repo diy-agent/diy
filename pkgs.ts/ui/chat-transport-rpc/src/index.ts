@@ -1,10 +1,10 @@
-// Diy2Client —— ChatClient 的 **RPC 实现**（命令走 `diy2.*`，事件走同一条 WS 的 chat 流）。
+// DiyClient —— ChatClient 的 **RPC 实现**（命令走 `diy.*`，事件走同一条 WS 的 chat 流）。
 //
 // 历史：这个包以前叫 chat-transport-http，命令是 REST；P2 之后浏览器侧不再有 REST
 // （只留 `/api/info` 给探活）。包名暂时保留，避免一次跨包重命名掩盖真正的改动。
 //
 // 一条连接两用：
-//   · 命令：`diy2.chat.list` / `diy2.chat.send` …（unary，受理即返）
+//   · 命令：`diy.chat.list` / `diy.chat.send` …（unary，受理即返）
 //   · 事件：`chat({ chat })` 的 server-stream（见 ./hub）
 // 断线重连、等待首次连接、取消都在 StreamHub 里；这里只做「方法名 + 类型」。
 
@@ -498,9 +498,9 @@ export class RpcChatClient implements ChatClient {
         this.hub.close();
     }
 
-    /** 命令面：`diy2.<method>` */
+    /** 命令面：`diy.<method>` */
     private call<T>(method: string, input: unknown): Promise<T> {
-        return this.hub.invoke<T>(`diy2.${method}`, input);
+        return this.hub.invoke<T>(`diy.${method}`, input);
     }
 
     // ── 命令面（UI 直接用：store / drafts / TaskPanel）──────────────
@@ -680,7 +680,7 @@ export class RpcChatClient implements ChatClient {
     /**
      * 故障注入（模型请求 + 上下文/缓存；2026-12-21 起 prod 也可用）。
      *
-     * 注入器由 `createDiy2App` 缺省装配，界面也不再按 `import.meta.env.DEV` 门控。
+     * 注入器由 `createDiyApp` 缺省装配，界面也不再按 `import.meta.env.DEV` 门控。
      */
     readonly dev = {
         state: (): Promise<unknown> => this.call('dev.state', {}),

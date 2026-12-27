@@ -61,8 +61,8 @@ function itemIds(): string[] {
 }
 
 beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'diy2-conclusion-items-'));
-    db = new DatabaseSync(join(dir, 'diy2.db'));
+    dir = mkdtempSync(join(tmpdir(), 'diy-conclusion-items-'));
+    db = new DatabaseSync(join(dir, 'diy.db'));
 });
 
 afterEach(() => {

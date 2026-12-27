@@ -6,7 +6,7 @@
 // 依赖倒置：
 //   · 本包只定义**契约**（schema）与纯的「数据 → 面板语义」映射（compactPanelSnapshot）；
 //   · 数据从端口 `CompactUiPort` 注入（组合根实现）—— 本包不认识 store / actor / HTTP；
-//   · 宿主（apps/diy2）只做通用的 `defineUiRpc` 挂载，不列具体模块的 UI 方法。
+//   · 宿主（apps/diy）只做通用的 `defineUiRpc` 挂载，不列具体模块的 UI 方法。
 //
 // 「实际展示的值」口径与界面（entity-chat 的 ContextPanel / CostForecastChart）同一份：
 //   · 信息区 = chat.sessions 的 stats（tokens / turns / windowTokens）+ 预算缺省；
@@ -286,8 +286,8 @@ export const compactUiApi = RpcSchema.group({
 /**
  * 用注入的端口造一块 UI RPC 贡献（组合根调用；`defineUiRpc` 校验 namespace 格式）。
  *
- * 宿主拿到它只需通用挂载：`server.use({ prefix: 'diy2', ...uiRpcMountOf(piece) })`，
- * 并 `withUiRpcs(diy2Api, [piece])` 让 typed client / apiHelp 也看见 `compact.ui.*`。
+ * 宿主拿到它只需通用挂载：`server.use({ prefix: 'diy', ...uiRpcMountOf(piece) })`，
+ * 并 `withUiRpcs(diyApi, [piece])` 让 typed client / apiHelp 也看见 `compact.ui.*`。
  */
 export function createCompactUiRpc(port: CompactUiPort): UiRpcPiece {
     return defineUiRpc({

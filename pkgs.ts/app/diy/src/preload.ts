@@ -1,6 +1,6 @@
 // pkgs.ts/app/diy/src/preload.ts —— 页面可见的宿主 API（contextBridge，只暴露自动更新）。
 //
-// 页面（http://127.0.0.1:<port> 的 diy2 Web UI）经 `window.diyUpdater` 触发检查 / 下载 / 安装：
+// 页面（http://127.0.0.1:<port> 的 diy Web UI）经 `window.diyUpdater` 触发检查 / 下载 / 安装：
 //   · status()            当前更新状态（UpdaterStatus，见 updater-core.ts）
 //   · check()             主动检查（有更新 → phase='available'）
 //   · download()          下载更新（下载完 → phase='downloaded'）

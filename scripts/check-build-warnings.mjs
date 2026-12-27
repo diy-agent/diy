@@ -8,7 +8,7 @@
 // 这条护栏把「构建带告警 / 构建失败」变成 check 的红：PR 前就能看到，不用等 build 时刷屏。
 //
 // ── 判据 ──
-// 在 apps/diy2 跑三次 vite build（web / server / cli）带 `--logLevel warn`，产物写临时 outDir
+// 在 apps/diy 跑三次 vite build（web / server / cli）带 `--logLevel warn`，产物写临时 outDir
 // （**不碰 build/prod**：与并行的 check-migration-gate e2e 不冲突）；
 //   · 退出码非 0 ⇒ 构建失败；
 //   · 输出非空（logLevel=warn 下 vite 只会打告警）⇒ 有告警。
@@ -24,7 +24,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const APP = path.join(ROOT, 'apps/diy2');
+const APP = path.join(ROOT, 'apps/diy');
 const VITE = path.join(ROOT, 'node_modules/vite/bin/vite.js');
 
 if (!existsSync(VITE)) {

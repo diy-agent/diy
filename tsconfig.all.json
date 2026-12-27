@@ -101,7 +101,7 @@
       "path": "pkgs.ts/ui/cost-monitor"
     },
     {
-      "path": "apps/diy2"
+      "path": "apps/diy"
     },
     {
       "path": "apps/agent-demo"
@@ -110,19 +110,19 @@
       "path": "pkgs.ts/core/migration"
     },
     {
-      "path": "pkgs.ts/app/diy2-runtime"
+      "path": "pkgs.ts/app/diy-runtime"
     },
     {
-      "path": "pkgs.ts/app/diy2-storage"
+      "path": "pkgs.ts/app/diy-storage"
     },
     {
-      "path": "pkgs.ts/app/diy2-maintenance"
+      "path": "pkgs.ts/app/diy-maintenance"
     },
     {
-      "path": "pkgs.ts/app/diy2-observability"
+      "path": "pkgs.ts/app/diy-observability"
     },
     {
-      "path": "pkgs.ts/app/diy2-cli"
+      "path": "pkgs.ts/app/diy-cli"
     },
     {
       "path": "pkgs.ts/app/app-shell"

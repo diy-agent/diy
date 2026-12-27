@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// bin/diy — @diy-agent/diy 的唯一全局入口（合并原 diy2 CLI 与 diy2-electron 壳）。
+// bin/diy — @diy-agent/diy 的唯一全局入口（合并原 diy CLI 与 diy-electron 壳）。
 //
 //   diy app [options]         启动桌面应用（Electron 窗口；壳自己起/复用 diy server 子进程）
 //   diy web [options]         起 web 服务（其余 diy 命令：stop / list / port / home / docs / runs /
-//                             usage / sessions / traces / ops / service 全部由 @diy-agent/app-diy2 的 CLI 提供）
+//                             usage / sessions / traces / ops / service 全部由 @diy-agent/app-diy 的 CLI 提供）
 //   diy electron [--check]    准备 / 检查 Electron 二进制
 //   diy --version | --help
 //
-// `app` / `electron` 在本文件处理；其余命令原样交给 @diy-agent/app-diy2 的 CLI 产物（同一份命令树）。
+// `app` / `electron` 在本文件处理；其余命令原样交给 @diy-agent/app-diy 的 CLI 产物（同一份命令树）。
 // 二进制引导逻辑在 ../build/prod/electron-bootstrap.mjs（与仓内 scripts/ensure-electron.mjs 共用一份实现，
 // bundle 步骤从 scripts/ 拷进产物，别在这里重写一份）。
 import { spawn } from "node:child_process";
@@ -45,19 +45,19 @@ options:
 
 （diy 的其它命令：diy web / diy stop / diy list / diy port / diy ops / diy traces …）`;
 
-/** @diy-agent/app-diy2 的包目录（server / web / cli 产物都在它下面） */
-export function resolveAppDiy2Dir() {
+/** @diy-agent/app-diy 的包目录（server / web / cli 产物都在它下面） */
+export function resolveAppDiyDir() {
     try {
         const req = createRequire(import.meta.url);
-        return dirname(req.resolve("@diy-agent/app-diy2/package.json"));
+        return dirname(req.resolve("@diy-agent/app-diy/package.json"));
     } catch {
-        // 开发态：包在 <repo>/pkgs.ts/app/diy → 仓根/apps/diy2
-        return resolve(pkgRoot, "../../..", "apps/diy2");
+        // 开发态：包在 <repo>/pkgs.ts/app/diy → 仓根/apps/diy
+        return resolve(pkgRoot, "../../..", "apps/diy");
     }
 }
 
 /**
- * 解析属于本入口的 argv（`app` / `electron` 子命令；其余交给 app-diy2 CLI）。
+ * 解析属于本入口的 argv（`app` / `electron` 子命令；其余交给 app-diy CLI）。
  * @returns {{kind: "help"|"version"|"app-help"|"electron"|"app"|"cli", check: boolean, mirror?: string, zip?: string, passthrough: string[], cliArgs: string[]}}
  */
 export function parseArgs(argv) {
@@ -93,12 +93,12 @@ function resolveElectron() {
     }
 }
 
-/** 把命令原样交给 @diy-agent/app-diy2 的 CLI 产物（同一份命令树：web/stop/list/ops/traces…） */
+/** 把命令原样交给 @diy-agent/app-diy 的 CLI 产物（同一份命令树：web/stop/list/ops/traces…） */
 async function delegateCli(args) {
-    const cliEntry = join(resolveAppDiy2Dir(), "build", "prod", "cli", "index.mjs");
+    const cliEntry = join(resolveAppDiyDir(), "build", "prod", "cli", "index.mjs");
     if (!existsSync(cliEntry)) {
         console.error(`✗ 缺 diy CLI 产物：${cliEntry}`);
-        console.error("  仓库里：cd apps/diy2 && ./sha.sh build；npm 安装的包：重装 @diy-agent/diy");
+        console.error("  仓库里：cd apps/diy && ./sha.sh build；npm 安装的包：重装 @diy-agent/diy");
         return 78;
     }
     // CLI 自己读 process.argv.slice(2)；把属于它的 argv 摆回去（原地调用，stdio / 信号 / 退出码都直通）
@@ -113,7 +113,7 @@ export async function main(argv = process.argv.slice(2)) {
 
     if (args.kind === "help") {
         console.log(`diy — diy 命令行\n\n  diy app [options]         启动桌面应用（Electron 窗口）\n  diy electron [--check]    准备 / 检查 Electron 二进制\n`);
-        console.log("其它命令（@diy-agent/app-diy2 CLI）：");
+        console.log("其它命令（@diy-agent/app-diy CLI）：");
         return delegateCli(["--help"]);
     }
     if (args.kind === "app-help") {

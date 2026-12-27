@@ -24,7 +24,7 @@
 
 > 数字会漂：以 `fd .diy/knowledge -e md | wc -l` 实测为准；全量索引在 `.diy/knowledge/INDEX.md`。
 
-**取法**（项目知识库 `.diy/knowledge` 挂在 `vars.docs` 的 `.diy/knowledge` 根下；旧 `diy2 facts` 已退役）：
+**取法**（项目知识库 `.diy/knowledge` 挂在 `vars.docs` 的 `.diy/knowledge` 根下；旧 `diy facts` 已退役）：
 
 - `fd .diy/knowledge -e md` — 列全部条目（路径即索引；`vars.docs` 里每条带 `size` + frontmatter `desc`）
 - `rg 关键词 .diy/knowledge` — 不知道属于哪个主题时用
@@ -50,7 +50,7 @@
 1. **先读 `docs/standards/design.md`（UI 开发标准）** —— 色彩角色 / 字号 / 圆角 / 控件高度 / 组件选择 / Do&Don't / 已知坑全在那里。
 2. **组件优先 `@diy-agent/ui-shadcn`**：`button` / `input` / `textarea` / `select` / 弹窗 / 菜单 / tab 一律用它，不手写（手写 = 一份要单独维护的焦点管理与 aria）。
 3. **禁任意值**：不写 `bg-[#...]` / `text-[13px]` / `h-[38px]` / `rounded-[7px]`；只用语义变量与 Tailwind 刻度。
-4. **改完 UI 必验**：`./sha.sh lab --app diy2`（**单端口无 Electron**，浏览器直开 `app.port`）+ 无横向溢出（主壳验 1200/1280，组件级在 std-lab 验 375）+ console 零错误。
+4. **改完 UI 必验**：`./sha.sh lab --app diy`（**单端口无 Electron**，浏览器直开 `app.port`）+ 无横向溢出（主壳验 1200/1280，组件级在 std-lab 验 375）+ console 零错误。
 
 > astryx 面已于 2026-11-26 **删除**（11-25 先冻结、11-26 标废弃后删）—— 现在只有 shadcn 一面，历史见 `~/.diy/docs-archive/plans/2026-11-24-surface-parity.md` §7。
 

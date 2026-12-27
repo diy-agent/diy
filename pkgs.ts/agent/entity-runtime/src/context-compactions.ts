@@ -6,7 +6,7 @@
 //   · `aggregateContextCompactions`  —— 按 (chat, bot) 聚合（花费分析按 context 聚合的入口）。
 //
 // 与批 12（`agent_thread_contexts`）的对齐：等批 12 落地后，每行的 `context_id` 就是被关闭
-// 那个上下文段的 id（现由压缩侧代发 `ctx-…`，span 属性 `diy2.compact.context_id` 同值）。
+// 那个上下文段的 id（现由压缩侧代发 `ctx-…`，span 属性 `diy.compact.context_id` 同值）。
 // 花费按 context 归集时：用这行的 `turn_id` / `turn_from..turn_to` 去对 `agent_turn_requests`，
 // 或等批 12 的上下文段表直接 join。
 import type { DbReader } from '@diy-agent/sqlite';

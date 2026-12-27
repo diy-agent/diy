@@ -16,7 +16,7 @@ import { cn } from '@diy-agent/ui-shadcn';
 
 const HANDLE_H = 48;
 const HANDLE_W = 12;
-const KEY_PREFIX = 'diy2:edge-handle:';
+const KEY_PREFIX = 'diy:edge-handle:';
 const DRAG_THRESHOLD = 3;
 
 function loadFraction(storageKey: string): number {

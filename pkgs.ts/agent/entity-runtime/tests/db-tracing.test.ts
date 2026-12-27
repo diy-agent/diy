@@ -58,7 +58,7 @@ function dbWith(slowMs: number): DbWriter {
 }
 
 function dbSpans(): ReturnType<InMemorySpanExporter['getFinishedSpans']> {
-    return spans.getFinishedSpans().filter((span) => span.name === 'diy2.db');
+    return spans.getFinishedSpans().filter((span) => span.name === 'diy.db');
 }
 
 describe('D1/D2 慢才开 span，带种类与耗时', () => {
@@ -76,9 +76,9 @@ describe('D1/D2 慢才开 span，带种类与耗时', () => {
         await insideTurn(() => db.prepare('SELECT * FROM t').all());
         const found = dbSpans();
         expect(found).toHaveLength(1);
-        expect(found[0]!.attributes['diy2.db.kind']).toBe('select');
-        expect(typeof found[0]!.attributes['diy2.db.ms']).toBe('number');
-        expect(found[0]!.attributes['diy2.db.slow']).toBe(true);
+        expect(found[0]!.attributes['diy.db.kind']).toBe('select');
+        expect(typeof found[0]!.attributes['diy.db.ms']).toBe('number');
+        expect(found[0]!.attributes['diy.db.slow']).toBe(true);
     });
 
     it('种类认得对：insert / update / delete / pragma 各归各位', async () => {
@@ -90,7 +90,7 @@ describe('D1/D2 慢才开 span，带种类与耗时', () => {
             db.prepare('DELETE FROM t WHERE id = 1').run();
             db.prepare('PRAGMA user_version').get();
         });
-        expect(dbSpans().map((span) => span.attributes['diy2.db.kind'])).toEqual([
+        expect(dbSpans().map((span) => span.attributes['diy.db.kind'])).toEqual([
             'insert',
             'update',
             'delete',
@@ -120,7 +120,7 @@ describe('D2b span 的 duration 是真实耗时（不是 0）', () => {
         // 不是 0（这才是这条用例的存在意义：曾被算成 0 或 1.7e9 秒）
         expect(durationMs).toBeGreaterThanOrEqual(20);
         // 与手动记的毫秒数是同一个区间，两种算法应当接近
-        expect(Math.abs(Number(span!.attributes['diy2.db.ms']) - durationMs)).toBeLessThan(30);
+        expect(Math.abs(Number(span!.attributes['diy.db.ms']) - durationMs)).toBeLessThan(30);
     });
 });
 
@@ -136,8 +136,8 @@ describe('D3 不埋 SQL 正文与参数', () => {
         // 不含 SQL 正文、不含参数值
         expect(values.some((value) => value.includes('SELECT') || value.includes('WHERE'))).toBe(false);
         // 我们自己只加了这三样（其余是 OTel 的 identity / resource 属性，那本来就该带上）
-        const own = Object.keys(span!.attributes).filter((key) => key.startsWith('diy2.db.'));
-        expect(own.sort()).toEqual(['diy2.db.kind', 'diy2.db.ms', 'diy2.db.slow']);
+        const own = Object.keys(span!.attributes).filter((key) => key.startsWith('diy.db.'));
+        expect(own.sort()).toEqual(['diy.db.kind', 'diy.db.ms', 'diy.db.slow']);
     });
 });
 

@@ -5,7 +5,7 @@
 // 2026-12-20（u39）：原来 5 秒轮询，改成同一个房间事件订阅（收到 ledger.changed / ready 就重拉）。
 import * as React from 'react';
 
-import { diy2 } from './store';
+import { diy } from './store';
 import type { WorkItemTextView } from '@diy-agent/chat-transport-rpc';
 import { useLedgerChange } from './useLedgerChange';
 
@@ -30,7 +30,7 @@ export function useWorkItemText(
 
     const load = React.useCallback((): void => {
         if (!enabled) return;
-        void diy2.workItems
+        void diy.workItems
             .text(chatId)
             .then((body) => {
                 if (!aliveRef.current) return;

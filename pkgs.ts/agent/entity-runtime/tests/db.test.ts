@@ -1018,7 +1018,7 @@ describe('workitem（WorkItem账本树的节点）', () => {
          * 这里造的是「已经升到最新、但退役列还在」的库（真实情况：老库开一次就长这样），
          * 重开一次应当触发 108。
          */
-        const file = join(mkdtempSync(join(tmpdir(), 'diy-deadcols-')), 'diy2.db');
+        const file = join(mkdtempSync(join(tmpdir(), 'diy-deadcols-')), 'diy.db');
         const first = openTestStore(file);
         first.saveChat(chat);
         const saved = first.saveWorkItem({ taskId: chat.id, workitem: '导出可用', status: 'open' });
@@ -1487,16 +1487,16 @@ describe('投递自带正文 + 保留策略（2026-11-28）', () => {
 
 describe('会话增量日志（sessionJournal）', () => {
     it('有数据根 ⇒ 按 chat+bot 落 jsonl；另一个进程打开能读回未收尾的轮', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'diy2-journal-'));
+        const dir = mkdtempSync(join(tmpdir(), 'diy-journal-'));
         try {
-            const store = openTestStore(join(dir, 'diy2.db'));
+            const store = openTestStore(join(dir, 'diy.db'));
             const journal = store.sessionJournal('bot:1');
             expect(journal).toBeDefined();
             journal!.begin({ turn: 5, turnId: 't5' });
             journal!.append([{ message: { role: 'user', content: '起 lab' }, origin: 'public', turn: 5 }]);
 
             // 「重启」= 同一个库 / 数据根重新开一个 store
-            const restarted = openTestStore(join(dir, 'diy2.db'));
+            const restarted = openTestStore(join(dir, 'diy.db'));
             const loaded = restarted.sessionJournal('bot:1').load();
             expect(loaded?.entries.map((entry) => entry.message.role)).toEqual(['user']);
             expect(loaded?.turn).toBe(0); // checkpoint 还没写过：turn 由下一次 commit 落
@@ -1520,8 +1520,8 @@ describe('会话增量日志（sessionJournal）', () => {
 
 describe('旧会话格式迁移（session_state / .json → .jsonl）', () => {
     it('表内联正文与 .json 都迁成 .jsonl，旧表与 .json 退役', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'diy2-legacy-session-'));
-        const file = join(dir, 'diy2.db');
+        const dir = mkdtempSync(join(tmpdir(), 'diy-legacy-session-'));
+        const file = join(dir, 'diy.db');
         try {
             mkdirSync(join(dir, 'sessions'), { recursive: true });
             const db = new DatabaseSync(file);

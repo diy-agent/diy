@@ -8,18 +8,18 @@
  * 实测一个 19 条的会话 19/19 都解析不出来。耗时只在服务端拿得到，所以一次性补进条目 JSON。
  *
  * 用法：node scripts/backfill-tool-duration.mjs <数据根或 db 路径> [...]
- *   例：node scripts/backfill-tool-duration.mjs run/diy2/lab/diy2.db ~/.diy2/diy2.db
+ *   例：node scripts/backfill-tool-duration.mjs run/diy/lab/diy.db ~/.diy/diy.db
  * 幂等：已带 durationMs 的条目跳过；只加字段，不改别的。
  */
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
-/** 绝对路径 → 数据根下的 <home>/diy2.db */
+/** 绝对路径 → 数据根下的 <home>/diy.db */
 function resolveDb(arg) {
     const path = isAbsolute(arg) ? arg : resolve(process.cwd(), arg);
     if (existsSync(path) && path.endsWith('.db')) return path;
-    const under = resolve(path, 'diy2.db');
+    const under = resolve(path, 'diy.db');
     if (existsSync(under)) return under;
     throw new Error(`找不到库：${arg}`);
 }

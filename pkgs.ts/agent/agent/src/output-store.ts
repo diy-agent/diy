@@ -1,6 +1,6 @@
 // output-store.ts —— 工具输出**原文**落在库外（2026-11-28）。
 //
-// 起因：`diy2.db` 243MB，其中 186MB 是 `entity_items`，而 `tool` 条目独占 144MB
+// 起因：`diy.db` 243MB，其中 186MB 是 `entity_items`，而 `tool` 条目独占 144MB
 // （5 条 ≥4MB 的输出吃掉了 60MB，最大单条 31MB）。这些东西**没有任何查询价值**：
 // 界面上要的是「跑了什么、成没成、最后几行」，模型要的是「头尾 + 需要时自己 read 回取」。
 //
@@ -32,7 +32,7 @@ export const OUTPUT_OFFLOAD_BYTES = TOOL_OUTPUT_OFFLOAD_BYTES;
  * 工具结果的**字符数**外置阈值 = history 回包的裁剪阈值（**同一个数字**，2026-11-30 同源）。
  *
  * 为什么必须同源：`chat.history` 会把所有超过 N 字的 `data.result` 裁成前 N 字
- * （`apps/diy2/server/app.ts` 的 `trimToolResults`，为的是 28MB 回包）。两个数字原本
+ * （`apps/diy/server/app.ts` 的 `trimToolResults`，为的是 28MB 回包）。两个数字原本
  * 各说各话 —— 裁剪阈值 120 字、外置阈值 64KB —— 于是**中间那一段（120 字 ~ 64KB）
  * 既没落盘、又会被裁掉**：全文只躺在 `entity_items` 里，没有任何入口能取回来
  * （账本 `tool-fulltext`：界面上只剩一句「历史里只带前 120 字」，点不出全文）。

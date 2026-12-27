@@ -1,15 +1,15 @@
-// agent-source.test.ts —— diy2 会话状态 ↔ 通用 agent 协议 的适配层（批 18 / u56）。
+// agent-source.test.ts —— diy 会话状态 ↔ 通用 agent 协议 的适配层（批 18 / u56）。
 
 import { describe, expect, it, vi } from 'vitest';
 
 import type { AttachmentRef, ConversationState, Item } from '@diy-agent/chat-core';
 
 import {
-    createDiy2AgentClient,
+    createDiyAgentClient,
     diffAgentEvents,
     toAgentItem,
     toAgentSnapshot,
-    toDiy2AskAnswer,
+    toDiyAskAnswer,
 } from '../src/agent-source';
 
 const state = (patch: Partial<ConversationState> = {}): ConversationState => ({
@@ -28,7 +28,7 @@ const state = (patch: Partial<ConversationState> = {}): ConversationState => ({
 
 const author = { id: 'human:me', name: '我', color: '#123456', role: 'human' as const };
 
-describe('toAgentItem：diy2 Item → 通用 AgentItem（域字段进 data）', () => {
+describe('toAgentItem：diy Item → 通用 AgentItem（域字段进 data）', () => {
     it('chat：正文 → text；skills / 信封字段进 data', () => {
         const item: Item = {
             id: 'i-1',
@@ -210,9 +210,9 @@ describe('diffAgentEvents：两次快照对账出通用事件', () => {
     });
 });
 
-describe('toDiy2AskAnswer：通用回答 → diy2 AskAnswer', () => {
+describe('toDiyAskAnswer：通用回答 → diy AskAnswer', () => {
     it('数组 → values；对象 → fields；标量 → text；undefined 跳过', () => {
-        const answer = toDiy2AskAnswer({
+        const answer = toDiyAskAnswer({
             q1: ['x', 'y'],
             q2: { name: '阿三', count: 3 },
             q3: '自由文本',
@@ -228,7 +228,7 @@ describe('toDiy2AskAnswer：通用回答 → diy2 AskAnswer', () => {
     });
 });
 
-describe('createDiy2AgentClient：AgentClient（snapshot / post / watch / cancel）', () => {
+describe('createDiyAgentClient：AgentClient（snapshot / post / watch / cancel）', () => {
     function fakeSource(stateRef: { current: ConversationState }) {
         const listeners = new Set<() => void>();
         const send = vi.fn(async () => {});
@@ -268,7 +268,7 @@ describe('createDiy2AgentClient：AgentClient（snapshot / post / watch / cancel
         const stateRef = { current: state({ seq: 1, items: [chat('在吗')] }) };
         const fake = fakeSource(stateRef);
         const answerAsk = vi.fn(async () => {});
-        const client = createDiy2AgentClient(
+        const client = createDiyAgentClient(
             { conversation: () => fake.source, answerAsk },
             'c1',
         );
@@ -295,7 +295,7 @@ describe('createDiy2AgentClient：AgentClient（snapshot / post / watch / cancel
     it('不支持的命令 / 未注入的动作 → 明确抛错', async () => {
         const stateRef = { current: state() };
         const fake = fakeSource(stateRef);
-        const client = createDiy2AgentClient({ conversation: () => fake.source }, 'c1');
+        const client = createDiyAgentClient({ conversation: () => fake.source }, 'c1');
         await expect(
             client.post({ threadId: 'c1', command: { type: 'skill.load', name: 'demo' } }, () => {}),
         ).rejects.toThrow(/不支持命令/);
@@ -328,7 +328,7 @@ describe('createDiy2AgentClient：AgentClient（snapshot / post / watch / cancel
             putAttachment,
             readAttachment,
         };
-        const client = createDiy2AgentClient({ conversation: () => source }, 'c1');
+        const client = createDiyAgentClient({ conversation: () => source }, 'c1');
         expect(client.putAttachment).toBeTypeOf('function');
         expect(client.readAttachment).toBeTypeOf('function');
         const input = { bytes: new Uint8Array([1]), name: '图.png', mime: 'image/png', source: 'pick' as const };
@@ -346,7 +346,7 @@ describe('createDiy2AgentClient：AgentClient（snapshot / post / watch / cancel
 
     it('没有 putAttachment / readAttachment 的会话源 → 客户端不挂附件方法（UI 自动禁用入口）', () => {
         const fake = fakeSource({ current: state() });
-        const client = createDiy2AgentClient({ conversation: () => fake.source }, 'c1');
+        const client = createDiyAgentClient({ conversation: () => fake.source }, 'c1');
         expect(client.putAttachment).toBeUndefined();
         expect(client.readAttachment).toBeUndefined();
     });
@@ -354,7 +354,7 @@ describe('createDiy2AgentClient：AgentClient（snapshot / post / watch / cancel
     it('watch：会话源变化 → 对账出 item 事件（同 id 再变再发）', () => {
         const stateRef = { current: state() };
         const fake = fakeSource(stateRef);
-        const client = createDiy2AgentClient({ conversation: () => fake.source }, 'c1');
+        const client = createDiyAgentClient({ conversation: () => fake.source }, 'c1');
         const events: { type: string; item?: unknown }[] = [];
         const dispose = client.watch?.('c1', (event) => events.push(event));
         expect(dispose).toBeTypeOf('function');

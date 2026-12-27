@@ -52,7 +52,7 @@ function entry(attachments?: AttachmentRef[], text = '看这张'): TranscriptEnt
     };
 }
 
-const PATH = '/Users/me/.diy2/blobs/2026-11-26/093012-a1b2c3d4/01-shot.png';
+const PATH = '/Users/me/.diy/blobs/2026-11-26/093012-a1b2c3d4/01-shot.png';
 
 describe('messageWithAttachments', () => {
     it('没有附件 ⇒ 原样返回', async () => {

@@ -43,7 +43,7 @@ export function ShadcnMarkdown({ text }: { text: string }): ReactNode {
                         <th className="border border-border px-1.5 py-1 text-left font-medium">{children}</th>
                     ),
                     td: ({ children }) => <td className="border border-border px-1.5 py-1">{children}</td>,
-                    // 嵌入图片：双击打开放大浮层（与 diy2 的 Markdown img 同一套）
+                    // 嵌入图片：双击打开放大浮层（与 diy 的 Markdown img 同一套）
                     img: ({ src, alt, title }) => {
                         if (src === undefined) return null;
                         return (

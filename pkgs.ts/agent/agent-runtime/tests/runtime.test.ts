@@ -1,6 +1,6 @@
 // runtime.test.ts —— agent-runtime 的装配面：runtime + memory store + handler（HTTP + NDJSON）。
 //
-// 这里钉的是「别的 app 也能用」的判据（不经过 diy2）：
+// 这里钉的是「别的 app 也能用」的判据（不经过 diy）：
 //   ① adapter 只要返回 Observable（cold，订阅才开跑）就能接进 runtime；
 //   ② 一轮 user.message 落两条时间线条目（user / assistant）+ run.started/finished；
 //   ③ handler 是 WHATWG Request/Response：GET snapshot、POST command → NDJSON 流；

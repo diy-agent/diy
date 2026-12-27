@@ -70,11 +70,11 @@ const WORKER_TS = join(import.meta.dirname, 'worker-entry.ts');
 const WORKER_MJS = join(import.meta.dirname, 'sqlite-worker.mjs');
 
 const ENV = {
-    dbPath: 'DIY2_ASYNC_DB_PATH',
-    readOnly: 'DIY2_ASYNC_DB_READONLY',
-    busyTimeout: 'DIY2_ASYNC_DB_BUSY_TIMEOUT',
-    wal: 'DIY2_ASYNC_DB_WAL',
-    parentPid: 'DIY2_ASYNC_DB_PARENT_PID',
+    dbPath: 'DIY_ASYNC_DB_PATH',
+    readOnly: 'DIY_ASYNC_DB_READONLY',
+    busyTimeout: 'DIY_ASYNC_DB_BUSY_TIMEOUT',
+    wal: 'DIY_ASYNC_DB_WAL',
+    parentPid: 'DIY_ASYNC_DB_PARENT_PID',
 } as const;
 
 /**

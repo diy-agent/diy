@@ -24,7 +24,7 @@ export interface ApiHelpField {
 
 /** 一条可调 RPC 的物化描述：`api` 是 Proxy（不可枚举），检索只能靠这份清单 */
 export interface ApiHelpItem {
-    /** 方法全名（`diy2.bots.update`） */
+    /** 方法全名（`diy.bots.update`） */
     readonly path: string;
     /** 一行说明（取自契约的 `desc`，没有就没有） */
     readonly desc?: string;

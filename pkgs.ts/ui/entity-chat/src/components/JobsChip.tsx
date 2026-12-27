@@ -5,7 +5,7 @@
 // 来源可点击导航，任务显示成「项目名/任务名」（过长截断），展开看详细信息和链接。
 //
 // 全宽贴顶、默认 2/3 屏、底边可拖动改高、可最大化、点遮罩 / ✕ 关；一行一条，点开看输出尾巴。
-// 数据只有一条来源：`diy2.jobs.list` / `jobs.tail` / `jobs.kill` —— 与 agent 的
+// 数据只有一条来源：`diy.jobs.list` / `jobs.tail` / `jobs.kill` —— 与 agent 的
 // `job list` / `job output` / `job kill` 同属 run 账本，界面不另算一套。
 //
 // 为什么轮询而不是事件：job 结束本来就是**插话**（`job-done`）—— 那是给 agent 的唤醒，
@@ -20,7 +20,7 @@ import { Button, Sheet, SheetContent } from '@diy-agent/ui-shadcn';
 
 import { entityAddressOf, formatAddress } from '../address';
 import { chatTitle, type Chat } from '../model';
-import { actions, diy2, useAddress, useChats } from '../store';
+import { actions, diy, useAddress, useChats } from '../store';
 
 /** 在跑时的轮询间隔：秒表要跳得像个秒表，但也不必每帧拉一次 */
 const POLL_RUNNING_MS = 1200;
@@ -152,8 +152,8 @@ export function jobSourceOf(row: JobRunRow, chats: readonly Chat[]): JobSource {
  * run 账本的入口。**可能是空的**：老服务端没有 `jobs.*`，测试里的假客户端也只实现实际用到的几项。
  * 缺了就当「这台实例没有作业表」—— 不画 chip、不抛错；界面不该因为一个可选能力而白屏。
  */
-function jobsApi(): typeof diy2.jobs | undefined {
-    return (diy2 as { jobs?: typeof diy2.jobs }).jobs;
+function jobsApi(): typeof diy.jobs | undefined {
+    return (diy as { jobs?: typeof diy.jobs }).jobs;
 }
 
 /** `3m20s` / `1h04m` / `12s` —— 作业看的是量级，不看到毫秒 */

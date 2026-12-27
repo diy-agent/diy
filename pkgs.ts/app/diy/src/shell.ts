@@ -1,13 +1,13 @@
-// pkgs.ts/app/diy/src/shell.ts —— 薄壳的 diy2 专属纯函数层（不 import electron：单测直跑）。
+// pkgs.ts/app/diy/src/shell.ts —— 薄壳的 diy 专属纯函数层（不 import electron：单测直跑）。
 //
 // 通用壳装配（userData 顺序 / 单实例锁 / 窗口 / 探活原语）在 @diy-agent/app-shell；
-// 这里只放 diy2 的路径与 argv 判据。
+// 这里只放 diy 的路径与 argv 判据。
 //
-// 配置、探活、argv 这些判据一律复用 `@diy-agent/diy2-runtime`（唯一真源，不在这里重抄一份）。
+// 配置、探活、argv 这些判据一律复用 `@diy-agent/diy-runtime`（唯一真源，不在这里重抄一份）。
 
 import { join, resolve } from 'node:path';
 
-import { toArgv, type ConfigOverrides } from '@diy-agent/diy2-runtime';
+import { toArgv, type ConfigOverrides } from '@diy-agent/diy-runtime';
 
 /** 壳自己的 argv（与服务端同一份声明：`--home` / `--port` / `--name` 等原样透传给 server） */
 export const SHELL_USAGE = `用法：diy app [options]
@@ -16,10 +16,10 @@ options:
       --home <dir>   数据根（缺省：生产 ~/.diy）
   -p, --port <n>     端口（缺省：生产 5192）
       --name <名字>   实例名
-      --web-dir <dir> UI 产物目录（调试用；缺省取 diy2 的 build/prod/web）
+      --web-dir <dir> UI 产物目录（调试用；缺省取 diy 的 build/prod/web）
   -h, --help         本帮助`;
 
-/** 壳的运行位置：打包态从 Resources 取 diy2 产物，开发态从仓内 apps/diy2 取 */
+/** 壳的运行位置：打包态从 Resources 取 diy 产物，开发态从仓内 apps/diy 取 */
 export interface LayoutInput {
     packaged: boolean;
     resourcesPath: string;
@@ -27,23 +27,23 @@ export interface LayoutInput {
 }
 
 /**
- * diy2 的 app 根（含 `build/prod/{server,web}`）：
+ * diy 的 app 根（含 `build/prod/{server,web}`）：
  *   · 打包态 = `<Resources>/diy`（electron-builder extraResources 挂的）
- *   · 开发态 = `<repo>/apps/diy2`（appPath = `<repo>/pkgs.ts/app/diy`，向上三级到仓根）
+ *   · 开发态 = `<repo>/apps/diy`（appPath = `<repo>/pkgs.ts/app/diy`，向上三级到仓根）
  */
-export function diy2DirOf(layout: LayoutInput): string {
+export function diyDirOf(layout: LayoutInput): string {
     if (layout.packaged) return join(layout.resourcesPath, 'diy');
-    return resolve(layout.appPath, '../../..', 'apps', 'diy2');
+    return resolve(layout.appPath, '../../..', 'apps', 'diy');
 }
 
 /** 服务端产物入口（`node` 跑的那个文件；打包态由 ELECTRON_RUN_AS_NODE 跑） */
-export function serverEntryOf(diy2Dir: string): string {
-    return join(diy2Dir, 'build', 'prod', 'server', 'index.mjs');
+export function serverEntryOf(diyDir: string): string {
+    return join(diyDir, 'build', 'prod', 'server', 'index.mjs');
 }
 
 /** UI 产物目录（显式经 `--web-dir` 传给 server，不靠 server 自己向上找 appRoot） */
-export function webDirOf(diy2Dir: string): string {
-    return join(diy2Dir, 'build', 'prod', 'web');
+export function webDirOf(diyDir: string): string {
+    return join(diyDir, 'build', 'prod', 'web');
 }
 
 /** 给 server 子进程的 argv：壳固定 `--mode production --launch prod`，其余配置原样转（服务端 argv 是唯一输入面） */

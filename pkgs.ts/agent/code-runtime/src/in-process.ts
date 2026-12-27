@@ -14,7 +14,7 @@
 //      这一层按"自托管 app 不设防"的口径设计：它防误用，不防恶意。
 //   4. 沙箱里 **fire-and-forget 的 promise rejection 不会回到 `run()` 的 promise**（它只在
 //      realm 内部未处理）——必须由进程级 `unhandledRejection` 兜住，归因回那一次 run 并只记日志，
-//      否则 Node 的缺省行为是把整个 diy2 服务端进程 exit 1（2026-12-24 真事故，任务 #219）。
+//      否则 Node 的缺省行为是把整个 diy 服务端进程 exit 1（2026-12-24 真事故，任务 #219）。
 
 import vm from 'node:vm';
 
@@ -174,7 +174,7 @@ const realmOwners = new WeakMap<object, SandboxRunRecord>();
  * 装进程级 `unhandledRejection` 兜底（幂等，装一次跑到底）。
  *
  * 有监听器 = Node **不再**把未捕获 rejection 按缺省行为抛成 uncaughtException → exit 1 ——
- * 这正是这次要保的东西：模型写的一句 `import(...)` 或 `void fetch(...)` 不该把整个 diy2
+ * 这正是这次要保的东西：模型写的一句 `import(...)` 或 `void fetch(...)` 不该把整个 diy
  * 服务端拖死。归得到的记录到那一次 run 上，归不到的（宿主自己的 promise）也只记日志。
  */
 function ensureUnhandledRejectionListener(): void {

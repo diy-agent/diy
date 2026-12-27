@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ watch: vi.fn(), list: vi.fn() }));
 vi.mock('../src/store', () => ({
-    diy2: { watch: mocks.watch, skills: { list: mocks.list } },
+    diy: { watch: mocks.watch, skills: { list: mocks.list } },
     skillCommand: (name: string) => `/skill:${name} `,
 }));
 

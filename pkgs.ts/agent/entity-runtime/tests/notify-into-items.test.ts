@@ -59,8 +59,8 @@ function seed(): void {
 }
 
 beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'diy2-notify-'));
-    db = new DatabaseSync(join(dir, 'diy2.db'));
+    dir = mkdtempSync(join(tmpdir(), 'diy-notify-'));
+    db = new DatabaseSync(join(dir, 'diy.db'));
 });
 
 afterEach(() => {

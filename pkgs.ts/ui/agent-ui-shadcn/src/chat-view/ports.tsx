@@ -1,4 +1,4 @@
-// ports.tsx —— 提取出的聊天渲染树对宿主（diy2 域 / demo / 共享面）的端口契约（批 19 / u63）。
+// ports.tsx —— 提取出的聊天渲染树对宿主（diy 域 / demo / 共享面）的端口契约（批 19 / u63）。
 //
 // 渲染件（ProcessGroup / EntryView / MessageList / …）从 legacy Surface 原样搬来，
 // 唯一变化：原来直接 import 的域 IO / 域组件换成从 React context 取的回调与组件槽。
@@ -31,7 +31,7 @@ export interface ChatViewPorts {
     loadReasoning?: (botId: string, turn: number) => Promise<string>;
     /** 外置工具输出取全文（legacy 走 `GET /api/tool-output`；> 2MB 交给浏览器新窗口） */
     loadToolOutput?: (input: { id: string; bytes?: number }) => Promise<string>;
-    /** 拉附件内容（图按需 data URL）；契约取通用最小形状 `AgentAttachmentRef`（diy2 的完整 AttachmentRef 是其子类型） */
+    /** 拉附件内容（图按需 data URL）；契约取通用最小形状 `AgentAttachmentRef`（diy 的完整 AttachmentRef 是其子类型） */
     readAttachment?: (ref: AgentAttachmentRef) => Promise<{ base64: string; mime: string }>;
     /** 过程组里文本块的围栏动作回调（A2UI 按钮 → 发回人消息） */
     fenceAction?: (action: FenceAction) => void;

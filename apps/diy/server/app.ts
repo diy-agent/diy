@@ -1,0 +1,6439 @@
+// server/app.ts —— diy 的 HTTP/SSE 适配层：**只产出 handler，不 listen**。
+//
+// 领域逻辑全在 `BotRuntime`（entity-runtime/src/chat.ts）：成员、路由、结论、
+// 回合与顺序、会话池、压缩。这里只做四件事：
+//   1. 解析请求 / 回 JSON
+//   2. 房间订阅（同一房间多个请求共享一条 SSE）
+//   3. 把 BotRuntime 的事件转成 SSE
+//   4. 进程内的房间与 bot 装配（种子数据）
+//
+// 为什么不再是「import 即 listen」（##dev-app 构建对齐）：老写法把「监听哪个端口 / 读哪个
+// 数据根 / 要不要静态服务」焊死在模块顶层，于是三个入口（bin/cli.mjs、tsx 直跑、vite）各写一份
+// 装配逻辑，端口散在 5 处。现在端口 / 数据根 / 变体只从 `./config` 来（唯一真源），
+// 监听由调用方做：`server/index.ts`（生产）、`server/dev.ts`（单端口 dev）、`bin/cli.mjs`（开发入口）。
+
+import { type IncomingMessage, type ServerResponse } from 'node:http';
+import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { performance } from 'node:perf_hooks';
+import { cpus, homedir, loadavg } from 'node:os';
+import { join } from 'node:path';
+import type { Duplex } from 'node:stream';
+
+import { cwdOfChat } from '@diy-agent/diy-runtime';
+import type { DiyAppInfo } from '@diy-agent/diy-runtime';
+import { readBody, skillRoots } from '@diy-agent/skills';
+import { createRepoFileHandler, type RepoFileHandler } from '@diy-agent/diy-runtime';
+import { githubRepoOf } from '@diy-agent/diy-runtime';
+import { createStaticHandler, type StaticHandler } from '@diy-agent/diy-runtime';
+import { botIdentitiesOf } from '@diy-agent/diy-runtime';
+import {
+    createPageA11yBridge,
+    PAGE_COMMAND_TIMEOUT_MS,
+    type PageA11yBridge,
+    type PageActInput,
+} from '@diy-agent/diy-runtime';
+import { createPageTools } from '@diy-agent/diy-runtime';
+import { acceptsImagesOf } from '@diy-agent/model-runtime';
+import {
+    buildChatTools,
+    chatToolsStopWhen,
+    DEFAULT_BASH_TIMEOUT_MS,
+    DEFAULT_RUN_CODE_TIMEOUT_MS,
+} from '@diy-agent/chat-tools';
+import { buildWorkTools } from '@diy-agent/work-tools';
+import type { RunCodeHost } from '@diy-agent/agent-tools-contracts';
+import {
+    readFlowCatalog,
+    readFlowLoopConfig,
+    readFlowSettings,
+    readFlowSource,
+    readLegacyFlows,
+    archiveFlow,
+    unarchiveFlow,
+    removeWorkSpec,
+    resetFlow,
+    resetWorkSpec,
+    saveFlow,
+    saveFlowLoopConfig,
+    saveFlowSettings,
+    saveWorkSpec,
+} from '@diy-agent/diy-runtime';
+import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy-runtime';
+import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } from './wait-bus';
+import { cacheStateOf } from './cache-state';
+import { backfillFlowTaskLevel, type FlowBackfillDb } from './flow-backfill';
+import type { RecentSpanEntry } from '@diy-agent/diy-observability';
+import { configureSlowLog, startLoopLag, timed, timedAsync, type LoopLagMonitor } from '@diy-agent/diy-observability';
+import { startCpuProfileWatch, type CpuProfileWatch } from '@diy-agent/diy-observability';
+import { httpRouteOf, recordHttpRequest, renderPrometheus } from '@diy-agent/diy-observability';
+import { inspectTurn } from '@diy-agent/diy-observability';
+import { nextRequestPreview } from '@diy-agent/diy-runtime';
+import { openDirectoryOf } from '@diy-agent/diy-runtime';
+import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from '@diy-agent/diy-observability';
+import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from '@diy-agent/diy-observability';
+import { restartStats } from '@diy-agent/diy-observability';
+import {
+    DEFAULT_FILES,
+    DEFAULT_LIMIT,
+    DEFAULT_MAX_BYTES as TRACE_DISK_MAX_BYTES,
+    recentSpansFromDisk,
+} from '@diy-agent/diy-observability';
+import { readRawRequest } from '@diy-agent/diy-observability';
+import { loadContentConfig, recordRequest as recordContentRequest } from '@diy-agent/diy-storage';
+import { readCostAnalysis } from '@diy-agent/diy-observability';
+import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
+import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
+import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from '@diy-agent/diy-runtime';
+import {
+    createMaintenanceScheduler,
+    DEFAULT_BUSY_BUDGET_MS,
+    DEFAULT_DEFER_LIMIT,
+    DEFAULT_DEFER_MS,
+    DEFAULT_KEEP_RUNS,
+    type MaintenanceScheduler,
+} from '@diy-agent/diy-maintenance';
+// 调度器（./maintenance）的 lastRun/recentRuns → health / metrics 读的那张表（2026-12-18）
+import { maintenanceStatsFromTasks } from '@diy-agent/diy-maintenance';
+import { runContentStoreEvictInWorker, runRetentionSweepInWorker } from '@diy-agent/diy-maintenance';
+import { dbHoldersOf, describeDbHolders, probeWriteLock } from '@diy-agent/diy-storage';
+import type { Tracing } from '@diy-agent/diy-observability';
+import { serveInlineText, serveToolOutput } from '@diy-agent/diy-runtime';
+import { createDbQueryRunner } from '@diy-agent/diy-storage';
+import { CHAOS_PRESETS, createDevChaos, type DevChaos } from '@diy-agent/diy-maintenance';
+import {
+    CONTEXT_CHAOS_PRESETS,
+    createContextChaos,
+    isContextFaultLine,
+    type ContextChaos,
+} from '@diy-agent/diy-maintenance';
+import { recordCounter, recordDuration, wrapHandlers } from '@diy-agent/diy-observability';
+import { APP_ID, type DiyConfig } from '@diy-agent/diy-runtime';
+import { buildIdentityOf } from '@diy-agent/diy-runtime';
+import { openLog } from '@diy-agent/diy-runtime';
+
+import {
+    BotRuntime,
+    createJobRegistry,
+    createCachedTurnLookup,
+    JOURNAL_KINDS,
+    DEFAULT_SLOW_DB_MS,
+    newEntityId,
+    openAsyncStore,
+    skillCatalogOf,
+    addDocMount,
+    docMountInfos,
+    removeDocMount,
+    defaultBotTraitsOf,
+    type AsyncStore,
+    diagnoseCompactions,
+} from '@diy-agent/entity-runtime';
+import { DEFAULT_BUDGET, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
+import { TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
+import { defaultModelKeyOf, GoUsageMonitor, modelProviders, modelRatesOf, snapshotAvailable } from '@diy-agent/model-runtime';
+import {
+    ARTIFACT_KINDS,
+    ASSESS_STAGE,
+    batchFlowView,
+    batchesContextText,
+    defaultFlowCatalog,
+    effectiveApprovalMode,
+    flowInSpec,
+    legacyTypeToFlowMap,
+    specOfProject,
+    statusWithFlow,
+    transitionFlow,
+    sourceQuotesOf,
+    workItemBoard,
+    withSourceQuotes,
+} from '@diy-agent/work';
+import type { BatchRecord } from '@diy-agent/work/store';
+import type { BotRuntimeDeps, ChatToolsOptions } from '@diy-agent/entity-runtime';
+import type { ToolSet } from 'ai';
+import {
+    ChannelClientBinding,
+    ChannelServerBinding,
+    _flattenRouter,
+    createMemTransportPair,
+    createTypedClient,
+    type HandlersOf,
+} from '@diy-agent/rpc';
+import {
+    createBlobStore,
+    DEFAULT_HASH_LIMIT,
+    DEFAULT_MAX_BYTES,
+    parseAttachmentRef,
+    parseAttachmentRefs,
+} from '@diy-agent/attachment';
+import { apiHelpOf, defaultCodeRuntime, type ApiHelpItem } from '@diy-agent/code-runtime';
+import { API_DOMAIN_DESC, METHOD_DESC, diyApi } from '@diy-agent/protocol';
+import { createCompactUiRpc } from '@diy-agent/compaction';
+import { MAX_TAIL_BYTES } from '@diy-agent/jobs';
+import { uiRpcMountOf, withUiRpcs } from '@diy-agent/rpc';
+import type { UiRpcPiece } from '@diy-agent/rpc';
+import {
+    DEFAULT_INTERVAL_MS,
+    SOURCE_URL,
+    refreshSnapshot as pullModelsSnapshot,
+    runtimeSnapshotAge,
+    startSnapshotRefresh,
+} from '@diy-agent/models-dev-snapshot';
+import {
+    botPhaseOf,
+    mentionLinkTokensOf,
+    needsAttentionOutcome,
+    refTokensOf,
+    taskMentionTokensOf,
+} from '@diy-agent/protocol';
+import type {
+    ActivityFrame,
+    AskAnswer,
+    AskRequest,
+    Author,
+    BatchFlowView,
+    FlowCatalog,
+    FlowEventRecord,
+    FlowSettings,
+    Bot,
+    BotRow,
+    BotPhase,
+    ChatMentionRef,
+    ChatRef,
+    ChatSkillRef,
+    Item,
+    JobRunRow,
+    ModelConfigSnapshot,
+    Chat,
+} from '@diy-agent/protocol';
+import {
+    availableProviders,
+    removeAccount as dropAccount,
+    removeProvider as dropProvider,
+    renameAccount as relabelAccount,
+    saveAccount as writeAccount,
+    saveDefaultModel as writeDefaultModel,
+    readVisionModel,
+    saveVisionModel as writeVisionModel,
+    saveProvider as writeProvider,
+} from '@diy-agent/model-catalog';
+import { recoverAll, recoverTargets } from '@diy-agent/diy-maintenance';
+import {
+    createDelegationPolicy,
+    createDelegationService,
+    createDelegationSnapshot,
+    type DelegationContext,
+    type DelegationService,
+    type DelegationStorePort,
+} from '@diy-agent/delegation';
+import { createSubagentService, type SubagentRuntime } from '@diy-agent/subagent';
+import type {
+    SubagentEvent,
+    SubagentPolicyPort,
+} from '@diy-agent/subagent-contracts';
+import { createSubagentAdapter, type ChildSpawnInput } from './subagent-adapter';
+import { buildDelegationPrompt, createDelegationAdapter } from './delegation-adapter';
+import {
+    createFlowLoopSupervisor,
+    DEFAULT_FLOW_LOOP_SETTINGS,
+    normalizeFlowLoopSettings,
+    type FlowLoopSettings,
+    type FlowLoopSupervisor,
+} from '@diy-agent/flow-loop';
+import {
+    createFlowLoopAcceptAction,
+    createFlowLoopReader,
+    type FlowLoopStorePort,
+} from './flow-loop-adapter';
+
+/** 装配层（index / dev）已经装好 provider；这里取句柄。未装时是 noop，不报错。 */
+const log = openLog('app');
+
+/**
+ * `database is locked` 到底意味着什么（只给 SQLite 的写锁判断，别的一律不管）。
+ *
+ * 为什么值得单独解释：它的缺省 `busy_timeout` 是 0，所以「另一个进程刚提交」与
+ * 「另一个进程一直占着」在客户端看起来一模一样 —— 都是这四个字。
+ */
+function dbLockHintOf(error: unknown): string | undefined {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/database is locked|SQLITE_BUSY/i.test(message)) return undefined;
+    return (
+        'SQLite 写锁被别的连接占着（另一个 diy 实例 / 命令 / 迁移脚本在写同一份库）；' +
+        '若已经等过 5 秒仍失败，说明对方是长事务或卡住的进程 —— 先查 `lsof <home>/diy.db`'
+    );
+}
+
+/**
+ * 新房间 / 新 bot 落库时的模型值：`model.yaml` 的 `defaultModel`，**没配置就存空串**。
+ *
+ * 曾经这里存的是一个占位 key（`none@none/none`）—— 想靠它把「没配置」变成一次响亮失败。
+ * 真跑起来才发现它是**会被写进 sqlite 的**：房间和 bot 的行比配置活得久，于是后补了
+ * model.yaml 之后那些行仍然指着占位 key，发不出去、界面上还显示成真的模型名（实测：
+ * 「none · none@none」，看着像配好了）。
+ *
+ * 现在的口径（2026-12-15 模型粘性）：**会话创建那一刻把当时的 defaultModel 抄进 bots 行**，
+ * 之后改缺省模型不影响它（老会话的模型不跟着变）。新行时若还没配 defaultModel → 存空串，
+ * 等首次配好后由启动时的补写（`backfillBotModels`）补上。
+ */
+function persistedDefaultModelKey(): string {
+    return defaultModelKeyOf() ?? '';
+}
+
+/**
+ * 老会话（`bots.model_key IS NULL`）一次性补写当前缺省模型（2026-12-15）。
+ *
+ * 为什么需要：以前空 model_key = 「发送时现算 defaultModel」—— 于是改缺省模型，
+ * 全部没显式选过的老会话跟着变。现在改成粘性：会话自己的模型写在自己行上。
+ * 升级前建的那些行没有快照，启动时把当时的缺省补进去；之后谁都不再动它们。
+ *
+ * 幂等：只扫 `model_key IS NULL` 的行——补过一次之后就不再有 NULL 行（除非 defaultModel 本身没配）。
+ */
+async function backfillBotModels(): Promise<number> {
+    const fallback = defaultModelKeyOf() ?? '';
+    if (fallback === '') return 0;
+    let filled = 0;
+    for (const bot of await store.listBots()) {
+        if (bot.modelKey !== undefined && bot.modelKey !== '') continue;
+        await store.setBotModel(bot.id, fallback);
+        filled += 1;
+    }
+    return filled;
+}
+/**
+ * 配置页的整页快照（`diy.models.config`，也是每个写方法的回包）。
+ *
+ * 与 `models.list` 分开的理由写在协议里（一个要「现在能选什么」、一个要「目录里还有什么」）。
+ * 这里**永不含 key 值** —— 账号只有名字 / 填没填 / 字符数，那是 catalog 读侧的硬边界。
+ */
+function modelConfigView(): ModelConfigSnapshot {
+    const defaultModelKey = defaultModelKeyOf();
+    const visionModelKey = readVisionModel(config.home) ?? undefined;
+    return {
+        home: config.home,
+        modelConfigPath: config.modelConfigPath,
+        snapshotMissing: !snapshotAvailable(config.home), // sync-io-ok: 用户文件或包内快照，任一在就算有
+        ...(defaultModelKey === undefined ? {} : { defaultModelKey }),
+        ...(visionModelKey === undefined ? {} : { visionModelKey }),
+        providers: availableProviders(config.home).map((provider) => ({
+            id: provider.providerId,
+            name: provider.name,
+            kind: provider.kind,
+            configured: provider.configured,
+            ...(provider.api === undefined ? {} : { api: provider.api }),
+            ...(provider.npm === undefined ? {} : { npm: provider.npm }),
+            envKeys: [...provider.envKeys],
+            ...(provider.doc === undefined ? {} : { doc: provider.doc }),
+            accounts: provider.accounts.map((account) => ({
+                name: account.name,
+                configured: account.configured,
+                env: account.env,
+                ...(account.chars === undefined ? {} : { chars: account.chars }),
+            })),
+            models: provider.models.map((model) => ({
+                id: model.id,
+                name: model.name,
+                ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+                ...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
+                ...(model.cost === undefined ? {} : { cost: model.cost }),
+                ...(model.costSource === undefined ? {} : { costSource: model.costSource }),
+                ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
+                ...(model.capabilities === undefined ? {} : { capabilities: model.capabilities }),
+                enabled: model.enabled,
+            })),
+        })),
+    };
+}
+
+/** 写方法的入参口径：宽容取字段，类型不对就让下游（catalog）报错 —— 它才是 YAML 的主人 */
+function argsOf(input: unknown): Record<string, unknown> {
+    return typeof input === 'object' && input !== null && !Array.isArray(input)
+        ? (input as Record<string, unknown>)
+        : {};
+}
+
+function textArg(args: Record<string, unknown>, field: string): string {
+    const value = args[field];
+    if (typeof value !== 'string') throw new Error(`${field} 必须是字符串`);
+    return value;
+}
+
+/** 提问卡草稿：提问早就有了结局（或从时间线上消失）这么久，就不再算"未提交输入" */
+const _ASK_DRAFT_TTL = 30 * 60 * 1000;
+/** 对话框草稿：synthetic owner 不随房间级联删，超过这么久没人再来就清掉 */
+const DIALOG_DRAFT_TTL = 7 * 24 * 60 * 60 * 1000;
+const HUMAN: Author = { id: 'human:我', name: '我', color: '#9ca3af', role: 'human' };
+
+/**
+ * bot 环境里的 `api`：**按 bot 身份封装**。
+ *
+ * · `chat.send` 的 `source` 必传（没有缺省值），bot 侧由这里自动注入 `{kind:'bot', botId}`：
+ *   模型只填 `chatId` / `text`；模型硬传的 `source` 被后写覆盖。
+ * · `page` 调用面（批 5）只给页面助手会话：`allowPage = false` 时 `api.page` 直接是 undefined
+ *   （普通房间的 run_code 不该能读 / 操作用户当前页面）；apiHelp 同步过滤（见 botApiHelpOf）。
+ * 以后要有「带身份的 bot API」，就在这里包一层（宿主契约的字段不动）。
+ */
+export function botScopedApi(baseApi: unknown, botId: string, allowPage = false): unknown {
+    /**
+     * 2026-12-25 过渡期：核心写方法的 `actor` 参数由运行时自动填（bot 身份）——
+     * 与 chat.send 的 source 同一条路：模型代码不用传、硬传也被覆盖。
+     * 鉴权因此看到的是真实调用者（bot），人参与挡才能挡住「bot 借 run_code 收批」。
+     */
+    const botActor = { kind: 'bot', id: botId } as const;
+    const injectActor = (input: object): object => ({ ...input, actor: botActor });
+    const actorMethods: Record<string, readonly string[]> = {
+        batches: ['accept', 'advance', 'skip', 'assess', 'assessAll', 'reject'],
+        workItems: ['accept', 'acceptBatch'],
+    };
+    const wrapGroup = (groupName: string, group: object): object =>
+        new Proxy(group, {
+            get(target, prop, receiver) {
+                const value: unknown = Reflect.get(target, prop, receiver);
+                const names = actorMethods[groupName];
+                if (typeof prop !== 'string' || names === undefined || !names.includes(prop) || typeof value !== 'function') {
+                    return value;
+                }
+                return (input: object, ...rest: unknown[]) =>
+                    (value as (input: object, ...rest: unknown[]) => Promise<unknown>)(injectActor(input), ...rest);
+            },
+        });
+    const wrapChat = (chat: object): object =>
+        new Proxy(chat, {
+            get(target, prop, receiver) {
+                if (prop !== 'send') return Reflect.get(target, prop, receiver);
+                const send = Reflect.get(target, prop, receiver) as (
+                    input: object,
+                    ...rest: unknown[]
+                ) => Promise<unknown>;
+                return (input: object, ...rest: unknown[]) =>
+                    send({ ...input, source: { kind: 'bot', botId } }, ...rest);
+            },
+        });
+    return new Proxy(baseApi as object, {
+        get(target, prop, receiver) {
+            if (prop === 'page' && !allowPage) return undefined;
+            const value: unknown = Reflect.get(target, prop, receiver);
+            if (typeof value !== 'object' || value === null) return value;
+            if (prop === 'chat') return wrapChat(value as object);
+            if (typeof prop === 'string' && actorMethods[prop] !== undefined) return wrapGroup(prop, value as object);
+            return value;
+        },
+    });
+}
+
+/**
+ * bot 看到的 `apiHelp`：`chat.send` 只列 bot 实际能填的 `chatId` / `text`。
+ * `source` 由环境注入（必传但模型不用填，也不能填）；`attachments` 只给 human 发可带。
+ *
+ * 契约里 `source` 仍是必传（无缺省）；人 / UI 那边在参数表里看得见它。
+ *
+ * 页面助手调用面（批 5）：`page.*` 只给页面助手会话；`page.eval` 的开关在页面助手标题栏 /
+ * 头像辅助图标（页面自报 `eval` 能力）；开关关着时页面桥快速报「开关未开启」。
+ * 这里仍按 `allowPage` / `allowEval` 过滤，不给非页面助手看一个调不到的域。
+ */
+export function botApiHelpOf(
+    items: readonly ApiHelpItem[],
+    opts: { allowPage?: boolean; allowEval?: boolean } = {},
+): ApiHelpItem[] {
+    const allowPage = opts.allowPage === true;
+    const allowEval = opts.allowEval === true;
+    return items
+        .filter((item) => {
+            if (item.path.startsWith('page.') && !allowPage) return false;
+            if (allowEval === false && item.path === 'page.eval') return false;
+            return true;
+        })
+        .map((item) => {
+        if (item.path !== 'chat.send') return item;
+        const params = (item.params ?? []).filter((p) => p.name !== 'source' && p.name !== 'attachments');
+        const sig =
+            params.length === 0
+                ? '{}'
+                : `{ ${params.map((p) => `${p.name}${p.required ? '' : '?'}: ${p.type}`).join(', ')} }`;
+        return {
+            ...item,
+            desc: '发一条消息到 chatId 房间（以你自己这个 bot 的身份发：作者 / 来源由环境自动带上）',
+            sig,
+            params,
+        };
+    });
+}
+
+/**
+ * 批量重试发的那句话。
+ *
+ * 跟 `endItems` 里给的 advice 同一措辞（「说「继续」接上」）—— 用户看到的建议和真的按下
+ * 去发出去的是同一句话，否则「它说让我说继续，我点重试，结果发了别的东西」。
+ */
+const RETRY_TEXT = '继续';
+const _COLORS = ['#7cc4ff', '#f7b267', '#a3e635', '#f472b6', '#c084fc', '#38bdf8'];
+
+/**
+ * 装配期状态：原本是模块顶层的 const（import 即装配 → import 即 listen）。
+ * 现在由 `createDiyApp(config)` 一次写入 —— 一个进程只装一次（dev 改服务端代码靠重启进程，
+ * 不靠热替换），所以模块级 let 足够；把 700 行闭包化只会淹掉真正的改动。
+ */
+let config: DiyConfig;
+let store: AsyncStore;
+/**
+ * 上层委派 + 下层 subagent（批 25 / P0-2）：组合根装配的进程级一份（createDiyApp 每次重写）。
+ * 放模块级是因为 `botOf()` / `postMessage` 宿主 / 上下文 provider 都是模块级函数，要现取。
+ */
+let delegationService: DelegationService | undefined;
+let delegationContext: DelegationContext | undefined;
+let subagentRuntime: SubagentRuntime | undefined;
+/**
+ * flow-loop（上层监督 / 恢复，批 25 / P0-3）：组合根装配的进程级一份（createDiyApp 每次重写）。
+ * 默认只读（只检测记录、不通知不写账）；自动挡是独立开关。
+ */
+let flowLoopSupervisor: FlowLoopSupervisor | undefined;
+/** flow-loop 配置（默认只读 + 自动挡关；落 `<home>/flow/flow-loop.json`） */
+let flowLoopSettings: FlowLoopSettings = { ...DEFAULT_FLOW_LOOP_SETTINGS };
+/** flow-loop 通知的作者（进房间时间线，quiet 不叫醒） */
+const FLOW_LOOP_AUTHOR: Author = { id: 'flow-loop', name: 'flow-loop', color: '#a1a1aa', role: 'system' };
+/** 委派回执 / 父指令的作者（进房间时间线，quiet 不叫醒） */
+const DELEGATION_AUTHOR: Author = { id: 'delegation', name: '委派回执', color: '#a1a1aa', role: 'system' };
+
+/**
+ * 委派「状态类」通知（请审进父 inbox / settled 等回执）落房间的 quiet 系统条目：
+ * 推变化、不打断当前轮（下一轮才 ingress），不占模型轮次。
+ *
+ * 注意：「指令类」（打回 / 授权合入 / 回收）不走这里 —— 那些要唤醒子起一轮按指令走
+ * （普通 bot → 子房间消息，见下面 notifyChild）；这里的 quiet 只留给状态通知与降级兜底。
+ */
+async function notifyDelegationQuiet(input: { taskId: string; text: string; tag: string }): Promise<void> {
+    const actor = await chatOf(input.taskId);
+    if (actor === undefined) return;
+    await actor.say({
+        text: input.text,
+        author: DELEGATION_AUTHOR,
+        kind: 'system',
+        quiet: true,
+        quietReason: `委派${input.tag}（只留痕、不打断；下一轮才 ingress）`,
+        notify: { kind: 'delegation', text: input.text },
+    });
+}
+/** 建任务（建房 + 建 bot）的唯一实现由 `bindDiyApi` 里的 `createDomainBot` 注入（避免第二份建房代码） */
+let createChildTaskImpl:
+    | ((input: {
+          type: 'task' | 'project';
+          name: string;
+          data?: Record<string, unknown>;
+      }) => Promise<Omit<Chat, 'data'> & Record<string, unknown>>)
+    | undefined;
+/** 委派树最大深度（父可派子，子不能再派孙） */
+const DELEGATION_MAX_DEPTH = 1;
+/**
+ * 模型请求最底层 fetch 的装饰器（故障注入；缺省由 devChaos.decorate 提供）。
+ *
+ * 为什么放模块级：`botOf()` 是模块级函数，房间是**惰性**装配的
+ * （第一次跑 turn 才建 session），而这一个值在 `createDiyApp` 一开头就定了 —— 之后建的
+ * 房间都能读到。关掉注入后新起的房间拿到的就是原样 fetch。
+ */
+let decorateFetch: ((next: typeof globalThis.fetch) => typeof globalThis.fetch) | undefined;
+/**
+ * 原始请求体的落盘目录（u49）。**本地专用，绝不外送** —— 它是「史料」，不是观测。
+ * 缺省 undefined = 不记（测试装配不必碰磁盘）。
+ */
+let rawRequestDir: string | undefined;
+/**
+ * 故障注入器（模型请求 + 上下文/缓存；2026-12-21 用户：prod 也可用，不再按环境门控）。
+ *
+ * 与 `decorateFetch` 分开：装饰器进房间装配（稳态），注入器只挂在 RPC 上（运行时可变）。
+ * `createDiyApp` 缺省就会建一份（入口传了就用入口那份）；只影响「真发请求」时的注入，
+ * 没注入时它恒为「不注入」。见 `./dev-chaos` 文件头。
+ */
+let devChaos: DevChaos | undefined;
+/** 上下文/缓存链路的混沌故障注入（缺省由 `createDiyApp` 建） */
+let contextChaos: ContextChaos | undefined;
+
+/**
+ * 工作形式 + 工作流目录（`<home>/flow/`，批 24）：启动时读一次，RPC 写后就地换。
+ * 上下文（vars.batches）/ 验收闸门 / RPC 回包读的是同一份内存配置，不各自读盘。
+ */
+let flowsConfig: FlowCatalog = defaultFlowCatalog();
+/** 全局审批挡默认（`<home>/flow/settings.json`）：启动读一次，RPC 写后就地换 */
+let flowSettings: FlowSettings = { approvalMode: 'auto' };
+
+/**
+ * 批 + 派生 flow 视图（RPC 回包统一带 `flowView`；UI 直接读）。
+ *
+ * 批 24：flow 来自 task.flowId（task 级统一）+ 批上的 `{ current }`；
+ * 状态也在这里接上 flow —— store 只按WorkItem算（它不认识 flow 配置），
+ * flow 没走完的「待验收」落回「进行中」（批卡 / RPC / 筛选同一份）。
+ */
+function attachFlowView(
+    batch: BatchRecord,
+    taskFlowId: string | null,
+    events?: readonly FlowEventRecord[],
+): BatchRecord & { flowView: BatchFlowView } {
+    const flowView = batchFlowView(
+        flowsConfig,
+        taskFlowId,
+        batch.flow,
+        events === undefined ? undefined : events.filter((event) => event.batchId === batch.id),
+    );
+    return { ...batch, status: statusWithFlow(batch.status, flowView), flowView };
+}
+
+/** 取 dev 注入器；生产实例上它就是没绑（报一句人话，别让人对着 `undefined.xxx` 猜） */
+function devChaosOrThrow(): DevChaos {
+    if (devChaos === undefined) {
+        throw new Error('故障注入器还没装配（app 尚未创建）');
+    }
+    return devChaos;
+}
+let serveStatic: StaticHandler | undefined;
+/** 仓库文档（`/repo/docs/testing.md`）：产物里那些**仓库相对路径**要有个能点的 URL */
+let serveRepoFile: RepoFileHandler | undefined;
+/** `/api/info` 的回包工厂（由 `createDiyApp` 装配：端口要问调用方，模块层答不出） */
+let info: () => DiyAppInfo;
+/** 事件循环延迟监控（./loop-lag）：`/api/metrics` 读它，close 时停 */
+let lagMonitor: LoopLagMonitor | undefined;
+/** 卡顿期间的 CPU profile（./profile-watch）：只在有 lag 时落盘，close 时停 */
+let cpuProfileWatch: CpuProfileWatch | undefined;
+/** 系统维护任务调度器（./maintenance，#136）：/api/health 与 /metrics 读它的 lastRun/recentRuns */
+let maintenanceScheduler: MaintenanceScheduler | undefined;
+/** 跑在独立子进程里的维护任务（与 createDiyApp 的任务注册同步：两条都用 maintenance-worker） */
+const WORKER_MAINTENANCE_JOB_IDS = ['retention-content-sweep', 'content-store-evict'] as const;
+/** 目录快照定时刷新（./models-dev）：关服时停 */
+let stopSnapshotRefresh: (() => void) | undefined;
+// ─── 房间装配 ─────────────────────────────────────────────────────
+
+/** chatId → 聚合根（房间的领域对象） */
+let bots = new Map<string, BotRuntime>();
+/**
+ * 全局页面桥（批 12 / u22）：浏览器里的全局壳 usePageBridge 长轮询领命令、回结果。
+ * app 级一份（/api/page/poll|reply）；「页面助手」会话的三个页面工具走它。
+ */
+let pageBridge: PageA11yBridge = createPageA11yBridge();
+/** 内置「页面助手」会话（批 12 / u24）：全局悬浮助手的大脑——落库、有历史、不出现在会话侧栏 */
+const PAGE_ASSISTANT_CHAT_ID = 'page-assistant';
+const PAGE_ASSISTANT_TYPE = 'assistant';
+/**
+ * 本 app 的装配时刻：恢复清单（`diy.recovery.list`）与自动续跑（`resume()`）只认**早于它**的账
+ * （`store.interruptedByChat`）。
+ *
+ * 为什么是模块级而不是 `createDiyApp` 的局部量：`resume()` 是模块级函数（要用 `chatOf`）；
+ * 一个进程里可能起多个 app（测试），每次装配重写这个值。
+ */
+let appBootAt = Date.now();
+/**
+ * 当前运行的 app 构建版本与 commit（createDiyApp 时读一次，见 server/version.ts；
+ * 构建版 version 每次构建不同 → 请求账 app_version + 花费分析告警收敛；commit → 显示 / 排障）
+ */
+let currentAppVersion = '';
+let currentBuildCommit = '';
+/**
+ * 后台作业账本：**进程级一张表**（`bash(background)` 起的 run 与 `job` 工具查的是同一份）。
+ * 收口通知按归属串 `<chatId>#<botId>` 回到对应房间 —— 房间不在（已删 / 别的进程起的）就静默。
+ */
+let jobs: ReturnType<typeof createJobRegistry>;
+/**
+ * `run_code` 的执行器 + 进程内 RPC client。
+ *
+ * **模块级**而不是 `createDiyApp` 里的局部量：`botOf` 是模块级函数（被 `bootstrapBots()` 提前调），
+ * 房间的工具集是惰性装配的（第一次 turn 才 `toolsFor`），所以这里只要在首个 turn 之前
+ * 赋值就够——赋值点在建完 handlers 之后（那时才拿得到 `bindDiyApi`）。
+ */
+let codeHostFor: ((botId: string, allowPage?: boolean) => RunCodeHost) | undefined;
+/**
+ * 话题上推的帧：房间领域事件 + 传输层的收尾帧 + 观测的 span。
+ *
+ * `done` 不属于房间（`ChatEvent` 里剔除它），它是「这条话题到头了」的传输层信号 ——
+ * 以前「一条流一个房间」时靠关连接表达，现在连接是共用的，只能靠帧说。
+ *
+ * `trace` 也不进 `ChatEvent`：那是房间的**领域**事件（消息 / 投递 / 提问），而 span 是观测
+ * （外部后端、CLI、内存环都在读）。它只是**借用**这条按房间分好的订阅通道
+ * —— 用户 2026-12-09：「那个会话就观测哪个会话的 session 事件」。
+ */
+type ChatFrame = ChatEvent | { kind: 'done' } | { kind: 'trace'; span: RecentSpanEntry };
+
+/**
+ * 一条房间事件的去向。以前它就是「一个 ServerResponse = 一条连接」，于是
+ * 「谁在看这个房间」和「谁占着一条连接」是同一件事 —— 多页工作台必然撑爆连接数。
+ * 现在它只是个函数：多路复用的那条连接把它写成一帧带话题的 SSE（见 ./stream）。
+ */
+type Sink = (event: ChatFrame) => void;
+let subscribers = new Map<string, Set<Sink>>();
+
+/**
+ * 通用等待核（批 4，2026-12-23）：变更总线（wait.watch / chat.wait 共用）与 opId 认领（wait.op）。
+ *
+ * 进程级一份（与 `subscribers` 同层，`close()` 里 reset）。发布点挂在原有广播上：
+ * `broadcast()`（房间事件）/ `broadcastActivity()`（全局活动）/ 作业起停 / 压缩完成 —— 不另起推流。
+ */
+const changeBus = createChangeBus();
+const ops = createOpRegistry();
+/** 上一次见到的作业状态（比对出变化的 run → 发 job:<id> 变更） */
+let lastJobStates = new Map<string, string>();
+
+/** 作业账本的 onChange 钩子：逐条变状态的 run 发一笔 `job:<id>` 变更 */
+function publishJobChanges(): void {
+    const next = new Map<string, string>();
+    for (const run of jobs.list()) next.set(run.id, run.state);
+    for (const [id, state] of next) {
+        if (lastJobStates.get(id) !== state) changeBus.publish(`job:${id}`, 'job.state');
+    }
+    lastJobStates = next;
+}
+
+/** 结算一条 op 并唤醒在等它的 wait.op（结果发布走 wait-bus，不用调用方各自记得发） */
+function settleOp(opId: string, outcome: OpOutcome): boolean {
+    const settled = ops.settle(opId, outcome);
+    if (settled) changeBus.publish(`op:${opId}`, `op.${outcome.state}`);
+    return settled;
+}
+
+/** 按 kind + scope 认领最早一条 pending 的 op（FEFO：事件里没有 opId 时用） */
+function settleOpFirst(input: {
+    kind: string;
+    scope: string;
+    outcome: OpOutcome;
+}): string | undefined {
+    const record = ops.settleFirst(input);
+    if (record === undefined) return undefined;
+    changeBus.publish(`op:${record.opId}`, `op.${record.state}`);
+    return record.opId;
+}
+
+// ─── 通用等待（批 4）：watch / idle / op 的参数归一与判据 ──────────────
+
+const WAIT_DEFAULT_TIMEOUT_MS = 10_000;
+const WAIT_MAX_TIMEOUT_MS = 120_000;
+const WAIT_DEFAULT_QUIET_MS = 200;
+
+/** 长轮询超时：缺省 10s（明显小于 run_code 30s 预算）· 封顶 120s */
+function waitTimeoutOf(value: number | undefined): number {
+    return Math.min(Math.max(value ?? WAIT_DEFAULT_TIMEOUT_MS, 0), WAIT_MAX_TIMEOUT_MS);
+}
+
+/** `scopes` / `kinds` 过滤 → 变更事件的谓词（`chat:*` 前缀通配；省略 = 全收） */
+function waitFilterOf(scopes: readonly string[] | undefined, kinds: readonly string[] | undefined): EventFilter {
+    const patterns = (scopes ?? []).filter((scope) => scope !== '');
+    const kindSet = kinds !== undefined && kinds.length > 0 ? new Set(kinds) : undefined;
+    return (event) => {
+        if (kindSet !== undefined && !kindSet.has(event.kind)) return false;
+        if (patterns.length === 0) return true;
+        return patterns.some((pattern) =>
+            pattern === '*'
+                ? true
+                : pattern.endsWith(':*')
+                  ? event.scope.startsWith(pattern.slice(0, -1))
+                  : event.scope === pattern,
+        );
+    };
+}
+
+/** idle 的 scope 归一（缺省 global）；不认识的作用域名直接报错，不静默当成 global */
+function normalizeWaitScope(scope: string | undefined): string {
+    const normalized = scope === undefined || scope === '' ? 'global' : scope;
+    if (
+        normalized === 'global' ||
+        normalized.startsWith('chat:') ||
+        normalized.startsWith('task:') ||
+        normalized.startsWith('job:')
+    ) {
+        return normalized;
+    }
+    throw new Error(`未知 scope：${normalized}（应为 global / chat:<id> / task:<id> / job:<runId>）`, {
+        cause: { code: 'wait/unknown-scope' },
+    });
+}
+
+/** 一个 scope 的变更谓词（chat ↔ task 同一 id 两边都要看：diy 里任务 id 就是房间 id） */
+function scopeEventFilterOf(scope: string): EventFilter {
+    if (scope === 'global') return (event) => event.scope === 'global';
+    if (scope.startsWith('chat:')) {
+        const id = scope.slice('chat:'.length);
+        return (event) => event.scope === `chat:${id}` || event.scope === `task:${id}`;
+    }
+    if (scope.startsWith('task:')) {
+        const id = scope.slice('task:'.length);
+        return (event) => event.scope === `task:${id}` || event.scope === `chat:${id}`;
+    }
+    return (event) => event.scope === scope;
+}
+
+interface ScopeActivity {
+    /** 在跑的轮数 */
+    running: number;
+    /** 排队中的投递数（还没轮到） */
+    queued: number;
+    /** 在跑的后台作业数 */
+    jobs: number;
+}
+
+/** 此刻一个 scope 里还有多少活在跑（idle 判据 = 三项全 0） */
+async function scopeActivityOf(scope: string): Promise<ScopeActivity> {
+    if (scope === 'global') {
+        let running = 0;
+        for (const actor of bots.values()) running += (await actor.runningBots()).length;
+        const queued = Object.values(await store.queuedByChat()).reduce((sum, count) => sum + count, 0);
+        const activeJobs = jobs.list().filter((run) => run.state === 'running').length;
+        return { running, queued, jobs: activeJobs };
+    }
+    if (scope.startsWith('job:')) {
+        const runId = scope.slice('job:'.length);
+        const run = jobs.list().find((item) => item.id === runId);
+        return { running: 0, queued: 0, jobs: run?.state === 'running' ? 1 : 0 };
+    }
+    const chatId = scope.slice(scope.indexOf(':') + 1);
+    const actor = bots.get(chatId);
+    const running = actor === undefined ? 0 : (await actor.runningBots()).length;
+    const queued = (await store.queuedByChat())[chatId] ?? 0;
+    return { running, queued, jobs: 0 };
+}
+
+/** 该 scope 最近一轮的结算摘要（wait.idle 带结局：怎么结束的 / 用量 / 花费） */
+async function lastSettlementOf(scope: string): Promise<Record<string, unknown> | undefined> {
+    if (!scope.startsWith('chat:') && !scope.startsWith('task:')) return undefined;
+    const chatId = scope.slice(scope.indexOf(':') + 1);
+    const actor = bots.get(chatId);
+    if (actor === undefined) return undefined;
+    const rows = await actor.turnSettlements();
+    const last = rows[rows.length - 1]; // turnSettlements 按 turn ASC：末条 = 最近一轮
+    if (last === undefined) return undefined;
+    return {
+        botId: last.botId,
+        turnId: last.turnId,
+        turn: last.turn,
+        endedAt: last.endedAt,
+        ...(last.usage === undefined ? {} : { usage: last.usage }),
+        ...(last.cost === undefined ? {} : { cost: last.cost }),
+        ...(last.reason === undefined ? {} : { reason: last.reason }),
+    };
+}
+
+/** 等作用域静默：等三项活动全 0 且持续 quietMs；给了 sinceCursor 就先等一笔变化（防竞态） */
+async function waitIdleOf(
+    input: {
+        scope?: string | undefined;
+        quietMs?: number | undefined;
+        timeoutMs?: number | undefined;
+        sinceCursor?: number | undefined;
+    },
+    signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+    const scope = normalizeWaitScope(input.scope);
+    const quietMs = Math.min(Math.max(input.quietMs ?? WAIT_DEFAULT_QUIET_MS, 0), 10_000);
+    const timeoutMs = waitTimeoutOf(input.timeoutMs);
+    const deadline = Date.now() + timeoutMs;
+    const filter = scopeEventFilterOf(scope);
+
+    // 锚点：给了 sinceCursor 就要求先看到该 scope 有变化才判闲（防「刚 send 就 waitIdle」判早了）
+    const anchorCursor = input.sinceCursor;
+    let anchored = anchorCursor === undefined;
+    const anchorSeen = (): boolean => {
+        if (anchored || anchorCursor === undefined) return true;
+        const after = changeBus.backlog(anchorCursor, filter);
+        if (after.cursorExpired || after.events.length > 0) {
+            anchored = true;
+            return true;
+        }
+        return false;
+    };
+
+    let idleSince: number | null = null;
+    for (;;) {
+        const counts = await scopeActivityOf(scope);
+        const active = counts.running + counts.queued + counts.jobs > 0;
+        const now = Date.now();
+        if (active) idleSince = null;
+        else if (idleSince === null) idleSince = now;
+        const quietFor = idleSince === null ? 0 : now - idleSince;
+        const anchorOk = anchorSeen();
+
+        if (!active && anchorOk && quietFor >= quietMs) {
+            const lastSettlement = await lastSettlementOf(scope);
+            return {
+                idle: true,
+                timedOut: false,
+                reason: 'idle',
+                scope,
+                cursor: changeBus.cursor,
+                active: counts,
+                ...(lastSettlement === undefined ? {} : { lastSettlement }),
+            };
+        }
+
+        const remaining = deadline - now;
+        if (remaining <= 0 || signal.aborted) {
+            return {
+                idle: !active && anchorOk,
+                timedOut: true,
+                reason: signal.aborted ? 'aborted' : 'timeout',
+                scope,
+                cursor: changeBus.cursor,
+                active: counts,
+            };
+        }
+
+        // 等下一笔 scope 变化（立即醒）；没变化就等到静默窗口到期 / 最迟 250ms 重查一次
+        const waitMs = Math.min(
+            remaining,
+            idleSince === null || !anchorOk ? 250 : Math.max(1, quietMs - quietFor),
+        );
+        await changeBus.watch({
+            afterCursor: changeBus.cursor,
+            filter,
+            timeoutMs: waitMs,
+            signal,
+        });
+    }
+}
+
+/** opId 查一次快照：先查内存 op 表，再往回退到作业账本（job 的 runId 直接当 opId） */
+function lookupOp(opId: string): Record<string, unknown> | undefined {
+    const record = ops.get(opId);
+    if (record !== undefined) {
+        return {
+            opId: record.opId,
+            kind: record.kind,
+            state: record.state,
+            createdAt: record.createdAt,
+            ...(record.endedAt === undefined ? {} : { endedAt: record.endedAt }),
+            ...(record.result === undefined ? {} : { result: record.result }),
+            ...(record.error === undefined ? {} : { error: record.error }),
+        };
+    }
+    const runId = opId.startsWith('job:') ? opId.slice('job:'.length) : opId;
+    const run = jobs.list().find((item) => item.id === runId);
+    if (run === undefined) return undefined;
+    const state =
+        run.state === 'running'
+            ? 'pending'
+            : run.state === 'exited'
+              ? 'done'
+              : run.state === 'killed'
+                ? 'cancelled'
+                : 'failed';
+    return {
+        opId,
+        kind: 'job',
+        state,
+        createdAt: run.startedAt,
+        ...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
+        ...(state === 'pending'
+            ? {}
+            : {
+                  result: {
+                      jobId: run.id,
+                      jobState: run.state,
+                      exitCode: run.exitCode ?? null,
+                      ...(run.error === undefined ? {} : { error: run.error }),
+                  },
+              }),
+    };
+}
+
+/** 等 op 完成：终态立即返回；pending 就挂到变更核上等（op:<id> / job:<id> 两类变更都叫醒） */
+async function waitOpOf(opId: string, timeoutMs: number, signal: AbortSignal): Promise<Record<string, unknown>> {
+    const snapshot = lookupOp(opId);
+    if (snapshot === undefined) {
+        throw new Error(
+            `未知 opId：${opId}（重启前的受理操作已失效 → 直接读一次状态；job 的 runId 也能当 opId）`,
+            { cause: { code: 'wait/unknown-op' } },
+        );
+    }
+    if (snapshot['state'] !== 'pending') return { ...snapshot, timedOut: false };
+
+    const runId = opId.startsWith('job:') ? opId.slice('job:'.length) : opId;
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0 || signal.aborted) return { ...snapshot, timedOut: true };
+        // 先取 cursor 再查状态（顺序不能反）：若在「查状态」与「进入 watch」之间 settle 了，
+        // 事件 cursor > 已取到的 cursor → backlog 立刻命中（不会白等到超时）
+        const since = changeBus.cursor;
+        const next = lookupOp(opId);
+        if (next === undefined) return { opId, state: 'pending', timedOut: true };
+        if (next['state'] !== 'pending') return { ...next, timedOut: false };
+        await changeBus.watch({
+            afterCursor: since,
+            filter: (event) => event.scope === `op:${opId}` || event.scope === `job:${runId}`,
+            timeoutMs: remaining,
+            signal,
+        });
+        // 等了别的作业事件 / 其他 op 事件 / 超时 → 回到循环开头再查一次终态（时间尚有余额就继续等）
+        snapshot['state'] = next['state'];
+    }
+}
+
+/**
+ * 维护任务没有完成回调（调度器只回快照）：起一个短轮询盯到它不 running，再结算 op。
+ * 200ms 一轮、只盯一条任务 —— 比让调用方自己 sleep 轮询等待强（它能拿到最后的 lastRun 摘要）。
+ */
+function followMaintenanceOp(taskId: string, opId: string): void {
+    const startedAt = Date.now();
+    const tick = (): void => {
+        const row = maintenanceScheduler?.list().find((task) => task.id === taskId);
+        if (row === undefined || !row.running) {
+            const last = row?.lastRun ?? null;
+            if (last === null) {
+                settleOp(opId, { state: 'done', result: { taskId, note: '任务已不在运行（没有运行记录）' } });
+                return;
+            }
+            const state = last.status === 'ok' ? 'done' : last.status === 'cancelled' ? 'cancelled' : 'failed';
+            settleOp(opId, {
+                state,
+                ...(state === 'failed' ? { error: last.summary } : {}),
+                result: {
+                    taskId,
+                    status: last.status,
+                    summary: last.summary,
+                    durationMs: last.durationMs,
+                    ...(last.stats === undefined ? {} : { stats: last.stats }),
+                },
+            });
+            return;
+        }
+        if (Date.now() - startedAt > 30 * 60 * 1000) {
+            settleOp(opId, { state: 'failed', error: '维护任务超过 30 分钟仍未结束（op 停止跟踪）' });
+            return;
+        }
+        const timer = setTimeout(tick, 200);
+        timer.unref?.();
+    };
+    const first = setTimeout(tick, 200);
+    first.unref?.();
+}
+
+function attach(chatId: string, sink: Sink): () => void {
+    let set = subscribers.get(chatId);
+    if (set === undefined) {
+        set = new Set();
+        subscribers.set(chatId, set);
+    }
+    set.add(sink);
+    /*
+     * 首帧 = **当前进展**（2026-12-13）。
+     *
+     * `progress` 事件只在事实变化时发（换了一个 await / 心跳翻转 / 跨阈值档），
+     * 所以刚打开的页面 / 重连的客户端**拿不到当前值** —— 实测那就会退化成
+     * 「本轮跑了 ≥180s 就报疑似卡住」（13 分钟的活轮次一进页面就中招）。
+     * 与 `attachActivity` 的「首帧就是当前快照」同一条道理。
+     */
+    for (const row of bots.get(chatId)?.progressFacts() ?? []) {
+        sink({
+            kind: 'progress',
+            botId: row.botId,
+            turnId: row.turnId,
+            awaiting: row.fact.awaiting,
+            step: row.fact.step,
+            ...(row.fact.toolStartedAt === undefined ? {} : { toolStartedAt: row.fact.toolStartedAt }),
+            idleMs: row.fact.idleMs,
+            alive: row.fact.alive,
+            stage: row.stage,
+        });
+    }
+    return () => {
+        set?.delete(sink);
+        if (set !== undefined && set.size === 0) subscribers.delete(chatId);
+    };
+}
+
+function broadcast(chatId: string, payload: ChatFrame): void {
+    for (const sink of subscribers.get(chatId) ?? []) sink(payload);
+    /*
+     * 通用等待核也记一笔（除 trace：高频观测 span，会把变更环冲掉，没人拿 watch 等它）。
+     * 账本变化同时挂 `task:<id>` 作用域（diy 里任务 id 就是房间 id）—— `wait.watch({scopes:['task:…']})` 等得到。
+     */
+    if (payload.kind !== 'trace') {
+        changeBus.publish(`chat:${chatId}`, payload.kind);
+        if (payload.kind === 'ledger.changed') changeBus.publish(`task:${chatId}`, payload.kind);
+    }
+}
+
+/**
+ * 账本 / 批次变化 → 房间事件 `ledger.changed`（2026-12-20，u39）。
+ *
+ * 挂在 store 写钩子上（工具 / RPC 都经过它），30ms 合并同一 tick 的多次写 ——
+ * 验收一批会写 N 条WorkItem + 1 条批，不合并就是 N 条事件、界面重拉 N 遍。
+ */
+const ledgerChangedPending = new Set<string>();
+let ledgerChangedTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleLedgerChange(taskId: string): void {
+    if (taskId === '') return;
+    // flow-loop 事件触发（账本 / 审批变化不产生执行事件）：去抖合并；只读模式下不动作
+    flowLoopSupervisor?.trigger({ kind: 'ledger', taskId });
+    ledgerChangedPending.add(taskId);
+    if (ledgerChangedTimer !== undefined) return;
+    ledgerChangedTimer = setTimeout(() => {
+        ledgerChangedTimer = undefined;
+        const ids = [...ledgerChangedPending];
+        ledgerChangedPending.clear();
+        for (const id of ids) broadcast(id, { kind: 'ledger.changed' });
+    }, 30);
+    (ledgerChangedTimer as { unref?: () => void }).unref?.();
+}
+
+// ─── 全局活动（实例级，不属于任何房间）───────────────────────────
+
+/**
+ * 「谁在跑」的实例级订阅者。与 `subscribers` 分开：那张表按房间分，这张是全实例一条流。
+ */
+let activitySinks = new Set<(frame: ActivityFrame) => void>();
+/** 上一次推过的内容（序列化后）：running 与作业起停会撞在一起，内容没变就别发 */
+let lastActivityKey = '';
+
+/**
+ * 这一刻的活动快照：有成员在跑的房间 + 在跑的作业数。
+ *
+ * 两个真源都是**已经算好的**（`actor.runningBots()` / `jobs.list()`），这里不另算一套 ——
+ * 房间流与作业账本各说自己那半，这个函数只负责把它们汇成一条给标题栏的帧。
+ */
+async function activityFrame(): Promise<ActivityFrame> {
+    /*
+     * **只报「已经激活」的房间**（2026-12-08 懒建之后）。
+     *
+     * `chats` 从「全集」退化成「已激活的缓存」：没激活的房间连 actor 都没有，
+     * 也就**不可能有 bot 在跑**（在跑的前提是先被激活去跑）。所以这里遍历 `bots.values()`
+     * 是正确且廉价的 —— 不要去 `store.listChats()` 再逐个懒建，那等于把懒建又变回全量构造。
+     */
+    const chats: Array<{ id: string; botIds: string[] }> = [];
+    for (const actor of bots.values()) {
+        const botIds = await actor.runningBots();
+        if (botIds.length > 0) chats.push({ id: actor.spec.id, botIds });
+    }
+    return {
+        kind: 'activity',
+        chats,
+        jobs: jobs.list().filter((run) => run.state === 'running').length,
+    };
+}
+
+/**
+ * 推一次全局活动。**没人订阅就算也不算**（不留 lastActivityKey，下次有人来时任它真值）。
+ *
+ * 新订阅者的首帧由 `attachActivity` 自己给，不依赖这里 —— 两条路才是「打开页面就有数」。
+ */
+function broadcastActivity(): void {
+    void activityFrame()
+        .then((frame) => {
+            const key = JSON.stringify(frame);
+            if (key === lastActivityKey) return;
+            lastActivityKey = key;
+            // 全局活动变了（谁在跑 / 作业数）→ 等 global 的 watch / idle 该醒
+            changeBus.publish('global', 'activity');
+            for (const sink of activitySinks) sink(frame);
+        })
+        .catch(() => {
+            /* 背景推活动：库已关（测试 / 关服）就算了 */
+        });
+}
+
+function attachActivity(sink: (frame: ActivityFrame) => void): () => void {
+    // 首帧 = 当前快照：已经有一轮在跑时新开的页面不该等到下一次变化才亮
+    void activityFrame()
+        .then((frame) => {
+            sink(frame);
+            activitySinks.add(sink);
+        })
+        .catch(() => {
+            /* 同上 */
+        });
+    return () => {
+        activitySinks.delete(sink);
+    };
+}
+
+const SKILLS_ROOT = join(homedir(), '.agents');
+
+/**
+ * 技能目录 watch（u79）：新建 / 改名 / 删 / 改 SKILL.md → 失效共享 catalog +
+ * 往用这份清单的房间广播 `skills.changed`（UI 收到重拉 `skills.list`，无需刷新页面）。
+ *
+ * 为什么挂在宿主：@diy-agent/skills 的 catalog 只做纯 IO + 缓存（catalog.ts 注释：
+ * watch 依赖宿主生命周期）；三源里的 bundled 随包发布只读，不 watch。
+ * 目录不存在时跳过：项目层 `.agents/skills` 可能晚建，catalog 的 30s 兜底会补上。
+ */
+const skillWatchEntries = new Map<string, { watcher: FSWatcher; chats: Map<string, string> }>();
+const skillsChangedPending = new Set<string>();
+let skillsChangedTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleSkillsChanged(chatId: string, cwd: string): void {
+    skillCatalogOf(cwd, SKILLS_ROOT).invalidate();
+    skillsChangedPending.add(chatId);
+    if (skillsChangedTimer !== undefined) return;
+    skillsChangedTimer = setTimeout(() => {
+        skillsChangedTimer = undefined;
+        const ids = [...skillsChangedPending];
+        skillsChangedPending.clear();
+        for (const id of ids) broadcast(id, { kind: 'skills.changed' });
+    }, 50);
+    skillsChangedTimer.unref?.();
+}
+
+function watchSkillsForChat(chatId: string, cwd: string): void {
+    for (const root of skillRoots({ cwd, globalRoot: SKILLS_ROOT })) {
+        if (root.source === 'bundled') continue;
+        const dir = root.dir;
+        let entry = skillWatchEntries.get(dir);
+        if (entry === undefined) {
+            const chats = new Map<string, string>();
+            try {
+                const watcher = watch(dir, { recursive: true }, () => {
+                    for (const [id, chatCwd] of chats) scheduleSkillsChanged(id, chatCwd);
+                });
+                watcher.unref?.();
+                entry = { watcher, chats };
+                skillWatchEntries.set(dir, entry);
+            } catch {
+                continue;
+            }
+        }
+        entry.chats.set(chatId, cwd);
+    }
+}
+
+/** 关 app 时停掉全部技能目录 watcher（同进程测试会重开 app） */
+function closeSkillWatchers(): void {
+    if (skillsChangedTimer !== undefined) {
+        clearTimeout(skillsChangedTimer);
+        skillsChangedTimer = undefined;
+    }
+    skillsChangedPending.clear();
+    for (const entry of skillWatchEntries.values()) entry.watcher.close();
+    skillWatchEntries.clear();
+}
+
+/**
+ * 技能清单（2026-12-12）：按 cwd 持有一个 catalog。
+ *
+ * 为什么要缓存：输入框每开一次 `+` 菜单 / 打一下 `/skill` 就会问一次，而技能目录可能
+ * 挂在网络盘或大仓库上 —— 每次重扫等于把扫盘压到交互延迟上。新鲜度靠 catalog 的 30s
+ * 定时兜底（装完新技能最迟半分钟出现在补全里，人反正在看）。
+ */
+function skillsOfCwd(
+    cwd: string,
+    opts: { all?: boolean } = {},
+): {
+    rows: Array<{ name: string; desc: string; source: string; path: string; userInvocable: boolean }>;
+} {
+    // 与上下文 `vars.skills`、`skill` 工具**共用一份 catalog**（#25）：两套缓存会出现
+    // 「菜单里有、模型索引里没有」的窗口 —— 装完技能一边刷新、另一边还是旧的。
+    const items = skillCatalogOf(cwd, SKILLS_ROOT).list();
+    // 用户入口（`+` 菜单 / `/skill:` 补全）只列 `user-invocable` 的（#26）；
+    // 展开时要能区分「没有」与「有但不可调」，所以留 all 开关
+    const picked = opts.all === true ? items : items.filter((item) => item.invocation.userInvocable);
+    return {
+        rows: picked.map(({ name, desc, source, path, invocation }) => ({
+            name,
+            desc,
+            source,
+            path,
+            userInvocable: invocation.userInvocable,
+        })),
+    };
+}
+
+/** `/skill:<名> [args]` 的结构化结果（u16） */
+export interface ParsedSkillCommand {
+    /** 用户消息**原文**（含 `/skill:<名>` 命令，不过滤；不匹配技能命令时也是原文） */
+    readonly text: string;
+    /** 结构化技能引用（正文同时由挂载层 `skill:<名>` 随 vars 投递；这里带 path/content 给 UI 展开看） */
+    readonly skills: readonly ChatSkillRef[];
+}
+
+/**
+ * `/skill:<名> [args]` 解析（2026-12-12 内联展开 → 2026-12-17 u16 改走挂载）。
+ *
+ * 与旧口径的差别：不再把 `<skill name location>` 正文块拼进用户消息（那是 pi 的最旧做法）
+ * —— 用户消息保留**原文**（含 `/skill:<名>` 命令，不过滤）+ 结构化 `skills` 字段
+ * （name/desc/path/content，UI 用附属折叠组件展示）；正文由调用方挂到 context 的
+ * `mounts['skill:名']`（纯 YAML 结构化值 `{ path, dir, content }`；增量投递 / 可卸载 / 跨轮持久）。
+ *
+ * 未知名字**原样发**：别把人写的字吃掉（认不出的命令就是普通文本，模型自己会看）。
+ * `user-invocable: false` 给一句解释（#26）：静默返回原文会让人以为命令没生效。
+ */
+export async function parseSkillCommand(cwd: string, text: string): Promise<ParsedSkillCommand> {
+    // `/skill:` 与 `/skills:` 都收；一条消息里可嵌多个（前后可以有正文），按出现顺序收集。
+    // 边界与输入框 `slashTriggerOf` 一致：前面不能紧贴 `[A-Za-z0-9_/:.-]`（防 URL / 路径误判）。
+    const matches = [...text.matchAll(/(?:^|[^A-Za-z0-9_/:.-])\/skills?:([A-Za-z0-9_.-]+)/g)];
+    if (matches.length === 0) return { text, skills: [] };
+    // 用 all：要区分「没有这个技能」与「有但 user-invocable: false」（#26）
+    const catalog = skillsOfCwd(cwd, { all: true }).rows;
+    const skills: ChatSkillRef[] = [];
+    const denied: string[] = [];
+    const seen = new Set<string>();
+    for (const matched of matches) {
+        const name = matched[1] ?? '';
+        if (seen.has(name)) continue;
+        seen.add(name);
+        const skill = catalog.find((row) => row.name === name);
+        if (skill === undefined) continue;
+        if (!skill.userInvocable) {
+            denied.push(name);
+            continue;
+        }
+        // 原文 / 正文都给 UI（信息模式看 content、编辑器模式看 source 实际文件内容）；读不了就只给 path
+        let source: string | undefined;
+        try {
+            source = await readFile(skill.path, 'utf8');
+        } catch {
+            /* 读不了：UI 只能看 path，模型那侧挂载的 read() 会给出原因 */
+        }
+        const content = source === undefined ? undefined : readBody(source);
+        skills.push({
+            name: skill.name,
+            desc: skill.desc,
+            path: skill.path,
+            ...(content === undefined ? {} : { content }),
+            ...(source === undefined ? {} : { source }),
+        });
+    }
+    if (denied.length > 0) {
+        return {
+            text: `（技能 ${denied.join('、')} 标记了 user-invocable: false，不能由用户这样调用）\n\n${text}`.trim(),
+            skills,
+        };
+    }
+    return { text, skills };
+}
+
+/** 解析提及时可用的实体快照（库里认得的） */
+export interface MentionTargets {
+    readonly tasks: readonly { id: string; number: number; title: string; status: string }[];
+    readonly projects: readonly { id: string; name: string }[];
+}
+
+/**
+ * 正文里的提及记号 → 结构化的实体引用（u35 → u41 泛化）。
+ *
+ * 两种写法都认（按出现顺序，同一实体去重一次）：
+ *   · 富文本记号 `[显示](mention:<type>:<id>)`（u41）—— 按 type+id 查；
+ *   · 旧 `@<n>`（u35，保留兼容）—— 按任务号查。
+ *
+ * 只收**库里认得的**实体（不存在的 id / 号码一律不进 mentions —— 正文照旧，
+ * 模型当普通文本看）。
+ */
+export function parseMentions(text: string, targets: MentionTargets): readonly ChatMentionRef[] {
+    const taskById = new Map(targets.tasks.map((task) => [task.id, task] as const));
+    const taskByNumber = new Map(targets.tasks.map((task) => [task.number, task] as const));
+    const projectById = new Map(targets.projects.map((project) => [project.id, project] as const));
+    const occurrences: Array<{
+        readonly index: number;
+        readonly resolve: () => ChatMentionRef | undefined;
+    }> = [];
+    const linkTokens = mentionLinkTokensOf(text);
+    const linkSpans = linkTokens.map((token) => [token.index, token.index + token.text.length] as const);
+    for (const token of linkTokens) {
+        occurrences.push({
+            index: token.index,
+            resolve: () => {
+                if (token.kind === 'task') {
+                    const task = taskById.get(token.id);
+                    return task === undefined
+                        ? undefined
+                        : { kind: 'task', id: task.id, number: task.number, title: task.title, status: task.status };
+                }
+                const project = projectById.get(token.id);
+                return project === undefined ? undefined : { kind: 'project', id: project.id, title: project.name };
+            },
+        });
+    }
+    for (const token of taskMentionTokensOf(text)) {
+        // 记号 `[]` 里的显示文本也可能是 `@1`（如项目名就叫 `1`）：它在已认出的提及记号里，
+        // 不能再按旧 `@n` 当另一个提及（否则会额外匹配同号任务 —— 2026-12-21 复审发现）
+        if (linkSpans.some(([from, to]) => token.index >= from && token.index < to)) continue;
+        occurrences.push({
+            index: token.index,
+            resolve: () => {
+                const task = taskByNumber.get(token.number);
+                return task === undefined
+                    ? undefined
+                    : { kind: 'task', id: task.id, number: token.number, title: task.title, status: task.status };
+            },
+        });
+    }
+    occurrences.sort((left, right) => left.index - right.index);
+    const out: ChatMentionRef[] = [];
+    const seen = new Set<string>();
+    for (const occurrence of occurrences) {
+        const resolved = occurrence.resolve();
+        if (resolved === undefined) continue;
+        const key = `${resolved.kind}:${resolved.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(resolved);
+    }
+    return out;
+}
+
+/** 从 store 取当前实体快照（parseMentions 的输入） */
+async function mentionTargetsOf(): Promise<MentionTargets> {
+    const [tasks, projects] = await Promise.all([store.listTasks(), store.listProjects()]);
+    return { tasks, projects };
+}
+
+/** 统一引用（u93）解析可用的实体快照 */
+export interface RefTargets {
+    readonly tasks: readonly { id: string; number: number; title: string; status: string }[];
+    readonly projects: readonly { id: string; name: string }[];
+    readonly globals: readonly { id: string; name: string }[];
+    readonly workItems: readonly { id: string; number: number; workitem: string; status: string }[];
+    readonly batches: readonly { id: string; title: string }[];
+    readonly skills: readonly ChatSkillRef[];
+}
+
+/**
+ * 正文里的全部引用记号（u93：`refTokensOf`）→ 统一的结构化引用 `ChatRef[]`。
+ * 认不出的实体（库里没有的 id / 号）不进结果——原文照旧，模型当普通文本看。
+ */
+export function parseChatRefs(text: string, targets: RefTargets): readonly ChatRef[] {
+    const out: ChatRef[] = [];
+    const seen = new Set<string>();
+    const push = (ref: ChatRef): void => {
+        const key = `${ref.type}:${ref.id}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push(ref);
+    };
+    for (const token of refTokensOf(text)) {
+        if (token.type === 'task') {
+            const task =
+                token.id !== undefined
+                    ? targets.tasks.find((item) => item.id === token.id)
+                    : targets.tasks.find((item) => item.number === token.number);
+            if (task === undefined) continue;
+            push({
+                type: 'task',
+                id: task.id,
+                label: token.label,
+                number: task.number,
+                title: task.title,
+                status: task.status,
+            });
+            continue;
+        }
+        if (token.type === 'project') {
+            const project =
+                token.id === undefined
+                    ? undefined
+                    : targets.projects.find((item) => item.id === token.id);
+            if (project === undefined) continue;
+            push({ type: 'project', id: project.id, label: token.label, title: project.name });
+            continue;
+        }
+        if (token.type === 'global') {
+            const global = token.id === undefined ? undefined : targets.globals.find((item) => item.id === token.id);
+            if (global === undefined) continue;
+            push({ type: 'global', id: global.id, label: token.label, title: global.name });
+            continue;
+        }
+        if (token.type === 'workitem') {
+            const workitem =
+                token.id !== undefined
+                    ? targets.workItems.find((item) => item.id === token.id)
+                    : targets.workItems.find((item) => item.number === token.number);
+            if (workitem === undefined) continue;
+            push({
+                type: 'workitem',
+                id: workitem.id,
+                label: token.label,
+                number: workitem.number,
+                workitem: workitem.workitem,
+                status: workitem.status,
+            });
+            continue;
+        }
+        if (token.type === 'batch') {
+            const batch =
+                token.id !== undefined
+                    ? targets.batches.find((item) => item.id === token.id)
+                    : targets.batches.find((item) => item.id === String(token.number));
+            if (batch === undefined) continue;
+            const number = Number(batch.id);
+            push({
+                type: 'batch',
+                id: batch.id,
+                label: token.label,
+                ...(Number.isFinite(number) ? { number } : {}),
+                title: batch.title,
+            });
+            continue;
+        }
+        if (token.type === 'skill') {
+            const skill = token.id === undefined ? undefined : targets.skills.find((item) => item.name === token.id);
+            if (skill === undefined) continue;
+            push({
+                type: 'skill',
+                id: skill.name,
+                label: token.label,
+                ...(skill.desc === undefined ? {} : { desc: skill.desc }),
+                ...(skill.path === undefined ? {} : { path: skill.path }),
+                ...(skill.content === undefined ? {} : { content: skill.content }),
+                ...(skill.source === undefined ? {} : { source: skill.source }),
+            });
+            continue;
+        }
+        if (token.type === 'gh') {
+            if (token.id === undefined) continue;
+            push({ type: 'gh', id: token.id, label: token.label });
+            continue;
+        }
+        if (token.id === undefined) continue;
+        push({ type: 'path', id: token.id, label: token.label, path: token.id });
+    }
+    return out;
+}
+
+/** 统一引用解析的目标快照（tasks / projects / globals / 本房账本 / 本次调用技能的 catalog） */
+async function refTargetsOf(chatId: string, skills: readonly ChatSkillRef[]): Promise<RefTargets> {
+    const [tasks, projects, bots, workItems, batches] = await Promise.all([
+        store.listTasks(),
+        store.listProjects(),
+        store.listBots(),
+        store.listWorkItems(chatId),
+        store.listBatches(chatId),
+    ]);
+    return { tasks, projects, globals: globalsTargetOf(bots), workItems, batches, skills };
+}
+
+/**
+ * `bots` 行 → 全局引用目标（u109）：全局助手的 `domain_id` 为 NULL，不在 `listChats()` 里，
+ * 所以不能从 chats 拼；它是 `type === 'global'` 的 bot 行，名字用该类型的出厂简称。
+ */
+export function globalsTargetOf(
+    bots: readonly { id: string; domainType: string }[],
+): { id: string; name: string }[] {
+    const name = defaultBotTraitsOf('global').label;
+    return bots.filter((row) => row.domainType === 'global').map((row) => ({ id: row.id, name }));
+}
+
+/** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
+async function cwdOf(spec: Chat): Promise<string | undefined> {
+    const projectId = typeof spec.data['projectId'] === 'string' ? spec.data['projectId'] : '';
+    // 查库而不是查 `chats`：父项目 / owner 可能没被激活（2026-12-08 懒建后必须）
+    const project = projectId === '' ? undefined : await store.projectOf(projectId);
+    return cwdOfChat(spec, {
+        launchDir: config.workDir,
+        botData: () => undefined,
+        // `dir` 是 `string | null`，而 CwdDeps 只说「没有」= undefined（null 归一掉）
+        projectDir: () => project?.dir ?? undefined,
+        taskDir: () => undefined,
+    });
+}
+
+/** 关系里「另一边」怎么显示：任务 `@12 标题`、项目名字、其它实体（未来的插件类型）退回 id */
+async function labelOf(id: string): Promise<{ label: string; type: string }> {
+    const task = await store.taskOf(id);
+    if (task !== undefined) return { label: `@${task.number} ${task.title}`, type: 'task' };
+    const project = await store.projectOf(id);
+    if (project !== undefined) return { label: project.name, type: 'project' };
+    return { label: id, type: (await store.entityOf(id))?.type ?? 'unknown' };
+}
+
+/**
+ * 目录 → GitHub 仓库（`owner/repo`）。缓存的是「这个目录属于哪个仓」—— 项目目录不变，
+ * 命中率接近 100%；读一次 `.git/config`（异步，不碰同步 IO 的硬约束）。
+ *
+ * 为什么不在前端解析：浏览器拿不到 `.git`。为什么不在启动时一次性读完：新项目 / 新任务
+ * 的房间是创建时才出现的，所以投影时「没学过就学一次」。
+ */
+const repoByDir = new Map<string, string | undefined>();
+
+/** 学一个目录的仓库归属；学完把结果回填到所有同目录的房间（下次投影就带上 `data.repo`） */
+function learnRepoOf(dir: string): void {
+    if (repoByDir.has(dir)) return;
+    repoByDir.set(dir, undefined); // 占位：并发投影只读一次
+    void githubRepoOf(dir)
+        .then(async (repo) => {
+            repoByDir.set(dir, repo);
+            if (repo === undefined) return;
+            for (const chat of await store.listChats()) {
+                if (chat.data['dir'] === dir) chat.data['repo'] = repo;
+            }
+        })
+        .catch(() => {
+            /* 背景学习：库已关（测试 / 关服）就算了，不回填也不报错 */
+        });
+}
+
+/**
+ * 补 `data.repo`（目录 → GitHub 仓库）。正文里的 `PR #n` 引用要靠它生链接：
+ * 不同项目在不同仓库，硬编码一个仓库名 = 别的项目里点开就是错的（用户 2026-12-10 报）。
+ *
+ * 两个调用点：`adoptDerived`（建 actor 时）与 `chat.list`（懒建后列表直接从库投影，
+ * 不经过 actor —— 只走前者的话侧栏里的房间永远没有 repo）。
+ */
+async function adoptRepo(spec: Chat): Promise<void> {
+    // 任务自己的 dir 优先；没填（新建任务的窗口 / 工作区为空）就用**所属项目**的目录 ——
+    // 任务和项目在同一个仓时，PR 引用本来就该指那个仓。
+    let repoDir = typeof spec.data['dir'] === 'string' && spec.data['dir'] !== '' ? spec.data['dir'] : undefined;
+    if (repoDir === undefined && spec.type === 'task') {
+        const projectId = spec.data['projectId'];
+        if (typeof projectId === 'string') repoDir = (await store.projectOf(projectId))?.dir ?? undefined;
+    }
+    if (repoDir === undefined) return;
+    if (!repoByDir.has(repoDir)) learnRepoOf(repoDir);
+    const repo = repoByDir.get(repoDir);
+    if (repo !== undefined && spec.data['repo'] !== repo) spec.data['repo'] = repo;
+}
+
+/**
+ * 把**库侧派生**的只读字段抄回内存 spec（`Chat.data.number` / `data.taskDir`）。
+ *
+ * 这两个值都不是调用方给的，而只能由 store 算出来：
+ * · `number` —— `counters` 在**落库那一刻**才发号（永不回收）；
+ * · `taskDir` —— 由创建日派生（`<数据根>/tasks/<日期>/<id>`，不落库）。
+ * 而内存那份 `Chat` 是 server 手写的投影（`create` / `bootstrapBots`），手写的地方不可能知道它们。
+ * 不抄回来的话，`chat.list` 给出的任务就一直缺这两个键 —— 侧栏没有 `#号`（UI 读
+ * `data.number`，见 entity-chat 的 `taskNumberOf`）、详情面板的「任务目录」显示「—」；
+ * 重启时 `bootstrapBots()` 从库里重读才补上。用户报的「新任务没有 number」就是这个窗口
+ * （库一直是对的，所以只有界面上看得见）。
+ */
+async function adoptDerived(spec: Chat): Promise<void> {
+    await adoptRepo(spec);
+    if (spec.type !== 'task') return;
+    const task = await store.taskOf(spec.id);
+    if (task === undefined) return;
+    if (spec.data['number'] !== task.number) spec.data['number'] = task.number;
+    const dir = await store.taskDirOf(spec.id);
+    if (dir !== undefined && spec.data['taskDir'] !== dir) spec.data['taskDir'] = dir;
+}
+
+/**
+ * 房间工具集 = 通用工具（`@diy-agent/chat-tools`）+ 域工具（`@diy-agent/work-tools`）。
+ *
+ * 通用包不依赖域包（2026-12-20 审计 ①②）：域端口（onJournal / workItems / artifacts）
+ * 拆给 work-tools，并把域枚举（`JOURNAL_KINDS` / `ARTIFACT_KINDS`）在这里注入。
+ *
+ * 两半加起来与搬出前的 `buildChatTools` 一样：diy 房间的工具表不变。
+ */
+function buildDiyTools(options: ChatToolsOptions): ToolSet {
+    const { onJournal, workItems, artifacts, ...generic } = options;
+    return {
+        ...buildChatTools(generic),
+        ...buildWorkTools({
+            ...(onJournal === undefined ? {} : { onJournal }),
+            journalKinds: JOURNAL_KINDS,
+            ...(workItems === undefined ? {} : { workItems }),
+            ...(artifacts === undefined ? {} : { artifacts }),
+            artifactKinds: ARTIFACT_KINDS,
+        }),
+    };
+}
+
+async function createDomainBot(input: {
+    type: 'task' | 'project';
+    name: string;
+    data?: Record<string, unknown>;
+}): Promise<Omit<Chat, 'data'> & Record<string, unknown>> {
+    if (createChildTaskImpl === undefined) {
+        throw new Error('createDomainBot 尚未装配（bindDiyApi 还没跑）', {
+            cause: { code: 'delegation/not-assembled' },
+        });
+    }
+    return await createChildTaskImpl(input);
+}
+
+/**
+ * 委派建子（2026-12-25 用户裁）：儿子任务只建任务 + delegates 边 ——
+ * **不继承父 flow、不建派活批 / 子WorkItem**。子默认是「无流无批」的普通任务（flowId = null）；
+ * 子要自己建批 / 选流由它自己决定（不拦）。
+ * 失败自己补偿（删刚建的子任务），不留孤儿（R2）。
+ */
+async function spawnDelegatedChild(
+    input: ChildSpawnInput,
+): Promise<{ childTaskId: string; childBatchId: string | null }> {
+    const parent = await requireBot(input.parentTaskId);
+    if (parent.spec.type !== 'task') {
+        throw new Error('只有任务可以派活（父必须是任务）', { cause: { code: 'task/spawn-parent-not-task' } });
+    }
+    const projectId = parent.spec.data['projectId'];
+    if (typeof projectId !== 'string' || projectId === '') {
+        throw new Error('父任务没有归属项目，不能派活', { cause: { code: 'task/spawn-parent-no-project' } });
+    }
+    const child = await createDomainBot({ type: 'task', name: input.title, data: { projectId } });
+    const childId = child.id;
+    try {
+        await store.link(input.parentTaskId, childId, 'delegates');
+        return { childTaskId: childId, childBatchId: null };
+    } catch (error) {
+        // spawn 失败不留孤儿：把刚建的子任务收回去
+        try {
+            bots.get(childId)?.stop();
+            bots.delete(childId);
+            await store.deleteChat(childId);
+        } catch {
+            /* 补偿失败不掩盖原始错误 */
+        }
+        throw error;
+    }
+}
+
+/** 委派树深度：沿 work_links.delegates 的祖先条数（根 = 0；带防环） */
+async function delegatedDepthOf(taskId: string): Promise<number> {
+    const rows = (await store.db
+        .prepare("SELECT from_id, to_id FROM work_links WHERE kind = 'delegates'")
+        .all()) as Array<Record<string, unknown>>;
+    const parentOf = new Map<string, string>();
+    for (const row of rows) {
+        const from = String(row['from_id'] ?? '');
+        const to = String(row['to_id'] ?? '');
+        if (from === '' || to === '' || parentOf.has(to)) continue;
+        parentOf.set(to, from);
+    }
+    let depth = 0;
+    let current = parentOf.get(taskId);
+    const seen = new Set<string>([taskId]);
+    while (current !== undefined && !seen.has(current)) {
+        seen.add(current);
+        depth += 1;
+        current = parentOf.get(current);
+    }
+    return depth;
+}
+
+/**
+ * 装配 / 重启 flow-loop 监督器（组合根唯一装配点；saveSettings 改了定时器间隔也调它重启）。
+ *
+ * 口径（批 25 / P0-3）：
+ *   · 判定规则纯函数在 @diy-agent/flow-loop；读端口 / 动作端口由 ./flow-loop-adapter 接账本；
+ *   · 通知走房间时间线（quiet 系统条目，只留痕不叫醒）；
+ *   · 默认只读（只检测记录，不通知不写账）；自动挡是独立开关（且仍需非只读）；
+ *   · 触发：事件（subagent 生命周期 / ledger.changed / loop-end）+ 定时扫描兜底（缺省 60s）。
+ */
+function mountFlowLoopSupervisor(): void {
+    flowLoopSupervisor?.stop();
+    const flowLoopStorePort: FlowLoopStorePort = {
+        listTasks: () => store.listTasks(),
+        taskOf: (taskId) => store.taskOf(taskId),
+        listBatches: (taskId) => store.listBatches(taskId),
+        listWorkItems: (taskId) => store.listWorkItems(taskId),
+        listDelegations: (filter) => store.listDelegations(filter),
+        lastItemAtByChat: (chatIds) => store.lastItemAtByChat(chatIds),
+        pendingAsksByChat: () => store.pendingAsksByChat(),
+        queuedByChat: () => store.queuedByChat(),
+        acceptBatch: (taskId, batchId, flow) => store.acceptBatch(taskId, batchId, flow),
+    };
+    const flowLoopContext = () => ({ catalog: flowsConfig, approvalMode: flowSettings.approvalMode });
+    const flowLoopReader = createFlowLoopReader({
+        store: flowLoopStorePort,
+        context: flowLoopContext,
+        // 监督范围收窄：只扫「有未收批」的任务（+ 绑了 flow 的）—— 事件触发频繁时不做全库扫
+        openBatchTaskIds: async () => {
+            const rows = (await store.db
+                .prepare('SELECT DISTINCT task_id FROM work_batches WHERE closed_at IS NULL')
+                .all()) as Array<Record<string, unknown>>;
+            return rows.map((row) => String(row['task_id'] ?? '')).filter((id) => id !== '');
+        },
+        // 内存侧粗判（不懒建房间，只看已激活 actor 有没有在跑的进度事实）
+        runningOf: (taskId) => (bots.get(taskId)?.progressFacts().length ?? 0) > 0,
+    });
+    const supervisor = createFlowLoopSupervisor({
+        reader: flowLoopReader,
+        settings: () => flowLoopSettings,
+        notifier: {
+            notify: async ({ finding, text }) => {
+                const actor = await chatOf(finding.taskId);
+                if (actor === undefined) return;
+                await actor.say({
+                    text,
+                    author: FLOW_LOOP_AUTHOR,
+                    kind: 'system',
+                    quiet: true,
+                    quietReason: 'flow-loop 监督通知（只留痕，不叫醒）',
+                    notify: { kind: 'flow-loop', text },
+                });
+            },
+        },
+        authorization: {
+            // 授权检查（重读，不信任发现时的状态）：任务未关 + 审批挡仍是 auto + 开关仍开
+            allowAccept: async ({ finding }) => {
+                const task = await store.taskOf(finding.taskId);
+                if (task === undefined) return false;
+                if (task.status === 'closed' || task.closedAt !== null) return false;
+                if (effectiveApprovalMode(task.approvalMode ?? null, flowSettings) !== 'auto') return false;
+                return !flowLoopSettings.readonly && flowLoopSettings.autoAccept;
+            },
+        },
+        actions: createFlowLoopAcceptAction({
+            store: flowLoopStorePort,
+            reader: flowLoopReader,
+            context: flowLoopContext,
+        }),
+        log: ({ level, text, data }) => (level === 'warn' ? log.warn(text, data ?? {}) : log.info(text, data ?? {})),
+    });
+    flowLoopSupervisor = supervisor;
+    supervisor.start();
+}
+
+/** 组合根实例：算价器 + provider 策略表（进程级一份，沿构造函数往下注入） */
+const modelPricing = builtinModelPricing();
+const providerStrategies = builtinProviderStrategies();
+
+async function botOf(spec: Chat): Promise<BotRuntime> {
+    let actor = bots.get(spec.id);
+    if (actor === undefined) {
+        const cwd = await cwdOf(spec);
+        const deps: BotRuntimeDeps = {
+            spec,
+            pricing: modelPricing,
+            providerStrategies,
+            store,
+            // 同一个对象：核心逻辑走 `store`（CoreStore 视图），工具装配走 `domainStore`
+            domainStore: store,
+            // 工具是**装配出来的**（核心不 import tools 的实现，见 BotRuntimeDeps.buildTools）：
+            // 通用工具（chat-tools）+ 域工具（work-tools）在下面拼成一个 ToolSet；
+            // 页面助手会话再加三个页面工具（read_page / guide_page / act_page，只给它）
+            buildTools: (options) => ({
+                ...buildDiyTools(options),
+                ...(spec.id === PAGE_ASSISTANT_CHAT_ID ? createPageTools(pageBridge, { evalEnabled: true }) : {}),
+            }),
+            // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识具体工具（依赖倒置）
+            stopWhen: chatToolsStopWhen,
+            // 工作规范 + 工作流目录：上下文 vars.batches 与 batch 工具读它
+            catalog: () => flowsConfig,
+            // 全局审批挡默认（任务可覆写）：上下文 / batch 工具读它
+            flowSettings: () => flowSettings,
+            // 任务上下文扩展（委派父子身份）：上层贡献者，现取（改了立刻进增量）
+            taskExtensions: (taskId) => delegationContext?.taskExtensions(taskId),
+            // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
+            ...(decorateFetch === undefined ? {} : { decorateFetch }),
+            // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
+            ...(rawRequestDir === undefined
+                ? {}
+                : {
+                      onRawRequest: (capture) => {
+                          // 正文仓（##75）：内容寻址 + 每请求 manifest。旧格式不再写，
+                          // 旧目录按同一份 5GB 预算滚动淘汰（见 sweepContent）。
+                          recordContentRequest(config.home, capture);
+                      },
+                  }),
+            // 身份表 = 出生模板（老库 / 还没跑 028 时成员仍用 profile id）+ 领域实例
+            // （`bot-<领域>`，2026-11-29 起房间成员的默认口径）。两个 id 空间并存：
+            // 实例只覆盖 identity，名字 / 颜色 / 人格 / 模型仍从它的 profile 继承。
+            bots: () => botIdentitiesOf(store),
+            emit: (event) => {
+                broadcast(spec.id, event);
+                // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
+                if (event.kind === 'running') broadcastActivity();
+            },
+            budget: config.compact,
+            // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
+            compactTriggerTokens: () => config.compact.triggerTokens,
+            onCompact: (bot, event) => {
+                logCompact(spec.id, bot, event);
+                // 房间变化（wait.watch 盯 compact）→ 顺便认领最早的 chat.compact op（FEFO）
+                changeBus.publish(`chat:${spec.id}`, 'compact');
+                settleOpFirst({
+                    kind: 'chat.compact',
+                    scope: `chat:${spec.id}`,
+                    outcome: {
+                        state: 'done',
+                        result: {
+                            dropped: event.dropped,
+                            before: event.before,
+                            after: event.after,
+                            summarized: event.summarized,
+                            ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
+                            durationMs: event.durationMs,
+                            strategy: event.strategy,
+                            turnId: event.turnId,
+                        },
+                    },
+                });
+            },
+            ...(contextChaos === undefined ? {} : { contextFaults: contextChaos }),
+            // app 版本（请求账 app_version；花费分析按版本收敛 bug 提示，2026-12-19 用户）
+            ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
+            ...(cwd === undefined ? {} : { cwd }),
+            home: config.home,
+            // 传 thunk 不传值：`bootstrapBots()` 建 actor 时 `codeHostFor` 还没赋值（见 `BotRuntimeDeps.code`）
+            code: (botId) => codeHostFor?.(botId, spec.id === PAGE_ASSISTANT_CHAT_ID),
+            shell: config.tools !== 'files',
+            jobs: { registry: jobs },
+            // 跨 bot 发消息（`post_message` 工具）：一个 bot 只知道自己的会话，世界地图在这里
+            postMessage: {
+                /*
+                 * 可发送目标 = **库里的全部 bot**（2026-12-08 懒建后必须的）。
+                 *
+                 * 以前遍历 `bots.values()`：那是「已激活」的那批。启动不再预建 actor 之后，
+                 * 这个清单会少掉大部分 bot —— 想给别的 bot 发消息，会看不到那些目标。
+                 */
+                list: async (excludeBotId) =>
+                    (await store.listChats())
+                        .filter((chat) => chat.id !== excludeBotId)
+                        .map((chat) => ({ id: chat.id, name: chatTitleOf(chat) })),
+                post: async ({ fromBotId, toBotId, text, replyTo, kind, artifactVersion }) => {
+                    const fromChatId = (await store.listBots()).find((item) => item.id === fromBotId)?.domainId;
+                    let target = toBotId;
+                    // 委派别名（parent / child）：由上层目标解析端口展开（同树内）
+                    if (fromChatId !== undefined && (toBotId === 'parent' || toBotId === 'child')) {
+                        const resolved = delegationContext?.resolveTargetOf(fromChatId, toBotId);
+                        if (resolved === undefined) {
+                            return {
+                                ok: false,
+                                error: `找不到委派别名「${toBotId}」（当前任务不在委派树里，或没有唯一的对应任务）`,
+                            };
+                        }
+                        target = resolved;
+                    }
+                    // 与 `chat.send` 的 bot 分支同一实现（`sendAsBot`）。
+                    // （`toBotId` 其实是对方对话的 id —— post-message 工具从 `chat.list` 拿的，老名字是成员时代的遗留。）
+                    const sent = await sendAsBot({ chatId: target, text, sourceBotId: fromBotId });
+                    if (sent.ok && fromChatId !== undefined) {
+                        // 可审回执（P0-4）：子 → 父发消息记一条回执（review-request / blocked / merged；幂等 eventId）
+                        const parentOfFrom = delegationContext?.resolveTargetOf(fromChatId, 'parent');
+                        if (parentOfFrom === target) {
+                            if (kind === undefined || kind === 'review-request') {
+                                await delegationService
+                                    ?.recordReviewRequest({
+                                        fromTaskId: fromChatId,
+                                        toTaskId: target,
+                                        messageId: sent.messageId,
+                                        ...(replyTo === undefined ? {} : { replyTo }),
+                                        ...(artifactVersion === undefined ? {} : { artifactVersion }),
+                                    })
+                                    .catch((error: unknown) =>
+                                        log.warn('post_message 回执落库失败（消息已送达）', { fromChatId, kind }, error),
+                                    );
+                            } else {
+                                await delegationService
+                                    ?.report({
+                                        childTaskId: fromChatId,
+                                        kind,
+                                        eventId: `msg:${sent.messageId}`,
+                                        // 消息本身已投到父房间：不再另发 quiet 系统通知（时间线不重复一条）
+                                        notifyParent: false,
+                                        ...(replyTo === undefined ? {} : { replyTo }),
+                                        ...(artifactVersion === undefined ? {} : { artifactVersion }),
+                                        data: { messageId: sent.messageId },
+                                    })
+                                    .catch((error: unknown) =>
+                                        log.warn('post_message 回执落库失败（消息已送达）', { fromChatId, kind }, error),
+                                    );
+                            }
+                        }
+                    }
+                    return sent;
+                },
+            },
+            ...(config.maxSteps === undefined ? {} : { maxSteps: config.maxSteps }),
+            bashTimeoutMs: config.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS,
+        };
+        actor = await BotRuntime.create(deps);
+        bots.set(spec.id, actor);
+        // 运行时新建的容器也要落库：不落的话重启后侧栏里就没了（消息还在，只是没入口）
+        // 内置页面助手会话没有域表（存在性由 bot 行 + entries 构成），不写 saveChat
+        if (spec.id !== PAGE_ASSISTANT_CHAT_ID) await store.saveChat(spec);
+        // 落库之后派生值才存在（见上）：内存 spec 是这次 list 的来源，必须当场补齐
+        await adoptDerived(spec);
+    }
+    return actor;
+}
+
+/**
+ * 账本里的一条 → 界面画的那一条（`diy.jobs.list` 的项）。
+ *
+ * 时间基准取**现在**：运行中的那条每次拉都该长一点（界面那个秒表靠它跳），
+ * 而终态的时长就定在 `endedAt` 上 —— 两者不是一个公式，不能图省事都传 startedAt。
+ */
+function jobRowOf(info: ReturnType<ReturnType<typeof createJobRegistry>['list']>[number]): JobRunRow {
+    const now = Date.now();
+    const end = info.endedAt ?? now;
+    return {
+        id: info.id,
+        state: info.state,
+        startedAt: info.startedAt,
+        ...(info.endedAt === undefined ? {} : { endedAt: info.endedAt }),
+        durationMs: Math.max(0, end - info.startedAt),
+        command: info.command,
+        ...(info.title === undefined ? {} : { title: info.title }),
+        cwd: info.cwd,
+        logPath: info.logPath,
+        ...(info.pid === undefined ? {} : { pid: info.pid }),
+        ...(info.exitCode === undefined ? {} : { exitCode: info.exitCode }),
+        ...(info.signal === undefined ? {} : { signal: info.signal }),
+        ...(info.error === undefined ? {} : { error: info.error }),
+        // 只报「确实没人接」：true / undefined 都不写，界面只在能报警时才多一个标记
+        ...(info.delivered === false ? { delivered: false } : {}),
+        ...(info.origin === undefined
+            ? {}
+            : {
+                  origin: {
+                      taskUri: info.origin.taskUri,
+                      ...(info.origin.turnId === undefined ? {} : { turnId: info.origin.turnId }),
+                  },
+              }),
+    };
+}
+
+/**
+ * 压缩是一等事件：改预算前先看这行。
+ *
+ * 2026-11-29：**摘要成没成**必须能查。此前 `summary` / `summaryError` 只挂在内存的
+ * `CompactEvent` 上（最多 10 条、重启即丢），日志里也没有这两个字段 —— 于是一个房间压缩了
+ * 87 次之后，「哪几次摘要失败了」在落盘层完全查不到，只能从会话里那段文本反推。
+ *
+ * 落盘位置是**会话日志**（`sessions/<chat>__<bot>.jsonl` 的 `type:'compact'` 行），
+ * 不是房间的 events 表：压缩只跟某个 bot 的这段会话相关，房间可能有多个 bot、各压各的。
+ * 这里只负责把这行**也**打进日志（运维看 tail 时不必翻会话文件）。
+ */
+function logCompact(chatId: string, bot: Bot, event: CompactEvent): void {
+    const before = `${event.before.entries}msgs/${event.before.chars}c`;
+    const after = `${event.after.entries}msgs/${event.after.chars}c`;
+    const usage = event.usage === undefined ? '' : ` usage=${event.usage.inputTokens}/${event.usage.outputTokens}`;
+    const summaryChars = event.summary?.length ?? 0;
+    const fields = {
+        turn: event.turn,
+        strategy: event.strategy,
+        before,
+        after,
+        dropped: event.dropped,
+        durationMs: event.durationMs,
+        // 「这次有没有生成新摘要」与「失败原因」—— 压缩的有效性只看这两个字段
+        summarized: event.summarized === true,
+        ...(summaryChars > 0 ? { summaryChars } : {}),
+        ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
+        ...(event.usage === undefined ? {} : { usage }),
+    };
+    // 压缩账**不落这里**：它是会话级的（每个 bot 一份 `sessions/<chat>__<bot>.jsonl`），
+    // 由 `TurnEngine` 自己写 `type:'compact'` 记录（见 entity-runtime/turn-engine.ts）。
+    // 房间的 events 表只放「房间里发生的事」（workitem / artifact / journal），
+    // 把每次压缩塞进去会让它变成运维流水，且丢掉「是哪个 bot 的会话」。
+    log.info(`压缩 ${bot.name} @${chatId}`, fields);
+}
+
+/**
+ * 取房间 actor：**没有就现造**（2026-12-08 懒建）。
+ *
+ * 为什么变了：启动时逐个房间 `new BotRuntime` 的代价是「房间数 × 每房一次会话重放」——
+ * 真库 CPU profile 里 `bootstrapBots` 占启动的 **92.3%**、其中 `BotRuntime` 构造占 **90.8%**
+ * （`sessionOf` 55% + `primeResumeSpend` 33.5%，两者都在重放 `.jsonl`）。
+ * 而用户要的只是「把库里的列表显示出来」——列表数据全在 `store` 里，不需要 actor。
+ *
+ * 现在 actor 是**第一次真的要用它**（发消息 / 跑工具 / 续跑）才建。没人打开的房间
+ * 一辈子不构造，会话文件一次都不读。
+ *
+ * 为什么允许 `chats` 比库里的房间少：`chats` 从「全部房间的真源」退化成
+ * 「**已激活房间的缓存**」。真源是 `store.listChats()`。任何遍历「所有房间」的地方
+ * （侧栏 / 活动帧 / 角色刷新）都不能再拿 `bots.values()` 当全集 —— 详见各调用点的注释。
+ */
+async function chatOf(id: string): Promise<BotRuntime | undefined> {
+    const hot = bots.get(id);
+    if (hot !== undefined) return hot;
+    let spec = (await store.listChats()).find((chat) => chat.id === id);
+    // 内置页面助手会话懒建：不靠启动期种房间，第一次真用到才落 bot 行（见 ensurePageAssistantBot）
+    if (spec === undefined && id === PAGE_ASSISTANT_CHAT_ID) {
+        const botId = await ensurePageAssistantBot();
+        spec = { id, type: PAGE_ASSISTANT_TYPE, data: {}, botId };
+    }
+    /*
+     * 成员得现派生（2026-12-10，`room_members` 已删）：`listChats()` 只给任务 / 项目房派生成员，
+     * 工作流房的名单得由宿主按 `flow_runs` 拼 —— 直接拿库里那份当 spec，工作流房会是零成员。
+     */
+    return spec === undefined ? undefined : botOf(spec);
+}
+
+/** RPC 版取房间：不存在就抛（HTTP 路由那边是 json 404，这里是异常） */
+async function requireBot(id: string): Promise<BotRuntime> {
+    const actor = await chatOf(id);
+    if (actor === undefined) throw new Error(`bot 不存在：${id}`);
+    return actor;
+}
+
+/** 房间的显示名：任务标题 / 项目名（Chat 自己没有 name，见 protocol 里那段注释） */
+function chatTitleOf(chat: Chat): string {
+    const title = chat.data['title'];
+    if (typeof title === 'string' && title !== '') return title;
+    const name = chat.data['name'];
+    if (typeof name === 'string' && name !== '') return name;
+    // 内置页面助手没有域表（data 空）：名字取出厂简称（「页面助手」），不回退裸 id
+    if (chat.type === 'assistant') return defaultBotTraitsOf(chat.type).label;
+    return chat.id;
+}
+
+/** `chat.send` 的 human 来源 → `Author`（身份 / 颜色与 `HUMAN` 对齐；label 缺省用 id） */
+function humanAuthorOf(source: { id: string; label?: string | undefined }): Author {
+    return {
+        id: source.id,
+        name: source.label ?? (source.id === HUMAN.id ? HUMAN.name : source.id),
+        color: HUMAN.color,
+        role: 'human',
+    };
+}
+
+/**
+ * 以某个 bot 的身份往房间发一条（`chat.send` 的 bot 分支 + `post_message` 工具的唯一实现）。
+ *
+ * 来源用 `EventOrigin` 落字段（`chatId` + `botId` + `name`），不写正文前缀；作者落库成来源 bot
+ * （不冒充人）；`kind:'bot'` 不许 steer 进对方当前轮；`awaitRecipients:false` 不等对方跑完
+ * （等到的只是「跑完了」，对方的结论并不在这里）。
+ */
+async function sendAsBot(input: {
+    chatId: string;
+    text: string;
+    sourceBotId: string;
+}): Promise<{ ok: true; messageId: string } | { ok: false; error: string }> {
+    // 目标 **按需激活**：发消息本身就要 actor 去投递，所以 chatOf 会懒建
+    const target = await chatOf(input.chatId);
+    if (target === undefined) return { ok: false, error: `对话 ${input.chatId} 不存在` };
+    if (input.text.trim() === '') return { ok: false, error: 'bot 发的消息正文不能为空' };
+    // sourceBotId 是 bot 的独立 id（≠ 对话 id）——先反查它在哪个对话、身份是什么
+    const fromChatId = (await store.listBots()).find((item) => item.id === input.sourceBotId)?.domainId;
+    const source = fromChatId === undefined ? undefined : await chatOf(fromChatId);
+    const bot = await source?.bot();
+    if (fromChatId === undefined || source === undefined || bot === undefined || bot.id !== input.sourceBotId) {
+        return { ok: false, error: '这条消息的来源 bot 已不在' };
+    }
+    const mentions = parseMentions(input.text, await mentionTargetsOf());
+    const refs = parseChatRefs(input.text, await refTargetsOf(input.chatId, []));
+    const item = await target.say({
+        text: input.text,
+        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
+        ...(mentions.length === 0 ? {} : { mentions }),
+        ...(refs.length === 0 ? {} : { refs }),
+        // kind:'bot' —— 不许 steer 进对方的当前轮，也让人/模型看得出是另一个参与者
+        kind: 'bot',
+        origin: { chatId: fromChatId, botId: bot.id, name: chatTitleOf(source.spec) },
+        awaitRecipients: false,
+    });
+    return { ok: true, messageId: item.id };
+}
+
+// ─── 启动装配：角色兜底 + 把库里的房间实例化 ────────────────────
+
+/**
+ * 启动装配。**它不种任何东西**（所以也不叫 `seed` 了，2026-11-29）。
+ *
+ * 改名原因：原名 `seed` 与它现在干的事不符 —— 用户看到日志里一排 `seed.chat[...]` 会以为
+ * 进程还在种示例数据（实测问过「还有 seed？」）。现在打点前缀是 `bootstrap.`，装配汇总那行
+ * 也从 `seed=…` 变成 `bootstrap=…`。
+ *
+ * **不种任何示例容器**：以前这里写死 `proj:diy` / `proj:cops` / `task:t-001` 三个常量，
+ * 注释说「只在全新数据根里建」，实现却无条件把三个房间 `saveChat` 回去 —— 用户删掉的
+ * 示例房间重启就复活。示例数据属于开发材料，住 `./sha.sh seed`（`scripts/seed-diy-sample.mts`），
+ * 启动路径只认库。
+ *
+ * 角色仍然是类型级的：这里保留「全新库给三类默认人格」与「某类角色被删光就补一个」两项。
+ * 后者是兜底而不是示例：类型级角色为空 ⇒ 那类房间零成员 ⇒ 派生不出人、发消息没人应答。
+ * 不建「每容器一个 bot」—— 老库的 35 个 bot 已由 db.ts 的 migrateBots 折成角色。
+ */
+async function bootstrapBots(): Promise<void> {
+    // `listChats` 只取一次：原先为「修孤儿类型」和「实例化」各读了一遍（同一份数据，两次全表）。
+    const chats = await timedAsync('bootstrap.listChats', () => store.listChats(), 20);
+
+    // 先修一遍孤儿类型：某个类型的角色被删光（手改库 / 老库迁进来的自定义类型）时，
+    // 那类房间会零成员 —— 派生不出人，发消息没人应答。补一个默认角色把它救回来。
+
+    for (const chat of chats) {
+        // 成员是派生的，库里的 `room_members` 只是历史（实体级覆盖留到以后）
+        const spec: Chat = chat;
+        // 分段打点（账本 lag-boot）：真库实测这里是启动卡顿的全部来源，必须能按房间看耗时。
+        // 房间数有限（十几个），label 带 id 不会造成高基数。
+        timed(
+            `bootstrap.chat[${spec.id}]`,
+            () => {
+                /*
+                 * `saveChat` 与成员表都不在这里写了（2026-12-10，u235 步 D）：
+                 * 对话的 bot 是 `chatBotIdOf` 派生的（`bots.domain_id`），没有成员表。
+                 * 这一段保留只为打点（真库实测这里是启动卡顿的全部来源，得能按房间看耗时）。
+                 */
+            },
+            20,
+        );
+        // ── 这里**不再构造 actor**（2026-12-08，启动慢的根因）──────────────
+        //
+        // 以前每个房间都会 `botOf(spec)`：`new BotRuntime` 要建 TimelineLog、恢复提问、
+        // **给每个成员建 session 并重放他的 `.jsonl`**、再 `primeResumeSpend()` 重放一遍。
+        // 真库 CPU profile（cpu-2026-12-08T18-47-59）：
+        //   bootstrapBots 92.3% → BotRuntime 构造 90.8%（sessionOf 55% + primeResumeSpend 33.5%）
+        // 一份 101MB 的会话文件被 7 个房间各读一遍，于是单房 2~5 秒、整段装配 12 秒、
+        // 期间事件循环卡 3~5 秒（`[diy:lag]` 那一排）。
+        //
+        // 而启动期**根本不需要 actor**：侧栏要的数据全在 `store` 里，续跑也只针对
+        // 少数「上次没跑完」的房间。现在 actor 由 `chatOf()` 按需懒建 ——
+        // 没人打开的房间，会话文件一次都不读。
+        //
+        // 续跑也不在这里点火（2026-11-29 起就是）：入口在 listen 之后调 `app.resume()`。
+        // 每个房间之间让出一次事件循环（2026-11-28，账本 lag-boot）：即便将来这段再长出重活，
+        // 也不该一次占满事件循环。
+        await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+}
+
+/**
+ * 续跑所有房间的未投递消息（`BotRuntime.recover()`）。
+ *
+ * 拆出来是因为**时机**：以前它在 `bootstrapBots()` 末尾、`listen()` 之前跟着跑，于是「端口还没人
+ * 能连」时三个房间的续跑已经各自 await compact() → 主请求，UI 一打开看到的就是一屏
+ * 429 / 压缩日志。现在由入口在 listen 成功后调（生产 `index.ts`、dev `dev.ts`）。
+ *
+ * **串行**（2026-11-25）：房间一个一个续，前一个跑到收尾（`recover()` 的 Promise 在
+ * 那一轮结束时 resolve）再放下一个。以前一口气全排出去，房间一多就是同一秒里十几个
+ * 请求撞网关（turn 180 实测：三次启动压缩 5.8s / 6.5s / 17.3s，前两次压完仍超预算）。
+ * 串行的代价是「最后一个房间要等前面都跑完」—— 但这是背景活，界面在 listen 之后
+ * 就已经可用，不存在“等它才看到 UI”。
+ *
+ * 单个房间抛错不阻断后面：`recover()` 内部已经逐条兜住，这里再兜一层房间级的。
+ */
+/** 已完结投递的保留期：正文留 7 天，整行留 30 天（`pruneDeliveries`） */
+const DELIVERY_TEXT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const DELIVERY_ROW_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * 「这条未投递还算不算**上次遗留**」的窗口（2026-12-08）。
+ *
+ * 判据：房间最近一次产出（`entity_items` 最后一条的时刻）距今超过这个窗口，才把它算成
+ * 「上次没跑完」。窗口内还有产出 ⇒ 它**此刻正在跑**，那条 `working` 是正常的在途状态，
+ * 不该拿它去打扰人。
+ *
+ * 为什么是 2 分钟：正常一轮里工具执行、模型流式输出都可能安静一阵（长命令跑 60~90 秒很常见），
+ * 而「进程死了」的特征是**再也不会有产出**。2 分钟既不会把「正在跑一条慢命令」误判成孤儿，
+ * 又能在真孤儿出现后很快提示人。宁可晚 2 分钟提示，也别在正常干活时一直弹。
+ */
+const _RECOVERY_STALE_MS = 2 * 60 * 1000;
+
+async function resume(): Promise<void> {
+    // 先收拾已完结的投递（2026-11-28）：deliveries 现在自带正文，不清就是每句都按成员数
+    // 永久留一份。只动终态（delivered / failed / cancelled），pending / working 一条不动。
+    // 放在续跑之前：续跑时表已经瘦一圈。
+    try {
+        const { cleared, dropped } = await store.pruneDeliveries({
+            clearTextBefore: Date.now() - DELIVERY_TEXT_KEEP_MS,
+            dropBefore: Date.now() - DELIVERY_ROW_KEEP_MS,
+        });
+        if (cleared > 0 || dropped > 0) log.info('清理已完结投递', { cleared, dropped });
+    } catch (error) {
+        log.warn('清理投递失败（不影响启动）', { error: (error as Error).message });
+    }
+    /*
+     * 调试产物保留期（u243）与正文仓滚动淘汰（##75）已经搬进「维护任务」（#136）：
+     * 不再在续跑路径里顺手做，而是由调度器按周期在后台做（配置页看得见 / 能停 / 有记录）。
+     */
+
+    /*
+     * 各房间**并发**续跑，而不是串行等。
+     *
+     * 为什么改（2026-12-06 实测）：`recover()` 的 Promise 要到**整轮对话跑完**才 resolve
+     * （它 `await post()`，而 post 等 bot 把这一轮干完）。串行意味着：
+     * 第一个房间有个待投递 → 真跑一轮几分钟 → 后面 12 个房间全在排队等。
+     * 实测 `fl-01a2457a-chat` 重投时卡住，`fl-01a246dc-chat` 那条 working 投递
+     * 从头到尾没被碰过 —— 队列被前面堵死，永远轮不到。
+     *
+     * 并发之后每房间各自推进，谁也堵不住谁。原本的「串行是为了避免同时向网关发请求
+     * 导致 429」这条理由仍然成立 —— 所以并发度交给 provider 侧的限流去管，
+     * 而不是用「一个房间卡住全部」这种土办法（那是拿正确性换限流）。
+     *
+     * 单个房间失败/超时不影响其余：recover 内部已逐条兜住，这里再兜一层房间级。
+     *
+     * **按 `interruptedByChat(appBootAt)` 认领房间**（#119，2026-12-16）：
+     *   · 不能遍历 `bots`：actor 2026-12-08 起懒建，启动这一刻 `bots` 是空的（一个也没有）；
+     *   · 也不能用 `pendingByChat()`：它把历史脏行也数进来（几天前就停掉、投递行还挂
+     *     `working` 的，实测一次重启把 9 个早停会话全叫起来跑）；「上次重启断掉的」
+     *     只有 `interruptedByChat(bootAt)` 分得清（与恢复清单同一份判据）。
+     * 默认 `resume` 是 off（见 config.ts::resolveResume），这里只在显式 `--resume auto` 时走。
+     */
+    await recoverAll(await recoverTargets(await store.interruptedByChat(appBootAt), chatOf), (chatId, error) => {
+        log.warn('续跑房间失败', { chatId, error: (error as Error).message });
+    });
+}
+
+// 装配动作（bootstrap + 草稿清理）在 `createDiyApp` 里做：顶层语句等于「import 即启动」，
+// 而 import 的时机不再由本模块决定（生产入口 / dev 入口 / bin 都可能先 import）。
+
+// ─── 工具 ─────────────────────────────────────────────────────────
+
+function json(res: ServerResponse, status: number, body: unknown): void {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(body));
+}
+
+/** 读一个小 JSON 请求体（超过 64KB 直接抛；页面桥回包这类小请求用） */
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req) {
+        const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
+        size += buffer.length;
+        if (size > 64 * 1024) throw new Error('请求体过大', { cause: { code: 'rpc/body-too-large' } });
+        chunks.push(buffer);
+    }
+    const text = Buffer.concat(chunks).toString('utf8').trim();
+    if (text === '') return {};
+    try {
+        const parsed = JSON.parse(text) as unknown;
+        return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+    } catch {
+        return {};
+    }
+}
+
+/** 单条草稿上限：超了宁可拒（413）也不静默截断用户打的字 */
+function tooLargeDraft(value: unknown): boolean {
+    const serialized = JSON.stringify(value);
+    return serialized !== undefined && Buffer.byteLength(serialized, 'utf8') > 256 * 1024;
+}
+
+/**
+ * 新建一个角色。`primary` 缺省 = 「该类型还没有 primary」—— 第一个角色自动当默认应答，
+ * 之后新建的都是候补（用户可以在角色页改）。
+ */
+
+/**
+ * 行的形状：**房间骨架 + 域字段摊平**，没有 `data` 这一层（2026-12-11，u248「消除 chat」）。
+ *
+ * `chat.data` 是房间替域对象抄的一份快照 —— 名字 / 状态 / 编号 / 归属 / 目录的真源分别在
+ * task / project / `flow_runs` 上，`listChats()` 时从域现拼出来（`flowChatData` 等），再塞进
+ * `data` 这一层。UI 因此得写 `chat.data['status']` —— 读的人看不出这东西是谁说的，
+ * 还容易以为房间自己存了状态。
+ *
+ * 现在直接摊在行上：`chat.status` / `chat.title` / `chat.projectId` ……
+ * 骨架（`id` / `type` / `members`）**优先**：域字段不许覆盖它们。
+ */
+function domainRowOf(chat: Chat): Omit<Chat, 'data'> & Record<string, unknown> {
+    const { data, ...skeleton } = chat;
+    return { ...data, ...skeleton };
+}
+
+/** 这个对话的 bot id（`bots.domain_id = chatId` 的那行）；没有就先建一个（`ensureBot`） */
+async function chatBotIdOf(chatId: string, type: string): Promise<string> {
+    const own = (await store.listBots()).find((bot) => bot.domainId === chatId);
+    if (own !== undefined) return own.id;
+    return store.ensureBot(type, chatId);
+}
+
+/**
+ * 内置「页面助手」会话的 bot（批 12 / u24）：**懒建** —— 第一次真的用到它（聊天 / 订阅校验）才落 bot 行。
+ *
+ * 不在启动期建：空数据根必须保持零房间零 bot（seed-boot 回归网）。
+ * 它按 type=assistant 的 bot 行进入 `listChats()`（没有域表），对话进 chat_entries 落库有历史；
+ * 不进会话侧栏（`chat.list` 仍投影它，客户端按 type=assistant 过滤），页面工具只注入它。
+ */
+async function ensurePageAssistantBot(): Promise<string> {
+    const existing = (await store.listBots()).some(
+        (bot) => bot.domainType === PAGE_ASSISTANT_TYPE && bot.domainId === PAGE_ASSISTANT_CHAT_ID,
+    );
+    const botId = await store.ensureBot(PAGE_ASSISTANT_TYPE, PAGE_ASSISTANT_CHAT_ID);
+    if (!existing) {
+        const initialModel = persistedDefaultModelKey();
+        if (initialModel !== '') await store.setBotModel(botId, initialModel);
+    }
+    return botId;
+}
+
+/**
+ * 角色变了 ⇒ 该类型所有房间的成员跟着换。
+ *
+ * 不这么做的话，新建的角色要等进程重启才出现在房间里（成员是启动时派生的），
+ * 而用户刚在角色页上点了「保存」。
+ */
+function _refreshChatsOf(type: string): void {
+    /*
+     * 不落库了（2026-12-10，u235 步 D）：对话的 bot 是 `chatBotIdOf` **现派生**的，`room_members` 已退役 ——
+     * 没激活的房间下次打开时自己会算，不需要提前「盖一遍库」。
+     * 剩下要推的只有内存侧的 actor（名字 / 人格 / 模型改在成员**身上**）。
+     */
+    // 已激活的房间推内存侧（改的是**成员身上**的名字 / 人格 / 模型，不只是名单）
+    for (const actor of bots.values()) {
+        if (actor.spec.type !== type) continue;
+        // 逐房算：每个房间的 bot 是**自己的那一个**，不能拿一个名单套所有房间
+        // 2026-12-14（#73）：容器那个 bot 不随角色改名而换（botId 已定）
+        // 名单没变也要推：改名 / 改人格 / 换模型都发生在成员**身上**，不是名单里
+        void actor.refreshIdentities();
+    }
+}
+
+function _sameMembers(left: string, right: string): boolean {
+    return left === right;
+}
+
+// ─── 回包瘦身 ────────────────────────────────────────────
+
+/**
+ * `chat.history` 回包里 **tool 条目的 result 上限（字符）**。
+ *
+ * 2026-11-26 实测（CDP tracing + WebSocket 字节统计）：一个 6183 条的房间回包是
+ * **28 MB**，其中 tool 条目占 **27.4 MB**（最长一条 9.5 MB）—— 前端 JSON.parse +
+ * 渲染要 **2.9~3.3 秒**，每次切房间都重来；tracing 里就是一个匿名函数连跑 2.9s，
+ * 用户点输入框得给它让路（“点输入框几秒钟”）。
+ *
+ * 工具输出是**过程**：时间线上看的是“跑了什么、成不成、大概什么结果”，
+ * 不需要把 9.5MB 的 stdout 发到浏览器。完整原文仍在库里（`toolout/` + items），
+ * 要全文从服务端取 —— 截断处会写明原文多少字，不假装这就是全部。
+ *
+ * **体积是「条数 × 阈值 × 编码开销」**（同日三改，每改一次都实测）：
+ *   2000 字 × 5404 条 ≈ 10.7MB  → longtask 仍 2.7s
+ *    400 字 × 5404 条 ≈  6.8MB  → longtask 1.9s（中文 UTF-8 是 3 字节/字，400「字符」
+ *                                 在 JSON 里约 1.2KB，乘 5404 条就是 6.5MB）
+ *    120 字 × 5404 条 ≈  2.0MB  → 目标
+ * 一路降到 120：这里要的是「这条命令干了什么、结果开头什么样」，不是输出全文。
+ * 原文一直在库里，点开看全文那件事该由一条**单独取**的接口承担，不该塞进历史回包
+ *（`GET /api/tool-output?call=<itemId>` —— 外置的读文件，库内的读 `data.result`）。
+ *
+ * 只裁 **history 这一条路**（侧栏 / `bots.rows` 不碰它）。
+ *
+ * 120 与外置阈值是**同一个数字**（`TOOL_RESULT_OFFLOAD_CHARS`，2026-11-30 同源）：
+ * 两边各写一份时，120 字 ~ 64KB 的输出既没落盘、又被裁掉，全文谁都取不回来
+ * （账本 `tool-fulltext`）。现在「被裁的一定有 ref」。
+ */
+const HISTORY_TOOL_RESULT_CHARS = TOOL_RESULT_OFFLOAD_CHARS;
+
+/**
+ * 一段预览文本裁到阈值（裁了才返回，没裁返回 undefined —— 别造新对象）。
+ */
+function cutPreview(text: string): string | undefined {
+    if (text.length <= HISTORY_TOOL_RESULT_CHARS) return undefined;
+    return `${text.slice(0, HISTORY_TOOL_RESULT_CHARS)}\n…（历史里只带前 ${HISTORY_TOOL_RESULT_CHARS} 字）`;
+}
+
+/**
+ * 把历史里的超大 tool 结果裁到 `HISTORY_TOOL_RESULT_CHARS`（不改变其他条目）。
+ * 导出只为了能被单测钉住（它是回包体积的唯一闸门）。
+ *
+ * 两条路都要裁，**漏一条等于白裁**：
+ *   · `data.result` —— 正文在库内（老数据 / 结构化结果）；
+ *   · `data.output.preview` —— 正文在库外（2026-11-30 起 `> 120 字` 就外置，条目里
+ *     **没有 result**，只剩头尾各最多 40 行 / 8000 字的预览）。只裁 result 时，这些条目
+ *     每条最多驮 16KB 回包 —— 实测一个库 43086 条工具里 38625 条 >120 字，回包体积
+ *     直接回到 2026-11-26 瘦身前。全文本来就能按 `output.ref` 单独取（`/api/tool-output`），
+ *     预览回到 120 字是与 result 一致的行为。
+ */
+export function trimToolResults(items: Item[]): Item[] {
+    return items.map((item) => {
+        if (item.type !== 'tool') return item;
+        const data = item.data;
+        let next = data;
+        const result = data.result;
+        if (typeof result === 'string' && result.length > HISTORY_TOOL_RESULT_CHARS) {
+            next = {
+                ...next,
+                result: `${result.slice(0, HISTORY_TOOL_RESULT_CHARS)}\n\n…（历史里只带前 ${HISTORY_TOOL_RESULT_CHARS} 字，原文 ${result.length} 字）`,
+            };
+        }
+        const output = data.output;
+        if (output !== undefined) {
+            const head = cutPreview(output.preview.head);
+            const tail = cutPreview(output.preview.tail);
+            if (head !== undefined || tail !== undefined) {
+                next = {
+                    ...next,
+                    output: {
+                        ...output,
+                        preview: { head: head ?? output.preview.head, tail: tail ?? output.preview.tail },
+                    },
+                };
+            }
+        }
+        return next === data ? item : { ...item, data: next };
+    });
+}
+
+// ─── 路由 ─────────────────────────────────────────────────────────
+
+/**
+ * 聊天历史**默认只发最近的这么多条**（2026-11-26）。
+ *
+ * 数字来源：实测每条约 1 KB（裁过 tool 结果后），6000 条的房间里 5.7 MB 的回包会让
+ * 主线程一次性 parse + 渲染 2~5 秒。400 条 ≈ 400 KB，能盖住“打开就看到最近发生了什么”。
+ */
+const HISTORY_LIMIT = 400;
+
+const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    // 请求耗时只按白名单路由记（httpRouteOf），原始 path 带 chatId / botId，绝不进指标。
+    // 用 finish 而不是 try/finally：SSE 是长连接，只有 finish 才是「真的答完了」。
+    const started = performance.now();
+    res.once('finish', () =>
+        recordHttpRequest(httpRouteOf(url.pathname), res.statusCode, (performance.now() - started) / 1000),
+    );
+
+    try {
+        // GET /api/info —— 实例自报身份（探活判据：`app` + `home`）。端口/pid 都是缓存，
+        // 「谁在监听这个端口、用哪个数据根」只有监听者自己答得准（仓库 ##328 同一现场）。
+        if (req.method === 'GET' && url.pathname === '/api/info') {
+            json(res, 200, info());
+            return;
+        }
+
+        // 迁移闸门的探针：真 app 直接答「不用迁了」。
+        // 回 404 会让浏览器控制台多两条红字 —— UI 里「console 零错误」是硬规矩，
+        // 而且探针本来是正常流程的一环，不是「找不到」。
+        if (req.method === 'GET' && url.pathname === '/api/migrate/state') {
+            json(res, 200, { mode: 'ready' });
+            return;
+        }
+
+        // ── 全局页面桥（服务端 ↔ 浏览器全局壳）：长轮询领命令 / 回传结果（批 12 / u22）──
+        // 与迁移态的 /api/migrate/page/* 同一个 bridge 协议：页面侧 usePageBridge 循环 poll，
+        // 服务端工具 read_page / guide_page / act_page 下发命令；多标签只给前台可见页发。
+        if (req.method === 'GET' && url.pathname === '/api/page/poll') {
+            const asked = Number(url.searchParams.get('timeoutMs') ?? 10_000);
+            const timeoutMs = Number.isFinite(asked) ? Math.min(Math.max(asked, 0), 20_000) : 10_000;
+            const caps = (url.searchParams.get('caps') ?? '')
+                .split(',')
+                .map((item) => item.trim())
+                .filter((item) => item !== '');
+            const tabId = url.searchParams.get('tabId') ?? undefined;
+            const visibleParam = url.searchParams.get('visible');
+            const focusedParam = url.searchParams.get('focused');
+            const activeAgoRaw = url.searchParams.get('activeAgoMs');
+            const activeAgoMs = activeAgoRaw === null ? undefined : Number(activeAgoRaw);
+            // 页面断开（刷新 / 关页 / StrictMode 重跑 effect abort 旧 fetch）→ 立刻把 waiter 摘掉，
+            // 否则下一条命令会发给这个死连接、白等超时
+            const pollAbort = new AbortController();
+            res.on('close', () => {
+                if (!res.writableEnded) pollAbort.abort();
+            });
+            const command = await pageBridge.poll(timeoutMs, caps, {
+                ...(tabId === undefined ? {} : { tabId }),
+                ...(visibleParam === null ? {} : { visible: visibleParam === '1' }),
+                ...(focusedParam === null ? {} : { focused: focusedParam === '1' }),
+                ...(activeAgoMs === undefined || !Number.isFinite(activeAgoMs) ? {} : { activeAgoMs }),
+                signal: pollAbort.signal,
+            });
+            if (command === null) {
+                res.writeHead(204, { 'cache-control': 'no-store' });
+                res.end();
+                return;
+            }
+            json(res, 200, { requestId: command.id, method: command.method, params: command.params });
+            return;
+        }
+        // GET /api/page/status —— 页面桥诊断（哪个标签页在线 / 可见 / 有焦点 / 报了什么能力、排队与在途命令）
+        if (req.method === 'GET' && url.pathname === '/api/page/status') {
+            json(res, 200, pageBridge.status());
+            return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/page/reply') {
+            const body = await readJsonBody(req);
+            const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : '';
+            if (requestId === '') {
+                json(res, 400, { error: '缺 requestId' });
+                return;
+            }
+            const error = typeof body['error'] === 'string' ? body['error'] : undefined;
+            const accepted = pageBridge.reply({
+                requestId,
+                ...(body['result'] === undefined ? {} : { result: body['result'] }),
+                ...(error === undefined ? {} : { error }),
+            });
+            json(res, accepted ? 200 : 404, { ok: accepted });
+            return;
+        }
+
+        // POST /api/open-directory —— 技能卡「打开目录」：平台差异只在 open-dir.ts（宿主层）
+        if (req.method === 'POST' && url.pathname === '/api/open-directory') {
+            let size = 0;
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) {
+                const buf = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
+                size += buf.length;
+                if (size > 8 * 1024) {
+                    json(res, 413, { ok: false, reason: '请求体过大' });
+                    return;
+                }
+                chunks.push(buf);
+            }
+            let body: { path?: unknown } = {};
+            try {
+                body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { path?: unknown };
+            } catch {
+                json(res, 400, { ok: false, reason: '请求体不是合法 JSON' });
+                return;
+            }
+            if (typeof body.path !== 'string') {
+                json(res, 400, { ok: false, reason: 'path 必须是字符串' });
+                return;
+            }
+            const result = await openDirectoryOf(body.path);
+            json(res, result.ok ? 200 : 400, result);
+            return;
+        }
+
+        // GET /api/metrics —— 事件循环延迟快照（2026-11-26：页面慢时先看这里）。
+        // 为什么单独一个端点而不是塞进 /api/info：探活每几秒打一次 info，
+        // 而 lag 是排障用的低频读，混进去只会让探活回包变大。
+        if (req.method === 'GET' && url.pathname === '/api/metrics') {
+            json(res, 200, { lag: lagMonitor?.snapshot() ?? null });
+            return;
+        }
+
+        // GET /api/health —— **一句话结论**：这台实例健不健康、慢在哪（u56）。
+        //
+        // 为什么不让人/bot 自己读 /metrics：Prometheus 文本是给机器扫的，判断（阈值、
+        // 「数据涨了会让每轮收尾变慢」这层因果）写在指标里既难读又难改。这里给出
+        // verdict + 逐条 finding（带 hint）+ 最慢的几项，bot 直接念给人听就够。
+        //
+        // 成本：footprint 有 15 秒缓存；slowest 直接读内存 span 环（不读盘）。
+        if (req.method === 'GET' && url.pathname === '/api/health') {
+            const snapshot = lagMonitor?.snapshot();
+            let dbBytes: number | undefined;
+            try {
+                // sync-io-ok: 三次 stat（低频，人/bot 主动问健康时才走），不在事件流里。
+                // **必须带上 -wal / -shm**：切了 WAL 之后主文件可以长时间很小，而真正的写入
+                // 都在 wal 里 —— 只看主文件会把「库已经膨胀」报成健康。
+                dbBytes = [config.dbPath, `${config.dbPath}-wal`, `${config.dbPath}-shm`].reduce(
+                    (sum, file) => sum + sizeOf(file),
+                    0,
+                );
+            } catch {
+                dbBytes = undefined;
+            }
+            json(
+                res,
+                200,
+                healthOf({
+                    footprint: footprintOf(config.home),
+                    // 快照是毫秒；healthOf 要的 `lagMs` 也是毫秒（内部再换算成秒做判据/文案）
+                    ...(snapshot === undefined ? {} : { lagMs: snapshot }),
+                    ...(dbBytes === undefined ? {} : { dbBytes }),
+                    // 启动尖峰不算故障（见 health.ts::HealthInput.uptimeMs）
+                    uptimeMs: Math.round(process.uptime() * 1000),
+                    rssBytes: process.memoryUsage().rss,
+                    slowest: slowestSpansOf(500),
+                    // 启动风暴（u?）：最近 10 分钟被拉起几次 —— 只有启动史答得出来（见 ./boot-history）
+                    restarts: await restartStats(config.home, Date.now()),
+                    // 系统维护任务耗时（见 ./maintenance-stats，从调度器 lastRun/recentRuns 派生）
+                    maintenance: maintenanceStatsFromTasks(
+                        maintenanceScheduler?.list() ?? [],
+                        WORKER_MAINTENANCE_JOB_IDS,
+                    ),
+                }),
+            );
+            return;
+        }
+
+        // GET /api/idle —— 全局「还有没有活在跑」（壳的自动更新用它判「等到轮末再退」）：
+        // `{ running, queued, jobs }`，idle 判据 = running + queued 都 0（后台作业不挡重启；
+        // 与 wait.idle 的 global scope 同一份 scopeActivityOf，不另算一份）。
+        // 探活（/api/info）不走这里；只有更新安装前会低频轮询它。
+        if (req.method === 'GET' && url.pathname === '/api/idle') {
+            json(res, 200, await scopeActivityOf('global'));
+            return;
+        }
+
+        // GET /api/tool-output?call=<itemId> —— 工具输出的**原文**。
+        //
+        // 为什么必须经过库：调用方只给条目 id（`tool-<toolCallId>`，全局唯一），路径从
+        // item 里的 `data.output.ref` 取 —— **绝不接受调用方传路径**，否则客户端能枚举
+        // `runs/tool/` 下任何文件（含别的房间的输出）。路径安全 + Range + HEAD 都在
+        // `./tool-output-read`；这里只做「id → ref / result」这一步。
+        //
+        // 两种来源（2026-11-30）：
+        //   · `data.output` 有值 ⇒ 正文在库外文件里（投影层只留 ref + 头尾预览）；
+        //   · 否则看 `data.result` ⇒ 老数据 / 结构化结果，正文就在条目里。
+        // 以前只服务第一种，第二种回 404「不在库外」—— 于是 120 字 ~ 64KB 的输出在界面上
+        // 只剩一句「历史里只带前 120 字」，人核对不了 bot 当时看到了什么（账本 `tool-fulltext`）。
+        if (req.method === 'GET' || req.method === 'HEAD') {
+            // GET /api/reasoning?bot=<id>&turn=<n> —— 一轮里模型思考的**全文**。
+            //
+            // 为什么单开一只：时间线里的思考条目只存开头 400 字（投影层 `REASONING_PREVIEW_CHARS`），
+            // 会话首屏不该为「人均 36% 的消息带思考」付传输代价（2026-12-13 用户：惰性加载）。
+            // 全文真源是 `bot_messages`（运行时本来就得存完整消息给模型看），这里只按 bot+turn 挑出来。
+            if (url.pathname === '/api/reasoning') {
+                const botId = url.searchParams.get('bot') ?? '';
+                const turn = Number(url.searchParams.get('turn') ?? '');
+                if (botId === '' || !Number.isFinite(turn)) {
+                    json(res, 400, { error: '要 bot 与 turn' });
+                    return;
+                }
+                const parts: string[] = [];
+                for (const row of await store.botMessagesOf(botId, Number.MAX_SAFE_INTEGER)) {
+                    if (row.turn !== turn) continue;
+                    const content = (row.message as { content?: unknown } | null)?.content;
+                    if (!Array.isArray(content)) continue;
+                    for (const part of content) {
+                        if (part === null || typeof part !== 'object') continue;
+                        if ((part as { type?: unknown }).type !== 'reasoning') continue;
+                        const text = (part as { text?: unknown }).text;
+                        if (typeof text === 'string' && text !== '') parts.push(text);
+                    }
+                }
+                if (parts.length === 0) {
+                    json(res, 404, { error: '这一轮没存下思考正文' });
+                    return;
+                }
+                res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+                res.end(parts.join('\n\n'));
+                return;
+            }
+            if (url.pathname === '/api/tool-output') {
+                const itemId = url.searchParams.get('call') ?? '';
+                const found =
+                    itemId === ''
+                        ? undefined
+                        : (await store.itemsByIds([itemId])).find((entry) => entry.type === 'tool');
+                if (found === undefined || found.type !== 'tool') {
+                    json(res, 404, { error: '没有这条工具输出' });
+                    return;
+                }
+                if (found.data.output !== undefined) {
+                    await serveToolOutput({ home: config.home, req, res, ref: found.data.output.ref });
+                    return;
+                }
+                const result = found.data.result;
+                if (result === undefined) {
+                    json(res, 404, { error: '这条工具没有输出正文（运行中，或失败时本就不留结果）' });
+                    return;
+                }
+                // 非字符串（stdout/stderr 对象、图片块…）照样能看：JSON 化比「回 404」诚实
+                serveInlineText({
+                    req,
+                    res,
+                    text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
+                });
+                return;
+            }
+        }
+
+        // GET /api/traces/recent —— **内存里**最近的 span（u10）。
+        //
+        // 为什么要有这条：文件出口是批处理 + 按天轮转（刚发生的要等 5s 那一批才落盘），
+        // 外部后端可能没配 / 连不上 / 只采样一部分。而「刚刚这一轮跑了什么」应当立刻能读。
+        //
+        // ⚠️ 这些数据**不出本机**（内存 → 本机 HTTP → 本机界面），所以保留完整路径；
+        // 谁要往外发，必须自己过一遍 `./redact`（见 `./span-ring` 文件头的脱敏边界）。
+        // GET /api/traces/requests?chat=<chatId>&limit= —— 执行视图的「模型请求」行（DB 主源）。
+        // 与 /api/traces/recent（trace span）分工：这里是花费 / token / 耗时 / 状态/收尾原因的
+        // 真源（117 起逐请求落库），span 只补增量与正文构成等重详情。
+        if (req.method === 'GET' && url.pathname === '/api/traces/requests') {
+            const chat = url.searchParams.get('chat') ?? '';
+            if (chat === '') {
+                json(res, 400, { error: '缺少 chat 参数' });
+                return;
+            }
+            const limitRaw = url.searchParams.get('limit');
+            const parsed = limitRaw === null ? undefined : Number.parseInt(limitRaw, 10);
+            const limit =
+                parsed === undefined || Number.isNaN(parsed) ? undefined : Math.max(1, Math.min(parsed, 2000));
+            json(res, 200, {
+                requests: await store.reads.turnRequests({ chatId: chat, ...(limit === undefined ? {} : { limit }) }),
+            });
+            return;
+        }
+
+        // GET /api/cost/analysis?scope=chat|all&chat=<chatId> —— 花费分析页的数据源。
+        // 逐请求行（agent_turn_requests）+ content 仓 manifest 前缀比对的缓存归因。
+        // scope=all 跨房间（「全部花费」档）；scope=chat 只取这个房间。
+        // summary=1：只回告警计数（输入框花费按钮的红点 / 黄点用）—— 不传整份逐请求行。
+        if (req.method === 'GET' && url.pathname === '/api/cost/analysis') {
+            const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
+            const chat = url.searchParams.get('chat') ?? '';
+            if (scope === 'chat' && chat === '') {
+                json(res, 400, { error: 'scope=chat 需要 chat 参数' });
+                return;
+            }
+            try {
+                const currentVersion = currentAppVersion;
+                const data = await readCostAnalysis({
+                    pricing: modelPricing,
+                    db: store.db,
+                    home: config.home,
+                    scope,
+                    ...(scope === 'chat' ? { chatId: chat } : {}),
+                    modelConfigPath: config.modelConfigPath,
+                    ...(currentVersion === '' ? {} : { appVersion: currentVersion }),
+                    ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
+                });
+                if (url.searchParams.get('summary') === '1') {
+                    /* 标记收敛到**当前版本**（2026-12-19 用户）：升级后旧版本出的 bug 不再持续报警 */
+                    const agg = (attr: string): { n: number; wasted: number } => {
+                        let n = 0;
+                        let wasted = 0;
+                        for (const r of data.requests) {
+                            if (r.attr !== attr) continue;
+                            if (attr === 'self' && currentVersion !== '' && r.appVersion !== currentVersion) continue;
+                            n += 1;
+                            wasted += r.wasted ?? 0;
+                        }
+                        return { n, wasted };
+                    };
+                    json(res, 200, {
+                        total: data.requests.length,
+                        bug: agg('self'),
+                        warn: agg('provider'),
+                        currentVersion,
+                        currentCommit: currentBuildCommit,
+                    });
+                    return;
+                }
+                json(res, 200, data);
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        if (req.method === 'GET' && url.pathname === '/api/traces/recent') {
+            const limitRaw = url.searchParams.get('limit');
+            const limit = limitRaw === null ? undefined : Number.parseInt(limitRaw, 10);
+            const traceId = url.searchParams.get('trace_id') ?? undefined;
+            // `turn_id` 才是界面手里的那个 id（traceId 是内部的）。子 span 现在也带
+            // `diy.turn.id`（见 entity-runtime 的 `tracing.ts`），所以按轮筛是一次遍历。
+            const turnId = url.searchParams.get('turn_id') ?? undefined;
+            // `chat` = 界面手里的房间 id（u51）：给内存环**兜底读盘**用。
+            // 不传就还是纯内存口径（CLI / 别的调用方维持原样）。
+            const chat = url.searchParams.get('chat') ?? undefined;
+            const ring = tracing?.recentSpans;
+            if (ring === undefined) {
+                json(res, 200, { enabled: false, stats: null, spans: [] });
+                return;
+            }
+            const max = limit === undefined || Number.isNaN(limit) ? undefined : Math.max(1, Math.min(limit, 1000));
+            json(
+                res,
+                200,
+                recentSpansOf({
+                    home: config.home,
+                    input: {
+                        ...(max === undefined ? {} : { limit: max }),
+                        ...(traceId === undefined ? {} : { traceId }),
+                        ...(turnId === undefined ? {} : { turnId }),
+                        ...(chat === undefined || chat === '' ? {} : { chatId: chat }),
+                    },
+                }),
+            );
+            return;
+        }
+
+        // GET /api/traces/inspect?turn=<turnId> —— **某一轮到底发了什么**（u31 的数据源）。
+        //
+        // 为什么不在内存 span 上做：内存环单条属性预算 4 KB（`span-ring.ts`），真机上一轮
+        // 的 system 是 38 KB，读出来是 `<省略 4196 字节>` —— 界面上「点开看全文」就永远看
+        // 不到正文。所以配比是：**指标看内存（即时、已压过），全文看这里（落盘、按需点开）**。
+        //
+        // 为什么不走 `traces.inspect` 那条 RPC：那个 handler 的 `home` 缺省是 `~/.diy`
+        // （CLI 视角），从实例内调用会读到**另一个数据根**；这里 `config.home` 才是本实例的。
+        if (req.method === 'GET' && url.pathname === '/api/traces/inspect') {
+            const turnId = url.searchParams.get('turn');
+            if (turnId === null || turnId === '') {
+                json(res, 400, { error: '需要 turn 参数（turn-xxxx）' });
+                return;
+            }
+            const botId = url.searchParams.get('bot') ?? undefined;
+            // 可选 `seq`：只给这一步补逐条正文（界面点开某一步时才用全量 / 体量；
+            // 不带 = 整轮都补，一轮几十步时是 7 MB / 8 s —— 2026-12-23 实测）。
+            const seqRaw = url.searchParams.get('seq');
+            const seq = seqRaw === null || seqRaw === '' ? undefined : Number(seqRaw);
+            if (seq !== undefined && (!Number.isFinite(seq) || seq <= 0)) {
+                json(res, 400, { error: 'seq 必须是 >=1 的整数' });
+                return;
+            }
+            try {
+                // sync-io-ok: 人在界面上点开某一行才读一次，量是当天 trace 文件（几十 MB 内）；
+                // 不在请求热路径上，也不在流式循环里。真要更细再改异步。
+                json(
+                    res,
+                    200,
+                    await inspectTurn({
+                        home: config.home,
+                        turnId,
+                        ...(botId === undefined ? {} : { botId }),
+                        ...(seq === undefined ? {} : { seq }),
+                    }),
+                );
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        // GET /api/traces/raw?turn=<turnId>&seq=<n> —— **逐字节的原始请求体**（u49）。
+        //
+        // 与 inspect 的分工：inspect 给「结构化视图」（三段 / 分节 / 逐条，来自 span 与
+        // 会话日志，正文受预算截断）；这里给**原件** —— 上游真正收到的那串字节，用来复现 / 对账。
+        // 按 turnId+seq 定位，读出来先比 sha256，对不上就直说「不是原件」。
+        if (req.method === 'GET' && url.pathname === '/api/traces/raw') {
+            const turnId = url.searchParams.get('turn');
+            const seq = Number(url.searchParams.get('seq') ?? '');
+            if (turnId === null || turnId === '' || !Number.isFinite(seq) || seq <= 0) {
+                json(res, 400, { error: '需要 turn（turn-xxxx）与 seq（>=1）' });
+                return;
+            }
+            const result = await readRawRequest({ dir: join(config.home, 'log', 'request'), turnId, seq });
+            json(
+                res,
+                result.ok ? 200 : 404,
+                result.ok ? { ok: true, ...result.record } : { ok: false, reason: result.reason },
+            );
+            return;
+        }
+
+        // GET /api/traces/content?turn=&seq= —— 内容仓里的**分段正文**（##79）。
+        //
+        // 与 /api/traces/raw 的分工：raw 是旧的「一次请求存一份整包」（u49，已停写，只给历史轮次
+        // 兜底）；这里是新内容仓（##75）—— 按 turn+seq 找 manifest，正文按 sha 从 blob 取。
+        // 返回的 `body` 是**重组**出来的（`reconstructed: true`）：逐字节原件不再单独保存，
+        // 要「复现/对账」看分段原文 + 每段 sha 就够了。
+        if (req.method === 'GET' && url.pathname === '/api/traces/content') {
+            const turnId = url.searchParams.get('turn');
+            const seq = Number(url.searchParams.get('seq') ?? '');
+            if (turnId === null || turnId === '' || !Number.isFinite(seq) || seq <= 0) {
+                json(res, 400, { error: '需要 turn（turn-xxxx）与 seq（>=1）' });
+                return;
+            }
+            // 读法只有一份（`./traces-read` 的 `stepOf`）：CLI、`api.traces.step`、这个端点都走它 ——
+            // 否则「界面看到的 system」与「bot 读到的」会各有一套（真机踩过：`role: system` 与
+            // `message:system` 两种形状，一种认、一种不认）。
+            try {
+                const result = await stepOf({ home: config.home, turnId, seq });
+                json(res, result.ok ? 200 : 404, result);
+            } catch (error) {
+                json(res, 500, { ok: false, reason: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        // GET /api/traces/turn?turn=<turnId>[&seq=<n>] —— **一轮的全文概览**（u13）。
+        //
+        // 与 /api/traces/content 的分工：那个给「某一步的原文」（重组 body、逐段）；
+        // 这里给「这一轮全部步」：每步的段与字节、system 的 preamble/help/vars 分节、
+        // 以及「与上一步比哪几段变了」。数据同样出自正文仓 —— 只是按轮组织，
+        // 省得人一步步点开（也才能看出「这一轮 system 有没有被改写」）。
+        if (req.method === 'GET' && url.pathname === '/api/traces/turn') {
+            const turnId = url.searchParams.get('turn');
+            if (turnId === null || turnId === '') {
+                json(res, 400, { error: '需要 turn 参数（turn-xxxx）' });
+                return;
+            }
+            const seqRaw = url.searchParams.get('seq');
+            const seq = seqRaw === null || seqRaw === '' ? undefined : Number(seqRaw);
+            try {
+                // 与 CLI `traces show` / `api.traces.turn` 同一份实现（`./traces-read`）
+                json(res, 200, await readTurnOf({ home: config.home, turnId, ...(seq === undefined ? {} : { seq }) }));
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        // GET /metrics —— Prometheus 文本（VictoriaMetrics / promtop / 外部监控读它）。
+        // 与 /api/metrics 同源，但多给累计 counter 与进程/机器水位；UI 人读仍用 /api/metrics。
+        if (req.method === 'GET' && url.pathname === '/metrics') {
+            const text = renderPrometheus(lagMonitor, {
+                home: config.home,
+                launch: config.launch,
+                env: config.env,
+                dbPath: config.dbPath,
+                // 数据体积（u56）：与 /api/health 吃同一份 15 秒缓存
+                footprint: footprintOf(config.home),
+                // 启动风暴：与 /api/health 同源（同一个窗口、同一份阈值）
+                restarts: await restartStats(config.home, Date.now()),
+                // 系统维护任务耗时（见 ./maintenance-stats）
+                maintenance: maintenanceStatsFromTasks(maintenanceScheduler?.list() ?? [], WORKER_MAINTENANCE_JOB_IDS),
+            });
+            res.writeHead(200, {
+                'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+                'cache-control': 'no-store',
+            });
+            res.end(text);
+            return;
+        }
+
+        // 仓库里的文档 / demo 页（产物的「文档」类）：`/repo/<仓库相对路径>`
+        // 放在静态之前 —— `/repo/…` 不可能是 UI 的路由，先判少一次文件探测。
+        if ((req.method === 'GET' || req.method === 'HEAD') && serveRepoFile !== undefined) {
+            if (await serveRepoFile(url.pathname, res)) return;
+        }
+
+        // 静态资源 / SPA 路由：/api 之外的 GET 交给 UI 产物
+        if (req.method === 'GET' && !url.pathname.startsWith('/api') && serveStatic !== undefined) {
+            if (await serveStatic(url.pathname, res)) return;
+        }
+
+        json(res, 404, { error: `unknown ${req.method ?? '?'} ${url.pathname}` });
+    } catch (error) {
+        json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+    }
+};
+
+// ─── 装配入口（唯一） ──────────────────────────────────────────────
+
+// `DiyAppInfo`（`/api/info` 的回包形状）已搬到 `@diy-agent/diy-runtime`（probe.ts 要它，留在 app 会成环）。
+// 这里 re-export，老调用方 `import { DiyAppInfo } from './app'` 不受影响。
+export type { DiyAppInfo } from '@diy-agent/diy-runtime';
+
+export interface DiyApp {
+    /** 静态资源要 await 磁盘，所以是 Promise —— 错误已在内部 try/catch 收掉，不会 reject */
+    handle: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+    /**
+     * 续跑：把各房间没投递完的消息重新点着（`recover()`）。
+     *
+     * **必须在监听之后调**（##554 后续）：它一调就会发 LLM 请求，而在监听之前点火等于
+     * 「UI 还没人能连上，模型配额已经开始烧」—— 启动顺序里最贵的这一步不该抢在门打开之前。
+     */
+    /** 串行续跑所有房间（拿到 Promise 是为了测试 / 优雅关闭能等它）；入口不必 await */
+    resume: () => Promise<void>;
+    /**
+     * 系统维护任务调度器（#136）：配置页「维护任务」与定时调度的同一份真源。
+     *
+     * 入口在 **listen 之后**调 `maintenance.start()`（只排期，首次运行还延后几十秒）——
+     * 启动那几秒不再被清理按停。测试直接装配 app 时调度器不 start，不会莫名删数据。
+     */
+    maintenance: MaintenanceScheduler;
+    /**
+     * 处理一条 HTTP upgrade（`/rpc` 归这里，返回 true；其余返回 false 交给别人 ——
+     * dev 里 vite 的 HMR 也走 upgrade 通道，**不要动不是自己的 socket**）。
+     */
+    handleUpgrade: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean;
+    /** 当前 WS 连接与它们正在订阅的房间（dev app / 排查用） */
+    rpcStreams: () => RpcStreamInfo[];
+    info: () => DiyAppInfo;
+    /**
+     * 预热 api.db.query 的常驻查询子进程（入口在 listen 之后调，避免首条查询吃子进程加载成本）。
+     * 幂等：已在跑就什么都不做；`close()` 会把它杀掉。
+     */
+    warm: () => void;
+    /** 关闭所有 SSE / WS 订阅（进程退出 / dev 重启前调用；sqlite 由进程退出收尾） */
+    close: () => void;
+}
+
+/*
+ * 「某个成员上一轮的结局」查询器已移到 `@diy-agent/entity-runtime` 的 `createTurnLookup`
+ * （`chat.list` 与 `bots.rows` 共用一份，判据在 `bot-status.ts`）。
+ */
+
+/**
+ * 装配一个 diy 应用（**不监听端口**）。
+ *
+ * @param opts.config 运行配置（`./config` 的唯一真源）
+ * @param opts.webDir 静态服务目录：`null` = 明确不要（dev 交给 vite）；`undefined` = 用 config 的
+ * @param opts.port   实际监听端口（`() => server.address().port`；dev 单端口时由调用方给）
+ */
+/**
+ * 调用链句柄（模块级，与 `decorateFetch` 同一种写法：装配期写入、请求期只读）。
+ *
+ * 只在 `/api/traces/recent` 里读 —— 别的地方要观测数据请走 `./trace` 的返回值。
+ */
+let tracing: Tracing | undefined;
+
+/**
+ * 最近的 span：先内存环、缺这个房间就读盘。
+ *
+ * 一份实现两个入口：HTTP `/api/traces/recent`（人看执行视图）与 `api.traces.recent`
+ * （code tool / 别的 bot 做分析，u84）—— 两边口径必须一致，否则「界面卡了、bot 说没问题」。
+ *
+ * 内存环里**没有这个房间的 span** 时读盘（2026-12-11 真机：生产实例重启过 /
+ * 被别的房间挤出 500 条窗口 → 执行视图一片空白，而盘上有 345 条）。盘上也没有才如实回答空。
+ */
+function recentSpansOf(opts: {
+    home: string;
+    input: { chatId?: string; turnId?: string; traceId?: string; limit?: number };
+}): {
+    enabled: boolean;
+    stats: unknown;
+    source: 'memory' | 'disk';
+    disk?: { files: number; bytes: number; scanned: number };
+    spans: readonly RecentSpanEntry[];
+} {
+    const ring = tracing?.recentSpans;
+    if (ring === undefined) return { enabled: false, stats: null, source: 'memory', spans: [] };
+    const { chatId, turnId, traceId, limit } = opts.input;
+    const ringSpans = ring.recent(limit, {
+        ...(traceId === undefined ? {} : { traceId }),
+        ...(turnId === undefined ? {} : { turnId }),
+    });
+    const chatOfSpan = (span: RecentSpanEntry): string | undefined => {
+        const attrs = span.attrs;
+        const conversation = attrs?.['gen_ai.conversation.id'];
+        if (typeof conversation === 'string' && conversation !== '') return conversation;
+        const chatAttr = attrs?.['diy.room.id'];
+        return typeof chatAttr === 'string' && chatAttr !== '' ? chatAttr : undefined;
+    };
+    if (chatId === undefined || chatId === '') {
+        return { enabled: true, stats: ring.stats(), source: 'memory', spans: ringSpans };
+    }
+    const ofChat = ringSpans.filter((span) => chatOfSpan(span) === chatId);
+    if (ofChat.length > 0) return { enabled: true, stats: ring.stats(), source: 'memory', spans: ofChat };
+    const fromDisk = recentSpansFromDisk({
+        files: DEFAULT_FILES,
+        maxBytes: TRACE_DISK_MAX_BYTES,
+        home: opts.home,
+        chatId,
+        limit: limit ?? DEFAULT_LIMIT,
+    });
+    return { enabled: true, stats: ring.stats(), source: 'disk', disk: fromDisk.stats, spans: fromDisk.spans };
+}
+
+/**
+ * 内存 span 环里最慢的几项（u56）—— 「慢在哪」的那一半。
+ *
+ * 为什么从环里取而不是读盘：人在界面上问「现在为什么慢」时要的是立刻的答案；
+ * 环里已经有最近 500 条会话 span，按 duration 排一下就够。真要看全文再点进「执行」视图。
+ */
+function slowestSpansOf(limit: number): SlowItem[] {
+    const ring = tracing?.recentSpans;
+    if (ring === undefined) return [];
+    const spans = ring.recent(limit);
+    const items: SlowItem[] = [];
+    for (const span of spans) {
+        // 容器 span（turn / step）的时长 = 它包含的那些步之和，永远最"慢"，
+        // 却指不出任何可行动的东西 —— 判据与 `/api/health` 共用 `health.ts` 的那一份，
+        // 免得两处列表各写一份、慢慢漂移。
+        if (isContainerSpan(span.name)) continue;
+        const ms = typeof span.duration_ms === 'number' ? span.duration_ms : 0;
+        if (ms <= 0) continue;
+        const brief = span.attrs?.['diy.tool.brief'];
+        items.push({
+            name: span.name,
+            ms,
+            ...(span.at === undefined ? {} : { at: span.at }),
+            ...(span.trace_id === undefined ? {} : { traceId: span.trace_id }),
+            ...(typeof brief === 'string' && brief !== '' ? { brief } : {}),
+        });
+    }
+    items.sort((a, b) => b.ms - a.ms);
+    return items.slice(0, 5);
+}
+
+/**
+ * 文件大小（不存在 / 读不了 = 0）。同步是**故意的**：它只在人/bot 主动问健康时走，
+ * 一次三个 stat、不在事件流上；异步化只会让端点多一个 async 却拿不到确切数。
+ */
+function sizeOf(file: string): number {
+    try {
+        return statSync(file).size; // sync-io-ok: /api/health 每次最多三次 stat，低频、不在事件流里
+    } catch {
+        return 0;
+    }
+}
+
+/**
+ * 「系统现在忙不忙」判据（维护任务调度器用，见 ./maintenance 文件头）。
+ *
+ * 两条任中一条就算忙：事件循环刚被卡过（>1s），或机器 load 高（load1 > 核数 × 1.5）。
+ * 命中时调度器延后再试（最多几次，不会永远不跑）；真跑起来也是分片 + pause。
+ */
+function systemBusy(): boolean {
+    const snap = lagMonitor?.snapshot();
+    if (snap !== undefined && snap.max > 1000) return true;
+    const [load1 = 0] = loadavg();
+    const cores = cpus().length === 0 ? 1 : cpus().length;
+    return load1 > cores * 1.5;
+}
+
+export async function createDiyApp(opts: {
+    config: DiyConfig;
+    webDir?: string | null | undefined;
+    port?: () => number | null;
+    /**
+     * 包在模型请求最底层 fetch 外面的装饰器（缺省不装）—— **只给 dev 的故障注入用**
+     * （`./dev-chaos`：造 429 / 断流 / 首包长尾，验重试与「重试中」那一行）。
+     *
+     * 生产入口永远不传：不传时一条 `decorateFetch` 都不会进到 `BotRuntimeDeps`，
+     * 与改动前逐字节相同（见 `providers.ts::modelOf` 的同名参数）。
+     */
+    decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
+    /**
+     * dev 的故障注入器本身（只给 RPC 面用：`diy.dev.chaos.*`）。
+     *
+     * 为什么把「注入器」和「装饰器」分开传：装饰器是**稳态**（每个房间构造时读一次），
+     * 而注入器的剧本是**运行时可变**的（面板上一点就换）。两个都从 dev 入口来，
+     * 但一个进了房间装配、一个只挂在 RPC 上 —— 混成一个参数会让「谁依赖谁」看不出来。
+     */
+    devChaos?: DevChaos;
+    /** 上下文 / 缓存混沌故障注入器（dev 入口才传；生产 undefined） */
+    contextChaos?: ContextChaos;
+    /**
+     * 调用链句柄（缺省 = 没装 tracing）。
+     *
+     * 为什么要传进来（u10）：`/api/traces/recent` 要读**内存里**最近那些 span。
+     * 入口在 `createDiyApp` 之前就装好了 tracing（日志的 trace_id 靠它），
+     * 所以句柄在那时已经存在 —— 与其在 app 里再造一个模块级单例，不如显式传。
+     */
+    tracing?: Tracing;
+}): Promise<DiyApp> {
+    // 本 app 的启动时刻：恢复清单与自动续跑只认**早于它**的账（见模块级 `appBootAt`）
+    appBootAt = Date.now();
+    // opencode-go 套餐限额 meter（按账号缓存 60s）：只读、零 token 成本（#240 调研 §3.B）
+    const goUsage = new GoUsageMonitor();
+
+    config = opts.config;
+    // 工作形式 + 工作流目录（全局配置 `<home>/flow/`）：读盘（旧 flows.json 首次读自动拆目录 + .bak）
+    flowsConfig = (await readFlowCatalog(config.home)).catalog;
+    flowSettings = await readFlowSettings(config.home);
+    // flow-loop 配置（默认只读 + 自动挡关）：形状 / 缺省归 @diy-agent/flow-loop 的归一函数
+    flowLoopSettings = normalizeFlowLoopSettings(await readFlowLoopConfig(config.home));
+    // 版本 / commit 读不到或非法 → 抛错拒绝启动（2026-12-20：构建版 version 含 stamp+commit，每次构建可区分）
+    const identity = await buildIdentityOf(config.appRoot);
+    currentAppVersion = identity.version;
+    currentBuildCommit = identity.commit;
+    tracing = opts.tracing;
+    /*
+     * span 一结束就推给它所属的会话（u32）——界面订阅那条房间流即可，**不必每 2 秒轮询**。
+     *
+     * 为什么推：轮询有 2 秒延迟（监控要实时），而每次轮询自己又带一条 rpc span ——
+     * 既是噪音又是上一轮「把要看的挤出去」的元凶（`span-ring.ts` 的 `keep` 只是挡灾，
+     * 根治是不再制造那批请求）。
+     *
+     * 路由用 `gen_ai.conversation.id`：它就是房间 id（`proj:diy` 那种）。没有会话身份的
+     * span（rpc / 后台作业）不推——它们本来也不进账本。`keep` 已经先挡过一次，这里再判
+     * 一次是因为**这条通道有别人在听**（聊天界面）：多余的帧都算打扰。
+     */
+    if (tracing !== undefined) {
+        tracing.recentSpans.setOnEntry((entry) => {
+            const chatId = entry.attrs?.['gen_ai.conversation.id'];
+            if (typeof chatId === 'string' && chatId !== '') broadcast(chatId, { kind: 'trace', span: entry });
+        });
+    }
+    /*
+     * 「上次还有没跑完的」清单：**同一实例内可重复读**（算一次、缓存住、谁问都给同一份）。
+     *
+     * 为什么不再「给一次就清空」（2026-12-23 用户报）：旧写法第一次 `recovery.list` 后
+     * `recoveryServed = true`，之后同实例一律给空 —— 实测（2026-12-23 10:02:36 迁移态重启）
+     * 前端在 10:03:10.6 拉过一次（233ms 成功）把清单拿走，之后页面重建 / 刷新 / 另一标签页
+     * 再拉全是空，横条就再也没出现在人眼前。
+     * 改成结果缓存：只读 SQL 不重复跑，清单不会丢；「只提示一次」交给界面按指纹
+     * （`bootAt` + 房间 ids）记 —— 同一份清单处理过（跳过 / 已恢复）就不再弹，
+     * 重启换了 `bootAt` 的新清单才重新提示。
+     *
+     * **放在这里不放在模块级**：模块级是“进程”，而一个进程里可能起多个 app
+     * （测试就是如此，前一个实例把缓存吃掉、后一个就永远看不到清单）。
+     */
+    let recoveryListCache: {
+        bootAt: number;
+        chats: Array<{ id: string; title: string; messages: number; idleMs?: number }>;
+    } | null = null;
+    // 装饰器（故障注入）**必须在建任何房间之前**落进模块级变量：
+    // 房间是惰性装配的，而 `botOf` 在 `seed()` 里就会跑（比 handlers 还早）。
+    // 原始请求体（u49）：数据根下按天落 zstd 多帧，页面「原始」页签按 turnId+seq 取回
+    rawRequestDir = join(config.home, 'log', 'request');
+    // 2026-12-21 用户：混沌测试 prod 也可用，不再控制环境 —— 入口没传就自己建一份，
+    // 装饰器缺省也接上 devChaos.decorate（没注入时是恒等装饰器）
+    devChaos = opts.devChaos ?? createDevChaos();
+    contextChaos = opts.contextChaos ?? createContextChaos();
+    decorateFetch = opts.decorateFetch ?? devChaos.decorate;
+    // null 与 undefined 是两件事：null = 「我明确不要静态服务」（dev 的页面来自 vite），
+    // undefined = 「按配置来」（生产）。写成 `??` 会让 dev 在 build/prod/web 存在时**悄悄**
+    // 拿到上一轮的旧壳子 —— 那种 bug 只能靠肉眼分辨「为什么改了 UI 没变」。
+    /**
+     * 装配分段计时（启动只发生一次，所以**每段都记**，不像 `timed` 只记超阈值的）。
+     *
+     * 为什么需要它（2026-11-28，账本 lag-boot）：用户报的 5875ms 卡顿，日志里
+     * `[diy:lag]` 行早于 `[diy:boot]` 行 —— 卡在装配期，但装配里同步重活有好几处
+     * （openStore 的迁移+全库自检、bootstrap 的全房间重写），光看 lag 行只能证明「卡了」，
+     * 答不出「哪一段卡的」。这里逐段计时，装配结束打一行汇总，同时进 op 指标
+     * （`op="boot.<阶段>"`），vmui 上能看历史趋势。
+     */
+    const bootTimings: Array<{ stage: string; ms: number }> = [];
+    const bootStage = <T>(stage: string, fn: () => T): T => {
+        const started = performance.now();
+        try {
+            return fn();
+        } finally {
+            const ms = performance.now() - started;
+            bootTimings.push({ stage, ms });
+            recordDuration('diy_op_duration_seconds', [`boot.${stage}`], ms / 1000);
+        }
+    };
+    const bootStageAsync = async <T>(stage: string, fn: () => Promise<T>): Promise<T> => {
+        const started = performance.now();
+        try {
+            return await fn();
+        } finally {
+            const ms = performance.now() - started;
+            bootTimings.push({ stage, ms });
+            recordDuration('diy_op_duration_seconds', [`boot.${stage}`], ms / 1000);
+        }
+    };
+
+    // 仓库根拿得到才开这条路由：发布形态（npm 包）没有仓库，产物文档本来就打不开
+    serveRepoFile =
+        config.repoRoot === null
+            ? undefined
+            : bootStage('repo-files', () => createRepoFileHandler(config.repoRoot as string));
+    serveStatic = await bootStageAsync('static', () =>
+        createStaticHandler(opts.webDir === null ? undefined : (opts.webDir ?? config.webDir)),
+    );
+    // 事件循环延迟监控（./loop-lag）：从装配开始记，`/api/metrics` 读快照。
+    // 重复装配（测试 / dev 重建）先把上一个停掉，不然会留两个采样器。
+    // 日志出口走 appLog（本进程不直接碰 console，见 ./log）。
+    lagMonitor?.stop();
+    void cpuProfileWatch?.stop();
+    // 卡顿归因（./profile-watch）：**默认关**（2026-12-24 生产实测）。
+    // 它每 30s 轮转一次 Profiler.start/stop，在真机进程里每次阻塞 ~0.5-1.7s（
+    // 保存的 cpuprofile 热点就是 node:inspector 的 post；日志上的 lag 尖峰与 30s 节拍严丝合缝），
+    // 监控自己成了卡顿源（凌晨安静时段每小时 40~50 次 lag≥500ms 大多来自它）。
+    // 排障要抓卡顿栈时再显式 `DIY_CPU_PROFILE=1` 打开（单次排查用完即关）。
+    cpuProfileWatch =
+        process.env['DIY_CPU_PROFILE'] === '1'
+            ? startCpuProfileWatch({
+                  dir: join(config.home, 'log', 'profile'),
+                  log: (line) => log.warn(line),
+              })
+            : undefined;
+    lagMonitor = startLoopLag({
+        log: (line) => log.warn(line),
+        onLag: (lagMs, meta) => cpuProfileWatch?.markLag(lagMs, meta.cpuRatio),
+    });
+    // 启动自检（u56）：数据根已经超预算就在启动行直说一句，别等人发现「越来越慢」。
+    // 只 warn 一次、不阻塞、不删数据 —— 删数据要人拍板（预算见 `./health` 的 DATA_BUDGETS）。
+    try {
+        const bootHealth = healthOf({
+            footprint: footprintOf(config.home, { refresh: true }),
+            rssBytes: process.memoryUsage().rss,
+        });
+        if (bootHealth.verdict !== 'ok') log.warn(`[health] ${healthLine(bootHealth)}`);
+    } catch {
+        // 自检失败不影响启动
+    }
+    // 目录快照定时刷新：启动先拉一次（ETag 命中很便宜），之后每 6 小时；关服时停
+    stopSnapshotRefresh?.();
+    stopSnapshotRefresh = startSnapshotRefresh(config.home, DEFAULT_INTERVAL_MS);
+    configureSlowLog((line) => log.warn(line));
+    bots = new Map();
+    pageBridge = createPageA11yBridge();
+    subscribers = new Map();
+    activitySinks = new Set();
+    lastActivityKey = '';
+
+    await mkdir(config.home, { recursive: true });
+    // 慢查询埋点阈值可用环境变量临时调低（排障用：`DIY_DB_SLOW_MS=0` 让每条查询都出 span）。
+    // 缺省 10ms —— 一次请求里几百条点查都在 1ms 内，全开会把 trace 淹掉。
+    const slowDbMs = Number.parseInt(process.env.DIY2_DB_SLOW_MS ?? '', 10);
+    try {
+        store = await bootStageAsync('openStore', () =>
+            openAsyncStore(config.dbPath, {
+                // 装配点按配置选 isolated / inline（u11）：isolated = sync Store 跑子进程，慢 SQL 不卡主线程
+                isolated: config.dbMode === 'isolated',
+                dbTracing: { slowMs: Number.isNaN(slowDbMs) ? DEFAULT_SLOW_DB_MS : Math.max(0, slowDbMs) },
+                onLedgerChange: scheduleLedgerChange,
+            }),
+        );
+    } catch (error) {
+        // 打不开最常见的两种原因是「被占着」与「迁移失败」：前者在这里说清是谁
+        const holders = describeDbHolders(dbHoldersOf(config.dbPath, process.pid));
+        if (holders !== undefined) {
+            log.error(
+                `[db] 打不开 ${config.dbPath}：被 【${holders}】 占着 —— 关掉那个进程，或换一个数据根（--home）`,
+                { dbPath: config.dbPath, holders },
+                error,
+            );
+        }
+        throw error;
+    }
+    // 批 24：任务级工作流一次性回填（老 type → task.flow_id / 批打勾态 → current / 删 type 列；幂等）
+    await bootStageAsync('backfillFlowTaskLevel', () =>
+        backfillFlowTaskLevel(store.db as unknown as FlowBackfillDb, { home: config.home, catalog: flowsConfig }),
+    );
+
+    /*
+     * 启动时先探一次写锁（用户 2026-12-10 选 wal+holder）：**先说清，而不是撞到才说**。
+     *
+     * WAL 下读不挡写，只剩「另一个写者」这一种会真撞；而它可能来自另一个实例 / 命令 / 脚本。
+     * 探测用 `busy_timeout = 0` 的空事务（立刻返回，不阻塞启动），拿到占用者就报 pid。
+     */
+    {
+        const probe = await probeWriteLock(store.db, config.dbPath);
+        const who = describeDbHolders(probe.holders);
+        if (probe.held) {
+            log.error(`[db] 写锁被占着：${who ?? '占用者查不到（lsof 没给结果）'} —— 写入会等到 5 秒后失败`, {
+                dbPath: config.dbPath,
+                holders: probe.holders.map((holder) => holder.pid),
+            });
+        } else if (who !== undefined) {
+            log.warn(`[db] 这份库同时被另一个进程开着：${who} —— WAL 下读写不互阻，但它长时间写时这里会等 5 秒`, {
+                dbPath: config.dbPath,
+                holders: probe.holders.map((holder) => holder.pid),
+            });
+        }
+    }
+
+    // 模型粘性（2026-12-15）：升级前建的会话没有自己的模型快照，用当时的缺省补上（只补 NULL 行）
+    const filledModels = await bootStageAsync('backfillBotModels', backfillBotModels);
+    if (filledModels > 0) log.info(`[model] 给 ${String(filledModels)} 个老会话补写了当前缺省模型`);
+
+    /**
+     * 任务的WorkItem账本视图：`workItemBoard` + 当前批次。
+     *
+     * 为什么收成一个函数：`workItems.get / list / text` 三条 RPC 都要同一份推导 ——
+     * 各传一处会在「批内成员算不算候选」这类事上分叉，而人看界面时恰恰在核对
+     * 「模型读到的和我看到的是不是同一份」（2026-12-09 / 2026-12-13）。
+     */
+    const taskFlowIdOf = async (taskId: string): Promise<string | null> => (await store.taskOf(taskId))?.flowId ?? null;
+    const withFlowFor = async (taskId: string, batch: BatchRecord) =>
+        attachFlowView(batch, await taskFlowIdOf(taskId), await store.listFlowEvents(taskId));
+    const withFlowList = async (taskId: string, batches: BatchRecord[]) => {
+        const fid = await taskFlowIdOf(taskId);
+        const events = await store.listFlowEvents(taskId);
+        return batches.map((batch) => attachFlowView(batch, fid, events));
+    };
+    /**
+     * 模板改版后：绑这条流的任务里，只有**当前阶段在新模板里已经不存在**的在办批才置待评估。
+     * 当前阶段还在（改标题 / 改提示 / 后面增删或重排阶段）→ 保留游标，不丢进度（复盘报告 #4）。
+     */
+    const reassessBatchesOfFlow = async (flowId: string): Promise<void> => {
+        const flow = flowsConfig.flows.find((item) => item.id === flowId);
+        if (flow === undefined) return;
+        const chats = await store.listChats();
+        for (const chat of chats) {
+            if (chat.type !== 'task' || chat.data['flowId'] !== flowId) continue;
+            const batches = await store.listBatches(chat.id);
+            for (const batch of batches) {
+                if (batch.status === 'closed') continue;
+                const current = batch.flow?.current ?? null;
+                if (current === ASSESS_STAGE) continue;
+                const orphan = current !== null && !flow.steps.some((step) => step.id === current);
+                if (!orphan) continue;
+                await store.saveBatch({ taskId: chat.id, id: batch.id, flow: { current: ASSESS_STAGE } });
+                await store.appendFlowEvent({
+                    taskId: chat.id,
+                    batchId: batch.id,
+                    at: Date.now(),
+                    kind: 'switch',
+                    from: current,
+                    to: ASSESS_STAGE,
+                    flowId,
+                    by: 'human',
+                    reason: '模板阶段已失效',
+                });
+            }
+        }
+    };
+    /**
+     * task 启用工作 / 换流：未收批置待评估（不清历史事件）；已收 / 已取消批不动。
+     *
+     * 关闭工作（next === null）：账本隐藏、批数据原样保留；再启用时走这里统一置待评估。
+     * 启用工作（prev === null）也必须走这段：老批 flow 是 null，batchFlowView 会把它当
+     * current=null（= flow 全走完）→ 全部 ✓ 且验收闸放行（2026-12-24 lab review 抓的漏洞）。
+     */
+    const switchTaskFlow = async (taskId: string, prevFlowId: string | null, nextFlowId: string | null): Promise<void> => {
+        if (prevFlowId === nextFlowId) return;
+        if (nextFlowId === null) return;
+        const batches = await store.listBatches(taskId);
+        for (const batch of batches) {
+            if (batch.status === 'closed') continue;
+            const current = batch.flow?.current ?? null;
+            if (current === ASSESS_STAGE) continue;
+            await store.saveBatch({ taskId, id: batch.id, flow: { current: ASSESS_STAGE } });
+            await store.appendFlowEvent({
+                taskId,
+                batchId: batch.id,
+                at: Date.now(),
+                kind: 'switch',
+                from: current,
+                to: ASSESS_STAGE,
+                flowId: nextFlowId,
+                by: 'human',
+                reason: prevFlowId === null ? '启用工作' : '切换工作流',
+            });
+        }
+    };
+    /**
+     * 2026-12-25 过渡期（用户裁）：核心写方法显式带 `actor`（见 protocol 的 ActorParam），不再把 RPC
+     * 一律记成 human —— 事件 `by` 落真实调用者（human / bot / system）。ctx/header 身份做好后撤掉。
+     */
+    const moveBatchFlowByActor = async (
+        taskId: string,
+        batchId: string,
+        action: 'advance' | 'skip' | 'reject' | 'assess',
+        opts: { target?: string; reason?: string },
+        actor: { kind: 'human' | 'bot' | 'system' },
+    ): Promise<BatchRecord & { flowView: BatchFlowView }> => {
+        const current = await store.batchOf(taskId, batchId);
+        if (current === undefined) {
+            throw new Error(`批次不存在：${batchId}`, { cause: { code: 'agent/batch-not-found' } });
+        }
+        if (current.status === 'closed') {
+            throw new Error(`批 ${current.id} 已经收过了`, { cause: { code: 'agent/batch-closed' } });
+        }
+        const taskFlowId = await taskFlowIdOf(taskId);
+        const flowDef = taskFlowId === null ? undefined : flowsConfig.flows.find((flow) => flow.id === taskFlowId);
+        if (flowDef === undefined) {
+            throw new Error(`批 ${current.id} 没有 flow（任务未启用工作）——没有阶段可操作`, {
+                cause: { code: 'agent/batch-no-flow' },
+            });
+        }
+        const before = batchFlowView(flowsConfig, taskFlowId, current.flow);
+        const next = transitionFlow(flowDef, current.flow, action, opts.target);
+        const updated = await store.saveBatch({ taskId, id: current.id, flow: { current: next } });
+        await store.appendFlowEvent({
+            taskId,
+            batchId: current.id,
+            at: Date.now(),
+            kind: action,
+            from: before.current,
+            to: next,
+            flowId: flowDef.id,
+            by: actor.kind, // 2026-12-25：按调用者 actor 记（不再一律 human）
+            ...(opts.reason === undefined || opts.reason === '' ? {} : { reason: opts.reason }),
+        });
+        return attachFlowView(updated, taskFlowId, await store.listFlowEvents(taskId));
+    };
+    /**
+     * 验收鉴权（2026-12-25 过渡期）：人参与挡只收 actor.kind === 'human'。
+     * 判据写在入口方法定义里（tool / RPC 走同一道）：原来 RPC 一律当 human，bot 走 run_code 就能绕过。
+     */
+    const assertAcceptActor = async (
+        taskId: string,
+        actor: { kind: 'human' | 'bot' | 'system' },
+    ): Promise<void> => {
+        const task = await store.taskOf(taskId);
+        const mode = effectiveApprovalMode(task?.approvalMode ?? null, flowSettings);
+        if (mode === 'human' && actor.kind !== 'human') {
+            throw new Error('当前是「人参与」挡：验收只能由人点（调用者 actor 不是 human）', {
+                cause: { code: 'agent/approval-human-required' },
+            });
+        }
+    };
+
+
+    const boardOf = async (taskId: string) =>
+        workItemBoard(
+            await store.listWorkItems(taskId),
+            // 批 24：legacy board.batch 的状态也接上 flow（与 batches.list / 批卡同一份）
+            await withFlowList(taskId, await store.listBatches(taskId)),
+        );
+
+    /**
+     * 「某个成员上一轮的结局」查询器 —— **全进程一份、带 5s 缓存**（2026-11-26）。
+     *
+     * `chat.list` 与 `bots.rows` 每隔 1.5~6 秒都要这一份数据，每次重建要跑两条全表
+     * json 分组（实测 529ms + 39ms）；三个 agent 在跑时它们几乎不停地跑，同连接的
+     * 其他请求（chat.load / 点击后的 RPC）只能排队。缓存的理由与 TTL 取舍见
+     * `createCachedTurnLookup` 的注释。
+     */
+    const lookupTurn = createCachedTurnLookup(store, 5000, Date.now);
+    /** 打点包一层：命中缓存是 Map 查（不报），未命中的那 529ms 会在日志里指名 `turnLookup` */
+    const turnOf = (chatId: string, botId: string) =>
+        timedAsync('turnLookup', () => lookupTurn(chatId, botId));
+
+    // 作业账本要在 `bootstrapBots()` / 首个房间之前建好：`botOf` 装配工具时要用它。
+    // 根目录 `<home>/log/job/runs`：与其余运行产物同根，清 home 就清干净。
+    jobs = bootStage('jobs', () =>
+        createJobRegistry({
+            rootDir: join(config.home, 'log', 'job', 'runs'),
+            // 作业起停也要推活动：作业不属于任何房间流，标题栏那颗「作业 N」靠它亮；
+            // 另外逐条给变状态的 run 发 `job:<id>` 变更（wait.watch / wait.op 等作业用）
+            onChange: () => {
+                publishJobChanges();
+                broadcastActivity();
+            },
+            // 房间已删 / 成员已退 → 回报 false：账本把结局记成 `delivered:false`（盘上 `done.json`
+            // 的 `notified:false`），全局面板据此标「结局无人接」。用 `?.` 静默丢弃等于让这条活跑完
+            // 之后没人知道 —— 那正是用户报的「逃逸」之一。
+            onDone: async (event, owner) => {
+                const actor = bots.get(owner.chatId);
+                if (actor === undefined) {
+                    log.warn('job 结束通知无人接收：房间已不存在', { chatId: owner.chatId, runId: event.run.id });
+                    return false;
+                }
+                return actor.notifyJobDone(owner, event);
+            },
+        }),
+    );
+
+    /*
+     * 上层委派 + 下层 subagent（批 25 / P0-2）装配。
+     * 依赖倒置：store 端口 → 适配器（建子 / 投递 / 开工）→ 策略 + 上下文端口 → subagent → delegation。
+     * 幂等键 / 委派记录的真源在 work_delegations（迁移 145）；这里只管装配。
+     */
+    {
+        const delegationSnapshot = createDelegationSnapshot();
+        const delegationStorePort: DelegationStorePort = {
+            insertDelegation: (input) => store.insertDelegation(input),
+            delegationOf: (id) => store.delegationOf(id),
+            delegationByRequest: (parentTaskId, requestId) => store.delegationByRequest(parentTaskId, requestId),
+            listDelegations: (filter) => store.listDelegations(filter),
+            updateDelegation: (id, patch, expectedRevision) => store.updateDelegation(id, patch, expectedRevision),
+            appendDelegationEvent: (input) => store.appendDelegationEvent(input),
+            listDelegationEvents: (filter) => store.listDelegationEvents(filter),
+        };
+        const context = createDelegationAdapter({ snapshot: delegationSnapshot });
+        const adapter = createSubagentAdapter({
+            spawnChild: spawnDelegatedChild,
+            deliverMessage: async ({ fromTaskId, toTaskId, text }) => {
+                const sourceBotId = (await store.listBots()).find((item) => item.domainId === fromTaskId)?.id;
+                if (sourceBotId === undefined) return { ok: false, error: `发送方任务没有 bot：${fromTaskId}` };
+                return await sendAsBot({ chatId: toTaskId, text, sourceBotId });
+            },
+            attachChild: async ({ delegationId, childTaskId, childBatchId }) => {
+                const updated = await store.updateDelegation(delegationId, {
+                    childTaskId,
+                    childBatchId,
+                    status: 'active',
+                });
+                // 2026-12-26（第三轮实验 F1）：内存快照也要立刻更新 —— attachChild 在首投消息之前跑；
+                // 若等 delegate() 里那份 upsert（在子被叫醒之后），子首轮建上下文时 snapshot.byChild
+                // 还是 undefined → isDelegatedChild() 假 → 账本提示照旧注入（system 快照固化整会话）。
+                if (updated !== undefined) delegationSnapshot.upsert(updated);
+            },
+            stopChild: async ({ taskId }) => {
+                bots.get(taskId)?.stop();
+            },
+        });
+        let eventSink: ((event: SubagentEvent) => Promise<void>) | undefined;
+        const policy = createDelegationPolicy({
+            store: delegationStorePort,
+            depthOf: delegatedDepthOf,
+            isClosed: async (taskId) => (await store.taskOf(taskId))?.status === 'closed',
+            maxDepth: DELEGATION_MAX_DEPTH,
+        });
+        const policyPort: SubagentPolicyPort = {
+            ...policy,
+            onEvent: async (event) => {
+                // flow-loop 事件驱动：子 agent 生命周期事件（去抖合并）
+                flowLoopSupervisor?.trigger({ kind: 'event', taskId: event.id, detail: event.kind });
+                if (eventSink !== undefined) await eventSink(event);
+            },
+        };
+        subagentRuntime = createSubagentService({
+            adapter,
+            policy: policyPort,
+            context: context.contextPort,
+            resolver: context.resolver,
+            maxDepth: DELEGATION_MAX_DEPTH,
+        });
+        const service = createDelegationService({
+            subagent: subagentRuntime,
+            store: delegationStorePort,
+            snapshot: delegationSnapshot,
+            // 状态类通知（请审进父 inbox / settled 等回执）：quiet 系统条目（推变化、不打断父轮；下一轮才 ingress）
+            notifyParent: async ({ delegation, text }) => {
+                await notifyDelegationQuiet({ taskId: delegation.parentTaskId, text, tag: '回执' });
+            },
+            //
+            // 指令类（打回 / 授权合入）：唤醒式投递 —— 父 bot → 子房间的普通消息
+            // （普通消息会叫醒成员，起一轮让子按指令走；走 sendAsBot 与 post_message 同一条路）。
+            // 2026-12-26（第二轮实验 F3）：`reclaimed`（回收）是**收口信息**，不需要子再干活 →
+            // 走 quiet 系统条目（只留痕，不唤醒子多跑一轮）。
+            // 父 bot 不在 / 投递失败时退化为 quiet 系统条目（至少留痕，不静默丢指令）。
+            notifyChild: async ({ delegation, event, text }) => {
+                const childTaskId = delegation.childTaskId;
+                if (childTaskId === null) return;
+                if (event.kind === 'reclaimed') {
+                    await notifyDelegationQuiet({ taskId: childTaskId, text, tag: '回收（只留痕）' });
+                    return;
+                }
+                const parentBotId = (await store.listBots()).find(
+                    (item) => item.domainId === delegation.parentTaskId,
+                )?.id;
+                if (parentBotId === undefined) {
+                    log.warn('委派指令找不到父 bot，退化 quiet 系统条目', { delegationId: delegation.id });
+                    await notifyDelegationQuiet({ taskId: childTaskId, text, tag: '指令（降级）' });
+                    return;
+                }
+                const sent = await sendAsBot({ chatId: childTaskId, text, sourceBotId: parentBotId });
+                if (!sent.ok) {
+                    log.warn('委派指令唤醒式投递失败，退化 quiet 系统条目', {
+                        delegationId: delegation.id,
+                        childTaskId,
+                        error: sent.error,
+                    });
+                    await notifyDelegationQuiet({ taskId: childTaskId, text, tag: '指令（降级）' });
+                }
+            },
+            // 2026-12-26（用户裁）子任务关闭：子任务仍不能单独关闭（生命期随父），但委派收口时自动关闭子任务
+            // —— 子回报 merged / 父 reclaim / 结算回执（settled / failed / stopped）→ 子任务标 closed 收进历史
+            // （收进历史后仍可点开看时间线）；父打回（回到 active）→ 重开子任务让它返工。
+            onConcluded: async ({ delegation }) => {
+                const childTaskId = delegation.childTaskId;
+                if (childTaskId === null) return;
+                const actor = await chatOf(childTaskId);
+                if (actor === undefined) return;
+                await actor
+                    .update({ data: { status: 'closed', closedAt: Date.now(), pinnedAt: null } })
+                    .catch((error: unknown) =>
+                        log.warn('委派收口自动关闭子任务失败', { delegationId: delegation.id, childTaskId }, error),
+                    );
+            },
+            onReactivated: async ({ delegation }) => {
+                const childTaskId = delegation.childTaskId;
+                if (childTaskId === null) return;
+                const actor = await chatOf(childTaskId);
+                if (actor === undefined) return;
+                await actor
+                    .update({ data: { status: 'open', closedAt: null } })
+                    .catch((error: unknown) =>
+                        log.warn('委派打回重新打开子任务失败', { delegationId: delegation.id, childTaskId }, error),
+                    );
+            },
+        });
+        eventSink = async (event) => await service.onEvent(event);
+        delegationService = service;
+        delegationContext = context;
+        // 启动重放（D2/D5）：未收口委派的子记录装回 subagent。
+        const open = await bootStageAsync('delegationReplay', () => service.replayOpen());
+        void open;
+    }
+
+    // flow-loop（上层监督 / 恢复，批 25 / P0-3）装配：默认只读，见 mountFlowLoopSupervisor 头注
+    mountFlowLoopSupervisor();
+
+    await bootStageAsync('bootstrap', bootstrapBots);
+
+    // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
+    // 剩下的（用户再也不打开那个对话框 / 房间 id 早就换掉）靠 TTL 收，别让库只增不减。
+    const prunedDialogs = await bootStageAsync('pruneDrafts', () =>
+        store.pruneDraftOwners('dlg:', Date.now() - DIALOG_DRAFT_TTL),
+    );
+    if (prunedDialogs > 0) log.info('清掉过期对话框草稿', { count: prunedDialogs });
+
+    /**
+     * diy 的**命令面**（RPC）：浏览器侧唯一的 API（REST 已删，只剩 `/api/info` 探活）。
+     *
+     * handler 直接复用路由里的同一套领域操作，不再经过 req/res —— 错误用异常表达，
+     * 由 rpc 传输层转成错误帧（HTTP 那边是 4xx/5xx）。
+     */
+    type DiyHandlers = HandlersOf<typeof diyApi>;
+
+    /**
+     * 模块自报的 **UI RPC**（`<namespace>.ui.*`）：依赖倒置的装配点。
+     *
+     * 契约与「数据 → 面板语义」的映射归各模块（如压缩包的 `compact.ui.contextPanel`），
+     * 宿主这里只做两件事：① 把数据端口（store / actor / turn requests）注入模块的工厂；
+     * ② 把每个贡献通用地挂上（`bindDiyApi` 里 `uiRpcMountOf` + `withUiRpcs` 给 apiHelp）。
+     * 加新模块的 UI RPC = 往这个数组里放一块，不改 `diyApi` 的域清单。
+     */
+    const uiRpcPieces: readonly UiRpcPiece[] = [
+        createCompactUiRpc({
+            sessionsOf: async (chatId) => (await requireBot(chatId)).sessionsInfo(),
+            estimateOf: async (chatId, botId, options) => (await requireBot(chatId)).compactEstimate(botId, options),
+            requestRowsOf: (chatId, limit) => store.reads.turnRequests({ chatId, limit }),
+        }),
+    ];
+
+    /** diy 的完整契约树 = 手写的 `diyApi` + 各模块自报的 UI RPC（run_code 与 apiHelp 同一份） */
+    const fullApi = withUiRpcs(diyApi, uiRpcPieces);
+
+    /**
+     * 附件库（懒建一次）：`<home>/blobs`。
+     *
+     * 与 entity-runtime 里 `defaultAttachmentReader` 写的是同一个路径 —— 上传落这里、
+     * 模型侧从这里读。分叉过一次就等着「能上传但模型看不着」那种怪事。
+     */
+    let blobStore: ReturnType<typeof createBlobStore> | null = null;
+    const blobs = (): ReturnType<typeof createBlobStore> => {
+        blobStore ??= createBlobStore({
+            maxBytes: DEFAULT_MAX_BYTES,
+            hashLimit: DEFAULT_HASH_LIMIT,
+            root: join(config.home, 'blobs'),
+        });
+        return blobStore;
+    };
+
+    /**
+     * 只读查库口（`api.db.query`，2026-12-18）：查询跑在 tinypool 的常驻子进程里（见 `./db-query-runner`），
+     * 单条超时 → 杀 worker 重起 —— 2026-12-21 事故：主线程同步跑大表 LIKE 全表扫，事件循环卡死十几分钟。
+     * 不传 `store.db` 复用主连接 —— 写库的主连接一旦设 query_only 会连带影响业务写。
+     */
+    const dbQuery = createDbQueryRunner(config.dbPath);
+
+    /*
+     * 系统维护任务（#136）：把「清理 / 淘汰」这类维护活从启动路径里搬出来，做成配置页里
+     * 看得见、能启停、有固定周期的后台任务（契约见 ./maintenance 文件头）。
+     *
+     * 这里只注册与装配，**不 start** —— 入口在 listen 之后调 `app.maintenance.start()`，
+     * 而 start 也只排期（首次运行延后 initialDelayMs），启动那几秒不再被清理按停。
+     * 重的那两条（执行内容清理、正文仓滚动淘汰）在独立子进程里跑（./maintenance-worker），主进程循环一点不停。
+     */
+    // 正文仓配置（content.json）当参数缺省：已有配置文件的人升级后不改变当前行为
+    const contentCfg = await loadContentConfig(config.home);
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const maintenance = createMaintenanceScheduler({
+        deferMs: DEFAULT_DEFER_MS,
+        deferLimit: DEFAULT_DEFER_LIMIT,
+        busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+        keepRuns: DEFAULT_KEEP_RUNS,
+        home: config.home,
+        isBusy: systemBusy,
+        log: {
+            info: (message, meta) => log.info(message, meta),
+            warn: (message, meta) => log.warn(message, meta),
+        },
+        tasks: [
+            {
+                id: 'retention-content-sweep',
+                title: '执行内容清理',
+                desc: '按保留策略清业务库里过期会话的 reasoning / tool 行与盘上 tool 输出（重活；在独立子进程里跑）',
+                doc: {
+                    summary:
+                        '清「已不活跃会话」的历史执行内容（reasoning / tool 行与盘上 tool 输出）。当前会话（agent_session_messages.retired_at IS NULL）永不碰——即使任务关闭了，也可能被转回来继续聊；只动过期的旧东西，幂等可重复跑。',
+                    targets: [
+                        "表 chat_entries（按 chat_id）：删 type='reasoning' 的行（该会话归档即清）；删 type='tool' 的行（归档 / 关闭后再过「tool 保留天数」才清）。",
+                        "表 agent_session_messages：只改 retired_at IS NOT NULL 的历史行——从 message JSON 的 content[] 里剥掉 type='reasoning' 的 part、删顶层 reasoning_content 键（当前会话行原样不动）。",
+                        "归档判据：work_tasks.status = 'closed'，或最后活动（chat_entries.at / agent_session_messages.at / work_tasks.updated_at）距今超过「归档空闲天数」。",
+                        '磁盘：<home>/runs/tool/<日期>/<chatId>/ 整个目录（该 chat 的 tool 行到期时一起删）；<home>/toolout/*.txt（旧路径，mtime 超过「tool 保留天数」天）。',
+                        '不动：当前会话（retired_at IS NULL）、活跃会话、未到期的行 / 文件。',
+                    ],
+                    example:
+                        "例：task-abc 已 closed、closed_at 在 40 天前；tool 保留天数=30 → 它的 chat_entries 里 type='reasoning' 行立即删，type='tool' 行在关闭满 30 天后删，runs/tool/2026-10-01/task-abc/ 目录一起删。\n例：task-xyz 开着但 45 天没任何活动（归档空闲天数=30）→ 按归档处理：清它时间线上的 reasoning / tool 行；但它 agent_session_messages 里的当前会话一行不改，只有 retired_at 非空的历史行剥掉 reasoning part。\n例：昨天还在聊的会话 → 不动。",
+                },
+                defaultIntervalHours: config.retention.sweepIntervalHours,
+                initialDelayMs: 2 * 60 * 1000,
+                params: [
+                    {
+                        key: 'archiveIdleDays',
+                        label: '归档空闲天数',
+                        unit: '天',
+                        default: config.retention.archiveIdleDays,
+                        min: 1,
+                    },
+                    {
+                        key: 'toolKeepDays',
+                        label: 'tool 保留天数',
+                        unit: '天',
+                        default: config.retention.toolKeepDays,
+                        min: 0,
+                    },
+                ],
+                run: (ctx) =>
+                    runRetentionSweepInWorker({
+                        home: config.home,
+                        dbPath: config.dbPath,
+                        policy: {
+                            archiveIdleDays: ctx.params['archiveIdleDays'] ?? config.retention.archiveIdleDays,
+                            toolKeepDays: ctx.params['toolKeepDays'] ?? config.retention.toolKeepDays,
+                            sweepIntervalHours: config.retention.sweepIntervalHours,
+                        },
+                        signal: ctx.signal,
+                        onProgress: (text) => ctx.progress(text),
+                    }),
+            },
+            {
+                id: 'debug-log-prune',
+                title: '调试产物清理',
+                desc: '按时间清 log/profile 与 log/request 里超过保留期的文件',
+                doc: {
+                    summary:
+                        '按时间清两类事后排查用的调试文件（只删文件，不动数据库）。超过保留天数的删；文件名认不出日期的一律留着。',
+                    targets: [
+                        '目录 <home>/log/profile/：文件名形如 cpu-<YYYY>-<MM>-<DD>T<hh>-<mm>-<ss>…cpuprofile，按文件名里的本地时间判，早于「保留天数」的删。',
+                        '目录 <home>/log/request/：按天分片的 <YYYY-MM-DD>.jsonl.zst 与 <YYYY-MM-DD>.idx.jsonl，该天 00:00 早于「保留天数」的整天删。',
+                        '不动：其它目录、认不出日期的文件名、数据库表。',
+                    ],
+                    example:
+                        '例：保留天数=7、今天 2026-12-18 → 删掉 cpu-2026-12-10T… 及更早的 profile、2026-12-10.jsonl.zst / .idx.jsonl 及更早的日期文件；2026-12-11 起留着。\n例：README.md / notes.txt 这种认不出日期的文件不动。',
+                },
+                defaultIntervalHours: 24,
+                params: [{ key: 'keepDays', label: '保留天数', unit: '天', default: DEBUG_LOG_KEEP_DAYS, min: 1 }],
+                run: async (ctx) => {
+                    const keepDays = ctx.params['keepDays'] ?? DEBUG_LOG_KEEP_DAYS;
+                    const pruned = await pruneDebugLogs({ home: config.home, keepMs: keepDays * DAY_MS });
+                    const mb = Math.round(pruned.bytes / 1024 / 1024);
+                    return {
+                        summary:
+                            pruned.removed === 0
+                                ? '无需清理（没有超过保留期的调试产物）'
+                                : `删掉 ${String(pruned.removed)} 个文件（${String(mb)} MB）`,
+                        stats: { removed: pruned.removed, bytes: pruned.bytes },
+                    };
+                },
+            },
+            {
+                id: 'content-store-evict',
+                title: '正文仓滚动淘汰',
+                desc: '按体积预算滚动淘汰旧日期的请求正文、清久未引用的 blob（今天永远不删）',
+                doc: {
+                    summary:
+                        '给「请求正文仓」做体积预算：超预算就按整天从旧到新整份淘汰，并清掉很久没被读写的 blob。今天永远不删；不动数据库。',
+                    targets: [
+                        '计入体积：<home>/content/requests/<YYYY-MM-DD>.jsonl.zst（每请求一条 manifest 的 zstd 帧）与同目录 <day>.idx.jsonl（明文索引）；旧路径 <home>/log/request/<day>.jsonl.zst 与 <day>.idx.jsonl 一并计入。',
+                        '淘汰规则：上述文件总字节 >「体积预算」时，取非今天的最旧日期，整天删掉那两个文件，删到 ≤ 预算为止。',
+                        'blob：<home>/content/blobs/<sha前2位>/<sha>.zst（正文 / 附件的内容寻址块）——文件 mtime 超过「blob 保留天数」天没被读写就删。',
+                        '不动：当天的请求文件（哪怕今天自己超预算也只 warn）；预算内的日期一天都不删；数据库表。',
+                    ],
+                    example:
+                        '例：体积预算=5 GB，content/requests + log/request 合计 6.2 GB → 从最旧一天起整份删（如 content/requests/2026-11-03.jsonl.zst + 2026-11-03.idx.jsonl），删到 ≤5 GB 停；今天的文件不删。\n例：blob 保留天数=7 → content/blobs/ab/abcd….zst 超过 7 天没被读写就删；最近写过的留着。\n例：合计 3.8 GB（预算内）→ 无需淘汰（什么都没删）。',
+                },
+                defaultIntervalHours: 6,
+                params: [
+                    {
+                        key: 'maxGB',
+                        label: '体积预算',
+                        unit: 'GB',
+                        default: Math.round((contentCfg.maxBytes / 1024 ** 3) * 100) / 100,
+                        min: 0.1,
+                    },
+                    {
+                        key: 'blobKeepDays',
+                        label: 'blob 保留天数',
+                        unit: '天',
+                        default: contentCfg.blobKeepDays,
+                        min: 1,
+                    },
+                ],
+                run: (ctx) => {
+                    const maxGB = ctx.params['maxGB'] ?? contentCfg.maxBytes / 1024 ** 3;
+                    const blobKeepDays = ctx.params['blobKeepDays'] ?? contentCfg.blobKeepDays;
+                    return runContentStoreEvictInWorker({
+                        home: config.home,
+                        config: {
+                            maxBytes: Math.max(1, Math.round(maxGB * 1024 ** 3)),
+                            minDays: contentCfg.minDays,
+                            blobKeepDays,
+                        },
+                        signal: ctx.signal,
+                        onProgress: (text) => ctx.progress(text),
+                    });
+                },
+            },
+        ],
+    });
+    maintenanceScheduler = maintenance;
+
+    const bindDiyApi = (server: ChannelServerBinding): void => {
+        /*
+         * ── 域自己的建 / 改 / 删（2026-12-11，u248「消除 chat」）──
+         *
+         * 这三件事以前挤在 `chats.create / update / remove` 里，入参还要带
+         * `type: 'task' | 'project'` —— 一个泛型「建房」接口同时管两种域对象，
+         * 正是「房」这层壳的语言。现在入口按域分开（`tasks.*` / `projects.*`），
+         * 这段是它们共用的那部分：建行 + 建 bot + 建会话，改名，删（项目连带子任务）。
+         */
+        const createDomainBot = async (input: {
+            type: 'task' | 'project';
+            name: string;
+            data?: Record<string, unknown>;
+        }): Promise<Omit<Chat, 'data'> & Record<string, unknown>> => {
+            const { type, name } = input;
+            const projectId = input.data?.['projectId'];
+            // 归属校验的**权威在 store**（`writeTask` 拿库判断，缺了或指向不存在的项目都抛）。
+            // 这里留一道只为一件事：在建房**之前**就拦掉，别先落下 entity / bots 行再失败
+            // （那会留下一个没有房间的空实例）。所以判据必须与 store 一致 —— 查库，不是查内存表。
+            if (type === 'task' && (typeof projectId !== 'string' || (await store.projectOf(projectId)) === undefined)) {
+                throw new Error('建任务需要有效的 projectId（任务必须有归属）');
+            }
+            const id = newEntityId(Date.now());
+            // 建房即建 bot（2026-12-09）：每个房间一个，颜色 / 人格取该类型的出厂值，
+            // 不再有「先建角色模板、房间从模板派生成员」那一步
+            const botId = await store.ensureBot(type, id);
+            // 模型粘性（2026-12-15）：新会话把 defaultModel 当时的值抄进自己这一行，
+            // 以后改缺省不影响它（否则「改缺省 = 连老会话一起改」）。
+            const initialModel = persistedDefaultModelKey();
+            if (initialModel !== '') await store.setBotModel(botId, initialModel);
+            const spec: Chat = {
+                id,
+                type,
+                // 容器名跟着容器走：任务的标题 / 项目的名字都在 data 里
+                data: type === 'task' ? { status: 'open', title: name, ...input.data } : { name, ...input.data },
+                botId: await chatBotIdOf(id, type),
+            };
+            await store.saveChat(spec);
+            await botOf(spec);
+            // 回包与 `chat.list` **同一个形状**（域字段摊平、没有 `data`）——
+            // 否则调用方要按「哪条命令」决定读 `chat.data.number` 还是 `chat.number`（2026-12-11 u248）
+            return domainRowOf((await store.listChats()).find((chat) => chat.id === id) ?? spec);
+        };
+
+        // 模块级口子：delegation 的 spawnChild 复用同一份建房逻辑（不另写第二份）
+        createChildTaskImpl = createDomainBot;
+
+        const updateDomainBot = async (input: {
+            id: string;
+            name?: string;
+            data?: Record<string, unknown>;
+        }): Promise<Omit<Chat, 'data'> & Record<string, unknown>> => {
+            const actor = await requireBot(input.id);
+            // 容器的名字落在自己的键上：任务叫 title，项目叫 name
+            const namePatch =
+                input.name === undefined ? {} : { [actor.spec.type === 'task' ? 'title' : 'name']: input.name };
+            await actor.update(
+                input.name === undefined && input.data === undefined ? {} : { data: { ...namePatch, ...input.data } },
+            );
+            return domainRowOf(actor.spec);
+        };
+
+        const removeDomainBot = async (input: { id: string }): Promise<{ id: string; deleted: string[] }> => {
+            const actor = await requireBot(input.id);
+            /*
+             * 级联删子任务：**查库，不查 `chats`**（2026-12-08 懒建）。
+             * 未激活的子任务不在 `chats` 里，只遍历它会漏删 —— 那些任务会变成
+             * 「项目没了、任务还在」的孤儿。
+             */
+            const victims =
+                actor.spec.type === 'project'
+                    ? [
+                          input.id,
+                          ...(await store.listChats())
+                              .filter((chat) => chat.data['projectId'] === input.id)
+                              .map((chat) => chat.id),
+                      ]
+                    : [input.id];
+            for (const chatId of victims) {
+                bots.get(chatId)?.stop();
+                bots.delete(chatId);
+                await store.deleteChat(chatId);
+                broadcast(chatId, { kind: 'done' });
+            }
+            return { id: input.id, deleted: victims };
+        };
+
+        /**
+         * 委派子树（持久化子 agent）：从 `rootId` 沿 `work_links kind='delegates'` 向下 BFS，
+         * 收全部后代（不含自己）。**删改之前先查**（`deleteChat` 会顺手删关系边），做环保护。
+         */
+        const delegateDescendantsOf = async (rootId: string): Promise<string[]> => {
+            const rows = (await store.db
+                .prepare("SELECT from_id, to_id FROM work_links WHERE kind = 'delegates' ORDER BY rowid ASC")
+                .all()) as Array<Record<string, unknown>>;
+            const childrenOf = new Map<string, string[]>();
+            for (const row of rows) {
+                const from = String(row['from_id'] ?? '');
+                const to = String(row['to_id'] ?? '');
+                if (from === '' || to === '') continue;
+                const list = childrenOf.get(from);
+                if (list === undefined) childrenOf.set(from, [to]);
+                else list.push(to);
+            }
+            const out: string[] = [];
+            const seen = new Set<string>([rootId]);
+            const queue = [...(childrenOf.get(rootId) ?? [])];
+            while (queue.length > 0) {
+                const id = queue.shift() as string;
+                if (seen.has(id)) continue;
+                seen.add(id);
+                out.push(id);
+                queue.push(...(childrenOf.get(id) ?? []));
+            }
+            return out;
+        };
+
+        /** 这个任务是不是被委派的子任务（有父任务指过来）—— 子任务不能单独 pin */
+        const isDelegatedChild = async (id: string): Promise<boolean> => {
+            const row = await store.db
+                .prepare("SELECT 1 AS hit FROM work_links WHERE kind = 'delegates' AND to_id = ? LIMIT 1")
+                .get(id);
+            return row !== undefined && row !== null;
+        };
+
+        /** 委派子任务的直接子（`work_links kind='delegates'` 出边；顺序按 rowid） */
+        const delegateChildrenOf = async (parentId: string): Promise<string[]> => {
+            const rows = (await store.db
+                .prepare("SELECT to_id FROM work_links WHERE kind = 'delegates' AND from_id = ? ORDER BY rowid ASC")
+                .all(parentId)) as Array<Record<string, unknown>>;
+            return rows.map((row) => String(row['to_id'] ?? '')).filter((id) => id !== '');
+        };
+
+        /**
+         * 「已完成」判定 —— 只给批量便捷口 `tasks.closeCompleted` 用，**不是** `tasks.update` 的闸门
+         * （2026-12-26 用户裁：子任务 open / close 是基本状态，随时可切）。
+         *
+         * 返回 `null` = 可以算已完成；否则返回一句人话，点名还差什么。三条都满足才算：
+         *   1. 无未结WorkItem（所有 workitem.status === 'closed'）—— done 但批没收的不算；
+         *   2. 所有批已收（batch.status === 'closed'）；
+         *   3. 有委派记录（`work_delegations`）时委派已收口（settled / failed / stopped）；
+         *      旧 `tasks.spawn` 建的子任务没有委派记录 → 只看 1、2。
+         */
+        const pendingCloseOf = async (taskId: string): Promise<string | null> => {
+            const openWorkItems = (await store.listWorkItems(taskId)).filter((item) => item.status !== 'closed');
+            if (openWorkItems.length > 0) {
+                const names = openWorkItems
+                    .map((item) => `${item.number > 0 ? `#${String(item.number)} ` : ''}${item.id}（${item.status}）`)
+                    .join('、');
+                return `还有未结WorkItem：${names}`;
+            }
+            const openBatches = (await store.listBatches(taskId)).filter((batch) => batch.status !== 'closed');
+            if (openBatches.length > 0) {
+                const names = openBatches.map((batch) => `批 ${batch.id}（${batch.status}）`).join('、');
+                return `还有未收的批：${names}`;
+            }
+            const activeDelegations = (delegationService?.list({ childTaskId: taskId }) ?? []).filter(
+                (row) => row.status !== 'settled' && row.status !== 'failed' && row.status !== 'stopped',
+            );
+            if (activeDelegations.length > 0) {
+                const names = activeDelegations.map((row) => `${row.id}（${row.status}）`).join('、');
+                return `委派还在进行中：${names}`;
+            }
+            return null;
+        };
+
+        /**
+         * 子生命期随父：把 `taskId` 的状态级联到整棵委派子树（不含自己；子改不碰父）。
+         * 关闭时顺手结算子树委派（D1：子任务被关 = 一次委派 attempt 的结算）。
+         */
+        const cascadeStatusToDescendants = async (taskId: string, nextStatus: 'open' | 'closed'): Promise<void> => {
+            const closedAt = nextStatus === 'closed' ? Date.now() : null;
+            for (const childId of await delegateDescendantsOf(taskId)) {
+                await updateDomainBot({
+                    id: childId,
+                    data: { status: nextStatus, closedAt, pinnedAt: null },
+                });
+                if (nextStatus === 'closed') {
+                    // D1：子任务被关闭 = 一次委派 attempt 的结算（不动父WorkItem状态）
+                    await delegationService
+                        ?.settle({
+                            childTaskId: childId,
+                            outcome: { status: 'aborted', summary: '子任务随父任务关闭' },
+                        })
+                        .catch(() => undefined);
+                }
+            }
+        };
+
+        /** 项目 id → 项目目录（文档挂载 / 任何按项目读写目录的域共用）；没目录就报一句人话 */
+        const projectDirOfId = async (projectId: string): Promise<string> => {
+            const project = await store.projectOf(projectId);
+            if (project === undefined) throw new Error(`项目不存在：${projectId}`);
+            const dir = project.dir ?? '';
+            if (dir === '') {
+                throw new Error(`项目「${project.name}」没有目录（dir 未设），不能配文档挂载`);
+            }
+            return dir;
+        };
+
+        /** WorkItem首行短描述（事件文案里用；太长截断） */
+        const briefWorkItem = (text: string): string => {
+            const line = (text.split('\n')[0] ?? '').trim();
+            return line.length > 40 ? `${line.slice(0, 40)}…` : line;
+        };
+
+        /**
+         * 人点了WorkItem / 批的收口按钮（验收、取消、删除）→ 两件一起做：
+         *   ① 落一条**房间可见的操作事件**（`kind` system 卡；模型侧落 `notify` 段）；
+         *   ② 记一条上下文变化来源（`signalContext`）→ 下一步 updates 里对应单元带 `causes`。
+         *
+         * 为什么两件一起（2026-12-27 用户裁）：「事件点击后显示为一个操作事件，然后作为 context
+         * 变化来源一起投递到 user message」。只改 store 的话，模型要到 diff 那步才知道变了，
+         * 且分不清是「人点的」还是别的什么触发的。
+         */
+        const announceWorkItemAction = async (input: {
+            taskId: string;
+            text: string;
+            kind: string;
+            paths: readonly string[];
+        }): Promise<void> => {
+            const chat = await chatOf(input.taskId);
+            if (chat === undefined) return;
+            try {
+                await chat.sayEvent({ text: input.text, kind: input.kind });
+                for (const path of input.paths) chat.signalContext({ path, cause: input.text });
+            } catch {
+                /* 事件 / 信号是旁路：房间不在 / 写失败都不该把人点的操作弄成失败 */
+            }
+        };
+
+        const handlers: DiyHandlers = {
+            /**
+             * 页面助手调用面（批 5 / u20）：与页面工具（read_page / guide_page / act_page /
+             * list_capabilities / call_capability）同一个 pageBridge；多步 / 循环 / 条件编排
+             * 在 run_code 里串起来（api.page.* 只对页面助手会话暴露，见 botScopedApi / botApiHelpOf）。
+             *
+             * `eval` 是 opt-in：开关在页面助手标题栏 / 头像辅助图标（页面自报 `eval` 能力才发命令，
+             * 关着时 evalPage 快速报「开关未开启」）；只对页面助手会话暴露；页面内还会再弹一次确认，
+             * 执行结果有字符预算并记审计日志。
+             */
+            page: {
+                snapshot: async () => ({ snapshot: await pageBridge.snapshot(PAGE_COMMAND_TIMEOUT_MS) }),
+                guide: async ({ input }) => {
+                    const steps = input.steps?.map((step) => ({
+                        text: step.text,
+                        ...(step.note === undefined ? {} : { note: step.note }),
+                        ...(step.badge === undefined ? {} : { badge: step.badge }),
+                    }));
+                    return pageBridge.guide(
+                        {
+                            ...(input.text === undefined ? {} : { text: input.text }),
+                            ...(input.note === undefined ? {} : { note: input.note }),
+                            ...(steps === undefined ? {} : { steps }),
+                            ...(input.focus === undefined ? {} : { focus: input.focus }),
+                        },
+                        PAGE_COMMAND_TIMEOUT_MS,
+                    );
+                },
+                act: async ({ input }) => {
+                    let actInput: PageActInput;
+                    if (input.action === 'scroll') {
+                        actInput = {
+                            action: 'scroll',
+                            ...(input.down === undefined ? {} : { down: input.down }),
+                            ...(input.pages === undefined ? {} : { pages: input.pages }),
+                        };
+                    } else if (input.target !== undefined) {
+                        actInput = {
+                            action: input.action,
+                            target: input.target,
+                            ...(input.text === undefined ? {} : { text: input.text }),
+                            ...(input.option === undefined ? {} : { option: input.option }),
+                        };
+                    } else {
+                        if (input.index === undefined) {
+                            throw new Error('page.act 需要 target 或 index', { cause: { code: 'page/act-input' } });
+                        }
+                        actInput = {
+                            action: input.action,
+                            index: input.index,
+                            ...(input.text === undefined ? {} : { text: input.text }),
+                            ...(input.option === undefined ? {} : { option: input.option }),
+                        };
+                    }
+                    return pageBridge.act(actInput, PAGE_COMMAND_TIMEOUT_MS);
+                },
+                capabilities: async () => ({ capabilities: await pageBridge.capabilities(PAGE_COMMAND_TIMEOUT_MS) }),
+                callCapability: async ({ input }) =>
+                    pageBridge.callCapability(
+                        { name: input.name, ...(input.input === undefined ? {} : { input: input.input }) },
+                        60_000,
+                    ),
+                eval: async ({ input }) => {
+                    const result = await pageBridge.evalPage({
+                        code: input.code,
+                        ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+                    });
+                    log.info('page.eval 审计', {
+                        ok: result.ok,
+                        codeChars: input.code.length,
+                        ...(result.durationMs === undefined ? {} : { durationMs: result.durationMs }),
+                        ...(result.timedOut === true ? { timedOut: true } : {}),
+                        ...(result.denied === true ? { denied: true } : {}),
+                        ...(result.truncated === true ? { truncated: true, chars: result.chars ?? 0 } : {}),
+                        ...(result.error === undefined ? {} : { error: result.error.slice(0, 300) }),
+                    });
+                    return result;
+                },
+            },
+            /**
+             * 通用等待（批 4）：任何变化（watch）/ 作用域静默（idle）/ opId 完成认领（op）。
+             * 三件套与 chat.wait 共用一个变更核（./wait-bus）：同一份 cursor、同一套唤醒 / 清理。
+             */
+            wait: {
+                watch: async ({ input, signal }) => {
+                    // 不传 sinceCursor = 告诉调用方当前 cursor（拿去读一次，再带它续等 —— 漏不了事件）
+                    if (input.sinceCursor === undefined) {
+                        return { cursor: changeBus.cursor, events: [], timedOut: false, cursorExpired: false };
+                    }
+                    const result = await changeBus.watch({
+                        afterCursor: input.sinceCursor,
+                        filter: waitFilterOf(input.scopes, input.kinds),
+                        timeoutMs: waitTimeoutOf(input.timeoutMs),
+                        signal,
+                    });
+                    return {
+                        cursor: result.cursor,
+                        cursorExpired: result.cursorExpired,
+                        timedOut: result.timedOut,
+                        events: result.events.map((event) => ({
+                            cursor: event.cursor,
+                            scope: event.scope,
+                            kind: event.kind,
+                            at: event.at,
+                        })),
+                    };
+                },
+                idle: async ({ input, signal }) => waitIdleOf(input, signal),
+                op: async ({ input, signal }) => waitOpOf(input.opId, waitTimeoutOf(input.timeoutMs), signal),
+            },
+            usage: {
+                // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
+                summary: ({ input }) => store.reads.usageSummary(input),
+            },
+            compactions: {
+                // 压缩结算账（每次压缩一行；读口与读取/聚合同源，见 entity-runtime/context-compactions.ts）
+                list: async ({ input }) => ({ compactions: await store.reads.contextCompactions(input) }),
+                recall: async ({ input }) => store.reads.compactionRecall(input),
+                diagnose: async ({ input }) => {
+                    const { limit, ...filter } = input;
+                    const rows = await store.reads.contextCompactions({
+                        ...filter,
+                        ...(limit === undefined ? { limit: 500 } : { limit }),
+                    });
+                    return diagnoseCompactions(rows);
+                },
+            },
+            // 只读查库：没有现成 RPC 时的 SQL 检索口（护栏在 ./db-read；tinypool 常驻 worker 在 ./db-query-runner）
+            db: {
+                query: async ({ input }) => dbQuery.query(input),
+            },
+            /**
+             * 观测数据的读口（u84）：与 HTTP `/api/traces/*` **同一份实现**（`./traces-read`）。
+             *
+             * 为什么要进 RPC：`run_code` 里没有端口、也不知道 base URL，拼 HTTP 做不到；
+             * 而别的 bot 要分析「这一轮发了什么」只能拿到对象才有用（沾 bash + 解析 JSON 就是浪费）。
+             */
+            traces: {
+                turn: async ({ input }) =>
+                    readTurnOf({
+                        home: config.home,
+                        ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
+                        ...(input.chatId === undefined ? {} : { chatId: input.chatId }),
+                        ...(input.latest === undefined ? {} : { latest: input.latest }),
+                        ...(input.seq === undefined ? {} : { seq: input.seq }),
+                        ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
+                        ...(input.limit === undefined ? {} : { limit: input.limit }),
+                    }),
+                step: async ({ input }) => stepOf({ home: config.home, turnId: input.turnId, seq: input.seq }),
+                turns: async ({ input }) =>
+                    turnsOf({
+                        home: config.home,
+                        chatId: input.chatId,
+                        ...(input.limit === undefined ? {} : { limit: input.limit }),
+                    }),
+                series: async ({ input }) =>
+                    seriesOf({
+                        home: config.home,
+                        chatId: input.chatId,
+                        ...(input.limit === undefined ? {} : { limit: input.limit }),
+                    }),
+                recent: ({ input }) => recentSpansOf({ home: config.home, input }),
+            },
+            /**
+             * 历史检索与还原（RFC v2，批 8）：bot 找历史的统一入口。
+             * 四个原语全部直读同一份库（`store.db`），ref / cursor 对 bot 不透明。
+             */
+            history: {
+                overview: ({ input }) => store.reads.historyOverview(input),
+                search: ({ input }) => store.reads.historySearch(input),
+                get: ({ input }) => store.reads.historyGet(input, { home: config.home }),
+                related: ({ input }) => store.reads.historyRelated(input),
+                messages: ({ input }) => store.reads.historyMessages(input),
+                timeline: ({ input }) => store.reads.historyTimeline(input, { home: config.home }),
+            },
+            /*
+             * 域自己的增删改（2026-12-11，u248）：入口按域分开，不再有泛型「建房」。
+             *
+             * `modelKey` 这两组都**不收**：房间/任务的模型真源在 bot 行上（`bots.update`），
+             * 老 `chats.create` 收了它也从来没落库 —— 与其继续假装支持，不如不收。
+             */
+            tasks: {
+                create: async ({ input }) =>
+                    createDomainBot({
+                        type: 'task',
+                        name: input.title,
+                        data: {
+                            projectId: input.projectId,
+                            ...(input.dir === undefined ? {} : { dir: input.dir }),
+                        },
+                    }),
+                /**
+                 * 父任务按需创建子任务（兼容薄壳 → 批 25 / P0-2 委派）：
+                 * 改走上层 delegation + subagent 端口（幂等 requestId / 父批WorkItem绑定 / 委派记录）。
+                 * 不传 autoStart 时保持旧语义（只建不叫醒）；传 requestId 则幂等。
+                 */
+                spawn: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    const requestId = input.requestId ?? `spawn:${crypto.randomUUID()}`;
+                    const prompt =
+                        input.prompt ??
+                        buildDelegationPrompt({
+                            title: input.title,
+                            workItems: input.workItems,
+                            ...(input.plan === undefined ? {} : { plan: input.plan }),
+                        });
+                    // 2026-12-25 用户裁：子任务默认无批无流 —— 不建派活批/子WorkItem、不继承父 flow；
+                    // workItems 只进首条任务说明（buildDelegationPrompt 已拼进 prompt）。
+                    const result = await delegationService.delegate({
+                        parentTaskId: input.parentId,
+                        requestId,
+                        title: input.title,
+                        prompt,
+                        autoStart: input.autoStart === true,
+                        ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
+                        ...(input.parentWorkItemId === undefined
+                            ? {}
+                            : { parentWorkItemId: input.parentWorkItemId }),
+                    });
+                    const childId = result.childTaskId;
+                    if (childId === null) {
+                        throw new Error('委派未产出子任务 id', { cause: { code: 'delegation/missing-child' } });
+                    }
+                    const childRow = (await store.listChats()).find((chat) => chat.id === childId);
+                    const childSpec = childRow ?? (await requireBot(childId)).spec;
+                    const task = domainRowOf(childSpec);
+                    // 子任务默认无批（batch = null）；子要自己建批是它自己的决定
+                    const batches = await store.listBatches(childId);
+                    const batch = batches.find((item) => item.id === result.childBatchId) ?? null;
+                    return { task, batch };
+                },
+                update: async ({ input }) => {
+                    // 批 24 v3：task 级工作流（默认工作态：选流 = 工作流态 / null = 普通态）+ 审批挡覆写
+                    let flowIdPatch: { flowId: string | null } | Record<string, never> = {};
+                    if (input.flowId !== undefined) {
+                        const before = (await store.taskOf(input.id))?.flowId ?? null;
+                        if (input.flowId !== null) {
+                            const task = await store.taskOf(input.id);
+                            const project = task === undefined ? undefined : await store.projectOf(task.projectId);
+                            const spec = specOfProject(flowsConfig, project?.workSpecId ?? null);
+                            const flow = flowInSpec(flowsConfig, spec, input.flowId);
+                            if (flow === undefined) {
+                                const exists = flowsConfig.flows.find((item) => item.id === input.flowId);
+                                if (exists === undefined) {
+                                    throw new Error(`工作流不存在：${input.flowId}`, { cause: { code: 'agent/flow-not-found' } });
+                                }
+                                if (exists.archived === true) {
+                                    throw new Error(`工作流「${exists.name}」已归档：先取消归档再选`, {
+                                        cause: { code: 'agent/flow-archived' },
+                                    });
+                                }
+                                throw new Error(`工作流「${exists.name}」不属于项目的工作规范（${spec?.name ?? '默认规范'}）`, {
+                                    cause: { code: 'agent/flow-spec-mismatch' },
+                                });
+                            }
+                        }
+                        await switchTaskFlow(input.id, before, input.flowId);
+                        flowIdPatch = { flowId: input.flowId };
+                    }
+                    let approvalModePatch: { approvalMode: 'auto' | 'human' | null } | Record<string, never> = {};
+                    if (input.approvalMode !== undefined) {
+                        if (
+                            input.approvalMode !== null &&
+                            input.approvalMode !== 'auto' &&
+                            input.approvalMode !== 'human'
+                        ) {
+                            throw new Error('approvalMode 只能是 auto / human / null', {
+                                cause: { code: 'agent/bad-approval-mode' },
+                            });
+                        }
+                        approvalModePatch = { approvalMode: input.approvalMode };
+                    }
+                    // 子任务不能单独 pin：pin 随父任务（父 pin 时子任务跟着归到父下面）
+                    if (
+                        input.data?.['pinnedAt'] !== undefined &&
+                        input.data['pinnedAt'] !== null &&
+                        (await isDelegatedChild(input.id))
+                    ) {
+                        throw new Error('子任务不能单独置顶（pin 随父任务）', {
+                            cause: { code: 'task/pin-child-not-allowed' },
+                        });
+                    }
+                    const rawDataStatus = input.data?.['status'];
+                    const nextStatus =
+                        input.status ??
+                        (rawDataStatus === 'open' || rawDataStatus === 'closed' ? rawDataStatus : undefined);
+                    // 子任务 open / close 是基本状态（2026-12-26 用户裁：像归档一样自由）：
+                    //   · 不设「已完成」闸门、不拒重开（pendingCloseOf 只给批量口 tasks.closeCompleted 当便捷筛子）；
+                    //   · 子关不碰父；父关 / 重开仍级联整棵子树（cascadeStatusToDescendants）；
+                    //   · 子任务关时顺手盖 closedAt + 清 pin，开时清 closedAt（调用方 data 里显式给的优先）。
+                    let childStatusPatch: Record<string, unknown> = {};
+                    if (nextStatus !== undefined && (await isDelegatedChild(input.id))) {
+                        const current = await store.taskOf(input.id);
+                        if (current?.status !== nextStatus) {
+                            childStatusPatch =
+                                nextStatus === 'closed'
+                                    ? { closedAt: Date.now(), pinnedAt: null }
+                                    : { closedAt: null };
+                        }
+                    }
+                    const updated = await updateDomainBot({
+                        id: input.id,
+                        ...(input.title === undefined ? {} : { name: input.title }),
+                        data: {
+                            ...(input.status === undefined ? {} : { status: input.status }),
+                            ...childStatusPatch,
+                            // flowId / approvalMode 只认顶层字段（走校验 + 换流评估）；data 里的同名键不能绕过（批 24 review）
+                            ...(() => {
+                                const rest = { ...input.data };
+                                delete rest['flowId'];
+                                delete rest['approvalMode'];
+                                return rest;
+                            })(),
+                            ...flowIdPatch,
+                            ...approvalModePatch,
+                        },
+                    });
+                    // 子生命期随父：父任务关闭 / 重开级联到整棵委派子树（子任务不能独立存活）
+                    if (nextStatus !== undefined) await cascadeStatusToDescendants(input.id, nextStatus);
+                    return updated;
+                },
+                remove: async ({ input }) => {
+                    // 子生命期随父：删父任务连带它的整棵委派子树（先查后代，删边会清掉 work_links）
+                    const descendants = await delegateDescendantsOf(input.id);
+                    const deleted: string[] = [];
+                    for (const childId of descendants) {
+                        const res = await removeDomainBot({ id: childId });
+                        deleted.push(...res.deleted);
+                    }
+                    const res = await removeDomainBot({ id: input.id });
+                    return { id: input.id, deleted: [...deleted, ...res.deleted] };
+                },
+                /**
+                 * 批量收口（2026-12-26）：把父任务名下「已完成」的 delegate 子任务一次关闭（hub / 人收尾用）。
+                 * 它是**便捷口**，不是闸门 —— 子任务单独 open / close 随时可走 `tasks.update`。
+                 *
+                 * 「已完成」判据 pendingCloseOf；逐条返回：
+                 * `closed`（本次关掉的）/ `alreadyClosed`（本来就关着的，幂等）/ `skipped`（差东西的，带原因）。
+                 * `ids` 缺省 = 该父任务名下全部 delegate 子任务（work_links delegates 出边）；
+                 * 给了 ids 但它们不是该父任务名下的子任务 → 进 skipped（不默默忽略）。
+                 * 父任务不存在 → 直接报错（不返回空结果，调用方不用再猜「没子任务」还是「父不存在」）。
+                 */
+                closeCompleted: async ({ input }) => {
+                    const parent = await store.taskOf(input.parentId);
+                    if (parent === undefined) {
+                        throw new Error(`任务不存在：${input.parentId}`, { cause: { code: 'task/not-found' } });
+                    }
+                    const childIds = await delegateChildrenOf(input.parentId);
+                    const childSet = new Set(childIds);
+                    const targets = input.ids === undefined ? childIds : [...new Set(input.ids)];
+                    const closed: string[] = [];
+                    const alreadyClosed: string[] = [];
+                    const skipped: Array<{ id: string; reason: string }> = [];
+                    for (const id of targets) {
+                        if (!childSet.has(id)) {
+                            skipped.push({ id, reason: `不是任务 ${input.parentId} 名下的 delegate 子任务` });
+                            continue;
+                        }
+                        const task = await store.taskOf(id);
+                        if (task === undefined) {
+                            skipped.push({ id, reason: '任务不存在' });
+                            continue;
+                        }
+                        if (task.status === 'closed') {
+                            alreadyClosed.push(id);
+                            continue;
+                        }
+                        const pending = await pendingCloseOf(id);
+                        if (pending !== null) {
+                            skipped.push({ id, reason: pending });
+                            continue;
+                        }
+                        await updateDomainBot({
+                            id,
+                            data: { status: 'closed', closedAt: Date.now(), pinnedAt: null },
+                        });
+                        await cascadeStatusToDescendants(id, 'closed');
+                        closed.push(id);
+                    }
+                    return { parentId: input.parentId, closed, alreadyClosed, skipped };
+                },
+            },
+            /**
+             * 委派（批 25 / P0-2）：幂等派活 / 记录 / 回执 inbox（上层 delegation）。
+             */
+            delegation: {
+                delegate: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    const prompt =
+                        input.prompt ??
+                        buildDelegationPrompt({
+                            title: input.title,
+                            ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
+                            ...(input.plan === undefined ? {} : { plan: input.plan }),
+                        });
+                    // 轻量委派（默认且唯一途径）：不给子建批 / 子WorkItem，child_batch_id 留空；
+                    // workItems 只进首条任务说明（上面 buildDelegationPrompt 已拼进 prompt）。
+                    const result = await delegationService.delegate({
+                        parentTaskId: input.parentTaskId,
+                        requestId: input.requestId,
+                        title: input.title,
+                        prompt,
+                        autoStart: input.autoStart !== false,
+                        ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
+                        ...(input.parentWorkItemId === undefined
+                            ? {}
+                            : { parentWorkItemId: input.parentWorkItemId }),
+                    });
+                    const childId = result.childTaskId;
+                    if (childId === null) {
+                        throw new Error('委派未产出子任务 id', { cause: { code: 'delegation/missing-child' } });
+                    }
+                    const childRow = (await store.listChats()).find((chat) => chat.id === childId);
+                    const childSpec = childRow ?? (await requireBot(childId)).spec;
+                    const task = domainRowOf(childSpec);
+                    const batches = await store.listBatches(childId);
+                    const batch = batches.find((item) => item.id === result.childBatchId) ?? batches.at(-1) ?? null;
+                    return { delegation: result.delegation, task, batch, created: result.created };
+                },
+                list: async ({ input }) => ({
+                    delegations:
+                        delegationService?.list({
+                            ...(input.parentTaskId === undefined ? {} : { parentTaskId: input.parentTaskId }),
+                            ...(input.childTaskId === undefined ? {} : { childTaskId: input.childTaskId }),
+                        }) ?? [],
+                }),
+                inbox: async ({ input }) => ({
+                    events:
+                        (await delegationService?.inbox({
+                            parentTaskId: input.parentTaskId,
+                            ...(input.delegationId === undefined ? {} : { delegationId: input.delegationId }),
+                            ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
+                            ...(input.limit === undefined ? {} : { limit: input.limit }),
+                        })) ?? [],
+                }),
+                wait: async ({ input }) =>
+                    (await delegationService?.waitInbox({
+                        parentTaskId: input.parentTaskId,
+                        ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
+                        timeoutMs: input.timeoutMs ?? 30_000,
+                    })) ?? { timedOut: true, events: [], nextSeq: input.sinceSeq ?? 0 },
+                events: async ({ input }) => ({
+                    events: (await delegationService?.events(input.delegationId)) ?? [],
+                }),
+                // 父任务委派待办聚合（读口）：一次看全（deput + 最新回执 + nextActions 提示）
+                pending: async ({ input }) =>
+                    (await delegationService?.pending({ parentTaskId: input.parentTaskId })) ?? {
+                        parentTaskId: input.parentTaskId,
+                        items: [],
+                        events: [],
+                        cursor: 0,
+                    },
+                // 子侧回报（review-request / blocked / merged）：幂等 eventId，回执带 attempt + artifactVersion
+                report: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    return await delegationService.report({
+                        childTaskId: input.childTaskId,
+                        kind: input.kind,
+                        ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                        ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
+                        ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
+                        ...(input.data === undefined ? {} : { data: input.data }),
+                    });
+                },
+                // 父复核通过：只记决策（不自动合入、不改父WorkItem状态、不替人验收）
+                approve: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    return await delegationService.approve({
+                        delegationId: input.delegationId,
+                        actorTaskId: input.actorTaskId,
+                        ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
+                        ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                        ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
+                        ...(input.note === undefined ? {} : { note: input.note }),
+                    });
+                },
+                // 父打回（带原因）→ 委派回 active + 通知子回到工作
+                reject: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    return await delegationService.reject({
+                        delegationId: input.delegationId,
+                        actorTaskId: input.actorTaskId,
+                        reason: input.reason,
+                        ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
+                        ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                        ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
+                    });
+                },
+                // 父授权合入（同 attempt + 版本只允许一次；重复调用幂等）+ 通知子
+                authorizeMerge: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    return await delegationService.authorizeMerge({
+                        delegationId: input.delegationId,
+                        actorTaskId: input.actorTaskId,
+                        ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
+                        ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                        ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
+                        ...(input.note === undefined ? {} : { note: input.note }),
+                    });
+                },
+                // 父回收（需已有子侧回执；幂等）+ 通知子；不改父WorkItem状态
+                reclaim: async ({ input }) => {
+                    if (delegationService === undefined) {
+                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    }
+                    return await delegationService.reclaim({
+                        delegationId: input.delegationId,
+                        actorTaskId: input.actorTaskId,
+                        ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
+                        ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                        ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
+                        ...(input.note === undefined ? {} : { note: input.note }),
+                    });
+                },
+            },
+            /**
+             * flow-loop（批 25 / P0-3）：只读监督的状态 / 配置 / 手动扫描。
+             * 不提供 advance / skip / reject / assess —— 那些归执行者 / 人；这里只报告与授权内 accept。
+             */
+            flowLoop: {
+                status: async () => {
+                    if (flowLoopSupervisor === undefined) {
+                        throw new Error('flow-loop 监督器尚未装配', { cause: { code: 'flow-loop/not-assembled' } });
+                    }
+                    return flowLoopSupervisor.status();
+                },
+                settings: async () => normalizeFlowLoopSettings(flowLoopSettings),
+                saveSettings: async ({ input }) => {
+                    const merged = normalizeFlowLoopSettings({
+                        readonly: input.readonly ?? flowLoopSettings.readonly,
+                        autoAccept: input.autoAccept ?? flowLoopSettings.autoAccept,
+                        notify: input.notify ?? flowLoopSettings.notify,
+                        staleAfterMs: input.staleAfterMs ?? flowLoopSettings.staleAfterMs,
+                        scanIntervalMs: input.scanIntervalMs ?? flowLoopSettings.scanIntervalMs,
+                        notifyCooldownMs: input.notifyCooldownMs ?? flowLoopSettings.notifyCooldownMs,
+                    });
+                    await saveFlowLoopConfig(config.home, merged as unknown as Record<string, unknown>);
+                    flowLoopSettings = merged;
+                    // 配置变了（含定时器间隔）：重建监督器让新间隔立刻生效（会再跑一次只读启动扫描）
+                    mountFlowLoopSupervisor();
+                    return merged;
+                },
+                scan: async () => {
+                    if (flowLoopSupervisor === undefined) {
+                        throw new Error('flow-loop 监督器尚未装配', { cause: { code: 'flow-loop/not-assembled' } });
+                    }
+                    return await flowLoopSupervisor.scan({ kind: 'manual' });
+                },
+            },
+            projects: {
+                create: async ({ input }) => {
+                    // 批 24 v3：项目选一个工作规范（缺省 = 系统默认演示规范）
+                    const workSpecId = input.workSpecId ?? flowsConfig.specs.find((spec) => spec.builtin === true)?.id ?? flowsConfig.specs[0]?.id ?? '';
+                    if (!flowsConfig.specs.some((spec) => spec.id === workSpecId)) {
+                        throw new Error(`工作规范不存在：${workSpecId}`, { cause: { code: 'agent/spec-not-found' } });
+                    }
+                    return createDomainBot({
+                        type: 'project',
+                        name: input.name,
+                        data: {
+                            workSpecId,
+                            ...(input.dir === undefined ? {} : { dir: input.dir }),
+                        },
+                    });
+                },
+                update: async ({ input }) => {
+                    let workSpecPatch: { workSpecId: string } | Record<string, never> = {};
+                    if (input.workSpecId !== undefined) {
+                        const spec = flowsConfig.specs.find((item) => item.id === input.workSpecId);
+                        if (spec === undefined) {
+                            throw new Error(`工作规范不存在：${input.workSpecId}`, {
+                                cause: { code: 'agent/spec-not-found' },
+                            });
+                        }
+                        // 批 24 v3：换规范遇不兼容任务（任务选了流但该流不在新规范里）→ 拒绝并列出受影响任务
+                        const chats = await store.listChats();
+                        const conflicts: string[] = [];
+                        for (const chat of chats) {
+                            if (chat.type !== 'task' || chat.data['projectId'] !== input.id) continue;
+                            const flowId = typeof chat.data['flowId'] === 'string' ? chat.data['flowId'] : '';
+                            if (flowId === '') continue;
+                            if (!spec.flows.includes(flowId)) {
+                                conflicts.push(String(chat.data['title'] ?? chat.id));
+                            }
+                        }
+                        if (conflicts.length > 0) {
+                            throw new Error(
+                                `工作规范「${spec.name}」装不下这些任务所用的工作流，请先处理：${conflicts.join('、')}`,
+                                { cause: { code: 'agent/spec-conflict' } },
+                            );
+                        }
+                        workSpecPatch = { workSpecId: input.workSpecId };
+                    }
+                    // workSpecId 只认顶层字段（走冲突校验）；data.workSpecId 不能绕过（批 24 review）
+                    const restData = { ...input.data };
+                    delete restData['workSpecId'];
+                    return updateDomainBot({
+                        id: input.id,
+                        ...(input.name === undefined ? {} : { name: input.name }),
+                        ...(input.workSpecId === undefined && input.data === undefined
+                            ? {}
+                            : { data: { ...restData, ...workSpecPatch } }),
+                    });
+                },
+                remove: async ({ input }) => removeDomainBot({ id: input.id }),
+            },
+            /**
+             * 项目文档挂载（2026-12-22 批 10）：真源 = `<项目目录>/.diy/mounts.yaml`。
+             * 每个写方法都回整张挂载列表（界面一次刷新到位）。
+             */
+            docs: {
+                list: async ({ input }) => {
+                    const dir = await projectDirOfId(input.projectId);
+                    return { mounts: docMountInfos(dir) };
+                },
+                add: async ({ input }) => {
+                    const dir = await projectDirOfId(input.projectId);
+                    return { added: addDocMount(dir, input.path), mounts: docMountInfos(dir) };
+                },
+                remove: async ({ input }) => {
+                    const dir = await projectDirOfId(input.projectId);
+                    return { removed: removeDocMount(dir, input.path), mounts: docMountInfos(dir) };
+                },
+            },
+            chat: {
+                /*
+                 * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
+                 * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
+                 * 留在这里只会让「房」看起来有生命周期 —— 而它只是域实体的会话面。
+                 */
+                list: async () => {
+                    // 打点：这三条是侧栏每次刷新都要跑的 SQL（实测冷库里 lastItemPerBot
+                    // 529ms、其余几十 ms），卡住时日志里必须看得见是谁（./loop-lag）
+                    const draftOwners = await store.draftOwnersByKind();
+                    const withInputDraft = new Set(draftOwners.input);
+                    /*
+                     * **房间全集从库里取，不从 `chats` 取**（2026-12-08 懒建）。
+                     *
+                     * `chats` 现在是「已激活的缓存」：没打开过的房间不在里面。而侧栏要的是
+                     * **全部**房间 —— 那是 `store.listChats()`。
+                     *
+                     * 这一改正是启动提速的关键：以前这条 RPC 遍历 `bots.values()`，
+                     * 而 `chats` 装满 83 个房间的前提是启动时把它们全构造出来。现在
+                     * 列表只读库（本来就这么设计：`listChats` 是投影），一个 actor 都不用建。
+                     */
+                    // 成员现派生（2026-12-10，`room_members` 已删）—— 工作流房的名单库侧拼不出来
+                    const allChats = await store.listChats();
+                    for (const chat of allChats) {
+                        // 列表从库投影、不经过 actor（懒建），派生字段得在这里补：
+                        // 不补的话侧栏/引用拿不到 `data.repo`（PR 引用就永远没有链接）
+                        await adoptRepo(chat);
+                    }
+                    const chatIds = allChats.map((chat) => chat.id);
+                    const lastItemAt = await timedAsync('chat.list.lastItemAtByChat', () =>
+                        store.lastItemAtByChat(chatIds),
+                    );
+                    // 未读：只对有水位记录的房间逐个 count（没读过 = 0，见 store.unreadByChat）
+                    const unread = await timedAsync('chat.list.unreadByChat', () => store.unreadByChat());
+                    /*
+                     * 「排队中的投递」与「待答提问」的**库侧来源**（懒建之后必须走这里）。
+                     *
+                     * 以前这两项读 actor 的内存态（`queuedByBot()` / `pendingAskRequests()`），
+                     * 于是「列表里看不出这房间在排队 / 在等你回答」这件事被绑在「actor 已存在」上。
+                     * 但它们本来就有库：`queuedByBot` 内部就是数 `pendingDeliveries`，
+                     * `AskGate` 的待答也是从 `asks` 表恢复出来的。这里一次查全量，比逐房间问 actor 更省。
+                     */
+                    const queuedByChat = await timedAsync('chat.list.queuedByChat', () => store.queuedByChat());
+                    const pendingAsksOf = await timedAsync('chat.list.pendingAsks', () => store.pendingAsksByChat());
+                    // 归拢投影（lab 骨架）：子任务 → 父任务（work_links kind='delegates' 的入边，第一条为准）。
+                    // 侧栏按它把被委派的子任务挂到父任务下面；真实关系仍是 work_links 表。
+                    const delegateParentOf = new Map<string, string>();
+                    const delegateRows = (await store.db
+                        .prepare("SELECT from_id, to_id FROM work_links WHERE kind = 'delegates' ORDER BY rowid ASC")
+                        .all()) as Array<Record<string, unknown>>;
+                    for (const row of delegateRows) {
+                        const childId = String(row['to_id'] ?? '');
+                        const parentId = String(row['from_id'] ?? '');
+                        if (childId !== '' && !delegateParentOf.has(childId)) delegateParentOf.set(childId, parentId);
+                    }
+                    // 「上一轮出错的成员」：侧栏图标要变红（用户 2026-11-26：表格说「出错」而侧栏
+                    // 图标没变，两处不一致）。数据与 `bots.rows` 同源（`turnLookupOf`），不各算一份。
+                    // 打点包住**取数**那一下：命中缓存时是个 Map 查（<1ms），未命中才是 529ms
+                    const rows: Array<Record<string, unknown>> = [];
+                    for (const chat of allChats) {
+                        // 内置页面助手会话（type=assistant）也投影：悬浮头像要显示
+                        // 「对话中 / 错误 / 有未读 / 待答提问 / 草稿」——与任务图标同一份事实。
+                        // 不进侧栏由客户端 store 按 type==='assistant' 过滤（批 26）。
+                        const id = chat.id;
+                        const at = lastItemAt[id];
+                        /*
+                         * `running` 是**唯一**只能问内存的一项（「此刻哪个 bot 的 turn 在跑」）：
+                         * 它没有库侧真源（`turn_open` 是崩溃残轮标记，不是活跃状态）。
+                         * 所以只对**已激活**的房间查 —— 没激活的房间不可能在跑。
+                         */
+                        const hot = bots.get(id);
+                        const running = hot === undefined ? 0 : (await hot.runningBots()).length;
+                        const pendingAskTitles = pendingAsksOf[id] ?? [];
+                        const pendingAsks = pendingAskTitles.length;
+                        // 上一轮结局不是 done 的成员数 —— **不排除在跑的**（用户 2026-11-26 原话：
+                        // “表格说「出错」，左侧导航栏的任务图标也应该变状态”）。
+                        // 之前排除在跑的理由是“它此刻正在挣扎”，但那样恰好把最该看见的情况
+                        // （上轮被中断、这轮在重试）藏掉了：表格里写着「上轮 · 中断」，图标却什么都不说。
+                        // 两件事本来就能并存 —— 红图标 = 上一轮有问题，绿点 = 此刻在跑。
+                        let broken = 0;
+                        // 2026-12-14（#73）：一房一 bot —— 这个循环只剩它自己
+                        for (const member of [chat.botId]) {
+                            const turn = await turnOf(id, member);
+                            // 「要你看」= 可继续 + 失败（`needsAttentionOutcome`）。
+                            // 两条口径与 BotRow.state 共用同一个函数，但**这一个不排除在跑的**：
+                            // 2026-11-26 用户要求「表格说第 N 轮出错，左侧图标也应变状态」，
+                            // 在跑的成员上一轮有问题也要看得见（红图标与绿点呼吸并存）。
+                            // 2026-11-29 修的一个旧病：`interrupted`（用户自己按停）以前也算错，
+                            // 于是点过停止的席位会一直红着 —— 与「取消不算失败」同一个道理。
+                            if (needsAttentionOutcome(turn?.outcome)) broken += 1;
+                        }
+                        // 排队中的投递（含重启后的待续跑）：以前列表里没有这个数，
+                        // 于是房间「看着没事、其实排着队」或「明明在干、只是还没轮到它」都看不见
+                        const queued = queuedByChat[id] ?? 0;
+                        rows.push({
+                            ...domainRowOf(chat),
+                            ...(delegateParentOf.has(id) ? { delegatedBy: delegateParentOf.get(id) } : {}),
+                            hasDraft: withInputDraft.has(id),
+                            ...(running === 0 ? {} : { running }),
+                            ...(queued === 0 ? {} : { queued }),
+                            ...(pendingAsks === 0 ? {} : { pendingAsks }),
+                            // 带题干：侧栏 ? 的 tooltip 要说清「问的是什么」，只说个数进房间还得自己翻
+                            ...(pendingAsks === 0 ? {} : { pendingAskTitles }),
+                            ...(at === undefined ? {} : { lastActivityAt: at }),
+                            ...((unread[id] ?? 0) === 0 ? {} : { unread: unread[id] }),
+                            ...(broken === 0 ? {} : { broken }),
+                        });
+                    }
+                    return rows;
+                },
+                /**
+                 * 上报未读水位（房间打开且页面可见时由 UI 调）。
+                 * 只前进不后退 —— 多个标签页 / 迟到的旧上报不能把水位拉回去。
+                 */
+                markRead: async ({ input }) => {
+                    await store.markRead(input.id, input.seq);
+                    return { ok: true, seq: (await store.readSeqOf(input.id)) ?? input.seq };
+                },
+                /*
+                 * `chats.status` / `chats.setStatus`（active / paused / stopped）**已删除**
+                 * （2026-12-11，u248「消除 chat」）：全仓零调用。
+                 *
+                 * 它原本是「这一摊停没停」的对外出口（u239 / u57）；一房一 bot 之后：
+                 *   · 工作流房的判据改成从 `flow_runs` 派生（`chatStatusOf(房)`，见 db.ts）；
+                 *   · 其余房间没有「暂停一个 bot」这个动作了（bot 就是域实体本身）。
+                 * 内部那套 `BotRuntime.pause()/halt()/resume()` 与 `store.chatStatusOf` 保留 ——
+                 * `recover()` 仍按它甄别「重启后要不要续跑」。
+                 */
+                history: async ({ input }) => {
+                    const actor = await requireBot(input.id);
+                    // 分页（2026-11-26）：实测一次回包 **5.7 MB**（6000+ 条 items）——
+                    // 前端 JSON.parse + 渲染就是那 2~5 秒的长任务（用户“切任务很慢”）。
+                    // 默认只发**最近的 HISTORY_LIMIT 条**；`limit<=0` = 全量（用户点“加载更早”）。
+                    // `total`/`hasMore` 让界面能说清“上面还有多少条没加载”。
+                    const limit = input.limit ?? HISTORY_LIMIT;
+                    const items = limit > 0 ? await actor.lastItems(limit) : await actor.items(0);
+                    const total = limit > 0 ? await actor.countItems() : items.length;
+                    return {
+                        items: trimToolResults(items),
+                        total,
+                        hasMore: items.length < total,
+                        deliveries: await actor.deliveries(),
+                        asks: actor.pendingAskRequests(),
+                        answered: actor.answeredAskRequests(),
+                        // 服务端事实：谁还在跑。取房间自己的 `running` 集合（与广播同源），
+                        // 客户端不再靠「有没有流式条目」倒推 —— 卡在等上游的那一轮没有流式条目。
+                        speaking: await actor.runningBots(),
+                        // 在跑的那几轮从何时开始：刷新后消息头 / 「已用 Ns」靠它，
+                        // 不能由客户端拿条目时刻去估（收轮时会跟 turn.end 给的 startedAt 跳一下）
+                        runningTurns: await actor.runningTurns(),
+                        // 快照那一刻「在干什么」（2026-12-13）：progress 事件只在事实变化时才发，
+                        // 新开的页面 / 重连拿不到当前值，首屏就会退化成「本轮跑了 ≥180s ⇒ 疑以卡住」。
+                        progress: actor.progressFacts().map((row) => ({
+                            botId: row.botId,
+                            turnId: row.turnId,
+                            awaiting: row.fact.awaiting,
+                            step: row.fact.step,
+                            ...(row.fact.toolStartedAt === undefined ? {} : { toolStartedAt: row.fact.toolStartedAt }),
+                            idleMs: row.fact.idleMs,
+                            alive: row.fact.alive,
+                            stage: row.stage,
+                        })),
+                        // 跑过的每一轮的结算事实（落盘那份）：刷新后结算行靠它。
+                        // 与上面那个分工：`runningTurns` 只含在跑的，这个是历史全量。
+                        turnSettlements: await actor.turnSettlements(),
+                    };
+                },
+                wait: async ({ input, signal }) => {
+                    const actor = await requireBot(input.id);
+                    const sinceSeq = input.sinceSeq ?? 0;
+                    // 10s：要明显小于 run_code 的 30s 预算（见 protocol 里那条注释）
+                    const deadline = Date.now() + Math.min(input.timeoutMs ?? 10_000, 120_000);
+                    // 不再 200ms 轮询 DB：挂到通用等待核上（新条目 = chat:<id> 的 item 变更，事件即醒）
+                    for (;;) {
+                        const after = changeBus.cursor;
+                        const fresh = await actor.items(sinceSeq);
+                        if (fresh.length > 0) {
+                            // 只回最近 50 条：长轮询是「醒来看看」，不是拉全量（拉全量是 history 的事）
+                            const tail = fresh.slice(-50);
+                            return { timedOut: false, seq: tail[tail.length - 1]?.seq ?? sinceSeq, items: tail };
+                        }
+                        const remaining = deadline - Date.now();
+                        if (remaining <= 0 || signal.aborted) return { timedOut: true, seq: sinceSeq, items: [] };
+                        await changeBus.watch({
+                            afterCursor: after,
+                            filter: (event) => event.scope === `chat:${input.id}` && event.kind === 'item',
+                            timeoutMs: remaining,
+                            signal,
+                        });
+                    }
+                },
+                send: async ({ input }) => {
+                    const actor = await requireBot(input.chatId);
+                    // ── bot 发的：以来源 bot 身份投递（不解析人的命令、不收附件）──
+                    if (input.source.kind === 'bot') {
+                        if ((input.attachments ?? []).length > 0) {
+                            throw new Error('bot 发的消息不能带附件', { cause: { code: 'chat/send-bot-attachments' } });
+                        }
+                        const sent = await sendAsBot({
+                            chatId: input.chatId,
+                            text: input.text,
+                            sourceBotId: input.source.botId,
+                        });
+                        if (!sent.ok) throw new Error(sent.error, { cause: { code: 'chat/send-unknown-bot' } });
+                        return { ok: true, messageId: sent.messageId };
+                    }
+                    // ── 人发的：走人类命令解析 + 附件 / skill 挂载 ──
+                    const author = humanAuthorOf(input.source);
+                    // ── /loop:<策略> <任务>：2026-12-25 用户裁 Loop 停用（控制入口先注释掉；消息按普通文本处理）──
+                    // 恢复时把下面这段解回（并去掉上面注释里的「按普通文本处理」分支）。
+                    // const loopMatch = /^\/loop(?::([a-z0-9-]+))?\s+([\s\S]+)$/.exec(input.text.trim());
+                    // if (loopMatch !== null) {
+                    //     const bot = await actor.bot();
+                    //     if (bot === undefined)
+                    //         throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
+                    //     const started = await actor.startLoop(
+                    //         bot.id,
+                    //         loopMatch[1] ?? 'open',
+                    //         loopMatch[2]!.trim(),
+                    //         input.text.trim(),
+                    //     );
+                    //     if (!started.ok) throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
+                    //     return { ok: true, ...(started.item === undefined ? {} : { messageId: started.item.id }) };
+                    // }
+                    // `/skill:<名> …`：剥掉命令 → 人写的话 + 结构化 skills 字段；技能正文走挂载
+                    // （u16：不再拼进用户消息；挂载随 vars 增量投递、可卸载、跨轮持久）
+                    const parsed = await parseSkillCommand(
+                        (await cwdOf(actor.spec)) ?? config.workDir,
+                        input.text.trim(),
+                    );
+                    // 正文里提及记号 → 结构化实体引用（u41；旧 `@<n>` 仍兼容）：存储 + 模型信封都带
+                    const taskMentions = parseMentions(parsed.text, await mentionTargetsOf());
+                    // 统一引用（u93）：正文里的全部引用记号（含 `/skill:`）→ item.data.refs + 信封 chat[].refs
+                    const refs = parseChatRefs(input.text, await refTargetsOf(input.chatId, parsed.skills));
+                    // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
+                    // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
+                    const attachments =
+                        input.attachments === undefined
+                            ? []
+                            : parseAttachmentRefs(input.attachments, 'chat.send.attachments');
+                    if (parsed.text === '' && attachments.length === 0 && parsed.skills.length === 0) {
+                        throw new Error('text or attachments required');
+                    }
+                    // 挂载技能：失败要说出来（不静默丢掉用户要用的技能；挂上后正文随下一步 vars 增量去模型）
+                    // u93：技能挂载从统一 refs（type=skill）触发，不再单独扫 parsed.skills
+                    for (const ref of refs) {
+                        if (ref.type !== 'skill') continue;
+                        const mounted = actor.mounts.mount(`skill:${ref.id}`);
+                        if (!mounted.ok)
+                            throw new Error(`挂载技能失败：${ref.id} —— ${mounted.reason ?? '未知原因'}`, {
+                                cause: { code: 'chat/skill-mount-failed' },
+                            });
+                    }
+                    // 受理即返：不等收件人把这一轮跑完（awaitRecipients:false）；投递失败照旧广播 error
+                    const item = await actor.say({
+                        text: parsed.text,
+                        author,
+                        attachments,
+                        ...(parsed.skills.length === 0 ? {} : { skills: parsed.skills }),
+                        ...(taskMentions.length === 0 ? {} : { mentions: taskMentions }),
+                        ...(refs.length === 0 ? {} : { refs }),
+                        awaitRecipients: false,
+                        onDeliveryError: (error: unknown) => {
+                            broadcast(input.chatId, {
+                                kind: 'error',
+                                message: error instanceof Error ? error.message : String(error),
+                            });
+                        },
+                    });
+                    return { ok: true, messageId: item.id };
+                },
+                cancel: async ({ input }) => {
+                    // `keepQueue` 已删（2026-11-28）：队列里没被处理的一律标 cancelled。
+                    (await requireBot(input.id)).cancel(input.botId === undefined ? {} : { botId: input.botId });
+                    return { ok: true };
+                },
+                sessions: async ({ input }) => {
+                    const actor = await requireBot(input.id);
+                    const sessions = await actor.sessionsInfo();
+                    // 缓存剩余时间（#240 调研 §6.2）：本房最近一条模型请求 + TTL 表与价目 → `stats.cache`
+                    const [last] = await store.reads.turnRequests({ chatId: input.id, limit: 1 });
+                    if (last === undefined) return { sessions };
+                    const now = Date.now();
+                    return {
+                        sessions: sessions.map((session) => {
+                            const rates = modelRatesOf(session.modelKey);
+                            return {
+                                ...session,
+                                stats: {
+                                    ...session.stats,
+                                    cache: cacheStateOf({
+                                        now,
+                                        lastRequestAt: last.at,
+                                        inputTokens: last.inputTokens,
+                                        cacheReadTokens: last.cacheReadTokens ?? 0,
+                                        ...(rates === undefined ? {} : { providerId: rates.providerId }),
+                                        ...(rates?.cost === undefined
+                                            ? {}
+                                            : {
+                                                  rates: {
+                                                      input: rates.cost.input,
+                                                      ...(rates.cost.cacheRead === undefined
+                                                          ? {}
+                                                          : { cacheRead: rates.cost.cacheRead }),
+                                                  },
+                                              }),
+                                    }),
+                                },
+                            };
+                        }),
+                    };
+                },
+                /** 会话消息原文（2026-12-20 u37）：按轮看模型实际读到的每条 message（原始 YAML / JSON） */
+                sessionMessages: async ({ input }) => store.reads.historyRawMessages(input),
+                /**
+                 * 找回被压缩掉的旧对话（只读）：按关键词 / 轮号 / seq 查 `agent_session_messages`，
+                 * **含 retired 行**。缺省查这个房间自己的 bot；一房多 bot 时显式传 `botId`。
+                 */
+                sessionHistory: async ({ input }) => {
+                    // 兼容薄壳（RFC v2 §13）：旧入参 + 旧返回形状，底下走 history.search 的
+                    // session 源（search_text + FTS，不再 LIKE 原始 JSON）。新代码请直接用 `api.history.*`。
+                    const actor = await requireBot(input.id);
+                    const botId =
+                        input.botId ?? (await actor.bot())?.id ?? (await actor.sessionsInfo())[0]?.botId;
+                    if (botId === undefined) {
+                        return { items: [], nextCursor: null, hasMore: false };
+                    }
+                    return store.reads.historySessionHistory({
+                        chatId: input.id,
+                        botId,
+                        ...(input.q === undefined ? {} : { q: input.q }),
+                        ...(input.turnFrom === undefined ? {} : { turnFrom: input.turnFrom }),
+                        ...(input.turnTo === undefined ? {} : { turnTo: input.turnTo }),
+                        ...(input.seqFrom === undefined ? {} : { seqFrom: input.seqFrom }),
+                        ...(input.seqTo === undefined ? {} : { seqTo: input.seqTo }),
+                        ...(input.limit === undefined ? {} : { limit: input.limit }),
+                        ...(input.includeRetired === undefined ? {} : { includeRetired: input.includeRetired }),
+                    });
+                },
+                nextRequest: async ({ input }) => {
+                    const actor = await requireBot(input.id);
+                    const draft = input.draft?.trim() ?? '';
+                    // 基线 = 当前上下文（已含上一轮回复，不含下一步增量 / 草稿）；next = 基线 + 下一步增量 + 草稿
+                    const baseline = await actor.nextRequestEstimate({ includeDelta: false });
+                    const estimate = await actor.nextRequestEstimate(draft === '' ? {} : { draftText: draft });
+                    const bot = await actor.bot();
+                    return nextRequestPreview({
+                        chatId: input.id,
+                        ...(bot === undefined ? {} : { botId: bot.id }),
+                        estimate,
+                        baseline,
+                    });
+                },
+                /**
+                 * **受理即返**：只发一条「要开始压缩了」的普通消息把 bot 叫醒，不跑压缩。
+                 *
+                 * 压缩本身是 bot 接下来那一轮里调 compress 工具完成的（摘要它自己写），
+                 * 进展看会话里的消息与结论卡 —— 没有进度事件、没有取消（状态机已随
+                 * 压缩 bot 化拆除，##58）。失败走 `error` 广播，跟发消息那条路一样。
+                 */
+                compact: async ({ input }) => {
+                    const actor = await requireBot(input.id);
+                    // 受理 op：先登记再压 —— summarize=false 是同步先压，onCompact 就在本次调用里完成
+                    const opId = `compact:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+                    ops.start({ opId, kind: 'chat.compact', scope: `chat:${input.id}` });
+                    // 面板上的「保留最近几轮 / 是否摘要」是真参数，不传 = 房间缺省
+                    const { requestId } = await actor
+                        .compact(input.botId, {
+                            ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
+                            ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
+                            ...(input.reset === true ? { reset: true } : {}),
+                        })
+                        .catch((error: unknown) => {
+                            // bot 不在房间里：让用户看得见，不能静默
+                            const message = error instanceof Error ? error.message : String(error);
+                            settleOp(opId, { state: 'failed', error: message });
+                            broadcast(input.id, { kind: 'error', message });
+                            return { requestId: '' };
+                        });
+                    if (requestId === '') {
+                        settleOp(opId, { state: 'failed', error: '压缩请求没有受理（见房间报错）' });
+                    } else if (input.summarize !== true && ops.get(opId)?.state === 'pending') {
+                        // 同步路径（不摘要 / 清零）：压成了在 onCompact 已结算；还 pending = 没得压 / 清零
+                        settleOp(opId, {
+                            state: 'done',
+                            result: {
+                                dropped: 0,
+                                note: input.reset === true ? '上下文已清零' : '没有可压缩的内容',
+                            },
+                        });
+                    }
+                    return { requestId, opId };
+                },
+                compactEstimate: async ({ input }) => {
+                    // 只读：给面板画「不压缩 vs 当前压缩选项」的对比预测（不单独拆摘要成本），不产生任何状态
+                    return (await requireBot(input.id)).compactEstimate(input.botId, {
+                        ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
+                        ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
+                    });
+                },
+                bots: async () => {
+                    // 带上 domainType：界面拿它做「按类型」的展示（模型 chip 的标题等）。
+                    // 身份表本身不含它（那是 `bots` 行的字段，不是化身的字段）。
+                    const rows = new Map((await store.listBots()).map((row) => [row.id, row] as const));
+                    return (await botIdentitiesOf(store)).map((bot) => {
+                        const row = rows.get(bot.id);
+                        return {
+                            ...bot,
+                            type: row?.domainType ?? '',
+                            ...(row?.reasoningEffort === undefined ? {} : { reasoningEffort: row.reasoningEffort }),
+                        };
+                    });
+                },
+                /**
+                 * 每个席位一行状态：二级浮层（只要人动手的）与三级全量表**同一份**。
+                 *
+                 * 一行 = 房间 × 角色（成员由类型派生）。四态是**互斥单值**，优先级
+                 * running > asking > needs-attention > idle —— 在跑时哪怕上一轮是错的也不催你
+                 * （它自己会接着干）。
+                 *
+                 * 三路真源全部现成，这里**不另算一套**：在跑 = `runningBots()`、等回答 =
+                 * `pendingAskRequests()` 里带 owner 的那张、上一轮结局 = `turnOf()`（与侧栏红
+                 * 图标同源）。各算一份的话，「表格说出错、侧栏没事」那种对不上迟早出现。
+                 */
+                setModel: async ({ input }) => {
+                    const bot = (await store.listBots()).find((item) => item.id === input.botId);
+                    if (bot === undefined) throw new Error(`bot 不存在：${input.botId}`);
+                    // modelKey 不传 = 不动（只改 effort 时用）；null / 空串 = 清掉；字符串 = 设为该模型
+                    await store.setBotModel(input.botId, input.modelKey, input.reasoningEffort);
+                    // 生效：房间的成员身份表重算（session 的 modelKey 是构造时快照 ——
+                    // refreshIdentities 会把它换掉，下一轮就用新模型）
+                    const chatId = bot.domainId;
+                    if (chatId !== undefined) await bots.get(chatId)?.refreshIdentities();
+                    return { ok: true, botId: input.botId, modelKey: input.modelKey };
+                },
+                botRows: async () => {
+                    // 身份表直接从 `bots` 行现算（2026-12-09 起没有出生模板了）
+                    const identities = new Map((await botIdentitiesOf(store)).map((bot) => [bot.id, bot] as const));
+                    const instances = await store.listBots();
+                    const roleOf = (botId: string) => identities.get(botId);
+                    /*
+                     * 三级全量表要**全部房间**（2026-12-08 懒建）：
+                     * 以前遍历 `bots.values()`，而现在 `chats` 只装已激活的 ——
+                     * 照旧写法，没打开的房间里那些「上轮出错」的席位就再也不出现在表里。
+                     *
+                     * 内存态（在跑 / 待答 / 排队）只对**已激活**的房间取：
+                     *  · 在跑：没有库侧真源（见 `chat.list` 的注释），未激活 ⇒ 不可能在跑；
+                     *  · 待答 / 排队：**库里有**（`asks` / `deliveries`），所以走库查覆盖全部房间。
+                     */
+                    const queuedAll = await store.queuedByChat();
+                    const rows: BotRow[] = [];
+                    for (const spec of await store.listChats()) {
+                        const hot = bots.get(spec.id);
+                        // 一个快照拿全（2026-12-12，u262）：在跑 / 排队 都从它推，不再各问一个方法
+                        const snapshots = (await hot?.snapshots()) ?? [];
+                        const running = new Set(
+                            snapshots.filter((snapshot) => snapshot.running).map((snapshot) => snapshot.botId),
+                        );
+                        /*
+                         * 提问的 `owner` 才是「谁在等回答」；老数据 / 非成员发起的归不到人，不进表。
+                         *
+                         * 库侧只有题干（`pendingAsksByChat`），没有 owner —— 所以 owner 仍从
+                         * 已激活的 actor 取；未激活的房间给不出 owner 就**不进表**（与老口径一致：
+                         * 归不到人的不进表）。这是有意的取舍：宁可少一行，也不凭空造一个 owner。
+                         */
+                        const asking = new Map<string, AskRequest>();
+                        for (const request of hot?.pendingAskRequests() ?? []) {
+                            if (request.owner !== undefined && !asking.has(request.owner)) {
+                                asking.set(request.owner, request);
+                            }
+                        }
+                        /*
+                         * 排队数：**按 bot 的细粒度只能问 actor**（`queuedByBot`）；未激活的房间
+                         * 退到库侧的「这个房间一共几条」（`queuedAll`）—— 页面至少要能看见
+                         * 「这房间有活在排队」，不能让「没打开过」等于「没排队」。
+                         */
+                        const queued = new Map(
+                            snapshots
+                                .filter((snapshot) => snapshot.queued > 0)
+                                .map((snapshot) => [snapshot.botId, snapshot.queued]),
+                        );
+                        /* 候选成员 = 房间成员（一房一 bot） */
+                        const candidates: { botId: string; stepName: string }[] = [{ botId: spec.botId, stepName: '' }];
+                        for (const candidate of candidates) {
+                            const role = roleOf(candidate.botId);
+                            const instance = instances.find((bot) => bot.id === candidate.botId);
+                            const modelKey = instance?.modelKey ?? role?.modelKey;
+                            const turn = await turnOf(spec.id, candidate.botId);
+                            const ask = asking.get(candidate.botId);
+                            // 唯一派生点（`protocol/bot-phase.ts`）：running > asking >
+                            // needs-attention > idle。别在这里再写一遍优先级 —— 之前就是
+                            // 这里一条 if 链、`chat.list` 另一条，两边慢慢走散。
+                            const state: BotPhase = botPhaseOf({
+                                running: running.has(candidate.botId),
+                                asking: ask !== undefined,
+                                outcome: turn?.outcome,
+                            });
+                            /*
+                             * 排队数：先问 actor（**按 bot** 的细粒度，只有激活的房间才给得出）。
+                             *
+                             * 未激活的房间退到库侧的「这房间一共几条」—— 但那份数**分不出是谁**
+                             * （`deliveries` 里明明有 bot_id，这里没按 bot 分组，为的是省一次查询）。
+                             * 所以只挂在**第一个席位**上：每个席位都挂一遍会把同一个房间的总数
+                             * 重复显示成 N 份，比不显示更误导。至少「这房间有活在排队」看得见。
+                             */
+                            const waiting =
+                                queued.get(candidate.botId) ??
+                                (hot === undefined && candidate === candidates[0] ? (queuedAll[spec.id] ?? 0) : 0);
+                            rows.push({
+                                chatId: spec.id,
+                                chatTitle: chatTitleOf(spec),
+                                chatType: spec.type === 'project' ? 'project' : 'task',
+                                botId: candidate.botId,
+                                botName:
+                                    candidate.stepName !== '' ? candidate.stepName : (role?.name ?? candidate.botId),
+                                botColor: role?.color ?? '#8b8b8b',
+                                ...(typeof modelKey !== 'string' || modelKey.trim() === '' ? {} : { modelKey }),
+                                state,
+                                ...(turn === undefined
+                                    ? {}
+                                    : {
+                                          outcome: turn.outcome,
+                                          ...(turn.message === undefined ? {} : { outcomeMessage: turn.message }),
+                                          lastTurnAt: turn.at,
+                                      }),
+                                ...(ask === undefined
+                                    ? {}
+                                    : { askId: ask.askId, askTitle: ask.questions[0]?.question ?? '' }),
+                                ...(waiting === 0 ? {} : { queued: waiting }),
+                            });
+                        }
+                    }
+                    return { rows };
+                },
+                /**
+                 * 批量「继续」：给选中的 (房间, 席位) 各发一条「继续」（已在跑的跳过）。
+                 *
+                 * 这是**派活**不是重启进程 —— bot 没有 start/stop 状态机，它只是房间成员；
+                 * 「接着干」就是再给它一句话。所以走 `say` 的 recipients 定向，不新造一条
+                 * 控制面（否则「继续」和「发消息」会成为两套语义）。
+                 *
+                 * 同一房间选中的多个席位合成**一条**消息：时间线上只出现一次「继续」，
+                 * 各自的上下文各自接着跑。
+                 */
+                retry: async ({ input }) => {
+                    const started: Array<{ botId: string }> = [];
+                    const skipped: Array<{ botId: string; reason: string }> = [];
+                    for (const { botId } of input.targets) {
+                        // 2026-12-16（#11）：bot id 与领域 id 脱钩 —— 先由 bot 行反查它属于哪个房
+                        const chatId = (await store.listBots()).find((item) => item.id === botId)?.domainId;
+                        const actor = chatId === undefined ? undefined : await chatOf(chatId);
+                        if (actor === undefined || chatId === undefined) {
+                            skipped.push({ botId, reason: 'bot 不存在' });
+                            continue;
+                        }
+                        if ((await actor.runningBots()).includes(botId)) {
+                            skipped.push({ botId, reason: '正在跑' });
+                            continue;
+                        }
+                        started.push({ botId });
+                        void actor
+                            .say({ text: RETRY_TEXT, author: HUMAN, recipients: [botId] })
+                            .catch((error: unknown) => {
+                                broadcast(chatId, {
+                                    kind: 'error',
+                                    message: error instanceof Error ? error.message : String(error),
+                                });
+                            });
+                    }
+                    return { started, skipped };
+                },
+            },
+            asks: {
+                list: async ({ input }) => {
+                    const actor = await requireBot(input.id);
+                    return { asks: actor.pendingAskRequests(), answered: actor.answeredAskRequests() };
+                },
+                answer: async ({ input }) => {
+                    const actor = await requireBot(input.id);
+                    const outcome = actor.answerAsk(input.askId, input.answer as AskAnswer);
+                    if (outcome.ok) return { ok: true };
+                    throw new Error(outcome.code === 'bad-answer' ? outcome.reason : 'no such pending ask');
+                },
+                cancel: async ({ input }) => {
+                    const actor = await requireBot(input.id);
+                    if (!actor.cancelAsk(input.askId, '提问已被撤回')) throw new Error('no such pending ask');
+                    return { ok: true, pending: actor.pendingAsks() };
+                },
+            },
+            drafts: {
+                list: async ({ input }) => ({ drafts: await store.listDrafts(input.owner) }),
+                put: async ({ input }) => {
+                    if (tooLargeDraft(input.value)) throw new Error('draft too large (max 256KB)');
+                    return { updatedAt: (await store.putDraft(input.owner, input.field, input.value))?.updatedAt ?? 0 };
+                },
+                remove: async ({ input }) => {
+                    await store.deleteDraft(input.owner, input.field);
+                    return { ok: true };
+                },
+            },
+            journal: {
+                list: async ({ input }) => ({ entries: await store.journalOf(input.id, input.limit ?? 50) }),
+            },
+            /**
+             * 模型目录（选模型器 / 新建房间的缺省值）。
+             *
+             * 真源是 `model.yaml`（`@diy-agent/model-catalog`），**不经过界面里的表**：界面原来自带
+             * 一份 `PROVIDERS`（端点 / 价目 / 上下文窗口），与真配置各自演进 —— 「界面上能选、
+             * 服务端发不出去」就是这么来的。回包永不含 key 值（账号只有名字与填没填）。
+             */
+            /**
+             * 压缩的**运行配置**（系统设置 → 压缩 页）。两个旋钮：
+             *   · `triggerTokens` —— 自动压缩的触发线（token）；null = 按模型窗口推算
+             *     （2026-12-09 用户：默认线几十万，设小值才能测自动压缩）；
+             *   · `keepTurns` —— 压缩后保留的最近轮数（默认 0 = 压到头、一条不留）；
+             *     **自动与手工都按它压**（2026-12-16 用户：可调保留轮次 + 两条路同一算法）。
+             * 落到 `<home>/compact.json`：**重启仍生效**；`null` = 复位缺省。
+             */
+            compact: {
+                get: async () => ({
+                    triggerTokens: config.compact.triggerTokens ?? null,
+                    keepTurns: config.compact.keepTurns,
+                }),
+                save: async ({ input }) => {
+                    const triggerIn = input.triggerTokens;
+                    const keepIn = input.keepTurns;
+                    // undefined = 不改这一项；null = 复位到缺省（trigger 按窗口推算 / keepTurns 0）
+                    let triggerTokens = config.compact.triggerTokens;
+                    let keepTurns = config.compact.keepTurns;
+                    if (triggerIn !== undefined) {
+                        const next = triggerIn === null ? undefined : Math.floor(triggerIn);
+                        if (next !== undefined && !(Number.isFinite(next) && next > 0)) {
+                            throw new Error('触发线要是正整数（或 null = 恢复缺省）', {
+                                cause: { code: 'compact/bad-trigger-tokens' },
+                            });
+                        }
+                        triggerTokens = next;
+                    }
+                    if (keepIn !== undefined) {
+                        const next = keepIn === null ? DEFAULT_BUDGET.keepTurns : Math.floor(keepIn);
+                        if (!(Number.isFinite(next) && next >= 0)) {
+                            throw new Error('默认保留轮次要是非负整数（或 null = 恢复缺省 0）', {
+                                cause: { code: 'compact/bad-keep-turns' },
+                            });
+                        }
+                        keepTurns = next;
+                    }
+                    const file = join(config.home, 'compact.json');
+                    const body = {
+                        ...(triggerTokens === undefined ? {} : { triggerTokens }),
+                        keepTurns,
+                    };
+                    await writeFile(file, `${JSON.stringify(body, null, 2)}\n`, 'utf8');
+                    // **就地改** config.compact（不是换新对象）：deps.budget 拿的是它的引用，
+                    // 换对象会让已经起来的房间继续读旧值（改了设置要「下一次压缩就生效」）。
+                    config.compact.keepTurns = keepTurns;
+                    config.compact.triggerTokens = triggerTokens;
+                    return { triggerTokens: config.compact.triggerTokens ?? null, keepTurns: config.compact.keepTurns };
+                },
+            },
+            /**
+             * 工作流 + 工作规范（全局配置 `<home>/flow/`）：列 / 存删规范 / 存 flow / 归档 / 源码 / 审批挡。
+             * 写盘之后同步进程内配置（房间无需重建）。
+             */
+            flows: {
+                list: async () => flowsConfig,
+                saveSpec: async ({ input }) => {
+                    const { spec, catalog } = await saveWorkSpec(config.home, {
+                        ...(input.id === undefined ? {} : { id: input.id }),
+                        name: input.name,
+                        flows: input.flows,
+                    });
+                    flowsConfig = catalog;
+                    return { ...catalog, spec };
+                },
+                removeSpec: async ({ input }) => {
+                    const projects = await store.listProjects();
+                    const inUse = projects.filter((project) => (project.workSpecId ?? null) === input.id);
+                    if (inUse.length > 0) {
+                        throw new Error(
+                            `工作规范 ${input.id} 还被项目引用：${inUse.map((p) => p.name).join('、')}——先改这些项目的工作规范`,
+                            { cause: { code: 'flows/in-use' } },
+                        );
+                    }
+                    flowsConfig = await removeWorkSpec(config.home, input.id);
+                    return flowsConfig;
+                },
+                resetSpec: async ({ input }) => {
+                    flowsConfig = await resetWorkSpec(config.home, input.id);
+                    return flowsConfig;
+                },
+                saveFlow: async ({ input }) => {
+                    const { flow, catalog } = await saveFlow(config.home, {
+                        ...(input.id === undefined ? {} : { id: input.id }),
+                        name: input.name,
+                        steps: input.steps,
+                    });
+                    flowsConfig = catalog;
+                    // 批 24：模板改版 —— 仅「当前阶段已不在新模板里」的在办批转待评估（阶段仍在的保留游标）
+                    await reassessBatchesOfFlow(flow.id);
+                    flowLoopSupervisor?.trigger({ kind: 'template', detail: flow.id });
+                    return { ...catalog, flow };
+                },
+                archiveFlow: async ({ input }) => {
+                    flowsConfig = await archiveFlow(config.home, input.id);
+                    flowLoopSupervisor?.trigger({ kind: 'template', detail: input.id });
+                    return flowsConfig;
+                },
+                unarchiveFlow: async ({ input }) => {
+                    flowsConfig = await unarchiveFlow(config.home, input.id);
+                    flowLoopSupervisor?.trigger({ kind: 'template', detail: input.id });
+                    return flowsConfig;
+                },
+                resetFlow: async ({ input }) => {
+                    const catalog = await resetFlow(config.home, input.id);
+                    flowsConfig = catalog;
+                    await reassessBatchesOfFlow(input.id);
+                    flowLoopSupervisor?.trigger({ kind: 'template', detail: input.id });
+                    return flowsConfig;
+                },
+                /**
+                 * 源码视图：`<home>/flow/` 实际文件 + 运行数据（SQLite，不在文件里）：
+                 * 全局审批挡（生效值）/ 任务选流与审批挡覆写 / 批当前阶段 / 执行事件（work_flow_events）。
+                 */
+                source: async () => {
+                    const files = await readFlowSource(config.home);
+                    const chats = await store.listChats();
+                    const tasks: Array<Record<string, unknown>> = [];
+                    const batches: Array<Record<string, unknown>> = [];
+                    const events: FlowEventRecord[] = [];
+                    for (const chat of chats) {
+                        if (chat.type !== 'task') continue;
+                        const flowId = typeof chat.data['flowId'] === 'string' ? chat.data['flowId'] : null;
+                        const approvalMode =
+                            typeof chat.data['approvalMode'] === 'string' ? chat.data['approvalMode'] : null;
+                        if (flowId !== null || approvalMode !== null) {
+                            tasks.push({
+                                taskId: chat.id,
+                                title: String(chat.data['title'] ?? chat.id),
+                                flowId,
+                                approvalMode,
+                            });
+                        }
+                        for (const batch of await store.listBatches(chat.id)) {
+                            if (batch.flow === null) continue;
+                            batches.push({
+                                taskId: chat.id,
+                                batchId: batch.id,
+                                current: batch.flow.current,
+                                ...(batch.flow.exempt === true ? { exempt: true } : {}),
+                                ...(batch.status === 'closed' ? { closed: true } : {}),
+                            });
+                        }
+                        events.push(...(await store.listFlowEvents(chat.id)));
+                    }
+                    events.sort((a, b) => a.at - b.at);
+                    const EVENT_LIMIT = 500;
+                    const kept = events.slice(-EVENT_LIMIT);
+                    return {
+                        files: [
+                            ...files,
+                            {
+                                path: 'runtime/settings.json',
+                                content: JSON.stringify({ approvalMode: flowSettings.approvalMode }, null, 2),
+                            },
+                            { path: 'runtime/task-flows.json', content: JSON.stringify({ tasks, batches }, null, 2) },
+                            {
+                                path: 'runtime/flow-events.json',
+                                content: JSON.stringify(
+                                    {
+                                        total: events.length,
+                                        ...(events.length > kept.length
+                                            ? { truncated: events.length - kept.length }
+                                            : {}),
+                                        events: kept,
+                                    },
+                                    null,
+                                    2,
+                                ),
+                            },
+                        ],
+                    };
+                },
+                settings: async () => flowSettings,
+                saveSettings: async ({ input }) => {
+                    flowSettings = await saveFlowSettings(config.home, { approvalMode: input.approvalMode });
+                    // 审批挡切换不产生执行事件 → 提醒 flow-loop 扫一次
+                    flowLoopSupervisor?.trigger({ kind: 'approval' });
+                    return flowSettings;
+                },
+            },
+            models: {
+                // 配置页的「拉取最新目录」按钮：拉完回整页配置 + 这次的结果，界面一次刷新到位
+                refreshSnapshot: async () => ({
+                    ...modelConfigView(),
+                    refresh: await pullModelsSnapshot(config.home, SOURCE_URL),
+                    snapshotAge: runtimeSnapshotAge(config.home),
+                }),
+                // `configured` / `snapshotMissing` 不是兼容字段，是**状态**：没有 model.yaml 的
+                // 实例是一个明确形态（模型面不可用），界面顶部据此挂横幅 —— 不靠「目录恰好是空的」去猜。
+                // opencode-go 套餐限额（rolling / weekly / monthly）：只读 GET /inference/go/v1/usage，
+                // 按账号缓存 60s；401/403 / 网络错按账号降级（带 error，不抛）
+                goUsage: ({ input }) => goUsage.snapshot(input.refresh === true ? { refresh: true } : {}),
+                list: async () => {
+                    const visionModelKey = readVisionModel(config.home) ?? undefined;
+                    return {
+                        providers: modelProviders(),
+                        defaultModelKey: defaultModelKeyOf(),
+                        ...(visionModelKey === undefined ? {} : { visionModelKey }),
+                        configured: existsSync(config.modelConfigPath), // sync-io-ok: 模型配置状态自报，只判文件存在与否；与启动期 modelConfigHint 同源
+                        modelConfigPath: config.modelConfigPath,
+                        snapshotMissing: !snapshotAvailable(config.home), // sync-io-ok: 同上，用户文件或包内快照任一在
+                    };
+                },
+                // ── 配置页（写侧）──────────────────────────────────────────
+                //
+                // 每个写方法都回一整页新快照：界面不必自己拼第二份状态，也就不会出现
+                // 「服务端已经改了、界面上还是老的」这种最难解释的情形。
+                config: async () => modelConfigView(),
+                saveProvider: async ({ input }) => {
+                    const args = argsOf(input);
+                    const kind = args['kind'];
+                    if (kind !== undefined && kind !== 'std' && kind !== 'custom') {
+                        throw new Error('kind 只能是 std / custom');
+                    }
+                    writeProvider(config.home, {
+                        providerId: textArg(args, 'providerId'),
+                        ...(kind === undefined ? {} : { kind }),
+                        ...(args['spec'] === undefined
+                            ? {}
+                            : { spec: args['spec'] as { id?: string; npm?: string; api?: string } }),
+                        ...(args['models'] === undefined ? {} : { models: args['models'] as Record<string, never> }),
+                        ...(args['filter'] === undefined
+                            ? {}
+                            : {
+                                  filter: args['filter'] as {
+                                      include?: readonly string[] | null;
+                                      exclude?: readonly string[] | null;
+                                  },
+                              }),
+                    });
+                    return modelConfigView();
+                },
+                removeProvider: async ({ input }) => {
+                    dropProvider(config.home, textArg(argsOf(input), 'providerId'));
+                    return modelConfigView();
+                },
+                saveAccount: async ({ input }) => {
+                    const args = argsOf(input);
+                    const kind = args['kind'];
+                    if (kind !== undefined && kind !== 'std' && kind !== 'custom') {
+                        throw new Error('kind 只能是 std / custom');
+                    }
+                    const saved = writeAccount(config.home, {
+                        providerId: textArg(args, 'providerId'),
+                        name: textArg(args, 'name'),
+                        value: textArg(args, 'value'),
+                        ...(kind === undefined ? {} : { kind }),
+                    });
+                    // 只有长度：key 值到此为止（catalog 的硬边界，这里不越）
+                    return {
+                        config: modelConfigView(),
+                        saved: { providerId: saved.providerId, name: saved.name, chars: saved.chars },
+                    };
+                },
+                renameAccount: async ({ input }) => {
+                    const args = argsOf(input);
+                    relabelAccount(
+                        config.home,
+                        textArg(args, 'providerId'),
+                        textArg(args, 'from'),
+                        textArg(args, 'to'),
+                    );
+                    return modelConfigView();
+                },
+                removeAccount: async ({ input }) => {
+                    const args = argsOf(input);
+                    dropAccount(config.home, textArg(args, 'providerId'), textArg(args, 'name'));
+                    return modelConfigView();
+                },
+                saveDefaultModel: async ({ input }) => {
+                    const modelKey = argsOf(input)['modelKey'];
+                    if (modelKey !== null && typeof modelKey !== 'string') {
+                        throw new Error('modelKey 必须是字符串或 null');
+                    }
+                    writeDefaultModel(config.home, modelKey);
+                    return modelConfigView();
+                },
+                saveVisionModel: async ({ input }) => {
+                    const modelKey = argsOf(input)['modelKey'];
+                    if (modelKey !== null && typeof modelKey !== 'string') {
+                        throw new Error('modelKey 必须是字符串或 null');
+                    }
+                    if (modelKey !== null && !acceptsImagesOf(modelKey)) {
+                        throw new Error(`视觉模型必须支持 image 输入：${modelKey}`);
+                    }
+                    writeVisionModel(config.home, modelKey);
+                    return modelConfigView();
+                },
+            },
+            /**
+             * 任务的**WorkItem账本树**（只读）。writer 只有 agent 的 `workitem_*` 工具，
+             * 界面是旁观者的窗口 —— 想改就在聊天里说。推导在 `workItemBoard`（同一份纯函数）。
+             */
+            /**
+             * 工作流（2026-12-01）：从目标启动一次运行 / 查实例 / 看当前位置。
+             *
+             * 只有启动是人点的；推进由 `turn.end` 自动触发（见 `botOf` 的 emit）。
+             */
+            skills: {
+                /**
+                 * 技能清单（给 `+` 菜单与 `/skill:<名>` 补全）
+                 *
+                 * 按**房间的 cwd** 取，不是进程目录：三源里的项目那层跟任务目录走。
+                 */
+                list: async ({ input }) => {
+                    // 查库而不是查内存里的 actor 表：房间可能是懒建的（没被激活就没有 actor），
+                    // 与 `cwdOf` 的 botData 同一判据
+                    const spec =
+                        input.chatId === undefined
+                            ? undefined
+                            : (await store.listChats()).find((chat) => chat.id === input.chatId);
+                    const cwd = spec === undefined ? config.workDir : ((await cwdOf(spec)) ?? config.workDir);
+                    if (input.chatId !== undefined) watchSkillsForChat(input.chatId, cwd);
+                    return skillsOfCwd(cwd);
+                },
+                /**
+                 * 单条技能正文（输入框 skill chip 悬停卡片用）：按需读 SKILL.md，
+                 * 与消息历史 SkillInlineCitation 同一个卡片（打开目录 / 看源码）。
+                 */
+                read: async ({ input }) => {
+                    const spec =
+                        input.chatId === undefined
+                            ? undefined
+                            : (await store.listChats()).find((chat) => chat.id === input.chatId);
+                    const cwd = spec === undefined ? config.workDir : ((await cwdOf(spec)) ?? config.workDir);
+                    if (input.chatId !== undefined) watchSkillsForChat(input.chatId, cwd);
+                    const skill = skillsOfCwd(cwd, { all: true }).rows.find((row) => row.name === input.name);
+                    if (skill === undefined) throw new Error(`没有这个技能：${input.name}`);
+                    let raw: string | undefined;
+                    try {
+                        raw = await readFile(skill.path, 'utf8');
+                    } catch {
+                        /* 读不了：卡片只能看 desc / path */
+                    }
+                    const content = raw === undefined ? undefined : readBody(raw);
+                    return {
+                        name: skill.name,
+                        desc: skill.desc,
+                        source: skill.source,
+                        path: skill.path,
+                        ...(content === undefined ? {} : { content }),
+                        ...(raw === undefined ? {} : { raw }),
+                    };
+                },
+            },
+            workItems: {
+                /**
+                 * 一条WorkItem的**全貌**：WorkItem本身 + 挂在它上面的决策/其它日志。
+                 *
+                 * 为什么按需取而不是 list 一次给全（2026-11-27）：目标页首屏只要WorkItem层，
+                 * 决策只在点开某条时才看 —— 一次全给等于每 5 秒轮询几百条详情。
+                 */
+                get: async ({ input }) => {
+                    const board = await boardOf(input.id);
+                    const row = board.rows.find((item) => item.id === input.workItemId);
+                    if (row === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
+                    const sourceItems =
+                        row.sourceSeq === undefined
+                            ? await store.itemsByIds([row.source])
+                            : await store.itemsBySeqs([row.sourceSeq]);
+                    const quotes = sourceQuotesOf(sourceItems);
+                    const [withQuote] = withSourceQuotes({ ...board, rows: [row] }, quotes).rows;
+                    // 决策 / 其它日志：journal 上是 append-only 的，按 workitem 过滤就是这条WorkItem的决策清单
+                    const journal = (await store.journalOf(input.id, 400)).filter(
+                        (entry) => entry.workitemId === input.workItemId,
+                    );
+                    // 2026-12-09 一级账本：没有「子项」这回事了（子项文字已并进父条），
+                    // 这一项留成空数组给老前端兜底 —— 界面早就不画它了（tests/workItemBoardList 钉着）。
+                    return {
+                        need: withQuote ?? row,
+                        children: [] as Array<{ id: string; title: string; status: string; accept: string }>,
+                        decisions: journal.filter((entry) => entry.kind === 'decision'),
+                        notes: journal.filter((entry) => entry.kind !== 'decision'),
+                    };
+                },
+                /**
+                 * 产物清单（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图。
+                 *
+                 * 由宿主在落消息时**自动识别**（`recordArtifacts`，见 entity-runtime/artifacts.ts）：
+                 * 人说到的地址、agent 跑完 lab 打印的端口、写到 `docs/` 的文档路径都在里面。
+                 * 界面只读 —— 产物归属靠 `workitem_id`（当轮 doing 的那条WorkItem），人不需要手动搬。
+                 */
+                artifacts: async ({ input }) => {
+                    const rows = await store.listArtifacts(input.id, input.workItemId);
+                    return { rows };
+                },
+                /**
+                 * 一条WorkItem的**原始存储**：库里的那一行 + 挂它的 journal 事件。
+                 * 详情页的「源码」就是它 —— 不是视图投影（投影会补缺省值，看着像原文）。
+                 *
+                 * 2026-11-27：`steps`（挂在WorkItem下的步骤行）随 `kind = 'step'` 一起退役。
+                 */
+                list: async ({ input }) => {
+                    const board = await boardOf(input.id);
+                    // 「来自哪句话」要能当场核对：光有 message id，人还得自己点进去看是谁说的。
+                    // 所以这里把 source 解开成「发言人 + 原话」贴上（纯函数 `withSourceQuotes`），
+                    // 解不开的（消息已剪 / 老数据 / 非人类触发）就**不贴** —— 不知道比编一个强。
+                    // 来源优先按可靠行号（seq）取；老数据没有 seq 时退回 item id
+                    const seqs = board.rows
+                        .map((row) => row.sourceSeq)
+                        .filter((seq): seq is number => typeof seq === 'number');
+                    const ids = board.rows
+                        .filter((row) => row.sourceSeq === undefined)
+                        .map((row) => row.source)
+                        .filter((id) => id !== '');
+                    const items = [...(await store.itemsBySeqs(seqs)), ...(await store.itemsByIds(ids))];
+                    // 账本一眼要看的是「现在做哪一批」（2026-12-12）：批级内容（怎么做 / 统一的勾 /
+                    // 验收场景 / worktree）只在批上，`boardOf` 已经带回来了（不在这里再查一次）。
+                    return withSourceQuotes(board, sourceQuotesOf(items));
+                },
+                /**
+                 * 模型读到的 `workItems` 节原文。
+                 *
+                 * 与上下文注入**同一份代码**（`workItemsContextText()`）：界面若自己再拼一遍文本，
+                 * 两边迟早在溢出退化 / 哪些条目点名上分叉，而人看这一页恰恰是在核对
+                 * 「模型到底读到了什么」。
+                 */
+                text: async ({ input }) => {
+                    const task = await store.taskOf(input.id);
+                    return batchesContextText({
+                        workItems: await store.listWorkItems(input.id),
+                        batches: await store.listBatches(input.id),
+                        catalog: flowsConfig,
+                        taskFlowId: task?.flowId ?? null,
+                        flowEvents: await store.listFlowEvents(input.id),
+                        approvalMode: effectiveApprovalMode(task?.approvalMode ?? null, flowSettings),
+                    });
+                },
+                /**
+                 * **库里那几行**（2026-12-13 用户要「真数据，不要为 UI 拼的」）：
+                 * `work_items` 与 `work_batches` 的原始行，不补缺省、不做视图投影。
+                 *
+                 * 为什么和 `text` 分成两个方法：`text` 是**装配产物**（同一份事实算成
+                 * 模型读的 YAML），人核对时既想知道「库里到底存了什么」，也想看「模型读到什么」——
+                 * 两者混成一个面板，就会把投影当成原文。
+                 */
+                storage: async ({ input }) => {
+                    const task = (await store.taskOf(input.id)) ?? null;
+                    return {
+                        workItems: await store.listWorkItems(input.id),
+                        batches: await store.listBatches(input.id),
+                        task,
+                    };
+                },
+                /**
+                 * 人改WorkItem正文（2026-12-10 用户裁：「WorkItem变为可以人工修改」）。
+                 *
+                 * 为什么这条要开在人手上：WorkItem是**人的原话**，bot 只是执行者；人想改口径不该
+                 * 绕过去让 bot 代写（那样上下文里看到的是 bot 的翻译）。只动 `workitem` 一格，
+                 * todo 勾 / 状态 / 聚焦一概不碰。
+                 */
+                setWorkItem: async ({ input }) => {
+                    const current = await store.workItemOf(input.id, input.workItemId);
+                    if (current === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
+                    const workitem = input.workitem.trim();
+                    if (workitem === '') throw new Error('WorkItem正文不能为空（要删就取消这条）');
+                    // 只动 workitem 一格（plan / todos / 修改要求都不在 workitem 上了，2026-12-13 清了这些列）
+                    await store.saveWorkItem({
+                        taskId: input.id,
+                        id: current.id,
+                        workitem,
+                        status: current.status,
+                    });
+                    return { ok: true, workitem };
+                },
+                /**
+                 * **完成**（2026-12-10 用户裁：把「等你验收 / 关闭」合并成「完成 / 取消」两颗按钮）。
+                 *
+                 * 人的两个动作，二选一：
+                 * - `accept` = 完成：我验收了，收口；
+                 * - `close`  = 取消：不要了（关掉未完成的条目本来就是这个语义）。
+                 *
+                 * 逐条勾已经没了（todo 只有一个 bot 的勾），所以「完成」不再需要先勾什么 ——
+                 * 人看一眼觉得行就点。事件照发，模型下一轮看得见。
+                 */
+                accept: async ({ input }) => {
+                    await assertAcceptActor(input.id, input.actor);
+                    const current = await store.workItemOf(input.id, input.workItemId);
+                    if (current === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
+                    // 修改要求归批次（2026-12-13）：单条「完成」不再收修改要求 —— 修改要求只在批次卡上收
+                    await store.saveWorkItem({
+                        taskId: input.id,
+                        id: current.id,
+                        workitem: current.workitem,
+                        status: 'closed',
+                    });
+                    await announceWorkItemAction({
+                        taskId: input.id,
+                        text: `人点了「完成」：WorkItem「${briefWorkItem(current.workitem)}」验收通过`,
+                        kind: 'workitem',
+                        paths: ['workItems'],
+                    });
+                    return { ok: true, status: 'closed' };
+                },
+                /**
+                 * **整批收**（2026-12-12 用户裁）：同一批里 bot 全勾完、人还没验的，一次收掉。
+                 *
+                 * 判据复用 `workItemBoard().waiting`（与人点单条时看到的那一档完全一致），不另写一套 ——
+                 * 两套判据迟早会分叉，而这一页恰恰是人在核对「我说的一批到底指哪几条」。
+                 * 没做完 / 已关的原样留着，返回里点名 `skipped`：不静默只收一半。
+                 * 不接空串：未分批的条目彼此不相干，一起收等于把一堆活按「没分组」关掉。
+                 */
+                acceptBatch: async ({ input }) => {
+                    await assertAcceptActor(input.id, input.actor);
+                    // 收批走仓储层那一条（按**批号**收）：WorkItem / 修改要求 / flow 三闸过了才收；
+                    // 逐条验收仍走 `workItems.accept`，这里只是把「点 N 次」变成「点 1 次」。
+                    const result = await store.acceptBatch(input.id, input.batch, {
+                        catalog: flowsConfig,
+                        taskFlowId: await taskFlowIdOf(input.id),
+                    });
+                    await announceWorkItemAction({
+                        taskId: input.id,
+                        text: `人点了「验收」：批 ${input.batch} 收口（${result.closed.length} 条）`,
+                        kind: 'batch',
+                        paths: ['batches', 'workItems'],
+                    });
+                    return { ok: true, batch: await withFlowFor(input.id, result.batch), closed: result.closed };
+                },
+                /**
+                 * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
+                 *
+                 * 与 agent 的 `workitem_upsert` 分工：那边有「验收没全过不许关」的闸，这边**没有** ——
+                 * 人关掉一条没完成的条目，语义就是取消（用户原话：「关闭没有完成的任务本质应该
+                 * 就是取消了」），所以不另设 cancelled 状态。
+                 */
+                close: async ({ input }) => {
+                    const current = await store.workItemOf(input.id, input.workItemId);
+                    if (current === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
+                    const closed = input.closed !== false;
+                    await store.saveWorkItem({
+                        taskId: input.id,
+                        id: current.id,
+                        workitem: current.workitem,
+                        status: closed ? 'closed' : 'open',
+                    });
+                    await announceWorkItemAction({
+                        taskId: input.id,
+                        text: `人${closed ? '取消（关闭）' : '重开了'}WorkItem「${briefWorkItem(current.workitem)}」`,
+                        kind: 'workitem',
+                        paths: ['workItems'],
+                    });
+                    return { ok: true, status: closed ? 'closed' : 'open' };
+                },
+                /**
+                 * 人删掉一条WorkItem（2026-12-23 用户：WorkItem板加删除按钮）。
+                 *
+                 * 真删（从所在批移走 + 删行），与 `close` 只打 closed 标记留底不同；
+                 * 与 agent 的 `workitem_drop` 同一条路（引用单向：批次持有 workItems）。
+                 */
+                remove: async ({ input }) => {
+                    const current = await store.workItemOf(input.id, input.workItemId);
+                    if (current === undefined) {
+                        throw new Error(`没有这条WorkItem：${input.workItemId}`, {
+                            cause: { code: 'agent/workitem-not-found' },
+                        });
+                    }
+                    for (const batch of await store.listBatches(input.id)) {
+                        if (!batch.workItems.includes(current.id)) continue;
+                        await store.saveBatch({
+                            taskId: input.id,
+                            id: batch.id,
+                            workItems: batch.workItems.filter((item) => item !== current.id),
+                        });
+                    }
+                    await store.removeWorkItem(input.id, current.id);
+                    await announceWorkItemAction({
+                        taskId: input.id,
+                        text: `人删掉了WorkItem「${briefWorkItem(current.workitem)}」`,
+                        kind: 'workitem',
+                        paths: ['workItems'],
+                    });
+                    return { ok: true };
+                },
+            },
+            /**
+             * 批次 API（2026-12-16 u22）：查询 / 操作（prep 准备 / active 进行中 / closed 已收）。
+             * 查询 / 修改一次可操作同一批次的多个 item（workItems / todos 整列）。
+             */
+            batches: {
+                list: async ({ input }) => {
+                    const all = await withFlowList(input.id, await store.listBatches(input.id));
+                    return { batches: input.status === undefined ? all : all.filter((b) => b.status === input.status) };
+                },
+                get: async ({ input }) => {
+                    const batch = await store.batchOf(input.id, input.batch);
+                    if (batch === undefined)
+                        throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
+                    return { batch: await withFlowFor(input.id, batch) };
+                },
+                upsert: async ({ input }) => {
+                    const taskFlowId = await taskFlowIdOf(input.id);
+                    const flowDef =
+                        taskFlowId === null ? undefined : flowsConfig.flows.find((flow) => flow.id === taskFlowId);
+                    const batch = await store.saveBatch({
+                        taskId: input.id,
+                        ...(input.batch === undefined ? {} : { id: input.batch }),
+                        ...(input.title === undefined ? {} : { title: input.title }),
+                        // 批 24：新批的 flow 从第一阶段开始（任务已启用工作时）
+                        ...(input.batch === undefined && flowDef !== undefined
+                            ? { flow: { current: flowDef.steps[0]!.id } }
+                            : {}),
+                        ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
+                        ...(input.plan === undefined ? {} : { plan: input.plan }),
+                        ...(input.todos === undefined
+                            ? {}
+                            : {
+                                  todos: input.todos.map((todo, index) => ({
+                                      id: todo.id ?? `c${String(index + 1)}`,
+                                      text: todo.text,
+                                      done: todo.done === true,
+                                      note: todo.note ?? '',
+                                  })),
+                              }),
+                        ...(input.git === undefined ? {} : { git: input.git }),
+                    });
+                    return { ok: true, batch: await withFlowFor(input.id, batch) };
+                },
+                accept: async ({ input }) => {
+                    await assertAcceptActor(input.id, input.actor);
+                    const result = await store.acceptBatch(input.id, input.batch, {
+                        catalog: flowsConfig,
+                        taskFlowId: await taskFlowIdOf(input.id),
+                    });
+                    await announceWorkItemAction({
+                        taskId: input.id,
+                        text: `人点了「验收」：批 ${input.batch} 收口（${result.closed.length} 条）`,
+                        kind: 'batch',
+                        paths: ['batches', 'workItems'],
+                    });
+                    return { ok: true, batch: await withFlowFor(input.id, result.batch), closed: result.closed };
+                },
+                /** 推进当前阶段（批 24）：当前阶段做完 → 下一阶段（末阶段 → 走完 current=null） */
+                advance: async ({ input }) => ({
+                    ok: true,
+                    batch: await moveBatchFlowByActor(input.id, input.batch, 'advance', {}, input.actor),
+                }),
+                /** 跳过当前阶段（这步不做 → 下一阶段） */
+                skip: async ({ input }) => ({
+                    ok: true,
+                    batch: await moveBatchFlowByActor(input.id, input.batch, 'skip', {}, input.actor),
+                }),
+                /** 待评估 → 选一个阶段 */
+                assess: async ({ input }) => ({
+                    ok: true,
+                    batch: await moveBatchFlowByActor(input.id, input.batch, 'assess', { target: input.to }, input.actor),
+                }),
+                /** 批量评估：任务下全部待评估批一起选到同一阶段（to 缺省 = 当前流第一步） */
+                assessAll: async ({ input }) => {
+                    const taskFlowId = await taskFlowIdOf(input.id);
+                    const flowDef =
+                        taskFlowId === null ? undefined : flowsConfig.flows.find((flow) => flow.id === taskFlowId);
+                    if (flowDef === undefined) return { ok: true, batches: [] };
+                    const target = input.to ?? flowDef.steps[0]?.id;
+                    if (target === undefined) {
+                        throw new Error('任务的工作流没有阶段可评估', { cause: { code: 'agent/batch-no-flow' } });
+                    }
+                    if (!flowDef.steps.some((step) => step.id === target)) {
+                        throw new Error(
+                            `评估目标不是当前工作流的阶段：${target}（可选：${flowDef.steps.map((step) => step.id).join(' / ')}）`,
+                            { cause: { code: 'agent/batch-bad-stage' } },
+                        );
+                    }
+                    const list = await withFlowList(input.id, await store.listBatches(input.id));
+                    const pending = list.filter((item) => item.status !== 'closed' && item.flowView.assess);
+                    const batches = [];
+                    for (const item of pending) {
+                        batches.push(await moveBatchFlowByActor(input.id, item.id, 'assess', { target }, input.actor));
+                    }
+                    return { ok: true, batches };
+                },
+                /** 打回到某个更早的阶段（只能往回；记一条执行事件） */
+                reject: async ({ input }) => ({
+                    ok: true,
+                    batch: await moveBatchFlowByActor(
+                        input.id,
+                        input.batch,
+                        'reject',
+                        {
+                            target: input.to,
+                            ...(input.reason === undefined ? {} : { reason: input.reason }),
+                        },
+                        input.actor,
+                    ),
+                }),
+                /** 执行事件（work_flow_events）：只追加历史，按时间正序 */
+                events: async ({ input }) => ({ events: await store.listFlowEvents(input.id, input.batch) }),
+                /** 取消这批：未收的批都能取消 —— 只打 closed 标记，成员留在批上不动 */
+                close: async ({ input }) => {
+                    const current = await store.batchOf(input.id, input.batch);
+                    if (current === undefined)
+                        throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
+                    if (current.status === 'closed')
+                        throw new Error(`批 ${current.id} 已经收过了`, { cause: { code: 'agent/batch-closed' } });
+                    const batch = await store.saveBatch({
+                        taskId: input.id,
+                        id: current.id,
+                        closedAt: Date.now(),
+                        closedReason: 'cancel',
+                    });
+                    return { ok: true, batch: await withFlowFor(input.id, batch) };
+                },
+                /** 恢复取消的批（closed → 未关闭；成员原样还在批上）—— 只允许恢复「取消」的批（验收收口的不能恢复） */
+                restore: async ({ input }) => {
+                    const current = await store.batchOf(input.id, input.batch);
+                    if (current === undefined)
+                        throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
+                    if (current.status !== 'closed') {
+                        throw new Error(`批 ${current.id} 还没取消（只有取消的批可以恢复）`, {
+                            cause: { code: 'agent/batch-not-closed' },
+                        });
+                    }
+                    if (current.closedReason !== 'cancel') {
+                        // accept = 验收收口；null = 旧数据分不清，保守当已收口（迁移 144 会回填 accept）
+                        throw new Error(
+                            current.closedReason === 'accept'
+                                ? `批 ${current.id} 已经验收收口了，不能恢复（只有取消的批可以恢复）`
+                                : `批 ${current.id} 是旧的已收批（没有取消记录，按已收口处理），不能恢复`,
+                            { cause: { code: current.closedReason === 'accept' ? 'agent/batch-accepted' : 'agent/batch-close-unknown' } },
+                        );
+                    }
+                    const batch = await store.saveBatch({
+                        taskId: input.id,
+                        id: current.id,
+                        closedAt: null,
+                        closedReason: null,
+                    });
+                    return { ok: true, batch: await withFlowFor(input.id, batch) };
+                },
+                annotate: async ({ input }) => ({
+                    ok: true,
+                    batch: await withFlowFor(input.id, await store.annotateBatchNote(input.id, input.text, input.batch)),
+                }),
+                resolveNote: async ({ input }) => ({
+                    ok: true,
+                    batch: await withFlowFor(input.id, await store.resolveBatchNote(input.id, input.noteId, input.batch)),
+                }),
+                /** 人删掉一条修改要求（作废）：删掉后不再挡验收 */
+                removeNote: async ({ input }) => ({
+                    ok: true,
+                    batch: await withFlowFor(input.id, await store.removeBatchNote(input.id, input.noteId, input.batch)),
+                }),
+            },
+            links: {
+                list: async ({ input }) => {
+                    const links = await store.linksOf(input.id);
+                    const out = [];
+                    for (const link of links.out) {
+                        out.push({ id: link.to, kind: link.kind, ...(await labelOf(link.to)) });
+                    }
+                    const incoming = [];
+                    for (const link of links.in) {
+                        incoming.push({ id: link.from, kind: link.kind, ...(await labelOf(link.from)) });
+                    }
+                    return { out, in: incoming };
+                },
+                add: async ({ input }) => {
+                    await store.link(input.id, input.to, input.kind ?? 'related');
+                    return { ok: true };
+                },
+                remove: async ({ input }) => ({ removed: await store.unlink(input.id, input.to, input.kind) }),
+            },
+            /**
+             * run 表的**只读投影** + 停一个。
+             *
+             * 与 agent 的 `job list` / `job kill` 同一份账本、同一套语义（`visible` 在这里是
+             * 全部：一个实例一张表，界面看的就是这张表）。时长按**现在**算 —— 界面上那个
+             * 秒表要跳，不能等下一次 `job status` 回来才知道过去了多久。
+             */
+            /**
+             * 附件：字节进（粘贴 / 拖拽 → blobs）/ 字节出（界面显示缩略图）。
+             *
+             * blobs 根与 chat 的附件读法**同一个约定**（`<home>/blobs`，见 entity-runtime 的
+             * `defaultAttachmentReader`）—— 上传落一份、模型侧读同一份，不复制真相。
+             */
+            attachment: {
+                put: async ({ input }) => {
+                    const bytes = Buffer.from(input.base64, 'base64');
+                    if (bytes.byteLength === 0) throw new Error('附件内容为空');
+                    return blobs().putBytes({
+                        bytes,
+                        source: input.source ?? 'paste',
+                        ...(input.name === undefined ? {} : { name: input.name }),
+                        ...(input.mime === undefined ? {} : { mime: input.mime }),
+                    });
+                },
+                get: async ({ input }) => {
+                    const ref = parseAttachmentRef(input.ref, 'attachment.get');
+                    const bytes = ref.type === 'stored' ? await blobs().read(ref) : await readFile(ref.path);
+                    return { base64: Buffer.from(bytes).toString('base64'), mime: ref.mime };
+                },
+            },
+            /**
+             * 前端遥测（2026-12-23）：浏览器侧上报的 DOM 干扰事件。
+             * 落两处：OTel 日志（结构化字段）+ /metrics counter（按 attribution 分外部干扰 / app 错误）。
+             */
+            telemetry: {
+                domIncident: async ({ input }) => {
+                    log.warn(input.attribution === 'app_error' ? '前端渲染错误' : '前端 DOM 干扰事件', {
+                        signature: input.signature,
+                        attribution: input.attribution,
+                        source: input.source,
+                        severity: input.severity,
+                        ...(input.occurrences === undefined ? {} : { occurrences: input.occurrences }),
+                        ...(input.message === undefined ? {} : { message: input.message }),
+                        ...(input.stack === undefined ? {} : { stack: input.stack }),
+                        ...(input.componentStack === undefined ? {} : { componentStack: input.componentStack }),
+                        ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+                    });
+                    recordCounter('diy_client_dom_incidents_total', [
+                        input.attribution,
+                        input.source,
+                        input.severity,
+                    ]);
+                    return { ok: true };
+                },
+            },
+            /**
+             * 故障注入 RPC（2026-12-21 用户：prod 也可用 —— 注入器由 `createDiyApp` 缺省装配，
+             * 界面也不再按 `import.meta.env.DEV` 门控）。
+             */
+            dev: {
+                state: async () => {
+                    const base = devChaosOrThrow().state();
+                    const ctx = contextChaos?.state();
+                    if (ctx === undefined) return base;
+                    const last =
+                        ctx.last !== undefined && (base.last === undefined || ctx.last.at > base.last.at)
+                            ? { at: ctx.last.at, fault: ctx.last.fault, path: 'context' }
+                            : base.last;
+                    return {
+                        ...base,
+                        enabled: base.enabled || ctx.enabled,
+                        description: [...base.description, ...ctx.description],
+                        hits: base.hits + ctx.hits,
+                        ...(last === undefined ? {} : { last }),
+                    };
+                },
+                apply: async ({ input }) => {
+                    const ctxLines = input.faults.filter(isContextFaultLine).map((line) => line.replace(/^ctx:/, ''));
+                    const modelLines = input.faults.filter((line) => !isContextFaultLine(line));
+                    const modelResult =
+                        modelLines.length === 0
+                            ? { state: devChaosOrThrow().state(), rejected: [] as string[] }
+                            : devChaosOrThrow().apply(modelLines);
+                    const ctxResult =
+                        ctxLines.length === 0 || contextChaos === undefined ? null : contextChaos.apply(ctxLines);
+                    const base = modelResult.state;
+                    const ctx = contextChaos?.state();
+                    return {
+                        state:
+                            ctx === undefined
+                                ? base
+                                : {
+                                      ...base,
+                                      enabled: base.enabled || ctx.enabled,
+                                      description: [...base.description, ...ctx.description],
+                                      hits: base.hits + ctx.hits,
+                                  },
+                        rejected: [...modelResult.rejected, ...(ctxResult?.rejected ?? [])],
+                    };
+                },
+                off: async () => {
+                    const base = devChaosOrThrow().off();
+                    const ctx = contextChaos?.off();
+                    return ctx === undefined ? base : { ...base, ...ctx };
+                },
+                presets: async () => ({ presets: [...CHAOS_PRESETS, ...CONTEXT_CHAOS_PRESETS] }),
+            },
+            /*
+             * 系统维护任务（#136）：状态是现算的（调度器内存 + 落盘运行记录），刷新 = 真相。
+             * `run` / `stop` 是异步的：立即返回启动 / 停止后的快照，进度靠刷新 `list` 看。
+             */
+            maintenance: {
+                list: async () => ({ tasks: maintenance.list() }),
+                run: async ({ input }) => {
+                    // 异步执行：立即返回快照 + opId（拿去 wait.op 等它跑完，带 lastRun 摘要）
+                    const task = maintenance.run(input.id, 'manual');
+                    const opId = `maintenance:${input.id}:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+                    ops.start({ opId, kind: 'maintenance.run', scope: `maintenance:${input.id}` });
+                    followMaintenanceOp(input.id, opId);
+                    return { task, opId };
+                },
+                stop: async ({ input }) => ({ task: maintenance.stopTask(input.id) }),
+                config: async ({ input }) => ({
+                    task: await maintenance.setConfig(input.id, {
+                        ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+                        ...(input.intervalHours === undefined ? {} : { intervalHours: input.intervalHours }),
+                        ...(input.params === undefined ? {} : { params: input.params }),
+                    }),
+                }),
+            },
+            jobs: {
+                list: async () => ({ rows: jobs.list().map(jobRowOf) }),
+                kill: async ({ input }) => ({ ok: jobs.kill(input.id) }),
+                /** 输出尾巴：与 agent 的 `job output` 同一个 `registry.tail`（同一套截断 / 去色） */
+                tail: async ({ input }) => {
+                    const tail = await jobs.tail(input.id, input.lines ?? 40, MAX_TAIL_BYTES);
+                    return tail === undefined ? { found: false } : { found: true, tail };
+                },
+            },
+            /*
+             * 启动恢复清单（2026-12-08）：把「上次还挂在半路的东西」列给人看，由人决定恢复哪些。
+             *
+             * 用户原话：「更好的方案是显示一个清单，让用户判断是否恢复启动前的运行中的对话」。
+             * 两条来源（都是只读，不构造 actor、不发指令）：
+             *   · 房间 —— `deliveries` 里还没投出去的（`pending` / `working`）；
+             *   · 工作流 —— `flow_runs` 里还是 `running` 的（进程死了没人推它）。
+             */
+            recovery: {
+                list: async () => {
+                    // 同一实例内可重复读：算过一次就把结果缓存住（刷新 / 重连 / 另一标签页都拿同一份）
+                    if (recoveryListCache !== null) return recoveryListCache;
+                    /*
+                     * 房间侧：**一条 SQL 问完全部**（`store.interruptedByChat`），判据是
+                     * 「上一进程留下的账」—— 不是「现在还有多少未完结」，更不是「多久没产出」
+                     * 的猜测（2026-12-13 用户：「我只需要重启后列出上次打断的」）。
+                     *
+                     * 为什么换掉 `pendingByChat` + `lastItemAt` 那套：它会把**历史脏行**一起数进来 ——
+                     * `turns` 是 2026-12-11 才建的，那之前的轮没有行，于是那批 `working` 永远
+                     * 被判成「孤儿」（生产库 9 条、lab 库 1 条，全是早就死掉的会话）。
+                     * 新判据在 SQL 里一次排除：`pending` 看「本进程没动过」，`working` 看
+                     * 「那一轮真的没收尾且开始于本进程之前」（见 `interruptedByChat`）。
+                     */
+                    const interrupted = await store.interruptedByChat(appBootAt);
+                    const chatTitles = new Map(
+                        (await store.listChats()).map((chat) => [chat.id, chatTitleOf(chat)] as const),
+                    );
+                    const lastItemAt = await store.lastItemAtByChat(Object.keys(interrupted));
+                    const now = Date.now();
+                    const chats = Object.entries(interrupted)
+                        .map(([id, messages]) => {
+                            const at = lastItemAt[id];
+                            return {
+                                id,
+                                title: chatTitles.get(id) ?? id,
+                                messages,
+                                // 「多久没动静」只是给人判断的补充，已经**不是**判据
+                                ...(at === undefined ? {} : { idleMs: now - at }),
+                            };
+                        })
+                        // 消息多的排前面：人最先想恢复的通常是「积压最多」的那个
+                        .sort((left, right) => right.messages - left.messages);
+                    recoveryListCache = { bootAt: appBootAt, chats };
+                    return recoveryListCache;
+                },
+                run: async ({ input }) => {
+                    /*
+                     * 房间：`recover()` 重投未投递消息（与自动续跑同一个入口，不存在第二份实现）。
+                     * 只激活**被选中**的那几个 —— 没选中的房间继续懒着，一个会话文件都不读。
+                     */
+                    const resumedChats: string[] = [];
+                    for (const chatId of input.chats ?? []) {
+                        const actor = await chatOf(chatId);
+                        if (actor === undefined) continue;
+                        resumedChats.push(chatId);
+                        void actor.recover().catch((error: unknown) => {
+                            log.warn('恢复房间失败', { chatId, error: (error as Error).message });
+                        });
+                    }
+                    return { chats: resumedChats };
+                },
+            },
+        };
+        // 包一层耗时记录（RPC 方法 p99）；方法名来自路径，不含 chatId / botId（无高基数）
+        server.use({
+            prefix: 'diy',
+            api: diyApi,
+            handlers: wrapHandlers(handlers, '', {
+                /**
+                 * RPC 失败**必须留一行日志**（2026-12-10 用户报「输入框上弹 database is locked，
+                 * 但没有系统错误日志」）。原来只记耗时与 span，盘上一行都没有 —— 事后无从查起。
+                 *
+                 * SQLite 的 `database is locked` 额外说明怎么处置：它几乎总是「另一个写者」，
+                 * 光这四个字既不说谁、也不说等多久。
+                 */
+                onError: (method, error) => {
+                    const hint = dbLockHintOf(error);
+                    log.error(
+                        `[rpc] ${method} 失败${hint === undefined ? '' : ` —— ${hint}`}`,
+                        { rpc: method, ...(hint === undefined ? {} : { hint }) },
+                        error,
+                    );
+                },
+            }),
+        });
+        // 模块自报的 UI RPC（`<namespace>.ui.*`）：逐个通用挂载，路径与 diyApi 已有方法不重叠
+        for (const piece of uiRpcPieces) {
+            const mount = uiRpcMountOf(piece);
+            server.use({ prefix: 'diy', api: mount.api, handlers: mount.handlers as never });
+        }
+    };
+
+    // ── 进程内的第二份命令面：给 `run_code` 用 ──
+    // 为什么再绑一份而不是让模型自己拼 `createMemTransportPair`：
+    //   · 调用方（模型代码）只该看到 `api.bots.update({…})` 这种强类型调用；
+    //   · 换引擎（进程内 vm → worker / 子进程）时改的是这里传什么 client，模型代码不动。
+    // 为什么走 mem 而不是裸调 handler：零序列化的好处拿到了，zod 校验与契约仍然生效。
+    {
+        const mem = createMemTransportPair();
+        bindDiyApi(new ChannelServerBinding(mem.serverTx));
+        const baseApi = createTypedClient(new ChannelClientBinding(mem.clientTx), fullApi, { prefix: 'diy' });
+        // 前缀 `diy` 会从 path 里剥掉：模型看到的是 `api.bots.list`，照抄才对得上
+        // descOf：每个方法的用途在 protocol 包那张表里（38 条并排才看得出撞车/可合并），
+        // 不写在各处 `RpcSchema.unary({desc})` —— 模型读 apiHelp 是为了判断该不该用
+        const baseApiHelp = apiHelpOf(fullApi, {
+            prefix: 'diy',
+            descOf: (path) => METHOD_DESC[path],
+            // 域摘要（vars.api 用）：与 API_DOMAIN_DESC 同一份表，域存在与否由单测钉住
+            groupDescOf: (group) => API_DOMAIN_DESC[group],
+        });
+        // api / apiHelp 按 bot 封装（chat.send 的 source、页面助手调用面 page.* 只给页面助手）
+        codeHostFor = (botId: string, allowPage = false) => ({
+            runtime: defaultCodeRuntime,
+            api: botScopedApi(baseApi, botId, allowPage),
+            apiHelp: botApiHelpOf(baseApiHelp, { allowPage, allowEval: allowPage }),
+            timeoutMs: DEFAULT_RUN_CODE_TIMEOUT_MS,
+        });
+    }
+
+    // RPC 面：事件流（WS）+ 命令面。与 SSE 并存一段时间 —— 客户端切过去、验证稳定后再删 SSE。
+    const rpc = createRpcSocket({
+        path: RPC_PATH,
+        attach,
+        attachActivity,
+        /*
+         * 存在性检查**不激活房间**（2026-12-08 懒建）。
+         *
+         * `hasChat` 只是「订这个房间之前先确认它还在」—— 拿它去 `chatOf()` 会在**订阅那一刻**
+         * 就把 actor 建出来，等于「打开侧栏里每个房间的流」= 全量构造，懒建白做。
+         * 判据查库就行（一次主键点查）。
+         */
+        hasChat: async (chatId) =>
+            chatId === PAGE_ASSISTANT_CHAT_ID || (await store.listChats()).some((chat) => chat.id === chatId),
+        bind: bindDiyApi,
+    });
+
+    info = (): DiyAppInfo => ({
+        app: APP_ID,
+        pid: process.pid,
+        port: opts.port?.() ?? (config.port === 0 ? null : config.port),
+        home: config.home,
+        env: config.env,
+        // `variant` 是老字段（读者还在用它）：现在 = 入口名（launch），两者不再各算一遍
+        variant: config.launch,
+        launch: config.launch,
+        name: config.name,
+        tools: config.tools,
+    });
+
+    const close = (): void => {
+        maintenance.stop();
+        dbQuery.dispose();
+        stopSnapshotRefresh?.();
+        stopSnapshotRefresh = undefined;
+        lagMonitor?.stop();
+        lagMonitor = undefined;
+        void cpuProfileWatch?.stop();
+        cpuProfileWatch = undefined;
+        maintenanceScheduler = undefined;
+        flowLoopSupervisor?.stop();
+        flowLoopSupervisor = undefined;
+        // 异步 Store 门面：isolated 时会让 worker 子进程退出（inline 时关连接）
+        void store.close();
+        rpc.close();
+        closeSkillWatchers();
+        subscribers.clear();
+        activitySinks.clear();
+        changeBus.reset();
+        ops.reset();
+        lastJobStates = new Map();
+        lastActivityKey = '';
+    };
+
+    // 装配汇总：一行说清各段耗时（以及总计）。卡顿排查第一眼就看这行。
+    const totalMs = bootTimings.reduce((sum, item) => sum + item.ms, 0);
+    const detail = bootTimings.map((item) => `${item.stage}=${Math.round(item.ms)}ms`).join(' ');
+    log.warn(`[diy:boot] 装配完成 total=${Math.round(totalMs)}ms | ${detail}`);
+    const slowest = bootTimings.reduce((a, b) => (a.ms >= b.ms ? a : b), { stage: 'none', ms: 0 });
+    if (slowest.ms >= 500) {
+        log.warn(`[diy:boot] 启动卡顿主因：${slowest.stage}（${Math.round(slowest.ms)}ms）`);
+    }
+
+    return {
+        handle,
+        resume,
+        maintenance,
+        handleUpgrade: rpc.handleUpgrade,
+        rpcStreams: rpc.streams,
+        info,
+        warm: () => dbQuery.warm(),
+        close,
+    };
+}

@@ -58,7 +58,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 `./sha.sh dist [--app <name>] [--skip-gen] [-- <app dist 参数>]`
 
 > 概念边界（2026-11-29）：**`build prod` = 生产完整产物（不打包）**，`dist` = gen + 生产构建 + 安装包。
-> 只想让全局 `diy` 与用户安装同构、不需要安装包时，跑 `./sha.sh build prod` 即可。（旧命令名 `diy2` 已退休：2026-12-24 起 @diy-agent/app-diy2 不再声明 `bin`。）
+> 只想让全局 `diy` 与用户安装同构、不需要安装包时，跑 `./sha.sh build prod` 即可。（旧命令名已退休：2026-12-24 起 @diy-agent/app-diy 不再声明 `bin`。）
 
 一次性做完发布前打包，顺序固定：
 
@@ -66,30 +66,32 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
    （当前：`pkgs.ts/model/catalog` 的假日表）。
    生成物有更新会提示一起提交；离线可用 `--skip-gen`。
 2. **build-pkgs**：先编能力包 `dist/`（apps 的 build 读它）。
-3. **app dist**：`apps/*` 里声明了 `dist()` 的跑 `sha.sh dist`；没有 `dist()` 但声明了 `build()` 的至少 build（diy2 = `build/prod/`）。`--app` 可只打一个；`--` 之后的参数原样透传。
+3. **app dist**：`apps/*` 里声明了 `dist()` 的跑 `sha.sh dist`；没有 `dist()` 但声明了 `build()` 的至少 build（diy = `build/prod/`）。`--app` 可只打一个；`--` 之后的参数原样透传。
 
 它只打包、不上传；上传仍走 `./sha.sh publish` / `./sha.sh publish app <app>`。
 
-## 数据根迁移（diy2 → diy，2026-12-23）
+## 数据根迁移（→ diy，2026-12-23）
 
 - 生产数据根从 `~/.diy2` 改回 `~/.diy`（旧 `~/.diy` 的 diy1 内容归档到 `~/.diy2/migration/old-diy`）。
-- **迁移已内建进产品**（`@diy-agent/diy2-runtime` 的 `home-migrate.ts`，判据只认 `diy2.db`）：
+- **迁移已内建进产品**（`@diy-agent/diy-runtime` 的 `home-migrate.ts`，判据只认 `diy.db`）：
   · `diy app` / `diy web` 起之前自动侦测：旧 `~/.diy2` 有 `diy2.db` + 新 `~/.diy` 没有 + 旧家无活实例 → 自动迁（旧 `~/.diy` 归档 → `~/.diy2` 除 `migration/` 搬进 `~/.diy` → 留 `~/.diy/migration` 兼容软链）；
   · `diy migrate-home [--dry-run]`：显式迁移（先停本机 diy 实例 = `stop --all` 口径）；
-  · 两家都有 `diy2.db`（conflict）→ 不猜，报错让人先挪走一份；旧家还有活实例（legacy-live）→ 不硬起：`diy web --restart` 停旧实例 → 迁移 → 起新的（升级后重启上线走这条），其余情况报错；agent 托管（`DIY_AGENT_HOSTED`）被拒（同 #119 守卫）。
-  · 2026-12-24 教训：legacy-live 时若照常拿 `~/.diy` 起，会在那儿建空库 + 撞 5192 + 把迁移挡成 conflict（那次「diy2 web --restart 无效」就是这么来的）。
+  · 两家都有 `diy.db`（conflict）→ 不猜，报错让人先挪走一份；旧家还有活实例（legacy-live）→ 不硬起：`diy web --restart` 停旧实例 → 迁移 → 起新的（升级后重启上线走这条），其余情况报错；agent 托管（`DIY_AGENT_HOSTED`）被拒（同 #119 守卫）。
+  · 2026-12-24 教训：legacy-live 时若照常拿 `~/.diy` 起，会在那儿建空库 + 撞 5192 + 把迁移挡成 conflict（那次「diy web --restart 无效」就是这么来的）。
   · 旧家存在跨盘（如 `~/.diy` 是指到 D: 的软链）时 `rename` 报 EXDEV → 退回拷贝 + 删源。
+- 库文件随迁移改名（`diy2.db` → `diy.db`）；已在 `~/.diy` 的旧库（升级上来还没迁过家）在下次起服务时由 `adoptLegacyDbFileName` 改名。
 - `~/.diy2/migration/` 保留原地作为历史迁移备份区（`old-diy` 也在里面）；`~/.diy/migration` 留兼容软链。
 - `./scripts/migrate-home-to-diy.sh` 是迁移的内建前的仓库脚本（历史参考；它还顺手 `./sha.sh build prod` + 起实例探活）。
 
-## 内部标识仍是 diy2（2026-12-24 取舍：保留）
+## 全量改名完成（2026-12-27）
 
-对外已统一 `diy`（命令 / `@diy-agent/diy` 包 / 数据根 `~/.diy`）；**实现层内部标识故意保留 diy2**，不做彻底改名：
+2026-12-24 只统一了对外命令名 `diy`，实现层内部仍留着旧名；**2026-12-27 已全部改成 `diy`**：
 
-- `APP_ID = 'diy2'`（`/api/info` 的 `app` 字段、注册表 `~/.diy/dev/apps/<pid>.json` 的 `app`）—— 探活判据 `probe.ts` 比对的就是它，已落盘的注册表记录也都是 `'diy2'`（改了要兼容旧记录）
-- RPC 前缀 `diy2`（protocol 的 `diy2Api`、`server/app` 的 `prefix: 'diy2'`、客户端绑定）
-- 实现包名 `@diy-agent/app-diy2`、目录 `apps/diy2/`、库文件 `diy2.db`、日志前缀 `[diy2:boot]`、环境变量 `DIY2_*`
-- 理由：改动面大（`diy2.db` ~200 处 / `apps/diy2` ~200 处 / `'diy2'` ~60 处），且 db 文件名与注册表 `app` 字段一动就要数据迁移 + 兼容旧记录，收益只是字面统一。真要改另开一批；迁移面清单：db 文件名（+ backup / verify 脚本）、registry `app` 字段（兼容旧 `'diy2'` 记录）、RPC prefix、npm 包名。
+- 包名 / 目录：`apps/diy`、`pkgs.ts/app/diy-{cli,runtime,storage,maintenance,observability}`（`@diy-agent/app-diy`、`@diy-agent/diy-*`）
+- `APP_ID = 'diy'`、RPC 前缀 `diy`（`diyApi` / `prefix: 'diy'`）、span 名 `diy.*`、metrics 前缀 `diy_*`、环境变量 `DIY_*`
+- 库文件 `diy.db`（旧名 `diy2.db`；**起服务时 `adoptLegacyDbFileName` 自动改名**，三件套 db / -wal / -shm 一起改；改名前的只读 CLI 走 `dbPathOf` 回退旧名）
+- **唯一保留的旧名**：迁移代码里识别历史数据的常量 —— 旧数据根 `~/.diy2`、旧库文件名 `diy2.db`、历史脚本 `scripts/migrate-diy2-home.sh`。
+  这些是磁盘上真实存在的旧路径，不能改字；新代码不写它们。
 
 ## publish — npm（`@diy-agent` scope）
 
@@ -99,19 +101,19 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 - **dev 测试包（手动，按需给其他机器测）**：`./sha.sh release dev [--only a,b] [--all] [--stamp <UTC YYYYMMDDHHmm>] [--dry-run] [--skip-build]`
   · 只在需要别的机器测试时手动跑，**不随 merge main 自动发**；
   · 版本号 = **dev 构建身份** `<base 核心三段>-dev.<UTC stamp>.<git 短 sha>`（与 `version.ts` 同一串：build 用同一个 stamp 注入，npm 版本 == 运行时 `app_version`），`npm dist-tag = dev`（不占 `latest`），只改发行物、不动仓内 `package.json`；
-  · 工作区脏拒发（`.dirty` 不能上 npm）；缺省发两个 app（`@diy-agent/app-diy2`、`@diy-agent/diy`）+ 相对 `main` 改过的库包（忽略文档/测试）；
-  · 其他机器：`npm i -g @diy-agent/diy@dev`（或 `@diy-agent/app-diy2@dev`）；
+  · 工作区脏拒发（`.dirty` 不能上 npm）；缺省发两个 app（`@diy-agent/app-diy`、`@diy-agent/diy`）+ 相对 `main` 改过的库包（忽略文档/测试）；
+  · 其他机器：`npm i -g @diy-agent/diy@dev`（或 `@diy-agent/app-diy@dev`）；
   · 旧名 `release canary` / dist-tag `canary` 已退役（子命令留一个版本周期做别名；registry 上旧的 `canary` tag 不再更新，看到就 `npm dist-tag rm <pkg> canary` 清掉）。
 - 能力包 publish = `tsc -p tsconfig.build.json` + `scripts/npm-publish.mjs`：在 `dist/` 生成发行版 `package.json`（`exports` 指 `*.js` + `.d.ts`）→ `npm publish dist`。**产物目录只有 `build/` 与 `dist/` 两种**（2026-11-15 起老包的 `lib/` 也迁完了；`.gitignore` 不再拦 `lib/`，落错地方会以未跟踪文件露出来）。
-- app publish = `./sha.sh publish app <app>`（缺省 `diy2`；实现 scripts/npm-publish-app.mjs）：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`）。
-  · 服务端 app（`apps/diy2`）：`build/prod/{web,server,cli}`，`bin/` 是 node CLI。
+- app publish = `./sha.sh publish app <app>`（缺省 `diy`；实现 scripts/npm-publish-app.mjs）：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`）。
+  · 服务端 app（`apps/diy`）：`build/prod/{web,server,cli}`，`bin/` 是 node CLI。
   · Electron 薄壳（`pkgs.ts/app/diy`，包名 `@diy-agent/diy`）：`build/prod/{main/index.mjs, electron-bootstrap.mjs}`，
-    `bin/diy.mjs` 是合并后的统一 `diy` 命令（`diy app` 起窗 / `diy web` 等转给 @diy-agent/app-diy2 CLI / `diy electron` 准备二进制）（`electron-bootstrap.mjs` 从 `scripts/` 拷进产物）再起窗口；
-    运行依赖 = `@diy-agent/app-diy2`（server/web/cli 产物）+ `electron`（被 vite 内联的 `diy2-runtime` 在发行 manifest 去掉）。
+    `bin/diy.mjs` 是合并后的统一 `diy` 命令（`diy app` 起窗 / `diy web` 等转给 @diy-agent/app-diy CLI / `diy electron` 准备二进制）（`electron-bootstrap.mjs` 从 `scripts/` 拷进产物）再起窗口；
+    运行依赖 = `@diy-agent/app-diy`（server/web/cli 产物）+ `electron`（被 vite 内联的 `diy-runtime` 在发行 manifest 去掉）。
 ## Changesets（版本管理，2026-12-24 批 7）
 
 - 配置：`.changeset/config.json`（`privatePackages.version:true` —— 仓内包都带 `private:true` 护栏；`privatePackages.tag:false`；`updateInternalDependencies:patch`；`access:public`；`commit:false`）。
-  纳入 = `scripts/publish-targets.mjs` 的 44 个库 + `PUBLISH_APPS` 的两个 app；不发布的 workspace（diy2-runtime/storage/maintenance/observability/cli、facts、work-contracts、agui-compat、agent-demo）写在 `ignore`。
+  纳入 = `scripts/publish-targets.mjs` 的 44 个库 + `PUBLISH_APPS` 的两个 app；不发布的 workspace（diy-runtime/storage/maintenance/observability/cli、facts、work-contracts、agui-compat、agent-demo）写在 `ignore`。
 - **PR 写 changeset**：改了要发布的包 → PR 里带一个 `.changeset/<名字>.md`（`npx changeset` 交互生成，或手写 frontmatter `"@diy-agent/rpc": patch` + 一句话）；`npx changeset --empty` 占位。
 - **Version Packages PR（本地手跑，不接 GitHub Actions）**：合并后跑 `./sha.sh release version` ——
   = `npx changeset version`（消费 `.changeset/*.md` → 改各包 `package.json` 的 version + 写/追加各包 `CHANGELOG.md`）
@@ -138,12 +140,12 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 |---|---|---|---|---|
 | 正式版 | `X.Y.Z` | changesets `release version` → `./sha.sh publish` | `latest` + git tag `<pkg>@X.Y.Z` | 对外发布线 |
 | next 候选 | `X.Y.Z-next.N` | changeset pre 模式（`pre enter next`） | `next` dist-tag | 候选通道 |
-| dev 构建身份 | `<base 核心三段>-dev.<UTC yyyyMMddHHmm>.<7~40 位小写 hex sha>[.dirty]` | `pkgs.ts/app/diy2-runtime/src/version.ts`（build 注入）；`./sha.sh release dev` 用它作发行版本号 | 本地/生产：**不发布**；发测试包时 → `dev` dist-tag（`npm i pkg@dev`），不改仓内 package.json | 运行时身份 `agent_turn_requests.app_version`、花费分析版本表、缓存告警收敛；发出去的测试包（测完即弃，不占版本号） |
+| dev 构建身份 | `<base 核心三段>-dev.<UTC yyyyMMddHHmm>.<7~40 位小写 hex sha>[.dirty]` | `pkgs.ts/app/diy-runtime/src/version.ts`（build 注入）；`./sha.sh release dev` 用它作发行版本号 | 本地/生产：**不发布**；发测试包时 → `dev` dist-tag（`npm i pkg@dev`），不改仓内 package.json | 运行时身份 `agent_turn_requests.app_version`、花费分析版本表、缓存告警收敛；发出去的测试包（测完即弃，不占版本号） |
 
-- `dev` 的 `base` = `@diy-agent/app-diy2` 的仓内版本（`apps/diy2/package.json`，changesets 管）的核心三段 `X.Y.Z` —— **dev 构建版 = 仓内版本的 `-dev.` 后缀**，changesets bump 后自动跟随；pre 模式把 app 版本写成 `X.Y.Z-next.N` 时取核心三段 `X.Y.Z` 拼 dev 后缀（同 version.ts 的 base 规则）。
+- `dev` 的 `base` = `@diy-agent/app-diy` 的仓内版本（`apps/diy/package.json`，changesets 管）的核心三段 `X.Y.Z` —— **dev 构建版 = 仓内版本的 `-dev.` 后缀**，changesets bump 后自动跟随；pre 模式把 app 版本写成 `X.Y.Z-next.N` 时取核心三段 `X.Y.Z` 拼 dev 后缀（同 version.ts 的 base 规则）。
 - `dev` 的 stamp **用 UTC**（semver 预发布号数字段要有稳定排序、跨时区可比）—— 这是全仓时间口径的**唯一例外**；日志 / 文档 / 时间戳仍守 `docs/standards/time.md` 的本地时区+偏移。
 - 汇报里的叫法：`-dev.` 那串一律叫「**app 构建身份**」（例 `app 构建身份 0.0.4-dev.202612241644.7fde98b70`），不叫「版本」；「版本」专指 changesets 的发布数字。
-- 发测试包（`./sha.sh release dev`）就是**把构建身份发到 npm**：同一个 stamp+commit 先定再传给 build → bundle 注入的 `__DIY2_APP_VERSION__` == npm 版本号；工作区脏拒发（`.dirty` 不上 npm）；同 commit 重发会得新 stamp 新版本（npm 不许重发同版本），不靠自定义 id 区分。
+- 发测试包（`./sha.sh release dev`）就是**把构建身份发到 npm**：同一个 stamp+commit 先定再传给 build → bundle 注入的 `__DIY_APP_VERSION__` == npm 版本号；工作区脏拒发（`.dirty` 不上 npm）；同 commit 重发会得新 stamp 新版本（npm 不许重发同版本），不靠自定义 id 区分。
 
   · 正式版 `MAJOR.MINOR.PATCH`（changesets 正式版 / 应急 `release bump patch|minor|major`）发 `latest`；
   · 实验版 `<下一正式版>-next.<序号>`（如 `0.0.3-next.0`）发 **`next`** dist-tag：
@@ -158,7 +160,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 - 仓内 `package.json` 恒指 `src/*.ts` 且留 `private:true`（护栏，别为了让 publish 通过而改）；发行物由脚本剥离。
 - **仓内依赖改写**：仓内写 `*` / `workspace:*`，发布时统一改成 `^${仓内版本}`（唯一实现在 `scripts/npm-publish-common.mjs`）。不改写就会装回旧版 —— ##478 之前出过事：chat-page（当时还存在）依赖 `ui: ^0.1.0` 而 ui 已是 0.2.0，用户装到的是旧 ui。
 - **可重复跑**：发布前 `npm view <name>@<version>` 探一下，已存在就跳过（npm 不允许重发同版本），部分失败后直接重跑整条即可。
-- app 的 `bin/` 必须**入库**：##478 事故 = app-chat@0.1.0 是手工攒 `dist/` 发的，`bin/diy2.mjs` 只存在于某台机器的磁盘上，仓库里没有 ⇒ 发布形态无从修。
+- app 的 `bin/` 必须**入库**：##478 事故 = app-chat@0.1.0 是手工攒 `dist/` 发的，`bin/diy.mjs` 只存在于某台机器的磁盘上，仓库里没有 ⇒ 发布形态无从修。
 - 认证 `NPM_PUBLISH_TOKEN`（环境变量或 `~/.bashrc`）；CI 无则跳过而非报错。registry 恒指 `registry.npmjs.org`（本机 `~/.npmrc` 的淘宝镜像会被临时 userconfig 覆盖）。
 
 ## GitHub Releases（桌面整包分发 + 自动更新，2026-12-26 批 11）
@@ -198,7 +200,7 @@ Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（changesets 管）�
 
 ## 单包动作
 
-`apps/diy2/sha.sh` 单包动作（dev / staging / build / test…）—— 只动这一个包。
+`apps/diy/sha.sh` 单包动作（dev / staging / build / test…）—— 只动这一个包。
 
 ## 其他
 

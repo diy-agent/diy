@@ -49,7 +49,7 @@ describe('账本合并：快照与推送是并发的，不许互相盖（u32）'
         // 真事场景：进「执行」视图时拉一次快照（带网络往返），而推送已经在流了。
         // 第一版是 `setSpans(快照)` —— 快照晚到会把已推来的那几条盖掉，界面上「一闪就没了」。
         const span = (seq: number) => ({
-            name: 'diy2.turn',
+            name: 'diy.turn',
             trace_id: 'a'.repeat(32),
             span_id: `s${String(seq)}`,
             at: '2026-12-09T20:00:00.000+0800',
@@ -66,7 +66,7 @@ describe('账本合并：快照与推送是并发的，不许互相盖（u32）'
 
     it('超过窗口就丢最旧的', () => {
         const span = (seq: number) => ({
-            name: 'diy2.turn',
+            name: 'diy.turn',
             trace_id: 'a'.repeat(32),
             span_id: `s${String(seq)}`,
             at: '2026-12-09T20:00:00.000+0800',

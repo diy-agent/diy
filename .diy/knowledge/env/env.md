@@ -7,7 +7,7 @@ updated: 2026-12-23
 
 production | development | test（无法识别的值一律按 production：宁可少开能力，不可误开）
 
-（见 pkgs.ts/app/diy2-runtime/src/runtime-env.ts）
+（见 pkgs.ts/app/diy-runtime/src/runtime-env.ts）
 
 ## auto-sync
 
@@ -17,4 +17,4 @@ DIY_AUTO_SYNC=0：关掉 build/check/test/lab 入口的自动 sync，改为报�
 
 ## variant
 
-prod | test | lab | preview —— `lab`（开发实例，`./sha.sh lab --app diy2`）· `preview`（编译后无 watch 的稳定实例，`./sha.sh preview`）· `test`（自动化测试隔离数据根）· 生产 `prod` = `~/.diy`。
+prod | test | lab | preview —— `lab`（开发实例，`./sha.sh lab --app diy`）· `preview`（编译后无 watch 的稳定实例，`./sha.sh preview`）· `test`（自动化测试隔离数据根）· 生产 `prod` = `~/.diy`。

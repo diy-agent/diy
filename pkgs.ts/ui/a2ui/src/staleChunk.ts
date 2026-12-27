@@ -15,7 +15,7 @@
 
 export const STALE_CHUNK_COOLDOWN_MS = 30_000;
 /** sessionStorage 键：上次因 chunk 失效自动刷新的时刻（毫秒） */
-export const STALE_CHUNK_RELOAD_KEY = 'diy2:stale-chunk-reload-at';
+export const STALE_CHUNK_RELOAD_KEY = 'diy:stale-chunk-reload-at';
 
 // 各浏览器对「动态 import 的 chunk 拿不到」的文案（Chromium / Firefox / Safari）
 const ERROR_PATTERNS: readonly RegExp[] = [

@@ -14,7 +14,7 @@ export interface CapabilityAnnotations {
 }
 
 export interface PageCapabilityDefinition {
-    /** 能力名（namespace 风格，如 `diy2.open-settings`）；页面内唯一 */
+    /** 能力名（namespace 风格，如 `diy.open-settings`）；页面内唯一 */
     name: string;
     /** 一句话说清「做什么 / 什么时候用」（模型据此决定调不调） */
     description: string;

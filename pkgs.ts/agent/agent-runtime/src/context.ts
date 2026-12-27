@@ -61,7 +61,7 @@ export function createAgentContext(options: AgentContextOptions): AgentContextSe
         presentation: DEFAULT_PRESENTATION_STRATEGY,
         providers,
         schema,
-        // 单元 = 各 section 的根键（增量按节比较；缺省会退回 diy2 的静态路径名单，自定义节会被滤掉）
+        // 单元 = 各 section 的根键（增量按节比较；缺省会退回 diy 的静态路径名单，自定义节会被滤掉）
         units: () => options.sections.map((section) => section.key),
         ...(prelude === undefined ? {} : { instructions: prelude }),
     });

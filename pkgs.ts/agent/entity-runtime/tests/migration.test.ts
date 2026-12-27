@@ -29,8 +29,8 @@ let dir = '';
 let file = '';
 
 beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'diy2-migrate-'));
-    file = join(dir, 'diy2.db');
+    dir = mkdtempSync(join(tmpdir(), 'diy-migrate-'));
+    file = join(dir, 'diy.db');
 });
 
 afterEach(() => {

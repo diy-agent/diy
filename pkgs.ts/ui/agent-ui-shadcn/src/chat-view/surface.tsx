@@ -2,7 +2,7 @@
 //
 // 渲染树只剩这一份：滚动视口（ThreadViewport / MessageList / EntryView）+ 排队提示 + 状态条 +
 // 输入区（ChatViewComposer）。数据（entries）与域组件（ports）、输入区契约（composer）由宿主给：
-//   · legacy 面（entity-chat ShadcnSurface）与 diy2 共享面（Diy2AgentSurface）走 diy2 适配；
+//   · legacy 面（entity-chat ShadcnSurface）与 diy 共享面（DiyAgentSurface）走 diy 适配；
 //   · demo（apps/agent-demo）走 AgentSnapshot 适配 + 最小 ports。
 //
 // 分支（执行 / 下一步请求视图）经 `content` 换掉消息区；错误条经 `top` 传入。

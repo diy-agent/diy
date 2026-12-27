@@ -63,7 +63,7 @@ export function followRange(range, oldVersion, newVersion) {
 
 /**
  * dev 构建身份版本串：`0.0.4` + `202612250900` + `7fde98b70` → `0.0.4-dev.202612250900.7fde98b70`。
- * 与 `pkgs.ts/app/diy2-runtime/src/version.ts` 的 `formatDevVersion` 同一格式（semver 预发布语法）：
+ * 与 `pkgs.ts/app/diy-runtime/src/version.ts` 的 `formatDevVersion` 同一格式（semver 预发布语法）：
  *   · base 取**核心三段** `X.Y.Z`（仓内版本带 `-next.N` 时先剥掉预发布后缀，与 version.ts 同规则）
  *   · stamp = UTC `YYYYMMDDHHmm`（12 位数字，可预发布号排序）；commit = 7~40 位小写 hex
  * 同一 commit 重发 → stamp 不同就是新版本号（npm 不许重发同版本）。
@@ -443,13 +443,13 @@ function dev({ only, all, dryRun, skipBuild, stamp }) {
     for (const t of targets) console.log(`  ${t.name}  ${t.version} → ${versions.get(t.name)}  (${t.dir})`);
 
     // 版本覆盖走环境变量：只影响发行物与内部依赖范围，不动仓内 package.json。
-    // 同一个 stamp / commit 传给 build → bundle 里注入的 __DIY2_APP_VERSION__ == 发行版本号
+    // 同一个 stamp / commit 传给 build → bundle 里注入的 __DIY_APP_VERSION__ == 发行版本号
     // （否则 build 现算的 stamp 可能跨一分钟，npm 版本与运行时 app_version 又对不上）。
     const env = {
         ...process.env,
-        DIY2_BUILD_STAMP: tagStamp,
-        DIY2_BUILD_COMMIT: commit,
-        DIY2_BUILD_DIRTY: 'false',
+        DIY_BUILD_STAMP: tagStamp,
+        DIY_BUILD_COMMIT: commit,
+        DIY_BUILD_DIRTY: 'false',
         DIY_PUBLISH_VERSION_OVERRIDES: JSON.stringify(Object.fromEntries(versions)),
     };
     if (!skipBuild) {
@@ -515,10 +515,10 @@ function selfTest() {
     eq(threw, true, 'commit 非法要报错');
     eq(
         matchPackageDirs(
-            ['pkgs.ts/app/diy2-runtime/src/a.ts', 'docs/x.md', 'pkgs.ts/app/diy/src/index.ts'],
-            ['pkgs.ts/app/diy2-runtime', 'pkgs.ts/app/diy', 'apps/diy2'],
+            ['pkgs.ts/app/diy-runtime/src/a.ts', 'docs/x.md', 'pkgs.ts/app/diy/src/index.ts'],
+            ['pkgs.ts/app/diy-runtime', 'pkgs.ts/app/diy', 'apps/diy'],
         ),
-        ['pkgs.ts/app/diy', 'pkgs.ts/app/diy2-runtime'],
+        ['pkgs.ts/app/diy', 'pkgs.ts/app/diy-runtime'],
         '文件→包目录（最长前缀）',
     );
     eq(

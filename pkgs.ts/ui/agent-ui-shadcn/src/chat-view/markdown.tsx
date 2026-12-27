@@ -1,6 +1,6 @@
 // markdown.tsx —— chat-view 的通用 Markdown 端口：react-markdown（prose）+ 注册的围栏渲染器（agent-ui）。
 //
-// diy2 的域版本（实体链 / 引用 / 高亮 code block）在 entity-chat 的 components/Markdown；
+// diy 的域版本（实体链 / 引用 / 高亮 code block）在 entity-chat 的 components/Markdown；
 // 这里是不依赖任何域包的通用版，demo 等宿主直接当 `ChatViewPorts.Markdown` 用。
 
 import * as React from 'react';

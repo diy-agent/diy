@@ -13,7 +13,7 @@
 //
 // 为什么三种并存而不是挑一个：它们的**失效方式**不同 —— A 会被长提示词稀释、
 // B 依赖状态判据准确、C 只在模型已经想「记点什么」时才生效。实验要看的正是这个差别，
-// 所以这里做成可组合的开关（`DIY2_WORKITEMS_REMIND=a` / `bc` / `off` …），
+// 所以这里做成可组合的开关（`DIY_WORKITEMS_REMIND=a` / `bc` / `off` …），
 // 也允许用 `<home>/workItems-remind.txt` 覆盖 —— 这样在跑着的 lab 上换档位**不用重启**。
 
 import { readFileSync } from 'node:fs';
@@ -61,7 +61,7 @@ function remindModeFile(home: string | undefined): string | undefined {
 }
 
 /**
- * 取当前档位：`DIY2_WORKITEMS_REMIND` 环境变量 → `<home>/workItems-remind.txt` → 全开。
+ * 取当前档位：`DIY_WORKITEMS_REMIND` 环境变量 → `<home>/workItems-remind.txt` → 全开。
  *
  * 文件这一档是**给实验用的**：环境变量在进程启动时定死，而实验要在同一个 lab 实例上
  * 连跑几档（每档起一个新任务）。读文件即可换档，代价是一次 4KB 内的同步读
@@ -69,7 +69,7 @@ function remindModeFile(home: string | undefined): string | undefined {
  */
 export function resolveRemindMode(opts: { env?: NodeJS.ProcessEnv; home?: string } = {}): RemindMode {
     const env = opts.env ?? process.env;
-    const fromEnv = env['DIY2_WORKITEMS_REMIND'];
+    const fromEnv = env['DIY_WORKITEMS_REMIND'];
     if (fromEnv !== undefined && fromEnv !== '') return parseRemindMode(fromEnv);
     const file = remindModeFile(opts.home);
     if (file !== undefined) {

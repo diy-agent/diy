@@ -35,14 +35,14 @@ mtime 判法会永久假红。`tsc -b --dry` 才是权威。
 
 ## build-warnings：build prod 不许有构建告警
 
-**判据**：`scripts/check-build-warnings.mjs` 在 `apps/diy2` 跑三次 vite build（web / server / cli，
+**判据**：`scripts/check-build-warnings.mjs` 在 `apps/diy` 跑三次 vite build（web / server / cli，
 `--logLevel warn`，产物写临时 outDir、**不碰 `build/prod`**）：退出码非 0（构建失败）或仍然输出任何文本
 （warn 级别下 vite 只吐告警）⇒ 违反。
 
 **为什么**：构建告警（react-compiler 对着 `pkgs.ts/*/dist` 的 tsc 产物再编译一遍吐几十条
 「Cannot access refs during render」、第三方 direct eval 等）**不会让 vite 退出非零** ⇒ 每次 build 刷
 千行日志（烧 token）却没人发现它在长。清干净后把它当护栏挂进 check all（慢护栏，fast 跳过），
-PR 前就能拦住新告警。根因修法见 `apps/diy2/vite.config.ts`：react 插件 exclude
+PR 前就能拦住新告警。根因修法见 `apps/diy/vite.config.ts`：react 插件 exclude
 `pkgs.ts/<组>/<包>/dist`（dist 是 tsc 产物、不是 JSX 源）；node_modules 里的第三方 direct eval 用
 `onwarn` 只吞那一种（自己源码里的 eval 照报）。
 
@@ -86,7 +86,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 
 **判据**：从每个包的 `exports["."]` 源码入口做值 import 闭包 BFS（跳过 `import type` / `export type`
 与动态 `import()`；跨包按 exports 解析；外部包 / node 内置止步），
-闭包里命中域包集合（`entity-runtime` / `work` / `kb` / `agents-chain` + 2026-12-22 起的 diy2 服务端库 `diy2-{runtime,storage,maintenance,observability,cli}` + 2026-12-23 起的 Electron 薄壳 + 统一命令 `diy`）即违反。
+闭包里命中域包集合（`entity-runtime` / `work` / `kb` / `agents-chain` + 2026-12-22 起的 diy 服务端库 `diy-{runtime,storage,maintenance,observability,cli}` + 2026-12-23 起的 Electron 薄壳 + 统一命令 `diy`）即违反。
 域包自身跳过；没有 `.` 源码入口的包（如 `apps/*`）跳过。
 
 **为什么**：真事故 —— `@diy-agent/chat-tools` 的 barrel 经 `./requirements` 值 import

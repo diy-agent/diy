@@ -1,6 +1,6 @@
 // models.ts —— 模型目录（宿主可选注入的 AgentModelOption[]）：从 model.yaml 目录派生。
 //
-// 纯适配：不读 diy2 域、不碰数据库；只把 `@diy-agent/model-runtime` 的目录视图拍平成
+// 纯适配：不读 diy 域、不碰数据库；只把 `@diy-agent/model-runtime` 的目录视图拍平成
 // 扁平选项（ModelPicker 再按 provider/account 分组）。
 
 import { modelProviders } from '@diy-agent/model-runtime';

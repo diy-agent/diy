@@ -429,7 +429,7 @@ export interface SessionDeps {
      */
     maxRetries: number;
     /**
-     * 把附件 ref 读成字节（宿主注入：diy2 读 `<home>/blobs`，测试用内存表）。
+     * 把附件 ref 读成字节（宿主注入：diy 读 `<home>/blobs`，测试用内存表）。
      *
      * 不传 = 附件不送进模型，只在正文后补一行「附图未送达」—— 没注入就静默丢图比不送更糟。
      */
@@ -1722,7 +1722,7 @@ export class TurnEngine {
 
     private async runTurn(items: QueueItem[]): Promise<void> {
         const turn = items[0]?.turn ?? (await this.deps.allocateTurn());
-        // 一轮 = 一条 trace（`diy2.turn`）：日志的 trace_id / 将来的子 span（step / 工具）都挂在它下面。
+        // 一轮 = 一条 trace（`diy.turn`）：日志的 trace_id / 将来的子 span（step / 工具）都挂在它下面。
         //
         // **不用 `await withTurnSpan(...)` 那种包装**：`runTurn` 的收尾时序被用例钉死
         // （`busy()` 何时变 false、delivered 何时到），多包一层 async 就多一个微任务、
@@ -2637,7 +2637,7 @@ export class TurnEngine {
         const compactId = options.compactId ?? `c-${startedAt.toString(36)}`;
         /*
          * 被这次压缩**关闭的上下文段**的 id（任务 #179）：压缩 = 关一个上下文段，
-         * 结算行（`agent_context_compactions.context_id`）与 span 属性 `diy2.compact.context_id`
+         * 结算行（`agent_context_compactions.context_id`）与 span 属性 `diy.compact.context_id`
          * 共用这一个值。批 12 的 `agent_thread_contexts` 落地前由压缩侧代发（`ctx-…`）。
          */
         const contextId = `ctx-${compactId.replace(/^c-/, '')}`;
@@ -2653,17 +2653,17 @@ export class TurnEngine {
         const useSummary = options.noSummary === false || options.providedSummary !== undefined;
         const compactor = useSummary ? this.compactor : simpleCompactor;
 
-        // 压缩 = 一条子 span（`diy2.compact`）：它常常是「这一轮为什么慢」的答案 ——
-        // 自动压缩在轮首、轮内自愈压缩在超窗之后，那段耗时以前只在 `[diy2:compact]` 日志里。
+        // 压缩 = 一条子 span（`diy.compact`）：它常常是「这一轮为什么慢」的答案 ——
+        // 自动压缩在轮首、轮内自愈压缩在超窗之后，那段耗时以前只在 `[diy:compact]` 日志里。
         // 属性只用标量（OTel 的 attributes 不收对象）：策略 / 前后条数 / 预算水位。
-        const span = startChildSpan('diy2.compact', {
-            'diy2.compact.id': compactId,
-            'diy2.compact.context_id': contextId,
-            'diy2.compact.origin': options.origin ?? 'manual',
-            ...(options.reason === undefined ? {} : { 'diy2.compact.reason': options.reason }),
-            ...(options.source === undefined ? {} : { 'diy2.compact.source': options.source }),
-            'diy2.compact.before.entries': before.entries,
-            'diy2.compact.force': options.force === true,
+        const span = startChildSpan('diy.compact', {
+            'diy.compact.id': compactId,
+            'diy.compact.context_id': contextId,
+            'diy.compact.origin': options.origin ?? 'manual',
+            ...(options.reason === undefined ? {} : { 'diy.compact.reason': options.reason }),
+            ...(options.source === undefined ? {} : { 'diy.compact.source': options.source }),
+            'diy.compact.before.entries': before.entries,
+            'diy.compact.force': options.force === true,
         });
 
         let result: CompactionResult | null;
@@ -2694,7 +2694,7 @@ export class TurnEngine {
             const cancelled = options.signal?.aborted === true;
             // 取消不是故障：不压这一次，上下文原样保留（compactor 抛错时还没动过 transcript）
             if (cancelled) {
-                span.setAttribute('diy2.compact.outcome', 'cancelled');
+                span.setAttribute('diy.compact.outcome', 'cancelled');
                 endChildSpan(span);
                 return null;
             }
@@ -2702,7 +2702,7 @@ export class TurnEngine {
             throw error;
         }
         if (result === null) {
-            span.setAttribute('diy2.compact.outcome', 'skipped');
+            span.setAttribute('diy.compact.outcome', 'skipped');
             endChildSpan(span);
             return null;
         }
@@ -2725,7 +2725,7 @@ export class TurnEngine {
                 estimateTokens(result.entries) +
                 (result.summary === undefined ? 0 : estimateTokensOf(result.summary) + 32);
             if (before.tokens - afterTokens < MIN_FORCE_SAVED_TOKENS) {
-                span.setAttribute('diy2.compact.outcome', 'skipped-no-gain');
+                span.setAttribute('diy.compact.outcome', 'skipped-no-gain');
                 endChildSpan(span);
                 return null;
             }
@@ -2793,13 +2793,13 @@ export class TurnEngine {
         });
         this.emit({ type: 'compact', event });
         // 正常收口：这里才知道压掉了多少（before 是开跑时记的，after 是现在的）
-        span.setAttribute('diy2.compact.dropped', event.dropped);
-        span.setAttribute('diy2.compact.after.entries', event.after.entries);
-        span.setAttribute('diy2.compact.summarized', event.summarized === true);
-        if (event.summaryError !== undefined) span.setAttribute('diy2.compact.summary_error', event.summaryError);
+        span.setAttribute('diy.compact.dropped', event.dropped);
+        span.setAttribute('diy.compact.after.entries', event.after.entries);
+        span.setAttribute('diy.compact.summarized', event.summarized === true);
+        if (event.summaryError !== undefined) span.setAttribute('diy.compact.summary_error', event.summaryError);
         if (event.summaryUsage !== undefined) {
-            span.setAttribute('diy2.compact.summary_input_tokens', event.summaryUsage.inputTokens);
-            span.setAttribute('diy2.compact.summary_output_tokens', event.summaryUsage.outputTokens);
+            span.setAttribute('diy.compact.summary_input_tokens', event.summaryUsage.inputTokens);
+            span.setAttribute('diy.compact.summary_output_tokens', event.summaryUsage.outputTokens);
         }
         endChildSpan(span);
         return event;

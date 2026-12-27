@@ -21,7 +21,7 @@ import { openStore, type TaskInput } from '../src/db';
 import { verifyDatabase } from '../src/verify-migrations';
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 
-const dir = mkdtempSync(join(tmpdir(), 'diy2-task-project-'));
+const dir = mkdtempSync(join(tmpdir(), 'diy-task-project-'));
 afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
 });

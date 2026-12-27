@@ -154,7 +154,7 @@ export class StreamHub {
     }
 
     /**
-     * 发一条命令（`diy2.chat.list` 这类）。没有连接就等（首次 refresh 早于 watch），
+     * 发一条命令（`diy.chat.list` 这类）。没有连接就等（首次 refresh 早于 watch），
      * 等不到（超时 / 关闭）就抛 —— 命令不能静默丢。
      */
     async invoke<T>(method: string, input: unknown): Promise<T> {
@@ -166,7 +166,7 @@ export class StreamHub {
      * 订阅 WS 连接状态（`true` = 刚连上，含首次与重连；`false` = 刚断开）。
      *
      * 用途：旁路 UI（恢复提示横条）在后端重启、页面自动重连之后要**重新补拉**数据 ——
-     * 房间流会靠首帧 `ready` 自己 reload，但实例级快照（`diy2.recovery.list`）没人叫它重拉。
+     * 房间流会靠首帧 `ready` 自己 reload，但实例级快照（`diy.recovery.list`）没人叫它重拉。
      * 返回取消函数。
      */
     onConnectionChange(listener: (connected: boolean) => void): () => void {

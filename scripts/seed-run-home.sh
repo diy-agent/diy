@@ -6,7 +6,7 @@
 #
 # 为什么是拷贝而不是运行时直读（2026-11-23 定）：测试实例必须**完整依赖自己的数据根**。
 # 运行时若回落 `~/.diy/model.yaml`，lab 里改模型 / 存凭据就会写生产文件 —— 隔离是假的
-# （diy2 里 `<provider>/<account>` 的 key 读的就是它）。所以真配置只在**准备**阶段复制，
+# （diy 里 `<provider>/<account>` 的 key 读的就是它）。所以真配置只在**准备**阶段复制，
 # 之后实例只认 `$DIY_HOME/model.yaml`。
 #
 # 内容（**只有 model.yaml 是必需的**，2026-11-23 实测：空数据根只放它就能起服务）：
@@ -23,7 +23,7 @@
 # 发真请求（验「模型真正收到的请求」这类事），而不必拿生产账号、也不必手改 yaml。
 #
 # 语义：
-#   · 无参数 → 扫 `run/<app>/<label>` 里**已存在的数据根**（有 diy2.db / electron_user_data /
+#   · 无参数 → 扫 `run/<app>/<label>` 里**已存在的数据根**（有 diy.db / electron_user_data /
 #     rooms / local 之一）；含 key 的副本只落在 .gitignore 内的 run/
 #   · `--defaults` → 另外**建出**每个 app 的默认开发数据根 `run/<app>/lab`（新 worktree 里
 #     跑一次 `./sha.sh sync` 就能直接 `./sha.sh lab`，不用先起一次空实例）
@@ -35,7 +35,7 @@
 #   ./scripts/seed-run-home.sh              # 扫 run/*/* 填充
 #   ./scripts/seed-run-home.sh --defaults   # 扫 + 建出 run/<app>/lab（sync 用）
 #   ./scripts/seed-run-home.sh --force      # 强制覆盖
-#   ./scripts/seed-run-home.sh run/diy2/lab # 只填指定数据根
+#   ./scripts/seed-run-home.sh run/diy/lab # 只填指定数据根
 set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || true)"
@@ -82,7 +82,7 @@ if ((${#HOMES[@]} == 0)); then
   shopt -s nullglob
   for d in run/*/*; do
     [[ -d "$d" ]] || continue
-    if [[ -e "$d/diy2.db" || -d "$d/electron_user_data" || -d "$d/rooms" || -d "$d/local" ]]; then
+    if [[ -e "$d/diy.db" || -d "$d/electron_user_data" || -d "$d/rooms" || -d "$d/local" ]]; then
       HOMES+=("$d")
     fi
   done

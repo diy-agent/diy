@@ -28,7 +28,7 @@ export const A2UI_COMPOSER_SYSTEM_NOTE = [
     'A2UI 专用模式（仿 a2ui.open.bot 的 composer）：',
     '- 本房间每一轮回答的主体必须是一个 A2UI 围栏（默认 `a2ui-express`；Chart/Sparkline/Heatmap/DataTable/ComparisonTable/Callout/Quote/SegmentedControl/Heading/Caption 等富组件用 `a2ui` JSON 围栏）。',
     '- 最终回复 = 一句结论（≤80 字）+ 恰好一个 A2UI 围栏。禁止只写文字 / 列表 / 表格；禁止 mermaid（除非用户明确要流程图或节点关系图）。',
-    '- 需要事实 / 数字时先用工具查（read / bash / diy2 facts），再把结果画进 UI；不要编造。',
+    '- 需要事实 / 数字时先用工具查（read / bash / diy facts），再把结果画进 UI；不要编造。',
     '- 本条优先于 vars 里 AGENTS.md 的「图表优先」表：架构 / 流程 / 分层 / 计划 / 对比 也做成 A2UI，不要转 mermaid。',
 ].join('\n');
 
@@ -51,7 +51,7 @@ export const A2UI_COMPOSER_HINT = [
     '- 组合：Column / Row / List 做布局；Card 包交互面板；Divider 分隔；8~18 个组件、最多 20 个；同一事实只展示一次。',
     '- 文案简洁具体；示例数据必须在 Caption 写「示例数据」；禁 placeholder / lorem / 长破折号；副标题写内容（如「营收环比 +12%」）不写 UI 本身。',
     '- 交互要真：Button 必须带 action；Express 写 `Event("submit", {email: $/form/email})`，JSON 写 `{"event":{"name":"submit","context":{...}}}`；不要假装动作已发生。',
-    '- 需要事实 / 数据时先用工具查（read / bash / diy2 facts），再写 UI；查不到的事实不要编。',
+    '- 需要事实 / 数据时先用工具查（read / bash / diy facts），再写 UI；查不到的事实不要编。',
     '',
     '**A2UI Express 速查**（一行一个组件，变量名即组件 id）：',
     '```a2ui-express',

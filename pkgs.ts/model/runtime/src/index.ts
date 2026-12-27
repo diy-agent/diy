@@ -269,8 +269,8 @@ export interface ModelOptions {
     /**
      * 包在**最底层** fetch 外面的装饰器（缺省不装 = 产品路径零行为变化）。
      *
-     * 为什么留这个槽：dev 的混沌注入（`apps/diy2/server/dev-chaos.ts`）要造 HTTP 级故障，
-     * 而它只能从 fetch 这一层下手 —— provider 这一层是唯一同时被 diy2 与测试共用、
+     * 为什么留这个槽：dev 的混沌注入（`apps/diy/server/dev-chaos.ts`）要造 HTTP 级故障，
+     * 而它只能从 fetch 这一层下手 —— provider 这一层是唯一同时被 diy 与测试共用、
      * 又刚好在「真正的 fetch」正上方的位置。装着它的人只有 dev 入口；生产入口永远不传。
      *
      * 签名收 `next` 收 `next` 再返回一个新 fetch：这样装饰器可以**选择不包**
@@ -370,7 +370,7 @@ export function modelOf(modelKey: string, options: ModelOptions): LanguageModel 
 // 为什么视图由这里出而不是界面自己写一张表：界面表（`entity-chat/src/models.ts` 的
 // `PROVIDERS`）是**第三份**真源，还带价目与上下文窗口 —— 它跟 model.yaml 各自演进，
 // 结果就是「界面上能选、服务端发不出去」或者反过来。数据只走一条路：
-// model.yaml →（本函数）→ `diy2.models.list` → 界面。
+// model.yaml →（本函数）→ `diy.models.list` → 界面。
 
 // 视图形状住在 `@diy-agent/protocol`（服务端与界面共用一份）：
 // `ModelCostView` / `ModelCatalogModel` / `ModelCatalogProvider`。这里只做别名，

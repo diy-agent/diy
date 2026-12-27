@@ -1,4 +1,4 @@
-// types.ts —— 花费分析的数据契约（与 apps/diy2 的 `/api/cost/analysis` 返回一致）。
+// types.ts —— 花费分析的数据契约（与 apps/diy 的 `/api/cost/analysis` 返回一致）。
 //
 // 为什么在包内再写一份而不是从 server 引：UI 包不该依赖 app 的 server 源码；
 // 契约就这一份接口，字段名两边对齐（改一边必须改另一边）。
@@ -58,7 +58,7 @@ export interface CostVersionStat {
     readonly lastAt: number | null;
 }
 
-/** 一段结尾那次压缩的结算（与 apps/diy2/server 的 ContextSegmentCompaction 同形） */
+/** 一段结尾那次压缩的结算（与 apps/diy/server 的 ContextSegmentCompaction 同形） */
 export interface CostContextCompaction {
     readonly contextId: string;
     readonly at: number;

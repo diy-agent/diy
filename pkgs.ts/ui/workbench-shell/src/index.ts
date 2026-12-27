@@ -4,7 +4,7 @@
 // 没有任何业务组件** —— 加一个 app 用它 = 写自己的 page 模板 + view，然后 `<Workbench>` 摆出来。
 //
 // 依赖白名单：react / lucide-react / @diy-agent/ui-shadcn / motion（手势动画）。
-// 禁：entity-chat / chat-core / rpc / dev-core（壳不认识业务，加了就退化成 diy2 的私有件）。
+// 禁：entity-chat / chat-core / rpc / dev-core（壳不认识业务，加了就退化成 diy 的私有件）。
 
 export * from './model';
 

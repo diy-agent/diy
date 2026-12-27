@@ -144,9 +144,9 @@ const WORKER_TS = join(import.meta.dirname, 'store-worker.ts');
 const WORKER_MJS = join(import.meta.dirname, 'store-worker.mjs');
 
 const ENV = {
-    dbPath: 'DIY2_STORE_DB_PATH',
-    slowMs: 'DIY2_STORE_SLOW_MS',
-    backupBeforeMigrate: 'DIY2_STORE_BACKUP_BEFORE_MIGRATE',
+    dbPath: 'DIY_STORE_DB_PATH',
+    slowMs: 'DIY_STORE_SLOW_MS',
+    backupBeforeMigrate: 'DIY_STORE_BACKUP_BEFORE_MIGRATE',
 } as const;
 
 interface WorkerTransport {

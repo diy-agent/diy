@@ -58,20 +58,20 @@
 
 ## 3. 改动文件
 
-- `pkgs.ts/app/diy2-runtime/src/page-bridge.ts`（服务端桥）：tab 登记 / activeTab / 分类诊断 / status / 超时常量。
-- `pkgs.ts/app/diy2-runtime/src/page-tools.ts`：缺省超时 `PAGE_COMMAND_TIMEOUT_MS`。
+- `pkgs.ts/app/diy-runtime/src/page-bridge.ts`（服务端桥）：tab 登记 / activeTab / 分类诊断 / status / 超时常量。
+- `pkgs.ts/app/diy-runtime/src/page-tools.ts`：缺省超时 `PAGE_COMMAND_TIMEOUT_MS`。
 - `pkgs.ts/ui/agent-ui/src/page-bridge.ts`：可见性/焦点即时重报、并发分派、回包重试。
 - `pkgs.ts/ui/agent-ui/src/page-assistant-avoid.ts`（新）：避让约定。
 - `pkgs.ts/ui/agent-ui/src/page-guide.ts`：指路期间避让。
 - `pkgs.ts/ui/agent-ui/src/index.ts`：导出。
-- `apps/diy2/server/app.ts`：`/api/page/poll` 透传 `focused`；新增 `GET /api/page/status`；命令超时用常量。
-- `pkgs.ts/app/diy2-maintenance/src/migrate-mode.ts`：同样透传 `focused` + 常量。
+- `apps/diy/server/app.ts`：`/api/page/poll` 透传 `focused`；新增 `GET /api/page/status`；命令超时用常量。
+- `pkgs.ts/app/diy-maintenance/src/migrate-mode.ts`：同样透传 `focused` + 常量。
 
 ## 4. 验证
 
-- 单测：`pkgs.ts/app/diy2-runtime/tests/page-bridge.test.ts`（可见性新 poll 立刻领命令、
+- 单测：`pkgs.ts/app/diy-runtime/tests/page-bridge.test.ts`（可见性新 poll 立刻领命令、
   hidden → page-hidden、focused 优先、no-reply 诊断、capability-missing、并发在途）。
 - `pkgs.ts/ui/agent-ui/tests/page-bridge-hook.test.tsx`（visibilitychange 立刻重发；
   cap.call 等确认时下一条命令照常领走回包）、`page-assistant-avoid.test.ts`。
-- 集成：`apps/diy2/tests/page-api.test.ts`（`/api/page/status`）。
+- 集成：`apps/diy/tests/page-api.test.ts`（`/api/page/status`）。
 - lab 真浏览器实跑（60380）：标签页切走/切回后命令立刻可达；浮窗挡住列表项时 `act_page` 自动避让成功。

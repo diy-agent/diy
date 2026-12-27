@@ -15,7 +15,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Chat } from '../src/model';
-import { bootstrapStore, setDiy2Client } from '../src/store';
+import { bootstrapStore, setDiyClient } from '../src/store';
 
 import { ActiveSessionsGlyph } from '../src/components/ActiveGlyphs';
 
@@ -40,7 +40,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(async () => {
-    setDiy2Client({
+    setDiyClient({
         chat: { list: async () => chats, bots: async () => [] },
         models: { list: async () => ({ providers: [] }) },
         subscribeActivity: () => () => undefined,

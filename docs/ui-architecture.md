@@ -14,7 +14,7 @@
 | 层 | 是什么 | 放哪 | 依赖方向 |
 |---|---|---|---|
 | **页面/装配** | 窗口、preload、index.html、打包入口 | `apps/<app>/`（**只装配，不写业务 UI**） | → UI 包 → core（仅类型） |
-| **UI 包** | React 组件、无框架 store、领域 rpc 客户端 | 主仓 `pkgs.ts/ui/chat-page`（= diy2 的 UI 包）；dev 参照实现在 `~/git/diy/_diy/pkgs/dev-ui` | → core **只 import 类型** |
+| **UI 包** | React 组件、无框架 store、领域 rpc 客户端 | 主仓 `pkgs.ts/ui/chat-page`（= diy 的 UI 包）；dev 参照实现在 `~/git/diy/_diy/pkgs/dev-ui` | → core **只 import 类型** |
 | **UI 骨架（renderer）** | 标题栏 + 区域布局 + `page / area / view` 模型（纯展示，零业务） | `pkgs.ts/ui/workbench-shell` | ← app 的 UI 包用 |
 | **壳（Electron 主进程）** | 窗口、单实例锁、拉起/复用服务端、CDP（通用装配待抽 `@diy-agent/app-shell`，见 §6） | `pkgs.ts/app/<app>`、`apps/<app>` | ← apps 用，不反向依赖 |
 | **core** | 数据与规则（快照、启停、git/fs 编排） | `pkgs/dev-core`、`pkgs.ts/ui/*/api.ts` | 不知道 React 存在 |
@@ -131,13 +131,13 @@
 |---|---|
 | 公共三包（ui-shadcn / workbench-shell / rpc）npm 发布 | ✅ 0.1.1 / 0.1.1 / 0.2.1；已被跨 app 消费（私有 consumer app：web / app / cli 三形态） |
 | `workbench-shell` renderer 骨架（Window / Workbench / 五槽位 page / definePage·defineView / swipe / semantic） | ✅ 3.6k 行；依赖白名单 react / lucide-react / ui-shadcn / motion，零业务；barrel 对 renderer 安全 |
-| diy2 的 workbench 装配（`apps/diy2/src/workbench/`） | ✅ 页面模板与视图全在宿主侧；workbench-shell 不提供业务页 |
+| diy 的 workbench 装配（`apps/diy/src/workbench/`） | ✅ 页面模板与视图全在宿主侧；workbench-shell 不提供业务页 |
 | `apps/diy` Electron 薄壳（数据根 → userData → 单实例锁 → 拉起/复用 server 子进程 → loadURL） | ✅ 纯函数层在 `pkgs.ts/app/diy/src/shell.ts`（不 import electron，可单测） |
 | 视觉真源 | ✅ `ui-shadcn` 的 `styles.css` / `themes.css` 语义变量（`ui-design` 已删） |
 | 跨 app 装配层 `@diy-agent/app-shell`（userData 顺序 / 单实例锁 / 窗口 / CDP / 探活 / 收尾） | ✅ 已发布，diy 与私有 consumer app 两个 consumer 接入（设计草稿 `docs/plans/2026-12-26-app-shell.md`） |
 | CDP 端口 0 + `DevToolsActivePort` | ⏳ 原 `workbench/cdp.ts` 随包删除；纳入 app-shell 抽取，不各 app 重写 |
 | 插件机制（manifest / registry） | ⛔ 不做大一统 `workbench-plugin`：服务端能力走 `@diy-agent/rpc` 的 service 前缀挂载，页面/视图走装配期 `defineView`；等真实消费者再议 |
-| diy2 的 tailwind 构建 | ✅ 走 `@tailwindcss/vite`（`apps/diy2/vite.config.ts`），2026-11-28 删掉无调用点的 `@tailwindcss/cli` |
+| diy 的 tailwind 构建 | ✅ 走 `@tailwindcss/vite`（`apps/diy/vite.config.ts`），2026-11-28 删掉无调用点的 `@tailwindcss/cli` |
 | `@diy-agent/ui`（旧 diy-ui 运行时）/ `@material/web` 残留 / dockview 分屏 | 🗑 旧运行时已无使用方（按零消费者清）；dockview 未做，暂不做 |
 | dev 启动器（`~/git/diy/_diy`：`pkgs/dev-ui` / `pkgs/dev-core`） | 不在本仓（§2 / §5.1 描述的是那个 checkout）；旧 `diy-app` / `diy-ui` 已清 |
 

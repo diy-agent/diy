@@ -18,9 +18,9 @@
         "test": "vitest run"
     },
     "dependencies": {
-        "@diy-agent/app-diy2": "*",
+        "@diy-agent/app-diy": "*",
         "@diy-agent/app-shell": "*",
-        "@diy-agent/diy2-runtime": "*",
+        "@diy-agent/diy-runtime": "*",
         "electron-updater": "^6.8.11"
     },
     "devDependencies": {

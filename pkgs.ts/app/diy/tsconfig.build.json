@@ -17,6 +17,6 @@
 ,
   "references": [
     { "path": "../app-shell/tsconfig.build.json" },
-    { "path": "../diy2-runtime/tsconfig.build.json" }
+    { "path": "../diy-runtime/tsconfig.build.json" }
   ]
 }

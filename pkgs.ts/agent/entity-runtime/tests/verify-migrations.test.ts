@@ -16,8 +16,8 @@ let dir = '';
 let file = '';
 
 beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'diy2-verify-'));
-    file = join(dir, 'diy2.db');
+    dir = mkdtempSync(join(tmpdir(), 'diy-verify-'));
+    file = join(dir, 'diy.db');
 });
 
 afterEach(() => {

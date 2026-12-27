@@ -7,7 +7,7 @@
 //   · 编辑器模式：CodePane 看 SKILL.md 实际原文（含 frontmatter）
 //   · 下边缘可拖拽调节高度（内联 style 动态尺寸，不走任意 Tailwind 值）
 //
-// 「打开所在目录」只 POST 给宿主 `/api/open-directory`（apps/diy2 宿主层用 os 判平台）；
+// 「打开所在目录」只 POST 给宿主 `/api/open-directory`（apps/diy 宿主层用 os 判平台）；
 // 这里不 import 任何 node / os 模块（UI 在浏览器里跑）。
 //
 // 数据来自服务端结构化字段 `item.data.skills`（name/desc/path/content/source）；

@@ -3,7 +3,7 @@
 // 从 entity-chat 的 useComposerAttachments / AttachmentsRow / MessageAttachments 抽出来：
 // 规则与框架无关（先上传再发送、上限 8、预览 URL 回收、后端不给上传口就禁用入口），
 // 差别只在上传 / 读取这两个 IO 从哪里来（props 注入，缺省没有 = 不支持）。
-// 主 app（diy2）与 demo 共用这一份；域字段多的 ref（displayName / bytes / kind）在这里做归一。
+// 主 app（diy）与 demo 共用这一份；域字段多的 ref（displayName / bytes / kind）在这里做归一。
 
 import * as React from 'react';
 import type { ReactNode } from 'react';

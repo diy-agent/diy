@@ -498,14 +498,14 @@ export function createTableSessionJournal(db: DbWriter, botId: string): SessionL
                             Math.round(hit.windowMs / 60_000),
                         )} 分钟（本次 turn=${detail.turnId} context=${detail.contextId ?? '-'}）`,
                         attributes: {
-                            'diy2.compact_loop.chat_id': chatId,
-                            'diy2.compact_loop.bot_id': botId,
-                            'diy2.compact_loop.count': hit.count,
-                            'diy2.compact_loop.window_ms': hit.windowMs,
-                            'diy2.compact_loop.at': localISOString(new Date(at)),
-                            ...(hit.since === null ? {} : { 'diy2.compact_loop.prev_at': localISOString(new Date(hit.since)) }),
-                            'diy2.compact_loop.turn_id': detail.turnId,
-                            'diy2.compact_loop.context_id': detail.contextId ?? '-',
+                            'diy.compact_loop.chat_id': chatId,
+                            'diy.compact_loop.bot_id': botId,
+                            'diy.compact_loop.count': hit.count,
+                            'diy.compact_loop.window_ms': hit.windowMs,
+                            'diy.compact_loop.at': localISOString(new Date(at)),
+                            ...(hit.since === null ? {} : { 'diy.compact_loop.prev_at': localISOString(new Date(hit.since)) }),
+                            'diy.compact_loop.turn_id': detail.turnId,
+                            'diy.compact_loop.context_id': detail.contextId ?? '-',
                         },
                     });
                 }

@@ -7,10 +7,10 @@ import { describe, expect, it } from 'vitest';
 
 import { _flattenRouter } from '@diy-agent/rpc';
 
-import { diy2Api } from '../src/api';
+import { diyApi } from '../src/api';
 
 function chatSendInputSchema() {
-    const entry = Object.entries(_flattenRouter(diy2Api)).find(([path]) => path === 'chat.send' || path.endsWith('.chat.send'));
+    const entry = Object.entries(_flattenRouter(diyApi)).find(([path]) => path === 'chat.send' || path.endsWith('.chat.send'));
     if (entry === undefined) throw new Error('契约里找不到 chat.send');
     return entry[1].inputSchema;
 }
@@ -39,7 +39,7 @@ describe('chat.send 契约', () => {
     });
 
     it('旧的两个入口不在契约里（chat.chat / chat.post 已合并进 chat.send）', () => {
-        const paths = Object.keys(_flattenRouter(diy2Api));
+        const paths = Object.keys(_flattenRouter(diyApi));
         expect(paths.some((path) => path.endsWith('chat.chat') || path.endsWith('chat.post'))).toBe(false);
         expect(paths.some((path) => path.endsWith('chat.send'))).toBe(true);
     });

@@ -13,7 +13,7 @@ bot 在回复正文里写一个 `a2ui` 围栏代码块（`a2ui` / `a2ui-json` �
 
 `catalogId` 固定 `https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json`（= `basicCatalog.id`）。
 动态值统一写 `{"@path":"/x"}`（v0.9 的 `{path}` 另一套口径，别写）。
-前端 `A2uiBlock`（独立包 `@diy-agent/a2ui`：`pkgs.ts/ui/a2ui/src/A2uiBlock.tsx`，由 apps/diy2 的
+前端 `A2uiBlock`（独立包 `@diy-agent/a2ui`：`pkgs.ts/ui/a2ui/src/A2uiBlock.tsx`，由 apps/diy 的
 `a2ui-extensions.tsx` 注册到 entity-chat 的围栏注册表）识别围栏 → 用 `@a2ui/react` + Basic Catalog 画成真组件；
 JSON 不完整 / 校验失败 → 退回普通代码块 / 显示错误 + 原代码块。
 
@@ -135,7 +135,7 @@ console.log(JSON.stringify(p.processMessagesWithErrors(msgs), null, 1));
 ' /tmp/your-a2ui.json
 ```
 
-（在仓库 / worktree 根跑才有 `node_modules`；空的 `[]` = 通过。2026-12-15：还没有 `diy2 a2ui check` 这种一键命令，这是待补的改进项。）
+（在仓库 / worktree 根跑才有 `node_modules`；空的 `[]` = 通过。2026-12-15：还没有 `diy a2ui check` 这种一键命令，这是待补的改进项。）
 
 ## 图形（mermaid）：流程图 / 结构图 / 时序图 / 脑图
 

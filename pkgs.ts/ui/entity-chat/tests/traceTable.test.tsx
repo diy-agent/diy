@@ -122,14 +122,14 @@ describe('T2 排序：按列值排，同值保持发生顺序', () => {
             turnNumber: 1,
             rowIndex: 0,
             at: '2026-12-11T10:00:00.000+0800',
-            attrs: { 'diy2.request.messages_bytes': 100, 'diy2.request.tools_bytes': 32_000 },
+            attrs: { 'diy.request.messages_bytes': 100, 'diy.request.tools_bytes': 32_000 },
         });
         const small = entryOf({
             turnId: 't',
             turnNumber: 1,
             rowIndex: 1,
             at: '2026-12-11T10:01:00.000+0800',
-            attrs: { 'diy2.request.messages_bytes': 5000 },
+            attrs: { 'diy.request.messages_bytes': 5000 },
         });
         expect(sortLedgerEntries([small, big], { key: 'bytes', desc: true })[0]).toBe(big);
     });
@@ -384,7 +384,7 @@ describe('M 类型过滤（u92）', () => {
 
 describe('C 工具行：与对话页同一句（intent 优先，其次命令/路径）', () => {
     const spanOf = (attrs: Record<string, unknown>): Parameters<typeof toolRowOf>[0] => ({
-        name: 'diy2.tool.bash',
+        name: 'diy.tool.bash',
         at: '2026-12-12T10:00:00.000+0800',
         attrs,
     });

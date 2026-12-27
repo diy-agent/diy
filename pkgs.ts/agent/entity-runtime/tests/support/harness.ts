@@ -87,7 +87,7 @@ export interface Harness {
     rebuild(): Promise<Harness>;
 }
 
-/** 与 apps/diy2 同一份装配：通用工具（chat-tools）+ 域工具（work-tools，注入域枚举） */
+/** 与 apps/diy 同一份装配：通用工具（chat-tools）+ 域工具（work-tools，注入域枚举） */
 function buildHarnessTools(options: ChatToolsOptions): ToolSet {
     const { onJournal, workItems, artifacts, ...generic } = options;
     return {
@@ -321,9 +321,9 @@ export async function makeChat(
         store,
         // 工具装配要全量 store（域表读写），核心逻辑只走 `store`（CoreStore）
         domainStore: store,
-        // 通用工具（chat-tools）+ 域工具（work-tools）组装成一个 ToolSet（与 apps/diy2 一致）
+        // 通用工具（chat-tools）+ 域工具（work-tools）组装成一个 ToolSet（与 apps/diy 一致）
         buildTools: buildHarnessTools,
-        // 与 apps/diy2 装配一致：工具与其停止条件一起注入（核心引擎不认 ask / loop_report 这些具体工具）
+        // 与 apps/diy 装配一致：工具与其停止条件一起注入（核心引擎不认 ask / loop_report 这些具体工具）
         stopWhen: chatToolsStopWhen,
         // 与 server 一致：每次实时读库（改名 / 换模型这类改动才看得见）
         // 身份：fixture 里那两个用它们的名字（与 server 一样「名字现算不存」）；

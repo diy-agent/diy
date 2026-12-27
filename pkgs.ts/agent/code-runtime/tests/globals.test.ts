@@ -28,7 +28,7 @@ describe('makeGlobals', () => {
     });
 
     it('给了 apiHelp 才多一个键，且是函数（懒生成、返回渲染好的文本）', () => {
-        const items: ApiHelpItem[] = [{ path: 'diy2.bots.list', desc: '列 bot', mode: 'unary', sig: '{}' }];
+        const items: ApiHelpItem[] = [{ path: 'diy.bots.list', desc: '列 bot', mode: 'unary', sig: '{}' }];
         const g = makeGlobals({ api: {}, apiHelp: items });
         expect(typeof g['apiHelp']).toBe('function');
         expect((g['apiHelp'] as () => string)()).toContain('bots.list({})');
@@ -63,7 +63,7 @@ describe('makeGlobals', () => {
                     },
                 },
             },
-            apiHelp: [{ path: 'diy2.bots.list', desc: '列 bot', mode: 'unary', sig: '{}' }],
+            apiHelp: [{ path: 'diy.bots.list', desc: '列 bot', mode: 'unary', sig: '{}' }],
         });
         const r = await runtime.run(
             [

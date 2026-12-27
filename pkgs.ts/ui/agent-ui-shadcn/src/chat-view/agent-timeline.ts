@@ -1,7 +1,7 @@
 // agent-timeline.ts —— 通用 agent 协议（AgentSnapshot / AgentItem）→ chat-core TimelineEntry[]（批 19 / u64）。
 //
 // 数据适配层（不是第二份渲染）：demo 等只认 agent-protocol 的宿主把快照条目喂给这一份，再交给
-// ChatViewSurface 渲染（与 diy2 legacy / 共享面同一棵渲染树）。
+// ChatViewSurface 渲染（与 diy legacy / 共享面同一棵渲染树）。
 //
 // 规则对齐 chat-core.buildTimeline 的最小语义：
 //   · 人消息各自成条（user）；

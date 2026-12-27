@@ -209,7 +209,7 @@ export interface CompactJournalDetail {
      * 被这次压缩**关闭的上下文段**的标识。
      *
      * 批 12 的 `agent_thread_contexts` 还没落地，现阶段由压缩侧代发（`ctx-…`）；
-     * 结算行（`agent_context_compactions.context_id`）与 span 属性 `diy2.compact.context_id`
+     * 结算行（`agent_context_compactions.context_id`）与 span 属性 `diy.compact.context_id`
      * 共用同一个值，两边据此对号。
      */
     contextId?: string;

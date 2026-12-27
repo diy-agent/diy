@@ -1,7 +1,7 @@
 // store.ts —— 委派记录 + 回执的持久化端口（上层数据：work_delegations / work_delegation_events）。
 //
 // 依赖倒置：这里只定义「要存什么、怎么查」的接口与纯类型；SQL 实现由宿主
-// （entity-runtime/db.ts 的 Store）提供，组合根（apps/diy2）装配。
+// （entity-runtime/db.ts 的 Store）提供，组合根（apps/diy）装配。
 // 幂等键 `(parentTaskId, requestId)` 的唯一约束由持久化实现保证（落库，不是内存判重）。
 
 /** 可等待值：端口方法允许同步实现（测试用内存 store）或异步实现（宿主 AsyncStore） */

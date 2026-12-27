@@ -20,7 +20,7 @@
 //
 // 用法：
 //   npx tsx scripts/backfill-cost.mts                     # 干跑，打印统计
-//   npx tsx scripts/backfill-cost.mts --db ~/.diy2/diy2.db
+//   npx tsx scripts/backfill-cost.mts --db ~/.diy/diy.db
 //   npx tsx scripts/backfill-cost.mts --apply             # 真写（先备份库！）
 import { DatabaseSync } from 'node:sqlite';
 
@@ -33,7 +33,7 @@ function argOf(name: string): string | undefined {
     return index >= 0 ? process.argv[index + 1] : undefined;
 }
 
-const dbPath = argOf('--db') ?? `${process.env['HOME']}/.diy2/diy2.db`;
+const dbPath = argOf('--db') ?? `${process.env['HOME']}/.diy/diy.db`;
 const modelHome = argOf('--model-home') ?? `${process.env['HOME']}/.diy`;
 const apply = process.argv.includes('--apply');
 

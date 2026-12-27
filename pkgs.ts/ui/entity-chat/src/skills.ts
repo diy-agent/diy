@@ -11,7 +11,7 @@
 
 import * as React from 'react';
 
-import { diy2 } from './store';
+import { diy } from './store';
 export { skillCommand } from '@diy-agent/agent-ui-shadcn';
 
 /** 一条技能（`skills.list` 的回包行；正文不在这条路上） */
@@ -41,7 +41,7 @@ function refreshSkills(chatId: string): Promise<readonly SkillRow[]> {
     const inflight = pending.get(chatId);
     if (inflight !== undefined) return inflight;
     // 传输可能没有 skills 面（dev "?mock=1" 的内存 MockChatClient）—— 没有就返回空（不炸输入区）
-    const skillsApi = (diy2 as { skills?: { list(input: { chatId: string }): Promise<unknown> } }).skills;
+    const skillsApi = (diy as { skills?: { list(input: { chatId: string }): Promise<unknown> } }).skills;
     if (skillsApi === undefined) return Promise.resolve([]);
     const request = skillsApi
         .list({ chatId })
@@ -108,7 +108,7 @@ export function useSkills(chatId: string | undefined): readonly SkillRow[] {
             );
         };
         load();
-        const off = diy2.watch?.(chatId, (event) => {
+        const off = diy.watch?.(chatId, (event) => {
             if (event.kind !== 'skills.changed' && event.kind !== 'ready') return;
             // 不先删 cache：拉失败时保留旧清单（refreshSkills 的 catch 返回它）
             void refreshSkills(chatId).then(

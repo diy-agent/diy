@@ -1,4 +1,4 @@
-// work-tools/src/index.ts —— diy2 域工具集（任务日志 / WorkItem账本 / 批次 / 产物）的装配面。
+// work-tools/src/index.ts —— diy 域工具集（任务日志 / WorkItem账本 / 批次 / 产物）的装配面。
 //
 // 为什么从 chat-tools 搬出来（2026-12-20 审计 ②）：这 4 个工具是**域**概念（要 `Store` /
 // `WorkItemHost`），以前和通用工具挤在 `@diy-agent/chat-tools` 同一个 barrel 里 ——
@@ -8,7 +8,7 @@
 //   · `@diy-agent/chat-tools` —— 通用工具（ask / run_code / read_image / compress / mounts /
 //     post_message / skills / delivery / shell …），只依赖 `agent-tools-contracts`；
 //   · `@diy-agent/work-tools`（本包）—— 域工具，宿主端口是 `WorkItemHost` / `ArtifactHost`；
-//   · 装配方（apps/diy2 / 测试 harness）把两个 `build*` 拼成一个 ToolSet，并把域枚举注入进来
+//   · 装配方（apps/diy / 测试 harness）把两个 `build*` 拼成一个 ToolSet，并把域枚举注入进来
 //     （`journalKinds` = `JOURNAL_KINDS`、`artifactKinds` = `ARTIFACT_KINDS`）。
 //
 // 「4 个域值导入去值依赖」（审计 ②）：

@@ -12,7 +12,7 @@ description: >-
 A2UI 围栏，别只写一段文字列表或甩一个 HTML 链接出去。**数据图表/流程图**另说：流程图/结构图/脑图/
 时序图用 `mermaid` 围栏（普通 Markdown 渲染成 SVG）。
 
-详细字段速查 / 避坑 / 发前校验见仓库知识库：`diy2 facts get chat/a2ui`（`.diy/knowledge/chat/a2ui.md`）。
+详细字段速查 / 避坑 / 发前校验见仓库知识库：`diy facts get chat/a2ui`（`.diy/knowledge/chat/a2ui.md`）。
 
 ## 两种 A2UI 围栏（效果一样，任选）
 

@@ -26,12 +26,12 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const APP = path.join(ROOT, 'apps/diy2');
+const APP = path.join(ROOT, 'apps/diy');
 const SERVER = path.join(APP, 'build/prod/server/index.mjs');
 const WEB = path.join(APP, 'build/prod/web');
 
 if (!existsSync(SERVER) || !existsSync(WEB)) {
-    console.log('· 产物未构建（apps/diy2/build/prod），跳过迁移闸门 e2e（./sha.sh build 之后再跑）');
+    console.log('· 产物未构建（apps/diy/build/prod），跳过迁移闸门 e2e（./sha.sh build 之后再跑）');
     process.exit(0);
 }
 
@@ -154,13 +154,13 @@ function check(name, ok, detail) {
     }
 }
 
-const tmpRoot = mkdtempSync(path.join(tmpdir(), 'diy2-gate-e2e-'));
+const tmpRoot = mkdtempSync(path.join(tmpdir(), 'diy-gate-e2e-'));
 try {
     // ── A 全空：第一次启动 → 迁移页 → 跑完 → 主界面 ──────────────────────
     console.log('A 老库（有文件、没迁移）：第一次启动');
     const homeA = path.join(tmpRoot, 'a');
     mkdirSync(homeA, { recursive: true });
-    new DatabaseSync(path.join(homeA, 'diy2.db')).close(); // 空 SQLite 文件 = 还没跑过任何迁移的老库
+    new DatabaseSync(path.join(homeA, 'diy.db')).close(); // 空 SQLite 文件 = 还没跑过任何迁移的老库
     const serverA = await startServer(homeA);
     try {
         const state = await getJson(`${serverA.base}/api/migrate/state`);
@@ -223,7 +223,7 @@ try {
         await stopServer(serverA);
     }
 
-    const migrated = path.join(homeA, 'diy2.db');
+    const migrated = path.join(homeA, 'diy.db');
     check('迁移后库文件在', existsSync(migrated));
 
     // ── C 全齐：已迁完的库不许再落迁移页（这次的病根）────────────────────
@@ -243,7 +243,7 @@ try {
     console.log('B 删一条记账：真缺迁移');
     const homeB = path.join(tmpRoot, 'b');
     cpSync(homeA, homeB, { recursive: true });
-    const raw = new DatabaseSync(path.join(homeB, 'diy2.db'));
+    const raw = new DatabaseSync(path.join(homeB, 'diy.db'));
     raw.prepare("DELETE FROM migration_history WHERE id = 'legacy-journal'").run();
     raw.close();
     const serverB = await startServer(homeB);

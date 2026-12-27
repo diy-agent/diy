@@ -34,7 +34,7 @@ const MODEL_KEY = process.env['VISION_PROBE_MODEL'] ?? 'chen56@deepseek/deepseek
 
 /** 用本机 Chrome 无头渲染一张 PNG（内容完全可控，不碰用户的屏幕） */
 async function renderPng(html: string): Promise<Uint8Array> {
-    const dir = await mkdtemp(join(tmpdir(), 'diy2-vision-'));
+    const dir = await mkdtemp(join(tmpdir(), 'diy-vision-'));
     const page = join(dir, 'probe.html');
     const shot = join(dir, 'probe.png');
     const { writeFile } = await import('node:fs/promises');

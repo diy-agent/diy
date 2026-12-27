@@ -2,7 +2,7 @@
 //
 // 对外：`AgentProvider` + hooks（`useAgent` / `useAgentState` / `useAgentAction`）+ 无皮肤
 // `AgentChat`（带槽位）。只依赖 `@diy-agent/agent-client`（传输接口）与 `@diy-agent/agent-protocol`
-// （wire 类型）—— 不认识 diy2 域，也不 import node 内置模块 / sqlite / rpc server。
+// （wire 类型）—— 不认识 diy 域，也不 import node 内置模块 / sqlite / rpc server。
 // 皮肤包 `@diy-agent/agent-ui-shadcn`（阶段 4）用槽位铺样式。
 
 export {

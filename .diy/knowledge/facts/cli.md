@@ -12,7 +12,7 @@ updated: 2026-12-22
 - 搜：`rg <词> .diy/knowledge`
 - 看正文：`read .diy/knowledge/<目录>/<文件>.md`
 
-旧的 `diy2 facts brief|get|find|status` 已退役（2026-12-22 批 10）；挂载配置走 `diy docs list|add|remove`（真源 `.diy/mounts.yaml`，默认只挂项目 `docs`）。
+旧的 `diy facts brief|get|find|status` 已退役（2026-12-22 批 10）；挂载配置走 `diy docs list|add|remove`（真源 `.diy/mounts.yaml`，默认只挂项目 `docs`）。
 
 ## write
 

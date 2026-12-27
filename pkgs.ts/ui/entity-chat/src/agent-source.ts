@@ -1,14 +1,14 @@
-// agent-source.ts —— diy2 entity-chat ↔ 通用 agent 协议（@diy-agent/agent-protocol）的适配层（批 18 / u56）。
+// agent-source.ts —— diy entity-chat ↔ 通用 agent 协议（@diy-agent/agent-protocol）的适配层（批 18 / u56）。
 //
 // 为什么有这一层：主 app（entity-chat）与 demo 要共用**同一份**聊天组件（agent-ui / agent-ui-shadcn 的
 // AgentChatWorkspace）。demo 的数据是 agent-protocol 的 AgentItem / AgentSnapshot / AgentEvent；
-// diy2 的数据是 @diy-agent/protocol 的 Item + chat-core 的 ConversationState。
+// diy 的数据是 @diy-agent/protocol 的 Item + chat-core 的 ConversationState。
 //
-// 这里做两件事，**不改 diy2 现有页面行为**（纯适配，供后续阶段把聊天面挂到 AgentProvider 上）：
+// 这里做两件事，**不改 diy 现有页面行为**（纯适配，供后续阶段把聊天面挂到 AgentProvider 上）：
 //   ① 映射：`Item → AgentItem`、`ConversationState → AgentSnapshot`、两次快照 → `AgentEvent[]`；
 //      域字段（deliveries / receipt / visibility / job / compact / turn 结算…）**原样进 `AgentItem.data`**，不丢。
 //   ② 客户端：用这些映射实现 `@diy-agent/agent-client` 的 `AgentClient`（snapshot / post / watch / cancel），
-//      数据源是 diy2 的 ConversationStore（依赖经 `Diy2AgentDeps` 注入，单测可换假实现）。
+//      数据源是 diy 的 ConversationStore（依赖经 `DiyAgentDeps` 注入，单测可换假实现）。
 
 import type { AgentClient, AgentPostInput } from '@diy-agent/agent-client';
 import type {
@@ -58,10 +58,10 @@ function envelopeOf(item: Item): Record<string, unknown> {
 }
 
 /**
- * diy2 的 `Item` → 通用 `AgentItem`。
+ * diy 的 `Item` → 通用 `AgentItem`。
  *
  * 规则：`text` 取人读的正文（chat / reasoning / notice / error），`data` = 原 data 的全部字段 + 信封
- * 字段 + `turnId`。type / status / author 直接对齐（diy2 的 Author 是 AgentAuthor 的子集）。
+ * 字段 + `turnId`。type / status / author 直接对齐（diy 的 Author 是 AgentAuthor 的子集）。
  */
 export function toAgentItem(item: Item): AgentItem {
     const base: AgentItem = {
@@ -121,7 +121,7 @@ export function toAgentItem(item: Item): AgentItem {
     }
 }
 
-/** diy2 的 `AskRequest` → 通用 `AgentAskRequest`（只留协议字段；allowFreeform/note 仍在 data 原始 ask 里） */
+/** diy 的 `AskRequest` → 通用 `AgentAskRequest`（只留协议字段；allowFreeform/note 仍在 data 原始 ask 里） */
 export function toAgentAskRequest(request: AskRequest): AgentAskRequest {
     const questions: AgentAskQuestion[] = request.questions.map((question) => ({
         id: question.id,
@@ -153,7 +153,7 @@ export function toAgentAskRequest(request: AskRequest): AgentAskRequest {
     return { id: request.askId, questions };
 }
 
-/** diy2 的 `AskAnswer`（answers 数组）→ 通用的扁平回答 map（values / fields / text） */
+/** diy 的 `AskAnswer`（answers 数组）→ 通用的扁平回答 map（values / fields / text） */
 export function toAgentAskAnswer(answer: AskAnswer | undefined): AgentAskAnswer | undefined {
     if (answer === undefined) return undefined;
     const out: AgentAskAnswer = {};
@@ -168,7 +168,7 @@ export function toAgentAskAnswer(answer: AskAnswer | undefined): AgentAskAnswer 
 function askItemOf(request: AskRequest, resolved: AnsweredAsk | undefined): AgentItem {
     const data: Record<string, unknown> = {
         ask: toAgentAskRequest(request),
-        // 原始 diy2 AskRequest（diy2 AskCard 要它：allowFreeform/note/翻页等域字段不在通用协议里）
+        // 原始 diy AskRequest（diy AskCard 要它：allowFreeform/note/翻页等域字段不在通用协议里）
         askRaw: request,
         askId: request.askId,
         ...(request.owner === undefined ? {} : { owner: request.owner }),
@@ -244,9 +244,9 @@ function stableJson(value: unknown): string {
 }
 
 /**
- * 两次快照（diy2 状态前后各拍一次）→ 一串通用事件（喂给 agent-ui 的 reducer）。
+ * 两次快照（diy 状态前后各拍一次）→ 一串通用事件（喂给 agent-ui 的 reducer）。
  *
- * 做法是**对账**而不是翻译 diy2 的几十种 StreamEvent：同一 id 的条目变了 / 新出现了就发一条
+ * 做法是**对账**而不是翻译 diy 的几十种 StreamEvent：同一 id 的条目变了 / 新出现了就发一条
  * `item`；running 翻边发 `run.started` / `run.finished`；域状态变了发 `state`。
  * reducer 的 `item` 是 upsert 语义，重复 / 乱序都不会破坏状态。
  */
@@ -260,10 +260,10 @@ export function diffAgentEvents(prev: AgentSnapshot, next: AgentSnapshot): Agent
         }
     }
     if (!prev.running && next.running) {
-        events.push({ type: 'run.started', runId: `diy2-${next.seq}`, at: Date.now() });
+        events.push({ type: 'run.started', runId: `diy-${next.seq}`, at: Date.now() });
     }
     if (prev.running && !next.running) {
-        events.push({ type: 'run.finished', runId: `diy2-${next.seq}`, reason: 'done' });
+        events.push({ type: 'run.finished', runId: `diy-${next.seq}`, reason: 'done' });
     }
     if (stableJson(prev.state ?? null) !== stableJson(next.state ?? null)) {
         events.push({ type: 'state', state: next.state ?? {} });
@@ -271,8 +271,8 @@ export function diffAgentEvents(prev: AgentSnapshot, next: AgentSnapshot): Agent
     return events;
 }
 
-/** 通用回答（按 questionId 的扁平 map）→ diy2 的 `AskAnswer`（answers 数组） */
-export function toDiy2AskAnswer(answer: Record<string, unknown>): AskAnswer {
+/** 通用回答（按 questionId 的扁平 map）→ diy 的 `AskAnswer`（answers 数组） */
+export function toDiyAskAnswer(answer: Record<string, unknown>): AskAnswer {
     const answers: AskAnswer['answers'][number][] = [];
     for (const [id, value] of Object.entries(answer)) {
         if (value === undefined) continue;
@@ -291,9 +291,9 @@ export function toDiy2AskAnswer(answer: Record<string, unknown>): AskAnswer {
     return { answers };
 }
 
-/** 适配层的依赖：会话数据源 + 域动作（diy2 用 store 里的真实实现；单测注入假实现） */
-export interface Diy2AgentDeps {
-    /** 取某个房间的会话状态源（diy2: `conversationOf(chatId)`） */
+/** 适配层的依赖：会话数据源 + 域动作（diy 用 store 里的真实实现；单测注入假实现） */
+export interface DiyAgentDeps {
+    /** 取某个房间的会话状态源（diy: `conversationOf(chatId)`） */
     conversation(chatId: string): {
         get(): ConversationState;
         subscribe(listener: () => void): () => void;
@@ -309,24 +309,24 @@ export interface Diy2AgentDeps {
         }): Promise<AttachmentRef>;
         readAttachment?(ref: AttachmentRef): Promise<{ base64: string; mime: string }>;
     };
-    /** 回答提问（diy2: store 的 `answerAsk`） */
+    /** 回答提问（diy: store 的 `answerAsk`） */
     answerAsk?(chatId: string, askId: string, answer: AskAnswer): Promise<void>;
-    /** 压缩（diy2: 需 botId —— 目前不接，调用会抛「不支持」） */
+    /** 压缩（diy: 需 botId —— 目前不接，调用会抛「不支持」） */
     compact?(chatId: string, options: { keepTurns?: number; summarize?: boolean; reset?: boolean }): Promise<void>;
     /** 切模型 / 推理强度 */
     setModel?(chatId: string, input: { modelKey?: string; reasoningEffort?: string }): Promise<void>;
 }
 
 /**
- * 用 diy2 的会话源实现 `AgentClient`：
+ * 用 diy 的会话源实现 `AgentClient`：
  *   snapshot → 当前 `ConversationState` 的映射；
- *   post     → 把通用命令翻成 diy2 动作（user.message → send、run.cancel → stop、ask.answer → answerAsk…）；
+ *   post     → 把通用命令翻成 diy 动作（user.message → send、run.cancel → stop、ask.answer → answerAsk…）；
  *   watch    → 订阅会话源，对账出 `AgentEvent` 回推；
  *   cancel   → 停当前轮。
  *
  * 不支持的命令（attachments / skill.load / 未注入 compact·setModel）**明确抛错**，不静默吞。
  */
-export function createDiy2AgentClient(deps: Diy2AgentDeps, chatId: string): AgentClient {
+export function createDiyAgentClient(deps: DiyAgentDeps, chatId: string): AgentClient {
     const source = deps.conversation(chatId);
     const client: AgentClient = {
         async snapshot(threadId: string): Promise<AgentSnapshot> {
@@ -336,7 +336,7 @@ export function createDiy2AgentClient(deps: Diy2AgentDeps, chatId: string): Agen
             const command = input.command;
             switch (command.type) {
                 case 'user.message': {
-                    // 附件 refs 就是 diy2 putAttachment 返回的原对象（上面原样返回，不搬字）；直接透传
+                    // 附件 refs 就是 diy putAttachment 返回的原对象（上面原样返回，不搬字）；直接透传
                     if (command.attachments === undefined || command.attachments.length === 0) {
                         await source.send(command.text);
                     } else {
@@ -348,12 +348,12 @@ export function createDiy2AgentClient(deps: Diy2AgentDeps, chatId: string): Agen
                     source.stop();
                     return;
                 case 'ask.answer': {
-                    if (deps.answerAsk === undefined) throw new Error('diy2 适配层没有注入 answerAsk');
-                    await deps.answerAsk(chatId, command.askId, toDiy2AskAnswer(command.answer));
+                    if (deps.answerAsk === undefined) throw new Error('diy 适配层没有注入 answerAsk');
+                    await deps.answerAsk(chatId, command.askId, toDiyAskAnswer(command.answer));
                     return;
                 }
                 case 'compact': {
-                    if (deps.compact === undefined) throw new Error('diy2 适配层没有注入 compact');
+                    if (deps.compact === undefined) throw new Error('diy 适配层没有注入 compact');
                     await deps.compact(chatId, {
                         ...(command.keepTurns === undefined ? {} : { keepTurns: command.keepTurns }),
                         ...(command.summarize === undefined ? {} : { summarize: command.summarize }),
@@ -362,7 +362,7 @@ export function createDiy2AgentClient(deps: Diy2AgentDeps, chatId: string): Agen
                     return;
                 }
                 case 'model.set': {
-                    if (deps.setModel === undefined) throw new Error('diy2 适配层没有注入 setModel');
+                    if (deps.setModel === undefined) throw new Error('diy 适配层没有注入 setModel');
                     await deps.setModel(chatId, {
                         ...(command.modelKey === undefined ? {} : { modelKey: command.modelKey }),
                         ...(command.reasoningEffort === undefined
@@ -372,7 +372,7 @@ export function createDiy2AgentClient(deps: Diy2AgentDeps, chatId: string): Agen
                     return;
                 }
                 default:
-                    throw new Error(`diy2 适配层不支持命令：${command.type}`);
+                    throw new Error(`diy 适配层不支持命令：${command.type}`);
             }
         },
         watch(threadId: string, onEvent: (event: AgentEvent) => void): () => void {
@@ -381,7 +381,7 @@ export function createDiy2AgentClient(deps: Diy2AgentDeps, chatId: string): Agen
             // 或 StrictMode 重挂时订阅在加载之后 —— 不补发的话状态会永远停在空的。
             for (const item of prev.items) onEvent({ type: 'item', item });
             if (prev.state !== undefined) onEvent({ type: 'state', state: prev.state });
-            if (prev.running) onEvent({ type: 'run.started', runId: `diy2-${prev.seq}`, at: Date.now() });
+            if (prev.running) onEvent({ type: 'run.started', runId: `diy-${prev.seq}`, at: Date.now() });
             return source.subscribe(() => {
                 const next = toAgentSnapshot(source.get(), threadId);
                 const events = diffAgentEvents(prev, next);

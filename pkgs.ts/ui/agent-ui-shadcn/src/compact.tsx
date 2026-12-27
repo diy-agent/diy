@@ -3,7 +3,7 @@
 //   · inline：直接嵌在侧栏 / 页面里（tokens / window / 百分比 + 「压缩上下文」按钮）；
 //   · popover：聊天页输入框底栏的上下文 chip（圆环 + 百分比 + 弹出面板：占用行 / tab / 运行按钮）。
 //
-// 纯 props，不依赖 Provider：数据来自宿主（agent-ui 的 contextUsage / diy2 的 sessions）。
+// 纯 props，不依赖 Provider：数据来自宿主（agent-ui 的 contextUsage / diy 的 sessions）。
 // 实体（entity-chat）与 demo（agent-demo）共用这一份 UI，不再各写一套。
 
 import { Settings } from 'lucide-react';

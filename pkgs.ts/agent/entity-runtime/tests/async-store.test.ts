@@ -16,7 +16,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { openAsyncStore } from '../src/async-store';
 import type { TaskInput } from '../src/db';
 
-const dir = mkdtempSync(join(tmpdir(), 'diy2-async-store-'));
+const dir = mkdtempSync(join(tmpdir(), 'diy-async-store-'));
 afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
 });

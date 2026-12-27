@@ -129,7 +129,7 @@ export interface RunOptions {
     /**
      * 包在最底层 fetch 外面的装饰器（缺省不装）。
      *
-     * 唯一的生产外用途是 **dev 的故障注入**（`apps/diy2/server/dev-chaos.ts`）：它要按剧本
+     * 唯一的生产外用途是 **dev 的故障注入**（`apps/diy/server/dev-chaos.ts`）：它要按剧本
      * 造 HTTP 级故障（断流 / 429 / 首包长尾），而这一层是唯一「刚好在真 fetch 上面」的位置。
      * 产品路径永远不传 —— 不传时传给 `modelOf` 的也是 `undefined`，行为与改动前逐字节相同。
      */
@@ -335,7 +335,7 @@ export function instructionsOf(opts: {
     systemContext?: string;
     /** 可选的情境说明（自由文本）→ 顶层 `context`；**老调用方**（还没 provider 化的宿主）用 */
     systemNote?: string;
-    /** 工具用法说明（主题 → 一段）；**老调用方**用（2026-12-27 起 diy2 那两个都是 provider） */
+    /** 工具用法说明（主题 → 一段）；**老调用方**用（2026-12-27 起 diy 那两个都是 provider） */
     toolsHint?: ToolsHint;
 }): string {
     const ctxText = (opts.systemContext ?? '').trim();
@@ -419,13 +419,13 @@ function contentAttrsOf(key: string, value: unknown, plan: ContentCapturePlan): 
 }
 
 /**
- * 工具调用的**一句话摘要**（`diy2.tool.brief`）：给人看的「这一步在干嘛」。
+ * 工具调用的**一句话摘要**（`diy.tool.brief`）：给人看的「这一步在干嘛」。
  *
  * 为什么单独要这么个短标记：本地 trace 落盘只留骨架（`CONTENT_ATTRIBUTE_KEYS` 被 strip），
- * 于是最慢工具 span（`diy2.tool.bash 375.7s`）看不出跑的是什么 —— 2026-12-17 实测只能回 DB 翻。
+ * 于是最慢工具 span（`diy.tool.bash 375.7s`）看不出跑的是什么 —— 2026-12-17 实测只能回 DB 翻。
  *
  * 只取入参里**人写的说明字段**（`bash` 的 `description` 等）；没有就不写这个属性。
- * **绝不**退化成 JSON 片段：`diy2.tool.brief` 不在 `CONTENT_ATTRIBUTE_KEYS` 里，
+ * **绝不**退化成 JSON 片段：`diy.tool.brief` 不在 `CONTENT_ATTRIBUTE_KEYS` 里，
  * 入参正文片段会随外送出口（Langfuse / OTLP）出去 —— 复审 2026-12-17 打回过这条路。
  */
 const TOOL_BRIEF_MAX_CHARS = 120;
@@ -569,7 +569,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     // 当前生效的模型键：prepareStep 每步读一次 `getModelKey`，变了就换模型实例
     let currentModelKey = options.modelKey;
     /**
-     * 每次模型请求的四个时刻，落进日志（`~/.diy2/log/app/<day>.log` 的 `LLM 请求四时刻` 一行）。
+     * 每次模型请求的四个时刻，落进日志（`~/.diy/log/app/<day>.log` 的 `LLM 请求四时刻` 一行）。
      *
      * 为什么在这里而不在 provider 包里：只有这一层知道**这一轮是谁**（turnId）。
      * 为什么要它：没有这四个数，「首包静默 96s」只能靠仓库外面手搓探针量 —— 修完也没法证明有效。
@@ -606,7 +606,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * 正文捕获的裁决（一次 run 算一次）：开关三级优先见 `contentCapturePlanOf`。
      *
      * ⚠️ 开关只管**正文**，不管**构成**：字节 / 条数 / 小节数这类元数据不敏感、也不吃额度，
-     * 关着正文时它们照旧要有一一判据是「关了同名正文键消失、但 `diy2.request.bytes` 还在」。
+     * 关着正文时它们照旧要有一一判据是「关了同名正文键消失、但 `diy.request.bytes` 还在」。
      */
     // 捕获永远开（u47，本地要能看全文）；外送带不带正文由导出侧按 `contentCapturePlanOf` 剔
     const contentPlan: ContentCapturePlan = capturePlanOf();
@@ -657,11 +657,11 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     };
     const providerOptions = providerOptionsOf(currentModelKey, options.reasoningEffort);
     /**
-     * 工具执行时把 activated span 换成它自己的 `diy2.tool.<名>`。
+     * 工具执行时把 activated span 换成它自己的 `diy.tool.<名>`。
      *
      * 为什么需要（2026-12-19，debug 页签的 span 树）：工具 span 只用 `startChildSpan(..., stepSpan)`
      * 建了对象，**没切 active context** —— 工具 execute 里再开的子 span（例如 `read_image` 内部
-     * 的 `diy2.vision.request`）就挂到了外层的 turn 上，而不是自己的工具节点下。
+     * 的 `diy.vision.request`）就挂到了外层的 turn 上，而不是自己的工具节点下。
      * 在 execute 外面包一层 `contextWithSpan(toolSpan)`，子 span 就自然挂对了父亲。
      * 没找到 span（工具 callId 对不上 / 工具没 execute）→ 原样调用，不改变行为。
      */
@@ -797,9 +797,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
          */
         onStepStart: (event: { stepNumber: number }) => {
             // 一步 = 一次「模型想 → 工具做」的循环；瀑布图里的主刻度就是它
-            stepSpan = startChildSpan('diy2.step', {
-                'diy2.step.number': event.stepNumber,
-                'diy2.model.key': effectiveModelKeyOf(currentModelKey),
+            stepSpan = startChildSpan('diy.step', {
+                'diy.step.number': event.stepNumber,
+                'diy.model.key': effectiveModelKeyOf(currentModelKey),
             });
         },
         onLanguageModelCallStart: (event: { provider?: string; modelId?: string }) => {
@@ -813,7 +813,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             callOutputBody = '';
             // 一次模型请求（重试各算一次）：ttfb 与总时长是「慢在哪」的第一手证据
             llmSpan = startChildSpan(
-                'diy2.llm.request',
+                'diy.llm.request',
                 {
                     // GenAI 约定：一次模型调用 = `chat` span；模型 / 厂商进标准键（AI 面板的模型筛选、
                     // token 与成本聚合都靠它们，不靠 span 名猜）
@@ -822,9 +822,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     ...(event.provider === undefined
                         ? {}
                         : { 'gen_ai.provider.name': event.provider, 'gen_ai.system': event.provider }),
-                    ...(event.provider === undefined ? {} : { 'diy2.llm.provider': event.provider }),
-                    ...(event.modelId === undefined ? {} : { 'diy2.llm.model': event.modelId }),
-                    'diy2.model.key': effectiveModelKeyOf(currentModelKey),
+                    ...(event.provider === undefined ? {} : { 'diy.llm.provider': event.provider }),
+                    ...(event.modelId === undefined ? {} : { 'diy.llm.model': event.modelId }),
+                    'diy.model.key': effectiveModelKeyOf(currentModelKey),
                 },
                 stepSpan,
             );
@@ -856,17 +856,17 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             toolSpans.set(
                 toolCall.toolCallId,
                 startChildSpan(
-                    `diy2.tool.${toolCall.toolName}`,
+                    `diy.tool.${toolCall.toolName}`,
                     {
                         // GenAI 约定：工具执行 = `execute_tool`，名字与 call id 进标准键
                         'gen_ai.operation.name': 'execute_tool',
                         'gen_ai.tool.name': toolCall.toolName,
                         'gen_ai.tool.call.id': toolCall.toolCallId,
-                        'diy2.tool.name': toolCall.toolName,
+                        'diy.tool.name': toolCall.toolName,
                         // 一句话摘要（短、不含正文）：本地落盘 strip 正文后仍能看出「这一步在干嘛」
                         ...(toolBriefOf(toolCall.input) === undefined
                             ? {}
-                            : { 'diy2.tool.brief': toolBriefOf(toolCall.input) }),
+                            : { 'diy.tool.brief': toolBriefOf(toolCall.input) }),
                         // 工具的**入参**：Langfuse 的 TOOL observation 靠它显示「调了什么」
                         // （实测不写 ⇒ 面板里 input 一栏是空的，只剩名字）
                         ...contentAttrsOf('langfuse.observation.input', toolCall.input, contentPlan),
@@ -888,7 +888,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             const span = toolSpans.get(event.toolCall.toolCallId);
             if (span === undefined) return;
             toolSpans.delete(event.toolCall.toolCallId);
-            span.setAttribute('diy2.tool.ms', Math.round(event.toolExecutionMs));
+            span.setAttribute('diy.tool.ms', Math.round(event.toolExecutionMs));
             // 失败也是一种结局，要在瀑布图上看得见（而不是只有「条更长」）
             const failed = event.toolOutput?.type === 'tool-error';
             // 结果 / 错误原文：同样受正文开关控（工具可能回一本文件的内容，不该无条件外送）
@@ -908,30 +908,30 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         }) => {
             if (llmSpan === undefined) return;
             const perf = event.performance ?? {};
-            if (perf.responseTimeMs !== undefined) llmSpan.setAttribute('diy2.llm.ms', Math.round(perf.responseTimeMs));
+            if (perf.responseTimeMs !== undefined) llmSpan.setAttribute('diy.llm.ms', Math.round(perf.responseTimeMs));
             if (perf.timeToFirstOutputMs !== undefined) {
-                llmSpan.setAttribute('diy2.llm.ttfb_ms', Math.round(perf.timeToFirstOutputMs));
+                llmSpan.setAttribute('diy.llm.ttfb_ms', Math.round(perf.timeToFirstOutputMs));
             }
             lastCallDurationMs = perf.responseTimeMs === undefined ? undefined : Math.round(perf.responseTimeMs);
             lastCallStatus = event.finishReason === 'error' ? 'error' : 'ok';
             lastCallFinishReason = event.finishReason;
             if (event.finishReason !== undefined) {
-                llmSpan.setAttribute('diy2.llm.finish_reason', event.finishReason);
+                llmSpan.setAttribute('diy.llm.finish_reason', event.finishReason);
                 llmSpan.setAttribute('gen_ai.response.finish_reasons', [event.finishReason]);
             }
             if (event.usage?.inputTokens !== undefined) {
-                llmSpan.setAttribute('diy2.llm.input_tokens', event.usage.inputTokens);
+                llmSpan.setAttribute('diy.llm.input_tokens', event.usage.inputTokens);
                 // token 数进标准键：AI 面板的用量/成本列只认 `gen_ai.usage.*`
                 llmSpan.setAttribute('gen_ai.usage.input_tokens', event.usage.inputTokens);
             }
             if (event.usage?.outputTokens !== undefined) {
-                llmSpan.setAttribute('diy2.llm.output_tokens', event.usage.outputTokens);
+                llmSpan.setAttribute('diy.llm.output_tokens', event.usage.outputTokens);
                 llmSpan.setAttribute('gen_ai.usage.output_tokens', event.usage.outputTokens);
             }
             // 这一次调用的**钱**：Langfuse 的花费 = 它自己的 model definition × usage，
             // 而它默认不认识我们的模型（实测 `costDetails` 恒空）。官方支持「由埋点直接给」：
             // `gen_ai.usage.cost`（总额）/ `langfuse.observation.cost_details`（分项）。
-            // 自己算的好处：与 diy2 界面上的数字**同一份价目、同一套峰谷倍率**，不会两个数。
+            // 自己算的好处：与 diy 界面上的数字**同一份价目、同一套峰谷倍率**，不会两个数。
             if (event.usage?.inputTokens !== undefined && event.usage.outputTokens !== undefined) {
                 const rateInfo = modelRatesOf(effectiveModelKeyOf(currentModelKey));
                 const rates = rateInfo?.cost;
@@ -971,7 +971,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     );
                     // 口径标出来：这一步没扣 cache 折扣（usage 里只有 total input），
                     // 也不含「一轮里其它调用」—— 别让人把它当整轮花费
-                    llmSpan.setAttribute('diy2.cost.basis', '一次调用 · 输入全价 + 输出 · 不含 cache 折扣');
+                    llmSpan.setAttribute('diy.cost.basis', '一次调用 · 输入全价 + 输出 · 不含 cache 折扣');
                 }
             }
             // 请求构成（字节 / 计数）：**永远有** —— 开关关着也能对账「token 涨在哪一段」。
@@ -993,8 +993,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             // 推理量（不管开关：不写正文，只写字节数 —— 思维链也是真花出去的 token）。
             // ⚠ 字节必须用 UTF-8 真字节：本文件的纪律就是「`.length` 不是字节」（中文差 3 倍）。
             if (callOutputBody !== '') {
-                llmSpan.setAttribute('diy2.llm.reasoning_chars', callOutputBody.length);
-                llmSpan.setAttribute('diy2.llm.reasoning_bytes', Buffer.byteLength(callOutputBody, 'utf8'));
+                llmSpan.setAttribute('diy.llm.reasoning_chars', callOutputBody.length);
+                llmSpan.setAttribute('diy.llm.reasoning_bytes', Buffer.byteLength(callOutputBody, 'utf8'));
             }
             endChildSpan(llmSpan);
             llmSpan = undefined;
@@ -1018,8 +1018,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             });
             stepIndex += 1;
             if (stepSpan !== undefined) {
-                stepSpan.setAttribute('diy2.step.tool_calls', step.toolCalls?.length ?? 0);
-                stepSpan.setAttribute('diy2.step.text_chars', step.text?.length ?? 0);
+                stepSpan.setAttribute('diy.step.tool_calls', step.toolCalls?.length ?? 0);
+                stepSpan.setAttribute('diy.step.text_chars', step.text?.length ?? 0);
                 endChildSpan(stepSpan);
                 stepSpan = undefined;
             }
@@ -1083,9 +1083,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let hitStepCap = false;
     /**
      * 调用链埋点（P2）：三个层级的 span，都挂在 turn 的 active context 下。
-     *   · stepSpan：`diy2.step`，onStepStart 开、onStepFinish 关
-     *   · llmSpan：`diy2.llm.request`，onLanguageModelCallStart 开、End 关（每次请求一个，含重试）
-     *   · toolSpans：`diy2.tool.<名>`，按 toolCallId 存（工具可并发，不能只留一个）
+     *   · stepSpan：`diy.step`，onStepStart 开、onStepFinish 关
+     *   · llmSpan：`diy.llm.request`，onLanguageModelCallStart 开、End 关（每次请求一个，含重试）
+     *   · toolSpans：`diy.tool.<名>`，按 toolCallId 存（工具可并发，不能只留一个）
      * 未装 tracer provider 时这些是 noop span，一行都不落。
      */
     let stepSpan: Span | undefined;
@@ -1189,21 +1189,21 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                      * 入参没过校验的调用**根本不会触发 `onToolExecutionStart`**（`execute` 没跑），
                      * 所以瀑布图 / 执行日志里一条痕迹都没有 —— 而它确实是一次失败（2026-12-13 用户：
                      * 「需要错误记录到 trace log 里，不然没法感知问题、统计错误」）。
-                     * 这里补一条：父连同 step，名字仍用 `diy2.tool.<名>`（面板靠名字归类），
-                     * 带 `diy2.tool.rejected` 区分「未执行」与「执行了但失败」。
+                     * 这里补一条：父连同 step，名字仍用 `diy.tool.<名>`（面板靠名字归类），
+                     * 带 `diy.tool.rejected` 区分「未执行」与「执行了但失败」。
                      */
                     // ⚠ 判据必须是 `executedToolCalls`（不是 `toolSpans`）：跑失败的工具在
                     // onToolExecutionEnd 里已经把 span 从 map 里摘掉了，用 map 判会把它们**重复**
                     // 记一条 rejected（错误数反而多算一倍）。
                     if (failedId === undefined || !executedToolCalls.has(failedId)) {
                         const rejected = startChildSpan(
-                            `diy2.tool.${failedName}`,
+                            `diy.tool.${failedName}`,
                             {
                                 'gen_ai.operation.name': 'execute_tool',
                                 'gen_ai.tool.name': failedName,
                                 ...(failedId === undefined ? {} : { 'gen_ai.tool.call.id': failedId }),
-                                'diy2.tool.name': failedName,
-                                'diy2.tool.rejected': true,
+                                'diy.tool.name': failedName,
+                                'diy.tool.rejected': true,
                                 ...contentAttrsOf('langfuse.observation.output', failedText, contentPlan),
                             },
                             stepSpan,

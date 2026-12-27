@@ -21,8 +21,8 @@ let dir = '';
 let db: DatabaseSync;
 
 beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'diy2-unit-level-'));
-    db = new DatabaseSync(join(dir, 'diy2.db'));
+    dir = mkdtempSync(join(tmpdir(), 'diy-unit-level-'));
+    db = new DatabaseSync(join(dir, 'diy.db'));
     // 迁移前的老形状：有 parent_id、没有 owner
     db.exec(`
         CREATE TABLE task_units (

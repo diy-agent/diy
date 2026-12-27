@@ -783,7 +783,7 @@ describe('中断的轮次', () => {
         expect(restarted.items()).toHaveLength(before);
     });
 
-    // 现实里最常见的那种「崩溃」其实是重启：diy2 恢复了会按原 turn 号重放还挂在
+    // 现实里最常见的那种「崩溃」其实是重启：diy 恢复了会按原 turn 号重放还挂在
     // queued / delivering 的投递（见 BotRuntime.recover），那一轮马上就续跑了。
     // 对它报「没跑完」会得到一条与自己后面内容矛盾的提示，而且因为续跑完成不产条目，
     // 这条 notice 会永远坐在「该轮最后一条轮级事实」的位置上，把 bot 永久标成中断。

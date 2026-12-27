@@ -2,7 +2,7 @@
 // seed-test-llm.mjs —— 把 `DIY_TEST_LLM_*` 三件套写成一份能直接用的自定义 provider。
 //
 // 谁调：`scripts/seed-run-home.sh`（准备 lab 数据根时）。也允许手跑：
-//   node scripts/seed-test-llm.mjs --home run/diy2/lab \
+//   node scripts/seed-test-llm.mjs --home run/diy/lab \
 //     --base-url https://opencode.ai/inference/go/openai/v1 --api-key "$OPENCODE_API_KEY" \
 //     --model deepseek-v4.1-flash
 //

@@ -8,14 +8,14 @@
 // 没有 watch 的传输层（单测 mock / 旧客户端）什么都不订 —— 调用方自己保证挂载时先拉一次。
 import * as React from 'react';
 
-import { diy2 } from './store';
+import { diy } from './store';
 
 export function useLedgerChange(chatId: string, onChange: () => void, enabled = true): void {
     const cb = React.useRef(onChange);
     cb.current = onChange;
     React.useEffect(() => {
         if (!enabled) return;
-        const off = diy2.watch?.(chatId, (event) => {
+        const off = diy.watch?.(chatId, (event) => {
             if (event.kind === 'ledger.changed' || event.kind === 'ready') cb.current();
         });
         return off;

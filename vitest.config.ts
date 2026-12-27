@@ -9,7 +9,7 @@ export default defineConfig({
         'pkgs.ts/core/time',
         'pkgs.ts/core/sqlite',
         'pkgs.ts/core/log',
-        'apps/diy2',
+        'apps/diy',
         'apps/agent-demo',
         'pkgs.ts/core/rpc',
         'pkgs.ts/core/template',
@@ -38,7 +38,7 @@ export default defineConfig({
         'pkgs.ts/model/catalog',
         'pkgs.ts/app/diy',
     ],
-    // 少数 project 做真实 IO（diy-rpc 的 transport-raw/http-raw、diy2 的集成测试）；
+    // 少数 project 做真实 IO（diy-rpc 的 transport-raw/http-raw、diy 的集成测试）；
     // 并发跑时 setTimeout/
     // setImmediate 时序被挤兑会偶发挂起/超时。maxWorkers:1 强制全串行（跨 project
     // 也不并发），保证确定性——实测并发跑偶发 20-26 用例失败，串行稳定全绿。

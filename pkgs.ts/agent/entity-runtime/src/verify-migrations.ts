@@ -49,7 +49,7 @@ interface Check {
      * 2026-12-20 实测（生产库 2.1GB：`chat_entries` 674MB / `agent_session_messages` 425MB /
      * 两套 FTS 影子表 ~890MB）：FTS 行数对齐两条 COUNT 全扫 ~570ms（热缓存），`orphan-entity-items`
      * 全扫 `chat_entries` ~90ms；冷缓存 + IO 争抢时整组自检把启动拖到 12.3s（`openStore` = 12.3s，
-     * 见 `~/.diy2/log/app/2026-12-20.log`）。所以没跑迁移的普通启动只跑廉价项，
+     * 见 `~/.diy/log/app/2026-12-20.log`）。所以没跑迁移的普通启动只跑廉价项，
      * 这类标了 `expensive` 的留给「真有迁移跑过」的那次启动（见 `verifyDatabase` 的 `fullScan`）。
      */
     expensive?: boolean;

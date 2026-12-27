@@ -41,14 +41,14 @@ export const DOMAIN_PACKAGES = new Set([
     '@diy-agent/work',
     '@diy-agent/kb',
     '@diy-agent/agents-chain',
-    // 2026-12-22：diy2 服务端拆包（apps/diy2 → pkgs.ts/app/diy2-*）—— 它们本来就是 app 的域侧服务端库
+    // 2026-12-22：diy 服务端拆包（apps/diy → pkgs.ts/app/diy-*）—— 它们本来就是 app 的域侧服务端库
     // （直接值 import entity-runtime / kb）。登记成域包 = 自身 barrel 不判，且**别的包**的 barrel 不许拉它们。
-    '@diy-agent/diy2-runtime',
-    '@diy-agent/diy2-storage',
-    '@diy-agent/diy2-maintenance',
-    '@diy-agent/diy2-observability',
-    '@diy-agent/diy2-cli',
-    // 2026-12-23：Electron 薄壳 + 统一 diy 命令（可执行发布形态）—— 本来就是 app 的域侧壳（值 import diy2-runtime 的配置/探活）。
+    '@diy-agent/diy-runtime',
+    '@diy-agent/diy-storage',
+    '@diy-agent/diy-maintenance',
+    '@diy-agent/diy-observability',
+    '@diy-agent/diy-cli',
+    // 2026-12-23：Electron 薄壳 + 统一 diy 命令（可执行发布形态）—— 本来就是 app 的域侧壳（值 import diy-runtime 的配置/探活）。
     '@diy-agent/diy',
 ]);
 

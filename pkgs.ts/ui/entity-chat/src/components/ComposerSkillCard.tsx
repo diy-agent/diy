@@ -7,7 +7,7 @@ import * as React from 'react';
 
 import type { ChatSkillRef } from '@diy-agent/protocol';
 
-import { diy2, useSelectedChat } from '../store';
+import { diy, useSelectedChat } from '../store';
 import { SkillCard } from './SkillCitation';
 
 const cache = new Map<string, Promise<ChatSkillRef | undefined>>();
@@ -23,7 +23,7 @@ function loadSkill(chatId: string, name: string): Promise<ChatSkillRef | undefin
     if (existing !== undefined) return existing;
     const request = (async (): Promise<ChatSkillRef | undefined> => {
         try {
-            const read = (diy2 as { skills?: { read?: (input: { chatId?: string; name: string }) => Promise<{
+            const read = (diy as { skills?: { read?: (input: { chatId?: string; name: string }) => Promise<{
                 name: string;
                 desc: string;
                 path: string;

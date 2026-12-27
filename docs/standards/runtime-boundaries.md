@@ -5,7 +5,7 @@
 
 ## sync-io：主进程与服务端不许有同步 IO
 
-**判据**：`apps/diy-app/src/{main,shared,preload}`、`apps/diy2/server` 里出现 `*Sync` 的磁盘 / 子进程调用
+**判据**：`apps/diy-app/src/{main,shared,preload}`、`apps/diy/server` 里出现 `*Sync` 的磁盘 / 子进程调用
 （`readFileSync`、`statSync`、`execSync`、`spawnSync` …）即违反。基线之外一律红。
 
 **为什么**：主进程是单线程事件循环，一次 `statSync` 挡住的是整页 UI、所有 RPC、所有流式输出。但它不总是 bug ——

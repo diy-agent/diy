@@ -1,4 +1,4 @@
-// LiveStatusLine —— diy2 的薄适配（批 22 / u72：渲染实现已提取到 @diy-agent/agent-ui-shadcn 的 chat-view，
+// LiveStatusLine —— diy 的薄适配（批 22 / u72：渲染实现已提取到 @diy-agent/agent-ui-shadcn 的 chat-view，
 // 单一实现；这里只把 entity-chat 会话 store 的 progress / retry 事实订阅出来喂给它）。
 
 import type { TimelineEntry } from '@diy-agent/chat-core';

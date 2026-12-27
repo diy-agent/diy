@@ -42,7 +42,7 @@ MINGW* | MSYS* | CYGWIN*)
     ;;
 esac
 
-PROFILE="${DIY2_SIDECAR_PROFILE:-$HOME/Library/Caches/diy2/sidecar-chrome}"
+PROFILE="${DIY_SIDECAR_PROFILE:-$HOME/Library/Caches/diy/sidecar-chrome}"
 
 # 屏幕几何 → "x,y,w,h"（左上原点，高度已内缩）；找不到副屏输出空
 geometry=$(osascript -l JavaScript -e '

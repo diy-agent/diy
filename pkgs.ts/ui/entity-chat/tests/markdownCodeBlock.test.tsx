@@ -15,7 +15,7 @@ vi.mock('../src/store', async () => {
     return {
         ...actual,
         useSelectedChat: () => chat,
-        diy2: {
+        diy: {
             workItems: { get: () => Promise.resolve({ need: { title: 'x', number: 1, status: 'open', accept: '' } }) },
         },
     };

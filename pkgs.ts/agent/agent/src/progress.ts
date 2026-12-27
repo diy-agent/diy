@@ -44,7 +44,7 @@ import type { AgentEvent, ProgressStage } from './types';
  * 改成斩杀线的 1/3 提示、2/3 报 stalled，就必然留出窗口；改 StallWatchdog 的时长，
  * 这里跟着动，两个数不会再漂。
  *
- * 已知边界：`DIY2_LLM_STALL_*` 改了 env 时本文件不知道（它只从调用方传进来的 stall 阈值派生）。
+ * 已知边界：`DIY_LLM_STALL_*` 改了 env 时本文件不知道（它只从调用方传进来的 stall 阈值派生）。
  * 代价只是提示档位不准，**不影响中止**（中止在 agent 层按 env 走）。
  */
 const WARN_RATIO = 1 / 3;
