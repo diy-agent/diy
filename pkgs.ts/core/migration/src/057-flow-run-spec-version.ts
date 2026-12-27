@@ -5,7 +5,7 @@ import type { Migration } from './types.js';
  *
  * ## 为什么必须单独记一列
  *
- * 定义改成「目录 + 版本」之后（`~/.diy/flow/specs/<id>/<version>/spec.yaml`），
+ * 定义改成「目录 + 版本」之后（`~/.diy2/flow/specs/<id>/<version>/spec.yaml`），
  * 「这条 run 用的是哪一版」就**无法从快照反推**：
  *   · `flow_runs.stages` 是 JSON，能算出内容，但算不出「它是第几版的拷贝」——
  *     两版可能只差一个字，也可能第 2 版被人手改回原样；

@@ -14,7 +14,7 @@ import type { Migration } from './types.js';
  *   · 由**迁移页**触发，人挑时间做 —— 不是为了省事而把它塞进启动同步段。
  *
  * VACUUM 不在这里：它不能跑在事务里，而且需要独占库。迁移子进程在整段迁移**之后**做
- * （见 `apps/diy/server/migrate-worker.ts`）；这里只负责把正文挪到文件、把条目改小。
+ * （见 `apps/diy2/server/migrate-worker.ts`）；这里只负责把正文挪到文件、把条目改小。
  *
  * 幂等：已有 `data.output` 的条目跳过；写盘失败的单条保持原样（`failed` 计数）。
  */

@@ -7,7 +7,7 @@ import type { Migration } from './types.js';
  *
  * actor 时代（2026-11）的「待办投递队列」：`(id, actor, seq, mode, kind, payload, status, claimed_at)`，
  * 一行 = 一条等着被某个 actor 领走的消息。后来消息改走 `entity_items` + `deliveries`，
- * 这张表**代码里已经一处引用都没有了**（`rg inbox` 在 `pkgs.ts` / `apps/diy` 里 0 命中），
+ * 这张表**代码里已经一处引用都没有了**（`rg inbox` 在 `pkgs.ts` / `apps/diy2` 里 0 命中），
  * `createSchema` 也早就不建它 —— 只剩老库里还躺着一张空表。
  *
  * ## 判据
