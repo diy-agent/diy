@@ -1,6 +1,6 @@
 ---
 desc: 开工准备与提交：sync / hooks-path / 检查入口 / 提交签名与收尾 / 示例数据规矩
-updated: 2026-12-23
+updated: 2026-12-27
 ---
 
 ## sync
@@ -35,7 +35,7 @@ updated: 2026-12-23
 | `pre-push` | 直推 main（让 main 只由 PR 前进） | `DIY_ALLOW_MAIN_PUSH=1` |
 | `post-commit` | Qoder tracker（从 `.git/hooks/post-commit` 搬来；无 `~/.local/bin/qodercli` 时静默跳过） | — |
 
-另设 `git config pull.ff only`：pull 出现分叉时**直接报错**，而不是静默造一个 merge commit（那个 merge commit 正是 2026-11-22 分叉的形态）。收口用 `git pull --rebase`。
+另设 `git config pull.ff only`：pull 出现分叉时**直接报错**，而不是静默造一个 merge commit（那个 merge commit 正是 2026-11-22 分叉的形态）。主仓对齐用 `git fetch && git pull --ff-only`；合入走 PR 与需求管理（`--rebase` 只作本地兜底）。
 
 判据：`git config --get core.hooksPath` 得那条绝对路径；任一 worktree 里 `git hook run pre-commit` 返回 0（不是 `cannot find hook`）；`./sha.sh check all` 不报「hooksPath 指向不存在的目录」；`git push --dry-run <临时 bare 仓> HEAD:main` 被拒。
 
@@ -70,7 +70,7 @@ updated: 2026-12-23
 
 ## commit-finish
 
-分支收尾**只有一条路**：`git push -u origin $(git branch --show-current)` + `gh pr create --fill`。
+分支收尾**只有一条路**（`dev-diy-pr`）：自审过（`dev-diy-verify`）→ `git fetch origin && git rebase origin/main` → `git push -u origin $(git branch --show-current)` → `gh pr create`（正文写清改什么 / 为什么 / 怎么验 / 关联任务与需求）→ 发 review 请求给需求管理（#225，必带 PR 链接 / 任务号+批次 / 父任务或委派 id / 需求口径要点 / 自审证据）。**合入由需求管理 #225 做**（review 通过才 `gh pr merge --squash`；被打回或口径变了先关旧 PR 再开新 PR）；开发者不自己合、不本地 merge 到 main。
 
 禁在 main 上 `git merge` 本地分支：本地 merge 不进 PR、远端看不见，期间别人并了 PR 就成 main 分叉（2026-11-22 复盘：bot 把两个主题分支 merge 进本地 main 不 push，一小时后主仓 pull 造出分叉）。
 
