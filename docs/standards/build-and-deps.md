@@ -192,7 +192,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 **正例**：
 ```bash
 ./sha.sh migrate verify                 # 自动克隆 prod 副本，源库不动；成功写戳
-./sha.sh migrate verify --db ~/.diy2/migration/run/<批次>/diy2.db   # prod 已跑过它时用迁移前备份
+./sha.sh migrate verify --db ~/.diy/migration/run/<批次>/diy.db   # prod 已跑过它时用迁移前备份
 ```
 **反例**：只跑 `:memory:` / 合成 fixture 单测就往 main 合；或演练之后又改了迁移文件（戳过期）。
 **自查动作**：除了演练成功，还要逐条对一遍旧库真实数据（撞 UNIQUE 的候选对、空值、缺列）；改写到

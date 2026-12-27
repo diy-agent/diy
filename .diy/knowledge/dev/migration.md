@@ -38,7 +38,7 @@ updated: 2026-12-21
 
 - `./sha.sh migrate verify` —— 自动克隆 `~/.diy/diy.db` + `sessions/` 到临时目录（源库不动），在副本上跑完整迁移，成功且真跑了迁移 → 写戳 `node_modules/.cache/migration-rehearsal.json`；
 - `./sha.sh check` 的 `check-migration-rehearsal` 护栏按戳判：本分支动了迁移面却没演练 / 演练后又改了文件 / 演练一条迁移都没跑到 → 红；
-- prod 已跑过这条迁移（紧急修已上线迁移）时，用迁移前的备份副本：`--db ~/.diy2/migration/run/<批次>/diy.db`（`executed` 必须 ≥ 1，对已迁到最新的库跑等于没测到）；
+- prod 已跑过这条迁移（紧急修已上线迁移）时，用迁移前的备份副本：`--db ~/.diy/migration/run/<批次>/diy.db`（`executed` 必须 ≥ 1，对已迁到最新的库跑等于没测到）；
 - 规范判据：`docs/standards/build-and-deps.md#migration-rehearsal`。
 
 （见 scripts/verify-migration-prod.mts:1）

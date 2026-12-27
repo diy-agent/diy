@@ -48,8 +48,8 @@ function handlersWith(opts: {
                 legacy: LEGACY,
                 target: TARGET,
                 moved: ['diy.db', 'app.port'],
-                archived: `${LEGACY}/migration/old-diy`,
-                linked: true,
+                backup: `${TARGET}-old`,
+                removedLegacy: true,
             };
         },
     });
@@ -83,15 +83,26 @@ describe('diy migrate-home', () => {
         expect(migrated()).toBe(0);
     });
 
-    it('ready → 真迁并按结果返回（legacy/target/moved/archived/linked）', async () => {
+    it('ready → 真迁并按结果返回（legacy/target/moved/backup）', async () => {
         const { run, migrated } = handlersWith({
             state: { kind: 'ready', legacy: LEGACY, target: TARGET },
         });
         const out = await run({ input: {} });
         expect(out.status).toBe('migrated');
         expect(out.moved).toEqual(['diy.db', 'app.port']);
-        expect(out.archived).toBe(`${LEGACY}/migration/old-diy`);
-        expect(out.linked).toBe(true);
+        expect(out.backup).toBe(`${TARGET}-old`);
+        expect(migrated()).toBe(1);
+    });
+
+    it('cleanup（旧家没库、新家旧残留）也按 ready 口径迁（改名备份 + 腾空）', async () => {
+        const { run, migrated } = handlersWith({
+            state: { kind: 'cleanup', legacy: LEGACY, target: TARGET },
+        });
+        const out = await run({ input: { 'dry-run': true } });
+        expect(out.status).toBe('ready');
+        expect(migrated()).toBe(0);
+        const done = await run({ input: {} });
+        expect(done.status).toBe('migrated');
         expect(migrated()).toBe(1);
     });
 
@@ -120,7 +131,11 @@ describe('settleHomeMigration', () => {
     };
     const migrated: AutoHomeMigrateResult = { kind: 'migrated', notes: ['已迁'] };
 
-    function deps(sequence: AutoHomeMigrateResult[]): { calls: string[]; autoMigrate: () => Promise<AutoHomeMigrateResult>; stop: (pid: number) => Promise<boolean> } {
+    function deps(sequence: AutoHomeMigrateResult[]): {
+        calls: string[];
+        autoMigrate: () => Promise<AutoHomeMigrateResult>;
+        stop: (pid: number) => Promise<boolean>;
+    } {
         const calls: string[] = [];
         return {
             calls,
@@ -137,14 +152,18 @@ describe('settleHomeMigration', () => {
 
     it('none / migrated → 直接返回（不停实例）', async () => {
         const d1 = deps([{ kind: 'none', notes: [] }]);
-        await expect(settleHomeMigration({ home: TARGET }, { autoMigrate: d1.autoMigrate, stop: d1.stop })).resolves.toEqual({
+        await expect(
+            settleHomeMigration({ home: TARGET }, { autoMigrate: d1.autoMigrate, stop: d1.stop }),
+        ).resolves.toEqual({
             kind: 'none',
             notes: [],
         });
         expect(d1.calls).toEqual(['auto']);
 
         const d2 = deps([migrated]);
-        await expect(settleHomeMigration({ home: TARGET }, { autoMigrate: d2.autoMigrate, stop: d2.stop })).resolves.toEqual({
+        await expect(
+            settleHomeMigration({ home: TARGET }, { autoMigrate: d2.autoMigrate, stop: d2.stop }),
+        ).resolves.toEqual({
             kind: 'migrated',
             notes: ['已迁'],
         });

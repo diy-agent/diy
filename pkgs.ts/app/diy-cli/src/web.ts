@@ -174,7 +174,7 @@ export function delayedRestartArgv(opts: {
 /**
  * 数据根改名迁移的「启动前收拾」（`diy web` 用；判据与搬数据本身在 home-migrate.ts）：
  *
- *   · `none` / `migrated` → 继续起；
+ *   · `none` / `migrated`（含旧 `~/.diy` 改名 `~/.diy1.backup` 的清理）→ 继续起；
  *   · `blocked · legacy-live`（旧家 `~/.diy2` 还有活实例）→
  *       `--restart` 的语义本就是「停旧实例再起」：把那些旧实例一并停掉、迁过来、继续起；
  *       否则**报错**（不能硬拿 `~/.diy` 起：旧实例还占着端口，新实例会先建一份空库、
@@ -202,9 +202,7 @@ export async function settleHomeMigration(
             { cause: { code: 'home-migrate/blocked' } },
         );
     }
-    return result.kind === 'none'
-        ? { kind: 'none', notes: result.notes }
-        : { kind: 'migrated', notes: result.notes };
+    return result.kind === 'none' ? { kind: 'none', notes: result.notes } : { kind: 'migrated', notes: result.notes };
 }
 
 /**
