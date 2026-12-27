@@ -7,6 +7,8 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { localISOString } from '@diy-agent/time';
+
 export const STARTUP_ERROR_FILE = 'startup-error.json';
 
 export interface StartupError {
@@ -16,7 +18,7 @@ export interface StartupError {
     message: string;
     /** 结构化细节（迁移 id 等；可选） */
     detail?: Record<string, unknown>;
-    /** ISO 时刻 */
+    /** 本地时区 ISO 时刻（带偏移，`localISOString`） */
     at: string;
 }
 
@@ -34,7 +36,7 @@ export function writeStartupError(home: string, error: Omit<StartupError, 'at'> 
         // sync-io-ok: 同上
         writeFileSync(
             path,
-            `${JSON.stringify({ ...error, at: error.at ?? new Date().toISOString() }, null, 2)}\n`,
+            `${JSON.stringify({ ...error, at: error.at ?? localISOString(new Date()) }, null, 2)}\n`,
             'utf8',
         );
     } catch {

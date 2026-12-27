@@ -232,11 +232,14 @@ describe('extractTarGz', () => {
         ).rejects.toThrow(/重复条目/);
     });
 
-    it('截断 tar → 拒绝', async () => {
+    it('截断 tar → 拒绝（数据未完 / 末块 padding 被截掉）', async () => {
         const dest = tmp();
         const raw = tarBytesOf([{ name: 'package/a.txt', content: 'x'.repeat(100) }]);
         const cut = gzipSync(raw.subarray(0, 512 + 10));
         await expect(extractTarGz(cut, dest)).rejects.toThrow(/截断/);
+        // 数据完整但最后一块 512 padding 缺了一截
+        const cutPadding = gzipSync(raw.subarray(0, 512 + 512 - 10));
+        await expect(extractTarGz(cutPadding, dest)).rejects.toThrow(/padding 不完整/);
     });
 
     it('头校验和不符 → 拒绝', async () => {

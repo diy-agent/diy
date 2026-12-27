@@ -219,6 +219,7 @@ Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（changesets 管）�
   · **解包边界**（npm 包实际不该带特殊条目，但异常 / 恶意包不能静默或越界，以下一律**拒绝整包**）：
     symlink（type 2）/ hardlink（type 1）/ 其他特殊类型（char/block/fifo 等）；重复条目；截断 tar / 头校验和不符 / 非法头字段；
     超长路径（>1024 字节）；单文件 >256MB / 解压总量 >1GB / 条目数 >20000（防 tar bomb，gunzip 也带 `maxOutputLength`）。
+    截断包含「数据未写完」与「最后一个条目的 512 字节 padding 被截掉」两种。
     pax：`x` 只处理 `path` / `size`（作用于紧随其后的一个条目，其他字段忽略）；`g`（global header）只校验语法并显式忽略，
     不会污染后续条目的 path / size；GNU 长名 `L` 受路径上限约束，`K`（longlink）拒绝。mode 只留 `0o777`（去掉 setuid/setgid/sticky），保留可执行位。
     路径穿越（`..` / 绝对路径）沿用跳过不写（不落到 `dest` 外）。

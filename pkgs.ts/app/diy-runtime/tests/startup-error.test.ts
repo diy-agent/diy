@@ -34,7 +34,8 @@ describe('startup-error', () => {
         expect(got?.code).toBe('db-newer-than-content');
         expect(got?.message).toContain('拒绝启动');
         expect(got?.detail).toEqual({ unknown: ['999-future'] });
-        expect(got?.at).not.toBe('');
+        // 本地时区 + 偏移（localISOString），不是 UTC Z
+        expect(got?.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{4}$/);
 
         clearStartupError(home);
         expect(existsSync(path)).toBe(false);

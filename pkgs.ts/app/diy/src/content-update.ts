@@ -310,6 +310,10 @@ export async function extractTarGz(
         }
         offset = dataStart + Math.ceil(size / 512) * 512;
     }
+    // 最后一个条目的 512 padding 被截掉：offset 已越过包尾
+    if (offset > tar.length) {
+        throw new Error('tar 截断：最后一个条目的 padding 不完整');
+    }
     // 尾巴不是 512 对齐的零块 = 截断（或多余垃圾）
     if (offset < tar.length && tar.subarray(offset).some((byte) => byte !== 0)) {
         throw new Error('tar 尾部不完整（截断或含多余数据）');
