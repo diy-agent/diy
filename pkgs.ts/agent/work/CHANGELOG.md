@@ -1,5 +1,19 @@
 # @diy-agent/work
 
+## 0.2.0
+
+### Minor Changes
+
+- cc6799b: **worker 租约（批 11 / u42 · PR-A）**：新表 `work_worker_leases`（迁移 148）+ `work_items` 三列（`assignee_bot_id` / `deliverable` / `receipt`）；worker bot（`origin=worker` · `parent_bot_id`）+ Session 1:1 WorkItem + fencing token 写校验（acquire / heartbeat / release / revoke / list / reclaimExpired / write）；RPC `workerLeases.*` + agent 工具 `worker_lease_*`。
+
+### Patch Changes
+
+- Updated dependencies [3898a9b]
+- Updated dependencies [cc6799b]
+    - @diy-agent/context@0.1.3
+    - @diy-agent/protocol@0.1.0
+    - @diy-agent/sqlite@0.1.3
+
 ## 0.1.2
 
 ### Patch Changes

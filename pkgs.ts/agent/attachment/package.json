@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/attachment",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "private": true,
     "description": "附件本体：blobs 读写（拷 / 引用两支）+ ref 校验 + mime / 尺寸嗅探。零 Electron、零 UI、零协议",
     "type": "module",

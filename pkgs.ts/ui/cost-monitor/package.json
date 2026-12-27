@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/cost-monitor",
-    "version": "0.0.3",
+    "version": "0.0.4",
     "private": true,
     "description": "花费监控包：逐请求花费分析（时序圈选 → 剖面：散点 / 归因流向 / 花费构成 → 数据行详情）",
     "type": "module",
