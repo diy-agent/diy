@@ -37,7 +37,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'chat-entries-columns': '3d27eee144ffd21d', /* 118-chat-entries-columns.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
     'conclusion-items': '16181f24dbd024dc', /* 062-conclusion-items.ts */
-    'context-compactions': 'd2333a5585c9768e', /* 140-context-compactions.ts */
+    'context-compactions': 'c8f6b5b2e5f90991', /* 140-context-compactions.ts */
     'context-state': 'd8cd0f1eb302ee8c', /* 126-context-state.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
     'delegations': '0456a62dd5a7bc18', /* 145-delegations.ts */
@@ -49,10 +49,10 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'drop-batch-memo': '11ea8ea7ea5bda7c', /* 141-drop-batch-memo.ts */
     'drop-bot-profiles': 'e7188b012a910774', /* 064-drop-bot-profiles.ts */
     'drop-bot-room-cursors': 'e78ebb79d161eec2', /* 088-drop-bot-room-cursors.ts */
-    'drop-bots-created-at': '40eb7b07d7f5cdad', /* 099-drop-bots-created-at.ts */
+    'drop-bots-created-at': '4ea948792c08e75a', /* 099-drop-bots-created-at.ts */
     'drop-entities': '596b4ded9db8579b', /* 093-drop-entities.ts */
     'drop-flow': '845ec0b4ffe7db6a', /* 113-drop-flow.ts */
-    'drop-inbox': '281911d40aa8942d', /* 086-drop-inbox.ts */
+    'drop-inbox': '1da4928f8d24ed52', /* 086-drop-inbox.ts */
     'drop-legacy-room-model': 'ef9574bee9dfa08e', /* 016-drop-legacy-room-model.ts */
     'drop-legacy-tables': '921666321d110186', /* 101-drop-legacy-tables.ts */
     'drop-old-workflow': '4ac9fc89c7f232b8', /* 051-drop-old-workflow.ts */
@@ -79,7 +79,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'flow-owner': '7bc0367c8c6e9900', /* 053-flow-owner.ts */
     'flow-room-id': '9fc3bce6a877b407', /* 092-flow-room-id.ts */
     'flow-runs': 'd20a073cc83705b3', /* 050-flow-runs.ts */
-    'flow-runs-spec-version': 'cda2a6a20a1d426c', /* 057-flow-run-spec-version.ts */
+    'flow-runs-spec-version': '08ca96b471604920', /* 057-flow-run-spec-version.ts */
     'flow-single-bot': '06a2bd090d18936d', /* 091-flow-single-bot.ts */
     'flow-specs': '1ca814e782130a19', /* 056-flow-specs.ts */
     'flow-state': '30fafddbb4135011', /* 052-flow-state.ts */
@@ -96,7 +96,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'legacy-rooms': 'ee709fb164247179', /* 013-legacy-rooms.ts */
     'merge-batch-fields': '4fd6cd558b22ce78', /* 139-merge-batch-fields.ts */
     'notify-into-items': 'e1a84ef0deafccd8', /* 063-notify-into-items.ts */
-    'offload-tool-outputs': 'bac3ebf8591593a9', /* 021-offload-tool-outputs.ts */
+    'offload-tool-outputs': '60445c1f86c3122b', /* 021-offload-tool-outputs.ts */
     'origin-roomid-to-chatid': '7efad8f582b790c5', /* 110-origin-roomid-to-chatid.ts */
     'project-id-uuid': '041f0c482acbd65a', /* 135-project-id-uuid.ts */
     'prune-room-members': 'f970af56931a4946', /* 017-prune-room-members.ts */
@@ -150,6 +150,6 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'workflow-speech': '51461ec20dd586a0', /* 041-workflow-speech.ts */
     'workflow-status-words': 'e769cf33124bfc3a', /* 044-workflow-status-words.ts */
     'workflow-title': 'e55346d563821657', /* 047-workflow-title.ts */
-    'workflow-units': 'cecedd4f21e065e5', /* 040-workflow-units.ts */
+    'workflow-units': '107bad7419f093d6', /* 040-workflow-units.ts */
     'workitem-rename': 'd4ef98d34baf5621', /* 147-workitem-rename.ts */
 };
