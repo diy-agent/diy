@@ -50,6 +50,12 @@ export const SETTINGS_SECTIONS = {
      * 不进对话也不属于哪个房间。
      */
     maintenance: { id: 'maintenance', label: '维护任务', address: addressOf(SETTINGS_PAGE, 'maintenance') },
+    /**
+     * 更新（2026-12-27）：壳（electron-updater 整包）与内容（npm 内容包）两层分开展示与触发。
+     * 入口在 preload 的 contextBridge（`window.diyUpdater` / `window.diyContentUpdater`）；
+     * 浏览器直开没有这两个对象，页面会说明。
+     */
+    update: { id: 'update', label: '更新', address: addressOf(SETTINGS_PAGE, 'update') },
 } as const;
 
 export type SettingsSection = keyof typeof SETTINGS_SECTIONS;

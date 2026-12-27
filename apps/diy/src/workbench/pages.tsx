@@ -49,6 +49,7 @@ import { area, definePage, defineView, type PageDef } from '@diy-agent/workbench
 import { SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
+import { UpdateView } from './UpdateView';
 import { UsageView } from './UsageView';
 
 // ── 页模板：位置写死，尺寸可拖 ───────────────────────────────────────────────────
@@ -348,6 +349,8 @@ function SettingsBody() {
             <div className="min-h-0 flex-1">
                 {section === 'maintenance' ? (
                     <MaintenanceView />
+                ) : section === 'update' ? (
+                    <UpdateView />
                 ) : section === 'compact' ? (
                     <CompactConfigView />
                 ) : section === 'flow' ? (
