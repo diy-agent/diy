@@ -20,8 +20,15 @@ export interface ChildSpawnInput {
 }
 
 export interface SubagentAdapterDeps {
-    /** 建子任务 + delegates 边；失败自己收口（不留孤儿） */
-    spawnChild(input: ChildSpawnInput): Promise<{ childTaskId: string; childBatchId: string | null }>;
+    /**
+     * 建子（批 11 / u42 PR-B：新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 task 账本）；
+     * 失败自己收口（不留孤儿）。`leaseId` 回写委派行（work_delegations.lease_id）。
+     */
+    spawnChild(input: ChildSpawnInput): Promise<{
+        childTaskId: string;
+        childBatchId: string | null;
+        leaseId?: string | null;
+    }>;
     /** 投一条消息（首条任务说明也走这里）；失败回 ok:false + 人话 */
     deliverMessage(input: {
         fromTaskId: string;
@@ -33,11 +40,12 @@ export interface SubagentAdapterDeps {
      * 子自动开工（2026-12-25 Loop 停用后：只投首条消息，不再切 loop 模式）。
      * armChild 已删（恢复 loop 时加回）。
      */
-    /** spawn 成功后回写委派记录（childTaskId / childBatchId / active；子默认无批 childBatchId 为 null） */
+    /** spawn 成功后回写委派记录（childTaskId / childBatchId / leaseId / active；子默认无批 childBatchId 为 null） */
     attachChild(input: {
         delegationId: string;
         childTaskId: string;
         childBatchId: string | null;
+        leaseId?: string | null;
     }): Promise<void>;
     stopChild?(input: { taskId: string; reason?: string }): Promise<void>;
     /** spawn 失败后的补偿（删刚建的子任务，防孤儿） */
@@ -65,7 +73,7 @@ export function createSubagentAdapter(deps: SubagentAdapterDeps): SubagentAdapte
         }
         const parentBatchId = meta['parentBatchId'];
         const parentWorkItemId = meta['parentWorkItemId'];
-        let spawned: { childTaskId: string; childBatchId: string | null };
+        let spawned: { childTaskId: string; childBatchId: string | null; leaseId?: string | null };
         try {
             spawned = await deps.spawnChild({
                 delegationId,
@@ -86,6 +94,7 @@ export function createSubagentAdapter(deps: SubagentAdapterDeps): SubagentAdapte
             delegationId,
             childTaskId: spawned.childTaskId,
             childBatchId: spawned.childBatchId,
+            ...(spawned.leaseId === undefined ? {} : { leaseId: spawned.leaseId }),
         });
         return {
             id: spawned.childTaskId,

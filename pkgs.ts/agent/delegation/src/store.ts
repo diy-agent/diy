@@ -26,6 +26,11 @@ export interface DelegationRow {
     summary: string | null;
     createdAt: number;
     updatedAt: number;
+    /**
+     * 执行租约 id（`work_worker_leases.id`；批 11 / u42 PR-B）：新委派挂 worker 租约；
+     * null/缺省 = 旧 child task 委派（历史 15 条只读保留）。可选：旧测试假对象不用凑齐它。
+     */
+    leaseId?: string | null;
 }
 
 /** 一条回执 / inbox 事件（子 → 父回执 + 父 → 子指令都落这张 append-only 表；eventId 唯一 → 重复事件幂等） */
@@ -64,6 +69,8 @@ export interface DelegationPatchInput {
     /** attempt += n（失败重试时用） */
     attemptDelta?: number;
     updatedAt?: number;
+    /** 挂到执行租约（PR-B）：spawn 成功后由宿主回写；null = 不挂 */
+    leaseId?: string | null;
 }
 
 export interface DelegationEventInput {

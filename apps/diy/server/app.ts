@@ -1616,51 +1616,63 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
     };
 }
 
-async function createDomainBot(input: {
-    type: 'task' | 'project';
-    name: string;
-    data?: Record<string, unknown>;
-}): Promise<Omit<Chat, 'data'> & Record<string, unknown>> {
-    if (createChildTaskImpl === undefined) {
-        throw new Error('createDomainBot 尚未装配（bindDiyApi 还没跑）', {
-            cause: { code: 'delegation/not-assembled' },
-        });
-    }
-    return await createChildTaskImpl(input);
-}
-
 /**
- * 委派建子（2026-12-25 用户裁）：儿子任务只建任务 + delegates 边 ——
- * **不继承父 flow、不建派活批 / 子WorkItem**。子默认是「无流无批」的普通任务（flowId = null）；
- * 子要自己建批 / 选流由它自己决定（不拦）。
- * 失败自己补偿（删刚建的子任务），不留孤儿（R2）。
+ * 派活建子（批 11 / u42 PR-B：委派切流）：**acquire worker 租约** ——
+ * 建 worker bot（origin=worker · parent_bot_id）+ Session（1:1 父 WorkItem），
+ * 不建子 task 账本 / 不建子批 / 不建 work_links delegates 边。
+ *
+ * 旧的「建子 task」机制退出新派（旧 child task 委派只读保留、照常可读可操作）。
+ * 返回 `childTaskId` = worker Session id（委派行这条仍是回执 / 待办 / 审批的定位键）。
  */
-async function spawnDelegatedChild(
-    input: ChildSpawnInput,
-): Promise<{ childTaskId: string; childBatchId: string | null }> {
+async function spawnDelegatedChild(input: ChildSpawnInput): Promise<{
+    childTaskId: string;
+    childBatchId: string | null;
+    leaseId: string | null;
+}> {
     const parent = await requireBot(input.parentTaskId);
     if (parent.spec.type !== 'task') {
         throw new Error('只有任务可以派活（父必须是任务）', { cause: { code: 'task/spawn-parent-not-task' } });
     }
-    const projectId = parent.spec.data['projectId'];
-    if (typeof projectId !== 'string' || projectId === '') {
-        throw new Error('父任务没有归属项目，不能派活', { cause: { code: 'task/spawn-parent-no-project' } });
+    const workitemId = input.parentWorkItemId ?? '';
+    if (workitemId === '') {
+        throw new Error(
+            '新委派要走 worker 租约，必须给 parentWorkItemId（先在父任务 workitem_upsert 建一条 WorkItem）',
+            { cause: { code: 'delegation/workitem-required' } },
+        );
     }
-    const child = await createDomainBot({ type: 'task', name: input.title, data: { projectId } });
-    const childId = child.id;
+    const parentBotId = (await store.listBots()).find((bot) => bot.domainId === input.parentTaskId)?.id;
+    if (parentBotId === undefined) {
+        throw new Error(`父任务没有 bot，不能派活：${input.parentTaskId}`, {
+            cause: { code: 'delegation/parent-bot-missing' },
+        });
+    }
+    // acquire 全程一个事务（建 worker bot + Session + 租约 + 同步 assignee；失败不留孤儿）
+    const lease = await store.acquireWorkerLease({
+        workId: input.parentTaskId,
+        workitemId,
+        parentBotId,
+    });
+    return { childTaskId: lease.sessionId, childBatchId: null, leaseId: lease.id };
+}
+
+/**
+ * 委派收口 / 停止时映射到租约（PR-B）：
+ *   · 停止（stopChild） / 失败收口 → revoke；子完则（merged / settled）→ release；
+ *   · 旧 child task 委派（leaseId 空）→ 不动租约（原生那条路径管）。
+ */
+async function endWorkerLeaseOf(
+    leaseId: string | null | undefined,
+    action: 'release' | 'revoke',
+    reason: string,
+): Promise<void> {
+    if (leaseId === null || leaseId === undefined || leaseId === '') return;
     try {
-        await store.link(input.parentTaskId, childId, 'delegates');
-        return { childTaskId: childId, childBatchId: null };
+        const lease = await store.workerLeaseOf(leaseId);
+        if (lease === undefined || lease.status !== 'active') return;
+        if (action === 'release') await store.releaseWorkerLease({ leaseId });
+        else await store.revokeWorkerLease({ leaseId, reason });
     } catch (error) {
-        // spawn 失败不留孤儿：把刚建的子任务收回去
-        try {
-            bots.get(childId)?.stop();
-            bots.delete(childId);
-            await store.deleteChat(childId);
-        } catch {
-            /* 补偿失败不掩盖原始错误 */
-        }
-        throw error;
+        log.warn('收口 / 停止 worker 租约失败', { leaseId, action, reason }, error);
     }
 }
 
@@ -1918,8 +1930,8 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
         actor = await BotRuntime.create(deps);
         bots.set(spec.id, actor);
         // 运行时新建的容器也要落库：不落的话重启后侧栏里就没了（消息还在，只是没入口）
-        // 内置页面助手会话没有域表（存在性由 bot 行 + entries 构成），不写 saveChat
-        if (spec.id !== PAGE_ASSISTANT_CHAT_ID) await store.saveChat(spec);
+        // 内置页面助手会话 / worker Session 没有域表（存在性由 bot 行 + entries / 租约构成），不写 saveChat
+        if (spec.id !== PAGE_ASSISTANT_CHAT_ID && spec.type !== 'worker') await store.saveChat(spec);
         // 落库之后派生值才存在（见上）：内存 spec 是这次 list 的来源，必须当场补齐
         await adoptDerived(spec);
     }
@@ -2022,6 +2034,8 @@ async function chatOf(id: string): Promise<BotRuntime | undefined> {
         const botId = await ensurePageAssistantBot();
         spec = { id, type: PAGE_ASSISTANT_TYPE, data: {}, botId };
     }
+    // worker Session（批 11 / u42 PR-B）：不进 listChats（不进侧栏），只从租约投影出来（不落 tasks 行）
+    if (spec === undefined) spec = await store.workerChatOf(id);
     /*
      * 成员得现派生（2026-12-10，`room_members` 已删）：`listChats()` 只给任务 / 项目房派生成员，
      * 工作流房的名单得由宿主按 `flow_runs` 拼 —— 直接拿库里那份当 spec，工作流房会是零成员。
@@ -3542,11 +3556,12 @@ export async function createDiyApp(opts: {
                 if (sourceBotId === undefined) return { ok: false, error: `发送方任务没有 bot：${fromTaskId}` };
                 return await sendAsBot({ chatId: toTaskId, text, sourceBotId });
             },
-            attachChild: async ({ delegationId, childTaskId, childBatchId }) => {
+            attachChild: async ({ delegationId, childTaskId, childBatchId, leaseId }) => {
                 const updated = await store.updateDelegation(delegationId, {
                     childTaskId,
                     childBatchId,
                     status: 'active',
+                    ...(leaseId === undefined ? {} : { leaseId }),
                 });
                 // 2026-12-26（第三轮实验 F1）：内存快照也要立刻更新 —— attachChild 在首投消息之前跑；
                 // 若等 delegate() 里那份 upsert（在子被叫醒之后），子首轮建上下文时 snapshot.byChild
@@ -3555,6 +3570,11 @@ export async function createDiyApp(opts: {
             },
             stopChild: async ({ taskId }) => {
                 bots.get(taskId)?.stop();
+                // PR-B：新委派（worker 租约）的「停子」= revoke 它名下的租约（旧 child task 没租约，查不到就跳过）
+                const lease = await store.workerLeaseBySession(taskId);
+                if (lease !== undefined && lease.status === 'active') {
+                    await endWorkerLeaseOf(lease.id, 'revoke', '委派停止');
+                }
             },
         });
         let eventSink: ((event: SubagentEvent) => Promise<void>) | undefined;
@@ -3621,9 +3641,17 @@ export async function createDiyApp(opts: {
             // 2026-12-26（用户裁）子任务关闭：子任务仍不能单独关闭（生命期随父），但委派收口时自动关闭子任务
             // —— 子回报 merged / 父 reclaim / 结算回执（settled / failed / stopped）→ 子任务标 closed 收进历史
             // （收进历史后仍可点开看时间线）；父打回（回到 active）→ 重开子任务让它返工。
-            onConcluded: async ({ delegation }) => {
+            onConcluded: async ({ delegation, cause }) => {
                 const childTaskId = delegation.childTaskId;
                 if (childTaskId === null) return;
+                // PR-B：新委派（挂租约）→ 收口映射到租约（子元则 release / 回收·失败·停止 revoke）；
+                // worker Session 不是 task，没有「标 closed」这回事。旧 child task 委派走原路。
+                if (delegation.leaseId !== null && delegation.leaseId !== undefined && delegation.leaseId !== '') {
+                    bots.get(childTaskId)?.stop();
+                    const action = cause === 'merged' || cause === 'settled' ? 'release' : 'revoke';
+                    await endWorkerLeaseOf(delegation.leaseId, action, `委派收口：${cause}`);
+                    return;
+                }
                 const actor = await chatOf(childTaskId);
                 if (actor === undefined) return;
                 await actor
@@ -3635,6 +3663,10 @@ export async function createDiyApp(opts: {
             onReactivated: async ({ delegation }) => {
                 const childTaskId = delegation.childTaskId;
                 if (childTaskId === null) return;
+                // PR-B：worker Session 没有 task 开关（打回只靠 notifyChild 投一条消息叫醒 worker 返工）
+                if (delegation.leaseId !== null && delegation.leaseId !== undefined && delegation.leaseId !== '') {
+                    return;
+                }
                 const actor = await chatOf(childTaskId);
                 if (actor === undefined) return;
                 await actor
@@ -6433,7 +6465,9 @@ export async function createDiyApp(opts: {
          * 判据查库就行（一次主键点查）。
          */
         hasChat: async (chatId) =>
-            chatId === PAGE_ASSISTANT_CHAT_ID || (await store.listChats()).some((chat) => chat.id === chatId),
+            chatId === PAGE_ASSISTANT_CHAT_ID ||
+            (await store.listChats()).some((chat) => chat.id === chatId) ||
+            (await store.workerChatOf(chatId)) !== undefined,
         bind: bindDiyApi,
     });
 
