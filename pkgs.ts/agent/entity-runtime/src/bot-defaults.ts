@@ -40,6 +40,12 @@ const TRAITS: Readonly<Record<string, BotTraits>> = {
         label: '任务助手',
     },
     global: { color: DEFAULT_COLOR, instructions: '', label: '助手' },
+    // worker（批 11 / u42）：租约里的执行者 —— 只做被指派的那条 WorkItem，不建 task 账本
+    worker: {
+        color: '#fbbf24',
+        instructions: 'worker 视角：只做租约里的那条 WorkItem；交付写 deliverable / receipt（带 fencing token）。',
+        label: 'worker',
+    },
     // 内置「页面助手」房间（主 app 的全局悬浮助手，批 12）：能读 / 指路 / 操作当前页面
     assistant: {
         color: '#c084fc',

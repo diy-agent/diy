@@ -41,9 +41,11 @@ u42 落地四件事（需求原文）：
 索引 / 约束：
 
 - **唯一 active**：`CREATE UNIQUE INDEX work_worker_leases_active ON work_worker_leases(workitem_id) WHERE status = 'active'`（同一 WorkItem 同时只有一张 active 租约）。
+  - **实现备注（2026-12-27，PR-A）**：索引键实际为 `(work_id, workitem_id)` —— `work_items.id`（`u1`/`u2`…）只在同一 task 内唯一，不同 task 都有 `u1`；只按 `workitem_id` 建唯一索引会让无关任务互相挡住。
 - `work_worker_leases_work` on `(work_id, status)`；`..._worker` on `(worker_bot_id)`；`..._parent` on `(parent_bot_id, status)`。
 
 fencing token 取自 `work_counters`：scope `lease:<workitem_id>`，每次新租约 `next++`（从 1 开始，单调，不回收）。
+（实现同索引理由：scope 为 `lease:<work_id>:<workitem_id>` —— 不同 task 的 `u1` 不是一个游标。）
 
 ### 2.2 `work_items` 配套列（加法，默认空）
 

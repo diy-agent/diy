@@ -2320,6 +2320,17 @@ export class BotRuntime {
                                 },
                             }
                           : {}),
+                      // worker 租约（批 11 / u42）：任务房 = owner 派活口（acquire / revoke / list）；
+                      // worker 的 Session 房 = 写交付口（heartbeat / release / write，无 Work）。
+                      ...(this.deps.spec.type === 'task' || this.deps.spec.type === 'worker'
+                          ? {
+                                workerLeases: {
+                                    store: this.deps.domainStore,
+                                    botId,
+                                    ...(this.deps.spec.type === 'task' ? { workId: this.id } : {}),
+                                },
+                            }
+                          : {}),
                       ...(() => {
                           const host = this.deps.code?.(botId);
                           return host === undefined ? {} : { code: host };

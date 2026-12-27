@@ -25,6 +25,7 @@ import {
     TASK_STATUS_SET,
     createTaskStore,
     createWorkItemStore,
+    createWorkerLeaseStore,
 } from '@diy-agent/work/store';
 import type {
     BatchInput,
@@ -36,6 +37,10 @@ import type {
     TaskStatus,
     WorkItemInput,
     WorkItemRecord,
+    WorkerLeaseAcquireInput,
+    WorkerLeaseListFilter,
+    WorkerLeaseRecord,
+    WorkerLeaseWriteResult,
 } from '@diy-agent/work/store';
 
 // WorkItem账本（workitem / batch）的类型与常量真源在 @diy-agent/work/store；这里转手，老 import 不用改。
@@ -55,6 +60,11 @@ export type {
     WorkItemRecord,
     WorkItemStatus,
     WorkItemTodo,
+    WorkerLeaseAcquireInput,
+    WorkerLeaseListFilter,
+    WorkerLeaseRecord,
+    WorkerLeaseStatus,
+    WorkerLeaseWriteResult,
 } from '@diy-agent/work/store';
 export { WORKITEM_STATUSES } from '@diy-agent/work/store';
 import { safeName } from '@diy-agent/agent/output-store';
@@ -616,6 +626,33 @@ export interface Store {
     saveWorkItem(workitem: WorkItemInput): WorkItemRecord;
     /** 删一个 workitem；返回是否真删了（幂等） */
     removeWorkItem(taskId: string, workItemId: string): boolean;
+
+    // ── worker 租约（批 11 / u42；迁移 148 建表）──────────────────
+    /**
+     * owner bot 派活：建 worker bot（origin=worker · parent_bot_id）+ Session（1:1 该 WorkItem）
+     * + lease 行（fencing token = 每 WorkItem 单调 +1）+ 同步 work_items.assignee_bot_id。
+     * 事务内；同 WorkItem 已有 active 租约 → 报错（先 revoke 或等过期）。
+     */
+    acquireWorkerLease(input: WorkerLeaseAcquireInput): WorkerLeaseRecord;
+    /** 续期（心跳）：worker 只能续自己的 + token 要匹配；人 / owner bot 不受持有者限制 */
+    heartbeatWorkerLease(input: { leaseId: string; token: number; callerBotId?: string }): WorkerLeaseRecord;
+    /** worker 干完 / owner 代收：active → released + 清 assignee */
+    releaseWorkerLease(input: { leaseId: string; token?: number; callerBotId?: string }): WorkerLeaseRecord;
+    /** owner / 人回收：active → revoked + 清 assignee（同 workitem 可再 acquire → 新 token） */
+    revokeWorkerLease(input: { leaseId: string; reason?: string; callerBotId?: string }): WorkerLeaseRecord;
+    /** 查租约（读路径先懒判过期） */
+    listWorkerLeases(filter?: WorkerLeaseListFilter): WorkerLeaseRecord[];
+    /** 显式跑一遍过期懒判（返回判掉了几条） */
+    reclaimExpiredWorkerLeases(input?: { workId?: string }): { expired: number; leases: WorkerLeaseRecord[] };
+    /** worker 写 deliverable / receipt（fencing token 校验；不匹配 → 拒） */
+    writeWorkerOutput(input: {
+        workId: string;
+        workitemId: string;
+        workerBotId: string;
+        fencingToken: number;
+        deliverable?: string;
+        receipt?: string;
+    }): WorkerLeaseWriteResult;
 
     // ── 当前工作包（task_batches；2026-12-12 用户定：批次是独立实体）──────────────
     //
@@ -1536,6 +1573,32 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             txDepth -= 1;
         }
     };
+
+    // ── worker 租约（批 11 / u42；迁移 148）：建 worker bot / Session 的端口由本层实现 ──
+    // worker bot：type='worker'、origin='worker'、parent_bot_id=派活者；domain_id 指它自己的 Session
+    // （session_id = 新 chat id，1:1 该 WorkItem；worker 不建 task 账本 / 不进侧栏）。
+    const createWorkerBotForLease = (input: { parentBotId: string }): { botId: string; sessionId: string } => {
+        const sessionId = newEntityId(Date.now());
+        const botId = newEntityId(Date.now());
+        const traits = defaultBotTraitsOf('worker');
+        db.prepare(
+            'INSERT INTO agent_bots (id, type, domain_id, color, instructions, origin, parent_bot_id) VALUES (?,?,?,?,?,?,?)',
+        ).run(botId, 'worker', sessionId, traits.color, traits.instructions, 'worker', input.parentBotId);
+        return { botId, sessionId };
+    };
+    const workerLeaseStore = createWorkerLeaseStore(db, {
+        createWorker: ({ parentBotId }) => createWorkerBotForLease({ parentBotId }),
+        // 「这个 bot 的 origin 是什么」：origin 列优先（146 回填了 entity bot）；否则退回 legacy type 列
+        botOriginOf: (botId) => {
+            const row = db
+                .prepare('SELECT origin, type FROM agent_bots WHERE id = ? AND deleted_at IS NULL')
+                .get(botId) as { origin?: string | null; type?: string | null } | undefined;
+            if (row === undefined) return undefined;
+            return row.origin ?? row.type ?? null;
+        },
+        transaction,
+        ...(options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange }),
+    });
 
     const report: MigrationReporter = options.onMigrationStep ?? ((): void => undefined);
 
@@ -3226,6 +3289,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitem:${chatId}`);
             // 号游标（`workitemnum:<task>`）同样要清：房间都没了，号留着只会在重建同名任务时接着往上跳
             db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitemnum:${chatId}`);
+            // worker 租约（批 11 / u42）：work 没了租约行与续期游标一起清（否则 orphan 且会挡住重名）
+            db.prepare('DELETE FROM work_worker_leases WHERE work_id = ?').run(chatId);
+            db.prepare('DELETE FROM work_counters WHERE scope LIKE ?').run(`lease:${chatId}:%`);
             // 对话框草稿（synthetic scope，见 docs/drafts-design.md）挂在房间后面：
             // `dlg:<用途>:<chatId>`。删房间时一起清，不等 TTL
             db.prepare("DELETE FROM chat_drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(chatId)}`);
@@ -3454,6 +3520,34 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         removeWorkItem(taskId: string, workItemId: string): boolean {
             return dropWorkItem(taskId, workItemId);
+        },
+        acquireWorkerLease(input: WorkerLeaseAcquireInput): WorkerLeaseRecord {
+            return workerLeaseStore.acquire(input);
+        },
+        heartbeatWorkerLease(input: { leaseId: string; token: number; callerBotId?: string }): WorkerLeaseRecord {
+            return workerLeaseStore.heartbeat(input);
+        },
+        releaseWorkerLease(input: { leaseId: string; token?: number; callerBotId?: string }): WorkerLeaseRecord {
+            return workerLeaseStore.release(input);
+        },
+        revokeWorkerLease(input: { leaseId: string; reason?: string; callerBotId?: string }): WorkerLeaseRecord {
+            return workerLeaseStore.revoke(input);
+        },
+        listWorkerLeases(filter?: WorkerLeaseListFilter): WorkerLeaseRecord[] {
+            return workerLeaseStore.list(filter);
+        },
+        reclaimExpiredWorkerLeases(input?: { workId?: string }): { expired: number; leases: WorkerLeaseRecord[] } {
+            return workerLeaseStore.reclaimExpired(input);
+        },
+        writeWorkerOutput(input: {
+            workId: string;
+            workitemId: string;
+            workerBotId: string;
+            fencingToken: number;
+            deliverable?: string;
+            receipt?: string;
+        }): WorkerLeaseWriteResult {
+            return workerLeaseStore.write(input);
         },
         listBatches(taskId: string): BatchRecord[] {
             return workItemStore.listBatches(taskId);

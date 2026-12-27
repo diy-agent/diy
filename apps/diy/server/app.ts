@@ -1602,7 +1602,7 @@ async function adoptDerived(spec: Chat): Promise<void> {
  * 两半加起来与搬出前的 `buildChatTools` 一样：diy 房间的工具表不变。
  */
 function buildDiyTools(options: ChatToolsOptions): ToolSet {
-    const { onJournal, workItems, artifacts, ...generic } = options;
+    const { onJournal, workItems, artifacts, workerLeases, ...generic } = options;
     return {
         ...buildChatTools(generic),
         ...buildWorkTools({
@@ -1610,6 +1610,7 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
             journalKinds: JOURNAL_KINDS,
             ...(workItems === undefined ? {} : { workItems }),
             ...(artifacts === undefined ? {} : { artifacts }),
+            ...(workerLeases === undefined ? {} : { workerLeases }),
             artifactKinds: ARTIFACT_KINDS,
         }),
     };
@@ -5917,6 +5918,62 @@ export async function createDiyApp(opts: {
                     });
                     return { ok: true };
                 },
+            },
+            /**
+             * worker 租约（批 11 / u42；设计 docs/plans/2026-12-27-worker-lease.md）：
+             * 派活 / 心跳 / 释放 / 回收 / 查 / fencing 写 deliverable·receipt。
+             * 与 agent 工具 `worker_lease_*` 同一套语义（实现在 @diy-agent/work/store 的 leases.ts）。
+             */
+            workerLeases: {
+                acquire: async ({ input }) => ({
+                    lease: await store.acquireWorkerLease({
+                        workId: input.workId,
+                        workitemId: input.workitemId,
+                        ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
+                    }),
+                }),
+                heartbeat: async ({ input }) => ({
+                    lease: await store.heartbeatWorkerLease({
+                        leaseId: input.leaseId,
+                        token: input.token,
+                        ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
+                    }),
+                }),
+                release: async ({ input }) => ({
+                    lease: await store.releaseWorkerLease({
+                        leaseId: input.leaseId,
+                        ...(input.token === undefined ? {} : { token: input.token }),
+                        ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
+                    }),
+                }),
+                revoke: async ({ input }) => ({
+                    lease: await store.revokeWorkerLease({
+                        leaseId: input.leaseId,
+                        ...(input.reason === undefined ? {} : { reason: input.reason }),
+                        ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
+                    }),
+                }),
+                list: async ({ input }) => ({
+                    leases: await store.listWorkerLeases({
+                        ...(input.workId === undefined ? {} : { workId: input.workId }),
+                        ...(input.workitemId === undefined ? {} : { workitemId: input.workitemId }),
+                        ...(input.workerBotId === undefined ? {} : { workerBotId: input.workerBotId }),
+                        ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
+                        ...(input.status === undefined ? {} : { status: input.status }),
+                    }),
+                }),
+                reclaimExpired: async ({ input }) =>
+                    await store.reclaimExpiredWorkerLeases(input.workId === undefined ? {} : { workId: input.workId }),
+                write: async ({ input }) => ({
+                    workitem: await store.writeWorkerOutput({
+                        workId: input.workId,
+                        workitemId: input.workitemId,
+                        workerBotId: input.workerBotId,
+                        fencingToken: input.token,
+                        ...(input.deliverable === undefined ? {} : { deliverable: input.deliverable }),
+                        ...(input.receipt === undefined ? {} : { receipt: input.receipt }),
+                    }),
+                }),
             },
             /**
              * 批次 API（2026-12-16 u22）：查询 / 操作（prep 准备 / active 进行中 / closed 已收）。
