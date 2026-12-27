@@ -4063,6 +4063,37 @@ export async function createDiy2App(opts: {
             return dir;
         };
 
+        /** 需求首行短描述（事件文案里用；太长截断） */
+        const briefRequirement = (text: string): string => {
+            const line = (text.split('\n')[0] ?? '').trim();
+            return line.length > 40 ? `${line.slice(0, 40)}…` : line;
+        };
+
+        /**
+         * 人点了需求 / 批的收口按钮（验收、取消、删除）→ 两件一起做：
+         *   ① 落一条**房间可见的操作事件**（`kind` system 卡；模型侧落 `notify` 段）；
+         *   ② 记一条上下文变化来源（`signalContext`）→ 下一步 updates 里对应单元带 `causes`。
+         *
+         * 为什么两件一起（2026-12-27 用户裁）：「事件点击后显示为一个操作事件，然后作为 context
+         * 变化来源一起投递到 user message」。只改 store 的话，模型要到 diff 那步才知道变了，
+         * 且分不清是「人点的」还是别的什么触发的。
+         */
+        const announceRequirementAction = async (input: {
+            taskId: string;
+            text: string;
+            kind: string;
+            paths: readonly string[];
+        }): Promise<void> => {
+            const chat = await chatOf(input.taskId);
+            if (chat === undefined) return;
+            try {
+                await chat.sayEvent({ text: input.text, kind: input.kind });
+                for (const path of input.paths) chat.signalContext({ path, cause: input.text });
+            } catch {
+                /* 事件 / 信号是旁路：房间不在 / 写失败都不该把人点的操作弄成失败 */
+            }
+        };
+
         const handlers: Diy2Handlers = {
             /**
              * 页面助手调用面（批 5 / u20）：与页面工具（read_page / guide_page / act_page /
@@ -5758,6 +5789,12 @@ export async function createDiy2App(opts: {
                         requirement: current.requirement,
                         status: 'closed',
                     });
+                    await announceRequirementAction({
+                        taskId: input.id,
+                        text: `人点了「完成」：需求「${briefRequirement(current.requirement)}」验收通过`,
+                        kind: 'requirement',
+                        paths: ['requirements'],
+                    });
                     return { ok: true, status: 'closed' };
                 },
                 /**
@@ -5775,6 +5812,12 @@ export async function createDiy2App(opts: {
                     const result = await store.acceptBatch(input.id, input.batch, {
                         catalog: flowsConfig,
                         taskFlowId: await taskFlowIdOf(input.id),
+                    });
+                    await announceRequirementAction({
+                        taskId: input.id,
+                        text: `人点了「验收」：批 ${input.batch} 收口（${result.closed.length} 条）`,
+                        kind: 'batch',
+                        paths: ['batches', 'requirements'],
                     });
                     return { ok: true, batch: await withFlowFor(input.id, result.batch), closed: result.closed };
                 },
@@ -5794,6 +5837,12 @@ export async function createDiy2App(opts: {
                         id: current.id,
                         requirement: current.requirement,
                         status: closed ? 'closed' : 'open',
+                    });
+                    await announceRequirementAction({
+                        taskId: input.id,
+                        text: `人${closed ? '取消（关闭）' : '重开了'}需求「${briefRequirement(current.requirement)}」`,
+                        kind: 'requirement',
+                        paths: ['requirements'],
                     });
                     return { ok: true, status: closed ? 'closed' : 'open' };
                 },
@@ -5819,6 +5868,12 @@ export async function createDiy2App(opts: {
                         });
                     }
                     await store.removeRequirement(input.id, current.id);
+                    await announceRequirementAction({
+                        taskId: input.id,
+                        text: `人删掉了需求「${briefRequirement(current.requirement)}」`,
+                        kind: 'requirement',
+                        paths: ['requirements'],
+                    });
                     return { ok: true };
                 },
             },
@@ -5870,6 +5925,12 @@ export async function createDiy2App(opts: {
                     const result = await store.acceptBatch(input.id, input.batch, {
                         catalog: flowsConfig,
                         taskFlowId: await taskFlowIdOf(input.id),
+                    });
+                    await announceRequirementAction({
+                        taskId: input.id,
+                        text: `人点了「验收」：批 ${input.batch} 收口（${result.closed.length} 条）`,
+                        kind: 'batch',
+                        paths: ['batches', 'requirements'],
                     });
                     return { ok: true, batch: await withFlowFor(input.id, result.batch), closed: result.closed };
                 },

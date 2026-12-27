@@ -71,6 +71,7 @@ import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import {
     createMountLayer,
     DEFAULT_PRESENTATION_STRATEGY,
+    type ChangeSignal,
     type ContextSession,
     type MountLayer,
     type PresentationStrategy,
@@ -561,6 +562,8 @@ export class BotRuntime {
      * 一个成员没被 @ 时只 ingest、不 step；等它下一次跑，增量会一次补齐。
      */
     private readonly contexts = new Map<string, ContextSession>();
+    /** 会话还没建时收到的上下文变化来源（建会话后补发，免得丢了 causes） */
+    private readonly pendingContextSignals: ChangeSignal[] = [];
     /** 每个 bot 上次真发的 tools 定义指纹（不可控前缀；变了触发自动压缩换段） */
     private readonly knownToolsHash = new Map<string, string>();
     /** 上次真发的逐工具摘要（工具名 → 定义指纹）：只用来把「哪个工具变了」说清楚（诊断；不参与判据） */
@@ -1240,6 +1243,26 @@ export class BotRuntime {
              */
             notify: { kind: input.kind ?? 'event', text: input.text },
         });
+    }
+
+    /**
+     * 记一条**上下文变化来源**（UI 操作 / 外部事件）：下一步 updates 里对应单元带 `causes`。
+     *
+     * 会话还没建（房间没跑过轮）→ 先存着，建会话后补发（否则那一条 cause 就丢了）。
+     */
+    signalContext(input: { path: string; cause?: string; wake?: boolean }): void {
+        const signal: ChangeSignal = {
+            path: input.path,
+            ...(input.cause === undefined ? {} : { cause: input.cause }),
+            ...(input.wake === undefined ? {} : { wake: input.wake }),
+        };
+        const bot = this.bot();
+        const ctx = bot === undefined ? undefined : this.contexts.get(bot.id);
+        if (ctx === undefined) {
+            this.pendingContextSignals.push(signal);
+            return;
+        }
+        ctx.signal(signal);
     }
 
     /**
@@ -2640,6 +2663,7 @@ export class BotRuntime {
         });
         ctx.open();
         this.contexts.set(bot.id, ctx);
+        for (const signal of this.pendingContextSignals.splice(0)) ctx.signal(signal);
         if (!this.knownToolsHash.has(bot.id)) {
             this.knownToolsHash.set(bot.id, toolsFingerprintOf(canonicalToolsOf(this.toolsFor(bot.id))));
             // 只在同时缺 hash 时补摘要（新房间）；有旧 hash 没旧摘要（升级前的老盘）= 不知道谁变了，
