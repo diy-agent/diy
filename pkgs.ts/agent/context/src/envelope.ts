@@ -231,11 +231,9 @@ export const UpdateChangeSchema = z
         set: z.unknown().optional().describe('值整体替换为 set 的值（与 delete / udiff 三选一）'),
         delete: z.boolean().optional().describe('true = 该路径的值/键删除（与 set / udiff 三选一）'),
         udiff: z
-            .array(z.string())
+            .union([z.array(z.string()), z.string()])
             .optional()
-            .describe(
-                '文本的 unified diff 行数组（与 set / delete 三选一；也接受含 \\n 的单个字符串）',
-            ),
+            .describe('文本的 unified diff（行数组；也收含 \\n 的单个字符串。与 set / delete 三选一）'),
     })
     .describe('一条上下文变化（set / delete / udiff 三选一）');
 

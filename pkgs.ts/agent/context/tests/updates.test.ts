@@ -131,7 +131,7 @@ describe('updates 段（u37：context 通用 deep diff）', () => {
         expect(step.delta?.signals.some((s) => s.wake === true)).toBe(true);
     });
 
-    it('长文本小改 → udiff 行数组（含 @@ 头与 空格/-/+ 行）；解析兼收字符串', () => {
+    it('长文本小改 → udiff 行数组（含 @@ 头与 空格/-/+ 行）', () => {
         const prev = Array.from({ length: 20 }, (_, i) => `第 ${i + 1} 行：这是一行足够长的正文内容，用来触发行级 diff 判断。`).join(
             '\n',
         );
@@ -142,7 +142,7 @@ describe('updates 段（u37：context 通用 deep diff）', () => {
         const change = changes[0]!;
         expect(change.path).toEqual([' content']);
         expect(Array.isArray(change.udiff)).toBe(true);
-        const lines = change.udiff!;
+        const lines = change.udiff as string[];
         expect(lines[0]).toMatch(/^@@ -\d+,\d+ \+\d+,\d+ @@$/);
         expect(lines.some((l) => l.startsWith('-'))).toBe(true);
         expect(lines.some((l) => l.startsWith('+'))).toBe(true);
