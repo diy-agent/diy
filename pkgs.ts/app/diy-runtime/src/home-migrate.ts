@@ -56,6 +56,16 @@ async function listDir(dir: string): Promise<string[]> {
     }
 }
 
+/**
+ * 不算「新家旧残留」的条目：Electron 启动时 `setAppUserDataEarly` 会先 mkdir 它（全新安装 `~/.diy` 只有它）
+ * —— 不排除会误判 cleanup → 迁移页 → 改名备份 → relaunch 的新装死循环。
+ */
+const NON_LEGACY_TARGET_ENTRIES: ReadonlySet<string> = new Set(['electron_user_data']);
+
+function hasLegacyTargetContent(names: string[]): boolean {
+    return names.some((name) => !NON_LEGACY_TARGET_ENTRIES.has(name));
+}
+
 /** `path` 是不是 `parent` 本身或其下的路径（字面前缀判据：注册表里记的都是 resolve 过的） */
 function isSameOrUnder(path: string, parent: string): boolean {
     const a = resolve(path);
@@ -95,7 +105,9 @@ export async function classifyHomeMigration(
     if (legacyHasDb) return { kind: 'ready', legacy, target };
     if (targetHasCurrentDb) return { kind: 'none', legacy, target };
     // 旧家没库：新家若还是「不含 diy.db 的旧目录」（diy1 残留 / 试验期残留）→ 改名备份、腾空
-    if ((await pathExists(target)) && (await listDir(target)).length > 0) return { kind: 'cleanup', legacy, target };
+    if ((await pathExists(target)) && hasLegacyTargetContent(await listDir(target))) {
+        return { kind: 'cleanup', legacy, target };
+    }
     return { kind: 'none', legacy, target };
 }
 
@@ -112,7 +124,7 @@ export function needsHomeMigrationSync(opts: { home: string; target?: string; le
     if (legacyHasDb) return true; // ready（或 conflict，两种情况都要进迁移页）
     if (targetHasCurrentDb) return false;
     try {
-        return readdirSync(target).length > 0;
+        return hasLegacyTargetContent(readdirSync(target));
     } catch {
         return false;
     }

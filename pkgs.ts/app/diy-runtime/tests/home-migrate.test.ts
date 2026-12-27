@@ -111,6 +111,27 @@ describe('classifyHomeMigration', () => {
         writeFileSync(join(target, 'diy.db'), 'new');
         expect((await classifyHomeMigration({ target, legacy })).kind).toBe('none');
     });
+
+    it('全新安装：新家只有 Electron 启动时建的 electron_user_data → none（不算旧残留）', async () => {
+        const root = tmp();
+        const target = join(root, '.diy');
+        const legacy = join(root, '.diy2');
+        // setAppUserDataEarly 在判迁移之前就 mkdir 了这个目录（全新安装时 ~/.diy 只有它）
+        mkdirSync(join(target, 'electron_user_data'), { recursive: true });
+        expect((await classifyHomeMigration({ target, legacy })).kind).toBe('none');
+        expect(needsHomeMigrationSync({ home: target, target, legacy })).toBe(false);
+        expect((await planHomeMigration({ home: target, target, legacy })).kind).toBe('none');
+    });
+
+    it('新家除了 electron_user_data 还有别的旧内容 → 仍是 cleanup', async () => {
+        const root = tmp();
+        const target = join(root, '.diy');
+        const legacy = join(root, '.diy2');
+        seedOldTarget(target);
+        mkdirSync(join(target, 'electron_user_data'), { recursive: true });
+        expect((await classifyHomeMigration({ target, legacy })).kind).toBe('cleanup');
+        expect(needsHomeMigrationSync({ home: target, target, legacy })).toBe(true);
+    });
 });
 
 describe('needsHomeMigrationSync', () => {
