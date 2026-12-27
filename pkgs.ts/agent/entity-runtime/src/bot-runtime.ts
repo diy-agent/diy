@@ -2104,7 +2104,7 @@ export class BotRuntime {
         const deltaText = peeked === null || peeked.delta === null ? '' : peeked.user;
         const draftText = options.draftText?.trim() ?? '';
         const systemContext = context?.system ?? '';
-        const system = instructionsOf({ ...(systemContext === '' ? {} : { systemContext }) });
+        const system = instructionsOf(systemContext === '' ? {} : { systemContext });
         const messages = await engine.previewNextMessages({
             deltaText,
             ...(draftText === '' ? {} : { draftText }),

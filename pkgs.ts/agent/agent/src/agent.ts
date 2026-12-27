@@ -328,22 +328,28 @@ function toolsSectionOf(toolsHint: ToolsHint | undefined): Record<string, string
  *   - 上下文信封（`systemContext`，由 `@diy-agent/context` 的会话渲染）：`help` → `vars`。
  * 空的可选段（context / systemContext）整键缺席 —— 缺席 ≠ 空串。
  *（2026-12-16 u28 起：identity / persona 搬进 `vars.identity`，不在静态段顶层。）
- * 这些键的中文字段说明由 context 的 `buildHelpDoc` 从 zod（`SystemSectionsSchema`）派生。
+ * 这些键的中文字段说明由各 provider 自己的 help 出（2026-12-27 u13：静态段已 provider 化）。
  */
 export function instructionsOf(opts: {
-    /** 上下文信封的 JSON 片段（`{"help":…,"vars":…}`）—— 合到静态段的同一份对象里 */
+    /** 上下文信封的 JSON（顶层 = 各单元 `{help?, vars}`）—— 已含 tools / conventions / context 等全部单元 */
     systemContext?: string;
-    /** 可选的情境说明（自由文本）→ 顶层 `context`（如迁移态说明） */
+    /** 可选的情境说明（自由文本）→ 顶层 `context`；**老调用方**（还没 provider 化的宿主）用 */
     systemNote?: string;
+    /** 工具用法说明（主题 → 一段）；**老调用方**用（2026-12-27 起 diy2 那两个都是 provider） */
     toolsHint?: ToolsHint;
 }): string {
-    const base = staticObjectOf(opts);
     const ctxText = (opts.systemContext ?? '').trim();
+    const hasStatic = opts.toolsHint !== undefined || (opts.systemNote ?? '').trim() !== '';
+    /*
+     * 2026-12-27（u13）：静态段（tools / conventions / systemNote）已全部搬成 context provider ——
+     * 没传静态输入时**不再凭空补一份默认 tools / conventions**（否则会盖在信封同键前面、
+     * 把「顶层按单元名字典序」的键序打乱，PR #1310 review nit 2）。
+     */
+    if (!hasStatic) return ctxText;
+    const base = staticObjectOf(opts);
     if (ctxText === '') return JSON.stringify(base);
     const parsed = parseEnvelopeObject(ctxText);
-    // 正常路径：上下文信封是 JSON 对象 → 合到同一份对象（键序：context → tools → conventions → help → vars）
     if (parsed !== null) return JSON.stringify({ ...base, ...parsed });
-    // 不是 JSON（宿主给了普通文本）：原样接在后面（保底，与旧行为一致）
     return `${JSON.stringify(base)}\n${ctxText}`;
 }
 

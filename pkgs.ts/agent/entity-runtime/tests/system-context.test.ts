@@ -461,13 +461,28 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
     });
 });
 
+describe('system 顶层键序（PR #1310 review nit 2）', () => {
+    it('按单元名字典序，且不含重复的 tools / conventions（指令段不再顶到最前）', () => {
+        const text = buildChatSystemContext({ cwd: tmp() });
+        const keys = Object.keys(sysOf(text));
+        expect(keys).toEqual([...keys].sort());
+        // conventions / tools 都在（各 provider 出的），且各只出现一次
+        expect(keys).toContain('conventions');
+        expect(keys).toContain('tools');
+        expect(keys.filter((k) => k === 'tools')).toHaveLength(1);
+    });
+});
+
 describe('instructionsOf', () => {
-    it('整份是 JSON：context / tools / conventions 各占顶层键（identity / persona 已搬进 vars.identity）', async () => {
-        const text = instructionsOf({});
-        expect(JSON.parse(text)).toEqual({
-            tools: { general: '回答简洁；需要时间时调用 get_time 工具。' },
-            conventions: OUTPUT_CONVENTIONS,
+    it('没传静态输入 ⇒ 原样返回 systemContext（不再凭空补默认 tools / conventions —— 它们现在是 provider）', async () => {
+        expect(instructionsOf({})).toBe('');
+        const envelope = JSON.stringify({
+            agent_md_chain: { vars: { '~/AGENTS.md': { scope: '~', content: 'x' } } },
+            conventions: { vars: OUTPUT_CONVENTIONS },
+            tools: { vars: { general: 'T' } },
         });
+        // 原样返回：键序与信封一致（不把 tools/conventions 顶到最前）
+        expect(instructionsOf({ systemContext: envelope })).toBe(envelope);
     });
 
     it('tools 是结构化 map（键 = 主题）；旧单串包成 general', async () => {
@@ -492,7 +507,7 @@ describe('instructionsOf', () => {
         const text = instructionsOf({ systemNote: '当前处于「数据迁移态」。\n待迁移 2 项' });
         const parsed = JSON.parse(text) as Record<string, unknown>;
         expect(parsed['context']).toBe('当前处于「数据迁移态」。\n待迁移 2 项');
-        expect((JSON.parse(instructionsOf({ systemNote: '  ' })) as Record<string, unknown>)['context']).toBeUndefined();
+        expect(instructionsOf({ systemNote: '  ' })).toBe('');
     });
 
     it('staticSigOf：静态段（tools / conventions / systemNote）的指纹，信封不进；改一字节就变', () => {
@@ -506,9 +521,8 @@ describe('instructionsOf', () => {
         expect(staticSigOf({}).length).toBe(12);
     });
 
-    it('带用户风格的信封仍保留产品级回复结构和引用格式', () => {
-        const systemContext = JSON.stringify({ help: {}, vars: { agent_md_chain: ['偏好详细解释'] } });
-        const { conventions } = JSON.parse(instructionsOf({ systemContext }));
+    it('输出约定里的产品级规则（现在由 conventions provider 的 vars 出）', () => {
+        const conventions = OUTPUT_CONVENTIONS;
         for (const rule of ['结论先行', '简单问题直接答', '短句', '小标题', '列表', '编号', '表格', 'ASCII', 'Mermaid']) {
             expect(conventions).toContain(rule);
         }

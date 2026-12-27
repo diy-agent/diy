@@ -4,7 +4,8 @@
 > 没有总的 `vars` / `help` 包装层；`updates.<单元>.changes[].path` 相对单元节点（带 `vars` / `help` 前缀）。
 > 下文描述的 "`help:<key>` / `vars:<key>`" 是早期草案，以此注为准（代码：`pkgs.ts/agent/context/src/delivery.ts::unitNodeOf`）。
 
-> 状态：**待落地** · 2026-12-13 与用户对齐的目标形状，对应账本 `#18`（section 化）与 `#15`（mounts）。
+> 状态：**待落地（下文部分是 2026-12-13 草案，已被 2026-12-27 wire rev 4 取代 —— 见顶部注）** ·
+> 对应账本 `#18`（section 化）与 `#15`（mounts）。
 > 现在代码里还是「core 常量 `PLACE_CANDIDATES` + 宿主 schema（`pkgs.ts/agent/entity-runtime/src/globals-schema.ts`）+ `ContextProvider` 名单（`createContextSession({ providers })`）」，
 > 本文记的是**要改成什么**，因此**在 `#18` 合入前，它不构成对现有代码的判定**。
 > 合入时：本节改成「定稿」、补上机器判据，并在 `README.md` 的判定列里从 `靠 review` 改过来。
