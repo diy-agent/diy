@@ -1,0 +1,57 @@
+---
+title: diy
+description: 本地优先的开源 AI Agent 工作台
+template: splash
+hero:
+  tagline: 本地优先的开源 AI Agent 工作台 —— 任务、对话、账本与自动化，全部跑在你自己的机器上。
+  actions:
+    - text: 下载
+      link: /diy/download/
+      icon: download
+      variant: primary
+    - text: GitHub
+      link: https://github.com/diy-agent/diy
+      icon: external
+      variant: secondary
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+**diy** 是一个本地优先的 AI Agent 工作台：桌面端（Electron + TypeScript）把任务、对话、工具调用和上下文管理装进同一个界面，数据落在你本机的一个数据根里，模型由你自己配置。
+
+## 核心能力
+
+<CardGrid>
+  <Card title="任务即房间" icon="seti:home">
+    每个任务是一个独立房间，自带会话与上下文；任务可分层成树，也可委派给别的 agent 并收回到回执。
+  </Card>
+  <Card title="账本式推进" icon="list-format">
+    批次 / 需求 / 日志构成可追溯的工作账本：做到哪、为什么这么定，都留在账本里。
+  </Card>
+  <Card title="A2UI 交互" icon="puzzle">
+    agent 可以直接在对话里产出可操作的 UI 组件（表单、指标卡、选择器），而不只是文字。
+  </Card>
+  <Card title="本地优先、可观测" icon="lock">
+    数据根、模型配置、用量与花费都在本地可查；模型接哪家由你自己配。
+  </Card>
+</CardGrid>
+
+## 入口
+
+<LinkCard
+  title="下载 diy"
+  description="macOS / Windows / Linux 安装包，以及各平台安装说明。"
+  href="/diy/download/"
+/>
+
+<LinkCard
+  title="开发文档"
+  description="工具链、测试、代码规范与架构文档的导航。"
+  href="/diy/docs/"
+/>
+
+<LinkCard
+  title="开源说明"
+  description="MIT 许可、贡献方式与本地构建。"
+  href="/diy/license/"
+/>
