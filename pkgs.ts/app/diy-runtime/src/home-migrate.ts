@@ -1,44 +1,41 @@
-// home-migrate.ts —— 数据根改名迁移（2026-12-23 统一为 diy）：把旧 `~/.diy2` 搬到新家 `~/.diy`。
+// home-migrate.ts —— 数据根改名迁移（统一回 diy）：把旧 `~/.diy2` 搬回 `~/.diy`。
 //
-// 背景：产品改名 diy 后，生产数据根从 `~/.diy2` 回正到 `~/.diy`（diy1 用过这个名字）。
-// 于是每台用过旧版 diy 的机器都有两份东西要摆平：
-//   · `~/.diy2` —— 旧版数据（有旧名库文件 `diy2.db`）：要搬进新家；
-//   · `~/.diy`  —— 可能还躺着 diy1 时代的旧目录（没有库文件）：要归档，不能覆盖丢。
+// 背景：diy1 / diy2 都是试验阶段的名字，产品名定回 `diy` 后生产数据根回到 `~/.diy`。
+//   · `~/.diy2` —— diy2 时代的数据（旧库名 `diy2.db`）：要搬进新家；
+//   · `~/.diy`  —— 可能残留 diy1 时代 / 试验期的旧目录（没有现行库 `diy.db`）：整份改名成
+//                  `~/.diy1.backup`（**同盘改名，不拷贝**；是指向别处的软链也只改软链本身，不碰数据）。
 //
-// 形状（与 `scripts/migrate-home-to-diy.sh` 同口径；产品内建后那个脚本只是历史参考）：
-//   1. `~/.diy` 有旧内容（且没有 diy.db）→ 整份归档到 `~/.diy2/migration/old-diy[-<ts>]`
-//   2. `~/.diy2` 下除 `migration/` 外的全部条目 → 搬到 `~/.diy`（跨盘回退「拷贝 + 删源」）
-//   3. `~/.diy2/migration/` 留在原地（历史迁移备份区）；`~/.diy/migration` 留兼容软链
-//   4. 设备级注册表 `~/.diy/dev` 不随旧数据归档：先挪到 `~/.diy2/dev`，跟着搬家回到 `~/.diy/dev`
+// 形状（迁移 = 几个独立步骤，可重试；谁来做由调用方决定）：
+//   1. 停掉旧数据根上的活实例（CLI `diy migrate-home` / 桌面端迁移页做）
+//   2. 新家若存在 → 整份改名到 `~/.diy1.backup[-<ts>]`（腾出空目录）
+//   3. `~/.diy2` 下的全部条目 → 搬进 `~/.diy`（旧库 `diy2.db` 三件套改名 `diy.db`），空壳目录删掉
 //
-// 判据（classifyHomeMigration）只认库文件这一条硬证据，三态（旧家用它的历史名 `diy2.db`，
-// 新家认现行名 `diy.db`）：
-//   · `none`     —— 旧家没有库文件（没东西可迁 / 已经迁过）
-//   · `ready`    —— 旧家有、新家没有 → 可以迁（新家若存在只可能是旧 diy1 目录）
-//   · `conflict` —— 两家都有库文件（两份都像真数据）→ **不猜**，报出来让人选
-//
-// 谁在调：
-//   · `diy migrate-home`（CLI 显式命令，见 diy-cli/instance.ts）：停实例 → 迁
-//   · `diy web` / `diy app` 起之前：`autoMigrateHome` 自动侦测（安全才迁；旧家有活实例 / conflict 只提示）
+// 判据（classifyHomeMigration）只认库文件这一条硬证据：
+//   · `none`     —— 旧家没有库文件、新家也没有旧残留要清理（没东西可迁 / 已迁过）
+//   · `cleanup`  —— 旧家没有库文件，但新家有个不含 `diy.db` 的旧目录（diy1 / 试验残留）→ 改名备份、腾空
+//   · `ready`    —— 旧家有库、新家没有现行 `diy.db` → 可迁（新家旧内容一并改名备份）
+//   · `conflict` —— 旧家有库、新家也有现行 `diy.db` → 两份都像真数据，不猜（调用方让人选）
 
-import { cp, lstat, mkdir, readdir, rename, rm, symlink } from 'node:fs/promises';
-import { join, resolve, sep } from 'node:path';
+import { cp, lstat, mkdir, readdir, rename, rm, rmdir } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
 
 import { DB_FILE_NAME, LEGACY_DB_FILE_NAME, prodHomeDir, realHomeDir, samePath } from './config';
 import { isPidAlive, readRecords, registryDir } from './registry';
 
-/** 改名前的 diy 生产数据根：`~/.diy2`（2026-12-23 改名后不再是缺省） */
+/** 改名前的 diy 生产数据根：`~/.diy2`（改名后不再是缺省） */
 export function legacyHomeDir(): string {
     return join(realHomeDir(), '.diy2');
 }
 
-/** 迁移备份区（留在旧家原地）：`~/.diy2/migration` */
-export function migrationArchiveDir(legacy: string = legacyHomeDir()): string {
-    return join(legacy, 'migration');
+/** 旧数据根的保留目录（`~/.diy` 有旧内容时整体改名到这里；同盘 rename，不占额外空间） */
+export function legacyBackupDir(target: string = prodHomeDir()): string {
+    return join(dirname(resolve(target)), '.diy1.backup');
 }
 
 export type HomeMigrationState =
     | { kind: 'none'; legacy: string; target: string }
+    | { kind: 'cleanup'; legacy: string; target: string }
     | { kind: 'ready'; legacy: string; target: string }
     | { kind: 'conflict'; legacy: string; target: string };
 
@@ -59,6 +56,16 @@ async function listDir(dir: string): Promise<string[]> {
     }
 }
 
+/**
+ * 不算「新家旧残留」的条目：Electron 启动时 `setAppUserDataEarly` 会先 mkdir 它（全新安装 `~/.diy` 只有它）
+ * —— 不排除会误判 cleanup → 迁移页 → 改名备份 → relaunch 的新装死循环。
+ */
+const NON_LEGACY_TARGET_ENTRIES: ReadonlySet<string> = new Set(['electron_user_data']);
+
+function hasLegacyTargetContent(names: string[]): boolean {
+    return names.some((name) => !NON_LEGACY_TARGET_ENTRIES.has(name));
+}
+
 /** `path` 是不是 `parent` 本身或其下的路径（字面前缀判据：注册表里记的都是 resolve 过的） */
 function isSameOrUnder(path: string, parent: string): boolean {
     const a = resolve(path);
@@ -74,15 +81,53 @@ function stampOf(date: Date): string {
     );
 }
 
-/** 迁移前的判据（只读文件系统，不写）：`none` / `ready` / `conflict`（见文件头） */
-export async function classifyHomeMigration(opts: { target?: string; legacy?: string } = {}): Promise<HomeMigrationState> {
+/** 不冲突的备份路径：`<base>` 已被占 → `<base>-<时间戳>` → `-2`、`-3`… */
+async function freeBackupPath(base: string, now: Date): Promise<string> {
+    if (!(await pathExists(base))) return base;
+    const stamped = `${base}-${stampOf(now)}`;
+    if (!(await pathExists(stamped))) return stamped;
+    for (let n = 2; ; n += 1) {
+        const candidate = `${stamped}-${String(n)}`;
+        if (!(await pathExists(candidate))) return candidate;
+    }
+}
+
+/** 迁移前的判据（只读文件系统，不写）：`none` / `cleanup` / `ready` / `conflict`（见文件头） */
+export async function classifyHomeMigration(
+    opts: { target?: string; legacy?: string } = {},
+): Promise<HomeMigrationState> {
     const target = resolve(opts.target ?? prodHomeDir());
     const legacy = resolve(opts.legacy ?? legacyHomeDir());
-    if (!(await pathExists(join(legacy, LEGACY_DB_FILE_NAME)))) return { kind: 'none', legacy, target };
-    if ((await pathExists(join(target, DB_FILE_NAME))) || (await pathExists(join(target, LEGACY_DB_FILE_NAME)))) {
-        return { kind: 'conflict', legacy, target };
+    const legacyHasDb =
+        (await pathExists(join(legacy, LEGACY_DB_FILE_NAME))) || (await pathExists(join(legacy, DB_FILE_NAME)));
+    const targetHasCurrentDb = await pathExists(join(target, DB_FILE_NAME));
+    if (legacyHasDb && targetHasCurrentDb) return { kind: 'conflict', legacy, target };
+    if (legacyHasDb) return { kind: 'ready', legacy, target };
+    if (targetHasCurrentDb) return { kind: 'none', legacy, target };
+    // 旧家没库：新家若还是「不含 diy.db 的旧目录」（diy1 残留 / 试验期残留）→ 改名备份、腾空
+    if ((await pathExists(target)) && hasLegacyTargetContent(await listDir(target))) {
+        return { kind: 'cleanup', legacy, target };
     }
-    return { kind: 'ready', legacy, target };
+    return { kind: 'none', legacy, target };
+}
+
+/**
+ * 同步判据：启动早期（Electron 设 userData 之前）只知道路径、还没法 await 时用。
+ * 返回 true = 这次启动大概率要进迁移页（把 Chromium userData 挪到临时目录，别占着 `~/.diy` 不让改名）。
+ */
+export function needsHomeMigrationSync(opts: { home: string; target?: string; legacy?: string }): boolean {
+    const target = resolve(opts.target ?? prodHomeDir());
+    const legacy = resolve(opts.legacy ?? legacyHomeDir());
+    if (!samePath(opts.home, target)) return false;
+    const legacyHasDb = existsSync(join(legacy, LEGACY_DB_FILE_NAME)) || existsSync(join(legacy, DB_FILE_NAME));
+    const targetHasCurrentDb = existsSync(join(target, DB_FILE_NAME));
+    if (legacyHasDb) return true; // ready（或 conflict，两种情况都要进迁移页）
+    if (targetHasCurrentDb) return false;
+    try {
+        return hasLegacyTargetContent(readdirSync(target));
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -107,8 +152,8 @@ export async function adoptLegacyDbFileName(home: string): Promise<string | null
 }
 
 /**
- * 搬一个条目（文件 / 目录 / 软链）：同盘 `rename`；跨盘（如 `~/.diy` 是指到 D: 的软链，c-vn7 实况）
- * `rename` 报 EXDEV → 退回「拷贝 + 删源」。
+ * 搬一个条目（文件 / 目录 / 软链）：同盘 `rename`；跨盘 `rename` 报 EXDEV → 退回「拷贝 + 删源」。
+ * 软链自己也走 rename（改的是链接本身，不碰它指向的数据）。
  */
 async function moveEntry(src: string, dst: string): Promise<void> {
     try {
@@ -120,107 +165,191 @@ async function moveEntry(src: string, dst: string): Promise<void> {
     }
 }
 
+/**
+ * `~/.diy` 旧内容 → `~/.diy1.backup[-<ts>]`：**只改名整份目录**（不逐个搬、不拷贝）。
+ * 同盘 rename 是瞬时的；`~/.diy` 是指到别的盘的软链时，改的也只是软链自己（目标盘的数据原地不动）。
+ * 返回备份路径；目标不存在 → null。
+ */
+export async function backupOldHome(opts: { target?: string; now?: Date; base?: string } = {}): Promise<string | null> {
+    const target = resolve(opts.target ?? prodHomeDir());
+    if (!(await pathExists(target))) return null;
+    const backup = await freeBackupPath(opts.base ?? legacyBackupDir(target), opts.now ?? new Date());
+    await rename(target, backup);
+    return backup;
+}
+
 export interface HomeMigrateResult {
     legacy: string;
     target: string;
-    /** 从旧家搬进新家的条目名 */
+    /** 从旧家搬进新家的条目名（库文件已改现行名） */
     moved: string[];
-    /** 原新家里的旧内容（diy1 时代）归档到哪；没东西归档 = null */
-    archived: string | null;
-    /** 是否建了 `<target>/migration` 兼容软链 */
-    linked: boolean;
+    /** 原 `~/.diy` 旧内容改名到了哪；没有旧内容 = null */
+    backup: string | null;
+    /** 旧家搬空后空壳目录删掉了没有 */
+    removedLegacy: boolean;
 }
 
+export type HomeMigrateProgress = { phase: 'backup' | 'move' | 'done'; detail?: string };
+
 /**
- * 真迁移（要求判据是 `ready`）。`none` / `conflict` 直接抛错 —— 调用方先用 `classifyHomeMigration`
- * 决定要不要叫它（`autoMigrateHome` 与 `diy migrate-home` 都这么用）。
+ * 真迁移（要求判据是 `ready` / `cleanup`；`conflict` 要显式 `force: true` 才平移，否则抛错）。
+ * `none` 直接抛错 —— 调用方先用 `classifyHomeMigration` / `planHomeMigration` 决定要不要叫它。
+ *
+ * 步骤顺序（每步都只做一件事，失败可重跑）：
+ *   ① 新家旧内容改名 `~/.diy1.backup`（腾出空目录）
+ *   ② 旧家 `~/.diy2` 的条目搬进新家（`diy2.db` 三件套 → `diy.db`）
+ *   ③ 旧家空壳目录删掉（diy2 名字退休，不留在磁盘上）
  */
-export async function migrateHome(opts: { target?: string; legacy?: string; now?: Date } = {}): Promise<HomeMigrateResult> {
+export async function migrateHome(
+    opts: {
+        target?: string;
+        legacy?: string;
+        now?: Date;
+        /** conflict 时也照迁（把现行 `~/.diy` 一并改名备份）—— 迁移页里用户明确选了「用旧数据」才传 */
+        force?: boolean;
+        onProgress?: (progress: HomeMigrateProgress) => void;
+    } = {},
+): Promise<HomeMigrateResult> {
     const state = await classifyHomeMigration(opts);
     if (state.kind === 'none') {
         throw new Error(`没有可迁的旧数据根：${state.legacy} 没有 ${LEGACY_DB_FILE_NAME}（没东西可迁 / 已经迁过）`, {
             cause: { code: 'home-migrate/none' },
         });
     }
-    if (state.kind === 'conflict') {
+    if (state.kind === 'conflict' && opts.force !== true) {
         throw new Error(
-            `旧数据根 ${state.legacy} 和新数据根 ${state.target} 都有库文件 —— 两份都像真数据，不替你选。\n` +
-                '  确认要留哪份：把不要的那份库文件（连同 -wal / -shm）挪走或改名，再跑 diy migrate-home',
+            `旧数据根 ${state.legacy} 和新数据根 ${state.target} 都有 diy.db —— 两份都像真数据，不替你选。\n` +
+                '  在迁移页里选一份保留，或把不要的那份库文件（连同 -wal / -shm）挪走或改名后重试',
             { cause: { code: 'home-migrate/conflict' } },
         );
     }
     const { legacy, target } = state;
-    const archiveRoot = migrationArchiveDir(legacy);
-    await mkdir(archiveRoot, { recursive: true });
+    const onProgress = opts.onProgress;
 
-    // 1) 设备级注册表 `~/.diy/dev`：不能随旧 diy1 目录一起归档 —— 先放进旧家，跟着搬家回到 `~/.diy/dev`
-    //    （旧家已经有 dev 时不动它，留给第 3 步的冲突判据处理）
-    const targetDev = join(target, 'dev');
-    const legacyDev = join(legacy, 'dev');
-    if ((await pathExists(targetDev)) && !(await pathExists(legacyDev))) {
-        await moveEntry(targetDev, legacyDev);
-    }
+    // ① 新家旧内容整份改名备份（不拷贝）—— 软链也只改软链本身
+    onProgress?.({ phase: 'backup' });
+    const backup = await backupOldHome({ target, now: opts.now });
+    onProgress?.({ phase: 'backup', detail: backup ?? '' });
 
-    // 2) 新家现有内容（旧 diy1 目录）→ 归档（`old-diy` 已被占过就带时间戳）
-    const strays = (await listDir(target)).filter((name) => name !== 'dev');
-    let archived: string | null = null;
-    if (strays.length > 0) {
-        let archive = join(archiveRoot, 'old-diy');
-        if (await pathExists(archive)) {
-            const stamp = stampOf(opts.now ?? new Date());
-            archive = join(archiveRoot, `old-diy-${stamp}`);
-            for (let n = 1; await pathExists(archive); n += 1) {
-                archive = join(archiveRoot, `old-diy-${stamp}-${String(n)}`);
-            }
-        }
-        await mkdir(archive, { recursive: true });
-        for (const name of strays) await moveEntry(join(target, name), join(archive, name));
-        archived = archive;
-    }
-
-    // 3) 旧家（除 migration/ 外）→ 新家
+    // ② 旧家条目搬进新家（cleanup 时旧家没有库文件也没有要搬的东西）
+    onProgress?.({ phase: 'move' });
     await mkdir(target, { recursive: true });
     const moved: string[] = [];
-    for (const name of await listDir(legacy)) {
-        if (name === 'migration') continue;
-        const src = join(legacy, name);
-        // 库文件随搬家改新名：`diy2.db`（连 -wal / -shm）→ `diy.db`
-        const dstName = name === LEGACY_DB_FILE_NAME || name.startsWith(`${LEGACY_DB_FILE_NAME}-`)
-            ? DB_FILE_NAME + name.slice(LEGACY_DB_FILE_NAME.length)
-            : name;
-        const dst = join(target, dstName);
-        if (await pathExists(dst)) {
-            // 只剩「两边一开始都有 dev」这一种（注册表保留在新家原处）：跳过，不覆盖
-            if (name === 'dev') continue;
-            throw new Error(`迁移中止：${dst} 已存在（不覆盖）—— 先人工确认再重跑`, {
-                cause: { code: 'home-migrate/collision' },
-            });
+    if (state.kind !== 'cleanup') {
+        const names = await listDir(legacy);
+        const legacyHasCurrent = names.includes(DB_FILE_NAME);
+        for (const name of names) {
+            let dstName = name;
+            if (name === LEGACY_DB_FILE_NAME || name.startsWith(`${LEGACY_DB_FILE_NAME}-`)) {
+                dstName = DB_FILE_NAME + name.slice(LEGACY_DB_FILE_NAME.length);
+            }
+            // 旧家同时有两种库名（极少数中断残留）：现行的留下，旧名那份另存不覆盖
+            if (legacyHasCurrent && dstName === DB_FILE_NAME && name !== DB_FILE_NAME) {
+                dstName = `${LEGACY_DB_FILE_NAME}.old${name.slice(LEGACY_DB_FILE_NAME.length)}`;
+            }
+            const dst = join(target, dstName);
+            if (await pathExists(dst)) {
+                throw new Error(`迁移中止：${dst} 已存在（不覆盖）—— 先人工确认再重跑`, {
+                    cause: { code: 'home-migrate/collision' },
+                });
+            }
+            await moveEntry(join(legacy, name), dst);
+            moved.push(dstName);
         }
-        await moveEntry(src, dst);
-        moved.push(dstName);
     }
 
-    // 4) 兼容软链 `<target>/migration` → `~/.diy2/migration`（工具 / 文档仍可能指旧路径）。
-    //    Windows 建软链要权限：失败就跳过（只是兼容用，不是数据）。
-    let linked = false;
-    const linkPath = join(target, 'migration');
-    if (!(await pathExists(linkPath))) {
+    // ③ 旧家空壳目录删掉（非空 = 有没搬走的意外条目，留着不删，绝不强删）
+    let removedLegacy = false;
+    if (state.kind !== 'cleanup') {
         try {
-            await symlink(archiveRoot, linkPath);
-            linked = true;
+            await rmdir(legacy);
+            removedLegacy = true;
         } catch {
-            /* 无权限 / 平台不支持：跳过 */
+            /* 不存在 / 还有残留条目：留着 */
         }
     }
+    onProgress?.({ phase: 'done' });
+    return { legacy, target, moved, backup, removedLegacy };
+}
 
-    return { legacy, target, moved, archived, linked };
+/**
+ * 保留现行 `~/.diy`、把旧 `~/.diy2` 整份改名成 `~/.diy2.backup[-<ts>]`（迁移页 conflict 时选「用现有 diy」）。
+ * 只改名不拷贝；旧家不存在 → backup null。
+ */
+export async function retireLegacyHome(
+    opts: { legacy?: string; now?: Date } = {},
+): Promise<{ legacy: string; backup: string | null }> {
+    const legacy = resolve(opts.legacy ?? legacyHomeDir());
+    if (!(await pathExists(legacy))) return { legacy, backup: null };
+    const base = join(dirname(legacy), '.diy2.backup');
+    const backup = await freeBackupPath(base, opts.now ?? new Date());
+    await rename(legacy, backup);
+    return { legacy, backup };
+}
+
+/** 旧数据根（`~/.diy2`）上还在跑的实例 pid（来自设备级实例注册表；读侧自动按 pid 存活过滤） */
+export async function liveLegacyInstances(
+    opts: { legacy?: string; registryDir?: string; alive?: (pid: number) => boolean } = {},
+): Promise<number[]> {
+    const legacy = resolve(opts.legacy ?? legacyHomeDir());
+    const records = await readRecords(opts.registryDir ?? registryDir(), opts.alive ?? isPidAlive);
+    return records.filter((rec) => isSameOrUnder(rec.diyHome, legacy)).map((rec) => rec.pid);
+}
+
+export interface HomeMigrationPlan {
+    kind: HomeMigrationState['kind'];
+    legacy: string;
+    target: string;
+    /** 新家旧内容将被改名到的路径（新家不存在 = null） */
+    backup: string | null;
+    /** 旧数据根上还在跑的实例 pid（迁移前要停掉） */
+    livePids: number[];
+    notes: string[];
+}
+
+/**
+ * 迁移页 / 启动前看的「计划」（只读，不动文件、不停进程）：
+ * 把判据 + 活实例 + 备份落点一次给全，页面据此列步骤。
+ */
+export async function planHomeMigration(opts: {
+    home: string;
+    target?: string;
+    legacy?: string;
+    registryDir?: string;
+    alive?: (pid: number) => boolean;
+    now?: Date;
+}): Promise<HomeMigrationPlan> {
+    const target = resolve(opts.target ?? prodHomeDir());
+    const legacy = resolve(opts.legacy ?? legacyHomeDir());
+    if (!samePath(opts.home, target)) {
+        return { kind: 'none', legacy, target, backup: null, livePids: [], notes: [] };
+    }
+    const state = await classifyHomeMigration({ target, legacy });
+    if (state.kind === 'none') {
+        return { kind: 'none', legacy, target, backup: null, livePids: [], notes: [] };
+    }
+    const livePids = await liveLegacyInstances({ legacy, registryDir: opts.registryDir, alive: opts.alive });
+    const backup = (await pathExists(target))
+        ? await freeBackupPath(legacyBackupDir(target), opts.now ?? new Date())
+        : null;
+    const notes: string[] = [];
+    if (state.kind === 'conflict') {
+        notes.push(`旧数据根 ${legacy} 和新数据根 ${target} 都有 diy.db —— 两份都像真数据，需要选一份保留`);
+    } else if (state.kind === 'cleanup') {
+        notes.push(`${legacy} 没有可迁的数据；这次只是把旧的 ${target} 改名备份、腾出空目录`);
+    } else {
+        notes.push(`把旧数据根 ${legacy} 搬进 ${target}（${LEGACY_DB_FILE_NAME} → ${DB_FILE_NAME}）`);
+    }
+    if (backup !== null) notes.push(`旧的 ${target} 将改名到 ${backup}（不拷贝）`);
+    if (livePids.length > 0) notes.push(`旧实例还在跑（pid ${livePids.map(String).join(', ')}）—— 迁移前会先停掉它们`);
+    return { kind: state.kind, legacy, target, backup, livePids, notes };
 }
 
 export interface AutoHomeMigrateResult {
     kind: 'none' | 'migrated' | 'blocked';
     /**
      * `kind = 'blocked'` 时的原因（调用方据此决定怎么收场：报错 / 还是 `--restart` 先停再迁）：
-     *   · `conflict`    —— 旧家 `~/.diy2` 和新家 `~/.diy` 都有库文件（两份都像真数据，不猜）
+     *   · `conflict`    —— 旧家 `~/.diy2` 和新家 `~/.diy` 都有现行 diy.db（两份都像真数据，不猜）
      *   · `legacy-live` —— 旧家还有在跑的实例（`pids`）：得先停它们才能搬
      */
     blocked?: { reason: 'conflict' | 'legacy-live'; pids?: number[] };
@@ -229,10 +358,10 @@ export interface AutoHomeMigrateResult {
 }
 
 /**
- * 启动前的自动迁移（`diy web` / `diy app` 起服务前调用一次）。
+ * 启动前的自动迁移（`diy web` 用；桌面端走迁移页 `planHomeMigration` + `migrateHome`）。
  *
  * 只在**缺省生产数据根**（`~/.diy`）上做；显式 `--home <别处>` 的实例不碰旧家。
- * 怎么收场由调用方决定（见 `AutoHomeMigrateResult`）：
+ * 怎么收场由调用方决定：
  *   · `migrated` / `none` → 继续起；
  *   · `blocked`（`conflict` / `legacy-live`）→ **别硬拿 ~/.diy 起**：
  *     2026-12-24 实测——旧实例还占着 5192，新实例在 `~/.diy` 建完空库到 listen 才撞端口，
@@ -258,30 +387,34 @@ export async function autoMigrateHome(opts: {
             kind: 'blocked',
             blocked: { reason: 'conflict' },
             notes: [
-                `旧数据根 ${legacy} 和新数据根 ${target} 都有库文件 —— 不替你选（这次不启动，免得写错库）。` +
-                    '先跑 diy migrate-home 看诊断（它会说清两份各是什么）；确认后挪走不用那份再起',
+                `旧数据根 ${legacy} 和新数据根 ${target} 都有 diy.db —— 不替你选（这次不启动，免得写错库）。` +
+                    '打开桌面端 diy 在迁移页里选一份保留，或先跑 diy migrate-home 看诊断；确认后挪走不用那份再起',
             ],
         };
     }
 
-    const live = (await readRecords(opts.registryDir ?? registryDir(), opts.alive ?? isPidAlive)).filter((rec) =>
-        isSameOrUnder(rec.diyHome, legacy),
-    );
+    const live = await liveLegacyInstances({ legacy, registryDir: opts.registryDir, alive: opts.alive });
     if (live.length > 0) {
-        const pids = live.map((rec) => rec.pid);
         return {
             kind: 'blocked',
-            blocked: { reason: 'legacy-live', pids },
+            blocked: { reason: 'legacy-live', pids: live },
             notes: [
-                `旧数据根 ${legacy} 上还有在跑的实例（pid ${pids.map(String).join(', ')}）—— 它们没停就不会动数据（也不另起空库）。` +
-                    '停它们再迁：diy migrate-home（会先停本机全部 diy 实例）；或 diy web --restart（停旧实例 + 迁移 + 起新的）',
+                `旧数据根 ${legacy} 上还有在跑的实例（pid ${live.map(String).join(', ')}）—— 它们没停就不会动数据（也不另起空库）。` +
+                    '停它们再迁：diy migrate-home（会先停本机全部 diy 实例）；或 diy web --restart（停旧实例 + 迁移 + 起新的）；' +
+                    '桌面端打开 diy 会在迁移页里引导停掉旧实例',
             ],
         };
     }
 
     const result = await migrateHome({ target, legacy, now: opts.now });
-    const notes = [`已把旧数据根 ${legacy} 迁到 ${target}（${String(result.moved.length)} 项）`];
-    if (result.archived !== null) notes.push(`原 ${target} 里的旧内容已归档到 ${result.archived}`);
-    if (result.linked) notes.push(`兼容软链：${join(target, 'migration')} → ${migrationArchiveDir(legacy)}`);
+    const notes: string[] = [];
+    if (result.backup !== null) notes.push(`原 ${target} 的旧内容已改名到 ${result.backup}（保留作备份，不拷贝）`);
+    if (result.moved.length > 0) {
+        notes.push(
+            `已把旧数据根 ${legacy} 搬进 ${target}（${String(result.moved.length)} 项，${LEGACY_DB_FILE_NAME} → ${DB_FILE_NAME}）`,
+        );
+    } else {
+        notes.push(`${target} 已是空目录（${legacy} 没有要搬的数据）`);
+    }
     return { kind: 'migrated', notes };
 }

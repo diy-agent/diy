@@ -101,11 +101,12 @@ export const instanceApi = RpcSchema.group({
                     output: z.string(),
                 }),
                 'migrate-home': RpcSchema.unary({
-                    desc: `数据根改名迁移：把旧 diy 数据根 ~/.diy2 搬到新数据根 ~/.diy
+                    desc:
+                        `数据根改名迁移：把旧 diy 数据根 ~/.diy2 搬回新数据根 ~/.diy
 ` +
-                        `停本机全部实例后搬（同 stop --all）→ 归档旧 ~/.diy → 搬 ~/.diy2（除 migration/）→ 留兼容软链。
+                        `停本机全部实例后搬（同 stop --all）→ 旧 ~/.diy 整份改名 ~/.diy1.backup（不拷贝）→ 搬 ~/.diy2 → diy2.db 改名 diy.db。
 ` +
-                        `旧家没 diy.db = none；两家都有 diy.db = 报错不选（先挪走一份再跑）；--dry-run 只打印计划`,
+                        `旧家没库 = none（新家有旧残留时照常改名备份 = ready）；两家都有 diy.db = 报错不选（先挪走一份再跑）；--dry-run 只打印计划`,
                     input: {
                         'dry-run': z.boolean().optional().cliOption({ desc: '只检查与打印计划：不停实例、不动文件' }),
                     },
@@ -115,8 +116,7 @@ export const instanceApi = RpcSchema.group({
                         target: z.string(),
                         stopped: z.array(z.number()),
                         moved: z.array(z.string()),
-                        archived: z.string().nullable(),
-                        linked: z.boolean(),
+                        backup: z.string().nullable(),
                     }),
                 }),
                 web: webProcedure,
@@ -157,8 +157,7 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
             target: string;
             stopped: number[];
             moved: string[];
-            archived: string | null;
-            linked: boolean;
+            backup: string | null;
         }>;
         web: ReturnType<typeof webHandler>;
     };
@@ -233,17 +232,18 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
                 const state = await classifyMigrate();
                 const base = { legacy: state.legacy, target: state.target };
                 if (state.kind === 'none') {
-                    return { status: 'none' as const, ...base, stopped: [], moved: [], archived: null, linked: false };
+                    return { status: 'none' as const, ...base, stopped: [], moved: [], backup: null };
                 }
                 if (state.kind === 'conflict') {
                     throw new Error(
                         `旧数据根 ${state.legacy} 和新数据根 ${state.target} 都有 diy.db —— 两份都像真数据，不替你选。\n` +
-                            '  确认要留哪份：把不要的那份 diy.db（连同 -wal / -shm）挪走或改名，再跑 diy migrate-home',
+                            '  确认要留哪份：把不要的那份 diy.db（连同 -wal / -shm）挪走或改名，再跑 diy migrate-home；' +
+                            '桌面端打开 diy 也可在迁移页里选一份保留',
                         { cause: { code: 'home-migrate/conflict' } },
                     );
                 }
                 if (input['dry-run'] === true) {
-                    return { status: 'ready' as const, ...base, stopped: [], moved: [], archived: null, linked: false };
+                    return { status: 'ready' as const, ...base, stopped: [], moved: [], backup: null };
                 }
                 // 先停本机实例（同 `stop --all` 口径）：迁移会把旧家搬走，不能让活进程还读写它
                 const stopped: number[] = [];
@@ -257,8 +257,7 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
                     target: result.target,
                     stopped,
                     moved: result.moved,
-                    archived: result.archived,
-                    linked: result.linked,
+                    backup: result.backup,
                 };
             },
             web: webHandler(moduleDir),

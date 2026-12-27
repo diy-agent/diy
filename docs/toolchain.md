@@ -70,18 +70,24 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 它只打包、不上传；上传仍走 `./sha.sh publish` / `./sha.sh publish app <app>`。
 
-## 数据根迁移（→ diy，2026-12-23）
+## 数据根迁移（→ diy，2026-12-23；形状 2026-12-27 改成迁移页 + 整份改名备份）
 
-- 生产数据根从 `~/.diy2` 改回 `~/.diy`（旧 `~/.diy` 的 diy1 内容归档到 `~/.diy2/migration/old-diy`）。
-- **迁移已内建进产品**（`@diy-agent/diy-runtime` 的 `home-migrate.ts`，判据只认 `diy.db`）：
-  · `diy app` / `diy web` 起之前自动侦测：旧 `~/.diy2` 有 `diy2.db` + 新 `~/.diy` 没有 + 旧家无活实例 → 自动迁（旧 `~/.diy` 归档 → `~/.diy2` 除 `migration/` 搬进 `~/.diy` → 留 `~/.diy/migration` 兼容软链）；
-  · `diy migrate-home [--dry-run]`：显式迁移（先停本机 diy 实例 = `stop --all` 口径）；
-  · 两家都有 `diy.db`（conflict）→ 不猜，报错让人先挪走一份；旧家还有活实例（legacy-live）→ 不硬起：`diy web --restart` 停旧实例 → 迁移 → 起新的（升级后重启上线走这条），其余情况报错；agent 托管（`DIY_AGENT_HOSTED`）被拒（同 #119 守卫）。
-  · 2026-12-24 教训：legacy-live 时若照常拿 `~/.diy` 起，会在那儿建空库 + 撞 5192 + 把迁移挡成 conflict（那次「diy web --restart 无效」就是这么来的）。
-  · 旧家存在跨盘（如 `~/.diy` 是指到 D: 的软链）时 `rename` 报 EXDEV → 退回拷贝 + 删源。
+- 生产数据根从 `~/.diy2` 搬回 `~/.diy`（diy1 / diy2 都是试验阶段名字，现在统一回 `diy`）。
+- **桌面端（`diy app`）走迁移页，不弹框退出**：启动前 `planHomeMigration` 判出要迁（`ready` / `cleanup`）或 `conflict` 时开一页（`pkgs.ts/app/diy/src/migrate.ts` + `migrate-page-html.ts`），页面把步骤摆出来、用户点「开始迁移」：
+  ① **停旧实例**（旧数据根 `~/.diy2` 上的活实例；整棵进程树，Windows 用 `taskkill /T /F`）；
+  ② **备份旧数据**：`~/.diy` **整份改名** `~/.diy1.backup`（同盘 rename，**不拷贝**；是指向别处的软链也只改软链自己，指向的数据原地不动）；
+  ③ **新应用入住**：`~/.diy2` 下全部条目（含 `migration/`）搬进 `~/.diy`，`diy2.db` 三件套改名 `diy.db`，旧家空壳目录删掉；
+  ④ 页面提示完成 → 应用重启直接进主界面。
+  启动早期（还没开窗）若判出要迁移，Chromium userData 临时放系统 temp（不占着 `~/.diy` 让 Windows 改名失败）。
+- 判据（`@diy-agent/diy-runtime` 的 `home-migrate.ts`，只认库文件）：
+  · `none`：旧家没库、新家没有旧残留；
+  · `cleanup`：旧家没库，但新家有个不含 `diy.db` 的旧目录 → 改名 `~/.diy1.backup` 腾空；
+  · `ready`：旧家有库（`diy2.db`/`diy.db`）、新家没有现行 `diy.db` → 可迁（新家旧内容一并改名备份）；
+  · `conflict`：旧家有库、新家也有现行 `diy.db` → 不猜：迁移页给两个选择（用旧数据迁移＝先把现有 `~/.diy` 改名备份；用现有 `~/.diy`＝把 `~/.diy2` 改名 `~/.diy2.backup`）。
+- **CLI**：`diy migrate-home [--dry-run]`（先停本机 diy 实例 = `stop --all` 口径再迁）；`diy web` 起之前 `autoMigrateHome`：`ready`/`cleanup` 自动迁，旧家还有活实例（legacy-live）不给 `--restart` 时报错，`--restart` 先停再迁；conflict 报错；agent 托管（`DIY_AGENT_HOSTED`）被拒（同 #119 守卫）。
+- 2026-12-24 教训：legacy-live 时若照常拿 `~/.diy` 起，会在那儿建空库 + 撞 5192 + 把迁移挡成 conflict（那次「diy web --restart 无效」就是这么来的）。
 - 库文件随迁移改名（`diy2.db` → `diy.db`）；已在 `~/.diy` 的旧库（升级上来还没迁过家）在下次起服务时由 `adoptLegacyDbFileName` 改名。
-- `~/.diy2/migration/` 保留原地作为历史迁移备份区（`old-diy` 也在里面）；`~/.diy/migration` 留兼容软链。
-- `./scripts/migrate-home-to-diy.sh` 是迁移的内建前的仓库脚本（历史参考；它还顺手 `./sha.sh build prod` + 起实例探活）。
+- `./scripts/migrate-home-to-diy.sh` 是迁移内建前的仓库脚本（历史参考；它还顺手 `./sha.sh build prod` + 起实例探活）。
 
 ## 全量改名完成（2026-12-27）
 

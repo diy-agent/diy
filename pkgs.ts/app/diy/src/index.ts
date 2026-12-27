@@ -3,10 +3,11 @@
 // 通用壳装配（userData 顺序 / 单实例锁 / 窗口默认 / 退出收尾）在 @diy-agent/app-shell；
 // 这里只放 diy 专属的 adapter：配置裁决 / 迁移门 / 拉起或复用 diy server 子进程。
 
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 import {
@@ -17,8 +18,8 @@ import {
     type ServerHandle,
 } from '@diy-agent/app-shell';
 import {
-    autoMigrateHome,
     clearStartupError,
+    needsHomeMigrationSync,
     parseEntryOptions,
     probeMine,
     prodHomeDir,
@@ -36,6 +37,7 @@ import {
     type ResolvedContent,
 } from './content-update';
 import { installContentUpdater } from './content-updater';
+import { runMigrationGate } from './migrate';
 import { diyDirOf, serverArgvOf, serverEntryOf, serverEnvOf, SHELL_USAGE, webDirOf } from './shell';
 import { installUpdater } from './updater';
 
@@ -106,11 +108,15 @@ function stopChild(
 
 // Chromium 的 GPU / network 子进程在模块求值后很快按默认 userData 起 —— 必须在任何 await 之前设好。
 // 与 diy 的数据根 ../electron_user_data 分开（Cookies/profile 落数据根下）。
-setAppUserDataEarly(join(earlyHomeOf(shellArgv(), prodHomeDir()), 'electron_user_data'));
+// 这次启动要进迁移页时（旧 ~/.diy2 要搬回来 / ~/.diy 是旧数据）先把 userData 放临时目录：
+// 不然 Chromium 正占着 `~/.diy/electron_user_data`，Windows 上会把「`~/.diy` → `~/.diy1.backup`」的改名挡住。
+const earlyHome = earlyHomeOf(shellArgv(), prodHomeDir());
+const earlyMigrating = needsHomeMigrationSync({ home: earlyHome });
+setAppUserDataEarly(earlyMigrating ? join(tmpdir(), 'diy-migrate-user-data') : join(earlyHome, 'electron_user_data'));
 
 void launchAppShell({
     name: 'diy',
-    home: earlyHomeOf(shellArgv(), prodHomeDir()),
+    home: earlyHome,
     window: { title: 'diy', width: 1200, height: 800, minWidth: 900, minHeight: 600 },
     // preload 与主进程产物同目录（build/prod/main/preload.cjs，打包后在 app.asar 里）
     webPreferences: { preload: join(import.meta.dirname, 'preload.cjs') },
@@ -126,15 +132,15 @@ void launchAppShell({
         // 数据根 / 端口 / 端口记录：走 diy 自己的配置裁决（与 `diy web` 同一份真源）
         config = await resolveConfig({ moduleDir: import.meta.dirname, mode: 'production', overrides });
 
-        // 数据根改名迁移（旧 `~/.diy2` → `~/.diy`，2026-12-23）：与 `diy web` 同一份自动侦测。
-        // 被挡（旧家还有活实例 / 两边都有 diy.db）→ **不开窗**：硬拿 ~/.diy 起会在那建空库撞端口
-        // （2026-12-24 实测）。弹清楚原因，让人先 `diy migrate-home`。
-        const migrated = await autoMigrateHome({ home: home });
-        for (const note of migrated.notes) log(note);
-        if (migrated.kind === 'blocked') {
-            dialog.showErrorBox('diy：数据根要先处理', migrated.notes.join('\n'));
-            return 'cancel';
-        }
+        // 数据根改名迁移（旧 `~/.diy2` → `~/.diy`）：需要迁移时**打开迁移页**（不弹框退出）——
+        // 停旧实例 / 备份旧 ~/.diy→~/.diy1.backup / 搬数据 都是页面里的步骤，用户点一下开始，
+        // 完成后应用重启直接进主界面。用户关窗不迁 → 'cancel'（应用退出，不动任何数据）。
+        const gate = await runMigrationGate({
+            home,
+            preload: join(import.meta.dirname, 'preload.cjs'),
+            log,
+        });
+        if (gate === 'cancel') return 'cancel';
 
         // 内容版本：数据根 `<home>/runtime` 里装过的新版本优先；没有则用壳内嵌快照。
         currentContent = await resolveContent(home, resolveDiyDir());

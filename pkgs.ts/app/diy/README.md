@@ -50,11 +50,13 @@ diy --version
 - 首次启动：`bin/diy.mjs` 准备 Electron 二进制（并发探测镜像 + 进度 + sha256，全机共享 store
   `~/Library/Caches/diy/electron` / `~/.cache/diy/electron`）→ 起窗口 → 壳起/复用 diy server 子进程 →
   打开 `http://127.0.0.1:5192`（数据根缺省 `~/.diy`）。
-- 旧版 diy 升上来（数据根改名 `~/.diy2` → `~/.diy`）：**不用手动搬** ——
-  ① `diy app` / `diy web` 起之前自动侦测：旧 `~/.diy2` 有 `diy2.db`、新 `~/.diy` 没有，且旧家上没有活实例
-  → 自动迁移（旧 `~/.diy` 的 diy1 内容归档到 `~/.diy2/migration/old-diy`，`~/.diy2` 除 `migration/` 外搬进 `~/.diy`）；
-  ② 想显式跑 / 先看计划：`diy migrate-home`（停本机 diy 实例后搬；`--dry-run` 只打印）；
-  ③ 两家都有 `diy.db`（两份都像真数据）→ 不猜，报错让人先挪走一份；旧家还有活实例 → 不硬起：`diy web --restart` 会先停旧实例再迁，其余情况报错让人先 `diy migrate-home`。
+- 旧版 diy 升上来（数据根 `~/.diy2` 搬回 `~/.diy`）：**不用手动搬** ——
+  ① `diy app` 起之前自动侦测：需要迁移（旧 `~/.diy2` 有库 / `~/.diy` 有旧残留）→ **打开迁移页**（不弹框退出）：
+  页面上列步骤，点「开始迁移」依次停旧实例 → `~/.diy` 整份改名 `~/.diy1.backup`（只改名，不拷贝）→ `~/.diy2` 全量搬进 `~/.diy`（`diy2.db`→`diy.db`）→ 自动重启进主界面；
+  两份都有现行 `diy.db`（conflict）→ 页面让用户选保留哪份（另一份改名备份）；关闭迁移页不迁 = 不改数据、退出；
+  ② `diy web` 起之前：旧家无活实例时自动迁；有活实例报错（`--restart` 会先停旧实例再迁）；
+  ③ 想显式跑 / 先看计划：`diy migrate-home`（停本机 diy 实例后搬；`--dry-run` 只打印）；
+  ④ 旧家还有活实例 + 桌面端：迁移页里点开始会先停掉它们（整棵进程树）再迁。
 - 其他机器：装完直接 `diy app`；数据与模型配置都在 `~/.diy`（`diy.db` / `sessions` / `model.yaml` /
   `providers.custom.yaml`），整目录拷过去即可（或直接跑 `diy migrate-home` 接旧 `~/.diy2`）；无桌面环境的机器用 `diy web` 跑服务端。
 - 版本规则（SemVer 2.0.0）：正式版 `x.y.z` 发 `latest`；实验版 `<下一正式版>-next.<n>` 发 `next`

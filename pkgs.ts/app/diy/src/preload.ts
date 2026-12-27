@@ -49,3 +49,24 @@ const contentApi = {
 };
 
 contextBridge.exposeInMainWorld('diyContentUpdater', contentApi);
+
+// 数据根迁移页（启动前遇到旧 ~/.diy2 数据 / 旧 ~/.diy 残留时开的那一页）：
+// 只给迁移窗口用 —— 主界面页面里存在也无害（调用只会拿到 plan.kind = 'none'）。
+const MIGRATE_CHANNEL = 'diy:migrate';
+const migrateApi = {
+    plan: (): Promise<unknown> => ipcRenderer.invoke(`${MIGRATE_CHANNEL}:plan`),
+    run: (choice?: 'legacy' | 'target'): Promise<unknown> => ipcRenderer.invoke(`${MIGRATE_CHANNEL}:run`, { choice }),
+    relaunch: (): Promise<unknown> => ipcRenderer.invoke(`${MIGRATE_CHANNEL}:relaunch`),
+    quit: (): Promise<unknown> => ipcRenderer.invoke(`${MIGRATE_CHANNEL}:quit`),
+    onProgress: (callback: (progress: unknown) => void): (() => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, progress: unknown): void => {
+            callback(progress);
+        };
+        ipcRenderer.on(`${MIGRATE_CHANNEL}:progress`, listener);
+        return () => {
+            ipcRenderer.removeListener(`${MIGRATE_CHANNEL}:progress`, listener);
+        };
+    },
+};
+
+contextBridge.exposeInMainWorld('diyMigrate', migrateApi);
