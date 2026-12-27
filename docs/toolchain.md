@@ -212,11 +212,31 @@ Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（changesets 管）�
 - 更新流（`pkgs.ts/app/diy/src/content-update*.ts`；纯逻辑 / 解包单测在 `tests/content-update*.test.ts`）：
   · **检查**：`resolveLatestContent` 并发探测 registry（缺省 `registry.npmmirror.com` → `registry.npmjs.org`，取最快；
     `DIY_UPDATE_REGISTRY` 逗号分隔显式覆盖），取 `dist-tags.latest`，比当前内容版本大才算有更新；
-  · **安装**：下 tarball（有 integrity 就 SRI 校验）→ gunzip + 解析 ustar → 解到 `.staging-<ver>`（`build/prod/server` + `web` 必须存在）
+    元数据缺 `dist.integrity` 或 integrity 格式/算法不认识时，该 registry **判不可用**（fail closed）→ 换下一个 registry，全部不可用才报错；
+  · **安装**：下 tarball（**必做 SRI 校验**：integrity 缺失 / 格式不认识 / 算法不是 `sha512` 或 `sha256`（`sha1` 已拒）一律拒绝，
+    连暂存目录都不建）→ gunzip + 解析 ustar → 解到 `.staging-<ver>`（`build/prod/server` + `web` 必须存在）
     → 把壳内嵌的 `node_modules`（tinypool）拷进去 → rename 成 `app-<ver>` → 原子写 `current.json`；
+  · **解包边界**（npm 包实际不该带特殊条目，但异常 / 恶意包不能静默或越界，以下一律**拒绝整包**）：
+    symlink（type 2）/ hardlink（type 1）/ 其他特殊类型（char/block/fifo 等）；重复条目；截断 tar / 头校验和不符 / 非法头字段；
+    超长路径（>1024 字节）；单文件 >256MB / 解压总量 >1GB / 条目数 >20000（防 tar bomb，gunzip 也带 `maxOutputLength`）。
+    pax：`x` 只处理 `path` / `size`（作用于紧随其后的一个条目，其他字段忽略）；`g`（global header）只校验语法并显式忽略，
+    不会污染后续条目的 path / size；GNU 长名 `L` 受路径上限约束，`K`（longlink）拒绝。mode 只留 `0o777`（去掉 setuid/setgid/sticky），保留可执行位。
+    路径穿越（`..` / 绝对路径）沿用跳过不写（不落到 `dest` 外）。
   · **生效**（`index.ts#applyContentUpdate`）：停自己起的 server → 用新目录起 server → 窗口 `loadURL` 刷新（不重启壳）；
-    失败把指针拨回旧版本；复用到的外部实例不杀（报错让人手动重启）。旧版本目录留 2 份，残留暂存目录也清掉。
+    新内容起不来 → 把 `current.json` 指针拨回旧版本、换回旧内容并尝试重新起旧 server，错误文案（`contentUpdateFailureMessage`）
+    说清「更新失败原因 + 回滚到哪个版本 + 旧内容是恢复了还是也起不来」，在设置→更新页展示；复用到的外部实例不杀（报错让人手动重启）。
+    旧版本目录留 2 份，残留暂存目录也清掉。
   · 页面侧：`window.diyContentUpdater`（`status/check/install/onStatus`，IPC `diy:content-updater:*`）；打包态启动 30s 后自动查一次。
+- **回滚与数据库迁移（策略，2026-12-27）**：
+  · 内容回滚**只回 `current.json` 指针**（旧内容目录还在就切回去），**SQLite 迁移向前不可逆**：新内容启动时 `openStore` 跑过迁移，
+    库已经被迁到更高版本，回滚指针不会把库退回去；
+  · **回滚后库比代码新时怎么办**：服务端启动（`apps/diy/server/index.ts` / `dev.ts`）只读探 `migration_history`，
+    发现**当前代码不认识的迁移记录**（`migration.unknown.length > 0`，= 库版本高于本代码）时**拒绝启动**（退出码 78），
+    不再静默继续跑；同时把可读中文原因写入 `<home>/runtime/startup-error.json`（`diy-runtime` 的 `startup-error`），
+    壳 `startServer` 失败后读它并把原文展示在日志 / 更新页错误里。原因里写清两条恢复路：① 装回支持这些迁移的较新内容版本；
+    ② 停实例后从迁移前自动备份 `<home>/migration/run/<最新批次>/` 把 `diy.db`（含 `-wal/-shm`）与 `sessions/` 拷回数据根；
+  · 迁移前自动备份已复用现有机制（`@diy-agent/migration` 的 `backupBeforeMigrate` / `restoreBackup`，启动路径 `openStore` 与迁移页同一份；
+    保留最近 3 批）；生产副本演练用 `scripts/verify-migration-prod.mts`。
 - 版本线：`@diy-agent/app-diy` 与 `@diy-agent/diy` 统一一个产品版本 —— `.changeset/config.json` 的 `linked`（changesets 同步 bump）。
 
 ## 单包动作

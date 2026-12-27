@@ -65,14 +65,42 @@ export function metadataUrlOf(registry: string, pkg: string = CONTENT_PACKAGE): 
     return `${base}/${pkg.replace('/', '%2f')}`;
 }
 
+/** 内容包允许的 SRI 算法：sha512（npm 现行缺省）/ sha256；sha1 已太弱、不接受 */
+export const CONTENT_INTEGRITY_ALGORITHMS = ['sha512', 'sha256'] as const;
+export type ContentIntegrityAlgorithm = (typeof CONTENT_INTEGRITY_ALGORITHMS)[number];
+
+export interface ParsedIntegrity {
+    algorithm: ContentIntegrityAlgorithm;
+    /** base64 摘要（不含 `算法-` 前缀） */
+    digest: string;
+}
+
+/** 解析 SRI integrity 字符串；缺 / 格式不认识 / 算法不支持（含 sha1）返回 null */
+export function parseIntegrity(value: unknown): ParsedIntegrity | null {
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    const dash = trimmed.indexOf('-');
+    if (dash <= 0) return null;
+    const algorithm = trimmed.slice(0, dash);
+    if (!(CONTENT_INTEGRITY_ALGORITHMS as readonly string[]).includes(algorithm)) return null;
+    const digest = trimmed.slice(dash + 1);
+    // 只接受单一 sha512/sha256 摘要（不接受多值空格分隔）；base64 字符集与填充必须合法
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(digest)) return null;
+    return { algorithm: algorithm as ContentIntegrityAlgorithm, digest };
+}
+
 export interface ContentDist {
     version: string;
     tarball: string;
-    /** SRI 完整性（`sha512-<base64>`）；npm 元数据里可能有，没有则 undefined */
-    integrity?: string;
+    /** SRI 完整性（`sha512-<base64>` / `sha256-<base64>`）；**必填**（缺就拒绝安装） */
+    integrity: string;
 }
 
-/** 从 registry 的包元数据里取 `dist-tags.latest` 对应的版本信息；形状不对返回 null */
+/**
+ * 从 registry 的包元数据里取 `dist-tags.latest` 对应的版本信息。
+ * 形状不对返回 null；缺 `dist.integrity` 或 integrity 格式/算法不认识则**抛错**
+ * （fail closed：交给 `resolveLatestContent` 记为该源失败、换下一个 registry 重试）。
+ */
 export function distOf(meta: unknown): ContentDist | null {
     if (meta === null || typeof meta !== 'object') return null;
     const record = meta as Record<string, unknown>;
@@ -89,11 +117,13 @@ export function distOf(meta: unknown): ContentDist | null {
     const tarball = (dist as Record<string, unknown>)['tarball'];
     if (typeof tarball !== 'string' || tarball.trim() === '') return null;
     const integrity = (dist as Record<string, unknown>)['integrity'];
-    return {
-        version: latest,
-        tarball,
-        ...(typeof integrity === 'string' && integrity !== '' ? { integrity } : {}),
-    };
+    if (typeof integrity !== 'string' || integrity.trim() === '') {
+        throw new Error(`元数据缺 integrity（版本 ${latest}），拒绝安装`);
+    }
+    if (parseIntegrity(integrity) === null) {
+        throw new Error(`integrity 格式不认识或算法不支持（版本 ${latest}）：${integrity}`);
+    }
+    return { version: latest, tarball, integrity };
 }
 
 export type ContentFetch = (
