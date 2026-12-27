@@ -17,6 +17,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'batch-partition': '252b7e34696d5b25', /* 120-batch-partition.ts */
     'batch-workpack': '54bd001c55cf75a5', /* 103-batch-workpack.ts */
     'bot-column': '3749cad3fa663d28', /* 100-bot-column.ts */
+    'bot-entity-fields': '2b7f7e0eb1394783', /* 146-bot-entity-fields.ts */
     'bot-id-decouple': '37d660e3031dcfdd', /* 114-bot-id-decouple.ts */
     'bot-id-refs': '865ee4a2721dc1ed', /* 081-bot-id-refs.ts */
     'bot-id-semantics': '6c0f5f9a6df1c364', /* 029-bot-id-semantics.ts */
