@@ -439,5 +439,38 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
         });
     };
 
-    return { acquire, heartbeat, release, revoke, list, reclaimExpired, write, expireStale };
+    /** 按租约 id 查（读路先把该条过期懒判——只按它所属 work 扫） */
+    const of = (leaseId: string): WorkerLeaseRecord | undefined => {
+        const row = db.prepare('SELECT * FROM work_worker_leases WHERE id = ?').get(leaseId) as
+            | Record<string, unknown>
+            | undefined;
+        if (row === undefined) return undefined;
+        const lease = leaseRowOf(row);
+        expireStale(lease.workId);
+        return requireLeaseOrUndefined(leaseId);
+    };
+
+    /** 按 worker 的 Session（chat id，1:1 该 WorkItem）查最新一张租约（先懒判过期） */
+    const ofSession = (sessionId: string): WorkerLeaseRecord | undefined => {
+        const row = db
+            .prepare('SELECT work_id FROM work_worker_leases WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+            .get(sessionId) as { work_id?: string } | undefined;
+        if (row?.work_id === undefined) return undefined;
+        expireStale(row.work_id);
+        const fresh = db
+            .prepare(
+                'SELECT * FROM work_worker_leases WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1',
+            )
+            .get(sessionId) as Record<string, unknown> | undefined;
+        return fresh === undefined ? undefined : leaseRowOf(fresh);
+    };
+
+    const requireLeaseOrUndefined = (leaseId: string): WorkerLeaseRecord | undefined => {
+        const row = db.prepare('SELECT * FROM work_worker_leases WHERE id = ?').get(leaseId) as
+            | Record<string, unknown>
+            | undefined;
+        return row === undefined ? undefined : leaseRowOf(row);
+    };
+
+    return { acquire, heartbeat, release, revoke, list, reclaimExpired, write, expireStale, of, ofSession };
 }

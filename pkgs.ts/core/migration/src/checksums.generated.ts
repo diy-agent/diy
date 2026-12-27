@@ -40,6 +40,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'context-compactions': 'd2333a5585c9768e', /* 140-context-compactions.ts */
     'context-state': 'd8cd0f1eb302ee8c', /* 126-context-state.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
+    'delegation-lease': '5ee7634bdf9c89fa', /* 149-delegation-lease.ts */
     'delegations': '0456a62dd5a7bc18', /* 145-delegations.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
     'deliveries-into-events': 'ef3604028e57c45b', /* 072-deliveries-into-events.ts */

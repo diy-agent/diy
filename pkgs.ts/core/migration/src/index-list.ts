@@ -158,6 +158,7 @@ import { migration as m145 } from './145-delegations.js';
 import { migration as m146 } from './146-bot-entity-fields.js';
 import { migration as m147 } from './147-workitem-rename.js';
 import { migration as m148 } from './148-worker-leases.js';
+import { migration as m149 } from './149-delegation-lease.js';
 import type { Migration } from './types.js';
 
 /**
@@ -316,6 +317,7 @@ export const migrations: readonly Migration[] = [
     m146,
     m147,
     m148,
+    m149,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

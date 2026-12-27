@@ -436,6 +436,8 @@ export interface DelegationRecord {
     summary: string | null;
     createdAt: number;
     updatedAt: number;
+    /** 执行租约 id（`work_worker_leases.id`；PR-B）；null = 旧 child task 委派（历史行只读保留） */
+    leaseId: string | null;
 }
 
 export interface DelegationEventRecord {
@@ -461,6 +463,7 @@ export interface DelegationInsertInput {
     requestId: string;
     attempt?: number;
     createdAt?: number;
+    leaseId?: string | null;
 }
 
 export interface DelegationPatchInput {
@@ -470,6 +473,8 @@ export interface DelegationPatchInput {
     summary?: string | null;
     attemptDelta?: number;
     updatedAt?: number;
+    /** 挂到执行租约（PR-B） */
+    leaseId?: string | null;
 }
 
 export interface DelegationEventInput {
@@ -513,6 +518,7 @@ function delegationRowOf(row: Record<string, unknown>): DelegationRecord {
         summary: text('summary'),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
+        leaseId: text('lease_id'),
     };
 }
 
@@ -728,6 +734,17 @@ export interface Store {
     appendDelegationEvent(input: DelegationEventInput): { row: DelegationEventRecord; created: boolean };
     /** 按 seq 正序 */
     listDelegationEvents(filter?: DelegationEventFilter): DelegationEventRecord[];
+
+    /** worker 租约按 id 查（PR-B；委派收口/停止时按 delegation.leaseId 操作租约） */
+    workerLeaseOf(leaseId: string): WorkerLeaseRecord | undefined;
+    /** worker 租约按 Session（chat id）查最新一张（停止/回收时从 childTaskId 反查租约） */
+    workerLeaseBySession(sessionId: string): WorkerLeaseRecord | undefined;
+    /**
+     * worker Session 的 Chat 投影（PR-B）：从租约 + 父 Work + WorkItem 算出一个可运行的 Chat spec
+     *（type='worker'，data 带 title / dir / projectId / workId / workitemId / leaseId）。
+     * 不进 listChats（不进侧栏）；chatOf 拿不到房间时回退到它。
+     */
+    workerChatOf(sessionId: string): Chat | undefined;
 
     /**
      * 旧容器接口（**兼容层**）：把 `Chat` 拆成/拼回 entities + tasks / projects。
@@ -3289,7 +3306,17 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitem:${chatId}`);
             // 号游标（`workitemnum:<task>`）同样要清：房间都没了，号留着只会在重建同名任务时接着往上跳
             db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitemnum:${chatId}`);
-            // worker 租约（批 11 / u42）：work 没了租约行与续期游标一起清（否则 orphan 且会挡住重名）
+            // worker 租约（批 11 / u42）：work 没了租约行与续期游标一起清（否则 orphan 且会挡住重名）；
+            // worker 的 Session 房（聊天条目 / bot / 会话快照）也一起点名清（它们没有自己的 task 行，没别处能发现）
+            const workerLeasesOf = db
+                .prepare('SELECT worker_bot_id, session_id FROM work_worker_leases WHERE work_id = ?')
+                .all(chatId) as Array<{ worker_bot_id: string; session_id: string }>;
+            for (const leaseRow of workerLeasesOf) {
+                db.prepare('DELETE FROM chat_entries WHERE chat_id = ?').run(leaseRow.session_id);
+                db.prepare('DELETE FROM agent_bots WHERE id = ?').run(leaseRow.worker_bot_id);
+                db.prepare('DELETE FROM agent_session_messages WHERE bot_id = ?').run(leaseRow.worker_bot_id);
+                db.prepare('DELETE FROM agent_session_state WHERE bot_id = ?').run(leaseRow.worker_bot_id);
+            }
             db.prepare('DELETE FROM work_worker_leases WHERE work_id = ?').run(chatId);
             db.prepare('DELETE FROM work_counters WHERE scope LIKE ?').run(`lease:${chatId}:%`);
             // 对话框草稿（synthetic scope，见 docs/drafts-design.md）挂在房间后面：
@@ -3357,8 +3384,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 .prepare(
                     'INSERT OR IGNORE INTO work_delegations ' +
                         '(id, parent_task_id, parent_batch_id, parent_workitem_id, child_task_id, child_batch_id, ' +
-                        'request_id, revision, attempt, status, summary, created_at, updated_at) ' +
-                        "VALUES (?,?,?,?,?,?,?,1,?,'creating',NULL,?,?)",
+                        'request_id, revision, attempt, status, summary, created_at, updated_at, lease_id) ' +
+                        "VALUES (?,?,?,?,?,?,?,1,?,'creating',NULL,?,?,?)",
                 )
                 .run(
                     input.id,
@@ -3371,6 +3398,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     input.attempt ?? 1,
                     at,
                     at,
+                    input.leaseId ?? null,
                 );
             if (Number(result.changes) === 0) {
                 const existing =
@@ -3432,13 +3460,14 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 status: patch.status ?? current.status,
                 summary: patch.summary === undefined ? current.summary : patch.summary,
                 attempt: current.attempt + (patch.attemptDelta ?? 0),
+                leaseId: patch.leaseId === undefined ? current.leaseId : patch.leaseId,
                 revision: current.revision + 1,
                 updatedAt: patch.updatedAt ?? Date.now(),
             };
             const result = db
                 .prepare(
                     'UPDATE work_delegations SET child_task_id = ?, child_batch_id = ?, status = ?, summary = ?, ' +
-                        'attempt = ?, revision = ?, updated_at = ? WHERE id = ? AND revision = ?',
+                        'attempt = ?, revision = ?, updated_at = ?, lease_id = ? WHERE id = ? AND revision = ?',
                 )
                 .run(
                     next.childTaskId,
@@ -3448,6 +3477,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     next.attempt,
                     next.revision,
                     next.updatedAt,
+                    next.leaseId,
                     id,
                     current.revision,
                 );
@@ -3520,6 +3550,48 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         removeWorkItem(taskId: string, workItemId: string): boolean {
             return dropWorkItem(taskId, workItemId);
+        },
+        workerLeaseOf(leaseId: string): WorkerLeaseRecord | undefined {
+            return workerLeaseStore.of(leaseId);
+        },
+        workerLeaseBySession(sessionId: string): WorkerLeaseRecord | undefined {
+            return workerLeaseStore.ofSession(sessionId);
+        },
+        workerChatOf(sessionId: string): Chat | undefined {
+            const row = db
+                .prepare(
+                    'SELECT * FROM work_worker_leases WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1',
+                )
+                .get(sessionId) as Record<string, unknown> | undefined;
+            if (row === undefined) return undefined;
+            const workId = String(row['work_id']);
+            const workitemId = String(row['workitem_id']);
+            const task = readTask(workId);
+            const project = task === undefined ? undefined : taskStore.readProject(task.projectId);
+            const itemRow = db
+                .prepare('SELECT workitem FROM work_items WHERE task_id = ? AND id = ?')
+                .get(workId, workitemId) as { workitem?: string } | undefined;
+            const firstLine = (itemRow?.workitem ?? '').trim().split('\n')[0]?.trim() ?? '';
+            const title =
+                firstLine === ''
+                    ? `worker ${workitemId}`
+                    : firstLine.length > 40
+                      ? `${firstLine.slice(0, 40)}…`
+                      : firstLine;
+            const dir = task?.dir ?? project?.dir ?? null;
+            return {
+                id: sessionId,
+                type: 'worker',
+                data: {
+                    title,
+                    ...(dir === null || dir === '' ? {} : { dir }),
+                    ...(task === undefined ? {} : { projectId: task.projectId }),
+                    workId,
+                    workitemId,
+                    leaseId: String(row['id']),
+                },
+                botId: String(row['worker_bot_id']),
+            };
         },
         acquireWorkerLease(input: WorkerLeaseAcquireInput): WorkerLeaseRecord {
             return workerLeaseStore.acquire(input);

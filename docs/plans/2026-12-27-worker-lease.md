@@ -135,10 +135,31 @@ agent 工具：`worker_lease_acquire` / `worker_lease_heartbeat` / `worker_lease
 - **PR-A**：新增租约（§2–§5 表 / worker bot / Session / RPC + 工具 / 写校验 / 测试），delegation 不动。
 - **PR-B**：委派切流 —— 新委派走 worker 租约（建 worker bot + Session，不建子 task 账本）；`work_delegations` 只读保留（历史 15 条不迁数据、不删表）；旧 child task 机制过渡保留（不新派）。现有 `delegation.pending` / `delegation.report` 等调用面不改（内部挂 lease）。
 
+### 6.1 PR-B 拍板口径（2026-12-27，用户/需求管理确认）
+
+1. **记录模型（方案 A：混合）**：`work_delegations` 仍是委派账本（**新委派照写一行**，migration `149-delegation-lease` 加 `lease_id` 列挂 worker 租约；历史 15 行 `lease_id = NULL` 只读保留 —— 不迁数据、不删表、照常可读可操作）。
+   `delegation` 服务 / `pending` / `inbox` / `report` / `approve` / `reject` / `authorizeMerge` / `reclaim` 逻辑与单测零改动 —— 只把「建子 task」换成 acquire worker 租约（worker bot + Session，不建 task 账本 / 不建子批 / 不建 delegates 边）。
+   `delegation` = 派工单（幂等 / 回执 / 审批），`lease` = 执行租约（心跳 / fencing），两者不硬并。
+   · 新委派 `child_task_id` = worker 的 `sessionId`（worker 用 `delegation.report` childTaskId = 自己 sessionId / `post_message` 回执，靠 `child_task_id` 命中，现有逻辑不动）；`lease_id` 另记。
+   · 停止 / 失败补偿（`stopChild` / 收口）对新委派映射成 revoke 租约（按 `lease_id`）；子完则（merged / settled）release 租约 —— 不是删 task。
+2. **`parentWorkItemId` 必填**：lease 必须挂 `workitem_id`；`delegation.delegate` / `tasks.spawn` 缺 `parentWorkItemId` → 报错（提示先 `workitem_upsert` 建 WorkItem）。`tasks.spawn` 给了也走 worker 租约（不新派 child task）；老 15 条历史委派照常可读可操作。
+3. **worker Session 可运行**：`chatOf` 解析 `type='worker'`（从租约 + 父 Work + WorkItem 投影，data 带 title / dir / projectId / workId / workitemId / leaseId；**不进侧栏**、不落 task 行）；delegate 的首条 prompt 投到该 Session 叫醒 worker；worker 的上下文（`vars.task.parent` 等）与回执落在既有 `post_message` 自动回执机制上（sender 的 taskId / domainId = sessionId）。
+4. **`delegate` 返回的 `task` 字段**：worker Session 的投影（`id` = sessionId、`type: 'worker'`、无 task 行），在 RPC 描述里写清。
+
+### 6.2 PR-B 验收要点
+
+1. `delegation.delegate` / `tasks.spawn`（带 `parentWorkItemId`）→ 建 worker bot（origin=worker · parent_bot_id）+ Session + active 租约；**不建** task 行 / 子批 / delegates 边；委派行 `child_task_id` = sessionId、`lease_id` = 租约 id、status active。
+2. 缺 `parentWorkItemId` → 报错（提示先 `workitem_upsert`），不新派 child task。
+3. 回执闭环不变：worker（sessionId）→ `delegation.report` / `post_message` → 父 inbox / `pending` → `approve` / `reject` / `authorizeMerge` / `reclaim` —— 与旧 child task 委派同形。
+4. worker Session 可运行：`chatOf(sessionId)` 能拿到 actor（type='worker'，不进 `chat.list` / 侧栏）；delegate（autoStart）首条 prompt 投进该 Session。
+5. 收口映射：reclaim / failed / stopped → revoke 租约（assignee 清）；merged / settled → release；旧 child task 委派（`lease_id` NULL）行为不变。
+6. 历史 15 条 `work_delegations` 行原样可读（`lease_id` NULL）；迁移 149 幂等；`./sha.sh check all` + 相关测试全绿。
+
 ## 7. 迁移 / 兼容
 
 - migration `148-worker-leases`：建表 + 索引 + `work_items` 加 3 列（幂等，只补 NULL/新列）。
-- `work_delegations` 不动；已有 task bot / task room 不动（u43 再收）。
+- migration `149-delegation-lease`（PR-B）：`work_delegations` 加 `lease_id` 列（幂等）；历史 15 行 `lease_id = NULL` 只读保留，不迁数据、不删表。
+- 已有 task bot / task room 不动（u43 再收）。
 
 ## 8. 验收要点
 
