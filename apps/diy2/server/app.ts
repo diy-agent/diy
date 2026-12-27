@@ -61,6 +61,7 @@ import {
 } from '@diy-agent/diy2-runtime';
 import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy2-runtime';
 import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } from './wait-bus';
+import { cacheStateOf } from './cache-state';
 import { backfillFlowTaskLevel, type FlowBackfillDb } from './flow-backfill';
 import type { RecentSpanEntry } from '@diy-agent/diy2-observability';
 import { configureSlowLog, startLoopLag, timed, timedAsync, type LoopLagMonitor } from '@diy-agent/diy2-observability';
@@ -129,7 +130,7 @@ import {
 } from '@diy-agent/entity-runtime';
 import { DEFAULT_BUDGET, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
-import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
+import { defaultModelKeyOf, GoUsageMonitor, modelProviders, modelRatesOf, snapshotAvailable } from '@diy-agent/model-runtime';
 import {
     ARTIFACT_KINDS,
     ASSESS_STAGE,
@@ -3138,6 +3139,8 @@ export async function createDiy2App(opts: {
 }): Promise<Diy2App> {
     // 本 app 的启动时刻：恢复清单与自动续跑只认**早于它**的账（见模块级 `appBootAt`）
     appBootAt = Date.now();
+    // opencode-go 套餐限额 meter（按账号缓存 60s）：只读、零 token 成本（#240 调研 §3.B）
+    const goUsage = new GoUsageMonitor();
 
     config = opts.config;
     // 工作形式 + 工作流目录（全局配置 `<home>/flow/`）：读盘（旧 flows.json 首次读自动拆目录 + .bak）
@@ -4975,7 +4978,42 @@ export async function createDiy2App(opts: {
                     (await requireBot(input.id)).cancel(input.botId === undefined ? {} : { botId: input.botId });
                     return { ok: true };
                 },
-                sessions: async ({ input }) => ({ sessions: await (await requireBot(input.id)).sessionsInfo() }),
+                sessions: async ({ input }) => {
+                    const actor = await requireBot(input.id);
+                    const sessions = await actor.sessionsInfo();
+                    // 缓存剩余时间（#240 调研 §6.2）：本房最近一条模型请求 + TTL 表与价目 → `stats.cache`
+                    const [last] = await store.reads.turnRequests({ chatId: input.id, limit: 1 });
+                    if (last === undefined) return { sessions };
+                    const now = Date.now();
+                    return {
+                        sessions: sessions.map((session) => {
+                            const rates = modelRatesOf(session.modelKey);
+                            return {
+                                ...session,
+                                stats: {
+                                    ...session.stats,
+                                    cache: cacheStateOf({
+                                        now,
+                                        lastRequestAt: last.at,
+                                        inputTokens: last.inputTokens,
+                                        cacheReadTokens: last.cacheReadTokens ?? 0,
+                                        ...(rates === undefined ? {} : { providerId: rates.providerId }),
+                                        ...(rates?.cost === undefined
+                                            ? {}
+                                            : {
+                                                  rates: {
+                                                      input: rates.cost.input,
+                                                      ...(rates.cost.cacheRead === undefined
+                                                          ? {}
+                                                          : { cacheRead: rates.cost.cacheRead }),
+                                                  },
+                                              }),
+                                    }),
+                                },
+                            };
+                        }),
+                    };
+                },
                 /** 会话消息原文（2026-12-20 u37）：按轮看模型实际读到的每条 message（原始 YAML / JSON） */
                 sessionMessages: async ({ input }) => store.reads.historyRawMessages(input),
                 /**
@@ -5464,6 +5502,9 @@ export async function createDiy2App(opts: {
                 }),
                 // `configured` / `snapshotMissing` 不是兼容字段，是**状态**：没有 model.yaml 的
                 // 实例是一个明确形态（模型面不可用），界面顶部据此挂横幅 —— 不靠「目录恰好是空的」去猜。
+                // opencode-go 套餐限额（rolling / weekly / monthly）：只读 GET /inference/go/v1/usage，
+                // 按账号缓存 60s；401/403 / 网络错按账号降级（带 error，不抛）
+                goUsage: ({ input }) => goUsage.snapshot(input.refresh === true ? { refresh: true } : {}),
                 list: async () => {
                     const visionModelKey = readVisionModel(config.home) ?? undefined;
                     return {

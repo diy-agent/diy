@@ -20,6 +20,7 @@
 import { useEnterSubmit } from '@diy-agent/agent-ui';
 import { ModelTable, type ModelSelectOption } from '@diy-agent/agent-ui-shadcn';
 import {
+    GoUsageMeter,
     Modal,
     modelConfig,
     pageOwner,
@@ -616,6 +617,12 @@ function Accounts({
                             删除
                         </button>
                     </div>
+                    {/* opencode-go 账号的套餐限额（三色 Meter：5 小时 / 每周 / 每月 + resetsAt） */}
+                    {provider.id === 'opencode-go' ? (
+                        <div className="mt-1">
+                            <GoUsageMeter account={account.name} showRefresh />
+                        </div>
+                    ) : null}
                     {rotating === account.name ? (
                         <KeyForm
                             providerId={provider.id}

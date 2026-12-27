@@ -30,6 +30,30 @@ export interface CompactEventInfo {
     summaryError?: string;
 }
 
+/**
+ * 缓存剩余时间估算（`chat.sessions` 的 `SessionStats.cache`；#240 调研 §6.2）。
+ *
+ * 本地推算（TTL 表 + 上一条请求时刻），不是上游状态查询 —— 上游没有这种 API。
+ */
+export interface SessionCacheState {
+    /** 距上一次请求的空闲时长（ms） */
+    idleMs: number;
+    /** TTL 估计（ms）：opencode-go = 40m；未知 provider = 5m 兜底 */
+    ttlMs: number;
+    /** 估计过期时刻（epoch ms） */
+    expiresAt: number;
+    /** 已过期（idle ≥ ttl） */
+    expired: boolean;
+    /** 临近过期（未过期但 idle ≥ ttl×0.75） */
+    expiring: boolean;
+    /** 上一条请求的缓存命中率（0~1） */
+    estHitPct?: number;
+    /** 过期后再发这一份输入：全价 vs 缓存价 多花的钱（USD） */
+    missExtraCost?: number;
+    /** 输入价 ÷ 缓存读价（倍） */
+    missMultiple?: number;
+}
+
 export interface SessionStats {
     /** 当前上下文条数（含尚未并入的公共条目） */
     entries: number;
@@ -53,6 +77,8 @@ export interface SessionStats {
     summary?: string;
     /** 上一轮实测用量 */
     usage?: TokenUsage;
+    /** 缓存剩余时间估算（后端按最近一条 `agent_turn_requests` + TTL 表算的；没有请求 = 缺省） */
+    cache?: SessionCacheState;
 }
 
 /** 一个 bot 在这个 chat 里的会话概况 */

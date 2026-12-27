@@ -8,6 +8,7 @@ import {
     type AskAnswer,
     type Bot,
     type ChatClient,
+    type SessionCacheState,
     type CompactEstimate,
     type CompactOutcome,
     type SessionInfo,
@@ -491,6 +492,15 @@ export function useSessionModelOf(chatId: string): string {
         subscribeShell,
         () => state.sessions[chatId]?.[0]?.modelKey ?? '',
         () => state.sessions[chatId]?.[0]?.modelKey ?? '',
+    );
+}
+
+/** 只订阅一个房间的「缓存剩余时间」估算（`chat.sessions` 的 `stats.cache`；#240 §6.2） */
+export function useSessionCacheOf(chatId: string): SessionCacheState | undefined {
+    return React.useSyncExternalStore(
+        subscribeShell,
+        () => state.sessions[chatId]?.[0]?.stats.cache,
+        () => state.sessions[chatId]?.[0]?.stats.cache,
     );
 }
 

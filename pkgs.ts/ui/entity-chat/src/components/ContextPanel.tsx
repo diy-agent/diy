@@ -76,11 +76,16 @@ export function ContextPanel({
     chat,
     side = 'up',
     onOpenCompactSettings,
+    open: openProp,
+    onOpenChange,
 }: {
     chat: Chat;
     side?: 'up' | 'down';
     /** 跳到宿主的「设置 → 压缩」页（保留轮次 / 触发线在那里改；2026-12-16 用户：面板里给入口） */
     onOpenCompactSettings?: () => void;
+    /** 受控开合（缺省 = 内部自管）：同排的缓存 chip 点一下也能打开它（#240 §6.2） */
+    open?: boolean;
+    onOpenChange?: (next: boolean) => void;
 }) {
     const state = useStore();
     const providers = useProviders();
@@ -88,7 +93,12 @@ export function ContextPanel({
     /** 逐请求花费（`/api/traces/requests`，与执行视图请求行同一份 DB 主源）：柱状图一根 = 一次模型请求 */
     const [requestRows, setRequestRows] = React.useState<TurnRequestView[]>([]);
     const requestPoints = React.useMemo(() => requestCostPoints(requestRows), [requestRows]);
-    const [open, setOpen] = React.useState(false);
+    const [openState, setOpenState] = React.useState(false);
+    const open = openProp ?? openState;
+    const setOpen = (next: boolean): void => {
+        if (openProp === undefined) setOpenState(next);
+        onOpenChange?.(next);
+    };
     const [busy, setBusy] = React.useState<string | null>(null);
     const [note, setNote] = React.useState<string | null>(null);
     /** 操作区的 tab：找回记忆 / 摘要 / 清零（摘要独立 tab 保留，2026-12-17 修订） */

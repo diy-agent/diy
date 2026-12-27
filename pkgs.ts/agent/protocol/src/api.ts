@@ -1078,6 +1078,13 @@ const ModelPatchInput = z.object({
         .optional(),
 });
 
+/** opencode-go 套餐限额的一个窗口（rolling = 5 小时 / weekly / monthly） */
+const GoLimitMeterSchema = z.object({
+    status: z.enum(['ok', 'rate-limited']),
+    percent: z.number().min(0).max(100).describe('已用百分比'),
+    resetsAt: z.string().describe('重置时刻（ISO 8601）'),
+});
+
 /**
  * 用量花费（看板与 `diy usage` 命令共用同一份数）。
  *
@@ -1101,6 +1108,30 @@ export const usageApi = RpcSchema.group({
 export const modelsApi = RpcSchema.group({
     children: {
         list: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * opencode-go 套餐限额 meter（`GET /inference/go/v1/usage`，只读、零 token 成本）。
+         *
+         * 后端按账号缓存 60s；401/403 / 网络错按账号降级到 `error`（不抛）—— 界面照旧能
+         * 显示上一次成功的 meter（`meters` 与 `error` 可同时存在）。
+         */
+        goUsage: RpcSchema.unary({
+            input: { refresh: z.boolean().optional().describe('true = 跳过服务端缓存立刻重查') },
+            output: z.object({
+                provider: z.literal('opencode-go'),
+                at: z.number().describe('这份快照算出来的时刻（epoch ms）'),
+                nextAt: z.number().describe('服务端缓存到期时刻（epoch ms）'),
+                accounts: z.array(
+                    z.object({
+                        account: z.string(),
+                        meters: z
+                            .object({ rolling: GoLimitMeterSchema, weekly: GoLimitMeterSchema, monthly: GoLimitMeterSchema })
+                            .optional(),
+                        checkedAt: z.number(),
+                        error: z.string().optional(),
+                    }),
+                ),
+            }),
+        }),
         /**
          * 配置页的整页快照（含目录里**还没接**的 provider）。
          *
@@ -1394,6 +1425,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'models.saveDefaultModel': '设 / 清默认模型（null = 清掉）',
     'models.saveVisionModel': '设 / 清全局视觉模型（null = 清掉）',
     'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy usage` 同一份数）',
+    'models.goUsage': 'opencode-go 套餐限额 meter（rolling/weekly/monthly；只读、按账号缓存 60s）',
     'compactions.list': '压缩结算记录：按房间 / bot / 上下文段查每次压缩（origin/reason/source、dropped、前后、摘要用量）',
     'compactions.diagnose': '压缩策略只读诊断：origin/reason/source 分布、每 bot 频率、平均 dropped、摘要用量 + 建议（不改配置）',
     'compactions.recall': '压缩后召回指标：压缩后 N 轮内是否调了 history.timeline / history.messages（召回率 / 折叠多寡分组）',
