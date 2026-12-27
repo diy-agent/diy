@@ -7,9 +7,13 @@
 // 这一层属于**壳**（`App.tsx` 渲染、由两个 surface 摆进各自的 composer 底栏）：
 // 模型弹窗 / 上下文压缩的状态都在壳里，surface 不该各长一份。
 
+import * as React from 'react';
+
 import { useChats } from '../store';
 import { BotConfigChip } from './BotConfigChip';
+import { CacheChip } from './CacheChip';
 import { ContextPanel } from './ContextPanel';
+import { ChatGoUsageMeter } from './GoUsageMeter';
 import type { Chat } from '../model';
 
 export function ComposerBar({
@@ -25,6 +29,8 @@ export function ComposerBar({
     /** 打开「设置 → 压缩」页（上下文面板里的入口） */
     onOpenCompactSettings?: () => void;
 }) {
+    // 受控开合：缓存 chip 点一下也能打开 ContextPanel（压缩面板入口；#240 §6.2）
+    const [contextOpen, setContextOpen] = React.useState(false);
     return (
         <div className="flex flex-wrap items-center gap-1.5">
             {/* 底栏不再画「bot 头像 + 名字」（用户 2026-12-09：没啥用，白占地方）——
@@ -32,8 +38,12 @@ export function ComposerBar({
             <ContextPanel
                 chat={chat}
                 side="up"
+                open={contextOpen}
+                onOpenChange={setContextOpen}
                 {...(onOpenCompactSettings === undefined ? {} : { onOpenCompactSettings })}
             />
+            {/* 缓存剩余时间（#240 §6.2）：点它打开右边的压缩面板 */}
+            <CacheChip chat={chat} onOpen={() => setContextOpen(true)} />
             {/* 底栏原来有枚「执行链」按钮（u28）：弹一个小树看这一轮怎么跑的。
                 2026-12-11 用户：「顺便把『执行链』这个按钮删掉」—— 区域 tab「执行」就是
                 同一份数据（而且能排序、能看详情），底栏这枚是重复入口，白占一格。 */}
@@ -43,6 +53,8 @@ export function ComposerBar({
                 onManageRoles={onManageRoles}
                 {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
             />
+            {/* opencode-go 套餐限额：当前模型不走 opencode-go 时它自己不画（#240 调研 §3.B） */}
+            <ChatGoUsageMeter chat={chat} />
             {/* u67：底栏「后台任务」chip 与标题栏那颗合并成标题栏唯一入口（JobsPanel，可按当前/全部会话过滤）——
                 这里不再重复画一份。 */}
             {/* 「全部停止」已删（2026-12-15 用户：chat 已消除，暂时不要这个概念）——

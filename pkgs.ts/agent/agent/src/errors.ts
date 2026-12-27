@@ -183,6 +183,55 @@ function rawOf(error: unknown): NonNullable<ErrorFacts['raw']> {
     };
 }
 
+/** Go 限额 429 响应体里的 metadata（limitName / resetsAt）—— 对齐式提取，不要求整个 body 是合法 JSON */
+interface GoLimitDetails {
+    limitName?: string;
+    resetsAt?: string;
+    /** 链上第一份非空 responseBody 原文（判「是不是 Go 额度错」也看它） */
+    bodyText: string;
+}
+
+function goLimitDetailsOf(error: unknown): GoLimitDetails {
+    const seen = new Set<unknown>();
+    let cur: unknown = error;
+    let bodyText = '';
+    let limitName: string | undefined;
+    let resetsAt: string | undefined;
+    while (cur !== null && typeof cur === 'object' && !seen.has(cur)) {
+        seen.add(cur);
+        const node = cur as { responseBody?: unknown; lastError?: unknown; cause?: unknown };
+        const body = typeof node.responseBody === 'string' ? node.responseBody : '';
+        if (body !== '') {
+            if (bodyText === '') bodyText = body;
+            limitName ??= /"limitName"\s*:\s*"([^"]+)"/.exec(body)?.[1];
+            resetsAt ??= /"resetsAt"\s*:\s*"([^"]+)"/.exec(body)?.[1];
+        }
+        cur = node.lastError ?? node.cause;
+    }
+    return {
+        bodyText,
+        ...(limitName === undefined ? {} : { limitName }),
+        ...(resetsAt === undefined ? {} : { resetsAt }),
+    };
+}
+
+/** 上游的窗口名 → 人说的一句（不认识就原样） */
+function windowLabelOf(limitName: string): string {
+    if (limitName === '5 hour' || limitName === 'rolling' || limitName === '5h') return '5 小时窗口';
+    if (limitName === 'weekly') return '每周';
+    if (limitName === 'monthly') return '每月';
+    return limitName;
+}
+
+/** ISO 时间 → 本地 `YYYY-MM-DD HH:mm`（解析不了就返原串） */
+function formatResetAt(iso: string): string {
+    const at = Date.parse(iso);
+    if (Number.isNaN(at)) return iso;
+    const d = new Date(at);
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 /** 常见失败 → 人能读的提示；认不出来就返回第一行原文 */
 export function friendlyError(error: unknown): string {
     const raw = error instanceof Error ? error.message : String(error);
@@ -215,9 +264,22 @@ export function friendlyError(error: unknown): string {
     // 额度用尽不是「限流」：429 里夹着 usage limit / quota 的一律先认出来，
     // 并把网关自己给的「多久后重置」抄进话术 —— 那是用户唯一能行动的信息
     // （2026-11-25：一轮 turn 撞 OpenCode Go 月度额度，界面上只说「稍后重试」）。
-    if (/usage limit|quota exceeded|insufficient_quota|GoUsageLimitError/i.test(`${raw} ${cause}`)) {
-        const reset = /resets? in ([^."]+)/i.exec(`${raw} ${cause}`)?.[1]?.trim();
-        const tail = reset === undefined ? '' : `，${reset} 后重置`;
+    //
+    // #240 调研 §3.B：opencode 的 GoUsageLimitError 在响应体 metadata 里给了
+    // limitName（5 hour / weekly / monthly）与 resetsAt（ISO）—— 比 message 里的
+    // “resets in 20h 6m” 精确（且在 message 未带时长时也能说清）。
+    const goLimit = goLimitDetailsOf(error);
+    const limitText = `${raw} ${cause} ${goLimit.bodyText}`;
+    if (/usage limit|quota exceeded|insufficient_quota|GoUsageLimitError/i.test(limitText)) {
+        const parts: string[] = [];
+        if (goLimit.limitName !== undefined) parts.push(windowLabelOf(goLimit.limitName));
+        const resetAt = goLimit.resetsAt === undefined ? undefined : formatResetAt(goLimit.resetsAt);
+        if (resetAt !== undefined) parts.push(`预计 ${resetAt} 重置`);
+        else {
+            const reset = /resets? in ([^."]+)/i.exec(limitText)?.[1]?.trim();
+            if (reset !== undefined) parts.push(`${reset} 后重置`);
+        }
+        const tail = parts.length === 0 ? '' : `（${parts.join('，')}）`;
         return `模型额度已用尽${tail}。换一个模型，或等它重置（这一轮不会再自动重试）。`;
     }
     if (/\b429\b|rate limit/i.test(raw)) {

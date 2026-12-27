@@ -18,6 +18,7 @@ import { modelOfKey } from '../models';
 import { actions, useBotProfiles, useDefaultModelKey, useProviders, useSessionModelOf } from '../store';
 import type { BotProfile } from '../store';
 import { useEffortOptions } from './EffortButtons';
+import { ChatGoUsageMeter } from './GoUsageMeter';
 import { modelSelectOptionsOf } from './ModelSelectPanel';
 
 export { SessionModelHead, middleTruncate };
@@ -144,15 +145,19 @@ export function BotConfigChip({
             }}
             onChangeEffort={(value) => void save({ reasoningEffort: value === '' ? null : value })}
             modelPanelHeader={
-                <SessionModelHead
-                    current={currentKey}
-                    defaultKey={defaultKey}
-                    busy={busy}
-                    {...(error === undefined ? {} : { error })}
-                    onSetDefault={setAsDefault}
-                    onResetDefault={resetToDefault}
-                    {...(onOpenModelSettings === undefined ? {} : { onOpenDefaultConfig: onOpenModelSettings })}
-                />
+                <div className="flex flex-col gap-2">
+                    <SessionModelHead
+                        current={currentKey}
+                        defaultKey={defaultKey}
+                        busy={busy}
+                        {...(error === undefined ? {} : { error })}
+                        onSetDefault={setAsDefault}
+                        onResetDefault={resetToDefault}
+                        {...(onOpenModelSettings === undefined ? {} : { onOpenDefaultConfig: onOpenModelSettings })}
+                    />
+                    {/* opencode-go 套餐限额（三色条）：模型选择面板里也能看 / 手动刷新 */}
+                    <ChatGoUsageMeter chat={chat} showRefresh />
+                </div>
             }
             onToggleModelEnabled={onToggleModelEnabled}
             effortTitle={`${label}机器人`}

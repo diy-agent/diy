@@ -85,6 +85,8 @@ export { DEFAULT_CONVERSATION_VIEW, type ConversationView } from './view';
 // readonly 是**能力参数**（只显示、不给改），不是在只读处另画一枚。
 export { BotAvatar } from './components/BotAvatar';
 export { ModelChip } from './components/ModelChip';
+// opencode-go 套餐限额（三色 Meter）+ 发送前提示（#240 调研 §6.3）
+export { ChatGoUsageMeter, GoLimitNotice, GoUsageMeter } from './components/GoUsageMeter';
 // markdown 渲染（react-markdown + gfm，行内 code / 表格 / 代码块高亮都在里面）：
 // 工作流页的「需求」是 md 正文（用户 2026-12-08 第 4 条），它要的是**同一份**渲染，
 // 不是宿主再写一遍 —— 两处各一份，代码块高亮 / 链接 target / 排版刻度迟早各走一路。

@@ -138,6 +138,35 @@ export interface UsageSummaryPayload {
     buckets: UsageBucketPayload[];
 }
 
+/** `usage.goLimit` 的一个窗口（rolling = 5 小时 / weekly / monthly） */
+export interface GoLimitMeterPayload {
+    status: 'ok' | 'rate-limited';
+    percent: number;
+    resetsAt: string;
+}
+
+export interface GoLimitMetersPayload {
+    rolling: GoLimitMeterPayload;
+    weekly: GoLimitMeterPayload;
+    monthly: GoLimitMeterPayload;
+}
+
+export interface GoUsageAccountPayload {
+    account: string;
+    /** 上次成功取到的三窗 meter（失败但之前成功过时仍在） */
+    meters?: GoLimitMetersPayload;
+    checkedAt: number;
+    error?: string;
+}
+
+/** `usage.goLimit` 的回包：opencode-go 套餐限额（按账号） */
+export interface GoUsageSnapshotPayload {
+    provider: 'opencode-go';
+    at: number;
+    nextAt: number;
+    accounts: GoUsageAccountPayload[];
+}
+
 /** 会话 → 话题名（与 server 的 `chat:<id>` 一一对应） */
 const topicOf = (entityId: string): string => `chat:${entityId}`;
 
@@ -614,6 +643,12 @@ export class RpcChatClient implements ChatClient {
 
     readonly models = {
         list: (): Promise<ModelCatalogSnapshot> => this.call('models.list', {}),
+        /**
+         * opencode-go 套餐限额（`GET /inference/go/v1/usage`，只读、零 token 成本）。
+         * 后端按账号缓存 60s；`refresh: true` 跳过缓存立刻重查。
+         */
+        goUsage: (input: { refresh?: boolean } = {}): Promise<GoUsageSnapshotPayload> =>
+            this.call('models.goUsage', input),
         config: (): Promise<ModelConfigSnapshot> => this.call('models.config', {}),
         refreshSnapshot: (): Promise<ModelConfigSnapshot> => this.call('models.refreshSnapshot', {}),
         saveProvider: (input: {

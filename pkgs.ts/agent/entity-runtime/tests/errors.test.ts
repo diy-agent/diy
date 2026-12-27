@@ -44,6 +44,26 @@ describe('friendlyError', () => {
         expect(text).not.toContain('后重置');
     });
 
+    // #240 调研 §3.B：opencode 的 GoUsageLimitError 在响应体 metadata 里给了
+    // limitName（5 hour / weekly / monthly）与 resetsAt（ISO）—— 比 message 里的
+    // 「resets in 20h 6m」精确，要解出来写进话术。
+    it('Go 429：从响应体 metadata 解出 limitName / resetsAt', async () => {
+        const body = JSON.stringify({
+            type: 'error',
+            error: { type: 'GoUsageLimitError', message: 'OpenCode Go usage limit reached' },
+            metadata: { workspace: 'wrk_abc', limitName: 'weekly', resetsAt: '2026-12-28T00:00:00.000Z' },
+        });
+        const error = Object.assign(new Error('429 Too Many Requests'), {
+            statusCode: 429,
+            responseBody: body,
+        });
+        const text = friendlyError(error);
+        expect(text).toContain('额度已用尽');
+        expect(text).toContain('每周');
+        expect(text).toContain('重置');
+        expect(text).not.toContain('限流');
+    });
+
     it('认不出来就保留第一行原文（不丢诊断信息）', async () => {
         expect(friendlyError(new Error('tool exploded\nstack line 1\nstack line 2'))).toBe('tool exploded');
     });

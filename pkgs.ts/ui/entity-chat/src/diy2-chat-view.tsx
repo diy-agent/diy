@@ -24,6 +24,7 @@ import { AskCard } from './components/AskCard';
 import { ChatStatusBar } from './components/ChatStatusBar';
 
 import { ErrorBar } from './components/ErrorBar';
+import { GoLimitNotice } from './components/GoUsageMeter';
 import { ErrorCard, ORIGIN_LABEL } from './components/ErrorCard';
 import { JobCard } from './components/JobCard';
 import { CompactResultCard } from './components/CompactCard';
@@ -363,7 +364,13 @@ export function Diy2ChatView({
                 queued={queued}
                 status={<ChatStatusBar chatId={chatId} />}
                 composer={composer}
-                {...(composerAbove === undefined ? {} : { composerAbove })}
+                composerAbove={
+                    <>
+                        {/* opencode-go 限额发送前提示（rate-limited / >=90%）：模型不是 opencode-go 时不画 */}
+                        <GoLimitNotice chatId={chatId} />
+                        {composerAbove}
+                    </>
+                }
             />
         </ChatViewProvider>
     );
