@@ -144,7 +144,7 @@ import {
     statusWithFlow,
     transitionFlow,
     sourceQuotesOf,
-    requirementBoard,
+    workItemBoard,
     withSourceQuotes,
 } from '@diy-agent/work';
 import type { BatchRecord } from '@diy-agent/work/store';
@@ -382,7 +382,7 @@ export function botScopedApi(baseApi: unknown, botId: string, allowPage = false)
     const injectActor = (input: object): object => ({ ...input, actor: botActor });
     const actorMethods: Record<string, readonly string[]> = {
         batches: ['accept', 'advance', 'skip', 'assess', 'assessAll', 'reject'],
-        requirements: ['accept', 'acceptBatch'],
+        workItems: ['accept', 'acceptBatch'],
     };
     const wrapGroup = (groupName: string, group: object): object =>
         new Proxy(group, {
@@ -558,7 +558,7 @@ let flowSettings: FlowSettings = { approvalMode: 'auto' };
  * 批 + 派生 flow 视图（RPC 回包统一带 `flowView`；UI 直接读）。
  *
  * 批 24：flow 来自 task.flowId（task 级统一）+ 批上的 `{ current }`；
- * 状态也在这里接上 flow —— store 只按需求算（它不认识 flow 配置），
+ * 状态也在这里接上 flow —— store 只按WorkItem算（它不认识 flow 配置），
  * flow 没走完的「待验收」落回「进行中」（批卡 / RPC / 筛选同一份）。
  */
 function attachFlowView(
@@ -1048,7 +1048,7 @@ function broadcast(chatId: string, payload: ChatFrame): void {
  * 账本 / 批次变化 → 房间事件 `ledger.changed`（2026-12-20，u39）。
  *
  * 挂在 store 写钩子上（工具 / RPC 都经过它），30ms 合并同一 tick 的多次写 ——
- * 验收一批会写 N 条需求 + 1 条批，不合并就是 N 条事件、界面重拉 N 遍。
+ * 验收一批会写 N 条WorkItem + 1 条批，不合并就是 N 条事件、界面重拉 N 遍。
  */
 const ledgerChangedPending = new Set<string>();
 let ledgerChangedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1371,7 +1371,7 @@ export interface RefTargets {
     readonly tasks: readonly { id: string; number: number; title: string; status: string }[];
     readonly projects: readonly { id: string; name: string }[];
     readonly globals: readonly { id: string; name: string }[];
-    readonly requirements: readonly { id: string; number: number; requirement: string; status: string }[];
+    readonly workItems: readonly { id: string; number: number; workitem: string; status: string }[];
     readonly batches: readonly { id: string; title: string }[];
     readonly skills: readonly ChatSkillRef[];
 }
@@ -1421,19 +1421,19 @@ export function parseChatRefs(text: string, targets: RefTargets): readonly ChatR
             push({ type: 'global', id: global.id, label: token.label, title: global.name });
             continue;
         }
-        if (token.type === 'requirement') {
-            const requirement =
+        if (token.type === 'workitem') {
+            const workitem =
                 token.id !== undefined
-                    ? targets.requirements.find((item) => item.id === token.id)
-                    : targets.requirements.find((item) => item.number === token.number);
-            if (requirement === undefined) continue;
+                    ? targets.workItems.find((item) => item.id === token.id)
+                    : targets.workItems.find((item) => item.number === token.number);
+            if (workitem === undefined) continue;
             push({
-                type: 'requirement',
-                id: requirement.id,
+                type: 'workitem',
+                id: workitem.id,
                 label: token.label,
-                number: requirement.number,
-                requirement: requirement.requirement,
-                status: requirement.status,
+                number: workitem.number,
+                workitem: workitem.workitem,
+                status: workitem.status,
             });
             continue;
         }
@@ -1480,14 +1480,14 @@ export function parseChatRefs(text: string, targets: RefTargets): readonly ChatR
 
 /** 统一引用解析的目标快照（tasks / projects / globals / 本房账本 / 本次调用技能的 catalog） */
 async function refTargetsOf(chatId: string, skills: readonly ChatSkillRef[]): Promise<RefTargets> {
-    const [tasks, projects, bots, requirements, batches] = await Promise.all([
+    const [tasks, projects, bots, workItems, batches] = await Promise.all([
         store.listTasks(),
         store.listProjects(),
         store.listBots(),
-        store.listRequirements(chatId),
+        store.listWorkItems(chatId),
         store.listBatches(chatId),
     ]);
-    return { tasks, projects, globals: globalsTargetOf(bots), requirements, batches, skills };
+    return { tasks, projects, globals: globalsTargetOf(bots), workItems, batches, skills };
 }
 
 /**
@@ -1596,19 +1596,19 @@ async function adoptDerived(spec: Chat): Promise<void> {
 /**
  * 房间工具集 = 通用工具（`@diy-agent/chat-tools`）+ 域工具（`@diy-agent/work-tools`）。
  *
- * 通用包不依赖域包（2026-12-20 审计 ①②）：域端口（onJournal / requirements / artifacts）
+ * 通用包不依赖域包（2026-12-20 审计 ①②）：域端口（onJournal / workItems / artifacts）
  * 拆给 work-tools，并把域枚举（`JOURNAL_KINDS` / `ARTIFACT_KINDS`）在这里注入。
  *
  * 两半加起来与搬出前的 `buildChatTools` 一样：diy2 房间的工具表不变。
  */
 function buildDiy2Tools(options: ChatToolsOptions): ToolSet {
-    const { onJournal, requirements, artifacts, ...generic } = options;
+    const { onJournal, workItems, artifacts, ...generic } = options;
     return {
         ...buildChatTools(generic),
         ...buildWorkTools({
             ...(onJournal === undefined ? {} : { onJournal }),
             journalKinds: JOURNAL_KINDS,
-            ...(requirements === undefined ? {} : { requirements }),
+            ...(workItems === undefined ? {} : { workItems }),
             ...(artifacts === undefined ? {} : { artifacts }),
             artifactKinds: ARTIFACT_KINDS,
         }),
@@ -1630,7 +1630,7 @@ async function createDomainBot(input: {
 
 /**
  * 委派建子（2026-12-25 用户裁）：儿子任务只建任务 + delegates 边 ——
- * **不继承父 flow、不建派活批 / 子需求**。子默认是「无流无批」的普通任务（flowId = null）；
+ * **不继承父 flow、不建派活批 / 子WorkItem**。子默认是「无流无批」的普通任务（flowId = null）；
  * 子要自己建批 / 选流由它自己决定（不拦）。
  * 失败自己补偿（删刚建的子任务），不留孤儿（R2）。
  */
@@ -1701,7 +1701,7 @@ function mountFlowLoopSupervisor(): void {
         listTasks: () => store.listTasks(),
         taskOf: (taskId) => store.taskOf(taskId),
         listBatches: (taskId) => store.listBatches(taskId),
-        listRequirements: (taskId) => store.listRequirements(taskId),
+        listWorkItems: (taskId) => store.listWorkItems(taskId),
         listDelegations: (filter) => store.listDelegations(filter),
         lastItemAtByChat: (chatIds) => store.lastItemAtByChat(chatIds),
         pendingAsksByChat: () => store.pendingAsksByChat(),
@@ -1992,7 +1992,7 @@ function logCompact(chatId: string, bot: Bot, event: CompactEvent): void {
     };
     // 压缩账**不落这里**：它是会话级的（每个 bot 一份 `sessions/<chat>__<bot>.jsonl`），
     // 由 `TurnEngine` 自己写 `type:'compact'` 记录（见 entity-runtime/turn-engine.ts）。
-    // 房间的 events 表只放「房间里发生的事」（requirement / artifact / journal），
+    // 房间的 events 表只放「房间里发生的事」（workitem / artifact / journal），
     // 把每次压缩塞进去会让它变成运维流水，且丢掉「是哪个 bot 的会话」。
     log.info(`压缩 ${bot.name} @${chatId}`, fields);
 }
@@ -3338,9 +3338,9 @@ export async function createDiy2App(opts: {
     if (filledModels > 0) log.info(`[model] 给 ${String(filledModels)} 个老会话补写了当前缺省模型`);
 
     /**
-     * 任务的需求账本视图：`requirementBoard` + 当前批次。
+     * 任务的WorkItem账本视图：`workItemBoard` + 当前批次。
      *
-     * 为什么收成一个函数：`requirements.get / list / text` 三条 RPC 都要同一份推导 ——
+     * 为什么收成一个函数：`workItems.get / list / text` 三条 RPC 都要同一份推导 ——
      * 各传一处会在「批内成员算不算候选」这类事上分叉，而人看界面时恰恰在核对
      * 「模型读到的和我看到的是不是同一份」（2026-12-09 / 2026-12-13）。
      */
@@ -3473,8 +3473,8 @@ export async function createDiy2App(opts: {
 
 
     const boardOf = async (taskId: string) =>
-        requirementBoard(
-            await store.listRequirements(taskId),
+        workItemBoard(
+            await store.listWorkItems(taskId),
             // 批 24：legacy board.batch 的状态也接上 flow（与 batches.list / 批卡同一份）
             await withFlowList(taskId, await store.listBatches(taskId)),
         );
@@ -4004,18 +4004,18 @@ export async function createDiy2App(opts: {
          * （2026-12-26 用户裁：子任务 open / close 是基本状态，随时可切）。
          *
          * 返回 `null` = 可以算已完成；否则返回一句人话，点名还差什么。三条都满足才算：
-         *   1. 无未结需求（所有 requirement.status === 'closed'）—— done 但批没收的不算；
+         *   1. 无未结WorkItem（所有 workitem.status === 'closed'）—— done 但批没收的不算；
          *   2. 所有批已收（batch.status === 'closed'）；
          *   3. 有委派记录（`work_delegations`）时委派已收口（settled / failed / stopped）；
          *      旧 `tasks.spawn` 建的子任务没有委派记录 → 只看 1、2。
          */
         const pendingCloseOf = async (taskId: string): Promise<string | null> => {
-            const openRequirements = (await store.listRequirements(taskId)).filter((item) => item.status !== 'closed');
-            if (openRequirements.length > 0) {
-                const names = openRequirements
+            const openWorkItems = (await store.listWorkItems(taskId)).filter((item) => item.status !== 'closed');
+            if (openWorkItems.length > 0) {
+                const names = openWorkItems
                     .map((item) => `${item.number > 0 ? `#${String(item.number)} ` : ''}${item.id}（${item.status}）`)
                     .join('、');
-                return `还有未结需求：${names}`;
+                return `还有未结WorkItem：${names}`;
             }
             const openBatches = (await store.listBatches(taskId)).filter((batch) => batch.status !== 'closed');
             if (openBatches.length > 0) {
@@ -4044,7 +4044,7 @@ export async function createDiy2App(opts: {
                     data: { status: nextStatus, closedAt, pinnedAt: null },
                 });
                 if (nextStatus === 'closed') {
-                    // D1：子任务被关闭 = 一次委派 attempt 的结算（不动父需求状态）
+                    // D1：子任务被关闭 = 一次委派 attempt 的结算（不动父WorkItem状态）
                     await delegationService
                         ?.settle({
                             childTaskId: childId,
@@ -4066,14 +4066,14 @@ export async function createDiy2App(opts: {
             return dir;
         };
 
-        /** 需求首行短描述（事件文案里用；太长截断） */
-        const briefRequirement = (text: string): string => {
+        /** WorkItem首行短描述（事件文案里用；太长截断） */
+        const briefWorkItem = (text: string): string => {
             const line = (text.split('\n')[0] ?? '').trim();
             return line.length > 40 ? `${line.slice(0, 40)}…` : line;
         };
 
         /**
-         * 人点了需求 / 批的收口按钮（验收、取消、删除）→ 两件一起做：
+         * 人点了WorkItem / 批的收口按钮（验收、取消、删除）→ 两件一起做：
          *   ① 落一条**房间可见的操作事件**（`kind` system 卡；模型侧落 `notify` 段）；
          *   ② 记一条上下文变化来源（`signalContext`）→ 下一步 updates 里对应单元带 `causes`。
          *
@@ -4081,7 +4081,7 @@ export async function createDiy2App(opts: {
          * 变化来源一起投递到 user message」。只改 store 的话，模型要到 diff 那步才知道变了，
          * 且分不清是「人点的」还是别的什么触发的。
          */
-        const announceRequirementAction = async (input: {
+        const announceWorkItemAction = async (input: {
             taskId: string;
             text: string;
             kind: string;
@@ -4290,7 +4290,7 @@ export async function createDiy2App(opts: {
                     }),
                 /**
                  * 父任务按需创建子任务（兼容薄壳 → 批 25 / P0-2 委派）：
-                 * 改走上层 delegation + subagent 端口（幂等 requestId / 父批需求绑定 / 委派记录）。
+                 * 改走上层 delegation + subagent 端口（幂等 requestId / 父批WorkItem绑定 / 委派记录）。
                  * 不传 autoStart 时保持旧语义（只建不叫醒）；传 requestId 则幂等。
                  */
                 spawn: async ({ input }) => {
@@ -4302,11 +4302,11 @@ export async function createDiy2App(opts: {
                         input.prompt ??
                         buildDelegationPrompt({
                             title: input.title,
-                            requirements: input.requirements,
+                            workItems: input.workItems,
                             ...(input.plan === undefined ? {} : { plan: input.plan }),
                         });
-                    // 2026-12-25 用户裁：子任务默认无批无流 —— 不建派活批/子需求、不继承父 flow；
-                    // requirements 只进首条任务说明（buildDelegationPrompt 已拼进 prompt）。
+                    // 2026-12-25 用户裁：子任务默认无批无流 —— 不建派活批/子WorkItem、不继承父 flow；
+                    // workItems 只进首条任务说明（buildDelegationPrompt 已拼进 prompt）。
                     const result = await delegationService.delegate({
                         parentTaskId: input.parentId,
                         requestId,
@@ -4314,9 +4314,9 @@ export async function createDiy2App(opts: {
                         prompt,
                         autoStart: input.autoStart === true,
                         ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
-                        ...(input.parentRequirementId === undefined
+                        ...(input.parentWorkItemId === undefined
                             ? {}
-                            : { parentRequirementId: input.parentRequirementId }),
+                            : { parentWorkItemId: input.parentWorkItemId }),
                     });
                     const childId = result.childTaskId;
                     if (childId === null) {
@@ -4331,7 +4331,7 @@ export async function createDiy2App(opts: {
                     return { task, batch };
                 },
                 update: async ({ input }) => {
-                    // 批 24 v3：task 级工作流（默认工作态：选流 = 工作流态 / null = 普通需求态）+ 审批挡覆写
+                    // 批 24 v3：task 级工作流（默认工作态：选流 = 工作流态 / null = 普通态）+ 审批挡覆写
                     let flowIdPatch: { flowId: string | null } | Record<string, never> = {};
                     if (input.flowId !== undefined) {
                         const before = (await store.taskOf(input.id))?.flowId ?? null;
@@ -4493,11 +4493,11 @@ export async function createDiy2App(opts: {
                         input.prompt ??
                         buildDelegationPrompt({
                             title: input.title,
-                            ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
+                            ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
                             ...(input.plan === undefined ? {} : { plan: input.plan }),
                         });
-                    // 轻量委派（默认且唯一途径）：不给子建批 / 子需求，child_batch_id 留空；
-                    // requirements 只进首条任务说明（上面 buildDelegationPrompt 已拼进 prompt）。
+                    // 轻量委派（默认且唯一途径）：不给子建批 / 子WorkItem，child_batch_id 留空；
+                    // workItems 只进首条任务说明（上面 buildDelegationPrompt 已拼进 prompt）。
                     const result = await delegationService.delegate({
                         parentTaskId: input.parentTaskId,
                         requestId: input.requestId,
@@ -4505,9 +4505,9 @@ export async function createDiy2App(opts: {
                         prompt,
                         autoStart: input.autoStart !== false,
                         ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
-                        ...(input.parentRequirementId === undefined
+                        ...(input.parentWorkItemId === undefined
                             ? {}
-                            : { parentRequirementId: input.parentRequirementId }),
+                            : { parentWorkItemId: input.parentWorkItemId }),
                     });
                     const childId = result.childTaskId;
                     if (childId === null) {
@@ -4567,7 +4567,7 @@ export async function createDiy2App(opts: {
                         ...(input.data === undefined ? {} : { data: input.data }),
                     });
                 },
-                // 父复核通过：只记决策（不自动合入、不改父需求状态、不替人验收）
+                // 父复核通过：只记决策（不自动合入、不改父WorkItem状态、不替人验收）
                 approve: async ({ input }) => {
                     if (delegationService === undefined) {
                         throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
@@ -4609,7 +4609,7 @@ export async function createDiy2App(opts: {
                         ...(input.note === undefined ? {} : { note: input.note }),
                     });
                 },
-                // 父回收（需已有子侧回执；幂等）+ 通知子；不改父需求状态
+                // 父回收（需已有子侧回执；幂等）+ 通知子；不改父WorkItem状态
                 reclaim: async ({ input }) => {
                     if (delegationService === undefined) {
                         throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
@@ -5634,8 +5634,8 @@ export async function createDiy2App(opts: {
                 },
             },
             /**
-             * 任务的**需求账本树**（只读）。writer 只有 agent 的 `requirement_*` 工具，
-             * 界面是旁观者的窗口 —— 想改就在聊天里说。推导在 `requirementBoard`（同一份纯函数）。
+             * 任务的**WorkItem账本树**（只读）。writer 只有 agent 的 `workitem_*` 工具，
+             * 界面是旁观者的窗口 —— 想改就在聊天里说。推导在 `workItemBoard`（同一份纯函数）。
              */
             /**
              * 工作流（2026-12-01）：从目标启动一次运行 / 查实例 / 看当前位置。
@@ -5689,29 +5689,29 @@ export async function createDiy2App(opts: {
                     };
                 },
             },
-            requirements: {
+            workItems: {
                 /**
-                 * 一条需求的**全貌**：需求本身 + 挂在它上面的决策/其它日志。
+                 * 一条WorkItem的**全貌**：WorkItem本身 + 挂在它上面的决策/其它日志。
                  *
-                 * 为什么按需取而不是 list 一次给全（2026-11-27）：目标页首屏只要需求层，
+                 * 为什么按需取而不是 list 一次给全（2026-11-27）：目标页首屏只要WorkItem层，
                  * 决策只在点开某条时才看 —— 一次全给等于每 5 秒轮询几百条详情。
                  */
                 get: async ({ input }) => {
                     const board = await boardOf(input.id);
-                    const row = board.rows.find((item) => item.id === input.requirementId);
-                    if (row === undefined) throw new Error(`没有这条需求：${input.requirementId}`);
+                    const row = board.rows.find((item) => item.id === input.workItemId);
+                    if (row === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
                     const sourceItems =
                         row.sourceSeq === undefined
                             ? await store.itemsByIds([row.source])
                             : await store.itemsBySeqs([row.sourceSeq]);
                     const quotes = sourceQuotesOf(sourceItems);
                     const [withQuote] = withSourceQuotes({ ...board, rows: [row] }, quotes).rows;
-                    // 决策 / 其它日志：journal 上是 append-only 的，按 requirement 过滤就是这条需求的决策清单
+                    // 决策 / 其它日志：journal 上是 append-only 的，按 workitem 过滤就是这条WorkItem的决策清单
                     const journal = (await store.journalOf(input.id, 400)).filter(
-                        (entry) => entry.requirement === input.requirementId,
+                        (entry) => entry.workitemId === input.workItemId,
                     );
                     // 2026-12-09 一级账本：没有「子项」这回事了（子项文字已并进父条），
-                    // 这一项留成空数组给老前端兜底 —— 界面早就不画它了（tests/requirementBoardList 钉着）。
+                    // 这一项留成空数组给老前端兜底 —— 界面早就不画它了（tests/workItemBoardList 钉着）。
                     return {
                         need: withQuote ?? row,
                         children: [] as Array<{ id: string; title: string; status: string; accept: string }>,
@@ -5724,17 +5724,17 @@ export async function createDiy2App(opts: {
                  *
                  * 由宿主在落消息时**自动识别**（`recordArtifacts`，见 entity-runtime/artifacts.ts）：
                  * 人说到的地址、agent 跑完 lab 打印的端口、写到 `docs/` 的文档路径都在里面。
-                 * 界面只读 —— 产物归属靠 `requirement_id`（当轮 doing 的那条需求），人不需要手动搬。
+                 * 界面只读 —— 产物归属靠 `workitem_id`（当轮 doing 的那条WorkItem），人不需要手动搬。
                  */
                 artifacts: async ({ input }) => {
-                    const rows = await store.listArtifacts(input.id, input.requirementId);
+                    const rows = await store.listArtifacts(input.id, input.workItemId);
                     return { rows };
                 },
                 /**
-                 * 一条需求的**原始存储**：库里的那一行 + 挂它的 journal 事件。
+                 * 一条WorkItem的**原始存储**：库里的那一行 + 挂它的 journal 事件。
                  * 详情页的「源码」就是它 —— 不是视图投影（投影会补缺省值，看着像原文）。
                  *
-                 * 2026-11-27：`steps`（挂在需求下的步骤行）随 `kind = 'step'` 一起退役。
+                 * 2026-11-27：`steps`（挂在WorkItem下的步骤行）随 `kind = 'step'` 一起退役。
                  */
                 list: async ({ input }) => {
                     const board = await boardOf(input.id);
@@ -5755,16 +5755,16 @@ export async function createDiy2App(opts: {
                     return withSourceQuotes(board, sourceQuotesOf(items));
                 },
                 /**
-                 * 模型读到的 `requirements` 节原文。
+                 * 模型读到的 `workItems` 节原文。
                  *
-                 * 与上下文注入**同一份代码**（`requirementsContextText()`）：界面若自己再拼一遍文本，
+                 * 与上下文注入**同一份代码**（`workItemsContextText()`）：界面若自己再拼一遍文本，
                  * 两边迟早在溢出退化 / 哪些条目点名上分叉，而人看这一页恰恰是在核对
                  * 「模型到底读到了什么」。
                  */
                 text: async ({ input }) => {
                     const task = await store.taskOf(input.id);
                     return batchesContextText({
-                        requirements: await store.listRequirements(input.id),
+                        workItems: await store.listWorkItems(input.id),
                         batches: await store.listBatches(input.id),
                         catalog: flowsConfig,
                         taskFlowId: task?.flowId ?? null,
@@ -5774,7 +5774,7 @@ export async function createDiy2App(opts: {
                 },
                 /**
                  * **库里那几行**（2026-12-13 用户要「真数据，不要为 UI 拼的」）：
-                 * `work_requirements` 与 `work_batches` 的原始行，不补缺省、不做视图投影。
+                 * `work_items` 与 `work_batches` 的原始行，不补缺省、不做视图投影。
                  *
                  * 为什么和 `text` 分成两个方法：`text` 是**装配产物**（同一份事实算成
                  * 模型读的 YAML），人核对时既想知道「库里到底存了什么」，也想看「模型读到什么」——
@@ -5783,31 +5783,31 @@ export async function createDiy2App(opts: {
                 storage: async ({ input }) => {
                     const task = (await store.taskOf(input.id)) ?? null;
                     return {
-                        requirements: await store.listRequirements(input.id),
+                        workItems: await store.listWorkItems(input.id),
                         batches: await store.listBatches(input.id),
                         task,
                     };
                 },
                 /**
-                 * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
+                 * 人改WorkItem正文（2026-12-10 用户裁：「WorkItem变为可以人工修改」）。
                  *
-                 * 为什么这条要开在人手上：需求是**人的原话**，bot 只是执行者；人想改口径不该
-                 * 绕过去让 bot 代写（那样上下文里看到的是 bot 的翻译）。只动 `requirement` 一格，
+                 * 为什么这条要开在人手上：WorkItem是**人的原话**，bot 只是执行者；人想改口径不该
+                 * 绕过去让 bot 代写（那样上下文里看到的是 bot 的翻译）。只动 `workitem` 一格，
                  * todo 勾 / 状态 / 聚焦一概不碰。
                  */
-                setRequirement: async ({ input }) => {
-                    const current = await store.requirementOf(input.id, input.requirementId);
-                    if (current === undefined) throw new Error(`没有这条需求：${input.requirementId}`);
-                    const requirement = input.requirement.trim();
-                    if (requirement === '') throw new Error('需求正文不能为空（要删就取消这条）');
-                    // 只动 requirement 一格（plan / todos / 修改要求都不在 requirement 上了，2026-12-13 清了这些列）
-                    await store.saveRequirement({
+                setWorkItem: async ({ input }) => {
+                    const current = await store.workItemOf(input.id, input.workItemId);
+                    if (current === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
+                    const workitem = input.workitem.trim();
+                    if (workitem === '') throw new Error('WorkItem正文不能为空（要删就取消这条）');
+                    // 只动 workitem 一格（plan / todos / 修改要求都不在 workitem 上了，2026-12-13 清了这些列）
+                    await store.saveWorkItem({
                         taskId: input.id,
                         id: current.id,
-                        requirement,
+                        workitem,
                         status: current.status,
                     });
-                    return { ok: true, requirement };
+                    return { ok: true, workitem };
                 },
                 /**
                  * **完成**（2026-12-10 用户裁：把「等你验收 / 关闭」合并成「完成 / 取消」两颗按钮）。
@@ -5821,106 +5821,106 @@ export async function createDiy2App(opts: {
                  */
                 accept: async ({ input }) => {
                     await assertAcceptActor(input.id, input.actor);
-                    const current = await store.requirementOf(input.id, input.requirementId);
-                    if (current === undefined) throw new Error(`没有这条需求：${input.requirementId}`);
+                    const current = await store.workItemOf(input.id, input.workItemId);
+                    if (current === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
                     // 修改要求归批次（2026-12-13）：单条「完成」不再收修改要求 —— 修改要求只在批次卡上收
-                    await store.saveRequirement({
+                    await store.saveWorkItem({
                         taskId: input.id,
                         id: current.id,
-                        requirement: current.requirement,
+                        workitem: current.workitem,
                         status: 'closed',
                     });
-                    await announceRequirementAction({
+                    await announceWorkItemAction({
                         taskId: input.id,
-                        text: `人点了「完成」：需求「${briefRequirement(current.requirement)}」验收通过`,
-                        kind: 'requirement',
-                        paths: ['requirements'],
+                        text: `人点了「完成」：WorkItem「${briefWorkItem(current.workitem)}」验收通过`,
+                        kind: 'workitem',
+                        paths: ['workItems'],
                     });
                     return { ok: true, status: 'closed' };
                 },
                 /**
                  * **整批收**（2026-12-12 用户裁）：同一批里 bot 全勾完、人还没验的，一次收掉。
                  *
-                 * 判据复用 `requirementBoard().waiting`（与人点单条时看到的那一档完全一致），不另写一套 ——
+                 * 判据复用 `workItemBoard().waiting`（与人点单条时看到的那一档完全一致），不另写一套 ——
                  * 两套判据迟早会分叉，而这一页恰恰是人在核对「我说的一批到底指哪几条」。
                  * 没做完 / 已关的原样留着，返回里点名 `skipped`：不静默只收一半。
                  * 不接空串：未分批的条目彼此不相干，一起收等于把一堆活按「没分组」关掉。
                  */
                 acceptBatch: async ({ input }) => {
                     await assertAcceptActor(input.id, input.actor);
-                    // 收批走仓储层那一条（按**批号**收）：需求 / 修改要求 / flow 三闸过了才收；
-                    // 逐条验收仍走 `requirements.accept`，这里只是把「点 N 次」变成「点 1 次」。
+                    // 收批走仓储层那一条（按**批号**收）：WorkItem / 修改要求 / flow 三闸过了才收；
+                    // 逐条验收仍走 `workItems.accept`，这里只是把「点 N 次」变成「点 1 次」。
                     const result = await store.acceptBatch(input.id, input.batch, {
                         catalog: flowsConfig,
                         taskFlowId: await taskFlowIdOf(input.id),
                     });
-                    await announceRequirementAction({
+                    await announceWorkItemAction({
                         taskId: input.id,
                         text: `人点了「验收」：批 ${input.batch} 收口（${result.closed.length} 条）`,
                         kind: 'batch',
-                        paths: ['batches', 'requirements'],
+                        paths: ['batches', 'workItems'],
                     });
                     return { ok: true, batch: await withFlowFor(input.id, result.batch), closed: result.closed };
                 },
                 /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
                  *
-                 * 与 agent 的 `requirement_upsert` 分工：那边有「验收没全过不许关」的闸，这边**没有** ——
+                 * 与 agent 的 `workitem_upsert` 分工：那边有「验收没全过不许关」的闸，这边**没有** ——
                  * 人关掉一条没完成的条目，语义就是取消（用户原话：「关闭没有完成的任务本质应该
                  * 就是取消了」），所以不另设 cancelled 状态。
                  */
                 close: async ({ input }) => {
-                    const current = await store.requirementOf(input.id, input.requirementId);
-                    if (current === undefined) throw new Error(`没有这条需求：${input.requirementId}`);
+                    const current = await store.workItemOf(input.id, input.workItemId);
+                    if (current === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
                     const closed = input.closed !== false;
-                    await store.saveRequirement({
+                    await store.saveWorkItem({
                         taskId: input.id,
                         id: current.id,
-                        requirement: current.requirement,
+                        workitem: current.workitem,
                         status: closed ? 'closed' : 'open',
                     });
-                    await announceRequirementAction({
+                    await announceWorkItemAction({
                         taskId: input.id,
-                        text: `人${closed ? '取消（关闭）' : '重开了'}需求「${briefRequirement(current.requirement)}」`,
-                        kind: 'requirement',
-                        paths: ['requirements'],
+                        text: `人${closed ? '取消（关闭）' : '重开了'}WorkItem「${briefWorkItem(current.workitem)}」`,
+                        kind: 'workitem',
+                        paths: ['workItems'],
                     });
                     return { ok: true, status: closed ? 'closed' : 'open' };
                 },
                 /**
-                 * 人删掉一条需求（2026-12-23 用户：需求板加删除按钮）。
+                 * 人删掉一条WorkItem（2026-12-23 用户：WorkItem板加删除按钮）。
                  *
                  * 真删（从所在批移走 + 删行），与 `close` 只打 closed 标记留底不同；
-                 * 与 agent 的 `requirement_drop` 同一条路（引用单向：批次持有 requirements）。
+                 * 与 agent 的 `workitem_drop` 同一条路（引用单向：批次持有 workItems）。
                  */
                 remove: async ({ input }) => {
-                    const current = await store.requirementOf(input.id, input.requirementId);
+                    const current = await store.workItemOf(input.id, input.workItemId);
                     if (current === undefined) {
-                        throw new Error(`没有这条需求：${input.requirementId}`, {
-                            cause: { code: 'agent/requirement-not-found' },
+                        throw new Error(`没有这条WorkItem：${input.workItemId}`, {
+                            cause: { code: 'agent/workitem-not-found' },
                         });
                     }
                     for (const batch of await store.listBatches(input.id)) {
-                        if (!batch.requirements.includes(current.id)) continue;
+                        if (!batch.workItems.includes(current.id)) continue;
                         await store.saveBatch({
                             taskId: input.id,
                             id: batch.id,
-                            requirements: batch.requirements.filter((item) => item !== current.id),
+                            workItems: batch.workItems.filter((item) => item !== current.id),
                         });
                     }
-                    await store.removeRequirement(input.id, current.id);
-                    await announceRequirementAction({
+                    await store.removeWorkItem(input.id, current.id);
+                    await announceWorkItemAction({
                         taskId: input.id,
-                        text: `人删掉了需求「${briefRequirement(current.requirement)}」`,
-                        kind: 'requirement',
-                        paths: ['requirements'],
+                        text: `人删掉了WorkItem「${briefWorkItem(current.workitem)}」`,
+                        kind: 'workitem',
+                        paths: ['workItems'],
                     });
                     return { ok: true };
                 },
             },
             /**
              * 批次 API（2026-12-16 u22）：查询 / 操作（prep 准备 / active 进行中 / closed 已收）。
-             * 查询 / 修改一次可操作同一批次的多个 item（requirements / todos 整列）。
+             * 查询 / 修改一次可操作同一批次的多个 item（workItems / todos 整列）。
              */
             batches: {
                 list: async ({ input }) => {
@@ -5945,7 +5945,7 @@ export async function createDiy2App(opts: {
                         ...(input.batch === undefined && flowDef !== undefined
                             ? { flow: { current: flowDef.steps[0]!.id } }
                             : {}),
-                        ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
+                        ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined
                             ? {}
@@ -5967,11 +5967,11 @@ export async function createDiy2App(opts: {
                         catalog: flowsConfig,
                         taskFlowId: await taskFlowIdOf(input.id),
                     });
-                    await announceRequirementAction({
+                    await announceWorkItemAction({
                         taskId: input.id,
                         text: `人点了「验收」：批 ${input.batch} 收口（${result.closed.length} 条）`,
                         kind: 'batch',
-                        paths: ['batches', 'requirements'],
+                        paths: ['batches', 'workItems'],
                     });
                     return { ok: true, batch: await withFlowFor(input.id, result.batch), closed: result.closed };
                 },

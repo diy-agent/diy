@@ -26,8 +26,8 @@ import {
     navigate,
     ChatStatusBoard,
     DelegationCard,
-    RequirementBoardView,
-    RequirementSourceToggle,
+    WorkItemBoardView,
+    WorkItemSourceToggle,
     setTaskApprovalMode,
     setTaskFlow,
     useAddress,
@@ -82,7 +82,7 @@ const taskPage = definePage({
     sides: [
         // 2026-12-16 u23：任务页不再有「任务详情」，左栏只剩目标（批次账本）；
         // 源码开关挂在区域标题栏右端（视图内部不再占一行）
-        area('detail', { slot: 'left', title: '目标', size: 320, min: 240, bar: <RequirementSourceToggle /> }),
+        area('detail', { slot: 'left', title: '目标', size: 320, min: 240, bar: <WorkItemSourceToggle /> }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
 });
@@ -217,10 +217,10 @@ function sharedSurfaceOn(): boolean {
 }
 
 function ChatBody() {
-    // 正文里的 `[标题](requirement:ID)` 只显示悬停卡片，**不导航**：中间对话区永远是聊天这一个 view
-    //（2026-12-12 用户：「始终保持一个聊天页面 view」）。以前点它会在这里开一个 `requirement-detail`
+    // 正文里的 `[标题](workitem:ID)` 只显示悬停卡片，**不导航**：中间对话区永远是聊天这一个 view
+    //（2026-12-12 用户：「始终保持一个聊天页面 view」）。以前点它会在这里开一个 `workitem-detail`
     // 的运行时 tab —— 那个功能随目标层改成就地展开已下线，只剩「刷新后回来一个死 tab
-    // （没有这条需求：u197）」，所以整套运行时视图机制一起删掉了（见 workbench-shell 的 `ViewDef`）。
+    // （没有这条WorkItem：u197）」，所以整套运行时视图机制一起删掉了（见 workbench-shell 的 `ViewDef`）。
     return (
         <div className="wb-chat">
             <EntityChatApp
@@ -245,7 +245,7 @@ function ChatBody() {
  * 第一版不是这么做的：在手写的 `ViewTabs` 里存了一份模块 store，结果标题栏出现
  * 两组「对话」—— `对话|产物` + `对话|执行`（用户 2026-12-09 当场指出）。
  *
- * 账本里的内容是 span 属性，不是正文引用 —— 正文里的 `requirement:` 引用也不再导航（只给悬停卡片）。
+ * 账本里的内容是 span 属性，不是正文引用 —— 正文里的 `workitem:` 引用也不再导航（只给悬停卡片）。
  */
 function TraceBody() {
     return (
@@ -366,16 +366,16 @@ function SettingsBody() {
 }
 
 /**
- * 目标：需求账本树（缩进列表），带一个「看源码」开关切到模型读到的 YAML 原文。
+ * 目标：WorkItem账本树（缩进列表），带一个「看源码」开关切到模型读到的 YAML 原文。
  *
  * 为什么树和源码在同一个视图里而不是两个 tab（2026-11-25 用户裁）：它们是同一份数据的
  * 两种读法 —— 一个是扫一眼，一个是核对模型输入。两个 tab 会让人以为有两份东西。
  */
 /**
  * 任务级工作流条（批 24 v3：默认工作态）：
- *   · 所有任务都有账本（普通需求态 / 工作流态两态；不再有「启用工作」开关）；
- *   · 普通需求态：显示「普通需求态」+「参与工作流」（选一条项目规范里的流 → 工作流态）；
- *   · 工作流态：当前流 + 顶部阶段条（点阶段 → 按阶段筛批）+「切换工作流 / 返回普通需求态」；
+ *   · 所有任务都有账本（普通态 / 工作流态两态；不再有「启用工作」开关）；
+ *   · 普通态：显示「普通态」+「参与工作流」（选一条项目规范里的流 → 工作流态）；
+ *   · 工作流态：当前流 + 顶部阶段条（点阶段 → 按阶段筛批）+「切换工作流 / 返回普通态」；
  *   · 右侧：审批挡（自动挡 / 人参与，任务级覆写；跟随全局默认）。
  */
 function WorkflowBar({
@@ -499,7 +499,7 @@ function WorkflowBar({
                 className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5 text-xs"
                 data-workflow-bar="off"
             >
-                <span className="text-muted-foreground">普通需求态</span>
+                <span className="text-muted-foreground">普通态</span>
                 {picking ? (
                     <>
                         <Select
@@ -602,9 +602,9 @@ function WorkflowBar({
                             variant="ghost"
                             disabled={busy}
                             onClick={() => updateFlow(null)}
-                            title="回到普通需求态（账本照常，不按阶段走）"
+                            title="回到普通态（账本照常，不按阶段走）"
                         >
-                            返回普通需求态
+                            返回普通态
                         </Button>
                     </>
                 )}
@@ -644,7 +644,7 @@ function WorkflowBar({
     );
 }
 
-function RequirementsBody() {
+function WorkItemsBody() {
     const chat = useSelectedChat();
     const [stageFilter, setStageFilter] = React.useState<string | null>(null);
     if (!chat) return <Empty>没有选中房间</Empty>;
@@ -654,7 +654,7 @@ function RequirementsBody() {
             <DelegationCard chat={chat} />
             {chat.type === 'task' && <WorkflowBar taskId={chat.id} onFilter={setStageFilter} />}
             <div className="min-h-0 flex-1">
-                <RequirementBoardView chat={chat} stageFilter={stageFilter} />
+                <WorkItemBoardView chat={chat} stageFilter={stageFilter} />
             </div>
         </div>
     );
@@ -789,14 +789,14 @@ function Empty({ children }: { children: string }) {
 
 export const wbViews = [
     defineView({
-        id: 'requirements',
+        id: 'workItems',
         title: '目标',
         placement: { task: { area: 'detail' } },
-        render: () => <RequirementsBody />,
+        render: () => <WorkItemsBody />,
         // 正文里的 `#41` 点一下 → 滚到那张卡并闪边（不改展开 / 聚焦；2026-12-12 用户裁）
         locate: (target) => {
-            if (target.kind !== 'requirement') return false;
-            const card = document.querySelector<HTMLElement>(`[data-requirement-id="${CSS.escape(target.id)}"]`);
+            if (target.kind !== 'workitem') return false;
+            const card = document.querySelector<HTMLElement>(`[data-workitem-id="${CSS.escape(target.id)}"]`);
             if (card === null) return false;
             card.scrollIntoView({ block: 'center', behavior: 'smooth' });
             card.classList.add('ring-2', 'ring-amber-400');

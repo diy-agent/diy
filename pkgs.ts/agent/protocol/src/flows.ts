@@ -7,7 +7,7 @@
 //   · 工作流定义**独立共享**（flow 不带所属分组，可被多个规范引用）；flow 可归档不可删。
 //   · **工作规范**（workSpec，风格）= 一组工作流 + 预留扩展字段（目前无）；系统自带一套默认演示规范。
 //   项目选一个规范（默认演示规范），任务的 flow 只能从项目规范的流里选。
-//   · 工作流挂 **task 级**（task.flowId；null = 普通需求态，**默认工作态**不再有启用开关）。
+//   · 工作流挂 **task 级**（task.flowId；null = 普通态，**默认工作态**不再有启用开关）。
 //   · 批的 flow **只记当前阶段** `{ current: stageId | '__assess__' | null }`（不做步骤打勾集合）。
 //   · 阶段动作 advance / skip / reject / assess；历史落 work_flow_events（只追加，不作闸门）。
 //   · 验收闸 flow 侧只看 `current === null`（走完）；`__assess__` / 阶段未走完都挡住验收。
@@ -204,10 +204,10 @@ export function defaultFlowCatalog(): FlowCatalog {
         flows: [
             {
                 id: 'dev',
-                name: '需求开发',
+                name: 'WorkItem开发',
                 builtin: true,
                 steps: [
-                    { id: 'dev', title: '开发', hint: '按需求完成实现与本地验证' },
+                    { id: 'dev', title: '开发', hint: '按WorkItem完成实现与本地验证' },
                     { id: 'verify', title: '自审', hint: '自查改动与测试结果，确认无回归' },
                     { id: 'review', title: 'review', hint: '提交评审并处理反馈' },
                     { id: 'pr', title: 'PR', hint: '变更已提交为 PR（或等价合入请求）' },
@@ -535,22 +535,22 @@ export function assessTargets(view: BatchFlowView): BatchFlowStepView[] {
 /**
  * 批状态派生（唯一算法）：
  *   · closed → `closed`
- *   · 批里还没有（存在的）需求 → `not_started`
- *   · 有需求 open **或 flow 没走完** → `in_progress`
- *   · 需求全 done 且 flow 走完（无 flow / current null = 算走完）→ `awaiting_accept`
+ *   · 批里还没有（存在的）WorkItem → `not_started`
+ *   · 有WorkItem open **或 flow 没走完** → `in_progress`
+ *   · WorkItem全 done 且 flow 走完（无 flow / current null = 算走完）→ `awaiting_accept`
  */
 export function deriveBatchStatus(input: {
     closed: boolean;
-    requirementStatuses: readonly string[];
+    workItemStatuses: readonly string[];
     flowDone: boolean;
 }): BatchStatus {
     if (input.closed) return 'closed';
-    if (input.requirementStatuses.length === 0) return 'not_started';
-    if (input.requirementStatuses.some((status) => status === 'open')) return 'in_progress';
+    if (input.workItemStatuses.length === 0) return 'not_started';
+    if (input.workItemStatuses.some((status) => status === 'open')) return 'in_progress';
     return input.flowDone ? 'awaiting_accept' : 'in_progress';
 }
 
-/** 给「只按需求算出来的状态」补上 flow：待验收但 flow 没走完 → 进行中 */
+/** 给「只按WorkItem算出来的状态」补上 flow：待验收但 flow 没走完 → 进行中 */
 export function statusWithFlow(status: BatchStatus, view: BatchFlowView): BatchStatus {
     return status === 'awaiting_accept' && view.flow !== null && !view.done ? 'in_progress' : status;
 }

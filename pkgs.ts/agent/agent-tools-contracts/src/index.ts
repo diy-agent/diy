@@ -7,11 +7,11 @@
 //
 // 分层后的依赖方向：
 //   · 工具包（chat-tools）      ──类型──▶ agent-tools-contracts
-//   · 域运行时（entity-runtime）──类型──▶ agent-tools-contracts + 域端口（RequirementHost 等）
+//   · 域运行时（entity-runtime）──类型──▶ agent-tools-contracts + 域端口（WorkItemHost 等）
 //   · 装配方（apps/diy2）        ──实现──▶ 两边都填
 //
 // 边界：**这里只放通用概念**（工具怎么问人 / 怎么压缩 / 怎么挂载 / 怎么跑代码 / 怎么发消息 /
-// 怎么建 job …）。域专属端口（`RequirementHost` / `BotsHost` / `ArtifactHost`）留域侧
+// 怎么建 job …）。域专属端口（`WorkItemHost` / `BotsHost` / `ArtifactHost`）留域侧
 // （`@diy-agent/entity-runtime` 的 `tool-host.ts`）—— 它们引用域存储 `Store`，放进来就等于把
 // 域拖回中立契约。
 //
@@ -301,6 +301,6 @@ export interface ChatToolsOptions {
     toModelOutput?: (text: string, toolCallId: string) => string | Promise<string>;
 }
 
-// 域工具（journal / requirement_* / batch / work_artifact）的宿主口不在本包：
-// 它们由 `@diy-agent/work-tools` 装配，宿主端口（RequirementHost / ArtifactHost）住
+// 域工具（journal / workitem_* / batch / work_artifact）的宿主口不在本包：
+// 它们由 `@diy-agent/work-tools` 装配，宿主端口（WorkItemHost / ArtifactHost）住
 // `@diy-agent/entity-runtime`。

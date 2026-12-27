@@ -24,7 +24,7 @@ import {
     LEGACY_TASK_STATUS,
     TASK_STATUS_SET,
     createTaskStore,
-    createRequirementStore,
+    createWorkItemStore,
 } from '@diy-agent/work/store';
 import type {
     BatchInput,
@@ -34,11 +34,11 @@ import type {
     TaskInput,
     TaskRecord,
     TaskStatus,
-    RequirementInput,
-    RequirementRecord,
+    WorkItemInput,
+    WorkItemRecord,
 } from '@diy-agent/work/store';
 
-// 需求账本（requirement / batch）的类型与常量真源在 @diy-agent/work/store；这里转手，老 import 不用改。
+// WorkItem账本（workitem / batch）的类型与常量真源在 @diy-agent/work/store；这里转手，老 import 不用改。
 export type {
     BatchGit,
     BatchInput,
@@ -51,12 +51,12 @@ export type {
     TaskInput,
     TaskRecord,
     TaskStatus,
-    RequirementInput,
-    RequirementRecord,
-    RequirementStatus,
-    RequirementTodo,
+    WorkItemInput,
+    WorkItemRecord,
+    WorkItemStatus,
+    WorkItemTodo,
 } from '@diy-agent/work/store';
-export { REQUIREMENT_STATUSES } from '@diy-agent/work/store';
+export { WORKITEM_STATUSES } from '@diy-agent/work/store';
 import { safeName } from '@diy-agent/agent/output-store';
 import {
     collapseChatPrefixedJournal,
@@ -260,13 +260,13 @@ export interface JournalEntry {
     kind: JournalKind;
     text: string;
     /**
-     * 这条日志讲的是**哪条账本条目**（`work_requirements.id`）；空/缺省 = 任务级。
+     * 这条日志讲的是**哪条账本条目**（`work_items.id`）；空/缺省 = 任务级。
      *
-     * 为什么要它（2026-11-27 用户）：「决策」不该是第二本账 —— 一条决策天然属于某条需求，
-     * 记在 journal 上再按 requirement 过滤，就是那条需求的「决策」列表；而 journal 本身还是 append-only，
+     * 为什么要它（2026-11-27 用户）：「决策」不该是第二本账 —— 一条决策天然属于某条WorkItem，
+     * 记在 journal 上再按 workitem 过滤，就是那条WorkItem的「决策」列表；而 journal 本身还是 append-only，
      * 不需要维护「这条决策还有效吗」。
      */
-    requirement?: string;
+    workitemId?: string;
 }
 
 /**
@@ -315,7 +315,7 @@ export interface EntityRecord {
  * 意味着库里可以有任意脏值而不报错，只是显示时被折一下；脏值一旦写进去就再也
  * 分不清「这是 todo 折过来的 open」还是「某个脚本手写的乱码」。
  *
- * 与 `requirement` 的三种状态（open / doing / done）别混：那是需求账本自己的词，
+ * 与 `workitem` 的三种状态（open / doing / done）别混：那是WorkItem账本自己的词，
  * 任务状态里的人手填结论没有「进行中」（真在跑没在跑看会话）。
  */
 export interface EntityLink {
@@ -392,7 +392,7 @@ export type CoreStore = Pick<
     | 'listBatches'
     | 'listDeliveries'
     | 'listFlowEvents'
-    | 'listRequirements'
+    | 'listWorkItems'
     | 'maxOrderTurnOf'
     | 'openTurn'
     | 'openTurns'
@@ -416,7 +416,7 @@ export interface DelegationRecord {
     id: string;
     parentTaskId: string;
     parentBatchId: string | null;
-    parentRequirementId: string | null;
+    parentWorkItemId: string | null;
     childTaskId: string | null;
     childBatchId: string | null;
     requestId: string;
@@ -445,7 +445,7 @@ export interface DelegationInsertInput {
     id: string;
     parentTaskId: string;
     parentBatchId?: string | null;
-    parentRequirementId?: string | null;
+    parentWorkItemId?: string | null;
     childTaskId?: string | null;
     childBatchId?: string | null;
     requestId: string;
@@ -493,7 +493,7 @@ function delegationRowOf(row: Record<string, unknown>): DelegationRecord {
         id: String(row['id']),
         parentTaskId: String(row['parent_task_id']),
         parentBatchId: text('parent_batch_id'),
-        parentRequirementId: text('parent_requirement_id'),
+        parentWorkItemId: text('parent_workitem_id'),
         childTaskId: text('child_task_id'),
         childBatchId: text('child_batch_id'),
         requestId: String(row['request_id']),
@@ -601,40 +601,40 @@ export interface Store {
     projectOf(id: string): ProjectRecord | undefined;
     saveProject(project: ProjectInput): ProjectRecord;
 
-    // ── 任务的需求账本（task 私有；2026-12-09 起只有一级：一个条目就是一条工作）──────
-    /** 某任务的全部 requirement（创建序）。**不是实体**：没有 number / 不进侧栏 */
-    listRequirements(taskId: string): RequirementRecord[];
+    // ── 任务的WorkItem账本（task 私有；2026-12-09 起只有一级：一个条目就是一条工作）──────
+    /** 某任务的全部 workitem（创建序）。**不是实体**：没有 number / 不进侧栏 */
+    listWorkItems(taskId: string): WorkItemRecord[];
     /**
-     * 一条 requirement 的**原始行**（`work_requirements` 的全部列，按列名给）。
+     * 一条 workitem 的**原始行**（`work_items` 的全部列，按列名给）。
      *
-     * 为什么另开一个口而不是把 `RequirementRecord` 序列化：详情页的「源码」要回答的是
-     * 「数据库里到底存了什么」—— 投影（`RequirementRecord`）会补缺省值、换算字段名，
+     * 为什么另开一个口而不是把 `WorkItemRecord` 序列化：详情页的「源码」要回答的是
+     * 「数据库里到底存了什么」—— 投影（`WorkItemRecord`）会补缺省值、换算字段名，
      * 拿它当「原文」给用户看，等于让人以为库里就长这样。
      */
-    requirementOf(taskId: string, requirementId: string): RequirementRecord | undefined;
-    /** upsert；新 requirement 分配 `u<n>`（不回收），显式给的 id 必须已存在 */
-    saveRequirement(requirement: RequirementInput): RequirementRecord;
-    /** 删一个 requirement；返回是否真删了（幂等） */
-    removeRequirement(taskId: string, requirementId: string): boolean;
+    workItemOf(taskId: string, workItemId: string): WorkItemRecord | undefined;
+    /** upsert；新 workitem 分配 `u<n>`（不回收），显式给的 id 必须已存在 */
+    saveWorkItem(workitem: WorkItemInput): WorkItemRecord;
+    /** 删一个 workitem；返回是否真删了（幂等） */
+    removeWorkItem(taskId: string, workItemId: string): boolean;
 
     // ── 当前工作包（task_batches；2026-12-12 用户定：批次是独立实体）──────────────
     //
-    // 与 requirement 的分工：requirement 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
-    // 跨条不变量 / worktree 与 PR」只落在批上。引用单向：批持有 requirements，requirement 不存 batch。
+    // 与 workitem 的分工：workitem 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
+    // 跨条不变量 / worktree 与 PR」只落在批上。引用单向：批持有 workItems，workitem 不存 batch。
     /** 某任务的全部批（含已关，按开批时间正序）；状态按内容派生（2026-12-20） */
     listBatches(taskId: string): BatchRecord[];
     batchOf(taskId: string, batchId: string): BatchRecord | undefined;
     /**
      * 开批 / 改批。`id` 不给 = 开新的一批（发下一个批号）；给了 = 改已有的。
-     * 校验：`requirements` 的每条都必须**是这个任务里存在的 requirement**。
+     * 校验：`workItems` 的每条都必须**是这个任务里存在的 workitem**。
      * 状态不再手工写（派生）；`closedAt` 改 = 收 / 恢复。
      */
     saveBatch(input: BatchInput): BatchRecord;
     /**
-     * 收批（人一个动作）：这批的 todo 已全勾 → `requirements` 里还 open 的**全部**关掉，
+     * 收批（人一个动作）：这批的 todo 已全勾 → `workItems` 里还 open 的**全部**关掉，
      * 然后这批变 `closed`。没勾完的批直接报错（不让人替 bot 勾 todo）。
      *
-     * 关单条仍走人的 `requirement_upsert`/`requirements.accept` —— 收批只是把「点 N 次」变成「点 1 次」。
+     * 关单条仍走人的 `workitem_upsert`/`workItems.accept` —— 收批只是把「点 N 次」变成「点 1 次」。
      */
     acceptBatch(
         taskId: string,
@@ -664,8 +664,8 @@ export interface Store {
     resolveBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord;
     /** 人删掉一条修改要求（作废）：写错了 / 不需要了；删掉后不再挡验收 */
     removeBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord;
-    /** 踢出：把一条从 `requirements` 移走（批照常交付，该条回待选池）；返回改后的批 */
-    dropBatchRequirement(taskId: string, requirementId: string, batchId?: string): BatchRecord;
+    /** 踢出：把一条从 `workItems` 移走（批照常交付，该条回待选池）；返回改后的批 */
+    dropBatchWorkItem(taskId: string, workItemId: string, batchId?: string): BatchRecord;
 
     // ── 关系（替代父子）──────────────────────────────────────
     /**
@@ -710,21 +710,21 @@ export interface Store {
     /**
      * 这个房的产物清单（新→旧）。
      *
-     * `requirementId` 给了就返回「挂在它名下的 + 房间级的（`requirement_id = ''`）」—— 房间级那些是
-     * 「整个任务共用的东西」（任务文档、扫尾脚本），看哪条需求时都该在。
+     * `workItemId` 给了就返回「挂在它名下的 + 房间级的（`workitem_id = ''`）」—— 房间级那些是
+     * 「整个任务共用的东西」（任务文档、扫尾脚本），看哪条WorkItem时都该在。
      */
-    listArtifacts(chatId: string, requirementId?: string): Artifact[];
+    listArtifacts(chatId: string, workItemId?: string): Artifact[];
     /** 标死 / 救活（lab 停了、文档被删了）；`checked_at` 记这次判断的时刻 */
     setArtifactStatus(chatId: string, url: string, status: 'live' | 'gone'): void;
     /**
      * 显式挂 / 改 / 删产物（模型用 `work_artifact` 工具调，见 tools/artifacts.ts）。
      *
-     * 与落消息时的自动捕获是**两条路**：自动那条只认「当时有 doing 的需求」，
-     * 归属经常落不到具体需求上；用户说「这条是 X 的产物」「把那个地址换掉」时走这条。
+     * 与落消息时的自动捕获是**两条路**：自动那条只认「当时有 doing 的WorkItem」，
+     * 归属经常落不到具体WorkItem上；用户说「这条是 X 的产物」「把那个地址换掉」时走这条。
      */
     attachArtifact(
         chatId: string,
-        input: { url: string; kind?: Artifact['kind']; label?: string; title?: string; requirementId?: string },
+        input: { url: string; kind?: Artifact['kind']; label?: string; title?: string; workItemId?: string },
     ): Artifact;
     updateArtifact(
         chatId: string,
@@ -733,7 +733,7 @@ export interface Store {
             newUrl?: string;
             label?: string;
             title?: string;
-            requirementId?: string;
+            workItemId?: string;
             status?: 'live' | 'gone';
         },
     ): boolean;
@@ -741,18 +741,18 @@ export interface Store {
     /** 追加一条任务日志（append-only；回放用 `journalOf`） */
     appendJournal(
         chatId: string,
-        input: { kind: JournalKind; text: string; at?: number; requirement?: string },
+        input: { kind: JournalKind; text: string; at?: number; workitemId?: string },
     ): JournalEntry;
     /**
      * 追加一条**账本变更档案**（2026-12-12，u253：从事件流搬出来的子表）。
      *
-     * 与 `appendEvent` 分开：这本档案只服务「这条需求改过什么」（`requirement_history` 工具与
+     * 与 `appendEvent` 分开：这本档案只服务「这条WorkItem改过什么」（`workitem_history` 工具与
      * 账本页），语义上属于账本而不是「领域事件」。
      */
     /** 某任务最近的账本变更档案（新→旧） */
     /*
      * `eventsOf()` 已删（2026-12-12，u271）：事件流 u254 停写之后它是唯一读入口，而它**零调用方**
-     * —— 历史行该看的地方分别是 `journal`（日志）、`requirement_events`（账本变更）、`entity_items`
+     * —— 历史行该看的地方分别是 `journal`（日志）、`workitem_events`（账本变更）、`entity_items`
      *（时间线），`events` 表本身随迁移 101 一起删了。
      */
     /** 最近 N 条任务日志（时间正序；缺省 24） */
@@ -889,7 +889,7 @@ export interface Store {
     appendItem(chatId: string, item: Item): Item;
     itemsOf(chatId: string, afterSeq: number): Item[];
     /**
-     * 按**条目 id** 取若干条（`requirement.source_message_id` 指向它）。找不到的 id 静默缺席 ——
+     * 按**条目 id** 取若干条（`workitem.source_message_id` 指向它）。找不到的 id 静默缺席 ——
      * 消息可能已被剪 / 老数据没有来源，调用方按「不知道」处理，不要报错。
      *
      * 为什么不复用 `itemsOf(chatId)` 再过滤：那是把整个房间的消息全 `JSON.parse` 一遍
@@ -1034,7 +1034,7 @@ export interface Store {
     /**
      * 房间里**人**说的最后一句话的时刻（毫秒）；一条都没有 = 0。
      *
-     * 为什么单独一条点查（2026-11-29）：`requirementsRemindState` 只需要「上一轮之后有没有人发言」
+     * 为什么单独一条点查（2026-11-29）：`workItemsRemindState` 只需要「上一轮之后有没有人发言」
      * 这一个布尔值，却用 `itemsOf(chatId)` 把整个房间的消息读出来 `JSON.parse` —— 真库实测
      * 启动装配 4 秒里 ~4.1 秒是它（19 个有账本的房间、31082 条条目）。
      *
@@ -1118,7 +1118,7 @@ function chatToTask(chat: Chat): TaskInput {
         closedAt: typeof closedAt === 'number' ? closedAt : null,
         // 非正数 / 非数一律当没置顶（与 UI 侧 `pinnedAtOf` 同一判据，手改库也不会多出脏行）
         pinnedAt: typeof pinnedAt === 'number' && pinnedAt > 0 ? pinnedAt : null,
-        // 批 24：task 级工作流（null = 普通需求态；有值 = 工作流态）
+        // 批 24：task 级工作流（null = 普通态；有值 = 工作流态）
         flowId: typeof chat.data['flowId'] === 'string' && chat.data['flowId'] !== '' ? chat.data['flowId'] : null,
         // 批 24 v3：审批挡覆写（null = 跟随全局默认）
         approvalMode:
@@ -1150,7 +1150,7 @@ function taskToChat(task: TaskRecord, botId: string, taskDir?: string): Chat {
     if (task.dir !== null) data['dir'] = task.dir;
     if (task.closedAt !== null) data['closedAt'] = task.closedAt;
     if (task.pinnedAt !== null) data['pinnedAt'] = task.pinnedAt;
-    // 批 24：task 级工作流（有值才写；null = 普通需求态）
+    // 批 24：task 级工作流（有值才写；null = 普通态）
     if (task.flowId !== undefined && task.flowId !== null) data['flowId'] = task.flowId;
     if (task.approvalMode !== undefined && task.approvalMode !== null) data['approvalMode'] = task.approvalMode;
     // 容器名跟着容器走：任务的标题就在 data.title（Chat 本身没有 name）
@@ -1186,7 +1186,7 @@ export interface OpenStoreOptions {
      */
     dbTracing?: DbTracingOptions;
     /**
-     * 账本（需求 / 批次）写入后的回调（2026-12-20，u39）：宿主拿它往房间流广播 `ledger.changed`，
+     * 账本（WorkItem / 批次）写入后的回调（2026-12-20，u39）：宿主拿它往房间流广播 `ledger.changed`，
      * 界面改订阅、不再 5 秒轮询。任何写入路径（工具 / RPC / 测试）都走 store，所以挂在这一层。
      */
     onLedgerChange?: (taskId: string) => void;
@@ -1293,24 +1293,24 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
  * 装配点想换实现（异步 / worker 隔离 / 远端）时改的是 `openDb` 那一层，Store 这层不动。
  */
 export function createStore(db: DbWriter, file: string, options: OpenStoreOptions = {}): Store {
-    // 需求账本（requirement / batch）的读写已搬进 @diy-agent/work/store（2026-12-15 #73）：Store 只做委托。
-    const requirementStore = createRequirementStore(
+    // WorkItem账本（workitem / batch）的读写已搬进 @diy-agent/work/store（2026-12-15 #73）：Store 只做委托。
+    const workItemStore = createWorkItemStore(
         db,
         options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange },
     );
     const {
-        readRequirement,
-        writeRequirement,
-        dropRequirement,
+        readWorkItem,
+        writeWorkItem,
+        dropWorkItem,
         readBatch,
         writeBatch,
-        acceptBatch: acceptBatchRequirements,
+        acceptBatch: acceptBatchWorkItems,
         annotateBatchNote: annotateBatchNoteRow,
         replyBatchNote: replyBatchNoteRow,
         resolveBatchNote: resolveBatchNoteRow,
         removeBatchNote: removeBatchNoteRow,
-        dropBatchRequirement: dropBatchRequirementRow,
-    } = requirementStore;
+        dropBatchWorkItem: dropBatchWorkItemRow,
+    } = workItemStore;
     /**
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
      * `db.prepare` 每次都会重新编译 SQL，而这两条在 `chat.list` 里每次上百次 —— 留个句柄复用。
@@ -1615,7 +1615,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             json_extract(item, '$.data.botId')
         ) WHERE json_extract(item, '$.data.kind') = 'interrupted';
         -- 按条目 id 批量取（itemsByIds：WHERE json_extract(item,'$.id') IN (…)）。
-        -- 需求板每次轮询都要把 source（「来自哪句人话」）解回原话，而 item 的 id 只在 json 里 ——
+        -- WorkItem板每次轮询都要把 source（「来自哪句人话」）解回原话，而 item 的 id 只在 json 里 ——
         -- 没有这条索引就是**全表扫 43,933 行 / 150MB**：真库实测 50 个 id 0.86~1.18s，
         -- 建完 0.01s（~100 倍）。部分索引只收有 id 的行（全表都是），体积 ~1.5MB。
         -- WHERE 必须与 itemsByIds 的过滤条件一致；查询不加 entity_id 条件（来源可能跨房间）。
@@ -1733,7 +1733,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
             closed_at INTEGER,
             pinned_at INTEGER,
-            -- 现在聚焦的那条需求（task_units.id）；NULL = 没聚焦（2026-12-09）
+            -- 现在聚焦的那条WorkItem（task_units.id）；NULL = 没聚焦（2026-12-09）
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL DEFAULT 0
         );
@@ -1744,7 +1744,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             next INTEGER NOT NULL
         );
         INSERT OR IGNORE INTO counters (scope, next) VALUES ('task', 1);
-        -- 任务的需求账本树（**不是实体**：不占 #号、不进侧栏、不进 entity_links）。
+        -- 任务的WorkItem账本树（**不是实体**：不占 #号、不进侧栏、不进 entity_links）。
         -- 主键 (task_id, id)：id 只在同一 task 内唯一，人读短、agent 引用短。
         -- 2026-11-25 裁：只记「要做什么」，执行规划不落库（见 UnitRecord 注释）
         -- 2026-12-09 裁：**只有一级**（父子退役，parent_id 留作死列）；kind 列同样已退役
@@ -1771,7 +1771,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             batch      TEXT NOT NULL DEFAULT '',
             owner      TEXT NOT NULL DEFAULT '',
             -- 用户需求全文（2026-12-09）：卡片正面两行、展开看全 —— 也是这条唯一的名字
-            requirement TEXT NOT NULL DEFAULT '',
+            requirement TEXT NOT NULL DEFAULT '', -- 基线 DDL 保持 003 时的名字（迁移 125/147 顺着改）
             -- 来自哪句人话（entity_items.id）：宿主按「本轮触发的那条消息」自动盖章
             source_message_id TEXT NOT NULL DEFAULT '',
             status     TEXT NOT NULL DEFAULT 'open',
@@ -1790,7 +1790,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             task_id      TEXT NOT NULL,
             id           TEXT NOT NULL,
             title        TEXT NOT NULL DEFAULT '',
-            requirements TEXT NOT NULL DEFAULT '[]',
+            requirements TEXT NOT NULL DEFAULT '[]', -- 基线 DDL 保持 003 时的名字（迁移 147 改名）
             plan         TEXT NOT NULL DEFAULT '',
             todos        TEXT NOT NULL DEFAULT '[]',
             -- 旧列：138（merge-batch-fields）并入 plan 后删；003 建表留着给 103/119/120 老迁移用
@@ -1905,7 +1905,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
      *
      * 它的写入口先下线（u254）：停写之后事件流里没有一件事是「只有它才存得住」的 ——
      *   · 日志 → `journal` 表（u252，迁移 094）
-     *   · 账本变更档案 → `requirement_events` 表（u253，迁移 095）
+     *   · 账本变更档案 → `workitem_events` 表（u253，迁移 095）
      *   · 提问 → `asks` 表（u242，迁移 090）
      *   · 投递终态 → `deliveries.state` 本来就是真源，事件只是它的第二份
      * 停写后它唯一的读入口 `eventsOf()` 零调用方，于是表与读入口一起去掉；
@@ -2899,17 +2899,17 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     extractItemText(item, true),
                 );
             const saved = { ...item, seq: Number(result.lastInsertRowid) };
-            // 产物识别：人与 agent 说的话里出现的地址 / 文档路径，自动挂到「这一轮在做的那条需求」名下。
+            // 产物识别：人与 agent 说的话里出现的地址 / 文档路径，自动挂到「这一轮在做的那条WorkItem」名下。
             // **必须 best-effort** —— 识别只值一条附注，绝不能因为它把消息本身弄丢。
             try {
                 const text = textOfItem(item);
                 // 归属：单条焦点退役（2026-12-13）之后没有「这一轮在做哪条」，所以**不再猜** ——
-                // 自动识别的地址只按任务记（`requirementId = ''`，任务级产物）。
+                // 自动识别的地址只按任务记（`workItemId = ''`，任务级产物）。
                 // 要挂到具体条目上，agent 显式用 `work_artifact`（判据没变：定不出归属就不假装定得出）。
                 if (text !== '') {
                     recordArtifacts(db, {
                         entityId: chatId,
-                        requirementId: '',
+                        workItemId: '',
                         messageId: item.id,
                         sourceSeq: saved.seq,
                         text,
@@ -2922,10 +2922,10 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             }
             return saved;
         },
-        listArtifacts(chatId: string, requirementId?: string): Artifact[] {
+        listArtifacts(chatId: string, workItemId?: string): Artifact[] {
             return listArtifactsFromDb(db, {
                 entityId: chatId,
-                ...(requirementId === undefined ? {} : { requirementId }),
+                ...(workItemId === undefined ? {} : { workItemId }),
             });
         },
         attachArtifact(chatId, input) {
@@ -2935,7 +2935,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 ...(input.kind === undefined ? {} : { kind: input.kind }),
                 ...(input.label === undefined ? {} : { label: input.label }),
                 ...(input.title === undefined ? {} : { title: input.title }),
-                ...(input.requirementId === undefined ? {} : { requirementId: input.requirementId }),
+                ...(input.workItemId === undefined ? {} : { workItemId: input.workItemId }),
                 newId: newEntityId,
             });
         },
@@ -2950,11 +2950,11 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         appendJournal(
             chatId: string,
-            input: { kind: JournalKind; text: string; at?: number; requirement?: string },
+            input: { kind: JournalKind; text: string; at?: number; workitemId?: string },
         ): JournalEntry {
             const at = input.at ?? Date.now();
-            const requirement =
-                input.requirement === undefined || input.requirement === '' ? undefined : input.requirement;
+            const workitemId =
+                input.workitemId === undefined || input.workitemId === '' ? undefined : input.workitemId;
             /*
              * 直接写 `journal` 表（2026-12-12，u252）。以前这一步是 `insertEvent({event:'journal'})`，
              * 而读端要的只是「这个房记过哪几条」—— 让内容走一遍事件流的形状（JSON data +
@@ -2962,14 +2962,14 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
              */
             const result = db
                 .prepare(
-                    `INSERT INTO work_journal (${journalBotColumn()}, at, kind, text, requirement, search_text) VALUES (?,?,?,?,?,?)`,
+                    `INSERT INTO work_journal (${journalBotColumn()}, at, kind, text, workitem_id, search_text) VALUES (?,?,?,?,?,?)`,
                 )
                 .run(
                     chatId,
                     at,
                     input.kind,
                     input.text,
-                    requirement ?? null,
+                    workitemId ?? null,
                     extractItemText({ type: 'chat', data: { text: input.text } }, true),
                 );
             const seq = Number(result.lastInsertRowid);
@@ -2978,7 +2978,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 at,
                 kind: input.kind,
                 text: input.text,
-                ...(requirement === undefined ? {} : { requirement }),
+                ...(workitemId === undefined ? {} : { workitemId }),
             };
             // 任务的日志同时追加到 <任务目录>/journal.jsonl（append-only 的天然形状）
             const task = dataRoot === undefined ? undefined : readTask(chatId);
@@ -2992,7 +2992,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
              */
             const rows = db
                 .prepare(
-                    `SELECT seq, at, kind, text, requirement FROM work_journal WHERE ${journalBotColumn()} = ? ORDER BY seq DESC LIMIT ?`,
+                    `SELECT seq, at, kind, text, workitem_id FROM work_journal WHERE ${journalBotColumn()} = ? ORDER BY seq DESC LIMIT ?`,
                 )
                 .all(chatId, limit) as Array<Record<string, unknown>>;
             return rows
@@ -3003,13 +3003,13 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     const kind: JournalKind = JOURNAL_KINDS.includes(row['kind'] as JournalKind)
                         ? (row['kind'] as JournalKind)
                         : 'progress';
-                    const requirement = row['requirement'];
+                    const workitemId = row['workitem_id'];
                     return {
                         seq: Number(row['seq']),
                         at: Number(row['at']),
                         kind,
                         text: String(row['text'] ?? ''),
-                        ...(typeof requirement === 'string' && requirement !== '' ? { requirement } : {}),
+                        ...(typeof workitemId === 'string' && workitemId !== '' ? { workitemId } : {}),
                     };
                 })
                 .reverse();
@@ -3219,13 +3219,13 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             // 2026-12-17（#1025 review）：产物表同样靠点名删 —— 漏了会留孤儿（无 FK）
             db.prepare('DELETE FROM work_artifacts WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM chat_drafts WHERE owner_id = ?').run(chatId);
-            // requirement 不是实体（没有外键可跟），删房间时**得自己清**：否则整张分解图留在库里当孤儿，
+            // workitem 不是实体（没有外键可跟），删房间时**得自己清**：否则整张分解图留在库里当孤儿，
             // 而它没有任何其他入口能被发现（侧栏看不见、任务没了、RPC 也不会再查它）。
             // 发号游标一起清 —— 「号不回收」说的是同一个任务内，任务本身没了就没有「同任务内」了
-            db.prepare('DELETE FROM work_requirements WHERE task_id = ?').run(chatId);
-            db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`requirement:${chatId}`);
-            // 号游标（`requirementnum:<task>`）同样要清：房间都没了，号留着只会在重建同名任务时接着往上跳
-            db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`requirementnum:${chatId}`);
+            db.prepare('DELETE FROM work_items WHERE task_id = ?').run(chatId);
+            db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitem:${chatId}`);
+            // 号游标（`workitemnum:<task>`）同样要清：房间都没了，号留着只会在重建同名任务时接着往上跳
+            db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitemnum:${chatId}`);
             // 对话框草稿（synthetic scope，见 docs/drafts-design.md）挂在房间后面：
             // `dlg:<用途>:<chatId>`。删房间时一起清，不等 TTL
             db.prepare("DELETE FROM chat_drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(chatId)}`);
@@ -3290,7 +3290,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             const result = db
                 .prepare(
                     'INSERT OR IGNORE INTO work_delegations ' +
-                        '(id, parent_task_id, parent_batch_id, parent_requirement_id, child_task_id, child_batch_id, ' +
+                        '(id, parent_task_id, parent_batch_id, parent_workitem_id, child_task_id, child_batch_id, ' +
                         'request_id, revision, attempt, status, summary, created_at, updated_at) ' +
                         "VALUES (?,?,?,?,?,?,?,1,?,'creating',NULL,?,?)",
                 )
@@ -3298,7 +3298,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     input.id,
                     input.parentTaskId,
                     input.parentBatchId ?? null,
-                    input.parentRequirementId ?? null,
+                    input.parentWorkItemId ?? null,
                     input.childTaskId ?? null,
                     input.childBatchId ?? null,
                     input.requestId,
@@ -3443,20 +3443,20 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             const rows = db.prepare(sql).all(...args) as Record<string, unknown>[];
             return rows.map(delegationEventRowOf);
         },
-        listRequirements(taskId: string): RequirementRecord[] {
-            return requirementStore.listRequirements(taskId);
+        listWorkItems(taskId: string): WorkItemRecord[] {
+            return workItemStore.listWorkItems(taskId);
         },
-        requirementOf(taskId: string, requirementId: string): RequirementRecord | undefined {
-            return readRequirement(taskId, requirementId);
+        workItemOf(taskId: string, workItemId: string): WorkItemRecord | undefined {
+            return readWorkItem(taskId, workItemId);
         },
-        saveRequirement(input: RequirementInput): RequirementRecord {
-            return writeRequirement(input);
+        saveWorkItem(input: WorkItemInput): WorkItemRecord {
+            return writeWorkItem(input);
         },
-        removeRequirement(taskId: string, requirementId: string): boolean {
-            return dropRequirement(taskId, requirementId);
+        removeWorkItem(taskId: string, workItemId: string): boolean {
+            return dropWorkItem(taskId, workItemId);
         },
         listBatches(taskId: string): BatchRecord[] {
-            return requirementStore.listBatches(taskId);
+            return workItemStore.listBatches(taskId);
         },
         batchOf(taskId: string, batchId: string): BatchRecord | undefined {
             return readBatch(taskId, batchId);
@@ -3469,13 +3469,13 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             batchId?: string,
             flow?: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
         ): { batch: BatchRecord; closed: string[] } {
-            return acceptBatchRequirements(taskId, batchId, flow);
+            return acceptBatchWorkItems(taskId, batchId, flow);
         },
         appendFlowEvent(event: FlowEventRecord): void {
-            requirementStore.appendFlowEvent(event);
+            workItemStore.appendFlowEvent(event);
         },
         listFlowEvents(taskId: string, batchId?: string): FlowEventRecord[] {
-            return requirementStore.listFlowEvents(taskId, batchId);
+            return workItemStore.listFlowEvents(taskId, batchId);
         },
         moveBatchFlow(
             taskId: string,
@@ -3484,7 +3484,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             opts: { target?: string; reason?: string; by?: 'human' | 'bot' },
             ctx: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
         ): BatchRecord {
-            return requirementStore.moveBatchFlow(taskId, batchId, action, opts, ctx);
+            return workItemStore.moveBatchFlow(taskId, batchId, action, opts, ctx);
         },
         annotateBatchNote(taskId: string, text: string, batchId?: string): BatchRecord {
             return annotateBatchNoteRow(taskId, text, batchId);
@@ -3498,8 +3498,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         removeBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord {
             return removeBatchNoteRow(taskId, noteId, batchId);
         },
-        dropBatchRequirement(taskId: string, requirementId: string, batchId?: string): BatchRecord {
-            return dropBatchRequirementRow(taskId, requirementId, batchId);
+        dropBatchWorkItem(taskId: string, workItemId: string, batchId?: string): BatchRecord {
+            return dropBatchWorkItemRow(taskId, workItemId, batchId);
         },
         linksOf(id: string): LinkSets {
             const outRows = db
@@ -3540,7 +3540,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             }
             if (chat.type === 'task') {
                 // 2026-12-13 合并 main（第二次）：main 那段是「聚焦指针续着走」的修补，而本分支已把单条焦点
-                // 退役（u6：工作范围就是当前批），`tasks.focus_requirement` 连同这个修补一起没了 —— 取本分支。
+                // 退役（u6：工作范围就是当前批），`tasks.focus_workitem` 连同这个修补一起没了 —— 取本分支。
                 writeTask(chatToTask(chat));
                 return;
             }
@@ -3931,7 +3931,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             const wanted = [...new Set(ids.filter((id) => id !== ''))];
             if (wanted.length === 0) return [];
             // 房间不限定：`entity_items` 的 id 是全局唯一的（`u-…`），而来源可能指向别的房间
-            // （bot 在 A 房间被叫到、需求落在自己家任务上）。这里只按 id 取，不要多加 `chat_id = ?`
+            // （bot 在 A 房间被叫到、WorkItem落在自己家任务上）。这里只按 id 取，不要多加 `chat_id = ?`
             // 那种「看起来更安全」的条件 —— 它会把跨房间的来源静默变成「不知道」。
             const rows = db
                 .prepare(`SELECT seq, item FROM chat_entries WHERE item_id IN (${wanted.map(() => '?').join(',')})`)

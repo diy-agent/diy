@@ -1,8 +1,8 @@
-// RequirementBoardView —— 任务页「目标」视图：**以批次为中心**的账本页（2026-12-16，u18）。
+// WorkItemBoardView —— 任务页「目标」视图：**以批次为中心**的账本页（2026-12-16，u18）。
 //
 // 用户裁（2026-12-16）：
-//   · 「把 todo 验收等信息折叠起来，人只看批次，由 bot 对需求标注完成，人去点『验收』，
-//      当需求全部打勾，人可以去验收，人不关注步骤」
+//   · 「把 todo 验收等信息折叠起来，人只看批次，由 bot 对WorkItem标注完成，人去点『验收』，
+//      当WorkItem全部打勾，人可以去验收，人不关注步骤」
 //   · 「账本界面以批次为中心、减少信息增加层次」「『统一的勾』改叫『待办』」
 //   · 「『工作17』改为未完成批次数」「『验收』与当前批次用更强层次的设计 token 强调」
 //   · 「提醒 / 提示补横幅式表达」
@@ -10,34 +10,34 @@
 // 所以这一页只回答两个问题：**哪些批还没收**、**这批做完没有**。
 // 批次里的 plan / todos / git 全部收进「内部记录」折叠区（默认收起）。
 //
-// 为什么仍然只读：writer 只有 agent 的 `requirement_*` / `batch` 工具；
+// 为什么仍然只读：writer 只有 agent 的 `workitem_*` / `batch` 工具；
 // 人只做两个动作 —— 点「验收」整批收口、提修改要求。修改要求永远挂在批次上。
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
-// （`requirements.text`），核对上下文预算时离不开它。
+// （`workItems.text`），核对上下文预算时离不开它。
 import * as React from 'react';
 
 import { Button, TooltipProvider } from '@diy-agent/ui-shadcn';
 
-import type { RequirementItem, RequirementStorageView } from '@diy-agent/chat-transport-rpc';
+import type { WorkItemItem, WorkItemStorageView } from '@diy-agent/chat-transport-rpc';
 import { BatchCard } from './BatchPanel';
 import { CodePane } from './CodePane';
 import { humanizeTimestamps } from '../lib/yaml';
 import { type Chat } from '../model';
-import { useRequirementsSource } from '../requirementsSource';
+import { useWorkItemsSource } from '../workItemsSource';
 import { Markdown } from './Markdown';
-import { requirementStatusMeta } from './requirementStatus';
-import { onLocateBatch, onLocateRequirement } from '../requirementLocate';
-import { useRequirementBoard } from '../useRequirementBoard';
-import { useRequirementText } from '../useRequirementText';
-import { useRequirementBatches } from '../useRequirementBatches';
+import { workItemStatusMeta } from './workItemStatus';
+import { onLocateBatch, onLocateWorkItem } from '../workItemLocate';
+import { useWorkItemBoard } from '../useWorkItemBoard';
+import { useWorkItemText } from '../useWorkItemText';
+import { useWorkItemBatches } from '../useWorkItemBatches';
 import { useLedgerChange } from '../useLedgerChange';
 import { diy2 } from '../store';
 
 /** 与服务端同一口径的粗略估算（中文 + 结构下约 0.78 tok / 字符，见 ContextPanel） */
 const TOKENS_PER_CHAR = 0.78;
 
-/** 折叠区标题行（「历史批次 N」「未入批需求 N」共用）：对齐与留白只在这一处定义 */
+/** 折叠区标题行（「历史批次 N」「未入批WorkItem N」共用）：对齐与留白只在这一处定义 */
 function FoldHeader({
     open,
     onToggle,
@@ -67,26 +67,26 @@ function FoldHeader({
     );
 }
 
-/** 没进任何批的遗留需求（正常不会有：迁移 119/120 把未入批需求全归进「待处理」/「已完成未分批次」批） */
-function OrphanRow({ requirement }: { requirement: RequirementItem }): React.JSX.Element {
-    const meta = requirementStatusMeta(requirement.status, false);
+/** 没进任何批的遗留WorkItem（正常不会有：迁移 119/120 把未入批WorkItem全归进「待处理」/「已完成未分批次」批） */
+function OrphanRow({ workitem }: { workitem: WorkItemItem }): React.JSX.Element {
+    const meta = workItemStatusMeta(workitem.status, false);
     return (
         <div
-            data-requirement-id={requirement.id}
+            data-workitem-id={workitem.id}
             className="flex min-w-0 items-start gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs"
         >
-            {requirement.number > 0 && (
-                <span className="shrink-0 font-mono text-muted-foreground">{`#R${String(requirement.number)}`}</span>
+            {workitem.number > 0 && (
+                <span className="shrink-0 font-mono text-muted-foreground">{`#W${String(workitem.number)}`}</span>
             )}
             <div className="min-w-0 flex-1 overflow-hidden">
-                <Markdown text={requirement.requirement} />
+                <Markdown text={workitem.workitem} />
             </div>
             <span className="shrink-0 text-muted-foreground">{meta.label}</span>
         </div>
     );
 }
 
-export function RequirementBoardView({
+export function WorkItemBoardView({
     chat,
     stageFilter,
 }: {
@@ -94,9 +94,9 @@ export function RequirementBoardView({
     /** 批 24：只显示当前阶段 === 这个值的在办批（顶部阶段条点击筛选；null / 缺省 = 不筛） */
     stageFilter?: string | null;
 }): React.JSX.Element {
-    // 源码开关在区域标题栏（`RequirementSourceToggle`），两边共用这一份状态（requirementsSource.ts）
-    const [source] = useRequirementsSource();
-    // 需求全文展开态（点需求行切换；折叠态 line-clamp-2）
+    // 源码开关在区域标题栏（`WorkItemSourceToggle`），两边共用这一份状态（workItemsSource.ts）
+    const [source] = useWorkItemsSource();
+    // WorkItem全文展开态（点WorkItem行切换；折叠态 line-clamp-2）
     const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
     const toggleExpanded = (id: string): void =>
         setExpanded((prev) => {
@@ -105,9 +105,9 @@ export function RequirementBoardView({
             else next.add(id);
             return next;
         });
-    // 需求编辑态（悬浮铅笔 / 双击需求行发起）：同一时刻只编一条；现场编辑，不再展开详情区
-    const [editingRequirement, setEditingRequirement] = React.useState<string | null>(null);
-    const editRequirement = (id: string): void => setEditingRequirement(id);
+    // WorkItem编辑态（悬浮铅笔 / 双击WorkItem行发起）：同一时刻只编一条；现场编辑，不再展开详情区
+    const [editingWorkItem, setEditingWorkItem] = React.useState<string | null>(null);
+    const editWorkItem = (id: string): void => setEditingWorkItem(id);
     // 2026-12-16 u24：产物 view 已整个去掉（人也不看、存量 4787 条太多）——
     // 这一页不再拉产物清单。
     const {
@@ -125,10 +125,10 @@ export function RequirementBoardView({
         resolveNote,
         removeNote,
         saveBatch,
-        saveRequirement,
-        removeRequirement,
-    } = useRequirementBoard(chat.id);
-    const { batches, reload: reloadBatches } = useRequirementBatches(chat.id);
+        saveWorkItem,
+        removeWorkItem,
+    } = useWorkItemBoard(chat.id);
+    const { batches, reload: reloadBatches } = useWorkItemBatches(chat.id);
     /**
      * 写操作之后立刻把批次也重拉一次（u36，2026-12-20）：以前验收/取消/修改要求完只 load() 了 board，
      * 卡片读的 batches 要等 5 秒轮询（后台还会被节流）才变 —— 点了验收半天没反应。
@@ -141,17 +141,17 @@ export function RequirementBoardView({
         return action;
     };
     // 源码只在切过去时才拉（常量开关：不轮询浪费 RPC）
-    const { view: textView, error: textError } = useRequirementText(chat.id, source);
+    const { view: textView, error: textError } = useWorkItemText(chat.id, source);
     // 「源码」面板分三段：存储（库里几行原样）/ 任务（work_tasks 那一行）/ 上下文（注入 system 的 YAML）
     const [sourceTab, setSourceTab] = React.useState<'storage' | 'task' | 'context'>('storage');
-    const [storage, setStorage] = React.useState<RequirementStorageView | null>(null);
+    const [storage, setStorage] = React.useState<WorkItemStorageView | null>(null);
     const [storageError, setStorageError] = React.useState<string | null>(null);
     const [storageRev, setStorageRev] = React.useState(0);
     const storageEnabled = source && sourceTab !== 'context';
     React.useEffect(() => {
         if (!storageEnabled) return;
         let alive = true;
-        void diy2.requirements
+        void diy2.workItems
             .storage(chat.id)
             .then((body) => {
                 if (!alive) return;
@@ -169,8 +169,8 @@ export function RequirementBoardView({
     useLedgerChange(chat.id, () => setStorageRev((n) => n + 1), storageEnabled);
     // 正文里的 `#41` 点一下就定位到这里（不改状态，只把 UI 指到那条）
     React.useEffect(() => {
-        return onLocateRequirement((requirementId) => {
-            const card = document.querySelector<HTMLElement>(`[data-requirement-id="${CSS.escape(requirementId)}"]`);
+        return onLocateWorkItem((workItemId) => {
+            const card = document.querySelector<HTMLElement>(`[data-workitem-id="${CSS.escape(workItemId)}"]`);
             if (card === null) return;
             card.scrollIntoView({ block: 'center', behavior: 'smooth' });
             card.classList.add('ring-2', 'ring-amber-400');
@@ -196,7 +196,7 @@ export function RequirementBoardView({
     }
 
     const loading = board === null;
-    const requirements = board?.rows ?? [];
+    const workItems = board?.rows ?? [];
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
 
     // 2026-12-20：状态按内容派生 —— 未关闭的批按「最近活动」（updatedAt）倒序排
@@ -216,10 +216,10 @@ export function RequirementBoardView({
         .filter((batch) => batch.status === 'closed')
         .slice()
         .sort((a, b) => (b.closedAt ?? b.createdAt) - (a.closedAt ?? a.createdAt));
-    // 没有任何批引用的 open 需求（迁移兜底）：不该有，但别把它们藏没
-    const claimed = new Set(batches.flatMap((batch) => batch.requirements));
-    const orphans = requirements.filter(
-        (requirement) => requirement.status !== 'closed' && !claimed.has(requirement.id),
+    // 没有任何批引用的 open WorkItem（迁移兜底）：不该有，但别把它们藏没
+    const claimed = new Set(batches.flatMap((batch) => batch.workItems));
+    const orphans = workItems.filter(
+        (workitem) => workitem.status !== 'closed' && !claimed.has(workitem.id),
     );
 
     return (
@@ -262,11 +262,11 @@ export function RequirementBoardView({
                                 </button>
                             </span>
                             {sourceTab === 'storage' ? (
-                                <span>库里 work_requirements / work_batches 原样（不补缺省、不做投影）</span>
+                                <span>库里 work_items / work_batches 原样（不补缺省、不做投影）</span>
                             ) : sourceTab === 'task' ? (
                                 <span>work_tasks 那一行（任务数据的原始行）</span>
                             ) : (
-                                <span>注入 system 的 vars.batches / requirements 原文</span>
+                                <span>注入 system 的 vars.batches / workItems 原文</span>
                             )}
                             {sourceTab === 'context' && textView !== null && (
                                 <span>
@@ -290,7 +290,7 @@ export function RequirementBoardView({
                                         // 时间字段展示成本地可读时间（2026-12-21 用户：不要裸数字）
                                         humanizeTimestamps({
                                             work_batches: storage.batches,
-                                            work_requirements: storage.requirements,
+                                            work_items: storage.workItems,
                                         }),
                                         null,
                                         2,
@@ -325,11 +325,11 @@ export function RequirementBoardView({
                     </div>
                 ) : loading ? (
                     <div className="p-3 text-xs text-muted-foreground">读取中…</div>
-                ) : batches.length === 0 && orphans.length === 0 && requirements.length === 0 ? (
+                ) : batches.length === 0 && orphans.length === 0 && workItems.length === 0 ? (
                     <div className="flex flex-col gap-2 p-3 text-xs text-muted-foreground">
                         <div className="font-medium text-foreground">还没有工作</div>
                         <p className="leading-relaxed">
-                            跟 agent 说一句「这件事要解决成什么样」，批次会长在这里：一批一张卡； 需求打勾由 AI
+                            跟 agent 说一句「这件事要解决成什么样」，批次会长在这里：一批一张卡； WorkItem打勾由 AI
                             完成，全部打勾后你点一下「验收」（人只写修改要求和验收）。
                         </p>
                     </div>
@@ -361,14 +361,14 @@ export function RequirementBoardView({
                                     key={batch.id}
                                     owner={chat.id}
                                     batch={batch}
-                                    requirements={requirements}
+                                    workItems={workItems}
                                     expanded={expanded}
-                                    onToggleRequirement={toggleExpanded}
-                                    editingRequirement={editingRequirement}
-                                    onEditRequirement={editRequirement}
-                                    onEndEdit={() => setEditingRequirement(null)}
-                                    onSaveRequirement={saveRequirement}
-                                    onRemoveRequirement={removeRequirement}
+                                    onToggleWorkItem={toggleExpanded}
+                                    editingWorkItem={editingWorkItem}
+                                    onEditWorkItem={editWorkItem}
+                                    onEndEdit={() => setEditingWorkItem(null)}
+                                    onSaveWorkItem={saveWorkItem}
+                                    onRemoveWorkItem={removeWorkItem}
                                     onAccept={() => void withReload(acceptBatch(batch.id))}
                                     onReject={(to, reason) => withReload(rejectBatch(batch.id, to, reason))}
                                     onAdvance={() => withReload(advanceBatch(batch.id))}
@@ -389,12 +389,12 @@ export function RequirementBoardView({
                                 <FoldHeader
                                     open={orphansOpen}
                                     onToggle={() => setOrphansOpen((prev) => !prev)}
-                                    title={`未入批需求 ${String(orphans.length)}`}
+                                    title={`未入批WorkItem ${String(orphans.length)}`}
                                 />
                                 {orphansOpen && (
                                     <div className="flex flex-col gap-1.5">
-                                        {orphans.map((requirement) => (
-                                            <OrphanRow key={requirement.id} requirement={requirement} />
+                                        {orphans.map((workitem) => (
+                                            <OrphanRow key={workitem.id} workitem={workitem} />
                                         ))}
                                     </div>
                                 )}
@@ -419,14 +419,14 @@ export function RequirementBoardView({
                                                 key={item.id}
                                                 owner={chat.id}
                                                 batch={item}
-                                                requirements={requirements}
+                                                workItems={workItems}
                                                 expanded={expanded}
-                                                onToggleRequirement={toggleExpanded}
-                                                editingRequirement={editingRequirement}
-                                                onEditRequirement={editRequirement}
-                                                onEndEdit={() => setEditingRequirement(null)}
-                                                onSaveRequirement={saveRequirement}
-                                                onRemoveRequirement={removeRequirement}
+                                                onToggleWorkItem={toggleExpanded}
+                                                editingWorkItem={editingWorkItem}
+                                                onEditWorkItem={editWorkItem}
+                                                onEndEdit={() => setEditingWorkItem(null)}
+                                                onSaveWorkItem={saveWorkItem}
+                                                onRemoveWorkItem={removeWorkItem}
                                                 onAccept={() => void withReload(acceptBatch(item.id))}
                                                 onReject={(to, reason) => withReload(rejectBatch(item.id, to, reason))}
                                                 onAdvance={() => withReload(advanceBatch(item.id))}

@@ -38,7 +38,7 @@ import type { ApiHelpItem } from '@diy-agent/code-runtime';
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
 import { OUTPUT_CONVENTIONS, type SelfValue, type ToolsHint } from '@diy-agent/agent';
-import { batchesContextValue, requirementsSummaryValue, type RequirementsContextSource } from '@diy-agent/work';
+import { batchesContextValue, workItemsSummaryValue, type WorkItemsContextSource } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
 import { docsMountsProvider } from './docs-mounts';
 
@@ -81,13 +81,13 @@ export interface ChatContextOptions {
     readonly mounts?: MountLayer;
     /** 任务日志（append-only）：由宿主给取数函数；不传 = 不投 journal 节 */
     readonly journal?: () => readonly JournalEntry[];
-    /** 任务的需求与批次（`requirements` + `batches` 两节的事实源）：宿主给取数函数；不传 = 不投这两节 */
-    readonly requirements?: () => RequirementsContextSource;
+    /** 任务的WorkItem与批次（`workItems` + `batches` 两节的事实源）：宿主给取数函数；不传 = 不投这两节 */
+    readonly workItems?: () => WorkItemsContextSource;
     /**
-     * 账本节里那一行提醒（`requirements-remind.ts` 的 B 档）：**每轮现算** ——
+     * 账本节里那一行提醒（`workItems-remind.ts` 的 B 档）：**每轮现算** ——
      * 「账本空 / 上一轮有人发言」这类状态只有宿主知道。不传 = 不出 hint。
      */
-    readonly requirementsHint?: () => string | undefined;
+    readonly workItemsHint?: () => string | undefined;
     /**
      * 身份（人物名 + 行为指令）：**现取**（改 persona 要能进增量）—— 进 `vars.identity`。
      * 2026-12-16 u28：原来这节在 system 顶层 `identity` / `persona`（u33），用户裁定搬回
@@ -168,17 +168,17 @@ function journalProvider(get?: () => readonly JournalEntry[]): ContextProvider {
 }
 
 /**
- * 任务的需求账本树。**全量注入**（2026-11-24 用户裁：先简单走）——
+ * 任务的WorkItem账本树。**全量注入**（2026-11-24 用户裁：先简单走）——
  * 于是「现在能做哪几条」不需要多一次工具调用。
  *
- * 值的算法在 `requirementsContextValue()`（`requirements.ts`）：界面「目标」视图的源码形态调同一个函数，
+ * 值的算法在 `workItemsContextValue()`（`workItems.ts`）：界面「目标」视图的源码形态调同一个函数，
  * 所以「模型读到的」和「人看到的」不可能分叉。这里只负责挂 key。
  */
 /**
  * `vars.batches`（2026-12-16 u21）：未完成批次（prep / active）以 map 形态给（key = 批号）。
- * 每个批是一个动态单元（`chatRequirementsOf` 里按 key 展开）—— 改哪一批只发哪一条增量。
+ * 每个批是一个动态单元（`chatWorkItemsOf` 里按 key 展开）—— 改哪一批只发哪一条增量。
  */
-function batchesProvider(get?: () => RequirementsContextSource): ContextProvider {
+function batchesProvider(get?: () => WorkItemsContextSource): ContextProvider {
     return {
         key: 'batches',
         provide: () => {
@@ -190,18 +190,18 @@ function batchesProvider(get?: () => RequirementsContextSource): ContextProvider
 }
 
 /**
- * `vars.requirements`（2026-12-16 收小）：只剩 count 汇总 + 提醒 hint；全量需求在 `batches` 里。
+ * `vars.workItems`（2026-12-16 收小）：只剩 count 汇总 + 提醒 hint；全量WorkItem在 `batches` 里。
  */
-function requirementsSummaryProvider(
-    get?: () => RequirementsContextSource,
+function workItemsSummaryProvider(
+    get?: () => WorkItemsContextSource,
     hint?: () => string | undefined,
 ): ContextProvider {
     return {
-        key: 'requirements',
+        key: 'workItems',
         provide: () => {
             const src = get?.();
             if (src === undefined) return undefined;
-            return requirementsSummaryValue(src, hint?.());
+            return workItemsSummaryValue(src, hint?.());
         },
     };
 }
@@ -404,7 +404,7 @@ function identityProvider(identity: ChatContextOptions['identity']): ContextProv
  * 三处注入之一：① 这里；② `apiHelp('history')`（api.ts 域/方法说明）；③ 压缩自查 / 折叠 note 一句。
  */
 const HISTORY_GUIDE = [
-    '① 当前需求 / 已确认决策 / 账本 / 产物索引优先于翻旧聊天；',
+    '① 当前WorkItem / 已确认决策 / 账本 / 产物索引优先于翻旧聊天；',
     '② 先判问题类型选数据域，不机械走层级；',
     '③ 不要一次性拉全部历史；',
     "④ 找回老历史先 api.history.timeline({ id: '<房间 id>' })（tier1 主时间线 + tier2 更早的 user 发言，带预算；工具/思考折成 steps-index）；要发给模型的原文用 api.history.messages({ id, turns })；更早的：overview 看目录 → search 定位（拿 ref）→ get 原文 → related 追关联；",
@@ -437,7 +437,7 @@ function toolsProvider(get?: () => ToolsHint | undefined): ContextProvider {
     return {
         key: 'tools',
         help: {
-            desc: '工具用法说明（主题 → 一段）：只放工具描述里没有的东西（requirements 提醒 / jobs 取舍 / a2ui / 无视觉模型）',
+            desc: '工具用法说明（主题 → 一段）：只放工具描述里没有的东西（workItems 提醒 / jobs 取舍 / a2ui / 无视觉模型）',
             type: 'object',
         },
         provide: () => {
@@ -533,8 +533,8 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         chatProvider(opts),
         dirsProvider(opts),
         journalProvider(opts.journal),
-        batchesProvider(opts.requirements),
-        requirementsSummaryProvider(opts.requirements, opts.requirementsHint),
+        batchesProvider(opts.workItems),
+        workItemsSummaryProvider(opts.workItems, opts.workItemsHint),
         selfProvider(opts.self),
         taskProvider(opts.spec, opts.cwd, opts.taskExtensions),
         contextProvider(opts.systemNote),
@@ -558,7 +558,7 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
  */
 const MAP_SECTIONS = ['agent_md_chain', 'skills', 'docs', 'api', 'batches', 'mounts'] as const;
 
-function chatRequirementsOf(nodes: Record<string, unknown>): ContextPath[] {
+function chatWorkItemsOf(nodes: Record<string, unknown>): ContextPath[] {
     const dynamic = new Set<string>(MAP_SECTIONS);
     const out = Object.keys(nodes).filter((key) => !dynamic.has(key));
     for (const section of MAP_SECTIONS) {
@@ -578,7 +578,7 @@ export function createChatContext(opts: ChatContextOptions): ContextSession {
     return createContextSession({
         providers: chatProviders(opts),
         schema: AssembleGlobalsSchema,
-        units: chatRequirementsOf,
+        units: chatWorkItemsOf,
         presentation: DEFAULT_PRESENTATION_STRATEGY,
         ...(opts.toolsHint === undefined ? {} : { toolsHint: opts.toolsHint }),
         ...(opts.systemNote === undefined ? {} : { systemNote: opts.systemNote }),

@@ -13,7 +13,7 @@ import { ChannelClientBinding } from '@diy-agent/rpc';
 import { WsTransport, connectWs } from '@diy-agent/rpc/ws/browser';
 import { StreamHub } from '@diy-agent/chat-transport-rpc';
 import { openStore } from '@diy-agent/entity-runtime';
-import type { RequirementBoard } from '@diy-agent/work';
+import type { WorkItemBoard } from '@diy-agent/work';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -213,12 +213,12 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it('requirements.list：只读 board 的推导在服务端（空图也是同一形状）', async () => {
+    it('workItems.list：只读 board 的推导在服务端（空图也是同一形状）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             // 空树不能是 undefined / 404：界面直接画 `rows`，拿不到就会白屏
-            const empty = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+            const empty = await binding.invoke<unknown, WorkItemBoard>('diy2.workItems.list', {
                 input: { id: 'task:t-001' },
             });
             expect(empty.rows).toEqual([]);
@@ -229,15 +229,15 @@ describe('/rpc 房间事件流', () => {
             let first = '';
             let second = '';
             try {
-                first = seed.saveRequirement({ taskId: 'task:t-001', requirement: '一条需求', status: 'open' }).id;
-                second = seed.saveRequirement({ taskId: 'task:t-001', requirement: '另一条', status: 'closed' }).id;
+                first = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '一条WorkItem', status: 'open' }).id;
+                second = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '另一条', status: 'closed' }).id;
             } finally {
                 seed.db.close();
             }
 
-            // 服务端算的是 requirementBoard（与 agent 工具 / 上下文注入同一份纯函数）：
+            // 服务端算的是 workItemBoard（与 agent 工具 / 上下文注入同一份纯函数）：
             // 这里只验「存进库 → RPC 回来」的这条链真的通，且 ready / done 划分对
-            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+            const board = await binding.invoke<unknown, WorkItemBoard>('diy2.workItems.list', {
                 input: { id: 'task:t-001' },
             });
             // 2026-12-09 一级账本：一行一条，没有 depth / group，也没有「母项不进 ready」
@@ -246,11 +246,11 @@ describe('/rpc 房间事件流', () => {
             expect(board.ready).toEqual([first]);
 
             // 人自己关闭（关闭权在人）：不查验收，关掉未完成的就是取消
-            const closedByHuman = await binding.invoke<unknown, { status: string }>('diy2.requirements.close', {
-                input: { id: 'task:t-001', requirementId: first },
+            const closedByHuman = await binding.invoke<unknown, { status: string }>('diy2.workItems.close', {
+                input: { id: 'task:t-001', workItemId: first },
             });
             expect(closedByHuman.status).toBe('closed');
-            const afterClose = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+            const afterClose = await binding.invoke<unknown, WorkItemBoard>('diy2.workItems.list', {
                 input: { id: 'task:t-001' },
             });
             expect(afterClose.closed).toContain(first);
@@ -258,30 +258,30 @@ describe('/rpc 房间事件流', () => {
             // 完成（2026-12-10）：人点一次就收口；todo 不再需要人逐条勾
             const seed2 = openStore(join(home, 'diy2.db'));
             try {
-                const requirement = seed2.requirementOf('task:t-001', first)!;
-                void requirement;
+                const workitem = seed2.workItemOf('task:t-001', first)!;
+                void workitem;
             } finally {
                 seed2.db.close();
             }
             // 2026-12-10 之后「完成」不再回 done（逐条勾没了，只有 ok + status）
-            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy2.requirements.accept', {
-                input: { id: 'task:t-001', requirementId: first, actor: { kind: 'human' } },
+            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy2.workItems.accept', {
+                input: { id: 'task:t-001', workItemId: first, actor: { kind: 'human' } },
             });
             expect(accepted).toMatchObject({ ok: true, status: 'closed' });
 
             // 也能重开
-            await binding.invoke('diy2.requirements.close', { input: { id: 'task:t-001', requirementId: first, closed: false } });
-            const afterReopen = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+            await binding.invoke('diy2.workItems.close', { input: { id: 'task:t-001', workItemId: first, closed: false } });
+            const afterReopen = await binding.invoke<unknown, WorkItemBoard>('diy2.workItems.list', {
                 input: { id: 'task:t-001' },
             });
             expect(afterReopen.ready).toContain(first);
 
-            // 人删掉一条需求（真删：从账本里消失）
-            const removed = await binding.invoke<unknown, { ok: boolean }>('diy2.requirements.remove', {
-                input: { id: 'task:t-001', requirementId: second },
+            // 人删掉一条WorkItem（真删：从账本里消失）
+            const removed = await binding.invoke<unknown, { ok: boolean }>('diy2.workItems.remove', {
+                input: { id: 'task:t-001', workItemId: second },
             });
             expect(removed.ok).toBe(true);
-            const afterRemove = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+            const afterRemove = await binding.invoke<unknown, WorkItemBoard>('diy2.workItems.list', {
                 input: { id: 'task:t-001' },
             });
             expect(afterRemove.rows.map((row) => row.id)).not.toContain(second);
@@ -296,10 +296,10 @@ describe('/rpc 房间事件流', () => {
                     .itemsOf('task:t-001', 0)
                     .map((item) => item.notify)
                     .filter((notify): notify is NonNullable<typeof notify> => notify !== undefined);
-                expect(notices.some((n) => (n.text ?? '').includes('取消（关闭）需求') && (n.text ?? '').includes('一条需求'))).toBe(true);
-                expect(notices.some((n) => (n.text ?? '').includes('验收通过') && (n.text ?? '').includes('一条需求'))).toBe(true);
-                expect(notices.some((n) => (n.text ?? '').includes('重开了需求') && (n.text ?? '').includes('一条需求'))).toBe(true);
-                expect(notices.some((n) => (n.text ?? '').includes('删掉了需求') && (n.text ?? '').includes('另一条'))).toBe(true);
+                expect(notices.some((n) => (n.text ?? '').includes('取消（关闭）WorkItem') && (n.text ?? '').includes('一条WorkItem'))).toBe(true);
+                expect(notices.some((n) => (n.text ?? '').includes('验收通过') && (n.text ?? '').includes('一条WorkItem'))).toBe(true);
+                expect(notices.some((n) => (n.text ?? '').includes('重开了WorkItem') && (n.text ?? '').includes('一条WorkItem'))).toBe(true);
+                expect(notices.some((n) => (n.text ?? '').includes('删掉了WorkItem') && (n.text ?? '').includes('另一条'))).toBe(true);
                 expect(notices.every((n) => typeof n.kind === 'string' && n.kind !== '')).toBe(true);
             } finally {
                 seen.db.close();
@@ -309,36 +309,36 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it('批次（2026-12-16）：batches.upsert 开 active 批 → 需求全 done 才能验收 · 踢出移走不关', async () => {
+    it('批次（2026-12-16）：batches.upsert 开 active 批 → WorkItem全 done 才能验收 · 踢出移走不关', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             const seed = openStore(join(home, 'diy2.db'));
             const id = { a1: '', a2: '', a3: '' };
             try {
-                id.a1 = seed.saveRequirement({ taskId: 'task:t-001', requirement: '批内·甲', status: 'open' }).id;
-                id.a2 = seed.saveRequirement({ taskId: 'task:t-001', requirement: '批内·乙', status: 'open' }).id;
-                id.a3 = seed.saveRequirement({ taskId: 'task:t-001', requirement: '池子里·丙', status: 'open' }).id;
+                id.a1 = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '批内·甲', status: 'open' }).id;
+                id.a2 = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '批内·乙', status: 'open' }).id;
+                id.a3 = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '池子里·丙', status: 'open' }).id;
             } finally {
                 seed.db.close();
             }
 
-            // 开批（batches.upsert）：两条（有序）+ plan / todos；状态按内容派生（有 open 需求 → in_progress）
-            const opened = await binding.invoke<unknown, { batch: { id: string; status: string; requirements: string[] } }>(
+            // 开批（batches.upsert）：两条（有序）+ plan / todos；状态按内容派生（有 open WorkItem → in_progress）
+            const opened = await binding.invoke<unknown, { batch: { id: string; status: string; workItems: string[] } }>(
                 'diy2.batches.upsert',
                 {
                     input: {
                         id: 'task:t-001',
                         title: '表格重做',
-                        requirements: [id.a2, id.a1],
+                        workItems: [id.a2, id.a1],
                         plan: '改 TraceLedger.tsx',
                         todos: [{ text: '列做完' }],
-                        git: [{ worktree: '/tmp/wt', branch: 'requirement-batch' }],
+                        git: [{ worktree: '/tmp/wt', branch: 'workitem-batch' }],
                     },
                 },
             );
             expect(opened.batch.id).toBe('1');
-            expect(opened.batch.requirements).toEqual([id.a2, id.a1]);
+            expect(opened.batch.workItems).toEqual([id.a2, id.a1]);
             expect(opened.batch.status).toBe('in_progress');
 
             // 批 24：批次类型退役（批上不再有 type）；未启用工作的任务 → flowView.flow = null（不挡验收）
@@ -348,30 +348,30 @@ describe('/rpc 房间事件流', () => {
             // 2026-12-20：不再有唯一 active —— 第二批照样能开，多条批可同时进行中
             const second = await binding.invoke<unknown, { batch: { id: string; status: string } }>(
                 'diy2.batches.upsert',
-                { input: { id: 'task:t-001', title: '第二批', requirements: [id.a3] } },
+                { input: { id: 'task:t-001', title: '第二批', workItems: [id.a3] } },
             );
             expect(second.batch.id).toBe('2');
             expect(second.batch.status).toBe('in_progress');
 
-            // 踢出（整列替换 requirements）：那条从批里移走，不关
-            const kicked = await binding.invoke<unknown, { batch: { requirements: string[] } }>(
+            // 踢出（整列替换 workItems）：那条从批里移走，不关
+            const kicked = await binding.invoke<unknown, { batch: { workItems: string[] } }>(
                 'diy2.batches.upsert',
-                { input: { id: 'task:t-001', batch: '1', requirements: [id.a1] } },
+                { input: { id: 'task:t-001', batch: '1', workItems: [id.a1] } },
             );
-            expect(kicked.batch.requirements).toEqual([id.a1]);
+            expect(kicked.batch.workItems).toEqual([id.a1]);
 
-            // 需求还是 open → 验收被拒
+            // WorkItem还是 open → 验收被拒
             await expect(
                 binding.invoke('diy2.batches.accept', {
                     input: { id: 'task:t-001', batch: '1', actor: { kind: 'human' } },
                 }),
             ).rejects.toThrow(/没标完成/);
 
-            // bot 把需求标 done（工具那条路；这里直接改库模拟）→ 人点验收
+            // bot 把WorkItem标 done（工具那条路；这里直接改库模拟）→ 人点验收
             const seed2 = openStore(join(home, 'diy2.db'));
             try {
-                const requirement = seed2.requirementOf('task:t-001', id.a1)!;
-                seed2.saveRequirement({ taskId: 'task:t-001', id: id.a1, requirement: requirement.requirement, status: 'done' });
+                const workitem = seed2.workItemOf('task:t-001', id.a1)!;
+                seed2.saveWorkItem({ taskId: 'task:t-001', id: id.a1, workitem: workitem.workitem, status: 'done' });
             } finally {
                 seed2.db.close();
             }
@@ -382,7 +382,7 @@ describe('/rpc 房间事件流', () => {
             expect(accepted.closed).toEqual([id.a1]);
             expect(accepted.batch.status).toBe('closed');
 
-            const board = await binding.invoke<unknown, RequirementBoard & { batch?: unknown }>('diy2.requirements.list', {
+            const board = await binding.invoke<unknown, WorkItemBoard & { batch?: unknown }>('diy2.workItems.list', {
                 input: { id: 'task:t-001' },
             });
             const byId = new Map(board.rows.map((row) => [row.id, row]));
@@ -400,14 +400,14 @@ describe('/rpc 房间事件流', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             const seed = openStore(join(home, 'diy2.db'));
-            let requirementId = '';
+            let workItemId = '';
             try {
-                requirementId = seed.saveRequirement({ taskId: 'task:t-001', requirement: '批内·甲', status: 'open' }).id;
+                workItemId = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '批内·甲', status: 'open' }).id;
             } finally {
                 seed.db.close();
             }
             await binding.invoke('diy2.batches.upsert', {
-                input: { id: 'task:t-001', title: '这批', requirements: [requirementId] },
+                input: { id: 'task:t-001', title: '这批', workItems: [workItemId] },
             });
 
             // ① 人写一条修改要求（RPC：写库、回批次）
@@ -428,7 +428,7 @@ describe('/rpc 房间事件流', () => {
             const seed2 = openStore(join(home, 'diy2.db'));
             try {
                 seed2.replyBatchNote('task:t-001', 'n1', '改成 export.csv', '1');
-                seed2.saveRequirement({ taskId: 'task:t-001', id: requirementId, requirement: '批内·甲', status: 'done' });
+                seed2.saveWorkItem({ taskId: 'task:t-001', id: workItemId, workitem: '批内·甲', status: 'done' });
             } finally {
                 seed2.db.close();
             }
@@ -449,11 +449,11 @@ describe('/rpc 房间事件流', () => {
             );
             expect(removed.batch.notes?.some((note) => note.id === 'n2')).toBe(false);
 
-            // ④ 收掉之后：修改要求清空 + 需求全 done ⇒ 验收通过
+            // ④ 收掉之后：修改要求清空 + WorkItem全 done ⇒ 验收通过
             const accepted = await binding.invoke<unknown, { closed: string[] }>('diy2.batches.accept', {
                 input: { id: 'task:t-001', batch: '1', actor: { kind: 'human' } },
             });
-            expect(accepted.closed).toEqual([requirementId]);
+            expect(accepted.closed).toEqual([workItemId]);
         } finally {
             transport.close();
         }
@@ -553,7 +553,7 @@ describe('委派子任务（tasks.spawn · 生命期随父 · 子不能 pin）',
                 input: {
                     parentId: 'task:t-001',
                     title: '子任务：核对账本',
-                    requirements: ['列出账本条目'],
+                    workItems: ['列出账本条目'],
                     plan: '只读核对，不改数据',
                 },
             });
@@ -563,7 +563,7 @@ describe('委派子任务（tasks.spawn · 生命期随父 · 子不能 pin）',
             expect(spawned.batch).toBeNull();
             expect(spawned.task.flowId ?? null).toBeNull();
 
-            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+            const board = await binding.invoke<unknown, WorkItemBoard>('diy2.workItems.list', {
                 input: { id: childId },
             });
             expect(board.rows).toEqual([]);
@@ -628,32 +628,32 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
         return created.id;
     }
 
-    /** 给子任务落一条需求 + 一个批（closed=true = 需求 done + 批已收，账本收口） */
+    /** 给子任务落一条WorkItem + 一个批（closed=true = WorkItem done + 批已收，账本收口） */
     async function giveChildLedger(
         binding: ChannelClientBinding,
         childId: string,
         options: { closed: boolean },
     ): Promise<string> {
         const seed = openStore(join(home, 'diy2.db'));
-        let requirementId = '';
+        let workItemId = '';
         try {
-            requirementId = seed.saveRequirement({
+            workItemId = seed.saveWorkItem({
                 taskId: childId,
-                requirement: '交付子产物',
+                workitem: '交付子产物',
                 status: options.closed ? 'done' : 'open',
             }).id;
         } finally {
             seed.db.close();
         }
         await binding.invoke('diy2.batches.upsert', {
-            input: { id: childId, title: '派活批', requirements: [requirementId] },
+            input: { id: childId, title: '派活批', workItems: [workItemId] },
         });
         if (options.closed) {
             await binding.invoke('diy2.batches.accept', {
                 input: { id: childId, batch: '1', actor: { kind: 'human' } },
             });
         }
-        return requirementId;
+        return workItemId;
     }
 
     it('子任务 open / close 是基本状态：没完成也能随时关、随时开；关不碰父；父→子级联不变', async () => {
@@ -663,7 +663,7 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
             const listChats = () =>
                 binding.invoke<unknown, Array<Record<string, unknown>>>('diy2.chat.list', { input: {} });
             const childId = await createLegacyChild(binding, 'task:t-001', '随时可开关的旧派活子任务');
-            // 还有未结需求 + 未收批（没「完成」）也照关（不设闸门）
+            // 还有未结WorkItem + 未收批（没「完成」）也照关（不设闸门）
             await giveChildLedger(binding, childId, { closed: false });
             await binding.invoke('diy2.tasks.update', { input: { id: childId, status: 'closed' } });
             const closed = (await listChats()).find((row) => row['id'] === childId);
@@ -696,7 +696,7 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
             const listChats = () =>
                 binding.invoke<unknown, Array<Record<string, unknown>>>('diy2.chat.list', { input: {} });
             const spawned = await binding.invoke<unknown, { task: { id: string } }>('diy2.tasks.spawn', {
-                input: { parentId: 'task:t-001', title: '进行中的委派子任务', requirements: ['做一件事'] },
+                input: { parentId: 'task:t-001', title: '进行中的委派子任务', workItems: ['做一件事'] },
             });
             await binding.invoke('diy2.tasks.update', { input: { id: spawned.task.id, status: 'closed' } });
             expect((await listChats()).find((row) => row['id'] === spawned.task.id)?.['status']).toBe('closed');
@@ -729,7 +729,7 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
             expect(swept.closed).toEqual([doneId]);
             expect(swept.alreadyClosed).toEqual(expect.arrayContaining([alreadyId]));
             expect(swept.skipped).toEqual([
-                expect.objectContaining({ id: pendingId, reason: expect.stringMatching(/未结需求/) }),
+                expect.objectContaining({ id: pendingId, reason: expect.stringMatching(/未结WorkItem/) }),
             ]);
 
             // 再跑一次：幂等（没有新关的，已关的都进 alreadyClosed）
@@ -746,7 +746,7 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
             expect(limited.closed).toEqual([]);
             expect(limited.skipped).toEqual(
                 expect.arrayContaining([
-                    expect.objectContaining({ id: pendingId, reason: expect.stringMatching(/未结需求/) }),
+                    expect.objectContaining({ id: pendingId, reason: expect.stringMatching(/未结WorkItem/) }),
                     expect.objectContaining({ id: 'task:t-001' }),
                 ]),
             );
@@ -772,7 +772,7 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
                     id: string;
                     parentTaskId: string;
                     parentBatchId: string | null;
-                    parentRequirementId: string | null;
+                    parentWorkItemId: string | null;
                     childTaskId: string | null;
                     childBatchId: string | null;
                     requestId: string;
@@ -784,10 +784,10 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
             const input = {
                 parentTaskId: 'task:t-001',
                 parentBatchId: 'batch-x',
-                parentRequirementId: 'u1',
+                parentWorkItemId: 'u1',
                 requestId: 'rpc-idem-1',
                 title: '幂等派活子任务',
-                plan: '轻量委派：不传 requirements 也不建子批',
+                plan: '轻量委派：不传 workItems 也不建子批',
                 prompt: '做这件事',
                 autoStart: false,
             };
@@ -797,7 +797,7 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
             expect(first.delegation).toMatchObject({
                 parentTaskId: 'task:t-001',
                 parentBatchId: 'batch-x',
-                parentRequirementId: 'u1',
+                parentWorkItemId: 'u1',
                 requestId: 'rpc-idem-1',
                 status: 'active',
             });
@@ -818,8 +818,8 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
             expect(list.delegations).toHaveLength(1);
             expect(list.delegations[0]?.childTaskId).toBe(first.task.id);
 
-            // 轻量委派：子账本没有派活批 / 子需求；delegates 边投影到 chat.list（侧栏归弄）
-            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+            // 轻量委派：子账本没有派活批 / 子WorkItem；delegates 边投影到 chat.list（侧栏归弄）
+            const board = await binding.invoke<unknown, WorkItemBoard>('diy2.workItems.list', {
                 input: { id: first.task.id },
             });
             expect(board.rows).toEqual([]);
@@ -894,7 +894,7 @@ describe('任务级工作流（tasks.update flowId）', () => {
             // 2026-12-25 用户裁：spawn 的子任务**不再继承**父任务 flowId（子默认无流无批）
             const spawned = await binding.invoke<unknown, { task: { id: string; flowId?: string | null } }>(
                 'diy2.tasks.spawn',
-                { input: { parentId: 'task:t-001', title: '子任务：不继承工作流', requirements: ['子需求'] } },
+                { input: { parentId: 'task:t-001', title: '子任务：不继承工作流', workItems: ['子WorkItem'] } },
             );
             expect(spawned.task.flowId ?? null).toBeNull();
 
@@ -934,13 +934,13 @@ describe('任务级工作流（tasks.update flowId）', () => {
                 { id: 'merge', title: '合入' },
             ];
             await binding.invoke('diy2.flows.saveFlow', {
-                input: { id: 'dev', name: '需求开发', steps: [...baseSteps, { id: 'extra', title: '附加' }] },
+                input: { id: 'dev', name: 'WorkItem开发', steps: [...baseSteps, { id: 'extra', title: '附加' }] },
             });
             expect(await currentOf()).toBe('dev');
 
             // 把当前阶段 dev 删掉 → 待评估
             await binding.invoke('diy2.flows.saveFlow', {
-                input: { id: 'dev', name: '需求开发', steps: baseSteps.slice(1) },
+                input: { id: 'dev', name: 'WorkItem开发', steps: baseSteps.slice(1) },
             });
             expect(await currentOf()).toBe('__assess__');
         } finally {
@@ -959,7 +959,7 @@ describe('任务级工作流（tasks.update flowId）', () => {
             await binding.invoke('diy2.flows.saveFlow', {
                 input: {
                     id: 'dev',
-                    name: '需求开发',
+                    name: 'WorkItem开发',
                     steps: [
                         { id: 'verify', title: '自审' },
                         { id: 'pr', title: 'PR' },
@@ -1270,20 +1270,20 @@ describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手�
                 actions: Array<{ state: string; taskId: string; batchId: string }>;
                 notified: unknown[];
             }
-            // 种一条 done 需求 + 开批（task:t-001 未启用工作流 → flow 闸不挡）
+            // 种一条 done WorkItem + 开批（task:t-001 未启用工作流 → flow 闸不挡）
             const seed = openStore(join(home, 'diy2.db'));
-            let requirementId = '';
+            let workItemId = '';
             try {
-                requirementId = seed.saveRequirement({
+                workItemId = seed.saveWorkItem({
                     taskId: 'task:t-001',
-                    requirement: '要收的活',
+                    workitem: '要收的活',
                     status: 'done',
                 }).id;
             } finally {
                 seed.db.close();
             }
             const opened = await binding.invoke<unknown, { batch: { id: string } }>('diy2.batches.upsert', {
-                input: { id: 'task:t-001', title: 'flow-loop 自动挡测试', requirements: [requirementId] },
+                input: { id: 'task:t-001', title: 'flow-loop 自动挡测试', workItems: [workItemId] },
             });
 
             // 默认只读：扫到 awaiting-accept，但没有任何动作 / 通知，批仍开着
@@ -1315,10 +1315,10 @@ describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手�
                 input: { id: 'task:t-001', batch: opened.batch.id },
             });
             expect(after.batch.status).toBe('closed');
-            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+            const board = await binding.invoke<unknown, WorkItemBoard>('diy2.workItems.list', {
                 input: { id: 'task:t-001' },
             });
-            expect(board.rows.find((row) => row.id === requirementId)?.status).toBe('closed');
+            expect(board.rows.find((row) => row.id === workItemId)?.status).toBe('closed');
 
             // 状态 RPC 看得见最近动作
             const status = await binding.invoke<
@@ -1342,7 +1342,7 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
                 id: string;
                 parentTaskId: string;
                 parentBatchId: string | null;
-                parentRequirementId: string | null;
+                parentWorkItemId: string | null;
                 childTaskId: string | null;
                 childBatchId: string | null;
                 requestId: string;
@@ -1412,41 +1412,41 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
                 }
             };
 
-            // ① 父任务 + 父批 + 两条父需求（ST-3 / ST-4）
+            // ① 父任务 + 父批 + 两条父WorkItem（ST-3 / ST-4）
             const seed = openStore(join(home, 'diy2.db'));
             let req3 = '';
             let req4 = '';
             try {
-                req3 = seed.saveRequirement({
+                req3 = seed.saveWorkItem({
                     taskId: parentTaskId,
-                    requirement: 'ST-3 行级 provenance（父需求：父复核后仍由父 bot 自己标 done）',
+                    workitem: 'ST-3 行级 provenance（父WorkItem：父复核后仍由父 bot 自己标 done）',
                     status: 'open',
                 }).id;
-                req4 = seed.saveRequirement({
+                req4 = seed.saveWorkItem({
                     taskId: parentTaskId,
-                    requirement: 'ST-4 TS 读取选择 API（父需求）',
+                    workitem: 'ST-4 TS 读取选择 API（父WorkItem）',
                     status: 'open',
                 }).id;
             } finally {
                 seed.db.close();
             }
             const savedBatch = await binding.invoke<unknown, { batch: { id: string } }>('diy2.batches.upsert', {
-                input: { id: parentTaskId, title: 'quant #143 父批（P1 wave2）', requirements: [req3, req4] },
+                input: { id: parentTaskId, title: 'quant #143 父批（P1 wave2）', workItems: [req3, req4] },
             });
             const parentBatchId = savedBatch.batch.id;
 
-            // ② 一次幂等 delegate 启动两个子（各绑一条父需求）；重复 requestId 不重复建
+            // ② 一次幂等 delegate 启动两个子（各绑一条父WorkItem）；重复 requestId 不重复建
             const base = { parentTaskId, parentBatchId, autoStart: false };
             const st3Input = {
                 ...base,
-                parentRequirementId: req3,
+                parentWorkItemId: req3,
                 requestId: 'quant-P1-ST3-v1',
                 title: 'ST-3 行级 provenance 与 PEG 多输入',
                 plan: '交 PR 后等父复核再合入',
             };
             const st4Input = {
                 ...base,
-                parentRequirementId: req4,
+                parentWorkItemId: req4,
                 requestId: 'quant-P1-ST4-v1',
                 title: 'ST-4 TS 读取选择 API',
                 plan: '单独工作树和分支',
@@ -1458,11 +1458,11 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
             expect(st3.delegation).toMatchObject({
                 parentTaskId,
                 parentBatchId,
-                parentRequirementId: req3,
+                parentWorkItemId: req3,
                 attempt: 1,
                 status: 'active',
             });
-            expect(st4.delegation).toMatchObject({ parentBatchId, parentRequirementId: req4, attempt: 1, status: 'active' });
+            expect(st4.delegation).toMatchObject({ parentBatchId, parentWorkItemId: req4, attempt: 1, status: 'active' });
             expect(st3.delegation.id).not.toBe(st4.delegation.id);
             expect(st3.task.id).not.toBe(st4.task.id);
             const d3 = st3.delegation.id;
@@ -1478,7 +1478,7 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
                 input: { id: child3 },
             });
             expect(child3Batches.batches).toEqual([]);
-            const child3Board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+            const child3Board = await binding.invoke<unknown, WorkItemBoard>('diy2.workItems.list', {
                 input: { id: child3 },
             });
             expect(child3Board.rows).toEqual([]);
@@ -1702,8 +1702,8 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
                 }),
             ).rejects.toThrow(/已由父任务回收/);
 
-            // 父需求仍 open：父复核 / 父回收不自动改父需求状态（done 由父 bot 自己 requirement_upsert，验收归人）
-            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+            // 父WorkItem仍 open：父复核 / 父回收不自动改父WorkItem状态（done 由父 bot 自己 workitem_upsert，验收归人）
+            const board = await binding.invoke<unknown, WorkItemBoard>('diy2.workItems.list', {
                 input: { id: parentTaskId },
             });
             expect(board.rows.find((row) => row.id === req3)?.status).toBe('open');
@@ -1742,22 +1742,22 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
     });
 });
 
-describe('委派场景补测（parentRequirementId 产物归属 + 幂等往返）', () => {
-    it('父需求绑定：parentRequirementId 落委派行；父需求能挂产物（requirements.artifacts 按需求筛得到）', async () => {
+describe('委派场景补测（parentWorkItemId 产物归属 + 幂等往返）', () => {
+    it('父WorkItem绑定：parentWorkItemId 落委派行；父WorkItem能挂产物（workItems.artifacts 按WorkItem筛得到）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             interface Delegated {
-                delegation: { id: string; parentRequirementId: string | null };
+                delegation: { id: string; parentWorkItemId: string | null };
                 task: { id: string };
             }
             const parentTaskId = 'task:t-001';
             const seed = openStore(join(home, 'diy2.db'));
             let reqId = '';
             try {
-                reqId = seed.saveRequirement({
+                reqId = seed.saveWorkItem({
                     taskId: parentTaskId,
-                    requirement: '父需求（委派产物归属）',
+                    workitem: '父WorkItem（委派产物归属）',
                     status: 'open',
                 }).id;
             } finally {
@@ -1766,39 +1766,39 @@ describe('委派场景补测（parentRequirementId 产物归属 + 幂等往返�
             const delegated = await binding.invoke<unknown, Delegated>('diy2.delegation.delegate', {
                 input: {
                     parentTaskId,
-                    parentRequirementId: reqId,
+                    parentWorkItemId: reqId,
                     requestId: 'req-parent-artifact-1',
-                    title: '子任务（产物挂父需求）',
+                    title: '子任务（产物挂父WorkItem）',
                     autoStart: false,
                 },
             });
-            expect(delegated.delegation.parentRequirementId).toBe(reqId);
+            expect(delegated.delegation.parentWorkItemId).toBe(reqId);
 
-            // 存储层（work_artifact 工具走的就是这一步）：把子任务交付物显式挂到父需求上
+            // 存储层（work_artifact 工具走的就是这一步）：把子任务交付物显式挂到父WorkItem上
             const seed2 = openStore(join(home, 'diy2.db'));
             try {
                 const row = seed2.attachArtifact(parentTaskId, {
                     url: 'https://example.test/pr/1',
                     kind: 'evidence',
                     title: '子任务交付 PR',
-                    requirementId: reqId,
+                    workItemId: reqId,
                 });
-                expect(row.requirementId).toBe(reqId);
+                expect(row.workItemId).toBe(reqId);
             } finally {
                 seed2.db.close();
             }
 
             const artifacts = await binding.invoke<
                 unknown,
-                { rows: Array<{ url: string; requirementId: string; title: string }> }
-            >('diy2.requirements.artifacts', { input: { id: parentTaskId, requirementId: reqId } });
+                { rows: Array<{ url: string; workItemId: string; title: string }> }
+            >('diy2.workItems.artifacts', { input: { id: parentTaskId, workItemId: reqId } });
             expect(
                 artifacts.rows.some(
-                    (row) => row.url === 'https://example.test/pr/1' && row.requirementId === reqId,
+                    (row) => row.url === 'https://example.test/pr/1' && row.workItemId === reqId,
                 ),
             ).toBe(true);
-            // 父需求状态不被委派 / 产物挂载改写（仍 open；done 由父 bot 自己标、验收归人）
-            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+            // 父WorkItem状态不被委派 / 产物挂载改写（仍 open；done 由父 bot 自己标、验收归人）
+            const board = await binding.invoke<unknown, WorkItemBoard>('diy2.workItems.list', {
                 input: { id: parentTaskId },
             });
             expect(board.rows.find((row) => row.id === reqId)?.status).toBe('open');
@@ -1809,22 +1809,22 @@ describe('委派场景补测（parentRequirementId 产物归属 + 幂等往返�
         }
     });
 
-    it('幂等往返：同一 requestId 并发重放也只建一个子 / 只一条委派记录；子任务上下文拿到 parentRequirement', async () => {
+    it('幂等往返：同一 requestId 并发重放也只建一个子 / 只一条委派记录；子任务上下文拿到 parentWorkItem', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             interface Delegated {
                 created: boolean;
-                delegation: { id: string; childTaskId: string | null; parentRequirementId: string | null };
+                delegation: { id: string; childTaskId: string | null; parentWorkItemId: string | null };
                 task: { id: string };
             }
             const parentTaskId = 'task:t-001';
             const seed = openStore(join(home, 'diy2.db'));
             let reqId = '';
             try {
-                reqId = seed.saveRequirement({
+                reqId = seed.saveWorkItem({
                     taskId: parentTaskId,
-                    requirement: '父需求（幂等往返）',
+                    workitem: '父WorkItem（幂等往返）',
                     status: 'open',
                 }).id;
             } finally {
@@ -1832,7 +1832,7 @@ describe('委派场景补测（parentRequirementId 产物归属 + 幂等往返�
             }
             const input = {
                 parentTaskId,
-                parentRequirementId: reqId,
+                parentWorkItemId: reqId,
                 requestId: 'req-idem-roundtrip-1',
                 title: '幂等派活子任务（并发重放）',
                 autoStart: false,
@@ -1856,7 +1856,7 @@ describe('委派场景补测（parentRequirementId 产物归属 + 幂等往返�
             expect(list.delegations.filter((row) => row.id === first.delegation.id)).toHaveLength(1);
             expect(list.delegations).toHaveLength(1);
 
-            // 子任务上下文：vars.task 扩展里带上 parentRequirement（给子看「我在为哪条父需求干活」）
+            // 子任务上下文：vars.task 扩展里带上 parentWorkItem（给子看「我在为哪条父WorkItem干活」）
             const chats = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy2.chat.list', {
                 input: {},
             });

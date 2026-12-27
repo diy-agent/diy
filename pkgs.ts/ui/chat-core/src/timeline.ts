@@ -144,7 +144,7 @@ export type TimelinePart =
            *
            * 为什么必须带着走（2026-11-27）：失败的工具常常**没有 result**
            * （模型入参是坏 JSON 时连结果是空的），只靠 `state: 'error'` 界面上只能显示一个
-           * 「失败 requirement_upsert」—— 到底为什么失败，人得去翻 session_state。
+           * 「失败 workitem_upsert」—— 到底为什么失败，人得去翻 session_state。
            */
           error?: { message: string };
           /**
@@ -264,7 +264,7 @@ export interface TimelineEntry {
      * 仅 user 条目：正文里提及记号的结构化引用（u35 → u41 泛化）—— UI 据此画 chip（悬停卡片 + 跳转）。
      */
     mentions?: readonly ChatMentionRef[];
-    /** 统一引用（u93）：消息上的 `item.data.refs`（task/project/global/requirement/batch/skill/gh/path） */
+    /** 统一引用（u93）：消息上的 `item.data.refs`（task/project/global/workitem/batch/skill/gh/path） */
     refs?: readonly ChatRef[];
     /**
      * 「这一轮被人按了停止」的附属信息：**挂在发言下方**，不单独成条。

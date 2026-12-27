@@ -33,7 +33,7 @@ describe('flow-backfill（老数据回填）', () => {
                 flows: [
                     {
                         id: 'dev',
-                        name: '需求开发',
+                        name: 'WorkItem开发',
                         scope: 'fin',
                         steps: [
                             { id: 's1', title: 'S1' },
@@ -73,7 +73,7 @@ describe('flow-backfill（老数据回填）', () => {
             flows: [
                 {
                     id: 'dev',
-                    name: '需求开发',
+                    name: 'WorkItem开发',
                     builtin: true,
                     steps: [
                         { id: 's1', title: 'S1' },

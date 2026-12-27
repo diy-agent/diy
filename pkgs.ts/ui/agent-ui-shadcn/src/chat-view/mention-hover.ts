@@ -6,7 +6,7 @@ import type { MentionCandidate } from '@diy-agent/chat-core';
 
 /**
  * 按 chip 上的 `data-mention-kind` / `data-mention-id` 找候选（2026-12-22 批 31 修改要求：
- * 批 `#B31` / 需求 `#R89` 这类 chip 悬停也要出卡片；原先只查 `@` 的 task/project 候选）。
+ * 批 `#B31` / WorkItem `#W89` 这类 chip 悬停也要出卡片；原先只查 `@` 的 task/project 候选）。
  * 两套候选合起来找（`@` 候选先、`#` 候选后）；找不到返回 undefined —— 不假装认得。
  */
 export function hoverCandidateOf(

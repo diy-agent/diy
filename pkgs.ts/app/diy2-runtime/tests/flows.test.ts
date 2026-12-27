@@ -47,7 +47,7 @@ describe('flow / 规范目录真源与 CRUD', () => {
         };
         expect(index).toEqual({ flows: ['dev', 'bug'], specs: ['default'] });
         const dev = JSON.parse(await readFile(join(home, 'flow/flows/dev/flow.json'), 'utf8')) as Record<string, unknown>;
-        expect(dev['name']).toBe('需求开发');
+        expect(dev['name']).toBe('WorkItem开发');
         expect(dev['formId']).toBeUndefined();
         const spec = JSON.parse(await readFile(join(home, 'flow/specs/default/spec.json'), 'utf8')) as Record<string, unknown>;
         expect(spec).toMatchObject({ id: 'default', name: '默认规范', builtin: true, flows: ['dev', 'bug'] });
@@ -59,16 +59,16 @@ describe('flow / 规范目录真源与 CRUD', () => {
         const legacy = {
             scopes: [{ id: 'dev', name: '开发' }],
             types: [
-                { id: 'dev', name: '需求开发', flowId: 'dev', builtin: true },
+                { id: 'dev', name: 'WorkItem开发', flowId: 'dev', builtin: true },
                 { id: 'chat', name: '普通聊天', flowId: null, builtin: true },
             ],
-            flows: [{ id: 'dev', name: '需求开发', scope: 'dev', builtin: true, steps: [{ id: 'a', title: 'A' }] }],
+            flows: [{ id: 'dev', name: 'WorkItem开发', scope: 'dev', builtin: true, steps: [{ id: 'a', title: 'A' }] }],
         };
         await writeFile(join(home, LEGACY_FLOWS_FILE), JSON.stringify(legacy), 'utf8');
         const { catalog, migrated } = await readFlowCatalog(home);
         expect(migrated).toBe(true);
         expect(catalog.specs).toEqual([{ id: 'dev', name: '开发', flows: ['dev'] }]);
-        expect(catalog.flows[0]?.name).toBe('需求开发');
+        expect(catalog.flows[0]?.name).toBe('WorkItem开发');
         expect(JSON.parse(await readFile(join(home, `${LEGACY_FLOWS_FILE}.bak`), 'utf8'))).toEqual(legacy);
     });
 
@@ -81,13 +81,13 @@ describe('flow / 规范目录真源与 CRUD', () => {
         );
         await writeFile(
             join(home, 'flow/specs/dev/flow.json'),
-            JSON.stringify({ id: 'dev', name: '需求开发', formId: 'dev', builtin: true, steps: [{ id: 'a', title: 'A' }] }),
+            JSON.stringify({ id: 'dev', name: 'WorkItem开发', formId: 'dev', builtin: true, steps: [{ id: 'a', title: 'A' }] }),
             'utf8',
         );
         const { catalog, migrated } = await readFlowCatalog(home);
         expect(migrated).toBe(true);
         expect(catalog.specs).toEqual([{ id: 'dev', name: '开发', flows: ['dev'] }]);
-        expect(catalog.flows[0]).toMatchObject({ id: 'dev', name: '需求开发' });
+        expect(catalog.flows[0]).toMatchObject({ id: 'dev', name: 'WorkItem开发' });
         expect((catalog.flows[0] as unknown as Record<string, unknown>)['formId']).toBeUndefined();
     });
 
@@ -115,7 +115,7 @@ describe('flow / 规范目录真源与 CRUD', () => {
         expect(created.flow.steps[1]).toEqual({ id: 'analyze', title: '分析', hint: '写清依据' });
 
         await archiveFlow(home, 'dev');
-        const edited = await saveFlow(home, { id: 'dev', name: '需求开发（改）', steps: [{ id: 'dev', title: '开发' }] });
+        const edited = await saveFlow(home, { id: 'dev', name: 'WorkItem开发（改）', steps: [{ id: 'dev', title: '开发' }] });
         expect(edited.flow.builtin).toBe(true);
         expect(edited.flow.archived).toBe(true);
         expect(edited.catalog.flows.find((flow) => flow.id === 'dev')?.steps).toHaveLength(1);

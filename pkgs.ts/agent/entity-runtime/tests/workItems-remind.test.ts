@@ -1,7 +1,7 @@
-// requirements-remind.test.ts —— 「提醒模型把人的话变成需求」的三档开关与措辞（2026-12-16 批次为中心）
+// workItems-remind.test.ts —— 「提醒模型把人的话变成WorkItem」的三档开关与措辞（2026-12-16 批次为中心）
 //
-// 这一层最容易坏的不是逻辑，而是**口径分叉**：A（system）、B（requirements.hint）、C（工具描述）
-// 各说一套「需求 vs 步骤」，模型就会按最宽松的那句办事。所以这里钉三件事：
+// 这一层最容易坏的不是逻辑，而是**口径分叉**：A（system）、B（workItems.hint）、C（工具描述）
+// 各说一套「WorkItem vs 步骤」，模型就会按最宽松的那句办事。所以这里钉三件事：
 //   · 档位解析：`off` / 组合 / 写错字母时不至于让提醒整体消失
 //   · 三档措辞都含同一条判据（需要人工核对的软约束，用「同一份常量」保证）
 //   · B 的触发条件：只在「账本空 / 有人发言 / 待验收 / 有准备批没开始」时出现
@@ -18,9 +18,9 @@ import {
     resolveRemindMode,
     toolReminder,
     type RemindMode,
-} from '../src/requirements-remind';
+} from '../src/workItems-remind';
 import { defaultFlowCatalog } from '@diy-agent/protocol';
-import { batchesContextValue, requirementsSummaryValue, type RequirementsContextSource } from '@diy-agent/work';
+import { batchesContextValue, workItemsSummaryValue, type WorkItemsContextSource } from '@diy-agent/work';
 
 const ALL: RemindMode = { prompt: true, envelope: true, tool: true };
 
@@ -40,7 +40,7 @@ describe('档位解析', () => {
     });
 
     it('环境变量优先于文件；两处都没有 = 全开', async () => {
-        expect(resolveRemindMode({ env: { DIY2_REQUIREMENTS_REMIND: 'off' }, home: '/nonexistent' })).toEqual({
+        expect(resolveRemindMode({ env: { DIY2_WORKITEMS_REMIND: 'off' }, home: '/nonexistent' })).toEqual({
             prompt: false,
             envelope: false,
             tool: false,
@@ -55,18 +55,18 @@ describe('三档措辞', () => {
         expect(promptReminder(ALL)).not.toContain(LEDGER_SHAPE);
         expect(promptReminder(ALL)).not.toContain('落条目先定形状');
         expect(promptReminder({ prompt: true, envelope: false, tool: false })).toContain(LEDGER_SHAPE);
-        expect(promptReminder(ALL)).toContain('requirement_upsert');
+        expect(promptReminder(ALL)).toContain('workitem_upsert');
         expect(promptReminder(ALL)).toContain('vars.batches');
-        expect(promptReminder(ALL)).not.toContain('requirement_add');
-        expect(LEDGER_SHAPE).not.toContain('requirement_focus');
-        expect(LEDGER_SHAPE).not.toContain('requirement_update');
+        expect(promptReminder(ALL)).not.toContain('workitem_add');
+        expect(LEDGER_SHAPE).not.toContain('workitem_focus');
+        expect(LEDGER_SHAPE).not.toContain('workitem_update');
         // 2026-12-17 用户：人界面没有勾选能力，勾选只有 AI 能做（不能只说「你只负责标 done」）
         expect(LEDGER_SHAPE).toContain('人界面没有打勾');
         expect(LEDGER_SHAPE).toContain('人只写修改要求');
         expect(LEDGER_SHAPE).toContain('没标 done = 你的活没交付');
         expect(LEDGER_SHAPE).toContain('审批挡');
         // 2026-12-23 用户裁：done 的判据 = 开发活动完成（worktree 里功能做完、开 PR 交 review）；
-        // review / 合入 / 上线 / 验收属流程层，不改变需求状态（流程态仍在设计中）
+        // review / 合入 / 上线 / 验收属流程层，不改变WorkItem状态（流程态仍在设计中）
         expect(LEDGER_SHAPE).toContain('开发活动完成');
         expect(LEDGER_SHAPE).toContain('流程层');
     });
@@ -100,19 +100,19 @@ describe('三档措辞', () => {
 });
 
 describe('B 档的触发条件', () => {
-    it('账本空 ⇒ 给一条「先落一条需求」', async () => {
+    it('账本空 ⇒ 给一条「先落一条WorkItem」', async () => {
         expect(envelopeHint(ALL, { empty: true, humanSince: false, waiting: [], inProgress: [], openCount: 0 })).toContain(
             '账本还是空的',
         );
     });
 
-    it('上次账本变更之后有人发言 ⇒ 提醒判新需求', async () => {
+    it('上次账本变更之后有人发言 ⇒ 提醒判新WorkItem', async () => {
         expect(
             envelopeHint(ALL, { empty: false, humanSince: true, waiting: [], inProgress: [], openCount: 0 }),
         ).toContain('有人发言');
     });
 
-    it('有批需求全标 done ⇒ 自动挡（默认）提醒直接 accept；人参与挡才说「等你验收」', async () => {
+    it('有批WorkItem全标 done ⇒ 自动挡（默认）提醒直接 accept；人参与挡才说「等你验收」', async () => {
         const auto = envelopeHint(ALL, { empty: false, humanSince: false, waiting: ['2'], inProgress: [], openCount: 0 });
         expect(auto).toContain('批 2');
         expect(auto).toContain('自动挡');
@@ -149,7 +149,7 @@ describe('B 档的触发条件', () => {
         const catalog = defaultFlowCatalog();
         const list = flowPendingOf(
             [
-                // 未开始（还没落需求的空批）：就算 flow 没走完也不催
+                // 未开始（还没落WorkItem的空批）：就算 flow 没走完也不催
                 { id: '1', status: 'not_started', flow: { current: 'dev' } },
                 // 进行中 + flow 没走完：进（当前阶段 = 自审）
                 { id: '2', status: 'in_progress', flow: { current: 'verify' } },
@@ -169,7 +169,7 @@ describe('B 档的触发条件', () => {
         expect(hint).toContain('批 3、5');
     });
 
-    it('进行中的批还有 open 需求 ⇒ 每轮提醒「勾选只有你能做人界面没有打勾按钮」并立刻标 done', async () => {
+    it('进行中的批还有 open WorkItem ⇒ 每轮提醒「勾选只有你能做人界面没有打勾按钮」并立刻标 done', async () => {
         const hint = envelopeHint(ALL, {
             empty: false,
             humanSince: true,
@@ -178,18 +178,18 @@ describe('B 档的触发条件', () => {
             openCount: 3,
         });
         expect(hint).toContain('2');
-        expect(hint).toContain('3 条需求是 open');
+        expect(hint).toContain('3 条WorkItem是 open');
         expect(hint).toContain('人的界面没有打勾按钮');
-        expect(hint).toContain('requirement_upsert');
+        expect(hint).toContain('workitem_upsert');
         expect(hint).toContain('status: "done"');
-        // 不能又跑回「有人发言就先拆新需求」而漏掉进行中批标 done
+        // 不能又跑回「有人发言就先拆新WorkItem」而漏掉进行中批标 done
         expect(hint).not.toContain('有人发言');
     });
 
     it('空账本优先说「先拆」—— 不叠加别的提醒', async () => {
         const hint = envelopeHint(ALL, { empty: true, humanSince: true, waiting: [], inProgress: [], openCount: 0 });
         expect(hint).toContain('账本还是空的');
-        expect(hint).not.toContain('requirement_focus');
+        expect(hint).not.toContain('workitem_focus');
     });
 
     it('账本非空、也没有新发言 ⇒ 不出 hint（不常驻噪音）', async () => {
@@ -200,36 +200,36 @@ describe('B 档的触发条件', () => {
 });
 
 describe('上下文两节对 hint 的处理', () => {
-    const empty: RequirementsContextSource = { requirements: [], batches: [] };
+    const empty: WorkItemsContextSource = { workItems: [], batches: [] };
 
-    it('空树 + 有 hint ⇒ requirements 节仍在（内容就是那条 hint）', async () => {
-        expect(requirementsSummaryValue(empty, '先把这句话拆成需求')).toEqual({ hint: '先把这句话拆成需求' });
+    it('空树 + 有 hint ⇒ workItems 节仍在（内容就是那条 hint）', async () => {
+        expect(workItemsSummaryValue(empty, '先把这句话拆成WorkItem')).toEqual({ hint: '先把这句话拆成WorkItem' });
     });
 
-    it('空树 + 没 hint ⇒ requirements 节缺席（不造空壳）', async () => {
-        expect(requirementsSummaryValue(empty)).toBeUndefined();
+    it('空树 + 没 hint ⇒ workItems 节缺席（不造空壳）', async () => {
+        expect(workItemsSummaryValue(empty)).toBeUndefined();
         expect(batchesContextValue(empty)).toBeUndefined();
     });
 
     it('非空树 + hint ⇒ counts 与 hint 同时给', async () => {
-        const src: RequirementsContextSource = {
-            requirements: [{ id: 'u1', requirement: '需求一', status: 'open', seq: 1 }],
+        const src: WorkItemsContextSource = {
+            workItems: [{ id: 'u1', workitem: 'WorkItem一', status: 'open', seq: 1 }],
             batches: [],
         };
-        const value = requirementsSummaryValue(src, '有新发言');
+        const value = workItemsSummaryValue(src, '有新发言');
         expect(value?.hint).toBe('有新发言');
         expect(value?.counts).toEqual({ open: 1, done: 0, closed: 0 });
     });
 
     it('batches 节：只列未关闭批（状态派生），已收的批不进上下文', async () => {
-        const src: RequirementsContextSource = {
-            requirements: [{ id: 'u1', requirement: '需求一', status: 'done', seq: 1 }],
+        const src: WorkItemsContextSource = {
+            workItems: [{ id: 'u1', workitem: 'WorkItem一', status: 'done', seq: 1 }],
             batches: [
                 {
                     id: '1',
                     title: '进行中',
                     status: 'in_progress',
-                    requirements: ['u1'],
+                    workItems: ['u1'],
                     plan: '',
                     todos: [],
                     git: [],
@@ -239,7 +239,7 @@ describe('上下文两节对 hint 的处理', () => {
                     id: '2',
                     title: '已收',
                     status: 'closed',
-                    requirements: [],
+                    workItems: [],
                     plan: '',
                     todos: [],
                     git: [],
@@ -249,7 +249,7 @@ describe('上下文两节对 hint 的处理', () => {
         };
         const value = batchesContextValue(src);
         expect(Object.keys(value ?? {})).toEqual(['1']);
-        expect(value?.['1']?.requirements).toEqual([{ id: 'u1', number: 0, requirement: '需求一', status: 'done' }]);
+        expect(value?.['1']?.workItems).toEqual([{ id: 'u1', number: 0, workitem: 'WorkItem一', status: 'done' }]);
         expect('memo' in (value?.['1'] ?? {})).toBe(false);
     });
 });

@@ -46,7 +46,7 @@ import { DEFAULT_CONVERSATION_VIEW, type ConversationView } from './view';
 import { isClosed } from './model';
 import { acceptsImages, modelLabel } from './models';
 import { takeLocate } from './originLocate';
-import { locateBatch, locateRequirement } from './requirementLocate';
+import { locateBatch, locateWorkItem } from './workItemLocate';
 import { flashAskCardWhenRendered, registerAskJumper } from './askJump';
 import { openLinkInNewWindow } from './links';
 import { useDraft } from './drafts';
@@ -219,10 +219,10 @@ export function Diy2ChatView({
     }, []);
     /**
      * 输入框里任何引用 chip 的导航（u99）：任务/项目/全局打开对应页面；
-     * 需求/批次没有自己的页面 → 聚焦左栏账本条目并高亮。
+     * WorkItem/批次没有自己的页面 → 聚焦左栏账本条目并高亮。
      */
     const navigateMention = React.useCallback((candidate: MentionCandidate) => {
-        if (candidate.kind === 'requirement') locateRequirement(candidate.id);
+        if (candidate.kind === 'workitem') locateWorkItem(candidate.id);
         else if (candidate.kind === 'batch') locateBatch(candidate.id);
         else if (candidate.id !== '') actions.select(candidate.id);
     }, []);

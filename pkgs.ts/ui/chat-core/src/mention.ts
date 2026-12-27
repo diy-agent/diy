@@ -27,7 +27,7 @@ export interface MentionCandidate {
      * 候选类别：缺省 = bot（老调用方不用改）。
      * task = 任务候选（2026-12-20 u32）；project = 项目候选（u40：@ 候选覆盖全部任务 / 项目 bot）。
      */
-    kind?: 'bot' | 'task' | 'project' | 'global' | 'requirement' | 'batch';
+    kind?: 'bot' | 'task' | 'project' | 'global' | 'workitem' | 'batch';
     /** 任务候选：编号（`chat.data.number`） */
     number?: number;
     /** 任务候选：标题 */
@@ -40,9 +40,9 @@ export interface MentionCandidate {
      */
     dir?: string;
     /**
-     * 面包屑上层（2026-12-22 批 31 修改要求：`@` 显示 项目-任务，`#` 显示 批-需求）：
+     * 面包屑上层（2026-12-22 批 31 修改要求：`@` 显示 项目-任务，`#` 显示 批-WorkItem）：
      *   · task：所属项目名（如 `diy`）
-     *   · requirement：所在批号数字串（如 `31` → `#B31`）
+     *   · workitem：所在批号数字串（如 `31` → `#B31`）
      * 没有就不显示上层。
      */
     parent?: string;
@@ -54,7 +54,7 @@ export function mentionQuery(text: string): string | null {
     return match === null ? null : (match[2] ?? '');
 }
 
-/** 当前正在输入的 `#` 引用查询（任务 / 需求 / 批）；不在 # 状态返回 null。规则同 `@` */
+/** 当前正在输入的 `#` 引用查询（任务 / WorkItem / 批）；不在 # 状态返回 null。规则同 `@` */
 export function refQuery(text: string): string | null {
     const match = /(^|\s)#([^\s#]*)$/.exec(text);
     return match === null ? null : (match[2] ?? '');
@@ -90,12 +90,12 @@ export function filterMentionCandidates(candidates: readonly MentionCandidate[],
                 (crumb !== '' && (crumb.includes(lower) || (bare !== '' && crumb.includes(bare))))
             );
         }
-        if (candidate.kind === 'requirement' || candidate.kind === 'batch') {
-            // 2026-12-22 批 31 修改要求：`#R89` / `#D89` / `#B31` 这种带字母的写法也能搜到
+        if (candidate.kind === 'workitem' || candidate.kind === 'batch') {
+            // 2026-12-22 批 31 修改要求：`#W89` / `#D89` / `#B31` 这种带字母的写法也能搜到
             const number = candidate.number === undefined ? candidate.name : String(candidate.number);
-            const prefixes = candidate.kind === 'requirement' ? ['r', 'd', 'u'] : ['b'];
+            const prefixes = candidate.kind === 'workitem' ? ['w', 'r', 'd', 'u'] : ['b'];
             const keys = [number, ...prefixes.map((prefix) => `${prefix}${number}`), (candidate.title ?? '').toLowerCase()];
-            if (candidate.kind === 'requirement' && candidate.parent !== undefined && candidate.parent !== '') {
+            if (candidate.kind === 'workitem' && candidate.parent !== undefined && candidate.parent !== '') {
                 keys.push(`${candidate.parent}-${number}`);
             }
             return keys.some((key) => key !== '' && (key.includes(bare) || key.includes(lower)));
@@ -119,7 +119,7 @@ export function dismissMention(text: string): string {
 /**
  * 候选在输入框 / 正文里显示的文本（u95 统一显示规范；2026-12-22 批 31 修改要求加面包屑）：
  *   · 任务：有项目（parent）时 `项目-任务名`（没标题退 `项目-@号`），否则 `@12`
- *   · 需求：所在批 + 需求号 `#B31-#R89`（不在批里只显示 `#R3`）
+ *   · WorkItem：所在批 + WorkItem号 `#B31-#W89`（不在批里只显示 `#W3`）
  *   · 批：`#B2`
  *   · 项目 / bot：`@名字`
  */
@@ -136,9 +136,9 @@ export function mentionLabelOf(
         }
         return candidate.number === undefined ? `@${candidate.name}` : `@${candidate.number}`;
     }
-    if (candidate.kind === 'requirement') {
+    if (candidate.kind === 'workitem') {
         const number = candidate.number === undefined ? candidate.name : String(candidate.number);
-        const own = `#R${number}`;
+        const own = `#W${number}`;
         return candidate.parent !== undefined && candidate.parent !== '' ? `#B${candidate.parent}-${own}` : own;
     }
     if (candidate.kind === 'batch') return candidate.number === undefined ? `#B${candidate.name}` : `#B${candidate.number}`;

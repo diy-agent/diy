@@ -126,6 +126,41 @@ function rollbackHistoryIndex(db: DatabaseSync): void {
 
 /** 116 表名迁移的逆操作（测试专用）：表名 + 索引名改回 116 之前，并抹掉 table-prefix 记账 */
 function rollbackTablePrefix(db: DatabaseSync): void {
+    // 147 workitem-rename 的逆操作：先把名字改回 requirement / work_requirements（下面 125/116 的逆操作才认）
+    {
+        const hasT = (name: string): boolean =>
+            db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+        const colsT = (table: string): Set<string> =>
+            new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+        if (hasT('work_items') && !hasT('work_requirements')) {
+            db.exec('ALTER TABLE work_items RENAME TO work_requirements');
+            if (colsT('work_requirements').has('workitem') && !colsT('work_requirements').has('requirement')) {
+                db.exec('ALTER TABLE work_requirements RENAME COLUMN workitem TO requirement');
+            }
+            db.exec('DROP INDEX IF EXISTS work_items_number');
+            db.exec('DROP INDEX IF EXISTS work_items_task');
+            db.exec('CREATE UNIQUE INDEX IF NOT EXISTS work_requirements_number ON work_requirements(task_id, number)');
+            db.exec('CREATE INDEX IF NOT EXISTS work_requirements_task ON work_requirements(task_id, seq)');
+        }
+        if (hasT('work_batches') && colsT('work_batches').has('work_items') && !colsT('work_batches').has('requirements')) {
+            db.exec('ALTER TABLE work_batches RENAME COLUMN work_items TO requirements');
+        }
+        if (hasT('work_artifacts') && colsT('work_artifacts').has('workitem_id') && !colsT('work_artifacts').has('requirement_id')) {
+            db.exec('ALTER TABLE work_artifacts RENAME COLUMN workitem_id TO requirement_id');
+            db.exec('DROP INDEX IF EXISTS work_artifacts_workitem');
+            db.exec('CREATE INDEX IF NOT EXISTS work_artifacts_requirement ON work_artifacts(chat_id, requirement_id)');
+        }
+        if (hasT('work_journal') && colsT('work_journal').has('workitem_id') && !colsT('work_journal').has('requirement')) {
+            db.exec('ALTER TABLE work_journal RENAME COLUMN workitem_id TO requirement');
+        }
+        if (hasT('work_delegations') && colsT('work_delegations').has('parent_workitem_id') && !colsT('work_delegations').has('parent_requirement_id')) {
+            db.exec('ALTER TABLE work_delegations RENAME COLUMN parent_workitem_id TO parent_requirement_id');
+        }
+        if (hasT('work_counters')) {
+            db.prepare("UPDATE work_counters SET scope = 'requirement:' || substr(scope, 10) WHERE scope LIKE 'workitem:%'").run();
+            db.prepare("UPDATE work_counters SET scope = 'requirementnum:' || substr(scope, 13) WHERE scope LIKE 'workitemnum:%'").run();
+        }
+    }
     const tables: Array<[string, string]> = [
         ['tasks', 'work_tasks'],
         ['projects', 'work_projects'],
@@ -174,7 +209,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     const colsOf = (table: string): Set<string> =>
         new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
     db.prepare(
-        "DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy')",
+        "DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy', 'workitem-rename')",
     ).run();
     // 125 requirement-rename 的逆操作：列/留档表/游标先改回 unit 名
     if (has('work_artifacts') && colsOf('work_artifacts').has('requirement_id')) {
@@ -506,18 +541,18 @@ describe('任务日志（journal）', () => {
         expect(last[0]!.text).toBe('B 会炸');
     });
 
-    it('journal 落自己的表：kind / text / requirement 直接可读，不再写事件（u252）', async () => {
+    it('journal 落自己的表：kind / text / workitem_id 直接可读，不再写事件（u252）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
-        store.appendJournal(chat.id, { kind: 'decision', text: '选了 A', requirement: 'u1' });
-        const row = store.db.prepare('SELECT chat_id, kind, text, requirement FROM work_journal').get() as Record<
+        store.appendJournal(chat.id, { kind: 'decision', text: '选了 A', workitemId: 'u1' });
+        const row = store.db.prepare('SELECT chat_id, kind, text, workitem_id FROM work_journal').get() as Record<
             string,
             unknown
         >;
         expect(row['chat_id']).toBe(chat.id);
         expect(row['kind']).toBe('decision');
         expect(row['text']).toBe('选了 A');
-        expect(row['requirement']).toBe('u1');
+        expect(row['workitem_id']).toBe('u1');
         // 2026-12-12（u252）：日志不再走事件流 —— 事件流里一条都没有（表本身已随迁移 101 删掉）
         expect(eventsRowCount(store)).toBe(0);
     });
@@ -923,10 +958,10 @@ describe('提问（asks）持久化', () => {
     });
 });
 
-describe('requirement（需求账本树的节点）', () => {
+describe('workitem（WorkItem账本树的节点）', () => {
     it('表里没有 title / body 两列（2026-12-10 用户：「都删除了吧，不用兼容」）', async () => {
         const store = openTestStore(':memory:');
-        const columns = (store.db.prepare('PRAGMA table_info(work_requirements)').all() as Array<{ name: string }>).map(
+        const columns = (store.db.prepare('PRAGMA table_info(work_items)').all() as Array<{ name: string }>).map(
             (row) => row.name,
         );
         expect(columns).not.toContain('title');
@@ -939,39 +974,39 @@ describe('requirement（需求账本树的节点）', () => {
             expect(columns).not.toContain(dead);
         }
         // 真源还在，且写进去读得出来
-        const saved = store.saveRequirement({ taskId: 't1', requirement: '要成什么', status: 'open' });
-        expect(store.requirementOf('t1', saved.id)).toMatchObject({ requirement: '要成什么' });
+        const saved = store.saveWorkItem({ taskId: 't1', workitem: '要成什么', status: 'open' });
+        expect(store.workItemOf('t1', saved.id)).toMatchObject({ workitem: '要成什么' });
     });
 
-    const add = (store: ReturnType<typeof openStore>, taskId: string, requirement: string) =>
-        store.saveRequirement({ taskId, requirement, status: 'open' });
+    const add = (store: ReturnType<typeof openStore>, taskId: string, workitem: string) =>
+        store.saveWorkItem({ taskId, workitem, status: 'open' });
 
-    it('新 requirement 分配 u1 / u2…（task 内递增，删掉的号不回收）', async () => {
+    it('新 workitem 分配 u1 / u2…（task 内递增，删掉的号不回收）', async () => {
         const store = openTestStore(':memory:');
         expect(add(store, 't1', 'a').id).toBe('u1');
         expect(add(store, 't1', 'b').id).toBe('u2');
-        expect(store.removeRequirement('t1', 'u2')).toBe(true);
+        expect(store.removeWorkItem('t1', 'u2')).toBe(true);
         // 删了 u2，下一个还是 u3 —— 聊天里引用过的号永远对得上
         expect(add(store, 't1', 'c').id).toBe('u3');
         expect(add(store, 't2', '别的任务').id).toBe('u1');
     });
 
-    it('listRequirements 按创建序；更新保留 seq / createdAt 与 id', async () => {
+    it('listWorkItems 按创建序；更新保留 seq / createdAt 与 id', async () => {
         const store = openTestStore(':memory:');
         const first = add(store, 't1', 'a');
         add(store, 't1', 'b');
-        const updated = store.saveRequirement({
+        const updated = store.saveWorkItem({
             taskId: 't1',
             id: first.id,
-            requirement: 'a2',
+            workitem: 'a2',
             plan: '说明',
             status: 'closed',
         });
         expect(updated.id).toBe('u1');
         expect(updated.seq).toBe(first.seq);
         expect(updated.createdAt).toBe(first.createdAt);
-        expect(store.listRequirements('t1').map((requirement) => requirement.requirement)).toEqual(['a2', 'b']);
-        expect(store.requirementOf('t1', 'u1')?.status).toBe('closed');
+        expect(store.listWorkItems('t1').map((workitem) => workitem.workitem)).toEqual(['a2', 'b']);
+        expect(store.workItemOf('t1', 'u1')?.status).toBe('closed');
     });
 
     it('老库里的退役列：迁移 108 先把它们留档再删列（u14）；留档表后来由 132 删除', async () => {
@@ -986,14 +1021,14 @@ describe('requirement（需求账本树的节点）', () => {
         const file = join(mkdtempSync(join(tmpdir(), 'diy-deadcols-')), 'diy2.db');
         const first = openTestStore(file);
         first.saveChat(chat);
-        const saved = first.saveRequirement({ taskId: chat.id, requirement: '导出可用', status: 'open' });
+        const saved = first.saveWorkItem({ taskId: chat.id, workitem: '导出可用', status: 'open' });
         // 手动把退役列加回来并填值（模拟老库）
         for (const column of ['parent_id', 'kind', 'accept', 'plan', 'todos', 'review_notes', 'owner', 'batch']) {
-            first.db.exec(`ALTER TABLE work_requirements ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+            first.db.exec(`ALTER TABLE work_items ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
         }
         first.db
             .prepare(
-                `UPDATE work_requirements SET accept = '点一下落文件', plan = '先读再写',
+                `UPDATE work_items SET accept = '点一下落文件', plan = '先读再写',
                  todos = '[{"id":"c1","text":"跑一遍","done":true}]', owner = 'bot:a',
                  kind = 'need', batch = '旧标签', review_notes = '[]' WHERE id = ?`,
             )
@@ -1034,7 +1069,7 @@ describe('requirement（需求账本树的节点）', () => {
         const store = openTestStore(file);
         try {
             const columns = (
-                store.db.prepare('PRAGMA table_info(work_requirements)').all() as Array<{ name: string }>
+                store.db.prepare('PRAGMA table_info(work_items)').all() as Array<{ name: string }>
             ).map((row) => row.name);
             for (const dead of ['parent_id', 'kind', 'accept', 'plan', 'todos', 'review_notes', 'owner', 'batch']) {
                 expect(columns).not.toContain(dead);
@@ -1046,13 +1081,13 @@ describe('requirement（需求账本树的节点）', () => {
                     .get(),
             ).toBeUndefined();
             // 删列之后照常写
-            const again = store.saveRequirement({
+            const again = store.saveWorkItem({
                 taskId: chat.id,
                 id: saved.id,
-                requirement: '换了说法',
+                workitem: '换了说法',
                 status: 'open',
             });
-            expect(again.requirement).toBe('换了说法');
+            expect(again.workitem).toBe('换了说法');
         } finally {
             store.db.close();
         }
@@ -1066,12 +1101,12 @@ describe('requirement（需求账本树的节点）', () => {
         // appendJournal 只会写合法 kind，所以这条脏数据直接从表里造（2026-12-12，u252：
         // 日志已是 `journal` 表，「老名字兼容」也不再需要 —— 迁移 094 把旧名行统一搬过表）
         store.db
-            .prepare('INSERT INTO work_journal (chat_id, at, kind, text, requirement) VALUES (?,?,?,?,?)')
+            .prepare('INSERT INTO work_journal (chat_id, at, kind, text, workitem_id) VALUES (?,?,?,?,?)')
             .run(chat.id, Date.now(), 'step', '读现有的表渲染路径', 'cells');
         const entries = store.journalOf(chat.id, 10);
         expect(entries.at(-1)?.kind).toBe('progress');
         expect(entries.at(-1)?.text).toBe('读现有的表渲染路径');
-        expect(entries.at(-1)?.requirement).toBe('cells');
+        expect(entries.at(-1)?.workitemId).toBe('cells');
     });
 
     it('itemsByIds：按条目 id 批量取（跨房间也认），未知 id 静默缺席', async () => {
@@ -1118,59 +1153,59 @@ describe('requirement（需求账本树的节点）', () => {
 
     it('source（来自哪句人话）落库；缺省空串，更新时不会被抹掉', async () => {
         const store = openTestStore(':memory:');
-        const requirement = store.saveRequirement({
+        const workitem = store.saveWorkItem({
             taskId: 't1',
-            requirement: '导出可用',
+            workitem: '导出可用',
             status: 'open',
             source: 'u-mwwtvgiy-1',
         });
-        expect(requirement.source).toBe('u-mwwtvgiy-1');
+        expect(workitem.source).toBe('u-mwwtvgiy-1');
         // 不带 source 的更新（改状态）不能让来源丢掉
-        const closed = store.saveRequirement({
+        const closed = store.saveWorkItem({
             taskId: 't1',
-            id: requirement.id,
-            requirement: requirement.requirement,
+            id: workitem.id,
+            workitem: workitem.workitem,
             status: 'closed',
         });
         expect(closed.source).toBe('u-mwwtvgiy-1');
         // 没有来源的条目（老数据 / 非人类触发）一律空串，别编
-        const bare = store.saveRequirement({ taskId: 't1', requirement: 'b', status: 'open' });
+        const bare = store.saveWorkItem({ taskId: 't1', workitem: 'b', status: 'open' });
         expect(bare.source).toBe('');
     });
 
     it('显式 id 但不存在 → 抛（新号只能由 counters 发）', async () => {
         const store = openTestStore(':memory:');
-        expect(() => store.saveRequirement({ taskId: 't1', id: 'u9', requirement: 'x', status: 'open' })).toThrow(
+        expect(() => store.saveWorkItem({ taskId: 't1', id: 'u9', workitem: 'x', status: 'open' })).toThrow(
             /不存在/,
         );
     });
 
-    it('换字段不换身份：改 requirement / status 之后 id、seq、createdAt 都不动', async () => {
+    it('换字段不换身份：改 workitem / status 之后 id、seq、createdAt 都不动', async () => {
         // 2026-12-09 一级账本之后没有「换挂点」这回事了（parent 退役），
         // 但「搬动不是新建」这条判据还在别的形态上：改字段不该让条目换号。
         const store = openTestStore(':memory:');
         const first = add(store, 't1', 'a');
-        const updated = store.saveRequirement({ taskId: 't1', id: first.id, requirement: 'a2', status: 'closed' });
+        const updated = store.saveWorkItem({ taskId: 't1', id: first.id, workitem: 'a2', status: 'closed' });
         expect(updated.id).toBe('u1');
         expect(updated.number).toBe(first.number);
         expect(updated.seq).toBe(first.seq);
         expect(updated.createdAt).toBe(first.createdAt);
         expect(updated.status).toBe('closed');
         // 删得幂等
-        expect(store.removeRequirement('t1', first.id)).toBe(true);
-        expect(store.removeRequirement('t1', first.id)).toBe(false);
+        expect(store.removeWorkItem('t1', first.id)).toBe(true);
+        expect(store.removeWorkItem('t1', first.id)).toBe(false);
     });
 
-    it('deleteChat 连带清掉节点 / 发号游标（requirement 没有外键可跟，没人替它清）', async () => {
+    it('deleteChat 连带清掉节点 / 发号游标（workitem 没有外键可跟，没人替它清）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         add(store, chat.id, 'a');
         const b = add(store, chat.id, 'b').id;
-        store.saveRequirement({ taskId: chat.id, id: b, requirement: 'b', status: 'open' });
+        store.saveWorkItem({ taskId: chat.id, id: b, workitem: 'b', status: 'open' });
 
         store.deleteChat(chat.id);
 
-        expect(store.listRequirements(chat.id)).toEqual([]);
+        expect(store.listWorkItems(chat.id)).toEqual([]);
         // 游标一起清：「号不回收」说的是同一个任务内；任务本身没了就没有「同任务内」了
         store.saveChat(chat);
         expect(add(store, chat.id, 'c').id).toBe('u1');

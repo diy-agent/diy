@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { instructionsOf, OUTPUT_CONVENTIONS, staticSectionsOf, staticSigOf } from '@diy-agent/agent';
-import type { BatchFacts, RequirementFacts } from '@diy-agent/work';
+import type { BatchFacts, WorkItemFacts } from '@diy-agent/work';
 import { buildChatSystemContext, createChatContext, dirsOfChat } from '../src/system-context';
 import { docMountKeyOf, writeDocMountPaths } from '../src/docs-mounts';
 import { clearWatchCache } from '../src/watch-cache';
@@ -25,7 +25,7 @@ afterEach(() => {
  * 只取 `vars:` 之后的部分（变量树本体）。
  *
  * 为什么要剥（2026-12-09）：`help:` 段由 zod 派生，**描述的是可能出现的字段**，
- * 而不是本轮真出现了什么 —— 它里面必然写着 `AGENTS.md 链` / `task` / `requirements` 这些键名。
+ * 而不是本轮真出现了什么 —— 它里面必然写着 `AGENTS.md 链` / `task` / `workItems` 这些键名。
  * 断言「本轮没投某一节」只能看变量树；拿整份 system 判会永远为真（或永远为假）。
  */
 function sysOf(system: string): Record<string, unknown> {
@@ -294,19 +294,19 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         expect(ctx.system).toBe(open.system);
     });
 
-    it('batches：未完成批次以 map 注入（key = 批号）；requirements 只剩 counts 汇总', async () => {
+    it('batches：未完成批次以 map 注入（key = 批号）；workItems 只剩 counts 汇总', async () => {
         const repo = tmp();
-        const facts: RequirementFacts[] = [
-            { id: 'u1', requirement: '第一步', status: 'open', seq: 1 },
-            { id: 'u2', requirement: '第二步', status: 'done', seq: 2 },
-            { id: 'u3', requirement: '已收的', status: 'closed', seq: 3 },
+        const facts: WorkItemFacts[] = [
+            { id: 'u1', workitem: '第一步', status: 'open', seq: 1 },
+            { id: 'u2', workitem: '第二步', status: 'done', seq: 2 },
+            { id: 'u3', workitem: '已收的', status: 'closed', seq: 3 },
         ];
         const batches: BatchFacts[] = [
             {
                 id: '1',
                 title: '当前批',
                 status: 'in_progress',
-                requirements: ['u1', 'u2'],
+                workItems: ['u1', 'u2'],
                 plan: '先改数据层',
                 todos: [{ id: 'c1', text: '表建好', done: false }],
                 git: [],
@@ -316,7 +316,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
                 id: '2',
                 title: '准备批',
                 status: 'not_started',
-                requirements: [],
+                workItems: [],
                 plan: '',
                 todos: [],
                 git: [],
@@ -326,7 +326,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
                 id: '3',
                 title: '已收批',
                 status: 'closed',
-                requirements: [],
+                workItems: [],
                 plan: '',
                 todos: [],
                 git: [],
@@ -337,7 +337,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            requirements: () => ({ requirements: facts, batches }),
+            workItems: () => ({ workItems: facts, batches }),
         });
         const system = ctx.open().system;
         expect(system).toContain('"batches":');
@@ -348,36 +348,36 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         // 已收批不进上下文；旧的待选池字段也没有了
         expect(system).not.toContain('已收批');
         expect(system).not.toContain('"pool":');
-        expect(system).toContain('"requirements":');
+        expect(system).toContain('"workItems":');
         expect(system).toContain('"counts":');
     });
 
-    it('空账本：batches / requirements 两节都缺席（不造空壳冒充）', async () => {
+    it('空账本：batches / workItems 两节都缺席（不造空壳冒充）', async () => {
         const repo = tmp();
         const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            requirements: () => ({ requirements: [], batches: [] }),
+            workItems: () => ({ workItems: [], batches: [] }),
         });
-        // 变量树顶层都在 `vars:` 下，所以缩进两格才是真断言（写 `\nrequirements:` 永远为真 = 白测）
+        // 变量树顶层都在 `vars:` 下，所以缩进两格才是真断言（写 `\nworkItems:` 永远为真 = 白测）
         const vars = varsOf(ctx.open().system);
-        expect(vars).not.toContain('"requirements"');
+        expect(vars).not.toContain('"workItems"');
         expect(vars).not.toContain('"batches"');
     });
 
     it('batches：改一批只走那一批的增量（map 单元），system 逐字不动', async () => {
         const repo = tmp();
-        const facts: RequirementFacts[] = [
-            { id: 'u1', requirement: '第一步', status: 'open', seq: 1 },
-            { id: 'u2', requirement: '第二步', status: 'open', seq: 2 },
+        const facts: WorkItemFacts[] = [
+            { id: 'u1', workitem: '第一步', status: 'open', seq: 1 },
+            { id: 'u2', workitem: '第二步', status: 'open', seq: 2 },
         ];
         const batches: BatchFacts[] = [
             {
                 id: '1',
                 title: '一批',
                 status: 'in_progress',
-                requirements: ['u1', 'u2'],
+                workItems: ['u1', 'u2'],
                 plan: '',
                 todos: [],
                 git: [],
@@ -388,19 +388,19 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            requirements: () => ({ requirements: facts, batches }),
+            workItems: () => ({ workItems: facts, batches }),
         });
         const open = ctx.open();
         expect(open.system).toContain('第一步');
 
         ctx.step();
         ctx.commit();
-        // 改这批的一个字段（plan）→ 只有 `batches.1` 这一单元变；requirements 汇总不变
+        // 改这批的一个字段（plan）→ 只有 `batches.1` 这一单元变；workItems 汇总不变
         batches[0] = { ...batches[0]!, plan: '改成新做法' };
         const step = ctx.step();
         expect(step.delta?.paths).toContain('batches.vars.1');
         expect(step.user).toContain('改成新做法');
-        expect(step.delta?.paths).not.toContain('requirements');
+        expect(step.delta?.paths).not.toContain('workItems');
         expect(ctx.system).toBe(open.system);
     });
 

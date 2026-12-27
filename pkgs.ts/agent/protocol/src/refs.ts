@@ -1,28 +1,28 @@
 // refs.ts —— 统一引用记号（2026-12-22 用户裁：只有一种形式 `[显示快照](ref:<type>:<id>)`）
 //
 // 写时唯一形式：`[显示快照](ref:<type>:<id>)`
-//   · type = 概念类型：`task` / `project` / `global` / `requirement` / `batch` / `skill` / `gh` / `path`
+//   · type = 概念类型：`task` / `project` / `global` / `workitem` / `batch` / `skill` / `gh` / `path`
 //     （任务 / 项目 / 全局是 Chat 概念类型，**不是独立的 bot** —— 每个 bot 都附属于某个概念）
-//   · id = 实体 id：task/project/global = chat id；requirement/batch = 账本 id；skill = 技能名；
+//   · id = 实体 id：task/project/global = chat id；workitem/batch = 账本 id；skill = 技能名；
 //     gh = PR/issue 号；path = 仓库相对路径。id 里含 `:` 等字符时 encodeURIComponent（解码时还原）
 //   · `[]` 里是显示快照（只给人读）；渲染 / 悬停 / 导航 / 数据一律按 type+id 现查
 //
 // 读时兼容全部旧写法（历史消息不迁移）：
-//   · 旧 md 链接：`mention:task:<id>` / `mention:project:<id>` / `mention:<n>` / `requirement:<id>`
+//   · 旧 md 链接：`mention:task:<id>` / `mention:project:<id>` / `mention:<n>` / `workitem:<id>`
 //     （以及 remark 插件的中间产物 `task:<n>` / `goal:<n>` / `batch:<n>` / `gh:<n>` / `path:<s>`）
-//   · 旧裸文本：`#R3` / `u3`（需求）、`#B2`（批）、`t23`（任务）、`@1`（任务提及）、
+//   · 裸文本：`#W3`（WorkItem 现行；旧 `#R3` / `u3` 仍认）、`#B2`（批）、`t23`（任务）、`@1`（任务提及）、
 //     `PR #787` / `gh#787` / `#962`（GitHub）、`/skill:<名>`（技能）、仓库路径（docs/x.md 等 6 个前缀）
 //
 // 本包只做识别与构造（纯函数、无 UI / 无 IO）；数据解析与渲染在各自层。
 
 /** 统一引用的概念类型（task/project/global = Chat 概念） */
-export type RefType = 'task' | 'project' | 'global' | 'requirement' | 'batch' | 'skill' | 'gh' | 'path';
+export type RefType = 'task' | 'project' | 'global' | 'workitem' | 'batch' | 'skill' | 'gh' | 'path';
 
 const REF_TYPES: ReadonlySet<string> = new Set([
     'task',
     'project',
     'global',
-    'requirement',
+    'workitem',
     'batch',
     'skill',
     'gh',
@@ -37,11 +37,11 @@ export function isRefType(type: string): type is RefType {
 export interface RefToken {
     readonly type: RefType;
     /**
-     * 实体 id（`ref:` 链接、旧 `requirement:` / `mention:task:` 链接、skill / gh / path 都有）；
-     * 裸号写法（`t23` / `#R3` / `#B2` / `@1` / `mention:12`）只有 `number`、没有 id。
+     * 实体 id（`ref:` 链接、旧 `workitem:` / `mention:task:` 链接、skill / gh / path 都有）；
+     * 裸号写法（`t23` / `#W3` / `#B2` / `@1` / `mention:12`）只有 `number`、没有 id。
      */
     readonly id?: string;
-    /** 裸号（任务号 / 需求号 / 批号 / PR 号） */
+    /** 裸号（任务号 / WorkItem号 / 批号 / PR 号） */
     readonly number?: number;
     /** 显示文本：md 链接的 `[]`；裸文本 = 原文 */
     readonly label: string;
@@ -55,8 +55,8 @@ export interface RefToken {
 
 /**
  * 统一引用记号的**结构化数据**（消息落库 `item.data.refs` / 模型信封 `chat[].refs`）。
- * 快照字段按 type 用：title/status（task/project/requirement/batch）、number（task/requirement/batch/gh）、
- * requirement（需求首行）、desc/path/content/source（skill）、path（path）。
+ * 快照字段按 type 用：title/status（task/project/workitem/batch）、number（task/workitem/batch/gh）、
+ * workitem（WorkItem首行）、desc/path/content/source（skill）、path（path）。
  */
 export interface ChatRef {
     readonly type: RefType;
@@ -67,7 +67,7 @@ export interface ChatRef {
     readonly number?: number;
     readonly title?: string;
     readonly status?: string;
-    readonly requirement?: string;
+    readonly workitem?: string;
     readonly desc?: string;
     readonly path?: string;
     readonly content?: string;
@@ -131,10 +131,10 @@ function parseRefLinkUrl(
     if (mentionNumber !== null) {
         return { type: 'task', number: Number(mentionNumber[1]), via: 'legacy-link' };
     }
-    // 旧需求链接：`requirement:<id>`
-    const requirement = /^requirement:(.+)$/.exec(url);
-    if (requirement !== null) {
-        return { type: 'requirement', id: safeDecode(requirement[1] ?? ''), via: 'legacy-link' };
+    // 旧WorkItem链接：`workitem:<id>`
+    const workitem = /^workitem:(.+)$/.exec(url);
+    if (workitem !== null) {
+        return { type: 'workitem', id: safeDecode(workitem[1] ?? ''), via: 'legacy-link' };
     }
     // remark 插件的中间产物（原文一般没有，保险认一下）
     const internal = /^(task|goal|batch|gh|path):(.+)$/.exec(url);
@@ -143,7 +143,7 @@ function parseRefLinkUrl(
     const value = internal[2] ?? '';
     if (kind === 'path') return { type: 'path', id: value, via: 'legacy-link' };
     if (kind === 'gh') return { type: 'gh', id: value, via: 'legacy-link' };
-    return { type: kind === 'goal' ? 'requirement' : (kind as RefType), number: Number(value), via: 'legacy-link' };
+    return { type: kind === 'goal' ? 'workitem' : (kind as RefType), number: Number(value), via: 'legacy-link' };
 }
 
 interface BareMatch {
@@ -157,7 +157,7 @@ interface BareMatch {
  * 裸文本引用（旧写法 / 手打简写）从 `pos` 起识别一条；不命中返回 undefined。
  *
  * 顺序与边界照抄旧实现（entity-chat 的 citationRefs.matchAt + SkillCitation 的 SKILL_TOKEN_SOURCE）：
- * PR > 路径 > 需求（#R3 / u41）> 批（#B2）> 任务（t23）> 任务提及（@1）> GitHub（#962）> 技能（/skill:<名>）。
+ * PR > 路径 > WorkItem（#W3 / 旧 #R3、u41）> 批（#B2）> 任务（t23）> 任务提及（@1）> GitHub（#962）> 技能（/skill:<名>）。
  */
 function matchBareRefAt(text: string, pos: number): BareMatch | undefined {
     const rest = text.slice(pos);
@@ -176,14 +176,18 @@ function matchBareRefAt(text: string, pos: number): BareMatch | undefined {
         return { type: 'path', id: path[1] ?? '', length: (path[1] ?? '').length };
     }
 
-    // ③ 需求号：`#R3`（现行）/ `u41`（旧写法，仍认）
-    const reqRef = /^#R(\d{1,6})(?![\w])/.exec(rest);
+    // ③ WorkItem 号：`#W3`（现行；2026-12-27 requirement→WorkItem 改名）/ `#R3` / `u41`（旧写法，仍认）
+    const reqRef = /^#W(\d{1,6})(?![\w])/.exec(rest);
     if (reqRef !== null && !/[A-Za-z0-9_#/]/.test(prev)) {
-        return { type: 'requirement', number: Number(reqRef[1]), length: reqRef[0].length };
+        return { type: 'workitem', number: Number(reqRef[1]), length: reqRef[0].length };
+    }
+    const reqLegacyRef = /^#R(\d{1,6})(?![\w])/.exec(rest);
+    if (reqLegacyRef !== null && !/[A-Za-z0-9_#/]/.test(prev)) {
+        return { type: 'workitem', number: Number(reqLegacyRef[1]), length: reqLegacyRef[0].length };
     }
     const reqLegacy = /^u(\d{1,6})(?![\w])/.exec(rest);
     if (reqLegacy !== null && !/[A-Za-z0-9_]/.test(prev)) {
-        return { type: 'requirement', number: Number(reqLegacy[1]), length: reqLegacy[0].length };
+        return { type: 'workitem', number: Number(reqLegacy[1]), length: reqLegacy[0].length };
     }
 
     // ③b 批号：`#B2`

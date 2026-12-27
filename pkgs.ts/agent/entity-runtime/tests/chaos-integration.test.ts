@@ -154,7 +154,7 @@ describe('同一份场景驱动真链路', () => {
         expect(h.items.filter((item) => item.type === 'error')).toHaveLength(1);
     });
 
-    it('401 ⇒ **一次都不重试**（需求第一句：不认识 / 不会成功的别重试）', async () => {
+    it('401 ⇒ **一次都不重试**（WorkItem第一句：不认识 / 不会成功的别重试）', async () => {
         const h = makeSession([{ name: 'key 失效', action: { kind: 'status', status: 401 } }]);
         await h.session.post({ messageId: 'm1', text: '干活' });
 

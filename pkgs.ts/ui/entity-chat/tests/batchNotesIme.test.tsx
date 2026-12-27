@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// batchNotesIme.test.tsx —— 需求批次的「提修改要求」输入框：中文输入法组合态回车不许提交。
+// batchNotesIme.test.tsx —— WorkItem批次的「提修改要求」输入框：中文输入法组合态回车不许提交。
 //
-// 2026-12-17 用户：「需求批次的修改要求栏输入有bug，输入中文会跳，自己就提交了」——
+// 2026-12-17 用户：「WorkItem批次的修改要求栏输入有bug，输入中文会跳，自己就提交了」——
 // 根因是 Textarea 的 onKeyDown 只看 key === 'Enter'，输入法上屏（选词）那一次回车
 // 也落进 submit()（之后 setDraft('') / 收起输入框 → 光标跳、半截话自己提交了）。
 //
@@ -13,7 +13,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { RequirementBatchView, RequirementBoardView as Board } from '@diy-agent/chat-transport-rpc';
+import type { WorkItemBatchView, WorkItemBoardView as Board } from '@diy-agent/chat-transport-rpc';
 
 declare global {
     // eslint-disable-next-line no-var
@@ -22,11 +22,11 @@ declare global {
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const board = { value: null as Board | null };
-const batches = { value: [] as RequirementBatchView[] };
+const batches = { value: [] as WorkItemBatchView[] };
 const annotate = vi.fn(async () => true);
 
-vi.mock('../src/useRequirementBoard', () => ({
-    useRequirementBoard: () => ({
+vi.mock('../src/useWorkItemBoard', () => ({
+    useWorkItemBoard: () => ({
         board: board.value,
         error: null,
         flowTypes: [],
@@ -38,25 +38,25 @@ vi.mock('../src/useRequirementBoard', () => ({
         resolveNote: async () => true,
         removeNote: async () => true,
         saveBatch: async () => true,
-        saveRequirement: async () => true,
+        saveWorkItem: async () => true,
     }),
 }));
-vi.mock('../src/useRequirementText', () => ({
-    useRequirementText: () => ({ view: null, error: null }),
+vi.mock('../src/useWorkItemText', () => ({
+    useWorkItemText: () => ({ view: null, error: null }),
 }));
-vi.mock('../src/useRequirementBatches', () => ({
-    useRequirementBatches: () => ({ batches: batches.value, error: null, reload: () => undefined }),
+vi.mock('../src/useWorkItemBatches', () => ({
+    useWorkItemBatches: () => ({ batches: batches.value, error: null, reload: () => undefined }),
 }));
 
-const { RequirementBoardView } = await import('../src/components/RequirementBoardView');
+const { WorkItemBoardView } = await import('../src/components/WorkItemBoardView');
 
 const chat = { id: 'task-1', type: 'task', name: '任务' } as never;
 
-function batchFull(extra: Partial<RequirementBatchView> = {}): RequirementBatchView {
+function batchFull(extra: Partial<WorkItemBatchView> = {}): WorkItemBatchView {
     return {
         id: '1',
         title: '',
-        requirements: [],
+        workItems: [],
         plan: '',
         todos: [],
         git: [],
@@ -87,7 +87,7 @@ afterEach(async () => {
 
 async function openDraftAndType(text: string): Promise<HTMLTextAreaElement> {
     await act(async () => {
-        root.render(<RequirementBoardView chat={chat} />);
+        root.render(<WorkItemBoardView chat={chat} />);
     });
     const open = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '提修改要求');
     expect(open, '「提修改要求」按钮没渲染出来').toBeDefined();

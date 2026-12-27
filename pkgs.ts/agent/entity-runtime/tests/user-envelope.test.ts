@@ -481,15 +481,15 @@ describe('u93 统一引用 refs 进信封', () => {
     it('chat[].refs 原样进信封 JSON；没给 refs 的省略该键（不写空数组）', () => {
         const refs = [
             {
-                type: 'requirement' as const,
+                type: 'workitem' as const,
                 id: 'u-1',
-                label: '#R3 统一引用',
+                label: '#W3 统一引用',
                 number: 3,
-                requirement: '统一引用',
+                workitem: '统一引用',
                 status: 'open',
             },
         ];
-        const text = promptOf({ text: '看 [#R3 统一引用](ref:requirement:u-1)', author: HUMAN, refs });
+        const text = promptOf({ text: '看 [#W3 统一引用](ref:workitem:u-1)', author: HUMAN, refs });
         const parsed = JSON.parse(text) as { chat: Array<{ refs?: unknown[] }> };
         expect(parsed.chat[0]?.refs).toEqual(refs);
         const plain = promptOf({ text: '没引用', author: HUMAN });

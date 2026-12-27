@@ -47,7 +47,7 @@ interface Env {
     spec: { id: string; type: 'task'; data: Record<string, unknown> };
     members: Member[];
     journal: Array<{ seq: number; at: number; kind: string; text: string }>;
-    facts: Array<{ id: string; requirement: string; status: 'open'; seq: number; parent: string | null }>;
+    facts: Array<{ id: string; workitem: string; status: 'open'; seq: number; parent: string | null }>;
     batches: BatchFacts[];
     self: { window?: { used: number; limit: number; ratio: number }; last?: { output: number } };
     dirs: { project?: string; home?: string };
@@ -79,13 +79,13 @@ function fixture(): Env {
         },
         members: [{ id: 'b1', name: '甲', key: 'b1', main: true }],
         journal: [{ seq: 1, at: 1, kind: 'decision', text: '第一条决定' }],
-        facts: [{ id: 'u1', requirement: '第一条需求', status: 'open', seq: 1, parent: null }],
+        facts: [{ id: 'u1', workitem: '第一条WorkItem', status: 'open', seq: 1, parent: null }],
         batches: [
             {
                 id: '1',
                 title: '一批',
                 status: 'in_progress',
-                requirements: ['u1'],
+                workItems: ['u1'],
                 plan: '',
                 todos: [],
                 git: [],
@@ -105,7 +105,7 @@ function make(env: Env): ReturnType<typeof createChatContext> {
         home: join(env.repo, '.app'),
         members: () => env.members,
         journal: () => env.journal as never,
-        requirements: () => ({ requirements: env.facts as never, batches: env.batches }),
+        workItems: () => ({ workItems: env.facts as never, batches: env.batches }),
         self: () => env.self as never,
         dirs: env.dirs,
     };
@@ -239,16 +239,16 @@ const CASES: Case[] = [
         expect: '第二条日志',
     },
     {
-        name: 'requirements',
+        name: 'workItems',
         mutate: (env) => {
-            env.facts.push({ id: 'u2', requirement: '第二条需求', status: 'open', seq: 2, parent: null });
-            (env.batches[0]!.requirements as string[]).push('u2');
+            env.facts.push({ id: 'u2', workitem: '第二条WorkItem', status: 'open', seq: 2, parent: null });
+            (env.batches[0]!.workItems as string[]).push('u2');
         },
         revert: (env) => {
             env.facts.pop();
-            (env.batches[0]!.requirements as string[]).pop();
+            (env.batches[0]!.workItems as string[]).pop();
         },
-        expect: '第二条需求',
+        expect: '第二条WorkItem',
     },
     {
         name: 'self',

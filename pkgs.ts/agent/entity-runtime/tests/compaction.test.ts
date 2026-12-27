@@ -297,8 +297,8 @@ describe('summary compactor', () => {
     });
 
     it('当前聚焦（focus）：有就排在摘要最前面；没有就不出这一节', async () => {
-        // 2026-12-09 用户：「看下是否需要增加其他字段，帮助 bot 了解任务需求」——
-        // 结论是加 focus（此刻做哪一条、为什么、停在哪），**不加需求清单**（它每轮都单独注入）。
+        // 2026-12-09 用户：「看下是否需要增加其他字段，帮助 bot 了解任务WorkItem」——
+        // 结论是加 focus（此刻做哪一条、为什么、停在哪），**不加WorkItem清单**（它每轮都单独注入）。
         const withFocus = createSummaryCompactor({
             providerStrategies: testProviderStrategies,
             modelKey: () => 'unused-in-test',
@@ -426,7 +426,7 @@ describe('保留轮次：自动与手工同一算法（2026-12-16）', () => {
 describe('condenseEntriesForSummary：摘要输入按类型裁剪', () => {
     it('工具结果只留一行、跳过 reasoning 与 tool-call 参数，用户的话原文保留', async () => {
         const entries: TranscriptEntry[] = [
-            { message: { role: 'user', content: '需求：把压缩损耗降下来' }, origin: 'public', turn: 3 },
+            { message: { role: 'user', content: 'WorkItem：把压缩损耗降下来' }, origin: 'public', turn: 3 },
             {
                 message: {
                     role: 'assistant',
@@ -468,7 +468,7 @@ describe('condenseEntriesForSummary：摘要输入按类型裁剪', () => {
 
         const text = condenseEntriesForSummary(entries);
 
-        expect(text).toContain('需求：把压缩损耗降下来');
+        expect(text).toContain('WorkItem：把压缩损耗降下来');
         expect(text).toContain('我决定用方案 A（先裁剪摘要输入）');
         expect(text).toContain('[轮3 工具] [工具结果 bash] 第一行输出');
         expect(text).toContain('共 50006 字符');
@@ -520,12 +520,12 @@ describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别�
         expect(selfcheckInstruction(2, 12)).toContain('<本房间 chatId>');
     });
 
-    it('不再叫 bot 重读需求 / 批次（账本与日志已在上下文动态挂载）', async () => {
+    it('不再叫 bot 重读WorkItem / 批次（账本与日志已在上下文动态挂载）', async () => {
         const text = selfcheckInstruction(2, 12);
         expect(text).toContain('vars.batches');
-        expect(text).toContain('vars.requirements');
+        expect(text).toContain('vars.workItems');
         expect(text).toContain('vars.journal');
-        expect(text).toContain('不要调 `requirements.list` / `batch.list`');
+        expect(text).toContain('不要调 `workItems.list` / `batch.list`');
         expect(text).not.toContain('计划与任务树');
     });
 

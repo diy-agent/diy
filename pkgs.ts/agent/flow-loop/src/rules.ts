@@ -40,8 +40,8 @@ export interface FlowLoopBatchSnapshot {
     closedReason: string | null;
     /** 批上的 flow 状态（只记当前阶段） */
     flow: BatchFlowState | null;
-    /** 批内需求 id（有序） */
-    requirements: readonly string[];
+    /** 批内WorkItem id（有序） */
+    workItems: readonly string[];
     notes: readonly FlowLoopNoteSnapshot[];
     /** 存库的派生状态（view 里会按 flow 再校正） */
     status: BatchStatus;
@@ -49,9 +49,9 @@ export interface FlowLoopBatchSnapshot {
     updatedAt: number;
 }
 
-export interface FlowLoopRequirementSnapshot {
+export interface FlowLoopWorkItemSnapshot {
     id: string;
-    requirement: string;
+    workitem: string;
     status: 'open' | 'done' | 'closed';
     updatedAt: number;
 }
@@ -74,7 +74,7 @@ export interface FlowLoopActivitySnapshot {
     queued?: number;
     /** 待答提问数（等人回答） */
     pendingAsks?: number;
-    /** 账本最近一次变化时刻（批 / 需求 / 委派 updatedAt 的最大值） */
+    /** 账本最近一次变化时刻（批 / WorkItem / 委派 updatedAt 的最大值） */
     lastLedgerAt?: number;
 }
 
@@ -87,7 +87,7 @@ export interface FlowLoopTaskSnapshot {
         closed: boolean;
     };
     batches: readonly FlowLoopBatchSnapshot[];
-    requirements: readonly FlowLoopRequirementSnapshot[];
+    workItems: readonly FlowLoopWorkItemSnapshot[];
     delegations: readonly FlowLoopDelegationSnapshot[];
     activity: FlowLoopActivitySnapshot;
 }
@@ -158,7 +158,7 @@ export type FlowLoopFindingKind =
     | 'assess-needed'
     /** 任务绑定的工作流模板不存在（模板失效） */
     | 'template-missing'
-    /** 需求已全 done，但 flow 停在某阶段没推进（不自动推进 / 跳过） */
+    /** WorkItem已全 done，但 flow 停在某阶段没推进（不自动推进 / 跳过） */
     | 'flow-incomplete'
     /** 遗留未收批（已达收批条件但还没收） */
     | 'awaiting-accept';
@@ -197,23 +197,23 @@ export interface FlowLoopEvaluateInput {
 
 // ─── 纯函数：批级推导 ─────────────────────────────────────────────────
 
-/** 需求状态表（id → 快照） */
-function requirementMapOf(
-    requirements: readonly FlowLoopRequirementSnapshot[],
-): Map<string, FlowLoopRequirementSnapshot> {
-    return new Map(requirements.map((item) => [item.id, item]));
+/** WorkItem状态表（id → 快照） */
+function workItemMapOf(
+    workItems: readonly FlowLoopWorkItemSnapshot[],
+): Map<string, FlowLoopWorkItemSnapshot> {
+    return new Map(workItems.map((item) => [item.id, item]));
 }
 
 /**
- * 批的 CAS 指纹：**发现时**读到的批状态（含批内需求状态 / 修改要求 / flow 游标 / updatedAt）。
+ * 批的 CAS 指纹：**发现时**读到的批状态（含批内WorkItem状态 / 修改要求 / flow 游标 / updatedAt）。
  * 自动 accept 前重读账本再算一遍：不一致 → 不写（CAS 失配），等下一轮扫描重新判定。
  */
 export function batchCasToken(
     batch: FlowLoopBatchSnapshot,
-    requirements: readonly FlowLoopRequirementSnapshot[],
+    workItems: readonly FlowLoopWorkItemSnapshot[],
 ): string {
-    const reqMap = requirementMapOf(requirements);
-    const reqPart = batch.requirements
+    const reqMap = workItemMapOf(workItems);
+    const reqPart = batch.workItems
         .map((id) => `${id}:${reqMap.get(id)?.status ?? 'missing'}`)
         .join(',');
     const notePart = batch.notes.map((note) => `${note.id}:${note.state}`).join(',');
@@ -231,19 +231,19 @@ export function batchCasToken(
 export function acceptEligibility(input: {
     batch: FlowLoopBatchSnapshot;
     view: BatchFlowView;
-    requirements: readonly FlowLoopRequirementSnapshot[];
+    workItems: readonly FlowLoopWorkItemSnapshot[];
     approvalMode: ApprovalMode;
     /** 任务绑了 flowId 但目录里找不到那条流（模板失效）→ 先修模板再收批，不自动收 */
     templateMissing?: boolean;
 }): FlowLoopAcceptEligibility {
-    const { batch, view, requirements, approvalMode, templateMissing } = input;
+    const { batch, view, workItems, approvalMode, templateMissing } = input;
     const blockers: string[] = [];
     if (batch.closedAt !== null || batch.status === 'closed') blockers.push('批已关闭');
-    if (batch.requirements.length === 0) blockers.push('批里没有需求');
+    if (batch.workItems.length === 0) blockers.push('批里没有WorkItem');
     if (templateMissing === true) blockers.push('工作流模板失效（任务绑定的流不在目录里）');
-    const reqMap = requirementMapOf(requirements);
-    const open = batch.requirements.filter((id) => reqMap.get(id)?.status === 'open');
-    if (open.length > 0) blockers.push(`还有 ${String(open.length)} 条需求没标 done`);
+    const reqMap = workItemMapOf(workItems);
+    const open = batch.workItems.filter((id) => reqMap.get(id)?.status === 'open');
+    if (open.length > 0) blockers.push(`还有 ${String(open.length)} 条WorkItem没标 done`);
     const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
     if (pendingNotes.length > 0) blockers.push(`还有 ${String(pendingNotes.length)} 条修改要求没收掉`);
     const flowError = flowGateError(view);
@@ -256,15 +256,15 @@ export function acceptEligibility(input: {
 function batchStatusOf(
     batch: FlowLoopBatchSnapshot,
     view: BatchFlowView,
-    requirements: readonly FlowLoopRequirementSnapshot[],
+    workItems: readonly FlowLoopWorkItemSnapshot[],
 ): BatchStatus {
-    const reqMap = requirementMapOf(requirements);
-    // 找到的需求按它的状态算；批里引用了已删的需求按 'missing'（不是 open，与 store 派生一致）
-    const statuses: string[] = batch.requirements.map((id) => reqMap.get(id)?.status ?? 'missing');
-    // 需求状态里 open 还在 → in_progress；done/closed 混着算「都标完了」（与 store 派生一致）
+    const reqMap = workItemMapOf(workItems);
+    // 找到的WorkItem按它的状态算；批里引用了已删的WorkItem按 'missing'（不是 open，与 store 派生一致）
+    const statuses: string[] = batch.workItems.map((id) => reqMap.get(id)?.status ?? 'missing');
+    // WorkItem状态里 open 还在 → in_progress；done/closed 混着算「都标完了」（与 store 派生一致）
     const raw = deriveBatchStatus({
         closed: batch.closedAt !== null,
-        requirementStatuses: statuses,
+        workItemStatuses: statuses,
         flowDone: view.done,
     });
     return statusWithFlow(raw, view);
@@ -272,8 +272,8 @@ function batchStatusOf(
 
 /** 停滞判定的「最后一次进展」时刻：时间线 / 账本 / 委派，取最大 */
 function lastProgressAtOf(snapshot: FlowLoopTaskSnapshot, batch: FlowLoopBatchSnapshot): number {
-    const reqUpdated = snapshot.requirements
-        .filter((item) => batch.requirements.includes(item.id))
+    const reqUpdated = snapshot.workItems
+        .filter((item) => batch.workItems.includes(item.id))
         .map((item) => item.updatedAt);
     const times = [
         snapshot.activity.lastItemAt ?? 0,
@@ -290,7 +290,7 @@ function lastProgressAtOf(snapshot: FlowLoopTaskSnapshot, batch: FlowLoopBatchSn
  *
  * 分类只看快照里的客观信号：
  *   · 等人：待答提问 / bot 已回复等人复查的修改要求（check）/
- *           人参与挡且需求已全 done（流程推进或验收归人）
+ *           人参与挡且WorkItem已全 done（流程推进或验收归人）
  *   · 异常：委派子任务失败或停止
  *   · 等子：有在办委派（creating / active）
  *   · 无进展：以上都不是，只是长时间没人动
@@ -299,7 +299,7 @@ function classifyBlockedBy(
     snapshot: FlowLoopTaskSnapshot,
     batch: FlowLoopBatchSnapshot,
     view: BatchFlowView,
-    requirements: readonly FlowLoopRequirementSnapshot[],
+    workItems: readonly FlowLoopWorkItemSnapshot[],
     approvalMode: ApprovalMode,
 ): FlowLoopBlockedBy {
     const activity = snapshot.activity;
@@ -310,8 +310,8 @@ function classifyBlockedBy(
     if (toCheck > 0) {
         return { kind: 'awaiting-human', reason: `有 ${String(toCheck)} 条修改要求等人复查收掉` };
     }
-    const reqMap = requirementMapOf(requirements);
-    const open = batch.requirements.filter((id) => reqMap.get(id)?.status === 'open').length;
+    const reqMap = workItemMapOf(workItems);
+    const open = batch.workItems.filter((id) => reqMap.get(id)?.status === 'open').length;
     if (approvalMode === 'human' && open === 0 && !view.done) {
         return { kind: 'awaiting-human', reason: '人参与挡：流程推进（advance / assess）等人' };
     }
@@ -364,7 +364,7 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
             ...taskBase,
             message:
                 `任务「${task.title}」绑定的工作流「${task.flowId}」已不在模板目录里（模板失效）——` +
-                '请责任人重选工作流或改回普通需求态（flow-loop 不自动改流 / 选阶段）。',
+                '请责任人重选工作流或改回普通态（flow-loop 不自动改流 / 选阶段）。',
             detail: `flowId=${task.flowId}`,
         });
     }
@@ -374,18 +374,18 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
     for (const batch of snapshot.batches) {
         if (batch.closedAt !== null) continue;
         const view = batchFlowView(context.catalog, task.flowId, batch.flow);
-        const reqMap = requirementMapOf(snapshot.requirements);
-        const openReqs = batch.requirements.filter((id) => reqMap.get(id)?.status === 'open');
+        const reqMap = workItemMapOf(snapshot.workItems);
+        const openReqs = batch.workItems.filter((id) => reqMap.get(id)?.status === 'open');
         const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
         const eligibility = acceptEligibility({
             batch,
             view,
-            requirements: snapshot.requirements,
+            workItems: snapshot.workItems,
             approvalMode,
             templateMissing,
         });
-        const casToken = batchCasToken(batch, snapshot.requirements);
-        const status = batchStatusOf(batch, view, snapshot.requirements);
+        const casToken = batchCasToken(batch, snapshot.workItems);
+        const status = batchStatusOf(batch, view, snapshot.workItems);
         const batchBase = { ...taskBase, batchId: batch.id, batchTitle: batch.title };
 
         // 1) 待评估 / 模板失效（模板失效是任务级，已在上面）→ 通知责任人，不自动选阶段
@@ -408,7 +408,7 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
                 severity: 'info',
                 ...batchBase,
                 message:
-                    `批「${batch.title}」（${batch.id}）已达收批条件（需求全 done / 修改要求已收 / flow 走完），` +
+                    `批「${batch.title}」（${batch.id}）已达收批条件（WorkItem全 done / 修改要求已收 / flow 走完），` +
                     '还没收批——请责任人验收。',
                 eligibility,
                 casToken,
@@ -416,14 +416,14 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
             });
         }
 
-        // 3) flow 没走完但需求已全 done：需要执行者推进 / 跳过（flow-loop 不推）
+        // 3) flow 没走完但WorkItem已全 done：需要执行者推进 / 跳过（flow-loop 不推）
         if (!view.assess && view.flow !== null && !view.done && openReqs.length === 0 && pendingNotes.length === 0) {
             findings.push({
                 kind: 'flow-incomplete',
                 severity: 'info',
                 ...batchBase,
                 message:
-                    `批「${batch.title}」（${batch.id}）需求已全 done，但工作流还停在「${stageTitleOf(view)}」——` +
+                    `批「${batch.title}」（${batch.id}）WorkItem已全 done，但工作流还停在「${stageTitleOf(view)}」——` +
                     '请执行者推进或跳过（flow-loop 不自动推进 / 跳过 / 打回）。',
                 detail: `current=${view.current ?? ''};stage=${stageTitleOf(view)}`,
             });
@@ -436,7 +436,7 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
             const lastAt = lastProgressAtOf(snapshot, batch);
             const idle = now - lastAt;
             if (!busy && lastAt > 0 && idle >= staleAfterMs) {
-                const blockedBy = classifyBlockedBy(snapshot, batch, view, snapshot.requirements, approvalMode);
+                const blockedBy = classifyBlockedBy(snapshot, batch, view, snapshot.workItems, approvalMode);
                 findings.push({
                     kind: 'stalled',
                     severity: 'warn',
@@ -486,7 +486,7 @@ export type FlowLoopAcceptRecheck =
 /**
  * 自动 accept 前的重读判定（「重读账本 + CAS」的纯部分）：
  *   · 重读的 CAS 指纹与发现时不一致 → cas-mismatch（不写；等下一轮扫描重新判定）；
- *   · 重算资格（需求 / 修改要求 / flow 闸 / 审批挡）不过 → ineligible；
+ *   · 重算资格（WorkItem / 修改要求 / flow 闸 / 审批挡）不过 → ineligible；
  *   · 都过 → ok（action 层落库前还会再比一次 expectedCas）。
  */
 export function recheckAccept(input: {
@@ -499,7 +499,7 @@ export function recheckAccept(input: {
     const batch = snapshot.batches.find((item) => item.id === batchId);
     if (batch === undefined) return { state: 'not-found', reason: '批不存在' };
     if (batch.closedAt !== null) return { state: 'already-closed' };
-    const casToken = batchCasToken(batch, snapshot.requirements);
+    const casToken = batchCasToken(batch, snapshot.workItems);
     if (casToken !== expectedCas) {
         return { state: 'cas-mismatch', casToken, reason: '重读账本与发现时的 CAS 指纹不一致' };
     }
@@ -512,7 +512,7 @@ export function recheckAccept(input: {
     const eligibility = acceptEligibility({
         batch,
         view,
-        requirements: snapshot.requirements,
+        workItems: snapshot.workItems,
         approvalMode,
         templateMissing,
     });

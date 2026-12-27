@@ -29,9 +29,9 @@ export interface SummaryData {
     /** 被压缩掉的轮数 */
     turns: number;
     /**
-     * **现在聚焦哪一条、为什么是它**（2026-12-09 用户：「看下是否需要增加其他字段，帮助 bot 了解任务需求」）。
+     * **现在聚焦哪一条、为什么是它**（2026-12-09 用户：「看下是否需要增加其他字段，帮助 bot 了解任务WorkItem」）。
      *
-     * 为什么单独一栏而不是塞进 conclusions：任务的需求清单（账本）每轮都实时注入 system，
+     * 为什么单独一栏而不是塞进 conclusions：任务的WorkItem清单（账本）每轮都实时注入 system，
      * 复述整张清单既浪费又必然过期 —— 真正**拿不回来**的是「为什么此刻做这条」和「停在哪种判断上」。
      * 一句话即可：`#26 验收按钮可点 —— 人点勾写库后半边界面没刷新，卡在这里`。
      * 空串 = 没写（不硬编，非任务场景本来就该是空的）。
@@ -86,7 +86,7 @@ export function summaryExtractionPrompt(droppedText: string, turns: number): str
         '请只输出一个 JSON 对象（不要 markdown 代码块、不要任何解释），字段：',
         '{',
         '  "focus": string,          // 现在聚焦的那一条 + 为什么是它 + 停在哪种判断上（一句话带编号/标题；没有就空串）',
-        '                            // 任务的需求清单每轮都会单独给你（不要在摘要里复述整张清单）',
+        '                            // 任务的WorkItem清单每轮都会单独给你（不要在摘要里复述整张清单）',
         '  "conclusions": string[],  // 已得出、后续仍需要的关键结论（含目标与已定决策、已完成事项；每条一句话）',
         '  "changes": [{"path": string, "what": string}],  // 改动过的文件及其要点（路径原样）',
         '  "created": [{"kind": "worktree|branch|pr", "name": string, "note": string}],',

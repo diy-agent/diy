@@ -826,6 +826,41 @@ function rollbackHistoryIndex(db: DatabaseSync): void {
 
 /** 116 表名迁移的逆操作（测试专用）：把库摆回「116 之前」（老表名 + 老索引名），并抹掉 table-prefix 记账 */
 function rollbackTablePrefix(db: DatabaseSync): void {
+    // 147 workitem-rename 的逆操作：先把名字改回 requirement / work_requirements（下面 116/125 的逆操作才认）
+    {
+        const hasT = (name: string): boolean =>
+            db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+        const colsT = (table: string): Set<string> =>
+            new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+        if (hasT('work_items') && !hasT('work_requirements')) {
+            db.exec('ALTER TABLE work_items RENAME TO work_requirements');
+            if (colsT('work_requirements').has('workitem') && !colsT('work_requirements').has('requirement')) {
+                db.exec('ALTER TABLE work_requirements RENAME COLUMN workitem TO requirement');
+            }
+            db.exec('DROP INDEX IF EXISTS work_items_number');
+            db.exec('DROP INDEX IF EXISTS work_items_task');
+            db.exec('CREATE UNIQUE INDEX IF NOT EXISTS work_requirements_number ON work_requirements(task_id, number)');
+            db.exec('CREATE INDEX IF NOT EXISTS work_requirements_task ON work_requirements(task_id, seq)');
+        }
+        if (hasT('work_batches') && colsT('work_batches').has('work_items') && !colsT('work_batches').has('requirements')) {
+            db.exec('ALTER TABLE work_batches RENAME COLUMN work_items TO requirements');
+        }
+        if (hasT('work_artifacts') && colsT('work_artifacts').has('workitem_id') && !colsT('work_artifacts').has('requirement_id')) {
+            db.exec('ALTER TABLE work_artifacts RENAME COLUMN workitem_id TO requirement_id');
+            db.exec('DROP INDEX IF EXISTS work_artifacts_workitem');
+            db.exec('CREATE INDEX IF NOT EXISTS work_artifacts_requirement ON work_artifacts(chat_id, requirement_id)');
+        }
+        if (hasT('work_journal') && colsT('work_journal').has('workitem_id') && !colsT('work_journal').has('requirement')) {
+            db.exec('ALTER TABLE work_journal RENAME COLUMN workitem_id TO requirement');
+        }
+        if (hasT('work_delegations') && colsT('work_delegations').has('parent_workitem_id') && !colsT('work_delegations').has('parent_requirement_id')) {
+            db.exec('ALTER TABLE work_delegations RENAME COLUMN parent_workitem_id TO parent_requirement_id');
+        }
+        if (hasT('work_counters')) {
+            db.prepare("UPDATE work_counters SET scope = 'requirement:' || substr(scope, 10) WHERE scope LIKE 'workitem:%'").run();
+            db.prepare("UPDATE work_counters SET scope = 'requirementnum:' || substr(scope, 13) WHERE scope LIKE 'workitemnum:%'").run();
+        }
+    }
     const tables: Array<[string, string]> = [
         ['tasks', 'work_tasks'],
         ['projects', 'work_projects'],
@@ -874,7 +909,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     const colsOf = (table: string): Set<string> =>
         new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
     db.prepare(
-        "DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy')",
+        "DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy', 'workitem-rename')",
     ).run();
     // 125 requirement-rename 的逆操作：列/留档表/游标先改回 unit 名
     if (has('work_artifacts') && colsOf('work_artifacts').has('requirement_id')) {
@@ -1022,7 +1057,7 @@ describe('116 table-prefix：表名按模块组前缀改名（2026-12-16）', ()
             const NEW_TABLES = [
                 'work_tasks',
                 'work_projects',
-                'work_requirements',
+                'work_items',
                 'work_batches',
                 'work_artifacts',
                 'work_counters',
@@ -1164,11 +1199,11 @@ describe('094 房间日志搬进 journal 表（u252）', () => {
         const second = openTestStore(file);
         try {
             const rows = second.db
-                .prepare('SELECT chat_id, at, kind, text, requirement FROM work_journal ORDER BY seq ASC')
+                .prepare('SELECT chat_id, at, kind, text, workitem_id FROM work_journal ORDER BY seq ASC')
                 .all();
             expect(rows).toEqual([
-                { chat_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', requirement: 'u1' },
-                { chat_id: 'task:x', at: 2_000, kind: 'pitfall', text: '新名字', requirement: null },
+                { chat_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', workitem_id: 'u1' },
+                { chat_id: 'task:x', at: 2_000, kind: 'pitfall', text: '新名字', workitem_id: null },
             ]);
             // 搬完事件行就没了（一份真源）；别的 kind 一根手指都不碰
             const left = second.db

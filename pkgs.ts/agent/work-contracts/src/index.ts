@@ -1,7 +1,7 @@
 // work-contracts —— 域工具（`@diy-agent/work-tools`）的**宿主端口契约**（纯类型 / 接口，不放运行时代码）。
 //
 // 为什么有这个包（2026-12-23 批 22 / u65，依赖倒置）：
-//   `RequirementHost` / `ArtifactHost` / `JournalKind` 原来住在 `@diy-agent/entity-runtime`
+//   `WorkItemHost` / `ArtifactHost` / `JournalKind` 原来住在 `@diy-agent/entity-runtime`
 //   的 `tool-host.ts`（域运行时）里 —— 于是域工具包 `work-tools` 为了拿类型只能声明依赖
 //   `@diy-agent/entity-runtime`（虽然全是 `import type`，包级图上仍把工具拖在域运行时下面）。
 //
@@ -18,11 +18,11 @@ import type { Artifact, ArtifactKind } from '@diy-agent/work';
 import type {
     BatchInput,
     BatchRecord,
-    RequirementInput,
-    RequirementRecord,
+    WorkItemInput,
+    WorkItemRecord,
 } from '@diy-agent/work/store';
 
-export type { Artifact, ArtifactKind, BatchInput, BatchRecord, RequirementInput, RequirementRecord };
+export type { Artifact, ArtifactKind, BatchInput, BatchRecord, WorkItemInput, WorkItemRecord };
 
 /** 可能同步也可能异步（inline store 是同步，AsyncStore 是 Promise） */
 export type MaybePromise<T> = T | Promise<T>;
@@ -31,15 +31,15 @@ export type MaybePromise<T> = T | Promise<T>;
 export type JournalKind = 'decision' | 'pitfall' | 'review' | 'progress' | 'learn';
 
 /**
- * 需求账本工具（`requirement_*` / `batch`）真正用到的 **store 最小面**。
+ * WorkItem账本工具（`workitem_*` / `batch`）真正用到的 **store 最小面**。
  *
  * 窄接口 = 依赖倒置的端口：宿主可以拿完整 `AsyncStore`（结构满足），也可以是测试里的假对象。
  */
-export interface RequirementPortStore {
-    requirementOf(taskId: string, requirementId: string): MaybePromise<RequirementRecord | undefined>;
-    listRequirements(taskId: string): MaybePromise<RequirementRecord[]>;
-    saveRequirement(requirement: RequirementInput): MaybePromise<RequirementRecord>;
-    removeRequirement(taskId: string, requirementId: string): MaybePromise<boolean>;
+export interface WorkItemPortStore {
+    workItemOf(taskId: string, workItemId: string): MaybePromise<WorkItemRecord | undefined>;
+    listWorkItems(taskId: string): MaybePromise<WorkItemRecord[]>;
+    saveWorkItem(workitem: WorkItemInput): MaybePromise<WorkItemRecord>;
+    removeWorkItem(taskId: string, workItemId: string): MaybePromise<boolean>;
     batchOf(taskId: string, batchId: string): MaybePromise<BatchRecord | undefined>;
     listBatches(taskId: string): MaybePromise<BatchRecord[]>;
     saveBatch(input: BatchInput): MaybePromise<BatchRecord>;
@@ -54,33 +54,33 @@ export interface RequirementPortStore {
     ): MaybePromise<{ batch: BatchRecord; closed: string[] }>;
     appendJournal(
         chatId: string,
-        input: { kind: JournalKind; text: string; at?: number; requirement?: string },
+        input: { kind: JournalKind; text: string; at?: number; workitemId?: string },
     ): MaybePromise<unknown>;
 }
 
 /**
- * 需求账本宿主（`requirement_*` / `batch` 工具用）。
+ * WorkItem账本宿主（`workitem_*` / `batch` 工具用）。
  *
  * 2026-12-23：`flows` 注入给 `batch` 工具（`action: 'step'` 要知道当前 flow 模板的步骤清单；
  * 宿主给一份现读的配置，配置改了立刻生效 —— 工具不碰 `flows.json`）。
  */
-export interface RequirementHost {
-    store: RequirementPortStore;
-    /** 这个房间对应的任务 id；requirement 都挂它 */
+export interface WorkItemHost {
+    store: WorkItemPortStore;
+    /** 这个房间对应的任务 id；workitem 都挂它 */
     taskId: string;
     /**
-     * C 档提醒（`requirements-remind.ts` 的 `toolReminder(remindMode)`）的**现成文案**：
+     * C 档提醒（`workItems-remind.ts` 的 `toolReminder(remindMode)`）的**现成文案**：
      * 宿主算好传进来，工具层只管拼上去。空 / 不传 = 不提醒。
      */
     toolReminder?: string;
     /**
-     * 这条需求来自哪句人话（**宿主盖章**）。模型根本看不到 message id ——
-     * 所以由房间在「本轮触发消息」上取，`requirement_upsert` 落库时自动带上。
+     * 这条WorkItem来自哪句人话（**宿主盖章**）。模型根本看不到 message id ——
+     * 所以由房间在「本轮触发消息」上取，`workitem_upsert` 落库时自动带上。
      */
     sourceOf?: () => string | undefined;
     /** 工作规范 + 工作流目录（`<home>/flow/` 读出来的）；不传 = 工具不知道模板（只读批上的 current） */
     catalog?: () => FlowCatalog | undefined;
-    /** 这个任务当前的 flowId（task 级统一；null = 普通需求态） */
+    /** 这个任务当前的 flowId（task 级统一；null = 普通态） */
     taskFlowId?: () => string | null;
     /** 这个任务生效的审批挡（任务覆写 → 全局默认）；不传 = auto（默认自动挡） */
     approvalMode?: () => ApprovalMode;
@@ -90,7 +90,7 @@ export interface RequirementHost {
 export interface ArtifactPortStore {
     attachArtifact(
         chatId: string,
-        input: { url: string; kind?: ArtifactKind; label?: string; title?: string; requirementId?: string },
+        input: { url: string; kind?: ArtifactKind; label?: string; title?: string; workItemId?: string },
     ): MaybePromise<Artifact>;
     updateArtifact(
         chatId: string,
@@ -99,11 +99,11 @@ export interface ArtifactPortStore {
             newUrl?: string;
             label?: string;
             title?: string;
-            requirementId?: string;
+            workItemId?: string;
             status?: 'live' | 'gone';
         },
     ): MaybePromise<boolean>;
-    listArtifacts(chatId: string, requirementId?: string): MaybePromise<Artifact[]>;
+    listArtifacts(chatId: string, workItemId?: string): MaybePromise<Artifact[]>;
     dropArtifact(chatId: string, url: string): MaybePromise<boolean>;
 }
 

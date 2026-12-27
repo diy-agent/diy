@@ -4,7 +4,7 @@
 // 要么把一堆没用的链接塞满详情，要么漏掉真正要给的 lab 地址。两个方向都得钉住：
 //   · 认得出：localhost 带端口 = 服务，docs/plans/*.md = 文档，PR = 证据，截图 = 图
 //   · 不误认：普通句子里的数字 / 半个括号 / 结尾标点不该被当成地址的一部分
-//   · 归属对：单条焦点退役后不再猜归属 —— 自动识别只按任务记（`requirement_id = ''`）；
+//   · 归属对：单条焦点退役后不再猜归属 —— 自动识别只按任务记（`workitem_id = ''`）；
 //     要挂到具体条目上，agent 显式用 `work_artifact`（2026-12-13）
 import { describe, expect, it } from 'vitest';
 
@@ -25,10 +25,10 @@ function task(id: string) {
     };
 }
 
-/** 建/改一条 requirement（`saveRequirement` 是 upsert） */
-function requirement(taskId: string, id: string, parent: string | null, status: 'open' | 'closed' = 'open') {
-    // allowNewId：测试要固定 id（真实写入由 requirement_upsert 走 counters 分配）
-    return { taskId, id, requirement: id, status, allowNewId: true };
+/** 建/改一条 workitem（`saveWorkItem` 是 upsert） */
+function workitem(taskId: string, id: string, parent: string | null, status: 'open' | 'closed' = 'open') {
+    // allowNewId：测试要固定 id（真实写入由 workitem_upsert 走 counters 分配）
+    return { taskId, id, workitem: id, status, allowNewId: true };
 }
 
 describe('detectArtifacts', () => {
@@ -74,8 +74,8 @@ describe('落库 + 归属', () => {
     it('落消息时自动认产物，按**任务级**记（单条焦点退役后不再猜归属）', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-a'));
-        store.saveRequirement(requirement('task-a', 'goal-1', null));
-        store.saveRequirement(requirement('task-a', 'need-1', 'goal-1'));
+        store.saveWorkItem(workitem('task-a', 'goal-1', null));
+        store.saveWorkItem(workitem('task-a', 'need-1', 'goal-1'));
 
         store.appendItem('task-a', {
             id: 'u-1',
@@ -94,7 +94,7 @@ describe('落库 + 归属', () => {
         expect(rows).toHaveLength(1);
         expect(rows[0]?.url).toBe('http://127.0.0.1:58062/chat/x');
         expect(rows[0]?.kind).toBe('service');
-        expect(rows[0]?.requirementId).toBe('');
+        expect(rows[0]?.workItemId).toBe('');
     });
 
     it('外置条目（没有 result，只有 output.preview）也能认产物', async () => {
@@ -129,7 +129,7 @@ describe('落库 + 归属', () => {
         expect(rows.map((row) => row.url)).toEqual(['http://127.0.0.1:58062/chat/x']);
     });
 
-    it('没有当前批 / 焦点时也照记 —— 归到任务级（不再假装知道它属于哪条需求）', async () => {
+    it('没有当前批 / 焦点时也照记 —— 归到任务级（不再假装知道它属于哪条WorkItem）', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-b'));
         store.appendItem('task-b', {
@@ -145,10 +145,10 @@ describe('落库 + 归属', () => {
             data: { text: '文档：docs/plans/x.md' },
         } as never);
 
-        // 2026-12-13：不再猜归属 —— 记成任务级（requirement_id = ''），agent 要挂具体条目就显式 work_artifact
+        // 2026-12-13：不再猜归属 —— 记成任务级（workitem_id = ''），agent 要挂具体条目就显式 work_artifact
         const rows = store.listArtifacts('task-b');
         expect(rows).toHaveLength(1);
-        expect(rows[0]?.requirementId).toBe('');
+        expect(rows[0]?.workItemId).toBe('');
     });
 
     it('同一地址再来一次不新增行，归属也不被后来的空归属覆盖', async () => {
@@ -172,12 +172,12 @@ describe('落库 + 归属', () => {
         expect(store.listArtifacts('task-c')).toHaveLength(1);
     });
 
-    it('按需求查时**不**附上任务级（任务级只在任务概览出现一次）', async () => {
-        // 2026-11-29 用户报：每个 goal 的详情里都有一样的产物 —— 因为按需求查时把
-        // 房间级（requirement_id = ''）的那些也带上了。共用 ≠ 复制。
+    it('按WorkItem查时**不**附上任务级（任务级只在任务概览出现一次）', async () => {
+        // 2026-11-29 用户报：每个 goal 的详情里都有一样的产物 —— 因为按WorkItem查时把
+        // 房间级（workitem_id = ''）的那些也带上了。共用 ≠ 复制。
         const store = openTestStore(':memory:');
         store.saveTask(task('task-d'));
-        store.saveRequirement(requirement('task-d', 'goal-1', null));
+        store.saveWorkItem(workitem('task-d', 'goal-1', null));
         const push = (id: string, text: string, at: number): void =>
             void store.appendItem('task-d', {
                 id,
@@ -193,13 +193,13 @@ describe('落库 + 归属', () => {
             } as never);
 
         store.attachArtifact('task-d', { url: 'docs/plans/task.md' }); // 任务级
-        store.attachArtifact('task-d', { url: 'http://127.0.0.1:7000/', requirementId: 'goal-1' }); // 明确挂到需求
+        store.attachArtifact('task-d', { url: 'http://127.0.0.1:7000/', workItemId: 'goal-1' }); // 明确挂到WorkItem
         push('u-6', 'lab http://127.0.0.1:7300/', 2); // 自动识别 → 任务级
 
         expect(store.listArtifacts('task-d')).toHaveLength(3);
         const own = store.listArtifacts('task-d', 'goal-1');
         expect(own).toHaveLength(1);
-        expect(own[0]?.requirementId).toBe('goal-1');
+        expect(own[0]?.workItemId).toBe('goal-1');
     });
 });
 
@@ -207,7 +207,7 @@ describe('显式维护（artifact 工具的三个动作）', () => {
     const setup = () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-e'));
-        store.saveRequirement(requirement('task-e', 'goal-1', null));
+        store.saveWorkItem(workitem('task-e', 'goal-1', null));
         return store;
     };
 
@@ -216,13 +216,13 @@ describe('显式维护（artifact 工具的三个动作）', () => {
         const first = store.attachArtifact('task-e', {
             url: 'http://127.0.0.1:7000/lab',
             kind: 'service',
-            requirementId: 'goal-1',
+            workItemId: 'goal-1',
         });
-        expect(first.requirementId).toBe('goal-1');
+        expect(first.workItemId).toBe('goal-1');
         expect(first.kind).toBe('service');
 
         // 同一地址改归属 → 还是同一行
-        store.attachArtifact('task-e', { url: 'http://127.0.0.1:7000/lab', requirementId: 'goal-1', label: 'demo lab' });
+        store.attachArtifact('task-e', { url: 'http://127.0.0.1:7000/lab', workItemId: 'goal-1', label: 'demo lab' });
         const rows = store.listArtifacts('task-e');
         expect(rows).toHaveLength(1);
         expect(rows[0]?.label).toBe('demo lab');
@@ -230,7 +230,7 @@ describe('显式维护（artifact 工具的三个动作）', () => {
 
     it('update：换地址后旧地址不再存在，新地址顶着同样的归属', async () => {
         const store = setup();
-        store.attachArtifact('task-e', { url: 'http://127.0.0.1:7000/', requirementId: 'goal-1' });
+        store.attachArtifact('task-e', { url: 'http://127.0.0.1:7000/', workItemId: 'goal-1' });
         expect(
             store.updateArtifact('task-e', { url: 'http://127.0.0.1:7000/', newUrl: 'http://127.0.0.1:7100/' }),
         ).toBe(true);
@@ -269,14 +269,14 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
         return { store, tool };
     };
 
-    it('attach 不传 requirement → 明确拒绝（产物必须属于一个目标/需求）', async () => {
+    it('attach 不传 workitem → 明确拒绝（产物必须属于一个目标/WorkItem）', async () => {
         const { store, tool } = setup();
         const out = (await tool.execute?.({ action: 'attach', url: 'http://127.0.0.1:7000/' }, {
             toolCallId: 'c1',
             messages: [],
         } as never)) as { ok: boolean; error?: string };
         expect(out.ok).toBe(false);
-        expect(out.error).toContain('必须挂在某个目标/需求下');
+        expect(out.error).toContain('必须挂在某个目标/WorkItem下');
         expect(store.listArtifacts('task-f')).toHaveLength(0);
     });
 
@@ -290,29 +290,29 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
         expect(out.error).toContain('没有地址');
     });
 
-    it('title / 归属标题：写进去能读出来，读时 join 出需求标题与状态', async () => {
+    it('title / 归属标题：写进去能读出来，读时 join 出WorkItem标题与状态', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-g'));
-        store.saveRequirement(requirement('task-g', 'goal-1', null));
-        store.saveRequirement(requirement('task-g', 'need-1', 'goal-1'));
+        store.saveWorkItem(workitem('task-g', 'goal-1', null));
+        store.saveWorkItem(workitem('task-g', 'need-1', 'goal-1'));
 
         store.attachArtifact('task-g', {
             url: 'docs/plans/x.md',
-            requirementId: 'need-1',
+            workItemId: 'need-1',
             title: '四状态 UI：执行中 / 暂停 / 会议 / 完成',
         });
 
         const [row] = store.listArtifacts('task-g', 'need-1');
         expect(row?.title).toBe('四状态 UI：执行中 / 暂停 / 会议 / 完成');
-        // 归属的标题与状态是**读时 join** 出来的（需求改名/改状态，这里立刻跟上，不用回填）
-        expect(row?.requirementTitle).toBe('need-1'); // 测试里的 requirement 标题就是 id
-        expect(row?.requirementStatus).toBe('open');
+        // 归属的标题与状态是**读时 join** 出来的（WorkItem改名/改状态，这里立刻跟上，不用回填）
+        expect(row?.workItemTitle).toBe('need-1'); // 测试里的 workitem 标题就是 id
+        expect(row?.workItemStatus).toBe('open');
     });
 
     it('update 只改 title 时不动地址与归属', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-h'));
-        store.attachArtifact('task-h', { url: 'http://127.0.0.1:7000/', requirementId: '', label: 'lab' });
+        store.attachArtifact('task-h', { url: 'http://127.0.0.1:7000/', workItemId: '', label: 'lab' });
         store.updateArtifact('task-h', { url: 'http://127.0.0.1:7000/', title: '这个 lab 是四状态 demo' });
         const [row] = store.listArtifacts('task-h');
         expect(row?.title).toBe('这个 lab 是四状态 demo');

@@ -688,7 +688,7 @@ export interface DroppedTurnDetail {
  * **v5** 账本里的工具裁剪摘要（##431）：只留 id 清单 + 条数。
  *
  * 为什么不再存单项明细：`ClippedToolDetail` 六个数字 + 路径 × 每次几十项 = 单条事件 10~20 KB，
- * 而它只服务「事后看裁了什么」这种审计需求 —— 明细本来就能从 ops + 当前 policy 现算。
+ * 而它只服务「事后看裁了什么」这种审计WorkItem —— 明细本来就能从 ops + 当前 policy 现算。
  * `ids` 另有硬用途：`clear()` / 落位迁移靠它找回「哪些工具原文是本会话的」。
  */
 export interface ClippedIdsSummary {

@@ -28,7 +28,7 @@ import {
 import { artifactHref } from '../artifactLink';
 import { taskNumberOf, type Chat } from '../model';
 import { diy2, useChats, useSelectedChat } from '../store';
-import { locateBatch, locateTask, locateRequirement } from '../requirementLocate';
+import { locateBatch, locateTask, locateWorkItem } from '../workItemLocate';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
 export type PathRefOpener = (path: string) => boolean;
@@ -64,15 +64,15 @@ function chatTitleOf(chat: Chat): string {
     return chat.id;
 }
 
-/** 需求卡的数据（`requirements.list` 的 rows；一个房间只拉一次，所有 chip 共用） */
+/** WorkItem卡的数据（`workItems.list` 的 rows；一个房间只拉一次，所有 chip 共用） */
 interface GoalDetail {
     id: string;
-    requirement: string;
+    workitem: string;
     number: number;
     status: 'open' | 'done' | 'closed';
 }
 
-/** chatId → (number → 需求)；页面里首次用到 `#n` 时就整份拉一次，之后走缓存 */
+/** chatId → (number → WorkItem)；页面里首次用到 `#n` 时就整份拉一次，之后走缓存 */
 const goalCache = new Map<string, Map<number, GoalDetail>>();
 const goalLoading = new Map<string, Promise<void>>();
 
@@ -86,14 +86,14 @@ function goalOf(chatId: string, number: string): GoalDetail | undefined {
  */
 function ensureGoals(chatId: string, onLoaded: () => void): void {
     if (goalCache.has(chatId) || goalLoading.has(chatId)) return;
-    const loading = diy2.requirements
+    const loading = diy2.workItems
         .list(chatId)
         .then((body) => {
             const map = new Map<number, GoalDetail>();
             for (const row of body.rows ?? []) {
                 map.set(row.number, {
                     id: row.id,
-                    requirement: row.requirement,
+                    workitem: row.workitem,
                     number: row.number,
                     status: row.status,
                 });
@@ -127,8 +127,8 @@ interface BatchDetail {
     id: string;
     title: string;
     status: string;
-    /** 这批里是哪几条需求（id）—— 需求 chip 反查所在批的面包屑用（2026-12-22 批 31 修改要求） */
-    requirements: string[];
+    /** 这批里是哪几条WorkItem（id）—— WorkItem chip 反查所在批的面包屑用（2026-12-22 批 31 修改要求） */
+    workItems: string[];
 }
 
 const batchCache = new Map<string, Map<string, BatchDetail>>();
@@ -155,7 +155,7 @@ function ensureBatches(chatId: string, onLoaded: () => void): void {
                     id: batch.id,
                     title: batch.title,
                     status: batch.status,
-                    requirements: batch.requirements ?? [],
+                    workItems: batch.workItems ?? [],
                 });
             }
             batchCache.set(chatId, map);
@@ -170,23 +170,23 @@ function ensureBatches(chatId: string, onLoaded: () => void): void {
     batchLoading.set(chatId, loading);
 }
 
-/** 预取 / 监听批次表（RequirementRefChip 也要用它反查需求所在批） */
+/** 预取 / 监听批次表（WorkItemRefChip 也要用它反查WorkItem所在批） */
 export function ensureBatchesLoaded(chatId: string, onLoaded: () => void): void {
     ensureBatches(chatId, onLoaded);
 }
 
-/** 需求所在批号（缓存的 batches.list 反查；批表还没加载完 / 未入批 → undefined） */
-export function batchIdOfRequirement(chatId: string, requirementId: string): string | undefined {
+/** WorkItem所在批号（缓存的 batches.list 反查；批表还没加载完 / 未入批 → undefined） */
+export function batchIdOfWorkItem(chatId: string, workItemId: string): string | undefined {
     const batches = batchCache.get(chatId);
     if (batches === undefined) return undefined;
     for (const batch of batches.values()) {
-        if (batch.requirements.includes(requirementId)) return batch.id;
+        if (batch.workItems.includes(workItemId)) return batch.id;
     }
     return undefined;
 }
 
 /**
- * 需求号 chip：`#41` → 渲染时就把标题写出来（不用悬停），悬停看状态。
+ * WorkItem号 chip：`#41` → 渲染时就把标题写出来（不用悬停），悬停看状态。
  *
  * **点击不改状态**（2026-12-12 用户：不要动 focus），只把左栏账本定位到这一条并闪一下。
  */
@@ -201,17 +201,17 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
 
     const onOpen = (): void => {
         if (detail === undefined) return;
-        locateRequirement(detail.id);
+        locateWorkItem(detail.id);
     };
 
     const subtitle =
         detail === undefined
-            ? '账本里的需求编号'
+            ? '账本里的WorkItem编号'
             : detail.status === 'closed'
               ? '已完成'
               : '进行中';
-    const shown = typeof label === 'string' ? label : `#R${number}`;
-    const crumb = `#R${number}`;
+    const shown = typeof label === 'string' ? label : `#W${number}`;
+    const crumb = `#W${number}`;
 
     return (
         <InlineCitation>
@@ -219,13 +219,13 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
                 <InlineCitationCardTrigger
                     className="mx-0.5 font-normal"
                     onClick={onOpen}
-                    title={`需求 ${crumb}`}
+                    title={`WorkItem ${crumb}`}
                 >
-                    {detail === undefined ? label : `${shown} ${shortLine(detail.requirement, 26)}`}
+                    {detail === undefined ? label : `${shown} ${shortLine(detail.workitem, 26)}`}
                 </InlineCitationCardTrigger>
                 <InlineCitationCardBody>
                     <InlineCitationSource
-                        title={detail === undefined ? `需求 ${crumb}` : `${crumb} ${shortLine(detail.requirement, 60)}`}
+                        title={detail === undefined ? `WorkItem ${crumb}` : `${crumb} ${shortLine(detail.workitem, 60)}`}
                         description={detail === undefined ? subtitle : `${subtitle} · 点击在左栏定位这条`}
                     />
                 </InlineCitationCardBody>
@@ -285,7 +285,7 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
     const [copied, setCopied] = React.useState(false);
     const [hover, setHover] = React.useState(false);
 
-    // ── goal：需求号（`#R3` / 旧 `u3`）→ 按需拉真实数据 ──
+    // ── goal：WorkItem号（`#W3` / 旧 `u3`）→ 按需拉真实数据 ──
     if (target.kind === 'goal') return <GoalChip number={target.value} label={label} />;
     if (target.kind === 'batch') return <BatchChip number={target.value} label={label} />;
 

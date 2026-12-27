@@ -46,14 +46,14 @@ describe('flow-loop 规则：待评估 / 模板失效 / 未收批（只报告，
         const snapshot = taskSnapshot({
             task: { id: 'task:t-1', title: '任务', flowId: 'ghost', approvalMode: null, closed: false },
             batches: [readyBatch()],
-            requirements: [req('u1', 'done')],
+            workItems: [req('u1', 'done')],
             activity: { lastItemAt: NOW - 1000, lastLedgerAt: NOW - 1000 },
         });
         const findings = evaluateTask({ snapshot, context: context(), now: NOW, staleAfterMs: STALE });
         const ready = findings.find((item) => item.kind === 'awaiting-accept');
         expect(ready?.eligibility?.eligible).toBe(false);
         expect(ready?.eligibility?.blockers.join()).toContain('模板失效');
-        const cas = batchCasToken(snapshot.batches[0]!, snapshot.requirements);
+        const cas = batchCasToken(snapshot.batches[0]!, snapshot.workItems);
         const recheck = recheckAccept({ snapshot, context: context(), batchId: 'b1', expectedCas: cas });
         expect(recheck.state).toBe('ineligible');
     });
@@ -61,7 +61,7 @@ describe('flow-loop 规则：待评估 / 模板失效 / 未收批（只报告，
     it('待评估：批在 __assess__ → assess-needed（不自动选阶段）', () => {
         const snapshot = taskSnapshot({
             batches: [batch({ flow: { current: '__assess__' } })],
-            requirements: [req('u1', 'done')],
+            workItems: [req('u1', 'done')],
             activity: { lastItemAt: NOW - 1000, lastLedgerAt: NOW - 1000 },
         });
         const findings = evaluateTask({ snapshot, context: context(), now: NOW, staleAfterMs: STALE });
@@ -72,10 +72,10 @@ describe('flow-loop 规则：待评估 / 模板失效 / 未收批（只报告，
         expect(findings.some((item) => item.kind === 'awaiting-accept')).toBe(false);
     });
 
-    it('flow 没走完但需求已全 done → flow-incomplete（不自动推进 / 跳过）', () => {
+    it('flow 没走完但WorkItem已全 done → flow-incomplete（不自动推进 / 跳过）', () => {
         const snapshot = taskSnapshot({
             batches: [batch({ flow: { current: 'verify' } })],
-            requirements: [req('u1', 'done')],
+            workItems: [req('u1', 'done')],
             activity: { lastItemAt: NOW - 1000, lastLedgerAt: NOW - 1000 },
         });
         const findings = evaluateTask({ snapshot, context: context(), now: NOW, staleAfterMs: STALE });
@@ -132,15 +132,15 @@ describe('acceptEligibility：收批资格（纯判据）', () => {
         expect(ready?.eligibility).toEqual({ eligible: true, blockers: [] });
 
         // 手工构造 view 走 acceptEligibility：用 protocol 的 batchFlowView
-        const openReq = batch({ requirements: ['u1', 'u2'] });
+        const openReq = batch({ workItems: ['u1', 'u2'] });
         const blockedOpen = acceptEligibility({
             batch: openReq,
             view: batchFlowView(context().catalog, 'dev', { current: null }),
-            requirements: [req('u1', 'done'), req('u2', 'open')],
+            workItems: [req('u1', 'done'), req('u2', 'open')],
             approvalMode: 'auto',
         });
         expect(blockedOpen.eligible).toBe(false);
-        expect(blockedOpen.blockers.join()).toContain('需求没标 done');
+        expect(blockedOpen.blockers.join()).toContain('WorkItem没标 done');
 
         const pendingNote = acceptEligibility({
             batch: batch({
@@ -148,7 +148,7 @@ describe('acceptEligibility：收批资格（纯判据）', () => {
                 flow: { current: null },
             }),
             view: batchFlowView(context().catalog, 'dev', { current: null }),
-            requirements: [req('u1', 'done')],
+            workItems: [req('u1', 'done')],
             approvalMode: 'auto',
         });
         expect(pendingNote.eligible).toBe(false);
@@ -157,7 +157,7 @@ describe('acceptEligibility：收批资格（纯判据）', () => {
         const flowBlocked = acceptEligibility({
             batch: batch({ flow: { current: 'verify' } }),
             view: batchFlowView(context().catalog, 'dev', { current: 'verify' }),
-            requirements: [req('u1', 'done')],
+            workItems: [req('u1', 'done')],
             approvalMode: 'auto',
         });
         expect(flowBlocked.eligible).toBe(false);
@@ -166,7 +166,7 @@ describe('acceptEligibility：收批资格（纯判据）', () => {
         const human = acceptEligibility({
             batch: batch({ flow: { current: null } }),
             view: batchFlowView(context().catalog, 'dev', { current: null }),
-            requirements: [req('u1', 'done')],
+            workItems: [req('u1', 'done')],
             approvalMode: 'human',
         });
         expect(human.blockers.join()).toContain('人参与');
@@ -174,18 +174,18 @@ describe('acceptEligibility：收批资格（纯判据）', () => {
         const closed = acceptEligibility({
             batch: batch({ flow: { current: null }, closedAt: 123 }),
             view: batchFlowView(context().catalog, 'dev', { current: null }),
-            requirements: [req('u1', 'done')],
+            workItems: [req('u1', 'done')],
             approvalMode: 'auto',
         });
         expect(closed.blockers.join()).toContain('已关闭');
 
         const empty = acceptEligibility({
-            batch: batch({ flow: { current: null }, requirements: [] }),
+            batch: batch({ flow: { current: null }, workItems: [] }),
             view: batchFlowView(context().catalog, 'dev', { current: null }),
-            requirements: [],
+            workItems: [],
             approvalMode: 'auto',
         });
-        expect(empty.blockers.join()).toContain('没有需求');
+        expect(empty.blockers.join()).toContain('没有WorkItem');
     });
 });
 
@@ -242,14 +242,14 @@ describe('停滞检测 + blockedBy（等人 / 等子 / 异常 / 无进展）', (
         const humanFlow = evaluateTask({
             snapshot: taskSnapshot({
                 batches: [batch({ flow: { current: 'verify' } })],
-                requirements: [req('u1', 'done')],
+                workItems: [req('u1', 'done')],
                 activity: { lastItemAt: staleAt(), lastLedgerAt: staleAt() },
             }),
             context: context({ approvalMode: 'human' }),
             now: NOW,
             staleAfterMs: STALE,
         });
-        // 需求 done + flow 没走完 + 人参与挡 → 走 flow-incomplete + stalled(awaiting-human)
+        // WorkItem done + flow 没走完 + 人参与挡 → 走 flow-incomplete + stalled(awaiting-human)
         const stalled = humanFlow.find((item) => item.kind === 'stalled');
         expect(stalled?.blockedBy?.kind).toBe('awaiting-human');
     });
@@ -286,7 +286,7 @@ describe('停滞检测 + blockedBy（等人 / 等子 / 异常 / 无进展）', (
 });
 
 describe('CAS 指纹 / 去重键 / 重读复核 / 配置', () => {
-    it('batchCasToken 确定性：同状态同 token；需求状态 / flow / 修改要求 / updatedAt 变了就变', () => {
+    it('batchCasToken 确定性：同状态同 token；WorkItem状态 / flow / 修改要求 / updatedAt 变了就变', () => {
         const b = readyBatch();
         const reqs = [req('u1', 'done')];
         const base = batchCasToken(b, reqs);
@@ -332,7 +332,7 @@ describe('CAS 指纹 / 去重键 / 重读复核 / 配置', () => {
 
     it('recheckAccept：同 CAS 且资格过 → ok；CAS 变了 → cas-mismatch；已关 → already-closed；人参与 → ineligible', () => {
         const snapshot = readySnapshot();
-        const cas = batchCasToken(snapshot.batches[0]!, snapshot.requirements);
+        const cas = batchCasToken(snapshot.batches[0]!, snapshot.workItems);
         expect(
             recheckAccept({ snapshot, context: context(), batchId: 'b1', expectedCas: cas }) as unknown,
         ).toEqual({ state: 'ok', casToken: cas });

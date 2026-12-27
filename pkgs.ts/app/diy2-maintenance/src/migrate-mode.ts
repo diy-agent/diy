@@ -437,7 +437,7 @@ export async function createMigrateModeApp(opts: {
     // 「尽量和主 app 一致」＝ 同一份模型配置（defaultModel + 模型目录）、同一套规则上下文
     // （createChatContext：AGENTS.md 链 / 知识库索引 / skills 索引 / identity / dirs）、
     // 同一套通用工具（buildChatTools：read / write / edit / bash + skill）。
-    // 不装依赖 DB 的工具（journal / requirement_* / batch / run_code / post_message / ask）——
+    // 不装依赖 DB 的工具（journal / workitem_* / batch / run_code / post_message / ask）——
     // 迁移态主程序没起、库还没迁完，那些工具一个都不可用。
     const migrateCwd = nonEmpty(opts.config.workDir) ?? nonEmpty(opts.config.home) ?? dirname(opts.config.dbPath);
     const migrateAppHome = nonEmpty(opts.config.home) ?? migrateCwd;

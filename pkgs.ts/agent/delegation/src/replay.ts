@@ -4,8 +4,8 @@
 // 边界（2026-12-25 与 bot集成&API磨合 对齐）：
 //   · events（append-only）是真源；行上的 status/summary 只是用于快查的缓存 ——
 //     机检保证「事件重放的结果 == 行上缓存」，避免两处漂移；
-//   · **委派 settled / reclaimed 不等于子账本收口**：delegation 不查子任务的批 / 需求，
-//     也不改父需求状态（父需求 done 由父 bot 自己标、批的验收归人 / 自动挡）。
+//   · **委派 settled / reclaimed 不等于子账本收口**：delegation 不查子任务的批 / WorkItem，
+//     也不改父WorkItem状态（父WorkItem done 由父 bot 自己标、批的验收归人 / 自动挡）。
 import type { DelegationEventRow, DelegationRow, DelegationStatus } from './store.js';
 
 export interface DelegationReplayState {

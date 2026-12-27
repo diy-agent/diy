@@ -18,7 +18,7 @@ import {
     refMentionCandidatesOf,
 } from './taskMentions';
 import { useLedgerChange } from './useLedgerChange';
-import { useRequirementBatches } from './useRequirementBatches';
+import { useWorkItemBatches } from './useWorkItemBatches';
 
 export { entityMentionCandidatesOf, mentionLabelOf, projectMentionCandidatesOf, taskMentionCandidatesOf } from './taskMentions';
 
@@ -57,15 +57,15 @@ export function useTaskMentionCandidates(): MentionCandidate[] {
 }
 
 /**
- * `#` 引用候选（u95）：需求 + 批（2026-12-22 批 31 修改要求：任务归 `@`，不再进 `#`）。
- * 需求 / 批按当前房间账本拉一份，**两边都跟着 `ledger.changed` / 重连 `ready` 重拉**：
- * 原来需求只在挂载时（chatId 变化）拉一次 → bot 在会话里写了新需求，`#` 里搜不到，
+ * `#` 引用候选（u95）：WorkItem + 批（2026-12-22 批 31 修改要求：任务归 `@`，不再进 `#`）。
+ * WorkItem / 批按当前房间账本拉一份，**两边都跟着 `ledger.changed` / 重连 `ready` 重拉**：
+ * 原来WorkItem只在挂载时（chatId 变化）拉一次 → bot 在会话里写了新WorkItem，`#` 里搜不到，
  * 刷新页面才好（2026-12-23 批 29 / u63 用户报）。
  */
 export function useRefCandidates(chatId: string): MentionCandidate[] {
-    const { batches } = useRequirementBatches(chatId);
-    const [requirements, setRequirements] = useState<
-        Array<{ id: string; number: number; requirement: string; status?: string }>
+    const { batches } = useWorkItemBatches(chatId);
+    const [workItems, setWorkItems] = useState<
+        Array<{ id: string; number: number; workitem: string; status?: string }>
     >([]);
     const aliveRef = useRef(true);
     useEffect(() => {
@@ -74,16 +74,16 @@ export function useRefCandidates(chatId: string): MentionCandidate[] {
             aliveRef.current = false;
         };
     }, []);
-    const loadRequirements = useCallback((): void => {
-        void diy2.requirements
+    const loadWorkItems = useCallback((): void => {
+        void diy2.workItems
             .list(chatId)
             .then((body) => {
                 if (!aliveRef.current) return;
-                setRequirements(
+                setWorkItems(
                     (body.rows ?? []) as Array<{
                         id: string;
                         number: number;
-                        requirement: string;
+                        workitem: string;
                         status?: string;
                     }>,
                 );
@@ -91,8 +91,8 @@ export function useRefCandidates(chatId: string): MentionCandidate[] {
             .catch(() => undefined);
     }, [chatId]);
     useEffect(() => {
-        loadRequirements();
-    }, [loadRequirements]);
-    useLedgerChange(chatId, loadRequirements);
-    return useMemo(() => refMentionCandidatesOf(requirements, batches), [requirements, batches]);
+        loadWorkItems();
+    }, [loadWorkItems]);
+    useLedgerChange(chatId, loadWorkItems);
+    return useMemo(() => refMentionCandidatesOf(workItems, batches), [workItems, batches]);
 }

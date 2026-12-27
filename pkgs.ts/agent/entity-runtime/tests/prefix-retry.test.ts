@@ -20,7 +20,7 @@ const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeCh
 /** 一份能真的压出东西的种子（早期历史 + 工具输出） */
 const SEED: NonNullable<ReturnType<NonNullable<SessionDeps['seed']>>> = {
     entries: [
-        { message: { role: 'user' as const, content: '早期需求' }, origin: 'public' as const, turn: 1 },
+        { message: { role: 'user' as const, content: '早期WorkItem' }, origin: 'public' as const, turn: 1 },
         {
             message: {
                 role: 'assistant' as const,

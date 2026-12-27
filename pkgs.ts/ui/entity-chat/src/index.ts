@@ -88,7 +88,7 @@ export { ModelChip } from './components/ModelChip';
 // opencode-go 套餐限额（三色 Meter）+ 发送前提示（#240 调研 §6.3）
 export { ChatGoUsageMeter, GoLimitNotice, GoUsageMeter } from './components/GoUsageMeter';
 // markdown 渲染（react-markdown + gfm，行内 code / 表格 / 代码块高亮都在里面）：
-// 工作流页的「需求」是 md 正文（用户 2026-12-08 第 4 条），它要的是**同一份**渲染，
+// 工作流页的「WorkItem」是 md 正文（用户 2026-12-08 第 4 条），它要的是**同一份**渲染，
 // 不是宿主再写一遍 —— 两处各一份，代码块高亮 / 链接 target / 排版刻度迟早各走一路。
 export { Markdown } from './components/Markdown';
 // 作业卡片：两个 surface 共用（判据在 chat-core 的 `jobOf`）。导出是为了让
@@ -96,12 +96,12 @@ export { Markdown } from './components/Markdown';
 export { JobCard } from './components/JobCard';
 export { CompactRequestCard, CompactResultCard } from './components/CompactCard';
 export { ListRow, LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE } from './components/ListRow';
-export { RequirementBoardView } from './components/RequirementBoardView';
+export { WorkItemBoardView } from './components/WorkItemBoardView';
 // 任务页「委派关系」：被谁委派 / 派了哪些子任务（侧栏归拢之外的另一半，可点互跳）
 export { DelegationCard } from './components/DelegationCard';
-export { RequirementSourceToggle } from './components/RequirementSourceToggle';
+export { WorkItemSourceToggle } from './components/WorkItemSourceToggle';
 export { CodePane } from './components/CodePane';
-export { setLocator, locateBatch, locateRequirement, locateTask, onLocateBatch } from './requirementLocate';
+export { setLocator, locateBatch, locateWorkItem, locateTask, onLocateBatch } from './workItemLocate';
 // 标题栏右端的两颗活动图标（会话 N / 作业 M）：壳只负责把它们摆进 tools，
 // 数字由组件自己订阅（全实例活动流）—— 宿主不会为「有人开跑」重渲一遍。
 export { ActiveJobsGlyph, ActiveSessionsGlyph } from './components/ActiveGlyphs';

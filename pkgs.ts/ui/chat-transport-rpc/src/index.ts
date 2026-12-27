@@ -185,7 +185,7 @@ export interface RoleInput {
 }
 
 /**
- * 需求账本树上的一个节点（与 `@diy-agent/entity-runtime` 的 `RequirementBoardRow` 同形）。
+ * WorkItem账本树上的一个节点（与 `@diy-agent/entity-runtime` 的 `WorkItemBoardRow` 同形）。
  *
  * 2026-11-25 裁：账本只记「要做什么」，所以这里没有 deps / layer —— 谁先做、一次做几条
  * 是执行时的判断，不进账本（模型每轮自己从 `ready` 里挑）。
@@ -196,7 +196,7 @@ export interface RoleInput {
  * **只有一个勾**：`done` = bot 说这件做完了。人不再逐条点 —— 「验收」收缩成人在卡片上
  * 点一次（完成 / 取消）。为什么不再有两个勾：全库 916 条验收里人勾过 0 条，那一列是死的。
  */
-export interface RequirementItem {
+export interface WorkItemItem {
     id: string;
     /**
      * 给人看的**任务内编号**（`#3`）：创建时分配、永不复用。
@@ -204,12 +204,12 @@ export interface RequirementItem {
      */
     number: number;
     /**
-     * 需求全文 —— 这条工作**唯一的名字**（2026-12-09 用户裁：不要 title）。
-     * 需要短形态（chip / 指代）时现截（`shortRequirement()`），不存第二份。
+     * WorkItem全文 —— 这条工作**唯一的名字**（2026-12-09 用户裁：不要 title）。
+     * 需要短形态（chip / 指代）时现截（`shortWorkItem()`），不存第二份。
      */
-    requirement: string;
+    workitem: string;
     /**
-     * 这条需求来自哪句人话（消息 id，如 `u-mwwtvgiy-1`）；空串 = 不知道（老数据）。
+     * 这条WorkItem来自哪句人话（消息 id，如 `u-mwwtvgiy-1`）；空串 = 不知道（老数据）。
      * 界面用它回答「这是我要的吗」—— 点一下能回到那条消息。
      */
     source: string;
@@ -221,7 +221,7 @@ export interface RequirementItem {
      */
     sourceQuote?: SourceQuoteView;
     /**
-     * 需求三态（2026-12-16 批次为中心）：`open` 还没做完 / `done` **bot 标注完成**（界面上的勾）/
+     * WorkItem三态（2026-12-16 批次为中心）：`open` 还没做完 / `done` **bot 标注完成**（界面上的勾）/
      * `closed` **人验收收口**（只来自整批验收）。
      */
     status: 'open' | 'done' | 'closed';
@@ -232,10 +232,10 @@ export interface RequirementItem {
 }
 
 /**
- * 一条需求的来源原话（`source` 解开之后）。
+ * 一条WorkItem的来源原话（`source` 解开之后）。
  *
  * `role` 用来区分「人提的」与「agent 自己落的」：两者都该看得见，但分量不一样 ——
- * 只把 human 当「需求」，其余的最多算「待确认的自作主张」。
+ * 只把 human 当「WorkItem」，其余的最多算「待确认的自作主张」。
  */
 export interface SourceQuoteView {
     /** 发言人名字（消息 `author.name`）；空串 = 那条消息没署名 */
@@ -246,9 +246,9 @@ export interface SourceQuoteView {
 }
 
 /**
- * 一条需求的**全貌**（点开时取）：需求本身 + 步骤 + 挂在它上面的决策与其它日志。
+ * 一条WorkItem的**全貌**（点开时取）：WorkItem本身 + 步骤 + 挂在它上面的决策与其它日志。
  *
- * 为什么不放进 `list`：首屏只要需求层；12 个任务 125 条如果每条都带决策与步骤，
+ * 为什么不放进 `list`：首屏只要WorkItem层；12 个任务 125 条如果每条都带决策与步骤，
  * 界面每 5 秒轮询就是在搬几百条用不到的详情。
  */
 /**
@@ -259,78 +259,78 @@ export interface SourceQuoteView {
  * `service` = lab / staging 的地址（会停），`doc` = 阶段文档（分支一删就失效），
  * `evidence` = PR / commit，`image` / `report` = 截图与报告，`link` = 随口引用的网页。
  */
-export interface RequirementArtifact {
+export interface WorkItemArtifact {
     id: string;
     /** 挂在哪个房（任务） */
     entityId: string;
-    /** 挂在哪条需求/目标下；空串 = 房间级（整个任务共用的东西） */
-    requirementId: string;
+    /** 挂在哪条WorkItem/目标下；空串 = 房间级（整个任务共用的东西） */
+    workItemId: string;
     kind: 'service' | 'doc' | 'evidence' | 'image' | 'report' | 'link';
     url: string;
     /** 从地址截出来的文件名（兜底显示） */
     label: string;
     /** 一句话短描述（空串 = 没写，界面回退 `label`） */
     title: string;
-    /** 归属的那条目标/需求叫什么（`requirementId` 空时为空串） */
-    requirementTitle: string;
+    /** 归属的那条目标/WorkItem叫什么（`workItemId` 空时为空串） */
+    workItemTitle: string;
     /** 归属的状态：`open` / `closed`（空 = 任务级） */
-    requirementStatus: string;
+    workItemStatus: string;
     /** `gone` = 服务停了 / 文件被删了（由检查或人手动标） */
     status: 'live' | 'gone';
     createdAt: number;
     checkedAt: number | null;
 }
 
-export interface RequirementDetailView {
-    need: RequirementItem;
+export interface WorkItemDetailView {
+    need: WorkItemItem;
     /**
      * @deprecated 一级账本（2026-12-09）之后没有子项了：服务端固定给空数组，
      * 保留这个键只为不让老前端崩。新代码别读它。
      */
-    children: Array<{ id: string; requirement: string; status: 'open' | 'closed'; accept: string }>;
-    /** 决策（journal 里 kind=decision 且挂在这条需求上的）：谁定的、为什么 */
+    children: Array<{ id: string; workitem: string; status: 'open' | 'closed'; accept: string }>;
+    /** 决策（journal 里 kind=decision 且挂在这条WorkItem上的）：谁定的、为什么 */
     decisions: JournalLineView[];
     /** 其它日志（progress / pitfall / review / learn）—— 当成「过程记录」 */
     notes: JournalLineView[];
 }
 
 
-/** journal 的一条（`requirement` 是它所属的需求） */
+/** journal 的一条（`workitem` 是它所属的WorkItem） */
 export interface JournalLineView {
     seq: number;
     at: number;
     kind: string;
     text: string;
-    requirement?: string;
+    workitem?: string;
 }
 
 /**
  * 当前工作包（`task_batches` 一行）—— **批级内容的唯一落点**（2026-12-12 用户定）。
  *
- * 与 requirement 的分工：requirement 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
- * 跨条不变量 / worktree 与 PR」只写在这里一份（用法见 `.diy/knowledge/rule/requirements.md`）。
+ * 与 workitem 的分工：workitem 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
+ * 跨条不变量 / worktree 与 PR」只写在这里一份（用法见 `.diy/knowledge/rule/workItems.md`）。
  */
-/** 批次的「统一的勾」（2026-12-12 起勾只属于批次；requirement 上不再有 todo） */
-export interface RequirementTodoView {
+/** 批次的「统一的勾」（2026-12-12 起勾只属于批次；workitem 上不再有 todo） */
+export interface WorkItemTodoView {
     id: string;
     text: string;
     done: boolean;
     note: string;
 }
 
-export interface RequirementBatchView {
+export interface WorkItemBatchView {
     /** 任务内递增的批号（`1` / `2`…，界面显示「批 1」） */
     id: string;
     /** 这批的一句话 */
     title: string;
     /** 派生的 flow 视图（task.flowId + 批上的 current → 步骤 done/current/pending；无 flow = null） */
     flowView?: BatchFlowView | null;
-    /** 这一批是哪几条 requirement：**有序 = 做的顺序** */
-    requirements: string[];
+    /** 这一批是哪几条 workitem：**有序 = 做的顺序** */
+    workItems: string[];
     /** 这几条怎么做（整批一份） */
     plan: string;
     /** 整批统一的勾 */
-    todos: RequirementTodoView[];
+    todos: WorkItemTodoView[];
     /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree） */
     git: Array<{ worktree: string; branch: string; pr: string }>;
     /**
@@ -339,31 +339,31 @@ export interface RequirementBatchView {
      */
     notes?: Array<{ id: string; text: string; state: 'todo' | 'check' | 'done'; reply: string; at: number }>;
     /**
-     * 派生状态（2026-12-20）：`not_started` 未开始 / `in_progress` 进行中（还有 open 需求）/
-     * `awaiting_accept` 待验收（需求全 done）/ `closed` 已收。多条批可同时进行中 / 待验收。
+     * 派生状态（2026-12-20）：`not_started` 未开始 / `in_progress` 进行中（还有 open WorkItem）/
+     * `awaiting_accept` 待验收（WorkItem全 done）/ `closed` 已收。多条批可同时进行中 / 待验收。
      */
     status: 'not_started' | 'in_progress' | 'awaiting_accept' | 'closed';
     createdAt: number;
-    /** 最后一次活动（写批 / 批内需求变更）—— 「最近在做」的排序依据 */
+    /** 最后一次活动（写批 / 批内WorkItem变更）—— 「最近在做」的排序依据 */
     updatedAt: number;
     closedAt: number | null;
 }
 
 /**
- * 需求账本的视图快照：平铺清单 + 当前批次 + 现在这一轮做的那条 + ready / closed。
+ * WorkItem账本的视图快照：平铺清单 + 当前批次 + 现在这一轮做的那条 + ready / closed。
  *
  * 2026-12-09 一级账本之后没有「树」了：`rows` 就是清单（按书写顺序），
  * 也不再需要 `roots` / `groups` / `danglingParents` 这些为父子关系存在的派生量。
  */
-export interface RequirementBoardView {
+export interface WorkItemBoardView {
     /** 全部条目，按书写顺序（seq） */
-    rows: RequirementItem[];
+    rows: WorkItemItem[];
     /**
      * 只给了一条批时它就在这里（兼容老调用）；多条批时不给这个键。
      * 2026-12-20 起不再有「当前批」—— 看 `batches.list`。
      */
-    batch?: RequirementBatchView | null;
-    /** 现在能挑的：open 且**不在任何批里**（新模型下需求都进批，通常为空） */
+    batch?: WorkItemBatchView | null;
+    /** 现在能挑的：open 且**不在任何批里**（新模型下WorkItem都进批，通常为空） */
     ready: string[];
     /** 待改（人提了修改要求、bot 还没说自己改完） */
     /** @deprecated 2026-12-13：按单条算的「待改」已退役，恒为空 */
@@ -376,12 +376,12 @@ export interface RequirementBoardView {
 }
 
 /**
- * `requirements` 节原文（模型读到的就是它）。
+ * `workItems` 节原文（模型读到的就是它）。
  *
  * `mode` 说明服务端走的是哪条路：`full` 给全树，`summary` 是超过硬线后退成的摘要 ——
  * 界面要能把「为什么我看得到全树、模型只看到 ready」说清楚，否则容易以为上下文丢了。
  */
-export interface RequirementTextView {
+export interface WorkItemTextView {
     /** 原文（空字符串 = 这个任务还没有拆分，整节缺席） */
     text: string;
     /** 字符数（界面上标「≈ 多少 tok」用，与 ContextPanel 同一口径 *0.78） */
@@ -391,10 +391,10 @@ export interface RequirementTextView {
     treeLines: number;
 }
 
-/** 库里那几张表的原始行 + 任务文档（`requirements.storage`）—— 不加工，界面「存储 / 任务」段直接摊开给人看 */
-export interface RequirementStorageView {
-    /** `work_requirements` 的行（每条需求一行，原样字段） */
-    requirements: Array<Record<string, unknown>>;
+/** 库里那几张表的原始行 + 任务文档（`workItems.storage`）—— 不加工，界面「存储 / 任务」段直接摊开给人看 */
+export interface WorkItemStorageView {
+    /** `work_items` 的行（每条WorkItem一行，原样字段） */
+    workItems: Array<Record<string, unknown>>;
     /** `work_batches` 的行（含已关闭的批） */
     batches: Array<Record<string, unknown>>;
     /** `work_tasks` 的行（任务数据；没有 = null） */
@@ -560,7 +560,7 @@ export class RpcChatClient implements ChatClient {
             id: string;
             title?: string;
             status?: 'open' | 'closed';
-            /** 批 24 v3：工作流（flow id）= 工作流态；null = 普通需求态（默认工作态） */
+            /** 批 24 v3：工作流（flow id）= 工作流态；null = 普通态（默认工作态） */
             flowId?: string | null;
             /** 批 24 v3：审批挡覆写（auto / human）；null = 跟随全局默认 */
             approvalMode?: ApprovalMode | null;
@@ -783,60 +783,60 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
-     * 任务的需求账本树。**只读**：writer 只有 agent 的 `requirement_*` 工具，
+     * 任务的WorkItem账本树。**只读**：writer 只有 agent 的 `workitem_*` 工具，
      * 界面是旁观窗口 —— 想改就在聊天里说。
      */
-    readonly requirements = {
-        list: (id: string): Promise<RequirementBoardView> => this.call('requirements.list', { id }),
-        /** 一条需求的全貌：需求 + 决策 + 过程记录 */
-        get: (id: string, requirementId: string): Promise<RequirementDetailView> =>
-            this.call('requirements.get', { id, requirementId }),
+    readonly workItems = {
+        list: (id: string): Promise<WorkItemBoardView> => this.call('workItems.list', { id }),
+        /** 一条WorkItem的全貌：WorkItem + 决策 + 过程记录 */
+        get: (id: string, workItemId: string): Promise<WorkItemDetailView> =>
+            this.call('workItems.get', { id, workItemId }),
         /** 库里存的那几行（真源，不加工）：界面上「数据」面板用它当场核对投影 */
-        /** 模型实际读到的 `requirements` 节原文（YAML）：树视图与图视图共用这一段，不是两份 */
-        text: (id: string): Promise<RequirementTextView> => this.call('requirements.text', { id }),
-        /** 库里那几行（work_requirements / work_batches 原样）：与 `text` 对照着看，确认「存」与「拼」是两件事 */
-        storage: (id: string): Promise<RequirementStorageView> => this.call('requirements.storage', { id }),
-        /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`requirementId` 给了就只要挂在它名下的 + 房间级的 */
-        artifacts: (id: string, requirementId?: string): Promise<{ rows: RequirementArtifact[] }> =>
-            this.call('requirements.artifacts', { id, ...(requirementId === undefined ? {} : { requirementId }) }),
+        /** 模型实际读到的 `workItems` 节原文（YAML）：树视图与图视图共用这一段，不是两份 */
+        text: (id: string): Promise<WorkItemTextView> => this.call('workItems.text', { id }),
+        /** 库里那几行（work_items / work_batches 原样）：与 `text` 对照着看，确认「存」与「拼」是两件事 */
+        storage: (id: string): Promise<WorkItemStorageView> => this.call('workItems.storage', { id }),
+        /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`workItemId` 给了就只要挂在它名下的 + 房间级的 */
+        artifacts: (id: string, workItemId?: string): Promise<{ rows: WorkItemArtifact[] }> =>
+            this.call('workItems.artifacts', { id, ...(workItemId === undefined ? {} : { workItemId }) }),
         /**
-         * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
+         * 人改WorkItem正文（2026-12-10 用户裁：「WorkItem变为可以人工修改」）。
          *
-         * 只动 `requirement` 一格 —— 改口径不该顺手把 todo 勾和状态也改了。
+         * 只动 `workitem` 一格 —— 改口径不该顺手把 todo 勾和状态也改了。
          */
-        setRequirement: (
+        setWorkItem: (
             id: string,
-            requirementId: string,
-            requirement: string,
-        ): Promise<{ ok: boolean; requirement: string }> =>
-            this.call('requirements.setRequirement', { id, requirementId, requirement }),
+            workItemId: string,
+            workitem: string,
+        ): Promise<{ ok: boolean; workitem: string }> =>
+            this.call('workItems.setWorkItem', { id, workItemId, workitem }),
         /**
          * 人自己关闭 / 重开一条（**关闭权在人**）。`closed: false` = 重开。
          *
-         * 与 agent 的 `requirement_upsert` 不同：人关一条没完成的条目就是**取消**，不查验收。
+         * 与 agent 的 `workitem_upsert` 不同：人关一条没完成的条目就是**取消**，不查验收。
          */
-        close: (id: string, requirementId: string, closed = true): Promise<{ ok: boolean; status: 'open' | 'closed' }> =>
-            this.call('requirements.close', { id, requirementId, closed }),
-        /** 人删掉一条需求（真删，并从所在批移走；误记 / 不做 / 重复时用） */
-        remove: (id: string, requirementId: string): Promise<{ ok: boolean }> =>
-            this.call('requirements.remove', { id, requirementId }),
+        close: (id: string, workItemId: string, closed = true): Promise<{ ok: boolean; status: 'open' | 'closed' }> =>
+            this.call('workItems.close', { id, workItemId, closed }),
+        /** 人删掉一条WorkItem（真删，并从所在批移走；误记 / 不做 / 重复时用） */
+        remove: (id: string, workItemId: string): Promise<{ ok: boolean }> =>
+            this.call('workItems.remove', { id, workItemId }),
         /**
          * **完成**：人验收并收口（2026-12-10 用户裁，把「等你验收 / 关闭」合并成「完成 / 取消」）。
          *
          * todo 上只有 bot 的勾，所以人这一步不需要先勾什么 —— 看一眼觉得行就点。
          */
-        accept: (id: string, requirementId: string): Promise<{ ok: boolean; done: number; total: number; status: 'closed' }> =>
+        accept: (id: string, workItemId: string): Promise<{ ok: boolean; done: number; total: number; status: 'closed' }> =>
             // 2026-12-25 过渡参数：前端 RPC = 人点的动作 → actor { kind: 'human' }
-            this.call('requirements.accept', { id, requirementId, actor: HUMAN_ACTOR }),
+            this.call('workItems.accept', { id, workItemId, actor: HUMAN_ACTOR }),
         /**
          * **收批**（2026-12-12 批次成实体后按**批号**收）：todo 已全勾 →
-         * requirements 里还 open 的一次关掉，这批变 `closed`；没勾完直接报错。
+         * workItems 里还 open 的一次关掉，这批变 `closed`；没勾完直接报错。
          */
         acceptBatch: (
             id: string,
             batch?: string,
-        ): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
-            this.call('requirements.acceptBatch', {
+        ): Promise<{ ok: boolean; batch: WorkItemBatchView; closed: string[] }> =>
+            this.call('workItems.acceptBatch', {
                 id,
                 ...(batch === undefined ? {} : { batch }),
                 actor: HUMAN_ACTOR,
@@ -846,40 +846,40 @@ export class RpcChatClient implements ChatClient {
 
     /**
      * 批次（2026-12-16 u22）：查询 / 操作独立成域（`batches.*`）。
-     * 查询 / 修改一次可操作同一批次的多个 item（requirements / todos 整列）。
+     * 查询 / 修改一次可操作同一批次的多个 item（workItems / todos 整列）。
      */
     readonly batches = {
         list: (
             id: string,
             status?: 'not_started' | 'in_progress' | 'awaiting_accept' | 'closed',
-        ): Promise<{ batches: RequirementBatchView[] }> =>
+        ): Promise<{ batches: WorkItemBatchView[] }> =>
             this.call('batches.list', { id, ...(status === undefined ? {} : { status }) }),
-        get: (id: string, batch: string): Promise<{ batch: RequirementBatchView }> => this.call('batches.get', { id, batch }),
+        get: (id: string, batch: string): Promise<{ batch: WorkItemBatchView }> => this.call('batches.get', { id, batch }),
         upsert: (
             id: string,
             input: {
                 batch?: string;
                 title?: string;
-                requirements?: string[];
+                workItems?: string[];
                 plan?: string;
                 todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
                 git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
             },
-        ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('batches.upsert', { id, ...input }),
+        ): Promise<{ ok: boolean; batch: WorkItemBatchView }> => this.call('batches.upsert', { id, ...input }),
         // 2026-12-25 过渡参数：前端 RPC = 人点的动作 → actor { kind: 'human' }（见 protocol ActorParam）
-        accept: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
+        accept: (id: string, batch: string): Promise<{ ok: boolean; batch: WorkItemBatchView; closed: string[] }> =>
             this.call('batches.accept', { id, batch, actor: HUMAN_ACTOR }),
         /** 推进当前阶段（批 24；末阶段 → 走完 current=null） */
-        advance: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+        advance: (id: string, batch: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
             this.call('batches.advance', { id, batch, actor: HUMAN_ACTOR }),
         /** 跳过当前阶段（这步不做） */
-        skip: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+        skip: (id: string, batch: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
             this.call('batches.skip', { id, batch, actor: HUMAN_ACTOR }),
         /** 待评估 → 选一个阶段 */
-        assess: (id: string, batch: string, to: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+        assess: (id: string, batch: string, to: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
             this.call('batches.assess', { id, batch, to, actor: HUMAN_ACTOR }),
         /** 批量评估：任务下全部待评估批一起选到同一阶段（to 缺省 = 第一步） */
-        assessAll: (id: string, to?: string): Promise<{ ok: boolean; batches: RequirementBatchView[] }> =>
+        assessAll: (id: string, to?: string): Promise<{ ok: boolean; batches: WorkItemBatchView[] }> =>
             this.call('batches.assessAll', {
                 id,
                 ...(to === undefined ? {} : { to }),
@@ -891,7 +891,7 @@ export class RpcChatClient implements ChatClient {
             batch: string,
             to: string,
             reason?: string,
-        ): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+        ): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
             this.call('batches.reject', {
                 id,
                 batch,
@@ -902,17 +902,17 @@ export class RpcChatClient implements ChatClient {
         /** 执行事件（只追加历史；可按批筛） */
         events: (id: string, batch?: string): Promise<{ events: FlowEventRecord[] }> =>
             this.call('batches.events', { id, ...(batch === undefined ? {} : { batch }) }),
-        close: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+        close: (id: string, batch: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
             this.call('batches.close', { id, batch }),
         /** 恢复取消的批（重新打开；成员还在） */
-        restore: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+        restore: (id: string, batch: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
             this.call('batches.restore', { id, batch }),
-        annotate: (id: string, batch: string, text: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+        annotate: (id: string, batch: string, text: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
             this.call('batches.annotate', { id, batch, text }),
-        resolveNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+        resolveNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
             this.call('batches.resolveNote', { id, batch, noteId }),
         /** 删掉一条修改要求（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
-        removeNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+        removeNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
             this.call('batches.removeNote', { id, batch, noteId }),
     };
 

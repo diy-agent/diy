@@ -76,13 +76,13 @@ export const FactsCellSchema = z
 export type FactsCell = z.infer<typeof FactsCellSchema>;
 
 /**
- * 任务分解图里的一个 requirement 引用（只给定位与原因所需的最小信息）。
- * 正文（body）不进上下文：要全文用 `requirement_get`。
+ * 任务分解图里的一个 workitem 引用（只给定位与原因所需的最小信息）。
+ * 正文（body）不进上下文：要全文用 `workitem_get`。
  *
- * 两种粒度：`REQUIREMENT_REF`
+ * 两种粒度：`WORKITEM_REF`
  * （+ deps，给 `layers` 里的全图）。blocked / done 不单列 —— 它们是 `layers` 的派生读法。
  */
-/** 一条 requirement 在「行动指令」里的样子：只点名 id + 需求首行（2026-12-09 起没有 title 字段） */
+/** 一条 workitem 在「行动指令」里的样子：只点名 id + WorkItem首行（2026-12-09 起没有 title 字段） */
 
 
 /**
@@ -119,7 +119,7 @@ export const AssembleGlobalsSchema = z.object({
             ...TASK_HEAD_SHAPE,
             // 委派父子上下文（批 25 / P0-2）：`parent` 仍是字符串（老读法兼容），结构化信息另放
             parentBatch: z.string().nullable().optional().describe('父批 id（委派子任务才有）'),
-            parentRequirement: z.string().nullable().optional().describe('父需求 id（委派子任务才有）'),
+            parentWorkItem: z.string().nullable().optional().describe('父WorkItem id（委派子任务才有）'),
             delegationId: z.string().optional().describe('委派记录 id（子侧）'),
             attempt: z.number().optional().describe('第几次执行尝试'),
             children: z
@@ -127,7 +127,7 @@ export const AssembleGlobalsSchema = z.object({
                     z.object({
                         taskId: z.string(),
                         batchId: z.string().nullable(),
-                        requirementId: z.string().nullable(),
+                        workItemId: z.string().nullable(),
                         status: z.string(),
                         attempt: z.number(),
                     }),
@@ -170,7 +170,7 @@ export const AssembleGlobalsSchema = z.object({
         .describe('挂载的上下文资源（键 = `namespace:key`；值 = 该资源提供的内容；空则整节跳过）'),
     api: z
         .record(
-            z.string().describe('域（如 `chat` / `tasks` / `requirements`）'),
+            z.string().describe('域（如 `chat` / `tasks` / `workItems`）'),
             z.string().describe('域用途摘要 + 方法路径（`摘要 — path · path`，如 `房间对话… — chat.send · chat.wait`）'),
         )
         .optional()
@@ -322,13 +322,13 @@ export const AssembleGlobalsSchema = z.object({
                 title: z.string().describe('这批的一句话'),
                 status: z
                     .enum(['not_started', 'in_progress', 'awaiting_accept'])
-                    .describe('派生：未开始 / 进行中（还有 open 需求）/ 待验收（需求全 done）'),
-                requirements: z
+                    .describe('派生：未开始 / 进行中（还有 open WorkItem）/ 待验收（WorkItem全 done）'),
+                workItems: z
                     .array(
                         z.object({
-                            id: z.string().describe('需求 id（工具参数用它）'),
+                            id: z.string().describe('WorkItem id（工具参数用它）'),
                             number: z.number().int().describe('给人看的号（`#3`）'),
-                            requirement: z.string().describe('需求首行短形态'),
+                            workitem: z.string().describe('WorkItem首行短形态'),
                             status: z
                                 .enum(['open', 'done', 'closed'])
                                 .describe('open = 未完成；done = bot 标完成（打勾）；closed = 人验收过'),
@@ -365,21 +365,21 @@ export const AssembleGlobalsSchema = z.object({
             }),
         )
         .optional()
-        .describe('未关闭批次按批号成 map（状态派生）—— 需求都在批里；已收的批不在上下文里'),
-    /** 账本汇总（2026-12-16）：条数 + 提醒 hint（全量需求在 `batches` 里） */
-    requirements: z
+        .describe('未关闭批次按批号成 map（状态派生）—— WorkItem都在批里；已收的批不在上下文里'),
+    /** 账本汇总（2026-12-16）：条数 + 提醒 hint（全量WorkItem在 `batches` 里） */
+    workItems: z
         .object({
             counts: z
                 .object({ open: z.number().int(), done: z.number().int(), closed: z.number().int() })
                 .optional()
-                .describe('需求条数（按状态：open / done / closed）'),
+                .describe('WorkItem条数（按状态：open / done / closed）'),
             hint: z
                 .string()
                 .optional()
-                .describe('账本提醒（B 档）：账本空 / 进行中批还有 open 需求 / 上一轮有人发言 / 这批复等验收'),
+                .describe('账本提醒（B 档）：账本空 / 进行中批还有 open WorkItem / 上一轮有人发言 / 这批复等验收'),
         })
         .optional()
-        .describe('需求账本汇总（counts + hint）；全量需求在 batches 里。空账本且无 hint 则整节缺席'),
+        .describe('WorkItem账本汇总（counts + hint）；全量WorkItem在 batches 里。空账本且无 hint 则整节缺席'),
     // 2026-12-25 用户裁：Loop 停用 —— `vars.loop` 不再注入（schema 里也不留这个字段的描述，
     // 否则上下文 help 还会指导模型「看 vars.loop.enabled 调 loop_report」）。恢复 loop 时从 git 历史解回。
     chat: z
@@ -470,7 +470,7 @@ export const AssembleGlobalsSchema = z.object({
     conventions: z.string().describe('输出约定（产品级）：给地址 / 代码反引号 / 引用写法等；与用户风格冲突时以它为准'),
     tools: z
         .record(z.string(), z.string())
-        .describe('工具用法说明（主题 → 一段）：只放工具描述里没有的东西（requirements 提醒 / jobs 取舍 / a2ui / 无视觉模型）'),
+        .describe('工具用法说明（主题 → 一段）：只放工具描述里没有的东西（workItems 提醒 / jobs 取舍 / a2ui / 无视觉模型）'),
     context: z
         .string()
         .optional()

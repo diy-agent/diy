@@ -154,28 +154,28 @@ export function entityMentionCandidatesOf(
 }
 
 /**
- * 需求 → `#` 候选（u95）：编号 / 标题都可搜。
- * 2026-12-22 批 31 修改要求：标题（candidate.parent）取所在批号，显示面包屑 `#B31-#R89`。
+ * WorkItem → `#` 候选（u95）：编号 / 标题都可搜。
+ * 2026-12-22 批 31 修改要求：标题（candidate.parent）取所在批号，显示面包屑 `#B31-#W89`。
  */
-export function requirementMentionCandidatesOf(
-    requirements: readonly { id: string; number: number; requirement: string; status?: string }[],
-    batches: readonly { id: string; requirements?: readonly string[] }[] = [],
+export function workItemMentionCandidatesOf(
+    workItems: readonly { id: string; number: number; workitem: string; status?: string }[],
+    batches: readonly { id: string; workItems?: readonly string[] }[] = [],
 ): MentionCandidate[] {
     const batchOf = new Map<string, string>();
     for (const batch of batches) {
-        for (const requirementId of batch.requirements ?? []) {
-            if (!batchOf.has(requirementId)) batchOf.set(requirementId, batch.id);
+        for (const workItemId of batch.workItems ?? []) {
+            if (!batchOf.has(workItemId)) batchOf.set(workItemId, batch.id);
         }
     }
-    return requirements.map((item) => {
+    return workItems.map((item) => {
         const parent = batchOf.get(item.id);
         return {
             id: item.id,
             name: String(item.number),
             isOwner: false,
-            kind: 'requirement' as const,
+            kind: 'workitem' as const,
             number: item.number,
-            title: (item.requirement.trim().split('\n')[0] ?? '').slice(0, 60),
+            title: (item.workitem.trim().split('\n')[0] ?? '').slice(0, 60),
             ...(item.status === undefined ? {} : { status: item.status }),
             ...(parent === undefined ? {} : { parent }),
         };
@@ -201,12 +201,12 @@ export function batchMentionCandidatesOf(
 }
 
 /**
- * `#` 引用候选（2026-12-22 批 31 修改要求）：只给需求 + 批。
- * 任务本身是 bot，归 `@`（原来 `#` 里也放了一份任务，搜 `#R89` 时容易被任务号抢走）。
+ * `#` 引用候选（2026-12-22 批 31 修改要求）：只给WorkItem + 批。
+ * 任务本身是 bot，归 `@`（原来 `#` 里也放了一份任务，搜 `#W89` 时容易被任务号抢走）。
  */
 export function refMentionCandidatesOf(
-    requirements: readonly { id: string; number: number; requirement: string; status?: string }[],
-    batches: readonly { id: string; title: string; requirements?: readonly string[]; status?: string }[],
+    workItems: readonly { id: string; number: number; workitem: string; status?: string }[],
+    batches: readonly { id: string; title: string; workItems?: readonly string[]; status?: string }[],
 ): MentionCandidate[] {
-    return [...requirementMentionCandidatesOf(requirements, batches), ...batchMentionCandidatesOf(batches)];
+    return [...workItemMentionCandidatesOf(workItems, batches), ...batchMentionCandidatesOf(batches)];
 }

@@ -15,7 +15,7 @@
 // 语法约定（2026-12-12 初裁；2026-12-20 用户统一：`#` 留给 GitHub，我们的带字母前缀）：
 //   · 裸 `#962`            → GitHub PR / issue（`#` 留给 GitHub，不再当任务号）
 //   · `#B2`                → 批 2（兑换 `#批2`）
-//   · `#R3`                → 需求 3（兑换 `#需求3`；旧写法 `u3` 仍作兼容别名）
+//   · `#W3`                → WorkItem 3（兑换 `#WorkItem3`；旧写法 `#R3` / `u3` 仍作兼容别名）
 //   · `t23`                → 任务号（应用内实体，能定位到侧栏那一行）
 //   · `PR #787` / `gh#787` → GitHub PR（显式写法，仍然认）
 //   · `docs/testing.md` 这类仓库路径 → path:（悬停看路径，点开交给宿主）
@@ -36,10 +36,10 @@ export type CitationPart = { type: 'text'; value: string } | { type: 'cite'; tok
 /**
  * 识别一条引用（从 `text[pos]` 起）。不命中返回 `undefined`。
  *
- * 优先级：PR > 路径 > 需求（`#R3` / `u41`）> 批（`#B2`）> 任务（`t23`）>
+ * 优先级：PR > 路径 > WorkItem（`#W3` / 旧 `#R3`、`u41`）> 批（`#B2`）> 任务（`t23`）>
  * 任务提及（`@1`）> 裸 `#962`（GitHub PR / issue）。
  * PR 必须先试 —— `PR #787` 里的 `#787` 不能被当成裸号；带字母的前缀各自独立，
- * 不会互相吃掉（`#R3` 里的 `3` 不再单独匹配为裸 `#`）。
+ * 不会互相吃掉（`#W3` 里的 `3` 不再单独匹配为裸 `#`）。
  */
 function matchAt(text: string, pos: number): { token: CitationToken; length: number } | undefined {
     const rest = text.slice(pos);
@@ -57,10 +57,14 @@ function matchAt(text: string, pos: number): { token: CitationToken; length: num
         return { token: { kind: 'path', value: path[1]!, text: path[1]! }, length: path[1]!.length };
     }
 
-    // ③ 需求号：`#R3`（2026-12-20 统一口径）；旧写法 `u41` 仍认（兼容存量文本）
-    const reqRef = /^#R(\d{1,6})(?![\w])/.exec(rest);
+    // ③ WorkItem 号：`#W3`（2026-12-27 现行）；旧写法 `#R3` / `u41` 仍认（兼容存量文本）
+    const reqRef = /^#W(\d{1,6})(?![\w])/.exec(rest);
     if (reqRef !== null && !/[A-Za-z0-9_#/]/.test(text[pos - 1] ?? '')) {
         return { token: { kind: 'goal', value: reqRef[1]!, text: reqRef[0] }, length: reqRef[0].length };
+    }
+    const reqLegacyRef = /^#R(\d{1,6})(?![\w])/.exec(rest);
+    if (reqLegacyRef !== null && !/[A-Za-z0-9_#/]/.test(text[pos - 1] ?? '')) {
+        return { token: { kind: 'goal', value: reqLegacyRef[1]!, text: reqLegacyRef[0] }, length: reqLegacyRef[0].length };
     }
     const goal = /^u(\d{1,6})(?![\w])/.exec(rest);
     if (goal !== null && !/[A-Za-z0-9_]/.test(text[pos - 1] ?? '')) {

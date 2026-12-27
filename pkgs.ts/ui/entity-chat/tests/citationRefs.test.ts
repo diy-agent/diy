@@ -1,19 +1,26 @@
 // citationRefs —— 正文引用记号的识别（2026-12-10）
 //
 // 语法（2026-12-20 统一）：「`#` 留给 GitHub」—— 裸 `#2` = GitHub PR/issue；
-// 我们自己的带字母前缀：`#B2` = 批 2、`#R3` = 需求 3（旧 `u3` 兼容）、`t23` = 任务。
+// 我们自己的带字母前缀：`#B2` = 批 2、`#W3` = WorkItem 3（旧 `u3` 兼容）、`t23` = 任务。
 // 这里只测**纯函数**（splitCitations + 插件对 mdast 的改写），不渲染 React。
 
 import { describe, expect, it } from 'vitest';
 
 import { remarkCitations, splitCitations } from '../src/markdown/citationRefs';
 
-describe('splitCitations：批号（#B 前缀）与需求号（#R 前缀，2026-12-20）', () => {
-    it('`#B2` 是批号、`#R3` 是需求号', () => {
-        expect(splitCitations('看 #B2 和 #R3')).toEqual([
+describe('splitCitations：批号（#B 前缀）与WorkItem号（#W 前缀，2026-12-20）', () => {
+    it('`#B2` 是批号、`#W3` 是WorkItem号', () => {
+        expect(splitCitations('看 #B2 和 #W3')).toEqual([
             { type: 'text', value: '看 ' },
             { type: 'cite', token: { kind: 'batch', value: '2', text: '#B2' } },
             { type: 'text', value: ' 和 ' },
+            { type: 'cite', token: { kind: 'goal', value: '3', text: '#W3' } },
+        ]);
+    });
+
+    it('旧写法 `#R3` 仍认（同名 WorkItem 号，2026-12-27 改名前的写法）', () => {
+        expect(splitCitations('看 #R3')).toEqual([
+            { type: 'text', value: '看 ' },
             { type: 'cite', token: { kind: 'goal', value: '3', text: '#R3' } },
         ]);
     });
@@ -25,15 +32,15 @@ describe('splitCitations：批号（#B 前缀）与需求号（#R 前缀，2026-
         ]);
     });
 
-    it('紧贴字母数字的不认（`x#B2` / `x#R3` / `#B2x`）', () => {
-        for (const text of ['x#B2', 'x#R3', '#B2x', '#R3x']) {
+    it('紧贴字母数字的不认（`x#B2` / `x#W3` / `#B2x`）', () => {
+        for (const text of ['x#B2', 'x#W3', '#B2x', '#W3x']) {
             expect(splitCitations(text)).toEqual([{ type: 'text', value: text }]);
         }
     });
 });
 
-describe('splitCitations：需求号（u 前缀，兼容旧写法）', () => {
-    it('`u23` 是需求号', () => {
+describe('splitCitations：WorkItem号（u 前缀，兼容旧写法）', () => {
+    it('`u23` 是WorkItem号', () => {
         expect(splitCitations('看 u23 那条')).toEqual([
             { type: 'text', value: '看 ' },
             { type: 'cite', token: { kind: 'goal', value: '23', text: 'u23' } },

@@ -247,8 +247,8 @@ interface ItemBase {
      * 机器事件的信封（2026-12-09）：**给了它就落进 `notify:` 段，不进 `chat:`**。
      *
      * 为什么把它放到 item 上：读端要从 `entity_items` 重建 `room_entries`（storage-convergence
-     * 第 1 步），而原先这个字段只在条目上 —— 缺了它，「账本新增了一条需求」会被当成
-     * 「用户叫我加一条需求」进 chat 段，模型会把背景当成开工指令。
+     * 第 1 步），而原先这个字段只在条目上 —— 缺了它，「账本新增了一条WorkItem」会被当成
+     * 「用户叫我加一条WorkItem」进 chat 段，模型会把背景当成开工指令。
      *
      * 形状与 `@diy-agent/context` 的 `NotifyItem` 结构兼容（这里不引它，避免协议层依赖上下文层）；
      * 真正的校验在产出端（`chat.ts::say`）与消费端（`user-envelope.ts`）。
@@ -467,7 +467,7 @@ export type Item =
               mentions?: readonly ChatMentionRef[];
               /**
                * 统一引用（u93）：正文里 `refTokensOf` 解析出来的结构化引用
-               * （task/project/global/requirement/batch/skill/gh/path）—— 消息落库 + 模型信封都带。
+               * （task/project/global/workitem/batch/skill/gh/path）—— 消息落库 + 模型信封都带。
                */
               refs?: readonly ChatRef[];
           };
@@ -540,7 +540,7 @@ export type Item =
                *
                * 为什么单独一个字段（2026-11-27）：`state: 'error'` 只说明「失败了」，
                * 不说明为什么 —— 模型入参是坏 JSON 时（`AI_JSONParseError`）它根本没有 result，
-               * 于是界面上只剩一行「失败 requirement_upsert」，排查得去翻 session_state 里的原始事件。
+               * 于是界面上只剩一行「失败 workitem_upsert」，排查得去翻 session_state 里的原始事件。
                */
               error?: { message: string };
               /**
@@ -910,10 +910,10 @@ export type StreamEvent =
     | { kind: 'delivery'; delivery: Delivery }
     | { kind: 'error'; message: string }
     /**
-     * 账本 / 批次有变化（需求增删改、批状态 / 修改要求 / 验收等）—— 房间级事实广播。
+     * 账本 / 批次有变化（WorkItem增删改、批状态 / 修改要求 / 验收等）—— 房间级事实广播。
      *
      * 2026-12-20：账本界面以前靠 5 秒轮询刷新（浏览器还会节流后台定时器）；改成这条推送，
-     * 收到就重拉 requirements.list / batches.list。**不带内容** —— 拉一次只要几毫秒，
+     * 收到就重拉 workItems.list / batches.list。**不带内容** —— 拉一次只要几毫秒，
      * 事件里再造一份口径只会跟真源漂。
      */
     | { kind: 'ledger.changed' }

@@ -1,14 +1,14 @@
 // BatchPanel.tsx —— 批次中心卡片（2026-12-16 u18：以批次为中心、减少信息、增加层次）。
 //
 // 用户原话（2026-12-16）：
-//   「我们应该把 todo 验收等信息折叠起来，人只看批次，由 bot 对需求标注完成，人去点『验收』，
-//    当需求全部打勾，人可以去验收，人不关注步骤」
+//   「我们应该把 todo 验收等信息折叠起来，人只看批次，由 bot 对WorkItem标注完成，人去点『验收』，
+//    当WorkItem全部打勾，人可以去验收，人不关注步骤」
 //   「账本界面以批次为中心、减少信息增加层次；步骤 / todo / plan / 验收等内部记录折叠起来，
-//    人只看批次与需求是否完成；『统一的勾』改叫『待办』；『工作17』改为未完成批次数；
+//    人只看批次与WorkItem是否完成；『统一的勾』改叫『待办』；『工作17』改为未完成批次数；
 //    『验收』与当前批次用更强层次的设计 token 强调（不新增颜色，只用设计层级）」
 //
 // 所以这一版：
-//   · 一张批次卡 = 标题行（批号 / 状态 / 进度） + 需求行（打勾与否） + 修改要求 + 可折叠的「内部记录」；
+//   · 一张批次卡 = 标题行（批号 / 状态 / 进度） + WorkItem行（打勾与否） + 修改要求 + 可折叠的「内部记录」；
 //   · plan / todos / git 全收在「内部记录」里（默认折叠）；2026-12-22 删了记事本（memo）
 //   · 人的动作只有两个：**验收**（整批）与**提修改要求**（不满意时写一条要求更改）。
 import * as React from 'react';
@@ -29,13 +29,13 @@ import {
 import { assessTargets, rejectTargets } from '@diy-agent/protocol';
 import { CheckCircle2, ChevronRight, Circle, GitBranch, Package, Pencil, Trash2, Undo2 } from 'lucide-react';
 
-import type { RequirementBatchView, RequirementItem } from '@diy-agent/chat-transport-rpc';
+import type { WorkItemBatchView, WorkItemItem } from '@diy-agent/chat-transport-rpc';
 
 import { Markdown } from './Markdown';
 import { formatActivityAgo, formatAtAbsolute } from '../model';
 import { useDraftForm } from '../drafts';
 
-type FlowEventItem = NonNullable<RequirementBatchView['flowView']>['events'][number];
+type FlowEventItem = NonNullable<WorkItemBatchView['flowView']>['events'][number];
 
 const FLOW_EVENT_LABEL: Record<string, string> = {
     advance: '推进',
@@ -63,19 +63,19 @@ function flowEventLine(event: FlowEventItem, steps: readonly { id: string; title
         .join(' · ');
 }
 
-function membersOf(batch: RequirementBatchView, requirements: readonly RequirementItem[]): RequirementItem[] {
-    return batch.requirements
-        .map((id) => requirements.find((requirement) => requirement.id === id))
-        .filter((requirement): requirement is RequirementItem => requirement !== undefined);
+function membersOf(batch: WorkItemBatchView, workItems: readonly WorkItemItem[]): WorkItemItem[] {
+    return batch.workItems
+        .map((id) => workItems.find((workitem) => workitem.id === id))
+        .filter((workitem): workitem is WorkItemItem => workitem !== undefined);
 }
 
-function statsOf(members: readonly RequirementItem[]): { total: number; checked: number; closed: number } {
+function statsOf(members: readonly WorkItemItem[]): { total: number; checked: number; closed: number } {
     return {
         total: members.length,
         // done + closed 都算「打勾了」（closed 是人验收收口后的终态）
-        checked: members.filter((requirement) => requirement.status === 'done' || requirement.status === 'closed')
+        checked: members.filter((workitem) => workitem.status === 'done' || workitem.status === 'closed')
             .length,
-        closed: members.filter((requirement) => requirement.status === 'closed').length,
+        closed: members.filter((workitem) => workitem.status === 'closed').length,
     };
 }
 
@@ -95,7 +95,7 @@ function InternalRecords({
     batch,
     onSaveGit,
 }: {
-    batch: RequirementBatchView;
+    batch: WorkItemBatchView;
     onSaveGit: (git: GitSite[]) => Promise<boolean>;
 }): React.JSX.Element {
     const todosDone = batch.todos.filter((todo) => todo.done).length;
@@ -263,7 +263,7 @@ function BatchNotes({
     /** 草稿 owner（= 任务 chatId）；提修改要求写到一半刷新 / 误关还在 */
     owner: string;
     batchId: string;
-    notes: NonNullable<RequirementBatchView['notes']>;
+    notes: NonNullable<WorkItemBatchView['notes']>;
     onAnnotate: (text: string) => Promise<boolean>;
     onResolveNote: (noteId: string) => Promise<boolean>;
     onRemoveNote: (noteId: string) => Promise<boolean>;
@@ -313,7 +313,7 @@ function BatchNotes({
                     {draftOpen ? '收起' : '提修改要求'}
                 </Button>
             </div>
-            {/* 2026-12-16 用户修改要求：修改要求就是需求的补充形式 —— 不包框，图标/勾选状态与需求行一致，
+            {/* 2026-12-16 用户修改要求：修改要求就是WorkItem的补充形式 —— 不包框，图标/勾选状态与WorkItem行一致，
                 去掉「已收」「等 bot 改」文字（只有待复查那条还留一颗「收掉」动作） */}
             {notes.map((note) => {
                 const done = note.state === 'done';
@@ -401,25 +401,25 @@ function fmtClosedAt(at: number | null): string {
 }
 
 /**
- * 需求的**现场编辑**（2026-12-16 用户：「需求编辑上级后应该现场编辑，不要多处一个框，
+ * WorkItem的**现场编辑**（2026-12-16 用户：「WorkItem编辑上级后应该现场编辑，不要多处一个框，
  * 就像任务标题编辑一样只有一个文本，点编辑只有一个框」）——
- * 点悬浮铅笔 / 双击需求：那一行文本直接换成唯一一个输入框，不再另开详情区里的第二个框。
+ * 点悬浮铅笔 / 双击WorkItem：那一行文本直接换成唯一一个输入框，不再另开详情区里的第二个框。
  */
 function NeedEditor({
     owner,
-    requirementId,
+    workItemId,
     initial,
     onSave,
     onCancel,
 }: {
-    /** 草稿 owner（= 任务 chatId）；需求现场编辑写到一半刷新还在 */
+    /** 草稿 owner（= 任务 chatId）；WorkItem现场编辑写到一半刷新还在 */
     owner: string;
-    requirementId: string;
+    workItemId: string;
     initial: string;
     onSave: (text: string) => Promise<boolean>;
     onCancel: () => void;
 }): React.JSX.Element {
-    const form = useDraftForm(owner, `requirement:${requirementId}`, { text: initial });
+    const form = useDraftForm(owner, `workitem:${workItemId}`, { text: initial });
     const draft = form.value.text;
     const [saving, setSaving] = React.useState(false);
     const cancel = (): void => {
@@ -461,7 +461,7 @@ function NeedEditor({
 }
 
 /** 派生状态的文案（2026-12-20：状态按内容派生，不再有 prep / active 手工二态） */
-const STATUS_LABEL: Record<RequirementBatchView['status'], string> = {
+const STATUS_LABEL: Record<WorkItemBatchView['status'], string> = {
     not_started: '未开始',
     in_progress: '进行中',
     awaiting_accept: '待验收',
@@ -471,19 +471,19 @@ const STATUS_LABEL: Record<RequirementBatchView['status'], string> = {
 export interface BatchCardProps {
     /** 草稿 owner（= 任务 chatId） */
     owner: string;
-    batch: RequirementBatchView;
-    requirements: readonly RequirementItem[];
-    /** 展开的需求（点需求行展开全文；折叠态 line-clamp-2） */
+    batch: WorkItemBatchView;
+    workItems: readonly WorkItemItem[];
+    /** 展开的WorkItem（点WorkItem行展开全文；折叠态 line-clamp-2） */
     expanded: ReadonlySet<string>;
-    onToggleRequirement: (id: string) => void;
-    /** 当前正在编辑的需求 id（悬浮铅笔 / 双击发起，现场编辑） */
-    editingRequirement: string | null;
-    onEditRequirement: (id: string) => void;
+    onToggleWorkItem: (id: string) => void;
+    /** 当前正在编辑的WorkItem id（悬浮铅笔 / 双击发起，现场编辑） */
+    editingWorkItem: string | null;
+    onEditWorkItem: (id: string) => void;
     onEndEdit: () => void;
-    onSaveRequirement: (requirementId: string, text: string) => Promise<boolean>;
-    /** 人删掉一条需求（真删，并从所在批移走） */
-    onRemoveRequirement: (requirementId: string) => Promise<boolean>;
-    /** 人验收整批（需求全打勾才可以点） */
+    onSaveWorkItem: (workItemId: string, text: string) => Promise<boolean>;
+    /** 人删掉一条WorkItem（真删，并从所在批移走） */
+    onRemoveWorkItem: (workItemId: string) => Promise<boolean>;
+    /** 人验收整批（WorkItem全打勾才可以点） */
     onAccept: () => void;
     /** 打回整批（批 24）：flow 打回到更早阶段 `to`（记一条 reject 执行事件） */
     onReject: (to: string, reason: string) => Promise<boolean>;
@@ -518,14 +518,14 @@ export interface BatchCardProps {
 export function BatchCard({
     owner,
     batch,
-    requirements,
+    workItems,
     expanded,
-    onToggleRequirement,
-    editingRequirement,
-    onEditRequirement,
+    onToggleWorkItem,
+    editingWorkItem,
+    onEditWorkItem,
     onEndEdit,
-    onSaveRequirement,
-    onRemoveRequirement,
+    onSaveWorkItem,
+    onRemoveWorkItem,
     onAccept,
     onReject,
     onAdvance,
@@ -538,7 +538,7 @@ export function BatchCard({
     onRemoveNote,
     onSaveGit,
 }: BatchCardProps): React.JSX.Element {
-    const members = membersOf(batch, requirements);
+    const members = membersOf(batch, workItems);
     const stats = statsOf(members);
     const notes = batch.notes ?? [];
     const notesPending = notes.filter((note) => note.state !== 'done').length;
@@ -556,7 +556,7 @@ export function BatchCard({
     // 待验收最需要人看见 → 强调；进行中次之；未开始 / 已收弱化
     const emphasized = batch.status === 'awaiting_accept';
     const active = batch.status === 'in_progress' || emphasized;
-    // 未关闭的批都能验收（需求全 done + 修改要求收掉 + flow 步骤全 done）；closed 不显示验收
+    // 未关闭的批都能验收（WorkItem全 done + 修改要求收掉 + flow 步骤全 done）；closed 不显示验收
     const canAccept = !isClosed && allChecked && notesPending === 0 && !isFlowOpen;
     const closedAt = fmtClosedAt(batch.closedAt);
     // 最后更新相对时间（2026-12-21 用户：1m / 1d 那种，与任务列表同一个格式器）
@@ -714,9 +714,9 @@ export function BatchCard({
                             disabled={!canAccept}
                             title={
                                 canAccept
-                                    ? '验收整批：需求全关闭、这批收口'
+                                    ? '验收整批：WorkItem全关闭、这批收口'
                                     : !allChecked
-                                      ? `还差 ${String(stats.total - stats.checked)} 条需求没打勾（bot 标注完成）`
+                                      ? `还差 ${String(stats.total - stats.checked)} 条WorkItem没打勾（bot 标注完成）`
                                       : notesPending !== 0
                                         ? '还不能验收：有未处理的修改要求'
                                         : flowWaitText
@@ -754,7 +754,7 @@ export function BatchCard({
                 </span>
             </div>
 
-            {/* 2026-12-16 用户修改要求：批次标题放单独一行、在需求上面 */}
+            {/* 2026-12-16 用户修改要求：批次标题放单独一行、在WorkItem上面 */}
             {batch.title !== '' && (
                 <div
                     className={`min-w-0 break-words text-xs ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}
@@ -941,24 +941,24 @@ export function BatchCard({
                 </div>
             )}
 
-            {/* 需求行：人只看「这条打勾了没有」；编辑 = 现场把这一行文本换成唯一一个框 */}
+            {/* WorkItem行：人只看「这条打勾了没有」；编辑 = 现场把这一行文本换成唯一一个框 */}
             {members.length > 0 ? (
                 <ol className="m-0 flex min-w-0 list-none flex-col p-0">
-                    {members.map((requirement) => {
-                        const done = requirement.status === 'done' || requirement.status === 'closed';
-                        const closed = requirement.status === 'closed';
-                        const editing = editingRequirement === requirement.id;
-                        const open = expanded.has(requirement.id);
+                    {members.map((workitem) => {
+                        const done = workitem.status === 'done' || workitem.status === 'closed';
+                        const closed = workitem.status === 'closed';
+                        const editing = editingWorkItem === workitem.id;
+                        const open = expanded.has(workitem.id);
                         return (
-                            <li key={requirement.id} data-requirement-id={requirement.id} className="min-w-0">
+                            <li key={workitem.id} data-workitem-id={workitem.id} className="min-w-0">
                                 {editing ? (
                                     <div className="flex min-w-0 items-start gap-1.5 px-1 py-1 text-xs">
                                         <NeedEditor
                                             owner={owner}
-                                            requirementId={requirement.id}
-                                            initial={requirement.requirement}
+                                            workItemId={workitem.id}
+                                            initial={workitem.workitem}
                                             onSave={(text) =>
-                                                onSaveRequirement(requirement.id, text).then((ok) => {
+                                                onSaveWorkItem(workitem.id, text).then((ok) => {
                                                     if (ok) onEndEdit();
                                                     return ok;
                                                 })
@@ -970,11 +970,11 @@ export function BatchCard({
                                     <div
                                         role="button"
                                         tabIndex={0}
-                                        onClick={() => onToggleRequirement(requirement.id)}
+                                        onClick={() => onToggleWorkItem(workitem.id)}
                                         onKeyDown={(event) => {
                                             if (event.key === 'Enter' || event.key === ' ') {
                                                 event.preventDefault();
-                                                onToggleRequirement(requirement.id);
+                                                onToggleWorkItem(workitem.id);
                                             }
                                         }}
                                         aria-expanded={open}
@@ -994,18 +994,18 @@ export function BatchCard({
                                                 <Circle className="size-3.5 text-muted-foreground/40" aria-hidden />
                                             )}
                                         </span>
-                                        {requirement.number > 0 && (
+                                        {workitem.number > 0 && (
                                             <span className="mt-0.5 shrink-0 font-mono text-muted-foreground">
-                                                {`#R${String(requirement.number)}`}
+                                                {`#W${String(workitem.number)}`}
                                             </span>
                                         )}
                                         <div
                                             onDoubleClick={(event) => {
                                                 event.preventDefault();
                                                 event.stopPropagation();
-                                                onEditRequirement(requirement.id);
+                                                onEditWorkItem(workitem.id);
                                             }}
-                                            title="双击编辑需求"
+                                            title="双击编辑WorkItem"
                                             className={`min-w-0 flex-1 [&_p]:m-0 ${
                                                 closed
                                                     ? 'text-muted-foreground'
@@ -1014,30 +1014,30 @@ export function BatchCard({
                                                       : 'text-foreground/90'
                                             } ${open ? '' : 'line-clamp-2'}`}
                                         >
-                                            <Markdown text={requirement.requirement} />
+                                            <Markdown text={workitem.workitem} />
                                         </div>
-                                        {/* 编辑按钮悬浮出现（不占一行）；双击需求正文也能编辑 */}
+                                        {/* 编辑按钮悬浮出现（不占一行）；双击WorkItem正文也能编辑 */}
                                         <button
                                             type="button"
                                             onClick={(event) => {
                                                 event.stopPropagation();
-                                                onEditRequirement(requirement.id);
+                                                onEditWorkItem(workitem.id);
                                             }}
-                                            title="编辑需求"
-                                            aria-label="编辑需求"
+                                            title="编辑WorkItem"
+                                            aria-label="编辑WorkItem"
                                             className="mt-0.5 shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-muted hover:text-foreground"
                                         >
                                             <Pencil className="size-3" aria-hidden />
                                         </button>
-                                        {/* 删除需求：真删 + 从所在批移走（误记 / 不做了 / 重复） */}
+                                        {/* 删除WorkItem：真删 + 从所在批移走（误记 / 不做了 / 重复） */}
                                         <button
                                             type="button"
                                             onClick={(event) => {
                                                 event.stopPropagation();
-                                                void onRemoveRequirement(requirement.id);
+                                                void onRemoveWorkItem(workitem.id);
                                             }}
-                                            title="删除这条需求（真删，并从批里移走）"
-                                            aria-label="删除需求"
+                                            title="删除这条WorkItem（真删，并从批里移走）"
+                                            aria-label="删除WorkItem"
                                             className="mt-0.5 shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-muted hover:text-foreground"
                                         >
                                             <Trash2 className="size-3" aria-hidden />
@@ -1055,7 +1055,7 @@ export function BatchCard({
                     })}
                 </ol>
             ) : (
-                <div className="px-1 text-xs text-muted-foreground">这一批还没有需求。</div>
+                <div className="px-1 text-xs text-muted-foreground">这一批还没有WorkItem。</div>
             )}
 
             {/* 人的修改要求（独立区域）：默认只列已有修改要求，点「提修改要求」才开输入框 */}

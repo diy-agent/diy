@@ -55,7 +55,7 @@ describe('judgeStall：只跑工具、不出条目的 bot 永不被判 stale（a
     });
 
     it('工具一直在跑（每次都在窗口内）→ 连跑 6 小时也不算 stale', async () => {
-        // **这条是本需求的验收本体**：任何时长都不误判 stale。
+        // **这条是本WorkItem的验收本体**：任何时长都不误判 stale。
         const stallMs = 10 * MIN;
         for (let elapsed = 0; elapsed <= 6 * 60 * MIN; elapsed += 5 * MIN) {
             const verdict = judgeStall({

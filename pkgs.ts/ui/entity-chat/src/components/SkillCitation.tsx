@@ -259,8 +259,8 @@ function snapshotOfToken(
 }
 
 /**
- * 用户消息正文：统一引用记号（`refTokensOf`：新 `ref:` 链接 + 旧 mention:/requirement: +
- * 旧裸文本 `#R3` / `#B2` / `@1` / `/skill:<名>` 等）→ 全部交给 `RefChip`（u94）。
+ * 用户消息正文：统一引用记号（`refTokensOf`：新 `ref:` 链接 + 旧 mention:/workitem: +
+ * 旧裸文本 `#W3` / `#B2` / `@1` / `/skill:<名>` 等）→ 全部交给 `RefChip`（u94）。
  */
 export function UserMessageText({
     text,

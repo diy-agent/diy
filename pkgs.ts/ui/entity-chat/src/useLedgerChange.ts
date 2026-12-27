@@ -1,6 +1,6 @@
 // useLedgerChange —— 账本 / 批次变更的推送订阅（2026-12-20，u39）。
 //
-// 以前账本页靠 5 秒轮询（useRequirementBoard / useRequirementBatches / useRequirementText / 存储面板各自
+// 以前账本页靠 5 秒轮询（useWorkItemBoard / useWorkItemBatches / useWorkItemText / 存储面板各自
 // setInterval；后台标签页还会被浏览器节流）。服务端现在把「账本写了」挂在 store 写钩子上，经房间事件流
 // 广播 `{ kind: 'ledger.changed' }`（30ms 合并同一 tick 的多次写）；这里订它：
 //   · `ledger.changed` → onChange()（调用方重拉对应 RPC）；

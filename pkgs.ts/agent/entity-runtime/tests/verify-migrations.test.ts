@@ -124,10 +124,10 @@ describe('迁移后自检（verify-migrations）', () => {
         /*
          * 原来这里插一条挂在「不存在的实体」上的 `room_entries` —— 那张表 085 起就退役了，
          * 2026-12-11（u249）删身份表时把那条自检也一并撤掉。改用**还活着**的 error 级判据：
-         * 一条挂在不存在的任务上的 requirement（`orphan-task-requirements`）。
+         * 一条挂在不存在的任务上的 workitem（`orphan-task-workItems`）。
          */
         first.db
-            .prepare('INSERT INTO work_requirements (task_id, id, seq, created_at, updated_at) VALUES (?,?,?,?,?)')
+            .prepare('INSERT INTO work_items (task_id, id, seq, created_at, updated_at) VALUES (?,?,?,?,?)')
             .run('nobody', 'u1', 1, 1, 1);
         first.db.close();
 
@@ -226,9 +226,9 @@ describe('迁移后自检（verify-migrations）', () => {
                     JSON.stringify({
                         kind: 'say',
                         author: { id: 'system', name: '系统', color: '#fff', role: 'system' },
-                        text: '账本新增了一条需求',
+                        text: '账本新增了一条WorkItem',
                         messageId: 'u-notify-1',
-                        notify: { kind: 'requirements', text: '账本新增了一条需求' },
+                        notify: { kind: 'workItems', text: '账本新增了一条WorkItem' },
                         at,
                     }),
                 );
@@ -236,7 +236,7 @@ describe('迁移后自检（verify-migrations）', () => {
                 .prepare('INSERT INTO chat_entries (chat_id, item, at) VALUES (?,?,?)')
                 .run(
                     TEST_PROJECT_ID,
-                    JSON.stringify({ id: 'u-notify-1', type: 'chat', data: { text: '账本新增了一条需求' } }),
+                    JSON.stringify({ id: 'u-notify-1', type: 'chat', data: { text: '账本新增了一条WorkItem' } }),
                     at,
                 );
             const found = verifyDatabase(runtimeOf(store)).find((item) => item.check === 'notify-not-on-item');

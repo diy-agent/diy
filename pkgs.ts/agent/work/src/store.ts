@@ -1,4 +1,4 @@
-// store.ts —— 需求账本（requirement / batch）的持久化：work_requirements / work_batches / counters 的读写。
+// store.ts —— WorkItem账本（workitem / batch）的持久化：work_items / work_batches / counters 的读写。
 //
 // 2026-12-15（#73）：从 entity-runtime 的 db.ts 整块搬出来 —— 域逻辑属于 @diy-agent/work，
 // 上游（entity-runtime 的 Store 门面）只做委托。字段语义、判据与历史都随注释原文搬移，行为未改。
@@ -16,27 +16,27 @@ import {
 } from './flows.js';
 
 /**
- * 需求三态（2026-12-16 用户裁：bot 标注完成、人只验收整批）：
+ * WorkItem三态（2026-12-16 用户裁：bot 标注完成、人只验收整批）：
  *   · `open`   —— 还没做完
  *   · `done`   —— **bot 标注完成**（人看界面上就是「打勾」；人不再逐条标）
  *   · `closed` —— **人验收收口**（只来自 `acceptBatch`；关闭权仍在人）
  */
-export const REQUIREMENT_STATUSES = ['open', 'done', 'closed'] as const;
-export type RequirementStatus = (typeof REQUIREMENT_STATUSES)[number];
+export const WORKITEM_STATUSES = ['open', 'done', 'closed'] as const;
+export type WorkItemStatus = (typeof WORKITEM_STATUSES)[number];
 
-function isRequirementStatus(value: string): value is RequirementStatus {
-    return (REQUIREMENT_STATUSES as readonly string[]).includes(value);
+function isWorkItemStatus(value: string): value is WorkItemStatus {
+    return (WORKITEM_STATUSES as readonly string[]).includes(value);
 }
 
 /**
- * 任务内的工作单元（`work_requirements` 一行）—— **task 私有**，不是实体：
+ * 任务内的工作单元（`work_items` 一行）—— **task 私有**，不是实体：
  * 不占 #号、不进侧栏、不被 `entity_links` 引用。`id` 形如 `u1`、`u2`，**只在同一 task 内唯一**，
  * 所以所有读写入口都必须带上 `taskId`（跨 task 会重号，这是刻意的：人读短、agent 引用短）。
  *
- * 2026-11-25 用户裁：这里只记**需求**（要做成什么样），不记执行规划。
+ * 2026-11-25 用户裁：这里只记**WorkItem**（要做成什么样），不记执行规划。
  * 2026-12-09 起**连父子也不要**了：一条工作就是一个条目，没有依赖边、没有分层。
  * 为什么：人的对齐只到「要做哪些事」，而「先做哪个、一次做几条」是执行时的判断，写进账本
- * 反而要人提前排一遍序，排完还得维护。bot 每次自己从清单里挑（见 `requirements.ts` 的 `ready`）。
+ * 反而要人提前排一遍序，排完还得维护。bot 每次自己从清单里挑（见 `workItems.ts` 的 `ready`）。
  *
  * 2026-12-12 用户裁：给条目加一个**批次标签**（`batch`）—— 分批次开发的活要能按批看进度、
  * 一批一次收。它是标签不是排期：不参与 `ready` / `focus` 的推导、不约束先后，
@@ -47,11 +47,11 @@ function isRequirementStatus(value: string): value is RequirementStatus {
  *
  * 但**只有一个勾**（2026-12-10 用户裁「取消逐条：验收 = 人点一次」）：
  * `botDone` = 我核对过；人不再逐条勾 —— 人要做的动作只有「这条我验收了」那一次点击
- * （`requirements.accept`）。为什么不再共用 `FlowAcceptanceItem`：工作流那边的两个勾是给
+ * （`workItems.accept`）。为什么不再共用 `FlowAcceptanceItem`：工作流那边的两个勾是给
  * 人逐步走查用的，而账本上 916 条验收里人勾过 0 条 —— 同一列里塞两种东西是死锁的根。
  * 落库时老数据的 `humanDone` 直接忽略（读时丢掉，不迁移）。
  */
-export interface RequirementTodo {
+export interface WorkItemTodo {
     id: string;
     text: string;
     /** bot 勾的「这件做完了」（2026-12-10 起这是唯一的勾：人不再逐条点） */
@@ -61,10 +61,10 @@ export interface RequirementTodo {
 
 /** 解析批次上的 `todos` 列（JSON 数组）—— 2026-12-12 起勾只属于批次 */
 
-function parseRequirementTodos(value: unknown): RequirementTodo[] {
-    const raw = typeof value === 'string' ? requirementChecksJson(value) : value;
+function parseWorkItemTodos(value: unknown): WorkItemTodo[] {
+    const raw = typeof value === 'string' ? workItemChecksJson(value) : value;
     if (!Array.isArray(raw)) return [];
-    const out: RequirementTodo[] = [];
+    const out: WorkItemTodo[] = [];
     for (const [index, item] of raw.entries()) {
         if (typeof item === 'string') {
             // 容错：直接给一句文本也认（bot 手写 YAML 时最常见）
@@ -85,7 +85,7 @@ function parseRequirementTodos(value: unknown): RequirementTodo[] {
     return out;
 }
 
-function requirementChecksJson(text: string): unknown {
+function workItemChecksJson(text: string): unknown {
     try {
         return JSON.parse(text) as unknown;
     } catch {
@@ -93,7 +93,7 @@ function requirementChecksJson(text: string): unknown {
     }
 }
 
-export interface RequirementRecord {
+export interface WorkItemRecord {
     taskId: string;
     /**
      * 给人看的**任务内编号**（`#3`）：创建时分配、**永不复用**（删了也不回收）。
@@ -105,15 +105,15 @@ export interface RequirementRecord {
     number: number;
     id: string;
     /**
-     * **用户需求**全文（2026-12-09）：人写的那段话 —— 也是这条工作唯一的「名字」。
+     * **用户WorkItem**全文（2026-12-09）：人写的那段话 —— 也是这条工作唯一的「名字」。
      *
      * 2026-12-09 用户裁：**不要 title**。它以前是短名（列表 / 指代 / 工具输出），
      * 但那是同一个意思的第二份写法：改一处忘一处就分叉，还得额外维护「短名与全文同步」。
      * 现在需要短形态时**现截**（卡片按视图宽度截前几字、上下文取首行 30 字），不再存一份。
      */
-    requirement: string;
+    workitem: string;
     /**
-     * 这条需求来自**哪句人话**（`entity_items.id`，形如 `u-mwwtvgiy-1`）；空串 = 不知道
+     * 这条WorkItem来自**哪句人话**（`entity_items.id`，形如 `u-mwwtvgiy-1`）；空串 = 不知道
      * （老数据 / 非人类触发）。
      *
      * 为什么要它（2026-11-26 用户）：人核对账本时第一个问题永远是「这是我要的吗」，
@@ -123,27 +123,27 @@ export interface RequirementRecord {
     source: string;
     /** 来源消息的可靠行身份（`chat_entries.seq`；与 `source` 同源，空/老数据可能没有） */
     sourceSeq?: number;
-    status: RequirementStatus;
+    status: WorkItemStatus;
     /** 创建序：只用于稳定排序（同父兄弟的先后也按它），不随状态变化重排 */
     seq: number;
     createdAt: number;
     updatedAt: number;
 }
 
-/** 写 requirement：`id` / `seq` / 时间戳缺省由 store 补（新 requirement 的 id 走 counters，永不回收） */
-export type RequirementInput = Omit<
-    RequirementRecord,
+/** 写 workitem：`id` / `seq` / 时间戳缺省由 store 补（新 workitem 的 id 走 counters，永不回收） */
+export type WorkItemInput = Omit<
+    WorkItemRecord,
     | 'id'
     | 'number'
     | 'seq'
     | 'createdAt'
     | 'updatedAt'
     | 'source'
-    | 'requirement'
+    | 'workitem'
 > & {
     id?: string;
-    /** 用户需求全文（这条工作唯一的「名字」）。更新时缺省沿用库里已有的 */
-    requirement?: string;
+    /** 用户WorkItem全文（这条工作唯一的「名字」）。更新时缺省沿用库里已有的 */
+    workitem?: string;
     /**
      * 来自哪句人话（`entity_items.id`）。缺省沿用库里已有的；新建缺省空串。
      * 同样**不设成必填**：宿主盖章是锦上添花，缺了不该让写入失败。
@@ -152,7 +152,7 @@ export type RequirementInput = Omit<
     createdAt?: number;
     updatedAt?: number;
     /**
-     * 显式给的 id 允许**是新的**（agent 自起的 key，见 `tools/requirements.ts` 的 `requirement_upsert`）。
+     * 显式给的 id 允许**是新的**（agent 自起的 key，见 `tools/workItems.ts` 的 `workitem_upsert`）。
      * 缺省 false：`u<n>` 号只能由 counters 发，否则「不回收」就破了。
      * 已存在的 id 永远走更新，`allowNewId` 不影响它。
      */
@@ -162,9 +162,9 @@ export type RequirementInput = Omit<
 /**
  * 批次的**派生状态**（2026-12-20 用户裁：状态按内容派生，删 prep / active 手工二态）：
  *   · `closed`          —— 已收（落库：`closed_at` 非空）
- *   · `awaiting_accept` —— 未关闭 + 批内需求全 done（等人点验收）
- *   · `in_progress`     —— 未关闭 + 还有需求是 open
- *   · `not_started`     —— 未关闭 + 批里还没有需求
+ *   · `awaiting_accept` —— 未关闭 + 批内WorkItem全 done（等人点验收）
+ *   · `in_progress`     —— 未关闭 + 还有WorkItem是 open
+ *   · `not_started`     —— 未关闭 + 批里还没有WorkItem
  *
  * 多条批可以同时 `in_progress` / `awaiting_accept`（不再有「唯一进行中」槽位）。
  * 「最近在做」不是状态 —— 由 `updatedAt` 派生（UI 置顶显示），不排他。
@@ -185,13 +185,13 @@ export type BatchGitInput = Partial<BatchGit>;
 /**
  * 当前工作包（`task_batches` 一行）—— **批级内容的唯一落脚处**（2026-12-12 用户定）。
  *
- * 与 requirement 的分工：requirement 只回答「要什么」；「这几条怎么做 / 一起勾的 todo / 一次验完的场景 /
- * 跨条不变量 / worktree 与 PR」只写在这里一份。改一处就改到位 —— 不再往某一条 requirement 里塞。
+ * 与 workitem 的分工：workitem 只回答「要什么」；「这几条怎么做 / 一起勾的 todo / 一次验完的场景 /
+ * 跨条不变量 / worktree 与 PR」只写在这里一份。改一处就改到位 —— 不再往某一条 workitem 里塞。
  *
- * 地基（逐条见下面的字段注释；用法与判据见 `.diy/knowledge/rule/requirements.md`）：
- *   · 状态按内容派生（2026-12-20）：closed 落库，其余由批内需求算 —— 不再有「唯一 active」。
- *   · 引用**单向**：批次持有 `requirements`（requirement id，有序 = 做的顺序），requirement 不存 batch。
- *   · 批次不是父节点，requirement 不升级成容器（账本仍然只有一级）。
+ * 地基（逐条见下面的字段注释；用法与判据见 `.diy/knowledge/rule/workItems.md`）：
+ *   · 状态按内容派生（2026-12-20）：closed 落库，其余由批内WorkItem算 —— 不再有「唯一 active」。
+ *   · 引用**单向**：批次持有 `workItems`（workitem id，有序 = 做的顺序），workitem 不存 batch。
+ *   · 批次不是父节点，workitem 不升级成容器（账本仍然只有一级）。
  */
 /** 批次上一条「人的修改要求」的三态（2026-12-13 用户裁：修改要求只挂在批次上） */
 export type BatchNoteState = 'todo' | 'check' | 'done';
@@ -216,19 +216,19 @@ export interface BatchRecord {
     title: string;
     /** 批只记当前阶段（批 24）：`{ current: stageId | '__assess__' | null }`；NULL = 无 flow（任务未启用工作） */
     flow: BatchFlowState | null;
-    /** 这一批是哪几条 requirement：**有序 = 做的顺序**（不是集合，顺序是信息） */
-    requirements: string[];
+    /** 这一批是哪几条 workitem：**有序 = 做的顺序**（不是集合，顺序是信息） */
+    workItems: string[];
     /** 这几条怎么做（整批一份：步骤 / 改哪片代码 / 怎么验） */
     plan: string;
-    /** 整批统一的勾（形状同 requirement 的 todos）：bot 勾完、人一次验收 */
-    todos: RequirementTodo[];
+    /** 整批统一的勾（形状同 workitem 的 todos）：bot 勾完、人一次验收 */
+    todos: WorkItemTodo[];
     /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree）；空数组 = 还没填 */
     git: BatchGit[];
     /** 人的修改要求（一批一份；按写的时间正序）。没收掉的会挡住收批 */
     notes: BatchNote[];
     status: BatchStatus;
     createdAt: number;
-    /** 最后一次活动（写批 / 批内需求变更）—— 「最近在做」的排序依据（u35） */
+    /** 最后一次活动（写批 / 批内WorkItem变更）—— 「最近在做」的排序依据（u35） */
     updatedAt: number;
     /** 收批时刻；`null` = 还开着 */
     closedAt: number | null;
@@ -250,9 +250,9 @@ export interface BatchInput {
     title?: string;
     /** flow 状态整份替换（`{ current }`）；`null` = 清空；缺省 = 沿用 */
     flow?: BatchFlowState | null;
-    requirements?: readonly string[];
+    workItems?: readonly string[];
     plan?: string;
-    todos?: RequirementTodo[];
+    todos?: WorkItemTodo[];
     /** 整列替换；空项（三字段全空）会被丢掉 */
     git?: readonly BatchGitInput[];
     closedAt?: number | null;
@@ -261,26 +261,26 @@ export interface BatchInput {
 }
 
 
-/** 需求 / 批次写入的旁路钩子（2026-12-20：账本变更改走房间事件订阅，不再轮询） */
-export interface RequirementStoreHooks {
-    /** 需求 / 批次真的写入了（任何路径：工具 / RPC / 测试）—— 宿主拿它广播 `ledger.changed` */
+/** WorkItem / 批次写入的旁路钩子（2026-12-20：账本变更改走房间事件订阅，不再轮询） */
+export interface WorkItemStoreHooks {
+    /** WorkItem / 批次真的写入了（任何路径：工具 / RPC / 测试）—— 宿主拿它广播 `ledger.changed` */
     onLedgerChange?: (taskId: string) => void;
 }
 
-export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHooks = {}) {
+export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}) {
     const notifyLedger = (taskId: string): void => {
         hooks.onLedgerChange?.(taskId);
     };
-    // ── requirement（任务私有的需求账本树）──────────────────────────
+    // ── workitem（任务私有的WorkItem账本树）──────────────────────────
     //
     // 与 entity_links 是**两套结构**：实体关系图（task ↔ task，有外键）和任务内部的父子树。
-    // 不复用 entity_links 是因为 requirement 不是实体（无 identity 行 / 不进侧栏 / 不占 #号）——
+    // 不复用 entity_links 是因为 workitem 不是实体（无 identity 行 / 不进侧栏 / 不占 #号）——
     // 而 entity_links 有 `REFERENCES entities(id)` 外键。
 
-    const readRequirementRow = (row: Record<string, unknown>): RequirementRecord => ({
+    const readWorkItemRow = (row: Record<string, unknown>): WorkItemRecord => ({
         taskId: String(row['task_id']),
         id: String(row['id']),
-        requirement: row['requirement'] === null || row['requirement'] === undefined ? '' : String(row['requirement']),
+        workitem: row['workitem'] === null || row['workitem'] === undefined ? '' : String(row['workitem']),
         source:
             row['source_message_id'] === null || row['source_message_id'] === undefined
                 ? ''
@@ -288,50 +288,50 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         ...(row['source_entry_seq'] === null || row['source_entry_seq'] === undefined
             ? {}
             : { sourceSeq: Number(row['source_entry_seq']) }),
-        status: String(row['status']) as RequirementStatus,
+        status: String(row['status']) as WorkItemStatus,
         number: Number(row['number'] ?? 0),
         seq: Number(row['seq']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
     });
 
-    const readRequirement = (taskId: string, requirementId: string): RequirementRecord | undefined => {
-        const row = db.prepare('SELECT * FROM work_requirements WHERE task_id = ? AND id = ?').get(taskId, requirementId) as
+    const readWorkItem = (taskId: string, workItemId: string): WorkItemRecord | undefined => {
+        const row = db.prepare('SELECT * FROM work_items WHERE task_id = ? AND id = ?').get(taskId, workItemId) as
             | Record<string, unknown>
             | undefined;
-        return row === undefined ? undefined : readRequirementRow(row);
+        return row === undefined ? undefined : readWorkItemRow(row);
     };
 
     /**
-     * 分配 requirement id（`u1` / `u2`…）。scope 按 task 分开 —— 删掉的号**不会被后来者顶替**
+     * 分配 workitem id（`u1` / `u2`…）。scope 按 task 分开 —— 删掉的号**不会被后来者顶替**
      *（同 task 内 u3 永远是 u3），这也是「聊天里引用过的号还能对得上」的前提。
      */
     /** 任务内递增的**号**（`#3`）；scope 与 id 分开，号一旦发出永不回收。
      *
      * 号必须与库里**已有的号**对齐（不能只看计数器）：迁移 / 导入进来的旧号（`1,6,12,17,25`…）
      * 没走过计数器，计数器还停在起点 —— 这时只按计数器发就会重新发出 `u6`（id = `u<号>`），
-     * `ON CONFLICT(task_id, id) DO UPDATE` 于是**覆盖掉已有的那条需求**（实测 2026-12-17：
-     * 批 1 的 u1 被一条新需求顶掉）。所以取 `max(计数器 + 1, MAX(number) + 2)`：
+     * `ON CONFLICT(task_id, id) DO UPDATE` 于是**覆盖掉已有的那条WorkItem**（实测 2026-12-17：
+     * 批 1 的 u1 被一条新WorkItem顶掉）。所以取 `max(计数器 + 1, MAX(number) + 2)`：
      * 既保持「删掉的号不回收」（计数器单调），又保证新号 ≥ 库里最大号 + 1。
      */
-    const allocateRequirementNumber = (taskId: string): number => {
+    const allocateWorkItemNumber = (taskId: string): number => {
         const row = db
             .prepare(
-                'INSERT INTO work_counters (scope, next) VALUES (?, COALESCE((SELECT MAX(number) FROM work_requirements WHERE task_id = ?), 0) + 2) ' +
+                'INSERT INTO work_counters (scope, next) VALUES (?, COALESCE((SELECT MAX(number) FROM work_items WHERE task_id = ?), 0) + 2) ' +
                     'ON CONFLICT(scope) DO UPDATE SET next = MAX(work_counters.next + 1, excluded.next) ' +
                     'RETURNING next - 1 AS n',
             )
-            .get(`requirementnum:${taskId}`, taskId) as { n: number };
+            .get(`workitemnum:${taskId}`, taskId) as { n: number };
         return Number(row.n);
     };
 
-    const _allocateRequirementId = (taskId: string): string => {
+    const _allocateWorkItemId = (taskId: string): string => {
         const row = db
             .prepare(
                 'INSERT INTO work_counters (scope, next) VALUES (?, 2) ' +
                     'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
             )
-            .get(`requirement:${taskId}`) as { n: number };
+            .get(`workitem:${taskId}`) as { n: number };
         return `u${Number(row.n)}`;
     };
 
@@ -348,30 +348,30 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         }
     };
 
-    const writeRequirement = (input: RequirementInput): RequirementRecord => {
-        // 需求全文是这条工作唯一的名字：空串等于「没有这条工作」，不该被写进去。
-        const explicitRequirement = input.requirement;
-        const requirementText = (explicitRequirement ?? '').trim();
-        if (!isRequirementStatus(input.status)) {
-            throw new Error(`requirement 状态不合法：${input.status}（只有 ${REQUIREMENT_STATUSES.join(' / ')}）`);
+    const writeWorkItem = (input: WorkItemInput): WorkItemRecord => {
+        // WorkItem全文是这条工作唯一的名字：空串等于「没有这条工作」，不该被写进去。
+        const explicitWorkItem = input.workitem;
+        const workItemText = (explicitWorkItem ?? '').trim();
+        if (!isWorkItemStatus(input.status)) {
+            throw new Error(`workitem 状态不合法：${input.status}（只有 ${WORKITEM_STATUSES.join(' / ')}）`);
         }
-        const previous = input.id === undefined ? undefined : readRequirement(input.taskId, input.id);
-        // 新建必须带需求：`requirement` 是这条工作唯一的名字，空串等于「没有这条工作」
-        if (requirementText === '' && previous === undefined) {
-            throw new Error('requirement 的 requirement（需求全文）不能为空');
+        const previous = input.id === undefined ? undefined : readWorkItem(input.taskId, input.id);
+        // 新建必须带WorkItem：`workitem` 是这条工作唯一的名字，空串等于「没有这条工作」
+        if (workItemText === '' && previous === undefined) {
+            throw new Error('workitem 的 workitem（WorkItem全文）不能为空');
         }
         // 显式给的 id 必须已存在 —— 除非调用方声明它就是新 key（`allowNewId`）。
         // 默认严格：`u<n>` 的「不回收」靠这条守住，随手传 id 不该悄悄建节点。
         if (input.id !== undefined && previous === undefined) {
             if (input.allowNewId !== true) {
-                throw new Error(`requirement 不存在：${input.id}（新 requirement 不要传 id，由 store 分配）`);
+                throw new Error(`workitem 不存在：${input.id}（新 workitem 不要传 id，由 store 分配）`);
             }
-            if (input.id.trim() === '') throw new Error('requirement 的 id 不能为空');
+            if (input.id.trim() === '') throw new Error('workitem 的 id 不能为空');
         }
         const now = Date.now();
         // seq 的作用域 = **整个任务**（2026-12-09 一级账本：没有父，也就没有「同父兄弟」这层）
         const nextSeq = (
-            db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM work_requirements WHERE task_id = ?').get(input.taskId) as {
+            db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM work_items WHERE task_id = ?').get(input.taskId) as {
                 n: number;
             }
         ).n;
@@ -381,18 +381,18 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             (source === previous?.source && previous?.sourceSeq !== undefined
                 ? previous.sourceSeq
                 : resolveSourceSeq(input.taskId, source));
-        const record: RequirementRecord = {
+        const record: WorkItemRecord = {
             taskId: input.taskId,
-            // 号只在**新建**时分配；改标题/换挂点都不动它（否则「#3」会漂成别的需求）
+            // 号只在**新建**时分配；改标题/换挂点都不动它（否则「#3」会漂成别的WorkItem）
             // 号用**计数器**分配（不是 `MAX(number)+1`）：删掉的号不能回收 ——
-            // 「#3 是那条需求」这句话得永远成立，否则聊天里引用过的号会指到别人身上。
-            number: previous?.number ?? allocateRequirementNumber(input.taskId),
+            // 「#3 是那条WorkItem」这句话得永远成立，否则聊天里引用过的号会指到别人身上。
+            number: previous?.number ?? allocateWorkItemNumber(input.taskId),
             // id **与号同源**（`u3` ⇔ `#3`）：身份只有一个，显示由号承担（2026-12-01 用户裁：
             // 「迁移到 number 吧」）。测试/导入可以显式给 id（`allowNewId`），其余一律系统分配。
             id: previous?.id ?? input.id ?? '',
-            // 需求全文：显式给的优先，其次沿用库里的
-            requirement: explicitRequirement ?? previous?.requirement ?? requirementText,
-            // 来源同理：只在显式给的时候覆盖（重跑一遍 requirement_upsert 不会把来源抹成空）
+            // WorkItem全文：显式给的优先，其次沿用库里的
+            workitem: explicitWorkItem ?? previous?.workitem ?? workItemText,
+            // 来源同理：只在显式给的时候覆盖（重跑一遍 workitem_upsert 不会把来源抹成空）
             source,
             ...(sourceSeq === undefined ? {} : { sourceSeq }),
             status: input.status,
@@ -402,43 +402,43 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
         db.prepare(
-            'INSERT INTO work_requirements (task_id, id, number, requirement, source_message_id, source_entry_seq, status, seq, created_at, updated_at) ' +
+            'INSERT INTO work_items (task_id, id, number, workitem, source_message_id, source_entry_seq, status, seq, created_at, updated_at) ' +
                 'VALUES (?,?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET requirement=?, source_message_id=?, source_entry_seq=?, status=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET workitem=?, source_message_id=?, source_entry_seq=?, status=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
             record.number,
-            record.requirement,
+            record.workitem,
             record.source,
             record.sourceSeq ?? null,
             record.status,
             record.seq,
             record.createdAt,
             record.updatedAt,
-            record.requirement,
+            record.workitem,
             record.source,
             record.sourceSeq ?? null,
             record.status,
             record.updatedAt,
         );
-        // 「最近活动」自动派生（u35）：需求一写，包含它的批 updated_at 跟着走（「最近在做」置顶用）
-        const batchRows = db.prepare('SELECT id, requirements FROM work_batches WHERE task_id = ?').all(input.taskId) as Array<{
+        // 「最近活动」自动派生（u35）：WorkItem一写，包含它的批 updated_at 跟着走（「最近在做」置顶用）
+        const batchRows = db.prepare('SELECT id, work_items FROM work_batches WHERE task_id = ?').all(input.taskId) as Array<{
             id: string;
-            requirements: string;
+            work_items: string;
         }>;
         for (const batch of batchRows) {
-            if (!parseBatchRequirements(batch.requirements).includes(record.id)) continue;
+            if (!parseBatchWorkItems(batch.work_items).includes(record.id)) continue;
             db.prepare('UPDATE work_batches SET updated_at = ? WHERE task_id = ? AND id = ?').run(now, input.taskId, batch.id);
         }
         notifyLedger(input.taskId);
         return record;
     };
 
-    /** 删一条 requirement（2026-12-09 起账本只有一级：没有子项要处理，删就是删这一条） */
-    const dropRequirement = (taskId: string, requirementId: string): boolean => {
-        const result = db.prepare('DELETE FROM work_requirements WHERE task_id = ? AND id = ?').run(taskId, requirementId);
+    /** 删一条 workitem（2026-12-09 起账本只有一级：没有子项要处理，删就是删这一条） */
+    const dropWorkItem = (taskId: string, workItemId: string): boolean => {
+        const result = db.prepare('DELETE FROM work_items WHERE task_id = ? AND id = ?').run(taskId, workItemId);
         const removed = Number(result.changes) > 0;
         if (removed) notifyLedger(taskId);
         return removed;
@@ -446,12 +446,12 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
 
     // ── 当前工作包（task_batches）──────────────────────────────
     //
-    // 为什么单开一套读写而不是继续用 `work_requirements.batch` 标签（2026-12-12 用户定）：
+    // 为什么单开一套读写而不是继续用 `work_items.batch` 标签（2026-12-12 用户定）：
     // 批级内容（这批怎么做 / 统一的勾 / 一次验完的场景 / 跨条不变量 / worktree 与 PR）
-    // 在标签模型里只能塞进某一条 requirement，同一句话抄几份。
+    // 在标签模型里只能塞进某一条 workitem，同一句话抄几份。
 
-    /** `task_batches.requirements` 列：JSON 数组，**有序**（顺序就是做的先后） */
-    const parseBatchRequirements = (value: unknown): string[] => {
+    /** `work_batches.work_items` 列：JSON 数组，**有序**（顺序就是做的先后） */
+    const parseBatchWorkItems = (value: unknown): string[] => {
         if (typeof value !== 'string' || value.trim() === '') return [];
         let raw: unknown;
         try {
@@ -523,20 +523,20 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         return out.filter((note) => note.id !== '');
     };
 
-    /** 任务里需求的状态表（派生批状态 / 触碰批 updated_at 用） */
-    const requirementStatusMap = (taskId: string): Map<string, RequirementStatus> =>
+    /** 任务里WorkItem的状态表（派生批状态 / 触碰批 updated_at 用） */
+    const workItemStatusMap = (taskId: string): Map<string, WorkItemStatus> =>
         new Map(
             (
-                db.prepare('SELECT id, status FROM work_requirements WHERE task_id = ?').all(taskId) as Array<{
+                db.prepare('SELECT id, status FROM work_items WHERE task_id = ?').all(taskId) as Array<{
                     id: string;
                     status: string;
                 }>
-            ).map((row) => [row.id, row.status as RequirementStatus] as const),
+            ).map((row) => [row.id, row.status as WorkItemStatus] as const),
         );
 
     /**
      * 批状态的**唯一算法**（2026-12-20 用户裁：按内容派生）。落库只有 open / closed，
-     * 展示态从「是不是已收 + 批内需求有没有 open」算出来。
+     * 展示态从「是不是已收 + 批内WorkItem有没有 open」算出来。
      *
      * 批 22 / u69：真正算法已搬到 protocol 的 `deriveBatchStatus`（多一个 flowDone 入参）。
      * store 不认识 flows 配置（在装配层），所以这里 flowDone 恒传 true；
@@ -544,19 +544,19 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
      */
     const deriveBatchStatus = (
         closedAt: number | null,
-        requirements: readonly string[],
-        statusOf: ReadonlyMap<string, RequirementStatus>,
+        workItems: readonly string[],
+        statusOf: ReadonlyMap<string, WorkItemStatus>,
     ): BatchStatus => {
-        const present = requirements.filter((id) => statusOf.has(id));
+        const present = workItems.filter((id) => statusOf.has(id));
         return deriveBatchStatusOf({
             closed: closedAt !== null,
-            requirementStatuses: present.map((id) => statusOf.get(id) ?? 'open'),
+            workItemStatuses: present.map((id) => statusOf.get(id) ?? 'open'),
             flowDone: true,
         });
     };
 
-    const readBatchRow = (row: Record<string, unknown>, statusOf: ReadonlyMap<string, RequirementStatus>): BatchRecord => {
-        const requirements = parseBatchRequirements(row['requirements']);
+    const readBatchRow = (row: Record<string, unknown>, statusOf: ReadonlyMap<string, WorkItemStatus>): BatchRecord => {
+        const workItems = parseBatchWorkItems(row['work_items']);
         const closedAt = row['closed_at'] === null || row['closed_at'] === undefined ? null : Number(row['closed_at']);
         const rawReason = row['closed_reason'];
         const closedReason: BatchCloseReason | null =
@@ -567,12 +567,12 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             id: String(row['id']),
             title: String(row['title'] ?? ''),
             flow: parseBatchFlowState(row['flow']),
-            requirements,
+            workItems,
             plan: String(row['plan'] ?? ''),
-            todos: parseRequirementTodos(row['todos']),
+            todos: parseWorkItemTodos(row['todos']),
             git: parseBatchGit(row['git']),
             notes: readBatchNotes(row['notes']),
-            status: deriveBatchStatus(closedAt, requirements, statusOf),
+            status: deriveBatchStatus(closedAt, workItems, statusOf),
             createdAt,
             updatedAt: Number(row['updated_at'] ?? createdAt),
             closedAt,
@@ -584,7 +584,7 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         const row = db.prepare('SELECT * FROM work_batches WHERE task_id = ? AND id = ?').get(taskId, batchId) as
             | Record<string, unknown>
             | undefined;
-        return row === undefined ? undefined : readBatchRow(row, requirementStatusMap(taskId));
+        return row === undefined ? undefined : readBatchRow(row, workItemStatusMap(taskId));
     };
 
     /** 批号（`1` / `2`…）：按任务递增，已关的号不回收（和 `#号` 同一个道理） */
@@ -599,17 +599,17 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
     };
 
     /**
-     * `requirements` 清洗：去空白 / 去重（保首次出现的顺序）/ 每一条都必须是这个任务里存在的 requirement。
+     * `workItems` 清洗：去空白 / 去重（保首次出现的顺序）/ 每一条都必须是这个任务里存在的 workitem。
      *
      * 为何在这里校验而不是只在 RPC：开批的入口有好几条（工具 / RPC / 测试脚本），
      * 只挡一条就是只挡了 UI 那条。
      */
-    const normalizeRequirements = (taskId: string, ids: readonly string[]): string[] => {
+    const normalizeWorkItems = (taskId: string, ids: readonly string[]): string[] => {
         const out: string[] = [];
         for (const raw of ids) {
             const id = raw.trim();
             if (id === '' || out.includes(id)) continue;
-            if (readRequirement(taskId, id) === undefined) throw new Error(`批次里引用了不存在的需求：${id}`);
+            if (readWorkItem(taskId, id) === undefined) throw new Error(`批次里引用了不存在的WorkItem：${id}`);
             out.push(id);
         }
         return out;
@@ -622,10 +622,10 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         }
         const now = Date.now();
         const id = previous?.id ?? allocateBatchId(input.taskId);
-        const requirements =
-            input.requirements === undefined
-                ? previous?.requirements ?? []
-                : normalizeRequirements(input.taskId, input.requirements);
+        const workItems =
+            input.workItems === undefined
+                ? previous?.workItems ?? []
+                : normalizeWorkItems(input.taskId, input.workItems);
         // 落库只记 closed_at（null = 开着）；展示态在读出时派生。改 closedAt = 收 / 恢复。
         const closedAt = input.closedAt !== undefined ? input.closedAt : previous?.closedAt ?? null;
         // 收批原因：开着（closedAt=null）不记；恢复时不删原因（保持与 closedAt 同进同退）
@@ -637,28 +637,28 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             id,
             title: input.title ?? previous?.title ?? '',
             flow,
-            requirements,
+            workItems,
             plan: input.plan ?? previous?.plan ?? '',
             todos: input.todos ?? previous?.todos ?? [],
             git: input.git === undefined ? previous?.git ?? [] : normalizeBatchGit(input.git),
             notes: input.notes ?? previous?.notes ?? [],
-            status: deriveBatchStatus(closedAt, requirements, requirementStatusMap(input.taskId)),
+            status: deriveBatchStatus(closedAt, workItems, workItemStatusMap(input.taskId)),
             createdAt: previous?.createdAt ?? input.createdAt ?? now,
             updatedAt: now,
             closedAt,
             closedReason,
         };
         db.prepare(
-            'INSERT INTO work_batches (task_id, id, title, flow, requirements, plan, todos, git, notes, status, created_at, closed_at, closed_reason, updated_at) ' +
+            'INSERT INTO work_batches (task_id, id, title, flow, work_items, plan, todos, git, notes, status, created_at, closed_at, closed_reason, updated_at) ' +
                 'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
-                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, flow=?, requirements=?, plan=?, todos=?, ' +
+                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, flow=?, work_items=?, plan=?, todos=?, ' +
                 'git=?, notes=?, status=?, closed_at=?, closed_reason=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
             record.title,
             record.flow === null ? null : JSON.stringify(record.flow),
-            JSON.stringify(record.requirements),
+            JSON.stringify(record.workItems),
             record.plan,
             JSON.stringify(record.todos),
             JSON.stringify(record.git),
@@ -670,7 +670,7 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             record.updatedAt,
             record.title,
             record.flow === null ? null : JSON.stringify(record.flow),
-            JSON.stringify(record.requirements),
+            JSON.stringify(record.workItems),
             record.plan,
             JSON.stringify(record.todos),
             JSON.stringify(record.git),
@@ -694,18 +694,18 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
 
     /**
      * 验收收批（2026-12-16 用户裁：**人只对整批点验收**）：
-     *   · 这道闸看的是**需求是否都被 bot 标成 `done`**（不再看 todo —— todo 是 bot 的内部记录）；
+     *   · 这道闸看的是**WorkItem是否都被 bot 标成 `done`**（不再看 todo —— todo 是 bot 的内部记录）；
      *   · 没收掉的修改要求仍挡收批（人的修改要求没闭环）；
      *   · 通过后把 `done` 的条目全部 `closed`、这批 `closed`。
      */
-    const acceptBatchRequirements = (
+    const acceptBatchWorkItems = (
         taskId: string,
         batchId: string | undefined,
         flow?: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
     ): { batch: BatchRecord; closed: string[] } => {
         const batch = batchOrThrow(taskId, batchId);
         if (batch.status === 'closed') throw new Error(`批 ${batch.id} 已经收过了`);
-        // 任何未关闭的批都能直接验收（2026-12-17 用户）—— 只按需求是否全 done + 修改要求是否收掉两道闸判。
+        // 任何未关闭的批都能直接验收（2026-12-17 用户）—— 只按WorkItem是否全 done + 修改要求是否收掉两道闸判。
         const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
         if (pendingNotes.length > 0) {
             throw new Error(
@@ -713,14 +713,14 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
                     '——先按修改要求改完、人复查收掉，再收批',
             );
         }
-        const pendingRequirements = batch.requirements.filter((requirementId) => {
-            const requirement = readRequirement(taskId, requirementId);
-            return requirement !== undefined && requirement.status === 'open';
+        const pendingWorkItems = batch.workItems.filter((workItemId) => {
+            const workitem = readWorkItem(taskId, workItemId);
+            return workitem !== undefined && workitem.status === 'open';
         });
-        if (pendingRequirements.length > 0) {
-            const first = readRequirement(taskId, pendingRequirements[0]!);
+        if (pendingWorkItems.length > 0) {
+            const first = readWorkItem(taskId, pendingWorkItems[0]!);
             throw new Error(
-                `批 ${batch.id} 还有 ${String(pendingRequirements.length)} 条需求没标完成（「${(first?.requirement ?? '').trim().split('\n')[0]?.slice(0, 30) ?? ''}」）` +
+                `批 ${batch.id} 还有 ${String(pendingWorkItems.length)} 条WorkItem没标完成（「${(first?.workitem ?? '').trim().split('\n')[0]?.slice(0, 30) ?? ''}」）` +
                     '——bot 标完成（status: done）后，人才能验收',
             );
         }
@@ -731,11 +731,11 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             throw new Error(`批 ${batch.id} ${flowError}`);
         }
         const closed: string[] = [];
-        for (const requirementId of batch.requirements) {
-            const requirement = readRequirement(taskId, requirementId);
-            if (requirement === undefined || requirement.status === 'closed') continue;
-            writeRequirement({ ...requirement, status: 'closed' });
-            closed.push(requirementId);
+        for (const workItemId of batch.workItems) {
+            const workitem = readWorkItem(taskId, workItemId);
+            if (workitem === undefined || workitem.status === 'closed') continue;
+            writeWorkItem({ ...workitem, status: 'closed' });
+            closed.push(workItemId);
         }
         const next = writeBatch({ taskId, id: batch.id, closedAt: Date.now(), closedReason: 'accept' });
         return { batch: next, closed };
@@ -881,41 +881,41 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         });
     };
 
-    const dropBatchRequirementRow = (taskId: string, requirementId: string, batchId?: string): BatchRecord => {
+    const dropBatchWorkItemRow = (taskId: string, workItemId: string, batchId?: string): BatchRecord => {
         const batch = batchOrThrow(taskId, batchId);
-        if (!batch.requirements.includes(requirementId)) throw new Error(`${requirementId} 不在批 ${batch.id} 里`);
+        if (!batch.workItems.includes(workItemId)) throw new Error(`${workItemId} 不在批 ${batch.id} 里`);
         return writeBatch({
             taskId,
             id: batch.id,
-            requirements: batch.requirements.filter((id) => id !== requirementId),
+            workItems: batch.workItems.filter((id) => id !== workItemId),
         });
     };
 
 
-    const listRequirements = (taskId: string): RequirementRecord[] => {
-        const rows = db.prepare('SELECT * FROM work_requirements WHERE task_id = ? ORDER BY seq ASC').all(taskId) as Array<
+    const listWorkItems = (taskId: string): WorkItemRecord[] => {
+        const rows = db.prepare('SELECT * FROM work_items WHERE task_id = ? ORDER BY seq ASC').all(taskId) as Array<
             Record<string, unknown>
         >;
-        return rows.map(readRequirementRow);
+        return rows.map(readWorkItemRow);
     };
 
     const listBatches = (taskId: string): BatchRecord[] => {
         const rows = db.prepare('SELECT * FROM work_batches WHERE task_id = ? ORDER BY created_at ASC, rowid ASC').all(taskId) as Array<
             Record<string, unknown>
         >;
-        const statusOf = requirementStatusMap(taskId);
+        const statusOf = workItemStatusMap(taskId);
         return rows.map((row) => readBatchRow(row, statusOf));
     };
 
     return {
-        listRequirements,
+        listWorkItems,
         listBatches,
-        readRequirement,
-        writeRequirement,
-        dropRequirement,
+        readWorkItem,
+        writeWorkItem,
+        dropWorkItem,
         readBatch,
         writeBatch,
-        acceptBatch: acceptBatchRequirements,
+        acceptBatch: acceptBatchWorkItems,
         appendFlowEvent,
         listFlowEvents,
         moveBatchFlow,
@@ -923,7 +923,7 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         replyBatchNote: replyBatchNoteRow,
         resolveBatchNote: resolveBatchNoteRow,
         removeBatchNote: removeBatchNoteRow,
-        dropBatchRequirement: dropBatchRequirementRow,
+        dropBatchWorkItem: dropBatchWorkItemRow,
     };
 }
 
@@ -980,7 +980,7 @@ export interface TaskRecord {
     createdAt: number;
     /** 最后一次**内容变化**的时刻（启动时的重复保存不算） */
     updatedAt: number;
-    /** 工作流（批 24）：task 级统一；null = 普通需求态（默认工作态；有值 = 工作流态） */
+    /** 工作流（批 24）：task 级统一；null = 普通态（默认工作态；有值 = 工作流态） */
     flowId?: string | null;
     /** 审批挡覆写（批 24 v3）：null = 跟随全局默认；'auto' 自动挡（agent 自行决定）| 'human' 人参与 */
     approvalMode?: ApprovalMode | null;
@@ -996,7 +996,7 @@ export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt' | 
 };
 
 /**
- * requirement 的两种状态（2026-12-09 用户裁：「卡和任务同构，open/closed」）。
+ * workitem 的两种状态（2026-12-09 用户裁：「卡和任务同构，open/closed」）。
  *
  * 「在做」不是卡上的状态（2026-12-13）：工作范围是**当前批次**，批内 todo 的勾表达在做什么。
  * **没有 cancelled** —— 取消仍是真删（原因进 journal）。

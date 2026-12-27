@@ -1,10 +1,10 @@
 /** @vitest-environment happy-dom */
-// requirementRefChipClick.test.tsx —— u99：需求 chip 点击要聚焦左栏账本条目（发定位事件）。
+// workItemRefChipClick.test.tsx —— u99：WorkItem chip 点击要聚焦左栏账本条目（发定位事件）。
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { LOCATE_REQUIREMENT_EVENT } from '../src/requirementLocate';
+import { LOCATE_WORKITEM_EVENT } from '../src/workItemLocate';
 
 declare global {
     // eslint-disable-next-line no-var
@@ -14,9 +14,9 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const chat = { id: 'task-1', type: 'task', name: '任务' };
 const diy2Mock = {
-    requirements: {
+    workItems: {
         get: () =>
-            Promise.resolve({ need: { requirement: '需求正文', number: 89, status: 'open' } }),
+            Promise.resolve({ need: { workitem: 'WorkItem正文', number: 89, status: 'open' } }),
     },
     batches: { list: () => Promise.resolve({ batches: [] }) },
 };
@@ -30,7 +30,7 @@ vi.mock('../src/store', async () => {
     };
 });
 
-const { RequirementRefChip } = await import('../src/components/RequirementRefChip');
+const { WorkItemRefChip } = await import('../src/components/WorkItemRefChip');
 
 let container: HTMLDivElement;
 let root: Root;
@@ -46,10 +46,10 @@ afterEach(() => {
     container.remove();
 });
 
-describe('RequirementRefChip（u99）', () => {
-    it('点击 chip 发出定位需求事件（聚焦左栏账本并高亮）', async () => {
+describe('WorkItemRefChip（u99）', () => {
+    it('点击 chip 发出定位WorkItem事件（聚焦左栏账本并高亮）', async () => {
         act(() => {
-            root.render(<RequirementRefChip requirementId="u89" label="#B31-#R89" />);
+            root.render(<WorkItemRefChip workItemId="u89" label="#B31-#W89" />);
         });
         const chip = container.querySelector<HTMLElement>('[role="button"]');
         expect(chip).not.toBeNull();
@@ -57,11 +57,11 @@ describe('RequirementRefChip（u99）', () => {
         const listener = (event: Event): void => {
             seen.push((event as CustomEvent<string>).detail);
         };
-        window.addEventListener(LOCATE_REQUIREMENT_EVENT, listener);
+        window.addEventListener(LOCATE_WORKITEM_EVENT, listener);
         act(() => {
             chip?.click();
         });
-        window.removeEventListener(LOCATE_REQUIREMENT_EVENT, listener);
+        window.removeEventListener(LOCATE_WORKITEM_EVENT, listener);
         expect(seen).toEqual(['u89']);
     });
 });

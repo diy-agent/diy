@@ -1,6 +1,6 @@
 // tests/context-signal.test.ts —— 上下文变化来源（signal → causes）在房间层的接线（u15）。
 //
-// 背景（2026-12-27 用户裁）：UI 上的操作（验收 / 取消 / 删需求）要先显示为一个操作事件，
+// 背景（2026-12-27 用户裁）：UI 上的操作（验收 / 取消 / 删WorkItem）要先显示为一个操作事件，
 // 再作为 context 变化来源投递到 user message。这里钉**房间层**那半：
 // 操作方调用 `signalContext({ path, cause })` 之后，下一步的 updates 里对应单元带 `causes`。
 

@@ -16,7 +16,7 @@ export interface DelegationContext {
     contextPort: SubagentContextPort;
     /** 下层端口：把别名（parent / child）解析成真实 id */
     resolver: SubagentTargetResolver;
-    /** 组合根注入 `vars.task` 的扩展字段（parent / parentBatch / parentRequirement / children） */
+    /** 组合根注入 `vars.task` 的扩展字段（parent / parentBatch / parentWorkItem / children） */
     taskExtensions: (taskId: string) => Record<string, unknown> | undefined;
     /** 组合根用的同步别名解析（post_message 宿主）：from 是任务 id */
     resolveTargetOf: (fromTaskId: string, to: string) => string | undefined;
@@ -28,7 +28,7 @@ function childrenSummary(source: DelegationContextSource, parentTaskId: string):
     return rows.map((row) => ({
         taskId: row.childTaskId,
         batchId: row.childBatchId,
-        requirementId: row.parentRequirementId,
+        workItemId: row.parentWorkItemId,
         status: row.status,
         attempt: row.attempt,
     }));
@@ -58,7 +58,7 @@ export function createDelegationContext(source: DelegationContextSource): Delega
                 status: row.status,
             };
             if (row.parentBatchId !== null) out['parentBatch'] = row.parentBatchId;
-            if (row.parentRequirementId !== null) out['parentRequirement'] = row.parentRequirementId;
+            if (row.parentWorkItemId !== null) out['parentWorkItem'] = row.parentWorkItemId;
             const children = childrenSummary(source, row.childTaskId ?? input.child.id);
             if (children !== undefined && row.childTaskId !== null) out['children'] = children;
             return out;
@@ -75,12 +75,12 @@ export function createDelegationContext(source: DelegationContextSource): Delega
         if (row === undefined && children === undefined) return undefined;
         const out: Record<string, unknown> = {};
         if (row !== undefined) {
-            // `parent` 保持字符串（老读法兼容）—— 结构化信息另放 parentBatch / parentRequirement / delegationId
+            // `parent` 保持字符串（老读法兼容）—— 结构化信息另放 parentBatch / parentWorkItem / delegationId
             out['parent'] = row.parentTaskId;
             out['delegationId'] = row.id;
             out['attempt'] = row.attempt;
             if (row.parentBatchId !== null) out['parentBatch'] = row.parentBatchId;
-            if (row.parentRequirementId !== null) out['parentRequirement'] = row.parentRequirementId;
+            if (row.parentWorkItemId !== null) out['parentWorkItem'] = row.parentWorkItemId;
         }
         if (children !== undefined) out['children'] = children;
         return out;

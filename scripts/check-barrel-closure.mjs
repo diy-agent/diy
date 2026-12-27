@@ -2,7 +2,7 @@
 // scripts/check-barrel-closure.mjs —— 包的 `.` barrel 值 import 闭包不许含域包（T2 机检 2）
 //
 // 为什么要有（审计真事故）：`@diy-agent/chat-tools` 的 barrel（`index.ts`）静态 import
-// `./requirements` → 值 import `toolReminder`（`@diy-agent/entity-runtime`）→ 该包 `db.ts` 值 import
+// `./workItems` → 值 import `toolReminder`（`@diy-agent/entity-runtime`）→ 该包 `db.ts` 值 import
 // `node:sqlite`。结果：`await import('@diy-agent/chat-tools')` 把域 sqlite 拉进通用工具入口，
 // 第三方（quant / agent-demo）没法只拿一个工具而不拖整套域运行时。
 // tsc / oxlint 都看不出「经由哪个包拉进来的」，只有遍历 import 图才行。

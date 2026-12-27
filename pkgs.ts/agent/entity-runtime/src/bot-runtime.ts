@@ -98,7 +98,7 @@ import {
     toolsFingerprintOf,
     type Compactor,
 } from '@diy-agent/agent';
-import { ASK_DRAFT_PREFIX, type BatchRecord, type CoreStore, type JournalEntry, type RequirementRecord } from './db';
+import { ASK_DRAFT_PREFIX, type BatchRecord, type CoreStore, type JournalEntry, type WorkItemRecord } from './db';
 import type { AsyncCoreStore, AsyncStore } from './async-store';
 import { sourceOf } from '@diy-agent/agent';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf, modelHome, parseModelKey } from '@diy-agent/model-runtime';
@@ -118,7 +118,7 @@ import {
     toolReminder,
     type RemindMode,
     type RemindState,
-} from './requirements-remind';
+} from './workItems-remind';
 import type {
     AdoptImage,
     ChatToolsOptions,
@@ -126,7 +126,7 @@ import type {
     RunCodeHost,
 } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
-import { type RequirementsContextSource } from '@diy-agent/work';
+import { type WorkItemsContextSource } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
@@ -254,7 +254,7 @@ export interface BotRuntimeDeps {
      */
     buildTools?: (options: ChatToolsOptions) => ToolSet;
     /**
-     * 全量 store：**只给工具装配**（artifacts / requirements 那些工具确实要读写域表）。
+     * 全量 store：**只给工具装配**（artifacts / workItems 那些工具确实要读写域表）。
      * 核心逻辑（会话 / 对话循环 / 投递）禁止用这个 —— 它存在的意义就是把这个
      * 「核心要做域的事」的事实收在一处，将来工具变插件时删的就是它。
      */
@@ -428,7 +428,7 @@ export const A2UI_HINT_BODY =
  *
  * `read` / `write` / `edit` / `bash` / `journal` / `ask` / `job` / `run_code` / `read_image`
  * 的 description 已经在 wire 的 `tools` 字段里（u31 把触发句前置到那里）——这里只留：
- * `requirements` 提醒（A 档）、`a2ui` 输出协议、`jobs` 的取舍判据、没有视觉模型时的动态告知。
+ * `workItems` 提醒（A 档）、`a2ui` 输出协议、`jobs` 的取舍判据、没有视觉模型时的动态告知。
  * 2026-12-17 用户指：tools 描述两层重复——以前这里还摆了 files / journal / ask /
  * run_code / 有视觉模型时的 vision，全是工具描述的同义重复。
  */
@@ -441,10 +441,10 @@ export function chatToolsHint(input: {
     a2uiMode?: A2uiMode;
 }): Record<string, string> {
     const out: Record<string, string> = {};
-    // 任务房间才有账本树。三处提醒的开关在 `requirements-remind.ts`（实验用 `DIY2_REQUIREMENTS_REMIND`
-    // 或 `<home>/requirements-remind.txt` 换档）：这里只放 A 档（常驻提示词）那一段。
-    const requirementHint = input.chatType === 'task' ? promptReminder(input.remindMode).trim() : '';
-    if (requirementHint !== '') out['requirements'] = requirementHint;
+    // 任务房间才有账本树。三处提醒的开关在 `workItems-remind.ts`（实验用 `DIY2_WORKITEMS_REMIND`
+    // 或 `<home>/workItems-remind.txt` 换档）：这里只放 A 档（常驻提示词）那一段。
+    const workItemHint = input.chatType === 'task' ? promptReminder(input.remindMode).trim() : '';
+    if (workItemHint !== '') out['workItems'] = workItemHint;
     if (input.jobsEnabled) out['jobs'] = JOB_HINT_BODY;
     if (!input.visionAvailable) {
         out['vision'] =
@@ -997,7 +997,7 @@ export class BotRuntime {
          */
         mentions?: readonly ChatMentionRef[];
         /**
-         * 统一引用（u93）：`refTokensOf` 解析出的结构化引用（task/project/global/requirement/batch/skill/gh/path）——
+         * 统一引用（u93）：`refTokensOf` 解析出的结构化引用（task/project/global/workitem/batch/skill/gh/path）——
          * 存进 `item.data.refs`，并进模型 user 信封的 `chat[].refs`。
          */
         refs?: readonly ChatRef[];
@@ -1104,7 +1104,7 @@ export class BotRuntime {
             ...(input.origin === undefined ? {} : { origin: input.origin }),
             // 机器事件跟着 item 走（2026-12-09）：读端将来要能从 items 重建 room_entries，
             // 而 `notify` 原先只落在条目上 —— 缺了它，账本/日志这类事件会被当成「人说的话」
-            // 进 `chat:` 段，模型会把「账本新增了一条需求」读成「用户叫我加一条需求」。
+            // 进 `chat:` 段，模型会把「账本新增了一条WorkItem」读成「用户叫我加一条WorkItem」。
             ...(input.notify === undefined ? {} : { notify: input.notify }),
         };
         const saved = await this.deps.store.appendItem(this.id, item);
@@ -1172,7 +1172,7 @@ export class BotRuntime {
             participants
                 .filter((bot) => recipientIds.has(bot.id))
                 .map(async (bot) => {
-                    // 盖章：这一轮是这个成员被**这条消息**叫醒的（requirement_upsert 靠它记来源）
+                    // 盖章：这一轮是这个成员被**这条消息**叫醒的（workitem_upsert 靠它记来源）
                     this.turnSources.set(bot.id, saved.id);
                     try {
                         await (await this.sessionOf(bot)).post({
@@ -1222,7 +1222,7 @@ export class BotRuntime {
      *
      * 与 `say` 的区别只有两件，都很关键：
      *   · `quiet: true` —— 进所有人的上下文（ingest），但**不叫醒任何人**。
-     *     事件通常发生在某个 bot 自己那一轮里（它调 `requirement_upsert` / `journal` 写下的），
+     *     事件通常发生在某个 bot 自己那一轮里（它调 `workitem_upsert` / `journal` 写下的），
      *     要是走普通投递，等于它自己把自己叫醒再来一轮，直接把这一轮搅乱。
      *   · `kind: 'system'` —— 界面按系统消息卡片显示，人一眼看出「这是环境变化，不是谁在说话」。
      *
@@ -1238,8 +1238,8 @@ export class BotRuntime {
             quiet: true,
             /*
              * 交给模型的形态是 **notify**（a4）：它是环境变化，不是谁在跟它说话。
-             * 以前它作为一条 user 人话进上下文，模型分不清「账本新增了一条需求」和
-             * 「用户叫我加一条需求」—— 后者是要开工的活，前者只是背景。
+             * 以前它作为一条 user 人话进上下文，模型分不清「账本新增了一条WorkItem」和
+             * 「用户叫我加一条WorkItem」—— 后者是要开工的活，前者只是背景。
              */
             notify: { kind: input.kind ?? 'event', text: input.text },
         });
@@ -2292,17 +2292,17 @@ export class BotRuntime {
                           await this.deps.store.appendJournal(this.id, input);
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
-                      // 但那条路只认「当时有 doing 的需求」，用户要改链接/改归属时得走这里。
+                      // 但那条路只认「当时有 doing 的WorkItem」，用户要改链接/改归属时得走这里。
                       artifacts: { store: this.deps.domainStore, chatId: this.id },
-                      // requirement 是 task 私有的：非任务房间不给这套工具（它们没有图，也没有 #号可挂）
+                      // workitem 是 task 私有的：非任务房间不给这套工具（它们没有图，也没有 #号可挂）
                       ...(this.deps.spec.type === 'task'
                           ? {
-                                requirements: {
+                                workItems: {
                                     store: this.deps.domainStore,
                                     taskId: this.id,
                                     // C 档提醒文案由宿主算好注入（work-tools 不再值导入 toolReminder，见 tool-host.ts 注释）
                                     toolReminder: toolReminder(this.remindMode),
-                                    // 「这条需求来自哪句话」：由宿主按**本轮触发消息**盖章
+                                    // 「这条WorkItem来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
                                     // 工作形式 + 工作流目录（batch 阶段动作 / 摘要里的 flow 进度）：装配方注入
                                     ...(this.deps.catalog === undefined ? {} : { catalog: this.deps.catalog }),
@@ -2310,10 +2310,10 @@ export class BotRuntime {
                                     approvalMode: () => this.approvalModeCache,
                                     /*
                                      * 账本变了**不再投递进会话窗口**（2026-12-10 用户裁，##236）：
-                                     * 以前每次 `requirement_upsert` / `requirement_upsert` 都发一条「账本新增：…」的
+                                     * 以前每次 `workitem_upsert` / `workitem_upsert` 都发一条「账本新增：…」的
                                      * notify 卡片，时间线被这些卡片刷满、下一轮上下文里也都是它们。
                                      *
-                                     * 账本自己的事实没变：`task.requirement.*` 事件照记（`tools/requirements.ts` 的
+                                     * 账本自己的事实没变：`task.workitem.*` 事件照记（`tools/workItems.ts` 的
                                      * `emit`），账本页读它；工具的返回结果仍然告诉模型改了什么；
                                      * 模型下一轮的 system 里也有全量树。所以「投递」这一层是纯多余。
                                      */
@@ -2356,7 +2356,7 @@ export class BotRuntime {
     }
 
     /**
-     * 提醒档位（`requirements-remind.ts`）：开房时读一次（环境变量 → `<home>/requirements-remind.txt`）。
+     * 提醒档位（`workItems-remind.ts`）：开房时读一次（环境变量 → `<home>/workItems-remind.txt`）。
      * 实验要在同一个实例上连跑几档，所以按**房间**读而不是进程启动时读死。
      */
     private get remindMode(): RemindMode {
@@ -2372,7 +2372,7 @@ export class BotRuntime {
     /**
      * 每个成员**这一轮**是被哪条消息叫醒的（`entity_items.id`）。
      *
-     * 用途：`requirement_upsert` 落条目时自动盖「来源」（模型看不到 message id，让它填只会编错）。
+     * 用途：`workitem_upsert` 落条目时自动盖「来源」（模型看不到 message id，让它填只会编错）。
      * 为什么按成员分表而不是一个字段：多个 bot 可以同时被不同消息叫醒，一个字段会互相覆盖。
      */
     private readonly turnSources = new Map<string, string>();
@@ -2383,8 +2383,8 @@ export class BotRuntime {
      * 「有人发言」用 items 里最后一条 human 的时间比，而不是维护一个额外的水位 ——
      * 水位要在写路径上记得更新（多一个会忘的地方），而时间比较是幂等的。
      */
-    private requirementsRemindStateOf(
-        requirements: readonly RequirementRecord[],
+    private workItemsRemindStateOf(
+        workItems: readonly WorkItemRecord[],
         batches: readonly BatchRecord[],
         lastHuman: number,
         catalog?: FlowCatalog,
@@ -2395,25 +2395,25 @@ export class BotRuntime {
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
         // 房间 / 31082 条）。点查走 `items_chat_role` 覆盖索引，19 个房间合计 0.8ms。
         const unfinished = batches.filter((batch) => batch.status !== 'closed');
-        if (requirements.length === 0 && unfinished.length === 0) {
+        if (workItems.length === 0 && unfinished.length === 0) {
             return { empty: true, humanSince: true, waiting: [], inProgress: [], openCount: 0 };
         }
         // 2026-12-20 用户裁：状态按内容派生（可多条同时待验收 / 同时进行中）
         const waiting = unfinished.filter((batch) => batch.status === 'awaiting_accept').map((batch) => batch.id);
         const inProgress = unfinished.filter((batch) => batch.status === 'in_progress').map((batch) => batch.id);
-        const statusOf = new Map(requirements.map((requirement) => [requirement.id, requirement.status] as const));
+        const statusOf = new Map(workItems.map((workitem) => [workitem.id, workitem.status] as const));
         const openCount = unfinished
             .filter((batch) => batch.status === 'in_progress')
-            .reduce((count, batch) => count + batch.requirements.filter((id) => statusOf.get(id) === 'open').length, 0);
-        const lastRequirementAt = requirements.reduce(
-            (max, requirement) => (requirement.updatedAt > max ? requirement.updatedAt : max),
+            .reduce((count, batch) => count + batch.workItems.filter((id) => statusOf.get(id) === 'open').length, 0);
+        const lastWorkItemAt = workItems.reduce(
+            (max, workitem) => (workitem.updatedAt > max ? workitem.updatedAt : max),
             0,
         );
         // 批 22 / u74·u76：flow 还没走完的批点名当前步（只算进行中的批；未开始 / 待验收不催）
         const flowPending = flowPendingOf(batches, catalog, taskFlowId);
         return {
             empty: false,
-            humanSince: lastHuman > lastRequirementAt,
+            humanSince: lastHuman > lastWorkItemAt,
             waiting,
             inProgress,
             openCount,
@@ -2437,7 +2437,7 @@ export class BotRuntime {
         });
         // 2026-12-26（第二轮实验 F1）：委派子任务不注入「先看账本再回答 / 每轮从账本里挑活」的 A 档提示
         // （子默认无批无流；子要自己建账本由它决定，不主动推）。
-        if (this.isDelegatedChild()) delete out['requirements'];
+        if (this.isDelegatedChild()) delete out['workItems'];
         out['mounts'] =
             '可挂载上下文资源：要把现成的资源（如 `skill:<名>`）挂进上下文时，先 `mount_list` 看可挂什么（**别猜 id**），' +
             '再用 `mount` / `unmount`；挂上的项进 `vars.mounts` 随下一步增量投递，不要自己拼路径读文件。';
@@ -2511,25 +2511,25 @@ export class BotRuntime {
     }
 
     /**
-     * 当前任务的需求账本树。工具与上下文走**同一个入口**：
+     * 当前任务的WorkItem账本树。工具与上下文走**同一个入口**：
      * 不然「agent 改完看到的」与「注入 system 的」会各算一份，迟早不一致。
      */
     /**
-     * 上下文 `batches` + `requirements` 两节的事实源（2026-12-16 u21）：未完成批次 map + 条数汇总。
+     * 上下文 `batches` + `workItems` 两节的事实源（2026-12-16 u21）：未完成批次 map + 条数汇总。
      * 工具与上下文走同一个入口（不另算一份）。
      */
-    private requirementsContextCache: RequirementsContextSource = { requirements: [], batches: [] };
+    private workItemsContextCache: WorkItemsContextSource = { workItems: [], batches: [] };
     /** 当前任务的 flowId（批 24，task 级统一）：每次刷新上下文时从 task 读，工具 host 现读它 */
     private taskFlowIdCache: string | null = null;
     /** 当前任务生效的审批挡（任务覆写 → 全局默认；批 24 v3）：每次刷新上下文时算，工具 host 现读它 */
     private approvalModeCache: ApprovalMode = 'auto';
     /** 上下文 provider 是同步的（ContextSession 同步门面）：库读在每次 step / open / preview 前预取 */
     private journalContextCache: readonly JournalEntry[] = [];
-    private requirementsHintCache: string | undefined;
+    private workItemsHintCache: string | undefined;
     private async refreshContextData(): Promise<void> {
         this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
         if (this.deps.spec.type !== 'task') return;
-        const requirements = await this.deps.store.listRequirements(this.id);
+        const workItems = await this.deps.store.listWorkItems(this.id);
         const rawBatches = await this.deps.store.listBatches(this.id);
         const lastHuman = await this.deps.store.lastHumanChatAt(this.id);
         const catalog = this.deps.catalog?.();
@@ -2543,25 +2543,25 @@ export class BotRuntime {
             const status = statusWithFlow(batch.status, batchFlowView(catalog, taskFlowId, batch.flow));
             return status === batch.status ? batch : { ...batch, status };
         });
-        this.requirementsContextCache = {
-            requirements,
+        this.workItemsContextCache = {
+            workItems,
             batches,
             ...(catalog === undefined ? {} : { catalog }),
             taskFlowId,
             approvalMode: this.approvalModeCache,
             flowEvents,
         };
-        const remindState = this.requirementsRemindStateOf(
-            requirements,
+        const remindState = this.workItemsRemindStateOf(
+            workItems,
             batches,
             lastHuman,
             catalog,
             taskFlowId,
             this.approvalModeCache,
         );
-        // 2026-12-26（第二轮实验 F1）：委派子任务默认无批无流 —— 账本空着时不再催它自建需求账本
+        // 2026-12-26（第二轮实验 F1）：委派子任务默认无批无流 —— 账本空着时不再催它自建WorkItem账本
         // （子要自己建账本/流也行，是它的决定；只是不主动推）。有账本了就照常给提醒。
-        this.requirementsHintCache =
+        this.workItemsHintCache =
             this.isDelegatedChild() && remindState.empty ? undefined : envelopeHint(this.remindMode, remindState);
     }
 
@@ -2571,8 +2571,8 @@ export class BotRuntime {
         return ext !== undefined && typeof ext['delegationId'] === 'string';
     }
 
-    private requirementsContextSource(): RequirementsContextSource {
-        return this.requirementsContextCache;
+    private workItemsContextSource(): WorkItemsContextSource {
+        return this.workItemsContextCache;
     }
 
     /**
@@ -2631,9 +2631,9 @@ export class BotRuntime {
             journal: () => this.journalContextCache,
             ...(this.deps.spec.type === 'task'
                 ? {
-                      requirements: () => this.requirementsContextSource(),
-                      // B 档：账本空 / 上一轮有人发言时，在 requirements 节挂一行提醒
-                      requirementsHint: () => this.requirementsHintCache,
+                      workItems: () => this.workItemsContextSource(),
+                      // B 档：账本空 / 上一轮有人发言时，在 workItems 节挂一行提醒
+                      workItemsHint: () => this.workItemsHintCache,
                   }
                 : {}),
             members: () => {
