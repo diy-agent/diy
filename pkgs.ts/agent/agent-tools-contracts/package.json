@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/agent-tools-contracts",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "private": true,
     "description": "房间工具集的通用宿主契约（纯类型/接口，不放运行时代码）：工具包（chat-tools）与装配方（entity-runtime / apps）之间的中立依赖。域端口（WorkItemHost / BotsHost 等）仍留域侧",
     "files": [

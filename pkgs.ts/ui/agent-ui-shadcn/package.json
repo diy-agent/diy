@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/agent-ui-shadcn",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "private": true,
     "description": "agent-ui 的 shadcn 皮肤：用 @diy-agent/ui-shadcn 铺 AgentChat 的槽位（气泡 / composer）。可选包，别的 app 可不用",
     "type": "module",

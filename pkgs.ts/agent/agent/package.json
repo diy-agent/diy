@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/agent",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "private": true,
     "description": "最小 agent 组核心：对话循环 / 会话日志 / 上下文 / 压缩 / 投影（不依赖域与工具实现）",
     "type": "module",
