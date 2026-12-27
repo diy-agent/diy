@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/agent-protocol",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "private": true,
     "description": "agent 轻量化组件的 wire 契约：纯类型（命令 / 事件 / 快照 / 条目）+ 版本号 + NDJSON 编解码。禁止 React / node / 域概念",
     "type": "module",

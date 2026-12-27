@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/agent-runtime",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "private": true,
     "description": "agent 轻量化组件的服务端 api：createAgentRuntime + handler（HTTP/NDJSON）+ AgentAdapter（Observable）/ AgentStore + createSafeAgent。不依赖 React / apps / diy 域",
     "type": "module",

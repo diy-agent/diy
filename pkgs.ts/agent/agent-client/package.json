@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/agent-client",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "private": true,
     "description": "agent 轻量化组件的传输 api：AgentClient 接口 + HTTP/NDJSON 缺省实现 + 内存 mock。不依赖 node 内置模块 / React",
     "type": "module",
