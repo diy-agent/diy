@@ -62,30 +62,28 @@ function wireOf(system: string, messages: readonly unknown[]): WireStep {
 describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
     it('首布局：内容落在该策略的位置上（不丢内容）', () => {
         const { ctx, open } = openFor(strategy);
-        const all = `${open.system}\n${open.initialUser ?? ''}`;
+        const all = `${open.system}
+${open.initialUser ?? ''}`;
         const allKeys = topKeysOf(all);
-        expect(allKeys.has('help')).toBe(true);
-        expect(allKeys.has('vars')).toBe(true);
+        expect(allKeys.has('task')).toBe(true);
+        expect(allKeys.has('self')).toBe(true);
         expect(all).toContain('标题样例甲');
         if (strategy === 'envelope-in-system') {
-            const keys = topKeysOf(open.system);
-            expect(keys.has('help')).toBe(true);
-            expect(keys.has('vars')).toBe(true);
+            const sys = JSON.parse(open.system) as Record<string, { help?: unknown; vars?: unknown }>;
+            expect(sys.task?.help).toBeDefined();
+            expect(sys.task?.vars).toEqual({ state: 'open', title: '标题样例甲' });
             expect(open.initialUser).toBeNull();
         } else if (strategy === 'help-in-system') {
-            // system 只拿到 help 段（变量树的值不在 system 里）；变量树全量在首条 user
-            expect(topKeysOf(open.system).has('help')).toBe(true);
-            expect(topKeysOf(open.system).has('vars')).toBe(false);
+            // system 只拿到各单元的 help（不含值）；值全量在首条 user
             expect(open.system).not.toContain('标题样例甲');
-            const userKeys = topKeysOf(open.initialUser ?? '');
-            expect(userKeys.has('vars')).toBe(true);
-            expect(userKeys.has('help')).toBe(false);
-            expect(open.initialUser).toContain('标题样例甲');
+            const user = JSON.parse(open.initialUser ?? '{}') as Record<string, { help?: unknown; vars?: unknown }>;
+            expect(user.task?.vars).toEqual({ state: 'open', title: '标题样例甲' });
+            expect(user.task?.help).toBeUndefined();
         } else {
             expect(open.system).toBe('');
-            const userKeys = topKeysOf(open.initialUser ?? '');
-            expect(userKeys.has('help')).toBe(true);
-            expect(userKeys.has('vars')).toBe(true);
+            const user = JSON.parse(open.initialUser ?? '{}') as Record<string, { help?: unknown; vars?: unknown }>;
+            expect(user.task?.help).toBeDefined();
+            expect(user.task?.vars).toEqual({ state: 'open', title: '标题样例甲' });
         }
         expect(ctx.presentation).toBe(strategy);
     });
@@ -100,7 +98,7 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
 
         state.task.state = 'closed';
         const delta = ctx.step();
-        expect(delta.delta?.paths).toEqual(['task.state']);
+        expect(delta.delta?.paths).toEqual(['task']);
         expect(delta.user).toContain('closed');
         expect(delta.user).not.toContain('标题样例甲');
         ctx.commit();
@@ -156,7 +154,7 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
         expect(reopened.system).toBe(opened.system);
         expect(reopened.initialUser).toBe(opened.initialUser);
         const delta = resumed.step();
-        expect(delta.delta?.paths).toEqual(['task.state']);
+        expect(delta.delta?.paths).toEqual(['task']);
         expect(delta.user).toContain('closed');
         resumed.commit();
         expect(resumed.system).toBe(opened.system);
@@ -190,9 +188,8 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
         });
         const reopened = switched.open();
         expect(reopened.system).not.toBe(opened.system);
-        // help-in-system：system 里只有 help（没有变量树的值）；变量树在 initialUser
+        // help-in-system：system 里只有各单元的 help（没有值）；值在 initialUser
         expect(reopened.system).not.toContain('标题样例甲');
-        expect(topKeysOf(reopened.initialUser ?? '').has('vars')).toBe(true);
         expect(reopened.initialUser).toContain('标题样例甲');
     });
 

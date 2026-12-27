@@ -134,7 +134,7 @@ describe('a1：每条 user 消息都是合法 JSON 信封，键序固定', () =>
     it('updates 与 chat 同时存在时，键序是 updates → notify → chat', async () => {
         // 增量（updates）由 ContextSession 单独产；这里直接钉它们的拼装顺序口径
         const out = userEnvelope({
-            updates: { task: { changes: [{ path: ['body'], set: '新版正文' }] } },
+            updates: { task: { changes: [{ path: ['vars', 'body'], set: '新版正文' }] } },
             notify: [{ kind: 'job-done', run: 'r-1', state: 'exited' }],
             chat: [{ from: 'human:我', text: '说一句' }],
         });
@@ -332,7 +332,7 @@ describe('a2：改一条能被 provider 投影出来的值，下一个 step 的�
         expect(delta).toBeDefined();
         const parsed = asEnvelope(delta!) as { updates?: Record<string, unknown> };
         expect(parsed.updates?.['task']).toEqual({
-            changes: [{ path: ['module'], set: '第二版模块' }],
+            changes: [{ path: ['vars', 'module'], set: '第二版模块' }],
         });
         // 新值就位，旧值不再以「当前值」的形态出现（同一段里不该同时有两个模块）
         expect(delta).not.toContain('第一版模块');

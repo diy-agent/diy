@@ -31,14 +31,18 @@ export interface ContextProvider {
     /** 树里的根键（与 `AssembleGlobalsSchema` 的顶层键一一对应） */
     readonly key: string;
     /**
-     * 本节的**结构说明**（进信封的 `help:` 段，给模型看的「这节里有什么」）。
+     * 本节的**结构说明**（跟着本节的值一起走：`{ <key>: { help, vars } }`）——
+     * 给模型看的「这节里有什么」。
      *
      * 形状就是 `SchemaDoc`（`{ desc, type, 子字段… }`）—— **中性结构**，
      * 谁生成都行：zod 派生 / 手写 / 从样例推。机制层不关心它从哪来。
      *
-     * 缺省 = 这节不进 help（模型看不到它的结构，等于黑盒变量）。
+     * 可以是函数（每步现算）——help 怎么变是 provider 自己的事（2026-12-27 用户裁）；
+     * 但只要变，它会进 system 的变量化内容（`updates.help`），不会重写 system。
+     *
+     * 缺省 = 本节不出 help 键（模型看不到它的结构，等于黑盒变量）。
      */
-    readonly help?: SchemaDoc;
+    readonly help?: SchemaDoc | (() => SchemaDoc | undefined);
     /** 交当前值；`undefined` / `null` 都表示「本节缺席」（信封渲染时整段不出现） */
     provide(): unknown;
 }
@@ -94,7 +98,8 @@ export function assembleFromProviders<T extends z.ZodObject<z.ZodRawShape>>(
 export function helpsOf(providers: readonly ContextProvider[]): Record<string, SchemaDoc> {
     const helps: Record<string, SchemaDoc> = {};
     for (const provider of providers) {
-        if (provider.help !== undefined) helps[provider.key] = provider.help;
+        const declared = typeof provider.help === 'function' ? provider.help() : provider.help;
+        if (declared !== undefined) helps[provider.key] = declared;
     }
     return helps;
 }

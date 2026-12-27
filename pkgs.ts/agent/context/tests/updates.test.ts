@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createContextSession } from '../src/session';
 import { DEFAULT_PRESENTATION_STRATEGY } from '../src/presentation';
 import { diffValues, unifiedDiffLines, deepEqual, type UpdateChange } from '../src/updates';
+import { mechanismHelp } from '../src/envelope';
 
 /** 最小契约：journal（entries 数组）+ task + longText 长文本单元 */
 const schema = z.object({
@@ -57,12 +58,12 @@ describe('updates 段（u37：context 通用 deep diff）', () => {
 
         state.state = 'closed';
         const step = ctx.step();
-        expect(step.delta?.paths).toEqual(['task.state']);
+        expect(step.delta?.paths).toEqual(['task']);
         expect(step.delta?.updates).toEqual({
-            task: { changes: [{ path: ['state'], set: 'closed' }] },
+            task: { changes: [{ path: ['vars', 'state'], set: 'closed' }] },
         });
         expect(JSON.parse(step.user)).toEqual(step.delta?.updates ? { updates: step.delta.updates } : {});
-        expect(step.user).not.toContain('"vars"');
+        expect(step.user).not.toContain('"vars":');
         expect(step.user).not.toContain('open');
     });
 
@@ -76,7 +77,7 @@ describe('updates 段（u37：context 通用 deep diff）', () => {
         state.entries = [...state.entries, entry];
         const step = ctx.step();
         expect(step.delta?.updates).toEqual({
-            journal: { changes: [{ path: ['entries', 1], set: entry }] },
+            journal: { changes: [{ path: ['vars', 'entries', 1], set: entry }] },
         });
         expect(step.user).not.toContain('第一条');
         expect(step.user).toContain('新结论');
@@ -93,7 +94,7 @@ describe('updates 段（u37：context 通用 deep diff）', () => {
         delete state.module;
         state.entries = [state.entries[0]!];
         const step = ctx.step();
-        expect(step.delta?.updates.task).toEqual({ changes: [{ path: ['module'], delete: true }] });
+        expect(step.delta?.updates.task).toEqual({ changes: [{ path: ['vars', 'module'], delete: true }] });
         ctx.commit();
     });
 
@@ -106,7 +107,8 @@ describe('updates 段（u37：context 通用 deep diff）', () => {
         // journal 消失（entries=[] → provider 返回 undefined）
         state.entries = [];
         const step = ctx.step();
-        expect(step.delta?.updates.journal).toEqual({ changes: [{ path: [], delete: true }] });
+        // 值缺席但 schema 派生着该节的 help ⇒ 节点还在（只剩 help），所以删的是它的 vars 子键
+        expect(step.delta?.updates.journal).toEqual({ changes: [{ path: ['vars'], delete: true }] });
         expect(step.delta?.paths).toContain('journal');
     });
 
@@ -125,7 +127,7 @@ describe('updates 段（u37：context 通用 deep diff）', () => {
         const step = ctx.step();
         expect(step.delta?.updates.task).toEqual({
             causes: ['任务被关闭', '用户手动改的', '要唤醒'],
-            changes: [{ path: ['state'], set: 'closed' }],
+            changes: [{ path: ['vars', 'state'], set: 'closed' }],
         });
         expect(step.delta?.updates.journal).toBeUndefined();
         expect(step.delta?.signals.some((s) => s.wake === true)).toBe(true);
@@ -168,9 +170,11 @@ describe('updates 段（u37：context 通用 deep diff）', () => {
         const state: State = { entries: [{ at: 't', kind: 'progress', text: 'x' }], state: 'open' };
         const ctx = createContextSession({
             presentation: DEFAULT_PRESENTATION_STRATEGY,
-            providers: [{ key: 'task', provide: () => ({ state: state.state }) }],
-            schema: z.object({ task: z.object({ state: z.string() }) }),
-            sections: () => ({ conventions }),
+            providers: [
+                { key: 'task', provide: () => ({ state: state.state }) },
+                { key: 'conventions', provide: () => conventions },
+            ],
+            schema: z.object({ task: z.object({ state: z.string() }), conventions: z.string() }),
         });
         const open = ctx.open();
         expect(open.system).toContain('约定 v1');
@@ -180,7 +184,7 @@ describe('updates 段（u37：context 通用 deep diff）', () => {
         conventions = '约定 v2（改过）';
         const step = ctx.step();
         expect(step.delta?.updates.conventions).toEqual({
-            changes: [{ path: [], set: '约定 v2（改过）' }],
+            changes: [{ path: ['vars'], set: '约定 v2（改过）' }],
         });
         expect(step.delta?.paths).toContain('conventions');
         expect(ctx.system).toBe(open.system);
@@ -209,9 +213,9 @@ describe('updates 段（u37：context 通用 deep diff）', () => {
         const reopened = second.open();
         expect(reopened.system).toBe(opened.system); // 不因 help 变换段
         const step = second.step();
-        expect(step.delta?.updates.help).toBeDefined();
+        expect(step.delta?.updates.task?.changes.some((c) => c.path[0] === 'help')).toBe(true);
         expect(step.user).toContain('改过说明');
-        expect(step.delta?.paths).toContain('help');
+        expect(step.delta?.paths).toContain('task');
     });
 
     it('preview 走同一份规划（不提交、不偷推 cursor）', () => {
@@ -228,11 +232,19 @@ describe('updates 段（u37：context 通用 deep diff）', () => {
         expect(ctx.step().user).toBe(peek.user);
     });
 
-    it('system 的 help 带 updates 形状说明（单元分组 + set/delete/udiff + 行前缀）', () => {
-        const { ctx } = make();
+    it('机制 help 也走 provider（context）：信封形状 + updates 写法（单元分组 / set/delete/udiff / 行前缀）', () => {
+        const ctx = createContextSession({
+            presentation: DEFAULT_PRESENTATION_STRATEGY,
+            providers: [
+                { key: 'task', provide: () => ({ state: 'open' }) },
+                { key: 'context', help: mechanismHelp(), provide: () => undefined },
+            ],
+            schema: z.object({ task: z.object({ state: z.string() }), context: z.string().optional() }),
+        });
         const open = ctx.open();
-        const sys = JSON.parse(open.system) as { help?: Record<string, unknown> };
-        expect(sys.help?.['updates']).toBeDefined();
+        const sys = JSON.parse(open.system) as { context?: { help?: Record<string, unknown>; vars?: unknown } };
+        expect(sys.context?.help?.['updates']).toBeDefined();
+        expect(sys.context?.vars).toBeUndefined(); // 没有情境说明 → 不出 vars 键
         expect(open.system).toContain('不是新指令');
         expect(open.system).toContain('causes');
         expect(open.system).toContain('udiff');

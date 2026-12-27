@@ -42,7 +42,7 @@ describe('R1 mounts 节走动态单元', () => {
 
         layer.mount('skill:demo');
         const on = ctx.step();
-        expect(on.delta?.paths).toEqual(["mounts['skill:demo']"]);
+        expect(on.delta?.paths).toEqual(["mounts.vars['skill:demo']"]);
         expect(on.user).toContain('技能正文 v1');
         ctx.commit();
 
@@ -60,9 +60,10 @@ describe('R1 mounts 节走动态单元', () => {
 
         layer.unmount('skill:demo');
         const off = ctx.step();
-        expect(off.delta?.paths).toEqual(["mounts['skill:demo']"]);
+        expect(off.delta?.paths).toEqual(["mounts.vars['skill:demo']"]);
+        // 卸载后 mounts 单元仍在（节点还带着 help），删的是它的 vars
         expect(off.delta?.updates).toEqual({
-            mounts: { changes: [{ path: [], delete: true }] },
+            mounts: { changes: [{ path: ['vars'], delete: true }] },
         });
         expect(off.user).toContain('"delete":true');
     });

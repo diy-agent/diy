@@ -37,7 +37,8 @@ export function hasTopLevelVars(text: string): boolean {
     if (t.startsWith('{')) {
         try {
             const v = JSON.parse(t) as unknown;
-            return v !== null && typeof v === 'object' && !Array.isArray(v) && 'vars' in v;
+            // 现行信封（rev 4）没有顶层 vars（顶层 = 单元），所以「是 JSON 对象」即算现行格式
+            return v !== null && typeof v === 'object' && !Array.isArray(v);
         } catch {
             return false;
         }

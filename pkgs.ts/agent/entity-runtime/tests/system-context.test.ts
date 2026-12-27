@@ -32,8 +32,18 @@ function sysOf(system: string): Record<string, unknown> {
     return JSON.parse(system) as Record<string, unknown>;
 }
 
+/** 各单元的 vars 合并成一张（只取值、不取 help）—— 2026-12-27 起顶层 = 单元 {help?, vars} */
 function varsOf(system: string): string {
-    return JSON.stringify(sysOf(system)['vars'] ?? {});
+    return JSON.stringify(varsDocOf(system));
+}
+
+function varsDocOf(system: string): Record<string, unknown> {
+    const sys = sysOf(system) as Record<string, { vars?: unknown } | null>;
+    const out: Record<string, unknown> = {};
+    for (const [unit, node] of Object.entries(sys)) {
+        if (node !== null && typeof node === 'object' && 'vars' in node) out[unit] = node.vars;
+    }
+    return out;
 }
 
 function seedAgents(repo: string, text: string): void {
@@ -126,7 +136,8 @@ describe('identity 节（u28：从 system 顶层搬回 vars.identity，人物名
 describe('模版节 guard（u28 找回；rules 按 u21 分流进 ~/AGENTS.md，diy2 不再投）', () => {
     it('vars 里有 guard 正文；rules 不单投（provider 在 @diy-agent/tools）', async () => {
         const text = buildChatSystemContext({ cwd: tmp() });
-        expect(text).toContain('"guard":"');
+        expect(varsDocOf(text)).toHaveProperty('guard');
+        expect(JSON.stringify(varsDocOf(text))).toContain('"guard":"');
         expect(text).toContain('生产实例（数据根 ~/.diy2）等于宿主，绝不可杀');
         expect(text).not.toContain('"rules":');
     });
@@ -155,7 +166,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
 
         spec.data['module'] = '第二版模块';
         const step = ctx.step();
-        expect(step.delta?.paths).toContain('task.module');
+        expect(step.delta?.paths).toContain('task');
         expect(step.user).toContain('第二版模块');
         expect(ctx.system).toBe(open.system); // system 逐字不动
         ctx.commit();
@@ -223,8 +234,8 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         writeFileSync(join(repo, 'docs', 'testing.md'), '# 测试\n');
         writeFileSync(join(repo, 'docs', 'notes.txt'), '不是 md，不收\n');
         const text = buildChatSystemContext({ cwd: repo });
-        const vars = sysOf(text)['vars'] as { docs?: Record<string, Record<string, { size: number; desc: string }>> };
-        const tree = vars.docs?.[docMountKeyOf(join(repo, 'docs'))];
+        const vars = varsDocOf(text)['docs'] as Record<string, Record<string, { size: number; desc: string }>> | undefined;
+        const tree = vars?.[docMountKeyOf(join(repo, 'docs'))];
         expect(tree).toBeDefined();
         // 递归平铺（含子目录）、只收 .md
         expect(Object.keys(tree ?? {}).sort()).toEqual(['plans/a.md', 'testing.md']);
@@ -245,8 +256,8 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         writeDocMountPaths(repo, ['.diy/knowledge']);
         // 不调 clearWatchCache：挂载签名变了 → provider 自己丢旧缓存 / 换 watcher（批 10 自审补）
         const text = buildChatSystemContext({ cwd: repo });
-        const vars = sysOf(text)['vars'] as { docs?: Record<string, Record<string, { size: number; desc: string }>> };
-        expect(vars.docs?.[docMountKeyOf(join(repo, '.diy/knowledge'))]?.['rule/dev.md']?.desc).toBe('开发规则');
+        const vars = varsDocOf(text)['docs'] as Record<string, Record<string, { size: number; desc: string }>> | undefined;
+        expect(vars?.[docMountKeyOf(join(repo, '.diy/knowledge'))]?.['rule/dev.md']?.desc).toBe('开发规则');
         expect(text).not.toContain('KB_BODY_ONLY');
     });
 
@@ -387,7 +398,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         // 改这批的一个字段（plan）→ 只有 `batches.1` 这一单元变；requirements 汇总不变
         batches[0] = { ...batches[0]!, plan: '改成新做法' };
         const step = ctx.step();
-        expect(step.delta?.paths).toContain('batches.1');
+        expect(step.delta?.paths).toContain('batches.vars.1');
         expect(step.user).toContain('改成新做法');
         expect(step.delta?.paths).not.toContain('requirements');
         expect(ctx.system).toBe(open.system);
@@ -410,7 +421,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         ctx.commit();
         members.push({ id: 'bot-2', name: 'diy', key: 'diy', main: false });
         const step = ctx.step();
-        expect(step.delta?.paths).toContain('chat.members');
+        expect(step.delta?.paths).toContain('chat');
         expect(step.user).toContain('diy');
         expect(ctx.system).toBe(open.system);
     });

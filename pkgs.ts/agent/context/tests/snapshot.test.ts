@@ -18,7 +18,7 @@ import { userEnvelope } from '../src/envelope.js';
 import { hasTopLevelVars, segmentSystemSnapshotOf, segmentSystemTextOf } from '../src/snapshot.js';
 import { stepDeltaOf } from '../src/step-delta.js';
 
-const UNITS = ['task.state', 'task.body', 'self'];
+const UNITS = ['task', 'self'];
 const globalsOf = (task: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
     task: { state: 'open', body: '正文一', ...task },
     self: { tokens: 1 },
@@ -28,8 +28,8 @@ const deliveryOf = (task: Record<string, unknown> = {}, extra: Record<string, un
     buildDelivery(globalsOf(task, extra), undefined, UNITS);
 
 describe('段首快照判据：什么时候复用、什么时候重建', () => {
-    const snap = JSON.stringify({ help: { x: 'y' }, vars: { a: 1 } });
-    const live = JSON.stringify({ help: { x: 'y' }, vars: { a: 999 } });
+    const snap = JSON.stringify({ task: { vars: { a: 1 }, help: { x: 'y' } } });
+    const live = JSON.stringify({ task: { vars: { a: 999 }, help: { x: 'y' } } });
 
     it('首轮没有快照 → 用现算那份（first）', () => {
         expect(segmentSystemTextOf({ liveText: live })).toBe(live);
@@ -55,18 +55,15 @@ describe('段首快照判据：什么时候复用、什么时候重建', () => {
 
     it('老格式（YAML 信封 / 没有顶层 vars）→ 重建（legacy-format）；缩进的 help 说明不算', () => {
         const old = 'help:\n  vars:\n    desc: 缩进的说明\nsystem:\n  a: 1\n';
-        const oldJson = JSON.stringify({ help: { vars: { desc: '缩进的说明' } }, system: { a: 1 } });
-        expect(hasTopLevelVars(oldJson)).toBe(false);
-        expect(segmentSystemSnapshotOf({ liveText: live, lastText: oldJson }).reason).toBe('legacy-format');
         expect(hasTopLevelVars(old)).toBe(false);
         expect(segmentSystemSnapshotOf({ liveText: live, lastText: old }).reason).toBe('legacy-format');
         expect(segmentSystemTextOf({ liveText: live, lastText: old })).toBe(live);
     });
 
-    it('变量树为空 ⇒ `"vars":{}` 仍是新格式，必须复用', () => {
+    it('空信封 `{}` 仍是新格式（现行机），必须复用', () => {
         const empty = buildDelivery({}, undefined, []);
         expect(hasTopLevelVars(empty.text.text)).toBe(true);
-        expect(empty.text.text).toContain('"vars":{}');
+        expect(empty.text.text).toBe('{}');
         expect(segmentSystemTextOf({ liveText: live, lastText: empty.text.text })).toBe(empty.text.text);
     });
 });
@@ -76,8 +73,8 @@ describe('变量增量：只发变化的原子单元，不改 system / 历史', 
         const prev = deliveryOf();
         const next = deliveryOf({ body: '正文二' });
         const delta = stepDeltaOf(prev, next, UNITS);
-        expect(delta.paths).toEqual(['task.body']);
-        expect(delta.text).toBe('{"updates":{"task":{"changes":[{"path":["body"],"set":"正文二"}]}}}');
+        expect(delta.paths).toEqual(['task']);
+        expect(delta.text).toBe('{"updates":{"task":{"changes":[{"path":["vars","body"],"set":"正文二"}]}}}');
         expect(delta.text).not.toContain('正文一');
         expect(delta.text).not.toContain('"state"');
         expect(next.text.text).not.toBe(prev.text.text); // 全量渲染会变，但段首由快照冻结
@@ -87,7 +84,8 @@ describe('变量增量：只发变化的原子单元，不改 system / 历史', 
         const prev = deliveryOf();
         const next = deliveryOf({ state: 'closed', body: '正文二' });
         const delta = stepDeltaOf(prev, next, UNITS);
-        expect(delta.paths).toEqual(['task.body', 'task.state']);
+        expect(delta.paths).toEqual(['task']);
+        expect(delta.text).toContain('"vars","body"');
         expect(delta.text.startsWith('{"updates":{')).toBe(true);
         expect(delta.text).not.toContain('\n');
     });
@@ -99,7 +97,7 @@ describe('变量增量：只发变化的原子单元，不改 system / 历史', 
         expect(delta.part.bytes).toBe(0);
     });
 
-    it('单元整体消失 → `path: null`（不发等于模型继续用旧值）', () => {
+    it('单元整体消失 → `{"path":[],"delete":true}`（不发等于模型继续用旧值）', () => {
         const prev = deliveryOf();
         const next = buildDelivery({ task: { state: 'open', body: '正文一' } }, undefined, UNITS);
         const delta = stepDeltaOf(prev, next, UNITS);

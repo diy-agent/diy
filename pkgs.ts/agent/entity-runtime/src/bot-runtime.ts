@@ -2104,13 +2104,7 @@ export class BotRuntime {
         const deltaText = peeked === null || peeked.delta === null ? '' : peeked.user;
         const draftText = options.draftText?.trim() ?? '';
         const systemContext = context?.system ?? '';
-        const toolsHint = this.hasTools ? this.toolsHint(bot.id) : undefined;
-        const systemNote = a2uiModeFromEnv() === 'composer' ? A2UI_COMPOSER_SYSTEM_NOTE : undefined;
-        const system = instructionsOf({
-            ...(systemNote === undefined ? {} : { systemNote }),
-            ...(systemContext === '' ? {} : { systemContext }),
-            ...(toolsHint === undefined ? {} : { toolsHint }),
-        });
+        const system = instructionsOf({ ...(systemContext === '' ? {} : { systemContext }) });
         const messages = await engine.previewNextMessages({
             deltaText,
             ...(draftText === '' ? {} : { draftText }),
@@ -2660,6 +2654,9 @@ export class BotRuntime {
              * 上一步的窗口占用写进 system，之后每一步都要发一条增量去纠正它。
              */
             self: () => this.engineOf(bot.id)?.selfValue(),
+            // 2026-12-27（u13）：静态段已是普通 provider（改了走 updates，不再换段）
+            toolsHint: () => (this.hasTools ? this.toolsHint(bot.id) : undefined),
+            systemNote: () => (a2uiModeFromEnv() === 'composer' ? A2UI_COMPOSER_SYSTEM_NOTE : undefined),
         });
         ctx.open();
         this.contexts.set(bot.id, ctx);
@@ -2679,7 +2676,14 @@ export class BotRuntime {
          * 后通过 noteUncontrolledChange 走「自动压缩（0 轮 + 八维自查）+ known reset」。
          */
         if (persisted !== undefined) {
-            if (persisted.presentation !== undefined && persisted.presentation !== ctx.presentation) {
+            const prevWire = persisted.snapshot?.tree.wireVersion;
+            if (prevWire !== undefined && prevWire !== ctx.snapshot?.tree.wireVersion) {
+                // 编码换版（WIRE_ENCODING 变）→ 段首必然重建：登记 known reset，别给预检判成 unexpected
+                this.pendingResetKind.set(bot.id, {
+                    kind: 'uncontrolled-change',
+                    detail: `wire-version-changed（${prevWire} → ${ctx.snapshot?.tree.wireVersion ?? '?'}）`,
+                });
+            } else if (persisted.presentation !== undefined && persisted.presentation !== ctx.presentation) {
                 this.pendingResetKind.set(bot.id, {
                     kind: 'strategy-changed',
                     detail: `${persisted.presentation} → ${ctx.presentation}`,
@@ -2697,7 +2701,9 @@ export class BotRuntime {
 
     /** system 静态段指纹（与信封 helpSig 并列；改了 toolsHint / OUTPUT_CONVENTIONS 就变） */
     private staticSigOfBot(botId: string): string {
-        return staticSigOf(this.hasTools ? { toolsHint: this.toolsHint(botId) } : {});
+        // 2026-12-27（u13）：tools / conventions / systemNote 都搬成 provider 了 → 静态段只剩空
+        void botId;
+        return staticSigOf({});
     }
 
     /** 当前想要用的呈现策略（混沌注入优先；否则配置；缺省 envelope-in-system） */
@@ -2973,8 +2979,6 @@ export class BotRuntime {
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
             ...(tools === undefined ? {} : { tools }),
-            ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),
-            ...(a2uiModeFromEnv() === 'composer' ? { systemNote: A2UI_COMPOSER_SYSTEM_NOTE } : {}),
             ...(context === null
                 ? {}
                 : {

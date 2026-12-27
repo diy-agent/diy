@@ -21,7 +21,7 @@ import {
     createContextSession,
     DEFAULT_PRESENTATION_STRATEGY,
     childPathOf,
-    unitPaths,
+    mechanismHelp,
     type ContextPath,
     type ContextProvider,
     type ContextSession,
@@ -37,7 +37,7 @@ import type { ApiHelpItem } from '@diy-agent/code-runtime';
 
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
-import { OUTPUT_CONVENTIONS, type SelfValue } from '@diy-agent/agent';
+import { OUTPUT_CONVENTIONS, type SelfValue, type ToolsHint } from '@diy-agent/agent';
 import { batchesContextValue, requirementsSummaryValue, type RequirementsContextSource } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
 import { docsMountsProvider } from './docs-mounts';
@@ -117,6 +117,13 @@ export interface ChatContextOptions {
      * 不传 = 不投 `api` 节（测试 / 无 code 宿主的房间）。
      */
     readonly apiHelp?: () => readonly ApiHelpItem[] | undefined;
+    /**
+     * 工具用法说明（tools 单元的值，2026-12-27 起是普通 provider）：逐轮现算 ——
+     * 改了工具/提示词走 updates，不再重写 system。
+     */
+    readonly toolsHint?: () => ToolsHint | undefined;
+    /** 情境说明（context 单元的 vars，如 A2UI 模式提示）；不传/空 = 该 provider 只出 help */
+    readonly systemNote?: () => string | undefined;
     // 2026-12-25 用户裁：Loop 停用 —— `vars.loop` 不再注入（选项与 provider 已去；恢复时从 git 历史解回）。
     /**
      * 任务上下文扩展（上层贡献者，如委派的 parent / children）：合并进 `vars.task`。
@@ -413,6 +420,49 @@ function historyProvider(): ContextProvider {
     return { key: 'history', provide: () => HISTORY_GUIDE };
 }
 
+/** 输出约定（话术在 @diy-agent/agent，不在这里抄） */
+function conventionsProvider(): ContextProvider {
+    return {
+        key: 'conventions',
+        help: {
+            desc: '输出约定（产品级）：结论先行 / 列表与表格 / 给地址写法 / 引用写法 —— 与用户风格冲突时以它为准',
+            type: 'string',
+        },
+        provide: () => OUTPUT_CONVENTIONS,
+    };
+}
+
+/** 工具用法说明（只放工具描述里没有的东西；改了走 updates，不重写 system） */
+function toolsProvider(get?: () => ToolsHint | undefined): ContextProvider {
+    return {
+        key: 'tools',
+        help: {
+            desc: '工具用法说明（主题 → 一段）：只放工具描述里没有的东西（requirements 提醒 / jobs 取舍 / a2ui / 无视觉模型）',
+            type: 'object',
+        },
+        provide: () => {
+            const hint = get?.();
+            if (hint === undefined) return { general: '回答简洁；需要时间时调用 get_time 工具。' };
+            return typeof hint === 'string' ? { general: hint } : { ...hint };
+        },
+    };
+}
+
+/**
+ * 上下文机制自己的说明（about + updates 写法）—— 也是 provider（"没有例外"，2026-12-27 用户裁）。
+ * 这个 provider 的 vars 是可选的**情境说明**（如迁移态 / A2UI 模式提示）；空则不出现 vars 键。
+ */
+function contextProvider(get?: () => string | undefined): ContextProvider {
+    return {
+        key: 'context',
+        help: mechanismHelp(),
+        provide: () => {
+            const note = (get?.() ?? '').trim();
+            return note === '' ? undefined : note;
+        },
+    };
+}
+
 /** 房间 provider 集：diy / cwd / identity / chain / skills / docs / task（task 仅 task 房间） */
 function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
@@ -487,6 +537,9 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         requirementsSummaryProvider(opts.requirements, opts.requirementsHint),
         selfProvider(opts.self),
         taskProvider(opts.spec, opts.cwd, opts.taskExtensions),
+        contextProvider(opts.systemNote),
+        toolsProvider(opts.toolsHint),
+        conventionsProvider(),
         ...(opts.mounts === undefined ? [] : [opts.mounts.provider]),
     ];
 }
@@ -505,13 +558,17 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
  */
 const MAP_SECTIONS = ['agent_md_chain', 'skills', 'docs', 'api', 'batches', 'mounts'] as const;
 
-function chatRequirementsOf(globals: Record<string, unknown>): ContextPath[] {
+function chatRequirementsOf(nodes: Record<string, unknown>): ContextPath[] {
     const dynamic = new Set<string>(MAP_SECTIONS);
-    const out = unitPaths().filter((p) => !dynamic.has(p));
+    const out = Object.keys(nodes).filter((key) => !dynamic.has(key));
     for (const section of MAP_SECTIONS) {
-        const map = globals[section];
-        const keys = isPlainRecord(map) ? Object.keys(map) : [];
-        for (const key of keys) out.push(childPathOf(section, key));
+        const node = nodes[section] as { help?: unknown; vars?: Record<string, unknown> } | undefined;
+        if (node === undefined) continue;
+        // help 是静态说明也走 diff（变了就送），所以它单独当一个 place
+        if (node.help !== undefined) out.push(childPathOf(section, 'help'));
+        const vars = node.vars;
+        const keys = isPlainRecord(vars) ? Object.keys(vars) : [];
+        for (const key of keys) out.push(childPathOf(`${section}.vars`, key));
     }
     return out;
 }
@@ -523,8 +580,8 @@ export function createChatContext(opts: ChatContextOptions): ContextSession {
         schema: AssembleGlobalsSchema,
         units: chatRequirementsOf,
         presentation: DEFAULT_PRESENTATION_STRATEGY,
-        // u37：输出约定也当变量（与 help 同域 participation）—— 变化走 updates，不因它换段
-        sections: () => ({ conventions: OUTPUT_CONVENTIONS }),
+        ...(opts.toolsHint === undefined ? {} : { toolsHint: opts.toolsHint }),
+        ...(opts.systemNote === undefined ? {} : { systemNote: opts.systemNote }),
         ...(opts.initialSnapshot === undefined ? {} : { initialSnapshot: opts.initialSnapshot }),
         ...(opts.initialSystem === undefined ? {} : { initialSystem: opts.initialSystem }),
         ...(opts.presentation === undefined ? {} : { presentation: opts.presentation }),
