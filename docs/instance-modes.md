@@ -18,7 +18,7 @@
 | `diy` CLI | **统一命令**（`diy app` 起 Electron 窗口 · `diy web` 起服务 · 运维子命令 list / stop / port / home / web / migrate-home / runs / usage / sessions / traces / ops / service） | 生产实例运维 / 看状态 / 知识库只读 | 缺省 `~/.diy`（`--home` 换） |
 | `run_code` 的 `api.*` | 功能面 RPC（`apiHelp()` 全量签名，唯一真源） | 与 diy 交互的**主面**（任务 / 聊天 / 批次 / 知识…） | 当前实例（`api.info()` 看） |
 | `./sha.sh lab --app diy` | 开发实例启动器（HMR） | 人看 UI / agent 验证 | `run/diy/lab` |
-| `./sha.sh preview` | 编译后无 watch 的稳定实例 | 长会话 / 不能被打断的验证 | `run/diy/<label>` 缺省 lab |
+| `./sha.sh preview` | 编译后无 watch 的稳定实例 | 长会话 / 不能被打断的验证（流程的 lab 步只用 `lab`） | `run/diy/<label>` 缺省 lab |
 | `apps/diy/sha.sh staging` | 验收沙箱（`build/prod`） | 产物态验收 | `run/diy/staging` |
 
 **命令名已统一 `diy`（2026-12-24）；diy1 旧客户端 `./diy.sh` 已删（#73，2026-12）** —— 以它们为口径的文档一律过期。
