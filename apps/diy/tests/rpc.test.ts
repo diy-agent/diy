@@ -2134,9 +2134,6 @@ describe('委派走 worker 租约（PR-B 委派切流）', () => {
                 { leases: Array<{ id: string; status: string; sessionId: string }> }
             >('diy.workerLeases.list', { input: { workId: parentTaskId } });
             expect(leasesAfter.leases.find((row) => row.sessionId === sessionId)?.status).toBe('revoked');
-            const board = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
-                input: { id: parentTaskId },
-            });
             const inspectAfterReclaim = openStore(join(home, 'diy.db'));
             try {
                 expect(inspectAfterReclaim.workItemOf(parentTaskId, workitemId)?.assigneeBotId ?? null).toBeNull();
