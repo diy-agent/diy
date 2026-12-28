@@ -91,7 +91,18 @@ function make(env: Env): ReturnType<typeof createChatContext> {
         home: join(env.repo, '.app'),
         members: () => env.members,
         journal: () => env.journal as never,
-        workItems: () => ({ workItems: env.facts as never }),
+        works: () => ({
+            works: [
+                {
+                    id: 'w1',
+                    number: 1,
+                    title: 'Work 一',
+                    status: 'open',
+                    workItems: env.facts as never,
+                },
+            ],
+            focusedWorkId: 'w1',
+        }),
         self: () => env.self as never,
         dirs: env.dirs,
     };
@@ -225,7 +236,7 @@ const CASES: Case[] = [
         expect: '第二条日志',
     },
     {
-        name: 'workItems',
+        name: 'works',
         mutate: (env) => {
             env.facts.push({ id: 'u2', workitem: '第二条WorkItem', status: 'open', seq: 2, parent: null });
         },

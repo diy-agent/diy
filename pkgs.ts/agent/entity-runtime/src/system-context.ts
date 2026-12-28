@@ -38,7 +38,7 @@ import type { ApiHelpItem } from '@diy-agent/code-runtime';
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
 import { OUTPUT_CONVENTIONS, type SelfValue, type ToolsHint } from '@diy-agent/agent';
-import { workItemsContextValue, worksContextValue, type WorksContextSource, type WorkItemsContextSource } from '@diy-agent/work';
+import { worksContextValue, type WorksContextSource } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
 import { docsMountsProvider } from './docs-mounts';
 
@@ -81,16 +81,8 @@ export interface ChatContextOptions {
     readonly mounts?: MountLayer;
     /** 任务日志（append-only）：由宿主给取数函数；不传 = 不投 journal 节 */
     readonly journal?: () => readonly JournalEntry[];
-    /** 任务的 WorkItem 账本与 Work 级 flow（`workItems` 一节的事实源）：宿主给取数函数；不传 = 不投这节 */
-    /** 取数函数；返回 undefined = 此刻不投账本节（如 dir bot 房没有聚焦 Work） */
-    readonly workItems?: () => WorkItemsContextSource | undefined;
-    /** dir bot 房：进行中 Work 的 map（`works` 一节的事实源）；不传 = 不投这节 */
+    /** 进行中 Work 的 map（`works` 一节的唯一账本上下文）：宿主给取数函数；不传 = 不投这节 */
     readonly works?: () => WorksContextSource | undefined;
-    /**
-     * 账本节里那一行提醒（`workItems-remind.ts` 的 B 档）：**每轮现算** ——
-     * 「账本空 / 上一轮有人发言」这类状态只有宿主知道。不传 = 不出 hint。
-     */
-    readonly workItemsHint?: () => string | undefined;
     /**
      * 身份（人物名 + 行为指令）：**现取**（改 persona 要能进增量）—— 进 `vars.identity`。
      * 2026-12-16 u28：原来这节在 system 顶层 `identity` / `persona`（u33），用户裁定搬回
@@ -133,12 +125,6 @@ export interface ChatContextOptions {
      * 不传 = 不注入任何扩展字段（与接入前逐字不变）。
      */
     readonly taskExtensions?: () => Record<string, unknown> | undefined;
-    /**
-     * dir bot 房当前聚焦的 Work（批 11 / u43）：`vars.work` ——
-     * `{ id, number, title, status, projectId, ownerBotId, modelKey?, reasoningEffort?, instructions? }`。
-     * 不传 / 返回 undefined = 没聚焦 Work（该节缺席）。
-     */
-    readonly work?: () => Record<string, unknown> | undefined;
 }
 
 /** 从 cwd 到 `$HOME`（含）的目录；cwd 不在 home 下时只取自己 */
@@ -177,33 +163,9 @@ function journalProvider(get?: () => readonly JournalEntry[]): ContextProvider {
 }
 
 /**
- * 任务的WorkItem账本树。**全量注入**（2026-11-24 用户裁：先简单走）——
- * 于是「现在能做哪几条」不需要多一次工具调用。
- *
- * 值的算法在 `workItemsContextValue()`（`workItems.ts`）：界面「目标」视图的源码形态调同一个函数，
- * 所以「模型读到的」和「人看到的」不可能分叉。这里只负责挂 key。
- */
-/**
- * `vars.workItems`（2026-12-28 批退役后恢复成 Work 全量 WorkItem 列表 + Work 级 flow 视图）。
- * 批（`vars.batches`）已随批退役删除。
- */
-function workItemsProvider(
-    get?: () => WorkItemsContextSource | undefined,
-    hint?: () => string | undefined,
-): ContextProvider {
-    return {
-        key: 'workItems',
-        provide: () => {
-            const src = get?.();
-            if (src === undefined) return undefined;
-            return workItemsContextValue(src, hint?.());
-        },
-    };
-}
-
-/**
- * `vars.works`（2026-12-28 u74）：dir bot 房自动挂进行中（open）的 Work map（key = Work 号）。
- * 归档（closed）的 Work 不在里面 —— 归档 = 不再进 context。
+ * `vars.works`（2026-12-28 u74）：**唯一账本上下文** —— 进行中（open）的 Work map（key = Work 号）。
+ * 聚焦 Work 的详情就是其中 `focused: true` 的那一项（不另开 `vars.work` / `vars.workItems`）；
+ * 归档（closed）的 Work 整项不在 map 里（归档 = 不再进 context）。
  */
 function worksProvider(get?: () => WorksContextSource | undefined): ContextProvider {
     return {
@@ -473,26 +435,7 @@ function contextProvider(get?: () => string | undefined): ContextProvider {
     };
 }
 
-/**
- * 聚焦 Work（`vars.work`，批 11 / u43）：dir bot 房的当前工作对象。
- *
- * `instructions` 非空 = Work 级指令（覆盖 owner 默认，优先于 dir bot 的 instructions）——
- * 在 help 里标明优先级，模型才知道两段冲突时听谁的。
- */
-function workProvider(get?: () => Record<string, unknown> | undefined): ContextProvider {
-    return {
-        key: 'work',
-        help: {
-            desc:
-                '聚焦的 Work（dir bot 房的当前工作对象）：vars.workItems 账本与 workitem_* / flow_move / journal / ' +
-                'work_artifact / worker_lease_* 工具都指向它；全部进行中 Work 在 vars.works（map）',
-            type: 'object',
-        },
-        provide: () => get?.(),
-    };
-}
-
-/** 房间 provider 集：diy / cwd / identity / chain / skills / docs / work / task */
+/** 房间 provider 集：diy / cwd / identity / chain / skills / docs / works / task */
 function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
@@ -563,9 +506,7 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         dirsProvider(opts),
         journalProvider(opts.journal),
         worksProvider(opts.works),
-        workItemsProvider(opts.workItems, opts.workItemsHint),
         selfProvider(opts.self),
-        workProvider(opts.work),
         taskProvider(opts.spec, opts.cwd, opts.taskExtensions),
         contextProvider(opts.systemNote),
         toolsProvider(opts.toolsHint),

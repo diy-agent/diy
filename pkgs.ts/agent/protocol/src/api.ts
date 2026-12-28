@@ -194,17 +194,18 @@ export const tasksApi = RpcSchema.group({
         /** 返回 { id, deleted: string[] }（任务只删自己） */
         remove: RpcSchema.unary({ input: { id: Id.describe('任务 id') }, output: Any }),
         /**
-         * **Work 级验收**（2026-12-28 u74）：验收通过 → 该 Work 的 done WorkItem 全收成 closed + Work 归档
-         * （status=closed / closedAt / 清 pin）。前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、
-         * 无在办委派。审批挡沿用 `assertAcceptActor`：human 挡只允许人，auto 挡允许 bot。
+         * **Work 级验收**（2026-12-28 u74）：可验收判据与自动挡同一套 ——
+         * 至少一条 WorkItem 且全部 done/closed + flow 走完（无 flow 或 current=null）+ 无在办委派。
+         * 通过 → 一次性把该 Work 的 done 条目标 closed，再 close 归档（status=closed / closedAt / 清 pin）。
+         * 审批挡沿用 `assertAcceptActor`：human 挡只允许人（bot 不能调），auto 挡允许 bot。
          */
         accept: RpcSchema.unary({
             input: { id: Id.describe('Work id'), actor: ActorParam },
             output: Any,
         }),
         /**
-         * **Work 级打回**：该 Work 的 done WorkItem 退回 open（Work 保持 open），原因写 journal + 房间公告。
-         * 审批挡同 accept（human 挡只允许人）。
+         * **Work 级打回**：该 Work 的 done WorkItem 全都退回 open（Work 保持 open），
+         * 原因写 journal + 房间公告。审批挡同 accept（human 挡只允许人；assertAcceptActor）。
          */
         reject: RpcSchema.unary({
             input: {
@@ -641,10 +642,10 @@ export const workItemsApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 模型实际读到的那段文本（`workItems` 节的 YAML）。
+         * 模型实际读到的这个 Work 在 `vars.works` 里的条目（YAML）。
          *
          * 为什么要开这个口子：界面能画树、能画图，但「模型到底读到了什么」此前只能靠 demo 推断。
-         * 文本由 `workItemsContextValue()` 生成、`toYaml()` 落字 —— 与上下文注入同一份代码，
+         * 文本由 `worksContextText()` 生成、`toYaml()` 落字 —— 与上下文注入同一份代码，
          * 所以这里显示的不是「另一种表达」，就是原文。
          */
         text: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
@@ -1324,7 +1325,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'workerLeases.reclaimExpired': '显式跑一遍过期懒判（active 且 expires_at < now → expired + 清 assignee）',
     'workerLeases.write': 'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前 active 租约，否则拒）',
     'workItems.get': '一条WorkItem的全貌：本身 + 步骤 + 挂在上面的决策与日志',
-    'workItems.text': '账本的纯文本渲染（进提示词用）',
+    'workItems.text': '这个 Work 在 vars.works 的条目纯文本（YAML；与上下文注入同一份）',
     'workItems.storage': '库里那几行原样（work_items / work_tasks），给人核对存储用',
     'workItems.setWorkItem': '人改WorkItem正文（只动 workitem 一格）',
     'tasks.accept': 'Work 级验收（actor 必填；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',

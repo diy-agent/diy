@@ -1274,6 +1274,26 @@ describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手�
                 { input: {} },
             );
             expect(tasksAfter.tasks.find((task) => task.id === 'task:t-001')?.status).toBe('closed');
+            // 自动归档落一条 journal + 房间公告（flow-loop 自动挡）
+            const journalAfter = await binding.invoke<unknown, { entries: Array<{ kind: string; text: string }> }>(
+                'diy.journal.list',
+                { input: { id: 'task:t-001' } },
+            );
+            expect(
+                journalAfter.entries.some(
+                    (entry) => entry.kind === 'decision' && entry.text.includes('flow-loop 自动挡验收通过'),
+                ),
+            ).toBe(true);
+            const seen = openStore(join(home, 'diy.db'));
+            try {
+                expect(
+                    seen
+                        .itemsOf('proj:diy', 0)
+                        .some((item) => JSON.stringify(item).includes('flow-loop 自动挡验收通过')),
+                ).toBe(true);
+            } finally {
+                seen.db.close();
+            }
         } finally {
             transport.close();
         }
@@ -1920,10 +1940,15 @@ describe('actor 过渡参数（2026-12-25）', () => {
                     input: { id: 'task:t-001', actor: { kind: 'human' } },
                 });
             }
-            // 人参与挡：bot actor 验收被拒
+            // 人参与挡：bot actor 验收 / 打回都被拒
             await expect(
                 binding.invoke('diy.tasks.accept', {
                     input: { id: 'task:t-001', actor: { kind: 'bot', id: 'bot-x' } },
+                }),
+            ).rejects.toThrow(/人参与/);
+            await expect(
+                binding.invoke('diy.tasks.reject', {
+                    input: { id: 'task:t-001', reason: 'bot 不能打回', actor: { kind: 'bot', id: 'bot-x' } },
                 }),
             ).rejects.toThrow(/人参与/);
             // human actor 能过鉴权
