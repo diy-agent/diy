@@ -1,5 +1,14 @@
 # @diy-agent/chat-core
 
+## [0.1.0-dev.1](https://github.com/diy-agent/diy/compare/chat-core-v0.1.0-dev...chat-core-v0.1.0-dev.1) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/protocol bumped from 0.3.0-dev to 0.3.0-dev.1
+
 ## [0.1.0-dev](https://github.com/diy-agent/diy/compare/chat-core-v0.0.4...chat-core-v0.1.0-dev) (2026-12-28)
 
 

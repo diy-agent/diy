@@ -1,5 +1,32 @@
 # @diy-agent/app-diy
 
+## [0.5.0-dev.1](https://github.com/diy-agent/diy/compare/app-diy-v0.5.0-dev...app-diy-v0.5.0-dev.1) (2026-12-28)
+
+
+### Features
+
+* **work:** 批次 15 UI 修复 + worker 租约改 Work 级（u78）+ 蜂窝一格=一个 Work ([#1355](https://github.com/diy-agent/diy/issues/1355)) ([f259d25](https://github.com/diy-agent/diy/commit/f259d25ad397f6f8dd2cbfb625915f989eb62343))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/agent bumped from 0.1.0-dev to 0.1.0-dev.1
+    * @diy-agent/agent-runtime bumped from 0.0.5-dev to 0.0.5-dev.1
+    * @diy-agent/agent-tools-contracts bumped from 0.1.4-dev to 0.1.4-dev.1
+    * @diy-agent/agent-ui-shadcn bumped from 0.1.0-dev to 0.1.0-dev.1
+    * @diy-agent/chat-core bumped from 0.1.0-dev to 0.1.0-dev.1
+    * @diy-agent/chat-tools bumped from 0.2.0-dev to 0.2.0-dev.1
+    * @diy-agent/chat-transport-rpc bumped from 0.2.0-dev to 0.2.0-dev.1
+    * @diy-agent/entity-chat bumped from 0.2.0-dev to 0.2.0-dev.1
+    * @diy-agent/entity-runtime bumped from 0.3.0-dev to 0.3.0-dev.1
+    * @diy-agent/migration bumped from 0.4.0-dev to 0.4.0-dev.1
+    * @diy-agent/model-runtime bumped from 0.1.4-dev to 0.1.4-dev.1
+    * @diy-agent/protocol bumped from 0.3.0-dev to 0.3.0-dev.1
+    * @diy-agent/work bumped from 0.4.0-dev to 0.4.0-dev.1
+    * @diy-agent/work-tools bumped from 0.3.0-dev to 0.3.0-dev.1
+
 ## [0.5.0-dev](https://github.com/diy-agent/diy/compare/app-diy-v0.4.1...app-diy-v0.5.0-dev) (2026-12-28)
 
 

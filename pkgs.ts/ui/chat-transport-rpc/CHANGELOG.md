@@ -1,5 +1,20 @@
 # @diy-agent/chat-transport-rpc
 
+## [0.2.0-dev.1](https://github.com/diy-agent/diy/compare/chat-transport-rpc-v0.2.0-dev...chat-transport-rpc-v0.2.0-dev.1) (2026-12-28)
+
+
+### Features
+
+* **work:** 批次 15 UI 修复 + worker 租约改 Work 级（u78）+ 蜂窝一格=一个 Work ([#1355](https://github.com/diy-agent/diy/issues/1355)) ([f259d25](https://github.com/diy-agent/diy/commit/f259d25ad397f6f8dd2cbfb625915f989eb62343))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/chat-core bumped from 0.1.0-dev to 0.1.0-dev.1
+    * @diy-agent/protocol bumped from 0.3.0-dev to 0.3.0-dev.1
+
 ## [0.2.0-dev](https://github.com/diy-agent/diy/compare/chat-transport-rpc-v0.1.0...chat-transport-rpc-v0.2.0-dev) (2026-12-28)
 
 

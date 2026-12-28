@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/work",
-    "version": "0.4.0-dev",
+    "version": "0.4.0-dev.1",
     "private": true,
     "description": "高层应用逻辑（任务 / WorkItem账本 / 批次）：从 entity-runtime 里切出来的域。它依赖核心，核心不该依赖它；导出分两块 —— 纯派生（index，无 IO）与WorkItem账本的持久化（./store，拿 DatabaseSync 干活）",
     "files": [
@@ -22,7 +22,7 @@
     "dependencies": {
         "@diy-agent/sqlite": "0.1.4-dev",
         "@diy-agent/context": "0.2.0-dev",
-        "@diy-agent/protocol": "0.3.0-dev"
+        "@diy-agent/protocol": "0.3.0-dev.1"
     },
     "devDependencies": {
         "typescript": "^7.0.2",

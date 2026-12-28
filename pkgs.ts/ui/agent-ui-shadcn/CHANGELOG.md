@@ -1,5 +1,14 @@
 # @diy-agent/agent-ui-shadcn
 
+## [0.1.0-dev.1](https://github.com/diy-agent/diy/compare/agent-ui-shadcn-v0.1.0-dev...agent-ui-shadcn-v0.1.0-dev.1) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/chat-core bumped from 0.1.0-dev to 0.1.0-dev.1
+
 ## [0.1.0-dev](https://github.com/diy-agent/diy/compare/agent-ui-shadcn-v0.0.4...agent-ui-shadcn-v0.1.0-dev) (2026-12-28)
 
 

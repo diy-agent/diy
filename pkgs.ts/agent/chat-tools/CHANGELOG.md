@@ -1,5 +1,16 @@
 # @diy-agent/chat-tools
 
+## [0.2.0-dev.1](https://github.com/diy-agent/diy/compare/chat-tools-v0.2.0-dev...chat-tools-v0.2.0-dev.1) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/agent bumped from 0.1.0-dev to 0.1.0-dev.1
+    * @diy-agent/agent-tools-contracts bumped from 0.1.4-dev to 0.1.4-dev.1
+    * @diy-agent/model-runtime bumped from 0.1.4-dev to 0.1.4-dev.1
+
 ## [0.2.0-dev](https://github.com/diy-agent/diy/compare/chat-tools-v0.1.3...chat-tools-v0.2.0-dev) (2026-12-28)
 
 

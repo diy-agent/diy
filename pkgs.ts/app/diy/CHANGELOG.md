@@ -1,5 +1,19 @@
 # @diy-agent/diy
 
+## [0.5.0-dev.1](https://github.com/diy-agent/diy/compare/diy-v0.5.0-dev...diy-v0.5.0-dev.1) (2026-12-28)
+
+
+### Miscellaneous Chores
+
+* **diy:** Synchronize diy-app versions
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/app-diy bumped from 0.5.0-dev to 0.5.0-dev.1
+
 ## [0.5.0-dev](https://github.com/diy-agent/diy/compare/diy-v0.4.1...diy-v0.5.0-dev) (2026-12-28)
 
 
