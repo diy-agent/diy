@@ -437,7 +437,15 @@ export async function createMigrateModeApp(opts: {
             }
             finished = true;
             // 迁完那一下重读一次版本表（毫秒级）—— 之后所有轮询都读它，不再开库
-            finalSnapshot = { ...cheapStateOf(probeMigration(dbPath)), switching: true, attempt, maxAttempts };
+            // 与迁前 snapshot 同口径：autoStart / attempt / maxAttempts 这几个状态字段也要带上
+            // （小库毫秒级迁完 → 首次轮询落在 finalSnapshot 上，缺了 autoStart e2e 判失败）
+            finalSnapshot = {
+                ...cheapStateOf(probeMigration(dbPath)),
+                switching: true,
+                autoStart: opts.autoStart !== false,
+                attempt,
+                maxAttempts,
+            };
             broadcast({ kind: 'closed', code });
             // 迁完了：入口去装配真 app（大库要几秒），然后把这一页的客户端都叫去刷新。
             // 这段时间 `/api/migrate/state` 仍由这里回答 —— 所以必须明确报 `switching`，
