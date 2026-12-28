@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/work-tools",
-    "version": "0.2.0",
+    "version": "0.3.0-dev",
     "private": true,
     "description": "diy 域工具集（任务日志 / WorkItem账本 / 批次 / 产物）：从 chat-tools 搬出来的域侧工具。通用工具（ask / run_code / read_image …）留在 @diy-agent/chat-tools；本包只放依赖任务域（Store / WorkItemHost）的那 4 个工具",
     "files": [
@@ -16,8 +16,8 @@
         }
     },
     "dependencies": {
-        "@diy-agent/protocol": "*",
-        "@diy-agent/work": "*",
+        "@diy-agent/protocol": "0.3.0-dev",
+        "@diy-agent/work": "0.4.0-dev",
         "@diy-agent/work-contracts": "*",
         "ai": "^7.0.173",
         "zod": "^4.4.3"
