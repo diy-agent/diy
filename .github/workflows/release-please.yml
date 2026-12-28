@@ -1,0 +1,54 @@
+name: release-please
+
+# release-please（Google）自动维护版本（替代 changesets）：
+#   读 conventional commits → 维护一个 Release PR（改 package.json 版本 + CHANGELOG + 同步内部依赖）
+#   合并 Release PR → 打 tag + 建 GitHub Release。
+# 两个发布通道（分支）：
+#   main → 正式版（release-please-config.json / .release-please-manifest.json）
+#   dev  → dev 预发布通道（release-please-config.dev.json / .release-please-manifest.dev.json；版本形如 0.5.0-dev）
+# 流程：特性 PR 先进 dev（dev 通道测），测好后把 dev 合并进 main 发正式版。
+# 配置由 `node scripts/gen-release-please-config.mjs` 生成（改了发布包清单/版本请重跑）。
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write # gh workflow run 触发 release.yml
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 选通道配置
+        id: cfg
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_NAME}" = "dev" ]; then
+            echo "config=release-please-config.dev.json" >> "$GITHUB_OUTPUT"
+            echo "manifest=.release-please-manifest.dev.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "config=release-please-config.json" >> "$GITHUB_OUTPUT"
+            echo "manifest=.release-please-manifest.json" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: googleapis/release-please-action@v4
+        id: release
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          target-branch: ${{ github.ref_name }}
+          config-file: ${{ steps.cfg.outputs.config }}
+          manifest-file: ${{ steps.cfg.outputs.manifest }}
+
+      # release-please 用 GITHUB_TOKEN 建的 tag 不会再触发 push tag 的 workflow（防递归）→
+      # 用 workflow_dispatch 拉起桌面整包发布（Windows 安装包 + R2）。
+      - name: 触发桌面整包发布（Windows）
+        if: ${{ steps.release.outputs['pkgs.ts/app/diy--release_created'] == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs['pkgs.ts/app/diy--tag_name'] }}
+        run: gh workflow run release.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" -f tag="${TAG}"
