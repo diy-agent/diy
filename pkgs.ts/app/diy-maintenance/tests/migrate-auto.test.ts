@@ -228,6 +228,40 @@ describe('createMigrateModeApp 自动迁移（u58）', () => {
         }
     });
 
+    it('迁移成功到真 app 装配完成前报 switching（空窗不返回开始前快照）', async () => {
+        const dir = tempDir();
+        const children: FakeChild[] = [];
+        let finishDone: (() => void) | undefined;
+        const app = await createMigrateModeApp({
+            config: configOf(join(dir, 'diy.db')),
+            port: () => null,
+            info: () => ({ app: 'diy' }),
+            probe: pendingProbe,
+            onDone: () =>
+                new Promise<void>((resolve) => {
+                    finishDone = resolve;
+                }),
+            spawn: () => {
+                const fake = fakeChild();
+                children.push(fake);
+                return fake.child;
+            },
+        });
+        const srv = await listen(app as never);
+        try {
+            children[0]!.exit(0);
+            await sleep(20);
+            const state = (await (await fetch(`${srv.base}/api/migrate/state`)).json()) as Record<string, unknown>;
+            expect(state['mode']).toBe('migrate');
+            expect(state['switching']).toBe(true);
+            finishDone?.();
+            await sleep(20);
+        } finally {
+            await srv.close();
+            app.close();
+        }
+    });
+
     it('autoStart:false 时保持空闲（旧单测口径 / 兼容）', async () => {
         const dir = tempDir();
         let spawned = 0;
