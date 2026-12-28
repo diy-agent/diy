@@ -69,7 +69,7 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                 // 「C 档提醒」文案由宿主算好注入（`WorkItemHost.toolReminder`）：
                 ...(host.toolReminder === undefined || host.toolReminder === '' ? [] : [host.toolReminder]),
                 '**何时用**：用户给了新 WorkItem、WorkItem 变了、或要把一条 WorkItem 标完成（`status: "done"`）时用。',
-                '**效果**：新建 / 改 WorkItem 行（**一次多条**：`items` 里每条给 `id`（改已有）或 `workitem`（新建）；新建的自动分配 id `u<n>` 并挂在这个 Work 上）；回包只给确认 + 变化，全量在下一轮 `vars.workItems`。',
+                '**效果**：新建 / 改 WorkItem 行（**一次多条**：`items` 里每条给 `id`（改已有）或 `workitem`（新建）；新建的自动分配 id `u<n>` 并挂在这个 Work 上）；回包只给确认 + 变化，全量在下一轮 `vars.workItems`（dir bot 房看 `vars.works`）。',
                 '做完一条把它的 `status` 标 `"done"`（人看它就是打勾，等人验收 / 打回）—— **不要试图标 `closed`**（验收归人）。',
                 '',
                 ACCOUNT_FLOW,
@@ -153,7 +153,7 @@ export function workItemTools(host: WorkItemHost): ToolSet {
 
         workitem_list: tool({
             description:
-                '**何时用**：要看整本账（所有 WorkItem）或按状态筛选时用。**每轮 system 的 `vars.workItems` 已有全量列表**，只在要拿准 id / 查已关闭的时才用；**效果**：回 `items` + 三态 counts，只读不改。',
+                '**何时用**：要看整本账（所有 WorkItem）或按状态筛选时用。**每轮 system 的 `vars.workItems`（聚焦 Work）/ `vars.works`（全部进行中 Work）已有列表**，只在要拿准 id / 查已关闭的时才用；**效果**：回 `items` + 三态 counts，只读不改。',
             inputSchema: z.object({
                 status: z.enum(['open', 'done', 'closed']).optional().describe('按状态筛'),
             }),

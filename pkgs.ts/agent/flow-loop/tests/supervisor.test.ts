@@ -19,6 +19,7 @@ interface Harness {
     snapshots: Map<string, FlowLoopTaskSnapshot>;
     texts: Array<{ taskId: string; text: string; kind: string }>;
     acceptCalls: Array<{ taskId: string; expectedCas: string }>;
+    closeCalls: Array<{ taskId: string; expectedCas: string }>;
     authCalls: Array<{ taskId: string }>;
     settings: FlowLoopSettings;
     reader: FlowLoopReaderPort;
@@ -29,6 +30,7 @@ function makeHarness(overrides: Partial<Harness> = {}): Harness {
     const snapshots = overrides.snapshots ?? new Map<string, FlowLoopTaskSnapshot>();
     const texts: Harness['texts'] = [];
     const acceptCalls: Harness['acceptCalls'] = [];
+    const closeCalls: Harness['closeCalls'] = [];
     const authCalls: Harness['authCalls'] = [];
     const reader: FlowLoopReaderPort = {
         listTaskIds: async () => [...snapshots.keys()],
@@ -40,11 +42,16 @@ function makeHarness(overrides: Partial<Harness> = {}): Harness {
             acceptCalls.push({ taskId: input.taskId, expectedCas: input.expectedCas });
             return { state: 'accepted', closed: ['u1'] };
         },
+        close: async (input) => {
+            closeCalls.push({ taskId: input.taskId, expectedCas: input.expectedCas });
+            return { state: 'closed-work' };
+        },
     };
     return {
         snapshots,
         texts,
         acceptCalls,
+        closeCalls,
         authCalls,
         settings: {
             readonly: true,
@@ -312,6 +319,77 @@ describe('flow-loop supervisor：自动挡（授权内）', () => {
 function reqDone(updatedAt: number): FlowLoopTaskSnapshot['workItems'][number] {
     return { id: 'u1', workitem: 'WorkItem u1', status: 'done', updatedAt };
 }
+
+function closedReady(): FlowLoopTaskSnapshot {
+    return readySnapshot({ workItems: [{ id: 'u1', workitem: 'WorkItem u1', status: 'closed', updatedAt: 1_000 }] });
+}
+
+describe('flow-loop supervisor：自动挡归档 Work（close）', () => {
+    const autoSettings = (over: Partial<FlowLoopSettings> = {}): FlowLoopSettings => ({
+        readonly: false,
+        autoAccept: true,
+        notify: false,
+        staleAfterMs: 1000,
+        scanIntervalMs: 0,
+        notifyCooldownMs: 60_000,
+        ...over,
+    });
+
+    it('全部闭环 + auto 挡：重读 + 授权 + CAS → actions.close；同 CAS 幂等不重复', async () => {
+        const h = makeHarness({
+            snapshots: new Map([['task:t-001', closedReady()]]),
+            settings: autoSettings(),
+        });
+        let closeAuth = 0;
+        const supervisor = createFlowLoopSupervisor({
+            reader: h.reader,
+            settings: () => h.settings,
+            now: () => t0,
+            actions: h.actions,
+            authorization: {
+                allowAccept: async () => true,
+                allowClose: async () => {
+                    closeAuth += 1;
+                    return true;
+                },
+            },
+        });
+        const first = await supervisor.scan();
+        expect(first.actions[0]).toMatchObject({ action: 'close', state: 'closed-work', taskId: 'task:t-001' });
+        expect(h.closeCalls).toHaveLength(1);
+        expect(closeAuth).toBe(1);
+        const second = await supervisor.scan();
+        expect(second.actions[0]).toMatchObject({ action: 'close', state: 'skipped' });
+        expect(h.closeCalls).toHaveLength(1);
+    });
+
+    it('只读 / autoAccept 关 / 授权拒绝 → 不调 close', async () => {
+        for (const settings of [autoSettings({ readonly: true }), autoSettings({ autoAccept: false })]) {
+            const h = makeHarness({ snapshots: new Map([['task:t-001', closedReady()]]), settings });
+            const supervisor = createFlowLoopSupervisor({
+                reader: h.reader,
+                settings: () => h.settings,
+                now: () => t0,
+                actions: h.actions,
+                authorization: { allowAccept: async () => true },
+            });
+            const result = await supervisor.scan();
+            expect(result.actions).toEqual([]);
+            expect(h.closeCalls).toEqual([]);
+        }
+        const h = makeHarness({ snapshots: new Map([['task:t-001', closedReady()]]), settings: autoSettings() });
+        const denied = createFlowLoopSupervisor({
+            reader: h.reader,
+            settings: () => h.settings,
+            now: () => t0,
+            actions: h.actions,
+            authorization: { allowAccept: async () => true, allowClose: async () => false },
+        });
+        const result = await denied.scan();
+        expect(result.actions[0]?.state).toBe('unauthorized');
+        expect(h.closeCalls).toEqual([]);
+    });
+});
 
 describe('flow-loop supervisor：触发 / 端口事件', () => {
     it('trigger 去抖合并：连续推 N 条事件只触发一次扫描', async () => {

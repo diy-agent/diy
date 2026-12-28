@@ -10,8 +10,10 @@
 // 快照只有 task + workItems + delegations，不再有 batches。
 import {
     recheckAccept,
+    recheckClose,
     type FlowLoopAcceptOutcome,
     type FlowLoopActionPort,
+    type FlowLoopCloseOutcome,
     type FlowLoopContextSnapshot,
     type FlowLoopReaderPort,
     type FlowLoopTaskSnapshot,
@@ -54,6 +56,8 @@ export interface FlowLoopStorePort {
     queuedByChat(): Promise<Record<string, number>>;
     /** 收掉这个 Work 下全部 done 的 WorkItem（返回被收掉的 id） */
     acceptDoneWorkItems(taskId: string): Promise<string[]>;
+    /** Work 级归档（close）：status=closed + closedAt + 清 pin；返回是否本次关掉（false = 早已关 / 不存在） */
+    closeTask(taskId: string): Promise<boolean>;
 }
 
 export interface FlowLoopReaderDeps {
@@ -167,5 +171,31 @@ export function createFlowLoopAcceptAction(deps: {
                 return { state: 'error', reason: cause instanceof Error ? cause.message : String(cause) };
             }
         },
+    };
+}
+
+/**
+ * 自动挡归档动作端口（Work 级 close）：**落库前再重读一次 + 比 expectedCas**（CAS），才调 store.closeTask。
+ */
+export function createFlowLoopCloseAction(deps: {
+    store: FlowLoopStorePort;
+    reader: FlowLoopReaderPort;
+    context: () => FlowLoopContextSnapshot;
+}): NonNullable<FlowLoopActionPort['close']> {
+    return async ({ taskId, expectedCas }): Promise<FlowLoopCloseOutcome> => {
+        const fresh = await deps.reader.readTask(taskId);
+        if (fresh === undefined) return { state: 'ineligible', reason: '任务不存在' };
+        const context = deps.context();
+        const recheck = recheckClose({ snapshot: fresh, context, expectedCas });
+        if (recheck.state === 'already-closed') return { state: 'already-closed' };
+        if (recheck.state === 'cas-mismatch') return { state: 'cas-mismatch', reason: recheck.reason };
+        if (recheck.state === 'ineligible') return { state: 'ineligible', reason: recheck.reason };
+        try {
+            const closed = await deps.store.closeTask(taskId);
+            if (!closed) return { state: 'already-closed' };
+            return { state: 'closed-work' };
+        } catch (cause) {
+            return { state: 'error', reason: cause instanceof Error ? cause.message : String(cause) };
+        }
     };
 }

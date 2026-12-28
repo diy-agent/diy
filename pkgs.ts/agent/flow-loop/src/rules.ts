@@ -134,8 +134,10 @@ export type FlowLoopFindingKind =
     | 'template-missing'
     /** WorkItem 已全 done，但 flow 停在某阶段没推进（不自动推进 / 跳过） */
     | 'flow-incomplete'
-    /** 遗留待验收（有 done 的 WorkItem 还没验收 / 打回） */
-    | 'awaiting-accept';
+    /** 遗留待验收（有 done 的 WorkItem 还没验收 / 打回；Work 级验收） */
+    | 'awaiting-accept'
+    /** Work 已完成（WorkItem 全部 closed + flow 走完 + 无在办委派）—— 自动挡归档 / 人参与挡待人验收 */
+    | 'work-complete';
 
 export interface FlowLoopAcceptEligibility {
     eligible: boolean;
@@ -179,7 +181,65 @@ export function acceptCasToken(snapshot: FlowLoopTaskSnapshot): string {
         .sort((a, b) => a.id.localeCompare(b.id))
         .map((item) => `${item.id}:${item.status}:${item.updatedAt}`)
         .join(',');
-    return [snapshot.task.id, snapshot.task.flowId ?? '', snapshot.task.flowCurrent ?? '', itemPart].join('|');
+    return [
+        snapshot.task.id,
+        snapshot.task.flowId ?? '',
+        snapshot.task.flowCurrent ?? '',
+        snapshot.task.closed ? 'closed' : 'open',
+        itemPart,
+    ].join('|');
+}
+
+/**
+ * Work 级归档（close）的结构性拦阻原因（不含审批挡）：
+ *   · 必须有 WorkItem 且全部 closed；
+ *   · flow 走完（无 flow 或 current=null，不在待评估）；
+ *   · 模板未失效；
+ *   · 没有还在办（creating / active）的委派。
+ * 空数组 = 结构上可以归档（自动挡直接关；人参与挡等人验收）。
+ */
+export function workCloseBlockers(input: {
+    snapshot: FlowLoopTaskSnapshot;
+    view: FlowView;
+    templateMissing?: boolean;
+}): string[] {
+    const { snapshot, view, templateMissing } = input;
+    const blockers: string[] = [];
+    const items = snapshot.workItems;
+    if (items.length === 0) {
+        blockers.push('没有 WorkItem（空 Work 不自动归档）');
+    } else {
+        const notClosed = items.filter((item) => item.status !== 'closed');
+        if (notClosed.length > 0) {
+            const open = notClosed.filter((item) => item.status === 'open').length;
+            const done = notClosed.filter((item) => item.status === 'done').length;
+            blockers.push(`还有 ${String(notClosed.length)} 条 WorkItem 未 closed（open ${String(open)} / done ${String(done)}）`);
+        }
+    }
+    if (templateMissing === true) blockers.push('工作流模板失效（任务绑定的流不在目录里）');
+    const flowError = view.flow === null ? undefined : flowGateError(view);
+    if (flowError !== undefined) blockers.push(flowError);
+    const active = snapshot.delegations.filter(
+        (row) => row.status === 'creating' || row.status === 'active',
+    ).length;
+    if (active > 0) blockers.push(`还有 ${String(active)} 个在办委派`);
+    return blockers;
+}
+
+/** Work 级归档资格（结构拦阻 + 审批挡）—— 自动挡 close 的纯判据 */
+export function closeEligibility(input: {
+    snapshot: FlowLoopTaskSnapshot;
+    view: FlowView;
+    approvalMode: ApprovalMode;
+    templateMissing?: boolean;
+}): FlowLoopAcceptEligibility {
+    const blockers = workCloseBlockers({
+        snapshot: input.snapshot,
+        view: input.view,
+        ...(input.templateMissing === undefined ? {} : { templateMissing: input.templateMissing }),
+    });
+    if (input.approvalMode !== 'auto') blockers.push('当前是「人参与」挡：验收 / 归档归人');
+    return { eligible: blockers.length === 0, blockers };
 }
 
 /** 自动挡资格（纯判据；不看 flow-loop 自身的 readonly / autoAccept 开关） */
@@ -321,6 +381,23 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
         });
     }
 
+    // 2b) Work 级完成（WorkItem 全部 closed + flow 走完 + 无在办委派）：自动挡归档 / 人参与挡待人验收
+    const closeBlockers = workCloseBlockers({ snapshot, view, templateMissing });
+    if (closeBlockers.length === 0) {
+        const eligibility = closeEligibility({ snapshot, view, approvalMode, templateMissing });
+        findings.push({
+            kind: 'work-complete',
+            severity: 'info',
+            ...taskBase,
+            message:
+                `任务「${task.title}」已完成（WorkItem 全部验收、流程走完）—— ` +
+                (eligibility.eligible ? '自动挡将归档（close）。' : '待人验收 / 归档。'),
+            eligibility,
+            casToken: acceptCasToken(snapshot),
+            detail: `closed=${String(snapshot.workItems.length)};eligible=${eligibility.eligible ? '1' : '0'};blockers=${eligibility.blockers.join('|')};`,
+        });
+    }
+
     // 3) flow 没走完但 WorkItem 已全 done：需要执行者推进 / 跳过（flow-loop 不推）
     if (!view.assess && view.flow !== null && !view.done && openItems.length === 0) {
         findings.push({
@@ -370,7 +447,8 @@ export function findingFingerprint(finding: FlowLoopFinding): string {
         finding.eligibility === undefined
             ? ''
             : `${finding.eligibility.eligible ? '1' : '0'}:${finding.eligibility.blockers.join('|')}`;
-    return [finding.kind, blocked, eligibility, finding.detail ?? ''].join('#');
+    const base = [finding.kind, blocked, eligibility];
+    return (finding.detail ?? '') === '' ? base.join('#') : [...base, finding.detail].join('#');
 }
 
 /** 通知正文（给责任人看；统一前缀，便于人一眼认出是监督器发的） */
@@ -412,6 +490,37 @@ export function recheckAccept(input: {
     const templateMissing =
         snapshot.task.flowId !== null && flowById(context.catalog, snapshot.task.flowId) === undefined;
     const eligibility = acceptEligibility({ snapshot, view, approvalMode, templateMissing });
+    if (!eligibility.eligible) {
+        return { state: 'ineligible', casToken, reason: eligibility.blockers.join('；') };
+    }
+    return { state: 'ok', casToken };
+}
+
+/**
+ * 自动挡归档 Work 前的重读判定（同 recheckAccept 的结构，判据换成 close）：
+ *   · 重读的 CAS 与发现时不一致 → cas-mismatch；
+ *   · Work 已 closed → already-closed；
+ *   · 结构拦阻 / 审批挡不过 → ineligible；
+ *   · 都过 → ok。
+ */
+export function recheckClose(input: {
+    snapshot: FlowLoopTaskSnapshot;
+    context: FlowLoopContextSnapshot;
+    expectedCas: string;
+}): FlowLoopAcceptRecheck {
+    const { snapshot, context, expectedCas } = input;
+    if (snapshot.task.closed) return { state: 'already-closed' };
+    const casToken = acceptCasToken(snapshot);
+    if (casToken !== expectedCas) {
+        return { state: 'cas-mismatch', casToken, reason: '重读账本与发现时的 CAS 指纹不一致' };
+    }
+    const view = flowView(context.catalog, snapshot.task.flowId, snapshot.task.flowCurrent);
+    const approvalMode = effectiveApprovalMode(snapshot.task.approvalMode, {
+        approvalMode: context.approvalMode,
+    });
+    const templateMissing =
+        snapshot.task.flowId !== null && flowById(context.catalog, snapshot.task.flowId) === undefined;
+    const eligibility = closeEligibility({ snapshot, view, approvalMode, templateMissing });
     if (!eligibility.eligible) {
         return { state: 'ineligible', casToken, reason: eligibility.blockers.join('；') };
     }

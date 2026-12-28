@@ -131,14 +131,16 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const [rejectText, setRejectText] = React.useState('');
     const dirBot = Object.values(bots).find((bot) => bot.homeChatId === chat.id);
 
-    // 待验收 = 这些 Work 里 status === 'done' 的 WorkItem（批退役后直接到条目级）
-    const pendingAccept = mine.flatMap((work) =>
-        (summaries[work.id]?.items ?? [])
-            .filter((row) => row.status === 'done')
-            .map((row) => ({ workId: work.id, workTitle: chatTitle(work), row })),
-    );
+    // 待验收 = **Work 级**（2026-12-28 u74）：有 WorkItem 且全部 done/closed 的 open Work（人验收后收口并归档）
+    const pendingWorks = mine
+        .filter((work) => {
+            if (work.status === 'closed') return false;
+            const items = summaries[work.id]?.items ?? [];
+            return items.length > 0 && items.every((row) => row.status === 'done' || row.status === 'closed');
+        })
+        .map((work) => ({ work, summary: summaries[work.id] ?? EMPTY_SUMMARY }));
     const askCount = askRows.length > 0 ? askRows.length : pendingAsk;
-    const todoCount = askCount + pendingAccept.length;
+    const todoCount = askCount + pendingWorks.length;
 
     const act = async (key: string, action: () => Promise<unknown>): Promise<void> => {
         setBusyKey(key);
@@ -157,11 +159,10 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         }
     };
 
-    const acceptItem = (key: string, workId: string, workitemId: string): Promise<void> =>
-        act(key, () => diy.workItems.accept(workId, workitemId));
+    const acceptWork = (key: string, workId: string): Promise<void> => act(key, () => diy.tasks.accept(workId));
 
-    const rejectItem = (key: string, workId: string, workitemId: string, reason?: string): Promise<void> =>
-        act(key, () => diy.workItems.reject(workId, workitemId, reason)).then(() => {
+    const rejectWork = (key: string, workId: string, reason?: string): Promise<void> =>
+        act(key, () => diy.tasks.reject(workId, reason)).then(() => {
             setRejectKey(null);
             setRejectText('');
         });
@@ -195,7 +196,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         return () => window.removeEventListener('diy:open-worker', onOpen);
     }, [openWorkerByLease]);
 
-    const rejectControls = (key: string, workId: string, workitemId: string): React.JSX.Element => {
+    const rejectControls = (key: string, workId: string): React.JSX.Element => {
         if (rejectKey !== key) return <></>;
         const busy = busyKey === key;
         return (
@@ -211,7 +212,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                     variant="outline"
                     disabled={busy}
                     data-reject-confirm
-                    onClick={() => void rejectItem(key, workId, workitemId, rejectText.trim() || undefined)}
+                    onClick={() => void rejectWork(key, workId, rejectText.trim() || undefined)}
                 >
                     确认打回
                 </Button>
@@ -282,25 +283,33 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                           <span className="min-w-0 break-words">待答：{title}</span>
                       </div>
                   ))}
-            {pendingAccept.map(({ workId, workTitle, row }) => {
-                const rowKey = `${workId}:${row.id}`;
+            {pendingWorks.map(({ work, summary }) => {
+                const rowKey = `work:${work.id}`;
                 const busy = busyKey === rowKey;
                 const error = rowErrors[rowKey];
+                const number = (work as unknown as { number?: number }).number;
                 return (
                     <div
                         key={`todo-${rowKey}`}
                         className="flex flex-col gap-1 rounded-md border border-border px-2 py-1"
-                        data-todo-workitem={rowKey}
+                        data-todo-work={work.id}
                     >
-                        <div className="flex min-w-0 gap-1.5">
+                        <button
+                            type="button"
+                            className="flex min-w-0 gap-1.5 text-left hover:underline"
+                            title="聚焦这个 Work"
+                            onClick={() => {
+                                void openWork(work.id);
+                            }}
+                        >
                             <span className="shrink-0 text-amber-500">◐</span>
                             <span className="min-w-0 break-words">
-                                待验收：{shortText(workTitle, 16)} · #{row.number ?? '?'}{' '}
-                                {shortText(row.workitem, 28)}
+                                待验收：{shortText(chatTitle(work), 18)} · #{typeof number === 'number' ? number : '?'}{' '}
+                                （{summary.finished}/{summary.total} 条）
                             </span>
-                        </div>
+                        </button>
                         {rejectKey === rowKey ? (
-                            rejectControls(rowKey, workId, row.id)
+                            rejectControls(rowKey, work.id)
                         ) : (
                             <div className="flex items-center gap-1.5 pl-3.5">
                                 <Button
@@ -308,8 +317,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                     variant="outline"
                                     disabled={busy}
                                     data-todo-accept
-                                    title="验收这条 WorkItem（done → closed）"
-                                    onClick={() => void acceptItem(rowKey, workId, row.id)}
+                                    title="Work 级验收：done WorkItem 全 closed + Work 归档"
+                                    onClick={() => void acceptWork(rowKey, work.id)}
                                 >
                                     {busy ? '验收中…' : '验收'}
                                 </Button>
@@ -318,7 +327,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                     variant="ghost"
                                     disabled={busy}
                                     data-todo-reject
-                                    title="打回这条 WorkItem（回 open，原因写 journal）"
+                                    title="Work 级打回：done WorkItem 退回 open，原因写 journal"
                                     onClick={() => {
                                         setRejectKey(rowKey);
                                         setRejectText('');
@@ -447,39 +456,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                                 {body}
                                             </div>
                                         )}
-                                        {row.status === 'done' ? (
-                                            <div className="flex flex-col gap-0.5 pl-4">
-                                                {rejectKey === rowKey ? (
-                                                    rejectControls(rowKey, work.id, row.id)
-                                                ) : (
-                                                    <div className="flex items-center gap-1">
-                                                        <Button
-                                                            size="xs"
-                                                            variant="outline"
-                                                            disabled={busy}
-                                                            data-workitem-accept={rowKey}
-                                                            onClick={() =>
-                                                                void acceptItem(rowKey, work.id, row.id)
-                                                            }
-                                                        >
-                                                            验收
-                                                        </Button>
-                                                        <Button
-                                                            size="xs"
-                                                            variant="ghost"
-                                                            disabled={busy}
-                                                            data-workitem-reject={rowKey}
-                                                            onClick={() => {
-                                                                setRejectKey(rowKey);
-                                                                setRejectText('');
-                                                            }}
-                                                        >
-                                                            打回
-                                                        </Button>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        ) : null}
+
                                         {rowErrors[rowKey] === undefined ? null : (
                                             <div className="break-words pl-4 text-destructive">
                                                 {rowErrors[rowKey]}

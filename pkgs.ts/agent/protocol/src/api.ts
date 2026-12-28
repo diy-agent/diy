@@ -194,6 +194,27 @@ export const tasksApi = RpcSchema.group({
         /** 返回 { id, deleted: string[] }（任务只删自己） */
         remove: RpcSchema.unary({ input: { id: Id.describe('任务 id') }, output: Any }),
         /**
+         * **Work 级验收**（2026-12-28 u74）：验收通过 → 该 Work 的 done WorkItem 全收成 closed + Work 归档
+         * （status=closed / closedAt / 清 pin）。前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、
+         * 无在办委派。审批挡沿用 `assertAcceptActor`：human 挡只允许人，auto 挡允许 bot。
+         */
+        accept: RpcSchema.unary({
+            input: { id: Id.describe('Work id'), actor: ActorParam },
+            output: Any,
+        }),
+        /**
+         * **Work 级打回**：该 Work 的 done WorkItem 退回 open（Work 保持 open），原因写 journal + 房间公告。
+         * 审批挡同 accept（human 挡只允许人）。
+         */
+        reject: RpcSchema.unary({
+            input: {
+                id: Id.describe('Work id'),
+                reason: z.string().optional().describe('为什么打回（可选，写进 journal）'),
+                actor: ActorParam,
+            },
+            output: Any,
+        }),
+        /**
          * 批量收口（2026-12-26）：把父任务名下「已完成」的 delegate 子任务一次关闭（供 hub / 人收尾用）。
          *
          * 判据与单条 `tasks.update status=closed` 同一条（无未结 WorkItem + 有委派记录时已收口）；
@@ -664,31 +685,6 @@ export const workItemsApi = RpcSchema.group({
                 id: Id.describe('任务房间 id'),
                 workItemId: Id.describe('WorkItem id'),
                 workitem: z.string().describe('新的WorkItem正文（多行原样存；空串会被拒）'),
-            },
-            output: Any,
-        }),
-        /**
-         * **验收**（WorkItem 级）：`done` → `closed`（关闭权在人；open 的条目不能验收）。
-         */
-        accept: RpcSchema.unary({
-            input: {
-                id: Id.describe('任务房间 id'),
-                workItemId: Id.describe('WorkItem id'),
-                // 2026-12-25 过渡参数（见 ActorParam）：必填；ctx/header 身份做好后撤
-                actor: ActorParam,
-            },
-            output: Any,
-        }),
-        /**
-         * **打回一条 WorkItem**（2026-12-28 批退役后验收改 WorkItem 级）：`done` → `open`，
-         * 原因写 journal（append-only）。人动作（审批挡 human 挡只允许人）。
-         */
-        reject: RpcSchema.unary({
-            input: {
-                id: Id.describe('任务房间 id'),
-                workItemId: Id.describe('WorkItem id'),
-                reason: z.string().optional().describe('为什么打回（可选，写进 journal）'),
-                actor: ActorParam,
             },
             output: Any,
         }),
@@ -1331,8 +1327,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'workItems.text': '账本的纯文本渲染（进提示词用）',
     'workItems.storage': '库里那几行原样（work_items / work_tasks），给人核对存储用',
     'workItems.setWorkItem': '人改WorkItem正文（只动 workitem 一格）',
-    'workItems.accept': '验收 WorkItem（actor 必填；人参与挡只收 human）：done → closed（open 的不能验收）',
-    'workItems.reject': '打回 WorkItem（actor 必填）：done → open，原因写 journal',
+    'tasks.accept': 'Work 级验收（actor 必填；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
+    'tasks.reject': 'Work 级打回（actor 必填）：done WorkItem 回 open + 原因写 journal',
     'workItems.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'workItems.remove': '人删掉一条WorkItem（真删）',
     'workItems.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
@@ -1423,9 +1419,9 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     recovery: '启动时可恢复的房间：清单 / 恢复',
     skills: '技能清单：列（名字 + 说明）',
     history: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
-    tasks: '任务（Work）：列 / 建 / 改 / 删 / 聚焦（Work 页白板；批 11 / u43）',
+    tasks: '任务（Work）：列 / 建 / 改 / 删 / 聚焦 / 验收 / 打回',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
-    workItems: 'WorkItem账本：条目 / 批 / 修改要求 / 产物 / 收批',
+    workItems: 'WorkItem账本：条目 / 产物 / 改正文 / 关闭重开 / 删除',
     workerLeases: 'worker 租约：派活（acquire）/ 心跳 / 释放 / 回收 / 查 / fencing 写 deliverable·receipt',
     usage: '用量花费聚合（看板与 diy usage 同一份数）',
     telemetry: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',

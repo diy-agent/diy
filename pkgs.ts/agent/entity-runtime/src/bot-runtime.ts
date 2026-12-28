@@ -125,7 +125,7 @@ import type {
     RunCodeHost,
 } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
-import { type WorkItemsContextSource } from '@diy-agent/work';
+import { type WorksContextSource, type WorkItemsContextSource } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
@@ -2571,6 +2571,8 @@ export class BotRuntime {
      * 工具与上下文走同一个入口（不另算一份）。
      */
     private workItemsContextCache: WorkItemsContextSource = { workItems: [] };
+    /** dir bot 房：全部进行中 Work 的 map 事实源（`vars.works`；2026-12-28 u74） */
+    private worksContextCache: WorksContextSource = { works: [] };
     /** 当前 Work 的 flowId / 游标（Work 级 flow）：每次刷新上下文时从 task 读，工具 host 现读它 */
     private taskFlowIdCache: string | null = null;
     private taskFlowCurrentCache: string | null = null;
@@ -2612,10 +2614,17 @@ export class BotRuntime {
 
     private async refreshContextData(): Promise<void> {
         if (this.deps.spec.type === 'project') {
-            // dir bot 房（批 11 / u43）：聚焦 Work 决定账本 / 日志上下文；没聚焦 = 只有基础上下文
-            const focusId = await this.deps.store.focusWorkOf(this.id);
+            // dir bot 房（批 11 / u43）：聚焦 Work 决定账本 / 日志上下文；没聚焦 = 只有基础上下文。
+            // 2026-12-28 u74：全部进行中（open）Work 自动挂 `vars.works`（不依赖聚焦）；归档 Work 不在里面。
+            const rawFocusId = await this.deps.store.focusWorkOf(this.id);
+            const rawFocusTask = rawFocusId === undefined ? undefined : await this.deps.store.taskOf(rawFocusId);
+            // 归档（closed）的 Work 不再算聚焦（脱离 context）；顺手清掉指针
+            const focusClosed = rawFocusTask?.status === 'closed';
+            if (focusClosed && rawFocusId !== undefined) await this.deps.domainStore.setFocusWork(this.id, null);
+            const focusId = focusClosed ? undefined : rawFocusId;
             this.focusWorkId = focusId ?? null;
-            this.focusWorkRecord = focusId === undefined ? null : ((await this.deps.store.taskOf(focusId)) ?? null);
+            this.focusWorkRecord = focusId === undefined ? null : (rawFocusTask ?? null);
+            await this.refreshWorksContextData();
             if (focusId === undefined) {
                 this.workItemsContextCache = { workItems: [] };
                 this.workItemsHintCache = undefined;
@@ -2632,6 +2641,42 @@ export class BotRuntime {
         this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
         if (this.deps.spec.type !== 'task') return;
         await this.refreshLedgerContextData(this.id);
+    }
+
+    /**
+     * dir bot 房的 `vars.works`：本项目全部进行中（open）的 Work + 各自 WorkItem / flow。
+     * 已归档（closed）的 Work 不进（归档 = 不再进 context）。
+     */
+    private async refreshWorksContextData(): Promise<void> {
+        const tasks = (await this.deps.domainStore.listTasks()).filter(
+            (task) => task.projectId === this.id && task.status !== 'closed',
+        );
+        const works = await Promise.all(
+            tasks.map(async (task) => ({
+                id: task.id,
+                number: task.number,
+                title: task.title,
+                status: task.status,
+                updatedAt: task.updatedAt,
+                flowId: task.flowId ?? null,
+                flowCurrent: task.flowCurrent ?? null,
+                approvalMode: task.approvalMode ?? null,
+                workItems: await this.deps.store.listWorkItems(task.id),
+                flowEvents: await this.deps.store.listFlowEvents(task.id),
+            })),
+        );
+        const catalog = this.deps.catalog?.();
+        this.worksContextCache = {
+            works,
+            ...(catalog === undefined ? {} : { catalog }),
+            defaultApprovalMode: this.deps.flowSettings?.()?.approvalMode ?? 'auto',
+            focusedWorkId: this.focusWorkId,
+        };
+    }
+
+    private worksContextSource(): WorksContextSource | undefined {
+        if (this.deps.spec.type !== 'project') return undefined;
+        return this.worksContextCache;
     }
 
     /** 账本上下文（task 房 = 本房；dir bot 房 = 聚焦 Work）—— 两边的刷新逻辑同一份 */
@@ -2751,6 +2796,7 @@ export class BotRuntime {
             journal: () => this.journalContextCache,
             // dir bot 房聚焦 Work 时的 vars.work（含 Work 级 instructions 覆盖）
             ...(this.deps.spec.type === 'project' ? { work: () => this.focusWorkContextValue() } : {}),
+            ...(this.deps.spec.type === 'project' ? { works: () => this.worksContextSource() } : {}),
             ...(this.deps.spec.type === 'task' || this.deps.spec.type === 'project'
                 ? {
                       workItems: () => this.workItemsContextSource(),

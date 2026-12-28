@@ -1,7 +1,7 @@
 // useWorkItemBoard —— Work 账本（WorkItem 级）的数据源与写入（2026-12-28 批退役后重写）。
 //
 // 写入：
-//   · 验收 / 打回：`workItems.accept` / `workItems.reject`（人动作，WorkItem 级）；
+//   · 验收 / 打回：`tasks.accept` / `tasks.reject`（人动作，**Work 级**，2026-12-28 u74）；
 //   · 关闭 / 重开：`workItems.close`；删：`workItems.remove`；改正文：`workItems.setWorkItem`；
 //   · flow 阶段动作（Work 级）：`flows.advance / skip / assess / reject`。
 //
@@ -16,10 +16,10 @@ export function useWorkItemBoard(chatId: string): {
     board: WorkItemBoardView | null;
     error: string | null;
     reload: () => void;
-    /** 验收一条 WorkItem（done → closed） */
-    acceptWorkItem: (workItemId: string) => Promise<boolean>;
-    /** 打回一条 WorkItem（done → open；原因写 journal） */
-    rejectWorkItem: (workItemId: string, reason?: string) => Promise<boolean>;
+    /** Work 级验收（done WorkItem 全 closed + Work 归档） */
+    acceptWork: () => Promise<boolean>;
+    /** Work 级打回（done WorkItem 回 open；原因写 journal） */
+    rejectWork: (reason?: string) => Promise<boolean>;
     /** 人自己关闭 / 重开一条（`closed = false` 重开） */
     setClosed: (workItemId: string, closed: boolean) => void;
     /** 删掉一条 WorkItem（真删） */
@@ -85,12 +85,9 @@ export function useWorkItemBoard(chatId: string): {
         board,
         error,
         reload: load,
-        acceptWorkItem: React.useCallback(
-            (workItemId) => run(() => diy.workItems.accept(chatId, workItemId)),
-            [chatId, run],
-        ),
-        rejectWorkItem: React.useCallback(
-            (workItemId, reason) => run(() => diy.workItems.reject(chatId, workItemId, reason)),
+        acceptWork: React.useCallback(() => run(() => diy.tasks.accept(chatId)), [chatId, run]),
+        rejectWork: React.useCallback(
+            (reason?: string) => run(() => diy.tasks.reject(chatId, reason)),
             [chatId, run],
         ),
         setClosed,
