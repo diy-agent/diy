@@ -35,10 +35,12 @@ import {
     useSelectedChat,
     ChaosPanel,
     WORK_PAGE,
+    jumpToAsk,
     type Chat,
 } from '@diy-agent/entity-chat';
 import { WorkOverview, WorkDiag, FocusWorkBar } from './WorkPage';
-import { BotSideColumn, BotWorkPanel } from './BotWorkPanel';
+import { BotSideColumn, type WorkerTarget } from './BotSideColumn';
+import { WorkerConversationView } from './WorkerView';
 
 import { useWb } from '@diy-agent/workbench-shell';
 import { DIY_CHAT_COPY } from './chat-copy';
@@ -240,27 +242,73 @@ function ChatBody() {
     // 的运行时 tab —— 那个功能随目标层改成就地展开已下线，只剩「刷新后回来一个死 tab
     // （没有这条WorkItem：u197）」，所以整套运行时视图机制一起删掉了（见 workbench-shell 的 `ViewDef`）。
     const chat = useSelectedChat();
-    // 批 15 / lab（A+C）：dir bot 房 = bot 页 —— 右栏 Work 面板（A）+ 对话流里的工作事件卡（C，在 DiyChatView 里注入）
+    const chatId = chat?.id ?? '';
+    // 批 15 / u63：中间对话区在 dir bot 会话 / worker 会话之间切（右栏面板已删，工作信息全在左栏）
+    const [workerView, setWorkerView] = React.useState<WorkerTarget | null>(null);
+    // 换房间（换 dir bot / 换页）就回到默认会话，别把上一个房间的 worker 会话带过来
+    React.useEffect(() => {
+        setWorkerView(null);
+    }, [chatId]);
+    // 看 worker 会话时点「待答」：先切回 dir bot 会话（AskCard 只在它那儿），再重试跳转
+    const [pendingAsk, setPendingAsk] = React.useState<string | null>(null);
+    React.useEffect(() => {
+        if (pendingAsk === null || workerView !== null) return;
+        let tries = 0;
+        let timer: number | undefined;
+        const attempt = (): void => {
+            if (jumpToAsk(pendingAsk)) {
+                setPendingAsk(null);
+                return;
+            }
+            tries += 1;
+            if (tries < 40) timer = window.setTimeout(attempt, 50);
+            else setPendingAsk(null);
+        };
+        timer = window.setTimeout(attempt, 60);
+        return () => {
+            if (timer !== undefined) window.clearTimeout(timer);
+        };
+    }, [pendingAsk, workerView]);
+    const onJumpToAsk = React.useCallback((askId: string): void => {
+        if (jumpToAsk(askId)) return;
+        setWorkerView(null);
+        setPendingAsk(askId);
+    }, []);
+    const onOpenDirBot = React.useCallback((): void => {
+        setWorkerView(null);
+    }, []);
+    // 批 15 / lab：dir bot 房 = bot 页 —— 左栏（头像入口 + 待我处理 + Works 工作卡片）+ 中间会话（dir bot / worker）
     return (
         <div className="flex h-full min-h-0 flex-col">
             {/* 批 11 / u43：dir bot 房（项目页）顶上的「当前聚焦 Work」条 */}
             {chat?.type === 'project' ? <FocusWorkBar chat={chat} /> : null}
             <div className="flex min-h-0 flex-1">
-                {chat?.type === 'project' ? <BotSideColumn chat={chat} /> : null}
+                {chat?.type === 'project' ? (
+                    <BotSideColumn
+                        chat={chat}
+                        activeWorkerSessionId={workerView?.sessionId ?? null}
+                        onOpenWorker={setWorkerView}
+                        onOpenDirBot={onOpenDirBot}
+                        onJumpToAsk={onJumpToAsk}
+                    />
+                ) : null}
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                    <div className="wb-chat min-h-0 flex-1">
-                        <EntityChatApp
-                            sidebar={false}
-                            bar="host"
-                            {...(sharedSurfaceOn() ? { surface: 'shared' as const } : {})}
-                            onOpenModelSettings={openModelSettings}
-                            onOpenCompactSettings={openCompactSettings}
-                            emptyPrompt={DIY_CHAT_COPY.emptyPrompt}
-                            placeholder={DIY_CHAT_COPY.placeholder}
-                        />
-                    </div>
+                    {workerView === null ? (
+                        <div className="wb-chat min-h-0 flex-1">
+                            <EntityChatApp
+                                sidebar={false}
+                                bar="host"
+                                {...(sharedSurfaceOn() ? { surface: 'shared' as const } : {})}
+                                onOpenModelSettings={openModelSettings}
+                                onOpenCompactSettings={openCompactSettings}
+                                emptyPrompt={DIY_CHAT_COPY.emptyPrompt}
+                                placeholder={DIY_CHAT_COPY.placeholder}
+                            />
+                        </div>
+                    ) : (
+                        <WorkerConversationView target={workerView} onBack={onOpenDirBot} />
+                    )}
                 </div>
-                {chat?.type === 'project' ? <BotWorkPanel chat={chat} /> : null}
             </div>
         </div>
     );
