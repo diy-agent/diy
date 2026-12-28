@@ -65,7 +65,7 @@ export function workArtifactTool(host: ArtifactHost, kinds: ArtifactKindList) {
                 if (workitem === undefined || workitem === '') {
                     return {
                         ok: false,
-                        error: '产物必须挂在某个目标/WorkItem下：传 workitem（账本条目 id）。不确定挂哪条就先 workitem_list / 看 vars.batches，别挂成任务级。',
+                        error: '产物必须挂在某个目标/WorkItem下：传 workitem（账本条目 id）。不确定挂哪条就先 workitem_list / 看 vars.workItems，别挂成任务级。',
                     };
                 }
                 const row = await host.store.attachArtifact(host.chatId, {

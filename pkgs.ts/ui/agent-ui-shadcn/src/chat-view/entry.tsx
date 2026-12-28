@@ -326,7 +326,7 @@ export function EntryView({
     const runs = runsOf(entry.parts);
     const copyable = plainTextOf(entry.parts);
     const continuation = entry.segment !== undefined && entry.segment > 0;
-    const authorName = ports.authorName?.(entry.author, entry) ?? entry.author?.name ?? 'bot';
+    const authorName = ports.authorName?.(entry.author, entry) ?? entry.author?.name ?? '系统';
     return (
         <div className="group">
             <div className="mb-1 flex items-center gap-1.5 text-xs">

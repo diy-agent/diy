@@ -92,13 +92,19 @@ export async function backfillFlowTaskLevel(
             projects.map((row) => [String(row['id']), row['spec'] === null || row['spec'] === undefined ? null : String(row['spec'])]),
         );
 
+        // 2026-12-28 批退役（迁移 152）后 work_batches 已被删：老批相关的回填已由迁移 152 做完
+        const hasBatches = await hasTable('work_batches');
         const tasks = (await db.prepare('SELECT id, project_id AS project, flow_id AS flow FROM work_tasks').all()) as Row[];
         for (const task of tasks) {
             result.tasks += 1;
             const taskId = String(task['id']);
-            const rows = (await db
-                .prepare('SELECT id, type, closed_at, flow FROM work_batches WHERE task_id = ? ORDER BY updated_at DESC, id DESC')
-                .all(taskId)) as Row[];
+            const rows = hasBatches
+                ? ((await db
+                      .prepare(
+                          'SELECT id, type, closed_at, flow FROM work_batches WHERE task_id = ? ORDER BY updated_at DESC, id DESC',
+                      )
+                      .all(taskId)) as Row[])
+                : [];
             // 任务已经有 flow_id（新数据 / 之前回填过）→ 沿用它；没有才从旧 type 映射推导
             const existing = task['flow'];
             let flowId: string | null = typeof existing === 'string' && existing !== '' ? existing : null;
@@ -133,6 +139,7 @@ export async function backfillFlowTaskLevel(
                 }
             }
             const flowDef = flowId === null ? undefined : catalog.flows.find((flow) => flow.id === flowId);
+            if (!hasBatches) continue;
             for (const row of rows) {
                 result.batches += 1;
                 if (flowDef === undefined) {

@@ -37,7 +37,7 @@ updated: 2026-12-16
 2026-12-12 起它**整张表都没了**（u254 停写 → u271 迁移 101 删表）：
 
 - 日志 → `work_journal(chat_id, at, kind, text, workitem)`（u252，迁移 094）
-- 账本变更 → 旧事件表（u253，后退役；现以 `work_items` + `work_batches` 为准）
+- 账本变更 → 旧事件表（u253，后退役；现以 `work_items` 为准；批 `work_batches` 2026-12-28 退役）
 - 提问 → `asks`（u242，迁移 090）；投递终态 → `deliveries.state`（本就是真源）
 - 时间线要看的 → `entity_items`
 
@@ -80,7 +80,7 @@ updated: 2026-12-16
 ## 正文引用记号（chip）
 
 **写时唯一形式**（批 31，2026-12-22 用户裁）：`[显示快照](ref:<type>:<id>)`，`type` =
-`task` / `project` / `global` / `workitem` / `batch` / `skill` / `gh` / `path`，`id` 用实体 id
+`task` / `project` / `global` / `workitem` / `skill` / `gh` / `path`，`id` 用实体 id
 （task/project/global = 容器 id，skill = 技能名、gh = PR 号、path = 仓库相对路径）。
 
 解析与渲染的唯一实现：`pkgs.ts/agent/protocol/src/refs.ts`（`refTokensOf` / `refLinkOf`）→

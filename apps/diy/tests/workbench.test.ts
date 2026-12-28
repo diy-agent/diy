@@ -318,8 +318,8 @@ describe('pageFor：未知类型不许掉进任务页', () => {
             'next-request',
             'messages',
         ]);
-        // 项目没有内部拆分（workitem 是 task 私有的轻实体）
-        expect(viewsIn(wbViews, 'project', 'detail').map((item) => item.id)).toEqual(['detail']);
+        // 项目左栏：工作（默认，u64）+ 项目信息
+        expect(viewsIn(wbViews, 'project', 'detail').map((item) => item.id)).toEqual(['works', 'detail']);
     });
 
 

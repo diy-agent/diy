@@ -92,7 +92,7 @@ export function displayItemsWithStreaming(
 ): readonly AgentItem[] {
     if (!running || streaming === undefined || streaming === '') return items;
     const lastBot = [...items].reverse().find((item) => item.author?.role === 'bot')?.author;
-    const author: AgentAuthor = lastBot ?? { id: 'bot', name: 'bot', role: 'bot' };
+    const author: AgentAuthor = lastBot ?? { id: 'bot', name: '助手', role: 'bot' };
     const turnId = typeof items.at(-1)?.data?.['turnId'] === 'string' ? (items.at(-1)?.data?.['turnId'] as string) : undefined;
     return [
         ...items,

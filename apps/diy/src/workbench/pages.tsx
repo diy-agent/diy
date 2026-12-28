@@ -18,12 +18,15 @@
 
 import * as React from 'react';
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@diy-agent/ui-shadcn';
-import { specOfProject, type FlowCatalog, type FlowSettings } from '@diy-agent/protocol';
+import { flowView, specOfProject, type FlowCatalog, type FlowSettings } from '@diy-agent/protocol';
 import {
+    actions,
     addressOf,
     diy,
     EntityChatApp,
+    focusWorkOfChat,
     navigate,
+    openWork,
     ChatStatusBoard,
     DelegationCard,
     WorkItemBoardView,
@@ -34,10 +37,12 @@ import {
     useChats,
     useSelectedChat,
     ChaosPanel,
-    WORK_PAGE,
+    jumpToAsk,
     type Chat,
 } from '@diy-agent/entity-chat';
-import { WorkOverview, WorkDiag, FocusWorkBar } from './WorkPage';
+import { BotSideColumn } from './BotSideColumn';
+import { WorkerConversationView } from './WorkerView';
+import { clearJumpAsk, setWorkerView, useWorkView } from './workView';
 
 import { useWb } from '@diy-agent/workbench-shell';
 import { DIY_CHAT_COPY } from './chat-copy';
@@ -114,20 +119,6 @@ export const projectPage = definePage({
  * `pageFor`），详情区照旧只认 `page.type` —— 否则「哪一页该给可写面板」这件事就有两份
  * 判断（pageFor 一份、DetailArea 一份），迟早对不上。
  */
-/**
- * Work 页（批 11 / u43）：Work 没有自己的聊天房 —— 白板页（目标账本 + 概览 + 历史对话只读 + 诊断）。
- * 地址 /work/<taskId>；旧 /chat/<taskId>、/task/<taskId> 由 store 归一到这。
- */
-export const workPage = definePage({
-    type: WORK_PAGE,
-    title: 'Work',
-    center: area('overview', { slot: 'center', title: 'Work', size: 'fr', min: 420 }),
-    sides: [
-        area('detail', { slot: 'left', title: '目标', size: 320, min: 240, bar: <WorkItemSourceToggle /> }),
-        area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
-    ],
-});
-
 export const genericPage = definePage({
     type: 'generic',
     title: '房间',
@@ -234,25 +225,57 @@ function sharedSurfaceOn(): boolean {
 }
 
 function ChatBody() {
-    // 正文里的 `[标题](workitem:ID)` 只显示悬停卡片，**不导航**：中间对话区永远是聊天这一个 view
-    //（2026-12-12 用户：「始终保持一个聊天页面 view」）。以前点它会在这里开一个 `workitem-detail`
-    // 的运行时 tab —— 那个功能随目标层改成就地展开已下线，只剩「刷新后回来一个死 tab
-    // （没有这条WorkItem：u197）」，所以整套运行时视图机制一起删掉了（见 workbench-shell 的 `ViewDef`）。
     const chat = useSelectedChat();
+    const chatId = chat?.id ?? '';
+    // 左栏（项目页 viewset 的「工作」视图）与中间对话区通过 workView store 联动（u64）
+    const { worker: workerView, jumpAskId } = useWorkView();
+    React.useEffect(() => {
+        setWorkerView(null);
+    }, [chatId]);
+    // 看 worker 会话时点「待答」：先切回 dir bot 会话（AskCard 只在它那儿），再重试跳转
+    React.useEffect(() => {
+        if (jumpAskId === null || workerView !== null) return;
+        let tries = 0;
+        let timer: number | undefined;
+        const attempt = (): void => {
+            if (jumpToAsk(jumpAskId)) {
+                clearJumpAsk();
+                return;
+            }
+            tries += 1;
+            if (tries < 40) timer = window.setTimeout(attempt, 50);
+            else clearJumpAsk();
+        };
+        timer = window.setTimeout(attempt, 60);
+        return () => {
+            if (timer !== undefined) window.clearTimeout(timer);
+        };
+    }, [jumpAskId, workerView]);
+    const onOpenDirBot = React.useCallback((): void => {
+        setWorkerView(null);
+    }, []);
     return (
         <div className="flex h-full min-h-0 flex-col">
-            {/* 批 11 / u43：dir bot 房（项目页）顶上的「当前聚焦 Work」条 */}
+            {/* dir bot 房（项目页）顶上的「当前聚焦 Work」条 */}
             {chat?.type === 'project' ? <FocusWorkBar chat={chat} /> : null}
-            <div className="wb-chat min-h-0 flex-1">
-            <EntityChatApp
-                sidebar={false}
-                bar="host"
-                {...(sharedSurfaceOn() ? { surface: 'shared' as const } : {})}
-                onOpenModelSettings={openModelSettings}
-                onOpenCompactSettings={openCompactSettings}
-                emptyPrompt={DIY_CHAT_COPY.emptyPrompt}
-                placeholder={DIY_CHAT_COPY.placeholder}
-            />
+            <div className="flex min-h-0 flex-1">
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    {workerView === null ? (
+                        <div className="wb-chat min-h-0 flex-1">
+                            <EntityChatApp
+                                sidebar={false}
+                                bar="host"
+                                {...(sharedSurfaceOn() ? { surface: 'shared' as const } : {})}
+                                onOpenModelSettings={openModelSettings}
+                                onOpenCompactSettings={openCompactSettings}
+                                emptyPrompt={DIY_CHAT_COPY.emptyPrompt}
+                                placeholder={DIY_CHAT_COPY.placeholder}
+                            />
+                        </div>
+                    ) : (
+                        <WorkerConversationView target={workerView} onBack={onOpenDirBot} />
+                    )}
+                </div>
             </div>
         </div>
     );
@@ -396,18 +419,15 @@ function SettingsBody() {
  * 两种读法 —— 一个是扫一眼，一个是核对模型输入。两个 tab 会让人以为有两份东西。
  */
 /**
- * 任务级工作流条（批 24 v3：默认工作态）：
- *   · 所有任务都有账本（普通态 / 工作流态两态；不再有「启用工作」开关）；
- *   · 普通态：显示「普通态」+「参与工作流」（选一条项目规范里的流 → 工作流态）；
- *   · 工作流态：当前流 + 顶部阶段条（点阶段 → 按阶段筛批）+「切换工作流 / 返回普通态」；
- *   · 右侧：审批挡（自动挡 / 人参与，任务级覆写；跟随全局默认）。
+ * Work 级工作流条（2026-12-28 批退役后：flow 游标在 Work 上 `work_tasks.flow_current`）。
+ *   · 普通态（flowId 为空）：显示「普通态」+「参与工作流」（选一条项目规范里的流 → 工作流态）；
+ *   · 工作流态：当前流 + 顶部阶段条（done / current / pending）+ 推进 / 跳过 / 打回（更早阶段）；
+ *     待评估（__assess__）→ 点一个阶段设为当前；右侧审批挡（Work 覆写 / 跟随全局）。
  */
 function WorkflowBar({
     taskId,
-    onFilter,
 }: {
     taskId: string;
-    onFilter: (stage: string | null) => void;
 }): React.JSX.Element | null {
     const chat = useSelectedChat();
     const chats = useChats();
@@ -416,7 +436,7 @@ function WorkflowBar({
     const [busy, setBusy] = React.useState(false);
     const [picking, setPicking] = React.useState(false);
     const [picked, setPicked] = React.useState('');
-    const [active, setActive] = React.useState<string | null>(null);
+    const [rejectTo, setRejectTo] = React.useState('');
     const [error, setError] = React.useState<string | null>(null);
     const [seq, setSeq] = React.useState(0);
     React.useEffect(() => {
@@ -437,16 +457,21 @@ function WorkflowBar({
     if (!chat || chat.type !== 'task') return null;
     const fields = chat as unknown as Record<string, unknown>;
     const flowId = typeof fields['flowId'] === 'string' && fields['flowId'] !== '' ? fields['flowId'] : null;
+    const flowCurrent =
+        typeof fields['flowCurrent'] === 'string' && fields['flowCurrent'] !== '' ? fields['flowCurrent'] : null;
     const approvalOverride =
         fields['approvalMode'] === 'auto' || fields['approvalMode'] === 'human' ? fields['approvalMode'] : null;
     const globalMode: 'auto' | 'human' = settings?.approvalMode ?? 'auto';
     const mode: 'auto' | 'human' = approvalOverride ?? globalMode;
     const projectId = typeof fields['projectId'] === 'string' ? fields['projectId'] : '';
     const project = chats.find((item) => item.id === projectId) as unknown as Record<string, unknown> | undefined;
-    const spec = catalog === null ? undefined : specOfProject(
-        catalog,
-        typeof project?.['workSpecId'] === 'string' ? (project['workSpecId'] as string) : null,
-    );
+    const spec =
+        catalog === null
+            ? undefined
+            : specOfProject(
+                  catalog,
+                  typeof project?.['workSpecId'] === 'string' ? (project['workSpecId'] as string) : null,
+              );
     const availableFlows = (catalog?.flows ?? []).filter(
         (item) => item.archived !== true && spec !== undefined && spec.flows.includes(item.id),
     );
@@ -455,14 +480,11 @@ function WorkflowBar({
     const updateFlow = (next: string | null): void => {
         setBusy(true);
         setError(null);
-        // 走 store 的 setTaskFlow（写后立刻 refresh 房间列表）—— 直接发 tasks.update 要等 30s 轮询才变
         void setTaskFlow(taskId, next).then(
             () => {
                 setBusy(false);
                 setPicking(false);
                 setSeq((n) => n + 1);
-                setActive(null);
-                onFilter(null);
             },
             (cause: unknown) => {
                 setBusy(false);
@@ -481,6 +503,20 @@ function WorkflowBar({
             },
         );
     };
+    const runFlow = (action: () => Promise<unknown>): void => {
+        setBusy(true);
+        setError(null);
+        void action().then(
+            () => {
+                setBusy(false);
+                void actions.refresh();
+            },
+            (cause: unknown) => {
+                setBusy(false);
+                setError(cause instanceof Error ? cause.message : String(cause));
+            },
+        );
+    };
 
     const approvalRow = (
         <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1" data-approval-mode={mode}>
@@ -489,7 +525,7 @@ function WorkflowBar({
                 size="xs"
                 variant={mode === 'auto' ? 'default' : 'outline'}
                 disabled={busy || mode === 'auto'}
-                title="自动挡：agent 自行决定阶段推进与验收（默认）"
+                title="自动挡：agent 自行决定阶段推进（默认）"
                 onClick={() => updateMode('auto')}
             >
                 自动挡
@@ -498,7 +534,7 @@ function WorkflowBar({
                 size="xs"
                 variant={mode === 'human' ? 'default' : 'outline'}
                 disabled={busy || mode === 'human'}
-                title="人参与：批验收由人点"
+                title="人参与：WorkItem 验收由人点"
                 onClick={() => updateMode('human')}
             >
                 人参与
@@ -569,11 +605,9 @@ function WorkflowBar({
         );
     }
 
-    const toggle = (stage: string | null): void => {
-        const next = active === stage ? null : stage;
-        setActive(next);
-        onFilter(next);
-    };
+    const view = flowView(catalog, flowId, flowCurrent);
+    const currentStep = view.steps.find((step) => step.id === view.current);
+    const earlier = view.steps.filter((step) => view.current !== null && step.state === 'done');
     const others = availableFlows.filter((item) => item.id !== flowId);
     return (
         <div
@@ -636,33 +670,85 @@ function WorkflowBar({
                 {approvalRow}
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-1">
-                {flow.steps.map((step, index) => (
+                {view.steps.map((step, index) => (
                     <button
                         key={step.id}
                         type="button"
-                        onClick={() => toggle(step.id)}
+                        disabled={busy}
                         title={step.hint ?? step.title}
+                        onClick={() => {
+                            if (view.assess) runFlow(() => diy.flows.assess(taskId, step.id));
+                        }}
                         className={`rounded-md border px-1.5 py-0.5 ${
-                            active === step.id
+                            step.state === 'current'
                                 ? 'border-foreground/30 bg-foreground/10 text-foreground'
-                                : 'border-border text-muted-foreground hover:bg-muted'
+                                : step.state === 'done'
+                                  ? 'border-border text-muted-foreground'
+                                  : 'border-border text-muted-foreground hover:bg-muted'
                         }`}
                     >
+                        {step.state === 'done' ? '✓ ' : step.state === 'current' ? '→ ' : '○ '}
                         {String(index + 1)}. {step.title}
                     </button>
                 ))}
-                <button
-                    type="button"
-                    onClick={() => toggle('__assess__')}
-                    title="待评估的批：换流 / 改模板 / 启用工作后，要先给批选一个阶段"
-                    className={`rounded-md border px-1.5 py-0.5 ${
-                        active === '__assess__'
-                            ? 'border-foreground/30 bg-foreground/10 text-foreground'
-                            : 'border-border text-muted-foreground hover:bg-muted'
-                    }`}
-                >
-                    待评估
-                </button>
+                {view.assess ? <span className="text-amber-500">待评估：点一个阶段设为当前</span> : null}
+                {!view.assess && view.current !== null ? (
+                    <>
+                        <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={busy}
+                            data-flow-advance
+                            title="当前阶段做完 → 下一阶段"
+                            onClick={() => runFlow(() => diy.flows.advance(taskId))}
+                        >
+                            推进
+                        </Button>
+                        <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={busy}
+                            data-flow-skip
+                            title="这步不做 → 跳过"
+                            onClick={() => runFlow(() => diy.flows.skip(taskId))}
+                        >
+                            跳过
+                        </Button>
+                    </>
+                ) : null}
+                {!view.assess && earlier.length > 0 ? (
+                    <>
+                        <Select
+                            items={earlier.map((step) => ({ value: step.id, label: step.title }))}
+                            value={rejectTo}
+                            onValueChange={(next) => setRejectTo(String(next))}
+                        >
+                            <SelectTrigger size="sm" className="w-28" aria-label="打回到">
+                                <SelectValue placeholder="打回到…" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {earlier.map((step) => (
+                                    <SelectItem key={step.id} value={step.id}>
+                                        {step.title}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={busy || rejectTo === ''}
+                            data-flow-reject
+                            onClick={() => runFlow(() => diy.flows.reject(taskId, rejectTo))}
+                        >
+                            打回
+                        </Button>
+                    </>
+                ) : null}
+                {view.current === null ? <span className="text-muted-foreground">已走完</span> : null}
+                {currentStep === undefined ? null : (
+                    <span className="text-muted-foreground">当前：{currentStep.title}</span>
+                )}
             </div>
         </div>
     );
@@ -670,15 +756,14 @@ function WorkflowBar({
 
 function WorkItemsBody() {
     const chat = useSelectedChat();
-    const [stageFilter, setStageFilter] = React.useState<string | null>(null);
     if (!chat) return <Empty>没有选中房间</Empty>;
     return (
         <div className="wb-fill flex flex-col">
             {/* 委派关系（父任务 / 子任务，可点过去）：无关系的任务不渲染，不白占一行 */}
             <DelegationCard chat={chat} />
-            {chat.type === 'task' && <WorkflowBar taskId={chat.id} onFilter={setStageFilter} />}
+            {chat.type === 'task' && <WorkflowBar taskId={chat.id} />}
             <div className="min-h-0 flex-1">
-                <WorkItemBoardView chat={chat} stageFilter={stageFilter} />
+                <WorkItemBoardView chat={chat} />
             </div>
         </div>
     );
@@ -740,9 +825,6 @@ function DetailArea() {
 function DiagArea() {
     const api = useWb();
     const chat = useSelectedChat();
-    const address = useAddress();
-    // 批 11 / u43：Work 页诊断 = journal / 产物（会议室那套「区域信息」留给房间页）
-    if (address.page === WORK_PAGE) return <WorkDiag />;
     return (
         <div className="wb-info">
             <dl className="wb-kv">
@@ -814,18 +896,58 @@ function Empty({ children }: { children: string }) {
     return <div className="wb-empty">{children}</div>;
 }
 
+/** 项目页左栏「工作」视图（u64）：原 ChatBody 里的 BotSideColumn 搬进 viewset */
+function ProjectWorksView(): React.JSX.Element {
+    const chat = useSelectedChat();
+    if (!chat || chat.type !== 'project') return <Empty>没有选中项目</Empty>;
+    return <BotSideColumn chat={chat} />;
+}
+
+/** dir bot 房（项目页）的「当前聚焦 Work」条：点开 = 聚焦该 Work（Work 页已删） */
+function FocusWorkBar({ chat }: { chat: Chat }): React.JSX.Element | null {
+    const focus = focusWorkOfChat(chat);
+    if (focus === undefined) return null;
+    return (
+        <div
+            className="flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs"
+            data-focus-work-bar
+        >
+            <span className="shrink-0 text-muted-foreground">当前聚焦 Work</span>
+            <Button
+                size="xs"
+                variant="link"
+                className="min-w-0 truncate"
+                title="聚焦这个 Work"
+                onClick={() => void openWork(focus.id)}
+            >
+                #{focus.number} {focus.title}
+            </Button>
+            <span className="shrink-0 text-muted-foreground">{focus.status}</span>
+            <Button
+                size="xs"
+                variant="ghost"
+                className="ml-auto"
+                title="清除聚焦（之后域工具会提示先聚焦 Work）"
+                onClick={() => void actions.focusWork(focus.id, false).catch(() => undefined)}
+            >
+                清除
+            </Button>
+        </div>
+    );
+}
+
 export const wbViews = [
-    // Work 页概览（批 11 / u43）：顶栏 + 在对话里打开 + Work 级覆盖 + 历史对话只读
+    // 项目页左栏「工作」视图（u64，2026-12-28）：待我处理 + Works 卡片；排在 detail 之前 = 默认选中
     defineView({
-        id: 'work-overview',
-        title: '概览',
-        placement: { work: { area: 'overview' } },
-        render: () => <WorkOverview />,
+        id: 'works',
+        title: '工作',
+        placement: { project: { area: 'detail' } },
+        render: () => <ProjectWorksView />,
     }),
     defineView({
         id: 'workItems',
         title: '目标',
-        placement: { task: { area: 'detail' }, work: { area: 'detail' } },
+        placement: { task: { area: 'detail' } },
         render: () => <WorkItemsBody />,
         // 正文里的 `#41` 点一下 → 滚到那张卡并闪边（不改展开 / 聚焦；2026-12-12 用户裁）
         locate: (target) => {
@@ -841,7 +963,7 @@ export const wbViews = [
     // 详情只在项目页 / 未知类型页给只读信息卡（任务页 2026-12-16 u23：没有任务详情了）
     defineView({
         id: 'detail',
-        title: '详情',
+        title: '项目信息',
         placement: {
             project: { area: 'detail' },
             generic: { area: 'detail' },
@@ -908,7 +1030,6 @@ export const wbViews = [
         placement: {
             task: { area: 'diag' },
             project: { area: 'diag' },
-            work: { area: 'diag' },
             generic: { area: 'diag' },
         },
         render: () => <DiagArea />,

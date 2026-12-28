@@ -29,7 +29,7 @@ import type {
     ActivityFrame,
     ApprovalMode,
     AttachmentRef,
-    BatchFlowView,
+    FlowView,
     Bot,
     BotRow,
     FlowCatalog,
@@ -320,71 +320,17 @@ export interface JournalLineView {
 }
 
 /**
- * 当前工作包（`task_batches` 一行）—— **批级内容的唯一落点**（2026-12-12 用户定）。
- *
- * 与 workitem 的分工：workitem 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
- * 跨条不变量 / worktree 与 PR」只写在这里一份（用法见 `.diy/knowledge/rule/workItems.md`）。
- */
-/** 批次的「统一的勾」（2026-12-12 起勾只属于批次；workitem 上不再有 todo） */
-export interface WorkItemTodoView {
-    id: string;
-    text: string;
-    done: boolean;
-    note: string;
-}
-
-export interface WorkItemBatchView {
-    /** 任务内递增的批号（`1` / `2`…，界面显示「批 1」） */
-    id: string;
-    /** 这批的一句话 */
-    title: string;
-    /** 派生的 flow 视图（task.flowId + 批上的 current → 步骤 done/current/pending；无 flow = null） */
-    flowView?: BatchFlowView | null;
-    /** 这一批是哪几条 workitem：**有序 = 做的顺序** */
-    workItems: string[];
-    /** 这几条怎么做（整批一份） */
-    plan: string;
-    /** 整批统一的勾 */
-    todos: WorkItemTodoView[];
-    /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree） */
-    git: Array<{ worktree: string; branch: string; pr: string }>;
-    /**
-     * 人的修改要求（2026-12-13 用户裁：**修改要求只挂在批次上、永远对整批**）。
-     * `todo` = 等 bot 改；`check` = bot 说改完了、等人复查；`done` = 人收掉（留在记录里）。
-     */
-    notes?: Array<{ id: string; text: string; state: 'todo' | 'check' | 'done'; reply: string; at: number }>;
-    /**
-     * 派生状态（2026-12-20）：`not_started` 未开始 / `in_progress` 进行中（还有 open WorkItem）/
-     * `awaiting_accept` 待验收（WorkItem全 done）/ `closed` 已收。多条批可同时进行中 / 待验收。
-     */
-    status: 'not_started' | 'in_progress' | 'awaiting_accept' | 'closed';
-    createdAt: number;
-    /** 最后一次活动（写批 / 批内WorkItem变更）—— 「最近在做」的排序依据 */
-    updatedAt: number;
-    closedAt: number | null;
-}
-
-/**
- * WorkItem账本的视图快照：平铺清单 + 当前批次 + 现在这一轮做的那条 + ready / closed。
- *
- * 2026-12-09 一级账本之后没有「树」了：`rows` 就是清单（按书写顺序），
- * 也不再需要 `roots` / `groups` / `danglingParents` 这些为父子关系存在的派生量。
+ * WorkItem账本的视图快照：平铺清单（按 seq）+ ready / closed。
+ * 2026-12-28 批退役：不再有 `batch` 字段。
  */
 export interface WorkItemBoardView {
     /** 全部条目，按书写顺序（seq） */
     rows: WorkItemItem[];
-    /**
-     * 只给了一条批时它就在这里（兼容老调用）；多条批时不给这个键。
-     * 2026-12-20 起不再有「当前批」—— 看 `batches.list`。
-     */
-    batch?: WorkItemBatchView | null;
-    /** 现在能挑的：open 且**不在任何批里**（新模型下WorkItem都进批，通常为空） */
+    /** 现在能挑的：open */
     ready: string[];
-    /** 待改（人提了修改要求、bot 还没说自己改完） */
-    /** @deprecated 2026-12-13：按单条算的「待改」已退役，恒为空 */
+    /** @deprecated 恒为空（留键兜底） */
     toFix: string[];
-    /** 待复查（bot 说改完了、人还没复查） */
-    /** @deprecated 2026-12-13：按单条算的「待复查」已退役，恒为空 */
+    /** @deprecated 恒为空（留键兜底） */
     toCheck: string[];
     /** 已经关闭的（界面上叫「历史」） */
     closed: string[];
@@ -410,8 +356,6 @@ export interface WorkItemTextView {
 export interface WorkItemStorageView {
     /** `work_items` 的行（每条WorkItem一行，原样字段） */
     workItems: Array<Record<string, unknown>>;
-    /** `work_batches` 的行（含已关闭的批） */
-    batches: Array<Record<string, unknown>>;
     /** `work_tasks` 的行（任务数据；没有 = null） */
     task?: Record<string, unknown> | null;
 }
@@ -618,6 +562,9 @@ export class RpcChatClient implements ChatClient {
         update: (input: { id: string; name?: string; workSpecId?: string; data?: Record<string, unknown> }): Promise<Chat> =>
             this.call('projects.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('projects.remove', { id }),
+        /** 弹系统目录选择器（u70）：返回 { dir: string | null, reason? } */
+        pickDirectory: (prompt?: string): Promise<{ dir: string | null; reason?: string }> =>
+            this.call('projects.pickDirectory', { ...(prompt === undefined ? {} : { prompt }) }),
     };
 
     readonly drafts = {
@@ -825,6 +772,19 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
+     * worker 租约（批 15 / lab：worker session 暴露）。
+     * 一条 lease 带 sessionId —— 打开它的 `chat.history(sessionId)` 就是子 bot 的会话。
+     */
+    readonly workerLeases = {
+        list: (input: {
+            workId?: string;
+            workitemId?: string;
+            status?: string;
+        } = {}): Promise<{ leases: Array<Record<string, unknown>> }> =>
+            this.call('workerLeases.list', input) as Promise<{ leases: Array<Record<string, unknown>> }>,
+    };
+
+    /**
      * 任务的WorkItem账本树。**只读**：writer 只有 agent 的 `workitem_*` 工具，
      * 界面是旁观窗口 —— 想改就在聊天里说。
      */
@@ -836,7 +796,7 @@ export class RpcChatClient implements ChatClient {
         /** 库里存的那几行（真源，不加工）：界面上「数据」面板用它当场核对投影 */
         /** 模型实际读到的 `workItems` 节原文（YAML）：树视图与图视图共用这一段，不是两份 */
         text: (id: string): Promise<WorkItemTextView> => this.call('workItems.text', { id }),
-        /** 库里那几行（work_items / work_batches 原样）：与 `text` 对照着看，确认「存」与「拼」是两件事 */
+        /** 库里那几行（work_items / work_tasks 原样）：与 `text` 对照着看，确认「存」与「拼」是两件事 */
         storage: (id: string): Promise<WorkItemStorageView> => this.call('workItems.storage', { id }),
         /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`workItemId` 给了就只要挂在它名下的 + 房间级的 */
         artifacts: (id: string, workItemId?: string): Promise<{ rows: WorkItemArtifact[] }> =>
@@ -862,101 +822,23 @@ export class RpcChatClient implements ChatClient {
         /** 人删掉一条WorkItem（真删，并从所在批移走；误记 / 不做 / 重复时用） */
         remove: (id: string, workItemId: string): Promise<{ ok: boolean }> =>
             this.call('workItems.remove', { id, workItemId }),
-        /**
-         * **完成**：人验收并收口（2026-12-10 用户裁，把「等你验收 / 关闭」合并成「完成 / 取消」）。
-         *
-         * todo 上只有 bot 的勾，所以人这一步不需要先勾什么 —— 看一眼觉得行就点。
-         */
-        accept: (id: string, workItemId: string): Promise<{ ok: boolean; done: number; total: number; status: 'closed' }> =>
-            // 2026-12-25 过渡参数：前端 RPC = 人点的动作 → actor { kind: 'human' }
+        /** 验收一条 WorkItem（done → closed；open 的会被拒）。前端 RPC = 人点的动作 → actor human */
+        accept: (id: string, workItemId: string): Promise<{ ok: boolean; status: 'closed' }> =>
             this.call('workItems.accept', { id, workItemId, actor: HUMAN_ACTOR }),
-        /**
-         * **收批**（2026-12-12 批次成实体后按**批号**收）：todo 已全勾 →
-         * workItems 里还 open 的一次关掉，这批变 `closed`；没勾完直接报错。
-         */
-        acceptBatch: (
-            id: string,
-            batch?: string,
-        ): Promise<{ ok: boolean; batch: WorkItemBatchView; closed: string[] }> =>
-            this.call('workItems.acceptBatch', {
-                id,
-                ...(batch === undefined ? {} : { batch }),
-                actor: HUMAN_ACTOR,
-            }),
-    };
-
-
-    /**
-     * 批次（2026-12-16 u22）：查询 / 操作独立成域（`batches.*`）。
-     * 查询 / 修改一次可操作同一批次的多个 item（workItems / todos 整列）。
-     */
-    readonly batches = {
-        list: (
-            id: string,
-            status?: 'not_started' | 'in_progress' | 'awaiting_accept' | 'closed',
-        ): Promise<{ batches: WorkItemBatchView[] }> =>
-            this.call('batches.list', { id, ...(status === undefined ? {} : { status }) }),
-        get: (id: string, batch: string): Promise<{ batch: WorkItemBatchView }> => this.call('batches.get', { id, batch }),
-        upsert: (
-            id: string,
-            input: {
-                batch?: string;
-                title?: string;
-                workItems?: string[];
-                plan?: string;
-                todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
-                git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
-            },
-        ): Promise<{ ok: boolean; batch: WorkItemBatchView }> => this.call('batches.upsert', { id, ...input }),
-        // 2026-12-25 过渡参数：前端 RPC = 人点的动作 → actor { kind: 'human' }（见 protocol ActorParam）
-        accept: (id: string, batch: string): Promise<{ ok: boolean; batch: WorkItemBatchView; closed: string[] }> =>
-            this.call('batches.accept', { id, batch, actor: HUMAN_ACTOR }),
-        /** 推进当前阶段（批 24；末阶段 → 走完 current=null） */
-        advance: (id: string, batch: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
-            this.call('batches.advance', { id, batch, actor: HUMAN_ACTOR }),
-        /** 跳过当前阶段（这步不做） */
-        skip: (id: string, batch: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
-            this.call('batches.skip', { id, batch, actor: HUMAN_ACTOR }),
-        /** 待评估 → 选一个阶段 */
-        assess: (id: string, batch: string, to: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
-            this.call('batches.assess', { id, batch, to, actor: HUMAN_ACTOR }),
-        /** 批量评估：任务下全部待评估批一起选到同一阶段（to 缺省 = 第一步） */
-        assessAll: (id: string, to?: string): Promise<{ ok: boolean; batches: WorkItemBatchView[] }> =>
-            this.call('batches.assessAll', {
-                id,
-                ...(to === undefined ? {} : { to }),
-                actor: HUMAN_ACTOR,
-            }),
-        /** 打回到更早的阶段（只能往回；记一条 reject 执行事件） */
+        /** 打回一条 WorkItem（done → open；原因写 journal） */
         reject: (
             id: string,
-            batch: string,
-            to: string,
+            workItemId: string,
             reason?: string,
-        ): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
-            this.call('batches.reject', {
+        ): Promise<{ ok: boolean; status: 'open' }> =>
+            this.call('workItems.reject', {
                 id,
-                batch,
-                to,
+                workItemId,
                 ...(reason === undefined ? {} : { reason }),
                 actor: HUMAN_ACTOR,
             }),
-        /** 执行事件（只追加历史；可按批筛） */
-        events: (id: string, batch?: string): Promise<{ events: FlowEventRecord[] }> =>
-            this.call('batches.events', { id, ...(batch === undefined ? {} : { batch }) }),
-        close: (id: string, batch: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
-            this.call('batches.close', { id, batch }),
-        /** 恢复取消的批（重新打开；成员还在） */
-        restore: (id: string, batch: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
-            this.call('batches.restore', { id, batch }),
-        annotate: (id: string, batch: string, text: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
-            this.call('batches.annotate', { id, batch, text }),
-        resolveNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
-            this.call('batches.resolveNote', { id, batch, noteId }),
-        /** 删掉一条修改要求（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
-        removeNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: WorkItemBatchView }> =>
-            this.call('batches.removeNote', { id, batch, noteId }),
     };
+
 
     /**
      * 工作流 + 工作规范（全局配置 `<home>/flow/`，批 24 v3）：每个写方法都回整张配置。
@@ -979,6 +861,29 @@ export class RpcChatClient implements ChatClient {
         source: (): Promise<{ files: Array<{ path: string; content: string }> }> => this.call('flows.source', {}),
         settings: (): Promise<FlowSettings> => this.call('flows.settings', {}),
         saveSettings: (input: FlowSettings): Promise<FlowSettings> => this.call('flows.saveSettings', input),
+        /** 推进 Work 当前 flow 阶段（末阶段 → 走完 null） */
+        advance: (id: string): Promise<{ ok: boolean; task: Record<string, unknown> }> =>
+            this.call('flows.advance', { id, actor: HUMAN_ACTOR }),
+        /** 跳过 Work 当前 flow 阶段 */
+        skip: (id: string): Promise<{ ok: boolean; task: Record<string, unknown> }> =>
+            this.call('flows.skip', { id, actor: HUMAN_ACTOR }),
+        /** 待评估 → 选一个阶段 */
+        assess: (id: string, to: string): Promise<{ ok: boolean; task: Record<string, unknown> }> =>
+            this.call('flows.assess', { id, to, actor: HUMAN_ACTOR }),
+        /** 打回到更早的阶段（只能往回） */
+        reject: (
+            id: string,
+            to: string,
+            reason?: string,
+        ): Promise<{ ok: boolean; task: Record<string, unknown> }> =>
+            this.call('flows.reject', {
+                id,
+                to,
+                ...(reason === undefined ? {} : { reason }),
+                actor: HUMAN_ACTOR,
+            }),
+        /** 执行事件（work_flow_events，只追加历史） */
+        events: (id: string): Promise<{ events: FlowEventRecord[] }> => this.call('flows.events', { id }),
     };
 
     /**

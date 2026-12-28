@@ -63,9 +63,6 @@ interface TaskRow {
     title?: string;
     number?: number;
     ownerBotId?: string | null;
-    modelKey?: string | null;
-    reasoningEffort?: string | null;
-    instructions?: string | null;
     projectId?: string;
     updatedAt?: number;
 }
@@ -83,7 +80,7 @@ describe('task bot 收敛（批 11 / u43）', () => {
             });
             expect(task.id).toBeTruthy();
             expect(task.ownerBotId).toBeTruthy();
-            expect(task.modelKey).toBeNull();
+            expect(task).not.toHaveProperty('modelKey');
 
             // 库里：dir bot = owner；没有新建 task bot；tasks.list 能看到它
             const seed = openStore(join(home, 'diy.db'));
@@ -127,33 +124,15 @@ describe('task bot 收敛（批 11 / u43）', () => {
             expect(history.readOnly).toBe(true);
             expect(history.items.map((item) => item.data.text)).toContain('旧 task 房的一条消息');
 
-            // Work 覆盖列：tasks.update 落 work_tasks 三列
-            const updated = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
-                input: {
-                    id: task.id,
-                    modelKey: 'm-work',
-                    reasoningEffort: 'high',
-                    instructions: 'Work 级指令',
-                },
-            });
-            expect(updated).toMatchObject({
-                modelKey: 'm-work',
-                reasoningEffort: 'high',
-                instructions: 'Work 级指令',
-            });
-            const cleared = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
-                input: { id: task.id, modelKey: null, instructions: null },
-            });
-            expect(cleared.modelKey).toBeNull();
-            expect(cleared.instructions).toBeNull();
+            // Work 级覆盖三列 2026-12-28 已删（不进 tasks 行）
+            expect(task).not.toHaveProperty('instructions');
 
             // 回归（PR #1332 review）：tasks.update 改内容后 updatedAt 必须推进
-            // （updateTaskDomain 曾把旧 updatedAt 一起 spread 进 saveTask → 时间戳不涨）
             await new Promise((resolve) => setTimeout(resolve, 5));
             const renamed = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
                 input: { id: task.id, title: '收敛 Work（改名）' },
             });
-            expect(renamed.updatedAt).toBeGreaterThan(cleared.updatedAt ?? 0);
+            expect(renamed.updatedAt).toBeGreaterThan(task.updatedAt ?? 0);
             await new Promise((resolve) => setTimeout(resolve, 5));
             const closedRow = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
                 input: { id: task.id, status: 'closed' },
@@ -258,4 +237,36 @@ describe('task bot 收敛（批 11 / u43）', () => {
             transport.close();
         }
     });
+
+describe('u70：dir bot 新建防重（同目录拒绝 / 同名自动加序号）', () => {
+    it('同目录再建被拒；不同目录同名自动加序号', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const first = await binding.invoke<unknown, { id: string; name?: string }>('diy.projects.create', {
+                input: { name: 'foo', dir: '/tmp/diy-u70-test/a/foo' },
+            });
+            expect(first.id).toBeTruthy();
+            // 同目录（带尾部斜杠 / 未规范化写法）→ 拒
+            await expect(
+                binding.invoke('diy.projects.create', {
+                    input: { name: 'foo2', dir: '/tmp/diy-u70-test/a/foo/' },
+                }),
+            ).rejects.toThrow(/已经有.*dir bot/);
+            // 不同目录同名 → 名称自动加序号（不产生两个同名 bot）
+            const second = await binding.invoke<unknown, { id: string; name?: string }>('diy.projects.create', {
+                input: { name: 'foo', dir: '/tmp/diy-u70-test/b/foo' },
+            });
+            expect(second.id).not.toBe(first.id);
+            const list = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.chat.list', {
+                input: {},
+            });
+            const names = list.filter((row) => row['type'] === 'project').map((row) => String(row['name'] ?? ''));
+            expect(names).toContain('foo');
+            expect(names).toContain('foo 2');
+        } finally {
+            transport.close();
+        }
+    });
+});
 });

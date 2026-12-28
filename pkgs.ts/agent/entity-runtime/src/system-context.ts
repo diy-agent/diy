@@ -38,7 +38,7 @@ import type { ApiHelpItem } from '@diy-agent/code-runtime';
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
 import { OUTPUT_CONVENTIONS, type SelfValue, type ToolsHint } from '@diy-agent/agent';
-import { batchesContextValue, workItemsSummaryValue, type WorkItemsContextSource } from '@diy-agent/work';
+import { workItemsContextValue, type WorkItemsContextSource } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
 import { docsMountsProvider } from './docs-mounts';
 
@@ -81,7 +81,7 @@ export interface ChatContextOptions {
     readonly mounts?: MountLayer;
     /** 任务日志（append-only）：由宿主给取数函数；不传 = 不投 journal 节 */
     readonly journal?: () => readonly JournalEntry[];
-    /** 任务的WorkItem与批次（`workItems` + `batches` 两节的事实源）：宿主给取数函数；不传 = 不投这两节 */
+    /** 任务的 WorkItem 账本与 Work 级 flow（`workItems` 一节的事实源）：宿主给取数函数；不传 = 不投这节 */
     /** 取数函数；返回 undefined = 此刻不投账本节（如 dir bot 房没有聚焦 Work） */
     readonly workItems?: () => WorkItemsContextSource | undefined;
     /**
@@ -182,24 +182,10 @@ function journalProvider(get?: () => readonly JournalEntry[]): ContextProvider {
  * 所以「模型读到的」和「人看到的」不可能分叉。这里只负责挂 key。
  */
 /**
- * `vars.batches`（2026-12-16 u21）：未完成批次（prep / active）以 map 形态给（key = 批号）。
- * 每个批是一个动态单元（`chatWorkItemsOf` 里按 key 展开）—— 改哪一批只发哪一条增量。
+ * `vars.workItems`（2026-12-28 批退役后恢复成 Work 全量 WorkItem 列表 + Work 级 flow 视图）。
+ * 批（`vars.batches`）已随批退役删除。
  */
-function batchesProvider(get?: () => WorkItemsContextSource | undefined): ContextProvider {
-    return {
-        key: 'batches',
-        provide: () => {
-            const src = get?.();
-            if (src === undefined) return undefined;
-            return batchesContextValue(src);
-        },
-    };
-}
-
-/**
- * `vars.workItems`（2026-12-16 收小）：只剩 count 汇总 + 提醒 hint；全量WorkItem在 `batches` 里。
- */
-function workItemsSummaryProvider(
+function workItemsProvider(
     get?: () => WorkItemsContextSource | undefined,
     hint?: () => string | undefined,
 ): ContextProvider {
@@ -208,7 +194,7 @@ function workItemsSummaryProvider(
         provide: () => {
             const src = get?.();
             if (src === undefined) return undefined;
-            return workItemsSummaryValue(src, hint?.());
+            return workItemsContextValue(src, hint?.());
         },
     };
 }
@@ -481,8 +467,8 @@ function workProvider(get?: () => Record<string, unknown> | undefined): ContextP
         key: 'work',
         help: {
             desc:
-                '聚焦的 Work（dir bot 房的当前工作对象）：vars.workItems / vars.batches 账本与 workitem_* / batch / journal / ' +
-                'work_artifact / worker_lease_* 工具都指向它；instructions 非空 = Work 级指令（覆盖 owner 默认，优先于 dir bot instructions）',
+                '聚焦的 Work（dir bot 房的当前工作对象）：vars.workItems 账本与 workitem_* / flow_move / journal / ' +
+                'work_artifact / worker_lease_* 工具都指向它',
             type: 'object',
         },
         provide: () => get?.(),
@@ -559,8 +545,7 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         chatProvider(opts),
         dirsProvider(opts),
         journalProvider(opts.journal),
-        batchesProvider(opts.workItems),
-        workItemsSummaryProvider(opts.workItems, opts.workItemsHint),
+        workItemsProvider(opts.workItems, opts.workItemsHint),
         selfProvider(opts.self),
         workProvider(opts.work),
         taskProvider(opts.spec, opts.cwd, opts.taskExtensions),
@@ -583,7 +568,7 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
  * 就要把整节（本机链约 5 KB / skills 5 KB）重发一遍；按 key 切之后只发那一条。
  * 2026-12-16 用户裁：skills / docs 也改成「名字 / 路径即 key」的 map，同一套单元。
  */
-const MAP_SECTIONS = ['agent_md_chain', 'skills', 'docs', 'api', 'batches', 'mounts'] as const;
+const MAP_SECTIONS = ['agent_md_chain', 'skills', 'docs', 'api', 'mounts'] as const;
 
 function chatWorkItemsOf(nodes: Record<string, unknown>): ContextPath[] {
     const dynamic = new Set<string>(MAP_SECTIONS);

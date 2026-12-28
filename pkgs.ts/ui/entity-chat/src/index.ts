@@ -15,7 +15,8 @@ export { chatTitle, statusInkOf, focusWorkOf as focusWorkOfChat, pinnedRoomsOf, 
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
-export { conversationOf, navigate, openEntity, setTaskApprovalMode, setTaskFlow, useStore, actions, useWorks, isCurrentChat } from './store';
+export { conversationOf, navigate, openEntity, setTaskApprovalMode, setTaskFlow, useStore, actions, openWork, useWorks, isCurrentChat } from './store';
+export { jumpToAsk } from './askJump';
 export { useComposerMentions } from './composerMentions';
 
 // dev / 测试用：把传输换成内存实现（`chat-core` 的 MockChatClient）。
@@ -24,7 +25,6 @@ export { diy, setDiyClient } from './store';
 export {
     addressOf,
     ENTITY_PAGES,
-    WORK_PAGE,
     entityAddressOf,
     formatAddress,
     knownPage,
@@ -33,7 +33,6 @@ export {
     chatAddressOf,
     chatOfEntityAddress,
     sameAddress,
-    workAddressOf,
     resolveLegacyWorkAddress,
 } from './address';
 export type { NavAddress } from './address';
@@ -104,7 +103,7 @@ export { WorkItemBoardView } from './components/WorkItemBoardView';
 export { DelegationCard } from './components/DelegationCard';
 export { WorkItemSourceToggle } from './components/WorkItemSourceToggle';
 export { CodePane } from './components/CodePane';
-export { setLocator, locateBatch, locateWorkItem, locateTask, onLocateBatch } from './workItemLocate';
+export { setLocator, locateWorkItem, locateTask } from './workItemLocate';
 // 标题栏右端的两颗活动图标（会话 N / 作业 M）：壳只负责把它们摆进 tools，
 // 数字由组件自己订阅（全实例活动流）—— 宿主不会为「有人开跑」重渲一遍。
 export { ActiveJobsGlyph, ActiveSessionsGlyph } from './components/ActiveGlyphs';
@@ -199,9 +198,11 @@ export {
     useMarkChatRead,
     useModelSetup,
     usePendingAskOf,
+    usePendingAskTitlesOf,
     useProviders,
     useBotProfiles,
     useChats,
+    useConversationOf,
     useRunningOf,
     useSelectedChat,
     useUnreadOf,

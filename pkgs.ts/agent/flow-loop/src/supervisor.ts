@@ -15,7 +15,6 @@ import {
     formatFindingText,
     normalizeFlowLoopSettings,
     recheckAccept,
-    type FlowLoopBatchSnapshot,
     type FlowLoopContextSnapshot,
     type FlowLoopFinding,
     type FlowLoopFindingKind,
@@ -49,11 +48,7 @@ export interface FlowLoopNotifierPort {
 
 /** 授权检查（组合根实现）：自动挡只在授权内动作（审批挡 / 任务未关 / 开关仍开…） */
 export interface FlowLoopAuthorizationPort {
-    allowAccept(input: {
-        finding: FlowLoopFinding;
-        fresh: FlowLoopTaskSnapshot;
-        batch: FlowLoopBatchSnapshot;
-    }): boolean | Promise<boolean>;
+    allowAccept(input: { finding: FlowLoopFinding; fresh: FlowLoopTaskSnapshot }): boolean | Promise<boolean>;
 }
 
 export type FlowLoopAcceptOutcomeState =
@@ -73,10 +68,9 @@ export interface FlowLoopAcceptOutcome {
 
 /** 动作端口（组合根实现；只在 settings 允许且资格 + 授权 + CAS 都过时才被调用） */
 export interface FlowLoopActionPort {
-    /** 组合根在内部**再重读一次**并对 expectedCas 做 CAS 比对后才落 store.acceptBatch */
+    /** 组合根在内部**再重读一次**并对 expectedCas 做 CAS 比对后才落 store.acceptDoneWorkItems */
     accept(input: {
         taskId: string;
-        batchId: string;
         expectedCas: string;
         finding: FlowLoopFinding;
     }): Promise<FlowLoopAcceptOutcome>;
@@ -109,12 +103,10 @@ export interface FlowLoopNotifiedRecord {
     fingerprint: string;
     kind: FlowLoopFindingKind;
     taskId: string;
-    batchId?: string;
 }
 
 export interface FlowLoopActionResult {
     taskId: string;
-    batchId: string;
     casToken: string;
     state: FlowLoopAcceptOutcomeState | 'skipped';
     reason?: string;
@@ -187,7 +179,7 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
     /** 通知去重：key → 上次通知的指纹与时刻（同指纹冷却期内不重复发） */
     const lastNotified = new Map<string, { fingerprint: string; at: number }>();
     /**
-     * 自动挡的决定记录：`taskId:batchId:casToken` → 上次结果与时刻。
+     * 自动挡的决定记录：`taskId:casToken` → 上次结果与时刻。
      * 同一 CAS 一旦落过决定（accepted / cas-mismatch / ineligible / unauthorized / already-closed）
      * 不再重复动作；error 只在冷却后重试。**CAS 指纹变了 = 账本变了 = 新的一次判定**。
      */
@@ -208,19 +200,17 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
         at: number,
         errors: Array<{ taskId?: string; message: string }>,
     ): Promise<FlowLoopActionResult | undefined> => {
-        if (finding.kind !== 'awaiting-accept' || finding.batchId === undefined) return undefined;
+        if (finding.kind !== 'awaiting-accept') return undefined;
         if (finding.eligibility?.eligible !== true) return undefined;
         if (settings.readonly || !settings.autoAccept) return undefined;
 
         const taskId = finding.taskId;
-        const batchId = finding.batchId;
         const casToken = finding.casToken ?? '';
-        const casKey = `${taskId}:${batchId}:${casToken}`;
+        const casKey = `${taskId}:${casToken}`;
         const previous = acceptDecisions.get(casKey);
         if (previous !== undefined && !(previous.state === 'error' && at - previous.at >= retryCooldownMs)) {
             const skipped: FlowLoopActionResult = {
                 taskId,
-                batchId,
                 casToken,
                 state: 'skipped',
                 reason: `同一 CAS 已决定过（${previous.state}），不重复动作`,
@@ -238,7 +228,6 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
             acceptDecisions.set(casKey, { state: state === 'skipped' ? 'ineligible' : state, at });
             const action: FlowLoopActionResult = {
                 taskId,
-                batchId,
                 casToken,
                 state,
                 ...(reason === undefined || reason === '' ? {} : { reason }),
@@ -249,9 +238,9 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
                 level: state === 'accepted' ? 'info' : 'warn',
                 text:
                     state === 'accepted'
-                        ? `flow-loop 自动挡收批：${taskId} / ${batchId}`
-                        : `flow-loop 自动挡未执行（${state}）：${taskId} / ${batchId}${reason === undefined ? '' : ` —— ${reason}`}`,
-                data: { taskId, batchId, casKey, ...(closed === undefined ? {} : { closed }) },
+                        ? `flow-loop 自动挡验收：${taskId}（收掉 ${String(closed?.length ?? 0)} 条 done WorkItem）`
+                        : `flow-loop 自动挡未执行（${state}）：${taskId}${reason === undefined ? '' : ` —— ${reason}`}`,
+                data: { taskId, casKey, ...(closed === undefined ? {} : { closed }) },
             });
             return action;
         };
@@ -269,18 +258,15 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
             return finish('error', message);
         }
         if (fresh === undefined) return finish('ineligible', '任务已不存在');
-        const recheck = recheckAccept({ snapshot: fresh, context, batchId, expectedCas: casToken });
+        const recheck = recheckAccept({ snapshot: fresh, context, expectedCas: casToken });
         if (recheck.state === 'already-closed') return finish('already-closed');
-        if (recheck.state === 'not-found') return finish('ineligible', recheck.reason);
         if (recheck.state === 'cas-mismatch') return finish('cas-mismatch', recheck.reason);
         if (recheck.state === 'ineligible') return finish('ineligible', recheck.reason);
 
         // 授权检查
-        const freshBatch = fresh.batches.find((item) => item.id === batchId);
-        if (freshBatch === undefined) return finish('ineligible', '批不存在');
         let allowed = false;
         try {
-            allowed = await deps.authorization.allowAccept({ finding, fresh, batch: freshBatch });
+            allowed = await deps.authorization.allowAccept({ finding, fresh });
         } catch (cause) {
             const message = messageOf(cause);
             errors.push({ taskId, message });
@@ -288,11 +274,10 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
         }
         if (!allowed) return finish('unauthorized', '授权检查未通过');
 
-        // 动作（组合根内部还会再重读 + CAS 后再落 store.acceptBatch）
+        // 动作（组合根内部还会再重读 + CAS 后再落 store.acceptDoneWorkItems）
         try {
             const outcome = await deps.actions.accept({
                 taskId,
-                batchId,
                 expectedCas: recheck.casToken,
                 finding,
             });
@@ -388,7 +373,6 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
                                 fingerprint,
                                 kind: finding.kind,
                                 taskId: finding.taskId,
-                                ...(finding.batchId === undefined ? {} : { batchId: finding.batchId }),
                             });
                         } catch (cause) {
                             errors.push({ taskId, message: `通知失败：${messageOf(cause)}` });

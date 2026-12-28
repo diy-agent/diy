@@ -22,7 +22,7 @@ import { join, resolve } from 'node:path';
 
 import { openStore } from '@diy-agent/entity-runtime';
 
-import { seedSampleChats } from '../apps/diy/server/sample-chats.ts';
+import { seedSampleChats } from '../pkgs.ts/app/diy-maintenance/src/sample-chats.ts';
 
 function usage(): never {
     console.error('用法：npx tsx scripts/seed-diy-sample.mts [--home <数据根>] [--force]');

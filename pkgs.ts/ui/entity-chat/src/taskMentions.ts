@@ -155,58 +155,27 @@ export function entityMentionCandidatesOf(
 
 /**
  * WorkItem → `#` 候选（u95）：编号 / 标题都可搜。
- * 2026-12-22 批 31 修改要求：标题（candidate.parent）取所在批号，显示面包屑 `#B31-#W89`。
+ * 2026-12-28 批退役：不再有批级面包屑（parent），只显示 `#W<号>`。
  */
 export function workItemMentionCandidatesOf(
     workItems: readonly { id: string; number: number; workitem: string; status?: string }[],
-    batches: readonly { id: string; workItems?: readonly string[] }[] = [],
 ): MentionCandidate[] {
-    const batchOf = new Map<string, string>();
-    for (const batch of batches) {
-        for (const workItemId of batch.workItems ?? []) {
-            if (!batchOf.has(workItemId)) batchOf.set(workItemId, batch.id);
-        }
-    }
-    return workItems.map((item) => {
-        const parent = batchOf.get(item.id);
-        return {
-            id: item.id,
-            name: String(item.number),
-            isOwner: false,
-            kind: 'workitem' as const,
-            number: item.number,
-            title: (item.workitem.trim().split('\n')[0] ?? '').slice(0, 60),
-            ...(item.status === undefined ? {} : { status: item.status }),
-            ...(parent === undefined ? {} : { parent }),
-        };
-    });
-}
-
-/** 批 → `#` 候选（u95）：批号就是 id（带状态，悬停卡片用） */
-export function batchMentionCandidatesOf(
-    batches: readonly { id: string; title: string; status?: string }[],
-): MentionCandidate[] {
-    return batches.map((item) => {
-        const number = Number(item.id);
-        return {
-            id: item.id,
-            name: item.id,
-            isOwner: false,
-            kind: 'batch' as const,
-            ...(Number.isFinite(number) ? { number } : {}),
-            title: item.title,
-            ...(item.status === undefined ? {} : { status: item.status }),
-        };
-    });
+    return workItems.map((item) => ({
+        id: item.id,
+        name: String(item.number),
+        isOwner: false,
+        kind: 'workitem' as const,
+        number: item.number,
+        title: (item.workitem.trim().split('\n')[0] ?? '').slice(0, 60),
+        ...(item.status === undefined ? {} : { status: item.status }),
+    }));
 }
 
 /**
- * `#` 引用候选（2026-12-22 批 31 修改要求）：只给WorkItem + 批。
- * 任务本身是 bot，归 `@`（原来 `#` 里也放了一份任务，搜 `#W89` 时容易被任务号抢走）。
+ * `#` 引用候选：只给 WorkItem（任务本身归 `@`；批 2026-12-28 退役）。
  */
 export function refMentionCandidatesOf(
     workItems: readonly { id: string; number: number; workitem: string; status?: string }[],
-    batches: readonly { id: string; title: string; workItems?: readonly string[]; status?: string }[],
 ): MentionCandidate[] {
-    return [...workItemMentionCandidatesOf(workItems, batches), ...batchMentionCandidatesOf(batches)];
+    return workItemMentionCandidatesOf(workItems);
 }

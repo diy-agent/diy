@@ -7,12 +7,12 @@
 //   · 工作流定义**独立共享**（flow 不带所属分组，可被多个规范引用）；flow 可归档不可删。
 //   · **工作规范**（workSpec，风格）= 一组工作流 + 预留扩展字段（目前无）；系统自带一套默认演示规范。
 //   项目选一个规范（默认演示规范），任务的 flow 只能从项目规范的流里选。
-//   · 工作流挂 **task 级**（task.flowId；null = 普通态，**默认工作态**不再有启用开关）。
-//   · 批的 flow **只记当前阶段** `{ current: stageId | '__assess__' | null }`（不做步骤打勾集合）。
+//   · 工作流挂 **Work 级**（`work_tasks.flow_id`；null = 普通态，默认工作态不再有启用开关）。
+// 2026-12-28 批（work_batches）退役：**flow 游标迁到 Work 级**（`work_tasks.flow_current`）：
+//   · `flow_current` 只记当前阶段：stageId | `__assess__` | null（null = 走完 / 无 flow）。
 //   · 阶段动作 advance / skip / reject / assess；历史落 work_flow_events（只追加，不作闸门）。
-//   · 验收闸 flow 侧只看 `current === null`（走完）；`__assess__` / 阶段未走完都挡住验收。
-//   · 模板改版：增删 / 重排 / 换阶段 ID → 绑定的在办批置待评估；只改标题 / 提示 → 保留游标。
-//   · 审批挡：`auto`（默认，agent 自行决定阶段推进 / 验收）| `human`（人参与）；全局默认 + 任务可覆写。
+//   · 模板改版：增删 / 重排 / 换阶段 ID → 绑定的 Work 置待评估；只改标题 / 提示 → 保留游标。
+//   · 审批挡：`auto`（默认，agent 自行决定阶段推进）| `human`（人参与）；全局默认 + Work 可覆写。
 
 /** 一个 flow 步骤的定义（模板里的一份） */
 export interface FlowStepDef {
@@ -105,21 +105,12 @@ export interface LegacyFlowsConfig {
 /** 待评估：批需要先「评估」选一个实际阶段（换流 / 模板改版 / 异常阶段） */
 export const ASSESS_STAGE = '__assess__';
 
-/** 批上的 flow 状态（落 `work_batches.flow` 的 JSON）：只记当前阶段 */
-export interface BatchFlowState {
-    /** 当前阶段 id | `__assess__` | null（null = 走完） */
-    current: string | null;
-    /** 不参与流程（回填时旧 type=chat 的批）：flowView 视为无 flow（不管任务选没选流） */
-    exempt?: true;
-}
-
 export type FlowMove = 'advance' | 'skip' | 'reject' | 'assess';
 export type FlowEventKind = FlowMove | 'switch';
 
-/** 执行事件（`work_flow_events` 一行）：历史，只追加，不作闸门 / 勾选 */
+/** 执行事件（`work_flow_events` 一行，Work 级）：历史，只追加，不作闸门 / 勾选 */
 export interface FlowEventRecord {
     taskId: string;
-    batchId: string;
     at: number;
     kind: FlowEventKind;
     /** 动作前的 current（null = 当时走完；null 也是「无」） */
@@ -132,7 +123,7 @@ export interface FlowEventRecord {
 }
 
 /** 派生的一个步骤（按 current 位置推 done / current / pending） */
-export interface BatchFlowStepView {
+export interface FlowStepView {
     id: string;
     title: string;
     hint?: string;
@@ -152,13 +143,13 @@ export interface FlowRejectView {
     by?: 'human' | 'bot' | 'system';
 }
 
-/** 批级 flow 派生视图（上下文 / RPC / 闸门 / UI 共用一份算出来的东西） */
-export interface BatchFlowView {
+/** Work 级 flow 派生视图（上下文 / RPC / 闸门 / UI 共用一份算出来的东西） */
+export interface FlowView {
     /** flow 模板（task.flowId 为空 / 找不到 = null = 无 flow，不挡验收） */
     flow: { id: string; name: string } | null;
     /** 所属工作规范（一个流可能被多个规范引用 → 取第一个；找不到 = null） */
     spec: { id: string; name: string } | null;
-    steps: BatchFlowStepView[];
+    steps: FlowStepView[];
     /** 当前阶段 id | `__assess__` | null（走完） */
     current: string | null;
     /** 待评估（current === `__assess__` 或游标已不在模板里） */
@@ -172,9 +163,6 @@ export interface BatchFlowView {
     /** 这一批的执行事件（工作流推进/跳过/打回/评估/换流；时间正序；没传 = 空数组） */
     events: FlowEventRecord[];
 }
-
-/** 批的派生状态（全仓一份；`@diy-agent/work` 的 BatchStatus 从 protocol 转出） */
-export type BatchStatus = 'not_started' | 'in_progress' | 'awaiting_accept' | 'closed';
 
 /** id 的合法形状（工作形式 / flow 模板 / 步骤 id 同一口径） */
 const FLOW_ID_RE = /^[a-z0-9][a-z0-9-]*$/;
@@ -367,40 +355,23 @@ export function flowById(catalog: FlowCatalog | undefined | null, flowId: string
     return catalog?.flows.find((flow) => flow.id === flowId);
 }
 
-/** `work_batches.flow` 列（JSON）→ BatchFlowState；解析不了 = null */
-export function parseBatchFlowState(raw: unknown): BatchFlowState | null {
-    if (typeof raw !== 'string' || raw.trim() === '') return null;
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(raw);
-    } catch {
-        return null;
-    }
-    if (typeof parsed !== 'object' || parsed === null) return null;
-    const row = parsed as { current?: unknown; exempt?: unknown };
-    if (row.exempt === true) return { current: null, exempt: true };
-    const current = row.current;
-    if (current === null) return { current: null };
-    return typeof current === 'string' && current !== '' ? { current } : null;
-}
-
 /**
- * 批的 flow 派生视图（**唯一算法**：上下文 / RPC / 闸门 / UI 都看这一份）。
+ * Work 级 flow 派生视图（**唯一算法**：上下文 / RPC / 闸门 / UI 都看这一份）。
  *
  *   flow    = task.flowId ? catalog.flows.find(id) : undefined
- *   current = 批上的 current（不在模板里 → 视作待评估）
+ *   current = task.flowCurrent（不在模板里 → 视作待评估）
  *   steps   = 模板步骤按 current 位置标 done / current / pending
  *   done    = flow === null || current === null
  */
-export function batchFlowView(
+export function flowView(
     catalog: FlowCatalog | undefined | null,
     taskFlowId: string | null | undefined,
-    state: BatchFlowState | null | undefined,
-    /** 这一批的执行事件（时间正序；用来补 at / skipped / reject —— 可选，不传就只看 current） */
+    flowCurrent: string | null | undefined,
+    /** 这个 Work 的执行事件（时间正序；用来补 at / skipped / reject —— 可选，不传就只看 current） */
     events?: readonly FlowEventRecord[],
-): BatchFlowView {
+): FlowView {
     const flowDef = flowById(catalog, taskFlowId);
-    if (flowDef === undefined || state?.exempt === true) {
+    if (flowDef === undefined) {
         return {
             flow: null,
             spec: null,
@@ -413,7 +384,7 @@ export function batchFlowView(
             events: [],
         };
     }
-    const raw = state?.current ?? null;
+    const raw = flowCurrent ?? null;
     const index = raw === null || raw === ASSESS_STAGE ? -1 : flowDef.steps.findIndex((step) => step.id === raw);
     let current: string | null;
     if (raw === null) current = null;
@@ -428,7 +399,7 @@ export function batchFlowView(
         }
         return at;
     };
-    const steps: BatchFlowStepView[] = flowDef.steps.map((step, i) => {
+    const steps: FlowStepView[] = flowDef.steps.map((step, i) => {
         const state: 'done' | 'current' | 'pending' =
             current === null ? 'done' : current === ASSESS_STAGE ? 'pending' : i < index ? 'done' : i === index ? 'current' : 'pending';
         const at = timeOf(step.id, state);
@@ -471,7 +442,7 @@ export function batchFlowView(
  * 验收闸的 flow 判据：flow 侧要求 `current === null`（走完）。返回人话错误；通过 = undefined。
  * 无 flow（task.flowId 为空 / 找不到模板）→ 不挡验收。
  */
-export function flowGateError(view: BatchFlowView): string | undefined {
+export function flowGateError(view: FlowView): string | undefined {
     if (view.flow === null) return undefined;
     if (view.current === null) return undefined;
     if (view.assess) return 'flow 待评估：请先评估当前阶段（选一个阶段再走）';
@@ -485,23 +456,23 @@ export function flowGateError(view: BatchFlowView): string | undefined {
  */
 export function transitionFlow(
     flow: FlowDef,
-    state: BatchFlowState | null | undefined,
+    flowCurrent: string | null | undefined,
     action: FlowMove,
     target?: string,
 ): string | null {
     const steps = flow.steps;
     const index = (id: string | null | undefined): number => steps.findIndex((step) => step.id === id);
-    const raw = state?.current ?? null;
+    const raw = flowCurrent ?? null;
     const current = raw !== null && raw !== ASSESS_STAGE && index(raw) < 0 ? ASSESS_STAGE : raw;
     if (action === 'assess') {
-        if (current !== ASSESS_STAGE) throw new Error('只有待评估的批可以评估（先换流或模板改版）');
+        if (current !== ASSESS_STAGE) throw new Error('只有待评估的 flow 可以评估（先换流或模板改版）');
         if (target === undefined || index(target) < 0) {
             const ids = steps.map((step) => `${step.id}（${step.title}）`).join(' / ');
             throw new Error(`评估要给有效的目标阶段（可选：${ids}）`);
         }
         return target;
     }
-    if (current === ASSESS_STAGE) throw new Error('这个批在待评估状态：先用 action=assess 选一个阶段');
+    if (current === ASSESS_STAGE) throw new Error('这个 Work 的 flow 处于待评估状态：先用 action=assess 选一个阶段');
     if (action === 'reject') {
         if (target === undefined || index(target) < 0) {
             const ids = steps.map((step) => `${step.id}（${step.title}）`).join(' / ');
@@ -514,13 +485,13 @@ export function transitionFlow(
         }
         return target;
     }
-    if (current === null) throw new Error('这个批的 flow 已经走完（没有当前阶段）——要重做用 action=reject');
+    if (current === null) throw new Error('这个 Work 的 flow 已经走完（没有当前阶段）——要重做用 action=reject');
     const next = steps[index(current) + 1]?.id ?? null;
     return next;
 }
 
 /** 可打回的目标阶段：当前阶段**之前**的步骤；已走完 = 全部；待评估 / 无 flow = 空 */
-export function rejectTargets(view: BatchFlowView): BatchFlowStepView[] {
+export function rejectTargets(view: FlowView): FlowStepView[] {
     if (view.flow === null || view.assess || view.steps.length === 0) return [];
     if (view.current === null) return view.steps;
     const index = view.steps.findIndex((step) => step.id === view.current);
@@ -528,29 +499,7 @@ export function rejectTargets(view: BatchFlowView): BatchFlowStepView[] {
 }
 
 /** 评估时可选的目标阶段（只有待评估时有） */
-export function assessTargets(view: BatchFlowView): BatchFlowStepView[] {
+export function assessTargets(view: FlowView): FlowStepView[] {
     return view.assess ? view.steps : [];
 }
 
-/**
- * 批状态派生（唯一算法）：
- *   · closed → `closed`
- *   · 批里还没有（存在的）WorkItem → `not_started`
- *   · 有WorkItem open **或 flow 没走完** → `in_progress`
- *   · WorkItem全 done 且 flow 走完（无 flow / current null = 算走完）→ `awaiting_accept`
- */
-export function deriveBatchStatus(input: {
-    closed: boolean;
-    workItemStatuses: readonly string[];
-    flowDone: boolean;
-}): BatchStatus {
-    if (input.closed) return 'closed';
-    if (input.workItemStatuses.length === 0) return 'not_started';
-    if (input.workItemStatuses.some((status) => status === 'open')) return 'in_progress';
-    return input.flowDone ? 'awaiting_accept' : 'in_progress';
-}
-
-/** 给「只按WorkItem算出来的状态」补上 flow：待验收但 flow 没走完 → 进行中 */
-export function statusWithFlow(status: BatchStatus, view: BatchFlowView): BatchStatus {
-    return status === 'awaiting_accept' && view.flow !== null && !view.done ? 'in_progress' : status;
-}

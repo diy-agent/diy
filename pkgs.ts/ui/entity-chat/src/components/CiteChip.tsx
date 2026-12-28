@@ -28,7 +28,7 @@ import {
 import { artifactHref } from '../artifactLink';
 import { taskNumberOf, type Chat } from '../model';
 import { actions, diy, useChats, useSelectedChat, useWorks } from '../store';
-import { locateBatch, locateTask, locateWorkItem } from '../workItemLocate';
+import { locateTask, locateWorkItem } from '../workItemLocate';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
 export type PathRefOpener = (path: string) => boolean;
@@ -41,7 +41,7 @@ export function setPathRefOpener(fn: PathRefOpener | undefined): void {
 }
 
 /** 引用的一部分：`kind` 由 url 的 scheme 决定 */
-type RefTarget = { kind: 'goal' | 'batch' | 'task' | 'gh' | 'path'; value: string };
+type RefTarget = { kind: 'goal' | 'task' | 'gh' | 'path'; value: string };
 
 /** 从 `task:23` / `gh:787` / `path:docs/x.md` 解出目标（不是这三种就返回 undefined） */
 export function refTargetOf(url: string | undefined): RefTarget | undefined {
@@ -49,7 +49,7 @@ export function refTargetOf(url: string | undefined): RefTarget | undefined {
     const colon = url.indexOf(':');
     if (colon <= 0) return undefined;
     const kind = url.slice(0, colon);
-    if (kind !== 'goal' && kind !== 'batch' && kind !== 'task' && kind !== 'gh' && kind !== 'path') return undefined;
+    if (kind !== 'goal' && kind !== 'task' && kind !== 'gh' && kind !== 'path') return undefined;
     return { kind, value: url.slice(colon + 1) };
 }
 
@@ -114,77 +114,6 @@ function shortLine(text: string, max: number): string {
     return first.length > max ? `${first.slice(0, max)}…` : first;
 }
 
-/** 批状态（派生四态）→ 人话 */
-const BATCH_STATUS_LABEL: Record<string, string> = {
-    not_started: '未开始',
-    in_progress: '进行中',
-    awaiting_accept: '待验收',
-    closed: '已收',
-};
-
-/** 批卡数据（`batches.list` 的 rows；一房拉一次，所有 `#B` chip 共用） */
-interface BatchDetail {
-    id: string;
-    title: string;
-    status: string;
-    /** 这批里是哪几条WorkItem（id）—— WorkItem chip 反查所在批的面包屑用（2026-12-22 批 31 修改要求） */
-    workItems: string[];
-}
-
-const batchCache = new Map<string, Map<string, BatchDetail>>();
-const batchLoading = new Map<string, Promise<void>>();
-/** 加载中 / 同批多个 `#B` chip 一齐等：完成后逐个重渲 */
-const batchWaiters = new Map<string, Array<() => void>>();
-
-function batchOf(chatId: string, batchId: string): BatchDetail | undefined {
-    return batchCache.get(chatId)?.get(batchId);
-}
-
-function ensureBatches(chatId: string, onLoaded: () => void): void {
-    if (batchCache.has(chatId)) return;
-    const waiters = batchWaiters.get(chatId) ?? [];
-    waiters.push(onLoaded);
-    batchWaiters.set(chatId, waiters);
-    if (batchLoading.has(chatId)) return;
-    const loading = diy.batches
-        .list(chatId)
-        .then((body) => {
-            const map = new Map<string, BatchDetail>();
-            for (const batch of body.batches ?? []) {
-                map.set(batch.id, {
-                    id: batch.id,
-                    title: batch.title,
-                    status: batch.status,
-                    workItems: batch.workItems ?? [],
-                });
-            }
-            batchCache.set(chatId, map);
-        })
-        .catch(() => undefined)
-        .finally(() => {
-            batchLoading.delete(chatId);
-            const done = batchWaiters.get(chatId) ?? [];
-            batchWaiters.delete(chatId);
-            for (const cb of done) cb();
-        });
-    batchLoading.set(chatId, loading);
-}
-
-/** 预取 / 监听批次表（WorkItemRefChip 也要用它反查WorkItem所在批） */
-export function ensureBatchesLoaded(chatId: string, onLoaded: () => void): void {
-    ensureBatches(chatId, onLoaded);
-}
-
-/** WorkItem所在批号（缓存的 batches.list 反查；批表还没加载完 / 未入批 → undefined） */
-export function batchIdOfWorkItem(chatId: string, workItemId: string): string | undefined {
-    const batches = batchCache.get(chatId);
-    if (batches === undefined) return undefined;
-    for (const batch of batches.values()) {
-        if (batch.workItems.includes(workItemId)) return batch.id;
-    }
-    return undefined;
-}
-
 /**
  * WorkItem号 chip：`#41` → 渲染时就把标题写出来（不用悬停），悬停看状态。
  *
@@ -234,45 +163,6 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
     );
 }
 
-/** 批号 chip：`#B2` → 渲染时把批标题写出来，悬停看状态；点击在左栏定位到那张批卡片 */
-function BatchChip({ number, label }: { number: string; label: React.ReactNode }): React.JSX.Element {
-    const chat = useSelectedChat();
-    const [, force] = React.useState(0);
-    React.useEffect(() => {
-        if (chat === undefined) return;
-        ensureBatches(chat.id, () => force((value) => value + 1));
-    }, [chat?.id]);
-    const detail = chat === undefined ? undefined : batchOf(chat.id, number);
-    const statusLabel = detail === undefined ? undefined : (BATCH_STATUS_LABEL[detail.status] ?? detail.status);
-    const onOpen = (): void => {
-        locateBatch(number);
-    };
-    const crumb = `#B${number}`;
-    return (
-        <InlineCitation>
-            <InlineCitationCard>
-                <InlineCitationCardTrigger
-                    className="mx-0.5 font-normal"
-                    onClick={onOpen}
-                    title={detail === undefined ? crumb : `${crumb} ${detail.title}`}
-                >
-                    {detail === undefined ? label : `${String(label)} ${shortLine(detail.title, 26)}`}
-                </InlineCitationCardTrigger>
-                <InlineCitationCardBody>
-                    <InlineCitationSource
-                        title={detail === undefined ? crumb : `${crumb} ${shortLine(detail.title, 60)}`}
-                        description={
-                            detail === undefined
-                                ? '账本里的批号'
-                                : `${statusLabel ?? ''} · 点击在左栏定位这批`
-                        }
-                    />
-                </InlineCitationCardBody>
-            </InlineCitationCard>
-        </InlineCitation>
-    );
-}
-
 /**
  * 一条引用 chip。`label` 是正文里原本写的整段（`PR #787` / `#23` / 路径）—— 拿得到
  * 实体时改用更短的可读名，拿不到就原样显示（**不假装认得出**）。
@@ -288,7 +178,6 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
 
     // ── goal：WorkItem号（`#W3` / 旧 `u3`）→ 按需拉真实数据 ──
     if (target.kind === 'goal') return <GoalChip number={target.value} label={label} />;
-    if (target.kind === 'batch') return <BatchChip number={target.value} label={label} />;
 
     // ── task：按号找房间（2026-12-12 起正文写作 `##76`）──────────────────
     if (target.kind === 'task') {

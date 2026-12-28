@@ -41,7 +41,7 @@ export const LOCAL_CSP = [
     "img-src 'self' data: blob: https: http:",
     "font-src 'self' data:",
     "media-src 'self' data: blob:",
-    "connect-src 'self' ws://127.0.0.1:* ws://localhost:* ws://[::1]:*",
+    "connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
     "worker-src 'self' blob:",
     "frame-ancestors 'none'",
     "base-uri 'none'",

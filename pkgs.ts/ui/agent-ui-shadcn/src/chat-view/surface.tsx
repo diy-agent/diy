@@ -48,10 +48,12 @@ export interface ChatViewSurfaceProps {
     composer: Omit<ChatViewComposerProps, 'chatId' | 'above'>;
     /** 输入框上方由宿主补的块（工作流参数卡等） */
     composerAbove?: React.ReactNode;
+    /** 批 15：注入消息流的附加条目（Work 事件卡等） */
+    extraEntries?: React.ReactNode;
 }
 
 export function ChatViewSurface(props: ChatViewSurfaceProps): React.JSX.Element {
-    const { chatId, entries, onStopBot, locate, olderHint, emptyPrompt, rawItems, content, top, queued, status, composer, composerAbove } =
+    const { chatId, entries, onStopBot, locate, olderHint, emptyPrompt, rawItems, content, top, queued, status, composer, composerAbove, extraEntries } =
         props;
     const ports = useChatViewPorts();
     const LiveStatusLine = ports.LiveStatusLine;
@@ -87,6 +89,7 @@ export function ChatViewSurface(props: ChatViewSurfaceProps): React.JSX.Element 
                             locate={locate}
                             olderHint={olderHint}
                             emptyPrompt={emptyPrompt}
+                            {...(extraEntries === undefined ? {} : { extra: extraEntries })}
                         />
                     ) : (
                         <RawItemsContext.Provider value={rawItems}>
@@ -97,6 +100,7 @@ export function ChatViewSurface(props: ChatViewSurfaceProps): React.JSX.Element 
                                 locate={locate}
                                 olderHint={olderHint}
                                 emptyPrompt={emptyPrompt}
+                                {...(extraEntries === undefined ? {} : { extra: extraEntries })}
                             />
                         </RawItemsContext.Provider>
                     )}

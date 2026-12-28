@@ -22,7 +22,7 @@ import type { ArtifactKind } from '@diy-agent/work';
 import type { ArtifactHost, JournalKind, WorkItemHost, WorkerLeaseHost } from '@diy-agent/work-contracts';
 
 import { workArtifactTool, type ArtifactKindList } from './artifacts';
-import { batchTools } from './batch';
+import { flowTools } from './flow';
 import { journalTool, type JournalKindList } from './journal';
 import { workItemTools } from './workItems';
 import { workerLeaseTools } from './workerLeases';
@@ -35,7 +35,7 @@ export interface WorkToolsOptions {
      * 传了 `onJournal` 就必须一并传它（缺了会抛错，免得静默少一个工具）。
      */
     journalKinds?: JournalKindList;
-    /** 任务的WorkItem账本宿主；不传 = 没有 `workitem_*` 与 `batch` 工具 */
+    /** 任务的WorkItem账本宿主；不传 = 没有 `workitem_*` 与 `flow_move` 工具 */
     workItems?: WorkItemHost;
     /** 产物清单的显式维护宿主；不传 = 没有 `work_artifact` 工具 */
     artifacts?: ArtifactHost;
@@ -48,7 +48,7 @@ export interface WorkToolsOptions {
 /**
  * 装配域工具：与 `@diy-agent/chat-tools` 的 `buildChatTools` 拼在同一个 ToolSet 里。
  *
- * 返回值只含域工具（journal / workitem_* / batch / work_artifact），通用工具不在这里。
+ * 返回值只含域工具（journal / workitem_* / flow_move / work_artifact / worker_lease_*），通用工具不在这里。
  */
 export function buildWorkTools(options: WorkToolsOptions): ToolSet {
     const extra: ToolSet = {};
@@ -61,9 +61,8 @@ export function buildWorkTools(options: WorkToolsOptions): ToolSet {
     }
     if (options.workItems !== undefined) {
         Object.assign(extra, workItemTools(options.workItems));
-        // 批次（当前工作包）：**批级内容的唯一写入口**（2026-12-12）——workitem 上不再有 plan / todos，
-        // 所以它必须与 `workitem_*` 一起装配，缺了它模型就没有地方写「这批怎么做」。
-        Object.assign(extra, batchTools(options.workItems));
+        // Work 级 flow 阶段动作（2026-12-28 批退役后从 batch 工具拆出）：flow 游标在 work_tasks.flow_current。
+        Object.assign(extra, flowTools(options.workItems));
     }
     if (options.artifacts !== undefined) {
         if (options.artifactKinds === undefined) {
@@ -79,7 +78,7 @@ export function buildWorkTools(options: WorkToolsOptions): ToolSet {
 
 export { journalTool, type JournalKindList } from './journal';
 export { workItemTools, ACCOUNT_FLOW } from './workItems';
-export { batchTools } from './batch';
+export { flowTools } from './flow';
 export { workerLeaseTools } from './workerLeases';
 export { ARTIFACT_TOOL_HINT, workArtifactTool, type ArtifactHost, type ArtifactKindList } from './artifacts';
 export type { ArtifactKind };

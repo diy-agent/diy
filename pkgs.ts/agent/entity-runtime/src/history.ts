@@ -57,7 +57,6 @@ export interface HistoryLocation {
     turnId?: string;
     entryId?: string;
     workItemId?: string;
-    batchId?: string;
     [key: string]: unknown;
 }
 
@@ -107,7 +106,6 @@ export interface HistorySearchInput {
         kinds?: string[];
         source?: HistorySource[];
         status?: string[];
-        batchId?: string;
         workItemId?: string;
         tool?: string;
         /** 轮号 / seq 区间（兼容 `chat.sessionHistory` 的旧参数） */
@@ -366,11 +364,10 @@ const SCOPE_ALL: HistoryScope[] = ['conversation', 'decision', 'execution', 'wor
 const RANK = {
     artifact: 1,
     workitem: 2,
-    batch: 3,
-    task: 4,
-    journal: 5,
-    session: 6,
-    chat: 7,
+    task: 3,
+    journal: 4,
+    session: 5,
+    chat: 6,
 } as const;
 
 function beforeCond(
@@ -435,7 +432,7 @@ export interface HistoryOverviewInput {
 
 export interface HistoryOverviewItem {
     ref: string;
-    kind: 'turn' | 'workitem' | 'batch' | 'task';
+    kind: 'turn' | 'workitem' | 'task';
     date?: string;
     at: number;
     turn?: number;
@@ -732,8 +729,8 @@ function overviewWork(db: DbReader, input: HistoryOverviewInput, id?: string): H
             coverage: coverageOf(db, ['work'], snapshotAt, []),
         };
     }
-    // 工作单元目录：WorkItem + 批次统一按时间倒序混排（RFC §7.1：一行 = 一个工作单元，不拆两张表看）
-    if (id !== undefined && (tableExists(db, 'work_items') || tableExists(db, 'work_batches'))) {
+    // 工作单元目录：WorkItem 按时间倒序（RFC §7.1：一行 = 一个工作单元）
+    if (id !== undefined && tableExists(db, 'work_items')) {
         const units: Array<{ item: HistoryOverviewItem; order: number; tie: string }> = [];
         if (tableExists(db, 'work_items')) {
             const rows = db
@@ -760,34 +757,6 @@ function overviewWork(db: DbReader, input: HistoryOverviewInput, id?: string): H
                     },
                     order: num(row['updated_at']) ?? num(row['created_at']) ?? 0,
                     tie: `r:${String(number ?? 0).padStart(8, '0')}`,
-                });
-            }
-        }
-        if (tableExists(db, 'work_batches')) {
-            const rows = db
-                .prepare(
-                    'SELECT task_id, id, title, work_items, status, created_at FROM work_batches WHERE task_id = ?',
-                )
-                .all(id) as Array<Record<string, unknown>>;
-            for (const row of rows) {
-                const reqs = parseJson(row['work_items']);
-                const title = str(row['title']);
-                units.push({
-                    item: {
-                        ref: buildRef('work', 'batch', str(row['task_id']), str(row['id'])),
-                        kind: 'batch',
-                        chatId: str(row['task_id']),
-                        at: num(row['created_at']) ?? 0,
-                        topic: titleOf(`批 ${str(row['id'])} ${title}`, ''),
-                        title,
-                        userIntent: '',
-                        result: str(row['status']),
-                        status: str(row['status']),
-                        sources: ['work'],
-                        related: Array.isArray(reqs) ? reqs.length : 0,
-                    },
-                    order: num(row['created_at']) ?? 0,
-                    tie: `b:${str(row['id'])}`,
                 });
             }
         }
@@ -1156,7 +1125,7 @@ function searchSession(
     if (categories.has('execution'))
         catParts.push(`(${roleExpr} = 'tool' OR (${roleExpr} = 'assistant' AND ${tcExpr}))`);
     if (catParts.length > 0) where.push(`(${catParts.join(' OR ')})`);
-    if (input.filters?.batchId !== undefined || input.filters?.workItemId !== undefined) return result;
+    if (input.filters?.workItemId !== undefined) return result;
     const q = qCond('m', terms, 'agent_session_messages_fts');
     if (q.sql !== '') {
         where.push(q.sql.replace(/^ AND /, ''));
@@ -1351,9 +1320,8 @@ function searchWork(
     if (!scopes.has('work')) return result;
     if (input.filters?.source !== undefined && !input.filters.source.includes('work')) return result;
     const hasReq = tableExists(db, 'work_items');
-    const hasBatch = tableExists(db, 'work_batches');
     const hasTask = tableExists(db, 'work_tasks');
-    if (!hasReq && !hasBatch && !hasTask) {
+    if (!hasReq && !hasTask) {
         result.missing.push('work');
         return result;
     }
@@ -1364,7 +1332,7 @@ function searchWork(
         return sql;
     };
     const chatIds = chatIdsOf(input);
-    const kinds = (input.filters?.kinds ?? []).filter((k) => ['workitem', 'batch', 'task'].includes(k));
+    const kinds = (input.filters?.kinds ?? []).filter((k) => ['workitem', 'task'].includes(k));
     const typeAllowed = (t: string): boolean => kinds.length === 0 || kinds.includes(t);
     const addCommon = (
         ref: string,
@@ -1406,18 +1374,6 @@ function searchWork(
         if (input.filters?.workItemId !== undefined) {
             where.push('r.id = ?');
             params.push(input.filters.workItemId);
-        }
-        if (input.filters?.batchId !== undefined && hasBatch) {
-            const b = db
-                .prepare('SELECT task_id, work_items FROM work_batches WHERE id = ?')
-                .get(input.filters.batchId) as { task_id?: string; work_items?: string } | undefined;
-            const reqs = parseJson(b?.work_items);
-            if (Array.isArray(reqs) && reqs.length > 0 && typeof b?.task_id === 'string') {
-                where.push(`r.task_id = ? AND r.id IN (${reqs.map(() => '?').join(',')})`);
-                params.push(b.task_id, ...reqs.map(String));
-            } else {
-                return result;
-            }
         }
         if (input.filters?.status !== undefined && input.filters.status.length > 0) {
             where.push(`r.status IN (${input.filters.status.map(() => '?').join(',')})`);
@@ -1468,71 +1424,9 @@ function searchWork(
             );
         }
     }
-    // 2) batches
-    if (hasBatch && typeAllowed('batch')) {
-        const where: string[] = ['1=1'];
-        const params: SQLInputValue[] = [];
-        if (chatIds.length > 0) {
-            where.push(`b.task_id IN (${chatIds.map(() => '?').join(',')})`);
-            params.push(...chatIds);
-        }
-        if (input.filters?.batchId !== undefined) {
-            where.push('b.id = ?');
-            params.push(input.filters.batchId);
-        }
-        if (input.filters?.status !== undefined && input.filters.status.length > 0) {
-            where.push(`b.status IN (${input.filters.status.map(() => '?').join(',')})`);
-            params.push(...input.filters.status);
-        }
-        if (input.filters?.time?.from !== undefined) {
-            where.push('b.created_at >= ?');
-            params.push(input.filters.time.from);
-        }
-        if (input.filters?.time?.to !== undefined) {
-            where.push('b.created_at <= ?');
-            params.push(input.filters.time.to);
-        }
-        if (terms.length > 0) {
-            where.push(
-                '1=1' +
-                    likeSql(
-                        "COALESCE(b.title,'') || ' ' || COALESCE(b.plan,'') || ' ' || COALESCE(b.id,'') || ' ' || COALESCE(b.task_id,'') || ' ' || COALESCE(b.work_items,'') || ' ' || COALESCE(b.git,'') || ' ' || COALESCE(b.todos,'') || ' ' || COALESCE(b.notes,'')",
-                        params,
-                    ),
-            );
-        }
-        const cur = beforeCondExpr(RANK.batch, cursor, 'b.created_at', 'b.rowid');
-        withWhere(where, cur);
-        params.push(...cur.params);
-        const rows = db
-            .prepare(
-                `SELECT b.task_id, b.id, b.title, b.plan, b.status, b.created_at, b.rowid AS seq FROM work_batches b ` +
-                    `WHERE ${where.join(' AND ')} ORDER BY b.created_at DESC, b.rowid DESC LIMIT ?`,
-            )
-            .all(...params, limit + 1) as Array<Record<string, unknown>>;
-        for (const row of rows) {
-            const taskId = str(row['task_id']);
-            const id = str(row['id']);
-            const header = `批 ${id} ${str(row['title'])}`;
-            const text = `${header}\n${str(row['plan'])}`;
-            addCommon(
-                buildRef('work', 'batch', taskId, id),
-                'work',
-                'work',
-                'batch',
-                num(row['created_at']) ?? 0,
-                RANK.batch,
-                num(row['rowid']) ?? 0,
-                text,
-                header,
-                { chatId: taskId, batchId: id },
-                str(row['status']),
-            );
-        }
-    }
     // 3) tasks
     if (hasTask && typeAllowed('task')) {
-        if (input.filters?.batchId !== undefined || input.filters?.workItemId !== undefined) return result;
+        if (input.filters?.workItemId !== undefined) return result;
         const where: string[] = ['1=1'];
         const params: SQLInputValue[] = [];
         if (chatIds.length > 0) {
@@ -1740,7 +1634,7 @@ export const HISTORY_SOURCE_ADAPTERS: readonly HistorySourceAdapter[] = [
     },
     {
         source: 'work',
-        available: (db) => tableExists(db, 'work_items') || tableExists(db, 'work_batches'),
+        available: (db) => tableExists(db, 'work_items'),
         status: (db) => adapterStatusOf(db, 'work'),
         search: (db, q) => searchWork(db, q.input, q.terms, q.cursor, q.limit, q.scopes),
     },
@@ -1978,19 +1872,6 @@ function describeRef(
                     evidenceLevel: 'E2',
                     status: str(row['status']),
                 };
-        } else if (p.source === 'batch') {
-            const taskId = p.segments[2] ?? '';
-            const batchId = p.segments[3] ?? '';
-            const row = db
-                .prepare('SELECT title, status, created_at FROM work_batches WHERE task_id = ? AND id = ?')
-                .get(taskId, batchId) as Record<string, unknown> | undefined;
-            if (row !== undefined)
-                return {
-                    title: `批 ${batchId} ${str(row['title'])}`,
-                    at: num(row['created_at']),
-                    evidenceLevel: 'E2',
-                    status: str(row['status']),
-                };
         } else if (p.source === 'artifact') {
             const id = p.segments[2] ?? '';
             const row = db
@@ -2198,28 +2079,6 @@ export function historyGet(
         };
     }
 
-    if (p.source === 'batch') {
-        const taskId = p.segments[2] ?? '';
-        const batchId = p.segments[3] ?? '';
-        const row = db
-            .prepare(
-                'SELECT task_id, id, title, plan, status, work_items, created_at FROM work_batches WHERE task_id = ? AND id = ?',
-            )
-            .get(taskId, batchId) as Record<string, unknown> | undefined;
-        if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
-        const text =
-            `批 ${batchId} [${str(row['status'])}] ${str(row['title'])}\n\n${str(row['plan'])}`.trim();
-        const sl = sliceText(text, offset, maxChars);
-        return {
-            ...sliceBase,
-            category: 'work',
-            source: 'batch',
-            at: num(row['created_at']) ?? 0,
-            kind: 'batch',
-            ...sl,
-        };
-    }
-
     if (p.source === 'task') {
         const taskId = p.segments[2] ?? '';
         const row = db
@@ -2343,14 +2202,6 @@ export function historyRelated(db: DbReader, input: HistoryRelatedInput): Histor
         const req = row?.workitem_id;
         if (typeof req === 'string' && req !== '') {
             pushRef(buildRef('work', 'workitem', chatId, req), 'belongs_to');
-            if (tableExists(db, 'work_batches')) {
-                const batches = db
-                    .prepare(
-                        'SELECT id FROM work_batches WHERE task_id = ? AND json_valid(work_items) AND work_items LIKE ?',
-                    )
-                    .all(chatId, `%"${req}"%`) as Array<{ id: string }>;
-                for (const b of batches) pushRef(buildRef('work', 'batch', chatId, b.id), 'implemented_by');
-            }
         }
     } else if (p.source === 'workitem') {
         const taskId = p.segments[2] ?? '';
@@ -2366,26 +2217,6 @@ export function historyRelated(db: DbReader, input: HistoryRelatedInput): Histor
                 .prepare('SELECT id FROM work_artifacts WHERE chat_id = ? AND workitem_id = ? LIMIT ?')
                 .all(taskId, reqId, limit) as Array<{ id: string }>;
             for (const a of arts) pushRef(buildRef('artifact', 'artifact', a.id), 'produced');
-        }
-        if (tableExists(db, 'work_batches')) {
-            const batches = db
-                .prepare(
-                    'SELECT id FROM work_batches WHERE task_id = ? AND json_valid(work_items) AND work_items LIKE ? LIMIT ?',
-                )
-                .all(taskId, `%"${reqId}"%`, limit) as Array<{ id: string }>;
-            for (const b of batches) pushRef(buildRef('work', 'batch', taskId, b.id), 'implemented_by');
-        }
-    } else if (p.source === 'batch') {
-        const taskId = p.segments[2] ?? '';
-        const batchId = p.segments[3] ?? '';
-        const row = db
-            .prepare('SELECT work_items FROM work_batches WHERE task_id = ? AND id = ?')
-            .get(taskId, batchId) as { work_items?: string } | undefined;
-        const list = parseJson(row?.work_items);
-        if (Array.isArray(list)) {
-            for (const reqId of list) {
-                if (typeof reqId === 'string') pushRef(buildRef('work', 'workitem', taskId, reqId), 'contains');
-            }
         }
     } else if (p.source === 'artifact') {
         const id = p.segments[2] ?? '';

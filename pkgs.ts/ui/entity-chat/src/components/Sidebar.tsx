@@ -3,13 +3,14 @@
 // 置顶 / 项目 / 历史 / 未归属 四块在 `src/nav/` 里，各自是一个 `NavSource`；壳只负责
 // 按数组顺序铺开 `render(context)`（2026-12-21：公开注册插槽已删，只剩这个普通常量数组）。
 
-import { Pin, PinOff, Plus, Settings } from 'lucide-react';
+import { LayoutGrid, Pin, PinOff, Plus, Settings } from 'lucide-react';
 import * as React from 'react';
 
 import type { Chat } from '../model';
 import type { NavContext, NavHost } from '../nav';
 import { NAV_SOURCES } from '../nav/index';
 import { useAddress } from '../store';
+import { toggleHoneyDensity, useHoneyDensity } from '../nav/honeyDensity';
 import { Button } from '@diy-agent/ui-shadcn';
 import { EdgeHandle } from './EdgeHandle';
 
@@ -97,6 +98,7 @@ export function Sidebar({
     // 壳只关心「当前地址」（来源们拿它判高亮）。chats / 错误 / 会话这些不归它管：
     // 整份快照会让每次 emit（包含别的房间来了一条消息）都把整张侧栏重铺一遍。
     const address = useAddress();
+    const honeyDensity = useHoneyDensity();
 
     const [width, setWidth] = React.useState(loadWidth);
     /** 拖拽中：宽度跟着指针实时变，这时必须**摘掉 width 过渡**，否则宽度在鼠标后面追 */
@@ -202,6 +204,22 @@ export function Sidebar({
                                 className="text-muted-foreground"
                             >
                                 <Plus className="size-4" />
+                            </Button>
+                        )}
+                        {expanded && (
+                            <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                onClick={toggleHoneyDensity}
+                                title={
+                                    honeyDensity === 'one-line'
+                                        ? '蜂窝：单行（点击切成两行）'
+                                        : '蜂窝：两行（点击切单行）'
+                                }
+                                aria-label="切换侧栏蜂窝密度"
+                                className="text-muted-foreground"
+                            >
+                                <LayoutGrid className="size-4" />
                             </Button>
                         )}
                         <div className={`flex items-center gap-1 ${expanded ? 'ml-auto' : 'flex-col'}`}>

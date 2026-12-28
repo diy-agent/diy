@@ -19,7 +19,6 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createChatContext, type ChatContextOptions } from '../src/system-context';
-import type { BatchFacts } from '@diy-agent/work';
 import { clearWatchCache } from '../src/watch-cache';
 
 const dirs: string[] = [];
@@ -48,7 +47,6 @@ interface Env {
     members: Member[];
     journal: Array<{ seq: number; at: number; kind: string; text: string }>;
     facts: Array<{ id: string; workitem: string; status: 'open'; seq: number; parent: string | null }>;
-    batches: BatchFacts[];
     self: { window?: { used: number; limit: number; ratio: number }; last?: { output: number } };
     dirs: { project?: string; home?: string };
 }
@@ -80,18 +78,6 @@ function fixture(): Env {
         members: [{ id: 'b1', name: '甲', key: 'b1', main: true }],
         journal: [{ seq: 1, at: 1, kind: 'decision', text: '第一条决定' }],
         facts: [{ id: 'u1', workitem: '第一条WorkItem', status: 'open', seq: 1, parent: null }],
-        batches: [
-            {
-                id: '1',
-                title: '一批',
-                status: 'in_progress',
-                workItems: ['u1'],
-                plan: '',
-                todos: [],
-                git: [],
-                notes: [],
-            },
-        ],
         self: { window: { used: 100, limit: 1000, ratio: 10 }, last: { output: 3 } },
         dirs: { project: repo, home: join(repo, 'home') },
     };
@@ -105,7 +91,7 @@ function make(env: Env): ReturnType<typeof createChatContext> {
         home: join(env.repo, '.app'),
         members: () => env.members,
         journal: () => env.journal as never,
-        workItems: () => ({ workItems: env.facts as never, batches: env.batches }),
+        workItems: () => ({ workItems: env.facts as never }),
         self: () => env.self as never,
         dirs: env.dirs,
     };
@@ -242,11 +228,9 @@ const CASES: Case[] = [
         name: 'workItems',
         mutate: (env) => {
             env.facts.push({ id: 'u2', workitem: '第二条WorkItem', status: 'open', seq: 2, parent: null });
-            (env.batches[0]!.workItems as string[]).push('u2');
         },
         revert: (env) => {
             env.facts.pop();
-            (env.batches[0]!.workItems as string[]).pop();
         },
         expect: '第二条WorkItem',
     },

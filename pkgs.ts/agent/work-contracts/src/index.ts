@@ -13,11 +13,9 @@
 // 边界：这里只放「工具消费宿主要的那一面」（窄接口）—— 不引用 entity-runtime 的 AsyncStore /
 // 整张 Store；宿主那边怎么实现（inline / worker / 远端）与本包无关。
 
-import type { ApprovalMode, FlowCatalog, FlowEventRecord } from '@diy-agent/protocol';
+import type { ApprovalMode, FlowCatalog, FlowMove } from '@diy-agent/protocol';
 import type { Artifact, ArtifactKind } from '@diy-agent/work';
 import type {
-    BatchInput,
-    BatchRecord,
     WorkItemInput,
     WorkItemRecord,
     WorkerLeaseListFilter,
@@ -28,8 +26,6 @@ import type {
 export type {
     Artifact,
     ArtifactKind,
-    BatchInput,
-    BatchRecord,
     WorkItemInput,
     WorkItemRecord,
     WorkerLeaseListFilter,
@@ -44,7 +40,7 @@ export type MaybePromise<T> = T | Promise<T>;
 export type JournalKind = 'decision' | 'pitfall' | 'review' | 'progress' | 'learn';
 
 /**
- * WorkItem账本工具（`workitem_*` / `batch`）真正用到的 **store 最小面**。
+ * WorkItem 账本工具（`workitem_*` / `flow_move`）真正用到的 **store 最小面**。
  *
  * 窄接口 = 依赖倒置的端口：宿主可以拿完整 `AsyncStore`（结构满足），也可以是测试里的假对象。
  */
@@ -53,18 +49,6 @@ export interface WorkItemPortStore {
     listWorkItems(taskId: string): MaybePromise<WorkItemRecord[]>;
     saveWorkItem(workitem: WorkItemInput): MaybePromise<WorkItemRecord>;
     removeWorkItem(taskId: string, workItemId: string): MaybePromise<boolean>;
-    batchOf(taskId: string, batchId: string): MaybePromise<BatchRecord | undefined>;
-    listBatches(taskId: string): MaybePromise<BatchRecord[]>;
-    saveBatch(input: BatchInput): MaybePromise<BatchRecord>;
-    replyBatchNote(taskId: string, noteId: string, reply: string, batchId?: string): MaybePromise<BatchRecord>;
-    /** 追加一条执行事件（`work_flow_events`，批 24；只追加历史，不作闸门） */
-    appendFlowEvent?(event: FlowEventRecord): MaybePromise<void>;
-    /** 验收收批（批 24 v3：自动挡下 bot 也可以收批） */
-    acceptBatch?(
-        taskId: string,
-        batchId?: string,
-        flow?: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
-    ): MaybePromise<{ batch: BatchRecord; closed: string[] }>;
     appendJournal(
         chatId: string,
         input: { kind: JournalKind; text: string; at?: number; workitemId?: string },
@@ -72,14 +56,14 @@ export interface WorkItemPortStore {
 }
 
 /**
- * WorkItem账本宿主（`workitem_*` / `batch` 工具用）。
+ * WorkItem 账本宿主（`workitem_*` / `flow_move` 工具用）。
  *
- * 2026-12-23：`flows` 注入给 `batch` 工具（`action: 'step'` 要知道当前 flow 模板的步骤清单；
- * 宿主给一份现读的配置，配置改了立刻生效 —— 工具不碰 `flows.json`）。
+ * 2026-12-28：批退役后 flow 游标在 Work 级（`work_tasks.flow_current`）——
+ * `flow_move` 工具需要宿主告诉它当前 flow 状态并执行阶段动作（统一落库 + 记事件由宿主做）。
  */
 export interface WorkItemHost {
     store: WorkItemPortStore;
-    /** 这个房间对应的任务 id；workitem 都挂它 */
+    /** 这个房间对应的 Work（任务）id；workitem 都挂它 */
     taskId: string;
     /**
      * C 档提醒（`workItems-remind.ts` 的 `toolReminder(remindMode)`）的**现成文案**：
@@ -87,15 +71,20 @@ export interface WorkItemHost {
      */
     toolReminder?: string;
     /**
-     * 这条WorkItem来自哪句人话（**宿主盖章**）。模型根本看不到 message id ——
+     * 这条 WorkItem 来自哪句人话（**宿主盖章**）。模型根本看不到 message id ——
      * 所以由房间在「本轮触发消息」上取，`workitem_upsert` 落库时自动带上。
      */
     sourceOf?: () => string | undefined;
-    /** 工作规范 + 工作流目录（`<home>/flow/` 读出来的）；不传 = 工具不知道模板（只读批上的 current） */
+    /** 工作规范 + 工作流目录（`<home>/flow/` 读出来的）；不传 = 工具不知道模板 */
     catalog?: () => FlowCatalog | undefined;
-    /** 这个任务当前的 flowId（task 级统一；null = 普通态） */
-    taskFlowId?: () => string | null;
-    /** 这个任务生效的审批挡（任务覆写 → 全局默认）；不传 = auto（默认自动挡） */
+    /** 这个 Work 当前的 flow：flowId（null = 普通态）+ 游标 flowCurrent（阶段 | '__assess__' | null） */
+    taskFlow?: () => { flowId: string | null; flowCurrent: string | null } | undefined;
+    /** 推进 flow 阶段（宿主落库 + 记事件）；返回新游标 + 一句人话 */
+    moveFlow?: (
+        action: FlowMove,
+        opts: { target?: string; reason?: string },
+    ) => MaybePromise<{ flowCurrent: string | null; message: string } | undefined>;
+    /** 这个 Work 生效的审批挡（Work 覆写 → 全局默认）；不传 = auto（默认自动挡） */
     approvalMode?: () => ApprovalMode;
 }
 

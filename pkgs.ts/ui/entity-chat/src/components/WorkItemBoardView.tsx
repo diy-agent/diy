@@ -1,152 +1,138 @@
-// WorkItemBoardView —— 任务页「目标」视图：**以批次为中心**的账本页（2026-12-16，u18）。
+// WorkItemBoardView —— 任务页「目标」视图：WorkItem 账本（2026-12-28 批退役后改 WorkItem 级）。
 //
-// 用户裁（2026-12-16）：
-//   · 「把 todo 验收等信息折叠起来，人只看批次，由 bot 对WorkItem标注完成，人去点『验收』，
-//      当WorkItem全部打勾，人可以去验收，人不关注步骤」
-//   · 「账本界面以批次为中心、减少信息增加层次」「『统一的勾』改叫『待办』」
-//   · 「『工作17』改为未完成批次数」「『验收』与当前批次用更强层次的设计 token 强调」
-//   · 「提醒 / 提示补横幅式表达」
+// 这一页回答两件事：**有哪些 WorkItem、各到什么状态**。
+// 状态只有三档：open（未做）/ done（bot 标完成，待人验收）/ closed（人验收过）。
+// 人只在 done 的条目上做两个动作：验收（closed）/ 打回（回 open）；人可以改正文 / 删条目。
+// 流内的工作流条（WorkflowBar）在 pages.tsx，这里不再挂批卡。
 //
-// 所以这一页只回答两个问题：**哪些批还没收**、**这批做完没有**。
-// 批次里的 plan / todos / git 全部收进「内部记录」折叠区（默认收起）。
-//
-// 为什么仍然只读：writer 只有 agent 的 `workitem_*` / `batch` 工具；
-// 人只做两个动作 —— 点「验收」整批收口、提修改要求。修改要求永远挂在批次上。
-//
-// 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
-// （`workItems.text`），核对上下文预算时离不开它。
+// 「源码」开关在区域标题栏（`WorkItemSourceToggle`），两边共用状态（workItemsSource.ts）。
 import * as React from 'react';
 
-import { Button, TooltipProvider } from '@diy-agent/ui-shadcn';
+import { Button, Textarea, TooltipProvider } from '@diy-agent/ui-shadcn';
 
 import type { WorkItemItem, WorkItemStorageView } from '@diy-agent/chat-transport-rpc';
-import { BatchCard } from './BatchPanel';
 import { CodePane } from './CodePane';
 import { humanizeTimestamps } from '../lib/yaml';
 import { type Chat } from '../model';
 import { useWorkItemsSource } from '../workItemsSource';
 import { Markdown } from './Markdown';
 import { workItemStatusMeta } from './workItemStatus';
-import { onLocateBatch, onLocateWorkItem } from '../workItemLocate';
+import { onLocateWorkItem } from '../workItemLocate';
 import { useWorkItemBoard } from '../useWorkItemBoard';
 import { useWorkItemText } from '../useWorkItemText';
-import { useWorkItemBatches } from '../useWorkItemBatches';
 import { useLedgerChange } from '../useLedgerChange';
 import { diy } from '../store';
 
 /** 与服务端同一口径的粗略估算（中文 + 结构下约 0.78 tok / 字符，见 ContextPanel） */
 const TOKENS_PER_CHAR = 0.78;
 
-/** 折叠区标题行（「历史批次 N」「未入批WorkItem N」共用）：对齐与留白只在这一处定义 */
-function FoldHeader({
-    open,
-    onToggle,
-    title,
-    meta,
+function WorkItemRow({
+    workitem,
+    editing,
+    draft,
+    busy,
+    onEdit,
+    onDraft,
+    onCancelEdit,
+    onSave,
+    onRemove,
+    onAccept,
+    onReject,
 }: {
-    open: boolean;
-    onToggle: () => void;
-    title: string;
-    /** 右侧的补充（「最近 批 4」） */
-    meta?: string;
+    workitem: WorkItemItem;
+    editing: boolean;
+    draft: string;
+    busy: boolean;
+    onEdit: () => void;
+    onDraft: (text: string) => void;
+    onCancelEdit: () => void;
+    onSave: () => void;
+    onRemove: () => void;
+    onAccept: () => void;
+    onReject: () => void;
 }): React.JSX.Element {
-    return (
-        <button
-            type="button"
-            onClick={onToggle}
-            aria-expanded={open}
-            title={open ? '收起' : '展开'}
-            className="mt-2 flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted"
-        >
-            <span className={`text-xs transition-transform ${open ? 'rotate-90' : ''}`}>▶</span>
-            {title}
-            {meta !== undefined && meta !== '' && (
-                <span className="ml-1 truncate text-muted-foreground/70">{meta}</span>
-            )}
-        </button>
-    );
-}
-
-/** 没进任何批的遗留WorkItem（正常不会有：迁移 119/120 把未入批WorkItem全归进「待处理」/「已完成未分批次」批） */
-function OrphanRow({ workitem }: { workitem: WorkItemItem }): React.JSX.Element {
     const meta = workItemStatusMeta(workitem.status, false);
     return (
         <div
             data-workitem-id={workitem.id}
-            className="flex min-w-0 items-start gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs"
+            className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs"
         >
-            {workitem.number > 0 && (
-                <span className="shrink-0 font-mono text-muted-foreground">{`#W${String(workitem.number)}`}</span>
-            )}
-            <div className="min-w-0 flex-1 overflow-hidden">
-                <Markdown text={workitem.workitem} />
+            <div className="flex min-w-0 items-start gap-1.5">
+                <span
+                    className={`mt-1 inline-block size-1.5 shrink-0 rounded-full ${meta.dot}`}
+                    title={meta.label}
+                    aria-label={meta.label}
+                />
+                {workitem.number > 0 && (
+                    <span className="shrink-0 font-mono text-muted-foreground">{`#W${String(workitem.number)}`}</span>
+                )}
+                <div className="min-w-0 flex-1 overflow-hidden">
+                    {editing ? (
+                        <div className="flex flex-col gap-1">
+                            <Textarea
+                                value={draft}
+                                onChange={(event) => onDraft(event.target.value)}
+                                rows={3}
+                                className="text-xs"
+                            />
+                            <div className="flex items-center gap-1">
+                                <Button size="xs" disabled={busy || draft.trim() === ''} onClick={onSave}>
+                                    保存
+                                </Button>
+                                <Button size="xs" variant="ghost" disabled={busy} onClick={onCancelEdit}>
+                                    取消
+                                </Button>
+                            </div>
+                        </div>
+                    ) : (
+                        <Markdown text={workitem.workitem} />
+                    )}
+                </div>
+                <span className={`shrink-0 ${meta.text}`}>{meta.label}</span>
             </div>
-            <span className="shrink-0 text-muted-foreground">{meta.label}</span>
+            {editing ? null : (
+                <div className="flex flex-wrap items-center gap-1 pl-3.5">
+                    {workitem.status === 'done' ? (
+                        <>
+                            <Button size="xs" disabled={busy} data-workitem-accept onClick={onAccept}>
+                                验收
+                            </Button>
+                            <Button size="xs" variant="outline" disabled={busy} data-workitem-reject onClick={onReject}>
+                                打回
+                            </Button>
+                        </>
+                    ) : null}
+                    <Button size="xs" variant="ghost" disabled={busy} onClick={onEdit}>
+                        改正文
+                    </Button>
+                    <Button size="xs" variant="ghost" disabled={busy} onClick={onRemove}>
+                        删除
+                    </Button>
+                </div>
+            )}
         </div>
     );
 }
 
-export function WorkItemBoardView({
-    chat,
-    stageFilter,
-}: {
-    chat: Chat;
-    /** 批 24：只显示当前阶段 === 这个值的在办批（顶部阶段条点击筛选；null / 缺省 = 不筛） */
-    stageFilter?: string | null;
-}): React.JSX.Element {
-    // 源码开关在区域标题栏（`WorkItemSourceToggle`），两边共用这一份状态（workItemsSource.ts）
+export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     const [source] = useWorkItemsSource();
-    // WorkItem全文展开态（点WorkItem行切换；折叠态 line-clamp-2）
-    const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
-    const toggleExpanded = (id: string): void =>
-        setExpanded((prev) => {
-            const next = new Set(prev);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-        });
-    // WorkItem编辑态（悬浮铅笔 / 双击WorkItem行发起）：同一时刻只编一条；现场编辑，不再展开详情区
-    const [editingWorkItem, setEditingWorkItem] = React.useState<string | null>(null);
-    const editWorkItem = (id: string): void => setEditingWorkItem(id);
-    // 2026-12-16 u24：产物 view 已整个去掉（人也不看、存量 4787 条太多）——
-    // 这一页不再拉产物清单。
+    const [editingId, setEditingId] = React.useState<string | null>(null);
+    const [draft, setDraft] = React.useState('');
+    const [busyId, setBusyId] = React.useState<string | null>(null);
     const {
         board,
         error,
-        advanceBatch,
-        skipBatch,
-        assessBatch,
-        assessAllBatches,
-        acceptBatch,
-        rejectBatch,
-        closeBatch,
-        restoreBatch,
-        annotate,
-        resolveNote,
-        removeNote,
-        saveBatch,
-        saveWorkItem,
+        acceptWorkItem,
+        rejectWorkItem,
         removeWorkItem,
+        saveWorkItem,
     } = useWorkItemBoard(chat.id);
-    const { batches, reload: reloadBatches } = useWorkItemBatches(chat.id);
-    /**
-     * 写操作之后立刻把批次也重拉一次（u36，2026-12-20）：以前验收/取消/修改要求完只 load() 了 board，
-     * 卡片读的 batches 要等 5 秒轮询（后台还会被节流）才变 —— 点了验收半天没反应。
-     */
-    const withReload = <T,>(action: Promise<T>): Promise<T> => {
-        void action.then(
-            () => reloadBatches(),
-            () => reloadBatches(),
-        );
-        return action;
-    };
     // 源码只在切过去时才拉（常量开关：不轮询浪费 RPC）
     const { view: textView, error: textError } = useWorkItemText(chat.id, source);
-    // 「源码」面板分三段：存储（库里几行原样）/ 任务（work_tasks 那一行）/ 上下文（注入 system 的 YAML）
     const [sourceTab, setSourceTab] = React.useState<'storage' | 'task' | 'context'>('storage');
     const [storage, setStorage] = React.useState<WorkItemStorageView | null>(null);
     const [storageError, setStorageError] = React.useState<string | null>(null);
-    const [storageRev, setStorageRev] = React.useState(0);
+    const [_storageRev, setStorageRev] = React.useState(0);
     const storageEnabled = source && sourceTab !== 'context';
     React.useEffect(() => {
         if (!storageEnabled) return;
@@ -164,10 +150,8 @@ export function WorkItemBoardView({
         return () => {
             alive = false;
         };
-    }, [chat.id, storageEnabled, storageRev]);
-    // 2026-12-20（u39）：账本变更走房间事件订阅（原来 5 秒轮询）
+    }, [chat.id, storageEnabled]);
     useLedgerChange(chat.id, () => setStorageRev((n) => n + 1), storageEnabled);
-    // 正文里的 `#41` 点一下就定位到这里（不改状态，只把 UI 指到那条）
     React.useEffect(() => {
         return onLocateWorkItem((workItemId) => {
             const card = document.querySelector<HTMLElement>(`[data-workitem-id="${CSS.escape(workItemId)}"]`);
@@ -177,19 +161,6 @@ export function WorkItemBoardView({
             window.setTimeout(() => card.classList.remove('ring-2', 'ring-amber-400'), 1600);
         });
     }, []);
-    // `#B2` 批号 chip 点一下 → 左栏那张批卡片滚到可见并闪边
-    React.useEffect(() => {
-        return onLocateBatch((batchId) => {
-            const card = document.querySelector<HTMLElement>(`[data-batch-id="${CSS.escape(batchId)}"]`);
-            if (card === null) return;
-            card.scrollIntoView({ block: 'center', behavior: 'smooth' });
-            card.classList.add('ring-2', 'ring-amber-400');
-            window.setTimeout(() => card.classList.remove('ring-2', 'ring-amber-400'), 1600);
-        });
-    }, []);
-    // hook 必须在早退之前（Chat 不是 task 时也会走到这里，条件调用会破 hooks 顺序）
-    const [historyOpen, setHistoryOpen] = React.useState(false);
-    const [orphansOpen, setOrphansOpen] = React.useState(false);
 
     if (chat.type !== 'task') {
         return <div className="p-3 text-xs text-muted-foreground">只有任务有内部拆分。</div>;
@@ -198,34 +169,16 @@ export function WorkItemBoardView({
     const loading = board === null;
     const workItems = board?.rows ?? [];
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
-
-    // 2026-12-20：状态按内容派生 —— 未关闭的批按「最近活动」（updatedAt）倒序排
-    //（卡片上直接写最后更新相对时间；2026-12-21 去掉「最近在做」焦点标签）；
-    // 待验收 / 进行中可多条并行；已收的按收批时间倒序、折叠在底部历史。
-    const openBatches = batches
-        .filter((batch) => batch.status !== 'closed')
-        .slice()
-        .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id, undefined, { numeric: true }));
-    const visibleOpenBatches =
-        stageFilter === undefined || stageFilter === null
-            ? openBatches
-            : openBatches.filter((batch) => (batch.flowView?.current ?? null) === stageFilter);
-    // 待评估的批（换流 / 改模板 / 启用工作后）：支持一键全部从第一步开始重设
-    const assessBatches = openBatches.filter((batch) => batch.flowView?.assess === true);
-    const closedBatches = batches
-        .filter((batch) => batch.status === 'closed')
-        .slice()
-        .sort((a, b) => (b.closedAt ?? b.createdAt) - (a.closedAt ?? a.createdAt));
-    // 没有任何批引用的 open WorkItem（迁移兜底）：不该有，但别把它们藏没
-    const claimed = new Set(batches.flatMap((batch) => batch.workItems));
-    const orphans = workItems.filter(
-        (workitem) => workitem.status !== 'closed' && !claimed.has(workitem.id),
-    );
+    const act = async (id: string, action: () => Promise<boolean>): Promise<boolean> => {
+        setBusyId(id);
+        const ok = await action();
+        setBusyId(null);
+        return ok;
+    };
 
     return (
         <TooltipProvider>
             <div className="flex h-full min-w-0 flex-col">
-                {/* 2026-12-16 用户：顶部「任务名 / 未完成批次 N」去掉；源码开关已移去区域标题栏 */}
                 {source ? (
                     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 p-2 text-xs">
                         <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
@@ -262,11 +215,11 @@ export function WorkItemBoardView({
                                 </button>
                             </span>
                             {sourceTab === 'storage' ? (
-                                <span>库里 work_items / work_batches 原样（不补缺省、不做投影）</span>
+                                <span>库里 work_items 原样（不补缺省、不做投影）</span>
                             ) : sourceTab === 'task' ? (
                                 <span>work_tasks 那一行（任务数据的原始行）</span>
                             ) : (
-                                <span>注入 system 的 vars.batches / workItems 原文</span>
+                                <span>注入 system 的 vars.workItems 原文</span>
                             )}
                             {sourceTab === 'context' && textView !== null && (
                                 <span>
@@ -283,19 +236,13 @@ export function WorkItemBoardView({
                             storage === null ? (
                                 <div className="text-muted-foreground">读取中…</div>
                             ) : (
-                                // 2026-12-16 用户：存储 / 上下文原文都给「编辑器质感」（行号 + 缩进导轨 + 折叠），
-                                // 与 TraceLedger 同一套 CodePane，不再裸 <pre>
                                 <CodePane
                                     text={JSON.stringify(
-                                        // 时间字段展示成本地可读时间（2026-12-21 用户：不要裸数字）
-                                        humanizeTimestamps({
-                                            work_batches: storage.batches,
-                                            work_items: storage.workItems,
-                                        }),
+                                        humanizeTimestamps({ workItems: storage.workItems }),
                                         null,
                                         2,
                                     )}
-                                    empty="库里没有这两张表的行。"
+                                    empty="库里没有 work_items 的行。"
                                     height="min-h-0 flex-1"
                                 />
                             )
@@ -325,128 +272,40 @@ export function WorkItemBoardView({
                     </div>
                 ) : loading ? (
                     <div className="p-3 text-xs text-muted-foreground">读取中…</div>
-                ) : batches.length === 0 && orphans.length === 0 && workItems.length === 0 ? (
+                ) : workItems.length === 0 ? (
                     <div className="flex flex-col gap-2 p-3 text-xs text-muted-foreground">
                         <div className="font-medium text-foreground">还没有工作</div>
                         <p className="leading-relaxed">
-                            跟 agent 说一句「这件事要解决成什么样」，批次会长在这里：一批一张卡； WorkItem打勾由 AI
-                            完成，全部打勾后你点一下「验收」（人只写修改要求和验收）。
+                            跟 agent 说一句「这件事要解决成什么样」，WorkItem 会长在这里；AI 做完标 done，你点「验收」或「打回」。
                         </p>
                     </div>
                 ) : (
-                    <div className="min-h-0 flex-1 overflow-auto bg-muted p-1.5">
-                        {assessBatches.length > 0 && (
-                            <div
-                                className="mb-2 flex min-w-0 flex-wrap items-center gap-2 rounded-md border border-border bg-background px-2 py-1 text-xs"
-                                data-flow-assess-bar=""
-                            >
-                                <span className="min-w-0 text-muted-foreground">
-                                    待评估 {String(assessBatches.length)} 批（
-                                    {assessBatches.map((batch) => `#B${batch.id}`).join('、')}）
-                                </span>
-                                <Button
-                                    size="xs"
-                                    variant="outline"
-                                    data-agent-id="flow.assess.all"
-                                    onClick={() => void withReload(assessAllBatches())}
-                                >
-                                    全部从第一步开始
-                                </Button>
-                            </div>
-                        )}
-                        {/* 未关闭的批（按最近活动倒序）；验收/修改要求都在各自的批次卡上（不再另画横幅） */}
-                        <div className="flex flex-col gap-2">
-                            {visibleOpenBatches.map((batch) => (
-                                <BatchCard
-                                    key={batch.id}
-                                    owner={chat.id}
-                                    batch={batch}
-                                    workItems={workItems}
-                                    expanded={expanded}
-                                    onToggleWorkItem={toggleExpanded}
-                                    editingWorkItem={editingWorkItem}
-                                    onEditWorkItem={editWorkItem}
-                                    onEndEdit={() => setEditingWorkItem(null)}
-                                    onSaveWorkItem={saveWorkItem}
-                                    onRemoveWorkItem={removeWorkItem}
-                                    onAccept={() => void withReload(acceptBatch(batch.id))}
-                                    onReject={(to, reason) => withReload(rejectBatch(batch.id, to, reason))}
-                                    onAdvance={() => withReload(advanceBatch(batch.id))}
-                                    onSkip={() => withReload(skipBatch(batch.id))}
-                                    onAssess={(to) => withReload(assessBatch(batch.id, to))}
-                                    onClose={() => void withReload(closeBatch(batch.id))}
-                                    onRestore={() => void withReload(restoreBatch(batch.id))}
-                                    onAnnotate={(text) => withReload(annotate(batch.id, text))}
-                                    onResolveNote={(noteId) => withReload(resolveNote(batch.id, noteId))}
-                                    onRemoveNote={(noteId) => withReload(removeNote(batch.id, noteId))}
-                                    onSaveGit={(git) => withReload(saveBatch({ batch: batch.id, git }))}
-                                />
-                            ))}
-                        </div>
-
-                        {orphans.length > 0 && (
-                            <div className="mt-2 flex flex-col gap-1.5">
-                                <FoldHeader
-                                    open={orphansOpen}
-                                    onToggle={() => setOrphansOpen((prev) => !prev)}
-                                    title={`未入批WorkItem ${String(orphans.length)}`}
-                                />
-                                {orphansOpen && (
-                                    <div className="flex flex-col gap-1.5">
-                                        {orphans.map((workitem) => (
-                                            <OrphanRow key={workitem.id} workitem={workitem} />
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        {/* 历史批次（已收 / 已取消）：视图最下面、默认收起；
-                            2026-12-16 用户：历史批与非历史批**同构**（同一张 BatchCard，只是无验收、多一颗「恢复」） */}
-                        {closedBatches.length > 0 && (
-                            // 2026-12-22（u10 用户）：历史批次区用下沉底色 + 边框圈起来，与上面活动批次隔开。
-                            <div className="mt-3 flex flex-col gap-1.5 rounded-lg border border-border bg-muted/40 p-2">
-                                <FoldHeader
-                                    open={historyOpen}
-                                    onToggle={() => setHistoryOpen((prev) => !prev)}
-                                    title={`历史批次 ${String(closedBatches.length)}`}
-                                    meta={`最近 #B${closedBatches[0]?.id ?? ''}`}
-                                />
-                                {historyOpen && (
-                                    <div className="flex flex-col gap-2">
-                                        {closedBatches.map((item) => (
-                                            <BatchCard
-                                                key={item.id}
-                                                owner={chat.id}
-                                                batch={item}
-                                                workItems={workItems}
-                                                expanded={expanded}
-                                                onToggleWorkItem={toggleExpanded}
-                                                editingWorkItem={editingWorkItem}
-                                                onEditWorkItem={editWorkItem}
-                                                onEndEdit={() => setEditingWorkItem(null)}
-                                                onSaveWorkItem={saveWorkItem}
-                                                onRemoveWorkItem={removeWorkItem}
-                                                onAccept={() => void withReload(acceptBatch(item.id))}
-                                                onReject={(to, reason) => withReload(rejectBatch(item.id, to, reason))}
-                                                onAdvance={() => withReload(advanceBatch(item.id))}
-                                                onSkip={() => withReload(skipBatch(item.id))}
-                                                onAssess={(to) => withReload(assessBatch(item.id, to))}
-                                                onClose={() => void withReload(closeBatch(item.id))}
-                                                onRestore={() => void withReload(restoreBatch(item.id))}
-                                                onAnnotate={(text) => withReload(annotate(item.id, text))}
-                                                onResolveNote={(noteId) => withReload(resolveNote(item.id, noteId))}
-                                                onRemoveNote={(noteId) => withReload(removeNote(item.id, noteId))}
-                                                onSaveGit={(git) => withReload(saveBatch({ batch: item.id, git }))}
-                                            />
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        )}
+                    <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto bg-muted p-1.5">
+                        {workItems.map((workitem) => (
+                            <WorkItemRow
+                                key={workitem.id}
+                                workitem={workitem}
+                                editing={editingId === workitem.id}
+                                draft={draft}
+                                busy={busyId === workitem.id}
+                                onEdit={() => {
+                                    setEditingId(workitem.id);
+                                    setDraft(workitem.workitem);
+                                }}
+                                onDraft={setDraft}
+                                onCancelEdit={() => setEditingId(null)}
+                                onSave={() =>
+                                    void act(workitem.id, () => saveWorkItem(workitem.id, draft)).then((ok) => {
+                                        if (ok) setEditingId(null);
+                                    })
+                                }
+                                onRemove={() => void act(workitem.id, () => removeWorkItem(workitem.id))}
+                                onAccept={() => void act(workitem.id, () => acceptWorkItem(workitem.id))}
+                                onReject={() => void act(workitem.id, () => rejectWorkItem(workitem.id))}
+                            />
+                        ))}
                     </div>
                 )}
-
                 {error !== null && <div className="px-3 py-1 text-xs text-destructive">{error}</div>}
             </div>
         </TooltipProvider>

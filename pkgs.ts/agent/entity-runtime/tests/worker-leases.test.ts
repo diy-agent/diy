@@ -28,7 +28,6 @@ function setup() {
     });
     seedBot(store, { id: 'owner-bot', type: 'task', domainId: 't1' });
     store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
-    store.saveBatch({ taskId: 't1', title: '一批' });
     const workitem = store.saveWorkItem({ taskId: 't1', workitem: '实现 worker 租约', status: 'open' });
     return { store, workitem };
 }
@@ -61,7 +60,6 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
         // Session 1:1：一个 session_id；worker 不建 task 账本（没有 task 行 / 没有批 / 没有 workitem）
         expect(lease.sessionId).not.toBe('');
         expect(store.taskOf(lease.sessionId)).toBeUndefined();
-        expect(store.listBatches(lease.sessionId)).toEqual([]);
         expect(store.listWorkItems(lease.sessionId)).toEqual([]);
         // worker 的 Session 不是侧栏房间（listChats 只投影 project / task / assistant）
         expect(store.listChats().some((chat) => chat.id === lease.sessionId)).toBe(false);

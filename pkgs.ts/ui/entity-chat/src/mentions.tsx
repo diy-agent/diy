@@ -18,7 +18,6 @@ import {
     refMentionCandidatesOf,
 } from './taskMentions';
 import { useLedgerChange } from './useLedgerChange';
-import { useWorkItemBatches } from './useWorkItemBatches';
 
 export { entityMentionCandidatesOf, mentionLabelOf, projectMentionCandidatesOf, taskMentionCandidatesOf } from './taskMentions';
 
@@ -57,13 +56,10 @@ export function useTaskMentionCandidates(): MentionCandidate[] {
 }
 
 /**
- * `#` 引用候选（u95）：WorkItem + 批（2026-12-22 批 31 修改要求：任务归 `@`，不再进 `#`）。
- * WorkItem / 批按当前房间账本拉一份，**两边都跟着 `ledger.changed` / 重连 `ready` 重拉**：
- * 原来WorkItem只在挂载时（chatId 变化）拉一次 → bot 在会话里写了新WorkItem，`#` 里搜不到，
- * 刷新页面才好（2026-12-23 批 29 / u63 用户报）。
+ * `#` 引用候选（u95）：WorkItem（任务归 `@`；批 2026-12-28 退役）。
+ * 跟着 `ledger.changed` / 重连 `ready` 重拉。
  */
 export function useRefCandidates(chatId: string): MentionCandidate[] {
-    const { batches } = useWorkItemBatches(chatId);
     const [workItems, setWorkItems] = useState<
         Array<{ id: string; number: number; workitem: string; status?: string }>
     >([]);
@@ -94,5 +90,5 @@ export function useRefCandidates(chatId: string): MentionCandidate[] {
         loadWorkItems();
     }, [loadWorkItems]);
     useLedgerChange(chatId, loadWorkItems);
-    return useMemo(() => refMentionCandidatesOf(workItems, batches), [workItems, batches]);
+    return useMemo(() => refMentionCandidatesOf(workItems), [workItems]);
 }

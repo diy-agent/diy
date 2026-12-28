@@ -60,7 +60,7 @@
 ## rule/
 
 - `dev.md` — 本地开发环境与验证：sha.sh check 唯一入口 / 并发禁令 / 实例起停权限 / 新包检查单（worktree 规则的真源在 ~/git/AGENTS.md）（6 节 · 2026-11-22）
-- `workitems.md` — WorkItem与批次用法：WorkItem必属某批；批状态按内容派生（未开始 / 进行中 / 待验收 / 已收）；bot 标 done、人点验收；plan / todos 是 bot 内部记录（日志写 journal）（9 节 · 2026-12-22）
+- `workitems.md` — WorkItem 账本用法（2026-12-28 批退役后）：WorkItem 直接挂 Work；bot 标 done、人验收/打回；flow 游标在 Work 级（7 节 · 2026-12-28）
 
 ## sha/
 

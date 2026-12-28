@@ -19,7 +19,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { batchFlowView, type ApprovalMode, type BatchFlowState, type FlowCatalog } from '@diy-agent/protocol';
+import { flowView, type ApprovalMode, type FlowCatalog } from '@diy-agent/protocol';
 
 /** 三档开关（各自独立） */
 export interface RemindMode {
@@ -102,23 +102,16 @@ const DECOMPOSE =
  * 153 条 workitem 里 step **一条都没被用过** —— 那一层事实上不存在，改成直接告诉它「步骤不进账本」。
  */
 export const LEDGER_SHAPE =
-    '**账本以批次为中心**（2026-12-16 用户裁）：未关闭批次在 `vars.batches`（map，key = 批号），' +
-    '每个批有 `title` / `status`（派生：`not_started` / `in_progress` / `awaiting_accept`；**WorkItem全 done 且 flow 也全 done 才算待验收**，flow 没走完归进行中）/ `flow`（步骤 + 每步 hint + `current` 当前步 + `done`）/ `workItems`（有序 = 做的顺序）/ `plan` / `todos` / `notes` / `git`（现场列表，可多条）。' +
-    '**建批与WorkItem分开**（2026-12-20 用户裁）：新批先 `batch({ action: "create", title })` 显式建，再 `workitem_upsert({ batch, items })`（`batch` 新建必填，不再自动建批）。' +
-    '**每条WorkItem必属某一批**（没有单独的待选池）：一条WorkItem只有 `workitem`（WorkItem全文，唯一的名字）+ `status`：' +
-    '`open`（没做完）/ `done`（**由你标注完成**）/ `closed`（验收收批后自动关）。' +
-    '**WorkItem勾选只有 AI（你）能做——人界面没有打勾 / 勾选按钮**：**人只写修改要求（notes）+ 打回**。' +
+    '**账本（WorkItem 直接挂 Work，没有批）**：`vars.workItems` 是这个 Work 的**全量 WorkItem 列表**（`items` 一行一条，状态 `open` / `done` / `closed`）+ `counts`；有工作流时带 `flow`（步骤 + 每步 hint + `current` 当前步 + `done`）。' +
+    '一条WorkItem只有 `workitem`（WorkItem全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**由你标注完成**，等人验收）/ `closed`（**人验收过**）。' +
+    '**WorkItem勾选只有 AI（你）能做——人界面没有打勾 / 勾选按钮**：人对 done 的条目点「验收」（→ closed）或「打回」（→ open，原因记 journal）。' +
     '**你负责标 done**：每做完一条**立刻**用 `workitem_upsert` 把它 `status: "done"`（可一次多条；人看它就是打勾）；' +
     '**done 的判据 = 开发活动完成**（2026-12-23 用户裁）：worktree 里功能做完（测试过、开 PR 交 review）就算 done；' +
-    'review / 合入 / 上线是**流程层**的事，不改变WorkItem状态（流程进度在批的 `flow` 步骤里，见下）；' +
+    'review / 合入 / 上线是**流程层**的事，不改变WorkItem状态（流程进度在 `vars.workItems.flow` 里，见下）；' +
     '**没标 done = 你的活没交付**。' +
-    '**默认工作态**（批 24 v3）：所有任务都有账本；**普通态**（task.flowId 为空，批 `flow` 为 null）没有阶段，直接WorkItem / 批；**工作流态**（选了 flow）批按阶段推进：做完当前阶段用 `batch({ action: "advance", batch })` 推进；不做的阶段 `action: "skip"`；退回更早阶段 `action: "reject", to, reason?`；待评估（换流 / 改模板 / 启用工作后）先 `action: "assess", to` 选阶段。**flow 没走完不算待验收**——WorkItem全 done 但 flow 没走完时别停，继续推 flow。' +
-    '**审批挡**：验收闸 = WorkItem全标 done + 修改要求全收掉 + flow 走完（current 为 null）。`vars.workItems.approvalMode` 是当前挡位：**auto（自动挡，默认）**→ 闸过了你自己 `batch({ action: "accept", batch })` 验收收批（批 closed、WorkItem closed），不用等人；**human（人参与挡）**→ 闸过了在正文说一句「批 N 等你验收」，**人点验收**（你调不了）。' +
-    '**plan / todos 是你的内部记录（人只看批次）**：步骤、检查清单写批上（`batch`），不写进WorkItem；todos 不挡验收，勾不勾都行。' +
-    '**要记下来的是非（决策 / 踩坑 / 里程碑 / 学到什么）写 `journal`** —— 批上不再有 `memo`（2026-12-22 删，它与 journal 重复）。' +
-    '**人的修改要求挂批次（notes）**：改完用 `batch({ action: "reply", noteId, reply: "改在哪" })` 盖章；没收掉会挡验收。' +
-    '**写错格子就是把WorkItem当记事本**：`workitem` 里出现第二个句号或编号列表 = 该拆；' +
-    '步骤 / 改哪个文件 / 跑什么命令一律进批次的 `plan`，不进 `workitem`。' +
+    '**工作流（可选）**：`work.flowId` 为空 = 普通态（没有阶段）；选了 flow = 工作流态：游标在 Work 级 —— 做完当前阶段用 `flow_move({ action: "advance" })` 推进；不做这步 `action: "skip"`；退回更早阶段 `action: "reject", to, reason?`；待评估（换流 / 改模板后）先 `action: "assess", to` 选阶段；**flow 没走完时继续推 flow**。' +
+    '**计划 / 步骤 / 检查清单写 journal 或消息里**（账本只有 WorkItem）；要记下来的是非（决策 / 踩坑 / 里程碑 / 学到什么）用 `journal` 工具。' +
+    '**写错格子就是把WorkItem当记事本**：`workitem` 里出现第二个句号或编号列表 = 该拆；步骤 / 改哪个文件 / 跑什么命令不进 `workitem`。' +
     '**进展不进账本**：做完什么、遇到什么只进 journal 与工具记录。' +
     '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `workitem` 指向那条工作。';
 
@@ -190,9 +183,9 @@ export function promptReminder(mode: RemindMode): string {
         ARTIFACT_REPORT +
         '\n' +
         DIR_OWNERSHIP +
-        '\n**每轮从账本里挑活**：`vars.batches` 是未关闭批次（map）—— 先挑 `status` 是 `in_progress`（还有 open WorkItem）的批，' +
-        '按它的 `workItems` 顺序做，**一次做一条**：做完把该条 `status` 标 `done`（`workitem_upsert`）、在批的 `todos` 勾上、要记的写进 `journal`；' +
-        '要开新批就先 `batch({ action: "create" })` 再 `workitem_upsert({ batch, items })`；全部标 done（且 flow 走完）后按审批挡：自动挡 `batch({ action: "accept", batch })` 收批，人参与挡在正文说「批 N 等你验收」。' +
+        '\n**每轮从账本里挑活**：`vars.workItems.items` 是全部 WorkItem —— 先挑 `open` 的，按顺序做，**一次做一条**：' +
+        '做完把该条 `status` 标 `done`（`workitem_upsert`）、要记的写进 `journal`；' +
+        '有 flow 时跟着 `flows.current` 推进（`flow_move`）；done 的条目等人验收（你不再自己收）。' +
         'WorkItem变了就让账本跟着变（`workitem_upsert` / `workitem_drop`）。'
     );
 }
@@ -213,48 +206,33 @@ export interface RemindState {
     empty: boolean;
     /** 上一次账本变更之后，有人类发过言（= 这条人话可能带来新WorkItem） */
     humanSince: boolean;
-    /**
-     * **待验收的批号**（未关闭 + 批内WorkItem全标 done；2026-12-20 起可多条同时待验收）。
-     * 看的是WorkItem的 done 状态（todos 只是内部记录）。
-     */
+    /** **已标 done、待人验收**的 WorkItem 标签（`#3` 等；验收归人） */
     waiting: string[];
-    /** **进行中的批号**（未关闭 + 还有 open WorkItem；多条可同时进行中） */
-    inProgress: string[];
-    /** 进行中批里还 open 的WorkItem总数（全 done / 无进行中 = 0） */
+    /** 还 open 的 WorkItem 数 */
     openCount: number;
-    /** flow 还没走完的批（批 22 / u74）：batchId + 当前步标题 —— 提醒去推 flow，不是等验收 */
-    flowPending?: Array<{ id: string; step: string }>;
-    /** 生效的审批挡（批 24 v3）：auto（默认，agent 自行验收）| human（人参与） */
+    /** flow 还没走完时的当前步说明（待评估 = 待评估；走完 / 无 flow = undefined） */
+    flowStep?: string;
+    /** 生效的审批挡（auto = 自动挡，默认；human = 人参与） */
     approvalMode?: ApprovalMode;
 }
 
 /**
- * flow 还没走完的批（批 22 / u74·u76）：只算**进行中**的批 —— 未开始（还没落WorkItem）不催 flow，
- * 待验收 = flow 已走完。返回批号 + 当前步标题（hint 里点名）。
+ * flow 还没走完时的当前步说明（Work 级 flow）：无 flow / 走完 = undefined；
+ * 待评估 = '待评估（换流 / 改模板后，要先选一个阶段）'；否则当前阶段标题。
  */
-export function flowPendingOf(
-    batches: ReadonlyArray<{ readonly id: string; readonly status?: string; readonly flow?: BatchFlowState | null }>,
+export function flowStepOf(
     catalog: FlowCatalog | undefined,
     taskFlowId: string | null | undefined,
-): Array<{ id: string; step: string }> {
-    const out: Array<{ id: string; step: string }> = [];
-    for (const batch of batches) {
-        if (batch.status !== 'in_progress') continue;
-        const view = batchFlowView(catalog, taskFlowId, batch.flow);
-        if (view.flow === null || view.done) continue;
-        const step = view.assess
-            ? '待评估（换流 / 改模板 / 启用工作后，要先选一个阶段）'
-            : (view.steps.find((item) => item.id === view.current)?.title ?? view.current ?? '');
-        out.push({ id: batch.id, step });
-    }
-    return out;
+    flowCurrent: string | null | undefined,
+): string | undefined {
+    const view = flowView(catalog, taskFlowId ?? null, flowCurrent ?? null);
+    if (view.flow === null || view.done) return undefined;
+    if (view.assess) return '待评估（换流 / 改模板后，要先选一个阶段）';
+    return view.steps.find((item) => item.id === view.current)?.title ?? view.current ?? '';
 }
 
 /**
  * B：`workItems` 节里的那一行 `hint`（`mode.envelope` 关 / 没有触发条件 → undefined）。
- *
- * 为什么只在有触发条件时出现：常驻一句「别忘了建账本」会变成噪音（模型很快学会忽略），
- * 而「账本空着」和「刚有人说了新要求」是**两个具体的事实**，读到就能动手。
  */
 export function envelopeHint(mode: RemindMode, state: RemindState): string | undefined {
     if (!mode.envelope) return undefined;
@@ -264,34 +242,25 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
             '（只有一步的小改就落一条；别记实现步骤）'
         );
     if (state.waiting.length > 0) {
-        const auto = (state.approvalMode ?? 'auto') === 'auto';
-        return auto
-            ? `批 ${state.waiting.join('、')} 已达到验收条件 —— **自动挡**：直接 \`batch({ action: "accept", batch: "…" })\` 验收收批（不用等人）；` +
-                  '有没收的修改要求就先按它改完（`batch({ action: "reply" })` 盖章）再说'
-            : `批 ${state.waiting.join('、')} 的WorkItem都标成 done 了 —— 在正文里跟人说一句「批 N 等你验收」（人参与挡：验收是人点一下）；` +
-                  '还有没收的修改要求就先按它改完（`batch({ action: "reply" })` 盖章）';
-    }
-    if (state.openCount > 0 && (state.flowPending ?? []).length === 0)
         return (
-            `进行中的批（${state.inProgress.join('、')}）还有 ${String(state.openCount)} 条WorkItem是 open：` +
-            '**WorkItem勾选只有你能做（人的界面没有打勾按钮，人只写修改要求 + 打回）** —— ' +
-            '每做完一条立刻 `workitem_upsert` 标 `status: "done"`（可一次多条）；全批都标 done 后' +
-            ((state.approvalMode ?? 'auto') === 'auto'
-                ? '直接 `batch({ action: "accept", batch })` 收批（自动挡）'
-                : '才说「批 N 等你验收」（人参与挡）')
+            `${state.waiting.join('、')} 已标 done 等验收 —— 验收归人（人在界面点「验收」或「打回」），你不再自己收；` +
+            '有被打回的（回到 open）就按打回原因改完再标 done'
         );
-    // 批 22 / u74：flow 没走完 → 说清当前该推哪一步（WorkItem全 done 也不算待验收）
-    const flowPending = state.flowPending ?? [];
-    if (flowPending.length > 0)
+    }
+    if (state.flowStep !== undefined && state.openCount === 0) {
         return (
-            `批 ${flowPending.map((item) => `${item.id}（flow 还没走完，当前阶段：${item.step}）`).join('、')} —— ` +
-            'flow 没走完不算待验收：按当前阶段的 hint 做完后 `batch({ action: "advance", batch })` 推进到下一阶段（不做的阶段用 `action: "skip"` 跳过；退回到更早阶段用 `action: "reject", to`；待评估先用 `action: "assess", to` 选阶段（不给 `batch` + `to` 缺省 = 全部待评估批一键重设到第一步））；flow 走完（current 为 null）后' +
-            ((state.approvalMode ?? 'auto') === 'auto'
-                ? '直接 `batch({ action: "accept", batch })` 收批（自动挡）'
-                : '才轮到人验收（人参与挡）') +
-            (state.openCount > 0
-                ? `；另外还有 ${String(state.openCount)} 条 open WorkItem做完立刻 workitem_upsert 标 done`
-                : '')
+            `flow 还没走完（当前阶段：${state.flowStep}）—— 按当前阶段 hint 做完后 ` +
+            '`flow_move({ action: "advance" })` 推进到下一阶段（不做的阶段用 `action: "skip"` 跳过；' +
+            '退回到更早阶段用 `action: "reject", to`；待评估先用 `action: "assess", to` 选阶段）'
+        );
+    }
+    if (state.openCount > 0)
+        return (
+            `还有 ${String(state.openCount)} 条 WorkItem 是 open：**勾选只有你能做（人的界面没有打勾按钮）** —— ` +
+            '每做完一条立刻 `workitem_upsert` 标 `status: "done"`（可一次多条）；全部标 done 后等人验收' +
+            (state.flowStep === undefined
+                ? ''
+                : `；另外 flow 还没走完（当前阶段：${state.flowStep}）——做完用 \`flow_move({ action: "advance" })\` 推进`)
         );
     if (state.humanSince)
         return (

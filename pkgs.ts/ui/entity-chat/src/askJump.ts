@@ -14,13 +14,18 @@ export function registerAskJumper(next: AskJumper | undefined): void {
     jumper = next;
 }
 
-/** 壳层的待答条点了某问：交给当前聊天面的 jumper；没注册就按 DOM 兜底 */
-export function jumpToAsk(askId: string): void {
+/**
+ * 壳层的待答条点了某问：交给当前聊天面的 jumper；没注册就按 DOM 兜底。
+ *
+ * 返回有没有真跳成（false = 聊天面没挂 / 卡片不在 DOM）。调用方据此决定要不要切回
+ * 提问所在房间后重试（u63：中点在看 worker 会话时，AskCard 没挂载）。
+ */
+export function jumpToAsk(askId: string): boolean {
     if (jumper !== undefined) {
         jumper(askId);
-        return;
+        return true;
     }
-    flashAskCard(askId, { scroll: true });
+    return flashAskCard(askId, { scroll: true });
 }
 
 /**

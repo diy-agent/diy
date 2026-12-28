@@ -51,7 +51,7 @@ updated: 2026-12-21
 
 教训：**改写到有 UNIQUE 约束的列必须先查重**（先到先得、后到者合并缺失字段再删行）；写完先拿 prod 副本演练。
 现役 UNIQUE：`work_artifacts(chat_id,url)`、`bots(domain_type,domain_id)`、`work_items(task_id,number)`、
-`task_units(task_id,number)`、`turns(entity_id,bot_id) WHERE ended_at IS NULL`、`task_batches(task_id) WHERE status='active'`。
+`task_units(task_id,number)`、`turns(entity_id,bot_id) WHERE ended_at IS NULL`（`task_batches` 唯一索引随 151 批退役删除）。
 
 （见 pkgs.ts/core/migration/src/135-project-id-uuid.ts:298）
 

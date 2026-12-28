@@ -1,19 +1,13 @@
-// store.ts —— WorkItem账本（workitem / batch）的持久化：work_items / work_batches / counters 的读写。
+// store.ts —— WorkItem账本（workitem）与 Work（task）的持久化：work_items / work_tasks / work_flow_events 的读写。
 //
 // 2026-12-15（#73）：从 entity-runtime 的 db.ts 整块搬出来 —— 域逻辑属于 @diy-agent/work，
-// 上游（entity-runtime 的 Store 门面）只做委托。字段语义、判据与历史都随注释原文搬移，行为未改。
+// 上游（entity-runtime 的 Store 门面）只做委托。
+// 2026-12-28：批（work_batches）彻底退役 —— WorkItem 直接挂 Work；flow 游标迁到 `work_tasks.flow_current`。
 
 import type { DbWriter } from '@diy-agent/sqlite';
-import type { ApprovalMode, BatchFlowState, FlowCatalog, FlowEventRecord, FlowMove } from '@diy-agent/protocol';
+import type { ApprovalMode, FlowCatalog, FlowEventRecord, FlowMove } from '@diy-agent/protocol';
 
-import {
-    batchFlowView,
-    flowGateError,
-    deriveBatchStatus as deriveBatchStatusOf,
-    flowById,
-    parseBatchFlowState,
-    transitionFlow,
-} from './flows.js';
+import { flowById, flowView, transitionFlow } from './flows.js';
 
 /**
  * WorkItem三态（2026-12-16 用户裁：bot 标注完成、人只验收整批）：
@@ -168,111 +162,9 @@ export type WorkItemInput = Omit<
     allowNewId?: boolean;
 };
 
-/**
- * 批次的**派生状态**（2026-12-20 用户裁：状态按内容派生，删 prep / active 手工二态）：
- *   · `closed`          —— 已收（落库：`closed_at` 非空）
- *   · `awaiting_accept` —— 未关闭 + 批内WorkItem全 done（等人点验收）
- *   · `in_progress`     —— 未关闭 + 还有WorkItem是 open
- *   · `not_started`     —— 未关闭 + 批里还没有WorkItem
- *
- * 多条批可以同时 `in_progress` / `awaiting_accept`（不再有「唯一进行中」槽位）。
- * 「最近在做」不是状态 —— 由 `updatedAt` 派生（UI 置顶显示），不排他。
- */
-const BATCH_STATUSES = ['not_started', 'in_progress', 'awaiting_accept', 'closed'] as const;
-export type BatchStatus = (typeof BATCH_STATUSES)[number];
-
-/** 批次的一个 git 现场（三个空串 = 还没填） */
-export interface BatchGit {
-    worktree: string;
-    branch: string;
-    pr: string;
-}
-
-/** 写批时的现场项：字段缺省按空串归一（整列替换） */
-export type BatchGitInput = Partial<BatchGit>;
-
-/**
- * 当前工作包（`task_batches` 一行）—— **批级内容的唯一落脚处**（2026-12-12 用户定）。
- *
- * 与 workitem 的分工：workitem 只回答「要什么」；「这几条怎么做 / 一起勾的 todo / 一次验完的场景 /
- * 跨条不变量 / worktree 与 PR」只写在这里一份。改一处就改到位 —— 不再往某一条 workitem 里塞。
- *
- * 地基（逐条见下面的字段注释；用法与判据见 `.diy/knowledge/rule/workItems.md`）：
- *   · 状态按内容派生（2026-12-20）：closed 落库，其余由批内WorkItem算 —— 不再有「唯一 active」。
- *   · 引用**单向**：批次持有 `workItems`（workitem id，有序 = 做的顺序），workitem 不存 batch。
- *   · 批次不是父节点，workitem 不升级成容器（账本仍然只有一级）。
- */
-/** 批次上一条「人的修改要求」的三态（2026-12-13 用户裁：修改要求只挂在批次上） */
-export type BatchNoteState = 'todo' | 'check' | 'done';
-
-export interface BatchNote {
-    /** 批内唯一（`n1` / `n2`…）：bot 盖章、人收掉都靠它 */
-    id: string;
-    /** 人写的那句「哪里不行」 */
-    text: string;
-    /** todo = 等 bot 改；check = bot 说改完了、等人复查；done = 人收掉 */
-    state: BatchNoteState;
-    /** bot 的答复（改在哪）；空 = 还没答 */
-    reply: string;
-    at: number;
-}
-
-export interface BatchRecord {
-    taskId: string;
-    /** 任务内递增的批号（`1` / `2`…，界面显示「批 1」）；已关的批号不回收 */
-    id: string;
-    /** 这批的一句话（「执行视图的表格重做」） */
-    title: string;
-    /** 批只记当前阶段（批 24）：`{ current: stageId | '__assess__' | null }`；NULL = 无 flow（任务未启用工作） */
-    flow: BatchFlowState | null;
-    /** 这一批是哪几条 workitem：**有序 = 做的顺序**（不是集合，顺序是信息） */
-    workItems: string[];
-    /** 这几条怎么做（整批一份：步骤 / 改哪片代码 / 怎么验） */
-    plan: string;
-    /** 整批统一的勾（形状同 workitem 的 todos）：bot 勾完、人一次验收 */
-    todos: WorkItemTodo[];
-    /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree）；空数组 = 还没填 */
-    git: BatchGit[];
-    /** 人的修改要求（一批一份；按写的时间正序）。没收掉的会挡住收批 */
-    notes: BatchNote[];
-    status: BatchStatus;
-    createdAt: number;
-    /** 最后一次活动（写批 / 批内WorkItem变更）—— 「最近在做」的排序依据（u35） */
-    updatedAt: number;
-    /** 收批时刻；`null` = 还开着 */
-    closedAt: number | null;
-    /** 收批原因：accept = 验收收口（人点验收 / 自动挡 accept）；cancel = 取消（可 restore）；null = 开着 / 旧数据 */
-    closedReason: BatchCloseReason | null;
-}
-
-export type BatchCloseReason = 'accept' | 'cancel';
-
-/**
- * 写一批：`id` 不给 = 开新的一批（由 counters 发号）；给了 = 改已有的（键不存在就报错）。
- * 其余字段缺省 = **沿用库里已有的**（改一处不该把别的抹掉）。
- */
-export interface BatchInput {
-    taskId: string;
-    id?: string;
-    /** 整列替换（只有修改要求的写手该动它：`annotateBatchNote` / `replyBatchNote` / `resolveBatchNote`） */
-    notes?: BatchNote[];
-    title?: string;
-    /** flow 状态整份替换（`{ current }`）；`null` = 清空；缺省 = 沿用 */
-    flow?: BatchFlowState | null;
-    workItems?: readonly string[];
-    plan?: string;
-    todos?: WorkItemTodo[];
-    /** 整列替换；空项（三字段全空）会被丢掉 */
-    git?: readonly BatchGitInput[];
-    closedAt?: number | null;
-    closedReason?: BatchCloseReason | null;
-    createdAt?: number;
-}
-
-
-/** WorkItem / 批次写入的旁路钩子（2026-12-20：账本变更改走房间事件订阅，不再轮询） */
+/** WorkItem 写入的旁路钩子（2026-12-20：账本变更改走房间事件订阅，不再轮询） */
 export interface WorkItemStoreHooks {
-    /** WorkItem / 批次真的写入了（任何路径：工具 / RPC / 测试）—— 宿主拿它广播 `ledger.changed` */
+    /** WorkItem 真的写入了（任何路径：工具 / RPC / 测试）—— 宿主拿它广播 `ledger.changed` */
     onLedgerChange?: (taskId: string) => void;
 }
 
@@ -443,15 +335,6 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
             record.status,
             record.updatedAt,
         );
-        // 「最近活动」自动派生（u35）：WorkItem一写，包含它的批 updated_at 跟着走（「最近在做」置顶用）
-        const batchRows = db.prepare('SELECT id, work_items FROM work_batches WHERE task_id = ?').all(input.taskId) as Array<{
-            id: string;
-            work_items: string;
-        }>;
-        for (const batch of batchRows) {
-            if (!parseBatchWorkItems(batch.work_items).includes(record.id)) continue;
-            db.prepare('UPDATE work_batches SET updated_at = ? WHERE task_id = ? AND id = ?').run(now, input.taskId, batch.id);
-        }
         notifyLedger(input.taskId);
         return record;
     };
@@ -464,453 +347,41 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         return removed;
     };
 
-    // ── 当前工作包（task_batches）──────────────────────────────
-    //
-    // 为什么单开一套读写而不是继续用 `work_items.batch` 标签（2026-12-12 用户定）：
-    // 批级内容（这批怎么做 / 统一的勾 / 一次验完的场景 / 跨条不变量 / worktree 与 PR）
-    // 在标签模型里只能塞进某一条 workitem，同一句话抄几份。
-
-    /** `work_batches.work_items` 列：JSON 数组，**有序**（顺序就是做的先后） */
-    const parseBatchWorkItems = (value: unknown): string[] => {
-        if (typeof value !== 'string' || value.trim() === '') return [];
-        let raw: unknown;
-        try {
-            raw = JSON.parse(value);
-        } catch {
-            return [];
+    /** 验收一条 WorkItem（人/actor）：done → closed；open 的不能验收（还没标完成） */
+    const acceptWorkItem = (taskId: string, workItemId: string): WorkItemRecord => {
+        const current = readWorkItem(taskId, workItemId);
+        if (current === undefined) throw new Error(`WorkItem不存在：${workItemId}`);
+        if (current.status === 'closed') throw new Error(`WorkItem #${String(current.number)} 已经验收过了`);
+        if (current.status !== 'done') {
+            throw new Error(`WorkItem #${String(current.number)} 还没标完成（done）——等 bot 标 done 后再验收`);
         }
-        if (!Array.isArray(raw)) return [];
-        return raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
+        return writeWorkItem({ ...current, status: 'closed' });
     };
 
-    /** 一个现场项：非对象 / 三字段全空 → undefined（丢掉） */
-    const readGitSite = (value: unknown): BatchGit | undefined => {
-        if (typeof value !== 'object' || value === null) return undefined;
-        const row = value as Record<string, unknown>;
-        const pick = (key: string): string => (typeof row[key] === 'string' ? String(row[key]) : '');
-        const site = { worktree: pick('worktree'), branch: pick('branch'), pr: pick('pr') };
-        return site.worktree === '' && site.branch === '' && site.pr === '' ? undefined : site;
-    };
-
-    /**
-     * 库里的 git JSON → 现场列表。
-     * **兼容旧数据**：2026-12-22 之前存的是单个对象 `{worktree,branch,pr}` → 读成单元素数组。
-     */
-    const parseBatchGit = (value: unknown): BatchGit[] => {
-        if (value === undefined || value === null) return [];
-        let raw: unknown = value;
-        if (typeof value === 'string') {
-            if (value.trim() === '') return [];
-            try {
-                raw = JSON.parse(value);
-            } catch {
-                return [];
-            }
-        }
-        const items = Array.isArray(raw) ? raw : [raw];
-        const out: BatchGit[] = [];
-        for (const item of items) {
-            const site = readGitSite(item);
-            if (site !== undefined) out.push(site);
-        }
-        return out;
-    };
-
-    const normalizeBatchGit = (sites: readonly BatchGitInput[]): BatchGit[] => parseBatchGit(sites);
-
-    const readBatchNotes = (raw: unknown): BatchNote[] => {
-        if (typeof raw !== 'string' || raw === '') return [];
-        let parsed: unknown;
-        try {
-            parsed = JSON.parse(raw);
-        } catch {
-            return [];
-        }
-        if (!Array.isArray(parsed)) return [];
-        const out: BatchNote[] = [];
-        for (const item of parsed) {
-            if (typeof item !== 'object' || item === null) continue;
-            const row = item as Record<string, unknown>;
-            const state = String(row['state'] ?? 'todo');
-            out.push({
-                id: String(row['id'] ?? ''),
-                text: String(row['text'] ?? ''),
-                state: (state === 'check' || state === 'done' ? state : 'todo') as BatchNoteState,
-                reply: String(row['reply'] ?? ''),
-                at: Number(row['at'] ?? 0),
-            });
-        }
-        return out.filter((note) => note.id !== '');
-    };
-
-    /** 任务里WorkItem的状态表（派生批状态 / 触碰批 updated_at 用） */
-    const workItemStatusMap = (taskId: string): Map<string, WorkItemStatus> =>
-        new Map(
-            (
-                db.prepare('SELECT id, status FROM work_items WHERE task_id = ?').all(taskId) as Array<{
-                    id: string;
-                    status: string;
-                }>
-            ).map((row) => [row.id, row.status as WorkItemStatus] as const),
-        );
-
-    /**
-     * 批状态的**唯一算法**（2026-12-20 用户裁：按内容派生）。落库只有 open / closed，
-     * 展示态从「是不是已收 + 批内WorkItem有没有 open」算出来。
-     *
-     * 批 22 / u69：真正算法已搬到 protocol 的 `deriveBatchStatus`（多一个 flowDone 入参）。
-     * store 不认识 flows 配置（在装配层），所以这里 flowDone 恒传 true；
-     * 带 flow 的边界（RPC / 上下文 / 工具摘要）再用 `statusWithFlow` 补上。
-     */
-    const deriveBatchStatus = (
-        closedAt: number | null,
-        workItems: readonly string[],
-        statusOf: ReadonlyMap<string, WorkItemStatus>,
-    ): BatchStatus => {
-        const present = workItems.filter((id) => statusOf.has(id));
-        return deriveBatchStatusOf({
-            closed: closedAt !== null,
-            workItemStatuses: present.map((id) => statusOf.get(id) ?? 'open'),
-            flowDone: true,
-        });
-    };
-
-    const readBatchRow = (row: Record<string, unknown>, statusOf: ReadonlyMap<string, WorkItemStatus>): BatchRecord => {
-        const workItems = parseBatchWorkItems(row['work_items']);
-        const closedAt = row['closed_at'] === null || row['closed_at'] === undefined ? null : Number(row['closed_at']);
-        const rawReason = row['closed_reason'];
-        const closedReason: BatchCloseReason | null =
-            rawReason === 'accept' || rawReason === 'cancel' ? rawReason : null;
-        const createdAt = Number(row['created_at']);
-        return {
-            taskId: String(row['task_id']),
-            id: String(row['id']),
-            title: String(row['title'] ?? ''),
-            flow: parseBatchFlowState(row['flow']),
-            workItems,
-            plan: String(row['plan'] ?? ''),
-            todos: parseWorkItemTodos(row['todos']),
-            git: parseBatchGit(row['git']),
-            notes: readBatchNotes(row['notes']),
-            status: deriveBatchStatus(closedAt, workItems, statusOf),
-            createdAt,
-            updatedAt: Number(row['updated_at'] ?? createdAt),
-            closedAt,
-            closedReason,
-        };
-    };
-
-    const readBatch = (taskId: string, batchId: string): BatchRecord | undefined => {
-        const row = db.prepare('SELECT * FROM work_batches WHERE task_id = ? AND id = ?').get(taskId, batchId) as
-            | Record<string, unknown>
-            | undefined;
-        return row === undefined ? undefined : readBatchRow(row, workItemStatusMap(taskId));
-    };
-
-    /** 批号（`1` / `2`…）：按任务递增，已关的号不回收（和 `#号` 同一个道理） */
-    const allocateBatchId = (taskId: string): string => {
-        const row = db
-            .prepare(
-                'INSERT INTO work_counters (scope, next) VALUES (?, 2) ' +
-                    'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
-            )
-            .get(`batch:${taskId}`) as { n: number };
-        return String(row.n);
-    };
-
-    /**
-     * `workItems` 清洗：去空白 / 去重（保首次出现的顺序）/ 每一条都必须是这个任务里存在的 workitem。
-     *
-     * 为何在这里校验而不是只在 RPC：开批的入口有好几条（工具 / RPC / 测试脚本），
-     * 只挡一条就是只挡了 UI 那条。
-     */
-    const normalizeWorkItems = (taskId: string, ids: readonly string[]): string[] => {
-        const out: string[] = [];
-        for (const raw of ids) {
-            const id = raw.trim();
-            if (id === '' || out.includes(id)) continue;
-            if (readWorkItem(taskId, id) === undefined) throw new Error(`批次里引用了不存在的WorkItem：${id}`);
-            out.push(id);
-        }
-        return out;
-    };
-
-    const writeBatch = (input: BatchInput): BatchRecord => {
-        const previous = input.id === undefined ? undefined : readBatch(input.taskId, input.id);
-        if (input.id !== undefined && previous === undefined) {
-            throw new Error(`批次不存在：${input.id}（开新的一批不要传 id）`);
-        }
-        const now = Date.now();
-        const id = previous?.id ?? allocateBatchId(input.taskId);
-        const workItems =
-            input.workItems === undefined
-                ? previous?.workItems ?? []
-                : normalizeWorkItems(input.taskId, input.workItems);
-        // 落库只记 closed_at（null = 开着）；展示态在读出时派生。改 closedAt = 收 / 恢复。
-        const closedAt = input.closedAt !== undefined ? input.closedAt : previous?.closedAt ?? null;
-        // 收批原因：开着（closedAt=null）不记；恢复时不删原因（保持与 closedAt 同进同退）
-        const closedReason =
-            closedAt === null ? null : input.closedReason !== undefined ? input.closedReason : previous?.closedReason ?? null;
-        const flow = input.flow === undefined ? previous?.flow ?? null : input.flow;
-        const record: BatchRecord = {
-            taskId: input.taskId,
-            id,
-            title: input.title ?? previous?.title ?? '',
-            flow,
-            workItems,
-            plan: input.plan ?? previous?.plan ?? '',
-            todos: input.todos ?? previous?.todos ?? [],
-            git: input.git === undefined ? previous?.git ?? [] : normalizeBatchGit(input.git),
-            notes: input.notes ?? previous?.notes ?? [],
-            status: deriveBatchStatus(closedAt, workItems, workItemStatusMap(input.taskId)),
-            createdAt: previous?.createdAt ?? input.createdAt ?? now,
-            updatedAt: now,
-            closedAt,
-            closedReason,
-        };
-        db.prepare(
-            'INSERT INTO work_batches (task_id, id, title, flow, work_items, plan, todos, git, notes, status, created_at, closed_at, closed_reason, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
-                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, flow=?, work_items=?, plan=?, todos=?, ' +
-                'git=?, notes=?, status=?, closed_at=?, closed_reason=?, updated_at=?',
-        ).run(
-            record.taskId,
-            record.id,
-            record.title,
-            record.flow === null ? null : JSON.stringify(record.flow),
-            JSON.stringify(record.workItems),
-            record.plan,
-            JSON.stringify(record.todos),
-            JSON.stringify(record.git),
-            JSON.stringify(record.notes),
-            record.closedAt === null ? 'open' : 'closed',
-            record.createdAt,
-            record.closedAt,
-            record.closedReason,
-            record.updatedAt,
-            record.title,
-            record.flow === null ? null : JSON.stringify(record.flow),
-            JSON.stringify(record.workItems),
-            record.plan,
-            JSON.stringify(record.todos),
-            JSON.stringify(record.git),
-            JSON.stringify(record.notes),
-            record.closedAt === null ? 'open' : 'closed',
-            record.closedAt,
-            record.closedReason,
-            record.updatedAt,
-        );
-        notifyLedger(input.taskId);
-        return record;
-    };
-
-    /** 找要操作的那一批：batchId 必填（2026-12-20：没有「当前批」了 —— 可以有多批同时进行中） */
-    const batchOrThrow = (taskId: string, batchId?: string): BatchRecord => {
-        if (batchId === undefined) throw new Error('要给 batch：哪一批（现在可以有多批同时进行，没有「当前批」了）');
-        const batch = readBatch(taskId, batchId);
-        if (batch === undefined) throw new Error(`批次不存在：${batchId}`);
-        return batch;
-    };
-
-    /**
-     * 验收收批（2026-12-16 用户裁：**人只对整批点验收**）：
-     *   · 这道闸看的是**WorkItem是否都被 bot 标成 `done`**（不再看 todo —— todo 是 bot 的内部记录）；
-     *   · 没收掉的修改要求仍挡收批（人的修改要求没闭环）；
-     *   · 通过后把 `done` 的条目全部 `closed`、这批 `closed`。
-     */
-    const acceptBatchWorkItems = (
-        taskId: string,
-        batchId: string | undefined,
-        flow?: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
-    ): { batch: BatchRecord; closed: string[] } => {
-        const batch = batchOrThrow(taskId, batchId);
-        if (batch.status === 'closed') throw new Error(`批 ${batch.id} 已经收过了`);
-        // 任何未关闭的批都能直接验收（2026-12-17 用户）—— 只按WorkItem是否全 done + 修改要求是否收掉两道闸判。
-        const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
-        if (pendingNotes.length > 0) {
+    /** 打回一条 WorkItem：done → open（原因由调用方写 journal） */
+    const rejectWorkItem = (taskId: string, workItemId: string): WorkItemRecord => {
+        const current = readWorkItem(taskId, workItemId);
+        if (current === undefined) throw new Error(`WorkItem不存在：${workItemId}`);
+        if (current.status !== 'done') {
             throw new Error(
-                `批 ${batch.id} 还有 ${String(pendingNotes.length)} 条修改要求没收掉（「${(pendingNotes[0]?.text ?? '').slice(0, 40)}」）` +
-                    '——先按修改要求改完、人复查收掉，再收批',
+                current.status === 'closed'
+                    ? `WorkItem #${String(current.number)} 已经验收过了，不能打回`
+                    : `WorkItem #${String(current.number)} 还没标完成，没什么可打回的`,
             );
         }
-        const pendingWorkItems = batch.workItems.filter((workItemId) => {
-            const workitem = readWorkItem(taskId, workItemId);
-            return workitem !== undefined && workitem.status === 'open';
-        });
-        if (pendingWorkItems.length > 0) {
-            const first = readWorkItem(taskId, pendingWorkItems[0]!);
-            throw new Error(
-                `批 ${batch.id} 还有 ${String(pendingWorkItems.length)} 条WorkItem没标完成（「${(first?.workitem ?? '').trim().split('\n')[0]?.slice(0, 30) ?? ''}」）` +
-                    '——bot 标完成（status: done）后，人才能验收',
-            );
-        }
-        // 第三道闸（批 24）：flow 侧要求 current === null（走完；不做的阶段用 skip 跳过）
-        const view = batchFlowView(flow?.catalog, flow?.taskFlowId ?? null, batch.flow);
-        const flowError = flowGateError(view);
-        if (flowError !== undefined) {
-            throw new Error(`批 ${batch.id} ${flowError}`);
-        }
+        return writeWorkItem({ ...current, status: 'open' });
+    };
+
+    /** 收掉这个 Work 下全部 done 的 WorkItem（flow-loop 自动挡用）—— 返回被收掉的 id */
+    const acceptDoneWorkItems = (taskId: string): string[] => {
         const closed: string[] = [];
-        for (const workItemId of batch.workItems) {
-            const workitem = readWorkItem(taskId, workItemId);
-            if (workitem === undefined || workitem.status === 'closed') continue;
-            writeWorkItem({ ...workitem, status: 'closed' });
-            closed.push(workItemId);
+        for (const item of listWorkItems(taskId)) {
+            if (item.status !== 'done') continue;
+            writeWorkItem({ ...item, status: 'closed' });
+            closed.push(item.id);
         }
-        const next = writeBatch({ taskId, id: batch.id, closedAt: Date.now(), closedReason: 'accept' });
-        return { batch: next, closed };
+        return closed;
     };
-
-    // ── 执行事件（work_flow_events，批 24）：只追加历史，不作闸门 ──────────────
-
-    const appendFlowEvent = (event: FlowEventRecord): void => {
-        db.prepare(
-            'INSERT INTO work_flow_events (task_id, batch_id, at, kind, from_stage, to_stage, flow_id, "by", reason) VALUES (?,?,?,?,?,?,?,?,?)',
-        ).run(
-            event.taskId,
-            event.batchId,
-            event.at,
-            event.kind,
-            event.from,
-            event.to,
-            event.flowId,
-            event.by,
-            event.reason ?? null,
-        );
-    };
-
-    const readFlowEventRow = (row: Record<string, unknown>): FlowEventRecord => ({
-        taskId: String(row['task_id']),
-        batchId: String(row['batch_id']),
-        at: Number(row['at']),
-        kind: String(row['kind']) as FlowEventRecord['kind'],
-        from: row['from_stage'] === null ? null : String(row['from_stage']),
-        to: row['to_stage'] === null ? null : String(row['to_stage']),
-        flowId: String(row['flow_id']),
-        by: String(row['by']) as FlowEventRecord['by'],
-        ...(row['reason'] === null || row['reason'] === undefined ? {} : { reason: String(row['reason']) }),
-    });
-
-    const listFlowEvents = (taskId: string, batchId?: string): FlowEventRecord[] => {
-        const cols =
-            'SELECT task_id, batch_id, at, kind, from_stage, to_stage, flow_id, "by", reason FROM work_flow_events';
-        const rows = (
-            batchId === undefined
-                ? db.prepare(`${cols} WHERE task_id = ? ORDER BY at ASC, rowid ASC`).all(taskId)
-                : db.prepare(`${cols} WHERE task_id = ? AND batch_id = ? ORDER BY at ASC, rowid ASC`).all(taskId, batchId)
-        ) as Array<Record<string, unknown>>;
-        return rows.map(readFlowEventRow);
-    };
-
-    /**
-     * 阶段动作（批 24）：advance / skip / reject / assess —— 纯判据在 protocol.transitionFlow；
-     * 一次落库：改 `work_batches.flow = { current }` + 追加一条执行事件（只追加，不作闸门）。
-     */
-    const moveBatchFlow = (
-        taskId: string,
-        batchId: string,
-        action: FlowMove,
-        opts: { target?: string; reason?: string; by?: 'human' | 'bot' },
-        ctx: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
-    ): BatchRecord => {
-        const batch = batchOrThrow(taskId, batchId);
-        if (batch.status === 'closed') throw new Error(`批 ${batch.id} 已经收过了`);
-        const flowDef = flowById(ctx.catalog, ctx.taskFlowId ?? null);
-        if (flowDef === undefined) throw new Error(`批 ${batch.id} 没有 flow（任务未启用工作）——没有阶段可操作`);
-        const before = batchFlowView(ctx.catalog, ctx.taskFlowId, batch.flow);
-        const next = transitionFlow(flowDef, batch.flow, action, opts.target);
-        const updated = writeBatch({ taskId, id: batch.id, flow: { current: next } });
-        appendFlowEvent({
-            taskId,
-            batchId: batch.id,
-            at: Date.now(),
-            kind: action,
-            from: before.current,
-            to: next,
-            flowId: flowDef.id,
-            by: opts.by ?? 'human',
-            ...(opts.reason === undefined || opts.reason === '' ? {} : { reason: opts.reason }),
-        });
-        return updated;
-    };
-
-    /** 批内下一个修改要求号（`n1` / `n2`…）：号不回收，已收掉的也占着 */
-    const nextBatchNoteId = (notes: readonly BatchNote[]): string =>
-        `n${String(notes.reduce((max, note) => Math.max(max, Number(note.id.replace(/\D/g, '') || 0)), 0) + 1)}`;
-
-    /**
-     * 人写一条修改要求（2026-12-13 用户裁：只在批次卡上写，永远对整批）。
-     *
-     * 顺手把批里**还 open 的条目**退回去？不退 —— 修改要求是「这批的活没验收通过」，
-     * 收批本来就被它挡着；单条状态只跟着「做没做完」，不跟「验收过没过」。
-     */
-    const annotateBatchNoteRow = (taskId: string, text: string, batchId?: string): BatchRecord => {
-        const batch = batchOrThrow(taskId, batchId);
-        const body = text.trim();
-        if (body === '') throw new Error('修改要求不能为空 —— 说清楚哪里不行');
-        const note: BatchNote = {
-            id: nextBatchNoteId(batch.notes),
-            text: body,
-            state: 'todo',
-            reply: '',
-            at: Date.now(),
-        };
-        return writeBatch({ taskId, id: batch.id, notes: [...batch.notes, note] });
-    };
-
-    /** bot 盖章：`todo → check`（不许跳级：没改完就不能说改完了） */
-    const replyBatchNoteRow = (taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord => {
-        const batch = batchOrThrow(taskId, batchId);
-        const note = batch.notes.find((item) => item.id === noteId);
-        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条修改要求：${noteId}`);
-        if (note.state !== 'todo') throw new Error(`这条修改要求不在「待改」状态（现在是 ${note.state}），不用再盖章`);
-        const body = reply.trim();
-        if (body === '') throw new Error('盖章要写一句「改在哪」—— 人抬头才知道回来复查什么');
-        return writeBatch({
-            taskId,
-            id: batch.id,
-            notes: batch.notes.map((item) => (item.id === noteId ? { ...item, state: 'check', reply: body } : item)),
-        });
-    };
-
-    /** 人收掉：`check → done`（收掉是人的动作，bot 动不了） */
-    const resolveBatchNoteRow = (taskId: string, noteId: string, batchId?: string): BatchRecord => {
-        const batch = batchOrThrow(taskId, batchId);
-        const note = batch.notes.find((item) => item.id === noteId);
-        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条修改要求：${noteId}`);
-        if (note.state === 'done') throw new Error('这条修改要求已经收掉了');
-        return writeBatch({
-            taskId,
-            id: batch.id,
-            notes: batch.notes.map((item) => (item.id === noteId ? { ...item, state: 'done' } : item)),
-        });
-    };
-
-    /**
-     * 人删掉一条修改要求（2026-12-20 用户裁）：自己提的修改要求作废了（写错 / 不需要了）就删掉，
-     * 不再挡验收。只删这一条，批里其他内容不动。
-     */
-    const removeBatchNoteRow = (taskId: string, noteId: string, batchId?: string): BatchRecord => {
-        const batch = batchOrThrow(taskId, batchId);
-        const note = batch.notes.find((item) => item.id === noteId);
-        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条修改要求：${noteId}`);
-        return writeBatch({
-            taskId,
-            id: batch.id,
-            notes: batch.notes.filter((item) => item.id !== noteId),
-        });
-    };
-
-    const dropBatchWorkItemRow = (taskId: string, workItemId: string, batchId?: string): BatchRecord => {
-        const batch = batchOrThrow(taskId, batchId);
-        if (!batch.workItems.includes(workItemId)) throw new Error(`${workItemId} 不在批 ${batch.id} 里`);
-        return writeBatch({
-            taskId,
-            id: batch.id,
-            workItems: batch.workItems.filter((id) => id !== workItemId),
-        });
-    };
-
 
     const listWorkItems = (taskId: string): WorkItemRecord[] => {
         const rows = db.prepare('SELECT * FROM work_items WHERE task_id = ? ORDER BY seq ASC').all(taskId) as Array<
@@ -919,31 +390,14 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         return rows.map(readWorkItemRow);
     };
 
-    const listBatches = (taskId: string): BatchRecord[] => {
-        const rows = db.prepare('SELECT * FROM work_batches WHERE task_id = ? ORDER BY created_at ASC, rowid ASC').all(taskId) as Array<
-            Record<string, unknown>
-        >;
-        const statusOf = workItemStatusMap(taskId);
-        return rows.map((row) => readBatchRow(row, statusOf));
-    };
-
     return {
         listWorkItems,
-        listBatches,
         readWorkItem,
         writeWorkItem,
         dropWorkItem,
-        readBatch,
-        writeBatch,
-        acceptBatch: acceptBatchWorkItems,
-        appendFlowEvent,
-        listFlowEvents,
-        moveBatchFlow,
-        annotateBatchNote: annotateBatchNoteRow,
-        replyBatchNote: replyBatchNoteRow,
-        resolveBatchNote: resolveBatchNoteRow,
-        removeBatchNote: removeBatchNoteRow,
-        dropBatchWorkItem: dropBatchWorkItemRow,
+        acceptWorkItem,
+        rejectWorkItem,
+        acceptDoneWorkItems,
     };
 }
 
@@ -1000,8 +454,10 @@ export interface TaskRecord {
     createdAt: number;
     /** 最后一次**内容变化**的时刻（启动时的重复保存不算） */
     updatedAt: number;
-    /** 工作流（批 24）：task 级统一；null = 普通态（默认工作态；有值 = 工作流态） */
+    /** 工作流：Work 级；null = 普通态（默认工作态；有值 = 工作流态） */
     flowId?: string | null;
+    /** flow 游标（2026-12-28 批退役后从批迁到 Work 级）：阶段 id | '__assess__' | null（走完 / 无 flow） */
+    flowCurrent?: string | null;
     /** 审批挡覆写（批 24 v3）：null = 跟随全局默认；'auto' 自动挡（agent 自行决定）| 'human' 人参与 */
     approvalMode?: ApprovalMode | null;
     /**
@@ -1009,20 +465,15 @@ export interface TaskRecord {
      * 可空只为兼容迁移前的库 / 测试（迁移 150 会全部回填）。
      */
     ownerBotId?: string | null;
-    /** per-Work 覆盖：模型（批 11 / u43；null = 继承 dir bot） */
-    modelKey?: string | null;
-    /** per-Work 覆盖：推理强度（批 11 / u43；null = 继承 dir bot） */
-    reasoningEffort?: string | null;
-    /** per-Work 指令覆盖（批 11 / u43；非空时优先于 dir bot 的 instructions；迁移 150 不回填） */
-    instructions?: string | null;
 }
 
 /** 写任务：`number` / `createdAt` / `updatedAt` 缺省由 store 补（number 走 counters，永不回收） */
-export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt' | 'flowId' | 'approvalMode'> & {
+export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt' | 'flowId' | 'flowCurrent' | 'approvalMode'> & {
     number?: number;
     createdAt?: number;
     updatedAt?: number;
     flowId?: string | null;
+    flowCurrent?: string | null;
     approvalMode?: ApprovalMode | null;
 };
 
@@ -1106,9 +557,7 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
             ? { approvalMode: row['approval_mode'] as ApprovalMode }
             : {}),
         ownerBotId: optionalText(row, 'owner_bot_id'),
-        modelKey: optionalText(row, 'model_key'),
-        reasoningEffort: optionalText(row, 'reasoning_effort'),
-        instructions: optionalText(row, 'instructions'),
+        flowCurrent: optionalText(row, 'flow_current'),
     });
 
     const readProjectRow = (row: Record<string, unknown>): ProjectRecord => ({
@@ -1137,11 +586,9 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         // 而且启动重存时的「没变就不写」会把刚 pin 的那次静默跳过。
         a.pinnedAt === b.pinnedAt &&
         (a.flowId ?? null) === (b.flowId ?? null) &&
+        (a.flowCurrent ?? null) === (b.flowCurrent ?? null) &&
         (a.approvalMode ?? null) === (b.approvalMode ?? null) &&
-        (a.ownerBotId ?? null) === (b.ownerBotId ?? null) &&
-        (a.modelKey ?? null) === (b.modelKey ?? null) &&
-        (a.reasoningEffort ?? null) === (b.reasoningEffort ?? null) &&
-        (a.instructions ?? null) === (b.instructions ?? null);
+        (a.ownerBotId ?? null) === (b.ownerBotId ?? null);
 
     const writeTask = (task: TaskInput): TaskRecord => {
         // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
@@ -1177,11 +624,9 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
             pinnedAt: task.pinnedAt ?? null,
             updatedAt: task.updatedAt ?? Date.now(),
             flowId: task.flowId ?? null,
+            flowCurrent: task.flowCurrent ?? null,
             approvalMode: task.approvalMode ?? null,
             ownerBotId: task.ownerBotId ?? null,
-            modelKey: task.modelKey ?? null,
-            reasoningEffort: task.reasoningEffort ?? null,
-            instructions: task.instructions ?? null,
         };
         // 启动时会把所有任务重存一遍：内容没变就不该盖「最后更新」、也不该重写文件
         const changed = previous === undefined || !sameTaskContent(previous, draft);
@@ -1219,11 +664,9 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
             ];
             const optional: Array<[string, string | number | null]> = [
                 ['flow_id', task.flowId ?? null],
+                ['flow_current', draft.flowCurrent ?? null],
                 ['approval_mode', task.approvalMode ?? null],
                 ['owner_bot_id', draft.ownerBotId ?? null],
-                ['model_key', draft.modelKey ?? null],
-                ['reasoning_effort', draft.reasoningEffort ?? null],
-                ['instructions', draft.instructions ?? null],
             ];
             for (const [column, value] of optional) {
                 if (!hasColumn(tables.tasks, column)) continue;
@@ -1283,6 +726,70 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         return rows.map(readProjectRow);
     };
 
+    // ── Work 级 flow 游标与执行事件（work_flow_events，2026-12-28 批退役后从批迁到 Work 级）──
+
+    const appendFlowEvent = (event: FlowEventRecord): void => {
+        db.prepare(
+            'INSERT INTO work_flow_events (task_id, at, kind, from_stage, to_stage, flow_id, "by", reason) VALUES (?,?,?,?,?,?,?,?)',
+        ).run(event.taskId, event.at, event.kind, event.from, event.to, event.flowId, event.by, event.reason ?? null);
+    };
+
+    const readFlowEventRow = (row: Record<string, unknown>): FlowEventRecord => ({
+        taskId: String(row['task_id']),
+        at: Number(row['at']),
+        kind: String(row['kind']) as FlowEventRecord['kind'],
+        from: row['from_stage'] === null ? null : String(row['from_stage']),
+        to: row['to_stage'] === null ? null : String(row['to_stage']),
+        flowId: String(row['flow_id']),
+        by: String(row['by']) as FlowEventRecord['by'],
+        ...(row['reason'] === null || row['reason'] === undefined ? {} : { reason: String(row['reason']) }),
+    });
+
+    const listFlowEvents = (taskId: string): FlowEventRecord[] => {
+        const rows = db
+            .prepare(
+                'SELECT task_id, at, kind, from_stage, to_stage, flow_id, "by", reason FROM work_flow_events WHERE task_id = ? ORDER BY at ASC, rowid ASC',
+            )
+            .all(taskId) as Array<Record<string, unknown>>;
+        return rows.map(readFlowEventRow);
+    };
+
+    /**
+     * 阶段动作（Work 级 flow）：改 `work_tasks.flow_current` + 追加一条执行事件（只追加，不作闸门）。
+     * 纯判据在 protocol.transitionFlow；这里只管落库。
+     */
+    const moveTaskFlow = (
+        taskId: string,
+        action: FlowMove,
+        opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' },
+        ctx: { catalog: FlowCatalog | null | undefined },
+    ): { task: TaskRecord; flowCurrent: string | null } => {
+        const task = readTask(taskId);
+        if (task === undefined) throw new Error(`Work 不存在：${taskId}`);
+        const flowId = task.flowId ?? null;
+        const flowDef = flowById(ctx.catalog, flowId);
+        if (flowDef === undefined) throw new Error('这个 Work 没有 flow（未启用工作流）——没有阶段可操作');
+        const before = flowView(ctx.catalog, flowId, task.flowCurrent ?? null);
+        const next = transitionFlow(flowDef, task.flowCurrent ?? null, action, opts.target);
+        db.prepare(`UPDATE ${tables.tasks} SET flow_current = ?, updated_at = ? WHERE id = ?`).run(
+            next,
+            Date.now(),
+            taskId,
+        );
+        appendFlowEvent({
+            taskId,
+            at: Date.now(),
+            kind: action,
+            from: before.current,
+            to: next,
+            flowId: flowDef.id,
+            by: opts.by ?? 'human',
+            ...(opts.reason === undefined || opts.reason === '' ? {} : { reason: opts.reason }),
+        });
+        const updated = readTask(taskId) ?? { ...task, flowCurrent: next };
+        return { task: updated, flowCurrent: next };
+    };
+
     return {
         listTasks,
         listProjects,
@@ -1292,5 +799,8 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         writeTask,
         writeProject,
         sameTaskContent,
+        appendFlowEvent,
+        listFlowEvents,
+        moveTaskFlow,
     };
 }

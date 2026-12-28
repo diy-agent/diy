@@ -105,6 +105,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'rename-bot-roles': '679c2b0890f189a3', /* 001-rename-bot-roles.ts */
     'rename-role-config': '47eff0e2027425ab', /* 002-rename-role-config.ts */
     'requirement-rename': '6326cdb1ba8529ca', /* 125-requirement-rename.ts */
+    'retire-batches': '9fdd582a5f9e625b', /* 151-retire-batches.ts */
     'room-status': 'c148fc7d05d9da5d', /* 046-room-status.ts */
     'scope-room-to-public': '27fdac94c8dd21fc', /* 111-scope-room-to-public.ts */
     'session-bot-column': 'b5dd28d2fef08c94', /* 007-session-bot-column.ts */

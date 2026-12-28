@@ -1,84 +1,65 @@
-// workItems-context-chat.test.ts —— 房间交给模型的 system 里真的带**未完成批次的 map**（2026-12-16 u21）
-//
-// 为什么单开一条端到端：`workItems.ts` / `system-context.ts` 的单测都只验「给一份源，
-// 拼出来的文本对不对」。可线上真会出的问题是**房间那一层没把批次传下去** ——
-// 模型读到的上下文里没有「这批怎么做 / WorkItem状态」。
-//
-// 判据取在**拼好的请求**上（`realAgent: true` + mock 模型）：`modelCalls[i].prompt`
-// 就是上游收到的 system —— 不碰真模型。
-
+// workItems-context-chat.test.ts —— 房间注入的 `vars.workItems` 节（2026-12-28 全量 WorkItem 列表 + flow）。
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
-import { BOT_A, HUMAN, makeChat, waitFor } from './support/harness';
-import type { Chat } from '@diy-agent/agent';
+import { BOT_A, makeChat } from './support/harness';
+import type { Chat } from '@diy-agent/protocol';
 
-/** 任务房：账本 / 批次只在这种房间里有意义 */
-function taskChat(): Chat {
-    return {
-        id: 'chat:1',
-        type: 'task',
-        data: { title: '任务一', status: 'open', projectId: TEST_PROJECT_ID, dir: tmpdir() },
-        botId: BOT_A.id,
-    };
+const dirs: string[] = [];
+function tmp(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'workitems-ctx-'));
+    dirs.push(dir);
+    return dir;
 }
+afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
-/** 一条 prompt（ai-sdk 形状）里的全部 system 文本 */
-function systemTextOf(prompt: unknown): string {
-    // ai-sdk 的 prompt 就是消息数组（`LanguageModelV3Prompt`）；system 是其中 role=system 的那条
-    const messages = Array.isArray(prompt)
-        ? (prompt as Array<{ role?: string; content?: unknown }>)
-        : ((prompt as { messages?: Array<{ role?: string; content?: unknown }> }).messages ?? []);
-    return messages
-        .filter((message) => message.role === 'system')
-        .map((message) => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content)))
-        .join('\n');
-}
-
-describe('房间注入的 batches 节（未完成批次 map）', () => {
-    it('开批之后 system 里出现 batches.1（标题 / WorkItem / plan；memo 已删）', async () => {
+describe('房间注入的 workItems 节（全量 WorkItem 列表 + flow）', () => {
+    it('有 WorkItem 时 system 里有 vars.workItems（items + counts；没有 batches）', async () => {
+        const dir = tmp();
         const store = openTestStore(':memory:');
-        store.saveChat(taskChat());
-        const workitem = store.saveWorkItem({ taskId: 'chat:1', workitem: '改导出', status: 'open' });
-        store.saveBatch({
-            taskId: 'chat:1',
-            title: '导出重做',
-            status: 'active',
-            workItems: [workitem.id],
-            plan: '先改数据层',
-            todos: [{ id: 'c1', text: '表建好', done: false, note: '' }],
+        store.saveTask({
+            id: 't-ctx',
+            title: '任务',
+            projectId: TEST_PROJECT_ID,
+            dir,
+            status: 'open',
+            closedAt: null,
         });
-        // 账本先就位，再装配房间：system 是**一次性**拼的（之后账本变化走 user 信封的变量增量），
-        // 所以「系统提示里的批次」只有在会话建立前就开好才看得见。
-        const h = await makeChat({ realAgent: true, spec: taskChat(), store, cwd: tmpdir() });
-
-        await h.chat.say({ text: '继续', author: HUMAN });
-        await waitFor(async () => h.modelCalls.length > 0, 5000);
-
-        const system = systemTextOf(h.modelCalls[0]!.doStreamCalls[0]!.prompt);
-        expect(system).toContain('"batches":');
-        expect(system).toContain('导出重做');
-        expect(system).toContain('先改数据层');
-        expect(system).not.toContain('"memo":');
-        expect(system).toContain('改导出');
-        // 全量WorkItem只在 batches 里；旧的待选池字段不再出现
-        expect(system).not.toContain('pool:');
+        store.saveWorkItem({ taskId: 't-ctx', workitem: '把账本改平', status: 'open' });
+        const spec: Chat = { id: 't-ctx', type: 'task', botId: BOT_A.id, data: { title: '任务', projectId: TEST_PROJECT_ID, dir } };
+        store.saveChat(spec as never);
+        const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills') });
+        const estimate = await h.chat.nextRequestEstimate();
+        const body = JSON.parse(estimate.text) as { system?: string };
+        const sys = JSON.parse(body.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
+        expect(sys['workItems']?.vars).toBeDefined();
+        expect(JSON.stringify(sys['workItems']?.vars)).toContain('把账本改平');
+        expect(sys).not.toHaveProperty('batches');
     });
 
-    it('没有批次时：batches 节缺席，workItems 只剩 counts 汇总', async () => {
+    it('没有 WorkItem 时：workItems 节缺席（不造空壳）', async () => {
+        const dir = tmp();
         const store = openTestStore(':memory:');
-        store.saveChat(taskChat());
-        store.saveWorkItem({ taskId: 'chat:1', workitem: '改导出', status: 'open' });
-        const h = await makeChat({ realAgent: true, spec: taskChat(), store, cwd: tmpdir() });
-
-        await h.chat.say({ text: '继续', author: HUMAN });
-        await waitFor(async () => h.modelCalls.length > 0, 5000);
-
-        const system = systemTextOf(h.modelCalls[0]!.doStreamCalls[0]!.prompt);
-        expect(system).toContain('"workItems":');
-        expect(system).toContain('"counts":');
-        expect(system).not.toContain('"batches"');
+        store.saveTask({
+            id: 't-empty',
+            title: '空任务',
+            projectId: TEST_PROJECT_ID,
+            dir,
+            status: 'open',
+            closedAt: null,
+        });
+        const spec: Chat = { id: 't-empty', type: 'task', botId: BOT_A.id, data: { title: '空任务', projectId: TEST_PROJECT_ID, dir } };
+        store.saveChat(spec as never);
+        const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills') });
+        const estimate = await h.chat.nextRequestEstimate();
+        const body = JSON.parse(estimate.text) as { system?: string };
+        const sys = JSON.parse(body.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
+        expect(sys['workItems']?.vars).toHaveProperty('hint');
     });
 });

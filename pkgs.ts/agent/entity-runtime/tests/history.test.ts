@@ -223,11 +223,10 @@ describe('history.get：按 ref 取原文，切片续读不断链（u35）', () 
 });
 
 describe('history.related / overview：关联图与目录（u37）', () => {
-    it('journal → WorkItem belongs_to / 批次 implemented_by；WorkItem → 产物 produced', async () => {
+    it('journal → WorkItem belongs_to；WorkItem → 产物 produced', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-r1';
         const req = store.saveWorkItem({ taskId: chatId, workitem: '优化历史查找功能', status: 'open' });
-        const batch = store.saveBatch({ taskId: chatId, title: '历史查找批', workItems: [req.id], status: 'active' });
         const journal = store.appendJournal(chatId, { kind: 'decision', text: '定了：先做统一入口', workitemId: req.id });
         addArtifact(store, 'art-1', chatId, req.id, { title: '历史查找 RFC' });
 
@@ -235,13 +234,11 @@ describe('history.related / overview：关联图与目录（u37）', () => {
         const fromJournal = historyRelated(store.db, { ref: jRef });
         const refs = fromJournal.items.map((i) => `${i.relation}→${i.ref}`);
         expect(refs).toContain(`belongs_to→${buildRef('work', 'workitem', chatId, req.id)}`);
-        expect(refs.some((r) => r.startsWith('implemented_by→history://work/batch/'))).toBe(true);
 
         const reqRef = buildRef('work', 'workitem', chatId, req.id);
         const fromReq = historyRelated(store.db, { ref: reqRef });
         expect(fromReq.items.some((i) => i.relation === 'produced' && i.ref === 'history://artifact/artifact/art-1')).toBe(true);
         expect(fromReq.items.some((i) => i.relation === 'discussed_in' && i.ref === jRef)).toBe(true);
-        expect(fromReq.items.some((i) => i.relation === 'implemented_by' && i.ref.endsWith(batch.id))).toBe(true);
 
         // relations 过滤只回要的那类（未知名字不炸，只是不命中）
         const onlyProduced = historyRelated(store.db, { ref: reqRef, relations: ['produced'] });
@@ -271,22 +268,19 @@ describe('history.related / overview：关联图与目录（u37）', () => {
         store.db.close();
     });
 
-    it('overview(scope=work, id=…) 把WorkItem与批次混排成一个工作单元目录，并带 budget', async () => {
+    it('overview(scope=work, id=…) 把 WorkItem 排成工作单元目录，并带 budget', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-o2';
-        const req = store.saveWorkItem({ taskId: chatId, workitem: '统一历史入口', status: 'open' });
-        store.saveBatch({ taskId: chatId, title: '历史入口批', workItems: [req.id], status: 'active' });
+        store.saveWorkItem({ taskId: chatId, workitem: '统一历史入口', status: 'open' });
 
         const res = historyOverview(store.db, { id: chatId, scope: 'work' });
         expect(res.items.some((i) => i.kind === 'workitem')).toBe(true);
-        expect(res.items.some((i) => i.kind === 'batch')).toBe(true);
         expect(res.budget.maxResults).toBeGreaterThan(0);
         expect(res.budget.maxOutputChars).toBeGreaterThan(0);
         expect(res.budget.usedChars).toBeGreaterThan(0);
 
-        const filtered = historyOverview(store.db, { id: chatId, scope: 'work', topic: '历史入口批' });
-        expect(filtered.items.some((i) => i.kind === 'batch')).toBe(true);
-        expect(filtered.items.every((i) => i.kind === 'batch')).toBe(true);
+        const filtered = historyOverview(store.db, { id: chatId, scope: 'work', topic: '统一历史入口' });
+        expect(filtered.items.some((i) => i.kind === 'workitem')).toBe(true);
         store.db.close();
     });
 });

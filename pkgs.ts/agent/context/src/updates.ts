@@ -46,7 +46,7 @@ export type Updates = Record<string, UnitUpdate>;
  * 只用于唤醒 / UI；**内容不从这里进上下文** —— 内容一律由 step 边界的通用 diff 产出。
  */
 export interface ChangeSignal {
-    /** 单元级路径（如 `journal` / `batches['17']` / `task.modelKey`）；按根键归到单元 */
+    /** 单元级路径（如 `journal` / `workItems` / `task.modelKey`）；按根键归到单元 */
     path: ContextPath;
     /** 变化原因短句（可选；进对应单元的 `causes`，一条可盖该单元本次全部 diff 项） */
     cause?: string;
@@ -353,7 +353,7 @@ function causesFor(root: string, signals: readonly ChangeSignal[] | undefined): 
 /**
  * 两份「已投递的顶层值」对象 → `updates`。
  *
- * 单元 = 顶层键（`journal` / `batches` / `task` / `help` …）；**净零变化整组不出现**；
+ * 单元 = 顶层键（`journal` / `workItems` / `task` / `help` …）；**净零变化整组不出现**；
  * `causes` 只挂在真出了 diff 的单元上（信号命中同一单元根即算，不做叶子级匹配）。
  */
 export function diffDelivered(

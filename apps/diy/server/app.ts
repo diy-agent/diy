@@ -17,7 +17,7 @@ import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { cpus, homedir, loadavg } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { cwdOfChat } from '@diy-agent/diy-runtime';
@@ -70,7 +70,7 @@ import { startCpuProfileWatch, type CpuProfileWatch } from '@diy-agent/diy-obser
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from '@diy-agent/diy-observability';
 import { inspectTurn } from '@diy-agent/diy-observability';
 import { nextRequestPreview } from '@diy-agent/diy-runtime';
-import { openDirectoryOf } from '@diy-agent/diy-runtime';
+import { openDirectoryOf, pickDirectoryOf } from '@diy-agent/diy-runtime';
 import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from '@diy-agent/diy-observability';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from '@diy-agent/diy-observability';
 import { restartStats } from '@diy-agent/diy-observability';
@@ -135,21 +135,19 @@ import { defaultModelKeyOf, GoUsageMonitor, modelProviders, modelRatesOf, snapsh
 import {
     ARTIFACT_KINDS,
     ASSESS_STAGE,
-    batchFlowView,
-    batchesContextText,
     defaultFlowCatalog,
     effectiveApprovalMode,
     flowInSpec,
+    flowView,
     legacyTypeToFlowMap,
     specOfProject,
-    statusWithFlow,
-    transitionFlow,
     sourceQuotesOf,
     workItemBoard,
+    workItemsContextText,
     withSourceQuotes,
 } from '@diy-agent/work';
-import type { BatchRecord } from '@diy-agent/work/store';
 import type { BotRuntimeDeps, ChatToolsOptions } from '@diy-agent/entity-runtime';
+import type { TaskRecord } from '@diy-agent/work/store';
 import type { ToolSet } from 'ai';
 import {
     ChannelClientBinding,
@@ -191,10 +189,10 @@ import type {
     AskAnswer,
     AskRequest,
     Author,
-    BatchFlowView,
     FlowCatalog,
     FlowEventRecord,
     FlowSettings,
+    FlowView,
     Bot,
     BotRow,
     BotPhase,
@@ -382,8 +380,8 @@ export function botScopedApi(baseApi: unknown, botId: string, allowPage = false)
     const botActor = { kind: 'bot', id: botId } as const;
     const injectActor = (input: object): object => ({ ...input, actor: botActor });
     const actorMethods: Record<string, readonly string[]> = {
-        batches: ['accept', 'advance', 'skip', 'assess', 'assessAll', 'reject'],
-        workItems: ['accept', 'acceptBatch'],
+        flows: ['advance', 'skip', 'assess', 'reject'],
+        workItems: ['accept', 'reject'],
     };
     const wrapGroup = (groupName: string, group: object): object =>
         new Proxy(group, {
@@ -556,27 +554,6 @@ let contextChaos: ContextChaos | undefined;
 let flowsConfig: FlowCatalog = defaultFlowCatalog();
 /** 全局审批挡默认（`<home>/flow/settings.json`）：启动读一次，RPC 写后就地换 */
 let flowSettings: FlowSettings = { approvalMode: 'auto' };
-
-/**
- * 批 + 派生 flow 视图（RPC 回包统一带 `flowView`；UI 直接读）。
- *
- * 批 24：flow 来自 task.flowId（task 级统一）+ 批上的 `{ current }`；
- * 状态也在这里接上 flow —— store 只按WorkItem算（它不认识 flow 配置），
- * flow 没走完的「待验收」落回「进行中」（批卡 / RPC / 筛选同一份）。
- */
-function attachFlowView(
-    batch: BatchRecord,
-    taskFlowId: string | null,
-    events?: readonly FlowEventRecord[],
-): BatchRecord & { flowView: BatchFlowView } {
-    const flowView = batchFlowView(
-        flowsConfig,
-        taskFlowId,
-        batch.flow,
-        events === undefined ? undefined : events.filter((event) => event.batchId === batch.id),
-    );
-    return { ...batch, status: statusWithFlow(batch.status, flowView), flowView };
-}
 
 /** 取 dev 注入器；生产实例上它就是没绑（报一句人话，别让人对着 `undefined.xxx` 猜） */
 function devChaosOrThrow(): DevChaos {
@@ -1375,7 +1352,6 @@ export interface RefTargets {
     readonly projects: readonly { id: string; name: string }[];
     readonly globals: readonly { id: string; name: string }[];
     readonly workItems: readonly { id: string; number: number; workitem: string; status: string }[];
-    readonly batches: readonly { id: string; title: string }[];
     readonly skills: readonly ChatSkillRef[];
 }
 
@@ -1440,22 +1416,6 @@ export function parseChatRefs(text: string, targets: RefTargets): readonly ChatR
             });
             continue;
         }
-        if (token.type === 'batch') {
-            const batch =
-                token.id !== undefined
-                    ? targets.batches.find((item) => item.id === token.id)
-                    : targets.batches.find((item) => item.id === String(token.number));
-            if (batch === undefined) continue;
-            const number = Number(batch.id);
-            push({
-                type: 'batch',
-                id: batch.id,
-                label: token.label,
-                ...(Number.isFinite(number) ? { number } : {}),
-                title: batch.title,
-            });
-            continue;
-        }
         if (token.type === 'skill') {
             const skill = token.id === undefined ? undefined : targets.skills.find((item) => item.name === token.id);
             if (skill === undefined) continue;
@@ -1483,14 +1443,13 @@ export function parseChatRefs(text: string, targets: RefTargets): readonly ChatR
 
 /** 统一引用解析的目标快照（tasks / projects / globals / 本房账本 / 本次调用技能的 catalog） */
 async function refTargetsOf(chatId: string, skills: readonly ChatSkillRef[]): Promise<RefTargets> {
-    const [tasks, projects, bots, workItems, batches] = await Promise.all([
+    const [tasks, projects, bots, workItems] = await Promise.all([
         store.listTasks(),
         store.listProjects(),
         store.listBots(),
         store.listWorkItems(chatId),
-        store.listBatches(chatId),
     ]);
-    return { tasks, projects, globals: globalsTargetOf(bots), workItems, batches, skills };
+    return { tasks, projects, globals: globalsTargetOf(bots), workItems, skills };
 }
 
 /**
@@ -1717,22 +1676,24 @@ function mountFlowLoopSupervisor(): void {
     const flowLoopStorePort: FlowLoopStorePort = {
         listTasks: () => store.listTasks(),
         taskOf: (taskId) => store.taskOf(taskId),
-        listBatches: (taskId) => store.listBatches(taskId),
         listWorkItems: (taskId) => store.listWorkItems(taskId),
         listDelegations: (filter) => store.listDelegations(filter),
         lastItemAtByChat: (chatIds) => store.lastItemAtByChat(chatIds),
         pendingAsksByChat: () => store.pendingAsksByChat(),
         queuedByChat: () => store.queuedByChat(),
-        acceptBatch: (taskId, batchId, flow) => store.acceptBatch(taskId, batchId, flow),
+        acceptDoneWorkItems: async (taskId) => store.acceptDoneWorkItems(taskId),
     };
     const flowLoopContext = () => ({ catalog: flowsConfig, approvalMode: flowSettings.approvalMode });
     const flowLoopReader = createFlowLoopReader({
         store: flowLoopStorePort,
         context: flowLoopContext,
-        // 监督范围收窄：只扫「有未收批」的任务（+ 绑了 flow 的）—— 事件触发频繁时不做全库扫
-        openBatchTaskIds: async () => {
+        // 监督范围收窄：只扫「有未结 WorkItem（open/done）」或「绑了 flow」的任务
+        activeTaskIds: async () => {
             const rows = (await store.db
-                .prepare('SELECT DISTINCT task_id FROM work_batches WHERE closed_at IS NULL')
+                .prepare(
+                    "SELECT DISTINCT task_id FROM work_items WHERE status IN ('open','done') " +
+                        'UNION SELECT id AS task_id FROM work_tasks WHERE flow_id IS NOT NULL',
+                )
                 .all()) as Array<Record<string, unknown>>;
             return rows.map((row) => String(row['task_id'] ?? '')).filter((id) => id !== '');
         },
@@ -2368,11 +2329,9 @@ async function taskRowOf(task: {
     createdAt: number;
     updatedAt: number;
     flowId?: string | null;
+    flowCurrent?: string | null;
     approvalMode?: string | null;
     ownerBotId?: string | null;
-    modelKey?: string | null;
-    reasoningEffort?: string | null;
-    instructions?: string | null;
 }): Promise<Record<string, unknown>> {
     const taskDir = await store.taskDirOf(task.id);
     return {
@@ -2386,11 +2345,9 @@ async function taskRowOf(task: {
         ...(task.closedAt === null ? {} : { closedAt: task.closedAt }),
         ...(task.pinnedAt === null ? {} : { pinnedAt: task.pinnedAt }),
         ...(task.flowId === undefined || task.flowId === null ? {} : { flowId: task.flowId }),
+        ...(task.flowCurrent === undefined || task.flowCurrent === null ? {} : { flowCurrent: task.flowCurrent }),
         ...(task.approvalMode === undefined || task.approvalMode === null ? {} : { approvalMode: task.approvalMode }),
         ownerBotId: task.ownerBotId ?? null,
-        modelKey: task.modelKey ?? null,
-        reasoningEffort: task.reasoningEffort ?? null,
-        instructions: task.instructions ?? null,
         createdAt: task.createdAt,
         updatedAt: task.updatedAt,
         ...(taskDir === undefined ? {} : { taskDir }),
@@ -2435,22 +2392,11 @@ async function updateTaskDomain(input: {
         ...(typeof data['flowId'] === 'string' || data['flowId'] === null
             ? { flowId: data['flowId'] as string | null }
             : {}),
+        ...(typeof data['flowCurrent'] === 'string' || data['flowCurrent'] === null
+            ? { flowCurrent: data['flowCurrent'] as string | null }
+            : {}),
         ...(data['approvalMode'] === 'auto' || data['approvalMode'] === 'human' || data['approvalMode'] === null
             ? { approvalMode: data['approvalMode'] as 'auto' | 'human' | null }
-            : {}),
-        ...(typeof data['modelKey'] === 'string' || data['modelKey'] === null
-            ? { modelKey: data['modelKey'] as string | null }
-            : {}),
-        ...(typeof data['reasoningEffort'] === 'string' || data['reasoningEffort'] === null
-            ? { reasoningEffort: data['reasoningEffort'] as string | null }
-            : {}),
-        ...(typeof data['instructions'] === 'string' || data['instructions'] === null
-            ? {
-                  instructions:
-                      data['instructions'] === null || String(data['instructions']).trim() === ''
-                          ? null
-                          : String(data['instructions']),
-              }
             : {}),
     };
     return await taskRowOf(await store.saveTask(next));
@@ -3548,123 +3494,78 @@ export async function createDiyApp(opts: {
     const filledModels = await bootStageAsync('backfillBotModels', backfillBotModels);
     if (filledModels > 0) log.info(`[model] 给 ${String(filledModels)} 个老会话补写了当前缺省模型`);
 
-    /**
-     * 任务的WorkItem账本视图：`workItemBoard` + 当前批次。
-     *
-     * 为什么收成一个函数：`workItems.get / list / text` 三条 RPC 都要同一份推导 ——
-     * 各传一处会在「批内成员算不算候选」这类事上分叉，而人看界面时恰恰在核对
-     * 「模型读到的和我看到的是不是同一份」（2026-12-09 / 2026-12-13）。
-     */
     const taskFlowIdOf = async (taskId: string): Promise<string | null> => (await store.taskOf(taskId))?.flowId ?? null;
-    const withFlowFor = async (taskId: string, batch: BatchRecord) =>
-        attachFlowView(batch, await taskFlowIdOf(taskId), await store.listFlowEvents(taskId));
-    const withFlowList = async (taskId: string, batches: BatchRecord[]) => {
-        const fid = await taskFlowIdOf(taskId);
-        const events = await store.listFlowEvents(taskId);
-        return batches.map((batch) => attachFlowView(batch, fid, events));
-    };
     /**
-     * 模板改版后：绑这条流的任务里，只有**当前阶段在新模板里已经不存在**的在办批才置待评估。
-     * 当前阶段还在（改标题 / 改提示 / 后面增删或重排阶段）→ 保留游标，不丢进度（复盘报告 #4）。
+     * 模板改版后：绑这条流的 Work 里，只有**当前阶段在新模板里已经不存在**的才置待评估。
+     * 当前阶段还在（改标题 / 改提示 / 后面增删或重排阶段）→ 保留游标，不丢进度。
      */
-    const reassessBatchesOfFlow = async (flowId: string): Promise<void> => {
+    const reassessTasksOfFlow = async (flowId: string): Promise<void> => {
         const flow = flowsConfig.flows.find((item) => item.id === flowId);
         if (flow === undefined) return;
-        // 批 11 / u43：Work 不再在 listChats 里 —— 直接遍历 work_tasks
         const taskRows = await store.listTasks();
         for (const taskRow of taskRows) {
             if ((taskRow.flowId ?? null) !== flowId) continue;
-            const batches = await store.listBatches(taskRow.id);
-            for (const batch of batches) {
-                if (batch.status === 'closed') continue;
-                const current = batch.flow?.current ?? null;
-                if (current === ASSESS_STAGE) continue;
-                const orphan = current !== null && !flow.steps.some((step) => step.id === current);
-                if (!orphan) continue;
-                await store.saveBatch({ taskId: taskRow.id, id: batch.id, flow: { current: ASSESS_STAGE } });
-                await store.appendFlowEvent({
-                    taskId: taskRow.id,
-                    batchId: batch.id,
-                    at: Date.now(),
-                    kind: 'switch',
-                    from: current,
-                    to: ASSESS_STAGE,
-                    flowId,
-                    by: 'human',
-                    reason: '模板阶段已失效',
-                });
-            }
-        }
-    };
-    /**
-     * task 启用工作 / 换流：未收批置待评估（不清历史事件）；已收 / 已取消批不动。
-     *
-     * 关闭工作（next === null）：账本隐藏、批数据原样保留；再启用时走这里统一置待评估。
-     * 启用工作（prev === null）也必须走这段：老批 flow 是 null，batchFlowView 会把它当
-     * current=null（= flow 全走完）→ 全部 ✓ 且验收闸放行（2026-12-24 lab review 抓的漏洞）。
-     */
-    const switchTaskFlow = async (taskId: string, prevFlowId: string | null, nextFlowId: string | null): Promise<void> => {
-        if (prevFlowId === nextFlowId) return;
-        if (nextFlowId === null) return;
-        const batches = await store.listBatches(taskId);
-        for (const batch of batches) {
-            if (batch.status === 'closed') continue;
-            const current = batch.flow?.current ?? null;
-            if (current === ASSESS_STAGE) continue;
-            await store.saveBatch({ taskId, id: batch.id, flow: { current: ASSESS_STAGE } });
+            const current = taskRow.flowCurrent ?? null;
+            if (current === null || current === ASSESS_STAGE) continue;
+            const orphan = !flow.steps.some((step) => step.id === current);
+            if (!orphan) continue;
+            await store.saveTask({ ...taskRow, flowCurrent: ASSESS_STAGE });
             await store.appendFlowEvent({
-                taskId,
-                batchId: batch.id,
+                taskId: taskRow.id,
                 at: Date.now(),
                 kind: 'switch',
                 from: current,
                 to: ASSESS_STAGE,
-                flowId: nextFlowId,
+                flowId,
                 by: 'human',
-                reason: prevFlowId === null ? '启用工作' : '切换工作流',
+                reason: '模板阶段已失效',
             });
         }
     };
     /**
-     * 2026-12-25 过渡期（用户裁）：核心写方法显式带 `actor`（见 protocol 的 ActorParam），不再把 RPC
-     * 一律记成 human —— 事件 `by` 落真实调用者（human / bot / system）。ctx/header 身份做好后撤掉。
+     * task 启用工作 / 换流：游标置待评估（不清历史事件）。
+     * 启用工作（prev === null）也必须走这段：避免 null 被当成「走完」。
      */
-    const moveBatchFlowByActor = async (
+    const switchTaskFlow = async (taskId: string, prevFlowId: string | null, nextFlowId: string | null): Promise<void> => {
+        if (prevFlowId === nextFlowId) return;
+        if (nextFlowId === null) return;
+        const task = await store.taskOf(taskId);
+        if (task === undefined) return;
+        const current = task.flowCurrent ?? null;
+        if (current === ASSESS_STAGE) return;
+        await store.saveTask({ ...task, flowCurrent: ASSESS_STAGE });
+        await store.appendFlowEvent({
+            taskId,
+            at: Date.now(),
+            kind: 'switch',
+            from: current,
+            to: ASSESS_STAGE,
+            flowId: nextFlowId,
+            by: 'human',
+            reason: prevFlowId === null ? '启用工作' : '切换工作流',
+        });
+    };
+    /**
+     * 2026-12-25 过渡期（用户裁）：核心写方法显式带 `actor`（见 protocol 的 ActorParam），不再把 RPC
+     * 一律记成 human —— 事件 `by` 落真实调用者（human / bot / system）。
+     */
+    const moveTaskFlowByActor = async (
         taskId: string,
-        batchId: string,
         action: 'advance' | 'skip' | 'reject' | 'assess',
         opts: { target?: string; reason?: string },
         actor: { kind: 'human' | 'bot' | 'system' },
-    ): Promise<BatchRecord & { flowView: BatchFlowView }> => {
-        const current = await store.batchOf(taskId, batchId);
-        if (current === undefined) {
-            throw new Error(`批次不存在：${batchId}`, { cause: { code: 'agent/batch-not-found' } });
-        }
-        if (current.status === 'closed') {
-            throw new Error(`批 ${current.id} 已经收过了`, { cause: { code: 'agent/batch-closed' } });
-        }
-        const taskFlowId = await taskFlowIdOf(taskId);
-        const flowDef = taskFlowId === null ? undefined : flowsConfig.flows.find((flow) => flow.id === taskFlowId);
-        if (flowDef === undefined) {
-            throw new Error(`批 ${current.id} 没有 flow（任务未启用工作）——没有阶段可操作`, {
-                cause: { code: 'agent/batch-no-flow' },
-            });
-        }
-        const before = batchFlowView(flowsConfig, taskFlowId, current.flow);
-        const next = transitionFlow(flowDef, current.flow, action, opts.target);
-        const updated = await store.saveBatch({ taskId, id: current.id, flow: { current: next } });
-        await store.appendFlowEvent({
+    ): Promise<TaskRecord & { flowView: FlowView }> => {
+        const moved = await store.moveTaskFlow(
             taskId,
-            batchId: current.id,
-            at: Date.now(),
-            kind: action,
-            from: before.current,
-            to: next,
-            flowId: flowDef.id,
-            by: actor.kind, // 2026-12-25：按调用者 actor 记（不再一律 human）
-            ...(opts.reason === undefined || opts.reason === '' ? {} : { reason: opts.reason }),
-        });
-        return attachFlowView(updated, taskFlowId, await store.listFlowEvents(taskId));
+            action,
+            { ...opts, by: actor.kind },
+            { catalog: flowsConfig },
+        );
+        const events = await store.listFlowEvents(taskId);
+        return {
+            ...moved.task,
+            flowView: flowView(flowsConfig, moved.task.flowId ?? null, moved.flowCurrent, events),
+        };
     };
     /**
      * 验收鉴权（2026-12-25 过渡期）：人参与挡只收 actor.kind === 'human'。
@@ -3684,12 +3585,7 @@ export async function createDiyApp(opts: {
     };
 
 
-    const boardOf = async (taskId: string) =>
-        workItemBoard(
-            await store.listWorkItems(taskId),
-            // 批 24：legacy board.batch 的状态也接上 flow（与 batches.list / 批卡同一份）
-            await withFlowList(taskId, await store.listBatches(taskId)),
-        );
+    const boardOf = async (taskId: string) => workItemBoard(await store.listWorkItems(taskId));
 
     /**
      * 「某个成员上一轮的结局」查询器 —— **全进程一份、带 5s 缓存**（2026-11-26）。
@@ -4254,11 +4150,6 @@ export async function createDiyApp(opts: {
                     .join('、');
                 return `还有未结WorkItem：${names}`;
             }
-            const openBatches = (await store.listBatches(taskId)).filter((batch) => batch.status !== 'closed');
-            if (openBatches.length > 0) {
-                const names = openBatches.map((batch) => `批 ${batch.id}（${batch.status}）`).join('、');
-                return `还有未收的批：${names}`;
-            }
             const activeDelegations = (delegationService?.list({ childTaskId: taskId }) ?? []).filter(
                 (row) => row.status !== 'settled' && row.status !== 'failed' && row.status !== 'stopped',
             );
@@ -4588,7 +4479,6 @@ export async function createDiyApp(opts: {
                         closedAt: null,
                         pinnedAt: null,
                         ownerBotId: ownerBot.id,
-                        modelKey: null,
                     });
                     return await taskRowOf(task);
                 },
@@ -4617,7 +4507,6 @@ export async function createDiyApp(opts: {
                         title: input.title,
                         prompt,
                         autoStart: input.autoStart === true,
-                        ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
                         ...(input.parentWorkItemId === undefined
                             ? {}
                             : { parentWorkItemId: input.parentWorkItemId }),
@@ -4629,10 +4518,7 @@ export async function createDiyApp(opts: {
                     const childRow = (await store.listChats()).find((chat) => chat.id === childId);
                     const childSpec = childRow ?? (await requireBot(childId)).spec;
                     const task = domainRowOf(childSpec);
-                    // 子任务默认无批（batch = null）；子要自己建批是它自己的决定
-                    const batches = await store.listBatches(childId);
-                    const batch = batches.find((item) => item.id === result.childBatchId) ?? null;
-                    return { task, batch };
+                    return { task };
                 },
                 update: async ({ input }) => {
                     // 批 24 v3：task 级工作流（默认工作态：选流 = 工作流态 / null = 普通态）+ 审批挡覆写
@@ -4718,12 +4604,6 @@ export async function createDiyApp(opts: {
                             })(),
                             ...flowIdPatch,
                             ...approvalModePatch,
-                            // per-Work 覆盖（批 11 / u43）：落 work_tasks 三列（不清 dir bot）
-                            ...(input.modelKey === undefined ? {} : { modelKey: input.modelKey }),
-                            ...(input.reasoningEffort === undefined
-                                ? {}
-                                : { reasoningEffort: input.reasoningEffort }),
-                            ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
                         },
                     });
                     // 子生命期随父：父任务关闭 / 重开级联到整棵委派子树（子任务不能独立存活）
@@ -4814,7 +4694,6 @@ export async function createDiyApp(opts: {
                         title: input.title,
                         prompt,
                         autoStart: input.autoStart !== false,
-                        ...(input.parentBatchId === undefined ? {} : { parentBatchId: input.parentBatchId }),
                         ...(input.parentWorkItemId === undefined
                             ? {}
                             : { parentWorkItemId: input.parentWorkItemId }),
@@ -4826,9 +4705,7 @@ export async function createDiyApp(opts: {
                     const childRow = (await store.listChats()).find((chat) => chat.id === childId);
                     const childSpec = childRow ?? (await requireBot(childId)).spec;
                     const task = domainRowOf(childSpec);
-                    const batches = await store.listBatches(childId);
-                    const batch = batches.find((item) => item.id === result.childBatchId) ?? batches.at(-1) ?? null;
-                    return { delegation: result.delegation, task, batch, created: result.created };
+                    return { delegation: result.delegation, task, created: result.created };
                 },
                 list: async ({ input }) => ({
                     delegations:
@@ -4975,15 +4852,39 @@ export async function createDiyApp(opts: {
                     if (!flowsConfig.specs.some((spec) => spec.id === workSpecId)) {
                         throw new Error(`工作规范不存在：${workSpecId}`, { cause: { code: 'agent/spec-not-found' } });
                     }
+                    const existing = await store.listProjects();
+                    // 2026-12-28 u70：同目录不能建两个 dir bot（规范化后比较，~ 展开 + resolve）
+                    const rawDir = input.dir?.trim() ?? '';
+                    if (rawDir !== '') {
+                        const norm = resolve(expandHome(rawDir));
+                        const dup = existing.find((project) => {
+                            const dir = project.dir?.trim() ?? '';
+                            return dir !== '' && resolve(expandHome(dir)) === norm;
+                        });
+                        if (dup !== undefined) {
+                            throw new Error(`这个目录已经有一个 dir bot：${dup.name}（目录：${dup.dir ?? rawDir}）`, {
+                                cause: { code: 'agent/project-dir-exists' },
+                            });
+                        }
+                    }
+                    // bot 名派生自项目名（名字真源在项目 / bot 行）：同名自动加序号，避免两个 bot 同名
+                    let name = input.name.trim();
+                    if (existing.some((project) => project.name === name)) {
+                        let n = 2;
+                        while (existing.some((project) => project.name === `${name} ${String(n)}`)) n += 1;
+                        name = `${name} ${String(n)}`;
+                    }
                     return createDomainBot({
                         type: 'project',
-                        name: input.name,
+                        name,
                         data: {
                             workSpecId,
-                            ...(input.dir === undefined ? {} : { dir: input.dir }),
+                            ...(rawDir === '' ? {} : { dir: rawDir }),
                         },
                     });
                 },
+                /** 弹系统目录选择器（u70）：返回 { dir: string | null, reason? } */
+                pickDirectory: async ({ input }) => pickDirectoryOf(input.prompt ?? '选择目录'),
                 update: async ({ input }) => {
                     let workSpecPatch: { workSpecId: string } | Record<string, never> = {};
                     if (input.workSpecId !== undefined) {
@@ -5777,7 +5678,7 @@ export async function createDiyApp(opts: {
                     });
                     flowsConfig = catalog;
                     // 批 24：模板改版 —— 仅「当前阶段已不在新模板里」的在办批转待评估（阶段仍在的保留游标）
-                    await reassessBatchesOfFlow(flow.id);
+                    await reassessTasksOfFlow(flow.id);
                     flowLoopSupervisor?.trigger({ kind: 'template', detail: flow.id });
                     return { ...catalog, flow };
                 },
@@ -5794,7 +5695,7 @@ export async function createDiyApp(opts: {
                 resetFlow: async ({ input }) => {
                     const catalog = await resetFlow(config.home, input.id);
                     flowsConfig = catalog;
-                    await reassessBatchesOfFlow(input.id);
+                    await reassessTasksOfFlow(input.id);
                     flowLoopSupervisor?.trigger({ kind: 'template', detail: input.id });
                     return flowsConfig;
                 },
@@ -5807,7 +5708,6 @@ export async function createDiyApp(opts: {
                     // 批 11 / u43：Work 不再在 listChats 里 —— 查 work_tasks 表
                     const taskRows = await store.listTasks();
                     const tasks: Array<Record<string, unknown>> = [];
-                    const batches: Array<Record<string, unknown>> = [];
                     const events: FlowEventRecord[] = [];
                     for (const taskRow of taskRows) {
                         const flowId = taskRow.flowId ?? null;
@@ -5817,17 +5717,8 @@ export async function createDiyApp(opts: {
                                 taskId: taskRow.id,
                                 title: taskRow.title ?? taskRow.id,
                                 flowId,
+                                flowCurrent: taskRow.flowCurrent ?? null,
                                 approvalMode,
-                            });
-                        }
-                        for (const batch of await store.listBatches(taskRow.id)) {
-                            if (batch.flow === null) continue;
-                            batches.push({
-                                taskId: taskRow.id,
-                                batchId: batch.id,
-                                current: batch.flow.current,
-                                ...(batch.flow.exempt === true ? { exempt: true } : {}),
-                                ...(batch.status === 'closed' ? { closed: true } : {}),
                             });
                         }
                         events.push(...(await store.listFlowEvents(taskRow.id)));
@@ -5842,7 +5733,7 @@ export async function createDiyApp(opts: {
                                 path: 'runtime/settings.json',
                                 content: JSON.stringify({ approvalMode: flowSettings.approvalMode }, null, 2),
                             },
-                            { path: 'runtime/task-flows.json', content: JSON.stringify({ tasks, batches }, null, 2) },
+                            { path: 'runtime/task-flows.json', content: JSON.stringify({ tasks }, null, 2) },
                             {
                                 path: 'runtime/flow-events.json',
                                 content: JSON.stringify(
@@ -5867,6 +5758,36 @@ export async function createDiyApp(opts: {
                     flowLoopSupervisor?.trigger({ kind: 'approval' });
                     return flowSettings;
                 },
+                /** 推进 Work 当前 flow 阶段（current → 下一阶段；末阶段 → 走完 null） */
+                advance: async ({ input }) => ({
+                    ok: true,
+                    task: await moveTaskFlowByActor(input.id, 'advance', {}, input.actor),
+                }),
+                /** 跳过当前阶段（这步不做 → 下一阶段） */
+                skip: async ({ input }) => ({
+                    ok: true,
+                    task: await moveTaskFlowByActor(input.id, 'skip', {}, input.actor),
+                }),
+                /** 待评估 → 选一个阶段 */
+                assess: async ({ input }) => ({
+                    ok: true,
+                    task: await moveTaskFlowByActor(input.id, 'assess', { target: input.to }, input.actor),
+                }),
+                /** 打回到更早的阶段（只能往回；记一条执行事件） */
+                reject: async ({ input }) => ({
+                    ok: true,
+                    task: await moveTaskFlowByActor(
+                        input.id,
+                        'reject',
+                        {
+                            target: input.to,
+                            ...(input.reason === undefined ? {} : { reason: input.reason }),
+                        },
+                        input.actor,
+                    ),
+                }),
+                /** 执行事件（work_flow_events）：只追加历史，按时间正序 */
+                events: async ({ input }) => ({ events: await store.listFlowEvents(input.id) }),
             },
             models: {
                 // 配置页的「拉取最新目录」按钮：拉完回整页配置 + 这次的结果，界面一次刷新到位
@@ -6107,18 +6028,18 @@ export async function createDiyApp(opts: {
                  */
                 text: async ({ input }) => {
                     const task = await store.taskOf(input.id);
-                    return batchesContextText({
+                    return workItemsContextText({
                         workItems: await store.listWorkItems(input.id),
-                        batches: await store.listBatches(input.id),
                         catalog: flowsConfig,
                         taskFlowId: task?.flowId ?? null,
+                        flowCurrent: task?.flowCurrent ?? null,
                         flowEvents: await store.listFlowEvents(input.id),
                         approvalMode: effectiveApprovalMode(task?.approvalMode ?? null, flowSettings),
                     });
                 },
                 /**
                  * **库里那几行**（2026-12-13 用户要「真数据，不要为 UI 拼的」）：
-                 * `work_items` 与 `work_batches` 的原始行，不补缺省、不做视图投影。
+                 * `work_items` 与 `work_tasks` 的原始行，不补缺省、不做视图投影。
                  *
                  * 为什么和 `text` 分成两个方法：`text` 是**装配产物**（同一份事实算成
                  * 模型读的 YAML），人核对时既想知道「库里到底存了什么」，也想看「模型读到什么」——
@@ -6128,7 +6049,6 @@ export async function createDiyApp(opts: {
                     const task = (await store.taskOf(input.id)) ?? null;
                     return {
                         workItems: await store.listWorkItems(input.id),
-                        batches: await store.listBatches(input.id),
                         task,
                     };
                 },
@@ -6167,44 +6087,41 @@ export async function createDiyApp(opts: {
                     await assertAcceptActor(input.id, input.actor);
                     const current = await store.workItemOf(input.id, input.workItemId);
                     if (current === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
-                    // 修改要求归批次（2026-12-13）：单条「完成」不再收修改要求 —— 修改要求只在批次卡上收
-                    await store.saveWorkItem({
-                        taskId: input.id,
-                        id: current.id,
-                        workitem: current.workitem,
-                        status: 'closed',
-                    });
+                    const saved = await store.acceptWorkItem(input.id, current.id);
                     await announceWorkItemAction({
                         taskId: input.id,
-                        text: `人点了「完成」：WorkItem「${briefWorkItem(current.workitem)}」验收通过`,
+                        text: `人点了「验收」：WorkItem「${briefWorkItem(current.workitem)}」验收通过`,
                         kind: 'workitem',
                         paths: ['workItems'],
                     });
-                    return { ok: true, status: 'closed' };
+                    return { ok: true, status: 'closed', workItem: saved };
                 },
                 /**
-                 * **整批收**（2026-12-12 用户裁）：同一批里 bot 全勾完、人还没验的，一次收掉。
-                 *
-                 * 判据复用 `workItemBoard().waiting`（与人点单条时看到的那一档完全一致），不另写一套 ——
-                 * 两套判据迟早会分叉，而这一页恰恰是人在核对「我说的一批到底指哪几条」。
-                 * 没做完 / 已关的原样留着，返回里点名 `skipped`：不静默只收一半。
-                 * 不接空串：未分批的条目彼此不相干，一起收等于把一堆活按「没分组」关掉。
+                 * **打回一条 WorkItem**（2026-12-28 批退役后验收改 WorkItem 级）：`done` → `open`，
+                 * 原因写 journal（append-only，决策日志）+ 房间公告。
                  */
-                acceptBatch: async ({ input }) => {
+                reject: async ({ input }) => {
                     await assertAcceptActor(input.id, input.actor);
-                    // 收批走仓储层那一条（按**批号**收）：WorkItem / 修改要求 / flow 三闸过了才收；
-                    // 逐条验收仍走 `workItems.accept`，这里只是把「点 N 次」变成「点 1 次」。
-                    const result = await store.acceptBatch(input.id, input.batch, {
-                        catalog: flowsConfig,
-                        taskFlowId: await taskFlowIdOf(input.id),
+                    const current = await store.workItemOf(input.id, input.workItemId);
+                    if (current === undefined) {
+                        throw new Error(`没有这条WorkItem：${input.workItemId}`, {
+                            cause: { code: 'agent/workitem-not-found' },
+                        });
+                    }
+                    const saved = await store.rejectWorkItem(input.id, current.id);
+                    const reason = (input.reason ?? '').trim();
+                    await store.appendJournal(input.id, {
+                        kind: 'decision',
+                        text: `打回 WorkItem #${String(current.number)}（${briefWorkItem(current.workitem)}）${reason === '' ? '' : `：${reason}`}`,
+                        workitemId: current.id,
                     });
                     await announceWorkItemAction({
                         taskId: input.id,
-                        text: `人点了「验收」：批 ${input.batch} 收口（${result.closed.length} 条）`,
-                        kind: 'batch',
-                        paths: ['batches', 'workItems'],
+                        text: `人打回了 WorkItem「${briefWorkItem(current.workitem)}」${reason === '' ? '' : `：${reason}`}`,
+                        kind: 'workitem',
+                        paths: ['workItems'],
                     });
-                    return { ok: true, batch: await withFlowFor(input.id, result.batch), closed: result.closed };
+                    return { ok: true, status: 'open', workItem: saved };
                 },
                 /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
@@ -6242,14 +6159,6 @@ export async function createDiyApp(opts: {
                     if (current === undefined) {
                         throw new Error(`没有这条WorkItem：${input.workItemId}`, {
                             cause: { code: 'agent/workitem-not-found' },
-                        });
-                    }
-                    for (const batch of await store.listBatches(input.id)) {
-                        if (!batch.workItems.includes(current.id)) continue;
-                        await store.saveBatch({
-                            taskId: input.id,
-                            id: batch.id,
-                            workItems: batch.workItems.filter((item) => item !== current.id),
                         });
                     }
                     await store.removeWorkItem(input.id, current.id);
@@ -6316,174 +6225,6 @@ export async function createDiyApp(opts: {
                         ...(input.deliverable === undefined ? {} : { deliverable: input.deliverable }),
                         ...(input.receipt === undefined ? {} : { receipt: input.receipt }),
                     }),
-                }),
-            },
-            /**
-             * 批次 API（2026-12-16 u22）：查询 / 操作（prep 准备 / active 进行中 / closed 已收）。
-             * 查询 / 修改一次可操作同一批次的多个 item（workItems / todos 整列）。
-             */
-            batches: {
-                list: async ({ input }) => {
-                    const all = await withFlowList(input.id, await store.listBatches(input.id));
-                    return { batches: input.status === undefined ? all : all.filter((b) => b.status === input.status) };
-                },
-                get: async ({ input }) => {
-                    const batch = await store.batchOf(input.id, input.batch);
-                    if (batch === undefined)
-                        throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
-                    return { batch: await withFlowFor(input.id, batch) };
-                },
-                upsert: async ({ input }) => {
-                    const taskFlowId = await taskFlowIdOf(input.id);
-                    const flowDef =
-                        taskFlowId === null ? undefined : flowsConfig.flows.find((flow) => flow.id === taskFlowId);
-                    const batch = await store.saveBatch({
-                        taskId: input.id,
-                        ...(input.batch === undefined ? {} : { id: input.batch }),
-                        ...(input.title === undefined ? {} : { title: input.title }),
-                        // 批 24：新批的 flow 从第一阶段开始（任务已启用工作时）
-                        ...(input.batch === undefined && flowDef !== undefined
-                            ? { flow: { current: flowDef.steps[0]!.id } }
-                            : {}),
-                        ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
-                        ...(input.plan === undefined ? {} : { plan: input.plan }),
-                        ...(input.todos === undefined
-                            ? {}
-                            : {
-                                  todos: input.todos.map((todo, index) => ({
-                                      id: todo.id ?? `c${String(index + 1)}`,
-                                      text: todo.text,
-                                      done: todo.done === true,
-                                      note: todo.note ?? '',
-                                  })),
-                              }),
-                        ...(input.git === undefined ? {} : { git: input.git }),
-                    });
-                    return { ok: true, batch: await withFlowFor(input.id, batch) };
-                },
-                accept: async ({ input }) => {
-                    await assertAcceptActor(input.id, input.actor);
-                    const result = await store.acceptBatch(input.id, input.batch, {
-                        catalog: flowsConfig,
-                        taskFlowId: await taskFlowIdOf(input.id),
-                    });
-                    await announceWorkItemAction({
-                        taskId: input.id,
-                        text: `人点了「验收」：批 ${input.batch} 收口（${result.closed.length} 条）`,
-                        kind: 'batch',
-                        paths: ['batches', 'workItems'],
-                    });
-                    return { ok: true, batch: await withFlowFor(input.id, result.batch), closed: result.closed };
-                },
-                /** 推进当前阶段（批 24）：当前阶段做完 → 下一阶段（末阶段 → 走完 current=null） */
-                advance: async ({ input }) => ({
-                    ok: true,
-                    batch: await moveBatchFlowByActor(input.id, input.batch, 'advance', {}, input.actor),
-                }),
-                /** 跳过当前阶段（这步不做 → 下一阶段） */
-                skip: async ({ input }) => ({
-                    ok: true,
-                    batch: await moveBatchFlowByActor(input.id, input.batch, 'skip', {}, input.actor),
-                }),
-                /** 待评估 → 选一个阶段 */
-                assess: async ({ input }) => ({
-                    ok: true,
-                    batch: await moveBatchFlowByActor(input.id, input.batch, 'assess', { target: input.to }, input.actor),
-                }),
-                /** 批量评估：任务下全部待评估批一起选到同一阶段（to 缺省 = 当前流第一步） */
-                assessAll: async ({ input }) => {
-                    const taskFlowId = await taskFlowIdOf(input.id);
-                    const flowDef =
-                        taskFlowId === null ? undefined : flowsConfig.flows.find((flow) => flow.id === taskFlowId);
-                    if (flowDef === undefined) return { ok: true, batches: [] };
-                    const target = input.to ?? flowDef.steps[0]?.id;
-                    if (target === undefined) {
-                        throw new Error('任务的工作流没有阶段可评估', { cause: { code: 'agent/batch-no-flow' } });
-                    }
-                    if (!flowDef.steps.some((step) => step.id === target)) {
-                        throw new Error(
-                            `评估目标不是当前工作流的阶段：${target}（可选：${flowDef.steps.map((step) => step.id).join(' / ')}）`,
-                            { cause: { code: 'agent/batch-bad-stage' } },
-                        );
-                    }
-                    const list = await withFlowList(input.id, await store.listBatches(input.id));
-                    const pending = list.filter((item) => item.status !== 'closed' && item.flowView.assess);
-                    const batches = [];
-                    for (const item of pending) {
-                        batches.push(await moveBatchFlowByActor(input.id, item.id, 'assess', { target }, input.actor));
-                    }
-                    return { ok: true, batches };
-                },
-                /** 打回到某个更早的阶段（只能往回；记一条执行事件） */
-                reject: async ({ input }) => ({
-                    ok: true,
-                    batch: await moveBatchFlowByActor(
-                        input.id,
-                        input.batch,
-                        'reject',
-                        {
-                            target: input.to,
-                            ...(input.reason === undefined ? {} : { reason: input.reason }),
-                        },
-                        input.actor,
-                    ),
-                }),
-                /** 执行事件（work_flow_events）：只追加历史，按时间正序 */
-                events: async ({ input }) => ({ events: await store.listFlowEvents(input.id, input.batch) }),
-                /** 取消这批：未收的批都能取消 —— 只打 closed 标记，成员留在批上不动 */
-                close: async ({ input }) => {
-                    const current = await store.batchOf(input.id, input.batch);
-                    if (current === undefined)
-                        throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
-                    if (current.status === 'closed')
-                        throw new Error(`批 ${current.id} 已经收过了`, { cause: { code: 'agent/batch-closed' } });
-                    const batch = await store.saveBatch({
-                        taskId: input.id,
-                        id: current.id,
-                        closedAt: Date.now(),
-                        closedReason: 'cancel',
-                    });
-                    return { ok: true, batch: await withFlowFor(input.id, batch) };
-                },
-                /** 恢复取消的批（closed → 未关闭；成员原样还在批上）—— 只允许恢复「取消」的批（验收收口的不能恢复） */
-                restore: async ({ input }) => {
-                    const current = await store.batchOf(input.id, input.batch);
-                    if (current === undefined)
-                        throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
-                    if (current.status !== 'closed') {
-                        throw new Error(`批 ${current.id} 还没取消（只有取消的批可以恢复）`, {
-                            cause: { code: 'agent/batch-not-closed' },
-                        });
-                    }
-                    if (current.closedReason !== 'cancel') {
-                        // accept = 验收收口；null = 旧数据分不清，保守当已收口（迁移 144 会回填 accept）
-                        throw new Error(
-                            current.closedReason === 'accept'
-                                ? `批 ${current.id} 已经验收收口了，不能恢复（只有取消的批可以恢复）`
-                                : `批 ${current.id} 是旧的已收批（没有取消记录，按已收口处理），不能恢复`,
-                            { cause: { code: current.closedReason === 'accept' ? 'agent/batch-accepted' : 'agent/batch-close-unknown' } },
-                        );
-                    }
-                    const batch = await store.saveBatch({
-                        taskId: input.id,
-                        id: current.id,
-                        closedAt: null,
-                        closedReason: null,
-                    });
-                    return { ok: true, batch: await withFlowFor(input.id, batch) };
-                },
-                annotate: async ({ input }) => ({
-                    ok: true,
-                    batch: await withFlowFor(input.id, await store.annotateBatchNote(input.id, input.text, input.batch)),
-                }),
-                resolveNote: async ({ input }) => ({
-                    ok: true,
-                    batch: await withFlowFor(input.id, await store.resolveBatchNote(input.id, input.noteId, input.batch)),
-                }),
-                /** 人删掉一条修改要求（作废）：删掉后不再挡验收 */
-                removeNote: async ({ input }) => ({
-                    ok: true,
-                    batch: await withFlowFor(input.id, await store.removeBatchNote(input.id, input.noteId, input.batch)),
                 }),
             },
             links: {

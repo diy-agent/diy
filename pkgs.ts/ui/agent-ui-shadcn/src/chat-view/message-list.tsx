@@ -124,6 +124,7 @@ export function ThreadViewport({
     onStopBot,
     olderHint,
     emptyPrompt,
+    extra,
 }: {
     entries: readonly TimelineEntry[];
     chatId: string;
@@ -132,6 +133,8 @@ export function ThreadViewport({
     olderHint?: React.ReactNode;
     /** 空对话提示（可配；缺省 DEFAULT_EMPTY_PROMPT） */
     emptyPrompt?: React.ReactNode;
+    /** 批 15：注入到消息流里的附加条目（Work 事件卡等；在消息之后显示成一个 item） */
+    extra?: React.ReactNode;
 }) {
     const ports = useChatViewPorts();
     const scroller = useMessageScroller();
@@ -180,6 +183,11 @@ export function ThreadViewport({
                         onStopBot={onStopBot}
                         {...(olderHint === undefined ? {} : { olderHint })}
                     />
+                )}
+                {extra === undefined ? null : (
+                    <MessageScrollerItem key="__work_events__" messageId="__work_events__">
+                        <div data-work-events>{extra}</div>
+                    </MessageScrollerItem>
                 )}
             </MessageScrollerContent>
         </MessageScrollerViewport>
