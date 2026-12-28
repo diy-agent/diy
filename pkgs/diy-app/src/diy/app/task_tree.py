@@ -150,7 +150,7 @@ def _build_nodes_from_state(state_data: dict, tasks: dict[str, dict]) -> list[Ta
 def _find_parent_subject(
     spath: str, subject_nodes: dict[str, TaskNode]
 ) -> TaskNode | None:
-    """找最邻近的父 subject。例如 ~/git/diy/_diy → ~/git。"""
+    """找最邻近的父 subject。例如 ~/git/diy/sample → ~/git。"""
     parent_path = os.path.dirname(spath)
     while parent_path and parent_path != "/" and parent_path != spath:
         if parent_path in subject_nodes:
@@ -168,7 +168,7 @@ def _find_agents_md() -> str | None:
     local = os.path.join(os.getcwd(), "AGENTS.md")
     if os.path.isfile(local):
         return local
-    p = os.path.expanduser("~/git/diy/_diy-work/AGENTS.md")
+    p = os.path.expanduser("~/git/diy/sample-work/AGENTS.md")
     return p if os.path.isfile(p) else None
 
 

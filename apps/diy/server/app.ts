@@ -2123,7 +2123,7 @@ async function sendAsBot(input: {
  * 进程还在种示例数据（实测问过「还有 seed？」）。现在打点前缀是 `bootstrap.`，装配汇总那行
  * 也从 `seed=…` 变成 `bootstrap=…`。
  *
- * **不种任何示例容器**：以前这里写死 `proj:diy` / `proj:cops` / `task:t-001` 三个常量，
+ * **不种任何示例容器**：以前这里写死 `proj:diy` / `proj:notes` / `task:t-001` 三个常量，
  * 注释说「只在全新数据根里建」，实现却无条件把三个房间 `saveChat` 回去 —— 用户删掉的
  * 示例房间重启就复活。示例数据属于开发材料，住 `./sha.sh seed`（`scripts/seed-diy-sample.mts`），
  * 启动路径只认库。

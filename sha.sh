@@ -11,7 +11,7 @@ set -o pipefail  # default pipeline status==last command status, If set, status=
 
 ## 开启globstar模式，允许使用**匹配所有子目录,bash4特性，默认是关闭的
 shopt -s globstar
-## 开启后可用排除语法：_workspaces=(~ ~/git/chen56/!(applab)/ ~/git/botsay/*/ )
+## 开启后可用排除语法：_workspaces=(~ ~/git/!(ignored)/ ~/git/other/*/ )
 #
 # 只收**真正的 workspace**（有 package.json **且有 sha.sh**）：目录残留不该把整套命令拖死。
 # 实测 ##501 把 diy-dev 迁出主仓后，本地留下的 pkgs.ts/diy-dev/ 只剩 node_modules，
@@ -1231,7 +1231,7 @@ lab()     {
 # seed：把**示例容器**种进开发数据根（diy 的 lab）。
 #
 # 为什么它在这里而不在应用启动路径（2026-11-29 用户裁）：示例 / 测试数据进 core 代码的后果是
-# 「删不掉的房间」—— diy 的 seed() 曾无条件把 proj:diy / proj:cops / task:t-001 写回去。
+# 「删不掉的房间」—— diy 的 seed() 曾无条件把 proj:diy / proj:notes / task:t-001 写回去。
 # 示例只应该是**开发材料**：显式跑一条命令才出现。实现见 apps/diy/sha.sh::seed。
 seed() {
   local app_name="diy"
@@ -1352,7 +1352,7 @@ _sha_help_list() {
 # 表现为「每个都慢 3 倍」。
 #
 # 做法：`mkdir` 原子占位（macOS 没有 flock）+ 写 pid 判活体（Ctrl-C / kill -9 留下的残锁
-# 会被下一个自动清掉）+ 超时。锁放在用户级 $TMPDIR，**跨仓库共用**（diy / cops 同一台机器）。
+# 会被下一个自动清掉）+ 超时。锁放在用户级 $TMPDIR，**跨仓库共用**（同一台机器上的多个仓库）。
 # 绕过：`DIY_HEAVY_LOCK=0 ./sha.sh check`；等待上限：`DIY_HEAVY_LOCK_TIMEOUT=<秒>`（缺省 3600）。
 _HEAVY_LOCK_DIR="${TMPDIR:-/tmp}/diy-heavy.lock"
 _heavy_lock_acquire() {

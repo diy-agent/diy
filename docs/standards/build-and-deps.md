@@ -122,7 +122,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 `tsc` / `vitest` 静默读到另一份代码 —— 症状是「改了没反应」，根因却不在你改的文件里。
 
 **正例**：worktree 的 `node_modules/@diy-agent/bot → ../../pkgs.ts/agent/bot`（指向自己）。
-**反例**：`ln -s /Users/ccc/git/diy/diy/pkgs.ts/agent/bot node_modules/@diy-agent/bot`（指向主仓），或指向 `diy.worktrees/<别的标识>`。
+**反例**：`ln -s /Users/you/git/diy/diy/pkgs.ts/agent/bot node_modules/@diy-agent/bot`（指向主仓），或指向 `diy.worktrees/<别的标识>`。
 
 **怎么查**：`./sha.sh standards no-foreign-link`（`check all` 的护栏之一）。
 **怎么修**：在**本仓** `rm -rf node_modules && ./sha.sh sync` 重建，不要跨仓 `npm link`。

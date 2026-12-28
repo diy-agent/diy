@@ -75,15 +75,15 @@ describe('P0 回归', () => {
 
     it.skip('', async () => {
         const h = await makeChat({
-            reply: (bot) => (bot.id === BOT_A.id ? '我说完了 @cops 你接着' : '收到'),
+            reply: (bot) => (bot.id === BOT_A.id ? '我说完了 @notes 你接着' : '收到'),
         });
         await h.chat.say({ text: '你先说', author: HUMAN });
-        // A 的结论 @ 了 cops ⇒ cops 被唤醒并跑一轮
-        await waitFor(async () => h.runs.includes('cops'));
+        // A 的结论 @ 了 notes ⇒ notes 被唤醒并跑一轮
+        await waitFor(async () => h.runs.includes('notes'));
         await waitFor(async () => !h.chat.busy());
 
         const context = h.chat.contextOf(BOT_B.id) ?? [];
-        expect(countIn(context, '我说完了 @cops 你接着')).toBe(1);
+        expect(countIn(context, '我说完了 @notes 你接着')).toBe(1);
     });
 
     it('C. 换 bot 的模型后，已经建好的 session 用新模型跑下一轮', async () => {

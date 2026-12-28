@@ -3,7 +3,7 @@
 > 状态：候选
 
 - 日期：2026-12-18
-- 三方源码（`~/git-ref`，调研前已更新到最新）：
+- 三方源码（`<upstream>`，调研前已更新到最新）：
   - dsh `deepseek-harness` `9e7a095561`
   - opencode `67775eb2b7`
   - pi `2d0a8dbbc`

@@ -33,7 +33,7 @@ describe('parseGithubRemote', () => {
     });
 
     it('不是 GitHub 的仓库返回 undefined（不拼假链接）', () => {
-        expect(parseGithubRemote('[remote "origin"]\n\turl = /Users/ccc/repos/local.git\n')).toBeUndefined();
+        expect(parseGithubRemote('[remote "origin"]\n\turl = /Users/you/repos/local.git\n')).toBeUndefined();
     });
 });
 

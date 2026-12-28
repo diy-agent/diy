@@ -88,7 +88,7 @@ describe('project-id-uuid 迁移', () => {
             author: { id: 'bot-diy', name: 'diy', color: '#000', role: 'bot' },
             origin: { chatId: 'proj:diy', botId: 'bot-cops', name: 'cops' },
             data: {
-                text: '看 [diy](/project/diy) 与 /project/proj:diy；旧 id proj:diy 是历史；再点 /project/diy-research 不该改',
+                text: '看 [diy](/project/diy) 与 /project/proj:diy；旧 id proj:diy 是历史；再点 /project/diy-extra 不该改',
                 mentions: [
                     { kind: 'project', id: 'proj:diy', title: 'diy' },
                     { kind: 'task', id: 'task:t-001', number: 1, title: '任务树与多会话' },
@@ -132,7 +132,7 @@ describe('project-id-uuid 迁移', () => {
             .run('art-1', 'other-room', 'u1', 'link', 'http://127.0.0.1:1/project/proj:diy', 'x/project/diy', 'done', '', 1, '产物');
         store.db
             .prepare('INSERT INTO work_artifacts (id, chat_id, workitem_id, kind, url, label, status, source_message_id, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?)')
-            .run('art-2', 'other-room', 'u1', 'link', 'https://x/project/diy-research', 'diy-research', 'done', '', 1, '另一项目');
+            .run('art-2', 'other-room', 'u1', 'link', 'https://x/project/diy-extra', 'diy-extra', 'done', '', 1, '另一项目');
         // 同房同一端口：旧地址两种写法（/project/cops 与 /project/proj:cops）改写成同一个新 UUID 会撞
         // UNIQUE(chat_id, url) ⇒ 迁移应合并成一条（取并集字段）而不是报错。
         store.db
@@ -240,7 +240,7 @@ describe('project-id-uuid 迁移', () => {
         expect(chatJson.data.text).toContain(`/project/${diyId}`);
         // 裸 id 散文（历史原话）不动
         expect(chatJson.data.text).toContain('旧 id proj:diy 是历史');
-        expect(chatJson.data.text).toContain('/project/diy-research');
+        expect(chatJson.data.text).toContain('/project/diy-extra');
         // 结构化字段：origin.chatId / mentions 的项目引用换成新 id；任务 mention 不动
         expect(chatJson.origin.chatId).toBe(diyId);
         expect(chatJson.data.mentions[0]?.id).toBe(diyId);
@@ -248,8 +248,8 @@ describe('project-id-uuid 迁移', () => {
         expect(chatRow.search_text).toContain(`/project/${diyId}`);
         expect(chatRow.search_text).not.toContain('](/project/diy)');
         expect(chatRow.search_text).not.toContain('/project/proj:diy');
-        // 另一个项目的前缀链接（/project/diy-research）原样留着
-        expect(chatRow.search_text).toContain('/project/diy-research');
+        // 另一个项目的前缀链接（/project/diy-extra）原样留着
+        expect(chatRow.search_text).toContain('/project/diy-extra');
 
         const toolRow = store.db.prepare('SELECT item FROM chat_entries WHERE seq = ?').get(toolItem.seq) as {
             item: string;
@@ -270,7 +270,7 @@ describe('project-id-uuid 迁移', () => {
         expect(art1.url).toBe(`http://127.0.0.1:1/project/${diyId}`);
         expect(art1.label).toBe(`x/project/${diyId}`);
         const art2 = store.db.prepare("SELECT url FROM work_artifacts WHERE id = 'art-2'").get() as { url: string };
-        expect(art2.url).toBe('https://x/project/diy-research');
+        expect(art2.url).toBe('https://x/project/diy-extra');
         const mergedRows = store.db
             .prepare("SELECT id, url, workitem_id, title, source_entry_seq FROM work_artifacts WHERE chat_id = 'other-room' AND url LIKE '%/project/%' ORDER BY id")
             .all() as Array<{

@@ -17,13 +17,13 @@ vars:
       "plans/2026-12-22-doc-mounts.md": { size: 4567, desc: "" }
     ".diy/knowledge":                    # kb 也就是一个挂载目录（要挂就写进配置）
       "rule/rule.md": { size: 5678, desc: "通用硬约束" }
-    "../diy-research/docs":              # 任意目录（相对 / 绝对 / ~ 开头）
+    "../other-project/docs":              # 任意目录（相对 / 绝对 / ~ 开头）
       "index.md": { size: 120, desc: "" }
 ```
 
 规则：
 
-- 顶层 key = 挂载根 path（配置里写的原样，如 `docs` / `.diy/knowledge` / `../diy-research/docs` / `~/.diy2/knowledge`）
+- 顶层 key = 挂载根 path（配置里写的原样，如 `docs` / `.diy/knowledge` / `../other-project/docs` / `~/.diy2/knowledge`）
 - 值 = map：key = 相对挂载根的 posix 路径；value = `{ size: 字节数, desc }`
 - `desc`：**只取 frontmatter（yaml 头）的 `desc`**，没有就是 `""`；截 60 字
 - 只收 `.md`；跳过 `.` 开头的目录 / 文件；递归全量平铺（不折叠）
@@ -40,7 +40,7 @@ vars:
 mounts:
   - docs
   - .diy/knowledge
-  - ../diy-research/docs
+  - ../other-project/docs
   - ~/notes
 ```
 

@@ -27,9 +27,9 @@ export const SAMPLE_CHATS: readonly Chat[] = [
         botId: '',
     },
     {
-        id: 'proj:cops',
+        id: 'proj:notes',
         type: 'project',
-        data: { name: 'cops', dir: '~/git/cops' },
+        data: { name: 'notes', dir: '~/git/notes' },
         botId: '',
     },
     {

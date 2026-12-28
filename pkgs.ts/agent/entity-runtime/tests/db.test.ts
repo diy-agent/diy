@@ -452,13 +452,13 @@ describe('草稿', () => {
         const store = openTestStore(':memory:');
         const old = Date.now() - 8 * 24 * 60 * 60 * 1000;
         store.putDraft('dlg:create-task:proj:diy', 'desc', { text: '忘了关的对话框' });
-        store.putDraft('dlg:create-task:proj:cops', 'desc', { text: '刚写的' });
+        store.putDraft('dlg:create-task:proj:notes', 'desc', { text: '刚写的' });
         store.putDraft(chat.id, 'composer', { text: '房间草稿' });
         store.db.prepare("UPDATE chat_drafts SET updated_at = ? WHERE owner_id = 'dlg:create-task:proj:diy'").run(old);
 
         const removed = store.pruneDraftOwners('dlg:', Date.now() - 7 * 24 * 60 * 60 * 1000);
         expect(removed).toBe(1);
-        expect(store.draftOwnersByKind().input).toEqual(['dlg:create-task:proj:cops', chat.id]);
+        expect(store.draftOwnersByKind().input).toEqual(['dlg:create-task:proj:notes', chat.id]);
     });
 
     it('deleteChat 连带清掉挂在这个房间后面的对话框草稿', async () => {

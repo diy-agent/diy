@@ -2,7 +2,7 @@
 # scripts/check-git-state.sh —— 本机 git 状态的两条「可解释性」检查（##534）
 #
 # 起因：2026-11-22 main 分叉复盘。让事故真正成立的不是谁违规，而是一条**静默失效**：
-#   core.hooksPath = /Users/ccc/git/diy/.git/hooks（该目录不存在，~/git/diy 根本不是 git 仓），
+#   core.hooksPath = /Users/you/git/diy/.git/hooks（该目录不存在，~/git/diy 根本不是 git 仓），
 #   而 git 对坏 hooksPath **静默不回退** —— 于是全部 worktree 的所有钩子（连 Qoder 的
 #   post-commit）实际都不触发。想加的 merge 拦截在那种状态下等于没装，且没人会发现。
 # 所以把两件事变成 check 的一部分：

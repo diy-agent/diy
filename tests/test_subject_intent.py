@@ -17,7 +17,7 @@ def test_intent_subject_add_and_list(sh: ShellTest, fake_home: Path):
     (fake_home / "git" / ".git").touch()
     (fake_home / "git" / "diy").mkdir()
     (fake_home / "git" / "diy" / ".git").touch()
-    (fake_home / "git" / "diy" / "_diy").mkdir()
+    (fake_home / "git" / "diy" / "sample").mkdir()
 
     sh.assert_session("""
         $ dai subject add ~/git --desc "根目录"
@@ -32,10 +32,10 @@ def test_intent_subject_add_and_list(sh: ShellTest, fake_home: Path):
           path: ~/git/diy
           description: diy 生态根
 
-        $ dai subject add ~/git/diy/_diy --desc "核心工具"
+        $ dai subject add ~/git/diy/sample --desc "核心工具"
         status: success
         data:
-          path: ~/git/diy/_diy
+          path: ~/git/diy/sample
           description: 核心工具
 
         $ dai subject list
@@ -45,7 +45,7 @@ def test_intent_subject_add_and_list(sh: ShellTest, fake_home: Path):
         ~/git/diy:
           description: diy 生态根
           is_git: true
-        ~/git/diy/_diy:
+        ~/git/diy/sample:
           description: 核心工具
           is_git: false
 
@@ -58,7 +58,7 @@ def test_intent_subject_add_and_list(sh: ShellTest, fake_home: Path):
               description: diy 生态根
               is_git: true
               children:
-                ~/git/diy/_diy:
+                ~/git/diy/sample:
                   description: 核心工具
                   is_git: false
     """)

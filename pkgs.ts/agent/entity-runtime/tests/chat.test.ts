@@ -67,9 +67,9 @@ describe('BotRuntime', () => {
 
     it.skip('', async () => {
         const h = await makeChat();
-        await h.chat.say({ text: '@cops 看下这个设计', author: HUMAN });
+        await h.chat.say({ text: '@notes 看下这个设计', author: HUMAN });
 
-        expect(h.runs).toEqual(['cops']);
+        expect(h.runs).toEqual(['notes']);
         expect((await h.chat.deliveries()).map((d) => d.botId)).toEqual([BOT_B.id]);
     });
 
@@ -77,7 +77,7 @@ describe('BotRuntime', () => {
         const h = await makeChat();
         await h.chat.say({ text: '@all 都说说', author: HUMAN });
 
-        expect(h.runs.sort()).toEqual(['cops', 'diy']);
+        expect(h.runs.sort()).toEqual(['notes', 'diy']);
         expect((await h.chat.deliveries())).toHaveLength(2);
     });
 
@@ -172,7 +172,7 @@ describe('BotRuntime', () => {
         const h = await makeChat();
         await h.chat.say({ text: '没有 at 的一段话', author: HUMAN, recipients: [BOT_A.id, BOT_B.id] });
 
-        expect(h.runs.sort()).toEqual(['cops', 'diy']);
+        expect(h.runs.sort()).toEqual(['notes', 'diy']);
     });
 
     it('重启：公共日志、会话上下文都能恢复', async () => {
@@ -398,7 +398,7 @@ describe('BotRuntime', () => {
 
         release!();
         await waitFor(async () => started.length === 2);
-        expect(started).toEqual(['diy', 'cops']);
+        expect(started).toEqual(['diy', 'notes']);
     });
 
     it('running 事件：谁在说话由房间广播，结束时清空', async () => {
@@ -974,7 +974,7 @@ describe('中断的轮次', () => {
 describe('事件信封（产生侧）', () => {
     it.skip('', async () => {
         const h = await makeChat();
-        await h.chat.say({ text: '@cops 看下这个', author: HUMAN });
+        await h.chat.say({ text: '@notes 看下这个', author: HUMAN });
 
         const item = h.items().find((entry) => entry.type === 'chat');
         expect(item?.source).toEqual({ kind: 'human', id: HUMAN.id, label: HUMAN.name, via: 'ui' });
@@ -1057,7 +1057,7 @@ describe('每个成员各开各的轮（2026-12-05 工作流卡死的根因）',
         // 注意：不带 recipients 时 `route()` 只选 owner（第一个成员），所以这里必须显式点名
         const h = await makeChat();
         await h.chat.say({ text: '一起看', author: HUMAN, recipients: [BOT_A.id, BOT_B.id] });
-        expect(new Set(h.runs)).toEqual(new Set(['diy', 'cops']));
+        expect(new Set(h.runs)).toEqual(new Set(['diy', 'notes']));
     });
 });
 

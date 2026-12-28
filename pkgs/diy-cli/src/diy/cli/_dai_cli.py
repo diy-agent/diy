@@ -243,7 +243,7 @@ def _enrich(subjects: dict[str, dict]) -> dict[str, dict]:
 
 @subject_app.command(name="add")
 def subject_add(
-    path: Annotated[str, Parameter(help="subject 路径（如 ~/git/diy/_diy）")],
+    path: Annotated[str, Parameter(help="subject 路径（如 ~/git/diy/sample）")],
     desc: Annotated[str | None, Parameter(name="--desc", help="描述")] = None,
     json_output: Annotated[
         bool, Parameter(name=["--json"], help="JSON 格式输出")
@@ -251,7 +251,7 @@ def subject_add(
 ):
     """注册 subject。自动检测是否为 git 仓库。
 
-    范例: diy subject add ~/git/diy/_diy
+    范例: diy subject add ~/git/diy/sample
     注意: 路径必须是 git 仓库目录。
     """
     from diy.core.middleware import cli_call
@@ -548,8 +548,8 @@ def task_create(
         uri: local/task/42
 
     范例:
-      $ diy task create --title "重构 CLI" --subject ~/git/diy/_diy
-      $ diy task create --title "子任务" --subject ~/git/diy/_diy --parent local/task/1
+      $ diy task create --title "重构 CLI" --subject ~/git/diy/sample
+      $ diy task create --title "子任务" --subject ~/git/diy/sample --parent local/task/1
 
     注意: subject 必须已通过 diy subject add 注册。
     """
@@ -591,7 +591,7 @@ def task_link(
     创建后需 diy task sync <uri> 拉取 title/body/state。
 
     范例:
-      $ diy task link --title "bug 修复" --source-uri github.com/org/repo/issues/42 --subject ~/git/diy/_diy
+      $ diy task link --title "bug 修复" --source-uri github.com/org/repo/issues/42 --subject ~/git/diy/sample
 
     注意: 首次 link 后 body 为空，必须 sync 拉取。
     """

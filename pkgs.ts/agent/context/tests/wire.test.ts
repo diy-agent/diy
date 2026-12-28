@@ -88,11 +88,11 @@ describe('YAML key 的安全判据：中文 / 非合法 plain key 加单引号�
     });
 
     it('保留字 / 数字形 key 也加引号；普通 ASCII key（含路径）保持不加引号', () => {
-        const text = toYaml({ obj: { true: 'a', '123': 'b', '/Users/ccc/AGENTS.md': 'c', agent_md_chain: 'd' } }, 0);
+        const text = toYaml({ obj: { true: 'a', '123': 'b', '/Users/you/AGENTS.md': 'c', agent_md_chain: 'd' } }, 0);
         expect(text).toBe(
             // JS 对象把整数形 key 排最前（'123' 在 'true' 前）
-            ["obj:", "  '123': b", "  'true': a", "  /Users/ccc/AGENTS.md: c", "  agent_md_chain: d"].join('\n'),
+            ["obj:", "  '123': b", "  'true': a", "  /Users/you/AGENTS.md: c", "  agent_md_chain: d"].join('\n'),
         );
-        expect(load(text)).toEqual({ obj: { true: 'a', '123': 'b', '/Users/ccc/AGENTS.md': 'c', agent_md_chain: 'd' } });
+        expect(load(text)).toEqual({ obj: { true: 'a', '123': 'b', '/Users/you/AGENTS.md': 'c', agent_md_chain: 'd' } });
     });
 });

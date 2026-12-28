@@ -31,14 +31,14 @@
 |---|---|---|
 | 谁建 | 人：右键目录 → 对话；点股票 → 对话 | bot 自己按需创建 |
 | 人对面 | 是（人管理） | 否（人不管，不进人的管理界面） |
-| home | 有：`diy_home/bot/spaces/<id>`（目录）/ `diyq_home/quant/stocks/<id>`（股票） | 可选 |
+| home | 有：`diy_home/bot/spaces/<id>`（目录）/ `stock_home/market/stocks/<id>`（股票） | 可选 |
 | 寿命 | 长期 | 默认短命（一个 session / 一个子任务）；个别长期没完的 = worker |
 | 其他 | entityKind + ref；命名 `<app>/<domain>/<entity>` | 先单级（worker 不再拉 worker） |
 
 - 两者是同一个 Bot 实体：`origin`（entity | worker）+ `parentBotId` 派生 type 语义；长命 worker 不升格 entity。
 - 每个 bot 都有：identity（身份）+ capabilities + model（行为 = 这三样，可定制）+ 记忆。
 - 记忆归 entity（bot 是代言壳，可重建）。
-- 命名：`<app>/<domain>/<entity>` —— 如 `diyq/quant/600519`；`diyq_home` 是 diyq 这个 app 自己的 home。
+- 命名：`<app>/<domain>/<entity>` —— 如 `stock/market/600519`；`stock_home` 是这个 app 自己的 home。
 - entity 失效（目录删 / 退市）→ bot 不删只归档（home 只读）。
 
 ## 3. Work（= 需求 / 共享白板）

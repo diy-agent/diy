@@ -107,13 +107,13 @@ describe('2026-12-22 批 31 修改要求：面包屑上层 + # 不再收任务',
 describe('projectMentionCandidatesOf / entityMentionCandidatesOf', () => {
     it('项目候选收全部 project 容器，name = 项目名，按名字排', () => {
         const chats = [
-            task({ id: 'proj:cops', type: 'project', title: 'cops' }),
+            task({ id: 'proj:notes', type: 'project', title: 'notes' }),
             task({ id: 'proj:diy', type: 'project', title: 'diy' }),
             task({ id: 'task:7', number: 7, title: '任务' }),
         ];
         expect(projectMentionCandidatesOf(chats)).toEqual([
-            { id: 'proj:cops', name: 'cops', isOwner: false, kind: 'project', title: 'cops' },
             { id: 'proj:diy', name: 'diy', isOwner: false, kind: 'project', title: 'diy' },
+            { id: 'proj:notes', name: 'notes', isOwner: false, kind: 'project', title: 'notes' },
         ]);
     });
 
@@ -121,7 +121,7 @@ describe('projectMentionCandidatesOf / entityMentionCandidatesOf', () => {
         const chats = [
             task({ id: 'task:7', number: 7, title: '任务', status: 'open' }),
             task({ id: 'proj:diy', type: 'project', title: 'diy' }),
-            task({ id: 'proj:cops', type: 'project', title: 'cops' }),
+            task({ id: 'proj:notes', type: 'project', title: 'notes' }),
             task({ id: 'global:assistant', type: 'global', title: '全局助手' }),
         ];
         expect(globalMentionCandidatesOf(chats)).toEqual([
@@ -129,8 +129,8 @@ describe('projectMentionCandidatesOf / entityMentionCandidatesOf', () => {
         ]);
         expect(entityMentionCandidatesOf(chats).map((c) => `${c.kind}:${c.id}`)).toEqual([
             'task:task:7',
-            'project:proj:cops',
             'project:proj:diy',
+            'project:proj:notes',
             'global:global:assistant',
         ]);
     });
@@ -160,7 +160,7 @@ describe('u97：同名项目用目录区分 @ 歧义', () => {
     const chats = [
         { id: 'proj:a', type: 'project', name: 'diy', dir: '~/git/diy/diy', botId: 'bot' },
         { id: 'proj:b', type: 'project', name: 'diy', dir: '~/git/diy/diy-v2', botId: 'bot' },
-        { id: 'proj:c', type: 'project', name: 'cops', dir: '~/git/cops', botId: 'bot' },
+        { id: 'proj:c', type: 'project', name: 'notes', dir: '~/git/notes', botId: 'bot' },
         { id: 'task:a1', type: 'task', projectId: 'proj:a', number: 1, title: '甲', status: 'open', botId: 'bot' },
         { id: 'task:b2', type: 'task', projectId: 'proj:b', number: 2, title: '乙', status: 'open', botId: 'bot' },
         { id: 'task:c3', type: 'task', projectId: 'proj:c', number: 3, title: '丙', status: 'open', botId: 'bot' },
@@ -177,6 +177,6 @@ describe('u97：同名项目用目录区分 @ 歧义', () => {
         const got = taskMentionCandidatesOf(chats);
         expect(got.find((c) => c.id === 'task:a1')?.parent).toBe('diy（~/git/diy/diy）');
         expect(got.find((c) => c.id === 'task:b2')?.parent).toBe('diy（~/git/diy/diy-v2）');
-        expect(got.find((c) => c.id === 'task:c3')?.parent).toBe('cops');
+        expect(got.find((c) => c.id === 'task:c3')?.parent).toBe('notes');
     });
 });

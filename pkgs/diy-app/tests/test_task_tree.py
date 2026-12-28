@@ -88,7 +88,7 @@ _JSON_BLOCK = """<!-- diy:tree:begin -->
 def test_parse_json_block():
     nodes = parse_agents_md_tree(None)  # uses real AGENTS.md
     # 如果真实文件存在，至少能解析到东西
-    agents_path = os.path.expanduser("~/git/diy/_diy-work/AGENTS.md")
+    agents_path = os.path.expanduser("~/git/diy/sample-work/AGENTS.md")
     if os.path.isfile(agents_path):
         assert len(nodes) > 0
 
@@ -118,13 +118,13 @@ def test_merge_state_data():
     ]
     state = {
         "tasks": {
-            "local/task/58": {"title": "Epic: dev", "state": "active", "subject": "~/git/diy/_diy"},
+            "local/task/58": {"title": "Epic: dev", "state": "active", "subject": "~/git/diy/sample"},
         }
     }
     merged = merge_state_data(nodes, state)
     assert merged[0].title == "Epic: dev"
     assert merged[0].state == "active"
-    assert merged[0].subject_path == "~/git/diy/_diy"
+    assert merged[0].subject_path == "~/git/diy/sample"
 
 
 def test_merge_adds_new_tasks():

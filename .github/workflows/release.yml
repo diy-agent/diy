@@ -10,7 +10,7 @@ name: release
 #   build   （mac + win） sync-deps → build prod → `electron-builder --<platform> --publish always`
 #                     （publish 走 GitHub：找到 draft release → 上传安装包 + latest*.yml + .blockmap）
 #   publish（ubuntu） 草稿转正 → 这一刻起 GitHub「latest release」才指向新版
-#   r2      （ubuntu） 把本版 mac/win 资产同步到 R2 → https://dl.whonb.com/releases/<tag>/
+#   r2      （ubuntu） 把本版 mac/win 资产同步到 R2 → <下载域名>/releases/<tag>/
 #
 # 产物（只发 macOS / Windows —— 2026-12-27 定：Linux 暂不发布）：
 #   mac   diy-<ver>-arm64/ x64 → dmg（首次安装）+ zip（Squirrel.Mac 自动更新；**需要签名才能自更新**）
@@ -18,7 +18,7 @@ name: release
 #   元数据 latest.yml / latest-mac.yml + *.blockmap
 #
 # 手动验证判据：`gh release view diy-v<ver>` 资产齐全；
-# `curl -L https://dl.whonb.com/releases/diy-v<ver>/latest.yml` 能拿到 version；
+# `curl -L <下载域名>/releases/diy-v<ver>/latest.yml` 能拿到 version；
 # 装好的客户端「检查更新」能读到新版本。
 on:
   push:
@@ -142,9 +142,9 @@ jobs:
           gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json tagName,isDraft,assets \
             --jq '{tag: .tagName, draft: .isDraft, assets: [.assets[].name]}'
 
-  # 同步到 R2（dl.whonb.com）：只搬 macOS / Windows 资产 + 更新元数据。
-  # 需要仓 secret：R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY（Cloudflare Dashboard →
-  # R2 → Manage R2 API Tokens → 对 whonb-releases 桶有 Object Read & Write 的 token）。
+  # 同步到 R2：只搬 macOS / Windows 资产 + 更新元数据。
+  # 需要仓 secret：R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_ENDPOINT / R2_BUCKET
+  # （具体端点、桶名与下载域名见私有运维文档，不在本仓）。
   r2:
     needs: publish
     runs-on: ubuntu-latest
@@ -165,18 +165,19 @@ jobs:
             --pattern 'latest.yml' --pattern 'latest-mac.yml'
           ls -l
 
-      - name: 上传 R2（dl.whonb.com/releases/<tag>/）
+      - name: 上传 R2（<下载域名>/releases/<tag>/）
         shell: bash
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: https://00373f797f640d1af808a72d7de33362.r2.cloudflarestorage.com
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
           cd dl
-          dest="s3://whonb-releases/releases/${tag}/"
+          dest="s3://${R2_BUCKET}/releases/${tag}/"
           # 版本化资产不可变 → 长缓存
           aws s3 cp . "${dest}" --recursive --endpoint-url "${R2_ENDPOINT}" \
             --cache-control 'public, max-age=31536000, immutable'

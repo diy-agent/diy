@@ -105,4 +105,4 @@ updated: 2026-12-23
 
 ## pkg-ecosystem
 
-邻仓（`~/git/diy/`）：`cloud/`（diy-cloud）· `dev/`（dev 工具链）· `diy-research/` · `quant/` · `diyq/` · `_dev-testbed/`；总览见 `~/git/AGENTS.md` / `~/git/diy/AGENTS.md`。
+同工作区的其他仓库按需在外部管理，不在本仓文档里列举。

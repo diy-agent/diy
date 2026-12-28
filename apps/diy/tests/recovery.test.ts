@@ -211,7 +211,7 @@ describe('启动恢复清单', () => {
         });
         // 只报「真的激活了的」那一个
         expect(result.chats).toEqual(['proj:diy']);
-        // 不存在 / 没选的房间不报（proj:cops 也有 stale working，但恢复不了）
+        // 不存在 / 没选的房间不报（proj:notes 也有 stale working，但恢复不了）
         expect(result.chats).not.toContain('task:t-001');
     });
 });

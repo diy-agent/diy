@@ -3,7 +3,7 @@
 // 用户 2026-12-09：
 //   「可以做成 dsh 类似的 Chat/Trajectory 2 个 view，我们可以叫 trace，
 //     然后用技术监控的形式表现会话，更贴近实际运行机制」
-//   参考 `~/git-ref/deepseek-harness/packages/client/ui-trajectory/`。
+//   参考 `<upstream>/deepseek-harness/packages/client/ui-trajectory/`。
 //
 // 与 dsh 的关系（照它学的那几点，不是照抄）：
 //   · **一行 = 一个可读步骤**，不是一条原始 span。dsh 的 `TrajectoryCellKind` 是
@@ -365,7 +365,7 @@ function toolArgsOf(attrs: Record<string, unknown>): unknown {
 /**
  * 工具行的 cwd：执行目录。
  *
- * 家目录缩写成 `~`（一行里 `/Users/ccc/...` 占掉半个屏），其余原样 —— 短的能一眼认，
+ * 家目录缩写成 `~`（一行里 `/Users/you/...` 占掉半个屏），其余原样 —— 短的能一眼认，
  * 长的交给 CSS 截断（行上不自己砍字，否则复制出来是错的）。
  */
 function cwdOf(args: unknown): string | undefined {

@@ -26,8 +26,8 @@ import { installAppLog } from '../src/log';
 import { ABS_PLACEHOLDER, redactText, redactingSpanExporter } from '../src/redact';
 import { installTracing } from '@diy-agent/diy-observability';
 
-const ABS_HOME = '/Users/ccc/.diy';
-const ABS_FILE = '/Users/ccc/git/diy/diy/pkgs.ts/core/log/src/file-span-exporter.ts';
+const ABS_HOME = '/Users/you/.diy';
+const ABS_FILE = '/Users/you/git/diy/diy/pkgs.ts/core/log/src/file-span-exporter.ts';
 
 /** 起一个 OTLP 收端，把所有 body 收进来（JSON 编码） */
 async function collector(): Promise<{ url: string; bodies: string[]; close: () => Promise<void> }> {
@@ -109,7 +109,7 @@ describe('trace 出口：绝对路径不出本机', () => {
 
         const wire = sink.bodies.join('\n');
         // R1：resource 里的绝对路径
-        expect(wire).not.toContain('/Users/ccc');
+        expect(wire).not.toContain('/Users/you');
         // 削的是目录前缀，末段留着才分辨得出是哪个数据根 / 哪个文件
         expect(wire).toContain(`<abs>/${home.split('/').at(-1) ?? ''}`);
         // R3：栈还在、行号还在，只是没有机器布局
@@ -169,7 +169,7 @@ describe('log 出口：绝对路径不出本机', () => {
             await sink.close();
 
             const wire = sink.bodies.join('\n');
-            expect(wire).not.toContain('/Users/ccc');
+            expect(wire).not.toContain('/Users/you');
             expect(wire).toContain('file-span-exporter.ts');
         } finally {
             rmSync(home, { recursive: true, force: true });

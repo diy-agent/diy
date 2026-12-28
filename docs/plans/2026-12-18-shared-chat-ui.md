@@ -121,7 +121,7 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
 ### u57 · 两条修复后的实测
 
 - 修：`agent-adapter` 的 subscribe 过滤 `item.type==='chat' && author.role==='human'`（runtime 自己会造 `u-<runId>`）；`createBotRuntimeAgentStore({resolve})` → `load` = `actor.items()` 映射、`append` no-op；diy `createAgentService` 传上它。
-- lab 58454 重测：`/project/diy?surface=shared&client=http` → 历史 3 条目（旧消息 + 过程组 + 回复）直接出现；再发 `pwd` → 只有 **1** 个「pwd」用户条目、回复 `/Users/ccc/git/diy/diy`、console 0 error。
+- lab 58454 重测：`/project/diy?surface=shared&client=http` → 历史 3 条目（旧消息 + 过程组 + 回复）直接出现；再发 `pwd` → 只有 **1** 个「pwd」用户条目、回复 `/Users/you/git/diy/diy`、console 0 error。
 - 又一条域差异（待补）：diy 的 **结论项** `c-<turnId>-<botId>`（`publishConclusion` 的 chat item、无 author）与最后一条 `msg-*#1` 文本相同 → 共享 turns 分组下把两处都画出来（回复文字重复）；diy 默认面怎么处理它待对照（可能跳过无 author 的 chat 或按 conclusion 行渲染）。
 
 ## u58 · 继续分离公共组件（未验收不合 main）

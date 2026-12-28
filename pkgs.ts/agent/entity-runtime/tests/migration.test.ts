@@ -382,7 +382,7 @@ describe('064 的 room_members 改写（2026-12-09，#34 报的缺口）', () =>
      * 没改 room_members**。于是老库里 `room_members.bot_id = bot_profiles.id`，064 一删
      * 模板表就悬空 → `orphan-room-members-bot`（error 级）→ 迁移 worker 回滚，库进不去。
      *
-     * 实测样本（#34 的 lab 库）：3 条悬空 —— `proj:diy` / `proj:cops` / `task:t-001`。
+     * 实测样本（#34 的 lab 库）：3 条悬空 —— `proj:diy` / `proj:notes` / `task:t-001`。
      * 生产没踩到只是「成员早被运行时重写过」的巧合。
      */
     function seedLegacy(): {

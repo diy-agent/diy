@@ -3,7 +3,7 @@
 > 状态：草稿（调研 / 决策记录，结论随批 15 实现再验）
 
 调研对象：ChatGPT 建议里点名 / 我们页面上寻址会用到的几个库（@page-agent/page-controller 1.12.4、
-dom-accessibility-api、aria-query、@medv/finder），以及 `/Users/ccc/git-ref/astryx`（HEAD 7245e6a6）
+dom-accessibility-api、aria-query、@medv/finder），以及 `astryx` 仓库（HEAD 7245e6a6）
 里与 agent 相关的适配。**只读了源码 / README / 类型，没有改代码。**
 
 ## 一句话结论

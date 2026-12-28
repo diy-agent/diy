@@ -45,7 +45,7 @@
 
 ## 实测（lab 上跑 prod 数据副本，2026-12-18）
 
-- **实验环境**：prod `~/.diy2/diy.db` 用 `VACUUM INTO` 拷到 `run/diy/lab/diy.db`（657 MB），
+- **实验环境**：prod `~/.diy2/diy.db` 用 `VACUUM INTO` 拷到 `run/diy/lab/diy.db`，
   lab 实例（本 PR 源码，`./sha.sh lab --app diy -p 0`，端口 54015）。
 - **对象**：今天创建的任务 #134「会话上下文增强」（`01a28790-9416-72f5-b170-02456797cd49`），
   压缩前 400 条 / 597,377 字符 / 178,682 tokens（估算）、6 轮，模型 `gh@commandcode/deepseek/deepseek-v4.1-flash`（峰价 2×）。

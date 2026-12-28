@@ -186,18 +186,18 @@ Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（changesets 管）�
     `quitAndInstall()` → app-shell 的 before-quit 优雅停 server 子进程（SIGTERM→SIGKILL）→ 重启新版。
   · 页面侧经 preload（`src/preload.ts`，产物 `build/prod/main/preload.cjs`）的 `window.diyUpdater`
     调 `status/check/download/install/onStatus`（IPC 通道 `diy:updater:*`）；浏览器直开 `diy web` 时没有该对象，页面要先判存在。
-- **发版链路（GitHub Releases → dl.whonb.com R2 → whonb.com 下载页；`.github/workflows/release.yml`）**：
+- **发版链路（GitHub Releases → 对象存储（R2）→ 官网下载页；`.github/workflows/release.yml`；桶名 / 端点 / 域名见私有运维文档，不在本仓）**：
   1. 合并 changesets 的 Version Packages PR（`pkgs.ts/app/diy` 升到新版本；`@diy-agent/app-diy` 与它版本线 linked）；
   2. 在该 main 上打 tag 并推：`git tag diy-v<ver> && git push origin diy-v<ver>`（tag 必须等于 package.json version，prepare 会校验）；
   3. workflow 四段全绿：`prepare`（校验 + `gh release create --draft`）→ `build`（macos-latest / windows-latest：`sha.sh sync-deps` →
      `sha.sh build prod` → `pkgs.ts/app/diy/sha.sh dist --<platform> --publish always`）→ `publish`（草稿转正，此时 latest release 才指向新版）→
-     `r2`（下载本版 mac/win 资产 + `latest*.yml` → 上传 R2 桶 `whonb-releases` 的 `releases/<tag>/` → `https://dl.whonb.com/releases/<tag>/`；
-     仓 secret `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`；二进制长缓存，`latest*.yml` 短缓存 + `text/yaml`）。
-  4. 更新 whonb.com 官网下载页的版本号 / 资产链接 / 大小与首页版本号 → PR 合并 main → Workers Builds 自动部署。
+     `r2`（下载本版 mac/win 资产 + `latest*.yml` → 上传 R2 桶的 `releases/<tag>/` → `<下载域名>/releases/<tag>/`；
+     仓 secret `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENDPOINT` / `R2_BUCKET`；二进制长缓存，`latest*.yml` 短缓存 + `text/yaml`）。
+  4. 更新官网下载页的版本号 / 资产链接 / 大小与首页版本号 → PR 合并 main → 自动部署。
   5. 产物：mac `dmg` / `zip` ×2 + win `exe` + 对应 `*.blockmap` + `latest.yml` / `latest-mac.yml`（**没有 linux 产物**）。
 - **验证判据**：
   · `gh release view diy-v<ver> --json isDraft,assets` —— `isDraft=false` 且资产齐（mac dmg/zip ×2、win exe、对应 blockmap、latest.yml + latest-mac.yml）；
-  · `curl -sI https://dl.whonb.com/releases/diy-v<ver>/latest.yml` → 200（或 `curl -L` 拿到 `version: <ver>`）；
+  · `curl -sI <下载域名>/releases/diy-v<ver>/latest.yml` → 200（或 `curl -L` 拿到 `version: <ver>`）；
   · 官网下载页版本号 / 链接已更新到 `<ver>`；
   · 已装客户端「检查更新」→ 下载 → 更新并重启 → 新版起来且正在跑的轮不被切断（mac 需签名才能自更新；
     未签名时 mac 手动下 dmg/zip 覆盖，win NSIS 不签名可自更新）。
@@ -206,7 +206,7 @@ Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（changesets 管）�
   客户端不做降级（electron-updater 只升不降），要退回得手动装旧包；R2 上旧对象按 `releases/<tag>/` 不可变路径保留。
 - **限制**：macOS 自更新要求 app 已签名（Developer ID + 公证）—— 未签名时 mac 只能手动下 dmg/zip 覆盖，
   **win 不签名即可自更新**；Windows 未签名会出 SmartScreen 提示；客户端自更新仍读 GitHub Releases 的 `latest*.yml`
-  （`publish: github`），R2 / dl.whonb.com 是官网下载页的源（也是后续可换的国内源）。
+  （`publish: github`），R2 / 下载域名是官网下载页的源（也是后续可换的国内源）。
 - **Cloudflare / R2 / DNS / Workers 运维**（凭据位置、`cf` / `wrangler` 命令、R2 补传、常见坑）：见本机私有运维文档（不在本仓）。
 
 ## 内容更新（壳 / 内容分层，2026-12-27）

@@ -19,7 +19,7 @@ describe('artifactHref', () => {
     });
 
     it('file:// 点不开 —— 返回 null 而不是假装链接', () => {
-        expect(artifactHref('file:///Users/ccc/git/diy/diy/docs/plans/x.md')).toBeNull();
+        expect(artifactHref('file:///Users/you/git/diy/diy/docs/plans/x.md')).toBeNull();
         expect(artifactHref('')).toBeNull();
     });
 });

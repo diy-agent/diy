@@ -5,7 +5,7 @@
 // 不依赖 React / apps / diy 域（task/unit/artifact…）；wire 类型在 @diy-agent/agent-protocol。
 //
 // store 三件（AgentStore / createMemoryStore / createFileStore）已搬到 @diy-agent/agent-store；
-// 这里原样 re-export，quant 与 agent-demo 的 import 不用改。
+// 这里原样 re-export，其它消费方与 agent-demo 的 import 不用改。
 
 export * from './types';
 export * from './compact';
@@ -20,7 +20,7 @@ export * from './handler';
 export * from './node-handler';
 export * from './safe-agent';
 
-// 算价器 / provider 策略表：宿主（diy / quant / dev）构造 agent 时显式建好注入 ——
+// 算价器 / provider 策略表：宿主（diy / 其他消费方 / dev）构造 agent 时显式建好注入 ——
 // 不再有模块级全局表 + 默认参数兜底（2026-12-21 用户裁）。
 export { ModelPricing, builtinModelPricing } from '@diy-agent/llm-provider/cost';
 export { ProviderStrategies, builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';

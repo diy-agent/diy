@@ -98,12 +98,12 @@
 ## 3. C 档：绝对路径（永不出本机）
 
 **判据**：外部 OTLP 收端收到的字节里**不出现真机路径**（`apps/diy/tests/redact.test.ts` 起本地
-收端实测，断言 `not.toContain('/Users/ccc')`）。
+收端实测，断言 `not.toContain('/Users/you')`）。
 
 **怎么做的**：`pkgs.ts/app/diy-runtime/src/redact.ts` 包一层 exporter，削成 `<abs>/<最后一段>`：
 
-- `/Users/ccc/.diy` → `<abs>/.diy`（末段留着才分辨得出是哪个数据根）
-- `/Users/ccc/git/diy/pkgs.ts/core/log/src/file-span-exporter.ts` → `<abs>/file-span-exporter.ts`
+- `/Users/you/.diy` → `<abs>/.diy`（末段留着才分辨得出是哪个数据根）
+- `/Users/you/git/diy/pkgs.ts/core/log/src/file-span-exporter.ts` → `<abs>/file-span-exporter.ts`
 - 栈里的 `at fn (/Users/…/x.ts:42:7)` → `at fn (<abs>/x.ts:42:7)`（**行号照旧可读**）
 
 **为什么是 exporter 而不是埋点**：埋点分散在 entity-runtime / session / agent，每处记得削 =

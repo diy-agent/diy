@@ -11,7 +11,7 @@
 #
 # 搬家清单（整目录，同盘 rename 瞬时）：
 #   ~/.diy/diy2            → ~/.diy2                 （diy2.db / tasks / rooms / log / toolout / 配置）
-#   ~/.diy/knowledge       → ~/.diy2/knowledge        （设备级知识库，真源仍 symlink 到 cops）
+#   ~/.diy/knowledge       → ~/.diy2/knowledge        （设备级知识库，真源仍 symlink 到设备配置仓）
 #   并在旧位置留 `~/.diy/knowledge -> ~/.diy2/knowledge` 兼容旧读者（diy1 / 旧文档 / 旧脚本）
 #
 # 可重跑：已迁过的步骤自动跳过；有冲突（目标已存在且不是同一次迁移）就停下报错，不猜。
@@ -119,7 +119,7 @@ if [ "$SKIP_MOVE" = "0" ]; then
             note "$NEW_KB 已存在 —— 不覆盖，保留原来的"
         else
             run mv "$OLD_KB" "$NEW_KB"
-            note "$OLD_KB → ${NEW_KB}（真源仍是它 symlink 指向的 cops 仓）"
+            note "$OLD_KB → ${NEW_KB}（真源仍是它 symlink 指向的设备配置仓）"
         fi
         if [ ! -e "$OLD_KB" ] && [ ! -L "$OLD_KB" ]; then
             run ln -s "$NEW_KB" "$OLD_KB"

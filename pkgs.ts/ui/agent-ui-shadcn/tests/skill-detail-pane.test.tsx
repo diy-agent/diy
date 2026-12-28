@@ -15,13 +15,13 @@ describe('SkillDetailPane', () => {
                     name: 'diy-spike',
                     desc,
                     source: 'global',
-                    path: '/Users/ccc/.agents/skills/diy-spike/SKILL.md',
+                    path: '/Users/you/.agents/skills/diy-spike/SKILL.md',
                 }}
             />,
         );
         expect(html).toContain('/skill:diy-spike');
         expect(html).toContain('global');
-        expect(html).toContain('/Users/ccc/.agents/skills/diy-spike/SKILL.md');
+        expect(html).toContain('/Users/you/.agents/skills/diy-spike/SKILL.md');
         expect(html).toContain(desc);
         expect(html).toContain('Enter / Tab 插入');
     });

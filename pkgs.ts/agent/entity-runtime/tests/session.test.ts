@@ -40,7 +40,7 @@ beforeAll(() => {
 afterAll(() => modelHome.restore());
 
 const BOT_A: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
-const BOT_B: Bot = { id: 'bot:b', name: 'cops', color: '#222', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
+const BOT_B: Bot = { id: 'bot:b', name: 'notes', color: '#222', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface Harness {
@@ -501,9 +501,9 @@ describe('TurnEngine', () => {
             .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)))
             .join('\n');
         // 结论现在是 chat 信封：发言人写在 from 里，不是糊在正文前的方括号标签
-        expect(content).toContain('"from":"agent:cops"');
+        expect(content).toContain('"from":"agent:notes"');
         expect(content).toContain('review 过，foo.ts:42 少了锁');
-        expect(content).not.toContain('[cops 的结论]');
+        expect(content).not.toContain('[notes 的结论]');
         expect(content).not.toContain('我自己的结论别重复');
     });
 

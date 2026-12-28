@@ -117,7 +117,7 @@ describe('buildTimeline 把结局挂在该轮最后一段', () => {
     });
 
     it('中间插进别人的话也不分段：结局只出现一次', () => {
-        const other = { ...bot, id: 'bot:b', name: 'cops' };
+        const other = { ...bot, id: 'bot:b', name: 'notes' };
         const items: Item[] = [
             chat(1, '我的前半句'),
             { ...chat(2, '别人的话'), author: other } as Item,
@@ -166,7 +166,7 @@ describe('buildTimeline 把结局挂在该轮最后一段', () => {
 
     it('同一轮里两个 bot 各停一种：页脚各归各的，不许互相覆盖', () => {
         // 事件走真 `reduce`（key 形状由它定），时间线只负责按同一个形状取
-        const other = { id: 'bot:b', name: 'cops', color: '#222', role: 'bot' as const };
+        const other = { id: 'bot:b', name: 'notes', color: '#222', role: 'bot' as const };
         const items = [chat(1, 'A 说到一半'), { ...chat(2, 'B 说完了'), author: other } as Item];
         let state = emptyState();
         state = applyEvent(state, {

@@ -4,11 +4,11 @@
 // 它不读 model.yaml、不读环境变量、不探测网络、不判白名单 —— **表里有没有就是白名单**。
 //
 // 数据来源（每条注明，一律抄已验证的实现，不猜）：
-//   pi  = ~/git-ref/pi/packages/ai/src/providers/<name>.ts（`baseUrl` + `api: openAICompletionsApi()`）
-//   dsh = ~/git-ref/deepseek-harness/packages/llm/llm-pi-ai/src/provider-data.generated.ts
+//   pi  = <upstream>/pi/packages/ai/src/providers/<name>.ts（`baseUrl` + `api: openAICompletionsApi()`）
+//   dsh = <upstream>/deepseek-harness/packages/llm/llm-pi-ai/src/provider-data.generated.ts
 //         （defaultBaseURL，由 pi-ai catalog 生成，与 pi 的 baseUrl 一致）
-//   oc  = ~/git-ref/opencode/services/www/src/docs/content/console/api/inference.mdx
-//         + ~/git-ref/pi/packages/ai/scripts/generate-models.ts:2235-2271（basePath → `${basePath}/v1`）
+//   oc  = <upstream>/opencode/services/www/src/docs/content/console/api/inference.mdx
+//         + <upstream>/pi/packages/ai/scripts/generate-models.ts:2235-2271（basePath → `${basePath}/v1`）
 
 // ##491：opencode 的会话 header（含 `$SESSION` 占位符）真源在策略文件里，这里只引用、不重抄字面量。
 import { OPENCODE_HEADERS } from './strategies/providers/opencode/index.js';

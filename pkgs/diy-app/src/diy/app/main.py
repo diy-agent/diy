@@ -2599,8 +2599,8 @@ class GatewayCLI:
         ):
             """注册 subject。自动检测是否为 git 仓库。
 
-            范例: diy subject add ~/git/diy/_diy
-            范例: diy subject add ~/git/diy/_diy --desc "dev 工具项目"
+            范例: diy subject add ~/git/diy/sample
+            范例: diy subject add ~/git/diy/sample --desc "dev 工具项目"
             注意: 路径必须是 git 仓库目录。
             """
             from diy.core.middleware import gateway_call
@@ -2893,8 +2893,8 @@ class GatewayCLI:
             """创建本地任务，自动 star。
 
             输出格式: status: success / data: {title, state, uri, ...}
-            范例: diy task create "标题" ~/git/diy/_diy
-            范例: diy task create "子任务" ~/git/diy/_diy --parent local/task/1
+            范例: diy task create "标题" ~/git/diy/sample
+            范例: diy task create "子任务" ~/git/diy/sample --parent local/task/1
             注意: subject 必须已通过 diy subject add 注册。
             """
             from diy.core.middleware import gateway_call

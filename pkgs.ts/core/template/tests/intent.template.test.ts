@@ -82,7 +82,7 @@ const CHAIN_FRAGMENT = block(`
 `);
 
 const CHAIN = [
-    { path: '/Users/ccc/AGENTS.md', scope: '/Users/ccc', content: '根规则' },
+    { path: '/Users/you/AGENTS.md', scope: '/Users/you', content: '根规则' },
     { path: '/repo/AGENTS.md', scope: '/repo', content: '仓库规则 & <x>' },
 ];
 

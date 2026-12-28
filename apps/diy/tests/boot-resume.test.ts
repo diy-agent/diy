@@ -52,7 +52,7 @@ describe('启动续跑只认「上次重启断掉的」（#119）', () => {
         });
         // 几天前就停掉、投递行还挂 working —— 但没有任何「开着的轮」（像 01a21533 的 turns 都收尾了）
         fixture.setDelivery({
-            chatId: 'proj:cops',
+            chatId: 'proj:notes',
             messageId: 'm-stale',
             botId: 'b-old',
             state: 'working',
@@ -74,7 +74,7 @@ describe('启动续跑只认「上次重启断掉的」（#119）', () => {
             expect(interrupted).toBeDefined();
             expect(interrupted?.state).not.toBe('pending');
 
-            const stale = db.listDeliveries('proj:cops').find((d) => d.messageId === 'm-stale');
+            const stale = db.listDeliveries('proj:notes').find((d) => d.messageId === 'm-stale');
             expect(stale?.state).toBe('working');
         } finally {
             db.db.close();

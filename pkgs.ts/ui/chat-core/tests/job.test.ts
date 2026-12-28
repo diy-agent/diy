@@ -31,7 +31,7 @@ describe('bash(background: true) —— 作业第一次出现的地方', () => {
     const started = tool(
         'bash',
         { command: 'cd /w && ./sha.sh check > /tmp/x.log 2>&1', background: true },
-        '已转到后台：r-mwtfmywg-vkh1（状态 running）\n输出：/Users/ccc/.diy/diy/log/job/runs/2026-11-23/r-mwtfmywg-vkh1/out.log\n结束时会插话通知你，**不要轮询**；查状态 / 取输出 / 停止用 job 工具。',
+        '已转到后台：r-mwtfmywg-vkh1（状态 running）\n输出：/Users/you/.diy/diy/log/job/runs/2026-11-23/r-mwtfmywg-vkh1/out.log\n结束时会插话通知你，**不要轮询**；查状态 / 取输出 / 停止用 job 工具。',
     );
 
     it('取到 id / 状态 / 日志路径 / 命令', () => {
@@ -41,7 +41,7 @@ describe('bash(background: true) —— 作业第一次出现的地方', () => {
             id: 'r-mwtfmywg-vkh1',
             state: 'running',
             label: '运行中',
-            logPath: '/Users/ccc/.diy/diy/log/job/runs/2026-11-23/r-mwtfmywg-vkh1/out.log',
+            logPath: '/Users/you/.diy/diy/log/job/runs/2026-11-23/r-mwtfmywg-vkh1/out.log',
             command: 'cd /w && ./sha.sh check > /tmp/x.log 2>&1',
         });
     });
@@ -57,9 +57,9 @@ describe('job status / wait —— runDetail 那套', () => {
     const detail = [
         'r-mwtfmywg-vkh1 · 已结束 · 34.3s',
         '命令：cd /w && ./sha.sh check',
-        '目录：/Users/ccc/git/diy/diy',
+        '目录：/Users/you/git/diy/diy',
         '结局：退出码 0',
-        '输出：/Users/ccc/.diy/diy/log/job/runs/2026-11-23/r-mwtfmywg-vkh1/out.log',
+        '输出：/Users/you/.diy/diy/log/job/runs/2026-11-23/r-mwtfmywg-vkh1/out.log',
         '来源：task-mwljlzdz#bot-mwljlzdz',
         '—— 输出尾部（前 1378 字节已截断） ——',
         '\u001b[38;5;255;48;5;66;1m[check-os-boundary] ✓ 通过\u001b[0m',
@@ -75,7 +75,7 @@ describe('job status / wait —— runDetail 那套', () => {
             label: '已结束',
             duration: '34.3s',
             command: 'cd /w && ./sha.sh check',
-            cwd: '/Users/ccc/git/diy/diy',
+            cwd: '/Users/you/git/diy/diy',
             outcome: '退出码 0',
             origin: 'task-mwljlzdz#bot-mwljlzdz',
             tailDroppedBytes: 1378,

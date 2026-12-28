@@ -1436,7 +1436,7 @@ describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手�
     });
 });
 
-describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
+describe('委派 P0-4 可审回执闭环（外部项目 #143 场景）', () => {
     it('父批 + 两子 → 请审 → 父 inbox → 打回 / 通过 → 授权合入防重 → 子回执 → 父回收', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
@@ -1534,7 +1534,7 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
                 seed.db.close();
             }
             const savedBatch = await binding.invoke<unknown, { batch: { id: string } }>('diy.batches.upsert', {
-                input: { id: parentTaskId, title: 'quant #143 父批（P1 wave2）', workItems: [req3, req4] },
+                input: { id: parentTaskId, title: '外部项目 #143 父批（P1 wave2）', workItems: [req3, req4] },
             });
             const parentBatchId = savedBatch.batch.id;
 
@@ -1543,14 +1543,14 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
             const st3Input = {
                 ...base,
                 parentWorkItemId: req3,
-                requestId: 'quant-P1-ST3-v1',
+                requestId: '外部项目-P1-ST3-v1',
                 title: 'ST-3 行级 provenance 与 PEG 多输入',
                 plan: '交 PR 后等父复核再合入',
             };
             const st4Input = {
                 ...base,
                 parentWorkItemId: req4,
-                requestId: 'quant-P1-ST4-v1',
+                requestId: '外部项目-P1-ST4-v1',
                 title: 'ST-4 TS 读取选择 API',
                 plan: '单独工作树和分支',
             };
