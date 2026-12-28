@@ -212,3 +212,44 @@ describe('workitem 号分配要对齐库里已有的号（防覆盖）', () => {
         expect(store.saveWorkItem({ taskId: 't-lead', workitem: 'C', status: 'open' }).number).toBe(3);
     });
 });
+
+describe('worker 受限视图（u78：workerScope 只能把已有条目标 done）', () => {
+    it('没有 flow_move；workitem_upsert 只允许把已有条目标 done（不许新建 / 改正文 / reopen / closed）；不能 drop', async () => {
+        const store = openTestStore(':memory:');
+        store.saveTask({
+            id: 't-w',
+            title: 'worker 任务',
+            projectId: TEST_PROJECT_ID,
+            dir: null,
+            status: 'open',
+            closedAt: null,
+        });
+        const a = store.saveWorkItem({ taskId: 't-w', workitem: '第一条', status: 'open' });
+        const closed = store.saveWorkItem({ taskId: 't-w', workitem: '已验收', status: 'closed' });
+        const tools = buildWorkTools({ workItems: { store, taskId: 't-w', workerScope: true } });
+        // worker 不给 flow_move
+        expect(Object.keys(tools).includes('flow_move')).toBe(false);
+
+        // 把已有条目标 done：允许
+        const ok = (await toolOf(tools, 'workitem_upsert').execute({ items: [{ id: a.id, status: 'done' }] })) as {
+            items: Array<{ id: string; status: string }>;
+        };
+        expect(ok.items[0]).toMatchObject({ id: a.id, status: 'done' });
+
+        // 新建 / 改正文 / 标 open / 动 closed → 拒
+        await expect(toolOf(tools, 'workitem_upsert').execute({ items: [{ workitem: '新条目' }] })).rejects.toThrow(
+            /只许把已有条目标 done/,
+        );
+        await expect(
+            toolOf(tools, 'workitem_upsert').execute({ items: [{ id: a.id, workitem: '改正文', status: 'done' }] }),
+        ).rejects.toThrow(/不能改 WorkItem 正文/);
+        await expect(toolOf(tools, 'workitem_upsert').execute({ items: [{ id: a.id, status: 'open' }] })).rejects.toThrow(
+            /只能把已有 WorkItem 标 done/,
+        );
+        expect(closed.id).toBeDefined();
+        // drop → 拒
+        await expect(
+            toolOf(tools, 'workitem_drop').execute({ ids: [a.id], reason: '不做了' }),
+        ).rejects.toThrow(/worker 不能删 WorkItem/);
+    });
+});

@@ -1598,23 +1598,16 @@ async function spawnDelegatedChild(input: ChildSpawnInput): Promise<{
     if (parent === undefined) {
         throw new Error(`父任务不存在：${input.parentTaskId}`, { cause: { code: 'task/spawn-parent-not-task' } });
     }
-    const workitemId = input.parentWorkItemId ?? '';
-    if (workitemId === '') {
-        throw new Error(
-            '新委派要走 worker 租约，必须给 parentWorkItemId（先在父任务 workitem_upsert 建一条 WorkItem）',
-            { cause: { code: 'delegation/workitem-required' } },
-        );
-    }
+    // u78：租约是 Work 级（worker 领整个 Work，覆盖它的全部 WorkItem）；parentWorkItemId 仅作委派记录
     const parentBotId = parent.ownerBotId ?? (await dirBotOfProject(parent.projectId))?.id;
     if (parentBotId === undefined || parentBotId === '') {
         throw new Error(`父任务没有 owner dir bot，不能派活：${input.parentTaskId}`, {
             cause: { code: 'delegation/parent-bot-missing' },
         });
     }
-    // acquire 全程一个事务（建 worker bot + Session + 租约 + 同步 assignee；失败不留孤儿）
+    // acquire 全程一个事务（建 worker bot + Session + 租约；失败不留孤儿）
     const lease = await store.acquireWorkerLease({
         workId: input.parentTaskId,
-        workitemId,
         parentBotId,
     });
     return { childTaskId: lease.sessionId, childBatchId: null, leaseId: lease.id };
@@ -5190,6 +5183,17 @@ export async function createDiyApp(opts: {
                     return rows;
                 },
                 /**
+                 * 单取一个房间的一行（与 `chat.list` 同形状）。
+                 * `/chat/<sessionId>` 直达 worker 会话时用：worker Session 不进 `chat.list`（不进侧栏），
+                 * 由 `store.workerChatOf` 从租约投影；找不到 → null。
+                 */
+                get: async ({ input }) => {
+                    const worker = await store.workerChatOf(input.id);
+                    if (worker !== undefined) return domainRowOf(worker);
+                    const row = (await store.listChats()).find((chat) => chat.id === input.id);
+                    return row === undefined ? null : domainRowOf(row);
+                },
+                /**
                  * 上报未读水位（房间打开且页面可见时由 UI 调）。
                  * 只前进不后退 —— 多个标签页 / 迟到的旧上报不能把水位拉回去。
                  */
@@ -6275,7 +6279,6 @@ export async function createDiyApp(opts: {
                 acquire: async ({ input }) => ({
                     lease: await store.acquireWorkerLease({
                         workId: input.workId,
-                        workitemId: input.workitemId,
                         ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
                     }),
                 }),
@@ -6303,7 +6306,6 @@ export async function createDiyApp(opts: {
                 list: async ({ input }) => ({
                     leases: await store.listWorkerLeases({
                         ...(input.workId === undefined ? {} : { workId: input.workId }),
-                        ...(input.workitemId === undefined ? {} : { workitemId: input.workitemId }),
                         ...(input.workerBotId === undefined ? {} : { workerBotId: input.workerBotId }),
                         ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
                         ...(input.status === undefined ? {} : { status: input.status }),
@@ -6314,7 +6316,7 @@ export async function createDiyApp(opts: {
                 write: async ({ input }) => ({
                     workitem: await store.writeWorkerOutput({
                         workId: input.workId,
-                        workitemId: input.workitemId,
+                        workitemId: input.workitemId, // 写在哪条 WorkItem 上（租约覆盖整个 Work）
                         workerBotId: input.workerBotId,
                         fencingToken: input.token,
                         ...(input.deliverable === undefined ? {} : { deliverable: input.deliverable }),

@@ -15,7 +15,7 @@ export { chatTitle, statusInkOf, focusWorkOf as focusWorkOfChat, pinnedRoomsOf, 
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
-export { conversationOf, navigate, openEntity, setTaskApprovalMode, setTaskFlow, useStore, actions, openWork, useWorks, isCurrentChat } from './store';
+export { conversationOf, navigate, openEntity, setTaskApprovalMode, setTaskFlow, useStore, actions, openWork, openLinkedChat, useWorks, isCurrentChat } from './store';
 export { jumpToAsk } from './askJump';
 export { useComposerMentions } from './composerMentions';
 

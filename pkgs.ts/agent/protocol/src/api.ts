@@ -148,7 +148,7 @@ export const tasksApi = RpcSchema.group({
          * 父任务派活（兼容薄壳；批 11 / u42 PR-B 起 = `delegation.delegate`）：
          * 新委派走 worker 租约（建 worker bot + Session，**不建子 task 账本 / 不建子批 / 不建 delegates 边**）。
          * 返回值 `task` 是 worker Session 的投影（`id` = sessionId，`type: 'worker'`），但无 task 行；
-         * `parentWorkItemId` 必填（租约必须有 workitem_id；先在父任务 workitem_upsert 建一条 WorkItem）。
+         * 租约是 **Work 级**（u78：worker 领整个 Work）；`parentWorkItemId` 仅作委派记录（可不填）。
          */
         spawn: RpcSchema.unary({
             input: {
@@ -161,9 +161,7 @@ export const tasksApi = RpcSchema.group({
                     .min(1)
                     .optional()
                     .describe('幂等派活键（批 25 / P0-2：同一父任务 + requestId 只建一个子；不给 = 不幂等）'),
-                parentWorkItemId: Id.optional().describe(
-                    '父WorkItem id（PR-B 起新委派必填：worker 租约必须挂一条 WorkItem；缺了报错）',
-                ),
+                parentWorkItemId: Id.optional().describe('仅作委派记录（u78：租约是 Work 级，不按它切；可不填）'),
                 prompt: z.string().optional().describe('给子的首条任务说明（缺省自动拼）'),
                 autoStart: z
                     .boolean()
@@ -323,6 +321,14 @@ export const chatApi = RpcSchema.group({
     children: {
         /** 列表 + 侧栏投影（hasDraft / pendingAsks / lastActivityAt / unread / broken / failed） */
         list: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 单取一个房间的一行（与 `list` 同形状）。
+         * 列表里没有的可路由会话也能取：worker Session（`/chat/<sessionId>` 直达）由租约投影；找不到 = null。
+         */
+        get: RpcSchema.unary({
+            input: { id: Id.describe('房间 id（含 worker sessionId）') },
+            output: Any,
+        }),
         /*
          * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
          * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
@@ -727,8 +733,7 @@ export const workerLeasesApi = RpcSchema.group({
     children: {
         acquire: RpcSchema.unary({
             input: {
-                workId: Id.describe('Work（任务）id'),
-                workitemId: Id.describe('被指派的 WorkItem id'),
+                workId: Id.describe('Work（任务）id（u78：租约是 Work 级，worker 领整个 Work）'),
                 parentBotId: Id.optional().describe('派活者 bot id（缺省 = Work 的 owner bot）'),
             },
             output: Any,
@@ -760,7 +765,6 @@ export const workerLeasesApi = RpcSchema.group({
         list: RpcSchema.unary({
             input: {
                 workId: Id.optional().describe('只看这个 Work 的租约'),
-                workitemId: Id.optional().describe('只看这条 WorkItem 的租约'),
                 workerBotId: Id.optional().describe('只看这个 worker bot 的租约'),
                 parentBotId: Id.optional().describe('只看这个派活者的租约'),
                 status: z.enum(['active', 'released', 'expired', 'revoked']).optional(),
@@ -1250,7 +1254,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'history.messages': '拉回发给 LLM 的消息历史：按房间 + 最近 N 轮直接回可读消息文本（user / assistant 正文；include 加 reasoning / tools / deltas）',
     'history.timeline': '压缩/老历史找回的第一个调用口：两档预算（tier1 房间主时间线：user 发言 + agent 结论 + notice，工具/思考折成 steps-index 带 ref，缺省 30K token；tier2 向前更早的 user 发言，缺省 10K）',
     // —— 委派（批 25 / P0-2）——
-    'delegation.delegate': '父任务委派一个子（批 11 / u42 PR-B：新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 task 账本 / 不建子批 / 不建 delegates 边）。幂等键 parentTaskId + requestId；parentWorkItemId 必填（先 workitem_upsert 建 WorkItem）；autoStart≠false 时把首条说明投进 worker Session 叫醒它。返回 task 是 worker Session 投影（id=sessionId·type=worker·无 task 行）；回执走 delegation.report（childTaskId=sessionId）；你之后看 delegation.pending / inbox 等回执',
+    'delegation.delegate': '父任务委派一个子（批 11 / u42 PR-B：新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 task 账本 / 不建子批 / 不建 delegates 边）。幂等键 parentTaskId + requestId；租约是 Work 级（u78：worker 领整个 Work；parentWorkItemId 仅作委派记录、可不填）；autoStart≠false 时把首条说明投进 worker Session 叫醒它。返回 task 是 worker Session 投影（id=sessionId·type=worker·无 task 行）；回执走 delegation.report（childTaskId=sessionId）；你之后看 delegation.pending / inbox 等回执',
     'delegation.list': '查委派记录（按父 / 子任务筛；含状态 / attempt / 绑定关系）',
     'delegation.inbox': '父任务的回执 inbox（请审 / 阻塞 / 结算 / 合入；按 delegationId 或 sinceSeq 筛；也含父指令事件）',
     'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',
@@ -1270,6 +1274,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限；子进程执行，>2s 超时强杀；大表全文搜索走 *_fts 表，别对基表 search_text 做 LIKE）',
     // —— 房间 ——
     'chat.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
+    'chat.get': '单取一个房间的一行（chat.list 同形状）；worker session 也能取（不进侧栏）',
     'chat.markRead': '告诉服务端「我看到第几条了」；只前进不后退',
     // —— 角色（原 bot）——
     'bots.rows': '每个席位一行状态：在跑 / 等回答 / 上一轮出错 / 空闲',
@@ -1317,11 +1322,11 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'workItems.list': '任务账本树（哪些做完、哪些现在能做）',
     // —— worker 租约（批 11 / u42）——
-    'workerLeases.acquire': 'owner 派活：建 worker bot（origin=worker · parent_bot_id）+ Session（1:1 WorkItem）+ 租约；fencing token 每 WorkItem 单调 +1；同 WorkItem 已有 active 租约会被拒',
+    'workerLeases.acquire': 'owner 派活：建 worker bot（origin=worker · parent_bot_id）+ Session + Work 级租约（u78：租约 = 整个 Work，无 workitem_id）；同一 Work 只一条 active 租约；fencing token 每 Work 单调 +1',
     'workerLeases.heartbeat': '租约续期（worker 只能续自己的 + token 要匹配；人 / owner 不限）',
-    'workerLeases.release': '释放租约（worker 干完 / owner 代收）：active → released + 清 work_items.assignee_bot_id',
-    'workerLeases.revoke': '回收租约（owner / 人）：active → revoked + 清 assignee；同 WorkItem 可再 acquire（新 token）',
-    'workerLeases.list': '查租约（读前先懒判过期；按 work / workitem / worker / parent / status 筛）',
+    'workerLeases.release': '释放租约（worker 干完 / owner 代收）：active → released',
+    'workerLeases.revoke': '回收租约（owner / 人）：active → revoked；同 Work 可再 acquire（新 token）',
+    'workerLeases.list': '查租约（读前先懒判过期；按 work / worker / parent / status 筛）',
     'workerLeases.reclaimExpired': '显式跑一遍过期懒判（active 且 expires_at < now → expired + 清 assignee）',
     'workerLeases.write': 'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前 active 租约，否则拒）',
     'workItems.get': '一条WorkItem的全貌：本身 + 步骤 + 挂在上面的决策与日志',
@@ -2062,7 +2067,7 @@ export const delegationApi = RpcSchema.group({
         delegate: RpcSchema.unary({
             input: {
                 parentTaskId: Id.describe('父任务 id'),
-                parentWorkItemId: Id.optional().describe('父WorkItem id'),
+                parentWorkItemId: Id.optional().describe('仅作委派记录（u78：租约是 Work 级，不按它切；可不填）'),
                 requestId: z.string().min(1).describe('幂等派活键（同一父任务 + requestId 只会有一个子）'),
                 title: z.string().min(1).describe('子任务标题'),
                 workItems: z

@@ -62,7 +62,8 @@ export function buildWorkTools(options: WorkToolsOptions): ToolSet {
     if (options.workItems !== undefined) {
         Object.assign(extra, workItemTools(options.workItems));
         // Work 级 flow 阶段动作（2026-12-28 批退役后从 batch 工具拆出）：flow 游标在 work_tasks.flow_current。
-        Object.assign(extra, flowTools(options.workItems));
+        // worker 房的受限视图（u78）不给 flow_move（worker 只许把条目标 done）。
+        if (options.workItems.workerScope !== true) Object.assign(extra, flowTools(options.workItems));
     }
     if (options.artifacts !== undefined) {
         if (options.artifactKinds === undefined) {

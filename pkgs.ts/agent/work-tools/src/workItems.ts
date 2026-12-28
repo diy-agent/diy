@@ -78,6 +78,9 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                 '**做法 / 步骤 / 计划不写进 WorkItem** —— 写 journal / 消息里；不写进 `workitem`。',
                 '**写错格子就是把 WorkItem 当记事本**：`workitem` 里出现第二个句号或编号列表 = 该拆成几条。',
                 '**不要为还没想清楚的事硬凑条目**；**不要**在 WorkItem 里排先后。',
+                ...(host.workerScope === true
+                    ? ['', '**worker 受限**：只能把租约覆盖 Work 里的已有条目 `status` 标 `"done"`，不能新建 / 改正文 / 删。']
+                    : []),
             ].join('\n'),
             inputSchema: z.object({
                 items: z
@@ -105,6 +108,26 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                         throw new Error('workitem（WorkItem全文）不能为空');
                     }
                 }
+                if (host.workerScope === true) {
+                    // worker 房的受限视图（u78）：只能把已有条目 status → done（不能新建 / 改正文 / 标 closed）
+                    for (const item of items) {
+                        if (item.id === undefined) {
+                            throw new Error('worker 不能新建 WorkItem（只许把已有条目标 done）', {
+                                cause: { code: 'worker-lease/scope' },
+                            });
+                        }
+                        if (item.workitem !== undefined) {
+                            throw new Error('worker 不能改 WorkItem 正文（只许标 done）', {
+                                cause: { code: 'worker-lease/scope' },
+                            });
+                        }
+                        if (item.status !== 'done') {
+                            throw new Error('worker 只能把已有 WorkItem 标 done（不能 reopen / closed）', {
+                                cause: { code: 'worker-lease/scope' },
+                            });
+                        }
+                    }
+                }
                 const touched: WorkItemRecord[] = [];
                 for (const item of items) {
                     if (item.id === undefined) {
@@ -121,6 +144,9 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                     const nextStatus = item.status ?? current.status;
                     if (nextStatus === 'closed') {
                         throw new Error('WorkItem不能由你标 closed —— 验收归人（人对 done 的条目点验收 / 打回）');
+                    }
+                    if (host.workerScope === true && current.status === 'closed') {
+                        throw new Error('workitem 已验收（closed），worker 不能再改它');
                     }
                     const saved = await host.store.saveWorkItem({
                         taskId: host.taskId,
@@ -175,6 +201,11 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                 reason: z.string().min(1).describe('为什么取消（一句话，给未来的自己看）'),
             }),
             execute: async ({ ids, reason }) => {
+                if (host.workerScope === true) {
+                    throw new Error('worker 不能删 WorkItem（只能把已有条目标 done）', {
+                        cause: { code: 'worker-lease/scope' },
+                    });
+                }
                 const dropped: string[] = [];
                 for (const id of ids) {
                     const current = await requireWorkItem(host, id);

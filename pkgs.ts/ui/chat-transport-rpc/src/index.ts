@@ -466,6 +466,8 @@ export class RpcChatClient implements ChatClient {
 
     readonly chat = {
         list: (): Promise<ChatRow[]> => this.call('chat.list', {}),
+        /** 单取一个房间（与 list 同形状）；worker Session 也能取（不在 list 里 / 不进侧栏）；找不到 = null */
+        get: (id: string): Promise<ChatRow | null> => this.call('chat.get', { id }),
         /*
          * 建 / 改 / 删 **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
          * 那是域写入，不是「房间」的动作。这里只留会话级的三件事（列 / 发言 / 未读水位）。

@@ -1,9 +1,9 @@
 // nav/projects.tsx —— 内建来源①：bot 列表（批 15 / 新 Work 模型 UI：bot 行下不再挂 Work 子项）。
 //
-// 设计（lab 骨架）：
+// 设计：
 //   · 侧栏只列 bot（项目 / dir bot 房）—— Work 是 bot 的内部工作，不再作为导航树节点；
-//   · bot 行下一条 6 格「蜂窝」表示内部工作状态（先按 works 状态近似：open → wait，closed → done；
-//     有在跑成员 → 第一格 run。后续接 workerLeases / 待我处理精确状态）。
+//   · bot 行下一条「蜂窝」：**一格 = 一个 Work**（u78）—— 状态 = 该 Work 的 worker（Work 级租约）在跑
+//     （亮绿闪，可点开 worker 会话）/ 待处理（黄）/ 已结束（空心）；铺不下就自动换行（不截断）。
 //
 // 三块内建来源都长这样：导出一个 `NavSource`，注册在 `nav/index.ts`。
 
@@ -13,7 +13,7 @@ import * as React from 'react';
 import { ChatRow } from '../components/ChatRow';
 import { chatTitle, isPinned, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
-import { diy, useChats, usePendingAskOf, useRunningOf, useWorks } from '../store';
+import { diy, useChats, useWorks } from '../store';
 import { useHoneyDensity } from './honeyDensity';
 
 function ProjectsBlock({ context }: { context: NavContext }) {
@@ -25,8 +25,11 @@ function ProjectsBlock({ context }: { context: NavContext }) {
     // 批 15 / lab：拉 worker 租约（蜂窝点亮 = 有 active worker）；每 5s 刷
     const [leases, setLeases] = React.useState<LeaseLite[]>([]);
     React.useEffect(() => {
-        const api = (diy as unknown as { workerLeases?: { list: (i?: Record<string, unknown>) => Promise<{ leases: LeaseLite[] }> } })
-            .workerLeases;
+        const api = (
+            diy as unknown as {
+                workerLeases?: { list: (i?: Record<string, unknown>) => Promise<{ leases: LeaseLite[] }> };
+            }
+        ).workerLeases;
         if (api === undefined) return;
         let alive = true;
         const load = (): void => {
@@ -73,81 +76,109 @@ function ProjectsBlock({ context }: { context: NavContext }) {
     );
 }
 
-/** 蜂窝格状态（lab 骨架：先按 works / 房间在跑 近似；正式版接 worker 租约 + 待我处理） */
-type Cell = 'run' | 'wait' | 'done' | 'idle';
+/** 一格 = 一个 Work（u78）：run = 该 Work 的 worker 在跑（亮绿闪）；wait = 待处理；done = 已结束 */
+type Cell = 'run' | 'wait' | 'done';
 
 export type LeaseLite = {
     id: string;
     workId?: string;
-    workitemId?: string;
     workerBotId?: string;
     sessionId?: string;
     status?: string;
     fencingToken?: number;
 };
 
-type CellView = { state: Cell; lease?: LeaseLite; label?: string };
+/** 一格：`clickable` 只有「该 Work 有 active worker 租约 + 有 sessionId」才为 true（点开 worker 会话） */
+type CellView = { workId: string; state: Cell; lease?: LeaseLite; label: string; clickable: boolean };
 
-/** 侧栏蜂窝：有 active worker 租约的 Work → run（点亮，可点开 worker 会话）；open Work → wait；closed → done */
-function cellsOf(
-    projectId: string,
-    works: Chat[],
-    running: number,
-    pending: number,
-    leases: LeaseLite[],
-): CellView[] {
+/** 蜂窝含义（title/aria-label 用一份，别两处各写） */
+function honeyHint(count: number): string {
+    return (
+        `一格 = 一个 Work（共 ${count} 个）：` +
+        '亮绿闪=worker 在跑（可点开 worker 会话）｜黄=待处理（无 worker）｜空心=已结束'
+    );
+}
+
+/**
+ * 侧栏蜂窝（u78）：**一个格子 = 一个 Work**（与主 bot 的闪烁状态同构：worker 在跑就亮绿闪）。
+ * 有 active Work 级租约 → run（可点开 worker 会话）；否则 open Work → wait；closed → done。
+ * 顺序：open 在前、closed 在后（同组内保持 works 顺序）。
+ */
+function cellsOf(projectId: string, works: Chat[], leases: LeaseLite[]): CellView[] {
     const mine = works.filter((work) => work.projectId === projectId);
-    const openWorks = mine.filter((work) => work.status !== 'closed');
-    const closedWorks = mine.filter((work) => work.status === 'closed');
+    const ordered = [...mine.filter((work) => work.status !== 'closed'), ...mine.filter((work) => work.status === 'closed')];
     const activeByWork = new Map<string, LeaseLite>();
     for (const lease of leases) {
         if (lease.status === 'active' && lease.workId !== undefined) activeByWork.set(lease.workId, lease);
     }
     const cells: CellView[] = [];
-    for (const work of openWorks) {
+    for (const work of ordered) {
+        const title = chatTitle(work);
         const lease = activeByWork.get(work.id);
         if (lease !== undefined) {
-            cells.push({ state: 'run', lease, label: `${chatTitle(work)} · worker 会话` });
+            const clickable = lease.sessionId !== undefined && lease.sessionId !== '';
+            cells.push({
+                workId: work.id,
+                state: 'run',
+                lease,
+                clickable,
+                label: clickable
+                    ? `${title} · worker 在跑（点开 worker 会话）`
+                    : `${title} · worker 在跑（没有 session，不可点）`,
+            });
+        } else if (work.status === 'closed') {
+            cells.push({ workId: work.id, state: 'done', clickable: false, label: `${title}（已结束）` });
         } else {
-            cells.push({ state: 'wait', label: `${chatTitle(work)}（open）` });
+            cells.push({ workId: work.id, state: 'wait', clickable: false, label: `${title}（待处理，无 worker）` });
         }
     }
-    if (running > 0) cells.push({ state: 'run', label: '房间在跑' });
-    if (pending > 0) cells.push({ state: 'wait', label: '有待答提问' });
-    for (const work of closedWorks) cells.push({ state: 'done', label: `${chatTitle(work)}（closed）` });
-    while (cells.length < 6) cells.push({ state: 'idle' });
-    return cells.slice(0, 6);
+    return cells;
 }
 
 const CELL_CLASS: Record<Cell, string> = {
     run: 'bg-emerald-500 animate-pulse',
     wait: 'bg-amber-400',
     done: 'border border-muted-foreground/50',
-    idle: 'bg-muted-foreground/20',
 };
 
 function Honeycomb({ cells, inline }: { cells: CellView[]; inline?: boolean }) {
+    if (cells.length === 0) return null;
     const size = inline ? 'size-1.5' : 'size-2';
+    const hint = honeyHint(cells.length);
     return (
         <div
-            className={`flex shrink-0 items-center gap-1 ${inline ? '' : 'ml-8 mt-1'}`}
+            className={`flex shrink-0 flex-wrap items-center gap-1 ${inline ? '' : 'ml-8 mt-1'}`}
             data-honeycomb={inline ? 'inline' : 'below'}
+            data-honey-count={cells.length}
+            title={hint}
+            aria-label={hint}
         >
-            {cells.map((cell, index) => (
-                <button
-                    key={index}
-                    type="button"
-                    title={cell.label ?? ''}
-                    aria-label={cell.label ?? '空位'}
-                    className={`${size} rounded-xs ${CELL_CLASS[cell.state]} ${cell.lease ? 'cursor-pointer' : 'cursor-default'}`}
-                    onClick={(event) => {
-                        event.stopPropagation();
-                        if (cell.lease !== undefined) {
-                            window.dispatchEvent(new CustomEvent('diy:open-worker', { detail: cell.lease }));
-                        }
-                    }}
-                />
-            ))}
+            {cells.map((cell) => {
+                // 可点（有 worker 会话）vs 不可点：环 + hover 环 + cursor-pointer 只给可点的
+                const tone = cell.clickable
+                    ? `${CELL_CLASS[cell.state]} cursor-pointer ring-1 ring-emerald-300/60 hover:ring-2 hover:ring-emerald-200`
+                    : `${CELL_CLASS[cell.state]} cursor-default`;
+                return (
+                    <button
+                        key={cell.workId}
+                        type="button"
+                        title={cell.label}
+                        aria-label={cell.label}
+                        aria-disabled={cell.clickable ? undefined : true}
+                        tabIndex={cell.clickable ? 0 : -1}
+                        data-honey-cell={cell.state}
+                        data-honey-work={cell.workId}
+                        data-honey-clickable={cell.clickable ? 'true' : 'false'}
+                        className={`${size} rounded-xs ${tone}`}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            if (cell.clickable && cell.lease !== undefined) {
+                                window.dispatchEvent(new CustomEvent('diy:open-worker', { detail: cell.lease }));
+                            }
+                        }}
+                    />
+                );
+            })}
         </div>
     );
 }
@@ -174,9 +205,7 @@ const ProjectRow = React.memo(function ProjectRow({
     onRequestDelete: (chat: Chat) => void;
 }) {
     const { id } = project;
-    const running = useRunningOf(id);
-    const pending = usePendingAskOf(id);
-    const cells = React.useMemo(() => cellsOf(id, works, running, pending, leases), [id, works, running, pending, leases]);
+    const cells = React.useMemo(() => cellsOf(id, works, leases), [id, works, leases]);
     const density = useHoneyDensity();
     const create = React.useCallback(() => onCreateTask(id), [onCreateTask, id]);
     const oneLine = density === 'one-line';

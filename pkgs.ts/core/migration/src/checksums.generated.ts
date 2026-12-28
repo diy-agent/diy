@@ -93,6 +93,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'item-id-index': '292d6b8b220832dc', /* 022-item-id-index.ts */
     'journal-kind': 'b7d7eb5670900756', /* 087-journal-kind.ts */
     'journal-table': 'fe91ad12f5847a71', /* 094-journal-table.ts */
+    'lease-work-level': '80ef5ba1c78ec2b7', /* 152-lease-work-level.ts */
     'legacy-journal': '75d19a91e0d9d747', /* 015-legacy-journal.ts */
     'legacy-rooms': 'ee709fb164247179', /* 013-legacy-rooms.ts */
     'merge-batch-fields': '4fd6cd558b22ce78', /* 139-merge-batch-fields.ts */

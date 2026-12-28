@@ -134,6 +134,14 @@ interface ShellState {
      */
     works: Chat[];
     /**
+     * 不在侧栏列表里、但由地址直达的可路由会话（worker Session：`/chat/<sessionId>`）。
+     *
+     * 为什么单独一份：worker Session 不进 `chat.list`（不进侧栏 / 不计入状态计数），
+     * 但 `/chat/<sessionId>` 得能解析成一条房间（否则会被当坏地址落回第一间房）。
+     * 只装当前地址指着的那些；`refresh()` 按地址向服务端取（`chat.get`）。
+     */
+    extraChats: Chat[];
+    /**
      * bot 行（真源 `bots`，2026-12-09 起没有出生模板）：名字 / 颜色 / 人格 / 模型都由
      * 服务端现算后一次给全（`bots.list`）。界面按 id 反查。
      */
@@ -229,6 +237,7 @@ interface ShellState {
 let state: ShellState = {
     chats: [],
     works: [],
+    extraChats: [],
     botProfiles: [],
     bots: {},
     // id 为空 = 「还没定」，首屏由 resolveAddress 从地址栏或第一个房间补上
@@ -409,7 +418,8 @@ export function useModelSetup(): ModelSetup {
 export function useSelectedChat(): Chat | undefined {
     const pick = (): Chat | undefined =>
         state.chats.find((chat) => chat.id === state.selectedId) ??
-        state.works.find((work) => work.id === state.selectedId);
+        state.works.find((work) => work.id === state.selectedId) ??
+        state.extraChats.find((chat) => chat.id === state.selectedId);
     return React.useSyncExternalStore(subscribeShell, pick, pick);
 }
 
@@ -811,7 +821,11 @@ function removeEntityOf(id: string): Promise<{ deleted?: string[] }> {
 }
 
 export function chatOf(id: string): Chat | undefined {
-    return state.chats.find((chat) => chat.id === id) ?? state.works.find((work) => work.id === id);
+    return (
+        state.chats.find((chat) => chat.id === id) ??
+        state.works.find((work) => work.id === id) ??
+        state.extraChats.find((chat) => chat.id === id)
+    );
 }
 
 /**
@@ -874,7 +888,7 @@ function writeAddress(target: NavAddress, replace: boolean): void {
  * 三步的优先级在 address.ts 的 `pickAddress` 里 —— 它依赖 window 之外的只是这份 chats，
  * 所以纯函数才测得动。这里的 `known` 就是「位置还有效吗」：页类型已注册 + 房间还在。
  */
-function isKnown(address: NavAddress, chats: Chat[], works: Chat[]): boolean {
+function isKnown(address: NavAddress, chats: Chat[], works: Chat[], extraChats: Chat[] = []): boolean {
     if (!knownPage(address.page)) return false;
     // 房间还没加载完：先认这个地址，等 refresh 拿到列表再校正（否则首屏直接贴
     // `/task/xxx` 会被当成坏地址、落到空态）
@@ -886,7 +900,7 @@ function isKnown(address: NavAddress, chats: Chat[], works: Chat[]): boolean {
     // 其余是**工具页**（settings / status / usage …）：注册过就合法 —— 它们不对应任何房间，
     // 拿「反查房间」去判会把标题栏的配置 / 花费 / 所有房间全判成坏地址、点了没反应（2026-12-02 实测）
     if (address.page !== DEFAULT_PAGE) return true;
-    return chats.some((chat) => chat.id === address.id);
+    return chats.some((chat) => chat.id === address.id) || extraChats.some((chat) => chat.id === address.id);
 }
 
 /** 一个房间都没有时的空地址（首屏还在加载，或后端一个房间都没建） */
@@ -895,7 +909,7 @@ function fallbackAddress(chats: Chat[]): NavAddress {
     return first === undefined ? addressOf(DEFAULT_PAGE, '') : entityAddressOf(first);
 }
 
-function resolveAddress(chats: Chat[], works: Chat[]): NavAddress {
+function resolveAddress(chats: Chat[], works: Chat[], extraChats: Chat[]): NavAddress {
     const normalize = (address: NavAddress | undefined): NavAddress | undefined =>
         address === undefined ? undefined : resolveLegacyWorkAddress(address, works);
     return pickAddress({
@@ -904,9 +918,33 @@ function resolveAddress(chats: Chat[], works: Chat[]): NavAddress {
             addressSync && typeof window !== 'undefined'
                 ? normalize(parseAddress(window.location.pathname))
                 : undefined,
-        known: (candidate) => isKnown(candidate, chats, works),
+        known: (candidate) => isKnown(candidate, chats, works, extraChats),
         fallback: fallbackAddress(chats),
     });
+}
+
+/**
+ * `/chat/<id>` 直达一个**不在房间列表里**的可路由会话（worker Session）：
+ * 向服务端取该房间的一行（`chat.get`）；已取到的沿用缓存，不等于每次轮询都多一次 RPC。
+ */
+async function extraChatsFor(address: NavAddress | undefined, visibleChats: Chat[], works: Chat[]): Promise<Chat[]> {
+    if (address === undefined || address.page !== DEFAULT_PAGE || address.id === '') return [];
+    const id = address.id;
+    if (visibleChats.some((chat) => chat.id === id) || works.some((work) => work.id === id)) return [];
+    const cached = state.extraChats.find((chat) => chat.id === id);
+    if (cached !== undefined) return [cached];
+    const fetched = await fetchExtraChat(id);
+    return fetched === undefined ? [] : [fetched];
+}
+
+/** 向服务端要一个不在列表里的房间（worker Session 等）；取不到 / 老服务端没有这条 → undefined */
+async function fetchExtraChat(id: string): Promise<Chat | undefined> {
+    try {
+        const row = await client.chat.get?.(id);
+        return row == null ? undefined : (row as unknown as Chat);
+    } catch {
+        return undefined;
+    }
 }
 
 /** 地址里的旧 Work 链接（/work/<id>、/task/<id>、/chat/<workId>）→ 要聚焦的 Work id */
@@ -941,8 +979,21 @@ function installAddressHooks(): void {
         }
         const target = parsed === undefined ? undefined : resolveLegacyWorkAddress(parsed, state.works);
         // 退到一个认不得的地址（初始的 `/`、手改的 `/foo/bar`）：落回第一个房间，
-        // 不要把界面清空
-        if (target === undefined || !isKnown(target, state.chats, state.works)) {
+        // 不要把界面清空。但 `/chat/<id>` 是可能存在的可路由会话（worker Session）：
+        // 先问服务端取一行，取不到才落回。
+        if (target === undefined || !isKnown(target, state.chats, state.works, state.extraChats)) {
+            if (target !== undefined && target.page === DEFAULT_PAGE && target.id !== '') {
+                void fetchExtraChat(target.id).then((chat) => {
+                    if (chat === undefined) {
+                        const fallback = fallbackAddress(state.chats);
+                        if (fallback.id !== '') actions.navigate(fallback, { replace: true });
+                        return;
+                    }
+                    emit({ ...state, extraChats: [chat] });
+                    actions.navigate(target, { replace: true });
+                });
+                return;
+            }
             const fallback = fallbackAddress(state.chats);
             if (fallback.id !== '') actions.navigate(fallback, { replace: true });
             return;
@@ -1193,7 +1244,9 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
             .then(() => refresh())
             .catch(() => undefined);
     }
-    const address = resolveAddress(visibleChats, works);
+    // `/chat/<sessionId>` 直达 worker 会话：那条房间不在 chat.list 里，按地址向服务端取一行
+    const extraChats = await extraChatsFor(rawUrl ?? state.address, visibleChats, works);
+    const address = resolveAddress(visibleChats, works, extraChats);
     // 用户 2026-11-28 裁：**不兜底**。没设默认就是没有 —— 界面显示「未设置」，
     // 建实体时不带模型，不再悄悄用「第一个可用模型」顶替（那会让配置页与 bot 处两个口径）。
     const defaultModelKey = catalog.defaultModelKey ?? '';
@@ -1210,6 +1263,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
         defaultModelKey,
         chats: visibleChats,
         works,
+        extraChats,
         lastActivity,
         pendingAsks,
         pendingAskTitles,
@@ -1225,8 +1279,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
         // 每次都新建，所以在这里兜住。
         address: sameAddress(state.address, address) ? state.address : address,
         // 实体页的地址里是**实体 id**（项目名）；项目页反查回 dir bot 房
-        selectedId:
-            chatOfEntityAddress(address, visibleChats)?.id ?? (address.page === DEFAULT_PAGE ? address.id : ''),
+        selectedId: chatOfEntityAddress(address, visibleChats)?.id ?? (address.page === DEFAULT_PAGE ? address.id : ''),
         // 轮询成功不该抹掉用户还没看到的错误（改名失败这类和「服务端在不在」无关）
         error: opts.keepError === true ? state.error : undefined,
     });
@@ -1388,14 +1441,14 @@ export const actions = {
         const normalized = resolveLegacyWorkAddress(target, state.works);
         const knownEmpty = state.chats.length === 0 && state.works.length === 0;
         const next =
-            !knownPage(normalized.page) || (!knownEmpty && !isKnown(normalized, state.chats, state.works))
+            !knownPage(normalized.page) ||
+            (!knownEmpty && !isKnown(normalized, state.chats, state.works, state.extraChats))
                 ? fallbackAddress(state.chats)
                 : normalized;
         if (next.id === '' || sameAddress(state.address, next)) return;
         writeAddress(next, opts.replace === true);
         // 房间反解成容器 id（项目页 → dir bot 房）
-        const selectedId =
-            chatOfEntityAddress(next, state.chats)?.id ?? (next.page === DEFAULT_PAGE ? next.id : '');
+        const selectedId = chatOfEntityAddress(next, state.chats)?.id ?? (next.page === DEFAULT_PAGE ? next.id : '');
         const chatId = selectedId;
         // 切走前把输入框里还没写出去的字立即落盘（防抖计时器可能还差几百毫秒）
         void drafts.flush(state.selectedId === '' ? undefined : state.selectedId);
@@ -1640,12 +1693,22 @@ export const actions = {
     },
 
     /**
+     * 打开一个**不在侧栏列表里**的可路由会话（worker Session 等）：
+     * 先向服务端取一行（`chat.get`），再导航到 `/chat/<id>`。
+     */
+    openLinkedChat(id: string): Promise<void> {
+        return fetchExtraChat(id).then((chat) => {
+            if (chat === undefined) return;
+            emit({ ...state, extraChats: [chat] });
+            actions.navigate(addressOf(DEFAULT_PAGE, id));
+        });
+    },
+
+    /**
      * 打开一个 Work：聚焦它（`tasks.focus`）并回到所属项目的 dir bot 页（2026-12-28 Work 页删除）。
      */
     openWork(id: string): Promise<void> {
-        const work = state.works.find((item) => item.id === id) as unknown as
-            | Record<string, unknown>
-            | undefined;
+        const work = state.works.find((item) => item.id === id) as unknown as Record<string, unknown> | undefined;
         const projectId = typeof work?.['projectId'] === 'string' ? (work['projectId'] as string) : '';
         return actions
             .focusWork(id, true)
@@ -1737,6 +1800,11 @@ export function openEntity(target: NavAddress): Promise<void> {
 /** 打开一个 Work：聚焦它 + 回到所属 dir bot 页（Work 页 2026-12-28 删除） */
 export function openWork(id: string): Promise<void> {
     return actions.openWork(id);
+}
+
+/** 打开一个不在侧栏列表里的可路由会话（worker Session 等）—— `/chat/<sessionId>` 直链 */
+export function openLinkedChat(id: string): Promise<void> {
+    return actions.openLinkedChat(id);
 }
 
 /**
