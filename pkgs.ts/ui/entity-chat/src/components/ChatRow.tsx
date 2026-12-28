@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
-import { formatAddress, chatAddressOf } from '../address';
+import { formatAddress, entityAddressOf } from '../address';
 import { useHasDraft } from '../drafts';
 import {
     formatActivityAgo,
@@ -171,16 +171,13 @@ export function ChatRowView({
      * 画了「关闭」按钮，点了会把 `data.status` 写成 closed，而它根本不是任务状态。
      */
     const openTask = isTask && taskStatusOf(chat) === 'open';
-    /** 置顶中（`data.pinnedAt` 有效）：行尾那颗按钮据此显示 📌 / 📌̸（`Pin` / `PinOff`） */
-    const pinned = isTask && isPinned(chat);
-    /** 被委派的子任务：生命期与置顶都随父 —— 行尾不出 pin 按钮 / 关闭按钮 */
-    const delegatedChild = chat.delegatedBy !== undefined;
+    /** 批 11 / u43：置顶只对房（dir bot 房 = 项目行）生效 —— Work 的 pin 语义退场 */
+    const pinned = isProject && isPinned(chat);
     /** 任务编号（非 task / 没编号 = undefined）。提出来是为了 narrow 后直接用 */
     const number = taskNumberOf(chat);
     // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装。
-    //
-    // 行保持 `/chat/<id>` 的老写法（同一处位置，换写法会牵动一批断言与复制出去的链接）。
-    const href = formatAddress(chatAddressOf(chat));
+    // 批 11 / u43：task 行 = Work → /work/<taskId>（Work 页）；项目行 = /project/...
+    const href = formatAddress(entityAddressOf(chat));
 
     // 收起态（rail 56px）：**只留一个图标**。形状 = 容器种类（任务 open/closed，项目 =
     // 文件夹），状态装饰（出错红 / 在跑呼吸）两种容器一样有。行本身是链接，所以状态只能
@@ -394,10 +391,8 @@ export function ChatRowView({
                         </Button>
                     )}
 
-                    {/* 置顶：**行上的显式按钮**，不藏在 ⋮ 里（用户 2026-11-28：“放到外面，用的很频繁”）。
-                    放在动作区最左（最靠近标题）：它是这颗行上最常点的一颗；关闭/打开是
-                    完成时才点一次的（低频），排在它右边。只对任务 —— 项目本来就在树顶。 */}
-                    {isTask && !delegatedChild && (
+                    {/* 批 11 / u43：置顶只对房（项目行 = dir bot 房）生效 */}
+                    {isProject && (
                         <Button
                             variant="ghost"
                             size="icon-2xs"

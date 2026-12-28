@@ -61,6 +61,7 @@ const { Sidebar } = await import('../src/components/Sidebar');
 const { actions, setDiyClient, useIsCurrentChat, useChats } = await import('../src/store');
 const { NAV_SOURCES } = await import('../src/nav/index');
 
+/** 房间（chat.list）：项目 = dir bot 房 + 未归属容器 */
 const chats: Chat[] = [
     ({
 	id: 'proj:diy',
@@ -70,6 +71,17 @@ const chats: Chat[] = [
 	dir: '~/git/diy/diy',
 	botIds: []
 }),
+    ({
+	id: 'stock-1',
+	type: 'stock',
+	modelKey: 'm',
+	name: '孤儿容器',
+	botIds: []
+}),
+];
+
+/** Work（tasks.list）：批 11 / u43 起不在 chat.list 里了（Work 没有自己的聊天房） */
+const works: Chat[] = [
     ({
 	id: 'task:t-open',
 	type: 'task',
@@ -87,13 +99,6 @@ const chats: Chat[] = [
 	projectId: 'proj:diy',
 	status: 'closed',
 	closedAt: Date.now() - 3 * 36e5,
-	botIds: []
-}),
-    ({
-	id: 'stock-1',
-	type: 'stock',
-	modelKey: 'm',
-	name: '孤儿容器',
 	botIds: []
 }),
 ];
@@ -158,12 +163,24 @@ beforeEach(async () => {
     // `refresh` 之后 `state.chats` 引用不变，「列表换了一份」这件事根本测不出来。
     setDiyClient({
         chat: {
-            list: async () => chats.map((chat) => (({
-	...chat,
-	...chat.data
-}))),
+            list: async () =>
+                chats.map((chat) => ({
+                    ...chat,
+                    ...chat.data,
+                })),
         },
-        tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
+        // Work 列表单独一条 RPC（每次也回新对象，同 chat.list）
+        tasks: {
+            list: async () => ({
+                tasks: works.map((work) => ({
+                    ...work,
+                    ...work.data,
+                })),
+            }),
+            update: async () => ({}),
+            create: async () => ({}),
+            remove: async () => ({}),
+        },
         projects: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
         models: { list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }) },
         load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),

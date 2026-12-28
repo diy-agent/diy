@@ -23,7 +23,7 @@ import {
     SettingsDialog,
 } from './components/Dialogs';
 import type { Chat } from './model';
-import { actions, useDefaultModelKey, useChats } from './store';
+import { actions, useDefaultModelKey, useChats, useWorks } from './store';
 
 type Dialog =
     | null
@@ -48,6 +48,7 @@ export interface Dialogs {
  */
 export function useChatDialogs(): Dialogs {
     const chats = useChats();
+    const works = useWorks();
     const defaultModelKey = useDefaultModelKey();
     const [dialog, setDialog] = React.useState<Dialog>(null);
 
@@ -57,7 +58,10 @@ export function useChatDialogs(): Dialogs {
     const requestDelete = React.useCallback((target: Chat) => setDialog({ kind: 'delete', chatId: target.id }), []);
 
     const taskProject = dialog?.kind === 'task' ? chats.find((item) => item.id === dialog.projectId) : undefined;
-    const deleteTarget = dialog?.kind === 'delete' ? chats.find((item) => item.id === dialog.chatId) : undefined;
+    const deleteTarget =
+        dialog?.kind === 'delete'
+            ? (chats.find((item) => item.id === dialog.chatId) ?? works.find((item) => item.id === dialog.chatId))
+            : undefined;
 
     const element = (
         <>
@@ -70,9 +74,7 @@ export function useChatDialogs(): Dialogs {
             {dialog?.kind === 'task' && taskProject !== undefined && (
                 <CreateTaskDialog
                     project={taskProject}
-                    suggestedName={`新任务 ${
-                        chats.filter((item) => item.projectId === dialog.projectId).length + 1
-                    }`}
+                    suggestedName={`新任务 ${works.filter((item) => item.projectId === dialog.projectId).length + 1}`}
                     onClose={() => setDialog(null)}
                     // 不 void：对话框要等"建成了"才关（失败留在对话框里重试）
                     onSubmit={(input) => actions.createTask(dialog.projectId, input.name)}
@@ -81,7 +83,7 @@ export function useChatDialogs(): Dialogs {
             {dialog?.kind === 'delete' && deleteTarget !== undefined && (
                 <ConfirmDeleteDialog
                     chat={deleteTarget}
-                    taskCount={chats.filter((item) => item.projectId === dialog.chatId).length}
+                    taskCount={works.filter((item) => item.projectId === dialog.chatId).length}
                     onClose={() => setDialog(null)}
                     onConfirm={() => void actions.deleteChat(dialog.chatId)}
                 />

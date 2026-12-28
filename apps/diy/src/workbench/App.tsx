@@ -36,6 +36,7 @@ import {
     useChats,
     useSelectedChat,
     Modal,
+    WORK_PAGE,
 } from '@diy-agent/entity-chat';
 import { defineTool, usePageBridge, type PageCapabilityDefinition, type PageConfirmRequest } from '@diy-agent/agent-ui';
 import { Button } from '@diy-agent/ui-shadcn';
@@ -61,7 +62,7 @@ import { useChaosOpenSignal } from './chaosOpen';
 import { SwipeTuningPanel } from './SwipeTuningPanel';
 import { globalContributions } from './global';
 import { PageAssistant } from './PageAssistant';
-import { pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
+import { pageFor, settingsPage, statusPage, usagePage, wbViews, workPage } from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE, SETTINGS_SECTIONS } from './settings';
 import { RecoveryNotice } from './RecoveryNotice';
 import { STATUS_PAGE } from './status';
@@ -437,8 +438,11 @@ function Host() {
         );
     }
 
+    // 批 11 / u43：Work 页（地址 /work/<taskId>）—— Work 没有聊天房，selectedChat 返回 Work 行
+    const isWorkPage = address.page === WORK_PAGE;
+
     // 没有房间时**也要**有导航：新建第一个房间的入口就在左栏，把它藏起来等于没法开工
-    if (!chat) {
+    if (!chat && !isWorkPage) {
         return (
             <DialogsProvider value={dialogs}>
                 <ShellFrame>
@@ -461,7 +465,8 @@ function Host() {
         );
     }
 
-    const page = pageFor(chat.type);
+    // 批 11 / u43：Work 页用自己的模板（不是 task 聊天页）；其余按 chat.type
+    const page = isWorkPage || chat === undefined ? workPage : pageFor(chat.type);
 
     return (
         <DialogsProvider value={dialogs}>

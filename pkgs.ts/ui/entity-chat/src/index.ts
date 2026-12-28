@@ -11,11 +11,11 @@
 
 export { App as EntityChatApp } from './App';
 export type { Bot, Item, Chat } from './model';
-export { chatTitle, statusInkOf } from './model';
+export { chatTitle, statusInkOf, focusWorkOf as focusWorkOfChat, pinnedRoomsOf, taskNumberOf, taskStatusOf, closedTasksOf, historyRowsOf } from './model';
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
-export { conversationOf, navigate, openEntity, setTaskApprovalMode, setTaskFlow, useStore } from './store';
+export { conversationOf, navigate, openEntity, setTaskApprovalMode, setTaskFlow, useStore, actions, useWorks, isCurrentChat } from './store';
 export { useComposerMentions } from './composerMentions';
 
 // dev / 测试用：把传输换成内存实现（`chat-core` 的 MockChatClient）。
@@ -24,6 +24,7 @@ export { diy, setDiyClient } from './store';
 export {
     addressOf,
     ENTITY_PAGES,
+    WORK_PAGE,
     entityAddressOf,
     formatAddress,
     knownPage,
@@ -32,6 +33,8 @@ export {
     chatAddressOf,
     chatOfEntityAddress,
     sameAddress,
+    workAddressOf,
+    resolveLegacyWorkAddress,
 } from './address';
 export type { NavAddress } from './address';
 

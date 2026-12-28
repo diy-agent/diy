@@ -27,7 +27,7 @@ import {
 
 import { artifactHref } from '../artifactLink';
 import { taskNumberOf, type Chat } from '../model';
-import { diy, useChats, useSelectedChat } from '../store';
+import { actions, diy, useChats, useSelectedChat, useWorks } from '../store';
 import { locateBatch, locateTask, locateWorkItem } from '../workItemLocate';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
@@ -279,6 +279,7 @@ function BatchChip({ number, label }: { number: string; label: React.ReactNode }
  */
 export function CiteChip({ target, label }: { target: RefTarget; label: React.ReactNode }): React.JSX.Element {
     const chats = useChats();
+    const works = useWorks();
     // 房间 → 项目仓库（行上的 `repo`，由服务端从 `.git/config` 补，见 apps/diy/server/git-repo.ts）
     const chat = useSelectedChat();
     const repo = typeof chat?.repo === 'string' ? chat.repo : undefined;
@@ -291,11 +292,11 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
 
     // ── task：按号找房间（2026-12-12 起正文写作 `##76`）──────────────────
     if (target.kind === 'task') {
-        const chat = taskByNumber(chats, target.value);
+        const chat = taskByNumber(works, target.value) ?? taskByNumber(chats, target.value);
         const title = chat === undefined ? undefined : chatTitleOf(chat);
         const onOpen = (): void => {
-            // 2026-12-12 用户：不改当前页面，只在侧栏导航树里框选到那个任务
-            if (chat !== undefined) locateTask(target.value);
+            // 批 11 / u43：有 Work 引用的消息点击 → 打开 Work 页（不再只是侧栏定位）
+            if (chat !== undefined) actions.select(chat.id);
         };
         /*
          * 找不到时**卡片自己说清楚**（2026-12-12 用户：「##44 不行，是被删了？」）：
@@ -311,7 +312,7 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
                         title={
                             chat === undefined
                                 ? `任务 ##${target.value} 不在当前列表（可能已删除 / 还没加载）`
-                                : `任务 ##${target.value} · 点击在侧栏定位`
+                                : `任务 ##${target.value} · 点击打开 Work 页`
                         }
                     >
                         {chat === undefined ? label : `t${target.value} ${title ?? ''}`}

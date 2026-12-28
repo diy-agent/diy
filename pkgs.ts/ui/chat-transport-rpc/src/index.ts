@@ -47,6 +47,21 @@ import type {
 export type { Bot, BotRow, JobRunRow };
 export type { BotOutcome } from '@diy-agent/protocol';
 
+/**
+ * Work（`work_tasks` 的一行；`tasks.list` 返回）：与 Chat 同形（type='task'）+ Work 级字段。
+ * 批 11 / u43：Work 不再有自己的聊天房，UI 的 Work 行 / Work 页都读这份投影。
+ */
+export type WorkRow = Chat & {
+    readonly ownerBotId?: string | null;
+    readonly modelKey?: string | null;
+    readonly reasoningEffort?: string | null;
+    readonly instructions?: string | null;
+    readonly updatedAt?: number;
+    readonly createdAt?: number;
+    readonly taskDir?: string;
+    readonly delegatedBy?: string;
+};
+
 /** 项目文档挂载的一根（`docs.*` 的项；与服务端 `DocMountInfo` 同形） */
 export interface DocMountInfo {
     readonly path: string;
@@ -547,25 +562,52 @@ export class RpcChatClient implements ChatClient {
             turnTo?: number;
             includeRetired?: boolean;
         }): Promise<unknown> => this.call('chat.sessionMessages', input),
+        /**
+         * 房间历史（items / total / hasMore / readOnly）。Work 页的「历史对话」只读：
+         * 旧 task 房已无 actor，服务端按 chat_entries 回 `readOnly: true`。
+         */
+        history: (
+            id: string,
+            limit?: number,
+        ): Promise<{
+            items: Array<Record<string, unknown>>;
+            total?: number;
+            hasMore?: boolean;
+            readOnly?: boolean;
+        }> => this.call('chat.history', { id, ...(limit === undefined ? {} : { limit }) }),
     };
 
-    /** 任务的增删改（2026-12-11，u248：从 `chats.*` 分出来） */
+    /** 任务（Work）的增删改 + 列表 / 聚焦（批 11 / u43：Work 无房，列表分离出来） */
     readonly tasks = {
+        /** Work 列表（tasks.list）：Work 不在 chat.list 里了，侧栏 Work 行 / Work 页用它 */
+        list: (input: { projectId?: string } = {}): Promise<{ tasks: WorkRow[] }> => this.call('tasks.list', input),
+        /**
+         * 聚焦 / 清除聚焦一个 Work（dir bot 房 = 所属项目的 project 房）：
+         * 返回 { chatId: dir bot 房 id, workId: string | null }。
+         */
+        focus: (input: { id: string; on?: boolean }): Promise<{ chatId: string; workId: string | null }> =>
+            this.call('tasks.focus', input),
         create: (input: {
             projectId: string;
             title: string;
             dir?: string;
-        }): Promise<Chat> => this.call('tasks.create', input),
+        }): Promise<WorkRow> => this.call('tasks.create', input),
         update: (input: {
             id: string;
             title?: string;
             status?: 'open' | 'closed';
+            /** Work 级模型覆盖（null = 清掉、回继承 dir bot） */
+            modelKey?: string | null;
+            /** Work 级推理强度覆盖（null = 清掉） */
+            reasoningEffort?: string | null;
+            /** Work 级指令覆盖（null / 空串 = 清掉） */
+            instructions?: string | null;
             /** 批 24 v3：工作流（flow id）= 工作流态；null = 普通态（默认工作态） */
             flowId?: string | null;
             /** 批 24 v3：审批挡覆写（auto / human）；null = 跟随全局默认 */
             approvalMode?: ApprovalMode | null;
             data?: Record<string, unknown>;
-        }): Promise<Chat> => this.call('tasks.update', input),
+        }): Promise<WorkRow> => this.call('tasks.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('tasks.remove', { id }),
     };
 
