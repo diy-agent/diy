@@ -1,4 +1,4 @@
-> 状态：实施中 · 2026-12-28 · 批（work_batches）彻底退役
+> 状态：候选 · 2026-12-28 · 批（work_batches）彻底退役
 >
 > 目标：批从数据 / 工具 / RPC / flow / 上下文 / UI 全面退场；WorkItem 直接挂 Work；flow 迁 Work 级；删 Work 页；删 Work 级覆盖三列；左栏工作列表迁 viewset。
 > 相关：`docs/plans/2026-12-27-bot-first-architecture.md`（核心概念只有 Bot / Work / WorkItem / Session / Turn + 可选 FlowRun，没有「批」）。
@@ -18,7 +18,7 @@
 
 ## 2. 数据模型
 
-### 2.1 表变化（迁移 `152-retire-batches`）
+### 2.1 表变化（迁移 `151-retire-batches`）
 
 | 对象 | 变化 |
 |---|---|
@@ -36,7 +36,7 @@
 
 - `work_delegations.parent_batch_id` / `child_batch_id` 列保留（历史数据），新委派一律 `null`。
 
-迁移规矩（`.diy/knowledge/dev/migration.md`）：新建 `pkgs.ts/core/migration/src/152-retire-batches.ts`，注册 `index-list.ts`（`m152`）；`done(rt)` 覆盖全部新资源（`!hasTable('work_batches')` 且 `flow_current` 在且三列不在且 `work_flow_events` 无 `batch_id`）；`./sha.sh migrate checksums` 重生成；`./sha.sh migrate verify` 在 prod 副本演练。**不改 `db.ts` 的 003 基线建表**（老迁移依赖旧列，删除只在 152 里做，与 `134-drop-task-fields` 同法）。
+迁移规矩（`.diy/knowledge/dev/migration.md`）：新建 `pkgs.ts/core/migration/src/151-retire-batches.ts`，注册 `index-list.ts`（`m152`）；`done(rt)` 覆盖全部新资源（`!hasTable('work_batches')` 且 `flow_current` 在且三列不在且 `work_flow_events` 无 `batch_id`）；`./sha.sh migrate checksums` 重生成；`./sha.sh migrate verify` 在 prod 副本演练。**不改 `db.ts` 的 003 基线建表**（老迁移依赖旧列，删除只在 152 里做，与 `134-drop-task-fields` 同法）。
 
 ### 2.2 WorkItem 状态（不变）与验收 / 打回（改 WorkItem 级）
 
@@ -117,7 +117,7 @@
 ## 6. 测试
 
 - 删 / 改提批的旧断言：`workitem-batch*.test`（改新模型）、`batchNotesIme.test`（删）、`workItemBoardList`（改 WorkItem 级）、`workitem-flow.test`（改 task 级 flow）、`flow-loop` 测试（改 Work 级快照）、`rpc.test` / `chat-refs.test` 等。
-- 新增：迁移 152 测试（老库副本：work_batches 没了、work_tasks 三列没了、flow_current 回填、work_flow_events 去 batch_id）；`workItems.reject`；`flow_move` 工具；`flows.advance` 等 RPC。
+- 新增：迁移 151 测试（老库副本：work_batches 没了、work_tasks 三列没了、flow_current 回填、work_flow_events 去 batch_id）；`workItems.reject`；`flow_move` 工具；`flows.advance` 等 RPC。
 - `./sha.sh migrate checksums` + `./sha.sh migrate verify`（prod 副本）；`./sha.sh check all`、`./sha.sh build-pkgs` 必须 EXIT 0。
 
 ## 7. 文档 / 知识
@@ -129,6 +129,6 @@
 ## 8. 实施顺序（commit 分块，Signed）
 
 1. 设计文档（本文件）。
-2. 后端：协议（flows / api / types）→ 迁移 152 + checksums → work store/work-tools/work-contracts → entity-runtime（context / remind / bot-runtime / history）→ flow-loop → server app.ts → 测试。
+2. 后端：协议（flows / api / types）→ 迁移 151 + checksums → work store/work-tools/work-contracts → entity-runtime（context / remind / bot-runtime / history）→ flow-loop → server app.ts → 测试。
 3. 前端：entity-chat（address / store / workItems / board view / transport）→ apps/diy workbench（pages / ProjectWorksView / App）→ 测试。
 4. 收尾：知识 / standards / 文案、migration verify、check all、build-pkgs、lab 验证（playwright 1280×800）。

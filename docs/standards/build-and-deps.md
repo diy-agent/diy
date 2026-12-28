@@ -198,7 +198,7 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 **自查动作**：除了演练成功，还要逐条对一遍旧库真实数据（撞 UNIQUE 的候选对、空值、缺列）；改写到
 有 UNIQUE 约束的列（`work_artifacts(chat_id,url)`、`bots(domain_type,domain_id)`、
 `work_items(task_id,number)`、`task_units(task_id,number)`、`turns(entity_id,bot_id) WHERE ended_at IS NULL`、
-`task_batches(task_id) WHERE status='active'`）时必须先查重：先到先得，后到者合并字段再删行。
+`task_batches(task_id) WHERE status='active'`（该表 2026-12-28 随批退役））时必须先查重：先到先得，后到者合并字段再删行。
 
 **怎么查**：`./sha.sh standards migration-rehearsal`。
 

@@ -115,4 +115,4 @@ rg -n "'Enter'" pkgs.ts apps -g '*.tsx' -g '*.ts' -g '!**/*.test.*'
 rg -n "useEnterSubmit|isComposing|isSubmitKey" pkgs.ts apps -g '*.tsx' -g '*.ts'
 ```
 
-验收测试的写法与现成样例（`composer.test.tsx` / `enter.test.tsx` / `dialogEnterIme.test.tsx` / `batchNotesIme.test.tsx`）都在 `docs/ui-inputs.md`。
+验收测试的写法与现成样例（`composer.test.tsx` / `enter.test.tsx` / `dialogEnterIme.test.tsx`）都在 `docs/ui-inputs.md`。
