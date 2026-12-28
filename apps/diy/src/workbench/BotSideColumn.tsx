@@ -1,11 +1,11 @@
-// BotSideColumn.tsx —— 项目页左栏「工作」视图（批 15 / lab，u62 + u63；2026-12-28 u64 改 WorkItem 级）。
+// BotSideColumn.tsx —— 项目页左栏「工作」视图（批 15 / lab，u62 + u63；2026-12-28 u74 改 Work 级验收）。
 //
 // 一屏看全这个 dir bot 的工作情况：
 //   · 顶部：dir bot 头像入口（点了回到中间的 dir bot 管理者会话）；
-//   · 待我处理：待答提问（点 → 跳 AskCard）+ 待验收 WorkItem（该 bot 下 Work 中 status=done 的条目；
-//     批已退役 → 没有「待验收批」，直接到条目级；就地「验收 / 打回」）；
-//   · Works：每张 Work 卡片内直接列出它的 WorkItem 列表（含 worker 状态；done 的条目给
-//     「验收」「打回」按钮；点带 worker 的条目 → 中间对话区切到该 worker 会话）。
+//   · 待我处理：待答提问（点 → 跳 AskCard）+ 待验收 **Work**（该 bot 下 WorkItem 全 done/closed 的
+//     open Work；Work 级「验收 / 打回」）；
+//   · Works：每张 Work 卡片内直接列出它的 WorkItem 列表（含 worker 状态；全 done/closed 的 open Work
+//     卡上也有 Work 级「验收 / 打回」；点带 worker 的条目 → 中间对话区切到该 worker 会话）。
 //
 // 与 ChatBody 的联动走 `workView.ts` 的模块级小 store（左栏现在挂在项目页 viewset 里）。
 import * as React from 'react';
@@ -350,6 +350,12 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                 const summary = summaries[work.id] ?? EMPTY_SUMMARY;
                 const pct = summary.total === 0 ? 0 : Math.round((summary.finished / summary.total) * 100);
                 const number = (work as unknown as { number?: number }).number;
+                const cardKey = `card:${work.id}`;
+                const cardBusy = busyKey === cardKey;
+                const readyForAccept =
+                    work.status !== 'closed' &&
+                    summary.items.length > 0 &&
+                    summary.items.every((row) => row.status === 'done' || row.status === 'closed');
                 return (
                     <div
                         key={work.id}
@@ -381,6 +387,43 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                 <div className="h-1 rounded bg-emerald-500" style={{ width: `${pct}%` }} />
                             </div>
                         </button>
+                        {readyForAccept ? (
+                            <div className="flex flex-col gap-1 border-t border-border px-2 py-1">
+                                {rejectKey === cardKey ? (
+                                    rejectControls(cardKey, work.id)
+                                ) : (
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="min-w-0 flex-1 text-muted-foreground">
+                                            WorkItem 全 done/closed，可验收归档
+                                        </span>
+                                        <Button
+                                            size="xs"
+                                            variant="outline"
+                                            disabled={cardBusy}
+                                            data-work-card-accept={work.id}
+                                            onClick={() => void acceptWork(cardKey, work.id)}
+                                        >
+                                            {cardBusy ? '验收中…' : '验收'}
+                                        </Button>
+                                        <Button
+                                            size="xs"
+                                            variant="ghost"
+                                            disabled={cardBusy}
+                                            data-work-card-reject={work.id}
+                                            onClick={() => {
+                                                setRejectKey(cardKey);
+                                                setRejectText('');
+                                            }}
+                                        >
+                                            打回
+                                        </Button>
+                                    </div>
+                                )}
+                                {rowErrors[cardKey] === undefined ? null : (
+                                    <div className="break-words text-destructive">{rowErrors[cardKey]}</div>
+                                )}
+                            </div>
+                        ) : null}
                         <ul
                             className="flex flex-col gap-0.5 border-t border-border px-2 py-1"
                             data-work-items={work.id}

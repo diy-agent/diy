@@ -889,7 +889,7 @@ export function selfcheckInstruction(
     // 把摘要模板的八个维度拿过来当「自查清单」，获取方式换成「先拉回历史原文，再按需查工具」。
     //
     // 2026-12-19（u41/u42，lab 实测一段自查）：
-    // ① WorkItem账本 / 日志已经每轮动态挂在上下文（vars.workItems /
+    // ① WorkItem账本 / 日志已经每轮动态挂在上下文（vars.works /
     //    vars.journal）—— 原句提示「任务日志 journal / 计划与任务树」，bot 于是连调
     //    workItems.list 好几步，读回来的东西它本来就有；
     // ② 原来只写了一句「原文没丢，可调 history.*」，不是硬性步骤 —— 实测 bot 一次都没调过
@@ -935,7 +935,7 @@ export function selfcheckInstruction(
                   '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
               ]),
         '',
-        '**已经在上下文里动态挂载的东西，别再去查一遍**：WorkItem账本 `vars.workItems`（含全量列表 + Work 级 flow）、任务日志 `vars.journal`、挂载 `vars.mounts` —— 每轮都会重新给你，**不要调 `workItems.list` / `journal.list` 重读**（只有缺已验收条目这类数据时才用）。',
+        '**已经在上下文里动态挂载的东西，别再去查一遍**：WorkItem账本 `vars.works`（进行中 Work 的 map，含 items / counts / flow）、任务日志 `vars.journal`、挂载 `vars.mounts` —— 每轮都会重新给你，**不要调 `workItems.list` / `journal.list` 重读**（只有缺已验收条目这类数据时才用）。',
         '其余按需用工具补：`git status` / `git log` / 关键文件现状。',
         '按下面八个维度逐项确认，找不到的写「未知」，不要编：',
         '- 目标：用户要达成什么',

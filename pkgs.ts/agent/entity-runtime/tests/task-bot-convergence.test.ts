@@ -110,7 +110,7 @@ describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
         });
     }
 
-    it('没聚焦不投 vars.work / 账本节；聚焦后 vars.work + 账本 + 工具都指到聚焦 Work', async () => {
+    it('没聚焦时进行中 Work 也在 vars.works（无 focused）；聚焦后 focused 项 + 工具都指到聚焦 Work', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'entity-focus-'));
         try {
             const spec = projectSpec();
@@ -121,8 +121,12 @@ describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
             const before = await hBefore.chat.nextRequestEstimate();
             const bodyBefore = JSON.parse(before.text) as { system?: string };
             const sysBefore = JSON.parse(bodyBefore.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
-            expect(sysBefore['work']?.vars).toBeUndefined();
-            expect(sysBefore['workItems']?.vars).toBeUndefined();
+            const worksBefore = sysBefore['works']?.vars as Record<string, Record<string, unknown>> | undefined;
+            expect(worksBefore).toBeDefined();
+            expect(Object.values(worksBefore ?? {})[0]?.['title']).toBe('聚焦工作');
+            expect(Object.values(worksBefore ?? {})[0]?.['focused']).toBeUndefined();
+            expect(sysBefore['work']).toBeUndefined();
+            expect(sysBefore['workItems']).toBeUndefined();
 
             // 聚焦后新开一个房间（system 快照按聚焦态装配）
             const store = openTestStore();
@@ -133,15 +137,16 @@ describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
             const after = await h.chat.nextRequestEstimate();
             const bodyAfter = JSON.parse(after.text) as { system?: string };
             const sysAfter = JSON.parse(bodyAfter.system ?? '{}') as Record<string, { vars?: Record<string, unknown>; help?: unknown }>;
-            expect(sysAfter['work']?.vars).toMatchObject({
+            const worksAfter = sysAfter['works']?.vars as Record<string, Record<string, unknown>> | undefined;
+            const focusedEntry = Object.values(worksAfter ?? {}).find((entry) => entry['focused'] === true);
+            expect(focusedEntry).toMatchObject({
                 id: 'work-1',
-                number: expect.any(Number),
                 title: '聚焦工作',
-                status: 'open',
-                projectId: 'proj:focus',
-                ownerBotId: BOT_A.id,
+                focused: true,
             });
-            expect(sysAfter['workItems']?.vars).toBeDefined();
+            expect(JSON.stringify(worksAfter)).toContain('聚焦工作项');
+            expect(sysAfter['work']).toBeUndefined();
+            expect(sysAfter['workItems']).toBeUndefined();
             expect(sysAfter).not.toHaveProperty('batches');
             // 工具面：账本 / 产物 / 租约工具都在
             expect(after.text).toContain('"workitem_upsert"');

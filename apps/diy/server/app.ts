@@ -144,7 +144,7 @@ import {
     specOfProject,
     sourceQuotesOf,
     workItemBoard,
-    workItemsContextText,
+    worksContextText,
     withSourceQuotes,
 } from '@diy-agent/work';
 import type { BotRuntimeDeps, ChatToolsOptions } from '@diy-agent/entity-runtime';
@@ -383,7 +383,7 @@ export function botScopedApi(baseApi: unknown, botId: string, allowPage = false)
     const injectActor = (input: object): object => ({ ...input, actor: botActor });
     const actorMethods: Record<string, readonly string[]> = {
         flows: ['advance', 'skip', 'assess', 'reject'],
-        workItems: ['accept', 'reject'],
+        tasks: ['accept', 'reject'],
     };
     const wrapGroup = (groupName: string, group: object): object =>
         new Proxy(group, {
@@ -1689,6 +1689,28 @@ function mountFlowLoopSupervisor(): void {
             if (task === undefined || task.status === 'closed' || task.closedAt !== null) return false;
             const { updatedAt: _omit, ...rest } = task;
             await store.saveTask({ ...rest, status: 'closed', closedAt: Date.now(), pinnedAt: null });
+            // 归档时落一条 journal + 房间公告（flow-loop 自动挡验收通过）
+            const text = `flow-loop 自动挡验收通过 Work「${task.title}」#${task.number} 并归档（WorkItem 已全部验收、流程走完）`;
+            try {
+                await store.appendJournal(taskId, { kind: 'decision', text });
+            } catch {
+                /* 归档已落库；journal 是旁路，失败不回滚 */
+            }
+            try {
+                const actor = await chatOf(task.projectId);
+                if (actor !== undefined) {
+                    await actor.say({
+                        text: `【flow-loop】${text}`,
+                        author: FLOW_LOOP_AUTHOR,
+                        kind: 'system',
+                        quiet: true,
+                        quietReason: 'flow-loop 自动归档（只留痕，不叫醒）',
+                        notify: { kind: 'flow-loop', text },
+                    });
+                }
+            } catch {
+                /* 公告是旁路：房间不在 / 写失败不影响归档结果 */
+            }
             // 归档 → 所属 dir bot 房广播，界面重拉 Works；同时清掉可能指向它的聚焦指针（focusWorkOf 也懒清）
             broadcast(task.projectId, { kind: 'ledger.changed' });
             return true;
@@ -6131,21 +6153,33 @@ export async function createDiyApp(opts: {
                     return withSourceQuotes(board, sourceQuotesOf(items));
                 },
                 /**
-                 * 模型读到的 `workItems` 节原文。
+                 * 模型读到的这个 Work 在 `vars.works` 里的条目原文（YAML）。
                  *
-                 * 与上下文注入**同一份代码**（`workItemsContextText()`）：界面若自己再拼一遍文本，
+                 * 与上下文注入**同一份代码**（`worksContextText()`）：界面若自己再拼一遍文本，
                  * 两边迟早在溢出退化 / 哪些条目点名上分叉，而人看这一页恰恰是在核对
                  * 「模型到底读到了什么」。
                  */
                 text: async ({ input }) => {
                     const task = await store.taskOf(input.id);
-                    return workItemsContextText({
-                        workItems: await store.listWorkItems(input.id),
+                    if (task === undefined) return worksContextText({ works: [] });
+                    return worksContextText({
+                        works: [
+                            {
+                                id: task.id,
+                                number: task.number,
+                                title: task.title,
+                                status: task.status,
+                                updatedAt: task.updatedAt,
+                                flowId: task.flowId ?? null,
+                                flowCurrent: task.flowCurrent ?? null,
+                                approvalMode: task.approvalMode ?? null,
+                                workItems: await store.listWorkItems(input.id),
+                                flowEvents: await store.listFlowEvents(input.id),
+                            },
+                        ],
                         catalog: flowsConfig,
-                        taskFlowId: task?.flowId ?? null,
-                        flowCurrent: task?.flowCurrent ?? null,
-                        flowEvents: await store.listFlowEvents(input.id),
-                        approvalMode: effectiveApprovalMode(task?.approvalMode ?? null, flowSettings),
+                        defaultApprovalMode: flowSettings.approvalMode,
+                        focusedWorkId: task.id,
                     });
                 },
                 /**

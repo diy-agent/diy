@@ -200,7 +200,7 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                             ) : sourceTab === 'task' ? (
                                 <span>work_tasks 那一行（任务数据的原始行）</span>
                             ) : (
-                                <span>注入 system 的 vars.workItems 原文</span>
+                                <span>注入 system 的 vars.works（这个 Work 的条目）</span>
                             )}
                             {sourceTab === 'context' && textView !== null && (
                                 <span>

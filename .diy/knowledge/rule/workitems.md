@@ -1,5 +1,5 @@
 ---
-desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；进行中 Work 自动进 context（vars.works）
+desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；唯一账本上下文 vars.works（进行中 Work 自动挂，聚焦项 focused:true）
 updated: 2026-12-28
 ---
 
@@ -41,8 +41,10 @@ updated: 2026-12-28
 
 ## 上下文
 
-- `vars.works`（dir bot 房，2026-12-28 u74）：**进行中（open）Work 的 map**（key = Work 号）—— 每 Work 带 `id` / `title` / `focused?` / `approvalMode` / `flow?` / `items?`（只列未 closed 的 WorkItem：`- [open|done] #号 首行 (id)`；超 40 行 / 4KB 退化成 counts+note）/ `counts{open,done,closed}`。**归档（closed）的 Work 不在里面**（归档 = 不再进 context）；聚焦不聚焦都自动挂；MAP_SECTIONS 按 Work 拆增量单元。
-- `vars.workItems`（聚焦 Work / task 房的账本）：`items` 全量 WorkItem 列表（seq 序一行一条：`- [open|done|closed] #3 首行 (u3)`）；超 40 行 / 4KB 退化成摘要；`counts`；`flow`（有 flow 时带 `{ id, name, spec?, steps[], current, assess, done, reject? }`）；`approvalMode`、`hint`（B 档提醒）。
+- **唯一账本上下文 = `vars.works`**（dir bot 房 / task 房；2026-12-28 u74）：**进行中（open）Work 的 map**（key = Work 号）—— 每 Work 带 `id` / `title` / `focused?` / `approvalMode` / `flow?` / `items?`（只列未 closed 的 WorkItem：`- [open|done] #号 首行 (id)`；超 40 行 / 4KB 退化成 counts+note）/ `counts{open,done,closed}` / `hint?`（B 档提醒，只挂 focused 项）。
+  - **聚焦 Work = `focused: true` 的那项**（域工具作用于它）—— 不另开 `vars.work` / `vars.workItems`（旧单元已删）；
+  - **归档（closed）的 Work 整项不在 map 里**（归档 = 不再进 context）；
+  - MAP_SECTIONS 按 work key 拆增量单元（改哪只只发那条）。
 - 提醒文案（`workItems-remind.ts`）三档（A prompt / B envelope / C tool）照旧；提醒里的动作是 `workitem_upsert` 标 done、`flow_move` 推阶段；验收 / 打回归人或在自动挡由 flow-loop 完成。
 
 ## RPC
@@ -57,11 +59,11 @@ updated: 2026-12-28
 
 - **Work 页已删（`/work/<id>` 没了）**：`/work/<id>` 与 `ref:task` = 聚焦该 Work（`tasks.focus`）+ 回到所属 dir bot 页（project 页）；Work 显示在项目页左栏「工作」视图（Works 卡片：WorkItem 列表；验收 / 打回在 Work 级——「待我处理」里对 Work 点「验收 / 打回」）。
 - 「待我处理」= 待答提问 + 待验收的 **Work**（该 dir bot 下 WorkItem 全 done/closed 的 open Work；Work 级验收 / 打回）。
-- 任务页「目标」视图：WorkItem 列表 + 工作流条（Work 级：推进 / 跳过 / 打回 / 待评估选阶段）；「源码」面板 = 存储（work_items）/ 任务（work_tasks 那一行）/ 上下文（vars.workItems YAML）。
+- 任务页「目标」视图：WorkItem 列表 + 工作流条（Work 级：推进 / 跳过 / 打回 / 待评估选阶段）；「源码」面板 = 存储（work_items）/ 任务（work_tasks 那一行）/ 上下文（vars.works 里这个 Work 的条目 YAML）。
 - 账本界面不轮询：`ledger.changed` 广播 → `useLedgerChange` 重拉 `workItems.list`。
 
 ## 历史
 
-- 2026-12-28（u74）：验收 / 打回改 **Work 级**（`tasks.accept / reject`，删 `workItems.accept / reject`）；flow-loop 自动挡新增完成 Work 自动 close 归档；dir bot 上下文新增 `vars.works`（进行中 Work 自动挂、归档脱开）。
+- 2026-12-28（u74）：验收 / 打回改 **Work 级**（`tasks.accept / reject`，删 `workItems.accept / reject`）；flow-loop 自动挡新增完成 Work 自动 close 归档（落 journal + 房间公告）；上下文只留 `vars.works`（进行中 Work 自动挂、focused 项即聚焦 Work，归档脱开；删 `vars.workItems` / `vars.work`）。
 - 2026-12-09：一级账本（父子退役）；2026-12-12 ~ 2026-12-27 曾以「批（work_batches）」为容器（plan/todos/notes/验收收批）—— **2026-12-28 整批退役**，回归 WorkItem 直接挂 Work + 人验收/打回。
 - 旧 `vars.batches` / `batch` 工具 / `batches.*` RPC / `workItems.acceptBatch` / Work 级覆盖三列 / `#B2` 批号引用 —— 已删，别接回来。

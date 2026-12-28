@@ -522,10 +522,9 @@ describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别�
 
     it('不再叫 bot 重读WorkItem / 批次（账本与日志已在上下文动态挂载）', async () => {
         const text = selfcheckInstruction(2, 12);
-        expect(text).toContain('vars.batches');
-        expect(text).toContain('vars.workItems');
+        expect(text).toContain('vars.works');
         expect(text).toContain('vars.journal');
-        expect(text).toContain('不要调 `workItems.list` / `batch.list`');
+        expect(text).toContain('不要调 `workItems.list` / `journal.list`');
         expect(text).not.toContain('计划与任务树');
     });
 
