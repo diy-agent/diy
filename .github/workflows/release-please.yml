@@ -20,6 +20,8 @@ permissions:
 
 jobs:
   release-please:
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,3 +77,41 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.release.outputs['pkgs.ts/app/diy--tag_name'] }}
         run: gh workflow run release.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" -f tag="${TAG}"
+
+  # npm 发布：Release PR 合并、release 产出后自动发（版本号已在 Release PR 里写好）
+  #   dev 分支 → dist-tag dev（版本 0.5.0-dev…）
+  #   main    → dist-tag latest（正式版）
+  # 仅发 scripts/publish-targets.mjs 的库包（`.\/sha.sh publish` 那条线）；app（publish app）仍手动。
+  publish-npm:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.releases_created == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: 装依赖
+        shell: bash
+        run: bash sha.sh sync-deps
+
+      - name: 发 npm（libs）
+        shell: bash
+        env:
+          NPM_PUBLISH_TOKEN: ${{ secrets.NPM_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_NAME}" = "dev" ]; then
+            bash sha.sh publish --tag dev
+          else
+            bash sha.sh publish
+          fi
