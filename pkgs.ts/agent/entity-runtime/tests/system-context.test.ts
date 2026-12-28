@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { instructionsOf, OUTPUT_CONVENTIONS, staticSectionsOf, staticSigOf } from '@diy-agent/agent';
-import type { BatchFacts, WorkItemFacts } from '@diy-agent/work';
+import type { WorkItemFacts } from '@diy-agent/work';
+import { defaultFlowCatalog } from '@diy-agent/protocol';
 import { buildChatSystemContext, createChatContext, dirsOfChat } from '../src/system-context';
 import { docMountKeyOf, writeDocMountPaths } from '../src/docs-mounts';
 import { clearWatchCache } from '../src/watch-cache';
@@ -104,8 +105,8 @@ describe('buildChatSystemContext', () => {
     it('空目录：没有链/知识库，但 diy / cwd 仍在信封里', async () => {
         const text = buildChatSystemContext({ cwd: tmp() });
         expect(text).toContain('"vars":');
-        // help 里一定有 `AGENTS.md 链` 这类字段说明（见 varsOf 的注释），所以剥掉再判
-        expect(varsOf(text)).not.toContain('AGENTS.md');
+        // help 里有 AGENTS.md 字段说明，剥掉 help 只看 vars：空目录没有 agent_md_chain 节
+        expect(varsDocOf(text)).not.toHaveProperty('agent_md_chain');
     });
 });
 
@@ -294,113 +295,69 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         expect(ctx.system).toBe(open.system);
     });
 
-    it('batches：未完成批次以 map 注入（key = 批号）；workItems 只剩 counts 汇总', async () => {
+    it('workItems：全量 WorkItem 列表 + Work 级 flow 视图（不再有 batches）', async () => {
         const repo = tmp();
         const facts: WorkItemFacts[] = [
-            { id: 'u1', workitem: '第一步', status: 'open', seq: 1 },
-            { id: 'u2', workitem: '第二步', status: 'done', seq: 2 },
-            { id: 'u3', workitem: '已收的', status: 'closed', seq: 3 },
-        ];
-        const batches: BatchFacts[] = [
-            {
-                id: '1',
-                title: '当前批',
-                status: 'in_progress',
-                workItems: ['u1', 'u2'],
-                plan: '先改数据层',
-                todos: [{ id: 'c1', text: '表建好', done: false }],
-                git: [],
-                notes: [],
-            },
-            {
-                id: '2',
-                title: '准备批',
-                status: 'not_started',
-                workItems: [],
-                plan: '',
-                todos: [],
-                git: [],
-                notes: [],
-            },
-            {
-                id: '3',
-                title: '已收批',
-                status: 'closed',
-                workItems: [],
-                plan: '',
-                todos: [],
-                git: [],
-                notes: [],
-            },
+            { id: 'u1', workitem: '第一步', status: 'open', seq: 1, number: 1 },
+            { id: 'u2', workitem: '第二步', status: 'done', seq: 2, number: 2 },
+            { id: 'u3', workitem: '已收的', status: 'closed', seq: 3, number: 3 },
         ];
         const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            workItems: () => ({ workItems: facts, batches }),
+            workItems: () => ({
+                workItems: facts,
+                catalog: defaultFlowCatalog(),
+                taskFlowId: 'dev',
+                flowCurrent: 'dev',
+            }),
         });
         const system = ctx.open().system;
-        expect(system).toContain('"batches":');
-        expect(system).toContain('当前批');
-        expect(system).toContain('先改数据层');
-        expect(system).not.toContain('"memo":');
-        expect(system).toContain('准备批');
-        // 已收批不进上下文；旧的待选池字段也没有了
-        expect(system).not.toContain('已收批');
-        expect(system).not.toContain('"pool":');
         expect(system).toContain('"workItems":');
+        expect(system).toContain('"items":');
+        expect(system).toContain('第一步');
         expect(system).toContain('"counts":');
+        expect(system).toContain('"flow":');
+        expect(system).toContain('开发');
+        expect(system).not.toContain('"batches"');
+        expect(system).not.toContain('"memo":');
     });
 
-    it('空账本：batches / workItems 两节都缺席（不造空壳冒充）', async () => {
+    it('空账本：workItems 节缺席（不造空壳冒充）', async () => {
         const repo = tmp();
         const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            workItems: () => ({ workItems: [], batches: [] }),
+            workItems: () => ({ workItems: [] }),
         });
-        // 变量树顶层都在 `vars:` 下，所以缩进两格才是真断言（写 `\nworkItems:` 永远为真 = 白测）
         const vars = varsOf(ctx.open().system);
         expect(vars).not.toContain('"workItems"');
         expect(vars).not.toContain('"batches"');
     });
 
-    it('batches：改一批只走那一批的增量（map 单元），system 逐字不动', async () => {
+    it('workItems：WorkItem 变化只走 workItems 增量，system 逐字不动', async () => {
         const repo = tmp();
         const facts: WorkItemFacts[] = [
-            { id: 'u1', workitem: '第一步', status: 'open', seq: 1 },
-            { id: 'u2', workitem: '第二步', status: 'open', seq: 2 },
-        ];
-        const batches: BatchFacts[] = [
-            {
-                id: '1',
-                title: '一批',
-                status: 'in_progress',
-                workItems: ['u1', 'u2'],
-                plan: '',
-                todos: [],
-                git: [],
-                notes: [],
-            },
+            { id: 'u1', workitem: '第一步', status: 'open', seq: 1, number: 1 },
+            { id: 'u2', workitem: '第二步', status: 'open', seq: 2, number: 2 },
         ];
         const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            workItems: () => ({ workItems: facts, batches }),
+            workItems: () => ({ workItems: facts }),
         });
         const open = ctx.open();
         expect(open.system).toContain('第一步');
 
         ctx.step();
         ctx.commit();
-        // 改这批的一个字段（plan）→ 只有 `batches.1` 这一单元变；workItems 汇总不变
-        batches[0] = { ...batches[0]!, plan: '改成新做法' };
+        facts[0] = { ...facts[0]!, status: 'done' };
         const step = ctx.step();
-        expect(step.delta?.paths).toContain('batches.vars.1');
-        expect(step.user).toContain('改成新做法');
-        expect(step.delta?.paths).not.toContain('workItems');
+        expect(step.delta?.paths).toContain('workItems');
+        expect(step.user).toContain('done');
         expect(ctx.system).toBe(open.system);
     });
 

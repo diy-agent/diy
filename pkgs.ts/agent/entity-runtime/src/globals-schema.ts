@@ -118,7 +118,6 @@ export const AssembleGlobalsSchema = z.object({
             // frontmatter 的同一份；空串 = 文件头里没有这个键。
             ...TASK_HEAD_SHAPE,
             // 委派父子上下文（批 25 / P0-2）：`parent` 仍是字符串（老读法兼容），结构化信息另放
-            parentBatch: z.string().nullable().optional().describe('父批 id（委派子任务才有）'),
             parentWorkItem: z.string().nullable().optional().describe('父WorkItem id（委派子任务才有）'),
             delegationId: z.string().optional().describe('委派记录 id（子侧）'),
             attempt: z.number().optional().describe('第几次执行尝试'),
@@ -126,7 +125,6 @@ export const AssembleGlobalsSchema = z.object({
                 .array(
                     z.object({
                         taskId: z.string(),
-                        batchId: z.string().nullable(),
                         workItemId: z.string().nullable(),
                         status: z.string(),
                         attempt: z.number(),
@@ -147,15 +145,11 @@ export const AssembleGlobalsSchema = z.object({
             status: z.string().describe('open / closed'),
             projectId: z.string().describe('所属项目 id'),
             ownerBotId: z.string().nullable().describe('owner dir bot id'),
-            modelKey: z.string().optional().describe('Work 级模型覆盖（缺省继承 dir bot）'),
-            reasoningEffort: z.string().optional().describe('Work 级推理强度覆盖'),
-            instructions: z
-                .string()
-                .optional()
-                .describe('Work 级指令覆盖（非空时优先于 dir bot instructions）'),
+            flowId: z.string().optional().describe('绑定的工作流 id（缺省 = 普通态）'),
+            flowCurrent: z.string().optional().describe('flow 当前阶段 id | __assess__（缺省 = 走完）'),
         })
         .optional()
-        .describe('当前聚焦的 Work（dir bot 房）：账本与域工具都指向它；instructions 非空时优先于 dir bot'),
+        .describe('当前聚焦的 Work（dir bot 房）：账本与域工具都指向它'),
     cwd: z
         .object({
             path: z.string().describe('工具执行目录'),
@@ -326,78 +320,56 @@ export const AssembleGlobalsSchema = z.object({
         })
         .optional()
         .describe('任务日志（append-only 的决策/踩坑/评审）：没有记录时整节缺席'),
-    /**
-     * **未完成批次**（2026-12-16 用户裁：以批次为中心）：map，key = 批号。
-     *
-     * 只列未收的批（状态按内容派生：not_started / in_progress / awaiting_accept）——
-     * 每个批是一个动态单元（`batches['1']`），改哪批发哪一条增量。全量（含已收）用批次 API 查；
-     * 2026-12-20 起可多条批同时进行中（没有唯一 active）。
-     */
-    batches: z
-        .record(
-            z.string().describe('批号（`1` / `2`…，人话里叫「批 2」）'),
-            z.object({
-                title: z.string().describe('这批的一句话'),
-                status: z
-                    .enum(['not_started', 'in_progress', 'awaiting_accept'])
-                    .describe('派生：未开始 / 进行中（还有 open WorkItem）/ 待验收（WorkItem全 done）'),
-                workItems: z
-                    .array(
-                        z.object({
-                            id: z.string().describe('WorkItem id（工具参数用它）'),
-                            number: z.number().int().describe('给人看的号（`#3`）'),
-                            workitem: z.string().describe('WorkItem首行短形态'),
-                            status: z
-                                .enum(['open', 'done', 'closed'])
-                                .describe('open = 未完成；done = bot 标完成（打勾）；closed = 人验收过'),
-                        }),
-                    )
-                    .describe('这一批是哪几条（**有序 = 做的顺序**）'),
-                plan: z.string().optional().describe('这几条怎么做（整批一份；bot 的内部记录）'),
-                todos: z
-                    .array(
-                        z.object({
-                            id: z.string().describe('todo id'),
-                            text: z.string().describe('一件要做的事'),
-                            done: z.boolean().describe('做完了没有（bot 的内部记录）'),
-                        }),
-                    )
-                    .optional()
-                    .describe('bot 的内部待办（内部记录，不挡验收）'),
-                git: z
-                    .array(z.object({ worktree: z.string(), branch: z.string(), pr: z.string() }))
-                    .optional()
-                    .describe('这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree）'),
-                notes: z
-                    .array(
-                        z.object({
-                            id: z.string().describe('修改要求 id（`n1` / `n2`…）'),
-                            text: z.string().describe('人写的「哪里不行」'),
-                            state: z.enum(['todo', 'check']).describe('todo = 等你改；check = 你改完了、等人复查'),
-                            reply: z.string().optional().describe('bot 的答复（改在哪）'),
-                        }),
-                    )
-                    .optional()
-                    .describe('人的修改要求（只给没收掉的）：修改要求挂整批；没收掉会挡住验收'),
-                notesPending: z.number().int().optional().describe('还没收掉的修改要求条数（>0 时验收会被拒）'),
-            }),
-        )
-        .optional()
-        .describe('未关闭批次按批号成 map（状态派生）—— WorkItem都在批里；已收的批不在上下文里'),
-    /** 账本汇总（2026-12-16）：条数 + 提醒 hint（全量WorkItem在 `batches` 里） */
+    /** WorkItem 账本（2026-12-28 批退役后恢复成 Work 全量 WorkItem 列表）+ Work 级 flow 视图 */
     workItems: z
         .object({
+            flow: z
+                .object({
+                    id: z.string(),
+                    name: z.string(),
+                    spec: z.object({ id: z.string(), name: z.string() }).optional(),
+                    steps: z.array(
+                        z.object({
+                            id: z.string(),
+                            title: z.string(),
+                            state: z.enum(['done', 'current', 'pending']),
+                            hint: z.string().optional(),
+                            at: z.number().nullable().optional(),
+                            skipped: z.boolean().optional(),
+                        }),
+                    ),
+                    current: z.string().nullable(),
+                    assess: z.boolean(),
+                    done: z.boolean(),
+                    reject: z
+                        .object({
+                            at: z.number(),
+                            from: z.string().nullable(),
+                            to: z.string(),
+                            reason: z.string().optional(),
+                            by: z.string().optional(),
+                        })
+                        .optional(),
+                })
+                .optional()
+                .describe('Work 级 flow 进度（有 flow 才出这个键：步骤 + 当前步 + 是否待评估 / 走完）'),
+            items: z
+                .array(z.string())
+                .optional()
+                .describe('全量 WorkItem 列表（seq 序一行一条：`- [open|done|closed] #号 首行 (id)`）；过线退化成摘要时不出这个键'),
             counts: z
                 .object({ open: z.number().int(), done: z.number().int(), closed: z.number().int() })
                 .optional()
                 .describe('WorkItem条数（按状态：open / done / closed）'),
+            approvalMode: z.enum(['auto', 'human']).optional().describe('生效的审批挡（auto 自动挡 / human 人参与）'),
+            note: z.string().optional().describe('清单过线退化成摘要时的说明'),
             hint: z
                 .string()
                 .optional()
-                .describe('账本提醒（B 档）：账本空 / 进行中批还有 open WorkItem / 上一轮有人发言 / 这批复等验收'),
+                .describe('账本提醒（B 档）：账本空 / 有 done 待验收 / 有 open / flow 没走完 / 上一轮有人发言'),
         })
         .optional()
-        .describe('WorkItem账本汇总（counts + hint）；全量WorkItem在 batches 里。空账本且无 hint 则整节缺席'),
+        .describe('WorkItem 账本（全量列表 + counts + Work 级 flow 视图）；空账本且无 flow 且无 hint 则整节缺席'),
     // 2026-12-25 用户裁：Loop 停用 —— `vars.loop` 不再注入（schema 里也不留这个字段的描述，
     // 否则上下文 help 还会指导模型「看 vars.loop.enabled 调 loop_report」）。恢复 loop 时从 git 历史解回。
     chat: z

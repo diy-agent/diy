@@ -46,10 +46,9 @@ import {
 } from '@ai-sdk/openai-compatible/internal';
 
 import {
-    batchFlowView,
     effectiveApprovalMode,
+    flowView,
     mentionsOf,
-    statusWithFlow,
     stripMentionLinks,
     type ChatSkillRef,
     type ChatMentionRef,
@@ -98,7 +97,7 @@ import {
     toolsFingerprintOf,
     type Compactor,
 } from '@diy-agent/agent';
-import { ASK_DRAFT_PREFIX, type BatchRecord, type CoreStore, type JournalEntry, type WorkItemRecord } from './db';
+import { ASK_DRAFT_PREFIX, type CoreStore, type JournalEntry, type WorkItemRecord } from './db';
 import type { AsyncCoreStore, AsyncStore } from './async-store';
 import { sourceOf } from '@diy-agent/agent';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf, modelHome, parseModelKey } from '@diy-agent/model-runtime';
@@ -112,7 +111,7 @@ import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context'
 import { A2UI_COMPOSER_HINT, A2UI_COMPOSER_SYSTEM_NOTE, a2uiModeFromEnv, type A2uiMode } from './a2ui-mode';
 import {
     envelopeHint,
-    flowPendingOf,
+    flowStepOf,
     promptReminder,
     resolveRemindMode,
     toolReminder,
@@ -2316,9 +2315,42 @@ export class BotRuntime {
                                     toolReminder: toolReminder(this.remindMode),
                                     // 「这条WorkItem来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
-                                    // 工作形式 + 工作流目录（batch 阶段动作 / 摘要里的 flow 进度）：装配方注入
+                                    // 工作流目录（flow 进度 / flow_move 阶段动作）：装配方注入
                                     ...(this.deps.catalog === undefined ? {} : { catalog: this.deps.catalog }),
-                                    taskFlowId: () => this.taskFlowIdCache,
+                                    taskFlow: () => ({
+                                        flowId: this.taskFlowIdCache,
+                                        flowCurrent: this.taskFlowCurrentCache,
+                                    }),
+                                    moveFlow: async (action, opts) => {
+                                        const flowId = this.taskFlowIdCache;
+                                        if (flowId === null) throw new Error('这个 Work 没有 flow（普通态）');
+                                        const moved = await this.deps.domainStore.moveTaskFlow(
+                                            requireWorkId(),
+                                            action,
+                                            { ...opts, by: 'bot' },
+                                            { catalog: this.deps.catalog?.() ?? null },
+                                        );
+                                        this.taskFlowCurrentCache = moved.flowCurrent;
+                                        const catalog = this.deps.catalog?.();
+                                        const view = flowView(catalog, flowId, moved.flowCurrent);
+                                        const stage =
+                                            moved.flowCurrent === null
+                                                ? '已走完'
+                                                : moved.flowCurrent === '__assess__'
+                                                  ? '待评估'
+                                                  : (view.steps.find((step) => step.id === moved.flowCurrent)?.title ??
+                                                    moved.flowCurrent);
+                                        const label: Record<string, string> = {
+                                            advance: '推进',
+                                            skip: '跳过',
+                                            reject: '打回',
+                                            assess: '评估',
+                                        };
+                                        return {
+                                            flowCurrent: moved.flowCurrent,
+                                            message: `已${label[action] ?? action}：当前阶段 → ${stage}`,
+                                        };
+                                    },
                                     approvalMode: () => this.approvalModeCache,
                                     /*
                                      * 账本变了**不再投递进会话窗口**（2026-12-10 用户裁，##236）：
@@ -2416,40 +2448,27 @@ export class BotRuntime {
      */
     private workItemsRemindStateOf(
         workItems: readonly WorkItemRecord[],
-        batches: readonly BatchRecord[],
         lastHuman: number,
         catalog?: FlowCatalog,
         taskFlowId?: string | null,
+        flowCurrent?: string | null,
         approvalMode: ApprovalMode = 'auto',
     ): RemindState {
-        // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(chatId)` 把房间**全部**消息读出来
-        // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
-        // 房间 / 31082 条）。点查走 `items_chat_role` 覆盖索引，19 个房间合计 0.8ms。
-        const unfinished = batches.filter((batch) => batch.status !== 'closed');
-        if (workItems.length === 0 && unfinished.length === 0) {
-            return { empty: true, humanSince: true, waiting: [], inProgress: [], openCount: 0 };
+        const flowStep = flowStepOf(catalog, taskFlowId, flowCurrent);
+        const empty = workItems.length === 0;
+        if (empty && flowStep === undefined) {
+            return { empty: true, humanSince: true, waiting: [], openCount: 0 };
         }
-        // 2026-12-20 用户裁：状态按内容派生（可多条同时待验收 / 同时进行中）
-        const waiting = unfinished.filter((batch) => batch.status === 'awaiting_accept').map((batch) => batch.id);
-        const inProgress = unfinished.filter((batch) => batch.status === 'in_progress').map((batch) => batch.id);
-        const statusOf = new Map(workItems.map((workitem) => [workitem.id, workitem.status] as const));
-        const openCount = unfinished
-            .filter((batch) => batch.status === 'in_progress')
-            .reduce((count, batch) => count + batch.workItems.filter((id) => statusOf.get(id) === 'open').length, 0);
-        const lastWorkItemAt = workItems.reduce(
-            (max, workitem) => (workitem.updatedAt > max ? workitem.updatedAt : max),
-            0,
-        );
-        // 批 22 / u74·u76：flow 还没走完的批点名当前步（只算进行中的批；未开始 / 待验收不催）
-        const flowPending = flowPendingOf(batches, catalog, taskFlowId);
+        const waiting = workItems.filter((item) => item.status === 'done').map((item) => `#${String(item.number)}`);
+        const openCount = workItems.filter((item) => item.status === 'open').length;
+        const lastWorkItemAt = workItems.reduce((max, item) => (item.updatedAt > max ? item.updatedAt : max), 0);
         return {
-            empty: false,
+            empty,
             humanSince: lastHuman > lastWorkItemAt,
             waiting,
-            inProgress,
             openCount,
+            ...(flowStep === undefined ? {} : { flowStep }),
             approvalMode,
-            ...(flowPending.length === 0 ? {} : { flowPending }),
         };
     }
 
@@ -2551,9 +2570,10 @@ export class BotRuntime {
      * 上下文 `batches` + `workItems` 两节的事实源（2026-12-16 u21）：未完成批次 map + 条数汇总。
      * 工具与上下文走同一个入口（不另算一份）。
      */
-    private workItemsContextCache: WorkItemsContextSource = { workItems: [], batches: [] };
-    /** 当前任务的 flowId（批 24，task 级统一）：每次刷新上下文时从 task 读，工具 host 现读它 */
+    private workItemsContextCache: WorkItemsContextSource = { workItems: [] };
+    /** 当前 Work 的 flowId / 游标（Work 级 flow）：每次刷新上下文时从 task 读，工具 host 现读它 */
     private taskFlowIdCache: string | null = null;
+    private taskFlowCurrentCache: string | null = null;
     /** 当前任务生效的审批挡（任务覆写 → 全局默认；批 24 v3）：每次刷新上下文时算，工具 host 现读它 */
     private approvalModeCache: ApprovalMode = 'auto';
     /** 上下文 provider 是同步的（ContextSession 同步门面）：库读在每次 step / open / preview 前预取 */
@@ -2571,9 +2591,8 @@ export class BotRuntime {
         status: string;
         projectId: string;
         ownerBotId?: string | null;
-        modelKey?: string | null;
-        reasoningEffort?: string | null;
-        instructions?: string | null;
+        flowId?: string | null;
+        flowCurrent?: string | null;
     } | null = null;
 
     /**
@@ -2585,7 +2604,7 @@ export class BotRuntime {
         const id = this.focusWorkId;
         if (id === null) {
             throw new Error(
-                '当前没有聚焦 Work：先在 Work 页点「在对话里打开」，或在消息里引用 Work（ref:task:<id>）再发一次',
+                '当前没有聚焦 Work：先在左栏 Works 卡片点一下，或在消息里引用 Work（ref:task:<id>）再发一次',
             );
         }
         return id;
@@ -2598,9 +2617,10 @@ export class BotRuntime {
             this.focusWorkId = focusId ?? null;
             this.focusWorkRecord = focusId === undefined ? null : ((await this.deps.store.taskOf(focusId)) ?? null);
             if (focusId === undefined) {
-                this.workItemsContextCache = { workItems: [], batches: [] };
+                this.workItemsContextCache = { workItems: [] };
                 this.workItemsHintCache = undefined;
                 this.taskFlowIdCache = null;
+                this.taskFlowCurrentCache = null;
                 this.approvalModeCache = 'auto';
                 this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
                 return;
@@ -2617,37 +2637,32 @@ export class BotRuntime {
     /** 账本上下文（task 房 = 本房；dir bot 房 = 聚焦 Work）—— 两边的刷新逻辑同一份 */
     private async refreshLedgerContextData(taskId: string): Promise<void> {
         const workItems = await this.deps.store.listWorkItems(taskId);
-        const rawBatches = await this.deps.store.listBatches(taskId);
         const lastHuman = await this.deps.store.lastHumanChatAt(taskId);
         const catalog = this.deps.catalog?.();
         const task = await this.deps.store.taskOf(taskId);
         const taskFlowId = task?.flowId ?? null;
+        const flowCurrent = task?.flowCurrent ?? null;
         const flowEvents = await this.deps.store.listFlowEvents(taskId);
         this.taskFlowIdCache = taskFlowId;
+        this.taskFlowCurrentCache = flowCurrent;
         this.approvalModeCache = effectiveApprovalMode(task?.approvalMode ?? null, this.deps.flowSettings?.() ?? null);
-        // 批 24：批状态接上 task.flowId（flow 没走完 → 进行中）—— 上下文与提醒看同一份
-        const batches = rawBatches.map((batch) => {
-            const status = statusWithFlow(batch.status, batchFlowView(catalog, taskFlowId, batch.flow));
-            return status === batch.status ? batch : { ...batch, status };
-        });
         this.workItemsContextCache = {
             workItems,
-            batches,
             ...(catalog === undefined ? {} : { catalog }),
             taskFlowId,
+            flowCurrent,
             approvalMode: this.approvalModeCache,
             flowEvents,
         };
         const remindState = this.workItemsRemindStateOf(
             workItems,
-            batches,
             lastHuman,
             catalog,
             taskFlowId,
+            flowCurrent,
             this.approvalModeCache,
         );
-        // 2026-12-26（第二轮实验 F1）：委派子任务默认无批无流 —— 账本空着时不再催它自建WorkItem账本
-        // （子要自己建账本/流也行，是它的决定；只是不主动推）。有账本了就照常给提醒。
+        // 委派子任务默认无账本 —— 账本空着时不再催它自建 WorkItem 账本
         this.workItemsHintCache =
             this.isDelegatedChild() && remindState.empty ? undefined : envelopeHint(this.remindMode, remindState);
     }
@@ -2664,17 +2679,10 @@ export class BotRuntime {
         return this.workItemsContextCache;
     }
 
-    /** dir bot 房的 `vars.work`（批 11 / u43）：当前聚焦 Work 的概要 + Work 级覆盖（可空字段有值才写） */
+    /** dir bot 房的 `vars.work`：当前聚焦 Work 的概要（Work 级覆盖三列 2026-12-28 已删） */
     private focusWorkContextValue(): Record<string, unknown> | undefined {
         const work = this.focusWorkRecord;
         if (work === null) return undefined;
-        const trimmed = (value: string | null | undefined): string | undefined => {
-            const text = (value ?? '').trim();
-            return text === '' ? undefined : text;
-        };
-        const modelKey = trimmed(work.modelKey);
-        const reasoningEffort = trimmed(work.reasoningEffort);
-        const instructions = trimmed(work.instructions);
         return {
             id: work.id,
             number: work.number,
@@ -2682,9 +2690,8 @@ export class BotRuntime {
             status: work.status,
             projectId: work.projectId,
             ownerBotId: work.ownerBotId ?? null,
-            ...(modelKey === undefined ? {} : { modelKey }),
-            ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
-            ...(instructions === undefined ? {} : { instructions }),
+            ...(work.flowId == null ? {} : { flowId: work.flowId }),
+            ...(work.flowCurrent == null ? {} : { flowCurrent: work.flowCurrent }),
         };
     }
 

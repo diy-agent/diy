@@ -17,7 +17,6 @@ export {
     openStore,
     type MigrationReporter,
     type MigrationStepEvent,
-    type BatchRecord,
     type WorkItemTodo,
     type JournalEntry,
     type JournalKind,

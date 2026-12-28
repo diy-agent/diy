@@ -97,11 +97,10 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('④ 旧批次 + 产物：overview 目录看到批次，related 追到产物与WorkItem', async () => {
+    it('④ WorkItem + 产物：overview 目录看到 WorkItem，related 追到产物与WorkItem', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a4';
         const req = store.saveWorkItem({ taskId: chatId, workitem: '旧批次里的WorkItem', status: 'done' });
-        const batch = store.saveBatch({ taskId: chatId, title: '旧批次', workItems: [req.id], status: 'active' });
         store.db
             .prepare(
                 'INSERT INTO work_artifacts (id, chat_id, workitem_id, kind, url, label, title, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -110,9 +109,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
 
         const overview = historyOverview(store.db, { id: chatId, scope: 'work' });
         expect(pageBytes(overview)).toBeLessThanOrEqual(6000);
-        const batchItem = overview.items.find((i) => i.kind === 'batch')!;
-        expect(batchItem).toBeDefined();
-        expect(batchItem.ref).toBe(buildRef('work', 'batch', chatId, batch.id));
+        expect(overview.items.some((i) => i.kind === 'workitem')).toBe(true);
 
         const reqRef = buildRef('work', 'workitem', chatId, req.id);
         const rel = historyRelated(store.db, { ref: reqRef });

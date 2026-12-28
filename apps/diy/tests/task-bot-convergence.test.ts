@@ -63,9 +63,6 @@ interface TaskRow {
     title?: string;
     number?: number;
     ownerBotId?: string | null;
-    modelKey?: string | null;
-    reasoningEffort?: string | null;
-    instructions?: string | null;
     projectId?: string;
     updatedAt?: number;
 }
@@ -83,7 +80,7 @@ describe('task bot 收敛（批 11 / u43）', () => {
             });
             expect(task.id).toBeTruthy();
             expect(task.ownerBotId).toBeTruthy();
-            expect(task.modelKey).toBeNull();
+            expect(task).not.toHaveProperty('modelKey');
 
             // 库里：dir bot = owner；没有新建 task bot；tasks.list 能看到它
             const seed = openStore(join(home, 'diy.db'));
@@ -127,33 +124,15 @@ describe('task bot 收敛（批 11 / u43）', () => {
             expect(history.readOnly).toBe(true);
             expect(history.items.map((item) => item.data.text)).toContain('旧 task 房的一条消息');
 
-            // Work 覆盖列：tasks.update 落 work_tasks 三列
-            const updated = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
-                input: {
-                    id: task.id,
-                    modelKey: 'm-work',
-                    reasoningEffort: 'high',
-                    instructions: 'Work 级指令',
-                },
-            });
-            expect(updated).toMatchObject({
-                modelKey: 'm-work',
-                reasoningEffort: 'high',
-                instructions: 'Work 级指令',
-            });
-            const cleared = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
-                input: { id: task.id, modelKey: null, instructions: null },
-            });
-            expect(cleared.modelKey).toBeNull();
-            expect(cleared.instructions).toBeNull();
+            // Work 级覆盖三列 2026-12-28 已删（不进 tasks 行）
+            expect(task).not.toHaveProperty('instructions');
 
             // 回归（PR #1332 review）：tasks.update 改内容后 updatedAt 必须推进
-            // （updateTaskDomain 曾把旧 updatedAt 一起 spread 进 saveTask → 时间戳不涨）
             await new Promise((resolve) => setTimeout(resolve, 5));
             const renamed = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
                 input: { id: task.id, title: '收敛 Work（改名）' },
             });
-            expect(renamed.updatedAt).toBeGreaterThan(cleared.updatedAt ?? 0);
+            expect(renamed.updatedAt).toBeGreaterThan(task.updatedAt ?? 0);
             await new Promise((resolve) => setTimeout(resolve, 5));
             const closedRow = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
                 input: { id: task.id, status: 'closed' },

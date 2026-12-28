@@ -1,7 +1,6 @@
-// fixtures.ts —— flow-loop 单测的快照夹具（纯数据，不带 IO）。
+// fixtures.ts —— flow-loop 单测的快照夹具（纯数据，不带 IO）。2026-12-28 批退役后 Work 级。
 import { defaultFlowCatalog, type FlowCatalog } from '@diy-agent/protocol';
 import type {
-    FlowLoopBatchSnapshot,
     FlowLoopContextSnapshot,
     FlowLoopDelegationSnapshot,
     FlowLoopWorkItemSnapshot,
@@ -22,20 +21,6 @@ export const req = (
     updatedAt = 1_000,
 ): FlowLoopWorkItemSnapshot => ({ id, workitem: `WorkItem ${id}`, status, updatedAt });
 
-export const batch = (overrides: Partial<FlowLoopBatchSnapshot> = {}): FlowLoopBatchSnapshot => ({
-    id: 'b1',
-    title: '批一',
-    closedAt: null,
-    closedReason: null,
-    flow: { current: 'dev' },
-    workItems: ['u1'],
-    notes: [],
-    status: 'in_progress',
-    createdAt: 1_000,
-    updatedAt: 1_000,
-    ...overrides,
-});
-
 export const delegation = (
     overrides: Partial<FlowLoopDelegationSnapshot> = {},
 ): FlowLoopDelegationSnapshot => ({
@@ -51,23 +36,27 @@ export const taskSnapshot = (overrides: Partial<FlowLoopTaskSnapshot> = {}): Flo
         id: 'task:t-001',
         title: '任务一',
         flowId: 'dev',
+        flowCurrent: 'dev',
         approvalMode: null,
         closed: false,
     },
-    batches: [batch()],
     workItems: [req('u1', 'open')],
     delegations: [],
     activity: { lastItemAt: 900_000, lastLedgerAt: 900_000 },
     ...overrides,
 });
 
-/** 把批推到「已达收批条件」：flow 走完（current null）+ WorkItem done + 无未收修改要求 */
-export const readyBatch = (overrides: Partial<FlowLoopBatchSnapshot> = {}): FlowLoopBatchSnapshot =>
-    batch({ flow: { current: null }, workItems: ['u1'], ...overrides });
-
+/** 把 Work 推到「有 done 待验收」：flow 走完（flowCurrent null）+ WorkItem done */
 export const readySnapshot = (overrides: Partial<FlowLoopTaskSnapshot> = {}): FlowLoopTaskSnapshot =>
     taskSnapshot({
-        batches: [readyBatch()],
+        task: {
+            id: 'task:t-001',
+            title: '任务一',
+            flowId: 'dev',
+            flowCurrent: null,
+            approvalMode: null,
+            closed: false,
+        },
         workItems: [req('u1', 'done')],
         ...overrides,
     });

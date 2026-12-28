@@ -323,157 +323,82 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it('批次（2026-12-16）：batches.upsert 开 active 批 → WorkItem全 done 才能验收 · 踢出移走不关', async () => {
+    it('WorkItem 级验收/打回：open 不能验收；done → 验收（closed）/ 打回（回 open + journal 原因）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             const seed = openStore(join(home, 'diy.db'));
-            const id = { a1: '', a2: '', a3: '' };
+            const id = { a1: '', a2: '' };
             try {
-                id.a1 = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '批内·甲', status: 'open' }).id;
-                id.a2 = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '批内·乙', status: 'open' }).id;
-                id.a3 = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '池子里·丙', status: 'open' }).id;
+                id.a1 = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '要做·甲', status: 'done' }).id;
+                id.a2 = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '要做·乙', status: 'open' }).id;
             } finally {
                 seed.db.close();
             }
 
-            // 开批（batches.upsert）：两条（有序）+ plan / todos；状态按内容派生（有 open WorkItem → in_progress）
-            const opened = await binding.invoke<unknown, { batch: { id: string; status: string; workItems: string[] } }>(
-                'diy.batches.upsert',
-                {
-                    input: {
-                        id: 'task:t-001',
-                        title: '表格重做',
-                        workItems: [id.a2, id.a1],
-                        plan: '改 TraceLedger.tsx',
-                        todos: [{ text: '列做完' }],
-                        git: [{ worktree: '/tmp/wt', branch: 'workitem-batch' }],
-                    },
-                },
-            );
-            expect(opened.batch.id).toBe('1');
-            expect(opened.batch.workItems).toEqual([id.a2, id.a1]);
-            expect(opened.batch.status).toBe('in_progress');
-
-            // 批 24：批次类型退役（批上不再有 type）；未启用工作的任务 → flowView.flow = null（不挡验收）
-            expect((opened.batch as unknown as Record<string, unknown>)['type']).toBeUndefined();
-            expect((opened.batch as unknown as { flowView?: { flow: unknown } }).flowView?.flow ?? null).toBeNull();
-
-            // 2026-12-20：不再有唯一 active —— 第二批照样能开，多条批可同时进行中
-            const second = await binding.invoke<unknown, { batch: { id: string; status: string } }>(
-                'diy.batches.upsert',
-                { input: { id: 'task:t-001', title: '第二批', workItems: [id.a3] } },
-            );
-            expect(second.batch.id).toBe('2');
-            expect(second.batch.status).toBe('in_progress');
-
-            // 踢出（整列替换 workItems）：那条从批里移走，不关
-            const kicked = await binding.invoke<unknown, { batch: { workItems: string[] } }>(
-                'diy.batches.upsert',
-                { input: { id: 'task:t-001', batch: '1', workItems: [id.a1] } },
-            );
-            expect(kicked.batch.workItems).toEqual([id.a1]);
-
-            // WorkItem还是 open → 验收被拒
+            // open 的条目不能验收
             await expect(
-                binding.invoke('diy.batches.accept', {
-                    input: { id: 'task:t-001', batch: '1', actor: { kind: 'human' } },
+                binding.invoke('diy.workItems.accept', {
+                    input: { id: 'task:t-001', workItemId: id.a2, actor: { kind: 'human' } },
                 }),
-            ).rejects.toThrow(/没标完成/);
+            ).rejects.toThrow(/还没标完成/);
 
-            // bot 把WorkItem标 done（工具那条路；这里直接改库模拟）→ 人点验收
+            // done → 打回（回 open；原因写 journal）
+            const rejected = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.workItems.reject', {
+                input: { id: 'task:t-001', workItemId: id.a1, reason: '口径不对', actor: { kind: 'human' } },
+            });
+            expect(rejected.status).toBe('open');
+
+            // 再标 done（工具那条路，这里直接改库模拟）→ 人验收 → closed
             const seed2 = openStore(join(home, 'diy.db'));
             try {
-                const workitem = seed2.workItemOf('task:t-001', id.a1)!;
-                seed2.saveWorkItem({ taskId: 'task:t-001', id: id.a1, workitem: workitem.workitem, status: 'done' });
+                seed2.saveWorkItem({ taskId: 'task:t-001', id: id.a1, workitem: '要做·甲', status: 'done' });
             } finally {
                 seed2.db.close();
             }
-            const accepted = await binding.invoke<unknown, { batch: { status: string }; closed: string[] }>(
-                'diy.batches.accept',
-                { input: { id: 'task:t-001', batch: '1', actor: { kind: 'human' } } },
-            );
-            expect(accepted.closed).toEqual([id.a1]);
-            expect(accepted.batch.status).toBe('closed');
+            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.workItems.accept', {
+                input: { id: 'task:t-001', workItemId: id.a1, actor: { kind: 'human' } },
+            });
+            expect(accepted.status).toBe('closed');
 
-            const board = await binding.invoke<unknown, WorkItemBoard & { batch?: unknown }>('diy.workItems.list', {
+            const board = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
                 input: { id: 'task:t-001' },
             });
             const byId = new Map(board.rows.map((row) => [row.id, row]));
             expect(byId.get(id.a1)!.status).toBe('closed');
-            expect(byId.get(id.a3)!.status).toBe('open');
             expect(byId.get(id.a2)!.status).toBe('open');
-            expect(board.batch ?? null).toBeNull();
+            expect('batch' in board).toBe(false);
         } finally {
             transport.close();
         }
     });
 
-    it('修改要求（挂在批次上）：写 → bot 盖章 → 人收掉；没收掉挡验收', async () => {
+    it('打回：done → open，原因写进 journal（append-only）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             const seed = openStore(join(home, 'diy.db'));
             let workItemId = '';
             try {
-                workItemId = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '批内·甲', status: 'open' }).id;
+                workItemId = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '待打回条目', status: 'done' }).id;
             } finally {
                 seed.db.close();
             }
-            await binding.invoke('diy.batches.upsert', {
-                input: { id: 'task:t-001', title: '这批', workItems: [workItemId] },
+            const rejected = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.workItems.reject', {
+                input: { id: 'task:t-001', workItemId, reason: '文件名不对', actor: { kind: 'human' } },
             });
-
-            // ① 人写一条修改要求（RPC：写库、回批次）
-            const written = await binding.invoke<unknown, { ok: boolean; batch: { notes?: Array<{ id: string; state: string }> } }>(
-                'diy.batches.annotate',
-                { input: { id: 'task:t-001', batch: '1', text: '文件名不对' } },
+            expect(rejected.status).toBe('open');
+            const journal = await binding.invoke<unknown, { entries: Array<{ kind: string; text: string }> }>(
+                'diy.journal.list',
+                { input: { id: 'task:t-001' } },
             );
-            expect(written.batch.notes).toEqual([expect.objectContaining({ id: 'n1', state: 'todo' })]);
-
-            // ② 还有修改要求没收 ⇒ 验收被拒
-            await expect(
-                binding.invoke('diy.batches.accept', {
-                    input: { id: 'task:t-001', batch: '1', actor: { kind: 'human' } },
-                }),
-            ).rejects.toThrow(/修改要求/);
-
-            // ③ bot 盖章（工具那条路，这里直接改库模拟）→ 人收掉，从 check 变 done
-            const seed2 = openStore(join(home, 'diy.db'));
-            try {
-                seed2.replyBatchNote('task:t-001', 'n1', '改成 export.csv', '1');
-                seed2.saveWorkItem({ taskId: 'task:t-001', id: workItemId, workitem: '批内·甲', status: 'done' });
-            } finally {
-                seed2.db.close();
-            }
-            const resolved = await binding.invoke<unknown, { batch: { notes?: Array<{ state: string }> } }>(
-                'diy.batches.resolveNote',
-                { input: { id: 'task:t-001', batch: '1', noteId: 'n1' } },
-            );
-            expect(resolved.batch.notes?.[0]?.state).toBe('done');
-
-            // 2026-12-20：人写的修改要求可删（作废）—— 删后不再挡验收
-            const added = await binding.invoke<unknown, { batch: { notes?: Array<{ id: string }> } }>('diy.batches.annotate', {
-                input: { id: 'task:t-001', batch: '1', text: '写错了' },
-            });
-            expect(added.batch.notes?.some((note) => note.id === 'n2')).toBe(true);
-            const removed = await binding.invoke<unknown, { batch: { notes?: Array<{ id: string }> } }>(
-                'diy.batches.removeNote',
-                { input: { id: 'task:t-001', batch: '1', noteId: 'n2' } },
-            );
-            expect(removed.batch.notes?.some((note) => note.id === 'n2')).toBe(false);
-
-            // ④ 收掉之后：修改要求清空 + WorkItem全 done ⇒ 验收通过
-            const accepted = await binding.invoke<unknown, { closed: string[] }>('diy.batches.accept', {
-                input: { id: 'task:t-001', batch: '1', actor: { kind: 'human' } },
-            });
-            expect(accepted.closed).toEqual([workItemId]);
+            expect(journal.entries.some((entry) => entry.kind === 'decision' && entry.text.includes('文件名不对'))).toBe(true);
         } finally {
             transport.close();
         }
     });
 
-    it('账本变化走房间事件：写批后广播 ledger.changed（2026-12-20，u39）', async () => {
+    it('账本变化走房间事件：写 WorkItem 后广播 ledger.changed（2026-12-20，u39）', async () => {
         const hub = new StreamHub({ rpcUrl, timeoutMs: 2_000 });
         const events: Array<{ kind?: string }> = [];
         const off = hub.subscribe('chat:task:t-001', (event) => events.push(event as { kind?: string }));
@@ -481,7 +406,16 @@ describe('/rpc 房间事件流', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             await waitFor(() => events.some((event) => event.kind === 'ready'));
-            await binding.invoke('diy.batches.upsert', { input: { id: 'task:t-001', title: '事件测试' } });
+            const seed = openStore(join(home, 'diy.db'));
+            let wid = '';
+            try {
+                wid = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '事件测试条目', status: 'open' }).id;
+            } finally {
+                seed.db.close();
+            }
+            await binding.invoke('diy.workItems.setWorkItem', {
+                input: { id: 'task:t-001', workItemId: wid, workitem: '事件测试条目改' },
+            });
             await waitFor(() => events.some((event) => event.kind === 'ledger.changed'));
             expect(events.some((event) => event.kind === 'ledger.changed')).toBe(true);
         } finally {
@@ -573,7 +507,7 @@ describe('委派走 worker 租约（tasks.spawn · PR-B 委派切流）', () => 
             }
             const spawned = await binding.invoke<
                 unknown,
-                { task: { id: string; title?: string; type?: string }; batch: null }
+                { task: { id: string; title?: string; type?: string } }
             >('diy.tasks.spawn', {
                 input: {
                     parentId: 'task:t-001',
@@ -587,7 +521,6 @@ describe('委派走 worker 租约（tasks.spawn · PR-B 委派切流）', () => 
             // task 字段是 worker Session 的投影（id=sessionId · type=worker）；无子 task 行 / 无子批
             expect(spawned.task.type).toBe('worker');
             expect(spawned.task.title).toBe('子任务：核对账本'); // 来自父 WorkItem 首行
-            expect(spawned.batch).toBeNull();
             expect(sessionId).not.toBe('task:t-001');
 
             let leaseId = '';
@@ -596,7 +529,6 @@ describe('委派走 worker 租约（tasks.spawn · PR-B 委派切流）', () => 
             try {
                 expect(inspect.taskOf(sessionId)).toBeUndefined();
                 expect(inspect.listWorkItems(sessionId)).toEqual([]);
-                expect(inspect.listBatches(sessionId)).toEqual([]);
                 // 不建 work_links delegates 边（父任务不把 worker 当子 task）
                 expect(inspect.linksOf('task:t-001').out.some((link) => link.to === sessionId)).toBe(false);
                 // 委派行挂 sessionId + lease_id；租约 active、挂在该父 WorkItem 上
@@ -661,7 +593,7 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
         return created.id;
     }
 
-    /** 给子任务落一条WorkItem + 一个批（closed=true = WorkItem done + 批已收，账本收口） */
+    /** 给子任务落一条 WorkItem（closed=true = WorkItem 已验收 closed，账本收口） */
     async function giveChildLedger(
         binding: ChannelClientBinding,
         childId: string,
@@ -678,12 +610,9 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
         } finally {
             seed.db.close();
         }
-        await binding.invoke('diy.batches.upsert', {
-            input: { id: childId, title: '派活批', workItems: [workItemId] },
-        });
         if (options.closed) {
-            await binding.invoke('diy.batches.accept', {
-                input: { id: childId, batch: '1', actor: { kind: 'human' } },
+            await binding.invoke('diy.workItems.accept', {
+                input: { id: childId, workItemId, actor: { kind: 'human' } },
             });
         }
         return workItemId;
@@ -823,17 +752,14 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
                 delegation: {
                     id: string;
                     parentTaskId: string;
-                    parentBatchId: string | null;
                     parentWorkItemId: string | null;
                     childTaskId: string | null;
-                    childBatchId: string | null;
                     requestId: string;
                     status: string;
                     leaseId?: string | null;
                 };
                 leaseId?: string | null;
                 task: { id: string; title?: string; type?: string };
-                batch: { id: string } | null;
             }
             // PR-B：新委派走 worker 租约 —— 必须先有父 WorkItem（saveWorkItem 发号 u1）
             const seed = openStore(join(home, 'diy.db'));
@@ -855,7 +781,6 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
             }
             const input = {
                 parentTaskId: 'task:t-001',
-                parentBatchId: 'batch-x',
                 parentWorkItemId: workitemId,
                 requestId: 'rpc-idem-1',
                 title: '幂等派活子任务',
@@ -870,16 +795,12 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
             expect(first.task.type).toBe('worker');
             expect(first.delegation).toMatchObject({
                 parentTaskId: 'task:t-001',
-                parentBatchId: 'batch-x',
                 parentWorkItemId: workitemId,
                 requestId: 'rpc-idem-1',
                 status: 'active',
             });
             expect(first.delegation.childTaskId).toBe(first.task.id);
             expect(first.delegation.leaseId).toBeTruthy();
-            // 轻量委派：子任务不建派活批（child_batch_id 空 / 返回的 batch 为 null）
-            expect(first.batch).toBeNull();
-            expect(first.delegation.childBatchId).toBeNull();
 
             const second = await binding.invoke<unknown, Delegated>('diy.delegation.delegate', { input });
             expect(second.created).toBe(false);
@@ -898,12 +819,6 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
                 input: { id: first.task.id },
             });
             expect(board.rows).toEqual([]);
-            expect(board.batch ?? null).toBeNull();
-            const childBatches = await binding.invoke<unknown, { batches: Array<{ id: string }> }>(
-                'diy.batches.list',
-                { input: { id: first.task.id } },
-            );
-            expect(childBatches.batches).toEqual([]);
             // worker Session 不进侧栏；租约 active 挂在该父 WorkItem 上（fencing token = 1）
             const chats = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.chat.list', {
                 input: {},
@@ -935,48 +850,45 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
 });
 
 describe('任务级工作流（tasks.update flowId）', () => {
-    it('启用工作 → 旧未收批置待评估（不算 flow 走完）；关闭再启用同样置待评估；spawn 继承父 flowId', async () => {
+    it('启用工作 → flow_current 置待评估；评估选阶段；关闭再启用同样置待评估；spawn 不继承父 flowId', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            // 未启用工作时先开一批（flow = null）
-            const opened = await binding.invoke<unknown, { batch: { id: string } }>('diy.batches.upsert', {
-                input: { id: 'task:t-001', title: '老批' },
-            });
-            expect(opened.batch.id).toBeTruthy();
-
-            const batchView = async (): Promise<{ current: string | null; assess: boolean } | undefined> => {
-                const list = await binding.invoke<
-                    unknown,
-                    { batches: Array<{ id: string; flowView?: { current: string | null; assess: boolean } }> }
-                >('diy.batches.list', { input: { id: 'task:t-001' } });
-                return list.batches.find((item) => item.id === opened.batch.id)?.flowView;
+            const currentOf = async (): Promise<string | null | undefined> => {
+                const list = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.tasks.list', {
+                    input: {},
+                });
+                const row = list.find((item) => item['id'] === 'task:t-001');
+                return row?.['flowCurrent'] as string | null | undefined;
             };
-
-            // 启用工作：老批不能当 flow 全走完（current=null）；必须置待评估
-            await binding.invoke('diy.tasks.update', { input: { id: 'task:t-001', flowId: 'dev' } });
-            expect(await batchView()).toMatchObject({ current: '__assess__', assess: true });
-
-            // 待评估时验收被挡
-            await expect(
-                binding.invoke('diy.batches.accept', {
-                    input: { id: 'task:t-001', batch: opened.batch.id, actor: { kind: 'human' } },
-                }),
-            ).rejects.toThrow();
+            // 启用工作：flow_current 置待评估（不算 flow 走完）
+            const enabled = await binding.invoke<unknown, { flowCurrent?: string | null }>('diy.tasks.update', {
+                input: { id: 'task:t-001', flowId: 'dev' },
+            });
+            expect(enabled.flowCurrent).toBe('__assess__');
+            expect(await currentOf()).toBe('__assess__');
 
             // 评估选回「开发」阶段
-            await binding.invoke('diy.batches.assess', {
-                input: { id: 'task:t-001', batch: opened.batch.id, to: 'dev', actor: { kind: 'human' } },
-            });
-            expect((await batchView())?.current).toBe('dev');
+            const assessed = await binding.invoke<unknown, { task: { flowCurrent?: string | null; flowView?: { current: string | null } } }>(
+                'diy.flows.assess',
+                { input: { id: 'task:t-001', to: 'dev', actor: { kind: 'human' } } },
+            );
+            expect(assessed.task.flowView?.current).toBe('dev');
+            expect(await currentOf()).toBe('dev');
+
+            // 推进到下一阶段（verify）
+            const advanced = await binding.invoke<unknown, { task: { flowCurrent?: string | null } }>(
+                'diy.flows.advance',
+                { input: { id: 'task:t-001', actor: { kind: 'human' } } },
+            );
+            expect(advanced.task.flowCurrent).toBe('verify');
 
             // 关闭工作 → 再启用：又置待评估
             await binding.invoke('diy.tasks.update', { input: { id: 'task:t-001', flowId: null } });
             await binding.invoke('diy.tasks.update', { input: { id: 'task:t-001', flowId: 'dev' } });
-            expect((await batchView())?.current).toBe('__assess__');
+            expect(await currentOf()).toBe('__assess__');
 
-            // 2026-12-25 用户裁：spawn 的子任务**不再继承**父任务 flowId（子默认无流无批）；
-            // PR-B：spawn 走 worker 租约（parentWorkItemId 必填；task 是 worker Session 投影）
+            // spawn 的子任务不继承父 flowId
             const seedFlow = openStore(join(home, 'diy.db'));
             let flowWorkitemId = '';
             try {
@@ -1001,7 +913,7 @@ describe('任务级工作流（tasks.update flowId）', () => {
             );
             expect(spawned.task.flowId ?? null).toBeNull();
 
-            // data.flowId 不能绕过顶层校验（非法值会被丢弃，而不是写进任务）
+            // data.flowId 不能绕过顶层校验
             const bypassed = await binding.invoke<unknown, { flowId?: string | null }>('diy.tasks.update', {
                 input: { id: 'task:t-001', data: { flowId: 'not-a-flow' } },
             });
@@ -1016,19 +928,17 @@ describe('任务级工作流（tasks.update flowId）', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             await binding.invoke('diy.tasks.update', { input: { id: 'task:t-001', flowId: 'dev' } });
-            const opened = await binding.invoke<unknown, { batch: { id: string } }>('diy.batches.upsert', {
-                input: { id: 'task:t-001', title: '模板改版测试' },
+            await binding.invoke('diy.flows.assess', {
+                input: { id: 'task:t-001', to: 'dev', actor: { kind: 'human' } },
             });
             const currentOf = async (): Promise<string | null | undefined> => {
-                const list = await binding.invoke<
-                    unknown,
-                    { batches: Array<{ id: string; flowView?: { current: string | null } }> }
-                >('diy.batches.list', { input: { id: 'task:t-001' } });
-                return list.batches.find((item) => item.id === opened.batch.id)?.flowView?.current;
+                const list = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.tasks.list', {
+                    input: {},
+                });
+                return list.find((item) => item['id'] === 'task:t-001')?.['flowCurrent'] as string | null | undefined;
             };
             expect(await currentOf()).toBe('dev');
 
-            // 在末尾加一个阶段（结构变了但当前阶段 dev 还在）→ 游标保留
             const baseSteps = [
                 { id: 'dev', title: '开发' },
                 { id: 'verify', title: '自审' },
@@ -1051,90 +961,41 @@ describe('任务级工作流（tasks.update flowId）', () => {
         }
     });
 
-    it('批量评估 assessAll：全部待评估批一键重设到第一步；flowView.events 带执行事件', async () => {
+    it('flows 动作：advance / skip / reject / events（Work 级执行事件）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             await binding.invoke('diy.tasks.update', { input: { id: 'task:t-001', flowId: 'dev' } });
-            await binding.invoke('diy.batches.upsert', { input: { id: 'task:t-001', title: '批一' } });
-            await binding.invoke('diy.batches.upsert', { input: { id: 'task:t-001', title: '批二' } });
-            // 删掉当前阶段 dev → 两批都转待评估
-            await binding.invoke('diy.flows.saveFlow', {
-                input: {
-                    id: 'dev',
-                    name: 'WorkItem开发',
-                    steps: [
-                        { id: 'verify', title: '自审' },
-                        { id: 'pr', title: 'PR' },
-                    ],
-                },
+            await binding.invoke('diy.flows.assess', {
+                input: { id: 'task:t-001', to: 'verify', actor: { kind: 'human' } },
             });
-            const list = async (): Promise<
-                Array<{ id: string; flowView?: { current: string | null; assess: boolean; events: unknown[] } }>
-            > =>
-                (
-                    await binding.invoke<unknown, { batches: Array<{ id: string; flowView?: { current: string | null; assess: boolean; events: unknown[] } }> }>(
-                        'diy.batches.list',
-                        { input: { id: 'task:t-001' } },
-                    )
-                ).batches;
-            expect((await list()).every((b) => b.flowView?.assess === true)).toBe(true);
-
-            // 一键：不给 to = 当前流第一步（模板删了 dev → 第一步是 verify）
-            const res = await binding.invoke<unknown, { batches: Array<{ id: string; flowView: { current: string } }> }>(
-                'diy.batches.assessAll',
+            const advanced = await binding.invoke<unknown, { ok: boolean; task: { flowCurrent?: string | null } }>(
+                'diy.flows.advance',
                 { input: { id: 'task:t-001', actor: { kind: 'human' } } },
             );
-            expect(res.batches.length).toBe(2);
-            expect(res.batches.every((b) => b.flowView.current === 'verify')).toBe(true);
-
-            // flowView.events 带上了执行事件（assess）
-            const after = await list();
-            expect(after.every((b) => (b.flowView?.events.length ?? 0) >= 1)).toBe(true);
-        } finally {
-            transport.close();
-        }
-    });
-
-    it('restore 只允许取消的批；验收收口的批不能恢复', async () => {
-        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
-        const binding = new ChannelClientBinding(transport);
-        try {
-            // 取消的批 → 可恢复
-            const cancelled = await binding.invoke<unknown, { batch: { id: string } }>('diy.batches.upsert', {
-                input: { id: 'task:t-001', title: '取消的批' },
-            });
-            await binding.invoke('diy.batches.close', { input: { id: 'task:t-001', batch: cancelled.batch.id } });
-            const restored = await binding.invoke<unknown, { batch: { status: string } }>('diy.batches.restore', {
-                input: { id: 'task:t-001', batch: cancelled.batch.id },
-            });
-            expect(restored.batch.status).not.toBe('closed');
-
-            // 验收收口的批 → 不能恢复
-            const accepted = await binding.invoke<unknown, { batch: { id: string } }>('diy.batches.upsert', {
-                input: { id: 'task:t-001', title: '验收的批' },
-            });
-            await binding.invoke('diy.batches.accept', {
-                input: { id: 'task:t-001', batch: accepted.batch.id, actor: { kind: 'human' } },
-            });
-            await expect(
-                binding.invoke('diy.batches.restore', { input: { id: 'task:t-001', batch: accepted.batch.id } }),
-            ).rejects.toThrow('已经验收收口');
-
-            // 旧数据：closed 但 closed_reason = null（迁移前收的批）→ 保守按已收口，也不能恢复
-            const db = new DatabaseSync(join(home, 'diy.db'));
-            db.prepare("UPDATE work_batches SET closed_reason = NULL WHERE task_id = ? AND id = ?").run(
-                'task:t-001',
-                accepted.batch.id,
+            expect(advanced.task.flowCurrent).toBe('review');
+            const skipped = await binding.invoke<unknown, { ok: boolean; task: { flowCurrent?: string | null } }>(
+                'diy.flows.skip',
+                { input: { id: 'task:t-001', actor: { kind: 'human' } } },
             );
-            db.close();
-            await expect(
-                binding.invoke('diy.batches.restore', { input: { id: 'task:t-001', batch: accepted.batch.id } }),
-            ).rejects.toThrow('旧的已收批');
+            expect(skipped.task.flowCurrent).toBe('pr');
+            const rejected = await binding.invoke<unknown, { ok: boolean; task: { flowCurrent?: string | null } }>(
+                'diy.flows.reject',
+                { input: { id: 'task:t-001', to: 'dev', reason: '回炉', actor: { kind: 'human' } } },
+            );
+            expect(rejected.task.flowCurrent).toBe('dev');
+
+            const events = await binding.invoke<unknown, { events: Array<{ kind: string; reason?: string }> }>(
+                'diy.flows.events',
+                { input: { id: 'task:t-001' } },
+            );
+            expect(events.events.map((event) => event.kind)).toEqual(['assess', 'advance', 'skip', 'reject']);
+            expect(events.events.at(-1)?.reason).toBe('回炉');
         } finally {
             transport.close();
         }
     });
+
 
     it('归档的流不能再被任务选；取消归档真正生效后可再选', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
@@ -1359,21 +1220,15 @@ describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手�
         }
     });
 
-    it('默认只读只记录不验收；打开自动挡（非只读）→ 重读 + 授权 + CAS 内自动收批', async () => {
+    it('默认只读只记录不验收；打开自动挡（非只读）→ 重读 + 授权 + CAS 内自动收掉 done WorkItem', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             interface ScanResult {
-                findings: Array<{
-                    kind: string;
-                    taskId: string;
-                    batchId?: string;
-                    eligibility?: { eligible: boolean };
-                }>;
-                actions: Array<{ state: string; taskId: string; batchId: string }>;
+                findings: Array<{ kind: string; taskId: string; eligibility?: { eligible: boolean } }>;
+                actions: Array<{ state: string; taskId: string }>;
                 notified: unknown[];
             }
-            // 种一条 done WorkItem + 开批（task:t-001 未启用工作流 → flow 闸不挡）
             const seed = openStore(join(home, 'diy.db'));
             let workItemId = '';
             try {
@@ -1385,45 +1240,29 @@ describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手�
             } finally {
                 seed.db.close();
             }
-            const opened = await binding.invoke<unknown, { batch: { id: string } }>('diy.batches.upsert', {
-                input: { id: 'task:t-001', title: 'flow-loop 自动挡测试', workItems: [workItemId] },
-            });
 
-            // 默认只读：扫到 awaiting-accept，但没有任何动作 / 通知，批仍开着
             const first = await binding.invoke<unknown, ScanResult>('diy.flowLoop.scan', { input: {} });
-            const hit = first.findings.find(
-                (item) =>
-                    item.kind === 'awaiting-accept' &&
-                    item.taskId === 'task:t-001' &&
-                    item.batchId === opened.batch.id,
-            );
+            const hit = first.findings.find((item) => item.kind === 'awaiting-accept' && item.taskId === 'task:t-001');
             expect(hit?.eligibility?.eligible).toBe(true);
             expect(first.actions).toEqual([]);
             expect(first.notified).toEqual([]);
-            const stillOpen = await binding.invoke<unknown, { batch: { status: string } }>('diy.batches.get', {
-                input: { id: 'task:t-001', batch: opened.batch.id },
+            const boardBefore = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
+                input: { id: 'task:t-001' },
             });
-            expect(stillOpen.batch.status).toBe('awaiting_accept');
+            expect(boardBefore.rows.find((row) => row.id === workItemId)?.status).toBe('done');
 
-            // 打开自动挡（非只读，关通知避免写时间线）→ 配置保存重建监督器（启动扫描立刻生效）
             await binding.invoke('diy.flowLoop.saveSettings', {
                 input: { readonly: false, autoAccept: true, notify: false, scanIntervalMs: 0 },
             });
-            // 手动扫一次（串行排在启动扫描之后）：至少能确认账本已被自动收批
             const second = await binding.invoke<unknown, ScanResult>('diy.flowLoop.scan', { input: {} });
             expect(second.findings.some((item) => item.kind === 'awaiting-accept' && item.taskId === 'task:t-001')).toBe(
                 false,
             );
-            const after = await binding.invoke<unknown, { batch: { status: string } }>('diy.batches.get', {
-                input: { id: 'task:t-001', batch: opened.batch.id },
-            });
-            expect(after.batch.status).toBe('closed');
             const board = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
                 input: { id: 'task:t-001' },
             });
             expect(board.rows.find((row) => row.id === workItemId)?.status).toBe('closed');
 
-            // 状态 RPC 看得见最近动作
             const status = await binding.invoke<
                 unknown,
                 { scanCount: number; recentActions: Array<{ state: string }>; findings: unknown[] }
@@ -1533,13 +1372,8 @@ describe('委派 P0-4 可审回执闭环（外部项目 #143 场景）', () => {
             } finally {
                 seed.db.close();
             }
-            const savedBatch = await binding.invoke<unknown, { batch: { id: string } }>('diy.batches.upsert', {
-                input: { id: parentTaskId, title: '外部项目 #143 父批（P1 wave2）', workItems: [req3, req4] },
-            });
-            const parentBatchId = savedBatch.batch.id;
-
             // ② 一次幂等 delegate 启动两个子（各绑一条父WorkItem）；重复 requestId 不重复建
-            const base = { parentTaskId, parentBatchId, autoStart: false };
+            const base = { parentTaskId, autoStart: false };
             const st3Input = {
                 ...base,
                 parentWorkItemId: req3,
@@ -1560,27 +1394,18 @@ describe('委派 P0-4 可审回执闭环（外部项目 #143 场景）', () => {
             expect(st4.created).toBe(true);
             expect(st3.delegation).toMatchObject({
                 parentTaskId,
-                parentBatchId,
                 parentWorkItemId: req3,
                 attempt: 1,
                 status: 'active',
             });
-            expect(st4.delegation).toMatchObject({ parentBatchId, parentWorkItemId: req4, attempt: 1, status: 'active' });
+            expect(st4.delegation).toMatchObject({ parentWorkItemId: req4, attempt: 1, status: 'active' });
             expect(st3.delegation.id).not.toBe(st4.delegation.id);
             expect(st3.task.id).not.toBe(st4.task.id);
             const d3 = st3.delegation.id;
             const d4 = st4.delegation.id;
             const child3 = st3.task.id;
             const child4 = st4.task.id;
-            // 轻量委派：子任务无子批（child_batch_id 空 / batches.list 空）；其余链路不变
-            expect(st3.delegation.childBatchId).toBeNull();
-            expect(st4.delegation.childBatchId).toBeNull();
-            expect(st3.batch).toBeNull();
-            expect(st4.batch).toBeNull();
-            const child3Batches = await binding.invoke<unknown, { batches: unknown[] }>('diy.batches.list', {
-                input: { id: child3 },
-            });
-            expect(child3Batches.batches).toEqual([]);
+            // 轻量委派：子任务不建子账本（其余链路不变）
             const child3Board = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
                 input: { id: child3 },
             });
@@ -2059,44 +1884,43 @@ describe('委派场景补测（parentWorkItemId 产物归属 + 幂等往返）',
 });
 
 describe('actor 过渡参数（2026-12-25）', () => {
-    it('人参与挡只收 actor.kind=human（bot actor 收批被拒）；flow 事件 by 按 actor 记', async () => {
+    it('人参与挡只收 actor.kind=human（bot actor 验收被拒）；flow 事件 by 按 actor 记', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             await binding.invoke('diy.tasks.update', {
                 input: { id: 'task:t-001', flowId: 'dev', approvalMode: 'human' },
             });
-            const opened = await binding.invoke<unknown, { batch: { id: string } }>('diy.batches.upsert', {
-                input: { id: 'task:t-001', title: 'actor 测试批' },
+            await binding.invoke('diy.flows.assess', {
+                input: { id: 'task:t-001', to: 'dev', actor: { kind: 'human' } },
             });
-
-            // 推进事件 by 按 actor 记（bot 调 RPC 不再记成 human）
-            await binding.invoke('diy.batches.advance', {
-                input: { id: 'task:t-001', batch: opened.batch.id, actor: { kind: 'bot', id: 'bot-x' } },
+            await binding.invoke('diy.flows.advance', {
+                input: { id: 'task:t-001', actor: { kind: 'bot', id: 'bot-x' } },
             });
             const events = await binding.invoke<unknown, { events: Array<{ kind: string; by: string }> }>(
-                'diy.batches.events',
+                'diy.flows.events',
                 { input: { id: 'task:t-001' } },
             );
             expect(events.events.find((event) => event.kind === 'advance')?.by).toBe('bot');
 
-            // 人参与挡：bot actor 收批被拒（人参与挡只收 actor.kind === 'human'）
+            const seed = openStore(join(home, 'diy.db'));
+            let workItemId = '';
+            try {
+                workItemId = seed.saveWorkItem({ taskId: 'task:t-001', workitem: 'actor 测试条目', status: 'done' }).id;
+            } finally {
+                seed.db.close();
+            }
+            // 人参与挡：bot actor 验收被拒
             await expect(
-                binding.invoke('diy.batches.accept', {
-                    input: { id: 'task:t-001', batch: opened.batch.id, actor: { kind: 'bot', id: 'bot-x' } },
+                binding.invoke('diy.workItems.accept', {
+                    input: { id: 'task:t-001', workItemId, actor: { kind: 'bot', id: 'bot-x' } },
                 }),
             ).rejects.toThrow(/人参与/);
-
-            // human actor 能过鉴权那道（仍会被 flow 闸门挡住 —— 报的不是「人参与」）
-            let message = '';
-            try {
-                await binding.invoke('diy.batches.accept', {
-                    input: { id: 'task:t-001', batch: opened.batch.id, actor: { kind: 'human', id: '我' } },
-                });
-            } catch (error) {
-                message = String(error);
-            }
-            expect(message).not.toMatch(/人参与/);
+            // human actor 能过鉴权
+            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.workItems.accept', {
+                input: { id: 'task:t-001', workItemId, actor: { kind: 'human', id: '我' } },
+            });
+            expect(accepted.status).toBe('closed');
         } finally {
             transport.close();
         }

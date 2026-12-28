@@ -228,7 +228,7 @@ export function pruneSchemaDoc(doc: SchemaDoc, paths: readonly string[]): Schema
     if (typeof doc['desc'] === 'string') out['desc'] = doc['desc'];
     for (const path of [...paths].sort()) {
         // 路径段要按 JSONPath 口径切（与 `parsePath` 同源）：map 型节（skills / kb / docs /
-        // mounts / agent_md_chain / api / batches）的单元是引号段（`skills['diy-dev']` /
+        // mounts / agent_md_chain / api）的单元是引号段（`skills['diy-dev']` /
         // `mounts['skill:diy-dev']`），按 `.` 裸切整条就匹配不上，这套节的 help 整段丢失。
         const segs = parsePath(path) ?? path.split('.');
         let src: SchemaDoc | undefined = doc;

@@ -1,68 +1,65 @@
-// workItems-context.test.ts —— `batches` + `workItems` 两节：模型读到的原文（2026-12-16 批次为中心）。
-//
-// 钉三件：
-//   · 原文里确实是 YAML：`batches:`（map，key=批号）+ `workItems:`（counts 汇总）
-//   · 只列未完成批（prep / active），已收批不进上下文
-//   · 空账本 = 两节都缺席（mode: 'empty'，不是一段空 YAML）
+// workItems-context.test.ts —— `vars.workItems` 上下文文本（2026-12-28 批退役后：全量列表 + flow）。
 import { describe, expect, it } from 'vitest';
 
-import { batchesContextText, batchesContextValue, workItemsSummaryValue, type BatchFacts, type WorkItemFacts } from '@diy-agent/work';
+import { defaultFlowCatalog } from '@diy-agent/protocol';
+import { workItemsContextText, workItemsContextValue, type WorkItemFacts } from '@diy-agent/work';
 
-function workitem(id: string, status: WorkItemFacts['status'] = 'open', seq = Number(id.replace(/\D/g, '') || 0)): WorkItemFacts {
-    return { id, workitem: `标题 ${id}`, status, seq };
-}
+const items: WorkItemFacts[] = [
+    { id: 'u1', number: 1, workitem: '第一步', status: 'open', seq: 1 },
+    { id: 'u2', number: 2, workitem: '第二步', status: 'done', seq: 2 },
+    { id: 'u3', number: 3, workitem: '已收的', status: 'closed', seq: 3 },
+];
 
-function batch(id: string, status: BatchFacts['status'], workItems: string[]): BatchFacts {
-    return {
-        id,
-        title: `批 ${id}`,
-        status,
-        workItems,
-        plan: '先改数据层',
-        todos: [{ id: 'c1', text: '表建好', done: false }],
-        git: [],
-        notes: [],
-    };
-}
-
-describe('batches / workItems 上下文文本', () => {
-    it('空账本 → 两节都缺席（empty，text 为空串）', async () => {
-        const out = batchesContextText({ workItems: [], batches: [] });
-        expect(out).toEqual({ text: '', chars: 0, mode: 'empty', poolLines: 0 });
-        expect(workItemsSummaryValue({ workItems: [], batches: [] })).toBeUndefined();
-        expect(batchesContextValue({ workItems: [], batches: [] })).toBeUndefined();
+describe('workItems 上下文文本', () => {
+    it('空账本 → 整节缺席（empty，text 为空串）', () => {
+        expect(workItemsContextText({ workItems: [] })).toEqual({ text: '', chars: 0, mode: 'empty', poolLines: 0 });
     });
 
-    it('未完成批次 → YAML 的 batches map（key = 批号），带WorkItem状态 / plan / todos（memo 已删）', async () => {
-        const src = {
-            workItems: [workitem('u1', 'open'), workitem('u2', 'done')],
-            batches: [batch('1', 'active', ['u1', 'u2']), batch('2', 'closed', [])],
-        };
-        const out = batchesContextText(src);
+    it('全量 WorkItem 列表 + counts（YAML）', () => {
+        const out = workItemsContextText({ workItems: items });
         expect(out.mode).toBe('full');
-        expect(out.text.startsWith('batches:\n')).toBe(true);
-        expect(out.text).toContain('\n  1:\n');
-        expect(out.text).not.toContain('\n  2:\n');
-        expect(out.text).toContain('批 1');
-        expect(out.text).toContain('status: active');
-        expect(out.text).not.toContain('memo:');
-        expect(out.text).toContain('先改数据层');
-        expect(out.text).toContain('表建好');
-        // WorkItem在批里带状态：done 是 bot 标的完成
-        const value = batchesContextValue(src);
-        expect(value?.['1']?.workItems).toEqual([
-            { id: 'u1', number: 0, workitem: '标题 u1', status: 'open' },
-            { id: 'u2', number: 0, workitem: '标题 u2', status: 'done' },
-        ]);
-        // workItems 只剩汇总
+        expect(out.text).toContain('workItems:');
+        expect(out.text).toContain('- [open] #1 第一步 (u1)');
+        expect(out.text).toContain('- [done] #2 第二步 (u2)');
+        expect(out.text).toContain('- [closed] #3 已收的 (u3)');
         expect(out.text).toContain('counts:');
-        expect(workItemsSummaryValue(src)).toEqual({ counts: { open: 1, done: 1, closed: 0 } });
+        expect(out.text).not.toContain('batches');
     });
 
-    it('准备批（prep）也进上下文（可多条）', async () => {
-        const src = { workItems: [workitem('u1')], batches: [batch('1', 'prep', ['u1']), batch('2', 'prep', [])] };
-        const value = batchesContextValue(src);
-        expect(Object.keys(value ?? {})).toEqual(['1', '2']);
-        expect(value?.['1']?.status).toBe('prep');
+    it('有 flow 时带 flow 视图（steps / current / assess）', () => {
+        const out = workItemsContextText({
+            workItems: items,
+            catalog: defaultFlowCatalog(),
+            taskFlowId: 'dev',
+            flowCurrent: 'verify',
+        });
+        expect(out.text).toContain('flow:');
+        expect(out.text).toContain('current: verify');
+        expect(workItemsContextValue({
+            workItems: items,
+            catalog: defaultFlowCatalog(),
+            taskFlowId: 'dev',
+            flowCurrent: null,
+        })?.flow?.done).toBe(true);
+    });
+
+    it('超线退化成摘要（不给 items，给 note + counts）', () => {
+        const many = Array.from({ length: 45 }, (_, i) => ({
+            id: `u${i + 1}`,
+            number: i + 1,
+            workitem: `条目 ${i + 1}`,
+            status: 'open' as const,
+            seq: i + 1,
+        }));
+        const out = workItemsContextText({ workItems: many });
+        expect(out.mode).toBe('summary');
+        expect(out.text).not.toContain('items:');
+        expect(out.text).toContain('note:');
+    });
+
+    it('hint 单独出现（空账本也有这一节）', () => {
+        const out = workItemsContextText({ workItems: [] }, '账本还是空的');
+        expect(out.mode).toBe('summary');
+        expect(out.text).toContain('hint: "账本还是空的"');
     });
 });

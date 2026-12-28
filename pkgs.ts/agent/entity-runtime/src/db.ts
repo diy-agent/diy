@@ -28,8 +28,6 @@ import {
     createWorkerLeaseStore,
 } from '@diy-agent/work/store';
 import type {
-    BatchInput,
-    BatchRecord,
     ProjectInput,
     ProjectRecord,
     TaskInput,
@@ -43,14 +41,8 @@ import type {
     WorkerLeaseWriteResult,
 } from '@diy-agent/work/store';
 
-// WorkItem账本（workitem / batch）的类型与常量真源在 @diy-agent/work/store；这里转手，老 import 不用改。
+// WorkItem 账本（workitem）的类型与常量真源在 @diy-agent/work/store；这里转手，老 import 不用改。
 export type {
-    BatchGit,
-    BatchInput,
-    BatchNote,
-    BatchNoteState,
-    BatchRecord,
-    BatchStatus,
     ProjectInput,
     ProjectRecord,
     TaskInput,
@@ -400,7 +392,6 @@ export type CoreStore = Pick<
     | 'lastHumanChatAt'
     | 'lastItemsOf'
     | 'listChats'
-    | 'listBatches'
     | 'listDeliveries'
     | 'listFlowEvents'
     | 'listWorkItems'
@@ -661,55 +652,23 @@ export interface Store {
         receipt?: string;
     }): WorkerLeaseWriteResult;
 
-    // ── 当前工作包（task_batches；2026-12-12 用户定：批次是独立实体）──────────────
-    //
-    // 与 workitem 的分工：workitem 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
-    // 跨条不变量 / worktree 与 PR」只落在批上。引用单向：批持有 workItems，workitem 不存 batch。
-    /** 某任务的全部批（含已关，按开批时间正序）；状态按内容派生（2026-12-20） */
-    listBatches(taskId: string): BatchRecord[];
-    batchOf(taskId: string, batchId: string): BatchRecord | undefined;
-    /**
-     * 开批 / 改批。`id` 不给 = 开新的一批（发下一个批号）；给了 = 改已有的。
-     * 校验：`workItems` 的每条都必须**是这个任务里存在的 workitem**。
-     * 状态不再手工写（派生）；`closedAt` 改 = 收 / 恢复。
-     */
-    saveBatch(input: BatchInput): BatchRecord;
-    /**
-     * 收批（人一个动作）：这批的 todo 已全勾 → `workItems` 里还 open 的**全部**关掉，
-     * 然后这批变 `closed`。没勾完的批直接报错（不让人替 bot 勾 todo）。
-     *
-     * 关单条仍走人的 `workitem_upsert`/`workItems.accept` —— 收批只是把「点 N 次」变成「点 1 次」。
-     */
-    acceptBatch(
-        taskId: string,
-        batchId?: string,
-        flow?: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
-    ): { batch: BatchRecord; closed: string[] };
-    /** 追加一条执行事件（`work_flow_events`，批 24；只追加历史，不作闸门） */
+    /** 验收一条 WorkItem（done → closed；open 拒绝） */
+    acceptWorkItem(taskId: string, workItemId: string): WorkItemRecord;
+    /** 打回一条 WorkItem（done → open） */
+    rejectWorkItem(taskId: string, workItemId: string): WorkItemRecord;
+    /** 收掉这个 Work 下全部 done 的 WorkItem（flow-loop 自动挡用）—— 返回被收掉的 id */
+    acceptDoneWorkItems(taskId: string): string[];
+    /** 追加一条执行事件（`work_flow_events`，Work 级；只追加历史，不作闸门） */
     appendFlowEvent(event: FlowEventRecord): void;
-    /** 某任务的执行事件（按时间正序；可按批筛） */
-    listFlowEvents(taskId: string, batchId?: string): FlowEventRecord[];
-    /** 阶段动作（advance / skip / reject / assess）：改 current + 追加事件 */
-    moveBatchFlow(
+    /** 某个 Work 的执行事件（按时间正序） */
+    listFlowEvents(taskId: string): FlowEventRecord[];
+    /** 阶段动作（advance / skip / reject / assess）：改 work_tasks.flow_current + 追加事件 */
+    moveTaskFlow(
         taskId: string,
-        batchId: string,
         action: FlowMove,
-        opts: { target?: string; reason?: string; by?: 'human' | 'bot' },
-        ctx: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
-    ): BatchRecord;
-    /**
-     * 人写一条修改要求（2026-12-13 用户裁：只挂在批次上，永远对整批）。
-     * 写手只有人；bot 只能 `replyBatchNote` 盖章。
-     */
-    annotateBatchNote(taskId: string, text: string, batchId?: string): BatchRecord;
-    /** bot 盖章：`todo → check`（必须写一句「改在哪」） */
-    replyBatchNote(taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord;
-    /** 人收掉：`check → done`（收掉是人的动作） */
-    resolveBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord;
-    /** 人删掉一条修改要求（作废）：写错了 / 不需要了；删掉后不再挡验收 */
-    removeBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord;
-    /** 踢出：把一条从 `workItems` 移走（批照常交付，该条回待选池）；返回改后的批 */
-    dropBatchWorkItem(taskId: string, workItemId: string, batchId?: string): BatchRecord;
+        opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' },
+        ctx: { catalog: FlowCatalog | null | undefined },
+    ): { task: TaskRecord; flowCurrent: string | null };
 
     // ── 关系（替代父子）──────────────────────────────────────
     /**
@@ -1350,14 +1309,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         readWorkItem,
         writeWorkItem,
         dropWorkItem,
-        readBatch,
-        writeBatch,
-        acceptBatch: acceptBatchWorkItems,
-        annotateBatchNote: annotateBatchNoteRow,
-        replyBatchNote: replyBatchNoteRow,
-        resolveBatchNote: resolveBatchNoteRow,
-        removeBatchNote: removeBatchNoteRow,
-        dropBatchWorkItem: dropBatchWorkItemRow,
+        acceptWorkItem,
+        rejectWorkItem,
+        acceptDoneWorkItems,
     } = workItemStore;
     /**
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
@@ -3665,51 +3619,28 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         }): WorkerLeaseWriteResult {
             return workerLeaseStore.write(input);
         },
-        listBatches(taskId: string): BatchRecord[] {
-            return workItemStore.listBatches(taskId);
+        acceptWorkItem(taskId: string, workItemId: string): WorkItemRecord {
+            return acceptWorkItem(taskId, workItemId);
         },
-        batchOf(taskId: string, batchId: string): BatchRecord | undefined {
-            return readBatch(taskId, batchId);
+        rejectWorkItem(taskId: string, workItemId: string): WorkItemRecord {
+            return rejectWorkItem(taskId, workItemId);
         },
-        saveBatch(input: BatchInput): BatchRecord {
-            return writeBatch(input);
-        },
-        acceptBatch(
-            taskId: string,
-            batchId?: string,
-            flow?: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
-        ): { batch: BatchRecord; closed: string[] } {
-            return acceptBatchWorkItems(taskId, batchId, flow);
+        acceptDoneWorkItems(taskId: string): string[] {
+            return acceptDoneWorkItems(taskId);
         },
         appendFlowEvent(event: FlowEventRecord): void {
-            workItemStore.appendFlowEvent(event);
+            taskStore.appendFlowEvent(event);
         },
-        listFlowEvents(taskId: string, batchId?: string): FlowEventRecord[] {
-            return workItemStore.listFlowEvents(taskId, batchId);
+        listFlowEvents(taskId: string): FlowEventRecord[] {
+            return taskStore.listFlowEvents(taskId);
         },
-        moveBatchFlow(
+        moveTaskFlow(
             taskId: string,
-            batchId: string,
             action: FlowMove,
-            opts: { target?: string; reason?: string; by?: 'human' | 'bot' },
-            ctx: { catalog: FlowCatalog | null | undefined; taskFlowId: string | null | undefined },
-        ): BatchRecord {
-            return workItemStore.moveBatchFlow(taskId, batchId, action, opts, ctx);
-        },
-        annotateBatchNote(taskId: string, text: string, batchId?: string): BatchRecord {
-            return annotateBatchNoteRow(taskId, text, batchId);
-        },
-        replyBatchNote(taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord {
-            return replyBatchNoteRow(taskId, noteId, reply, batchId);
-        },
-        resolveBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord {
-            return resolveBatchNoteRow(taskId, noteId, batchId);
-        },
-        removeBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord {
-            return removeBatchNoteRow(taskId, noteId, batchId);
-        },
-        dropBatchWorkItem(taskId: string, workItemId: string, batchId?: string): BatchRecord {
-            return dropBatchWorkItemRow(taskId, workItemId, batchId);
+            opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' },
+            ctx: { catalog: FlowCatalog | null | undefined },
+        ): { task: TaskRecord; flowCurrent: string | null } {
+            return taskStore.moveTaskFlow(taskId, action, opts, ctx);
         },
         linksOf(id: string): LinkSets {
             const outRows = db

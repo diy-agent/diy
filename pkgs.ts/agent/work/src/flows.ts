@@ -1,17 +1,15 @@
 // flows.ts —— 纯 flow 判据的转发（真源在 @diy-agent/protocol 的 flows.ts）。
 //
-// 批 22 / u65 起：形状 + 纯判据都放中立契约包（工具包 barrel 也值导入这些纯函数，见 check-barrel-closure）；
-// 批 24：批次类型（types）退役 → 工作形式（workForms）+ 工作流（flows，task 级）；批只记当前阶段。
-// 这里只做 `@diy-agent/work` 侧的再导出（work / entity-runtime 的历史引用面）。
+// 2026-12-28 批（work_batches）彻底退役：flow 游标迁到 Work 级（`work_tasks.flow_current`），
+// 批相关的 `BatchFlowState` / `deriveBatchStatus` / `statusWithFlow` 随批退场。
 export {
     ASSESS_STAGE,
     assessTargets,
-    batchFlowView,
+    flowView,
     BUILTIN_FLOW_IDS,
     DEFAULT_APPROVAL_MODE,
     DEFAULT_SPEC_ID,
     defaultFlowCatalog,
-    deriveBatchStatus,
     effectiveApprovalMode,
     flowById,
     flowGateError,
@@ -20,20 +18,14 @@ export {
     isValidFlowId,
     legacyToCatalog,
     legacyTypeToFlowMap,
-    parseBatchFlowState,
     parseLegacyFlowsConfig,
     rejectTargets,
     specById,
     specOfProject,
-    statusWithFlow,
     transitionFlow,
 } from '@diy-agent/protocol';
 export type {
     ApprovalMode,
-    BatchFlowState,
-    BatchFlowStepView,
-    BatchFlowView,
-    BatchStatus,
     FlowCatalog,
     FlowDef,
     FlowEventKind,
@@ -43,6 +35,8 @@ export type {
     FlowScopeDef,
     FlowSettings,
     FlowStepDef,
+    FlowStepView,
+    FlowView,
     LegacyBatchTypeDef,
     LegacyFlowDef,
     LegacyFlowsConfig,

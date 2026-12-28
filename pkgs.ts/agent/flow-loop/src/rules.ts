@@ -1,53 +1,26 @@
 // rules.ts —— flow-loop 的纯判定（无 IO；单测主战场）。
 //
-// 口径（Codex 对齐 Q3 / 批 25 用户拍板）：
+// 口径（Codex 对齐 Q3 / 批 25 用户拍板；2026-12-28 批退役后改 Work 级）：
 //   · flow-loop 是**上层监督 / 恢复**：它可以发现问题，**不能**替执行者判断工作是否做完
-//     —— 这里绝不产出 advance / skip / reject / assess 动作（只报告 + 在授权内触发 accept）。
-//   · 首批三动作按序：
+//     —— 这里绝不产出 advance / skip / reject / assess 动作（只报告 + 在授权内触发验收）。
+//   · 三动作按序：
 //       1) 停滞检测 + blockedBy（区分 等人 / 等子 / 异常 / 真正无进展）；
-//       2) 识别待评估、模板失效、遗留未收批 → 通知责任人（不自动选阶段）；
-//       3) 自动挡满足条件时触发 accept —— 独立开关；默认只读；重读账本 + 授权检查 + CAS + 幂等。
+//       2) 识别待评估、模板失效、遗留待验收 → 通知责任人（不自动选阶段）；
+//       3) 自动挡满足条件时触发「收掉 done 的 WorkItem」—— 独立开关；默认只读；重读账本 + 授权检查 + CAS + 幂等。
 //   · 规则吃纯快照（组合根注入读端口拼出来），不认识房间 / SQL / BotRuntime。
+//   · 批（work_batches）2026-12-28 已退役：快照只有 Work 级 flow 游标 + WorkItem 列表。
 
 import {
-    batchFlowView,
-    deriveBatchStatus,
     effectiveApprovalMode,
     flowById,
     flowGateError,
-    statusWithFlow,
+    flowView,
     type ApprovalMode,
-    type BatchFlowState,
-    type BatchFlowView,
-    type BatchStatus,
     type FlowCatalog,
+    type FlowView,
 } from '@diy-agent/protocol';
 
 // ─── 快照形状（组合根按它拼；纯数据，无类实例）────────────────────────
-
-export interface FlowLoopNoteSnapshot {
-    id: string;
-    text: string;
-    /** todo = 等 bot 改；check = bot 说改完了、等人复查；done = 人收掉 */
-    state: 'todo' | 'check' | 'done';
-}
-
-export interface FlowLoopBatchSnapshot {
-    id: string;
-    title: string;
-    /** 收批时刻；null = 还开着 */
-    closedAt: number | null;
-    closedReason: string | null;
-    /** 批上的 flow 状态（只记当前阶段） */
-    flow: BatchFlowState | null;
-    /** 批内WorkItem id（有序） */
-    workItems: readonly string[];
-    notes: readonly FlowLoopNoteSnapshot[];
-    /** 存库的派生状态（view 里会按 flow 再校正） */
-    status: BatchStatus;
-    createdAt: number;
-    updatedAt: number;
-}
 
 export interface FlowLoopWorkItemSnapshot {
     id: string;
@@ -74,7 +47,7 @@ export interface FlowLoopActivitySnapshot {
     queued?: number;
     /** 待答提问数（等人回答） */
     pendingAsks?: number;
-    /** 账本最近一次变化时刻（批 / WorkItem / 委派 updatedAt 的最大值） */
+    /** 账本最近一次变化时刻（WorkItem / 委派 updatedAt 的最大值） */
     lastLedgerAt?: number;
 }
 
@@ -83,10 +56,11 @@ export interface FlowLoopTaskSnapshot {
         id: string;
         title: string;
         flowId: string | null;
+        /** flow 游标（`work_tasks.flow_current`）：阶段 id | '__assess__' | null */
+        flowCurrent: string | null;
         approvalMode: ApprovalMode | null;
         closed: boolean;
     };
-    batches: readonly FlowLoopBatchSnapshot[];
     workItems: readonly FlowLoopWorkItemSnapshot[];
     delegations: readonly FlowLoopDelegationSnapshot[];
     activity: FlowLoopActivitySnapshot;
@@ -103,7 +77,7 @@ export interface FlowLoopContextSnapshot {
 export interface FlowLoopSettings {
     /** 只读模式（默认 true）：只检测 + 记录，**不通知、不写账**。关掉才允许对外动作 */
     readonly: boolean;
-    /** 自动挡独立开关（默认 false）：满足资格（auto 审批挡 + 闸门全过）时自动 accept；仍需 readonly=false */
+    /** 自动挡独立开关（默认 false）：满足资格（auto 审批挡 + 有 done 待验收）时自动收掉 done WorkItem；仍需 readonly=false */
     autoAccept: boolean;
     /** 通知责任人（默认 true；readonly=true 时不发） */
     notify: boolean;
@@ -154,18 +128,18 @@ export interface FlowLoopBlockedBy {
 export type FlowLoopFindingKind =
     /** 停滞（带 blockedBy 分类） */
     | 'stalled'
-    /** 批待评估（换流 / 模板改版 / 当前阶段已不在模板里）—— 不自动选阶段 */
+    /** flow 待评估（换流 / 模板改版 / 当前阶段已不在模板里）—— 不自动选阶段 */
     | 'assess-needed'
     /** 任务绑定的工作流模板不存在（模板失效） */
     | 'template-missing'
-    /** WorkItem已全 done，但 flow 停在某阶段没推进（不自动推进 / 跳过） */
+    /** WorkItem 已全 done，但 flow 停在某阶段没推进（不自动推进 / 跳过） */
     | 'flow-incomplete'
-    /** 遗留未收批（已达收批条件但还没收） */
+    /** 遗留待验收（有 done 的 WorkItem 还没验收 / 打回） */
     | 'awaiting-accept';
 
 export interface FlowLoopAcceptEligibility {
     eligible: boolean;
-    /** 挡住收批的原因（人话；空 = 可收） */
+    /** 挡住验收的原因（人话；空 = 可收） */
     blockers: string[];
 }
 
@@ -174,15 +148,13 @@ export interface FlowLoopFinding {
     severity: 'info' | 'warn';
     taskId: string;
     taskTitle: string;
-    batchId?: string;
-    batchTitle?: string;
     /** 给责任人看的一句话 */
     message: string;
     /** kind=stalled 时必带 */
     blockedBy?: FlowLoopBlockedBy;
     /** kind=awaiting-accept 时带：自动挡资格（纯判据，不含开关） */
     eligibility?: FlowLoopAcceptEligibility;
-    /** 批的 CAS 指纹（自动 accept 用；发现时读到的账本状态） */
+    /** CAS 指纹（自动收 done WorkItem 用；发现时读到的账本状态） */
     casToken?: string;
     /** 用于去重/指纹的稳定细节串（同指纹不重复通知） */
     detail?: string;
@@ -195,91 +167,46 @@ export interface FlowLoopEvaluateInput {
     staleAfterMs: number;
 }
 
-// ─── 纯函数：批级推导 ─────────────────────────────────────────────────
-
-/** WorkItem状态表（id → 快照） */
-function workItemMapOf(
-    workItems: readonly FlowLoopWorkItemSnapshot[],
-): Map<string, FlowLoopWorkItemSnapshot> {
-    return new Map(workItems.map((item) => [item.id, item]));
-}
+// ─── 纯函数：Work 级推导 ─────────────────────────────────────────────
 
 /**
- * 批的 CAS 指纹：**发现时**读到的批状态（含批内WorkItem状态 / 修改要求 / flow 游标 / updatedAt）。
- * 自动 accept 前重读账本再算一遍：不一致 → 不写（CAS 失配），等下一轮扫描重新判定。
+ * 自动收 done WorkItem 的 CAS 指纹：发现时读到的账本状态
+ * （task 的 flow 游标 + WorkItem 状态 / updatedAt）。
+ * 动作前重读账本再算一遍：不一致 → 不写（CAS 失配），等下一轮扫描重新判定。
  */
-export function batchCasToken(
-    batch: FlowLoopBatchSnapshot,
-    workItems: readonly FlowLoopWorkItemSnapshot[],
-): string {
-    const reqMap = workItemMapOf(workItems);
-    const reqPart = batch.workItems
-        .map((id) => `${id}:${reqMap.get(id)?.status ?? 'missing'}`)
+export function acceptCasToken(snapshot: FlowLoopTaskSnapshot): string {
+    const itemPart = [...snapshot.workItems]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((item) => `${item.id}:${item.status}:${item.updatedAt}`)
         .join(',');
-    const notePart = batch.notes.map((note) => `${note.id}:${note.state}`).join(',');
-    return [
-        batch.id,
-        batch.closedAt === null ? 'open' : `closed:${String(batch.closedAt)}`,
-        JSON.stringify(batch.flow ?? null),
-        reqPart,
-        notePart,
-        String(batch.updatedAt),
-    ].join('|');
+    return [snapshot.task.id, snapshot.task.flowId ?? '', snapshot.task.flowCurrent ?? '', itemPart].join('|');
 }
 
 /** 自动挡资格（纯判据；不看 flow-loop 自身的 readonly / autoAccept 开关） */
 export function acceptEligibility(input: {
-    batch: FlowLoopBatchSnapshot;
-    view: BatchFlowView;
-    workItems: readonly FlowLoopWorkItemSnapshot[];
+    snapshot: FlowLoopTaskSnapshot;
+    view: FlowView;
     approvalMode: ApprovalMode;
-    /** 任务绑了 flowId 但目录里找不到那条流（模板失效）→ 先修模板再收批，不自动收 */
+    /** 任务绑了 flowId 但目录里找不到那条流（模板失效）→ 先修模板再收，不自动收 */
     templateMissing?: boolean;
 }): FlowLoopAcceptEligibility {
-    const { batch, view, workItems, approvalMode, templateMissing } = input;
+    const { snapshot, view, approvalMode, templateMissing } = input;
     const blockers: string[] = [];
-    if (batch.closedAt !== null || batch.status === 'closed') blockers.push('批已关闭');
-    if (batch.workItems.length === 0) blockers.push('批里没有WorkItem');
+    const done = snapshot.workItems.filter((item) => item.status === 'done');
+    if (done.length === 0) blockers.push('没有已标 done 的 WorkItem 待验收');
     if (templateMissing === true) blockers.push('工作流模板失效（任务绑定的流不在目录里）');
-    const reqMap = workItemMapOf(workItems);
-    const open = batch.workItems.filter((id) => reqMap.get(id)?.status === 'open');
-    if (open.length > 0) blockers.push(`还有 ${String(open.length)} 条WorkItem没标 done`);
-    const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
-    if (pendingNotes.length > 0) blockers.push(`还有 ${String(pendingNotes.length)} 条修改要求没收掉`);
-    const flowError = flowGateError(view);
+    if (approvalMode !== 'auto') blockers.push('当前是「人参与」挡：验收归人');
+    const flowError = view.flow === null ? undefined : flowGateError(view);
     if (flowError !== undefined) blockers.push(flowError);
-    if (approvalMode !== 'auto') blockers.push('当前是「人参与」挡：批验收归人');
     return { eligible: blockers.length === 0, blockers };
 }
 
-/** 批的派生状态（与 RPC / UI 同一份算法） */
-function batchStatusOf(
-    batch: FlowLoopBatchSnapshot,
-    view: BatchFlowView,
-    workItems: readonly FlowLoopWorkItemSnapshot[],
-): BatchStatus {
-    const reqMap = workItemMapOf(workItems);
-    // 找到的WorkItem按它的状态算；批里引用了已删的WorkItem按 'missing'（不是 open，与 store 派生一致）
-    const statuses: string[] = batch.workItems.map((id) => reqMap.get(id)?.status ?? 'missing');
-    // WorkItem状态里 open 还在 → in_progress；done/closed 混着算「都标完了」（与 store 派生一致）
-    const raw = deriveBatchStatus({
-        closed: batch.closedAt !== null,
-        workItemStatuses: statuses,
-        flowDone: view.done,
-    });
-    return statusWithFlow(raw, view);
-}
-
 /** 停滞判定的「最后一次进展」时刻：时间线 / 账本 / 委派，取最大 */
-function lastProgressAtOf(snapshot: FlowLoopTaskSnapshot, batch: FlowLoopBatchSnapshot): number {
-    const reqUpdated = snapshot.workItems
-        .filter((item) => batch.workItems.includes(item.id))
-        .map((item) => item.updatedAt);
+function lastProgressAtOf(snapshot: FlowLoopTaskSnapshot): number {
     const times = [
         snapshot.activity.lastItemAt ?? 0,
         snapshot.activity.lastLedgerAt ?? 0,
-        batch.updatedAt,
-        ...reqUpdated,
+        ...snapshot.workItems.map((item) => item.updatedAt),
         ...snapshot.delegations.map((row) => row.updatedAt),
     ];
     return times.reduce((max, at) => (at > max ? at : max), 0);
@@ -287,37 +214,25 @@ function lastProgressAtOf(snapshot: FlowLoopTaskSnapshot, batch: FlowLoopBatchSn
 
 /**
  * 停滞的 blockedBy 分类（判定顺序：等人 → 异常 → 等子 → 真正无进展）。
- *
- * 分类只看快照里的客观信号：
- *   · 等人：待答提问 / bot 已回复等人复查的修改要求（check）/
- *           人参与挡且WorkItem已全 done（流程推进或验收归人）
- *   · 异常：委派子任务失败或停止
- *   · 等子：有在办委派（creating / active）
- *   · 无进展：以上都不是，只是长时间没人动
  */
 function classifyBlockedBy(
     snapshot: FlowLoopTaskSnapshot,
-    batch: FlowLoopBatchSnapshot,
-    view: BatchFlowView,
-    workItems: readonly FlowLoopWorkItemSnapshot[],
+    view: FlowView,
     approvalMode: ApprovalMode,
 ): FlowLoopBlockedBy {
     const activity = snapshot.activity;
     if ((activity.pendingAsks ?? 0) > 0) {
         return { kind: 'awaiting-human', reason: `有 ${String(activity.pendingAsks)} 个提问等人回答` };
     }
-    const toCheck = batch.notes.filter((note) => note.state === 'check').length;
-    if (toCheck > 0) {
-        return { kind: 'awaiting-human', reason: `有 ${String(toCheck)} 条修改要求等人复查收掉` };
+    const open = snapshot.workItems.filter((item) => item.status === 'open').length;
+    const done = snapshot.workItems.filter((item) => item.status === 'done').length;
+    if (done > 0) {
+        return { kind: 'awaiting-human', reason: `有 ${String(done)} 条 WorkItem 已标 done 等人验收` };
     }
-    const reqMap = workItemMapOf(workItems);
-    const open = batch.workItems.filter((id) => reqMap.get(id)?.status === 'open').length;
     if (approvalMode === 'human' && open === 0 && !view.done) {
         return { kind: 'awaiting-human', reason: '人参与挡：流程推进（advance / assess）等人' };
     }
-    const failed = snapshot.delegations.filter(
-        (row) => row.status === 'failed' || row.status === 'stopped',
-    ).length;
+    const failed = snapshot.delegations.filter((row) => row.status === 'failed' || row.status === 'stopped').length;
     if (failed > 0) {
         return { kind: 'abnormal', reason: `有 ${String(failed)} 条委派子任务失败 / 停止` };
     }
@@ -335,7 +250,7 @@ const minutesOf = (ms: number): string => {
     return minutes >= 1 ? `${String(minutes)} 分钟` : `${String(Math.round(ms / 1000))} 秒`;
 };
 
-const stageTitleOf = (view: BatchFlowView): string => {
+const stageTitleOf = (view: FlowView): string => {
     if (view.current === null) return '已走完';
     if (view.assess) return '待评估';
     return view.steps.find((step) => step.id === view.current)?.title ?? view.current;
@@ -345,7 +260,7 @@ const stageTitleOf = (view: BatchFlowView): string => {
  * 一个任务的纯判定（全部 findings，按稳定顺序）。
  *
  * 注意：这里**不会**产出 advance / skip / reject / assess —— flow-loop 只能报告问题与
- * （在授权与开关内）触发 accept。
+ * （在授权与开关内）触发「收掉 done 的 WorkItem」（自动挡）。
  */
 export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
     const { snapshot, context, now, staleAfterMs } = input;
@@ -354,6 +269,7 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
 
     const findings: FlowLoopFinding[] = [];
     const taskBase = { taskId: task.id, taskTitle: task.title };
+    const view = flowView(context.catalog, task.flowId, task.flowCurrent);
 
     // 模板失效：任务绑了 flowId，但目录里找不到那条流
     const templateMissing = task.flowId !== null && flowById(context.catalog, task.flowId) === undefined;
@@ -370,82 +286,70 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
     }
 
     const approvalMode = effectiveApprovalMode(task.approvalMode, { approvalMode: context.approvalMode });
+    const openItems = snapshot.workItems.filter((item) => item.status === 'open');
+    const doneItems = snapshot.workItems.filter((item) => item.status === 'done');
 
-    for (const batch of snapshot.batches) {
-        if (batch.closedAt !== null) continue;
-        const view = batchFlowView(context.catalog, task.flowId, batch.flow);
-        const reqMap = workItemMapOf(snapshot.workItems);
-        const openReqs = batch.workItems.filter((id) => reqMap.get(id)?.status === 'open');
-        const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
-        const eligibility = acceptEligibility({
-            batch,
-            view,
-            workItems: snapshot.workItems,
-            approvalMode,
-            templateMissing,
+    // 1) 待评估 → 通知责任人，不自动选阶段
+    if (view.assess) {
+        findings.push({
+            kind: 'assess-needed',
+            severity: 'warn',
+            ...taskBase,
+            message:
+                `任务「${task.title}」的 flow 待评估：当前阶段已失效（换流 / 模板改版）——` +
+                '请责任人评估并选一个阶段（flow-loop 不自动选阶段）。',
+            detail: `current=${view.current ?? ''}`,
         });
-        const casToken = batchCasToken(batch, snapshot.workItems);
-        const status = batchStatusOf(batch, view, snapshot.workItems);
-        const batchBase = { ...taskBase, batchId: batch.id, batchTitle: batch.title };
+    }
 
-        // 1) 待评估 / 模板失效（模板失效是任务级，已在上面）→ 通知责任人，不自动选阶段
-        if (view.assess) {
+    // 2) 遗留待验收：有 done 的 WorkItem 还没验收 / 打回（含自动挡资格）→ 通知责任人
+    if (doneItems.length > 0) {
+        const eligibility = acceptEligibility({ snapshot, view, approvalMode, templateMissing });
+        findings.push({
+            kind: 'awaiting-accept',
+            severity: 'info',
+            ...taskBase,
+            message:
+                `任务「${task.title}」有 ${String(doneItems.length)} 条 WorkItem 已标 done 待人验收` +
+                `（${doneItems
+                    .slice(0, 5)
+                    .map((item) => (item.workitem.split('\n')[0] ?? '').slice(0, 20))
+                    .join('、')}）—— 请验收或打回。`,
+            eligibility,
+            casToken: acceptCasToken(snapshot),
+            detail: `done=${String(doneItems.length)};eligible=${eligibility.eligible ? '1' : '0'};blockers=${eligibility.blockers.join('|')};`,
+        });
+    }
+
+    // 3) flow 没走完但 WorkItem 已全 done：需要执行者推进 / 跳过（flow-loop 不推）
+    if (!view.assess && view.flow !== null && !view.done && openItems.length === 0) {
+        findings.push({
+            kind: 'flow-incomplete',
+            severity: 'info',
+            ...taskBase,
+            message:
+                `任务「${task.title}」WorkItem 已全 done，但工作流还停在「${stageTitleOf(view)}」——` +
+                '请执行者推进或跳过（flow-loop 不自动推进 / 跳过 / 打回）。',
+            detail: `current=${view.current ?? ''};stage=${stageTitleOf(view)}`,
+        });
+    }
+
+    // 4) 停滞检测（只针对在办的 Work）→ 生成 blockedBy
+    const inProgress = openItems.length > 0 || (!view.assess && view.flow !== null && !view.done);
+    if (inProgress && !view.assess) {
+        const busy = snapshot.activity.running === true || (snapshot.activity.queued ?? 0) > 0;
+        const lastAt = lastProgressAtOf(snapshot);
+        const idle = now - lastAt;
+        if (!busy && lastAt > 0 && idle >= staleAfterMs) {
+            const blockedBy = classifyBlockedBy(snapshot, view, approvalMode);
             findings.push({
-                kind: 'assess-needed',
+                kind: 'stalled',
                 severity: 'warn',
-                ...batchBase,
-                message:
-                    `批「${batch.title}」（${batch.id}）待评估：当前阶段已失效（换流 / 模板改版）——` +
-                    '请责任人评估并选一个阶段（flow-loop 不自动选阶段）。',
-                detail: `current=${view.current ?? ''}`,
+                ...taskBase,
+                message: `任务「${task.title}」停滞（${minutesOf(idle)}无进展）：${blockedBy.reason}。`,
+                blockedBy,
+                detail: `blockedBy=${blockedBy.kind}`,
             });
-        }
-
-        // 2) 遗留未收批：已达收批条件但还没收（含自动挡资格）→ 通知责任人
-        if (status === 'awaiting_accept') {
-            findings.push({
-                kind: 'awaiting-accept',
-                severity: 'info',
-                ...batchBase,
-                message:
-                    `批「${batch.title}」（${batch.id}）已达收批条件（WorkItem全 done / 修改要求已收 / flow 走完），` +
-                    '还没收批——请责任人验收。',
-                eligibility,
-                casToken,
-                detail: `eligible=${eligibility.eligible ? '1' : '0'};blockers=${eligibility.blockers.join('|')};`,
-            });
-        }
-
-        // 3) flow 没走完但WorkItem已全 done：需要执行者推进 / 跳过（flow-loop 不推）
-        if (!view.assess && view.flow !== null && !view.done && openReqs.length === 0 && pendingNotes.length === 0) {
-            findings.push({
-                kind: 'flow-incomplete',
-                severity: 'info',
-                ...batchBase,
-                message:
-                    `批「${batch.title}」（${batch.id}）WorkItem已全 done，但工作流还停在「${stageTitleOf(view)}」——` +
-                    '请执行者推进或跳过（flow-loop 不自动推进 / 跳过 / 打回）。',
-                detail: `current=${view.current ?? ''};stage=${stageTitleOf(view)}`,
-            });
-        }
-
-        // 4) 停滞检测（只针对在办批）→ 生成 blockedBy
-        const inProgress = !view.done || openReqs.length > 0;
-        if (inProgress && !view.assess && status === 'in_progress') {
-            const busy = snapshot.activity.running === true || (snapshot.activity.queued ?? 0) > 0;
-            const lastAt = lastProgressAtOf(snapshot, batch);
-            const idle = now - lastAt;
-            if (!busy && lastAt > 0 && idle >= staleAfterMs) {
-                const blockedBy = classifyBlockedBy(snapshot, batch, view, snapshot.workItems, approvalMode);
-                findings.push({
-                    kind: 'stalled',
-                    severity: 'warn',
-                    ...batchBase,
-                    message: `批「${batch.title}」（${batch.id}）停滞（${minutesOf(idle)}无进展）：${blockedBy.reason}。`,
-                    blockedBy,
-                    detail: `blockedBy=${blockedBy.kind}`,
-                });
-            }
         }
     }
 
@@ -454,9 +358,9 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
 
 // ─── 去重 / 指纹 / 通知文案 ───────────────────────────────────────────
 
-/** 同一 finding 的身份（跨扫描稳定）：任务 + 批 + kind */
+/** 同一 finding 的身份（跨扫描稳定）：任务 + kind */
 export function findingKey(finding: FlowLoopFinding): string {
-    return `${finding.taskId}:${finding.batchId ?? '-'}:${finding.kind}`;
+    return `${finding.taskId}:${finding.kind}`;
 }
 
 /** 同身份下「内容变了没有」的指纹（变了才重新通知；同指纹冷却期内不重复发） */
@@ -479,43 +383,35 @@ export function formatFindingText(finding: FlowLoopFinding): string {
 export type FlowLoopAcceptRecheck =
     | { state: 'ok'; casToken: string }
     | { state: 'already-closed' }
-    | { state: 'not-found'; reason: string }
     | { state: 'cas-mismatch'; casToken: string; reason: string }
     | { state: 'ineligible'; casToken: string; reason: string };
 
 /**
- * 自动 accept 前的重读判定（「重读账本 + CAS」的纯部分）：
+ * 自动收 done WorkItem 前的重读判定（「重读账本 + CAS」的纯部分）：
  *   · 重读的 CAS 指纹与发现时不一致 → cas-mismatch（不写；等下一轮扫描重新判定）；
- *   · 重算资格（WorkItem / 修改要求 / flow 闸 / 审批挡）不过 → ineligible；
- *   · 都过 → ok（action 层落库前还会再比一次 expectedCas）。
+ *   · 重算资格（done 条 / flow 闸 / 审批挡 / 模板）不过 → ineligible；
+ *   · 没有 done 条目了 → already-closed；
+ *   · 都过 → ok。
  */
 export function recheckAccept(input: {
     snapshot: FlowLoopTaskSnapshot;
     context: FlowLoopContextSnapshot;
-    batchId: string;
     expectedCas: string;
 }): FlowLoopAcceptRecheck {
-    const { snapshot, context, batchId, expectedCas } = input;
-    const batch = snapshot.batches.find((item) => item.id === batchId);
-    if (batch === undefined) return { state: 'not-found', reason: '批不存在' };
-    if (batch.closedAt !== null) return { state: 'already-closed' };
-    const casToken = batchCasToken(batch, snapshot.workItems);
+    const { snapshot, context, expectedCas } = input;
+    const casToken = acceptCasToken(snapshot);
     if (casToken !== expectedCas) {
         return { state: 'cas-mismatch', casToken, reason: '重读账本与发现时的 CAS 指纹不一致' };
     }
-    const view = batchFlowView(context.catalog, snapshot.task.flowId, batch.flow);
+    const done = snapshot.workItems.filter((item) => item.status === 'done');
+    if (done.length === 0) return { state: 'already-closed' };
+    const view = flowView(context.catalog, snapshot.task.flowId, snapshot.task.flowCurrent);
     const approvalMode = effectiveApprovalMode(snapshot.task.approvalMode, {
         approvalMode: context.approvalMode,
     });
     const templateMissing =
         snapshot.task.flowId !== null && flowById(context.catalog, snapshot.task.flowId) === undefined;
-    const eligibility = acceptEligibility({
-        batch,
-        view,
-        workItems: snapshot.workItems,
-        approvalMode,
-        templateMissing,
-    });
+    const eligibility = acceptEligibility({ snapshot, view, approvalMode, templateMissing });
     if (!eligibility.eligible) {
         return { state: 'ineligible', casToken, reason: eligibility.blockers.join('；') };
     }

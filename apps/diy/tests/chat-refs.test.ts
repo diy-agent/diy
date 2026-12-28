@@ -14,7 +14,6 @@ const TARGETS: RefTargets = {
     projects: [{ id: 'proj:diy', name: 'diy' }],
     globals: [{ id: 'global:1', name: '助手' }],
     workItems: [{ id: 'u-1', number: 3, workitem: '统一引用', status: 'open' }],
-    batches: [{ id: '2', title: '统一引用批' }],
     skills: [
         {
             name: 'diy-spike',
@@ -26,13 +25,12 @@ const TARGETS: RefTargets = {
 };
 
 describe('parseChatRefs', () => {
-    it('新 ref 链接：按 type+id 解析（task / project / global / workitem / batch / skill）并带快照', () => {
+    it('新 ref 链接：按 type+id 解析（task / project / global / workitem / skill）并带快照', () => {
         const text = [
             refLinkOf('task', 'task:t-001', '#1 任务树与多会话'),
             refLinkOf('project', 'proj:diy', 'diy'),
             refLinkOf('global', 'global:1', '助手'),
             refLinkOf('workitem', 'u-1', '#W3 统一引用'),
-            refLinkOf('batch', '2', '#B2 统一引用批'),
             refLinkOf('skill', 'diy-spike', '/diy-spike'),
         ].join(' ');
         const refs = parseChatRefs(text, TARGETS);
@@ -41,7 +39,6 @@ describe('parseChatRefs', () => {
             'project:proj:diy',
             'global:global:1',
             'workitem:u-1',
-            'batch:2',
             'skill:diy-spike',
         ]);
         expect(refs[0]).toMatchObject({
@@ -58,8 +55,7 @@ describe('parseChatRefs', () => {
             workitem: '统一引用',
             status: 'open',
         });
-        expect(refs[4]).toMatchObject({ label: '#B2 统一引用批', number: 2, title: '统一引用批' });
-        expect(refs[5]).toMatchObject({
+        expect(refs[4]).toMatchObject({
             label: '/diy-spike',
             desc: '试探性开发',
             path: '/skills/diy-spike/SKILL.md',
@@ -67,11 +63,10 @@ describe('parseChatRefs', () => {
         });
     });
 
-    it('旧裸文本兼容：#W3 / #B2 / t1 / @1 / /skill:名 / PR # / 路径', () => {
+    it('旧裸文本兼容：#W3 / t1 / @1 / /skill:名 / PR # / 路径（#B 批号已随批退役）', () => {
         const refs = parseChatRefs('看 #W3、#B2、t1、@1、/skill:diy-spike、PR #787 和 docs/testing.md', TARGETS);
         expect(refs.map((ref) => `${ref.type}:${ref.id}`)).toEqual([
             'workitem:u-1',
-            'batch:2',
             'task:task:t-001',
             'skill:diy-spike',
             'gh:787',

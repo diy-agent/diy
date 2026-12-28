@@ -28,18 +28,11 @@ describe('listChats / 聚焦 Work（store）', () => {
             closedAt: null,
             pinnedAt: null,
             ownerBotId: 'bot-dir-a',
-            modelKey: 'm-work',
-            reasoningEffort: 'high',
-            instructions: 'Work 指令',
         });
-        // 读回 Work 覆盖列
+        // 读回 Work（Work 级覆盖三列 2026-12-28 已删）
         const task = store.taskOf('task:a1');
-        expect(task).toMatchObject({
-            ownerBotId: 'bot-dir-a',
-            modelKey: 'm-work',
-            reasoningEffort: 'high',
-            instructions: 'Work 指令',
-        });
+        expect(task).toMatchObject({ ownerBotId: 'bot-dir-a' });
+        expect(task).not.toHaveProperty('modelKey');
         const chats = store.listChats();
         expect(chats.some((chat) => chat.type === 'task' || chat.id === 'task:a1')).toBe(false);
         expect(chats.some((chat) => chat.id === 'proj:a')).toBe(true);
@@ -114,9 +107,6 @@ describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
             closedAt: null,
             pinnedAt: null,
             ownerBotId: BOT_A.id,
-            modelKey: 'm-work',
-            reasoningEffort: 'low',
-            instructions: 'Work 级指令：优先于 dir bot 的默认',
         });
     }
 
@@ -133,12 +123,11 @@ describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
             const sysBefore = JSON.parse(bodyBefore.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
             expect(sysBefore['work']?.vars).toBeUndefined();
             expect(sysBefore['workItems']?.vars).toBeUndefined();
-            expect(sysBefore['batches']?.vars).toBeUndefined();
 
             // 聚焦后新开一个房间（system 快照按聚焦态装配）
             const store = openTestStore();
             seedFocusWork(store);
-            store.saveBatch({ taskId: 'work-1', title: '聚焦批' });
+            store.saveWorkItem({ taskId: 'work-1', workitem: '聚焦工作项', status: 'open' });
             store.setFocusWork('proj:focus', 'work-1');
             const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills') });
             const after = await h.chat.nextRequestEstimate();
@@ -151,14 +140,9 @@ describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
                 status: 'open',
                 projectId: 'proj:focus',
                 ownerBotId: BOT_A.id,
-                modelKey: 'm-work',
-                reasoningEffort: 'low',
-                instructions: 'Work 级指令：优先于 dir bot 的默认',
             });
-            // help 里标明 instructions 覆盖优先于 dir bot
-            expect(JSON.stringify(sysAfter['work']?.help)).toContain('优先于 dir bot');
             expect(sysAfter['workItems']?.vars).toBeDefined();
-            expect(sysAfter['batches']?.vars).toBeDefined();
+            expect(sysAfter).not.toHaveProperty('batches');
             // 工具面：账本 / 产物 / 租约工具都在
             expect(after.text).toContain('"workitem_upsert"');
             expect(after.text).toContain('"work_artifact"');
@@ -178,11 +162,11 @@ describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
             const run = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
                 // 真 agent 在起跑前会取一次上下文增量（takeDelta → BotRuntime.refreshContextData）
                 await input.takeDelta?.();
-                const tool = input.tools?.['batch'] as unknown as {
+                const tool = input.tools?.['workitem_upsert'] as unknown as {
                     execute: (args: unknown, options: unknown) => Promise<unknown>;
                 };
                 try {
-                    outcome = await tool.execute({ action: 'create', title: '聚焦批' }, {} as never);
+                    outcome = await tool.execute({ items: [{ workitem: '聚焦工作项' }] }, {} as never);
                 } catch (error) {
                     outcome = { error: error instanceof Error ? error.message : String(error) };
                 }
@@ -204,18 +188,18 @@ describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
 
             // 无聚焦
             const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills'), run });
-            await h.chat.say({ text: '建个批', author: HUMAN });
+            await h.chat.say({ text: '记一条', author: HUMAN });
             await waitFor(() => outcome !== undefined);
             expect(JSON.stringify(outcome)).toContain('当前没有聚焦 Work');
             outcome = undefined;
 
             // 聚焦 work-1 → 工具写到 work-1 的账本
             store.setFocusWork('proj:focus', 'work-1');
-            await h.chat.say({ text: '再建个批', author: HUMAN });
+            await h.chat.say({ text: '再记一条', author: HUMAN });
             await waitFor(() => outcome !== undefined);
             expect(JSON.stringify(outcome)).not.toContain('当前没有聚焦 Work');
-            expect(store.listBatches('work-1').length).toBe(1);
-            expect(store.listBatches('proj:focus').length).toBe(0);
+            expect(store.listWorkItems('work-1').length).toBe(1);
+            expect(store.listWorkItems('proj:focus').length).toBe(0);
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
