@@ -2,8 +2,13 @@ name: release
 
 # diy 整包发版：GitHub Releases（electron-builder + electron-updater）。
 #
-# 触发：推 tag `diy-v<版本>`（版本 = pkgs.ts/app/diy/package.json 的 version，先 `./sha.sh release version`
-# 或 changeset bump 后再打 tag）。tag 与版本不一致 → prepare 直接拒。
+# 触发：
+#   · workflow_dispatch（input `tag`）：release-please 合并 Release PR 后由 release-please.yml 拉起
+#     （release-please 用 GITHUB_TOKEN 建的 tag 不会再触发 push tag 的 workflow）；
+#   · push tag `diy-v<版本>`：人工推 tag 时仍走这里。
+# 版本 = pkgs.ts/app/diy/package.json 的 version（release-please 管）；tag 与版本不一致 → prepare 直接拒。
+# 发布通道：tag 含 `-`（如 diy-v0.5.0-dev）= dev 预发布通道（GitHub prerelease，不占 latest，不同步 R2）；
+#           否则 = 正式版（latest，同步 R2）。
 #
 # 流程（draft 闸门，避免「latest 先指过去、资产还没传完」的窗口）：
 #   prepare（ubuntu） 校验 tag==版本 → `gh release create --draft` 建草稿 release
@@ -26,6 +31,15 @@ on:
   push:
     tags:
       - 'diy-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 tag（diy-v<版本>）；留空 = 当前 ref（push tag 触发时）'
+        required: false
+        type: string
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -46,7 +60,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
+          tag="${TAG}"
           ver="${tag#diy-v}"
           pkg="$(node -p "require('./pkgs.ts/app/diy/package.json').version")"
           echo "tag=${tag} version=${ver} package.json=${pkg}"
@@ -55,27 +69,27 @@ jobs:
             exit 1
           fi
 
-      # 先建草稿 release：三平台 job 各自读它、往它传资产（electron-builder 的 GitHubPublisher
-      # 遇到同 tag 的 draft 会直接复用）；传完由 publish job 转正
-      - name: 建 draft release
+      # release-please 合并 Release PR 时已经建好 release（正式版 = draft 草稿；dev 通道 = prerelease）；
+      # 人工推 tag 时这里没有 → 建 draft 草稿。build 阶段 electron-builder 往这个 release 上传安装包 + latest.yml，
+      # 传完由 publish job 把 draft 转正（或保持 prerelease）。
+      - name: 确认 release 存在（复用 release-please 建好的，或建 draft）
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          # 同 tag 重跑（修 CI 后重推 tag）：已有 draft 清掉重建，保证资产是这一轮的新产物；
-          # 已有**转正**的 release 则拒绝覆盖（版本不可复用，换新版本号）
+          tag="${TAG}"
           if gh release view "${tag}" >/dev/null 2>&1; then
             draft="$(gh release view "${tag}" --json isDraft --jq .isDraft)"
-            if [ "${draft}" != "true" ]; then
-              echo "::error::${tag} 已有正式 release，不能覆盖（请换版本号）" >&2
+            pre="$(gh release view "${tag}" --json isPrerelease --jq .isPrerelease)"
+            echo "已有 release ${tag}（draft=${draft} prerelease=${pre}）→ 复用（保留 release-please 写的 notes）"
+            if [ "${draft}" != "true" ] && [ "${pre}" != "true" ]; then
+              echo "::error::${tag} 已是正式 release，不能覆盖（请换版本号）" >&2
               exit 1
             fi
-            echo "复用 tag ${tag}：删掉旧 draft 重建（清掉上一轮的资产）"
-            gh release delete "${tag}" --yes
+          else
+            gh release create "${tag}" --draft --title "diy ${tag#diy-v}" --generate-notes
           fi
-          gh release create "${tag}" --draft --title "diy ${tag#diy-v}" --generate-notes
 
   build:
     needs: prepare
@@ -115,20 +129,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: 草稿转正（latest release 从此指新版）
+      - name: 草稿转正（latest release 从此指新版；dev 预发布保持 prerelease 不动 latest）
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release edit "${GITHUB_REF_NAME}" --draft=false --repo "${GITHUB_REPOSITORY}"
-          gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json tagName,isDraft,assets \
-            --jq '{tag: .tagName, draft: .isDraft, assets: [.assets[].name]}'
+          tag="${TAG}"
+          is_draft="$(gh release view "${tag}" --json isDraft --jq .isDraft)"
+          is_pre="$(gh release view "${tag}" --json isPrerelease --jq .isPrerelease)"
+          if [ "${is_draft}" = "true" ] && [ "${is_pre}" = "true" ]; then
+            gh release edit "${tag}" --draft=false --prerelease --latest=false --repo "${GITHUB_REPOSITORY}"
+          elif [ "${is_draft}" = "true" ]; then
+            gh release edit "${tag}" --draft=false --latest --repo "${GITHUB_REPOSITORY}"
+          elif [ "${is_pre}" = "true" ]; then
+            echo "dev 预发布通道：保持 prerelease（不占 latest）"
+          else
+            echo "已是正式 release：不动"
+          fi
+          gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" --json tagName,isDraft,isPrerelease,assets \
+            --jq '{tag: .tagName, draft: .isDraft, prerelease: .isPrerelease, assets: [.assets[].name]}'
 
   # 同步到 R2：只搬 Windows 资产 + 更新元数据。
   # 需要仓 secret：R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_ENDPOINT / R2_BUCKET
   # （具体端点、桶名与下载域名见私有运维文档，不在本仓）。
   r2:
+    # dev 预发布通道（版本带 `-dev`）不上 R2（R2 / 官网只放正式版）
+    if: ${{ !contains(github.event.inputs.tag || github.ref_name, '-') }}
     needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -139,7 +166,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
+          tag="${TAG}"
           mkdir -p dl && cd dl
           gh release download "${tag}" --repo "${GITHUB_REPOSITORY}" \
             --pattern '*.exe' --pattern '*.exe.blockmap' \
@@ -156,7 +183,7 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
+          tag="${TAG}"
           cd dl
           dest="s3://${R2_BUCKET}/releases/${tag}/"
           # 版本化资产不可变 → 长缓存

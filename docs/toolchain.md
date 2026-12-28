@@ -102,8 +102,8 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 ## publish — npm（`@diy-agent` scope）
 
 - 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用；别在文档里抄包名）（应用不在这个清单里，见下面 app publish）。
-- **改版本 = Changesets**（2026-12-24 批 7，见下面「Changesets」节）：合并后本地 `./sha.sh release version`（= `changeset version` + lock 版本对齐）出 Version Packages PR；changeset md 由 **`./sha.sh release changeset` 按 git 提交自动生成**（`feat`→minor、`fix/refactor/perf/style/revert`→patch、`!`/`BREAKING CHANGE`→major、`docs/chore/test/ci/build` 不发版；改了哪个包的源码就归到哪个包）；合入后 `./sha.sh publish` 发布。
-- 辅助：`./sha.sh release status`（本地 vs registry）/ `./sha.sh release sync-lock`（把 package.json 版本同步进两个 lock + sync 印记）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（**应急用**的手工改版本，日常用 changesets）——见 `scripts/release.mjs`。
+- **改版本 = release-please**（2026-12-28 起，见下面「release-please」节）：GitHub Actions 读 conventional commits 自动开 Release PR（改 `package.json` 版本 + `CHANGELOG.md`），合并 Release PR 即打 tag + 建 GitHub Release；不再手写 changeset。合并后本地跑一次 `./sha.sh release sync-lock` 把 lock 对齐；npm 发布仍走 `./sha.sh publish`。
+- 辅助：`./sha.sh release status`（本地 vs registry）/ `./sha.sh release sync-lock`（把 package.json 版本同步进两个 lock + sync 印记）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（**应急用**的手工改版本，日常用 release-please）——见 `scripts/release.mjs`。
 - **dev 测试包（手动，按需给其他机器测）**：`./sha.sh release dev [--only a,b] [--all] [--stamp <UTC YYYYMMDDHHmm>] [--dry-run] [--skip-build]`
   · 只在需要别的机器测试时手动跑，**不随 merge main 自动发**；
   · 版本号 = **dev 构建身份** `<base 核心三段>-dev.<UTC stamp>.<git 短 sha>`（与 `version.ts` 同一串：build 用同一个 stamp 注入，npm 版本 == 运行时 `app_version`），`npm dist-tag = dev`（不占 `latest`），只改发行物、不动仓内 `package.json`；
@@ -116,33 +116,37 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
   · Electron 薄壳（`pkgs.ts/app/diy`，包名 `@diy-agent/diy`）：`build/prod/{main/index.mjs, electron-bootstrap.mjs}`，
     `bin/diy.mjs` 是合并后的统一 `diy` 命令（`diy app` 起窗 / `diy web` 等转给 @diy-agent/app-diy CLI / `diy electron` 准备二进制）（`electron-bootstrap.mjs` 从 `scripts/` 拷进产物）再起窗口；
     运行依赖 = `@diy-agent/app-diy`（server/web/cli 产物）+ `electron`（被 vite 内联的 `diy-runtime` 在发行 manifest 去掉）。
-## Changesets（版本管理，2026-12-24 批 7）
+## release-please（版本管理，2026-12-28 起；替代 changesets）
 
-- 配置：`.changeset/config.json`（`privatePackages.version:true` —— 仓内包都带 `private:true` 护栏；`privatePackages.tag:false`；`updateInternalDependencies:patch`；`access:public`；`commit:false`）。
-  纳入 = `scripts/publish-targets.mjs` 的 44 个库 + `PUBLISH_APPS` 的两个 app；不发布的 workspace（diy-runtime/storage/maintenance/observability/cli、facts、work-contracts、agui-compat、agent-demo）写在 `ignore`。
-- **changeset 自动生成（2026-12-28 起，`./sha.sh release changeset`）**：不再手工写 md / 手工看「改了哪个包」——
-  脚本从**上一次 version 提交（`chore: version packages`）**到 HEAD 的提交里算：
-  · 改动文件先滤掉文档（`*.md`）与测试（`tests/`），再按最长前缀归到包目录（`publish-targets.mjs` 的发布目标，changeset ignore 的包跳过）；
-  · 提交标题的 conventional type 定级别：`feat` → minor；`fix` / `refactor` / `perf` / `style` / `revert` → patch；`!` 或 body 里 `BREAKING CHANGE:` → major；`docs` / `chore` / `test` / `ci` / `build` → 不发版；非 conventional 标题按 patch；
-  · 同一包多条提交取最高级别；写成 `.changeset/auto-generated.md`（固定文件名，重跑覆盖）；
-  · `--base <ref>` 换基准、`--dry-run` 只打印。
-  手写 changeset（`npx changeset` 交互生成，或手写 frontmatter）仍可用 —— 需要写摘要文案 / 覆盖级别时加一个即可，两者一起被 `release version` 消费。
-- **Version Packages PR（本地手跑，不接 GitHub Actions）**：合并后跑 `./sha.sh release version` ——
-  = `npx changeset version`（消费 `.changeset/*.md` → 改各包 `package.json` 的 version + 写/追加各包 `CHANGELOG.md`）
-  + 把 `package-lock.json` / `bun.lock` 的 workspace 版本对齐 + 重写 sync 印记
-  （changesets 只改 package.json + CHANGELOG，**不动 lock**；不对齐的话 npm ci 会报失配、check-sync 会判同步印记落后）；
-  把输出提交成 PR（建议标题 `chore: version packages`）→ 合并。
-- **发布仍走仓内脚本**（本地手跑）：`./sha.sh publish`（库）/ `./sha.sh publish app --app <app>`（app）。
-  · 预发布版本（含 `-`）**缺省发 `next`**（不占 `latest`）；正式版不动 dist-tag（= `latest`）；`--tag` 可显式覆盖；
-  · 发布成功后**自动打 git tag** `<包名>@<版本>`（如 `@diy-agent/rpc@0.2.2`，changesets 风格）并 best-effort `git push origin <tag>`（推不上去会打印手动命令）；已存在跳过；`--dry-run` 不打、dev 测试包（`--tag dev`）不发。
-- **预发布 next（changesets pre 模式）**：`npx changeset pre enter next`（写 `.changeset/pre.json`）→ 写 changeset → `./sha.sh release version`（版本号变 `x.y.z-next.N`）→ `./sha.sh publish`（自动 `--tag next`）→ `npx changeset pre exit` 退出；退出前每个 changeset 累积到 `-next.N` 序号递增。
-- **正式版流程（u19）：next 候选 soak 后同 commit 出正式版到 latest**：
-  1. 预发布：`changeset pre enter next` → changeset → `release version` → 合并 → `publish` → `next` dist-tag（其他机器 `npm i pkg@next` 试用，soak）；
-  2. 转正式：`npx changeset pre exit` → `./sha.sh release version`（预发布后缀去掉、同代码同 commit 得到正式版本号 + CHANGELOG）→ 合并 → `./sha.sh publish` → 发到 `latest` + 自动打 tag `<包名>@<版本>`；
-  3. **回退 dist-tag**（发布错了 / 要退回上一版）：
-     `npm dist-tag ls <pkg>` 看当前指向；`npm dist-tag add <pkg>@<旧版本> latest` 把 latest 指回旧版本；
-     `npm dist-tag add <pkg>@<版本> next` 改 next；（npm 不允许重发同版本：改版本号 + 发新 patch 是唯一修法，dist-tag 只是把「装的人该拿到哪个」掰回去）；
-  4. `CHANGELOG.md` 由 changesets 在各包目录生成/追加（`@changesets/cli/changelog`，内置生成器，无 GitHub 链接）。
+- **工具**：`googleapis/release-please` + `googleapis/release-please-action@v4`（GitHub Actions 跑，实现在 `.github/workflows/release-please.yml`）。
+  读 conventional commits → 自动算每个包该升哪一级（`fix` → patch、`feat` → minor、`!` / `BREAKING CHANGE` → major）→ 维护一个 Release PR
+  （改 `package.json` version + 各包 `CHANGELOG.md` + `node-workspace` 插件同步内部依赖版本）→ 合并 Release PR → 打 tag + 建 GitHub Release。
+  **不再手写 changeset / 不再手工判断改了哪个包**。
+- **双通道（分支）**：
+  | 分支 | 配置 / manifest | 通道 | 版本形态 | npm dist-tag | GitHub Release |
+  |---|---|---|---|---|---|
+  | `main` | `release-please-config.json` / `.release-please-manifest.json` | 正式（prod） | `X.Y.Z` | `latest`（`./sha.sh publish`） | 正式 release（`latest`） |
+  | `dev` | `release-please-config.dev.json` / `.release-please-manifest.dev.json` | dev 预发布 | `X.Y.Z-dev[.N]`（`prerelease` 策略，`prerelease-type: dev`） | `dev`（`./sha.sh publish --tag dev`） | prerelease（不占 `latest`） |
+  流程：特性 PR 先进 `dev`（dev 通道发出来测）→ 测好后 `dev` 合并进 `main` → main 上 release-please 开正式 Release PR → 合并发正式版。
+- **配置生成（别手改那 4 个 JSON）**：`node scripts/gen-release-please-config.mjs`（`--check` 校验一致）——
+  从 `scripts/publish-targets.mjs`（发布清单）+ 各包 `package.json` 版本生成 4 个文件（45 个发布包）。
+  · `component` = 包名去掉 `@scope/`（如 `@diy-agent/diy` → `diy`；tag = `<component>-v<版本>`，所以 `diy` 的 tag 是 `diy-v<版本>`，沿用桌面发布约定）；
+  · 插件：`node-workspace`（内部依赖版本联动，`merge:false`）+ `linked-versions`（`diy` 与 `app-diy` 同版本线，group `diy-app`，替代原 changesets 的 `linked`）；
+  · `pkgs.ts/app/diy` 在 main 配置里 `draft: true`（先建草稿 release，等 `release.yml` 上传 Windows 安装包后再转正——保住「latest 不指半成品」的闸门）；dev 配置里 `draft:false`；
+  · `bootstrap-sha` = 0.4.1 的 version 提交（首次 Release PR 只统计这之后的提交；第一轮 release 后该值会被忽略，可删）。
+- **桌面整包发布联动**：release-please 用 `GITHUB_TOKEN` 建的 tag 不会触发别的 workflow（防递归）→
+  `release-please.yml` 在 `pkgs.ts/app/diy` 有 release 时用 `gh workflow run release.yml -f tag=diy-v<版本>` 拉起桌面发布
+  （`release.yml` 支持 `workflow_dispatch`）。dev 通道 tag 带 `-dev` → 只建 GitHub prerelease 不上 R2、不占 latest。
+- **Release PR 合并后要补的一步**：release-please 只改 `package.json` + `CHANGELOG.md`，**不动 lock** →
+  本地跑 `./sha.sh release sync-lock` 把 `package-lock.json` / `bun.lock` 的 workspace 版本对齐 + 重写 sync 印记，提交到合入后的分支。
+- **npm 发布仍走仓内脚本**（本地手跑）：`./sha.sh publish`（库）/ `./sha.sh publish app --app <app>`（app）；dev 通道版本加 `--tag dev`。
+  发布成功后自动打仓内风格 git tag `<包名>@<版本>`（best-effort push）；已存在跳过；dev 测试包不打。
+- **回退 dist-tag**（发布错了 / 要退回上一版）：
+  `npm dist-tag ls <pkg>` 看当前指向；`npm dist-tag add <pkg>@<旧版本> latest` 把 latest 指回旧版本；
+  （npm 不允许重发同版本：改版本号 + 发新 patch 是唯一修法，dist-tag 只是把「装的人该拿到哪个」掰回去）。
+- **人工改版本号（应急）**：提交里写 `Release-As: x.y.z`（release-please 认）或 `./sha.sh release bump …`（应急改盘上版本，需自行补 changelog）。
+- 旧 changesets 配置（`.changeset/`）已删；`@changesets/cli` devDependency 暂留未清（不在发版链路里）。
+- 旧 `dev 构建身份`（`./sha.sh release dev`，`<base>-dev.<stamp>.<sha>`、`dev` dist-tag）保留不变 —— 它是给其他机器发的测试包，不占正式版本号、与 release-please 无关。
 
 ## 版本规则（SemVer 2.0.0 + npm dist-tag 业界约定）
 
@@ -150,17 +154,17 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 | 词 | 形态 | 谁生成 | 发布？ | 用途 |
 |---|---|---|---|---|
-| 正式版 | `X.Y.Z` | changesets `release version` → `./sha.sh publish` | `latest` + git tag `<pkg>@X.Y.Z` | 对外发布线 |
-| next 候选 | `X.Y.Z-next.N` | changeset pre 模式（`pre enter next`） | `next` dist-tag | 候选通道 |
-| dev 构建身份 | `<base 核心三段>-dev.<UTC yyyyMMddHHmm>.<7~40 位小写 hex sha>[.dirty]` | `pkgs.ts/app/diy-runtime/src/version.ts`（build 注入）；`./sha.sh release dev` 用它作发行版本号 | 本地/生产：**不发布**；发测试包时 → `dev` dist-tag（`npm i pkg@dev`），不改仓内 package.json | 运行时身份 `agent_turn_requests.app_version`、花费分析版本表、缓存告警收敛；发出去的测试包（测完即弃，不占版本号） |
+| 正式版 | `X.Y.Z` | release-please Release PR（main）→ `./sha.sh publish` | `latest` + git tag `<pkg>@X.Y.Z` | 对外发布线 |
+| dev 预发布 | `X.Y.Z-dev[.N]` | release-please Release PR（dev 分支，prerelease 策略） | `dev` dist-tag（`./sha.sh publish --tag dev`）+ GitHub prerelease | dev 通道 |
+| dev 构建身份 | `<base 核心三段>-dev.<UTC yyyyMMddHHmm>.<7~40 位小写 hex sha>[.dirty]` | `pkgs.ts/app/diy-runtime/src/version.ts`（build 注入）；`./sha.sh release dev` 用它作发行版本号 | `dev` dist-tag（`npm i pkg@dev`），不改仓内 package.json | 运行时身份 `agent_turn_requests.app_version`、花费分析版本表、缓存告警收敛；给其他机器的测试包（测完即弃，不占版本号） |
 
-- `dev` 的 `base` = `@diy-agent/app-diy` 的仓内版本（`apps/diy/package.json`，changesets 管）的核心三段 `X.Y.Z` —— **dev 构建版 = 仓内版本的 `-dev.` 后缀**，changesets bump 后自动跟随；pre 模式把 app 版本写成 `X.Y.Z-next.N` 时取核心三段 `X.Y.Z` 拼 dev 后缀（同 version.ts 的 base 规则）。
+- `dev` 的 `base` = `@diy-agent/app-diy` 的仓内版本（`apps/diy/package.json`，release-please 管）的核心三段 `X.Y.Z` —— **dev 构建版 = 仓内版本的 `-dev.<stamp>.<sha>`**，版本 bump 后自动跟随；仓内版本带预发布后缀（`X.Y.Z-dev`）时取核心三段 `X.Y.Z` 拼 dev 后缀（同 version.ts 的 base 规则）。
 - `dev` 的 stamp **用 UTC**（semver 预发布号数字段要有稳定排序、跨时区可比）—— 这是全仓时间口径的**唯一例外**；日志 / 文档 / 时间戳仍守 `docs/standards/time.md` 的本地时区+偏移。
-- 汇报里的叫法：`-dev.` 那串一律叫「**app 构建身份**」（例 `app 构建身份 0.0.4-dev.202612241644.7fde98b70`），不叫「版本」；「版本」专指 changesets 的发布数字。
+- 汇报里的叫法：`-dev.` 那串一律叫「**app 构建身份**」（例 `app 构建身份 0.0.4-dev.202612241644.7fde98b70`），不叫「版本」；「版本」专指 release-please 的发布数字。
 - 发测试包（`./sha.sh release dev`）就是**把构建身份发到 npm**：同一个 stamp+commit 先定再传给 build → bundle 注入的 `__DIY_APP_VERSION__` == npm 版本号；工作区脏拒发（`.dirty` 不上 npm）；同 commit 重发会得新 stamp 新版本（npm 不许重发同版本），不靠自定义 id 区分。
 
-  · 正式版 `MAJOR.MINOR.PATCH`（changesets 正式版 / 应急 `release bump patch|minor|major`）发 `latest`；
-  · 实验版 `<下一正式版>-next.<序号>`（如 `0.0.3-next.0`）发 **`next`** dist-tag：
+  · 正式版 `MAJOR.MINOR.PATCH`（release-please Release PR / 应急 `release bump`）发 `latest`；
+  · dev 预发布 `<下一正式版>-dev.<序号>`（dev 分支 release-please）发 **`dev`** dist-tag（`./sha.sh publish --tag dev`）；
     `./sha.sh publish app --app diy --version 0.0.3-next.0 --tag next`
     （`--version` 只改发行物 `dist/package.json`，不动仓内版本；序号只增不复用）；
   · `latest` 永远指稳定版：`npm i pkg` / `npm i -g pkg` 拿正式版，`npm i pkg@next` / `npx pkg@next` 才拿实验版；
@@ -179,7 +183,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 Electron 壳（`@diy-agent/diy`）的整包分发走 **GitHub Releases**（public 仓，`owner=diy-agent repo=diy`），客户端由
 **electron-updater** 自更新。npm 全局安装仍是开发/CLI 分发形态，两者不冲突；**不要各自宣布一套版本**：
-Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（changesets 管），tag 统一 `diy-v<version>`。
+Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（release-please 管），tag 统一 `diy-v<version>`。
 
 - **配置**：`pkgs.ts/app/diy/electron-builder.yml`
   · `publish: { provider: github, owner: diy-agent, repo: diy, releaseType: release, tagNamePrefix: diy-v }`
@@ -194,13 +198,14 @@ Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（changesets 管）�
   · 页面侧经 preload（`src/preload.ts`，产物 `build/prod/main/preload.cjs`）的 `window.diyUpdater`
     调 `status/check/download/install/onStatus`（IPC 通道 `diy:updater:*`）；浏览器直开 `diy web` 时没有该对象，页面要先判存在。
 - **发版链路（GitHub Releases → 对象存储（R2）→ 官网下载页；`.github/workflows/release.yml`；桶名 / 端点 / 域名见私有运维文档，不在本仓）**：
-  1. 合并 changesets 的 Version Packages PR（`pkgs.ts/app/diy` 升到新版本；`@diy-agent/app-diy` 与它版本线 linked）；
-  2. 在该 main 上打 tag 并推：`git tag diy-v<ver> && git push origin diy-v<ver>`（tag 必须等于 package.json version，prepare 会校验）；
-  3. workflow 四段全绿：`prepare`（校验 + `gh release create --draft`）→ `build`（windows-latest：`sha.sh sync-deps` →
+  1. 合并 main 的 release-please Release PR（`pkgs.ts/app/diy` 升到新版本；`@diy-agent/app-diy` 与它版本线 linked；release-please 打 tag `diy-v<ver>` + 建 draft release）；
+  2. `release-please.yml` 用 `gh workflow run release.yml -f tag=diy-v<ver>` 拉起本 workflow（人工推 tag 仍可触发；tag 必须等于 package.json version，prepare 会校验）；
+  3. workflow 四段全绿：`prepare`（校验 + 复用 release-please 建的 draft release，没有则 `gh release create --draft`）→ `build`（windows-latest：`sha.sh sync-deps` →
      `sha.sh build prod` → `pkgs.ts/app/diy/sha.sh dist --win --publish always`；整个 build ≈ 2 分钟）→ `publish`（草稿转正，此时 latest release 才指向新版）→
      `r2`（下载本版 win 资产 + `latest.yml` → 上传 R2 桶的 `releases/<tag>/` → `<下载域名>/releases/<tag>/`；
      仓 secret `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENDPOINT` / `R2_BUCKET`；二进制长缓存，`latest.yml` 短缓存 + `text/yaml`）。
-  4. 更新官网下载页的版本号 / 资产链接 / 大小与首页版本号 → PR 合并 main → 自动部署。
+  4. 更新官网下载页：`./sha.sh gen-download --from-release diy-v<ver>`（版本数据 JSON → 生成页面）→ PR 合并 main → 自动部署。
+  · dev 通道（tag 带 `-dev`）：同一 workflow 只建 GitHub prerelease（`--prerelease --latest=false`），不上 R2、不更新官网；官网与 R2 只放正式版。
   5. 产物：`diy-<ver>-x64.exe` + `*.blockmap` + `latest.yml`（**没有 mac / linux 产物**；2026-12-28 起不再发 mac）。
 - **验证判据**：
   · `gh release view diy-v<ver> --json isDraft,assets` —— `isDraft=false` 且资产齐（win exe、对应 blockmap、latest.yml）；
@@ -255,9 +260,9 @@ Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（changesets 管）�
     ② 停实例后从迁移前自动备份 `<home>/migration/run/<最新批次>/` 把 `diy.db`（含 `-wal/-shm`）与 `sessions/` 拷回数据根；
   · 迁移前自动备份已复用现有机制（`@diy-agent/migration` 的 `backupBeforeMigrate` / `restoreBackup`，启动路径 `openStore` 与迁移页同一份；
     保留最近 3 批）；生产副本演练用 `scripts/verify-migration-prod.mts`。
-- 版本线：`@diy-agent/app-diy` 与 `@diy-agent/diy` 统一一个产品版本 —— `.changeset/config.json` 的 `linked`（changesets 同步 bump）。
+- 版本线：`@diy-agent/app-diy` 与 `@diy-agent/diy` 统一一个产品版本 —— release-please `linked-versions` 插件（group `diy-app`，components `diy` / `app-diy`）同步 bump。
 - **发布**：内容包 `@diy-agent/app-diy` 走 npm（`./sha.sh publish app`（缺省 `apps/diy`）→ 发到 registry 的 `latest`）；
-  与 changesets 的 Version Packages PR 同一条发布线；发完后桌面壳「设置 → 更新 → 检查内容更新」即可拿到（`dist-tags.latest` 比当前版本大才提示）。
+  与 release-please 的 Release PR 同一条发布线；发完后桌面壳「设置 → 更新 → 检查内容更新」即可拿到（`dist-tags.latest` 比当前版本大才提示）。
 
 ## 单包动作
 
