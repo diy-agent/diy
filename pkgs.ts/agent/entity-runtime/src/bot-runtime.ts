@@ -2222,6 +2222,8 @@ export class BotRuntime {
      * 每轮重建一次 ToolSet 只是几个对象字面量，比“静默拿到降级能力”便宜得多。
      */
     private toolsFor(botId: string): ToolSet | undefined {
+        // 域工具绑定的 Work id：task 房 = this.id；dir bot 房 = 当前聚焦 Work（没聚焦 → 可读错误）
+        const requireWorkId = (): string => this.requireWorkId();
         const cwd = this.deps.cwd;
         const build = this.deps.buildTools;
         const tools =
@@ -2289,17 +2291,27 @@ export class BotRuntime {
                            * 判据：**要不要投递到会话**才决定进不进窗口；`<type>.journal` 事件仍然是
                            * 日志栏（`journalOf`）与账本工具的真源，一分没少。
                            */
-                          await this.deps.store.appendJournal(this.id, input);
+                          await this.deps.store.appendJournal(
+                              this.deps.spec.type === 'project' ? requireWorkId() : this.id,
+                              input,
+                          );
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
                       // 但那条路只认「当时有 doing 的WorkItem」，用户要改链接/改归属时得走这里。
-                      artifacts: { store: this.deps.domainStore, chatId: this.id },
-                      // workitem 是 task 私有的：非任务房间不给这套工具（它们没有图，也没有 #号可挂）
-                      ...(this.deps.spec.type === 'task'
+                      artifacts: {
+                          store: this.deps.domainStore,
+                          get chatId(): string {
+                              return requireWorkId();
+                          },
+                      },
+                      // workitem 账本：task 房 = 本房；dir bot 房 = 当前聚焦 Work（批 11 / u43：没有聚焦 → 可读错误）
+                      ...(this.deps.spec.type === 'task' || this.deps.spec.type === 'project'
                           ? {
                                 workItems: {
                                     store: this.deps.domainStore,
-                                    taskId: this.id,
+                                    get taskId(): string {
+                                        return requireWorkId();
+                                    },
                                     // C 档提醒文案由宿主算好注入（work-tools 不再值导入 toolReminder，见 tool-host.ts 注释）
                                     toolReminder: toolReminder(this.remindMode),
                                     // 「这条WorkItem来自哪句话」：由宿主按**本轮触发消息**盖章
@@ -2320,15 +2332,23 @@ export class BotRuntime {
                                 },
                             }
                           : {}),
-                      // worker 租约（批 11 / u42）：任务房 = owner 派活口（acquire / revoke / list）；
-                      // worker 的 Session 房 = 写交付口（heartbeat / release / write，无 Work）。
-                      ...(this.deps.spec.type === 'task' || this.deps.spec.type === 'worker'
+                      // worker 租约（批 11 / u42）：任务房 / dir bot 房（聚焦 Work）= owner 派活口
+                      // （acquire / revoke / list）；worker 的 Session 房 = 写交付口（heartbeat / release / write，无 Work）。
+                      ...(this.deps.spec.type === 'task' ||
+                      this.deps.spec.type === 'worker' ||
+                      this.deps.spec.type === 'project'
                           ? {
-                                workerLeases: {
-                                    store: this.deps.domainStore,
-                                    botId,
-                                    ...(this.deps.spec.type === 'task' ? { workId: this.id } : {}),
-                                },
+                                workerLeases:
+                                    this.deps.spec.type === 'worker'
+                                        ? { store: this.deps.domainStore, botId }
+                                        : {
+                                              store: this.deps.domainStore,
+                                              botId,
+                                              // 不在构造时求值（对象展开会触发 getter）—— 读 workId 时才解析聚焦 Work
+                                              get workId(): string {
+                                                  return requireWorkId();
+                                              },
+                                          },
                             }
                           : {}),
                       ...(() => {
@@ -2441,7 +2461,9 @@ export class BotRuntime {
     private toolsHint(botId: string): Record<string, string> {
         const bot = this.botsCache.find((item) => item.id === botId);
         const out = chatToolsHint({
-            chatType: this.deps.spec.type,
+            // dir bot 房聚焦了 Work 就按 task 房给账本提示（批 11 / u43）
+            chatType:
+                this.deps.spec.type === 'project' && this.focusWorkId !== null ? 'task' : this.deps.spec.type,
             remindMode: this.remindMode,
             jobsEnabled: this.deps.jobs !== undefined,
             visionAvailable: effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? '')) !== undefined,
@@ -2537,16 +2559,70 @@ export class BotRuntime {
     /** 上下文 provider 是同步的（ContextSession 同步门面）：库读在每次 step / open / preview 前预取 */
     private journalContextCache: readonly JournalEntry[] = [];
     private workItemsHintCache: string | undefined;
+    /**
+     * dir bot 房当前聚焦的 Work（批 11 / u43）：`refreshContextData` 现读；null = 没聚焦。
+     * 聚焦 Work 的账本（vars.workItems / vars.batches）、上下文（vars.work）与域工具都指向它。
+     */
+    private focusWorkId: string | null = null;
+    private focusWorkRecord: {
+        id: string;
+        number: number;
+        title: string;
+        status: string;
+        projectId: string;
+        ownerBotId?: string | null;
+        modelKey?: string | null;
+        reasoningEffort?: string | null;
+        instructions?: string | null;
+    } | null = null;
+
+    /**
+     * 域工具的 Work id：task 房 = 本房；dir bot 房 = 当前聚焦 Work（没聚焦 → 可读错误）。
+     * 批 11 / u43：Work 不再有自己的房，dir bot 房靠「聚焦 Work」把账本 / 日志 / 产物工具绑过去。
+     */
+    private requireWorkId(): string {
+        if (this.deps.spec.type !== 'project') return this.id;
+        const id = this.focusWorkId;
+        if (id === null) {
+            throw new Error(
+                '当前没有聚焦 Work：先在 Work 页点「在对话里打开」，或在消息里引用 Work（ref:task:<id>）再发一次',
+            );
+        }
+        return id;
+    }
+
     private async refreshContextData(): Promise<void> {
+        if (this.deps.spec.type === 'project') {
+            // dir bot 房（批 11 / u43）：聚焦 Work 决定账本 / 日志上下文；没聚焦 = 只有基础上下文
+            const focusId = await this.deps.store.focusWorkOf(this.id);
+            this.focusWorkId = focusId ?? null;
+            this.focusWorkRecord = focusId === undefined ? null : ((await this.deps.store.taskOf(focusId)) ?? null);
+            if (focusId === undefined) {
+                this.workItemsContextCache = { workItems: [], batches: [] };
+                this.workItemsHintCache = undefined;
+                this.taskFlowIdCache = null;
+                this.approvalModeCache = 'auto';
+                this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
+                return;
+            }
+            this.journalContextCache = await this.deps.store.journalOf(focusId, 24);
+            await this.refreshLedgerContextData(focusId);
+            return;
+        }
         this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
         if (this.deps.spec.type !== 'task') return;
-        const workItems = await this.deps.store.listWorkItems(this.id);
-        const rawBatches = await this.deps.store.listBatches(this.id);
-        const lastHuman = await this.deps.store.lastHumanChatAt(this.id);
+        await this.refreshLedgerContextData(this.id);
+    }
+
+    /** 账本上下文（task 房 = 本房；dir bot 房 = 聚焦 Work）—— 两边的刷新逻辑同一份 */
+    private async refreshLedgerContextData(taskId: string): Promise<void> {
+        const workItems = await this.deps.store.listWorkItems(taskId);
+        const rawBatches = await this.deps.store.listBatches(taskId);
+        const lastHuman = await this.deps.store.lastHumanChatAt(taskId);
         const catalog = this.deps.catalog?.();
-        const task = await this.deps.store.taskOf(this.id);
+        const task = await this.deps.store.taskOf(taskId);
         const taskFlowId = task?.flowId ?? null;
-        const flowEvents = await this.deps.store.listFlowEvents(this.id);
+        const flowEvents = await this.deps.store.listFlowEvents(taskId);
         this.taskFlowIdCache = taskFlowId;
         this.approvalModeCache = effectiveApprovalMode(task?.approvalMode ?? null, this.deps.flowSettings?.() ?? null);
         // 批 24：批状态接上 task.flowId（flow 没走完 → 进行中）—— 上下文与提醒看同一份
@@ -2582,8 +2658,34 @@ export class BotRuntime {
         return ext !== undefined && typeof ext['delegationId'] === 'string';
     }
 
-    private workItemsContextSource(): WorkItemsContextSource {
+    private workItemsContextSource(): WorkItemsContextSource | undefined {
+        // dir bot 房没聚焦 Work 时不投账本节（不造一份空的冒充）
+        if (this.deps.spec.type === 'project' && this.focusWorkId === null) return undefined;
         return this.workItemsContextCache;
+    }
+
+    /** dir bot 房的 `vars.work`（批 11 / u43）：当前聚焦 Work 的概要 + Work 级覆盖（可空字段有值才写） */
+    private focusWorkContextValue(): Record<string, unknown> | undefined {
+        const work = this.focusWorkRecord;
+        if (work === null) return undefined;
+        const trimmed = (value: string | null | undefined): string | undefined => {
+            const text = (value ?? '').trim();
+            return text === '' ? undefined : text;
+        };
+        const modelKey = trimmed(work.modelKey);
+        const reasoningEffort = trimmed(work.reasoningEffort);
+        const instructions = trimmed(work.instructions);
+        return {
+            id: work.id,
+            number: work.number,
+            title: work.title,
+            status: work.status,
+            projectId: work.projectId,
+            ownerBotId: work.ownerBotId ?? null,
+            ...(modelKey === undefined ? {} : { modelKey }),
+            ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+            ...(instructions === undefined ? {} : { instructions }),
+        };
     }
 
     /**
@@ -2640,7 +2742,9 @@ export class BotRuntime {
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             mounts: this.mounts,
             journal: () => this.journalContextCache,
-            ...(this.deps.spec.type === 'task'
+            // dir bot 房聚焦 Work 时的 vars.work（含 Work 级 instructions 覆盖）
+            ...(this.deps.spec.type === 'project' ? { work: () => this.focusWorkContextValue() } : {}),
+            ...(this.deps.spec.type === 'task' || this.deps.spec.type === 'project'
                 ? {
                       workItems: () => this.workItemsContextSource(),
                       // B 档：账本空 / 上一轮有人发言时，在 workItems 节挂一行提醒

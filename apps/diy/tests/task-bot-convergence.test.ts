@@ -1,0 +1,247 @@
+// task-bot-convergence.test.ts —— 批 11 / u43（task bot 收敛）的 RPC 面：
+//
+// 钉：新 Work 不建 task bot / 不建聊天房；listChats 不含 task；tasks.list / focus / update（Work 覆盖列）；
+//     旧 task 房历史只读（chat.history readOnly）；委派用 owner dir bot 派 worker；
+//     dir bot 房发带 ref:task 的消息 → 聚焦该 Work。
+
+import { createServer, type Server } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { ChannelClientBinding } from '@diy-agent/rpc';
+import { WsTransport, connectWs } from '@diy-agent/rpc/ws/browser';
+import { openStore } from '@diy-agent/entity-runtime';
+import { refLinkOf } from '@diy-agent/protocol';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { resolveConfig } from '@diy-agent/diy-runtime';
+import { createDiyApp, type DiyApp } from '../server/app';
+
+const moduleDir = join(import.meta.dirname, '..');
+let home = '';
+let app: DiyApp;
+let server: Server;
+let rpcUrl = '';
+let prevModelEnv: { home: string | undefined; config: string | undefined } | undefined;
+
+beforeEach(async () => {
+    home = mkdtempSync(join(tmpdir(), 'diy-convergence-'));
+    const config = await resolveConfig({ moduleDir, mode: 'development', overrides: { home } });
+    prevModelEnv = { home: process.env['DIY_HOME'], config: process.env['DIY_MODEL_CONFIG'] };
+    process.env['DIY_HOME'] = home;
+    process.env['DIY_MODEL_CONFIG'] = config.modelConfigPath;
+    app = await createDiyApp({ config, webDir: null });
+    server = createServer(app.handle);
+    server.on('upgrade', (req, socket, head) => {
+        app.handleUpgrade(req, socket, head);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('没有端口');
+    rpcUrl = `ws://127.0.0.1:${address.port}/rpc`;
+});
+
+afterEach(async () => {
+    app.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (prevModelEnv !== undefined) {
+        if (prevModelEnv.home === undefined) delete process.env['DIY_HOME'];
+        else process.env['DIY_HOME'] = prevModelEnv.home;
+        if (prevModelEnv.config === undefined) delete process.env['DIY_MODEL_CONFIG'];
+        else process.env['DIY_MODEL_CONFIG'] = prevModelEnv.config;
+        prevModelEnv = undefined;
+    }
+    rmSync(home, { recursive: true, force: true });
+});
+
+interface TaskRow {
+    id: string;
+    type?: string;
+    title?: string;
+    number?: number;
+    ownerBotId?: string | null;
+    modelKey?: string | null;
+    reasoningEffort?: string | null;
+    instructions?: string | null;
+    projectId?: string;
+}
+
+describe('task bot 收敛（批 11 / u43）', () => {
+    it('projects.create + tasks.create：新 Work 不建 bot / 房；chat.list 只有项目房；历史对话只读', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
+                input: { name: '收敛项目' },
+            });
+            const task = await binding.invoke<unknown, TaskRow>('diy.tasks.create', {
+                input: { projectId: project.id, title: '收敛 Work' },
+            });
+            expect(task.id).toBeTruthy();
+            expect(task.ownerBotId).toBeTruthy();
+            expect(task.modelKey).toBeNull();
+
+            // 库里：dir bot = owner；没有新建 task bot；tasks.list 能看到它
+            const seed = openStore(join(home, 'diy.db'));
+            try {
+                const dirBot = seed.listBots().find((bot) => bot.domainId === project.id);
+                expect(task.ownerBotId).toBe(dirBot?.id);
+                expect(seed.db.prepare("SELECT COUNT(*) AS n FROM agent_bots WHERE type = 'task'").get()).toEqual({
+                    n: 0,
+                });
+                expect(seed.taskOf(task.id)?.ownerBotId).toBe(dirBot?.id);
+                // 旧 task 房历史（chat_entries 按 taskId 查）
+                seed.appendItem(task.id, {
+                    id: 'old-1',
+                    type: 'chat',
+                    at: Date.now(),
+                    status: 'done',
+                    data: { text: '旧 task 房的一条消息' },
+                    author: { id: 'human:我', name: '我', color: '#999', role: 'human' },
+                } as never);
+            } finally {
+                seed.db.close();
+            }
+
+            // chat.list 只有项目房（dir bot 房），不含 task
+            const chats = await binding.invoke<unknown, Array<{ id: string; type: string }>>('diy.chat.list', {
+                input: {},
+            });
+            expect(chats.some((chat) => chat.id === task.id)).toBe(false);
+            expect(chats.some((chat) => chat.id === project.id && chat.type === 'project')).toBe(true);
+
+            // tasks.list 有这条 Work
+            const list = await binding.invoke<unknown, { tasks: TaskRow[] }>('diy.tasks.list', { input: {} });
+            expect(list.tasks.map((row) => row.id)).toContain(task.id);
+            expect(list.tasks.find((row) => row.id === task.id)?.ownerBotId).toBe(task.ownerBotId);
+
+            // 历史对话只读：按 chat_entries 读，返回 readOnly: true
+            const history = await binding.invoke<
+                unknown,
+                { items: Array<{ data: { text?: string } }>; readOnly?: boolean }
+            >('diy.chat.history', { input: { id: task.id } });
+            expect(history.readOnly).toBe(true);
+            expect(history.items.map((item) => item.data.text)).toContain('旧 task 房的一条消息');
+
+            // Work 覆盖列：tasks.update 落 work_tasks 三列
+            const updated = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
+                input: {
+                    id: task.id,
+                    modelKey: 'm-work',
+                    reasoningEffort: 'high',
+                    instructions: 'Work 级指令',
+                },
+            });
+            expect(updated).toMatchObject({
+                modelKey: 'm-work',
+                reasoningEffort: 'high',
+                instructions: 'Work 级指令',
+            });
+            const cleared = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
+                input: { id: task.id, modelKey: null, instructions: null },
+            });
+            expect(cleared.modelKey).toBeNull();
+            expect(cleared.instructions).toBeNull();
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('tasks.focus / ref:task 消息：dir bot 房聚焦 Work；chat.list 带 focusWork', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
+                input: { name: '聚焦项目' },
+            });
+            const task = await binding.invoke<unknown, TaskRow>('diy.tasks.create', {
+                input: { projectId: project.id, title: '聚焦 Work' },
+            });
+            const focused = await binding.invoke<unknown, { chatId: string; workId: string | null }>(
+                'diy.tasks.focus',
+                { input: { id: task.id } },
+            );
+            expect(focused).toEqual({ chatId: project.id, workId: task.id });
+
+            const chatsWithFocus = await binding.invoke<
+                unknown,
+                Array<{ id: string; focusWork?: { id: string; title: string } }>
+            >('diy.chat.list', { input: {} });
+            const projectRow = chatsWithFocus.find((row) => row.id === project.id);
+            expect(projectRow?.focusWork).toMatchObject({ id: task.id, title: '聚焦 Work' });
+
+            // 清除
+            const cleared = await binding.invoke<unknown, { chatId: string; workId: string | null }>(
+                'diy.tasks.focus',
+                { input: { id: task.id, on: false } },
+            );
+            expect(cleared.workId).toBeNull();
+            const chatsAfterClear = await binding.invoke<
+                unknown,
+                Array<{ id: string; focusWork?: unknown }>
+            >('diy.chat.list', { input: {} });
+            expect(chatsAfterClear.find((row) => row.id === project.id)?.focusWork).toBeUndefined();
+
+            // 在 dir bot 房发带 Work 引用的消息 → 本轮起聚焦该 Work
+            await binding.invoke('diy.chat.send', {
+                input: {
+                    chatId: project.id,
+                    text: `看这个 ${refLinkOf('task', task.id, '#1')}`,
+                    source: { kind: 'human', id: 'human:我', via: 'ui' },
+                },
+            });
+            const chatsAfterRef = await binding.invoke<
+                unknown,
+                Array<{ id: string; focusWork?: { id: string } }>
+            >('diy.chat.list', { input: {} });
+            expect(chatsAfterRef.find((row) => row.id === project.id)?.focusWork?.id).toBe(task.id);
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('委派：Work 没有聊天房也能派 worker，派活者 = Work.owner_bot_id（dir bot）', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
+                input: { name: '委派项目' },
+            });
+            const task = await binding.invoke<unknown, TaskRow>('diy.tasks.create', {
+                input: { projectId: project.id, title: '委派父 Work' },
+            });
+            const seed = openStore(join(home, 'diy.db'));
+            let workitemId = '';
+            try {
+                workitemId = seed.saveWorkItem({ taskId: task.id, workitem: '委派测试条目', status: 'open' }).id;
+            } finally {
+                seed.db.close();
+            }
+            const delegated = await binding.invoke<
+                unknown,
+                { delegation: { leaseId?: string | null; childTaskId?: string | null; status: string } }
+            >('diy.delegation.delegate', {
+                input: {
+                    parentTaskId: task.id,
+                    parentWorkItemId: workitemId,
+                    requestId: 'conv-delegate-1',
+                    title: 'worker 子任务',
+                    autoStart: false,
+                },
+            });
+            expect(delegated.delegation.leaseId).toBeTruthy();
+            const leases = await binding.invoke<
+                unknown,
+                { leases: Array<{ parentBotId: string; workId: string }> }
+            >('diy.workerLeases.list', { input: { workId: task.id } });
+            expect(leases.leases).toHaveLength(1);
+            expect(leases.leases[0]?.parentBotId).toBe(task.ownerBotId);
+            expect(leases.leases[0]?.workId).toBe(task.id);
+        } finally {
+            transport.close();
+        }
+    });
+});

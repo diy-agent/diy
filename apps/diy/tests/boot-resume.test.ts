@@ -43,8 +43,9 @@ describe('启动续跑只认「上次重启断掉的」（#119）', () => {
         const fixture = openStore(join(home, 'diy.db'));
         seedSampleChats(fixture);
         // 上次重启前就排着队的（updated_at < bootAt）→ 算「上次断掉的」，该被续跑
+        // 批 11 / u43：Work 没有自己的房 —— 用 dir bot 房（proj:diy）验续跑
         fixture.setDelivery({
-            chatId: 'task:t-001',
+            chatId: 'proj:diy',
             messageId: 'm-interrupted',
             botId: 'b-unknown',
             state: 'pending',
@@ -69,7 +70,7 @@ describe('启动续跑只认「上次重启断掉的」（#119）', () => {
 
         const db = openStore(join(home, 'diy.db'));
         try {
-            const interrupted = db.listDeliveries('task:t-001').find((d) => d.messageId === 'm-interrupted');
+            const interrupted = db.listDeliveries('proj:diy').find((d) => d.messageId === 'm-interrupted');
             expect(interrupted).toBeDefined();
             expect(interrupted?.state).not.toBe('pending');
 

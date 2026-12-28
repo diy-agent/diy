@@ -152,16 +152,13 @@ describe('任务目录', () => {
         }
     });
 
-    it('Chat 投影带只读的 number 与 taskDir；回写不会把它们存回 DB', async () => {
+    it('taskDir 由 store 按创建日派生（批 11 / u43：Work 不在 listChats 里，直接读 taskOf / taskDirOf）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
         store.saveTask(input('t-1', { createdAt }));
-        const chat = store.listChats().find((item) => item.id === 't-1')!;
-        expect(chat.data['number']).toBe(1);
-        expect(chat.data['taskDir']).toBe(join(root, 'tasks', '2026-11-21', 't-1'));
-
-        store.saveChat(chat);
-        // 派生字段不落库：再取一次仍然由 store 算（而不是被当成 data 存下来）
+        expect(store.taskOf('t-1')?.number).toBe(1);
+        expect(store.taskDirOf('t-1')).toBe(join(root, 'tasks', '2026-11-21', 't-1'));
+        expect(store.listChats().some((item) => item.id === 't-1')).toBe(false);
+        // 派生字段不落库：再取一次仍然由 store 算
         expect(store.taskOf('t-1')?.title).toBe('t-1');
-        expect(store.listChats().find((item) => item.id === 't-1')?.data['number']).toBe(1);
     });
 });

@@ -501,7 +501,9 @@ const DELEGATION_AUTHOR: Author = { id: 'delegation', name: '委派回执', colo
  * （普通 bot → 子房间消息，见下面 notifyChild）；这里的 quiet 只留给状态通知与降级兜底。
  */
 async function notifyDelegationQuiet(input: { taskId: string; text: string; tag: string }): Promise<void> {
-    const actor = await chatOf(input.taskId);
+    // 批 11 / u43：Work → 所属项目的 dir bot 房（project 房）；worker Session 等非 task 房间 → 它自己
+    const roomId = (await workRoomIdOf(input.taskId)) ?? input.taskId;
+    const actor = await chatOf(roomId);
     if (actor === undefined) return;
     await actor.say({
         text: input.text,
@@ -1629,9 +1631,10 @@ async function spawnDelegatedChild(input: ChildSpawnInput): Promise<{
     childBatchId: string | null;
     leaseId: string | null;
 }> {
-    const parent = await requireBot(input.parentTaskId);
-    if (parent.spec.type !== 'task') {
-        throw new Error('只有任务可以派活（父必须是任务）', { cause: { code: 'task/spawn-parent-not-task' } });
+    // 批 11 / u43：父任务是 Work（没有聊天房 / task bot）→ 查 work_tasks 行，派活者 = Work.owner_bot_id（dir bot）
+    const parent = await store.taskOf(input.parentTaskId);
+    if (parent === undefined) {
+        throw new Error(`父任务不存在：${input.parentTaskId}`, { cause: { code: 'task/spawn-parent-not-task' } });
     }
     const workitemId = input.parentWorkItemId ?? '';
     if (workitemId === '') {
@@ -1640,9 +1643,9 @@ async function spawnDelegatedChild(input: ChildSpawnInput): Promise<{
             { cause: { code: 'delegation/workitem-required' } },
         );
     }
-    const parentBotId = (await store.listBots()).find((bot) => bot.domainId === input.parentTaskId)?.id;
-    if (parentBotId === undefined) {
-        throw new Error(`父任务没有 bot，不能派活：${input.parentTaskId}`, {
+    const parentBotId = parent.ownerBotId ?? (await dirBotOfProject(parent.projectId))?.id;
+    if (parentBotId === undefined || parentBotId === '') {
+        throw new Error(`父任务没有 owner dir bot，不能派活：${input.parentTaskId}`, {
             cause: { code: 'delegation/parent-bot-missing' },
         });
     }
@@ -1740,7 +1743,9 @@ function mountFlowLoopSupervisor(): void {
         settings: () => flowLoopSettings,
         notifier: {
             notify: async ({ finding, text }) => {
-                const actor = await chatOf(finding.taskId);
+                // 批 11 / u43：Work 没有自己的房间 → 落到所属项目的 dir bot 房（非 task 房则落它自己）
+                const roomId = (await workRoomIdOf(finding.taskId)) ?? finding.taskId;
+                const actor = await chatOf(roomId);
                 if (actor === undefined) return;
                 await actor.say({
                     text,
@@ -2302,6 +2307,147 @@ function tooLargeDraft(value: unknown): boolean {
 function domainRowOf(chat: Chat): Omit<Chat, 'data'> & Record<string, unknown> {
     const { data, ...skeleton } = chat;
     return { ...data, ...skeleton };
+}
+
+/**
+ * 项目的 dir bot（批 11 / u43）：`entity_kind='dir'` 且 `domain_id = projectId` 的活 bot。
+ * Work.owner_bot_id 与 dir bot 房（= project 房，id 就是 projectId）都由它回答。
+ */
+async function dirBotOfProject(projectId: string): Promise<{ id: string } | undefined> {
+    const rows = (await store.db
+        .prepare(
+            "SELECT id FROM agent_bots WHERE domain_id = ? AND deleted_at IS NULL " +
+                "AND (entity_kind = 'dir' OR type = 'project') " +
+                "ORDER BY CASE WHEN entity_kind = 'dir' THEN 0 ELSE 1 END, rowid ASC LIMIT 1",
+        )
+        .all(projectId)) as Array<Record<string, unknown>>;
+    const id = rows[0]?.['id'];
+    return typeof id === 'string' && id !== '' ? { id } : undefined;
+}
+
+/** Work（task）的对话房间 id：所属项目的 dir bot 房（批 11 / u43：Work 没有自己的房） */
+async function workRoomIdOf(taskId: string): Promise<string | undefined> {
+    return (await store.taskOf(taskId))?.projectId;
+}
+
+/**
+ * 发消息/派活的来源 bot（批 11 / u43）：Work（task）→ 它的 owner dir bot（或项目的 dir bot）；
+ * 其它房间（worker Session 等）→ domain_id 指向它的那个 bot。
+ */
+async function senderBotIdOf(taskId: string): Promise<string | undefined> {
+    const task = await store.taskOf(taskId);
+    if (task !== undefined) {
+        return task.ownerBotId ?? (await dirBotOfProject(task.projectId))?.id;
+    }
+    return (await store.listBots()).find((item) => item.domainId === taskId)?.id;
+}
+
+/** dir bot 房当前聚焦 Work 的摘要（`chat.list` 行用；没聚焦 → undefined） */
+async function focusWorkRowOf(chatId: string): Promise<Record<string, unknown> | undefined> {
+    const focusId = await store.focusWorkOf(chatId);
+    if (focusId === undefined) return undefined;
+    const task = await store.taskOf(focusId);
+    if (task === undefined) return undefined;
+    return { id: task.id, number: task.number, title: task.title, status: task.status };
+}
+
+/**
+ * Work 行（`tasks.*` 回包 / `tasks.list` 的行形状；与旧的 `domainRowOf(taskChat)` 同形）：
+ * 域字段摊平 + owner dir bot + Work 级覆盖列。
+ */
+async function taskRowOf(task: {
+    id: string;
+    number: number;
+    title: string;
+    status: string;
+    projectId: string;
+    dir: string | null;
+    closedAt: number | null;
+    pinnedAt: number | null;
+    createdAt: number;
+    updatedAt: number;
+    flowId?: string | null;
+    approvalMode?: string | null;
+    ownerBotId?: string | null;
+    modelKey?: string | null;
+    reasoningEffort?: string | null;
+    instructions?: string | null;
+}): Promise<Record<string, unknown>> {
+    const taskDir = await store.taskDirOf(task.id);
+    return {
+        id: task.id,
+        type: 'task',
+        title: task.title,
+        number: task.number,
+        status: task.status,
+        projectId: task.projectId,
+        ...(task.dir === null ? {} : { dir: task.dir }),
+        ...(task.closedAt === null ? {} : { closedAt: task.closedAt }),
+        ...(task.pinnedAt === null ? {} : { pinnedAt: task.pinnedAt }),
+        ...(task.flowId === undefined || task.flowId === null ? {} : { flowId: task.flowId }),
+        ...(task.approvalMode === undefined || task.approvalMode === null ? {} : { approvalMode: task.approvalMode }),
+        ownerBotId: task.ownerBotId ?? null,
+        modelKey: task.modelKey ?? null,
+        reasoningEffort: task.reasoningEffort ?? null,
+        instructions: task.instructions ?? null,
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+        ...(taskDir === undefined ? {} : { taskDir }),
+    };
+}
+
+/**
+ * 写一个 Work 行（`tasks.update` / `closeCompleted` / `cascadeStatusToDescendants` 共用）：
+ * 批 11 / u43 后 Work 没有聊天房，直接走 `store.saveTask`（不再 requireBot）。
+ * `data` 只认下面这些域键（与旧 updateDomainBot 的 Chat.data 口径一致）。
+ */
+async function updateTaskDomain(input: {
+    id: string;
+    name?: string;
+    data?: Record<string, unknown>;
+}): Promise<Record<string, unknown>> {
+    const current = await store.taskOf(input.id);
+    if (current === undefined) {
+        throw new Error(`任务不存在：${input.id}`, { cause: { code: 'task/not-found' } });
+    }
+    const data = input.data ?? {};
+    type TaskInput = Parameters<typeof store.saveTask>[0];
+    const next: TaskInput = {
+        ...current,
+        ...(input.name === undefined ? {} : { title: input.name }),
+        ...(typeof data['title'] === 'string' ? { title: data['title'] } : {}),
+        ...(data['status'] === 'open' || data['status'] === 'closed' ? { status: data['status'] } : {}),
+        ...('closedAt' in data
+            ? { closedAt: data['closedAt'] === null ? null : Number(data['closedAt']) }
+            : {}),
+        ...('pinnedAt' in data
+            ? { pinnedAt: data['pinnedAt'] === null ? null : Number(data['pinnedAt']) }
+            : {}),
+        ...('dir' in data
+            ? { dir: data['dir'] === null || data['dir'] === '' ? null : String(data['dir']) }
+            : {}),
+        ...(typeof data['flowId'] === 'string' || data['flowId'] === null
+            ? { flowId: data['flowId'] as string | null }
+            : {}),
+        ...(data['approvalMode'] === 'auto' || data['approvalMode'] === 'human' || data['approvalMode'] === null
+            ? { approvalMode: data['approvalMode'] as 'auto' | 'human' | null }
+            : {}),
+        ...(typeof data['modelKey'] === 'string' || data['modelKey'] === null
+            ? { modelKey: data['modelKey'] as string | null }
+            : {}),
+        ...(typeof data['reasoningEffort'] === 'string' || data['reasoningEffort'] === null
+            ? { reasoningEffort: data['reasoningEffort'] as string | null }
+            : {}),
+        ...(typeof data['instructions'] === 'string' || data['instructions'] === null
+            ? {
+                  instructions:
+                      data['instructions'] === null || String(data['instructions']).trim() === ''
+                          ? null
+                          : String(data['instructions']),
+              }
+            : {}),
+    };
+    return await taskRowOf(await store.saveTask(next));
 }
 
 /** 这个对话的 bot id（`bots.domain_id = chatId` 的那行）；没有就先建一个（`ensureBot`） */
@@ -3374,19 +3520,20 @@ export async function createDiyApp(opts: {
     const reassessBatchesOfFlow = async (flowId: string): Promise<void> => {
         const flow = flowsConfig.flows.find((item) => item.id === flowId);
         if (flow === undefined) return;
-        const chats = await store.listChats();
-        for (const chat of chats) {
-            if (chat.type !== 'task' || chat.data['flowId'] !== flowId) continue;
-            const batches = await store.listBatches(chat.id);
+        // 批 11 / u43：Work 不再在 listChats 里 —— 直接遍历 work_tasks
+        const taskRows = await store.listTasks();
+        for (const taskRow of taskRows) {
+            if ((taskRow.flowId ?? null) !== flowId) continue;
+            const batches = await store.listBatches(taskRow.id);
             for (const batch of batches) {
                 if (batch.status === 'closed') continue;
                 const current = batch.flow?.current ?? null;
                 if (current === ASSESS_STAGE) continue;
                 const orphan = current !== null && !flow.steps.some((step) => step.id === current);
                 if (!orphan) continue;
-                await store.saveBatch({ taskId: chat.id, id: batch.id, flow: { current: ASSESS_STAGE } });
+                await store.saveBatch({ taskId: taskRow.id, id: batch.id, flow: { current: ASSESS_STAGE } });
                 await store.appendFlowEvent({
-                    taskId: chat.id,
+                    taskId: taskRow.id,
                     batchId: batch.id,
                     at: Date.now(),
                     kind: 'switch',
@@ -3552,7 +3699,8 @@ export async function createDiyApp(opts: {
         const adapter = createSubagentAdapter({
             spawnChild: spawnDelegatedChild,
             deliverMessage: async ({ fromTaskId, toTaskId, text }) => {
-                const sourceBotId = (await store.listBots()).find((item) => item.domainId === fromTaskId)?.id;
+                // 批 11 / u43：父 Work 没有 task bot → 来源 = Work.owner_bot_id（dir bot）
+                const sourceBotId = await senderBotIdOf(fromTaskId);
                 if (sourceBotId === undefined) return { ok: false, error: `发送方任务没有 bot：${fromTaskId}` };
                 return await sendAsBot({ chatId: toTaskId, text, sourceBotId });
             },
@@ -3620,9 +3768,8 @@ export async function createDiyApp(opts: {
                     await notifyDelegationQuiet({ taskId: childTaskId, text, tag: '回收（只留痕）' });
                     return;
                 }
-                const parentBotId = (await store.listBots()).find(
-                    (item) => item.domainId === delegation.parentTaskId,
-                )?.id;
+                // 批 11 / u43：父 Work 没有 task bot → 来源 = Work.owner_bot_id（dir bot）
+                const parentBotId = await senderBotIdOf(delegation.parentTaskId);
                 if (parentBotId === undefined) {
                     log.warn('委派指令找不到父 bot，退化 quiet 系统条目', { delegationId: delegation.id });
                     await notifyDelegationQuiet({ taskId: childTaskId, text, tag: '指令（降级）' });
@@ -3950,7 +4097,9 @@ export async function createDiyApp(opts: {
             id: string;
             name?: string;
             data?: Record<string, unknown>;
-        }): Promise<Omit<Chat, 'data'> & Record<string, unknown>> => {
+        }): Promise<Record<string, unknown>> => {
+            // 批 11 / u43：Work（task）没有聊天房 / actor，直接写 work_tasks 行；项目仍走 actor.update
+            if ((await store.taskOf(input.id)) !== undefined) return await updateTaskDomain(input);
             const actor = await requireBot(input.id);
             // 容器的名字落在自己的键上：任务叫 title，项目叫 name
             const namePatch =
@@ -3962,19 +4111,24 @@ export async function createDiyApp(opts: {
         };
 
         const removeDomainBot = async (input: { id: string }): Promise<{ id: string; deleted: string[] }> => {
-            const actor = await requireBot(input.id);
+            // 批 11 / u43：Work（task）没有房间 / actor —— 按域行直删；项目仍连带子 Work（查 tasks 表）
+            const task = await store.taskOf(input.id);
+            const project = task === undefined ? await store.projectOf(input.id) : undefined;
+            if (task === undefined && project === undefined) {
+                throw new Error(`bot 不存在：${input.id}`, { cause: { code: 'task/not-found' } });
+            }
             /*
-             * 级联删子任务：**查库，不查 `chats`**（2026-12-08 懒建）。
+             * 级联删子 Work：**查库，不查 `chats`**（2026-12-08 懒建；批 11 / u43 起 task 也不在 listChats 里了）。
              * 未激活的子任务不在 `chats` 里，只遍历它会漏删 —— 那些任务会变成
              * 「项目没了、任务还在」的孤儿。
              */
             const victims =
-                actor.spec.type === 'project'
+                project !== undefined
                     ? [
                           input.id,
-                          ...(await store.listChats())
-                              .filter((chat) => chat.data['projectId'] === input.id)
-                              .map((chat) => chat.id),
+                          ...(await store.listTasks())
+                              .filter((row) => row.projectId === input.id)
+                              .map((row) => row.id),
                       ]
                     : [input.id];
             for (const chatId of victims) {
@@ -4120,7 +4274,10 @@ export async function createDiyApp(opts: {
             kind: string;
             paths: readonly string[];
         }): Promise<void> => {
-            const chat = await chatOf(input.taskId);
+            // 批 11 / u43：Work 没有自己的房间 —— 只在所属 dir bot 房**聚焦这个 Work** 时通知它
+            const roomId = await workRoomIdOf(input.taskId);
+            if (roomId === undefined || (await store.focusWorkOf(roomId)) !== input.taskId) return;
+            const chat = await chatOf(roomId);
             if (chat === undefined) return;
             try {
                 await chat.sayEvent({ text: input.text, kind: input.kind });
@@ -4312,15 +4469,79 @@ export async function createDiyApp(opts: {
              * 老 `chats.create` 收了它也从来没落库 —— 与其继续假装支持，不如不收。
              */
             tasks: {
-                create: async ({ input }) =>
-                    createDomainBot({
-                        type: 'task',
-                        name: input.title,
-                        data: {
-                            projectId: input.projectId,
-                            ...(input.dir === undefined ? {} : { dir: input.dir }),
-                        },
-                    }),
+                /** Work 列表（批 11 / u43）：Work 不再有自己的聊天房，侧栏 / Work 页从这条取 */
+                list: async ({ input }) => {
+                    const delegatedBy = new Map<string, string>();
+                    const delegateRows = (await store.db
+                        .prepare("SELECT from_id, to_id FROM work_links WHERE kind = 'delegates' ORDER BY rowid ASC")
+                        .all()) as Array<Record<string, unknown>>;
+                    for (const row of delegateRows) {
+                        const childId = String(row['to_id'] ?? '');
+                        const parentId = String(row['from_id'] ?? '');
+                        if (childId !== '' && !delegatedBy.has(childId)) delegatedBy.set(childId, parentId);
+                    }
+                    const tasks = (await store.listTasks())
+                        .filter((task) => input.projectId === undefined || task.projectId === input.projectId)
+                        .map((task) => ({ task, delegatedBy: delegatedBy.get(task.id) }));
+                    const rows: Array<Record<string, unknown>> = [];
+                    for (const { task, delegatedBy: parent } of tasks) {
+                        rows.push({
+                            ...(await taskRowOf(task)),
+                            ...(parent === undefined ? {} : { delegatedBy: parent }),
+                        });
+                    }
+                    return { tasks: rows };
+                },
+                /** 聚焦 / 清除聚焦一个 Work（dir bot 房 = Work 所属项目的 project 房） */
+                focus: async ({ input }) => {
+                    const task = await store.taskOf(input.id);
+                    if (task === undefined) {
+                        throw new Error(`任务不存在：${input.id}`, { cause: { code: 'task/not-found' } });
+                    }
+                    const chatId = task.projectId;
+                    const on = input.on !== false;
+                    if (on) {
+                        if ((await store.projectOf(chatId)) === undefined) {
+                            throw new Error(`Work 所属项目不存在：${chatId}`, { cause: { code: 'task/project-not-found' } });
+                        }
+                        await store.setFocusWork(chatId, task.id);
+                        broadcast(chatId, { kind: 'done' });
+                    } else {
+                        await store.setFocusWork(chatId, null);
+                        broadcast(chatId, { kind: 'done' });
+                    }
+                    return { chatId, workId: on ? task.id : null };
+                },
+                /**
+                 * 建新 Work（批 11 / u43）：**只写 work_tasks 行** —— 不建 task bot / 不建聊天房。
+                 * `owner_bot_id` = 所属项目的 dir bot；per-Work 覆盖列先空（继承 dir bot）。
+                 */
+                create: async ({ input }) => {
+                    const project = await store.projectOf(input.projectId);
+                    if (project === undefined) {
+                        throw new Error('建任务需要有效的 projectId（任务必须有归属）', {
+                            cause: { code: 'task/project-required' },
+                        });
+                    }
+                    const ownerBot = await dirBotOfProject(input.projectId);
+                    if (ownerBot === undefined) {
+                        throw new Error(`项目没有 dir bot，不能建 Work：${input.projectId}`, {
+                            cause: { code: 'task/dir-bot-missing' },
+                        });
+                    }
+                    const task = await store.saveTask({
+                        id: newEntityId(Date.now()),
+                        title: input.title,
+                        projectId: input.projectId,
+                        dir: input.dir ?? null,
+                        status: 'open',
+                        closedAt: null,
+                        pinnedAt: null,
+                        ownerBotId: ownerBot.id,
+                        modelKey: null,
+                    });
+                    return await taskRowOf(task);
+                },
                 /**
                  * 父任务按需创建子任务（兼容薄壳 → 批 25 / P0-2 委派）：
                  * 改走上层 delegation + subagent 端口（幂等 requestId / 父批WorkItem绑定 / 委派记录）。
@@ -4447,6 +4668,12 @@ export async function createDiyApp(opts: {
                             })(),
                             ...flowIdPatch,
                             ...approvalModePatch,
+                            // per-Work 覆盖（批 11 / u43）：落 work_tasks 三列（不清 dir bot）
+                            ...(input.modelKey === undefined ? {} : { modelKey: input.modelKey }),
+                            ...(input.reasoningEffort === undefined
+                                ? {}
+                                : { reasoningEffort: input.reasoningEffort }),
+                            ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
                         },
                     });
                     // 子生命期随父：父任务关闭 / 重开级联到整棵委派子树（子任务不能独立存活）
@@ -4717,15 +4944,14 @@ export async function createDiyApp(opts: {
                             });
                         }
                         // 批 24 v3：换规范遇不兼容任务（任务选了流但该流不在新规范里）→ 拒绝并列出受影响任务
-                        const chats = await store.listChats();
+                        // 批 11 / u43：Work 不在 listChats 里了 —— 查 work_tasks 表
+                        const taskRows = await store.listTasks();
                         const conflicts: string[] = [];
-                        for (const chat of chats) {
-                            if (chat.type !== 'task' || chat.data['projectId'] !== input.id) continue;
-                            const flowId = typeof chat.data['flowId'] === 'string' ? chat.data['flowId'] : '';
+                        for (const taskRow of taskRows) {
+                            if (taskRow.projectId !== input.id) continue;
+                            const flowId = taskRow.flowId ?? '';
                             if (flowId === '') continue;
-                            if (!spec.flows.includes(flowId)) {
-                                conflicts.push(String(chat.data['title'] ?? chat.id));
-                            }
+                            if (!spec.flows.includes(flowId)) conflicts.push(taskRow.title ?? taskRow.id);
                         }
                         if (conflicts.length > 0) {
                             throw new Error(
@@ -4860,8 +5086,11 @@ export async function createDiyApp(opts: {
                         // 排队中的投递（含重启后的待续跑）：以前列表里没有这个数，
                         // 于是房间「看着没事、其实排着队」或「明明在干、只是还没轮到它」都看不见
                         const queued = queuedByChat[id] ?? 0;
+                        // 批 11 / u43：dir bot 房当前聚焦的 Work（Work 页 / 房间聚焦条用）
+                        const focusWork = chat.type === 'project' ? await focusWorkRowOf(id) : undefined;
                         rows.push({
                             ...domainRowOf(chat),
+                            ...(focusWork === undefined ? {} : { focusWork }),
                             ...(delegateParentOf.has(id) ? { delegatedBy: delegateParentOf.get(id) } : {}),
                             hasDraft: withInputDraft.has(id),
                             ...(running === 0 ? {} : { running }),
@@ -4895,7 +5124,33 @@ export async function createDiyApp(opts: {
                  * `recover()` 仍按它甄别「重启后要不要续跑」。
                  */
                 history: async ({ input }) => {
-                    const actor = await requireBot(input.id);
+                    const actor = await chatOf(input.id);
+                    if (actor === undefined) {
+                        /*
+                         * 批 11 / u43：旧 task 房只读 —— task 还在（Work）但已没有 bot / 房；
+                         * 按 chat_entries.chat_id = taskId 只读历史（Work 页「历史对话」走这条）。
+                         */
+                        const task = await store.taskOf(input.id);
+                        if (task === undefined) {
+                            throw new Error(`bot 不存在：${input.id}`, { cause: { code: 'chat/not-found' } });
+                        }
+                        const limit = input.limit ?? HISTORY_LIMIT;
+                        const items = limit > 0 ? await store.lastItemsOf(input.id, limit) : await store.itemsOf(input.id, 0);
+                        const total = await store.countItemsOf(input.id);
+                        return {
+                            items: trimToolResults(items),
+                            total,
+                            hasMore: items.length < total,
+                            deliveries: [],
+                            asks: [],
+                            answered: [],
+                            speaking: [],
+                            runningTurns: [],
+                            progress: [],
+                            turnSettlements: [],
+                            readOnly: true,
+                        };
+                    }
                     // 分页（2026-11-26）：实测一次回包 **5.7 MB**（6000+ 条 items）——
                     // 前端 JSON.parse + 渲染就是那 2~5 秒的长任务（用户“切任务很慢”）。
                     // 默认只发**最近的 HISTORY_LIMIT 条**；`limit<=0` = 全量（用户点“加载更早”）。
@@ -5000,6 +5255,13 @@ export async function createDiyApp(opts: {
                     const taskMentions = parseMentions(parsed.text, await mentionTargetsOf());
                     // 统一引用（u93）：正文里的全部引用记号（含 `/skill:`）→ item.data.refs + 信封 chat[].refs
                     const refs = parseChatRefs(input.text, await refTargetsOf(input.chatId, parsed.skills));
+                    // 批 11 / u43：dir bot 房里发了带 Work 引用（ref:task:<id>）的消息 → 本轮起聚焦该 Work
+                    if (actor.spec.type === 'project') {
+                        const workRef = refs.find((ref) => ref.type === 'task');
+                        if (workRef !== undefined && (await store.taskOf(workRef.id)) !== undefined) {
+                            await store.setFocusWork(input.chatId, workRef.id);
+                        }
+                    }
                     // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
                     // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
                     const attachments =
@@ -5492,34 +5754,33 @@ export async function createDiyApp(opts: {
                  */
                 source: async () => {
                     const files = await readFlowSource(config.home);
-                    const chats = await store.listChats();
+                    // 批 11 / u43：Work 不再在 listChats 里 —— 查 work_tasks 表
+                    const taskRows = await store.listTasks();
                     const tasks: Array<Record<string, unknown>> = [];
                     const batches: Array<Record<string, unknown>> = [];
                     const events: FlowEventRecord[] = [];
-                    for (const chat of chats) {
-                        if (chat.type !== 'task') continue;
-                        const flowId = typeof chat.data['flowId'] === 'string' ? chat.data['flowId'] : null;
-                        const approvalMode =
-                            typeof chat.data['approvalMode'] === 'string' ? chat.data['approvalMode'] : null;
+                    for (const taskRow of taskRows) {
+                        const flowId = taskRow.flowId ?? null;
+                        const approvalMode = taskRow.approvalMode ?? null;
                         if (flowId !== null || approvalMode !== null) {
                             tasks.push({
-                                taskId: chat.id,
-                                title: String(chat.data['title'] ?? chat.id),
+                                taskId: taskRow.id,
+                                title: taskRow.title ?? taskRow.id,
                                 flowId,
                                 approvalMode,
                             });
                         }
-                        for (const batch of await store.listBatches(chat.id)) {
+                        for (const batch of await store.listBatches(taskRow.id)) {
                             if (batch.flow === null) continue;
                             batches.push({
-                                taskId: chat.id,
+                                taskId: taskRow.id,
                                 batchId: batch.id,
                                 current: batch.flow.current,
                                 ...(batch.flow.exempt === true ? { exempt: true } : {}),
                                 ...(batch.status === 'closed' ? { closed: true } : {}),
                             });
                         }
-                        events.push(...(await store.listFlowEvents(chat.id)));
+                        events.push(...(await store.listFlowEvents(taskRow.id)));
                     }
                     events.sort((a, b) => a.at - b.at);
                     const EVENT_LIMIT = 500;
@@ -6467,7 +6728,9 @@ export async function createDiyApp(opts: {
         hasChat: async (chatId) =>
             chatId === PAGE_ASSISTANT_CHAT_ID ||
             (await store.listChats()).some((chat) => chat.id === chatId) ||
-            (await store.workerChatOf(chatId)) !== undefined,
+            (await store.workerChatOf(chatId)) !== undefined ||
+            // 批 11 / u43：Work（task id）没有聊天房，但可订只读事件流（ledger.changed / done）
+            (await store.taskOf(chatId)) !== undefined,
         bind: bindDiyApi,
     });
 

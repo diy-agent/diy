@@ -197,14 +197,14 @@ describe('rooms → entities + tasks / projects', () => {
             // persona 落进 instructions，model_key 落成角色自己的模型
             // 2026-12-09：折进的去处是 `bots` 本身（出生模板已删）。名字不存 —— 现算。
             // 2026-12-16（#11）：全量迁移跑完后 bot id 已换成独立 UUIDv7，旧 id 落在 domain_id 上
-            expect(store.listBots()).toHaveLength(1);
-            expect(store.listBots()[0]).toMatchObject({
-                domainId: 'bot-1',
-                domainType: 'task',
-                instructions: 'p',
-                modelKey: 'm',
-            });
-            expect(store.listBots()[0]?.id).not.toBe('bot-1');
+            // 批 11 / u43：task bot 已被迁移 150 软删（listBots 不返回）—— 直接查行验折叠结果
+            expect(store.listBots()).toHaveLength(0);
+            const raw = store.db.prepare('SELECT * FROM agent_bots WHERE domain_id = ?').get('bot-1') as
+                | Record<string, unknown>
+                | undefined;
+            expect(raw).toMatchObject({ domain_id: 'bot-1', type: 'task', instructions: 'p', model_key: 'm' });
+            expect(raw?.['id']).not.toBe('bot-1');
+            expect(raw?.['deleted_at']).not.toBeNull();
             expect(store.journalOf('task-a', 24)).toEqual([
                 { seq: expect.any(Number), at: 3_000, kind: 'decision', text: '选了 A' },
             ]);
@@ -291,18 +291,23 @@ describe('rooms → entities + tasks / projects', () => {
 
         const store = openTestStore(file);
         try {
-            const roles = store.listBots();
-            expect(roles).toHaveLength(1);
+            // 批 11 / u43：task bot 已被迁移 150 软删（listBots 不返回）—— 直接查行验折叠结果
+            expect(store.listBots()).toHaveLength(0);
+            const raw = store.db.prepare('SELECT * FROM agent_bots WHERE domain_id = ?').get('bot-task:t1') as
+                | Record<string, unknown>
+                | undefined;
+            expect(raw).toBeDefined();
             // 2026-12-16（#11）：id 换成独立 UUIDv7，旧 id 落在 domain_id 上（全量迁移跑完后）
-            const botId = roles[0]?.id ?? '';
+            const botId = String(raw?.['id'] ?? '');
             expect(botId).not.toBe('bot-task:t1');
-            expect(roles[0]).toMatchObject({
-                domainId: 'bot-task:t1',
-                domainType: 'task',
+            expect(raw).toMatchObject({
+                domain_id: 'bot-task:t1',
+                type: 'task',
                 instructions: '任务视角：做完要能自己验',
             });
-            // 当年的占位键 `none@none/none` 不该变成模型（空 = 继续继承，所以读出来是缺省）
-            expect(roles[0]?.modelKey).toBeUndefined();
+            expect(raw?.['deleted_at']).not.toBeNull();
+            // 当年的占位键 `none@none/none` 不该变成模型（空 = 继续继承）
+            expect(raw?.['model_key']).toBeNull();
             // 会话键从 bot-task:t2 改成了它合并后的角色 id（文件也一起改名，见 renameSessionJournals）
             expect(store.sessionJournal(botId).load()?.turn).toBe(3);
             // 历史消息的 author.id 也要跟着换成合并后的角色 id（否则 UI 对不上成员、整段隐藏）

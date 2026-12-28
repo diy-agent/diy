@@ -185,11 +185,12 @@ describe('wait.idle', () => {
 
 describe('wait.op', () => {
     it('chat.compact 回 opId → wait.op 立即得 done（示例房间没可压内容也算完成）', async () => {
+        // 批 11 / u43：任务房已退场 → 用 dir bot 房（proj:diy）
         const chats = await call<Array<{ id: string; botId?: string }>>('chat.list');
-        const chat = chats.find((row) => row.id === 'task:t-001');
+        const chat = chats.find((row) => row.id === 'proj:diy');
         expect(chat?.botId).toBeTruthy();
 
-        const compact = await call<CompactResult>('chat.compact', { id: 'task:t-001', botId: chat?.botId });
+        const compact = await call<CompactResult>('chat.compact', { id: 'proj:diy', botId: chat?.botId });
         expect(compact.opId).toMatch(/^compact:/);
         expect(compact.requestId).not.toBe('');
 

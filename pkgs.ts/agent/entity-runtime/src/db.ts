@@ -393,6 +393,7 @@ export type CoreStore = Pick<
     | 'countItemsOf'
     | 'deleteDraft'
     | 'deleteInterruptedFacts'
+    | 'focusWorkOf'
     | 'itemOf'
     | 'itemsOf'
     | 'journalOf'
@@ -746,10 +747,22 @@ export interface Store {
      */
     workerChatOf(sessionId: string): Chat | undefined;
 
+    // ── dir bot 房的「当前聚焦 Work」（批 11 / u43；迁移 150 建表）──────────────
+    /**
+     * 这个房（dir bot 房 = project 房）当前聚焦的 Work id；没有 / Work 已删 → undefined。
+     * 读时懒清：聚焦的 Work 被删（行不在）⇒ 顺手清掉指针并返回 undefined。
+     */
+    focusWorkOf(chatId: string): string | undefined;
+    /** 设 / 清聚焦 Work（`null` = 清掉）。只写指针，不校验 Work 是否存在（RPC 层校） */
+    setFocusWork(chatId: string, workId: string | null): void;
+
     /**
      * 旧容器接口（**兼容层**）：把 `Chat` 拆成/拼回 entities + tasks / projects。
      * 新代码请直接用 `saveTask` / `saveProject`；这里只为 UI 与服务端路由平滑迁移。
      * core 只有 project / task 两类容器 —— 其它类型走实体会话，不走 Chat。
+     *
+     * 批 11 / u43：`listChats()` **不再派生 task 房**（Work 没有自己的聊天房），
+     * 只给 dir bot 房（`type='project'`）+ 内置房；`saveChat('task')` 仍保留写入兼容。
      */
     saveChat(chat: Chat): void;
     listChats(): Chat[];
@@ -1193,25 +1206,6 @@ function chatToProject(chat: Chat): ProjectInput {
                 ? chat.data['workSpecId']
                 : null,
     };
-}
-
-function taskToChat(task: TaskRecord, botId: string, taskDir?: string): Chat {
-    const data: Record<string, unknown> = {
-        status: task.status,
-        number: task.number,
-        projectId: task.projectId,
-    };
-    if (task.dir !== null) data['dir'] = task.dir;
-    if (task.closedAt !== null) data['closedAt'] = task.closedAt;
-    if (task.pinnedAt !== null) data['pinnedAt'] = task.pinnedAt;
-    // 批 24：task 级工作流（有值才写；null = 普通态）
-    if (task.flowId !== undefined && task.flowId !== null) data['flowId'] = task.flowId;
-    if (task.approvalMode !== undefined && task.approvalMode !== null) data['approvalMode'] = task.approvalMode;
-    // 容器名跟着容器走：任务的标题就在 data.title（Chat 本身没有 name）
-    data['title'] = task.title;
-    // 只读：产物目录由创建日派生（不落库、不参与保存）
-    if (taskDir !== undefined) data['taskDir'] = taskDir;
-    return { id: task.id, type: 'task', data, botId };
 }
 
 function projectToChat(project: ProjectRecord, botId: string): Chat {
@@ -2912,13 +2906,38 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
              */
             const botId = newEntityId(Date.now());
             const traits = defaultBotTraitsOf(domainType);
-            db.prepare('INSERT INTO agent_bots (id, type, domain_id, color, instructions) VALUES (?,?,?,?,?)').run(
-                botId,
-                domainType,
-                domainId,
-                traits.color,
-                traits.instructions,
+            const botColumns = new Set(
+                (db.prepare('PRAGMA table_info(agent_bots)').all() as Array<{ name: string }>).map((col) => col.name),
             );
+            if (domainType === 'project' && botColumns.has('origin') && botColumns.has('entity_kind')) {
+                // project bot = dir bot（批 11 / u43：entity_kind='dir' 是 owner_bot_id 反查的判据，新项目也要有）
+                let ref: string | null = null;
+                try {
+                    ref =
+                        (db.prepare('SELECT dir FROM work_projects WHERE id = ?').get(domainId) as
+                            | { dir?: string | null }
+                            | undefined)?.dir ?? null;
+                } catch {
+                    ref = null;
+                }
+                if (botColumns.has('entity_ref')) {
+                    db.prepare(
+                        'INSERT INTO agent_bots (id, type, domain_id, color, instructions, origin, entity_kind, entity_ref) VALUES (?,?,?,?,?,?,?,?)',
+                    ).run(botId, domainType, domainId, traits.color, traits.instructions, 'entity', 'dir', ref);
+                } else {
+                    db.prepare(
+                        'INSERT INTO agent_bots (id, type, domain_id, color, instructions, origin, entity_kind) VALUES (?,?,?,?,?,?,?)',
+                    ).run(botId, domainType, domainId, traits.color, traits.instructions, 'entity', 'dir');
+                }
+            } else {
+                db.prepare('INSERT INTO agent_bots (id, type, domain_id, color, instructions) VALUES (?,?,?,?,?)').run(
+                    botId,
+                    domainType,
+                    domainId,
+                    traits.color,
+                    traits.instructions,
+                );
+            }
             return botId;
         },
         listBots(): BotRow[] {
@@ -3299,6 +3318,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             // 2026-12-17（#1025 review）：产物表同样靠点名删 —— 漏了会留孤儿（无 FK）
             db.prepare('DELETE FROM work_artifacts WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM chat_drafts WHERE owner_id = ?').run(chatId);
+            // 聚焦指针（批 11 / u43）：这个房被删 → 清它自己的指针；这个 id 是 Work 被删 → 清所有指向它的指针
+            db.prepare('DELETE FROM chat_focus_work WHERE chat_id = ? OR work_id = ?').run(chatId, chatId);
             // workitem 不是实体（没有外键可跟），删房间时**得自己清**：否则整张分解图留在库里当孤儿，
             // 而它没有任何其他入口能被发现（侧栏看不见、任务没了、RPC 也不会再查它）。
             // 发号游标一起清 —— 「号不回收」说的是同一个任务内，任务本身没了就没有「同任务内」了
@@ -3557,6 +3578,29 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         workerLeaseBySession(sessionId: string): WorkerLeaseRecord | undefined {
             return workerLeaseStore.ofSession(sessionId);
         },
+        focusWorkOf(chatId: string): string | undefined {
+            const row = db.prepare('SELECT work_id FROM chat_focus_work WHERE chat_id = ?').get(chatId) as
+                | { work_id?: string }
+                | undefined;
+            const workId = row?.work_id;
+            if (workId === undefined || workId === '') return undefined;
+            // 聚焦的 Work 被删 → 懒清指针（不能一直指向不存在的 Work）
+            if (readTask(workId) === undefined) {
+                db.prepare('DELETE FROM chat_focus_work WHERE chat_id = ?').run(chatId);
+                return undefined;
+            }
+            return workId;
+        },
+        setFocusWork(chatId: string, workId: string | null): void {
+            if (workId === null || workId === '') {
+                db.prepare('DELETE FROM chat_focus_work WHERE chat_id = ?').run(chatId);
+                return;
+            }
+            db.prepare(
+                'INSERT INTO chat_focus_work (chat_id, work_id, at) VALUES (?,?,?) ' +
+                    'ON CONFLICT(chat_id) DO UPDATE SET work_id = excluded.work_id, at = excluded.at',
+            ).run(chatId, workId, Date.now());
+        },
         workerChatOf(sessionId: string): Chat | undefined {
             const row = db
                 .prepare(
@@ -3725,17 +3769,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     chat: projectToChat(project, chatBots[project.id] ?? project.id),
                 });
             }
-            for (const task of taskStore.listTasks()) {
-                known.add(task.id);
-                out.push({
-                    createdAt: task.createdAt,
-                    chat: taskToChat(
-                        task,
-                        chatBots[task.id] ?? task.id,
-                        dataRoot === undefined ? undefined : taskDirAt(dataRoot, task),
-                    ),
-                });
-            }
+            // 批 11 / u43：**不再派生 task 房**。Work（work_tasks）没有自己的 bot / 聊天房，
+            // 工作对话统一到 dir bot 房（project 房）；旧 task 房消息保留只读（chat_entries 按 taskId 查）。
             // 内置「页面助手」房间（批 12 / u24）：没有域表，存在性由 agent_bots 行（type = assistant）
             // 与 entries 构成。只收这一类内置房；阶段 / 插件 bot 不是房间，不能混进来。
             const builtinRows = db
