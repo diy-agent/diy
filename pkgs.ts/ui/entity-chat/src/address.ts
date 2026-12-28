@@ -49,9 +49,12 @@ export const DEFAULT_PAGE = 'chat';
  * 现在只有 `chat`；将来插件贡献页面时调 `registerPage` 加进来 —— 这跟侧栏插槽是同
  * 一个原则：**壳认得的位置才有位置**，而不是地址里写什么就认什么。
  */
-// task / project 是 entity-chat 自己的实体页（2026-12-02 起 chat 不再是对外地址）；
-// 其他业务页仍由宿主 registerPage 注册。
-const knownPages = new Set<string>([DEFAULT_PAGE, 'task', 'project']);
+// work / project 是 entity-chat 自己的实体页（2026-12-02 起 chat 不再是对外地址；
+// 批 11 / u43 起 task 退场，Work 页 = /work/<taskId>）；其他业务页仍由宿主 registerPage 注册。
+const knownPages = new Set<string>([DEFAULT_PAGE, 'work', 'task', 'project']);
+
+/** Work 页的页类型（批 11 / u43：Work 没有自己的聊天房，改成可寻址的 Work 页） */
+export const WORK_PAGE = 'work';
 
 export function registerPage(page: string): void {
     if (page !== '') knownPages.add(page);
@@ -216,8 +219,8 @@ export function chatAddressOf(chat: { id: string }): NavAddress {
     return addressOf(DEFAULT_PAGE, chat.id);
 }
 
-/** 对外暴露的实体页（用户 2026-12-02：「只有 task/project，chat 不是地址」） */
-export const ENTITY_PAGES = ['task', 'project'] as const;
+/** 对外暴露的实体页（批 11 / u43：task 页退场 → work 页 + project 页） */
+export const ENTITY_PAGES = ['work', 'project'] as const;
 
 /** 只要能回答「我是谁、什么类型」就够 —— 域字段摊在行上（2026-12-11 u248） */
 type ChatLike = {
@@ -234,9 +237,25 @@ type ChatLike = {
  *   · 其他       → 退回 `/chat/<id>`（没有实体身份的老容器，兜底）
  */
 export function entityAddressOf(chat: ChatLike): NavAddress {
-    if (chat.type === 'task') return addressOf('task', chat.id);
+    // 批 11 / u43：Work 的地址是 Work 页（/work/<taskId>）；旧 /chat/<taskId> 由 store 归一重定向
+    if (chat.type === 'task') return addressOf(WORK_PAGE, chat.id);
     if (chat.type === 'project') return addressOf('project', chat.id.replace(/^proj:/, ''));
     return addressOf(DEFAULT_PAGE, chat.id);
+}
+
+/** Work 页地址（/work/<taskId>） */
+export function workAddressOf(id: string): NavAddress {
+    return addressOf(WORK_PAGE, id);
+}
+
+/**
+ * 旧地址归一（批 11 / u43）：/chat/<taskId> 与旧的 /task/<taskId> → /work/<taskId>。
+ * 纯函数（store 在 resolveAddress / navigate 时调用；workIds 传 Work id 列表）。
+ */
+export function resolveLegacyWorkAddress(address: NavAddress, workIds: readonly string[]): NavAddress {
+    if (address.page === 'task') return addressOf(WORK_PAGE, address.id);
+    if (address.page === DEFAULT_PAGE && workIds.includes(address.id)) return addressOf(WORK_PAGE, address.id);
+    return address;
 }
 
 /**

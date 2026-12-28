@@ -23,7 +23,7 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { chatTitle, taskNumberOf, taskStatusOf } from '../model';
-import { actions, useChats } from '../store';
+import { actions, useChats, useWorks } from '../store';
 
 type MentionKind = ChatMentionRef['kind'] | 'global';
 
@@ -39,7 +39,8 @@ function MentionChipView({
     mention?: ChatMentionRef | undefined;
 }): React.JSX.Element {
     const chats = useChats();
-    const chat = chats.find((entry) => entry.id === id);
+    const works = useWorks();
+    const chat = chats.find((entry) => entry.id === id) ?? works.find((entry) => entry.id === id);
     const isTask = kind === 'task';
     const number =
         isTask && chat !== undefined && chat.type === 'task' ? taskNumberOf(chat) : (mention?.number ?? undefined);
@@ -103,7 +104,9 @@ export function TaskMentionChip({
     mention?: ChatMentionRef | undefined;
 }): React.JSX.Element {
     const chats = useChats();
-    const task = chats.find((chat) => chat.type === 'task' && taskNumberOf(chat) === number);
+    const works = useWorks();
+    // 批 11 / u43：task 提及查 Work 列表（Work 不在 chats 里）
+    const task = works.find((work) => taskNumberOf(work) === number) ?? chats.find((chat) => chat.type === 'task' && taskNumberOf(chat) === number);
     const taskId = mention?.id ?? task?.id;
     const text = label ?? `@${number}`;
     if (taskId === undefined || taskId === '') return <>{text}</>;

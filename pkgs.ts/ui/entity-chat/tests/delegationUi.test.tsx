@@ -61,16 +61,16 @@ describe('区域菜单：未关闭的子任务也有「关闭任务」（已完�
 describe('DelegationCard：任务页看归属并互跳', () => {
     it('子任务页：指向父任务的链接', () => {
         const html = renderToStaticMarkup(<DelegationCard chat={chats[1]!} />);
-        expect(html).toContain('/chat/task/parent');
+        expect(html).toContain('/work/task/parent');
         expect(html).toContain('父任务');
     });
 
     it('父任务页：列出它委派的子任务并带链接', () => {
         const html = renderToStaticMarkup(<DelegationCard chat={chats[0]!} />);
-        expect(html).toContain('/chat/task/child');
+        expect(html).toContain('/work/task/child');
         expect(html).toContain('子任务');
         // 独立的兄弟任务不该被算进来
-        expect(html).not.toContain('/chat/task/plain');
+        expect(html).not.toContain('/work/task/plain');
     });
 
     it('没有父子关系的任务什么都不渲染（不白占一行）', () => {

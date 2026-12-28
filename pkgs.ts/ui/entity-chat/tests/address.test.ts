@@ -18,6 +18,9 @@ import {
     pickAddress,
     registerPage,
     chatAddressOf,
+    entityAddressOf,
+    resolveLegacyWorkAddress,
+    workAddressOf,
     sameAddress,
     type NavAddress,
 } from '../src/address';
@@ -229,5 +232,23 @@ describe('pickAddress —— 刷新后落哪儿（三步优先级）', () => {
         expect(pickAddress({ current: addressOf('chat', ''), known, fallback })).toEqual(fallback);
         const empty = addressOf(DEFAULT_PAGE, '');
         expect(pickAddress({ current: empty, known, fallback: empty })).toEqual(empty);
+    });
+});
+
+describe('批 11 / u43：Work 页地址 /work/<id> 与旧地址归一', () => {
+    it('entityAddressOf(task) → /work/<id>（Work 不再是 /task 或 /chat 页）', () => {
+        expect(entityAddressOf({ id: 'work-1', type: 'task' })).toEqual({ page: 'work', id: 'work-1' });
+        expect(formatAddress(workAddressOf('work-1'))).toBe('/work/work-1');
+        expect(parseAddress('/work/work-1')).toEqual({ page: 'work', id: 'work-1' });
+        expect(knownPage('work')).toBe(true);
+    });
+
+    it('resolveLegacyWorkAddress：/chat/<taskId> 与 /task/<taskId> → /work/<taskId>；别的地址不动', () => {
+        const ids = ['work-1', 'work-2'];
+        expect(resolveLegacyWorkAddress(addressOf('chat', 'work-1'), ids)).toEqual(addressOf('work', 'work-1'));
+        expect(resolveLegacyWorkAddress(addressOf('task', 'work-2'), ids)).toEqual(addressOf('work', 'work-2'));
+        // 项目房 / 未知 id 原样
+        expect(resolveLegacyWorkAddress(addressOf('chat', 'proj:diy'), ids)).toEqual(addressOf('chat', 'proj:diy'));
+        expect(resolveLegacyWorkAddress(addressOf('project', 'diy'), ids)).toEqual(addressOf('project', 'diy'));
     });
 });

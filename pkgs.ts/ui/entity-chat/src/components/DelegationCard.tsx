@@ -9,9 +9,9 @@
 // 没有父子关系的房间（普通任务 / 项目 / 未知类型）整块不渲染 —— 不白占一行。
 import * as React from 'react';
 
-import { formatAddress, chatAddressOf } from '../address';
+import { formatAddress, entityAddressOf } from '../address';
 import { chatTitle, taskNumberOf, type Chat } from '../model';
-import { actions, useChats } from '../store';
+import { actions, useChats, useWorks } from '../store';
 import { isPlainLeftClick } from './link';
 
 /** 一行可点的任务引用：`@编号 标题`（编号是认人的那个字段，标题会重名 / 被改） */
@@ -19,7 +19,7 @@ function TaskLink({ chat }: { chat: Chat }) {
     const number = taskNumberOf(chat);
     return (
         <a
-            href={formatAddress(chatAddressOf(chat))}
+            href={formatAddress(entityAddressOf(chat))}
             onClick={(event) => {
                 if (!isPlainLeftClick(event)) return;
                 event.preventDefault();
@@ -38,10 +38,13 @@ function TaskLink({ chat }: { chat: Chat }) {
 
 export function DelegationCard({ chat }: { chat: Chat }) {
     const chats = useChats();
+    const works = useWorks();
+    // 批 11 / u43：委派关系挂在 Work 上（works 里），chats 兜旧数据
+    const all = [...works, ...chats];
     const parentId = chat.delegatedBy;
     // 父任务不在列表里（已删 / 未加载）时仍说清它是子任务，但不编名字
-    const parent = parentId === undefined ? undefined : chats.find((item) => item.id === parentId);
-    const children = chats.filter((item) => item.delegatedBy === chat.id);
+    const parent = parentId === undefined ? undefined : all.find((item) => item.id === parentId);
+    const children = all.filter((item) => item.delegatedBy === chat.id);
     if (parentId === undefined && children.length === 0) return null;
     return (
         <div

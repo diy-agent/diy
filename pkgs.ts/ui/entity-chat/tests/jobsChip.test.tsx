@@ -41,7 +41,7 @@ describe('jobSourceOf —— 启动来源列', () => {
         expect(source.taskName).toBe('修输入框按钮');
         expect(source.label).toBe('diy/修输入框按钮');
         expect(source.chatId).toBe('task-1');
-        expect(source.href).toBe('/task/task-1');
+        expect(source.href).toBe('/work/task-1'); // 批 11 / u43：Work 页 /work/<taskId>
     });
 
     it('项目：项目名 + 项目页链接', () => {

@@ -10,7 +10,7 @@ import { ChevronDown, ChevronRight, Pin } from 'lucide-react';
 import * as React from 'react';
 
 import { ChatRow } from '../components/ChatRow';
-import { pinnedTasksOf, visibleInTree, type Chat } from '../model';
+import { pinnedRoomsOf, visibleInTree, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { useChats } from '../store';
 import { projectNamesOf } from './projects';
@@ -59,20 +59,9 @@ function loadPinnedOpen(): boolean {
 function PinnedBlock({ context }: { context: NavContext }) {
     // 只订阅列表：别的房间来了消息（`lastActivity` 变了）不该让这块重铺 —— 行自己订阅了。
     const chats = useChats();
-    // `chats` 引用稳定（只在列表真变时换），所以这份排序只在列表变化时重算
-    const pinned = React.useMemo(() => pinnedTasksOf(chats), [chats]);
-    // 委派子任务按父任务归组（父任务 pin 时子任务跟着进置顶区，缩进挂在父行下面）
-    const childrenOf = React.useMemo(() => {
-        const map = new Map<string, Chat[]>();
-        for (const chat of chats) {
-            const parent = chat.delegatedBy;
-            if (parent === undefined) continue;
-            const list = map.get(parent);
-            if (list === undefined) map.set(parent, [chat]);
-            else list.push(chat);
-        }
-        return map;
-    }, [chats]);
+    // 批 11 / u43：置顶只对房（dir bot 房 / 内置房）生效 —— Work 的 pin 语义退场
+    const pinned = React.useMemo(() => pinnedRoomsOf(chats), [chats]);
+    const childrenOf = React.useMemo(() => new Map<string, Chat[]>(), []);
     const [pinnedOpen, setPinnedOpen] = React.useState(loadPinnedOpen);
     const togglePinned = React.useCallback(() => {
         setPinnedOpen((current) => {

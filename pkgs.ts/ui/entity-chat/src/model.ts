@@ -379,3 +379,34 @@ export function pinnedTasksOf(chats: Chat[]): Chat[] {
         )
         .sort((a, b) => (pinnedAtOf(b) ?? 0) - (pinnedAtOf(a) ?? 0));
 }
+
+/**
+ * 批 11 / u43：置顶只对房（dir bot 房 / 内置房）生效 —— Work 的 pin 语义退场。
+ * 返回被 pin 的**房间**（非 task），按 pin 时刻倒序。
+ */
+export function pinnedRoomsOf(chats: Chat[]): Chat[] {
+    return chats
+        .filter((chat) => chat.type !== 'task' && isPinned(chat))
+        .sort((a, b) => (pinnedAtOf(b) ?? 0) - (pinnedAtOf(a) ?? 0));
+}
+
+/** dir bot 房当前聚焦的 Work 摘要（chat.list 的 focusWork 投影；没聚焦 = undefined） */
+export interface FocusWorkRef {
+    readonly id: string;
+    readonly number: number;
+    readonly title: string;
+    readonly status: string;
+}
+
+export function focusWorkOf(chat: Chat): FocusWorkRef | undefined {
+    const raw = (chat as unknown as Record<string, unknown>)['focusWork'];
+    if (raw === null || typeof raw !== 'object') return undefined;
+    const row = raw as Record<string, unknown>;
+    if (typeof row['id'] !== 'string' || row['id'] === '') return undefined;
+    return {
+        id: row['id'],
+        number: typeof row['number'] === 'number' ? row['number'] : 0,
+        title: typeof row['title'] === 'string' ? row['title'] : row['id'],
+        status: typeof row['status'] === 'string' ? row['status'] : 'open',
+    };
+}

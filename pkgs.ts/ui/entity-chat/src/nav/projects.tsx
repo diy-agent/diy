@@ -8,9 +8,9 @@ import { Plus } from 'lucide-react';
 import * as React from 'react';
 
 import { ChatRow } from '../components/ChatRow';
-import { chatTitle, visibleInProjectTree, type Chat } from '../model';
+import { chatTitle, isPinned, visibleInTree, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
-import { useChats } from '../store';
+import { useChats, useWorks } from '../store';
 
 // 只存「收起了哪些」（而不是「展开了哪些」）：新项目默认展开才符合预期，
 // 而且这份名单会自愈 —— 项目删了只是多一个用不到的 id，不用清理。
@@ -30,8 +30,11 @@ function ProjectsBlock({ context }: { context: NavContext }) {
     // 只订阅列表：别的房间来了一条消息（`lastActivity` 变了）时这个引用不变，
     // 块本身不重渲 —— 那一行的「最后活动」由行自己订阅。
     const chats = useChats();
+    const works = useWorks();
     const { open, host } = context;
-    const projects = chats.filter((chat) => chat.type === 'project');
+    const allProjects = chats.filter((chat) => chat.type === 'project');
+    // 批 11 / u43：置顶只对房生效 —— 被 pin 的项目行归置顶区（同一行不在两处重复）
+    const projects = allProjects.filter((chat) => !isPinned(chat));
 
     const [collapsed, setCollapsed] = React.useState<ReadonlySet<string>>(loadCollapsed);
     const toggleCollapsed = React.useCallback((id: string) => {
@@ -52,7 +55,7 @@ function ProjectsBlock({ context }: { context: NavContext }) {
             {/* 这里原来有一行「项目」小标题 + 右侧的＋（新建项目）。两样都搬到 Sidebar 头了
                 （用户 2026-11-24：「项目」这个字符串删掉，新建放到外面）。理由：分组标题不提供信息
                 —— 树里的文件夹图标已经说明它下面是项目；而新建是侧栏级动作，不属于某个分组。 */}
-            {open && projects.length === 0 && (
+            {open && allProjects.length === 0 && (
                 <p className="mx-2 rounded-lg border border-dashed px-2 py-2 text-[11px] leading-relaxed text-muted-foreground">
                     还没有项目。点上面的 <Plus className="inline size-3" /> 从本机目录建一个。
                 </p>
@@ -66,6 +69,7 @@ function ProjectsBlock({ context }: { context: NavContext }) {
                     key={project.id}
                     project={project}
                     chats={chats}
+                    works={works}
                     compact={!open}
                     collapsed={open && collapsed.has(project.id)}
                     onToggleCollapse={toggleCollapsed}
@@ -86,6 +90,7 @@ function ProjectsBlock({ context }: { context: NavContext }) {
 const ProjectRow = React.memo(function ProjectRow({
     project,
     chats,
+    works,
     compact,
     collapsed,
     onToggleCollapse,
@@ -94,6 +99,8 @@ const ProjectRow = React.memo(function ProjectRow({
 }: {
     project: Chat;
     chats: Chat[];
+    /** 批 11 / u43：项目树下的「未关闭任务」= Work 行（来自 tasks.list，不在 chats 里） */
+    works: Chat[];
     compact: boolean;
     /** 展开态下的「任务列表收起」（rail 不折叠，此时恒 false） */
     collapsed: boolean;
@@ -102,8 +109,9 @@ const ProjectRow = React.memo(function ProjectRow({
     onRequestDelete: (chat: Chat) => void;
 }) {
     const { id } = project;
-    // 树里只留未关闭、且**没被置顶**的任务（置顶的已挪到侧栏顶部那块，见 `visibleInProjectTree`）
-    const tasks = chats.filter((chat) => chat.projectId === id && visibleInProjectTree(chat, chats));
+    // 树里只留未关闭的 Work（批 11 / u43：Work 的置顶语义退场 —— 不再有「置顶的挪走」这回事；
+    // 旧数据带 pinnedAt 的 Work 也照常留在树里）
+    const tasks = works.filter((work) => work.projectId === id && visibleInTree(work));
     // 项目行**不聚合**子任务的运行态（2026-11-25 用户报「空会话也有轮次中呼吸」）：
     // 项目是导航用的壳，自己没有会话；子行自己会亮，聚合只会让同一个状态在树上出现两次。
     // 行上的回调要 stable：`ChatRow` 是 `memo` 的，props 每轮都新的话等于没包

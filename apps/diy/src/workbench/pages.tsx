@@ -34,8 +34,10 @@ import {
     useChats,
     useSelectedChat,
     ChaosPanel,
+    WORK_PAGE,
     type Chat,
 } from '@diy-agent/entity-chat';
+import { WorkOverview, WorkDiag, FocusWorkBar } from './WorkPage';
 
 import { useWb } from '@diy-agent/workbench-shell';
 import { DIY_CHAT_COPY } from './chat-copy';
@@ -112,6 +114,20 @@ export const projectPage = definePage({
  * `pageFor`），详情区照旧只认 `page.type` —— 否则「哪一页该给可写面板」这件事就有两份
  * 判断（pageFor 一份、DetailArea 一份），迟早对不上。
  */
+/**
+ * Work 页（批 11 / u43）：Work 没有自己的聊天房 —— 白板页（目标账本 + 概览 + 历史对话只读 + 诊断）。
+ * 地址 /work/<taskId>；旧 /chat/<taskId>、/task/<taskId> 由 store 归一到这。
+ */
+export const workPage = definePage({
+    type: WORK_PAGE,
+    title: 'Work',
+    center: area('overview', { slot: 'center', title: 'Work', size: 'fr', min: 420 }),
+    sides: [
+        area('detail', { slot: 'left', title: '目标', size: 320, min: 240, bar: <WorkItemSourceToggle /> }),
+        area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
+    ],
+});
+
 export const genericPage = definePage({
     type: 'generic',
     title: '房间',
@@ -222,8 +238,12 @@ function ChatBody() {
     //（2026-12-12 用户：「始终保持一个聊天页面 view」）。以前点它会在这里开一个 `workitem-detail`
     // 的运行时 tab —— 那个功能随目标层改成就地展开已下线，只剩「刷新后回来一个死 tab
     // （没有这条WorkItem：u197）」，所以整套运行时视图机制一起删掉了（见 workbench-shell 的 `ViewDef`）。
+    const chat = useSelectedChat();
     return (
-        <div className="wb-chat">
+        <div className="flex h-full min-h-0 flex-col">
+            {/* 批 11 / u43：dir bot 房（项目页）顶上的「当前聚焦 Work」条 */}
+            {chat?.type === 'project' ? <FocusWorkBar chat={chat} /> : null}
+            <div className="wb-chat min-h-0 flex-1">
             <EntityChatApp
                 sidebar={false}
                 bar="host"
@@ -233,6 +253,7 @@ function ChatBody() {
                 emptyPrompt={DIY_CHAT_COPY.emptyPrompt}
                 placeholder={DIY_CHAT_COPY.placeholder}
             />
+            </div>
         </div>
     );
 }
@@ -719,6 +740,9 @@ function DetailArea() {
 function DiagArea() {
     const api = useWb();
     const chat = useSelectedChat();
+    const address = useAddress();
+    // 批 11 / u43：Work 页诊断 = journal / 产物（会议室那套「区域信息」留给房间页）
+    if (address.page === WORK_PAGE) return <WorkDiag />;
     return (
         <div className="wb-info">
             <dl className="wb-kv">
@@ -791,10 +815,17 @@ function Empty({ children }: { children: string }) {
 }
 
 export const wbViews = [
+    // Work 页概览（批 11 / u43）：顶栏 + 在对话里打开 + Work 级覆盖 + 历史对话只读
+    defineView({
+        id: 'work-overview',
+        title: '概览',
+        placement: { work: { area: 'overview' } },
+        render: () => <WorkOverview />,
+    }),
     defineView({
         id: 'workItems',
         title: '目标',
-        placement: { task: { area: 'detail' } },
+        placement: { task: { area: 'detail' }, work: { area: 'detail' } },
         render: () => <WorkItemsBody />,
         // 正文里的 `#41` 点一下 → 滚到那张卡并闪边（不改展开 / 聚焦；2026-12-12 用户裁）
         locate: (target) => {
@@ -877,6 +908,7 @@ export const wbViews = [
         placement: {
             task: { area: 'diag' },
             project: { area: 'diag' },
+            work: { area: 'diag' },
             generic: { area: 'diag' },
         },
         render: () => <DiagArea />,
