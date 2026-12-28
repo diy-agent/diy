@@ -277,13 +277,15 @@ describe('/rpc 房间事件流', () => {
             } finally {
                 seed2.db.close();
             }
-            // 2026-12-10 之后「完成」不再回 done（逐条勾没了，只有 ok + status）
-            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.workItems.accept', {
-                input: { id: 'task:t-001', workItemId: first, actor: { kind: 'human' } },
+            // Work 级验收（2026-12-28 u74）：done WorkItem 全 closed + Work 归档
+            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.tasks.accept', {
+                input: { id: 'task:t-001', actor: { kind: 'human' } },
             });
             expect(accepted).toMatchObject({ ok: true, status: 'closed' });
 
-            // 也能重开
+            // 也能重开（先重开归档的 Work 并重新聚焦：归档后 focus 指针会懒清）
+            await binding.invoke('diy.tasks.update', { input: { id: 'task:t-001', status: 'open' } });
+            await binding.invoke('diy.tasks.focus', { input: { id: 'task:t-001' } });
             await binding.invoke('diy.workItems.close', { input: { id: 'task:t-001', workItemId: first, closed: false } });
             const afterReopen = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
                 input: { id: 'task:t-001' },
@@ -311,7 +313,7 @@ describe('/rpc 房间事件流', () => {
                     .map((item) => item.notify)
                     .filter((notify): notify is NonNullable<typeof notify> => notify !== undefined);
                 expect(notices.some((n) => (n.text ?? '').includes('取消（关闭）WorkItem') && (n.text ?? '').includes('一条WorkItem'))).toBe(true);
-                expect(notices.some((n) => (n.text ?? '').includes('验收通过') && (n.text ?? '').includes('一条WorkItem'))).toBe(true);
+                expect(notices.some((n) => (n.text ?? '').includes('验收通过 Work') && (n.text ?? '').includes('任务树与多会话'))).toBe(true);
                 expect(notices.some((n) => (n.text ?? '').includes('重开了WorkItem') && (n.text ?? '').includes('一条WorkItem'))).toBe(true);
                 expect(notices.some((n) => (n.text ?? '').includes('删掉了WorkItem') && (n.text ?? '').includes('另一条'))).toBe(true);
                 expect(notices.every((n) => typeof n.kind === 'string' && n.kind !== '')).toBe(true);
@@ -323,7 +325,7 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it('WorkItem 级验收/打回：open 不能验收；done → 验收（closed）/ 打回（回 open + journal 原因）', async () => {
+    it('Work 级验收/打回：有 open 不能验收；打回把 done 回 open + journal；全 done 验收 → 全 closed + Work 归档', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
@@ -336,28 +338,33 @@ describe('/rpc 房间事件流', () => {
                 seed.db.close();
             }
 
-            // open 的条目不能验收
+            // 还有 open 条目 → 不能验收 Work
             await expect(
-                binding.invoke('diy.workItems.accept', {
-                    input: { id: 'task:t-001', workItemId: id.a2, actor: { kind: 'human' } },
+                binding.invoke('diy.tasks.accept', {
+                    input: { id: 'task:t-001', actor: { kind: 'human' } },
                 }),
-            ).rejects.toThrow(/还没标完成/);
+            ).rejects.toThrow(/open/);
 
-            // done → 打回（回 open；原因写 journal）
-            const rejected = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.workItems.reject', {
-                input: { id: 'task:t-001', workItemId: id.a1, reason: '口径不对', actor: { kind: 'human' } },
+            // Work 级打回：done 条目回 open（原因写 journal）
+            const rejected = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.tasks.reject', {
+                input: { id: 'task:t-001', reason: '口径不对', actor: { kind: 'human' } },
             });
             expect(rejected.status).toBe('open');
+            const afterReject = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
+                input: { id: 'task:t-001' },
+            });
+            expect(afterReject.rows.find((row) => row.id === id.a1)?.status).toBe('open');
 
-            // 再标 done（工具那条路，这里直接改库模拟）→ 人验收 → closed
+            // 再标 done（工具那条路，这里直接改库模拟）→ 人验收 Work → 全 closed + Work 归档
             const seed2 = openStore(join(home, 'diy.db'));
             try {
                 seed2.saveWorkItem({ taskId: 'task:t-001', id: id.a1, workitem: '要做·甲', status: 'done' });
+                seed2.saveWorkItem({ taskId: 'task:t-001', id: id.a2, workitem: '要做·乙', status: 'done' });
             } finally {
                 seed2.db.close();
             }
-            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.workItems.accept', {
-                input: { id: 'task:t-001', workItemId: id.a1, actor: { kind: 'human' } },
+            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.tasks.accept', {
+                input: { id: 'task:t-001', actor: { kind: 'human' } },
             });
             expect(accepted.status).toBe('closed');
 
@@ -366,7 +373,7 @@ describe('/rpc 房间事件流', () => {
             });
             const byId = new Map(board.rows.map((row) => [row.id, row]));
             expect(byId.get(id.a1)!.status).toBe('closed');
-            expect(byId.get(id.a2)!.status).toBe('open');
+            expect(byId.get(id.a2)!.status).toBe('closed');
             expect('batch' in board).toBe(false);
         } finally {
             transport.close();
@@ -378,14 +385,13 @@ describe('/rpc 房间事件流', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             const seed = openStore(join(home, 'diy.db'));
-            let workItemId = '';
             try {
-                workItemId = seed.saveWorkItem({ taskId: 'task:t-001', workitem: '待打回条目', status: 'done' }).id;
+                seed.saveWorkItem({ taskId: 'task:t-001', workitem: '待打回条目', status: 'done' });
             } finally {
                 seed.db.close();
             }
-            const rejected = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.workItems.reject', {
-                input: { id: 'task:t-001', workItemId, reason: '文件名不对', actor: { kind: 'human' } },
+            const rejected = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.tasks.reject', {
+                input: { id: 'task:t-001', reason: '文件名不对', actor: { kind: 'human' } },
             });
             expect(rejected.status).toBe('open');
             const journal = await binding.invoke<unknown, { entries: Array<{ kind: string; text: string }> }>(
@@ -594,28 +600,17 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
     }
 
     /** 给子任务落一条 WorkItem（closed=true = WorkItem 已验收 closed，账本收口） */
-    async function giveChildLedger(
-        binding: ChannelClientBinding,
-        childId: string,
-        options: { closed: boolean },
-    ): Promise<string> {
+    async function giveChildLedger(childId: string, options: { closed: boolean }): Promise<string> {
         const seed = openStore(join(home, 'diy.db'));
-        let workItemId = '';
         try {
-            workItemId = seed.saveWorkItem({
+            return seed.saveWorkItem({
                 taskId: childId,
                 workitem: '交付子产物',
-                status: options.closed ? 'done' : 'open',
+                status: options.closed ? 'closed' : 'open',
             }).id;
         } finally {
             seed.db.close();
         }
-        if (options.closed) {
-            await binding.invoke('diy.workItems.accept', {
-                input: { id: childId, workItemId, actor: { kind: 'human' } },
-            });
-        }
-        return workItemId;
     }
 
     it('子任务 open / close 是基本状态：没完成也能随时关、随时开；关不碰父；父→子级联不变', async () => {
@@ -628,7 +623,7 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
                     .tasks;
             const childId = await createLegacyChild(binding, 'task:t-001', '随时可开关的旧派活子任务');
             // 还有未结WorkItem + 未收批（没「完成」）也照关（不设闸门）
-            await giveChildLedger(binding, childId, { closed: false });
+            await giveChildLedger(childId, { closed: false });
             await binding.invoke('diy.tasks.update', { input: { id: childId, status: 'closed' } });
             const closed = (await listChats()).find((row) => row['id'] === childId);
             expect(closed?.['status']).toBe('closed');
@@ -698,9 +693,9 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
                 skipped: Array<{ id: string; reason: string }>;
             }
             const doneId = await createLegacyChild(binding, 'task:t-001', '批量子任务·完成');
-            await giveChildLedger(binding, doneId, { closed: true });
+            await giveChildLedger(doneId, { closed: true });
             const pendingId = await createLegacyChild(binding, 'task:t-001', '批量子任务·未完成');
-            await giveChildLedger(binding, pendingId, { closed: false });
+            await giveChildLedger(pendingId, { closed: false });
             const alreadyId = await createLegacyChild(binding, 'task:t-001', '批量子任务·已关');
             await binding.invoke('diy.tasks.update', { input: { id: alreadyId, status: 'closed' } });
 
@@ -855,9 +850,10 @@ describe('任务级工作流（tasks.update flowId）', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             const currentOf = async (): Promise<string | null | undefined> => {
-                const list = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.tasks.list', {
-                    input: {},
-                });
+                const { tasks: list } = await binding.invoke<unknown, { tasks: Array<Record<string, unknown>> }>(
+                    'diy.tasks.list',
+                    { input: {} },
+                );
                 const row = list.find((item) => item['id'] === 'task:t-001');
                 return row?.['flowCurrent'] as string | null | undefined;
             };
@@ -932,9 +928,10 @@ describe('任务级工作流（tasks.update flowId）', () => {
                 input: { id: 'task:t-001', to: 'dev', actor: { kind: 'human' } },
             });
             const currentOf = async (): Promise<string | null | undefined> => {
-                const list = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.tasks.list', {
-                    input: {},
-                });
+                const { tasks: list } = await binding.invoke<unknown, { tasks: Array<Record<string, unknown>> }>(
+                    'diy.tasks.list',
+                    { input: {} },
+                );
                 return list.find((item) => item['id'] === 'task:t-001')?.['flowCurrent'] as string | null | undefined;
             };
             expect(await currentOf()).toBe('dev');
@@ -989,7 +986,7 @@ describe('任务级工作流（tasks.update flowId）', () => {
                 'diy.flows.events',
                 { input: { id: 'task:t-001' } },
             );
-            expect(events.events.map((event) => event.kind)).toEqual(['assess', 'advance', 'skip', 'reject']);
+            expect(events.events.map((event) => event.kind)).toEqual(['switch', 'assess', 'advance', 'skip', 'reject']);
             expect(events.events.at(-1)?.reason).toBe('回炉');
         } finally {
             transport.close();
@@ -1269,6 +1266,14 @@ describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手�
             >('diy.flowLoop.status', { input: {} });
             expect(status.scanCount).toBeGreaterThanOrEqual(2);
             expect(status.recentActions.some((item) => item.state === 'accepted')).toBe(true);
+
+            // 自动挡也会把「WorkItem 全 closed + 无 flow」的完成 Work 自动 close 归档（u74）
+            await binding.invoke('diy.flowLoop.scan', { input: {} });
+            const tasksAfter = await binding.invoke<unknown, { tasks: Array<{ id: string; status?: string }> }>(
+                'diy.tasks.list',
+                { input: {} },
+            );
+            expect(tasksAfter.tasks.find((task) => task.id === 'task:t-001')?.status).toBe('closed');
         } finally {
             transport.close();
         }
@@ -1904,21 +1909,26 @@ describe('actor 过渡参数（2026-12-25）', () => {
             expect(events.events.find((event) => event.kind === 'advance')?.by).toBe('bot');
 
             const seed = openStore(join(home, 'diy.db'));
-            let workItemId = '';
             try {
-                workItemId = seed.saveWorkItem({ taskId: 'task:t-001', workitem: 'actor 测试条目', status: 'done' }).id;
+                seed.saveWorkItem({ taskId: 'task:t-001', workitem: 'actor 测试条目', status: 'done' });
             } finally {
                 seed.db.close();
             }
+            // 先把 flow 推进到走完（Work 级验收要求 flow 完成）
+            for (let i = 0; i < 4; i += 1) {
+                await binding.invoke('diy.flows.advance', {
+                    input: { id: 'task:t-001', actor: { kind: 'human' } },
+                });
+            }
             // 人参与挡：bot actor 验收被拒
             await expect(
-                binding.invoke('diy.workItems.accept', {
-                    input: { id: 'task:t-001', workItemId, actor: { kind: 'bot', id: 'bot-x' } },
+                binding.invoke('diy.tasks.accept', {
+                    input: { id: 'task:t-001', actor: { kind: 'bot', id: 'bot-x' } },
                 }),
             ).rejects.toThrow(/人参与/);
             // human actor 能过鉴权
-            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.workItems.accept', {
-                input: { id: 'task:t-001', workItemId, actor: { kind: 'human', id: '我' } },
+            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.tasks.accept', {
+                input: { id: 'task:t-001', actor: { kind: 'human', id: '我' } },
             });
             expect(accepted.status).toBe('closed');
         } finally {

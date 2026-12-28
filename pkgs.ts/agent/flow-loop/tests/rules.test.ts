@@ -6,11 +6,14 @@ import { flowView } from '@diy-agent/protocol';
 import {
     acceptCasToken,
     acceptEligibility,
+    closeEligibility,
     evaluateTask,
     findingFingerprint,
     findingKey,
     formatFindingText,
     recheckAccept,
+    recheckClose,
+    workCloseBlockers,
     type FlowLoopTaskSnapshot,
 } from '../src/rules';
 import { context, delegation, readySnapshot, req, STALE, taskSnapshot } from './fixtures';
@@ -161,6 +164,72 @@ describe('flow-loop rules（Work 级）', () => {
                 context: context({ approvalMode: 'human' }),
                 expectedCas: cas,
             }).state,
+        ).toBe('ineligible');
+    });
+
+    it('work-complete：WorkItem 全 closed + flow 走完 + 无在办委派 → eligible（auto 挡）；有其他拦阻不出', () => {
+        const closedAll = readySnapshot({ workItems: [req('u1', 'closed')] });
+        const findings = evaluateTask({ snapshot: closedAll, context: context(), now: NOW, staleAfterMs: STALE });
+        const hit = findings.find((item) => item.kind === 'work-complete');
+        expect(hit?.eligibility?.eligible).toBe(true);
+        expect(hit?.casToken).toBe(acceptCasToken(closedAll));
+
+        // 还有 done / open 条目 → 结构拦阻，不出 work-complete
+        const withDone = readySnapshot({ workItems: [req('u1', 'done')] });
+        expect(
+            evaluateTask({ snapshot: withDone, context: context(), now: NOW, staleAfterMs: STALE }).some(
+                (item) => item.kind === 'work-complete',
+            ),
+        ).toBe(false);
+        // 空 WorkItem 不自动归档
+        expect(
+            workCloseBlockers({
+                snapshot: readySnapshot({ workItems: [] }),
+                view: flowView(context().catalog, 'dev', null),
+            }),
+        ).toContain('没有 WorkItem（空 Work 不自动归档）');
+        // flow 没走完 → 拦
+        expect(
+            workCloseBlockers({
+                snapshot: closedAll,
+                view: flowView(context().catalog, 'dev', 'dev'),
+            }).join('|'),
+        ).toContain('flow 还没走完');
+        // 有在办委派 → 拦
+        expect(
+            workCloseBlockers({
+                snapshot: readySnapshot({ workItems: [req('u1', 'closed')], delegations: [delegation()] }),
+                view: flowView(context().catalog, 'dev', null),
+            }).join('|'),
+        ).toContain('在办委派');
+        // human 挡：eligible=false，但仍可通知（结构上完成）
+        const human = closeEligibility({
+            snapshot: closedAll,
+            view: flowView(context().catalog, 'dev', null),
+            approvalMode: 'human',
+        });
+        expect(human.eligible).toBe(false);
+        expect(human.blockers).toContain('当前是「人参与」挡：验收 / 归档归人');
+    });
+
+    it('recheckClose：ok / already-closed（Work 已关）/ cas-mismatch / ineligible', () => {
+        const closedAll = readySnapshot({ workItems: [req('u1', 'closed')] });
+        const cas = acceptCasToken(closedAll);
+        expect(recheckClose({ snapshot: closedAll, context: context(), expectedCas: cas })).toEqual({
+            state: 'ok',
+            casToken: cas,
+        });
+        expect(
+            recheckClose({
+                snapshot: readySnapshot({ task: { ...readySnapshot().task, closed: true }, workItems: [req('u1', 'closed')] }),
+                context: context(),
+                expectedCas: cas,
+            }).state,
+        ).toBe('already-closed');
+        const changed = readySnapshot({ workItems: [req('u1', 'closed', 2_000)] });
+        expect(recheckClose({ snapshot: changed, context: context(), expectedCas: cas }).state).toBe('cas-mismatch');
+        expect(
+            recheckClose({ snapshot: closedAll, context: context({ approvalMode: 'human' }), expectedCas: cas }).state,
         ).toBe('ineligible');
     });
 

@@ -38,7 +38,7 @@ import type { ApiHelpItem } from '@diy-agent/code-runtime';
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
 import { OUTPUT_CONVENTIONS, type SelfValue, type ToolsHint } from '@diy-agent/agent';
-import { workItemsContextValue, type WorkItemsContextSource } from '@diy-agent/work';
+import { workItemsContextValue, worksContextValue, type WorksContextSource, type WorkItemsContextSource } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
 import { docsMountsProvider } from './docs-mounts';
 
@@ -84,6 +84,8 @@ export interface ChatContextOptions {
     /** 任务的 WorkItem 账本与 Work 级 flow（`workItems` 一节的事实源）：宿主给取数函数；不传 = 不投这节 */
     /** 取数函数；返回 undefined = 此刻不投账本节（如 dir bot 房没有聚焦 Work） */
     readonly workItems?: () => WorkItemsContextSource | undefined;
+    /** dir bot 房：进行中 Work 的 map（`works` 一节的事实源）；不传 = 不投这节 */
+    readonly works?: () => WorksContextSource | undefined;
     /**
      * 账本节里那一行提醒（`workItems-remind.ts` 的 B 档）：**每轮现算** ——
      * 「账本空 / 上一轮有人发言」这类状态只有宿主知道。不传 = 不出 hint。
@@ -195,6 +197,21 @@ function workItemsProvider(
             const src = get?.();
             if (src === undefined) return undefined;
             return workItemsContextValue(src, hint?.());
+        },
+    };
+}
+
+/**
+ * `vars.works`（2026-12-28 u74）：dir bot 房自动挂进行中（open）的 Work map（key = Work 号）。
+ * 归档（closed）的 Work 不在里面 —— 归档 = 不再进 context。
+ */
+function worksProvider(get?: () => WorksContextSource | undefined): ContextProvider {
+    return {
+        key: 'works',
+        provide: () => {
+            const src = get?.();
+            if (src === undefined) return undefined;
+            return worksContextValue(src);
         },
     };
 }
@@ -468,7 +485,7 @@ function workProvider(get?: () => Record<string, unknown> | undefined): ContextP
         help: {
             desc:
                 '聚焦的 Work（dir bot 房的当前工作对象）：vars.workItems 账本与 workitem_* / flow_move / journal / ' +
-                'work_artifact / worker_lease_* 工具都指向它',
+                'work_artifact / worker_lease_* 工具都指向它；全部进行中 Work 在 vars.works（map）',
             type: 'object',
         },
         provide: () => get?.(),
@@ -545,6 +562,7 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         chatProvider(opts),
         dirsProvider(opts),
         journalProvider(opts.journal),
+        worksProvider(opts.works),
         workItemsProvider(opts.workItems, opts.workItemsHint),
         selfProvider(opts.self),
         workProvider(opts.work),
@@ -568,7 +586,7 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
  * 就要把整节（本机链约 5 KB / skills 5 KB）重发一遍；按 key 切之后只发那一条。
  * 2026-12-16 用户裁：skills / docs 也改成「名字 / 路径即 key」的 map，同一套单元。
  */
-const MAP_SECTIONS = ['agent_md_chain', 'skills', 'docs', 'api', 'mounts'] as const;
+const MAP_SECTIONS = ['agent_md_chain', 'skills', 'docs', 'api', 'works', 'mounts'] as const;
 
 function chatWorkItemsOf(nodes: Record<string, unknown>): ContextPath[] {
     const dynamic = new Set<string>(MAP_SECTIONS);

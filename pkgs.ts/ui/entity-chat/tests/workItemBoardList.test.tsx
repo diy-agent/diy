@@ -1,46 +1,33 @@
-// workItemBoardList.test.tsx —— 账本页「批次中心」渲染（2026-12-16 u18 / u19）。
+// workItemBoardList.test.tsx —— 任务页「目标」视图（WorkItemBoardView）渲染。
 //
-// 要钉住的（都是真渲一遍才看得见的）：
-//   1. 批次来自 `batches.list`（状态派生：未开始 / 进行中 / 待验收 / 已收），不靠旧的 `board.batch`
-//   2. 头部计数是「未完成批次 N」（不是「工作 N」）
-//   3. 内部记录（待办 / 做法 / 现场）默认折叠
-//   4. WorkItem全部打勾 → 卡上「验收」可点（不再另画一套横幅）；未打完 → 按钮禁用
-//   5. 历史批次折叠在最下面
-//   6. 修改要求区：默认只列已有修改要求（输入框收起），点「提修改要求」才开；不写「我的修改要求」标签；内部记录放在卡片最下面
-//
-// 判据只认渲染出来的 html：这些是布局决定，不是纯函数。
+// 2026-12-28 u74：验收 / 打回改为 **Work 级**（不是 WorkItem 级）——
+//   · 条目行不再有「验收 / 打回」按钮；
+//   · 有 WorkItem 且全部 done/closed 时出现 Work 级「验收 Work（归档）」/「打回 Work」。
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { WorkItemBatchView, WorkItemBoardView as Board, WorkItemItem } from '@diy-agent/chat-transport-rpc';
+import type { WorkItemBoardView as Board, WorkItemItem } from '@diy-agent/chat-transport-rpc';
 
 const board = { value: null as Board | null };
-const batches = { value: [] as WorkItemBatchView[] };
 
 vi.mock('../src/useWorkItemBoard', () => ({
     useWorkItemBoard: () => ({
         board: board.value,
         error: null,
-        advanceBatch: async () => true,
-        skipBatch: async () => true,
-        assessBatch: async () => true,
+        reload: () => undefined,
+        acceptWork: async () => true,
+        rejectWork: async () => true,
         setClosed: () => undefined,
-        acceptBatch: async () => true,
-        rejectBatch: async () => true,
-        closeBatch: async () => true,
-        restoreBatch: async () => true,
-        annotate: async () => true,
-        resolveNote: async () => true,
-        removeNote: async () => true,
-        saveBatch: async () => true,
+        removeWorkItem: async () => true,
         saveWorkItem: async () => true,
+        advanceFlow: async () => true,
+        skipFlow: async () => true,
+        assessFlow: async () => true,
+        rejectFlow: async () => true,
     }),
 }));
 vi.mock('../src/useWorkItemText', () => ({
     useWorkItemText: () => ({ view: null, error: null }),
-}));
-vi.mock('../src/useWorkItemBatches', () => ({
-    useWorkItemBatches: () => ({ batches: batches.value, error: null, reload: () => undefined }),
 }));
 const { WorkItemBoardView } = await import('../src/components/WorkItemBoardView');
 
@@ -56,389 +43,45 @@ function workitem(id: string, extra: Partial<WorkItemItem> = {}): WorkItemItem {
     };
 }
 
-function batchFull(extra: Partial<WorkItemBatchView> = {}): WorkItemBatchView {
-    return {
-        id: '1',
-        title: '',
-        workItems: [],
-        plan: '',
-        todos: [],
-        git: [],
-        notes: [],
-        status: 'in_progress',
-        createdAt: 0,
-        updatedAt: 0,
-        closedAt: null,
-        ...extra,
-    };
-}
-
 function boardOf(rows: WorkItemItem[]): Board {
     return { rows, ready: [], toFix: [], toCheck: [], closed: [] };
 }
 
 const chat = { id: 'task-1', type: 'task', name: '任务' } as never;
 
-describe('批次中心（2026-12-16）', () => {
-    it('顶部条去掉（任务名 / 未完成批次 N）；进度「已完成 x / y」也不画', () => {
-        board.value = boardOf([workitem('a', { number: 1, status: 'done' }), workitem('b', { number: 2 })]);
-        batches.value = [
-            batchFull({ id: '1', workItems: ['a'], status: 'in_progress' }),
-            batchFull({ id: '2', workItems: ['b'], status: 'not_started' }),
-            batchFull({ id: '3', status: 'closed' }),
-        ];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).not.toContain('未完成批次');
-        expect(html).not.toContain('已完成 1 / 1');
-        expect(html).not.toContain('工作 ');
-    });
-
-    it('未关闭批次都画出来（状态派生）；按最后更新倒序排', () => {
-        board.value = boardOf([workitem('a', { number: 1 }), workitem('b', { number: 2 })]);
-        batches.value = [
-            batchFull({ id: '1', title: '批次一', workItems: ['a'], status: 'not_started', updatedAt: 100 }),
-            batchFull({ id: '2', title: '批次二', workItems: ['b'], status: 'in_progress', updatedAt: 200 }),
-            batchFull({ id: '3', title: '批次三', workItems: ['b'], status: 'awaiting_accept', updatedAt: 150 }),
-        ];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).toContain('#B1');
-        expect(html).toContain('#B2');
-        expect(html).toContain('#B3');
-        expect(html).toContain('未开始');
-        expect(html).toContain('进行中');
-        expect(html).toContain('待验收');
-        // 2026-12-21：去掉「最近在做」焦点标签（卡片上改显示最后更新相对时间）
-        expect(html).not.toContain('最近在做');
-        // 最近活动（updatedAt 最大）排在最上面
-        expect(html.indexOf('#B2')).toBeLessThan(html.indexOf('#B3'));
-        expect(html.indexOf('#B3')).toBeLessThan(html.indexOf('#B1'));
-        expect(html).not.toContain('已完成 0 / 1');
-        expect(html).toContain('WorkItem a');
-        expect(html).toContain('WorkItem b');
-    });
-
-    it('内部记录默认折叠：待办 / 做法都不在折叠外面（标题行给摘要）', () => {
-        board.value = boardOf([workitem('a', { number: 1 })]);
-        batches.value = [
-            batchFull({
-                id: '1',
-                workItems: ['a'],
-                plan: '做法正文不展开',
-                todos: [{ id: 'c1', text: '待办一件', done: false, note: '' }],
-            }),
-        ];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).toContain('内部记录');
-        expect(html).toContain('待办 0/1');
-        expect(html).not.toContain('做法正文不展开');
-        expect(html).not.toContain('待办一件');
-        // 2026-12-22（u58）：accept / invariant 已并入 plan，卡片不再有这两块
-        expect(html).not.toContain('验收场景');
-        expect(html).not.toContain('不变量');
-        // 「统一的勾」这个词退役了
-        expect(html).not.toContain('统一的勾');
-    });
-
-    it('验收按钮在标题行（不另占一行）：全打勾可点；未打完禁用（不画横幅）', () => {
+describe('WorkItemBoardView（Work 级验收）', () => {
+    it('条目行不再有 WorkItem 级验收 / 打回按钮；有改正文 / 删除', () => {
         board.value = boardOf([workitem('a', { number: 1, status: 'done' })]);
-        batches.value = [batchFull({ id: '1', workItems: ['a'], status: 'in_progress' })];
-        const ready = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(ready).toContain('验收');
-        expect(ready).toContain('验收整批：WorkItem全关闭、这批收口');
-        expect(ready).not.toContain('WorkItem全部打勾了 ——');
-        expect(ready).not.toContain('data-accept-banner');
-        expect(ready).not.toContain('等你验收');
-
-        board.value = boardOf([workitem('a', { number: 1, status: 'open' })]);
-        batches.value = [batchFull({ id: '1', workItems: ['a'], status: 'in_progress' })];
-        const pending = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(pending).toContain('disabled');
-        expect(pending).toContain('还差 1 条WorkItem没打勾');
-    });
-
-    it('修改要求区：输入框默认不显示（只列已有修改要求），点「提修改要求」才开；不写「我的修改要求」；内部记录放在卡片最下面', () => {
-        board.value = boardOf([workitem('a', { number: 1, status: 'done' })]);
-        batches.value = [
-            batchFull({
-                id: '1',
-                workItems: ['a'],
-                status: 'in_progress',
-                notes: [{ id: 'n1', text: '这里不对', state: 'todo', reply: '', at: 0 }],
-            }),
-        ];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).not.toContain('条没收');
-        expect(html).toContain('这里不对');
-        expect(html).toContain('提修改要求');
-        // 修改要求行不包框、状态不用文字（「已收」/「等 bot 改」/「修改要求没收」都删了）
-        expect(html).not.toContain('等 bot 改');
-        expect(html).not.toContain('已收');
-        expect(html).not.toContain('修改要求没收');
-        // 输入框默认收起（没有 textarea）
-        expect(html).not.toContain('<textarea');
-        // 2026-12-20：未收掉的修改要求有删除按钮（作废了能自己删掉，不再挡验收）
-        expect(html).toContain('aria-label="删除修改要求"');
-        // 修改要求区域在内部记录之前（内部记录放卡片最下面）
-        expect(html).not.toContain('我的修改要求');
-        expect(html.indexOf('提修改要求')).toBeLessThan(html.indexOf('内部记录'));
-    });
-
-    it('修改要求区：空态提示与「提修改要求」同行；待复查的「收掉」是主行动档（实心 primary）', () => {
-        board.value = boardOf([workitem('a', { number: 1, status: 'done' })]);
-        batches.value = [batchFull({ id: '1', workItems: ['a'], status: 'in_progress', notes: [] })];
-        const empty = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        const from = empty.indexOf('还没有修改要求');
-        expect(from).toBeGreaterThan(-1);
-        // 两者之间没有关掉容器 → 同一个 flex 行（2026-12-21 用户：之前分两行）
-        expect(empty.slice(from, empty.indexOf('提修改要求', from))).not.toContain('</div>');
-
-        batches.value = [
-            batchFull({
-                id: '1',
-                workItems: ['a'],
-                status: 'in_progress',
-                notes: [{ id: 'n1', text: '这里不对', state: 'check', reply: '改好了', at: 0 }],
-            }),
-        ];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        const at = html.indexOf('复查通过');
-        expect(at).toBeGreaterThan(-1);
-        const button = html.slice(html.lastIndexOf('<button', at), html.indexOf('</button>', at));
-        expect(button).toContain('bg-primary'); // 主行动档（variant="default"）
-        expect(button).not.toContain('text-muted-foreground');
-    });
-
-    it('待验收批也能验收：验收按钮在任何未关闭的批上都有', () => {
-        board.value = boardOf([workitem('a', { number: 1, status: 'done' })]);
-        batches.value = [batchFull({ id: '1', workItems: ['a'], status: 'awaiting_accept' })];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).toContain('验收整批：WorkItem全关闭、这批收口');
-        expect(html).toContain('待验收');
-        expect(html).not.toContain('>恢复<');
-        // WorkItem没打完时按钮在但禁用
-        board.value = boardOf([workitem('a', { number: 1, status: 'open' })]);
-        const pending = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(pending).toContain('还差 1 条WorkItem没打勾');
-    });
-
-    it('放弃改叫取消；WorkItem编辑按钮悬浮（opacity-0 + hover 显示），不占一整行', () => {
-        board.value = boardOf([workitem('a', { number: 1 })]);
-        batches.value = [batchFull({ id: '1', workItems: ['a'], status: 'in_progress' })];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).toContain('取消');
-        expect(html).not.toContain('放弃');
-        expect(html).toContain('aria-label="编辑WorkItem"');
-        expect(html).toContain('opacity-0');
-    });
-
-    it('已收的批折叠在视图最下面：条数 + 最近批号；历史批与非历史批同构（同一张 BatchCard）+ 有「恢复」', async () => {
-        board.value = boardOf([workitem('a', { number: 4, workitem: '把表导出来', status: 'closed' })]);
-        batches.value = [
-            batchFull({
-                id: '1',
-                title: '导出',
-                workItems: ['a'],
-                status: 'closed',
-                closedAt: 0,
-                notes: [{ id: 'n1', text: '文件名不对', state: 'done', reply: '改成 export.csv', at: 0 }],
-            }),
-        ];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).toContain('历史批次 1');
-        expect(html).toContain('最近 #B1');
-        // 默认收起，成员与修改要求不在外面
-        expect(html).not.toContain('把表导出来');
-
-        const { BatchCard } = await import('../src/components/BatchPanel');
-        const noop = (): void => undefined;
-        const panel = renderToStaticMarkup(
-            <BatchCard
-                batch={batches.value[0]!}
-                workItems={[workitem('a', { number: 4 })]}
-                expanded={new Set()}
-                onToggleWorkItem={noop}
-                editingWorkItem={null}
-                onEditWorkItem={noop}
-                onEndEdit={noop}
-                onSaveWorkItem={async () => true}
-                onRemoveWorkItem={async () => true}
-                onAccept={noop}
-                onReject={async () => true}
-                onAdvance={async () => true}
-                onSkip={async () => true}
-                onAssess={async () => true}
-                onClose={noop}
-                onRestore={noop}
-                onAnnotate={async () => true}
-                onResolveNote={async () => true}
-                onRemoveNote={async () => true}
-                onSaveGit={async () => true}
-            />,
-        );
-        expect(panel).toContain('#B1');
-        expect(panel).toContain('已收');
-        expect(panel).toContain('恢复');
-        expect(panel).toContain('文件名不对');
-        expect(panel).toContain('改成 export.csv');
-        expect(panel).toContain('#W4');
-        expect(panel).toContain('删除WorkItem');
-        expect(panel).not.toContain('我的修改要求');
-        expect(panel).toContain('提修改要求');
-        expect(panel).toContain('内部记录');
-        expect(panel).toContain('line-clamp-2');
-        expect(panel).not.toContain('已完成 1 / 1');
-        batches.value = [];
-    });
-
-    it('未开始的批也可以取消（取消按钮在任何未关闭的批上都有）', () => {
-        board.value = boardOf([workitem('a', { number: 1 })]);
-        batches.value = [batchFull({ id: '1', workItems: ['a'], status: 'not_started' })];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).toContain('未开始');
-        expect(html).toContain('取消');
-        expect(html).not.toContain('>恢复<');
-        // prep 卡也有验收按钮（WorkItem未打完时禁用）
-        expect(html).toContain('>验收<');
-        expect(html).toContain('disabled');
-    });
-
-    it('没进任何批的 open WorkItem折在「未入批WorkItem N」里（迁移兜底，不该把它们藏没）', () => {
-        board.value = boardOf([workitem('a', { number: 1 }), workitem('b', { number: 2 })]);
-        batches.value = [batchFull({ id: '1', workItems: ['a'], status: 'in_progress' })];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).toContain('WorkItem a');
-        expect(html).toContain('未入批WorkItem 1');
-        // 折叠着：孤儿WorkItem不铺在外面
-        expect(html).not.toContain('WorkItem b');
-    });
-
-    it('卡片行显示 `#W1` / 批 `#B1`（带类型前缀）', () => {
-        board.value = boardOf([workitem('g', { number: 1, workitem: '导出能用' }), workitem('n', { number: 2 })]);
-        batches.value = [batchFull({ id: '1', workItems: ['g', 'n'], status: 'not_started' })];
         const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
         expect(html).toContain('#W1');
-        expect(html).toContain('#W2');
-        expect(html).toContain('#B1');
-        expect(html).toContain('导出能用');
+        expect(html).toContain('改正文');
+        expect(html).toContain('删除');
+        expect(html).not.toContain('data-workitem-accept');
+        expect(html).not.toContain('data-workitem-reject');
     });
 
-    it('卡片正文按 markdown 渲染（`## 标题` / `- 条目` 出真结构）', () => {
-        board.value = boardOf([workitem('md', { workitem: '## 小节\n\n- 第一条\n- 第二条' })]);
-        batches.value = [batchFull({ id: '1', workItems: ['md'], status: 'not_started' })];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).toContain('<h2');
-        expect(html).toContain('<li');
-        expect(html).toContain('第一条');
-        expect(html).not.toContain('## 小节');
+    it('全部 done/closed → 出现 Work 级验收 / 打回；还有 open → 不出现', () => {
+        board.value = boardOf([
+            workitem('a', { number: 1, status: 'done' }),
+            workitem('b', { number: 2, status: 'closed' }),
+        ]);
+        const allVerified = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
+        expect(allVerified).toContain('data-work-accept');
+        expect(allVerified).toContain('验收 Work（归档）');
+        expect(allVerified).toContain('打回 Work');
+
+        board.value = boardOf([
+            workitem('a', { number: 1, status: 'done' }),
+            workitem('c', { number: 3, status: 'open' }),
+        ]);
+        const withOpen = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
+        expect(withOpen).not.toContain('data-work-accept');
+        expect(withOpen).not.toContain('data-work-reject');
     });
 
-    it('批 24：批卡显示工作流名（无批次类型下拉）；首阶段有推进/跳过、不给打回', async () => {
-        const flowView = {
-            flow: { id: 'dev', name: 'WorkItem开发' },
-            spec: { id: 'default', name: '默认规范' },
-            steps: [
-                { id: 'dev', title: '开发', state: 'current' as const },
-                { id: 'verify', title: '自审', state: 'pending' as const },
-            ],
-            current: 'dev',
-            assess: false,
-            done: false,
-            doneCount: 0,
-            total: 2,
-            events: [],
-        };
-        board.value = boardOf([workitem('a', { number: 1, status: 'done' })]);
-        batches.value = [batchFull({ id: '1', workItems: ['a'], status: 'in_progress', flowView })];
+    it('空账本：提示先让 agent 记 WorkItem', () => {
+        board.value = boardOf([]);
         const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).toContain('WorkItem开发');
-        expect(html).not.toContain('aria-label="批次类型"');
-        expect(html).toContain('>推进<');
-        expect(html).toContain('>跳过<');
-        // 当前阶段是第一步（开发）→ 没有更早阶段可打回：不给打回按钮
-        expect(html).not.toContain('>打回<');
-        batches.value = [];
-    });
-
-    it('flow 汇总行默认收起（批 22 / u85）：只显示 flow N/M · 当前 X + 「步骤」按钮，步骤胶囊不铺开', async () => {
-        const flowView = {
-            type: { id: 'dev', name: 'WorkItem开发' },
-            flow: { id: 'dev', name: 'WorkItem开发' },
-            steps: [
-                { id: 'dev', title: '开发', done: true, at: 1 },
-                { id: 'verify', title: '自审', done: false, at: null },
-            ],
-            current: 'verify',
-            done: false,
-            doneCount: 1,
-            total: 2,
-            events: [],
-        };
-        board.value = boardOf([workitem('a', { number: 1, status: 'done' })]);
-        batches.value = [batchFull({ id: '1', type: 'dev', workItems: ['a'], status: 'in_progress', flowView })];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).toContain('flow 1/2 · 当前 自审');
-        expect(html).toContain('>步骤<');
-        expect(html).not.toContain('✓ 开发');
-        expect(html).not.toContain('○ 自审');
-    });
-
-    it('打回（批 24）：只有当前阶段之前有阶段时才有「打回」入口；待评估给「评估」；已收的批没有', async () => {
-        const flowView = {
-            flow: { id: 'dev', name: 'WorkItem开发' },
-            spec: { id: 'default', name: '默认规范' },
-            steps: [
-                { id: 'dev', title: '开发', hint: '按WorkItem完成实现', state: 'done' as const },
-                { id: 'verify', title: '自审', state: 'done' as const },
-                { id: 'merge', title: '合入', state: 'current' as const },
-            ],
-            current: 'merge',
-            assess: false,
-            done: false,
-            doneCount: 2,
-            total: 3,
-            events: [],
-        };
-        board.value = boardOf([workitem('a', { number: 1, status: 'done' })]);
-        batches.value = [batchFull({ id: '1', workItems: ['a'], status: 'in_progress', flowView })];
-        const html = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(html).toContain('>打回<');
-        expect(html).not.toContain('>评估<');
-
-        // 待评估：给「评估」按钮、不给推进/跳过/打回
-        const assessView = { ...flowView, current: '__assess__', assess: true, doneCount: 0, total: 3 };
-        board.value = boardOf([workitem('a', { number: 1, status: 'done' })]);
-        batches.value = [batchFull({ id: '1', workItems: ['a'], status: 'in_progress', flowView: assessView })];
-        const assessHtml = renderToStaticMarkup(<WorkItemBoardView chat={chat} />);
-        expect(assessHtml).toContain('>评估<');
-        expect(assessHtml).not.toContain('>打回<');
-        expect(assessHtml).not.toContain('>推进<');
-
-        // 已收的批不显示打回入口
-        const { BatchCard } = await import('../src/components/BatchPanel');
-        const noop = (): void => undefined;
-        const closedHtml = renderToStaticMarkup(
-            <BatchCard
-                batch={batchFull({ id: '2', status: 'closed', flowView: { ...flowView, flow: null, done: true } })}
-                workItems={[workitem('a', { number: 1, status: 'closed' })]}
-                expanded={new Set()}
-                onToggleWorkItem={noop}
-                editingWorkItem={null}
-                onEditWorkItem={noop}
-                onEndEdit={noop}
-                onSaveWorkItem={async () => true}
-                onAccept={noop}
-                onReject={async () => true}
-                onAdvance={async () => true}
-                onSkip={async () => true}
-                onAssess={async () => true}
-                onClose={noop}
-                onRestore={noop}
-                onAnnotate={async () => true}
-                onResolveNote={async () => true}
-                onRemoveNote={async () => true}
-                onSaveGit={async () => true}
-            />,
-        );
-        expect(closedHtml).not.toContain('>打回<');
+        expect(html).toContain('还没有工作');
     });
 });

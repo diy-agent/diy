@@ -370,6 +370,65 @@ export const AssembleGlobalsSchema = z.object({
         })
         .optional()
         .describe('WorkItem 账本（全量列表 + counts + Work 级 flow 视图）；空账本且无 flow 且无 hint 则整节缺席'),
+    /**
+     * **进行中 Work 的 map**（2026-12-28 u74）：dir bot 房自动挂全部 open Work（key = Work 号）；
+     * 已归档（closed）的 Work 不在 map 里（归档 = 不再进 context）。
+     * 只列未 closed 的 WorkItem（closed 只进 counts）；每 Work 一个动态单元（改哪只发哪条增量）。
+     */
+    works: z
+        .record(
+            z.string().describe('Work 号（`225`）'),
+            z.object({
+                id: z.string().describe('Work id（= work_tasks.id）'),
+                title: z.string().describe('Work 标题'),
+                focused: z.boolean().optional().describe('是否当前聚焦的 Work（vars.work 与域工具指向它）'),
+                approvalMode: z
+                    .enum(['auto', 'human'])
+                    .optional()
+                    .describe('生效的审批挡（auto 自动挡 / human 人参与）'),
+                flow: z
+                    .object({
+                        id: z.string(),
+                        name: z.string(),
+                        spec: z.object({ id: z.string(), name: z.string() }).optional(),
+                        steps: z.array(
+                            z.object({
+                                id: z.string(),
+                                title: z.string(),
+                                state: z.enum(['done', 'current', 'pending']),
+                                hint: z.string().optional(),
+                                at: z.number().nullable().optional(),
+                                skipped: z.boolean().optional(),
+                            }),
+                        ),
+                        current: z.string().nullable(),
+                        assess: z.boolean(),
+                        done: z.boolean(),
+                        reject: z
+                            .object({
+                                at: z.number(),
+                                from: z.string().nullable(),
+                                to: z.string(),
+                                reason: z.string().optional(),
+                                by: z.string().optional(),
+                            })
+                            .optional(),
+                    })
+                    .optional()
+                    .describe('这个 Work 的 flow 进度（有 flow 才出）'),
+                items: z
+                    .array(z.string())
+                    .optional()
+                    .describe('未 closed 的 WorkItem（open / done）列表；全 closed 时不出这个键'),
+                counts: z
+                    .object({ open: z.number().int(), done: z.number().int(), closed: z.number().int() })
+                    .optional()
+                    .describe('WorkItem 条数（按状态）'),
+                note: z.string().optional().describe('条数过线退化成摘要时的说明'),
+            }),
+        )
+        .optional()
+        .describe('进行中 Work 的 map（key = Work 号）：自动挂在 dir bot 上下文；归档（closed）的 Work 不在里面'),
     // 2026-12-25 用户裁：Loop 停用 —— `vars.loop` 不再注入（schema 里也不留这个字段的描述，
     // 否则上下文 help 还会指导模型「看 vars.loop.enabled 调 loop_report」）。恢复 loop 时从 git 历史解回。
     chat: z

@@ -137,6 +137,7 @@ import {
     ASSESS_STAGE,
     defaultFlowCatalog,
     effectiveApprovalMode,
+    flowGateError,
     flowInSpec,
     flowView,
     legacyTypeToFlowMap,
@@ -240,6 +241,7 @@ import {
 } from '@diy-agent/flow-loop';
 import {
     createFlowLoopAcceptAction,
+    createFlowLoopCloseAction,
     createFlowLoopReader,
     type FlowLoopStorePort,
 } from './flow-loop-adapter';
@@ -1682,17 +1684,26 @@ function mountFlowLoopSupervisor(): void {
         pendingAsksByChat: () => store.pendingAsksByChat(),
         queuedByChat: () => store.queuedByChat(),
         acceptDoneWorkItems: async (taskId) => store.acceptDoneWorkItems(taskId),
+        closeTask: async (taskId) => {
+            const task = await store.taskOf(taskId);
+            if (task === undefined || task.status === 'closed' || task.closedAt !== null) return false;
+            const { updatedAt: _omit, ...rest } = task;
+            await store.saveTask({ ...rest, status: 'closed', closedAt: Date.now(), pinnedAt: null });
+            // 归档 → 所属 dir bot 房广播，界面重拉 Works；同时清掉可能指向它的聚焦指针（focusWorkOf 也懒清）
+            broadcast(task.projectId, { kind: 'ledger.changed' });
+            return true;
+        },
     };
     const flowLoopContext = () => ({ catalog: flowsConfig, approvalMode: flowSettings.approvalMode });
     const flowLoopReader = createFlowLoopReader({
         store: flowLoopStorePort,
         context: flowLoopContext,
-        // 监督范围收窄：只扫「有未结 WorkItem（open/done）」或「绑了 flow」的任务
+        // 监督范围：开放 Work 里「有 WorkItem」或「绑了 flow」的（含全部 WorkItem 已 closed、等归档的）
         activeTaskIds: async () => {
             const rows = (await store.db
                 .prepare(
-                    "SELECT DISTINCT task_id FROM work_items WHERE status IN ('open','done') " +
-                        'UNION SELECT id AS task_id FROM work_tasks WHERE flow_id IS NOT NULL',
+                    "SELECT id AS task_id FROM work_tasks WHERE status != 'closed' " +
+                        "AND (flow_id IS NOT NULL OR EXISTS (SELECT 1 FROM work_items i WHERE i.task_id = work_tasks.id))",
                 )
                 .all()) as Array<Record<string, unknown>>;
             return rows.map((row) => String(row['task_id'] ?? '')).filter((id) => id !== '');
@@ -1728,12 +1739,27 @@ function mountFlowLoopSupervisor(): void {
                 if (effectiveApprovalMode(task.approvalMode ?? null, flowSettings) !== 'auto') return false;
                 return !flowLoopSettings.readonly && flowLoopSettings.autoAccept;
             },
+            // Work 级归档授权：同 accept（auto 挡 + 非只读 + 自动挡开关开）
+            allowClose: async ({ finding }) => {
+                const task = await store.taskOf(finding.taskId);
+                if (task === undefined) return false;
+                if (task.status === 'closed' || task.closedAt !== null) return false;
+                if (effectiveApprovalMode(task.approvalMode ?? null, flowSettings) !== 'auto') return false;
+                return !flowLoopSettings.readonly && flowLoopSettings.autoAccept;
+            },
         },
-        actions: createFlowLoopAcceptAction({
-            store: flowLoopStorePort,
-            reader: flowLoopReader,
-            context: flowLoopContext,
-        }),
+        actions: {
+            ...createFlowLoopAcceptAction({
+                store: flowLoopStorePort,
+                reader: flowLoopReader,
+                context: flowLoopContext,
+            }),
+            close: createFlowLoopCloseAction({
+                store: flowLoopStorePort,
+                reader: flowLoopReader,
+                context: flowLoopContext,
+            }),
+        },
         log: ({ level, text, data }) => (level === 'warn' ? log.warn(text, data ?? {}) : log.info(text, data ?? {})),
     });
     flowLoopSupervisor = supervisor;
@@ -2309,7 +2335,8 @@ async function focusWorkRowOf(chatId: string): Promise<Record<string, unknown> |
     const focusId = await store.focusWorkOf(chatId);
     if (focusId === undefined) return undefined;
     const task = await store.taskOf(focusId);
-    if (task === undefined) return undefined;
+    // 归档（closed）的 Work 不算聚焦（2026-12-28 u74：归档 = 不再进 context）
+    if (task === undefined || task.status === 'closed') return undefined;
     return { id: task.id, number: task.number, title: task.title, status: task.status };
 }
 
@@ -4439,6 +4466,11 @@ export async function createDiyApp(opts: {
                     if (task === undefined) {
                         throw new Error(`任务不存在：${input.id}`, { cause: { code: 'task/not-found' } });
                     }
+                    if (input.on !== false && task.status === 'closed') {
+                        throw new Error('已归档（closed）的 Work 不能聚焦：先重开 Work', {
+                            cause: { code: 'task/closed' },
+                        });
+                    }
                     const chatId = task.projectId;
                     const on = input.on !== false;
                     if (on) {
@@ -4609,6 +4641,85 @@ export async function createDiyApp(opts: {
                     // 子生命期随父：父任务关闭 / 重开级联到整棵委派子树（子任务不能独立存活）
                     if (nextStatus !== undefined) await cascadeStatusToDescendants(input.id, nextStatus);
                     return updated;
+                },
+                /**
+                 * **Work 级验收**（2026-12-28 u74）：done WorkItem 全收成 closed + Work 归档（close）。
+                 * 前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派。
+                 */
+                accept: async ({ input }) => {
+                    await assertAcceptActor(input.id, input.actor);
+                    const task = await store.taskOf(input.id);
+                    if (task === undefined) {
+                        throw new Error(`任务不存在：${input.id}`, { cause: { code: 'task/not-found' } });
+                    }
+                    if (task.status === 'closed' || task.closedAt !== null) {
+                        return { ok: true, status: 'closed', alreadyClosed: true, workItemIds: [], task: await taskRowOf(task) };
+                    }
+                    const workItems = await store.listWorkItems(input.id);
+                    if (workItems.length === 0) {
+                        throw new Error('这个 Work 还没有 WorkItem（没有可验收的产出）', {
+                            cause: { code: 'work/empty' },
+                        });
+                    }
+                    const openItems = workItems.filter((item) => item.status === 'open');
+                    if (openItems.length > 0) {
+                        throw new Error(
+                            `还有 ${String(openItems.length)} 条 WorkItem 是 open（未标 done）：不能验收 Work`,
+                            { cause: { code: 'work/open-items' } },
+                        );
+                    }
+                    const flowEvents = await store.listFlowEvents(input.id);
+                    const view = flowView(flowsConfig, task.flowId ?? null, task.flowCurrent ?? null, flowEvents);
+                    const flowError = flowGateError(view);
+                    if (flowError !== undefined) {
+                        throw new Error(flowError, { cause: { code: 'work/flow-incomplete' } });
+                    }
+                    const activeDelegations = (await store.listDelegations({ parentTaskId: input.id })).filter(
+                        (row) => row.status === 'creating' || row.status === 'active',
+                    );
+                    if (activeDelegations.length > 0) {
+                        throw new Error(
+                            `还有 ${String(activeDelegations.length)} 个在办委派：不能验收 Work`,
+                            { cause: { code: 'work/active-delegations' } },
+                        );
+                    }
+                    const closedIds = await store.acceptDoneWorkItems(input.id);
+                    const text = `验收通过 Work「${task.title}」并归档（收口 ${String(closedIds.length)} 条 WorkItem）`;
+                    await store.appendJournal(input.id, { kind: 'decision', text });
+                    // 先公告再归档：归档后 focusWorkOf 会把指向这个 Work 的指针懒清（公告就落不到房间了）
+                    await announceWorkItemAction({ taskId: input.id, text, kind: 'work', paths: ['workItems'] });
+                    const updated = await updateTaskDomain({
+                        id: input.id,
+                        data: { status: 'closed', closedAt: Date.now(), pinnedAt: null },
+                    });
+                    broadcast(task.projectId, { kind: 'ledger.changed' });
+                    return { ok: true, status: 'closed', workItemIds: closedIds, task: updated };
+                },
+                /**
+                 * **Work 级打回**：done WorkItem 退回 open（Work 保持 open）；原因写 journal + 公告。
+                 */
+                reject: async ({ input }) => {
+                    await assertAcceptActor(input.id, input.actor);
+                    const task = await store.taskOf(input.id);
+                    if (task === undefined) {
+                        throw new Error(`任务不存在：${input.id}`, { cause: { code: 'task/not-found' } });
+                    }
+                    if (task.status === 'closed' || task.closedAt !== null) {
+                        throw new Error('Work 已归档：不能打回（先重开 Work）', { cause: { code: 'work/closed' } });
+                    }
+                    const doneItems = (await store.listWorkItems(input.id)).filter((item) => item.status === 'done');
+                    if (doneItems.length === 0) {
+                        throw new Error('没有 done 的 WorkItem 可打回（Work 级打回把 done 条目退回 open）', {
+                            cause: { code: 'work/no-done-items' },
+                        });
+                    }
+                    for (const item of doneItems) await store.rejectWorkItem(input.id, item.id);
+                    const reason = (input.reason ?? '').trim();
+                    const text = `打回 Work「${task.title}」：${String(doneItems.length)} 条 WorkItem 退回 open${reason === '' ? '' : `（${reason}）`}`;
+                    await store.appendJournal(input.id, { kind: 'decision', text });
+                    await announceWorkItemAction({ taskId: input.id, text, kind: 'work', paths: ['workItems'] });
+                    broadcast(task.projectId, { kind: 'ledger.changed' });
+                    return { ok: true, status: 'open', workItemIds: doneItems.map((item) => item.id) };
                 },
                 remove: async ({ input }) => {
                     // 子生命期随父：删父任务连带它的整棵委派子树（先查后代，删边会清掉 work_links）
@@ -6072,56 +6183,6 @@ export async function createDiyApp(opts: {
                         status: current.status,
                     });
                     return { ok: true, workitem };
-                },
-                /**
-                 * **完成**（2026-12-10 用户裁：把「等你验收 / 关闭」合并成「完成 / 取消」两颗按钮）。
-                 *
-                 * 人的两个动作，二选一：
-                 * - `accept` = 完成：我验收了，收口；
-                 * - `close`  = 取消：不要了（关掉未完成的条目本来就是这个语义）。
-                 *
-                 * 逐条勾已经没了（todo 只有一个 bot 的勾），所以「完成」不再需要先勾什么 ——
-                 * 人看一眼觉得行就点。事件照发，模型下一轮看得见。
-                 */
-                accept: async ({ input }) => {
-                    await assertAcceptActor(input.id, input.actor);
-                    const current = await store.workItemOf(input.id, input.workItemId);
-                    if (current === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
-                    const saved = await store.acceptWorkItem(input.id, current.id);
-                    await announceWorkItemAction({
-                        taskId: input.id,
-                        text: `人点了「验收」：WorkItem「${briefWorkItem(current.workitem)}」验收通过`,
-                        kind: 'workitem',
-                        paths: ['workItems'],
-                    });
-                    return { ok: true, status: 'closed', workItem: saved };
-                },
-                /**
-                 * **打回一条 WorkItem**（2026-12-28 批退役后验收改 WorkItem 级）：`done` → `open`，
-                 * 原因写 journal（append-only，决策日志）+ 房间公告。
-                 */
-                reject: async ({ input }) => {
-                    await assertAcceptActor(input.id, input.actor);
-                    const current = await store.workItemOf(input.id, input.workItemId);
-                    if (current === undefined) {
-                        throw new Error(`没有这条WorkItem：${input.workItemId}`, {
-                            cause: { code: 'agent/workitem-not-found' },
-                        });
-                    }
-                    const saved = await store.rejectWorkItem(input.id, current.id);
-                    const reason = (input.reason ?? '').trim();
-                    await store.appendJournal(input.id, {
-                        kind: 'decision',
-                        text: `打回 WorkItem #${String(current.number)}（${briefWorkItem(current.workitem)}）${reason === '' ? '' : `：${reason}`}`,
-                        workitemId: current.id,
-                    });
-                    await announceWorkItemAction({
-                        taskId: input.id,
-                        text: `人打回了 WorkItem「${briefWorkItem(current.workitem)}」${reason === '' ? '' : `：${reason}`}`,
-                        kind: 'workitem',
-                        paths: ['workItems'],
-                    });
-                    return { ok: true, status: 'open', workItem: saved };
                 },
                 /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。

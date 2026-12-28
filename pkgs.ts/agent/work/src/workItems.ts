@@ -9,7 +9,7 @@
  *   · 验收 / 打回是 WorkItem 级动作（人操作）；flow 游标在 Work 级（`work_tasks.flow_current`）。
  */
 import { toYaml } from '@diy-agent/context';
-import type { ApprovalMode, FlowCatalog, FlowEventRecord, Item } from '@diy-agent/protocol';
+import { effectiveApprovalMode, type ApprovalMode, type FlowCatalog, type FlowEventRecord, type Item } from '@diy-agent/protocol';
 import { flowView } from './flows.js';
 
 // ── 消费方自己的最小形状（2026-12-14 #73 搬包时窄化）─────────────────
@@ -313,4 +313,110 @@ export function workItemsContextText(
         mode: value.items === undefined ? 'summary' : 'full',
         poolLines: value.items?.length ?? 0,
     };
+}
+
+// ── dir bot 房：进行中 Work 的 map（2026-12-28 u74）────────────────────────
+//
+// 旧批量时代的 `vars.batches` 是「未完成批次 map」；批退役后改成按 Work 挂：
+//   · `vars.works`：map（key = Work 号）→ 进行中（open）的 Work 各自带 flow / items / counts；
+//   · 已归档（closed）的 Work 不在 map 里（归档 = 不再进 context）。
+// 只列 open / done 的 WorkItem 行（closed 只进 counts）——最重项目实测全列 closed 会到
+// 282 条，只列未 closed 减到 32 条，上下文体量可控。
+
+export interface WorkContextFacts {
+    readonly id: string;
+    readonly number: number;
+    readonly title: string;
+    /** open / closed（closed = 归档，不进上下文） */
+    readonly status: string;
+    readonly updatedAt?: number;
+    readonly flowId?: string | null;
+    readonly flowCurrent?: string | null;
+    readonly approvalMode?: ApprovalMode | null;
+    readonly workItems: readonly WorkItemFacts[];
+    readonly flowEvents?: readonly FlowEventRecord[];
+}
+
+export interface WorksContextSource {
+    readonly works: readonly WorkContextFacts[];
+    /** 工作规范 + 工作流目录；不给 = 没有 flow 视图 */
+    readonly catalog?: FlowCatalog;
+    /** 全局审批挡默认（Work 没覆写时用它算生效挡） */
+    readonly defaultApprovalMode?: ApprovalMode;
+    /** 当前聚焦的 Work id（给对应条目挂 focused: true） */
+    readonly focusedWorkId?: string | null;
+}
+
+export interface WorksContextEntry {
+    /** Work id（聚焦 / 任务操作时用） */
+    id: string;
+    title: string;
+    /** 当前聚焦的 Work（vars.work 与域工具指向它） */
+    focused?: true;
+    /** 生效的审批挡（auto 自动挡 / human 人参与） */
+    approvalMode?: ApprovalMode;
+    flow?: WorkItemsFlowValue;
+    /** 未 closed 的 WorkItem 行（open / done）；全部 closed 或为空时不出这个键 */
+    items?: string[];
+    counts?: { open: number; done: number; closed: number };
+    note?: string;
+}
+
+export type WorksContextValue = Record<string, WorksContextEntry>;
+
+/**
+ * `vars.works` 节的**唯一**算法（dir bot 房）：只含 open 的 Work（closed 归档脱开 context）。
+ * 空 = 没有进行中 Work → `undefined`（整节缺席）。
+ */
+export function worksContextValue(src: WorksContextSource): WorksContextValue | undefined {
+    const active = [...src.works]
+        .filter((work) => work.status !== 'closed')
+        .sort((a, b) => a.number - b.number || a.id.localeCompare(b.id));
+    if (active.length === 0) return undefined;
+    const out: WorksContextValue = {};
+    for (const work of active) {
+        const flow = flowValueOf({
+            workItems: work.workItems,
+            ...(src.catalog === undefined ? {} : { catalog: src.catalog }),
+            taskFlowId: work.flowId ?? null,
+            flowCurrent: work.flowCurrent ?? null,
+            ...(work.flowEvents === undefined ? {} : { flowEvents: work.flowEvents }),
+        });
+        const rows = [...work.workItems]
+            .sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id))
+            .map((workitem) => ({
+                id: workitem.id,
+                number: workitem.number ?? 0,
+                workitem: workitem.workitem ?? '',
+                source: workitem.source ?? '',
+                ...(workitem.sourceSeq === undefined ? {} : { sourceSeq: workitem.sourceSeq }),
+                status: workitem.status,
+                seq: workitem.seq,
+            }));
+        const counts = { open: 0, done: 0, closed: 0 };
+        for (const row of rows) counts[row.status] += 1;
+        const activeRows = rows.filter((row) => row.status !== 'closed');
+        const lines = workItemLines(activeRows);
+        const tooBig = lines.length > WORKITEMS_FULL_MAX_LINES || lines.join('\n').length > WORKITEMS_FULL_MAX_BYTES;
+        const approvalMode = effectiveApprovalMode(work.approvalMode ?? null, {
+            approvalMode: src.defaultApprovalMode ?? 'auto',
+        });
+        const entry: WorksContextEntry = {
+            id: work.id,
+            title: work.title,
+            ...(src.focusedWorkId === work.id ? { focused: true as const } : {}),
+            approvalMode,
+            ...(flow === undefined ? {} : { flow }),
+            counts,
+            ...(activeRows.length === 0
+                ? {}
+                : tooBig
+                  ? { note: `WorkItem 较多（${String(lines.length)} 行），只给计数；聚焦后用 workitem_list 看全量` }
+                  : { items: lines }),
+        };
+        const baseKey = work.number > 0 ? String(work.number) : work.id;
+        const key = out[baseKey] === undefined ? baseKey : `${baseKey}-${work.id}`;
+        out[key] = entry;
+    }
+    return out;
 }
