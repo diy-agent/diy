@@ -75,9 +75,10 @@ describe('/rpc 房间事件流', () => {
         const binding = new ChannelClientBinding(transport);
         const controller = new AbortController();
         try {
+            // 批 11 / u43：Work 没有自己的房 —— 订阅 dir bot 房（proj:diy）
             const handle = await binding.serverStream(
                 'chat',
-                { input: { chat: 'task:t-001' } },
+                { input: { chat: 'proj:diy' } },
                 { signal: controller.signal },
             );
             const iterator = handle[Symbol.asyncIterator]();
@@ -91,11 +92,11 @@ describe('/rpc 房间事件流', () => {
                 { input: {} },
             );
             expect(streams).toEqual([
-                { conn: expect.stringMatching(/^ws-\d+$/), chats: ['task:t-001'], since: expect.any(Number) },
+                { conn: expect.stringMatching(/^ws-\d+$/), chats: ['proj:diy'], since: expect.any(Number) },
             ]);
 
             // 房间事件：删房间会广播 { kind: 'done' }（不跑模型）
-            await binding.invoke('diy.tasks.remove', { input: { id: 'task:t-001' } });
+            await binding.invoke('diy.projects.remove', { input: { id: 'proj:diy' } });
             const event = await Promise.race([
                 iterator.next(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('等事件超时')), 2_000)),
@@ -111,11 +112,17 @@ describe('/rpc 房间事件流', () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            const chats = await binding.invoke<
+            const chats = await binding.invoke<unknown, Array<{ id: string; type: string }>>('diy.chat.list', {
+                input: {},
+            });
+            // 批 11 / u43：Work 不在 chat.list 里了 —— 房间只有 dir bot 房（proj:diy）；Work 从 tasks.list 取
+            expect(chats.some((chat) => chat.id === 'proj:diy' && chat.type === 'project')).toBe(true);
+            expect(chats.some((chat) => chat.type === 'task')).toBe(false);
+            const taskList = await binding.invoke<
                 unknown,
-                Array<{ id: string; type: string; title?: string; status?: string; projectId?: string; dir?: string }>
-            >('diy.chat.list', { input: {} });
-            const seeded = chats.find((chat) => chat.id === 'task:t-001');
+                { tasks: Array<{ id: string; title?: string; status?: string; projectId?: string; dir?: string }> }
+            >('diy.tasks.list', { input: {} });
+            const seeded = taskList.tasks.find((task) => task.id === 'task:t-001');
             expect(seeded).toBeTruthy();
             /*
              * 域字段平铺（2026-12-11，u248）：名字 / 状态 / 归属 / 目录不再只能从 `chat.data` 里挖。
@@ -143,9 +150,9 @@ describe('/rpc 房间事件流', () => {
             // `taskDir` 同一根因（库侧派生、create 时手写的 spec 里没有），一并钉住。
             const listed = await binding.invoke<
                 unknown,
-                Array<{ id: string; number?: number; taskDir?: string }>
-            >('diy.chat.list', { input: {} });
-            const mine = listed.find((chat) => chat.id === created.id);
+                { tasks: Array<{ id: string; number?: number; taskDir?: string }> }
+            >('diy.tasks.list', { input: {} });
+            const mine = listed.tasks.find((task) => task.id === created.id);
             expect(mine?.number).toBe(created.number);
             expect(mine?.taskDir).toBe(created.taskDir);
 
@@ -217,6 +224,13 @@ describe('/rpc 房间事件流', () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
+            // 批 11 / u43：人点的账本动作只在 dir bot 房「聚焦该 Work」时通知房间 —— 先聚焦
+            const focusSeed = openStore(join(home, 'diy.db'));
+            try {
+                focusSeed.setFocusWork('proj:diy', 'task:t-001');
+            } finally {
+                focusSeed.db.close();
+            }
             // 空树不能是 undefined / 404：界面直接画 `rows`，拿不到就会白屏
             const empty = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
                 input: { id: 'task:t-001' },
@@ -293,7 +307,7 @@ describe('/rpc 房间事件流', () => {
             const seen = openStore(join(home, 'diy.db'));
             try {
                 const notices = seen
-                    .itemsOf('task:t-001', 0)
+                    .itemsOf('proj:diy', 0)
                     .map((item) => item.notify)
                     .filter((notify): notify is NonNullable<typeof notify> => notify !== undefined);
                 expect(notices.some((n) => (n.text ?? '').includes('取消（关闭）WorkItem') && (n.text ?? '').includes('一条WorkItem'))).toBe(true);
@@ -595,8 +609,8 @@ describe('委派走 worker 租约（tasks.spawn · PR-B 委派切流）', () => 
                 const lease = inspect.workerLeaseOf(leaseId);
                 expect(lease).toMatchObject({ workId: 'task:t-001', workitemId, sessionId, status: 'active' });
                 workerBotId = lease?.workerBotId ?? '';
-                // worker bot：origin=worker · parent_bot_id = 父任务的 bot
-                const parentBotId = inspect.listBots().find((bot) => bot.domainId === 'task:t-001')?.id;
+                // worker bot：origin=worker · parent_bot_id = Work.owner_bot_id（批 11 / u43：dir bot）
+                const parentBotId = inspect.listBots().find((bot) => bot.domainId === 'proj:diy')?.id;
                 const botRow = inspect.db
                     .prepare('SELECT type, origin, parent_bot_id, domain_id FROM agent_bots WHERE id = ?')
                     .get(workerBotId) as Record<string, unknown>;
@@ -679,8 +693,10 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            const listChats = () =>
-                binding.invoke<unknown, Array<Record<string, unknown>>>('diy.chat.list', { input: {} });
+            // 批 11 / u43：Work 不在 chat.list 里 —— 任务状态从 tasks.list 取
+            const listChats = async (): Promise<Array<Record<string, unknown>>> =>
+                (await binding.invoke<unknown, { tasks: Array<Record<string, unknown>> }>('diy.tasks.list', { input: {} }))
+                    .tasks;
             const childId = await createLegacyChild(binding, 'task:t-001', '随时可开关的旧派活子任务');
             // 还有未结WorkItem + 未收批（没「完成」）也照关（不设闸门）
             await giveChildLedger(binding, childId, { closed: false });
@@ -1277,8 +1293,8 @@ describe('压缩面板 UI RPC（compact.ui.contextPanel，依赖倒置挂载）'
                         forecast: { compress: unknown; after: { tokens: number } };
                     };
                 }
-            >('diy.compact.ui.contextPanel', { input: { id: 'task:t-001' } });
-            expect(snapshot.chatId).toBe('task:t-001');
+            >('diy.compact.ui.contextPanel', { input: { id: 'proj:diy' } });
+            expect(snapshot.chatId).toBe('proj:diy');
             expect(typeof snapshot.botId).toBe('string');
             expect(typeof snapshot.info.usedTokens).toBe('number');
             expect(snapshot.info.rows).toHaveLength(1);
@@ -1294,7 +1310,7 @@ describe('压缩面板 UI RPC（compact.ui.contextPanel，依赖倒置挂载）'
             // 选项透传：摘要 tab + 无缓存开关
             const summarized = await binding.invoke<unknown, { tab: string; chart: { useCached: boolean; optionLabel: string } }>(
                 'diy.compact.ui.contextPanel',
-                { input: { id: 'task:t-001', summarize: true, useCached: false } },
+                { input: { id: 'proj:diy', summarize: true, useCached: false } },
             );
             expect(summarized.tab).toBe('summary');
             expect(summarized.chart.useCached).toBe(false);
@@ -1623,7 +1639,8 @@ describe('委派 P0-4 可审回执闭环（quant #143 场景）', () => {
             });
             expect(d3Inbox.events.map((event) => event.kind)).toEqual(['review-request']);
             // 状态类通知（回执进父房间）：quiet 系统条目 —— 作者 system、recipients 为空（不叫醒父轮）
-            const parentReceipt = findItem(await itemsOf(parentTaskId), '【委派回执】');
+            // 批 11 / u43：父 Work 没有自己的房 —— quiet 回执落到所属项目的 dir bot 房（proj:diy）
+            const parentReceipt = findItem(await itemsOf('proj:diy'), '【委派回执】');
             expect(parentReceipt).toBeDefined();
             expect(authorRoleOf(parentReceipt)).toBe('system');
             expect(recipientsOf(parentReceipt)).toEqual([]);

@@ -517,14 +517,22 @@ describe('BotRuntime', () => {
         expect(again.chat.spec.data).toMatchObject({ status: 'closed', dir: '/tmp/做到能跑' });
     });
 
-    it('改 data：null = 删掉这个键（列有缺省值，重载后回到 open）', async () => {
-        const h = await makeChat({ spec: taskSpec() });
-        (await h.chat.update({ data: { status: 'closed' } }));
-        (await h.chat.update({ data: { status: null } }));
-        expect('status' in h.chat.spec.data).toBe(false);
-        // status 是 NOT NULL 列：删键 = 回到缺省，而不是留个空
+    it('改 data：null = 删掉这个键（dir bot 房：清空 workSpecId 后投影里整键消失）', async () => {
+        // 批 11 / u43：task 房已退场（Work 没有自己的 Chat）——用 project 房（dir bot 房）钉同一件事
+        const store = openTestStore();
+        store.saveProject({ id: 'proj:null-key', name: '项目', dir: '/tmp/x', workSpecId: 'dev', createdAt: 1 });
+        const spec: Chat = {
+            id: 'proj:null-key',
+            type: 'project',
+            data: { name: '项目', dir: '/tmp/x', workSpecId: 'dev' },
+            botId: BOT_A.id,
+        };
+        const h = await makeChat({ spec, store });
+        (await h.chat.update({ data: { workSpecId: null } }));
+        expect('workSpecId' in h.chat.spec.data).toBe(false);
+        // workSpecId 清空 = NULL 列：重载后投影里仍然没有这个键
         const again = await h.rebuild();
-        expect(again.chat.spec.data['status']).toBe('open');
+        expect('workSpecId' in again.chat.spec.data).toBe(false);
     });
 
     it('stop：删容前把还在跑的会话停掉（不往已删的房间里写）', async () => {

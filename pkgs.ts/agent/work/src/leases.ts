@@ -172,17 +172,9 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
             if (workRow === undefined) {
                 throw leaseError('worker-lease/work-not-found', `Work 不存在：${input.workId}`);
             }
-            // 派活者：显式给了就用它；不给就取 Work 的 owner bot（owner_bot_id 为空时退回该 Work 名下的 bot ——
-            // owner_bot_id 是 146 迁移回填的过渡列，新 task 还不一定填）
-            let ownerBotId = workRow.owner_bot_id == null ? undefined : String(workRow.owner_bot_id);
-            if (ownerBotId === undefined || ownerBotId === '') {
-                const fallback = db
-                    .prepare(
-                        "SELECT id FROM agent_bots WHERE domain_id = ? AND deleted_at IS NULL AND COALESCE(origin, '') <> 'worker' ORDER BY rowid LIMIT 1",
-                    )
-                    .get(input.workId) as { id?: string } | undefined;
-                ownerBotId = fallback?.id;
-            }
+            // 派活者：显式给了就用它；不给就取 Work 的 owner bot（批 11 / u43 起 = 所属 dir bot）。
+            // 不再回退「Work 名下 task bot」：task bot 已软删退场，新 Work 不建 bot。
+            const ownerBotId = workRow.owner_bot_id == null ? undefined : String(workRow.owner_bot_id);
             const parentBotId = input.parentBotId ?? ownerBotId;
             if (parentBotId === undefined || parentBotId === '') {
                 throw leaseError(

@@ -205,12 +205,13 @@ describe('启动恢复清单', () => {
     });
 
     it('只恢复勾选的房间 —— 没勾的继续懒着（清单的意义在这里）', async () => {
+        // 批 11 / u43：Work 没有自己的房 —— 用 dir bot 房（proj:diy）验「只恢复勾选的房间」
         const result = await binding.invoke<unknown, { chats: string[] }>('diy.recovery.run', {
-            input: { chats: ['task:t-001'] },
+            input: { chats: ['proj:diy'] },
         });
         // 只报「真的激活了的」那一个
-        expect(result.chats).toEqual(['task:t-001']);
-        // 不存在 / 没选的房间不报（`proj:diy` 虽然有条目，但没勾）
-        expect(result.chats).not.toContain('proj:diy');
+        expect(result.chats).toEqual(['proj:diy']);
+        // 不存在 / 没选的房间不报（proj:cops 也有 stale working，但恢复不了）
+        expect(result.chats).not.toContain('task:t-001');
     });
 });

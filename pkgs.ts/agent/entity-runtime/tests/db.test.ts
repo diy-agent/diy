@@ -257,8 +257,6 @@ describe('chats 持久化', () => {
     it('置顶时刻进库、能回来（任 = `tasks.pinned_at`，`data.pinnedAt` 只是它的投影）', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
-        const pinned = store.listChats().find((item) => item.id === 't');
-        expect(pinned?.data['pinnedAt']).toBe(1_700_000_000_000);
         expect(store.taskOf('t')?.pinnedAt).toBe(1_700_000_000_000);
     });
 
@@ -267,7 +265,6 @@ describe('chats 持久化', () => {
         store.saveTask(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
         store.saveTask(taskInput('t', { pinnedAt: null }));
         expect(store.taskOf('t')?.pinnedAt).toBeNull();
-        expect(store.listChats().find((item) => item.id === 't')?.data['pinnedAt']).toBeUndefined();
     });
 
     it('saveChat（Chat.data 那条路）也带得动置顶 —— UI 走的正是它', async () => {
@@ -278,17 +275,15 @@ describe('chats 持久化', () => {
         expect(store.taskOf('task-abc')?.pinnedAt).toBeNull();
     });
 
-    it('saveChat → listChats 回到同样的元数据（成员从 bots.domain_id 派生）', async () => {
+    it('批 11 / u43：saveChat(task) 兼容写入 work_tasks，但 listChats 不再派生 task 房', async () => {
         const store = openTestStore(':memory:');
-        // 成员不再是写进去的一份拷贝（2026-12-10 删了 room_members）：先建出这个房自己的 bot
-        const instanceId = store.ensureBot('task', chat.id);
         store.saveChat(chat);
-        // 测试库里还挂着 helper 建的项目（proj:test），这里只看任务
-        const [saved] = store.listChats().filter((item) => item.type === 'task');
-        // 任务号是 store 分配的，Chat 上以只读字段出现
-        expect(saved).toMatchObject({ id: chat.id, type: 'task' });
-        expect(saved?.botId).toBe(instanceId);
-        expect(saved?.data['number']).toBe(1);
+        // Work 不在 listChats 里（没有自己的聊天房）；域行照常可读
+        expect(store.listChats().filter((item) => item.type === 'task')).toEqual([]);
+        const saved = store.taskOf(chat.id);
+        expect(saved).toMatchObject({ id: chat.id, title: '新任务 2', status: 'open', projectId: TEST_PROJECT_ID });
+        // 任务号是 store 分配的
+        expect(saved?.number).toBe(1);
     });
 
     it('成员是实例 id 时，listChats 原样返回它（成员 = domain_id 指向这个房的 bot）', async () => {
@@ -310,17 +305,17 @@ describe('chats 持久化', () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.saveChat({ ...chat, data: { ...chat.data, title: '改名后' } });
-        const chats = store.listChats().filter((item) => item.type === 'task');
-        expect(chats).toHaveLength(1);
-        expect(chats[0]).toMatchObject({ data: { title: '改名后' } });
+        const tasks = store.listTasks().filter((item) => item.id === chat.id);
+        expect(tasks).toHaveLength(1);
+        expect(tasks[0]).toMatchObject({ title: '改名后' });
     });
 
     it('Chat.data 里的未知键不再被存回去（core 已无开放袋子）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, data: { ...chat.data, parent: 'task-other', legacy: 'diy1 残留' } });
-        const saved = store.listChats().find((item) => item.type === 'task');
-        expect(saved?.data).not.toHaveProperty('parent');
-        expect(saved?.data).not.toHaveProperty('legacy');
+        const saved = store.taskOf(chat.id) as unknown as Record<string, unknown>;
+        expect(saved['parent']).toBeUndefined();
+        expect(saved['legacy']).toBeUndefined();
     });
 });
 
@@ -347,7 +342,7 @@ describe('删除容器', () => {
 
         store.deleteChat(chat.id);
 
-        expect(store.listChats().filter((item) => item.type === 'task')).toEqual([]);
+        expect(store.taskOf(chat.id)).toBeUndefined();
         expect(store.itemsOf(chat.id, 0)).toEqual([]);
         expect(store.chatEntries(chat.id)).toEqual([]);
         expect(store.sessionJournal(botId).load()).toBeUndefined();

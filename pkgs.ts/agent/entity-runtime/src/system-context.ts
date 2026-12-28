@@ -82,7 +82,8 @@ export interface ChatContextOptions {
     /** 任务日志（append-only）：由宿主给取数函数；不传 = 不投 journal 节 */
     readonly journal?: () => readonly JournalEntry[];
     /** 任务的WorkItem与批次（`workItems` + `batches` 两节的事实源）：宿主给取数函数；不传 = 不投这两节 */
-    readonly workItems?: () => WorkItemsContextSource;
+    /** 取数函数；返回 undefined = 此刻不投账本节（如 dir bot 房没有聚焦 Work） */
+    readonly workItems?: () => WorkItemsContextSource | undefined;
     /**
      * 账本节里那一行提醒（`workItems-remind.ts` 的 B 档）：**每轮现算** ——
      * 「账本空 / 上一轮有人发言」这类状态只有宿主知道。不传 = 不出 hint。
@@ -130,6 +131,12 @@ export interface ChatContextOptions {
      * 不传 = 不注入任何扩展字段（与接入前逐字不变）。
      */
     readonly taskExtensions?: () => Record<string, unknown> | undefined;
+    /**
+     * dir bot 房当前聚焦的 Work（批 11 / u43）：`vars.work` ——
+     * `{ id, number, title, status, projectId, ownerBotId, modelKey?, reasoningEffort?, instructions? }`。
+     * 不传 / 返回 undefined = 没聚焦 Work（该节缺席）。
+     */
+    readonly work?: () => Record<string, unknown> | undefined;
 }
 
 /** 从 cwd 到 `$HOME`（含）的目录；cwd 不在 home 下时只取自己 */
@@ -178,7 +185,7 @@ function journalProvider(get?: () => readonly JournalEntry[]): ContextProvider {
  * `vars.batches`（2026-12-16 u21）：未完成批次（prep / active）以 map 形态给（key = 批号）。
  * 每个批是一个动态单元（`chatWorkItemsOf` 里按 key 展开）—— 改哪一批只发哪一条增量。
  */
-function batchesProvider(get?: () => WorkItemsContextSource): ContextProvider {
+function batchesProvider(get?: () => WorkItemsContextSource | undefined): ContextProvider {
     return {
         key: 'batches',
         provide: () => {
@@ -193,7 +200,7 @@ function batchesProvider(get?: () => WorkItemsContextSource): ContextProvider {
  * `vars.workItems`（2026-12-16 收小）：只剩 count 汇总 + 提醒 hint；全量WorkItem在 `batches` 里。
  */
 function workItemsSummaryProvider(
-    get?: () => WorkItemsContextSource,
+    get?: () => WorkItemsContextSource | undefined,
     hint?: () => string | undefined,
 ): ContextProvider {
     return {
@@ -463,7 +470,26 @@ function contextProvider(get?: () => string | undefined): ContextProvider {
     };
 }
 
-/** 房间 provider 集：diy / cwd / identity / chain / skills / docs / task（task 仅 task 房间） */
+/**
+ * 聚焦 Work（`vars.work`，批 11 / u43）：dir bot 房的当前工作对象。
+ *
+ * `instructions` 非空 = Work 级指令（覆盖 owner 默认，优先于 dir bot 的 instructions）——
+ * 在 help 里标明优先级，模型才知道两段冲突时听谁的。
+ */
+function workProvider(get?: () => Record<string, unknown> | undefined): ContextProvider {
+    return {
+        key: 'work',
+        help: {
+            desc:
+                '聚焦的 Work（dir bot 房的当前工作对象）：vars.workItems / vars.batches 账本与 workitem_* / batch / journal / ' +
+                'work_artifact / worker_lease_* 工具都指向它；instructions 非空 = Work 级指令（覆盖 owner 默认，优先于 dir bot instructions）',
+            type: 'object',
+        },
+        provide: () => get?.(),
+    };
+}
+
+/** 房间 provider 集：diy / cwd / identity / chain / skills / docs / work / task */
 function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
@@ -536,6 +562,7 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         batchesProvider(opts.workItems),
         workItemsSummaryProvider(opts.workItems, opts.workItemsHint),
         selfProvider(opts.self),
+        workProvider(opts.work),
         taskProvider(opts.spec, opts.cwd, opts.taskExtensions),
         contextProvider(opts.systemNote),
         toolsProvider(opts.toolsHint),

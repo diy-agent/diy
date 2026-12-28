@@ -138,6 +138,24 @@ export const AssembleGlobalsSchema = z.object({
         })
         .optional()
         .describe('当前任务（**可选**：没有任务概念的宿主 —— 比如 bot —— 整节省略，不要造一堆空串冒充）'),
+    /** 聚焦的 Work（批 11 / u43）：dir bot 房的当前工作对象（vars.work） */
+    work: z
+        .object({
+            id: z.string().describe('Work id（= work_tasks.id）'),
+            number: z.number().int().describe('Work 编号'),
+            title: z.string().describe('Work 标题'),
+            status: z.string().describe('open / closed'),
+            projectId: z.string().describe('所属项目 id'),
+            ownerBotId: z.string().nullable().describe('owner dir bot id'),
+            modelKey: z.string().optional().describe('Work 级模型覆盖（缺省继承 dir bot）'),
+            reasoningEffort: z.string().optional().describe('Work 级推理强度覆盖'),
+            instructions: z
+                .string()
+                .optional()
+                .describe('Work 级指令覆盖（非空时优先于 dir bot instructions）'),
+        })
+        .optional()
+        .describe('当前聚焦的 Work（dir bot 房）：账本与域工具都指向它；instructions 非空时优先于 dir bot'),
     cwd: z
         .object({
             path: z.string().describe('工具执行目录'),

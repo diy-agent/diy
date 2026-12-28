@@ -106,10 +106,9 @@ describe('启动不构造房间 actor（懒建）', () => {
          * 懒建之后「没打开过的房间」没有 actor —— 换成库侧聚合（`store.queuedByChat`）才看得见。
          * 这一条就是那次替换的判据：投递写进库、房间**不打开**，列表里仍要有 queued。
          */
+        // 批 11 / u43：Work 没有自己的房 —— 用 dir bot 房（proj:diy）验「没打开的房也在列表里带 queued」
         const db = openStore(join(home, 'diy.db'));
-        const task = db.listTasks().find((row) => row.title === '懒建验证用任务');
-        if (task === undefined) throw new Error('测试任务没建出来');
-        db.setDelivery({ chatId: task.id, messageId: 'pending-1', botId: 'b-never', state: 'pending' });
+        db.setDelivery({ chatId: 'proj:diy', messageId: 'pending-1', botId: 'b-never', state: 'pending' });
         db.db.close();
 
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
@@ -118,7 +117,7 @@ describe('启动不构造房间 actor（懒建）', () => {
             const list = await binding.invoke<unknown, Array<{ id: string; queued?: number }>>('diy.chat.list', {
                 input: {},
             });
-            expect(list.find((chat) => chat.id === task.id)?.queued).toBe(1);
+            expect(list.find((chat) => chat.id === 'proj:diy')?.queued).toBe(1);
         } finally {
             transport.close();
         }
@@ -132,10 +131,8 @@ describe('启动不构造房间 actor（懒建）', () => {
          * 比不显示更误导。现在只挂第一个席位。
          */
         const db = openStore(join(home, 'diy.db'));
-        const task = db.listTasks().find((row) => row.title === '懒建验证用任务');
-        if (task === undefined) throw new Error('测试任务没建出来');
-        db.setDelivery({ chatId: task.id, messageId: 'p-1', botId: 'b-never', state: 'pending' });
-        db.setDelivery({ chatId: task.id, messageId: 'p-2', botId: 'b-never', state: 'pending' });
+        db.setDelivery({ chatId: 'proj:diy', messageId: 'p-1', botId: 'b-never', state: 'pending' });
+        db.setDelivery({ chatId: 'proj:diy', messageId: 'p-2', botId: 'b-never', state: 'pending' });
         db.db.close();
 
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
@@ -145,7 +142,7 @@ describe('启动不构造房间 actor（懒建）', () => {
                 'diy.chat.botRows',
                 { input: {} },
             );
-            const mine = payload.rows.filter((row) => row.chatId === task.id);
+            const mine = payload.rows.filter((row) => row.chatId === 'proj:diy');
             expect(mine.length).toBeGreaterThan(0);
             // 只有一行带 queued，且值 = 房间总数（不是 每行 × 2）
             expect(mine.filter((row) => row.queued !== undefined)).toHaveLength(1);

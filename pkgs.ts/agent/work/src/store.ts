@@ -1004,6 +1004,17 @@ export interface TaskRecord {
     flowId?: string | null;
     /** 审批挡覆写（批 24 v3）：null = 跟随全局默认；'auto' 自动挡（agent 自行决定）| 'human' 人参与 */
     approvalMode?: ApprovalMode | null;
+    /**
+     * 责任归属 bot（批 11 / u43 task bot 收敛）：task bot 退场后 = 所属 project 的 dir bot。
+     * 可空只为兼容迁移前的库 / 测试（迁移 150 会全部回填）。
+     */
+    ownerBotId?: string | null;
+    /** per-Work 覆盖：模型（批 11 / u43；null = 继承 dir bot） */
+    modelKey?: string | null;
+    /** per-Work 覆盖：推理强度（批 11 / u43；null = 继承 dir bot） */
+    reasoningEffort?: string | null;
+    /** per-Work 指令覆盖（批 11 / u43；非空时优先于 dir bot 的 instructions；迁移 150 不回填） */
+    instructions?: string | null;
 }
 
 /** 写任务：`number` / `createdAt` / `updatedAt` 缺省由 store 补（number 走 counters，永不回收） */
@@ -1075,6 +1086,9 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         return Number(row.n);
     };
 
+    const optionalText = (row: Record<string, unknown>, key: string): string | null =>
+        row[key] === null || row[key] === undefined ? null : String(row[key]);
+
     const readTaskRow = (row: Record<string, unknown>): TaskRecord => ({
         id: String(row['id']),
         number: Number(row['number']),
@@ -1091,6 +1105,10 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         ...(row['approval_mode'] === 'auto' || row['approval_mode'] === 'human'
             ? { approvalMode: row['approval_mode'] as ApprovalMode }
             : {}),
+        ownerBotId: optionalText(row, 'owner_bot_id'),
+        modelKey: optionalText(row, 'model_key'),
+        reasoningEffort: optionalText(row, 'reasoning_effort'),
+        instructions: optionalText(row, 'instructions'),
     });
 
     const readProjectRow = (row: Record<string, unknown>): ProjectRecord => ({
@@ -1119,7 +1137,11 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         // 而且启动重存时的「没变就不写」会把刚 pin 的那次静默跳过。
         a.pinnedAt === b.pinnedAt &&
         (a.flowId ?? null) === (b.flowId ?? null) &&
-        (a.approvalMode ?? null) === (b.approvalMode ?? null);
+        (a.approvalMode ?? null) === (b.approvalMode ?? null) &&
+        (a.ownerBotId ?? null) === (b.ownerBotId ?? null) &&
+        (a.modelKey ?? null) === (b.modelKey ?? null) &&
+        (a.reasoningEffort ?? null) === (b.reasoningEffort ?? null) &&
+        (a.instructions ?? null) === (b.instructions ?? null);
 
     const writeTask = (task: TaskInput): TaskRecord => {
         // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
@@ -1156,6 +1178,10 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
             updatedAt: task.updatedAt ?? Date.now(),
             flowId: task.flowId ?? null,
             approvalMode: task.approvalMode ?? null,
+            ownerBotId: task.ownerBotId ?? null,
+            modelKey: task.modelKey ?? null,
+            reasoningEffort: task.reasoningEffort ?? null,
+            instructions: task.instructions ?? null,
         };
         // 启动时会把所有任务重存一遍：内容没变就不该盖「最后更新」、也不该重写文件
         const changed = previous === undefined || !sameTaskContent(previous, draft);
@@ -1165,67 +1191,50 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         deps.transaction(() => {
             // 同 writeProject：老库搬家期补一行身份（新库里没有那张表，直接跳过）
             deps.writeLegacyIdentity(task.id, 'task', createdAt);
-            if (hasColumn(tables.tasks, 'flow_id') && hasColumn(tables.tasks, 'approval_mode')) {
-                db.prepare(
-                    `INSERT INTO ${tables.tasks} (id, number, title, project_id, ${dirColumn}, status, closed_at, pinned_at, created_at, updated_at, flow_id, approval_mode) ` +
-                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
-                        `title=excluded.title, project_id=excluded.project_id, ` +
-                        `${dirColumn}=excluded.${dirColumn}, status=excluded.status, closed_at=excluded.closed_at, ` +
-                        'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at, flow_id=excluded.flow_id, approval_mode=excluded.approval_mode',
-                ).run(
-                    task.id,
-                    number,
-                    task.title,
-                    projectId,
-                    task.dir ?? null,
-                    task.status,
-                    task.closedAt ?? null,
-                    task.pinnedAt ?? null,
-                    createdAt,
-                    updatedAt,
-                    task.flowId ?? null,
-                    task.approvalMode ?? null,
-                );
-            } else if (hasColumn(tables.tasks, 'flow_id')) {
-                db.prepare(
-                    `INSERT INTO ${tables.tasks} (id, number, title, project_id, ${dirColumn}, status, closed_at, pinned_at, created_at, updated_at, flow_id) ` +
-                        'VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
-                        `title=excluded.title, project_id=excluded.project_id, ` +
-                        `${dirColumn}=excluded.${dirColumn}, status=excluded.status, closed_at=excluded.closed_at, ` +
-                        'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at, flow_id=excluded.flow_id',
-                ).run(
-                    task.id,
-                    number,
-                    task.title,
-                    projectId,
-                    task.dir ?? null,
-                    task.status,
-                    task.closedAt ?? null,
-                    task.pinnedAt ?? null,
-                    createdAt,
-                    updatedAt,
-                    task.flowId ?? null,
-                );
-            } else {
-                db.prepare(
-                    `INSERT INTO ${tables.tasks} (id, number, title, project_id, ${dirColumn}, status, closed_at, pinned_at, created_at, updated_at) ` +
-                        'VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
-                        `title=excluded.title, project_id=excluded.project_id, ` +
-                        `${dirColumn}=excluded.${dirColumn}, status=excluded.status, closed_at=excluded.closed_at, ` +
-                        'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at',
-                ).run(
-                    task.id,
-                    number,
-                    task.title,
-                    projectId,
-                    task.dir ?? null,
-                    task.status,
-                    task.closedAt ?? null,
-                    task.pinnedAt ?? null,
-                    createdAt,
-                    updatedAt,
-                );
+            // 列按「库里有没有」剪裁（老库搬家途中 flow_id / approval_mode 在 144 才加；
+            // u43 的 owner_bot_id / model_key / reasoning_effort / instructions 在 146 / 150 才加）
+            const columns: string[] = [
+                'id',
+                'number',
+                'title',
+                'project_id',
+                dirColumn,
+                'status',
+                'closed_at',
+                'pinned_at',
+                'created_at',
+                'updated_at',
+            ];
+            const values: Array<string | number | null> = [
+                task.id,
+                number,
+                task.title,
+                projectId,
+                task.dir ?? null,
+                task.status,
+                task.closedAt ?? null,
+                task.pinnedAt ?? null,
+                createdAt,
+                updatedAt,
+            ];
+            const optional: Array<[string, string | number | null]> = [
+                ['flow_id', task.flowId ?? null],
+                ['approval_mode', task.approvalMode ?? null],
+                ['owner_bot_id', draft.ownerBotId ?? null],
+                ['model_key', draft.modelKey ?? null],
+                ['reasoning_effort', draft.reasoningEffort ?? null],
+                ['instructions', draft.instructions ?? null],
+            ];
+            for (const [column, value] of optional) {
+                if (!hasColumn(tables.tasks, column)) continue;
+                columns.push(column);
+                values.push(value);
             }
+            const updates = columns.filter((column) => column !== 'id').map((column) => `${column}=excluded.${column}`);
+            db.prepare(
+                `INSERT INTO ${tables.tasks} (${columns.join(', ')}) ` +
+                    `VALUES (${columns.map(() => '?').join(',')}) ON CONFLICT(id) DO UPDATE SET ${updates.join(', ')}`,
+            ).run(...values);
         });
         return record;
     };
