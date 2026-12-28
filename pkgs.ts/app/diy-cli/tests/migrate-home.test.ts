@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { AutoHomeMigrateResult, HomeMigrationState, HomeMigrateResult } from '@diy-agent/diy-runtime';
+import type { AutoSettleResult, HomeMigrationState, HomeMigrateResult } from '@diy-agent/diy-runtime';
 import { instanceHandlers } from '../src/instance';
 import { settleHomeMigration } from '../src/web';
 
@@ -40,6 +40,7 @@ function handlersWith(opts: {
     let migrated = 0;
     const hs = instanceHandlers({
         dir: opts.registry ?? join(tmp(), 'apps'), // 空注册表：一个进程都不停
+        discover: async () => [], // 实时发现注入空实现：不扫真端口
         classifyHomeMigration: async () => opts.state,
         migrateHome: async () => {
             migrated += 1;
@@ -120,91 +121,55 @@ describe('diy migrate-home', () => {
     });
 });
 
-// `diy web` 启动前对迁移结果的收场（settleHomeMigration）：
-// 2026-12-24 实测的事故——旧家 ~/.diy2 还有活实例时，web 照拿 ~/.diy 起，会在那儿建一份空库
-// （还把迁移判成 conflict）；所以 legacy-live 时：--restart 停旧实例再迁，否则直接报错。
+// `diy web` 启动前对迁移结果的收场（settleHomeMigration）：u57 起委托 autoSettleHomeMigration
+// （实时发现旧实例 + 自动停 + 自动迁移）；重试用尽才报错（带 code `home-migrate/failed`）。
 describe('settleHomeMigration', () => {
-    const blockedLive: AutoHomeMigrateResult = {
-        kind: 'blocked',
-        blocked: { reason: 'legacy-live', pids: [34527] },
-        notes: ['旧数据根 /fake/.diy2 上还有在跑的实例（pid 34527）'],
-    };
-    const migrated: AutoHomeMigrateResult = { kind: 'migrated', notes: ['已迁'] };
+    const migrated: AutoSettleResult = { kind: 'migrated', notes: ['已迁'] };
 
-    function deps(sequence: AutoHomeMigrateResult[]): {
+    function deps(sequence: AutoSettleResult[]): {
         calls: string[];
-        autoMigrate: () => Promise<AutoHomeMigrateResult>;
-        stop: (pid: number) => Promise<boolean>;
+        autoSettle: (opts: { home: string }) => Promise<AutoSettleResult>;
     } {
         const calls: string[] = [];
         return {
             calls,
-            autoMigrate: async () => {
-                calls.push('auto');
-                return sequence.length > 0 ? (sequence.shift() as AutoHomeMigrateResult) : migrated;
-            },
-            stop: async (pid: number) => {
-                calls.push(`stop:${String(pid)}`);
-                return true;
+            autoSettle: async (opts) => {
+                calls.push(`auto:${opts.home}`);
+                return sequence.length > 0 ? (sequence.shift() as AutoSettleResult) : migrated;
             },
         };
     }
 
-    it('none / migrated → 直接返回（不停实例）', async () => {
+    it('none / migrated → 直接返回', async () => {
         const d1 = deps([{ kind: 'none', notes: [] }]);
-        await expect(
-            settleHomeMigration({ home: TARGET }, { autoMigrate: d1.autoMigrate, stop: d1.stop }),
-        ).resolves.toEqual({
+        await expect(settleHomeMigration({ home: TARGET }, { autoSettle: d1.autoSettle })).resolves.toEqual({
             kind: 'none',
             notes: [],
         });
-        expect(d1.calls).toEqual(['auto']);
+        expect(d1.calls).toEqual([`auto:${TARGET}`]);
 
         const d2 = deps([migrated]);
-        await expect(
-            settleHomeMigration({ home: TARGET }, { autoMigrate: d2.autoMigrate, stop: d2.stop }),
-        ).resolves.toEqual({
+        await expect(settleHomeMigration({ home: TARGET }, { autoSettle: d2.autoSettle })).resolves.toEqual({
             kind: 'migrated',
             notes: ['已迁'],
         });
-        expect(d2.calls).toEqual(['auto']);
+        expect(d2.calls).toEqual([`auto:${TARGET}`]);
     });
 
-    it('legacy-live 且没给 --restart → 报错（不硬起，不杀）', async () => {
-        const d = deps([blockedLive]);
-        await expect(
-            settleHomeMigration({ home: TARGET }, { autoMigrate: d.autoMigrate, stop: d.stop }),
-        ).rejects.toThrow(/--restart/);
-        expect(d.calls).toEqual(['auto']);
-    });
-
-    it('legacy-live + --restart → 先停旧实例再迁（停完再调一次自动迁）', async () => {
-        const d = deps([blockedLive, migrated]);
-        const out = await settleHomeMigration(
-            { home: TARGET, restart: true },
-            { autoMigrate: d.autoMigrate, stop: d.stop },
-        );
-        expect(d.calls).toEqual(['auto', 'stop:34527', 'auto']);
-        expect(out).toEqual({ kind: 'migrated', notes: ['已迁'] });
-    });
-
-    it('--restart 停完还是 blocked（停不掉）→ 报错', async () => {
-        const d = deps([blockedLive, blockedLive]);
-        await expect(
-            settleHomeMigration({ home: TARGET, restart: true }, { autoMigrate: d.autoMigrate, stop: d.stop }),
-        ).rejects.toThrow(/还有在跑的实例/);
-    });
-
-    it('conflict → 报错（不猜、不停实例）', async () => {
-        const conflict: AutoHomeMigrateResult = {
-            kind: 'blocked',
-            blocked: { reason: 'conflict' },
-            notes: ['两边都有 diy.db'],
+    it('自动迁移失败 → 报错（带 code home-migrate/failed 与旧实例 pid）', async () => {
+        const failed: AutoSettleResult = {
+            kind: 'failed',
+            notes: ['停止旧实例 pid 34527（实时探测）'],
+            error: '旧实例没能停下来（pid 34527）',
+            code: 'home-migrate/stop-failed',
+            livePids: [34527],
         };
-        const d = deps([conflict]);
-        await expect(
-            settleHomeMigration({ home: TARGET, restart: true }, { autoMigrate: d.autoMigrate, stop: d.stop }),
-        ).rejects.toThrow(/两边都有 diy\.db/);
-        expect(d.calls).toEqual(['auto']);
+        const d = deps([failed]);
+        await expect(settleHomeMigration({ home: TARGET }, { autoSettle: d.autoSettle })).rejects.toThrow(
+            /数据根迁移失败.*34527/,
+        );
+        await expect(settleHomeMigration({ home: TARGET }, { autoSettle: deps([failed]).autoSettle })).rejects.toMatchObject(
+            { cause: { code: 'home-migrate/failed' } },
+        );
     });
 });

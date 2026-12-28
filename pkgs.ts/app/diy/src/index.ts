@@ -1,7 +1,7 @@
 // pkgs.ts/app/diy/src/index.ts —— Electron 主进程入口（薄壳；包名 @diy-agent/diy）。
 //
 // 通用壳装配（userData 顺序 / 单实例锁 / 窗口默认 / 退出收尾）在 @diy-agent/app-shell；
-// 这里只放 diy 专属的 adapter：配置裁决 / 迁移门 / 拉起或复用 diy server 子进程。
+// 这里只放 diy 专属的 adapter：配置裁决 / 数据根自动迁移 / 拉起或复用 diy server 子进程。
 
 import { app, BrowserWindow } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -18,7 +18,11 @@ import {
     type ServerHandle,
 } from '@diy-agent/app-shell';
 import {
+    autoSettleHomeMigration,
     clearStartupError,
+    fetchInfo,
+    findHomeInstances,
+    isPidAlive,
     needsHomeMigrationSync,
     parseEntryOptions,
     probeMine,
@@ -26,6 +30,7 @@ import {
     readStartupError,
     resolveConfig,
     serverOptions,
+    stopPidTree,
     toOverrides,
     type ConfigOverrides,
 } from '@diy-agent/diy-runtime';
@@ -37,7 +42,7 @@ import {
     type ResolvedContent,
 } from './content-update';
 import { installContentUpdater } from './content-updater';
-import { runMigrationGate } from './migrate';
+import { showRecoveryWindow } from './recovery';
 import { diyDirOf, serverArgvOf, serverEntryOf, serverEnvOf, SHELL_USAGE, webDirOf } from './shell';
 import { installUpdater } from './updater';
 
@@ -82,6 +87,10 @@ let currentContent: ResolvedContent | null = null;
 let mainWin: BrowserWindow | null = null;
 /** 当前自己起的 server 句柄（内容更新重启时先停旧的，停完换新的） */
 let latestHandle: ServerHandle | null = null;
+/** 本次启动是否已经进过 server.start（之后的 probe 是轮询热路径，不再做端口扫描） */
+let serverStarting = false;
+/** 启动副作用（ updater / content-updater ）只装一次（恢复窗重试会再跑 preReady） */
+let sideEffectsInstalled = false;
 
 /** 收掉自己起的 server 子进程（SIGTERM → STOP_BUDGET_MS 后 SIGKILL） */
 function stopChild(
@@ -108,8 +117,9 @@ function stopChild(
 
 // Chromium 的 GPU / network 子进程在模块求值后很快按默认 userData 起 —— 必须在任何 await 之前设好。
 // 与 diy 的数据根 ../electron_user_data 分开（Cookies/profile 落数据根下）。
-// 这次启动要进迁移页时（旧 ~/.diy2 要搬回来 / ~/.diy 是旧数据）先把 userData 放临时目录：
+// 这次启动要改名 `~/.diy`（旧 ~/.diy2 要搬回来 / ~/.diy 是旧数据）时先把 userData 放临时目录：
 // 不然 Chromium 正占着 `~/.diy/electron_user_data`，Windows 上会把「`~/.diy` → `~/.diy1.backup`」的改名挡住。
+// （conflict 不改 target，needsHomeMigrationSync 返回 false，单实例锁继续有效。）
 const earlyHome = earlyHomeOf(shellArgv(), prodHomeDir());
 const earlyMigrating = needsHomeMigrationSync({ home: earlyHome });
 setAppUserDataEarly(earlyMigrating ? join(tmpdir(), 'diy-migrate-user-data') : join(earlyHome, 'electron_user_data'));
@@ -122,6 +132,7 @@ void launchAppShell({
     webPreferences: { preload: join(import.meta.dirname, 'preload.cjs') },
 
     preReady: async ({ home }) => {
+        serverStarting = false;
         const parsed = parseEntryOptions(serverOptions, shellArgv(), SHELL_USAGE);
         if (parsed.exit !== null) {
             if (parsed.exit !== 0) app.exit(parsed.exit);
@@ -132,38 +143,62 @@ void launchAppShell({
         // 数据根 / 端口 / 端口记录：走 diy 自己的配置裁决（与 `diy web` 同一份真源）
         config = await resolveConfig({ moduleDir: import.meta.dirname, mode: 'production', overrides });
 
-        // 数据根改名迁移（旧 `~/.diy2` → `~/.diy`）：需要迁移时**打开迁移页**（不弹框退出）——
-        // 停旧实例 / 备份旧 ~/.diy→~/.diy1.backup / 搬数据 都是页面里的步骤，用户点一下开始，
-        // 完成后应用重启直接进主界面。用户关窗不迁 → 'cancel'（应用退出，不动任何数据）。
-        const gate = await runMigrationGate({
-            home,
-            preload: join(import.meta.dirname, 'preload.cjs'),
-            log,
-        });
-        if (gate === 'cancel') return 'cancel';
+        // 数据根改名迁移（旧 `~/.diy2` → `~/.diy`）：**自动做、不开页、不等点击**（u57）。
+        // 实时端口探测旧实例 → 杀进程树 → 备份旧 ~/.diy → 搬数据；失败自动重试（已用尽才抛给恢复窗）。
+        // conflict（两家都有 diy.db）不阻断：保留现有 ~/.diy，旧家整份改名备份。
+        const settled = await autoSettleHomeMigration({ home });
+        for (const note of settled.notes) log(`数据根迁移：${note}`);
+        if (settled.kind === 'failed') {
+            const pids = settled.livePids !== undefined && settled.livePids.length > 0
+                ? `（旧实例 pid ${settled.livePids.join(', ')}）`
+                : '';
+            throw new Error(`数据根迁移失败：${settled.error ?? '未知错误'}${pids}`);
+        }
 
         // 内容版本：数据根 `<home>/runtime` 里装过的新版本优先；没有则用壳内嵌快照。
         currentContent = await resolveContent(home, resolveDiyDir());
         log(`内容版本 ${currentContent.version}（${currentContent.source}）${currentContent.dir}`);
 
-        // 自动更新（壳 = electron-updater 整包）：IPC / 定时检查 / 等轮末空闲置。
-        // 开发态（app.isPackaged=false）phase 恒为 unsupported，不检查。
-        installUpdater({ getPort: () => activePort, log });
+        if (!sideEffectsInstalled) {
+            sideEffectsInstalled = true;
+            // 自动更新（壳 = electron-updater 整包）：IPC / 定时检查 / 等轮末空闲置。
+            // 开发态（app.isPackaged=false）phase 恒为 unsupported，不检查。
+            installUpdater({ getPort: () => activePort, log });
 
-        // 内容更新（npm 拉 @diy-agent/app-diy 新版本）：装好 → 停 server → 新入口起 → reload 窗口。
-        installContentUpdater({
-            home,
-            bundledDir: resolveDiyDir(),
-            getContent: () => currentContent!,
-            apply: applyContentUpdate,
-            log,
+            // 内容更新（npm 拉 @diy-agent/app-diy 新版本）：装好 → 停 server → 新入口起 → reload 窗口。
+            installContentUpdater({
+                home,
+                bundledDir: resolveDiyDir(),
+                getContent: () => currentContent!,
+                apply: applyContentUpdate,
+                log,
+            });
+        }
+    },
+
+    // 启动失败的可恢复入口（u59）：不再弹框退出，开恢复窗给动作（重试 / 结束占用进程 /
+    // 换端口重试 / 打开数据根 / 打开日志 / 复制诊断）；关窗 = 退出。
+    onStartupError: async (info) => {
+        log(`启动失败（第 ${String(info.attempt)} 次）：${info.message}`);
+        return showRecoveryWindow({
+            title: 'diy · 启动失败',
+            message: info.message,
+            home: config?.home ?? earlyHome,
+            logDir: join(config?.home ?? earlyHome, 'log'),
+            preload: join(import.meta.dirname, 'preload.cjs'),
+            onSwitchPort: () => {
+                overrides = { ...overrides, port: 0 };
+            },
+            killBusy: killBusyInstances,
         });
     },
 
     server: {
         probe: async () => {
             if (config === null) return null;
-            const mine = await probeMine(config);
+            // 启动前探一次（带端口扫描兜底：app.port 记录缺失/过时也能发现同 home 活实例 → 复用）；
+            // start 之后的轮询只探记录 / 配置端口（热路径不扫 1000 个端口）。
+            const mine = await probeMine(config, { scan: !serverStarting });
             if (mine === null) return null;
             activePort = mine.port;
             return { url: `http://127.0.0.1:${String(mine.port)}`, port: mine.port };
@@ -171,6 +206,7 @@ void launchAppShell({
 
         async start({ win }) {
             mainWin = win;
+            serverStarting = true;
             const handle = await startServer();
             latestHandle = handle;
             // 返回一个稳定句柄：内容更新重启后，退出收尾 / isAlive 都看最新的那个子进程
@@ -187,6 +223,35 @@ void launchAppShell({
         },
     },
 });
+
+/** 恢复窗的「结束占用进程」：实时端口探测（/api/info 自报）+ 杀进程树 + 复核 */
+async function killBusyInstances(): Promise<string> {
+    const home = config?.home ?? earlyHome;
+    const found = await findHomeInstances([home], { scan: true });
+    // 配置端口上如果有别的数据根的 diy 实例也列出来（它正是占着端口的那个）
+    if (config !== null && config.port > 0) {
+        try {
+            const info = await fetchInfo(config.port, 1000);
+            if (!found.some((item) => item.pid === info.pid)) found.push(info);
+        } catch {
+            /* 端口上没人 / 不是 diy */
+        }
+    }
+    const targets = found.filter((item) => item.pid !== process.pid);
+    if (targets.length === 0) return '没有发现还在运行的 diy 实例（实时端口探测未命中）';
+    const notes: string[] = [];
+    for (const inst of targets) {
+        const before = isPidAlive(inst.pid);
+        await stopPidTree(inst.pid);
+        const alive = isPidAlive(inst.pid);
+        notes.push(
+            `pid ${String(inst.pid)} port ${String(inst.port ?? '?')} home ${inst.home} → ` +
+                (alive ? '仍在运行（可能权限不足 / 受保护进程）' : before ? '已结束' : '已不在'),
+        );
+    }
+    log(`恢复窗结束占用进程：${notes.join('；')}`);
+    return notes.join('\n');
+}
 
 /** 用 `currentContent` 的内容目录起 server 子进程，等它就绪后返回句柄 */
 async function startServer(): Promise<ServerHandle> {
@@ -235,7 +300,7 @@ async function startServer(): Promise<ServerHandle> {
     });
 
     const mine = await waitForInstance({
-        probe: () => probeMine(config!),
+        probe: () => probeMine(config!, { scan: false }),
         timeoutMs: READY_TIMEOUT_MS,
         pollMs: READY_POLL_MS,
         isAlive: () => childState.exited === null,

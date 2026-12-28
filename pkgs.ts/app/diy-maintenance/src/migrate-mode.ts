@@ -254,6 +254,14 @@ export async function createMigrateModeApp(opts: {
     probe: MigrationProbe;
     /** 测试注入：临时 bot 的模型实例（缺省走 model-runtime 按数据根的模型配置） */
     botModel?: LanguageModel;
+    /** 构建后立即自动开始迁移（缺省 true：**不点按钮**，u58） */
+    autoStart?: boolean;
+    /** 迁移子进程失败后自动重试次数（缺省 2；不含首次） */
+    autoRetries?: number;
+    /** 自动重试退避基数（毫秒，缺省 600；测试注入） */
+    retryDelayMs?: number;
+    /** 测试注入：替代 spawnWorker（避免真起子进程） */
+    spawn?: (dbPath: string) => ChildProcess;
 }): Promise<{
     handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
     close: () => void;
@@ -264,6 +272,18 @@ export async function createMigrateModeApp(opts: {
     let running = false;
     /** 子进程已经跑完（exit 0）：库是迁好的，只是真 app 还在装配 */
     let finished = false;
+    /** 已关闭（换真 app 后旧 migrator 的收尾）：不再自动重试 / 广播 */
+    let closed = false;
+    /** 已尝试次数（首次 = 1）与上限（首次 + autoRetries） */
+    let attempt = 0;
+    const autoRetries = Math.max(0, opts.autoRetries ?? 2);
+    const maxAttempts = 1 + autoRetries;
+    const retryDelayMs = opts.retryDelayMs ?? 600;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    /** 最近一次尝试的事件（SSE 后连的客户端先补发，热刷新 / 重开不丢进度） */
+    const history: unknown[] = [];
+    const HISTORY_MAX = 400;
+    const frameOf = (payload: unknown): string => `data: ${JSON.stringify(payload)}\n\n`;
     /** 真 app 已装配完成（`onDone` 之后）—— 此后 `/api/migrate/state` 由真 app 回答 */
     let swapped = false;
     /**
@@ -281,6 +301,9 @@ export async function createMigrateModeApp(opts: {
      * 跑的时候计划本来就在变（进度走 SSE），页面要的数据是「开始前的计划 + 进度事件」。
      */
     const snapshot: Record<string, unknown> = cheapStateOf(opts.probe);
+    snapshot['autoStart'] = opts.autoStart !== false;
+    snapshot['attempt'] = 0;
+    snapshot['maxAttempts'] = maxAttempts;
 
     /** 计划详情缓存：null = 还没算过 */
     let planCache: MigrationPlanItem[] | null = null;
@@ -328,7 +351,10 @@ export async function createMigrateModeApp(opts: {
     };
 
     const broadcast = (payload: unknown): void => {
-        const frame = `data: ${JSON.stringify(payload)}\n\n`;
+        if (closed) return;
+        history.push(payload);
+        if (history.length > HISTORY_MAX) history.splice(0, history.length - HISTORY_MAX);
+        const frame = frameOf(payload);
         for (const client of clients) {
             try {
                 client.write(frame);
@@ -338,17 +364,37 @@ export async function createMigrateModeApp(opts: {
         }
     };
 
-    const start = (): void => {
-        if (running) {
-            broadcast({ kind: 'error', message: '已经在跑了（一次只能跑一个）' });
-            return;
-        }
+    /** 失败后的自动重试（有限次）；返回是否已安排 */
+    const scheduleRetry = (reason: string): boolean => {
+        if (closed || attempt >= maxAttempts) return false;
+        const delay = retryDelayMs * attempt;
+        broadcast({
+            kind: 'retrying',
+            attempt,
+            maxAttempts,
+            delayMs: delay,
+            reason,
+        });
+        retryTimer = setTimeout(() => {
+            retryTimer = undefined;
+            start();
+        }, delay);
+        return true;
+    };
+
+    /** 开始（或重试）一次迁移；已在跑 / 已成功 / 已关闭时返回 false（幂等） */
+    const start = (): boolean => {
+        if (closed || running || finished) return false;
         running = true;
+        attempt += 1;
+        snapshot['attempt'] = attempt;
         // 一旦开始执行，计划详情就定形了（子进程要写库，只读连接不能再摸它）
         snapshot.planPending = false;
-        broadcast({ kind: 'started', at: Date.now() });
-        // 子进程怎么起看形态（源码 / 产物），逻辑见 spawnWorker
-        const child = spawnWorker(dbPath);
+        // 每次尝试的进度从零开始（重试时不要回放上一次的错误/旧步骤）
+        history.length = 0;
+        broadcast({ kind: 'started', at: Date.now(), attempt, maxAttempts });
+        // 子进程怎么起看形态（源码 / 产物），逻辑见 spawnWorker（可被测试注入）
+        const child = (opts.spawn ?? spawnWorker)(dbPath);
 
         let buffered = '';
         child.stdout?.setEncoding('utf8');
@@ -372,35 +418,44 @@ export async function createMigrateModeApp(opts: {
         });
         child.stderr?.setEncoding('utf8');
         child.stderr?.on('data', (chunk: string) => broadcast({ kind: 'stderr', text: chunk }));
-        // spawn 失败不能把进程打死 —— 那正是人盯着页面的时候，要变成页面上的一行红字
+        // spawn 失败不能把进程打死 —— 那正是人盯着页面的时候，要变成页面上的一行红字（并自动重试）
+        let errorHandled = false;
         child.on('error', (error: Error) => {
+            if (closed || errorHandled) return;
+            errorHandled = true;
             running = false;
             broadcast({ kind: 'error', message: `起不了迁移进程：${error.message}` });
+            scheduleRetry(`起不了迁移进程：${error.message}`);
         });
         child.on('close', (code) => {
+            if (closed || errorHandled) return;
             running = false;
-            finished = code === 0;
-            // 迁完那一下重读一次版本表（毫秒级）—— 之后所有轮询都读它，不再开库
-            if (finished) finalSnapshot = { ...cheapStateOf(probeMigration(dbPath)), switching: true };
-            broadcast({ kind: 'closed', code });
-            if (code === 0) {
-                // 迁完了：入口去装配真 app（大库要几秒），然后把这一页的客户端都叫去刷新。
-                // 这段时间 `/api/migrate/state` 仍由这里回答 —— 所以必须明确报 `switching`，
-                // 否则页面会在「已经迁完」和「还没换好」之间反复刷新（2026-11-29 实测）。
-                void opts
-                    .onDone()
-                    .then(() => {
-                        swapped = true;
-                        broadcast({ kind: 'ready', url: '/' });
-                    })
-                    .catch((error: unknown) => {
-                        broadcast({
-                            kind: 'error',
-                            message: `迁移已完成，但装配主界面失败：${error instanceof Error ? error.message : String(error)}`,
-                        });
-                    });
+            if (code !== 0) {
+                broadcast({ kind: 'closed', code });
+                scheduleRetry(`迁移进程退出码 ${String(code)}`);
+                return;
             }
+            finished = true;
+            // 迁完那一下重读一次版本表（毫秒级）—— 之后所有轮询都读它，不再开库
+            finalSnapshot = { ...cheapStateOf(probeMigration(dbPath)), switching: true, attempt, maxAttempts };
+            broadcast({ kind: 'closed', code });
+            // 迁完了：入口去装配真 app（大库要几秒），然后把这一页的客户端都叫去刷新。
+            // 这段时间 `/api/migrate/state` 仍由这里回答 —— 所以必须明确报 `switching`，
+            // 否则页面会在「已经迁完」和「还没换好」之间反复刷新（2026-11-29 实测）。
+            void opts
+                .onDone()
+                .then(() => {
+                    swapped = true;
+                    broadcast({ kind: 'ready', url: '/' });
+                })
+                .catch((error: unknown) => {
+                    broadcast({
+                        kind: 'error',
+                        message: `迁移已完成，但装配主界面失败：${error instanceof Error ? error.message : String(error)}`,
+                    });
+                });
         });
+        return true;
     };
 
     // ── 临时内存 bot（2026-12-14 用户澄清的「迁移阶段的 Bot 组件」）────────────
@@ -641,13 +696,16 @@ export async function createMigrateModeApp(opts: {
                     connection: 'keep-alive',
                 });
                 res.write(': connected\n\n');
+                // 先补发本次尝试已发生的事件（页面刷新 / 后连上也能看到进度）
+                for (const payload of history) res.write(frameOf(payload));
                 clients.add(res);
                 req.on('close', () => clients.delete(res));
                 return;
             }
             if (url.pathname === '/api/migrate/start' && req.method === 'POST') {
-                start();
-                json(res, 202, { ok: true });
+                // 幂等：已在跑 / 已成功 → 不报错（UI 连上流就会 POST，不要因此看到红字）
+                const started = start();
+                json(res, 202, { ok: true, started, running });
                 return;
             }
             // ── 页面桥（服务端 ↔ 迁移屏浏览器）：长轮询领命令 / 回传结果 ────
@@ -756,9 +814,19 @@ export async function createMigrateModeApp(opts: {
         }
     };
 
+    // 自动开始（u58）：有待迁移项就直接起迁移子进程，不等用户点「开始迁移」
+    if (opts.autoStart !== false && opts.probe.missing.length > 0) {
+        start();
+    }
+
     return {
         handle,
         close: (): void => {
+            closed = true;
+            if (retryTimer !== undefined) {
+                clearTimeout(retryTimer);
+                retryTimer = undefined;
+            }
             for (const client of clients) {
                 try {
                     client.end();

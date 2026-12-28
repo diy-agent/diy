@@ -20,9 +20,12 @@ import { app, BrowserWindow, dialog, shell as electronShell, type WebPreferences
 
 import {
     cdpConfigFromEnv,
+    runWithStartupRecovery,
     waitForDevToolsPort,
     waitForInstance,
     windowDefaultsFor,
+    type StartupErrorInfo,
+    type StartupErrorDecision,
     type WindowDefaults,
 } from './shell.js';
 import { retainWindow, showWhenReady } from './window.js';
@@ -75,8 +78,13 @@ export interface AppShellOptions<S extends ServerHandle = ServerHandle> {
     createWindow?: (parts: { options: WindowDefaults; home: string }) => BrowserWindow;
     /** 窗口加载地址；缺省 server.url */
     loadUrl?: (info: { server: S; home: string }) => string;
-    /** start 之前的 app 侧前置（配置裁决 / 迁移门）；返回 'cancel' = 已自行退出 */
+    /** start 之前的 app 侧前置（配置裁决 / 数据根自动迁移）；返回 'cancel' = 已自行退出 */
     preReady?: (info: { home: string; argv: string[] }) => Promise<void | 'cancel'>;
+    /**
+     * 启动失败时的恢复入口（u59）：返回 'retry' = 清理后重跑 preReady → 启动；'quit' = 退出。
+     * 不给 = 旧行为（showErrorBox + exit 1）。
+     */
+    onStartupError?: (info: StartupErrorInfo) => Promise<StartupErrorDecision> | StartupErrorDecision;
     /** loadURL **之前**（窗口与 server 就绪后）：主机注入 / 证书监听 / 站点桥接线 */
     onBeforeLoad?: (info: { win: BrowserWindow; server: S; home: string; cdpPort?: number }) => void | Promise<void>;
     /** loadURL **之后**的就绪回调（可省） */
@@ -134,6 +142,8 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
     const argv = process.argv;
     let owned: S | null = null;
     let stopping = false;
+    let attemptWindows: BrowserWindow[] = [];
+    let cancelled = false;
 
     const stopOwned = async (): Promise<void> => {
         const handle = owned;
@@ -143,6 +153,17 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
             await withTimeout(Promise.resolve(handle.stop()), STOP_BUDGET_MS);
         } catch (error) {
             log(opts.name, `stop 失败：${error instanceof Error ? error.message : String(error)}`);
+        }
+    };
+
+    const cleanupAttempt = async (): Promise<void> => {
+        await stopOwned();
+        for (const win of attemptWindows.splice(0)) {
+            try {
+                if (!win.isDestroyed()) win.destroy();
+            } catch {
+                /* 已销毁 */
+            }
         }
     };
 
@@ -169,114 +190,137 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
             }
         });
 
-        if (opts.preReady !== undefined) {
-            const outcome = await opts.preReady({ home: opts.home, argv });
-            if (outcome === 'cancel') {
-                app.quit();
-                return;
-            }
-        }
-
-        // CDP switch 必须在 app ready 前 append
-        const cdp = cdpConfigFromEnv(process.env, opts.cdpPortEnv);
-        if (cdp.enabled) app.commandLine.appendSwitch('remote-debugging-port', cdp.flagPort);
-
-        await app.whenReady();
-
-        let cdpPort: number | undefined;
-        if (cdp.enabled) {
-            cdpPort = cdp.explicitPort ?? (await waitForDevToolsPort(app.getPath('userData'))) ?? undefined;
-        }
-
-        const defaults = windowDefaultsFor(opts.name, opts.window);
-
-        const wireWindow = (win: BrowserWindow): void => {
-            retainWindow(win);
-            win.on('page-title-updated', (event) => event.preventDefault());
-            showWhenReady(win);
-            win.webContents.setWindowOpenHandler(({ url }) => {
-                if (/^https?:/i.test(url)) void electronShell.openExternal(url);
-                return { action: 'deny' };
-            });
-        };
-
-        const makeWindow = (): BrowserWindow => {
-            const win = opts.createWindow
-                ? opts.createWindow({ options: defaults, home: opts.home })
-                : new BrowserWindow({
-                      ...defaults,
-                      title: defaults.title,
-                      show: false,
-                      webPreferences: { contextIsolation: true, nodeIntegration: false, ...opts.webPreferences },
-                  });
-            wireWindow(win);
-            return win;
-        };
-
-        const openWindow = async (win: BrowserWindow, server: S): Promise<void> => {
-            if (opts.onBeforeLoad !== undefined) {
-                await opts.onBeforeLoad({ win, server, home: opts.home, cdpPort });
-            }
-            const target = opts.loadUrl !== undefined ? opts.loadUrl({ server, home: opts.home }) : server.url;
-            await win.loadURL(target);
-            if (opts.onReady !== undefined) {
-                await opts.onReady({ win, server, home: opts.home, cdpPort });
-            }
-        };
-
-        // 窗口先于 server（第二 consumer 的宿主 / ctx 需要 win）
-        const firstWin = makeWindow();
-
-        if (opts.server.probe !== undefined) {
-            let existing: { url: string; port?: number } | null = null;
-            try {
-                existing = await opts.server.probe();
-            } catch {
-                existing = null; // 探活本身出错 → 当作没有现有实例，继续 start
-            }
-            if (existing !== null) {
-                loggingReuse();
-                const reused: ServerHandle = { url: existing.url, port: existing.port };
-                await openWindow(firstWin, reused as S);
-                installLifecycle(reused as S);
-                return;
-            }
-        }
-
-        const started = await opts.server.start({ win: firstWin, home: opts.home, argv });
-        owned = started;
-
-        if (opts.server.probe !== undefined) {
-            const probe = opts.server.probe;
-            const ready = await waitForInstance({
-                probe: async () => {
-                    try {
-                        return await probe();
-                    } catch {
-                        return null;
+        const result = await runWithStartupRecovery({
+            run: async () => {
+                attemptWindows = [];
+                if (opts.preReady !== undefined) {
+                    const outcome = await opts.preReady({ home: opts.home, argv });
+                    if (outcome === 'cancel') {
+                        cancelled = true;
+                        app.quit();
+                        return;
                     }
-                },
-                timeoutMs: READY_TIMEOUT_MS,
-                pollMs: READY_POLL_MS,
-                isAlive: started.isAlive,
-            });
-            if (ready === null) {
-                const why =
-                    started.isAlive !== undefined && !started.isAlive()
-                        ? 'server 进程提前退出'
-                        : `${String(READY_TIMEOUT_MS / 1000)}s 内没等到服务应答`;
-                throw new Error(why);
-            }
-        }
+                }
 
-        await openWindow(firstWin, started);
-        installLifecycle(started);
+                // CDP switch 必须在 app ready 前 append
+                const cdp = cdpConfigFromEnv(process.env, opts.cdpPortEnv);
+                if (cdp.enabled) app.commandLine.appendSwitch('remote-debugging-port', cdp.flagPort);
+
+                await app.whenReady();
+
+                let cdpPort: number | undefined;
+                if (cdp.enabled) {
+                    cdpPort = cdp.explicitPort ?? (await waitForDevToolsPort(app.getPath('userData'))) ?? undefined;
+                }
+
+                const defaults = windowDefaultsFor(opts.name, opts.window);
+
+                const wireWindow = (win: BrowserWindow): void => {
+                    retainWindow(win);
+                    win.on('page-title-updated', (event) => event.preventDefault());
+                    showWhenReady(win);
+                    win.webContents.setWindowOpenHandler(({ url }) => {
+                        if (/^https?:/i.test(url)) void electronShell.openExternal(url);
+                        return { action: 'deny' };
+                    });
+                };
+
+                const makeWindow = (): BrowserWindow => {
+                    const win = opts.createWindow
+                        ? opts.createWindow({ options: defaults, home: opts.home })
+                        : new BrowserWindow({
+                              ...defaults,
+                              title: defaults.title,
+                              show: false,
+                              webPreferences: { contextIsolation: true, nodeIntegration: false, ...opts.webPreferences },
+                          });
+                    attemptWindows.push(win);
+                    wireWindow(win);
+                    return win;
+                };
+
+                const openWindow = async (win: BrowserWindow, server: S): Promise<void> => {
+                    if (opts.onBeforeLoad !== undefined) {
+                        await opts.onBeforeLoad({ win, server, home: opts.home, cdpPort });
+                    }
+                    const target = opts.loadUrl !== undefined ? opts.loadUrl({ server, home: opts.home }) : server.url;
+                    await win.loadURL(target);
+                    if (opts.onReady !== undefined) {
+                        await opts.onReady({ win, server, home: opts.home, cdpPort });
+                    }
+                };
+
+                // 窗口先于 server（第二 consumer 的宿主 / ctx 需要 win）
+                const firstWin = makeWindow();
+
+                if (opts.server.probe !== undefined) {
+                    let existing: { url: string; port?: number } | null = null;
+                    try {
+                        existing = await opts.server.probe();
+                    } catch {
+                        existing = null; // 探活本身出错 → 当作没有现有实例，继续 start
+                    }
+                    if (existing !== null) {
+                        loggingReuse();
+                        const reused: ServerHandle = { url: existing.url, port: existing.port };
+                        await openWindow(firstWin, reused as S);
+                        installLifecycle(reused as S, makeWindow, openWindow);
+                        return;
+                    }
+                }
+
+                const started = await opts.server.start({ win: firstWin, home: opts.home, argv });
+                owned = started;
+
+                if (opts.server.probe !== undefined) {
+                    const probe = opts.server.probe;
+                    const ready = await waitForInstance({
+                        probe: async () => {
+                            try {
+                                return await probe();
+                            } catch {
+                                return null;
+                            }
+                        },
+                        timeoutMs: READY_TIMEOUT_MS,
+                        pollMs: READY_POLL_MS,
+                        isAlive: started.isAlive,
+                    });
+                    if (ready === null) {
+                        const why =
+                            started.isAlive !== undefined && !started.isAlive()
+                                ? 'server 进程提前退出'
+                                : `${String(READY_TIMEOUT_MS / 1000)}s 内没等到服务应答`;
+                        throw new Error(why);
+                    }
+                }
+
+                await openWindow(firstWin, started);
+                installLifecycle(started, makeWindow, openWindow);
+            },
+            cleanup: cleanupAttempt,
+            ...(opts.onStartupError === undefined ? {} : { onError: opts.onStartupError }),
+        });
+
+        if (cancelled) return;
+        if (!result.ok) {
+            const message = result.error?.message ?? '启动失败';
+            console.error(`[${opts.name}] 启动失败：${message}`);
+            if (opts.onStartupError === undefined && app.isReady()) {
+                dialog.showErrorBox(`${opts.name}：启动失败`, message);
+            }
+            app.exit(1);
+        }
 
         function loggingReuse(): void {
             log(opts.name, '复用已在跑的同数据根实例');
         }
 
-        function installLifecycle(server: S): void {
+        function installLifecycle(
+            server: S,
+            makeWindow: () => BrowserWindow,
+            openWindow: (win: BrowserWindow, server: S) => Promise<void>,
+        ): void {
             app.on('window-all-closed', () => {
                 // macOS Dock 语义（关窗后进程常驻）看能力位，不读平台名
                 if (opts.stayAliveOnClose === true && os.caps.keepRunningOnWindowClose) return;
@@ -306,7 +350,7 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error(`[${opts.name}] 启动失败：${message}`);
-        await stopOwned();
+        await cleanupAttempt();
         if (app.isReady()) dialog.showErrorBox(`${opts.name}：启动失败`, message);
         app.exit(1);
     }

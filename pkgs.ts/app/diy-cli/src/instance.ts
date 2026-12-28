@@ -28,7 +28,7 @@ import {
 } from '@diy-agent/diy-runtime';
 import { readAppRecords, registryDir, type InstanceRecord } from '@diy-agent/diy-runtime';
 import { probeMine } from '@diy-agent/diy-runtime';
-import { classifyHomeMigration, migrateHome } from '@diy-agent/diy-runtime';
+import { classifyHomeMigration, findHomeInstances, migrateHome, type DiscoverInstances } from '@diy-agent/diy-runtime';
 import { configShape, toOverrides, type ConfigOptions } from '@diy-agent/diy-runtime';
 import { webHandler, webProcedure } from './web';
 import { stopOne } from './stop';
@@ -134,6 +134,8 @@ export interface InstanceDeps {
     /** 数据根迁移的判据 / 执行（单测可换成假路径，不碰真实 ~/.diy2） */
     readonly classifyHomeMigration?: typeof classifyHomeMigration;
     readonly migrateHome?: typeof migrateHome;
+    /** 实时发现活实例（单测注入空实现，不扫真端口） */
+    readonly discover?: DiscoverInstances;
 }
 
 /** argv 选项 → 配置（instance 命令都在发布形态里跑，环境固定 production） */
@@ -167,6 +169,7 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
     const probeIt = deps?.probeMine ?? probeMine;
     const classifyMigrate = deps?.classifyHomeMigration ?? classifyHomeMigration;
     const runMigrate = deps?.migrateHome ?? migrateHome;
+    const discover = deps?.discover ?? findHomeInstances;
 
     return {
         instance: {
@@ -245,10 +248,11 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
                 if (input['dry-run'] === true) {
                     return { status: 'ready' as const, ...base, stopped: [], moved: [], backup: null };
                 }
-                // 先停本机实例（同 `stop --all` 口径）：迁移会把旧家搬走，不能让活进程还读写它
+                // 先停旧家 / 新家上的活实例（实时端口探测 + /api/info 自报 home，不依赖注册表记录）：
+                // 迁移会把旧家搬走，不能让活进程还读写它
                 const stopped: number[] = [];
-                for (const rec of await readAppRecords(dir, APP_ID)) {
-                    if (await stopOne(rec.pid)) stopped.push(rec.pid);
+                for (const inst of await discover([state.legacy, state.target])) {
+                    if (await stopOne(inst.pid)) stopped.push(inst.pid);
                 }
                 const result = await runMigrate();
                 return {

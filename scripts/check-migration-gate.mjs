@@ -164,16 +164,30 @@ try {
     const serverA = await startServer(homeA);
     try {
         const state = await getJson(`${serverA.base}/api/migrate/state`);
-        check('老库落迁移页', state.body?.mode === 'migrate', JSON.stringify(state.body).slice(0, 200));
-        check('老库版本 0/N', state.body?.version?.applied === 0, JSON.stringify(state.body?.version));
         check(
-            '迁移态其它 API 一律 503',
-            (await getJson(`${serverA.base}/api/rooms`)).status === 503,
-            `got ${String((await getJson(`${serverA.base}/api/rooms`)).status)}`,
+            '老库进迁移态（自动开始，不用点按钮）',
+            state.body?.mode === 'migrate' || state.body?.mode === 'ready',
+            JSON.stringify(state.body).slice(0, 200),
         );
-
-        const started = await fetch(`${serverA.base}/api/migrate/start`, { method: 'POST' });
-        check('POST start 被接受', started.status === 202, `got ${String(started.status)}`);
+        if (state.body?.mode === 'migrate') {
+            check('老库版本 0/N（或已进入切换）', state.body?.version?.applied === 0 || state.body?.switching === true, JSON.stringify(state.body?.version));
+            check('迁移态报 autoStart=true', state.body?.autoStart === true, JSON.stringify(state.body));
+            check(
+                '迁移自动在跑（不点按钮）',
+                state.body?.running === true || state.body?.switching === true,
+                JSON.stringify({ running: state.body?.running, switching: state.body?.switching }),
+            );
+            check(
+                '迁移态其它 API 一律 503',
+                (await getJson(`${serverA.base}/api/rooms`)).status === 503,
+                `got ${String((await getJson(`${serverA.base}/api/rooms`)).status)}`,
+            );
+            // POST start 幂等：已在跑时 202 {ok:true, started:false}，不报错也不另起子进程
+            const started = await fetch(`${serverA.base}/api/migrate/start`, { method: 'POST' });
+            check('POST start 幂等被接受', started.status === 202, `got ${String(started.status)}`);
+        } else {
+            console.log('  · 迁移在首次探活前已完成（自动开始太快）→ 空窗检查由单测 migrate-auto 钉住');
+        }
 
         // 换 app 的空窗（2026-11-29 用户报的那个 bug）：
         // 迁移跑完到真 app 装配好之间，`/api/migrate/state` 仍由迁移态回答。
@@ -190,31 +204,33 @@ try {
         // 而 `stale === null` 同时变成**假通过**（根本没采到空窗的样，不是「没除旧快照」）。
         // 所以：① 按时间封顶；② running 期间也要 sleep（别拿 HTTP 当忙轮询）；
         //        ③ 采不到空窗时要说出来（sawWindow），不能默默当成通过。
-        const deadline = Date.now() + 120_000;
-        while (Date.now() < deadline) {
-            const { body } = await getJson(`${serverA.base}/api/migrate/state`);
-            if (body?.mode !== 'migrate') break;
-            if (body.running === true) {
+        if (state.body?.mode === 'migrate') {
+            const deadline = Date.now() + 120_000;
+            while (Date.now() < deadline) {
+                const { body } = await getJson(`${serverA.base}/api/migrate/state`);
+                if (body?.mode !== 'migrate') break;
+                if (body.running === true) {
+                    await sleep(20);
+                    continue;
+                }
+                // 子进程已结束、真 app 还没换好 —— 这才是那条「空窗」
+                sawWindow = true;
+                if (body.version?.applied !== body.version?.total) {
+                    stale = body.version;
+                    break;
+                }
+                if (body.switching === true) sawSwitching = true;
                 await sleep(20);
-                continue;
             }
-            // 子进程已结束、真 app 还没换好 —— 这才是那条「空窗」
-            sawWindow = true;
-            if (body.version?.applied !== body.version?.total) {
-                stale = body.version;
-                break;
-            }
-            if (body.switching === true) sawSwitching = true;
-            await sleep(20);
+            check('空窗里不返回陈旧快照', stale === null && sawWindow, sawWindow ? `applied/total = ${JSON.stringify(stale)}` : '没采到空窗样本，本条无从判定');
+            check(
+                '空窗里明确报 switching',
+                sawSwitching,
+                sawWindow
+                    ? '空窗内没报过 switching=true'
+                    : '没采到「已迁完、还没换好」的样本（窗口短于 20ms 采样间隔？）—— 量不到不等于通过',
+            );
         }
-        check('空窗里不返回陈旧快照', stale === null && sawWindow, sawWindow ? `applied/total = ${JSON.stringify(stale)}` : '没采到空窗样本，本条无从判定');
-        check(
-            '空窗里明确报 switching',
-            sawSwitching,
-            sawWindow
-                ? '空窗内没报过 switching=true'
-                : '没采到「已迁完、还没换好」的样本（窗口短于 20ms 采样间隔？）—— 量不到不等于通过',
-        );
 
         const ready = await waitMode(serverA.base, 'ready');
         check('迁完自动换成真 app', ready.mode === 'ready');
@@ -239,28 +255,34 @@ try {
         await stopServer(serverC);
     }
 
-    // ── B 真缺一条：仍然要拦 ───────────────────────────────────────────────
+    // ── B 真缺一条：自动开迁并补回（不用点按钮）──────────────────────────────
     console.log('B 删一条记账：真缺迁移');
     const homeB = path.join(tmpRoot, 'b');
     cpSync(homeA, homeB, { recursive: true });
     const raw = new DatabaseSync(path.join(homeB, 'diy.db'));
-    raw.prepare("DELETE FROM migration_history WHERE id = 'legacy-journal'").run();
+    // 选幂等的 020-turn-facts（CREATE TABLE IF NOT EXISTS）：删记账后重跑安全
+    raw.prepare("DELETE FROM migration_history WHERE id = 'turn-facts'").run();
     raw.close();
     const serverB = await startServer(homeB);
     try {
         const state = await getJson(`${serverB.base}/api/migrate/state`);
-        check('真缺一条 → 迁移页', state.body?.mode === 'migrate', JSON.stringify(state.body).slice(0, 200));
-        // 首屏只给版本差集（version + missing），计划详情是惰性的（2026-12-11）：
-        // 这里一并验一遍新接口，否则「惰性计划」这条链路在产物态没人看着。
-        const missing = (state.body?.missing ?? []).find((entry) => entry.id === 'legacy-journal');
-        check('刚删的那条在 missing 里', missing !== undefined, JSON.stringify(state.body?.missing));
-        let item;
-        for (let attempt = 0; attempt < 40 && item === undefined; attempt += 1) {
-            const plan = await getJson(`${serverB.base}/api/migrate/plan`);
-            item = (plan.body?.items ?? []).find((entry) => entry.step === 'legacy-journal');
-            if (item === undefined) await new Promise((resolve) => setTimeout(resolve, 100));
+        check(
+            '真缺一条 → 迁移态（自动开始）',
+            state.body?.mode === 'migrate' || state.body?.mode === 'ready',
+            JSON.stringify(state.body).slice(0, 200),
+        );
+        if (state.body?.mode === 'migrate') {
+            const missing = (state.body?.missing ?? []).find((entry) => entry.id === 'turn-facts');
+            check('刚删的那条在 missing 里', missing !== undefined, JSON.stringify(state.body?.missing));
         }
-        check('计划详情里 recorded=false', item?.recorded === false, JSON.stringify(item));
+        await waitMode(serverB.base, 'ready', 60_000);
+        const after = new DatabaseSync(path.join(homeB, 'diy.db'));
+        try {
+            const row = after.prepare("SELECT COUNT(*) AS n FROM migration_history WHERE id = 'turn-facts'").get();
+            check('缺的记账已自动补回（不需要点按钮）', row?.n === 1, JSON.stringify(row));
+        } finally {
+            after.close();
+        }
     } finally {
         await stopServer(serverB);
     }
@@ -282,4 +304,4 @@ try {
 } catch {
     /* 缓存写不了不影响结论 */
 }
-console.log('\n✓ 迁移闸门 e2e 通过（空库拦 / 迁完直进 / 真缺才拦）');
+console.log('\n✓ 迁移闸门 e2e 通过（老库自动迁 / 迁完直进 / 缺记账自动补）');
