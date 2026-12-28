@@ -102,7 +102,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 ## publish — npm（`@diy-agent` scope）
 
 - 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用；别在文档里抄包名）（应用不在这个清单里，见下面 app publish）。
-- **改版本 = Changesets**（2026-12-24 批 7，见下面「Changesets」节）：PR 里带 `.changeset/*.md`；合并后本地 `./sha.sh release version`（= `changeset version` + lock 版本对齐）出 Version Packages PR；合入后 `./sha.sh publish` 发布。
+- **改版本 = Changesets**（2026-12-24 批 7，见下面「Changesets」节）：合并后本地 `./sha.sh release version`（= `changeset version` + lock 版本对齐）出 Version Packages PR；changeset md 由 **`./sha.sh release changeset` 按 git 提交自动生成**（`feat`→minor、`fix/refactor/perf/style/revert`→patch、`!`/`BREAKING CHANGE`→major、`docs/chore/test/ci/build` 不发版；改了哪个包的源码就归到哪个包）；合入后 `./sha.sh publish` 发布。
 - 辅助：`./sha.sh release status`（本地 vs registry）/ `./sha.sh release sync-lock`（把 package.json 版本同步进两个 lock + sync 印记）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（**应急用**的手工改版本，日常用 changesets）——见 `scripts/release.mjs`。
 - **dev 测试包（手动，按需给其他机器测）**：`./sha.sh release dev [--only a,b] [--all] [--stamp <UTC YYYYMMDDHHmm>] [--dry-run] [--skip-build]`
   · 只在需要别的机器测试时手动跑，**不随 merge main 自动发**；
@@ -120,7 +120,13 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 - 配置：`.changeset/config.json`（`privatePackages.version:true` —— 仓内包都带 `private:true` 护栏；`privatePackages.tag:false`；`updateInternalDependencies:patch`；`access:public`；`commit:false`）。
   纳入 = `scripts/publish-targets.mjs` 的 44 个库 + `PUBLISH_APPS` 的两个 app；不发布的 workspace（diy-runtime/storage/maintenance/observability/cli、facts、work-contracts、agui-compat、agent-demo）写在 `ignore`。
-- **PR 写 changeset**：改了要发布的包 → PR 里带一个 `.changeset/<名字>.md`（`npx changeset` 交互生成，或手写 frontmatter `"@diy-agent/rpc": patch` + 一句话）；`npx changeset --empty` 占位。
+- **changeset 自动生成（2026-12-28 起，`./sha.sh release changeset`）**：不再手工写 md / 手工看「改了哪个包」——
+  脚本从**上一次 version 提交（`chore: version packages`）**到 HEAD 的提交里算：
+  · 改动文件先滤掉文档（`*.md`）与测试（`tests/`），再按最长前缀归到包目录（`publish-targets.mjs` 的发布目标，changeset ignore 的包跳过）；
+  · 提交标题的 conventional type 定级别：`feat` → minor；`fix` / `refactor` / `perf` / `style` / `revert` → patch；`!` 或 body 里 `BREAKING CHANGE:` → major；`docs` / `chore` / `test` / `ci` / `build` → 不发版；非 conventional 标题按 patch；
+  · 同一包多条提交取最高级别；写成 `.changeset/auto-generated.md`（固定文件名，重跑覆盖）；
+  · `--base <ref>` 换基准、`--dry-run` 只打印。
+  手写 changeset（`npx changeset` 交互生成，或手写 frontmatter）仍可用 —— 需要写摘要文案 / 覆盖级别时加一个即可，两者一起被 `release version` 消费。
 - **Version Packages PR（本地手跑，不接 GitHub Actions）**：合并后跑 `./sha.sh release version` ——
   = `npx changeset version`（消费 `.changeset/*.md` → 改各包 `package.json` 的 version + 写/追加各包 `CHANGELOG.md`）
   + 把 `package-lock.json` / `bun.lock` 的 workspace 版本对齐 + 重写 sync 印记

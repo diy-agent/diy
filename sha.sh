@@ -1157,7 +1157,7 @@ ci() {
 # 不再依赖每包自己的 sha.sh publish（43 个目标逐个加子命令只会漂）。
 
 # 发版工具（##522）：bump 版本 + 同步仓内引用 + 看谁还没发。改文件不提交，发布仍走 publish。
-sha.def "release" --desc "发版工具：status | version [--dry-run]（changeset version + lock 对齐） | sync-lock | bump …（应急） | dev … | self-test"
+sha.def "release" --desc "发版工具：status | changeset（按 git 提交自动生成 changeset） | version（changeset version + lock 对齐） | sync-lock | bump …（应急） | dev … | self-test"
 release() { run node scripts/release.mjs "$@"; }
 
 publish() {
