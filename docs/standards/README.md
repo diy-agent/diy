@@ -41,6 +41,7 @@
 | `no-repo-script` | 发布产物不含 `scripts/`，运行时提示与初始化不许依赖仓内脚本 | `runtime-boundaries.md#no-repo-script` | 靠 review | `scripts/check-standards.mjs` |
 | `no-emit` | 编译产物落在源码旁会被无扩展名解析优先命中，静默跑旧代码 | `runtime-boundaries.md#no-emit` | 机器强判 | `scripts/check-no-emit.sh` |
 | `no-vi-mock` | `--no-isolate` 下 `vi.mock` 改全局模块表会静默失效 | `runtime-boundaries.md#no-vi-mock` | 机器强判 | `scripts/check-no-vi-mock.sh` |
+| `local-guard` | 本机服务无鉴权却带着 bash/文件工具面；新端点不过 host/origin 闸、不判路径范围 = 给跨站攻击开新门 | `runtime-boundaries.md#local-guard` | 靠 review | `scripts/check-standards.mjs` |
 | `error-code` | 新增异常必须带 code，否则「哪类 unknown 最该被识别」没有数据 | `errors.md#error-code` | 棘轮存量 | `scripts/check-error-code.sh` |
 | `error-surface` | 错误的出口是结构化字段，永不靠解析正文 | `errors.md#error-surface` | 靠 review | `scripts/check-standards.mjs` |
 | `ui-tokens` | 任意色值/尺寸绕过语义变量，暗色下只剩你记得的那处是对的 | `ui-tokens.md#ui-tokens` | 棘轮存量 | `scripts/check-ui-tokens.mjs` |
@@ -58,6 +59,7 @@
 | `migration-order` | 迁移在中间插入/删旧文件 = 库的执行顺序与记账再也对不上（只能追加） | `build-and-deps.md#migration-order` | 机器强判 | `scripts/check-migration-order.mjs` |
 | `migration-gate` | 源码态全绿、产物态 spawn 不了 migrate-worker（真事故） | `build-and-deps.md#migration-gate` | 机器强判 | `scripts/check-migration-gate.mjs` |
 | `migration-rehearsal` | 合成单测长不出真实库形状：135 改写到同址产物的两种旧写法在 prod 撞 UNIQUE(chat_id,url)（真事故） | `build-and-deps.md#migration-rehearsal` | 机器强判 | `scripts/check-migration-rehearsal.mjs` |
+| `startup-nonblocking` | 启动/迁移要人点按钮、报错就退出、靠残存记录判活 → 用户被挡在红字页（c-vn7 0.4.0 真事故） | `build-and-deps.md#startup-nonblocking` | 靠 review | `scripts/check-standards.mjs` |
 | `exec-bit` | Windows 提交静默丢可执行位，新 worktree 上 `./sha.sh` 直接 Permission denied | `build-and-deps.md#exec-bit` | 机器强判 | `scripts/check-exec-bit.sh` |
 | `git-state` | 坏 hooksPath 让钩子静默全失效；本地 main 漂移别人看不见 | `build-and-deps.md#git-state` | 机器强判 | `scripts/check-git-state.sh` |
 | `doc-status` | 草稿自称「唯一口径」把三个错数字当事实（真事故） | `docs.md#doc-status` | 棘轮存量 | `scripts/check-docs.mjs` |
@@ -86,7 +88,7 @@
 
 ## 新增一条规范
 
-1. 先判断它属哪个主题（现有 5 个文件，不够就新开一个并在上表加分隔）。
+1. 先判断它属哪个主题（现有 10 个文件，不够就新开一个并在上表加分隔）。
 2. 正文按固定五段写：**判据**（什么算违反）/ **为什么**（挂事故号或原理）/ **正例** / **反例** / **怎么查**（命令或 review 动作）。
 3. 能机器判的，写脚本（拿现有的当模板：`--list`、`--self-test`、存量用基线文件）；面向人的入口走 `./sha.sh standards <新key>`（正文不教人直接跑脚本）。
 4. 在上表加一行，`检查` 列指向真存在的脚本（索引页自洽由 `check-standards.mjs` 兜底）。

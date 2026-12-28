@@ -141,3 +141,29 @@ rg -n '\./scripts/|scripts/[a-z-]+\.sh' --glob '!node_modules' --glob '!*.md' --
 **不要**回到 `vi.mock`。
 
 **怎么查**：`./sha.sh standards no-vi-mock`。
+
+## local-guard：本机 HTTP / WS 服务必须过本机访问校验
+
+**判据**：
+
+- 本机服务（`apps/diy/server` 的生产 / dev 入口、迁移态 app、`/rpc` 的 WS upgrade、静态资源路由）的每个请求入口
+  必须先过 `guardLocalRequest`（`@diy-agent/diy-runtime`）：**Host ∈ {127.0.0.1, localhost, [::1]} 且端口 = req.socket.localPort**；
+  有 `Origin` 必须同源、无 `Origin`（curl / 测试）放行。绕过它 = 违反。
+- 所有响应带安全头（CSP 含 `frame-ancestors` / `base-uri` / `object-src none`，`nosniff`、`X-Frame-Options: DENY`、`referrer-policy`）。
+- 任何「按路径打开 / 列出目录」类端点（如 `/api/open-directory`）必须做**范围闸**（限数据根 / 项目内，`~` 展开后判）；
+  不校验路径 = 违反。
+
+**为什么**：本机服务带着 `bash` / 文件读写工具面，浏览器里任意页面都能跨站打它（无鉴权）；
+2026-12-28（批 13 / u48）查出 `open-directory` 可被当任意路径开窗用，于是统一收口到一层 host/origin 闸 + 安全头 + 范围闸。
+新增 server / 端点**不走这个口子** = 给攻击面开新门。
+
+**正例**：生产 `index.ts`、`dev.ts`、WS `upgrade`、迁移态 app 的 `handle` 全走 `guardLocalRequest`；`isPathInside` / `isPathWithinRoots` 判范围。
+**反例**：新加一个 `createServer` 路由直接 handler 不 guard；只 case 里判 `req.headers.host` 两行；新端点把请求里的 path 直接丢给 `shell.openPath`。
+
+**怎么查**（review 动作）：
+
+```bash
+rg -n "createServer|guardLocalRequest|checkLocalRequest|rejectLocalUpgrade" apps/diy/server pkgs.ts --glob '!**/dist/**'
+rg -n "open-directory|openPath|isPathWithinRoots|isPathInside" apps/diy/server pkgs.ts/app/diy-runtime/src
+./sha.sh standards local-guard   # 也可单跑本条的索引自洽
+```
