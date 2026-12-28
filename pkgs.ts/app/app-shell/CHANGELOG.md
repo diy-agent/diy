@@ -1,5 +1,14 @@
 # @diy-agent/app-shell
 
+## [0.2.2](https://github.com/diy-agent/diy/compare/app-shell-v0.2.1...app-shell-v0.2.2) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/os bumped from * to 0.2.0
+
 ## 0.2.1
 
 ### Patch Changes

@@ -1,5 +1,37 @@
 # @diy-agent/entity-runtime
 
+## [0.3.0](https://github.com/diy-agent/diy/compare/entity-runtime-v0.2.0...entity-runtime-v0.3.0) (2026-12-28)
+
+
+### Features
+
+* **ui:** 新 Work 模型 UI 重设计（批 15 / lab：bot 导航去 Work 子项 · 蜂窝状态 · Work 面板 · 流内工作事件卡 · worker 会话抽屉） ([#1339](https://github.com/diy-agent/diy/issues/1339)) ([e916e3f](https://github.com/diy-agent/diy/commit/e916e3f080bd69dee538d8f35b9b46ba8b7242c9))
+* **work:** Work 级验收 + 进行中 Work 自动挂上下文（u74） ([#1346](https://github.com/diy-agent/diy/issues/1346)) ([13aa63d](https://github.com/diy-agent/diy/commit/13aa63d94511cadc9b181255af3f52f354f76e16))
+
+
+### Bug Fixes
+
+* **work:** u74 跟进 —— 上下文只留 vars.works + 自动归档 journal/公告 + UI 消费点收口 ([#1348](https://github.com/diy-agent/diy/issues/1348)) ([2891afa](https://github.com/diy-agent/diy/commit/2891afa4e3214be41b65244f50e0c30f49664e71))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/agent bumped from * to 0.1.0
+    * @diy-agent/agent-runtime bumped from * to 0.0.5
+    * @diy-agent/agent-tools-contracts bumped from * to 0.1.4
+    * @diy-agent/compaction bumped from * to 0.1.4
+    * @diy-agent/context bumped from * to 0.2.0
+    * @diy-agent/jobs bumped from * to 0.1.3
+    * @diy-agent/migration bumped from * to 0.4.0
+    * @diy-agent/model-runtime bumped from * to 0.1.4
+    * @diy-agent/os bumped from * to 0.2.0
+    * @diy-agent/protocol bumped from * to 0.3.0
+    * @diy-agent/sqlite bumped from * to 0.1.4
+    * @diy-agent/tools bumped from * to 0.1.5
+    * @diy-agent/work bumped from * to 0.4.0
+
 ## 0.2.0
 
 ### Minor Changes

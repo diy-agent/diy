@@ -1,5 +1,16 @@
 # @diy-agent/tools
 
+## [0.1.5](https://github.com/diy-agent/diy/compare/tools-v0.1.4...tools-v0.1.5) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/compaction bumped from ^0.1.3 to ^0.1.4
+    * @diy-agent/context bumped from ^0.1.3 to ^0.2.0
+    * @diy-agent/os bumped from * to 0.2.0
+
 ## 0.1.4
 
 ### Patch Changes

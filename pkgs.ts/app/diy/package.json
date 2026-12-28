@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/diy",
-    "version": "0.4.1",
+    "version": "0.5.0",
     "private": true,
     "description": "diy：统一命令行（diy app 起 Electron 薄壳窗口 / diy web 等）与最终发布形态",
     "type": "module",
@@ -18,8 +18,8 @@
         "test": "vitest run"
     },
     "dependencies": {
-        "@diy-agent/app-diy": "*",
-        "@diy-agent/app-shell": "*",
+        "@diy-agent/app-diy": "0.5.0",
+        "@diy-agent/app-shell": "0.2.2",
         "@diy-agent/diy-runtime": "*",
         "electron-updater": "^6.8.11"
     },

@@ -1,5 +1,21 @@
 # @diy-agent/chat-transport-rpc
 
+## [0.2.0](https://github.com/diy-agent/diy/compare/chat-transport-rpc-v0.1.0...chat-transport-rpc-v0.2.0) (2026-12-28)
+
+
+### Features
+
+* **ui:** 新 Work 模型 UI 重设计（批 15 / lab：bot 导航去 Work 子项 · 蜂窝状态 · Work 面板 · 流内工作事件卡 · worker 会话抽屉） ([#1339](https://github.com/diy-agent/diy/issues/1339)) ([e916e3f](https://github.com/diy-agent/diy/commit/e916e3f080bd69dee538d8f35b9b46ba8b7242c9))
+* **work:** Work 级验收 + 进行中 Work 自动挂上下文（u74） ([#1346](https://github.com/diy-agent/diy/issues/1346)) ([13aa63d](https://github.com/diy-agent/diy/commit/13aa63d94511cadc9b181255af3f52f354f76e16))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/chat-core bumped from * to 0.1.0
+    * @diy-agent/protocol bumped from * to 0.3.0
+
 ## 0.1.0
 
 ### Minor Changes

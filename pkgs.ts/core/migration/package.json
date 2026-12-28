@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/migration",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "private": true,
     "description": "数据库迁移机制与 diy 库的全部迁移：一个迁移一个文件 + migration_history 版本表 + 只读计划。零领域依赖，能力由宿主通过 MigrationRuntime 提供",
     "type": "module",
@@ -13,7 +13,7 @@
         }
     },
     "dependencies": {
-        "@diy-agent/sqlite": "*",
+        "@diy-agent/sqlite": "0.1.4",
         "@diy-agent/time": "*"
     },
     "devDependencies": {

@@ -1,5 +1,16 @@
 # @diy-agent/agent-tools-contracts
 
+## [0.1.4](https://github.com/diy-agent/diy/compare/agent-tools-contracts-v0.1.3...agent-tools-contracts-v0.1.4) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/agent bumped from * to 0.1.0
+    * @diy-agent/jobs bumped from * to 0.1.3
+    * @diy-agent/model-runtime bumped from * to 0.1.4
+
 ## 0.1.3
 
 ### Patch Changes

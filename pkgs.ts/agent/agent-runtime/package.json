@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/agent-runtime",
-    "version": "0.0.4",
+    "version": "0.0.5",
     "private": true,
     "description": "agent 轻量化组件的服务端 api：createAgentRuntime + handler（HTTP/NDJSON）+ AgentAdapter（Observable）/ AgentStore + createSafeAgent。不依赖 React / apps / diy 域",
     "type": "module",
@@ -16,13 +16,13 @@
         }
     },
     "dependencies": {
-        "@diy-agent/agent": "*",
+        "@diy-agent/agent": "0.1.0",
         "@diy-agent/agent-store": "*",
         "@diy-agent/agent-protocol": "*",
-        "@diy-agent/context": "*",
+        "@diy-agent/context": "0.2.0",
         "@diy-agent/llm-provider": "*",
-        "@diy-agent/model-runtime": "*",
-        "@diy-agent/protocol": "*",
+        "@diy-agent/model-runtime": "0.1.4",
+        "@diy-agent/protocol": "0.3.0",
         "@diy-agent/skills": "*",
         "ai": "^7.0.173",
         "zod": "^4.4.3"

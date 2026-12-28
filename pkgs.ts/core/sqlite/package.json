@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/sqlite",
-    "version": "0.1.3",
+    "version": "0.1.4",
     "private": true,
     "description": "SQLite 访问端口：DbReader / DbWriter 接口 + openDb（唯一开库口：busy_timeout/WAL 默认 + 查询埋点钩子）",
     "files": [
@@ -19,7 +19,7 @@
         "test": "vitest run"
     },
     "dependencies": {
-        "@diy-agent/os": "*",
+        "@diy-agent/os": "0.2.0",
         "tinypool": "^2.1.0"
     },
     "devDependencies": {
