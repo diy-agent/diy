@@ -199,6 +199,7 @@ export {
     useMarkChatRead,
     useModelSetup,
     usePendingAskOf,
+    usePendingAskTitlesOf,
     useProviders,
     useBotProfiles,
     useChats,

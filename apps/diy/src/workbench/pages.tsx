@@ -39,7 +39,7 @@ import {
     type Chat,
 } from '@diy-agent/entity-chat';
 import { WorkOverview, WorkDiag, FocusWorkBar } from './WorkPage';
-import { BotWorkPanel } from './BotWorkPanel';
+import { BotSideColumn, BotWorkPanel } from './BotWorkPanel';
 
 import { useWb } from '@diy-agent/workbench-shell';
 import { DIY_CHAT_COPY } from './chat-copy';
@@ -247,6 +247,7 @@ function ChatBody() {
             {/* 批 11 / u43：dir bot 房（项目页）顶上的「当前聚焦 Work」条 */}
             {chat?.type === 'project' ? <FocusWorkBar chat={chat} /> : null}
             <div className="flex min-h-0 flex-1">
+                {chat?.type === 'project' ? <BotSideColumn chat={chat} /> : null}
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                     <div className="wb-chat min-h-0 flex-1">
                         <EntityChatApp

@@ -48,12 +48,12 @@ export function WorkEventCards({ chat }: { chat: Chat }): React.JSX.Element | nu
     const list = [...rows].reverse();
     return (
         <div className="flex flex-col gap-1" data-work-event-cards>
-            <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <span className="rounded-full border border-border px-1.5">工作事件</span>
                 <span>#{focus.number} {focus.title}</span>
                 <button
                     type="button"
-                    className="ml-auto text-[11px] text-muted-foreground underline-offset-2 hover:underline"
+                    className="ml-auto text-xs text-muted-foreground underline-offset-2 hover:underline"
                     onClick={() => setOpen((v) => !v)}
                 >
                     {open ? '收起 ▾' : '展开 ▸'}
@@ -70,10 +70,10 @@ export function WorkEventCards({ chat }: { chat: Chat }): React.JSX.Element | nu
                               if (workId !== undefined) actions.select(workId);
                           }}
                       >
-                          <span className="mr-1.5 inline-block rounded border border-border px-1 text-[10px] text-muted-foreground">
+                          <span className="mr-1.5 inline-block rounded border border-border px-1 text-xs text-muted-foreground">
                               {row.kind ?? 'log'}
                           </span>
-                          <span className="mr-1.5 text-[10px] tabular-nums text-muted-foreground">
+                          <span className="mr-1.5 text-xs tabular-nums text-muted-foreground">
                               {fmtTime(row.at)}
                           </span>
                           <span className="break-words">{row.text ?? ''}</span>

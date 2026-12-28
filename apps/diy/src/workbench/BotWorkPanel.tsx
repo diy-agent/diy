@@ -16,6 +16,8 @@ import {
     diy,
     focusWorkOfChat,
     navigate,
+    usePendingAskOf,
+    usePendingAskTitlesOf,
     useWorks,
     workAddressOf,
     type Chat,
@@ -105,7 +107,7 @@ function WorkItemsMini({
                         return (
                             <button
                                 type="button"
-                                className={`shrink-0 rounded-full border px-1.5 text-[10px] ${
+                                className={`shrink-0 rounded-full border px-1.5 text-xs ${
                                     active ? 'border-emerald-600/50 text-emerald-500' : 'border-border text-muted-foreground'
                                 }`}
                                 title={`worker 会话 · ${leaseStatusLabel(lease.status)}`}
@@ -281,9 +283,9 @@ export function WorkStreamStrip({ workId }: { workId: string }): React.JSX.Eleme
     const list = [...rows].reverse();
     return (
         <div className="shrink-0 border-b border-border bg-sidebar/30 px-3 py-1.5" data-work-stream>
-            <div className="flex items-center gap-2 text-[11px]">
+            <div className="flex items-center gap-2 text-xs">
                 <span className="text-muted-foreground">上浮流</span>
-                <span className="rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">
+                <span className="rounded-full border border-border px-1.5 text-xs text-muted-foreground">
                     {list.length}
                 </span>
                 <Button
@@ -301,14 +303,14 @@ export function WorkStreamStrip({ workId }: { workId: string }): React.JSX.Eleme
                         <button
                             key={row.seq}
                             type="button"
-                            className="flex min-w-0 items-baseline gap-1.5 rounded-md border border-dashed border-border bg-background/60 px-2 py-1 text-left text-[11px] hover:bg-accent"
+                            className="flex min-w-0 items-baseline gap-1.5 rounded-md border border-dashed border-border bg-background/60 px-2 py-1 text-left text-xs hover:bg-accent"
                             title={row.text ?? ''}
                             onClick={() => navigate(workAddressOf(workId))}
                         >
-                            <span className="shrink-0 rounded border border-border px-1 text-[10px] text-muted-foreground">
+                            <span className="shrink-0 rounded border border-border px-1 text-xs text-muted-foreground">
                                 {row.kind ?? 'log'}
                             </span>
-                            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                                 {fmtTime(row.at)}
                             </span>
                             <span className="min-w-0 truncate">{shortText(row.text, 80)}</span>
@@ -357,7 +359,7 @@ export function WorkerSessionDrawer({
     const items = state?.items ?? [];
     return (
         <div
-            className="fixed inset-y-0 right-0 z-50 flex w-[460px] max-w-[90vw] flex-col border-l border-border bg-sidebar text-xs shadow-2xl"
+            className="fixed inset-y-0 right-0 z-50 flex w-115 max-w-full flex-col border-l border-border bg-sidebar text-xs shadow-2xl"
             data-worker-drawer
         >
             <div className="border-b border-border p-3">
@@ -371,7 +373,7 @@ export function WorkerSessionDrawer({
                     绑定：{(lease.workId ?? '').slice(0, 8)} / {lease.workitemId ?? '—'} · 状态：{leaseStatusLabel(lease.status)} · token{' '}
                     {lease.fencingToken ?? '?'}
                 </div>
-                <div className="mt-0.5 break-all text-[10px] text-muted-foreground">session {sessionId}</div>
+                <div className="mt-0.5 break-all text-xs text-muted-foreground">session {sessionId}</div>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
                 {error !== null ? <div className="text-destructive">读取会话失败：{error}</div> : null}
@@ -386,7 +388,7 @@ export function WorkerSessionDrawer({
                     if (text === '') return null;
                     return (
                         <div key={`${String(item['id'] ?? index)}`} className="mb-2">
-                            <div className="text-[10px] text-muted-foreground">
+                            <div className="text-xs text-muted-foreground">
                                 {author?.name ?? author?.role ?? 'worker'} · {fmtTime(item['at'])}
                             </div>
                             <div className="mt-0.5 whitespace-pre-wrap break-words rounded-md border border-border bg-background/60 px-2 py-1">
@@ -403,6 +405,111 @@ export function WorkerSessionDrawer({
                     disabled
                 />
             </div>
+        </div>
+    );
+}
+
+
+type WorkSummary = { total: number; finished: number; awaiting: Array<{ id?: string; title?: string }> };
+
+/** 每个 Work 的 WorkItem 进度 + 待验收批次（lab：逐 Work 拉 workItems.list / batches.list） */
+function useWorkSummaries(works: Chat[]): Record<string, WorkSummary> {
+    const key = works.map((work) => work.id).join(',');
+    const [map, setMap] = React.useState<Record<string, WorkSummary>>({});
+    React.useEffect(() => {
+        let alive = true;
+        const ids = key === '' ? [] : key.split(',');
+        if (ids.length === 0) {
+            setMap({});
+            return;
+        }
+        void Promise.all(
+            ids.map(async (id): Promise<[string, WorkSummary]> => {
+                try {
+                    const [board, batchRes] = await Promise.all([diy.workItems.list(id), diy.batches.list(id)]);
+                    const rows = (board.rows ?? []) as Array<{ status?: string }>;
+                    const finished = rows.filter((row) => row.status === 'done' || row.status === 'closed').length;
+                    const awaiting = ((batchRes.batches ?? []) as Array<{ status?: string; id?: string; title?: string }>)
+                        .filter((batch) => batch.status === 'awaiting_accept')
+                        .map((batch) => ({ id: batch.id, title: batch.title }));
+                    return [id, { total: rows.length, finished, awaiting }];
+                } catch {
+                    return [id, { total: 0, finished: 0, awaiting: [] }];
+                }
+            }),
+        ).then((entries) => {
+            if (alive) setMap(Object.fromEntries(entries));
+        });
+        return () => {
+            alive = false;
+        };
+    }, [key]);
+    return map;
+}
+
+/** bot 页左栏（批 15 / lab）：待我处理（待答提问 + 待验收批）+ Works 卡片（进度条） */
+export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
+    const works = useWorks();
+    const mine = works.filter((work) => work.projectId === chat.id);
+    const summaries = useWorkSummaries(mine);
+    const pendingAsk = usePendingAskOf(chat.id);
+    const askTitles = usePendingAskTitlesOf(chat.id);
+    const awaiting = Object.entries(summaries).flatMap(([workId, summary]) =>
+        summary.awaiting.map((batch) => ({ workId, ...batch })),
+    );
+    const todoCount = pendingAsk + awaiting.length;
+    return (
+        <div
+            className="flex w-60 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-border p-3 text-xs"
+            data-bot-side-column
+        >
+            <div className="font-medium">待我处理 ({todoCount})</div>
+            {todoCount === 0 ? <div className="text-muted-foreground">（暂时没有）</div> : null}
+            {askTitles.map((title, index) => (
+                <div key={`ask-${index}`} className="flex gap-1.5 rounded-md border border-border px-2 py-1">
+                    <span className="text-amber-500">◐</span>
+                    <span className="min-w-0 break-words">待答：{title}</span>
+                </div>
+            ))}
+            {awaiting.map((item) => (
+                <div key={`aw-${item.workId}-${item.id}`} className="flex gap-1.5 rounded-md border border-border px-2 py-1">
+                    <span className="text-amber-500">◐</span>
+                    <span className="min-w-0 break-words">待验收：批 {item.id} {item.title ?? ''}</span>
+                </div>
+            ))}
+
+            <div className="mt-2 font-medium">Works ({mine.length})</div>
+            {mine.length === 0 ? <div className="text-muted-foreground">（没有 Work）</div> : null}
+            {mine.map((work) => {
+                const summary = summaries[work.id] ?? { total: 0, finished: 0, awaiting: [] };
+                const pct = summary.total === 0 ? 0 : Math.round((summary.finished / summary.total) * 100);
+                const number = (work as unknown as { number?: number }).number;
+                return (
+                    <button
+                        key={work.id}
+                        type="button"
+                        data-work-card={work.id}
+                        className="flex flex-col gap-1 rounded-md border border-border px-2 py-1.5 text-left hover:bg-accent"
+                        onClick={() => {
+                            void actions.focusWork(work.id, true).catch(() => undefined);
+                        }}
+                    >
+                        <div className="flex items-center gap-1.5">
+                            <span className="shrink-0 text-muted-foreground">
+                                #{typeof number === 'number' ? number : '?'}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate">{chatTitle(work)}</span>
+                            <span className="shrink-0 text-muted-foreground">{work.status === 'closed' ? 'closed' : 'open'}</span>
+                        </div>
+                        <div className="text-muted-foreground">
+                            {summary.finished}/{summary.total} 条 WorkItem
+                        </div>
+                        <div className="h-1 overflow-hidden rounded bg-muted">
+                            <div className="h-1 rounded bg-emerald-500" style={{ width: `${pct}%` }} />
+                        </div>
+                    </button>
+                );
+            })}
         </div>
     );
 }
