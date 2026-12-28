@@ -16,6 +16,7 @@ export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
 export { conversationOf, navigate, openEntity, setTaskApprovalMode, setTaskFlow, useStore, actions, useWorks, isCurrentChat } from './store';
+export { jumpToAsk } from './askJump';
 export { useComposerMentions } from './composerMentions';
 
 // dev / 测试用：把传输换成内存实现（`chat-core` 的 MockChatClient）。
@@ -203,6 +204,7 @@ export {
     useProviders,
     useBotProfiles,
     useChats,
+    useConversationOf,
     useRunningOf,
     useSelectedChat,
     useUnreadOf,

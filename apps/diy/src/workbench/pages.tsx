@@ -35,7 +35,6 @@ import {
     useSelectedChat,
     ChaosPanel,
     WORK_PAGE,
-    focusWorkOfChat,
     type Chat,
 } from '@diy-agent/entity-chat';
 import { WorkOverview, WorkDiag, FocusWorkBar } from './WorkPage';

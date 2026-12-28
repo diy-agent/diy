@@ -15,7 +15,9 @@ import {
     chatTitle,
     diy,
     focusWorkOfChat,
+    jumpToAsk,
     navigate,
+    useConversationOf,
     usePendingAskOf,
     usePendingAskTitlesOf,
     useWorks,
@@ -410,12 +412,17 @@ export function WorkerSessionDrawer({
 }
 
 
-type WorkSummary = { total: number; finished: number; awaiting: Array<{ id?: string; title?: string }> };
+type WorkSummary = { total: number; finished: number; awaiting: Array<{ id: string; title: string }> };
 
 /** 每个 Work 的 WorkItem 进度 + 待验收批次（lab：逐 Work 拉 workItems.list / batches.list） */
-function useWorkSummaries(works: Chat[]): Record<string, WorkSummary> {
+function useWorkSummaries(works: Chat[]): {
+    map: Record<string, WorkSummary>;
+    reload: () => void;
+} {
     const key = works.map((work) => work.id).join(',');
     const [map, setMap] = React.useState<Record<string, WorkSummary>>({});
+    const [tick, setTick] = React.useState(0);
+    const reload = React.useCallback(() => setTick((n) => n + 1), []);
     React.useEffect(() => {
         let alive = true;
         const ids = key === '' ? [] : key.split(',');
@@ -431,7 +438,7 @@ function useWorkSummaries(works: Chat[]): Record<string, WorkSummary> {
                     const finished = rows.filter((row) => row.status === 'done' || row.status === 'closed').length;
                     const awaiting = ((batchRes.batches ?? []) as Array<{ status?: string; id?: string; title?: string }>)
                         .filter((batch) => batch.status === 'awaiting_accept')
-                        .map((batch) => ({ id: batch.id, title: batch.title }));
+                        .map((batch) => ({ id: batch.id ?? '', title: batch.title ?? '' }));
                     return [id, { total: rows.length, finished, awaiting }];
                 } catch {
                     return [id, { total: 0, finished: 0, awaiting: [] }];
@@ -443,21 +450,58 @@ function useWorkSummaries(works: Chat[]): Record<string, WorkSummary> {
         return () => {
             alive = false;
         };
-    }, [key]);
-    return map;
+    }, [key, tick]);
+    return { map, reload };
+}
+
+/** 当前房间的待答提问（带 askId）：从会话流的快照拿，点一下才能交给 jumpToAsk */
+function usePendingAskRows(chatId: string): Array<{ askId: string; title: string }> {
+    const conversation = useConversationOf(chatId);
+    const snapshot = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
+    return snapshot.asks.map((request) => ({
+        askId: request.askId,
+        title: request.questions[0]?.question ?? '（无题干）',
+    }));
 }
 
 /** bot 页左栏（批 15 / lab）：待我处理（待答提问 + 待验收批）+ Works 卡片（进度条） */
 export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const works = useWorks();
     const mine = works.filter((work) => work.projectId === chat.id);
-    const summaries = useWorkSummaries(mine);
+    const { map: summaries, reload: reloadSummaries } = useWorkSummaries(mine);
     const pendingAsk = usePendingAskOf(chat.id);
     const askTitles = usePendingAskTitlesOf(chat.id);
+    const askRows = usePendingAskRows(chat.id);
+    const [confirmKey, setConfirmKey] = React.useState<string | null>(null);
+    const [busyKey, setBusyKey] = React.useState<string | null>(null);
+    const [rowErrors, setRowErrors] = React.useState<Record<string, string>>({});
     const awaiting = Object.entries(summaries).flatMap(([workId, summary]) =>
         summary.awaiting.map((batch) => ({ workId, ...batch })),
     );
-    const todoCount = pendingAsk + awaiting.length;
+    const askCount = askRows.length > 0 ? askRows.length : pendingAsk;
+    const todoCount = askCount + awaiting.length;
+
+    const acceptBatch = async (rowKey: string, workId: string, batchId: string): Promise<void> => {
+        setBusyKey(rowKey);
+        setRowErrors((prev) => {
+            const next = { ...prev };
+            delete next[rowKey];
+            return next;
+        });
+        try {
+            await diy.batches.accept(workId, batchId);
+            setConfirmKey(null);
+            reloadSummaries();
+            setBusyKey(null);
+        } catch (cause: unknown) {
+            setRowErrors((prev) => ({
+                ...prev,
+                [rowKey]: cause instanceof Error ? cause.message : String(cause),
+            }));
+            setBusyKey(null);
+        }
+    };
+
     return (
         <div
             className="flex w-60 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-border p-3 text-xs"
@@ -465,18 +509,97 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         >
             <div className="font-medium">待我处理 ({todoCount})</div>
             {todoCount === 0 ? <div className="text-muted-foreground">（暂时没有）</div> : null}
-            {askTitles.map((title, index) => (
-                <div key={`ask-${index}`} className="flex gap-1.5 rounded-md border border-border px-2 py-1">
-                    <span className="text-amber-500">◐</span>
-                    <span className="min-w-0 break-words">待答：{title}</span>
-                </div>
-            ))}
-            {awaiting.map((item) => (
-                <div key={`aw-${item.workId}-${item.id}`} className="flex gap-1.5 rounded-md border border-border px-2 py-1">
-                    <span className="text-amber-500">◐</span>
-                    <span className="min-w-0 break-words">待验收：批 {item.id} {item.title ?? ''}</span>
-                </div>
-            ))}
+            {askRows.length > 0
+                ? askRows.map((ask) => (
+                      <button
+                          key={`ask-${ask.askId}`}
+                          type="button"
+                          data-todo-ask={ask.askId}
+                          title="跳到这条提问（滚到卡片并高亮）"
+                          className="flex min-w-0 gap-1.5 rounded-md border border-border px-2 py-1 text-left hover:bg-accent"
+                          onClick={() => jumpToAsk(ask.askId)}
+                      >
+                          <span className="shrink-0 text-amber-500">◐</span>
+                          <span className="min-w-0 break-words">待答：{ask.title}</span>
+                      </button>
+                  ))
+                : askTitles.map((title, index) => (
+                      <div
+                          key={`ask-fallback-${index}`}
+                          className="flex gap-1.5 rounded-md border border-border px-2 py-1"
+                      >
+                          <span className="shrink-0 text-amber-500">◐</span>
+                          <span className="min-w-0 break-words">待答：{title}</span>
+                      </div>
+                  ))}
+            {awaiting.map((item) => {
+                const rowKey = `${item.workId}:${item.id}`;
+                const confirming = confirmKey === rowKey;
+                const busy = busyKey === rowKey;
+                const error = rowErrors[rowKey];
+                return (
+                    <div
+                        key={`aw-${rowKey}`}
+                        className="flex flex-col gap-1 rounded-md border border-border px-2 py-1"
+                        data-todo-batch={rowKey}
+                    >
+                        <button
+                            type="button"
+                            title="打开这个 Work 的批次账本"
+                            className="flex min-w-0 gap-1.5 text-left hover:underline"
+                            onClick={() => {
+                                void actions
+                                    .focusWork(item.workId, true)
+                                    .then(() => navigate(workAddressOf(item.workId)))
+                                    .catch(() => undefined);
+                            }}
+                        >
+                            <span className="shrink-0 text-amber-500">◐</span>
+                            <span className="min-w-0 break-words">
+                                待验收：批 {item.id} {item.title}
+                            </span>
+                        </button>
+                        <div className="flex items-center gap-1.5 pl-3.5">
+                            {confirming ? (
+                                <>
+                                    <Button
+                                        size="xs"
+                                        variant="outline"
+                                        disabled={busy}
+                                        data-todo-accept-confirm
+                                        title="确认收掉这一批（WorkItem全部 closed + 批 closed）"
+                                        onClick={() => void acceptBatch(rowKey, item.workId, item.id)}
+                                    >
+                                        {busy ? '验收中…' : '确认收批'}
+                                    </Button>
+                                    <Button
+                                        size="xs"
+                                        variant="ghost"
+                                        disabled={busy}
+                                        onClick={() => setConfirmKey(null)}
+                                    >
+                                        取消
+                                    </Button>
+                                </>
+                            ) : (
+                                <Button
+                                    size="xs"
+                                    variant="outline"
+                                    className="border-foreground/30 bg-foreground/10"
+                                    data-todo-accept
+                                    title="验收收批（先点一下确认）"
+                                    onClick={() => setConfirmKey(rowKey)}
+                                >
+                                    收批
+                                </Button>
+                            )}
+                        </div>
+                        {error === undefined ? null : (
+                            <div className="break-words pl-3.5 text-destructive">{error}</div>
+                        )}
+                    </div>
+                );
+            })}
 
             <div className="mt-2 font-medium">Works ({mine.length})</div>
             {mine.length === 0 ? <div className="text-muted-foreground">（没有 Work）</div> : null}
