@@ -1,5 +1,23 @@
 # @diy-agent/entity-chat
 
+## 0.1.0
+
+### Minor Changes
+
+- 663691b: **task bot 收敛（批 11 / u43 · PR-B：UI）**：Work 页（`/work/<taskId>`：顶栏 #号/标题/状态/owner/项目 · 左目标账本 · 中概览 +「在对话里打开」+ Work 级覆盖编辑 + 历史对话只读分页 · 下诊断 journal/产物）；侧栏项目树下的未关闭行改为 Work 行（来自 `tasks.list`）、历史区列已关闭 Work、置顶只对房生效；dir bot 房（项目页）加「当前聚焦 Work」条（点开 Work 页 / 清除）；旧 `/chat/<taskId>`、`/task/<taskId>` 重定向到 `/work/<taskId>`；`ref:task` / `@n` 引用点击打开 Work 页。
+
+### Patch Changes
+
+- 80c435a: **公开仓私有信息清理（批 13 / u47）**：发版工作流与文档去掉私有域名 / 对象存储账户端点 / 桶名，改为 secret 注入与泛称；`DIR_SUGGESTIONS` 不再内置具体本机仓库路径（改为空数组，由用户自行填写）；文档、测试夹具与注释中的私有仓库名、本机用户名路径改占位或通用名称。
+- Updated dependencies [80c435a]
+- Updated dependencies [f942db5]
+- Updated dependencies [663691b]
+- Updated dependencies [b3e6fcb]
+    - @diy-agent/agent-ui@0.0.5
+    - @diy-agent/ui-shadcn@0.1.3
+    - @diy-agent/protocol@0.2.0
+    - @diy-agent/chat-transport-rpc@0.1.0
+
 ## 0.0.4
 
 ### Patch Changes

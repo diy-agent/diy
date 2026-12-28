@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/app-diy",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "private": true,
     "description": "diy：实体即对话的新客户端（实验）—— Vite + React + @diy-agent/entity-chat",
     "files": [
