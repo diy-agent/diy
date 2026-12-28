@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/entity-chat",
-    "version": "0.0.4",
+    "version": "0.1.0",
     "private": true,
     "description": "实体即对话的 UI 包：项目/任务/bot 都是对话对象；含实体专属 bot 与模型选择（实验）",
     "type": "module",

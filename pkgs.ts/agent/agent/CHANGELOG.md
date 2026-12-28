@@ -1,5 +1,17 @@
 # @diy-agent/agent
 
+## 0.0.5
+
+### Patch Changes
+
+- 80c435a: **公开仓私有信息清理（批 13 / u47）**：发版工作流与文档去掉私有域名 / 对象存储账户端点 / 桶名，改为 secret 注入与泛称；`DIR_SUGGESTIONS` 不再内置具体本机仓库路径（改为空数组，由用户自行填写）；文档、测试夹具与注释中的私有仓库名、本机用户名路径改占位或通用名称。
+- Updated dependencies [80c435a]
+- Updated dependencies [f942db5]
+- Updated dependencies [b3e6fcb]
+    - @diy-agent/llm-provider@0.1.4
+    - @diy-agent/migration@0.3.0
+    - @diy-agent/protocol@0.2.0
+
 ## 0.0.4
 
 ### Patch Changes
