@@ -1979,24 +1979,32 @@ describe('委派走 worker 租约（PR-B 委派切流）', () => {
         }
     }
 
-    it('缺 parentWorkItemId → 报错（提示先建 WorkItem），不新派 child task / 不建租约', async () => {
+    it('不带 parentWorkItemId → 整 Work 委派（u78）：lease.workitem_id=NULL、覆盖整个 Work', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            await expect(
-                binding.invoke('diy.delegation.delegate', {
-                    input: {
-                        parentTaskId: 'task:t-001',
-                        requestId: 'prb-missing-workitem',
-                        title: '没带 parentWorkItemId',
-                        autoStart: false,
-                    },
-                }),
-            ).rejects.toThrow(/parentWorkItemId/);
-            const leases = await binding.invoke<unknown, { leases: unknown[] }>('diy.workerLeases.list', {
-                input: { workId: 'task:t-001' },
+            interface Delegated {
+                created: boolean;
+                delegation: { id: string; childTaskId: string | null; parentWorkItemId: string | null };
+                task: { id: string; type?: string; title?: string };
+            }
+            const delegated = await binding.invoke<unknown, Delegated>('diy.delegation.delegate', {
+                input: {
+                    parentTaskId: 'task:t-001',
+                    requestId: 'prb-whole-work',
+                    title: '整 Work 委派',
+                    autoStart: false,
+                },
             });
-            expect(leases.leases).toEqual([]);
+            expect(delegated.created).toBe(true);
+            expect(delegated.delegation.parentWorkItemId).toBeNull();
+            expect(delegated.task.type).toBe('worker');
+            const leases = await binding.invoke<
+                unknown,
+                { leases: Array<{ id: string; workId: string; workitemId: string | null; status: string }> }
+            >('diy.workerLeases.list', { input: { workId: 'task:t-001' } });
+            expect(leases.leases).toHaveLength(1);
+            expect(leases.leases[0]).toMatchObject({ workId: 'task:t-001', workitemId: null, status: 'active' });
         } finally {
             transport.close();
         }

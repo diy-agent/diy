@@ -27,15 +27,18 @@ export interface WorkerLeaseRecord {
     id: string;
     /** Work（work_tasks.id） */
     workId: string;
-    /** 被指派的 WorkItem（work_items.id，同 work 内唯一） */
-    workitemId: string;
+    /**
+     * 被指派的 WorkItem（work_items.id，同 work 内唯一）；
+     * null = **整 Work 租约**（u78：worker 领整个 Work，覆盖它的全部 WorkItem）。
+     */
+    workitemId: string | null;
     /** 派活者（= Work 的 owner bot；建 worker 的 bot） */
     parentBotId: string;
     /** worker bot（agent_bots.id，origin='worker'） */
     workerBotId: string;
-    /** worker 的 Session（1:1 这条 WorkItem；chat id） */
+    /** worker 的 Session（1:1 这条租约；chat id） */
     sessionId: string;
-    /** 每 WorkItem 单调递增（重派 +1；从 1 开始，不回收） */
+    /** 每 Work 单调递增（重派 +1；从 1 开始，不回收；单条与整 Work 租约共用一条序列） */
     fencingToken: number;
     status: WorkerLeaseStatus;
     heartbeatAt: number;
@@ -47,7 +50,8 @@ export interface WorkerLeaseRecord {
 
 export interface WorkerLeaseAcquireInput {
     workId: string;
-    workitemId: string;
+    /** 不填（或空串）= 整 Work 租约（u78）；给了 = 单条 WorkItem 租约 */
+    workitemId?: string;
     /** 不给 = 取 Work 的 owner bot（work_tasks.owner_bot_id） */
     parentBotId?: string;
 }
@@ -71,7 +75,7 @@ export interface WorkerLeaseListFilter {
 
 export interface WorkerLeaseStoreOptions {
     /** 建 worker bot + Session；返回两者的 id（宿主实现：agent_bots 行 origin=worker / parent_bot_id） */
-    createWorker: (input: { workId: string; workitemId: string; parentBotId: string }) => {
+    createWorker: (input: { workId: string; workitemId: string | null; parentBotId: string }) => {
         botId: string;
         sessionId: string;
     };
@@ -92,7 +96,7 @@ function leaseRowOf(row: Record<string, unknown>): WorkerLeaseRecord {
     return {
         id: String(row['id']),
         workId: String(row['work_id']),
-        workitemId: String(row['workitem_id']),
+        workitemId: row['workitem_id'] === null || row['workitem_id'] === undefined ? null : String(row['workitem_id']),
         parentBotId: String(row['parent_bot_id']),
         workerBotId: String(row['worker_bot_id']),
         sessionId: String(row['session_id']),
@@ -126,8 +130,9 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
         return leaseRowOf(row);
     };
 
-    /** 清 assignee：只有当前还是这个 worker 才清（别把新租约的 assignee 抹掉） */
+    /** 清 assignee：只有当前还是这个 worker 才清（别把新租约的 assignee 抹掉）；整 Work 租约不写 assignee，跳过 */
     const clearAssignee = (lease: WorkerLeaseRecord, now: number): void => {
+        if (lease.workitemId === null) return;
         db.prepare(
             'UPDATE work_items SET assignee_bot_id = NULL, updated_at = ? WHERE task_id = ? AND id = ? AND assignee_bot_id = ?',
         ).run(now, lease.workId, lease.workitemId, lease.workerBotId);
@@ -190,44 +195,74 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
                 throw leaseError('worker-lease/nested', `worker 不能再派 worker（先单级）：${parentBotId}`);
             }
 
-            const item = db
-                .prepare('SELECT status FROM work_items WHERE task_id = ? AND id = ?')
-                .get(input.workId, input.workitemId) as { status: string } | undefined;
-            if (item === undefined) {
-                throw leaseError(
-                    'worker-lease/workitem-not-found',
-                    `WorkItem 不存在：${input.workitemId}（work ${input.workId}）`,
-                );
-            }
-            if (item.status !== 'open') {
-                throw leaseError(
-                    'worker-lease/workitem-closed',
-                    `WorkItem ${input.workitemId} 已是 ${item.status}，不能再派 worker 租约`,
-                );
-            }
-
-            const activeRow = db
-                .prepare("SELECT id FROM work_worker_leases WHERE work_id = ? AND workitem_id = ? AND status = 'active'")
-                .get(input.workId, input.workitemId) as { id: string } | undefined;
-            if (activeRow !== undefined) {
-                throw leaseError(
-                    'worker-lease/active-exists',
-                    `WorkItem ${input.workitemId} 已有 active 租约（${activeRow.id}）：先 revoke 或等过期`,
-                );
+            // 整 Work 租约（u78）：workitemId 不填 / 空串 → NULL（覆盖整个 Work）
+            const workitemId = input.workitemId === undefined || input.workitemId === '' ? null : input.workitemId;
+            if (workitemId !== null) {
+                const item = db
+                    .prepare('SELECT status FROM work_items WHERE task_id = ? AND id = ?')
+                    .get(input.workId, workitemId) as { status: string } | undefined;
+                if (item === undefined) {
+                    throw leaseError(
+                        'worker-lease/workitem-not-found',
+                        `WorkItem 不存在：${workitemId}（work ${input.workId}）`,
+                    );
+                }
+                if (item.status !== 'open') {
+                    throw leaseError(
+                        'worker-lease/workitem-closed',
+                        `WorkItem ${workitemId} 已是 ${item.status}，不能再派 worker 租约`,
+                    );
+                }
             }
 
-            // fencing token：每 (work, workitem) 单调递增（从 1 开始，不回收）
+            // 互斥：同 Work 里「整 Work 租约」与「单条租约」不共存（整 Work 租约还同一 Work 只能一条）
+            const activeRows = db
+                .prepare("SELECT id, workitem_id FROM work_worker_leases WHERE work_id = ? AND status = 'active'")
+                .all(input.workId) as Array<{ id: string; workitem_id: string | null }>;
+            if (workitemId === null) {
+                const whole = activeRows.find((row) => row.workitem_id === null);
+                if (whole !== undefined) {
+                    throw leaseError(
+                        'worker-lease/active-exists',
+                        `Work ${input.workId} 已有 active 整-Work 租约（${whole.id}）：先 revoke 或等过期`,
+                    );
+                }
+                const itemLease = activeRows[0];
+                if (itemLease !== undefined) {
+                    throw leaseError(
+                        'worker-lease/active-exists',
+                        `Work ${input.workId} 已有 active 单条租约（${itemLease.id}）：整-Work 租约不能叠加，先 revoke 或等过期`,
+                    );
+                }
+            } else {
+                const whole = activeRows.find((row) => row.workitem_id === null);
+                if (whole !== undefined) {
+                    throw leaseError(
+                        'worker-lease/active-exists',
+                        `Work ${input.workId} 已有 active 整-Work 租约（${whole.id}，已覆盖这条 WorkItem）：先 revoke 或等过期`,
+                    );
+                }
+                const sameItem = activeRows.find((row) => row.workitem_id === workitemId);
+                if (sameItem !== undefined) {
+                    throw leaseError(
+                        'worker-lease/active-exists',
+                        `WorkItem ${workitemId} 已有 active 租约（${sameItem.id}）：先 revoke 或等过期`,
+                    );
+                }
+            }
+
+            // fencing token：每 Work 单调递增（从 1 开始，不回收；单条 / 整 Work 租约共用一条序列）
             const counter = db
                 .prepare(
                     'INSERT INTO work_counters (scope, next) VALUES (?, 2) ' +
                         'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
                 )
-                .get(`lease:${input.workId}:${input.workitemId}`) as { n: number };
+                .get(`lease:${input.workId}`) as { n: number };
             const fencingToken = Number(counter.n);
 
             const { botId, sessionId } = options.createWorker({
                 workId: input.workId,
-                workitemId: input.workitemId,
+                workitemId,
                 parentBotId,
             });
             const id = newLeaseId();
@@ -236,10 +271,12 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
                 'INSERT INTO work_worker_leases (id, work_id, workitem_id, parent_bot_id, worker_bot_id, session_id, ' +
                     'fencing_token, status, heartbeat_at, expires_at, created_at, updated_at, ended_at) ' +
                     "VALUES (?,?,?,?,?,?,?, 'active', ?,?,?,?, NULL)",
-            ).run(id, input.workId, input.workitemId, parentBotId, botId, sessionId, fencingToken, now, expiresAt, now, now);
-            db.prepare(
-                'UPDATE work_items SET assignee_bot_id = ?, updated_at = ? WHERE task_id = ? AND id = ?',
-            ).run(botId, now, input.workId, input.workitemId);
+            ).run(id, input.workId, workitemId, parentBotId, botId, sessionId, fencingToken, now, expiresAt, now, now);
+            if (workitemId !== null) {
+                db.prepare(
+                    'UPDATE work_items SET assignee_bot_id = ?, updated_at = ? WHERE task_id = ? AND id = ?',
+                ).run(botId, now, input.workId, workitemId);
+            }
             options.onLedgerChange?.(input.workId);
             return requireLease(id);
         });
@@ -382,11 +419,10 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
         return tx(() => {
             const now = time();
             expireStale(input.workId);
-            const lease = list({
-                workId: input.workId,
-                workitemId: input.workitemId,
-                status: 'active',
-            })[0];
+            // 授权租约：这条 WorkItem 的单条 active 租约，或覆盖整 Work 的 active 租约（u78）
+            const active = list({ workId: input.workId, status: 'active' });
+            const lease =
+                active.find((row) => row.workitemId === input.workitemId) ?? active.find((row) => row.workitemId === null);
             if (lease === undefined) {
                 throw leaseError(
                     'worker-lease/no-active',

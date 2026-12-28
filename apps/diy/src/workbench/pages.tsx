@@ -41,8 +41,7 @@ import {
     type Chat,
 } from '@diy-agent/entity-chat';
 import { BotSideColumn } from './BotSideColumn';
-import { WorkerConversationView } from './WorkerView';
-import { clearJumpAsk, setWorkerView, useWorkView } from './workView';
+import { clearJumpAsk, useWorkView } from './workView';
 
 import { useWb } from '@diy-agent/workbench-shell';
 import { DIY_CHAT_COPY } from './chat-copy';
@@ -187,7 +186,15 @@ export const usagePage = definePage({
 export function pageFor(type: string): PageDef {
     if (type === 'task') return taskPage;
     if (type === 'project') return projectPage;
+    // worker / subbot 会话（`/chat/<sessionId>` 直达）：沿用项目页骨架 —— 左栏还是所属项目的 Works，中心是普通会话
+    if (type === 'worker') return projectPage;
     return genericPage;
+}
+
+/** worker 房（ChatView）上的 projectId（chat.get 给的是摊平行） */
+function workerProjectIdOf(chat: Chat): string {
+    const value = (chat as unknown as Record<string, unknown>)['projectId'];
+    return typeof value === 'string' ? value : '';
 }
 
 /** 会话模型面板里的「缺省模型」链接：跳到设置 → 模型页（模块级常量函数：引用稳定，不破 ComposerBar 的 memo） */
@@ -226,15 +233,10 @@ function sharedSurfaceOn(): boolean {
 
 function ChatBody() {
     const chat = useSelectedChat();
-    const chatId = chat?.id ?? '';
-    // 左栏（项目页 viewset 的「工作」视图）与中间对话区通过 workView store 联动（u64）
-    const { worker: workerView, jumpAskId } = useWorkView();
+    const { jumpAskId } = useWorkView();
+    // 点「待答」：先切回 dir bot 会话（AskCard 只在它那儿），再重试跳转
     React.useEffect(() => {
-        setWorkerView(null);
-    }, [chatId]);
-    // 看 worker 会话时点「待答」：先切回 dir bot 会话（AskCard 只在它那儿），再重试跳转
-    React.useEffect(() => {
-        if (jumpAskId === null || workerView !== null) return;
+        if (jumpAskId === null) return;
         let tries = 0;
         let timer: number | undefined;
         const attempt = (): void => {
@@ -250,31 +252,47 @@ function ChatBody() {
         return () => {
             if (timer !== undefined) window.clearTimeout(timer);
         };
-    }, [jumpAskId, workerView]);
-    const onOpenDirBot = React.useCallback((): void => {
-        setWorkerView(null);
-    }, []);
+    }, [jumpAskId]);
+    // worker 会话页的「← 返回 dir bot 会话」：回它所属项目的 dir bot 房
+    const onWorkerBack = React.useCallback((): void => {
+        const projectId = chat?.type === 'worker' ? workerProjectIdOf(chat) : '';
+        if (projectId !== '') navigate(addressOf('project', projectId.replace(/^proj:/, '')));
+    }, [chat]);
     return (
         <div className="flex h-full min-h-0 flex-col">
             {/* dir bot 房（项目页）顶上的「当前聚焦 Work」条 */}
             {chat?.type === 'project' ? <FocusWorkBar chat={chat} /> : null}
+            {/* worker 会话（`/chat/<sessionId>`）：就是普通会话（同一套 EntityChatApp），只多一条回 dir bot 的入口 */}
+            {chat?.type === 'worker' ? (
+                <div
+                    className="flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs"
+                    data-worker-session-bar
+                >
+                    <Button
+                        size="xs"
+                        variant="outline"
+                        data-worker-back
+                        title="回到 dir bot 管理者会话"
+                        onClick={onWorkerBack}
+                    >
+                        ← 返回 dir bot 会话
+                    </Button>
+                    <span className="min-w-0 truncate text-muted-foreground">worker 会话 · {chat.id}</span>
+                </div>
+            ) : null}
             <div className="flex min-h-0 flex-1">
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                    {workerView === null ? (
-                        <div className="wb-chat min-h-0 flex-1">
-                            <EntityChatApp
-                                sidebar={false}
-                                bar="host"
-                                {...(sharedSurfaceOn() ? { surface: 'shared' as const } : {})}
-                                onOpenModelSettings={openModelSettings}
-                                onOpenCompactSettings={openCompactSettings}
-                                emptyPrompt={DIY_CHAT_COPY.emptyPrompt}
-                                placeholder={DIY_CHAT_COPY.placeholder}
-                            />
-                        </div>
-                    ) : (
-                        <WorkerConversationView target={workerView} onBack={onOpenDirBot} />
-                    )}
+                    <div className="wb-chat min-h-0 flex-1">
+                        <EntityChatApp
+                            sidebar={false}
+                            bar="host"
+                            {...(sharedSurfaceOn() ? { surface: 'shared' as const } : {})}
+                            onOpenModelSettings={openModelSettings}
+                            onOpenCompactSettings={openCompactSettings}
+                            emptyPrompt={DIY_CHAT_COPY.emptyPrompt}
+                            placeholder={DIY_CHAT_COPY.placeholder}
+                        />
+                    </div>
                 </div>
             </div>
         </div>
@@ -899,8 +917,16 @@ function Empty({ children }: { children: string }) {
 /** 项目页左栏「工作」视图（u64）：原 ChatBody 里的 BotSideColumn 搬进 viewset */
 function ProjectWorksView(): React.JSX.Element {
     const chat = useSelectedChat();
-    if (!chat || chat.type !== 'project') return <Empty>没有选中项目</Empty>;
-    return <BotSideColumn chat={chat} />;
+    const chats = useChats();
+    // worker 会话页（`/chat/<sessionId>`）也用项目页骨架：左栏展示它所属项目的 Works
+    const projectChat =
+        chat?.type === 'project'
+            ? chat
+            : chat?.type === 'worker'
+              ? chats.find((item) => item.type === 'project' && item.id === workerProjectIdOf(chat))
+              : undefined;
+    if (projectChat === undefined) return <Empty>没有选中项目</Empty>;
+    return <BotSideColumn chat={projectChat} />;
 }
 
 /** dir bot 房（项目页）的「当前聚焦 Work」条：点开 = 聚焦该 Work（Work 页已删） */

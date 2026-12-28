@@ -2364,6 +2364,18 @@ export class BotRuntime {
                                 },
                             }
                           : {}),
+                      // worker 房（u78）：租约覆盖的 Work —— 受限账本工具（只读 + 只能把已有条目标 done；不给 flow_move）
+                      ...(this.deps.spec.type === 'worker'
+                          ? {
+                                workItems: {
+                                    store: this.deps.domainStore,
+                                    get taskId(): string {
+                                        return requireWorkId();
+                                    },
+                                    workerScope: true,
+                                },
+                            }
+                          : {}),
                       // worker 租约（批 11 / u42）：任务房 / dir bot 房（聚焦 Work）= owner 派活口
                       // （acquire / revoke / list）；worker 的 Session 房 = 写交付口（heartbeat / release / write，无 Work）。
                       ...(this.deps.spec.type === 'task' ||
@@ -2600,7 +2612,7 @@ export class BotRuntime {
      * 批 11 / u43：Work 不再有自己的房，dir bot 房靠「聚焦 Work」把账本 / 日志 / 产物工具绑过去。
      */
     private requireWorkId(): string {
-        if (this.deps.spec.type !== 'project') return this.id;
+        if (this.deps.spec.type !== 'project' && this.deps.spec.type !== 'worker') return this.id;
         const id = this.focusWorkId;
         if (id === null) {
             throw new Error(
@@ -2627,6 +2639,24 @@ export class BotRuntime {
             }
             this.journalContextCache = await this.deps.store.journalOf(focusId, 24);
             await this.refreshLedgerContextData(focusId);
+            return;
+        }
+        if (this.deps.spec.type === 'worker') {
+            // worker 房（u78）：从租约反查它覆盖的 Work（整 Work 租约 workitemId=null；单条租约也指向同一 Work）——
+            // 上下文给它是该 Work 的账本（全部 WorkItem）+ Work 概要
+            const lease = await this.deps.store.workerLeaseBySession(this.id);
+            if (lease !== undefined) {
+                this.focusWorkId = lease.workId;
+                this.focusWorkRecord = (await this.deps.store.taskOf(lease.workId)) ?? null;
+                this.journalContextCache = await this.deps.store.journalOf(lease.workId, 24);
+                await this.refreshLedgerContextData(lease.workId);
+                return;
+            }
+            this.focusWorkId = null;
+            this.focusWorkRecord = null;
+            this.workItemsContextCache = { workItems: [] };
+            this.workItemsHintCache = undefined;
+            this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
             return;
         }
         this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
@@ -2674,8 +2704,10 @@ export class BotRuntime {
     }
 
     private workItemsContextSource(): WorkItemsContextSource | undefined {
-        // dir bot 房没聚焦 Work 时不投账本节（不造一份空的冒充）
-        if (this.deps.spec.type === 'project' && this.focusWorkId === null) return undefined;
+        // dir bot 房 / worker 房没聚焦（租约）Work 时不投账本节（不造一份空的冒充）
+        if ((this.deps.spec.type === 'project' || this.deps.spec.type === 'worker') && this.focusWorkId === null) {
+            return undefined;
+        }
         return this.workItemsContextCache;
     }
 
@@ -2749,9 +2781,11 @@ export class BotRuntime {
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             mounts: this.mounts,
             journal: () => this.journalContextCache,
-            // dir bot 房聚焦 Work 时的 vars.work（含 Work 级 instructions 覆盖）
-            ...(this.deps.spec.type === 'project' ? { work: () => this.focusWorkContextValue() } : {}),
-            ...(this.deps.spec.type === 'task' || this.deps.spec.type === 'project'
+            // dir bot 房 / worker 房聚焦 Work 时的 vars.work（worker 从租约反查它的 Work）
+            ...(this.deps.spec.type === 'project' || this.deps.spec.type === 'worker'
+                ? { work: () => this.focusWorkContextValue() }
+                : {}),
+            ...(this.deps.spec.type === 'task' || this.deps.spec.type === 'project' || this.deps.spec.type === 'worker'
                 ? {
                       workItems: () => this.workItemsContextSource(),
                       // B 档：账本空 / 上一轮有人发言时，在 workItems 节挂一行提醒

@@ -86,6 +86,11 @@ export interface WorkItemHost {
     ) => MaybePromise<{ flowCurrent: string | null; message: string } | undefined>;
     /** 这个 Work 生效的审批挡（Work 覆写 → 全局默认）；不传 = auto（默认自动挡） */
     approvalMode?: () => ApprovalMode;
+    /**
+     * worker 房的受限视图（u78）：租约覆盖的 Work，但 worker **只能把已有条目标 done**
+     * （不能新建 / 改正文 / 删；不能 flow_move）。只读 `workitem_list` / `workitem_get` 照常。
+     */
+    workerScope?: boolean;
 }
 
 /**
@@ -95,7 +100,8 @@ export interface WorkItemHost {
 export interface WorkerLeasePortStore {
     acquireWorkerLease(input: {
         workId: string;
-        workitemId: string;
+        /** 不填 = 整 Work 租约（u78：worker 领整个 Work） */
+        workitemId?: string;
         parentBotId?: string;
     }): MaybePromise<WorkerLeaseRecord>;
     heartbeatWorkerLease(input: {

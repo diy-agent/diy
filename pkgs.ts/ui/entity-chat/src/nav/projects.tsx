@@ -25,8 +25,11 @@ function ProjectsBlock({ context }: { context: NavContext }) {
     // 批 15 / lab：拉 worker 租约（蜂窝点亮 = 有 active worker）；每 5s 刷
     const [leases, setLeases] = React.useState<LeaseLite[]>([]);
     React.useEffect(() => {
-        const api = (diy as unknown as { workerLeases?: { list: (i?: Record<string, unknown>) => Promise<{ leases: LeaseLite[] }> } })
-            .workerLeases;
+        const api = (
+            diy as unknown as {
+                workerLeases?: { list: (i?: Record<string, unknown>) => Promise<{ leases: LeaseLite[] }> };
+            }
+        ).workerLeases;
         if (api === undefined) return;
         let alive = true;
         const load = (): void => {
@@ -79,23 +82,27 @@ type Cell = 'run' | 'wait' | 'done' | 'idle';
 export type LeaseLite = {
     id: string;
     workId?: string;
-    workitemId?: string;
+    /** null = 整 Work 租约（u78） */
+    workitemId?: string | null;
     workerBotId?: string;
     sessionId?: string;
     status?: string;
     fencingToken?: number;
 };
 
-type CellView = { state: Cell; lease?: LeaseLite; label?: string };
+/** 一格：`clickable` 只有「有活跃 worker 租约 + 有 sessionId」才为 true（点开 worker 会话） */
+type CellView = { state: Cell; lease?: LeaseLite; label: string; clickable: boolean };
+
+/** 蜂窝固定槽位数（状态灯位数 —— 不是「最多 6 个子 bot」；更多项截断成 `+N`） */
+const HONEY_SLOTS = 6;
+
+/** 蜂窝含义（title/aria-label 用一份，别两处各写） */
+const HONEY_HINT =
+    `状态灯（固定 ${HONEY_SLOTS} 格槽位，不是最多 ${HONEY_SLOTS} 个子 bot）：` +
+    '亮绿闪=worker 在跑（可点开 worker 会话）｜淡绿闪=房间在跑（不可点）｜黄=待处理/待答｜空心=已结束｜灰=空位';
 
 /** 侧栏蜂窝：有 active worker 租约的 Work → run（点亮，可点开 worker 会话）；open Work → wait；closed → done */
-function cellsOf(
-    projectId: string,
-    works: Chat[],
-    running: number,
-    pending: number,
-    leases: LeaseLite[],
-): CellView[] {
+function cellsOf(projectId: string, works: Chat[], running: number, pending: number, leases: LeaseLite[]): CellView[] {
     const mine = works.filter((work) => work.projectId === projectId);
     const openWorks = mine.filter((work) => work.status !== 'closed');
     const closedWorks = mine.filter((work) => work.status === 'closed');
@@ -107,16 +114,32 @@ function cellsOf(
     for (const work of openWorks) {
         const lease = activeByWork.get(work.id);
         if (lease !== undefined) {
-            cells.push({ state: 'run', lease, label: `${chatTitle(work)} · worker 会话` });
+            const clickable = lease.sessionId !== undefined && lease.sessionId !== '';
+            const whole = lease.workitemId === null || lease.workitemId === undefined;
+            const what = whole ? 'worker 在跑（整 Work）' : 'worker 在跑';
+            cells.push({
+                state: 'run',
+                lease,
+                clickable,
+                label: clickable
+                    ? `${what}：${chatTitle(work)}（点开 worker 会话）`
+                    : `${what}：${chatTitle(work)}（没有 session，不可点）`,
+            });
         } else {
-            cells.push({ state: 'wait', label: `${chatTitle(work)}（open）` });
+            cells.push({ state: 'wait', clickable: false, label: `${chatTitle(work)}（待处理，无 worker 不可点）` });
         }
     }
-    if (running > 0) cells.push({ state: 'run', label: '房间在跑' });
-    if (pending > 0) cells.push({ state: 'wait', label: '有待答提问' });
-    for (const work of closedWorks) cells.push({ state: 'done', label: `${chatTitle(work)}（closed）` });
-    while (cells.length < 6) cells.push({ state: 'idle' });
-    return cells.slice(0, 6);
+    if (running > 0) {
+        cells.push({ state: 'run', clickable: false, label: '房间在跑（没有 worker 租约，不可点）' });
+    }
+    if (pending > 0) cells.push({ state: 'wait', clickable: false, label: '有待答提问（不可点）' });
+    for (const work of closedWorks) {
+        cells.push({ state: 'done', clickable: false, label: `${chatTitle(work)}（已结束）` });
+    }
+    while (cells.length < HONEY_SLOTS) {
+        cells.push({ state: 'idle', clickable: false, label: '空位（固定 6 格槽位之一）' });
+    }
+    return cells;
 }
 
 const CELL_CLASS: Record<Cell, string> = {
@@ -128,26 +151,56 @@ const CELL_CLASS: Record<Cell, string> = {
 
 function Honeycomb({ cells, inline }: { cells: CellView[]; inline?: boolean }) {
     const size = inline ? 'size-1.5' : 'size-2';
+    const shown = cells.slice(0, HONEY_SLOTS);
+    const overflow = cells.length - shown.length;
+    const hint =
+        overflow > 0
+            ? `${HONEY_HINT}；共 ${cells.length} 项，只画前 ${HONEY_SLOTS} 格（还有 ${overflow} 项没画）`
+            : HONEY_HINT;
     return (
         <div
             className={`flex shrink-0 items-center gap-1 ${inline ? '' : 'ml-8 mt-1'}`}
             data-honeycomb={inline ? 'inline' : 'below'}
+            data-honey-count={cells.length}
+            title={hint}
+            aria-label={hint}
         >
-            {cells.map((cell, index) => (
-                <button
-                    key={index}
-                    type="button"
-                    title={cell.label ?? ''}
-                    aria-label={cell.label ?? '空位'}
-                    className={`${size} rounded-xs ${CELL_CLASS[cell.state]} ${cell.lease ? 'cursor-pointer' : 'cursor-default'}`}
-                    onClick={(event) => {
-                        event.stopPropagation();
-                        if (cell.lease !== undefined) {
-                            window.dispatchEvent(new CustomEvent('diy:open-worker', { detail: cell.lease }));
-                        }
-                    }}
-                />
-            ))}
+            {shown.map((cell, index) => {
+                // 可点（有 worker 会话）vs 不可点：环 + hover 环 + cursor-pointer 只是可点的，淡绿/无环是不可点的
+                const tone = cell.clickable
+                    ? `${CELL_CLASS[cell.state]} cursor-pointer ring-1 ring-emerald-300/60 hover:ring-2 hover:ring-emerald-200`
+                    : cell.state === 'run'
+                      ? 'bg-emerald-500/35 animate-pulse cursor-default'
+                      : `${CELL_CLASS[cell.state]} cursor-default`;
+                return (
+                    <button
+                        key={index}
+                        type="button"
+                        title={cell.label}
+                        aria-label={cell.label}
+                        aria-disabled={cell.clickable ? undefined : true}
+                        tabIndex={cell.clickable ? 0 : -1}
+                        data-honey-cell={cell.state}
+                        data-honey-clickable={cell.clickable ? 'true' : 'false'}
+                        className={`${size} rounded-xs ${tone}`}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            if (cell.clickable && cell.lease !== undefined) {
+                                window.dispatchEvent(new CustomEvent('diy:open-worker', { detail: cell.lease }));
+                            }
+                        }}
+                    />
+                );
+            })}
+            {overflow > 0 ? (
+                <span
+                    className="ml-0.5 shrink-0 text-xs leading-none text-muted-foreground"
+                    data-honey-overflow={overflow}
+                    title={`还有 ${overflow} 项没画（共 ${cells.length} 项；蜂窝固定 ${HONEY_SLOTS} 格槽位）`}
+                >
+                    +{overflow}
+                </span>
+            ) : null}
         </div>
     );
 }
@@ -176,7 +229,10 @@ const ProjectRow = React.memo(function ProjectRow({
     const { id } = project;
     const running = useRunningOf(id);
     const pending = usePendingAskOf(id);
-    const cells = React.useMemo(() => cellsOf(id, works, running, pending, leases), [id, works, running, pending, leases]);
+    const cells = React.useMemo(
+        () => cellsOf(id, works, running, pending, leases),
+        [id, works, running, pending, leases],
+    );
     const density = useHoneyDensity();
     const create = React.useCallback(() => onCreateTask(id), [onCreateTask, id]);
     const oneLine = density === 'one-line';

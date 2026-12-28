@@ -67,6 +67,7 @@ import { RecoveryNotice } from './RecoveryNotice';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { useThemeBootstrap } from './ThemePicker';
+import { useGlobalOpenWorker } from './workView';
 
 // ── 全局层：导航 ───────────────────────────────────────────────────────────────
 
@@ -528,6 +529,8 @@ const APP_PAGE_CAPABILITIES: readonly PageCapabilityDefinition[] = [
 export function WorkbenchApp() {
     // 主题应用在最外层：任何页都拿到同一套明暗与配色
     useThemeBootstrap();
+    // 侧栏蜂窝绿格点击（diy:open-worker）的全页面入口：所有页都能点，不只项目页左栏
+    useGlobalOpenWorker();
     // 页面助手 page.eval 开关（批 6）：标题栏菜单项 / 头像辅助图标 / 页面桥自报能力读同一个值
     const evalEnabled = useAssistantEval();
     // 页面能力确认（批 21 / u49）：页面内非阻塞弹窗（不用 window.confirm：阻塞 JS 会把页面锁死）

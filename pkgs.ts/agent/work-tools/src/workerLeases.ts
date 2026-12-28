@@ -13,11 +13,16 @@ import { z } from 'zod';
 
 import type { WorkerLeaseHost } from '@diy-agent/work-contracts';
 
-/** 从租约里反查 workId（worker Session 房没有 host.workId 时用） */
+/** 从租约里反查 workId（worker Session 房没有 host.workId 时用）；整 Work 租约（workitemId=null）也覆盖任意 WorkItem */
 async function resolveWorkId(host: WorkerLeaseHost, workitemId: string): Promise<string> {
     if (host.workId !== undefined && host.workId !== '') return host.workId;
-    const leases = await host.store.listWorkerLeases({ workerBotId: host.botId, workitemId });
-    const lease = [...leases].reverse().find((item) => item.status === 'active') ?? leases.at(-1);
+    const leases = await host.store.listWorkerLeases({ workerBotId: host.botId });
+    const active = leases.filter((item) => item.status === 'active');
+    const lease =
+        active.find((item) => item.workitemId === workitemId) ??
+        active.find((item) => item.workitemId === null) ??
+        [...leases].reverse().find((item) => item.workitemId === workitemId) ??
+        leases.at(-1);
     if (lease === undefined) {
         throw new Error(`找不到 worker ${host.botId} 在 WorkItem ${workitemId} 上的租约（先 acquire）`, {
             cause: { code: 'worker-lease/no-active' },
@@ -30,11 +35,12 @@ export function workerLeaseTools(host: WorkerLeaseHost): ToolSet {
     return {
         worker_lease_acquire: tool({
             description:
-                '**何时用**：owner bot 要把某条 WorkItem 派给一个 worker 做（建 worker bot + Session + 租约）。' +
+                '**何时用**：owner bot 要把某条 WorkItem - 或整个 Work - 派给一个 worker 做（建 worker bot + Session + 租约）。' +
                 '**效果**：返回 lease（leaseId / workerBotId / sessionId / fencingToken / expiresAt）；' +
-                '同 workitem 已有 active 租约会被拒（先 revoke 或等过期）；worker 不能再派 worker（单级）。',
+                'workitemId 不填 = **整 Work 租约**（worker 领整个 Work，覆盖它的全部 WorkItem）；' +
+                '同 workitem / 同 Work 整-Work 已有 active 租约会被拒（先 revoke 或等过期）；worker 不能再派 worker（单级）。',
             inputSchema: z.object({
-                workitemId: z.string().min(1).describe('被指派的 WorkItem id（如 `u3`）'),
+                workitemId: z.string().min(1).optional().describe('被指派的 WorkItem id（如 `u3`）；不填 = 整 Work 租约'),
                 workId: z.string().min(1).optional().describe('Work（任务）id；缺省用当前房间的 Work'),
             }),
             execute: async ({ workitemId, workId }) => {
@@ -44,7 +50,11 @@ export function workerLeaseTools(host: WorkerLeaseHost): ToolSet {
                         cause: { code: 'worker-lease/no-work' },
                     });
                 }
-                return await host.store.acquireWorkerLease({ workId: targetWork, workitemId, parentBotId: host.botId });
+                return await host.store.acquireWorkerLease({
+                    workId: targetWork,
+                    ...(workitemId === undefined ? {} : { workitemId }),
+                    parentBotId: host.botId,
+                });
             },
         }),
 
@@ -113,7 +123,8 @@ export function workerLeaseTools(host: WorkerLeaseHost): ToolSet {
             description:
                 '**何时用**：worker 写这条 WorkItem 的 deliverable（交付正文）/ receipt（做了什么 + 证据）。' +
                 '**必须带 fencing token**：只认当前 active 租约 + 持有者自己，旧 token / 被别人接管 → 拒。' +
-                '**效果**：返回写后的 workitem 字段；不负责标 done（done 归 owner / 人）。',
+                '（整 Work 租约覆盖该 Work 的全部 WorkItem，可以写任意一条）' +
+                '**效果**：返回写后的 workitem 字段；不负责标 done（done 归 worker 的 workitem_upsert / 人验收）。',
             inputSchema: z.object({
                 workitemId: z.string().min(1).describe('WorkItem id'),
                 token: z.number().int().describe('fencing token（acquire 返回的那个）'),

@@ -17,7 +17,8 @@ import { DropdownMenuItem } from '@diy-agent/ui-shadcn';
 export function ConversationMenuItems() {
     const chat = useSelectedChat();
     const dialogs = useChatDialogsContext();
-    if (chat === undefined) return null;
+    // worker / subbot 会话是只读投影（没有房间级操作：改名 / 关闭任务之类不适用）
+    if (chat === undefined || chat.type === 'worker') return null;
     return (
         <>
             {chatMenuItems(chat, { onOpenSettings: dialogs.openSettings }).map((item) => (
