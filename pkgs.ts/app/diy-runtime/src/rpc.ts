@@ -14,6 +14,8 @@ import { WsTransport } from '@diy-agent/rpc/ws';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
 
+import { checkLocalRequest, rejectLocalUpgrade } from './local-guard';
+
 /** WS 端点；与 HTTP 共用同一个 server（`upgrade` 分流） */
 export const RPC_PATH = '/rpc';
 
@@ -184,6 +186,13 @@ export function createRpcSocket(options: RpcSocketOptions): RpcSocket {
         handleUpgrade(req, socket, head) {
             const url = new URL(req.url ?? '/', 'http://localhost');
             if (url.pathname !== path) return false;
+            // 批 13 / u48：WS `/rpc` 与 HTTP 共用同一判据（Host + Origin 白名单，无 token）。
+            // 拒绝时回 403 原文并关连接，不进入 WebSocket 握手。
+            const check = checkLocalRequest(req);
+            if (!check.ok) {
+                rejectLocalUpgrade(socket, check.reason);
+                return true;
+            }
             wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
             return true;
         },
