@@ -2,14 +2,15 @@
  * workItems.ts —— Work 内「WorkItem 账本」的**派生量**（纯函数，无 IO）。
  *
  * 2026-12-28：批（work_batches）彻底退役 —— WorkItem 直接挂 Work（`work_items.task_id`），
- * 不再分批。上下文 `vars.workItems` 恢复成 Work 全量 WorkItem 列表（附 Work 级 flow 视图）。
+ * 不再分批。上下文唯一账本是 `vars.works`（进行中 Work 的 map，附 items / counts / flow）；
+ * 聚焦 Work 就是其中 focused: true 的那项（不另开 vars.workItems / vars.work）。
  *
  *   · 只有一级（2026-12-09 用户裁）：一条工作就是一个条目。
  *   · 状态：open（未做）/ done（bot 标完成，待人验收）/ closed（人验收过）。
  *   · 验收 / 打回是 WorkItem 级动作（人操作）；flow 游标在 Work 级（`work_tasks.flow_current`）。
  */
 import { toYaml } from '@diy-agent/context';
-import type { ApprovalMode, FlowCatalog, FlowEventRecord, Item } from '@diy-agent/protocol';
+import { effectiveApprovalMode, type ApprovalMode, type FlowCatalog, type FlowEventRecord, type Item } from '@diy-agent/protocol';
 import { flowView } from './flows.js';
 
 // ── 消费方自己的最小形状（2026-12-14 #73 搬包时窄化）─────────────────
@@ -160,14 +161,17 @@ export function withSourceQuotes(board: WorkItemBoard, quotes: ReadonlyMap<strin
     return { ...board, rows };
 }
 
-// ── 进 system 上下文的 `workItems` 节（模型读的文本由它决定）───────────────
+// ── 进 system 上下文的 `works` 节（模型读的文本由它决定）───────────────
+//
+// 2026-12-28 u74 修订：不再另开 `workItems` 单元 —— `vars.works` 是唯一账本上下文，
+// 聚焦 Work 的详情就在它的 works 条目里（`focused: true`），不另开一份。
 
 /** 全量形态的硬线：过线就退化成摘要（只给计数，全量按需 `workitem_list`）。 */
 const WORKITEMS_FULL_MAX_BYTES = 4096;
 const WORKITEMS_FULL_MAX_LINES = 40;
 
 /** 上下文里 Work 级 flow 视图（来自 `flowView`；无 flow = 不出这个键） */
-export interface WorkItemsFlowValue {
+export interface WorksFlowValue {
     id: string;
     name: string;
     spec?: { id: string; name: string };
@@ -185,42 +189,13 @@ export interface WorkItemsFlowValue {
     reject?: { at: number; from: string | null; to: string; reason?: string; by?: string };
 }
 
-export interface WorkItemsContextSource {
-    readonly workItems: readonly WorkItemFacts[];
-    /** 工作规范 + 工作流目录（`<home>/flow/`）；不给 = 没有 flow 视图 */
-    readonly catalog?: FlowCatalog;
-    /** 这个 Work 的 flowId；null / 缺省 = 普通态 */
-    readonly taskFlowId?: string | null;
-    /** flow 游标（`work_tasks.flow_current`）：阶段 id | '__assess__' | null */
-    readonly flowCurrent?: string | null;
-    /** 生效的审批挡（auto = 自动挡，默认；human = 人参与） */
-    readonly approvalMode?: ApprovalMode;
-    /** 这个 Work 的执行事件（时间正序；补最近打回 / 步骤时间 / 跳过标记 —— 可选） */
-    readonly flowEvents?: readonly FlowEventRecord[];
-}
-
-/** `workItems` 节的**值**（= 模型在上下文树里看到的那一节） */
-export interface WorkItemsContextValue {
-    /** Work 级 flow（有 flow 才出这个键） */
-    flow?: WorkItemsFlowValue;
-    /**
-     * **全量 WorkItem 列表**（seq 序；一行一条：`- [status] #号 WorkItem首行 (id)`）。
-     * 超过硬线退化成摘要（不给清单，只给 counts + note）。
-     */
-    items?: string[];
-    /** 条数：`open` / `done` / `closed` */
-    counts?: { open: number; done: number; closed: number };
-    /** 生效的审批挡（auto = 自动挡，默认；human = 人参与） */
-    approvalMode?: ApprovalMode;
-    note?: string;
-    /**
-     * 提醒（`workItems-remind.ts` 的 B 档）：只在有触发条件时出现。
-     */
-    hint?: string;
-}
-
-function flowValueOf(src: WorkItemsContextSource): WorkItemsFlowValue | undefined {
-    const view = flowView(src.catalog, src.taskFlowId ?? null, src.flowCurrent ?? null, src.flowEvents);
+function flowValueOf(input: {
+    catalog?: FlowCatalog;
+    taskFlowId?: string | null;
+    flowCurrent?: string | null;
+    flowEvents?: readonly FlowEventRecord[];
+}): WorksFlowValue | undefined {
+    const view = flowView(input.catalog, input.taskFlowId ?? null, input.flowCurrent ?? null, input.flowEvents);
     if (view.flow === null) return undefined;
     return {
         id: view.flow.id,
@@ -248,69 +223,132 @@ function workItemLines(rows: readonly WorkItemBoardRow[]): string[] {
     });
 }
 
-/**
- * `workItems` 节的**唯一**算法：模型读的上下文、界面「目标」视图的源码形态都调这一个函数。
- * 空账本且无 flow 且无 hint → `undefined`（整节缺席）。
- */
-export function workItemsContextValue(
-    src: WorkItemsContextSource,
-    hint?: string,
-): WorkItemsContextValue | undefined {
-    const flow = flowValueOf(src);
-    const sorted = [...src.workItems].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
-    const rows: WorkItemBoardRow[] = sorted.map((workitem) => ({
-        id: workitem.id,
-        number: workitem.number ?? 0,
-        workitem: workitem.workitem ?? '',
-        source: workitem.source ?? '',
-        ...(workitem.sourceSeq === undefined ? {} : { sourceSeq: workitem.sourceSeq }),
-        status: workitem.status,
-        seq: workitem.seq,
-    }));
-    if (rows.length === 0 && flow === undefined && hint === undefined && src.approvalMode === undefined) {
-        return undefined;
-    }
-    const counts = { open: 0, done: 0, closed: 0 };
-    for (const row of rows) counts[row.status] += 1;
-    const lines = workItemLines(rows);
-    const tooBig = lines.length > WORKITEMS_FULL_MAX_LINES || lines.join('\n').length > WORKITEMS_FULL_MAX_BYTES;
-    return {
-        ...(flow === undefined ? {} : { flow }),
-        ...(counts.open + counts.done + counts.closed === 0 ? {} : { counts }),
-        ...(rows.length === 0
-            ? {}
-            : tooBig
-              ? {
-                    note: `WorkItem 较多（${String(lines.length)} 行），这节不给清单；全量用 workitem_list`,
-                }
-              : { items: lines }),
-        ...(src.approvalMode === undefined ? {} : { approvalMode: src.approvalMode }),
-        ...(hint === undefined ? {} : { hint }),
-    };
+// ── `vars.works`：进行中 Work 的 map（2026-12-28 u74；唯一账本上下文）────
+//
+// 旧批量时代的 `vars.batches` 是「未完成批次 map」；批退役后改成按 Work 挂：
+//   · `vars.works`：map（key = Work 号）→ 进行中（open）的 Work 各自带 flow / items / counts；
+//   · 已归档（closed）的 Work 不在 map 里（归档 = 不再进 context）。
+// 只列 open / done 的 WorkItem 行（closed 只进 counts）——最重项目实测全列 closed 会到
+// 282 条，只列未 closed 减到 32 条，上下文体量可控。
+
+export interface WorkContextFacts {
+    readonly id: string;
+    readonly number: number;
+    readonly title: string;
+    /** open / closed（closed = 归档，不进上下文） */
+    readonly status: string;
+    readonly updatedAt?: number;
+    readonly flowId?: string | null;
+    readonly flowCurrent?: string | null;
+    readonly approvalMode?: ApprovalMode | null;
+    readonly workItems: readonly WorkItemFacts[];
+    readonly flowEvents?: readonly FlowEventRecord[];
 }
 
+export interface WorksContextSource {
+    readonly works: readonly WorkContextFacts[];
+    /** 工作规范 + 工作流目录；不给 = 没有 flow 视图 */
+    readonly catalog?: FlowCatalog;
+    /** 全局审批挡默认（Work 没覆写时用它算生效挡） */
+    readonly defaultApprovalMode?: ApprovalMode;
+    /** 当前聚焦的 Work id（给对应条目挂 focused: true） */
+    readonly focusedWorkId?: string | null;
+    /** 提醒（B 档，可选）：挂在 focused 条目上（没有 focused 时不投） */
+    readonly hint?: string;
+}
+
+export interface WorksContextEntry {
+    /** Work id（聚焦 / 任务操作时用） */
+    id: string;
+    title: string;
+    /** 当前聚焦的 Work（域工具指向它） */
+    focused?: true;
+    /** 生效的审批挡（auto 自动挡 / human 人参与） */
+    approvalMode?: ApprovalMode;
+    flow?: WorksFlowValue;
+    /** 未 closed 的 WorkItem 行（open / done）；全部 closed 或为空时不出这个键 */
+    items?: string[];
+    counts?: { open: number; done: number; closed: number };
+    note?: string;
+    /** 账本提醒（B 档）：只出在 focused 条目上 */
+    hint?: string;
+}
+
+export type WorksContextValue = Record<string, WorksContextEntry>;
+
 /**
- * `workItems` 节**落成文本**（YAML）。界面「源码」开关与调试入口都调它。
+ * `vars.works` 节的**唯一**算法（dir bot 房）：只含 open 的 Work（closed 归档脱开 context）。
+ * 空 = 没有进行中 Work → `undefined`（整节缺席）。
  */
-export interface WorkItemsContextText {
+export function worksContextValue(src: WorksContextSource): WorksContextValue | undefined {
+    const active = [...src.works]
+        .filter((work) => work.status !== 'closed')
+        .sort((a, b) => a.number - b.number || a.id.localeCompare(b.id));
+    if (active.length === 0) return undefined;
+    const out: WorksContextValue = {};
+    for (const work of active) {
+        const flow = flowValueOf({
+            ...(src.catalog === undefined ? {} : { catalog: src.catalog }),
+            taskFlowId: work.flowId ?? null,
+            flowCurrent: work.flowCurrent ?? null,
+            ...(work.flowEvents === undefined ? {} : { flowEvents: work.flowEvents }),
+        });
+        const rows = [...work.workItems]
+            .sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id))
+            .map((workitem) => ({
+                id: workitem.id,
+                number: workitem.number ?? 0,
+                workitem: workitem.workitem ?? '',
+                source: workitem.source ?? '',
+                ...(workitem.sourceSeq === undefined ? {} : { sourceSeq: workitem.sourceSeq }),
+                status: workitem.status,
+                seq: workitem.seq,
+            }));
+        const counts = { open: 0, done: 0, closed: 0 };
+        for (const row of rows) counts[row.status] += 1;
+        const activeRows = rows.filter((row) => row.status !== 'closed');
+        const lines = workItemLines(activeRows);
+        const tooBig = lines.length > WORKITEMS_FULL_MAX_LINES || lines.join('\n').length > WORKITEMS_FULL_MAX_BYTES;
+        const approvalMode = effectiveApprovalMode(work.approvalMode ?? null, {
+            approvalMode: src.defaultApprovalMode ?? 'auto',
+        });
+        const entry: WorksContextEntry = {
+            id: work.id,
+            title: work.title,
+            ...(src.focusedWorkId === work.id ? { focused: true as const } : {}),
+            approvalMode,
+            ...(flow === undefined ? {} : { flow }),
+            counts,
+            ...(activeRows.length === 0
+                ? {}
+                : tooBig
+                  ? { note: `WorkItem 较多（${String(lines.length)} 行），只给计数；聚焦后用 workitem_list 看全量` }
+                  : { items: lines }),
+            ...(src.focusedWorkId === work.id && src.hint !== undefined && src.hint !== ''
+                ? { hint: src.hint }
+                : {}),
+        };
+        const baseKey = work.number > 0 ? String(work.number) : work.id;
+        const key = out[baseKey] === undefined ? baseKey : `${baseKey}-${work.id}`;
+        out[key] = entry;
+    }
+    return out;
+}
+
+/** `vars.works` 落成文本（YAML）—— 界面「源码」面板 / 调试入口用；与上下文注入同一份算法。 */
+export interface WorksContextText {
     text: string;
     chars: number;
     mode: 'full' | 'summary' | 'empty';
-    /** 清单行数（`summary` 退化后为 0） */
     poolLines: number;
 }
 
-export function workItemsContextText(
-    src: WorkItemsContextSource,
-    hint?: string,
-): WorkItemsContextText {
-    const value = workItemsContextValue(src, hint);
+export function worksContextText(src: WorksContextSource): WorksContextText {
+    const value = worksContextValue(src);
     if (value === undefined) return { text: '', chars: 0, mode: 'empty', poolLines: 0 };
-    const text = toYaml({ workItems: value }, 0);
-    return {
-        text,
-        chars: text.length,
-        mode: value.items === undefined ? 'summary' : 'full',
-        poolLines: value.items?.length ?? 0,
-    };
+    const text = toYaml({ works: value }, 0);
+    const entries = Object.values(value);
+    const poolLines = entries.reduce((sum, entry) => sum + (entry.items?.length ?? 0), 0);
+    const mode = entries.some((entry) => entry.items !== undefined) ? 'full' : 'summary';
+    return { text, chars: text.length, mode, poolLines };
 }

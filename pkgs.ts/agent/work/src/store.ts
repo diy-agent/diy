@@ -41,7 +41,7 @@ function isWorkItemStatus(value: string): value is WorkItemStatus {
  *
  * 但**只有一个勾**（2026-12-10 用户裁「取消逐条：验收 = 人点一次」）：
  * `botDone` = 我核对过；人不再逐条勾 —— 人要做的动作只有「这条我验收了」那一次点击
- * （`workItems.accept`）。为什么不再共用 `FlowAcceptanceItem`：工作流那边的两个勾是给
+ * （Work 级 `tasks.accept`）。为什么不再共用 `FlowAcceptanceItem`：工作流那边的两个勾是给
  * 人逐步走查用的，而账本上 916 条验收里人勾过 0 条 —— 同一列里塞两种东西是死锁的根。
  * 落库时老数据的 `humanDone` 直接忽略（读时丢掉，不迁移）。
  */
@@ -347,7 +347,7 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         return removed;
     };
 
-    /** 验收一条 WorkItem（人/actor）：done → closed；open 的不能验收（还没标完成） */
+    /** 收一条 WorkItem（Work 级验收 / 自动挡用）：done → closed；open 的不能验收（还没标完成） */
     const acceptWorkItem = (taskId: string, workItemId: string): WorkItemRecord => {
         const current = readWorkItem(taskId, workItemId);
         if (current === undefined) throw new Error(`WorkItem不存在：${workItemId}`);

@@ -12,7 +12,7 @@ import {
     rejectTargets,
     transitionFlow,
 } from '@diy-agent/protocol';
-import { workItemsContextValue } from '@diy-agent/work';
+import { worksContextValue } from '@diy-agent/work';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { buildWorkTools } from '../../work-tools/src/index';
@@ -142,17 +142,26 @@ describe('store：Work 级 flow 游标与执行事件', () => {
         expect(view.steps.find((step) => step.id === 'verify')?.at).toBeGreaterThan(0);
     });
 
-    it('上下文 vars.workItems.flow 带步骤 state / current / assess', () => {
-        const source = {
-            workItems: [{ id: 'u1', workitem: 'x', status: 'open' as const, seq: 1 }],
-            catalog: defaultFlowCatalog(),
-            taskFlowId: 'dev',
+    it('上下文 vars.works 条目的 flow 带步骤 state / current / assess', () => {
+        const base = {
+            id: 'w1',
+            number: 1,
+            title: 'Work',
+            status: 'open',
+            flowId: 'dev',
             flowCurrent: 'verify',
+            workItems: [{ id: 'u1', workitem: 'x', status: 'open' as const, seq: 1 }],
         };
-        const value = workItemsContextValue(source);
+        const value = worksContextValue({ works: [base], catalog: defaultFlowCatalog(), focusedWorkId: 'w1' })?.['1'];
         expect(value?.flow?.steps.map((step) => step.state).slice(0, 3)).toEqual(['done', 'current', 'pending']);
         expect(value?.flow?.current).toBe('verify');
-        expect(workItemsContextValue({ ...source, flowCurrent: '__assess__' })?.flow?.assess).toBe(true);
+        expect(
+            worksContextValue({
+                works: [{ ...base, flowCurrent: '__assess__' }],
+                catalog: defaultFlowCatalog(),
+                focusedWorkId: 'w1',
+            })?.['1']?.flow?.assess,
+        ).toBe(true);
     });
 });
 

@@ -555,6 +555,16 @@ export class RpcChatClient implements ChatClient {
             data?: Record<string, unknown>;
         }): Promise<WorkRow> => this.call('tasks.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('tasks.remove', { id }),
+        /** Work 级验收（done WorkItem 全 closed + Work 归档）；前端 RPC = 人点的动作 → actor human */
+        accept: (id: string): Promise<{ ok: boolean; status: 'closed' }> =>
+            this.call('tasks.accept', { id, actor: HUMAN_ACTOR }),
+        /** Work 级打回（done WorkItem 回 open；原因写 journal） */
+        reject: (id: string, reason?: string): Promise<{ ok: boolean; status: 'open' }> =>
+            this.call('tasks.reject', {
+                id,
+                ...(reason === undefined ? {} : { reason }),
+                actor: HUMAN_ACTOR,
+            }),
     };
 
     /** 项目的增删改（同上） */
@@ -821,24 +831,9 @@ export class RpcChatClient implements ChatClient {
          */
         close: (id: string, workItemId: string, closed = true): Promise<{ ok: boolean; status: 'open' | 'closed' }> =>
             this.call('workItems.close', { id, workItemId, closed }),
-        /** 人删掉一条WorkItem（真删，并从所在批移走；误记 / 不做 / 重复时用） */
+        /** 人删掉一条WorkItem（真删；误记 / 不做 / 重复时用） */
         remove: (id: string, workItemId: string): Promise<{ ok: boolean }> =>
             this.call('workItems.remove', { id, workItemId }),
-        /** 验收一条 WorkItem（done → closed；open 的会被拒）。前端 RPC = 人点的动作 → actor human */
-        accept: (id: string, workItemId: string): Promise<{ ok: boolean; status: 'closed' }> =>
-            this.call('workItems.accept', { id, workItemId, actor: HUMAN_ACTOR }),
-        /** 打回一条 WorkItem（done → open；原因写 journal） */
-        reject: (
-            id: string,
-            workItemId: string,
-            reason?: string,
-        ): Promise<{ ok: boolean; status: 'open' }> =>
-            this.call('workItems.reject', {
-                id,
-                workItemId,
-                ...(reason === undefined ? {} : { reason }),
-                actor: HUMAN_ACTOR,
-            }),
     };
 
 

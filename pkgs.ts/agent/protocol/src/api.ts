@@ -148,7 +148,7 @@ export const tasksApi = RpcSchema.group({
          * 父任务派活（兼容薄壳；批 11 / u42 PR-B 起 = `delegation.delegate`）：
          * 新委派走 worker 租约（建 worker bot + Session，**不建子 task 账本 / 不建子批 / 不建 delegates 边**）。
          * 返回值 `task` 是 worker Session 的投影（`id` = sessionId，`type: 'worker'`），但无 task 行；
-         * `parentWorkItemId` 不填 = **整 Work 委派**（u78：worker 领整个 Work）。
+         * 租约是 **Work 级**（u78：worker 领整个 Work）；`parentWorkItemId` 仅作委派记录（可不填）。
          */
         spawn: RpcSchema.unary({
             input: {
@@ -161,9 +161,7 @@ export const tasksApi = RpcSchema.group({
                     .min(1)
                     .optional()
                     .describe('幂等派活键（批 25 / P0-2：同一父任务 + requestId 只建一个子；不给 = 不幂等）'),
-                parentWorkItemId: Id.optional().describe(
-                    '父WorkItem id；不填 = 整 Work 委派（u78：worker 领整个 Work，覆盖它的全部 WorkItem）',
-                ),
+                parentWorkItemId: Id.optional().describe('仅作委派记录（u78：租约是 Work 级，不按它切；可不填）'),
                 prompt: z.string().optional().describe('给子的首条任务说明（缺省自动拼）'),
                 autoStart: z
                     .boolean()
@@ -193,6 +191,28 @@ export const tasksApi = RpcSchema.group({
         }),
         /** 返回 { id, deleted: string[] }（任务只删自己） */
         remove: RpcSchema.unary({ input: { id: Id.describe('任务 id') }, output: Any }),
+        /**
+         * **Work 级验收**（2026-12-28 u74）：可验收判据与自动挡同一套 ——
+         * 至少一条 WorkItem 且全部 done/closed + flow 走完（无 flow 或 current=null）+ 无在办委派。
+         * 通过 → 一次性把该 Work 的 done 条目标 closed，再 close 归档（status=closed / closedAt / 清 pin）。
+         * 审批挡沿用 `assertAcceptActor`：human 挡只允许人（bot 不能调），auto 挡允许 bot。
+         */
+        accept: RpcSchema.unary({
+            input: { id: Id.describe('Work id'), actor: ActorParam },
+            output: Any,
+        }),
+        /**
+         * **Work 级打回**：该 Work 的 done WorkItem 全都退回 open（Work 保持 open），
+         * 原因写 journal + 房间公告。审批挡同 accept（human 挡只允许人；assertAcceptActor）。
+         */
+        reject: RpcSchema.unary({
+            input: {
+                id: Id.describe('Work id'),
+                reason: z.string().optional().describe('为什么打回（可选，写进 journal）'),
+                actor: ActorParam,
+            },
+            output: Any,
+        }),
         /**
          * 批量收口（2026-12-26）：把父任务名下「已完成」的 delegate 子任务一次关闭（供 hub / 人收尾用）。
          *
@@ -628,10 +648,10 @@ export const workItemsApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 模型实际读到的那段文本（`workItems` 节的 YAML）。
+         * 模型实际读到的这个 Work 在 `vars.works` 里的条目（YAML）。
          *
          * 为什么要开这个口子：界面能画树、能画图，但「模型到底读到了什么」此前只能靠 demo 推断。
-         * 文本由 `workItemsContextValue()` 生成、`toYaml()` 落字 —— 与上下文注入同一份代码，
+         * 文本由 `worksContextText()` 生成、`toYaml()` 落字 —— 与上下文注入同一份代码，
          * 所以这里显示的不是「另一种表达」，就是原文。
          */
         text: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
@@ -676,31 +696,6 @@ export const workItemsApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * **验收**（WorkItem 级）：`done` → `closed`（关闭权在人；open 的条目不能验收）。
-         */
-        accept: RpcSchema.unary({
-            input: {
-                id: Id.describe('任务房间 id'),
-                workItemId: Id.describe('WorkItem id'),
-                // 2026-12-25 过渡参数（见 ActorParam）：必填；ctx/header 身份做好后撤
-                actor: ActorParam,
-            },
-            output: Any,
-        }),
-        /**
-         * **打回一条 WorkItem**（2026-12-28 批退役后验收改 WorkItem 级）：`done` → `open`，
-         * 原因写 journal（append-only）。人动作（审批挡 human 挡只允许人）。
-         */
-        reject: RpcSchema.unary({
-            input: {
-                id: Id.describe('任务房间 id'),
-                workItemId: Id.describe('WorkItem id'),
-                reason: z.string().optional().describe('为什么打回（可选，写进 journal）'),
-                actor: ActorParam,
-            },
-            output: Any,
-        }),
-        /**
          * 人自己关闭 / 重开一条（2026-12-09 用户裁：「关闭权在人」）。
          *
          * 为什么人这一侧不走 `workitem_upsert` 的那道查验收的闸：验收没通过而人还是要关，
@@ -738,8 +733,7 @@ export const workerLeasesApi = RpcSchema.group({
     children: {
         acquire: RpcSchema.unary({
             input: {
-                workId: Id.describe('Work（任务）id'),
-                workitemId: Id.optional().describe('被指派的 WorkItem id；不填 = 整 Work 租约（u78：worker 领整个 Work）'),
+                workId: Id.describe('Work（任务）id（u78：租约是 Work 级，worker 领整个 Work）'),
                 parentBotId: Id.optional().describe('派活者 bot id（缺省 = Work 的 owner bot）'),
             },
             output: Any,
@@ -771,7 +765,6 @@ export const workerLeasesApi = RpcSchema.group({
         list: RpcSchema.unary({
             input: {
                 workId: Id.optional().describe('只看这个 Work 的租约'),
-                workitemId: Id.optional().describe('只看这条 WorkItem 的租约'),
                 workerBotId: Id.optional().describe('只看这个 worker bot 的租约'),
                 parentBotId: Id.optional().describe('只看这个派活者的租约'),
                 status: z.enum(['active', 'released', 'expired', 'revoked']).optional(),
@@ -1261,7 +1254,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'history.messages': '拉回发给 LLM 的消息历史：按房间 + 最近 N 轮直接回可读消息文本（user / assistant 正文；include 加 reasoning / tools / deltas）',
     'history.timeline': '压缩/老历史找回的第一个调用口：两档预算（tier1 房间主时间线：user 发言 + agent 结论 + notice，工具/思考折成 steps-index 带 ref，缺省 30K token；tier2 向前更早的 user 发言，缺省 10K）',
     // —— 委派（批 25 / P0-2）——
-    'delegation.delegate': '父任务委派一个子（批 11 / u42 PR-B：新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 task 账本 / 不建子批 / 不建 delegates 边）。幂等键 parentTaskId + requestId；parentWorkItemId 不填 = 整 Work 委派（u78：worker 领整个 Work）；autoStart≠false 时把首条说明投进 worker Session 叫醒它。返回 task 是 worker Session 投影（id=sessionId·type=worker·无 task 行）；回执走 delegation.report（childTaskId=sessionId）；你之后看 delegation.pending / inbox 等回执',
+    'delegation.delegate': '父任务委派一个子（批 11 / u42 PR-B：新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 task 账本 / 不建子批 / 不建 delegates 边）。幂等键 parentTaskId + requestId；租约是 Work 级（u78：worker 领整个 Work；parentWorkItemId 仅作委派记录、可不填）；autoStart≠false 时把首条说明投进 worker Session 叫醒它。返回 task 是 worker Session 投影（id=sessionId·type=worker·无 task 行）；回执走 delegation.report（childTaskId=sessionId）；你之后看 delegation.pending / inbox 等回执',
     'delegation.list': '查委派记录（按父 / 子任务筛；含状态 / attempt / 绑定关系）',
     'delegation.inbox': '父任务的回执 inbox（请审 / 阻塞 / 结算 / 合入；按 delegationId 或 sinceSeq 筛；也含父指令事件）',
     'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',
@@ -1329,19 +1322,19 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'workItems.list': '任务账本树（哪些做完、哪些现在能做）',
     // —— worker 租约（批 11 / u42）——
-    'workerLeases.acquire': 'owner 派活：建 worker bot（origin=worker · parent_bot_id）+ Session + 租约；workitemId 不填 = 整 Work 租约（u78，同一 Work 只一条 active 整-Work 租约）；fencing token 每 Work 单调 +1；同 WorkItem / 整-Work 已有 active 租约会被拒',
+    'workerLeases.acquire': 'owner 派活：建 worker bot（origin=worker · parent_bot_id）+ Session + Work 级租约（u78：租约 = 整个 Work，无 workitem_id）；同一 Work 只一条 active 租约；fencing token 每 Work 单调 +1',
     'workerLeases.heartbeat': '租约续期（worker 只能续自己的 + token 要匹配；人 / owner 不限）',
-    'workerLeases.release': '释放租约（worker 干完 / owner 代收）：active → released + 清 work_items.assignee_bot_id',
-    'workerLeases.revoke': '回收租约（owner / 人）：active → revoked + 清 assignee；同 WorkItem 可再 acquire（新 token）',
-    'workerLeases.list': '查租约（读前先懒判过期；按 work / workitem / worker / parent / status 筛）',
+    'workerLeases.release': '释放租约（worker 干完 / owner 代收）：active → released',
+    'workerLeases.revoke': '回收租约（owner / 人）：active → revoked；同 Work 可再 acquire（新 token）',
+    'workerLeases.list': '查租约（读前先懒判过期；按 work / worker / parent / status 筛）',
     'workerLeases.reclaimExpired': '显式跑一遍过期懒判（active 且 expires_at < now → expired + 清 assignee）',
     'workerLeases.write': 'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前 active 租约，否则拒）',
     'workItems.get': '一条WorkItem的全貌：本身 + 步骤 + 挂在上面的决策与日志',
-    'workItems.text': '账本的纯文本渲染（进提示词用）',
+    'workItems.text': '这个 Work 在 vars.works 的条目纯文本（YAML；与上下文注入同一份）',
     'workItems.storage': '库里那几行原样（work_items / work_tasks），给人核对存储用',
     'workItems.setWorkItem': '人改WorkItem正文（只动 workitem 一格）',
-    'workItems.accept': '验收 WorkItem（actor 必填；人参与挡只收 human）：done → closed（open 的不能验收）',
-    'workItems.reject': '打回 WorkItem（actor 必填）：done → open，原因写 journal',
+    'tasks.accept': 'Work 级验收（actor 必填；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
+    'tasks.reject': 'Work 级打回（actor 必填）：done WorkItem 回 open + 原因写 journal',
     'workItems.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'workItems.remove': '人删掉一条WorkItem（真删）',
     'workItems.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
@@ -1432,9 +1425,9 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     recovery: '启动时可恢复的房间：清单 / 恢复',
     skills: '技能清单：列（名字 + 说明）',
     history: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
-    tasks: '任务（Work）：列 / 建 / 改 / 删 / 聚焦（Work 页白板；批 11 / u43）',
+    tasks: '任务（Work）：列 / 建 / 改 / 删 / 聚焦 / 验收 / 打回',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
-    workItems: 'WorkItem账本：条目 / 批 / 修改要求 / 产物 / 收批',
+    workItems: 'WorkItem账本：条目 / 产物 / 改正文 / 关闭重开 / 删除',
     workerLeases: 'worker 租约：派活（acquire）/ 心跳 / 释放 / 回收 / 查 / fencing 写 deliverable·receipt',
     usage: '用量花费聚合（看板与 diy usage 同一份数）',
     telemetry: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',
@@ -2074,9 +2067,7 @@ export const delegationApi = RpcSchema.group({
         delegate: RpcSchema.unary({
             input: {
                 parentTaskId: Id.describe('父任务 id'),
-                parentWorkItemId: Id.optional().describe(
-                    '父WorkItem id；不填 = 整 Work 委派（u78：worker 领整个 Work）',
-                ),
+                parentWorkItemId: Id.optional().describe('仅作委派记录（u78：租约是 Work 级，不按它切；可不填）'),
                 requestId: z.string().min(1).describe('幂等派活键（同一父任务 + requestId 只会有一个子）'),
                 title: z.string().min(1).describe('子任务标题'),
                 workItems: z

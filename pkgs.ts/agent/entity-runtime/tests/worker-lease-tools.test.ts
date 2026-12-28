@@ -53,9 +53,12 @@ describe('worker_lease_* 工具面', () => {
 
     it('owner acquire → worker 续期 / 写交付（带 token）→ owner list / revoke', async () => {
         const { store, workitem, ownerTools } = setup();
-        const lease = (await toolOf(ownerTools, 'worker_lease_acquire').execute({
-            workitemId: workitem.id,
-        })) as { id: string; workerBotId: string; sessionId: string; fencingToken: number };
+        const lease = (await toolOf(ownerTools, 'worker_lease_acquire').execute({})) as {
+            id: string;
+            workerBotId: string;
+            sessionId: string;
+            fencingToken: number;
+        };
         expect(lease.fencingToken).toBe(1);
 
         // worker 的 Session 房：没有 workId（从自己名下的租约反查 work_id）
@@ -95,7 +98,6 @@ describe('worker_lease_* 工具面', () => {
             reason: '重派',
         })) as { status: string };
         expect(revoked.status).toBe('revoked');
-        expect(store.workItemOf('t1', workitem.id)?.assigneeBotId).toBeNull();
 
         // worker 不能 revoke
         await expect(
@@ -103,9 +105,11 @@ describe('worker_lease_* 工具面', () => {
         ).rejects.toThrow(/worker 不能 revoke/);
 
         // 重派后旧 token 写被拒；新 token 可写
-        const second = (await toolOf(ownerTools, 'worker_lease_acquire').execute({
-            workitemId: workitem.id,
-        })) as { id: string; workerBotId: string; fencingToken: number };
+        const second = (await toolOf(ownerTools, 'worker_lease_acquire').execute({})) as {
+            id: string;
+            workerBotId: string;
+            fencingToken: number;
+        };
         expect(second.fencingToken).toBe(2);
         const worker2Tools = buildWorkTools({ workerLeases: { store, botId: second.workerBotId } });
         // 旧 worker（旧 token / 不是持有者）都释放不了新租约
@@ -125,9 +129,7 @@ describe('worker_lease_* 工具面', () => {
     it('任务房没有 Work 时 acquire 报错（worker 房不能再派）', async () => {
         const { ownerTools } = setup();
         const workerTools = buildWorkTools({ workerLeases: { store: openTestStore(':memory:'), botId: 'w' } });
-        await expect(
-            toolOf(workerTools, 'worker_lease_acquire').execute({ workitemId: 'u1' }),
-        ).rejects.toThrow(/需要 workId/);
+        await expect(toolOf(workerTools, 'worker_lease_acquire').execute({})).rejects.toThrow(/需要 workId/);
         expect(ownerTools['worker_lease_acquire']).toBeDefined();
     });
 });

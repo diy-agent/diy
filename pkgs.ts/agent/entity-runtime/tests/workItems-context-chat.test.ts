@@ -1,4 +1,4 @@
-// workItems-context-chat.test.ts —— 房间注入的 `vars.workItems` 节（2026-12-28 全量 WorkItem 列表 + flow）。
+// workItems-context-chat.test.ts —— 房间注入的唯一账本上下文 `vars.works`（2026-12-28 u74 修订）。
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,8 +19,8 @@ afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-describe('房间注入的 workItems 节（全量 WorkItem 列表 + flow）', () => {
-    it('有 WorkItem 时 system 里有 vars.workItems（items + counts；没有 batches）', async () => {
+describe('房间注入的唯一账本上下文 vars.works（task 房 = 本房那一个 Work）', () => {
+    it('有 WorkItem 时 system 里有 vars.works（items + counts + focused）；没有 vars.workItems / vars.work', async () => {
         const dir = tmp();
         const store = openTestStore(':memory:');
         store.saveTask({
@@ -38,12 +38,16 @@ describe('房间注入的 workItems 节（全量 WorkItem 列表 + flow）', () 
         const estimate = await h.chat.nextRequestEstimate();
         const body = JSON.parse(estimate.text) as { system?: string };
         const sys = JSON.parse(body.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
-        expect(sys['workItems']?.vars).toBeDefined();
-        expect(JSON.stringify(sys['workItems']?.vars)).toContain('把账本改平');
+        expect(sys['works']?.vars).toBeDefined();
+        const text = JSON.stringify(sys['works']?.vars);
+        expect(text).toContain('把账本改平');
+        expect(text).toContain('focused');
+        expect(sys['workItems']?.vars).toBeUndefined();
+        expect(sys['work']?.vars).toBeUndefined();
         expect(sys).not.toHaveProperty('batches');
     });
 
-    it('没有 WorkItem 时：workItems 节缺席（不造空壳）', async () => {
+    it('没有 WorkItem 的 open Work 也在 works 里（counts 0 + B 档 hint 挂 focused 条目）', async () => {
         const dir = tmp();
         const store = openTestStore(':memory:');
         store.saveTask({
@@ -60,6 +64,8 @@ describe('房间注入的 workItems 节（全量 WorkItem 列表 + flow）', () 
         const estimate = await h.chat.nextRequestEstimate();
         const body = JSON.parse(estimate.text) as { system?: string };
         const sys = JSON.parse(body.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
-        expect(sys['workItems']?.vars).toHaveProperty('hint');
+        expect(sys['works']?.vars).toBeDefined();
+        expect(JSON.stringify(sys['works']?.vars)).toContain('账本还是空的');
+        expect(sys['workItems']?.vars).toBeUndefined();
     });
 });

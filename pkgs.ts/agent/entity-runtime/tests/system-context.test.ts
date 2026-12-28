@@ -295,7 +295,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         expect(ctx.system).toBe(open.system);
     });
 
-    it('workItems：全量 WorkItem 列表 + Work 级 flow 视图（不再有 batches）', async () => {
+    it('works：唯一账本上下文（进行中 Work map + 未 closed items + flow 视图）', async () => {
         const repo = tmp();
         const facts: WorkItemFacts[] = [
             { id: 'u1', workitem: '第一步', status: 'open', seq: 1, number: 1 },
@@ -306,48 +306,71 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            workItems: () => ({
-                workItems: facts,
+            works: () => ({
+                works: [
+                    {
+                        id: 'w1',
+                        number: 1,
+                        title: 'Work 一',
+                        status: 'open',
+                        flowId: 'dev',
+                        flowCurrent: 'dev',
+                        workItems: facts,
+                    },
+                ],
                 catalog: defaultFlowCatalog(),
-                taskFlowId: 'dev',
-                flowCurrent: 'dev',
+                focusedWorkId: 'w1',
             }),
         });
         const system = ctx.open().system;
-        expect(system).toContain('"workItems":');
-        expect(system).toContain('"items":');
-        expect(system).toContain('第一步');
-        expect(system).toContain('"counts":');
-        expect(system).toContain('"flow":');
-        expect(system).toContain('开发');
-        expect(system).not.toContain('"batches"');
-        expect(system).not.toContain('"memo":');
+        const vars = varsOf(system);
+        expect(vars).toContain('"works":');
+        expect(vars).toContain('第一步');
+        expect(vars).toContain('第二步');
+        expect(vars).not.toContain('已收的');
+        expect(vars).toContain('"counts":');
+        expect(vars).toContain('"flow":');
+        expect(vars).toContain('开发');
+        expect(vars).toContain('"focused":true');
+        expect(vars).not.toContain('"workItems"');
+        expect(vars).not.toContain('"work":');
+        expect(vars).not.toContain('"batches"');
+        expect(vars).not.toContain('"memo":');
     });
 
-    it('空账本：workItems 节缺席（不造空壳冒充）', async () => {
+    it('空 works：整节缺席（不造空壳冒充）', async () => {
         const repo = tmp();
         const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            workItems: () => ({ workItems: [] }),
+            works: () => ({ works: [] }),
         });
         const vars = varsOf(ctx.open().system);
+        expect(vars).not.toContain('"works"');
         expect(vars).not.toContain('"workItems"');
+        expect(vars).not.toContain('"work":');
         expect(vars).not.toContain('"batches"');
     });
 
-    it('workItems：WorkItem 变化只走 workItems 增量，system 逐字不动', async () => {
+    it('works：按 work key 走增量（改哪条只发该 key），system 逐字不动', async () => {
         const repo = tmp();
         const facts: WorkItemFacts[] = [
             { id: 'u1', workitem: '第一步', status: 'open', seq: 1, number: 1 },
             { id: 'u2', workitem: '第二步', status: 'open', seq: 2, number: 2 },
         ];
+        const other: WorkItemFacts[] = [{ id: 'x1', workitem: '另一个 Work', status: 'open', seq: 1, number: 1 }];
         const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            workItems: () => ({ workItems: facts }),
+            works: () => ({
+                works: [
+                    { id: 'w1', number: 1, title: 'Work 一', status: 'open', workItems: facts },
+                    { id: 'w2', number: 2, title: 'Work 二', status: 'open', workItems: other },
+                ],
+                focusedWorkId: 'w1',
+            }),
         });
         const open = ctx.open();
         expect(open.system).toContain('第一步');
@@ -356,8 +379,9 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         ctx.commit();
         facts[0] = { ...facts[0]!, status: 'done' };
         const step = ctx.step();
-        expect(step.delta?.paths).toContain('workItems');
+        expect(step.delta?.paths).toEqual([expect.stringMatching(/^works\.vars\..*1/)]);
         expect(step.user).toContain('done');
+        expect(step.user).not.toContain('另一个 Work');
         expect(ctx.system).toBe(open.system);
     });
 

@@ -701,8 +701,8 @@ export interface Store {
     /** worker 租约按 Session（chat id）查最新一张（停止/回收时从 childTaskId 反查租约） */
     workerLeaseBySession(sessionId: string): WorkerLeaseRecord | undefined;
     /**
-     * worker Session 的 Chat 投影（PR-B）：从租约 + 父 Work + WorkItem 算出一个可运行的 Chat spec
-     *（type='worker'，data 带 title / dir / projectId / workId / workitemId / leaseId）。
+     * worker Session 的 Chat 投影（PR-B；u78 租约 = Work 级）：从租约 + 它的 Work 算出一个可运行的 Chat spec
+     *（type='worker'，data 带 title / dir / projectId / workId / leaseId）。
      * 不进 listChats（不进侧栏）；chatOf 拿不到房间时回退到它。
      */
     workerChatOf(sessionId: string): Chat | undefined;
@@ -3564,29 +3564,11 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 .get(sessionId) as Record<string, unknown> | undefined;
             if (row === undefined) return undefined;
             const workId = String(row['work_id']);
-            // u78：workitem_id 可空 —— NULL = 整 Work 租约
-            const rawItemId = row['workitem_id'];
-            const workitemId = rawItemId === null || rawItemId === undefined ? null : String(rawItemId);
+            // u78：租约是 Work 级（没有 workitem_id）—— worker 会话标题用 Work 标题
             const task = readTask(workId);
             const project = task === undefined ? undefined : taskStore.readProject(task.projectId);
-            const itemRow =
-                workitemId === null
-                    ? undefined
-                    : (db
-                          .prepare('SELECT workitem FROM work_items WHERE task_id = ? AND id = ?')
-                          .get(workId, workitemId) as { workitem?: string } | undefined);
-            const firstLine = (itemRow?.workitem ?? '').trim().split('\n')[0]?.trim() ?? '';
             const workTitle = (task?.title ?? '').trim();
-            const title =
-                firstLine !== ''
-                    ? firstLine.length > 40
-                        ? `${firstLine.slice(0, 40)}…`
-                        : firstLine
-                    : workitemId === null
-                      ? workTitle === ''
-                          ? '整 Work worker'
-                          : `${workTitle.length > 32 ? `${workTitle.slice(0, 32)}…` : workTitle} · 整 Work`
-                      : `worker ${workitemId}`;
+            const title = workTitle === '' ? 'worker' : workTitle;
             const dir = task?.dir ?? project?.dir ?? null;
             return {
                 id: sessionId,
@@ -3596,7 +3578,6 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     ...(dir === null || dir === '' ? {} : { dir }),
                     ...(task === undefined ? {} : { projectId: task.projectId }),
                     workId,
-                    ...(workitemId === null ? { wholeWork: true } : { workitemId }),
                     leaseId: String(row['id']),
                 },
                 botId: String(row['worker_bot_id']),

@@ -13,8 +13,6 @@ import { openLinkedChat } from '@diy-agent/entity-chat';
 export type WorkerLease = {
     id: string;
     workId?: string;
-    /** null = 整 Work 租约（u78） */
-    workitemId?: string | null;
     workerBotId?: string;
     sessionId?: string;
     fencingToken?: number;

@@ -1,8 +1,8 @@
 // WorkItemBoardView —— 任务页「目标」视图：WorkItem 账本（2026-12-28 批退役后改 WorkItem 级）。
 //
 // 这一页回答两件事：**有哪些 WorkItem、各到什么状态**。
-// 状态只有三档：open（未做）/ done（bot 标完成，待人验收）/ closed（人验收过）。
-// 人只在 done 的条目上做两个动作：验收（closed）/ 打回（回 open）；人可以改正文 / 删条目。
+// 状态只有三档：open（未做）/ done（bot 标完成）/ closed（已验收）。
+// 验收 / 打回是 **Work 级**（2026-12-28 u74，不是 WorkItem 级）；人可以改正文 / 删条目。
 // 流内的工作流条（WorkflowBar）在 pages.tsx，这里不再挂批卡。
 //
 // 「源码」开关在区域标题栏（`WorkItemSourceToggle`），两边共用状态（workItemsSource.ts）。
@@ -36,8 +36,6 @@ function WorkItemRow({
     onCancelEdit,
     onSave,
     onRemove,
-    onAccept,
-    onReject,
 }: {
     workitem: WorkItemItem;
     editing: boolean;
@@ -48,8 +46,6 @@ function WorkItemRow({
     onCancelEdit: () => void;
     onSave: () => void;
     onRemove: () => void;
-    onAccept: () => void;
-    onReject: () => void;
 }): React.JSX.Element {
     const meta = workItemStatusMeta(workitem.status, false);
     return (
@@ -92,16 +88,6 @@ function WorkItemRow({
             </div>
             {editing ? null : (
                 <div className="flex flex-wrap items-center gap-1 pl-3.5">
-                    {workitem.status === 'done' ? (
-                        <>
-                            <Button size="xs" disabled={busy} data-workitem-accept onClick={onAccept}>
-                                验收
-                            </Button>
-                            <Button size="xs" variant="outline" disabled={busy} data-workitem-reject onClick={onReject}>
-                                打回
-                            </Button>
-                        </>
-                    ) : null}
                     <Button size="xs" variant="ghost" disabled={busy} onClick={onEdit}>
                         改正文
                     </Button>
@@ -119,14 +105,7 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     const [editingId, setEditingId] = React.useState<string | null>(null);
     const [draft, setDraft] = React.useState('');
     const [busyId, setBusyId] = React.useState<string | null>(null);
-    const {
-        board,
-        error,
-        acceptWorkItem,
-        rejectWorkItem,
-        removeWorkItem,
-        saveWorkItem,
-    } = useWorkItemBoard(chat.id);
+    const { board, error, acceptWork, rejectWork, removeWorkItem, saveWorkItem } = useWorkItemBoard(chat.id);
     // 源码只在切过去时才拉（常量开关：不轮询浪费 RPC）
     const { view: textView, error: textError } = useWorkItemText(chat.id, source);
     const [sourceTab, setSourceTab] = React.useState<'storage' | 'task' | 'context'>('storage');
@@ -168,6 +147,8 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
 
     const loading = board === null;
     const workItems = board?.rows ?? [];
+    const allVerified = workItems.length > 0 && workItems.every((row) => row.status === 'done' || row.status === 'closed');
+    const hasDone = workItems.some((row) => row.status === 'done');
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
     const act = async (id: string, action: () => Promise<boolean>): Promise<boolean> => {
         setBusyId(id);
@@ -219,7 +200,7 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                             ) : sourceTab === 'task' ? (
                                 <span>work_tasks 那一行（任务数据的原始行）</span>
                             ) : (
-                                <span>注入 system 的 vars.workItems 原文</span>
+                                <span>注入 system 的 vars.works（这个 Work 的条目）</span>
                             )}
                             {sourceTab === 'context' && textView !== null && (
                                 <span>
@@ -281,6 +262,21 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                     </div>
                 ) : (
                     <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto bg-muted p-1.5">
+                        {allVerified ? (
+                            <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs">
+                                <span className="min-w-0 flex-1">
+                                    Work 级验收：{hasDone ? 'done 条目全收成 closed 并归档 Work' : 'Work 已全验收，可归档'}
+                                </span>
+                                <Button size="xs" disabled={busyId === '__work__'} data-work-accept onClick={() => void act('__work__', () => acceptWork())}>
+                                    验收 Work（归档）
+                                </Button>
+                                {hasDone ? (
+                                    <Button size="xs" variant="outline" disabled={busyId === '__work__'} data-work-reject onClick={() => void act('__work__', () => rejectWork())}>
+                                        打回 Work
+                                    </Button>
+                                ) : null}
+                            </div>
+                        ) : null}
                         {workItems.map((workitem) => (
                             <WorkItemRow
                                 key={workitem.id}
@@ -300,8 +296,6 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                     })
                                 }
                                 onRemove={() => void act(workitem.id, () => removeWorkItem(workitem.id))}
-                                onAccept={() => void act(workitem.id, () => acceptWorkItem(workitem.id))}
-                                onReject={() => void act(workitem.id, () => rejectWorkItem(workitem.id))}
                             />
                         ))}
                     </div>

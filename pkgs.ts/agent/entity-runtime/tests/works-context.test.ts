@@ -1,0 +1,149 @@
+// works-context.test.ts —— dir bot 上下文自动挂「进行中 Work」（vars.works，2026-12-28 u74）。
+//
+// 口径：
+//   · 进行中（open）的 Work 自动进 vars.works（map，key = Work 号），不依赖聚焦；
+//   · 归档（closed）的 Work 不再出现（归档 = 不再进 context）；
+//   · 每个 Work 只列未 closed 的 WorkItem（open / done），closed 只进 counts；
+//   · 条数过线退化成 counts + note。
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { defaultFlowCatalog } from '@diy-agent/protocol';
+import { worksContextValue, type WorkContextFacts } from '@diy-agent/work';
+import type { Chat } from '@diy-agent/protocol';
+
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
+import { BOT_A, makeChat } from './support/harness';
+
+const dirs: string[] = [];
+function tmp(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'works-ctx-'));
+    dirs.push(dir);
+    return dir;
+}
+afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function item(id: string, status: 'open' | 'done' | 'closed', seq: number, workitem = `工作 ${id}`) {
+    return { id, workitem, status, seq, number: seq };
+}
+
+function work(overrides: Partial<WorkContextFacts> & { id: string; number: number; title: string }): WorkContextFacts {
+    return { status: 'open', workItems: [], ...overrides };
+}
+
+describe('worksContextValue：进行中 Work 的 map（vars.works）', () => {
+    it('空 / 全归档 → undefined（整节缺席）', () => {
+        expect(worksContextValue({ works: [] })).toBeUndefined();
+        expect(
+            worksContextValue({ works: [work({ id: 'w1', number: 1, title: '已归档', status: 'closed' })] }),
+        ).toBeUndefined();
+    });
+
+    it('按 Work 号做 key；带 id/title/focused/approvalMode/flow/items/counts；closed Work 不进', () => {
+        const value = worksContextValue({
+            catalog: defaultFlowCatalog(),
+            defaultApprovalMode: 'auto',
+            focusedWorkId: 'w1',
+            works: [
+                work({
+                    id: 'w1',
+                    number: 225,
+                    title: '进行中一',
+                    flowId: 'dev',
+                    flowCurrent: 'dev',
+                    workItems: [item('u1', 'open', 1), item('u2', 'done', 2), item('u3', 'closed', 3)],
+                }),
+                work({
+                    id: 'w2',
+                    number: 226,
+                    title: '进行中二',
+                    approvalMode: 'human',
+                    workItems: [item('u4', 'open', 1, '一条很长的标题')],
+                }),
+                work({ id: 'w3', number: 227, title: '已归档', status: 'closed', workItems: [item('u9', 'open', 1)] }),
+            ],
+        });
+        expect(Object.keys(value ?? {})).toEqual(['225', '226']);
+        expect(value?.['225']).toMatchObject({
+            id: 'w1',
+            title: '进行中一',
+            focused: true,
+            approvalMode: 'auto',
+            counts: { open: 1, done: 1, closed: 1 },
+        });
+        // 只列未 closed 的 WorkItem
+        expect(value?.['225']?.items).toEqual(['- [open] #1 工作 u1 (u1)', '- [done] #2 工作 u2 (u2)']);
+        expect(value?.['225']?.flow).toMatchObject({ id: 'dev', current: 'dev', done: false });
+        expect(value?.['226']).toMatchObject({ approvalMode: 'human', counts: { open: 1, done: 0, closed: 0 } });
+        expect(value?.['226']).not.toHaveProperty('flow');
+        expect(value?.['227']).toBeUndefined();
+    });
+
+    it('全部 closed 的 open Work：不出 items、counts.closed 记数（仍挂在 map 里等归档 / 验收）', () => {
+        const value = worksContextValue({
+            works: [work({ id: 'w1', number: 1, title: '待归档', workItems: [item('u1', 'closed', 1)] })],
+        });
+        expect(value?.['1']?.counts).toEqual({ open: 0, done: 0, closed: 1 });
+        expect(value?.['1']).not.toHaveProperty('items');
+    });
+
+    it('未 closed 条目过 40 行 → 退化为 counts + note', () => {
+        const items = Array.from({ length: 45 }, (_, i) => item(`u${i + 1}`, 'open', i + 1));
+        const value = worksContextValue({ works: [work({ id: 'w1', number: 1, title: '大 Work', workItems: items })] });
+        expect(value?.['1']?.items).toBeUndefined();
+        expect(value?.['1']?.counts?.open).toBe(45);
+        expect(value?.['1']?.note).toContain('45');
+    });
+});
+
+describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦）', () => {
+    it('两个 open Work 全在 vars.works；closed Work 不在；没有聚焦也有', async () => {
+        const dir = tmp();
+        const store = openTestStore();
+        store.saveProject({ id: TEST_PROJECT_ID, name: '项目', dir, createdAt: 1 });
+        store.saveTask({
+            id: 'w-open',
+            title: '进行中的 Work',
+            projectId: TEST_PROJECT_ID,
+            dir: null,
+            status: 'open',
+            closedAt: null,
+            pinnedAt: null,
+        });
+        store.saveTask({
+            id: 'w-closed',
+            title: '已归档的 Work',
+            projectId: TEST_PROJECT_ID,
+            dir: null,
+            status: 'closed',
+            closedAt: 100,
+            pinnedAt: null,
+        });
+        store.saveWorkItem({ taskId: 'w-open', workitem: '做这一步', status: 'open' });
+        store.saveWorkItem({ taskId: 'w-closed', workitem: '归档里的东西', status: 'open' });
+        const spec: Chat = {
+            id: TEST_PROJECT_ID,
+            type: 'project',
+            botId: BOT_A.id,
+            data: { name: '项目', dir },
+        };
+        store.saveChat(spec as never);
+        const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills') });
+        const estimate = await h.chat.nextRequestEstimate();
+        const body = JSON.parse(estimate.text) as { system?: string };
+        const sys = JSON.parse(body.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
+        const works = sys['works']?.vars as Record<string, Record<string, unknown>> | undefined;
+        expect(works).toBeDefined();
+        expect(Object.keys(works ?? {})).toHaveLength(1);
+        const only = Object.values(works ?? {})[0] ?? {};
+        expect(only['id']).toBe('w-open');
+        expect(only['title']).toBe('进行中的 Work');
+        expect(JSON.stringify(only)).toContain('做这一步');
+        expect(JSON.stringify(works)).not.toContain('归档里的东西');
+    });
+});

@@ -15,6 +15,7 @@ import {
     formatFindingText,
     normalizeFlowLoopSettings,
     recheckAccept,
+    recheckClose,
     type FlowLoopContextSnapshot,
     type FlowLoopFinding,
     type FlowLoopFindingKind,
@@ -49,10 +50,20 @@ export interface FlowLoopNotifierPort {
 /** 授权检查（组合根实现）：自动挡只在授权内动作（审批挡 / 任务未关 / 开关仍开…） */
 export interface FlowLoopAuthorizationPort {
     allowAccept(input: { finding: FlowLoopFinding; fresh: FlowLoopTaskSnapshot }): boolean | Promise<boolean>;
+    /** Work 级归档授权（可选；不给时退回 allowAccept） */
+    allowClose?(input: { finding: FlowLoopFinding; fresh: FlowLoopTaskSnapshot }): boolean | Promise<boolean>;
 }
 
 export type FlowLoopAcceptOutcomeState =
     | 'accepted'
+    | 'already-closed'
+    | 'cas-mismatch'
+    | 'ineligible'
+    | 'unauthorized'
+    | 'error';
+
+export type FlowLoopCloseOutcomeState =
+    | 'closed-work'
     | 'already-closed'
     | 'cas-mismatch'
     | 'ineligible'
@@ -66,6 +77,11 @@ export interface FlowLoopAcceptOutcome {
     closed?: string[];
 }
 
+export interface FlowLoopCloseOutcome {
+    state: FlowLoopCloseOutcomeState;
+    reason?: string;
+}
+
 /** 动作端口（组合根实现；只在 settings 允许且资格 + 授权 + CAS 都过时才被调用） */
 export interface FlowLoopActionPort {
     /** 组合根在内部**再重读一次**并对 expectedCas 做 CAS 比对后才落 store.acceptDoneWorkItems */
@@ -74,6 +90,12 @@ export interface FlowLoopActionPort {
         expectedCas: string;
         finding: FlowLoopFinding;
     }): Promise<FlowLoopAcceptOutcome>;
+    /** Work 级归档：同样重读 + CAS 后落账（close Work：status=closed + closedAt） */
+    close?(input: {
+        taskId: string;
+        expectedCas: string;
+        finding: FlowLoopFinding;
+    }): Promise<FlowLoopCloseOutcome>;
 }
 
 /** 事件源端口（可选）：start() 时订阅，stop() 时退订；回调里推一条 trigger */
@@ -108,7 +130,8 @@ export interface FlowLoopNotifiedRecord {
 export interface FlowLoopActionResult {
     taskId: string;
     casToken: string;
-    state: FlowLoopAcceptOutcomeState | 'skipped';
+    action: 'accept' | 'close';
+    state: FlowLoopAcceptOutcomeState | FlowLoopCloseOutcomeState | 'skipped';
     reason?: string;
     at: number;
 }
@@ -184,6 +207,8 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
      * 不再重复动作；error 只在冷却后重试。**CAS 指纹变了 = 账本变了 = 新的一次判定**。
      */
     const acceptDecisions = new Map<string, { state: FlowLoopAcceptOutcomeState; at: number }>();
+    /** Work 级归档的决定记录（同 acceptDecisions 的幂等口径） */
+    const closeDecisions = new Map<string, { state: FlowLoopCloseOutcomeState; at: number }>();
 
     const recordAction = (action: FlowLoopActionResult): void => {
         recentActions.push(action);
@@ -212,6 +237,7 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
             const skipped: FlowLoopActionResult = {
                 taskId,
                 casToken,
+                action: 'accept',
                 state: 'skipped',
                 reason: `同一 CAS 已决定过（${previous.state}），不重复动作`,
                 at,
@@ -229,6 +255,7 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
             const action: FlowLoopActionResult = {
                 taskId,
                 casToken,
+                action: 'accept',
                 state,
                 ...(reason === undefined || reason === '' ? {} : { reason }),
                 at,
@@ -282,6 +309,102 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
                 finding,
             });
             return finish(outcome.state, outcome.reason, outcome.closed);
+        } catch (cause) {
+            const message = messageOf(cause);
+            errors.push({ taskId, message });
+            return finish('error', message);
+        }
+    };
+
+    /** 自动挡归档 Work（同 maybeAutoAccept 的重读 + 授权 + CAS + 幂等） */
+    const maybeAutoClose = async (
+        finding: FlowLoopFinding,
+        context: FlowLoopContextSnapshot,
+        settings: FlowLoopSettings,
+        at: number,
+        errors: Array<{ taskId?: string; message: string }>,
+    ): Promise<FlowLoopActionResult | undefined> => {
+        if (finding.kind !== 'work-complete') return undefined;
+        if (finding.eligibility?.eligible !== true) return undefined;
+        if (settings.readonly || !settings.autoAccept) return undefined;
+
+        const taskId = finding.taskId;
+        const casToken = finding.casToken ?? '';
+        const casKey = `${taskId}:${casToken}`;
+        const previous = closeDecisions.get(casKey);
+        if (previous !== undefined && !(previous.state === 'error' && at - previous.at >= retryCooldownMs)) {
+            const skipped: FlowLoopActionResult = {
+                taskId,
+                casToken,
+                action: 'close',
+                state: 'skipped',
+                reason: `同一 CAS 已决定过（${previous.state}），不重复动作`,
+                at,
+            };
+            recordAction(skipped);
+            return skipped;
+        }
+
+        const finish = (
+            state: FlowLoopCloseOutcomeState | 'skipped',
+            reason?: string,
+        ): FlowLoopActionResult => {
+            closeDecisions.set(casKey, { state: state === 'skipped' ? 'ineligible' : state, at });
+            const action: FlowLoopActionResult = {
+                taskId,
+                casToken,
+                action: 'close',
+                state,
+                ...(reason === undefined || reason === '' ? {} : { reason }),
+                at,
+            };
+            recordAction(action);
+            log({
+                level: state === 'closed-work' ? 'info' : 'warn',
+                text:
+                    state === 'closed-work'
+                        ? `flow-loop 自动挡归档：${taskId}`
+                        : `flow-loop 自动挡归档未执行（${state}）：${taskId}${reason === undefined ? '' : ` —— ${reason}`}`,
+                data: { taskId, casKey },
+            });
+            return action;
+        };
+
+        if (deps.actions?.close === undefined) return finish('skipped', '未装配归档动作端口');
+        if (deps.authorization === undefined) return finish('unauthorized', '未装配授权端口（宁可不动作）');
+
+        let fresh: FlowLoopTaskSnapshot | undefined;
+        try {
+            fresh = await deps.reader.readTask(taskId);
+        } catch (cause) {
+            const message = messageOf(cause);
+            errors.push({ taskId, message });
+            return finish('error', message);
+        }
+        if (fresh === undefined) return finish('ineligible', '任务已不存在');
+        const recheck = recheckClose({ snapshot: fresh, context, expectedCas: casToken });
+        if (recheck.state === 'already-closed') return finish('already-closed');
+        if (recheck.state === 'cas-mismatch') return finish('cas-mismatch', recheck.reason);
+        if (recheck.state === 'ineligible') return finish('ineligible', recheck.reason);
+
+        let allowed = false;
+        try {
+            const allow = deps.authorization.allowClose ?? deps.authorization.allowAccept;
+            allowed = await allow({ finding, fresh });
+        } catch (cause) {
+            const message = messageOf(cause);
+            errors.push({ taskId, message });
+            return finish('error', `授权检查异常：${message}`);
+        }
+        if (!allowed) return finish('unauthorized', '授权检查未通过');
+
+        try {
+            const outcome = await deps.actions.close({
+                taskId,
+                expectedCas: recheck.casToken,
+                finding,
+            });
+            return finish(outcome.state, outcome.reason);
         } catch (cause) {
             const message = messageOf(cause);
             errors.push({ taskId, message });
@@ -380,9 +503,13 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
                     }
                 }
 
-                // 自动挡 accept（独立开关 + 非只读）
+                // 自动挡 accept / close（独立开关 + 非只读）
                 if (finding.kind === 'awaiting-accept') {
                     const action = await maybeAutoAccept(finding, context, settings, at, errors);
+                    if (action !== undefined) actions.push(action);
+                }
+                if (finding.kind === 'work-complete') {
+                    const action = await maybeAutoClose(finding, context, settings, at, errors);
                     if (action !== undefined) actions.push(action);
                 }
             }
