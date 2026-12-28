@@ -1,5 +1,14 @@
 # @diy-agent/compaction
 
+## [0.1.4-dev](https://github.com/diy-agent/diy/compare/compaction-v0.1.3...compaction-v0.1.4-dev) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/context bumped from ^0.1.3 to ^0.2.0-dev
+
 ## 0.1.3
 
 ### Patch Changes

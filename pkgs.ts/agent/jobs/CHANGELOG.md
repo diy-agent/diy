@@ -1,5 +1,16 @@
 # @diy-agent/jobs
 
+## [0.1.3-dev](https://github.com/diy-agent/diy/compare/jobs-v0.1.2...jobs-v0.1.3-dev) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/context bumped from ^0.1.2 to ^0.2.0-dev
+    * @diy-agent/os bumped from * to 0.2.0-dev
+    * @diy-agent/tools bumped from ^0.1.2 to ^0.1.5-dev
+
 ## 0.1.2
 
 ### Patch Changes

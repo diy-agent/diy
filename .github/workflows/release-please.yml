@@ -20,6 +20,8 @@ permissions:
 
 jobs:
   release-please:
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -43,6 +45,29 @@ jobs:
           config-file: ${{ steps.cfg.outputs.config }}
           manifest-file: ${{ steps.cfg.outputs.manifest }}
 
+      # release-please 只改 package.json + CHANGELOG（+ package-lock.json），不动 bun.lock →
+      # Release PR 合并后自动跑 sync-lock 把 bun.lock 对齐并提交（chore 提交，不触发新 release）
+      - name: 对齐 lock（bun.lock）
+        if: ${{ steps.release.outputs.releases_created == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch "${GITHUB_REF_NAME}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" sync-lock
+          cd sync-lock
+          node scripts/release.mjs sync-lock
+          if git diff --quiet; then
+            echo "lock 已对齐，无需提交"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bun.lock package-lock.json
+          git commit -m "chore(release): sync lock —— 对齐 release-please Release PR 之后的 bun.lock"
+          git push
+
       # release-please 用 GITHUB_TOKEN 建的 tag 不会再触发 push tag 的 workflow（防递归）→
       # 用 workflow_dispatch 拉起桌面整包发布（Windows 安装包 + R2）。
       - name: 触发桌面整包发布（Windows）
@@ -52,3 +77,41 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.release.outputs['pkgs.ts/app/diy--tag_name'] }}
         run: gh workflow run release.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" -f tag="${TAG}"
+
+  # npm 发布：Release PR 合并、release 产出后自动发（版本号已在 Release PR 里写好）
+  #   dev 分支 → dist-tag dev（版本 0.5.0-dev…）
+  #   main    → dist-tag latest（正式版）
+  # 仅发 scripts/publish-targets.mjs 的库包（`.\/sha.sh publish` 那条线）；app（publish app）仍手动。
+  publish-npm:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.releases_created == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: 装依赖
+        shell: bash
+        run: bash sha.sh sync-deps
+
+      - name: 发 npm（libs）
+        shell: bash
+        env:
+          NPM_PUBLISH_TOKEN: ${{ secrets.NPM_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_NAME}" = "dev" ]; then
+            bash sha.sh publish --tag dev
+          else
+            bash sha.sh publish
+          fi
