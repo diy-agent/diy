@@ -85,5 +85,5 @@ diy --version
 - 更新流：`window.diyContentUpdater.check()` 并发探测 registry（缺省 npmmirror → npmjs，`DIY_UPDATE_REGISTRY` 显式覆盖，取最快）
   → 有新版 → `install()` 下载 tarball（SRI 校验）→ 解到 runtime → 切指针 → 停 server → 新入口起 server → 窗口 `loadURL` 刷新（不重启壳）
   → 失败则把指针拨回去；旧版本目录留最近 2 份。
-- 版本线：两端统一一个产品版本（`.changeset/config.json` 的 `linked`，同步 bump）。
+- 版本线：两端统一一个产品版本（release-please `linked-versions` 插件，components `diy` / `app-diy` 同步 bump）。
 - UI 入口：页面经 `window.diyContentUpdater`（status / check / install / onStatus）触发。

@@ -144,6 +144,11 @@ sha.def "gen-models" \
 # 包内快照 = 目录的离线兜底（2026-11-27）：没有它，模型面板一家服务商都没有。
 # 快照不进 git，所以**每个新 worktree 都得由这一步生成**。sync 会自动调，
 # 平时想手动刷新就 ./sha.sh gen-models [--force]。
+sha.def "gen-release-please-config" --desc "生成 release-please 的 4 个配置（main/dev 的 config + manifest；从发布清单与各包版本推）"
+gen-release-please-config() {
+    run node scripts/gen-release-please-config.mjs "$@"
+}
+
 gen-models()  {
     local target="pkgs.ts/model/models-dev-snapshot/dist/models.dev.json"
     local force=0
@@ -1157,7 +1162,7 @@ ci() {
 # 不再依赖每包自己的 sha.sh publish（43 个目标逐个加子命令只会漂）。
 
 # 发版工具（##522）：bump 版本 + 同步仓内引用 + 看谁还没发。改文件不提交，发布仍走 publish。
-sha.def "release" --desc "发版工具：status | changeset（按 git 提交自动生成 changeset） | version（changeset version + lock 对齐） | sync-lock | bump …（应急） | dev … | self-test"
+sha.def "release" --desc "发版工具：status | sync-lock（release-please 后对齐 lock） | bump …（应急） | dev …（dev 测试包） | self-test"
 release() { run node scripts/release.mjs "$@"; }
 
 publish() {
