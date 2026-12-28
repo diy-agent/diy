@@ -67,6 +67,7 @@ interface TaskRow {
     reasoningEffort?: string | null;
     instructions?: string | null;
     projectId?: string;
+    updatedAt?: number;
 }
 
 describe('task bot 收敛（批 11 / u43）', () => {
@@ -145,6 +146,19 @@ describe('task bot 收敛（批 11 / u43）', () => {
             });
             expect(cleared.modelKey).toBeNull();
             expect(cleared.instructions).toBeNull();
+
+            // 回归（PR #1332 review）：tasks.update 改内容后 updatedAt 必须推进
+            // （updateTaskDomain 曾把旧 updatedAt 一起 spread 进 saveTask → 时间戳不涨）
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            const renamed = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
+                input: { id: task.id, title: '收敛 Work（改名）' },
+            });
+            expect(renamed.updatedAt).toBeGreaterThan(cleared.updatedAt ?? 0);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            const closedRow = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
+                input: { id: task.id, status: 'closed' },
+            });
+            expect(closedRow.updatedAt).toBeGreaterThan(renamed.updatedAt ?? 0);
         } finally {
             transport.close();
         }

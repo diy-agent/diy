@@ -2412,8 +2412,13 @@ async function updateTaskDomain(input: {
     }
     const data = input.data ?? {};
     type TaskInput = Parameters<typeof store.saveTask>[0];
+    // 别把旧 updatedAt 带进 saveTask：writeTask 里 `task.updatedAt ?? Date.now()` 会取到旧值，
+    // 于是改了内容 updatedAt 也不推进（writeTask 的 sameTaskContent 只决定「是不是真变了」，
+    // 时间戳本身必须由 writeTask 现盖）。
+    const base: TaskInput = { ...current };
+    delete base.updatedAt;
     const next: TaskInput = {
-        ...current,
+        ...base,
         ...(input.name === undefined ? {} : { title: input.name }),
         ...(typeof data['title'] === 'string' ? { title: data['title'] } : {}),
         ...(data['status'] === 'open' || data['status'] === 'closed' ? { status: data['status'] } : {}),

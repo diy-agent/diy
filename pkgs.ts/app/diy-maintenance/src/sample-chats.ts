@@ -84,7 +84,7 @@ export function seedSampleChats(store: Store, options: { force?: boolean } = {})
             const owner = store.listBots().find((bot) => bot.domainId === projectId);
             const task = store.taskOf(sample.id);
             if (owner !== undefined && task !== undefined && (task.ownerBotId ?? null) !== owner.id) {
-                store.saveTask({ ...task, ownerBotId: owner.id });
+                store.saveTask({ ...task, ownerBotId: owner.id, updatedAt: Date.now() });
             }
         }
         (existing.has(sample.id) ? result.replaced : result.created).push(sample.id);
