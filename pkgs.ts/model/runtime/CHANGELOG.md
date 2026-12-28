@@ -1,5 +1,14 @@
 # @diy-agent/model-runtime
 
+## [0.1.4-dev.1](https://github.com/diy-agent/diy/compare/model-runtime-v0.1.4-dev...model-runtime-v0.1.4-dev.1) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/protocol bumped from 0.3.0-dev to 0.3.0-dev.1
+
 ## [0.1.4-dev](https://github.com/diy-agent/diy/compare/model-runtime-v0.1.3...model-runtime-v0.1.4-dev) (2026-12-28)
 
 

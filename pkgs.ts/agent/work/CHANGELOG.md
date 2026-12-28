@@ -1,5 +1,19 @@
 # @diy-agent/work
 
+## [0.4.0-dev.1](https://github.com/diy-agent/diy/compare/work-v0.4.0-dev...work-v0.4.0-dev.1) (2026-12-28)
+
+
+### Features
+
+* **work:** 批次 15 UI 修复 + worker 租约改 Work 级（u78）+ 蜂窝一格=一个 Work ([#1355](https://github.com/diy-agent/diy/issues/1355)) ([f259d25](https://github.com/diy-agent/diy/commit/f259d25ad397f6f8dd2cbfb625915f989eb62343))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/protocol bumped from 0.3.0-dev to 0.3.0-dev.1
+
 ## [0.4.0-dev](https://github.com/diy-agent/diy/compare/work-v0.3.0...work-v0.4.0-dev) (2026-12-28)
 
 

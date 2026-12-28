@@ -1,5 +1,15 @@
 # @diy-agent/agent-tools-contracts
 
+## [0.1.4-dev.1](https://github.com/diy-agent/diy/compare/agent-tools-contracts-v0.1.4-dev...agent-tools-contracts-v0.1.4-dev.1) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/agent bumped from 0.1.0-dev to 0.1.0-dev.1
+    * @diy-agent/model-runtime bumped from 0.1.4-dev to 0.1.4-dev.1
+
 ## [0.1.4-dev](https://github.com/diy-agent/diy/compare/agent-tools-contracts-v0.1.3...agent-tools-contracts-v0.1.4-dev) (2026-12-28)
 
 
