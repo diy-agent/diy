@@ -202,6 +202,35 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 
 **怎么查**：`./sha.sh standards migration-rehearsal`。
 
+## startup-nonblocking：启动 / 数据根迁移 / 启动失败不许阻断人
+
+**判据**（任一即违反）：
+
+1. 启动 / 迁移路径上**要人点按钮才继续**（「开始迁移」/ 另开迁移窗点确认 / 关窗就退出）。
+2. 启动失败只**弹错误框 / 显红字后直接退出**（`dialog.showErrorBox` + exit），不给可恢复动作。
+3. 拿**残存记录**（`app.port` / registry JSON / 旧文件）当「有没有旧实例 / 该不该迁移」的判据，
+   而不是**实时探测**（候选端口 `GET /api/info` 自报 `home` / `pid`）。
+4. 迁移期间**整页替换工作台**、把 agent 挡在外面；或失败只显红字没重试 / 没日志入口。
+
+要求：探测到要迁就自动迁（先备份、失败有限次退避重试，不删数据）；旧实例自动按 `pid` 杀进程树（杀后复核）；
+失败给可恢复动作（重试 / 结束占用进程 / 换端口 / 打开数据根 / 看日志 / 复制诊断）。
+
+**为什么**：2026-12-28 c-vn7（Windows 0.4.0）真事故（批 16 / PR #1341）：
+`~/.diy` 是指向旧 `D:\.diy` 的 junction、真数据在 `~/.diy2` —— 启动先弹数据根迁移页点「开始迁移」报错；
+旧实例按 registry 找不到/杀不掉；迁完又停在 DB 迁移页等点按钮，迁移屏整页替换工作台（用户：「agent 咋没了」）。
+
+**正例**：`autoSettleHomeMigration`（自动改 + 先备份 + 重试 3 次）；`findHomeInstances` 实时 `/api/info` 认 home + 自动杀进程树；
+`createMigrateModeApp` 创建即自动 `start()` + 失败自动重试 2 次；app-shell `onStartupError` → 恢复窗（重试/杀占用进程/换端口/开数据根/看日志/复制诊断）；`loading` 态渲染 splash 不空白。
+**反例**：迁移页等点击；`showErrorBox('diy：启动失败')` 后 `app.exit(1)`；靠 `~/.diy/dev/apps/*.json` 判旧实例；失败只一句红字。
+
+**怎么查**：review + `./sha.sh standards migration-gate`（e2e：产物态自动开始、不用点按钮），并自查：
+
+```bash
+rg -n "showErrorBox" pkgs.ts/app apps/diy
+rg -n "开始迁移" apps/diy/src pkgs.ts/app
+rg -n "liveLegacyInstances|registryDir" pkgs.ts/app/diy-runtime/src
+```
+
 ## exec-bit：shell 脚本在 git 索引里必须 100755
 
 **判据**：索引里首行 shebang 是 bash/sh/zsh/dash/ksh 的文件，mode 必须是 `100755`。按 shebang 判而非后缀
