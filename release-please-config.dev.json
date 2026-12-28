@@ -200,6 +200,6 @@
     }
   ],
   "prerelease": true,
-  "versioning-strategy": "prerelease",
+  "versioning": "prerelease",
   "prerelease-type": "dev"
 }

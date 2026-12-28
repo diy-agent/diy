@@ -71,7 +71,8 @@ function buildConfig({ dev }) {
     };
     if (dev) {
         cfg.prerelease = true;
-        cfg['versioning-strategy'] = 'prerelease';
+        // 注意键名是 `versioning`（不是文档散文里的 versioning-strategy —— manifest 解析读 config['versioning']）
+        cfg.versioning = 'prerelease';
         cfg['prerelease-type'] = 'dev';
     }
     return cfg;
