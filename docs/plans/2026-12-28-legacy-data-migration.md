@@ -38,7 +38,7 @@
 |---|---|---|
 | `agent_bots type='task'` | **226**（全部已软删） | 223 个能对上现存 task；**3 个孤儿** bot（domain_id 指向已删 task） |
 | 其中带会话消息 `agent_session_messages` 的 | 209 bots / **267,221 条** | bot_id = task bot id |
-| 旧 task 房 `chat_entries`（chat_id = task id） | **266,223 条 / 210 个房** | 其中 37 个房属子 Work（8,294 条）、173 个房属普通 Work（257,929 条）；task bot 自己写 206,582 条 |
+| 旧 task 房 `chat_entries`（chat_id = task id） | **266,223 条 / 210 个旧 task 房** | 其中 37 个旧 task 房（子 Work，8,294 条）、173 个旧 task 房（普通 Work，257,929 条）；task bot 自己写 206,582 条 |
 | 旧 task 房里的 `chat_asks` | 864（全在普通 Work 的旧房） | |
 | 旧 task 房 `chat_read` / `chat_deliveries` | 184 / 7,407（子 Work 143） | |
 | 有 task 但无旧房的任务 | 15 | 含 220/221/222/223/246/247 等（还没聊过 / 新模型建的） |
