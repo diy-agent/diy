@@ -40,6 +40,8 @@ on:
 
 env:
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  # publish / prepare 里的 gh 命令可能在没有 checkout 的 job（无 .git）里跑 → 显式告诉 gh 仓库
+  GH_REPO: ${{ github.repository }}
 
 permissions:
   contents: write
