@@ -256,7 +256,7 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
     });
 });
 
-describe('迁移 148-worker-leases + 153-lease-work-level', () => {
+describe('迁移 148-worker-leases + 152-lease-work-level', () => {
     it('空库有 work_worker_leases（无 workitem_id）+ work_items 三列；唯一 active 按 work_id；幂等', () => {
         const store = openTestStore(':memory:');
         const hasTable = (name: string): boolean =>
