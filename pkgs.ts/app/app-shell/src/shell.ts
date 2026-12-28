@@ -53,6 +53,53 @@ export async function readDevToolsPort(userDataDir: string): Promise<number | nu
     }
 }
 
+/**
+ * 启动失败恢复循环（u59）：run 抛错 → cleanup（收掉自有子进程 / 窗口）→ onError 决定 retry/quit。
+ *
+ * 不给 onError（旧行为）或被回调抛错 → quit；`maxAttempts` 只是防手滑无限重试的保险丝。
+ */
+export interface StartupErrorInfo {
+    error: Error;
+    message: string;
+    attempt: number;
+}
+
+export type StartupErrorDecision = 'retry' | 'quit';
+
+export async function runWithStartupRecovery(opts: {
+    run: (attempt: number) => Promise<void>;
+    cleanup?: (attempt: number) => Promise<void> | void;
+    onError?: (info: StartupErrorInfo) => Promise<StartupErrorDecision> | StartupErrorDecision;
+    maxAttempts?: number;
+}): Promise<{ ok: boolean; error?: Error; attempts: number; decision?: StartupErrorDecision }> {
+    const maxAttempts = Math.max(1, opts.maxAttempts ?? 8);
+    let lastError: Error | undefined;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+            await opts.run(attempt);
+            return { ok: true, attempts: attempt };
+        } catch (error) {
+            lastError = error instanceof Error ? error : new Error(String(error));
+            try {
+                await opts.cleanup?.(attempt);
+            } catch {
+                /* 收尾失败不掩盖原错误 */
+            }
+            if (opts.onError === undefined) return { ok: false, error: lastError, attempts: attempt };
+            let decision: StartupErrorDecision = 'quit';
+            try {
+                decision = await opts.onError({ error: lastError, message: lastError.message, attempt });
+            } catch {
+                decision = 'quit';
+            }
+            if (decision !== 'retry' || attempt >= maxAttempts) {
+                return { ok: false, error: lastError, attempts: attempt, decision };
+            }
+        }
+    }
+    return { ok: false, ...(lastError === undefined ? {} : { error: lastError }), attempts: maxAttempts };
+}
+
 /** 轮询等 Chromium 写出 DevToolsActivePort（CDP 端口 0 时用）；超时 → null */
 export async function waitForDevToolsPort(userDataDir: string, timeoutMs = 3000, pollMs = 50): Promise<number | null> {
     return waitForInstance({ probe: () => readDevToolsPort(userDataDir), timeoutMs, pollMs });

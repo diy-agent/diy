@@ -49,3 +49,12 @@ const contentApi = {
 };
 
 contextBridge.exposeInMainWorld('diyContentUpdater', contentApi);
+
+// 启动失败恢复窗（u59）：只给恢复窗口用（主界面里存在也无害）
+const RECOVERY_CHANNEL = 'diy:recovery';
+const recoveryApi = {
+    info: (): Promise<unknown> => ipcRenderer.invoke(`${RECOVERY_CHANNEL}:info`),
+    action: (name: string): Promise<unknown> => ipcRenderer.invoke(`${RECOVERY_CHANNEL}:action`, name),
+};
+
+contextBridge.exposeInMainWorld('diyRecovery', recoveryApi);

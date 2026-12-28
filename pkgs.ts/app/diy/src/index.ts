@@ -20,6 +20,9 @@ import {
 import {
     autoSettleHomeMigration,
     clearStartupError,
+    fetchInfo,
+    findHomeInstances,
+    isPidAlive,
     needsHomeMigrationSync,
     parseEntryOptions,
     probeMine,
@@ -27,6 +30,7 @@ import {
     readStartupError,
     resolveConfig,
     serverOptions,
+    stopPidTree,
     toOverrides,
     type ConfigOverrides,
 } from '@diy-agent/diy-runtime';
@@ -38,6 +42,7 @@ import {
     type ResolvedContent,
 } from './content-update';
 import { installContentUpdater } from './content-updater';
+import { showRecoveryWindow } from './recovery';
 import { diyDirOf, serverArgvOf, serverEntryOf, serverEnvOf, SHELL_USAGE, webDirOf } from './shell';
 import { installUpdater } from './updater';
 
@@ -84,6 +89,8 @@ let mainWin: BrowserWindow | null = null;
 let latestHandle: ServerHandle | null = null;
 /** 本次启动是否已经进过 server.start（之后的 probe 是轮询热路径，不再做端口扫描） */
 let serverStarting = false;
+/** 启动副作用（ updater / content-updater ）只装一次（恢复窗重试会再跑 preReady） */
+let sideEffectsInstalled = false;
 
 /** 收掉自己起的 server 子进程（SIGTERM → STOP_BUDGET_MS 后 SIGKILL） */
 function stopChild(
@@ -152,17 +159,37 @@ void launchAppShell({
         currentContent = await resolveContent(home, resolveDiyDir());
         log(`内容版本 ${currentContent.version}（${currentContent.source}）${currentContent.dir}`);
 
-        // 自动更新（壳 = electron-updater 整包）：IPC / 定时检查 / 等轮末空闲置。
-        // 开发态（app.isPackaged=false）phase 恒为 unsupported，不检查。
-        installUpdater({ getPort: () => activePort, log });
+        if (!sideEffectsInstalled) {
+            sideEffectsInstalled = true;
+            // 自动更新（壳 = electron-updater 整包）：IPC / 定时检查 / 等轮末空闲置。
+            // 开发态（app.isPackaged=false）phase 恒为 unsupported，不检查。
+            installUpdater({ getPort: () => activePort, log });
 
-        // 内容更新（npm 拉 @diy-agent/app-diy 新版本）：装好 → 停 server → 新入口起 → reload 窗口。
-        installContentUpdater({
-            home,
-            bundledDir: resolveDiyDir(),
-            getContent: () => currentContent!,
-            apply: applyContentUpdate,
-            log,
+            // 内容更新（npm 拉 @diy-agent/app-diy 新版本）：装好 → 停 server → 新入口起 → reload 窗口。
+            installContentUpdater({
+                home,
+                bundledDir: resolveDiyDir(),
+                getContent: () => currentContent!,
+                apply: applyContentUpdate,
+                log,
+            });
+        }
+    },
+
+    // 启动失败的可恢复入口（u59）：不再弹框退出，开恢复窗给动作（重试 / 结束占用进程 /
+    // 换端口重试 / 打开数据根 / 打开日志 / 复制诊断）；关窗 = 退出。
+    onStartupError: async (info) => {
+        log(`启动失败（第 ${String(info.attempt)} 次）：${info.message}`);
+        return showRecoveryWindow({
+            title: 'diy · 启动失败',
+            message: info.message,
+            home: config?.home ?? earlyHome,
+            logDir: join(config?.home ?? earlyHome, 'log'),
+            preload: join(import.meta.dirname, 'preload.cjs'),
+            onSwitchPort: () => {
+                overrides = { ...overrides, port: 0 };
+            },
+            killBusy: killBusyInstances,
         });
     },
 
@@ -196,6 +223,35 @@ void launchAppShell({
         },
     },
 });
+
+/** 恢复窗的「结束占用进程」：实时端口探测（/api/info 自报）+ 杀进程树 + 复核 */
+async function killBusyInstances(): Promise<string> {
+    const home = config?.home ?? earlyHome;
+    const found = await findHomeInstances([home], { scan: true });
+    // 配置端口上如果有别的数据根的 diy 实例也列出来（它正是占着端口的那个）
+    if (config !== null && config.port > 0) {
+        try {
+            const info = await fetchInfo(config.port, 1000);
+            if (!found.some((item) => item.pid === info.pid)) found.push(info);
+        } catch {
+            /* 端口上没人 / 不是 diy */
+        }
+    }
+    const targets = found.filter((item) => item.pid !== process.pid);
+    if (targets.length === 0) return '没有发现还在运行的 diy 实例（实时端口探测未命中）';
+    const notes: string[] = [];
+    for (const inst of targets) {
+        const before = isPidAlive(inst.pid);
+        await stopPidTree(inst.pid);
+        const alive = isPidAlive(inst.pid);
+        notes.push(
+            `pid ${String(inst.pid)} port ${String(inst.port ?? '?')} home ${inst.home} → ` +
+                (alive ? '仍在运行（可能权限不足 / 受保护进程）' : before ? '已结束' : '已不在'),
+        );
+    }
+    log(`恢复窗结束占用进程：${notes.join('；')}`);
+    return notes.join('\n');
+}
 
 /** 用 `currentContent` 的内容目录起 server 子进程，等它就绪后返回句柄 */
 async function startServer(): Promise<ServerHandle> {
