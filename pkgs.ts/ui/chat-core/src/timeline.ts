@@ -367,11 +367,11 @@ function chipsOf(deliveries: readonly Delivery[], bots: Record<string, Bot>, mes
 export function botDisplayName(
     bots: Record<string, Bot>,
     botId: string,
-    chatId: string | undefined,
+    _chatId: string | undefined,
     fallback?: string,
 ): string {
+    // 2026-12-28 u71：所有 bot 在对话里都显示自己的名字（不再把本房 bot 统一显示成「bot」）
     const bot = bots[botId];
-    if (bot !== undefined && chatId !== undefined && bot.homeChatId === chatId) return 'bot';
     return bot?.name ?? fallback ?? botId;
 }
 
@@ -418,7 +418,7 @@ export function buildTimeline(
          * 结束后才补齐 `endedAt` / `usage` / `reason`。
          */
         turns?: Record<string, TurnSettlement>;
-        /** 当前在看哪个房间：本房间的 bot 显示名统一成 `bot`（见 `botDisplayName`） */
+        /** 当前在看哪个房间（保留键给调用方；`botDisplayName` 2026-12-28 起一律用 bot 自己的名字） */
         chatId?: string;
     } = {},
 ): TimelineEntry[] {

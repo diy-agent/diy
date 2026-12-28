@@ -3,8 +3,9 @@ import * as React from 'react';
 import { useEnterSubmit } from '@diy-agent/agent-ui';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
-import { DIR_SUGGESTIONS, chatTitle, type Chat } from '../model';
+import { chatTitle, type Chat } from '../model';
 import { dialogOwner, useDraftForm } from '../drafts';
+import { diy } from '../store';
 import { ModelPicker } from './ModelPicker';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@diy-agent/ui-shadcn';
 
@@ -46,82 +47,96 @@ export function Modal({
     );
 }
 
+/** 目录名 → dir bot 名（路径末段；没有就用「项目」） */
+function projectNameOfDir(dir: string): string {
+    const trimmed = dir.replace(/[\\/]+$/, '');
+    const base = trimmed.split(/[\\/]/).pop() ?? '';
+    return base.trim() === '' ? '项目' : base.trim();
+}
+
 export function CreateProjectDialog({
     onClose,
     onSubmit,
 }: {
     onClose: () => void;
-    onSubmit: (input: { name: string; dir: string }) => void;
+    onSubmit: (input: { name: string; dir: string }) => void | Promise<void>;
 }) {
-    // 草稿：误点遮罩 / 按 Esc 关掉保留；显式「取消」或创建成功才清（docs/drafts-design.md）
-    const form = useDraftForm(dialogOwner('create-project', 'global'), 'create-project', {
-        name: '',
-        dir: DIR_SUGGESTIONS[0] ?? '',
-    });
-    const name = form.value.name;
-    const dir = form.value.dir;
+    // 2026-12-28 u70：不再手输项目名 / 目录 —— 打开即弹系统目录选择器，选完直接建
+    const [phase, setPhase] = React.useState<'picking' | 'submitting' | 'error'>('picking');
+    const [error, setError] = React.useState<string | null>(null);
+    const startedRef = React.useRef(false);
+    const ticketRef = React.useRef(0);
+
+    const pick = React.useCallback(async (): Promise<void> => {
+        const ticket = ++ticketRef.current;
+        setPhase('picking');
+        setError(null);
+        try {
+            const picked = await diy.projects.pickDirectory('选择目录（新建 dir bot）');
+            if (ticket !== ticketRef.current) return;
+            if (picked.dir === null || picked.dir === '') {
+                setError(
+                    picked.reason === 'unsupported' || picked.reason === 'cancelled'
+                        ? picked.reason === 'unsupported'
+                            ? '当前环境不支持系统目录选择器'
+                            : '没有选择目录'
+                        : `选择目录失败：${picked.reason ?? '未知原因'}`,
+                );
+                setPhase('error');
+                return;
+            }
+            const dir = picked.dir;
+            setPhase('submitting');
+            await onSubmit({ name: projectNameOfDir(dir), dir });
+            if (ticket === ticketRef.current) onClose();
+        } catch (cause: unknown) {
+            if (ticket !== ticketRef.current) return;
+            setError(cause instanceof Error ? cause.message : String(cause));
+            setPhase('error');
+        }
+    }, [onClose, onSubmit]);
+
+    React.useEffect(() => {
+        if (startedRef.current) return;
+        startedRef.current = true;
+        void pick();
+        return () => {
+            ticketRef.current += 1;
+        };
+    }, [pick]);
 
     return (
-        <Modal title="从本机目录新建项目" onClose={onClose}>
-            <div className="space-y-3 text-sm">
-                <label className="block">
-                    <span className="mb-1 block text-xs text-muted-foreground">项目名</span>
-                    <Input
-                        autoFocus
-                        value={name}
-                        onChange={(event) => form.update({ name: event.target.value })}
-                        placeholder="例如 diy"
-                        className="w-full rounded-lg border bg-card px-2 py-1.5 outline-none"
-                    />
-                </label>
-                <label className="block">
-                    <span className="mb-1 block text-xs text-muted-foreground">目录</span>
-                    <Input
-                        value={dir}
-                        onChange={(event) => form.update({ dir: event.target.value })}
-                        className="w-full rounded-lg border bg-card px-2 py-1.5 font-mono text-xs outline-none"
-                    />
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                        {DIR_SUGGESTIONS.map((item) => (
-                            <Button
-                                key={item}
-                                variant="outline"
-                                size="xs"
-                                onClick={() => form.update({ dir: item })}
-                                className="text-muted-foreground"
-                            >
-                                {item}
-                            </Button>
-                        ))}
-                    </div>
-                </label>
-                <p className="rounded-lg border border-dashed px-2 py-1.5 text-xs text-muted-foreground">
-                    会同时创建这个项目的 bot，名字 = 项目名（项目专属，不是全局 bot）
-                </p>
+        <Modal title="选择目录新建 dir bot" onClose={onClose}>
+            <div className="space-y-3 text-sm" data-create-project>
+                {phase === 'picking' ? (
+                    <p className="text-muted-foreground">正在打开系统目录选择器…（在弹窗里选一个文件夹，选完直接创建）</p>
+                ) : phase === 'submitting' ? (
+                    <p className="text-muted-foreground">正在创建 dir bot…</p>
+                ) : (
+                    <p className="rounded-lg border border-destructive/40 px-2 py-1.5 text-xs text-destructive" data-create-project-error>
+                        {error ?? '创建失败'}
+                    </p>
+                )}
             </div>
             <div className="mt-4 flex justify-end gap-2">
                 <Button
                     variant="outline"
                     size="lg"
                     onClick={() => {
-                        form.clear();
+                        ticketRef.current += 1;
                         onClose();
                     }}
                 >
                     取消
                 </Button>
                 <Button
-                    disabled={name.trim() === '' || dir.trim() === ''}
-                    onClick={() => {
-                        const submitted = { name: name.trim(), dir: dir.trim() };
-                        onSubmit(submitted);
-                        form.clearIfMatches(form.value);
-                        onClose();
-                    }}
                     variant="default"
                     size="lg"
+                    disabled={phase === 'picking' || phase === 'submitting'}
+                    data-create-project-repick
+                    onClick={() => void pick()}
                 >
-                    创建
+                    重新选择目录
                 </Button>
             </div>
         </Modal>

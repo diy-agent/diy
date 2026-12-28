@@ -1,62 +1,39 @@
-// useWorkItemBoard —— 账本页（批次中心）的数据源与写入。
+// useWorkItemBoard —— Work 账本（WorkItem 级）的数据源与写入（2026-12-28 批退役后重写）。
 //
-// 2026-12-16 批次为中心：写入一律走新 `batches.*` 域（u22）——
-//   · 验收是人点的动作：`batches.accept`（WorkItem全部由 bot 标 `done` 之后才通过）；
-//   · 取消批：`batches.close`（未关闭的批都能取消，成员留在批上）；恢复：`batches.restore`；
-//   · 修改要求：`batches.annotate` / `batches.resolveNote`（只挂批次）。
+// 写入：
+//   · 验收 / 打回：`workItems.accept` / `workItems.reject`（人动作，WorkItem 级）；
+//   · 关闭 / 重开：`workItems.close`；删：`workItems.remove`；改正文：`workItems.setWorkItem`；
+//   · flow 阶段动作（Work 级）：`flows.advance / skip / assess / reject`。
 //
-// 2026-12-20（u39）：改为**订阅房间事件** `ledger.changed`（服务端在 store 写钩子上广播），
-// 不再 5 秒轮询。写完仍立刻重拉一次而不是本地猜状态 —— 校验（能不能验收 / 修改要求收没收）由服务端说了算；
-// 收到事件 / 重连 ready 也再拉一次。
+// 账本变更走房间事件订阅 `ledger.changed`（不再轮询）；写完立刻重拉一次。
 import * as React from 'react';
 
 import { diy } from './store';
 import type { WorkItemBoardView } from '@diy-agent/chat-transport-rpc';
 import { useLedgerChange } from './useLedgerChange';
 
-/** 改批入参（与 `batches.upsert` 同形；不给 `batch` = 开新的一批） */
-export interface BatchSaveInput {
-    batch?: string;
-    title?: string;
-    workItems?: string[];
-    plan?: string;
-    todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
-    git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
-}
-
 export function useWorkItemBoard(chatId: string): {
     board: WorkItemBoardView | null;
     error: string | null;
-    /** 推进当前阶段（批 24） */
-    advanceBatch: (batchId: string) => Promise<boolean>;
-    /** 跳过当前阶段（这步不做） */
-    skipBatch: (batchId: string) => Promise<boolean>;
-    /** 待评估 → 选一个阶段 */
-    assessBatch: (batchId: string, to: string) => Promise<boolean>;
-    /** 全部待评估批一键重设（to 缺省 = 第一步） */
-    assessAllBatches: (to?: string) => Promise<boolean>;
-    /** 人自己关闭 / 重开一条（`closed = false` 重开）—— 关闭权在人 */
-    setClosed: (workitem: string, closed: boolean) => void;
-    /** 人验收整批：WorkItem全部 done → 全部 closed + 批 closed（有未收修改要求会挡） */
-    acceptBatch: (batchId: string) => Promise<boolean>;
-    /** 打回整批（批 22 / u68）：flow 打回到 `to` 步骤（级联清勾 + 留打回记录） */
-    rejectBatch: (batchId: string, to: string, reason?: string) => Promise<boolean>;
-    /** 取消这批（prep / active 都能取消；成员不动） */
-    closeBatch: (batchId: string) => Promise<boolean>;
-    /** 恢复取消的批（closed → prep；成员原样还在） */
-    restoreBatch: (batchId: string) => Promise<boolean>;
-    /** 写一条修改要求（对整批）；没收掉会挡住验收 */
-    annotate: (batchId: string, text: string) => Promise<boolean>;
-    /** 收掉一条修改要求（复查通过：`check → done`） */
-    resolveNote: (batchId: string, noteId: string) => Promise<boolean>;
-    /** 删掉一条修改要求（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
-    removeNote: (batchId: string, noteId: string) => Promise<boolean>;
-    /** 改批（git 现场等） */
-    saveBatch: (input: BatchSaveInput) => Promise<boolean>;
-    /** 删掉一条WorkItem（真删，并从所在批移走） */
+    reload: () => void;
+    /** 验收一条 WorkItem（done → closed） */
+    acceptWorkItem: (workItemId: string) => Promise<boolean>;
+    /** 打回一条 WorkItem（done → open；原因写 journal） */
+    rejectWorkItem: (workItemId: string, reason?: string) => Promise<boolean>;
+    /** 人自己关闭 / 重开一条（`closed = false` 重开） */
+    setClosed: (workItemId: string, closed: boolean) => void;
+    /** 删掉一条 WorkItem（真删） */
     removeWorkItem: (workItemId: string) => Promise<boolean>;
-    /** 现场改WorkItem正文（只动 workitem 一格；人在WorkItem行内编辑） */
+    /** 现场改 WorkItem 正文（只动 workitem 一格） */
     saveWorkItem: (workItemId: string, workitem: string) => Promise<boolean>;
+    /** 推进当前 flow 阶段 */
+    advanceFlow: () => Promise<boolean>;
+    /** 跳过当前 flow 阶段 */
+    skipFlow: () => Promise<boolean>;
+    /** 待评估 → 选一个阶段 */
+    assessFlow: (to: string) => Promise<boolean>;
+    /** 打回到更早的阶段 */
+    rejectFlow: (to: string, reason?: string) => Promise<boolean>;
 } {
     const [board, setBoard] = React.useState<WorkItemBoardView | null>(null);
     const [error, setError] = React.useState<string | null>(null);
@@ -76,13 +53,26 @@ export function useWorkItemBoard(chatId: string): {
     React.useEffect(() => {
         load();
     }, [load]);
-    // 2026-12-20（u39）：账本变更走房间事件订阅 —— 收到 ledger.changed / 重连 ready 就重拉
     useLedgerChange(chatId, load);
 
+    const run = React.useCallback(
+        async (action: () => Promise<unknown>): Promise<boolean> => {
+            try {
+                await action();
+                load();
+                return true;
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+                return false;
+            }
+        },
+        [load],
+    );
+
     const setClosed = React.useCallback(
-        (workitem: string, closed: boolean): void => {
+        (workItemId: string, closed: boolean): void => {
             void diy.workItems
-                .close(chatId, workitem, closed)
+                .close(chatId, workItemId, closed)
                 .then(load)
                 .catch((cause: unknown) => {
                     setError(cause instanceof Error ? cause.message : String(cause));
@@ -91,219 +81,33 @@ export function useWorkItemBoard(chatId: string): {
         [chatId, load],
     );
 
-    const acceptBatch = React.useCallback(
-        async (batchId: string): Promise<boolean> => {
-            try {
-                await diy.batches.accept(chatId, batchId);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const rejectBatch = React.useCallback(
-        async (batchId: string, to: string, reason?: string): Promise<boolean> => {
-            try {
-                await diy.batches.reject(chatId, batchId, to, reason);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const advanceBatch = React.useCallback(
-        async (batchId: string): Promise<boolean> => {
-            try {
-                await diy.batches.advance(chatId, batchId);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const skipBatch = React.useCallback(
-        async (batchId: string): Promise<boolean> => {
-            try {
-                await diy.batches.skip(chatId, batchId);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const assessBatch = React.useCallback(
-        async (batchId: string, to: string): Promise<boolean> => {
-            try {
-                await diy.batches.assess(chatId, batchId, to);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const assessAllBatches = React.useCallback(
-        async (to?: string): Promise<boolean> => {
-            try {
-                await diy.batches.assessAll(chatId, to);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const closeBatch = React.useCallback(
-        async (batchId: string): Promise<boolean> => {
-            try {
-                await diy.batches.close(chatId, batchId);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const restoreBatch = React.useCallback(
-        async (batchId: string): Promise<boolean> => {
-            try {
-                await diy.batches.restore(chatId, batchId);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const saveBatch = React.useCallback(
-        async (input: BatchSaveInput): Promise<boolean> => {
-            try {
-                await diy.batches.upsert(chatId, input);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const annotate = React.useCallback(
-        async (batchId: string, text: string): Promise<boolean> => {
-            try {
-                await diy.batches.annotate(chatId, batchId, text);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const resolveNote = React.useCallback(
-        async (batchId: string, noteId: string): Promise<boolean> => {
-            try {
-                await diy.batches.resolveNote(chatId, batchId, noteId);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const removeNote = React.useCallback(
-        async (batchId: string, noteId: string): Promise<boolean> => {
-            try {
-                await diy.batches.removeNote(chatId, batchId, noteId);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const saveWorkItem = React.useCallback(
-        async (workItemId: string, workitem: string): Promise<boolean> => {
-            try {
-                await diy.workItems.setWorkItem(chatId, workItemId, workitem);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
-    const removeWorkItem = React.useCallback(
-        async (workItemId: string): Promise<boolean> => {
-            try {
-                await diy.workItems.remove(chatId, workItemId);
-                load();
-                return true;
-            } catch (cause: unknown) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-                return false;
-            }
-        },
-        [chatId, load],
-    );
-
     return {
         board,
         error,
-        advanceBatch,
-        skipBatch,
-        assessBatch,
-        assessAllBatches,
+        reload: load,
+        acceptWorkItem: React.useCallback(
+            (workItemId) => run(() => diy.workItems.accept(chatId, workItemId)),
+            [chatId, run],
+        ),
+        rejectWorkItem: React.useCallback(
+            (workItemId, reason) => run(() => diy.workItems.reject(chatId, workItemId, reason)),
+            [chatId, run],
+        ),
         setClosed,
-        acceptBatch,
-        rejectBatch,
-        closeBatch,
-        restoreBatch,
-        annotate,
-        resolveNote,
-        removeNote,
-        saveBatch,
-        saveWorkItem,
-        removeWorkItem,
+        removeWorkItem: React.useCallback(
+            (workItemId) => run(() => diy.workItems.remove(chatId, workItemId)),
+            [chatId, run],
+        ),
+        saveWorkItem: React.useCallback(
+            (workItemId, workitem) => run(() => diy.workItems.setWorkItem(chatId, workItemId, workitem)),
+            [chatId, run],
+        ),
+        advanceFlow: React.useCallback(() => run(() => diy.flows.advance(chatId)), [chatId, run]),
+        skipFlow: React.useCallback(() => run(() => diy.flows.skip(chatId)), [chatId, run]),
+        assessFlow: React.useCallback((to: string) => run(() => diy.flows.assess(chatId, to)), [chatId, run]),
+        rejectFlow: React.useCallback(
+            (to: string, reason?: string) => run(() => diy.flows.reject(chatId, to, reason)),
+            [chatId, run],
+        ),
     };
 }

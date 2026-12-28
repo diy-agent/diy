@@ -99,7 +99,7 @@ export function WorkerConversationView({
                     const author = item['author'] as { name?: string; role?: string } | undefined;
                     const text = typeof data?.['text'] === 'string' ? (data['text'] as string) : '';
                     if (text === '') return null;
-                    const role = author?.role === 'human' ? '我' : (author?.name ?? author?.role ?? 'worker');
+                    const role = author?.role === 'human' ? '我' : (author?.name ?? (author?.role === 'bot' ? 'worker' : (author?.role ?? 'worker')));
                     return (
                         <div key={`${String(item['id'] ?? index)}`} className="mb-2" data-worker-msg>
                             <div className="text-xs text-muted-foreground">

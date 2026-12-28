@@ -17,7 +17,7 @@ import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { cpus, homedir, loadavg } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { cwdOfChat } from '@diy-agent/diy-runtime';
@@ -70,7 +70,7 @@ import { startCpuProfileWatch, type CpuProfileWatch } from '@diy-agent/diy-obser
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from '@diy-agent/diy-observability';
 import { inspectTurn } from '@diy-agent/diy-observability';
 import { nextRequestPreview } from '@diy-agent/diy-runtime';
-import { openDirectoryOf } from '@diy-agent/diy-runtime';
+import { openDirectoryOf, pickDirectoryOf } from '@diy-agent/diy-runtime';
 import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from '@diy-agent/diy-observability';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from '@diy-agent/diy-observability';
 import { restartStats } from '@diy-agent/diy-observability';
@@ -4852,15 +4852,39 @@ export async function createDiyApp(opts: {
                     if (!flowsConfig.specs.some((spec) => spec.id === workSpecId)) {
                         throw new Error(`工作规范不存在：${workSpecId}`, { cause: { code: 'agent/spec-not-found' } });
                     }
+                    const existing = await store.listProjects();
+                    // 2026-12-28 u70：同目录不能建两个 dir bot（规范化后比较，~ 展开 + resolve）
+                    const rawDir = input.dir?.trim() ?? '';
+                    if (rawDir !== '') {
+                        const norm = resolve(expandHome(rawDir));
+                        const dup = existing.find((project) => {
+                            const dir = project.dir?.trim() ?? '';
+                            return dir !== '' && resolve(expandHome(dir)) === norm;
+                        });
+                        if (dup !== undefined) {
+                            throw new Error(`这个目录已经有一个 dir bot：${dup.name}（目录：${dup.dir ?? rawDir}）`, {
+                                cause: { code: 'agent/project-dir-exists' },
+                            });
+                        }
+                    }
+                    // bot 名派生自项目名（名字真源在项目 / bot 行）：同名自动加序号，避免两个 bot 同名
+                    let name = input.name.trim();
+                    if (existing.some((project) => project.name === name)) {
+                        let n = 2;
+                        while (existing.some((project) => project.name === `${name} ${String(n)}`)) n += 1;
+                        name = `${name} ${String(n)}`;
+                    }
                     return createDomainBot({
                         type: 'project',
-                        name: input.name,
+                        name,
                         data: {
                             workSpecId,
-                            ...(input.dir === undefined ? {} : { dir: input.dir }),
+                            ...(rawDir === '' ? {} : { dir: rawDir }),
                         },
                     });
                 },
+                /** 弹系统目录选择器（u70）：返回 { dir: string | null, reason? } */
+                pickDirectory: async ({ input }) => pickDirectoryOf(input.prompt ?? '选择目录'),
                 update: async ({ input }) => {
                     let workSpecPatch: { workSpecId: string } | Record<string, never> = {};
                     if (input.workSpecId !== undefined) {

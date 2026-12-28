@@ -44,10 +44,10 @@ import { TraceLedger } from './components/TraceLedger';
 import { TraceTree } from './components/TraceTree';
 import { useComposerAttachments } from './components/useComposerAttachments';
 import { DEFAULT_CONVERSATION_VIEW, type ConversationView } from './view';
-import { isClosed } from './model';
+import { chatTitle, isClosed } from './model';
 import { acceptsImages, modelLabel } from './models';
 import { takeLocate } from './originLocate';
-import { locateBatch, locateWorkItem } from './workItemLocate';
+import { locateWorkItem } from './workItemLocate';
 import { flashAskCardWhenRendered, registerAskJumper } from './askJump';
 import { openLinkInNewWindow } from './links';
 import { useDraft } from './drafts';
@@ -146,11 +146,21 @@ export function DiyChatView({
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
     const providers = useProviders();
     const bots = useBots();
+    const chats = useChats();
     const chatViewPorts = React.useMemo<ChatViewPorts>(() => {
         const fenceAction = fenceActionSender(chatId);
         return {
-            authorName: (author) =>
-                author === undefined ? 'bot' : botDisplayName(bots, author.id, chatId, author.name),
+            authorName: (author) => {
+                if (author === undefined) return '系统';
+                const name = botDisplayName(bots, author.id, chatId, author.name);
+                // 老消息作者没 id 且名字存成「bot」：退回这个房间自己的 bot 名字（u71）
+                if (name !== '' && name !== 'bot') return name;
+                const roomBot = Object.values(bots).find((bot) => bot.homeChatId === chatId);
+                if (roomBot !== undefined && roomBot.name !== '') return roomBot.name;
+                const roomChat = chats.find((chat) => chat.id === chatId);
+                if (roomChat !== undefined) return chatTitle(roomChat);
+                return name === '' ? '系统' : name;
+            },
             modelLabel: (modelKey) => modelLabel(providers, modelKey),
             originLabel: (origin) => ORIGIN_LABEL[origin],
             loadReasoning: (botId, turn) =>
@@ -192,7 +202,7 @@ export function DiyChatView({
             RetryButton,
             LiveStatusLine,
         };
-    }, [chatId, providers, bots, conversation, onOpenModelSettings]);
+    }, [chatId, providers, bots, chats, conversation, onOpenModelSettings]);
 
     const draft = useDraft(chatId, 'composer');
     const skills = useSkills(chatId);
@@ -202,7 +212,6 @@ export function DiyChatView({
     const refCandidates = useRefCandidates(chatId);
     const botMentionCandidates = useRoomBotMentionCandidates(chatId);
     const attachments = useComposerAttachments(conversation, chatId);
-    const chats = useChats();
     const visionModelKey = useVisionModelKey();
     const botProfiles = useBotProfiles();
     const chat = chats.find((item) => item.id === chatId);
@@ -220,11 +229,10 @@ export function DiyChatView({
     }, []);
     /**
      * 输入框里任何引用 chip 的导航（u99）：任务/项目/全局打开对应页面；
-     * WorkItem/批次没有自己的页面 → 聚焦左栏账本条目并高亮。
+     * WorkItem 没有自己的页面 → 聚焦左栏账本条目并高亮。
      */
     const navigateMention = React.useCallback((candidate: MentionCandidate) => {
         if (candidate.kind === 'workitem') locateWorkItem(candidate.id);
-        else if (candidate.kind === 'batch') locateBatch(candidate.id);
         else if (candidate.id !== '') actions.select(candidate.id);
     }, []);
 

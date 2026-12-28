@@ -42,18 +42,10 @@ import { slashTriggerOf } from '../slash-trigger';
 
 /** 悬停卡片底部那行状态字（与 entity-chat 的词表对齐；共享包不引业务包，这里直写） */
 const WORKITEM_STATUS_TEXT: Record<string, string> = { open: '未开始', done: '已完成', closed: '已验收' };
-const BATCH_STATUS_TEXT: Record<string, string> = {
-    not_started: '未开始',
-    in_progress: '进行中',
-    awaiting_accept: '待验收',
-    closed: '已收',
-};
-
 function hoverStatusTextOf(candidate: MentionCandidate): string {
     if (candidate.kind === 'project') return '项目';
     if (candidate.kind === 'global') return '全局';
     if (candidate.kind === 'workitem') return `WorkItem · ${WORKITEM_STATUS_TEXT[candidate.status ?? ''] ?? '未开始'}`;
-    if (candidate.kind === 'batch') return `批 · ${BATCH_STATUS_TEXT[candidate.status ?? ''] ?? '未开始'}`;
     return candidate.status === 'closed' ? 'closed' : 'open';
 }
 
@@ -66,11 +58,10 @@ const MENTION_FILTERS = [
 ] as const;
 type MentionFilter = (typeof MENTION_FILTERS)[number]['value'];
 
-/** u104：# 候选的类别筛选（WorkItem / WorkItem批次） */
+/** u104：# 候选的类别筛选（WorkItem；批 2026-12-28 退役） */
 const REF_FILTERS = [
     { value: 'all', label: '全部' },
     { value: 'workitem', label: 'WorkItem' },
-    { value: 'batch', label: 'WorkItem批次' },
 ] as const;
 type RefFilter = (typeof REF_FILTERS)[number]['value'];
 
@@ -282,9 +273,7 @@ export function MentionMenu({
                             index === activeIndex ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
                         }`}
                     >
-                        {candidate.kind === 'task' ||
-                        candidate.kind === 'workitem' ||
-                        candidate.kind === 'batch' ? (
+                        {candidate.kind === 'task' || candidate.kind === 'workitem' ? (
                             <>
                                 <span className="shrink-0 font-mono text-muted-foreground">
                                     {candidate.kind === 'task' ? taskPrefix : label}
@@ -297,11 +286,9 @@ export function MentionMenu({
                                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                                     {candidate.kind === 'workitem'
                                         ? (WORKITEM_STATUS_TEXT[candidate.status ?? ''] ?? '')
-                                        : candidate.kind === 'batch'
-                                          ? '批'
-                                          : candidate.status === 'closed'
-                                            ? 'closed'
-                                            : 'open'}
+                                        : candidate.status === 'closed'
+                                          ? 'closed'
+                                          : 'open'}
                                 </span>
                             </>
                         ) : candidate.kind === 'project' || candidate.kind === 'global' ? (
@@ -618,8 +605,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
             (candidate.kind === 'task' ||
                 candidate.kind === 'project' ||
                 candidate.kind === 'global' ||
-                candidate.kind === 'workitem' ||
-                candidate.kind === 'batch') &&
+                candidate.kind === 'workitem') &&
             candidate.id !== ''
         ) {
             const editor = editorRef.current;
@@ -1122,9 +1108,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                           ? '打开全局'
                                           : taskHover.candidate.kind === 'workitem'
                                             ? '定位WorkItem'
-                                            : taskHover.candidate.kind === 'batch'
-                                              ? '定位批次'
-                                              : '打开任务'}
+                                            : '打开任务'}
                                 </Button>
                             ) : null}
                         </div>

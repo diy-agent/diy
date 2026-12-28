@@ -229,4 +229,10 @@ export interface OsStrategy {
      *（macOS `open` / Windows `explorer.exe` / Linux `xdg-open`）。
      */
     openDirCommand(dir: string): { command: string; args: string[] };
+    /**
+     * 弹系统目录选择器的命令（2026-12-28 u70）：stdout 输出选中目录的绝对路径；
+     * 用户取消 / 平台没有选择器 → 命令失败（调用方按 cancelled / unsupported 处理）。
+     * macOS `osascript choose folder` / Windows PowerShell FolderBrowserDialog / Linux `zenity`。
+     */
+    pickDirectoryCommand(prompt: string): { command: string; args: string[] } | null;
 }

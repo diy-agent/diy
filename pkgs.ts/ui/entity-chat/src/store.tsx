@@ -46,8 +46,6 @@ import {
     chatAddressOf,
     chatOfEntityAddress,
     sameAddress,
-    WORK_PAGE,
-    workAddressOf,
     resolveLegacyWorkAddress,
 } from './address';
 import type { NavAddress } from './address';
@@ -881,8 +879,6 @@ function isKnown(address: NavAddress, chats: Chat[], works: Chat[]): boolean {
     // 房间还没加载完：先认这个地址，等 refresh 拿到列表再校正（否则首屏直接贴
     // `/task/xxx` 会被当成坏地址、落到空态）
     if (chats.length === 0 && works.length === 0) return true;
-    // 批 11 / u43：Work 页（/work/<taskId>）—— 在 works 里反查
-    if (address.page === WORK_PAGE) return works.some((work) => work.id === address.id);
     // 实体页（project）：要能在房间列表里反查到容器
     if ((ENTITY_PAGES as readonly string[]).includes(address.page)) {
         return chatOfEntityAddress(address, chats) !== undefined;
@@ -900,12 +896,10 @@ function fallbackAddress(chats: Chat[]): NavAddress {
 }
 
 function resolveAddress(chats: Chat[], works: Chat[]): NavAddress {
-    const workIds = works.map((work) => work.id);
     const normalize = (address: NavAddress | undefined): NavAddress | undefined =>
-        address === undefined ? undefined : resolveLegacyWorkAddress(address, workIds);
+        address === undefined ? undefined : resolveLegacyWorkAddress(address, works);
     return pickAddress({
         current: normalize(state.address) ?? state.address,
-        // 批 11 / u43：旧 /chat/<taskId>、/task/<taskId> → /work/<taskId>（下面 writeAddress replace 成规范地址）
         fromUrl:
             addressSync && typeof window !== 'undefined'
                 ? normalize(parseAddress(window.location.pathname))
@@ -913,6 +907,18 @@ function resolveAddress(chats: Chat[], works: Chat[]): NavAddress {
         known: (candidate) => isKnown(candidate, chats, works),
         fallback: fallbackAddress(chats),
     });
+}
+
+/** 地址里的旧 Work 链接（/work/<id>、/task/<id>、/chat/<workId>）→ 要聚焦的 Work id */
+function legacyWorkFocusOf(address: NavAddress | undefined, works: Chat[]): string | undefined {
+    if (address === undefined) return undefined;
+    const id =
+        address.page === 'work' || address.page === 'task'
+            ? address.id
+            : address.page === DEFAULT_PAGE && works.some((work) => work.id === address.id)
+              ? address.id
+              : undefined;
+    return id !== undefined && works.some((work) => work.id === id) ? id : undefined;
 }
 
 let addressHooksInstalled = false;
@@ -928,13 +934,12 @@ function installAddressHooks(): void {
     addressHooksInstalled = true;
     window.addEventListener('popstate', () => {
         const parsed = parseAddress(window.location.pathname);
-        const target =
-            parsed === undefined
-                ? undefined
-                : resolveLegacyWorkAddress(
-                      parsed,
-                      state.works.map((work) => work.id),
-                  );
+        const legacyFocusId = legacyWorkFocusOf(parsed, state.works);
+        if (legacyFocusId !== undefined) {
+            void actions.openWork(legacyFocusId);
+            return;
+        }
+        const target = parsed === undefined ? undefined : resolveLegacyWorkAddress(parsed, state.works);
         // 退到一个认不得的地址（初始的 `/`、手改的 `/foo/bar`）：落回第一个房间，
         // 不要把界面清空
         if (target === undefined || !isKnown(target, state.chats, state.works)) {
@@ -1179,6 +1184,15 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     // 当前房间的题干以流为准（服务端那份可能落后几十秒）
     const liveTitles = liveChatId === '' ? undefined : state.pendingAskTitles[liveChatId];
     if (liveChatId !== '' && liveTitles !== undefined) pendingAskTitles[liveChatId] = [...liveTitles];
+    const rawUrl = addressSync && typeof window !== 'undefined' ? parseAddress(window.location.pathname) : undefined;
+    const legacyFocusId = legacyWorkFocusOf(rawUrl, works);
+    if (legacyFocusId !== undefined) {
+        // /work/<id> 与 ref:task 行为：聚焦该 Work + 回到所属 dir bot 页（地址随即被规范化）
+        void client.tasks
+            .focus({ id: legacyFocusId, on: true })
+            .then(() => refresh())
+            .catch(() => undefined);
+    }
     const address = resolveAddress(visibleChats, works);
     // 用户 2026-11-28 裁：**不兜底**。没设默认就是没有 —— 界面显示「未设置」，
     // 建实体时不带模型，不再悄悄用「第一个可用模型」顶替（那会让配置页与 bot 处两个口径）。
@@ -1210,11 +1224,9 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
         // 发一次「变了」的信号。`pickAddress` 多数分支会给旧对象，但 fallback / 首屏那条
         // 每次都新建，所以在这里兜住。
         address: sameAddress(state.address, address) ? state.address : address,
-        // 实体页的地址里是**实体 id**（Work id / 项目名）；Work 页直接拿 work id 当 selectedId
+        // 实体页的地址里是**实体 id**（项目名）；项目页反查回 dir bot 房
         selectedId:
-            address.page === WORK_PAGE
-                ? address.id
-                : (chatOfEntityAddress(address, visibleChats)?.id ?? (address.page === DEFAULT_PAGE ? address.id : '')),
+            chatOfEntityAddress(address, visibleChats)?.id ?? (address.page === DEFAULT_PAGE ? address.id : ''),
         // 轮询成功不该抹掉用户还没看到的错误（改名失败这类和「服务端在不在」无关）
         error: opts.keepError === true ? state.error : undefined,
     });
@@ -1373,10 +1385,7 @@ export const actions = {
         if (sameAddress(state.address, target)) return;
         // 目标不存在（别人贴来的旧链接 / 刚被删的房间 / 未注册的页）→ 落到第一个房间。
         // 首屏 chats 还没加载时不判 —— 那时「不存在」只是因为还没拉回来。
-        const normalized = resolveLegacyWorkAddress(
-            target,
-            state.works.map((work) => work.id),
-        );
+        const normalized = resolveLegacyWorkAddress(target, state.works);
         const knownEmpty = state.chats.length === 0 && state.works.length === 0;
         const next =
             !knownPage(normalized.page) || (!knownEmpty && !isKnown(normalized, state.chats, state.works))
@@ -1384,12 +1393,10 @@ export const actions = {
                 : normalized;
         if (next.id === '' || sameAddress(state.address, next)) return;
         writeAddress(next, opts.replace === true);
-        // Work 页没有房间可订（selectedId 仍指 work id，供选中态 / 页面内容读）；其余房间反解成容器 id
+        // 房间反解成容器 id（项目页 → dir bot 房）
         const selectedId =
-            next.page === WORK_PAGE
-                ? next.id
-                : (chatOfEntityAddress(next, state.chats)?.id ?? (next.page === DEFAULT_PAGE ? next.id : ''));
-        const chatId = next.page === WORK_PAGE ? '' : selectedId;
+            chatOfEntityAddress(next, state.chats)?.id ?? (next.page === DEFAULT_PAGE ? next.id : '');
+        const chatId = selectedId;
         // 切走前把输入框里还没写出去的字立即落盘（防抖计时器可能还差几百毫秒）
         void drafts.flush(state.selectedId === '' ? undefined : state.selectedId);
         // 只让当前房间订着话题，其余退订。连接是共用的（一条就够），这里省的是**事件**：
@@ -1424,8 +1431,12 @@ export const actions = {
             actions.navigate(entityAddressOf(chat));
             return;
         }
-        // 批 11 / u43：Work id 不在 chats 里但在 works 里 —— 跳 Work 页（旧 chat 地址会被归一重定向）
-        actions.navigate(state.works.some((work) => work.id === id) ? workAddressOf(id) : chatAddressOf({ id }));
+        // Work（task）没有自己的页：点它 = 聚焦 + 回到所属 dir bot 页
+        if (state.works.some((work) => work.id === id)) {
+            void actions.openWork(id);
+            return;
+        }
+        actions.navigate(chatAddressOf({ id }));
     },
 
     /** 改名。空名字 = 不提交（名字是侧栏唯一能认出容器的东西）；失败把原因亮出来，别静默 */
@@ -1579,11 +1590,14 @@ export const actions = {
         );
     },
 
-    createProject(input: { name: string; dir: string }): void {
-        void client.projects
+    createProject(input: { name: string; dir: string }): Promise<void> {
+        return client.projects
             .create({ name: input.name, dir: input.dir })
             .then((chat) => actions.openEntity(entityAddressOf(chat)))
-            .catch(() => undefined);
+            .catch((error: unknown) => {
+                emit({ ...state, error: `新建 dir bot 失败：${messageOf(error)}` });
+                throw error;
+            });
     },
 
     /**
@@ -1626,16 +1640,29 @@ export const actions = {
     },
 
     /**
-     * 改 Work 级覆盖 / 标题 / 状态（Work 页用）：写后 refresh 让 works / chats 同步。
+     * 打开一个 Work：聚焦它（`tasks.focus`）并回到所属项目的 dir bot 页（2026-12-28 Work 页删除）。
+     */
+    openWork(id: string): Promise<void> {
+        const work = state.works.find((item) => item.id === id) as unknown as
+            | Record<string, unknown>
+            | undefined;
+        const projectId = typeof work?.['projectId'] === 'string' ? (work['projectId'] as string) : '';
+        return actions
+            .focusWork(id, true)
+            .then(() => {
+                if (projectId !== '') actions.navigate(addressOf('project', projectId.replace(/^proj:/, '')));
+            })
+            .catch(() => undefined);
+    },
+
+    /**
+     * 改 Work 标题 / 状态：写后 refresh 让 works / chats 同步。
      */
     updateWork(
         id: string,
         patch: {
             title?: string;
             status?: 'open' | 'closed';
-            modelKey?: string | null;
-            reasoningEffort?: string | null;
-            instructions?: string | null;
         },
     ): Promise<void> {
         return client.tasks
@@ -1645,6 +1672,11 @@ export const actions = {
                 emit({ ...state, error: `保存 Work 失败：${messageOf(error)}` });
                 throw error;
             });
+    },
+
+    /** 立刻重拉房间 / Work 列表（RPC 写完后让界面立即反映，不等轮询） */
+    refresh(): Promise<void> {
+        return refresh({ keepError: true });
     },
 
     /** 拉一次某个房间的上下文概况（面板打开 / 定时刷新时用） */
@@ -1700,6 +1732,11 @@ export function navigate(target: NavAddress, options: { replace?: boolean } = {}
  */
 export function openEntity(target: NavAddress): Promise<void> {
     return actions.openEntity(target);
+}
+
+/** 打开一个 Work：聚焦它 + 回到所属 dir bot 页（Work 页 2026-12-28 删除） */
+export function openWork(id: string): Promise<void> {
+    return actions.openWork(id);
 }
 
 /**

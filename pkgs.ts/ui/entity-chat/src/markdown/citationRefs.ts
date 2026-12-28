@@ -23,8 +23,8 @@
 
 /** 一个引用记号（`kind` 决定 chip 怎么画、往哪跳） */
 export interface CitationToken {
-    kind: 'goal' | 'batch' | 'task' | 'mention' | 'gh' | 'path';
-    /** goal/batch/task/mention: 号码（数字串）；gh: PR 号；path: 仓库相对路径 */
+    kind: 'goal' | 'task' | 'mention' | 'gh' | 'path';
+    /** goal/task/mention: 号码（数字串）；gh: PR 号；path: 仓库相对路径 */
     value: string;
     /** 原始写法的整段文本（`PR #787` / `#23` / `docs/x.md`）—— chip 上的显示文本 */
     text: string;
@@ -69,12 +69,6 @@ function matchAt(text: string, pos: number): { token: CitationToken; length: num
     const goal = /^u(\d{1,6})(?![\w])/.exec(rest);
     if (goal !== null && !/[A-Za-z0-9_]/.test(text[pos - 1] ?? '')) {
         return { token: { kind: 'goal', value: goal[1]!, text: goal[0] }, length: goal[0].length };
-    }
-
-    // ③b 批号：`#B2`（兑换 `#批2`）
-    const batch = /^#B(\d{1,6})(?![\w])/.exec(rest);
-    if (batch !== null && !/[A-Za-z0-9_#/]/.test(text[pos - 1] ?? '')) {
-        return { token: { kind: 'batch', value: batch[1]!, text: batch[0] }, length: batch[0].length };
     }
 
     // ④ 任务号：`t23`（应用内实体，能定位到侧栏那一行）

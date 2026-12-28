@@ -65,7 +65,6 @@ export function refFromHref(href: string | undefined): { type: RefType; id?: str
     const target = refTargetOf(href);
     if (target === undefined) return undefined;
     if (target.kind === 'goal') return { type: 'workitem', number: Number(target.value) };
-    if (target.kind === 'batch') return { type: 'batch', number: Number(target.value) };
     if (target.kind === 'task') return { type: 'task', number: Number(target.value) };
     if (target.kind === 'gh') return { type: 'gh', id: target.value };
     return { type: 'path', id: target.value };
@@ -110,11 +109,6 @@ export function RefChip({ type, id, number, label, ref }: RefChipProps): React.J
         const value = number === undefined ? '' : String(number);
         if (value === '') return <>{label}</>;
         return <CiteChip target={{ kind: 'goal', value }} label={label} />;
-    }
-    if (type === 'batch') {
-        const value = number === undefined ? entityId : String(number);
-        if (value === '') return <>{label}</>;
-        return <CiteChip target={{ kind: 'batch', value }} label={label} />;
     }
     if (type === 'gh') {
         const value = entityId !== '' ? entityId : number === undefined ? '' : String(number);

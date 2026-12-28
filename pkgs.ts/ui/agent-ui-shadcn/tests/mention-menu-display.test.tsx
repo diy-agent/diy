@@ -62,9 +62,9 @@ describe('MentionMenu 展示（u85）', () => {
         expect(html).not.toContain(' - ');
     });
 
-    it('WorkItem/批行与 # 面板同一读法：前缀淡色、标题普通色', () => {
+    it('WorkItem 行与 # 面板同一读法：前缀淡色、标题普通色', () => {
         const html = render([workitem]);
-        expect(html).toMatch(/<span class="shrink-0 font-mono text-muted-foreground">#B31-#W85<\/span>/);
+        expect(html).toMatch(/<span class="shrink-0 font-mono text-muted-foreground">#W85<\/span>/);
         expect(html).toMatch(/<span class="min-w-0 truncate">输入框候选面板展示<\/span>/);
     });
 });

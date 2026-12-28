@@ -243,6 +243,14 @@ export const projectsApi = RpcSchema.group({
         }),
         /** 返回 { id, deleted: string[] }（**连带子任务**） */
         remove: RpcSchema.unary({ input: { id: Id.describe('项目 id') }, output: Any }),
+        /**
+         * 弹系统目录选择器（2026-12-28 u70：新增 dir bot 改为选目录直接建）：
+         * 由宿主进程（Electron/server / diy web / lab 同一个进程）弹原生对话框，返回 { dir: string | null, reason? }。
+         */
+        pickDirectory: RpcSchema.unary({
+            input: { prompt: z.string().optional().describe('对话框提示语（可省）') },
+            output: Any,
+        }),
     },
 });
 

@@ -329,6 +329,17 @@ export function createWin32Os(deps: Win32Deps): OsStrategy {
             return { command: 'explorer.exe', args: [dir] };
         },
 
+        pickDirectoryCommand(prompt: string) {
+            const safe = prompt.replace(/'/g, "''");
+            const script =
+                PS_UTF8 +
+                'Add-Type -AssemblyName System.Windows.Forms;' +
+                '$d = New-Object System.Windows.Forms.FolderBrowserDialog;' +
+                `$d.Description = '${safe}';` +
+                "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $d.SelectedPath } else { exit 2 }";
+            return { command: PS, args: [...PS_FLAGS, script] };
+        },
+
         async ownProcesses(query) {
             const rows = await this.snapshot();
             if (!rows) return { ok: false, procs: [], live: new Set() };

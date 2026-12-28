@@ -27,7 +27,7 @@ export interface MentionCandidate {
      * 候选类别：缺省 = bot（老调用方不用改）。
      * task = 任务候选（2026-12-20 u32）；project = 项目候选（u40：@ 候选覆盖全部任务 / 项目 bot）。
      */
-    kind?: 'bot' | 'task' | 'project' | 'global' | 'workitem' | 'batch';
+    kind?: 'bot' | 'task' | 'project' | 'global' | 'workitem';
     /** 任务候选：编号（`chat.data.number`） */
     number?: number;
     /** 任务候选：标题 */
@@ -40,10 +40,7 @@ export interface MentionCandidate {
      */
     dir?: string;
     /**
-     * 面包屑上层（2026-12-22 批 31 修改要求：`@` 显示 项目-任务，`#` 显示 批-WorkItem）：
-     *   · task：所属项目名（如 `diy`）
-     *   · workitem：所在批号数字串（如 `31` → `#B31`）
-     * 没有就不显示上层。
+     * 面包屑上层：task 的所属项目名（如 `diy` → 显示「项目-任务」）。没有就不显示上层。
      */
     parent?: string;
 }
@@ -90,14 +87,11 @@ export function filterMentionCandidates(candidates: readonly MentionCandidate[],
                 (crumb !== '' && (crumb.includes(lower) || (bare !== '' && crumb.includes(bare))))
             );
         }
-        if (candidate.kind === 'workitem' || candidate.kind === 'batch') {
-            // 2026-12-22 批 31 修改要求：`#W89` / `#D89` / `#B31` 这种带字母的写法也能搜到
+        if (candidate.kind === 'workitem') {
+            // `#W89` / `#D89` 这种带字母的写法也能搜到
             const number = candidate.number === undefined ? candidate.name : String(candidate.number);
-            const prefixes = candidate.kind === 'workitem' ? ['w', 'r', 'd', 'u'] : ['b'];
+            const prefixes = ['w', 'r', 'd', 'u'];
             const keys = [number, ...prefixes.map((prefix) => `${prefix}${number}`), (candidate.title ?? '').toLowerCase()];
-            if (candidate.kind === 'workitem' && candidate.parent !== undefined && candidate.parent !== '') {
-                keys.push(`${candidate.parent}-${number}`);
-            }
             return keys.some((key) => key !== '' && (key.includes(bare) || key.includes(lower)));
         }
         const name = candidate.name.toLowerCase();
@@ -138,10 +132,8 @@ export function mentionLabelOf(
     }
     if (candidate.kind === 'workitem') {
         const number = candidate.number === undefined ? candidate.name : String(candidate.number);
-        const own = `#W${number}`;
-        return candidate.parent !== undefined && candidate.parent !== '' ? `#B${candidate.parent}-${own}` : own;
+        return `#W${number}`;
     }
-    if (candidate.kind === 'batch') return candidate.number === undefined ? `#B${candidate.name}` : `#B${candidate.number}`;
     if (candidate.kind === 'project' && candidate.dir !== undefined && candidate.dir !== '') {
         // 同名项目：chip 文本带目录，不然消息里只看到两个一样的 `@diy`
         return `@${candidate.name}（${candidate.dir}）`;

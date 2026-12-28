@@ -247,6 +247,19 @@ export function createPosixOs(deps: PosixDeps): OsStrategy {
             return mac ? { command: 'open', args: [dir] } : { command: 'xdg-open', args: [dir] };
         },
 
+        pickDirectoryCommand(prompt: string) {
+            const safe = prompt.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+            if (mac) {
+                // choose folder 取消时 osascript 非零退出（-128）—— 调用方按 cancelled 处理
+                return {
+                    command: 'osascript',
+                    args: ['-e', `POSIX path of (choose folder with prompt "${safe}")`],
+                };
+            }
+            // Linux 桌面：zenity（没装就 spawn/非零失败 → 调用方报 unsupported/cancelled）
+            return { command: 'zenity', args: ['--file-selection', '--directory', `--title=${prompt}`] };
+        },
+
         async ownProcesses(query) {
             const rows = await this.snapshot();
             if (!rows) return { ok: false, procs: [], live: new Set() };

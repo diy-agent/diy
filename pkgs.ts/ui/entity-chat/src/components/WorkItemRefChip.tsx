@@ -16,7 +16,6 @@ import { mentionLabelOf } from '@diy-agent/chat-core';
 import { locateWorkItem } from '../workItemLocate';
 import { diy } from '../store';
 import { useSelectedChat } from '../store';
-import { batchIdOfWorkItem, ensureBatchesLoaded } from './CiteChip';
 import { workItemStatusMeta } from './workItemStatus';
 
 /** WorkItem首行截断 —— 没有 title 字段之后，指代用的短形态一律现截（2026-12-09） */
@@ -42,13 +41,6 @@ export function WorkItemRefChip({
     const [detail, setDetail] = React.useState<Detail | null>(null);
     const [failed, setFailed] = React.useState(false);
     const [hover, setHover] = React.useState(false);
-    const [, force] = React.useState(0);
-
-    // 批表预取：WorkItem chip 的面包屑要显示「所在批」（2026-12-22 批 31 修改要求）
-    React.useEffect(() => {
-        if (chat === undefined) return;
-        ensureBatchesLoaded(chat.id, () => force((value) => value + 1));
-    }, [chat?.id]);
 
     const load = (): void => {
         if (detail !== null || failed || chat === undefined) return;
@@ -61,14 +53,8 @@ export function WorkItemRefChip({
             .catch(() => setFailed(true));
     };
 
-    const batchId = chat === undefined ? undefined : batchIdOfWorkItem(chat.id, workItemId);
     const crumbOf = (number: number): string =>
-        mentionLabelOf({
-            kind: 'workitem',
-            name: String(number),
-            number,
-            ...(batchId === undefined ? {} : { parent: batchId }),
-        });
+        mentionLabelOf({ kind: 'workitem', name: String(number), number });
     const shown = detail === null ? label : `${crumbOf(detail.number)} ${shortWorkItem(detail.workitem, 40)}`;
 
     // 悬停卡片自己画（不引 HoverCard：这版的 shadcn 面接的是 Base UI 的 PreviewCard，
