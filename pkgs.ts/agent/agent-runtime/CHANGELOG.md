@@ -1,5 +1,17 @@
 # @diy-agent/agent-runtime
 
+## [0.0.5-dev](https://github.com/diy-agent/diy/compare/agent-runtime-v0.0.4...agent-runtime-v0.0.5-dev) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/agent bumped from * to 0.1.0-dev
+    * @diy-agent/context bumped from * to 0.2.0-dev
+    * @diy-agent/model-runtime bumped from * to 0.1.4-dev
+    * @diy-agent/protocol bumped from * to 0.3.0-dev
+
 ## 0.0.4
 
 ### Patch Changes
