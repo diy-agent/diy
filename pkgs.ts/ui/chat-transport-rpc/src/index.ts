@@ -825,6 +825,19 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
+     * worker 租约（批 15 / lab：worker session 暴露）。
+     * 一条 lease 带 sessionId —— 打开它的 `chat.history(sessionId)` 就是子 bot 的会话。
+     */
+    readonly workerLeases = {
+        list: (input: {
+            workId?: string;
+            workitemId?: string;
+            status?: string;
+        } = {}): Promise<{ leases: Array<Record<string, unknown>> }> =>
+            this.call('workerLeases.list', input) as Promise<{ leases: Array<Record<string, unknown>> }>,
+    };
+
+    /**
      * 任务的WorkItem账本树。**只读**：writer 只有 agent 的 `workitem_*` 工具，
      * 界面是旁观窗口 —— 想改就在聊天里说。
      */

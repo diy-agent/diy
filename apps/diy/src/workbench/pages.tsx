@@ -35,9 +35,11 @@ import {
     useSelectedChat,
     ChaosPanel,
     WORK_PAGE,
+    focusWorkOfChat,
     type Chat,
 } from '@diy-agent/entity-chat';
 import { WorkOverview, WorkDiag, FocusWorkBar } from './WorkPage';
+import { BotWorkPanel } from './BotWorkPanel';
 
 import { useWb } from '@diy-agent/workbench-shell';
 import { DIY_CHAT_COPY } from './chat-copy';
@@ -239,20 +241,26 @@ function ChatBody() {
     // 的运行时 tab —— 那个功能随目标层改成就地展开已下线，只剩「刷新后回来一个死 tab
     // （没有这条WorkItem：u197）」，所以整套运行时视图机制一起删掉了（见 workbench-shell 的 `ViewDef`）。
     const chat = useSelectedChat();
+    // 批 15 / lab（A+C）：dir bot 房 = bot 页 —— 右栏 Work 面板（A）+ 对话流里的工作事件卡（C，在 DiyChatView 里注入）
     return (
         <div className="flex h-full min-h-0 flex-col">
             {/* 批 11 / u43：dir bot 房（项目页）顶上的「当前聚焦 Work」条 */}
             {chat?.type === 'project' ? <FocusWorkBar chat={chat} /> : null}
-            <div className="wb-chat min-h-0 flex-1">
-            <EntityChatApp
-                sidebar={false}
-                bar="host"
-                {...(sharedSurfaceOn() ? { surface: 'shared' as const } : {})}
-                onOpenModelSettings={openModelSettings}
-                onOpenCompactSettings={openCompactSettings}
-                emptyPrompt={DIY_CHAT_COPY.emptyPrompt}
-                placeholder={DIY_CHAT_COPY.placeholder}
-            />
+            <div className="flex min-h-0 flex-1">
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <div className="wb-chat min-h-0 flex-1">
+                        <EntityChatApp
+                            sidebar={false}
+                            bar="host"
+                            {...(sharedSurfaceOn() ? { surface: 'shared' as const } : {})}
+                            onOpenModelSettings={openModelSettings}
+                            onOpenCompactSettings={openCompactSettings}
+                            emptyPrompt={DIY_CHAT_COPY.emptyPrompt}
+                            placeholder={DIY_CHAT_COPY.placeholder}
+                        />
+                    </div>
+                </div>
+                {chat?.type === 'project' ? <BotWorkPanel chat={chat} /> : null}
             </div>
         </div>
     );

@@ -91,6 +91,8 @@ export interface ChatRowProps {
      * 的任务光看名字分不清 —— 归属只能写在行上。与历史区的项目 tag 同一个样式、同一个理由。
      */
     tag?: string;
+    /** 批 15：行尾附带的一段内容（蜂窝：单行密度时挤在行里） */
+    trailing?: React.ReactNode;
 }
 
 /**
@@ -114,6 +116,7 @@ export function ChatRowView({
     onCreateTask,
     onRequestDelete,
     tag,
+    trailing,
 }: ChatRowProps) {
     // 细粒度订阅：这一行只关心「是不是当前那一行」「自己的草稿 / 待答提问 / 最后活动」。
     // 用 `useStore()` 拿整份快照的话，别的房间来了消息、一条错误冒出来，整张侧栏都重渲。
@@ -313,6 +316,7 @@ export function ChatRowView({
                 href={href}
                 onCommit={(next) => void actions.renameChat(chat.id, next)}
             />
+            {trailing}
 
             {/* 归属 tag（现在只有置顶区传）：任务从项目树挪进置顶区之后，项目名是它唯一定位不了的
                 信息 —— 跨项目列表里两个项目下都叫「修个 bug」的任务光看名字分不清。

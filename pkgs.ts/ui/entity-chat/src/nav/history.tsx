@@ -8,18 +8,16 @@ import { isPlainLeftClick } from '../components/link';
 import { StatusGlyph } from '../components/ChatName';
 import {
     closedAtOf,
-    closedTasksOf,
     formatClosedAgo,
     formatClosedAtAbsolute,
     formatClock,
     formatCompactAgo,
     chatTitle,
-    historyRowsOf,
     taskNumberOf,
     type Chat,
 } from '../model';
 import type { NavContext, NavSource } from '../nav';
-import { actions, useBrokenOf, useIsCurrentChat, useLastActivityOf, useChats, useRunningOf, useWorks } from '../store';
+import { actions, useBrokenOf, useIsCurrentChat, useLastActivityOf, useChats, useRunningOf } from '../store';
 import { projectNamesOf } from './projects';
 import { onLocateTask } from '../workItemLocate';
 import { Button } from '@diy-agent/ui-shadcn';
@@ -150,7 +148,6 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
 function HistoryBlock({ context }: { context: NavContext }) {
     // 只订阅列表：某个任务来了消息（`lastActivity` 变了）不该让整张历史表重铺
     const chats = useChats();
-    const works = useWorks();
     const [historyOpen, setHistoryOpen] = React.useState(loadHistoryOpen);
     const toggleHistory = React.useCallback(() => {
         setHistoryOpen((current) => {
@@ -164,13 +161,12 @@ function HistoryBlock({ context }: { context: NavContext }) {
         });
     }, []);
 
-    // 批 11 / u43：已关闭的 Work（来自 tasks.list）；项目名仍从 chats 取
-    const closedTasks = closedTasksOf(works);
+    // 批 15 / u55：Work 不进侧栏（含历史区）—— 历史区先只留房间；Work 的历史从 bot 页 Works 里看。
+    const closedTasks: Chat[] = [];
     if (closedTasks.length === 0) return null;
     const { open } = context;
     const projectNames = projectNamesOf(chats);
-    // 已关闭的委派子任务缩进挂在父任务行下（不各自散成根行；父不在历史区时兜底当根）
-    const historyRows = historyRowsOf(works);
+    const historyRows: Array<{ chat: Chat; depth: number }> = [];
 
     return (
         // 历史任务：已关闭的任务从项目树里收起（用户：closed 的藏起来），但“看不见”不等于“没了”
