@@ -8,8 +8,9 @@
 #   app.asar/build/prod/main/index.mjs           壳（主进程）
 #
 # 发布：GitHub Releases（public 仓，owner/repo 见 publish 段 —— 客户端 electron-updater 免 token 读）。
-#   tag 触发 `.github/workflows/release.yml` 三平台构建 → `electron-builder --publish always` 上传资产
-#   （安装包 + latest*.yml + .blockmap）。本地只验打包：`./sha.sh dist --mac --dir`（不 publish）。
+#   tag 触发 `.github/workflows/release.yml` 的 Windows 构建 → `electron-builder --win --publish always` 上传资产
+#   （安装包 + latest.yml + .blockmap）。mac 配置留着供本机开发验包（`./sha.sh dist --mac --dir`，不 publish）；
+#   发布只发 Windows（mac 未签名无法自更新，2026-12-28 定）。
 appId: com.diy.app
 productName: diy
 copyright: Copyright © 2026
