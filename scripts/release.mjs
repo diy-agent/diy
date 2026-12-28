@@ -100,6 +100,67 @@ export function matchPackageDirs(files, dirs) {
     return [...out].sort();
 }
 
+// ── 自动 changeset（按 git 提交算「哪些包改了、该升哪一级」）──────────────────────
+
+/** bump 级别排序（合并多条提交时取最高） */
+const BUMP_RANK = { patch: 1, minor: 2, major: 3 };
+
+/**
+ * conventional commit 标题（+ body）→ bump 级别；返回 null = 这条提交不触发发版。
+ *   `feat` → minor；`fix` / `refactor` / `perf` / `style` / `revert` → patch；
+ *   `!`（`feat!: …`）或 body 里 `BREAKING CHANGE:` → major；
+ *   `docs` / `chore` / `test` / `ci` / `build` → null；
+ *   非 conventional 标题（没冒号前缀）→ patch（宁可多升不漏升）。
+ */
+export function commitBumpLevel(subject, body = '') {
+    if (/^[a-zA-Z]+(\([^)]*\))?!:/.test(subject) || /(^|\n)BREAKING[ -]CHANGE:/.test(body)) return 'major';
+    const type = /^([a-zA-Z]+)(?:\([^)]*\))?:/.exec(subject)?.[1]?.toLowerCase();
+    if (type === 'feat') return 'minor';
+    if (['fix', 'refactor', 'perf', 'style', 'revert'].includes(type)) return 'patch';
+    if (['docs', 'chore', 'test', 'ci', 'build'].includes(type)) return null;
+    return 'patch';
+}
+
+/**
+ * 提交集合 → 每个发布包的最高 bump 级别。
+ * commits: [{ sha, subject, body, files: string[] }]；packages: [{ dir, name }]
+ * 口径：改动文件先滤掉文档（*.md）与测试（tests/），再按「最长前缀」归到包目录（matchPackageDirs）；
+ * 同一包被多条提交改到 → 取最高级别（patch < minor < major），并收集相关提交短 sha。
+ * @returns Map<name, { dir, level, commits: string[] }>
+ */
+export function aggregateChangesets(commits, packages) {
+    const byDir = new Map(packages.map((p) => [p.dir, p]));
+    const dirs = packages.map((p) => p.dir);
+    const lists = new Map(); // name → { dir, commits: [{sha, level}] }
+    for (const c of commits) {
+        const level = commitBumpLevel(c.subject, c.body);
+        if (!level) continue;
+        const relevant = c.files.filter((f) => !/\.md$/i.test(f) && !/(^|\/)tests?\//.test(f));
+        for (const dir of matchPackageDirs(relevant, dirs)) {
+            const pkg = byDir.get(dir);
+            if (!lists.has(pkg.name)) lists.set(pkg.name, { dir, commits: [] });
+            lists.get(pkg.name).commits.push({ sha: c.sha, level });
+        }
+    }
+    const out = new Map();
+    for (const [name, v] of lists) {
+        let level = 'patch';
+        for (const it of v.commits) if (BUMP_RANK[it.level] > BUMP_RANK[level]) level = it.level;
+        out.set(name, { dir: v.dir, level, commits: v.commits.map((it) => it.sha) });
+    }
+    return out;
+}
+
+/** changeset md 文本（frontmatter 包名按字典序；正文列参与推导的提交） */
+export function renderChangeset(bumps, commitLines) {
+    const keys = [...bumps.keys()].sort();
+    const fm = keys.map((name) => `'${name}': ${bumps.get(name).level}`).join('\n');
+    const body = commitLines.length
+        ? commitLines.map((l) => `- \`${l.sha}\` ${l.subject}`).join('\n')
+        : '（无提交明细）';
+    return `---\n${fm}\n---\n\n自动生成（\`./sha.sh release changeset\`，按 git 提交推导：feat→minor · fix/refactor/perf→patch · \`!\`/BREAKING CHANGE→major）：\n\n${body}\n`;
+}
+
 /** 在 lock 文本里把某 workspace 目录条目的 version 改掉（该锁文件是按 2 空格序列化的，可解析后写回） */
 export function bumpLock(lock, dirs, bumps) {
     for (const dir of dirs) {
@@ -474,6 +535,61 @@ function dev({ only, all, dryRun, skipBuild, stamp }) {
     for (const name of appNames) console.log(`  其他机器测试：npm i -g ${name}@dev`);
 }
 
+// ── 自动 changeset（release changeset）────────────────────────────────────────
+
+/**
+ * `./sha.sh release changeset [--base <ref>] [--dry-run]`
+ * 从「上一次 version 提交（chore: version packages）」到 HEAD 的提交，自动推算各发布包该升哪一级，
+ * 写成 `.changeset/auto-generated.md`（固定文件名，重跑覆盖）。
+ * 之后照常 `./sha.sh release version` 消费它（changesets 算版本号 + CHANGELOG + 删 changeset 文件）。
+ */
+function changesetCmd({ baseArg, dryRun }) {
+    const cfg = readJson(path.join(REPO_ROOT, '.changeset/config.json'));
+    const ignored = new Set(cfg.ignore ?? []);
+    const packages = allPublishTargets()
+        .filter((t) => !ignored.has(t.name))
+        .filter((t) => existsSync(path.join(REPO_ROOT, t.dir, 'package.json')))
+        .map((t) => ({ dir: t.dir, name: t.name }));
+
+    const base =
+        baseArg ||
+        gitOut(['log', '--format=%H', '--fixed-strings', '--grep', 'chore: version packages', '-1']);
+    if (!base) throw new Error('找不到上一次 version 提交（chore: version packages）—— 用 --base <ref> 指定基准');
+    const baseSha = gitOut(['rev-parse', '--verify', `${base}^{commit}`]);
+    if (!baseSha) throw new Error(`--base 解析不到 commit：${base}`);
+
+    const shas = gitOut(['rev-list', '--reverse', `${baseSha}..HEAD`]).split('\n').filter(Boolean);
+    const commits = shas.map((sha) => {
+        const raw = gitOut(['show', '-s', '--format=%s%n%b', sha]);
+        const [subject = '', ...rest] = raw.split('\n');
+        const files = gitOut(['diff-tree', '--no-commit-id', '--name-only', '-r', sha]).split('\n').filter(Boolean);
+        return { sha: sha.slice(0, 9), subject, body: rest.join('\n'), files };
+    });
+    console.log(`基准 ${baseSha.slice(0, 9)}（上一次 version 提交）→ HEAD，共 ${commits.length} 条提交`);
+
+    const bumps = aggregateChangesets(commits, packages);
+    if (!bumps.size) {
+        console.log('没有需要发版的包改动（文档/测试/工作流等不算）—— 不写 changeset');
+        return;
+    }
+    const commitLines = commits
+        .filter((c) => commitBumpLevel(c.subject, c.body))
+        .map((c) => ({ sha: c.sha, subject: c.subject }));
+    console.log(`将写 .changeset/auto-generated.md（${bumps.size} 个包）：`);
+    for (const [name, b] of [...bumps].sort(([a], [b2]) => a.localeCompare(b2))) {
+        console.log(`  ${name}  ${b.level}  (${b.dir})`);
+    }
+    const text = renderChangeset(bumps, commitLines);
+    const outPath = path.join(REPO_ROOT, '.changeset/auto-generated.md');
+    if (dryRun) {
+        console.log('\n--dry-run（不落盘）：\n');
+        console.log(text);
+        return;
+    }
+    writeFileSync(outPath, text);
+    console.log(`\n✓ 已写 ${rel(outPath)} —— 下一步：./sha.sh release version（消费 changeset → 版本号 + CHANGELOG）`);
+}
+
 // ── 自检 ────────────────────────────────────────────────────────────────────
 
 function selfTest() {
@@ -526,7 +642,40 @@ function selfTest() {
         '"workspaces": {\n  "pkgs.ts/a": {\n    "name": "@diy-agent/a",\n    "version": "0.1.1",\n  },\n}',
         'bun.lock 的 workspace version 跟着改',
     );
-    console.log('✓ release.mjs 自检通过（21 例）');
+    eq(commitBumpLevel('feat(ui): 新界面'), 'minor', 'feat → minor');
+    eq(commitBumpLevel('fix(startup): 修崩溃'), 'patch', 'fix → patch');
+    eq(commitBumpLevel('refactor(x): 重构'), 'patch', 'refactor → patch');
+    eq(commitBumpLevel('feat(api)!: 破坏性改动'), 'major', '! → major');
+    eq(commitBumpLevel('fix: x', 'BREAKING CHANGE: 改了契约'), 'major', 'BREAKING CHANGE → major');
+    eq(commitBumpLevel('docs(standards): 文档'), null, 'docs 不发版');
+    eq(commitBumpLevel('chore: 杂活'), null, 'chore 不发版');
+    eq(commitBumpLevel('test: 补测试'), null, 'test 不发版');
+    eq(commitBumpLevel('随手改改'), 'patch', '非 conventional → patch');
+    const pkgs = [
+        { dir: 'pkgs.ts/ui/entity-chat', name: '@diy-agent/entity-chat' },
+        { dir: 'pkgs.ts/ui/chat-transport-rpc', name: '@diy-agent/chat-transport-rpc' },
+        { dir: 'apps/diy', name: '@diy-agent/app-diy' },
+    ];
+    const bumps = aggregateChangesets(
+        [
+            { sha: 'aaaaaaaaa', subject: 'feat(ui): 新聊天界面', body: '', files: ['pkgs.ts/ui/entity-chat/src/a.ts', 'pkgs.ts/ui/entity-chat/README.md'] },
+            { sha: 'bbbbbbbbb', subject: 'fix: 修一个 bug', body: '', files: ['pkgs.ts/ui/entity-chat/src/b.ts', 'pkgs.ts/ui/entity-chat/tests/a.test.ts'] },
+            { sha: 'ccccccccc', subject: 'docs: 只改文档', body: '', files: ['pkgs.ts/ui/chat-transport-rpc/README.md'] },
+            { sha: 'ddddddddd', subject: 'fix(release): 工作流', body: '', files: ['.github/workflows/release.yml'] },
+        ],
+        pkgs,
+    );
+    eq(bumps.size, 1, '自动 changeset 只算改了源码的包（文档/测试/工作流不算）');
+    eq(bumps.get('@diy-agent/entity-chat')?.level, 'minor', '同包多条提交取最高级别');
+    eq(bumps.get('@diy-agent/entity-chat')?.commits, ['aaaaaaaaa', 'bbbbbbbbb'], '收集相关提交');
+    eq(
+        renderChangeset(bumps, [{ sha: 'aaaaaaaaa', subject: 'feat(ui): 新聊天界面' }]).startsWith(
+            "---\n'@diy-agent/entity-chat': minor\n---\n",
+        ),
+        true,
+        'changeset 文本 frontmatter',
+    );
+    console.log('✓ release.mjs 自检通过（33 例）');
 }
 
 // ── 入口 ────────────────────────────────────────────────────────────────────
@@ -553,6 +702,8 @@ const USAGE = `用法：./sha.sh release <子命令>
   version [--dry-run]                       跑 changeset version（消费 .changeset/*.md → 版本号 + CHANGELOG.md）
                                             + 把 lock 的 workspace 版本对齐；输出提成 Version Packages PR
   sync-lock [--dry-run]                     只把各包 package.json 版本号同步进 package-lock/bun.lock + sync 印记
+  changeset [--base <ref>] [--dry-run]      按 git 提交自动生成 .changeset/auto-generated.md
+                                            （自上次 version 提交起：改了哪些包、该升 patch/minor/major）
   bump patch|minor|major [--only a,b] [--set 包=版本] [--dry-run]   手工改版本（紧急用；日常用 version）
   dev [--only a,b] [--all] [--stamp <UTC YYYYMMDDHHmm>] [--dry-run] [--skip-build]
                                             手动发 dev 测试包：版本 = dev 构建身份
@@ -564,6 +715,7 @@ try {
     else if (cmd === 'self-test') selfTest();
     else if (cmd === 'help' || cmd === '--help' || cmd === '-h') console.log(USAGE);
     else if (cmd === 'version') versionCmd({ dryRun });
+    else if (cmd === 'changeset') changesetCmd({ baseArg: valuesOf('base')[0], dryRun });
     else if (cmd === 'sync-lock') syncLockVersions({ dryRun });
     else if (cmd === 'bump') {
         const kind = argv[1];
