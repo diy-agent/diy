@@ -24,12 +24,11 @@ import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 
 import {
-    autoMigrateHome,
+    autoSettleHomeMigration,
     isProdHome,
     resolveConfig,
     serverEntryOf,
     webDirOf,
-    type AutoHomeMigrateResult,
     type ConfigOverrides,
     type DiyConfig,
 } from '@diy-agent/diy-runtime';
@@ -118,8 +117,8 @@ async function findMine(config: DiyConfig): Promise<{ pid: number; port: number;
             return { pid: result.info.pid, port: result.info.port, home: result.info.home };
         }
     }
-    // 回落：app.port 可能是 0 或已漂移，兜底再按 probeMine 扫一次
-    return probeMine(config);
+    // 回落：app.port 可能是 0 或已漂移，兜底用有界端口扫描找同 home 实例（身份仍由 /api/info 判）
+    return probeMine(config, { scan: true });
 }
 
 /** 等端口真正释放（pid 已死但 server.close 仍可能占着端口） */
@@ -174,32 +173,25 @@ export function delayedRestartArgv(opts: {
 /**
  * 数据根改名迁移的「启动前收拾」（`diy web` 用；判据与搬数据本身在 home-migrate.ts）：
  *
- *   · `none` / `migrated`（含旧 `~/.diy` 改名 `~/.diy1.backup` 的清理）→ 继续起；
- *   · `blocked · legacy-live`（旧家 `~/.diy2` 还有活实例）→
- *       `--restart` 的语义本就是「停旧实例再起」：把那些旧实例一并停掉、迁过来、继续起；
- *       否则**报错**（不能硬拿 `~/.diy` 起：旧实例还占着端口，新实例会先建一份空库、
- *       到 listen 才撞端口，还把迁移判成 conflict —— 2026-12-24 实测）；
- *   · `blocked · conflict`（两家都有 diy.db）→ 报错，不猜。
+ * 与桌面端共用 `autoSettleHomeMigration`（u57）：实时探测旧实例并自动杀进程树、自动迁移；
+ * conflict（两家都有 diy.db）不再阻断（保留现有 `~/.diy`，旧家整份改名备份）。
+ * 重试用尽才报错（带 code `home-migrate/failed`）。
+ * `restart` 参数仅为兼容调用方保留（旧实现在没 `--restart` 时不杀旧实例；现在自动杀）。
  */
 export async function settleHomeMigration(
     opts: { home: string; restart?: boolean },
-    deps?: { autoMigrate?: typeof autoMigrateHome; stop?: (pid: number) => Promise<boolean> },
+    deps?: { autoSettle?: typeof autoSettleHomeMigration },
 ): Promise<{ kind: 'none' | 'migrated'; notes: string[] }> {
-    const autoMigrate = deps?.autoMigrate ?? autoMigrateHome;
-    const stop = deps?.stop ?? stopOne;
-
-    let result: AutoHomeMigrateResult = await autoMigrate({ home: opts.home });
-    if (result.kind === 'blocked' && result.blocked?.reason === 'legacy-live' && opts.restart === true) {
-        for (const pid of result.blocked.pids ?? []) await stop(pid);
-        result = await autoMigrate({ home: opts.home });
-    }
-    if (result.kind === 'blocked') {
+    const autoSettle = deps?.autoSettle ?? autoSettleHomeMigration;
+    const result = await autoSettle({ home: opts.home });
+    if (result.kind === 'failed') {
         const notes = result.notes.join('\n  ');
+        const pids = result.livePids !== undefined && result.livePids.length > 0
+            ? `\n  旧实例 pid：${result.livePids.join(', ')}`
+            : '';
         throw new Error(
-            result.blocked?.reason === 'legacy-live'
-                ? `${notes}\n  要迁 + 起：加 --restart（停旧实例 → 迁移 → 起新的）`
-                : notes,
-            { cause: { code: 'home-migrate/blocked' } },
+            `${notes === '' ? '' : `${notes}\n  `}数据根迁移失败：${result.error ?? '未知错误'}${pids}`,
+            { cause: { code: 'home-migrate/failed' } },
         );
     }
     return result.kind === 'none' ? { kind: 'none', notes: result.notes } : { kind: 'migrated', notes: result.notes };

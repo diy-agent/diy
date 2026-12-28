@@ -21,6 +21,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     adoptLegacyDbFileName,
     autoMigrateHome,
+    autoSettleHomeMigration,
     backupOldHome,
     classifyHomeMigration,
     migrateHome,
@@ -56,15 +57,6 @@ function seedOldTarget(target: string): void {
     mkdirSync(join(target, 'agents'), { recursive: true });
     writeFileSync(join(target, 'model.yaml'), 'old-diy1');
     writeFileSync(join(target, 'agents', 'bot-1.json'), '{}');
-}
-
-/** 一条活实例的注册表记录（形状满足 registry.parseRecord） */
-function writeRecord(registry: string, pid: number, home: string): void {
-    mkdirSync(registry, { recursive: true });
-    writeFileSync(
-        join(registry, `${String(pid)}.json`),
-        JSON.stringify({ pid, port: 5192, app: 'diy', diyHome: home, launch: 'prod', env: 'production' }),
-    );
 }
 
 describe('classifyHomeMigration', () => {
@@ -148,7 +140,8 @@ describe('needsHomeMigrationSync', () => {
         expect(needsHomeMigrationSync({ home: target, target, legacy })).toBe(true);
 
         writeFileSync(join(target, 'diy.db'), 'target-db');
-        expect(needsHomeMigrationSync({ home: target, target, legacy })).toBe(true); // conflict 也要进迁移页
+        // conflict 不改名 target（只把旧家整份改名备份）→ userData 留在 target，单实例锁不失效
+        expect(needsHomeMigrationSync({ home: target, target, legacy })).toBe(false);
 
         // 显式 --home 别处：不碰迁移
         expect(needsHomeMigrationSync({ home: join(root, 'other'), target, legacy })).toBe(false);
@@ -312,21 +305,30 @@ describe('planHomeMigration', () => {
         expect(plan.backup).toBeNull();
     });
 
-    it('ready：给出备份落点、活实例 pid 与说明', async () => {
+    it('ready：给出备份落点、实时发现的活实例 pid 与说明', async () => {
         const root = tmp();
         const target = join(root, '.diy');
         const legacy = join(root, '.diy2');
-        const registry = join(root, 'registry');
         seedLegacy(legacy);
         seedOldTarget(target);
-        writeRecord(registry, 4242, legacy);
         const plan = await planHomeMigration({
             home: target,
             target,
             legacy,
-            registryDir: registry,
-            alive: (pid) => pid === 4242,
             now: new Date(2026, 11, 27, 23, 0, 0),
+            discover: async () => [
+                {
+                    app: 'diy',
+                    pid: 4242,
+                    port: 5192,
+                    home: legacy,
+                    env: 'production',
+                    variant: 'prod',
+                    launch: 'prod',
+                    name: null,
+                    tools: 'shell',
+                },
+            ],
         });
         expect(plan.kind).toBe('ready');
         expect(plan.backup).toBe(join(root, '.diy1.backup'));
@@ -359,13 +361,29 @@ describe('adoptLegacyDbFileName', () => {
     });
 });
 
-describe('autoMigrateHome', () => {
+function fakeInfo(pid: number, home: string, port = 5192) {
+    return {
+        app: 'diy' as const,
+        pid,
+        port,
+        home,
+        env: 'production',
+        variant: 'prod',
+        launch: 'prod',
+        name: null,
+        tools: 'shell' as const,
+    };
+}
+
+const noInstances = async () => [];
+
+describe('autoMigrateHome（委托自动迁移）', () => {
     it('不是缺省生产根（显式 --home 别处）→ 什么都不做', async () => {
         const root = tmp();
         const target = join(root, '.diy');
         const legacy = join(root, '.diy2');
         seedLegacy(legacy);
-        const out = await autoMigrateHome({ home: join(root, 'elsewhere'), target, legacy });
+        const out = await autoMigrateHome({ home: join(root, 'elsewhere'), target, legacy, discover: noInstances });
         expect(out.kind).toBe('none');
         expect(out.notes).toEqual([]);
         expect(existsSync(join(legacy, 'diy2.db'))).toBe(true);
@@ -375,10 +393,9 @@ describe('autoMigrateHome', () => {
         const root = tmp();
         const target = join(root, '.diy');
         const legacy = join(root, '.diy2');
-        const registry = join(root, 'registry');
         seedLegacy(legacy);
         seedOldTarget(target);
-        const out = await autoMigrateHome({ home: target, target, legacy, registryDir: registry });
+        const out = await autoMigrateHome({ home: target, target, legacy, discover: noInstances });
         expect(out.kind).toBe('migrated');
         expect(out.notes.join('\n')).toContain(legacy);
         expect(out.notes.join('\n')).toContain('.diy1.backup');
@@ -387,53 +404,97 @@ describe('autoMigrateHome', () => {
         expect(existsSync(join(root, '.diy1.backup', 'model.yaml'))).toBe(true);
     });
 
-    it('旧家上还有活实例 → 不迁，提示先停（pid 写进说明）', async () => {
+    it('旧家上还有活实例 → 自动杀进程树并迁移（不再报「关掉它后重试」）', async () => {
         const root = tmp();
         const target = join(root, '.diy');
         const legacy = join(root, '.diy2');
-        const registry = join(root, 'registry');
         seedLegacy(legacy);
-        writeRecord(registry, 4242, legacy);
-
+        let stoppedPid: number | undefined;
+        let live = true;
         const out = await autoMigrateHome({
             home: target,
             target,
             legacy,
-            registryDir: registry,
-            alive: (pid) => pid === 4242,
+            discover: async () => (live ? [fakeInfo(4242, legacy)] : []),
+            stop: async (pid) => {
+                stoppedPid = pid;
+                live = false;
+                return true;
+            },
+            alive: () => live,
+            retryDelayMs: 1,
         });
-        expect(out.kind).toBe('blocked');
-        expect(out.blocked).toEqual({ reason: 'legacy-live', pids: [4242] });
+        expect(out.kind).toBe('migrated');
+        expect(stoppedPid).toBe(4242);
         expect(out.notes.join('\n')).toContain('4242');
-        expect(existsSync(join(legacy, 'diy2.db'))).toBe(true);
-        expect(existsSync(join(target, 'diy.db'))).toBe(false);
+        expect(existsSync(join(target, 'diy.db'))).toBe(true);
+        expect(existsSync(legacy)).toBe(false);
     });
 
-    it('两家都有现行 diy.db（conflict）→ 不猜，说明里指路迁移页 / migrate-home', async () => {
+    it('两家都有现行 diy.db（conflict）→ 保留现有 target，旧家整份改名备份（不猜不删）', async () => {
         const root = tmp();
         const target = join(root, '.diy');
         const legacy = join(root, '.diy2');
-        const registry = join(root, 'registry');
         seedLegacy(legacy);
         mkdirSync(target, { recursive: true });
         writeFileSync(join(target, 'diy.db'), 'target-db');
 
-        const out = await autoMigrateHome({ home: target, target, legacy, registryDir: registry });
-        expect(out.kind).toBe('blocked');
-        expect(out.blocked).toEqual({ reason: 'conflict' });
-        expect(out.notes.join('\n')).toContain('migrate-home');
+        const out = await autoMigrateHome({ home: target, target, legacy, discover: noInstances });
+        expect(out.kind).toBe('migrated');
+        expect(out.notes.join('\n')).toContain('.diy2.backup');
         expect(readFileSync(join(target, 'diy.db'), 'utf8')).toBe('target-db');
+        expect(existsSync(join(root, '.diy2.backup', 'diy2.db'))).toBe(true);
+        expect(existsSync(legacy)).toBe(false);
     });
 
     it('cleanup（旧家没数据、新家旧目录）→ 自动改名备份并腾空', async () => {
         const root = tmp();
         const target = join(root, '.diy');
         const legacy = join(root, '.diy2');
-        const registry = join(root, 'registry');
         seedOldTarget(target);
-        const out = await autoMigrateHome({ home: target, target, legacy, registryDir: registry });
+        const out = await autoMigrateHome({ home: target, target, legacy, discover: noInstances });
         expect(out.kind).toBe('migrated');
         expect(readdirSync(target)).toEqual([]);
         expect(readFileSync(join(root, '.diy1.backup', 'model.yaml'), 'utf8')).toBe('old-diy1');
+    });
+});
+
+describe('autoSettleHomeMigration（自动重试 / 失败形状）', () => {
+    it('旧实例杀不掉：自动重试到上限后返回 failed（带 pid 与 code，不抛）', async () => {
+        const root = tmp();
+        const target = join(root, '.diy');
+        const legacy = join(root, '.diy2');
+        seedLegacy(legacy);
+        const stops: number[] = [];
+        const out = await autoSettleHomeMigration({
+            home: target,
+            target,
+            legacy,
+            discover: async () => [fakeInfo(4242, legacy)],
+            stop: async (pid) => {
+                stops.push(pid);
+                return true;
+            },
+            alive: () => true,
+            attempts: 2,
+            retryDelayMs: 1,
+        });
+        expect(out.kind).toBe('failed');
+        expect(out.code).toBe('home-migrate/stop-failed');
+        expect(out.livePids).toEqual([4242]);
+        expect(stops).toEqual([4242, 4242]);
+        expect(existsSync(join(legacy, 'diy2.db'))).toBe(true);
+        expect(existsSync(join(target, 'diy.db'))).toBe(false);
+    });
+
+    it('非生产根 → none', async () => {
+        const root = tmp();
+        const out = await autoSettleHomeMigration({
+            home: join(root, 'other'),
+            target: join(root, '.diy'),
+            legacy: join(root, '.diy2'),
+            discover: noInstances,
+        });
+        expect(out.kind).toBe('none');
     });
 });

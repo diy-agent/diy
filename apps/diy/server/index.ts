@@ -32,7 +32,7 @@ import { declareRuntimeEnv } from '@diy-agent/diy-runtime';
 import { markAgentHosted } from '@diy-agent/diy-runtime';
 import { contentCapturePlanOf } from '@diy-agent/agent';
 import { announce, retract, snapshotChain } from '@diy-agent/diy-runtime';
-import { probe } from '@diy-agent/diy-runtime';
+import { probe, probeMine } from '@diy-agent/diy-runtime';
 import { listenWithStickyPort } from '@diy-agent/diy-runtime';
 import { checkLocalRequest, guardLocalRequest, rejectLocalUpgrade } from '@diy-agent/diy-runtime';
 import { parseEntryOptions, serverOptions, toOverrides } from '@diy-agent/diy-runtime';
@@ -333,7 +333,10 @@ async function alreadyRunning(): Promise<number | null> {
             process.exit(1);
         }
     }
-    return null;
+    // 候选端口（记录 / 配置）都没命中：有界端口扫描找同 home 的活实例（记录缺失/过时也发现得了；
+    // 身份只认 `/api/info` 自报的 home，不靠残存记录判活）
+    const scanned = await probeMine(config, { scan: true });
+    return scanned === null ? null : scanned.port;
 }
 
 const fatal = (error: Error): never => {

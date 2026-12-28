@@ -18,10 +18,13 @@
 
 import { cp, lstat, mkdir, readdir, rename, rm, rmdir } from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { DB_FILE_NAME, LEGACY_DB_FILE_NAME, prodHomeDir, realHomeDir, samePath } from './config';
-import { isPidAlive, readRecords, registryDir } from './registry';
+import type { DiyAppInfo } from './info';
+import { findHomeInstances, type HomeInstanceScanOptions } from './probe';
+import { isPidAlive } from './registry';
+import { stopPidTree } from './stop-pid';
 
 /** 改名前的 diy 生产数据根：`~/.diy2`（改名后不再是缺省） */
 export function legacyHomeDir(): string {
@@ -64,13 +67,6 @@ const NON_LEGACY_TARGET_ENTRIES: ReadonlySet<string> = new Set(['electron_user_d
 
 function hasLegacyTargetContent(names: string[]): boolean {
     return names.some((name) => !NON_LEGACY_TARGET_ENTRIES.has(name));
-}
-
-/** `path` 是不是 `parent` 本身或其下的路径（字面前缀判据：注册表里记的都是 resolve 过的） */
-function isSameOrUnder(path: string, parent: string): boolean {
-    const a = resolve(path);
-    const b = resolve(parent);
-    return a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
 }
 
 function stampOf(date: Date): string {
@@ -121,8 +117,10 @@ export function needsHomeMigrationSync(opts: { home: string; target?: string; le
     if (!samePath(opts.home, target)) return false;
     const legacyHasDb = existsSync(join(legacy, LEGACY_DB_FILE_NAME)) || existsSync(join(legacy, DB_FILE_NAME));
     const targetHasCurrentDb = existsSync(join(target, DB_FILE_NAME));
-    if (legacyHasDb) return true; // ready（或 conflict，两种情况都要进迁移页）
+    // target 有现行库 = none 或 conflict：两种都不改名 target（conflict 只把旧家整份改名备份），
+    // Chromium 的 userData 留在 target 里不会挡住迁移 —— 也保住 Electron 单实例锁。
     if (targetHasCurrentDb) return false;
+    if (legacyHasDb) return true; // ready：target 会被改名备份 → userData 挪到临时目录
     try {
         return hasLegacyTargetContent(readdirSync(target));
     } catch {
@@ -287,13 +285,59 @@ export async function retireLegacyHome(
     return { legacy, backup };
 }
 
-/** 旧数据根（`~/.diy2`）上还在跑的实例 pid（来自设备级实例注册表；读侧自动按 pid 存活过滤） */
+/** 实时发现的活实例形状（/api/info 自报） */
+export interface LiveDiyInstance {
+    pid: number;
+    port: number | null;
+    home: string;
+}
+
+/** 可注入的发现函数（单测不碰网络 / 端口） */
+export type DiscoverInstances = (
+    homes: readonly string[],
+    opts?: HomeInstanceScanOptions,
+) => Promise<DiyAppInfo[]>;
+
+/** 可注入的停进程函数（缺省 stopPidTree：Windows taskkill /T /F；POSIX 进程组） */
+export type StopInstance = (pid: number) => Promise<boolean>;
+
+function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+function errorCodeOf(error: unknown): string | undefined {
+    if (typeof error !== 'object' || error === null) return undefined;
+    const cause = (error as { cause?: unknown }).cause;
+    if (typeof cause === 'object' && cause !== null) {
+        const code = (cause as { code?: unknown }).code;
+        if (typeof code === 'string') return code;
+    }
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+}
+
+function delay(ms: number): Promise<void> {
+    return new Promise((done) => {
+        setTimeout(done, ms);
+    });
+}
+
+/**
+ * 旧数据根（`~/.diy2`）上还在跑的实例（实时发现：端口扫描 + `/api/info` 自报 home）。
+ *
+ * 2026-12-28（u57）起不再读设备级实例注册表 —— 残存记录只配当线索，判活一律靠活体自报。
+ */
 export async function liveLegacyInstances(
-    opts: { legacy?: string; registryDir?: string; alive?: (pid: number) => boolean } = {},
+    opts: {
+        legacy?: string;
+        discover?: DiscoverInstances;
+        scan?: HomeInstanceScanOptions;
+    } = {},
 ): Promise<number[]> {
     const legacy = resolve(opts.legacy ?? legacyHomeDir());
-    const records = await readRecords(opts.registryDir ?? registryDir(), opts.alive ?? isPidAlive);
-    return records.filter((rec) => isSameOrUnder(rec.diyHome, legacy)).map((rec) => rec.pid);
+    const discover = opts.discover ?? findHomeInstances;
+    const found = await discover([legacy], opts.scan);
+    return found.map((inst) => inst.pid);
 }
 
 export interface HomeMigrationPlan {
@@ -302,22 +346,19 @@ export interface HomeMigrationPlan {
     target: string;
     /** 新家旧内容将被改名到的路径（新家不存在 = null） */
     backup: string | null;
-    /** 旧数据根上还在跑的实例 pid（迁移前要停掉） */
+    /** 旧数据根 / 新数据根上还在跑的实例 pid（迁移前要停掉） */
     livePids: number[];
     notes: string[];
 }
 
-/**
- * 迁移页 / 启动前看的「计划」（只读，不动文件、不停进程）：
- * 把判据 + 活实例 + 备份落点一次给全，页面据此列步骤。
- */
+/** 只读计划（诊断 / 测试用；启动路径走 autoSettleHomeMigration 直接自动做） */
 export async function planHomeMigration(opts: {
     home: string;
     target?: string;
     legacy?: string;
-    registryDir?: string;
-    alive?: (pid: number) => boolean;
     now?: Date;
+    discover?: DiscoverInstances;
+    scan?: HomeInstanceScanOptions;
 }): Promise<HomeMigrationPlan> {
     const target = resolve(opts.target ?? prodHomeDir());
     const legacy = resolve(opts.legacy ?? legacyHomeDir());
@@ -328,93 +369,220 @@ export async function planHomeMigration(opts: {
     if (state.kind === 'none') {
         return { kind: 'none', legacy, target, backup: null, livePids: [], notes: [] };
     }
-    const livePids = await liveLegacyInstances({ legacy, registryDir: opts.registryDir, alive: opts.alive });
+    const discover = opts.discover ?? findHomeInstances;
+    const livePids =
+        state.kind === 'conflict'
+            ? []
+            : (await discover([legacy, target], opts.scan)).map((inst) => inst.pid);
     const backup = (await pathExists(target))
         ? await freeBackupPath(legacyBackupDir(target), opts.now ?? new Date())
         : null;
     const notes: string[] = [];
     if (state.kind === 'conflict') {
-        notes.push(`旧数据根 ${legacy} 和新数据根 ${target} 都有 diy.db —— 两份都像真数据，需要选一份保留`);
+        notes.push(`旧数据根 ${legacy} 和新数据根 ${target} 都有 diy.db —— 将保留现有 ${target}，旧数据根整份改名备份`);
     } else if (state.kind === 'cleanup') {
         notes.push(`${legacy} 没有可迁的数据；这次只是把旧的 ${target} 改名备份、腾出空目录`);
     } else {
         notes.push(`把旧数据根 ${legacy} 搬进 ${target}（${LEGACY_DB_FILE_NAME} → ${DB_FILE_NAME}）`);
     }
     if (backup !== null) notes.push(`旧的 ${target} 将改名到 ${backup}（不拷贝）`);
-    if (livePids.length > 0) notes.push(`旧实例还在跑（pid ${livePids.map(String).join(', ')}）—— 迁移前会先停掉它们`);
+    if (livePids.length > 0) notes.push(`旧实例还在跑（pid ${livePids.map(String).join(', ')}）—— 迁移前会自动停掉`);
     return { kind: state.kind, legacy, target, backup, livePids, notes };
+}
+
+export interface AutoSettleResult {
+    kind: 'none' | 'migrated' | 'failed';
+    /** 给人看的一两行（调用方打 `[diy] …`） */
+    notes: string[];
+    /** 原 `~/.diy` 旧内容的备份落点 */
+    backup?: string | null;
+    /** conflict 时旧 `~/.diy2` 改名到的备份落点 */
+    retiredLegacy?: string | null;
+    /** 搬进新家的条目名 */
+    moved?: string[];
+    /** `kind = 'failed'`：可读原因 / 稳定 code / 还活着的旧实例 pid */
+    error?: string;
+    code?: string;
+    livePids?: number[];
+}
+
+/**
+ * 启动前的自动数据根迁移（桌面端 / CLI `diy web` 共用；非阻断）：
+ *
+ *   · `none` → 什么也不做；
+ *   · `conflict`（两家都有 diy.db）→ **不猜、不删**：保留现有 `~/.diy`，旧 `~/.diy2` 整份改名
+ *     `~/.diy2.backup[-ts]`（数据都还在，日志里说清落点）；
+ *   · `ready` / `cleanup` → 实时探测旧家 / 新家上的活实例（端口 + `/api/info`）→ 自动杀进程树
+ *     → 复核 → 迁移；文件被占用 / 权限失败自动退避重试（缺省 3 次）—— 失败返回 `kind: 'failed'`
+ *     （不抛，交给调用方决定怎么给恢复动作）。
+ *
+ * 只在**缺省生产数据根**（`~/.diy`）上做；显式 `--home <别处>` 的实例不碰旧家。
+ */
+export async function autoSettleHomeMigration(opts: {
+    /** 这次要起的数据根（resolveConfig 后的 config.home）；≠ `~/.diy` 就什么都不做 */
+    home: string;
+    target?: string;
+    legacy?: string;
+    now?: Date;
+    discover?: DiscoverInstances;
+    scan?: HomeInstanceScanOptions;
+    stop?: StopInstance;
+    alive?: (pid: number) => boolean;
+    /** 失败重试次数（缺省 3） */
+    attempts?: number;
+    /** 重试退避（毫秒，缺省 600） */
+    retryDelayMs?: number;
+}): Promise<AutoSettleResult> {
+    const target = resolve(opts.target ?? prodHomeDir());
+    const legacy = resolve(opts.legacy ?? legacyHomeDir());
+    if (!samePath(opts.home, target)) return { kind: 'none', notes: [] };
+
+    const discover = opts.discover ?? findHomeInstances;
+    const stop = opts.stop ?? stopPidTree;
+    const alive = opts.alive ?? isPidAlive;
+    const attempts = Math.max(1, opts.attempts ?? 3);
+    const retryDelayMs = opts.retryDelayMs ?? 600;
+    const notes: string[] = [];
+
+    const state = await classifyHomeMigration({ target, legacy });
+    if (state.kind === 'none') return { kind: 'none', notes };
+
+    if (state.kind === 'conflict') {
+        try {
+            const retired = await retireLegacyHome({ legacy, now: opts.now });
+            notes.push(
+                `旧数据根 ${legacy} 与新数据根 ${target} 都有 diy.db：保留现有 ${target}，` +
+                    `旧数据根整份改名到 ${retired.backup ?? '（不存在）'}（不删，可手动恢复）`,
+            );
+            return { kind: 'migrated', notes, retiredLegacy: retired.backup };
+        } catch (error) {
+            const message = errorMessage(error);
+            return {
+                kind: 'failed',
+                notes,
+                error: `旧数据根改名备份失败：${message}`,
+                ...(errorCodeOf(error) === undefined ? {} : { code: errorCodeOf(error)! }),
+            };
+        }
+    }
+
+    let lastError: unknown;
+    let lastLive: number[] = [];
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+        try {
+            // 实时发现旧家 / 新家上的活实例：每次重试都重新发现（可能有守护进程把它拉回来）
+            const found = await discover([legacy, target], opts.scan);
+            if (found.length > 0) {
+                const pids = found.map((inst) => inst.pid);
+                notes.push(`停止旧实例 pid ${pids.join(', ')}（实时探测）`);
+                for (const inst of found) {
+                    try {
+                        await stop(inst.pid);
+                    } catch {
+                        /* 停不掉留给下面复核 */
+                    }
+                }
+                await delay(Math.min(300, retryDelayMs));
+                const still = await discover([legacy, target], opts.scan);
+                if (still.length > 0) {
+                    lastLive = still.map((inst) => inst.pid);
+                    lastError = new Error(`旧实例没能停下来（pid ${lastLive.join(', ')}）`);
+                    if (attempt < attempts) {
+                        notes.push(`第 ${String(attempt)} 次停旧实例失败（pid ${lastLive.join(', ')}）—— 自动重试`);
+                        await delay(retryDelayMs);
+                        continue;
+                    }
+                    return {
+                        kind: 'failed',
+                        notes,
+                        error: `旧实例没能停下来（pid ${lastLive.join(', ')}）—— 已尝试结束进程树，可重试`,
+                        code: 'home-migrate/stop-failed',
+                        livePids: lastLive,
+                    };
+                }
+                notes.push(`已停旧实例 pid ${pids.join(', ')}`);
+            }
+            // 杀完再确认一次（避免刚杀完 pid 还没退就改名被文件锁挡）
+            const aliveHits = found.filter((inst) => alive(inst.pid));
+            if (aliveHits.length > 0) {
+                lastLive = aliveHits.map((inst) => inst.pid);
+                lastError = new Error(`旧实例还在（pid ${lastLive.join(', ')}）`);
+                if (attempt < attempts) {
+                    await delay(retryDelayMs);
+                    continue;
+                }
+                return {
+                    kind: 'failed',
+                    notes,
+                    error: `旧实例还在（pid ${lastLive.join(', ')}）—— 可重试或手动结束`,
+                    code: 'home-migrate/stop-failed',
+                    livePids: lastLive,
+                };
+            }
+
+            const result = await migrateHome({ target, legacy, now: opts.now });
+            if (result.backup !== null) notes.push(`原 ${target} 的旧内容已改名到 ${result.backup}（保留作备份，不拷贝）`);
+            if (result.moved.length > 0) {
+                notes.push(
+                    `已把旧数据根 ${legacy} 搬进 ${target}（${String(result.moved.length)} 项，${LEGACY_DB_FILE_NAME} → ${DB_FILE_NAME}）`,
+                );
+            } else {
+                notes.push(`${target} 已是空目录（${legacy} 没有要搬的数据）`);
+            }
+            return { kind: 'migrated', notes, backup: result.backup, moved: result.moved };
+        } catch (error) {
+            lastError = error;
+            if (attempt < attempts) {
+                notes.push(`迁移第 ${String(attempt)} 次失败：${errorMessage(error)} —— 自动重试`);
+                await delay(retryDelayMs);
+            }
+        }
+    }
+    const message = errorMessage(lastError ?? '未知错误');
+    const code = errorCodeOf(lastError);
+    return {
+        kind: 'failed',
+        notes,
+        error: message,
+        ...(code === undefined ? {} : { code }),
+        ...(lastLive.length > 0 ? { livePids: lastLive } : {}),
+    };
 }
 
 export interface AutoHomeMigrateResult {
     kind: 'none' | 'migrated' | 'blocked';
-    /**
-     * `kind = 'blocked'` 时的原因（调用方据此决定怎么收场：报错 / 还是 `--restart` 先停再迁）：
-     *   · `conflict`    —— 旧家 `~/.diy2` 和新家 `~/.diy` 都有现行 diy.db（两份都像真数据，不猜）
-     *   · `legacy-live` —— 旧家还有在跑的实例（`pids`）：得先停它们才能搬
-     */
-    blocked?: { reason: 'conflict' | 'legacy-live'; pids?: number[] };
+    /** `kind = 'blocked'` = 自动迁移失败（重试用尽）；原因与 pid 带出来给调用方报错 */
+    blocked?: { reason: 'failed'; message: string; code?: string; pids?: number[] };
     /** 给人看的一两行（调用方打 `[diy] …`） */
     notes: string[];
 }
 
 /**
- * 启动前的自动迁移（`diy web` 用；桌面端走迁移页 `planHomeMigration` + `migrateHome`）。
- *
- * 只在**缺省生产数据根**（`~/.diy`）上做；显式 `--home <别处>` 的实例不碰旧家。
- * 怎么收场由调用方决定：
- *   · `migrated` / `none` → 继续起；
- *   · `blocked`（`conflict` / `legacy-live`）→ **别硬拿 ~/.diy 起**：
- *     2026-12-24 实测——旧实例还占着 5192，新实例在 `~/.diy` 建完空库到 listen 才撞端口，
- *     还落下 `~/.diy/diy.db` 把迁移判成 conflict（之后自动迁也做不了）。
+ * 旧入口（`diy web` / 兼容调用）：内部委托 `autoSettleHomeMigration`（自动停旧实例 + 自动迁移）。
+ * 失败才返回 `blocked`（`reason: 'failed'`）；`conflict` 不再阻断（旧家改名备份）。
  */
 export async function autoMigrateHome(opts: {
-    /** 这次要起的数据根（resolveConfig 后的 config.home）；≠ `~/.diy` 就什么都不做 */
     home: string;
     target?: string;
     legacy?: string;
-    registryDir?: string;
-    alive?: (pid: number) => boolean;
     now?: Date;
+    discover?: DiscoverInstances;
+    scan?: HomeInstanceScanOptions;
+    stop?: StopInstance;
+    alive?: (pid: number) => boolean;
+    attempts?: number;
+    retryDelayMs?: number;
 }): Promise<AutoHomeMigrateResult> {
-    const target = resolve(opts.target ?? prodHomeDir());
-    const legacy = resolve(opts.legacy ?? legacyHomeDir());
-    if (!samePath(opts.home, target)) return { kind: 'none', notes: [] };
-
-    const state = await classifyHomeMigration({ target, legacy });
-    if (state.kind === 'none') return { kind: 'none', notes: [] };
-    if (state.kind === 'conflict') {
-        return {
-            kind: 'blocked',
-            blocked: { reason: 'conflict' },
-            notes: [
-                `旧数据根 ${legacy} 和新数据根 ${target} 都有 diy.db —— 不替你选（这次不启动，免得写错库）。` +
-                    '打开桌面端 diy 在迁移页里选一份保留，或先跑 diy migrate-home 看诊断；确认后挪走不用那份再起',
-            ],
-        };
-    }
-
-    const live = await liveLegacyInstances({ legacy, registryDir: opts.registryDir, alive: opts.alive });
-    if (live.length > 0) {
-        return {
-            kind: 'blocked',
-            blocked: { reason: 'legacy-live', pids: live },
-            notes: [
-                `旧数据根 ${legacy} 上还有在跑的实例（pid ${live.map(String).join(', ')}）—— 它们没停就不会动数据（也不另起空库）。` +
-                    '停它们再迁：diy migrate-home（会先停本机全部 diy 实例）；或 diy web --restart（停旧实例 + 迁移 + 起新的）；' +
-                    '桌面端打开 diy 会在迁移页里引导停掉旧实例',
-            ],
-        };
-    }
-
-    const result = await migrateHome({ target, legacy, now: opts.now });
-    const notes: string[] = [];
-    if (result.backup !== null) notes.push(`原 ${target} 的旧内容已改名到 ${result.backup}（保留作备份，不拷贝）`);
-    if (result.moved.length > 0) {
-        notes.push(
-            `已把旧数据根 ${legacy} 搬进 ${target}（${String(result.moved.length)} 项，${LEGACY_DB_FILE_NAME} → ${DB_FILE_NAME}）`,
-        );
-    } else {
-        notes.push(`${target} 已是空目录（${legacy} 没有要搬的数据）`);
-    }
-    return { kind: 'migrated', notes };
+    const out = await autoSettleHomeMigration(opts);
+    if (out.kind !== 'failed') return { kind: out.kind, notes: out.notes };
+    return {
+        kind: 'blocked',
+        blocked: {
+            reason: 'failed',
+            message: out.error ?? '数据根迁移失败',
+            ...(out.code === undefined ? {} : { code: out.code }),
+            ...(out.livePids === undefined ? {} : { pids: out.livePids }),
+        },
+        notes: out.notes,
+    };
 }
