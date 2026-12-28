@@ -22,7 +22,8 @@ import type { Duplex } from 'node:stream';
 
 import { cwdOfChat } from '@diy-agent/diy-runtime';
 import type { DiyAppInfo } from '@diy-agent/diy-runtime';
-import { readBody, skillRoots } from '@diy-agent/skills';
+import { expandHome, guardLocalRequest, isPathWithinRoots } from '@diy-agent/diy-runtime';
+import { readBody, bundledSkillsDir, skillRoots } from '@diy-agent/skills';
 import { createRepoFileHandler, type RepoFileHandler } from '@diy-agent/diy-runtime';
 import { githubRepoOf } from '@diy-agent/diy-runtime';
 import { createStaticHandler, type StaticHandler } from '@diy-agent/diy-runtime';
@@ -2598,7 +2599,45 @@ export function trimToolResults(items: Item[]): Item[] {
  */
 const HISTORY_LIMIT = 400;
 
+/**
+ * `/api/open-directory` 允许打开的根（批 13 / u48）：
+ * 数据根（含设备根）、启动工作目录、应用 / 仓库目录、静态技能目录、
+ * 以及所有项目 / 任务自己的目录。
+ *
+ * 为什么要有这道范围闸：路径来自页面请求，不限制范围就是「任意目录打开」的入口
+ * （用户 2026-12-28 拍板：只许打开数据根 / 项目目录内的路径）。
+ * 技能卡「打开所在目录」的路径可能是 `~/.agents/skills/...`（全局技能）或包内内置技能，
+ * 所以把它们也算作允许根。
+ */
+async function openDirectoryRoots(): Promise<string[]> {
+    const roots: string[] = [
+        config.home,
+        config.deviceHome,
+        config.workDir,
+        config.appRoot,
+        SKILLS_ROOT,
+        bundledSkillsDir(),
+    ];
+    if (config.repoRoot !== null) roots.push(config.repoRoot);
+    try {
+        const [projects, tasks] = await Promise.all([store.listProjects(), store.listTasks()]);
+        // dir 可能是 `~/x` 形态（项目 / 任务目录都按原样存）：先展开再当根，否则家目录下的项目全被误拒
+        for (const project of projects) {
+            if (project.dir !== null && project.dir !== '') roots.push(expandHome(project.dir));
+        }
+        for (const task of tasks) {
+            if (task.dir !== null && task.dir !== '') roots.push(expandHome(task.dir));
+        }
+    } catch {
+        // 库还没打开（极早的启动期）：只用静态根
+    }
+    return roots;
+}
+
 const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    // 批 13 / u48：本机服务的 Host / Origin 白名单 + 安全响应头（见 diy-runtime/src/local-guard.ts）。
+    // 不合规直接 403，所有路由（含静态资源与 /api）一视同仁。
+    if (!guardLocalRequest(req, res)) return;
     const url = new URL(req.url ?? '/', 'http://localhost');
     // 请求耗时只按白名单路由记（httpRouteOf），原始 path 带 chatId / botId，绝不进指标。
     // 用 finish 而不是 try/finally：SSE 是长连接，只有 finish 才是「真的答完了」。
@@ -2703,6 +2742,12 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             }
             if (typeof body.path !== 'string') {
                 json(res, 400, { ok: false, reason: 'path 必须是字符串' });
+                return;
+            }
+            // 批 13 / u48：只许打开数据根 / 项目目录（含技能目录）内的路径 ——
+            // 路径来自页面请求，不限制范围就是「任意目录打开」的入口。
+            if (!(await isPathWithinRoots(body.path, await openDirectoryRoots()))) {
+                json(res, 403, { ok: false, reason: '只允许打开数据根或项目目录内的路径' });
                 return;
             }
             const result = await openDirectoryOf(body.path);

@@ -25,6 +25,7 @@ export * from './flows';
 export * from './next-request';
 export * from './registry';
 export * from './listen';
+export * from './local-guard';
 export * from './probe';
 export * from './retention';
 export * from './content-policy';

@@ -34,6 +34,7 @@ import { contentCapturePlanOf } from '@diy-agent/agent';
 import { announce, retract, snapshotChain } from '@diy-agent/diy-runtime';
 import { probe } from '@diy-agent/diy-runtime';
 import { listenWithStickyPort } from '@diy-agent/diy-runtime';
+import { checkLocalRequest, guardLocalRequest, rejectLocalUpgrade } from '@diy-agent/diy-runtime';
 import { parseEntryOptions, serverOptions, toOverrides } from '@diy-agent/diy-runtime';
 import { STORM_BAD_COUNT, STORM_WARN_COUNT, STORM_WINDOW_MS, readBoots, recordBoot, stormOf } from '@diy-agent/diy-observability';
 import { describeLauncher, runDelayedRestart, takeRestartAfter, type RestartAfterPlan } from '@diy-agent/diy-maintenance';
@@ -299,11 +300,18 @@ const migrator = migration.pending
 // 只绑本机：这个进程带着 read/write/edit/bash 工具，监听 0.0.0.0 等于把任意命令执行面
 // 暴露给整个局域网（而且没有鉴权）。要远程用请走 SSH 隧道。
 server = createServer((req, res) => {
+    // 批 13 / u48：Host / Origin 白名单 + 安全响应头（迁移态与真 app 同口子）。
+    if (!guardLocalRequest(req, res)) return;
     void (app ?? migrator)!.handle(req, res);
 });
 // `/rpc` 的 WS 与 HTTP 共用同一个 server；不是它的 path 返回 false，留给别人
 // （迁移态没有 RPC 面：库没迁完，任何业务请求都该被拒）
 server.on('upgrade', (req, socket, head) => {
+    const check = checkLocalRequest(req);
+    if (!check.ok) {
+        rejectLocalUpgrade(socket, check.reason);
+        return;
+    }
     app?.handleUpgrade(req, socket, head);
 });
 

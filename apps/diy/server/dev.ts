@@ -32,6 +32,7 @@ import { createDiyApp } from './app';
 import { resumeIfEnabled, resumeNotice } from '@diy-agent/diy-maintenance';
 import { createMigrateModeApp, newerDatabaseErrorOf, probeMigration } from '@diy-agent/diy-maintenance';
 import { clearStartupError, listenWithStickyPort, writeStartupError } from '@diy-agent/diy-runtime';
+import { checkLocalRequest, guardLocalRequest, rejectLocalUpgrade } from '@diy-agent/diy-runtime';
 import { devOptions, parseEntryOptions, toOverrides } from '@diy-agent/diy-runtime';
 import { createDevChaos } from '@diy-agent/diy-maintenance';
 import { createContextChaos } from '@diy-agent/diy-maintenance';
@@ -239,6 +240,8 @@ const vite = await createViteServer({
 });
 
 httpServer.on('request', (req, res) => {
+    // 批 13 / u48：Host / Origin 白名单 + 安全响应头（vite 页面与 app 路由一视同仁）。
+    if (!guardLocalRequest(req, res)) return;
     const pathname = (req.url ?? '/').split('?')[0] ?? '/';
     // `/metrics` 是给外部监控读的机器面，不属于 vite 的页面路由；必须走 app 的 handle。
     // 少了这条，dev 下 `/metrics` 会拿到 SPA 的 index.html（VictoriaMetrics 报「不是 Prometheus 文本」）。
@@ -262,6 +265,12 @@ httpServer.on('request', (req, res) => {
 
 // `/rpc` 的 WS：与 vite 的 HMR 共用 upgrade 通道（不是 `/rpc` 的一律不碰，留给 vite）
 httpServer.on('upgrade', (req, socket, head) => {
+    // 批 13 / u48：vite HMR 的 WS 与 /rpc 同样只接受本机同源。
+    const check = checkLocalRequest(req);
+    if (!check.ok) {
+        rejectLocalUpgrade(socket, check.reason);
+        return;
+    }
     // 迁移态没有 RPC 面（库没迁完，业务请求一律拒）；但 HMR 的 socket 不能碰，留给 vite
     if (app !== null) app.handleUpgrade(req, socket, head);
 });
