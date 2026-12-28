@@ -1,5 +1,7 @@
 # 多 agent + 人的对话 MVP 设计（2026-12-28）
 
+> 状态：候选 · 2026-12-28 · 批 12 / u46 设计（多 agent + 人的对话 MVP）
+>
 > 任务：`#225` 批 12 / u46（设计文档；实现待排）。
 > 依据：diy-research `docs/2026-12-27-multiagent-human-dialogue.md`（三空间 · visibility×attention · thread 生命周期 · 人的三个动作 · MVP 三件事）。
 > 前置：批 11 Bot 第一模型重构已落地（task→Work · requirement→WorkItem · worker 租约 · task bot 收敛到 dir bot · Work 页 `/work/<id>`）。
