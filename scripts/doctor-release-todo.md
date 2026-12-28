@@ -415,7 +415,7 @@ marimo 不适合作为诊断逻辑的唯一存放处:
 ## 11. 参考实践
 
 - **Panel param**: 根据字段类型自动生成对应 widget（`param.Integer` → `IntSlider`）
-- **applab `_param_model.py`**: `UIField` / `TextField` 作为类型标记，驱动渲染
+- **参考实现的 `_param_model.py`**: `UIField` / `TextField` 作为类型标记，驱动渲染
 - **现有的 `scripts/doctor-release.sh`**: 所有诊断逻辑的参考实现（562 行，待迁移）
 - **diyui provider/panel.py**: Panel 组件包装模式，diyui 响应式模型（Signal + ScopeNode）
 - **sha.sh M3 配色**: `sha.common.sh` 已定义 pass/warn/fail/info 语义颜色，终端渲染器复用

@@ -63,8 +63,8 @@ function topKeys(text: string): string[] {
 
 describe('a1/a3：房间投出去的每条 user 消息都是合法 YAML 且带 from', () => {
     it.skip('，from 分别是 human:我 / agent:<名>', async () => {
-        const h = await makeChat({ reply: () => 'cops 的结论正文' });
-        await h.chat.say({ text: '@cops 看下这个设计', author: HUMAN });
+        const h = await makeChat({ reply: () => 'notes 的结论正文' });
+        await h.chat.say({ text: '@notes 看下这个设计', author: HUMAN });
         // B 被叫醒那一轮看到的是「人说的那句话」
         const bRuns = captureRuns(h).filter((_m, index) => h.runs[index] === BOT_B.name);
         expect(bRuns.length).toBeGreaterThan(0);
@@ -77,7 +77,7 @@ describe('a1/a3：房间投出去的每条 user 消息都是合法 YAML 且带 f
         }
         const first = asEnvelope(userText[0]!) as { chat: Array<{ from: string; text: string }> };
         expect(first.chat[0]!.from).toBe('human:我');
-        expect(first.chat[0]!.text).toBe('@cops 看下这个设计');
+        expect(first.chat[0]!.text).toBe('@notes 看下这个设计');
     });
 
     it.skip('，from = agent:diy（不是正文前缀）', async () => {
@@ -86,7 +86,7 @@ describe('a1/a3：房间投出去的每条 user 消息都是合法 YAML 且带 f
         await waitFor(async () => !h.chat.busy());
 
         // 再让 B 跑一轮，看它的上下文里 A 的结论长什么样
-        await h.chat.say({ text: '@cops 你怎么看', author: HUMAN });
+        await h.chat.say({ text: '@notes 你怎么看', author: HUMAN });
         const bRuns = captureRuns(h).filter((_m, index) => h.runs[index] === BOT_B.name);
         const last = userTexts(bRuns.at(-1)!);
         const conclusion = last.map((text) => asEnvelope(text)).find((parsed) =>
@@ -232,8 +232,8 @@ describe('a1/a3 回归：非收件人 ingest / 崩溃重投 也要是合法信�
 
     it('a1：带附件的消息被**非收件人** ingest 时，附件说明并进 chat 正文（不是接在 YAML 后面）', async () => {
         const h = await makeChat({ reply: () => 'ok', hasVision: () => true });
-        // 只 @cops（B 是收件人走直投），diy（A）是非收件人 → 只能走 ingest
-        await h.chat.say({ text: '@cops 看这张图', author: HUMAN, attachments: [SHOT] });
+        // 只 @notes（B 是收件人走直投），diy（A）是非收件人 → 只能走 ingest
+        await h.chat.say({ text: '@notes 看这张图', author: HUMAN, attachments: [SHOT] });
         await waitFor(async () => h.runs.length > 0);
 
         // 再叫醒 A 跑一轮：它这一轮的请求体里就会出现那条 ingest 进来的消息
@@ -341,8 +341,8 @@ describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真
 
     it('带附件被非收件人 ingest：**拼好的请求**里那条仍是合法 YAML（附件说明在 chat 正文内）', async () => {
         const h = await makeChat({ realAgent: true, hasVision: () => true, attachmentPath: (ref) => ref.type === 'linked' ? ref.path : undefined });
-        // 只 @cops → diy 走 ingest；然后叫醒 diy，让它那一轮的真请求带上这条
-        await h.chat.say({ text: '@cops 看这张图', author: HUMAN, attachments: [SHOT] });
+        // 只 @notes → diy 走 ingest；然后叫醒 diy，让它那一轮的真请求带上这条
+        await h.chat.say({ text: '@notes 看这张图', author: HUMAN, attachments: [SHOT] });
         await waitFor(async () => h.runs.length > 0, 5000);
         await waitFor(async () => !h.chat.busy(), 5000);
         await h.chat.say({ text: '@diy 你接着说', author: HUMAN });

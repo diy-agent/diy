@@ -11,7 +11,7 @@ set -o pipefail  # default pipeline status==last command status, If set, status=
 
 ## 开启globstar模式，允许使用**匹配所有子目录,bash4特性，默认是关闭的
 shopt -s globstar
-## 开启后可用排除语法：_workspaces=(~ ~/git/chen56/!(applab)/ ~/git/botsay/*/ )
+## 开启后可用排除语法：_workspaces=(~ ~/git/!(ignored)/ ~/git/other/*/ )
 shopt -s extglob
 
 # Get the real path of the script directory

@@ -88,7 +88,7 @@
 
 ## 5. skill 梳理（diy / dev 相关）
 
-位置：用户级 `~/.agents/skills/`（**独立 git 仓 `/Users/ccc/.agents`**，不在本仓）共 16 个；仓内 `.agents/skills/a2ui` 1 个。
+位置：用户级 `~/.agents/skills/`（**独立 git 仓 `/Users/you/.agents`**，不在本仓）共 16 个；仓内 `.agents/skills/a2ui` 1 个。
 
 | skill | 体积 | 结论 |
 |---|---:|---|
@@ -99,7 +99,7 @@
 | `a2ui`（仓 `.agents/skills`） | 3.7 KB | 与 kb `chat/a2ui.md` 互补（skill 讲触发与用法、kb 讲字段细节）✓；`.agents/README.md` 只有一句话，没写「skills 由 npx skills install 维护」的版本/来源 |
 | 其他（c-*、git-*、playwright-cli、langfuse 等） | — | 不属于 diy/dev 主缝；只提一句 `git-hygiene-audit`/`git-check-merged-branch` 与 `diy-dev` 有部分重叠 |
 
-> skill 改动**未落地**：它们在 `/Users/ccc/.agents`（另一个 git 仓、用户级），要改应在那边开 worktree、走同样的检查与提交（或你点头我直接改）。
+> skill 改动**未落地**：它们在 `/Users/you/.agents`（另一个 git 仓、用户级），要改应在那边开 worktree、走同样的检查与提交（或你点头我直接改）。
 
 ## 6. 问题与优化点（按优先级，未落地）
 

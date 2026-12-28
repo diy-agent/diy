@@ -14,16 +14,16 @@
 | 层 | 是什么 | 放哪 | 依赖方向 |
 |---|---|---|---|
 | **页面/装配** | 窗口、preload、index.html、打包入口 | `apps/<app>/`（**只装配，不写业务 UI**） | → UI 包 → core（仅类型） |
-| **UI 包** | React 组件、无框架 store、领域 rpc 客户端 | 主仓 `pkgs.ts/ui/chat-page`（= diy 的 UI 包）；dev 参照实现在 `~/git/diy/_diy/pkgs/dev-ui` | → core **只 import 类型** |
+| **UI 包** | React 组件、无框架 store、领域 rpc 客户端 | 主仓 `pkgs.ts/ui/chat-page`（= diy 的 UI 包）；dev 启动器参照实现在独立仓库 `diy-agent/dev` 的 `pkgs/dev-page` | → core **只 import 类型** |
 | **UI 骨架（renderer）** | 标题栏 + 区域布局 + `page / area / view` 模型（纯展示，零业务） | `pkgs.ts/ui/workbench-shell` | ← app 的 UI 包用 |
 | **壳（Electron 主进程）** | 窗口、单实例锁、拉起/复用服务端、CDP（通用装配待抽 `@diy-agent/app-shell`，见 §6） | `pkgs.ts/app/<app>`、`apps/<app>` | ← apps 用，不反向依赖 |
 | **core** | 数据与规则（快照、启停、git/fs 编排） | `pkgs/dev-core`、`pkgs.ts/ui/*/api.ts` | 不知道 React 存在 |
 
-参照实现：DeepSeek harness（本机 `~/git-ref/deepseek-harness`）的 `packages/client/{store,ui-slots,ui-renderer}`
+参照实现：DeepSeek harness 的 `packages/client/{store,ui-slots,ui-renderer}`
 就是同一套三层拆分，已在生产验证。
 
 ⚠️ 路径注意（##526）：本文 §2 / §5.1 里的 `apps/<app>/`、`pkgs/dev-ui`、`pkgs/dev-core` 描述的是
-**dev 启动器**（另一个 checkout：`~/git/diy/_diy`）。主仓 `diy/` 里只有 `apps/chat`，它的 UI 包是
+**dev 启动器**（另一个仓库：`diy-agent/dev`）。主仓 `diy/` 里只有 `apps/chat`，它的 UI 包是
 `pkgs.ts/ui/chat-page`（`src/{store.ts,client.ts,renderer-react.tsx,ui/*.tsx,react.css}`）。
 
 ### 2.1 UI 包内部的固定三件套
@@ -139,7 +139,7 @@
 | 插件机制（manifest / registry） | ⛔ 不做大一统 `workbench-plugin`：服务端能力走 `@diy-agent/rpc` 的 service 前缀挂载，页面/视图走装配期 `defineView`；等真实消费者再议 |
 | diy 的 tailwind 构建 | ✅ 走 `@tailwindcss/vite`（`apps/diy/vite.config.ts`），2026-11-28 删掉无调用点的 `@tailwindcss/cli` |
 | `@diy-agent/ui`（旧 diy-ui 运行时）/ `@material/web` 残留 / dockview 分屏 | 🗑 旧运行时已无使用方（按零消费者清）；dockview 未做，暂不做 |
-| dev 启动器（`~/git/diy/_diy`：`pkgs/dev-ui` / `pkgs/dev-core`） | 不在本仓（§2 / §5.1 描述的是那个 checkout）；旧 `diy-app` / `diy-ui` 已清 |
+| dev 启动器（独立仓 `diy-agent/dev`：`pkgs/dev-page` / `pkgs/dev-core`） | 不在本仓（§2 / §5.1 描述的是那个 checkout）；旧 `diy-app` / `diy-ui` 已清 |
 
 ## 7. 新 app 的落地清单
 

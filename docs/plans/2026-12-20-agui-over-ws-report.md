@@ -141,7 +141,7 @@ AG-UI 1.0 的 `Event` 联合有 **31 种事件**（`spec/1.0/schema.json`）；d
 
 ## 6. conformance 对照
 
-官方 1.0 conformance 套件：`/Users/ccc/git-ref/ag-ui/spec/1.0/conformance/streams/*.json` 共 **68 条** fixture（`README.md`：两条 lane = TS 客户端 / .NET 客户端，用真 HTTP SSE 回放；同一套也适用于任何消费端）。
+官方 1.0 conformance 套件：`AG-UI 官方仓库 spec/1.0/conformance/streams/*.json` 共 **68 条** fixture（`README.md`：两条 lane = TS 客户端 / .NET 客户端，用真 HTTP SSE 回放；同一套也适用于任何消费端）。
 
 - **状态：未接入**。要跑得把 fixture 流喂给一个消费端（或自写 runner 校验事件序列），当前探针没有接 `@ag-ui/core` / `@ag-ui/client`。
 - **从规范规则自查（继承探针 §5，已随本轮改动更新）**：

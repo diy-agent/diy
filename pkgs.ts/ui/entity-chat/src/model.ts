@@ -13,7 +13,8 @@ export type { Author, Bot, Delivery, Item, TurnEndReason } from '@diy-agent/chat
 export type Chat = ChatView;
 export { botsOf, dirOf, answeringBotOf } from '@diy-agent/chat-core';
 
-export const DIR_SUGGESTIONS = ['~/git/diy/diy', '~/git/diy/diy-research', '~/git/cops', '~/git/sha'];
+/** 新建项目时的目录快捷选项：不内置具体本机 / 仓库路径，由用户自行填写 */
+export const DIR_SUGGESTIONS: readonly string[] = [];
 
 /** 已知的容器类型只用于图标/文案，未知类型按通用容器显示 */
 export function chatTypeLabel(type: string): string {

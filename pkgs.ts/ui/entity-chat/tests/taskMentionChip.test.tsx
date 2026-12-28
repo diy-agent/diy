@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 const chats = [
     { id: 'task:t-001', type: 'task', botId: 'b', number: 1, title: '任务树与多会话', status: 'open' },
     { id: 'task:t-002', type: 'task', botId: 'b', number: 2, title: '任务提及列表与 chip', status: 'closed' },
-    { id: '019b0000-0000-7000-8000-000000000001', type: 'project', botId: 'b', name: 'cops' },
+    { id: '019b0000-0000-7000-8000-000000000001', type: 'project', botId: 'b', name: 'notes' },
 ];
 
 vi.mock('../src/store', async () => {
@@ -87,19 +87,19 @@ describe('UserMessageText：富文本提及记号 `[显示](mention:<type>:<id>)
 
     it('项目提及渲染成 chip（按 id 现查 chats）', () => {
         const html = renderToStaticMarkup(
-            <UserMessageText text="[ @cops ](mention:project:019b0000-0000-7000-8000-000000000001) 里查" />,
+            <UserMessageText text="[ @notes ](mention:project:019b0000-0000-7000-8000-000000000001) 里查" />,
         );
-        expect(html).toContain('@cops');
+        expect(html).toContain('@notes');
         expect(html).toContain('inline-citation-card-trigger');
         expect(html).toContain('项目');
     });
 
     it('Markdown 里的提及链接（bot 消息）同样 chip 化', () => {
         const html = renderToStaticMarkup(
-            <Markdown text="[@1](mention:task:task%3At-001) 与 [@cops](mention:project:019b0000-0000-7000-8000-000000000001)" />,
+            <Markdown text="[@1](mention:task:task%3At-001) 与 [@notes](mention:project:019b0000-0000-7000-8000-000000000001)" />,
         );
         expect(html).toContain('任务 @1 任务树与多会话');
-        expect(html).toContain('@cops');
+        expect(html).toContain('@notes');
         expect(html).toContain('inline-citation-card-trigger');
     });
 });

@@ -5,7 +5,7 @@
 //   能随机的变体都要额外结构（BGZF 的 64KB block + `.gzi` 索引就是自己重做了这一层）。
 //   zstd 允许**一串独立 frame 拼在一个文件里**，而 frame 边界**不解压就能扫出来** ——
 //   只要记下 `[start, end)`，随机读就变成「解那一帧」。dsh 的会话日志正是这么做的
-//   （`~/git-ref/deepseek-harness/packages/session/session-persistence-jsonl/src/zstd.ts`），
+//   （`<upstream>/deepseek-harness/packages/session/session-persistence-jsonl/src/zstd.ts`），
 //   这里按同一思路重写了一份最小实现，只覆盖我们需要的两件事：
 //     · 追加：每写一条记录 = 追加一个独立 frame（崩了只丢最后一帧）
 //     · 定位：扫 frame 边界拿偏移表（不碰数据），按偏移解单帧

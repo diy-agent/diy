@@ -114,7 +114,7 @@ sha.def "start" \
 sha.def "seed" \
   --opt "--home:string:数据根（缺省 run/diy/lab）" \
   --opt "--force:bool:示例容器已存在时也覆盖它的 data（默认不动）" \
-  --desc "种示例容器进开发数据根（proj:diy / proj:cops / task:t-001；幂等）—— 启动路径不种任何示例"
+  --desc "种示例容器进开发数据根（proj:diy / proj:notes / task:t-001；幂等）—— 启动路径不种任何示例"
 
 sha.def "stop" \
   --opt "--home:string:只停这个数据根的实例" \

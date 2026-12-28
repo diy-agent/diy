@@ -1,6 +1,6 @@
 // page-capabilities.ts —— 页面侧最小能力注册表（Capability 层；批 21 / u46）。
 //
-// 选型研究（diy-research `pkgs.ts/page-control-selection`，2026-12-22）四层里的 Capability：
+// 选型研究（`pkgs.ts/page-control-selection`，2026-12-22）四层里的 Capability：
 //   · 形状对齐 WebMCP / gui-agent 的 defineTool：name / description / inputSchema /
 //     annotations{readOnlyHint, destructiveHint} / execute；
 //   · 不依赖 `document.modelContext`（浏览器原生 WebMCP 还在变）：页面自己注册自己的业务能力；

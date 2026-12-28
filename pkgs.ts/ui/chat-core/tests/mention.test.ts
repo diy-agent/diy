@@ -159,14 +159,14 @@ describe('u97：同名项目 @ 用目录消歧', () => {
         expect(mentionLabelOf({ kind: 'project', name: 'diy', dir: '~/git/diy/diy' })).toBe(
             '@diy（~/git/diy/diy）',
         );
-        expect(mentionLabelOf({ kind: 'project', name: 'cops' })).toBe('@cops');
+        expect(mentionLabelOf({ kind: 'project', name: 'notes' })).toBe('@notes');
     });
 
     it('filterMentionCandidates 可按目录片段搜到重名项目', () => {
         const list = [
             { id: 'a', name: 'diy', kind: 'project', isOwner: false, dir: '~/git/diy/diy' },
             { id: 'b', name: 'diy', kind: 'project', isOwner: false, dir: '~/git/diy/diy-v2' },
-            { id: 'c', name: 'cops', kind: 'project', isOwner: false },
+            { id: 'c', name: 'notes', kind: 'project', isOwner: false },
         ] as const;
         expect(filterMentionCandidates(list.slice(), 'v2').map((c) => c.id)).toEqual(['b']);
         expect(filterMentionCandidates(list.slice(), 'diy').map((c) => c.id)).toEqual(['a', 'b']);

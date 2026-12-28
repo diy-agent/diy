@@ -180,7 +180,7 @@ body {
 }
 
 /* 批 32 横向滑动收栏：手势期间栏内内容保持展开宽度（`--wb-lane-full`），只有外层宽在缩
- * —— 内容不逐帧 reflow（quant 抖动的来源之一）。 */
+ * —— 内容不逐帧 reflow（原实现抖动的来源之一）。 */
 .wb-body[data-wb-swiping='true'] .wb-nav-lane > *,
 .wb-body[data-wb-swiping='true'] [data-area] > * {
     min-width: var(--wb-lane-full, auto);

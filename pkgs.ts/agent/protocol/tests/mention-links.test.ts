@@ -14,11 +14,11 @@ describe('mentionLinkOf / mentionLinkTokensOf', () => {
     });
 
     it('项目 UUID / 旧 proj id 都认，多个按出现顺序带下标', () => {
-        const a = mentionLinkOf('project', '019b0000-0000-7000-8000-000000000001', '@cops');
+        const a = mentionLinkOf('project', '019b0000-0000-7000-8000-000000000001', '@notes');
         const b = mentionLinkOf('project', 'proj:diy', '@diy');
         const text = `${a} 和 ${b}`;
         expect(mentionLinkTokensOf(text)).toEqual([
-            { kind: 'project', id: '019b0000-0000-7000-8000-000000000001', label: '@cops', text: a, index: 0 },
+            { kind: 'project', id: '019b0000-0000-7000-8000-000000000001', label: '@notes', text: a, index: 0 },
             { kind: 'project', id: 'proj:diy', label: '@diy', text: b, index: a.length + 3 },
         ]);
     });

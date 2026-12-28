@@ -32,7 +32,7 @@ export const BOT_A: Bot = {
 };
 export const BOT_B: Bot = {
     id: 'bot:b',
-    name: 'cops',
+    name: 'notes',
     color: '#222',
     persona: '产品视角',
     homeChatId: 'chat:1',

@@ -42,7 +42,7 @@ const WIN_ABS = /(^|[\s"'(=[{,:])([A-Za-z]:\\(?:[^\\\s"')]+\\?)+)/g;
 /**
  * 一个路径 → 削过的样子。
  *
- * **留最后一段**：`/Users/ccc/git/x/run/diy/lab` → `<abs>/lab`。全削成 `<abs>` 会看不出
+ * **留最后一段**：`/Users/you/git/x/run/diy/lab` → `<abs>/lab`。全削成 `<abs>` 会看不出
  * 「是哪个 lab / 哪个文件」，而最后一段既不含用户名也不含机器布局 —— 这是「能排障」与
  * 「不出本机」之间唯一站得住的分界。
  */
@@ -79,7 +79,7 @@ export function redactAttributes(attrs: Attributes | undefined): Attributes | un
 
 /**
  * span 的 `resource` 属性单独处理：`diy.home` 这类**整值就是路径**的字段走 `clipPath`
- * （`/Users/ccc/.diy` → `<abs>/.diy`，仍能看出是哪个数据根），其余照常削。
+ * （`/Users/you/.diy` → `<abs>/.diy`，仍能看出是哪个数据根），其余照常削。
  *
  * 实例区分不靠它：`diy.launch`（prod / lab / test）与 `service.instance.id` 都在。
  */

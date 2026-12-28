@@ -9,7 +9,7 @@ tool.skill-rule
 tool.npm-timeout
 proj.map
 proj.diy
-proj.cops
+proj.other
 proj.sha
 data.diy-yaml
 data.workspace

@@ -71,7 +71,7 @@ export const MOCK_SEED: MockStep[] = [
         text: [
             '文档在 https://ui.shadcn.com/docs/helpers/ai-sdk 这里。',
             '带标题的写法：[Message Scroller](https://ui.shadcn.com/docs/components/base/message-scroller)。',
-            '站内路径：/chat/proj/cops 应该新窗口打开。',
+            '站内路径：/chat/proj/notes 应该新窗口打开。',
         ].join('\n\n'),
     },
 ];

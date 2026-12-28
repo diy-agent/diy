@@ -16,16 +16,16 @@ def test_intent_dai_scan_yaml_output(sh: ShellTest, fake_home: Path):
     ws = fake_home / "git"
     ws.mkdir(parents=True)
     (ws / "diy.yaml").write_text("config: true\n")
-    for name in ["_diy", "diy", "diyq"]:
+    for name in ["repo-a", "diy", "repo-b"]:
         (ws / name).mkdir()
         (ws / name / ".git").mkdir()
 
     sh.assert_session(f"""
         $ dai scan --path {ws}
         *workspace: *{ws}*
-        *{ws}/_diy*
+        *{ws}/repo-a*
         *{ws}/diy*
-        *{ws}/diyq*
+        *{ws}/repo-b*
     """)
 
 

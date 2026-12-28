@@ -1,7 +1,7 @@
 // useHighlightedCode —— 把源码变成「每行一个 React 节点」的高亮结果（shiki，异步加载语言）。
 //
 // 照抄 shadcn 官方 registry 的 `registry/bases/base/hooks/use-highlighted-code.ts`
-// （~/git-ref/shadcn-ui/ui/apps/v4/registry/bases/base/hooks/use-highlighted-code.ts），
+// （<upstream>/shadcn-ui/ui/apps/v4/registry/bases/base/hooks/use-highlighted-code.ts），
 // 只把 import 路径改成本包 lib/highlighter。
 //
 // 官方行为要点（用它的理由）：

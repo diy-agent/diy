@@ -91,7 +91,7 @@
 配套设置：`vitest.config.ts` 的 `include` 要收 `.tsx`，并开 `esbuild.jsx = "automatic"`；
 根 devDeps 需要 `@testing-library/dom` + `@testing-library/user-event`（happy-dom 已有）。
 
-> 私有仓（`_diy`）里的 dev-ui 测试**不能**当公共范例：它 import 私有包。
+> 私有仓里的 dev-ui 测试**不能**当公共范例：它 import 私有包。
 > 两个仓的写法要一致，但样板以 `diy` 仓这份为准。
 
 ## 4. 复核工具（不靠记忆，靠跑）

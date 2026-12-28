@@ -1,13 +1,13 @@
 // swipe.tsx —— 通用「横向滑动逐栏收起/恢复」手势（macOS 触控板手势感）。
 //
-// 2026-12-25 用户：把 quant /stock 的三栏滑动设计做成 workbench 通用能力；
+// 2026-12-25 用户：把某业务 app 的三栏滑动设计做成 workbench 通用能力；
 //   · 栏 = 横向 viewset 栏（left / right 区域）+ 左侧导航（host 通过 navLane 传进来）
 //   · 有几个栏算几档 —— 不写死三栏；顺序 = 画面从左到右（导航 → 左 → 右）
 //   · 左滑从最左逐个收起、右滑从最右逐个恢复；上下区域不参与（只认横向 deltaX）
 //
 // 为什么不用 carousel 类库（embla / swiper）：它们是「等宽 slide 轮播」模型，
 // 不适合可变宽的分栏收起；react-resizable-panels 只管尺寸、没有手势。选 `motion`：
-// MotionValue + 弹簧吸附（与 quant 同库），但实现上规避了 quant 的抖动来源：
+// MotionValue + 弹簧吸附，但实现上规避了原实现的抖动来源：
 //   · 手势期间**直接改栏元素的内联 flex**（不经 React 重渲染）；落档后才提交开合状态
 //   · 栏内内容保持「展开宽度」（`--wb-lane-full` + `min-width`），只有外层宽在变 ——
 //     内容不逐帧 reflow

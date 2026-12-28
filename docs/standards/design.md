@@ -19,7 +19,7 @@
 | 字体 | `system-ui` 栈（`apps/diy/src/index.css` 的 `body`）；包内 `--font-inter` 未真正加载 | 别在组件里指定字族 |
 | Preflight | **刻意不引**（当时 Astryx 与 shadcn 共用一页只能留一套 reset；Astryx 面已于 2026-11-26 删除，这条约束仍按保守留用） | `<a>` 会回到 UA 默认蓝字+下划线 —— 见 §7 |
 | 组件层 | `@diy-agent/ui-shadcn`，22 个 base-nova 组件（Base UI 原语） | 写 UI 先从这里取，别手写 |
-| 已验证的 showcase | `diy-research/pkgs.ts/ui-shadcn/std-lab`（63/63 组件有展示，`showcase-coverage.mjs` 通过） | 想知道「这个组件长什么样」去那里看 |
+| 已验证的 showcase | `pkgs.ts/ui-shadcn/std-lab`（组件示例页）（63/63 组件有展示，`showcase-coverage.mjs` 通过） | 想知道「这个组件长什么样」去那里看 |
 
 ---
 
@@ -307,7 +307,7 @@ Sheet 那层壳已删。剩下 `JobsDrawer` 仍是 Sheet —— 它要成 page �
 2. 起 `./sha.sh lab --app diy`（**单端口、无 Electron**，浏览器直开 `app.port`）。
 3. 无横向溢出：`document.documentElement.scrollWidth <= innerWidth`。**diy 主壳验 1200 / 1280**（它是桌面 workbench，侧栏 + 区域不响应式，375 下溢出属既有布局，不是本次改动的回归）；**组件级在 std-lab 验 375**。
 4. console 零错误；页面加载时 `scrollY === 0`（有组件偷滚动就不对）。
-5. 组件的视觉基准：`diy-research/pkgs.ts/ui-shadcn/std-lab`（`node .../showcase-coverage.mjs src/components/ui src` 应为 `N/N components shown`）。
+5. 组件的视觉基准：`pkgs.ts/ui-shadcn/std-lab`（组件示例页）（`node .../showcase-coverage.mjs src/components/ui src` 应为 `N/N components shown`）。
 6. 交互态过键盘：Tab 能到、focus 环可见、Esc 关最上层、关闭后焦点回到触发元素。
 
 ---

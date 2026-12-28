@@ -13,10 +13,10 @@ import { JobCard } from '../src/components/JobCard';
 
 const STATUS_TEXT = [
     'r-mwtg5rvq-csiq · 已结束 · 40.8s',
-    '命令：cd /Users/ccc/git/diy/diy && for i in $(seq 1 40); do echo "[$i] 心跳"; done',
-    '目录：/Users/ccc/git/diy/diy',
+    '命令：cd /Users/you/git/diy/diy && for i in $(seq 1 40); do echo "[$i] 心跳"; done',
+    '目录：/Users/you/git/diy/diy',
     '结局：退出码 0',
-    '输出：/Users/ccc/.diy/diy/log/job/runs/2026-11-23/r-mwtg5rvq-csiq/out.log',
+    '输出：/Users/you/.diy/diy/log/job/runs/2026-11-23/r-mwtg5rvq-csiq/out.log',
     '来源：01a2091d-a9b0-7747-aacc-0b53dd48ee4c#01a2091d-a9b1-7bda-9277-65a08fcc090d',
     '—— 输出尾部 ——',
     '[39] 演示作业 心跳 23:55:45',
@@ -81,7 +81,7 @@ describe('后台作业卡片', () => {
                 args: { command: './sha.sh check', background: true },
                 result: [
                     '已转到后台：r-mwtfmywg-vkh1（状态 running）',
-                    '输出：/Users/ccc/.diy/diy/log/job/runs/2026-11-24/r-mwtfmywg-vkh1/out.log',
+                    '输出：/Users/you/.diy/diy/log/job/runs/2026-11-24/r-mwtfmywg-vkh1/out.log',
                 ].join('\n'),
             }),
             { live: true },

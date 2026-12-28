@@ -16,7 +16,7 @@ const TARGETS = {
     ],
     projects: [
         { id: 'proj:diy', name: 'diy' },
-        { id: '019b0000-0000-7000-8000-000000000001', name: 'cops' },
+        { id: '019b0000-0000-7000-8000-000000000001', name: 'notes' },
     ],
 };
 

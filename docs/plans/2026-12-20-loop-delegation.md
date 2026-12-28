@@ -12,13 +12,13 @@
 
 | 步 | 事实 | 证据 |
 |---|---|---|
-| 0 · 底稿 | 写 `~/git/diy/quant/docs/agent-sdk-simplify.md`（删/改清单 + 验收 + 明确不做） | — |
+| 0 · 底稿 | 写另一项目里的设计底稿 `docs/agent-sdk-simplify.md`（删/改清单 + 验收 + 明确不做） | — |
 | 1 · 建模式 | `api.loopModes.save` → `mode-39070e`（文本策略「开发→自审→回报→等确认」） | #143 turn 11 |
 | 2 · arm | `chat.setLoopMode({ id:#52, mode:'loop', policyId:'mode-39070e' })`（**内存态**） | #143 turn 11 |
 | 3 · 起轮 | `ask` 问人「谁发起手消息」→ 选「我代发」→ `chat.chat({ id:#52, text:'/loop:mode-39070e 任务：…' })`（署名 human「我」） | #143 seq 203484 / 203614 |
 | 4 · 3 轮 | turn 10 开发（`loop_report` round 1）→ turn 11 自审（round 2）→ turn 12 `post_message` 回报 #143 + `loop_report complete` | #52 seq 203906 / 203942 / 203948 |
 | 5 · 自动收尾 | 循环结束回 normal，notice「已完成并回报…」 | #52 seq 203949 |
-| 6 · 后续 | #143 复核 → `post_message` 下 PR/merge 指令（普通轮 turn 13/14）→ diy PR #1163、quant PR #62 | #143 → #52 |
+| 6 · 后续 | #143 复核 → `post_message` 下 PR/merge 指令（普通轮 turn 13/14）→ diy PR #1163、另一项目 PR #62 | #143 → #52 |
 
 当晚 #143 turn 19 一口气派了 #153 / #154 / #155 / #156：#153 / #154 / #155 都 `setLoopMode` + `chat.chat` `/loop:mode-39070e …` 起循环成功（各有 turn 1 + `【原始消息】` notice，正在跑）；#156 等 T1。
 

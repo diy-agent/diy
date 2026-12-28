@@ -23,7 +23,7 @@ describe('TimelineLog', () => {
     it('人话按 user 角色进来，别人的结论带 from（chat 信封）', async () => {
         const log = new TimelineLog([]);
         const say = log.append({ kind: 'say', author: HUMAN, text: '麻烦修改 bug' });
-        const other = log.append({ kind: 'conclusion', botId: 'bot:b', name: 'cops', text: '缺锁' });
+        const other = log.append({ kind: 'conclusion', botId: 'bot:b', name: 'notes', text: '缺锁' });
 
         // 每条 user 消息都是合法 JSON 信封，发言人写在 chat[].from（不是正文前缀）
         expect(toMessage(say, 'chat:1')).toEqual({
@@ -32,7 +32,7 @@ describe('TimelineLog', () => {
         });
         expect(toMessage(other, 'chat:1')).toEqual({
             role: 'user',
-            content: JSON.stringify({ chat: [{ from: 'agent:cops', text: '缺锁' }] }),
+            content: JSON.stringify({ chat: [{ from: 'agent:notes', text: '缺锁' }] }),
         });
     });
 

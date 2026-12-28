@@ -8,7 +8,7 @@
 // 现在只有这一个数：**64KB / 2000 行 / 单行 2000 字符**。谁要裁剪都来这里取，
 // 不要再在别处写字面量（新增一处 = 这个文件白建了）。
 //
-// 64KB 的来处：dsh 的 bash `maxOutputBytes` 默认 64_000（`~/git-ref/deepseek-harness/
+// 64KB 的来处：dsh 的 bash `maxOutputBytes` 默认 64_000（`<upstream>/deepseek-harness/
 // packages/shell/bash-local/src/index.ts`），用户 2026-11-27 拍板「所有工具都 64k」。
 // ⚠️ dsh 那个 8K **不是**这一层：它是 `compaction-tool-result-pruner` 的 thresholdChars，
 // 只在**压缩触发时**剪历史里的旧工具结果（头 4096 / 尾 1024），两件事别混。

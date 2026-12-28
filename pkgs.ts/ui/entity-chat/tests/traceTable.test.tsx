@@ -395,7 +395,7 @@ describe('C 工具行：与对话页同一句（intent 优先，其次命令/路
                 'gen_ai.tool.name': 'bash',
                 'langfuse.observation.input': JSON.stringify({
                     command: 'rg -n foo src && echo done',
-                    cwd: '/Users/ccc/git/diy/diy',
+                    cwd: '/Users/you/git/diy/diy',
                     description: '在源码里找 foo',
                 }),
             }),

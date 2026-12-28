@@ -185,9 +185,9 @@ describe('轮次的每条出口（领域场景）', () => {
 
     it.skip('', async () => {
         const h = await makeChat({ reply: (bot) => `${bot.name} 在` });
-        await h.chat.say({ text: '@cops 看一下', author: HUMAN });
+        await h.chat.say({ text: '@notes 看一下', author: HUMAN });
         await waitFor(async () => !h.chat.busy());
-        expect(h.runs).toEqual(['cops']);
+        expect(h.runs).toEqual(['notes']);
         // 只有被叫的那只产生了投递；diy 那边一条都不该有
         const diyRows = (await h.chat.deliveries()).filter((delivery) => delivery.botId === BOT_A.id);
         expect(diyRows).toHaveLength(0);

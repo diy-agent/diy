@@ -1,4 +1,4 @@
-import { chromium } from '/Users/ccc/git/diy/diy/node_modules/playwright-core/index.mjs';
+import { chromium } from '/Users/you/git/diy/diy/node_modules/playwright-core/index.mjs';
 import fs from 'node:fs';
 
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';

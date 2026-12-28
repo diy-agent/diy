@@ -120,7 +120,7 @@ provide: () => { const now = scan(); if (now !== last) { last = now; } return la
 ```yaml
 # chain 用 map + split: 'by-key' —— 改一个文件只发一条
 vars:
-  chain."/Users/ccc/git/AGENTS.md": {scope: /Users/ccc/git, content: "…"}
+  chain."/Users/you/git/AGENTS.md": {scope: /Users/you/git, content: "…"}
 
 # {x,y} 要一起变 ⇒ 放同一个 key
 task:

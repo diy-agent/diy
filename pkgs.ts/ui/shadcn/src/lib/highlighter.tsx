@@ -1,7 +1,7 @@
 // 代码高亮：shiki（core + 按需语言 + JS 正则引擎），一次加载、逐行增量 tokenize。
 //
 // 照抄 shadcn 官方 registry 的 `registry/bases/base/lib/highlighter.tsx`
-// （~/git-ref/shadcn-ui/ui/apps/v4/registry/bases/base/lib/highlighter.tsx），
+// （<upstream>/shadcn-ui/ui/apps/v4/registry/bases/base/lib/highlighter.tsx），
 // 只把 import 路径改成本包（官方那份在 shadcn 仓里，我们不改它的行为）。
 //
 // 为什么用 shiki 而不是 highlight.js：官方 code-block 组件的行模型（CodeBlockLine）要的是

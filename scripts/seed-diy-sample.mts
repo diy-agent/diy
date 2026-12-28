@@ -2,7 +2,7 @@
 // scripts/seed-diy-sample.mts —— 把**示例容器**种进一个 diy 数据根（开发 / lab 用）。
 //
 // 为什么不在启动路径里种（2026-11-29 用户裁）：
-//   apps/diy/server/app.ts 的 seed() 原先写死 `proj:diy` / `proj:cops` / `task:t-001` 三个常量，
+//   apps/diy/server/app.ts 的 seed() 原先写死 `proj:diy` / `proj:notes` / `task:t-001` 三个常量，
 //   注释说「只在全新数据根里建」，实现却无条件 `saveRoom` 回去 —— 用户删掉的示例房间重启就复活。
 //   示例数据是**开发材料**，不该住应用代码：启动路径只认库，要示例就用 `./sha.sh seed`。
 //

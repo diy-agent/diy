@@ -50,7 +50,7 @@
 ```yaml
 vars:
   chain:                    # 内置：裸名
-    "/Users/ccc/AGENTS.md": {scope: /Users/ccc, content: "…"}
+    "/Users/you/AGENTS.md": {scope: /Users/you, content: "…"}
   skills: [ … ]             # 内置：裸名
   npm.someorg.xplugin:      # 外部：origin + 规范化 id
     files: { "/a/b.md": {…} }
