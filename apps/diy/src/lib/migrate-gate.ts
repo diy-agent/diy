@@ -11,6 +11,8 @@ export type GateProbeMode = 'migrate' | 'ready';
 
 /** 轮询间隔：够快（人切回页面很快进迁移屏）又够轻（本机几十 KB 内的小 JSON） */
 export const GATE_POLL_MS = 2000;
+/** 单次探活的超时：服务端卡住时不要让首屏永远停在「加载中」 */
+export const GATE_PROBE_TIMEOUT_MS = 5000;
 
 /** 判定 `/api/migrate/state` 的回包：只认两种 mode，别的（缺字段 / 乱形状）一律 null = 不改现状 */
 export function gateModeOf(body: unknown): GateProbeMode | null {
@@ -30,6 +32,7 @@ export async function probeGateMode(fetchImpl: typeof fetch): Promise<GateProbeM
         const response = await fetchImpl('/api/migrate/state', {
             headers: { accept: 'application/json' },
             cache: 'no-store',
+            signal: AbortSignal.timeout(GATE_PROBE_TIMEOUT_MS),
         });
         if (!response.ok) return null;
         return gateModeOf(await response.json());

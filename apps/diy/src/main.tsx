@@ -94,9 +94,18 @@ function Root(): React.JSX.Element | null {
         );
     }, [mock]);
 
-    if (mode === 'loading') return null;
+    if (mode === 'loading') return <StartupSplash />;
     if (mode === 'migrate') return <MigrationScreen />;
     return <WorkbenchApp />;
+}
+
+/** 首屏加载态：不要空白页（u58） */
+function StartupSplash(): React.JSX.Element {
+    return (
+        <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
+            正在启动 diy…
+        </div>
+    );
 }
 
 createRoot(document.getElementById('root')!).render(

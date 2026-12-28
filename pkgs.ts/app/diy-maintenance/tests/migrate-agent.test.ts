@@ -92,6 +92,7 @@ describe('migrate-mode 的 /api/migrate/agent（agent-runtime handler）', () =>
         };
         const model = scriptedModel([() => textReply('还有 2 项要迁：demo-step-a / demo-step-b')]);
         const app = await createMigrateModeApp({
+            autoStart: false,
             config: { dbPath, webDir: undefined } as unknown as DiyConfig,
             port: () => null,
             info: () => ({ app: 'diy' }),
@@ -230,6 +231,7 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
             () => textReply('页面上有「开始迁移」按钮，已帮你高亮'),
         ]);
         const app = await createMigrateModeApp({
+            autoStart: false,
             config: {
                 dbPath,
                 webDir: undefined,
@@ -398,6 +400,7 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
             },
         });
         const app = await createMigrateModeApp({
+            autoStart: false,
             config: {
                 dbPath,
                 webDir: undefined,

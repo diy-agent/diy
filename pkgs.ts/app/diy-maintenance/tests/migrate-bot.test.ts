@@ -210,6 +210,7 @@ describe('migrate-mode 的阶段 bot：不开 sqlite 也能问答', () => {
             () => textReply('还有 2 项要迁：demo-step-a / demo-step-b'),
         ]);
         const app = await createMigrateModeApp({
+            autoStart: false,
             config: { dbPath, webDir: undefined } as unknown as DiyConfig,
             port: () => null,
             info: () => ({ app: 'diy' }),
@@ -271,6 +272,7 @@ describe('migrate-mode 的阶段 bot：不开 sqlite 也能问答', () => {
         const dir = tempDir();
         const model = scriptedModel([() => toolCallReply('migrate_start'), () => textReply('没有要迁的')]);
         const app = await createMigrateModeApp({
+            autoStart: false,
             config: { dbPath: join(dir, 'diy.db'), webDir: undefined } as unknown as DiyConfig,
             port: () => null,
             info: () => ({ app: 'diy' }),
@@ -317,6 +319,7 @@ describe('migrate-mode 的阶段 bot：不开 sqlite 也能问答', () => {
         delete process.env['DIY_MODEL_CONFIG'];
         const dir = tempDir();
         const app = await createMigrateModeApp({
+            autoStart: false,
             config: { dbPath: join(dir, 'diy.db'), webDir: undefined } as unknown as DiyConfig,
             port: () => null,
             info: () => ({ app: 'diy' }),

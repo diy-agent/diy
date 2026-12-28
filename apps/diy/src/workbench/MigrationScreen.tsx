@@ -94,6 +94,11 @@ interface MigrateState {
     running?: boolean;
     /** 迁移跑完了，但服务端还在装配真 app（这段空窗里刷新会落回这一屏） */
     switching?: boolean;
+    /** 服务端自动开跑（u58）：不用点按钮 */
+    autoStart?: boolean;
+    /** 第几次尝试 / 最大尝试次数（失败自动重试） */
+    attempt?: number;
+    maxAttempts?: number;
     error?: string;
 }
 
@@ -118,10 +123,19 @@ const STATE_LABEL: Record<StepEvent['state'], string> = {
 
 export function MigrationScreen(): React.JSX.Element {
     const [state, setState] = useState<MigrateState | null>(null);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [phase, setPhase] = useState<Phase>('idle');
     const [events, setEvents] = useState<StepEvent[]>([]);
     const [log, setLog] = useState<string[]>([]);
     const [summary, setSummary] = useState<Summary | null>(null);
+    /** 自动重试提示（服务端失败后会自动重试有限次） */
+    const [retryInfo, setRetryInfo] = useState<{
+        attempt: number;
+        maxAttempts: number;
+        delayMs: number;
+        reason?: string;
+    } | null>(null);
+    const [attemptInfo, setAttemptInfo] = useState<{ attempt: number; maxAttempts: number } | null>(null);
     /** 计划详情（惰性取：展开「要做什么」时才请求） */
     const [plan, setPlan] = useState<PlanItem[] | null>(null);
     const [openDetail, setOpenDetail] = useState(false);
@@ -145,12 +159,24 @@ export function MigrationScreen(): React.JSX.Element {
 
     // 打开页面先问「我在哪种态」：迁移态要显示版本与待迁移项，不能先渲染工作台。
     // 这个接口现在是毫秒级（服务端不现算计划），首屏不会停在「读取库状态…」。
-    useEffect(() => {
-        void fetch('/api/migrate/state')
+    // 带超时：服务端卡住时给可点的重试（不留永久空白）。
+    const loadState = useCallback(() => {
+        setLoadError(null);
+        void fetch('/api/migrate/state', { signal: AbortSignal.timeout(8000) })
             .then((response) => response.json() as Promise<MigrateState>)
-            .then(setState)
-            .catch((error: unknown) => setState({ mode: 'migrate', error: String(error) }));
+            .then((next) => {
+                setState(next);
+                if (next.attempt !== undefined && next.maxAttempts !== undefined) {
+                    setAttemptInfo({ attempt: next.attempt, maxAttempts: next.maxAttempts });
+                }
+            })
+            .catch((error: unknown) => {
+                setLoadError(error instanceof Error ? error.message : String(error));
+            });
     }, []);
+    useEffect(() => {
+        loadState();
+    }, [loadState]);
 
     useEffect(() => () => source.current?.close(), []);
 
@@ -226,22 +252,43 @@ export function MigrationScreen(): React.JSX.Element {
     }, [openDetail, plan]);
 
     const start = useCallback(() => {
+        source.current?.close();
         setPhase('running');
+        setRetryInfo(null);
         setEvents([]);
         setLog([]);
         setSummary(null);
         const stream = new EventSource('/api/migrate/events');
         source.current = stream;
-        // 必须等流真的连上再让服务端起跑：子进程起不来时服务端会**立即**广播 error，
-        // 先 POST 后连流就会把那条唯一的红字丢掉 —— 页面于是永远停在「迁移中…」，
-        // 既没有进度也没有日志（2026-11-27 实测）。
+        // 必须等流真的连上再让服务端起跑（服务端已自动开跑时 POST 是幂等的，不会报错）；
+        // 先 POST 后连流会丢服务端**立即**广播的事件 —— 连上后会先补发 history（u58）。
         stream.onopen = () => {
             void fetch('/api/migrate/start', { method: 'POST' });
         };
         stream.onmessage = (message: MessageEvent<string>) => {
             const payload = JSON.parse(message.data) as Record<string, unknown>;
             const kind = payload['kind'];
-            if (kind === 'step') {
+            if (kind === 'started') {
+                const attempt = Number(payload['attempt'] ?? 1);
+                const maxAttempts = Number(payload['maxAttempts'] ?? 1);
+                setAttemptInfo({ attempt, maxAttempts });
+                setRetryInfo(null);
+                setPhase('running');
+                if (attempt > 1) {
+                    setEvents([]);
+                    setLog([]);
+                    setSummary(null);
+                }
+            } else if (kind === 'retrying') {
+                // 服务端自动重试（有限次）：不算失败，继续等下一轮 started
+                setRetryInfo({
+                    attempt: Number(payload['attempt'] ?? 1),
+                    maxAttempts: Number(payload['maxAttempts'] ?? 1),
+                    delayMs: Number(payload['delayMs'] ?? 0),
+                    ...(typeof payload['reason'] === 'string' ? { reason: payload['reason'] } : {}),
+                });
+                setPhase('running');
+            } else if (kind === 'step') {
                 const event = payload['event'] as StepEvent;
                 setEvents((previous) => {
                     const next = previous.filter((item) => item.id !== event.id);
@@ -259,14 +306,14 @@ export function MigrationScreen(): React.JSX.Element {
                 setPhase('failed');
             } else if (kind === 'closed') {
                 // 注意：成功后**不能**在这里关流 —— 服务端紧接着还要广播 `ready`
-                //（起真 app 是异步的），关了流就永远等不到那一帧，页面就不刷新。
+                //（起真 app 是异步的），关了流就永远等不到那一帧，页面就不刷新；
+                // 失败也不能立刻关流 —— 服务端可能马上广播 retrying / 下一次 started。
                 const code = Number(payload['code'] ?? -1);
                 if (code === 0) {
                     setPhase('done');
                     // 不盲刷：等服务端真正换成真 app 再刷新（ready 事件 + 轮询两条腿）
                     setSwitching(true);
                 } else {
-                    stream.close();
                     setPhase('failed');
                 }
             } else if (kind === 'ready') {
@@ -276,15 +323,42 @@ export function MigrationScreen(): React.JSX.Element {
             }
         };
         stream.onerror = () => {
-            stream.close();
-            // 断流同样不能静默：停留在「迁移中…」比报错还难查
-            setPhase((current) => (current === 'running' ? 'failed' : current));
-            setLog((previous) =>
-                previous.length > 0 ? previous : [...previous, '进度流断了：服务端没有响应（迁移进程可能已退出）'],
-            );
+            // 服务端换 app / 短暂重启时 EventSource 会自己重连（readyState=CONNECTING）；
+            // 只有彻底 CLOSED 才当失败（此时有按钮可点重试）
+            if (stream.readyState === EventSource.CLOSED) {
+                setPhase((current) => (current === 'running' ? 'failed' : current));
+                setLog((previous) =>
+                    previous.length > 0
+                        ? previous
+                        : [...previous, '进度流断了：服务端没有响应（可点重试或刷新）'],
+                );
+            }
         };
     }, []);
 
+    // 自动开始（u58）：进屏就自动迁（服务端也已在构建时自动开跑），不等用户点按钮。
+    // 只在初始 idle / 流没连上（StrictMode 清理后重挂）时起；失败后不自动循环起（由按钮重试）。
+    useEffect(() => {
+        if (state === null || loadError !== null) return;
+        if ((state.missing ?? []).length === 0) return;
+        if (phase === 'done' || switching || state.switching === true) return;
+        const stream = source.current;
+        const streamOpen = stream !== null && stream.readyState !== 2; // 0=CONNECTING / 1=OPEN
+        if (phase === 'idle' || (phase === 'running' && !streamOpen)) {
+            start();
+        }
+    }, [state, loadError, phase, switching, start]);
+
+    if (loadError !== null) {
+        return (
+            <Shell>
+                <div className="space-y-3 text-center">
+                    <div className="text-sm">读不到库状态：{loadError}</div>
+                    <Button onClick={loadState}>重试</Button>
+                </div>
+            </Shell>
+        );
+    }
     if (state === null) {
         return <Shell>读取库状态…</Shell>;
     }
@@ -310,14 +384,16 @@ export function MigrationScreen(): React.JSX.Element {
     const waiting = phase === 'done' || switching || state.switching === true;
     const verdict =
         phase === 'running'
-            ? '正在迁移…'
+            ? retryInfo === null
+                ? '正在自动迁移数据库…'
+                : `迁移失败，正在自动重试（第 ${String(retryInfo.attempt)} / ${String(retryInfo.maxAttempts)} 次）…`
             : phase === 'failed'
-              ? '迁移出错了'
+              ? '迁移没成功'
               : waiting
                 ? '✓ 迁移完成，正在打开主界面…'
                 : todo.length === 0
                   ? '✓ 这个库已经是迁移后的状态'
-                  : '等待开始';
+                  : '准备自动迁移…';
 
     const eventOf = (id: string): StepEvent | undefined => events.find((event) => event.id === id);
     const planOf = (id: string): PlanItem | undefined => plan?.find((item) => item.step === id);
@@ -328,6 +404,10 @@ export function MigrationScreen(): React.JSX.Element {
                 <div>
                     <div className="text-lg font-semibold">{verdict}</div>
                     <div className="mt-1 text-sm text-muted-foreground">
+                        {phase === 'running' && retryInfo === null ? '不用操作，完成后自动进入工作台。' : ''}
+                        {attemptInfo !== null && attemptInfo.maxAttempts > 1
+                            ? `（第 ${String(attemptInfo.attempt)} / ${String(attemptInfo.maxAttempts)} 次尝试）`
+                            : ''}
                         {version === undefined ? '' : `库版本 ${String(version.applied)} / ${String(version.total)}`}
                         {todo.length > 0
                             ? ` · 本次 ${String(todo.length)} 项待迁移`
@@ -412,11 +492,18 @@ export function MigrationScreen(): React.JSX.Element {
                 ) : null}
 
                 <div className="flex items-center gap-3">
-                    {phase === 'running' ? <Button disabled>迁移中…</Button> : null}
+                    {phase === 'running' ? <Button disabled>自动迁移中…</Button> : null}
 
-                    {phase === 'failed' ? <Button onClick={start}>重新迁移</Button> : null}
+                    {phase === 'failed' ? (
+                        <>
+                            <Button onClick={start}>重试迁移</Button>
+                            <Button variant="outline" onClick={() => location.reload()}>
+                                重新加载页面
+                            </Button>
+                        </>
+                    ) : null}
 
-                    {phase === 'idle' && todo.length > 0 ? <Button onClick={start}>开始迁移</Button> : null}
+                    {phase === 'idle' && todo.length > 0 ? <Button onClick={start}>立即开始迁移</Button> : null}
 
                     {/* 迁完了（或刷新回这一屏时库已迁完）：等服务端换好再刷新，别让用户点一个
                         打空处的「打开主界面」。轮询在 effect 里，这里只负责进入等待态。 */}
@@ -445,6 +532,16 @@ export function MigrationScreen(): React.JSX.Element {
                         </>
                     ) : null}
                 </div>
+
+                {phase === 'failed' && retryInfo === null ? (
+                    <Card className="border-destructive/40 bg-destructive/5 p-3 text-sm">
+                        <div className="font-medium text-destructive">迁移没成功（已自动重试，仍失败）</div>
+                        <div className="mt-1 text-muted-foreground">
+                            点「重试迁移」再跑一次；下方日志框有失败原因；迁移前的数据库备份在数据根的
+                            `migration/run/` 下。也可以用侧边的迁移助手问具体原因。
+                        </div>
+                    </Card>
+                ) : null}
 
                 {/* 日志框紧跟按钮：迁移出问题时第一眼看的就是这里（2026-11-30 用户要求） */}
                 {log.length > 0 ? (
