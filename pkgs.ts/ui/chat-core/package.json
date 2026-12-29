@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/chat-core",
-    "version": "0.1.0-dev.1",
+    "version": "0.1.0-dev.2",
     "private": true,
     "description": "UI 与后端之间的契约 + 无框架会话状态（types/reduce/store/mock）；传输在独立 transport 包",
     "type": "module",
@@ -16,7 +16,7 @@
         "test": "vitest run"
     },
     "dependencies": {
-        "@diy-agent/protocol": "0.3.0-dev.1"
+        "@diy-agent/protocol": "0.3.0-dev.2"
     },
     "devDependencies": {
         "vitest": "^4.1.10"

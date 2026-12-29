@@ -1,5 +1,32 @@
 # @diy-agent/entity-chat
 
+## [0.2.0-dev.2](https://github.com/diy-agent/diy/compare/entity-chat-v0.2.0-dev.1...entity-chat-v0.2.0-dev.2) (2026-12-29)
+
+
+### Features
+
+* **ui:** 新 Work 模型 UI 重设计（批 15 / lab：bot 导航去 Work 子项 · 蜂窝状态 · Work 面板 · 流内工作事件卡 · worker 会话抽屉） ([#1339](https://github.com/diy-agent/diy/issues/1339)) ([e916e3f](https://github.com/diy-agent/diy/commit/e916e3f080bd69dee538d8f35b9b46ba8b7242c9))
+* **work:** Work 级验收 + 进行中 Work 自动挂上下文（u74） ([#1346](https://github.com/diy-agent/diy/issues/1346)) ([13aa63d](https://github.com/diy-agent/diy/commit/13aa63d94511cadc9b181255af3f52f354f76e16))
+* **work:** 取消聚焦 Work + Work 活动时间 + Work 级工具显式传 workId（u80/u81/u82） ([#1360](https://github.com/diy-agent/diy/issues/1360)) ([476089e](https://github.com/diy-agent/diy/commit/476089ee498ab7bd27f01f2194912cdebe0961ba))
+* **work:** 批次 15 UI 修复 + worker 租约改 Work 级（u78）+ 蜂窝一格=一个 Work ([#1355](https://github.com/diy-agent/diy/issues/1355)) ([f259d25](https://github.com/diy-agent/diy/commit/f259d25ad397f6f8dd2cbfb625915f989eb62343))
+
+
+### Bug Fixes
+
+* **work:** u74 跟进 —— 上下文只留 vars.works + 自动归档 journal/公告 + UI 消费点收口 ([#1348](https://github.com/diy-agent/diy/issues/1348)) ([2891afa](https://github.com/diy-agent/diy/commit/2891afa4e3214be41b65244f50e0c30f49664e71))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/agent-ui bumped from 0.1.0-dev to 0.1.0-dev.1
+    * @diy-agent/agent-ui-shadcn bumped from 0.1.0-dev.1 to 0.1.0-dev.2
+    * @diy-agent/chat-core bumped from 0.1.0-dev.1 to 0.1.0-dev.2
+    * @diy-agent/chat-transport-rpc bumped from 0.2.0-dev.1 to 0.2.0-dev.2
+    * @diy-agent/context bumped from 0.2.0-dev to 0.2.0-dev.1
+    * @diy-agent/protocol bumped from 0.3.0-dev.1 to 0.3.0-dev.2
+
 ## [0.2.0-dev.1](https://github.com/diy-agent/diy/compare/entity-chat-v0.2.0-dev...entity-chat-v0.2.0-dev.1) (2026-12-28)
 
 

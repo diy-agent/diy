@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/chat-tools",
-    "version": "0.2.0-dev.1",
+    "version": "0.2.0-dev.2",
     "private": true,
     "description": "房间通用工具集（read / write / edit / bash / ask / compress / mount / post_message / run_code / read_image / skill …）：宿主契约在中立包 @diy-agent/agent-tools-contracts；域工具（journal / workitem_* / batch / work_artifact）在 @diy-agent/work-tools。每个工具都有子路径 exports，消费者只拿一个时不拉起整棵依赖",
     "files": [
@@ -48,15 +48,15 @@
         }
     },
     "dependencies": {
-        "@diy-agent/agent": "0.1.0-dev.1",
-        "@diy-agent/agent-tools-contracts": "0.1.4-dev.1",
+        "@diy-agent/agent": "0.1.0-dev.2",
+        "@diy-agent/agent-tools-contracts": "0.1.4-dev.2",
         "@diy-agent/attachment": "*",
         "@diy-agent/code-runtime": "*",
-        "@diy-agent/jobs": "0.1.3-dev",
+        "@diy-agent/jobs": "0.1.3-dev.1",
         "@diy-agent/llm-provider": "*",
-        "@diy-agent/model-runtime": "0.1.4-dev.1",
-        "@diy-agent/os": "0.2.0-dev",
-        "@diy-agent/tools": "0.1.5-dev",
+        "@diy-agent/model-runtime": "0.1.4-dev.2",
+        "@diy-agent/os": "0.2.0-dev.1",
+        "@diy-agent/tools": "0.1.5-dev.1",
         "ai": "^7.0.173",
         "zod": "^4.4.3"
     },

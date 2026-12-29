@@ -1,5 +1,19 @@
 # @diy-agent/chat-core
 
+## [0.1.0-dev.2](https://github.com/diy-agent/diy/compare/chat-core-v0.1.0-dev.1...chat-core-v0.1.0-dev.2) (2026-12-29)
+
+
+### Features
+
+* **ui:** 新 Work 模型 UI 重设计（批 15 / lab：bot 导航去 Work 子项 · 蜂窝状态 · Work 面板 · 流内工作事件卡 · worker 会话抽屉） ([#1339](https://github.com/diy-agent/diy/issues/1339)) ([e916e3f](https://github.com/diy-agent/diy/commit/e916e3f080bd69dee538d8f35b9b46ba8b7242c9))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/protocol bumped from 0.3.0-dev.1 to 0.3.0-dev.2
+
 ## [0.1.0-dev.1](https://github.com/diy-agent/diy/compare/chat-core-v0.1.0-dev...chat-core-v0.1.0-dev.1) (2026-12-28)
 
 

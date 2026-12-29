@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/app-shell",
-    "version": "0.2.2-dev",
+    "version": "0.2.2-dev.1",
     "private": true,
     "description": "Electron 薄壳装配层：userData 顺序 / 单实例锁 / 窗口默认与落位 / CDP / server 探活 / 退出收尾（与业务无关）",
     "files": [
@@ -20,7 +20,7 @@
         "test": "vitest run"
     },
     "dependencies": {
-        "@diy-agent/os": "0.2.0-dev"
+        "@diy-agent/os": "0.2.0-dev.1"
     },
     "peerDependencies": {
         "electron": ">=43.0.0"

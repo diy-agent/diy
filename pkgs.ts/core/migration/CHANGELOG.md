@@ -1,5 +1,21 @@
 # @diy-agent/migration
 
+## [0.4.0-dev.2](https://github.com/diy-agent/diy/compare/migration-v0.4.0-dev.1...migration-v0.4.0-dev.2) (2026-12-29)
+
+
+### Features
+
+* **migration:** 遗留数据重构（u52，迁移 153）—— 旧子 Work / task bot / legacy delegation 迁移 + 字段补值 ([#1359](https://github.com/diy-agent/diy/issues/1359)) ([731d140](https://github.com/diy-agent/diy/commit/731d1405bf9086a6219efc0a7e328595ea90f24d))
+* **ui:** 新 Work 模型 UI 重设计（批 15 / lab：bot 导航去 Work 子项 · 蜂窝状态 · Work 面板 · 流内工作事件卡 · worker 会话抽屉） ([#1339](https://github.com/diy-agent/diy/issues/1339)) ([e916e3f](https://github.com/diy-agent/diy/commit/e916e3f080bd69dee538d8f35b9b46ba8b7242c9))
+* **work:** 批次 15 UI 修复 + worker 租约改 Work 级（u78）+ 蜂窝一格=一个 Work ([#1355](https://github.com/diy-agent/diy/issues/1355)) ([f259d25](https://github.com/diy-agent/diy/commit/f259d25ad397f6f8dd2cbfb625915f989eb62343))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/sqlite bumped from 0.1.4-dev to 0.1.4-dev.1
+
 ## [0.4.0-dev.1](https://github.com/diy-agent/diy/compare/migration-v0.4.0-dev...migration-v0.4.0-dev.1) (2026-12-28)
 
 

@@ -1,5 +1,20 @@
 # @diy-agent/diy
 
+## [0.5.0-dev.2](https://github.com/diy-agent/diy/compare/diy-v0.5.0-dev.1...diy-v0.5.0-dev.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **release:** 只发 Windows —— 删掉 release workflow 的 macOS 构建（未签名无法自更新，且 macOS runner 排队可卡住发布几十分钟） ([#1345](https://github.com/diy-agent/diy/issues/1345)) ([acf6626](https://github.com/diy-agent/diy/commit/acf6626f4220a96784c4590952bd690dcc71673c))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/app-diy bumped from 0.5.0-dev.1 to 0.5.0-dev.2
+    * @diy-agent/app-shell bumped from 0.2.2-dev to 0.2.2-dev.1
+
 ## [0.5.0-dev.1](https://github.com/diy-agent/diy/compare/diy-v0.5.0-dev...diy-v0.5.0-dev.1) (2026-12-28)
 
 

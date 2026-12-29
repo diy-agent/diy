@@ -1,5 +1,14 @@
 # @diy-agent/sqlite
 
+## [0.1.4-dev.1](https://github.com/diy-agent/diy/compare/sqlite-v0.1.4-dev...sqlite-v0.1.4-dev.1) (2026-12-29)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @diy-agent/os bumped from 0.2.0-dev to 0.2.0-dev.1
+
 ## [0.1.4-dev](https://github.com/diy-agent/diy/compare/sqlite-v0.1.3...sqlite-v0.1.4-dev) (2026-12-28)
 
 
