@@ -102,8 +102,8 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 ## publish — npm（`@diy-agent` scope）
 
 - 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用；别在文档里抄包名）（应用不在这个清单里，见下面 app publish）。
-- **改版本 = release-please**（2026-12-28 起，见下面「release-please」节）：GitHub Actions 读 conventional commits 自动开 Release PR（改 `package.json` 版本 + `CHANGELOG.md`），合并 Release PR 即打 tag + 建 GitHub Release；不再手写 changeset。合并后本地跑一次 `./sha.sh release sync-lock` 把 lock 对齐；npm 发布仍走 `./sha.sh publish`。
-- 辅助：`./sha.sh release status`（本地 vs registry）/ `./sha.sh release sync-lock`（把 package.json 版本同步进两个 lock + sync 印记）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（**应急用**的手工改版本，日常用 release-please）——见 `scripts/release.mjs`。
+- **版本 = 根 `package.json` 的 `version`**（唯一版本源，形如 `0.5.0`；见下面「发版」节）。45 个包的 `package.json` version 不动，发布时 `--version` 注入发行物。
+- 辅助：`./sha.sh release status`（本地 vs registry）/ `release bump …`（应急改盘上版本）——见 `scripts/release.mjs`。
 - **dev 测试包（手动，按需给其他机器测）**：`./sha.sh release dev [--only a,b] [--all] [--stamp <UTC YYYYMMDDHHmm>] [--dry-run] [--skip-build]`
   · 只在需要别的机器测试时手动跑，**不随 merge main 自动发**；
   · 版本号 = **dev 构建身份** `<base 核心三段>-dev.<UTC stamp>.<git 短 sha>`（与 `version.ts` 同一串：build 用同一个 stamp 注入，npm 版本 == 运行时 `app_version`），`npm dist-tag = dev`（不占 `latest`），只改发行物、不动仓内 `package.json`；
@@ -116,109 +116,42 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
   · Electron 薄壳（`pkgs.ts/app/diy`，包名 `@diy-agent/diy`）：`build/prod/{main/index.mjs, electron-bootstrap.mjs}`，
     `bin/diy.mjs` 是合并后的统一 `diy` 命令（`diy app` 起窗 / `diy web` 等转给 @diy-agent/app-diy CLI / `diy electron` 准备二进制）（`electron-bootstrap.mjs` 从 `scripts/` 拷进产物）再起窗口；
     运行依赖 = `@diy-agent/app-diy`（server/web/cli 产物）+ `electron`（被 vite 内联的 `diy-runtime` 在发行 manifest 去掉）。
-## release-please（版本管理，2026-12-28 起；替代 changesets）
+## 发版（单版本 mono + 冻结分支；2026-12-29 起，替代 release-please）
 
-- **工具**：`googleapis/release-please` + `googleapis/release-please-action@v4`（GitHub Actions 跑，实现在 `.github/workflows/release-please.yml`）。
-  读 conventional commits → 自动算每个包该升哪一级（`fix` → patch、`feat` → minor、`!` / `BREAKING CHANGE` → major）→ 维护一个 Release PR
-  （改 `package.json` version + 各包 `CHANGELOG.md` + `node-workspace` 插件同步内部依赖版本）→ 合并 Release PR → 打 tag + 建 GitHub Release。
-  **不再手写 changeset / 不再手工判断改了哪个包**。
-- **双通道（分支）**：
-  | 分支 | 配置 / manifest | 通道 | 版本形态 | npm dist-tag | GitHub Release |
-  |---|---|---|---|---|---|
-  | `main` | `release-please-config.json` / `.release-please-manifest.json` | 正式（prod） | `X.Y.Z` | `latest`（`./sha.sh publish`） | 正式 release（`latest`） |
-  | `dev` | `release-please-config.dev.json` / `.release-please-manifest.dev.json` | dev 预发布 | `X.Y.Z-dev[.N]`（`prerelease` 策略，`prerelease-type: dev`） | `dev`（`./sha.sh publish --tag dev`） | prerelease（不占 `latest`） |
-  流程：特性 PR 先进 `dev`（dev 通道发出来测）→ 测好后 `dev` 合并进 `main` → main 上 release-please 开正式 Release PR → 合并发正式版。
-- **配置生成（别手改那 4 个 JSON）**：`node scripts/gen-release-please-config.mjs`（`--check` 校验一致）——
-  从 `scripts/publish-targets.mjs`（发布清单）+ 各包 `package.json` 版本生成 4 个文件（45 个发布包）。
-  · `component` = 包名去掉 `@scope/`（如 `@diy-agent/diy` → `diy`；tag = `<component>-v<版本>`，所以 `diy` 的 tag 是 `diy-v<版本>`，沿用桌面发布约定）；
-  · 插件：`node-workspace`（内部依赖版本联动，`merge:false`）+ `linked-versions`（`diy` 与 `app-diy` 同版本线，group `diy-app`，替代原 changesets 的 `linked`）；
-  · `pkgs.ts/app/diy` 在 main 配置里 `draft: true`（先建草稿 release，等 `release.yml` 上传 Windows 安装包后再转正——保住「latest 不指半成品」的闸门）；dev 配置里 `draft:false`；
-  · `bootstrap-sha` = 0.4.1 的 version 提交（首次 Release PR 只统计这之后的提交；第一轮 release 后该值会被忽略，可删）。
-- **桌面整包发布联动**：release-please 用 `GITHUB_TOKEN` 建的 tag 不会触发别的 workflow（防递归）→
-  `release-please.yml` 在 `pkgs.ts/app/diy` 有 release 时用 `gh workflow run release.yml -f tag=diy-v<版本>` 拉起桌面发布
-  （`release.yml` 支持 `workflow_dispatch`）。dev 通道 tag 带 `-dev` → 只建 GitHub prerelease 不上 R2、不占 latest。
-- **Release PR 合并后要补的一步**：release-please 只改 `package.json` + `CHANGELOG.md`，**不动 lock** →
-  本地跑 `./sha.sh release sync-lock` 把 `package-lock.json` / `bun.lock` 的 workspace 版本对齐 + 重写 sync 印记，提交到合入后的分支。
-- **npm 发布仍走仓内脚本**（本地手跑）：`./sha.sh publish`（库）/ `./sha.sh publish app --app <app>`（app）；dev 通道版本加 `--tag dev`。
-  发布成功后自动打仓内风格 git tag `<包名>@<版本>`（best-effort push）；已存在跳过；dev 测试包不打。
-- **回退 dist-tag**（发布错了 / 要退回上一版）：
-  `npm dist-tag ls <pkg>` 看当前指向；`npm dist-tag add <pkg>@<旧版本> latest` 把 latest 指回旧版本；
-  （npm 不允许重发同版本：改版本号 + 发新 patch 是唯一修法，dist-tag 只是把「装的人该拿到哪个」掰回去）。
-- **人工改版本号（应急）**：提交里写 `Release-As: x.y.z`（release-please 认）或 `./sha.sh release bump …`（应急改盘上版本，需自行补 changelog）。
-- 旧 changesets 配置（`.changeset/`）已删；`@changesets/cli` devDependency 暂留未清（不在发版链路里）。
-- 旧 `dev 构建身份`（`./sha.sh release dev`，`<base>-dev.<stamp>.<sha>`、`dev` dist-tag）保留不变 —— 它是给其他机器发的测试包，不占正式版本号、与 release-please 无关。
+- **版本源 = 根 `package.json` 的 `version`**（唯一，形如 `0.5.0`）。45 个包的 `package.json` version **永远不动**：发布时 `--version` 注入只写进发行物（`npm-publish*.mjs`）。
+- **冻结 = `release/<major>.<minor>` 分支**：从主干切出 → 只往里合 bugfix（新功能照常进主干）→ 发完删分支。
+- **发布动作不在本仓**：构建 Windows 包 → 传对象存储 → 写 feed → 更新官网下载页，全在**私有发布仓**里（本仓不出现它的名字 / 域名 / 桶 / 凭据）。
+  本仓只保留：源码 + 根 version + 公开的 tag / GitHub Release。
+- 两个通道（都只在冻结分支上发）：
 
-## 版本规则（SemVer 2.0.0 + npm dist-tag 业界约定）
+| 通道 | 版本 | npm | 分发 | tag / Release |
+|---|---|---|---|---|
+| beta（内测） | `X.Y.Z-beta.N` | `--tag beta` | 下载域名 `<product>/beta.yml` | **无 tag、无 Release** |
+| stable（正式） | `X.Y.Z` | `--tag latest` | `<product>/latest.yml` | 源仓 tag `vX.Y.Z` + GitHub Release |
 
-三个「版本词」各管一段（2026-12-24 与 prod.review 对齐；canary 一词已退役）：
+- 客户端 electron-updater 走 generic provider：正式读 `<下载域名>/<product>/latest.yml`；app 设置「接收内测版」→ channel `beta` 读 `beta.yml`。
+  URL 不写进仓：构建时由 CI 注入 `electron-builder.yml` 的 `publish.url`。
+- **事务**：feed 换代是唯一提交点（之前步骤幂等可重跑，之后是收尾：npm `dist-tag add latest`、tag、GitHub Release）。
+- 旧的 release-please 配置 / `release-please.yml` / `gen-release-please-config.mjs` 已删。
+
+## 版本规则（SemVer 2.0.0 + npm dist-tag）
 
 | 词 | 形态 | 谁生成 | 发布？ | 用途 |
 |---|---|---|---|---|
-| 正式版 | `X.Y.Z` | release-please Release PR（main）→ `./sha.sh publish` | `latest` + git tag `<pkg>@X.Y.Z` | 对外发布线 |
-| dev 预发布 | `X.Y.Z-dev[.N]` | release-please Release PR（dev 分支，prerelease 策略） | `dev` dist-tag（`./sha.sh publish --tag dev`）+ GitHub prerelease | dev 通道 |
-| dev 构建身份 | `<base 核心三段>-dev.<UTC yyyyMMddHHmm>.<7~40 位小写 hex sha>[.dirty]` | `pkgs.ts/app/diy-runtime/src/version.ts`（build 注入）；`./sha.sh release dev` 用它作发行版本号 | `dev` dist-tag（`npm i pkg@dev`），不改仓内 package.json | 运行时身份 `agent_turn_requests.app_version`、花费分析版本表、缓存告警收敛；给其他机器的测试包（测完即弃，不占版本号） |
+| 正式版 | `X.Y.Z` | 根 `package.json` version → 发布 stable | `latest` + tag `vX.Y.Z` + feed `latest.yml` | 对外发布 |
+| 内测版 | `X.Y.Z-beta.N` | 发布 beta（N 从 npm 读 +1） | `beta` dist-tag + feed `beta.yml`（无 tag） | 内测 |
+| dev 构建身份 | `X.Y.Z-dev.<UTC stamp>.<sha>` | `version.ts` 构建注入 | 不发 npm | 运行时 `app_version` |
 
-- `dev` 的 `base` = `@diy-agent/app-diy` 的仓内版本（`apps/diy/package.json`，release-please 管）的核心三段 `X.Y.Z` —— **dev 构建版 = 仓内版本的 `-dev.<stamp>.<sha>`**，版本 bump 后自动跟随；仓内版本带预发布后缀（`X.Y.Z-dev`）时取核心三段 `X.Y.Z` 拼 dev 后缀（同 version.ts 的 base 规则）。
-- `dev` 的 stamp **用 UTC**（semver 预发布号数字段要有稳定排序、跨时区可比）—— 这是全仓时间口径的**唯一例外**；日志 / 文档 / 时间戳仍守 `docs/standards/time.md` 的本地时区+偏移。
-- 汇报里的叫法：`-dev.` 那串一律叫「**app 构建身份**」（例 `app 构建身份 0.0.4-dev.202612241644.7fde98b70`），不叫「版本」；「版本」专指 release-please 的发布数字。
-- 发测试包（`./sha.sh release dev`）就是**把构建身份发到 npm**：同一个 stamp+commit 先定再传给 build → bundle 注入的 `__DIY_APP_VERSION__` == npm 版本号；工作区脏拒发（`.dirty` 不上 npm）；同 commit 重发会得新 stamp 新版本（npm 不许重发同版本），不靠自定义 id 区分。
+- semver 顺序：`-dev.x` < `-beta.N` < `X.Y.Z`；`npm i pkg` 拿 latest；内测 `npm i pkg@beta`。
+- `latest` 永远指稳定版。
 
-  · 正式版 `MAJOR.MINOR.PATCH`（release-please Release PR / 应急 `release bump`）发 `latest`；
-  · dev 预发布 `<下一正式版>-dev.<序号>`（dev 分支 release-please）发 **`dev`** dist-tag（`./sha.sh publish --tag dev`）；
-    `./sha.sh publish app --app diy --version 0.0.3-next.0 --tag next`
-    （`--version` 只改发行物 `dist/package.json`，不动仓内版本；序号只增不复用）；
-  · `latest` 永远指稳定版：`npm i pkg` / `npm i -g pkg` 拿正式版，`npm i pkg@next` / `npx pkg@next` 才拿实验版；
-    semver 里同核心正式版 > prerelease（`0.0.3 > 0.0.3-next.0`），依赖范围 `^0.0.3` 默认不匹配 prerelease；
-  · 已知细节：**全新包第一次发布**时 registry 会自动把 `latest` 也指到首个版本（传 `--tag` 也如此，`npm dist-tag rm latest` 被拒）
-    → 首个正式版发 `latest` 后自动归位；之后 `--tag next` 只动 `next`。首次发布 registry 异步处理（几分钟内只见占位 `0.0.0-stage`），别急着重发。
-  · Electron 薄壳的 `electron` 依赖写精确版本（与 electron-builder `electronVersion` 对齐）：`^43.8.6` 会漂到未经 binary 校验的新 43.x，
-    首次启动要额外下载 120MB。
-- 仓内 `package.json` 恒指 `src/*.ts` 且留 `private:true`（护栏，别为了让 publish 通过而改）；发行物由脚本剥离。
-- **仓内依赖改写**：仓内写 `*` / `workspace:*`，发布时统一改成 `^${仓内版本}`（唯一实现在 `scripts/npm-publish-common.mjs`）。不改写就会装回旧版 —— ##478 之前出过事：chat-page（当时还存在）依赖 `ui: ^0.1.0` 而 ui 已是 0.2.0，用户装到的是旧 ui。
-- **可重复跑**：发布前 `npm view <name>@<version>` 探一下，已存在就跳过（npm 不允许重发同版本），部分失败后直接重跑整条即可。
-- app 的 `bin/` 必须**入库**：##478 事故 = app-chat@0.1.0 是手工攒 `dist/` 发的，`bin/diy.mjs` 只存在于某台机器的磁盘上，仓库里没有 ⇒ 发布形态无从修。
-- 认证 `NPM_PUBLISH_TOKEN`（环境变量或 `~/.bashrc`）；CI 无则跳过而非报错。registry 恒指 `registry.npmjs.org`（本机 `~/.npmrc` 的淘宝镜像会被临时 userconfig 覆盖）。
+## 桌面整包分发（Windows only，2026-12-28 起）
 
-## GitHub Releases（桌面整包分发 + 自动更新，2026-12-26 批 11；2026-12-27 收窄 mac/win + R2 同步；2026-12-28 只发 Windows）
-
-Electron 壳（`@diy-agent/diy`）的整包分发走 **GitHub Releases**（public 仓，`owner=diy-agent repo=diy`），客户端由
-**electron-updater** 自更新。npm 全局安装仍是开发/CLI 分发形态，两者不冲突；**不要各自宣布一套版本**：
-Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（release-please 管），tag 统一 `diy-v<version>`。
-
-- **配置**：`pkgs.ts/app/diy/electron-builder.yml`
-  · `publish: { provider: github, owner: diy-agent, repo: diy, releaseType: release, tagNamePrefix: diy-v }`
-  · **只发 Windows**（2026-12-28 定）：win 出 `nsis`（portable 不支持自更新，未签名也能自更新）。
-    macOS 未签名（无 Developer ID + 公证）无法自更新，发了白搭 → release workflow 不再构建 mac（mac 的 electron-builder 配置留着供本机开发验包用）；
-    图标 `res/{icon.icns,icon.ico,icon.png}`（由 `scripts/gen-diy-icons.mjs` 生成并入库，`--check` 核对最新）。
-- **自动更新**（`pkgs.ts/app/diy/src/updater.ts` + `updater-core.ts`；纯逻辑单测在 `tests/updater-core.test.ts`）：
-  · 只认打包形态（`app.isPackaged`）；启动 30s 后检查一次、之后每 24h；`autoDownload=false` —— 有新版本只提示，
-    用户点「下载」→ `downloaded` → 点「更新并重启」→ 轮询 server 的 `GET /api/idle`
-    （`running=0 && queued=0` 才算空闲；与 `wait.idle(global)` 同一份 `scopeActivityOf` 不另算）→
-    `quitAndInstall()` → app-shell 的 before-quit 优雅停 server 子进程（SIGTERM→SIGKILL）→ 重启新版。
-  · 页面侧经 preload（`src/preload.ts`，产物 `build/prod/main/preload.cjs`）的 `window.diyUpdater`
-    调 `status/check/download/install/onStatus`（IPC 通道 `diy:updater:*`）；浏览器直开 `diy web` 时没有该对象，页面要先判存在。
-- **发版链路（GitHub Releases → 对象存储（R2）→ 官网下载页；`.github/workflows/release.yml`；桶名 / 端点 / 域名见私有运维文档，不在本仓）**：
-  1. 合并 main 的 release-please Release PR（`pkgs.ts/app/diy` 升到新版本；`@diy-agent/app-diy` 与它版本线 linked；release-please 打 tag `diy-v<ver>` + 建 draft release）；
-  2. `release-please.yml` 用 `gh workflow run release.yml -f tag=diy-v<ver>` 拉起本 workflow（人工推 tag 仍可触发；tag 必须等于 package.json version，prepare 会校验）；
-  3. workflow 四段全绿：`prepare`（校验 + 复用 release-please 建的 draft release，没有则 `gh release create --draft`）→ `build`（windows-latest：`sha.sh sync-deps` →
-     `sha.sh build prod` → `pkgs.ts/app/diy/sha.sh dist --win --publish always`；整个 build ≈ 2 分钟）→ `publish`（草稿转正，此时 latest release 才指向新版）→
-     `r2`（下载本版 win 资产 + `latest.yml` → 上传 R2 桶的 `releases/<tag>/` → `<下载域名>/releases/<tag>/`；
-     仓 secret `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENDPOINT` / `R2_BUCKET`；二进制长缓存，`latest.yml` 短缓存 + `text/yaml`）。
-  4. 更新官网下载页：`./sha.sh gen-download --from-release diy-v<ver>`（版本数据 JSON → 生成页面）→ PR 合并 main → 自动部署。
-  · dev 通道（tag 带 `-dev`）：同一 workflow 只建 GitHub prerelease（`--prerelease --latest=false`），不上 R2、不更新官网；官网与 R2 只放正式版。
-  5. 产物：`diy-<ver>-x64.exe` + `*.blockmap` + `latest.yml`（**没有 mac / linux 产物**；2026-12-28 起不再发 mac）。
-- **验证判据**：
-  · `gh release view diy-v<ver> --json isDraft,assets` —— `isDraft=false` 且资产齐（win exe、对应 blockmap、latest.yml）；
-  · `curl -sI <下载域名>/releases/diy-v<ver>/latest.yml` → 200（或 `curl -L` 拿到 `version: <ver>`）；
-  · 官网下载页版本号 / 链接已更新到 `<ver>`；
-  · 已装客户端「检查更新」→ 下载 → 更新并重启 → 新版起来且正在跑的轮不被切断（win NSIS 不签名可自更新）。
-  · 本机只验打包：`cd pkgs.ts/app/diy && ./sha.sh dist --mac --dir`（不 publish）。
-- **回滚**：`gh release edit <tag> --draft=true` 或把 latest release 指回上一个（`gh release edit <上一 tag> --latest`）；
-  客户端不做降级（electron-updater 只升不降），要退回得手动装旧包；R2 上旧对象按 `releases/<tag>/` 不可变路径保留。
-- **限制**：**只支持 Windows**（2026-12-28 起不再发 macOS —— 未签名无法自更新；以后要发 mac 得先配 Developer ID + 公证）；
-  **win 不签名即可自更新**；Windows 未签名会出 SmartScreen 提示；客户端自更新读 GitHub Releases 的 `latest.yml`
-  （`publish: github`），R2 / 下载域名是官网下载页的源（也是后续可换的国内源）。
-- **Cloudflare / R2 / DNS / Workers 运维**（凭据位置、`cf` / `wrangler` 命令、R2 补传、常见坑）：见本机私有运维文档（不在本仓）。
+- 只发 Windows（NSIS，未签名也能自更新）；不构建 macOS / Linux。
+- 安装包 + `latest.yml` + `.blockmap` 由**私有发布仓**构建并上传对象存储；下载页由官网（私有仓）手改（无生成脚本）。
+- 客户端 `pkgs.ts/app/diy/src/updater*.ts`：启动 30s 后检查一次、之后每 24h；`autoDownload=false`（只提示不自动装）；
+  用户点「下载」→「更新并重启」→ 等 server `/api/idle` → `quitAndInstall()`（app-shell 退出前优雅停子进程）。
+- `pkgs.ts/app/diy/electron-builder.yml` 的 `publish.provider=generic`，`url` 是占位（构建时注入）。
 
 ## 内容更新（壳 / 内容分层，2026-12-27）
 
@@ -260,9 +193,9 @@ Release 版本 = `pkgs.ts/app/diy/package.json` 的 version（release-please 管
     ② 停实例后从迁移前自动备份 `<home>/migration/run/<最新批次>/` 把 `diy.db`（含 `-wal/-shm`）与 `sessions/` 拷回数据根；
   · 迁移前自动备份已复用现有机制（`@diy-agent/migration` 的 `backupBeforeMigrate` / `restoreBackup`，启动路径 `openStore` 与迁移页同一份；
     保留最近 3 批）；生产副本演练用 `scripts/verify-migration-prod.mts`。
-- 版本线：`@diy-agent/app-diy` 与 `@diy-agent/diy` 统一一个产品版本 —— release-please `linked-versions` 插件（group `diy-app`，components `diy` / `app-diy`）同步 bump。
+- 版本线：`@diy-agent/app-diy` 与 `@diy-agent/diy` 统一一个产品版本（整个 mono 共用一个版本号，见「发版」节）。
 - **发布**：内容包 `@diy-agent/app-diy` 走 npm（`./sha.sh publish app`（缺省 `apps/diy`）→ 发到 registry 的 `latest`）；
-  与 release-please 的 Release PR 同一条发布线；发完后桌面壳「设置 → 更新 → 检查内容更新」即可拿到（`dist-tags.latest` 比当前版本大才提示）。
+  与正式版同一条发布线；发完后桌面壳「设置 → 更新 → 检查内容更新」才能拿到（feed version 比当前版本大才提示）。
 
 ## 单包动作
 
