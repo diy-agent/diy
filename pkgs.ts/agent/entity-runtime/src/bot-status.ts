@@ -228,6 +228,15 @@ function turnOfFact(chatId: string, botId: string, fact: Item): BotLastTurn {
     };
 }
 
+export interface CachedTurnLookupOptions {
+    /**
+     * 真正查库（cache miss）结束时的耗时回调（毫秒）。
+     * 只报发起那一次查询的调用；搭同一份 pending promise 的等待者不报 ——
+     * 否则 store 一排队，一群等待者会同时落下上百条同样的慢日志（实测 1130 条 / 33 分钟）。
+     */
+    onLookupMs?: (ms: number) => void;
+}
+
 /**
  * 带 **TTL 缓存**的 turn lookup（2026-11-26 页面卡顿整治；2026-11-28 改成点查缓存）。
  *
@@ -245,19 +254,35 @@ export function createCachedTurnLookup(
     source: TurnFactSource,
     ttlMs: number,
     now: () => number,
+    options: CachedTurnLookupOptions = {},
 ): (chatId: string, botId: string) => Promise<BotLastTurn | undefined> {
     const lookup = createTurnLookup(source);
-    const cache = new Map<string, { at: number; value: Promise<BotLastTurn | undefined> }>();
+    const cache = new Map<string, { at: number; value: Promise<BotLastTurn | undefined>; settled: boolean }>();
     /** 条目上限：房间×成员 的量级是百级，上千只可能是房间被删 / id 轮换 —— 到顶就整表丢 */
     const MAX_ENTRIES = 1024;
     return (chatId, botId) => {
         const key = `${chatId}\u0000${botId}`;
         const at = now();
         const hit = cache.get(key);
-        if (hit !== undefined && at - hit.at < ttlMs) return hit.value;
+        // 还在飞（未落定）的一律复用、不看 TTL：
+        // 一次慢查（>TTL，比如 store-worker 被排队拖到几秒）如果按 TTL 判过期，
+        // 并发调用者会各起一份新查询 —— 越慢重复越多（雪崩），也把日志刷成一片。
+        if (hit !== undefined && (!hit.settled || at - hit.at < ttlMs)) return hit.value;
+        const started = performance.now();
         const value = lookup(chatId, botId);
+        const entry = { at, value, settled: false };
+        void value.then(
+            () => {
+                entry.settled = true;
+                options.onLookupMs?.(performance.now() - started);
+            },
+            () => {
+                entry.settled = true;
+                options.onLookupMs?.(performance.now() - started);
+            },
+        );
         if (cache.size >= MAX_ENTRIES) cache.clear();
-        cache.set(key, { at, value });
+        cache.set(key, entry);
         return value;
     };
 }

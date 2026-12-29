@@ -78,15 +78,25 @@ export async function workerActivityByWork(
         deps.pendingAsksByChat(),
         deps.unreadByChat(),
     ]);
-    const out: Record<string, WorkerActivity> = {};
-    for (const [workId, lease] of latest) {
-        out[workId] = {
-            running: await deps.isRunning(lease.sessionId, lease.workerBotId),
-            queued: queued[lease.sessionId] ?? 0,
-            pendingAsks: (pendingAsks[lease.sessionId] ?? []).length,
-            unread: unread[lease.sessionId] ?? 0,
-            broken: needsAttentionOutcome(await deps.outcomeOf(lease.sessionId, lease.workerBotId)),
-        };
-    }
-    return out;
+    // 逐个 Work **并发**取 running / outcome：串行 await 时 200 个 Work 就是 200 轮
+    // 主进程↔store-worker 往返（每轮 ~0.7ms 起，排队时更长），并发把总时长从「和」变成「最大值」。
+    const entries = await Promise.all(
+        [...latest].map(async ([workId, lease]): Promise<[string, WorkerActivity]> => {
+            const [running, outcome] = await Promise.all([
+                deps.isRunning(lease.sessionId, lease.workerBotId),
+                deps.outcomeOf(lease.sessionId, lease.workerBotId),
+            ]);
+            return [
+                workId,
+                {
+                    running,
+                    queued: queued[lease.sessionId] ?? 0,
+                    pendingAsks: (pendingAsks[lease.sessionId] ?? []).length,
+                    unread: unread[lease.sessionId] ?? 0,
+                    broken: needsAttentionOutcome(outcome),
+                },
+            ];
+        }),
+    );
+    return Object.fromEntries(entries);
 }

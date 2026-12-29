@@ -613,6 +613,16 @@ export const workItemsApi = RpcSchema.group({
     children: {
         list: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
+         * 一次取多个 Work 的账本（批量版 `list`）：项目页左栏要一次列全项目的 Work，
+         * 逐 Work 各发一条 RPC 在 135 个 Work 的项目上就是 135 条（#263）。
+         */
+        boards: RpcSchema.unary({
+            input: {
+                ids: z.array(Id).min(1).max(500).describe('多个任务房间 id'),
+            },
+            output: Any,
+        }),
+        /**
          * 一条WorkItem的全貌：WorkItem本身 + 它的步骤 + 挂在它上面的决策与其它日志。
          *
          * 为什么单开一个方法而不是 list 一次给全：步骤与决策只在**点开某条WorkItem**时要，
@@ -740,9 +750,19 @@ export const workerLeasesApi = RpcSchema.group({
         list: RpcSchema.unary({
             input: {
                 workId: Id.optional().describe('只看这个 Work 的租约'),
+                workIds: z
+                    .array(Id)
+                    .min(1)
+                    .max(500)
+                    .optional()
+                    .describe('只看这几个 Work 的租约（批量；蜂窝只算未归档 Work 的活动）'),
                 workerBotId: Id.optional().describe('只看这个 worker bot 的租约'),
                 parentBotId: Id.optional().describe('只看这个派活者的租约'),
                 status: z.enum(['active', 'released', 'expired', 'revoked']).optional(),
+                activity: z
+                    .boolean()
+                    .optional()
+                    .describe('false = 不算 activity 投影（只要租约行；省掉全局聚合与逐 Work 查结局）'),
             },
             // { leases, activity }：activity 按 Work 投影最新 worker 会话的活动（u85，键 = workId）
             output: Any,
@@ -1353,6 +1373,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 账本 ——
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'workItems.list': '任务账本树（哪些做完、哪些现在能做）',
+    'workItems.boards': '一次取多个 Work 的账本（批量版 workItems.list：项目页一次列全项目的 Work）',
     // —— worker 租约（批 11 / u42）——
     'workerLeases.acquire':
         'owner 派活：建 worker bot（origin=worker · parent_bot_id）+ Session + Work 级租约（u78：租约 = 整个 Work，无 workitem_id）；同一 Work 只一条 active 租约；fencing token 每 Work 单调 +1',

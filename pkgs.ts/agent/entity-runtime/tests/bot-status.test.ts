@@ -452,4 +452,47 @@ describe('createCachedTurnLookup —— 单个 (房间, bot) 的 TTL 缓存', as
         now += 5001;
         expect((await lookup('r1', 'bot:1'))?.turnId).toBe('t2');
     });
+
+    it('还在飞（未落定）的查询不看 TTL：超过 TTL 也复用同一份 promise（不雪崩）', async () => {
+        let resolve!: (item: Item | undefined) => void;
+        const pending = new Promise<Item | undefined>((r) => {
+            resolve = r;
+        });
+        let calls = 0;
+        const source = {
+            lastItemOfBot: () => {
+                calls += 1;
+                return pending;
+            },
+            lastFactOfOwner: () => undefined,
+        };
+        let now = 1_000_000;
+        const lookup = createCachedTurnLookup(source, 5000, () => now);
+        const first = lookup('r1', 'bot:1');
+        now += 10_000; // 已经超过 TTL，但上一次还没回来（store-worker 排队时就是这样）
+        const second = lookup('r1', 'bot:1');
+        expect(second).toBe(first);
+        expect(calls).toBe(1);
+        resolve(chat('bot:1'));
+        await expect(first).resolves.toMatchObject({ botId: 'bot:1' });
+    });
+
+    it('onLookupMs 只报真查库那一次；命中缓存 / 搭 pending promise 的等待者不报', async () => {
+        const store = openTestStore(':memory:');
+        store.appendItem('r1', chat('bot:1'));
+        const reported: number[] = [];
+        let now = 1_000_000;
+        const lookup = createCachedTurnLookup(store, 5000, () => now, {
+            onLookupMs: (ms) => {
+                reported.push(ms);
+            },
+        });
+        await lookup('r1', 'bot:1');
+        await lookup('r1', 'bot:1'); // TTL 内命中：不再计时
+        expect(reported).toHaveLength(1);
+        expect(reported[0]).toBeGreaterThanOrEqual(0);
+        now += 5001;
+        await lookup('r1', 'bot:1'); // 过期重查：再报一次
+        expect(reported).toHaveLength(2);
+    });
 });

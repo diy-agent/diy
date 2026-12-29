@@ -792,8 +792,11 @@ export class RpcChatClient implements ChatClient {
     readonly workerLeases = {
         list: (input: {
             workId?: string;
+            workIds?: string[];
             workitemId?: string;
             status?: string;
+            /** false = 只要租约行，不算 activity 投影（省掉全局聚合与逐 Work 查结局） */
+            activity?: boolean;
         } = {}): Promise<{ leases: Array<Record<string, unknown>> }> =>
             this.call('workerLeases.list', input) as Promise<{ leases: Array<Record<string, unknown>> }>,
     };
@@ -804,6 +807,9 @@ export class RpcChatClient implements ChatClient {
      */
     readonly workItems = {
         list: (id: string): Promise<WorkItemBoardView> => this.call('workItems.list', { id }),
+        /** 一次取多个 Work 的账本（批量版 `list`；key = 任务房间 id） */
+        boards: (ids: string[]): Promise<{ boards: Record<string, WorkItemBoardView> }> =>
+            this.call('workItems.boards', { ids }) as Promise<{ boards: Record<string, WorkItemBoardView> }>,
         /** 一条WorkItem的全貌：WorkItem + 决策 + 过程记录 */
         get: (id: string, workItemId: string): Promise<WorkItemDetailView> =>
             this.call('workItems.get', { id, workItemId }),

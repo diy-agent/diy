@@ -387,6 +387,16 @@ function ProjectsBlock({ context }: { context: NavContext }) {
     const [leases, setLeases] = React.useState<LeaseLite[]>([]);
     const [activity, setActivity] = React.useState<Record<string, WorkerActivity>>({});
     const aliveRef = React.useRef(true);
+    // 蜂窝只画未归档 Work（`cellsOf` 滤掉 closed）——活动也只算这些：
+    // 以前不带过滤拉全量，200 多个历史 Work 每个都要查一轮上一轮结局（#263）。
+    const openWorkKey = React.useMemo(
+        () =>
+            works
+                .filter((work) => work.status !== 'closed')
+                .map((work) => work.id)
+                .join(','),
+        [works],
+    );
     const load = React.useCallback((): void => {
         const api = (
             diy as unknown as {
@@ -399,8 +409,9 @@ function ProjectsBlock({ context }: { context: NavContext }) {
             }
         ).workerLeases;
         if (api === undefined) return;
+        const workIds = openWorkKey === '' ? [] : openWorkKey.split(',');
         void api
-            .list()
+            .list(workIds.length === 0 ? { activity: false } : { workIds })
             .then((res) => {
                 if (!aliveRef.current) return;
                 setLeases(res.leases ?? []);
@@ -409,7 +420,7 @@ function ProjectsBlock({ context }: { context: NavContext }) {
             .catch(() => {
                 /* 拉不到就空：下一轮轮询 / 广播再试 */
             });
-    }, []);
+    }, [openWorkKey]);
     React.useEffect(() => {
         aliveRef.current = true;
         return () => {
