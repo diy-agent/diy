@@ -40,9 +40,13 @@ export interface FlowLoopDelegationSnapshot {
     updatedAt: number;
 }
 
-/** 在办委派：租约还活着（谁在做）或评审待父处理（review_state=pending） */
-const isOpenDelegation = (row: FlowLoopDelegationSnapshot): boolean =>
-    row.leaseStatus === 'active' || row.reviewState === 'pending';
+/**
+ * 在办委派：执行租约仍 active（worker 还在做 / 没收口）。
+ * 评审 pending 但租约已终态（expired / released / revoked）不算在办 —— 那只是父侧待看的
+ * 历史评审请求（评审操作本身不因租约过期被拒），不挡验收 / 归档。
+ */
+export const isOpenDelegation = (row: Pick<FlowLoopDelegationSnapshot, 'leaseStatus'>): boolean =>
+    row.leaseStatus === 'active';
 
 /** 异常委派：执行被 revoke，或租约过期但评审一直没发起（worker 死了没交付） */
 const isFailedDelegation = (row: FlowLoopDelegationSnapshot): boolean =>
@@ -205,7 +209,7 @@ export function acceptCasToken(snapshot: FlowLoopTaskSnapshot): string {
  *   · 必须有 WorkItem 且全部 closed；
  *   · flow 走完（无 flow 或 current=null，不在待评估）；
  *   · 模板未失效；
- *   · 没有还在办（creating / active）的委派。
+ *   · 没有在办（执行租约 active）的委派；评审 pending 但租约已终态不算在办。
  * 空数组 = 结构上可以归档（自动挡直接关；人参与挡等人验收）。
  */
 export function workCloseBlockers(input: {

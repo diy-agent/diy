@@ -54,5 +54,5 @@ work_delegation_events（审计历史：seq / event_id / delegation_id / parent_
 
 - **fencing vs 评审**：`worker_leases.write` 要求 active 租约 + 正确 token（执行写入）；委派评审操作（`delegation.report / approve / reject / reclaim`）只校验父子关系与是否已回收，**不看租约状态** —— 租约过期后已有交付仍可评审。
 - **收口**：`merged` / `reclaimed` / `settled` / `failed` / `stopped` 仍触发 `onConcluded`（组合根据此 release / revoke 租约）；`reclaimed` 后新的父决策按既有规则拒（`delegation/reclaimed`）。
-- **flow-loop**：委派快照改吃 `leaseStatus` + `reviewState`（在办 = 租约 active 或评审 pending；异常 = 租约 revoked，或 expired 且评审一直没发起）。
+- **flow-loop**：委派快照改吃 `leaseStatus` + `reviewState`（在办 = 租约 active；评审 pending 但租约已终态 expired/released/revoked 不算在办，不挡验收/归档 —— 2026-12-29 #264 修正：原先 pending 也挡会导致死 pending 永久挡住 Work 验收/归档；异常 = 租约 revoked，或 expired 且评审一直没发起）。
 - **接口**：`delegation.delegate` 返回 `delegation.reviewState`（不再有 `status` / `parentBatchId` / `childBatchId`）；`delegation.list` 可按 `reviewState` 筛；`vars.task` 的 `children` 摘要字段 `status → reviewState`，去 `parentBatch`。

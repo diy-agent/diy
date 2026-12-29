@@ -389,6 +389,82 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
+    it('在办委派判据：lease active 挡验收；pending 但租约已终态（released）不挡验收', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const seed = openStore(join(home, 'diy.db'));
+            try {
+                seed.saveWorkItem({ taskId: 'task:t-001', workitem: '待验收条目', status: 'done' });
+            } finally {
+                seed.db.close();
+            }
+            const delegated = await binding.invoke<
+                unknown,
+                {
+                    delegation: {
+                        id: string;
+                        leaseId: string;
+                        childTaskId: string | null;
+                        reviewState: string;
+                    };
+                    task: { id: string };
+                }
+            >('diy.delegation.delegate', {
+                input: {
+                    parentTaskId: 'task:t-001',
+                    requestId: 'accept-gate-1',
+                    title: '验收闸门的在办委派',
+                    prompt: '做这件事',
+                    autoStart: false,
+                },
+            });
+            // active 租约（还没请审）→ 挡验收
+            await expect(
+                binding.invoke('diy.tasks.accept', {
+                    input: { id: 'task:t-001', actor: { kind: 'human' } },
+                }),
+            ).rejects.toThrow(/在办委派/);
+
+            // 请审后 lease 仍 active、reviewState=pending → 仍挡
+            const childTaskId = delegated.delegation.childTaskId;
+            expect(childTaskId).toBeTruthy();
+            await binding.invoke('diy.delegation.report', {
+                input: { childTaskId, kind: 'review-request', artifactVersion: 1 },
+            });
+            const listActive = await binding.invoke<
+                unknown,
+                { delegations: Array<{ reviewState: string; leaseStatus: string | null }> }
+            >('diy.delegation.list', { input: { parentTaskId: 'task:t-001' } });
+            expect(listActive.delegations[0]).toMatchObject({ reviewState: 'pending', leaseStatus: 'active' });
+            await expect(
+                binding.invoke('diy.tasks.accept', {
+                    input: { id: 'task:t-001', actor: { kind: 'human' } },
+                }),
+            ).rejects.toThrow(/在办委派/);
+
+            // 租约 released（终态）但 reviewState 仍 pending → 不算在办，不挡验收
+            await binding.invoke('diy.workerLeases.release', {
+                input: { leaseId: delegated.delegation.leaseId },
+            });
+            const inspect = openStore(join(home, 'diy.db'));
+            try {
+                expect(inspect.listDelegations({ parentTaskId: 'task:t-001' })[0]).toMatchObject({
+                    reviewState: 'pending',
+                    leaseStatus: 'released',
+                });
+            } finally {
+                inspect.db.close();
+            }
+            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.tasks.accept', {
+                input: { id: 'task:t-001', actor: { kind: 'human' } },
+            });
+            expect(accepted).toMatchObject({ ok: true, status: 'closed' });
+        } finally {
+            transport.close();
+        }
+    });
+
     it('打回：done → open，原因写进 journal（append-only）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);

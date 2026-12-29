@@ -241,6 +241,7 @@ import { buildDelegationPrompt, createDelegationAdapter } from './delegation-ada
 import {
     createFlowLoopSupervisor,
     DEFAULT_FLOW_LOOP_SETTINGS,
+    isOpenDelegation,
     normalizeFlowLoopSettings,
     type FlowLoopSettings,
     type FlowLoopSupervisor,
@@ -4506,7 +4507,8 @@ export async function createDiyApp(opts: {
                 },
                 /**
                  * **Work 级验收**（2026-12-28 u74）：done WorkItem 全收成 closed + Work 归档（close）。
-                 * 前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派。
+                 * 前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（执行租约 active；
+                 * 评审 pending 但租约已终态不算在办 —— 判据与 flow-loop 的 isOpenDelegation 同一份）。
                  */
                 accept: async ({ input }) => {
                     await assertAcceptActor(input.id, input.actor);
@@ -4543,7 +4545,7 @@ export async function createDiyApp(opts: {
                         throw new Error(flowError, { cause: { code: 'work/flow-incomplete' } });
                     }
                     const activeDelegations = (await store.listDelegations({ parentTaskId: input.id })).filter(
-                        (row) => row.leaseStatus === 'active' || row.reviewState === 'pending',
+                        (row) => isOpenDelegation(row),
                     );
                     if (activeDelegations.length > 0) {
                         throw new Error(`还有 ${String(activeDelegations.length)} 个在办委派：不能验收 Work`, {
