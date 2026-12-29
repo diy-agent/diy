@@ -25,7 +25,7 @@ function setup() {
         closedAt: null,
         pinnedAt: null,
     });
-    seedBot(store, { id: 'owner-bot', type: 'task', domainId: 't1' });
+    seedBot(store, { id: 'owner-bot', type: 'project', domainId: 't1' });
     store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
     const workitem = store.saveWorkItem({ taskId: 't1', workitem: '这条交给 worker', status: 'open' });
     const workIdOf = (input: unknown): string => {

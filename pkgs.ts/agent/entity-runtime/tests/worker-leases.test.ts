@@ -27,7 +27,7 @@ function setup() {
         closedAt: null,
         pinnedAt: null,
     });
-    seedBot(store, { id: 'owner-bot', type: 'task', domainId: 't1' });
+    seedBot(store, { id: 'owner-bot', type: 'project', domainId: 't1' });
     store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
     const workitem = store.saveWorkItem({ taskId: 't1', workitem: '实现 worker 租约', status: 'open' });
     return { store, workitem };
@@ -47,11 +47,10 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
         expect('workitemId' in lease).toBe(false);
 
         const bot = store.db
-            .prepare('SELECT type, origin, parent_bot_id, domain_id FROM agent_bots WHERE id = ?')
+            .prepare('SELECT type, parent_bot_id, domain_id FROM agent_bots WHERE id = ?')
             .get(lease.workerBotId) as Record<string, unknown>;
         expect(bot).toEqual({
             type: 'worker',
-            origin: 'worker',
             parent_bot_id: 'owner-bot',
             domain_id: lease.sessionId,
         });
@@ -106,7 +105,7 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
             closedAt: null,
             pinnedAt: null,
         });
-        seedBot(store, { id: 'owner-bot-x', type: 'task', domainId: 't1-other' });
+        seedBot(store, { id: 'owner-bot-x', type: 'project', domainId: 't1-other' });
         store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot-x' WHERE id = 't1-other'").run();
         const otherLease = store.acquireWorkerLease({ workId: 't1-other' });
         expect(() =>
@@ -238,7 +237,7 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
             closedAt: null,
             pinnedAt: null,
         });
-        seedBot(store, { id: 'owner-bot-2', type: 'task', domainId: 't2' });
+        seedBot(store, { id: 'owner-bot-2', type: 'project', domainId: 't2' });
         store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot-2' WHERE id = 't2'").run();
         const b = store.acquireWorkerLease({ workId: 't2' });
         expect(b.fencingToken).toBe(1);
@@ -269,7 +268,7 @@ describe('租约变更回调（u84：宿主据此往项目房广播 lease.change
             closedAt: null,
             pinnedAt: null,
         });
-        seedBot(store, { id: 'owner-bot', type: 'task', domainId: 't1' });
+        seedBot(store, { id: 'owner-bot', type: 'project', domainId: 't1' });
         store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
         const workitem = store.saveWorkItem({ taskId: 't1', workitem: '子任务', status: 'open' });
 

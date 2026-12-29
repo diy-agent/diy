@@ -559,14 +559,13 @@ describe('委派走 worker 租约（tasks.spawn · PR-B 委派切流）', () => 
                 expect(lease).toMatchObject({ workId: 'task:t-001', sessionId, status: 'active' });
                 expect('workitemId' in (lease ?? {})).toBe(false);
                 workerBotId = lease?.workerBotId ?? '';
-                // worker bot：origin=worker · parent_bot_id = Work.owner_bot_id（批 11 / u43：dir bot）
+                // worker bot：type=worker · parent_bot_id = Work.owner_bot_id（批 11 / u43：dir bot）
                 const parentBotId = inspect.listBots().find((bot) => bot.domainId === 'proj:diy')?.id;
                 const botRow = inspect.db
-                    .prepare('SELECT type, origin, parent_bot_id, domain_id FROM agent_bots WHERE id = ?')
+                    .prepare('SELECT type, parent_bot_id, domain_id FROM agent_bots WHERE id = ?')
                     .get(workerBotId) as Record<string, unknown>;
                 expect(botRow).toEqual({
                     type: 'worker',
-                    origin: 'worker',
                     parent_bot_id: parentBotId,
                     domain_id: sessionId,
                 });

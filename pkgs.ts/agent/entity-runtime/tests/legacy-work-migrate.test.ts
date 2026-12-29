@@ -40,9 +40,16 @@ type Store = ReturnType<typeof openTestStore>;
 
 function seedLegacy(store: Store): void {
     const db = store.db;
+    /*
+     * 迁移 153 是历史迁移（跑在 156 删列之前）：测试时把 156 删掉的 origin / entity_kind 列加回来，
+     * 并临时忽略 type CHECK（老库还有 type='task' 的 bot，153 会把它们转成 worker）。
+     */
+    db.exec('ALTER TABLE agent_bots ADD COLUMN origin TEXT');
+    db.exec('ALTER TABLE agent_bots ADD COLUMN entity_kind TEXT');
+    db.exec('PRAGMA ignore_check_constraints = ON');
     // 目录 bot + 旧 task bot（type='task'，软删）+ 孤儿 task bot
     db.prepare(
-        "INSERT INTO agent_bots (id, type, domain_id, origin, entity_kind, entity_ref, instructions, color) VALUES ('dir-bot','project',?, 'entity','dir','/tmp/p','dir','#7cc4ff')",
+        "INSERT INTO agent_bots (id, type, domain_id, root_dir, origin, entity_kind, instructions, color) VALUES ('dir-bot','project',?, '/tmp/p', 'entity','dir','dir','#7cc4ff')",
     ).run(TEST_PROJECT_ID);
     const bot = db.prepare(
         "INSERT INTO agent_bots (id, type, domain_id, model_key, deleted_at, color, instructions, reasoning_effort, state) VALUES (?, 'task', ?, 'm', 12345, '#c084fc', 'task bot', 'low', 'active')",
@@ -137,6 +144,8 @@ function seedLegacy(store: Store): void {
         '{"text":"old"}',
         'old',
     );
+    // 迁移 153 会把 task bot 全部转成 worker（符合 CHECK）—— 恢复约束检查
+    db.exec('PRAGMA ignore_check_constraints = OFF');
 }
 
 function snapshot(store: Store): string {

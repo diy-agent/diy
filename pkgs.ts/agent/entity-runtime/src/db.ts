@@ -1299,6 +1299,9 @@ function sessionSnippetOf(text: string, q: string): string {
     return `${flat.slice(0, LIMIT)}…`;
 }
 
+/** agent_bots.type 的合法值域（与迁移 156 的 CHECK 同口径） */
+const BOT_TYPES: readonly string[] = ['project', 'worker', 'assistant', 'global'];
+
 /** 便利装配：`openDb`（唯一开库口：默认 busy_timeout/WAL + 慢查询埋点钩子）→ `createStore`。 */
 export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     const db = openDb(file, {
@@ -1563,26 +1566,26 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
     };
 
     // ── worker 租约（批 11 / u42；迁移 148）：建 worker bot / Session 的端口由本层实现 ──
-    // worker bot：type='worker'、origin='worker'、parent_bot_id=派活者；domain_id 指它自己的 Session
-    // （session_id = 新 chat id，1:1 该 WorkItem；worker 不建 task 账本 / 不进侧栏）。
+    // worker bot：type='worker'、parent_bot_id=派活者；domain_id 指它自己的 Session
+    // （session_id = 新 chat id；一次执行实例，与 work_worker_leases 1:1）。
     const createWorkerBotForLease = (input: { parentBotId: string }): { botId: string; sessionId: string } => {
         const sessionId = newEntityId(Date.now());
         const botId = newEntityId(Date.now());
         const traits = defaultBotTraitsOf('worker');
         db.prepare(
-            'INSERT INTO agent_bots (id, type, domain_id, color, instructions, origin, parent_bot_id) VALUES (?,?,?,?,?,?,?)',
-        ).run(botId, 'worker', sessionId, traits.color, traits.instructions, 'worker', input.parentBotId);
+            'INSERT INTO agent_bots (id, type, domain_id, color, instructions, parent_bot_id) VALUES (?,?,?,?,?,?)',
+        ).run(botId, 'worker', sessionId, traits.color, traits.instructions, input.parentBotId);
         return { botId, sessionId };
     };
     const workerLeaseStore = createWorkerLeaseStore(db, {
         createWorker: ({ parentBotId }) => createWorkerBotForLease({ parentBotId }),
-        // 「这个 bot 的 origin 是什么」：origin 列优先（146 回填了 entity bot）；否则退回 legacy type 列
-        botOriginOf: (botId) => {
+        // 这个 bot 的 type（agent_bots.type：project / worker / assistant / global）；undefined = 查无此 bot
+        botTypeOf: (botId) => {
             const row = db
-                .prepare('SELECT origin, type FROM agent_bots WHERE id = ? AND deleted_at IS NULL')
-                .get(botId) as { origin?: string | null; type?: string | null } | undefined;
+                .prepare('SELECT type FROM agent_bots WHERE id = ? AND deleted_at IS NULL')
+                .get(botId) as { type?: string | null } | undefined;
             if (row === undefined) return undefined;
-            return row.origin ?? row.type ?? null;
+            return row.type ?? null;
         },
         transaction,
         ...(options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange }),
@@ -2944,33 +2947,33 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
              * 新 bot 拿自己的 **UUIDv7**（与实体 id 同形，无前缀；用户 2026-12-16 定）；
              * 出厂值（颜色 / 人格）在建这一刻就写进本行 —— 没有模板可继承了。
              */
+            if (!BOT_TYPES.includes(domainType)) {
+                throw new Error(
+                    `不支持的 bot 类型：${domainType}（只允许 ${BOT_TYPES.join(' / ')}）`,
+                    { cause: { code: 'bot/invalid-type' } },
+                );
+            }
             const botId = newEntityId(Date.now());
             const traits = defaultBotTraitsOf(domainType);
-            const botColumns = new Set(
-                (db.prepare('PRAGMA table_info(agent_bots)').all() as Array<{ name: string }>).map((col) => col.name),
-            );
-            if (domainType === 'project' && botColumns.has('origin') && botColumns.has('entity_kind')) {
-                // project bot = dir bot（批 11 / u43：entity_kind='dir' 是 owner_bot_id 反查的判据，新项目也要有）
-                let ref: string | null = null;
-                try {
-                    ref =
-                        (
-                            db.prepare('SELECT dir FROM work_projects WHERE id = ?').get(domainId) as
-                                | { dir?: string | null }
-                                | undefined
-                        )?.dir ?? null;
-                } catch {
-                    ref = null;
+            if (domainType === 'project') {
+                /*
+                 * project bot 必须绑定目录（迁移 156）：root_dir 取所属项目的 dir（非空）。
+                 * 调用方（建项目 / 种子）必须先落 work_projects 行，再 ensureBot。
+                 */
+                const ref =
+                    (
+                        db.prepare('SELECT dir FROM work_projects WHERE id = ?').get(domainId) as
+                            | { dir?: string | null }
+                            | undefined
+                    )?.dir?.trim() ?? '';
+                if (ref === '') {
+                    throw new Error(`project bot 必须绑定目录：项目 ${domainId} 没有 dir`, {
+                        cause: { code: 'bot/project-root-dir-required' },
+                    });
                 }
-                if (botColumns.has('entity_ref')) {
-                    db.prepare(
-                        'INSERT INTO agent_bots (id, type, domain_id, color, instructions, origin, entity_kind, entity_ref) VALUES (?,?,?,?,?,?,?,?)',
-                    ).run(botId, domainType, domainId, traits.color, traits.instructions, 'entity', 'dir', ref);
-                } else {
-                    db.prepare(
-                        'INSERT INTO agent_bots (id, type, domain_id, color, instructions, origin, entity_kind) VALUES (?,?,?,?,?,?,?)',
-                    ).run(botId, domainType, domainId, traits.color, traits.instructions, 'entity', 'dir');
-                }
+                db.prepare(
+                    'INSERT INTO agent_bots (id, type, domain_id, color, instructions, root_dir) VALUES (?,?,?,?,?,?)',
+                ).run(botId, domainType, domainId, traits.color, traits.instructions, ref);
             } else {
                 db.prepare('INSERT INTO agent_bots (id, type, domain_id, color, instructions) VALUES (?,?,?,?,?)').run(
                     botId,
@@ -3722,7 +3725,35 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         saveChat(chat: Chat): void {
             if (chat.type === 'project') {
-                writeProject(chatToProject(chat));
+                const project = chatToProject(chat);
+                let dir = project.dir?.trim() ?? '';
+                const botRow = db
+                    .prepare("SELECT root_dir FROM agent_bots WHERE domain_id = ? AND type = 'project'")
+                    .get(project.id) as { root_dir?: string | null } | undefined;
+                if (botRow !== undefined && dir === '') {
+                    /*
+                     * project bot 必须绑定目录（迁移 156）：调用方没带 dir（部分更新 / 夹具）时沿用已有目录，
+                     * 不能把绑定抹掉；两者都空才是真的没目录 → 报错。
+                     */
+                    const existing = db.prepare('SELECT dir FROM work_projects WHERE id = ?').get(project.id) as
+                        | { dir?: string | null }
+                        | undefined;
+                    const fallback = (existing?.dir?.trim() ?? '') || (botRow.root_dir?.trim() ?? '');
+                    if (fallback === '') {
+                        throw new Error(`project bot 必须绑定目录：不能清空项目 ${project.id} 的 dir`, {
+                            cause: { code: 'bot/project-root-dir-required' },
+                        });
+                    }
+                    dir = fallback;
+                }
+                writeProject({ ...project, dir: dir === '' ? null : dir });
+                // 项目改目录 → 同步 project bot 的 root_dir（迁移 156 前 entity_ref 的同一份事实）
+                if (botRow !== undefined && (botRow.root_dir ?? null) !== dir) {
+                    db.prepare("UPDATE agent_bots SET root_dir = ? WHERE domain_id = ? AND type = 'project'").run(
+                        dir,
+                        project.id,
+                    );
+                }
                 return;
             }
             if (chat.type === 'task') {

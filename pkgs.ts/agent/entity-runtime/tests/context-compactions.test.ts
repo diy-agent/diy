@@ -48,7 +48,7 @@ const fullDetail = () => ({
 describe('agent_context_compactions（每次压缩一行结算）', () => {
     it('recordCompact 落库：字段齐全（position / budget / origin / reason / source / dropped / summary）', () => {
         const store = openTestStore(':memory:');
-        seedBot(store, { id: 'bot-c', type: 'task', domainId: 'task-c' });
+        seedBot(store, { id: 'bot-c', type: 'project', domainId: 'task-c' });
         const journal = store.sessionJournal('bot-c');
 
         journal.recordCompact(fullDetail());
@@ -82,7 +82,7 @@ describe('agent_context_compactions（每次压缩一行结算）', () => {
 
     it('缺省字段落 NULL（不写 0 / 空串）：没摘要、没用量、没给位置也能查回', () => {
         const store = openTestStore(':memory:');
-        seedBot(store, { id: 'bot-m', type: 'task', domainId: 'task-m' });
+        seedBot(store, { id: 'bot-m', type: 'project', domainId: 'task-m' });
         const journal = store.sessionJournal('bot-m');
 
         journal.recordCompact({
@@ -116,9 +116,9 @@ describe('agent_context_compactions（每次压缩一行结算）', () => {
     it('按 (chat, bot) 聚合：两次压缩累加、别的 bot / 别的房各归各', () => {
         const store = openTestStore(':memory:');
         // 一房一 bot（agent_bots 的 domain 唯一）：不同 bot 各占一个房
-        seedBot(store, { id: 'bot-a', type: 'task', domainId: 'task-x' });
-        seedBot(store, { id: 'bot-b', type: 'task', domainId: 'task-y' });
-        seedBot(store, { id: 'bot-z', type: 'task', domainId: 'task-z' });
+        seedBot(store, { id: 'bot-a', type: 'project', domainId: 'task-x' });
+        seedBot(store, { id: 'bot-b', type: 'project', domainId: 'task-y' });
+        seedBot(store, { id: 'bot-z', type: 'project', domainId: 'task-z' });
         const a = store.sessionJournal('bot-a');
         const b = store.sessionJournal('bot-b');
         const z = store.sessionJournal('bot-z');
@@ -172,7 +172,7 @@ describe('agent_context_compactions（每次压缩一行结算）', () => {
 
     it('压缩账不影响快照：turn / collapsed 只由 commit 推进', () => {
         const store = openTestStore(':memory:');
-        seedBot(store, { id: 'bot-s', type: 'task', domainId: 'task-s' });
+        seedBot(store, { id: 'bot-s', type: 'project', domainId: 'task-s' });
         const journal = store.sessionJournal('bot-s');
         journal.commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
         journal.recordCompact(fullDetail());
@@ -303,7 +303,7 @@ describe('cost-by-context（请求按压缩切段聚合）', () => {
 
     it('aggregateRequestsByContext 读库：table 版日志落两次压缩 + 请求，按段读回', () => {
         const store = openTestStore(':memory:');
-        seedBot(store, { id: 'bot-c', type: 'task', domainId: 'task-c' });
+        seedBot(store, { id: 'bot-c', type: 'project', domainId: 'task-c' });
         const journal = store.sessionJournal('bot-c');
         const at = (ms: number) => new Date(ms).toISOString();
         journal.recordCompact({
@@ -480,8 +480,8 @@ describe('连续压缩保护（loop-guard）', () => {
 
     it('表版日志连续两次压缩（10 分钟内）→ 走 app logger 告警（[compact-loop] + 字段）；隔得久不告警', () => {
         const store = openTestStore(':memory:');
-        seedBot(store, { id: 'bot-loop', type: 'task', domainId: 'task-loop' });
-        seedBot(store, { id: 'bot-far', type: 'task', domainId: 'task-far' });
+        seedBot(store, { id: 'bot-loop', type: 'project', domainId: 'task-loop' });
+        seedBot(store, { id: 'bot-far', type: 'project', domainId: 'task-far' });
         captured.length = 0;
         const journal = store.sessionJournal('bot-loop');
         journal.recordCompact({ ...fullDetail(), contextId: 'ctx-1', at: '2026-12-22T10:00:00.000Z' });
@@ -511,7 +511,7 @@ describe('连续压缩保护（loop-guard）', () => {
 describe('压缩后召回指标（readCompactionRecallMetrics）', () => {
     it('压缩后 N 轮内 out 消息调了 history.timeline / messages 才算召回；note 指令不算', () => {
         const store = openTestStore(':memory:');
-        seedBot(store, { id: 'bot-r', type: 'task', domainId: 'task-r' });
+        seedBot(store, { id: 'bot-r', type: 'project', domainId: 'task-r' });
         const journal = store.sessionJournal('bot-r');
         const t0 = Date.parse('2026-12-22T10:00:00.000Z');
         const at = (ms: number) => new Date(ms).toISOString();

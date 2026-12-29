@@ -226,6 +226,51 @@ async function main(): Promise<void> {
         }
     });
     for (const line of accountCoverage) console.log(`  账号身份覆盖       ${line}`);
+
+    // 迁移 156（Work #256 u3）：project bot 绑目录 / worker bot ↔ lease 1:1
+    const botRows156 = (() => {
+        try {
+            const total = rowsOf(store.db, 'agent_bots');
+            const proj = Number(
+                (store.db.prepare("SELECT COUNT(*) AS n FROM agent_bots WHERE type = 'project'").get() as { n: number }).n,
+            );
+            const projNoRoot = Number(
+                (
+                    store.db
+                        .prepare(
+                            "SELECT COUNT(*) AS n FROM agent_bots WHERE type = 'project' AND (root_dir IS NULL OR trim(root_dir) = '')",
+                        )
+                        .get() as { n: number }
+                ).n,
+            );
+            const worker = Number(
+                (store.db.prepare("SELECT COUNT(*) AS n FROM agent_bots WHERE type = 'worker'").get() as { n: number }).n,
+            );
+            const leaseRows = rowsOf(store.db, 'work_worker_leases');
+            const leaseBadWorker = Number(
+                (
+                    store.db
+                        .prepare(
+                            "SELECT COUNT(*) AS n FROM work_worker_leases l LEFT JOIN agent_bots b ON b.id = l.worker_bot_id WHERE b.id IS NULL OR b.type <> 'worker'",
+                        )
+                        .get() as { n: number }
+                ).n,
+            );
+            const workerNoLease = Number(
+                (
+                    store.db
+                        .prepare(
+                            "SELECT COUNT(*) AS n FROM agent_bots b WHERE b.type = 'worker' AND NOT EXISTS (SELECT 1 FROM work_worker_leases l WHERE l.worker_bot_id = b.id)",
+                        )
+                        .get() as { n: number }
+                ).n,
+            );
+            return `agent_bots ${String(total)}（project ${String(proj)} · worker ${String(worker)}）；project 无 root_dir ${String(projNoRoot)}；worker↔lease 1:1：${String(leaseRows)} 条租约 · 租约指错 bot ${String(leaseBadWorker)} · worker 无租约 ${String(workerNoLease)}`;
+        } catch {
+            return '无新列（agent_bots 未到 156）';
+        }
+    })();
+    console.log(`  bot 目录 / 租约 1:1 ${botRows156}`);
     console.log(`  无归属任务         ${String(orphan.n)}`);
     console.log(`  非两态状态         ${String(oddStatus.n)}`);
     console.log(`  收容项目里的任务   ${String(rehoused.length)}${rehoused.length === 0 ? '' : '：' + rehoused.map((task) => `#${String(task.number)} ${task.title}`).join('、')}`);

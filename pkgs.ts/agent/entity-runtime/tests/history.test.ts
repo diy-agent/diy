@@ -428,7 +428,7 @@ describe('history.messages：把发给 LLM 的消息历史按可读文本拉回�
         const store = openTestStore(':memory:');
         const chatId = 'task-m1';
         const botId = 'bot-m1';
-        seedBot(store, { id: botId, type: 'task', domainId: chatId });
+        seedBot(store, { id: botId, type: 'project', domainId: chatId });
         const insert = store.db.prepare(
             'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta) VALUES (?,?,?,?,?,?)',
         );
@@ -497,7 +497,7 @@ describe('history.messages：把发给 LLM 的消息历史按可读文本拉回�
         const store = openTestStore(':memory:');
         const chatId = 'task-m2';
         const botId = 'bot-m2';
-        seedBot(store, { id: botId, type: 'task', domainId: chatId });
+        seedBot(store, { id: botId, type: 'project', domainId: chatId });
         const insert = store.db.prepare(
             'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta) VALUES (?,?,?,?,?,?)',
         );
@@ -544,7 +544,7 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-s1';
         const botId = 'bot-s1';
-        seedBot(store, { id: botId, type: 'task', domainId: chatId });
+        seedBot(store, { id: botId, type: 'project', domainId: chatId });
         const insert = store.db.prepare(
             'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta, search_text) VALUES (?,?,?,?,?,?,?)',
         );
@@ -604,7 +604,7 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-r1';
         const botId = 'bot-r1';
-        seedBot(store, { id: botId, type: 'task', domainId: chatId });
+        seedBot(store, { id: botId, type: 'project', domainId: chatId });
         store.db
             .prepare(
                 'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta) VALUES (?,?,?,?,?,?)',

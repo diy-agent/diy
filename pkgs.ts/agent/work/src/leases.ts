@@ -6,7 +6,7 @@
 // 一个 Work 同时只有一张 active 租约，worker 覆盖该 Work 的全部 WorkItem。
 //
 // 分工（依赖倒置，同 store.ts 的 #73 做法）：
-//   · 本文件只认 db + 两个宿主端口（createWorker / botOriginOf），不 import entity-runtime；
+//   · 本文件只认 db + 两个宿主端口（createWorker / botTypeOf），不 import entity-runtime；
 //   · 建 worker bot / Session（agent_bots 行）由宿主（entity-runtime/db.ts）注入；
 //   · 取号走 `work_counters`（scope = `lease:<workId>`，单调不回收；按 Work 递增）。
 //
@@ -27,7 +27,7 @@ export interface WorkerLeaseRecord {
     workId: string;
     /** 派活者（= Work 的 owner bot；建 worker 的 bot） */
     parentBotId: string;
-    /** worker bot（agent_bots.id，origin='worker'） */
+    /** worker bot（agent_bots.id，type='worker'） */
     workerBotId: string;
     /** worker 的 Session（1:1 这条租约；chat id） */
     sessionId: string;
@@ -65,16 +65,16 @@ export interface WorkerLeaseListFilter {
 }
 
 export interface WorkerLeaseStoreOptions {
-    /** 建 worker bot + Session；返回两者的 id（宿主实现：agent_bots 行 origin=worker / parent_bot_id） */
+    /** 建 worker bot + Session；返回两者的 id（宿主实现：agent_bots 行 type=worker / parent_bot_id） */
     createWorker: (input: { workId: string; parentBotId: string }) => {
         botId: string;
         sessionId: string;
     };
     /**
-     * bot 的 origin：'worker' / 'entity' / 'task' / …；`undefined` = 查无此 bot。
+     * bot 的 type（agent_bots.type：project / worker / assistant / global）；`undefined` = 查无此 bot。
      * acquire 的单级校验（worker 不能再派 worker）与 heartbeat/release/revoke 的权限判断都走它。
      */
-    botOriginOf: (botId: string) => string | null | undefined;
+    botTypeOf: (botId: string) => string | null | undefined;
     now?: () => number;
     ttlMs?: number;
     newLeaseId?: () => string;
@@ -177,11 +177,11 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
                     `Work ${input.workId} 没有 owner bot（先设 work_tasks.owner_bot_id，或显式给 parentBotId）`,
                 );
             }
-            const parentOrigin = options.botOriginOf(parentBotId);
-            if (parentOrigin === undefined) {
+            const parentType = options.botTypeOf(parentBotId);
+            if (parentType === undefined) {
                 throw leaseError('worker-lease/parent-not-found', `派活者 bot 不存在：${parentBotId}`);
             }
-            if (parentOrigin === 'worker') {
+            if (parentType === 'worker') {
                 throw leaseError('worker-lease/nested', `worker 不能再派 worker（先单级）：${parentBotId}`);
             }
 
@@ -255,7 +255,7 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
         action: 'heartbeat' | 'release' | 'write',
     ): void => {
         if (callerBotId === undefined) return;
-        if (options.botOriginOf(callerBotId) !== 'worker') return;
+        if (options.botTypeOf(callerBotId) !== 'worker') return;
         if (lease.workerBotId !== callerBotId) {
             throw leaseError(
                 'worker-lease/not-holder',
@@ -293,7 +293,7 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
             const now = time();
             expireStale();
             const lease = requireLease(input.leaseId);
-            if (input.callerBotId !== undefined && options.botOriginOf(input.callerBotId) === 'worker') {
+            if (input.callerBotId !== undefined && options.botTypeOf(input.callerBotId) === 'worker') {
                 throw leaseError('worker-lease/forbidden', `worker 不能 revoke 租约：${input.callerBotId}`);
             }
             if (lease.status !== 'active') {

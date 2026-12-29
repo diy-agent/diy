@@ -1618,7 +1618,7 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
 
 /**
  * 派活建子（批 11 / u42 PR-B：委派切流）：**acquire worker 租约** ——
- * 建 worker bot（origin=worker · parent_bot_id）+ Session（1:1 父 WorkItem），
+ * 建 worker bot（type=worker · parent_bot_id）+ Session（1:1 租约/会话），
  * 不建子 task 账本 / 不建子批。
  *
  * 旧的「建子 task」机制退出新派（153 已把旧子 Work / task session 迁到新结构）。
@@ -2332,15 +2332,14 @@ function domainRowOf(chat: Chat): Omit<Chat, 'data'> & Record<string, unknown> {
 }
 
 /**
- * 项目的 dir bot（批 11 / u43）：`entity_kind='dir'` 且 `domain_id = projectId` 的活 bot。
+ * 项目的 dir bot（批 11 / u43）：`type = 'project'` 且 `domain_id = projectId` 的活 bot。
  * Work.owner_bot_id 与 dir bot 房（= project 房，id 就是 projectId）都由它回答。
  */
 async function dirBotOfProject(projectId: string): Promise<{ id: string } | undefined> {
     const rows = (await store.db
         .prepare(
-            'SELECT id FROM agent_bots WHERE domain_id = ? AND deleted_at IS NULL ' +
-                "AND (entity_kind = 'dir' OR type = 'project') " +
-                "ORDER BY CASE WHEN entity_kind = 'dir' THEN 0 ELSE 1 END, rowid ASC LIMIT 1",
+            "SELECT id FROM agent_bots WHERE domain_id = ? AND deleted_at IS NULL AND type = 'project' " +
+                'ORDER BY rowid ASC LIMIT 1',
         )
         .all(projectId)) as Array<Record<string, unknown>>;
     const id = rows[0]?.['id'];
@@ -4041,6 +4040,28 @@ export async function createDiyApp(opts: {
                 throw new Error('建任务需要有效的 projectId（任务必须有归属）');
             }
             const id = newEntityId(Date.now());
+            if (type === 'project') {
+                /*
+                 * project bot 必须绑定目录（迁移 156）：先落项目行（带 dir），ensureBot 才能从
+                 * work_projects.dir 拿到 root_dir。缺目录在这里就拦。
+                 */
+                const dir = typeof input.data?.['dir'] === 'string' ? input.data['dir'].trim() : '';
+                if (dir === '') {
+                    throw new Error('建项目必须绑定目录（dir 不能为空）', {
+                        cause: { code: 'agent/project-dir-required' },
+                    });
+                }
+                await store.saveProject({
+                    id,
+                    name,
+                    dir,
+                    workSpecId:
+                        typeof input.data?.['workSpecId'] === 'string' && input.data['workSpecId'] !== ''
+                            ? input.data['workSpecId']
+                            : null,
+                    createdAt: Date.now(),
+                });
+            }
             // 建房即建 bot（2026-12-09）：每个房间一个，颜色 / 人格取该类型的出厂值，
             // 不再有「先建角色模板、房间从模板派生成员」那一步
             const botId = await store.ensureBot(type, id);
@@ -4752,9 +4773,15 @@ export async function createDiyApp(opts: {
                         throw new Error(`工作规范不存在：${workSpecId}`, { cause: { code: 'agent/spec-not-found' } });
                     }
                     const existing = await store.listProjects();
-                    // 2026-12-28 u70：同目录不能建两个 dir bot（规范化后比较，~ 展开 + resolve）
+                    // project bot 必须绑定目录（迁移 156）：dir 必填
                     const rawDir = input.dir?.trim() ?? '';
-                    if (rawDir !== '') {
+                    if (rawDir === '') {
+                        throw new Error('建项目必须绑定目录（dir 不能为空）', {
+                            cause: { code: 'agent/project-dir-required' },
+                        });
+                    }
+                    // 2026-12-28 u70：同目录不能建两个 dir bot（规范化后比较，~ 展开 + resolve）
+                    {
                         const norm = resolve(expandHome(rawDir));
                         const dup = existing.find((project) => {
                             const dir = project.dir?.trim() ?? '';
@@ -4778,7 +4805,7 @@ export async function createDiyApp(opts: {
                         name,
                         data: {
                             workSpecId,
-                            ...(rawDir === '' ? {} : { dir: rawDir }),
+                            dir: rawDir,
                         },
                     });
                 },
@@ -4814,6 +4841,16 @@ export async function createDiyApp(opts: {
                     // workSpecId 只认顶层字段（走冲突校验）；data.workSpecId 不能绕过（批 24 review）
                     const restData = { ...input.data };
                     delete restData['workSpecId'];
+                    // project bot 必须绑定目录（迁移 156）：不能把 dir 清空 / 写空串
+                    if ('dir' in restData) {
+                        const dir = typeof restData['dir'] === 'string' ? restData['dir'].trim() : '';
+                        if (dir === '') {
+                            throw new Error('项目必须保留目录（不能清空 dir）', {
+                                cause: { code: 'agent/project-dir-required' },
+                            });
+                        }
+                        restData['dir'] = dir;
+                    }
                     return updateDomainBot({
                         id: input.id,
                         ...(input.name === undefined ? {} : { name: input.name }),

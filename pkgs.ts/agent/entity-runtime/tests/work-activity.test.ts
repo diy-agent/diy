@@ -53,7 +53,7 @@ describe('lastActivityAtByWork（Work 最后活动时间）', () => {
         store.moveTaskFlow('w-act', 'advance', { by: 'bot' }, { catalog: defaultFlowCatalog() });
         expect(store.workActivityAt('w-act')).toBeGreaterThanOrEqual(afterArtifact);
         // 租约：建租约后 updated_at 进活动时间
-        seedBot(store, { id: 'owner-act', type: 'task', domainId: 'w-act' });
+        seedBot(store, { id: 'owner-act', type: 'project', domainId: 'w-act' });
         store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-act' WHERE id = 'w-act'").run();
         const lease = store.acquireWorkerLease({ workId: 'w-act', parentBotId: 'owner-act' });
         const withLease = store.workActivityAt('w-act') ?? 0;

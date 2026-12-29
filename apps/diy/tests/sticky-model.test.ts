@@ -76,10 +76,10 @@ beforeEach(async () => {
     previousModelConfig = process.env['DIY_MODEL_CONFIG'];
     process.env['DIY_MODEL_CONFIG'] = join(home, 'model.yaml');
 
-    // 先造一个「升级前的老库」：一个项目 + bot，模型列为空
+    // 先造一个「升级前的老库」：一个项目 + bot，模型列为空（project bot 必须绑目录，迁移 156）
     const seed = openStore(join(home, 'diy.db'));
+    seed.saveChat({ id: OLD_PROJECT, type: 'project', data: { name: '老项目', dir: '/tmp/old-sticky' }, botId: '' });
     oldBotId = seed.ensureBot('project', OLD_PROJECT);
-    seed.saveChat({ id: OLD_PROJECT, type: 'project', data: { name: '老项目' }, botId: oldBotId });
     seed.db.close();
 
     app = await createDiyApp({
@@ -128,7 +128,10 @@ describe('会话模型粘性', () => {
         expect(await modelOfBot(oldBotId)).toBe('main@acme/fast');
 
         // 新会话 = 此刻的缺省
-        const created = await call<{ id: string; botId: string }>('projects.create', { name: '新项目' });
+        const created = await call<{ id: string; botId: string }>('projects.create', {
+            name: '新项目',
+            dir: '/tmp/sticky-new',
+        });
         expect(await modelOfBot(created.botId)).toBe('spare@acme/slow');
     });
 
@@ -151,7 +154,10 @@ describe('会话模型粘性', () => {
         await call('chat.setModel', { botId: oldBotId, modelKey: 'spare@acme/slow' });
         expect(await modelOfBot(oldBotId)).toBe('spare@acme/slow');
         // 别处不受影响
-        const created = await call<{ id: string; botId: string }>('projects.create', { name: '另一项目' });
+        const created = await call<{ id: string; botId: string }>('projects.create', {
+            name: '另一项目',
+            dir: '/tmp/sticky-other',
+        });
         expect(await modelOfBot(created.botId)).toBe('main@acme/fast');
     });
 });
