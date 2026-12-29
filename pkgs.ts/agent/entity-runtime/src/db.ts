@@ -411,25 +411,32 @@ export type CoreStore = Pick<
     | 'workerLeaseBySession'
 >;
 
-// ── 委派记录 + 回执（批 25 / P0-2；迁移 145 建表）──────────────────
-export type DelegationStatus = 'creating' | 'active' | 'settled' | 'failed' | 'stopped';
+// ── 委派记录 + 回执（批 25 / P0-2；迁移 145 建表；迁移 154 收为 C1 薄叠加）────────────
+//
+// C1（2026-12-29 u1）：`work_delegations` 挂在 `work_worker_leases` 上（Lease 1:N Delegation；
+// 唯一键 `(lease_id, request_id)`）；评审态 `review_state` 不再与 lease 状态互抄。
+// 父 Work / 子 session / 租约状态不落 work_delegations 列 —— 一律按 lease_id JOIN 投影出来。
+export type DelegationReviewState = 'not_requested' | 'pending' | 'approved' | 'rejected' | 'merged' | 'abandoned';
+
+export type DelegationLeaseStatus = 'active' | 'released' | 'expired' | 'revoked';
 
 export interface DelegationRecord {
     id: string;
+    /** 执行租约 id（`work_worker_leases.id`；NOT NULL） */
+    leaseId: string;
+    /** 只读投影：lease.work_id（父 Work） */
     parentTaskId: string;
-    parentBatchId: string | null;
-    parentWorkItemId: string | null;
+    /** 只读投影：lease.session_id（worker session） */
     childTaskId: string | null;
-    childBatchId: string | null;
+    /** 只读投影：lease.status（执行事实） */
+    leaseStatus: DelegationLeaseStatus | null;
+    parentWorkItemId: string | null;
     requestId: string;
     revision: number;
     attempt: number;
-    status: DelegationStatus;
-    summary: string | null;
+    reviewState: DelegationReviewState;
     createdAt: number;
     updatedAt: number;
-    /** 执行租约 id（`work_worker_leases.id`；PR-B）；null = 旧 child task 委派（历史行只读保留） */
-    leaseId: string | null;
 }
 
 export interface DelegationEventRecord {
@@ -447,26 +454,13 @@ export interface DelegationEventRecord {
 
 export interface DelegationInsertInput {
     id: string;
-    parentTaskId: string;
-    parentBatchId?: string | null;
+    /** 执行租约 id（必填；父 Work / 子 session 从租约投影） */
+    leaseId: string;
     parentWorkItemId?: string | null;
-    childTaskId?: string | null;
-    childBatchId?: string | null;
     requestId: string;
+    /** 默认 = 该租约的 fencing token（执行尝试号） */
     attempt?: number;
     createdAt?: number;
-    leaseId?: string | null;
-}
-
-export interface DelegationPatchInput {
-    childTaskId?: string | null;
-    childBatchId?: string | null;
-    status?: DelegationStatus;
-    summary?: string | null;
-    attemptDelta?: number;
-    updatedAt?: number;
-    /** 挂到执行租约（PR-B） */
-    leaseId?: string | null;
 }
 
 export interface DelegationEventInput {
@@ -479,12 +473,17 @@ export interface DelegationEventInput {
     attempt: number;
     at: number;
     data?: Record<string, unknown> | null;
+    /** 本次事件要同事务落到的下一个评审态（created=false 时不改） */
+    reviewState?: DelegationReviewState;
 }
 
 export interface DelegationFilter {
+    /** 按 lease.work_id 筛（父 Work） */
     parentTaskId?: string;
+    /** 按 lease.session_id 筛（子 session） */
     childTaskId?: string;
-    status?: DelegationStatus;
+    leaseId?: string;
+    reviewState?: DelegationReviewState;
 }
 
 export interface DelegationEventFilter {
@@ -494,28 +493,36 @@ export interface DelegationEventFilter {
     limit?: number;
 }
 
+/** work_delegations 行 + 按 lease JOIN 出来的投影列（lease_work_id / lease_session_id / lease_status） */
 function delegationRowOf(row: Record<string, unknown>): DelegationRecord {
-    const text = (key: string): string | null => (row[key] === null || row[key] === undefined ? null : String(row[key]));
+    const text = (key: string): string | null =>
+        row[key] === null || row[key] === undefined ? null : String(row[key]);
+    const leaseStatus = text('lease_status');
     return {
         id: String(row['id']),
-        parentTaskId: String(row['parent_task_id']),
-        parentBatchId: text('parent_batch_id'),
+        leaseId: String(row['lease_id']),
+        parentTaskId: String(row['lease_work_id'] ?? ''),
+        childTaskId: text('lease_session_id'),
+        leaseStatus:
+            leaseStatus === 'active' ||
+            leaseStatus === 'released' ||
+            leaseStatus === 'expired' ||
+            leaseStatus === 'revoked'
+                ? leaseStatus
+                : null,
         parentWorkItemId: text('parent_workitem_id'),
-        childTaskId: text('child_task_id'),
-        childBatchId: text('child_batch_id'),
         requestId: String(row['request_id']),
         revision: Number(row['revision']),
         attempt: Number(row['attempt']),
-        status: String(row['status']) as DelegationStatus,
-        summary: text('summary'),
+        reviewState: String(row['review_state']) as DelegationReviewState,
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
-        leaseId: text('lease_id'),
     };
 }
 
 function delegationEventRowOf(row: Record<string, unknown>): DelegationEventRecord {
-    const text = (key: string): string | null => (row[key] === null || row[key] === undefined ? null : String(row[key]));
+    const text = (key: string): string | null =>
+        row[key] === null || row[key] === undefined ? null : String(row[key]);
     let data: Record<string, unknown> | null = null;
     if (typeof row['data'] === 'string' && row['data'] !== '') {
         try {
@@ -531,7 +538,10 @@ function delegationEventRowOf(row: Record<string, unknown>): DelegationEventReco
         parentTaskId: String(row['parent_task_id']),
         kind: String(row['kind']),
         replyTo: text('reply_to'),
-        artifactVersion: row['artifact_version'] === null || row['artifact_version'] === undefined ? null : Number(row['artifact_version']),
+        artifactVersion:
+            row['artifact_version'] === null || row['artifact_version'] === undefined
+                ? null
+                : Number(row['artifact_version']),
         attempt: Number(row['attempt']),
         at: Number(row['at']),
         data,
@@ -689,16 +699,15 @@ export interface Store {
     /** 出边 + 入边（入边 = 「谁指向我」，不需要调用方写反向） */
     linksOf(id: string): LinkSets;
 
-    // ── 委派记录 + 回执（批 25 / P0-2）──────────────────────────
-    /** 插入一行；唯一键 `(parent_task_id, request_id)` 冲突时返回已存在那行（created=false） */
+    // ── 委派记录 + 回执（批 25 / P0-2；154 收为 C1 薄叠加）────────────
+    /** 插入一行；唯一键 `(lease_id, request_id)` 冲突时返回已存在那行（created=false） */
     insertDelegation(input: DelegationInsertInput): { row: DelegationRecord; created: boolean };
     delegationOf(id: string): DelegationRecord | undefined;
+    /** 按 (父 Work, requestId) 查最新一条（经 lease 关联） */
     delegationByRequest(parentTaskId: string, requestId: string): DelegationRecord | undefined;
     /** 按 created_at 正序 */
     listDelegations(filter?: DelegationFilter): DelegationRecord[];
-    /** CAS 更新（revision+1）；对不上返回 undefined */
-    updateDelegation(id: string, patch: DelegationPatchInput, expectedRevision?: number): DelegationRecord | undefined;
-    /** 追加回执（event_id 唯一：已存在返回已存在那行，created=false） */
+    /** 追加回执（event_id 唯一：已存在返回已存在那行，created=false）；带 reviewState 时同事务改评审态 */
     appendDelegationEvent(input: DelegationEventInput): { row: DelegationEventRecord; created: boolean };
     /** 按 seq 正序 */
     listDelegationEvents(filter?: DelegationEventFilter): DelegationEventRecord[];
@@ -1309,14 +1318,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         db,
         options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange },
     );
-    const {
-        readWorkItem,
-        writeWorkItem,
-        dropWorkItem,
-        acceptWorkItem,
-        rejectWorkItem,
-        acceptDoneWorkItems,
-    } = workItemStore;
+    const { readWorkItem, writeWorkItem, dropWorkItem, acceptWorkItem, rejectWorkItem, acceptDoneWorkItems } =
+        workItemStore;
     /**
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
      * `db.prepare` 每次都会重新编译 SQL，而这两条在 `chat.list` 里每次上百次 —— 留个句柄复用。
@@ -2832,10 +2835,12 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
     // 磁盘卫生：一次性清掉存量 `task.md` 导出物（2026-12-21 用户裁：值全在库里，文件没用）。
     if (dataRoot !== undefined) mirror(() => sweepTaskDocs(dataRoot));
 
+    /** 委派行 + lease 投影列（父 Work / 子 session / 租约状态全按 lease_id JOIN 出来，不在 work_delegations 落列） */
+    const DELEGATION_SELECT =
+        'SELECT d.*, l.work_id AS lease_work_id, l.session_id AS lease_session_id, l.status AS lease_status ' +
+        'FROM work_delegations d JOIN work_worker_leases l ON l.id = d.lease_id';
     const delegationOfDb = (id: string): DelegationRecord | undefined => {
-        const row = db.prepare('SELECT * FROM work_delegations WHERE id = ?').get(id) as
-            | Record<string, unknown>
-            | undefined;
+        const row = db.prepare(`${DELEGATION_SELECT} WHERE d.id = ?`).get(id) as Record<string, unknown> | undefined;
         return row === undefined ? undefined : delegationRowOf(row);
     };
 
@@ -2863,7 +2868,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             }
         };
         scan(`SELECT id, updated_at AS at FROM work_tasks WHERE id IN (${marks})`);
-        scan(`SELECT task_id AS id, MAX(updated_at) AS at FROM work_items WHERE task_id IN (${marks}) GROUP BY task_id`);
+        scan(
+            `SELECT task_id AS id, MAX(updated_at) AS at FROM work_items WHERE task_id IN (${marks}) GROUP BY task_id`,
+        );
         scan(
             `SELECT ${journalBotColumn()} AS id, MAX(at) AS at FROM work_journal WHERE ${journalBotColumn()} IN (${marks}) GROUP BY ${journalBotColumn()}`,
         );
@@ -2912,9 +2919,11 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 let ref: string | null = null;
                 try {
                     ref =
-                        (db.prepare('SELECT dir FROM work_projects WHERE id = ?').get(domainId) as
-                            | { dir?: string | null }
-                            | undefined)?.dir ?? null;
+                        (
+                            db.prepare('SELECT dir FROM work_projects WHERE id = ?').get(domainId) as
+                                | { dir?: string | null }
+                                | undefined
+                        )?.dir ?? null;
                 } catch {
                     ref = null;
                 }
@@ -3050,8 +3059,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             input: { kind: JournalKind; text: string; at?: number; workitemId?: string },
         ): JournalEntry {
             const at = input.at ?? Date.now();
-            const workitemId =
-                input.workitemId === undefined || input.workitemId === '' ? undefined : input.workitemId;
+            const workitemId = input.workitemId === undefined || input.workitemId === '' ? undefined : input.workitemId;
             /*
              * 直接写 `journal` 表（2026-12-12，u252）。以前这一步是 `insertEvent({event:'journal'})`，
              * 而读端要的只是「这个房记过哪几条」—— 让内容走一遍事件流的形状（JSON data +
@@ -3334,6 +3342,17 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 db.prepare('DELETE FROM agent_session_messages WHERE bot_id = ?').run(leaseRow.worker_bot_id);
                 db.prepare('DELETE FROM agent_session_state WHERE bot_id = ?').run(leaseRow.worker_bot_id);
             }
+            // 委派（C1 薄叠加）：挂在租约上 —— 租约删了委派行 / 事件一起清（否则孤儿，且 JOIN 查不到）
+            const delegationsOfWork = db
+                .prepare(
+                    'SELECT d.id FROM work_delegations d JOIN work_worker_leases l ON l.id = d.lease_id ' +
+                        'WHERE l.work_id = ?',
+                )
+                .all(chatId) as Array<{ id: string }>;
+            for (const delegationRow of delegationsOfWork) {
+                db.prepare('DELETE FROM work_delegation_events WHERE delegation_id = ?').run(delegationRow.id);
+                db.prepare('DELETE FROM work_delegations WHERE id = ?').run(delegationRow.id);
+            }
             db.prepare('DELETE FROM work_worker_leases WHERE work_id = ?').run(chatId);
             db.prepare('DELETE FROM work_counters WHERE scope LIKE ?').run(`lease:${chatId}:%`);
             // 对话框草稿（synthetic scope，见 docs/drafts-design.md）挂在房间后面：
@@ -3397,47 +3416,46 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         insertDelegation(input: DelegationInsertInput): { row: DelegationRecord; created: boolean } {
             const at = input.createdAt ?? Date.now();
-            const result = db
-                .prepare(
-                    'INSERT OR IGNORE INTO work_delegations ' +
-                        '(id, parent_task_id, parent_batch_id, parent_workitem_id, child_task_id, child_batch_id, ' +
-                        'request_id, revision, attempt, status, summary, created_at, updated_at, lease_id) ' +
-                        "VALUES (?,?,?,?,?,?,?,1,?,'creating',NULL,?,?,?)",
-                )
-                .run(
-                    input.id,
-                    input.parentTaskId,
-                    input.parentBatchId ?? null,
-                    input.parentWorkItemId ?? null,
-                    input.childTaskId ?? null,
-                    input.childBatchId ?? null,
-                    input.requestId,
-                    input.attempt ?? 1,
-                    at,
-                    at,
-                    input.leaseId ?? null,
-                );
-            if (Number(result.changes) === 0) {
-                const existing =
-                    db
-                        .prepare('SELECT * FROM work_delegations WHERE parent_task_id = ? AND request_id = ?')
-                        .get(input.parentTaskId, input.requestId) as Record<string, unknown> | undefined;
-                if (existing === undefined) throw new Error(`委派记录已存在但查不到：${input.id}`);
-                return { row: delegationRowOf(existing), created: false };
-            }
-            const inserted = delegationOfDb(input.id);
-            if (inserted === undefined) throw new Error(`委派记录刚写入却查不到：${input.id}`);
-            return { row: inserted, created: true };
+            return transaction(() => {
+                const lease = db
+                    .prepare('SELECT id, fencing_token FROM work_worker_leases WHERE id = ?')
+                    .get(input.leaseId) as { id: string; fencing_token: number } | undefined;
+                if (lease === undefined) {
+                    throw new Error(`委派挂的租约不存在：${input.leaseId}`, {
+                        cause: { code: 'delegation/lease-not-found' },
+                    });
+                }
+                // 幂等键 (lease_id, request_id)；attempt 缺省 = 该 Work 租约的 fencing token（执行尝试号）
+                const attempt = input.attempt ?? Number(lease.fencing_token);
+                const result = db
+                    .prepare(
+                        'INSERT OR IGNORE INTO work_delegations ' +
+                            '(id, lease_id, parent_workitem_id, request_id, revision, attempt, review_state, created_at, updated_at) ' +
+                            "VALUES (?,?,?,?,1,?,'not_requested',?,?)",
+                    )
+                    .run(input.id, input.leaseId, input.parentWorkItemId ?? null, input.requestId, attempt, at, at);
+                if (Number(result.changes) === 0) {
+                    const existing = db
+                        .prepare('SELECT id FROM work_delegations WHERE lease_id = ? AND request_id = ?')
+                        .get(input.leaseId, input.requestId) as { id: string } | undefined;
+                    if (existing === undefined) throw new Error(`委派记录已存在但查不到：${input.id}`);
+                    const row = delegationOfDb(existing.id);
+                    if (row === undefined) throw new Error(`委派记录已存在但查不到：${existing.id}`);
+                    return { row, created: false };
+                }
+                const inserted = delegationOfDb(input.id);
+                if (inserted === undefined) throw new Error(`委派记录刚写入却查不到：${input.id}`);
+                return { row: inserted, created: true };
+            });
         },
         delegationOf(id: string): DelegationRecord | undefined {
-            const row = db.prepare('SELECT * FROM work_delegations WHERE id = ?').get(id) as
-                | Record<string, unknown>
-                | undefined;
-            return row === undefined ? undefined : delegationRowOf(row);
+            return delegationOfDb(id);
         },
         delegationByRequest(parentTaskId: string, requestId: string): DelegationRecord | undefined {
             const row = db
-                .prepare('SELECT * FROM work_delegations WHERE parent_task_id = ? AND request_id = ?')
+                .prepare(
+                    `${DELEGATION_SELECT} WHERE l.work_id = ? AND d.request_id = ? ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`,
+                )
                 .get(parentTaskId, requestId) as Record<string, unknown> | undefined;
             return row === undefined ? undefined : delegationRowOf(row);
         },
@@ -3445,93 +3463,67 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             const where: string[] = [];
             const args: Array<string> = [];
             if (filter?.parentTaskId !== undefined) {
-                where.push('parent_task_id = ?');
+                where.push('l.work_id = ?');
                 args.push(filter.parentTaskId);
             }
             if (filter?.childTaskId !== undefined) {
-                where.push('child_task_id = ?');
+                where.push('l.session_id = ?');
                 args.push(filter.childTaskId);
             }
-            if (filter?.status !== undefined) {
-                where.push('status = ?');
-                args.push(filter.status);
+            if (filter?.leaseId !== undefined) {
+                where.push('d.lease_id = ?');
+                args.push(filter.leaseId);
+            }
+            if (filter?.reviewState !== undefined) {
+                where.push('d.review_state = ?');
+                args.push(filter.reviewState);
             }
             const sql =
-                'SELECT * FROM work_delegations' +
+                DELEGATION_SELECT +
                 (where.length === 0 ? '' : ` WHERE ${where.join(' AND ')}`) +
-                ' ORDER BY created_at ASC, rowid ASC';
+                ' ORDER BY d.created_at ASC, d.rowid ASC';
             const rows = db.prepare(sql).all(...args) as Record<string, unknown>[];
             return rows.map(delegationRowOf);
         },
-        updateDelegation(
-            id: string,
-            patch: DelegationPatchInput,
-            expectedRevision?: number,
-        ): DelegationRecord | undefined {
-            const current = delegationOfDb(id);
-            if (current === undefined) return undefined;
-            if (expectedRevision !== undefined && current.revision !== expectedRevision) return undefined;
-            const next = {
-                childTaskId: patch.childTaskId === undefined ? current.childTaskId : patch.childTaskId,
-                childBatchId: patch.childBatchId === undefined ? current.childBatchId : patch.childBatchId,
-                status: patch.status ?? current.status,
-                summary: patch.summary === undefined ? current.summary : patch.summary,
-                attempt: current.attempt + (patch.attemptDelta ?? 0),
-                leaseId: patch.leaseId === undefined ? current.leaseId : patch.leaseId,
-                revision: current.revision + 1,
-                updatedAt: patch.updatedAt ?? Date.now(),
-            };
-            const result = db
-                .prepare(
-                    'UPDATE work_delegations SET child_task_id = ?, child_batch_id = ?, status = ?, summary = ?, ' +
-                        'attempt = ?, revision = ?, updated_at = ?, lease_id = ? WHERE id = ? AND revision = ?',
-                )
-                .run(
-                    next.childTaskId,
-                    next.childBatchId,
-                    next.status,
-                    next.summary,
-                    next.attempt,
-                    next.revision,
-                    next.updatedAt,
-                    next.leaseId,
-                    id,
-                    current.revision,
-                );
-            if (Number(result.changes) === 0) return undefined;
-            return delegationOfDb(id);
-        },
         appendDelegationEvent(input: DelegationEventInput): { row: DelegationEventRecord; created: boolean } {
             const data = input.data === undefined || input.data === null ? null : JSON.stringify(input.data);
-            const result = db
-                .prepare(
-                    'INSERT OR IGNORE INTO work_delegation_events ' +
-                        '(event_id, delegation_id, parent_task_id, kind, reply_to, artifact_version, attempt, at, data) ' +
-                        'VALUES (?,?,?,?,?,?,?,?,?)',
-                )
-                .run(
-                    input.eventId,
-                    input.delegationId,
-                    input.parentTaskId,
-                    input.kind,
-                    input.replyTo ?? null,
-                    input.artifactVersion ?? null,
-                    input.attempt,
-                    input.at,
-                    data,
-                );
-            if (Number(result.changes) === 0) {
-                const existing = db
+            return transaction(() => {
+                const result = db
+                    .prepare(
+                        'INSERT OR IGNORE INTO work_delegation_events ' +
+                            '(event_id, delegation_id, parent_task_id, kind, reply_to, artifact_version, attempt, at, data) ' +
+                            'VALUES (?,?,?,?,?,?,?,?,?)',
+                    )
+                    .run(
+                        input.eventId,
+                        input.delegationId,
+                        input.parentTaskId,
+                        input.kind,
+                        input.replyTo ?? null,
+                        input.artifactVersion ?? null,
+                        input.attempt,
+                        input.at,
+                        data,
+                    );
+                if (Number(result.changes) === 0) {
+                    const existing = db
+                        .prepare('SELECT * FROM work_delegation_events WHERE event_id = ?')
+                        .get(input.eventId) as Record<string, unknown> | undefined;
+                    if (existing === undefined) throw new Error(`回执已存在但查不到：${input.eventId}`);
+                    return { row: delegationEventRowOf(existing), created: false };
+                }
+                // 评审态与事件同事务落库（events 是审计历史，review_state 是当前投影）
+                if (input.reviewState !== undefined) {
+                    db.prepare(
+                        'UPDATE work_delegations SET review_state = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
+                    ).run(input.reviewState, input.at, input.delegationId);
+                }
+                const inserted = db
                     .prepare('SELECT * FROM work_delegation_events WHERE event_id = ?')
                     .get(input.eventId) as Record<string, unknown> | undefined;
-                if (existing === undefined) throw new Error(`回执已存在但查不到：${input.eventId}`);
-                return { row: delegationEventRowOf(existing), created: false };
-            }
-            const inserted = db
-                .prepare('SELECT * FROM work_delegation_events WHERE event_id = ?')
-                .get(input.eventId) as Record<string, unknown> | undefined;
-            if (inserted === undefined) throw new Error(`回执刚写入却查不到：${input.eventId}`);
-            return { row: delegationEventRowOf(inserted), created: true };
+                if (inserted === undefined) throw new Error(`回执刚写入却查不到：${input.eventId}`);
+                return { row: delegationEventRowOf(inserted), created: true };
+            });
         },
         listDelegationEvents(filter?: DelegationEventFilter): DelegationEventRecord[] {
             const where: string[] = [];

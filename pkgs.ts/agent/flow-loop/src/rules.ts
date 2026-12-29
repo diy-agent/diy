@@ -29,14 +29,24 @@ export interface FlowLoopWorkItemSnapshot {
     updatedAt: number;
 }
 
-/** 这个任务作为父的委派（子任务）—— 只取判定要用的列 */
+/** 这个任务作为父的委派（挂在 worker 租约上的评审叠加）—— 只取判定要用的列 */
 export interface FlowLoopDelegationSnapshot {
     id: string;
     childTaskId: string | null;
-    /** creating / active / settled / failed / stopped（委派记录的状态） */
-    status: string;
+    /** 执行租约状态（work_worker_leases.status：执行事实） */
+    leaseStatus: 'active' | 'released' | 'expired' | 'revoked' | null;
+    /** 评审态（not_requested / pending / approved / rejected / merged / abandoned） */
+    reviewState: string;
     updatedAt: number;
 }
+
+/** 在办委派：租约还活着（谁在做）或评审待父处理（review_state=pending） */
+const isOpenDelegation = (row: FlowLoopDelegationSnapshot): boolean =>
+    row.leaseStatus === 'active' || row.reviewState === 'pending';
+
+/** 异常委派：执行被 revoke，或租约过期但评审一直没发起（worker 死了没交付） */
+const isFailedDelegation = (row: FlowLoopDelegationSnapshot): boolean =>
+    row.leaseStatus === 'revoked' || (row.leaseStatus === 'expired' && row.reviewState === 'not_requested');
 
 export interface FlowLoopActivitySnapshot {
     /** 最近一条时间线条目的时刻（房间活动） */
@@ -213,15 +223,15 @@ export function workCloseBlockers(input: {
         if (notClosed.length > 0) {
             const open = notClosed.filter((item) => item.status === 'open').length;
             const done = notClosed.filter((item) => item.status === 'done').length;
-            blockers.push(`还有 ${String(notClosed.length)} 条 WorkItem 未 closed（open ${String(open)} / done ${String(done)}）`);
+            blockers.push(
+                `还有 ${String(notClosed.length)} 条 WorkItem 未 closed（open ${String(open)} / done ${String(done)}）`,
+            );
         }
     }
     if (templateMissing === true) blockers.push('工作流模板失效（任务绑定的流不在目录里）');
     const flowError = view.flow === null ? undefined : flowGateError(view);
     if (flowError !== undefined) blockers.push(flowError);
-    const active = snapshot.delegations.filter(
-        (row) => row.status === 'creating' || row.status === 'active',
-    ).length;
+    const active = snapshot.delegations.filter(isOpenDelegation).length;
     if (active > 0) blockers.push(`还有 ${String(active)} 个在办委派`);
     return blockers;
 }
@@ -292,13 +302,11 @@ function classifyBlockedBy(
     if (approvalMode === 'human' && open === 0 && !view.done) {
         return { kind: 'awaiting-human', reason: '人参与挡：流程推进（advance / assess）等人' };
     }
-    const failed = snapshot.delegations.filter((row) => row.status === 'failed' || row.status === 'stopped').length;
+    const failed = snapshot.delegations.filter(isFailedDelegation).length;
     if (failed > 0) {
         return { kind: 'abnormal', reason: `有 ${String(failed)} 条委派子任务失败 / 停止` };
     }
-    const openChildren = snapshot.delegations.filter(
-        (row) => row.status === 'creating' || row.status === 'active',
-    ).length;
+    const openChildren = snapshot.delegations.filter(isOpenDelegation).length;
     if (openChildren > 0) {
         return { kind: 'awaiting-child', reason: `等 ${String(openChildren)} 个在办子任务` };
     }

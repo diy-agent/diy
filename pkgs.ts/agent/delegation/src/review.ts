@@ -5,16 +5,10 @@
 //   · `revision` = 委派记录并发版本（store 里的 CAS 字段），`artifactVersion` = 实际复核的产物版本 ——
 //     两者不是一回事，本文件只用 artifactVersion；
 //   · 文案只陈述事实（复核结果 / 指令），**不替人做验收决定**（父复核 / 父回收 ≠ 人工验收）。
-import type { DelegationEventRow, DelegationRow } from './store.js';
+import type { DelegationEventRow, DelegationReviewState, DelegationRow } from './store.js';
 
 /** 子 → 父回执种类（父 inbox 读得到） */
-export type DelegationReceiptKind =
-    | 'review-request'
-    | 'blocked'
-    | 'settled'
-    | 'failed'
-    | 'stopped'
-    | 'merged';
+export type DelegationReceiptKind = 'review-request' | 'blocked' | 'settled' | 'failed' | 'stopped' | 'merged';
 
 /** 子侧主动回报允许的种类（settled / failed / stopped 由生命周期派生，不许子自报） */
 export type DelegationReportKind = 'review-request' | 'blocked' | 'merged';
@@ -59,6 +53,66 @@ export function shortHash(text: string): string {
         hash = Math.imul(hash, 0x01000193) >>> 0;
     }
     return hash.toString(36);
+}
+
+/** 评审态终态：merged（已合入）/ abandoned（评审没收口就结束）—— 后续迟到事件不再改评审态 */
+const TERMINAL_REVIEW_STATES: ReadonlySet<DelegationReviewState> = new Set(['merged', 'abandoned']);
+
+/**
+ * 评审态转移（纯函数）：给当前评审态 + 新写的事件种类，算出下一个评审态。
+ *
+ *   · review-request → pending（子交可审版本）
+ *   · review-approved → approved（父复核通过）
+ *   · reject → rejected（父打回；子返工后重新请审会再回 pending）
+ *   · merged → merged（子回报按授权合入；终态）
+ *   · reclaimed → 还没结论（not_requested / pending）就记 abandoned；已有 approved / rejected 等保留（回收只是收口）
+ *   · 其它（blocked / settled / failed / stopped / merge-authorized）不改评审态
+ *
+ * `sealed = true`（该委派当前 attempt 已有 reclaimed 事件）：回收后迟到的事件只落审计，不再改评审态。
+ */
+export function reviewStateTransition(input: {
+    current: DelegationReviewState;
+    kind: string;
+    sealed?: boolean;
+}): DelegationReviewState {
+    const { current, kind } = input;
+    if (TERMINAL_REVIEW_STATES.has(current)) return current;
+    if (input.sealed === true) return current;
+    switch (kind) {
+        case 'review-request':
+            return 'pending';
+        case 'review-approved':
+            return 'approved';
+        case 'reject':
+            return 'rejected';
+        case 'merged':
+            return 'merged';
+        case 'reclaimed':
+            return current === 'not_requested' || current === 'pending' ? 'abandoned' : current;
+        default:
+            return current;
+    }
+}
+
+/**
+ * 从事件投影当前 attempt 的评审态（纯函数；只给「有事件可推」的行用）。
+ *
+ * 规则与 reviewStateTransition 同源：按 seq 正序喂；merged / abandoned 终态短路；
+ * 遇到 reclaimed 后封口（之后的迟到事件不改评审态）。
+ */
+export function projectReviewState(events: readonly DelegationEventRow[], attempt: number): DelegationReviewState {
+    const relevant = events
+        .filter((event) => event.attempt === attempt)
+        .slice()
+        .sort((a, b) => a.seq - b.seq);
+    let state: DelegationReviewState = 'not_requested';
+    let sealed = false;
+    for (const event of relevant) {
+        state = reviewStateTransition({ current: state, kind: event.kind, sealed });
+        if (TERMINAL_REVIEW_STATES.has(state)) break;
+        if (event.kind === 'reclaimed') sealed = true;
+    }
+    return state;
 }
 
 /** 最新一条请审回执（按 seq 取最大；没有 = undefined） */

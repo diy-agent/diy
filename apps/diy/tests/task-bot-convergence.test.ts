@@ -109,9 +109,7 @@ describe('task bot 收敛（批 11 / u43）', () => {
 
             // 旧 task 房只读兼容已删：Work id 不是房间（chat.history 报 bot 不存在），
             // 旧 task 会话由 153 迁成 worker session（workerChatOf 投影，id = 原 task id）。
-            await expect(
-                binding.invoke('diy.chat.history', { input: { id: task.id } }),
-            ).rejects.toThrow(/bot 不存在/);
+            await expect(binding.invoke('diy.chat.history', { input: { id: task.id } })).rejects.toThrow(/bot 不存在/);
 
             // Work 级覆盖三列 2026-12-28 已删（不进 tasks 行）
             expect(task).not.toHaveProperty('instructions');
@@ -142,9 +140,11 @@ describe('task bot 收敛（批 11 / u43）', () => {
             const task = await binding.invoke<unknown, TaskRow>('diy.tasks.create', {
                 input: { projectId: project.id, title: '活动时间 Work' },
             });
-            const row0 = (await binding.invoke<unknown, { tasks: Array<Record<string, unknown>> }>('diy.tasks.list', {
-                input: { projectId: project.id },
-            })).tasks.find((row) => row['id'] === task.id);
+            const row0 = (
+                await binding.invoke<unknown, { tasks: Array<Record<string, unknown>> }>('diy.tasks.list', {
+                    input: { projectId: project.id },
+                })
+            ).tasks.find((row) => row['id'] === task.id);
             expect(row0).toBeDefined();
             expect(typeof row0?.['lastActivityAt']).toBe('number');
             // 新建 Work 后至少是创建 / 更新时刻
@@ -210,7 +210,7 @@ describe('task bot 收敛（批 11 / u43）', () => {
             }
             const delegated = await binding.invoke<
                 unknown,
-                { delegation: { leaseId?: string | null; childTaskId?: string | null; status: string } }
+                { delegation: { leaseId?: string | null; childTaskId?: string | null; reviewState: string } }
             >('diy.delegation.delegate', {
                 input: {
                     parentTaskId: task.id,
@@ -221,10 +221,10 @@ describe('task bot 收敛（批 11 / u43）', () => {
                 },
             });
             expect(delegated.delegation.leaseId).toBeTruthy();
-            const leases = await binding.invoke<
-                unknown,
-                { leases: Array<{ parentBotId: string; workId: string }> }
-            >('diy.workerLeases.list', { input: { workId: task.id } });
+            const leases = await binding.invoke<unknown, { leases: Array<{ parentBotId: string; workId: string }> }>(
+                'diy.workerLeases.list',
+                { input: { workId: task.id } },
+            );
             expect(leases.leases).toHaveLength(1);
             expect(leases.leases[0]?.parentBotId).toBe(task.ownerBotId);
             expect(leases.leases[0]?.workId).toBe(task.id);
@@ -233,35 +233,35 @@ describe('task bot 收敛（批 11 / u43）', () => {
         }
     });
 
-describe('u70：dir bot 新建防重（同目录拒绝 / 同名自动加序号）', () => {
-    it('同目录再建被拒；不同目录同名自动加序号', async () => {
-        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
-        const binding = new ChannelClientBinding(transport);
-        try {
-            const first = await binding.invoke<unknown, { id: string; name?: string }>('diy.projects.create', {
-                input: { name: 'foo', dir: '/tmp/diy-u70-test/a/foo' },
-            });
-            expect(first.id).toBeTruthy();
-            // 同目录（带尾部斜杠 / 未规范化写法）→ 拒
-            await expect(
-                binding.invoke('diy.projects.create', {
-                    input: { name: 'foo2', dir: '/tmp/diy-u70-test/a/foo/' },
-                }),
-            ).rejects.toThrow(/已经有.*dir bot/);
-            // 不同目录同名 → 名称自动加序号（不产生两个同名 bot）
-            const second = await binding.invoke<unknown, { id: string; name?: string }>('diy.projects.create', {
-                input: { name: 'foo', dir: '/tmp/diy-u70-test/b/foo' },
-            });
-            expect(second.id).not.toBe(first.id);
-            const list = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.chat.list', {
-                input: {},
-            });
-            const names = list.filter((row) => row['type'] === 'project').map((row) => String(row['name'] ?? ''));
-            expect(names).toContain('foo');
-            expect(names).toContain('foo 2');
-        } finally {
-            transport.close();
-        }
+    describe('u70：dir bot 新建防重（同目录拒绝 / 同名自动加序号）', () => {
+        it('同目录再建被拒；不同目录同名自动加序号', async () => {
+            const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+            const binding = new ChannelClientBinding(transport);
+            try {
+                const first = await binding.invoke<unknown, { id: string; name?: string }>('diy.projects.create', {
+                    input: { name: 'foo', dir: '/tmp/diy-u70-test/a/foo' },
+                });
+                expect(first.id).toBeTruthy();
+                // 同目录（带尾部斜杠 / 未规范化写法）→ 拒
+                await expect(
+                    binding.invoke('diy.projects.create', {
+                        input: { name: 'foo2', dir: '/tmp/diy-u70-test/a/foo/' },
+                    }),
+                ).rejects.toThrow(/已经有.*dir bot/);
+                // 不同目录同名 → 名称自动加序号（不产生两个同名 bot）
+                const second = await binding.invoke<unknown, { id: string; name?: string }>('diy.projects.create', {
+                    input: { name: 'foo', dir: '/tmp/diy-u70-test/b/foo' },
+                });
+                expect(second.id).not.toBe(first.id);
+                const list = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.chat.list', {
+                    input: {},
+                });
+                const names = list.filter((row) => row['type'] === 'project').map((row) => String(row['name'] ?? ''));
+                expect(names).toContain('foo');
+                expect(names).toContain('foo 2');
+            } finally {
+                transport.close();
+            }
+        });
     });
-});
 });

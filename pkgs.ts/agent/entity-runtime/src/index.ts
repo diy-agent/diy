@@ -3,12 +3,7 @@
 // 调用方一律直接从那个包 import（2026-12-15）。
 export { DEFAULT_SLOW_DB_MS, createSlowQueryObserver, type DbTracingOptions } from './db-tracing';
 // 异步门面（u11）：调用方 await；装配点按配置选 inline / isolated（sync 的 Store 仍留作实现 / 测试）
-export {
-    openAsyncStore,
-    type AsyncStore,
-    type AsyncSessionLog,
-    type OpenAsyncStoreOptions,
-} from './async-store';
+export { openAsyncStore, type AsyncStore, type AsyncSessionLog, type OpenAsyncStoreOptions } from './async-store';
 export {
     JOURNAL_KINDS,
     MIGRATION_STEPS,
@@ -24,26 +19,18 @@ export {
     type DelegationRecord,
     type DelegationEventRecord,
     type DelegationInsertInput,
-    type DelegationPatchInput,
     type DelegationEventInput,
     type DelegationFilter,
     type DelegationEventFilter,
-    type DelegationStatus,
+    type DelegationReviewState,
+    type DelegationLeaseStatus,
     type Store,
     type TaskInput,
     WORKITEM_STATUSES,
     type WorkItemRecord,
     type WorkItemStatus,
 } from './db';
-export {
-    LINK_KINDS,
-    isCoreType,
-    isEntityId,
-    isEntityType,
-    isPluginType,
-    newEntityId,
-    splitPluginType,
-} from './id';
+export { LINK_KINDS, isCoreType, isEntityId, isEntityType, isPluginType, newEntityId, splitPluginType } from './id';
 export {
     botLastTurnOf,
     createCachedTurnLookup,
@@ -124,11 +111,7 @@ export { verifyDatabase } from './verify-migrations';
 export { factsOf, replay, STOP_SCENARIOS, type StopReplay } from './stop-scenarios';
 export { dayOf, sweepTaskDocs, taskDirOf } from './task-dir';
 export { offloadExistingToolOutputs, toolOutputOffloadPlan, type OffloadStats } from './offload-existing';
-export {
-    usageSummary,
-    type UsageBucket,
-    type UsageGroup,
-} from './usage';
+export { usageSummary, type UsageBucket, type UsageGroup } from './usage';
 export {
     pruneExecutionContent,
     pruneExecutionContentChunked,
@@ -138,11 +121,7 @@ export {
     type ExecutionRetentionOptions,
     type ExecutionRetentionResult,
 } from './execution-retention';
-export {
-    readTurnRequests,
-    type TurnRequestRow,
-    type TurnRequestsQuery,
-} from './turn-requests';
+export { readTurnRequests, type TurnRequestRow, type TurnRequestsQuery } from './turn-requests';
 export {
     CONTEXT_COMPACTION_COLUMNS,
     aggregateContextCompactions,
@@ -229,13 +208,7 @@ export {
     type HistorySource,
     type ParsedRef,
 } from './history';
-export {
-    extractItemText,
-    extractSessionText,
-    sessionMessageRole,
-    toolOutputPreview,
-} from './history-text';
-
+export { extractItemText, extractSessionText, sessionMessageRole, toolOutputPreview } from './history-text';
 
 // 新建 bot 的出厂值（颜色 / 人格）：出生模板删掉之后，这些常量就是唯一来源
 export { defaultBotTraitsOf } from './bot-defaults';
