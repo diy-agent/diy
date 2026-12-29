@@ -6,7 +6,7 @@
 //   · 三动作按序：
 //       1) 停滞检测 + blockedBy（区分 等人 / 等子 / 异常 / 真正无进展）；
 //       2) 识别待评估、模板失效、遗留待验收 → 通知责任人（不自动选阶段）；
-//       3) 自动挡满足条件时触发「收掉 done 的 WorkItem」—— 独立开关；默认只读；重读账本 + 授权检查 + CAS + 幂等。
+//       3) 自动挡满足条件时触发「收掉 done 的 WorkItem」—— 独立开关；默认自动挡开启（bot 代驾：readonly=false, autoAccept=true）；重读账本 + 授权检查 + CAS + 幂等。
 //   · 规则吃纯快照（组合根注入读端口拼出来），不认识房间 / SQL / BotRuntime。
 //   · 批（work_batches）2026-12-28 已退役：快照只有 Work 级 flow 游标 + WorkItem 列表。
 
@@ -82,12 +82,12 @@ export interface FlowLoopContextSnapshot {
     approvalMode: ApprovalMode;
 }
 
-// ─── 配置（只读 / 自动挡开关；默认只读）───────────────────────────────
+// ─── 配置（只读 / 自动挡开关；默认自动挡开启）─────────────────────────
 
 export interface FlowLoopSettings {
-    /** 只读模式（默认 true）：只检测 + 记录，**不通知、不写账**。关掉才允许对外动作 */
+    /** 只读模式（默认 false）：设为 true 是主动关闭 —— 只检测 + 记录，**不通知、不写账** */
     readonly: boolean;
-    /** 自动挡独立开关（默认 false）：满足资格（auto 审批挡 + 有 done 待验收）时自动收掉 done WorkItem；仍需 readonly=false */
+    /** 自动挡独立开关（默认 true，bot 代驾）：满足资格（auto 审批挡 + 有 done 待验收）时自动收掉 done WorkItem；仍需 readonly=false */
     autoAccept: boolean;
     /** 通知责任人（默认 true；readonly=true 时不发） */
     notify: boolean;
@@ -100,8 +100,8 @@ export interface FlowLoopSettings {
 }
 
 export const DEFAULT_FLOW_LOOP_SETTINGS: Readonly<FlowLoopSettings> = Object.freeze({
-    readonly: true,
-    autoAccept: false,
+    readonly: false,
+    autoAccept: true,
     notify: true,
     staleAfterMs: 30 * 60 * 1000,
     scanIntervalMs: 60 * 1000,

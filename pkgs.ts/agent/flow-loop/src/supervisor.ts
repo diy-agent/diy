@@ -6,7 +6,7 @@
 //   · **不做** advance / skip / reject / assess（规则就不产出这些动作）。
 //   · 读账本走注入的 FlowLoopReaderPort；通知 / 授权 / 动作都是可选端口 —— 缺任何一个都不越权
 //     （宁可只读，不猜）。
-//   · 默认只读（settings.readonly=true）：只检测 + 记录在 status 里，不通知、不写账。
+//   · 默认自动挡开启（readonly=false, autoAccept=true，bot 代驾）；readonly=true 是主动关闭：只检测 + 记录在 status 里，不通知、不写账。
 
 import {
     evaluateTask,

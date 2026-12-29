@@ -518,10 +518,10 @@ let delegationContext: DelegationContext | undefined;
 let subagentRuntime: SubagentRuntime | undefined;
 /**
  * flow-loop（上层监督 / 恢复，批 25 / P0-3）：组合根装配的进程级一份（createDiyApp 每次重写）。
- * 默认只读（只检测记录、不通知不写账）；自动挡是独立开关。
+ * 默认自动挡开启（非只读 + 自动挡开，bot 代驾）；readonly=true 是主动关闭（只检测记录、不通知不写账）。
  */
 let flowLoopSupervisor: FlowLoopSupervisor | undefined;
-/** flow-loop 配置（默认只读 + 自动挡关；落 `<home>/flow/flow-loop.json`） */
+/** flow-loop 配置（默认自动挡开启：readonly=false + autoAccept=true；落 `<home>/flow/flow-loop.json`） */
 let flowLoopSettings: FlowLoopSettings = { ...DEFAULT_FLOW_LOOP_SETTINGS };
 /** flow-loop 通知的作者（进房间时间线，quiet 不叫醒） */
 const FLOW_LOOP_AUTHOR: Author = { id: 'flow-loop', name: 'flow-loop', color: '#a1a1aa', role: 'system' };
@@ -1680,7 +1680,7 @@ async function endWorkerLeaseOf(
  * 口径（批 25 / P0-3）：
  *   · 判定规则纯函数在 @diy-agent/flow-loop；读端口 / 动作端口由 ./flow-loop-adapter 接账本；
  *   · 通知走房间时间线（quiet 系统条目，只留痕不叫醒）；
- *   · 默认只读（只检测记录，不通知不写账）；自动挡是独立开关（且仍需非只读）；
+ *   · 默认自动挡开启（readonly=false + autoAccept=true）；readonly=true 是主动关闭（只检测记录，不通知不写账）；
  *   · 触发：事件（subagent 生命周期 / ledger.changed / loop-end）+ 定时扫描兜底（缺省 60s）。
  */
 function mountFlowLoopSupervisor(): void {
@@ -3359,7 +3359,7 @@ export async function createDiyApp(opts: {
     // 工作形式 + 工作流目录（全局配置 `<home>/flow/`）：读盘（旧 flows.json 首次读自动拆目录 + .bak）
     flowsConfig = (await readFlowCatalog(config.home)).catalog;
     flowSettings = await readFlowSettings(config.home);
-    // flow-loop 配置（默认只读 + 自动挡关）：形状 / 缺省归 @diy-agent/flow-loop 的归一函数
+    // flow-loop 配置（默认自动挡开启）：形状 / 缺省归 @diy-agent/flow-loop 的归一函数
     flowLoopSettings = normalizeFlowLoopSettings(await readFlowLoopConfig(config.home));
     // 通用 MCP 客户端（`<home>/mcp.json`）：没配置就不连任何东西；连接放后台（失败只 warn，不挡启动）
     void mcpHub?.close();
@@ -3805,7 +3805,7 @@ export async function createDiyApp(opts: {
         void open;
     }
 
-    // flow-loop（上层监督 / 恢复，批 25 / P0-3）装配：默认只读，见 mountFlowLoopSupervisor 头注
+    // flow-loop（上层监督 / 恢复，批 25 / P0-3）装配：默认自动挡开启，见 mountFlowLoopSupervisor 头注
     mountFlowLoopSupervisor();
 
     await bootStageAsync('bootstrap', bootstrapBots);
@@ -4734,7 +4734,7 @@ export async function createDiyApp(opts: {
                 },
             },
             /**
-             * flow-loop（批 25 / P0-3）：只读监督的状态 / 配置 / 手动扫描。
+             * flow-loop（批 25 / P0-3）：上层监督 / 自动挡的状态 / 配置 / 手动扫描。
              * 不提供 advance / skip / reject / assess —— 那些归执行者 / 人；这里只报告与授权内 accept。
              */
             flowLoop: {

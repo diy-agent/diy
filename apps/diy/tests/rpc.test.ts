@@ -1097,8 +1097,8 @@ describe('压缩面板 UI RPC（compact.ui.contextPanel，依赖倒置挂载）'
     });
 });
 
-describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手动扫描）', () => {
-    it('settings 默认只读 + 自动挡关；saveSettings 落盘 flow/flow-loop.json 并回读', async () => {
+describe('flow-loop（上层监督：默认自动挡（bot 代驾）/ 只读可关闭 / 手动扫描）', () => {
+    it('settings 默认自动挡（非只读 + 自动挡开）；saveSettings 落盘 flow/flow-loop.json 并回读', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
@@ -1112,8 +1112,8 @@ describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手�
             }
             const settings = await binding.invoke<unknown, LoopSettings>('diy.flowLoop.settings', { input: {} });
             expect(settings).toMatchObject({
-                readonly: true,
-                autoAccept: false,
+                readonly: false,
+                autoAccept: true,
                 notify: true,
                 staleAfterMs: 30 * 60 * 1000,
                 scanIntervalMs: 60 * 1000,
@@ -1124,21 +1124,21 @@ describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手�
             expect(saved).toMatchObject({
                 scanIntervalMs: 0,
                 staleAfterMs: 5 * 60_000,
-                readonly: true,
-                autoAccept: false,
+                readonly: false,
+                autoAccept: true,
             });
             const disk = JSON.parse(readFileSync(join(home, 'flow', 'flow-loop.json'), 'utf8')) as Record<
                 string,
                 unknown
             >;
             expect(disk['scanIntervalMs']).toBe(0);
-            expect(disk['readonly']).toBe(true);
+            expect(disk['readonly']).toBe(false);
         } finally {
             transport.close();
         }
     });
 
-    it('默认只读只记录不验收；打开自动挡（非只读）→ 重读 + 授权 + CAS 内自动收掉 done WorkItem', async () => {
+    it('只读模式只记录不验收；打开自动挡（非只读）→ 重读 + 授权 + CAS 内自动收掉 done WorkItem', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
@@ -1159,6 +1159,8 @@ describe('flow-loop（只读监督：默认只读 / 自动挡独立开关 / 手�
                 seed.db.close();
             }
 
+            // 主动关闭（readonly=true）：只记录 findings，不验收、不通知
+            await binding.invoke('diy.flowLoop.saveSettings', { input: { readonly: true, scanIntervalMs: 0 } });
             const first = await binding.invoke<unknown, ScanResult>('diy.flowLoop.scan', { input: {} });
             const hit = first.findings.find((item) => item.kind === 'awaiting-accept' && item.taskId === 'task:t-001');
             expect(hit?.eligibility?.eligible).toBe(true);

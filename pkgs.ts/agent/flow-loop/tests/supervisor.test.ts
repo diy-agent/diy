@@ -71,8 +71,8 @@ const t0 = 1_000_000_000;
 const staleReady = (): FlowLoopTaskSnapshot =>
     readySnapshot({ activity: { lastItemAt: t0 - 10_000, lastLedgerAt: t0 - 10_000 } });
 
-describe('flow-loop supervisor：只读默认 + 通知去重', () => {
-    it('默认只读：只记录 findings（status），不通知、不写账', async () => {
+describe('flow-loop supervisor：只读模式 + 通知去重', () => {
+    it('只读（settings.readonly=true）：只记录 findings（status），不通知、不写账', async () => {
         const h = makeHarness({ snapshots: new Map([['task:t-001', staleReady()]]) });
         const supervisor = createFlowLoopSupervisor({
             reader: h.reader,
