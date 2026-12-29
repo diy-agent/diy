@@ -8,8 +8,6 @@ import type { DelegationStorePort, MaybePromise } from './store.js';
 
 export interface DelegationPolicyDeps {
     store: DelegationStorePort;
-    /** 任务在委派树里的祖先深度（根 = 0；组合根按 work_links delegates 现算） */
-    depthOf?: (taskId: string) => MaybePromise<number>;
     /** 任务是否已关闭（关闭的任务不能接活 / 派活） */
     isClosed?: (taskId: string) => MaybePromise<boolean>;
     /** 最大树深（默认 1：父可派子，子不能再派孙） */
@@ -52,14 +50,12 @@ export function createDelegationPolicy(deps: DelegationPolicyDeps): SubagentPoli
             if (deps.isClosed !== undefined && (await deps.isClosed(parentId))) {
                 return { allow: false, reason: `父任务已关闭，不能再派活：${parentId}` };
             }
-            if (deps.depthOf !== undefined) {
-                const depth = (await deps.depthOf(parentId)) + 1;
-                if (depth > maxDepth) {
-                    return {
-                        allow: false,
-                        reason: `委派树深超过上限（maxDepth=${String(maxDepth)}）：父任务 ${parentId} 深度 ${String(depth - 1)}`,
-                    };
-                }
+            const depth = (await lineageOf(deps.store, parentId)).chain.length;
+            if (depth > maxDepth) {
+                return {
+                    allow: false,
+                    reason: `委派树深超过上限（maxDepth=${String(maxDepth)}）：父任务 ${parentId} 深度 ${String(depth - 1)}`,
+                };
             }
             const meta = request.meta;
             if (meta !== undefined && typeof meta['requestId'] !== 'string') {

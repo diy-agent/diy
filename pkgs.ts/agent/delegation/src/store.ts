@@ -27,8 +27,8 @@ export interface DelegationRow {
     createdAt: number;
     updatedAt: number;
     /**
-     * 执行租约 id（`work_worker_leases.id`；批 11 / u42 PR-B）：新委派挂 worker 租约；
-     * null/缺省 = 旧 child task 委派（历史 15 条只读保留）。可选：旧测试假对象不用凑齐它。
+     * 执行租约 id（`work_worker_leases.id`；批 11 / u42 PR-B）：委派挂 worker 租约；
+     * 仅创建中 / 建子失败可为 null（历史 legacy 行已由 153 补齐）。可选：测试假对象可省略。
      */
     leaseId?: string | null;
 }

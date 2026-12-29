@@ -1,7 +1,7 @@
 // subagent-adapter.ts —— 组合根适配：把 @diy-agent/subagent 的宿主端口接到 diy 的
-// 「任务 = 房间 = bot」实现上（建子任务 / 投消息 / 停子）。
+// 「任务 = 房间 = bot」实现上（建 worker 租约 / 投消息 / 停子）。
 //
-// 这里只做翻译（SubagentStartRequest → 建任务 + delegates 边），不含业务判断：
+// 这里只做翻译（SubagentStartRequest → 建 worker 会话），不含业务判断：
 // 策略（allowStart / allowSend）在 @diy-agent/delegation；房间与 BotRuntime 细节留在 app.ts
 // 注入的回调里（本文件不 import app.ts，避免互相纠缠）。
 //

@@ -171,7 +171,6 @@ function setup() {
     const notified: string[] = [];
     const notifiedChild: string[] = [];
     const concluded: Array<{ cause: string; childTaskId: string | null }> = [];
-    const reactivated: Array<{ childTaskId: string | null }> = [];
     serviceRef = createDelegationService({
         subagent,
         store,
@@ -185,9 +184,6 @@ function setup() {
         onConcluded: ({ delegation, cause }) => {
             concluded.push({ cause, childTaskId: delegation.childTaskId });
         },
-        onReactivated: ({ delegation }) => {
-            reactivated.push({ childTaskId: delegation.childTaskId });
-        },
     });
     return {
         store,
@@ -200,7 +196,6 @@ function setup() {
         notified,
         notifiedChild,
         concluded,
-        reactivated,
     };
 }
 
@@ -256,13 +251,20 @@ describe('委派 delegate（幂等 + 绑定）', () => {
 
     it('策略拒绝（父子深度超限）→ delegate 抛出，委派记录标 failed 且不留子', async () => {
         const store = memoryStore();
+        // 造两层层级：task:root → task:mid → task:p（父 task:p 深度 2）
+        for (const [parentTaskId, childTaskId] of [
+            ['task:root', 'task:mid'],
+            ['task:mid', 'task:p'],
+        ] as const) {
+            const inserted = store.insertDelegation({ id: `seed-${childTaskId}`, parentTaskId, requestId: `seed-${childTaskId}` });
+            store.updateDelegation(inserted.row.id, { childTaskId, status: 'active' });
+        }
         const snapshot = createDelegationSnapshot();
         const recorder = makeAdapter(store);
         const subagent = createSubagentService({
             adapter: recorder.adapter,
             policy: createDelegationPolicy({
                 store,
-                depthOf: () => 2, // 父在深度 2 → 再派超 maxDepth=2
                 maxDepth: 2,
             }),
             maxDepth: 2,
@@ -278,7 +280,7 @@ describe('委派 delegate（幂等 + 绑定）', () => {
             }),
         ).rejects.toThrow(/树深超过上限/);
         expect(recorder.spawned).toHaveLength(0);
-        expect(store.rows[0]?.status).toBe('failed');
+        expect(store.rows.find((row) => row.requestId === 'req-deep')?.status).toBe('failed');
     });
 
     it('父任务已关闭 → allowStart 拒绝', async () => {
@@ -934,17 +936,16 @@ describe('委派 pending 读口（一次看全：委派 + 待处理回执 + next
     });
 });
 
-describe('委派收口 / 打回：子任务生命周期钩子（2026-12-26 子任务自动关）', () => {
-    it('子回报 merged / 父 reclaim → onConcluded；打回 → onReactivated；重复调用不重复触发', async () => {
-        const { service, concluded, reactivated } = setup();
+describe('委派收口：收口钩子（worker 租约 release / revoke）', () => {
+    it('子回报 merged / 父 reclaim → onConcluded；重复调用不重复触发', async () => {
+        const { service, concluded } = setup();
         const d = await service.delegate({ parentTaskId: 'task:p', requestId: 'req-hook', title: '子', prompt: '做' });
         const delegationId = d.delegation.id;
         const childTaskId = d.childTaskId as string;
         await service.report({ childTaskId, kind: 'review-request', artifactVersion: 1 });
         const auth = await service.authorizeMerge({ delegationId, actorTaskId: 'task:p', artifactVersion: 1 });
-        // 打回（子返工）→ onReactivated（上层重开子任务）
+        // 打回（子返工）：只回 active + 通知子；不触发收口
         await service.reject({ delegationId, actorTaskId: 'task:p', reason: '再改', artifactVersion: 1 });
-        expect(reactivated).toEqual([{ childTaskId }]);
         // 子回报 merged → onConcluded(merged)
         await service.report({ childTaskId, kind: 'merged', replyTo: auth.event.eventId });
         expect(concluded.at(-1)).toEqual({ cause: 'merged', childTaskId });

@@ -11,7 +11,7 @@
 
 export { App as EntityChatApp } from './App';
 export type { Bot, Item, Chat } from './model';
-export { chatTitle, statusInkOf, pinnedRoomsOf, taskNumberOf, taskStatusOf, closedTasksOf, historyRowsOf, formatClosedAgo, formatAtAbsolute, formatWorkActivity } from './model';
+export { chatTitle, statusInkOf, pinnedRoomsOf, taskNumberOf, taskStatusOf, closedTasksOf, formatClosedAgo, formatAtAbsolute, formatWorkActivity } from './model';
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
@@ -99,8 +99,6 @@ export { JobCard } from './components/JobCard';
 export { CompactRequestCard, CompactResultCard } from './components/CompactCard';
 export { ListRow, LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE } from './components/ListRow';
 export { WorkItemBoardView } from './components/WorkItemBoardView';
-// 任务页「委派关系」：被谁委派 / 派了哪些子任务（侧栏归拢之外的另一半，可点互跳）
-export { DelegationCard } from './components/DelegationCard';
 export { WorkItemSourceToggle } from './components/WorkItemSourceToggle';
 export { CodePane } from './components/CodePane';
 export { setLocator, locateWorkItem, locateTask } from './workItemLocate';
