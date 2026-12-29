@@ -10,7 +10,7 @@
 // 协议边界上的事（zod 层 optional + server 层 undefined 判别），单测 store 测不到。
 
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -39,18 +39,17 @@ customProviders:
           value: sk-acme-SECRET-5678
 `;
 
-const PROVIDERS_CUSTOM_YAML = `acme:
-  id: acme
-  npm: '@ai-sdk/openai-compatible'
-  api: https://acme.example/v1
-  models:
-    fast:
-      id: fast
-      name: Acme Fast
-    slow:
-      id: slow
-      name: Acme Slow
-`;
+const PROVIDERS_CUSTOM_JSON = JSON.stringify({
+    acme: {
+        id: 'acme',
+        npm: '@ai-sdk/openai-compatible',
+        api: 'https://acme.example/v1',
+        models: {
+            fast: { id: 'fast', name: 'Acme Fast' },
+            slow: { id: 'slow', name: 'Acme Slow' },
+        },
+    },
+});
 
 /** 老会话：升级前建的 bot，`model_key` 是 NULL（`ensureBot` 不写模型） */
 const OLD_PROJECT = 'proj:old-sticky';
@@ -71,10 +70,11 @@ let oldBotId = '';
 
 beforeEach(async () => {
     home = mkdtempSync(join(tmpdir(), 'diy-sticky-model-'));
-    writeFileSync(join(home, 'model.yaml'), MODEL_YAML);
-    writeFileSync(join(home, 'providers.custom.yaml'), PROVIDERS_CUSTOM_YAML);
+    mkdirSync(join(home, 'model', 'sources'), { recursive: true });
+    writeFileSync(join(home, 'model', 'config.yaml'), MODEL_YAML);
+    writeFileSync(join(home, 'model', 'sources', 'custom.json'), PROVIDERS_CUSTOM_JSON);
     previousModelConfig = process.env['DIY_MODEL_CONFIG'];
-    process.env['DIY_MODEL_CONFIG'] = join(home, 'model.yaml');
+    process.env['DIY_MODEL_CONFIG'] = join(home, 'model', 'config.yaml');
 
     // 先造一个「升级前的老库」：一个项目 + bot，模型列为空（project bot 必须绑目录，迁移 156）
     const seed = openStore(join(home, 'diy.db'));

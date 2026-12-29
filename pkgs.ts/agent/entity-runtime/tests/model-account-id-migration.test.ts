@@ -6,7 +6,7 @@
 //   · 缺口（NULL / 空 / 坏格式 / 账号不在配置里）保持 NULL 并计数（不阻断）；
 //   · 幂等 + done() 判据；与 model.yaml 集成（缺失 account_id 由迁移补齐并回写）；
 //   · 双写：setBotModel / saveSettlement / 每请求行都落 account_id（model_key 照旧写快照）。
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -190,8 +190,9 @@ describe('model-account-id 与 model.yaml 集成 + 双写', () => {
     it('openStore 跑迁移 155：老 model.yaml 的账号被补 account_id 并回写；三条写路径双写', () => {
         dir = mkdtempSync(join(tmpdir(), 'diy-account-id-'));
         const file = join(dir, 'diy.db');
+        mkdirSync(join(dir, 'model', 'sources'), { recursive: true });
         writeFileSync(
-            join(dir, 'model.yaml'),
+            join(dir, 'model', 'config.yaml'),
             `stdProviders:
   acme:
     accounts:
@@ -204,7 +205,7 @@ describe('model-account-id 与 model.yaml 集成 + 双写', () => {
         );
 
         const store = openTestStore(file);
-        const doc = loadYaml(readFileSync(join(dir, 'model.yaml'), 'utf-8')) as {
+        const doc = loadYaml(readFileSync(join(dir, 'model', 'config.yaml'), 'utf-8')) as {
             stdProviders: { acme: { accounts: Array<{ account_id?: string }> } };
         };
         const accountId = doc.stdProviders.acme.accounts[0]?.account_id;
@@ -218,7 +219,7 @@ describe('model-account-id 与 model.yaml 集成 + 双写', () => {
         expect(botRow).toEqual({ model_key: 'one@acme/m1', account_id: accountId });
 
         // 改名后写新名字：account_id 不变（稳定身份），model_key 落新快照
-        renameAccount(dir, 'acme', 'one', 'renamed');
+        renameAccount(join(dir, 'model'), 'acme', 'one', 'renamed');
         store.setBotModel('bot-1', 'renamed@acme/m1');
         expect(
             store.db.prepare('SELECT model_key, account_id FROM agent_bots WHERE id = ?').get('bot-1'),

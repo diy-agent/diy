@@ -1,24 +1,27 @@
-// catalog.ts — 读配置 → 目录。唯一的 IO 都在这一个文件里（node:fs + js-yaml）。
+// catalog.ts — 读配置 → 目录。唯一的 IO 都在这一片文件里（node:fs + js-yaml + 来源 JSON）。
+//
+// 布局（2026-12-29 起，docs/plans/2026-12-29-model-sources.md）：
+//   home = **模型配置目录**（`<数据根>/model`，即 model-runtime 的 modelHome）
+//     config.yaml             配置层：stdProviders / customProviders（accounts / filter / models 覆盖）+ sources + defaultModel
+//     sources/<sourceId>.json 规格层：**统一 models.dev 格式**（多来源，见 sources.ts）
 //
 // 数据流（谁也不覆盖谁，按 id 关联）：
-//   spec 层  = providers.custom.yaml（**已废弃**；自定义 provider 的模型规格，见下）
-//             + models.dev 快照（std provider 的模型规格，可选）
-//   配置层   = model.yaml（accounts / filter / models 覆盖）
+//   spec 层  = 多来源合并（内置 models.dev 快照 + 内置 custom + 导入来源；同名冲突不采用并报错）
+//   配置层   = config.yaml（accounts / filter / models 覆盖）
 //   目录     = spec ⊕ override ＋ filter 判定
 //
-// ⚠️ 价目唯一来源 = **models.dev 的谷价**。providers.custom.yaml 里的 `cost` / `tiers`
-//    是旧设计（第二份价目，改一处漏一处），2026-11-28 起废弃并清空；峰时段翻倍是模型策略
-//    （`src/strategies/models/deepseek/pricing.ts`），不要往配置里抄峰价。
-//    该文件若仍存在，只用于真正的自定义 provider spec（endpoint / 模型列表）。
+// ⚠️ 价目唯一来源 = **models.dev 的谷价**。配置层里的 `cost` 覆盖是「人显式改的」第二层
+//    （界面标 costSource=override）；峰时段翻倍是模型策略（`src/strategies/models/deepseek/pricing.ts`），
+//    不要往来源里抄峰价。
 //
 // ⚠️ 账号的 `data.value`（key）**只被 readAccountValue 读取**，目录与列表里永远只有名字。
 
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { bundledSnapshotPath, hasBundledSnapshot } from "@diy-agent/models-dev-snapshot";
-import { load as loadYaml } from "js-yaml";
-import { isEmptyDocument } from "./errors.js";
-import { CatalogError } from "./errors.js";
+import { existsSync } from 'node:fs';
+import { hasBundledSnapshot } from '@diy-agent/models-dev-snapshot';
+import { CatalogError } from './errors.js';
+import { loadConfig } from './config-file.js';
+import { CUSTOM_SOURCE_ID, MODELS_DEV_SOURCE_ID, sourceFilePath } from './paths.js';
+import { loadSpecLayer, type SourceStatus, type SpecLayer } from './sources.js';
 import type {
     CatalogOptions,
     ModelCatalogCapabilities,
@@ -30,102 +33,16 @@ import type {
     ModelInputModality,
     ProviderAccounts,
 } from './types.js';
-
-// ── 宽松的原始形状（配置是人在编辑的 YAML：不认识就报错，缺字段给缺省） ──
-
-interface RawAccount {
-    readonly name?: string;
-    readonly data?: { readonly value?: string };
-}
-
-interface RawFilter {
-    readonly include?: readonly string[];
-    readonly exclude?: readonly string[];
-}
-
-/** 四档基础单价（models.dev 的 snake_case 形态） */
-interface RawRates {
-    readonly input?: number;
-    readonly output?: number;
-    readonly cache_read?: number;
-    readonly cache_write?: number;
-}
-
-/**
- * models.dev `cost` 的完整形态（实测 9 个键，见 types.ts 的字段对照）。
- *
- * 只解析我们知道含义的键；`tier.type` 目前只有 `context` 一种，其他类型直接丢
- * （宁可少一个价，也不要按错的档位收钱）。
- */
-interface RawCost extends RawRates {
-    readonly tiers?: readonly (RawRates & { readonly tier?: { readonly type?: string; readonly size?: number } })[];
-    readonly context_over_200k?: RawRates;
-    readonly input_audio?: number;
-    readonly output_audio?: number;
-    readonly reasoning?: number;
-}
-
-interface RawModelOverride {
-    readonly name?: string;
-    readonly limit?: { readonly context?: number; readonly output?: number };
-    readonly cost?: RawCost;
-    readonly reasoning_options?: readonly RawReasoningOption[];
-    /** 能力覆盖（与 spec 层同名字段；缺省 = 不覆盖） */
-    readonly attachment?: boolean;
-    readonly reasoning?: boolean;
-    readonly tool_call?: boolean;
-    readonly structured_output?: boolean;
-    readonly temperature?: boolean;
-    readonly open_weights?: boolean;
-    readonly release_date?: string;
-    readonly last_updated?: string;
-    readonly modalities?: { readonly input?: readonly string[]; readonly output?: readonly string[] };
-}
-
-interface RawProviderConfig {
-    readonly accounts?: readonly RawAccount[];
-    readonly filter?: RawFilter;
-    readonly models?: Readonly<Record<string, RawModelOverride>>;
-}
-
-interface RawModelYaml {
-    readonly stdProviders?: Readonly<Record<string, RawProviderConfig>>;
-    readonly customProviders?: Readonly<Record<string, RawProviderConfig>>;
-}
-
-/** models.dev 的 reasoning_options 一项：只有 type=effort 且带 values 才归一成候选档位 */
-interface RawReasoningOption {
-    readonly type?: string;
-    readonly values?: readonly string[];
-}
-
-interface RawSpecModel {
-    readonly name?: string;
-    readonly limit?: { readonly context?: number; readonly output?: number };
-    readonly cost?: RawCost;
-    readonly reasoning_options?: readonly RawReasoningOption[];
-    /** 能力标记（models.dev 同名字段；缺省 = 上游没声明，不等于「不支持」） */
-    readonly attachment?: boolean;
-    readonly reasoning?: boolean;
-    readonly tool_call?: boolean;
-    readonly structured_output?: boolean;
-    readonly temperature?: boolean;
-    readonly open_weights?: boolean;
-    readonly release_date?: string;
-    readonly last_updated?: string;
-    readonly modalities?: { readonly input?: readonly string[]; readonly output?: readonly string[] };
-}
-
-interface RawSpecProvider {
-    readonly id?: string;
-    readonly name?: string;
-    readonly npm?: string;
-    readonly api?: string;
-    /** spec 声明的环境变量名（models.dev 的 `env`；填 key 时给人看） */
-    readonly env?: readonly string[];
-    readonly doc?: string;
-    readonly models?: Readonly<Record<string, RawSpecModel>>;
-}
+import type {
+    RawAccount,
+    RawConfig,
+    RawCost,
+    RawModelOverride,
+    RawProviderConfig,
+    RawRates,
+    RawSpecModel,
+    RawSpecProvider,
+} from './raw.js';
 
 /** 一个已解析的 provider（spec ⊕ config），内部用 */
 interface ProviderInput {
@@ -138,14 +55,13 @@ interface ProviderInput {
 // ── 公开 API ─────────────────────────────────────
 
 /**
- * 读 `$DIY_HOME/model.yaml` + `$DIY_HOME/providers.custom.yaml`（+ 可选 models.dev 快照）
- * → 模型目录。**不含 key 值**，账号只有名字。
+ * 读 `$DIY_HOME/model/config.yaml` + `sources/*.json` → 模型目录。**不含 key 值**，账号只有名字。
  */
 export function loadCatalog(home: string, options?: CatalogOptions): ModelCatalogEntry[] {
-    // 快照只解析一次（5 MB JSON）：providerInputs 与同名索引共用
-    const snapshot = loadSnapshot(home, options);
-    const inputs = providerInputs(home, options, snapshot);
-    const sameName = sameNameSpecs(snapshot);
+    const config = loadConfig(home);
+    const layer = loadSpecLayer(home, options, config.sources);
+    const inputs = providerInputs(config, layer);
+    const sameName = sameNameSpecs(layer.providers);
     const entries: ModelCatalogEntry[] = [];
     for (const input of inputs) {
         const baseURL = input.spec?.api;
@@ -171,24 +87,30 @@ export interface ProviderSummary {
     readonly api?: string;
     /** ai-sdk 包名 */
     readonly npm?: string;
+    /** 规格来自哪个来源（`models.dev` / `custom` / 导入来源 id）；没有规格 = 缺省 */
+    readonly source?: string;
     /** 过滤后进入目录的模型数 */
     readonly modelCount: number;
 }
 
 /**
- * 列出 model.yaml 里配置的每个 provider（含没有 api 的 —— 它们不进目录，但仍要能看见 / 删掉）。
+ * 列出 config.yaml 里配置的每个 provider（含没有 api 的 —— 它们不进目录，但仍要能看见 / 删掉）。
  * **不含 key**：账号另走 listAccountStates / readAccountValue。
  */
 export function listProviders(home: string, options?: CatalogOptions): ProviderSummary[] {
+    const config = loadConfig(home);
+    const layer = loadSpecLayer(home, options, config.sources);
     const out: ProviderSummary[] = [];
-    for (const input of providerInputs(home, options)) {
+    for (const input of providerInputs(config, layer)) {
         const api = typeof input.spec?.api === 'string' && input.spec.api.trim() !== '' ? input.spec.api : undefined;
         const npm = typeof input.spec?.npm === 'string' ? input.spec.npm : undefined;
+        const source = layer.sourceOf[input.providerId];
         out.push({
             providerId: input.providerId,
             kind: input.kind,
             ...(api === undefined ? {} : { api }),
             ...(npm === undefined ? {} : { npm }),
+            ...(source === undefined ? {} : { source }),
             modelCount: api === undefined ? 0 : modelsOf(input, api, npm).length,
         });
     }
@@ -196,11 +118,11 @@ export function listProviders(home: string, options?: CatalogOptions): ProviderS
 }
 
 /**
- * 列出 model.yaml 里每个 provider 的账号名（**只有名字**，按配置顺序）。
+ * 列出 config.yaml 里每个 provider 的账号名（**只有名字**，按配置顺序）。
  * 未配置的 provider 不出现。
  */
 export function listAccounts(home: string): ProviderAccounts[] {
-    const config = loadModelYaml(home);
+    const config = loadConfig(home);
     const out: ProviderAccounts[] = [];
     for (const [kind, group] of [
         ['std', config.stdProviders ?? {}],
@@ -242,10 +164,10 @@ export interface ProviderAccountStates {
  * **依然不含 value** —— `chars` 是长度，不是值；值只经 `readAccountValue` 流出。
  */
 export function listAccountStates(home: string): ProviderAccountStates[] {
-    return accountStatesOf(loadModelYaml(home));
+    return accountStatesOf(loadConfig(home));
 }
 
-function accountStatesOf(config: RawModelYaml): ProviderAccountStates[] {
+function accountStatesOf(config: RawConfig): ProviderAccountStates[] {
     const out: ProviderAccountStates[] = [];
     for (const [kind, group] of [
         ['std', config.stdProviders ?? {}],
@@ -261,8 +183,8 @@ function accountStatesOf(config: RawModelYaml): ProviderAccountStates[] {
 function accountStates(accounts: readonly RawAccount[]): AccountState[] {
     return accounts.map((account, index) => {
         const name = account.name ?? String(index);
-        const value = account.data?.value ?? "";
-        if (value.trim() === "") return { name, configured: false, env: false };
+        const value = account.data?.value ?? '';
+        if (value.trim() === '') return { name, configured: false, env: false };
         if (/\$\{?[A-Za-z_]/.test(value)) return { name, configured: true, env: true };
         return { name, configured: true, env: false, chars: value.length };
     });
@@ -275,7 +197,7 @@ export interface AvailableModel {
     readonly contextWindow?: number;
     readonly maxOutputTokens?: number;
     readonly cost?: ModelCatalogCost;
-    /** 价目来自哪层：`spec` = models.dev 快照；`override` = model.yaml 覆盖；无价目时缺省 */
+    /** 价目来自哪层：`spec` = 来源规格；`override` = config.yaml 覆盖；无价目时缺省 */
     readonly costSource?: 'spec' | 'override';
     readonly reasoning?: ModelCatalogReasoning;
     /** 能力标记（视觉 / 工具 / 推理 / 附件 / 结构化输出）；缺省 = 上游没声明 */
@@ -287,16 +209,18 @@ export interface AvailableModel {
 /**
  * 目录里**可用**的一个 provider = 配置页左栏的一行。
  *
- * 与 `ProviderSummary` 的区别：那个只列 `model.yaml` 里**已配置**的（摘要用），
+ * 与 `ProviderSummary` 的区别：那个只列 `config.yaml` 里**已配置**的（摘要用），
  * 这个把「目录里有、但还没接」的也列出来 —— 否则配置页只能编辑已有的那两家，
  * 「添加服务商」根本无从下手（候选清单本身就是空的）。
  */
 export interface AvailableProvider {
     readonly providerId: string;
     readonly name: string;
-    readonly kind: "std" | "custom";
-    /** 在 `model.yaml` 里 —— false = 目录里可用但还没接（界面上「连接」就是给它建这一段） */
+    readonly kind: 'std' | 'custom';
+    /** 在 `config.yaml` 里 —— false = 目录里可用但还没接（界面上「连接」就是给它建这一段） */
     readonly configured: boolean;
+    /** 规格来自哪个来源（`models.dev` / `custom` / 导入来源 id）；没有规格 = 缺省 */
+    readonly source?: string;
     /** 上游基址；没写 = 发不出请求（`loadCatalog` 会让这家整家缺席） */
     readonly api?: string;
     readonly npm?: string;
@@ -309,48 +233,82 @@ export interface AvailableProvider {
 }
 
 /**
- * 列出目录里**全部可用**的 provider（快照 ∪ custom spec ∪ `model.yaml`）。
+ * 列出目录里**全部可用**的 provider（多来源规格 ∪ `config.yaml` 里配过的）。
  *
- * 三处 id 都要取并集：只看快照会漏掉自定义 provider；只看 `model.yaml` 就是
- * `listProviders`（只有已配置的，看不到候选）。id 落在 std 组还是 custom 组，
- * 以 `model.yaml` 的分组为准；没配置过的按来源归类（快照 → std、自定义 spec → custom）。
+ * 三处 id 都要取并集：只看来源会漏掉配置里写了覆盖但没有规格的；只看 `config.yaml` 就是
+ * `listProviders`（只有已配置的，看不到候选）。id 落在 std 组还是 custom 组：
+ * 配置里写明的以分组为准；没配置过的按来源归类（custom 来源 → custom，其余 → std）。
  */
 export function availableProviders(home: string, options?: CatalogOptions): AvailableProvider[] {
-    const config = loadModelYaml(home);
-    const customSpecs = loadCustomSpecs(home);
-    const snapshot = loadSnapshot(home, options);
-    const stdIds = [...new Set([...Object.keys(snapshot ?? {}), ...Object.keys(config.stdProviders ?? {})])];
-    const customIds = [...new Set([...Object.keys(customSpecs), ...Object.keys(config.customProviders ?? {})])];
+    const config = loadConfig(home);
+    const layer = loadSpecLayer(home, options, config.sources);
+    const stdConfig = config.stdProviders ?? {};
+    const customConfig = config.customProviders ?? {};
+    const ids = new Set<string>([
+        ...Object.keys(layer.providers),
+        ...Object.keys(stdConfig),
+        ...Object.keys(customConfig),
+    ]);
+    const kindOf = (providerId: string): 'std' | 'custom' => {
+        if (providerId in customConfig) return 'custom';
+        if (providerId in stdConfig) return 'std';
+        return layer.sourceOf[providerId] === CUSTOM_SOURCE_ID ? 'custom' : 'std';
+    };
+    const sorted = [...ids].sort();
     const out: AvailableProvider[] = [];
-    for (const providerId of stdIds.sort()) {
-        // snapshot 优先：同一家可能两份都有（自定义 spec 补的是快照缺的那几家）
-        const spec = snapshot?.[providerId] ?? customSpecs[providerId] ?? null;
-        out.push(availableOf(providerId, "std", spec, config.stdProviders?.[providerId]));
+    for (const providerId of sorted) {
+        if (kindOf(providerId) !== 'std') continue;
+        out.push(
+            availableOf(
+                providerId,
+                'std',
+                layer.providers[providerId] ?? null,
+                stdConfig[providerId] ?? customConfig[providerId],
+                layer.sourceOf[providerId],
+            ),
+        );
     }
-    for (const providerId of customIds.sort()) {
-        out.push(availableOf(providerId, "custom", customSpecs[providerId] ?? null, config.customProviders?.[providerId]));
+    for (const providerId of sorted) {
+        if (kindOf(providerId) !== 'custom') continue;
+        out.push(
+            availableOf(
+                providerId,
+                'custom',
+                layer.providers[providerId] ?? null,
+                customConfig[providerId] ?? stdConfig[providerId],
+                layer.sourceOf[providerId],
+            ),
+        );
     }
     return out;
 }
 
+/** 全部来源的加载状态（含 error 的故障 provider 列表；给配置页 / `models.config` 回包用） */
+export function listSources(home: string, options?: CatalogOptions): readonly SourceStatus[] {
+    const config = loadConfig(home);
+    return loadSpecLayer(home, options, config.sources).sources;
+}
+
 function availableOf(
     providerId: string,
-    kind: "std" | "custom",
+    kind: 'std' | 'custom',
     spec: RawSpecProvider | null,
     config: RawProviderConfig | undefined,
+    source: string | undefined,
 ): AvailableProvider {
     const providerConfig = config ?? {};
     const filter = filterOf(providerConfig);
-    const api = typeof spec?.api === "string" && spec.api.trim() !== "" ? spec.api : undefined;
+    const api = typeof spec?.api === 'string' && spec.api.trim() !== '' ? spec.api : undefined;
     return {
         providerId,
-        name: typeof spec?.name === "string" && spec.name.trim() !== "" ? spec.name : providerId,
+        name: typeof spec?.name === 'string' && spec.name.trim() !== '' ? spec.name : providerId,
         kind,
         configured: config !== undefined,
+        ...(source === undefined ? {} : { source }),
         ...(api === undefined ? {} : { api }),
-        ...(typeof spec?.npm === "string" ? { npm: spec.npm } : {}),
+        ...(typeof spec?.npm === 'string' ? { npm: spec.npm } : {}),
         envKeys: spec?.env ?? [],
-        ...(typeof spec?.doc === "string" ? { doc: spec.doc } : {}),
+        ...(typeof spec?.doc === 'string' ? { doc: spec.doc } : {}),
         accounts: accountStates(providerConfig.accounts ?? []),
         models: modelPairs(spec, providerConfig).map((pair) => ({
             ...modelViewOf(pair),
@@ -363,7 +321,7 @@ function availableOf(
  * 一个 `provider × model` 在目录里的三种状态。
  *
  * 为什么单独一张表：`loadCatalog` 只给「启用且能发请求」的条目，拿不到就被说成「目录里没有」——
- * 而被 `model.yaml` 的 `filter` 关掉的模型明明配置里就有（2026-12-20 用户实测：报错被当成缺 provider）。
+ * 而被 `config.yaml` 的 `filter` 关掉的模型明明配置里就有（2026-12-20 用户实测：报错被当成缺 provider）。
  */
 export type CatalogModelLookup =
     | { readonly state: 'enabled'; readonly entry: ModelCatalogEntry }
@@ -388,8 +346,9 @@ export function lookupCatalogModel(
     modelId: string,
     options?: CatalogOptions,
 ): CatalogModelLookup {
-    const snapshot = loadSnapshot(home, options);
-    const inputs = providerInputs(home, options, snapshot);
+    const config = loadConfig(home);
+    const layer = loadSpecLayer(home, options, config.sources);
+    const inputs = providerInputs(config, layer);
     const input = inputs.find((item) => item.providerId === providerId);
     if (input === undefined) return { state: 'missing' };
     const baseURL = input.spec?.api;
@@ -407,7 +366,7 @@ export function lookupCatalogModel(
         };
     }
     const npm = typeof input.spec?.npm === 'string' ? input.spec.npm : undefined;
-    const entry = modelsOf(input, baseURL, npm, sameNameSpecs(snapshot)).find((item) => item.modelId === modelId);
+    const entry = modelsOf(input, baseURL, npm, sameNameSpecs(layer.providers)).find((item) => item.modelId === modelId);
     if (entry === undefined) return { state: 'missing' };
     return { state: 'enabled', entry };
 }
@@ -424,10 +383,10 @@ export function readAccountValue(
     accountName?: string,
     options?: CatalogOptions,
 ): string {
-    const config = loadModelYaml(home);
+    const config = loadConfig(home);
     const group = findProviderGroup(config, providerId);
     if (group === null) {
-        throw new CatalogError('catalog/unknown-provider', `model.yaml 里没有 provider "${providerId}"`, providerId);
+        throw new CatalogError('catalog/unknown-provider', `config.yaml 里没有 provider "${providerId}"`, providerId);
     }
     const accounts = group.accounts ?? [];
     if (accounts.length === 0) {
@@ -463,20 +422,13 @@ export function readAccountValue(
 
 // ── 内部 ─────────────────────────────────────────
 
-function providerInputs(
-    home: string,
-    options?: CatalogOptions,
-    prefetched?: Record<string, RawSpecProvider> | null,
-): ProviderInput[] {
-    const config = loadModelYaml(home);
-    const customSpecs = loadCustomSpecs(home);
-    const snapshot = prefetched === undefined ? loadSnapshot(home, options) : prefetched;
+function providerInputs(config: RawConfig, layer: SpecLayer): ProviderInput[] {
     const out: ProviderInput[] = [];
     for (const [providerId, providerConfig] of Object.entries(config.stdProviders ?? {})) {
-        out.push({ providerId, kind: 'std', spec: snapshot?.[providerId] ?? null, config: providerConfig });
+        out.push({ providerId, kind: 'std', spec: layer.providers[providerId] ?? null, config: providerConfig });
     }
     for (const [providerId, providerConfig] of Object.entries(config.customProviders ?? {})) {
-        out.push({ providerId, kind: 'custom', spec: customSpecs[providerId] ?? null, config: providerConfig });
+        out.push({ providerId, kind: 'custom', spec: layer.providers[providerId] ?? null, config: providerConfig });
     }
     return out;
 }
@@ -489,21 +441,21 @@ interface ModelPair {
 }
 
 /**
- * 同名模型索引：`modelId` → 快照里**某个 provider** 下同名、且真的说了模态的那一条。
+ * 同名模型索引：`modelId` → 规格里**某个 provider** 下同名、且真的说了模态的那一条。
  *
  * 为什么需要：网关 provider（`opencode-go` / `goat` 这类）代理的是**同名同源**的上游模型，
- * 但它们在 models.dev 里没有自己的条目（模型列表来自 stdProviders / providers.custom.yaml）。
- * 只按自己的条目判「输入模态」就会一律未知，而 `canSeeImages` 的判据是「没标 = 不收图」
- * —— 于是网关模型永远收不到图（2026-11-27 实测：`opencode-go/deepseek-v4.1-flash`
- * 与 `deepseek/deepseek-v4.1-flash` 是同一个模型，后者标了 text,image）。
+ * 但它们在来源里没有自己的条目（模型列表来自 config.yaml 的覆盖）。只按自己的条目判
+ * 「输入模态」就会一律未知，而 `canSeeImages` 的判据是「没标 = 不收图」—— 于是网关模型
+ * 永远收不到图（2026-11-27 实测：`opencode-go/deepseek-v4.1-flash` 与 `deepseek/deepseek-v4.1-flash`
+ * 是同一个模型，后者标了 text,image）。
  *
  * 约束：只借 **modelId 完全相同** 的；人写的配置依旧优先（借错了手写一句就盖回来）。
  */
-function sameNameSpecs(snapshot: Record<string, RawSpecProvider> | null): ReadonlyMap<string, RawSpecModel> {
+function sameNameSpecs(specs: Readonly<Record<string, RawSpecProvider>>): ReadonlyMap<string, RawSpecModel> {
     const out = new Map<string, RawSpecModel>();
-    // 扫**整份快照**，而不是只看配了账号的 provider：借能力位的场景恰恰是「网关 provider
+    // 扫**整份规格**，而不是只看配了账号的 provider：借能力位的场景恰恰是「网关 provider
     // 自己没条目」（`opencode-go` / `goat`），要借的那份在别的 provider 下面。
-    for (const provider of Object.values(snapshot ?? {})) {
+    for (const provider of Object.values(specs)) {
         for (const [modelId, spec] of Object.entries(provider.models ?? {})) {
             if (out.has(modelId)) continue;
             // 只收「说了模态」的条目：没说的借来也没信息，反而会挡住后面真正说了的那个
@@ -549,8 +501,8 @@ function reasoningOf(pair: ModelPair): ModelCatalogReasoning | undefined {
     const raw = pair.override?.reasoning_options ?? pair.spec?.reasoning_options;
     if (raw === undefined) return undefined;
     for (const option of raw) {
-        if (option.type !== "effort") continue;
-        const values = (option.values ?? []).filter((value) => typeof value === "string" && value !== "");
+        if (option.type !== 'effort') continue;
+        const values = (option.values ?? []).filter((value) => typeof value === 'string' && value !== '');
         if (values.length === 0) continue;
         return { efforts: values, defaultEffort: values[0]! };
     }
@@ -567,24 +519,24 @@ function capabilitiesOf(pair: ModelPair): ModelCatalogCapabilities | undefined {
     const override = pair.override;
     if (spec === undefined && override === undefined) return undefined;
     const pick = (
-        key: "attachment" | "reasoning" | "tool_call" | "structured_output" | "temperature" | "open_weights",
+        key: 'attachment' | 'reasoning' | 'tool_call' | 'structured_output' | 'temperature' | 'open_weights',
     ): boolean | undefined => {
         const raw = override?.[key] ?? spec?.[key];
-        return typeof raw === "boolean" ? raw : undefined;
+        return typeof raw === 'boolean' ? raw : undefined;
     };
     const str = (a: string | undefined, b: string | undefined): string | undefined =>
-        typeof a === "string" && a !== "" ? a : typeof b === "string" && b !== "" ? b : undefined;
+        typeof a === 'string' && a !== '' ? a : typeof b === 'string' && b !== '' ? b : undefined;
     const inputs = override?.modalities?.input ?? spec?.modalities?.input;
     const outputs = override?.modalities?.output ?? spec?.modalities?.output;
-    const vision = Array.isArray(inputs) ? inputs.includes("image") : undefined;
+    const vision = Array.isArray(inputs) ? inputs.includes('image') : undefined;
     const values = {
         vision,
-        toolCall: pick("tool_call"),
-        reasoning: pick("reasoning"),
-        attachment: pick("attachment"),
-        structuredOutput: pick("structured_output"),
-        temperature: pick("temperature"),
-        openWeights: pick("open_weights"),
+        toolCall: pick('tool_call'),
+        reasoning: pick('reasoning'),
+        attachment: pick('attachment'),
+        structuredOutput: pick('structured_output'),
+        temperature: pick('temperature'),
+        openWeights: pick('open_weights'),
         inputs: Array.isArray(inputs) ? inputs : undefined,
         outputs: Array.isArray(outputs) ? outputs : undefined,
         releaseDate: str(override?.release_date, spec?.release_date),
@@ -607,10 +559,10 @@ function capabilitiesOf(pair: ModelPair): ModelCatalogCapabilities | undefined {
     };
 }
 
-function modelViewOf(pair: ModelPair): Omit<AvailableModel, "enabled"> {
+function modelViewOf(pair: ModelPair): Omit<AvailableModel, 'enabled'> {
     const contextWindow = pair.override?.limit?.context ?? pair.spec?.limit?.context;
     const maxOutput = pair.override?.limit?.output ?? pair.spec?.limit?.output;
-    // 覆盖优先（与 limit / capabilities 同一语义）；来源一起带出去，界面靠它区分「快照价」与「我改的」
+    // 覆盖优先（与 limit / capabilities 同一语义）；来源一起带出去，界面靠它区分「来源价」与「我改的」
     const cost = pair.override?.cost !== undefined ? costOf(pair.override.cost) : costOf(pair.spec?.cost);
     const costSource =
         pair.override?.cost !== undefined
@@ -623,8 +575,8 @@ function modelViewOf(pair: ModelPair): Omit<AvailableModel, "enabled"> {
     return {
         id: pair.modelId,
         name: pair.override?.name ?? pair.spec?.name ?? pair.modelId,
-        ...(typeof contextWindow === "number" ? { contextWindow } : {}),
-        ...(typeof maxOutput === "number" ? { maxOutputTokens: maxOutput } : {}),
+        ...(typeof contextWindow === 'number' ? { contextWindow } : {}),
+        ...(typeof maxOutput === 'number' ? { maxOutputTokens: maxOutput } : {}),
         ...(cost === undefined ? {} : { cost }),
         ...(costSource === undefined ? {} : { costSource }),
         ...(reasoning === undefined ? {} : { reasoning }),
@@ -668,12 +620,12 @@ function modelsOf(
     return out;
 }
 
-/** 认识的输入模态（其余字符串丢掉，不报错：快照是外部数据，多一种模态不该让整个目录炸） */
+/** 认识的输入模态（其余字符串丢掉，不报错：来源是外部数据，多一种模态不该让整个目录炸） */
 const INPUT_MODALITIES: readonly ModelInputModality[] = ['text', 'image', 'audio', 'video', 'pdf'];
 
 /**
  * 一个模型的输入模态 —— 两份来源按优先顺序：
- *   ① 配置层手写（`model.yaml` / `providers.custom.yaml` 的 `models.<id>`）—— 人能改的最终说法
+ *   ① 配置层手写（`config.yaml` 的 `models.<id>`）—— 人能改的最终说法
  *   ② spec 层的 `modalities.input`
  *   ③ spec 层的 `attachment`（models.dev 的简写：true 就收图）
  *   ④ 都没有 ⇒ **undefined（不知道）**，不是「不收」
@@ -702,7 +654,7 @@ function normalizeModalities(raw: readonly string[]): readonly ModelInputModalit
  *
  * 为什么必须有这层：`streamText({ maxOutputTokens })` 传 0 / 负数会被 SDK 直接拒
  * （"maxOutputTokens must be >= 1"，##184 实测）。而真实数据里"上限未知"是常态 ——
- * models.dev 有时只给 context_length 不给 limit.output，`providers.custom.yaml` 也可能漏写。
+ * models.dev 有时只给 context_length 不给 limit.output，自定义 provider 也可能漏写。
  * 那时绝不能把 undefined 顺手当 0 发下去（静默 500 或直接拒），必须回退到场景缺省。
  *
  * 语义区分（三者不同，别混）：
@@ -770,101 +722,28 @@ function accountNames(accounts: readonly RawAccount[]): string[] {
 }
 
 function findProviderGroup(
-    config: RawModelYaml,
+    config: RawConfig,
     providerId: string,
 ): { readonly accounts?: readonly RawAccount[] } | null {
     return config.stdProviders?.[providerId] ?? config.customProviders?.[providerId] ?? null;
 }
 
-function loadModelYaml(home: string): RawModelYaml {
-    const path = join(home, 'model.yaml');
-    const raw = readYaml(path);
-    if (raw === null) return {};
-    if (!isRecord(raw)) throw new CatalogError('catalog/invalid-config', `${path} 顶层必须是映射`, path);
-    return raw as RawModelYaml;
-}
-
-function loadCustomSpecs(home: string): Record<string, RawSpecProvider> {
-    const path = join(home, 'providers.custom.yaml');
-    const raw = readYaml(path);
-    if (raw === null) return {};
-    if (!isRecord(raw)) throw new CatalogError('catalog/invalid-config', `${path} 顶层必须是映射`, path);
-    return raw as Record<string, RawSpecProvider>;
-}
-
 /**
- * 目录快照（models.dev 的 std provider 规格）的缺省位置。
+ * 内置 models.dev 来源的缓存位置（`<modelHome>/sources/models.dev.json`）。
  *
  * 单独导出：调用方要能回答「我这儿到底缺没缺这份」——「缺」是一个要显示出来的状态，
  * 不是静默回落到别的目录。
  */
 export function snapshotPath(home: string): string {
-    return join(home, "data", "models.dev.json");
+    return sourceFilePath(home, MODELS_DEV_SOURCE_ID);
 }
 
 /**
- * 目录有没有规格来源：用户数据根那份，或包内快照（包里的由 gen 脚本生成）。
- * UI 报「缺快照」只能读这个 —— 否则用户装了包却还被告知没快照。
+ * 目录有没有规格来源：内置 models.dev 缓存（`sources/models.dev.json`）或包内快照
+ * （包里的由 gen 脚本生成）。UI 报「缺快照」只能读这个 —— 否则用户装了包却还被告知没快照。
  */
 export function snapshotAvailable(home: string): boolean {
     return existsSync(snapshotPath(home)) || hasBundledSnapshot();
-}
-
-/**
- * 快照（std provider 的 spec）：显式路径 > `$DIY_HOME/data/`。
- *
- * 第三档：包内快照 `@diy-agent/models-dev-snapshot`（2026-11-27）。与 11-24 删掉的那一档
- * 不同：那次是四级上跳读**本仓另一个 app** 的产物快照，发布形态下路径不存在；这次是显式
- * 依赖一个包，快照由它的 gen 脚本生成、打包时写进 tarball，不进我们的 git。只在用户文件
- * 和运行时缓存都没有时才用到，优先级最低。
- */
-function loadSnapshot(home: string, options?: CatalogOptions): Record<string, RawSpecProvider> | null {
-    const candidates = [options?.snapshotPath, snapshotPath(home), bundledSnapshotPath()];
-    for (const candidate of candidates) {
-        if (candidate === undefined || !existsSync(candidate)) continue;
-        const raw = readYaml(candidate);
-        if (raw === null) continue;
-        if (!isRecord(raw)) throw new CatalogError('catalog/invalid-config', `${candidate} 顶层必须是映射`, candidate);
-        return raw as Record<string, RawSpecProvider>;
-    }
-    return null;
-}
-
-/**
- * YAML / JSON 解析缓存（按 **路径 + mtime + 大小** 判新旧）。
- *
- * 为什么必须有：`models.dev.json` 是 4.6 MB / 199 个 provider，JSON.parse 一次 ~75 ms；
- * 而 `loadCatalog()` 每个快照要被调 2~3 次（选模型 / 窗口 / 价目各一趟），实测切一次 bot
- * 光这里就 400+ ms（##526）。文件没变就没必要重解析 —— mtime 变了自动失效，
- * 所以「改 model.yaml → 界面立刻变」的语义不变。
- *
- * 缓存的是**解析结果**（不可变只读对象）；调用方不许改它。
- */
-const yamlCache = new Map<string, { stamp: string; value: unknown }>();
-
-function readYaml(path: string): unknown {
-    if (!existsSync(path)) return null;
-    const stat = statSync(path);
-    const stamp = `${String(stat.mtimeMs)}:${String(stat.size)}`;
-    const hit = yamlCache.get(path);
-    if (hit !== undefined && hit.stamp === stamp) return hit.value;
-    try {
-        const value = loadYaml(readFileSync(path, 'utf-8'));
-        yamlCache.set(path, { stamp, value });
-        return value;
-    } catch (cause) {
-        const message = cause instanceof Error ? cause.message : String(cause);
-        // 「空文档」不是坏配置：0 字节、只有空行、只有注释的 YAML 都是合法的空文档，
-        // 但 js-yaml 一律抛 `expected a document, but the input is empty`。当成 `{}` ——
-        // 否则一个 `touch` 出来的空 model.yaml 会让读侧报「解析失败」，界面上就是
-        // 「目录空着 + 一条读不懂的错误」，而配置页正要去填它。
-        if (isEmptyDocument(message)) return {};
-        throw new CatalogError("catalog/invalid-config", `${path} 解析失败：${message}`, path);
-    }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** `$VAR` / `${VAR}` 展开（只认环境变量；未定义 = fail-fast）。`null` = 展开失败 */

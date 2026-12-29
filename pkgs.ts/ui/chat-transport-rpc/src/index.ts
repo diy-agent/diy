@@ -673,6 +673,11 @@ export class RpcChatClient implements ChatClient {
             this.call('models.saveDefaultModel', { modelKey }),
         saveVisionModel: (modelKey: string | null): Promise<ModelConfigSnapshot> =>
             this.call('models.saveVisionModel', { modelKey }),
+        saveSource: (input: { id: string; url?: string; file?: string; enabled?: boolean }): Promise<ModelConfigSnapshot> =>
+            this.call('models.saveSource', input),
+        removeSource: (id: string): Promise<ModelConfigSnapshot> => this.call('models.removeSource', { id }),
+        sourceProvider: (input: { sourceId: string; providerId: string }): Promise<{ provider: unknown }> =>
+            this.call('models.sourceProvider', input),
     };
 
     /**

@@ -8,8 +8,8 @@
 //
 // 这里只碰 `model.yaml` 的账号条目；不改其它字段、不碰 key 值（不读 `data.value`）。
 
-import { join } from 'node:path';
 import { isAccountId, newAccountId } from './account-id.js';
+import { configPath } from './paths.js';
 import type { ModelAccountIdentity } from './types.js';
 import { readDoc, writeDoc } from './write.js';
 
@@ -61,7 +61,7 @@ function accountRows(doc: Rec): AccountRow[] {
  * 返回 `changed`（补了几条）与 `total`（账号总数）。幂等：全都有合法且不重复的 id 时不写文件。
  */
 export function ensureAccountIds(home: string): { changed: number; total: number } {
-    const path = join(home, 'model.yaml');
+    const path = configPath(home);
     const { doc, changed } = ensuredDoc(path);
     return { changed, total: accountRows(doc).length };
 }
@@ -96,7 +96,7 @@ function ensuredDoc(path: string): { doc: Rec; changed: number } {
  * 缺 `account_id` 的老条目在这里补齐并回写（读时兼容）；没有 model.yaml = 空表。
  */
 export function listAccountIdentities(home: string): ModelAccountIdentity[] {
-    const { doc } = ensuredDoc(join(home, 'model.yaml'));
+    const { doc } = ensuredDoc(configPath(home));
     return accountRows(doc).map((row) => ({
         kind: row.kind,
         providerId: row.providerId,
@@ -115,7 +115,7 @@ export function resolveModelAccountId(home: string, modelKey: string | null | un
     if (typeof modelKey !== 'string' || modelKey.trim() === '') return undefined;
     const ref = accountRefOf(modelKey.trim());
     if (ref === undefined) return undefined;
-    const { doc } = ensuredDoc(join(home, 'model.yaml'));
+    const { doc } = ensuredDoc(configPath(home));
     const hit = accountRows(doc).find((row) => row.providerId === ref.provider && row.name === ref.account);
     return hit === undefined ? undefined : String(hit.entry['account_id']);
 }

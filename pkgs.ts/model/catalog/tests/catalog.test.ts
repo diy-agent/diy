@@ -5,14 +5,17 @@ import { describe, expect, it } from "vitest";
 import { availableProviders, canSeeImages, CatalogError, listAccounts, loadCatalog, lookupCatalogModel, readAccountValue } from "../src/index.js";
 import type { ModelCatalogEntry } from "../src/index.js";
 
-/** 造一个临时 home：model.yaml / providers.custom.yaml / data/models.dev.json 按需写 */
+/** 造一个临时模型配置目录（<数据根>/model）：config.yaml / sources/custom.json / sources/models.dev.json 按需写 */
 function makeHome(files: { model?: string; custom?: string; snapshot?: unknown }): string {
     const home = mkdtempSync(join(tmpdir(), 'model-catalog-'));
-    if (files.model !== undefined) writeFileSync(join(home, 'model.yaml'), files.model, 'utf-8');
-    if (files.custom !== undefined) writeFileSync(join(home, 'providers.custom.yaml'), files.custom, 'utf-8');
+    if (files.model !== undefined) writeFileSync(join(home, 'config.yaml'), files.model, 'utf-8');
+    if (files.custom !== undefined) {
+        mkdirSync(join(home, 'sources'), { recursive: true });
+        writeFileSync(join(home, 'sources', 'custom.json'), files.custom, 'utf-8');
+    }
     if (files.snapshot !== undefined) {
-        mkdirSync(join(home, 'data'), { recursive: true });
-        writeFileSync(join(home, 'data', 'models.dev.json'), JSON.stringify(files.snapshot), 'utf-8');
+        mkdirSync(join(home, 'sources'), { recursive: true });
+        writeFileSync(join(home, 'sources', 'models.dev.json'), JSON.stringify(files.snapshot), 'utf-8');
     }
     return home;
 }
@@ -44,7 +47,7 @@ const MODEL_YAML = `stdProviders:
 describe('loadCatalog', () => {
     it('std provider：快照给 spec，目录四条字段齐全且**不含 key 值**', () => {
         const home = makeHome({ model: MODEL_YAML, snapshot: SNAPSHOT });
-        const entries = loadCatalog(home, { snapshotPath: join(home, 'data', 'models.dev.json') });
+        const entries = loadCatalog(home, { snapshotPath: join(home, 'sources', 'models.dev.json') });
         expect(entries).toHaveLength(1); // filter.include 只放 small-1
         expect(entries[0]).toEqual({
             providerId: 'acme',
@@ -86,7 +89,7 @@ describe('loadCatalog', () => {
         // 用 availableProviders 验归一：它列快照里所有 provider 的模型，不需要 model.yaml 配账号
         // （loadCatalog 只收「配了账号且有 api」的 provider，那会引入无关的配置前置条件）
         const home = makeHome({ snapshot });
-        const models = availableProviders(home, { snapshotPath: join(home, "data", "models.dev.json") })[0]?.models ?? [];
+        const models = availableProviders(home, { snapshotPath: join(home, "sources", "models.dev.json") })[0]?.models ?? [];
         const byId = new Map(models.map((model) => [model.id, model]));
         expect(byId.get("effort3")?.reasoning).toEqual({ efforts: ["low", "medium", "high"], defaultEffort: "low" });
         // toggle + effort 共存 → 取 effort 那项的 values
@@ -124,7 +127,7 @@ describe('loadCatalog', () => {
             },
         };
         const home = makeHome({ snapshot });
-        const models = availableProviders(home, { snapshotPath: join(home, 'data', 'models.dev.json') })[0]?.models ?? [];
+        const models = availableProviders(home, { snapshotPath: join(home, 'sources', 'models.dev.json') })[0]?.models ?? [];
         expect(models[0]?.cost).toEqual({
             input: 1,
             output: 2,
@@ -148,16 +151,14 @@ describe('loadCatalog', () => {
         data:
           value: $GOAT_KEY
 `,
-            custom: `goat:
-  id: goat
-  npm: "@ai-sdk/openai-compatible"
-  api: https://api.goat.example/v1
-  models:
-    gpt-x:
-      name: GPT X
-      limit:
-        context: 200000
-`,
+            custom: JSON.stringify({
+                goat: {
+                    id: 'goat',
+                    npm: '@ai-sdk/openai-compatible',
+                    api: 'https://api.goat.example/v1',
+                    models: { 'gpt-x': { name: 'GPT X', limit: { context: 200000 } } },
+                },
+            }),
         });
         const entries = loadCatalog(home);
         expect(entries.map((entry) => [entry.providerId, entry.modelId, entry.name, entry.baseURL])).toEqual([
@@ -326,19 +327,16 @@ describe('loadCatalog', () => {
     filter:
       include: [m1, m2]
 `,
-                custom: `goat:
-  id: goat
-  api: https://api.goat.example/v1
-  models:
-    m1:
-      name: M1
-      modalities:
-        input: [image]
-    m2:
-      name: M2
-      modalities:
-        input: [text, image, pdf, hologram]
-`,
+                custom: JSON.stringify({
+                    goat: {
+                        id: 'goat',
+                        api: 'https://api.goat.example/v1',
+                        models: {
+                            m1: { name: 'M1', modalities: { input: ['image'] } },
+                            m2: { name: 'M2', modalities: { input: ['text', 'image', 'pdf', 'hologram'] } },
+                        },
+                    },
+                }),
             });
             const entries = loadCatalog(home);
             const of = (id: string) => entries.find((entry) => entry.modelId === id) as ModelCatalogEntry;
@@ -361,16 +359,16 @@ describe('loadCatalog', () => {
       vision-1:
         attachment: false
 `,
-                custom: `goat:
-  id: goat
-  api: https://api.goat.example/v1
-  models:
-    gpt-x:
-      name: GPT X
-    vision-1:
-      name: V1
-      attachment: true
-`,
+                custom: JSON.stringify({
+                    goat: {
+                        id: 'goat',
+                        api: 'https://api.goat.example/v1',
+                        models: {
+                            'gpt-x': { name: 'GPT X' },
+                            'vision-1': { name: 'V1', attachment: true },
+                        },
+                    },
+                }),
             });
             const entries = loadCatalog(home);
             const of = (id: string) => entries.find((entry) => entry.modelId === id) as ModelCatalogEntry;
@@ -496,7 +494,7 @@ describe('readAccountValue', () => {
 });
 
 describe('lookupCatalogModel', () => {
-    const optionsOf = (home: string) => ({ snapshotPath: join(home, 'data', 'models.dev.json') });
+    const optionsOf = (home: string) => ({ snapshotPath: join(home, 'sources', 'models.dev.json') });
 
     it('过了 filter 的 = enabled，拿得到条目', () => {
         const home = makeHome({ model: MODEL_YAML, snapshot: SNAPSHOT });

@@ -8,7 +8,7 @@
 // 浏览器侧已经没有任何 REST（只留 `/api/info` 探活），所以这里走 `/rpc` 的 WS。
 
 import { createServer, type Server } from 'node:http';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -33,21 +33,21 @@ customProviders:
         name: spare
 `;
 
-const PROVIDERS_CUSTOM_YAML = `acme:
-  id: acme
-  npm: '@ai-sdk/openai-compatible'
-  api: https://acme.example/v1
-  models:
-    fast:
-      id: fast
-      name: Acme Fast
-      limit:
-        context: 128000
-        output: 4096
-      cost:
-        input: 1
-        output: 2
-`;
+const PROVIDERS_CUSTOM_JSON = JSON.stringify({
+    acme: {
+        id: 'acme',
+        npm: '@ai-sdk/openai-compatible',
+        api: 'https://acme.example/v1',
+        models: {
+            fast: {
+                id: 'fast',
+                name: 'Acme Fast',
+                limit: { context: 128000, output: 4096 },
+                cost: { input: 1, output: 2 },
+            },
+        },
+    },
+});
 
 interface Catalog {
     providers: Array<{
@@ -73,11 +73,12 @@ let previousModelConfig: string | undefined;
 
 beforeEach(async () => {
     home = mkdtempSync(join(tmpdir(), 'diy-models-'));
-    writeFileSync(join(home, 'model.yaml'), MODEL_YAML);
-    writeFileSync(join(home, 'providers.custom.yaml'), PROVIDERS_CUSTOM_YAML);
+    mkdirSync(join(home, 'model', 'sources'), { recursive: true });
+    writeFileSync(join(home, 'model', 'config.yaml'), MODEL_YAML);
+    writeFileSync(join(home, 'model', 'sources', 'custom.json'), PROVIDERS_CUSTOM_JSON);
     // 目录真源 = `model.yaml`（与生产同一档：server 装配时也是设这个变量）
     previousModelConfig = process.env['DIY_MODEL_CONFIG'];
-    process.env['DIY_MODEL_CONFIG'] = join(home, 'model.yaml');
+    process.env['DIY_MODEL_CONFIG'] = join(home, 'model', 'config.yaml');
     app = await createDiyApp({
         config: await resolveConfig({ moduleDir, mode: 'development', overrides: { home } }),
         webDir: null,
@@ -139,15 +140,15 @@ describe('diy.models.list', () => {
     it('configured / snapshotMissing 是状态，不靠「目录恰好空着」去猜', async () => {
         const full = await list();
         expect(full.configured).toBe(true);
-        expect(full.modelConfigPath).toBe(join(home, 'model.yaml'));
+        expect(full.modelConfigPath).toBe(join(home, 'model', 'config.yaml'));
         // 测试数据根没有 data/models.dev.json，但包内有兜底快照 —— 「有没有规格来源」为 true
         expect(full.snapshotMissing).toBe(false);
 
         // 拿掉 model.yaml = 这个实例**没配模型**（不是「配了但没 key」）
-        rmSync(join(home, 'model.yaml'));
+        rmSync(join(home, 'model', 'config.yaml'));
         const empty = await list();
         expect(empty.configured).toBe(false);
-        expect(empty.modelConfigPath).toBe(join(home, 'model.yaml'));
+        expect(empty.modelConfigPath).toBe(join(home, 'model', 'config.yaml'));
         expect(empty.defaultModelKey).toBeUndefined();
     });
 
@@ -163,11 +164,31 @@ describe('diy.models.list', () => {
 // （换 key 不回显、写完回整页快照、缺快照要能报出来）全在协议边界上。
 // 单测 catalog 只能保证「文件写对了」，保证不了「回包没把 key 带回来」。
 
+interface ConfigSourceView {
+    id: string;
+    builtin: boolean;
+    enabled: boolean;
+    url?: string;
+    file?: string;
+    state: 'ok' | 'disabled' | 'error';
+    origin?: 'cache' | 'bundled' | 'file';
+    providerCount: number;
+    issues: Array<{ providerId?: string; message: string }>;
+    providers: Array<{
+        providerId: string;
+        name?: string;
+        modelCount: number;
+        state: 'adopted' | 'duplicate' | 'invalid';
+        issue?: string;
+    }>;
+}
+
 interface ConfigSnapshot {
     home: string;
     modelConfigPath: string;
     snapshotMissing: boolean;
     defaultModelKey?: string;
+    sources: ConfigSourceView[];
     providers: Array<{
         id: string;
         name: string;
@@ -192,7 +213,7 @@ describe('diy.models.config', () => {
     it('给出整页快照：写在哪、缺不缺快照、目录里每家（含还没接的）与模型开关', async () => {
         const snapshot = await config();
         expect(snapshot.home).toBe(home);
-        expect(snapshot.modelConfigPath).toBe(join(home, 'model.yaml'));
+        expect(snapshot.modelConfigPath).toBe(join(home, 'model', 'config.yaml'));
         expect(snapshot.snapshotMissing).toBe(false); // 包内兜底快照算「有」
         expect(snapshot.defaultModelKey).toBe('main@acme/fast');
         const acme = snapshot.providers.find((provider) => provider.id === 'acme')!;
@@ -285,9 +306,9 @@ describe('diy.models.config', () => {
     it('全新数据根（没有 model.yaml）：配置页自己就能配出来 —— 发布产物不依赖仓库脚本', async () => {
         // 硬边界：`scripts/` 不随包发，用户唯一的出路必须在应用内能走完。
         // 以前横幅让人「仓根跑 ./scripts/seed-run-home.sh」—— 对发布版是死路，这里把正确形状钉住。
-        rmSync(join(home, 'model.yaml'), { force: true });
-        rmSync(join(home, 'providers.custom.yaml'), { force: true });
-        expect(existsSync(join(home, 'model.yaml'))).toBe(false);
+        rmSync(join(home, 'model', 'config.yaml'), { force: true });
+        rmSync(join(home, 'model', 'sources', 'custom.json'), { force: true });
+        expect(existsSync(join(home, 'model', 'config.yaml'))).toBe(false);
 
         // ① 接一家 provider（落到 providers.custom.yaml）
         await save('saveProvider', { providerId: 'solo', spec: { api: 'https://solo.example/v1' } });
@@ -296,11 +317,80 @@ describe('diy.models.config', () => {
         // ③ 设默认模型
         const done = await save<ConfigSnapshot>('saveDefaultModel', { modelKey: 'main@solo/solo-1' });
 
-        expect(existsSync(join(home, 'model.yaml'))).toBe(true);
-        expect(done.modelConfigPath).toBe(join(home, 'model.yaml'));
+        expect(existsSync(join(home, 'model', 'config.yaml'))).toBe(true);
+        expect(done.modelConfigPath).toBe(join(home, 'model', 'config.yaml'));
         expect(done.defaultModelKey).toBe('main@solo/solo-1');
         const solo = done.providers.find((provider) => provider.id === 'solo')!;
         expect(solo.kind).toBe('custom');
         expect(solo.accounts.map((account) => [account.name, account.configured])).toEqual([['main', true]]);
+    });
+
+    it('回包带 sources：内置 models.dev（bundled 兜底）与 custom 都列出来，带 provider 摘要', async () => {
+        const snapshot = await config();
+        const modelsDev = snapshot.sources.find((source) => source.id === 'models.dev')!;
+        expect(modelsDev.builtin).toBe(true);
+        expect(modelsDev.state).toBe('ok');
+        expect(modelsDev.origin).toBe('bundled');
+        expect(modelsDev.providerCount).toBeGreaterThan(100);
+        expect(modelsDev.providers.length).toBeGreaterThan(100);
+        const custom = snapshot.sources.find((source) => source.id === 'custom')!;
+        expect(custom.builtin).toBe(true);
+        expect(custom.providers).toEqual([
+            { providerId: 'acme', name: undefined, modelCount: 1, state: 'adopted' },
+        ]);
+    });
+
+    it('sourceProvider：读某个来源里一个 provider 的原始 JSON 规格（按需单个）', async () => {
+        const detail = await save<{ provider: Record<string, unknown> | null }>('sourceProvider', {
+            sourceId: 'custom',
+            providerId: 'acme',
+        });
+        expect(detail.provider).toMatchObject({
+            id: 'acme',
+            npm: '@ai-sdk/openai-compatible',
+            api: 'https://acme.example/v1',
+        });
+        const missing = await save<{ provider: Record<string, unknown> | null }>('sourceProvider', {
+            sourceId: 'custom',
+            providerId: 'nope',
+        });
+        expect(missing.provider).toBeNull();
+    });
+
+    it('saveSource 加本地 file 来源 → config.yaml 的 sources 出现、provider 树带上它；坏 JSON 来源不阻断其它来源', async () => {
+        writeFileSync(
+            join(home, 'model', 'sources', 'team.json'),
+            JSON.stringify({
+                team: {
+                    id: 'team',
+                    name: 'Team Gateway',
+                    api: 'https://team.example/v1',
+                    models: { t1: { id: 't1', name: 'T1' }, t2: { id: 't2', name: 'T2' } },
+                },
+            }),
+            'utf-8',
+        );
+        writeFileSync(join(home, 'model', 'sources', 'broken.json'), '{ not json', 'utf-8');
+        const next = await save<ConfigSnapshot>('saveSource', { id: 'team', file: 'sources/team.json' });
+        await save<ConfigSnapshot>('saveSource', { id: 'broken', file: 'sources/broken.json' });
+        const snapshot = await config();
+        const team = snapshot.sources.find((source) => source.id === 'team')!;
+        expect(team).toMatchObject({ state: 'ok', builtin: false, providerCount: 1 });
+        expect(team.providers).toEqual([{ providerId: 'team', name: 'Team Gateway', modelCount: 2, state: 'adopted' }]);
+        const broken = snapshot.sources.find((source) => source.id === 'broken')!;
+        expect(broken.state).toBe('error');
+        expect(broken.issues[0]?.message).toContain('JSON 解析失败');
+        // 目录里照常包含 team 的模型、acme 的也还在（坏来源不阻断）
+        expect(next.providers.some((provider) => provider.id === 'team')).toBe(true);
+        expect(snapshot.providers.some((provider) => provider.id === 'acme')).toBe(true);
+
+        const raw = await save<{ provider: Record<string, unknown> | null }>('sourceProvider', {
+            sourceId: 'team',
+            providerId: 'team',
+        });
+        expect(raw.provider).toMatchObject({ id: 'team', api: 'https://team.example/v1' });
+
+        const removed = await save<ConfigSnapshot>('removeSource', { id: 'team' });
+        expect(removed.sources.some((source) => source.id === 'team')).toBe(false);
     });
 });

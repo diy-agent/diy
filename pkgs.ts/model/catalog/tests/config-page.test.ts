@@ -21,11 +21,14 @@ import {
 
 function makeHome(files: { model?: string; custom?: string; snapshot?: unknown } = {}): string {
     const home = mkdtempSync(join(tmpdir(), "model-catalog-config-"));
-    if (files.model !== undefined) writeFileSync(join(home, "model.yaml"), files.model, "utf-8");
-    if (files.custom !== undefined) writeFileSync(join(home, "providers.custom.yaml"), files.custom, "utf-8");
+    if (files.model !== undefined) writeFileSync(join(home, "config.yaml"), files.model, "utf-8");
+    if (files.custom !== undefined) {
+        mkdirSync(join(home, "sources"), { recursive: true });
+        writeFileSync(join(home, "sources", "custom.json"), files.custom, "utf-8");
+    }
     if (files.snapshot !== undefined) {
-        mkdirSync(join(home, "data"), { recursive: true });
-        writeFileSync(join(home, "data", "models.dev.json"), JSON.stringify(files.snapshot), "utf-8");
+        mkdirSync(join(home, "sources"), { recursive: true });
+        writeFileSync(join(home, "sources", "models.dev.json"), JSON.stringify(files.snapshot), "utf-8");
     }
     return home;
 }
@@ -54,15 +57,14 @@ const SNAPSHOT = {
     },
 };
 
-const CUSTOM = `goat:
-  id: goat
-  npm: '@ai-sdk/openai-compatible'
-  api: https://goat.example/v1
-  models:
-    m1:
-      id: m1
-      name: Model One
-`;
+const CUSTOM = JSON.stringify({
+    goat: {
+        id: "goat",
+        npm: "@ai-sdk/openai-compatible",
+        api: "https://goat.example/v1",
+        models: { m1: { id: "m1", name: "Model One" } },
+    },
+});
 
 const MODEL = `defaultModel: main@acme/small-1
 stdProviders:
@@ -125,14 +127,14 @@ describe("write：filter / 账号", () => {
     it("saveProvider 写 filter（include null = 删键，空数组 = 也删，不留空 filter: {}）", () => {
         const home = makeHome({ model: MODEL, snapshot: SNAPSHOT });
         saveProvider(home, { providerId: "acme", filter: { include: null, exclude: ["big-1"] } });
-        let doc = loadYaml(readFileSync(join(home, "model.yaml"), "utf-8")) as Record<string, never>;
+        let doc = loadYaml(readFileSync(join(home, "config.yaml"), "utf-8")) as Record<string, never>;
         expect(doc["stdProviders"]).toEqual({
             acme: { accounts: [{ type: "apiKey", name: "main", data: { value: "sk-SECRET-ACME-1234" } }], filter: { exclude: ["big-1"] } },
         });
 
         // 全放行：两个键都空 ⇒ filter 整个消失（不是留一个 `filter: {}`）
         saveProvider(home, { providerId: "acme", filter: { include: null, exclude: null } });
-        doc = loadYaml(readFileSync(join(home, "model.yaml"), "utf-8")) as Record<string, never>;
+        doc = loadYaml(readFileSync(join(home, "config.yaml"), "utf-8")) as Record<string, never>;
         expect((doc["stdProviders"] as Record<string, Record<string, unknown>>)["acme"]!["filter"]).toBeUndefined();
 
         const acme = availableProviders(home).find((provider) => provider.providerId === "acme")!;
@@ -174,7 +176,7 @@ describe("write：filter / 账号", () => {
         saveAccount(home, { providerId: "acme", name: "other", value: "sk-other-key" });
 
         renameAccount(home, "acme", "main", "primary");
-        expect(readFileSync(join(home, "model.yaml"), "utf-8")).toContain("sk-SECRET-ACME-1234");
+        expect(readFileSync(join(home, "config.yaml"), "utf-8")).toContain("sk-SECRET-ACME-1234");
         const afterRename = availableProviders(home).find((p) => p.providerId === "acme");
         expect(afterRename?.accounts.map((account) => account.name)).toEqual(["primary", "other"]);
 
@@ -184,7 +186,7 @@ describe("write：filter / 账号", () => {
         removeAccount(home, "acme", "primary");
         const afterRemove = availableProviders(home).find((p) => p.providerId === "acme");
         expect(afterRemove?.accounts.map((account) => account.name)).toEqual(["other"]);
-        expect(readFileSync(join(home, "model.yaml"), "utf-8")).not.toContain("sk-SECRET-ACME-1234");
+        expect(readFileSync(join(home, "config.yaml"), "utf-8")).not.toContain("sk-SECRET-ACME-1234");
         // 删不存在的账号要报错（静默成功的「删了但还留着」最难排）
         expect(() => removeAccount(home, "acme", "primary")).toThrow(/没有账号/);
     });
@@ -199,7 +201,7 @@ describe("write：filter / 账号", () => {
         removeAccount(home, "acme", "main");
         removeAccount(home, "acme", "second");
 
-        const text = readFileSync(join(home, "model.yaml"), "utf-8");
+        const text = readFileSync(join(home, "config.yaml"), "utf-8");
         expect(text).not.toContain("accounts: []");
         const acme = availableProviders(home).find((provider) => provider.providerId === "acme");
         expect(acme?.configured).toBe(false);

@@ -1,4 +1,4 @@
-// 包内快照兜底：空数据根（没有 data/models.dev.json）也必须能列出标准 provider。
+// 包内快照兜底：空数据根（没有 sources/models.dev.json）也必须能列出标准 provider。
 // 这是这一包存在的理由 —— 新 worktree / 新机器第一脚就踩空的问题，锁在这里。
 
 import { mkdtempSync } from 'node:fs';

@@ -29,10 +29,13 @@ import {
     type ModelConfigProvider,
     type ModelConfigSnapshot,
 } from '@diy-agent/entity-chat';
+import { Button, Collapsible, CollapsibleContent, CollapsibleTrigger, Input } from '@diy-agent/ui-shadcn';
 import { useForm, useStore } from '@tanstack/react-form';
+import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
 import { DefaultModelCard } from './DefaultModelCard';
+import { SourcesPanel } from './ModelConfigSources';
 
 /** 模型设置页的草稿 owner（page:<route>） */
 const MODELS_OWNER = pageOwner('models');
@@ -160,6 +163,8 @@ export function ModelConfigView() {
     const [busy, setBusy] = React.useState(false);
     const [query, setQuery] = React.useState('');
     const [selected, setSelected] = React.useState('');
+    // 未连接服务商组：默认折叠；搜索有输入时自动展开（清空搜索回到折叠）
+    const [restOpen, setRestOpen] = React.useState(false);
     // 详情区的 tab 放顶层：切供应商时 ProviderDetail 会重挂载，tab 状态要留住
     // 默认落「账号」：进配置页最常见的两件事是填 key / 换 key（2026-12-20 用户裁）
     const [detailTab, setDetailTab] = React.useState<'accounts' | 'models'>('accounts');
@@ -277,33 +282,56 @@ export function ModelConfigView() {
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto px-2 py-2">
                     {connected.length > 0 ? (
-                        <Group label="已连接" count={connected.length}>
-                            {connected.filter(match).map((provider) => (
-                                <ProviderRow
-                                    key={provider.id}
-                                    provider={provider}
-                                    selected={current?.id === provider.id}
-                                    onSelect={() => setSelected(provider.id)}
-                                />
-                            ))}
-                        </Group>
+                        <div className="mb-2 rounded-lg border border-border bg-card p-1.5">
+                            <div className="flex items-center gap-2 px-1.5 pb-1 pt-1">
+                                <span className="text-sm font-medium text-foreground">已连接</span>
+                                <span className="text-xs tabular-nums text-muted-foreground">{connected.length}</span>
+                            </div>
+                            <div className="space-y-0.5">
+                                {connected.filter(match).map((provider) => (
+                                    <ProviderRow
+                                        key={provider.id}
+                                        provider={provider}
+                                        selected={current?.id === provider.id}
+                                        onSelect={() => setSelected(provider.id)}
+                                    />
+                                ))}
+                            </div>
+                        </div>
                     ) : null}
-                    <Group label={connected.length > 0 ? '未连接' : '服务商'} count={rest.filter(match).length}>
-                        {rest.filter(match).map((provider) => (
-                            <ProviderRow
-                                key={provider.id}
-                                provider={provider}
-                                selected={current?.id === provider.id}
-                                onSelect={() => setSelected(provider.id)}
-                            />
-                        ))}
-                    </Group>
+                    {rest.length > 0 ? (
+                        <Collapsible
+                            open={keyword !== '' || restOpen}
+                            onOpenChange={(next) => {
+                                // 搜索中强制展开；清空搜索回到用户上次的手动状态（缺省折叠）
+                                if (keyword === '') setRestOpen(next);
+                            }}
+                        >
+                            <CollapsibleTrigger className="group/rest flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground">
+                                <ChevronRight className="size-3.5 transition-transform duration-150 group-aria-expanded/rest:rotate-90" />
+                                <span>{connected.length > 0 ? '未连接' : '服务商'}</span>
+                                <span className="h-px flex-1 bg-border" />
+                                <span className="tabular-nums">{rest.filter(match).length}</span>
+                            </CollapsibleTrigger>
+                            <CollapsibleContent className="space-y-0.5 pt-0.5">
+                                {rest.filter(match).map((provider) => (
+                                    <ProviderRow
+                                        key={provider.id}
+                                        provider={provider}
+                                        selected={current?.id === provider.id}
+                                        onSelect={() => setSelected(provider.id)}
+                                    />
+                                ))}
+                            </CollapsibleContent>
+                        </Collapsible>
+                    ) : null}
                     {providers.length === 0 ? (
                         <p className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">
-                            目录里一家都没有 —— 包内快照和数据根都没有规格。点上面的
+                            目录里一家都没有 —— 包内快照和数据源都没有规格。点上面的
                             「更新模型数据」从 models.dev 拉一份，或点下面的「添加自定义服务商」手写一家。
                         </p>
                     ) : null}
+                    <SourcesPanel snapshot={snapshot} busy={busy} onRun={run} />
                 </div>
                 <AddCustomProvider
                     known={providers.map((provider) => provider.id)}
@@ -339,20 +367,6 @@ export function ModelConfigView() {
     );
 }
 
-function Group({ label, count, children }: { label: string; count: number; children: React.ReactNode }) {
-    if (count === 0) return null;
-    return (
-        <div className="mb-1">
-            <div className="flex items-center gap-2 px-1.5 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                <span>{label}</span>
-                <span className="h-px flex-1 bg-border" />
-                <span>{count}</span>
-            </div>
-            {children}
-        </div>
-    );
-}
-
 function ProviderRow({
     provider,
     selected,
@@ -363,19 +377,20 @@ function ProviderRow({
     onSelect: () => void;
 }) {
     const accounts = accountsConfigured(provider);
-    // 没接账号的整行压到弱对比：它只是「还能接」的候选，不该跟已连接的抢注意力
+    // 没接账号的整行压到弱对比：它只是「还能接」的候选，不该跟已连接的抢注意力（但保持可读）
     const tint = selected
-        ? 'bg-muted font-semibold text-foreground'
+        ? 'bg-accent font-medium text-accent-foreground'
         : accounts > 0
-          ? 'text-foreground/90 hover:bg-muted/60'
+          ? 'text-foreground hover:bg-muted/60'
           : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground';
     return (
         <button
+            type="button"
             onClick={onSelect}
-            className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${tint}`}
+            className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors ${tint}`}
         >
             <span className="min-w-0 flex-1 truncate">{provider.name}</span>
-            <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                 {accounts > 0 ? `${String(accounts)} 账号` : `${String(provider.models.length)} 模型`}
             </span>
         </button>
@@ -1469,7 +1484,7 @@ function AddCustomProvider({
         >
             <p className="text-[11px] leading-relaxed text-muted-foreground">
                 目录里没有的那家（自建 / 局域网网关）。规格写进{' '}
-                <code className="text-foreground">providers.custom.yaml</code>，模型要自己加。
+                <code className="text-foreground">sources/custom.json</code>，模型要自己加。
             </p>
             <form.Field
                 name="id"

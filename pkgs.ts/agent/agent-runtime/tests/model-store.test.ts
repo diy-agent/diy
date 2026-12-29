@@ -106,11 +106,12 @@ describe('模型 store 工厂（file / static）', () => {
         expect(createStaticModelStore(OPTIONS).list()).toEqual(OPTIONS);
     });
 
-    it('createFileModelStore：按传入 env 读 model.yaml（缺省空 env = 没有目录）', () => {
+    it('createFileModelStore：按传入 env 读 model/config.yaml（缺省空 env = 没有目录）', () => {
         const dir = mkdtempSync(join(tmpdir(), 'agent-model-store-'));
         dirs.push(dir);
+        mkdirSync(join(dir, 'sources'), { recursive: true });
         writeFileSync(
-            join(dir, 'model.yaml'),
+            join(dir, 'config.yaml'),
             `stdProviders:
   acme:
     accounts:
@@ -123,9 +124,8 @@ describe('模型 store 工厂（file / static）', () => {
 `,
             'utf8',
         );
-        mkdirSync(join(dir, 'data'), { recursive: true });
         writeFileSync(
-            join(dir, 'data', 'models.dev.json'),
+            join(dir, 'sources', 'models.dev.json'),
             JSON.stringify({
                 acme: {
                     id: 'acme',
@@ -137,7 +137,7 @@ describe('模型 store 工厂（file / static）', () => {
             }),
             'utf8',
         );
-        const store = createFileModelStore({ env: { DIY_MODEL_CONFIG: join(dir, 'model.yaml') } });
+        const store = createFileModelStore({ env: { DIY_MODEL_CONFIG: join(dir, 'config.yaml') } });
         expect(store.list().map((option) => [option.modelKey, option.provider, option.account, option.model, option.label])).toEqual([
             ['main@acme/small-1', 'acme', 'main', 'small-1', 'Small 1'],
         ]);

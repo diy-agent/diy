@@ -62,8 +62,8 @@ let env: NodeJS.ProcessEnv;
 
 beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'diy-go-usage-'));
-    writeFileSync(join(home, 'model.yaml'), MODEL_YAML);
-    env = { DIY_MODEL_CONFIG: join(home, 'model.yaml') };
+    writeFileSync(join(home, 'config.yaml'), MODEL_YAML);
+    env = { DIY_MODEL_CONFIG: join(home, 'config.yaml') };
 });
 
 afterEach(() => {
@@ -152,9 +152,9 @@ describe('GoUsageMonitor.snapshot', () => {
         expect(calls).toHaveLength(0);
 
         const otherHome = mkdtempSync(join(tmpdir(), 'diy-go-usage-empty-'));
-        writeFileSync(join(otherHome, 'model.yaml'), 'stdProviders: {}\n');
+        writeFileSync(join(otherHome, 'config.yaml'), 'stdProviders: {}\n');
         const other = await new GoUsageMonitor({
-            env: { DIY_MODEL_CONFIG: join(otherHome, 'model.yaml') },
+            env: { DIY_MODEL_CONFIG: join(otherHome, 'config.yaml') },
             fetch,
             now: () => 1_000,
         }).snapshot();

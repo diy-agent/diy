@@ -73,13 +73,13 @@ afterEach(() => {
 
 describe('provider strategy 按 provider id 生效', () => {
     it('opencode-go + sessionId ⇒ 带 x-opencode-session；不再带 prompt_cache_retention', async () => {
-        const request = await sendOne('main@opencode-go/fast', 'chat-1');
+        const request = await sendOne('main@opencode-go/deepseek-v4.1-flash', 'chat-1');
         expect(request.headers['x-opencode-session']).toBe('chat-1');
         expect(request.body['prompt_cache_retention']).toBeUndefined();
     });
 
     it('opencode-go 没有 sessionId ⇒ 不补空 header', async () => {
-        const request = await sendOne('main@opencode-go/fast');
+        const request = await sendOne('main@opencode-go/deepseek-v4.1-flash');
         expect(request.headers['x-opencode-session']).toBeUndefined();
     });
 

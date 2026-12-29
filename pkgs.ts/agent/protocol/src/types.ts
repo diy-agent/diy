@@ -1713,8 +1713,10 @@ export interface ModelConfigProvider {
     id: string;
     name: string;
     kind: 'std' | 'custom';
-    /** 在 `model.yaml` 里（false = 目录里可用、还没接） */
+    /** 在 `model/config.yaml` 里（false = 目录里可用、还没接） */
     configured: boolean;
+    /** 规格来自哪个来源（`models.dev` / `custom` / 导入来源 id）；没有规格 = 缺省 */
+    source?: string;
     /** 上游基址；缺 = 发不出请求（这家整家进不了目录） */
     api?: string;
     npm?: string;
@@ -1726,16 +1728,53 @@ export interface ModelConfigProvider {
     models: ModelConfigModel[];
 }
 
+/** 一个来源的问题（故障 provider 带 providerId；整份 JSON 解析失败等没有） */
+export interface ModelConfigSourceIssue {
+    providerId?: string;
+    message: string;
+}
+
+/** 来源里的一个 provider 摘要（配置页 provider 树用） */
+export interface ModelConfigSourceProvider {
+    providerId: string;
+    name?: string;
+    modelCount: number;
+    /** adopted = 采纳进目录；duplicate = 同名被剔除；invalid = 字段校验失败 */
+    state: 'adopted' | 'duplicate' | 'invalid';
+    issue?: string;
+}
+
+/** 配置页「数据源」区的来源状态（`models.config.sources`） */
+export interface ModelConfigSourceView {
+    id: string;
+    builtin: boolean;
+    enabled: boolean;
+    url?: string;
+    /** 实际读 / 缓存的文件（绝对路径） */
+    file?: string;
+    state: 'ok' | 'disabled' | 'error';
+    origin?: 'cache' | 'bundled' | 'file';
+    /** 采纳进目录的 provider 数（被同名冲突 / 校验失败剔除的不算） */
+    providerCount: number;
+    issues: ModelConfigSourceIssue[];
+    /** 来源里的 provider 摘要（树形展示用；按文件里的出现顺序） */
+    providers: ModelConfigSourceProvider[];
+    /** 数据文件 mtime（epoch ms） */
+    updatedAt?: number;
+}
+
 /** `diy.models.config` 的回包；写方法的回包也是它（写完重算一份，界面不必自己拼） */
 export interface ModelConfigSnapshot {
     /** 数据根（页头说清「这份配置写在哪」） */
     home: string;
     modelConfigPath: string;
     snapshotMissing: boolean;
-    /** `model.yaml` 顶层 `defaultModel`；没设 = 缺省（界面不猜） */
+    /** `config.yaml` 顶层 `defaultModel`；没设 = 缺省（界面不猜） */
     defaultModelKey?: string;
-    /** `model.yaml` 顶层 `visionModel`；没设 = 当前模型 image-capable 时用它 */
+    /** `config.yaml` 顶层 `visionModel`；没设 = 当前模型 image-capable 时用它 */
     visionModelKey?: string;
+    /** 各来源的加载状态（含 error + 故障 provider 列表；不静默吞） */
+    sources: ModelConfigSourceView[];
     providers: ModelConfigProvider[];
 }
 

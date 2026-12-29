@@ -177,6 +177,8 @@ export type {
     ModelConfigModel,
     ModelConfigProvider,
     ModelConfigSnapshot,
+    ModelConfigSourceProvider,
+    ModelConfigSourceView,
     ProviderPatchInput,
 } from './modelConfig';
 

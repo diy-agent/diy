@@ -6,13 +6,16 @@
 //     --base-url https://opencode.ai/inference/go/openai/v1 --api-key "$OPENCODE_API_KEY" \
 //     --model deepseek-v4.1-flash
 //
-// 为什么要「合并」而不是直接覆写整份文件：`model.yaml` 里通常已经有生产 provider 的账号，
-// 整份覆写等于把人的配置删了。这里只碰 `customProviders.diy-test` / `providers.custom.yaml`
+// 为什么要「合并」而不是直接覆写整份文件：`model/config.yaml` 里通常已经有生产 provider 的账号，
+// 整份覆写等于把人的配置删了。这里只碰 `customProviders.diy-test` / `model/sources/custom.json`
 // 的 `diy-test` 两个块，其余原样保留（键序也尽量保留 —— 人的文件还是人能读的样子）。
+//
+// 2026-12-29 起模型配置在 `<数据根>/model/`：`config.yaml`（配置层）+ `sources/custom.json`
+// （自定义 provider 规格，统一 models.dev 格式的 JSON）。
 //
 // 为什么写 **custom** 而不是往 stdProviders 里加：std provider 的模型规格来自 models.dev
 // 快照，凭空加一个 std provider 只会得到「配了账号但没有模型」。自定义 provider 的规格来自
-// `providers.custom.yaml`，是唯一能自给自足的一档。
+// `sources/custom.json`，是唯一能自给自足的一档。
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -59,11 +62,29 @@ function writeYaml(path, value) {
     writeFileSync(path, dumpYaml(value, { lineWidth: 200, noRefs: true, sortKeys: false }), { mode: 0o600 });
 }
 
-mkdirSync(home, { recursive: true });
+const modelDir = join(home, 'model');
+const sourcesDir = join(modelDir, 'sources');
+mkdirSync(sourcesDir, { recursive: true });
 
-// ── providers.custom.yaml：provider 的**模型规格**（目录里「有哪些模型」的唯一来源） ──
-const specPath = join(home, 'providers.custom.yaml');
-const spec = readYaml(specPath);
+/** 读一份 JSON 映射；不存在 ⇒ {} */
+function readJson(path) {
+    if (!existsSync(path)) return {};
+    const text = readFileSync(path, 'utf8');
+    if (text.trim() === '') return {};
+    const parsed = JSON.parse(text);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(`${path} 顶层必须是对象`);
+    }
+    return parsed;
+}
+
+function writeJson(path, value) {
+    writeFileSync(path, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+}
+
+// ── sources/custom.json：provider 的**模型规格**（目录里「有哪些模型」的唯一来源） ──
+const specPath = join(sourcesDir, 'custom.json');
+const spec = readJson(specPath);
 spec[PROVIDER] = {
     name: '测试用真模型（seed-test-llm）',
     npm: '@ai-sdk/openai-compatible',
@@ -83,10 +104,10 @@ spec[PROVIDER] = {
         },
     },
 };
-writeYaml(specPath, spec);
+writeJson(specPath, spec);
 
-// ── model.yaml：账号（key）+ 默认模型 ──
-const configPath = join(home, 'model.yaml');
+// ── model/config.yaml：账号（key）+ 默认模型 ──
+const configPath = join(modelDir, 'config.yaml');
 const config = readYaml(configPath);
 config.customProviders = { ...(config.customProviders ?? {}) };
 config.customProviders[PROVIDER] = {

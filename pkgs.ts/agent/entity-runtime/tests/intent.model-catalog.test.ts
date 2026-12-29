@@ -99,7 +99,7 @@ customProviders:
 `,
         });
         expect(() => modelOf('main@acme/fast', { providerStrategies: testProviderStrategies })).toThrow(
-            /不在 model\.yaml 的 filter\.include 白名单里/,
+            /不在 config\.yaml 的 filter\.include 白名单里/,
         );
     });
 
@@ -122,7 +122,7 @@ customProviders:
         modelHomeDir = useModelHome({ modelYaml: 'customProviders: {}\n' });
         expect(defaultModelKeyOf()).toBeUndefined();
         expect(() => modelOf('', { providerStrategies: testProviderStrategies })).toThrow(/没有指定模型/);
-        expect(() => modelOf('', { providerStrategies: testProviderStrategies })).toThrow(/model\.yaml/);
+        expect(() => modelOf('', { providerStrategies: testProviderStrategies })).toThrow(/config\.yaml/);
     });
 
     it('会话 id 只影响请求头，不影响解析（不给也不炸）', async () => {

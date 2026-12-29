@@ -17,7 +17,7 @@ updated: 2026-12-23
 
 ## config
 
-「X 怎么配」三处：模型/价格 `$DIY_HOME/model.yaml`（读值走 `api.models.list({})` / `api.models.config({})`）· 人物 `$DIY_HOME/personas.yaml` · 上下文组装 `$DIY_HOME/context.yaml`。代码内缺省值走 `where#code`。
+「X 怎么配」三处：模型/价格 `$DIY_HOME/model/config.yaml` + `model/sources/*.json`（读值走 `api.models.list({})` / `api.models.config({})`）· 人物 `$DIY_HOME/personas.yaml` · 上下文组装 `$DIY_HOME/context.yaml`。代码内缺省值走 `where#code`。
 
 ## data
 

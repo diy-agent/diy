@@ -1,12 +1,12 @@
 // index.ts —— 模型接入（`@diy-agent/model-runtime`，2026-12-14 #73 批 2 从 entity-runtime 拆出）：
-// **目录与 key 都从 model.yaml 来**（`@diy-agent/model-catalog`），
+// **目录与 key 都从 `<数据根>/model/`（config.yaml + sources/*.json）来**（`@diy-agent/model-catalog`），
 // provider 的私有请求头从 `@diy-agent/llm-provider/strategies` 来。
 //
 // 为什么单独成包：它**不依赖任何 store**（不碰 sqlite、不碰会话），所以「内存 bot」
 // 只用「这个包 + 一个内存 store」就能跑 —— 迁移阶段的临时 bot 只需要这两样。
 // 以前它住在 `entity-runtime` 里，而那个包连带 sqlite，等于「要读个模型配置得拉进一个库」。
 //
-// 本文件里**没有任何 provider 名单**：加一个 provider = 改 `model.yaml` / `providers.custom.yaml`，
+// 本文件里**没有任何 provider 名单**：加一个 provider = 改 `config.yaml` / `sources/*.json`，
 // 不改代码。原先的 `PROVIDER_API` / `PROVIDER_ENV` 两张表就是「加 provider 要改服务端代码」的
 // 由来 —— 它们与 `model.yaml` 各自演进，迟早对不上（而且没有一条测试能发现对不上）。
 //
@@ -99,10 +99,10 @@ export function parseModelKey(value: string): ParsedModelKey {
 export { snapshotAvailable, snapshotPath } from '@diy-agent/model-catalog';
 
 /** 「本实例没有模型配置」的统一话术（`undefined` 数据根的三个出口共用） */
-const NO_MODEL_HOME = '本实例没有模型配置：需要 DIY_HOME（数据根，含 model.yaml）或 DIY_MODEL_CONFIG';
+const NO_MODEL_HOME = '本实例没有模型配置：需要 DIY_HOME（数据根，含 model/config.yaml）或 DIY_MODEL_CONFIG';
 
 /** 「本实例没有模型配置」时给用户的下一动作 —— 必须能在应用内完成（发布产物没有仓库脚本） */
-const NO_MODEL_HOME_HINT = '在应用「设置 → 模型」里填 provider 与 key（会写到 <数据根>/model.yaml）';
+const NO_MODEL_HOME_HINT = '在应用「设置 → 模型」里填 provider 与 key（会写到 <数据根>/model/config.yaml）';
 
 /** 对话场景的输出上限缺省（对齐老路径 `local-agent.ts` 的 16384 场景缺省） */
 export const DEFAULT_MAX_OUTPUT_TOKENS = 16_384;
@@ -297,7 +297,7 @@ export function modelOf(modelKey: string, options: ModelOptions): LanguageModel 
     const resolved = modelKey.trim() === '' ? defaultModelKeyOf(env) : modelKey;
     if (resolved === undefined) {
         throw new Error(
-            `没有指定模型，且 ${home}/model.yaml 里没有 defaultModel（不会去别处找）` +
+            `没有指定模型，且 ${home}/config.yaml 里没有 defaultModel（不会去别处找）` +
                 `，也没配账号 —— 在应用「设置 → 模型」里配一家 provider 与账号`,
         );
     }
@@ -310,14 +310,14 @@ export function modelOf(modelKey: string, options: ModelOptions): LanguageModel 
             reason: 'missing',
             message:
                 `模型目录里没有 ${key.provider}/${key.model}（数据根 ${home}：` +
-                'model.yaml 没配这个 provider，或 providers.custom.yaml / models.dev 快照里没有这个模型）',
+                'config.yaml 没配这个 provider，或 sources/*.json 里没有这个模型）',
         });
     }
     if (lookup.state === 'disabled') {
         const why =
             lookup.reason === 'excluded'
-                ? 'model.yaml 的 filter.exclude 把它关了'
-                : '不在 model.yaml 的 filter.include 白名单里';
+                ? 'config.yaml 的 filter.exclude 把它关了'
+                : '不在 config.yaml 的 filter.include 白名单里';
         throw new ModelUnavailableError({
             providerId: key.provider,
             modelId: key.model,
