@@ -1886,10 +1886,13 @@ describe('worker 租约 RPC（workerLeases.*·批 11 / u42 接线）', () => {
                 input: { title: 'worker 租约 RPC 任务', projectId: 'proj:diy' },
             });
             try {
-                const empty = await binding.invoke<unknown, { leases: unknown[] }>('diy.workerLeases.list', {
-                    input: { workId: created.id },
-                });
+                const empty = await binding.invoke<
+                    unknown,
+                    { leases: unknown[]; activity: Record<string, unknown> }
+                >('diy.workerLeases.list', { input: { workId: created.id } });
                 expect(empty.leases).toEqual([]);
+                // u85：没有租约 → activity 空对象（不白查库）
+                expect(empty.activity).toEqual({});
 
                 const swept = await binding.invoke<unknown, { expired: number; leases: unknown[] }>(
                     'diy.workerLeases.reclaimExpired',
@@ -1904,6 +1907,19 @@ describe('worker 租约 RPC（workerLeases.*·批 11 / u42 接线）', () => {
                 >('diy.workerLeases.acquire', { input: { workId: created.id } });
                 expect(acquired.lease).toMatchObject({ workId: created.id, status: 'active' });
                 expect(acquired.lease.workitemId).toBeUndefined();
+
+                // u85：list 按 Work 投影 worker 活动（新租约的 worker 会话什么都没干 → 全零）
+                const withActivity = await binding.invoke<
+                    unknown,
+                    { leases: unknown[]; activity: Record<string, Record<string, unknown>> }
+                >('diy.workerLeases.list', { input: { workId: created.id } });
+                expect(withActivity.activity[created.id]).toEqual({
+                    running: false,
+                    queued: 0,
+                    pendingAsks: 0,
+                    unread: 0,
+                    broken: false,
+                });
 
                 await expect(
                     binding.invoke('diy.workerLeases.acquire', {

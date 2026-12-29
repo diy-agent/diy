@@ -63,6 +63,7 @@ import {
 import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy-runtime';
 import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } from './wait-bus';
 import { cacheStateOf } from './cache-state';
+import { workerActivityByWork } from './worker-activity';
 import { backfillFlowTaskLevel, type FlowBackfillDb } from './flow-backfill';
 import type { RecentSpanEntry } from '@diy-agent/diy-observability';
 import { configureSlowLog, startLoopLag, timed, timedAsync, type LoopLagMonitor } from '@diy-agent/diy-observability';
@@ -6013,14 +6014,33 @@ export async function createDiyApp(opts: {
                         ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
                     }),
                 }),
-                list: async ({ input }) => ({
-                    leases: await store.listWorkerLeases({
+                /**
+                 * 查租约 + 按 Work 投影的 worker 活动（u85）：`activity[workId]` = 该 Work 最新
+                 * worker 会话的 running / queued / pendingAsks / unread / broken（侧栏蜂窝直接读，
+                 * 不必逐 Work 再问 actor；没有租约的 Work 不出键）。口径与 chat.list 的侧栏字段同源。
+                 */
+                list: async ({ input }) => {
+                    const leases = await store.listWorkerLeases({
                         ...(input.workId === undefined ? {} : { workId: input.workId }),
                         ...(input.workerBotId === undefined ? {} : { workerBotId: input.workerBotId }),
                         ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
                         ...(input.status === undefined ? {} : { status: input.status }),
-                    }),
-                }),
+                    });
+                    return {
+                        leases,
+                        activity: await workerActivityByWork(leases, {
+                            // 在跑只问已激活的房间（没激活的 worker 会话不可能在跑）
+                            isRunning: async (chatId, botId) => {
+                                const hot = bots.get(chatId);
+                                return hot !== undefined && (await hot.runningBots()).includes(botId);
+                            },
+                            queuedByChat: () => store.queuedByChat(),
+                            pendingAsksByChat: () => store.pendingAsksByChat(),
+                            unreadByChat: () => store.unreadByChat(),
+                            outcomeOf: async (chatId, botId) => (await turnOf(chatId, botId))?.outcome,
+                        }),
+                    };
+                },
                 reclaimExpired: async ({ input }) =>
                     await store.reclaimExpiredWorkerLeases(input.workId === undefined ? {} : { workId: input.workId }),
                 write: async ({ input }) => ({

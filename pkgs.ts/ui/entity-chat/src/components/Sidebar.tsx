@@ -10,7 +10,7 @@ import type { Chat } from '../model';
 import type { NavContext, NavHost } from '../nav';
 import { NAV_SOURCES } from '../nav/index';
 import { useAddress } from '../store';
-import { toggleHoneyDensity, useHoneyDensity } from '../nav/honeyDensity';
+import { HONEY_DENSITY_LABEL, nextHoneyDensity, toggleHoneyDensity, useHoneyDensity } from '../nav/honeyDensity';
 import { Button } from '@diy-agent/ui-shadcn';
 import { EdgeHandle } from './EdgeHandle';
 
@@ -211,12 +211,9 @@ export function Sidebar({
                                 variant="ghost"
                                 size="icon-xs"
                                 onClick={toggleHoneyDensity}
-                                title={
-                                    honeyDensity === 'one-line'
-                                        ? '蜂窝：单行（点击切成两行）'
-                                        : '蜂窝：两行（点击切单行）'
-                                }
+                                title={`蜂窝密度：${HONEY_DENSITY_LABEL[honeyDensity]}（点击切到${HONEY_DENSITY_LABEL[nextHoneyDensity(honeyDensity)]}）`}
                                 aria-label="切换侧栏蜂窝密度"
+                                data-honey-density-toggle={honeyDensity}
                                 className="text-muted-foreground"
                             >
                                 <LayoutGrid className="size-4" />
