@@ -28,8 +28,8 @@ import { workItemTools } from './workItems';
 import { workerLeaseTools } from './workerLeases';
 
 export interface WorkToolsOptions {
-    /** 任务日志写入口；不传 = 没有 journal 工具 */
-    onJournal?: (input: { kind: JournalKind; text: string }) => void | Promise<void>;
+    /** 任务日志写入口（workId = 工具显式传的 Work id）；不传 = 没有 journal 工具 */
+    onJournal?: (input: { workId: string; kind: JournalKind; text: string; workitemId?: string }) => void | Promise<void>;
     /**
      * 日志种类枚举（宿主注入：entity-runtime 的 `JOURNAL_KINDS`）。
      * 传了 `onJournal` 就必须一并传它（缺了会抛错，免得静默少一个工具）。

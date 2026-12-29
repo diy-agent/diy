@@ -5,8 +5,8 @@
 //   · worker：heartbeat / release / write（写 deliverable / receipt，必须带 fencing token）
 //   · u78：租约一律是 **Work 级**（没有单条 WorkItem 租约）—— 一个 Work 同时只有一张 active 租约，
 //     worker 覆盖该 Work 的全部 WorkItem；`worker_lease_write` 的 workitemId 只是「写在哪条条目上」。
-//   · `worker_lease_write` 的 workId：任务房宿主给了 workId；worker 的 Session 房没有 Work ——
-//     从自己名下的租约反查（租约上记着 work_id）。
+//   · **workId 必填**（2026-12-28）：acquire / list / write 都要调用方显式传 workId（取自 vars.works
+//     条目里的 id）—— 没有「当前聚焦 Work」默认值；宿主 `workIdOf` 按下发它并校验范围。
 //
 // 权限 / 持有者 / token 校验都在 store（leases.ts），工具层只做参数与「我是谁」的绑定。
 
@@ -14,19 +14,6 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
 import type { WorkerLeaseHost } from '@diy-agent/work-contracts';
-
-/** 从租约里反查 workId（worker Session 房没有 host.workId 时用） */
-async function resolveWorkId(host: WorkerLeaseHost): Promise<string> {
-    if (host.workId !== undefined && host.workId !== '') return host.workId;
-    const leases = await host.store.listWorkerLeases({ workerBotId: host.botId });
-    const lease = [...leases].reverse().find((item) => item.status === 'active') ?? leases.at(-1);
-    if (lease === undefined) {
-        throw new Error(`找不到 worker ${host.botId} 的租约（先 acquire）`, {
-            cause: { code: 'worker-lease/no-active' },
-        });
-    }
-    return lease.workId;
-}
 
 export function workerLeaseTools(host: WorkerLeaseHost): ToolSet {
     return {
@@ -36,15 +23,10 @@ export function workerLeaseTools(host: WorkerLeaseHost): ToolSet {
                 '**效果**：返回 lease（leaseId / workerBotId / sessionId / fencingToken / expiresAt）；' +
                 '一个 Work 同时只有一张 active 租约（已有会被拒，先 revoke 或等过期）；worker 不能再派 worker（单级）。',
             inputSchema: z.object({
-                workId: z.string().min(1).optional().describe('Work（任务）id；缺省用当前房间的 Work'),
+                workId: z.string().min(1).describe('Work（任务）id（必填；取自上下文 vars.works 条目里的 id）'),
             }),
             execute: async ({ workId }) => {
-                const targetWork = workId ?? host.workId;
-                if (targetWork === undefined || targetWork === '') {
-                    throw new Error('worker_lease_acquire 需要 workId（当前房间没有 Work）', {
-                        cause: { code: 'worker-lease/no-work' },
-                    });
-                }
+                const targetWork = await host.workIdOf(workId);
                 return await host.store.acquireWorkerLease({ workId: targetWork, parentBotId: host.botId });
             },
         }),
@@ -95,13 +77,15 @@ export function workerLeaseTools(host: WorkerLeaseHost): ToolSet {
 
         worker_lease_list: tool({
             description:
-                '**何时用**：看租约（当前房间的 / 自己的）。**效果**：回 leases 数组（读前先懒判过期）。',
+                '**何时用**：看某个 Work 的租约。**效果**：回 leases 数组（读前先懒判过期）；`workId` 必填。',
             inputSchema: z.object({
+                workId: z.string().min(1).describe('Work（任务）id（必填；只看这个 Work 的租约）'),
                 status: z.enum(['active', 'released', 'expired', 'revoked']).optional().describe('按状态筛'),
             }),
-            execute: async ({ status }) => {
+            execute: async ({ workId, status }) => {
+                const targetWork = await host.workIdOf(workId);
                 const filter = {
-                    ...(host.workId === undefined ? { workerBotId: host.botId } : { workId: host.workId }),
+                    workId: targetWork,
                     ...(status === undefined ? {} : { status }),
                 };
                 return { leases: await host.store.listWorkerLeases(filter) };
@@ -115,15 +99,16 @@ export function workerLeaseTools(host: WorkerLeaseHost): ToolSet {
                 '（租约是 Work 级 —— 覆盖该 Work 的全部 WorkItem，写哪条由 `workitemId` 指定）' +
                 '**效果**：返回写后的 workitem 字段；不负责标 done（done 走 workitem_upsert，验收/打回归人）。',
             inputSchema: z.object({
+                workId: z.string().min(1).describe('Work（任务）id（必填；取自上下文 vars.works 条目里的 id）'),
                 workitemId: z.string().min(1).describe('写在哪条 WorkItem 上'),
                 token: z.number().int().describe('fencing token（acquire 返回的那个）'),
                 deliverable: z.string().optional().describe('交付正文（不给 = 不改）'),
                 receipt: z.string().optional().describe('回执：做了什么 + 证据（不给 = 不改）'),
             }),
-            execute: async ({ workitemId, token, deliverable, receipt }) => {
-                const workId = await resolveWorkId(host);
+            execute: async ({ workId, workitemId, token, deliverable, receipt }) => {
+                const targetWork = await host.workIdOf(workId);
                 return await host.store.writeWorkerOutput({
-                    workId,
+                    workId: targetWork,
                     workitemId,
                     workerBotId: host.botId,
                     fencingToken: token,

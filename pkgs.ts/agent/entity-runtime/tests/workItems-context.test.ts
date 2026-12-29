@@ -25,7 +25,7 @@ describe('works 上下文文本（vars.works）', () => {
     });
 
     it('唯一账本上下文：vars.works（YAML）—— 只列未 closed 行 + counts；不再有 vars.workItems/vars.work', () => {
-        const out = worksContextText({ works: [work], focusedWorkId: work.id });
+        const out = worksContextText({ works: [work] });
         expect(out.mode).toBe('full');
         expect(out.text).toContain('works:');
         expect(out.text).toContain("'7':");
@@ -42,7 +42,6 @@ describe('works 上下文文本（vars.works）', () => {
         const out = worksContextText({
             works: [{ ...work, flowId: 'dev', flowCurrent: 'verify' }],
             catalog: defaultFlowCatalog(),
-            focusedWorkId: work.id,
         });
         expect(out.text).toContain('flow:');
         expect(out.text).toContain('current: verify');
@@ -50,7 +49,6 @@ describe('works 上下文文本（vars.works）', () => {
             worksContextValue({
                 works: [{ ...work, flowId: 'dev', flowCurrent: null }],
                 catalog: defaultFlowCatalog(),
-                focusedWorkId: work.id,
             })?.['7']?.flow?.done,
         ).toBe(true);
     });
@@ -63,21 +61,19 @@ describe('works 上下文文本（vars.works）', () => {
             status: 'open' as const,
             seq: i + 1,
         }));
-        const out = worksContextText({ works: [{ ...work, workItems: many }], focusedWorkId: work.id });
+        const out = worksContextText({ works: [{ ...work, workItems: many }] });
         expect(out.mode).toBe('summary');
         expect(out.text).not.toContain('items:');
         expect(out.text).toContain('note:');
     });
 
-    it('hint 挂在 focused 条目的条目上（无 focused 不投）', () => {
+    it('hint 挂在触发它的 Work 条目自己身上（不再只挂聚焦项；没触发就不出）', () => {
         const withHint = worksContextText({
-            works: [work],
-            focusedWorkId: work.id,
-            hint: '账本还是空的',
+            works: [{ ...work, hint: '账本还是空的' }],
         });
         expect(withHint.text).toContain('hint: "账本还是空的"');
-        expect(withHint.text).toContain('focused: true');
-        const noFocus = worksContextText({ works: [work], hint: '账本还是空的' });
-        expect(noFocus.text).not.toContain('hint:');
+        expect(withHint.text).not.toContain('focused');
+        const noHint = worksContextText({ works: [work] });
+        expect(noHint.text).not.toContain('hint:');
     });
 });

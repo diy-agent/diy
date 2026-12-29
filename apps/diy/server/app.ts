@@ -1704,7 +1704,7 @@ function mountFlowLoopSupervisor(): void {
             } catch {
                 /* 公告是旁路：房间不在 / 写失败不影响归档结果 */
             }
-            // 归档 → 所属 dir bot 房广播，界面重拉 Works；同时清掉可能指向它的聚焦指针（focusWorkOf 也懒清）
+            // 归档 → 所属 dir bot 房广播，界面重拉 Works
             broadcast(task.projectId, { kind: 'ledger.changed' });
             return true;
         },
@@ -2345,37 +2345,32 @@ async function senderBotIdOf(taskId: string): Promise<string | undefined> {
     return (await store.listBots()).find((item) => item.domainId === taskId)?.id;
 }
 
-/** dir bot 房当前聚焦 Work 的摘要（`chat.list` 行用；没聚焦 → undefined） */
-async function focusWorkRowOf(chatId: string): Promise<Record<string, unknown> | undefined> {
-    const focusId = await store.focusWorkOf(chatId);
-    if (focusId === undefined) return undefined;
-    const task = await store.taskOf(focusId);
-    // 归档（closed）的 Work 不算聚焦（2026-12-28 u74：归档 = 不再进 context）
-    if (task === undefined || task.status === 'closed') return undefined;
-    return { id: task.id, number: task.number, title: task.title, status: task.status };
-}
-
 /**
  * Work 行（`tasks.*` 回包 / `tasks.list` 的行形状；与旧的 `domainRowOf(taskChat)` 同形）：
  * 域字段摊平 + owner dir bot + Work 级覆盖列。
  */
-async function taskRowOf(task: {
-    id: string;
-    number: number;
-    title: string;
-    status: string;
-    projectId: string;
-    dir: string | null;
-    closedAt: number | null;
-    pinnedAt: number | null;
-    createdAt: number;
-    updatedAt: number;
-    flowId?: string | null;
-    flowCurrent?: string | null;
-    approvalMode?: string | null;
-    ownerBotId?: string | null;
-}): Promise<Record<string, unknown>> {
+async function taskRowOf(
+    task: {
+        id: string;
+        number: number;
+        title: string;
+        status: string;
+        projectId: string;
+        dir: string | null;
+        closedAt: number | null;
+        pinnedAt: number | null;
+        createdAt: number;
+        updatedAt: number;
+        flowId?: string | null;
+        flowCurrent?: string | null;
+        approvalMode?: string | null;
+        ownerBotId?: string | null;
+    },
+    /** tasks.list 批量算好的活动时间（不传就点查一次；避免列表 N+1） */
+    lastActivityAt?: number,
+): Promise<Record<string, unknown>> {
     const taskDir = await store.taskDirOf(task.id);
+    const activityAt = lastActivityAt ?? (await store.workActivityAt(task.id));
     return {
         id: task.id,
         type: 'task',
@@ -2392,6 +2387,7 @@ async function taskRowOf(task: {
         ownerBotId: task.ownerBotId ?? null,
         createdAt: task.createdAt,
         updatedAt: task.updatedAt,
+        ...(activityAt === undefined ? {} : { lastActivityAt: activityAt }),
         ...(taskDir === undefined ? {} : { taskDir }),
     };
 }
@@ -4257,9 +4253,9 @@ export async function createDiyApp(opts: {
             kind: string;
             paths: readonly string[];
         }): Promise<void> => {
-            // 批 11 / u43：Work 没有自己的房间 —— 只在所属 dir bot 房**聚焦这个 Work** 时通知它
+            // Work 没有自己的房间 —— 人的操作公告落到所属 dir bot 房（2026-12-28 u80 去聚焦后不再有门禁）
             const roomId = await workRoomIdOf(input.taskId);
-            if (roomId === undefined || (await store.focusWorkOf(roomId)) !== input.taskId) return;
+            if (roomId === undefined) return;
             const chat = await chatOf(roomId);
             if (chat === undefined) return;
             try {
@@ -4466,39 +4462,17 @@ export async function createDiyApp(opts: {
                     const tasks = (await store.listTasks())
                         .filter((task) => input.projectId === undefined || task.projectId === input.projectId)
                         .map((task) => ({ task, delegatedBy: delegatedBy.get(task.id) }));
+                    // 活动时间一次批量算（u81：只读投影，不做门禁）
+                    const activity = await store.lastActivityAtByWork(tasks.map(({ task }) => task.id));
                     const rows: Array<Record<string, unknown>> = [];
                     for (const { task, delegatedBy: parent } of tasks) {
+                        const at = activity[task.id];
                         rows.push({
-                            ...(await taskRowOf(task)),
+                            ...(await taskRowOf(task, at)),
                             ...(parent === undefined ? {} : { delegatedBy: parent }),
                         });
                     }
                     return { tasks: rows };
-                },
-                /** 聚焦 / 清除聚焦一个 Work（dir bot 房 = Work 所属项目的 project 房） */
-                focus: async ({ input }) => {
-                    const task = await store.taskOf(input.id);
-                    if (task === undefined) {
-                        throw new Error(`任务不存在：${input.id}`, { cause: { code: 'task/not-found' } });
-                    }
-                    if (input.on !== false && task.status === 'closed') {
-                        throw new Error('已归档（closed）的 Work 不能聚焦：先重开 Work', {
-                            cause: { code: 'task/closed' },
-                        });
-                    }
-                    const chatId = task.projectId;
-                    const on = input.on !== false;
-                    if (on) {
-                        if ((await store.projectOf(chatId)) === undefined) {
-                            throw new Error(`Work 所属项目不存在：${chatId}`, { cause: { code: 'task/project-not-found' } });
-                        }
-                        await store.setFocusWork(chatId, task.id);
-                        broadcast(chatId, { kind: 'done' });
-                    } else {
-                        await store.setFocusWork(chatId, null);
-                        broadcast(chatId, { kind: 'done' });
-                    }
-                    return { chatId, workId: on ? task.id : null };
                 },
                 /**
                  * 建新 Work（批 11 / u43）：**只写 work_tasks 行** —— 不建 task bot / 不建聊天房。
@@ -4701,7 +4675,7 @@ export async function createDiyApp(opts: {
                     const closedIds = await store.acceptDoneWorkItems(input.id);
                     const text = `验收通过 Work「${task.title}」并归档（收口 ${String(closedIds.length)} 条 WorkItem）`;
                     await store.appendJournal(input.id, { kind: 'decision', text });
-                    // 先公告再归档：归档后 focusWorkOf 会把指向这个 Work 的指针懒清（公告就落不到房间了）
+                    // 先公告再归档（归档后 ctx 脱开，公告仍能落到所属 dir bot 房）
                     await announceWorkItemAction({ taskId: input.id, text, kind: 'work', paths: ['workItems'] });
                     const updated = await updateTaskDomain({
                         id: input.id,
@@ -5163,11 +5137,8 @@ export async function createDiyApp(opts: {
                         // 排队中的投递（含重启后的待续跑）：以前列表里没有这个数，
                         // 于是房间「看着没事、其实排着队」或「明明在干、只是还没轮到它」都看不见
                         const queued = queuedByChat[id] ?? 0;
-                        // 批 11 / u43：dir bot 房当前聚焦的 Work（Work 页 / 房间聚焦条用）
-                        const focusWork = chat.type === 'project' ? await focusWorkRowOf(id) : undefined;
                         rows.push({
                             ...domainRowOf(chat),
-                            ...(focusWork === undefined ? {} : { focusWork }),
                             ...(delegateParentOf.has(id) ? { delegatedBy: delegateParentOf.get(id) } : {}),
                             hasDraft: withInputDraft.has(id),
                             ...(running === 0 ? {} : { running }),
@@ -5343,13 +5314,6 @@ export async function createDiyApp(opts: {
                     const taskMentions = parseMentions(parsed.text, await mentionTargetsOf());
                     // 统一引用（u93）：正文里的全部引用记号（含 `/skill:`）→ item.data.refs + 信封 chat[].refs
                     const refs = parseChatRefs(input.text, await refTargetsOf(input.chatId, parsed.skills));
-                    // 批 11 / u43：dir bot 房里发了带 Work 引用（ref:task:<id>）的消息 → 本轮起聚焦该 Work
-                    if (actor.spec.type === 'project') {
-                        const workRef = refs.find((ref) => ref.type === 'task');
-                        if (workRef !== undefined && (await store.taskOf(workRef.id)) !== undefined) {
-                            await store.setFocusWork(input.chatId, workRef.id);
-                        }
-                    }
                     // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
                     // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
                     const attachments =
@@ -6183,7 +6147,6 @@ export async function createDiyApp(opts: {
                         ],
                         catalog: flowsConfig,
                         defaultApprovalMode: flowSettings.approvalMode,
-                        focusedWorkId: task.id,
                     });
                 },
                 /**

@@ -58,6 +58,8 @@ export type WorkRow = Chat & {
     readonly instructions?: string | null;
     readonly updatedAt?: number;
     readonly createdAt?: number;
+    /** Work 最后活动时刻（毫秒；u81：WorkItem / journal / 产物 / flow / 租约 中最晚那个） */
+    readonly lastActivityAt?: number;
     readonly taskDir?: string;
     readonly delegatedBy?: string;
 };
@@ -523,16 +525,10 @@ export class RpcChatClient implements ChatClient {
         }> => this.call('chat.history', { id, ...(limit === undefined ? {} : { limit }) }),
     };
 
-    /** 任务（Work）的增删改 + 列表 / 聚焦（批 11 / u43：Work 无房，列表分离出来） */
+    /** 任务（Work）的增删改 + 列表（批 11 / u43：Work 无房，列表分离出来；2026-12-28 u80 去聚焦删 focus） */
     readonly tasks = {
-        /** Work 列表（tasks.list）：Work 不在 chat.list 里了，侧栏 Work 行 / Work 页用它 */
+        /** Work 列表（tasks.list）：Work 不在 chat.list 里了，侧栏 Work 行 / 工作视图用它（带 lastActivityAt） */
         list: (input: { projectId?: string } = {}): Promise<{ tasks: WorkRow[] }> => this.call('tasks.list', input),
-        /**
-         * 聚焦 / 清除聚焦一个 Work（dir bot 房 = 所属项目的 project 房）：
-         * 返回 { chatId: dir bot 房 id, workId: string | null }。
-         */
-        focus: (input: { id: string; on?: boolean }): Promise<{ chatId: string; workId: string | null }> =>
-            this.call('tasks.focus', input),
         create: (input: {
             projectId: string;
             title: string;

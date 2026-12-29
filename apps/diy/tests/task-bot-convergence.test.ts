@@ -1,8 +1,8 @@
 // task-bot-convergence.test.ts —— 批 11 / u43（task bot 收敛）的 RPC 面：
 //
-// 钉：新 Work 不建 task bot / 不建聊天房；listChats 不含 task；tasks.list / focus / update（Work 覆盖列）；
-//     旧 task 房历史只读（chat.history readOnly）；委派用 owner dir bot 派 worker；
-//     dir bot 房发带 ref:task 的消息 → 聚焦该 Work。
+// 钉：新 Work 不建 task bot / 不建聊天房；listChats 不含 task；tasks.list / update（Work 覆盖列）+
+//     lastActivityAt（u81 Work 活动时间）；旧 task 房历史只读（chat.history readOnly）；
+//     委派用 owner dir bot 派 worker；2026-12-28 u80 去聚焦：chat.list 无 focusWork、ref:task 不再聚焦。
 
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -143,42 +143,33 @@ describe('task bot 收敛（批 11 / u43）', () => {
         }
     });
 
-    it('tasks.focus / ref:task 消息：dir bot 房聚焦 Work；chat.list 带 focusWork', async () => {
+    it('去聚焦（u80）+ Work 活动时间（u81）：chat.list 无 focusWork；tasks.list 的 lastActivityAt 跟着 WorkItem/journal 走', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
-                input: { name: '聚焦项目' },
+                input: { name: '去聚焦项目' },
             });
             const task = await binding.invoke<unknown, TaskRow>('diy.tasks.create', {
-                input: { projectId: project.id, title: '聚焦 Work' },
+                input: { projectId: project.id, title: '活动时间 Work' },
             });
-            const focused = await binding.invoke<unknown, { chatId: string; workId: string | null }>(
-                'diy.tasks.focus',
-                { input: { id: task.id } },
-            );
-            expect(focused).toEqual({ chatId: project.id, workId: task.id });
+            const row0 = (await binding.invoke<unknown, { tasks: Array<Record<string, unknown>> }>('diy.tasks.list', {
+                input: { projectId: project.id },
+            })).tasks.find((row) => row['id'] === task.id);
+            expect(row0).toBeDefined();
+            expect(typeof row0?.['lastActivityAt']).toBe('number');
+            // 新建 Work 后至少是创建 / 更新时刻
+            expect(row0?.['lastActivityAt']).toBeGreaterThan(0);
 
-            const chatsWithFocus = await binding.invoke<
-                unknown,
-                Array<{ id: string; focusWork?: { id: string; title: string } }>
-            >('diy.chat.list', { input: {} });
-            const projectRow = chatsWithFocus.find((row) => row.id === project.id);
-            expect(projectRow?.focusWork).toMatchObject({ id: task.id, title: '聚焦 Work' });
+            // chat.list 不再有 focusWork 投影（去聚焦）
+            const chats = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.chat.list', {
+                input: {},
+            });
+            const projectRow = chats.find((row) => row['id'] === project.id);
+            expect(projectRow).toBeDefined();
+            expect(projectRow).not.toHaveProperty('focusWork');
 
-            // 清除
-            const cleared = await binding.invoke<unknown, { chatId: string; workId: string | null }>(
-                'diy.tasks.focus',
-                { input: { id: task.id, on: false } },
-            );
-            expect(cleared.workId).toBeNull();
-            const chatsAfterClear = await binding.invoke<
-                unknown,
-                Array<{ id: string; focusWork?: unknown }>
-            >('diy.chat.list', { input: {} });
-            expect(chatsAfterClear.find((row) => row.id === project.id)?.focusWork).toBeUndefined();
-
-            // 在 dir bot 房发带 Work 引用的消息 → 本轮起聚焦该 Work
+            // 发带 ref:task 的消息 → 不再有聚焦副作用
             await binding.invoke('diy.chat.send', {
                 input: {
                     chatId: project.id,
@@ -186,11 +177,26 @@ describe('task bot 收敛（批 11 / u43）', () => {
                     source: { kind: 'human', id: 'human:我', via: 'ui' },
                 },
             });
-            const chatsAfterRef = await binding.invoke<
-                unknown,
-                Array<{ id: string; focusWork?: { id: string } }>
-            >('diy.chat.list', { input: {} });
-            expect(chatsAfterRef.find((row) => row.id === project.id)?.focusWork?.id).toBe(task.id);
+            const chatsAfterRef = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.chat.list', {
+                input: {},
+            });
+            expect(chatsAfterRef.find((row) => row['id'] === project.id)).not.toHaveProperty('focusWork');
+
+            // 种一条 WorkItem（updatedAt=现在）+ 一条更晚的 journal → lastActivityAt 取最晚那个来源
+            const seed = openStore(join(home, 'diy.db'));
+            const laterAt = Date.now() + 60_000;
+            try {
+                seed.saveWorkItem({ taskId: task.id, workitem: '活动时间的条目', status: 'open' });
+                seed.appendJournal(task.id, { kind: 'decision', text: '记一条活动', at: laterAt });
+            } finally {
+                seed.db.close();
+            }
+            const after = await binding.invoke<unknown, { tasks: Array<{ id: string; lastActivityAt?: number }> }>(
+                'diy.tasks.list',
+                { input: { projectId: project.id } },
+            );
+            const row = after.tasks.find((item) => item.id === task.id);
+            expect(row?.lastActivityAt).toBe(laterAt);
         } finally {
             transport.close();
         }

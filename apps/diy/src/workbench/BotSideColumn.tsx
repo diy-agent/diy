@@ -8,8 +8,10 @@
 //     open Work；Work 级「验收 / 打回」，u74）；
 //   · Works：每张 Work 卡片内直接列出它的 WorkItem 列表；整 Work worker 挂在卡片头下一行
 //     （点开 worker 会话）；全 done/closed 的 open Work 卡上也有 Work 级「验收 / 打回」；
-//     点条目 → 看 WorkItem 详情（全文 / deliverable / receipt / 聚焦所属 Work）；
+//     点条目 → 看 WorkItem 详情（全文 / deliverable / receipt）；
+//     卡片头显示「x 分钟前活动」（u81 Work 最后活动时间：只读展示，不做门禁）；
 //   · 历史任务（无 WorkItem 的旧 Work）默认收起（u75）。
+// 2026-12-28 u80：取消「聚焦 Work」—— 点 Work 不再聚焦（无 tasks.focus）。
 //
 // 与 ChatBody 的联动走 `workView.ts` 的模块级小 store（左栏现在挂在项目页 viewset 里）。
 import * as React from 'react';
@@ -20,9 +22,10 @@ import {
     addressOf,
     chatTitle,
     diy,
+    formatAtAbsolute,
+    formatWorkActivity,
     navigate,
     openLinkedChat,
-    openWork,
     useBots,
     useConversationOf,
     usePendingAskOf,
@@ -47,6 +50,12 @@ export type WorkItemRow = {
 function shortText(text: string | undefined, max = 40): string {
     const oneLine = (text ?? '').replace(/\s+/g, ' ').trim();
     return oneLine.length > max ? `${oneLine.slice(0, max)}…` : oneLine;
+}
+
+/** Work 行里带的最后活动时刻（tasks.list 投影字段） */
+function workActivityAtOf(work: Chat): number | undefined {
+    const at = (work as unknown as Record<string, unknown>)['lastActivityAt'];
+    return typeof at === 'number' ? at : undefined;
 }
 
 const STATUS_TONE: Record<string, string> = {
@@ -367,20 +376,13 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                         className="flex flex-col gap-1 rounded-md border border-border px-2 py-1"
                         data-todo-work={work.id}
                     >
-                        <button
-                            type="button"
-                            className="flex min-w-0 gap-1.5 text-left hover:underline"
-                            title="聚焦这个 Work"
-                            onClick={() => {
-                                void openWork(work.id);
-                            }}
-                        >
+                        <div className="flex min-w-0 gap-1.5">
                             <span className="shrink-0 text-amber-500">◐</span>
                             <span className="min-w-0 break-words">
                                 待验收：{shortText(chatTitle(work), 18)} · #{typeof number === 'number' ? number : '?'}{' '}
                                 （{summary.finished}/{summary.total} 条）
                             </span>
-                        </button>
+                        </div>
                         {rejectKey === rowKey ? (
                             rejectControls(rowKey, work.id)
                         ) : (
@@ -426,6 +428,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                 const summary = loaded ?? EMPTY_SUMMARY;
                 const pct = summary.total === 0 ? 0 : Math.round((summary.finished / summary.total) * 100);
                 const number = (work as unknown as { number?: number }).number;
+                const activityAt = workActivityAtOf(work);
+                const activityText = formatWorkActivity(activityAt, Date.now());
                 const cardKey = `card:${work.id}`;
                 const cardBusy = busyKey === cardKey;
                 const readyForAccept =
@@ -442,14 +446,9 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                         className="flex flex-col rounded-md border border-border"
                         data-work-card-wrap={work.id}
                     >
-                        <button
-                            type="button"
+                        <div
                             data-work-card={work.id}
-                            className="flex flex-col gap-1 rounded-md px-2 py-1.5 text-left hover:bg-accent"
-                            title="聚焦这个 Work"
-                            onClick={() => {
-                                void openWork(work.id);
-                            }}
+                            className="flex flex-col gap-1 rounded-md px-2 py-1.5 text-left"
                         >
                             <div className="flex items-center gap-1.5">
                                 <span className="shrink-0 text-muted-foreground">
@@ -464,15 +463,26 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                 <div className="text-muted-foreground">读取中…</div>
                             ) : (
                                 <>
-                                    <div className="text-muted-foreground">
-                                        {summary.finished}/{summary.total} 条 WorkItem
+                                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                                        <span>
+                                            {summary.finished}/{summary.total} 条 WorkItem
+                                        </span>
+                                        {activityText === undefined ? null : (
+                                            <span
+                                                className="ml-auto shrink-0"
+                                                data-work-activity={work.id}
+                                                title={formatAtAbsolute(activityAt)}
+                                            >
+                                                {activityText}
+                                            </span>
+                                        )}
                                     </div>
                                     <div className="h-1 overflow-hidden rounded bg-muted">
                                         <div className="h-1 rounded bg-emerald-500" style={{ width: `${pct}%` }} />
                                     </div>
                                 </>
                             )}
-                        </button>
+                        </div>
                         {workLeases.map((lease) => {
                             const active = lease.status === 'active';
                             const canOpen = lease.sessionId !== undefined && lease.sessionId !== '';
@@ -608,24 +618,28 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                     {legacyOpen
                         ? legacyWorks.map((work) => {
                               const number = (work as unknown as { number?: number }).number;
+                              const activityAt = workActivityAtOf(work);
+                              const activityText = formatWorkActivity(activityAt, Date.now());
                               return (
-                                  <button
+                                  <div
                                       key={work.id}
-                                      type="button"
                                       data-legacy-work={work.id}
-                                      title="聚焦这个历史 Work"
-                                      className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-muted-foreground hover:bg-accent"
-                                      onClick={() => void openWork(work.id)}
+                                      className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-muted-foreground"
                                   >
                                       <span className="shrink-0 tabular-nums">
                                           #{typeof number === 'number' ? number : '?'}
                                       </span>
                                       <span className="min-w-0 flex-1 truncate">{chatTitle(work)}</span>
+                                      {activityText === undefined ? null : (
+                                          <span className="shrink-0" title={formatAtAbsolute(activityAt)}>
+                                              {activityText}
+                                          </span>
+                                      )}
                                       <span className="shrink-0 rounded-full border border-border px-1.5">
                                           历史任务
                                       </span>
                                       <span className="shrink-0">{work.status === 'closed' ? 'closed' : 'open'}</span>
-                                  </button>
+                                  </div>
                               );
                           })
                         : null}

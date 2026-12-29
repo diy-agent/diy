@@ -3,11 +3,10 @@
 // 以前只有一行截断文本 + 验收/打回按钮，点不进去看详情（Work 页已删）。这个弹窗回答三件事：
 //   · 全文（workItems.get 的 need.workitem，Markdown 渲染）；
 //   · worker 写的 deliverable / receipt（workItems.storage 的原始行，库里真源，不加工）；
-//   · 所属 Work（可「聚焦所属 Work」回到那个 Work 的 dir bot 页）。
+//   · 所属 Work（Work 页已删 / 去聚焦后不再有跳转按钮，只显示归属）。
 import * as React from 'react';
 
-import { Button } from '@diy-agent/ui-shadcn';
-import { Markdown, Modal, diy, openWork } from '@diy-agent/entity-chat';
+import { Markdown, Modal, diy } from '@diy-agent/entity-chat';
 
 export type WorkItemDetailRef = {
     workId: string;
@@ -89,19 +88,6 @@ export function WorkItemDetailDialog({
                             {STATUS_LABEL[status] ?? status}
                         </span>
                     ) : null}
-                    <Button
-                        size="xs"
-                        variant="outline"
-                        className="ml-auto shrink-0"
-                        data-workitem-focus-work
-                        title="回到这个 Work 的 dir bot 页并聚焦它"
-                        onClick={() => {
-                            void openWork(workId);
-                            onClose();
-                        }}
-                    >
-                        聚焦所属 Work
-                    </Button>
                 </div>
 
                 {error !== null ? <div className="text-destructive">读取详情失败：{error}</div> : null}

@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { formatActivityAgo, formatAtAbsolute } from '../src/model';
+import { formatActivityAgo, formatAtAbsolute, formatWorkActivity } from '../src/model';
 
 /** 固定时钟：测试不能依赖真实 now（跨秒会 flaky） */
 const NOW = new Date(2026, 10, 18, 12, 0, 0).getTime();
@@ -43,5 +43,17 @@ describe('formatAtAbsolute —— 悬停用的绝对时刻', () => {
     it('本地时区到分钟，个位数补零', () => {
         expect(formatAtAbsolute(new Date(2026, 0, 5, 9, 7, 0).getTime())).toBe('2026-01-05 09:07');
         expect(formatAtAbsolute(undefined)).toBeUndefined();
+    });
+});
+
+describe('formatWorkActivity —— u81 Work 最后活动时间', () => {
+    const now = new Date(2026, 0, 5, 12, 0, 0).getTime();
+    it('有活动时刻 → 「x 分钟前活动」', () => {
+        expect(formatWorkActivity(now - 30_000, now)).toBe('刚刚活动');
+        expect(formatWorkActivity(now - 3 * 60_000, now)).toBe('3 分钟前活动');
+        expect(formatWorkActivity(now - 2 * 3600_000, now)).toBe('2 小时前活动');
+    });
+    it('没有活动时刻 → undefined', () => {
+        expect(formatWorkActivity(undefined, now)).toBeUndefined();
     });
 });

@@ -947,18 +947,6 @@ async function fetchExtraChat(id: string): Promise<Chat | undefined> {
     }
 }
 
-/** 地址里的旧 Work 链接（/work/<id>、/task/<id>、/chat/<workId>）→ 要聚焦的 Work id */
-function legacyWorkFocusOf(address: NavAddress | undefined, works: Chat[]): string | undefined {
-    if (address === undefined) return undefined;
-    const id =
-        address.page === 'work' || address.page === 'task'
-            ? address.id
-            : address.page === DEFAULT_PAGE && works.some((work) => work.id === address.id)
-              ? address.id
-              : undefined;
-    return id !== undefined && works.some((work) => work.id === id) ? id : undefined;
-}
-
 let addressHooksInstalled = false;
 
 /**
@@ -971,12 +959,8 @@ function installAddressHooks(): void {
     if (addressHooksInstalled || typeof window === 'undefined' || !addressSync) return;
     addressHooksInstalled = true;
     window.addEventListener('popstate', () => {
+        // 旧 Work 地址（/work/<id> 等）一律归一到所属 project 页（2026-12-28 u80 去聚焦）
         const parsed = parseAddress(window.location.pathname);
-        const legacyFocusId = legacyWorkFocusOf(parsed, state.works);
-        if (legacyFocusId !== undefined) {
-            void actions.openWork(legacyFocusId);
-            return;
-        }
         const target = parsed === undefined ? undefined : resolveLegacyWorkAddress(parsed, state.works);
         // 退到一个认不得的地址（初始的 `/`、手改的 `/foo/bar`）：落回第一个房间，
         // 不要把界面清空。但 `/chat/<id>` 是可能存在的可路由会话（worker Session）：
@@ -1236,14 +1220,6 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     const liveTitles = liveChatId === '' ? undefined : state.pendingAskTitles[liveChatId];
     if (liveChatId !== '' && liveTitles !== undefined) pendingAskTitles[liveChatId] = [...liveTitles];
     const rawUrl = addressSync && typeof window !== 'undefined' ? parseAddress(window.location.pathname) : undefined;
-    const legacyFocusId = legacyWorkFocusOf(rawUrl, works);
-    if (legacyFocusId !== undefined) {
-        // /work/<id> 与 ref:task 行为：聚焦该 Work + 回到所属 dir bot 页（地址随即被规范化）
-        void client.tasks
-            .focus({ id: legacyFocusId, on: true })
-            .then(() => refresh())
-            .catch(() => undefined);
-    }
     // `/chat/<sessionId>` 直达 worker 会话：那条房间不在 chat.list 里，按地址向服务端取一行
     const extraChats = await extraChatsFor(rawUrl ?? state.address, visibleChats, works);
     const address = resolveAddress(visibleChats, works, extraChats);
@@ -1484,7 +1460,7 @@ export const actions = {
             actions.navigate(entityAddressOf(chat));
             return;
         }
-        // Work（task）没有自己的页：点它 = 聚焦 + 回到所属 dir bot 页
+        // Work（task）没有自己的页：点它 = 回到所属项目的 dir bot 页（2026-12-28 去聚焦）
         if (state.works.some((work) => work.id === id)) {
             void actions.openWork(id);
             return;
@@ -1677,22 +1653,6 @@ export const actions = {
     },
 
     /**
-     * 聚焦 / 清除聚焦一个 Work（批 11 / u43：dir bot 房 = 所属项目的 project 房）。
-     * 写后立刻 refresh（chat.list 带回 focusWork 投影，项目页聚焦条即时更新）。
-     */
-    focusWork(id: string, on = true): Promise<{ chatId: string; workId: string | null }> {
-        return client.tasks
-            .focus({ id, on })
-            .then((result) => {
-                return refresh().then(() => result);
-            })
-            .catch((error: unknown) => {
-                emit({ ...state, error: `聚焦 Work 失败：${messageOf(error)}` });
-                throw error;
-            });
-    },
-
-    /**
      * 打开一个**不在侧栏列表里**的可路由会话（worker Session 等）：
      * 先向服务端取一行（`chat.get`），再导航到 `/chat/<id>`。
      */
@@ -1705,17 +1665,14 @@ export const actions = {
     },
 
     /**
-     * 打开一个 Work：聚焦它（`tasks.focus`）并回到所属项目的 dir bot 页（2026-12-28 Work 页删除）。
+     * 打开一个 Work：回到所属项目的 dir bot 页（Work 页 2026-12-28 删除；
+     * 2026-12-28 u80 去聚焦后不再有 tasks.focus —— 只是导航）。
      */
     openWork(id: string): Promise<void> {
         const work = state.works.find((item) => item.id === id) as unknown as Record<string, unknown> | undefined;
         const projectId = typeof work?.['projectId'] === 'string' ? (work['projectId'] as string) : '';
-        return actions
-            .focusWork(id, true)
-            .then(() => {
-                if (projectId !== '') actions.navigate(addressOf('project', projectId.replace(/^proj:/, '')));
-            })
-            .catch(() => undefined);
+        if (projectId !== '') actions.navigate(addressOf('project', projectId.replace(/^proj:/, '')));
+        return Promise.resolve();
     },
 
     /**
@@ -1797,7 +1754,7 @@ export function openEntity(target: NavAddress): Promise<void> {
     return actions.openEntity(target);
 }
 
-/** 打开一个 Work：聚焦它 + 回到所属 dir bot 页（Work 页 2026-12-28 删除） */
+/** 打开一个 Work：回到所属 dir bot 页（Work 页 2026-12-28 删除；去聚焦后不写任何指针） */
 export function openWork(id: string): Promise<void> {
     return actions.openWork(id);
 }

@@ -11,7 +11,7 @@
 
 export { App as EntityChatApp } from './App';
 export type { Bot, Item, Chat } from './model';
-export { chatTitle, statusInkOf, focusWorkOf as focusWorkOfChat, pinnedRoomsOf, taskNumberOf, taskStatusOf, closedTasksOf, historyRowsOf } from './model';
+export { chatTitle, statusInkOf, pinnedRoomsOf, taskNumberOf, taskStatusOf, closedTasksOf, historyRowsOf, formatClosedAgo, formatAtAbsolute, formatWorkActivity } from './model';
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────

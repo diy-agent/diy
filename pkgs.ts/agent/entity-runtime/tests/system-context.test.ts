@@ -319,7 +319,6 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
                     },
                 ],
                 catalog: defaultFlowCatalog(),
-                focusedWorkId: 'w1',
             }),
         });
         const system = ctx.open().system;
@@ -331,7 +330,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         expect(vars).toContain('"counts":');
         expect(vars).toContain('"flow":');
         expect(vars).toContain('开发');
-        expect(vars).toContain('"focused":true');
+        expect(vars).not.toContain('"focused"');
         expect(vars).not.toContain('"workItems"');
         expect(vars).not.toContain('"work":');
         expect(vars).not.toContain('"batches"');
@@ -369,7 +368,6 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
                     { id: 'w1', number: 1, title: 'Work 一', status: 'open', workItems: facts },
                     { id: 'w2', number: 2, title: 'Work 二', status: 'open', workItems: other },
                 ],
-                focusedWorkId: 'w1',
             }),
         });
         const open = ctx.open();

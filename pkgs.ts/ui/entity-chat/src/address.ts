@@ -50,7 +50,7 @@ export const DEFAULT_PAGE = 'chat';
  * 一个原则：**壳认得的位置才有位置**，而不是地址里写什么就认什么。
  */
 // project 是 entity-chat 自己的实体页；Work（/work/<id>）页 2026-12-28 删除 ——
-// Work 不再是可寻址页（点 Work = 聚焦它并回到所属 dir bot 页）。其他业务页由宿主 registerPage 注册。
+// Work 不再是可寻址页（点 Work = 回到所属 dir bot 页；2026-12-28 u80 去聚焦后无指针）。其他业务页由宿主 registerPage 注册。
 const knownPages = new Set<string>([DEFAULT_PAGE, 'project']);
 
 export function registerPage(page: string): void {

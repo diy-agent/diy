@@ -1,7 +1,7 @@
 // works-context.test.ts —— dir bot 上下文自动挂「进行中 Work」（vars.works，2026-12-28 u74）。
 //
 // 口径：
-//   · 进行中（open）的 Work 自动进 vars.works（map，key = Work 号），不依赖聚焦；
+//   · 进行中（open）的 Work 自动进 vars.works（map，key = Work 号）；2026-12-28 u80 去聚焦：全部平权（无 focused）；
 //   · 归档（closed）的 Work 不再出现（归档 = 不再进 context）；
 //   · 每个 Work 只列未 closed 的 WorkItem（open / done），closed 只进 counts；
 //   · 条数过线退化成 counts + note。
@@ -44,11 +44,10 @@ describe('worksContextValue：进行中 Work 的 map（vars.works）', () => {
         ).toBeUndefined();
     });
 
-    it('按 Work 号做 key；带 id/title/focused/approvalMode/flow/items/counts；closed Work 不进', () => {
+    it('按 Work 号做 key；带 id/title/approvalMode/flow/items/counts；无 focused；closed Work 不进', () => {
         const value = worksContextValue({
             catalog: defaultFlowCatalog(),
             defaultApprovalMode: 'auto',
-            focusedWorkId: 'w1',
             works: [
                 work({
                     id: 'w1',
@@ -72,10 +71,10 @@ describe('worksContextValue：进行中 Work 的 map（vars.works）', () => {
         expect(value?.['225']).toMatchObject({
             id: 'w1',
             title: '进行中一',
-            focused: true,
             approvalMode: 'auto',
             counts: { open: 1, done: 1, closed: 1 },
         });
+        expect(value?.['225']).not.toHaveProperty('focused');
         // 只列未 closed 的 WorkItem
         expect(value?.['225']?.items).toEqual(['- [open] #1 工作 u1 (u1)', '- [done] #2 工作 u2 (u2)']);
         expect(value?.['225']?.flow).toMatchObject({ id: 'dev', current: 'dev', done: false });
@@ -145,5 +144,43 @@ describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦
         expect(only['title']).toBe('进行中的 Work');
         expect(JSON.stringify(only)).toContain('做这一步');
         expect(JSON.stringify(works)).not.toContain('归档里的东西');
+    });
+
+    it('dir bot 房的 vars.journal 汇总进行中 Work 的日志（去聚焦后没有单一 Work 可读）', async () => {
+        /*
+         * 2026-12-28 u80 去聚焦后没有「当前聚焦 Work」：以前 vars.journal 读聚焦 Work 的日志，
+         * 去聚焦后要汇总所有进行中 Work 的最近日志（归档 Work 的不进）。
+         */
+        const dir = tmp();
+        const store = openTestStore();
+        store.saveProject({ id: TEST_PROJECT_ID, name: '项目', dir, createdAt: 1 });
+        for (const [id, status] of [
+            ['w-a', 'open'],
+            ['w-b', 'open'],
+            ['w-c', 'closed'],
+        ] as const) {
+            store.saveTask({
+                id,
+                title: `Work ${id}`,
+                projectId: TEST_PROJECT_ID,
+                dir: null,
+                status,
+                closedAt: status === 'closed' ? 100 : null,
+                pinnedAt: null,
+            });
+        }
+        store.appendJournal('w-a', { kind: 'decision', text: '甲的决策' });
+        store.appendJournal('w-b', { kind: 'progress', text: '乙的进展' });
+        store.appendJournal('w-c', { kind: 'decision', text: '归档里的日志' });
+        const spec: Chat = { id: TEST_PROJECT_ID, type: 'project', botId: BOT_A.id, data: { name: '项目', dir } };
+        store.saveChat(spec as never);
+        const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills') });
+        const estimate = await h.chat.nextRequestEstimate();
+        const body = JSON.parse(estimate.text) as { system?: string };
+        const sys = JSON.parse(body.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
+        const journal = JSON.stringify(sys['journal']?.vars ?? {});
+        expect(journal).toContain('甲的决策');
+        expect(journal).toContain('乙的进展');
+        expect(journal).not.toContain('归档里的日志');
     });
 });

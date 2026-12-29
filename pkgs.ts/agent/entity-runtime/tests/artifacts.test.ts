@@ -265,13 +265,33 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
     const setup = () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-f'));
-        const tool = workArtifactTool({ store, chatId: 'task-f' }, ARTIFACT_KINDS);
+        const tool = workArtifactTool(
+            {
+                store,
+                workIdOf: (id) => {
+                    const workId = typeof id === 'string' ? id.trim() : '';
+                    if (workId === '') throw new Error('workId 必填：传 vars.works 条目里的 id（没有默认 Work）');
+                    return workId;
+                },
+            },
+            ARTIFACT_KINDS,
+        );
         return { store, tool };
     };
 
+    it('workId 必填：不传 → 可读错误（没有默认 Work）', async () => {
+        const { tool } = setup();
+        await expect(
+            tool.execute?.({ action: 'attach', url: 'http://127.0.0.1:7000/', workitem: 'u1' }, {
+                toolCallId: 'c0',
+                messages: [],
+            } as never),
+        ).rejects.toThrow(/workId 必填/);
+    });
+
     it('attach 不传 workitem → 明确拒绝（产物必须属于一个目标/WorkItem）', async () => {
         const { store, tool } = setup();
-        const out = (await tool.execute?.({ action: 'attach', url: 'http://127.0.0.1:7000/' }, {
+        const out = (await tool.execute?.({ workId: 'task-f', action: 'attach', url: 'http://127.0.0.1:7000/' }, {
             toolCallId: 'c1',
             messages: [],
         } as never)) as { ok: boolean; error?: string };
@@ -282,7 +302,7 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
 
     it('update 找不到这条就明确报错（而不是假装改好了）', async () => {
         const { tool } = setup();
-        const out = (await tool.execute?.({ action: 'update', url: 'http://127.0.0.1:9999/', status: 'gone' }, {
+        const out = (await tool.execute?.({ workId: 'task-f', action: 'update', url: 'http://127.0.0.1:9999/', status: 'gone' }, {
             toolCallId: 'c2',
             messages: [],
         } as never)) as { ok: boolean; error?: string };

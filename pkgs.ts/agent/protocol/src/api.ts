@@ -124,18 +124,6 @@ export const tasksApi = RpcSchema.group({
             input: { projectId: Id.optional().describe('只看这个项目下的 Work（缺省 = 全部）') },
             output: Any,
         }),
-        /**
-         * 聚焦 / 取消聚焦一个 Work（批 11 / u43：dir bot 房 = 唯一工作对话）：
-         * 把「所属项目的 dir bot 房」的当前聚焦 Work 设成它（`on: false` = 清除）。
-         * 返回 { chatId: dir bot 房 id, workId: string | null }。
-         */
-        focus: RpcSchema.unary({
-            input: {
-                id: Id.describe('Work id（task id）'),
-                on: z.boolean().optional().describe('true（缺省）= 聚焦；false = 清除聚焦'),
-            },
-            output: Any,
-        }),
         create: RpcSchema.unary({
             input: {
                 projectId: Id.describe('归属项目（任务必须有归属）'),
@@ -1425,7 +1413,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     recovery: '启动时可恢复的房间：清单 / 恢复',
     skills: '技能清单：列（名字 + 说明）',
     history: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
-    tasks: '任务（Work）：列 / 建 / 改 / 删 / 聚焦 / 验收 / 打回',
+    tasks: '任务（Work）：列 / 建 / 改 / 删 / 验收 / 打回',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
     workItems: 'WorkItem账本：条目 / 产物 / 改正文 / 关闭重开 / 删除',
     workerLeases: 'worker 租约：派活（acquire）/ 心跳 / 释放 / 回收 / 查 / fencing 写 deliverable·receipt',

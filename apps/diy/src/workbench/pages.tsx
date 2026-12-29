@@ -24,9 +24,7 @@ import {
     addressOf,
     diy,
     EntityChatApp,
-    focusWorkOfChat,
     navigate,
-    openWork,
     ChatStatusBoard,
     DelegationCard,
     WorkItemBoardView,
@@ -260,8 +258,6 @@ function ChatBody() {
     }, [chat]);
     return (
         <div className="flex h-full min-h-0 flex-col">
-            {/* dir bot 房（项目页）顶上的「当前聚焦 Work」条 */}
-            {chat?.type === 'project' ? <FocusWorkBar chat={chat} /> : null}
             {/* worker 会话（`/chat/<sessionId>`）：就是普通会话（同一套 EntityChatApp），只多一条回 dir bot 的入口 */}
             {chat?.type === 'worker' ? (
                 <div
@@ -927,39 +923,6 @@ function ProjectWorksView(): React.JSX.Element {
               : undefined;
     if (projectChat === undefined) return <Empty>没有选中项目</Empty>;
     return <BotSideColumn chat={projectChat} />;
-}
-
-/** dir bot 房（项目页）的「当前聚焦 Work」条：点开 = 聚焦该 Work（Work 页已删） */
-function FocusWorkBar({ chat }: { chat: Chat }): React.JSX.Element | null {
-    const focus = focusWorkOfChat(chat);
-    if (focus === undefined) return null;
-    return (
-        <div
-            className="flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs"
-            data-focus-work-bar
-        >
-            <span className="shrink-0 text-muted-foreground">当前聚焦 Work</span>
-            <Button
-                size="xs"
-                variant="link"
-                className="min-w-0 truncate"
-                title="聚焦这个 Work"
-                onClick={() => void openWork(focus.id)}
-            >
-                #{focus.number} {focus.title}
-            </Button>
-            <span className="shrink-0 text-muted-foreground">{focus.status}</span>
-            <Button
-                size="xs"
-                variant="ghost"
-                className="ml-auto"
-                title="清除聚焦（之后域工具会提示先聚焦 Work）"
-                onClick={() => void actions.focusWork(focus.id, false).catch(() => undefined)}
-            >
-                清除
-            </Button>
-        </div>
-    );
 }
 
 export const wbViews = [

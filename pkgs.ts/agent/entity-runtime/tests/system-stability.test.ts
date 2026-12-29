@@ -101,7 +101,6 @@ function make(env: Env): ReturnType<typeof createChatContext> {
                     workItems: env.facts as never,
                 },
             ],
-            focusedWorkId: 'w1',
         }),
         self: () => env.self as never,
         dirs: env.dirs,

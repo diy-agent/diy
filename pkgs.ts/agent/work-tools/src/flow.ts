@@ -17,6 +17,7 @@ export function flowTools(host: WorkItemHost): ToolSet {
         flow_move: tool({
             description: [
                 '**何时用**：这个 Work 选了工作流（flow）时，推进当前阶段（做完 / 跳过 / 打回 / 待评估选阶段）用。',
+                '**workId 必填**（取自 `vars.works` 条目里的 `id`）—— 没有默认 Work。',
                 '**普通态**（这个 Work 没选工作流）没有阶段可操作，别调它。',
                 '',
                 '`action`（干什么 + 效果）：',
@@ -27,17 +28,19 @@ export function flowTools(host: WorkItemHost): ToolSet {
                 '**注意**：flow-loop / 验收不代你推进；阶段有 hint 告诉你要做到什么。',
             ].join('\n'),
             inputSchema: z.object({
+                workId: z.string().min(1).describe('Work id（必填；取自上下文 vars.works 条目里的 id）'),
                 action: z.enum(['advance', 'skip', 'reject', 'assess']),
                 to: z.string().optional().describe('`reject` / `assess` 用：目标阶段 id（flow 步骤，如 dev；assess 缺省 = 第一步）'),
                 reason: z.string().optional().describe('`reject` 用：为什么打回（一句话，可选）'),
             }),
             execute: async (input) => {
                 if (host.moveFlow === undefined) throw new Error('当前宿主不支持 flow 动作（缺 moveFlow 端口）');
-                const flow = host.taskFlow?.();
+                const workId = await host.workIdOf(input.workId);
+                const flow = await host.taskFlow?.(workId);
                 if (flow === undefined || flow.flowId === null) {
                     throw new Error('这个 Work 没有 flow（普通态：没选工作流）——没有阶段可操作；要流程化先在 Work 上选一条工作流');
                 }
-                const result = await host.moveFlow(input.action, {
+                const result = await host.moveFlow(workId, input.action, {
                     ...(input.to === undefined || input.to === '' ? {} : { target: input.to }),
                     ...(input.reason === undefined || input.reason === '' ? {} : { reason: input.reason }),
                 });

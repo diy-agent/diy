@@ -78,8 +78,13 @@ export interface BotsHost {
 // 的宿主口（由 `@diy-agent/work-tools` 的 `buildWorkTools` 消费，装配方拆开两边分别传）。
 
 export interface ChatToolsOptions extends BaseChatToolsOptions {
-    /** 任务日志写入口；不传 = 没有 journal 工具（可异步：u11 起 store 可能跨进程） */
-    onJournal?: (input: { kind: JournalKind; text: string }) => void | Promise<void>;
+    /** 任务日志写入口（workId = 工具显式传的 Work id）；不传 = 没有 journal 工具（可异步：u11 起 store 可能跨进程） */
+    onJournal?: (input: {
+        workId: string;
+        kind: JournalKind;
+        text: string;
+        workitemId?: string;
+    }) => void | Promise<void>;
     /**
      * 任务的WorkItem账本宿主；不传 = 没有 `workitem_*` / `flow_move` 工具。
      * 非 task 房间不该传：workitem 是 task 私有的，没有任务就没有图。

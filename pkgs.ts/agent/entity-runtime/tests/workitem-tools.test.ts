@@ -35,7 +35,12 @@ function setup(taskId = 't1', extra: { sourceOf?: () => string | undefined } = {
         status: 'open',
         closedAt: null,
     });
-    const tools = buildWorkTools({ workItems: { store, taskId, ...extra } });
+    const workIdOf = (input: unknown): string => {
+        const workId = typeof input === 'string' ? input.trim() : '';
+        if (workId === '') throw new Error('workId 必填：传 vars.works 条目里的 id（没有默认 Work）');
+        return workId;
+    };
+    const tools = buildWorkTools({ workItems: { store, workIdOf, ...extra } });
     return { store, tools };
 }
 
@@ -61,9 +66,18 @@ describe('workitem 工具面', () => {
         ]);
     });
 
+    it('workId 必填：不传 / 传空 → 可读错误（没有默认 / 聚焦 Work）', async () => {
+        const { store, tools } = setup();
+        await expect(
+            toolOf(tools, 'workitem_upsert').execute({ workId: '  ', items: [{ workitem: '不该落下' }] }),
+        ).rejects.toThrow(/workId 必填/);
+        await expect(toolOf(tools, 'workitem_list').execute({ workId: '' })).rejects.toThrow(/workId 必填/);
+        expect(store.listWorkItems('t1')).toHaveLength(0);
+    });
+
     it('workitem_upsert：一次落多条（直接挂 Work，没有 batch 参数）', async () => {
         const { store, tools } = setup();
-        const out = (await toolOf(tools, 'workitem_upsert').execute({
+        const out = (await toolOf(tools, 'workitem_upsert').execute({ workId: 't1',
             items: [{ workitem: '第一条' }, { workitem: '第二条' }],
         })) as { items: Array<{ id: string; number: number; status: string }> };
         expect(out.items.map((item) => [item.id, item.number, item.status])).toEqual([
@@ -75,20 +89,20 @@ describe('workitem 工具面', () => {
 
     it('workitem_upsert 改已有：workitem 改口径 / status 标 done；不能标 closed', async () => {
         const { store, tools } = setup();
-        await toolOf(tools, 'workitem_upsert').execute({ items: [{ workitem: '旧口径' }] });
-        const changed = (await toolOf(tools, 'workitem_upsert').execute({
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: '旧口径' }] });
+        const changed = (await toolOf(tools, 'workitem_upsert').execute({ workId: 't1',
             items: [{ id: 'u1', workitem: '新口径' }],
         })) as { items: Array<{ id: string; workitem: string; status: string }> };
         expect(changed.items[0]).toMatchObject({ id: 'u1', workitem: '新口径', status: 'open' });
 
-        const done = (await toolOf(tools, 'workitem_upsert').execute({
+        const done = (await toolOf(tools, 'workitem_upsert').execute({ workId: 't1',
             items: [{ id: 'u1', status: 'done' }],
         })) as { items: Array<{ id: string; status: string }> };
         expect(done.items[0]?.status).toBe('done');
         expect(store.workItemOf('t1', 'u1')?.status).toBe('done');
 
         await expect(
-            toolOf(tools, 'workitem_upsert').execute({ items: [{ id: 'u1', status: 'closed' }] }),
+            toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ id: 'u1', status: 'closed' }] }),
         ).rejects.toThrow(/验收|closed/);
     });
 
@@ -97,7 +111,7 @@ describe('workitem 工具面', () => {
         const upsert = toolOf(tools, 'workitem_upsert') as unknown as {
             inputSchema: { shape: { items: { element: { shape: Record<string, unknown> } } } };
         };
-        expect(Object.keys(upsert.inputSchema.shape)).toEqual(['items']);
+        expect(Object.keys(upsert.inputSchema.shape)).toEqual(['workId', 'items']);
         expect(Object.keys(upsert.inputSchema.shape.items.element.shape).sort()).toEqual(['id', 'status', 'workitem']);
         for (const dead of ['plan', 'todos', 'owner', 'accept', 'parent', 'note', 'progress']) {
             expect(Object.keys(upsert.inputSchema.shape.items.element.shape)).not.toContain(dead);
@@ -106,8 +120,8 @@ describe('workitem 工具面', () => {
 
     it('自动盖「来自哪句话」（宿主给的触发消息），模型不用也不能填', async () => {
         const { tools } = setup('t1', { sourceOf: () => 'u-mwwtvgiy-7' });
-        await toolOf(tools, 'workitem_upsert').execute({ items: [{ workitem: '导出可用' }] });
-        const got = (await toolOf(tools, 'workitem_get').execute({ ids: ['u1'] })) as {
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: '导出可用' }] });
+        const got = (await toolOf(tools, 'workitem_get').execute({ workId: 't1', ids: ['u1'] })) as {
             items: Array<{ source?: string }>;
         };
         expect(got.items[0]?.source).toBe('u-mwwtvgiy-7');
@@ -115,25 +129,25 @@ describe('workitem 工具面', () => {
 
     it('workitem_get：一次多条；不存在的报错', async () => {
         const { tools } = setup();
-        await toolOf(tools, 'workitem_upsert').execute({ items: [{ workitem: 'A' }, { workitem: 'B' }] });
-        const byIds = (await toolOf(tools, 'workitem_get').execute({ ids: ['u1', 'u2'] })) as {
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: 'A' }, { workitem: 'B' }] });
+        const byIds = (await toolOf(tools, 'workitem_get').execute({ workId: 't1', ids: ['u1', 'u2'] })) as {
             items: Array<{ id: string; number: number }>;
         };
         expect(byIds.items.map((item) => item.id)).toEqual(['u1', 'u2']);
-        await expect(toolOf(tools, 'workitem_get').execute({ ids: ['nope'] })).rejects.toThrow(/WorkItem不存在/);
+        await expect(toolOf(tools, 'workitem_get').execute({ workId: 't1', ids: ['nope'] })).rejects.toThrow(/WorkItem不存在/);
     });
 
     it('workitem_list：全账本 / 按状态，带 counts', async () => {
         const { tools } = setup();
-        await toolOf(tools, 'workitem_upsert').execute({ items: [{ workitem: 'A' }, { workitem: 'B' }] });
-        await toolOf(tools, 'workitem_upsert').execute({ items: [{ id: 'u1', status: 'done' }] });
-        const all = (await toolOf(tools, 'workitem_list').execute({})) as {
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: 'A' }, { workitem: 'B' }] });
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ id: 'u1', status: 'done' }] });
+        const all = (await toolOf(tools, 'workitem_list').execute({ workId: 't1',})) as {
             items: Array<{ id: string; status: string }>;
             counts: { open: number; done: number; closed: number };
         };
         expect(all.items).toHaveLength(2);
         expect(all.counts).toEqual({ open: 1, done: 1, closed: 0 });
-        const done = (await toolOf(tools, 'workitem_list').execute({ status: 'done' })) as {
+        const done = (await toolOf(tools, 'workitem_list').execute({ workId: 't1', status: 'done' })) as {
             items: Array<{ id: string }>;
         };
         expect(done.items.map((item) => item.id)).toEqual(['u1']);
@@ -141,10 +155,10 @@ describe('workitem 工具面', () => {
 
     it('workitem_drop：一次多条真删 + 落 journal（原因留痕）', async () => {
         const { store, tools } = setup();
-        await toolOf(tools, 'workitem_upsert').execute({
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1',
             items: [{ workitem: 'A' }, { workitem: 'B' }, { workitem: 'C' }],
         });
-        const dropped = (await toolOf(tools, 'workitem_drop').execute({
+        const dropped = (await toolOf(tools, 'workitem_drop').execute({ workId: 't1',
             ids: ['u1', 'u3'],
             reason: '这两条不需要了',
         })) as { dropped: string[] };
@@ -226,30 +240,36 @@ describe('worker 受限视图（u78：workerScope 只能把已有条目标 done�
         });
         const a = store.saveWorkItem({ taskId: 't-w', workitem: '第一条', status: 'open' });
         const closed = store.saveWorkItem({ taskId: 't-w', workitem: '已验收', status: 'closed' });
-        const tools = buildWorkTools({ workItems: { store, taskId: 't-w', workerScope: true } });
+        const tools = buildWorkTools({
+            workItems: {
+                store,
+                workIdOf: (id) => String(id),
+                workerScope: true,
+            },
+        });
         // worker 不给 flow_move
         expect(Object.keys(tools).includes('flow_move')).toBe(false);
 
         // 把已有条目标 done：允许
-        const ok = (await toolOf(tools, 'workitem_upsert').execute({ items: [{ id: a.id, status: 'done' }] })) as {
+        const ok = (await toolOf(tools, 'workitem_upsert').execute({ workId: 't-w', items: [{ id: a.id, status: 'done' }] })) as {
             items: Array<{ id: string; status: string }>;
         };
         expect(ok.items[0]).toMatchObject({ id: a.id, status: 'done' });
 
         // 新建 / 改正文 / 标 open / 动 closed → 拒
-        await expect(toolOf(tools, 'workitem_upsert').execute({ items: [{ workitem: '新条目' }] })).rejects.toThrow(
+        await expect(toolOf(tools, 'workitem_upsert').execute({ workId: 't-w', items: [{ workitem: '新条目' }] })).rejects.toThrow(
             /只许把已有条目标 done/,
         );
         await expect(
-            toolOf(tools, 'workitem_upsert').execute({ items: [{ id: a.id, workitem: '改正文', status: 'done' }] }),
+            toolOf(tools, 'workitem_upsert').execute({ workId: 't-w', items: [{ id: a.id, workitem: '改正文', status: 'done' }] }),
         ).rejects.toThrow(/不能改 WorkItem 正文/);
-        await expect(toolOf(tools, 'workitem_upsert').execute({ items: [{ id: a.id, status: 'open' }] })).rejects.toThrow(
+        await expect(toolOf(tools, 'workitem_upsert').execute({ workId: 't-w', items: [{ id: a.id, status: 'open' }] })).rejects.toThrow(
             /只能把已有 WorkItem 标 done/,
         );
         expect(closed.id).toBeDefined();
         // drop → 拒
         await expect(
-            toolOf(tools, 'workitem_drop').execute({ ids: [a.id], reason: '不做了' }),
+            toolOf(tools, 'workitem_drop').execute({ workId: 't-w', ids: [a.id], reason: '不做了' }),
         ).rejects.toThrow(/worker 不能删 WorkItem/);
     });
 });
