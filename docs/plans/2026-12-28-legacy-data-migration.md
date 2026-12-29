@@ -1,6 +1,6 @@
 # Work 重构遗留数据盘点与迁移方案（2026-12-28）
 
-> 状态：定稿 · 2026-12-28 · 批 14 / u51 设计 + u52 实现（迁移 153 `legacy-work-migrate`）
+> 状态：定稿 · 2026-12-28 · 批 14 / u51 设计 + u52 实现（迁移 153 `legacy-work-migrate`）+ u54 兼容路径退役已落地（见 §6）
 > 范围：批 11 重构（task→Work · requirement→WorkItem · task bot→dir bot · worker 租约）后，系统里仍为旧形态的数据。
 > 口径（用户 2026-12-28 拍板）：
 > 1. 旧子 Work 迁移范围 = **全部 40 个**（6 个父 Work，diy 28 + cops 2 + quant 10）
@@ -64,7 +64,7 @@
 | 孤儿 `work_batches`（task 不存在） | 7 | 清理 |
 | 孤儿 journal / artifacts（chat_id 既非 task 也非 project） | 4 / 173 | 清理或归到对应处 |
 
-### 1.5 代码里的兼容面（要退役的路径）
+### 1.5 代码里的兼容面（要退役的路径；u54 已全部删除，见 §6）
 
 - `work_links kind='delegates'`：`tasks.list` 的 `delegatedBy`、侧栏/`DelegationCard`、委派树深度（policy）、`tasks.remove` 级联、`tasks.closeCompleted` 的 delegate 子任务口径。
 - 旧 task 房只读路径：`chat.history` 对旧 task id 的 `readOnly` 口径 / Work 页历史对话按 `chat_id=taskId` 读。
@@ -131,7 +131,7 @@
    - 新增 `pkgs.ts/core/migration/src/153-legacy-work-migrate.ts`（幂等；事务；不改历史 migration checksum）。
    - `work_items` 重编号在迁移内完成（跳过已占号 + 推进 `work_counters`）；`workerChatOf` 标题走 Work 标题（152 已改）。
    - 单测 `pkgs.ts/agent/entity-runtime/tests/legacy-work-migrate.test.ts`：旧库 fixture → 迁移后断言代表条目 / 重编号 / worker bot + 历史租约 / workerChatOf 可解析 / journal+artifacts 归父（撞 UNIQUE 合并）/ delegates 边与子 task 已删 / legacy delegation 改写 / 字段补值 / 幂等重跑无变化。
-2. **兼容面退役（迁移合入后）**
+2. **兼容面退役（迁移合入后；u54 已落地，见 §6）**
    - 删 `work_links delegates` 相关读路径（tasks.list delegatedBy / DelegationCard / 委派树深度 / remove 级联 / closeCompleted 口径）；
    - 删旧 task 房 readOnly 路径 & task bots 相关兜底；
    - 删 legacy delegation（lease_id null）分支；
@@ -156,5 +156,12 @@
 - [x] 旧 task bot → worker bot + released 历史租约（session_id = 原 task id，chat_entries / session messages 不动）
 - [x] delegates 边 / 子 task 行 / legacy delegation / pinned_at 清理 + 缺字段补值
 - [x] `./sha.sh check all` 0 error（本 PR 跑）
-- [ ] 旧兼容路径无引用残留（grep 验证；u54）
+- [x] 旧兼容路径无引用残留（grep 验证；u54）
 - [ ] prod 副本演练通过 + 生产重启后上线核验通过（u53）
+
+## 6. 兼容路径退役（u54 落地）
+
+- **delegates 边 / 归拢读路径**：`LINK_KINDS` 去掉 `delegates`；`tasks.list` / `chat.list` 不再投影 `delegatedBy`；`DelegationCard` 与实体聊天 UI 的委派缩进 / 置顶父子逻辑删除；`tasks.remove` 不再级联子树（worker 租约/会话由 `deleteChat` 按 `work_id` 清）；`tasks.closeCompleted` 及其专属 `pendingCloseOf` / `cascadeStatusToDescendants` 删除；策略树深改由 `work_delegations` 父子链现算。
+- **旧 task 房只读**：`chat.history` 删掉 `taskOf(id)` 兜底与 `readOnly: true` 返回（旧 task 会话已由 153 迁为 worker session，走 `workerChatOf`）；`listChats` 注释同步。（`hasChat` 对 Work id 的事件流订阅保留：`ledger.changed` / `done` 仍在该频道上广播。）
+- **legacy delegation**：`stopChild` / `onConcluded` 删掉 `lease_id` 为空时「关闭/重开旧 child task」的兜底分支；`onReactivated` 钩子退役；`leaseId` 仅保留创建中 / 建子失败可空的新形态语义。
+- **文档**：本节 + §1.5 / §3 / 验收清单更新。

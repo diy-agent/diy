@@ -577,70 +577,7 @@ describe('委派走 worker 租约（tasks.spawn · PR-B 委派切流）', () => 
     });
 });
 
-describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口）', () => {
-    /** 旧 spawn 形态的 delegate 子任务：只有 work_links delegates 边（没有 work_delegations 记录） */
-    async function createLegacyChild(binding: ChannelClientBinding, parentId: string, title: string): Promise<string> {
-        const created = await binding.invoke<unknown, { id: string }>('diy.tasks.create', {
-            input: { projectId: 'proj:diy', title },
-        });
-        const seed = openStore(join(home, 'diy.db'));
-        try {
-            seed.link(parentId, created.id, 'delegates');
-        } finally {
-            seed.db.close();
-        }
-        return created.id;
-    }
-
-    /** 给子任务落一条 WorkItem（closed=true = WorkItem 已验收 closed，账本收口） */
-    async function giveChildLedger(childId: string, options: { closed: boolean }): Promise<string> {
-        const seed = openStore(join(home, 'diy.db'));
-        try {
-            return seed.saveWorkItem({
-                taskId: childId,
-                workitem: '交付子产物',
-                status: options.closed ? 'closed' : 'open',
-            }).id;
-        } finally {
-            seed.db.close();
-        }
-    }
-
-    it('子任务 open / close 是基本状态：没完成也能随时关、随时开；关不碰父；父→子级联不变', async () => {
-        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
-        const binding = new ChannelClientBinding(transport);
-        try {
-            // 批 11 / u43：Work 不在 chat.list 里 —— 任务状态从 tasks.list 取
-            const listChats = async (): Promise<Array<Record<string, unknown>>> =>
-                (await binding.invoke<unknown, { tasks: Array<Record<string, unknown>> }>('diy.tasks.list', { input: {} }))
-                    .tasks;
-            const childId = await createLegacyChild(binding, 'task:t-001', '随时可开关的旧派活子任务');
-            // 还有未结WorkItem + 未收批（没「完成」）也照关（不设闸门）
-            await giveChildLedger(childId, { closed: false });
-            await binding.invoke('diy.tasks.update', { input: { id: childId, status: 'closed' } });
-            const closed = (await listChats()).find((row) => row['id'] === childId);
-            expect(closed?.['status']).toBe('closed');
-            expect(typeof closed?.['closedAt']).toBe('number');
-            expect(closed?.['pinnedAt']).toBeUndefined();
-            // 子关不关父
-            expect((await listChats()).find((row) => row['id'] === 'task:t-001')?.['status']).toBe('open');
-
-            // 随时重开（清 closedAt）
-            await binding.invoke('diy.tasks.update', { input: { id: childId, status: 'open' } });
-            const reopened = (await listChats()).find((row) => row['id'] === childId);
-            expect(reopened?.['status']).toBe('open');
-            expect(reopened?.['closedAt']).toBeUndefined();
-
-            // 父关仍级联关子树；父重开仍级联重开
-            await binding.invoke('diy.tasks.update', { input: { id: 'task:t-001', status: 'closed' } });
-            expect((await listChats()).find((row) => row['id'] === childId)?.['status']).toBe('closed');
-            await binding.invoke('diy.tasks.update', { input: { id: 'task:t-001', status: 'open' } });
-            expect((await listChats()).find((row) => row['id'] === childId)?.['status']).toBe('open');
-        } finally {
-            transport.close();
-        }
-    });
-
+describe('委派不建子 task（worker 租约）', () => {
     it('PR-B：新委派不建子 task —— worker Session 不进 chat.list，tasks.update 找不到它（不是 task）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
@@ -671,59 +608,6 @@ describe('委派子任务开 / 关（自由 open/close · 批量收口便捷口�
             await expect(
                 binding.invoke('diy.tasks.update', { input: { id: sessionId, status: 'closed' } }),
             ).rejects.toThrow(/Chat 只承载 project \/ task|worker 是实体类型/);
-        } finally {
-            transport.close();
-        }
-    });
-
-    it('tasks.closeCompleted：批量关闭已完成的、跳过未完成并给原因、已关的单独归位', async () => {
-        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
-        const binding = new ChannelClientBinding(transport);
-        try {
-            interface Swept {
-                closed: string[];
-                alreadyClosed: string[];
-                skipped: Array<{ id: string; reason: string }>;
-            }
-            const doneId = await createLegacyChild(binding, 'task:t-001', '批量子任务·完成');
-            await giveChildLedger(doneId, { closed: true });
-            const pendingId = await createLegacyChild(binding, 'task:t-001', '批量子任务·未完成');
-            await giveChildLedger(pendingId, { closed: false });
-            const alreadyId = await createLegacyChild(binding, 'task:t-001', '批量子任务·已关');
-            await binding.invoke('diy.tasks.update', { input: { id: alreadyId, status: 'closed' } });
-
-            const swept = await binding.invoke<unknown, Swept>('diy.tasks.closeCompleted', {
-                input: { parentId: 'task:t-001' },
-            });
-            expect(swept.closed).toEqual([doneId]);
-            expect(swept.alreadyClosed).toEqual(expect.arrayContaining([alreadyId]));
-            expect(swept.skipped).toEqual([
-                expect.objectContaining({ id: pendingId, reason: expect.stringMatching(/未结WorkItem/) }),
-            ]);
-
-            // 再跑一次：幂等（没有新关的，已关的都进 alreadyClosed）
-            const again = await binding.invoke<unknown, Swept>('diy.tasks.closeCompleted', {
-                input: { parentId: 'task:t-001' },
-            });
-            expect(again.closed).toEqual([]);
-            expect(again.alreadyClosed).toEqual(expect.arrayContaining([doneId, alreadyId]));
-
-            // 限定 ids：只处理指定子任务；非其名下的任务进 skipped 并给原因
-            const limited = await binding.invoke<unknown, Swept>('diy.tasks.closeCompleted', {
-                input: { parentId: 'task:t-001', ids: [pendingId, 'task:t-001'] },
-            });
-            expect(limited.closed).toEqual([]);
-            expect(limited.skipped).toEqual(
-                expect.arrayContaining([
-                    expect.objectContaining({ id: pendingId, reason: expect.stringMatching(/未结WorkItem/) }),
-                    expect.objectContaining({ id: 'task:t-001' }),
-                ]),
-            );
-
-            // 父任务不存在 → 报错（不静默返回空结果）
-            await expect(
-                binding.invoke('diy.tasks.closeCompleted', { input: { parentId: 'task:t-404' } }),
-            ).rejects.toThrow(/任务不存在/);
         } finally {
             transport.close();
         }
@@ -802,7 +686,7 @@ describe('委派（delegation.delegate · 幂等键落库）', () => {
             expect(list.delegations).toHaveLength(1);
             expect(list.delegations[0]?.childTaskId).toBe(first.task.id);
 
-            // 轻量委派：子账本没有派活批 / 子WorkItem；delegates 边投影到 chat.list（侧栏归弄）
+            // 轻量委派：子账本没有派活批 / 子WorkItem；worker Session 不进 chat.list
             const board = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
                 input: { id: first.task.id },
             });

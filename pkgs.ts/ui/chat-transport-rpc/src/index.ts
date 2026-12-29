@@ -61,7 +61,6 @@ export type WorkRow = Chat & {
     /** Work 最后活动时刻（毫秒；u81：WorkItem / journal / 产物 / flow / 租约 中最晚那个） */
     readonly lastActivityAt?: number;
     readonly taskDir?: string;
-    readonly delegatedBy?: string;
 };
 
 /** 项目文档挂载的一根（`docs.*` 的项；与服务端 `DocMountInfo` 同形） */
@@ -510,10 +509,7 @@ export class RpcChatClient implements ChatClient {
             turnTo?: number;
             includeRetired?: boolean;
         }): Promise<unknown> => this.call('chat.sessionMessages', input),
-        /**
-         * 房间历史（items / total / hasMore / readOnly）。Work 页的「历史对话」只读：
-         * 旧 task 房已无 actor，服务端按 chat_entries 回 `readOnly: true`。
-         */
+        /** 房间历史（items / total / hasMore） */
         history: (
             id: string,
             limit?: number,
@@ -521,7 +517,6 @@ export class RpcChatClient implements ChatClient {
             items: Array<Record<string, unknown>>;
             total?: number;
             hasMore?: boolean;
-            readOnly?: boolean;
         }> => this.call('chat.history', { id, ...(limit === undefined ? {} : { limit }) }),
     };
 

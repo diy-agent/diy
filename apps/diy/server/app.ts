@@ -1583,9 +1583,9 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
 /**
  * 派活建子（批 11 / u42 PR-B：委派切流）：**acquire worker 租约** ——
  * 建 worker bot（origin=worker · parent_bot_id）+ Session（1:1 父 WorkItem），
- * 不建子 task 账本 / 不建子批 / 不建 work_links delegates 边。
+ * 不建子 task 账本 / 不建子批。
  *
- * 旧的「建子 task」机制退出新派（旧 child task 委派只读保留、照常可读可操作）。
+ * 旧的「建子 task」机制退出新派（153 已把旧子 Work / task session 迁到新结构）。
  * 返回 `childTaskId` = worker Session id（委派行这条仍是回执 / 待办 / 审批的定位键）。
  */
 async function spawnDelegatedChild(input: ChildSpawnInput): Promise<{
@@ -1615,8 +1615,7 @@ async function spawnDelegatedChild(input: ChildSpawnInput): Promise<{
 
 /**
  * 委派收口 / 停止时映射到租约（PR-B）：
- *   · 停止（stopChild） / 失败收口 → revoke；子完则（merged / settled）→ release；
- *   · 旧 child task 委派（leaseId 空）→ 不动租约（原生那条路径管）。
+ *   · 停止（stopChild） / 失败收口 → revoke；子完则（merged / settled）→ release。
  */
 async function endWorkerLeaseOf(
     leaseId: string | null | undefined,
@@ -1632,29 +1631,6 @@ async function endWorkerLeaseOf(
     } catch (error) {
         log.warn('收口 / 停止 worker 租约失败', { leaseId, action, reason }, error);
     }
-}
-
-/** 委派树深度：沿 work_links.delegates 的祖先条数（根 = 0；带防环） */
-async function delegatedDepthOf(taskId: string): Promise<number> {
-    const rows = (await store.db
-        .prepare("SELECT from_id, to_id FROM work_links WHERE kind = 'delegates'")
-        .all()) as Array<Record<string, unknown>>;
-    const parentOf = new Map<string, string>();
-    for (const row of rows) {
-        const from = String(row['from_id'] ?? '');
-        const to = String(row['to_id'] ?? '');
-        if (from === '' || to === '' || parentOf.has(to)) continue;
-        parentOf.set(to, from);
-    }
-    let depth = 0;
-    let current = parentOf.get(taskId);
-    const seen = new Set<string>([taskId]);
-    while (current !== undefined && !seen.has(current)) {
-        seen.add(current);
-        depth += 1;
-        current = parentOf.get(current);
-    }
-    return depth;
 }
 
 /**
@@ -2393,7 +2369,7 @@ async function taskRowOf(
 }
 
 /**
- * 写一个 Work 行（`tasks.update` / `closeCompleted` / `cascadeStatusToDescendants` 共用）：
+ * 写一个 Work 行（`tasks.update` / `tasks.accept` / `updateDomainBot` 共用）：
  * 批 11 / u43 后 Work 没有聊天房，直接走 `store.saveTask`（不再 requireBot）。
  * `data` 只认下面这些域键（与旧 updateDomainBot 的 Chat.data 口径一致）。
  */
@@ -3697,12 +3673,12 @@ export async function createDiyApp(opts: {
                 });
                 // 2026-12-26（第三轮实验 F1）：内存快照也要立刻更新 —— attachChild 在首投消息之前跑；
                 // 若等 delegate() 里那份 upsert（在子被叫醒之后），子首轮建上下文时 snapshot.byChild
-                // 还是 undefined → isDelegatedChild() 假 → 账本提示照旧注入（system 快照固化整会话）。
+                // 还是 undefined → 委派子判定为假 → 账本提示照旧注入（system 快照固化整会话）。
                 if (updated !== undefined) delegationSnapshot.upsert(updated);
             },
             stopChild: async ({ taskId }) => {
                 bots.get(taskId)?.stop();
-                // PR-B：新委派（worker 租约）的「停子」= revoke 它名下的租约（旧 child task 没租约，查不到就跳过）
+                // 新委派（worker 租约）的「停子」= revoke 它名下的租约
                 const lease = await store.workerLeaseBySession(taskId);
                 if (lease !== undefined && lease.status === 'active') {
                     await endWorkerLeaseOf(lease.id, 'revoke', '委派停止');
@@ -3712,7 +3688,6 @@ export async function createDiyApp(opts: {
         let eventSink: ((event: SubagentEvent) => Promise<void>) | undefined;
         const policy = createDelegationPolicy({
             store: delegationStorePort,
-            depthOf: delegatedDepthOf,
             isClosed: async (taskId) => (await store.taskOf(taskId))?.status === 'closed',
             maxDepth: DELEGATION_MAX_DEPTH,
         });
@@ -3769,42 +3744,15 @@ export async function createDiyApp(opts: {
                     await notifyDelegationQuiet({ taskId: childTaskId, text, tag: '指令（降级）' });
                 }
             },
-            // 2026-12-26（用户裁）子任务关闭：子任务仍不能单独关闭（生命期随父），但委派收口时自动关闭子任务
-            // —— 子回报 merged / 父 reclaim / 结算回执（settled / failed / stopped）→ 子任务标 closed 收进历史
-            // （收进历史后仍可点开看时间线）；父打回（回到 active）→ 重开子任务让它返工。
+            // 委派收口（子回报 merged / 父 reclaim / 结算回执 settled·failed·stopped）→ 映射到 worker 租约：
+            // 子完则 release，回收·失败·停止 revoke。worker Session 没有 task 状态可改。
             onConcluded: async ({ delegation, cause }) => {
                 const childTaskId = delegation.childTaskId;
-                if (childTaskId === null) return;
-                // PR-B：新委派（挂租约）→ 收口映射到租约（子元则 release / 回收·失败·停止 revoke）；
-                // worker Session 不是 task，没有「标 closed」这回事。旧 child task 委派走原路。
-                if (delegation.leaseId !== null && delegation.leaseId !== undefined && delegation.leaseId !== '') {
-                    bots.get(childTaskId)?.stop();
-                    const action = cause === 'merged' || cause === 'settled' ? 'release' : 'revoke';
-                    await endWorkerLeaseOf(delegation.leaseId, action, `委派收口：${cause}`);
-                    return;
-                }
-                const actor = await chatOf(childTaskId);
-                if (actor === undefined) return;
-                await actor
-                    .update({ data: { status: 'closed', closedAt: Date.now(), pinnedAt: null } })
-                    .catch((error: unknown) =>
-                        log.warn('委派收口自动关闭子任务失败', { delegationId: delegation.id, childTaskId }, error),
-                    );
-            },
-            onReactivated: async ({ delegation }) => {
-                const childTaskId = delegation.childTaskId;
-                if (childTaskId === null) return;
-                // PR-B：worker Session 没有 task 开关（打回只靠 notifyChild 投一条消息叫醒 worker 返工）
-                if (delegation.leaseId !== null && delegation.leaseId !== undefined && delegation.leaseId !== '') {
-                    return;
-                }
-                const actor = await chatOf(childTaskId);
-                if (actor === undefined) return;
-                await actor
-                    .update({ data: { status: 'open', closedAt: null } })
-                    .catch((error: unknown) =>
-                        log.warn('委派打回重新打开子任务失败', { delegationId: delegation.id, childTaskId }, error),
-                    );
+                if (childTaskId !== null) bots.get(childTaskId)?.stop();
+                const leaseId = delegation.leaseId;
+                if (leaseId === null || leaseId === undefined || leaseId === '') return;
+                const action = cause === 'merged' || cause === 'settled' ? 'release' : 'revoke';
+                await endWorkerLeaseOf(leaseId, action, `委派收口：${cause}`);
             },
         });
         eventSink = async (event) => await service.onEvent(event);
@@ -4124,103 +4072,6 @@ export async function createDiyApp(opts: {
             return { id: input.id, deleted: victims };
         };
 
-        /**
-         * 委派子树（持久化子 agent）：从 `rootId` 沿 `work_links kind='delegates'` 向下 BFS，
-         * 收全部后代（不含自己）。**删改之前先查**（`deleteChat` 会顺手删关系边），做环保护。
-         */
-        const delegateDescendantsOf = async (rootId: string): Promise<string[]> => {
-            const rows = (await store.db
-                .prepare("SELECT from_id, to_id FROM work_links WHERE kind = 'delegates' ORDER BY rowid ASC")
-                .all()) as Array<Record<string, unknown>>;
-            const childrenOf = new Map<string, string[]>();
-            for (const row of rows) {
-                const from = String(row['from_id'] ?? '');
-                const to = String(row['to_id'] ?? '');
-                if (from === '' || to === '') continue;
-                const list = childrenOf.get(from);
-                if (list === undefined) childrenOf.set(from, [to]);
-                else list.push(to);
-            }
-            const out: string[] = [];
-            const seen = new Set<string>([rootId]);
-            const queue = [...(childrenOf.get(rootId) ?? [])];
-            while (queue.length > 0) {
-                const id = queue.shift() as string;
-                if (seen.has(id)) continue;
-                seen.add(id);
-                out.push(id);
-                queue.push(...(childrenOf.get(id) ?? []));
-            }
-            return out;
-        };
-
-        /** 这个任务是不是被委派的子任务（有父任务指过来）—— 子任务不能单独 pin */
-        const isDelegatedChild = async (id: string): Promise<boolean> => {
-            const row = await store.db
-                .prepare("SELECT 1 AS hit FROM work_links WHERE kind = 'delegates' AND to_id = ? LIMIT 1")
-                .get(id);
-            return row !== undefined && row !== null;
-        };
-
-        /** 委派子任务的直接子（`work_links kind='delegates'` 出边；顺序按 rowid） */
-        const delegateChildrenOf = async (parentId: string): Promise<string[]> => {
-            const rows = (await store.db
-                .prepare("SELECT to_id FROM work_links WHERE kind = 'delegates' AND from_id = ? ORDER BY rowid ASC")
-                .all(parentId)) as Array<Record<string, unknown>>;
-            return rows.map((row) => String(row['to_id'] ?? '')).filter((id) => id !== '');
-        };
-
-        /**
-         * 「已完成」判定 —— 只给批量便捷口 `tasks.closeCompleted` 用，**不是** `tasks.update` 的闸门
-         * （2026-12-26 用户裁：子任务 open / close 是基本状态，随时可切）。
-         *
-         * 返回 `null` = 可以算已完成；否则返回一句人话，点名还差什么。三条都满足才算：
-         *   1. 无未结WorkItem（所有 workitem.status === 'closed'）—— done 但批没收的不算；
-         *   2. 所有批已收（batch.status === 'closed'）；
-         *   3. 有委派记录（`work_delegations`）时委派已收口（settled / failed / stopped）；
-         *      旧 `tasks.spawn` 建的子任务没有委派记录 → 只看 1、2。
-         */
-        const pendingCloseOf = async (taskId: string): Promise<string | null> => {
-            const openWorkItems = (await store.listWorkItems(taskId)).filter((item) => item.status !== 'closed');
-            if (openWorkItems.length > 0) {
-                const names = openWorkItems
-                    .map((item) => `${item.number > 0 ? `#${String(item.number)} ` : ''}${item.id}（${item.status}）`)
-                    .join('、');
-                return `还有未结WorkItem：${names}`;
-            }
-            const activeDelegations = (delegationService?.list({ childTaskId: taskId }) ?? []).filter(
-                (row) => row.status !== 'settled' && row.status !== 'failed' && row.status !== 'stopped',
-            );
-            if (activeDelegations.length > 0) {
-                const names = activeDelegations.map((row) => `${row.id}（${row.status}）`).join('、');
-                return `委派还在进行中：${names}`;
-            }
-            return null;
-        };
-
-        /**
-         * 子生命期随父：把 `taskId` 的状态级联到整棵委派子树（不含自己；子改不碰父）。
-         * 关闭时顺手结算子树委派（D1：子任务被关 = 一次委派 attempt 的结算）。
-         */
-        const cascadeStatusToDescendants = async (taskId: string, nextStatus: 'open' | 'closed'): Promise<void> => {
-            const closedAt = nextStatus === 'closed' ? Date.now() : null;
-            for (const childId of await delegateDescendantsOf(taskId)) {
-                await updateDomainBot({
-                    id: childId,
-                    data: { status: nextStatus, closedAt, pinnedAt: null },
-                });
-                if (nextStatus === 'closed') {
-                    // D1：子任务被关闭 = 一次委派 attempt 的结算（不动父WorkItem状态）
-                    await delegationService
-                        ?.settle({
-                            childTaskId: childId,
-                            outcome: { status: 'aborted', summary: '子任务随父任务关闭' },
-                        })
-                        .catch(() => undefined);
-                }
-            }
-        };
-
         /** 项目 id → 项目目录（文档挂载 / 任何按项目读写目录的域共用）；没目录就报一句人话 */
         const projectDirOfId = async (projectId: string): Promise<string> => {
             const project = await store.projectOf(projectId);
@@ -4450,28 +4301,13 @@ export async function createDiyApp(opts: {
             tasks: {
                 /** Work 列表（批 11 / u43）：Work 不再有自己的聊天房，侧栏 / Work 页从这条取 */
                 list: async ({ input }) => {
-                    const delegatedBy = new Map<string, string>();
-                    const delegateRows = (await store.db
-                        .prepare("SELECT from_id, to_id FROM work_links WHERE kind = 'delegates' ORDER BY rowid ASC")
-                        .all()) as Array<Record<string, unknown>>;
-                    for (const row of delegateRows) {
-                        const childId = String(row['to_id'] ?? '');
-                        const parentId = String(row['from_id'] ?? '');
-                        if (childId !== '' && !delegatedBy.has(childId)) delegatedBy.set(childId, parentId);
-                    }
-                    const tasks = (await store.listTasks())
-                        .filter((task) => input.projectId === undefined || task.projectId === input.projectId)
-                        .map((task) => ({ task, delegatedBy: delegatedBy.get(task.id) }));
+                    const tasks = (await store.listTasks()).filter(
+                        (task) => input.projectId === undefined || task.projectId === input.projectId,
+                    );
                     // 活动时间一次批量算（u81：只读投影，不做门禁）
-                    const activity = await store.lastActivityAtByWork(tasks.map(({ task }) => task.id));
+                    const activity = await store.lastActivityAtByWork(tasks.map((task) => task.id));
                     const rows: Array<Record<string, unknown>> = [];
-                    for (const { task, delegatedBy: parent } of tasks) {
-                        const at = activity[task.id];
-                        rows.push({
-                            ...(await taskRowOf(task, at)),
-                            ...(parent === undefined ? {} : { delegatedBy: parent }),
-                        });
-                    }
+                    for (const task of tasks) rows.push(await taskRowOf(task, activity[task.id]));
                     return { tasks: rows };
                 },
                 /**
@@ -4582,40 +4418,11 @@ export async function createDiyApp(opts: {
                         }
                         approvalModePatch = { approvalMode: input.approvalMode };
                     }
-                    // 子任务不能单独 pin：pin 随父任务（父 pin 时子任务跟着归到父下面）
-                    if (
-                        input.data?.['pinnedAt'] !== undefined &&
-                        input.data['pinnedAt'] !== null &&
-                        (await isDelegatedChild(input.id))
-                    ) {
-                        throw new Error('子任务不能单独置顶（pin 随父任务）', {
-                            cause: { code: 'task/pin-child-not-allowed' },
-                        });
-                    }
-                    const rawDataStatus = input.data?.['status'];
-                    const nextStatus =
-                        input.status ??
-                        (rawDataStatus === 'open' || rawDataStatus === 'closed' ? rawDataStatus : undefined);
-                    // 子任务 open / close 是基本状态（2026-12-26 用户裁：像归档一样自由）：
-                    //   · 不设「已完成」闸门、不拒重开（pendingCloseOf 只给批量口 tasks.closeCompleted 当便捷筛子）；
-                    //   · 子关不碰父；父关 / 重开仍级联整棵子树（cascadeStatusToDescendants）；
-                    //   · 子任务关时顺手盖 closedAt + 清 pin，开时清 closedAt（调用方 data 里显式给的优先）。
-                    let childStatusPatch: Record<string, unknown> = {};
-                    if (nextStatus !== undefined && (await isDelegatedChild(input.id))) {
-                        const current = await store.taskOf(input.id);
-                        if (current?.status !== nextStatus) {
-                            childStatusPatch =
-                                nextStatus === 'closed'
-                                    ? { closedAt: Date.now(), pinnedAt: null }
-                                    : { closedAt: null };
-                        }
-                    }
                     const updated = await updateDomainBot({
                         id: input.id,
                         ...(input.title === undefined ? {} : { name: input.title }),
                         data: {
                             ...(input.status === undefined ? {} : { status: input.status }),
-                            ...childStatusPatch,
                             // flowId / approvalMode 只认顶层字段（走校验 + 换流评估）；data 里的同名键不能绕过（批 24 review）
                             ...(() => {
                                 const rest = { ...input.data };
@@ -4627,8 +4434,6 @@ export async function createDiyApp(opts: {
                             ...approvalModePatch,
                         },
                     });
-                    // 子生命期随父：父任务关闭 / 重开级联到整棵委派子树（子任务不能独立存活）
-                    if (nextStatus !== undefined) await cascadeStatusToDescendants(input.id, nextStatus);
                     return updated;
                 },
                 /**
@@ -4711,64 +4516,9 @@ export async function createDiyApp(opts: {
                     return { ok: true, status: 'open', workItemIds: doneItems.map((item) => item.id) };
                 },
                 remove: async ({ input }) => {
-                    // 子生命期随父：删父任务连带它的整棵委派子树（先查后代，删边会清掉 work_links）
-                    const descendants = await delegateDescendantsOf(input.id);
-                    const deleted: string[] = [];
-                    for (const childId of descendants) {
-                        const res = await removeDomainBot({ id: childId });
-                        deleted.push(...res.deleted);
-                    }
+                    // 删 Work 连带它的 worker 租约 / worker 会话（store.deleteChat 按 work_id 点名清）
                     const res = await removeDomainBot({ id: input.id });
-                    return { id: input.id, deleted: [...deleted, ...res.deleted] };
-                },
-                /**
-                 * 批量收口（2026-12-26）：把父任务名下「已完成」的 delegate 子任务一次关闭（hub / 人收尾用）。
-                 * 它是**便捷口**，不是闸门 —— 子任务单独 open / close 随时可走 `tasks.update`。
-                 *
-                 * 「已完成」判据 pendingCloseOf；逐条返回：
-                 * `closed`（本次关掉的）/ `alreadyClosed`（本来就关着的，幂等）/ `skipped`（差东西的，带原因）。
-                 * `ids` 缺省 = 该父任务名下全部 delegate 子任务（work_links delegates 出边）；
-                 * 给了 ids 但它们不是该父任务名下的子任务 → 进 skipped（不默默忽略）。
-                 * 父任务不存在 → 直接报错（不返回空结果，调用方不用再猜「没子任务」还是「父不存在」）。
-                 */
-                closeCompleted: async ({ input }) => {
-                    const parent = await store.taskOf(input.parentId);
-                    if (parent === undefined) {
-                        throw new Error(`任务不存在：${input.parentId}`, { cause: { code: 'task/not-found' } });
-                    }
-                    const childIds = await delegateChildrenOf(input.parentId);
-                    const childSet = new Set(childIds);
-                    const targets = input.ids === undefined ? childIds : [...new Set(input.ids)];
-                    const closed: string[] = [];
-                    const alreadyClosed: string[] = [];
-                    const skipped: Array<{ id: string; reason: string }> = [];
-                    for (const id of targets) {
-                        if (!childSet.has(id)) {
-                            skipped.push({ id, reason: `不是任务 ${input.parentId} 名下的 delegate 子任务` });
-                            continue;
-                        }
-                        const task = await store.taskOf(id);
-                        if (task === undefined) {
-                            skipped.push({ id, reason: '任务不存在' });
-                            continue;
-                        }
-                        if (task.status === 'closed') {
-                            alreadyClosed.push(id);
-                            continue;
-                        }
-                        const pending = await pendingCloseOf(id);
-                        if (pending !== null) {
-                            skipped.push({ id, reason: pending });
-                            continue;
-                        }
-                        await updateDomainBot({
-                            id,
-                            data: { status: 'closed', closedAt: Date.now(), pinnedAt: null },
-                        });
-                        await cascadeStatusToDescendants(id, 'closed');
-                        closed.push(id);
-                    }
-                    return { parentId: input.parentId, closed, alreadyClosed, skipped };
+                    return { id: input.id, deleted: res.deleted };
                 },
             },
             /**
@@ -5087,17 +4837,6 @@ export async function createDiyApp(opts: {
                      */
                     const queuedByChat = await timedAsync('chat.list.queuedByChat', () => store.queuedByChat());
                     const pendingAsksOf = await timedAsync('chat.list.pendingAsks', () => store.pendingAsksByChat());
-                    // 归拢投影（lab 骨架）：子任务 → 父任务（work_links kind='delegates' 的入边，第一条为准）。
-                    // 侧栏按它把被委派的子任务挂到父任务下面；真实关系仍是 work_links 表。
-                    const delegateParentOf = new Map<string, string>();
-                    const delegateRows = (await store.db
-                        .prepare("SELECT from_id, to_id FROM work_links WHERE kind = 'delegates' ORDER BY rowid ASC")
-                        .all()) as Array<Record<string, unknown>>;
-                    for (const row of delegateRows) {
-                        const childId = String(row['to_id'] ?? '');
-                        const parentId = String(row['from_id'] ?? '');
-                        if (childId !== '' && !delegateParentOf.has(childId)) delegateParentOf.set(childId, parentId);
-                    }
                     // 「上一轮出错的成员」：侧栏图标要变红（用户 2026-11-26：表格说「出错」而侧栏
                     // 图标没变，两处不一致）。数据与 `bots.rows` 同源（`turnLookupOf`），不各算一份。
                     // 打点包住**取数**那一下：命中缓存时是个 Map 查（<1ms），未命中才是 529ms
@@ -5139,7 +4878,6 @@ export async function createDiyApp(opts: {
                         const queued = queuedByChat[id] ?? 0;
                         rows.push({
                             ...domainRowOf(chat),
-                            ...(delegateParentOf.has(id) ? { delegatedBy: delegateParentOf.get(id) } : {}),
                             hasDraft: withInputDraft.has(id),
                             ...(running === 0 ? {} : { running }),
                             ...(queued === 0 ? {} : { queued }),
@@ -5185,30 +4923,7 @@ export async function createDiyApp(opts: {
                 history: async ({ input }) => {
                     const actor = await chatOf(input.id);
                     if (actor === undefined) {
-                        /*
-                         * 批 11 / u43：旧 task 房只读 —— task 还在（Work）但已没有 bot / 房；
-                         * 按 chat_entries.chat_id = taskId 只读历史（Work 页「历史对话」走这条）。
-                         */
-                        const task = await store.taskOf(input.id);
-                        if (task === undefined) {
-                            throw new Error(`bot 不存在：${input.id}`, { cause: { code: 'chat/not-found' } });
-                        }
-                        const limit = input.limit ?? HISTORY_LIMIT;
-                        const items = limit > 0 ? await store.lastItemsOf(input.id, limit) : await store.itemsOf(input.id, 0);
-                        const total = await store.countItemsOf(input.id);
-                        return {
-                            items: trimToolResults(items),
-                            total,
-                            hasMore: items.length < total,
-                            deliveries: [],
-                            asks: [],
-                            answered: [],
-                            speaking: [],
-                            runningTurns: [],
-                            progress: [],
-                            turnSettlements: [],
-                            readOnly: true,
-                        };
+                        throw new Error(`bot 不存在：${input.id}`, { cause: { code: 'chat/not-found' } });
                     }
                     // 分页（2026-11-26）：实测一次回包 **5.7 MB**（6000+ 条 items）——
                     // 前端 JSON.parse + 渲染就是那 2~5 秒的长任务（用户“切任务很慢”）。
@@ -6580,7 +6295,7 @@ export async function createDiyApp(opts: {
             chatId === PAGE_ASSISTANT_CHAT_ID ||
             (await store.listChats()).some((chat) => chat.id === chatId) ||
             (await store.workerChatOf(chatId)) !== undefined ||
-            // 批 11 / u43：Work（task id）没有聊天房，但可订只读事件流（ledger.changed / done）
+            // Work（task id）没有聊天房，但可订事件流（ledger.changed / done）
             (await store.taskOf(chatId)) !== undefined,
         bind: bindDiyApi,
     });

@@ -1,7 +1,7 @@
 // task-bot-convergence.test.ts —— 批 11 / u43（task bot 收敛）的 RPC 面：
 //
 // 钉：新 Work 不建 task bot / 不建聊天房；listChats 不含 task；tasks.list / update（Work 覆盖列）+
-//     lastActivityAt（u81 Work 活动时间）；旧 task 房历史只读（chat.history readOnly）；
+//     lastActivityAt（u81 Work 活动时间）；旧 task 会话已迁为 worker session（不再有 task 房 readOnly 分支）；
 //     委派用 owner dir bot 派 worker；2026-12-28 u80 去聚焦：chat.list 无 focusWork、ref:task 不再聚焦。
 
 import { createServer, type Server } from 'node:http';
@@ -68,7 +68,7 @@ interface TaskRow {
 }
 
 describe('task bot 收敛（批 11 / u43）', () => {
-    it('projects.create + tasks.create：新 Work 不建 bot / 房；chat.list 只有项目房；历史对话只读', async () => {
+    it('projects.create + tasks.create：新 Work 不建 bot / 房；chat.list 只有项目房；旧 task 房不再可读', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
@@ -91,15 +91,6 @@ describe('task bot 收敛（批 11 / u43）', () => {
                     n: 0,
                 });
                 expect(seed.taskOf(task.id)?.ownerBotId).toBe(dirBot?.id);
-                // 旧 task 房历史（chat_entries 按 taskId 查）
-                seed.appendItem(task.id, {
-                    id: 'old-1',
-                    type: 'chat',
-                    at: Date.now(),
-                    status: 'done',
-                    data: { text: '旧 task 房的一条消息' },
-                    author: { id: 'human:我', name: '我', color: '#999', role: 'human' },
-                } as never);
             } finally {
                 seed.db.close();
             }
@@ -116,13 +107,11 @@ describe('task bot 收敛（批 11 / u43）', () => {
             expect(list.tasks.map((row) => row.id)).toContain(task.id);
             expect(list.tasks.find((row) => row.id === task.id)?.ownerBotId).toBe(task.ownerBotId);
 
-            // 历史对话只读：按 chat_entries 读，返回 readOnly: true
-            const history = await binding.invoke<
-                unknown,
-                { items: Array<{ data: { text?: string } }>; readOnly?: boolean }
-            >('diy.chat.history', { input: { id: task.id } });
-            expect(history.readOnly).toBe(true);
-            expect(history.items.map((item) => item.data.text)).toContain('旧 task 房的一条消息');
+            // 旧 task 房只读兼容已删：Work id 不是房间（chat.history 报 bot 不存在），
+            // 旧 task 会话由 153 迁成 worker session（workerChatOf 投影，id = 原 task id）。
+            await expect(
+                binding.invoke('diy.chat.history', { input: { id: task.id } }),
+            ).rejects.toThrow(/bot 不存在/);
 
             // Work 级覆盖三列 2026-12-28 已删（不进 tasks 行）
             expect(task).not.toHaveProperty('instructions');

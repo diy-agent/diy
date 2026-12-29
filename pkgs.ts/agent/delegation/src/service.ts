@@ -66,16 +66,12 @@ export interface DelegationServiceDeps {
     /**
      * 委派收口钩子（组合根注入；可选）：委派到达终态 / 收口时调 ——
      * `merged`（子回报合入）/ `reclaimed`（父回收）/ `settled`·`failed`·`stopped`（结算回执）。
-     * 上层据此关闭子任务（收进历史）；重复调用 / 幂等由上层保证，失败不改委派状态。
+     * 上层据此收口 worker 租约；重复调用 / 幂等由上层保证，失败不改委派状态。
      */
     onConcluded?: (input: {
         delegation: DelegationRow;
         cause: 'merged' | 'reclaimed' | 'settled' | 'failed' | 'stopped';
     }) => void | Promise<void>;
-    /**
-     * 委派重新激活钩子（可选）：委派被父打回（reject）回 active 时调 —— 上层据此重新打开子任务（返工）。
-     */
-    onReactivated?: (input: { delegation: DelegationRow }) => void | Promise<void>;
 }
 
 export interface DelegateInput {
@@ -309,15 +305,6 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             await deps.onConcluded?.({ delegation, cause });
         } catch {
             /* 钩子失败不挡收口 */
-        }
-    };
-
-    /** 重新激活钩子（打回返工 → 重开子任务） */
-    const fireReactivated = async (delegation: DelegationRow): Promise<void> => {
-        try {
-            await deps.onReactivated?.({ delegation });
-        } catch {
-            /* 钩子失败不挡打回 */
         }
     };
 
@@ -695,8 +682,6 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
                 // 打回 → 回到工作：委派回到 active（子可在当前 attempt 里改完再请审新版本）
                 if (row.status !== 'active') row = await patchRow(row, { status: 'active' });
                 await notifyOnce('child', row, event, rejectCommandText(row, event, reason));
-                // 打回返工：上层据此重开子任务（之前收口时可能已被关闭）
-                await fireReactivated(row);
             }
             return { event, created, delegation: row };
         },

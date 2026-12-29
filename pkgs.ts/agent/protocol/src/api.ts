@@ -134,7 +134,7 @@ export const tasksApi = RpcSchema.group({
         }),
         /**
          * 父任务派活（兼容薄壳；批 11 / u42 PR-B 起 = `delegation.delegate`）：
-         * 新委派走 worker 租约（建 worker bot + Session，**不建子 task 账本 / 不建子批 / 不建 delegates 边**）。
+         * 新委派走 worker 租约（建 worker bot + Session，**不建子 task 账本 / 不建子批**）。
          * 返回值 `task` 是 worker Session 的投影（`id` = sessionId，`type: 'worker'`），但无 task 行；
          * 租约是 **Work 级**（u78：worker 领整个 Work）；`parentWorkItemId` 仅作委派记录（可不填）。
          */
@@ -198,23 +198,6 @@ export const tasksApi = RpcSchema.group({
                 id: Id.describe('Work id'),
                 reason: z.string().optional().describe('为什么打回（可选，写进 journal）'),
                 actor: ActorParam,
-            },
-            output: Any,
-        }),
-        /**
-         * 批量收口（2026-12-26）：把父任务名下「已完成」的 delegate 子任务一次关闭（供 hub / 人收尾用）。
-         *
-         * 判据与单条 `tasks.update status=closed` 同一条（无未结 WorkItem + 有委派记录时已收口）；
-         * 逐条返回结果：真关掉的 / 本来就关着的 / 跳过的并给原因（不静默只关一半）。
-         */
-        closeCompleted: RpcSchema.unary({
-            input: {
-                parentId: Id.describe('父任务 id：收口它名下已完成的 delegate 子任务'),
-                ids: z
-                    .array(Id)
-                    .min(1)
-                    .optional()
-                    .describe('只处理这些任务（缺省 = 该父任务名下全部 delegate 子任务；非其名下的进 skipped）'),
             },
             output: Any,
         }),
@@ -1242,7 +1225,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'history.messages': '拉回发给 LLM 的消息历史：按房间 + 最近 N 轮直接回可读消息文本（user / assistant 正文；include 加 reasoning / tools / deltas）',
     'history.timeline': '压缩/老历史找回的第一个调用口：两档预算（tier1 房间主时间线：user 发言 + agent 结论 + notice，工具/思考折成 steps-index 带 ref，缺省 30K token；tier2 向前更早的 user 发言，缺省 10K）',
     // —— 委派（批 25 / P0-2）——
-    'delegation.delegate': '父任务委派一个子（批 11 / u42 PR-B：新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 task 账本 / 不建子批 / 不建 delegates 边）。幂等键 parentTaskId + requestId；租约是 Work 级（u78：worker 领整个 Work；parentWorkItemId 仅作委派记录、可不填）；autoStart≠false 时把首条说明投进 worker Session 叫醒它。返回 task 是 worker Session 投影（id=sessionId·type=worker·无 task 行）；回执走 delegation.report（childTaskId=sessionId）；你之后看 delegation.pending / inbox 等回执',
+    'delegation.delegate': '父任务委派一个子（批 11 / u42 PR-B：新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 task 账本 / 不建子批）。幂等键 parentTaskId + requestId；租约是 Work 级（u78：worker 领整个 Work；parentWorkItemId 仅作委派记录、可不填）；autoStart≠false 时把首条说明投进 worker Session 叫醒它。返回 task 是 worker Session 投影（id=sessionId·type=worker·无 task 行）；回执走 delegation.report（childTaskId=sessionId）；你之后看 delegation.pending / inbox 等回执',
     'delegation.list': '查委派记录（按父 / 子任务筛；含状态 / attempt / 绑定关系）',
     'delegation.inbox': '父任务的回执 inbox（请审 / 阻塞 / 结算 / 合入；按 delegationId 或 sinceSeq 筛；也含父指令事件）',
     'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',

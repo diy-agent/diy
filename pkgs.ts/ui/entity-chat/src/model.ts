@@ -153,14 +153,6 @@ export function isPinned(chat: Chat): boolean {
 }
 
 /**
- * 被委派的子任务（`delegatedBy` 有父任务 id）：生命期与置顶都随父 —— 不能独立 pin；
- * 父任务 pin 时它跟着父任务挪进置顶区（缩进在父行下面，不单独占一条）。
- */
-export function isDelegatedChild(chat: Chat): boolean {
-    return chat.delegatedBy !== undefined;
-}
-
-/**
  * 历史行的关闭时间：**相对**说法（「3 小时前」），不是时间戳。
  *
  * 侧栏只有 256px，一行里塞着名字 + 项目 tag，再放 `2026-11-17 06:14` 就把名字挤没了；
@@ -301,27 +293,8 @@ export function visibleInTree(chat: Chat): boolean {
  * 两处 hover 动作各一份，而且「关掉它」这种动作两行都能点、看不出点的是哪个。
  * 归属改由置顶行上的项目 tag 认（与历史区同一个做法）。
  */
-export function visibleInProjectTree(chat: Chat, chats: readonly Chat[] = []): boolean {
-    // 子任务不能自己 pin（置顶跟父走）：旧数据里带了 pinnedAt 也留在树里，不能两头都不见
-    if (!visibleInTree(chat) || (isPinned(chat) && !isDelegatedChild(chat))) return false;
-    // 父任务被 pin 时整棵子树随父挪去置顶区 —— 子任务不能留在树里当根
-    return !hasPinnedDelegationAncestor(chat, chats);
-}
-
-/** 委派祖先里有没有被 pin 的（子任务随父挪走，见 `visibleInProjectTree`） */
-function hasPinnedDelegationAncestor(chat: Chat, chats: readonly Chat[]): boolean {
-    if (chat.delegatedBy === undefined) return false;
-    const byId = new Map(chats.map((item) => [item.id, item]));
-    const seen = new Set<string>([chat.id]);
-    let parentId: string | undefined = chat.delegatedBy;
-    while (parentId !== undefined && !seen.has(parentId)) {
-        seen.add(parentId);
-        const parent = byId.get(parentId);
-        if (parent === undefined) return false;
-        if (isPinned(parent)) return true;
-        parentId = parent.delegatedBy;
-    }
-    return false;
+export function visibleInProjectTree(chat: Chat): boolean {
+    return visibleInTree(chat) && !isPinned(chat);
 }
 
 /**
@@ -330,47 +303,6 @@ function hasPinnedDelegationAncestor(chat: Chat, chats: readonly Chat[]): boolea
  */
 export function closedTasksOf(chats: Chat[]): Chat[] {
     return chats.filter(isClosed).sort((a, b) => (closedAtOf(b) ?? 0) - (closedAtOf(a) ?? 0));
-}
-
-/** 历史区的一行：`depth` 0 = 根行（父任务 / 独立任务），1+ = 委派子树缩进层级（同项目树口径） */
-export interface HistoryRow {
-    chat: Chat;
-    depth: number;
-}
-
-/**
- * 历史区的行序：已关闭任务按关闭时刻倒序，**委派子任务缩进挂在父任务行下面**（不各自散成根行）。
- *
- * 父任务不在历史区（还开着 / 被删 / 老数据没边）时子任务兜底当根 —— 宁可平铺也不能把它藏没。
- * 成环（脏数据）用 `seen` 兜住，不会无限递归。
- */
-export function historyRowsOf(chats: readonly Chat[]): HistoryRow[] {
-    const closed = closedTasksOf([...chats]);
-    const closedIds = new Set(closed.map((item) => item.id));
-    const childrenOf = new Map<string, Chat[]>();
-    const roots: Chat[] = [];
-    for (const task of closed) {
-        const parent = task.delegatedBy;
-        if (parent !== undefined && parent !== task.id && closedIds.has(parent)) {
-            const list = childrenOf.get(parent);
-            if (list === undefined) childrenOf.set(parent, [task]);
-            else list.push(task);
-        } else {
-            roots.push(task);
-        }
-    }
-    const rows: HistoryRow[] = [];
-    const seen = new Set<string>();
-    const walk = (task: Chat, depth: number): void => {
-        if (seen.has(task.id)) return;
-        seen.add(task.id);
-        rows.push({ chat: task, depth });
-        for (const child of childrenOf.get(task.id) ?? []) walk(child, depth + 1);
-    };
-    for (const root of roots) walk(root, 0);
-    // 成环的脏数据（互为父）：上面没有根可以起头 —— 剩下的当根铺完，不能把它们藏没
-    for (const task of closed) walk(task, 0);
-    return rows;
 }
 
 /**
@@ -384,9 +316,7 @@ export function historyRowsOf(chats: readonly Chat[]): HistoryRow[] {
  */
 export function pinnedTasksOf(chats: Chat[]): Chat[] {
     return chats
-        .filter(
-            (chat) => chat.type === 'task' && !isClosed(chat) && isPinned(chat) && !isDelegatedChild(chat),
-        )
+        .filter((chat) => chat.type === 'task' && !isClosed(chat) && isPinned(chat))
         .sort((a, b) => (pinnedAtOf(b) ?? 0) - (pinnedAtOf(a) ?? 0));
 }
 
