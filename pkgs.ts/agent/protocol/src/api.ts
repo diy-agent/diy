@@ -2290,13 +2290,6 @@ export const flowLoopApi = RpcSchema.group({
                     .max(86_400_000)
                     .optional()
                     .describe('定时兜底扫描间隔（毫秒；0 = 关，缺省 60 秒）'),
-                notifyCooldownMs: z
-                    .number()
-                    .int()
-                    .min(0)
-                    .max(86_400_000)
-                    .optional()
-                    .describe('同一 finding 的通知去重冷却（毫秒，缺省 10 分钟）'),
             },
             output: Any,
         }),
