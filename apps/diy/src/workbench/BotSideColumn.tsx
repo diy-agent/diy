@@ -2,16 +2,15 @@
 //
 // 一屏看全这个 dir bot 的工作情况：
 //   · 顶部：dir bot 头像入口（点了回到中间的 dir bot 管理者会话）；
-//   · Worker 会话：该 bot 下所有 Work 的 worker 租约（u78：租约是 Work 级，一个 Work 一个 worker），
-//     点开走普通 worker 会话页 `/chat/<sessionId>`；
 //   · 待我处理：待答提问（点 → 跳 AskCard）+ 待验收 **Work**（有 WorkItem 且全部 done/closed 的
-//     open Work；Work 级「验收 / 打回」，u74）；
-//   · Works：每张 Work 卡片内直接列出它的 WorkItem 列表；整 Work worker 挂在卡片头下一行
-//     （点开 worker 会话）；全 done/closed 的 open Work 卡上也有 Work 级「验收 / 打回」；
-//     点条目 → 看 WorkItem 详情（全文 / deliverable / receipt）；
-//     卡片头显示「x 分钟前活动」（u81 Work 最后活动时间：只读展示，不做门禁）；
+//     open Work；Work 级「验收 / 打回」，u74）。待验收行显示**完整标题**（不截断，#267）：
+//     点标题 → 展开并定位到该 Work 卡片（高亮）；带 worker 的另有「去 worker」一键导航；
+//   · Works（#267 一体化：Work 是唯一主列表，worker 融进它的 Work 卡片，不再有独立的「Worker 会话」区块）：
+//     卡片头 = 折角 + #号 + Work 标题（不截断）+ 状态 + 进度 + 活动时间；点卡片头展开/收起。
+//     默认展开 = 可验收 或 有 active 租约，其余收起；收起只露摘要行，展开显示
+//     worker 行（当前/最新租约，点开 worker 会话）+ 验收/打回 + WorkItem 列表（点条目看详情）；
 //   · 历史工作（closed Work + 无 WorkItem 的旧 Work）统一收进折叠区，默认收起（u75 / #262）：
-//     主视图只显示进行中 Work；Worker 会话每个进行中 Work 最多一条（当前/最新租约，active 优先）；
+//     主视图只显示进行中 Work；worker 每个进行中 Work 最多一条（当前/最新租约，active 优先）；
 //     历史工作的 worker 会话在展开后仍可点开（#262）。
 // 2026-12-28 u80：取消「聚焦 Work」—— 点 Work 不再聚焦（无 tasks.focus）。
 //
@@ -84,10 +83,7 @@ export function currentLeaseOf(leases: WorkerLease[]): WorkerLease | undefined {
     const pool = active.length > 0 ? active : leases;
     return pool
         .slice()
-        .sort(
-            (a, b) =>
-                (b.fencingToken ?? 0) - (a.fencingToken ?? 0) || (b.createdAt ?? 0) - (a.createdAt ?? 0),
-        )[0];
+        .sort((a, b) => (b.fencingToken ?? 0) - (a.fencingToken ?? 0) || (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
 }
 
 /** 当前房间的待答提问（带 askId）：从会话流的快照拿，点一下才能交给 jumpToAsk */
@@ -179,6 +175,9 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const [rejectText, setRejectText] = React.useState('');
     const [detail, setDetail] = React.useState<WorkItemDetailRef | null>(null);
     const [historyOpen, setHistoryOpen] = React.useState(false);
+    const [expandedOverride, setExpandedOverride] = React.useState<Record<string, boolean>>({});
+    const [focusWorkId, setFocusWorkId] = React.useState<string | null>(null);
+    const cardRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
     const dirBot = Object.values(bots).find((bot) => bot.homeChatId === chat.id);
 
     // 待验收 = **Work 级**（2026-12-28 u74）：有 WorkItem 且全部 done/closed 的 open Work（人验收后收口并归档）
@@ -236,28 +235,16 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     });
     const historyWorks = React.useMemo(() => {
         const rows = [...mine.filter((work) => work.status === 'closed'), ...legacyWorks];
-        return rows.sort(
-            (a, b) => (workActivityAtOf(b) ?? 0) - (workActivityAtOf(a) ?? 0),
-        );
+        return rows.sort((a, b) => (workActivityAtOf(b) ?? 0) - (workActivityAtOf(a) ?? 0));
     }, [mine, legacyWorks]);
-    // 进行中 Work 的 worker 会话（u78：Work 级租约 —— 一条租约 = 一个 Work 的 worker 会话）：
-    // 每个 Work 只列当前/最新一条（#262），active 在前、新的在前
-    const workerRows = React.useMemo(() => {
-        const rows: Array<{ lease: WorkerLease; workId: string; workTitle: string }> = [];
-        for (const work of activeWorks) {
-            const summary = summaries[work.id];
-            if (summary === undefined) continue;
-            const lease = currentLeaseOf(summary.leases);
-            if (lease === undefined) continue;
-            rows.push({ lease, workId: work.id, workTitle: chatTitle(work) });
-        }
-        rows.sort(
-            (a, b) =>
-                (a.lease.status === 'active' ? 0 : 1) - (b.lease.status === 'active' ? 0 : 1) ||
-                (b.lease.createdAt ?? 0) - (a.lease.createdAt ?? 0),
-        );
-        return rows;
-    }, [activeWorks, summaries]);
+    // 点「待我处理」里的待验收条目 → 展开并定位/高亮那张 Work 卡片（#267）
+    const focusWork = React.useCallback((workId: string): void => {
+        setExpandedOverride((prev) => ({ ...prev, [workId]: true }));
+        setFocusWorkId(workId);
+        window.setTimeout(() => {
+            cardRefs.current[workId]?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+        }, 0);
+    }, []);
 
     const openDetail = (workId: string, workTitle: string, row: WorkItemRow): void => {
         setDetail({
@@ -334,51 +321,6 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                 </span>
             </button>
 
-            <div className="mt-2 font-medium">Worker 会话 ({workerRows.length})</div>
-            {workerRows.length === 0 ? (
-                <div className="text-muted-foreground">（没有 subbot / worker）</div>
-            ) : (
-                workerRows.map(({ lease, workId, workTitle }) => {
-                    const canOpen = lease.sessionId !== undefined && lease.sessionId !== '';
-                    const active = lease.status === 'active';
-                    const activeRow = canOpen && lease.sessionId === activeWorkerSessionId;
-                    const body = (
-                        <>
-                            <span className={`shrink-0 ${active ? 'text-emerald-500' : 'text-muted-foreground'}`}>
-                                {active ? '●' : '○'}
-                            </span>
-                            <span className="min-w-0 flex-1 break-words">{shortText(workTitle, 24)}</span>
-                            <span className="shrink-0 text-muted-foreground">
-                                {leaseStatusLabel(lease.status)}
-                            </span>
-                        </>
-                    );
-                    return canOpen ? (
-                        <button
-                            key={lease.id}
-                            type="button"
-                            data-worker-entry={lease.id}
-                            title={`打开 worker 会话（${leaseStatusLabel(lease.status)}）`}
-                            className={`flex min-w-0 items-start gap-1.5 rounded-md border border-border px-2 py-1 text-left hover:bg-accent ${
-                                activeRow ? 'bg-accent ring-1 ring-sky-400' : ''
-                            }`}
-                            onClick={() => openWorkerByLease({ ...lease, workId })}
-                        >
-                            {body}
-                        </button>
-                    ) : (
-                        <div
-                            key={lease.id}
-                            data-worker-entry={lease.id}
-                            title={leaseStatusLabel(lease.status)}
-                            className="flex min-w-0 items-start gap-1.5 rounded-md border border-border px-2 py-1"
-                        >
-                            {body}
-                        </div>
-                    );
-                })
-            )}
-
             <div className="mt-2 font-medium">待我处理 ({todoCount})</div>
             {todoCount === 0 ? <div className="text-muted-foreground">（暂时没有）</div> : null}
             {askRows.length > 0
@@ -409,23 +351,33 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                 const busy = busyKey === rowKey;
                 const error = rowErrors[rowKey];
                 const number = (work as unknown as { number?: number }).number;
+                const lease = currentLeaseOf(summary.leases);
+                const canOpenWorker = lease !== undefined && lease.sessionId !== undefined && lease.sessionId !== '';
                 return (
                     <div
                         key={`todo-${rowKey}`}
-                        className="flex flex-col gap-1 rounded-md border border-border px-2 py-1"
+                        className={`flex flex-col gap-1 rounded-md border border-border px-2 py-1 ${
+                            focusWorkId === work.id ? 'border-sky-400' : ''
+                        }`}
                         data-todo-work={work.id}
                     >
-                        <div className="flex min-w-0 gap-1.5">
+                        <button
+                            type="button"
+                            data-todo-work-open={work.id}
+                            title="展开并定位到这张 Work 卡片"
+                            className="flex min-w-0 gap-1.5 rounded px-1 py-0.5 text-left hover:bg-accent"
+                            onClick={() => focusWork(work.id)}
+                        >
                             <span className="shrink-0 text-amber-500">◐</span>
                             <span className="min-w-0 break-words">
-                                待验收：{shortText(chatTitle(work), 18)} · #{typeof number === 'number' ? number : '?'}{' '}
-                                （{summary.finished}/{summary.total} 条）
+                                待验收：{chatTitle(work)} · #{typeof number === 'number' ? number : '?'} （
+                                {summary.finished}/{summary.total} 条）
                             </span>
-                        </div>
+                        </button>
                         {rejectKey === rowKey ? (
                             rejectControls(rowKey, work.id)
                         ) : (
-                            <div className="flex items-center gap-1.5 pl-3.5">
+                            <div className="flex flex-wrap items-center gap-1.5 pl-3.5">
                                 <Button
                                     size="xs"
                                     variant="outline"
@@ -449,6 +401,17 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                 >
                                     打回
                                 </Button>
+                                {canOpenWorker ? (
+                                    <Button
+                                        size="xs"
+                                        variant="ghost"
+                                        data-todo-worker={work.id}
+                                        title={`打开这个 Work 的 worker 会话（${leaseStatusLabel(lease.status)}）`}
+                                        onClick={() => openWorkerByLease({ ...lease, workId: work.id })}
+                                    >
+                                        去 worker
+                                    </Button>
+                                ) : null}
                             </div>
                         )}
                         {error === undefined ? null : (
@@ -459,9 +422,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
             })}
 
             <div className="mt-2 font-medium">Works ({activeWorks.length})</div>
-            {activeWorks.length === 0 ? (
-                <div className="text-muted-foreground">（没有进行中的 Work）</div>
-            ) : null}
+            {activeWorks.length === 0 ? <div className="text-muted-foreground">（没有进行中的 Work）</div> : null}
             {activeWorks.map((work) => {
                 const loaded = summaries[work.id];
                 const summary = loaded ?? EMPTY_SUMMARY;
@@ -477,30 +438,43 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                     summary.items.every((row) => row.status === 'done' || row.status === 'closed');
                 // 整 Work worker（u78：租约是 Work 级，挂在 Work 一级）；只列当前/最新一条（#262）
                 const workLease = currentLeaseOf(summary.leases);
+                // 默认展开：可验收 或 有 active 租约；其余折叠（#267，点卡片头切换）
+                const expanded = expandedOverride[work.id] ?? (readyForAccept || workLease?.status === 'active');
                 return (
                     <div
                         key={work.id}
-                        className="flex flex-col rounded-md border border-border"
+                        ref={(node) => {
+                            cardRefs.current[work.id] = node;
+                        }}
+                        className={`flex flex-col rounded-md border border-border ${
+                            focusWorkId === work.id ? 'ring-1 ring-sky-400' : ''
+                        }`}
                         data-work-card-wrap={work.id}
+                        data-work-expanded={expanded ? 'true' : 'false'}
                     >
-                        <div
+                        <button
+                            type="button"
                             data-work-card={work.id}
-                            className="flex flex-col gap-1 rounded-md px-2 py-1.5 text-left"
+                            aria-expanded={expanded}
+                            title={expanded ? '收起 Work 卡片' : '展开 Work 卡片（WorkItem / worker / 验收）'}
+                            className="flex w-full min-w-0 flex-col gap-1 rounded-md px-2 py-1.5 text-left hover:bg-accent"
+                            onClick={() => setExpandedOverride((prev) => ({ ...prev, [work.id]: !expanded }))}
                         >
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex min-w-0 items-start gap-1.5">
+                                <span className="shrink-0 text-muted-foreground">{expanded ? '▾' : '▸'}</span>
                                 <span className="shrink-0 text-muted-foreground">
                                     #{typeof number === 'number' ? number : '?'}
                                 </span>
-                                <span className="min-w-0 flex-1 truncate">{chatTitle(work)}</span>
+                                <span className="min-w-0 flex-1 break-words">{chatTitle(work)}</span>
                                 <span className="shrink-0 text-muted-foreground">
                                     {work.status === 'closed' ? 'closed' : 'open'}
                                 </span>
                             </div>
                             {loaded === undefined ? (
-                                <div className="text-muted-foreground">读取中…</div>
+                                <div className="pl-3.5 text-muted-foreground">读取中…</div>
                             ) : (
                                 <>
-                                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 pl-3.5 text-muted-foreground">
                                         <span>
                                             {summary.finished}/{summary.total} 条 WorkItem
                                         </span>
@@ -514,131 +488,137 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                             </span>
                                         )}
                                     </div>
-                                    <div className="h-1 overflow-hidden rounded bg-muted">
+                                    <div className="ml-3.5 h-1 overflow-hidden rounded bg-muted">
                                         <div className="h-1 rounded bg-emerald-500" style={{ width: `${pct}%` }} />
                                     </div>
                                 </>
                             )}
-                        </div>
-                        {workLease === undefined
-                            ? null
-                            : (() => {
-                                  const lease = workLease;
-                                  const active = lease.status === 'active';
-                                  const canOpen = lease.sessionId !== undefined && lease.sessionId !== '';
-                                  const activeRow = canOpen && lease.sessionId === activeWorkerSessionId;
-                                  const body = (
-                                      <>
-                                          <span
-                                              className={`shrink-0 ${active ? 'text-emerald-500' : 'text-muted-foreground'}`}
-                                          >
-                                              {active ? '●' : '○'}
-                                          </span>
-                                          <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                                              worker · {leaseStatusLabel(lease.status)}
-                                          </span>
-                                      </>
-                                  );
-                                  return canOpen ? (
-                                      <button
-                                          key={lease.id}
-                                          type="button"
-                                          data-work-worker={work.id}
-                                          title={`打开这个 Work 的 worker 会话（${leaseStatusLabel(lease.status)}）`}
-                                          className={`flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1 text-left hover:bg-accent ${
-                                              activeRow ? 'bg-accent ring-1 ring-sky-400' : ''
-                                          }`}
-                                          onClick={() => openWorkerByLease({ ...lease, workId: work.id })}
-                                      >
-                                          {body}
-                                      </button>
-                                  ) : (
-                                      <div
-                                          key={lease.id}
-                                          data-work-worker={work.id}
-                                          title={leaseStatusLabel(lease.status)}
-                                          className="flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1"
-                                      >
-                                          {body}
-                                      </div>
-                                  );
-                              })()}
-                        {readyForAccept ? (
-                            <div className="flex flex-col gap-1 border-t border-border px-2 py-1">
-                                {rejectKey === cardKey ? (
-                                    rejectControls(cardKey, work.id)
-                                ) : (
-                                    <div className="flex items-center gap-1.5">
-                                        <span className="min-w-0 flex-1 text-muted-foreground">
-                                            WorkItem 全 done/closed，可验收归档
-                                        </span>
-                                        <Button
-                                            size="xs"
-                                            variant="outline"
-                                            disabled={cardBusy}
-                                            data-work-card-accept={work.id}
-                                            onClick={() => void acceptWork(cardKey, work.id)}
-                                        >
-                                            {cardBusy ? '验收中…' : '验收'}
-                                        </Button>
-                                        <Button
-                                            size="xs"
-                                            variant="ghost"
-                                            disabled={cardBusy}
-                                            data-work-card-reject={work.id}
-                                            onClick={() => {
-                                                setRejectKey(cardKey);
-                                                setRejectText('');
-                                            }}
-                                        >
-                                            打回
-                                        </Button>
+                        </button>
+                        {!expanded ? null : (
+                            <>
+                                {workLease === undefined
+                                    ? null
+                                    : (() => {
+                                          const lease = workLease;
+                                          const active = lease.status === 'active';
+                                          const canOpen = lease.sessionId !== undefined && lease.sessionId !== '';
+                                          const activeRow = canOpen && lease.sessionId === activeWorkerSessionId;
+                                          const body = (
+                                              <>
+                                                  <span
+                                                      className={`shrink-0 ${active ? 'text-emerald-500' : 'text-muted-foreground'}`}
+                                                  >
+                                                      {active ? '●' : '○'}
+                                                  </span>
+                                                  <span className="min-w-0 flex-1 break-words text-muted-foreground">
+                                                      worker · {leaseStatusLabel(lease.status)}
+                                                  </span>
+                                              </>
+                                          );
+                                          return canOpen ? (
+                                              <button
+                                                  key={lease.id}
+                                                  type="button"
+                                                  data-work-worker={work.id}
+                                                  data-worker-entry={lease.id}
+                                                  title={`打开这个 Work 的 worker 会话（${leaseStatusLabel(lease.status)}）`}
+                                                  className={`flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1 text-left hover:bg-accent ${
+                                                      activeRow ? 'bg-accent ring-1 ring-sky-400' : ''
+                                                  }`}
+                                                  onClick={() => openWorkerByLease({ ...lease, workId: work.id })}
+                                              >
+                                                  {body}
+                                              </button>
+                                          ) : (
+                                              <div
+                                                  key={lease.id}
+                                                  data-work-worker={work.id}
+                                                  data-worker-entry={lease.id}
+                                                  title={leaseStatusLabel(lease.status)}
+                                                  className="flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1"
+                                              >
+                                                  {body}
+                                              </div>
+                                          );
+                                      })()}
+                                {readyForAccept ? (
+                                    <div className="flex flex-col gap-1 border-t border-border px-2 py-1">
+                                        {rejectKey === cardKey ? (
+                                            rejectControls(cardKey, work.id)
+                                        ) : (
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="min-w-0 flex-1 text-muted-foreground">
+                                                    WorkItem 全 done/closed，可验收归档
+                                                </span>
+                                                <Button
+                                                    size="xs"
+                                                    variant="outline"
+                                                    disabled={cardBusy}
+                                                    data-work-card-accept={work.id}
+                                                    onClick={() => void acceptWork(cardKey, work.id)}
+                                                >
+                                                    {cardBusy ? '验收中…' : '验收'}
+                                                </Button>
+                                                <Button
+                                                    size="xs"
+                                                    variant="ghost"
+                                                    disabled={cardBusy}
+                                                    data-work-card-reject={work.id}
+                                                    onClick={() => {
+                                                        setRejectKey(cardKey);
+                                                        setRejectText('');
+                                                    }}
+                                                >
+                                                    打回
+                                                </Button>
+                                            </div>
+                                        )}
+                                        {rowErrors[cardKey] === undefined ? null : (
+                                            <div className="break-words text-destructive">{rowErrors[cardKey]}</div>
+                                        )}
                                     </div>
-                                )}
-                                {rowErrors[cardKey] === undefined ? null : (
-                                    <div className="break-words text-destructive">{rowErrors[cardKey]}</div>
-                                )}
-                            </div>
-                        ) : null}
-                        <ul
-                            className="flex flex-col gap-0.5 border-t border-border px-2 py-1"
-                            data-work-items={work.id}
-                        >
-                            {summary.items.length === 0 && loaded === undefined ? (
-                                <li className="text-muted-foreground">读取中…</li>
-                            ) : null}
-                            {summary.items.length === 0 && loaded !== undefined ? (
-                                <li className="text-muted-foreground">（没有 WorkItem）</li>
-                            ) : null}
-                            {summary.items.map((row) => {
-                                const rowKey = `${work.id}:${row.id}`;
-                                return (
-                                    <li key={row.id} className="min-w-0" data-workitem={rowKey}>
-                                        <button
-                                            type="button"
-                                            data-workitem-detail={rowKey}
-                                            title="点开看这条 WorkItem 全文 / deliverable / receipt"
-                                            className="flex w-full min-w-0 items-start gap-1.5 rounded px-1 py-0.5 text-left hover:bg-accent"
-                                            onClick={() => openDetail(work.id, chatTitle(work), row)}
-                                        >
-                                            <span
-                                                className={`shrink-0 tabular-nums ${
-                                                    STATUS_TONE[row.status ?? 'open'] ?? ''
-                                                }`}
-                                            >
-                                                {row.status === 'done' || row.status === 'closed' ? '✓' : '○'}
-                                            </span>
-                                            <span className="shrink-0 tabular-nums text-muted-foreground">
-                                                #{row.number ?? '?'}
-                                            </span>
-                                            <span className="min-w-0 flex-1 break-words">
-                                                {shortText(row.workitem, 40)}
-                                            </span>
-                                        </button>
-                                    </li>
-                                );
-                            })}
-                        </ul>
+                                ) : null}
+                                <ul
+                                    className="flex flex-col gap-0.5 border-t border-border px-2 py-1"
+                                    data-work-items={work.id}
+                                >
+                                    {summary.items.length === 0 && loaded === undefined ? (
+                                        <li className="text-muted-foreground">读取中…</li>
+                                    ) : null}
+                                    {summary.items.length === 0 && loaded !== undefined ? (
+                                        <li className="text-muted-foreground">（没有 WorkItem）</li>
+                                    ) : null}
+                                    {summary.items.map((row) => {
+                                        const rowKey = `${work.id}:${row.id}`;
+                                        return (
+                                            <li key={row.id} className="min-w-0" data-workitem={rowKey}>
+                                                <button
+                                                    type="button"
+                                                    data-workitem-detail={rowKey}
+                                                    title="点开看这条 WorkItem 全文 / deliverable / receipt"
+                                                    className="flex w-full min-w-0 items-start gap-1.5 rounded px-1 py-0.5 text-left hover:bg-accent"
+                                                    onClick={() => openDetail(work.id, chatTitle(work), row)}
+                                                >
+                                                    <span
+                                                        className={`shrink-0 tabular-nums ${
+                                                            STATUS_TONE[row.status ?? 'open'] ?? ''
+                                                        }`}
+                                                    >
+                                                        {row.status === 'done' || row.status === 'closed' ? '✓' : '○'}
+                                                    </span>
+                                                    <span className="shrink-0 tabular-nums text-muted-foreground">
+                                                        #{row.number ?? '?'}
+                                                    </span>
+                                                    <span className="min-w-0 flex-1 break-words">
+                                                        {shortText(row.workitem, 40)}
+                                                    </span>
+                                                </button>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            </>
+                        )}
                     </div>
                 );
             })}
@@ -692,10 +672,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                       </div>
                                       {leases.map((lease) => {
                                           const active = lease.status === 'active';
-                                          const canOpen =
-                                              lease.sessionId !== undefined && lease.sessionId !== '';
-                                          const activeRow =
-                                              canOpen && lease.sessionId === activeWorkerSessionId;
+                                          const canOpen = lease.sessionId !== undefined && lease.sessionId !== '';
+                                          const activeRow = canOpen && lease.sessionId === activeWorkerSessionId;
                                           const body = (
                                               <>
                                                   <span
@@ -739,9 +717,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                 </div>
             ) : null}
 
-            {detail !== null ? (
-                <WorkItemDetailDialog target={detail} onClose={() => setDetail(null)} />
-            ) : null}
+            {detail !== null ? <WorkItemDetailDialog target={detail} onClose={() => setDetail(null)} /> : null}
         </div>
     );
 }
