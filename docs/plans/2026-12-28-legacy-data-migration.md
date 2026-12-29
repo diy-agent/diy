@@ -1,6 +1,6 @@
 # Work 重构遗留数据盘点与迁移方案（2026-12-28）
 
-> 状态：候选 · 2026-12-28 · 批 14 / u51 设计（Work 重构遗留数据迁移）
+> 状态：定稿 · 2026-12-28 · 批 14 / u51 设计 + u52 实现（迁移 153 `legacy-work-migrate`）
 > 范围：批 11 重构（task→Work · requirement→WorkItem · task bot→dir bot · worker 租约）后，系统里仍为旧形态的数据。
 > 口径（用户 2026-12-28 拍板）：
 > 1. 旧子 Work 迁移范围 = **全部 40 个**（6 个父 Work，diy 28 + cops 2 + quant 10）
@@ -8,6 +8,15 @@
 > 3. 旧 task session → worker session = **全部 226 个**（含非子 Work 的旧 task bot）
 > 4. 旧子 Work 的壳与遗留 = **迁完删干净**（保留数据：迁到新结构 / 历史 session 可查）
 > 目标：减少数据兼容，旧路径可删；数据不丢（原文/历史 session 仍可查）。
+>
+> **实施口径（u52 落地，按 151 批退役后的现状调整）**：
+> - 迁移号 = **153**（`legacy-work-migrate`；152 已被 u78 的租约改 Work 级占用）；`work_batches` 已在 151 删掉，旧批不搬 —— 旧批里的 WorkItem 直接迁到父 Work（在 `work_items` 里重编号），不建批。
+> - 旧子 Work → 父 Work 一条代表 WorkItem（`原 #CN 标题`）；子 Work 的 WorkItem 迁父重编号（标题带 `[原 #CN]`）。
+> - 迁完子 Work 后仍无任何 WorkItem 的 Work 补一条代表 WorkItem（标题 = `task.title`）。
+> - 缺字段补值：空 deliverable/receipt 写「（历史回填）…」；空 assignee_bot_id 回填该 Work 的旧 task bot（转换后的 worker）。
+> - 旧 task bot → worker bot（同 id · `type/origin='worker'` · `deleted_at=NULL` · `parent_bot_id=owner_bot_id` · instructions/color 换成 worker 出厂值）；孤儿 bot 删。
+> - 历史租约（152 起租约已是 Work 级、无 `workitem_id`）：子会话 `work_id=父 Work`；普通 Work 会话 `work_id=该 Work`；`fencing_token` 按 Work 递增（连同 `lease:<workId>` 计数器）；`status='released'`、`session_id=原 task id`；`chat_entries` / `agent_session_messages` 原地不动。
+> - legacy delegation 挂历史租约（`wl-legacy-<taskId>`）+ 补缺失 `parent_workitem_id`；`parent_batch_id` / `child_batch_id` 清空；delegates 边 / 子 task 行 / `pinned_at` 清掉；不可达的孤儿 artifacts 删除。
 
 ## 1. 盘点（生产库 2026-12-28 11:4x，只读查询）
 
@@ -118,11 +127,10 @@
 
 ## 3. 落地步骤（建议拆 3 个 PR）
 
-1. **迁移实现（migration 151 + 自测）**
-   - 新增 `pkgs.ts/core/migration/src/151-legacy-work-migrate.ts`（幂等；只读旧表；事务；不改历史 migration checksum）。
-   - 代码：`workerChatOf` 对 `workitem_id=''` 的标题 fallback；`work_items` 重编号 helper。
-   - 单测：造旧库 fixture（1 父 + 1 子 Work + 1 子批 + 子 workitem + task bot + chat entries）→ 迁移后断言：新 WorkItem/batch 存在、worker bot / lease 存在、workerChatOf 可解析、delegates 边/child task 已删、幂等重跑无变化。
-   - 校验：迁移前后 row 计数对账（chat_entries/session messages 条数不变；WorkItem 总数 = 旧 total + 40；batch 总数 = 旧 + …）。
+1. **迁移实现（migration 153 + 自测）**
+   - 新增 `pkgs.ts/core/migration/src/153-legacy-work-migrate.ts`（幂等；事务；不改历史 migration checksum）。
+   - `work_items` 重编号在迁移内完成（跳过已占号 + 推进 `work_counters`）；`workerChatOf` 标题走 Work 标题（152 已改）。
+   - 单测 `pkgs.ts/agent/entity-runtime/tests/legacy-work-migrate.test.ts`：旧库 fixture → 迁移后断言代表条目 / 重编号 / worker bot + 历史租约 / workerChatOf 可解析 / journal+artifacts 归父（撞 UNIQUE 合并）/ delegates 边与子 task 已删 / legacy delegation 改写 / 字段补值 / 幂等重跑无变化。
 2. **兼容面退役（迁移合入后）**
    - 删 `work_links delegates` 相关读路径（tasks.list delegatedBy / DelegationCard / 委派树深度 / remove 级联 / closeCompleted 口径）；
    - 删旧 task 房 readOnly 路径 & task bots 相关兜底；
@@ -143,9 +151,10 @@
 
 ## 5. 验收清单
 
-- [ ] migration 幂等、`./sha.sh check all` 0 error
-- [ ] 40 个子 Work → 40 条父 WorkItem + 52 批 + 123 条 WorkItem 全部在新结构
-- [ ] 226 个旧 task bot → worker bot；210 个旧 task 房可按 worker session 查到（历史原文在）
-- [ ] 40 条 delegates 边 / 40 个 child task 行 / 17 条 legacy delegation 已迁移/删除
-- [ ] 旧兼容路径无引用残留（grep 验证）
-- [ ] prod 副本演练通过 + 生产重启后上线核验通过
+- [x] migration 153 幂等（fixture 单测覆盖重跑无变化）
+- [x] 旧子 Work → 父 Work 代表 WorkItem + 子 WorkItem 重编号迁入（旧批已在 151 退役，不建批）
+- [x] 旧 task bot → worker bot + released 历史租约（session_id = 原 task id，chat_entries / session messages 不动）
+- [x] delegates 边 / 子 task 行 / legacy delegation / pinned_at 清理 + 缺字段补值
+- [x] `./sha.sh check all` 0 error（本 PR 跑）
+- [ ] 旧兼容路径无引用残留（grep 验证；u54）
+- [ ] prod 副本演练通过 + 生产重启后上线核验通过（u53）

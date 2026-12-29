@@ -162,6 +162,7 @@ import { migration as m149 } from './149-delegation-lease.js';
 import { migration as m150 } from './150-task-bot-convergence.js';
 import { migration as m151 } from './151-retire-batches.js';
 import { migration as m152 } from './152-lease-work-level.js';
+import { migration as m153 } from './153-legacy-work-migrate.js';
 import type { Migration } from './types.js';
 
 /**
@@ -324,6 +325,7 @@ export const migrations: readonly Migration[] = [
     m150,
     m151,
     m152,
+    m153,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */
