@@ -62,6 +62,7 @@ import {
 } from '@diy-agent/diy-runtime';
 import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy-runtime';
 import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } from './wait-bus';
+import { openMcpHub, type McpHub } from './mcp';
 import { cacheStateOf } from './cache-state';
 import { workerActivityByWork } from './worker-activity';
 import { backfillFlowTaskLevel, type FlowBackfillDb } from './flow-backfill';
@@ -557,6 +558,12 @@ let contextChaos: ContextChaos | undefined;
 let flowsConfig: FlowCatalog = defaultFlowCatalog();
 /** 全局审批挡默认（`<home>/flow/settings.json`）：启动读一次，RPC 写后就地换 */
 let flowSettings: FlowSettings = { approvalMode: 'auto' };
+/**
+ * 通用 MCP 客户端（`<home>/mcp.json`）：启动时读配置、后台连 server 拉工具；
+ * 没配置时就是一个空 hub（不连任何东西）。工具在 `buildDiyTools` 里并入 ToolSet，
+ * 生命周期结束时由 `close()` 统一关闭连接。
+ */
+let mcpHub: McpHub | undefined;
 
 /** 取 dev 注入器；生产实例上它就是没绑（报一句人话，别让人对着 `undefined.xxx` 猜） */
 function devChaosOrThrow(): DevChaos {
@@ -1609,6 +1616,8 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
             ...(workerLeases === undefined ? {} : { workerLeases }),
             artifactKinds: ARTIFACT_KINDS,
         }),
+        // MCP 工具（`mcp__<server>__<tool>`）：快照每轮现取，后台连接成功后下一轮即可见
+        ...mcpHub?.tools(),
     };
 }
 
@@ -3351,6 +3360,10 @@ export async function createDiyApp(opts: {
     flowSettings = await readFlowSettings(config.home);
     // flow-loop 配置（默认只读 + 自动挡关）：形状 / 缺省归 @diy-agent/flow-loop 的归一函数
     flowLoopSettings = normalizeFlowLoopSettings(await readFlowLoopConfig(config.home));
+    // 通用 MCP 客户端（`<home>/mcp.json`）：没配置就不连任何东西；连接放后台（失败只 warn，不挡启动）
+    void mcpHub?.close();
+    mcpHub = await openMcpHub({ home: config.home, log });
+    void mcpHub.start();
     // 版本 / commit 读不到或非法 → 抛错拒绝启动（2026-12-20：构建版 version 含 stamp+commit，每次构建可区分）
     const identity = await buildIdentityOf(config.appRoot);
     currentAppVersion = identity.version;
@@ -6377,6 +6390,8 @@ export async function createDiyApp(opts: {
         maintenanceScheduler = undefined;
         flowLoopSupervisor?.stop();
         flowLoopSupervisor = undefined;
+        void mcpHub?.close();
+        mcpHub = undefined;
         // 异步 Store 门面：isolated 时会让 worker 子进程退出（inline 时关连接）
         void store.close();
         rpc.close();

@@ -113,6 +113,42 @@ diy --help             # 命令树。裸 `diy` 同上 —— **不会**起服务
 不起服务、不开端口）。`bin/cli.mjs`（仓内 dev 入口）只做三件事：找到 CLI 产物、清掉继承来的 `DIY_*`、把 argv
 原样交过去 —— 它自己不解析一个参数。
 
+### 通用 MCP 客户端：`<home>/mcp.json`
+
+数据根下可选放一份 `mcp.json`（Claude Desktop 的 `mcpServers` 格式）。启动时读取一次，
+对配置里的每个本地 MCP server（stdio）用 `@ai-sdk/mcp` 连接并拉取它的工具，合并进 diy agent 的 ToolSet；
+**没有这个文件 / 没有 `mcpServers` 时行为不变**（不连任何东西）。改配置后需重启实例生效。
+
+配置字段（每个 server）：
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `mcpServers.<name>.command` | 是 | 启动 MCP server 的可执行文件 |
+| `mcpServers.<name>.args` | 否 | 传给 command 的参数数组（缺省 `[]`） |
+| `mcpServers.<name>.env` | 否 | 追加给子进程的环境变量对象（字符串 → 字符串；系统关键变量如 `PATH` / `HOME` 自动继承） |
+
+示例（中性本地 echo server）：
+
+```json
+{
+  "mcpServers": {
+    "echo": {
+      "command": "node",
+      "args": ["./mcp-echo-server.mjs"],
+      "env": { "EXAMPLE_TOKEN": "value" }
+    }
+  }
+}
+```
+
+- **工具命名**：统一前缀 `mcp__<server>__<tool>`（如 `mcp__echo__echo`），避免与内置工具或不同 server 撞名。
+  server / 工具名里的非 `[A-Za-z0-9_-]` 字符替换为 `_`；净化后重名或超过 64 字符时追加基于原始
+  「server + tool」的稳定哈希后缀，因此同 server 内、跨 server、不同连接完成顺序下名字都稳定可预期。
+- **失败行为**：某个 server 启动失败、连不上、初始化超时或 `tools/list` 报错，只记一条 `warn`
+  （带 server 名）并跳过它；其它 server 的工具照常合并，启动、对话与内置工具都不受影响。
+  配置条目字段非法同样只 warn 并跳过该条。
+- **生命周期**：MCP 连接在后台建立（不阻塞启动），连接成功后下一轮对话即可用；实例关闭时逐个关闭客户端与子进程。
+
 ### 文档挂载：`diy docs`（2026-12-22 批 10，取代旧的 `diy facts`）
 
 文档树 = 挂载目录（真源是目录里的 `.md`，不是新的数据模型）：上下文 `vars.docs` 里每个挂载根
