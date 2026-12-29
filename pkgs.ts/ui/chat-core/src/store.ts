@@ -125,9 +125,14 @@ export class ConversationStore implements ConversationModel {
      */
     loadAll = (): void => this.reload(0);
 
-    private post = (command: Command): Promise<void> =>
+    private post = (command: Command, options: { optimisticRunning?: boolean } = {}): Promise<void> =>
         new Promise((resolve, reject) => {
-            this.emit({ ...this.state, error: undefined, running: true });
+            const optimistic = options.optimisticRunning !== false;
+            const wasRunning = this.state.running;
+            // send 会在服务端开一轮，先乐观把 running 抬起（等首条事件或失败再收敛）；
+            // cancel / stop 本身不启动任何一轮 —— 不能顺手置 true（否则服务端本来
+            // 没在跑、也没有 running 事件可发时，界面永远停在「运行中」= 停止按钮、发不出消息，u174）。
+            this.emit(optimistic ? { ...this.state, error: undefined, running: true } : { ...this.state, error: undefined });
             let accepted = false;
             /**
              * 「受理」的口径：POST 返回 200（服务端受理即返，不再挂到整轮结束）、
@@ -150,10 +155,23 @@ export class ConversationStore implements ConversationModel {
                     // abort 不是故障（例如调用方自己取消了这次请求），别弹错误条，
                     // 也别让 UI 把已经发出去的那句恢复成草稿
                     if (/abort/i.test(message)) {
+                        // 还没任何事件就被 abort：乐观 running 也回落（真在跑的话服务端的 running 事件会再说）
+                        if (optimistic && !accepted && this.state.running && this.state.speaking.length === 0) {
+                            this.emit({ ...this.state, running: wasRunning });
+                        }
                         accept();
                         return;
                     }
-                    this.emit({ ...this.state, error: message });
+                    // 没被受理就失败：把乐观抬起的 running 放回去，否则界面停在「运行中」
+                    // （发送按钮变成停止按钮、useComposer 也拦住提交）→ 用户发不出消息（u174）。
+                    // 只有还是乐观态（speaking 为空）才回落；期间服务端已报过 running 事件则以它为准。
+                    const revertOptimistic =
+                        optimistic && !accepted && this.state.running && this.state.speaking.length === 0;
+                    this.emit({
+                        ...this.state,
+                        error: message,
+                        ...(revertOptimistic ? { running: wasRunning } : {}),
+                    });
                     if (!accepted) reject(new Error(message));
                 })
                 .then(accept);
@@ -195,11 +213,13 @@ export class ConversationStore implements ConversationModel {
     };
 
     cancel = (): void => {
-        void this.post({ kind: 'cancel' }).catch(() => undefined);
+        void this.post({ kind: 'cancel' }, { optimisticRunning: false }).catch(() => undefined);
     };
 
     /** 只停某个成员（开会时用）；不传 = 停整个房间 */
     stop = (botId?: string): void => {
-        void this.post({ kind: 'cancel', ...(botId === undefined ? {} : { botId }) }).catch(() => undefined);
+        void this.post({ kind: 'cancel', ...(botId === undefined ? {} : { botId }) }, { optimisticRunning: false }).catch(
+            () => undefined,
+        );
     };
 }

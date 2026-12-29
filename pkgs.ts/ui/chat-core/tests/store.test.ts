@@ -105,6 +105,35 @@ describe('ConversationStore.send', () => {
         expect(store.get().error).toBeUndefined();
     });
 
+    it('发送失败后 running 回到原值（不再卡在「运行中」→ 发送框变停止按钮、发不出去）', async () => {
+        const client: ChatClient = {
+            load: async () => emptySnapshot,
+            post: async () => {
+                throw new Error('502');
+            },
+        };
+        const store = new ConversationStore(client, 'proj:x');
+        await expect(store.send('一句话')).rejects.toThrow('502');
+        expect(store.get().error).toContain('502');
+        expect(store.get().running).toBe(false);
+    });
+
+    it('cancel 不乐观置 running（本来没在跑时按停止不会反过来卡成运行中）', async () => {
+        const client: ChatClient = {
+            load: async () => emptySnapshot,
+            post: async (_entityId, _command, onEvent) => {
+                onEvent({ kind: 'done' });
+            },
+        };
+        const store = new ConversationStore(client, 'proj:x');
+        const seenRunning: boolean[] = [];
+        store.subscribe(() => seenRunning.push(store.get().running));
+        store.cancel();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(seenRunning).not.toContain(true);
+        expect(store.get().running).toBe(false);
+    });
+
     it('空消息直接 resolve，不会发请求', async () => {
         let calls = 0;
         const client: ChatClient = {
