@@ -182,7 +182,8 @@ export const tasksApi = RpcSchema.group({
         remove: RpcSchema.unary({ input: { id: Id.describe('任务 id') }, output: Any }),
         /**
          * **Work 级验收**（2026-12-28 u74）：可验收判据与自动挡同一套 ——
-         * 至少一条 WorkItem 且全部 done/closed + flow 走完（无 flow 或 current=null）+ 无在办委派。
+         * 至少一条 WorkItem 且全部 done/closed + flow 走完（无 flow 或 current=null）+ 无在办委派
+         * （在办 = 执行租约仍 active；评审 pending 但租约已终态 expired/released/revoked 不算，不挡验收）。
          * 通过 → 一次性把该 Work 的 done 条目标 closed，再 close 归档（status=closed / closedAt / 清 pin）。
          * 审批挡沿用 `assertAcceptActor`：human 挡只允许人（bot 不能调），auto 挡允许 bot。
          */
@@ -1279,7 +1280,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',
     'delegation.events': '某条委派的全部事件（回执 + 父指令，按 seq 正序；审计 / 查指令用）',
     'delegation.pending':
-        '父任务先看这里：每条委派 + 最新回执 + 待处理回执 + nextActions（approve/reject/authorizeMerge/reclaim）+ 一句话下一步。纯读，不改状态；不替代 list/inbox/events',
+        '父任务先看这里：每条委派 + 最新回执 + 待处理回执 + nextActions（approve/reject/authorizeMerge/reclaim）+ 一句话下一步。纯读，不改状态；不替代 list/inbox/events。注意：pending 评审只是父的待办，不挡 Work 验收（挡验收的在办委派 = 执行租约仍 active）',
     'delegation.report':
         '子任务主动回报（也可用 post_message 发给 parent 自动落回执）：review-request 请审（可带 artifactVersion）/ blocked 阻塞 / merged 合入回执；幂等 eventId。效果：父 inbox / pending 多一条回执并收到通知',
     'delegation.approve':

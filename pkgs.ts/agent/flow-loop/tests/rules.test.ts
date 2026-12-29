@@ -138,6 +138,18 @@ describe('flow-loop rules（Work 级）', () => {
         });
         expect(failed.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('abnormal');
 
+        // pending 但租约已终态不算在办子任务（不归 awaiting-child）
+        const deadPending = evaluateTask({
+            snapshot: staleOpen({
+                activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
+                delegations: [delegation({ leaseStatus: 'expired', reviewState: 'pending' })],
+            }),
+            context: context(),
+            now: NOW,
+            staleAfterMs: STALE,
+        });
+        expect(deadPending.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('no-progress');
+
         const noProgress = evaluateTask({
             snapshot: staleOpen({ activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 } }),
             context: context(),
@@ -212,13 +224,34 @@ describe('flow-loop rules（Work 级）', () => {
                 view: flowView(context().catalog, 'dev', 'dev'),
             }).join('|'),
         ).toContain('flow 还没走完');
-        // 有在办委派 → 拦
+        // 有在办委派（租约 active）→ 拦（不管评审态）
         expect(
             workCloseBlockers({
                 snapshot: readySnapshot({ workItems: [req('u1', 'closed')], delegations: [delegation()] }),
                 view: flowView(context().catalog, 'dev', null),
             }).join('|'),
         ).toContain('在办委派');
+        expect(
+            workCloseBlockers({
+                snapshot: readySnapshot({
+                    workItems: [req('u1', 'closed')],
+                    delegations: [delegation({ leaseStatus: 'active', reviewState: 'pending' })],
+                }),
+                view: flowView(context().catalog, 'dev', null),
+            }).join('|'),
+        ).toContain('在办委派');
+        // 评审 pending 但租约已终态（expired / released / revoked）不算在办 → 不挡 work-complete
+        for (const leaseStatus of ['expired', 'released', 'revoked'] as const) {
+            const deadPending = readySnapshot({
+                workItems: [req('u1', 'closed')],
+                delegations: [delegation({ leaseStatus, reviewState: 'pending' })],
+            });
+            const view = flowView(context().catalog, 'dev', null);
+            expect(workCloseBlockers({ snapshot: deadPending, view })).toEqual([]);
+            const findings = evaluateTask({ snapshot: deadPending, context: context(), now: NOW, staleAfterMs: STALE });
+            const hit = findings.find((item) => item.kind === 'work-complete');
+            expect(hit?.eligibility?.eligible).toBe(true);
+        }
         // human 挡：eligible=false，但仍可通知（结构上完成）
         const human = closeEligibility({
             snapshot: closedAll,

@@ -335,6 +335,37 @@ describe('flow-loop supervisor：自动挡归档 Work（close）', () => {
         ...over,
     });
 
+    it('在办委派：租约 active 仍挡 close；pending 但租约已终态（死 pending）不挡 close', async () => {
+        // 死 pending（expired + reviewState=pending）不挡归档
+        const deadPending = { ...closedReady(), delegations: [delegation({ leaseStatus: 'expired', reviewState: 'pending' })] };
+        const hDead = makeHarness({ snapshots: new Map([['task:t-001', deadPending]]), settings: autoSettings() });
+        const deadSupervisor = createFlowLoopSupervisor({
+            reader: hDead.reader,
+            settings: () => hDead.settings,
+            now: () => t0,
+            actions: hDead.actions,
+            authorization: { allowAccept: async () => true, allowClose: async () => true },
+        });
+        const deadResult = await deadSupervisor.scan();
+        expect(deadResult.actions[0]).toMatchObject({ action: 'close', state: 'closed-work', taskId: 'task:t-001' });
+        expect(hDead.closeCalls).toHaveLength(1);
+
+        // active 租约仍挡（不管评审态）
+        const activeDeleg = { ...closedReady(), delegations: [delegation({ leaseStatus: 'active', reviewState: 'pending' })] };
+        const hActive = makeHarness({ snapshots: new Map([['task:t-001', activeDeleg]]), settings: autoSettings() });
+        const activeSupervisor = createFlowLoopSupervisor({
+            reader: hActive.reader,
+            settings: () => hActive.settings,
+            now: () => t0,
+            actions: hActive.actions,
+            authorization: { allowAccept: async () => true, allowClose: async () => true },
+        });
+        const activeResult = await activeSupervisor.scan();
+        expect(activeResult.findings.some((item) => item.kind === 'work-complete')).toBe(false);
+        expect(activeResult.actions).toEqual([]);
+        expect(hActive.closeCalls).toEqual([]);
+    });
+
     it('全部闭环 + auto 挡：重读 + 授权 + CAS → actions.close；同 CAS 幂等不重复', async () => {
         const h = makeHarness({
             snapshots: new Map([['task:t-001', closedReady()]]),

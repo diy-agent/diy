@@ -18,9 +18,9 @@ updated: 2026-12-29
 
 - **WorkItem 勾选只有 bot / AI 能做**：每做完一条立刻 `workitem_upsert` 标 `status: "done"`；**人界面没有打勾按钮**。
 - **人做两个动作（Work 级，不是 WorkItem 级）**：
-  - **验收**（`tasks.accept`）：done WorkItem 全→`closed` + Work 归档（status=closed / closedAt / 清 pin）；前置 = 无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派；
+  - **验收**（`tasks.accept`）：done WorkItem 全→`closed` + Work 归档（status=closed / closedAt / 清 pin）；前置 = 无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（在办 = 执行租约仍 `active`；评审 `pending` 但租约已终态 expired/released/revoked 不算在办，不挡验收/归档）；
   - **打回**（`tasks.reject`，可带 reason）：done WorkItem 全退回 `open`（Work 保持 open），原因写 journal（decision）。
-- 自动挡：flow-loop 自动收掉 done WorkItem（`acceptDoneWorkItems`）；WorkItem 全 closed + flow 走完 + 无在办委派 → finding `work-complete` → 自动 close 归档（CAS + 授权内）。
+- 自动挡：flow-loop 自动收掉 done WorkItem（`acceptDoneWorkItems`）；WorkItem 全 closed + flow 走完 + 无在办委派（执行租约 active）→ finding `work-complete` → 自动 close 归档（CAS + 授权内）。
 - `workitem_upsert` / `workitem_get` / `workitem_list` / `workitem_drop`：**没有 `batch` 参数**；新建直接挂 Work。
 - **done 的判据（2026-12-23 用户裁）**：开发活动完成（worktree 里功能做完、测试过、开 PR 交 review）就算 done；review / 合入 / 上线是流程层（flow），不改 WorkItem 状态。
 - **调查不是目的**：「调查 X 能不能优化」问题没解决（没落地 / 没有可验证依据证明无解）不标 `done`。
