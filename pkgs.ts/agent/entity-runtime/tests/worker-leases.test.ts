@@ -130,8 +130,8 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
         expect(second.workerBotId).not.toBe(first.workerBotId);
         expect(second.sessionId).not.toBe(first.sessionId);
 
-        // 旧 token 心跳 / 写都失效
-        expect(() => store.heartbeatWorkerLease({ leaseId: first.id, token: 1 })).toThrow(/租约已过期|已结束/);
+        // 旧 token 心跳 / 写都失效（新的租约已接管）
+        expect(() => store.heartbeatWorkerLease({ leaseId: first.id, token: 1 })).toThrow(/接管/);
         expect(() =>
             store.writeWorkerOutput({
                 workId: 't1',
@@ -156,6 +156,107 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
         const item = store.workItemOf('t1', workitem.id);
         expect(item?.deliverable).toBe('新 worker 的交付');
         expect(item?.receipt).toBe('改了 src/x.ts，测试全绿');
+    });
+
+    it('expired 可补写（#259 u3）：同 Work 没被重新 acquire / revoke → 原 worker 旧 token 仍可写（记 warn）', () => {
+        const warnings: string[] = [];
+        const store = openTestStore(':memory:', {
+            onLeaseWarn: (message) => warnings.push(message),
+        });
+        store.saveTask({
+            id: 't1',
+            title: '任务一',
+            projectId: TEST_PROJECT_ID,
+            dir: null,
+            status: 'open',
+            closedAt: null,
+            pinnedAt: null,
+        });
+        seedBot(store, { id: 'owner-bot', type: 'project', domainId: 't1' });
+        store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
+        const workitem = store.saveWorkItem({ taskId: 't1', workitem: '交付', status: 'open' });
+
+        const lease = store.acquireWorkerLease({ workId: 't1' });
+        // 失联过期（宿主不在了）—— 没有重新 acquire、没有 revoke
+        store.db.prepare('UPDATE work_worker_leases SET expires_at = 1 WHERE id = ?').run(lease.id);
+        expect(store.listWorkerLeases({ workId: 't1' })[0]?.status).toBe('expired');
+
+        const written = store.writeWorkerOutput({
+            workId: 't1',
+            workitemId: workitem.id,
+            workerBotId: lease.workerBotId,
+            fencingToken: lease.fencingToken,
+            deliverable: '过期后补上的交付',
+            receipt: '证据：测试全绿',
+        });
+        expect(written.deliverable).toBe('过期后补上的交付');
+        expect(store.workItemOf('t1', workitem.id)?.deliverable).toBe('过期后补上的交付');
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toMatch(/expired.*补写/);
+        // 补写不改变租约状态（仍是 expired）
+        expect(store.listWorkerLeases({ workId: 't1' })[0]?.status).toBe('expired');
+    });
+
+    it('revoked / released 不可补写（#259 u3）：被收回 / 已释放都 fencing 拒', () => {
+        const { store, workitem } = setup();
+        const lease = store.acquireWorkerLease({ workId: 't1' });
+        store.revokeWorkerLease({ leaseId: lease.id, callerBotId: 'owner-bot', reason: '回收' });
+        expect(() =>
+            store.writeWorkerOutput({
+                workId: 't1',
+                workitemId: workitem.id,
+                workerBotId: lease.workerBotId,
+                fencingToken: lease.fencingToken,
+                deliverable: '被回收后不该写进去',
+            }),
+        ).toThrow(/已被回收|revoked/);
+        expect(store.workItemOf('t1', workitem.id)?.deliverable ?? '').toBe('');
+
+        const second = store.acquireWorkerLease({ workId: 't1' });
+        store.releaseWorkerLease({ leaseId: second.id, token: second.fencingToken });
+        expect(() =>
+            store.writeWorkerOutput({
+                workId: 't1',
+                workitemId: workitem.id,
+                workerBotId: second.workerBotId,
+                fencingToken: second.fencingToken,
+                deliverable: '释放后不该写进去',
+            }),
+        ).toThrow(/已释放|released/);
+    });
+
+    it('heartbeat 续回 expired（#259 u1）：当前租约未被接管时 expired → active，过期时刻顺延', () => {
+        const changes: string[] = [];
+        const store = openTestStore(':memory:', { onLeaseChange: (workId) => changes.push(workId) });
+        store.saveTask({
+            id: 't1',
+            title: '任务一',
+            projectId: TEST_PROJECT_ID,
+            dir: null,
+            status: 'open',
+            closedAt: null,
+            pinnedAt: null,
+        });
+        seedBot(store, { id: 'owner-bot', type: 'project', domainId: 't1' });
+        store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
+
+        const lease = store.acquireWorkerLease({ workId: 't1' });
+        store.db.prepare('UPDATE work_worker_leases SET expires_at = 1 WHERE id = ?').run(lease.id);
+        // 读路径懒判成 expired
+        expect(store.listWorkerLeases({ workId: 't1' })[0]?.status).toBe('expired');
+        const before = changes.length;
+
+        const revived = store.heartbeatWorkerLease({
+            leaseId: lease.id,
+            token: lease.fencingToken,
+            callerBotId: lease.workerBotId,
+        });
+        expect(revived.status).toBe('active');
+        expect(revived.endedAt).toBeNull();
+        expect(revived.expiresAt).toBeGreaterThan(Date.now() + 60_000);
+        expect(revived.fencingToken).toBe(lease.fencingToken);
+        // 心跳不广播 lease.changed（即使续回 active）
+        expect(changes.length).toBe(before);
     });
 
     it('fencing：错 token 写被拒；对 token 写通过，且整 Work 租约可写该 Work 任意条目', () => {

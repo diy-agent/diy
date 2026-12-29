@@ -33,8 +33,9 @@ export function workerLeaseTools(host: WorkerLeaseHost): ToolSet {
 
         worker_lease_heartbeat: tool({
             description:
-                '**何时用**：worker 给租约续期（推 expires_at）。**参数**：leaseId + fencing token。' +
-                '**效果**：返回续期后的 lease；token 不匹配 / 已过期 / 不是自己的租约 → 拒。',
+                '**何时用**：外部 / 手工场景给 worker 租约续期（推 expires_at）。正常 worker 会话由宿主自动续租' +
+                '（会话在跑时事件驱动 + 每 60s 兜底定时），不用手动调。**参数**：leaseId + fencing token。' +
+                '**效果**：返回续期后的 lease；token 不匹配 / 被回收 / 被新租约接管 → 拒；expired（失联但未被接管）可续回 active。',
             inputSchema: z.object({
                 leaseId: z.string().min(1).describe('租约 id'),
                 token: z.number().int().describe('fencing token（acquire 返回的那个）'),
@@ -95,7 +96,8 @@ export function workerLeaseTools(host: WorkerLeaseHost): ToolSet {
         worker_lease_write: tool({
             description:
                 '**何时用**：worker 写某条 WorkItem 的 deliverable（交付正文）/ receipt（做了什么 + 证据）。' +
-                '**必须带 fencing token**：只认当前 active 租约 + 持有者自己，旧 token / 被别人接管 → 拒。' +
+                '**必须带 fencing token**：只认该 Work 当前（最新 token）租约 + 持有者自己；被回收 / 被新租约接管 / 旧 token → 拒；' +
+                'expired（失联但未被接管）仍可补写（记 warn）。' +
                 '（租约是 Work 级 —— 覆盖该 Work 的全部 WorkItem，写哪条由 `workitemId` 指定）' +
                 '**效果**：返回写后的 workitem 字段；不负责标 done（done 走 workitem_upsert，验收/打回归人）。',
             inputSchema: z.object({
