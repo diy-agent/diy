@@ -13,6 +13,7 @@
         "prepublishOnly": "./sha.sh build"
     },
     "dependencies": {
+        "@ai-sdk/mcp": "2.0.99",
         "@diy-agent/sqlite": "0.1.4-dev",
         "@diy-agent/a2ui": "*",
         "@diy-agent/agent": "0.1.0-dev.1",
