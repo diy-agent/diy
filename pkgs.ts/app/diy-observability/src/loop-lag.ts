@@ -271,6 +271,15 @@ export function configureSlowLog(sink: (line: string) => void): void {
 }
 
 /**
+ * 记一笔已经发生的耗时（给「不能包住整次调用」的打点用，例如缓存命中时不该计）：
+ * 全量进 op histogram，超过 `slowMs` 才落一行慢日志。
+ */
+export function recordTimed(label: string, ms: number, slowMs = 100): void {
+    recordDuration('diy_op_duration_seconds', [label], ms / 1000);
+    if (ms >= slowMs) slowLog(`[diy:slow] ${label} ${Math.round(ms)}ms`);
+}
+
+/**
  * 单点打点：超过 `slowMs` 才落一行慢日志（默认 100ms，见文件头的阈值取舍）。
  * 但**全量**记进 op histogram —— 直方图要全样本才能算 p50/p99，慢日志只负责「哪一次、多慢」。
  * 两者互补（规格见 observability 计划 §4.5）。
@@ -280,9 +289,7 @@ export function timed<T>(label: string, fn: () => T, slowMs = 100): T {
     try {
         return fn();
     } finally {
-        const ms = performance.now() - started;
-        recordDuration('diy_op_duration_seconds', [label], ms / 1000);
-        if (ms >= slowMs) slowLog(`[diy:slow] ${label} ${Math.round(ms)}ms`);
+        recordTimed(label, performance.now() - started, slowMs);
     }
 }
 
@@ -292,8 +299,6 @@ export async function timedAsync<T>(label: string, fn: () => Promise<T>, slowMs 
     try {
         return await fn();
     } finally {
-        const ms = performance.now() - started;
-        recordDuration('diy_op_duration_seconds', [label], ms / 1000);
-        if (ms >= slowMs) slowLog(`[diy:slow] ${label} ${Math.round(ms)}ms`);
+        recordTimed(label, performance.now() - started, slowMs);
     }
 }

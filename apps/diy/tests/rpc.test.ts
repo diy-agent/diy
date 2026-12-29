@@ -389,6 +389,32 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
+    it('workItems.boards：批量版 list，与逐条同形（#263 项目页不再逐 Work 发 135 条 RPC）', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const seed = openStore(join(home, 'diy.db'));
+            try {
+                seed.saveWorkItem({ taskId: 'task:t-001', workitem: '批量甲', status: 'open' });
+                seed.saveWorkItem({ taskId: 'task:t-001', workitem: '批量乙', status: 'done' });
+                seed.saveWorkItem({ taskId: 'proj:diy', workitem: '另一个任务的一条', status: 'open' });
+            } finally {
+                seed.db.close();
+            }
+            const single = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
+                input: { id: 'task:t-001' },
+            });
+            const batched = await binding.invoke<unknown, { boards: Record<string, WorkItemBoard> }>(
+                'diy.workItems.boards',
+                { input: { ids: ['task:t-001', 'proj:diy'] } },
+            );
+            expect(batched.boards['task:t-001']).toEqual(single);
+            expect(batched.boards['proj:diy']?.rows.map((row) => row.workitem)).toEqual(['另一个任务的一条']);
+        } finally {
+            transport.close();
+        }
+    });
+
     it('在办委派判据：lease active 挡验收；pending 但租约已终态（released）不挡验收', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
@@ -2036,6 +2062,22 @@ describe('worker 租约 RPC（workerLeases.*·批 11 / u42 接线）', () => {
                     unread: 0,
                     broken: false,
                 });
+
+                // activity: false = 只要租约行（不算 activity 投影；项目页左栏批量拉租约时用）
+                const noActivity = await binding.invoke<
+                    unknown,
+                    { leases: unknown[]; activity: Record<string, unknown> }
+                >('diy.workerLeases.list', { input: { workId: created.id, activity: false } });
+                expect(noActivity.leases.length).toBeGreaterThan(0);
+                expect(noActivity.activity).toEqual({});
+
+                // workIds 批量过滤（蜂窝只算未归档 Work 的活动）
+                const byWorkIds = await binding.invoke<
+                    unknown,
+                    { leases: Array<{ workId?: string }>; activity: Record<string, unknown> }
+                >('diy.workerLeases.list', { input: { workIds: [created.id] } });
+                expect(byWorkIds.leases.every((lease) => lease.workId === created.id)).toBe(true);
+                expect(byWorkIds.activity[created.id]).toMatchObject({ broken: false });
 
                 await expect(
                     binding.invoke('diy.workerLeases.acquire', {

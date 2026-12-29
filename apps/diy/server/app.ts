@@ -68,7 +68,14 @@ import { workerActivityByWork } from './worker-activity';
 import { createActivityFeed } from './activity-feed';
 import { backfillFlowTaskLevel, type FlowBackfillDb } from './flow-backfill';
 import type { RecentSpanEntry } from '@diy-agent/diy-observability';
-import { configureSlowLog, startLoopLag, timed, timedAsync, type LoopLagMonitor } from '@diy-agent/diy-observability';
+import {
+    configureSlowLog,
+    recordTimed,
+    startLoopLag,
+    timed,
+    timedAsync,
+    type LoopLagMonitor,
+} from '@diy-agent/diy-observability';
 import { startCpuProfileWatch, type CpuProfileWatch } from '@diy-agent/diy-observability';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from '@diy-agent/diy-observability';
 import { inspectTurn } from '@diy-agent/diy-observability';
@@ -3645,6 +3652,35 @@ export async function createDiyApp(opts: {
     const boardOf = async (taskId: string) => workItemBoard(await store.listWorkItems(taskId));
 
     /**
+     * 短 TTL + 单飞（in-flight 复用）的读投影缓存。
+     *
+     * 为什么要有（#263 性能排查）：`queuedByChat` / `pendingAsksByChat` / `unreadByChat`
+     * 是**全局聚合**（`unreadByChat` 要逐房间 200+ 次 seek，约 10~16ms），但每个侧栏
+     * RPC 都要它们：`chat.list` 一次、`workerLeases.list` 一次。项目页 BotSideColumn 对每个
+     * Work 各发一次 workerLeases.list（实测 135 次）→ 这三条各跑 135 遍（~3.6s store-worker
+     * 纯 SQL，整个 store 队列被堵死，页面与其它请求一并等）。1s TTL 的迟滞没人看得出来
+     * （界面本身 2.5~6s 轮询），却把同一秒内的重复降成一次。失败不缓存，下一问重新算。
+     */
+    const cachedProjection = <T>(fn: () => Promise<T>, ttlMs = 1000): (() => Promise<T>) => {
+        let entry: { at: number; promise: Promise<T> } | undefined;
+        return () => {
+            if (entry !== undefined && Date.now() - entry.at < ttlMs) return entry.promise;
+            const promise = fn();
+            const current = { at: Date.now(), promise };
+            entry = current;
+            // 失败不缓存：挂一个只清缓存的 rejection 处理器（不吞原 promise 的 reject）
+            void promise.then(undefined, () => {
+                if (entry === current) entry = undefined;
+            });
+            return promise;
+        };
+    };
+    /** 侧栏各处共用的三条库存投影（`chat.list` / `workerLeases.list` 同源，见 `cachedProjection`） */
+    const queuedByChatCached = cachedProjection(() => store.queuedByChat());
+    const pendingAsksByChatCached = cachedProjection(() => store.pendingAsksByChat());
+    const unreadByChatCached = cachedProjection(() => store.unreadByChat());
+
+    /**
      * 「某个成员上一轮的结局」查询器 —— **全进程一份、带 5s 缓存**（2026-11-26）。
      *
      * `chat.list` 与 `bots.rows` 每隔 1.5~6 秒都要这一份数据，每次重建要跑两条全表
@@ -3652,9 +3688,13 @@ export async function createDiyApp(opts: {
      * 其他请求（chat.load / 点击后的 RPC）只能排队。缓存的理由与 TTL 取舍见
      * `createCachedTurnLookup` 的注释。
      */
-    const lookupTurn = createCachedTurnLookup(store, 5000, Date.now);
-    /** 打点包一层：命中缓存是 Map 查（不报），未命中的那 529ms 会在日志里指名 `turnLookup` */
-    const turnOf = (chatId: string, botId: string) => timedAsync('turnLookup', () => lookupTurn(chatId, botId));
+    const lookupTurn = createCachedTurnLookup(store, 5000, Date.now, {
+        // 只给真查库那一次计时（命中和搭 pending promise 的等待者不记）：
+        // 旧写法包住整个 turnOf，store 一排队，同一份查询的每个等待者各落一条
+        // `[diy:slow] turnLookup`（实测 1130 条 / 33 分钟，全是同一批等待者）。
+        onLookupMs: (ms) => recordTimed('turnLookup', ms),
+    });
+    const turnOf = (chatId: string, botId: string) => lookupTurn(chatId, botId);
 
     // 作业账本要在 `bootstrapBots()` / 首个房间之前建好：`botOf` 装配工具时要用它。
     // 根目录 `<home>/log/job/runs`：与其余运行产物同根，清 home 就清干净。
@@ -4919,7 +4959,7 @@ export async function createDiyApp(opts: {
                         store.lastItemAtByChat(chatIds),
                     );
                     // 未读：只对有水位记录的房间逐个 count（没读过 = 0，见 store.unreadByChat）
-                    const unread = await timedAsync('chat.list.unreadByChat', () => store.unreadByChat());
+                    const unread = await timedAsync('chat.list.unreadByChat', () => unreadByChatCached());
                     /*
                      * 「排队中的投递」与「待答提问」的**库侧来源**（懒建之后必须走这里）。
                      *
@@ -4928,8 +4968,8 @@ export async function createDiyApp(opts: {
                      * 但它们本来就有库：`queuedByBot` 内部就是数 `pendingDeliveries`，
                      * `AskGate` 的待答也是从 `asks` 表恢复出来的。这里一次查全量，比逐房间问 actor 更省。
                      */
-                    const queuedByChat = await timedAsync('chat.list.queuedByChat', () => store.queuedByChat());
-                    const pendingAsksOf = await timedAsync('chat.list.pendingAsks', () => store.pendingAsksByChat());
+                    const queuedByChat = await timedAsync('chat.list.queuedByChat', () => queuedByChatCached());
+                    const pendingAsksOf = await timedAsync('chat.list.pendingAsks', () => pendingAsksByChatCached());
                     // 「上一轮出错的成员」：侧栏图标要变红（用户 2026-11-26：表格说「出错」而侧栏
                     // 图标没变，两处不一致）。数据与 `bots.rows` 同源（`turnLookupOf`），不各算一份。
                     // 打点包住**取数**那一下：命中缓存时是个 Map 查（<1ms），未命中才是 529ms
@@ -5993,6 +6033,28 @@ export async function createDiyApp(opts: {
                     return withSourceQuotes(board, sourceQuotesOf(items));
                 },
                 /**
+                 * 一次取多个 Work 的账本（批量版 `list`）：项目页左栏要一次列全项目的 Work，
+                 * 逐 Work 各发一条 RPC 在 135 个 Work 的项目上就是 135 条（#263）。
+                 * 来源原话也一次性批量解（`itemsBySeqs` / `itemsByIds` 各一次）。
+                 */
+                boards: async ({ input }) => {
+                    const ids = [...new Set(input.ids)];
+                    const entries = await Promise.all(ids.map(async (id) => [id, await boardOf(id)] as const));
+                    const seqs: number[] = [];
+                    const mids: string[] = [];
+                    for (const [, board] of entries) {
+                        for (const row of board.rows) {
+                            if (typeof row.sourceSeq === 'number') seqs.push(row.sourceSeq);
+                            else if (row.source !== '') mids.push(row.source);
+                        }
+                    }
+                    const items = [...(await store.itemsBySeqs(seqs)), ...(await store.itemsByIds(mids))];
+                    const quotes = sourceQuotesOf(items);
+                    const boards: Record<string, unknown> = {};
+                    for (const [id, board] of entries) boards[id] = withSourceQuotes(board, quotes);
+                    return { boards };
+                },
+                /**
                  * 模型读到的这个 Work 在 `vars.works` 里的条目原文（YAML）。
                  *
                  * 与上下文注入**同一份代码**（`worksContextText()`）：界面若自己再拼一遍文本，
@@ -6144,12 +6206,18 @@ export async function createDiyApp(opts: {
                  * 不必逐 Work 再问 actor；没有租约的 Work 不出键）。口径与 chat.list 的侧栏字段同源。
                  */
                 list: async ({ input }) => {
-                    const leases = await store.listWorkerLeases({
-                        ...(input.workId === undefined ? {} : { workId: input.workId }),
-                        ...(input.workerBotId === undefined ? {} : { workerBotId: input.workerBotId }),
-                        ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
-                        ...(input.status === undefined ? {} : { status: input.status }),
-                    });
+                    const workIds = input.workIds === undefined ? undefined : new Set(input.workIds);
+                    const leases = (
+                        await store.listWorkerLeases({
+                            ...(input.workId === undefined ? {} : { workId: input.workId }),
+                            ...(input.workerBotId === undefined ? {} : { workerBotId: input.workerBotId }),
+                            ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
+                            ...(input.status === undefined ? {} : { status: input.status }),
+                        })
+                    ).filter((lease) => workIds === undefined || workIds.has(lease.workId));
+                    // `activity: false`：调用方只要租约行（如项目页左栏一次列全项目的租约）时，
+                    // 省掉三条全局聚合与逐 Work 查结局 —— 否则每个 Work 一次 RPC 就是 135 遍。
+                    if (input.activity === false) return { leases, activity: {} };
                     return {
                         leases,
                         activity: await workerActivityByWork(leases, {
@@ -6158,9 +6226,9 @@ export async function createDiyApp(opts: {
                                 const hot = bots.get(chatId);
                                 return hot !== undefined && (await hot.runningBots()).includes(botId);
                             },
-                            queuedByChat: () => store.queuedByChat(),
-                            pendingAsksByChat: () => store.pendingAsksByChat(),
-                            unreadByChat: () => store.unreadByChat(),
+                            queuedByChat: () => queuedByChatCached(),
+                            pendingAsksByChat: () => pendingAsksByChatCached(),
+                            unreadByChat: () => unreadByChatCached(),
                             outcomeOf: async (chatId, botId) => (await turnOf(chatId, botId))?.outcome,
                         }),
                     };

@@ -109,7 +109,13 @@ type WorkSummary = {
 
 const EMPTY_SUMMARY: WorkSummary = { total: 0, finished: 0, items: [], leases: [] };
 
-/** 每个 Work 的 WorkItem 清单 + worker 租约（逐 Work 拉两个 RPC；批退役后不再拉 batches.list） */
+/**
+ * 每个 Work 的 WorkItem 清单 + worker 租约。
+ *
+ * 两个**批量**口（#263）：账本一次 `workItems.boards(ids)`，租约一次 `workerLeases.list({ activity: false })`
+ * （左栏只用租约行，不画蜂窝状态）。以前逐 Work 各发两条 RPC：135 个 Work 的项目一打开
+ * 就是 270 条并发 RPC × 每条 4+ 次 store 往返 → 单进程 store-worker 被排满，页面与其它请求一起卡十几秒。
+ */
 function useWorkSummaries(works: Chat[]): {
     map: Record<string, WorkSummary>;
     reload: () => void;
@@ -125,24 +131,30 @@ function useWorkSummaries(works: Chat[]): {
             setMap({});
             return;
         }
-        void Promise.all(
-            ids.map(async (id): Promise<[string, WorkSummary]> => {
-                try {
-                    const [board, leaseRes] = await Promise.all([
-                        diy.workItems.list(id),
-                        diy.workerLeases.list({ workId: id }),
-                    ]);
-                    const rows = (board.rows ?? []) as unknown as WorkItemRow[];
-                    const finished = rows.filter((row) => row.status === 'done' || row.status === 'closed').length;
-                    const leases = (leaseRes.leases ?? []) as unknown as WorkerLease[];
-                    return [id, { total: rows.length, finished, items: rows, leases }];
-                } catch {
-                    return [id, EMPTY_SUMMARY];
+        void Promise.all([diy.workItems.boards(ids), diy.workerLeases.list({ activity: false })])
+            .then(([boardsRes, leaseRes]) => {
+                const boards = (boardsRes.boards ?? {}) as Record<string, { rows?: WorkItemRow[] }>;
+                const leasesByWork = new Map<string, WorkerLease[]>();
+                for (const lease of (leaseRes.leases ?? []) as unknown as WorkerLease[]) {
+                    const workId = lease.workId;
+                    if (workId === undefined || workId === '') continue;
+                    const list = leasesByWork.get(workId) ?? [];
+                    list.push(lease);
+                    leasesByWork.set(workId, list);
                 }
-            }),
-        ).then((entries) => {
-            if (alive) setMap(Object.fromEntries(entries));
-        });
+                const entries = ids.map((id): [string, WorkSummary] => {
+                    const rows = (boards[id]?.rows ?? []) as WorkItemRow[];
+                    const finished = rows.filter((row) => row.status === 'done' || row.status === 'closed').length;
+                    return [
+                        id,
+                        { total: rows.length, finished, items: rows, leases: leasesByWork.get(id) ?? [] },
+                    ];
+                });
+                if (alive) setMap(Object.fromEntries(entries));
+            })
+            .catch(() => {
+                if (alive) setMap(Object.fromEntries(ids.map((id): [string, WorkSummary] => [id, EMPTY_SUMMARY])));
+            });
         return () => {
             alive = false;
         };
