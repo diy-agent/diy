@@ -29,7 +29,7 @@ import {
     type ModelConfigProvider,
     type ModelConfigSnapshot,
 } from '@diy-agent/entity-chat';
-import { Button, Collapsible, CollapsibleContent, CollapsibleTrigger, Input } from '@diy-agent/ui-shadcn';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@diy-agent/ui-shadcn';
 import { useForm, useStore } from '@tanstack/react-form';
 import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
