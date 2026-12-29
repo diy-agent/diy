@@ -26,6 +26,7 @@
 // 因为这三条都是「错了不会报错，只会静默用错数据」的类型。
 
 import { DEFAULT_BUDGET } from '@diy-agent/agent';
+import { migrateModelLayout } from '@diy-agent/model-catalog';
 
 import { DEFAULT_CONTENT_RETENTION, type ContentRetentionPolicy } from './retention';
 import { existsSync } from 'node:fs';
@@ -162,15 +163,21 @@ export interface DiyConfig {
      */
     portDrift: boolean;
     /**
-     * model.yaml 的路径 —— **恒等于** `<home>/model.yaml`（本实例自己的数据根）。
+     * 模型配置文件的路径 —— **恒等于** `<home>/model/config.yaml`（本实例自己的数据根）。
      *
      * 为什么是「恒给」而不是「找到才算」：entity-runtime 的解析链是
-     * `DIY_MODEL_CONFIG` → `DIY_HOME/model.yaml`，而它历史上还有一档末档回指
+     * `DIY_MODEL_CONFIG` → `DIY_HOME/model/config.yaml`，而它历史上还有一档末档回指
      * `~/.diy/model.yaml`。「这里找不到就不给」等于把决定权交给下游库 —— 于是实例用自己的
      * 库、读别人的账号发请求（`diy web` 实测就落在 `~/.diy/model.yaml`）。恒给一个路径，
      * 下游没有别的档可落。
      */
     modelConfigPath: string;
+    /**
+     * 模型配置目录 —— **恒等于** `<home>/model`（`config.yaml` 所在目录，catalog 的 `home` 参数）。
+     *
+     * `config.yaml` 与 `sources/*.json`（多来源规格）都在它下面；catalog / snapshot 的读侧都按目录取。
+     */
+    modelDir: string;
     /** 实例名（`--name`），多实例时人认得出的身份；缺省 null */
     name: string | null;
     /**
@@ -291,6 +298,11 @@ export async function findAppRoot(start: string): Promise<string | undefined> {
         dir = parent;
     }
     return undefined;
+}
+
+/** 当前是不是测试进程（vitest / bun test 都会设 NODE_ENV=test；vitest 另设 VITEST） */
+function isTestRuntime(): boolean {
+    return process.env['VITEST'] !== undefined || process.env['NODE_ENV'] === 'test';
 }
 
 /** 从某个目录向上找 git worktree 根（`diy.yaml` + `apps/` 是仓库的心跳；发布形态没有） */
@@ -459,6 +471,15 @@ export async function resolveConfig(opts?: {
         explicit: overrides.home,
         allowProdHome: overrides.allowProdHome,
     });
+    // 护栏（2026-12-29 事故）：测试进程里的 resolveConfig **绝不允许**落到生产数据根。
+    // 下面会跑模型配置自动迁移（migrateModelLayout）—— 一个没传 overrides.home 的测试就能把
+    // ~/.diy 的真配置搬走 / 改名 .bak（真发生过：生产 app 读不到 model.yaml）。
+    if (isTestRuntime() && isProdHome(home)) {
+        throw new Error(
+            `测试进程里的 resolveConfig 不允许落到生产数据根 ${home}（测试必须显式传 overrides.home 指向临时目录）`,
+            { cause: { code: 'config/test-prod-home' } },
+        );
+    }
     // 标签只由 `--launch` / mode 决定（2026-12-13 用户裁：删掉「拿数据根目录名当标签」那段）。
     // 代价已知：手敲 `diy web --home run/diy/lab` 不传 `--launch` 时自报 `prod` —— 启动行会写
     // 「开发/prod」；`sha.sh` 调 CLI 时一律带 `--launch`，主路径碰不到。
@@ -478,14 +499,29 @@ export async function resolveConfig(opts?: {
               ? defaultWebDir
               : undefined;
 
-    // model.yaml = **本数据根里的那一份**，没有第二档（2026-11-24 裁）。
+    // 模型配置 = **本数据根 `model/` 目录里的那一份**，没有第二档（2026-11-24 裁；2026-12-29 迁到 model/）。
     //
     // 删掉的两档：`--model-config`（让测试/调试能指到任意文件 —— 但「一份数据根一份配置」
     // 才是判据，测试换 `--home` 就够）与「生产根回落 `~/.diy/model.yaml`」。后者最要命：
     // 它按 home 位置判定（父目录是 `~/.diy` 就算生产），于是 `~/.diy/diy` 这个数据根
     // 天然会去读 **diy1 的** `~/.diy/model.yaml` —— 数据根隔离了、配置没隔离，
     // 症状是「没配任何东西也能发请求，账目限流缓存全记在别人账号上」。
-    const modelConfigPath = join(home, 'model.yaml');
+    const modelDir = join(home, 'model');
+    const modelConfigPath = join(modelDir, 'config.yaml');
+
+    // 旧模型配置一次性自动迁移（<home>/model.yaml + providers.custom.yaml + data/models.dev.json
+    // → <home>/model/；只在 <home>/model/ 尚不存在且旧文件在时动手，原文件改名 .bak）。
+    // 放在这里（而不是各入口各调一遍）：所有走 resolveConfig 的实例启动时都过这一刀；
+    // 迁完只认新路径（catalog 读侧不再读旧文件）。
+    const modelMigration = migrateModelLayout(home);
+    if (modelMigration.migrated) {
+        const moved = modelMigration.moved.map((item) => `${item.from} → ${item.to}`).join('；');
+        notes.push(
+            `[diy] 模型配置已迁移到 ${modelDir}：${moved}` +
+                (modelMigration.backups.length === 0 ? '' : `（旧文件已改名 .bak：${modelMigration.backups.join('、')}）`),
+        );
+    }
+    for (const issue of modelMigration.issues) notes.push(`[diy] 模型配置迁移：${issue}`);
 
     return {
         app: APP_ID,
@@ -509,6 +545,7 @@ export async function resolveConfig(opts?: {
         homeIsProd: isProdHome(home),
         portDrift: mode !== 'production',
         modelConfigPath,
+        modelDir,
         name: overrides.name?.trim() || null,
         compact: { ...DEFAULT_BUDGET, ...(await compactOverridesOf(home)) },
         tools: overrides.tools === 'files' ? 'files' : 'shell',
@@ -523,7 +560,7 @@ export async function resolveConfig(opts?: {
 }
 
 /**
- * 数据根里没有 model.yaml 时的提示。
+ * 数据根里没有模型配置（`<home>/model/config.yaml`）时的提示。
  *
  * 「没有」是一个**明确状态**，不是「再去找一份能用的」：模型面整体失效（目录空、发不出去），
  * UI 顶部挂横幅，唯一出路是在那份路径上写配置 —— 出口在应用里（「设置 → 模型」页会经

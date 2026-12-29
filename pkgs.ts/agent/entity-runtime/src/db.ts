@@ -1371,6 +1371,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
     };
     // 数据根 = 数据库所在目录（`<home>/diy.db` → `<home>/tasks/...`）；内存库没有磁盘产物
     const dataRoot = file === ':memory:' ? undefined : dirname(resolve(file));
+    // 模型配置目录（catalog 的 `home` 参数）= `<数据根>/model`（2026-12-29 起；config.yaml + sources/）
+    const modelDir = dataRoot === undefined ? undefined : join(dataRoot, 'model');
     /**
      * 模型账号稳定身份（B1，Work #256 u2）：model_key（`account@provider/model`）→
      * model.yaml 账号的 `account_id`。
@@ -1379,9 +1381,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
      * 写库路径不能因为 model.yaml 坏了而失败 —— 这里吞掉异常（catalog 读侧另有自己的报错出口）。
      */
     const modelAccountIdOf = (modelKey: string | null | undefined): string | null => {
-        if (dataRoot === undefined || typeof modelKey !== 'string' || modelKey.trim() === '') return null;
+        if (modelDir === undefined || typeof modelKey !== 'string' || modelKey.trim() === '') return null;
         try {
-            return resolveModelAccountId(dataRoot, modelKey.trim()) ?? null;
+            return resolveModelAccountId(modelDir, modelKey.trim()) ?? null;
         } catch {
             return null;
         }
@@ -2645,9 +2647,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         // 模型账号稳定身份（B1，迁移 155）：model.yaml 的 (providerId, name) → account_id；
         // 缺失的 account_id 由 catalog 生成并原子回写 model.yaml（读时兼容）。内存库 / 没配置 = 空。
         modelAccountIdentities: () => {
-            if (dataRoot === undefined) return [];
+            if (modelDir === undefined) return [];
             try {
-                return listAccountIdentities(dataRoot).map((item) => ({
+                return listAccountIdentities(modelDir).map((item) => ({
                     providerId: item.providerId,
                     name: item.name,
                     accountId: item.accountId,

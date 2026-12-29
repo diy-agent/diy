@@ -4,6 +4,7 @@ export type CatalogErrorCode =
     | 'catalog/invalid-options'
     | 'catalog/invalid-config'
     | 'catalog/unknown-provider'
+    | 'catalog/unknown-source'
     | 'catalog/unknown-account'
     | 'catalog/account-empty'
     | 'catalog/account-unresolved';

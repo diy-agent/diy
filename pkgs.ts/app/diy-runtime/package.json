@@ -20,6 +20,7 @@
         "@diy-agent/agent": "*",
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/log": "*",
+        "@diy-agent/model-catalog": "*",
         "@diy-agent/os": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",

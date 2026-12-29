@@ -4,7 +4,7 @@
 // `defaultModel`）。空串进日志 ⇒ 排障时对不上「到底哪个模型慢」（2026-11-30 实测）。
 // 这条只做解析，不建实例、不抛。
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -15,8 +15,9 @@ const dirs: string[] = [];
 function homeWith(modelYaml: string | null): NodeJS.ProcessEnv {
     const dir = mkdtempSync(join(tmpdir(), 'eff-model-'));
     dirs.push(dir);
-    if (modelYaml !== null) writeFileSync(join(dir, 'model.yaml'), modelYaml, 'utf8');
-    return { DIY_MODEL_CONFIG: join(dir, 'model.yaml') };
+    mkdirSync(join(dir, 'sources'), { recursive: true });
+    if (modelYaml !== null) writeFileSync(join(dir, 'config.yaml'), modelYaml, 'utf8');
+    return { DIY_MODEL_CONFIG: join(dir, 'config.yaml') };
 }
 afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });

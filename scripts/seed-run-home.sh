@@ -2,19 +2,20 @@
 # 把生产数据根（设备根：`~/.diy`，老机器回退 `~/.diy2`）的真配置**填充**进测试实例的数据根
 # （`run/<app>/<label>`）。
 #
-# 清单 4 份，且**只有 model.yaml 是必需的**（见下方「内容」）。
+# 清单：**模型配置（`model/` 或旧布局三文件）是必需的**（见下方「内容」）。
 #
 # 为什么是拷贝而不是运行时直读（2026-11-23 定）：测试实例必须**完整依赖自己的数据根**。
-# 运行时若回落 `~/.diy/model.yaml`，lab 里改模型 / 存凭据就会写生产文件 —— 隔离是假的
+# 运行时若回落 `~/.diy/model/...`，lab 里改模型 / 存凭据就会写生产文件 —— 隔离是假的
 # （diy 里 `<provider>/<account>` 的 key 读的就是它）。所以真配置只在**准备**阶段复制，
-# 之后实例只认 `$DIY_HOME/model.yaml`。
+# 之后实例只认 `$DIY_HOME/model/`。
 #
-# 内容（**只有 model.yaml 是必需的**，2026-11-23 实测：空数据根只放它就能起服务）：
-#   model.yaml（provider + key，缺了模型全部不可用）
-#   providers.custom.yaml（自定义 provider 的模型规格：**没有它，自定义 provider 一个模型都没有**）
-#   data/models.dev.json（目录快照：**标准 provider 的模型规格全在这里**。2026-11-24 删掉
-#   「catalog 上跳读本仓 diy-app 快照」那一档之后，缺了它 = 配了账号也发不出去）
+# 内容（2026-12-29 起模型配置在 `<数据根>/model/`；**模型配置是必需的**）：
+#   model/config.yaml（provider + key + sources，缺了模型全部不可用）
+#   model/sources/custom.json（自定义 provider 的模型规格：**没有它，自定义 provider 一个模型都没有**）
+#   model/sources/models.dev.json（目录快照：**标准 provider 的模型规格全在这里**；缺了它 = 配了账号也发不出去）
 #   personas.yaml（可选：缺 personas 走内置人物）
+#   源仍是旧布局（没有 model/ 目录）时退回拷旧三件套（model.yaml / providers.custom.yaml /
+#   data/models.dev.json）—— 目标实例启动时自动迁移到 model/。
 #   input-limit / auto-compact / cache-hint / context / tools-surface —— 都有默认值且是
 #   **运行时写入式**，不种子（`~/.diy` 里本来也没有 input-limit.yaml）
 #
@@ -52,10 +53,13 @@ elif [[ -d "$HOME/.diy" ]]; then
 else
   SRC="$HOME/.diy2"
 fi
-# model.yaml 必需；另两份有默认/条件生效，跟生产一致时才拷（清单收窄见头注）
-# `data/models.dev.json` 也在清单里：它决定「标准 provider 有没有模型规格」（见头注）——
+# 清单见头注。新布局（源有 model/）优先；旧布局退回旧三件套（实例启动时自动迁移）。
 # 带子目录，所以下面 cp 前统一 mkdir -p。
-FILES=(model.yaml personas.yaml providers.custom.yaml data/models.dev.json)
+if [[ -d "$SRC/model" ]]; then
+  FILES=(model/config.yaml model/sources/custom.json model/sources/models.dev.json model/sources/models.dev.etag personas.yaml)
+else
+  FILES=(model.yaml personas.yaml providers.custom.yaml data/models.dev.json)
+fi
 FORCE=0
 DEFAULTS=0
 HOMES=()
@@ -168,10 +172,10 @@ fi
 #   DIY_TEST_LLM_MODEL=deepseek-v4.1-flash
 # 三者缺一 ⇒ 整段跳过（不影响原 seed 行为）。
 #
-# 落点：
-#   providers.custom.yaml  写 provider 规格（api 地址 + 模型名 + 上下文窗口），这是目录里
-#                          「有哪些模型」的唯一来源
-#   model.yaml             写账号（名字 `diy-test` + 解析好的 key）
+# 落点（2026-12-29 起在 `<数据根>/model/`）：
+#   model/sources/custom.json  写 provider 规格（api 地址 + 模型名 + 上下文窗口），这是目录里
+#                              「有哪些模型」的唯一来源
+#   model/config.yaml          写账号（名字 `diy-test` + 解析好的 key）
 #   两个文件都是**空/无本块时新建，已有同名键时整块替换**（重跑幂等）；不碰其它 provider。
 seed_test_llm() {
   local home="$1"

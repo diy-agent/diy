@@ -289,9 +289,14 @@ describe('resolveConfig', () => {
     });
 
     it('appRoot 找得到（从 tests/ 向上）、obj 里有 repoRoot', async () => {
-        const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'production' });
+        // 必须显式给临时 home：测试里 resolveConfig 绝不允许落到生产数据根
+        const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'production', overrides: { home: tmp() } });
         expect(config.appRoot.endsWith(join('apps', 'diy'))).toBe(true);
         expect(config.buildRoot).toBe(join(config.appRoot, 'build', 'prod'));
+    });
+
+    it('护栏：测试进程里 resolveConfig 落到生产数据根 ⇒ 直接抛（防误迁生产配置）', async () => {
+        await expect(resolveConfig({ moduleDir: APP_ROOT, mode: 'production' })).rejects.toThrow(/生产数据根/);
     });
 
     it('tools 来自参数；压缩预算不再是参数（全局常量）', async () => {

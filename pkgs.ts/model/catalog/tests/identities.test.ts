@@ -22,7 +22,7 @@ import {
 
 function makeHome(model?: string): string {
     const home = mkdtempSync(join(tmpdir(), 'model-catalog-identities-'));
-    if (model !== undefined) writeFileSync(join(home, 'model.yaml'), model, 'utf-8');
+    if (model !== undefined) writeFileSync(join(home, 'config.yaml'), model, 'utf-8');
     return home;
 }
 
@@ -52,7 +52,7 @@ interface ModelDoc {
 }
 
 function readModel(home: string): ModelDoc {
-    return loadYaml(readFileSync(join(home, 'model.yaml'), 'utf-8')) as ModelDoc;
+    return loadYaml(readFileSync(join(home, 'config.yaml'), 'utf-8')) as ModelDoc;
 }
 
 describe('ensureAccountIds / listAccountIdentities', () => {
@@ -122,7 +122,7 @@ describe('ensureAccountIds / listAccountIdentities', () => {
         expect(ensureAccountIds(home)).toEqual({ changed: 0, total: 0 });
         expect(listAccountIdentities(home)).toEqual([]);
         expect(resolveModelAccountId(home, 'one@acme/m1')).toBeUndefined();
-        expect(existsSync(join(home, 'model.yaml'))).toBe(false);
+        expect(existsSync(join(home, 'config.yaml'))).toBe(false);
     });
 });
 

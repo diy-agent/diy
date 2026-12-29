@@ -995,7 +995,7 @@ export const recoveryApi = RpcSchema.group({
 });
 
 /**
- * 模型目录：真源是 `model.yaml`（`~/.diy/model.yaml` → `@diy-agent/model-catalog`）。
+ * 模型目录：真源是 `<数据根>/model/`（`config.yaml` + `sources/*.json` → `@diy-agent/model-catalog`）。
  *
  * 为什么由服务端答、而不是界面自带一张表：界面那份 `PROVIDERS`（端点 / 价目 / 上下文窗口）
  * 会与真配置各自演进，「界面上能选、服务端发不出去」就是这么来的。key 值永不出服务端 ——
@@ -1144,6 +1144,30 @@ export const modelsApi = RpcSchema.group({
         /** `null` = 清掉 `visionModel`（回落到「当前模型 image-capable 才用」） */
         saveVisionModel: RpcSchema.unary({
             input: { modelKey: z.string().nullable().describe('视觉模型 key（null = 清掉）') },
+            output: Any,
+        }),
+        /**
+         * 新增 / 更新一个模型来源（写 config.yaml 的 `sources`）：URL 来源写 `url`（刷新缓存
+         * `sources/<id>.json`，写入后顺手拉一次，失败进来源状态不抛）；本地来源写 `file`。
+         * 内置来源（models.dev / custom）可只给 `enabled` 覆盖或禁用。回整页快照（含 sources 状态）。
+         */
+        saveSource: RpcSchema.unary({
+            input: {
+                id: Id.describe('来源 id（也是缓存文件名：字母数字 + . _ -）'),
+                url: z.string().optional().describe('URL 来源地址（与 file 二选一）'),
+                file: z.string().optional().describe('本地文件来源（相对 model/ 或绝对路径；与 url 二选一）'),
+                enabled: z.boolean().optional().describe('false = 禁用该来源'),
+            },
+            output: Any,
+        }),
+        /** 删掉一个来源（导入来源连缓存文件一起清）；内置来源只能禁用、不能删 */
+        removeSource: RpcSchema.unary({ input: { id: Id.describe('要删的来源 id') }, output: Any }),
+        /** 读某个来源里一个 provider 的原始 JSON 规格（配置页树形展开看细节；按需单个读） */
+        sourceProvider: RpcSchema.unary({
+            input: {
+                sourceId: Id.describe('来源 id'),
+                providerId: Id.describe('provider id'),
+            },
             output: Any,
         }),
     },
@@ -1398,7 +1422,10 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
         '压缩策略只读诊断：origin/reason/source 分布、每 bot 频率、平均 dropped、摘要用量 + 建议（不改配置）',
     'compactions.recall':
         '压缩后召回指标：压缩后 N 轮内是否调了 history.timeline / history.messages（召回率 / 折叠多寡分组）',
-    'models.refreshSnapshot': '拉一次 models.dev 目录快照（ETag 条件请求，回整页配置）',
+    'models.refreshSnapshot': '刷新全部 URL 模型来源（ETag 条件请求，回整页配置 + 各来源刷新结果）',
+    'models.saveSource': '新增 / 更新一个模型来源（URL 或本地文件；写 config.yaml 的 sources），回整页快照',
+    'models.removeSource': '删掉一个来源（导入来源连缓存一起清），回整页快照',
+    'models.sourceProvider': '读一个来源里某个 provider 的原始 JSON 规格（配置页树形展开；单个按需读）',
     // dev 专用（生产实例不绑；见 devApi 的注释）
     'dev.state': '当前注入剧本（生效中 / 命中次数 / 最近一次触发）',
     'dev.apply': '换注入剧本（`status=500` / `epipe` / `mid-stream-reset@5`；空数组 = 关掉）',

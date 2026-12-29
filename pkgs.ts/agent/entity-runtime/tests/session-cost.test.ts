@@ -48,9 +48,10 @@ const SNAPSHOT = {
 
 /** 临时 home：model.yaml + models.dev 快照，返回 DIY_MODEL_CONFIG 该指的文件 */
 function writeHome(options: { priced?: boolean } = {}): string {
-    const home = mkdtempSync(join(tmpdir(), 'session-cost-'));
-    mkdirSync(join(home, 'data'), { recursive: true });
-    writeFileSync(join(home, 'model.yaml'), MODEL_YAML, 'utf-8');
+    const root = mkdtempSync(join(tmpdir(), 'session-cost-'));
+    const home = join(root, 'model');
+    mkdirSync(join(home, 'sources'), { recursive: true });
+    writeFileSync(join(home, 'config.yaml'), MODEL_YAML, 'utf-8');
     const snapshot =
         options.priced === false
             ? {
@@ -60,8 +61,8 @@ function writeHome(options: { priced?: boolean } = {}): string {
                   },
               }
             : SNAPSHOT;
-    writeFileSync(join(home, 'data', 'models.dev.json'), JSON.stringify(snapshot), 'utf-8');
-    return join(home, 'model.yaml');
+    writeFileSync(join(home, 'sources', 'models.dev.json'), JSON.stringify(snapshot), 'utf-8');
+    return join(home, 'config.yaml');
 }
 
 /** 跑一轮：假 run 只报 usage，其余与真 agent 同形状（不然这一轮会被判 unknown） */

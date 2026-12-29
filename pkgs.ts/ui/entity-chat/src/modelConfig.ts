@@ -12,12 +12,21 @@ import type {
     ModelConfigModel,
     ModelConfigProvider,
     ModelConfigSnapshot,
+    ModelConfigSourceProvider,
+    ModelConfigSourceView,
     ModelCostView,
 } from '@diy-agent/protocol';
 
 import { diy, refreshCatalog } from './store';
 
-export type { ModelConfigAccount, ModelConfigModel, ModelConfigProvider, ModelConfigSnapshot };
+export type {
+    ModelConfigAccount,
+    ModelConfigModel,
+    ModelConfigProvider,
+    ModelConfigSnapshot,
+    ModelConfigSourceProvider,
+    ModelConfigSourceView,
+};
 
 /** `saveProvider` 的入参（与 RPC 同一形状；`filter` 里 `null` = 删掉这个键） */
 export interface ProviderPatchInput {
@@ -38,7 +47,7 @@ export const modelConfig = {
         return diy.models.config();
     },
 
-    /** 手动拉一次 models.dev 目录快照（服务端带 ETag 条件请求），回整页配置 */
+    /** 刷新全部 URL 模型来源（服务端带 ETag 条件请求），回整页配置（含各来源状态 + refresh 汇总） */
     async refreshSnapshot(): Promise<ModelConfigSnapshot> {
         const next = await diy.models.refreshSnapshot();
         await refreshCatalog();
@@ -93,5 +102,25 @@ export const modelConfig = {
         const next = await diy.models.saveVisionModel(modelKey);
         await refreshCatalog();
         return next;
+    },
+
+    /** 新增 / 更新一个来源（URL 或本地文件）：URL 来源服务端写入后顺手拉一次 */
+    async saveSource(input: { id: string; url?: string; file?: string; enabled?: boolean }): Promise<ModelConfigSnapshot> {
+        const next = await diy.models.saveSource(input);
+        await refreshCatalog();
+        return next;
+    },
+
+    /** 删掉一个来源（导入来源连缓存一起清） */
+    async removeSource(id: string): Promise<ModelConfigSnapshot> {
+        const next = await diy.models.removeSource(id);
+        await refreshCatalog();
+        return next;
+    },
+
+    /** 读某来源里一个 provider 的原始 JSON 规格（配置页 provider 树展开看细节；按需单个读） */
+    async sourceProvider(sourceId: string, providerId: string): Promise<unknown> {
+        const result = (await diy.models.sourceProvider({ sourceId, providerId })) as { provider?: unknown };
+        return result.provider;
     },
 };

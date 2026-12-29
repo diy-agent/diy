@@ -8,7 +8,7 @@
 export type ModelUnavailableReason = 'disabled' | 'missing';
 
 export class ModelUnavailableError extends Error {
-    /** `model/disabled` = 被 model.yaml 的 filter 关了；`model/not-found` = 目录里根本没有 */
+    /** `model/disabled` = 被 config.yaml 的 filter 关了；`model/not-found` = 目录里根本没有 */
     readonly code: 'model/disabled' | 'model/not-found';
     readonly providerId: string;
     readonly modelId: string;

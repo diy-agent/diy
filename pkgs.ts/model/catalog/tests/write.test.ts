@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { load as loadYaml } from 'js-yaml';
@@ -20,8 +20,11 @@ import {
 
 function makeHome(files: { model?: string; custom?: string } = {}): string {
     const home = mkdtempSync(join(tmpdir(), 'model-catalog-write-'));
-    if (files.model !== undefined) writeFileSync(join(home, 'model.yaml'), files.model, 'utf-8');
-    if (files.custom !== undefined) writeFileSync(join(home, 'providers.custom.yaml'), files.custom, 'utf-8');
+    if (files.model !== undefined) writeFileSync(join(home, 'config.yaml'), files.model, 'utf-8');
+    if (files.custom !== undefined) {
+        mkdirSync(join(home, 'sources'), { recursive: true });
+        writeFileSync(join(home, 'sources', 'custom.json'), files.custom, 'utf-8');
+    }
     return home;
 }
 
@@ -43,17 +46,14 @@ customProviders:
           value: ''
 `;
 
-const CUSTOM = `goat:
-  id: goat
-  npm: '@ai-sdk/openai-compatible'
-  api: https://goat.example/v1
-  models:
-    m1:
-      id: m1
-      name: Goat One
-      limit:
-        context: 1000
-`;
+const CUSTOM = JSON.stringify({
+    goat: {
+        id: 'goat',
+        npm: '@ai-sdk/openai-compatible',
+        api: 'https://goat.example/v1',
+        models: { m1: { id: 'm1', name: 'Goat One', limit: { context: 1000 } } },
+    },
+});
 
 describe('saveProvider', () => {
     it('custom provider：spec 进 providers.custom.yaml，模型覆盖进 model.yaml', () => {
@@ -62,7 +62,7 @@ describe('saveProvider', () => {
             providerId: 'newco',
             spec: { api: 'https://new.example/v1', npm: '@ai-sdk/openai-compatible' },
         });
-        const custom = loadYaml(readFileSync(join(home, 'providers.custom.yaml'), 'utf-8')) as Record<string, any>;
+        const custom = loadYaml(readFileSync(join(home, 'sources', 'custom.json'), 'utf-8')) as Record<string, any>;
         expect(custom['newco']).toMatchObject({
             id: 'newco',
             api: 'https://new.example/v1',
@@ -112,7 +112,7 @@ describe('saveAccount', () => {
     it('同名账号 = 覆盖值，不新增一条', () => {
         const home = makeHome({ model: MODEL });
         saveAccount(home, { providerId: 'acme', name: 'one', value: 'sk-rotated' });
-        const doc = loadYaml(readFileSync(join(home, 'model.yaml'), 'utf-8')) as any;
+        const doc = loadYaml(readFileSync(join(home, 'config.yaml'), 'utf-8')) as any;
         expect(doc.stdProviders.acme.accounts).toHaveLength(1);
         expect(readAccountValue(home, 'acme', 'one')).toBe('sk-rotated');
     });
@@ -164,7 +164,7 @@ describe('removeProvider', () => {
         const home = makeHome({ model: MODEL, custom: CUSTOM });
         removeProvider(home, 'goat');
         expect(listProviders(home).map((item) => item.providerId)).toEqual(['acme']);
-        const custom = loadYaml(readFileSync(join(home, 'providers.custom.yaml'), 'utf-8')) as Record<string, unknown>;
+        const custom = loadYaml(readFileSync(join(home, 'sources', 'custom.json'), 'utf-8')) as Record<string, unknown>;
         expect(custom['goat']).toBeUndefined();
     });
 });
@@ -196,7 +196,7 @@ describe('默认模型 / 原子写', () => {
         saveDefaultModel(home, 'acme/x');
         saveAccount(home, { providerId: 'acme', name: 'one', value: 'sk-next' });
         expect(readdirSync(home).filter((name) => name.includes('.tmp-'))).toEqual([]);
-        const doc = loadYaml(readFileSync(join(home, 'model.yaml'), 'utf-8')) as any;
+        const doc = loadYaml(readFileSync(join(home, 'config.yaml'), 'utf-8')) as any;
         expect(doc.stdProviders.acme.filter).toEqual({ include: [], exclude: [] });
         expect(doc.customProviders.goat.accounts).toHaveLength(1);
     });
@@ -204,7 +204,7 @@ describe('默认模型 / 原子写', () => {
     it('目标文件不存在也能写（父目录自动建）', () => {
         const home = join(mkdtempSync(join(tmpdir(), 'model-catalog-write-')), 'nested');
         saveProvider(home, { providerId: 'solo', spec: { api: 'https://solo.example/v1' } });
-        expect(existsSync(join(home, 'model.yaml'))).toBe(true);
-        expect(statSync(join(home, 'model.yaml')).isFile()).toBe(true);
+        expect(existsSync(join(home, 'config.yaml'))).toBe(true);
+        expect(statSync(join(home, 'config.yaml')).isFile()).toBe(true);
     });
 });

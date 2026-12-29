@@ -179,13 +179,7 @@ import { createCompactUiRpc } from '@diy-agent/compaction';
 import { MAX_TAIL_BYTES } from '@diy-agent/jobs';
 import { uiRpcMountOf, withUiRpcs } from '@diy-agent/rpc';
 import type { UiRpcPiece } from '@diy-agent/rpc';
-import {
-    DEFAULT_INTERVAL_MS,
-    SOURCE_URL,
-    refreshSnapshot as pullModelsSnapshot,
-    runtimeSnapshotAge,
-    startSnapshotRefresh,
-} from '@diy-agent/models-dev-snapshot';
+import { DEFAULT_INTERVAL_MS, runtimeSnapshotAge } from '@diy-agent/models-dev-snapshot';
 import {
     botPhaseOf,
     mentionLinkTokensOf,
@@ -215,14 +209,20 @@ import type {
 } from '@diy-agent/protocol';
 import {
     availableProviders,
+    listSources,
+    readSourceProvider,
+    refreshSources,
     removeAccount as dropAccount,
     removeProvider as dropProvider,
+    removeSource as dropSource,
     renameAccount as relabelAccount,
     saveAccount as writeAccount,
     saveDefaultModel as writeDefaultModel,
     readVisionModel,
     saveVisionModel as writeVisionModel,
     saveProvider as writeProvider,
+    saveSource as writeSource,
+    startSourcesRefresh,
 } from '@diy-agent/model-catalog';
 import { recoverAll, recoverTargets } from '@diy-agent/diy-maintenance';
 import {
@@ -313,18 +313,41 @@ async function backfillBotModels(): Promise<number> {
  */
 function modelConfigView(): ModelConfigSnapshot {
     const defaultModelKey = defaultModelKeyOf();
-    const visionModelKey = readVisionModel(config.home) ?? undefined;
+    const visionModelKey = readVisionModel(config.modelDir) ?? undefined;
     return {
         home: config.home,
         modelConfigPath: config.modelConfigPath,
-        snapshotMissing: !snapshotAvailable(config.home), // sync-io-ok: 用户文件或包内快照，任一在就算有
+        snapshotMissing: !snapshotAvailable(config.modelDir), // sync-io-ok: 用户文件或包内快照，任一在就算有
         ...(defaultModelKey === undefined ? {} : { defaultModelKey }),
         ...(visionModelKey === undefined ? {} : { visionModelKey }),
-        providers: availableProviders(config.home).map((provider) => ({
+        sources: listSources(config.modelDir).map((source) => ({
+            id: source.id,
+            builtin: source.builtin,
+            enabled: source.enabled,
+            ...(source.url === undefined ? {} : { url: source.url }),
+            ...(source.file === undefined ? {} : { file: source.file }),
+            state: source.state,
+            ...(source.origin === undefined ? {} : { origin: source.origin }),
+            providerCount: source.providerCount,
+            issues: source.issues.map((issue) => ({
+                ...(issue.providerId === undefined ? {} : { providerId: issue.providerId }),
+                message: issue.message,
+            })),
+            providers: source.providers.map((provider) => ({
+                providerId: provider.providerId,
+                ...(provider.name === undefined ? {} : { name: provider.name }),
+                modelCount: provider.modelCount,
+                state: provider.state,
+                ...(provider.issue === undefined ? {} : { issue: provider.issue }),
+            })),
+            ...(source.updatedAt === undefined ? {} : { updatedAt: source.updatedAt }),
+        })),
+        providers: availableProviders(config.modelDir).map((provider) => ({
             id: provider.providerId,
             name: provider.name,
             kind: provider.kind,
             configured: provider.configured,
+            ...(provider.source === undefined ? {} : { source: provider.source }),
             ...(provider.api === undefined ? {} : { api: provider.api }),
             ...(provider.npm === undefined ? {} : { npm: provider.npm }),
             envKeys: [...provider.envKeys],
@@ -3482,9 +3505,9 @@ export async function createDiyApp(opts: {
     } catch {
         // 自检失败不影响启动
     }
-    // 目录快照定时刷新：启动先拉一次（ETag 命中很便宜），之后每 6 小时；关服时停
+    // 来源定时刷新：启动先拉一次（ETag 命中很便宜），之后每 6 小时；失败只 warn（不炸）
     stopSnapshotRefresh?.();
-    stopSnapshotRefresh = startSnapshotRefresh(config.home, DEFAULT_INTERVAL_MS);
+    stopSnapshotRefresh = startSourcesRefresh(config.modelDir, DEFAULT_INTERVAL_MS, (line) => log.warn(line));
     configureSlowLog((line) => log.warn(line));
     bots = new Map();
     pageBridge = createPageA11yBridge();
@@ -5691,26 +5714,91 @@ export async function createDiyApp(opts: {
                 events: async ({ input }) => ({ events: await store.listFlowEvents(input.id) }),
             },
             models: {
-                // 配置页的「拉取最新目录」按钮：拉完回整页配置 + 这次的结果，界面一次刷新到位
-                refreshSnapshot: async () => ({
-                    ...modelConfigView(),
-                    refresh: await pullModelsSnapshot(config.home, SOURCE_URL),
-                    snapshotAge: runtimeSnapshotAge(config.home),
-                }),
+                // 配置页的「更新模型数据」按钮：刷新**所有** URL 来源（models.dev + 导入来源），
+                // 回整页配置（含每个来源的状态）+ 本次刷新汇总 + 每个来源的刷新结果
+                refreshSnapshot: async () => {
+                    const results = await refreshSources(config.modelDir);
+                    const updated = results.filter((item) => item.state === 'updated');
+                    const failed = results.filter((item) => item.state === 'failed');
+                    const state =
+                        updated.length > 0 ? 'updated' : results.length > 0 && failed.length === results.length ? 'failed' : 'unchanged';
+                    const providers = updated.reduce((sum, item) => sum + (item.providers ?? 0), 0);
+                    const error =
+                        failed.length === 0
+                            ? undefined
+                            : failed.map((item) => `${item.id}: ${item.error ?? '未知原因'}`).join('；');
+                    return {
+                        ...modelConfigView(),
+                        refresh: {
+                            at: Date.now(),
+                            state,
+                            ...(state === 'updated' ? { providers } : {}),
+                            ...(error === undefined ? {} : { error }),
+                            sources: results.map((item) => ({
+                                id: item.id,
+                                state: item.state,
+                                ...(item.providers === undefined ? {} : { providers: item.providers }),
+                                ...(item.error === undefined ? {} : { error: item.error }),
+                            })),
+                        },
+                        snapshotAge: runtimeSnapshotAge(config.modelDir),
+                    };
+                },
+                // 新增 / 更新一个来源（config.yaml 的 sources）。URL 来源写入后顺手拉一次（失败进来源状态，不抛）
+                saveSource: async ({ input }) => {
+                    const args = argsOf(input);
+                    const id = textArg(args, 'id');
+                    const url = args['url'];
+                    const file = args['file'];
+                    const enabled = args['enabled'];
+                    if (url !== undefined && typeof url !== 'string') {
+                        throw new Error('url 必须是字符串', { cause: { code: 'model/source-input-invalid' } });
+                    }
+                    if (file !== undefined && typeof file !== 'string') {
+                        throw new Error('file 必须是字符串', { cause: { code: 'model/source-input-invalid' } });
+                    }
+                    if (enabled !== undefined && typeof enabled !== 'boolean') {
+                        throw new Error('enabled 必须是布尔', { cause: { code: 'model/source-input-invalid' } });
+                    }
+                    writeSource(config.modelDir, {
+                        id,
+                        ...(url === undefined ? {} : { url }),
+                        ...(file === undefined ? {} : { file }),
+                        ...(enabled === undefined ? {} : { enabled }),
+                    });
+                    if (typeof url === 'string' && url.trim() !== '') {
+                        await refreshSources(config.modelDir, { only: [id] });
+                    }
+                    return modelConfigView();
+                },
+                removeSource: async ({ input }) => {
+                    dropSource(config.modelDir, textArg(argsOf(input), 'id'));
+                    return modelConfigView();
+                },
+                // 配置页 provider 树展开看某个 provider 的原始 JSON 规格（按需读单个，不回整份来源）
+                sourceProvider: ({ input }) => {
+                    const args = argsOf(input);
+                    const provider = readSourceProvider(
+                        config.modelDir,
+                        textArg(args, 'sourceId'),
+                        textArg(args, 'providerId'),
+                    );
+                    return { provider: provider === undefined ? null : provider };
+                },
                 // `configured` / `snapshotMissing` 不是兼容字段，是**状态**：没有 model.yaml 的
                 // 实例是一个明确形态（模型面不可用），界面顶部据此挂横幅 —— 不靠「目录恰好是空的」去猜。
                 // opencode-go 套餐限额（rolling / weekly / monthly）：只读 GET /inference/go/v1/usage，
                 // 按账号缓存 60s；401/403 / 网络错按账号降级（带 error，不抛）
                 goUsage: ({ input }) => goUsage.snapshot(input.refresh === true ? { refresh: true } : {}),
                 list: async () => {
-                    const visionModelKey = readVisionModel(config.home) ?? undefined;
+                    const visionModelKey = readVisionModel(config.modelDir) ?? undefined;
                     return {
                         providers: modelProviders(),
                         defaultModelKey: defaultModelKeyOf(),
                         ...(visionModelKey === undefined ? {} : { visionModelKey }),
                         configured: existsSync(config.modelConfigPath), // sync-io-ok: 模型配置状态自报，只判文件存在与否；与启动期 modelConfigHint 同源
                         modelConfigPath: config.modelConfigPath,
-                        snapshotMissing: !snapshotAvailable(config.home), // sync-io-ok: 同上，用户文件或包内快照任一在
+                        snapshotMissing: !snapshotAvailable(config.modelDir), // sync-io-ok: 同上，用户文件或包内快照任一在
                     };
                 },
                 // ── 配置页（写侧）──────────────────────────────────────────
@@ -5724,7 +5812,7 @@ export async function createDiyApp(opts: {
                     if (kind !== undefined && kind !== 'std' && kind !== 'custom') {
                         throw new Error('kind 只能是 std / custom');
                     }
-                    writeProvider(config.home, {
+                    writeProvider(config.modelDir, {
                         providerId: textArg(args, 'providerId'),
                         ...(kind === undefined ? {} : { kind }),
                         ...(args['spec'] === undefined
@@ -5743,7 +5831,7 @@ export async function createDiyApp(opts: {
                     return modelConfigView();
                 },
                 removeProvider: async ({ input }) => {
-                    dropProvider(config.home, textArg(argsOf(input), 'providerId'));
+                    dropProvider(config.modelDir, textArg(argsOf(input), 'providerId'));
                     return modelConfigView();
                 },
                 saveAccount: async ({ input }) => {
@@ -5752,7 +5840,7 @@ export async function createDiyApp(opts: {
                     if (kind !== undefined && kind !== 'std' && kind !== 'custom') {
                         throw new Error('kind 只能是 std / custom');
                     }
-                    const saved = writeAccount(config.home, {
+                    const saved = writeAccount(config.modelDir, {
                         providerId: textArg(args, 'providerId'),
                         name: textArg(args, 'name'),
                         value: textArg(args, 'value'),
@@ -5767,7 +5855,7 @@ export async function createDiyApp(opts: {
                 renameAccount: async ({ input }) => {
                     const args = argsOf(input);
                     relabelAccount(
-                        config.home,
+                        config.modelDir,
                         textArg(args, 'providerId'),
                         textArg(args, 'from'),
                         textArg(args, 'to'),
@@ -5776,7 +5864,7 @@ export async function createDiyApp(opts: {
                 },
                 removeAccount: async ({ input }) => {
                     const args = argsOf(input);
-                    dropAccount(config.home, textArg(args, 'providerId'), textArg(args, 'name'));
+                    dropAccount(config.modelDir, textArg(args, 'providerId'), textArg(args, 'name'));
                     return modelConfigView();
                 },
                 saveDefaultModel: async ({ input }) => {
@@ -5784,7 +5872,7 @@ export async function createDiyApp(opts: {
                     if (modelKey !== null && typeof modelKey !== 'string') {
                         throw new Error('modelKey 必须是字符串或 null');
                     }
-                    writeDefaultModel(config.home, modelKey);
+                    writeDefaultModel(config.modelDir, modelKey);
                     return modelConfigView();
                 },
                 saveVisionModel: async ({ input }) => {
@@ -5795,7 +5883,7 @@ export async function createDiyApp(opts: {
                     if (modelKey !== null && !acceptsImagesOf(modelKey)) {
                         throw new Error(`视觉模型必须支持 image 输入：${modelKey}`);
                     }
-                    writeVisionModel(config.home, modelKey);
+                    writeVisionModel(config.modelDir, modelKey);
                     return modelConfigView();
                 },
             },
