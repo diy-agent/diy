@@ -1290,11 +1290,11 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
         '父授权合入（同 attempt + artifactVersion 只允许一次，重复调幂等）+ 唤醒子。效果：pending 变「已授权，等子回 merged」',
     'delegation.reclaim':
         '父回收委派（需已有子侧回执；幂等）：只给子房留一条 quiet 系统条目（不唤醒子）+ 委派收口（review_state 无结论→abandoned，已有 approved 等保留）。效果：pending 变「已回收」；不改父WorkItem状态',
-    // —— flow-loop（批 25 / P0-3：只读监督）——
+    // —— flow-loop（批 25 / P0-3：上层监督 / 自动挡）——
     'flowLoop.status': 'flow-loop 监督器状态（最近扫描 findings / 最近自动挡动作 / 扫描计数 / 当前配置）',
     'flowLoop.settings': '读 flow-loop 配置（只读模式 / 自动挡独立开关 / 通知 / 阈值与间隔）',
     'flowLoop.saveSettings':
-        '改 flow-loop 配置（落 flow/flow-loop.json；默认只读 + 自动挡关）；**保存即重建监督器并马上扫描一次**（非只读 + 自动挡时可能当场收批）',
+        '改 flow-loop 配置（落 flow/flow-loop.json；默认自动挡：非只读 + 自动挡开）；**保存即重建监督器并马上扫描一次**（非只读 + 自动挡时可能当场收批）',
     'flowLoop.scan': '手动跑一次 flow-loop 扫描（只读模式下只记录不动作）',
     // —— 只读查库 ——
     'db.query':
@@ -1463,7 +1463,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     projects: '项目：建 / 改 / 删',
     docs: '项目文档挂载：列 / 加 / 删（挂载根 → vars.docs 文档树）',
     delegation: '委派（上层 delegation）：幂等派活 / 记录查询 / 回执 inbox / 复核打回授权合入回收',
-    flowLoop: 'flow-loop（只读监督）：状态 / 配置（只读 + 自动挡开关）/ 手动扫描',
+    flowLoop: 'flow-loop（上层监督 / 自动挡）：状态 / 配置（只读 + 自动挡开关）/ 手动扫描',
     recovery: '启动时可恢复的房间：清单 / 恢复',
     skills: '技能清单：列（名字 + 说明）',
     history:
@@ -2257,12 +2257,12 @@ export const delegationApi = RpcSchema.group({
 });
 
 /**
- * flow-loop（批 25 / P0-3）：上层监督 / 恢复的 RPC 面 —— 状态 / 配置（只读模式 + 独立自动挡开关）/ 手动扫描。
+ * flow-loop（批 25 / P0-3）：上层监督 / 恢复的 RPC 面 —— 状态 / 配置（只读模式 + 独立自动挡开关；默认自动挡开启）/ 手动扫描。
  *
  * 不提供 advance / skip / reject / assess——flow-loop 只发现问题、通知责任人，不替执行者决策。
  */
 export const flowLoopApi = RpcSchema.group({
-    desc: 'flow-loop（上层监督）：状态 / 配置（只读 + 自动挡开关）/ 手动扫描',
+    desc: 'flow-loop（上层监督 / 自动挡）：状态 / 配置（只读 + 自动挡开关）/ 手动扫描',
     children: {
         status: RpcSchema.unary({ input: {}, output: Any }),
         settings: RpcSchema.unary({ input: {}, output: Any }),
@@ -2272,8 +2272,8 @@ export const flowLoopApi = RpcSchema.group({
          */
         saveSettings: RpcSchema.unary({
             input: {
-                readonly: z.boolean().optional().describe('只读模式（默认 true）：只检测不通知不写账'),
-                autoAccept: z.boolean().optional().describe('自动挡独立开关（默认 false）：资格全过时自动收批'),
+                readonly: z.boolean().optional().describe('只读模式（默认 false）：设为 true 主动关闭 —— 只检测不通知不写账'),
+                autoAccept: z.boolean().optional().describe('自动挡独立开关（默认 true，bot 代驾）：资格全过时自动收批'),
                 notify: z.boolean().optional().describe('通知责任人（默认 true；只读模式下不发）'),
                 staleAfterMs: z
                     .number()
