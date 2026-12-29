@@ -38,6 +38,18 @@ export interface MigrationRuntime {
      */
     importSessions(): { files: number; rows: number };
     /**
+     * model.yaml 里各账号的稳定身份（B1，迁移 155 用）：`(providerId, name) → accountId`。
+     *
+     * 由宿主从模型配置里读（entity-runtime 调 `@diy-agent/model-catalog` 的
+     * `listAccountIdentities`，顺便把缺失的 `account_id` 生成并回写）；
+     * migration 包本身零领域依赖。没提供 / 没有 model.yaml = 空数组（回填缺口保持 NULL）。
+     */
+    modelAccountIdentities?(): ReadonlyArray<{
+        readonly providerId: string;
+        readonly name: string;
+        readonly accountId: string;
+    }>;
+    /**
      * 把每个 bot 的「旁证」（turn / collapsed / 水位 / 未闭合轮用量 / 已收尾 turnId）
      * 从日志文件搬进 `bot_session_state`（2026-12-12，u257）。搬完 `load()` 才敢只读表。
      */

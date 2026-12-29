@@ -115,6 +115,7 @@ import {
     restoreBackup,
 } from '@diy-agent/migration';
 
+import { listAccountIdentities, resolveModelAccountId } from '@diy-agent/model-catalog';
 import { offloadExistingToolOutputs } from './offload-existing';
 import { removeChatOutputs } from '@diy-agent/agent/output-store';
 import { describeFindings, verifyDatabase } from './verify-migrations';
@@ -1367,6 +1368,21 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
     };
     // 数据根 = 数据库所在目录（`<home>/diy.db` → `<home>/tasks/...`）；内存库没有磁盘产物
     const dataRoot = file === ':memory:' ? undefined : dirname(resolve(file));
+    /**
+     * 模型账号稳定身份（B1，Work #256 u2）：model_key（`account@provider/model`）→
+     * model.yaml 账号的 `account_id`。
+     *
+     * 解析不了（内存库 / 没配 model.yaml / 账号不在配置里 / 格式不对）⇒ null（不猜）。
+     * 写库路径不能因为 model.yaml 坏了而失败 —— 这里吞掉异常（catalog 读侧另有自己的报错出口）。
+     */
+    const modelAccountIdOf = (modelKey: string | null | undefined): string | null => {
+        if (dataRoot === undefined || typeof modelKey !== 'string' || modelKey.trim() === '') return null;
+        try {
+            return resolveModelAccountId(dataRoot, modelKey.trim()) ?? null;
+        } catch {
+            return null;
+        }
+    };
     // 2026-11-30：会话键从「房间 + bot」变成 **bot 一个**（跨房间连续），内存表也跟着单键
     const _journalKey = (botId: string): string => botId;
     /**
@@ -2623,6 +2639,25 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name),
             );
         },
+        // 模型账号稳定身份（B1，迁移 155）：model.yaml 的 (providerId, name) → account_id；
+        // 缺失的 account_id 由 catalog 生成并原子回写 model.yaml（读时兼容）。内存库 / 没配置 = 空。
+        modelAccountIdentities: () => {
+            if (dataRoot === undefined) return [];
+            try {
+                return listAccountIdentities(dataRoot).map((item) => ({
+                    providerId: item.providerId,
+                    name: item.name,
+                    accountId: item.accountId,
+                }));
+            } catch (error) {
+                dbLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: 'model.yaml 账号身份读取失败：迁移 155 回填跳过（缺口保持 NULL）',
+                    exception: error,
+                });
+                return [];
+            }
+        },
         // 留档名 = `<表>_v0`（2026-12-11 修：以前传的是 `'v0'`，迁移里一旦调用就把表改名成一个叫
         // `v0` 的表 —— `types.ts` 的契约本来就是「改名成 `<table>_v0`」，这里补齐）
         renameToBackup: (table: string): void => renameToBackup(table, `${table}_v0`),
@@ -2970,8 +3005,11 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         setBotModel(botId: string, modelKey: string | null | undefined, reasoningEffort?: string | null): void {
             // `undefined` = 不动这一列（只改 effort 时用）；`null` / 空串 = 清掉
             if (modelKey !== undefined) {
-                db.prepare('UPDATE agent_bots SET model_key = ? WHERE id = ?').run(
-                    modelKey === null || modelKey.trim() === '' ? null : modelKey.trim(),
+                const key = modelKey === null || modelKey.trim() === '' ? null : modelKey.trim();
+                // 双写（B1）：model_key 是展示快照，account_id 是稳定身份（同一条 UPDATE 落）
+                db.prepare('UPDATE agent_bots SET model_key = ?, account_id = ? WHERE id = ?').run(
+                    key,
+                    key === null ? null : modelAccountIdOf(key),
                     botId,
                 );
             }
@@ -3922,7 +3960,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
              */
             let journal = tableJournals.get(botId);
             if (journal === undefined) {
-                journal = createTableSessionJournal(db, botId);
+                journal = createTableSessionJournal(db, botId, { resolveAccountId: modelAccountIdOf });
                 tableJournals.set(botId, journal);
             }
             return journal;
@@ -3966,16 +4004,18 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         saveSettlement(chatId: string, fact: TurnSettlementRow): void {
             // UPSERT：同一轮被收尾两次（续跑后又收一次）不报错，后一次覆盖前一次
+            // 双写（B1）：model_key 是展示快照，account_id 是稳定身份（同一条 UPSERT 落）
             db.prepare(
-                'INSERT INTO agent_turns (chat_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, retries, reason, model_key) ' +
-                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+                'INSERT INTO agent_turns (chat_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, retries, reason, model_key, account_id) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                     'ON CONFLICT(chat_id, turn_id, bot_id) DO UPDATE SET ' +
                     'started_at=excluded.started_at, ended_at=excluded.ended_at, usage=excluded.usage, ' +
                     'cost=excluded.cost, pricing=excluded.pricing, tool_calls=excluded.tool_calls, ' +
                     // 续跑收尾时没带 retries（老调用方）不能把已知值抹掉 —— 与 model_key 同一个理由
                     'retries=COALESCE(excluded.retries, agent_turns.retries), reason=excluded.reason, ' +
-                    // 被收尾两次时，后一次没带 modelKey（老调用方）不能把已知值抹掉
-                    'model_key=COALESCE(excluded.model_key, agent_turns.model_key)',
+                    // 被收尾两次时，后一次没带 modelKey（老调用方）不能把已知值抹掉（account_id 同理）
+                    'model_key=COALESCE(excluded.model_key, agent_turns.model_key), ' +
+                    'account_id=COALESCE(excluded.account_id, agent_turns.account_id)',
             ).run(
                 chatId,
                 fact.turnId,
@@ -3990,6 +4030,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 fact.retries === undefined ? null : JSON.stringify(fact.retries),
                 fact.reason === undefined ? null : JSON.stringify(fact.reason),
                 fact.modelKey ?? null,
+                fact.modelKey === undefined ? null : modelAccountIdOf(fact.modelKey),
             );
         },
         turnSettlements(chatId: string): TurnSettlementRow[] {

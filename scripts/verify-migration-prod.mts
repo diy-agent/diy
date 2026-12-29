@@ -131,10 +131,17 @@ async function main(): Promise<void> {
         if (existsSync(join(sourceRoot, 'sessions'))) {
             execFileSync('cp', ['-Rc', join(sourceRoot, 'sessions'), join(work, 'sessions')]);
         }
+        // 模型配置：迁移 155（账号稳定身份）要读它做映射（读时也会把缺失的 account_id 补进副本，不碰源文件）
+        if (existsSync(join(sourceRoot, 'model.yaml'))) {
+            execFileSync('cp', [join(sourceRoot, 'model.yaml'), join(work, 'model.yaml')]);
+        }
     } catch {
         cpSync(args.db, copyDb);
         if (existsSync(join(sourceRoot, 'sessions'))) {
             cpSync(join(sourceRoot, 'sessions'), join(work, 'sessions'), { recursive: true });
+        }
+        if (existsSync(join(sourceRoot, 'model.yaml'))) {
+            cpSync(join(sourceRoot, 'model.yaml'), join(work, 'model.yaml'));
         }
     }
 
@@ -190,6 +197,35 @@ async function main(): Promise<void> {
         db: store.db,
     } as never);
 
+    // B1（迁移 155）：三表 account_id 的回填覆盖 —— 缺口（有旧 model_key 但映射不到账号）要能一眼看见
+    const accountCoverage = ['agent_bots', 'agent_turn_requests', 'agent_turns'].map((table) => {
+        try {
+            const total = rowsOf(store.db, table);
+            const filled = Number(
+                (store.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE account_id IS NOT NULL`).get() as { n: number }).n,
+            );
+            const withKey = Number(
+                (
+                    store.db
+                        .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE model_key IS NOT NULL AND model_key <> ''`)
+                        .get() as { n: number }
+                ).n,
+            );
+            const unmapped = Number(
+                (
+                    store.db
+                        .prepare(
+                            `SELECT COUNT(*) AS n FROM ${table} WHERE account_id IS NULL AND model_key IS NOT NULL AND model_key <> ''`,
+                        )
+                        .get() as { n: number }
+                ).n,
+            );
+            return `${table}：account_id 已填 ${String(filled)}/${String(total)}，有 model_key 未映射 ${String(unmapped)}/${String(withKey)}`;
+        } catch {
+            return `${table}：无 account_id 列`;
+        }
+    });
+    for (const line of accountCoverage) console.log(`  账号身份覆盖       ${line}`);
     console.log(`  无归属任务         ${String(orphan.n)}`);
     console.log(`  非两态状态         ${String(oddStatus.n)}`);
     console.log(`  收容项目里的任务   ${String(rehoused.length)}${rehoused.length === 0 ? '' : '：' + rehoused.map((task) => `#${String(task.number)} ${task.title}`).join('、')}`);

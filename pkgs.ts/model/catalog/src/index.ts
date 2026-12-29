@@ -60,8 +60,11 @@ export type {
 export type { ProviderModelPatch, SaveAccountInput, SaveProviderInput, SavedAccount } from "./write.js";
 export { effectiveMaxOutputTokens } from "./catalog.js";
 export { canSeeImages } from "./catalog.js";
+export { ACCOUNT_ID_PREFIX, isAccountId, newAccountId } from "./account-id.js";
+export { accountRefOf, ensureAccountIds, listAccountIdentities, resolveModelAccountId } from "./identities.js";
 export type {
     CatalogOptions,
+    ModelAccountIdentity,
     ModelCatalogCapabilities,
     ModelCatalogCost,
     ModelCatalogEntry,

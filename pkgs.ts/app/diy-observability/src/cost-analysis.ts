@@ -43,9 +43,12 @@ export interface CostRequest {
     readonly step: number;
     readonly kind: 'main' | 'vision';
     readonly modelKey: string | null;
+    /** `model_key` 快照里的账号名（历史展示用；改名后旧行仍是旧名） */
     readonly account: string;
     readonly provider: string;
     readonly model: string;
+    /** 稳定账号身份（B1：`agent_turn_requests.account_id`；老库 / 旧行为空） */
+    readonly accountId?: string;
     readonly inputTokens: number;
     readonly outputTokens: number;
     readonly cacheReadTokens: number;
@@ -365,6 +368,8 @@ interface DbRow {
     readonly step: number;
     readonly kind: string | null;
     readonly model_key: string | null;
+    /** B1（迁移 155）：模型账号稳定身份；老库 / 旧行可为 NULL 或缺列 */
+    readonly account_id?: string | null;
     readonly input_tokens: number;
     readonly output_tokens: number;
     readonly cache_read_tokens: number | null;
@@ -528,29 +533,32 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     const hit = cache.get(cacheKey);
     if (hit !== undefined && hit.signature === signature) return hit.data;
 
-    // 老 fixture / 还没跑迁移 138 的表没有 prefix_verdict 列：没有就只读旧列（归因退回 manifest 自算）
+    // 老 fixture / 旧库可能缺列（prefix_verdict 是迁移 138、account_id 是迁移 155）：
+    // 没这列就只读旧列（归因退回 manifest 自算；账号身份退回 model_key 快照解析）
     // ⚠️ `db` 可能是异步端口（store.db = AsyncDbWriter）—— `.all()` 返回 Promise，必须 await（见 await-required 规范）
-    const hasPrefixVerdict = await (async (): Promise<boolean> => {
+    const columns = await (async (): Promise<Set<string>> => {
         try {
             const cols = (await db.prepare('PRAGMA table_info(agent_turn_requests)').all()) as Array<{ name?: unknown }>;
-            return cols.some((col) => col.name === 'prefix_verdict');
+            return new Set(cols.map((col) => String(col.name ?? '')));
         } catch {
-            return false;
+            return new Set<string>();
         }
     })();
-    const verdictColumn = hasPrefixVerdict ? ', prefix_verdict' : '';
+    const verdictColumn = columns.has('prefix_verdict') ? ', prefix_verdict' : '';
+    const accountColumn = columns.has('account_id') ? ', account_id' : '';
+    const extraColumns = `${accountColumn}${verdictColumn}`;
     const rows = (await (scope === 'chat'
         ? db
               .prepare(
                   'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
-                      `cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version${verdictColumn} ` +
+                      `cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version${extraColumns} ` +
                       'FROM agent_turn_requests WHERE cost IS NOT NULL AND chat_id = ? ORDER BY chat_id, at, id',
               )
               .all(chatId)
         : db
               .prepare(
                   'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
-                      `cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version${verdictColumn} ` +
+                      `cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version${extraColumns} ` +
                       'FROM agent_turn_requests WHERE cost IS NOT NULL ORDER BY chat_id, at, id',
               )
               .all())) as unknown as DbRow[];
@@ -680,6 +688,8 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         const wasted = hitCost === null ? null : Math.max(0, cost - hitCost);
 
         const { account, provider, model } = parseModelKey(row.model_key);
+        const accountId =
+            typeof row.account_id === 'string' && row.account_id !== '' ? row.account_id : undefined;
         const gapMin = prevRow === null ? null : (row.at - prevRow.at) / 60_000;
         requests.push({
             id: row.id,
@@ -691,6 +701,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             kind: row.kind === 'vision' ? 'vision' : 'main',
             modelKey: row.model_key,
             account,
+            ...(accountId === undefined ? {} : { accountId }),
             provider,
             model,
             inputTokens,

@@ -1027,6 +1027,7 @@ const GoLimitMeterSchema = z.object({
  *
  * 只读 `turn_settlements.cost`（金额在写库时按当时价算好了），**不重新计价** ——
  * 否则看板与结算行会变成两份口径。`groupBy` 的四维：天（本地时区）/ 模型 / 房间 / bot。
+ * 「模型」桶按 `account_id + provider + model` 聚合（B1；账号身份用稳定 account_id）。
  */
 export const usageApi = RpcSchema.group({
     children: {
@@ -1034,7 +1035,10 @@ export const usageApi = RpcSchema.group({
             input: {
                 from: z.number().int().nonnegative().optional().describe('起始时间戳（毫秒，含）'),
                 to: z.number().int().nonnegative().optional().describe('结束时间戳（毫秒，含）'),
-                groupBy: z.enum(['day', 'model', 'chat', 'bot']).default('day').describe('按什么维度聚合'),
+                groupBy: z
+                    .enum(['day', 'model', 'chat', 'bot'])
+                    .default('day')
+                    .describe('按什么维度聚合（model = account_id + provider + model）'),
                 chatId: z.string().optional().describe('只看这一个房间（按 bot 聚合时用它收窄到某个 run）'),
             },
             output: Any,
