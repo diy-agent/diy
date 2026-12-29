@@ -192,8 +192,8 @@ export function cellsOf(
         const clickable = lease?.sessionId !== undefined && lease.sessionId !== '';
         const bot = lease?.workerBotId === undefined ? undefined : bots[lease.workerBotId];
         const botName = (bot?.name ?? '').trim();
-        // worker bot 在 bots 表里现算出的名字是 'bot'（它依附的 worker 会话不进 listChats）——
-        // 展示用 'worker' 更说得清是 subbot，免得 hover 里出现两个「bot」。
+        // worker bot 的名字由身份表现算（`#<Work 编号>`，见 bot-identities.ts）；
+        // 没有租约 / 老数据叫 'bot' 时退回 'worker'，hover 里别出现两个「bot」。
         const workerName = botName === '' || botName === 'bot' ? 'worker' : botName;
         const rawAt = (work as unknown as Record<string, unknown>)['lastActivityAt'];
         const lastActivityAt = typeof rawAt === 'number' && Number.isFinite(rawAt) ? rawAt : undefined;
