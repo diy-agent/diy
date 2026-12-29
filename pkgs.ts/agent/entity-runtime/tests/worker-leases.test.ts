@@ -256,6 +256,59 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
     });
 });
 
+describe('租约变更回调（u84：宿主据此往项目房广播 lease.changed）', () => {
+    it('acquire / write / release / 过期懒判 / revoke 触发 onLeaseChange；heartbeat 不触发', () => {
+        const changes: string[] = [];
+        const store = openTestStore(':memory:', { onLeaseChange: (workId) => changes.push(workId) });
+        store.saveTask({
+            id: 't1',
+            title: '任务一',
+            projectId: TEST_PROJECT_ID,
+            dir: null,
+            status: 'open',
+            closedAt: null,
+            pinnedAt: null,
+        });
+        seedBot(store, { id: 'owner-bot', type: 'task', domainId: 't1' });
+        store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
+        const workitem = store.saveWorkItem({ taskId: 't1', workitem: '子任务', status: 'open' });
+
+        const first = store.acquireWorkerLease({ workId: 't1' });
+        expect(changes).toEqual(['t1']);
+
+        // 心跳只是续期，不是状态变化 → 不广播（否则每 5 分钟的报告都白拉一次）
+        store.heartbeatWorkerLease({ leaseId: first.id, token: first.fencingToken });
+        expect(changes).toEqual(['t1']);
+
+        store.writeWorkerOutput({
+            workId: 't1',
+            workitemId: workitem.id,
+            workerBotId: first.workerBotId,
+            fencingToken: first.fencingToken,
+            deliverable: 'd',
+            receipt: 'r',
+        });
+        expect(changes).toEqual(['t1', 't1']);
+
+        store.releaseWorkerLease({ leaseId: first.id });
+        expect(changes).toEqual(['t1', 't1', 't1']);
+
+        // 过期是读时懒判：list 把 active 判成 expired 时也要报一次
+        const second = store.acquireWorkerLease({ workId: 't1' });
+        store.db.prepare('UPDATE work_worker_leases SET expires_at = 1 WHERE id = ?').run(second.id);
+        const beforeExpire = changes.length;
+        store.listWorkerLeases({ workId: 't1' });
+        expect(changes.length).toBe(beforeExpire + 1);
+        expect(changes.at(-1)).toBe('t1');
+
+        const third = store.acquireWorkerLease({ workId: 't1' });
+        const beforeRevoke = changes.length;
+        store.revokeWorkerLease({ leaseId: third.id });
+        expect(changes.length).toBe(beforeRevoke + 1);
+        expect(changes.every((id) => id === 't1')).toBe(true);
+    });
+});
+
 describe('迁移 148-worker-leases + 152-lease-work-level', () => {
     it('空库有 work_worker_leases（无 workitem_id）+ work_items 三列；唯一 active 按 work_id；幂等', () => {
         const store = openTestStore(':memory:');

@@ -2,8 +2,14 @@
 //
 // 设计：
 //   · 侧栏只列 bot（项目 / dir bot 房）—— Work 是 bot 的内部工作，不再作为导航树节点；
-//   · bot 行下一条「蜂窝」：**一格 = 一个 Work**（u78）—— 状态 = 该 Work 的 worker（Work 级租约）在跑
-//     （亮绿闪，可点开 worker 会话）/ 待处理（黄）/ 已结束（空心）；铺不下就自动换行（不截断）。
+//   · bot 行下一条「蜂窝」：**一格 = 一个未归档的 Work**（u78；u83 改四态）—— 状态看该 Work 的
+//     worker 租约（Work 级租约，u78）：
+//       · 亮绿闪 = 现在在跑（active 租约；可点开 worker 会话）；
+//       · 实心淡色（静态）= 已开工但当前停工（有租约历史 / worker session）；
+//       · 空框 = 有任务未开工（没有任何租约记录）；
+//       · closed 的 Work 不占格子（历史区已有入口）。
+//     铺不下就自动换行（不截断）。
+//   · 租约变更走项目房广播 `lease.changed`（u84）：收到即重拉 workerLeases.list；5s 轮询留作兜底。
 //
 // 三块内建来源都长这样：导出一个 `NavSource`，注册在 `nav/index.ts`。
 
@@ -22,36 +28,54 @@ function ProjectsBlock({ context }: { context: NavContext }) {
     const chats = useChats();
     const works = useWorks();
     const { open, host } = context;
-    // 批 15 / lab：拉 worker 租约（蜂窝点亮 = 有 active worker）；每 5s 刷
+    // 拉 worker 租约（蜂窝状态 = 租约四态）：收到项目房广播 `lease.changed` / 重连 `ready` 时即时重拉；
+    // 5s 轮询降为兜底（传输层没有 watch 的宿主 / 丢事件时靠它）
     const [leases, setLeases] = React.useState<LeaseLite[]>([]);
-    React.useEffect(() => {
+    const aliveRef = React.useRef(true);
+    const load = React.useCallback((): void => {
         const api = (
             diy as unknown as {
                 workerLeases?: { list: (i?: Record<string, unknown>) => Promise<{ leases: LeaseLite[] }> };
             }
         ).workerLeases;
         if (api === undefined) return;
-        let alive = true;
-        const load = (): void => {
-            void api
-                .list()
-                .then((res) => {
-                    if (alive) setLeases(res.leases ?? []);
-                })
-                .catch(() => {
-                    /* lab：拉不到就空 */
-                });
-        };
-        load();
-        const timer = setInterval(load, 5000);
+        void api
+            .list()
+            .then((res) => {
+                if (aliveRef.current) setLeases(res.leases ?? []);
+            })
+            .catch(() => {
+                /* 拉不到就空：下一轮轮询 / 广播再试 */
+            });
+    }, []);
+    React.useEffect(() => {
+        aliveRef.current = true;
         return () => {
-            alive = false;
-            clearInterval(timer);
+            aliveRef.current = false;
         };
     }, []);
+    React.useEffect(() => {
+        load();
+        const timer = setInterval(load, 5000);
+        return () => clearInterval(timer);
+    }, [load]);
     const allProjects = chats.filter((chat) => chat.type === 'project');
     // 批 11 / u43：置顶只对房生效 —— 被 pin 的项目行归置顶区（同一行不在两处重复）
     const projects = allProjects.filter((chat) => !isPinned(chat));
+    const projectIdsKey = projects.map((project) => project.id).join('\n');
+    React.useEffect(() => {
+        if (projectIdsKey === '') return;
+        const offs: Array<() => void> = [];
+        for (const projectId of projectIdsKey.split('\n')) {
+            const off = diy.watch?.(projectId, (event) => {
+                if (event.kind === 'lease.changed' || event.kind === 'ready') load();
+            });
+            if (typeof off === 'function') offs.push(off);
+        }
+        return () => {
+            for (const off of offs) off();
+        };
+    }, [projectIdsKey, load]);
 
     return (
         <>
@@ -76,8 +100,13 @@ function ProjectsBlock({ context }: { context: NavContext }) {
     );
 }
 
-/** 一格 = 一个 Work（u78）：run = 该 Work 的 worker 在跑（亮绿闪）；wait = 待处理；done = 已结束 */
-type Cell = 'run' | 'wait' | 'done';
+/**
+ * 一格 = 一个未归档 Work（u83 四态里的三种画得出来的；closed 不画）：
+ *   · run       亮绿闪 = 现在在跑（active 租约，可点开 worker 会话）
+ *   · paused    实心淡色（静态）= 已开工但当前停工（有租约历史 / worker session）
+ *   · unstarted 空框 = 有任务未开工（没有任何租约记录）
+ */
+type Cell = 'run' | 'paused' | 'unstarted';
 
 export type LeaseLite = {
     id: string;
@@ -94,25 +123,31 @@ type CellView = { workId: string; state: Cell; lease?: LeaseLite; label: string;
 /** 蜂窝含义（title/aria-label 用一份，别两处各写） */
 function honeyHint(count: number): string {
     return (
-        `一格 = 一个 Work（共 ${count} 个）：` +
-        '亮绿闪=worker 在跑（可点开 worker 会话）｜黄=待处理（无 worker）｜空心=已结束'
+        `一格 = 一个未归档 Work（共 ${count} 个）：` +
+        '亮绿闪=worker 在跑（可点开 worker 会话）｜淡实心=已开工、当前停工｜空框=未开工（还没派过 worker）｜已归档的不占格子'
     );
 }
 
 /**
- * 侧栏蜂窝（u78）：**一个格子 = 一个 Work**（与主 bot 的闪烁状态同构：worker 在跑就亮绿闪）。
- * 有 active Work 级租约 → run（可点开 worker 会话）；否则 open Work → wait；closed → done。
- * 顺序：open 在前、closed 在后（同组内保持 works 顺序）。
+ * 侧栏蜂窝（u78 一格 = 一个 Work；u83 改四态 + 只画 open）。
+ *
+ * 只画 `status !== 'closed'` 的 Work（closed 归历史区，不占格子）：
+ *   · 有 active 租约 → run（可点开 worker 会话）；
+ *   · 有该 Work 的租约历史（status 非 active）或存在 worker session → paused；
+ *     （worker session 由 acquire 时建出、与租约 1:1，所以有租约记录即已投入过工作）
+ *   · 没有任何租约记录 → unstarted（空框）。
  */
-function cellsOf(projectId: string, works: Chat[], leases: LeaseLite[]): CellView[] {
-    const mine = works.filter((work) => work.projectId === projectId);
-    const ordered = [...mine.filter((work) => work.status !== 'closed'), ...mine.filter((work) => work.status === 'closed')];
+export function cellsOf(projectId: string, works: Chat[], leases: LeaseLite[]): CellView[] {
+    const openWorks = works.filter((work) => work.projectId === projectId && work.status !== 'closed');
     const activeByWork = new Map<string, LeaseLite>();
+    const workedBefore = new Set<string>();
     for (const lease of leases) {
-        if (lease.status === 'active' && lease.workId !== undefined) activeByWork.set(lease.workId, lease);
+        if (lease.workId === undefined) continue;
+        if (lease.status === 'active') activeByWork.set(lease.workId, lease);
+        else workedBefore.add(lease.workId);
     }
     const cells: CellView[] = [];
-    for (const work of ordered) {
+    for (const work of openWorks) {
         const title = chatTitle(work);
         const lease = activeByWork.get(work.id);
         if (lease !== undefined) {
@@ -126,10 +161,15 @@ function cellsOf(projectId: string, works: Chat[], leases: LeaseLite[]): CellVie
                     ? `${title} · worker 在跑（点开 worker 会话）`
                     : `${title} · worker 在跑（没有 session，不可点）`,
             });
-        } else if (work.status === 'closed') {
-            cells.push({ workId: work.id, state: 'done', clickable: false, label: `${title}（已结束）` });
+        } else if (workedBefore.has(work.id)) {
+            cells.push({ workId: work.id, state: 'paused', clickable: false, label: `${title}（已开工，当前停工）` });
         } else {
-            cells.push({ workId: work.id, state: 'wait', clickable: false, label: `${title}（待处理，无 worker）` });
+            cells.push({
+                workId: work.id,
+                state: 'unstarted',
+                clickable: false,
+                label: `${title}（未开工，还没有租约）`,
+            });
         }
     }
     return cells;
@@ -137,8 +177,8 @@ function cellsOf(projectId: string, works: Chat[], leases: LeaseLite[]): CellVie
 
 const CELL_CLASS: Record<Cell, string> = {
     run: 'bg-emerald-500 animate-pulse',
-    wait: 'bg-amber-400',
-    done: 'border border-muted-foreground/50',
+    paused: 'bg-emerald-500/30',
+    unstarted: 'border border-muted-foreground/50',
 };
 
 function Honeycomb({ cells, inline }: { cells: CellView[]; inline?: boolean }) {

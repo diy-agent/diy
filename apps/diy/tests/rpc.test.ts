@@ -1917,6 +1917,46 @@ describe('worker 租约 RPC（workerLeases.*·批 11 / u42 接线）', () => {
             transport.close();
         }
     });
+
+    it('租约变化广播 lease.changed 到项目房：acquire / release 各一次，heartbeat 不广播（u84）', async () => {
+        const hub = new StreamHub({ rpcUrl, timeoutMs: 2_000 });
+        const events: Array<{ kind?: string }> = [];
+        const off = hub.subscribe('chat:proj:diy', (event) => events.push(event as { kind?: string }));
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        const leaseEvents = (): Array<{ kind?: string }> => events.filter((event) => event.kind === 'lease.changed');
+        try {
+            await waitFor(() => events.some((event) => event.kind === 'ready'));
+            const created = await binding.invoke<unknown, { id: string }>('diy.tasks.create', {
+                input: { title: '租约广播测试', projectId: 'proj:diy' },
+            });
+            try {
+                const acquired = await binding.invoke<unknown, { lease: { id: string; fencingToken: number } }>(
+                    'diy.workerLeases.acquire',
+                    { input: { workId: created.id } },
+                );
+                await waitFor(() => leaseEvents().length >= 1);
+
+                // 心跳只是续期（租约状态没变）→ 不广播，界面不该白拉一遍
+                await binding.invoke('diy.workerLeases.heartbeat', {
+                    input: { leaseId: acquired.lease.id, token: acquired.lease.fencingToken },
+                });
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                expect(leaseEvents()).toHaveLength(1);
+
+                // release 改变了状态 → 再广播一次
+                await binding.invoke('diy.workerLeases.release', { input: { leaseId: acquired.lease.id } });
+                await waitFor(() => leaseEvents().length >= 2);
+                expect(leaseEvents()).toHaveLength(2);
+            } finally {
+                await binding.invoke('diy.tasks.remove', { input: { id: created.id } });
+            }
+        } finally {
+            off();
+            transport.close();
+            hub.close();
+        }
+    });
 });
 
 describe('委派走 worker 租约（PR-B 委派切流）', () => {

@@ -81,6 +81,11 @@ export interface WorkerLeaseStoreOptions {
     /** 可重入事务（宿主注入；缺省直接跑） */
     transaction?: <T>(fn: () => T) => T;
     onLedgerChange?: (workId: string) => void;
+    /**
+     * 租约真的变了（u84）：acquire / release / revoke / 过期懒判 / write（心跳不算）。
+     * 宿主拿它往项目房广播 `lease.changed`（侧栏蜂窝订阅即时刷新，不再只靠 5s 轮询）。
+     */
+    onLeaseChange?: (workId: string) => void;
 }
 
 function leaseRowOf(row: Record<string, unknown>): WorkerLeaseRecord {
@@ -143,7 +148,11 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
             const updated = { ...lease, status: 'expired' as const, endedAt: now, updatedAt: now };
             expired.push(updated);
         }
-        if (expired.length > 0) options.onLedgerChange?.(workId ?? expired[0]!.workId);
+        if (expired.length > 0) {
+            options.onLedgerChange?.(workId ?? expired[0]!.workId);
+            // 每张被判过期的租约各自所属的 Work 都要报（整库扫时可能不止一个 Work）
+            for (const id of new Set(expired.map((lease) => lease.workId))) options.onLeaseChange?.(id);
+        }
         return expired;
     };
 
@@ -208,6 +217,7 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
                     "VALUES (?,?,?,?,?,?, 'active', ?,?,?,?, NULL)",
             ).run(id, input.workId, parentBotId, botId, sessionId, fencingToken, now, expiresAt, now, now);
             options.onLedgerChange?.(input.workId);
+            options.onLeaseChange?.(input.workId);
             return requireLease(id);
         });
     };
@@ -273,6 +283,7 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
                 "UPDATE work_worker_leases SET status = 'released', ended_at = ?, updated_at = ? WHERE id = ? AND status = 'active'",
             ).run(now, now, lease.id);
             options.onLedgerChange?.(lease.workId);
+            options.onLeaseChange?.(lease.workId);
             return { ...lease, status: 'released' as const, endedAt: now, updatedAt: now };
         });
     };
@@ -292,6 +303,7 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
                 "UPDATE work_worker_leases SET status = 'revoked', ended_at = ?, updated_at = ? WHERE id = ? AND status = 'active'",
             ).run(now, now, lease.id);
             options.onLedgerChange?.(lease.workId);
+            options.onLeaseChange?.(lease.workId);
             return { ...lease, status: 'revoked' as const, endedAt: now, updatedAt: now };
         });
     };
@@ -381,6 +393,7 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
                 'UPDATE work_items SET deliverable = ?, receipt = ?, updated_at = ? WHERE task_id = ? AND id = ?',
             ).run(deliverable, receipt, now, input.workId, input.workitemId);
             options.onLedgerChange?.(input.workId);
+            options.onLeaseChange?.(input.workId);
             return {
                 workId: input.workId,
                 workitemId: input.workitemId,
