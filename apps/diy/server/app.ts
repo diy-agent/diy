@@ -133,7 +133,13 @@ import {
 } from '@diy-agent/entity-runtime';
 import { DEFAULT_BUDGET, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
-import { defaultModelKeyOf, GoUsageMonitor, modelProviders, modelRatesOf, snapshotAvailable } from '@diy-agent/model-runtime';
+import {
+    defaultModelKeyOf,
+    GoUsageMonitor,
+    modelProviders,
+    modelRatesOf,
+    snapshotAvailable,
+} from '@diy-agent/model-runtime';
 import {
     ARTIFACT_KINDS,
     ASSESS_STAGE,
@@ -228,10 +234,7 @@ import {
     type DelegationStorePort,
 } from '@diy-agent/delegation';
 import { createSubagentService, type SubagentRuntime } from '@diy-agent/subagent';
-import type {
-    SubagentEvent,
-    SubagentPolicyPort,
-} from '@diy-agent/subagent-contracts';
+import type { SubagentEvent, SubagentPolicyPort } from '@diy-agent/subagent-contracts';
 import { createSubagentAdapter, type ChildSpawnInput } from './subagent-adapter';
 import { buildDelegationPrompt, createDelegationAdapter } from './delegation-adapter';
 import {
@@ -392,7 +395,12 @@ export function botScopedApi(baseApi: unknown, botId: string, allowPage = false)
             get(target, prop, receiver) {
                 const value: unknown = Reflect.get(target, prop, receiver);
                 const names = actorMethods[groupName];
-                if (typeof prop !== 'string' || names === undefined || !names.includes(prop) || typeof value !== 'function') {
+                if (
+                    typeof prop !== 'string' ||
+                    names === undefined ||
+                    !names.includes(prop) ||
+                    typeof value !== 'function'
+                ) {
                     return value;
                 }
                 return (input: object, ...rest: unknown[]) =>
@@ -446,19 +454,19 @@ export function botApiHelpOf(
             return true;
         })
         .map((item) => {
-        if (item.path !== 'chat.send') return item;
-        const params = (item.params ?? []).filter((p) => p.name !== 'source' && p.name !== 'attachments');
-        const sig =
-            params.length === 0
-                ? '{}'
-                : `{ ${params.map((p) => `${p.name}${p.required ? '' : '?'}: ${p.type}`).join(', ')} }`;
-        return {
-            ...item,
-            desc: '发一条消息到 chatId 房间（以你自己这个 bot 的身份发：作者 / 来源由环境自动带上）',
-            sig,
-            params,
-        };
-    });
+            if (item.path !== 'chat.send') return item;
+            const params = (item.params ?? []).filter((p) => p.name !== 'source' && p.name !== 'attachments');
+            const sig =
+                params.length === 0
+                    ? '{}'
+                    : `{ ${params.map((p) => `${p.name}${p.required ? '' : '?'}: ${p.type}`).join(', ')} }`;
+            return {
+                ...item,
+                desc: '发一条消息到 chatId 房间（以你自己这个 bot 的身份发：作者 / 来源由环境自动带上）',
+                sig,
+                params,
+            };
+        });
 }
 
 /**
@@ -675,11 +683,7 @@ function settleOp(opId: string, outcome: OpOutcome): boolean {
 }
 
 /** 按 kind + scope 认领最早一条 pending 的 op（FEFO：事件里没有 opId 时用） */
-function settleOpFirst(input: {
-    kind: string;
-    scope: string;
-    outcome: OpOutcome;
-}): string | undefined {
+function settleOpFirst(input: { kind: string; scope: string; outcome: OpOutcome }): string | undefined {
     const record = ops.settleFirst(input);
     if (record === undefined) return undefined;
     changeBus.publish(`op:${record.opId}`, `op.${record.state}`);
@@ -859,10 +863,7 @@ async function waitIdleOf(
         }
 
         // 等下一笔 scope 变化（立即醒）；没变化就等到静默窗口到期 / 最迟 250ms 重查一次
-        const waitMs = Math.min(
-            remaining,
-            idleSince === null || !anchorOk ? 250 : Math.max(1, quietMs - quietFor),
-        );
+        const waitMs = Math.min(remaining, idleSince === null || !anchorOk ? 250 : Math.max(1, quietMs - quietFor));
         await changeBus.watch({
             afterCursor: changeBus.cursor,
             filter,
@@ -920,10 +921,9 @@ function lookupOp(opId: string): Record<string, unknown> | undefined {
 async function waitOpOf(opId: string, timeoutMs: number, signal: AbortSignal): Promise<Record<string, unknown>> {
     const snapshot = lookupOp(opId);
     if (snapshot === undefined) {
-        throw new Error(
-            `未知 opId：${opId}（重启前的受理操作已失效 → 直接读一次状态；job 的 runId 也能当 opId）`,
-            { cause: { code: 'wait/unknown-op' } },
-        );
+        throw new Error(`未知 opId：${opId}（重启前的受理操作已失效 → 直接读一次状态；job 的 runId 也能当 opId）`, {
+            cause: { code: 'wait/unknown-op' },
+        });
     }
     if (snapshot['state'] !== 'pending') return { ...snapshot, timedOut: false };
 
@@ -1427,10 +1427,7 @@ export function parseChatRefs(text: string, targets: RefTargets): readonly ChatR
             continue;
         }
         if (token.type === 'project') {
-            const project =
-                token.id === undefined
-                    ? undefined
-                    : targets.projects.find((item) => item.id === token.id);
+            const project = token.id === undefined ? undefined : targets.projects.find((item) => item.id === token.id);
             if (project === undefined) continue;
             push({ type: 'project', id: project.id, label: token.label, title: project.name });
             continue;
@@ -1497,9 +1494,7 @@ async function refTargetsOf(chatId: string, skills: readonly ChatSkillRef[]): Pr
  * `bots` 行 → 全局引用目标（u109）：全局助手的 `domain_id` 为 NULL，不在 `listChats()` 里，
  * 所以不能从 chats 拼；它是 `type === 'global'` 的 bot 行，名字用该类型的出厂简称。
  */
-export function globalsTargetOf(
-    bots: readonly { id: string; domainType: string }[],
-): { id: string; name: string }[] {
+export function globalsTargetOf(bots: readonly { id: string; domainType: string }[]): { id: string; name: string }[] {
     const name = defaultBotTraitsOf('global').label;
     return bots.filter((row) => row.domainType === 'global').map((row) => ({ id: row.id, name }));
 }
@@ -1631,8 +1626,7 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
  */
 async function spawnDelegatedChild(input: ChildSpawnInput): Promise<{
     childTaskId: string;
-    childBatchId: string | null;
-    leaseId: string | null;
+    leaseId: string;
 }> {
     // 批 11 / u43：父任务是 Work（没有聊天房 / task bot）→ 查 work_tasks 行，派活者 = Work.owner_bot_id（dir bot）
     const parent = await store.taskOf(input.parentTaskId);
@@ -1651,7 +1645,7 @@ async function spawnDelegatedChild(input: ChildSpawnInput): Promise<{
         workId: input.parentTaskId,
         parentBotId,
     });
-    return { childTaskId: lease.sessionId, childBatchId: null, leaseId: lease.id };
+    return { childTaskId: lease.sessionId, leaseId: lease.id };
 }
 
 /**
@@ -1735,7 +1729,7 @@ function mountFlowLoopSupervisor(): void {
             const rows = (await store.db
                 .prepare(
                     "SELECT id AS task_id FROM work_tasks WHERE status != 'closed' " +
-                        "AND (flow_id IS NOT NULL OR EXISTS (SELECT 1 FROM work_items i WHERE i.task_id = work_tasks.id))",
+                        'AND (flow_id IS NOT NULL OR EXISTS (SELECT 1 FROM work_items i WHERE i.task_id = work_tasks.id))',
                 )
                 .all()) as Array<Record<string, unknown>>;
             return rows.map((row) => String(row['task_id'] ?? '')).filter((id) => id !== '');
@@ -1926,7 +1920,11 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
                                         ...(artifactVersion === undefined ? {} : { artifactVersion }),
                                     })
                                     .catch((error: unknown) =>
-                                        log.warn('post_message 回执落库失败（消息已送达）', { fromChatId, kind }, error),
+                                        log.warn(
+                                            'post_message 回执落库失败（消息已送达）',
+                                            { fromChatId, kind },
+                                            error,
+                                        ),
                                     );
                             } else {
                                 await delegationService
@@ -1941,7 +1939,11 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
                                         data: { messageId: sent.messageId },
                                     })
                                     .catch((error: unknown) =>
-                                        log.warn('post_message 回执落库失败（消息已送达）', { fromChatId, kind }, error),
+                                        log.warn(
+                                            'post_message 回执落库失败（消息已送达）',
+                                            { fromChatId, kind },
+                                            error,
+                                        ),
                                     );
                             }
                         }
@@ -2336,7 +2338,7 @@ function domainRowOf(chat: Chat): Omit<Chat, 'data'> & Record<string, unknown> {
 async function dirBotOfProject(projectId: string): Promise<{ id: string } | undefined> {
     const rows = (await store.db
         .prepare(
-            "SELECT id FROM agent_bots WHERE domain_id = ? AND deleted_at IS NULL " +
+            'SELECT id FROM agent_bots WHERE domain_id = ? AND deleted_at IS NULL ' +
                 "AND (entity_kind = 'dir' OR type = 'project') " +
                 "ORDER BY CASE WHEN entity_kind = 'dir' THEN 0 ELSE 1 END, rowid ASC LIMIT 1",
         )
@@ -2435,15 +2437,9 @@ async function updateTaskDomain(input: {
         ...(input.name === undefined ? {} : { title: input.name }),
         ...(typeof data['title'] === 'string' ? { title: data['title'] } : {}),
         ...(data['status'] === 'open' || data['status'] === 'closed' ? { status: data['status'] } : {}),
-        ...('closedAt' in data
-            ? { closedAt: data['closedAt'] === null ? null : Number(data['closedAt']) }
-            : {}),
-        ...('pinnedAt' in data
-            ? { pinnedAt: data['pinnedAt'] === null ? null : Number(data['pinnedAt']) }
-            : {}),
-        ...('dir' in data
-            ? { dir: data['dir'] === null || data['dir'] === '' ? null : String(data['dir']) }
-            : {}),
+        ...('closedAt' in data ? { closedAt: data['closedAt'] === null ? null : Number(data['closedAt']) } : {}),
+        ...('pinnedAt' in data ? { pinnedAt: data['pinnedAt'] === null ? null : Number(data['pinnedAt']) } : {}),
+        ...('dir' in data ? { dir: data['dir'] === null || data['dir'] === '' ? null : String(data['dir']) } : {}),
         ...(typeof data['flowId'] === 'string' || data['flowId'] === null
             ? { flowId: data['flowId'] as string | null }
             : {}),
@@ -3586,7 +3582,11 @@ export async function createDiyApp(opts: {
      * task 启用工作 / 换流：游标置待评估（不清历史事件）。
      * 启用工作（prev === null）也必须走这段：避免 null 被当成「走完」。
      */
-    const switchTaskFlow = async (taskId: string, prevFlowId: string | null, nextFlowId: string | null): Promise<void> => {
+    const switchTaskFlow = async (
+        taskId: string,
+        prevFlowId: string | null,
+        nextFlowId: string | null,
+    ): Promise<void> => {
         if (prevFlowId === nextFlowId) return;
         if (nextFlowId === null) return;
         const task = await store.taskOf(taskId);
@@ -3615,12 +3615,7 @@ export async function createDiyApp(opts: {
         opts: { target?: string; reason?: string },
         actor: { kind: 'human' | 'bot' | 'system' },
     ): Promise<TaskRecord & { flowView: FlowView }> => {
-        const moved = await store.moveTaskFlow(
-            taskId,
-            action,
-            { ...opts, by: actor.kind },
-            { catalog: flowsConfig },
-        );
+        const moved = await store.moveTaskFlow(taskId, action, { ...opts, by: actor.kind }, { catalog: flowsConfig });
         const events = await store.listFlowEvents(taskId);
         return {
             ...moved.task,
@@ -3631,10 +3626,7 @@ export async function createDiyApp(opts: {
      * 验收鉴权（2026-12-25 过渡期）：人参与挡只收 actor.kind === 'human'。
      * 判据写在入口方法定义里（tool / RPC 走同一道）：原来 RPC 一律当 human，bot 走 run_code 就能绕过。
      */
-    const assertAcceptActor = async (
-        taskId: string,
-        actor: { kind: 'human' | 'bot' | 'system' },
-    ): Promise<void> => {
+    const assertAcceptActor = async (taskId: string, actor: { kind: 'human' | 'bot' | 'system' }): Promise<void> => {
         const task = await store.taskOf(taskId);
         const mode = effectiveApprovalMode(task?.approvalMode ?? null, flowSettings);
         if (mode === 'human' && actor.kind !== 'human') {
@@ -3643,7 +3635,6 @@ export async function createDiyApp(opts: {
             });
         }
     };
-
 
     const boardOf = async (taskId: string) => workItemBoard(await store.listWorkItems(taskId));
 
@@ -3657,8 +3648,7 @@ export async function createDiyApp(opts: {
      */
     const lookupTurn = createCachedTurnLookup(store, 5000, Date.now);
     /** 打点包一层：命中缓存是 Map 查（不报），未命中的那 529ms 会在日志里指名 `turnLookup` */
-    const turnOf = (chatId: string, botId: string) =>
-        timedAsync('turnLookup', () => lookupTurn(chatId, botId));
+    const turnOf = (chatId: string, botId: string) => timedAsync('turnLookup', () => lookupTurn(chatId, botId));
 
     // 作业账本要在 `bootstrapBots()` / 首个房间之前建好：`botOf` 装配工具时要用它。
     // 根目录 `<home>/log/job/runs`：与其余运行产物同根，清 home 就清干净。
@@ -3697,7 +3687,6 @@ export async function createDiyApp(opts: {
             delegationOf: (id) => store.delegationOf(id),
             delegationByRequest: (parentTaskId, requestId) => store.delegationByRequest(parentTaskId, requestId),
             listDelegations: (filter) => store.listDelegations(filter),
-            updateDelegation: (id, patch, expectedRevision) => store.updateDelegation(id, patch, expectedRevision),
             appendDelegationEvent: (input) => store.appendDelegationEvent(input),
             listDelegationEvents: (filter) => store.listDelegationEvents(filter),
         };
@@ -3710,17 +3699,19 @@ export async function createDiyApp(opts: {
                 if (sourceBotId === undefined) return { ok: false, error: `发送方任务没有 bot：${fromTaskId}` };
                 return await sendAsBot({ chatId: toTaskId, text, sourceBotId });
             },
-            attachChild: async ({ delegationId, childTaskId, childBatchId, leaseId }) => {
-                const updated = await store.updateDelegation(delegationId, {
-                    childTaskId,
-                    childBatchId,
-                    status: 'active',
-                    ...(leaseId === undefined ? {} : { leaseId }),
+            attachChild: async ({ delegationId, leaseId, requestId, parentWorkItemId }) => {
+                // C1（2026-12-29 u1）：委派行挂在刚 acquire 的租约上（lease_id NOT NULL）；
+                // 父 Work / 子 session 由存储按 lease 关联投影，不落重复列。
+                const inserted = await store.insertDelegation({
+                    id: delegationId,
+                    leaseId,
+                    requestId,
+                    parentWorkItemId: parentWorkItemId ?? null,
                 });
                 // 2026-12-26（第三轮实验 F1）：内存快照也要立刻更新 —— attachChild 在首投消息之前跑；
                 // 若等 delegate() 里那份 upsert（在子被叫醒之后），子首轮建上下文时 snapshot.byChild
                 // 还是 undefined → 委派子判定为假 → 账本提示照旧注入（system 快照固化整会话）。
-                if (updated !== undefined) delegationSnapshot.upsert(updated);
+                delegationSnapshot.upsert(inserted.row);
             },
             stopChild: async ({ taskId }) => {
                 bots.get(taskId)?.stop();
@@ -4043,7 +4034,10 @@ export async function createDiyApp(opts: {
             // 归属校验的**权威在 store**（`writeTask` 拿库判断，缺了或指向不存在的项目都抛）。
             // 这里留一道只为一件事：在建房**之前**就拦掉，别先落下 entity / bots 行再失败
             // （那会留下一个没有房间的空实例）。所以判据必须与 store 一致 —— 查库，不是查内存表。
-            if (type === 'task' && (typeof projectId !== 'string' || (await store.projectOf(projectId)) === undefined)) {
+            if (
+                type === 'task' &&
+                (typeof projectId !== 'string' || (await store.projectOf(projectId)) === undefined)
+            ) {
                 throw new Error('建任务需要有效的 projectId（任务必须有归属）');
             }
             const id = newEntityId(Date.now());
@@ -4104,9 +4098,7 @@ export async function createDiyApp(opts: {
                 project !== undefined
                     ? [
                           input.id,
-                          ...(await store.listTasks())
-                              .filter((row) => row.projectId === input.id)
-                              .map((row) => row.id),
+                          ...(await store.listTasks()).filter((row) => row.projectId === input.id).map((row) => row.id),
                       ]
                     : [input.id];
             for (const chatId of victims) {
@@ -4410,9 +4402,7 @@ export async function createDiyApp(opts: {
                         title: input.title,
                         prompt,
                         autoStart: input.autoStart === true,
-                        ...(input.parentWorkItemId === undefined
-                            ? {}
-                            : { parentWorkItemId: input.parentWorkItemId }),
+                        ...(input.parentWorkItemId === undefined ? {} : { parentWorkItemId: input.parentWorkItemId }),
                     });
                     const childId = result.childTaskId;
                     if (childId === null) {
@@ -4436,16 +4426,21 @@ export async function createDiyApp(opts: {
                             if (flow === undefined) {
                                 const exists = flowsConfig.flows.find((item) => item.id === input.flowId);
                                 if (exists === undefined) {
-                                    throw new Error(`工作流不存在：${input.flowId}`, { cause: { code: 'agent/flow-not-found' } });
+                                    throw new Error(`工作流不存在：${input.flowId}`, {
+                                        cause: { code: 'agent/flow-not-found' },
+                                    });
                                 }
                                 if (exists.archived === true) {
                                     throw new Error(`工作流「${exists.name}」已归档：先取消归档再选`, {
                                         cause: { code: 'agent/flow-archived' },
                                     });
                                 }
-                                throw new Error(`工作流「${exists.name}」不属于项目的工作规范（${spec?.name ?? '默认规范'}）`, {
-                                    cause: { code: 'agent/flow-spec-mismatch' },
-                                });
+                                throw new Error(
+                                    `工作流「${exists.name}」不属于项目的工作规范（${spec?.name ?? '默认规范'}）`,
+                                    {
+                                        cause: { code: 'agent/flow-spec-mismatch' },
+                                    },
+                                );
                             }
                         }
                         await switchTaskFlow(input.id, before, input.flowId);
@@ -4493,7 +4488,13 @@ export async function createDiyApp(opts: {
                         throw new Error(`任务不存在：${input.id}`, { cause: { code: 'task/not-found' } });
                     }
                     if (task.status === 'closed' || task.closedAt !== null) {
-                        return { ok: true, status: 'closed', alreadyClosed: true, workItemIds: [], task: await taskRowOf(task) };
+                        return {
+                            ok: true,
+                            status: 'closed',
+                            alreadyClosed: true,
+                            workItemIds: [],
+                            task: await taskRowOf(task),
+                        };
                     }
                     const workItems = await store.listWorkItems(input.id);
                     if (workItems.length === 0) {
@@ -4515,13 +4516,12 @@ export async function createDiyApp(opts: {
                         throw new Error(flowError, { cause: { code: 'work/flow-incomplete' } });
                     }
                     const activeDelegations = (await store.listDelegations({ parentTaskId: input.id })).filter(
-                        (row) => row.status === 'creating' || row.status === 'active',
+                        (row) => row.leaseStatus === 'active' || row.reviewState === 'pending',
                     );
                     if (activeDelegations.length > 0) {
-                        throw new Error(
-                            `还有 ${String(activeDelegations.length)} 个在办委派：不能验收 Work`,
-                            { cause: { code: 'work/active-delegations' } },
-                        );
+                        throw new Error(`还有 ${String(activeDelegations.length)} 个在办委派：不能验收 Work`, {
+                            cause: { code: 'work/active-delegations' },
+                        });
                     }
                     const closedIds = await store.acceptDoneWorkItems(input.id);
                     const text = `验收通过 Work「${task.title}」并归档（收口 ${String(closedIds.length)} 条 WorkItem）`;
@@ -4582,17 +4582,15 @@ export async function createDiyApp(opts: {
                             ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
                             ...(input.plan === undefined ? {} : { plan: input.plan }),
                         });
-                    // 轻量委派（默认且唯一途径）：不给子建批 / 子WorkItem，child_batch_id 留空；
-                    // workItems 只进首条任务说明（上面 buildDelegationPrompt 已拼进 prompt）。
+                    // 轻量委派（默认且唯一途径）：不给子建批 / 子WorkItem；workItems 只进首条任务说明
+                    // （上面 buildDelegationPrompt 已拼进 prompt）。委派行挂 worker 租约（C1 薄叠加）。
                     const result = await delegationService.delegate({
                         parentTaskId: input.parentTaskId,
                         requestId: input.requestId,
                         title: input.title,
                         prompt,
                         autoStart: input.autoStart !== false,
-                        ...(input.parentWorkItemId === undefined
-                            ? {}
-                            : { parentWorkItemId: input.parentWorkItemId }),
+                        ...(input.parentWorkItemId === undefined ? {} : { parentWorkItemId: input.parentWorkItemId }),
                     });
                     const childId = result.childTaskId;
                     if (childId === null) {
@@ -4608,6 +4606,7 @@ export async function createDiyApp(opts: {
                         delegationService?.list({
                             ...(input.parentTaskId === undefined ? {} : { parentTaskId: input.parentTaskId }),
                             ...(input.childTaskId === undefined ? {} : { childTaskId: input.childTaskId }),
+                            ...(input.reviewState === undefined ? {} : { reviewState: input.reviewState }),
                         }) ?? [],
                 }),
                 inbox: async ({ input }) => ({
@@ -4744,7 +4743,11 @@ export async function createDiyApp(opts: {
             projects: {
                 create: async ({ input }) => {
                     // 批 24 v3：项目选一个工作规范（缺省 = 系统默认演示规范）
-                    const workSpecId = input.workSpecId ?? flowsConfig.specs.find((spec) => spec.builtin === true)?.id ?? flowsConfig.specs[0]?.id ?? '';
+                    const workSpecId =
+                        input.workSpecId ??
+                        flowsConfig.specs.find((spec) => spec.builtin === true)?.id ??
+                        flowsConfig.specs[0]?.id ??
+                        '';
                     if (!flowsConfig.specs.some((spec) => spec.id === workSpecId)) {
                         throw new Error(`工作规范不存在：${workSpecId}`, { cause: { code: 'agent/spec-not-found' } });
                     }
@@ -5163,8 +5166,7 @@ export async function createDiyApp(opts: {
                     // 兼容薄壳（RFC v2 §13）：旧入参 + 旧返回形状，底下走 history.search 的
                     // session 源（search_text + FTS，不再 LIKE 原始 JSON）。新代码请直接用 `api.history.*`。
                     const actor = await requireBot(input.id);
-                    const botId =
-                        input.botId ?? (await actor.bot())?.id ?? (await actor.sessionsInfo())[0]?.botId;
+                    const botId = input.botId ?? (await actor.bot())?.id ?? (await actor.sessionsInfo())[0]?.botId;
                     if (botId === undefined) {
                         return { items: [], nextCursor: null, hasMore: false };
                     }
@@ -6133,11 +6135,7 @@ export async function createDiyApp(opts: {
                         ...(input.componentStack === undefined ? {} : { componentStack: input.componentStack }),
                         ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
                     });
-                    recordCounter('diy_client_dom_incidents_total', [
-                        input.attribution,
-                        input.source,
-                        input.severity,
-                    ]);
+                    recordCounter('diy_client_dom_incidents_total', [input.attribution, input.source, input.severity]);
                     return { ok: true };
                 },
             },

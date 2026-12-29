@@ -21,12 +21,11 @@ export const req = (
     updatedAt = 1_000,
 ): FlowLoopWorkItemSnapshot => ({ id, workitem: `WorkItem ${id}`, status, updatedAt });
 
-export const delegation = (
-    overrides: Partial<FlowLoopDelegationSnapshot> = {},
-): FlowLoopDelegationSnapshot => ({
+export const delegation = (overrides: Partial<FlowLoopDelegationSnapshot> = {}): FlowLoopDelegationSnapshot => ({
     id: 'd1',
     childTaskId: 'child-1',
-    status: 'active',
+    leaseStatus: 'active',
+    reviewState: 'not_requested',
     updatedAt: 1_000,
     ...overrides,
 });

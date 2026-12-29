@@ -1,5 +1,6 @@
-// delegation.test.ts —— 上层委派：幂等 delegate / 策略 / 上下文 / 目标解析 / 回执 inbox / 启动重放。
-// 全部纯内存（假 store + 假 subagent adapter），不碰 SQLite。
+// delegation.test.ts —— 上层委派（C1 薄叠加）：幂等 delegate / 策略 / 上下文 / 目标解析 / 回执 inbox /
+// 启动重放 / lease 1:N 与 review_state 过渡 / 租约过期后的迟到评审边界。
+// 全部纯内存（假 store + 假 subagent adapter + 假租约表），不碰 SQLite。
 
 import { describe, expect, it } from 'vitest';
 
@@ -10,75 +11,111 @@ import {
     createDelegationPolicy,
     createDelegationService,
     createDelegationSnapshot,
-    replayDelegationStatus,
+    projectReviewState,
+    replayDelegationState,
     replayDrift,
+    reviewStateTransition,
     type DelegationEventInput,
     type DelegationEventRow,
     type DelegationInsertInput,
+    type DelegationLeaseStatus,
     type DelegationListFilter,
-    type DelegationPatchInput,
+    type DelegationReviewState,
     type DelegationRow,
     type DelegationStorePort,
 } from '@diy-agent/delegation';
 
-/** 内存版持久化端口：唯一键 (parentTaskId, requestId) 与 eventId 唯一都按真库一样拦 */
-function memoryStore(): DelegationStorePort & { rows: DelegationRow[]; events: DelegationEventRow[] } {
+interface FakeLease {
+    id: string;
+    workId: string;
+    sessionId: string;
+    status: DelegationLeaseStatus;
+    fencingToken: number;
+}
+
+type MemoryStore = DelegationStorePort & {
+    rows: DelegationRow[];
+    events: DelegationEventRow[];
+    leases: Map<string, FakeLease>;
+    /** 为某 Work 开一张假租约（同一 Work token 递增 = 执行尝试号）；返回租约 */
+    nextLeaseFor(workId: string, sessionId: string, status?: DelegationLeaseStatus): FakeLease;
+    setLeaseStatus(leaseId: string, status: DelegationLeaseStatus): void;
+};
+
+/** 内存版持久化端口：唯一键 (leaseId, requestId) 与 eventId 唯一都按真库一样拦；
+ *  父 Work / 子 session / 租约状态从假租约表投影（= DB 里的 JOIN）。 */
+function memoryStore(): MemoryStore {
     const rows: DelegationRow[] = [];
     const events: DelegationEventRow[] = [];
+    const leases = new Map<string, FakeLease>();
     let eventSeq = 0;
+    let leaseSeq = 0;
+    const tokens = new Map<string, number>();
     const findRow = (id: string) => rows.find((row) => row.id === id);
+    const makeRow = (input: DelegationInsertInput, lease: FakeLease, at: number): DelegationRow => {
+        const base = {
+            id: input.id,
+            leaseId: input.leaseId,
+            parentWorkItemId: input.parentWorkItemId ?? null,
+            requestId: input.requestId,
+            revision: 1,
+            attempt: input.attempt ?? lease.fencingToken,
+            reviewState: 'not_requested' as DelegationReviewState,
+            createdAt: at,
+            updatedAt: at,
+        };
+        const row = base as DelegationRow & typeof base;
+        Object.defineProperties(row, {
+            parentTaskId: { enumerable: true, get: () => leases.get(row.leaseId)?.workId ?? '' },
+            childTaskId: { enumerable: true, get: () => leases.get(row.leaseId)?.sessionId ?? null },
+            leaseStatus: { enumerable: true, get: () => leases.get(row.leaseId)?.status ?? null },
+        });
+        return row;
+    };
     return {
         rows,
         events,
-        insertDelegation(input: DelegationInsertInput) {
-            const existing = rows.find(
-                (row) => row.parentTaskId === input.parentTaskId && row.requestId === input.requestId,
-            );
-            if (existing !== undefined) return { row: existing, created: false };
-            const at = input.createdAt ?? Date.now();
-            const row: DelegationRow = {
-                id: input.id,
-                parentTaskId: input.parentTaskId,
-                parentBatchId: input.parentBatchId ?? null,
-                parentWorkItemId: input.parentWorkItemId ?? null,
-                childTaskId: input.childTaskId ?? null,
-                childBatchId: input.childBatchId ?? null,
-                requestId: input.requestId,
-                revision: 1,
-                attempt: input.attempt ?? 1,
-                status: 'creating',
-                summary: null,
-                createdAt: at,
-                updatedAt: at,
+        leases,
+        nextLeaseFor(workId, sessionId, status = 'active') {
+            leaseSeq += 1;
+            const token = (tokens.get(workId) ?? 0) + 1;
+            tokens.set(workId, token);
+            const lease: FakeLease = {
+                id: `lease-${String(leaseSeq)}`,
+                workId,
+                sessionId,
+                status,
+                fencingToken: token,
             };
+            leases.set(lease.id, lease);
+            return lease;
+        },
+        setLeaseStatus(leaseId, status) {
+            const lease = leases.get(leaseId);
+            if (lease !== undefined) lease.status = status;
+        },
+        insertDelegation(input: DelegationInsertInput) {
+            const lease = leases.get(input.leaseId);
+            if (lease === undefined) throw new Error(`委派挂的租约不存在：${input.leaseId}`);
+            const existing = rows.find((row) => row.leaseId === input.leaseId && row.requestId === input.requestId);
+            if (existing !== undefined) return { row: existing, created: false };
+            const row = makeRow(input, lease, input.createdAt ?? Date.now());
             rows.push(row);
             return { row, created: true };
         },
         delegationOf: (id) => findRow(id),
         delegationByRequest: (parentTaskId, requestId) =>
-            rows.find((row) => row.parentTaskId === parentTaskId && row.requestId === requestId),
+            [...rows].reverse().find((row) => row.parentTaskId === parentTaskId && row.requestId === requestId),
         listDelegations(filter?: DelegationListFilter) {
             return rows
                 .filter((row) => {
                     if (filter?.parentTaskId !== undefined && row.parentTaskId !== filter.parentTaskId) return false;
                     if (filter?.childTaskId !== undefined && row.childTaskId !== filter.childTaskId) return false;
-                    if (filter?.status !== undefined && row.status !== filter.status) return false;
+                    if (filter?.leaseId !== undefined && row.leaseId !== filter.leaseId) return false;
+                    if (filter?.reviewState !== undefined && row.reviewState !== filter.reviewState) return false;
                     return true;
                 })
                 .sort((a, b) => a.createdAt - b.createdAt);
-        },
-        updateDelegation(id: string, patch: DelegationPatchInput, expectedRevision?: number) {
-            const row = findRow(id);
-            if (row === undefined) return undefined;
-            if (expectedRevision !== undefined && row.revision !== expectedRevision) return undefined;
-            row.childTaskId = patch.childTaskId === undefined ? row.childTaskId : patch.childTaskId;
-            row.childBatchId = patch.childBatchId === undefined ? row.childBatchId : patch.childBatchId;
-            row.status = patch.status ?? row.status;
-            row.summary = patch.summary === undefined ? row.summary : patch.summary;
-            row.attempt += patch.attemptDelta ?? 0;
-            row.revision += 1;
-            row.updatedAt = patch.updatedAt ?? Date.now();
-            return row;
         },
         appendDelegationEvent(input: DelegationEventInput) {
             const existing = events.find((event) => event.eventId === input.eventId);
@@ -97,6 +134,15 @@ function memoryStore(): DelegationStorePort & { rows: DelegationRow[]; events: D
                 data: input.data ?? null,
             };
             events.push(row);
+            // 评审态与事件同事务（内存里放同一个函数里 = 同一步）
+            if (input.reviewState !== undefined) {
+                const target = findRow(input.delegationId);
+                if (target !== undefined) {
+                    target.reviewState = input.reviewState;
+                    target.revision += 1;
+                    target.updatedAt = input.at;
+                }
+            }
             return { row, created: true };
         },
         listDelegationEvents(filter) {
@@ -116,15 +162,13 @@ interface Spawned {
     meta?: Readonly<Record<string, unknown>>;
 }
 
-function makeAdapter(store: DelegationStorePort): {
+function makeAdapter(store: MemoryStore): {
     adapter: SubagentAdapter;
     spawned: Spawned[];
     delivered: SubagentMessage[];
-    armed: Array<{ delegationId: string }>;
 } {
     const spawned: Spawned[] = [];
     const delivered: SubagentMessage[] = [];
-    const armed: Array<{ delegationId: string }> = [];
     let seq = 0;
     const adapter: SubagentAdapter = {
         spawn: async ({ parent, request }) => {
@@ -132,21 +176,19 @@ function makeAdapter(store: DelegationStorePort): {
             const id = `child-${String(seq)}`;
             const meta = request.meta ?? {};
             const delegationId = String(meta['delegationId'] ?? '');
+            const requestId = String(meta['requestId'] ?? '');
+            const parentWorkItemId = typeof meta['parentWorkItemId'] === 'string' ? meta['parentWorkItemId'] : null;
             spawned.push({ childId: id, parentId: parent.id, meta });
-            armed.push({ delegationId });
-            // 模拟组合根适配器回写 work_delegations（childTaskId / active；只有 withBatch 才建子批）
-            await store.updateDelegation(delegationId, {
-                childTaskId: id,
-                childBatchId: meta['withBatch'] === true ? `batch-${String(seq)}` : null,
-                status: 'active',
-            });
+            // 模拟组合根适配器：先 acquire 租约（Work 级），再把委派行挂到租约上
+            const lease = store.nextLeaseFor(parent.id, id);
+            store.insertDelegation({ id: delegationId, leaseId: lease.id, requestId, parentWorkItemId });
             return { id };
         },
         deliver: async ({ message }) => {
             delivered.push(message);
         },
     };
-    return { adapter, spawned, delivered, armed };
+    return { adapter, spawned, delivered };
 }
 
 function setup() {
@@ -204,17 +246,13 @@ describe('委派 delegate（幂等 + 绑定）', () => {
         const { service, store, recorder } = setup();
         const first = await service.delegate({
             parentTaskId: 'task:p',
-            parentBatchId: 'b1',
             parentWorkItemId: 'u1',
             requestId: 'req-1',
             title: '子任务',
             prompt: '做一件事',
-            workItems: ['a'],
         });
         expect(first.created).toBe(true);
         expect(first.childTaskId).toBe('child-1');
-        // 轻量委派（缺省）：不建子批，child_batch_id 留空
-        expect(first.childBatchId).toBeNull();
         expect(recorder.spawned).toHaveLength(1);
 
         const second = await service.delegate({
@@ -222,14 +260,16 @@ describe('委派 delegate（幂等 + 绑定）', () => {
             requestId: 'req-1',
             title: '子任务（重复调用）',
             prompt: '再做一次',
-            workItems: ['a'],
         });
         expect(second.created).toBe(false);
         expect(second.childTaskId).toBe('child-1');
         expect(store.rows).toHaveLength(1);
         expect(recorder.spawned).toHaveLength(1);
         expect(store.rows[0]?.parentWorkItemId).toBe('u1');
-        expect(store.rows[0]?.status).toBe('active');
+        // 评审态（不是 lease 执行态）：刚派活还没发起评审
+        expect(store.rows[0]?.reviewState).toBe('not_requested');
+        expect(store.rows[0]?.parentTaskId).toBe('task:p');
+        expect(store.rows[0]?.leaseStatus).toBe('active');
     });
 
     it('轻量委派（唯一途径，2026-12-25）：不建子批、meta 不再带 workItems / withBatch（子任务默认无批无流）', async () => {
@@ -242,7 +282,6 @@ describe('委派 delegate（幂等 + 绑定）', () => {
         });
         expect(result.created).toBe(true);
         expect(result.childTaskId).toBe('child-1');
-        expect(result.childBatchId).toBeNull();
         const meta = recorder.spawned[0]?.meta as Record<string, unknown>;
         expect(meta['title']).toBe('轻量子任务');
         expect(meta).not.toHaveProperty('workItems');
@@ -256,8 +295,12 @@ describe('委派 delegate（幂等 + 绑定）', () => {
             ['task:root', 'task:mid'],
             ['task:mid', 'task:p'],
         ] as const) {
-            const inserted = store.insertDelegation({ id: `seed-${childTaskId}`, parentTaskId, requestId: `seed-${childTaskId}` });
-            store.updateDelegation(inserted.row.id, { childTaskId, status: 'active' });
+            const lease = store.nextLeaseFor(parentTaskId, childTaskId);
+            store.insertDelegation({
+                id: `seed-${childTaskId}`,
+                leaseId: lease.id,
+                requestId: `seed-${childTaskId}`,
+            });
         }
         const snapshot = createDelegationSnapshot();
         const recorder = makeAdapter(store);
@@ -276,11 +319,11 @@ describe('委派 delegate（幂等 + 绑定）', () => {
                 requestId: 'req-deep',
                 title: '子任务',
                 prompt: 'go',
-                workItems: ['a'],
             }),
         ).rejects.toThrow(/树深超过上限/);
         expect(recorder.spawned).toHaveLength(0);
-        expect(store.rows.find((row) => row.requestId === 'req-deep')?.status).toBe('failed');
+        // 没 acquire 到租约就没有委派行（delegation 挂在 lease 上，不再有 creating/failed 执行态）
+        expect(store.rows.find((row) => row.requestId === 'req-deep')).toBeUndefined();
     });
 
     it('父任务已关闭 → allowStart 拒绝', async () => {
@@ -308,22 +351,20 @@ describe('上下文贡献 / 目标解析 / 策略 allowSend', () => {
         const { service, context } = setup();
         await service.delegate({
             parentTaskId: 'task:p',
-            parentBatchId: 'b1',
             parentWorkItemId: 'u1',
             requestId: 'req-1',
             title: '子任务',
             prompt: 'go',
-            workItems: ['a'],
         });
         const childExt = context.taskExtensions('child-1');
         expect(childExt?.['parent']).toBe('task:p');
-        expect(childExt?.['parentBatch']).toBe('b1');
         expect(childExt?.['parentWorkItem']).toBe('u1');
         expect(childExt?.['attempt']).toBe(1);
+        expect(childExt?.['reviewState']).toBe('not_requested');
 
         const parentExt = context.taskExtensions('task:p');
         expect(parentExt?.['children']).toEqual([
-            { taskId: 'child-1', batchId: null, workItemId: 'u1', status: 'active', attempt: 1 },
+            { taskId: 'child-1', workItemId: 'u1', reviewState: 'not_requested', attempt: 1 },
         ]);
         expect(context.taskExtensions('unrelated')).toBeUndefined();
     });
@@ -335,7 +376,6 @@ describe('上下文贡献 / 目标解析 / 策略 allowSend', () => {
             requestId: 'req-1',
             title: '子 1',
             prompt: 'go',
-            workItems: ['a'],
         });
         expect(context.resolveTargetOf('child-1', 'parent')).toBe('task:p');
         expect(context.resolveTargetOf('task:p', 'child')).toBe('child-1');
@@ -345,7 +385,6 @@ describe('上下文贡献 / 目标解析 / 策略 allowSend', () => {
             requestId: 'req-2',
             title: '子 2',
             prompt: 'go',
-            workItems: ['b'],
         });
         expect(context.resolveTargetOf('task:p', 'child')).toBeUndefined();
     });
@@ -357,23 +396,37 @@ describe('上下文贡献 / 目标解析 / 策略 allowSend', () => {
             requestId: 'req-1',
             title: '子 1',
             prompt: 'go',
-            workItems: ['a'],
         });
         const policy = createDelegationPolicy({ store });
         const record = (id: string) => subagent.get(id)!;
         // child → parent 放行
         expect(
-            (await policy.allowSend?.({ fromId: 'child-1', to: 'task:p', text: 'hi' }, { from: record('child-1'), to: record('task:p') }))?.allow,
+            (
+                await policy.allowSend?.(
+                    { fromId: 'child-1', to: 'task:p', text: 'hi' },
+                    { from: record('child-1'), to: record('task:p') },
+                )
+            )?.allow,
         ).toBe(true);
         // 父 → 子 放行
         expect(
-            (await policy.allowSend?.({ fromId: 'task:p', to: 'child-1', text: 'hi' }, { from: record('task:p'), to: record('child-1') }))?.allow,
+            (
+                await policy.allowSend?.(
+                    { fromId: 'task:p', to: 'child-1', text: 'hi' },
+                    { from: record('task:p'), to: record('child-1') },
+                )
+            )?.allow,
         ).toBe(true);
         // 另一个无关根 → 拒绝
         subagent.registerRoot({ id: 'task:other', name: '别的树' });
         const unrelated = subagent.get('task:other')!;
         expect(
-            (await policy.allowSend?.({ fromId: 'child-1', to: 'task:other', text: 'hi' }, { from: record('child-1'), to: unrelated }))?.allow,
+            (
+                await policy.allowSend?.(
+                    { fromId: 'child-1', to: 'task:other', text: 'hi' },
+                    { from: record('child-1'), to: unrelated },
+                )
+            )?.allow,
         ).toBe(false);
     });
 });
@@ -386,9 +439,11 @@ describe('最小可审回执（settled → inbox）', () => {
             requestId: 'req-1',
             title: '子任务',
             prompt: 'go',
-            workItems: ['a'],
         });
-        await subagent.settle({ id: delegated.childTaskId as string, outcome: { status: 'completed', summary: '做完了' } });
+        await subagent.settle({
+            id: delegated.childTaskId as string,
+            outcome: { status: 'completed', summary: '做完了' },
+        });
         const events = await service.inbox({ parentTaskId: 'task:p' });
         expect(events).toHaveLength(1);
         expect(events[0]).toMatchObject({
@@ -399,8 +454,9 @@ describe('最小可审回执（settled → inbox）', () => {
         expect(notified).toHaveLength(1);
         expect(notified[0]).toContain('不会自动改父WorkItem状态');
         const row = store.rows[0];
-        expect(row?.status).toBe('settled');
-        expect(row?.summary).toBe('做完了');
+        // 结算回执不改评审态（settled 是租约 / 执行事实；review_state 保持 not_requested）
+        expect(row?.reviewState).toBe('not_requested');
+        expect(events[0]?.data?.['summary']).toBe('做完了');
         // 重复 settle（幂等）
         await subagent.settle({ id: delegated.childTaskId as string, outcome: { status: 'completed' } });
         expect(await service.inbox({ parentTaskId: 'task:p' })).toHaveLength(1);
@@ -414,7 +470,6 @@ describe('最小可审回执（settled → inbox）', () => {
             requestId: 'req-1',
             title: '子任务',
             prompt: 'go',
-            workItems: ['a'],
         });
         const childId = delegated.childTaskId as string;
         const recorded = await service.recordReviewRequest({
@@ -440,7 +495,6 @@ describe('最小可审回执（settled → inbox）', () => {
             requestId: 'req-1',
             title: '子任务',
             prompt: 'go',
-            workItems: ['a'],
         });
         const childId = delegated.childTaskId as string;
         await subagent.send({
@@ -467,7 +521,6 @@ describe('最小可审回执（settled → inbox）', () => {
             requestId: 'req-1',
             title: '子任务',
             prompt: 'go',
-            workItems: ['a'],
         });
         const empty = await service.waitInbox({ parentTaskId: 'task:p', timeoutMs: 60 });
         expect(empty.timedOut).toBe(true);
@@ -485,15 +538,9 @@ describe('最小可审回执（settled → inbox）', () => {
 describe('启动重放（D2/D5 adopt）', () => {
     it('replayOpen：未收口委派的子记录装回 subagent（adopt），返回需要重设 loop 模式的行', async () => {
         const store = memoryStore();
-        // 预置一条 active 委派记录（模拟重启前落库）
-        const inserted = store.insertDelegation({
-            id: 'dlg-1',
-            parentTaskId: 'task:p',
-            requestId: 'req-1',
-            childTaskId: 'child-1',
-            childBatchId: 'batch-1',
-        });
-        store.updateDelegation(inserted.row.id, { status: 'active' });
+        // 预置一条未收口委派（租约仍 active，模拟重启前落库）
+        const lease = store.nextLeaseFor('task:p', 'child-1', 'active');
+        store.insertDelegation({ id: 'dlg-1', leaseId: lease.id, requestId: 'req-1' });
 
         const snapshot = createDelegationSnapshot();
         const subagent = createSubagentService({ adapter: makeAdapter(store).adapter, maxDepth: 2 });
@@ -524,12 +571,10 @@ describe('P0-4 可审回执闭环（回执完整 / 父复核 / 授权合入防�
     const start = async (service: ReturnType<typeof createDelegationService>) => {
         const delegated = await service.delegate({
             parentTaskId: 'task:p',
-            parentBatchId: 'b1',
             parentWorkItemId: 'u1',
             requestId: 'req-1',
             title: '子任务',
             prompt: 'go',
-            workItems: ['a'],
         });
         return { delegation: delegated.delegation, childId: delegated.childTaskId as string };
     };
@@ -579,7 +624,10 @@ describe('P0-4 可审回执闭环（回执完整 / 父复核 / 授权合入防�
         expect(blocked.event).toMatchObject({ kind: 'blocked', attempt: 1, artifactVersion: null });
         expect(store.events).toHaveLength(2);
         // 子不能自报 settled / failed / stopped（生命周期派生，不许伪造）
-        await expectCode(service.report({ childTaskId: childId, kind: 'settled' as never }), 'delegation/bad-receipt-kind');
+        await expectCode(
+            service.report({ childTaskId: childId, kind: 'settled' as never }),
+            'delegation/bad-receipt-kind',
+        );
         // 不是委派子任务 → 明确报错
         await expectCode(
             service.report({ childTaskId: 'task:not-delegated', kind: 'review-request' }),
@@ -593,19 +641,19 @@ describe('P0-4 可审回执闭环（回执完整 / 父复核 / 授权合入防�
         const delegationId = delegation.id;
 
         // 还没请审回执：不能授权合入；还没回执：不能回收
-        await expectCode(service.authorizeMerge({ delegationId, actorTaskId: 'task:p' }), 'delegation/no-review-request');
+        await expectCode(
+            service.authorizeMerge({ delegationId, actorTaskId: 'task:p' }),
+            'delegation/no-review-request',
+        );
         await expectCode(service.reclaim({ delegationId, actorTaskId: 'task:p' }), 'delegation/no-receipt');
         // 非父任务不能复核 / 下指令
         await expectCode(service.approve({ delegationId, actorTaskId: 'task:other' }), 'delegation/not-parent');
-        await expectCode(
-            service.authorizeMerge({ delegationId, actorTaskId: 'task:other' }),
-            'delegation/not-parent',
-        );
+        await expectCode(service.authorizeMerge({ delegationId, actorTaskId: 'task:other' }), 'delegation/not-parent');
 
         // 子交 v1 后结算 → 父打回（带原因）→ 委派回到 active（子回到工作）+ 通知子
         const v1 = await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 1 });
         await subagent.settle({ id: childId, outcome: { status: 'completed', summary: 'v1 好了' } });
-        expect(store.rows[0]?.status).toBe('settled');
+        expect(store.rows[0]?.reviewState).toBe('pending');
         const rejected = await service.reject({ delegationId, actorTaskId: 'task:p', reason: '补测试' });
         expect(rejected.created).toBe(true);
         expect(rejected.event).toMatchObject({
@@ -615,7 +663,7 @@ describe('P0-4 可审回执闭环（回执完整 / 父复核 / 授权合入防�
             attempt: 1,
             data: { reason: '补测试', artifactVersion: 1 },
         });
-        expect(rejected.delegation.status).toBe('active');
+        expect(rejected.delegation.reviewState).toBe('rejected');
         expect(notifiedChild).toHaveLength(1);
         expect(notifiedChild[0]).toContain('补测试');
         // 同一原因重复打回 → 幂等（不重复通知子）
@@ -623,7 +671,10 @@ describe('P0-4 可审回执闭环（回执完整 / 父复核 / 授权合入防�
         expect(rejectedAgain.created).toBe(false);
         expect(notifiedChild).toHaveLength(1);
         // 打回必须写原因
-        await expectCode(service.reject({ delegationId, actorTaskId: 'task:p', reason: '  ' }), 'delegation/reason-required');
+        await expectCode(
+            service.reject({ delegationId, actorTaskId: 'task:p', reason: '  ' }),
+            'delegation/reason-required',
+        );
 
         // 子重做后交 v2：旧版本（v1）的授权被新提交取代 → stale
         const v2 = await service.report({
@@ -697,7 +748,7 @@ describe('P0-4 可审回执闭环（回执完整 / 父复核 / 授权合入防�
             attempt: 1,
             data: { artifactVersion: 2, note: '核对主线' },
         });
-        expect(reclaimed.delegation.status).toBe('settled');
+        expect(reclaimed.delegation.reviewState).toBe('merged');
         expect(notifiedChild).toHaveLength(3);
         expect(notifiedChild[2]).toContain('回收');
         const reclaimedAgain = await service.reclaim({ delegationId, actorTaskId: 'task:p' });
@@ -730,7 +781,7 @@ describe('P0-4 可审回执闭环（回执完整 / 父复核 / 授权合入防�
         const { delegation, childId } = await start(service);
         await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 1 });
         await subagent.settle({ id: childId, outcome: { status: 'completed', summary: 'v1' } });
-        expect(store.rows[0]?.status).toBe('settled');
+        expect(store.rows[0]?.reviewState).toBe('pending');
         expect(store.rows[0]?.revision).toBeGreaterThan(1);
         let events = await service.events(delegation.id);
         const settled1 = events.filter((event) => event.kind === 'settled');
@@ -741,7 +792,7 @@ describe('P0-4 可审回执闭环（回执完整 / 父复核 / 授权合入防�
         await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 2 });
         // 下层 subagent 记录已是终态 → 直接落委派侧结算回执（不再重复触发下层事件）
         const again = await service.settle({ childTaskId: childId, outcome: { status: 'completed', summary: 'v2' } });
-        expect(again?.status).toBe('settled');
+        expect(again?.reviewState).toBe('pending');
         events = await service.events(delegation.id);
         const settled = events.filter((event) => event.kind === 'settled');
         expect(settled).toHaveLength(2);
@@ -754,8 +805,8 @@ describe('P0-4 可审回执闭环（回执完整 / 父复核 / 授权合入防�
     });
 });
 
-describe('重放一致性机检（events 唯一真源 → 行上 status/summary 是投影缓存）', () => {
-    it('复核闭环全链路：每一步事件重放结果 == 行上 status/summary（无漂移）', async () => {
+describe('评审态投影与重放一致性机检（events 是审计历史 → review_state 是当前投影）', () => {
+    it('复查闭环全链路：每一步事件重放结果 == 行上 review_state（无漂移）', async () => {
         const { service, store } = setup();
         const delegated = await service.delegate({
             parentTaskId: 'task:p',
@@ -771,15 +822,21 @@ describe('重放一致性机检（events 唯一真源 → 行上 status/summary 
                 expect(replayDrift(row, events)).toBeNull();
             }
         };
-        // delegate 后（active，无事件）→ 跳过推导；不会误报
+        // delegate 后（无事件）→ 跳过推导；不会误报
         await expectConsistent();
+        expect(store.rows[0]?.reviewState).toBe('not_requested');
         await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 1 });
+        expect(store.rows[0]?.reviewState).toBe('pending');
         await expectConsistent();
         await service.reject({ delegationId: id, actorTaskId: 'task:p', reason: '再改' });
+        expect(store.rows[0]?.reviewState).toBe('rejected');
         await expectConsistent();
         await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 2 });
+        expect(store.rows[0]?.reviewState).toBe('pending');
         await service.approve({ delegationId: id, actorTaskId: 'task:p', artifactVersion: 2 });
+        expect(store.rows[0]?.reviewState).toBe('approved');
         const authorized = await service.authorizeMerge({ delegationId: id, actorTaskId: 'task:p' });
+        expect(store.rows[0]?.reviewState).toBe('approved');
         await expectConsistent();
         await service.report({
             childTaskId: childId,
@@ -787,14 +844,15 @@ describe('重放一致性机检（events 唯一真源 → 行上 status/summary 
             artifactVersion: 2,
             replyTo: authorized.event.eventId,
         });
-        // 回收 → 行上 settled；重放也必须得 settled
+        expect(store.rows[0]?.reviewState).toBe('merged');
+        // 回收 → merged 终态保留；重放也必须得 merged
         await service.reclaim({ delegationId: id, actorTaskId: 'task:p' });
-        expect(store.rows[0]?.status).toBe('settled');
+        expect(store.rows[0]?.reviewState).toBe('merged');
         await expectConsistent();
     });
 
-    it('结算 → 打回 → 再结算：summary 跟着最后一条结算回执；人为制造漂移能被 replayDrift 抓到', async () => {
-        const { service, subagent, store } = setup();
+    it('回收（无结论）→ abandoned；事件重放与行上一致；人为制造漂移能被 replayDrift 抓到', async () => {
+        const { service, store } = setup();
         const delegated = await service.delegate({
             parentTaskId: 'task:p',
             requestId: 'replay-2',
@@ -804,31 +862,178 @@ describe('重放一致性机检（events 唯一真源 → 行上 status/summary 
         const id = delegated.delegation.id;
         const childId = delegated.childTaskId as string;
         await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 1 });
-        await subagent.settle({ id: childId, outcome: { status: 'completed', summary: 'v1 完成' } });
+        await service.reclaim({ delegationId: id, actorTaskId: 'task:p' });
         let events = await service.events(id);
-        expect(replayDrift(store.rows[0] as DelegationRow, events)).toBeNull();
-        expect(replayDelegationStatus(store.rows[0] as DelegationRow, events)).toMatchObject({
-            status: 'settled',
-            summary: 'v1 完成',
+        expect(store.rows[0]?.reviewState).toBe('abandoned');
+        expect(replayDelegationState(store.rows[0] as DelegationRow, events)).toMatchObject({
+            reviewState: 'abandoned',
             derived: true,
         });
-        await service.reject({ delegationId: id, actorTaskId: 'task:p', reason: '再审' });
-        events = await service.events(id);
-        expect(replayDelegationStatus(store.rows[0] as DelegationRow, events).status).toBe('active');
         expect(replayDrift(store.rows[0] as DelegationRow, events)).toBeNull();
+        // 回收后迟到事件：只落审计，不改评审态（封口）
         await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 2 });
-        await service.settle({ childTaskId: childId, outcome: { status: 'completed', summary: 'v2 完成' } });
         events = await service.events(id);
-        expect(replayDelegationStatus(store.rows[0] as DelegationRow, events)).toMatchObject({
-            status: 'settled',
-            summary: 'v2 完成',
-        });
+        expect(store.rows[0]?.reviewState).toBe('abandoned');
         expect(replayDrift(store.rows[0] as DelegationRow, events)).toBeNull();
-        // 人为把行上缓存拨错 → 机检必须报飘（证明它不是空转）
-        (store.rows[0] as DelegationRow).status = 'active';
+        // 人为把行上评审态拨错 → 机检必须报飘（证明它不是空转）
+        (store.rows[0] as DelegationRow).reviewState = 'pending';
         const drift = replayDrift(store.rows[0] as DelegationRow, events);
         expect(drift).not.toBeNull();
-        expect(drift?.status).toContain('replay=settled');
+        expect(drift?.reviewState).toContain('replay=abandoned');
+    });
+
+    it('reviewStateTransition / projectReviewState：值域过渡与封口规则', () => {
+        expect(reviewStateTransition({ current: 'not_requested', kind: 'review-request' })).toBe('pending');
+        expect(reviewStateTransition({ current: 'pending', kind: 'review-approved' })).toBe('approved');
+        expect(reviewStateTransition({ current: 'approved', kind: 'reject' })).toBe('rejected');
+        expect(reviewStateTransition({ current: 'rejected', kind: 'review-request' })).toBe('pending');
+        expect(reviewStateTransition({ current: 'approved', kind: 'merged' })).toBe('merged');
+        // merged / abandoned 终态：迟到事件不改
+        expect(reviewStateTransition({ current: 'merged', kind: 'review-request' })).toBe('merged');
+        expect(reviewStateTransition({ current: 'abandoned', kind: 'review-request' })).toBe('abandoned');
+        // reclaimed：无结论 → abandoned；已有结论保留
+        expect(reviewStateTransition({ current: 'pending', kind: 'reclaimed' })).toBe('abandoned');
+        expect(reviewStateTransition({ current: 'not_requested', kind: 'reclaimed' })).toBe('abandoned');
+        expect(reviewStateTransition({ current: 'approved', kind: 'reclaimed' })).toBe('approved');
+        // sealed = 已回收封口：之后事件不改
+        expect(reviewStateTransition({ current: 'approved', kind: 'review-request', sealed: true })).toBe('approved');
+        // settled / blocked / merge-authorized 不改评审态
+        for (const kind of ['settled', 'failed', 'stopped', 'blocked', 'merge-authorized']) {
+            expect(reviewStateTransition({ current: 'not_requested', kind })).toBe('not_requested');
+        }
+        // 事件序列投影（未封口 + rejected 后再请审 → pending）
+        const ev = (seq: number, kind: string, attempt = 1): DelegationEventRow => ({
+            seq,
+            eventId: `e${String(seq)}`,
+            delegationId: 'd',
+            parentTaskId: 'task:p',
+            kind,
+            replyTo: null,
+            artifactVersion: null,
+            attempt,
+            at: seq,
+            data: null,
+        });
+        expect(projectReviewState([ev(1, 'review-request'), ev(2, 'reject'), ev(3, 'review-request')], 1)).toBe(
+            'pending',
+        );
+        expect(
+            projectReviewState(
+                [ev(1, 'review-request'), ev(2, 'review-approved'), ev(3, 'reclaimed'), ev(4, 'review-request')],
+                1,
+            ),
+        ).toBe('approved');
+        expect(projectReviewState([ev(1, 'reclaimed')], 1)).toBe('abandoned');
+    });
+});
+
+describe('lease 1:N delegation · 幂等键 (lease_id, requestId) · 租约过期后的迟到评审边界', () => {
+    it('同一张租约可以挂多条委派（不同 requestId）；同 (lease, requestId) 幂等', () => {
+        const store = memoryStore();
+        const lease = store.nextLeaseFor('task:p', 'child-1', 'active');
+        const first = store.insertDelegation({
+            id: 'd1',
+            leaseId: lease.id,
+            requestId: 'req-a',
+            parentWorkItemId: 'u1',
+        });
+        const second = store.insertDelegation({
+            id: 'd2',
+            leaseId: lease.id,
+            requestId: 'req-b',
+            parentWorkItemId: 'u2',
+        });
+        expect(first.created).toBe(true);
+        expect(second.created).toBe(true);
+        expect(second.row.id).not.toBe(first.row.id);
+        expect(store.rows).toHaveLength(2);
+        // 两条都投影出同一父 Work / 同一子 session（来自 lease，不落重复列）
+        expect(store.rows.map((row) => row.parentTaskId)).toEqual(['task:p', 'task:p']);
+        expect(store.rows.map((row) => row.childTaskId)).toEqual(['child-1', 'child-1']);
+        expect(store.rows.map((row) => row.leaseId)).toEqual([lease.id, lease.id]);
+        // 幂等键 = (lease_id, requestId)
+        const again = store.insertDelegation({ id: 'd3', leaseId: lease.id, requestId: 'req-a' });
+        expect(again.created).toBe(false);
+        expect(again.row.id).toBe('d1');
+        expect(store.rows).toHaveLength(2);
+        // 换一张租约（同一 requestId）→ 新执行尝试（attempt = token = 2）
+        const lease2 = store.nextLeaseFor('task:p', 'child-2', 'active');
+        const retry = store.insertDelegation({ id: 'd4', leaseId: lease2.id, requestId: 'req-a' });
+        expect(retry.created).toBe(true);
+        expect(retry.row.attempt).toBe(2);
+        expect(retry.row.childTaskId).toBe('child-2');
+    });
+
+    it('租约过期后仍可做迟到评审（approve / reject / report 都不因 lease 终态被拒）', async () => {
+        const { service, store } = setup();
+        const delegated = await service.delegate({
+            parentTaskId: 'task:p',
+            requestId: 'late-1',
+            title: '子任务',
+            prompt: 'go',
+        });
+        const id = delegated.delegation.id;
+        const childId = delegated.childTaskId as string;
+        const leaseId = delegated.delegation.leaseId;
+        await service.report({ childTaskId: childId, kind: 'review-request', artifactVersion: 1 });
+        // 租约过期（执行锁没了）—— 已有交付的评审仍要能做
+        store.setLeaseStatus(leaseId, 'expired');
+        expect(service.of(id)?.leaseStatus).toBe('expired');
+        const approved = await service.approve({ delegationId: id, actorTaskId: 'task:p', artifactVersion: 1 });
+        expect(approved.created).toBe(true);
+        expect(store.rows[0]?.reviewState).toBe('approved');
+        // 子侧回报也不因租约终态被拒（按 child session 经 lease 关联找到委派）
+        const report = await service.report({
+            childTaskId: childId,
+            kind: 'blocked',
+            data: { reason: '等接口' },
+        });
+        expect(report.created).toBe(true);
+        expect(store.rows[0]?.reviewState).toBe('approved');
+        // 租约 revoked 之后父仍可 reclaim（回收走 requireParent，不查 lease 状态）
+        store.setLeaseStatus(leaseId, 'revoked');
+        const reclaimed = await service.reclaim({ delegationId: id, actorTaskId: 'task:p' });
+        expect(reclaimed.created).toBe(true);
+        // 已有 approved → 回收保留 approved（不粉饰成 abandoned）
+        expect(store.rows[0]?.reviewState).toBe('approved');
+    });
+
+    it('失败尝试（租约 expired/revoked 且评审没发起）可用同一 requestId 重派（新租约 + 新委派行）', async () => {
+        const { service, store, recorder } = setup();
+        const first = await service.delegate({
+            parentTaskId: 'task:p',
+            requestId: 'retry-1',
+            title: '子任务',
+            prompt: 'go',
+        });
+        expect(first.created).toBe(true);
+        store.setLeaseStatus(first.delegation.leaseId, 'expired');
+        const retried = await service.delegate({
+            parentTaskId: 'task:p',
+            requestId: 'retry-1',
+            title: '子任务重派',
+            prompt: 'go',
+        });
+        expect(retried.created).toBe(true);
+        expect(retried.delegation.id).not.toBe(first.delegation.id);
+        expect(retried.delegation.attempt).toBe(2);
+        expect(recorder.spawned).toHaveLength(2);
+        // 已评审过的委派（reviewState 非 not_requested）不再重派：幂等返回旧行
+        await service.report({
+            childTaskId: retried.delegation.childTaskId as string,
+            kind: 'review-request',
+            artifactVersion: 1,
+        });
+        store.setLeaseStatus(retried.delegation.leaseId, 'expired');
+        const again = await service.delegate({
+            parentTaskId: 'task:p',
+            requestId: 'retry-1',
+            title: '再派',
+            prompt: 'go',
+        });
+        expect(again.created).toBe(false);
+        expect(again.delegation.id).toBe(retried.delegation.id);
+        expect(recorder.spawned).toHaveLength(2);
     });
 });
 
@@ -961,12 +1166,22 @@ describe('委派收口：收口钩子（worker 租约 release / revoke）', () =
 
     it('子结算（settled / failed / stopped）→ onConcluded 带状态', async () => {
         const { service, subagent, concluded } = setup();
-        const d = await service.delegate({ parentTaskId: 'task:p', requestId: 'req-hook2', title: '子2', prompt: '做' });
+        const d = await service.delegate({
+            parentTaskId: 'task:p',
+            requestId: 'req-hook2',
+            title: '子2',
+            prompt: '做',
+        });
         const childTaskId = d.childTaskId as string;
         await subagent.settle({ id: childTaskId, outcome: { status: 'completed', summary: '做完' } });
         expect(concluded.at(-1)).toEqual({ cause: 'settled', childTaskId });
 
-        const d2 = await service.delegate({ parentTaskId: 'task:p', requestId: 'req-hook3', title: '子3', prompt: '做' });
+        const d2 = await service.delegate({
+            parentTaskId: 'task:p',
+            requestId: 'req-hook3',
+            title: '子3',
+            prompt: '做',
+        });
         const child2 = d2.childTaskId as string;
         await service.settle({ childTaskId: child2, outcome: { status: 'failed', summary: '炸了' } });
         expect(concluded.at(-1)).toEqual({ cause: 'failed', childTaskId: child2 });

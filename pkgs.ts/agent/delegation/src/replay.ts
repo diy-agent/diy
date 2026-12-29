@@ -1,73 +1,36 @@
-// replay.ts —— 委派状态的「重放一致性」纯判定：work_delegation_events 是唯一真源，
-// work_delegations.status / summary 是投影缓存（可由事件重放重建）。
+// replay.ts —— 委派评审态的「一致性」纯判定：work_delegation_events 是审计历史，
+// work_delegations.review_state 是当前评审态投影（与该 attempt 已有事件重放出来的状态对齐）。
 //
-// 边界（2026-12-25 与 bot集成&API磨合 对齐）：
-//   · events（append-only）是真源；行上的 status/summary 只是用于快查的缓存 ——
-//     机检保证「事件重放的结果 == 行上缓存」，避免两处漂移；
-//   · **委派 settled / reclaimed 不等于子账本收口**：delegation 不查子任务的批 / WorkItem，
-//     也不改父WorkItem状态（父WorkItem done 由父 bot 自己标、批的验收归人 / 自动挡）。
-import type { DelegationEventRow, DelegationRow, DelegationStatus } from './store.js';
+// 边界（2026-12-29 u1 / C1 薄叠加）：
+//   · `review_state` 是投影，不是纯事件重放的产物 —— 建行时的 not_requested、历史数据修正出的
+//     abandoned（0 事件 + 租约终态 + 无交付）都不可由事件推导 ⇒ 只有「有事件」的行才做机检；
+//   · `merged` / `abandoned` 是终态、`reclaimed` 封口：封口后的迟到事件只落审计不改评审态
+//     （与 reviewStateTransition / projectReviewState 同一份规则）；
+//   · **评审态与 lease 执行状态互抄是禁止的**：租约过期 / 释放 / 回收不影响已有交付的迟到评审。
+import type { DelegationEventRow, DelegationReviewState, DelegationRow } from './store.js';
+import { projectReviewState } from './review.js';
 
 export interface DelegationReplayState {
-    /** 由事件可推导出的 status；null = 没有可推导的状态事件（creating / delegate 失败等） */
-    status: DelegationStatus | null;
-    /** 由事件可推导出的 summary（仅在能推导出状态时非 null 或有意义） */
-    summary: string | null;
-    /** 是否从事件推导出了状态（false = 行情态不属于事件可推导的范畴） */
+    /** 由事件可推导出的评审态（derived=false 时就是行上的当前值） */
+    reviewState: DelegationReviewState;
+    /** 是否有事件可推（false = 0 事件行：不参与机检，避免把 not_requested / 数据修正的 abandoned 判成漂移） */
     derived: boolean;
 }
 
-const SETTLE_KINDS: ReadonlySet<string> = new Set(['settled', 'failed', 'stopped']);
-
-/**
- * 从 events 重放委派当前 attempt 的 status / summary。
- *
- * 规则（按 seq 正序，只取 row.attempt 那一轮的事件）：
- *   · 结算类回执（settled / failed / stopped）→ status = 同名，summary = data.summary；
- *   · reject → status 回 active（summary 不变）；
- *   · reclaimed → 还在 active（或没有更早状态）的记 settled；已是 failed / stopped 的保留原样；
- *   · 其它回执（review-request / blocked / merged / review-approved / merge-authorized）不改 status。
- */
-export function replayDelegationStatus(
+/** 从事件重放当前 attempt 的评审态（没有事件返回行上的值，derived=false） */
+export function replayDelegationState(
     row: DelegationRow,
     events: readonly DelegationEventRow[],
 ): DelegationReplayState {
-    const relevant = events
-        .filter((event) => event.delegationId === row.id && event.attempt === row.attempt)
-        .slice()
-        .sort((a, b) => a.seq - b.seq);
-    let status: DelegationStatus | null = null;
-    let summary: string | null = null;
-    for (const event of relevant) {
-        if (SETTLE_KINDS.has(event.kind)) {
-            status = event.kind as DelegationStatus;
-            const data = event.data;
-            summary = typeof data?.['summary'] === 'string' ? (data['summary'] as string) : null;
-            continue;
-        }
-        if (event.kind === 'reject') {
-            status = 'active';
-            continue;
-        }
-        if (event.kind === 'reclaimed') {
-            if (status === null || status === 'active') status = 'settled';
-        }
-    }
-    return { status, summary, derived: status !== null };
+    const relevant = events.filter((event) => event.delegationId === row.id && event.attempt === row.attempt);
+    if (relevant.length === 0) return { reviewState: row.reviewState, derived: false };
+    return { reviewState: projectReviewState(events, row.attempt), derived: true };
 }
 
-/** 重放一致性机检：事件推导出的状态 == 行上缓存的 status / summary（无法推导时返回 null 表示跳过） */
-export function replayDrift(
-    row: DelegationRow,
-    events: readonly DelegationEventRow[],
-): { status: string; summary: string } | null {
-    const replay = replayDelegationStatus(row, events);
+/** 重放一致性机检：事件推导出的评审态 == 行上缓存的 review_state（无法推导时返回 null 表示跳过） */
+export function replayDrift(row: DelegationRow, events: readonly DelegationEventRow[]): { reviewState: string } | null {
+    const replay = replayDelegationState(row, events);
     if (!replay.derived) return null;
-    const statusOk = replay.status === row.status;
-    const summaryOk = replay.summary === row.summary;
-    if (statusOk && summaryOk) return null;
-    return {
-        status: `replay=${replay.status ?? '∅'} row=${row.status}`,
-        summary: `replay=${replay.summary ?? '∅'} row=${row.summary ?? '∅'}`,
-    };
+    if (replay.reviewState === row.reviewState) return null;
+    return { reviewState: `replay=${replay.reviewState} row=${row.reviewState}` };
 }

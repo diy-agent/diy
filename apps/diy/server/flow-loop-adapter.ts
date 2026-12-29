@@ -41,7 +41,8 @@ export interface FlowLoopWorkItemRow {
 export interface FlowLoopDelegationRow {
     id: string;
     childTaskId: string | null;
-    status: string;
+    leaseStatus: 'active' | 'released' | 'expired' | 'revoked' | null;
+    reviewState: string;
     updatedAt: number;
 }
 
@@ -136,7 +137,8 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
                 delegations: delegations.map((row) => ({
                     id: row.id,
                     childTaskId: row.childTaskId,
-                    status: row.status,
+                    leaseStatus: row.leaseStatus,
+                    reviewState: row.reviewState,
                     updatedAt: row.updatedAt,
                 })),
                 activity,

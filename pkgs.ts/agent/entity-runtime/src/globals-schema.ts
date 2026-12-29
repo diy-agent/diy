@@ -84,7 +84,6 @@ export type FactsCell = z.infer<typeof FactsCellSchema>;
  */
 /** 一条 workitem 在「行动指令」里的样子：只点名 id + WorkItem首行（2026-12-09 起没有 title 字段） */
 
-
 /**
  * 注入 globals 的**契约（单一真源）**：
  *   · `flattenVars()` 派生出引擎静态校验用的扁平 VarSpec[]
@@ -121,17 +120,20 @@ export const AssembleGlobalsSchema = z.object({
             parentWorkItem: z.string().nullable().optional().describe('父WorkItem id（委派子任务才有）'),
             delegationId: z.string().optional().describe('委派记录 id（子侧）'),
             attempt: z.number().optional().describe('第几次执行尝试'),
+            reviewState: z.string().optional().describe('委派评审态（子侧才有）'),
             children: z
                 .array(
                     z.object({
                         taskId: z.string(),
                         workItemId: z.string().nullable(),
-                        status: z.string(),
+                        reviewState: z.string(),
                         attempt: z.number(),
                     }),
                 )
                 .optional()
-                .describe('直接子委派摘要'),
+                .describe(
+                    '直接子委派摘要（评审态 reviewState：not_requested / pending / approved / rejected / merged / abandoned）',
+                ),
             dir: z.string().describe('任务目录'),
         })
         .optional()
@@ -159,9 +161,7 @@ export const AssembleGlobalsSchema = z.object({
     agent_md_chain: z
         .record(z.string(), ChainItemSchema)
         .describe('AGENTS.md 链（键 = 文件路径，逐层；项 { scope: 生效目录, content: 正文 }）'),
-    skills: z
-        .record(z.string(), SkillSchema)
-        .describe('技能清单（键 = 技能名，值 = 一句说明；空则整节跳过）'),
+    skills: z.record(z.string(), SkillSchema).describe('技能清单（键 = 技能名，值 = 一句说明；空则整节跳过）'),
     mounts: z
         .record(z.string().describe('挂载项 id（`namespace:key`，如 `skill:名`）'), z.unknown())
         .optional()
@@ -169,7 +169,9 @@ export const AssembleGlobalsSchema = z.object({
     api: z
         .record(
             z.string().describe('域（如 `chat` / `tasks` / `workItems`）'),
-            z.string().describe('域用途摘要 + 方法路径（`摘要 — path · path`，如 `房间对话… — chat.send · chat.wait`）'),
+            z
+                .string()
+                .describe('域用途摘要 + 方法路径（`摘要 — path · path`，如 `房间对话… — chat.send · chat.wait`）'),
         )
         .optional()
         .describe(
@@ -179,7 +181,9 @@ export const AssembleGlobalsSchema = z.object({
     history: z
         .string()
         .optional()
-        .describe('历史检索指南（10 条固定指令，RFC v2 §11）：找历史先 overview → search → get → related；无结果看 coverage'),
+        .describe(
+            '历史检索指南（10 条固定指令，RFC v2 §11）：找历史先 overview → search → get → related；无结果看 coverage',
+        ),
     /**
      * 模版节的**渲染结果**（144「模版即节点」方向的第一步）。
      *
@@ -365,11 +369,15 @@ export const AssembleGlobalsSchema = z.object({
                 hint: z
                     .string()
                     .optional()
-                    .describe('账本提醒（B 档）：这个 Work 触发条件时才出（账本空 / 有 done 待验收 / 有 open / flow 没走完 / 上一轮有人发言）'),
+                    .describe(
+                        '账本提醒（B 档）：这个 Work 触发条件时才出（账本空 / 有 done 待验收 / 有 open / flow 没走完 / 上一轮有人发言）',
+                    ),
             }),
         )
         .optional()
-        .describe('进行中 Work 的 map（key = Work 号，唯一账本上下文）：自动挂在上下文；归档（closed）的 Work 不在里面'),
+        .describe(
+            '进行中 Work 的 map（key = Work 号，唯一账本上下文）：自动挂在上下文；归档（closed）的 Work 不在里面',
+        ),
     // 2026-12-25 用户裁：Loop 停用 —— `vars.loop` 不再注入（schema 里也不留这个字段的描述，
     // 否则上下文 help 还会指导模型「看 vars.loop.enabled 调 loop_report」）。恢复 loop 时从 git 历史解回。
     chat: z
@@ -460,7 +468,9 @@ export const AssembleGlobalsSchema = z.object({
     conventions: z.string().describe('输出约定（产品级）：给地址 / 代码反引号 / 引用写法等；与用户风格冲突时以它为准'),
     tools: z
         .record(z.string(), z.string())
-        .describe('工具用法说明（主题 → 一段）：只放工具描述里没有的东西（workItems 提醒 / jobs 取舍 / a2ui / 无视觉模型）'),
+        .describe(
+            '工具用法说明（主题 → 一段）：只放工具描述里没有的东西（workItems 提醒 / jobs 取舍 / a2ui / 无视觉模型）',
+        ),
     context: z
         .string()
         .optional()

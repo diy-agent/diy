@@ -2,6 +2,7 @@
 import type {
     DelegationEventInput,
     DelegationEventRow,
+    DelegationReviewState,
     DelegationRow,
     DelegationStorePort,
 } from './store.js';
@@ -26,6 +27,8 @@ export interface DelegationReceiptInput {
     data?: Record<string, unknown> | null;
     /** 幂等键（同一事件重发不重复落行）；缺省自动生成 */
     eventId?: string;
+    /** 本次事件要同步落到的下一个评审态（与事件同事务；事件幂等命中时不改） */
+    reviewState?: DelegationReviewState;
 }
 
 export interface DelegationInbox {
@@ -71,6 +74,7 @@ export function createDelegationInbox(deps: DelegationInboxDeps): DelegationInbo
             attempt: input.delegation.attempt,
             at: now(),
             data: input.data ?? null,
+            ...(input.reviewState === undefined ? {} : { reviewState: input.reviewState }),
         };
         const { row, created } = await deps.store.appendDelegationEvent(eventInput);
         if (created) wake();

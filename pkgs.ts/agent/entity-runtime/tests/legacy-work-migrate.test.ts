@@ -94,6 +94,28 @@ function seedLegacy(store: Store): void {
     artifact.run('art-c3', 't-child', 'u2', 'doc', 'docs/c.md', 'child-c', 'live', '', 13, '');
     artifact.run('art-orphan', 'ghost-chat', '', 'doc', 'docs/x.md', 'x', 'live', '', 14, '');
 
+    // 迁移 154 之后 work_delegations 已是新形态（无 parent_task_id 等旧列）；
+    // 本用例测的是 153 对旧库的改写 → 先把表还原成 153 之前的旧形态再种数据。
+    db.exec('DROP TABLE IF EXISTS work_delegations');
+    db.exec(`
+        CREATE TABLE work_delegations (
+            id TEXT PRIMARY KEY,
+            parent_task_id TEXT NOT NULL,
+            parent_batch_id TEXT,
+            parent_workitem_id TEXT,
+            child_task_id TEXT,
+            child_batch_id TEXT,
+            request_id TEXT NOT NULL,
+            revision INTEGER NOT NULL DEFAULT 1,
+            attempt INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'creating',
+            summary TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            lease_id TEXT,
+            UNIQUE (parent_task_id, request_id)
+        )
+    `);
     // legacy delegation（lease_id NULL；批列非空；一条缺 parent_workitem_id、一条已有）
     const deleg = db.prepare(
         'INSERT INTO work_delegations (id, parent_task_id, parent_batch_id, parent_workitem_id, child_task_id, child_batch_id, request_id, revision, attempt, status, created_at, updated_at, lease_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',

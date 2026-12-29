@@ -106,7 +106,6 @@ const MessageSource = z.discriminatedUnion('kind', [
     }),
 ]);
 
-
 /**
  * 任务（2026-12-11，u248）：**域自己回答「建 / 改 / 删」**，不再走 `chats.*`。
  *
@@ -172,7 +171,9 @@ export const tasksApi = RpcSchema.group({
                     .enum(['auto', 'human'])
                     .nullable()
                     .optional()
-                    .describe('审批挡覆写（批 24 v3）：auto 自动挡（agent 自行决定）| human 人参与 | null = 跟随全局默认'),
+                    .describe(
+                        '审批挡覆写（批 24 v3）：auto 自动挡（agent 自行决定）| human 人参与 | null = 跟随全局默认',
+                    ),
                 data: Data.optional().describe('其余要写的键（与现有合并；pin 等走这里）'),
             },
             output: Any,
@@ -212,10 +213,7 @@ export const projectsApi = RpcSchema.group({
                 name: z.string().min(1).describe('项目名'),
                 modelKey: z.string().min(1).optional().describe('这个项目用的模型（缺省继承）'),
                 dir: z.string().min(1).optional().describe('项目目录'),
-                workSpecId: z
-                    .string()
-                    .optional()
-                    .describe('工作规范 id（批 24 v3；缺省 = 系统默认演示规范）'),
+                workSpecId: z.string().optional().describe('工作规范 id（批 24 v3；缺省 = 系统默认演示规范）'),
             },
             output: Any,
         }),
@@ -428,7 +426,10 @@ export const chatApi = RpcSchema.group({
                 seqFrom: z.number().int().optional().describe('会话行 seq 下限（含）'),
                 seqTo: z.number().int().optional().describe('会话行 seq 上限（含）'),
                 limit: z.number().int().min(1).max(100).optional().describe('最多几条（缺省 20，封顶 100）'),
-                includeRetired: z.boolean().optional().describe('含已折叠的退休行（缺省 true；false = 只看当前上下文）'),
+                includeRetired: z
+                    .boolean()
+                    .optional()
+                    .describe('含已折叠的退休行（缺省 true；false = 只看当前上下文）'),
             },
             output: Any,
         }),
@@ -483,7 +484,9 @@ export const chatApi = RpcSchema.group({
                 reset: z
                     .boolean()
                     .optional()
-                    .describe('清零：彻底截断上下文（不摘要、不发自查指令、不叫醒 bot）；true 时忽略 keepTurns/summarize'),
+                    .describe(
+                        '清零：彻底截断上下文（不摘要、不发自查指令、不叫醒 bot）；true 时忽略 keepTurns/summarize',
+                    ),
             },
             output: Any,
         }),
@@ -865,7 +868,9 @@ export const flowsApi = RpcSchema.group({
         source: RpcSchema.unary({ input: {}, output: Any }),
         settings: RpcSchema.unary({ input: {}, output: Any }),
         saveSettings: RpcSchema.unary({
-            input: { approvalMode: z.enum(['auto', 'human']).describe('全局审批挡默认：auto 自动挡（默认）| human 人参与') },
+            input: {
+                approvalMode: z.enum(['auto', 'human']).describe('全局审批挡默认：auto 自动挡（默认）| human 人参与'),
+            },
             output: Any,
         }),
         /** 推进当前阶段（Work 级 flow：current → 下一阶段；末阶段 → 走完 null）；记一条执行事件（by 按 actor） */
@@ -880,7 +885,11 @@ export const flowsApi = RpcSchema.group({
         }),
         /** 评估（待评估 → 指定阶段；记一条 assess 执行事件） */
         assess: RpcSchema.unary({
-            input: { id: Id.describe('Work（任务）id'), to: Id.describe('选哪个阶段（flow 模板的 step id，如 dev）'), actor: ActorParam },
+            input: {
+                id: Id.describe('Work（任务）id'),
+                to: Id.describe('选哪个阶段（flow 模板的 step id，如 dev）'),
+                actor: ActorParam,
+            },
             output: Any,
         }),
         /** 打回到某个更早的阶段（只能往回；记一条 reject 执行事件，可带原因） */
@@ -1052,7 +1061,11 @@ export const modelsApi = RpcSchema.group({
                     z.object({
                         account: z.string(),
                         meters: z
-                            .object({ rolling: GoLimitMeterSchema, weekly: GoLimitMeterSchema, monthly: GoLimitMeterSchema })
+                            .object({
+                                rolling: GoLimitMeterSchema,
+                                weekly: GoLimitMeterSchema,
+                                monthly: GoLimitMeterSchema,
+                            })
                             .optional(),
                         checkedAt: z.number(),
                         error: z.string().optional(),
@@ -1219,31 +1232,45 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'traces.series': '一轮一行：system/tools/messages/总字节 + system 指纹（画曲线、判 system 跳变）',
     'traces.recent': '最近的 span（先内存环，缺这个房间就读盘）：问「哪条慢 / 失败 / 首包久」',
     // —— 历史检索与还原（RFC v2；bot 找历史的统一入口）——
-    'history.overview': '先看这里：一轮 / 一个WorkItem / 一个批次一行的工作单元目录（人话 + 结果 + 关联数），不知道从哪查时先过一遍',
-    'history.search': '定位历史：在对话 / 决策 / 执行 / 工作 / 产物 / 记忆里按关键词 + 过滤条件找，只回片段与 ref，分页用 nextCursor',
+    'history.overview':
+        '先看这里：一轮 / 一个WorkItem / 一个批次一行的工作单元目录（人话 + 结果 + 关联数），不知道从哪查时先过一遍',
+    'history.search':
+        '定位历史：在对话 / 决策 / 执行 / 工作 / 产物 / 记忆里按关键词 + 过滤条件找，只回片段与 ref，分页用 nextCursor',
     'history.get': '按 ref 取原文（结构化切片 + nextOffset 续读）—— 摘录/回包都不算证据，结论要落到这里',
     'history.related': '从一条记录追关联：讨论它的对话 / 实现它的WorkItem与批次 / 产出的产物 / model supersedes',
-    'history.messages': '拉回发给 LLM 的消息历史：按房间 + 最近 N 轮直接回可读消息文本（user / assistant 正文；include 加 reasoning / tools / deltas）',
-    'history.timeline': '压缩/老历史找回的第一个调用口：两档预算（tier1 房间主时间线：user 发言 + agent 结论 + notice，工具/思考折成 steps-index 带 ref，缺省 30K token；tier2 向前更早的 user 发言，缺省 10K）',
+    'history.messages':
+        '拉回发给 LLM 的消息历史：按房间 + 最近 N 轮直接回可读消息文本（user / assistant 正文；include 加 reasoning / tools / deltas）',
+    'history.timeline':
+        '压缩/老历史找回的第一个调用口：两档预算（tier1 房间主时间线：user 发言 + agent 结论 + notice，工具/思考折成 steps-index 带 ref，缺省 30K token；tier2 向前更早的 user 发言，缺省 10K）',
     // —— 委派（批 25 / P0-2）——
-    'delegation.delegate': '父任务委派一个子（批 11 / u42 PR-B：新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 task 账本 / 不建子批）。幂等键 parentTaskId + requestId；租约是 Work 级（u78：worker 领整个 Work；parentWorkItemId 仅作委派记录、可不填）；autoStart≠false 时把首条说明投进 worker Session 叫醒它。返回 task 是 worker Session 投影（id=sessionId·type=worker·无 task 行）；回执走 delegation.report（childTaskId=sessionId）；你之后看 delegation.pending / inbox 等回执',
-    'delegation.list': '查委派记录（按父 / 子任务筛；含状态 / attempt / 绑定关系）',
-    'delegation.inbox': '父任务的回执 inbox（请审 / 阻塞 / 结算 / 合入；按 delegationId 或 sinceSeq 筛；也含父指令事件）',
+    'delegation.delegate':
+        '父任务委派一个子（新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 task 账本）。租约是 Work 级（worker 领整个 Work；parentWorkItemId 仅作委派记录、可不填；Lease 1:N Delegation）；幂等键 (lease_id, request_id)（同 Work 在办租约 + 同一 requestId 再派返回同一条）；autoStart≠false 时把首条说明投进 worker Session 叫醒它。返回 task 是 worker Session 投影（id=sessionId·type=worker·无 task 行）；回执走 delegation.report（childTaskId=sessionId）；你之后看 delegation.pending / inbox 等回执',
+    'delegation.list': '查委派记录（按父 / 子任务 / 评审态筛；含 reviewState / attempt / lease 投影的 childTaskId）',
+    'delegation.inbox':
+        '父任务的回执 inbox（请审 / 阻塞 / 结算 / 合入；按 delegationId 或 sinceSeq 筛；也含父指令事件）',
     'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',
     'delegation.events': '某条委派的全部事件（回执 + 父指令，按 seq 正序；审计 / 查指令用）',
-    'delegation.pending': '父任务先看这里：每条委派 + 最新回执 + 待处理回执 + nextActions（approve/reject/authorizeMerge/reclaim）+ 一句话下一步。纯读，不改状态；不替代 list/inbox/events',
-    'delegation.report': '子任务主动回报（也可用 post_message 发给 parent 自动落回执）：review-request 请审（可带 artifactVersion）/ blocked 阻塞 / merged 合入回执；幂等 eventId。效果：父 inbox / pending 多一条回执并收到通知',
-    'delegation.approve': '父复核通过（记一条 review-approved：只记决策，不自动合入、不改父WorkItem状态、不替人验收）。效果：pending 的 nextActions 变成 authorizeMerge / reject',
-    'delegation.reject': '父打回（reason 必填）：委派回 active + 给子房投一条唤醒消息（普通消息，子起一轮按 reason 改）。效果：pending 变「已打回，等子返工」；子重新请审后恢复动作',
-    'delegation.authorizeMerge': '父授权合入（同 attempt + artifactVersion 只允许一次，重复调幂等）+ 唤醒子。效果：pending 变「已授权，等子回 merged」',
-    'delegation.reclaim': '父回收委派（需已有子侧回执；幂等）：只给子房留一条 quiet 系统条目（不唤醒子）+ 委派收口。效果：pending 变「已回收」；不改父WorkItem状态',
+    'delegation.pending':
+        '父任务先看这里：每条委派 + 最新回执 + 待处理回执 + nextActions（approve/reject/authorizeMerge/reclaim）+ 一句话下一步。纯读，不改状态；不替代 list/inbox/events',
+    'delegation.report':
+        '子任务主动回报（也可用 post_message 发给 parent 自动落回执）：review-request 请审（可带 artifactVersion）/ blocked 阻塞 / merged 合入回执；幂等 eventId。效果：父 inbox / pending 多一条回执并收到通知',
+    'delegation.approve':
+        '父复核通过（记一条 review-approved，review_state→approved：只记决策，不自动合入、不改父WorkItem状态、不替人验收）。效果：pending 的 nextActions 变成 authorizeMerge / reject',
+    'delegation.reject':
+        '父打回（reason 必填）：review_state→rejected + 给子房投一条唤醒消息（普通消息，子起一轮按 reason 改）。效果：pending 变「已打回，等子返工」；子重新请审后恢复动作',
+    'delegation.authorizeMerge':
+        '父授权合入（同 attempt + artifactVersion 只允许一次，重复调幂等）+ 唤醒子。效果：pending 变「已授权，等子回 merged」',
+    'delegation.reclaim':
+        '父回收委派（需已有子侧回执；幂等）：只给子房留一条 quiet 系统条目（不唤醒子）+ 委派收口（review_state 无结论→abandoned，已有 approved 等保留）。效果：pending 变「已回收」；不改父WorkItem状态',
     // —— flow-loop（批 25 / P0-3：只读监督）——
     'flowLoop.status': 'flow-loop 监督器状态（最近扫描 findings / 最近自动挡动作 / 扫描计数 / 当前配置）',
     'flowLoop.settings': '读 flow-loop 配置（只读模式 / 自动挡独立开关 / 通知 / 阈值与间隔）',
-    'flowLoop.saveSettings': '改 flow-loop 配置（落 flow/flow-loop.json；默认只读 + 自动挡关）；**保存即重建监督器并马上扫描一次**（非只读 + 自动挡时可能当场收批）',
+    'flowLoop.saveSettings':
+        '改 flow-loop 配置（落 flow/flow-loop.json；默认只读 + 自动挡关）；**保存即重建监督器并马上扫描一次**（非只读 + 自动挡时可能当场收批）',
     'flowLoop.scan': '手动跑一次 flow-loop 扫描（只读模式下只记录不动作）',
     // —— 只读查库 ——
-    'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限；子进程执行，>2s 超时强杀；大表全文搜索走 *_fts 表，别对基表 search_text 做 LIKE）',
+    'db.query':
+        '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限；子进程执行，>2s 超时强杀；大表全文搜索走 *_fts 表，别对基表 search_text 做 LIKE）',
     // —— 房间 ——
     'chat.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
     'chat.get': '单取一个房间的一行（chat.list 同形状）；worker session 也能取（不进侧栏）',
@@ -1261,7 +1288,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 对话 ——
     'chat.history': '打开房间的三件套：条目 / 投递 / 待答提问；limit 控返回条数',
     'chat.wait': '等房间新条目（长轮询，走通用等待核）。要在代码里「盯」任何变化用 wait.watch / 等静默用 wait.idle',
-    'wait.watch': '等任何变化（带 cursor 长轮询）：scope/kind 过滤，事件即醒、只回 cursor + 变化指针；不传 sinceCursor = 取当前 cursor；超时/取消时 cursor 不推进（= 你传入的 sinceCursor）',
+    'wait.watch':
+        '等任何变化（带 cursor 长轮询）：scope/kind 过滤，事件即醒、只回 cursor + 变化指针；不传 sinceCursor = 取当前 cursor；超时/取消时 cursor 不推进（= 你传入的 sinceCursor）',
     'wait.idle': '等作用域静默：没有在跑的轮 / 排队投递 / 作业就返回（sinceCursor 当锚点防竞态；带最近轮结算摘要）',
     'wait.op': '等操作完成：受理 RPC 返回的 opId（或 job 的 runId）→ done / failed / cancelled + result / error',
     // —— 页面助手调用面（批 5；只给页面助手会话）——
@@ -1270,12 +1298,15 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'page.act': '在页面执行动作（同 act_page：target 稳定寻址 click / input / select；scroll 按屏）',
     'page.capabilities': '列当前页面注册的业务能力（CapabilityRegistry；同 list_capabilities）',
     'page.callCapability': '调页面业务能力（同 call_capability；需确认的在页面里弹确认）',
-    'page.eval': '在页面主世界执行一段 JS（Playwright evaluate 式；opt-in：页面助手标题栏「脚本」开关 + 页面确认 + 结果预算）',
+    'page.eval':
+        '在页面主世界执行一段 JS（Playwright evaluate 式；opt-in：页面助手标题栏「脚本」开关 + 页面确认 + 结果预算）',
     'chat.send': '发一条消息（受理即返，事件从 chat 流回来）；source 必传（人 / bot 身份）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
-    'chat.sessionHistory': '旧入口（兼容薄壳 → history.search）：按关键词 / 轮号 / seq 检索会话消息原文（含已折叠的退休行），回片段',
-    'chat.sessionMessages': '会话消息原文（按轮）：模型真正读到的每条 message（含 vars 增量 / notify / chat / tool / reasoning）',
+    'chat.sessionHistory':
+        '旧入口（兼容薄壳 → history.search）：按关键词 / 轮号 / seq 检索会话消息原文（含已折叠的退休行），回片段',
+    'chat.sessionMessages':
+        '会话消息原文（按轮）：模型真正读到的每条 message（含 vars 增量 / notify / chat / tool / reasoning）',
     'chat.compact':
         '发起压缩：回 requestId + opId（受理即返 / 先压后叫醒，opId 拿去 api.wait.op 等完成），keepTurns 控保留几轮、summarize 控是否写摘要',
     'chat.compactEstimate': '压缩对比预测：不压缩下一请求 vs 当前压缩选项整体（各带 tokens 与缓存命中/过期两档）',
@@ -1294,13 +1325,16 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'workItems.list': '任务账本树（哪些做完、哪些现在能做）',
     // —— worker 租约（批 11 / u42）——
-    'workerLeases.acquire': 'owner 派活：建 worker bot（origin=worker · parent_bot_id）+ Session + Work 级租约（u78：租约 = 整个 Work，无 workitem_id）；同一 Work 只一条 active 租约；fencing token 每 Work 单调 +1',
+    'workerLeases.acquire':
+        'owner 派活：建 worker bot（origin=worker · parent_bot_id）+ Session + Work 级租约（u78：租约 = 整个 Work，无 workitem_id）；同一 Work 只一条 active 租约；fencing token 每 Work 单调 +1',
     'workerLeases.heartbeat': '租约续期（worker 只能续自己的 + token 要匹配；人 / owner 不限）',
     'workerLeases.release': '释放租约（worker 干完 / owner 代收）：active → released',
     'workerLeases.revoke': '回收租约（owner / 人）：active → revoked；同 Work 可再 acquire（新 token）',
-    'workerLeases.list': '查租约（读前先懒判过期；按 work / worker / parent / status 筛）+ activity：按 Work 投影的 worker 会话活动（running / queued / pendingAsks / unread / broken）',
+    'workerLeases.list':
+        '查租约（读前先懒判过期；按 work / worker / parent / status 筛）+ activity：按 Work 投影的 worker 会话活动（running / queued / pendingAsks / unread / broken）',
     'workerLeases.reclaimExpired': '显式跑一遍过期懒判（active 且 expires_at < now → expired + 清 assignee）',
-    'workerLeases.write': 'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前 active 租约，否则拒）',
+    'workerLeases.write':
+        'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前 active 租约，否则拒）',
     'workItems.get': '一条WorkItem的全貌：本身 + 步骤 + 挂在上面的决策与日志',
     'workItems.text': '这个 Work 在 vars.works 的条目纯文本（YAML；与上下文注入同一份）',
     'workItems.storage': '库里那几行原样（work_items / work_tasks），给人核对存储用',
@@ -1337,7 +1371,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'flows.advance': '推进 Work 当前 flow 阶段（actor 必填）：current → 下一阶段（末阶段 → 走完 null）；记一条执行事件',
     'flows.skip': '跳过 Work 当前 flow 阶段（actor 必填）：这步不做 → 下一阶段；记一条 skip 执行事件',
     'flows.assess': '评估 Work 待评估 flow（actor 必填）：__assess__ → 选一个阶段；记一条 assess 执行事件',
-    'flows.reject': '打回 Work 当前 flow 阶段（actor 必填）：退回到更早阶段（只能往回）；记一条 reject 执行事件（可带原因）',
+    'flows.reject':
+        '打回 Work 当前 flow 阶段（actor 必填）：退回到更早阶段（只能往回）；记一条 reject 执行事件（可带原因）',
     'flows.events': 'Work 的 flow 执行事件（work_flow_events，只追加历史）',
     'docs.list': '项目文档挂载根列表（path / 目录 / 文档数 / 是否默认）',
     'docs.add': '加一个文档挂载目录（写 .diy/mounts.yaml），回整张挂载列表',
@@ -1353,9 +1388,12 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'models.saveVisionModel': '设 / 清全局视觉模型（null = 清掉）',
     'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy usage` 同一份数）',
     'models.goUsage': 'opencode-go 套餐限额 meter（rolling/weekly/monthly；只读、按账号缓存 60s）',
-    'compactions.list': '压缩结算记录：按房间 / bot / 上下文段查每次压缩（origin/reason/source、dropped、前后、摘要用量）',
-    'compactions.diagnose': '压缩策略只读诊断：origin/reason/source 分布、每 bot 频率、平均 dropped、摘要用量 + 建议（不改配置）',
-    'compactions.recall': '压缩后召回指标：压缩后 N 轮内是否调了 history.timeline / history.messages（召回率 / 折叠多寡分组）',
+    'compactions.list':
+        '压缩结算记录：按房间 / bot / 上下文段查每次压缩（origin/reason/source、dropped、前后、摘要用量）',
+    'compactions.diagnose':
+        '压缩策略只读诊断：origin/reason/source 分布、每 bot 频率、平均 dropped、摘要用量 + 建议（不改配置）',
+    'compactions.recall':
+        '压缩后召回指标：压缩后 N 轮内是否调了 history.timeline / history.messages（召回率 / 折叠多寡分组）',
     'models.refreshSnapshot': '拉一次 models.dev 目录快照（ETag 条件请求，回整页配置）',
     // dev 专用（生产实例不绑；见 devApi 的注释）
     'dev.state': '当前注入剧本（生效中 / 命中次数 / 最近一次触发）',
@@ -1367,7 +1405,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'maintenance.stop': '停止正在运行的维护任务（发取消信号）',
     'maintenance.config': '改维护任务的开关 / 周期 / 淘汰参数（写盘）',
     // —— 前端遥测 ——
-    'telemetry.domIncident': '前端 DOM 干扰事件上报（归类 / 归因 / 证据）→ OTel 日志 + /metrics 计数（attribution 区分外部干扰与 app 错误）',
+    'telemetry.domIncident':
+        '前端 DOM 干扰事件上报（归类 / 归因 / 证据）→ OTel 日志 + /metrics 计数（attribution 区分外部干扰与 app 错误）',
 };
 
 /**
@@ -1396,7 +1435,8 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     flowLoop: 'flow-loop（只读监督）：状态 / 配置（只读 + 自动挡开关）/ 手动扫描',
     recovery: '启动时可恢复的房间：清单 / 恢复',
     skills: '技能清单：列（名字 + 说明）',
-    history: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
+    history:
+        '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
     tasks: '任务（Work）：列 / 建 / 改 / 删 / 验收 / 打回',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
     workItems: 'WorkItem账本：条目 / 产物 / 改正文 / 关闭重开 / 删除',
@@ -1539,13 +1579,7 @@ export const dbApi = RpcSchema.group({
                     .array(z.union([z.string(), z.number(), z.null()]))
                     .optional()
                     .describe('位置参数（? 占位，按顺序）'),
-                limit: z
-                    .number()
-                    .int()
-                    .min(1)
-                    .max(1000)
-                    .optional()
-                    .describe('最多返回多少行（缺省 200，上限 1000）'),
+                limit: z.number().int().min(1).max(1000).optional().describe('最多返回多少行（缺省 200，上限 1000）'),
             },
             output: Any,
         }),
@@ -1662,7 +1696,10 @@ export const historyApi = RpcSchema.group({
         overview: RpcSchema.unary({
             input: {
                 id: Id.optional().describe('房间 id（缺省 = 全部房间；只看一个房间时给）'),
-                scope: z.enum(['all', 'turn', 'work']).optional().describe('看什么：工作单元（WorkItem/批/任务）或轮次目录（缺省 all）'),
+                scope: z
+                    .enum(['all', 'turn', 'work'])
+                    .optional()
+                    .describe('看什么：工作单元（WorkItem/批/任务）或轮次目录（缺省 all）'),
                 from: z.number().optional().describe('时间下限（epoch ms）'),
                 to: z.number().optional().describe('时间上限（epoch ms）'),
                 topic: z.string().optional().describe('主题关键词（对标题 / 人话 / 结果做匹配）'),
@@ -1691,7 +1728,11 @@ export const historyApi = RpcSchema.group({
                         batchId: z.string().optional().describe('只查这个批次'),
                         workItemId: z.string().optional().describe('只查这条WorkItem'),
                         tool: z.string().optional().describe('只查这个工具名的调用 / 输出'),
-                        seqFrom: z.number().int().optional().describe('条目 seq 下限（含；按 seq 段定位，如 timeline 的 steps-index）'),
+                        seqFrom: z
+                            .number()
+                            .int()
+                            .optional()
+                            .describe('条目 seq 下限（含；按 seq 段定位，如 timeline 的 steps-index）'),
                         seqTo: z.number().int().optional().describe('条目 seq 上限（含）'),
                     })
                     .optional()
@@ -1712,7 +1753,10 @@ export const historyApi = RpcSchema.group({
             input: {
                 ref: z.string().min(1).describe('Resource Ref（search/overview/related 返回的那个，原样传回）'),
                 range: z
-                    .object({ offset: z.number().int().nonnegative().optional(), maxChars: z.number().int().positive().optional() })
+                    .object({
+                        offset: z.number().int().nonnegative().optional(),
+                        maxChars: z.number().int().positive().optional(),
+                    })
                     .optional()
                     .describe('切片范围（缺省 offset 0 / maxChars 4000，封顶 16000）'),
                 offset: z.number().int().nonnegative().optional().describe('range.offset 的简写'),
@@ -1726,7 +1770,9 @@ export const historyApi = RpcSchema.group({
                 relations: z
                     .array(z.string())
                     .optional()
-                    .describe('只看这几类关系（缺省全部：discussed_in / implemented_by / verified_by / belongs_to / produced / supersedes / summarized_from）'),
+                    .describe(
+                        '只看这几类关系（缺省全部：discussed_in / implemented_by / verified_by / belongs_to / produced / supersedes / summarized_from）',
+                    ),
                 limit: z.number().int().min(1).max(20).optional().describe('最多几条（缺省 10，封顶 20）'),
             },
             output: Any,
@@ -1740,7 +1786,13 @@ export const historyApi = RpcSchema.group({
             input: {
                 id: Id.describe('房间 id（chatId）'),
                 botId: z.string().optional().describe('bot id（缺省按房间解析）'),
-                turns: z.number().int().min(1).max(5).optional().describe('最近几轮（缺省 1，封顶 5）；给了 turnFrom / turnTo 就用区间'),
+                turns: z
+                    .number()
+                    .int()
+                    .min(1)
+                    .max(5)
+                    .optional()
+                    .describe('最近几轮（缺省 1，封顶 5）；给了 turnFrom / turnTo 就用区间'),
                 turnFrom: z.number().int().optional().describe('起始轮号（含）'),
                 turnTo: z.number().int().optional().describe('结束轮号（含）'),
                 include: z
@@ -1842,11 +1894,15 @@ export const waitApi = RpcSchema.group({
                 scopes: z
                     .array(z.string())
                     .optional()
-                    .describe('作用域：chat:<房间 id> / task:<任务 id> / job:<runId> / global；`chat:*` 前缀通配；不传 = 全部'),
+                    .describe(
+                        '作用域：chat:<房间 id> / task:<任务 id> / job:<runId> / global；`chat:*` 前缀通配；不传 = 全部',
+                    ),
                 kinds: z
                     .array(z.string())
                     .optional()
-                    .describe('只等这些变化种类（如 item / delivery / running / ledger.changed / compact / activity）；不传 = 全部'),
+                    .describe(
+                        '只等这些变化种类（如 item / delivery / running / ledger.changed / compact / activity）；不传 = 全部',
+                    ),
                 sinceCursor: z
                     .number()
                     .int()
@@ -2040,12 +2096,17 @@ export const delegationApi = RpcSchema.group({
             input: {
                 parentTaskId: Id.describe('父任务 id'),
                 parentWorkItemId: Id.optional().describe('仅作委派记录（u78：租约是 Work 级，不按它切；可不填）'),
-                requestId: z.string().min(1).describe('幂等派活键（同一父任务 + requestId 只会有一个子）'),
+                requestId: z
+                    .string()
+                    .min(1)
+                    .describe('幂等派活键（幂等键 = 租约 + requestId；同 Work 在办租约内同一 requestId 只会有一个子）'),
                 title: z.string().min(1).describe('子任务标题'),
                 workItems: z
                     .array(z.string().min(1))
                     .optional()
-                    .describe('交付WorkItem（可选：轻量委派不建子批 / 子WorkItem，仅写进首条消息说明；不给就只按标题 + plan）'),
+                    .describe(
+                        '交付WorkItem（可选：轻量委派不建子批 / 子WorkItem，仅写进首条消息说明；不给就只按标题 + plan）',
+                    ),
                 prompt: z.string().optional().describe('给子的首条任务说明（缺省按标题 / WorkItem / plan 自动拼）'),
                 plan: z.string().optional().describe('派活约束 / 验收场景（写进首条消息说明）'),
                 autoStart: z.boolean().optional().describe('子自动开工（缺省 true）'),
@@ -2055,7 +2116,11 @@ export const delegationApi = RpcSchema.group({
         list: RpcSchema.unary({
             input: {
                 parentTaskId: Id.optional().describe('只看这个父任务的委派'),
-                childTaskId: Id.optional().describe('只看这个子任务的委派'),
+                childTaskId: Id.optional().describe('只看这个子任务的委派（按 lease.session_id 关联）'),
+                reviewState: z
+                    .enum(['not_requested', 'pending', 'approved', 'rejected', 'merged', 'abandoned'])
+                    .optional()
+                    .describe('只看某个评审态（not_requested / pending / approved / rejected / merged / abandoned）'),
             },
             output: Any,
         }),
@@ -2090,10 +2155,8 @@ export const delegationApi = RpcSchema.group({
         }),
         report: RpcSchema.unary({
             input: {
-                childTaskId: Id.describe('子任务 id（委派记录里的 child_task_id）'),
-                kind: z
-                    .enum(['review-request', 'blocked', 'merged'])
-                    .describe('回执种类：请审 / 阻塞 / 合入回执'),
+                childTaskId: Id.describe('worker session id（经委派挂的租约 lease.session_id 解析）'),
+                kind: z.enum(['review-request', 'blocked', 'merged']).describe('回执种类：请审 / 阻塞 / 合入回执'),
                 replyTo: z.string().min(1).optional().describe('回复指的是哪条事件（请审事件 / 授权合入指令事件）'),
                 artifactVersion: z
                     .number()
@@ -2101,7 +2164,11 @@ export const delegationApi = RpcSchema.group({
                     .min(1)
                     .optional()
                     .describe('实际复核的产物版本（merged 必带，或由 replyTo 指向授权指令继承）'),
-                eventId: z.string().min(1).optional().describe('幂等键；缺省按 (委派, 种类, attempt, replyTo, 版本) 派生'),
+                eventId: z
+                    .string()
+                    .min(1)
+                    .optional()
+                    .describe('幂等键；缺省按 (委派, 种类, attempt, replyTo, 版本) 派生'),
                 data: z.record(z.string(), z.unknown()).optional().describe('结构化附加信息（原因 / 证据等）'),
             },
             output: Any,
