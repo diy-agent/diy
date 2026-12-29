@@ -65,6 +65,7 @@ import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } f
 import { openMcpHub, type McpHub } from './mcp';
 import { cacheStateOf } from './cache-state';
 import { workerActivityByWork } from './worker-activity';
+import { createActivityFeed } from './activity-feed';
 import { backfillFlowTaskLevel, type FlowBackfillDb } from './flow-backfill';
 import type { RecentSpanEntry } from '@diy-agent/diy-observability';
 import { configureSlowLog, startLoopLag, timed, timedAsync, type LoopLagMonitor } from '@diy-agent/diy-observability';
@@ -1114,13 +1115,6 @@ function scheduleLeaseChange(workId: string): void {
 // ─── 全局活动（实例级，不属于任何房间）───────────────────────────
 
 /**
- * 「谁在跑」的实例级订阅者。与 `subscribers` 分开：那张表按房间分，这张是全实例一条流。
- */
-let activitySinks = new Set<(frame: ActivityFrame) => void>();
-/** 上一次推过的内容（序列化后）：running 与作业起停会撞在一起，内容没变就别发 */
-let lastActivityKey = '';
-
-/**
  * 这一刻的活动快照：有成员在跑的房间 + 在跑的作业数。
  *
  * 两个真源都是**已经算好的**（`actor.runningBots()` / `jobs.list()`），这里不另算一套 ——
@@ -1147,38 +1141,27 @@ async function activityFrame(): Promise<ActivityFrame> {
 }
 
 /**
- * 推一次全局活动。**没人订阅就算也不算**（不留 lastActivityKey，下次有人来时任它真值）。
+ * 全局活动（谁在跑 / 几个作业在跑）的实例级订阅流。
  *
- * 新订阅者的首帧由 `attachActivity` 自己给，不依赖这里 —— 两条路才是「打开页面就有数」。
+ * 事件广播与新订阅首帧都走同一条串行泵（见 activity-feed）：快照计算是异步的，
+ * 不串行会乱序 resolve —— 旧的 running 帧后到盖掉 idle 帧，前端「运行中」就永久卡住（u174）。
  */
+const activityFeed = createActivityFeed<ActivityFrame>({
+    computeFrame: activityFrame,
+    // 全局活动变了（谁在跑 / 作业数）→ 等 global 的 watch / idle 该醒
+    onFrame: () => {
+        changeBus.publish('global', 'activity');
+    },
+});
+
+/** 推一次全局活动（内容变了才发；与旧快照的先后由串行泵保证） */
 function broadcastActivity(): void {
-    void activityFrame()
-        .then((frame) => {
-            const key = JSON.stringify(frame);
-            if (key === lastActivityKey) return;
-            lastActivityKey = key;
-            // 全局活动变了（谁在跑 / 作业数）→ 等 global 的 watch / idle 该醒
-            changeBus.publish('global', 'activity');
-            for (const sink of activitySinks) sink(frame);
-        })
-        .catch(() => {
-            /* 背景推活动：库已关（测试 / 关服）就算了 */
-        });
+    activityFeed.broadcast();
 }
 
 function attachActivity(sink: (frame: ActivityFrame) => void): () => void {
     // 首帧 = 当前快照：已经有一轮在跑时新开的页面不该等到下一次变化才亮
-    void activityFrame()
-        .then((frame) => {
-            sink(frame);
-            activitySinks.add(sink);
-        })
-        .catch(() => {
-            /* 同上 */
-        });
-    return () => {
-        activitySinks.delete(sink);
-    };
+    return activityFeed.attach(sink);
 }
 
 const SKILLS_ROOT = join(homedir(), '.agents');
@@ -3512,8 +3495,7 @@ export async function createDiyApp(opts: {
     bots = new Map();
     pageBridge = createPageA11yBridge();
     subscribers = new Map();
-    activitySinks = new Set();
-    lastActivityKey = '';
+    activityFeed.reset();
 
     await mkdir(config.home, { recursive: true });
     // 慢查询埋点阈值可用环境变量临时调低（排障用：`DIY_DB_SLOW_MS=0` 让每条查询都出 span）。
@@ -6521,11 +6503,10 @@ export async function createDiyApp(opts: {
         rpc.close();
         closeSkillWatchers();
         subscribers.clear();
-        activitySinks.clear();
+        activityFeed.reset();
         changeBus.reset();
         ops.reset();
         lastJobStates = new Map();
-        lastActivityKey = '';
     };
 
     // 装配汇总：一行说清各段耗时（以及总计）。卡顿排查第一眼就看这行。
