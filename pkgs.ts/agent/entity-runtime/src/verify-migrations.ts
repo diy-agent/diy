@@ -159,6 +159,33 @@ const CHECKS: Check[] = [
         detail: 'bots.id 与 task / project 的 id 同值（脱钩之后不该再出现；有代码还在拿领域 id 当 bot id）',
     },
     {
+        // 迁移 156（Work #256 u3）：project bot 必须绑定目录（root_dir 非空）
+        id: 'project-bot-no-root-dir',
+        level: 'error',
+        table: 'agent_bots',
+        sql: "SELECT COUNT(*) AS n FROM agent_bots WHERE type = 'project' AND (root_dir IS NULL OR length(trim(root_dir)) = 0)",
+        detail: 'project bot 没有绑定目录（root_dir 必须非空；project bot 必须绑定目录，迁移 156）',
+    },
+    {
+        // 迁移 156：worker bot 与租约 1:1 —— 租约的 worker_bot_id 必须指一个 type='worker' 的 bot
+        id: 'lease-worker-bot-invalid',
+        level: 'error',
+        table: 'work_worker_leases',
+        sql: `SELECT COUNT(*) AS n FROM work_worker_leases l
+                LEFT JOIN agent_bots b ON b.id = l.worker_bot_id
+               WHERE b.id IS NULL OR b.type <> 'worker'`,
+        detail: '租约的 worker_bot_id 缺失或不是 worker type（worker bot = 一次执行实例，与租约 1:1）',
+    },
+    {
+        id: 'worker-bot-without-lease',
+        level: 'warn',
+        table: 'work_worker_leases',
+        sql: `SELECT COUNT(*) AS n FROM agent_bots b
+               WHERE b.type = 'worker'
+                 AND NOT EXISTS (SELECT 1 FROM work_worker_leases l WHERE l.worker_bot_id = b.id)`,
+        detail: 'worker bot 没有对应的租约（worker bot 与租约应 1:1；历史遗留 / 手工改库）',
+    },
+    {
         id: 'conclusion-without-item',
         level: 'warn',
         table: 'room_entries', // 085 之后这张表退役（改名 _v0）⇒ 这条自动跳过

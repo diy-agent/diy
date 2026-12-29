@@ -109,7 +109,7 @@ describe('#15 执行内容清理策略', () => {
     it('防御：关闭的任务聊天也不清当前会话（retired_at IS NULL 的 reasoning 原样不动）；只清历史', async () => {
         const store = openTestStore();
         addTask(store, 'task-closed', { status: 'closed', closedAt: NOW - 2 * DAY, at: NOW - 2 * DAY });
-        seedBot(store, { id: 'bot-c', type: 'task', domainId: 'task-closed' });
+        seedBot(store, { id: 'bot-c', type: 'project', domainId: 'task-closed' });
         store.appendItem('task-closed', item('r-1', NOW - 2 * DAY, 'reasoning') as never);
         store.appendItem('task-closed', item('t-1', NOW - 2 * DAY, 'tool') as never);
         insertMsg(store, 'bot-c', 'current think', null);
@@ -148,7 +148,7 @@ describe('#15 执行内容清理策略', () => {
     it('关闭超过 toolKeepDays：删 tool 行、返回 chatId；当前会话仍保护', async () => {
         const store = openTestStore();
         addTask(store, 'task-old', { status: 'closed', closedAt: NOW - 31 * DAY, at: NOW - 31 * DAY });
-        seedBot(store, { id: 'bot-old', type: 'task', domainId: 'task-old' });
+        seedBot(store, { id: 'bot-old', type: 'project', domainId: 'task-old' });
         store.appendItem('task-old', item('r-old', NOW - 31 * DAY, 'reasoning') as never);
         store.appendItem('task-old', item('t-old', NOW - 31 * DAY, 'tool') as never);
         insertMsg(store, 'bot-old', 'still current', null);
@@ -171,7 +171,7 @@ describe('#15 执行内容清理策略', () => {
     it('无活动归档（idle）：归档即清 reasoning；tool 到 toolKeepDays 才删', async () => {
         const store = openTestStore();
         addTask(store, 'task-idle', { status: 'open', at: NOW - 10 * DAY });
-        seedBot(store, { id: 'bot-i', type: 'task', domainId: 'task-idle' });
+        seedBot(store, { id: 'bot-i', type: 'project', domainId: 'task-idle' });
         store.appendItem('task-idle', item('r-i', NOW - 10 * DAY, 'reasoning') as never);
         store.appendItem('task-idle', item('t-i', NOW - 10 * DAY, 'tool') as never);
 
@@ -199,12 +199,12 @@ describe('#15 执行内容清理策略', () => {
         // 两份完全一样的库：一个关闭 31 天（tools 也过期）+ 一个活跃但带退休历史
         for (const store of [syncStore, chunkedStore]) {
             addTask(store, 'task-old', { status: 'closed', closedAt: NOW - 31 * DAY, at: NOW - 31 * DAY });
-            seedBot(store, { id: 'bot-old', type: 'task', domainId: 'task-old' });
+            seedBot(store, { id: 'bot-old', type: 'project', domainId: 'task-old' });
             store.appendItem('task-old', item('r-old', NOW - 31 * DAY, 'reasoning') as never);
             store.appendItem('task-old', item('t-old', NOW - 31 * DAY, 'tool') as never);
             insertMsg(store, 'bot-old', 'still current', null);
             addTask(store, 'task-live', { status: 'open', at: NOW - DAY });
-            seedBot(store, { id: 'bot-live', type: 'task', domainId: 'task-live' });
+            seedBot(store, { id: 'bot-live', type: 'project', domainId: 'task-live' });
             insertMsg(store, 'bot-live', 'history', NOW - DAY);
         }
         const expected = pruneExecutionContent(syncStore.db, policy(30 * DAY, 30 * DAY));
@@ -225,8 +225,8 @@ describe('#15 执行内容清理策略', () => {
         const store = openTestStore();
         addTask(store, 'task-a', { status: 'closed', closedAt: NOW - 31 * DAY, at: NOW - 31 * DAY });
         addTask(store, 'task-b', { status: 'closed', closedAt: NOW - 31 * DAY, at: NOW - 31 * DAY });
-        seedBot(store, { id: 'bot-a', type: 'task', domainId: 'task-a' });
-        seedBot(store, { id: 'bot-b', type: 'task', domainId: 'task-b' });
+        seedBot(store, { id: 'bot-a', type: 'project', domainId: 'task-a' });
+        seedBot(store, { id: 'bot-b', type: 'project', domainId: 'task-b' });
         store.appendItem('task-a', item('r-a', NOW - 31 * DAY, 'reasoning') as never);
         store.appendItem('task-b', item('r-b', NOW - 31 * DAY, 'reasoning') as never);
 
@@ -257,7 +257,7 @@ describe('#15 执行内容清理策略', () => {
     it('活跃会话：不归档、时间线 reasoning/tool 不动；但历史（retired）reasoning 清掉', async () => {
         const store = openTestStore();
         addTask(store, 'task-live', { status: 'open', at: NOW - DAY });
-        seedBot(store, { id: 'bot-l', type: 'task', domainId: 'task-live' });
+        seedBot(store, { id: 'bot-l', type: 'project', domainId: 'task-live' });
         store.appendItem('task-live', item('r-l', NOW - DAY, 'reasoning') as never);
         store.appendItem('task-live', item('t-l', NOW - DAY, 'tool') as never);
         insertMsg(store, 'bot-l', 'active', null);

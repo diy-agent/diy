@@ -178,22 +178,25 @@ export async function makeChat(
     const existing = new Set(store.listBots().map((row) => row.id));
     const roles = [BOT_A, BOT_B];
     const insert = store.db.prepare(
-        'INSERT OR IGNORE INTO agent_bots (id, type, domain_id, model_key, color, instructions) VALUES (?,?,?,?,?,?)',
+        'INSERT OR IGNORE INTO agent_bots (id, type, domain_id, model_key, color, instructions, root_dir) VALUES (?,?,?,?,?,?,?)',
     );
     // 身份表 2026-12-11（u249）删了：`bots.id` 不再外键到 `entities`，一行就是身份本身
     for (const bot of roles) {
         if (existing.has(bot.id)) continue; // 已存在的不覆盖：rebuild 要看得见「上次改过的模型」
         /*
          * A 就是被测房间的那行 bot（#11：归属看 `domain_id` —— 默认房 `chat:1`）；
-         * B 没有领域（`type: 'orphan'`）。
+         * B 没有领域（`type: 'assistant'`，不要求 root_dir）。
+         * project bot 必须绑定目录（迁移 156）：A 的 root_dir 给测试目录。
          */
+        const isProject = bot.id === BOT_A.id;
         insert.run(
             bot.id,
-            bot.id === BOT_A.id ? 'project' : 'orphan',
-            bot.id === BOT_A.id ? spec.id : null,
+            isProject ? 'project' : 'assistant',
+            isProject ? spec.id : null,
             bot.modelKey === '' ? null : bot.modelKey,
             bot.color,
             bot.persona,
+            isProject ? '/tmp/harness-project' : null,
         );
     }
     /*

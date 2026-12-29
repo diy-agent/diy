@@ -15,7 +15,7 @@ export const TEST_PROJECT_ID = 'proj:test';
 export function openTestStore(file = ':memory:', options: OpenStoreOptions = {}): Store {
     const store = openStore(file, options);
     if (store.projectOf(TEST_PROJECT_ID) === undefined) {
-        store.saveProject({ id: TEST_PROJECT_ID, name: '测试项目', dir: null, createdAt: 0 });
+        store.saveProject({ id: TEST_PROJECT_ID, name: '测试项目', dir: '/tmp/test-project', createdAt: 0 });
     }
     return store;
 }
@@ -37,23 +37,28 @@ export function seedBot(
         modelKey?: string | null;
         reasoningEffort?: string | null;
         deletedAt?: number | null;
+        /** project bot 必填非空（迁移 156）；缺省给测试目录 */
+        rootDir?: string | null;
     },
 ): void {
     // 身份表 2026-12-11（u249）删了：不再先插 `entities`，`bots` 一行既说「它是 bot」
     // 也说「它的领域类型是什么」（`bots.type`）
+    const type = bot.type ?? 'project';
+    const rootDir = bot.rootDir !== undefined ? bot.rootDir : type === 'project' ? '/tmp/test-project' : null;
     store.db
         .prepare(
-            'INSERT OR REPLACE INTO agent_bots (id, type, domain_id, model_key, deleted_at, color, instructions, reasoning_effort) VALUES (?,?,?,?,?,?,?,?)',
+            'INSERT OR REPLACE INTO agent_bots (id, type, domain_id, model_key, deleted_at, color, instructions, reasoning_effort, root_dir) VALUES (?,?,?,?,?,?,?,?,?)',
         )
         .run(
             bot.id,
-            bot.type ?? 'project',
+            type,
             bot.domainId ?? null,
             bot.modelKey === undefined || bot.modelKey === '' ? null : bot.modelKey,
             bot.deletedAt ?? null,
             bot.color ?? '#000',
             bot.instructions ?? '',
             bot.reasoningEffort ?? null,
+            rootDir,
         );
 }
 

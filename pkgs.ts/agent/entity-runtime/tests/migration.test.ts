@@ -1275,6 +1275,8 @@ describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）
             store.db
                 .prepare('INSERT OR IGNORE INTO tasks (id, number, title, project_id, created_at) VALUES (?,?,?,?,1)')
                 .run(botId, 9_001, botId, 'chat:a');
+            // 156 的 type CHECK 只认四值；这里在模拟老库（有 task 类型）—— 夹具期临时忽略 CHECK
+            store.db.exec('PRAGMA ignore_check_constraints = ON');
             store.db.prepare('INSERT INTO bots (id, type) VALUES (?,?)').run(botId, 'task');
             // 老库形状（085 之后新库里没这张表了；081 的教训仍然要钉）
             store.db.exec(`
@@ -1451,14 +1453,16 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
         first.db.prepare("DELETE FROM schema_migrations WHERE id = 'bot-id-decouple'").run();
 
         // 旧形态：bots.id = 领域 id；外加 global 与一条软删孤儿
+        // （156 的 type CHECK 只认四值，这里模拟老库的 task 行 → 夹具期临时忽略 CHECK）
+        first.db.exec('PRAGMA ignore_check_constraints = ON');
         const orphanOld = '01a22f63-9be8-7d20-901c-242800a7b922';
         const insertBot = first.db.prepare(
-            'INSERT INTO bots (id, type, color, instructions, deleted_at) VALUES (?,?,?,?,?)',
+            'INSERT INTO bots (id, type, color, instructions, deleted_at, root_dir) VALUES (?,?,?,?,?,?)',
         );
-        insertBot.run('task:t1', 'task', '#111', '任务视角', null);
-        insertBot.run('proj:p1', 'project', '#222', '项目视角', null);
-        insertBot.run('bot-global', 'global', '#333', '全局', null);
-        insertBot.run(orphanOld, 'task', '#444', '孤儿', 1);
+        insertBot.run('task:t1', 'task', '#111', '任务视角', null, null);
+        insertBot.run('proj:p1', 'project', '#222', '项目视角', null, '/tmp/p1');
+        insertBot.run('bot-global', 'global', '#333', '全局', null, null);
+        insertBot.run(orphanOld, 'task', '#444', '孤儿', 1, null);
 
         const item = (id: string, extra: Record<string, unknown>): string =>
             JSON.stringify({ id, type: 'chat', at: 1, data: { text: `正文里提到 task:t1 不动` }, ...extra });

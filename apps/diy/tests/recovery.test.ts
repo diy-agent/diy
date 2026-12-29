@@ -157,7 +157,7 @@ describe('启动恢复清单', () => {
          */
         const db = openStore(join(home, 'diy.db'));
         try {
-            const botId = db.ensureBot('task', 'task:dead-1');
+            const botId = db.ensureBot('assistant', 'task:dead-1');
             db.openTurn('task:dead-1', { botId, turn: 1, turnId: 'turn-dead', at: Date.now() - 60_000 });
             db.setDelivery({
                 chatId: 'task:dead-1',

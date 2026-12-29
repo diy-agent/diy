@@ -212,7 +212,7 @@ export const projectsApi = RpcSchema.group({
             input: {
                 name: z.string().min(1).describe('项目名'),
                 modelKey: z.string().min(1).optional().describe('这个项目用的模型（缺省继承）'),
-                dir: z.string().min(1).optional().describe('项目目录'),
+                dir: z.string().min(1).describe('项目目录（必填：project bot 必须绑定目录）'),
                 workSpecId: z.string().optional().describe('工作规范 id（批 24 v3；缺省 = 系统默认演示规范）'),
             },
             output: Any,

@@ -10,7 +10,7 @@ import { openTestStore, seedBot } from './test-store';
 describe('agent_turn_requests（每请求一条）', () => {
     it('journal.usage 写一行：归属 / step / token / cost / vision / 缺省 NULL；收尾不清账', async () => {
         const store = openTestStore(':memory:');
-        seedBot(store, { id: 'bot-r', type: 'task', domainId: 'task-r' });
+        seedBot(store, { id: 'bot-r', type: 'project', domainId: 'task-r' });
         const journal = store.sessionJournal('bot-r');
         journal.begin({ turn: 1, turnId: 't1' });
         journal.usage({

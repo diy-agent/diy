@@ -73,7 +73,7 @@ describe('task bot 收敛（批 11 / u43）', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
-                input: { name: '收敛项目' },
+                input: { name: '收敛项目', dir: '/tmp/diy-tbc-project' },
             });
             const task = await binding.invoke<unknown, TaskRow>('diy.tasks.create', {
                 input: { projectId: project.id, title: '收敛 Work' },
@@ -135,7 +135,7 @@ describe('task bot 收敛（批 11 / u43）', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
-                input: { name: '去聚焦项目' },
+                input: { name: '去聚焦项目', dir: '/tmp/diy-tbc-focus' },
             });
             const task = await binding.invoke<unknown, TaskRow>('diy.tasks.create', {
                 input: { projectId: project.id, title: '活动时间 Work' },
@@ -196,7 +196,7 @@ describe('task bot 收敛（批 11 / u43）', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
-                input: { name: '委派项目' },
+                input: { name: '委派项目', dir: '/tmp/diy-tbc-delegation' },
             });
             const task = await binding.invoke<unknown, TaskRow>('diy.tasks.create', {
                 input: { projectId: project.id, title: '委派父 Work' },
@@ -234,6 +234,18 @@ describe('task bot 收敛（批 11 / u43）', () => {
     });
 
     describe('u70：dir bot 新建防重（同目录拒绝 / 同名自动加序号）', () => {
+        it('project bot 必须绑定目录：projects.create 不带 dir 被拒', async () => {
+            const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+            const binding = new ChannelClientBinding(transport);
+            try {
+                await expect(
+                    binding.invoke('diy.projects.create', { input: { name: '无目录项目' } }),
+                ).rejects.toThrow();
+            } finally {
+                transport.close();
+            }
+        });
+
         it('同目录再建被拒；不同目录同名自动加序号', async () => {
             const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
             const binding = new ChannelClientBinding(transport);

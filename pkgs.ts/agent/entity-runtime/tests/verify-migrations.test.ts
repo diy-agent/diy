@@ -77,7 +77,7 @@ describe('迁移后自检（verify-migrations）', () => {
          * 不 skip 的话 `count()` 会把「no such table」记成 error×0，建一个新库都会红。
          */
         const first = openTestStore(file);
-        first.ensureBot('task', 'task-demo');
+        first.ensureBot('assistant', 'task-demo');
         first.saveChat({
             id: 'task-demo',
             type: 'task',

@@ -79,7 +79,7 @@ describe('bot_messages（u256）', () => {
     it('删房间连带清掉它的上下文（按 domain_id 找到这个房自己的 bot）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
-        const botId = store.ensureBot('task', chat.id);
+        const botId = store.ensureBot('assistant', chat.id);
         store.appendBotMessages(botId, 'out', [{ message: { role: 'assistant', content: 'x' } }]);
         expect(store.botMessagesOf(botId, Number.MAX_SAFE_INTEGER)).toHaveLength(1);
 

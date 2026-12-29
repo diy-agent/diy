@@ -70,14 +70,19 @@ export function seedSampleChats(store: Store, options: { force?: boolean } = {})
     for (const sample of SAMPLE_CHATS) {
         // 批 11 / u43：Work（task）没有自己的 bot / 房间 —— dir bot 房 = 所属项目的 project 房；
         // 只有 project / 内置房才 ensureBot（task bot 已退场）
-        const botId = sample.type === 'task' ? '' : store.ensureBot(sample.type, sample.id);
-        const spec: Chat = { ...sample, botId };
         if (existing.has(sample.id) && !force) {
             // 已存在：什么都不写 —— 成员是 `bots.domain_id` 派生的（2026-12-10 起没有成员表）
+            if (sample.type !== 'task') store.ensureBot(sample.type, sample.id);
             result.kept.push(sample.id);
             continue;
         }
-        store.saveChat(spec);
+        if (sample.type === 'task') {
+            store.saveChat(sample);
+        } else {
+            // project bot 必须绑定目录（迁移 156）：先落项目行（dir），ensureBot 才读得到 root_dir
+            if (sample.type === 'project') store.saveChat({ ...sample, botId: '' });
+            store.ensureBot(sample.type, sample.id);
+        }
         if (sample.type === 'task') {
             // Work.owner_bot_id = 所属项目的 dir bot（与新 tasks.create 同一口径）
             const projectId = typeof sample.data['projectId'] === 'string' ? sample.data['projectId'] : '';

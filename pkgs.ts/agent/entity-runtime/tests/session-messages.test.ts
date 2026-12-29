@@ -12,7 +12,7 @@ function seed(): { store: ReturnType<typeof openTestStore>; chatId: string } {
     const store = openTestStore(':memory:');
     const chatId = 'task-raw-1';
     const botId = 'bot-raw-1';
-    seedBot(store, { id: botId, type: 'task', domainId: chatId });
+    seedBot(store, { id: botId, type: 'project', domainId: chatId });
     const insert = store.db.prepare(
         'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta, retired_at) VALUES (?,?,?,?,?,?,?)',
     );

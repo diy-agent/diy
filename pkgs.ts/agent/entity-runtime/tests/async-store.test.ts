@@ -104,12 +104,12 @@ describe('openAsyncStore（isolated）', () => {
         });
         await store.saveProject(project);
         await store.saveTask(taskInput('task:lease'));
-        // 派活者 bot（Work 的 owner；origin 不是 worker 即可）
+        // 派活者 bot（Work 的 owner；type 不是 worker 即可）
         await store.db
             .prepare(
-                'INSERT OR REPLACE INTO agent_bots (id, type, domain_id, model_key, deleted_at, color, instructions, reasoning_effort) VALUES (?,?,?,?,?,?,?,?)',
+                'INSERT OR REPLACE INTO agent_bots (id, type, domain_id, model_key, deleted_at, color, instructions, reasoning_effort, root_dir) VALUES (?,?,?,?,?,?,?,?,?)',
             )
-            .run('owner-bot', 'task', 'task:lease', null, null, '#000', '', null);
+            .run('owner-bot', 'project', 'task:lease', null, null, '#000', '', null, '/tmp/owner');
         await store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 'task:lease'").run();
 
         const lease = await store.acquireWorkerLease({ workId: 'task:lease' });

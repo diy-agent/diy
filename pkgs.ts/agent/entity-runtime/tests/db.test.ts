@@ -288,12 +288,12 @@ describe('chats 持久化', () => {
 
     it('成员是实例 id 时，listChats 原样返回它（成员 = domain_id 指向这个房的 bot）', async () => {
         const store = openTestStore(':memory:');
+        // project bot 必须绑定目录（迁移 156）：先落项目行（带 dir）
+        store.saveChat({ id: 'proj:demo', type: 'project', data: { name: 'demo', dir: '/tmp/demo' }, botId: '' });
         const instanceId = store.ensureBot('project', 'proj:demo');
         // 2026-12-16（#11）：bot id 与领域 id 脱钩 —— 新 bot 拿自己的 UUIDv7，不再是 `proj:demo`
         expect(instanceId).not.toBe('proj:demo');
         expect(instanceId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-
-        store.saveChat({ id: 'proj:demo', type: 'project', data: { name: 'demo' }, botId: '' });
 
         const saved = store.listChats().find((item) => item.id === 'proj:demo');
         expect(saved?.botId).toBe(instanceId);
@@ -308,6 +308,25 @@ describe('chats 持久化', () => {
         const tasks = store.listTasks().filter((item) => item.id === chat.id);
         expect(tasks).toHaveLength(1);
         expect(tasks[0]).toMatchObject({ title: '改名后' });
+    });
+
+    it('project bot 必须绑定目录（迁移 156）：ensureBot 缺目录报错；改项目目录同步 root_dir', () => {
+        const store = openTestStore(':memory:');
+        store.saveChat({ id: 'proj:rd', type: 'project', data: { name: 'rd', dir: '/tmp/a' }, botId: '' });
+        const botId = store.ensureBot('project', 'proj:rd');
+        const rootDirOf = (): string =>
+            (store.db.prepare('SELECT root_dir FROM agent_bots WHERE id = ?').get(botId) as { root_dir: string })
+                .root_dir;
+        expect(rootDirOf()).toBe('/tmp/a');
+        // 改项目目录 → project bot 的 root_dir 跟着变
+        store.saveChat({ id: 'proj:rd', type: 'project', data: { name: 'rd', dir: '/tmp/b' }, botId });
+        expect(rootDirOf()).toBe('/tmp/b');
+        expect(store.projectOf('proj:rd')?.dir).toBe('/tmp/b');
+        // 项目没 dir → 不能建 project bot
+        store.saveProject({ id: 'proj:nodir', name: '无目录', dir: null, createdAt: 1 });
+        expect(() => store.ensureBot('project', 'proj:nodir')).toThrow(/必须绑定目录/);
+        // 四值之外的 type 不接
+        expect(() => store.ensureBot('task', 'task-x')).toThrow(/不支持的 bot 类型/);
     });
 
     it('Chat.data 里的未知键不再被存回去（core 已无开放袋子）', async () => {
@@ -335,7 +354,7 @@ describe('删除容器', () => {
         });
         // 2026-11-30：房间的会话挂在「它自己的那个 bot」名下 —— 先落归属，否则删房间时无从判断。
         // 2026-12-16（#11）：bot 行按 `domain_id` 归属（bot id 是独立 UUIDv7）
-        const botId = store.ensureBot('task', chat.id);
+        const botId = store.ensureBot('assistant', chat.id);
         store.sessionJournal(botId).commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
         store.appendBotMessages(botId, 'out', [{ message: { role: 'assistant', content: 'x' } }]);
         store.setDelivery({ chatId: chat.id, messageId: 'msg-1', botId, state: 'delivered' });
@@ -639,14 +658,15 @@ describe('实体 + 域表', () => {
 
     it('bot id 与领域 id 脱钩（#11）：id 是独立 UUIDv7，归属看 domain_id；实体只有 task / project', async () => {
         const store = openTestStore(':memory:');
-        const id = store.ensureBot('task', 'task-b1');
+        store.saveProject({ id: 'proj:b1', name: 'b1', dir: '/tmp/b1', createdAt: 1 });
+        const id = store.ensureBot('project', 'proj:b1');
         // 新 bot 的 id 是自己的 UUIDv7，不再等于领域 id
-        expect(id).not.toBe('task-b1');
+        expect(id).not.toBe('proj:b1');
         expect(store.entityOf(id)).toBeUndefined();
         expect(store.listBots().find((row) => row.id === id)).toMatchObject({
             id,
-            domainType: 'task',
-            domainId: 'task-b1',
+            domainType: 'project',
+            domainId: 'proj:b1',
         });
         // 域本身（task）还是实体
         store.saveTask(taskInput('task-b1', { projectId: TEST_PROJECT_ID }));

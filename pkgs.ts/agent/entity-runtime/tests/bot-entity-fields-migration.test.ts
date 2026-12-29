@@ -4,83 +4,73 @@
 //     project bot 回填成 dir bot（origin=entity · entity_kind=dir · entity_ref=目录）；
 //     work_tasks.owner_bot_id 回填 = 该 task 的活 bot（软删的不算）；
 //     幂等（重跑只补 NULL，不覆盖已有值）。
+//
+// ⚠️ 迁移 156（agent-bots-root-dir）删掉了 origin / entity_kind、把 entity_ref 改成 root_dir ——
+// 所以老用例不能拿最新 schema 的库来跑 146，这里自建 146 之前的裸库形态（同 model-account-id-migration）。
 
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 
 import { migrations, type MigrationRuntime } from '@diy-agent/migration';
 
-import { openTestStore, seedBot } from './test-store';
-
-function runtimeOf(store: ReturnType<typeof openTestStore>): MigrationRuntime {
-    const hasTable = (name: string): boolean =>
-        store.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
-    const columns = (table: string): Set<string> =>
-        new Set(
-            (store.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name),
-        );
+function makeRuntime(db: DatabaseSync): MigrationRuntime {
     return {
-        db: store.db,
+        db,
         transaction: <T>(fn: () => T): T => {
-            store.db.exec('BEGIN IMMEDIATE');
+            db.exec('BEGIN IMMEDIATE');
             try {
                 const result = fn();
-                store.db.exec('COMMIT');
+                db.exec('COMMIT');
                 return result;
             } catch (error) {
-                store.db.exec('ROLLBACK');
+                db.exec('ROLLBACK');
                 throw error;
             }
         },
-        hasTable,
-        columns,
+        hasTable: (name: string): boolean =>
+            db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined,
+        columns: (table: string): Set<string> =>
+            new Set(
+                (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>).map((row) =>
+                    String(row.name ?? ''),
+                ),
+            ),
         log: () => undefined,
     } as unknown as MigrationRuntime;
 }
 
 describe('bot-entity-fields 迁移', () => {
     it('project bot 回填成 dir bot；work_tasks.owner_bot_id = 该 task 的活 bot', () => {
-        const store = openTestStore();
         const migration = migrations.find((item) => item.id === 'bot-entity-fields');
         expect(migration).toBeDefined();
         if (migration === undefined) return;
 
-        store.saveProject({ id: 'proj-diy', name: 'diy', dir: '~/git/diy/diy', createdAt: 100 });
-        store.saveProject({ id: 'proj-nodir', name: '无目录项目', dir: null, createdAt: 101 });
-        store.saveTask({
-            id: 'task-1',
-            title: '任务一',
-            projectId: 'proj-diy',
-            dir: null,
-            status: 'open',
-            closedAt: null,
-            pinnedAt: null,
-        });
-        store.saveTask({
-            id: 'task-2',
-            title: '没 bot 的任务',
-            projectId: 'proj-diy',
-            dir: null,
-            status: 'open',
-            closedAt: null,
-            pinnedAt: null,
-        });
-        store.saveTask({
-            id: 'task-3',
-            title: '只有软删 bot 的任务',
-            projectId: 'proj-diy',
-            dir: null,
-            status: 'open',
-            closedAt: null,
-            pinnedAt: null,
-        });
+        const db = new DatabaseSync(':memory:');
+        db.exec(`
+            CREATE TABLE agent_bots (id TEXT PRIMARY KEY, type TEXT NOT NULL, domain_id TEXT, deleted_at INTEGER, model_key TEXT, reasoning_effort TEXT);
+            CREATE TABLE work_projects (id TEXT PRIMARY KEY, dir TEXT);
+            CREATE TABLE work_tasks (id TEXT PRIMARY KEY, project_id TEXT);
+            INSERT INTO work_projects (id, dir) VALUES ('proj-diy', '~/git/diy/diy');
+            INSERT INTO work_projects (id, dir) VALUES ('proj-nodir', NULL);
+            INSERT INTO work_tasks (id, project_id) VALUES ('task-1', 'proj-diy');
+            INSERT INTO work_tasks (id, project_id) VALUES ('task-2', 'proj-diy');
+            INSERT INTO work_tasks (id, project_id) VALUES ('task-3', 'proj-diy');
+        `);
+        const bot = db.prepare(
+            'INSERT INTO agent_bots (id, type, domain_id, deleted_at, model_key, reasoning_effort) VALUES (?,?,?,?,?,?)',
+        );
+        bot.run('bot-diy', 'project', 'proj-diy', null, null, null);
+        bot.run('bot-nodir', 'project', 'proj-nodir', null, null, null);
+        bot.run('bot-task-1', 'task', 'task-1', null, null, null);
+        // 软删的 bot（死行）不算 owner
+        bot.run('bot-task-3-dead', 'task', 'task-3', 1, null, null);
 
-        seedBot(store, { id: 'bot-diy', type: 'project', domainId: 'proj-diy' });
-        seedBot(store, { id: 'bot-nodir', type: 'project', domainId: 'proj-nodir' });
-        seedBot(store, { id: 'bot-task-1', type: 'task', domainId: 'task-1' });
-        // 软删的 bot（死行）不算 owner（bots_domain 唯一：一 task 只能有一只 bot，所以另拿一个 task 试）
-        seedBot(store, { id: 'bot-task-3-dead', type: 'task', domainId: 'task-3', deletedAt: 1 });
+        const rt = makeRuntime(db);
+        expect(rt.columns('agent_bots').has('origin')).toBe(false);
+        expect(migration.done(rt)).toBe(false);
 
-        const rt = runtimeOf(store);
+        migration.up(rt);
+
         expect(rt.columns('agent_bots').has('origin')).toBe(true);
         expect(rt.columns('agent_bots').has('entity_kind')).toBe(true);
         expect(rt.columns('agent_bots').has('entity_ref')).toBe(true);
@@ -88,12 +78,11 @@ describe('bot-entity-fields 迁移', () => {
         expect(rt.columns('work_tasks').has('owner_bot_id')).toBe(true);
         expect(migration.done(rt)).toBe(true);
 
-        migration.up(rt);
-
         const rowOf = (id: string): Record<string, unknown> =>
-            store.db
-                .prepare('SELECT origin, entity_kind, entity_ref, parent_bot_id FROM agent_bots WHERE id = ?')
-                .get(id) as Record<string, unknown>;
+            db.prepare('SELECT origin, entity_kind, entity_ref, parent_bot_id FROM agent_bots WHERE id = ?').get(id) as Record<
+                string,
+                unknown
+            >;
 
         expect(rowOf('bot-diy')).toEqual({
             origin: 'entity',
@@ -101,7 +90,7 @@ describe('bot-entity-fields 迁移', () => {
             entity_ref: '~/git/diy/diy',
             parent_bot_id: null,
         });
-        // 没目录也能标「dir bot」（ref = NULL）
+        // 没目录也能标「dir bot」（ref = NULL；156 才要求 project 必绑目录）
         expect(rowOf('bot-nodir')).toEqual({
             origin: 'entity',
             entity_kind: 'dir',
@@ -117,34 +106,15 @@ describe('bot-entity-fields 迁移', () => {
         });
 
         const ownerOf = (id: string): unknown =>
-            (store.db.prepare('SELECT owner_bot_id FROM work_tasks WHERE id = ?').get(id) as { owner_bot_id: unknown })
+            (db.prepare('SELECT owner_bot_id FROM work_tasks WHERE id = ?').get(id) as { owner_bot_id: unknown })
                 .owner_bot_id;
         expect(ownerOf('task-1')).toBe('bot-task-1');
-        expect(ownerOf('task-2')).toBeNull(); // 没 bot → 不填
-        expect(ownerOf('task-3')).toBeNull(); // 只有软删的 bot → 不算
+        expect(ownerOf('task-2')).toBeNull(); // 没有 bot
+        expect(ownerOf('task-3')).toBeNull(); // 只有软删 bot
 
-        // 幂等：再跑一遍不变
+        // 幂等 + 不覆盖已有值：改过的 entity_ref 再跑一次不被项目目录冲掉
+        db.prepare("UPDATE agent_bots SET entity_ref = '/custom/ref' WHERE id = 'bot-diy'").run();
         migration.up(rt);
-        expect(ownerOf('task-1')).toBe('bot-task-1');
-        expect(rowOf('bot-diy')['origin']).toBe('entity');
-    });
-
-    it('重跑只补 NULL，不覆盖已有值', () => {
-        const store = openTestStore();
-        const migration = migrations.find((item) => item.id === 'bot-entity-fields');
-        if (migration === undefined) return;
-
-        store.saveProject({ id: 'proj-diy', name: 'diy', dir: '~/git/diy/diy', createdAt: 100 });
-        seedBot(store, { id: 'bot-diy', type: 'project', domainId: 'proj-diy' });
-        store.db.prepare("UPDATE agent_bots SET origin = 'worker', entity_kind = 'stock' WHERE id = 'bot-diy'").run();
-
-        migration.up(runtimeOf(store));
-
-        const row = store.db
-            .prepare("SELECT origin, entity_kind, entity_ref FROM agent_bots WHERE id = 'bot-diy'")
-            .get() as Record<string, unknown>;
-        expect(row['origin']).toBe('worker');
-        expect(row['entity_kind']).toBe('stock');
-        expect(row['entity_ref']).toBe('~/git/diy/diy'); // NULL 的照补
+        expect((rowOf('bot-diy') as { entity_ref: string }).entity_ref).toBe('/custom/ref');
     });
 });
