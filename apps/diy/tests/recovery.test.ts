@@ -149,6 +149,32 @@ describe('启动恢复清单', () => {
         expect(list.chats.find((chat) => chat.id === 'proj:diy')?.messages).toBe(2);
     });
 
+    it('已软删 bot 的房间不列（迁移 150 收敛掉的 task bot 只剩只读历史）', async () => {
+        /*
+         * 用户 2026-12-29 报：重启后恢复清单里冒出一个静了 23 小时的「待恢复」——
+         * 其实是迁移 150-task-bot-convergence 软删掉的老 task bot 房：它被一次 SIGTERM 打断，
+         * 留下 working 投递 + 未收尾轮；bot 已经软删（只读历史），不是「待恢复」。
+         */
+        const db = openStore(join(home, 'diy.db'));
+        try {
+            const botId = db.ensureBot('task', 'task:dead-1');
+            db.openTurn('task:dead-1', { botId, turn: 1, turnId: 'turn-dead', at: Date.now() - 60_000 });
+            db.setDelivery({
+                chatId: 'task:dead-1',
+                messageId: 'm-dead',
+                botId,
+                state: 'working',
+                turnId: 'turn-dead',
+            });
+            db.softDeleteBot(botId);
+        } finally {
+            db.db.close();
+        }
+
+        const list = await binding.invoke<unknown, RecoveryList>('diy.recovery.list', { input: {} });
+        expect(list.chats.map((chat) => chat.id)).not.toContain('task:dead-1');
+    });
+
     it('**本进程**刚排上 / 刚开轮的账不算「上次断掉」（判据是 `bootAt`，不是「多久没产出」）', async () => {
         /*
          * 现场（2026-12-08 用户报）：提示每次开新页面都弹，而那个房间的 bot 其实正在正常干活。

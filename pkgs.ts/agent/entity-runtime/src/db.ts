@@ -3809,15 +3809,23 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
              *
              * 轮已收尾但投递没来得及标 delivered（H4：崩在 journal.commit 与标 delivered
              * 之间）⇒ `ended_at IS NOT NULL` ⇒ 自然排除，不再需要调用方读 journal 兜底。
+             *
+             * 已软删的 bot（`agent_bots.deleted_at IS NOT NULL`）不算「待恢复」（2026-12-29 用户报）：
+             * 迁移 150-task-bot-convergence 把老 task bot 软删了（只读历史），但被打断的 working
+             * 投递 + 未收尾轮还留着 —— 不排除就会在每次重启的恢复清单里反复冒出「静了 N 小时」的
+             * 僵尸房间（连标题都退化成裸 chat id，因为 listChats 已不派生 task 房）。
+             * 用 NOT EXISTS 而不是 JOIN：找不到 bot 行的老数据仍按原口径算数，只排除**明确软删**的。
              */
             const rows = db
                 .prepare(
                     `SELECT d.chat_id AS chat_id, COUNT(*) AS n FROM chat_deliveries d
-                     WHERE (d.state = 'pending' AND d.updated_at < ?)
+                     WHERE ((d.state = 'pending' AND d.updated_at < ?)
                         OR (d.state = 'working' AND EXISTS (
                               SELECT 1 FROM agent_turns t
                               WHERE t.chat_id = d.chat_id AND t.bot_id = d.bot_id AND t.turn_id = d.turn_id
-                                AND t.ended_at IS NULL AND t.started_at < ?))
+                                AND t.ended_at IS NULL AND t.started_at < ?)))
+                       AND NOT EXISTS (
+                           SELECT 1 FROM agent_bots b WHERE b.id = d.bot_id AND b.deleted_at IS NOT NULL)
                      GROUP BY d.chat_id`,
                 )
                 .all(bootAt, bootAt) as Array<Record<string, unknown>>;
