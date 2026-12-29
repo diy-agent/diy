@@ -41,15 +41,13 @@ extraResources:
   - from: ../../../node_modules/tinypool
     to: diy/node_modules/tinypool
 
-# 自动更新源：GitHub Releases（public 仓 → 免 token）
+# 自动更新源：generic provider（feed 在下载域名根：latest.yml / beta.yml）。
+# URL 不写进仓（域名/桶见私有运维文档）；CI build 前用仓库变量 UPDATE_URL 覆写下面这行（release.yml「注入更新源 URL」步）。
+# electron-updater：channel=latest（默认）→ <url>/latest.yml；channel=beta（app 设置「接收内测版」）→ <url>/beta.yml
+# feed 在域名根，exe 在 releases/<version>/ → feed 里的路径由 scripts/release-feed.mjs 补前缀。
 publish:
-  provider: github
-  owner: diy-agent
-  repo: diy
-  releaseType: release
-  # tag 沿用旧 app 的 diy-v<version>（electron-builder 缺省是 v<version>）；
-  # 客户端 electron-updater 不看 tag 前缀，只认 GitHub 的「latest release」里的 latest*.yml
-  tagNamePrefix: diy-v
+  provider: generic
+  url: https://example.invalid/
 
 mac:
   icon: res/icon.icns
