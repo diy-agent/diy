@@ -16,18 +16,12 @@
 
 import * as React from 'react';
 
-import {
-    ConfirmDeleteDialog,
-    CreateProjectDialog,
-    CreateTaskDialog,
-    SettingsDialog,
-} from './components/Dialogs';
+import { ConfirmDeleteDialog, CreateTaskDialog, SettingsDialog } from './components/Dialogs';
 import type { Chat } from './model';
 import { actions, useDefaultModelKey, useChats, useWorks } from './store';
 
 type Dialog =
     | null
-    | { kind: 'project' }
     | { kind: 'settings' }
     | { kind: 'task'; projectId: string }
     | { kind: 'delete'; chatId: string };
@@ -52,7 +46,16 @@ export function useChatDialogs(): Dialogs {
     const defaultModelKey = useDefaultModelKey();
     const [dialog, setDialog] = React.useState<Dialog>(null);
 
-    const openProject = React.useCallback(() => setDialog({ kind: 'project' }), []);
+    // 新建项目不再开自己的弹窗：点一下直接弹系统目录选择器，选完就建（2026-12-29 u76）。
+    // 系统选择器开着时挡住连点（否则会弹两层）。
+    const pickingRef = React.useRef(false);
+    const openProject = React.useCallback(() => {
+        if (pickingRef.current) return;
+        pickingRef.current = true;
+        void actions.createProjectFromPicker().finally(() => {
+            pickingRef.current = false;
+        });
+    }, []);
     const openTask = React.useCallback((projectId: string) => setDialog({ kind: 'task', projectId }), []);
     const openSettings = React.useCallback(() => setDialog({ kind: 'settings' }), []);
     const requestDelete = React.useCallback((target: Chat) => setDialog({ kind: 'delete', chatId: target.id }), []);
@@ -65,12 +68,6 @@ export function useChatDialogs(): Dialogs {
 
     const element = (
         <>
-            {dialog?.kind === 'project' && (
-                <CreateProjectDialog
-                    onClose={() => setDialog(null)}
-                    onSubmit={(input) => actions.createProject(input)}
-                />
-            )}
             {dialog?.kind === 'task' && taskProject !== undefined && (
                 <CreateTaskDialog
                     project={taskProject}

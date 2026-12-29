@@ -5,7 +5,6 @@ import { Button, Input } from '@diy-agent/ui-shadcn';
 
 import { chatTitle, type Chat } from '../model';
 import { dialogOwner, useDraftForm } from '../drafts';
-import { diy } from '../store';
 import { ModelPicker } from './ModelPicker';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@diy-agent/ui-shadcn';
 
@@ -16,8 +15,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@diy-agent/ui-
  * `aria-modal` / 初始焦点 / 关闭后焦点还原 / 滚动锁；Esc 挂 document 还会在
  * 嵌套弹窗时一次把外层一起关掉。这些现在全由 Base UI 的 Dialog 原语负责。
  *
- * 保留 `Modal` 这个名字与签名，让 5 个业务弹窗（新建项目 / 新建任务 / 删除确认 /
- * 加成员 / 模型与设置）零改动。`size` 默认 md；`wide` 留给需要多条表格列的弹窗。
+ * 保留 `Modal` 这个名字与签名，让业务弹窗（新建任务 / 删除确认 / 模型与设置）
+ * 零改动。`size` 默认 md；`wide` 留给需要多条表格列的弹窗。
  */
 export function Modal({
     title,
@@ -44,102 +43,6 @@ export function Modal({
                 {children}
             </DialogContent>
         </Dialog>
-    );
-}
-
-/** 目录名 → dir bot 名（路径末段；没有就用「项目」） */
-function projectNameOfDir(dir: string): string {
-    const trimmed = dir.replace(/[\\/]+$/, '');
-    const base = trimmed.split(/[\\/]/).pop() ?? '';
-    return base.trim() === '' ? '项目' : base.trim();
-}
-
-export function CreateProjectDialog({
-    onClose,
-    onSubmit,
-}: {
-    onClose: () => void;
-    onSubmit: (input: { name: string; dir: string }) => void | Promise<void>;
-}) {
-    // 2026-12-28 u70：不再手输项目名 / 目录 —— 打开即弹系统目录选择器，选完直接建
-    const [phase, setPhase] = React.useState<'picking' | 'submitting' | 'error'>('picking');
-    const [error, setError] = React.useState<string | null>(null);
-    const startedRef = React.useRef(false);
-    const ticketRef = React.useRef(0);
-
-    const pick = React.useCallback(async (): Promise<void> => {
-        const ticket = ++ticketRef.current;
-        setPhase('picking');
-        setError(null);
-        try {
-            const picked = await diy.projects.pickDirectory('选择目录（新建 dir bot）');
-            if (ticket !== ticketRef.current) return;
-            if (picked.dir === null || picked.dir === '') {
-                setError(
-                    picked.reason === 'unsupported' || picked.reason === 'cancelled'
-                        ? picked.reason === 'unsupported'
-                            ? '当前环境不支持系统目录选择器'
-                            : '没有选择目录'
-                        : `选择目录失败：${picked.reason ?? '未知原因'}`,
-                );
-                setPhase('error');
-                return;
-            }
-            const dir = picked.dir;
-            setPhase('submitting');
-            await onSubmit({ name: projectNameOfDir(dir), dir });
-            if (ticket === ticketRef.current) onClose();
-        } catch (cause: unknown) {
-            if (ticket !== ticketRef.current) return;
-            setError(cause instanceof Error ? cause.message : String(cause));
-            setPhase('error');
-        }
-    }, [onClose, onSubmit]);
-
-    React.useEffect(() => {
-        if (startedRef.current) return;
-        startedRef.current = true;
-        void pick();
-        return () => {
-            ticketRef.current += 1;
-        };
-    }, [pick]);
-
-    return (
-        <Modal title="选择目录新建 dir bot" onClose={onClose}>
-            <div className="space-y-3 text-sm" data-create-project>
-                {phase === 'picking' ? (
-                    <p className="text-muted-foreground">正在打开系统目录选择器…（在弹窗里选一个文件夹，选完直接创建）</p>
-                ) : phase === 'submitting' ? (
-                    <p className="text-muted-foreground">正在创建 dir bot…</p>
-                ) : (
-                    <p className="rounded-lg border border-destructive/40 px-2 py-1.5 text-xs text-destructive" data-create-project-error>
-                        {error ?? '创建失败'}
-                    </p>
-                )}
-            </div>
-            <div className="mt-4 flex justify-end gap-2">
-                <Button
-                    variant="outline"
-                    size="lg"
-                    onClick={() => {
-                        ticketRef.current += 1;
-                        onClose();
-                    }}
-                >
-                    取消
-                </Button>
-                <Button
-                    variant="default"
-                    size="lg"
-                    disabled={phase === 'picking' || phase === 'submitting'}
-                    data-create-project-repick
-                    onClick={() => void pick()}
-                >
-                    重新选择目录
-                </Button>
-            </div>
-        </Modal>
     );
 }
 
