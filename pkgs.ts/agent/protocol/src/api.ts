@@ -740,6 +740,7 @@ export const workerLeasesApi = RpcSchema.group({
                 parentBotId: Id.optional().describe('只看这个派活者的租约'),
                 status: z.enum(['active', 'released', 'expired', 'revoked']).optional(),
             },
+            // { leases, activity }：activity 按 Work 投影最新 worker 会话的活动（u85，键 = workId）
             output: Any,
         }),
         reclaimExpired: RpcSchema.unary({
@@ -1297,7 +1298,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'workerLeases.heartbeat': '租约续期（worker 只能续自己的 + token 要匹配；人 / owner 不限）',
     'workerLeases.release': '释放租约（worker 干完 / owner 代收）：active → released',
     'workerLeases.revoke': '回收租约（owner / 人）：active → revoked；同 Work 可再 acquire（新 token）',
-    'workerLeases.list': '查租约（读前先懒判过期；按 work / worker / parent / status 筛）',
+    'workerLeases.list': '查租约（读前先懒判过期；按 work / worker / parent / status 筛）+ activity：按 Work 投影的 worker 会话活动（running / queued / pendingAsks / unread / broken）',
     'workerLeases.reclaimExpired': '显式跑一遍过期懒判（active 且 expires_at < now → expired + 清 assignee）',
     'workerLeases.write': 'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前 active 租约，否则拒）',
     'workItems.get': '一条WorkItem的全貌：本身 + 步骤 + 挂在上面的决策与日志',

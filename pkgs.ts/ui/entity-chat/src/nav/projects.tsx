@@ -2,47 +2,409 @@
 //
 // 设计：
 //   · 侧栏只列 bot（项目 / dir bot 房）—— Work 是 bot 的内部工作，不再作为导航树节点；
-//   · bot 行下一条「蜂窝」：**一格 = 一个未归档的 Work**（u78；u83 改四态）—— 状态看该 Work 的
-//     worker 租约（Work 级租约，u78）：
-//       · 亮绿闪 = 现在在跑（active 租约；可点开 worker 会话）；
-//       · 实心淡色（静态）= 已开工但当前停工（有租约历史 / worker session）；
-//       · 空框 = 有任务未开工（没有任何租约记录）；
-//       · closed 的 Work 不占格子（历史区已有入口）。
-//     铺不下就自动换行（不截断）。
+//   · bot 行下一条「蜂窝」：**一格 = 一个未归档的 Work**（u78；u83 四态；u85 挂 worker 活动；
+//     u86 加第三档「多行丰富」大头像式）。一格只说主状态，优先级：
+//       出错红（broken）> 待答 ?（pendingAsks）> 在跑绿闪（active 租约 / running）
+//       > 已开工淡（有租约历史）> 未开工空框（没有任何租约）。
+//     worker 活动来自服务端按 Work 投影的 `workerLeases.list().activity`（u85）——
+//     worker 会话不进 chat.list，界面自己算不出 running / queued / pendingAsks / unread / broken。
+//   · closed 的 Work 不占格子（历史区已有入口）。铺不下就自动换行（不截断）。
+//   · 密度三档（`honeyDensity.ts`）：
+//       one-line 单行        —— 小格挤在 bot 行里；
+//       two-line 多行简单    —— bot 行 + 下一行小格；
+//       rich 多行丰富        —— 大头像式：worker 首字母块（带 bot 颜色）+ 状态环/角标（可同时表达
+//                               多个：在跑=绿环呼吸 / 待答=? 角标 / 出错=红边 / 排队=沙漏角标 /
+//                               已开工停工=实心静态），hover 给全（work 标题 + worker 名 + 状态 +
+//                               最后活动），点击开 worker 会话（沿用 diy:open-worker）。
 //   · 租约变更走项目房广播 `lease.changed`（u84）：收到即重拉 workerLeases.list；5s 轮询留作兜底。
 //
 // 三块内建来源都长这样：导出一个 `NavSource`，注册在 `nav/index.ts`。
 
-import { Plus } from 'lucide-react';
+import { Hourglass, Plus } from 'lucide-react';
 import * as React from 'react';
 
 import { ChatRow } from '../components/ChatRow';
-import { chatTitle, isPinned, type Chat } from '../model';
+import { chatTitle, formatActivityAgo, formatAtAbsolute, isPinned, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
-import { diy, useChats, useWorks } from '../store';
+import { diy, useBots, useChats, useWorks } from '../store';
 import { useHoneyDensity } from './honeyDensity';
+
+export type LeaseLite = {
+    id: string;
+    workId?: string;
+    workerBotId?: string;
+    sessionId?: string;
+    status?: string;
+    fencingToken?: number;
+    createdAt?: number;
+};
+
+/** 服务端按 Work 投影的 worker 会话活动（u85；`workerLeases.list().activity[workId]`） */
+export type WorkerActivity = {
+    running?: boolean;
+    queued?: number;
+    pendingAsks?: number;
+    unread?: number;
+    broken?: boolean;
+};
+
+/** 一格的主状态（u85 五态；优先级见 `cellStateOf`） */
+export type BeeState = 'error' | 'asking' | 'running' | 'paused' | 'unstarted';
+
+/** 丰富格需要的最小 bot 信息（名字 / 颜色；`store` 的 bots 表结构兼容） */
+export type BotLite = { name?: string; color?: string };
+
+/** 一格（小格 / 丰富格共用一份投影；render 只按 density 选画法） */
+export type CellView = {
+    workId: string;
+    workTitle: string;
+    state: BeeState;
+    /** 该 Work 最新一张租约（active 或历史）；未开工 = 无 */
+    lease?: LeaseLite;
+    /** 服务端按 Work 投影的 worker 活动（缺省 = 老服务端 / 没数据） */
+    activity?: WorkerActivity;
+    /** 有 worker 会话（lease.sessionId）即可点开（沿用 diy:open-worker） */
+    clickable: boolean;
+    /** 小格 label / aria-label / tooltip 的那一句话 */
+    label: string;
+    workerName: string;
+    workerColor?: string;
+    lastActivityAt?: number;
+};
+
+/** 蜂窝含义（title/aria-label 用一份，别两处各写） */
+function honeyHint(count: number): string {
+    return (
+        `一格 = 一个未归档 Work（共 ${count} 个）：` +
+        '红=worker 出错｜?=worker 待答｜亮绿闪=worker 在跑（可点开 worker 会话）｜' +
+        '淡实心=已开工、当前停工｜空框=未开工（还没派过 worker）｜已归档的不占格子'
+    );
+}
+
+/** 每个 Work 只认最新一张租约（fencing token 每 Work 单调 +1；同 token 退 createdAt） */
+function latestLeaseByWork(leases: readonly LeaseLite[]): Map<string, LeaseLite> {
+    const latest = new Map<string, LeaseLite>();
+    for (const lease of leases) {
+        const workId = lease.workId;
+        if (workId === undefined || workId === '') continue;
+        const prev = latest.get(workId);
+        if (prev === undefined) {
+            latest.set(workId, lease);
+            continue;
+        }
+        const token = lease.fencingToken ?? 0;
+        const prevToken = prev.fencingToken ?? 0;
+        const createdAt = lease.createdAt ?? 0;
+        const prevAt = prev.createdAt ?? 0;
+        if (token > prevToken || (token === prevToken && createdAt >= prevAt)) latest.set(workId, lease);
+    }
+    return latest;
+}
+
+/**
+ * 一格的主状态（u85）：**一格只说一件事**，按优先级取第一个成立的：
+ *   出错红（broken）> 待答 ?（pendingAsks）> 在跑绿闪（active 租约 / running）
+ *   > 已开工淡（有租约历史）> 未开工空框（没有任何租约）。
+ */
+export function cellStateOf(input: { lease?: LeaseLite; activity?: WorkerActivity }): BeeState {
+    const { lease, activity } = input;
+    if (activity?.broken === true) return 'error';
+    if ((activity?.pendingAsks ?? 0) > 0) return 'asking';
+    if (activity?.running === true || lease?.status === 'active') return 'running';
+    if (lease !== undefined) return 'paused';
+    return 'unstarted';
+}
+
+function cellLabelOf(input: {
+    workTitle: string;
+    state: BeeState;
+    activity?: WorkerActivity;
+    clickable: boolean;
+}): string {
+    const { workTitle, state, activity, clickable } = input;
+    const openHint = clickable ? '（点开 worker 会话）' : '';
+    if (state === 'error') return `${workTitle} · worker 出错（上一轮要处理）${openHint}`;
+    if (state === 'asking') {
+        return `${workTitle} · worker 待答（${activity?.pendingAsks ?? 1} 个提问等你回答）${openHint}`;
+    }
+    if (state === 'running') {
+        return clickable
+            ? `${workTitle} · worker 在跑（点开 worker 会话）`
+            : `${workTitle} · worker 在跑（没有 session，不可点）`;
+    }
+    if (state === 'paused') return `${workTitle}（已开工，当前停工）`;
+    return `${workTitle}（未开工，还没有租约）`;
+}
+
+/** 丰富格 hover 的状态文案（含排队 / 未读这类次要角标，小格放不下就在 hover 给全） */
+function cellStateTextOf(cell: CellView): string {
+    const act = cell.activity;
+    const base =
+        cell.state === 'error'
+            ? '出错（上一轮要处理）'
+            : cell.state === 'asking'
+              ? `待答（${act?.pendingAsks ?? 1} 个提问等你回答）`
+              : cell.state === 'running'
+                ? 'worker 在跑'
+                : cell.state === 'paused'
+                  ? '已开工，当前停工'
+                  : '未开工';
+    const extras: string[] = [];
+    // 次要事实（被主状态盖住的待答 / 排队 / 未读）不丢：hover 里补齐（用户 2026-12-29：丰富格「hover 给全」）
+    if ((act?.pendingAsks ?? 0) > 0 && cell.state !== 'asking') extras.push(`待答 ${act?.pendingAsks}`);
+    if ((act?.queued ?? 0) > 0) extras.push(`排队 ${act?.queued}`);
+    if ((act?.unread ?? 0) > 0) extras.push(`未读 ${act?.unread}`);
+    return extras.length === 0 ? base : `${base} · ${extras.join(' · ')}`;
+}
+
+/** 丰富格的 hover 文案：work 标题 + worker 名 + 状态 + 最后活动时间（u86） */
+export function richLabelOf(cell: CellView, now: number): string {
+    const at = cell.lastActivityAt;
+    const activity =
+        at === undefined
+            ? '还没有活动'
+            : `${formatActivityAgo(at, now) ?? '—'}（${formatAtAbsolute(at) ?? '—'}）`;
+    return `${cell.workTitle} · worker ${cell.workerName} · ${cellStateTextOf(cell)} · 最后活动 ${activity}`;
+}
+
+/**
+ * 蜂窝一格 = 一个未归档 Work（u78 / u83 / u85）：
+ * 主状态取 `cellStateOf`；worker 活动读服务端按 Work 投影的 `activity`（缺省 = 没有，退回租约四态）。
+ */
+export function cellsOf(
+    projectId: string,
+    works: Chat[],
+    leases: LeaseLite[],
+    activity: Record<string, WorkerActivity> = {},
+    bots: Record<string, BotLite> = {},
+): CellView[] {
+    const openWorks = works.filter((work) => work.projectId === projectId && work.status !== 'closed');
+    const latestByWork = latestLeaseByWork(leases);
+    const cells: CellView[] = [];
+    for (const work of openWorks) {
+        const workTitle = chatTitle(work);
+        const lease = latestByWork.get(work.id);
+        const act = activity[work.id];
+        const state = cellStateOf({
+            ...(lease === undefined ? {} : { lease }),
+            ...(act === undefined ? {} : { activity: act }),
+        });
+        const clickable = lease?.sessionId !== undefined && lease.sessionId !== '';
+        const bot = lease?.workerBotId === undefined ? undefined : bots[lease.workerBotId];
+        const botName = (bot?.name ?? '').trim();
+        // worker bot 在 bots 表里现算出的名字是 'bot'（它依附的 worker 会话不进 listChats）——
+        // 展示用 'worker' 更说得清是 subbot，免得 hover 里出现两个「bot」。
+        const workerName = botName === '' || botName === 'bot' ? 'worker' : botName;
+        const rawAt = (work as unknown as Record<string, unknown>)['lastActivityAt'];
+        const lastActivityAt = typeof rawAt === 'number' && Number.isFinite(rawAt) ? rawAt : undefined;
+        cells.push({
+            workId: work.id,
+            workTitle,
+            state,
+            ...(lease === undefined ? {} : { lease }),
+            ...(act === undefined ? {} : { activity: act }),
+            clickable,
+            label: cellLabelOf({ workTitle, state, activity: act, clickable }),
+            workerName,
+            ...(bot?.color === undefined || bot.color === '' ? {} : { workerColor: bot.color }),
+            ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
+        });
+    }
+    return cells;
+}
+
+const CELL_CLASS: Record<BeeState, string> = {
+    error: 'bg-destructive',
+    asking: 'bg-sky-500',
+    running: 'bg-emerald-500 animate-pulse',
+    paused: 'bg-emerald-500/30',
+    unstarted: 'border border-muted-foreground/50',
+};
+
+/** 待答角标 `?`（小格与丰富格共用形状；颜色沿用 design.md 状态色里的 sky） */
+function AskDot({ small = false }: { small?: boolean }): React.JSX.Element {
+    return (
+        <span
+            aria-hidden
+            className={`pointer-events-none absolute flex items-center justify-center rounded-full bg-sidebar font-semibold leading-none text-sky-500 ${
+                small ? '-right-1.5 -top-1.5 size-3 text-xs' : '-right-1 -top-1 size-4 text-xs ring-1 ring-sky-500/40'
+            }`}
+        >
+            ?
+        </span>
+    );
+}
+
+/** 排队角标（沙漏，琥珀）：丰富格可同时表达多个状态时用 */
+function QueuedBadge(): React.JSX.Element {
+    return (
+        <span
+            aria-hidden
+            className="pointer-events-none absolute -bottom-1 -right-1 flex size-4 items-center justify-center rounded-full bg-sidebar text-amber-500 ring-1 ring-amber-500/40"
+        >
+            <Hourglass className="size-3" strokeWidth={2.2} />
+        </span>
+    );
+}
+
+/** 触发器：点格子开 worker 会话（沿用全页面的 diy:open-worker 入口） */
+function openWorkerOf(cell: CellView): void {
+    if (!cell.clickable || cell.lease === undefined) return;
+    window.dispatchEvent(new CustomEvent('diy:open-worker', { detail: cell.lease }));
+}
+
+/** 小格蜂窝（单行 / 多行简单）：一格一个主状态 */
+function Honeycomb({ cells, inline }: { cells: CellView[]; inline?: boolean }) {
+    if (cells.length === 0) return null;
+    const size = inline ? 'size-1.5' : 'size-2';
+    const hint = honeyHint(cells.length);
+    return (
+        <div
+            className={`flex shrink-0 flex-wrap items-center gap-1 ${inline ? '' : 'ml-8 mt-1'}`}
+            data-honeycomb={inline ? 'inline' : 'below'}
+            data-honey-count={cells.length}
+            title={hint}
+            aria-label={hint}
+        >
+            {cells.map((cell) => {
+                // 可点（有 worker 会话）vs 不可点：环 + hover 环 + cursor-pointer 只给可点的
+                const tone = cell.clickable
+                    ? `${CELL_CLASS[cell.state]} cursor-pointer ring-1 ring-foreground/25 hover:ring-2 hover:ring-foreground/50`
+                    : `${CELL_CLASS[cell.state]} cursor-default`;
+                return (
+                    <button
+                        key={cell.workId}
+                        type="button"
+                        title={cell.label}
+                        aria-label={cell.label}
+                        aria-disabled={cell.clickable ? undefined : true}
+                        tabIndex={cell.clickable ? 0 : -1}
+                        data-honey-cell={cell.state}
+                        data-honey-work={cell.workId}
+                        data-honey-clickable={cell.clickable ? 'true' : 'false'}
+                        className={`relative ${size} rounded-xs ${tone}`}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            openWorkerOf(cell);
+                        }}
+                    >
+                        {cell.state === 'asking' ? <AskDot small /> : null}
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+
+const RICH_RING: Record<BeeState, string> = {
+    error: 'ring-2 ring-destructive',
+    asking: 'ring-2 ring-sky-500',
+    running: 'ring-2 ring-emerald-500 animate-pulse',
+    // 已开工停工 = 实心静态（底色见 richStyleOf 的 38% 混合；无 bot 颜色时退成淡底）
+    paused: '',
+    unstarted: 'border border-dashed border-muted-foreground/50 text-muted-foreground',
+};
+
+/** 首字母块取 Work 标题首字（worker 名现在统一 'worker'，取它分不出是哪件事） */
+function initialOf(cell: CellView): string {
+    const source = cell.workTitle.trim() || cell.workerName.trim();
+    const chars = Array.from(source);
+    return chars.length === 0 ? '?' : chars[0]!.toUpperCase();
+}
+
+/** 头像块的 bot 颜色：字色 = bot.color，底色 = 同色 22%（已开工停工 38% = 更实的静态填充） */
+function richStyleOf(cell: CellView): React.CSSProperties | undefined {
+    if (cell.state === 'unstarted' || cell.workerColor === undefined) return undefined;
+    const mix = cell.state === 'paused' ? 38 : 22;
+    return {
+        color: cell.workerColor,
+        background: `color-mix(in oklab, ${cell.workerColor} ${mix}%, transparent)`,
+    };
+}
+
+/** 多行丰富（u86）：大头像式——状态用 环 + 角标 同时表达多个 */
+function RichHoneycomb({ cells }: { cells: CellView[] }) {
+    if (cells.length === 0) return null;
+    const hint = honeyHint(cells.length);
+    const now = Date.now();
+    return (
+        <div
+            className="ml-8 mt-1.5 flex shrink-0 flex-wrap items-center gap-2"
+            data-honeycomb="rich"
+            data-honey-density="rich"
+            data-honey-count={cells.length}
+            title={hint}
+            aria-label={hint}
+        >
+            {cells.map((cell) => {
+                const label = richLabelOf(cell, now);
+                const tone = RICH_RING[cell.state];
+                const fallbackFill =
+                    cell.workerColor === undefined && cell.state !== 'unstarted'
+                        ? 'bg-foreground/10 text-foreground'
+                        : '';
+                const interactive = cell.clickable
+                    ? 'cursor-pointer hover:brightness-110'
+                    : 'cursor-default';
+                return (
+                    <button
+                        key={cell.workId}
+                        type="button"
+                        title={label}
+                        aria-label={label}
+                        aria-disabled={cell.clickable ? undefined : true}
+                        tabIndex={cell.clickable ? 0 : -1}
+                        data-honey-cell={cell.state}
+                        data-honey-work={cell.workId}
+                        data-honey-clickable={cell.clickable ? 'true' : 'false'}
+                        data-honey-rich="true"
+                        className={`relative flex size-7 items-center justify-center rounded-full text-xs font-medium ${tone} ${fallbackFill} ${interactive}`}
+                        style={richStyleOf(cell)}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            openWorkerOf(cell);
+                        }}
+                    >
+                        <span aria-hidden>{initialOf(cell)}</span>
+                        {(cell.activity?.pendingAsks ?? 0) > 0 ? <AskDot /> : null}
+                        {(cell.activity?.queued ?? 0) > 0 ? <QueuedBadge /> : null}
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
 
 function ProjectsBlock({ context }: { context: NavContext }) {
     // 只订阅列表：别的房间来了一条消息（`lastActivity` 变了）时这个引用不变，
     // 块本身不重渲 —— 那一行的「最后活动」由行自己订阅。
     const chats = useChats();
     const works = useWorks();
+    const bots = useBots();
     const { open, host } = context;
-    // 拉 worker 租约（蜂窝状态 = 租约四态）：收到项目房广播 `lease.changed` / 重连 `ready` 时即时重拉；
-    // 5s 轮询降为兜底（传输层没有 watch 的宿主 / 丢事件时靠它）
+    // 拉 worker 租约 + 按 Work 投影的 worker 活动（u85）：收到项目房广播 `lease.changed` /
+    // 重连 `ready` 时即时重拉；5s 轮询降为兜底（传输层没有 watch 的宿主 / 丢事件时靠它）
     const [leases, setLeases] = React.useState<LeaseLite[]>([]);
+    const [activity, setActivity] = React.useState<Record<string, WorkerActivity>>({});
     const aliveRef = React.useRef(true);
     const load = React.useCallback((): void => {
         const api = (
             diy as unknown as {
-                workerLeases?: { list: (i?: Record<string, unknown>) => Promise<{ leases: LeaseLite[] }> };
+                workerLeases?: {
+                    list: (i?: Record<string, unknown>) => Promise<{
+                        leases: LeaseLite[];
+                        activity?: Record<string, WorkerActivity>;
+                    }>;
+                };
             }
         ).workerLeases;
         if (api === undefined) return;
         void api
             .list()
             .then((res) => {
-                if (aliveRef.current) setLeases(res.leases ?? []);
+                if (!aliveRef.current) return;
+                setLeases(res.leases ?? []);
+                setActivity(res.activity ?? {});
             })
             .catch(() => {
                 /* 拉不到就空：下一轮轮询 / 广播再试 */
@@ -91,135 +453,14 @@ function ProjectsBlock({ context }: { context: NavContext }) {
                     project={project}
                     works={works}
                     leases={leases}
+                    activity={activity}
+                    bots={bots}
                     compact={!open}
                     onCreateTask={host.onCreateTask}
                     onRequestDelete={host.onRequestDelete}
                 />
             ))}
         </>
-    );
-}
-
-/**
- * 一格 = 一个未归档 Work（u83 四态里的三种画得出来的；closed 不画）：
- *   · run       亮绿闪 = 现在在跑（active 租约，可点开 worker 会话）
- *   · paused    实心淡色（静态）= 已开工但当前停工（有租约历史 / worker session）
- *   · unstarted 空框 = 有任务未开工（没有任何租约记录）
- */
-type Cell = 'run' | 'paused' | 'unstarted';
-
-export type LeaseLite = {
-    id: string;
-    workId?: string;
-    workerBotId?: string;
-    sessionId?: string;
-    status?: string;
-    fencingToken?: number;
-};
-
-/** 一格：`clickable` 只有「该 Work 有 active worker 租约 + 有 sessionId」才为 true（点开 worker 会话） */
-type CellView = { workId: string; state: Cell; lease?: LeaseLite; label: string; clickable: boolean };
-
-/** 蜂窝含义（title/aria-label 用一份，别两处各写） */
-function honeyHint(count: number): string {
-    return (
-        `一格 = 一个未归档 Work（共 ${count} 个）：` +
-        '亮绿闪=worker 在跑（可点开 worker 会话）｜淡实心=已开工、当前停工｜空框=未开工（还没派过 worker）｜已归档的不占格子'
-    );
-}
-
-/**
- * 侧栏蜂窝（u78 一格 = 一个 Work；u83 改四态 + 只画 open）。
- *
- * 只画 `status !== 'closed'` 的 Work（closed 归历史区，不占格子）：
- *   · 有 active 租约 → run（可点开 worker 会话）；
- *   · 有该 Work 的租约历史（status 非 active）或存在 worker session → paused；
- *     （worker session 由 acquire 时建出、与租约 1:1，所以有租约记录即已投入过工作）
- *   · 没有任何租约记录 → unstarted（空框）。
- */
-export function cellsOf(projectId: string, works: Chat[], leases: LeaseLite[]): CellView[] {
-    const openWorks = works.filter((work) => work.projectId === projectId && work.status !== 'closed');
-    const activeByWork = new Map<string, LeaseLite>();
-    const workedBefore = new Set<string>();
-    for (const lease of leases) {
-        if (lease.workId === undefined) continue;
-        if (lease.status === 'active') activeByWork.set(lease.workId, lease);
-        else workedBefore.add(lease.workId);
-    }
-    const cells: CellView[] = [];
-    for (const work of openWorks) {
-        const title = chatTitle(work);
-        const lease = activeByWork.get(work.id);
-        if (lease !== undefined) {
-            const clickable = lease.sessionId !== undefined && lease.sessionId !== '';
-            cells.push({
-                workId: work.id,
-                state: 'run',
-                lease,
-                clickable,
-                label: clickable
-                    ? `${title} · worker 在跑（点开 worker 会话）`
-                    : `${title} · worker 在跑（没有 session，不可点）`,
-            });
-        } else if (workedBefore.has(work.id)) {
-            cells.push({ workId: work.id, state: 'paused', clickable: false, label: `${title}（已开工，当前停工）` });
-        } else {
-            cells.push({
-                workId: work.id,
-                state: 'unstarted',
-                clickable: false,
-                label: `${title}（未开工，还没有租约）`,
-            });
-        }
-    }
-    return cells;
-}
-
-const CELL_CLASS: Record<Cell, string> = {
-    run: 'bg-emerald-500 animate-pulse',
-    paused: 'bg-emerald-500/30',
-    unstarted: 'border border-muted-foreground/50',
-};
-
-function Honeycomb({ cells, inline }: { cells: CellView[]; inline?: boolean }) {
-    if (cells.length === 0) return null;
-    const size = inline ? 'size-1.5' : 'size-2';
-    const hint = honeyHint(cells.length);
-    return (
-        <div
-            className={`flex shrink-0 flex-wrap items-center gap-1 ${inline ? '' : 'ml-8 mt-1'}`}
-            data-honeycomb={inline ? 'inline' : 'below'}
-            data-honey-count={cells.length}
-            title={hint}
-            aria-label={hint}
-        >
-            {cells.map((cell) => {
-                // 可点（有 worker 会话）vs 不可点：环 + hover 环 + cursor-pointer 只给可点的
-                const tone = cell.clickable
-                    ? `${CELL_CLASS[cell.state]} cursor-pointer ring-1 ring-emerald-300/60 hover:ring-2 hover:ring-emerald-200`
-                    : `${CELL_CLASS[cell.state]} cursor-default`;
-                return (
-                    <button
-                        key={cell.workId}
-                        type="button"
-                        title={cell.label}
-                        aria-label={cell.label}
-                        aria-disabled={cell.clickable ? undefined : true}
-                        tabIndex={cell.clickable ? 0 : -1}
-                        data-honey-cell={cell.state}
-                        data-honey-work={cell.workId}
-                        data-honey-clickable={cell.clickable ? 'true' : 'false'}
-                        className={`${size} rounded-xs ${tone}`}
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            if (cell.clickable && cell.lease !== undefined) {
-                                window.dispatchEvent(new CustomEvent('diy:open-worker', { detail: cell.lease }));
-                            }
-                        }}
-                    />
-                );
-            })}
-        </div>
     );
 }
 
@@ -232,6 +473,8 @@ const ProjectRow = React.memo(function ProjectRow({
     project,
     works,
     leases,
+    activity,
+    bots,
     compact,
     onCreateTask,
     onRequestDelete,
@@ -240,12 +483,17 @@ const ProjectRow = React.memo(function ProjectRow({
     /** 批 15：只用来算蜂窝状态，不再当导航子行渲染 */
     works: Chat[];
     leases: LeaseLite[];
+    activity: Record<string, WorkerActivity>;
+    bots: Record<string, BotLite>;
     compact: boolean;
     onCreateTask: (projectId: string) => void;
     onRequestDelete: (chat: Chat) => void;
 }) {
     const { id } = project;
-    const cells = React.useMemo(() => cellsOf(id, works, leases), [id, works, leases]);
+    const cells = React.useMemo(
+        () => cellsOf(id, works, leases, activity, bots),
+        [id, works, leases, activity, bots],
+    );
     const density = useHoneyDensity();
     const create = React.useCallback(() => onCreateTask(id), [onCreateTask, id]);
     const oneLine = density === 'one-line';
@@ -258,7 +506,11 @@ const ProjectRow = React.memo(function ProjectRow({
                 onRequestDelete={onRequestDelete}
                 trailing={oneLine && !compact ? <Honeycomb cells={cells} inline /> : undefined}
             />
-            {compact || oneLine ? null : <Honeycomb cells={cells} />}
+            {compact || oneLine ? null : density === 'rich' ? (
+                <RichHoneycomb cells={cells} />
+            ) : (
+                <Honeycomb cells={cells} />
+            )}
         </div>
     );
 });
