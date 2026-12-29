@@ -10,7 +10,9 @@
 //     （点开 worker 会话）；全 done/closed 的 open Work 卡上也有 Work 级「验收 / 打回」；
 //     点条目 → 看 WorkItem 详情（全文 / deliverable / receipt）；
 //     卡片头显示「x 分钟前活动」（u81 Work 最后活动时间：只读展示，不做门禁）；
-//   · 历史任务（无 WorkItem 的旧 Work）默认收起（u75）。
+//   · 历史工作（closed Work + 无 WorkItem 的旧 Work）统一收进折叠区，默认收起（u75 / #262）：
+//     主视图只显示进行中 Work；Worker 会话每个进行中 Work 最多一条（当前/最新租约，active 优先）；
+//     历史工作的 worker 会话在展开后仍可点开（#262）。
 // 2026-12-28 u80：取消「聚焦 Work」—— 点 Work 不再聚焦（无 tasks.focus）。
 //
 // 与 ChatBody 的联动走 `workView.ts` 的模块级小 store（左栏现在挂在项目页 viewset 里）。
@@ -70,6 +72,22 @@ export function leaseStatusLabel(status: string | undefined): string {
     if (status === 'expired') return '已过期';
     if (status === 'revoked') return '已回收';
     return status ?? '—';
+}
+
+/**
+ * 一个 Work 的当前/最新租约（#262）：active 优先，否则按 fencingToken 最新（再按 createdAt）。
+ * 「Worker 会话」每个进行中 Work 只列这一条，不再把历史租约全部摊开。
+ */
+export function currentLeaseOf(leases: WorkerLease[]): WorkerLease | undefined {
+    if (leases.length === 0) return undefined;
+    const active = leases.filter((lease) => lease.status === 'active');
+    const pool = active.length > 0 ? active : leases;
+    return pool
+        .slice()
+        .sort(
+            (a, b) =>
+                (b.fencingToken ?? 0) - (a.fencingToken ?? 0) || (b.createdAt ?? 0) - (a.createdAt ?? 0),
+        )[0];
 }
 
 /** 当前房间的待答提问（带 askId）：从会话流的快照拿，点一下才能交给 jumpToAsk */
@@ -148,7 +166,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const [rejectKey, setRejectKey] = React.useState<string | null>(null);
     const [rejectText, setRejectText] = React.useState('');
     const [detail, setDetail] = React.useState<WorkItemDetailRef | null>(null);
-    const [legacyOpen, setLegacyOpen] = React.useState(false);
+    const [historyOpen, setHistoryOpen] = React.useState(false);
     const dirBot = Object.values(bots).find((bot) => bot.homeChatId === chat.id);
 
     // 待验收 = **Work 级**（2026-12-28 u74）：有 WorkItem 且全部 done/closed 的 open Work（人验收后收口并归档）
@@ -193,24 +211,33 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         void openLinkedChat(lease.sessionId);
     }, []);
 
-    // 无 WorkItem 的旧 Work（历史任务）：区分显示、默认收起来（不画 0/0 空进度条）
+    // 进行中 Work = open 且有 WorkItem（或还在读取）；closed / 无 WorkItem 的旧 Work 进「历史工作」（#262）
     const activeWorks = mine.filter((work) => {
+        if (work.status === 'closed') return false;
         const summary = summaries[work.id];
         return summary === undefined || summary.total > 0;
     });
     const legacyWorks = mine.filter((work) => {
+        if (work.status === 'closed') return false;
         const summary = summaries[work.id];
         return summary !== undefined && summary.total === 0;
     });
-    // 这一房全部 worker 租约（u78：Work 级租约 —— 一条租约 = 一个 Work 的 worker 会话）：active 在前、新的在前
+    const historyWorks = React.useMemo(() => {
+        const rows = [...mine.filter((work) => work.status === 'closed'), ...legacyWorks];
+        return rows.sort(
+            (a, b) => (workActivityAtOf(b) ?? 0) - (workActivityAtOf(a) ?? 0),
+        );
+    }, [mine, legacyWorks]);
+    // 进行中 Work 的 worker 会话（u78：Work 级租约 —— 一条租约 = 一个 Work 的 worker 会话）：
+    // 每个 Work 只列当前/最新一条（#262），active 在前、新的在前
     const workerRows = React.useMemo(() => {
         const rows: Array<{ lease: WorkerLease; workId: string; workTitle: string }> = [];
-        for (const work of mine) {
+        for (const work of activeWorks) {
             const summary = summaries[work.id];
             if (summary === undefined) continue;
-            for (const lease of summary.leases) {
-                rows.push({ lease, workId: work.id, workTitle: chatTitle(work) });
-            }
+            const lease = currentLeaseOf(summary.leases);
+            if (lease === undefined) continue;
+            rows.push({ lease, workId: work.id, workTitle: chatTitle(work) });
         }
         rows.sort(
             (a, b) =>
@@ -218,7 +245,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                 (b.lease.createdAt ?? 0) - (a.lease.createdAt ?? 0),
         );
         return rows;
-    }, [mine, summaries]);
+    }, [activeWorks, summaries]);
 
     const openDetail = (workId: string, workTitle: string, row: WorkItemRow): void => {
         setDetail({
@@ -436,10 +463,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                     work.status !== 'closed' &&
                     summary.items.length > 0 &&
                     summary.items.every((row) => row.status === 'done' || row.status === 'closed');
-                // 整 Work worker（u78：租约是 Work 级，挂在 Work 一级）；active 在前
-                const workLeases = summary.leases
-                    .slice()
-                    .sort((a, b) => (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1));
+                // 整 Work worker（u78：租约是 Work 级，挂在 Work 一级）；只列当前/最新一条（#262）
+                const workLease = currentLeaseOf(summary.leases);
                 return (
                     <div
                         key={work.id}
@@ -483,46 +508,49 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                 </>
                             )}
                         </div>
-                        {workLeases.map((lease) => {
-                            const active = lease.status === 'active';
-                            const canOpen = lease.sessionId !== undefined && lease.sessionId !== '';
-                            const activeRow = canOpen && lease.sessionId === activeWorkerSessionId;
-                            const body = (
-                                <>
-                                    <span
-                                        className={`shrink-0 ${active ? 'text-emerald-500' : 'text-muted-foreground'}`}
-                                    >
-                                        {active ? '●' : '○'}
-                                    </span>
-                                    <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                                        worker · {leaseStatusLabel(lease.status)}
-                                    </span>
-                                </>
-                            );
-                            return canOpen ? (
-                                <button
-                                    key={lease.id}
-                                    type="button"
-                                    data-work-worker={work.id}
-                                    title={`打开这个 Work 的 worker 会话（${leaseStatusLabel(lease.status)}）`}
-                                    className={`flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1 text-left hover:bg-accent ${
-                                        activeRow ? 'bg-accent ring-1 ring-sky-400' : ''
-                                    }`}
-                                    onClick={() => openWorkerByLease({ ...lease, workId: work.id })}
-                                >
-                                    {body}
-                                </button>
-                            ) : (
-                                <div
-                                    key={lease.id}
-                                    data-work-worker={work.id}
-                                    title={leaseStatusLabel(lease.status)}
-                                    className="flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1"
-                                >
-                                    {body}
-                                </div>
-                            );
-                        })}
+                        {workLease === undefined
+                            ? null
+                            : (() => {
+                                  const lease = workLease;
+                                  const active = lease.status === 'active';
+                                  const canOpen = lease.sessionId !== undefined && lease.sessionId !== '';
+                                  const activeRow = canOpen && lease.sessionId === activeWorkerSessionId;
+                                  const body = (
+                                      <>
+                                          <span
+                                              className={`shrink-0 ${active ? 'text-emerald-500' : 'text-muted-foreground'}`}
+                                          >
+                                              {active ? '●' : '○'}
+                                          </span>
+                                          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                                              worker · {leaseStatusLabel(lease.status)}
+                                          </span>
+                                      </>
+                                  );
+                                  return canOpen ? (
+                                      <button
+                                          key={lease.id}
+                                          type="button"
+                                          data-work-worker={work.id}
+                                          title={`打开这个 Work 的 worker 会话（${leaseStatusLabel(lease.status)}）`}
+                                          className={`flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1 text-left hover:bg-accent ${
+                                              activeRow ? 'bg-accent ring-1 ring-sky-400' : ''
+                                          }`}
+                                          onClick={() => openWorkerByLease({ ...lease, workId: work.id })}
+                                      >
+                                          {body}
+                                      </button>
+                                  ) : (
+                                      <div
+                                          key={lease.id}
+                                          data-work-worker={work.id}
+                                          title={leaseStatusLabel(lease.status)}
+                                          className="flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1"
+                                      >
+                                          {body}
+                                      </div>
+                                  );
+                              })()}
                         {readyForAccept ? (
                             <div className="flex flex-col gap-1 border-t border-border px-2 py-1">
                                 {rejectKey === cardKey ? (
@@ -603,42 +631,95 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                 );
             })}
 
-            {legacyWorks.length > 0 ? (
-                <div className="mt-2" data-legacy-works>
+            {historyWorks.length > 0 ? (
+                <div className="mt-2" data-history-works>
                     <button
                         type="button"
-                        data-legacy-toggle
-                        title="没有 WorkItem 的旧 Work（历史任务）—— 点开/收起"
+                        data-history-toggle
+                        title="历史工作（closed Work + 无 WorkItem 的旧 Work）—— 点开/收起"
                         className="flex w-full min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left text-muted-foreground hover:bg-accent"
-                        onClick={() => setLegacyOpen((open) => !open)}
+                        onClick={() => setHistoryOpen((open) => !open)}
                     >
-                        <span className="shrink-0">{legacyOpen ? '▾' : '▸'}</span>
-                        <span className="min-w-0 flex-1">历史任务（无 WorkItem）({legacyWorks.length})</span>
+                        <span className="shrink-0">{historyOpen ? '▾' : '▸'}</span>
+                        <span className="min-w-0 flex-1">历史工作 ({historyWorks.length})</span>
                     </button>
-                    {legacyOpen
-                        ? legacyWorks.map((work) => {
+                    {historyOpen
+                        ? historyWorks.map((work) => {
                               const number = (work as unknown as { number?: number }).number;
                               const activityAt = workActivityAtOf(work);
                               const activityText = formatWorkActivity(activityAt, Date.now());
+                              const summary = summaries[work.id];
+                              const isLegacy = work.status !== 'closed' && summary?.total === 0;
+                              const leases = (summary?.leases ?? [])
+                                  .slice()
+                                  .sort(
+                                      (a, b) =>
+                                          (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1) ||
+                                          (b.createdAt ?? 0) - (a.createdAt ?? 0),
+                                  );
                               return (
-                                  <div
-                                      key={work.id}
-                                      data-legacy-work={work.id}
-                                      className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-muted-foreground"
-                                  >
-                                      <span className="shrink-0 tabular-nums">
-                                          #{typeof number === 'number' ? number : '?'}
-                                      </span>
-                                      <span className="min-w-0 flex-1 truncate">{chatTitle(work)}</span>
-                                      {activityText === undefined ? null : (
-                                          <span className="shrink-0" title={formatAtAbsolute(activityAt)}>
-                                              {activityText}
+                                  <div key={work.id} className="min-w-0" data-history-work={work.id}>
+                                      <div className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-muted-foreground">
+                                          <span className="shrink-0 tabular-nums">
+                                              #{typeof number === 'number' ? number : '?'}
                                           </span>
-                                      )}
-                                      <span className="shrink-0 rounded-full border border-border px-1.5">
-                                          历史任务
-                                      </span>
-                                      <span className="shrink-0">{work.status === 'closed' ? 'closed' : 'open'}</span>
+                                          <span className="min-w-0 flex-1 truncate">{chatTitle(work)}</span>
+                                          {activityText === undefined ? null : (
+                                              <span className="shrink-0" title={formatAtAbsolute(activityAt)}>
+                                                  {activityText}
+                                              </span>
+                                          )}
+                                          {isLegacy ? (
+                                              <span className="shrink-0 rounded-full border border-border px-1.5">
+                                                  历史任务
+                                              </span>
+                                          ) : null}
+                                          <span className="shrink-0">
+                                              {work.status === 'closed' ? 'closed' : 'open'}
+                                          </span>
+                                      </div>
+                                      {leases.map((lease) => {
+                                          const active = lease.status === 'active';
+                                          const canOpen =
+                                              lease.sessionId !== undefined && lease.sessionId !== '';
+                                          const activeRow =
+                                              canOpen && lease.sessionId === activeWorkerSessionId;
+                                          const body = (
+                                              <>
+                                                  <span
+                                                      className={`shrink-0 ${active ? 'text-emerald-500' : 'text-muted-foreground'}`}
+                                                  >
+                                                      {active ? '●' : '○'}
+                                                  </span>
+                                                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                                                      worker · {leaseStatusLabel(lease.status)}
+                                                  </span>
+                                              </>
+                                          );
+                                          return canOpen ? (
+                                              <button
+                                                  key={lease.id}
+                                                  type="button"
+                                                  data-history-worker={lease.id}
+                                                  title={`打开历史 worker 会话（${leaseStatusLabel(lease.status)}）`}
+                                                  className={`flex w-full min-w-0 items-center gap-1.5 rounded px-3 py-1 text-left text-muted-foreground hover:bg-accent ${
+                                                      activeRow ? 'bg-accent ring-1 ring-sky-400' : ''
+                                                  }`}
+                                                  onClick={() => openWorkerByLease({ ...lease, workId: work.id })}
+                                              >
+                                                  {body}
+                                              </button>
+                                          ) : (
+                                              <div
+                                                  key={lease.id}
+                                                  data-history-worker={lease.id}
+                                                  title={leaseStatusLabel(lease.status)}
+                                                  className="flex w-full min-w-0 items-center gap-1.5 px-3 py-1 text-muted-foreground"
+                                              >
+                                                  {body}
+                                              </div>
+                                          );
+                                      })}
                                   </div>
                               );
                           })
