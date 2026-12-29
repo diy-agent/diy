@@ -145,4 +145,42 @@ describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦
         expect(JSON.stringify(only)).toContain('做这一步');
         expect(JSON.stringify(works)).not.toContain('归档里的东西');
     });
+
+    it('dir bot 房的 vars.journal 汇总进行中 Work 的日志（去聚焦后没有单一 Work 可读）', async () => {
+        /*
+         * 2026-12-28 u80 去聚焦后没有「当前聚焦 Work」：以前 vars.journal 读聚焦 Work 的日志，
+         * 去聚焦后要汇总所有进行中 Work 的最近日志（归档 Work 的不进）。
+         */
+        const dir = tmp();
+        const store = openTestStore();
+        store.saveProject({ id: TEST_PROJECT_ID, name: '项目', dir, createdAt: 1 });
+        for (const [id, status] of [
+            ['w-a', 'open'],
+            ['w-b', 'open'],
+            ['w-c', 'closed'],
+        ] as const) {
+            store.saveTask({
+                id,
+                title: `Work ${id}`,
+                projectId: TEST_PROJECT_ID,
+                dir: null,
+                status,
+                closedAt: status === 'closed' ? 100 : null,
+                pinnedAt: null,
+            });
+        }
+        store.appendJournal('w-a', { kind: 'decision', text: '甲的决策' });
+        store.appendJournal('w-b', { kind: 'progress', text: '乙的进展' });
+        store.appendJournal('w-c', { kind: 'decision', text: '归档里的日志' });
+        const spec: Chat = { id: TEST_PROJECT_ID, type: 'project', botId: BOT_A.id, data: { name: '项目', dir } };
+        store.saveChat(spec as never);
+        const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills') });
+        const estimate = await h.chat.nextRequestEstimate();
+        const body = JSON.parse(estimate.text) as { system?: string };
+        const sys = JSON.parse(body.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
+        const journal = JSON.stringify(sys['journal']?.vars ?? {});
+        expect(journal).toContain('甲的决策');
+        expect(journal).toContain('乙的进展');
+        expect(journal).not.toContain('归档里的日志');
+    });
 });

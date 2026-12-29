@@ -2629,8 +2629,9 @@ export class BotRuntime {
     private async refreshContextData(): Promise<void> {
         if (this.deps.spec.type === 'project') {
             // dir bot 房：全部进行中（open）Work 自动挂 `vars.works`（无聚焦；归档 Work 整项不在里面）
-            this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
             await this.refreshWorksContextData();
+            // 2026-12-28 u80 去聚焦：没有「当前 Work」可读日志 —— `vars.journal` 汇总各进行中 Work 的最近日志
+            this.journalContextCache = await this.recentJournalOfOpenWorks(24);
             return;
         }
         if (this.deps.spec.type === 'worker') {
@@ -2651,6 +2652,20 @@ export class BotRuntime {
             return;
         }
         await this.refreshWorksContextData();
+    }
+
+    /**
+     * dir bot 房 `vars.journal` 的来源（2026-12-28 u80 去聚焦）：没有「当前聚焦 Work」之后，
+     * 汇总全部进行中 Work 的最近日志 —— 每个 Work 取最近 `limit` 条，再按 seq 合并取最新 `limit` 条（时间正序）。
+     */
+    private async recentJournalOfOpenWorks(limit: number): Promise<readonly JournalEntry[]> {
+        const ids = this.worksContextCache.works.map((work) => work.id);
+        if (ids.length === 0) return [];
+        const lists = await Promise.all(ids.map((id) => this.deps.store.journalOf(id, limit)));
+        return lists
+            .flat()
+            .sort((left, right) => left.seq - right.seq)
+            .slice(-limit);
     }
 
     /**
