@@ -37,11 +37,25 @@ describe('房间身份表', () => {
         expect((await botIdentitiesOf(store)).find((item) => item.id === botId)?.name).toBe('项目');
     });
 
-    it('认不出依附对象时退成 bot（domainId 不是房间 id）', async () => {
+    it('worker bot 没有租约时退回出厂简称 worker（不再叫 bot）', async () => {
         const store = openStore(':memory:');
         const botId = store.ensureBot('worker', 'worker:x:1');
         const bot = (await botIdentitiesOf(store)).find((item) => item.id === botId);
-        expect(bot?.name).toBe('bot');
+        expect(bot?.name).toBe('worker');
+    });
+
+    it('worker bot 的名字是 #<Work 编号>（按租约找它领的 Work；没有租约仍退回 worker）', async () => {
+        const bots = (await botIdentitiesOf({
+            listChats: () => [],
+            listBots: () => [
+                { id: 'bot-w', domainType: 'worker', domainId: 'session-w' },
+                { id: 'bot-w2', domainType: 'worker', domainId: 'session-w2' },
+            ],
+            listWorkerLeases: () => [{ workerBotId: 'bot-w', workId: 'work-1' }],
+            listTasks: () => [{ id: 'work-1', number: 247 }],
+        })).filter((item) => item.id.startsWith('bot-w'));
+        expect(bots.find((item) => item.id === 'bot-w')?.name).toBe('#247');
+        expect(bots.find((item) => item.id === 'bot-w2')?.name).toBe('worker');
     });
 
     it('全局助手（没有 domainId）用出厂简称「助手」，不是 bot', async () => {
