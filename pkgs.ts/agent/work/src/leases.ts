@@ -86,6 +86,11 @@ export interface WorkerLeaseStoreOptions {
      * 宿主拿它往项目房广播 `lease.changed`（侧栏蜂窝订阅即时刷新，不再只靠 5s 轮询）。
      */
     onLeaseChange?: (workId: string) => void;
+    /**
+     * 非致命告警（#259 u3）：expired 租约仍补写交付等 —— 记 warn 放行，不拦。
+     * 不传 = console.warn。
+     */
+    onWarn?: (message: string, meta?: Record<string, unknown>) => void;
 }
 
 function leaseRowOf(row: Record<string, unknown>): WorkerLeaseRecord {
@@ -114,6 +119,21 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
     const ttlMs = options.ttlMs ?? WORKER_LEASE_TTL_MS;
     const newLeaseId = options.newLeaseId ?? (() => `wl-${crypto.randomUUID()}`);
     const tx = options.transaction ?? (<T>(fn: () => T): T => fn());
+    const warn =
+        options.onWarn ??
+        ((message: string, meta?: Record<string, unknown>) => {
+            console.warn(message, meta ?? {});
+        });
+
+    /** 这个 Work 的当前租约 = fencing token 最大的那张（每 Work 单调递增） */
+    const currentLeaseOf = (workId: string): WorkerLeaseRecord | undefined => {
+        const row = db
+            .prepare(
+                'SELECT * FROM work_worker_leases WHERE work_id = ? ORDER BY fencing_token DESC, created_at DESC, rowid DESC LIMIT 1',
+            )
+            .get(workId) as Record<string, unknown> | undefined;
+        return row === undefined ? undefined : leaseRowOf(row);
+    };
 
     const requireLease = (leaseId: string): WorkerLeaseRecord => {
         const row = db.prepare('SELECT * FROM work_worker_leases WHERE id = ?').get(leaseId) as
@@ -222,16 +242,33 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
         });
     };
 
+    /**
+     * 续租（#259 u1 / u3）：
+     *   · active：推 expires_at（心跳本来就不广播 lease.changed、fencing token 不变）；
+     *   · expired（失联但未被接管）：续回 active —— 宿主自动续租 / 重启恢复续租都走这条路；
+     *   · revoked / released：已结束，拒；
+     *   · 已被新租约接管（不再是该 Work 当前租约）：拒。
+     *
+     * 不再先 `expireStale()`：心跳本身不制造 expired 状态（否则自动续租会在每次到期瞬间
+     * 广播一次 lease.changed）。active 且 expires_at 已过、但还没被别处懒判成 expired 的，
+     * 直接续期保持 active。
+     */
     const heartbeat = (input: { leaseId: string; token: number; callerBotId?: string }): WorkerLeaseRecord => {
         return tx(() => {
             const now = time();
-            expireStale();
             const lease = requireLease(input.leaseId);
-            if (lease.status === 'expired') {
-                throw leaseError('worker-lease/expired', `租约已过期：${input.leaseId}（要续期请重新 acquire）`);
+            if (lease.status === 'revoked') {
+                throw leaseError('worker-lease/revoked', `租约已被回收（revoked），不能心跳：${input.leaseId}`);
             }
-            if (lease.status !== 'active') {
-                throw leaseError('worker-lease/not-active', `租约已结束（${lease.status}），不能心跳：${input.leaseId}`);
+            if (lease.status === 'released') {
+                throw leaseError('worker-lease/not-active', `租约已结束（released），不能心跳：${input.leaseId}`);
+            }
+            const current = currentLeaseOf(lease.workId);
+            if (current === undefined || current.id !== lease.id) {
+                throw leaseError(
+                    'worker-lease/taken-over',
+                    `租约已由新租约接管（当前 ${current?.id ?? '无'}），不能心跳：${input.leaseId}`,
+                );
             }
             if (lease.fencingToken !== input.token) {
                 throw leaseError(
@@ -241,6 +278,12 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
             }
             assertCallerAllowed(lease, input.callerBotId, 'heartbeat');
             const expiresAt = now + ttlMs;
+            if (lease.status === 'expired') {
+                db.prepare(
+                    "UPDATE work_worker_leases SET status = 'active', ended_at = NULL, heartbeat_at = ?, expires_at = ?, updated_at = ? WHERE id = ? AND status = 'expired'",
+                ).run(now, expiresAt, now, lease.id);
+                return { ...lease, status: 'active' as const, endedAt: null, heartbeatAt: now, expiresAt, updatedAt: now };
+            }
             db.prepare(
                 'UPDATE work_worker_leases SET heartbeat_at = ?, expires_at = ?, updated_at = ? WHERE id = ?',
             ).run(now, expiresAt, now, lease.id);
@@ -342,8 +385,9 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
 
     /**
      * worker 写某条 WorkItem 的 deliverable / receipt（§3.4 fencing）：必须带 `(worker_bot_id, fencing_token)` 且与
-     * 该 Work 当前 active 租约一致；否则拒（旧 worker 被回收 / 重派后写不进去）。
+     * 该 Work 当前（最新 token）租约一致；否则拒（旧 worker 被回收 / 重派后写不进去）。
      * u78：租约是 Work 级 —— 覆盖该 Work 的全部 WorkItem（写哪条由 input.workitemId 指定）。
+     * #259 u3：expired（失联但未被接管）仍可补写（记 warn）；revoked / released 拒。
      */
     const write = (input: {
         workId: string;
@@ -356,16 +400,14 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
         return tx(() => {
             const now = time();
             expireStale(input.workId);
-            const lease = db
-                .prepare("SELECT * FROM work_worker_leases WHERE work_id = ? AND status = 'active'")
-                .get(input.workId) as Record<string, unknown> | undefined;
-            if (lease === undefined) {
+            // 当前租约 = 该 Work 最新那一次 acquire（fencing token 最大）
+            const current = currentLeaseOf(input.workId);
+            if (current === undefined) {
                 throw leaseError(
                     'worker-lease/no-active',
-                    `Work ${input.workId} 当前没有 active 租约（租约已过期 / 已被回收）：fencing 写被拒`,
+                    `Work ${input.workId} 当前没有租约（从未派活 / 已被删除）：fencing 写被拒`,
                 );
             }
-            const current = leaseRowOf(lease);
             if (current.workerBotId !== input.workerBotId) {
                 throw leaseError(
                     'worker-lease/not-holder',
@@ -376,6 +418,31 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
                 throw leaseError(
                     'worker-lease/token-mismatch',
                     `fencing token 过期：Work ${input.workId} 当前 token 是 ${current.fencingToken}，收到 ${input.fencingToken}`,
+                );
+            }
+            if (current.status === 'revoked') {
+                throw leaseError(
+                    'worker-lease/revoked',
+                    `租约已被回收（revoked）：Work ${input.workId} 的 fencing 写被拒（当前 token ${current.fencingToken}）`,
+                );
+            }
+            if (current.status === 'released') {
+                throw leaseError(
+                    'worker-lease/not-active',
+                    `租约已释放（released）：Work ${input.workId} 的 fencing 写被拒`,
+                );
+            }
+            if (current.status === 'expired') {
+                // #259 u3：expired = 失联（宿主不在了），不是被收回 —— 同 Work 没有被重新 acquire /
+                // 没有被 revoke 时仍允许原 worker 用旧 token 补写交付（记 warn 放行）。
+                warn(
+                    `[worker-lease] 租约已过期（expired）仍补写交付：Work ${input.workId}（worker ${input.workerBotId}，token ${current.fencingToken}）`,
+                    {
+                        workId: input.workId,
+                        leaseId: current.id,
+                        workerBotId: input.workerBotId,
+                        fencingToken: current.fencingToken,
+                    },
                 );
             }
             const row = db

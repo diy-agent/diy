@@ -1355,7 +1355,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— worker 租约（批 11 / u42）——
     'workerLeases.acquire':
         'owner 派活：建 worker bot（origin=worker · parent_bot_id）+ Session + Work 级租约（u78：租约 = 整个 Work，无 workitem_id）；同一 Work 只一条 active 租约；fencing token 每 Work 单调 +1',
-    'workerLeases.heartbeat': '租约续期（worker 只能续自己的 + token 要匹配；人 / owner 不限）',
+    'workerLeases.heartbeat': '租约续期（宿主自动续租为主；worker 只能续自己的 + token 要匹配；expired 可续回 active，被回收 / 被接管拒）',
     'workerLeases.release': '释放租约（worker 干完 / owner 代收）：active → released',
     'workerLeases.revoke': '回收租约（owner / 人）：active → revoked；同 Work 可再 acquire（新 token）',
     'workerLeases.list':

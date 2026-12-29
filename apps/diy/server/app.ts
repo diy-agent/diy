@@ -3527,6 +3527,7 @@ export async function createDiyApp(opts: {
                 dbTracing: { slowMs: Number.isNaN(slowDbMs) ? DEFAULT_SLOW_DB_MS : Math.max(0, slowDbMs) },
                 onLedgerChange: scheduleLedgerChange,
                 onLeaseChange: scheduleLeaseChange,
+                onLeaseWarn: (message, meta) => log.warn(message, meta ?? {}),
             }),
         );
     } catch (error) {

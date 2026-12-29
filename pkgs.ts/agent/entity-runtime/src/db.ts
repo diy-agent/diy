@@ -384,6 +384,7 @@ export type CoreStore = Pick<
     | 'chatStatusOf'
     | 'closeTurn'
     | 'countItemsOf'
+    | 'heartbeatWorkerLease'
     | 'deleteDraft'
     | 'deleteInterruptedFacts'
     | 'itemOf'
@@ -1211,6 +1212,8 @@ export interface OpenStoreOptions {
      * 宿主拿它往项目房广播 `lease.changed`（侧栏蜂窝订阅即时刷新）。
      */
     onLeaseChange?: (workId: string) => void;
+    /** worker 租约的非致命告警（#259 u3：expired 仍补写交付等）；不传 = console.warn */
+    onLeaseWarn?: (message: string, meta?: Record<string, unknown>) => void;
     /**
      * 跑迁移前要不要先备份（缺省要）。
      *
@@ -1592,6 +1595,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         transaction,
         ...(options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange }),
         ...(options.onLeaseChange === undefined ? {} : { onLeaseChange: options.onLeaseChange }),
+        ...(options.onLeaseWarn === undefined ? {} : { onWarn: options.onLeaseWarn }),
     });
 
     const report: MigrationReporter = options.onMigrationStep ?? ((): void => undefined);
