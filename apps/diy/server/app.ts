@@ -4754,7 +4754,6 @@ export async function createDiyApp(opts: {
                         notify: input.notify ?? flowLoopSettings.notify,
                         staleAfterMs: input.staleAfterMs ?? flowLoopSettings.staleAfterMs,
                         scanIntervalMs: input.scanIntervalMs ?? flowLoopSettings.scanIntervalMs,
-                        notifyCooldownMs: input.notifyCooldownMs ?? flowLoopSettings.notifyCooldownMs,
                     });
                     await saveFlowLoopConfig(config.home, merged as unknown as Record<string, unknown>);
                     flowLoopSettings = merged;

@@ -1184,7 +1184,6 @@ describe('flow-loop（上层监督：默认自动挡（bot 代驾）/ 只读可�
                 notify: boolean;
                 staleAfterMs: number;
                 scanIntervalMs: number;
-                notifyCooldownMs: number;
             }
             const settings = await binding.invoke<unknown, LoopSettings>('diy.flowLoop.settings', { input: {} });
             expect(settings).toMatchObject({

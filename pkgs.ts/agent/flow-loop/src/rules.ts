@@ -99,8 +99,6 @@ export interface FlowLoopSettings {
     staleAfterMs: number;
     /** 定时兜底扫描间隔（毫秒；默认 60 秒；0 = 不定时） */
     scanIntervalMs: number;
-    /** 同一 finding 的通知去重冷却（毫秒；默认 10 分钟） */
-    notifyCooldownMs: number;
 }
 
 export const DEFAULT_FLOW_LOOP_SETTINGS: Readonly<FlowLoopSettings> = Object.freeze({
@@ -109,7 +107,6 @@ export const DEFAULT_FLOW_LOOP_SETTINGS: Readonly<FlowLoopSettings> = Object.fre
     notify: true,
     staleAfterMs: 30 * 60 * 1000,
     scanIntervalMs: 60 * 1000,
-    notifyCooldownMs: 10 * 60 * 1000,
 });
 
 const bool = (value: unknown, fallback: boolean): boolean => (typeof value === 'boolean' ? value : fallback);
@@ -125,7 +122,6 @@ export function normalizeFlowLoopSettings(raw: unknown): FlowLoopSettings {
         notify: bool(doc['notify'], DEFAULT_FLOW_LOOP_SETTINGS.notify),
         staleAfterMs: nonNegativeInt(doc['staleAfterMs'], DEFAULT_FLOW_LOOP_SETTINGS.staleAfterMs),
         scanIntervalMs: nonNegativeInt(doc['scanIntervalMs'], DEFAULT_FLOW_LOOP_SETTINGS.scanIntervalMs),
-        notifyCooldownMs: nonNegativeInt(doc['notifyCooldownMs'], DEFAULT_FLOW_LOOP_SETTINGS.notifyCooldownMs),
     };
 }
 
@@ -452,7 +448,7 @@ export function findingKey(finding: FlowLoopFinding): string {
     return `${finding.taskId}:${finding.kind}`;
 }
 
-/** 同身份下「内容变了没有」的指纹（变了才重新通知；同指纹冷却期内不重复发） */
+/** 同身份下「内容变了没有」的指纹（变了才重新通知；同指纹只通知一次，直到 finding 消失或指纹变化） */
 export function findingFingerprint(finding: FlowLoopFinding): string {
     const blocked = finding.blockedBy === undefined ? '' : `${finding.blockedBy.kind}:${finding.blockedBy.reason}`;
     const eligibility =

@@ -199,8 +199,11 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
     let lastError: string | undefined;
     const recentActions: FlowLoopActionResult[] = [];
 
-    /** 通知去重：key → 上次通知的指纹与时刻（同指纹冷却期内不重复发） */
-    const lastNotified = new Map<string, { fingerprint: string; at: number }>();
+    /**
+     * 通知去重：key → 上次通知的指纹。**同指纹只通知一次** —— 即使 finding 长期不变
+     * （如长期停滞任务）也不按时间重复刷屏；指纹变了（状态变了）或 finding 消失后再出现才算新事。
+     */
+    const lastNotified = new Map<string, string>();
     /**
      * 自动挡的决定记录：`taskId:casToken` → 上次结果与时刻。
      * 同一 CAS 一旦落过决定（accepted / cas-mismatch / ineligible / unauthorized / already-closed）
@@ -474,13 +477,9 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
                 seenKeys.add(key);
                 const fingerprint = findingFingerprint(finding);
 
-                // 通知责任人（只读模式不发）
+                // 通知责任人（只读模式不发；同指纹只通知一次，不按时间重发）
                 if (settings.notify && !settings.readonly && deps.notifier !== undefined) {
-                    const previous = lastNotified.get(key);
-                    const suppressed =
-                        previous !== undefined &&
-                        previous.fingerprint === fingerprint &&
-                        at - previous.at < settings.notifyCooldownMs;
+                    const suppressed = lastNotified.get(key) === fingerprint;
                     if (suppressed) {
                         suppressedNotifications += 1;
                     } else {
@@ -490,7 +489,7 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
                                 text: formatFindingText(finding),
                                 settings,
                             });
-                            lastNotified.set(key, { fingerprint, at });
+                            lastNotified.set(key, fingerprint);
                             notified.push({
                                 key,
                                 fingerprint,

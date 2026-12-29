@@ -59,7 +59,6 @@ function makeHarness(overrides: Partial<Harness> = {}): Harness {
             notify: true,
             staleAfterMs: 1000,
             scanIntervalMs: 0,
-            notifyCooldownMs: 60_000,
         },
         reader,
         actions,
@@ -91,7 +90,7 @@ describe('flow-loop supervisor：只读模式 + 通知去重', () => {
         expect(supervisor.status().findings.length).toBeGreaterThan(0);
     });
 
-    it('非只读 + 通知开启：按指纹去重（同指纹冷却抑制；状态变了立即重发；消失后再出现重发）', async () => {
+    it('非只读 + 通知开启：按指纹去重（同指纹只通知一次，再久也不重发；状态变了立即重发；消失后再出现重发）', async () => {
         const h = makeHarness({ snapshots: new Map([['task:t-001', staleReady()]]) });
         let clock = t0;
         h.settings.readonly = false;
@@ -112,13 +111,15 @@ describe('flow-loop supervisor：只读模式 + 通知去重', () => {
         expect(second.suppressedNotifications).toBe(1);
         expect(h.texts).toHaveLength(1);
 
-        clock = t0 + 60_000 + 1;
+        // 很久之后（远超旧冷却期）同指纹仍在 → 仍不重发（长期 finding 不按时间刷屏）
+        clock = t0 + 24 * 60 * 60 * 1000;
         const third = await supervisor.scan();
-        expect(third.notified).toHaveLength(1);
-        expect(h.texts).toHaveLength(2);
+        expect(third.notified).toEqual([]);
+        expect(third.suppressedNotifications).toBe(1);
+        expect(h.texts).toHaveLength(1);
 
         // 状态变了（flow 变待评估）→ 指纹变 → 立即通知
-        clock = t0 + 60_002;
+        clock += 2;
         h.snapshots.set(
             'task:t-001',
             readySnapshot({
@@ -134,6 +135,60 @@ describe('flow-loop supervisor：只读模式 + 通知去重', () => {
         h.snapshots.set('task:t-001', staleReady());
         const fifth = await supervisor.scan();
         expect(fifth.notified.map((item) => item.kind)).toContain('awaiting-accept');
+        expect(h.texts).toHaveLength(4);
+
+        // 同一任务从快照里消失（finding 消失）→ 再回来时同指纹算新事，要重发
+        clock += 10;
+        h.snapshots.delete('task:t-001');
+        await supervisor.scan();
+        h.snapshots.set('task:t-001', staleReady());
+        const seventh = await supervisor.scan();
+        expect(seventh.notified.map((item) => item.kind)).toContain('awaiting-accept');
+        expect(h.texts).toHaveLength(5);
+    });
+
+    it('长期停滞：同 fingerprint 跨多次扫描、跨很久都只通知一次；blockedBy 变了才重发', async () => {
+        const stalledSnapshot = (delegations: FlowLoopTaskSnapshot['delegations'] = []): FlowLoopTaskSnapshot =>
+            taskSnapshot({
+                activity: { lastItemAt: t0 - 10_000, lastLedgerAt: t0 - 10_000 },
+                delegations,
+            });
+        const h = makeHarness({ snapshots: new Map([['task:t-001', stalledSnapshot()]]) });
+        let clock = t0;
+        h.settings.readonly = false;
+        const supervisor = createFlowLoopSupervisor({
+            reader: h.reader,
+            settings: () => h.settings,
+            now: () => clock,
+            notifier: {
+                notify: (input) =>
+                    void h.texts.push({ taskId: input.finding.taskId, text: input.text, kind: input.finding.kind }),
+            },
+        });
+
+        const first = await supervisor.scan();
+        expect(first.notified.map((item) => item.kind)).toContain('stalled');
+        const sent = h.texts.length;
+
+        // 之后每 10 分钟扫一次、连扫 6 次（1 小时）→ 完全不重发
+        for (let i = 0; i < 6; i += 1) {
+            clock += 10 * 60 * 1000;
+            const result = await supervisor.scan();
+            expect(result.notified).toEqual([]);
+            expect(result.suppressedNotifications).toBeGreaterThan(0);
+        }
+        expect(h.texts).toHaveLength(sent);
+
+        // blockedBy 变了（无进展 → 等子任务）→ 指纹变 → 通知一次，之后又不重发
+        clock += 10 * 60 * 1000;
+        h.snapshots.set('task:t-001', stalledSnapshot([delegation()]));
+        const changed = await supervisor.scan();
+        expect(changed.notified.map((item) => item.kind)).toContain('stalled');
+        expect(h.texts).toHaveLength(sent + 1);
+        clock += 10 * 60 * 1000;
+        const settled = await supervisor.scan();
+        expect(settled.notified).toEqual([]);
+        expect(h.texts).toHaveLength(sent + 1);
     });
 
     it('通知失败不吞：记 errors，不更新去重记录（下一轮会重试）', async () => {
@@ -166,7 +221,6 @@ describe('flow-loop supervisor：自动挡（授权内）', () => {
         notify: false,
         staleAfterMs: 1000,
         scanIntervalMs: 0,
-        notifyCooldownMs: 60_000,
         ...over,
     });
 
@@ -331,7 +385,6 @@ describe('flow-loop supervisor：自动挡归档 Work（close）', () => {
         notify: false,
         staleAfterMs: 1000,
         scanIntervalMs: 0,
-        notifyCooldownMs: 60_000,
         ...over,
     });
 
