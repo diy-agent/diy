@@ -3,7 +3,7 @@
  *
  * 2026-12-28：批（work_batches）彻底退役 —— WorkItem 直接挂 Work（`work_items.task_id`），
  * 不再分批。上下文唯一账本是 `vars.works`（进行中 Work 的 map，附 items / counts / flow）；
- * 聚焦 Work 就是其中 focused: true 的那项（不另开 vars.workItems / vars.work）。
+ * 不再有「聚焦 Work」（2026-12-28 u80）：全部进行中 Work 平权，工具一律显式传 workId。
  *
  *   · 只有一级（2026-12-09 用户裁）：一条工作就是一个条目。
  *   · 状态：open（未做）/ done（bot 标完成，待人验收）/ closed（人验收过）。
@@ -163,8 +163,9 @@ export function withSourceQuotes(board: WorkItemBoard, quotes: ReadonlyMap<strin
 
 // ── 进 system 上下文的 `works` 节（模型读的文本由它决定）───────────────
 //
-// 2026-12-28 u74 修订：不再另开 `workItems` 单元 —— `vars.works` 是唯一账本上下文，
-// 聚焦 Work 的详情就在它的 works 条目里（`focused: true`），不另开一份。
+// 2026-12-28 u74 修订：不再另开 `workItems` 单元 —— `vars.works` 是唯一账本上下文。
+// 2026-12-28 u80：取消「聚焦 Work」—— 每个 Work 都是独立条目（没有 focused 标志），
+// 提醒 hint 挂在该 Work 条目自己身上。
 
 /** 全量形态的硬线：过线就退化成摘要（只给计数，全量按需 `workitem_list`）。 */
 const WORKITEMS_FULL_MAX_BYTES = 4096;
@@ -243,6 +244,8 @@ export interface WorkContextFacts {
     readonly approvalMode?: ApprovalMode | null;
     readonly workItems: readonly WorkItemFacts[];
     readonly flowEvents?: readonly FlowEventRecord[];
+    /** 这个 Work 的 B 档提醒（账本空 / 有 done 待验收 / 有 open / flow 没走完 / 上一轮有人发言）；无则不投 */
+    readonly hint?: string;
 }
 
 export interface WorksContextSource {
@@ -251,18 +254,12 @@ export interface WorksContextSource {
     readonly catalog?: FlowCatalog;
     /** 全局审批挡默认（Work 没覆写时用它算生效挡） */
     readonly defaultApprovalMode?: ApprovalMode;
-    /** 当前聚焦的 Work id（给对应条目挂 focused: true） */
-    readonly focusedWorkId?: string | null;
-    /** 提醒（B 档，可选）：挂在 focused 条目上（没有 focused 时不投） */
-    readonly hint?: string;
 }
 
 export interface WorksContextEntry {
-    /** Work id（聚焦 / 任务操作时用） */
+    /** Work id（调用 Work 级工具时要显式传的 workId） */
     id: string;
     title: string;
-    /** 当前聚焦的 Work（域工具指向它） */
-    focused?: true;
     /** 生效的审批挡（auto 自动挡 / human 人参与） */
     approvalMode?: ApprovalMode;
     flow?: WorksFlowValue;
@@ -270,7 +267,7 @@ export interface WorksContextEntry {
     items?: string[];
     counts?: { open: number; done: number; closed: number };
     note?: string;
-    /** 账本提醒（B 档）：只出在 focused 条目上 */
+    /** 账本提醒（B 档）：这个 Work 自己触发了才出（不再只挂聚焦项） */
     hint?: string;
 }
 
@@ -315,17 +312,16 @@ export function worksContextValue(src: WorksContextSource): WorksContextValue | 
         const entry: WorksContextEntry = {
             id: work.id,
             title: work.title,
-            ...(src.focusedWorkId === work.id ? { focused: true as const } : {}),
             approvalMode,
             ...(flow === undefined ? {} : { flow }),
             counts,
             ...(activeRows.length === 0
                 ? {}
                 : tooBig
-                  ? { note: `WorkItem 较多（${String(lines.length)} 行），只给计数；聚焦后用 workitem_list 看全量` }
+                  ? { note: `WorkItem 较多（${String(lines.length)} 行），只给计数；要全量用 workitem_list（带 workId）` }
                   : { items: lines }),
-            ...(src.focusedWorkId === work.id && src.hint !== undefined && src.hint !== ''
-                ? { hint: src.hint }
+            ...(work.hint !== undefined && work.hint !== ''
+                ? { hint: work.hint }
                 : {}),
         };
         const baseKey = work.number > 0 ? String(work.number) : work.id;

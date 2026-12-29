@@ -102,18 +102,19 @@ const DECOMPOSE =
  * 153 条 workitem 里 step **一条都没被用过** —— 那一层事实上不存在，改成直接告诉它「步骤不进账本」。
  */
 export const LEDGER_SHAPE =
-    '**账本（WorkItem 直接挂 Work，没有批）**：`vars.works` 是**唯一账本上下文** —— 本 bot 全部**进行中（open）Work 的 map**（key = Work 号）：每个 Work 带 `id` / `title` / `items`（只列 open·done 的 WorkItem；closed 只进 counts）/ `counts` / `flow` / `approvalMode`；`focused: true` 那项是当前聚焦 Work（域工具作用于它）；已归档（closed）的 Work 整项不在里面。' +
+    '**账本（WorkItem 直接挂 Work，没有批）**：`vars.works` 是**唯一账本上下文** —— 本 bot 全部**进行中（open）Work 的 map**（key = Work 号）：每个 Work 带 `id` / `title` / `items`（只列 open·done 的 WorkItem；closed 只进 counts）/ `counts` / `flow` / `approvalMode`；已归档（closed）的 Work 整项不在里面。' +
+    '**Work 级工具（`workitem_*` / `journal` / `flow_move` / `work_artifact` / `worker_lease_acquire|list` 等）一律必填 `workId`**（= `vars.works` 对应条目里的 `id`）—— 没有默认 / 当前 Work；跨 Work 直接换 workId。' +
     '一条WorkItem只有 `workitem`（WorkItem全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**由你标注完成**）/ `closed`（**验收过**）。' +
     '**WorkItem勾选只有 AI（你）能做**：每做完一条**立刻**用 `workitem_upsert` 把它 `status: "done"`（可一次多条）；' +
     '**验收 / 打回是 Work 级**（人对 Work 验收 → done 条目收成 closed + Work 归档；打回 → done 条目退回 open）；自动挡由 flow-loop 自动验收 + 归档。' +
     '**done 的判据 = 开发活动完成**（2026-12-23 用户裁）：worktree 里功能做完（测试过、开 PR 交 review）就算 done；' +
-    'review / 合入 / 上线是**流程层**的事，不改变WorkItem状态（流程进度在 `vars.works` 聚焦项的 `flow` 里，见下）；' +
+    'review / 合入 / 上线是**流程层**的事，不改变WorkItem状态（流程进度在 `vars.works` 对应条目的 `flow` 里，见下）；' +
     '**没标 done = 你的活没交付**。' +
-    '**工作流（可选）**：聚焦项没有 `flow` = 普通态（没有阶段）；有 `flow` = 工作流态：游标在 Work 级 —— 做完当前阶段用 `flow_move({ action: "advance" })` 推进；不做这步 `action: "skip"`；退回更早阶段 `action: "reject", to, reason?`；待评估（换流 / 改模板后）先 `action: "assess", to` 选阶段；**flow 没走完时继续推 flow**。' +
+    '**工作流（可选）**：条目没有 `flow` = 普通态（没有阶段）；有 `flow` = 工作流态：游标在 Work 级 —— 做完当前阶段用 `flow_move({ workId, action: "advance" })` 推进；不做这步 `action: "skip"`；退回更早阶段 `action: "reject", to, reason?`；待评估（换流 / 改模板后）先 `action: "assess", to` 选阶段；**flow 没走完时继续推 flow**。' +
     '**计划 / 步骤 / 检查清单写 journal 或消息里**（账本只有 WorkItem）；要记下来的是非（决策 / 踩坑 / 里程碑 / 学到什么）用 `journal` 工具。' +
     '**写错格子就是把WorkItem当记事本**：`workitem` 里出现第二个句号或编号列表 = 该拆；步骤 / 改哪个文件 / 跑什么命令不进 `workitem`。' +
     '**进展不进账本**：做完什么、遇到什么只进 journal 与工具记录。' +
-    '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `workitem` 指向那条工作。';
+    '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `workitemId` 指向那条工作。';
 
 /**
  * 产物的汇报格式（2026-11-28 用户：「问链接、起 lab 的发言非常多，说明是个WorkItem」）。
@@ -183,9 +184,10 @@ export function promptReminder(mode: RemindMode): string {
         ARTIFACT_REPORT +
         '\n' +
         DIR_OWNERSHIP +
-        '\n**每轮从账本里挑活**：`vars.works`（按 Work 号；全部进行中 Work，聚焦 Work 是 `focused: true` 那项）的 `items` —— 先挑 `open` 的，按顺序做，**一次做一条**：' +
+        '\n**每轮从账本里挑活**：`vars.works`（按 Work 号；全部进行中 Work）的 `items` —— 先挑 `open` 的，按顺序做，**一次做一条**：' +
         '做完把该条 `status` 标 `done`（`workitem_upsert`）、要记的写进 `journal`；' +
-        '有 flow 时跟着聚焦项的 `flow.current` 推进（`flow_move`）；工具作用于聚焦 Work（`vars.works` 里 `focused: true` 那项），要动别的 Work 先聚焦它；' +
+        '有 flow 时跟着对应条目的 `flow.current` 推进（`flow_move`）；' +
+        '**工具一律显式传 `workId`**（= `vars.works` 条目里的 `id`；没有默认 / 当前 Work，跨 Work 直接换 id）；' +
         'Work 级验收 / 打回归人（人参与挡）或由 flow-loop 自动挡完成（你不再自己标 closed）。' +
         'WorkItem变了就让账本跟着变（`workitem_upsert` / `workitem_drop`）。'
     );

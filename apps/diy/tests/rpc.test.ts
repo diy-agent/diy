@@ -224,13 +224,6 @@ describe('/rpc 房间事件流', () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            // 批 11 / u43：人点的账本动作只在 dir bot 房「聚焦该 Work」时通知房间 —— 先聚焦
-            const focusSeed = openStore(join(home, 'diy.db'));
-            try {
-                focusSeed.setFocusWork('proj:diy', 'task:t-001');
-            } finally {
-                focusSeed.db.close();
-            }
             // 空树不能是 undefined / 404：界面直接画 `rows`，拿不到就会白屏
             const empty = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
                 input: { id: 'task:t-001' },
@@ -283,9 +276,8 @@ describe('/rpc 房间事件流', () => {
             });
             expect(accepted).toMatchObject({ ok: true, status: 'closed' });
 
-            // 也能重开（先重开归档的 Work 并重新聚焦：归档后 focus 指针会懒清）
+            // 也能重开（去聚焦后无指针要清，重开即可）
             await binding.invoke('diy.tasks.update', { input: { id: 'task:t-001', status: 'open' } });
-            await binding.invoke('diy.tasks.focus', { input: { id: 'task:t-001' } });
             await binding.invoke('diy.workItems.close', { input: { id: 'task:t-001', workItemId: first, closed: false } });
             const afterReopen = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
                 input: { id: 'task:t-001' },

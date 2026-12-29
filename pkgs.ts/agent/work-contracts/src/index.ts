@@ -63,8 +63,12 @@ export interface WorkItemPortStore {
  */
 export interface WorkItemHost {
     store: WorkItemPortStore;
-    /** 这个房间对应的 Work（任务）id；workitem 都挂它 */
-    taskId: string;
+    /**
+     * 解析并校验调用方**显式传入**的 workId（2026-12-28：不再有「当前聚焦 Work」默认值）。
+     * 宿主按房间范围校验（task 房只能是自己；dir bot 房只能是自己项目下的 Work；worker 房只能是
+     * 租约领的 Work），不合法 / 空 → 抛可读错误，返回值就是落库用的 Work id。
+     */
+    workIdOf: (input: unknown) => MaybePromise<string>;
     /**
      * C 档提醒（`workItems-remind.ts` 的 `toolReminder(remindMode)`）的**现成文案**：
      * 宿主算好传进来，工具层只管拼上去。空 / 不传 = 不提醒。
@@ -77,15 +81,16 @@ export interface WorkItemHost {
     sourceOf?: () => string | undefined;
     /** 工作规范 + 工作流目录（`<home>/flow/` 读出来的）；不传 = 工具不知道模板 */
     catalog?: () => FlowCatalog | undefined;
-    /** 这个 Work 当前的 flow：flowId（null = 普通态）+ 游标 flowCurrent（阶段 | '__assess__' | null） */
-    taskFlow?: () => { flowId: string | null; flowCurrent: string | null } | undefined;
-    /** 推进 flow 阶段（宿主落库 + 记事件）；返回新游标 + 一句人话 */
+    /** 某个 Work 当前的 flow：flowId（null = 普通态）+ 游标 flowCurrent（阶段 | '__assess__' | null） */
+    taskFlow?: (workId: string) => MaybePromise<{ flowId: string | null; flowCurrent: string | null } | undefined>;
+    /** 推进某个 Work 的 flow 阶段（宿主落库 + 记事件）；返回新游标 + 一句人话 */
     moveFlow?: (
+        workId: string,
         action: FlowMove,
         opts: { target?: string; reason?: string },
     ) => MaybePromise<{ flowCurrent: string | null; message: string } | undefined>;
-    /** 这个 Work 生效的审批挡（Work 覆写 → 全局默认）；不传 = auto（默认自动挡） */
-    approvalMode?: () => ApprovalMode;
+    /** 某个 Work 生效的审批挡（Work 覆写 → 全局默认）；不传 = auto（默认自动挡） */
+    approvalMode?: (workId: string) => MaybePromise<ApprovalMode>;
     /**
      * worker 房的受限视图（u78，租约 = Work 级）：租约覆盖的 Work，但 worker **只能把已有条目标 done**
      * （不能新建 / 改正文 / 删；不能 flow_move）。只读 `workitem_list` / `workitem_get` 照常。
@@ -132,12 +137,12 @@ export interface WorkerLeasePortStore {
  * worker 租约宿主（`worker_lease_*` 工具用）。
  *
  * `botId` = 调用者自己（worker 写时 = workerBotId；owner 派活时 = parentBotId）；
- * `workId` = 当前房间对应的 Work（任务房 = 任务 id）；worker 的 Session 房没有 Work，不给。
+ * `workIdOf` = 校验并解析工具**显式传入**的 workId（与 `WorkItemHost.workIdOf` 同一口径）。
  */
 export interface WorkerLeaseHost {
     store: WorkerLeasePortStore;
     botId: string;
-    workId?: string;
+    workIdOf: (input: unknown) => MaybePromise<string>;
 }
 
 /** 产物清单工具（`work_artifact`）真正用到的 store 最小面 */
@@ -164,6 +169,6 @@ export interface ArtifactPortStore {
 /** 产物清单的显式出口宿主（`work_artifact` 用） */
 export interface ArtifactHost {
     store: ArtifactPortStore;
-    /** 产物住在哪个房（任务/项目） */
-    chatId: string;
+    /** 校验并解析工具**显式传入**的 workId（产物挂在某个 Work 下，按 Work id 存 chat_id 列） */
+    workIdOf: (input: unknown) => MaybePromise<string>;
 }

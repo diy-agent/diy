@@ -44,14 +44,18 @@ function setup(taskFlowId: string | null = 'dev', flowCurrent: string | null = '
     const tools = buildWorkTools({
         workItems: {
             store: hostStore,
-            taskId: 't1',
+            workIdOf: (id: unknown) => {
+                const workId = typeof id === 'string' ? id.trim() : '';
+                if (workId === '') throw new Error('workId 必填：传 vars.works 条目里的 id（没有默认 Work）');
+                return workId;
+            },
             catalog: () => catalog,
-            taskFlow: () => ({
-                flowId: store.taskOf('t1')?.flowId ?? null,
-                flowCurrent: store.taskOf('t1')?.flowCurrent ?? null,
+            taskFlow: (workId) => ({
+                flowId: store.taskOf(workId)?.flowId ?? null,
+                flowCurrent: store.taskOf(workId)?.flowCurrent ?? null,
             }),
-            moveFlow: async (action, opts) => {
-                const moved = store.moveTaskFlow('t1', action, { ...opts, by: 'bot' }, { catalog });
+            moveFlow: async (workId, action, opts) => {
+                const moved = store.moveTaskFlow(workId, action, { ...opts, by: 'bot' }, { catalog });
                 return { flowCurrent: moved.flowCurrent, message: `已${action}` };
             },
             approvalMode: () => approvalMode,
@@ -152,14 +156,13 @@ describe('store：Work 级 flow 游标与执行事件', () => {
             flowCurrent: 'verify',
             workItems: [{ id: 'u1', workitem: 'x', status: 'open' as const, seq: 1 }],
         };
-        const value = worksContextValue({ works: [base], catalog: defaultFlowCatalog(), focusedWorkId: 'w1' })?.['1'];
+        const value = worksContextValue({ works: [base], catalog: defaultFlowCatalog() })?.['1'];
         expect(value?.flow?.steps.map((step) => step.state).slice(0, 3)).toEqual(['done', 'current', 'pending']);
         expect(value?.flow?.current).toBe('verify');
         expect(
             worksContextValue({
                 works: [{ ...base, flowCurrent: '__assess__' }],
                 catalog: defaultFlowCatalog(),
-                focusedWorkId: 'w1',
             })?.['1']?.flow?.assess,
         ).toBe(true);
     });
@@ -168,27 +171,32 @@ describe('store：Work 级 flow 游标与执行事件', () => {
 describe('flow_move 工具（Work 级）', () => {
     it('advance / skip / reject / assess 各落一条 bot 事件；普通态（无 flow）报错', async () => {
         const { store, tools } = setup();
-        await exec(tools, 'flow_move', { action: 'advance' });
+        await exec(tools, 'flow_move', { workId: 't1', action: 'advance' });
         expect(store.taskOf('t1')?.flowCurrent).toBe('verify');
-        await exec(tools, 'flow_move', { action: 'skip' });
+        await exec(tools, 'flow_move', { workId: 't1', action: 'skip' });
         expect(store.taskOf('t1')?.flowCurrent).toBe('review');
-        await exec(tools, 'flow_move', { action: 'reject', to: 'dev', reason: '再想想' });
+        await exec(tools, 'flow_move', { workId: 't1', action: 'reject', to: 'dev', reason: '再想想' });
         expect(store.taskOf('t1')?.flowCurrent).toBe('dev');
         expect(store.listFlowEvents('t1').map((event) => event.kind)).toEqual(['advance', 'skip', 'reject']);
         expect(store.listFlowEvents('t1').at(-1)?.reason).toBe('再想想');
 
         store.saveTask({ ...store.taskOf('t1')!, flowCurrent: '__assess__' });
-        await exec(tools, 'flow_move', { action: 'assess', to: 'verify' });
+        await exec(tools, 'flow_move', { workId: 't1', action: 'assess', to: 'verify' });
         expect(store.taskOf('t1')?.flowCurrent).toBe('verify');
 
         const plain = setup(null, null);
-        await expect(exec(plain.tools, 'flow_move', { action: 'advance' })).rejects.toThrow(/没有 flow/);
+        await expect(exec(plain.tools, 'flow_move', { workId: 't1', action: 'advance' })).rejects.toThrow(/没有 flow/);
+    });
+
+    it('flow_move 必传 workId（没有默认 Work）', async () => {
+        const { tools } = setup();
+        await expect(exec(tools, 'flow_move', { action: 'advance' })).rejects.toThrow(/workId 必填/);
     });
 
     it('没有 batch 工具了；workitem_upsert 直接在 Work 下落条目（无 batch 参数）', async () => {
         const { tools } = setup();
         expect(tools['batch']).toBeUndefined();
-        const out = (await exec(tools, 'workitem_upsert', { items: [{ workitem: '新条目' }] })) as {
+        const out = (await exec(tools, 'workitem_upsert', { workId: 't1', items: [{ workitem: '新条目' }] })) as {
             ok: boolean;
             items: Array<{ workitem: string; status: string }>;
         };

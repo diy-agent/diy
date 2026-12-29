@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe('房间注入的唯一账本上下文 vars.works（task 房 = 本房那一个 Work）', () => {
-    it('有 WorkItem 时 system 里有 vars.works（items + counts + focused）；没有 vars.workItems / vars.work', async () => {
+    it('有 WorkItem 时 system 里有 vars.works（items + counts；无 focused）；没有 vars.workItems / vars.work', async () => {
         const dir = tmp();
         const store = openTestStore(':memory:');
         store.saveTask({
@@ -41,13 +41,13 @@ describe('房间注入的唯一账本上下文 vars.works（task 房 = 本房那
         expect(sys['works']?.vars).toBeDefined();
         const text = JSON.stringify(sys['works']?.vars);
         expect(text).toContain('把账本改平');
-        expect(text).toContain('focused');
+        expect(text).not.toContain('focused');
         expect(sys['workItems']?.vars).toBeUndefined();
         expect(sys['work']?.vars).toBeUndefined();
         expect(sys).not.toHaveProperty('batches');
     });
 
-    it('没有 WorkItem 的 open Work 也在 works 里（counts 0 + B 档 hint 挂 focused 条目）', async () => {
+    it('没有 WorkItem 的 open Work 也在 works 里（counts 0 + B 档 hint 挂该 Work 条目）', async () => {
         const dir = tmp();
         const store = openTestStore(':memory:');
         store.saveTask({

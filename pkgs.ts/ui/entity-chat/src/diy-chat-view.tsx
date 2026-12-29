@@ -21,7 +21,6 @@ import {
 } from '@diy-agent/agent-ui-shadcn';
 
 import { AskCard } from './components/AskCard';
-import { WorkEventCards } from './components/WorkEventCards';
 import { ChatStatusBar } from './components/ChatStatusBar';
 
 import { ErrorBar } from './components/ErrorBar';
@@ -346,9 +345,6 @@ export function DiyChatView({
             <ChatViewSurface
                 chatId={chatId}
                 entries={entries}
-                {...(chat !== undefined && chat.type === 'project' && conversationView === 'chat'
-                    ? { extraEntries: <WorkEventCards chat={chat} /> }
-                    : {})}
                 onStopBot={stopBot}
                 locate={locate}
                 olderHint={olderHint}

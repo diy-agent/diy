@@ -1,7 +1,7 @@
 // works-context.test.ts —— dir bot 上下文自动挂「进行中 Work」（vars.works，2026-12-28 u74）。
 //
 // 口径：
-//   · 进行中（open）的 Work 自动进 vars.works（map，key = Work 号），不依赖聚焦；
+//   · 进行中（open）的 Work 自动进 vars.works（map，key = Work 号）；2026-12-28 u80 去聚焦：全部平权（无 focused）；
 //   · 归档（closed）的 Work 不再出现（归档 = 不再进 context）；
 //   · 每个 Work 只列未 closed 的 WorkItem（open / done），closed 只进 counts；
 //   · 条数过线退化成 counts + note。
@@ -44,11 +44,10 @@ describe('worksContextValue：进行中 Work 的 map（vars.works）', () => {
         ).toBeUndefined();
     });
 
-    it('按 Work 号做 key；带 id/title/focused/approvalMode/flow/items/counts；closed Work 不进', () => {
+    it('按 Work 号做 key；带 id/title/approvalMode/flow/items/counts；无 focused；closed Work 不进', () => {
         const value = worksContextValue({
             catalog: defaultFlowCatalog(),
             defaultApprovalMode: 'auto',
-            focusedWorkId: 'w1',
             works: [
                 work({
                     id: 'w1',
@@ -72,10 +71,10 @@ describe('worksContextValue：进行中 Work 的 map（vars.works）', () => {
         expect(value?.['225']).toMatchObject({
             id: 'w1',
             title: '进行中一',
-            focused: true,
             approvalMode: 'auto',
             counts: { open: 1, done: 1, closed: 1 },
         });
+        expect(value?.['225']).not.toHaveProperty('focused');
         // 只列未 closed 的 WorkItem
         expect(value?.['225']?.items).toEqual(['- [open] #1 工作 u1 (u1)', '- [done] #2 工作 u2 (u2)']);
         expect(value?.['225']?.flow).toMatchObject({ id: 'dev', current: 'dev', done: false });

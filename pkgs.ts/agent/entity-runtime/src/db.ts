@@ -385,7 +385,6 @@ export type CoreStore = Pick<
     | 'countItemsOf'
     | 'deleteDraft'
     | 'deleteInterruptedFacts'
-    | 'focusWorkOf'
     | 'itemOf'
     | 'itemsOf'
     | 'journalOf'
@@ -663,6 +662,14 @@ export interface Store {
     appendFlowEvent(event: FlowEventRecord): void;
     /** 某个 Work 的执行事件（按时间正序） */
     listFlowEvents(taskId: string): FlowEventRecord[];
+    /**
+     * 每个 Work 的**最后活动时刻**（毫秒；u81 只记录 / 只读展示，不做门禁）：
+     * 取这个 Work 自己 / 它的 WorkItem / journal / 产物 / flow 事件 / worker 租约 中最晚的那个。
+     * 缺省（没有任何活动）不含这个 key。
+     */
+    lastActivityAtByWork(workIds: readonly string[]): Record<string, number>;
+    /** 单个 Work 的最后活动时刻；没有 → undefined */
+    workActivityAt(workId: string): number | undefined;
     /** 阶段动作（advance / skip / reject / assess）：改 work_tasks.flow_current + 追加事件 */
     moveTaskFlow(
         taskId: string,
@@ -706,15 +713,6 @@ export interface Store {
      * 不进 listChats（不进侧栏）；chatOf 拿不到房间时回退到它。
      */
     workerChatOf(sessionId: string): Chat | undefined;
-
-    // ── dir bot 房的「当前聚焦 Work」（批 11 / u43；迁移 150 建表）──────────────
-    /**
-     * 这个房（dir bot 房 = project 房）当前聚焦的 Work id；没有 / Work 已删 → undefined。
-     * 读时懒清：聚焦的 Work 被删（行不在）⇒ 顺手清掉指针并返回 undefined。
-     */
-    focusWorkOf(chatId: string): string | undefined;
-    /** 设 / 清聚焦 Work（`null` = 清掉）。只写指针，不校验 Work 是否存在（RPC 层校） */
-    setFocusWork(chatId: string, workId: string | null): void;
 
     /**
      * 旧容器接口（**兼容层**）：把 `Chat` 拆成/拼回 entities + tasks / projects。
@@ -2835,6 +2833,45 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         return row === undefined ? undefined : delegationRowOf(row);
     };
 
+    /**
+     * Work 级活动时间的唯一算法（u81）：取这个 Work 自己 / WorkItem / journal / 产物 / flow 事件 / 租约
+     * 这些表里最晚的时刻。只读投影（不落列、不迁移、不做门禁）。
+     */
+    const lastActivityAtByWork = (workIds: readonly string[]): Record<string, number> => {
+        const ids = [...new Set(workIds.filter((id) => typeof id === 'string' && id !== ''))];
+        const out: Record<string, number> = {};
+        if (ids.length === 0) return out;
+        const marks = ids.map(() => '?').join(',');
+        const bump = (key: unknown, at: unknown): void => {
+            if (typeof key !== 'string' || key === '') return;
+            const n = typeof at === 'number' ? at : Number(at);
+            if (!Number.isFinite(n) || n <= 0) return;
+            if ((out[key] ?? 0) < n) out[key] = n;
+        };
+        const scan = (sql: string): void => {
+            try {
+                const rows = db.prepare(sql).all(...ids) as Array<Record<string, unknown>>;
+                for (const row of rows) bump(row['id'], row['at']);
+            } catch {
+                /* 单表缺失（剪裁过的测试库）不影响其余来源；活动时间是只读投影，不该让它炸 */
+            }
+        };
+        scan(`SELECT id, updated_at AS at FROM work_tasks WHERE id IN (${marks})`);
+        scan(`SELECT task_id AS id, MAX(updated_at) AS at FROM work_items WHERE task_id IN (${marks}) GROUP BY task_id`);
+        scan(
+            `SELECT ${journalBotColumn()} AS id, MAX(at) AS at FROM work_journal WHERE ${journalBotColumn()} IN (${marks}) GROUP BY ${journalBotColumn()}`,
+        );
+        scan(
+            `SELECT chat_id AS id, MAX(COALESCE(checked_at, created_at)) AS at FROM work_artifacts ` +
+                `WHERE chat_id IN (${marks}) GROUP BY chat_id`,
+        );
+        scan(`SELECT task_id AS id, MAX(at) AS at FROM work_flow_events WHERE task_id IN (${marks}) GROUP BY task_id`);
+        scan(
+            `SELECT work_id AS id, MAX(updated_at) AS at FROM work_worker_leases WHERE work_id IN (${marks}) GROUP BY work_id`,
+        );
+        return out;
+    };
+
     return {
         db,
         ensureBot(domainType: string, domainId: string): string {
@@ -3273,8 +3310,6 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             // 2026-12-17（#1025 review）：产物表同样靠点名删 —— 漏了会留孤儿（无 FK）
             db.prepare('DELETE FROM work_artifacts WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM chat_drafts WHERE owner_id = ?').run(chatId);
-            // 聚焦指针（批 11 / u43）：这个房被删 → 清它自己的指针；这个 id 是 Work 被删 → 清所有指向它的指针
-            db.prepare('DELETE FROM chat_focus_work WHERE chat_id = ? OR work_id = ?').run(chatId, chatId);
             // workitem 不是实体（没有外键可跟），删房间时**得自己清**：否则整张分解图留在库里当孤儿，
             // 而它没有任何其他入口能被发现（侧栏看不见、任务没了、RPC 也不会再查它）。
             // 发号游标一起清 —— 「号不回收」说的是同一个任务内，任务本身没了就没有「同任务内」了
@@ -3533,29 +3568,6 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         workerLeaseBySession(sessionId: string): WorkerLeaseRecord | undefined {
             return workerLeaseStore.ofSession(sessionId);
         },
-        focusWorkOf(chatId: string): string | undefined {
-            const row = db.prepare('SELECT work_id FROM chat_focus_work WHERE chat_id = ?').get(chatId) as
-                | { work_id?: string }
-                | undefined;
-            const workId = row?.work_id;
-            if (workId === undefined || workId === '') return undefined;
-            // 聚焦的 Work 被删 → 懒清指针（不能一直指向不存在的 Work）
-            if (readTask(workId) === undefined) {
-                db.prepare('DELETE FROM chat_focus_work WHERE chat_id = ?').run(chatId);
-                return undefined;
-            }
-            return workId;
-        },
-        setFocusWork(chatId: string, workId: string | null): void {
-            if (workId === null || workId === '') {
-                db.prepare('DELETE FROM chat_focus_work WHERE chat_id = ?').run(chatId);
-                return;
-            }
-            db.prepare(
-                'INSERT INTO chat_focus_work (chat_id, work_id, at) VALUES (?,?,?) ' +
-                    'ON CONFLICT(chat_id) DO UPDATE SET work_id = excluded.work_id, at = excluded.at',
-            ).run(chatId, workId, Date.now());
-        },
         workerChatOf(sessionId: string): Chat | undefined {
             const row = db
                 .prepare(
@@ -3625,6 +3637,12 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         listFlowEvents(taskId: string): FlowEventRecord[] {
             return taskStore.listFlowEvents(taskId);
+        },
+        lastActivityAtByWork(workIds: readonly string[]): Record<string, number> {
+            return lastActivityAtByWork(workIds);
+        },
+        workActivityAt(workId: string): number | undefined {
+            return lastActivityAtByWork([workId])[workId];
         },
         moveTaskFlow(
             taskId: string,

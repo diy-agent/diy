@@ -35,6 +35,7 @@ export function workArtifactTool(host: ArtifactHost, kinds: ArtifactKindList) {
     return tool({
         description:
             '**何时用**：用户说「这条是 X 的产物」「地址换了」「更新一下产物链接」，或你要挂 / 改产物时用。' +
+            '**workId 必填**（取自 `vars.works` 条目里的 id）—— 没有默认 Work。' +
             '维护这个任务的**工作产物清单**（lab 地址 / 阶段文档 / PR / 截图）。' +
             '落消息时宿主会自动认一批，但**归属经常落不到具体WorkItem上**（实测 83/106 落在任务级）；' +
             '用户说「这条是 X 的产物」「lab 换端口了」「更新一下产物链接」时，用这个工具改，**不要只在正文里答应**。' +
@@ -42,6 +43,7 @@ export function workArtifactTool(host: ArtifactHost, kinds: ArtifactKindList) {
             'update 换地址或改名或改归属，服务停了用 status=gone（**别删**，删了历史就查不到）；' +
             'drop 只在「认错了、这不是产物」时用。',
         inputSchema: z.object({
+            workId: z.string().min(1).describe('Work id（必填；取自上下文 vars.works 条目里的 id）'),
             action: z.enum(ACTIONS).describe('attach=挂/更新一条；update=改已有那条；drop=删掉（认错了才用）'),
             url: z.string().min(1).describe('产物地址（update / drop 时是**现在**账本里的那个地址）'),
             newUrl: z.string().optional().describe('update 用：换成这个新地址（旧地址作废）'),
@@ -59,7 +61,8 @@ export function workArtifactTool(host: ArtifactHost, kinds: ArtifactKindList) {
             workitem: z.string().optional().describe('挂到哪条WorkItem/目标（账本条目 id）；不给 = 任务级（整个任务共用）'),
             status: z.enum(['live', 'gone']).optional().describe('update 用：gone = 服务停了 / 文件没了'),
         }),
-        execute: async ({ action, url, newUrl, kind, label, title, workitem, status }) => {
+        execute: async ({ workId, action, url, newUrl, kind, label, title, workitem, status }) => {
+            const chatId = await host.workIdOf(workId);
             if (action === 'attach') {
                 // 2026-11-30 用户裁：产物必须属于一个目标/WorkItem（全局产物会越积越多，没人清理）。
                 if (workitem === undefined || workitem === '') {
@@ -68,7 +71,7 @@ export function workArtifactTool(host: ArtifactHost, kinds: ArtifactKindList) {
                         error: '产物必须挂在某个目标/WorkItem下：传 workitem（账本条目 id）。不确定挂哪条就先 workitem_list / 看 vars.works，别挂成任务级。',
                     };
                 }
-                const row = await host.store.attachArtifact(host.chatId, {
+                const row = await host.store.attachArtifact(chatId, {
                     url,
                     ...(kind === undefined ? {} : { kind }),
                     ...(label === undefined ? {} : { label }),
@@ -82,7 +85,7 @@ export function workArtifactTool(host: ArtifactHost, kinds: ArtifactKindList) {
                 };
             }
             if (action === 'update') {
-                const changed = await host.store.updateArtifact(host.chatId, {
+                const changed = await host.store.updateArtifact(chatId, {
                     url,
                     ...(newUrl === undefined || newUrl === '' ? {} : { newUrl }),
                     ...(label === undefined ? {} : { label }),
@@ -92,7 +95,7 @@ export function workArtifactTool(host: ArtifactHost, kinds: ArtifactKindList) {
                 });
                 if (!changed)
                     return { ok: false, error: `这个任务里没有地址 ${url} 的产物（先用 artifact attach 挂一条）` };
-                const rows = (await host.store.listArtifacts(host.chatId)).filter((row) => row.url === (newUrl ?? url));
+                const rows = (await host.store.listArtifacts(chatId)).filter((row) => row.url === (newUrl ?? url));
                 return {
                     ok: true,
                     artifact:
@@ -101,7 +104,7 @@ export function workArtifactTool(host: ArtifactHost, kinds: ArtifactKindList) {
                             : { url: rows[0].url, label: rows[0].label, workitem: rows[0].workItemId, status: rows[0].status },
                 };
             }
-            const dropped = await host.store.dropArtifact(host.chatId, url);
+            const dropped = await host.store.dropArtifact(chatId, url);
             return dropped ? { ok: true } : { ok: false, error: `这个任务里没有地址 ${url} 的产物` };
         },
     });

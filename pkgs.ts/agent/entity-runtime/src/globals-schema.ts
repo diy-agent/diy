@@ -307,8 +307,9 @@ export const AssembleGlobalsSchema = z.object({
         .optional()
         .describe('任务日志（append-only 的决策/踩坑/评审）：没有记录时整节缺席'),
     /**
-     * **进行中 Work 的 map**（2026-12-28 u74）：举一账本上下文（不再另开 `workItems` / `work` 单元）——
-     * 自动挂全部 open Work（key = Work 号）；聚焦 Work 就是 `focused: true` 的那项。
+     * **进行中 Work 的 map**（2026-12-28 u74）：唯一账本上下文（不再另开 `workItems` / `work` 单元）——
+     * 自动挂全部 open Work（key = Work 号）；2026-12-28 u80 去聚焦：全部平权（没有 focused 标志），
+     * Work 级工具都显式传 `workId`（= 条目里的 `id`）。
      * 已归档（closed）的 Work 整项不在 map 里（归档 = 不再进 context）。
      * 只列未 closed 的 WorkItem（closed 只进 counts）；每 Work 一个动态单元（改哪只发哪条增量）。
      */
@@ -318,7 +319,6 @@ export const AssembleGlobalsSchema = z.object({
             z.object({
                 id: z.string().describe('Work id（= work_tasks.id）'),
                 title: z.string().describe('Work 标题'),
-                focused: z.boolean().optional().describe('是否当前聚焦的 Work（域工具指向它）'),
                 approvalMode: z
                     .enum(['auto', 'human'])
                     .optional()
@@ -365,7 +365,7 @@ export const AssembleGlobalsSchema = z.object({
                 hint: z
                     .string()
                     .optional()
-                    .describe('账本提醒（B 档）：只出在 focused 条目上（账本空 / 有 done 待验收 / 有 open / flow 没走完 / 上一轮有人发言）'),
+                    .describe('账本提醒（B 档）：这个 Work 触发条件时才出（账本空 / 有 done 待验收 / 有 open / flow 没走完 / 上一轮有人发言）'),
             }),
         )
         .optional()

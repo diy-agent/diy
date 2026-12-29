@@ -1,8 +1,8 @@
 // task-bot-convergence.test.ts —— 批 11 / u43（task bot 收敛）的服务面：
 //
-// 钉：listChats 不再派生 task 房；focusWorkOf/setFocusWork（含 Work 被删懒清）；
-//     dir bot 房聚焦 Work 时 vars.work / 账本上下文 / 域工具绑定到聚焦 Work；
-//     没聚焦时域工具给可读错误。
+// 钉：listChats 不再派生 task 房；
+//     2026-12-28 u80 去聚焦：没有聚焦指针；dir bot 房 vars.works 平权列全部 open Work（无 focused）；
+//     域工具一律显式传 workId（缺 / 越界给可读错误），写到传入的那个 Work。
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AgentEvent, Chat, RunOptions } from '@diy-agent/agent';
 
-import { TEST_PROJECT_ID, openTestStore } from './test-store';
+import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
 import { BOT_A, HUMAN, makeChat, waitFor } from './support/harness';
 
 describe('listChats / 聚焦 Work（store）', () => {
@@ -38,70 +38,39 @@ describe('listChats / 聚焦 Work（store）', () => {
         expect(chats.some((chat) => chat.id === 'proj:a')).toBe(true);
     });
 
-    it('setFocusWork / focusWorkOf；Work 被删 → 懒清指针；删房也清指针', () => {
+    it('去聚焦（u80）：Store 不再有聚焦指针方法（无 chat_focus_work 读写口）', () => {
         const store = openTestStore();
-        store.saveProject({ id: 'proj:f', name: '项目 F', dir: null, createdAt: 1 });
-        store.saveTask({
-            id: 'work:f1',
-            title: 'Work F1',
-            projectId: 'proj:f',
-            dir: null,
-            status: 'open',
-            closedAt: null,
-            pinnedAt: null,
-        });
-        expect(store.focusWorkOf('proj:f')).toBeUndefined();
-        store.setFocusWork('proj:f', 'work:f1');
-        expect(store.focusWorkOf('proj:f')).toBe('work:f1');
-        // 删 Work（deleteChat）→ 指向它的指针清掉
-        store.deleteChat('work:f1');
-        expect(store.focusWorkOf('proj:f')).toBeUndefined();
-
-        // 另一种：Work 行直接从表里没了（删房没走清指针那条路）→ 读时懒清
-        store.saveTask({
-            id: 'work:f2',
-            title: 'Work F2',
-            projectId: 'proj:f',
-            dir: null,
-            status: 'open',
-            closedAt: null,
-            pinnedAt: null,
-        });
-        store.setFocusWork('proj:f', 'work:f2');
-        store.db.prepare('DELETE FROM work_tasks WHERE id = ?').run('work:f2');
-        expect(store.focusWorkOf('proj:f')).toBeUndefined();
-        // 删房（project 房）清它自己的指针
-        store.saveTask({
-            id: 'work:f3',
-            title: 'Work F3',
-            projectId: 'proj:f',
-            dir: null,
-            status: 'open',
-            closedAt: null,
-            pinnedAt: null,
-        });
-        store.setFocusWork('proj:f', 'work:f3');
-        store.deleteChat('proj:f');
-        expect(store.focusWorkOf('proj:f')).toBeUndefined();
+        expect('focusWorkOf' in store).toBe(false);
+        expect('setFocusWork' in store).toBe(false);
     });
 });
 
-describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
-    function projectSpec(): Chat {
+describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => {
+    function projectSpec(id = 'proj:focus'): Chat {
         return {
-            id: 'proj:focus',
+            id,
             type: 'project',
             data: { name: '聚焦项目' },
             botId: BOT_A.id,
         };
     }
 
-    function seedFocusWork(store: ReturnType<typeof openTestStore>): void {
-        store.saveProject({ id: 'proj:focus', name: '聚焦项目', dir: null, createdAt: 1 });
+    function seedWorks(store: ReturnType<typeof openTestStore>, projectId = 'proj:focus'): void {
+        store.saveProject({ id: projectId, name: '项目', dir: null, createdAt: 1 });
         store.saveTask({
             id: 'work-1',
-            title: '聚焦工作',
-            projectId: 'proj:focus',
+            title: '工作一',
+            projectId,
+            dir: null,
+            status: 'open',
+            closedAt: null,
+            pinnedAt: null,
+            ownerBotId: BOT_A.id,
+        });
+        store.saveTask({
+            id: 'work-2',
+            title: '工作二',
+            projectId,
             dir: null,
             status: 'open',
             closedAt: null,
@@ -110,44 +79,31 @@ describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
         });
     }
 
-    it('没聚焦时进行中 Work 也在 vars.works（无 focused）；聚焦后 focused 项 + 工具都指到聚焦 Work', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'entity-focus-'));
+    it('dir bot 房 vars.works 平权列全部 open Work（无 focused 标志）/ 没有 vars.work', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'entity-works-'));
         try {
             const spec = projectSpec();
-            // 没聚焦
-            const storeBefore = openTestStore();
-            seedFocusWork(storeBefore);
-            const hBefore = await makeChat({ spec, store: storeBefore, cwd: dir, skillsRoot: join(dir, 'skills') });
-            const before = await hBefore.chat.nextRequestEstimate();
-            const bodyBefore = JSON.parse(before.text) as { system?: string };
-            const sysBefore = JSON.parse(bodyBefore.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
-            const worksBefore = sysBefore['works']?.vars as Record<string, Record<string, unknown>> | undefined;
-            expect(worksBefore).toBeDefined();
-            expect(Object.values(worksBefore ?? {})[0]?.['title']).toBe('聚焦工作');
-            expect(Object.values(worksBefore ?? {})[0]?.['focused']).toBeUndefined();
-            expect(sysBefore['work']).toBeUndefined();
-            expect(sysBefore['workItems']).toBeUndefined();
-
-            // 聚焦后新开一个房间（system 快照按聚焦态装配）
             const store = openTestStore();
-            seedFocusWork(store);
-            store.saveWorkItem({ taskId: 'work-1', workitem: '聚焦工作项', status: 'open' });
-            store.setFocusWork('proj:focus', 'work-1');
+            seedWorks(store);
+            store.saveWorkItem({ taskId: 'work-1', workitem: '工作一项', status: 'open' });
+            store.saveWorkItem({ taskId: 'work-2', workitem: '工作二项', status: 'open' });
             const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills') });
             const after = await h.chat.nextRequestEstimate();
-            const bodyAfter = JSON.parse(after.text) as { system?: string };
-            const sysAfter = JSON.parse(bodyAfter.system ?? '{}') as Record<string, { vars?: Record<string, unknown>; help?: unknown }>;
-            const worksAfter = sysAfter['works']?.vars as Record<string, Record<string, unknown>> | undefined;
-            const focusedEntry = Object.values(worksAfter ?? {}).find((entry) => entry['focused'] === true);
-            expect(focusedEntry).toMatchObject({
-                id: 'work-1',
-                title: '聚焦工作',
-                focused: true,
-            });
-            expect(JSON.stringify(worksAfter)).toContain('聚焦工作项');
-            expect(sysAfter['work']).toBeUndefined();
-            expect(sysAfter['workItems']).toBeUndefined();
-            expect(sysAfter).not.toHaveProperty('batches');
+            const body = JSON.parse(after.text) as { system?: string };
+            const sys = JSON.parse(body.system ?? '{}') as Record<
+                string,
+                { vars?: Record<string, unknown>; help?: unknown }
+            >;
+            const works = sys['works']?.vars as Record<string, Record<string, unknown>> | undefined;
+            expect(works).toBeDefined();
+            const entries = Object.values(works ?? {});
+            expect(entries.map((entry) => entry['id']).sort()).toEqual(['work-1', 'work-2']);
+            for (const entry of entries) expect(entry).not.toHaveProperty('focused');
+            expect(JSON.stringify(works)).toContain('工作一项');
+            expect(JSON.stringify(works)).toContain('工作二项');
+            expect(sys['work']).toBeUndefined();
+            expect(sys['workItems']).toBeUndefined();
+            expect(sys).not.toHaveProperty('batches');
             // 工具面：账本 / 产物 / 租约工具都在
             expect(after.text).toContain('"workitem_upsert"');
             expect(after.text).toContain('"work_artifact"');
@@ -157,24 +113,37 @@ describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
         }
     });
 
-    it('工具绑定：无聚焦 → 可读错误；聚焦后写到聚焦 Work', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'entity-focus-tools-'));
+    it('工具绑定：workId 必填；缺 → 可读错误；显式给 → 写到那个 Work；别的项目 Work 拒', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'entity-works-tools-'));
         try {
             const spec = projectSpec();
             const store = openTestStore();
-            seedFocusWork(store);
-            let outcome: unknown;
+            seedWorks(store);
+            store.saveProject({ id: 'proj:other', name: '别的项目', dir: null, createdAt: 1 });
+            store.saveTask({
+                id: 'work-other',
+                title: '别人的工作',
+                projectId: 'proj:other',
+                dir: null,
+                status: 'open',
+                closedAt: null,
+                pinnedAt: null,
+                ownerBotId: BOT_A.id,
+            });
+            const calls: Array<{ input: Record<string, unknown>; outcome: unknown }> = [];
+            let nextInput: Record<string, unknown> | null = null;
             const run = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
-                // 真 agent 在起跑前会取一次上下文增量（takeDelta → BotRuntime.refreshContextData）
                 await input.takeDelta?.();
                 const tool = input.tools?.['workitem_upsert'] as unknown as {
                     execute: (args: unknown, options: unknown) => Promise<unknown>;
                 };
+                let outcome: unknown;
                 try {
-                    outcome = await tool.execute({ items: [{ workitem: '聚焦工作项' }] }, {} as never);
+                    outcome = await tool.execute(nextInput ?? {}, {} as never);
                 } catch (error) {
                     outcome = { error: error instanceof Error ? error.message : String(error) };
                 }
+                calls.push({ input: nextInput ?? {}, outcome });
                 const turnId = input.turnId ?? 'turn';
                 yield { seq: 1, type: 'run.started', turnId, messageId: 'msg-1' };
                 yield { seq: 2, type: 'text.delta', messageId: 'msg-1', delta: 'ok' };
@@ -191,20 +160,108 @@ describe('dir bot 房聚焦 Work（BotRuntime 上下文与工具）', () => {
                 yield { seq: 5, type: 'run.completed', turnId };
             };
 
-            // 无聚焦
             const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills'), run });
-            await h.chat.say({ text: '记一条', author: HUMAN });
-            await waitFor(() => outcome !== undefined);
-            expect(JSON.stringify(outcome)).toContain('当前没有聚焦 Work');
-            outcome = undefined;
 
-            // 聚焦 work-1 → 工具写到 work-1 的账本
-            store.setFocusWork('proj:focus', 'work-1');
+            // 不传 workId → 可读错误（不再默认到某个 Work）
+            nextInput = { items: [{ workitem: '缺 id' }] };
+            await h.chat.say({ text: '记一条', author: HUMAN });
+            await waitFor(() => calls.length === 1);
+            expect(JSON.stringify(calls[0]?.outcome)).toContain('workId 必填');
+
+            // 别的项目的 Work → 拒（范围校验）
+            nextInput = { workId: 'work-other', items: [{ workitem: '越界' }] };
             await h.chat.say({ text: '再记一条', author: HUMAN });
-            await waitFor(() => outcome !== undefined);
-            expect(JSON.stringify(outcome)).not.toContain('当前没有聚焦 Work');
-            expect(store.listWorkItems('work-1').length).toBe(1);
-            expect(store.listWorkItems('proj:focus').length).toBe(0);
+            await waitFor(() => calls.length === 2);
+            expect(JSON.stringify(calls[1]?.outcome)).toContain('不属于本项目');
+            expect(store.listWorkItems('work-other')).toHaveLength(0);
+
+            // 显式给 work-2 → 写到 work-2（不碰 work-1）
+            nextInput = { workId: 'work-2', items: [{ workitem: '显式写入' }] };
+            await h.chat.say({ text: '记到工作二', author: HUMAN });
+            await waitFor(() => calls.length === 3);
+            expect(JSON.stringify(calls[2]?.outcome)).not.toContain('error');
+            expect(store.listWorkItems('work-2')).toHaveLength(1);
+            expect(store.listWorkItems('work-1')).toHaveLength(0);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+    it('worker 房：租约领的 Work 进 vars.works（无 focused）；workId 只能是租约那个', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'entity-worker-works-'));
+        try {
+            const store = openTestStore();
+            seedWorks(store, TEST_PROJECT_ID);
+            seedBot(store, { id: BOT_A.id, type: 'project', domainId: TEST_PROJECT_ID });
+            store.saveProject({ id: 'proj:other', name: '别的项目', dir: null, createdAt: 1 });
+            store.saveTask({
+                id: 'work-other',
+                title: '别人的工作',
+                projectId: 'proj:other',
+                dir: null,
+                status: 'open',
+                closedAt: null,
+                pinnedAt: null,
+                ownerBotId: BOT_A.id,
+            });
+            store.db.prepare("UPDATE work_tasks SET owner_bot_id = ? WHERE id IN ('work-1','work-2')").run(BOT_A.id);
+            const lease = store.acquireWorkerLease({ workId: 'work-2', parentBotId: BOT_A.id });
+            const workerSpec = store.workerChatOf(lease.sessionId);
+            expect(workerSpec?.type).toBe('worker');
+            if (workerSpec === undefined) throw new Error('没有 worker 会话投影');
+
+            const outcomes: unknown[] = [];
+            let nextArgs: Record<string, unknown> = {};
+            const run = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
+                await input.takeDelta?.();
+                const tool = input.tools?.['workitem_list'] as unknown as {
+                    execute: (args: unknown, options: unknown) => Promise<unknown>;
+                };
+                let outcome: unknown;
+                try {
+                    outcome = await tool.execute(nextArgs, {} as never);
+                } catch (error) {
+                    outcome = { error: error instanceof Error ? error.message : String(error) };
+                }
+                outcomes.push(outcome);
+                const turnId = input.turnId ?? 'turn';
+                yield { seq: 1, type: 'run.started', turnId, messageId: 'msg-1' };
+                yield { seq: 2, type: 'text.delta', messageId: 'msg-1', delta: 'ok' };
+                input.onStepTranscript?.([{ role: 'assistant', content: [{ type: 'text', text: 'ok' }] }]);
+                yield {
+                    seq: 3,
+                    type: 'run.finished',
+                    turnId,
+                    finishReason: 'stop',
+                    steps: 1,
+                    maxOutputTokens: input.maxOutputTokens ?? 0,
+                };
+                yield { seq: 4, type: 'message.completed', messageId: 'msg-1' };
+                yield { seq: 5, type: 'run.completed', turnId };
+            };
+            const h = await makeChat({
+                spec: workerSpec,
+                store,
+                cwd: dir,
+                skillsRoot: join(dir, 'skills'),
+                run,
+            });
+            const estimate = await h.chat.nextRequestEstimate();
+            const body = JSON.parse(estimate.text) as { system?: string };
+            const sys = JSON.parse(body.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
+            const works = sys['works']?.vars as Record<string, Record<string, unknown>> | undefined;
+            const entries = Object.values(works ?? {});
+            expect(entries.map((entry) => entry['id'])).toEqual(['work-2']);
+            expect(entries[0]).not.toHaveProperty('focused');
+
+            // 别的 Work → 拒；租约那个 → 通
+            nextArgs = { workId: 'work-1' };
+            await h.chat.say({ text: '看别的 Work', author: HUMAN });
+            await waitFor(() => outcomes.length === 1);
+            expect(JSON.stringify(outcomes[0])).toContain('不在这个 worker 的租约里');
+            nextArgs = { workId: 'work-2' };
+            await h.chat.say({ text: '看租约的 Work', author: HUMAN });
+            await waitFor(() => outcomes.length === 2);
+            expect(JSON.stringify(outcomes[1])).toContain('"items"');
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }

@@ -4,7 +4,8 @@
 //   · WorkItem 状态 `open`（未做）/ `done`（**bot 标注完成**，待人验收）/ `closed`（**人验收过**）；
 //   · **WorkItem 勾选只有 bot / AI 能做**：人界面没有打勾按钮；人只做「验收」（done → closed）与「打回」（done → open）；
 //   · 不再有「批」：没有 batch 参数、没有批级 plan / todos / notes；bot 内部计划写 journal / 消息里；
-//   · 多值操作保留：`workitem_upsert` 一次多条、`workitem_get` 一次多条、`workitem_drop` 一次多条。
+//   · 多值操作保留：`workitem_upsert` 一次多条、`workitem_get` 一次多条、`workitem_drop` 一次多条；
+//   · **workId 必填**（2026-12-28）：没有「当前聚焦 Work」默认值 —— 模型从 `vars.works` 的条目取 `id` 显式传。
 //
 // 与 journal 的分工（用户 2026-11-24 裁）：WorkItem 变更走事件不进 journal ——
 // journal 最近 24 条要进 system 上下文，WorkItem 变更频率高，塞进去会把真决策挤出去。
@@ -29,15 +30,16 @@ function workItemLabel(workitem: string, max: number): string {
  */
 export const ACCOUNT_FLOW = [
     '**账本怎么用（WorkItem 直接挂 Work，没有批）**',
-    '1. `workitem_upsert({ items })` —— 落「要做成哪些东西」：一条 = 一件能被验收的产出（不写执行步骤）；',
-    '2. 做活时每做完一条**立刻** `workitem_upsert({ items: [{ id, status: "done" }] })` 标完成（可一次多条）——',
+    '**所有 Work 级工具都必填 `workId`**（取自上下文 `vars.works` 条目里的 `id`）—— 没有默认 / 当前 Work，跨 Work 记账直接给不同 workId；',
+    '1. `workitem_upsert({ workId, items })` —— 落「要做成哪些东西」：一条 = 一件能被验收的产出（不写执行步骤）；',
+    '2. 做活时每做完一条**立刻** `workitem_upsert({ workId, items: [{ id, status: "done" }] })` 标完成（可一次多条）——',
     '   **WorkItem 勾选只有 AI 能做，人界面没有打勾按钮**；人会对 done 的条目「验收」（closed）或「打回」（回 open）；',
-    '3. 任务绑了工作流（flow）时：做完当前阶段用 `flow_move({ action: "advance" })` 推进到下一阶段；不做这步用 `skip`；退回到更早阶段用 `reject`（`to` 必填，只能往回）；待评估（换流 / 模板改版后）先 `assess` 选阶段；**flow 没走完时继续推 flow**；',
+    '3. 任务绑了工作流（flow）时：做完当前阶段用 `flow_move({ workId, action: "advance" })` 推进到下一阶段；不做这步用 `skip`；退回到更早阶段用 `reject`（`to` 必填，只能往回）；待评估（换流 / 模板改版后）先 `assess` 选阶段；**flow 没走完时继续推 flow**；',
     '4. WorkItem 状态是 open → done（bot 标）→ closed（人验收）；**不要试图标 `closed`**（验收归人）。',
 ].join('\n');
 
-async function requireWorkItem(host: WorkItemHost, id: string): Promise<WorkItemRecord> {
-    const workitem = await host.store.workItemOf(host.taskId, id);
+async function requireWorkItem(host: WorkItemHost, taskId: string, id: string): Promise<WorkItemRecord> {
+    const workitem = await host.store.workItemOf(taskId, id);
     if (workitem === undefined) throw new Error(`WorkItem不存在：${id}（先 workitem_list 看现在的账本）`);
     return workitem;
 }
@@ -69,6 +71,7 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                 // 「C 档提醒」文案由宿主算好注入（`WorkItemHost.toolReminder`）：
                 ...(host.toolReminder === undefined || host.toolReminder === '' ? [] : [host.toolReminder]),
                 '**何时用**：用户给了新 WorkItem、WorkItem 变了、或要把一条 WorkItem 标完成（`status: "done"`）时用。',
+                '**workId 必填**（取自 `vars.works` 条目里的 `id`）—— 没有默认 Work。',
                 '**效果**：新建 / 改 WorkItem 行（**一次多条**：`items` 里每条给 `id`（改已有）或 `workitem`（新建）；新建的自动分配 id `u<n>` 并挂在这个 Work 上）；回包只给确认 + 变化，全量在下一轮 `vars.works`。',
                 '做完一条把它的 `status` 标 `"done"`（人看它就是打勾，等人验收 / 打回）—— **不要试图标 `closed`**（验收归人）。',
                 '',
@@ -83,6 +86,7 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                     : []),
             ].join('\n'),
             inputSchema: z.object({
+                workId: z.string().min(1).describe('Work id（必填；取自上下文 vars.works 条目里的 id，没有默认值）'),
                 items: z
                     .array(
                         z.object({
@@ -99,7 +103,8 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                     )
                     .min(1),
             }),
-            execute: async ({ items }) => {
+            execute: async ({ workId, items }) => {
+                const taskId = await host.workIdOf(workId);
                 for (const item of items) {
                     if (item.id === undefined && (item.workitem ?? '').trim() === '') {
                         throw new Error('新建WorkItem必填 workitem（WorkItem全文）');
@@ -132,7 +137,7 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                 for (const item of items) {
                     if (item.id === undefined) {
                         const saved = await host.store.saveWorkItem({
-                            taskId: host.taskId,
+                            taskId,
                             workitem: item.workitem ?? '',
                             ...(host.sourceOf?.() === undefined ? {} : { source: host.sourceOf() }),
                             status: item.status ?? 'open',
@@ -140,7 +145,7 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                         touched.push(saved);
                         continue;
                     }
-                    const current = await requireWorkItem(host, item.id);
+                    const current = await requireWorkItem(host, taskId, item.id);
                     const nextStatus = item.status ?? current.status;
                     if (nextStatus === 'closed') {
                         throw new Error('WorkItem不能由你标 closed —— 验收归人（人对 done 的条目点验收 / 打回）');
@@ -149,7 +154,7 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                         throw new Error('workitem 已验收（closed），worker 不能再改它');
                     }
                     const saved = await host.store.saveWorkItem({
-                        taskId: host.taskId,
+                        taskId,
                         id: item.id,
                         workitem: item.workitem ?? current.workitem,
                         status: nextStatus as WorkItemStatus,
@@ -165,13 +170,15 @@ export function workItemTools(host: WorkItemHost): ToolSet {
 
         workitem_get: tool({
             description:
-                '**何时用**：要核对 / 复述某几条 WorkItem（一次可以多条）时用。给 `ids`（多条 id）；**效果**：回 WorkItem（id / 编号 / 状态 / 全文），只读不改。',
+                '**何时用**：要核对 / 复述某几条 WorkItem（一次可以多条）时用。给 `workId` + `ids`（多条 id）；**效果**：回 WorkItem（id / 编号 / 状态 / 全文），只读不改。',
             inputSchema: z.object({
+                workId: z.string().min(1).describe('Work id（必填；取自上下文 vars.works 条目里的 id）'),
                 ids: z.array(z.string()).min(1).describe('要看的WorkItem id（一次可多条）'),
             }),
-            execute: async ({ ids }) => {
+            execute: async ({ workId, ids }) => {
+                const taskId = await host.workIdOf(workId);
                 const items = await Promise.all(
-                    ids.map(async (id) => itemOf(await requireWorkItem(host, id))),
+                    ids.map(async (id) => itemOf(await requireWorkItem(host, taskId, id))),
                 );
                 return { items };
             },
@@ -179,12 +186,14 @@ export function workItemTools(host: WorkItemHost): ToolSet {
 
         workitem_list: tool({
             description:
-                '**何时用**：要看整本账（所有 WorkItem）或按状态筛选时用。**每轮 system 的 `vars.works`（进行中 Work 的账本）已有 items**，只在要拿准 id / 查已关闭的时才用；**效果**：回 `items` + 三态 counts，只读不改。',
+                '**何时用**：要看某个 Work 的整本账（所有 WorkItem）或按状态筛选时用。**每轮 system 的 `vars.works`（进行中 Work 的账本）已有 items**，只在要拿准 id / 查已关闭的时才用；**效果**：回 `items` + 三态 counts，只读不改。',
             inputSchema: z.object({
+                workId: z.string().min(1).describe('Work id（必填；取自上下文 vars.works 条目里的 id）'),
                 status: z.enum(['open', 'done', 'closed']).optional().describe('按状态筛'),
             }),
-            execute: async ({ status }) => {
-                const all = await host.store.listWorkItems(host.taskId);
+            execute: async ({ workId, status }) => {
+                const taskId = await host.workIdOf(workId);
+                const all = await host.store.listWorkItems(taskId);
                 const filtered = status === undefined ? all : all.filter((workitem) => workitem.status === status);
                 const counts = { open: 0, done: 0, closed: 0 };
                 for (const workitem of all) counts[workitem.status] += 1;
@@ -197,10 +206,12 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                 '**何时用**：这条 WorkItem 不做了 / 记错了 / 与别条重复时用（真删，可一次多条）。' +
                 '**别拿它干什么**：不是「这条做完了」（做完标 done）；它从账本里真删掉，必须给 reason。**效果**：删 WorkItem 行 + 记 journal。',
             inputSchema: z.object({
+                workId: z.string().min(1).describe('Work id（必填；取自上下文 vars.works 条目里的 id）'),
                 ids: z.array(z.string()).min(1).describe('要删的WorkItem id（可多条）'),
                 reason: z.string().min(1).describe('为什么取消（一句话，给未来的自己看）'),
             }),
-            execute: async ({ ids, reason }) => {
+            execute: async ({ workId, ids, reason }) => {
+                const taskId = await host.workIdOf(workId);
                 if (host.workerScope === true) {
                     throw new Error('worker 不能删 WorkItem（只能把已有条目标 done）', {
                         cause: { code: 'worker-lease/scope' },
@@ -208,9 +219,9 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                 }
                 const dropped: string[] = [];
                 for (const id of ids) {
-                    const current = await requireWorkItem(host, id);
-                    await host.store.removeWorkItem(host.taskId, id);
-                    await host.store.appendJournal(host.taskId, {
+                    const current = await requireWorkItem(host, taskId, id);
+                    await host.store.removeWorkItem(taskId, id);
+                    await host.store.appendJournal(taskId, {
                         kind: 'decision',
                         text: `取消WorkItem #${String(current.number)}（${workItemLabel(current.workitem, 30)}）：${reason}`,
                     });

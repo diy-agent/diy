@@ -28,7 +28,12 @@ function setup() {
     seedBot(store, { id: 'owner-bot', type: 'task', domainId: 't1' });
     store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
     const workitem = store.saveWorkItem({ taskId: 't1', workitem: '这条交给 worker', status: 'open' });
-    const ownerTools = buildWorkTools({ workerLeases: { store, botId: 'owner-bot', workId: 't1' } });
+    const workIdOf = (input: unknown): string => {
+        const workId = typeof input === 'string' ? input.trim() : '';
+        if (workId === '') throw new Error('workId 必填：传 vars.works 条目里的 id（没有默认 Work）');
+        return workId;
+    };
+    const ownerTools = buildWorkTools({ workerLeases: { store, botId: 'owner-bot', workIdOf } });
     return { store, workitem, ownerTools };
 }
 
@@ -53,7 +58,7 @@ describe('worker_lease_* 工具面', () => {
 
     it('owner acquire → worker 续期 / 写交付（带 token）→ owner list / revoke', async () => {
         const { store, workitem, ownerTools } = setup();
-        const lease = (await toolOf(ownerTools, 'worker_lease_acquire').execute({})) as {
+        const lease = (await toolOf(ownerTools, 'worker_lease_acquire').execute({ workId: 't1' })) as {
             id: string;
             workerBotId: string;
             sessionId: string;
@@ -62,7 +67,18 @@ describe('worker_lease_* 工具面', () => {
         expect(lease.fencingToken).toBe(1);
 
         // worker 的 Session 房：没有 workId（从自己名下的租约反查 work_id）
-        const workerTools = buildWorkTools({ workerLeases: { store, botId: lease.workerBotId } });
+        const workerTools = buildWorkTools({
+            workerLeases: {
+                store,
+                botId: lease.workerBotId,
+                workIdOf: (id) => {
+                    const workId = String(id ?? '').trim();
+                    if (workId === '') throw new Error('workId 必填');
+                    if (workId !== 't1') throw new Error(`workId 不在租约里：${workId}`);
+                    return workId;
+                },
+            },
+        });
 
         const heartbeat = (await toolOf(workerTools, 'worker_lease_heartbeat').execute({
             leaseId: lease.id,
@@ -71,6 +87,7 @@ describe('worker_lease_* 工具面', () => {
         expect(heartbeat.expiresAt).toBeGreaterThan(Date.now());
 
         const written = (await toolOf(workerTools, 'worker_lease_write').execute({
+            workId: 't1',
             workitemId: workitem.id,
             token: lease.fencingToken,
             deliverable: '交付正文',
@@ -82,13 +99,14 @@ describe('worker_lease_* 工具面', () => {
         // 错 token 写被拒
         await expect(
             toolOf(workerTools, 'worker_lease_write').execute({
+                workId: 't1',
                 workitemId: workitem.id,
                 token: 999,
                 deliverable: '不该写进去',
             }),
         ).rejects.toThrow(/fencing token/);
 
-        const listed = (await toolOf(ownerTools, 'worker_lease_list').execute({})) as {
+        const listed = (await toolOf(ownerTools, 'worker_lease_list').execute({ workId: 't1' })) as {
             leases: Array<{ id: string; status: string }>;
         };
         expect(listed.leases.map((item) => item.id)).toEqual([lease.id]);
@@ -105,13 +123,15 @@ describe('worker_lease_* 工具面', () => {
         ).rejects.toThrow(/worker 不能 revoke/);
 
         // 重派后旧 token 写被拒；新 token 可写
-        const second = (await toolOf(ownerTools, 'worker_lease_acquire').execute({})) as {
+        const second = (await toolOf(ownerTools, 'worker_lease_acquire').execute({ workId: 't1' })) as {
             id: string;
             workerBotId: string;
             fencingToken: number;
         };
         expect(second.fencingToken).toBe(2);
-        const worker2Tools = buildWorkTools({ workerLeases: { store, botId: second.workerBotId } });
+        const worker2Tools = buildWorkTools({
+            workerLeases: { store, botId: second.workerBotId, workIdOf: (id) => String(id) },
+        });
         // 旧 worker（旧 token / 不是持有者）都释放不了新租约
         await expect(
             toolOf(workerTools, 'worker_lease_release').execute({ leaseId: second.id, token: 1 }),
@@ -126,10 +146,23 @@ describe('worker_lease_* 工具面', () => {
         expect(released.status).toBe('released');
     });
 
-    it('任务房没有 Work 时 acquire 报错（worker 房不能再派）', async () => {
+    it('acquire 必传 workId；worker 不能再派 worker', async () => {
         const { ownerTools } = setup();
-        const workerTools = buildWorkTools({ workerLeases: { store: openTestStore(':memory:'), botId: 'w' } });
-        await expect(toolOf(workerTools, 'worker_lease_acquire').execute({})).rejects.toThrow(/需要 workId/);
-        expect(ownerTools['worker_lease_acquire']).toBeDefined();
+        await expect(toolOf(ownerTools, 'worker_lease_acquire').execute({})).rejects.toThrow(/workId 必填/);
+        await expect(toolOf(ownerTools, 'worker_lease_list').execute({})).rejects.toThrow(/workId 必填/);
+
+        const other = openTestStore(':memory:');
+        other.saveTask({
+            id: 't1',
+            title: '任务',
+            projectId: TEST_PROJECT_ID,
+            dir: null,
+            status: 'open',
+            closedAt: null,
+            pinnedAt: null,
+        });
+        seedBot(other, { id: 'w', type: 'worker', domainId: 't1' });
+        const workerTools = buildWorkTools({ workerLeases: { store: other, botId: 'w', workIdOf: (id) => String(id) } });
+        await expect(toolOf(workerTools, 'worker_lease_acquire').execute({ workId: 't1' })).rejects.toThrow(/worker 不能再派/);
     });
 });

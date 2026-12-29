@@ -189,6 +189,15 @@ export function formatClosedAgo(closedAt: number | undefined, now: number): stri
         : `${date.getFullYear()}-${month}-${day}`;
 }
 
+/**
+ * Work 最后活动时间的人话（`x 分钟前活动` / `刚刚活动`）—— u81：只读展示，不做门禁。
+ * 口径复用 `formatClosedAgo`（同一套「多久以前」）；没有活动时刻 → undefined。
+ */
+export function formatWorkActivity(at: number | undefined, now: number): string | undefined {
+    const ago = formatClosedAgo(at, now);
+    return ago === undefined ? undefined : `${ago}活动`;
+}
+
 /** 悬停用的绝对时刻（本地时区，精确到分钟） */
 export function formatAtAbsolute(at: number | undefined): string | undefined {
     if (at === undefined) return undefined;
@@ -389,25 +398,4 @@ export function pinnedRoomsOf(chats: Chat[]): Chat[] {
     return chats
         .filter((chat) => chat.type !== 'task' && isPinned(chat))
         .sort((a, b) => (pinnedAtOf(b) ?? 0) - (pinnedAtOf(a) ?? 0));
-}
-
-/** dir bot 房当前聚焦的 Work 摘要（chat.list 的 focusWork 投影；没聚焦 = undefined） */
-export interface FocusWorkRef {
-    readonly id: string;
-    readonly number: number;
-    readonly title: string;
-    readonly status: string;
-}
-
-export function focusWorkOf(chat: Chat): FocusWorkRef | undefined {
-    const raw = (chat as unknown as Record<string, unknown>)['focusWork'];
-    if (raw === null || typeof raw !== 'object') return undefined;
-    const row = raw as Record<string, unknown>;
-    if (typeof row['id'] !== 'string' || row['id'] === '') return undefined;
-    return {
-        id: row['id'],
-        number: typeof row['number'] === 'number' ? row['number'] : 0,
-        title: typeof row['title'] === 'string' ? row['title'] : row['id'],
-        status: typeof row['status'] === 'string' ? row['status'] : 'open',
-    };
 }

@@ -2221,8 +2221,6 @@ export class BotRuntime {
      * 每轮重建一次 ToolSet 只是几个对象字面量，比“静默拿到降级能力”便宜得多。
      */
     private toolsFor(botId: string): ToolSet | undefined {
-        // 域工具绑定的 Work id：task 房 = this.id；dir bot 房 = 当前聚焦 Work（没聚焦 → 可读错误）
-        const requireWorkId = (): string => this.requireWorkId();
         const cwd = this.deps.cwd;
         const build = this.deps.buildTools;
         const tools =
@@ -2290,47 +2288,46 @@ export class BotRuntime {
                            * 判据：**要不要投递到会话**才决定进不进窗口；`<type>.journal` 事件仍然是
                            * 日志栏（`journalOf`）与账本工具的真源，一分没少。
                            */
-                          await this.deps.store.appendJournal(
-                              this.deps.spec.type === 'project' ? requireWorkId() : this.id,
-                              input,
-                          );
+                          const workId = await this.workIdOf(input.workId);
+                          await this.deps.store.appendJournal(workId, {
+                              kind: input.kind,
+                              text: input.text,
+                              ...(input.workitemId === undefined ? {} : { workitemId: input.workitemId }),
+                          });
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
                       // 但那条路只认「当时有 doing 的WorkItem」，用户要改链接/改归属时得走这里。
                       artifacts: {
                           store: this.deps.domainStore,
-                          get chatId(): string {
-                              return requireWorkId();
-                          },
+                          workIdOf: (input: unknown) => this.workIdOf(input),
                       },
-                      // workitem 账本：task 房 = 本房；dir bot 房 = 当前聚焦 Work（批 11 / u43：没有聚焦 → 可读错误）
+                      // workitem 账本：task 房 / dir bot 房都要求调用方显式传 workId（2026-12-28 u80 去聚焦）
                       ...(this.deps.spec.type === 'task' || this.deps.spec.type === 'project'
                           ? {
                                 workItems: {
                                     store: this.deps.domainStore,
-                                    get taskId(): string {
-                                        return requireWorkId();
-                                    },
+                                    workIdOf: (input: unknown) => this.workIdOf(input),
                                     // C 档提醒文案由宿主算好注入（work-tools 不再值导入 toolReminder，见 tool-host.ts 注释）
                                     toolReminder: toolReminder(this.remindMode),
                                     // 「这条WorkItem来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
                                     // 工作流目录（flow 进度 / flow_move 阶段动作）：装配方注入
                                     ...(this.deps.catalog === undefined ? {} : { catalog: this.deps.catalog }),
-                                    taskFlow: () => ({
-                                        flowId: this.taskFlowIdCache,
-                                        flowCurrent: this.taskFlowCurrentCache,
-                                    }),
-                                    moveFlow: async (action, opts) => {
-                                        const flowId = this.taskFlowIdCache;
+                                    taskFlow: async (workId: string) => {
+                                        const task = await this.deps.store.taskOf(workId);
+                                        if (task === undefined) return undefined;
+                                        return { flowId: task.flowId ?? null, flowCurrent: task.flowCurrent ?? null };
+                                    },
+                                    moveFlow: async (workId: string, action, opts) => {
+                                        const task = await this.deps.store.taskOf(workId);
+                                        const flowId = task?.flowId ?? null;
                                         if (flowId === null) throw new Error('这个 Work 没有 flow（普通态）');
                                         const moved = await this.deps.domainStore.moveTaskFlow(
-                                            requireWorkId(),
+                                            workId,
                                             action,
                                             { ...opts, by: 'bot' },
                                             { catalog: this.deps.catalog?.() ?? null },
                                         );
-                                        this.taskFlowCurrentCache = moved.flowCurrent;
                                         const catalog = this.deps.catalog?.();
                                         const view = flowView(catalog, flowId, moved.flowCurrent);
                                         const stage =
@@ -2351,7 +2348,6 @@ export class BotRuntime {
                                             message: `已${label[action] ?? action}：当前阶段 → ${stage}`,
                                         };
                                     },
-                                    approvalMode: () => this.approvalModeCache,
                                     /*
                                      * 账本变了**不再投递进会话窗口**（2026-12-10 用户裁，##236）：
                                      * 以前每次 `workitem_upsert` / `workitem_upsert` 都发一条「账本新增：…」的
@@ -2369,30 +2365,22 @@ export class BotRuntime {
                           ? {
                                 workItems: {
                                     store: this.deps.domainStore,
-                                    get taskId(): string {
-                                        return requireWorkId();
-                                    },
+                                    workIdOf: (input: unknown) => this.workIdOf(input),
                                     workerScope: true,
                                 },
                             }
                           : {}),
-                      // worker 租约（批 11 / u42）：任务房 / dir bot 房（聚焦 Work）= owner 派活口
-                      // （acquire / revoke / list）；worker 的 Session 房 = 写交付口（heartbeat / release / write，无 Work）。
+                      // worker 租约（批 11 / u42）：任务房 / dir bot 房 = owner 派活口（acquire / revoke / list）；
+                      // worker 的 Session 房 = 写交付口（heartbeat / release / write）。工具一律显式传 workId。
                       ...(this.deps.spec.type === 'task' ||
                       this.deps.spec.type === 'worker' ||
                       this.deps.spec.type === 'project'
                           ? {
-                                workerLeases:
-                                    this.deps.spec.type === 'worker'
-                                        ? { store: this.deps.domainStore, botId }
-                                        : {
-                                              store: this.deps.domainStore,
-                                              botId,
-                                              // 不在构造时求值（对象展开会触发 getter）—— 读 workId 时才解析聚焦 Work
-                                              get workId(): string {
-                                                  return requireWorkId();
-                                              },
-                                          },
+                                workerLeases: {
+                                    store: this.deps.domainStore,
+                                    botId,
+                                    workIdOf: (input: unknown) => this.workIdOf(input),
+                                },
                             }
                           : {}),
                       ...(() => {
@@ -2497,9 +2485,8 @@ export class BotRuntime {
     private toolsHint(botId: string): Record<string, string> {
         const bot = this.botsCache.find((item) => item.id === botId);
         const out = chatToolsHint({
-            // dir bot 房聚焦了 Work 就按 task 房给账本提示（批 11 / u43）
-            chatType:
-                this.deps.spec.type === 'project' && this.focusWorkId !== null ? 'task' : this.deps.spec.type,
+            // dir bot 房（项目页）就是 Work 账本房间（2026-12-28 u80 去聚焦后不再有条件）——按 task 口径给账本提示
+            chatType: this.deps.spec.type === 'project' ? 'task' : this.deps.spec.type,
             remindMode: this.remindMode,
             jobsEnabled: this.deps.jobs !== undefined,
             visionAvailable: effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? '')) !== undefined,
@@ -2580,57 +2567,76 @@ export class BotRuntime {
     }
 
     /**
-     * 上下文 `works` 节的唯一事实源（2026-12-28 u74 修订）：进行中 Work 的 map（key = Work 号）——
-     * 聚焦 Work 就是其中 `focused: true` 的那项；不再另开 `workItems` / `work` 单元。
+     * 上下文 `works` 节的唯一事实源（2026-12-28 u74 修订）：进行中 Work 的 map（key = Work 号）；
+     * 2026-12-28 u80 去聚焦：全部 open Work 平权（没有 focused 标志），不再另开 `workItems` / `work` 单元。
      */
     private worksContextCache: WorksContextSource = { works: [] };
-    /** 当前（聚焦）Work 的 flowId / 游标：每次刷新上下文时从 task 读，工具 host 现读它 */
-    private taskFlowIdCache: string | null = null;
-    private taskFlowCurrentCache: string | null = null;
-    /** 当前（聚焦）Work 生效的审批挡（任务覆写 → 全局默认）：工具 host 现读它 */
-    private approvalModeCache: ApprovalMode = 'auto';
     /** 上下文 provider 是同步的（ContextSession 同步门面）：库读在每次 step / open / preview 前预取 */
     private journalContextCache: readonly JournalEntry[] = [];
     /**
-     * dir bot 房当前聚焦的 Work（批 11 / u43）：`refreshContextData` 现读；null = 没聚焦。
-     * 域工具指向它（上下文里的详情在 `vars.works` 的 `focused: true` 条目）。
+     * worker 房领的 Work（u78）：从租约反查；null = 没领到租约。
+     * dir bot 房 / task 房不再有「当前 Work」—— 工具一律显式传 workId（2026-12-28 u80）。
      */
-    private focusWorkId: string | null = null;
+    private leaseWorkId: string | null = null;
 
     /**
-     * 域工具的 Work id：task 房 = 本房；dir bot 房 = 当前聚焦 Work（没聚焦 → 可读错误）。
-     * 批 11 / u43：Work 不再有自己的房，dir bot 房靠「聚焦 Work」把账本 / 日志 / 产物工具绑过去。
+     * 解析并校验 Work 级工具**显式传入**的 workId（2026-12-28 u80 去聚焦）：
+     *   · task 房 → 只能是本房这个 Work；
+     *   · dir bot 房（project）→ 必须存在且属于本项目（可以操作本项目任意 Work）；
+     *   · worker 房 → 只能是租约领的 Work。
+     * 空 / 不存在 / 越界 → 抛可读错误（模型看到后去 `vars.works` 核对 id）。
      */
-    private requireWorkId(): string {
-        if (this.deps.spec.type !== 'project' && this.deps.spec.type !== 'worker') return this.id;
-        const id = this.focusWorkId;
-        if (id === null) {
-            throw new Error(
-                '当前没有聚焦 Work：先在左栏 Works 卡片点一下，或在消息里引用 Work（ref:task:<id>）再发一次',
-            );
+    private async workIdOf(input: unknown): Promise<string> {
+        const workId = typeof input === 'string' ? input.trim() : '';
+        if (workId === '') {
+            throw new Error('workId 必填：传 vars.works 条目里的 id（没有默认 Work）', {
+                cause: { code: 'work/missing-work-id' },
+            });
         }
-        return id;
+        if (this.deps.spec.type === 'task') {
+            if (workId !== this.id) {
+                throw new Error(`workId 不属于当前房间：${workId}（本房的 Work id 是 ${this.id}）`, {
+                    cause: { code: 'work/not-found' },
+                });
+            }
+            return workId;
+        }
+        if (this.deps.spec.type === 'worker') {
+            if (this.leaseWorkId === null) {
+                throw new Error('worker 还没有领到 Work（没有 active 租约）', {
+                    cause: { code: 'worker-lease/no-active' },
+                });
+            }
+            if (workId !== this.leaseWorkId) {
+                throw new Error(`workId 不在这个 worker 的租约里：${workId}（租约 Work 是 ${this.leaseWorkId}）`, {
+                    cause: { code: 'work/not-found' },
+                });
+            }
+            return workId;
+        }
+        if (this.deps.spec.type === 'project') {
+            const task = await this.deps.store.taskOf(workId);
+            if (task === undefined || task.projectId !== this.id) {
+                throw new Error(`Work 不存在或不属于本项目：${workId}（从 vars.works 里取 id）`, {
+                    cause: { code: 'work/not-found' },
+                });
+            }
+            return workId;
+        }
+        return workId;
     }
 
     private async refreshContextData(): Promise<void> {
         if (this.deps.spec.type === 'project') {
-            // dir bot 房（批 11 / u43）：聚焦 Work 决定日志 / 工具目标；
-            // 2026-12-28 u74：全部进行中（open）Work 自动挂 `vars.works`（不依赖聚焦）；归档 Work 整项不在里面。
-            const rawFocusId = await this.deps.store.focusWorkOf(this.id);
-            const rawFocusTask = rawFocusId === undefined ? undefined : await this.deps.store.taskOf(rawFocusId);
-            // 归档（closed）的 Work 不再算聚焦（脱离 context）；顺手清掉指针
-            const focusClosed = rawFocusTask?.status === 'closed';
-            if (focusClosed && rawFocusId !== undefined) await this.deps.domainStore.setFocusWork(this.id, null);
-            const focusId = focusClosed ? undefined : rawFocusId;
-            this.focusWorkId = focusId ?? null;
-            this.journalContextCache = await this.deps.store.journalOf(focusId ?? this.id, 24);
+            // dir bot 房：全部进行中（open）Work 自动挂 `vars.works`（无聚焦；归档 Work 整项不在里面）
+            this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
             await this.refreshWorksContextData();
             return;
         }
         if (this.deps.spec.type === 'worker') {
-            // worker 房（u78）：租约是 Work 级 —— 从租约反查它领的 Work，上下文给这个 Work（vars.works 的 focused 项）
+            // worker 房（u78）：租约是 Work 级 —— 从租约反查它领的 Work，上下文只给这个 Work
             const lease = await this.deps.store.workerLeaseBySession(this.id);
-            this.focusWorkId = lease?.workId ?? null;
+            this.leaseWorkId = lease?.workId ?? null;
             this.journalContextCache = await this.deps.store.journalOf(lease?.workId ?? this.id, 24);
             if (lease === undefined) {
                 this.worksContextCache = { works: [] };
@@ -2649,70 +2655,66 @@ export class BotRuntime {
 
     /**
      * 唯一账本上下文 `vars.works` 的刷新（task 房 = 本房那一个 Work；dir bot 房 = 本项目全部 open Work）。
-     * 已归档（closed）的 Work 不进；同时刷新工具用的 flow / 审批挡缓存与 B 档提醒 hint（挂在 focused 条目上）。
+     * 已归档（closed）的 Work 不进；B 档提醒 hint 挂在**各自触发条件的那个 Work** 条目上（不再只挂聚焦项）。
      */
     private async refreshWorksContextData(): Promise<void> {
         const catalog = this.deps.catalog?.();
         const defaultApprovalMode = this.deps.flowSettings?.()?.approvalMode ?? 'auto';
         let tasks: TaskRecord[] = [];
-        let focusedId: string | null = null;
         if (this.deps.spec.type === 'task') {
             const task = await this.deps.store.taskOf(this.id);
             if (task !== undefined) tasks = [task];
-            focusedId = task === undefined ? null : task.id;
         } else if (this.deps.spec.type === 'project') {
             tasks = (await this.deps.domainStore.listTasks()).filter(
                 (task) => task.projectId === this.id && task.status !== 'closed',
             );
-            focusedId = this.focusWorkId;
         } else if (this.deps.spec.type === 'worker') {
-            // worker 房：只装它领的那个 Work（focused 项）
-            const leaseWorkId = this.focusWorkId;
+            // worker 房：只装它领的那个 Work
+            const leaseWorkId = this.leaseWorkId;
             if (leaseWorkId !== null) {
                 const task = await this.deps.store.taskOf(leaseWorkId);
                 if (task !== undefined) tasks = [task];
             }
-            focusedId = leaseWorkId;
         }
         const facts: WorkContextFacts[] = await Promise.all(
-            tasks.map(async (task) => ({
-                id: task.id,
-                number: task.number,
-                title: task.title,
-                status: task.status,
-                updatedAt: task.updatedAt,
-                flowId: task.flowId ?? null,
-                flowCurrent: task.flowCurrent ?? null,
-                approvalMode: task.approvalMode ?? null,
-                workItems: await this.deps.store.listWorkItems(task.id),
-                flowEvents: await this.deps.store.listFlowEvents(task.id),
-            })),
+            tasks.map(async (task) => {
+                const workItems = await this.deps.store.listWorkItems(task.id);
+                const flowEvents = await this.deps.store.listFlowEvents(task.id);
+                const approvalMode = effectiveApprovalMode(
+                    task.approvalMode ?? null,
+                    this.deps.flowSettings?.() ?? null,
+                );
+                const lastHuman = await this.deps.store.lastHumanChatAt(task.id);
+                const remindState = this.workItemsRemindStateOf(
+                    workItems,
+                    lastHuman,
+                    catalog,
+                    task.flowId ?? null,
+                    task.flowCurrent ?? null,
+                    approvalMode,
+                );
+                // 委派子任务默认无账本 —— 账本空着时不再催它自建 WorkItem 账本
+                const hint =
+                    this.isDelegatedChild() && remindState.empty ? undefined : envelopeHint(this.remindMode, remindState);
+                return {
+                    id: task.id,
+                    number: task.number,
+                    title: task.title,
+                    status: task.status,
+                    updatedAt: task.updatedAt,
+                    flowId: task.flowId ?? null,
+                    flowCurrent: task.flowCurrent ?? null,
+                    approvalMode: task.approvalMode ?? null,
+                    workItems,
+                    flowEvents,
+                    ...(hint === undefined ? {} : { hint }),
+                };
+            }),
         );
-        const focusedTask = focusedId === null ? undefined : tasks.find((task) => task.id === focusedId);
-        const focusedFact = focusedId === null ? undefined : facts.find((work) => work.id === focusedId);
-        this.taskFlowIdCache = focusedTask?.flowId ?? null;
-        this.taskFlowCurrentCache = focusedTask?.flowCurrent ?? null;
-        this.approvalModeCache = effectiveApprovalMode(focusedTask?.approvalMode ?? null, this.deps.flowSettings?.() ?? null);
-        let hint: string | undefined;
-        if (focusedTask !== undefined && focusedFact !== undefined) {
-            const lastHuman = await this.deps.store.lastHumanChatAt(focusedTask.id);
-            const remindState = this.workItemsRemindStateOf(
-                focusedFact.workItems,
-                lastHuman,
-                catalog,
-                focusedTask.flowId ?? null,
-                focusedTask.flowCurrent ?? null,
-                this.approvalModeCache,
-            );
-            // 委派子任务默认无账本 —— 账本空着时不再催它自建 WorkItem 账本
-            hint = this.isDelegatedChild() && remindState.empty ? undefined : envelopeHint(this.remindMode, remindState);
-        }
         this.worksContextCache = {
             works: facts,
             ...(catalog === undefined ? {} : { catalog }),
             defaultApprovalMode,
-            focusedWorkId: focusedId,
-            ...(hint === undefined ? {} : { hint }),
         };
     }
 
@@ -2725,7 +2727,7 @@ export class BotRuntime {
             return undefined;
         }
         // worker 房没有租约（没领到 Work）→ 不投这节（不造一份空的冒充）
-        if (this.deps.spec.type === 'worker' && this.focusWorkId === null) return undefined;
+        if (this.deps.spec.type === 'worker' && this.leaseWorkId === null) return undefined;
         return this.worksContextCache;
     }
 

@@ -164,7 +164,7 @@ function journalProvider(get?: () => readonly JournalEntry[]): ContextProvider {
 
 /**
  * `vars.works`（2026-12-28 u74）：**唯一账本上下文** —— 进行中（open）的 Work map（key = Work 号）。
- * 聚焦 Work 的详情就是其中 `focused: true` 的那一项（不另开 `vars.work` / `vars.workItems`）；
+ * 2026-12-28 u80 去聚焦：全部 open Work 平权（没有 focused 标志；工具显式传条目里的 `id` 作 workId）；
  * 归档（closed）的 Work 整项不在 map 里（归档 = 不再进 context）。
  */
 function worksProvider(get?: () => WorksContextSource | undefined): ContextProvider {
