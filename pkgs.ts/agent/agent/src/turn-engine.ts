@@ -217,7 +217,17 @@ export type SessionEvent =
     /** 投影出的展示条目（order 由房间分配） */
     | { type: 'item'; item: Item }
     /** 投递状态变化 */
-    | { type: 'delivery'; messageId: string; state: DeliveryState; note?: string }
+    | {
+          type: 'delivery';
+          messageId: string;
+          state: DeliveryState;
+          note?: string;
+          /**
+           * 这一条投递被改绑到的新轮（只在「排队时绑的轮已收尾 → 开新轮」时带，见 `runTurn`）。
+           * 宿主据此把投递行的 turn / turn_id 跟着改过来（恢复按 delivery.turnId 对账）。
+           */
+          turn?: Turn;
+      }
     /**
      * 一轮**开始**（房间据此让这个成员的旧提问过期）。
      *
@@ -562,6 +572,14 @@ export class TurnEngine {
     private uncontrolledSource: string | null = null;
     /** 上一条真请求的整请求摘要预检判定（BotRuntime 交来）；随下一条 usage 落请求账（u11） */
     private pendingRequestVerdict: RequestBreakVerdict | undefined;
+    /**
+     * 本进程内已经 `turn.end` 收尾的轮（turnId）。
+     *
+     * 用途只有一个：`runTurn` 拿到「排队时预分配的轮」时判它是不是已经跑完了 ——
+     * 跑完的轮不能拿同一个 turnId 再开一次（结算行 / journal.closedTurnId 都按
+     * 「一轮一个 turnId」记账；复用会让 `openTurns` / `interruptedByChat` 看不到正在跑的这一轮）。
+     */
+    private readonly endedTurnIds = new Set<string>();
     /**
      * 构造时 legacy 升级里「content 已是信封 → 直接透传」的条目数（#141）。
      * >0 = 本次 load 相对上次请求的字节变了（把包错的 legacy 信封还原回去）→
@@ -1721,7 +1739,24 @@ export class TurnEngine {
     }
 
     private async runTurn(items: QueueItem[]): Promise<void> {
-        const turn = items[0]?.turn ?? (await this.deps.allocateTurn());
+        const assigned = items[0]?.turn;
+        /*
+         * 排队时预分配的轮若**已经收尾**（上一批跑完 / 报错 `turn.end` 之后队列里还留着绑在它
+         * 上面的消息），不能沿用：`openTurn` 的 UPSERT 不清 `ended_at`，同一个 turnId 再跑会造出
+         * 「磁盘上已收尾、实际还在跑」的轮 —— openTurns / interruptedByChat 都看不见它，
+         * 重启后恢复清单漏列、recover 按 closedTurnId 把投递标 delivered 不续跑（2026-12-29 报）。
+         * 与 #904「续跑开新轮」同一口径：这里开新轮，并把这一批的投递也跟着改绑。
+         */
+        const stale = assigned !== undefined && this.endedTurnIds.has(assigned.turnId);
+        const turn = assigned !== undefined && !stale ? assigned : await this.deps.allocateTurn();
+        if (stale && assigned !== undefined) {
+            for (const item of items) {
+                if (item.turn?.turnId !== assigned.turnId) continue;
+                item.turn = turn;
+                // 先改投递行再开轮（事件按序落库）：恢复侧按 delivery.turnId 对 openTurns / closedTurnId
+                this.emit({ type: 'delivery', messageId: item.messageId, state: 'working', turn });
+            }
+        }
         // 一轮 = 一条 trace（`diy.turn`）：日志的 trace_id / 将来的子 span（step / 工具）都挂在它下面。
         //
         // **不用 `await withTurnSpan(...)` 那种包装**：`runTurn` 的收尾时序被用例钉死
@@ -2566,6 +2601,8 @@ export class TurnEngine {
             // 不该在用户消息上标"未送达"（那是传输层的事）。
             for (const item of items) this.emit({ type: 'delivery', messageId: item.messageId, state: 'delivered' });
             for (const item of items) item.resolve();
+            // 这一轮到此收尾：之后再从队列里拿到绑在它上面的消息，只能开新轮（见 runTurn）
+            this.endedTurnIds.add(turn.turnId);
             this.steering = null;
             this.abort = null;
             this.activeTurn = null;

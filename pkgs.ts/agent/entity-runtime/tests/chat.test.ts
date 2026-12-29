@@ -967,6 +967,76 @@ describe('中断的轮次', () => {
         await h.chat.say({ text: '再跑一轮', author: HUMAN });
         expect(interruptedOf(h)).toHaveLength(1);
     });
+
+    it('一轮报错收尾后队列里还压着消息：接着跑要开新轮，重启恢复清单才看得到它', async () => {
+        /*
+         * 现场（2026-12-29 prod 两个 worker）：一轮因 LLM 报错 `turn.end` 收尾，队列里还压着
+         * 排队时绑到这一轮的投递（bot / system 消息不走 steer）。下一批若沿用同一个 turnId：
+         * `openTurn` 的 ON CONFLICT 不清 `ended_at` ⇒ 这一轮在 `agent_turns` 里仍是「已收尾」，
+         * `openTurns` / `interruptedByChat` 都看不见它 ⇒ 重启后恢复清单漏列、recover 按
+         * closedTurnId 把投递直接标 delivered 不续跑。
+         */
+        let releaseFirst!: () => void;
+        const firstGate = new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+        });
+        let releaseSecond!: () => void;
+        const secondGate = new Promise<void>((resolve) => {
+            releaseSecond = resolve;
+        });
+        const turnIds: string[] = [];
+        const h = await makeChat({
+            run: (input) =>
+                (async function* (): AsyncIterable<AgentEvent> {
+                    const index = turnIds.length;
+                    const turnId = input.turnId ?? 'turn';
+                    turnIds.push(turnId);
+                    yield { seq: 1, type: 'run.started', turnId, messageId: `msg-${index}` };
+                    if (index === 0) {
+                        await firstGate;
+                        yield { seq: 2, type: 'run.failed', turnId, message: '网关 500' };
+                        return;
+                    }
+                    await secondGate;
+                    const text = '第二句的回复';
+                    yield { seq: 2, type: 'text.delta', messageId: `msg-${index}`, delta: text };
+                    yield {
+                        seq: 3,
+                        type: 'run.finished',
+                        turnId,
+                        finishReason: 'stop',
+                        steps: 1,
+                        maxOutputTokens: input.maxOutputTokens ?? 0,
+                    };
+                    yield { seq: 4, type: 'run.completed', turnId };
+                })(),
+        });
+
+        const first = h.chat.say({ text: '第一句', author: HUMAN });
+        await waitFor(() => turnIds.length === 1);
+        // 运行中又来一条（system / bot 消息：不走 steer）—— 排队时就绑上了当前轮
+        const second = h.chat.say({ text: '第二句', author: HUMAN, kind: 'system' });
+        await waitFor(async () => (await h.chat.deliveries()).length === 2);
+        releaseFirst();
+        await waitFor(() => turnIds.length === 2);
+
+        // 第二批开跑：它开的是新轮，不是复用那个已收尾的 turnId
+        expect(turnIds[1]).not.toBe(turnIds[0]);
+        // 未收尾标记在（重启后 openTurns / 恢复清单靠它）
+        expect(h.store.openTurns(h.spec.id).map((open) => open.turnId)).toEqual([turnIds[1]]);
+        // 投递行跟着换到新轮（recover 按 delivery.turnId 对账）
+        const secondMessageId = h.items().find((item) => item.type === 'chat' && item.data.text === '第二句')?.id;
+        expect(storedTurnIdOf(h.store, secondMessageId ?? '')).toBe(turnIds[1]);
+        // 恢复清单判据（interruptedByChat）：working 投递 + 未收尾轮、且轮开始于本进程之前 → 算"上次断掉"
+        expect(h.store.interruptedByChat(Date.now() + 60_000)[h.spec.id]).toBe(1);
+
+        // 让第二批正常跑完：两轮各自一条结算（两个不同的 turnId），不会出现「同一 turnId 两个结算」
+        releaseSecond();
+        await Promise.all([first, second]);
+        await waitFor(async () => (await h.chat.deliveries()).every((delivery) => delivery.state === 'delivered'));
+        expect(h.store.turnSettlements(h.spec.id).map((row) => row.turnId).sort()).toEqual([...turnIds].sort());
+        expect(h.store.openTurns(h.spec.id)).toEqual([]);
+    });
 });
 
 // 事件信封（产生侧）：每条落库的条目都自己带 source / scope / target，

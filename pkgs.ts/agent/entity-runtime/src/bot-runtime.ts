@@ -3279,6 +3279,9 @@ export class BotRuntime {
                         botId: bot.id,
                         state: event.state,
                         ...(event.note === undefined ? {} : { note: event.note }),
+                        // 排队时绑的轮已收尾 → engine 开了新轮并改绑：投递行跟着换，
+                        // 否则恢复侧按旧 turnId 对 openTurns / closedTurnId 会把这条当成已跑完
+                        ...(event.turn === undefined ? {} : { turn: event.turn.turn, turnId: event.turn.turnId }),
                     });
                     this.deps.emit({ kind: 'delivery', delivery });
                 });
