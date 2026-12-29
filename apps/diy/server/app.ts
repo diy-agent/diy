@@ -1049,6 +1049,37 @@ function scheduleLedgerChange(taskId: string): void {
     (ledgerChangedTimer as { unref?: () => void }).unref?.();
 }
 
+/**
+ * worker 租约变化 → 项目房事件 `lease.changed`（u84）。
+ *
+ * 挂在租约 store 的变更钩子上（acquire / release / revoke / 过期懒判 / write —— 心跳不触发），
+ * 30ms 合并同一 tick 的多次变；侧栏蜂窝收到即重拉 `workerLeases.list`（不再只靠 5s 轮询）。
+ * 广播到**项目房**（蜂窝挂在项目行上），不是 Work 房。
+ */
+const leaseChangedPending = new Set<string>();
+let leaseChangedTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleLeaseChange(workId: string): void {
+    if (workId === '') return;
+    leaseChangedPending.add(workId);
+    if (leaseChangedTimer !== undefined) return;
+    leaseChangedTimer = setTimeout(() => {
+        leaseChangedTimer = undefined;
+        const ids = [...leaseChangedPending];
+        leaseChangedPending.clear();
+        void (async () => {
+            const projectIds = new Set<string>();
+            for (const id of ids) {
+                const task = await store.taskOf(id);
+                if (task !== undefined) projectIds.add(task.projectId);
+            }
+            for (const projectId of projectIds) broadcast(projectId, { kind: 'lease.changed' });
+        })().catch((error: unknown) => {
+            log.warn('广播 lease.changed 失败', { ids }, error);
+        });
+    }, 30);
+    (leaseChangedTimer as { unref?: () => void }).unref?.();
+}
+
 // ─── 全局活动（实例级，不属于任何房间）───────────────────────────
 
 /**
@@ -3463,6 +3494,7 @@ export async function createDiyApp(opts: {
                 isolated: config.dbMode === 'isolated',
                 dbTracing: { slowMs: Number.isNaN(slowDbMs) ? DEFAULT_SLOW_DB_MS : Math.max(0, slowDbMs) },
                 onLedgerChange: scheduleLedgerChange,
+                onLeaseChange: scheduleLeaseChange,
             }),
         );
     } catch (error) {

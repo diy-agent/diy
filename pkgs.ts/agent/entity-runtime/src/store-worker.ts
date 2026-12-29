@@ -60,6 +60,8 @@ try {
         ...(process.env[ENV.backupBeforeMigrate] === '0' ? { backupBeforeMigrate: false } : {}),
         // 账本写入事件：桥回主进程（主进程去广播 ledger.changed）
         onLedgerChange: (taskId) => send({ t: 'event', event: 'ledger', taskId }),
+        // 租约变更事件：桥回主进程（主进程去项目房广播 lease.changed）
+        onLeaseChange: (workId) => send({ t: 'event', event: 'lease', workId }),
     });
 } catch (error) {
     send({ t: 'initError', error: encodeError(error) });

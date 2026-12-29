@@ -1197,6 +1197,11 @@ export interface OpenStoreOptions {
      */
     onLedgerChange?: (taskId: string) => void;
     /**
+     * worker 租约真的变了（u84）：acquire / release / revoke / 过期懒判 / write。
+     * 宿主拿它往项目房广播 `lease.changed`（侧栏蜂窝订阅即时刷新）。
+     */
+    onLeaseChange?: (workId: string) => void;
+    /**
      * 跑迁移前要不要先备份（缺省要）。
      *
      * 关掉只有一种场合：调用方**自己已经备份过**（`migrate-worker` 那条路：它按批次备份、
@@ -1562,6 +1567,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         transaction,
         ...(options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange }),
+        ...(options.onLeaseChange === undefined ? {} : { onLeaseChange: options.onLeaseChange }),
     });
 
     const report: MigrationReporter = options.onMigrationStep ?? ((): void => undefined);

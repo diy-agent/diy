@@ -916,6 +916,12 @@ export type StreamEvent =
      */
     | { kind: 'ledger.changed' }
     /**
+     * worker 租约变了（acquire / release / revoke / 过期 / write）—— 项目级事实广播（u84）。
+     *
+     * 不带内容：侧栏蜂窝收到就重拉 `workerLeases.list`（5s 轮询降为兑底）。
+     */
+    | { kind: 'lease.changed' }
+    /**
      * 技能清单有变化（新建 / 改名 / 删除 / 改 SKILL.md）—— 房间级事实广播。
      *
      * 不带内容：UI 收到就重拉 `skills.list`（`+` 菜单 / `/skill:` 补全都用同一份清单）。

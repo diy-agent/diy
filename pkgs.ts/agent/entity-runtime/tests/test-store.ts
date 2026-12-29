@@ -7,13 +7,13 @@
 //   · 需要测「没归属会怎样」的用例，自己传一个别的 id 或直接调 store。
 
 import { openStore } from '../src/db';
-import type { Store } from '../src/db';
+import type { OpenStoreOptions, Store } from '../src/db';
 
 /** 测试里的默认项目：所有用例共用同一个 id，断言时能直接引用 */
 export const TEST_PROJECT_ID = 'proj:test';
 
-export function openTestStore(file = ':memory:'): Store {
-    const store = openStore(file);
+export function openTestStore(file = ':memory:', options: OpenStoreOptions = {}): Store {
+    const store = openStore(file, options);
     if (store.projectOf(TEST_PROJECT_ID) === undefined) {
         store.saveProject({ id: TEST_PROJECT_ID, name: '测试项目', dir: null, createdAt: 0 });
     }

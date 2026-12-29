@@ -94,4 +94,29 @@ describe('openAsyncStore（isolated）', () => {
         expect((await again.listTasks()).map((task) => task.id)).toEqual(['task:1']);
         await again.close();
     });
+
+    it('租约事件（u84）：isolated 下 onLeaseChange 也桥回主进程（acquire / release 各一次）', async () => {
+        const file = join(dir, 'lease.db');
+        const seen: string[] = [];
+        const store = await openAsyncStore(file, {
+            isolated: true,
+            onLeaseChange: (workId) => seen.push(workId),
+        });
+        await store.saveProject(project);
+        await store.saveTask(taskInput('task:lease'));
+        // 派活者 bot（Work 的 owner；origin 不是 worker 即可）
+        await store.db
+            .prepare(
+                'INSERT OR REPLACE INTO agent_bots (id, type, domain_id, model_key, deleted_at, color, instructions, reasoning_effort) VALUES (?,?,?,?,?,?,?,?)',
+            )
+            .run('owner-bot', 'task', 'task:lease', null, null, '#000', '', null);
+        await store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 'task:lease'").run();
+
+        const lease = await store.acquireWorkerLease({ workId: 'task:lease' });
+        await until(() => seen.includes('task:lease'));
+        const afterAcquire = seen.length;
+        await store.releaseWorkerLease({ leaseId: lease.id });
+        await until(() => seen.length > afterAcquire);
+        await store.close();
+    });
 });
