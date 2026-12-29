@@ -132,6 +132,14 @@ export interface ProviderAccounts {
     readonly names: readonly string[];
 }
 
+/** model.yaml 里一个账号的稳定身份（B1）：`account@provider` → 永不随改名 / 换 key 变的 id */
+export interface ModelAccountIdentity {
+    readonly providerId: string;
+    readonly kind: 'std' | 'custom';
+    readonly name: string;
+    readonly accountId: string;
+}
+
 /** `loadCatalog` 的可选项 */
 export interface CatalogOptions {
     /**

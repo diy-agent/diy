@@ -13,6 +13,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dump as dumpYaml, load as loadYaml } from 'js-yaml';
+import { isAccountId, newAccountId } from './account-id.js';
 import { writeFileAtomic } from './atomic.js';
 import { CatalogError, isEmptyDocument } from './errors.js';
 import type { ModelCatalogCost } from './types.js';
@@ -190,12 +191,15 @@ export function saveAccount(home: string, input: SaveAccountInput): SavedAccount
     if (index >= 0) {
         const account = next[index]!;
         account['type'] = typeof account['type'] === 'string' ? account['type'] : 'apiKey';
+        // 稳定身份（B1）：换 key / 改 type 不动 account_id；老条目缺 id 时补一个
+        if (!isAccountId(account['account_id'])) account['account_id'] = newAccountId();
         const data = asRecord(account['data']) ?? {};
         data['value'] = input.value;
         account['data'] = data;
         next[index] = account;
     } else {
-        next.push({ type: 'apiKey', name, data: { value: input.value } });
+        // 新账号 = 新身份；删掉后再加同名账号也走这里（不复用退役 id）
+        next.push({ type: 'apiKey', name, account_id: newAccountId(), data: { value: input.value } });
     }
     provider['accounts'] = next;
     group[providerId] = provider;
@@ -258,6 +262,8 @@ export function renameAccount(home: string, providerId: string, from: string, to
         throw new CatalogError('catalog/invalid-options', `provider "${id}" 已有账号 "${next}"`, id);
     }
     const account = rows[index]!;
+    // 改名只动 name：account_id 原样保留（去掉这一步就等于换了身份）
+    if (!isAccountId(account['account_id'])) account['account_id'] = newAccountId();
     account['name'] = next;
     rows[index] = account;
     provider['accounts'] = rows;
@@ -380,7 +386,7 @@ function accountNameOf(account: Rec, index: number): string {
     return typeof account['name'] === 'string' ? account['name'] : String(index);
 }
 
-function readDoc(path: string): Rec {
+export function readDoc(path: string): Rec {
     if (!existsSync(path)) return {};
     let raw: unknown;
     try {
@@ -397,7 +403,7 @@ function readDoc(path: string): Rec {
     return raw;
 }
 
-function writeDoc(path: string, doc: Rec): void {
+export function writeDoc(path: string, doc: Rec): void {
     writeFileAtomic(path, dumpYaml(doc, { indent: 2, noRefs: true, lineWidth: 200 }));
 }
 

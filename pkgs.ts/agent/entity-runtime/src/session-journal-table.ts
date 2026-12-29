@@ -328,14 +328,24 @@ export function syncRowsToSnapshot(
  * `recordCompact` 不再是 no-op（2026-12-22，任务 #179）：压缩价得查 —— 每次压缩（= 关一个
  * 上下文段）落一行 `agent_context_compactions`（位置 / 预算 / 来源 / 原因 / 丢了多少 / 摘要）。
  */
-export function createTableSessionJournal(db: DbWriter, botId: string): SessionLog {
+/** 表版日志的可选依赖（不传 = 不写 account_id，测试 / 无 model.yaml 环境） */
+export interface TableSessionJournalOptions {
+    /** 模型账号稳定身份（B1）：model_key → account_id；解析不了返回 null */
+    readonly resolveAccountId?: (modelKey: string | null | undefined) => string | null;
+}
+
+export function createTableSessionJournal(
+    db: DbWriter,
+    botId: string,
+    options: TableSessionJournalOptions = {},
+): SessionLog {
     const insert = db.prepare(
         'INSERT OR IGNORE INTO agent_session_messages (bot_id, at, turn, kind, source, from_bot_id, from_bot_seq, meta, message, search_text) ' +
             'VALUES (?,?,?,?,?,?,?,?,?,?)',
     );
     const insertRequest = db.prepare(
-        'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version, prefix_verdict) ' +
-            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, account_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version, prefix_verdict) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     );
     /** bot 归哪个 chat（`agent_bots.domain_id`；老 fixture 没有这行时留空串） */
     const chatIdOf = (): string => {
@@ -411,6 +421,8 @@ export function createTableSessionJournal(db: DbWriter, botId: string): SessionL
                 record.step,
                 record.kind ?? 'main',
                 record.modelKey,
+                // 双写（B1）：model_key 是展示快照，account_id 是稳定身份（解析不了 = NULL）
+                options.resolveAccountId?.(record.modelKey) ?? null,
                 record.usage.inputTokens,
                 record.usage.outputTokens,
                 record.usage.cacheReadTokens ?? null,

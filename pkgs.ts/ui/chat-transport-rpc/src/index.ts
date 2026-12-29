@@ -113,6 +113,12 @@ export interface UsageBucketPayload {
     cacheWriteCost: number;
     /** 所属房间（**只有 bot 维度有**） */
     chatId?: string;
+    /** 模型桶的稳定账号身份（B1：`agent_turns.account_id`；老行为空） */
+    accountId?: string;
+    /** 模型桶的 provider（pricing 快照，缺了从 model_key 解析） */
+    provider?: string;
+    /** 模型桶的模型 id */
+    model?: string;
 }
 
 /** 一条压缩结算（与 entity-runtime `ContextCompactionRow` 同形；`compactions.list` 返回） */

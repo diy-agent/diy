@@ -20,7 +20,9 @@ function freshDb(): DatabaseSync {
             ended_at INTEGER,
             usage TEXT,
             cost REAL,
-            pricing TEXT
+            pricing TEXT,
+            model_key TEXT,
+            account_id TEXT
         );
     `);
     return db;
@@ -33,17 +35,22 @@ interface Row {
     usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
     cost?: number;
     model?: string;
+    /** 稳定账号身份（B1）：`agent_turns.account_id` */
+    accountId?: string;
+    /** `model_key` 快照（`account@provider/model`） */
+    modelKey?: string;
     /** 计价快照（桶拆钱读它；不给就只写 modelId） */
     pricing?: {
+        providerId?: string;
         modelId: string;
-        multiplier: { factor: number; label: string };
-        rates: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+        multiplier?: { factor: number; label: string };
+        rates?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
     };
 }
 
 function insert(db: DatabaseSync, row: Row): void {
     db.prepare(
-        'INSERT INTO agent_turns (chat_id, bot_id, turn, started_at, ended_at, usage, cost, pricing) VALUES (?,?,?,?,?,?,?,?)',
+        'INSERT INTO agent_turns (chat_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, model_key, account_id) VALUES (?,?,?,?,?,?,?,?,?,?)',
     ).run(
         row.entity,
         `bot-${row.entity}`,
@@ -53,6 +60,8 @@ function insert(db: DatabaseSync, row: Row): void {
         row.usage === undefined ? null : JSON.stringify(row.usage),
         row.cost ?? null,
         row.cost === undefined ? null : JSON.stringify(row.pricing ?? { modelId: row.model ?? 'm1' }),
+        row.modelKey ?? null,
+        row.accountId ?? null,
     );
 }
 
@@ -221,5 +230,74 @@ describe('usageSummary', () => {
         expect(summary.buckets).toEqual([]);
         expect(summary.total.turns).toBe(0);
         expect(summary.total.unpricedTurns).toBe(0);
+    });
+
+    it('模型桶按 account_id + provider + model 聚合：同模型不同账号分开', async () => {
+        const db = freshDb();
+        const base = {
+            entity: 'r1',
+            at: at(30, 9),
+            usage: { inputTokens: 1, outputTokens: 1 },
+            pricing: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' },
+        };
+        insert(db, { ...base, turn: 1, cost: 0.1, accountId: 'ma_a', modelKey: 'aug@opencode-go/deepseek-v4.1-flash' });
+        insert(db, {
+            ...base,
+            turn: 2,
+            cost: 0.2,
+            accountId: 'ma_b',
+            modelKey: 'fatfatjing@opencode-go/deepseek-v4.1-flash',
+        });
+
+        const summary = usageSummary(db, { groupBy: 'model' });
+        expect(summary.buckets.map((b) => b.key).sort()).toEqual([
+            'ma_a@opencode-go/deepseek-v4.1-flash',
+            'ma_b@opencode-go/deepseek-v4.1-flash',
+        ]);
+        const a = summary.buckets.find((b) => b.key.startsWith('ma_a@'));
+        expect(a?.cost).toBeCloseTo(0.1, 10);
+        expect(a?.accountId).toBe('ma_a');
+        expect(a?.provider).toBe('opencode-go');
+        expect(a?.model).toBe('deepseek-v4.1-flash');
+    });
+
+    it('账号改名后旧行（旧名字快照）与新行（新名字快照）按同一个 account_id 合桶', async () => {
+        const db = freshDb();
+        const base = {
+            entity: 'r1',
+            at: at(30, 9),
+            usage: { inputTokens: 1, outputTokens: 1 },
+            accountId: 'ma_same',
+            pricing: { providerId: 'opencode-go', modelId: 'm1' },
+        };
+        // 同一天两轮：一轮模型名是旧的账号名，一轮是改名后的
+        insert(db, { ...base, turn: 1, cost: 0.1, modelKey: 'oldname@opencode-go/m1' });
+        insert(db, { ...base, turn: 2, cost: 0.2, modelKey: 'newname@opencode-go/m1' });
+
+        const summary = usageSummary(db, { groupBy: 'model' });
+        expect(summary.buckets).toHaveLength(1);
+        expect(summary.buckets[0]?.key).toBe('ma_same@opencode-go/m1');
+        expect(summary.buckets[0]?.turns).toBe(2);
+        expect(summary.buckets[0]?.cost).toBeCloseTo(0.3, 10);
+    });
+
+    it('老行没有 account_id：退回 model_key 的账号名 + provider/model 解析', async () => {
+        const db = freshDb();
+        insert(db, {
+            entity: 'r1',
+            turn: 1,
+            at: at(30, 9),
+            usage: { inputTokens: 1, outputTokens: 1 },
+            cost: 0.1,
+            // 没有 account_id、pricing 也没 providerId → provider/model 从 model_key 切出来
+            modelKey: 'aug@opencode-go/deepseek-v4.1-flash',
+            pricing: { modelId: 'deepseek-v4.1-flash' },
+        });
+
+        const summary = usageSummary(db, { groupBy: 'model' });
+        expect(summary.buckets.map((b) => b.key)).toEqual(['aug@opencode-go/deepseek-v4.1-flash']);
+        expect(summary.buckets[0]?.accountId).toBeUndefined();
+        expect(summary.buckets[0]?.provider).toBe('opencode-go');
+        expect(summary.buckets[0]?.model).toBe('deepseek-v4.1-flash');
     });
 });

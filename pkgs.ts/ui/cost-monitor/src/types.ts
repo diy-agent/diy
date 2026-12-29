@@ -16,6 +16,8 @@ export interface CostRequest {
     readonly kind: 'main' | 'vision';
     readonly modelKey: string | null;
     readonly account: string;
+    /** 稳定账号身份（B1；老数据可缺） */
+    readonly accountId?: string;
     readonly provider: string;
     readonly model: string;
     readonly inputTokens: number;

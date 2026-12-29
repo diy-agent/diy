@@ -549,4 +549,54 @@ describe('整请求摘要 verdict 归因（u11）', () => {
             rmSync(home, { recursive: true, force: true });
         }
     });
+
+    it('读 account_id（B1）：有列就带 accountId，不换掉 model_key 的快照账号名；缺列老库照样读', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'diy-cost-account-'));
+        const db = new DatabaseSync(':memory:');
+        db.exec(`CREATE TABLE agent_turn_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
+            step INTEGER, kind TEXT, model_key TEXT, account_id TEXT, input_tokens INTEGER, output_tokens INTEGER,
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
+            status TEXT, finish_reason TEXT, at INTEGER, app_version TEXT
+        )`);
+        const t0 = 1797580000000;
+        db.prepare(
+            'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, account_id, input_tokens, output_tokens, ' +
+                'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        ).run(
+            'c1',
+            'b1',
+            1,
+            't1',
+            0,
+            'main',
+            'renamed@opencode-go/deepseek-v4.1-flash',
+            'ma_0123456789abcdef01234567',
+            1000,
+            100,
+            0,
+            0,
+            0.01,
+            100,
+            'ok',
+            'stop',
+            t0,
+        );
+        clearCostAnalysisCache();
+        const data = await readCostAnalysis({
+            pricing,
+            db,
+            home,
+            scope: 'chat',
+            chatId: 'c1',
+            env: {} as NodeJS.ProcessEnv,
+        });
+        expect(data.requests[0]?.accountId).toBe('ma_0123456789abcdef01234567');
+        // 展示字段仍是 model_key 快照里的账号名（不回写历史）
+        expect(data.requests[0]?.account).toBe('renamed');
+        expect(data.requests[0]?.provider).toBe('opencode-go');
+        expect(data.requests[0]?.model).toBe('deepseek-v4.1-flash');
+        clearCostAnalysisCache();
+        rmSync(home, { recursive: true, force: true });
+    });
 });

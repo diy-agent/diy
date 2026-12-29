@@ -12,6 +12,10 @@
 // 分桶维度：天（本地时区）/ 模型 / 房间 / bot。天用 `ended_at` 而不是 started_at ——
 // 一轮跨零点时记在收尾那天，与「这一轮花了多少钱」的直觉一致。
 //
+// 「模型」桶按 **account_id + provider + model** 聚合（B1，docs/plans/2026-12-29-model-account-id-b1.md）：
+// 账号身份用稳定 `account_id`（改名 / 换 key 不变），provider / model 取 pricing 快照；
+// 旧行没有 account_id 就从 model_key 快照的账号名退回，不改写历史。
+//
 // ⚠️ 「有 usage 但没有 cacheReadTokens」的轮次：**cost 已经是 NULL**（2026-11-30 用户裁）。
 // 老采集没有缓存桶，缓存读会按普通输入价算 → 金额偏高一个量级。这种轮只计 token
 // （token 数是真的）与 `unpricedTurns`，不参与金额合计 —— 否则统计出来的总额自带偏差。
@@ -43,6 +47,12 @@ export interface UsageBucket {
      * 取它最近出现的那间，够看板「这钱是在哪花的」用。
      */
     chatId?: string;
+    /** 模型桶的稳定账号 id（`agent_turns.account_id`；老行为空） */
+    accountId?: string;
+    /** 模型桶的 provider（pricing 快照，缺了从 model_key 解析） */
+    provider?: string;
+    /** 模型桶的模型 id */
+    model?: string;
 }
 
 export interface UsageSummary {
@@ -73,12 +83,17 @@ export interface UsageQuery {
 }
 
 /** 天按**本地时区**切：用户看的是「今天花了多少」，不是 UTC 的今天。 */
-const KEY_EXPR: Record<UsageGroup, string> = {
-    day: "date(ended_at / 1000, 'unixepoch', 'localtime')",
-    model: "coalesce(json_extract(pricing, '$.modelId'), '(未定价)')",
-    chat: 'chat_id',
-    bot: 'bot_id',
-};
+const DAY_KEY = "date(ended_at / 1000, 'unixepoch', 'localtime')";
+
+/** 表里有没有这一列（CLI 只读打开未迁移的老库、或精简测试 fixture 时自动降级） */
+function hasColumn(db: DbReader, table: string, column: string): boolean {
+    try {
+        const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>;
+        return rows.some((row) => String(row.name ?? '') === column);
+    } catch {
+        return false;
+    }
+}
 
 const TOKEN_SUMS =
     "coalesce(sum(json_extract(usage, '$.inputTokens')), 0) AS input_tokens, " +
@@ -128,9 +143,17 @@ interface Row {
     cache_read_cost: number;
     cache_write_cost: number;
     conversation_id?: string | null;
+    account_id_part?: string | null;
+    provider_part?: string | null;
+    model_part?: string | null;
 }
 
-function bucketOf(row: Row, withChat: boolean): UsageBucket {
+function bucketOf(row: Row, withChat: boolean, withModel: boolean): UsageBucket {
+    const text = (value: string | null | undefined): string | undefined =>
+        typeof value === 'string' && value !== '' ? value : undefined;
+    const accountId = withModel ? text(row.account_id_part) : undefined;
+    const provider = withModel ? text(row.provider_part) : undefined;
+    const model = withModel ? text(row.model_part) : undefined;
     return {
         key: String(row.key),
         cost: Number(row.cost ?? 0),
@@ -147,6 +170,9 @@ function bucketOf(row: Row, withChat: boolean): UsageBucket {
         ...(withChat && row.conversation_id !== null && row.conversation_id !== undefined
             ? { chatId: String(row.conversation_id) }
             : {}),
+        ...(accountId === undefined ? {} : { accountId }),
+        ...(provider === undefined ? {} : { provider }),
+        ...(model === undefined ? {} : { model }),
     };
 }
 
@@ -178,12 +204,47 @@ export function usageSummary(db: DbReader, query: UsageQuery = {}): UsageSummary
     // bot 维度多带一列「最近出现的房间」；其它维度不带（`NULL AS conversation_id` 保持列数一致）
     const chatExpr = groupBy === 'bot' ? 'max(chat_id) AS conversation_id' : 'NULL AS conversation_id';
 
+    /*
+     * 模型桶（B1）：按 account_id + provider + model 聚合。
+     *   · 账号身份：account_id 优先；老行（NULL）退回 model_key 快照里的账号名 (§3)；
+     *   · provider / model：pricing 快照优先，缺了从 model_key 的 `account@provider/model` 解析；
+     *   · 桶键形状保持人类可读：`<账号>@<provider>/<model>`（缺段就短一截）；都没有 = `(未定价)`。
+     * 老库 / 精简 fixture 缺 account_id / model_key 列时自动降级（不炸）。
+     */
+    const mk = hasColumn(db, 'agent_turns', 'model_key') ? 'model_key' : "''";
+    const accountCol = hasColumn(db, 'agent_turns', 'account_id') ? "coalesce(nullif(account_id, ''), '')" : "''";
+    const keyRest = `substr(${mk}, instr(${mk}, '@') + 1)`;
+    const keyAccount = `CASE WHEN instr(${mk}, '@') > 0 THEN substr(${mk}, 1, instr(${mk}, '@') - 1) ELSE '' END`;
+    const keyProvider = `CASE WHEN instr(${mk}, '@') > 0 AND instr(${keyRest}, '/') > 1 THEN substr(${keyRest}, 1, instr(${keyRest}, '/') - 1) ELSE '' END`;
+    const keyModel = `CASE WHEN instr(${mk}, '@') > 0 AND instr(${keyRest}, '/') > 0 THEN substr(${keyRest}, instr(${keyRest}, '/') + 1) ELSE '' END`;
+    const accountExpr = `coalesce(nullif(${accountCol}, ''), ${keyAccount}, '')`;
+    // 桶上只带真正的 account_id（老行没有 = 缺席；不把退回的账号名冒充 id）
+    const accountIdPart = accountCol;
+    const providerExpr = `coalesce(nullif(json_extract(pricing, '$.providerId'), ''), ${keyProvider}, '')`;
+    const modelExpr = `coalesce(nullif(json_extract(pricing, '$.modelId'), ''), ${keyModel}, '')`;
+    const modelKeySql =
+        'CASE' +
+        ` WHEN ${accountExpr} <> '' AND ${providerExpr} <> '' THEN ${accountExpr} || '@' || ${providerExpr} || '/' || ${modelExpr}` +
+        ` WHEN ${providerExpr} <> '' THEN ${providerExpr} || '/' || ${modelExpr}` +
+        ` WHEN ${modelExpr} <> '' THEN ${modelExpr}` +
+        " ELSE '(未定价)' END";
+    const keyExpr: Record<UsageGroup, string> = {
+        day: DAY_KEY,
+        model: modelKeySql,
+        chat: 'chat_id',
+        bot: 'bot_id',
+    };
+    const modelExtras =
+        groupBy === 'model'
+            ? `, ${accountIdPart} AS account_id_part, ${providerExpr} AS provider_part, ${modelExpr} AS model_part`
+            : ', NULL AS account_id_part, NULL AS provider_part, NULL AS model_part';
+
     const rows = db
         .prepare(
-            `SELECT ${KEY_EXPR[groupBy]} AS key, ` +
+            `SELECT ${keyExpr[groupBy]} AS key, ` +
                 'coalesce(sum(cost), 0) AS cost, count(*) AS turns, ' +
                 'sum(CASE WHEN cost IS NULL THEN 1 ELSE 0 END) AS unpriced, ' +
-                `${TOKEN_SUMS}, ${BUCKET_COST_SUMS}, ${chatExpr} ` +
+                `${TOKEN_SUMS}, ${BUCKET_COST_SUMS}, ${chatExpr}${modelExtras} ` +
                 `FROM agent_turns WHERE ${whereSql} GROUP BY key ORDER BY cost DESC`,
         )
         .all(...params) as unknown as Row[];
@@ -192,7 +253,7 @@ export function usageSummary(db: DbReader, query: UsageQuery = {}): UsageSummary
         .prepare(
             `SELECT 'total' AS key, coalesce(sum(cost), 0) AS cost, count(*) AS turns, ` +
                 'sum(CASE WHEN cost IS NULL THEN 1 ELSE 0 END) AS unpriced, ' +
-                `${TOKEN_SUMS}, ${BUCKET_COST_SUMS}, NULL AS conversation_id ` +
+                `${TOKEN_SUMS}, ${BUCKET_COST_SUMS}, NULL AS conversation_id${modelExtras} ` +
                 `FROM agent_turns WHERE ${whereSql}`,
         )
         .get(...params) as unknown as Row;
@@ -201,7 +262,7 @@ export function usageSummary(db: DbReader, query: UsageQuery = {}): UsageSummary
         groupBy,
         ...(query.from === undefined ? {} : { from: query.from }),
         ...(query.to === undefined ? {} : { to: query.to }),
-        total: bucketOf(totalRow, false),
-        buckets: rows.map((row) => bucketOf(row, groupBy === 'bot')),
+        total: bucketOf(totalRow, false, false),
+        buckets: rows.map((row) => bucketOf(row, groupBy === 'bot', groupBy === 'model')),
     };
 }
