@@ -1284,6 +1284,13 @@ function scheduleBootstrapRetry(delayMs?: number): void {
     }, delay);
 }
 
+/** 目录名 → dir bot 名（路径末段；没有就用「项目」） */
+function projectNameOfDir(dir: string): string {
+    const trimmed = dir.replace(/[\\/]+$/, '');
+    const base = trimmed.split(/[\\/]/).pop() ?? '';
+    return base.trim() === '' ? '项目' : base.trim();
+}
+
 function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
@@ -1611,6 +1618,35 @@ export const actions = {
             () => refreshCatalog(),
             (error: unknown) => emit({ ...state, error: `保存默认模型失败：${messageOf(error)}` }),
         );
+    },
+
+    /**
+     * 点「新建项目」：**直接**弹系统目录选择器，选完目录就建（2026-12-29 u76）。
+     *
+     * 不再先开一个自己的占位弹窗（用户：那就是多一步）；取消 = 静默无事发生，
+     * 真失败（不支持 / 选目录失败）写 state.error 走现有的错误条。
+     */
+    async createProjectFromPicker(): Promise<void> {
+        let picked: { dir: string | null; reason?: string };
+        try {
+            picked = await client.projects.pickDirectory('选择目录（新建 dir bot）');
+        } catch (error) {
+            emit({ ...state, error: `选择目录失败：${messageOf(error)}` });
+            return;
+        }
+        if (picked.dir === null || picked.dir === '') {
+            if (picked.reason !== undefined && picked.reason !== 'cancelled') {
+                emit({
+                    ...state,
+                    error:
+                        picked.reason === 'unsupported'
+                            ? '当前环境不支持系统目录选择器'
+                            : `选择目录失败：${picked.reason}`,
+                });
+            }
+            return;
+        }
+        await actions.createProject({ name: projectNameOfDir(picked.dir), dir: picked.dir }).catch(() => undefined);
     },
 
     createProject(input: { name: string; dir: string }): Promise<void> {
