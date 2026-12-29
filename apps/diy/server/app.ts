@@ -524,7 +524,7 @@ let subagentRuntime: SubagentRuntime | undefined;
 let flowLoopSupervisor: FlowLoopSupervisor | undefined;
 /** flow-loop 配置（默认自动挡开启：readonly=false + autoAccept=true；落 `<home>/flow/flow-loop.json`） */
 let flowLoopSettings: FlowLoopSettings = { ...DEFAULT_FLOW_LOOP_SETTINGS };
-/** flow-loop 通知的作者（进房间时间线，quiet 不叫醒） */
+/** flow-loop 通知的作者（进房间时间线；监督通知唤醒 bot，自动挡动作结果 quiet 只留痕） */
 const FLOW_LOOP_AUTHOR: Author = { id: 'flow-loop', name: 'flow-loop', color: '#a1a1aa', role: 'system' };
 /** 委派回执 / 父指令的作者（进房间时间线，quiet 不叫醒） */
 const DELEGATION_AUTHOR: Author = { id: 'delegation', name: '委派回执', color: '#a1a1aa', role: 'system' };
@@ -1680,7 +1680,8 @@ async function endWorkerLeaseOf(
  *
  * 口径（批 25 / P0-3）：
  *   · 判定规则纯函数在 @diy-agent/flow-loop；读端口 / 动作端口由 ./flow-loop-adapter 接账本；
- *   · 通知走房间时间线（quiet 系统条目，只留痕不叫醒）；
+ *   · 监督通知走房间时间线并**激活 bot 一轮**（2026-12-30 用户拍板方案 C：通知进房间即叫醒 bot 自动响应）；
+ *     自动挡动作结果（自动验收 / 归档公告）仍走 quiet 系统条目（只留痕不叫醒）；
  *   · 默认自动挡开启（readonly=false + autoAccept=true）；readonly=true 是主动关闭（只检测记录，不通知不写账）；
  *   · 触发：事件（subagent 生命周期 / ledger.changed / loop-end）+ 定时扫描兜底（缺省 60s）。
  */
@@ -1701,6 +1702,7 @@ function mountFlowLoopSupervisor(): void {
             const { updatedAt: _omit, ...rest } = task;
             await store.saveTask({ ...rest, status: 'closed', closedAt: Date.now(), pinnedAt: null });
             // 归档时落一条 journal + 房间公告（flow-loop 自动挡验收通过）
+            // 口径（2026-12-30 用户定 C）：自动挡动作结果只是留痕、不需要 bot 再响应 → 保持 quiet 不叫醒
             const text = `flow-loop 自动挡验收通过 Work「${task.title}」#${task.number} 并归档（WorkItem 已全部验收、流程走完）`;
             try {
                 await store.appendJournal(taskId, { kind: 'decision', text });
@@ -1753,12 +1755,14 @@ function mountFlowLoopSupervisor(): void {
                 const roomId = (await workRoomIdOf(finding.taskId)) ?? finding.taskId;
                 const actor = await chatOf(roomId);
                 if (actor === undefined) return;
+                // 口径（2026-12-30 用户定 C）：监督通知要「激活 bot 一轮」—— 不传 quiet（普通 say 会投递并叫醒房间的 bot，
+                // 让它看到 stalled / 待验收等 finding 后自动响应）。
+                // awaitRecipients:false：受理即返，不等 bot 这一轮跑完 —— 否则 supervisor 的串行扫描链会被一轮模型耗时堵死。
                 await actor.say({
                     text,
                     author: FLOW_LOOP_AUTHOR,
                     kind: 'system',
-                    quiet: true,
-                    quietReason: 'flow-loop 监督通知（只留痕，不叫醒）',
+                    awaitRecipients: false,
                     notify: { kind: 'flow-loop', text },
                 });
             },

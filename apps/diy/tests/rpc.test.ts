@@ -1284,11 +1284,57 @@ describe('flow-loop（上层监督：默认自动挡（bot 代驾）/ 只读可�
             ).toBe(true);
             const seen = openStore(join(home, 'diy.db'));
             try {
-                expect(
-                    seen
-                        .itemsOf('proj:diy', 0)
-                        .some((item) => JSON.stringify(item).includes('flow-loop 自动挡验收通过')),
-                ).toBe(true);
+                const archiveItem = seen
+                    .itemsOf('proj:diy', 0)
+                    .find((item) => JSON.stringify(item).includes('flow-loop 自动挡验收通过'));
+                expect(archiveItem).toBeDefined();
+                // 口径（2026-12-30 用户定 C）：自动挡动作结果（归档公告）保持 quiet（只留痕不叫醒）
+                expect(archiveItem?.author?.id).toBe('flow-loop');
+                expect(archiveItem?.target?.recipients).toEqual([]);
+                expect(archiveItem?.target?.reason).toContain('只留痕');
+            } finally {
+                seen.db.close();
+            }
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('监督通知（findings）激活房间 bot 一轮：不 quiet（有 recipients、无 quiet 标记）', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const seed = openStore(join(home, 'diy.db'));
+            try {
+                seed.saveWorkItem({
+                    taskId: 'task:t-001',
+                    workitem: '等验收的活（监督通知要叫醒 bot）',
+                    status: 'done',
+                });
+            } finally {
+                seed.db.close();
+            }
+            // 自动档验收关（否则 done 会被直接收掉、finding 消失）；通知开 → awaiting-accept finding 走 notifier
+            await binding.invoke('diy.flowLoop.saveSettings', {
+                input: { readonly: false, autoAccept: false, notify: true, scanIntervalMs: 0 },
+            });
+            await binding.invoke('diy.flowLoop.scan', { input: {} });
+
+            const seen = openStore(join(home, 'diy.db'));
+            try {
+                const notice = seen
+                    .itemsOf('proj:diy', 0)
+                    .find(
+                        (item) =>
+                            item.notify?.kind === 'flow-loop' &&
+                            (item.notify['text'] ?? '').includes('待人验收'),
+                    );
+                expect(notice).toBeDefined();
+                expect(notice?.author?.id).toBe('flow-loop');
+                expect(notice?.author?.role).toBe('system');
+                // 用户定 C：监督通知进房间即激活 bot 一轮（不是 quiet）→ recipients 非空、target.reason 没有 quiet 标记
+                expect((notice?.target?.recipients ?? []).length).toBeGreaterThan(0);
+                expect(notice?.target?.reason).toBeUndefined();
             } finally {
                 seen.db.close();
             }
