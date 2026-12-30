@@ -152,7 +152,7 @@ import {
     ARTIFACT_KINDS,
     ASSESS_STAGE,
     defaultFlowCatalog,
-    effectiveApprovalMode,
+    resolveApprovalMode,
     flowGateError,
     flowInSpec,
     flowView,
@@ -197,6 +197,7 @@ import {
 } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
+    ApprovalMode,
     AskAnswer,
     AskRequest,
     Author,
@@ -245,6 +246,7 @@ import { createSubagentService, type SubagentRuntime } from '@diy-agent/subagent
 import type { SubagentEvent, SubagentPolicyPort } from '@diy-agent/subagent-contracts';
 import { createSubagentAdapter, type ChildSpawnInput } from './subagent-adapter';
 import { buildDelegationPrompt, createDelegationAdapter } from './delegation-adapter';
+import { createAutoAcceptScheduler, type AutoAcceptScheduler } from './auto-accept';
 import {
     createFlowLoopSupervisor,
     DEFAULT_FLOW_LOOP_SETTINGS,
@@ -598,6 +600,26 @@ let contextChaos: ContextChaos | undefined;
 let flowsConfig: FlowCatalog = defaultFlowCatalog();
 /** 全局审批挡默认（`<home>/flow/settings.json`）：启动读一次，RPC 写后就地换 */
 let flowSettings: FlowSettings = { approvalMode: 'auto' };
+/** auto 挡自动验收 / 归档的轻量调度器（2026-12-30 Work #276）：组合根装配，事件驱动 + 兜底扫描 */
+let autoAcceptScheduler: AutoAcceptScheduler | undefined;
+
+/**
+ * 生效的审批挡（三层，Work #276）：Work 覆写 → project bot 覆写 → 全局 → 默认 auto。
+ * 服务端所有验收 / 自动验收读口都用这一条，不各自算。
+ */
+async function approvalModeOfWork(
+    work: { approvalMode?: ApprovalMode | null; projectId?: string } | undefined,
+): Promise<ApprovalMode> {
+    const projectBot =
+        work?.projectId === undefined || work.projectId === ''
+            ? null
+            : await store.projectApprovalModeOf(work.projectId);
+    return resolveApprovalMode({
+        work: work?.approvalMode ?? null,
+        projectBot,
+        global: flowSettings.approvalMode,
+    });
+}
 /**
  * 通用 MCP 客户端（`<home>/mcp.json`）：启动时读配置、后台连 server 拉工具；
  * 没配置时就是一个空 hub（不连任何东西）。工具在 `buildDiyTools` 里并入 ToolSet，
@@ -1078,6 +1100,8 @@ function scheduleLedgerChange(workId: string): void {
     if (workId === '') return;
     // flow-loop 事件触发（账本 / 审批变化不产生执行事件）：去抖合并；只读模式下不动作
     flowLoopSupervisor?.trigger({ kind: 'ledger', workId });
+    // auto 挡自动验收（Work #276）：账本变化去抖后试收（与 flow-loop 互斥，见 autoAcceptAttempt）
+    autoAcceptScheduler?.schedule(workId);
     ledgerChangedPending.add(workId);
     if (ledgerChangedTimer !== undefined) return;
     ledgerChangedTimer = setTimeout(() => {
@@ -1100,6 +1124,8 @@ const leaseChangedPending = new Set<string>();
 let leaseChangedTimer: ReturnType<typeof setTimeout> | undefined;
 function scheduleLeaseChange(workId: string): void {
     if (workId === '') return;
+    // 租约变化（释放 / 回收 / 过期）可能让「在办委派」清空 → 可验收
+    autoAcceptScheduler?.schedule(workId);
     leaseChangedPending.add(workId);
     if (leaseChangedTimer !== undefined) return;
     leaseChangedTimer = setTimeout(() => {
@@ -1771,7 +1797,7 @@ function mountFlowLoopSupervisor(): void {
                 const work = await store.workOf(finding.workId);
                 if (work === undefined) return false;
                 if (work.status === 'closed' || work.closedAt !== null) return false;
-                if (effectiveApprovalMode(work.approvalMode ?? null, flowSettings) !== 'auto') return false;
+                if ((await approvalModeOfWork(work)) !== 'auto') return false;
                 return !flowLoopSettings.readonly && flowLoopSettings.autoAccept;
             },
             // Work 级归档授权：同 accept（auto 挡 + 非只读 + 自动挡开关开）
@@ -1779,7 +1805,7 @@ function mountFlowLoopSupervisor(): void {
                 const work = await store.workOf(finding.workId);
                 if (work === undefined) return false;
                 if (work.status === 'closed' || work.closedAt !== null) return false;
-                if (effectiveApprovalMode(work.approvalMode ?? null, flowSettings) !== 'auto') return false;
+                if ((await approvalModeOfWork(work)) !== 'auto') return false;
                 return !flowLoopSettings.readonly && flowLoopSettings.autoAccept;
             },
         },
@@ -3633,7 +3659,7 @@ export async function createDiyApp(opts: {
      */
     const assertAcceptActor = async (workId: string, actor: { kind: 'human' | 'bot' | 'system' }): Promise<void> => {
         const work = await store.workOf(workId);
-        const mode = effectiveApprovalMode(work?.approvalMode ?? null, flowSettings);
+        const mode = await approvalModeOfWork(work);
         if (mode === 'human' && actor.kind !== 'human') {
             throw new Error('当前是「人参与」挡：验收只能由人点（调用者 actor 不是 human）', {
                 cause: { code: 'agent/approval-human-required' },
@@ -4215,6 +4241,126 @@ export async function createDiyApp(opts: {
             }
         };
 
+        /**
+         * Work 级验收 / 归档核心（2026-12-28 u74；Work #276 起 `works.accept` 与 auto 挡自动验收**共用**）：
+         * done WorkItem 全收成 closed + Work 归档（close）。
+         * 前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（执行租约 active；
+         * 评审 pending 但租约已终态不算在办 —— 判据与 flow-loop 的 isOpenDelegation 同一份）。
+         */
+        const acceptWorkCore = async (
+            workId: string,
+            actor: { kind: 'human' | 'bot' | 'system'; id?: string },
+        ): Promise<Record<string, unknown>> => {
+            await assertAcceptActor(workId, actor);
+            const work = await store.workOf(workId);
+            if (work === undefined) {
+                throw new Error(`任务不存在：${workId}`, { cause: { code: 'work/not-found' } });
+            }
+            if (work.status === 'closed' || work.closedAt !== null) {
+                return {
+                    ok: true,
+                    status: 'closed',
+                    alreadyClosed: true,
+                    workItemIds: [],
+                    work: await workRowOf(work),
+                };
+            }
+            const workItems = await store.listWorkItems(workId);
+            if (workItems.length === 0) {
+                throw new Error('这个 Work 还没有 WorkItem（没有可验收的产出）', {
+                    cause: { code: 'work/empty' },
+                });
+            }
+            const openItems = workItems.filter((item) => item.status === 'open');
+            if (openItems.length > 0) {
+                throw new Error(`还有 ${String(openItems.length)} 条 WorkItem 是 open（未标 done）：不能验收 Work`, {
+                    cause: { code: 'work/open-items' },
+                });
+            }
+            const flowEvents = await store.listFlowEvents(workId);
+            const view = flowView(flowsConfig, work.flowId ?? null, work.flowCurrent ?? null, flowEvents);
+            const flowError = flowGateError(view);
+            if (flowError !== undefined) {
+                throw new Error(flowError, { cause: { code: 'work/flow-incomplete' } });
+            }
+            const activeDelegations = (await store.listDelegations({ parentWorkId: workId })).filter((row) =>
+                isOpenDelegation(row),
+            );
+            if (activeDelegations.length > 0) {
+                throw new Error(`还有 ${String(activeDelegations.length)} 个在办委派：不能验收 Work`, {
+                    cause: { code: 'work/active-delegations' },
+                });
+            }
+            const closedIds = await store.acceptDoneWorkItems(workId);
+            const autoTag = actor.kind === 'system' ? '自动挡' : '';
+            const text = `${autoTag}验收通过 Work「${work.title}」并归档（收口 ${String(closedIds.length)} 条 WorkItem）`;
+            await store.appendJournal(workId, { kind: 'decision', text });
+            // 先公告再归档（归档后 ctx 脱开，公告仍能落到所属 dir bot 房）
+            await announceWorkItemAction({ workId, text, kind: 'work', paths: ['workItems'] });
+            const updated = await updateWorkDomain({
+                id: workId,
+                data: { status: 'closed', closedAt: Date.now() },
+            });
+            broadcast(work.projectId, { kind: 'ledger.changed' });
+            return { ok: true, status: 'closed', workItemIds: closedIds, work: updated };
+        };
+
+        /**
+         * auto 挡自动验收（Work #276）：同一份 `acceptWorkCore`（actor = system），
+         * 只做资格快照判断 + 异常分类 —— 满足不了前置检查就安静跳过。
+         */
+        const AUTO_ACCEPT_EXPECTED_CODES = new Set([
+            'work/empty',
+            'work/open-items',
+            'work/flow-incomplete',
+            'work/active-delegations',
+            'agent/approval-human-required',
+        ]);
+        /** 过渡期互斥：旧 flow-loop 自动挡仍按旧配置开着时让它处理，避免两套同时动作 / 跳环 */
+        const flowLoopAutoActive = (): boolean =>
+            flowLoopSupervisor !== undefined && !flowLoopSettings.readonly && flowLoopSettings.autoAccept;
+        const autoAcceptAttempt = async (workId: string): Promise<boolean> => {
+            if (flowLoopAutoActive()) return false;
+            const work = await store.workOf(workId);
+            if (work === undefined || work.status === 'closed' || work.closedAt !== null) return false;
+            if ((await approvalModeOfWork(work)) !== 'auto') return false;
+            // 至少一条 done 才自动收：否则「重开已归档的 Work」（条目全 closed）会被立刻再次归档
+            const items = await store.listWorkItems(workId);
+            if (!items.some((item) => item.status === 'done')) return false;
+            try {
+                await acceptWorkCore(workId, { kind: 'system', id: 'auto-accept' });
+                return true;
+            } catch (error) {
+                const code = (error as { cause?: { code?: unknown } } | undefined)?.cause?.code;
+                if (typeof code === 'string' && AUTO_ACCEPT_EXPECTED_CODES.has(code)) return false;
+                log.warn('自动挡验收异常（已跳过）', {
+                    workId,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+                return false;
+            }
+        };
+        const autoAcceptCandidates = async (): Promise<readonly string[]> => {
+            const rows = (await store.db
+                .prepare(
+                    "SELECT w.id AS id FROM work_works w WHERE w.status != 'closed' AND w.closed_at IS NULL " +
+                        'AND EXISTS (SELECT 1 FROM work_items i WHERE i.work_id = w.id) ' +
+                        "AND NOT EXISTS (SELECT 1 FROM work_items i WHERE i.work_id = w.id AND i.status = 'open')",
+                )
+                .all()) as Array<Record<string, unknown>>;
+            return rows.map((row) => String(row['id'] ?? '')).filter((id) => id !== '');
+        };
+        autoAcceptScheduler?.stop();
+        autoAcceptScheduler = createAutoAcceptScheduler({
+            attempt: autoAcceptAttempt,
+            candidates: autoAcceptCandidates,
+            debounceMs: 50,
+            scanIntervalMs: 60_000,
+            log: (message, data) => log.info(message, data ?? {}),
+        });
+        // 启动后补一次：停机期间攒下的可验收 Work（以及刚切成 auto 的环境）马上收掉
+        void autoAcceptScheduler.scanNow();
+
         const handlers: DiyHandlers = {
             /**
              * 页面助手调用面（批 5 / u20）：与页面工具（read_page / guide_page / act_page /
@@ -4534,6 +4680,8 @@ export async function createDiyApp(opts: {
                             ...approvalModePatch,
                         },
                     });
+                    // 挡位 / 流程 / 重开变化后，auto 挡可验的马上跑自动验收（去抖）
+                    autoAcceptScheduler?.schedule(input.id);
                     return updated;
                 },
                 /**
@@ -4541,60 +4689,7 @@ export async function createDiyApp(opts: {
                  * 前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（执行租约 active；
                  * 评审 pending 但租约已终态不算在办 —— 判据与 flow-loop 的 isOpenDelegation 同一份）。
                  */
-                accept: async ({ input }) => {
-                    await assertAcceptActor(input.id, input.actor);
-                    const work = await store.workOf(input.id);
-                    if (work === undefined) {
-                        throw new Error(`任务不存在：${input.id}`, { cause: { code: 'work/not-found' } });
-                    }
-                    if (work.status === 'closed' || work.closedAt !== null) {
-                        return {
-                            ok: true,
-                            status: 'closed',
-                            alreadyClosed: true,
-                            workItemIds: [],
-                            work: await workRowOf(work),
-                        };
-                    }
-                    const workItems = await store.listWorkItems(input.id);
-                    if (workItems.length === 0) {
-                        throw new Error('这个 Work 还没有 WorkItem（没有可验收的产出）', {
-                            cause: { code: 'work/empty' },
-                        });
-                    }
-                    const openItems = workItems.filter((item) => item.status === 'open');
-                    if (openItems.length > 0) {
-                        throw new Error(
-                            `还有 ${String(openItems.length)} 条 WorkItem 是 open（未标 done）：不能验收 Work`,
-                            { cause: { code: 'work/open-items' } },
-                        );
-                    }
-                    const flowEvents = await store.listFlowEvents(input.id);
-                    const view = flowView(flowsConfig, work.flowId ?? null, work.flowCurrent ?? null, flowEvents);
-                    const flowError = flowGateError(view);
-                    if (flowError !== undefined) {
-                        throw new Error(flowError, { cause: { code: 'work/flow-incomplete' } });
-                    }
-                    const activeDelegations = (await store.listDelegations({ parentWorkId: input.id })).filter(
-                        (row) => isOpenDelegation(row),
-                    );
-                    if (activeDelegations.length > 0) {
-                        throw new Error(`还有 ${String(activeDelegations.length)} 个在办委派：不能验收 Work`, {
-                            cause: { code: 'work/active-delegations' },
-                        });
-                    }
-                    const closedIds = await store.acceptDoneWorkItems(input.id);
-                    const text = `验收通过 Work「${work.title}」并归档（收口 ${String(closedIds.length)} 条 WorkItem）`;
-                    await store.appendJournal(input.id, { kind: 'decision', text });
-                    // 先公告再归档（归档后 ctx 脱开，公告仍能落到所属 dir bot 房）
-                    await announceWorkItemAction({ workId: input.id, text, kind: 'work', paths: ['workItems'] });
-                    const updated = await updateWorkDomain({
-                        id: input.id,
-                        data: { status: 'closed', closedAt: Date.now() },
-                    });
-                    broadcast(work.projectId, { kind: 'ledger.changed' });
-                    return { ok: true, status: 'closed', workItemIds: closedIds, work: updated };
-                },
+                accept: async ({ input }) => await acceptWorkCore(input.id, input.actor),
                 /**
                  * **Work 级打回**：done WorkItem 退回 open（Work 保持 open）；原因写 journal + 公告。
                  */
@@ -4876,9 +4971,23 @@ export async function createDiyApp(opts: {
                         }
                         workSpecPatch = { workSpecId: input.workSpecId };
                     }
-                    // workSpecId 只认顶层字段（走冲突校验）；data.workSpecId 不能绕过（批 24 review）
+                    // workSpecId / approvalMode 只认顶层字段（走校验）；data 里同名键不能绕过（批 24 review）
                     const restData = { ...input.data };
                     delete restData['workSpecId'];
+                    delete restData['approvalMode'];
+                    let projectApprovalPatch: { approvalMode: 'auto' | 'human' | null } | undefined;
+                    if (input.approvalMode !== undefined) {
+                        if (
+                            input.approvalMode !== null &&
+                            input.approvalMode !== 'auto' &&
+                            input.approvalMode !== 'human'
+                        ) {
+                            throw new Error('approvalMode 只能是 auto / human / null', {
+                                cause: { code: 'agent/bad-approval-mode' },
+                            });
+                        }
+                        projectApprovalPatch = { approvalMode: input.approvalMode };
+                    }
                     // project bot 必须绑定目录（迁移 156）：不能把 dir 清空 / 写空串
                     if ('dir' in restData) {
                         const dir = typeof restData['dir'] === 'string' ? restData['dir'].trim() : '';
@@ -4889,13 +4998,20 @@ export async function createDiyApp(opts: {
                         }
                         restData['dir'] = dir;
                     }
-                    return updateDomainBot({
+                    const updated = await updateDomainBot({
                         id: input.id,
                         ...(input.name === undefined ? {} : { name: input.name }),
                         ...(input.workSpecId === undefined && input.data === undefined
                             ? {}
                             : { data: { ...restData, ...workSpecPatch } }),
                     });
+                    if (projectApprovalPatch === undefined) return updated;
+                    await store.setProjectApprovalMode(input.id, projectApprovalPatch.approvalMode);
+                    // 切到 auto（或清掉 human 覆盖）→ 立刻扫一次，已可验收的 Work 马上收
+                    if (projectApprovalPatch.approvalMode !== 'human') void autoAcceptScheduler?.scanNow();
+                    // 回包按库重读：approvalMode 投影在 projectToChat（listChats），不在 actor.spec.data
+                    const fresh = (await store.listChats()).find((chat) => chat.id === input.id);
+                    return fresh === undefined ? updated : domainRowOf(fresh);
                 },
                 remove: async ({ input }) => removeDomainBot({ id: input.id }),
             },
@@ -5695,27 +5811,31 @@ export async function createDiyApp(opts: {
                     flowSettings = await saveFlowSettings(config.home, { approvalMode: input.approvalMode });
                     // 审批挡切换不产生执行事件 → 提醒 flow-loop 扫一次
                     flowLoopSupervisor?.trigger({ kind: 'approval' });
+                    // 切到 auto 后立刻补扫一遍（已可验收的 Work 马上收，不等下一次变化）
+                    if (flowSettings.approvalMode === 'auto') void autoAcceptScheduler?.scanNow();
                     return flowSettings;
                 },
                 /** 推进 Work 当前 flow 阶段（current → 下一阶段；末阶段 → 走完 null） */
-                advance: async ({ input }) => ({
-                    ok: true,
-                    work: await moveWorkFlowByActor(input.id, 'advance', {}, input.actor),
-                }),
+                advance: async ({ input }) => {
+                    const work = await moveWorkFlowByActor(input.id, 'advance', {}, input.actor);
+                    autoAcceptScheduler?.schedule(input.id);
+                    return { ok: true, work };
+                },
                 /** 跳过当前阶段（这步不做 → 下一阶段） */
-                skip: async ({ input }) => ({
-                    ok: true,
-                    work: await moveWorkFlowByActor(input.id, 'skip', {}, input.actor),
-                }),
+                skip: async ({ input }) => {
+                    const work = await moveWorkFlowByActor(input.id, 'skip', {}, input.actor);
+                    autoAcceptScheduler?.schedule(input.id);
+                    return { ok: true, work };
+                },
                 /** 待评估 → 选一个阶段 */
-                assess: async ({ input }) => ({
-                    ok: true,
-                    work: await moveWorkFlowByActor(input.id, 'assess', { target: input.to }, input.actor),
-                }),
+                assess: async ({ input }) => {
+                    const work = await moveWorkFlowByActor(input.id, 'assess', { target: input.to }, input.actor);
+                    autoAcceptScheduler?.schedule(input.id);
+                    return { ok: true, work };
+                },
                 /** 打回到更早的阶段（只能往回；记一条执行事件） */
-                reject: async ({ input }) => ({
-                    ok: true,
-                    work: await moveWorkFlowByActor(
+                reject: async ({ input }) => {
+                    const work = await moveWorkFlowByActor(
                         input.id,
                         'reject',
                         {
@@ -5723,8 +5843,10 @@ export async function createDiyApp(opts: {
                             ...(input.reason === undefined ? {} : { reason: input.reason }),
                         },
                         input.actor,
-                    ),
-                }),
+                    );
+                    autoAcceptScheduler?.schedule(input.id);
+                    return { ok: true, work };
+                },
                 /** 执行事件（work_flow_events）：只追加历史，按时间正序 */
                 events: async ({ input }) => ({ events: await store.listFlowEvents(input.id) }),
             },
@@ -6055,6 +6177,7 @@ export async function createDiyApp(opts: {
                 text: async ({ input }) => {
                     const work = await store.workOf(input.id);
                     if (work === undefined) return worksContextText({ works: [] });
+                    const projectApprovalMode = await store.projectApprovalModeOf(work.projectId);
                     return worksContextText({
                         works: [
                             {
@@ -6072,6 +6195,7 @@ export async function createDiyApp(opts: {
                         ],
                         catalog: flowsConfig,
                         defaultApprovalMode: flowSettings.approvalMode,
+                        ...(projectApprovalMode === null ? {} : { projectApprovalMode }),
                     });
                 },
                 /**
@@ -6537,6 +6661,8 @@ export async function createDiyApp(opts: {
         maintenanceScheduler = undefined;
         flowLoopSupervisor?.stop();
         flowLoopSupervisor = undefined;
+        autoAcceptScheduler?.stop();
+        autoAcceptScheduler = undefined;
         void mcpHub?.close();
         mcpHub = undefined;
         // 异步 Store 门面：isolated 时会让 worker 子进程退出（inline 时关连接）

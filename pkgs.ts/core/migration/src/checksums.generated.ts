@@ -5,6 +5,7 @@
 //       因为已跑过的迁移**不会被重放**，改它等于没改。判据见 scripts/lib/migration-checksums.mjs。
 
 export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
+    'agent-bot-approval-mode': 'eaae98a1fc35f2da', /* 160-agent-bot-approval-mode.ts */
     'agent-bots-root-dir': '72cafc0d4deaaf50', /* 156-agent-bots-root-dir.ts */
     'agent-history-rename': 'f4dd126939ed264c', /* 131-agent-history-rename.ts */
     'artifact-title': '9c86f97d50b0c762', /* 036-artifact-title.ts */

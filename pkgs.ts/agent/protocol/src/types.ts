@@ -92,6 +92,11 @@ export interface ChatView extends ChatLike {
     taskDir?: string;
     /** 项目目录的 GitHub 仓库（`owner/repo`，服务端从 `.git/config` 补，见 `apps/diy/server/git-repo.ts`） */
     repo?: string;
+    /**
+     * 审批挡覆写（2026-12-30 Work #276）：Work 行 = Work 级覆写；project 行 = project bot 级覆写。
+     * 省略 = 没覆写（Work 跟随 project bot / 全局；project bot 跟随全局）。
+     */
+    approvalMode?: 'auto' | 'human';
 }
 
 /**

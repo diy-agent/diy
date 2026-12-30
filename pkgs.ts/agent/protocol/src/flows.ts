@@ -70,12 +70,26 @@ export const DEFAULT_SPEC_ID = 'default';
 
 export const DEFAULT_APPROVAL_MODE: ApprovalMode = 'auto';
 
-/** 生效的审批挡：任务覆写优先 → 全局设置 → 默认 auto */
+/**
+ * 生效的审批挡（三层，2026-12-30 Work #276）：Work 覆写 → project bot 覆写 → 全局默认 → 默认 auto。
+ *
+ * 为什么不把 project bot 塞进 `settings`：settings 是全局那一层（`<home>/flow/settings.json`），
+ * project bot 是每个项目自己的覆盖，三层各有明确来源，合在一处会让「清掉覆盖」分辨不出来。
+ */
+export function resolveApprovalMode(layers?: {
+    work?: ApprovalMode | null;
+    projectBot?: ApprovalMode | null;
+    global?: ApprovalMode | null;
+}): ApprovalMode {
+    return layers?.work ?? layers?.projectBot ?? layers?.global ?? DEFAULT_APPROVAL_MODE;
+}
+
+/** 生效的审批挡（旧两参数口径：任务覆写 → 全局设置 → 默认 auto；保留给既有调用方） */
 export function effectiveApprovalMode(
     workMode?: ApprovalMode | null,
     settings?: { approvalMode?: ApprovalMode } | null,
 ): ApprovalMode {
-    return workMode ?? settings?.approvalMode ?? DEFAULT_APPROVAL_MODE;
+    return resolveApprovalMode({ work: workMode, global: settings?.approvalMode });
 }
 
 /** 旧 `<home>/flows.json`（迁移 142 时代）—— 只给迁移拆分 / 回填读，新代码不写 */

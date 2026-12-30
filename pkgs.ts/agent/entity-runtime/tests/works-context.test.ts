@@ -83,6 +83,31 @@ describe('worksContextValue：进行中 Work 的 map（vars.works）', () => {
         expect(value?.['227']).toBeUndefined();
     });
 
+    it('审批挡三层生效：Work 覆写 → project bot 覆写 → 全局 → auto', () => {
+        const base = work({ id: 'w1', number: 1, title: 'Work', workItems: [item('u1', 'open', 1)] });
+        // project bot 覆盖全局
+        expect(
+            worksContextValue({
+                works: [base],
+                defaultApprovalMode: 'auto',
+                projectApprovalMode: 'human',
+            })?.['1']?.approvalMode,
+        ).toBe('human');
+        // Work 覆写压过 project bot
+        expect(
+            worksContextValue({
+                works: [{ ...base, approvalMode: 'auto' }],
+                defaultApprovalMode: 'auto',
+                projectApprovalMode: 'human',
+            })?.['1']?.approvalMode,
+        ).toBe('auto');
+        // 都没设时跟全局
+        expect(
+            worksContextValue({ works: [base], defaultApprovalMode: 'human', projectApprovalMode: null })?.['1']
+                ?.approvalMode,
+        ).toBe('human');
+    });
+
     it('全部 closed 的 open Work：不出 items、counts.closed 记数（仍挂在 map 里等归档 / 验收）', () => {
         const value = worksContextValue({
             works: [work({ id: 'w1', number: 1, title: '待归档', workItems: [item('u1', 'closed', 1)] })],

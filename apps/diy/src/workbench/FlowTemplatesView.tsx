@@ -1001,7 +1001,8 @@ export function FlowTemplatesView(): React.JSX.Element {
                                     </Button>
                                 </div>
                                 <p className="leading-relaxed text-muted-foreground">
-                                    自动挡：agent 自行决定阶段推进与验收；人参与：批验收由人点。
+                                    自动挡：条件满足时系统自动验收 + 归档（不用等人）；人接管：等人点验收。
+                                    项目级开关见「设置 → 审批」（生效顺序 Work → project bot → 全局）。
                                 </p>
                             </Card>
                         ) : creatingSpec ? (

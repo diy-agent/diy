@@ -39,6 +39,11 @@ export const SETTINGS_SECTIONS = {
     // 2026-12-25 用户裁：Loop 停用 —— 「Loop 模式」设置入口先注释掉（恢复时解回）
     // loop: { id: 'loop', label: 'Loop 模式', address: addressOf(SETTINGS_PAGE, 'loop') },
     /**
+     * 审批（2026-12-30 Work #276）：全局默认审批挡 + 每个 project bot 的开关（跟随全局 / 自动挡 / 人接管）。
+     * 全局值仍落 `<home>/flow/settings.json` 的 approvalMode（沿用既有总配置，不另开一份真源）。
+     */
+    approval: { id: 'approval', label: '审批', address: addressOf(SETTINGS_PAGE, 'approval') },
+    /**
      * 工作流与规范（批 24 v3）：共享工作流定义 + 工作规范 + 项目分配 + 全局审批挡。
      * 落盘 `<home>/flow/`；改模板后已开批跟随最新。
      */

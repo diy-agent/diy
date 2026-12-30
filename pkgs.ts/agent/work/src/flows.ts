@@ -11,6 +11,7 @@ export {
     DEFAULT_SPEC_ID,
     defaultFlowCatalog,
     effectiveApprovalMode,
+    resolveApprovalMode,
     flowById,
     flowGateError,
     flowInSpec,

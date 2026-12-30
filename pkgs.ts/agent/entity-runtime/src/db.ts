@@ -11,7 +11,13 @@
 
 import { defaultBotTraitsOf } from './bot-defaults.js';
 import { DEFAULT_SLOW_DB_MS } from './db-tracing.js';
-import { eventScopeOf, type FlowCatalog, type FlowEventRecord, type FlowMove } from '@diy-agent/protocol';
+import {
+    eventScopeOf,
+    type ApprovalMode,
+    type FlowCatalog,
+    type FlowEventRecord,
+    type FlowMove,
+} from '@diy-agent/protocol';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 
 /** 日志句柄：业务包只碰 OTel 接口（装配层装了 provider 才落地：jsonl + 终端行 + OTLP） */
@@ -352,6 +358,11 @@ export interface BotRow {
     readonly domainType: string;
     /** global 没有领域 id */
     readonly domainId?: string;
+    /**
+     * 审批挡覆盖（2026-12-30 Work #276）：只对 project bot 有意义。
+     * 缺省 = 跟随全局默认（`<home>/flow/settings.json`，缺省 auto）。
+     */
+    readonly approvalMode?: ApprovalMode;
 }
 
 /**
@@ -555,6 +566,13 @@ export interface Store {
      * 只改这一行；调用方负责让它生效（重建房间 actor，session 才会用新模型）。
      */
     setBotModel(botId: string, modelKey: string | null | undefined, reasoningEffort?: string | null): void;
+    /**
+     * project bot 的审批挡覆盖（2026-12-30 Work #276）：没有行 / 没设 / 无效值 → null（跟随全局）。
+     * 只读 `type='project'` 且未软删的那一行。
+     */
+    projectApprovalModeOf(projectId: string): ApprovalMode | null;
+    /** 写 project bot 的审批挡覆盖：null = 清掉（跟随全局）；返回是否改到了行（没有 project bot 行 = false） */
+    setProjectApprovalMode(projectId: string, approvalMode: ApprovalMode | null): boolean;
     /**
      * 保证某个领域对象有自己的 bot：有就返回它，没有就按该类型模板建一个。
      *
@@ -1151,10 +1169,12 @@ function chatToProject(chat: Chat): ProjectInput {
     };
 }
 
-function projectToChat(project: ProjectRecord, botId: string): Chat {
+function projectToChat(project: ProjectRecord, botId: string, approvalMode?: ApprovalMode | null): Chat {
     const data: Record<string, unknown> = { name: project.name };
     if (project.dir !== null) data['dir'] = project.dir;
     if (project.workSpecId !== undefined && project.workSpecId !== null) data['workSpecId'] = project.workSpecId;
+    // project bot 审批挡覆盖（2026-12-30）：只有显式设了才投影（省略 = 跟随全局）
+    if (approvalMode === 'auto' || approvalMode === 'human') data['approvalMode'] = approvalMode;
     return { id: project.id, type: 'project', data, botId };
 }
 
@@ -1972,7 +1992,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         const where = opts?.includeDeleted === true ? '' : ' WHERE deleted_at IS NULL';
         const rows = db
             .prepare(
-                `SELECT id, type, domain_id, model_key, color, instructions, reasoning_effort
+                `SELECT id, type, domain_id, model_key, color, instructions, reasoning_effort, approval_mode
                  FROM agent_bots${where} ORDER BY type ASC, id ASC`,
             )
             .all() as Record<string, unknown>[];
@@ -1983,6 +2003,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             const color = text(row['color']);
             const instructions = text(row['instructions']);
             const reasoningEffort = text(row['reasoning_effort']);
+            const approvalMode = row['approval_mode'];
             const domainId = row['domain_id'];
             return {
                 id: String(row['id']),
@@ -1994,6 +2015,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 ...(color === undefined ? {} : { color }),
                 ...(instructions === undefined ? {} : { instructions }),
                 ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+                ...(approvalMode === 'auto' || approvalMode === 'human' ? { approvalMode } : {}),
             };
         });
     };
@@ -2951,6 +2973,20 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         listBots(): BotRow[] {
             return readBots();
         },
+        projectApprovalModeOf(projectId: string): ApprovalMode | null {
+            const row = db
+                .prepare(
+                    "SELECT approval_mode FROM agent_bots WHERE domain_id = ? AND type = 'project' AND deleted_at IS NULL ORDER BY rowid ASC LIMIT 1",
+                )
+                .get(projectId) as { approval_mode?: unknown } | undefined;
+            return row?.approval_mode === 'auto' || row?.approval_mode === 'human' ? row.approval_mode : null;
+        },
+        setProjectApprovalMode(projectId: string, approvalMode: ApprovalMode | null): boolean {
+            const result = db
+                .prepare("UPDATE agent_bots SET approval_mode = ? WHERE domain_id = ? AND type = 'project'")
+                .run(approvalMode === 'auto' || approvalMode === 'human' ? approvalMode : null, projectId);
+            return Number(result.changes) > 0;
+        },
         softDeleteBot(botId: string): boolean {
             const result = db
                 .prepare('UPDATE agent_bots SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
@@ -3692,13 +3728,34 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         listChats(): Chat[] {
             const chatBots = readChatBotIds();
+            // project bot 审批挡覆盖（一次查全，避免每项目一次点查）
+            const approvalByProject = new Map<string, ApprovalMode>();
+            {
+                const rows = db
+                    .prepare(
+                        "SELECT domain_id, approval_mode FROM agent_bots WHERE type = 'project' AND deleted_at IS NULL AND approval_mode IS NOT NULL",
+                    )
+                    .all() as Array<{ domain_id?: unknown; approval_mode?: unknown }>;
+                for (const row of rows) {
+                    if (
+                        typeof row.domain_id === 'string' &&
+                        (row.approval_mode === 'auto' || row.approval_mode === 'human')
+                    ) {
+                        approvalByProject.set(row.domain_id, row.approval_mode);
+                    }
+                }
+            }
             const out: Array<{ createdAt: number; chat: Chat }> = [];
             const known = new Set<string>();
             for (const project of workStore.listProjects()) {
                 known.add(project.id);
                 out.push({
                     createdAt: project.createdAt,
-                    chat: projectToChat(project, chatBots[project.id] ?? project.id),
+                    chat: projectToChat(
+                        project,
+                        chatBots[project.id] ?? project.id,
+                        approvalByProject.get(project.id) ?? null,
+                    ),
                 });
             }
             // 批 11 / u43：**不再派生 task 房**。Work（work_works）没有自己的 bot / 聊天房，

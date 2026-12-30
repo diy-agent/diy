@@ -10,7 +10,7 @@
  *   · 验收 / 打回是 WorkItem 级动作（人操作）；flow 游标在 Work 级（`work_works.flow_current`）。
  */
 import { toYaml } from '@diy-agent/context';
-import { effectiveApprovalMode, type ApprovalMode, type FlowCatalog, type FlowEventRecord, type Item } from '@diy-agent/protocol';
+import { resolveApprovalMode, type ApprovalMode, type FlowCatalog, type FlowEventRecord, type Item } from '@diy-agent/protocol';
 import { flowView } from './flows.js';
 
 // ── 消费方自己的最小形状（2026-12-14 #73 搬包时窄化）─────────────────
@@ -252,15 +252,20 @@ export interface WorksContextSource {
     readonly works: readonly WorkContextFacts[];
     /** 工作规范 + 工作流目录；不给 = 没有 flow 视图 */
     readonly catalog?: FlowCatalog;
-    /** 全局审批挡默认（Work 没覆写时用它算生效挡） */
+    /** 全局审批挡默认（`<home>/flow/settings.json`） */
     readonly defaultApprovalMode?: ApprovalMode;
+    /** project bot 的审批挡覆盖（2026-12-30 Work #276）：未设 / null = 跟随全局 */
+    readonly projectApprovalMode?: ApprovalMode | null;
 }
 
 export interface WorksContextEntry {
     /** Work id（调用 Work 级工具时要显式传的 workId） */
     id: string;
     title: string;
-    /** 生效的审批挡（auto 自动挡 / human 人参与） */
+    /**
+     * 生效的审批挡（Work 覆写 → project bot → 全局 → auto）：
+     * auto = 系统自动验收归档（不用等人）；human = 人接管（等人验收 / 打回）。
+     */
     approvalMode?: ApprovalMode;
     flow?: WorksFlowValue;
     /** 未 closed 的 WorkItem 行（open / done）；全部 closed 或为空时不出这个键 */
@@ -306,8 +311,10 @@ export function worksContextValue(src: WorksContextSource): WorksContextValue | 
         const activeRows = rows.filter((row) => row.status !== 'closed');
         const lines = workItemLines(activeRows);
         const tooBig = lines.length > WORKITEMS_FULL_MAX_LINES || lines.join('\n').length > WORKITEMS_FULL_MAX_BYTES;
-        const approvalMode = effectiveApprovalMode(work.approvalMode ?? null, {
-            approvalMode: src.defaultApprovalMode ?? 'auto',
+        const approvalMode = resolveApprovalMode({
+            work: work.approvalMode ?? null,
+            projectBot: src.projectApprovalMode ?? null,
+            global: src.defaultApprovalMode ?? null,
         });
         const entry: WorksContextEntry = {
             id: work.id,

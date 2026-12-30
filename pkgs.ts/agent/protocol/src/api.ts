@@ -172,7 +172,7 @@ export const worksApi = RpcSchema.group({
                     .nullable()
                     .optional()
                     .describe(
-                        '审批挡覆写（批 24 v3）：auto 自动挡（agent 自行决定）| human 人参与 | null = 跟随全局默认',
+                        '审批挡覆写：auto 自动挡（系统自动验收归档）| human 人接管（等人验收）| null = 跟随 project bot / 全局默认',
                     ),
                 data: Data.optional().describe('其余要写的键（与现有合并；pin 等走这里）'),
             },
@@ -227,6 +227,13 @@ export const projectsApi = RpcSchema.group({
                     .string()
                     .optional()
                     .describe('换工作规范（批 24 v3；其下任务里有 flow 不属于新规范 → 拒绝并列出受影响任务）'),
+                approvalMode: z
+                    .enum(['auto', 'human'])
+                    .nullable()
+                    .optional()
+                    .describe(
+                        'project bot 审批挡（2026-12-30）：auto 自动挡（项目内 Work 默认由系统自动验收归档）| human 人接管 | null = 跟随全局默认',
+                    ),
                 data: Data.optional().describe('其余要写的键（与现有合并）'),
             },
             output: Any,
@@ -1394,8 +1401,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'flows.unarchiveFlow': '取消归档一条工作流，回整张配置',
     'flows.resetFlow': '内置示范工作流恢复默认，回整张配置',
     'flows.source': '读取 <home>/flow/ 实际落盘文件原文（配置页源码视图）',
-    'flows.settings': '读全局审批挡（approvalMode）',
-    'flows.saveSettings': '写全局审批挡（auto 自动挡 / human 人参与）',
+    'flows.settings': '读全局审批挡（approvalMode；默认 auto）',
+    'flows.saveSettings': '写全局审批挡（auto 自动挡 / human 人接管；生效顺序 Work → project bot → 全局 → auto）',
     'flows.advance': '推进 Work 当前 flow 阶段（actor 必填）：current → 下一阶段（末阶段 → 走完 null）；记一条执行事件',
     'flows.skip': '跳过 Work 当前 flow 阶段（actor 必填）：这步不做 → 下一阶段；记一条 skip 执行事件',
     'flows.assess': '评估 Work 待评估 flow（actor 必填）：__assess__ → 选一个阶段；记一条 assess 执行事件',
