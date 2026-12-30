@@ -641,6 +641,7 @@
         "@opentelemetry/sdk-logs": "^3.1.1",
         "@opentelemetry/sdk-trace": "^3.1.1",
         "ai": "^7.0.173",
+        "js-yaml": "^5.5.0",
         "ws": "^8.21.0",
         "zod": "^4.4.3",
       },

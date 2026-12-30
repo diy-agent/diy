@@ -13,7 +13,7 @@ import type { AgentSkillProvider } from './types';
 export interface SkillProviderOptions {
     /** 起点目录（项目 `.agents/skills` 从它向上找） */
     cwd: string;
-    /** 额外技能目录（custom 层，rank 250） */
+    /** 额外技能目录（custom 层，rank 300） */
     customDirs?: readonly string[];
     /** 全局技能根（缺省 ~/.agents） */
     globalRoot?: string;

@@ -324,7 +324,6 @@ export interface WorkItemDetailView {
     notes: JournalLineView[];
 }
 
-
 /** journal 的一条（`workitem` 是它所属的WorkItem） */
 export interface JournalLineView {
     seq: number;
@@ -436,7 +435,7 @@ export type ChatRow = Chat & {
 /** 系统维护任务一行（配置页「维护任务」；形状直接取 protocol 的 schema 推断） */
 export type MaintenanceTaskRow = z.infer<typeof MaintenanceTaskRowSchema>;
 
-/** `skills.list` 的一行（三源之一里的一条技能） */
+/** `skills.list` 的一行（某个来源层里的一条技能） */
 export interface SkillListRow {
     readonly name: string;
     readonly desc: string;
@@ -540,11 +539,8 @@ export class RpcChatClient implements ChatClient {
     readonly works = {
         /** Work 列表（works.list）：Work 不在 chat.list 里了，侧栏 Work 行 / 工作视图用它（带 lastActivityAt） */
         list: (input: { projectId?: string } = {}): Promise<{ works: WorkRow[] }> => this.call('works.list', input),
-        create: (input: {
-            projectId: string;
-            title: string;
-            dir?: string;
-        }): Promise<WorkRow> => this.call('works.create', input),
+        create: (input: { projectId: string; title: string; dir?: string }): Promise<WorkRow> =>
+            this.call('works.create', input),
         update: (input: {
             id: string;
             title?: string;
@@ -645,14 +641,10 @@ export class RpcChatClient implements ChatClient {
     /** 项目文档挂载（项目页「文档挂载」）：真源 = `<项目目录>/.diy/mounts.yaml` */
     readonly docs = {
         list: (projectId: string): Promise<{ mounts: DocMountInfo[] }> => this.call('docs.list', { projectId }),
-        add: (
-            projectId: string,
-            path: string,
-        ): Promise<{ added: boolean; mounts: DocMountInfo[] }> => this.call('docs.add', { projectId, path }),
-        remove: (
-            projectId: string,
-            path: string,
-        ): Promise<{ removed: boolean; mounts: DocMountInfo[] }> => this.call('docs.remove', { projectId, path }),
+        add: (projectId: string, path: string): Promise<{ added: boolean; mounts: DocMountInfo[] }> =>
+            this.call('docs.add', { projectId, path }),
+        remove: (projectId: string, path: string): Promise<{ removed: boolean; mounts: DocMountInfo[] }> =>
+            this.call('docs.remove', { projectId, path }),
     };
 
     readonly models = {
@@ -689,8 +681,12 @@ export class RpcChatClient implements ChatClient {
             this.call('models.saveDefaultModel', { modelKey }),
         saveVisionModel: (modelKey: string | null): Promise<ModelConfigSnapshot> =>
             this.call('models.saveVisionModel', { modelKey }),
-        saveSource: (input: { id: string; url?: string; file?: string; enabled?: boolean }): Promise<ModelConfigSnapshot> =>
-            this.call('models.saveSource', input),
+        saveSource: (input: {
+            id: string;
+            url?: string;
+            file?: string;
+            enabled?: boolean;
+        }): Promise<ModelConfigSnapshot> => this.call('models.saveSource', input),
         removeSource: (id: string): Promise<ModelConfigSnapshot> => this.call('models.removeSource', { id }),
         sourceProvider: (input: { sourceId: string; providerId: string }): Promise<{ provider: unknown }> =>
             this.call('models.sourceProvider', input),
@@ -746,22 +742,26 @@ export class RpcChatClient implements ChatClient {
      * 只读；面板「压缩记录」与审计用。
      */
     readonly compactions = {
-        list: (input: {
-            chatId?: string;
-            botId?: string;
-            contextId?: string;
-            limit?: number;
-        } = {}): Promise<{ compactions: ContextCompactionPayload[] }> => this.call('compactions.list', input),
+        list: (
+            input: {
+                chatId?: string;
+                botId?: string;
+                contextId?: string;
+                limit?: number;
+            } = {},
+        ): Promise<{ compactions: ContextCompactionPayload[] }> => this.call('compactions.list', input),
         /** 只读诊断（不自动改配置） */
         diagnose: (input: { chatId?: string; botId?: string; limit?: number } = {}): Promise<unknown> =>
             this.call('compactions.diagnose', input),
         /** 压缩后召回指标（只读） */
-        recall: (input: {
-            chatId?: string;
-            botId?: string;
-            limit?: number;
-            withinTurns?: number;
-        } = {}): Promise<unknown> => this.call('compactions.recall', input),
+        recall: (
+            input: {
+                chatId?: string;
+                botId?: string;
+                limit?: number;
+                withinTurns?: number;
+            } = {},
+        ): Promise<unknown> => this.call('compactions.recall', input),
     };
 
     /**
@@ -792,13 +792,17 @@ export class RpcChatClient implements ChatClient {
             /** 清单对应的启动时刻（前端指纹的一部分：同一份清单只提示一次） */
             bootAt?: number;
             chats: Array<{ id: string; title: string; messages: number }>;
-            runs: Array<{ id: string; title: string; chatId: string | null; currentStage: string | null; updatedAt: number }>;
+            runs: Array<{
+                id: string;
+                title: string;
+                chatId: string | null;
+                currentStage: string | null;
+                updatedAt: number;
+            }>;
         }> => this.call('recovery.list', {}),
         /** 恢复选中的那几条（房间 = 续跑未投递消息；runs = 把工作流接着推） */
-        run: (input: {
-            chats?: string[];
-            runs?: string[];
-        }): Promise<{ chats: string[]; runs: string[] }> => this.call('recovery.run', input),
+        run: (input: { chats?: string[]; runs?: string[] }): Promise<{ chats: string[]; runs: string[] }> =>
+            this.call('recovery.run', input),
     };
 
     /**
@@ -806,14 +810,16 @@ export class RpcChatClient implements ChatClient {
      * 一条 lease 带 sessionId —— 打开它的 `chat.history(sessionId)` 就是子 bot 的会话。
      */
     readonly workerLeases = {
-        list: (input: {
-            workId?: string;
-            workIds?: string[];
-            workitemId?: string;
-            status?: string;
-            /** false = 只要租约行，不算 activity 投影（省掉全局聚合与逐 Work 查结局） */
-            activity?: boolean;
-        } = {}): Promise<{ leases: Array<Record<string, unknown>> }> =>
+        list: (
+            input: {
+                workId?: string;
+                workIds?: string[];
+                workitemId?: string;
+                status?: string;
+                /** false = 只要租约行，不算 activity 投影（省掉全局聚合与逐 Work 查结局） */
+                activity?: boolean;
+            } = {},
+        ): Promise<{ leases: Array<Record<string, unknown>> }> =>
             this.call('workerLeases.list', input) as Promise<{ leases: Array<Record<string, unknown>> }>,
     };
 
@@ -842,11 +848,7 @@ export class RpcChatClient implements ChatClient {
          *
          * 只动 `workitem` 一格 —— 改口径不该顺手把 todo 勾和状态也改了。
          */
-        setWorkItem: (
-            id: string,
-            workItemId: string,
-            workitem: string,
-        ): Promise<{ ok: boolean; workitem: string }> =>
+        setWorkItem: (id: string, workItemId: string, workitem: string): Promise<{ ok: boolean; workitem: string }> =>
             this.call('workItems.setWorkItem', { id, workItemId, workitem }),
         /** 人设 / 清一条WorkItem的优先级（`null` = 清除 / 未设）；Work 级优先级 = WorkItems 最大优先级投影 */
         setPriority: (
@@ -867,14 +869,16 @@ export class RpcChatClient implements ChatClient {
             this.call('workItems.remove', { id, workItemId }),
     };
 
-
     /**
      * 工作流 + 工作规范（全局配置 `<home>/flow/`，批 24 v3）：每个写方法都回整张配置。
      */
     readonly flows = {
         list: (): Promise<FlowCatalog> => this.call('flows.list', {}),
-        saveSpec: (input: { id?: string; name: string; flows: string[] }): Promise<FlowCatalog & { spec: WorkSpecDef }> =>
-            this.call('flows.saveSpec', input),
+        saveSpec: (input: {
+            id?: string;
+            name: string;
+            flows: string[];
+        }): Promise<FlowCatalog & { spec: WorkSpecDef }> => this.call('flows.saveSpec', input),
         removeSpec: (id: string): Promise<FlowCatalog> => this.call('flows.removeSpec', { id }),
         resetSpec: (id: string): Promise<FlowCatalog> => this.call('flows.resetSpec', { id }),
         saveFlow: (input: {
@@ -899,11 +903,7 @@ export class RpcChatClient implements ChatClient {
         assess: (id: string, to: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
             this.call('flows.assess', { id, to, actor: HUMAN_ACTOR }),
         /** 打回到更早的阶段（只能往回） */
-        reject: (
-            id: string,
-            to: string,
-            reason?: string,
-        ): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
+        reject: (id: string, to: string, reason?: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
             this.call('flows.reject', {
                 id,
                 to,

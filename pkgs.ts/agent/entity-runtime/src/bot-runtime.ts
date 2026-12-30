@@ -119,12 +119,7 @@ import {
     type RemindMode,
     type RemindState,
 } from './workItems-remind';
-import type {
-    AdoptImage,
-    ChatToolsOptions,
-    CompressHost,
-    RunCodeHost,
-} from './tool-host';
+import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
 import { type WorkContextFacts, type WorkItemFacts, type WorksContextSource } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
@@ -287,6 +282,11 @@ export interface BotRuntimeDeps {
      */
     skillsRoot?: string;
     /**
+     * custom 技能目录（rank 300）：app 自己的技能目录 / diy.yaml 的 `skills.customDirs`。
+     * 与 `skillsRoot` 一样：**context 的 skills 节、`skill` 工具、技能挂载层、宿主 skills.list 读同一份**。
+     */
+    customDirs?: readonly string[];
+    /**
      * 应用数据根（diy = 实例 home）：`<home>/AGENTS.md` 进规则链首。
      * 不传 = 没有应用级规范（测试 / 无 app 宿主）。
      */
@@ -394,7 +394,7 @@ export const JOB_HINT_BODY =
 export const A2UI_HINT_BODY =
     '\n**拿结果说话时优先用 UI**：结构化/可交互的东西（行情卡、对比、表单、按钮）优先用围栏呈现（`a2ui` / `a2ui-express` / `mermaid`），' +
     '**别只写文字列表或甩外部 HTML 链接**；流程图/结构图/时序图/脑图用 `mermaid` 围栏（普通 Markdown，自动渲染 SVG）。' +
-    '组件用法技能：`a2ui`（需要时可用 skill 工具读全文）。' +
+    '组件用法技能：`diy-agent-a2ui`（需要时可用 skill 工具读全文）。' +
     '\n要直接给用户看界面（而不只是文字）时，在回复正文里写一个 `a2ui` 围栏代码块：' +
     '内容是 **A2UI 1.0** 消息数组（JSON：`createSurface` → `updateComponents` → `updateDataModel`），' +
     '前端会把它画成真组件（不写 HTML/CSS/JS，只发组件名+属性+`{"@path":"/x"}` 数据绑定）。' +
@@ -451,8 +451,7 @@ export function chatToolsHint(input: {
             '当前没有可用视觉模型：不要声称看过图片；用户发来附件时，如实说明无法读取，' +
             '让对方用文字描述或配置 visionModel。';
     }
-    out['a2ui'] =
-        (input.a2uiMode ?? a2uiModeFromEnv()) === 'off' ? A2UI_HINT_BODY.trim() : A2UI_COMPOSER_HINT.trim();
+    out['a2ui'] = (input.a2uiMode ?? a2uiModeFromEnv()) === 'off' ? A2UI_HINT_BODY.trim() : A2UI_COMPOSER_HINT.trim();
     return out;
 }
 
@@ -641,6 +640,7 @@ export class BotRuntime {
             registerSkillNamespace(this.mounts, {
                 cwd: deps.cwd,
                 skillsRoot: deps.skillsRoot ?? join(homedir(), '.agents'),
+                ...(deps.customDirs === undefined ? {} : { customDirs: deps.customDirs }),
             });
         }
         this.human = deps.human ?? { id: 'human:我', name: '我', color: '#9ca3af', role: 'human' };
@@ -1175,7 +1175,9 @@ export class BotRuntime {
                     // 盖章：这一轮是这个成员被**这条消息**叫醒的（workitem_upsert 靠它记来源）
                     this.turnSources.set(bot.id, saved.id);
                     try {
-                        await (await this.sessionOf(bot)).post({
+                        await (
+                            await this.sessionOf(bot)
+                        ).post({
                             messageId: saved.id,
                             text,
                             /*
@@ -1474,7 +1476,9 @@ export class BotRuntime {
     ): Promise<void> {
         try {
             this.turnSources.set(bot.id, delivery.messageId);
-            await (await this.sessionOf(bot)).post({
+            await (
+                await this.sessionOf(bot)
+            ).post({
                 messageId: delivery.messageId,
                 text,
                 // 发言人 / 来源 / 事件类型全部从公共条目上取（投递行只存正文）：
@@ -1656,12 +1660,12 @@ export class BotRuntime {
         // isolated 下 IPC 请求按发出顺序排。
         void Promise.resolve(
             this.deps.store.putAsk({
-            askId: request.askId,
-            entityId: this.id,
-            at: request.at,
-            request,
-            state: result.answer === undefined ? (result.expired === true ? 'expired' : 'cancelled') : 'answered',
-            ...(result.answer === undefined ? {} : { answer: result.answer }),
+                askId: request.askId,
+                entityId: this.id,
+                at: request.at,
+                request,
+                state: result.answer === undefined ? (result.expired === true ? 'expired' : 'cancelled') : 'answered',
+                ...(result.answer === undefined ? {} : { answer: result.answer }),
                 ...(result.reason === undefined ? {} : { reason: result.reason }),
                 settledAt: Date.now(),
             }),
@@ -2019,7 +2023,9 @@ export class BotRuntime {
                     DEFAULT_BUDGET.keepTurns;
                 let event: Awaited<ReturnType<TurnEngine['forceCompact']>>;
                 try {
-                    event = await (await this.sessionOf(bot)).forceCompact({
+                    event = await (
+                        await this.sessionOf(bot)
+                    ).forceCompact({
                         keepTurns: keep,
                         // 不传 summary = 「摘要」开关关着：只折叠，不生成摘要（不调 LLM）
                         ...(summary === undefined ? { noSummary: true } : { providedSummary: summary }),
@@ -2237,7 +2243,9 @@ export class BotRuntime {
                 : build({
                       cwd,
                       // 技能按名字取全文（#24 第二步）：与 context 的 skills 节共用同一份 catalog（带缓存）
-                      skills: skillLookupOf(skillCatalogOf(cwd, this.deps.skillsRoot ?? join(homedir(), '.agents'))),
+                      skills: skillLookupOf(
+                          skillCatalogOf(cwd, this.deps.skillsRoot ?? join(homedir(), '.agents'), this.deps.customDirs),
+                      ),
                       // 可挂载上下文资源（u17）：mount / unmount / mount_list 直接操作挂载层
                       mounts: this.mounts,
                       ...(this.deps.shell === undefined ? {} : { shell: this.deps.shell }),
@@ -2747,7 +2755,9 @@ export class BotRuntime {
                 );
                 // 委派子任务默认无账本 —— 账本空着时不再催它自建 WorkItem 账本
                 const hint =
-                    this.isDelegatedChild() && remindState.empty ? undefined : envelopeHint(this.remindMode, remindState);
+                    this.isDelegatedChild() && remindState.empty
+                        ? undefined
+                        : envelopeHint(this.remindMode, remindState);
                 return {
                     id: work.id,
                     number: work.number,
@@ -2772,11 +2782,7 @@ export class BotRuntime {
     }
 
     private worksContextSource(): WorksContextSource | undefined {
-        if (
-            this.deps.spec.type !== 'project' &&
-            this.deps.spec.type !== 'task' &&
-            this.deps.spec.type !== 'worker'
-        ) {
+        if (this.deps.spec.type !== 'project' && this.deps.spec.type !== 'task' && this.deps.spec.type !== 'worker') {
             return undefined;
         }
         // worker 房没有租约（没领到 Work）→ 不投这节（不造一份空的冒充）
@@ -2842,6 +2848,7 @@ export class BotRuntime {
             ...(this.deps.code === undefined ? {} : { apiHelp: () => this.deps.code?.(bot.id)?.apiHelp }),
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
+            ...(this.deps.customDirs === undefined ? {} : { customDirs: this.deps.customDirs }),
             mounts: this.mounts,
             journal: () => this.journalContextCache,
             ...(this.deps.spec.type === 'task' || this.deps.spec.type === 'project' || this.deps.spec.type === 'worker'
@@ -2935,8 +2942,7 @@ export class BotRuntime {
                 botId,
                 this.engineOf(botId)?.toolsFingerprint() ?? toolsFingerprintOf(canonicalToolsOf(this.toolsFor(botId))),
             );
-            const digest =
-                this.engineOf(botId)?.toolsDigest() ?? toolsDigestOf(canonicalToolsOf(this.toolsFor(botId)));
+            const digest = this.engineOf(botId)?.toolsDigest() ?? toolsDigestOf(canonicalToolsOf(this.toolsFor(botId)));
             if (digest !== undefined) this.knownToolsDigest.set(botId, digest);
         }
         const toolsHash = this.knownToolsHash.get(botId);
@@ -3232,7 +3238,10 @@ export class BotRuntime {
                               return;
                           }
                           // 没预定原因（如预检未过的 0 轮换段）就把传进来的那句话写成 detail
-                          await this.resetContextSegment(bot.id, pending ?? { kind: 'uncontrolled-change', detail: reason });
+                          await this.resetContextSegment(
+                              bot.id,
+                              pending ?? { kind: 'uncontrolled-change', detail: reason },
+                          );
                       },
                   }),
             ...(this.readAttachment === undefined ? {} : { readAttachment: this.readAttachment }),
@@ -3408,10 +3417,7 @@ export class BotRuntime {
     }
 
     /** `turn.end` 的落库 + 结论文切换（异步夹在事件回调里；顺序：结算 -> 销标记 -> 发结论） */
-    private async finishTurnEvent(
-        bot: Bot,
-        event: Extract<SessionEvent, { type: 'turn.end' }>,
-    ): Promise<void> {
+    private async finishTurnEvent(bot: Bot, event: Extract<SessionEvent, { type: 'turn.end' }>): Promise<void> {
         {
             // 「这一轮是怎么停的」广播给客户端（消息页脚 / 结算行用它）。放在落库/发结论之前：
             // 页脚比快照早到一点没影响，但顺序上它属于这一轮自己的事实。
@@ -3419,57 +3425,54 @@ export class BotRuntime {
             // 起止时刻与用量一起带：结算行要写「耗时 + 结束于 + tokens」，而这三个数
             // 只有运行侧知道（前端自己估会与消息头的开始时刻对不上）。
             const { result } = event;
-                const turnCalls = result.endReason.toolCalls;
-                this.deps.emit({
-                    kind: 'turn.end',
-                    botId: bot.id,
-                    turnId: result.turnId,
-                    reason: result.endReason,
-                    ...(result.startedAt === undefined ? {} : { startedAt: result.startedAt }),
-                    ...(result.endedAt === undefined ? {} : { endedAt: result.endedAt }),
-                    ...(result.usage === undefined ? {} : { usage: result.usage }),
-                    ...(result.cost === undefined ? {} : { cost: result.cost }),
-                    ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
-                    ...(turnCalls === undefined ? {} : { toolCalls: turnCalls }),
-                    ...(result.retries === undefined ? {} : { retries: result.retries }),
-                });
-                // 结算事实**落盘**：`turn.end` 只是广播，刷新后就没了 —— 不存这一行的话
-                // 历史轮次底下那条结算行（耗时 / tokens / 步数 / 工具次数）永远画不出来。
-                // `endedAt` 理论上一定有（session 在 finally 里补）；真没有就用现在 + 让
-                // `startedAt` 缺省 —— 宁可少一个数，不要拿假时刻冒充。
-                await this.deps.store.saveSettlement(this.id, {
-                    botId: bot.id,
-                    turnId: result.turnId,
-                    turn: result.turn,
-                    ...(result.startedAt === undefined ? {} : { startedAt: result.startedAt }),
-                    endedAt: result.endedAt ?? Date.now(),
-                    ...(result.usage === undefined ? {} : { usage: result.usage }),
-                    // 实际用的模型：**无条件下沉**（不跟在 usage / pricing 后面）——
-                    // 报错与被中断的轮次没有用量，而那些恰好是最该查「它用的什么模型」的
-                    // （2026-12-05 实测：98 次请求一个模型名都没落库，只能去 grep 日志）。
-                    ...(result.modelKey === undefined ? {} : { modelKey: result.modelKey }),
-                    ...(result.cost === undefined ? {} : { cost: result.cost }),
-                    ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
-                    ...(result.endReason.toolCalls === undefined ? {} : { toolCalls: result.endReason.toolCalls }),
-                    ...(result.retries === undefined ? {} : { retries: result.retries }),
-                    reason: result.endReason,
-                });
-                // 快照落了才算收尾：销掉「开了没收尾」的标记再发结论
-                await this.deps.store.closeTurn(this.id, bot.id);
-                // 这一轮带着「中断」事实却跑到收尾了 = 那条事实是重启时的误报（重启后按原 turn 号
-                // 续跑，见 reportOpenTurns），而续跑完成不产条目 —— 不撤掉它就是这一轮的最后一条
-                // 轮级事实，bot 会被永久显示成「中断」。真中断的轮根本走不到这里（进程已死）。
-                // 靠 items_interrupted 部分索引，没误报的轮就是一次空查。
-                await this.deps.store.deleteInterruptedFacts(this.id, event.result.turnId, bot.id);
-                await this.publishConclusion(bot, event.result);
-            }
+            const turnCalls = result.endReason.toolCalls;
+            this.deps.emit({
+                kind: 'turn.end',
+                botId: bot.id,
+                turnId: result.turnId,
+                reason: result.endReason,
+                ...(result.startedAt === undefined ? {} : { startedAt: result.startedAt }),
+                ...(result.endedAt === undefined ? {} : { endedAt: result.endedAt }),
+                ...(result.usage === undefined ? {} : { usage: result.usage }),
+                ...(result.cost === undefined ? {} : { cost: result.cost }),
+                ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
+                ...(turnCalls === undefined ? {} : { toolCalls: turnCalls }),
+                ...(result.retries === undefined ? {} : { retries: result.retries }),
+            });
+            // 结算事实**落盘**：`turn.end` 只是广播，刷新后就没了 —— 不存这一行的话
+            // 历史轮次底下那条结算行（耗时 / tokens / 步数 / 工具次数）永远画不出来。
+            // `endedAt` 理论上一定有（session 在 finally 里补）；真没有就用现在 + 让
+            // `startedAt` 缺省 —— 宁可少一个数，不要拿假时刻冒充。
+            await this.deps.store.saveSettlement(this.id, {
+                botId: bot.id,
+                turnId: result.turnId,
+                turn: result.turn,
+                ...(result.startedAt === undefined ? {} : { startedAt: result.startedAt }),
+                endedAt: result.endedAt ?? Date.now(),
+                ...(result.usage === undefined ? {} : { usage: result.usage }),
+                // 实际用的模型：**无条件下沉**（不跟在 usage / pricing 后面）——
+                // 报错与被中断的轮次没有用量，而那些恰好是最该查「它用的什么模型」的
+                // （2026-12-05 实测：98 次请求一个模型名都没落库，只能去 grep 日志）。
+                ...(result.modelKey === undefined ? {} : { modelKey: result.modelKey }),
+                ...(result.cost === undefined ? {} : { cost: result.cost }),
+                ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
+                ...(result.endReason.toolCalls === undefined ? {} : { toolCalls: result.endReason.toolCalls }),
+                ...(result.retries === undefined ? {} : { retries: result.retries }),
+                reason: result.endReason,
+            });
+            // 快照落了才算收尾：销掉「开了没收尾」的标记再发结论
+            await this.deps.store.closeTurn(this.id, bot.id);
+            // 这一轮带着「中断」事实却跑到收尾了 = 那条事实是重启时的误报（重启后按原 turn 号
+            // 续跑，见 reportOpenTurns），而续跑完成不产条目 —— 不撤掉它就是这一轮的最后一条
+            // 轮级事实，bot 会被永久显示成「中断」。真中断的轮根本走不到这里（进程已死）。
+            // 靠 items_interrupted 部分索引，没误报的轮就是一次空查。
+            await this.deps.store.deleteInterruptedFacts(this.id, event.result.turnId, bot.id);
+            await this.publishConclusion(bot, event.result);
+        }
     }
 
     /** `compact` 事件：换段（重建 system + cursor）+ 自动压缩结论卡 */
-    private async handleCompactEvent(
-        bot: Bot,
-        event: Extract<SessionEvent, { type: 'compact' }>,
-    ): Promise<void> {
+    private async handleCompactEvent(bot: Bot, event: Extract<SessionEvent, { type: 'compact' }>): Promise<void> {
         // 压缩 = 换段：旧 system 快照与新折叠历史不再配套，重建当前全量 system + cursor
         await this.resetContextSegment(bot.id, {
             kind: 'compact',
