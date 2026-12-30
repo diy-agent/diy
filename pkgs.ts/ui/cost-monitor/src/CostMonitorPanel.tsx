@@ -65,6 +65,7 @@ import {
     type SegWithCompaction,
 } from './tables';
 import type { CostAnalysisData, CostScope, CostVersionStat } from './types';
+import { VERSION_ALL, VERSION_CURRENT, VersionFilter } from './version-filter';
 
 export interface CostMonitorPanelProps {
     /** 当前房间 id（本会话档位用它过滤） */
@@ -116,7 +117,8 @@ export function CostMonitorPanel({
     const [tick, setTick] = React.useState(0);
     const [provider, setProvider] = React.useState('');
     const [model, setModel] = React.useState('');
-    const [version, setVersion] = React.useState('');
+    /** 版本筛选：默认当前版本（VERSION_CURRENT）；VERSION_ALL = 全部（重，二次确认）；其它 = 具体版本 key */
+    const [version, setVersion] = React.useState<string>(VERSION_CURRENT);
     const [range, setRange] = React.useState<readonly [number, number] | null>(null);
     const [region, setRegion] = React.useState<ScatterRegion | null>(null);
     const [cat, setCat] = React.useState<CatFilter | null>(null);
@@ -175,7 +177,7 @@ export function CostMonitorPanel({
     React.useEffect(() => {
         setProvider('');
         setModel('');
-        setVersion('');
+        setVersion(VERSION_CURRENT);
         setRange(null);
         setRegion(null);
         setCat(null);
@@ -219,18 +221,23 @@ export function CostMonitorPanel({
     React.useEffect(() => {
         if (model !== '' && !models.includes(model)) setModel('');
     }, [models, model]);
+    const hasCurrentVersion = currentVersion !== undefined && currentVersion !== '';
+    /** 实际生效的版本 key（'' = 全部）：默认跟随当前版本 */
+    const effectiveVersion =
+        version === VERSION_CURRENT ? (hasCurrentVersion ? currentVersion : '') : version === VERSION_ALL ? '' : version;
     const versionKeys = React.useMemo(() => new Set(rows.map((r) => versionKeyOf(r.appVersion))), [rows]);
     React.useEffect(() => {
-        if (version !== '' && !versionKeys.has(version)) setVersion('');
+        if (version === VERSION_CURRENT || version === VERSION_ALL) return;
+        if (!versionKeys.has(version)) setVersion(VERSION_CURRENT);
     }, [versionKeys, version]);
 
     const base = React.useMemo(
-        () => filterRows(rows, { provider, model, version, range: null }),
-        [rows, provider, model, version],
+        () => filterRows(rows, { provider, model, version: effectiveVersion, range: null }),
+        [rows, provider, model, effectiveVersion],
     );
     const inRange = React.useMemo(
-        () => filterRows(rows, { provider, model, version, range }),
-        [rows, provider, model, version, range],
+        () => filterRows(rows, { provider, model, version: effectiveVersion, range }),
+        [rows, provider, model, effectiveVersion, range],
     );
     const kpis = React.useMemo(
         () => kpisOf(inRange, currentVersion === undefined ? {} : { currentVersion }),
@@ -251,6 +258,21 @@ export function CostMonitorPanel({
         [rows, currentVersion],
     );
 
+    // 版本表（版本筛选器的下拉表格 + 表格视图的版本维度共用）：当前供应商/模型/时间窗下的全部版本
+    const versionStats = React.useMemo((): readonly CostVersionStat[] => {
+        if (
+            provider === '' &&
+            model === '' &&
+            range === null &&
+            data?.byVersion !== undefined &&
+            data.byVersion.length > 0
+        ) {
+            return data.byVersion;
+        }
+        const versionRows = filterRows(rows, { provider, model, range });
+        return aggregateByVersion(versionRows, currentVersion === undefined ? {} : { currentVersion });
+    }, [rows, provider, model, range, data, currentVersion]);
+
     /**
      * 表格视图的聚合（版本维度 / 压缩记录 / 冷却时间 / 逐请求明细）。
      * **只在表格视图里算** —— 图视图不需要这几张长表，没必要在每次高亮/选中时重算几百行。
@@ -262,24 +284,14 @@ export function CostMonitorPanel({
         tableRows: readonly CostRow[];
     } | null => {
         if (view !== 'table') return null;
-        // 版本维度：看当前供应商/模型/时间窗下的全部版本（不受版本过滤本身影响，行还都在）
-        const versionRows = filterRows(rows, { provider, model, range });
-        const versions =
-            provider === '' &&
-            model === '' &&
-            range === null &&
-            data?.byVersion !== undefined &&
-            data.byVersion.length > 0
-                ? data.byVersion
-                : aggregateByVersion(versionRows, currentVersion === undefined ? {} : { currentVersion });
         // 压缩记录：按段（段尾有压缩的段），全局按压缩时刻最近在前（scope=all 多房间也按时间排）
         const compactionSegments = (data?.byContext ?? [])
             .filter((seg): seg is SegWithCompaction => seg.compaction !== null)
             .sort((a, b) => b.compaction.at - a.compaction.at);
         const gapStats = aggregateByGap(inRange).filter((s) => s.n > 0);
         const tableRows = selectRows(inRange, { cat, region });
-        return { versions, compactionSegments, gapStats, tableRows };
-    }, [view, rows, inRange, provider, model, range, data, currentVersion, cat, region]);
+        return { versions: versionStats, compactionSegments, gapStats, tableRows };
+    }, [view, versionStats, inRange, cat, region]);
 
     const sortedTableRows = React.useMemo(() => {
         if (tableData === null) return [];
@@ -447,15 +459,17 @@ export function CostMonitorPanel({
                             ))}
                         </SelectContent>
                     </Select>
-                    {version !== '' ? (
-                        <Chip
-                            text={`版本：${version === '__none' ? '未记录' : version}`}
-                            onClear={() => {
-                                setVersion('');
-                                setSelectedId(null);
-                            }}
-                        />
-                    ) : null}
+                    <VersionFilter
+                        value={version}
+                        {...(currentVersion === undefined ? {} : { currentVersion })}
+                        versions={versionStats}
+                        onSelect={(next) => {
+                            setVersion(next);
+                            setRange(null);
+                            clearSelection();
+                            setSelectedId(null);
+                        }}
+                    />
                     {range !== null ? (
                         <Chip
                             text={`时间窗：${rangeLabel(range)}`}
@@ -677,9 +691,9 @@ export function CostMonitorPanel({
                             <VersionTable
                                 versions={tableData?.versions ?? []}
                                 {...(currentVersion === undefined ? {} : { currentVersion })}
-                                activeVersion={version}
+                                activeVersion={effectiveVersion}
                                 onSelectVersion={(key) => {
-                                    setVersion(key);
+                                    setVersion(key === '' ? VERSION_CURRENT : key);
                                     setRange(null);
                                     clearSelection();
                                     setSelectedId(null);
@@ -742,17 +756,7 @@ export function CostMonitorPanel({
                             />
                         </section>
 
-                        {/* 请求数据行 */}
-                        <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
-                            <h3 className="mb-1 text-xs font-medium">请求数据行</h3>
-                            {selected === null ? (
-                                <p className="py-8 text-center text-xs text-muted-foreground">
-                                    点逐请求明细任意一行 → 这里显示请求的数据行
-                                </p>
-                            ) : (
-                                <RequestDetail row={selected} rows={rows} selectedId={selectedId} onSelect={setSelectedId} />
-                            )}
-                        </section>
+
                     </>
                 )}
             </div>
