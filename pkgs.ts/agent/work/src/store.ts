@@ -447,6 +447,11 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
 export interface WorkStoreDeps {
     transaction<T>(fn: () => T): T;
     writeLegacyIdentity(id: string, type: string, createdAt: number): void;
+    /**
+     * Work / 项目行真的变了（创建 / 内容变更 / flow 游标 / 流事件 / 评审态）—— 宿主拿它广播
+     * `ledger.changed`（到达对应房间与所属项目房，2026-12-30 补全广播面）。
+     */
+    onLedgerChange?: (workId: string) => void;
 }
 
 const WORK_STATUSES = ['open', 'closed'] as const;
@@ -562,6 +567,9 @@ export const WORK_STORE_TABLES: WorkStoreTables = {
 };
 
 export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkStoreTables) {
+    const notifyLedger = (workId: string): void => {
+        deps.onLedgerChange?.(workId);
+    };
     const dirColumn = tables.dirColumn ?? 'dir';
     const numberScope = tables.numberScope ?? 'work';
     /** 旧库迁移途中表还没 ALTER 出新列（批 24：flow_id / work_form_id 在迁移 144 才加）→ 写语句去掉那一列 */
@@ -740,14 +748,22 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
                     `VALUES (${columns.map(() => '?').join(',')}) ON CONFLICT(id) DO UPDATE SET ${updates.join(', ')}`,
             ).run(...values);
         });
+        // 内容真的变了（或新建）才通知：启动时的重复保存不广播（否则启动就刷一串事件）
+        if (changed) notifyLedger(work.id);
         return record;
     };
 
     const writeProject = (project: ProjectInput): ProjectRecord => {
-        const existing = db.prepare(`SELECT created_at FROM ${tables.projects} WHERE id = ?`).get(project.id) as
-            | { created_at: number }
-            | undefined;
+        const specExpr = hasColumn(tables.projects, 'work_spec_id') ? 'work_spec_id' : 'NULL';
+        const existing = db
+            .prepare(`SELECT created_at, name, ${dirColumn} AS dir, ${specExpr} AS spec FROM ${tables.projects} WHERE id = ?`)
+            .get(project.id) as { created_at: number; name?: string; dir?: string | null; spec?: string | null } | undefined;
         const createdAt = existing?.created_at ?? project.createdAt ?? Date.now();
+        const changed =
+            existing === undefined ||
+            existing.name !== project.name ||
+            (existing.dir ?? null) !== (project.dir ?? null) ||
+            (existing.spec ?? null) !== (project.workSpecId ?? null);
 
         deps.transaction(() => {
             // 老库的外键还指着 `entities`（093 才删它）—— 搬家期先补身份，新库里这句是空操作
@@ -764,6 +780,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
                 ).run(project.id, project.name, project.dir ?? null, createdAt);
             }
         });
+        if (changed) notifyLedger(project.id);
         return { ...project, createdAt, ...(project.workSpecId == null ? {} : { workSpecId: project.workSpecId }) };
     };
 
@@ -792,6 +809,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
     // 工作流阶段事件并入统一 `work_events`（kind 前缀 `flow.`；2026-12-30 Work #281）
     const appendFlowEvent = (event: FlowEventRecord): void => {
         appendFlowEventRow(db, event);
+        notifyLedger(event.workId);
     };
 
     const listFlowEvents = (workId: string): FlowEventRecord[] => listFlowEventRows(db, workId);

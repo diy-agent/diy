@@ -421,7 +421,29 @@ function ProjectsBlock({ context }: { context: NavContext }) {
     // 重连 `ready` 时即时重拉；5s 轮询降为兜底（传输层没有 watch 的宿主 / 丢事件时靠它）
     const [leases, setLeases] = React.useState<LeaseLite[]>([]);
     const [activity, setActivity] = React.useState<Record<string, WorkerActivity>>({});
+    /**
+     * 全局活动流（实例级）报的「正在跑的会话 id」集合：worker 会话开跑 / 停那一瞬间就更新
+     * 蜂窝的在跑态（不等 5s 轮询 / worker.changed）。null = 活动流还没来过帧（用 activity 列表的值）。
+     */
+    const [runningSessions, setRunningSessions] = React.useState<ReadonlySet<string> | null>(null);
     const aliveRef = React.useRef(true);
+    React.useEffect(() => {
+        const subscribe = (
+            diy as unknown as {
+                subscribeActivity?: (
+                    listener: (frame: { chats: Array<{ id: string; botIds: string[] }> }) => void,
+                ) => () => void;
+            }
+        ).subscribeActivity;
+        if (typeof subscribe !== 'function') return;
+        return subscribe.call(diy, (frame) => {
+            const next = new Set<string>();
+            for (const row of frame.chats) {
+                if (row.botIds.length > 0) next.add(row.id);
+            }
+            setRunningSessions(next);
+        });
+    }, []);
     // 蜂窝只画未归档 Work（`cellsOf` 滤掉 closed）——活动也只算这些：
     // 以前不带过滤拉全量，200 多个历史 Work 每个都要查一轮上一轮结局（#263）。
     const openWorkKey = React.useMemo(
@@ -486,6 +508,20 @@ function ProjectsBlock({ context }: { context: NavContext }) {
         };
     }, [projectIdsKey, load]);
 
+    // 在跑以全局活动流为准（真的有一轮在跑）：按租约的 sessionId 映射回 Work；
+    // 活动流尚未报到时用 worksWorker.list 的 activity（5s 轮询兼底）。
+    const liveActivity = React.useMemo(() => {
+        if (runningSessions === null) return activity;
+        const merged: Record<string, WorkerActivity> = { ...activity };
+        for (const lease of leases) {
+            const workId = lease.workId;
+            const sessionId = lease.sessionId;
+            if (workId === undefined || workId === '' || sessionId === undefined || sessionId === '') continue;
+            merged[workId] = { ...merged[workId], running: runningSessions.has(sessionId) };
+        }
+        return merged;
+    }, [activity, leases, runningSessions]);
+
     return (
         <>
             {open && allProjects.length === 0 && (
@@ -500,7 +536,7 @@ function ProjectsBlock({ context }: { context: NavContext }) {
                     project={project}
                     works={works}
                     leases={leases}
-                    activity={activity}
+                    activity={liveActivity}
                     bots={bots}
                     compact={!open}
                     onCreateWork={host.onCreateWork}

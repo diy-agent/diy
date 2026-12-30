@@ -217,3 +217,65 @@ describe('轮次时刻（消息头 + 结算行读它）', () => {
         expect(state.turns['t1\u0000b1']?.endedAt).toBeUndefined();
     });
 });
+
+describe('重放幂等 / 单调（快照与在途事件重放时不能回退）', () => {
+    it('投递终态不被迟到的在途状态回滚（delivered 不被旧的 working 盖回）', () => {
+        let state = applyEvent(emptyState(), {
+            kind: 'delivery',
+            delivery: { chatId: 'c1', messageId: 'm1', botId: 'b1', state: 'delivered', updatedAt: 20 },
+        });
+        state = applyEvent(state, {
+            kind: 'delivery',
+            delivery: { chatId: 'c1', messageId: 'm1', botId: 'b1', state: 'working', updatedAt: 10 },
+        });
+        expect(state.deliveries).toHaveLength(1);
+        expect(state.deliveries[0]?.state).toBe('delivered');
+    });
+
+    it('ask.answered 对已不在 pending 的 ask（幂等重放）不改状态对象', () => {
+        const state = applyEvent(emptyState(), {
+            kind: 'ask',
+            request: { askId: 'a1', at: 1, owner: 'b1', questions: [] } as never,
+        });
+        const answered = applyEvent(state, { kind: 'ask.answered', askId: 'a1', answer: { text: 'x' } } as never);
+        const replay = applyEvent(answered, { kind: 'ask.answered', askId: 'a1', answer: { text: 'x' } } as never);
+        expect(replay).toBe(answered);
+    });
+
+    it('旧流式文本不覆盖同 id 的更完整文本（chat / reasoning）', () => {
+        let state = emptyState();
+        state = applyEvent(state, {
+            kind: 'item',
+            item: item({ id: 'c1', status: 'streaming', data: { text: '最终完整回答' } } as never),
+        });
+        state = applyEvent(state, {
+            kind: 'item',
+            item: item({ id: 'c1', status: 'streaming', data: { text: '最终' } } as never),
+        });
+        const chat = state.items[0]!;
+        expect(chat.type === 'chat' ? chat.data.text : '').toBe('最终完整回答');
+
+        let reasoningState = applyEvent(emptyState(), {
+            kind: 'item',
+            item: {
+                ...item(),
+                id: 'r1',
+                type: 'reasoning',
+                status: 'streaming',
+                data: { text: '想了一千字', chars: 5 },
+            } as never,
+        });
+        reasoningState = applyEvent(reasoningState, {
+            kind: 'item',
+            item: {
+                ...item(),
+                id: 'r1',
+                type: 'reasoning',
+                status: 'streaming',
+                data: { text: '想', chars: 1 },
+            } as never,
+        });
+        const reasoning = reasoningState.items[0]!;
+        expect(reasoning.type === 'reasoning' ? reasoning.data.text : '').toBe('想了一千字');
+    });
+});

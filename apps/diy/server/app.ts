@@ -1097,6 +1097,25 @@ function scheduleLedgerChange(workId: string): void {
         const ids = [...ledgerChangedPending];
         ledgerChangedPending.clear();
         for (const id of ids) broadcast(id, { kind: 'ledger.changed' });
+        /*
+         * store 写钩子只报 workId（它不知道房间拓扑），而项目页左栏 / 导航蜂窝订阅的是**项目房**。
+         * 这里把 Work / 账本变化同步广播到所属项目房 —— 不补这一步，项目页要等 30s 轮询才更新
+         * （validator: 写入后 project room 收到 ledger.changed）。
+         */
+        void (async () => {
+            if ((store as AsyncStore | undefined) === undefined) return;
+            const projectIds = new Set<string>();
+            for (const id of ids) {
+                const work = await store.workOf(id).catch(() => undefined);
+                if (work !== undefined) projectIds.add(work.projectId);
+            }
+            for (const projectId of projectIds) {
+                if (ids.includes(projectId)) continue;
+                broadcast(projectId, { kind: 'ledger.changed' });
+            }
+        })().catch((error: unknown) => {
+            log.warn('广播 ledger.changed 到项目房失败', { ids }, error);
+        });
     }, 30);
     (ledgerChangedTimer as { unref?: () => void }).unref?.();
 }
@@ -4966,6 +4985,8 @@ export async function createDiyApp(opts: {
                             ? {}
                             : { data: { ...restData, ...workSpecPatch } }),
                     });
+                    // 项目行变了（名字 / 目录 / 工作规范 / 审批挡）→ 项目房广播，开着的窗口不用等轮询
+                    broadcast(input.id, { kind: 'ledger.changed' });
                     if (projectApprovalPatch === undefined) return updated;
                     await store.setProjectApprovalMode(input.id, projectApprovalPatch.approvalMode);
                     // 切到 auto（或清掉 human 覆盖）→ 立刻扫一次，已可验收的 Work 马上收

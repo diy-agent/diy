@@ -2367,7 +2367,14 @@ export function TraceLedger({
             };
         }
         const off = watch.call(client, chatId, (event) => {
-            if (!alive || event.kind !== 'trace') return;
+            if (!alive) return;
+            if (event.kind === 'ready') {
+                // 重连 / 流重开：补拉快照 + 请求账（断线期间结束的 span / 写库的请求账只能靠重拉）
+                void load();
+                void loadRequests();
+                return;
+            }
+            if (event.kind !== 'trace') return;
             const span = event.span as RecentSpan;
             setSpans((current) => mergeSpans([span], current));
             // 请求 span 结束 / 整轮收尾时，DB 的请求账可能刚写完：稍等一拍刷新（防与落库抢先后）

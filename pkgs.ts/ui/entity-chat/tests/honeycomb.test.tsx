@@ -27,12 +27,21 @@ const mocks = vi.hoisted(() => ({
     works: [] as Chat[],
     bots: {} as Record<string, { name?: string; color?: string }>,
     density: 'two-line' as HoneyDensity,
+    activity: {
+        listener: null as null | ((frame: { chats: Array<{ id: string; botIds: string[] }> }) => void),
+    },
 }));
 
 vi.mock('../src/store', () => ({
     diy: {
         watch: mocks.watch,
         worksWorker: { list: mocks.list },
+        subscribeActivity: (listener: (frame: { chats: Array<{ id: string; botIds: string[] }> }) => void) => {
+            mocks.activity.listener = listener;
+            return () => {
+                mocks.activity.listener = null;
+            };
+        },
     },
     actions: { refresh: mocks.refresh },
     useChats: () => mocks.chats,
@@ -308,6 +317,30 @@ describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
         act(() => root.unmount());
         expect(unsubs).toHaveLength(1);
         expect(unsubs[0]).toHaveBeenCalledTimes(1);
+    });
+
+    it('全局活动流报 worker 会话在跑 / 停：蜂窝即时变 running / 回去（不等 5s 轮询）', async () => {
+        mocks.list.mockResolvedValue({
+            workers: [LEASE_ACTIVE],
+            activity: { 'w-run': { running: false } },
+        });
+        await mount();
+        const cellState = (): string | undefined =>
+            container.querySelector<HTMLElement>('[data-honey-work="w-run"]')?.dataset['honeyCell'];
+        expect(cellState()).toBe('paused');
+        expect(mocks.list).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+            mocks.activity.listener?.({ chats: [{ id: 'sess-run', botIds: ['b1'] }] });
+        });
+        expect(cellState()).toBe('running');
+        expect(mocks.list).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+            mocks.activity.listener?.({ chats: [] });
+        });
+        expect(cellState()).toBe('paused');
+        expect(mocks.list).toHaveBeenCalledTimes(1);
     });
 
     it('paused 格画出来了（有租约历史）；有 worker 会话的格（run / paused）可点，unstarted 不可点', async () => {

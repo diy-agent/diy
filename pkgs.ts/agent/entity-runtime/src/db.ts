@@ -2002,7 +2002,12 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         transaction,
         writeLegacyIdentity,
     };
-    const workStore = createWorkStore(db, workStoreDeps, WORK_STORE_TABLES);
+    // 只有现行 workStore 挂账本变更钩子（旧表迁移途中不广播）：Work / 项目行变化也需要 UI 实时刷新
+    const workStore = createWorkStore(
+        db,
+        { ...workStoreDeps, ...(options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange }) },
+        WORK_STORE_TABLES,
+    );
     // 迁移期的老库搬家（013/014 等）跑在表名迁移 116 与目录列改名 137 之前：
     // 表还叫 tasks / projects / counters，目录列还叫 workspace
     const legacyWorkStore = createWorkStore(db, workStoreDeps, {
@@ -2876,7 +2881,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             const result = db
                 .prepare("UPDATE agent_bots SET approval_mode = ? WHERE domain_id = ? AND type = 'project'")
                 .run(approvalMode === 'auto' || approvalMode === 'human' ? approvalMode : null, projectId);
-            return Number(result.changes) > 0;
+            const changed = Number(result.changes) > 0;
+            if (changed) options.onLedgerChange?.(projectId);
+            return changed;
         },
         softDeleteBot(botId: string): boolean {
             const result = db
@@ -3017,8 +3024,10 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 ...(workitemId === undefined ? {} : { workitemId }),
             };
             // 任务的日志同时追加到 <任务目录>/journal.jsonl（append-only 的天然形状）
-            const work = dataRoot === undefined ? undefined : readWork(chatId);
+            const work = readWork(chatId);
             if (dataRoot !== undefined && work !== undefined) mirror(() => appendJournalLine(dataRoot, work, entry));
+            // 日志变了（Work 活动时刻 / 详情里的决策清单跟着变）→ 通知宿主广播 ledger.changed
+            if (work !== undefined) options.onLedgerChange?.(chatId);
             return entry;
         },
         journalOf(chatId: string, limit: number): JournalEntry[] {
@@ -3330,7 +3339,10 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             return writeProject(project);
         },
         appendWorkEvent(input: WorkEventInput): { row: WorkEventRecord; created: boolean } {
-            return transaction(() => appendWorkEventRow(db, input));
+            const result = transaction(() => appendWorkEventRow(db, input));
+            // 新事件可能同事务改了 review_state / 评审回执：通知宿主广播（created=false 的幂等重放不重复报）
+            if (result.created) options.onLedgerChange?.(input.workId);
+            return result;
         },
         listWorkEvents(workId: string): WorkEventRecord[] {
             return listWorkEventsOf(db, workId);

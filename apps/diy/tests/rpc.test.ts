@@ -618,6 +618,55 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
+    it('store 写钩子（WorkItem / worker / 评审 / flow）都广播到所属项目房 ledger.changed（2026-12-30）', async () => {
+        const hub = new StreamHub({ rpcUrl, timeoutMs: 2_000 });
+        const events: Array<{ kind?: string }> = [];
+        const off = hub.subscribe('chat:proj:diy', (event) => events.push(event as { kind?: string }));
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        const ledgerCount = (): number => events.filter((event) => event.kind === 'ledger.changed').length;
+        try {
+            await waitFor(() => events.some((event) => event.kind === 'ready'));
+
+            // ① 写 WorkItem（store 写钩子 onLedgerChange(workId)）：只报 workId，服务端要补投到所属项目房
+            const seed = openStore(join(home, 'diy.db'));
+            let wid = '';
+            try {
+                wid = seed.saveWorkItem({ workId: 'task:t-001', workitem: '项目房广播测试条目', status: 'open' }).id;
+            } finally {
+                seed.db.close();
+            }
+            const beforeItem = ledgerCount();
+            await binding.invoke('diy.workItems.setWorkItem', {
+                input: { id: 'task:t-001', workItemId: wid, workitem: '项目房广播测试条目改' },
+            });
+            await waitFor(() => ledgerCount() > beforeItem);
+
+            // ② 评审事件（appendWorkEvent 同事务改 review_state，之前完全不广播）
+            await binding.invoke('diy.works.spawn', {
+                input: { workId: 'task:t-001', requestId: 'broadcast-r1', prompt: '做', autoStart: false },
+            });
+            const beforeReview = ledgerCount();
+            await binding.invoke('diy.works.report', {
+                input: { workId: 'task:t-001', kind: 'review-request', artifactVersion: 1 },
+            });
+            await waitFor(() => ledgerCount() > beforeReview);
+
+            // ③ flow 游标动作（moveWorkFlow 改 flow_current，之前不广播）
+            await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'dev' } });
+            await binding.invoke('diy.flows.assess', {
+                input: { id: 'task:t-001', to: 'dev', actor: { kind: 'human' } },
+            });
+            const beforeFlow = ledgerCount();
+            await binding.invoke('diy.flows.advance', { input: { id: 'task:t-001', actor: { kind: 'human' } } });
+            await waitFor(() => ledgerCount() > beforeFlow);
+        } finally {
+            off();
+            transport.close();
+            hub.close();
+        }
+    });
+
     it('客户端 StreamHub：subscribe 能收到 ready 与房间事件，close 后停', async () => {
         const hub = new StreamHub({ rpcUrl, timeoutMs: 2_000 });
         const events: Array<{ kind?: string }> = [];
