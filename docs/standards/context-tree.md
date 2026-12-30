@@ -59,7 +59,7 @@ export const chainSection = section({
 1. section 的 `provide()` **不是每步全量**（自己攒 diff、返回"上次给过的值"、依赖"调用顺序"）
 2. section 把自己挂在**模块级全局单例**上（无法在测试里注入假数据 / 两套装配互相污染）
 3. 业务 schema 塞回 `context` 包（`context/src/schema/` 里出现 `SkillSchema` 这类业务形状）
-4. `watch` 由模块自己挂（同一份 watch 生命周期在 N 个模块里各写一遍）
+4. `watch` 由模块自己挂（同一份 watch 生命周期在 N 个模块里各写一遍）—— 走共享命令 `watchPaths()`（`pkgs.ts/agent/entity-runtime/src/watch-cache.ts`）
 
 ### 为什么
 
@@ -69,7 +69,8 @@ export const chainSection = section({
   全局变量让"这一节的值从哪来"变成不可控。
 - **schema 归模块**：`context` 是空壳（2026-11-05 用户裁）。业务 schema 住进来 ⇒ 新模块加一节必须改 core ⇒ 空壳又装满了业务。
 - **watch 归机制层**：`watch: (ctx) => [...]` 是数据，挂/收/去抖由 core 统一做（现在 `watchedValue` 在做；
-  各模块自己 `watch()` 会漏 `unref`、漏 20ms 去抖）。
+  各模块自己 `watch()` 会漏 `unref`、漏 20ms 去抖）。底层事件源统一走 `watchPaths()` 共享注册表 ——
+  同一目录（解析后的绝对路径 + recursive）只挂一个 `FSWatcher`，多订阅者共享，最后一个退订时关闭。
 
 ### 正例
 
