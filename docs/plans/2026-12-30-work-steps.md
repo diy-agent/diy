@@ -63,7 +63,17 @@ wait: { to: string, expect?: string, retry?: { attempts, max, nextAt? } }
 - UI 展示（Work 详情里的步骤列表）；
 - 多 Work 扫描器 / 与 auto 挡归档 blocker 的接线。
 
-## 4. 待评审问题
+## 4. @bot 评审与修正（2026-12-30）
+
+@bot 看完 `50e171402`：方向认可，值得继续；字段已收敛 OK。三处小改已补：
+- `updateWorkStep` 传入相同值不误伤（无变化直接返回，不 rev++ / 不 reset waiting）；
+- `recordWorkStepReceipt` 回执事件用派生 eventId（同 requestId 重投幂等，不重复记 receipt/done）；
+- `after` 加轻量环检测（A→B→A 拒绝；未知前置仍允许建但不放行）。
+
+下一步顺序（@bot 定）：**works.steps.* RPC + agent 工具** → 扫描器 + notify/escalate 真发消息 → UI。
+分支叠在未合入的 `281-work-model`（#1393）上；等 #1393 合入后 rebase 到 main 再开 PR。
+
+## 5. 待评审问题
 
 1. `work_steps` 独立表 + `type+data` 是否 OK；字段是否还能再砍？
 2. `do` 的 `verify` / `acceptBy` 目前只是文本/枚举，是否需要机判器字段（expr/脚本）？

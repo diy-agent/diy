@@ -205,6 +205,30 @@ export function isAfterSatisfied(
     });
 }
 
+/** 把 `id → after` 放进当前步骤图后是否成环（未知前置不参与图，保持「未知前置 = 不放行」） */
+export function hasAfterCycle(
+    id: string,
+    after: readonly string[],
+    steps: readonly WorkStepRecord[],
+): boolean {
+    const graph = new Map<string, readonly string[]>();
+    for (const step of steps) {
+        if (step.id !== id) graph.set(step.id, step.after);
+    }
+    graph.set(id, after);
+    const visit = (node: string, stack: Set<string>): boolean => {
+        if (stack.has(node)) return true;
+        stack.add(node);
+        for (const dep of graph.get(node) ?? []) {
+            if (!graph.has(dep)) continue;
+            if (visit(dep, stack)) return true;
+        }
+        stack.delete(node);
+        return false;
+    };
+    return visit(id, new Set());
+}
+
 /** 可做：open 且 after 满足 */
 export function canStartStep(
     step: WorkStepRecord,

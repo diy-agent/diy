@@ -162,6 +162,71 @@ describe('work_steps：update / rev / 回执校验', () => {
         expect(receiptEvents[1]).toMatchObject({ replyTo: 'msg-1', artifactVersion: 5 });
     });
 
+    it('update 传入相同值不误伤：rev / waiting / attempts 都不动', () => {
+        const store = setup();
+        store.addWorkStep({
+            workId: 'w1',
+            id: 'review',
+            title: '等回执',
+            type: 'wait',
+            data: { to: 'dev', expect: 'ok', retry: { attempts: 0, max: 3 } },
+        });
+        const sent = store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'sent', nextAt: 1000 });
+        const eventsBefore = store.listStepEvents('w1', 'review').length;
+
+        const same = store.updateWorkStep({
+            workId: 'w1',
+            id: 'review',
+            title: '等回执',
+            after: [],
+            data: sent.data,
+        });
+        expect(same.rev).toBe(sent.rev);
+        expect(same.status).toBe('waiting');
+        expect((same.data as { retry: { attempts: number } }).retry.attempts).toBe(1);
+        expect(store.listStepEvents('w1', 'review').length).toBe(eventsBefore);
+
+        const changed = store.updateWorkStep({ workId: 'w1', id: 'review', title: '换了个标题' });
+        expect(changed.rev).toBe(sent.rev + 1);
+        expect(changed.status).toBe('open');
+    });
+
+    it('同 requestId 回执重投幂等：只记一条 receipt / 一条 done', () => {
+        const store = setup();
+        store.addWorkStep({
+            workId: 'w1',
+            id: 'review',
+            title: '等回执',
+            type: 'wait',
+            data: { to: 'dev', retry: { attempts: 0, max: 3 } },
+        });
+        const sent = store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'sent', nextAt: 1000 });
+        const requestId = requestIdOf(sent);
+        const first = store.recordWorkStepReceipt({ workId: 'w1', id: 'review', requestId });
+        const second = store.recordWorkStepReceipt({ workId: 'w1', id: 'review', requestId });
+        expect(first.accepted).toBe(true);
+        expect(second.accepted).toBe(true);
+        const receipts = store.listStepEvents('w1', 'review').filter((e) => e.kind === 'step.receipt');
+        const dones = store.listStepEvents('w1', 'review').filter((e) => e.kind === 'step.done');
+        expect(receipts).toHaveLength(1);
+        expect(dones).toHaveLength(1);
+    });
+
+    it('after 环检测：A→B→A 拒绝；更新出环也拒绝（未知前置保持不放行但不报错）', () => {
+        const store = setup();
+        store.addWorkStep({ workId: 'w1', id: 'a', title: 'a', type: 'do', after: ['b'] });
+        expect(() => store.addWorkStep({ workId: 'w1', id: 'b', title: 'b', type: 'do', after: ['a'] })).toThrow(
+            /循环依赖/,
+        );
+        store.addWorkStep({ workId: 'w1', id: 'c', title: 'c', type: 'do' });
+        store.addWorkStep({ workId: 'w1', id: 'b', title: 'b', type: 'do', after: ['c'] });
+        expect(() => store.updateWorkStep({ workId: 'w1', id: 'c', after: ['a'] })).toThrow(/循环依赖/);
+        // 未知前置：允许建，但不放行（canStartStep=false）
+        store.addWorkStep({ workId: 'w1', id: 'future', title: 'future', type: 'do', after: ['not-yet'] });
+        const all = Object.fromEntries(store.listWorkSteps('w1').map((s) => [s.id, s]));
+        expect(canStartStep(all['future']!, all)).toBe(false);
+    });
+
     it('done/cancelled 不能再改；done 不能取消；cancelled 软取消可选择不放行 after', () => {
         const store = setup();
         store.addWorkStep({ workId: 'w1', id: 'a', title: 'a', type: 'do' });

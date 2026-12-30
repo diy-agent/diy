@@ -12,6 +12,7 @@ import {
     WORK_STEP_STATUSES,
     WORK_STEP_TYPES,
     canStartStep,
+    hasAfterCycle,
     parseWorkStepData,
     receiptMatchesStep,
     requestIdOf,
@@ -133,6 +134,9 @@ export function createWorkStepsStore(db: DbWriter) {
         if (workStepOf(input.workId, input.id) !== undefined) {
             throw new Error(`step 已存在：${input.workId}/${input.id}`);
         }
+        if (hasAfterCycle(input.id, after, listWorkSteps(input.workId))) {
+            throw new Error(`step.after 形成循环依赖：${input.id} → ${after.join(' / ')}`);
+        }
         const now = Date.now();
         const step: WorkStepRecord = {
             workId: input.workId,
@@ -190,8 +194,17 @@ export function createWorkStepsStore(db: DbWriter) {
         const title = input.title === undefined ? previous.title : assertTitle(input.title);
         const after = input.after === undefined ? previous.after : assertAfter(input.after, input.id);
         const dueAt = input.dueAt === undefined ? previous.dueAt : input.dueAt;
-        let data: WorkStepData =
+        const nextData: WorkStepData =
             input.data === undefined ? previous.data : parseWorkStepData(previous.type, input.data);
+        const sameAfter =
+            after.length === previous.after.length && after.every((dep, index) => dep === previous.after[index]);
+        const sameData = JSON.stringify(nextData) === JSON.stringify(previous.data);
+        // 完全没变 = 不做事（不误伤 rev / waiting / attempts）
+        if (title === previous.title && sameAfter && dueAt === previous.dueAt && sameData) return previous;
+        if (!sameAfter && hasAfterCycle(input.id, after, listWorkSteps(input.workId))) {
+            throw new Error(`step.after 形成循环依赖：${input.id} → ${after.join(' / ')}`);
+        }
+        let data: WorkStepData = nextData;
         // rev++ ⇒ 新 request_id；若原来在等回执，旧回执作废，退回 open（重试归零）
         const rev = previous.rev + 1;
         let status: WorkStepStatus = previous.status === 'waiting' ? 'open' : previous.status;
@@ -286,8 +299,10 @@ export function createWorkStepsStore(db: DbWriter) {
         if (previous === undefined) throw new Error(`step 不存在：${input.workId}/${input.id}`);
         const accepted = receiptMatchesStep(previous, input.requestId);
         const now = Date.now();
-        appendStepEvent(db, {
-            eventId: null,
+        // 同 requestId 重投幂等：回执事件用派生 eventId，重复投不再多记 / 不再重复 done
+        const receiptEventId = `step:${input.workId}:${input.id}:receipt:${input.requestId}`;
+        const receiptAppended = appendWorkEventRow(db, {
+            eventId: receiptEventId,
             workId: input.workId,
             kind: 'step.receipt',
             stepId: input.id,
@@ -301,6 +316,11 @@ export function createWorkStepsStore(db: DbWriter) {
                 ...(input.note === undefined ? {} : { note: input.note }),
             },
         });
+        if (!receiptAppended.created) {
+            // 同一 requestId 重投：返回与首次一致的结果（幂等）
+            const wasAccepted = receiptAppended.row.data?.['accepted'] === true;
+            return { step: previous, accepted: wasAccepted && previous.status === 'done' };
+        }
         if (!accepted) return { step: previous, accepted: false };
         db.prepare('UPDATE work_steps SET status = ?, updated_at = ? WHERE work_id = ? AND id = ?').run(
             'done',
@@ -308,8 +328,8 @@ export function createWorkStepsStore(db: DbWriter) {
             input.workId,
             input.id,
         );
-        appendStepEvent(db, {
-            eventId: null,
+        appendWorkEventRow(db, {
+            eventId: `step:${input.workId}:${input.id}:done:${input.requestId}`,
             workId: input.workId,
             kind: 'step.done',
             stepId: input.id,
