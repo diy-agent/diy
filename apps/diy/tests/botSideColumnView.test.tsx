@@ -32,6 +32,9 @@ const mocks = vi.hoisted(() => ({
     refreshCalls: 0,
     /** 测试替身：refresh 时「服务端 → 本地」的更新动作 */
     refreshImpl: async (): Promise<void> => {},
+    /** works.events 的回包（key = Work id）；并记录调了几次 */
+    eventRows: {} as Record<string, Array<Record<string, unknown>>>,
+    eventCalls: [] as string[],
     /** useLedgerChange 注册的回调（测试里手动触发 ledger.changed / ready） */
     ledgerListeners: [] as Array<() => void>,
     acceptImpl: async (): Promise<unknown> => ({}),
@@ -78,6 +81,10 @@ vi.mock('@diy-agent/entity-chat', async () => {
             works: {
                 accept: () => mocks.acceptImpl(),
                 reject: () => Promise.resolve({}),
+                events: (id: string) => {
+                    mocks.eventCalls.push(id);
+                    return Promise.resolve({ events: mocks.eventRows[id] ?? [] });
+                },
             },
         },
         actions: {
@@ -127,7 +134,7 @@ vi.mock('@diy-agent/entity-chat', async () => {
         PriorityBadge: ({ priority }: { priority: string }) =>
             React.createElement('span', { 'data-priority-badge': priority }, priority),
         chatTitle: (chat: Record<string, unknown>) => String(chat['title'] ?? chat['id'] ?? ''),
-        formatAtAbsolute: () => '',
+        formatAtAbsolute: (at?: number) => (at === undefined ? undefined : `T${String(at)}`),
         formatWorkActivity: () => undefined,
     };
 });
@@ -137,6 +144,7 @@ vi.mock('@diy-agent/ui-shadcn', async () => {
     return {
         Button: (props: Record<string, unknown>) =>
             React.createElement('button', { type: 'button', ...props }, props['children'] as never),
+        Badge: (props: Record<string, unknown>) => React.createElement('span', props, props['children'] as never),
         Input: () => null,
     };
 });
@@ -185,6 +193,8 @@ beforeEach(() => {
     mocks.refreshCalls = 0;
     mocks.refreshImpl = async () => {};
     mocks.acceptImpl = async () => ({});
+    mocks.eventRows = {};
+    mocks.eventCalls = [];
     mocks.works = [
         {
             id: 'w-open',
@@ -480,6 +490,154 @@ describe('验收后不刷新页面就更新（2026-12-30 回归）', () => {
         expect(mocks.refreshCalls).toBeGreaterThanOrEqual(1);
         expect(container.querySelector('[data-work-card="w-open"]')).toBeNull();
         expect(container.querySelector('[data-todo-work="w-open"]')).toBeNull();
+    });
+});
+
+describe('BotSideColumn Work 新模型数据（Work #281）', () => {
+    it('Work 卡片头显示 reviewState 徽标（六档文案 + data-work-review-state）', async () => {
+        mocks.works = [
+            {
+                id: 'w-pending',
+                projectId: 'proj:1',
+                status: 'open',
+                title: '待审活',
+                number: 1,
+                reviewState: 'pending',
+            },
+            {
+                id: 'w-merged',
+                projectId: 'proj:1',
+                status: 'open',
+                title: '已合入活',
+                number: 2,
+                reviewState: 'merged',
+            },
+            {
+                id: 'w-rejected',
+                projectId: 'proj:1',
+                status: 'open',
+                title: '打回活',
+                number: 3,
+                reviewState: 'rejected',
+            },
+            { id: 'w-none', projectId: 'proj:1', status: 'open', title: '没审过', number: 4 },
+        ];
+        for (const id of ['w-pending', 'w-merged', 'w-rejected', 'w-none']) {
+            mocks.summaries[id] = { rows: [{ id: `${id}-i1`, number: 1, workitem: '做', status: 'open' }], leases: [] };
+        }
+        await renderColumn();
+
+        expect(
+            container.querySelector('[data-work-card-wrap="w-pending"] [data-work-review-state="pending"]')
+                ?.textContent,
+        ).toBe('待审');
+        expect(
+            container.querySelector('[data-work-card-wrap="w-merged"] [data-work-review-state="merged"]')?.textContent,
+        ).toBe('已合入');
+        expect(
+            container.querySelector('[data-work-card-wrap="w-rejected"] [data-work-review-state="rejected"]')
+                ?.textContent,
+        ).toBe('已打回');
+        expect(
+            container.querySelector('[data-work-card-wrap="w-none"] [data-work-review-state="not_requested"]')
+                ?.textContent,
+        ).toBe('未请审');
+    });
+
+    it('执行者信息：状态 / fencing token / 心跳 / 过期时刻，可点开 worker 会话', async () => {
+        mocks.works = [
+            {
+                id: 'w-exec',
+                projectId: 'proj:1',
+                status: 'open',
+                title: '带执行者的 Work',
+                number: 7,
+                workerBotId: 'bot-w',
+                workerSessionId: 'sess-exec',
+                fencingToken: 3,
+                workerStatus: 'active',
+                workerHeartbeatAt: 1000,
+                workerExpiresAt: 2000,
+                reviewState: 'pending',
+            },
+        ];
+        // 新模型：执行者挂在 Work 行上（worksWorker.list 可以什么也不回）
+        mocks.summaries['w-exec'] = {
+            rows: [{ id: 'e1', number: 1, workitem: '做', status: 'open' }],
+            leases: [],
+        };
+        await renderColumn();
+
+        const row = container.querySelector('[data-work-card-wrap="w-exec"] [data-work-executor="w-exec"]');
+        expect(row).not.toBeNull();
+        expect(row?.getAttribute('data-work-executor-status')).toBe('active');
+        expect(row?.textContent).toContain('执行者 · 运行中');
+        expect(row?.textContent).toContain('fencing #3');
+        expect(textOf('[data-work-card-wrap="w-exec"] [data-work-executor-heartbeat="w-exec"]')).toBe('心跳 T1000');
+        expect(textOf('[data-work-card-wrap="w-exec"] [data-work-executor-expires="w-exec"]')).toBe('过期 T2000');
+
+        await act(async () => {
+            (row as HTMLButtonElement).click();
+        });
+        expect(mocks.opened).toEqual(['sess-exec']);
+    });
+
+    it('work_events：默认不拉，点「事件」才拉 works.events，每条显示时间 / kind / actor / attempt / data 摘要', async () => {
+        mocks.eventRows['w-open'] = [
+            {
+                seq: 1,
+                eventId: 'e1',
+                workId: 'w-open',
+                kind: 'worker_assigned',
+                actor: 'bot-dir',
+                attempt: 1,
+                workitemId: null,
+                replyTo: null,
+                artifactVersion: null,
+                at: 1700,
+                data: { sessionId: 'sess-active' },
+            },
+            {
+                seq: 2,
+                eventId: 'e2',
+                workId: 'w-open',
+                kind: 'review-request',
+                actor: 'bot-dir',
+                attempt: 2,
+                workitemId: null,
+                replyTo: null,
+                artifactVersion: null,
+                at: 1800,
+                data: null,
+            },
+        ];
+        await renderColumn();
+        // 默认收起：不拉 RPC
+        expect(mocks.eventCalls).toEqual([]);
+        expect(container.querySelector('[data-work-event]')).toBeNull();
+
+        const toggle = container.querySelector(
+            '[data-work-card-wrap="w-open"] [data-work-events-toggle="w-open"]',
+        ) as HTMLButtonElement | null;
+        expect(toggle).not.toBeNull();
+        await act(async () => {
+            toggle?.click();
+        });
+        await flush();
+
+        expect(mocks.eventCalls).toEqual(['w-open']);
+        const rows = [...container.querySelectorAll('[data-work-card-wrap="w-open"] [data-work-event]')];
+        expect(rows).toHaveLength(2);
+        expect(rows[0]?.getAttribute('data-work-event-kind')).toBe('worker_assigned');
+        expect(rows[0]?.textContent).toContain('T1700');
+        expect(rows[0]?.textContent).toContain('worker_assigned');
+        expect(rows[0]?.textContent).toContain('bot-dir');
+        expect(rows[0]?.textContent).toContain('#1');
+        expect(rows[0]?.textContent).toContain('sess-active');
+        expect(rows[1]?.textContent).toContain('review-request');
+        expect(rows[1]?.textContent).toContain('#2');
+        // 展开后事件数写进标题
+        expect(textOf('[data-work-card-wrap="w-open"] [data-work-events-toggle="w-open"]')).toContain('事件 (2)');
     });
 });
 

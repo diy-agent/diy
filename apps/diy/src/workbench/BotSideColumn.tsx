@@ -17,8 +17,9 @@
 // 与 ChatBody 的联动走 `workView.ts` 的模块级小 store（左栏现在挂在项目页 viewset 里）。
 import * as React from 'react';
 
-import { Button, Input } from '@diy-agent/ui-shadcn';
+import { Badge, Button, Input } from '@diy-agent/ui-shadcn';
 import { workItemPriorityRank, type WorkItemPriority } from '@diy-agent/protocol';
+import type { WorkEventRow, WorkReviewState } from '@diy-agent/chat-transport-rpc';
 import {
     BotAvatar,
     PriorityBadge,
@@ -76,6 +77,226 @@ const STATUS_TONE: Record<string, string> = {
     done: 'text-emerald-500',
     closed: 'text-muted-foreground',
 };
+
+/** Work 评审态六档文案（Work #281：review_state 并回 Work 行） */
+export const REVIEW_STATE_LABEL: Record<WorkReviewState, string> = {
+    not_requested: '未请审',
+    pending: '待审',
+    approved: '已通过',
+    rejected: '已打回',
+    merged: '已合入',
+    abandoned: '已放弃',
+};
+
+/**
+ * 评审态的墨色（design.md 状态色只有四档）：待审 sky（人在等你）、
+ * 通过 / 合入 emerald、打回 destructive，其余用 muted 浓淡（不上新颜色）。
+ */
+const REVIEW_STATE_TONE: Record<WorkReviewState, string> = {
+    not_requested: 'text-muted-foreground',
+    pending: 'text-sky-500',
+    approved: 'text-emerald-500',
+    rejected: 'text-destructive',
+    merged: 'text-emerald-500',
+    abandoned: 'text-muted-foreground',
+};
+
+/** Work 行里带的评审态（works.list 投影字段；缺键 / 不认识的值按 not_requested） */
+export function workReviewStateOf(work: Chat): WorkReviewState {
+    const value = (work as unknown as Record<string, unknown>)['reviewState'];
+    return typeof value === 'string' && value in REVIEW_STATE_LABEL ? (value as WorkReviewState) : 'not_requested';
+}
+
+function ReviewStateBadge({ state }: { state: WorkReviewState }): React.JSX.Element {
+    return (
+        <Badge
+            variant="outline"
+            data-work-review-state={state}
+            title={`Work 评审态：${REVIEW_STATE_LABEL[state]}（${state}）`}
+            className={`shrink-0 ${REVIEW_STATE_TONE[state]}`}
+        >
+            {REVIEW_STATE_LABEL[state]}
+        </Badge>
+    );
+}
+
+/**
+ * Work 的执行者（1:1；Work #281）：状态 / fencing token / 心跳与过期时刻 / worker 会话 id。
+ * 优先读 Work 行上的执行者列（新模型真源），缺了退回 `worksWorker.list` 的行（老服务端 / 未加载）。
+ */
+export type WorkExecutor = {
+    sessionId: string;
+    workerBotId?: string;
+    fencingToken?: number;
+    status?: string;
+    heartbeatAt?: number;
+    expiresAt?: number;
+    startedAt?: number;
+};
+
+export function workExecutorOf(work: Chat, lease: WorkerLease | undefined): WorkExecutor | undefined {
+    const row = work as unknown as Record<string, unknown>;
+    const rowText = (key: string): string | undefined => {
+        const value = row[key];
+        return typeof value === 'string' && value !== '' ? value : undefined;
+    };
+    const rowNumber = (key: string): number | undefined => {
+        const value = row[key];
+        return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+    };
+    const sessionId = rowText('workerSessionId') ?? lease?.sessionId;
+    if (sessionId === undefined) return undefined;
+    const status = rowText('workerStatus') ?? lease?.status;
+    const fencingToken = rowNumber('fencingToken') ?? lease?.fencingToken;
+    const heartbeatAt = rowNumber('workerHeartbeatAt') ?? lease?.heartbeatAt;
+    const expiresAt = rowNumber('workerExpiresAt') ?? lease?.expiresAt;
+    const startedAt = rowNumber('workerStartedAt') ?? lease?.startedAt;
+    const workerBotId = rowText('workerBotId') ?? lease?.workerBotId;
+    return {
+        sessionId,
+        ...(workerBotId === undefined ? {} : { workerBotId }),
+        ...(status === undefined ? {} : { status }),
+        ...(fencingToken === undefined ? {} : { fencingToken }),
+        ...(heartbeatAt === undefined ? {} : { heartbeatAt }),
+        ...(expiresAt === undefined ? {} : { expiresAt }),
+        ...(startedAt === undefined ? {} : { startedAt }),
+    };
+}
+
+/** work_events 的 kind → 中文一句话（认不得的原样显 kind） */
+const WORK_EVENT_LABEL: Record<string, string> = {
+    worker_assigned: '派执行者',
+    worker_released: '执行者释放',
+    worker_expired: '执行者过期',
+    worker_revoked: '执行者回收',
+    'review-request': '请审',
+    'review-approved': '复核通过',
+    reject: '打回',
+    'merge-authorized': '授权合入',
+    merged: '已合入',
+    blocked: '阻塞',
+    settled: '已结算',
+    failed: '失败',
+    stopped: '已停止',
+    reclaimed: '已回收',
+};
+
+function workEventKindLabel(kind: string): string {
+    return WORK_EVENT_LABEL[kind] ?? kind;
+}
+
+/** 事件 data 的一行摘要（JSON；空对象 / null 不出） */
+function workEventDataSummary(data: Record<string, unknown> | null): string | undefined {
+    if (data === null) return undefined;
+    if (Object.keys(data).length === 0) return undefined;
+    return shortText(JSON.stringify(data), 64);
+}
+
+/**
+ * 一个 Work 的 work_events（展开才拉：`works.events`，按 seq 正序）。
+ * 每条显示时间 / kind / actor / attempt / data 摘要（当前态在 Work 行上，这里只是历史）。
+ */
+function WorkEventsSection({
+    workId,
+    tick,
+    bots,
+}: {
+    workId: string;
+    tick: number;
+    bots: Record<string, { name?: string }>;
+}): React.JSX.Element {
+    const [open, setOpen] = React.useState(false);
+    const [loading, setLoading] = React.useState(false);
+    const [error, setError] = React.useState<string | undefined>(undefined);
+    const [events, setEvents] = React.useState<WorkEventRow[] | undefined>(undefined);
+    React.useEffect(() => {
+        if (!open) return;
+        let alive = true;
+        setLoading(true);
+        setError(undefined);
+        void diy.works
+            .events(workId)
+            .then((res) => {
+                if (!alive) return;
+                setEvents(res.events ?? []);
+                setLoading(false);
+            })
+            .catch((cause: unknown) => {
+                if (!alive) return;
+                setError(cause instanceof Error ? cause.message : String(cause));
+                setLoading(false);
+            });
+        return () => {
+            alive = false;
+        };
+    }, [open, workId, tick]);
+    return (
+        <div className="flex flex-col gap-0.5 border-t border-border px-2 py-1" data-work-events={workId}>
+            <button
+                type="button"
+                data-work-events-toggle={workId}
+                aria-expanded={open}
+                title="展开这个 Work 的事件（work_events：执行者节点 / 评审回执 / 工作流阶段）"
+                className="flex w-full min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-accent"
+                onClick={() => setOpen((value) => !value)}
+            >
+                <span className="shrink-0 text-muted-foreground">{open ? '▾' : '▸'}</span>
+                <span className="min-w-0 flex-1 text-muted-foreground">
+                    事件{events === undefined ? '' : ` (${events.length})`}
+                </span>
+            </button>
+            {!open ? null : loading && events === undefined ? (
+                <div className="px-1 text-muted-foreground">读取中…</div>
+            ) : error !== undefined ? (
+                <div className="break-words px-1 text-destructive">{error}</div>
+            ) : (events ?? []).length === 0 ? (
+                <div className="px-1 text-muted-foreground">（没有事件）</div>
+            ) : (
+                <ul className="flex flex-col gap-0.5" data-work-event-list={workId}>
+                    {(events ?? []).map((event) => {
+                        const at = formatAtAbsolute(event.at);
+                        const atText = at === undefined || at === '' ? '—' : at;
+                        const actorName = event.actor === null ? undefined : (bots[event.actor]?.name ?? event.actor);
+                        const summary = workEventDataSummary(event.data);
+                        return (
+                            <li
+                                key={event.seq}
+                                data-work-event={event.seq}
+                                data-work-event-kind={event.kind}
+                                className="flex min-w-0 flex-col gap-0.5 rounded px-1 py-0.5"
+                            >
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                    <span className="shrink-0 tabular-nums text-muted-foreground">{atText}</span>
+                                    <span className="shrink-0 font-medium" title={workEventKindLabel(event.kind)}>
+                                        {event.kind}
+                                    </span>
+                                    <span
+                                        className="min-w-0 flex-1 truncate text-muted-foreground"
+                                        title={actorName}
+                                        data-work-event-actor
+                                    >
+                                        {actorName ?? '—'}
+                                    </span>
+                                    {event.attempt > 0 ? (
+                                        <span
+                                            className="shrink-0 tabular-nums text-muted-foreground"
+                                            title={`第 ${String(event.attempt)} 次执行（fencing token）`}
+                                        >
+                                            #{event.attempt}
+                                        </span>
+                                    ) : null}
+                                </div>
+                                {summary === undefined ? null : (
+                                    <div className="min-w-0 break-all text-muted-foreground">{summary}</div>
+                                )}
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+        </div>
+    );
+}
 
 export function leaseStatusLabel(status: string | undefined): string {
     if (status === 'active') return '运行中';
@@ -198,6 +419,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
      */
     useLedgerChange(chat.id, () => {
         reloadSummaries();
+        setEventsTick((n) => n + 1);
         void actions.refresh();
     });
     const pendingAsk = usePendingAskOf(chat.id);
@@ -213,6 +435,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const [historyOpen, setHistoryOpen] = React.useState(false);
     const [expandedOverride, setExpandedOverride] = React.useState<Record<string, boolean>>({});
     const [focusWorkId, setFocusWorkId] = React.useState<string | null>(null);
+    /** 展开的 work_events 列表跟着账本 / 执行者变化重拉（只在展开时拉） */
+    const [eventsTick, setEventsTick] = React.useState(0);
     const cardRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
     const dirBot = Object.values(bots).find((bot) => bot.homeChatId === chat.id);
 
@@ -243,6 +467,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         try {
             await action();
             reloadSummaries();
+            setEventsTick((n) => n + 1);
             // 本端写完立刻重拉 works 投影（已经验收 / 归档的 Work 不再等 30s 轮询或刷新页面）
             void actions.refresh();
             setBusyKey(null);
@@ -488,8 +713,13 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                     summary.items.every((row) => row.status === 'done' || row.status === 'closed');
                 // 整 Work worker（u78：租约是 Work 级，挂在 Work 一级）；只列当前/最新一条（#262）
                 const workLease = currentLeaseOf(summary.leases);
-                // 默认展开：可验收 或 有 active 租约；其余折叠（#267，点卡片头切换）
-                const expanded = expandedOverride[work.id] ?? (readyForAccept || workLease?.status === 'active');
+                // 执行者：优先 Work 行上的执行者列（Work #281 新模型），缺了退回租约行
+                const workExecutor = workExecutorOf(work, workLease);
+                const workReviewState = workReviewStateOf(work);
+                // 默认展开：可验收 或 有 active 执行者；其余折叠（#267，点卡片头切换）
+                const expanded =
+                    expandedOverride[work.id] ??
+                    (readyForAccept || workLease?.status === 'active' || workExecutor?.status === 'active');
                 return (
                     <div
                         key={work.id}
@@ -522,6 +752,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                     />
                                 )}
                                 <span className="min-w-0 flex-1 break-words">{chatTitle(work)}</span>
+                                <ReviewStateBadge state={workReviewState} />
                                 <span className="shrink-0 text-muted-foreground">
                                     {work.status === 'closed' ? 'closed' : 'open'}
                                 </span>
@@ -552,13 +783,22 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                         </button>
                         {!expanded ? null : (
                             <>
-                                {workLease === undefined
+                                {workExecutor === undefined
                                     ? null
                                     : (() => {
-                                          const lease = workLease;
-                                          const active = lease.status === 'active';
-                                          const canOpen = lease.sessionId !== undefined && lease.sessionId !== '';
-                                          const activeRow = canOpen && lease.sessionId === activeWorkerSessionId;
+                                          const executor = workExecutor;
+                                          const active = executor.status === 'active';
+                                          const canOpen = executor.sessionId !== '';
+                                          const activeRow = canOpen && executor.sessionId === activeWorkerSessionId;
+                                          const statusLabel = leaseStatusLabel(executor.status);
+                                          const heartbeatRaw = formatAtAbsolute(executor.heartbeatAt);
+                                          const expiresRaw = formatAtAbsolute(executor.expiresAt);
+                                          const heartbeatText =
+                                              heartbeatRaw === undefined || heartbeatRaw === ''
+                                                  ? undefined
+                                                  : heartbeatRaw;
+                                          const expiresText =
+                                              expiresRaw === undefined || expiresRaw === '' ? undefined : expiresRaw;
                                           const body = (
                                               <>
                                                   <span
@@ -566,32 +806,72 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                                   >
                                                       {active ? '●' : '○'}
                                                   </span>
-                                                  <span className="min-w-0 flex-1 break-words text-muted-foreground">
-                                                      worker · {leaseStatusLabel(lease.status)}
+                                                  <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-muted-foreground">
+                                                      <span className="min-w-0 break-words">
+                                                          执行者 · {statusLabel}
+                                                          {executor.fencingToken === undefined ? null : (
+                                                              <span className="tabular-nums">
+                                                                  {' '}
+                                                                  · fencing #{executor.fencingToken}
+                                                              </span>
+                                                          )}
+                                                      </span>
+                                                      {heartbeatText === undefined &&
+                                                      expiresText === undefined ? null : (
+                                                          <span className="min-w-0 break-words">
+                                                              {heartbeatText === undefined ? null : (
+                                                                  <span
+                                                                      className="tabular-nums"
+                                                                      data-work-executor-heartbeat={work.id}
+                                                                      title="最近一次心跳"
+                                                                  >
+                                                                      心跳 {heartbeatText}
+                                                                  </span>
+                                                              )}
+                                                              {heartbeatText !== undefined && expiresText !== undefined
+                                                                  ? ' · '
+                                                                  : null}
+                                                              {expiresText === undefined ? null : (
+                                                                  <span
+                                                                      className="tabular-nums"
+                                                                      data-work-executor-expires={work.id}
+                                                                      title="执行者过期时刻（心跳续期）"
+                                                                  >
+                                                                      过期 {expiresText}
+                                                                  </span>
+                                                              )}
+                                                          </span>
+                                                      )}
                                                   </span>
                                               </>
                                           );
+                                          const common = {
+                                              'data-work-worker': work.id,
+                                              'data-worker-entry': work.id,
+                                              'data-work-executor': work.id,
+                                              'data-work-executor-status': executor.status ?? '',
+                                          } as const;
                                           return canOpen ? (
                                               <button
-                                                  key={lease.workId ?? lease.sessionId ?? ''}
+                                                  key={`executor-${work.id}`}
                                                   type="button"
-                                                  data-work-worker={work.id}
-                                                  data-worker-entry={lease.workId ?? ''}
-                                                  title={`打开这个 Work 的 worker 会话（${leaseStatusLabel(lease.status)}）`}
-                                                  className={`flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1 text-left hover:bg-accent ${
+                                                  {...common}
+                                                  title={`打开这个 Work 的 worker 会话（${statusLabel}）`}
+                                                  className={`flex min-w-0 items-start gap-1.5 border-t border-border px-2 py-1 text-left hover:bg-accent ${
                                                       activeRow ? 'bg-accent ring-1 ring-sky-400' : ''
                                                   }`}
-                                                  onClick={() => openWorkerByLease({ ...lease, workId: work.id })}
+                                                  onClick={() =>
+                                                      void openWorkerByLease({ ...executor, workId: work.id })
+                                                  }
                                               >
                                                   {body}
                                               </button>
                                           ) : (
                                               <div
-                                                  key={lease.workId ?? lease.sessionId ?? ''}
-                                                  data-work-worker={work.id}
-                                                  data-worker-entry={lease.workId ?? ''}
-                                                  title={leaseStatusLabel(lease.status)}
-                                                  className="flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1"
+                                                  key={`executor-${work.id}`}
+                                                  {...common}
+                                                  title={statusLabel}
+                                                  className="flex min-w-0 items-start gap-1.5 border-t border-border px-2 py-1"
                                               >
                                                   {body}
                                               </div>
@@ -676,6 +956,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                         );
                                     })}
                                 </ul>
+                                <WorkEventsSection workId={work.id} tick={eventsTick} bots={bots} />
                             </>
                         )}
                     </div>
