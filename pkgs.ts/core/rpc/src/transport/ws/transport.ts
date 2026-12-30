@@ -94,6 +94,12 @@ export class WsTransport implements EnvelopeTransport {
   }
 
   onClose(cb: () => void): () => void {
+    // 已经关了才来登记：立刻回调。否则调用方（如 StreamHub 的连接循环）会挂在
+    // 「等这条传输关闭」上永远不醒 —— 连接死了、重连不触发，页面停在上一个状态。
+    if (this.closed) {
+      cb();
+      return () => {};
+    }
     this.closeHandlers.add(cb);
     return () => {
       this.closeHandlers.delete(cb);

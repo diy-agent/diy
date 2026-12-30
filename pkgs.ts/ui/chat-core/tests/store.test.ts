@@ -43,7 +43,7 @@ describe('ConversationStore', () => {
         expect(store.get().error).toBeUndefined();
     });
 
-    it('首次加载成功时，首次 ready 不重复拉取', async () => {
+    it('每条流都以 ready 开头 → 一律重拉快照（首次也要，填快照与流建立之间的缺口）', async () => {
         const { client, watchers, loads } = fakeClient([emptySnapshot]);
         const store = new ConversationStore(client, 'proj:x');
         store.reload();
@@ -52,7 +52,45 @@ describe('ConversationStore', () => {
         expect(loads()).toBe(1);
         watchers[0]!({ kind: 'ready' });
         await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(loads()).toBe(1);
+        expect(loads()).toBe(2);
+    });
+
+    it('快照早于流建立时漏掉的 ask：首帧 ready 重拉后补进 state', async () => {
+        const withAsk = {
+            items: [],
+            deliveries: [],
+            asks: [
+                {
+                    askId: 'ask-1',
+                    at: 1,
+                    owner: 'b1',
+                    questions: [{ id: 'q1', question: '选哪个？', kind: 'choice', options: [{ value: 'a', label: 'A' }] }],
+                },
+            ],
+        } as unknown as Snapshot;
+        const { client, watchers } = fakeClient([emptySnapshot, withAsk]);
+        const store = new ConversationStore(client, 'proj:x');
+        store.reload();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(store.get().asks).toHaveLength(0);
+
+        // 服务端流开起来了（首帧 ready）→ 重拉快照 → 提问卡片回来
+        watchers[0]!({ kind: 'ready' });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(store.get().asks.map((entry) => entry.askId)).toEqual(['ask-1']);
+    });
+
+    it('keepalive / 认不出的帧不产生状态变更（不通知订阅者）', async () => {
+        const { client, watchers } = fakeClient([emptySnapshot]);
+        const store = new ConversationStore(client, 'proj:x');
+        let notified = 0;
+        store.subscribe(() => {
+            notified += 1;
+        });
+        const before = store.get();
+        watchers[0]!({ kind: 'keepalive' } as unknown as StreamEvent);
+        expect(store.get()).toBe(before);
+        expect(notified).toBe(0);
     });
 
     it('dispose：退掉常驻订阅（连接是共用的，没有「收掉这个房间的连接」这回事）', () => {

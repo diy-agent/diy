@@ -1020,7 +1020,15 @@ function watchActivity(chatId: string): void {
     if (activityChatId !== '') warmChats.delete(activityChatId);
     activityChatId = chatId;
     if (chatId === '') return;
+    // 切回一个建过 store 的房间：额外重拉一次快照。
+    //
+    // 缓存里是上次离开时的状态，而离开期间订阅是摘掉的（dispose）—— 虽然重开流会靠首帧
+    // `ready` 重拉，但那要等建流往返，而且旧流若还在（hub 的 controller 命中）压根不会有新
+    // `ready`。进房间就地拉一次最稳：ask 卡片 / 半截输出当场补齐（症状：侧栏有 ? 图标，
+    // 进去聊天却没有任何提问卡片，刷新才对）。
+    const cached = conversations.has(chatId);
     const store = conversationOf(chatId);
+    if (cached) store.reload();
     activityUnsub = store.subscribe(() => {
         const snapshot = store.get();
         // 快照到了（有 item / 有 seq / 有提问）才算热：此后以这条流为准
@@ -1182,6 +1190,18 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     // 只有当前房间（且流已热身）由流说了算；离开过的房间必须交回服务端 —— 那份本地值
     // 在切走时就跟着订阅一起冻住了，继续本地优先会让 ? 永久亮着。规则见 pendingAsk.ts
     const liveChatId = activityChatId !== '' && warmChats.has(activityChatId) ? activityChatId : '';
+    /*
+     * 当前房间：侧栏投影（chat.list，30s 一次）与房间会话流各算一套 ask —— 两边对不上
+     * 就是有一边漏了事件（流静默卡死 / 快照与流之间的缺口）。以服务端快照为准重拉一次，
+     * 让两边收敛到同一份事实上（症状：侧栏有 ask 图标，进聊天却什么都没有，刷新才对）。
+     */
+    if (liveChatId !== '') {
+        const liveStore = conversations.get(liveChatId);
+        const liveCount = liveStore?.get().asks.length;
+        if (liveStore !== undefined && liveCount !== undefined && liveCount !== (serverPendingAsks[liveChatId] ?? 0)) {
+            liveStore.reload();
+        }
+    }
     const pendingAsks = mergePendingAsks(serverPendingAsks, state.pendingAsks, liveChatId);
     // 题干（侧栏 ? 的 tooltip）：与计数同一次请求回来；没题干的老服务端就不给，tooltip 退回只说个数
     const serverAskTitles: Record<string, string[]> = {};
@@ -1350,14 +1370,31 @@ function installBootstrapHooks(): void {
     hooksInstalled = true;
     window.addEventListener('online', () => {
         // 断网期间最可能来了消息：先把列表补一次，再谈要不要重连
-        if (state.loaded) refreshQuietly();
+        if (state.loaded) {
+            refreshQuietly();
+            resyncActiveConversation();
+        }
         bootstrapIfNeeded();
     });
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState !== 'visible') return;
-        if (state.loaded) refreshQuietly();
+        if (state.loaded) {
+            refreshQuietly();
+            resyncActiveConversation();
+        }
         bootstrapIfNeeded();
     });
+}
+
+/**
+ * 当前房间的会话快照重拉（切回标签页 / 网络恢复时用）。
+ *
+ * 后台标签页的计时器会被浏览器节流，汇总着醒过来时流可能已经静默断了（半开连接 / 睡死）：
+ * 光靠 StreamHub 的巡检要等下一拍，切回来的那一刻先拉一次快照，界面立刻是对的。
+ */
+function resyncActiveConversation(): void {
+    if (activityChatId === '') return;
+    conversations.get(activityChatId)?.reload();
 }
 
 /**

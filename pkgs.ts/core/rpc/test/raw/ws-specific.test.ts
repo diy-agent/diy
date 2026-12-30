@@ -120,4 +120,15 @@ describe('ws-transport 协议特有', () => {
       await new Promise<void>((r) => wss.close(() => r()));
     }
   });
+
+  it('已关闭的传输再注册 onClose 立刻回调（不永远挂着）', () => {
+    const wsLike = { send() {}, on() {} };
+    const t = new WsTransport(wsLike);
+    t.close();
+    let called = 0;
+    t.onClose(() => {
+      called += 1;
+    });
+    expect(called).toBe(1);
+  });
 });

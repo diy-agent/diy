@@ -45,9 +45,6 @@ export class ConversationStore implements ConversationModel {
     readonly capabilities = DEFAULT_CAPABILITIES;
 
     private detachWatch: (() => void) | undefined;
-    private readySeen = false;
-    /** 至少成功拉过一次快照：首次 ready 只在"构造时那次没拉成"的情况下才补拉 */
-    private loadedOnce = false;
 
     constructor(
         private readonly client: ChatClient,
@@ -85,13 +82,19 @@ export class ConversationStore implements ConversationModel {
 
     private apply(event: Parameters<typeof applyEvent>[1]): void {
         if (event.kind === 'ready') {
-            // 首次连接一般不用重拉（构造时已经 load 过）；但那次也可能失败（后端还没起来），
-            // 所以只在"已经拉成功过"时跳过。重连后一律补拉，填平断线期间丢的事件。
-            if (this.readySeen || !this.loadedOnce) this.reload();
-            this.readySeen = true;
+            // 每条流都以 ready 开头（首连 / 重连 / 静默流重开 / 主动重开）—— **一律重拉快照**。
+            //
+            // 为什么首次 ready 也不能省（2026-12-30）：构造时的 load 与流的 attach 是两条并发的
+            // RPC，快照完全可能**早于**流建立（服务端 hasChat 查库是异步的，history 先跑完）——
+            // 那中间产生的事件（首个 ask / 开头的输出）只存在于重拉的快照里。以前「首次 ready
+            // 不重拉」把它们永久丢了：症状就是 ask 卡片不来 / 输出停在半截，刷新才对。
+            this.reload();
             return;
         }
-        this.emit(applyEvent(this.state, event));
+        const next = applyEvent(this.state, event);
+        // 认不出的 frame（含 keepalive 被 mock 漏下来）不产生新对象：别白白惊动订阅者
+        if (next === this.state) return;
+        this.emit(next);
     }
 
     /** 箭头方法：surface 可以把 reload 直接当回调传（不解绑 this） */
@@ -101,7 +104,6 @@ export class ConversationStore implements ConversationModel {
             .load(this.entityId, limit === undefined ? undefined : { limit })
             .then((snapshot) => {
                 if (token !== this.loadToken) return;
-                this.loadedOnce = true;
                 this.emit(fromSnapshot(snapshot));
             })
             .catch((error: unknown) => this.emit({ ...this.state, error: messageOf(error) }));
