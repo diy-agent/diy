@@ -181,6 +181,34 @@ describe.each(ALL_HARNESSES)('ctx 端到端：%s', (_name, h) => {
     }
   });
 
+  it('静态参数一次给齐：base.withContext(fn) 绑定动态 context，每个 bot 各一个 client', async () => {
+    const { binding, client, dispose } = await h.start();
+    try {
+      useDemo(binding);
+      // 静态：api / client / prefix 只给一次
+      const baseClient = createScopedClient({ api: demoApi, client, prefix: 'demo' });
+      // 动态：每个 bot / 每次会话各自一组 context
+      const adminApi = baseClient.withContext(() => ({ jwt: 'admin' }));
+      const guestApi = baseClient.withContext(() => ({ jwt: 'guest' }));
+
+      expect(await adminApi.math.whoami({})).toBe('alice/admin');
+      expect(await guestApi.math.whoami({})).toBe('alice/guest');
+      // 静态信息沿用
+      expect(adminApi.prefix).toBe('demo');
+      expect(adminApi.api).toBe(demoApi);
+      // 可继续换 context（返回新 client，不动原来的）
+      const reswapped = adminApi.withContext(() => ({ jwt: 'guest' }));
+      expect(await reswapped.math.whoami({})).toBe('alice/guest');
+      expect(await adminApi.math.whoami({})).toBe('alice/admin');
+      // base 本身没绑 context → 不带 header（缺 jwt → UNAUTHENTICATED）
+      await expect(baseClient.math.whoami({})).rejects.toMatchObject({
+        code: 'UNAUTHENTICATED',
+      });
+    } finally {
+      await dispose();
+    }
+  });
+
   it('客户端 context 可以是 async；每次调用前求值（header 按次带）', async () => {
     const { binding, client, dispose } = await h.start();
     try {
