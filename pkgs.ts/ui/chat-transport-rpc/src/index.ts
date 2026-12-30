@@ -568,8 +568,14 @@ export class RpcChatClient implements ChatClient {
     readonly projects = {
         create: (input: { name: string; dir?: string; workSpecId?: string }): Promise<Chat> =>
             this.call('projects.create', input),
-        update: (input: { id: string; name?: string; workSpecId?: string; data?: Record<string, unknown> }): Promise<Chat> =>
-            this.call('projects.update', input),
+        update: (input: {
+            id: string;
+            name?: string;
+            workSpecId?: string;
+            /** project bot 审批挡（2026-12-30 Work #276）：auto / human / null（跟随全局）；不传 = 不改 */
+            approvalMode?: ApprovalMode | null;
+            data?: Record<string, unknown>;
+        }): Promise<Chat> => this.call('projects.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('projects.remove', { id }),
         /** 弹系统目录选择器（u70）：返回 { dir: string | null, reason? } */
         pickDirectory: (prompt?: string): Promise<{ dir: string | null; reason?: string }> =>

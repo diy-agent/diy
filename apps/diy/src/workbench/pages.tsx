@@ -47,6 +47,7 @@ import { CompactConfigView } from './CompactConfigView';
 import { FlowTemplatesView } from './FlowTemplatesView';
 import { MaintenanceView } from './MaintenanceView';
 import { ModelConfigView } from './ModelConfigView';
+import { ApprovalView } from './ApprovalView';
 import { DocsMountsCard } from './DocsMountsCard';
 import { area, definePage, defineView, type PageDef } from '@diy-agent/workbench-shell';
 import { COST_PAGE } from './cost';
@@ -420,6 +421,8 @@ function SettingsBody() {
             <div className="min-h-0 flex-1">
                 {section === 'maintenance' ? (
                     <MaintenanceView />
+                ) : section === 'approval' ? (
+                    <ApprovalView />
                 ) : section === 'update' ? (
                     <UpdateView />
                 ) : section === 'compact' ? (
@@ -489,9 +492,14 @@ function WorkflowBar({
     const approvalOverride =
         fields['approvalMode'] === 'auto' || fields['approvalMode'] === 'human' ? fields['approvalMode'] : null;
     const globalMode: 'auto' | 'human' = settings?.approvalMode ?? 'auto';
-    const mode: 'auto' | 'human' = approvalOverride ?? globalMode;
     const projectId = typeof fields['projectId'] === 'string' ? fields['projectId'] : '';
     const project = chats.find((item) => item.id === projectId) as unknown as Record<string, unknown> | undefined;
+    // 三层生效：Work 覆写 → project bot 覆写 → 全局 → auto（与 resolveApprovalMode 同一口径）
+    const projectApprovalOverride =
+        project?.['approvalMode'] === 'auto' || project?.['approvalMode'] === 'human'
+            ? (project['approvalMode'] as 'auto' | 'human')
+            : null;
+    const mode: 'auto' | 'human' = approvalOverride ?? projectApprovalOverride ?? globalMode;
     const spec =
         catalog === null
             ? undefined
@@ -571,7 +579,7 @@ function WorkflowBar({
                     size="xs"
                     variant="ghost"
                     disabled={busy}
-                    title={`清除任务覆写（跟随全局默认：${globalMode === 'auto' ? '自动挡' : '人参与'}）`}
+                    title={`清除任务覆写（跟随 project bot / 全局：${(projectApprovalOverride ?? globalMode) === 'auto' ? '自动挡' : '人接管'}）`}
                     onClick={() => updateMode(null)}
                 >
                     跟随全局

@@ -326,7 +326,9 @@ export const AssembleGlobalsSchema = z.object({
                 approvalMode: z
                     .enum(['auto', 'human'])
                     .optional()
-                    .describe('生效的审批挡（auto 自动挡 / human 人参与）'),
+                    .describe(
+                        '生效的审批挡（Work 覆写 → project bot → 全局 → auto）：auto = 自动挡（满足条件时系统自动验收归档，不用等人）；human = 人接管（等人验收 / 打回）',
+                    ),
                 flow: z
                     .object({
                         id: z.string(),
@@ -376,7 +378,7 @@ export const AssembleGlobalsSchema = z.object({
         )
         .optional()
         .describe(
-            '进行中 Work 的 map（key = Work 号，唯一账本上下文）：自动挂在上下文；归档（closed）的 Work 不在里面',
+            '进行中 Work 的 map（key = Work 号，唯一账本上下文）：自动挂在上下文；归档（closed）的 Work 不在里面。每条 approvalMode = 生效审批挡（auto = 系统自动验收归档，不用等人；human = 等人验收/打回）',
         ),
     // 2026-12-25 用户裁：Loop 停用 —— `vars.loop` 不再注入（schema 里也不留这个字段的描述，
     // 否则上下文 help 还会指导模型「看 vars.loop.enabled 调 loop_report」）。恢复 loop 时从 git 历史解回。

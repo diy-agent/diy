@@ -46,8 +46,8 @@ import {
 } from '@ai-sdk/openai-compatible/internal';
 
 import {
-    effectiveApprovalMode,
     flowView,
+    resolveApprovalMode,
     mentionsOf,
     stripMentionLinks,
     type ChatSkillRef,
@@ -2717,14 +2717,25 @@ export class BotRuntime {
                 if (work !== undefined) works = [work];
             }
         }
+        // project bot 审批挡覆盖（2026-12-30 Work #276）：本会话涉及的项目（project 房 = 自己；task/worker 房 = 该 Work 的项目）
+        const projectIds = new Set<string>();
+        if (this.deps.spec.type === 'project') projectIds.add(this.id);
+        for (const work of works) projectIds.add(work.projectId);
+        const projectModes = new Map<string, ApprovalMode | null>();
+        for (const projectId of projectIds) {
+            projectModes.set(projectId, await this.deps.domainStore.projectApprovalModeOf(projectId));
+        }
+        const singleProjectId = works[0]?.projectId ?? (this.deps.spec.type === 'project' ? this.id : undefined);
+        const projectApprovalMode = singleProjectId === undefined ? null : (projectModes.get(singleProjectId) ?? null);
         const facts: WorkContextFacts[] = await Promise.all(
             works.map(async (work) => {
                 const workItems = await this.deps.store.listWorkItems(work.id);
                 const flowEvents = await this.deps.store.listFlowEvents(work.id);
-                const approvalMode = effectiveApprovalMode(
-                    work.approvalMode ?? null,
-                    this.deps.flowSettings?.() ?? null,
-                );
+                const approvalMode = resolveApprovalMode({
+                    work: work.approvalMode ?? null,
+                    projectBot: projectModes.get(work.projectId) ?? null,
+                    global: defaultApprovalMode,
+                });
                 const lastHuman = await this.deps.store.lastHumanChatAt(work.id);
                 const remindState = this.workItemsRemindStateOf(
                     workItems,
@@ -2756,6 +2767,7 @@ export class BotRuntime {
             works: facts,
             ...(catalog === undefined ? {} : { catalog }),
             defaultApprovalMode,
+            ...(projectApprovalMode === null ? {} : { projectApprovalMode }),
         };
     }
 

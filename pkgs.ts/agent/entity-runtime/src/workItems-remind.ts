@@ -106,7 +106,7 @@ export const LEDGER_SHAPE =
     '**Work 级工具（`workitem_*` / `journal` / `flow_move` / `work_artifact` / `worker_lease_acquire|list` 等）一律必填 `workId`**（= `vars.works` 对应条目里的 `id`）—— 没有默认 / 当前 Work；跨 Work 直接换 workId。' +
     '一条WorkItem只有 `workitem`（WorkItem全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**由你标注完成**）/ `closed`（**验收过**）。' +
     '**WorkItem勾选只有 AI（你）能做**：每做完一条**立刻**用 `workitem_upsert` 把它 `status: "done"`（可一次多条）；' +
-    '**验收 / 打回是 Work 级**（人对 Work 验收 → done 条目收成 closed + Work 归档；打回 → done 条目退回 open）；自动挡由 flow-loop 自动验收 + 归档。' +
+    '**验收 / 打回是 Work 级**：`vars.works` 条目的 `approvalMode` 是生效挡 —— **auto 自动挡**：条件满足时系统自动验收 + 归档（**不用等人**）；**human 人接管**：等人点验收 / 打回；打回 → done 条目退回 open；你不再自己收。' +
     '**done 的判据 = 开发活动完成**（2026-12-23 用户裁）：worktree 里功能做完（测试过、开 PR 交 review）就算 done；' +
     'review / 合入 / 上线是**流程层**的事，不改变WorkItem状态（流程进度在 `vars.works` 对应条目的 `flow` 里，见下）；' +
     '**没标 done = 你的活没交付**。' +
@@ -188,7 +188,7 @@ export function promptReminder(mode: RemindMode): string {
         '做完把该条 `status` 标 `done`（`workitem_upsert`）、要记的写进 `journal`；' +
         '有 flow 时跟着对应条目的 `flow.current` 推进（`flow_move`）；' +
         '**工具一律显式传 `workId`**（= `vars.works` 条目里的 `id`；没有默认 / 当前 Work，跨 Work 直接换 id）；' +
-        'Work 级验收 / 打回归人（人参与挡）或由 flow-loop 自动挡完成（你不再自己标 closed）。' +
+        'Work 级验收 / 打回：auto 自动挡由系统自动验收归档（不用等人）；human 人接管则等人点（你不再自己标 closed）。' +
         'WorkItem变了就让账本跟着变（`workitem_upsert` / `workitem_drop`）。'
     );
 }
@@ -245,9 +245,16 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
             '（只有一步的小改就落一条；别记实现步骤）'
         );
     if (state.waiting.length > 0) {
+        const tail = '有被打回的（回到 open）就按打回原因改完再标 done';
+        if (state.approvalMode === 'auto') {
+            return (
+                `${state.waiting.join('、')} 已标 done 等验收 —— 当前是自动挡（approvalMode=auto）：系统会自动验收 + 归档，不用等人；` +
+                `你不用自己收（也不能自己标 closed）；${tail}`
+            );
+        }
         return (
-            `${state.waiting.join('、')} 已标 done 等验收 —— 验收归人（Work 级：人在界面点「验收」或「打回」；自动挡由 flow-loop 代为验收归档），你不再自己收；` +
-            '有被打回的（回到 open）就按打回原因改完再标 done'
+            `${state.waiting.join('、')} 已标 done 等验收 —— 当前是人接管挡（approvalMode=human）：等人点验收 / 打回，` +
+            `你不再自己收；${tail}`
         );
     }
     if (state.flowStep !== undefined && state.openCount === 0) {
@@ -260,7 +267,8 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
     if (state.openCount > 0)
         return (
             `还有 ${String(state.openCount)} 条 WorkItem 是 open：**勾选只有你能做（人的界面没有打勾按钮）** —— ` +
-            '每做完一条立刻 `workitem_upsert` 标 `status: "done"`（可一次多条）；全部标 done 后等人验收' +
+            '每做完一条立刻 `workitem_upsert` 标 `status: "done"`（可一次多条）；全部标 done 后' +
+            (state.approvalMode === 'auto' ? '自动挡会自动验收归档' : '等人验收') +
             (state.flowStep === undefined
                 ? ''
                 : `；另外 flow 还没走完（当前阶段：${state.flowStep}）——做完用 \`flow_move({ action: "advance" })\` 推进`)
