@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { openAsyncStore } from '../src/async-store';
-import type { TaskInput } from '../src/db';
+import type { WorkInput } from '../src/db';
 
 const dir = mkdtempSync(join(tmpdir(), 'diy-async-store-'));
 afterAll(() => {
@@ -23,7 +23,7 @@ afterAll(() => {
 
 const project = { id: 'proj:test', name: '测试项目', dir: null, createdAt: 0 };
 
-function taskInput(id: string, projectId = 'proj:test'): TaskInput {
+function taskInput(id: string, projectId = 'proj:test'): WorkInput {
     return { id, title: id, projectId, dir: null, status: 'open', closedAt: null };
 }
 
@@ -39,20 +39,20 @@ describe('openAsyncStore（inline）', () => {
     it('方法返回 Promise；store.db 是异步端口；报错以 reject 回来', async () => {
         const store = await openAsyncStore(':memory:');
         await store.saveProject(project);
-        await store.saveTask(taskInput('task:1'));
-        expect((await store.listTasks()).map((task) => task.id)).toEqual(['task:1']);
+        await store.saveWork(taskInput('task:1'));
+        expect((await store.listWorks()).map((work) => work.id)).toEqual(['task:1']);
 
-        const row = (await store.db.prepare('SELECT COUNT(*) AS n FROM work_tasks').get()) as { n: number };
+        const row = (await store.db.prepare('SELECT COUNT(*) AS n FROM work_works').get()) as { n: number };
         expect(Number(row.n)).toBe(1);
 
-        await expect(store.saveTask(taskInput('task:2', 'proj:missing'))).rejects.toThrow(/不存在/);
+        await expect(store.saveWork(taskInput('task:2', 'proj:missing'))).rejects.toThrow(/不存在/);
         await store.close();
     });
 
     it('只读查询口（reads）也能 await（同进程）', async () => {
         const store = await openAsyncStore(':memory:');
         await store.saveProject(project);
-        await store.saveTask(taskInput('task:1'));
+        await store.saveWork(taskInput('task:1'));
         expect(await store.reads.turnRequests({ chatId: 'task:1' })).toEqual([]);
         expect((await store.reads.usageSummary({ groupBy: 'day' })).total.turns).toBe(0);
         await store.close();
@@ -63,13 +63,13 @@ describe('openAsyncStore（isolated）', () => {
     it('子进程托管 sync Store：方法 / SessionLog / 裸 SQL / 账本事件都走 IPC，数据落文件', async () => {
         const file = join(dir, 'store.db');
         const seen: string[] = [];
-        const store = await openAsyncStore(file, { isolated: true, onLedgerChange: (taskId) => seen.push(taskId) });
+        const store = await openAsyncStore(file, { isolated: true, onLedgerChange: (workId) => seen.push(workId) });
 
         await store.saveProject(project);
-        await store.saveTask(taskInput('task:1'));
-        expect((await store.listTasks()).map((task) => task.id)).toEqual(['task:1']);
+        await store.saveWork(taskInput('task:1'));
+        expect((await store.listWorks()).map((work) => work.id)).toEqual(['task:1']);
 
-        await store.saveWorkItem({ taskId: 'task:1', workitem: 'WorkItem 1', status: 'open' });
+        await store.saveWorkItem({ workId: 'task:1', workitem: 'WorkItem 1', status: 'open' });
         expect((await store.listWorkItems('task:1')).map((item) => item.workitem)).toEqual(['WorkItem 1']);
         await until(() => seen.includes('task:1'));
 
@@ -77,7 +77,7 @@ describe('openAsyncStore（isolated）', () => {
         expect(await store.sessionJournal('bot:x').load()).toBeUndefined();
 
         // store.db 裸 SQL 也打到同一个子进程连接
-        const row = (await store.db.prepare('SELECT COUNT(*) AS n FROM work_tasks').get()) as { n: number };
+        const row = (await store.db.prepare('SELECT COUNT(*) AS n FROM work_works').get()) as { n: number };
         expect(Number(row.n)).toBe(1);
 
         // 只读查询口（reads）：在子进程里对着同一条连接整段跑完，结果跨 IPC 回来
@@ -85,13 +85,13 @@ describe('openAsyncStore（isolated）', () => {
         expect((await store.reads.usageSummary({ groupBy: 'day' })).total.turns).toBe(0);
 
         // 报错跨进程保留文案
-        await expect(store.saveTask(taskInput('task:2', 'proj:missing'))).rejects.toThrow(/不存在/);
+        await expect(store.saveWork(taskInput('task:2', 'proj:missing'))).rejects.toThrow(/不存在/);
 
         await store.close();
 
         // 关掉重开：数据真写进了文件（不是只在子进程内存里）
         const again = await openAsyncStore(file, { isolated: true });
-        expect((await again.listTasks()).map((task) => task.id)).toEqual(['task:1']);
+        expect((await again.listWorks()).map((work) => work.id)).toEqual(['task:1']);
         await again.close();
     });
 
@@ -103,14 +103,14 @@ describe('openAsyncStore（isolated）', () => {
             onLeaseChange: (workId) => seen.push(workId),
         });
         await store.saveProject(project);
-        await store.saveTask(taskInput('task:lease'));
+        await store.saveWork(taskInput('task:lease'));
         // 派活者 bot（Work 的 owner；type 不是 worker 即可）
         await store.db
             .prepare(
                 'INSERT OR REPLACE INTO agent_bots (id, type, domain_id, model_key, deleted_at, color, instructions, reasoning_effort, root_dir) VALUES (?,?,?,?,?,?,?,?,?)',
             )
             .run('owner-bot', 'project', 'task:lease', null, null, '#000', '', null, '/tmp/owner');
-        await store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 'task:lease'").run();
+        await store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot' WHERE id = 'task:lease'").run();
 
         const lease = await store.acquireWorkerLease({ workId: 'task:lease' });
         await until(() => seen.includes('task:lease'));

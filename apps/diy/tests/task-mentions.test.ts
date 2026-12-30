@@ -10,7 +10,7 @@ import { mentionLinkOf } from '@diy-agent/protocol';
 import { parseMentions } from '../server/app';
 
 const TARGETS = {
-    tasks: [
+    works: [
         { id: 'task:t-001', number: 1, title: '任务树与多会话', status: 'open' },
         { id: 'task:t-002', number: 2, title: '任务提及列表与 chip', status: 'closed' },
     ],

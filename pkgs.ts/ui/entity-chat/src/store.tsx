@@ -50,7 +50,7 @@ import {
 } from './address';
 import type { NavAddress } from './address';
 import { drafts, type DraftsTransport } from './drafts';
-import { isClosed, type Chat, type TaskStatus } from './model';
+import { isClosed, type Chat, type WorkStatus } from './model';
 import type { ModelSetup, Provider } from './models';
 import { mergePendingAsks } from './pendingAsk';
 
@@ -129,8 +129,8 @@ export function useConversationOf(chatId: string): ConversationStore {
 interface ShellState {
     chats: Chat[];
     /**
-     * Work（work_tasks）的 UI 行（批 11 / u43）：与 Chat 同形（type='task'）+ Work 级字段。
-     * Work 不再有自己的聊天房 —— 它们不在 chats 里，从 `tasks.list` 单独拉。
+     * Work（work_works）的 UI 行（批 11 / u43）：与 Chat 同形（type='task'）+ Work 级字段。
+     * Work 不再有自己的聊天房 —— 它们不在 chats 里，从 `works.list` 单独拉。
      */
     works: Chat[];
     /**
@@ -808,7 +808,7 @@ function updateEntityOf(id: string, patch: { name?: string; data?: Record<string
             ...(patch.data === undefined ? {} : { data: patch.data }),
         });
     }
-    return client.tasks.update({
+    return client.works.update({
         id,
         ...(patch.name === undefined ? {} : { title: patch.name }),
         ...(patch.data === undefined ? {} : { data: patch.data }),
@@ -817,7 +817,7 @@ function updateEntityOf(id: string, patch: { name?: string; data?: Record<string
 
 /** 删一个域对象：项目连带子任务（服务端做级联），任务只删自己 */
 function removeEntityOf(id: string): Promise<{ deleted?: string[] }> {
-    return chatOf(id)?.type === 'project' ? client.projects.remove(id) : client.tasks.remove(id);
+    return chatOf(id)?.type === 'project' ? client.projects.remove(id) : client.works.remove(id);
 }
 
 export function chatOf(id: string): Chat | undefined {
@@ -1149,13 +1149,13 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     // 走 `diy.models.list`，与 chats / bots 共用同一条 RPC 连接
     const [chats, workRes, botRows, catalog] = await Promise.all([
         client.chat.list(),
-        // 批 11 / u43：Work 列表从 tasks.list 取（不在 chat.list 里了）；老假客户端没这条通道当空表
-        client.tasks?.list === undefined ? Promise.resolve({ tasks: [] }) : client.tasks.list(),
+        // 批 11 / u43：Work 列表从 works.list 取（不在 chat.list 里了）；老假客户端没这条通道当空表
+        client.works?.list === undefined ? Promise.resolve({ works: [] }) : client.works.list(),
         // 老客户端 / 测试的假客户端可能还没有这条通道 —— 没有就当空表（房间照样列得出来）
         client.chat?.bots === undefined ? Promise.resolve([]) : client.chat.bots(),
         client.models.list(),
     ]);
-    const works = workRes?.tasks ?? [];
+    const works = workRes?.works ?? [];
     // 化身由服务端现算（名字从依附对象来，前端算不出来）——
     // 老客户端 / 测试的假客户端没有这条通道时容错成空表
     const { bots, profiles: botProfiles } = projectionOf((botRows ?? []) as BotListRow[]);
@@ -1494,7 +1494,7 @@ export const actions = {
      * 时刻只在这里盖：CLI / 手改 data 直接改 status 不会带时间（表里显示「—」），
      * 这是有意的 —— 枚举归 UI，不把任务语义塞进通用的 actor。
      */
-    setChatStatus(id: string, status: TaskStatus): Promise<void> {
+    setChatStatus(id: string, status: WorkStatus): Promise<void> {
         return updateEntityOf(id, {
             // 关闭时顺手**取消置顶**（用户 2026-11-28 裁）：置顶区只列未关闭的任务，
             // 留着一个看不见的 pin，重开时会突然又回到顶上 —— 那更不可预测。
@@ -1568,12 +1568,12 @@ export const actions = {
     /**
      * 任务级工作流（批 24）：启用工作 / 切换工作流 / 关闭工作（`flowId: null`）。
      *
-     * 为什么不能只发 `tasks.update`：工作流条读的是 store 里的 chat（`data.flowId`），
+     * 为什么不能只发 `works.update`：工作流条读的是 store 里的 chat（`data.flowId`），
      * 写完后若不立刻 `refresh()`，条要等房间列表的 30s 轮询才变（2026-12-24 lab 实测
      * 「点了启用工作很久没反应」）。
      */
-    setTaskFlow(id: string, flowId: string | null): Promise<void> {
-        return client.tasks
+    setWorkFlow(id: string, flowId: string | null): Promise<void> {
+        return client.works
             .update({ id, flowId })
             .then(() => refresh())
             .catch((error: unknown) => {
@@ -1583,8 +1583,8 @@ export const actions = {
     },
 
     /** 任务级审批挡覆写（批 24 v3）：'auto' | 'human' | null（null = 跟随全局默认）；写后重拉房间列表 */
-    setTaskApprovalMode(id: string, approvalMode: 'auto' | 'human' | null): Promise<void> {
-        return client.tasks
+    setWorkApprovalMode(id: string, approvalMode: 'auto' | 'human' | null): Promise<void> {
+        return client.works
             .update({ id, approvalMode })
             .then(() => refresh())
             .catch((error: unknown) => {
@@ -1665,11 +1665,11 @@ export const actions = {
      * 失败会 rethrow（同时也写 state.error）：对话框要靠这个信号决定「描述草稿清不清」——
      * 建任务失败还清掉草稿，等于把用户写的一大段话丢了一次。
      */
-    createTask(projectId: string, name: string): Promise<void> {
+    createWork(projectId: string, name: string): Promise<void> {
         const project = chatOf(projectId);
         const trimmed = name.trim();
         if (trimmed === '') return Promise.resolve();
-        return client.tasks
+        return client.works
             .create({
                 projectId,
                 title: trimmed,
@@ -1696,7 +1696,7 @@ export const actions = {
 
     /**
      * 打开一个 Work：回到所属项目的 dir bot 页（Work 页 2026-12-28 删除；
-     * 2026-12-28 u80 去聚焦后不再有 tasks.focus —— 只是导航）。
+     * 2026-12-28 u80 去聚焦后不再有 works.focus —— 只是导航）。
      */
     openWork(id: string): Promise<void> {
         const work = state.works.find((item) => item.id === id) as unknown as Record<string, unknown> | undefined;
@@ -1715,7 +1715,7 @@ export const actions = {
             status?: 'open' | 'closed';
         },
     ): Promise<void> {
-        return client.tasks
+        return client.works
             .update({ id, ...patch })
             .then(() => refresh())
             .catch((error: unknown) => {
@@ -1798,11 +1798,11 @@ export function openLinkedChat(id: string): Promise<void> {
  * 任务级工作流（批 24）：启用 / 切换 / 关闭（`flowId: null`）。写后重拉房间列表，
  * 返回的 promise 解析时工作流条已是新状态（不等 30s 轮询）。
  */
-export function setTaskFlow(id: string, flowId: string | null): Promise<void> {
-    return actions.setTaskFlow(id, flowId);
+export function setWorkFlow(id: string, flowId: string | null): Promise<void> {
+    return actions.setWorkFlow(id, flowId);
 }
 
 /** 任务级审批挡覆写（'auto' / 'human' / null=跟随全局）；写后重拉房间列表。 */
-export function setTaskApprovalMode(id: string, approvalMode: 'auto' | 'human' | null): Promise<void> {
-    return actions.setTaskApprovalMode(id, approvalMode);
+export function setWorkApprovalMode(id: string, approvalMode: 'auto' | 'human' | null): Promise<void> {
+    return actions.setWorkApprovalMode(id, approvalMode);
 }

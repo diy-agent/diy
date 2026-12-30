@@ -19,7 +19,7 @@ describe('listChats / 聚焦 Work（store）', () => {
     it('listChats 只给 dir bot 房（project）+ 内置房，不再派生 task 房', () => {
         const store = openTestStore();
         store.saveProject({ id: 'proj:a', name: '项目 A', dir: null, createdAt: 1 });
-        store.saveTask({
+        store.saveWork({
             id: 'task:a1',
             title: 'Work 一',
             projectId: 'proj:a',
@@ -30,9 +30,9 @@ describe('listChats / 聚焦 Work（store）', () => {
             ownerBotId: 'bot-dir-a',
         });
         // 读回 Work（Work 级覆盖三列 2026-12-28 已删）
-        const task = store.taskOf('task:a1');
-        expect(task).toMatchObject({ ownerBotId: 'bot-dir-a' });
-        expect(task).not.toHaveProperty('modelKey');
+        const work = store.workOf('task:a1');
+        expect(work).toMatchObject({ ownerBotId: 'bot-dir-a' });
+        expect(work).not.toHaveProperty('modelKey');
         const chats = store.listChats();
         expect(chats.some((chat) => chat.type === 'task' || chat.id === 'task:a1')).toBe(false);
         expect(chats.some((chat) => chat.id === 'proj:a')).toBe(true);
@@ -57,7 +57,7 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
 
     function seedWorks(store: ReturnType<typeof openTestStore>, projectId = 'proj:focus'): void {
         store.saveProject({ id: projectId, name: '项目', dir: null, createdAt: 1 });
-        store.saveTask({
+        store.saveWork({
             id: 'work-1',
             title: '工作一',
             projectId,
@@ -67,7 +67,7 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
             pinnedAt: null,
             ownerBotId: BOT_A.id,
         });
-        store.saveTask({
+        store.saveWork({
             id: 'work-2',
             title: '工作二',
             projectId,
@@ -85,8 +85,8 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
             const spec = projectSpec();
             const store = openTestStore();
             seedWorks(store);
-            store.saveWorkItem({ taskId: 'work-1', workitem: '工作一项', status: 'open' });
-            store.saveWorkItem({ taskId: 'work-2', workitem: '工作二项', status: 'open' });
+            store.saveWorkItem({ workId: 'work-1', workitem: '工作一项', status: 'open' });
+            store.saveWorkItem({ workId: 'work-2', workitem: '工作二项', status: 'open' });
             const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills') });
             const after = await h.chat.nextRequestEstimate();
             const body = JSON.parse(after.text) as { system?: string };
@@ -120,7 +120,7 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
             const store = openTestStore();
             seedWorks(store);
             store.saveProject({ id: 'proj:other', name: '别的项目', dir: null, createdAt: 1 });
-            store.saveTask({
+            store.saveWork({
                 id: 'work-other',
                 title: '别人的工作',
                 projectId: 'proj:other',
@@ -193,7 +193,7 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
             seedWorks(store, TEST_PROJECT_ID);
             seedBot(store, { id: BOT_A.id, type: 'project', domainId: TEST_PROJECT_ID });
             store.saveProject({ id: 'proj:other', name: '别的项目', dir: null, createdAt: 1 });
-            store.saveTask({
+            store.saveWork({
                 id: 'work-other',
                 title: '别人的工作',
                 projectId: 'proj:other',
@@ -203,7 +203,7 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
                 pinnedAt: null,
                 ownerBotId: BOT_A.id,
             });
-            store.db.prepare("UPDATE work_tasks SET owner_bot_id = ? WHERE id IN ('work-1','work-2')").run(BOT_A.id);
+            store.db.prepare("UPDATE work_works SET owner_bot_id = ? WHERE id IN ('work-1','work-2')").run(BOT_A.id);
             const lease = store.acquireWorkerLease({ workId: 'work-2', parentBotId: BOT_A.id });
             const workerSpec = store.workerChatOf(lease.sessionId);
             expect(workerSpec?.type).toBe('worker');

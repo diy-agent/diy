@@ -1,10 +1,10 @@
-// MentionChip / TaskMentionChip —— 消息正文里的提及 chip + 悬停卡片（u34 → u41）
+// MentionChip / WorkMentionChip —— 消息正文里的提及 chip + 悬停卡片（u34 → u41）
 //
 // 2026-12-20 u41：提及变成稳定富文本记号 `[显示](mention:<type>:<id>)`（kind = task / project，
 // id = 实体 id）；渲染只按 type+id 现查 chats（名字 / 编号 / 状态都是现算），`[]` 里的显示文本
 // 只是快照。悬停卡片与点击导航两类型共用同一种展示。
 //
-// 旧 `@<n>`（u34）保留兼容：`TaskMentionChip` 按任务号解析成 task 的 MentionChip。
+// 旧 `@<n>`（u34）保留兼容：`WorkMentionChip` 按任务号解析成 task 的 MentionChip。
 // 数据两源：
 //   · 新消息 / 结构化字段：`ChatMentionRef`（服务端解析、存在 item.data.mentions）——
 //     带 kind / id / 名称快照 / 状态快照；
@@ -41,21 +41,21 @@ function MentionChipView({
     const chats = useChats();
     const works = useWorks();
     const chat = chats.find((entry) => entry.id === id) ?? works.find((entry) => entry.id === id);
-    const isTask = kind === 'task';
+    const isWork = kind === 'task';
     const number =
-        isTask && chat !== undefined && chat.type === 'task' ? taskNumberOf(chat) : (mention?.number ?? undefined);
+        isWork && chat !== undefined && chat.type === 'task' ? taskNumberOf(chat) : (mention?.number ?? undefined);
     const title = chat !== undefined ? chatTitle(chat) : mention?.title;
-    const status = isTask ? (chat !== undefined ? taskStatusOf(chat) : mention?.status) : undefined;
+    const status = isWork ? (chat !== undefined ? taskStatusOf(chat) : mention?.status) : undefined;
     const statusLabel = status === 'closed' ? 'closed' : 'open';
-    const text = label ?? (isTask && number !== undefined ? `@${number}` : `@${title ?? id}`);
-    const badge = isTask ? (number === undefined ? `@${id}` : `@${number}`) : `@${title ?? id}`;
+    const text = label ?? (isWork && number !== undefined ? `@${number}` : `@${title ?? id}`);
+    const badge = isWork ? (number === undefined ? `@${id}` : `@${number}`) : `@${title ?? id}`;
     const displayTitle = title === undefined || title === '' ? badge : `${badge} ${title}`;
-    const triggerTitle = isTask
+    const triggerTitle = isWork
         ? number === undefined
             ? `任务 ${displayTitle}`
             : `任务 @${number}${title === undefined || title === '' ? '' : ` ${title}`}`
         : `项目 ${title ?? id}`;
-    const description = isTask
+    const description = isWork
         ? `${statusLabel} · 点击打开任务`
         : kind === 'global'
           ? '全局 · 点击打开'
@@ -94,7 +94,7 @@ export function MentionChip({
 }
 
 /** 旧 `@<n>` 任务提及（u34，保留兼容）：按任务号/快照解出任务 id → 走 MentionChip */
-export function TaskMentionChip({
+export function WorkMentionChip({
     number,
     label,
     mention,
@@ -106,14 +106,14 @@ export function TaskMentionChip({
     const chats = useChats();
     const works = useWorks();
     // 批 11 / u43：task 提及查 Work 列表（Work 不在 chats 里）
-    const task = works.find((work) => taskNumberOf(work) === number) ?? chats.find((chat) => chat.type === 'task' && taskNumberOf(chat) === number);
-    const taskId = mention?.id ?? task?.id;
+    const work = works.find((work) => taskNumberOf(work) === number) ?? chats.find((chat) => chat.type === 'task' && taskNumberOf(chat) === number);
+    const workId = mention?.id ?? work?.id;
     const text = label ?? `@${number}`;
-    if (taskId === undefined || taskId === '') return <>{text}</>;
+    if (workId === undefined || workId === '') return <>{text}</>;
     return (
         <MentionChip
             kind="task"
-            id={taskId}
+            id={workId}
             label={text}
             {...(mention === undefined ? {} : { mention: { ...mention, number: mention.number ?? number } })}
         />

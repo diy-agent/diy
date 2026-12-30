@@ -1,12 +1,12 @@
 // retire-batches-migration.test.ts —— 迁移 151（2026-12-28，批退役）：
-//   · 删 work_batches；删 work_tasks 三列覆盖（model_key / reasoning_effort / instructions）；
-//   · work_tasks +flow_current（从批 flow 游标回填）；
+//   · 删 work_batches；删 work_works 三列覆盖（model_key / reasoning_effort / instructions）；
+//   · work_works +flow_current（从批 flow 游标回填）；
 //   · work_flow_events 去 batch_id（保留历史）。
 import { describe, expect, it } from 'vitest';
 
 import { migrations, type MigrationRuntime } from '@diy-agent/migration';
 
-import { openTestStore } from './test-store';
+import { applyWorkNaming, openTestStore, rewindWorkNaming } from './test-store';
 
 function runtimeOf(store: ReturnType<typeof openTestStore>): MigrationRuntime {
     const hasTable = (name: string): boolean =>
@@ -35,7 +35,7 @@ function runtimeOf(store: ReturnType<typeof openTestStore>): MigrationRuntime {
 }
 
 describe('retire-batches 迁移 151', () => {
-    it('最终 schema：work_batches 不在；work_tasks 有 flow_current、无三列覆盖；work_flow_events 无 batch_id', () => {
+    it('最终 schema：work_batches 不在；work_works 有 flow_current、无三列覆盖；work_flow_events 无 batch_id', () => {
         const store = openTestStore(':memory:');
         const tables = new Set(
             (store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(
@@ -44,7 +44,7 @@ describe('retire-batches 迁移 151', () => {
         );
         expect(tables.has('work_batches')).toBe(false);
         const taskCols = new Set(
-            (store.db.prepare('PRAGMA table_info(work_tasks)').all() as Array<{ name: string }>).map((r) => r.name),
+            (store.db.prepare('PRAGMA table_info(work_works)').all() as Array<{ name: string }>).map((r) => r.name),
         );
         expect(taskCols.has('flow_current')).toBe(true);
         for (const gone of ['model_key', 'reasoning_effort', 'instructions']) expect(taskCols.has(gone)).toBe(false);
@@ -52,7 +52,7 @@ describe('retire-batches 迁移 151', () => {
             (store.db.prepare('PRAGMA table_info(work_flow_events)').all() as Array<{ name: string }>).map((r) => r.name),
         );
         expect(eventCols.has('batch_id')).toBe(false);
-        expect(eventCols.has('task_id')).toBe(true);
+        expect(eventCols.has('work_id')).toBe(true);
         store.db.close();
     });
 
@@ -64,6 +64,8 @@ describe('retire-batches 迁移 151', () => {
 
         // 造「迁移前」形状（在同一库上加回旧结构）
         store.saveProject({ id: 'proj-1', name: 'p', dir: null, createdAt: 1 });
+        // 151 的历史形态（157 改名之前）：先摆回 156 形态再种旧表/旧列
+        rewindWorkNaming(store);
         store.db
             .prepare("INSERT INTO work_tasks (id, number, title, project_id, status, created_at, updated_at, flow_id) VALUES ('w1', 1, 'Work', 'proj-1', 'open', 1, 1, 'dev')")
             .run();
@@ -82,15 +84,16 @@ describe('retire-batches 迁移 151', () => {
         expect(migration.done(rt)).toBe(false);
         migration.up(rt);
         expect(migration.done(rt)).toBe(true);
+        applyWorkNaming(store);
 
-        const task = store.taskOf('w1');
-        expect(task?.flowCurrent).toBe('verify'); // 取最近的未收批（id 2, closed_at NULL）
+        const work = store.workOf('w1');
+        expect(work?.flowCurrent).toBe('verify'); // 取最近的未收批（id 2, closed_at NULL）
         expect(rt.hasTable('work_batches')).toBe(false);
-        const events = store.db.prepare('SELECT * FROM work_flow_events WHERE task_id = ?').all('w1') as Array<
+        const events = store.db.prepare('SELECT * FROM work_flow_events WHERE work_id = ?').all('w1') as Array<
             Record<string, unknown>
         >;
         expect(events).toHaveLength(1);
-        expect(events[0]).toMatchObject({ task_id: 'w1', kind: 'advance', from_stage: 'dev', to_stage: 'verify' });
+        expect(events[0]).toMatchObject({ work_id: 'w1', kind: 'advance', from_stage: 'dev', to_stage: 'verify' });
         expect(events[0]).not.toHaveProperty('batch_id');
 
         // 幂等：再跑一遍不炸

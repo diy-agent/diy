@@ -10,7 +10,7 @@
 //
 // 依赖倒置：这里只定义「要存什么、怎么查」的接口与纯类型；SQL 实现由宿主
 // （entity-runtime/db.ts 的 Store）提供，组合根（apps/diy）装配。
-// 父 Work（parentTaskId）与子 session（childTaskId）不落 work_delegations 列 ——
+// 父 Work（parentWorkId）与子 session（childWorkId）不落 work_delegations 列 ——
 // 一律由持久化实现按 lease_id 关联 `work_worker_leases`（lease.work_id / lease.session_id）投影出来。
 
 /** 可等待值：端口方法允许同步实现（测试用内存 store）或异步实现（宿主 AsyncStore） */
@@ -42,7 +42,7 @@ export type DelegationLeaseStatus = 'active' | 'released' | 'expired' | 'revoked
 /**
  * 一条委派记录（挂在执行租约上的评审/回执叠加）。
  *
- * `parentTaskId` / `childTaskId` / `leaseStatus` 是**只读投影**（不是 work_delegations 的列）：
+ * `parentWorkId` / `childWorkId` / `leaseStatus` 是**只读投影**（不是 work_delegations 的列）：
  * 由持久化实现按 `lease_id` 关联 `work_worker_leases` 得出（lease.work_id / lease.session_id / lease.status）。
  */
 export interface DelegationRow {
@@ -50,9 +50,9 @@ export interface DelegationRow {
     /** 执行租约 id（`work_worker_leases.id`；NOT NULL） */
     leaseId: string;
     /** 只读投影：lease.work_id（父 Work） */
-    parentTaskId: string;
+    parentWorkId: string;
     /** 只读投影：lease.session_id（worker session；历史/异常行可为 null） */
-    childTaskId: string | null;
+    childWorkId: string | null;
     /** 只读投影：lease.status（执行事实；评审不因它终态而拒绝迟到评审） */
     leaseStatus: DelegationLeaseStatus | null;
     parentWorkItemId: string | null;
@@ -72,7 +72,7 @@ export interface DelegationEventRow {
     seq: number;
     eventId: string;
     delegationId: string;
-    parentTaskId: string;
+    parentWorkId: string;
     /** 回执：`review-request` / `blocked` / `settled` / `failed` / `stopped` / `merged`；指令：`review-approved` / `reject` / `merge-authorized` / `reclaimed` */
     kind: string;
     replyTo: string | null;
@@ -97,7 +97,7 @@ export interface DelegationInsertInput {
 export interface DelegationEventInput {
     eventId: string;
     delegationId: string;
-    parentTaskId: string;
+    parentWorkId: string;
     kind: string;
     replyTo?: string | null;
     artifactVersion?: number | null;
@@ -113,15 +113,15 @@ export interface DelegationEventInput {
 
 export interface DelegationListFilter {
     /** 按 lease.work_id 筛（父 Work） */
-    parentTaskId?: string;
+    parentWorkId?: string;
     /** 按 lease.session_id 筛（子 session） */
-    childTaskId?: string;
+    childWorkId?: string;
     leaseId?: string;
     reviewState?: DelegationReviewState;
 }
 
 export interface DelegationEventListFilter {
-    parentTaskId?: string;
+    parentWorkId?: string;
     delegationId?: string;
     /** 只取 seq > sinceSeq 的（inbox 增量） */
     sinceSeq?: number;
@@ -134,7 +134,7 @@ export interface DelegationStorePort {
     insertDelegation(input: DelegationInsertInput): MaybePromise<{ row: DelegationRow; created: boolean }>;
     delegationOf(id: string): MaybePromise<DelegationRow | undefined>;
     /** 按 (父 Work, requestId) 查最新一条（按 created_at 倒序；经 lease 关联出 Work） */
-    delegationByRequest(parentTaskId: string, requestId: string): MaybePromise<DelegationRow | undefined>;
+    delegationByRequest(parentWorkId: string, requestId: string): MaybePromise<DelegationRow | undefined>;
     /** 按 created_at 正序 */
     listDelegations(filter?: DelegationListFilter): MaybePromise<DelegationRow[]>;
     /**
@@ -152,9 +152,9 @@ export interface DelegationSnapshot {
     replace(rows: readonly DelegationRow[]): void;
     upsert(row: DelegationRow): void;
     /** 子 session → 最新一条委派（按 createdAt / attempt 取最新） */
-    byChild(childTaskId: string): DelegationRow | undefined;
+    byChild(childWorkId: string): DelegationRow | undefined;
     /** 父 Work → 它的全部子委派（按 createdAt 正序） */
-    childrenOf(parentTaskId: string): DelegationRow[];
+    childrenOf(parentWorkId: string): DelegationRow[];
 }
 
 export function createDelegationSnapshot(): DelegationSnapshot {
@@ -173,8 +173,8 @@ export function createDelegationSnapshot(): DelegationSnapshot {
             if (index < 0) list.push(row);
             else list[index] = row;
         },
-        byChild: (childTaskId) => latestOf(list.filter((row) => row.childTaskId === childTaskId)),
-        childrenOf: (parentTaskId) =>
-            list.filter((row) => row.parentTaskId === parentTaskId).sort((a, b) => a.createdAt - b.createdAt),
+        byChild: (childWorkId) => latestOf(list.filter((row) => row.childWorkId === childWorkId)),
+        childrenOf: (parentWorkId) =>
+            list.filter((row) => row.parentWorkId === parentWorkId).sort((a, b) => a.createdAt - b.createdAt),
     };
 }

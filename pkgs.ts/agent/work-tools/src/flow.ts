@@ -1,7 +1,7 @@
 // tools/flow.ts —— Work 级工作流阶段动作（2026-12-28 批退役后从 `batch` 工具拆出来的唯一 flow 写入口）。
 //
 // 批时代阶段动作挂在批上（`batch({ action: advance|skip|reject|assess })`）；批退役后
-// flow 游标在 Work 级（`work_tasks.flow_current`），工具只剩这一个动词面：`flow_move`。
+// flow 游标在 Work 级（`work_works.flow_current`），工具只剩这一个动词面：`flow_move`。
 // 纯判据在 protocol 的 `transitionFlow`；落库 + 事件由宿主（`WorkItemHost.moveFlow`）做。
 
 import { tool, type ToolSet } from 'ai';
@@ -36,7 +36,7 @@ export function flowTools(host: WorkItemHost): ToolSet {
             execute: async (input) => {
                 if (host.moveFlow === undefined) throw new Error('当前宿主不支持 flow 动作（缺 moveFlow 端口）');
                 const workId = await host.workIdOf(input.workId);
-                const flow = await host.taskFlow?.(workId);
+                const flow = await host.workFlow?.(workId);
                 if (flow === undefined || flow.flowId === null) {
                     throw new Error('这个 Work 没有 flow（普通态：没选工作流）——没有阶段可操作；要流程化先在 Work 上选一条工作流');
                 }

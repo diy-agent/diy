@@ -113,7 +113,7 @@ const MessageSource = z.discriminatedUnion('kind', [
  * 一个泛型「建房」接口同时管两种域对象，正是「房」这层壳的语言。现在各归各的：
  * 建任务必须给 `projectId`（任务必须有归属），建项目给名字与目录。
  */
-export const tasksApi = RpcSchema.group({
+export const worksApi = RpcSchema.group({
     children: {
         /**
          * Work 列表（批 11 / u43）：Work 不再有自己的聊天房，`chat.list` 不再投影它们；
@@ -133,8 +133,8 @@ export const tasksApi = RpcSchema.group({
         }),
         /**
          * 父任务派活（兼容薄壳；批 11 / u42 PR-B 起 = `delegation.delegate`）：
-         * 新委派走 worker 租约（建 worker bot + Session，**不建子 task 账本 / 不建子批**）。
-         * 返回值 `task` 是 worker Session 的投影（`id` = sessionId，`type: 'worker'`），但无 task 行；
+         * 新委派走 worker 租约（建 worker bot + Session，**不建子 Work 账本 / 不建子批**）。
+         * 返回值 `work` 是 worker Session 的投影（`id` = sessionId，`type: 'worker'`），但无 task 行；
          * 租约是 **Work 级**（u78：worker 领整个 Work）；`parentWorkItemId` 仅作委派记录（可不填）。
          */
         spawn: RpcSchema.unary({
@@ -300,7 +300,7 @@ export const chatApi = RpcSchema.group({
             output: Any,
         }),
         /*
-         * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
+         * `create` / `update` / `remove` **已移到 `works.*` / `projects.*`**（2026-12-11，u248）：
          * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
          * 留在这里只会让「房」看起来有生命周期。
          */
@@ -641,8 +641,8 @@ export const workItemsApi = RpcSchema.group({
          */
         text: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
-         * 库里那几行**原样**：`work_items` + 任务行（`work_tasks` 一行）
-         * + 任务行（`work_tasks` 一行；界面「任务」tab 显示的就是它）。
+         * 库里那几行**原样**：`work_items` + 任务行（`work_works` 一行）
+         * + 任务行（`work_works` 一行；界面「任务」tab 显示的就是它）。
          *
          * 与 `text` 分开：`text` 是装配产物（模型读的 YAML），这个是存储本身 ——
          * 人要看「到底存了什么」时不该只能看到为界面 / 模型拼出来的那份。
@@ -1293,8 +1293,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
         '压缩/老历史找回的第一个调用口：两档预算（tier1 房间主时间线：user 发言 + agent 结论 + notice，工具/思考折成 steps-index 带 ref，缺省 30K token；tier2 向前更早的 user 发言，缺省 10K）',
     // —— 委派（批 25 / P0-2）——
     'delegation.delegate':
-        '父任务委派一个子（新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 task 账本）。租约是 Work 级（worker 领整个 Work；parentWorkItemId 仅作委派记录、可不填；Lease 1:N Delegation）；幂等键 (lease_id, request_id)（同 Work 在办租约 + 同一 requestId 再派返回同一条）；autoStart≠false 时把首条说明投进 worker Session 叫醒它。返回 task 是 worker Session 投影（id=sessionId·type=worker·无 task 行）；回执走 delegation.report（childTaskId=sessionId）；你之后看 delegation.pending / inbox 等回执',
-    'delegation.list': '查委派记录（按父 / 子任务 / 评审态筛；含 reviewState / attempt / lease 投影的 childTaskId）',
+        '父任务委派一个子（新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 Work 账本）。租约是 Work 级（worker 领整个 Work；parentWorkItemId 仅作委派记录、可不填；Lease 1:N Delegation）；幂等键 (lease_id, request_id)（同 Work 在办租约 + 同一 requestId 再派返回同一条）；autoStart≠false 时把首条说明投进 worker Session 叫醒它。返回 work 是 worker Session 投影（id=sessionId·type=worker·无 Work 行）；回执走 delegation.report（childWorkId=sessionId）；你之后看 delegation.pending / inbox 等回执',
+    'delegation.list': '查委派记录（按父 / 子任务 / 评审态筛；含 reviewState / attempt / lease 投影的 childWorkId）',
     'delegation.inbox':
         '父任务的回执 inbox（请审 / 阻塞 / 结算 / 合入；按 delegationId 或 sinceSeq 筛；也含父指令事件）',
     'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',
@@ -1387,10 +1387,10 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
         'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前 active 租约，否则拒）',
     'workItems.get': '一条WorkItem的全貌：本身 + 步骤 + 挂在上面的决策与日志',
     'workItems.text': '这个 Work 在 vars.works 的条目纯文本（YAML；与上下文注入同一份）',
-    'workItems.storage': '库里那几行原样（work_items / work_tasks），给人核对存储用',
+    'workItems.storage': '库里那几行原样（work_items / work_works），给人核对存储用',
     'workItems.setWorkItem': '人改WorkItem正文（只动 workitem 一格）',
-    'tasks.accept': 'Work 级验收（actor 必填；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
-    'tasks.reject': 'Work 级打回（actor 必填）：done WorkItem 回 open + 原因写 journal',
+    'works.accept': 'Work 级验收（actor 必填；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
+    'works.reject': 'Work 级打回（actor 必填）：done WorkItem 回 open + 原因写 journal',
     'workItems.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'workItems.remove': '人删掉一条WorkItem（真删）',
     'workItems.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
@@ -1490,7 +1490,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     skills: '技能清单：列（名字 + 说明）',
     history:
         '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
-    tasks: '任务（Work）：列 / 建 / 改 / 删 / 验收 / 打回',
+    works: 'Work：列 / 建 / 改 / 删 / 验收 / 打回',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
     workItems: 'WorkItem账本：条目 / 产物 / 改正文 / 关闭重开 / 删除',
     workerLeases: 'worker 租约：派活（acquire）/ 心跳 / 释放 / 回收 / 查 / fencing 写 deliverable·receipt',
@@ -1948,7 +1948,7 @@ export const waitApi = RpcSchema.group({
                     .array(z.string())
                     .optional()
                     .describe(
-                        '作用域：chat:<房间 id> / task:<任务 id> / job:<runId> / global；`chat:*` 前缀通配；不传 = 全部',
+                        '作用域：chat:<房间 id> / work:<Work id> / job:<runId> / global；`chat:*` 前缀通配；不传 = 全部',
                     ),
                 kinds: z
                     .array(z.string())
@@ -1983,7 +1983,7 @@ export const waitApi = RpcSchema.group({
                 scope: z
                     .string()
                     .optional()
-                    .describe('作用域：chat:<房间 id> / task:<任务 id> / job:<runId> / global（缺省 = global）'),
+                    .describe('作用域：chat:<房间 id> / work:<Work id> / job:<runId> / global（缺省 = global）'),
                 quietMs: z
                     .number()
                     .int()
@@ -2147,7 +2147,7 @@ export const delegationApi = RpcSchema.group({
     children: {
         delegate: RpcSchema.unary({
             input: {
-                parentTaskId: Id.describe('父任务 id'),
+                parentWorkId: Id.describe('父任务 id'),
                 parentWorkItemId: Id.optional().describe('仅作委派记录（u78：租约是 Work 级，不按它切；可不填）'),
                 requestId: z
                     .string()
@@ -2168,8 +2168,8 @@ export const delegationApi = RpcSchema.group({
         }),
         list: RpcSchema.unary({
             input: {
-                parentTaskId: Id.optional().describe('只看这个父任务的委派'),
-                childTaskId: Id.optional().describe('只看这个子任务的委派（按 lease.session_id 关联）'),
+                parentWorkId: Id.optional().describe('只看这个父任务的委派'),
+                childWorkId: Id.optional().describe('只看这个子任务的委派（按 lease.session_id 关联）'),
                 reviewState: z
                     .enum(['not_requested', 'pending', 'approved', 'rejected', 'merged', 'abandoned'])
                     .optional()
@@ -2179,7 +2179,7 @@ export const delegationApi = RpcSchema.group({
         }),
         inbox: RpcSchema.unary({
             input: {
-                parentTaskId: Id.describe('父任务 id'),
+                parentWorkId: Id.describe('父任务 id'),
                 delegationId: Id.optional().describe('只看这条委派的事件（回执 + 父指令）'),
                 sinceSeq: z.number().int().min(0).optional().describe('只取 seq 大于它的回执'),
                 limit: z.number().int().min(1).max(200).optional(),
@@ -2188,7 +2188,7 @@ export const delegationApi = RpcSchema.group({
         }),
         wait: RpcSchema.unary({
             input: {
-                parentTaskId: Id.describe('父任务 id'),
+                parentWorkId: Id.describe('父任务 id'),
                 sinceSeq: z.number().int().min(0).optional().describe('从哪条之后开始等'),
                 timeoutMs: z.number().int().min(0).max(600_000).optional().describe('最多等多久（缺省 30s）'),
             },
@@ -2202,13 +2202,13 @@ export const delegationApi = RpcSchema.group({
         }),
         pending: RpcSchema.unary({
             input: {
-                parentTaskId: Id.describe('父任务 id'),
+                parentWorkId: Id.describe('父任务 id'),
             },
             output: Any,
         }),
         report: RpcSchema.unary({
             input: {
-                childTaskId: Id.describe('worker session id（经委派挂的租约 lease.session_id 解析）'),
+                childWorkId: Id.describe('worker session id（经委派挂的租约 lease.session_id 解析）'),
                 kind: z.enum(['review-request', 'blocked', 'merged']).describe('回执种类：请审 / 阻塞 / 合入回执'),
                 replyTo: z.string().min(1).optional().describe('回复指的是哪条事件（请审事件 / 授权合入指令事件）'),
                 artifactVersion: z
@@ -2229,7 +2229,7 @@ export const delegationApi = RpcSchema.group({
         approve: RpcSchema.unary({
             input: {
                 delegationId: Id.describe('委派 id'),
-                actorTaskId: Id.describe('来复核的任务 id（必须是该委派的父任务）'),
+                actorWorkId: Id.describe('来复核的任务 id（必须是该委派的父任务）'),
                 artifactVersion: z.number().int().min(1).optional().describe('复核的产物版本（缺省取最新请审版本）'),
                 replyTo: z.string().min(1).optional().describe('回复的请审事件 id（缺省取最新请审回执）'),
                 eventId: z.string().min(1).optional().describe('幂等键（缺省按 attempt + 版本 + replyTo 派生）'),
@@ -2240,7 +2240,7 @@ export const delegationApi = RpcSchema.group({
         reject: RpcSchema.unary({
             input: {
                 delegationId: Id.describe('委派 id'),
-                actorTaskId: Id.describe('来复核的任务 id（必须是该委派的父任务）'),
+                actorWorkId: Id.describe('来复核的任务 id（必须是该委派的父任务）'),
                 reason: z.string().min(1).describe('打回原因（必填）'),
                 artifactVersion: z.number().int().min(1).optional().describe('打回的产物版本（缺省取最新请审版本）'),
                 replyTo: z.string().min(1).optional().describe('回复的请审事件 id（缺省取最新请审回执）'),
@@ -2251,7 +2251,7 @@ export const delegationApi = RpcSchema.group({
         authorizeMerge: RpcSchema.unary({
             input: {
                 delegationId: Id.describe('委派 id'),
-                actorTaskId: Id.describe('下指令的任务 id（必须是该委派的父任务）'),
+                actorWorkId: Id.describe('下指令的任务 id（必须是该委派的父任务）'),
                 artifactVersion: z
                     .number()
                     .int()
@@ -2267,7 +2267,7 @@ export const delegationApi = RpcSchema.group({
         reclaim: RpcSchema.unary({
             input: {
                 delegationId: Id.describe('委派 id'),
-                actorTaskId: Id.describe('来回收的任务 id（必须是该委派的父任务）'),
+                actorWorkId: Id.describe('来回收的任务 id（必须是该委派的父任务）'),
                 artifactVersion: z.number().int().min(1).optional().describe('回收对应的产物版本（缺省取最新）'),
                 replyTo: z.string().min(1).optional().describe('回收对应的回执事件 id'),
                 eventId: z.string().min(1).optional().describe('幂等键（缺省 = attempt + 版本；重复调用幂等）'),
@@ -2321,7 +2321,7 @@ export const flowLoopApi = RpcSchema.group({
 export const diyApi = RpcSchema.group({
     desc: 'diy 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
-        tasks: tasksApi,
+        works: worksApi,
         delegation: delegationApi,
         flowLoop: flowLoopApi,
         projects: projectsApi,

@@ -43,7 +43,7 @@ beforeEach(async () => {
      */
     const fixture = openStore(join(home, 'diy.db'));
     seedSampleChats(fixture);
-    fixture.saveTask({
+    fixture.saveWork({
         id: newEntityId(Date.now()),
         title: '懒建验证用任务',
         projectId: 'proj:diy',

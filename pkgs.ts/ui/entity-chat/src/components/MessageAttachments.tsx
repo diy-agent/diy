@@ -25,14 +25,14 @@ async function loadUrl(
     if (cached !== undefined) return cached;
     const running = inflight.get(ref.id);
     if (running !== undefined) return running;
-    const task = read(ref).then(({ base64, mime }) => {
+    const work = read(ref).then(({ base64, mime }) => {
         const url = `data:${mime};base64,${base64}`;
         urlCache.set(ref.id, url);
         inflight.delete(ref.id);
         return url;
     });
-    inflight.set(ref.id, task);
-    return task;
+    inflight.set(ref.id, work);
+    return work;
 }
 
 function useAttachmentUrl(

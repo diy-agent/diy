@@ -1,7 +1,7 @@
 // useWorkItemBoard —— Work 账本（WorkItem 级）的数据源与写入（2026-12-28 批退役后重写）。
 //
 // 写入：
-//   · 验收 / 打回：`tasks.accept` / `tasks.reject`（人动作，**Work 级**，2026-12-28 u74）；
+//   · 验收 / 打回：`works.accept` / `works.reject`（人动作，**Work 级**，2026-12-28 u74）；
 //   · 关闭 / 重开：`workItems.close`；删：`workItems.remove`；改正文：`workItems.setWorkItem`；
 //   · flow 阶段动作（Work 级）：`flows.advance / skip / assess / reject`。
 //
@@ -85,9 +85,9 @@ export function useWorkItemBoard(chatId: string): {
         board,
         error,
         reload: load,
-        acceptWork: React.useCallback(() => run(() => diy.tasks.accept(chatId)), [chatId, run]),
+        acceptWork: React.useCallback(() => run(() => diy.works.accept(chatId)), [chatId, run]),
         rejectWork: React.useCallback(
-            (reason?: string) => run(() => diy.tasks.reject(chatId, reason)),
+            (reason?: string) => run(() => diy.works.reject(chatId, reason)),
             [chatId, run],
         ),
         setClosed,

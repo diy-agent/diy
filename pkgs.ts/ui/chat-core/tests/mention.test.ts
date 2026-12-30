@@ -50,7 +50,7 @@ describe('filterMentionCandidates', () => {
 });
 
 describe('filterMentionCandidates：任务候选（2026-12-20）', () => {
-    const tasks: MentionCandidate[] = [
+    const works: MentionCandidate[] = [
         {
             id: 'task-23',
             name: '23',
@@ -72,20 +72,20 @@ describe('filterMentionCandidates：任务候选（2026-12-20）', () => {
     ];
 
     it('空查询返回全部任务', () => {
-        expect(filterMentionCandidates(tasks, '').map((c) => c.id)).toEqual(['task-23', 'task-7']);
+        expect(filterMentionCandidates(works, '').map((c) => c.id)).toEqual(['task-23', 'task-7']);
     });
 
     it('按任务号搜（支持 `@23` / `#23` 写法，也匹配子串）', () => {
-        expect(filterMentionCandidates(tasks, '23').map((c) => c.id)).toEqual(['task-23']);
-        expect(filterMentionCandidates(tasks, '@23').map((c) => c.id)).toEqual(['task-23']);
-        expect(filterMentionCandidates(tasks, '#23').map((c) => c.id)).toEqual(['task-23']);
-        expect(filterMentionCandidates(tasks, '@').map((c) => c.id)).toEqual(['task-23', 'task-7']);
+        expect(filterMentionCandidates(works, '23').map((c) => c.id)).toEqual(['task-23']);
+        expect(filterMentionCandidates(works, '@23').map((c) => c.id)).toEqual(['task-23']);
+        expect(filterMentionCandidates(works, '#23').map((c) => c.id)).toEqual(['task-23']);
+        expect(filterMentionCandidates(works, '@').map((c) => c.id)).toEqual(['task-23', 'task-7']);
     });
 
     it('按任务名搜（大小写无关），保持原顺序', () => {
-        expect(filterMentionCandidates(tasks, 'CHAT ui').map((c) => c.id)).toEqual(['task-23']);
-        expect(filterMentionCandidates(tasks, 'MERMAID').map((c) => c.id)).toEqual(['task-7']);
-        expect(filterMentionCandidates(tasks, '修复').map((c) => c.id)).toEqual(['task-7']);
+        expect(filterMentionCandidates(works, 'CHAT ui').map((c) => c.id)).toEqual(['task-23']);
+        expect(filterMentionCandidates(works, 'MERMAID').map((c) => c.id)).toEqual(['task-7']);
+        expect(filterMentionCandidates(works, '修复').map((c) => c.id)).toEqual(['task-7']);
     });
 });
 

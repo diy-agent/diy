@@ -25,10 +25,10 @@ afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
 });
 
-function setup(taskId = 't1', extra: { sourceOf?: () => string | undefined } = {}) {
+function setup(workId = 't1', extra: { sourceOf?: () => string | undefined } = {}) {
     const store = openTestStore(':memory:');
-    store.saveTask({
-        id: taskId,
+    store.saveWork({
+        id: workId,
         title: '任务',
         projectId: TEST_PROJECT_ID,
         dir: null,
@@ -201,36 +201,36 @@ describe('workitem 号分配要对齐库里已有的号（防覆盖）', () => {
         const { store } = setup('t-align');
         store.db
             .prepare(
-                'INSERT INTO work_items (task_id, id, number, workitem, status, seq, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+                'INSERT INTO work_items (work_id, id, number, workitem, status, seq, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
             )
             .run('t-align', 'u25', 25, '老WorkItem', 'open', 1, 1, 1);
         expect(
             store.db.prepare('SELECT next FROM work_counters WHERE scope = ?').get('workitemnum:t-align'),
         ).toBeUndefined();
 
-        const created = store.saveWorkItem({ taskId: 't-align', workitem: '新WorkItem', status: 'open' });
+        const created = store.saveWorkItem({ workId: 't-align', workitem: '新WorkItem', status: 'open' });
         expect(created.number).toBe(26);
         expect(created.id).toBe('u26');
         expect(store.listWorkItems('t-align').map((r) => r.id)).toEqual(['u25', 'u26']);
         expect(store.workItemOf('t-align', 'u25')?.workitem).toBe('老WorkItem');
-        expect(store.saveWorkItem({ taskId: 't-align', workitem: '再来一条', status: 'open' }).number).toBe(27);
+        expect(store.saveWorkItem({ workId: 't-align', workitem: '再来一条', status: 'open' }).number).toBe(27);
     });
 
     it('计数器领先（删过号）时不回收：仍按计数器走', () => {
         const { store } = setup('t-lead');
-        store.saveWorkItem({ taskId: 't-lead', workitem: 'A', status: 'open' });
-        store.saveWorkItem({ taskId: 't-lead', workitem: 'B', status: 'open' });
+        store.saveWorkItem({ workId: 't-lead', workitem: 'A', status: 'open' });
+        store.saveWorkItem({ workId: 't-lead', workitem: 'B', status: 'open' });
         const b = store.listWorkItems('t-lead').find((r) => r.number === 2);
         expect(b).toBeDefined();
         expect(store.removeWorkItem('t-lead', b?.id ?? '')).toBe(true);
-        expect(store.saveWorkItem({ taskId: 't-lead', workitem: 'C', status: 'open' }).number).toBe(3);
+        expect(store.saveWorkItem({ workId: 't-lead', workitem: 'C', status: 'open' }).number).toBe(3);
     });
 });
 
 describe('worker 受限视图（u78：workerScope 只能把已有条目标 done）', () => {
     it('没有 flow_move；workitem_upsert 只允许把已有条目标 done（不许新建 / 改正文 / reopen / closed）；不能 drop', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask({
+        store.saveWork({
             id: 't-w',
             title: 'worker 任务',
             projectId: TEST_PROJECT_ID,
@@ -238,8 +238,8 @@ describe('worker 受限视图（u78：workerScope 只能把已有条目标 done�
             status: 'open',
             closedAt: null,
         });
-        const a = store.saveWorkItem({ taskId: 't-w', workitem: '第一条', status: 'open' });
-        const closed = store.saveWorkItem({ taskId: 't-w', workitem: '已验收', status: 'closed' });
+        const a = store.saveWorkItem({ workId: 't-w', workitem: '第一条', status: 'open' });
+        const closed = store.saveWorkItem({ workId: 't-w', workitem: '已验收', status: 'closed' });
         const tools = buildWorkTools({
             workItems: {
                 store,

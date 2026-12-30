@@ -13,7 +13,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CreateTaskDialog } from '../src/components/Dialogs';
+import { CreateWorkDialog } from '../src/components/Dialogs';
 import type { Chat } from '../src/model';
 
 declare global {
@@ -49,7 +49,7 @@ afterEach(async () => {
 async function typeAndEnter(text: string, composing: boolean): Promise<void> {
     await act(async () => {
         root.render(
-            <CreateTaskDialog project={project} suggestedName="" onClose={() => undefined} onSubmit={onSubmit} />,
+            <CreateWorkDialog project={project} suggestedName="" onClose={() => undefined} onSubmit={onSubmit} />,
         );
     });
     // Dialog 走 portal 挂 body，不在 container 里

@@ -23,7 +23,7 @@ export const WORKER_LEASE_TTL_MS = 10 * 60_000;
 
 export interface WorkerLeaseRecord {
     id: string;
-    /** Work（work_tasks.id）—— 租约就是 Work 级（u78：没有 workitem_id） */
+    /** Work（work_works.id）—— 租约就是 Work 级（u78：没有 workitem_id） */
     workId: string;
     /** 派活者（= Work 的 owner bot；建 worker 的 bot） */
     parentBotId: string;
@@ -43,7 +43,7 @@ export interface WorkerLeaseRecord {
 
 export interface WorkerLeaseAcquireInput {
     workId: string;
-    /** 不给 = 取 Work 的 owner bot（work_tasks.owner_bot_id） */
+    /** 不给 = 取 Work 的 owner bot（work_works.owner_bot_id） */
     parentBotId?: string;
 }
 
@@ -181,7 +181,7 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
             const now = time();
             expireStale(input.workId);
 
-            const workRow = db.prepare('SELECT owner_bot_id FROM work_tasks WHERE id = ?').get(input.workId) as
+            const workRow = db.prepare('SELECT owner_bot_id FROM work_works WHERE id = ?').get(input.workId) as
                 | { owner_bot_id?: string | null }
                 | undefined;
             if (workRow === undefined) {
@@ -194,7 +194,7 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
             if (parentBotId === undefined || parentBotId === '') {
                 throw leaseError(
                     'worker-lease/no-parent-bot',
-                    `Work ${input.workId} 没有 owner bot（先设 work_tasks.owner_bot_id，或显式给 parentBotId）`,
+                    `Work ${input.workId} 没有 owner bot（先设 work_works.owner_bot_id，或显式给 parentBotId）`,
                 );
             }
             const parentType = options.botTypeOf(parentBotId);
@@ -446,7 +446,7 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
                 );
             }
             const row = db
-                .prepare('SELECT * FROM work_items WHERE task_id = ? AND id = ?')
+                .prepare('SELECT * FROM work_items WHERE work_id = ? AND id = ?')
                 .get(input.workId, input.workitemId) as Record<string, unknown> | undefined;
             if (row === undefined) {
                 throw leaseError(
@@ -457,7 +457,7 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
             const deliverable = input.deliverable ?? String(row['deliverable'] ?? '');
             const receipt = input.receipt ?? String(row['receipt'] ?? '');
             db.prepare(
-                'UPDATE work_items SET deliverable = ?, receipt = ?, updated_at = ? WHERE task_id = ? AND id = ?',
+                'UPDATE work_items SET deliverable = ?, receipt = ?, updated_at = ? WHERE work_id = ? AND id = ?',
             ).run(deliverable, receipt, now, input.workId, input.workitemId);
             options.onLedgerChange?.(input.workId);
             options.onLeaseChange?.(input.workId);

@@ -1,6 +1,6 @@
 // flows.ts —— 纯 flow 判据的转发（真源在 @diy-agent/protocol 的 flows.ts）。
 //
-// 2026-12-28 批（work_batches）彻底退役：flow 游标迁到 Work 级（`work_tasks.flow_current`），
+// 2026-12-28 批（work_batches）彻底退役：flow 游标迁到 Work 级（`work_works.flow_current`），
 // 批相关的 `BatchFlowState` / `deriveBatchStatus` / `statusWithFlow` 随批退场。
 export {
     ASSESS_STAGE,

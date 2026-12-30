@@ -2,7 +2,7 @@
 //
 // 为什么是「Store 整进程托管」而不是逐语句异步端口（2026-12-22 用户选）：
 //   · createStore 里的迁移是 sync 的，而且迁移文件一改 checksum 就漂移（动不得）；
-//   · work/store（taskStore）被迁移与运行时共用同一套 sync 实现；
+//   · work/store（workStore）被迁移与运行时共用同一套 sync 实现；
 //   · 所以把 sync Store 原样放进 worker（isolated）或同进程（inline），主进程只拿
 //     方法级 RPC 的结果 —— 慢 SQL 卡住 worker，主线程事件循环（UI / 探活）照常转。
 //
@@ -195,7 +195,7 @@ function createWorkerTransport(file: string, options: OpenAsyncStoreOptions): Wo
                 if (message.t === 'ready') return settle();
                 if (message.t === 'initError') return settle(decodeError(message.error));
                 if (message.t === 'event') {
-                    if (message.event === 'ledger') options.onLedgerChange?.(message.taskId);
+                    if (message.event === 'ledger') options.onLedgerChange?.(message.workId);
                     else if (message.event === 'lease') options.onLeaseChange?.(message.workId);
                     else if (message.event === 'lease-warn') options.onLeaseWarn?.(message.message, message.meta);
                     return;

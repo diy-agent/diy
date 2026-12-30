@@ -12,10 +12,10 @@ import {
     projectMentionCandidatesOf,
     refMentionCandidatesOf,
     workItemMentionCandidatesOf,
-    taskMentionCandidatesOf,
-} from '../src/taskMentions';
+    workMentionCandidatesOf,
+} from '../src/workMentions';
 
-function task(input: { id: string; number?: number; title?: string; status?: string; type?: string }): Chat {
+function work(input: { id: string; number?: number; title?: string; status?: string; type?: string }): Chat {
     return {
         id: input.id,
         type: input.type ?? 'task',
@@ -26,15 +26,15 @@ function task(input: { id: string; number?: number; title?: string; status?: str
     } as unknown as Chat;
 }
 
-describe('taskMentionCandidatesOf', () => {
+describe('workMentionCandidatesOf', () => {
     it('只收 type=task 且有 number 的容器，带编号 / 标题 / 状态', () => {
         const chats = [
-            task({ id: 'task:7', number: 7, title: '修复 mermaid 渲染', status: 'closed' }),
-            task({ id: 'proj:diy', type: 'project', number: 99, title: '项目' }),
-            task({ id: 'task:no-num', title: '还没编号' }),
-            task({ id: 'task:23', number: 23, title: 'chat UI 任务提及', status: 'open' }),
+            work({ id: 'task:7', number: 7, title: '修复 mermaid 渲染', status: 'closed' }),
+            work({ id: 'proj:diy', type: 'project', number: 99, title: '项目' }),
+            work({ id: 'task:no-num', title: '还没编号' }),
+            work({ id: 'task:23', number: 23, title: 'chat UI 任务提及', status: 'open' }),
         ];
-        expect(taskMentionCandidatesOf(chats)).toEqual([
+        expect(workMentionCandidatesOf(chats)).toEqual([
             {
                 id: 'task:23',
                 name: '23',
@@ -58,12 +58,12 @@ describe('taskMentionCandidatesOf', () => {
 
     it('open 在前、closed 在后，同类按编号倒序', () => {
         const chats = [
-            task({ id: 'task:3', number: 3, title: '三', status: 'open' }),
-            task({ id: 'task:9', number: 9, title: '九', status: 'closed' }),
-            task({ id: 'task:5', number: 5, title: '五', status: 'open' }),
-            task({ id: 'task:1', number: 1, title: '一', status: 'closed' }),
+            work({ id: 'task:3', number: 3, title: '三', status: 'open' }),
+            work({ id: 'task:9', number: 9, title: '九', status: 'closed' }),
+            work({ id: 'task:5', number: 5, title: '五', status: 'open' }),
+            work({ id: 'task:1', number: 1, title: '一', status: 'closed' }),
         ];
-        expect(taskMentionCandidatesOf(chats).map((c) => c.number)).toEqual([5, 3, 9, 1]);
+        expect(workMentionCandidatesOf(chats).map((c) => c.number)).toEqual([5, 3, 9, 1]);
     });
 });
 
@@ -75,7 +75,7 @@ describe('2026-12-22 批 31 修改要求：面包屑上层 + # 不再收任务',
     ] as unknown as Chat[];
 
     it('任务候选带所属项目名（parent）：找得到项目才有', () => {
-        const got = taskMentionCandidatesOf(chats);
+        const got = workMentionCandidatesOf(chats);
         expect(got.find((c) => c.id === 'task:55')?.parent).toBe('diy');
         expect(got.find((c) => c.id === 'task:56')?.parent).toBeUndefined();
     });
@@ -107,9 +107,9 @@ describe('2026-12-22 批 31 修改要求：面包屑上层 + # 不再收任务',
 describe('projectMentionCandidatesOf / entityMentionCandidatesOf', () => {
     it('项目候选收全部 project 容器，name = 项目名，按名字排', () => {
         const chats = [
-            task({ id: 'proj:notes', type: 'project', title: 'notes' }),
-            task({ id: 'proj:diy', type: 'project', title: 'diy' }),
-            task({ id: 'task:7', number: 7, title: '任务' }),
+            work({ id: 'proj:notes', type: 'project', title: 'notes' }),
+            work({ id: 'proj:diy', type: 'project', title: 'diy' }),
+            work({ id: 'task:7', number: 7, title: '任务' }),
         ];
         expect(projectMentionCandidatesOf(chats)).toEqual([
             { id: 'proj:diy', name: 'diy', isOwner: false, kind: 'project', title: 'diy' },
@@ -119,10 +119,10 @@ describe('projectMentionCandidatesOf / entityMentionCandidatesOf', () => {
 
     it('全部候选 = 任务在前 + 项目 + 全局（覆盖全部任务 / 项目 bot，不只当前房）', () => {
         const chats = [
-            task({ id: 'task:7', number: 7, title: '任务', status: 'open' }),
-            task({ id: 'proj:diy', type: 'project', title: 'diy' }),
-            task({ id: 'proj:notes', type: 'project', title: 'notes' }),
-            task({ id: 'global:assistant', type: 'global', title: '全局助手' }),
+            work({ id: 'task:7', number: 7, title: '任务', status: 'open' }),
+            work({ id: 'proj:diy', type: 'project', title: 'diy' }),
+            work({ id: 'proj:notes', type: 'project', title: 'notes' }),
+            work({ id: 'global:assistant', type: 'global', title: '全局助手' }),
         ];
         expect(globalMentionCandidatesOf(chats)).toEqual([
             { id: 'global:assistant', name: '全局助手', isOwner: false, kind: 'global', title: '全局助手' },
@@ -136,7 +136,7 @@ describe('projectMentionCandidatesOf / entityMentionCandidatesOf', () => {
     });
 
     it('全局助手（global bot 不进 chats）：从 botProfiles 拼 @ 候选并按 id 去重', () => {
-        const chats = [task({ id: 'task:7', number: 7, title: '任务', status: 'open' })];
+        const chats = [work({ id: 'task:7', number: 7, title: '任务', status: 'open' })];
         const botGlobals = globalBotMentionCandidatesOf([
             { id: 'bot-global', name: '助手', type: 'global' },
             { id: 'bot-task', name: '某个任务', type: 'task' },
@@ -150,7 +150,7 @@ describe('projectMentionCandidatesOf / entityMentionCandidatesOf', () => {
             'global:bot-global',
         ]);
         // chats 里已有同一全局容器时不重复
-        const chatGlobals = [task({ id: 'bot-global', type: 'global', title: '助手' })];
+        const chatGlobals = [work({ id: 'bot-global', type: 'global', title: '助手' })];
         const merged = entityMentionCandidatesOf(chatGlobals, botGlobals);
         expect(merged.filter((c) => c.kind === 'global')).toHaveLength(1);
     });
@@ -174,7 +174,7 @@ describe('u97：同名项目用目录区分 @ 歧义', () => {
     });
 
     it('重名项目的任务面包屑 parent 带目录；不重名保持项目名', () => {
-        const got = taskMentionCandidatesOf(chats);
+        const got = workMentionCandidatesOf(chats);
         expect(got.find((c) => c.id === 'task:a1')?.parent).toBe('diy（~/git/diy/diy）');
         expect(got.find((c) => c.id === 'task:b2')?.parent).toBe('diy（~/git/diy/diy-v2）');
         expect(got.find((c) => c.id === 'task:c3')?.parent).toBe('notes');

@@ -14,7 +14,7 @@ const chatOf = (over: Partial<Chat> & { id: string; type: string }): Chat =>
 
 describe('jobSourceOf —— 启动来源列', () => {
     const project = chatOf({ id: 'proj:diy', type: 'project', name: 'diy' });
-    const task = chatOf({
+    const work = chatOf({
         id: 'task-1',
         type: 'task',
         title: '修输入框按钮',
@@ -22,7 +22,7 @@ describe('jobSourceOf —— 启动来源列', () => {
         number: 85,
     });
     const globalChat = chatOf({ id: 'global:assistant', type: 'global', title: '全局助手' });
-    const chats = [project, task, globalChat];
+    const chats = [project, work, globalChat];
     const rowOf = (origin?: { taskUri: string; turnId?: string }): JobRunRow => ({
         id: 'r-1',
         state: 'running',
@@ -41,7 +41,7 @@ describe('jobSourceOf —— 启动来源列', () => {
         expect(source.taskName).toBe('修输入框按钮');
         expect(source.label).toBe('diy/修输入框按钮');
         expect(source.chatId).toBe('task-1');
-        expect(source.href).toBe('/work/task-1'); // 批 11 / u43：Work 页 /work/<taskId>
+        expect(source.href).toBe('/work/task-1'); // 批 11 / u43：Work 页 /work/<workId>
     });
 
     it('项目：项目名 + 项目页链接', () => {

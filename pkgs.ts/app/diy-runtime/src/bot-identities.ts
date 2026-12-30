@@ -67,7 +67,7 @@ export interface BotIdentityStore {
     listChats(): Chat[] | Promise<Chat[]>;
     listBots(): readonly BotSourceRow[] | Promise<readonly BotSourceRow[]>;
     listWorkerLeases?(): readonly WorkerLeaseLite[] | Promise<readonly WorkerLeaseLite[]>;
-    listTasks?(): readonly WorkNumberLite[] | Promise<readonly WorkNumberLite[]>;
+    listWorks?(): readonly WorkNumberLite[] | Promise<readonly WorkNumberLite[]>;
 }
 
 export async function botIdentitiesOf(store: BotIdentityStore): Promise<Bot[]> {
@@ -75,7 +75,7 @@ export async function botIdentitiesOf(store: BotIdentityStore): Promise<Bot[]> {
         store.listChats(),
         store.listBots(),
         store.listWorkerLeases?.() ?? Promise.resolve([]),
-        store.listTasks?.() ?? Promise.resolve([]),
+        store.listWorks?.() ?? Promise.resolve([]),
     ]);
     const chats = new Map(chatRows.map((chat) => [chat.id, chat] as const));
     // worker bot 的名字 = `#<Work 编号>`（用户 2026-12-29：子 bot 全叫 `bot` 分不清谁是谁，把 number 加上）。

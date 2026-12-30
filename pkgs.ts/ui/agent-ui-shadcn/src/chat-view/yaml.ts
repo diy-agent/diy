@@ -154,7 +154,7 @@ const _FIELD_ORDER = [
     'kind',
     'seq',
     'id',
-    'task_id',
+    'work_id',
     'source_message_id',
     'parent_id',
     'created_at',

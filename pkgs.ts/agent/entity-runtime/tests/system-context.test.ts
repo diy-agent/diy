@@ -76,7 +76,7 @@ describe('buildChatSystemContext', () => {
         const apiHelp = [
             { path: 'chat.chat', desc: '发消息', mode: 'unary', groupDesc: '对话：发消息与等待' },
             { path: 'chat.wait', desc: '等新条目', mode: 'unary', groupDesc: '对话：发消息与等待' },
-            { path: 'tasks.create', desc: '建任务', mode: 'unary' },
+            { path: 'works.create', desc: '建任务', mode: 'unary' },
         ];
         const spec = { id: 'task:t-1', type: 'task', data: {} as Record<string, unknown> };
         const text = createChatContext({
@@ -88,7 +88,7 @@ describe('buildChatSystemContext', () => {
         expect(text).toContain('"api":');
         // 域摘要（来自清单项 groupDesc）+ 方法路径；没摘要的域退回纯路径
         expect(text).toContain('"chat":"对话：发消息与等待 — chat.chat · chat.wait"');
-        expect(text).toContain('"tasks":"tasks.create"');
+        expect(text).toContain('"works":"works.create"');
         // 契约里没有的不出现（不再写死「建任务 → api.tasks.create」这类静态配方）
         expect(text).not.toContain('"recipes"');
         // 方法改名自动跟（不再手写方法路径）
@@ -99,7 +99,7 @@ describe('buildChatSystemContext', () => {
             apiHelp: () => [{ path: 'chat.create', desc: '改名后', mode: 'unary' }] as never,
         }).open().system;
         expect(renamed).toContain('chat.create');
-        expect(renamed).not.toContain('tasks.create');
+        expect(renamed).not.toContain('works.create');
     });
 
     it('空目录：没有链/知识库，但 diy / cwd 仍在信封里', async () => {

@@ -54,7 +54,7 @@ export function Modal({
  * 默认名 `suggestedName` 只在没有草稿时当初始值 —— 用户打了一半的标题优先。
  * 提交成功 / 明确取消才清，点外面或 Esc 关掉保留（那是误关）。
  */
-export function CreateTaskDialog({
+export function CreateWorkDialog({
     project,
     suggestedName,
     onClose,

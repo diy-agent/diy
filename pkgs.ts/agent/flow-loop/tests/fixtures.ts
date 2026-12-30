@@ -4,7 +4,7 @@ import type {
     FlowLoopContextSnapshot,
     FlowLoopDelegationSnapshot,
     FlowLoopWorkItemSnapshot,
-    FlowLoopTaskSnapshot,
+    FlowLoopWorkSnapshot,
 } from '../src/rules';
 
 export const catalog: FlowCatalog = defaultFlowCatalog();
@@ -23,15 +23,15 @@ export const req = (
 
 export const delegation = (overrides: Partial<FlowLoopDelegationSnapshot> = {}): FlowLoopDelegationSnapshot => ({
     id: 'd1',
-    childTaskId: 'child-1',
+    childWorkId: 'child-1',
     leaseStatus: 'active',
     reviewState: 'not_requested',
     updatedAt: 1_000,
     ...overrides,
 });
 
-export const taskSnapshot = (overrides: Partial<FlowLoopTaskSnapshot> = {}): FlowLoopTaskSnapshot => ({
-    task: {
+export const workSnapshot = (overrides: Partial<FlowLoopWorkSnapshot> = {}): FlowLoopWorkSnapshot => ({
+    work: {
         id: 'task:t-001',
         title: '任务一',
         flowId: 'dev',
@@ -46,9 +46,9 @@ export const taskSnapshot = (overrides: Partial<FlowLoopTaskSnapshot> = {}): Flo
 });
 
 /** 把 Work 推到「有 done 待验收」：flow 走完（flowCurrent null）+ WorkItem done */
-export const readySnapshot = (overrides: Partial<FlowLoopTaskSnapshot> = {}): FlowLoopTaskSnapshot =>
-    taskSnapshot({
-        task: {
+export const readySnapshot = (overrides: Partial<FlowLoopWorkSnapshot> = {}): FlowLoopWorkSnapshot =>
+    workSnapshot({
+        work: {
             id: 'task:t-001',
             title: '任务一',
             flowId: 'dev',

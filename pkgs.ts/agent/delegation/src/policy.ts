@@ -9,28 +9,28 @@ import type { DelegationStorePort, MaybePromise } from './store.js';
 export interface DelegationPolicyDeps {
     store: DelegationStorePort;
     /** 任务是否已关闭（关闭的任务不能接活 / 派活） */
-    isClosed?: (taskId: string) => MaybePromise<boolean>;
+    isClosed?: (workId: string) => MaybePromise<boolean>;
     /** 最大树深（默认 1：父可派子，子不能再派孙） */
     maxDepth?: number;
 }
 
 /** 某任务的直接父（按委派记录；没有 = undefined） */
-async function parentOfTask(store: DelegationStorePort, taskId: string): Promise<string | undefined> {
-    const rows = await store.listDelegations({ childTaskId: taskId });
+async function parentOfWork(store: DelegationStorePort, workId: string): Promise<string | undefined> {
+    const rows = await store.listDelegations({ childWorkId: workId });
     const latest = [...rows].sort((a, b) => a.createdAt - b.createdAt || a.attempt - b.attempt).at(-1);
-    return latest?.parentTaskId;
+    return latest?.parentWorkId;
 }
 
 /** 沿委派记录向上找祖先（含自己）；带 seen 防环 */
 async function lineageOf(
     store: DelegationStorePort,
-    taskId: string,
+    workId: string,
 ): Promise<{ ancestors: Set<string>; chain: string[] }> {
-    const ancestors = new Set<string>([taskId]);
-    const chain = [taskId];
-    let current = taskId;
+    const ancestors = new Set<string>([workId]);
+    const chain = [workId];
+    let current = workId;
     for (;;) {
-        const parent = await parentOfTask(store, current);
+        const parent = await parentOfWork(store, current);
         if (parent === undefined || ancestors.has(parent)) break;
         ancestors.add(parent);
         chain.push(parent);

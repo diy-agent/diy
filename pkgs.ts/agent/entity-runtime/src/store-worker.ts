@@ -2,7 +2,7 @@
 //
 // 为什么把整个 sync Store 放进子进程（2026-12-22 用户选「Store 整进程托管 + AsyncStore 门面」）：
 //   · createStore 里的迁移是 sync 的，而且迁移文件一改 checksum 就漂移（动不得）；
-//   · work/store（taskStore）被迁移与运行时共用同一套 sync 实现；
+//   · work/store（workStore）被迁移与运行时共用同一套 sync 实现；
 //   · 所以 sync 实现原样留在 worker，主进程只通过方法级 RPC 拿结果 ——
 //     慢 SQL 卡住 worker，主进程事件循环（UI / 探活 / 其它请求）照常转。
 //
@@ -59,7 +59,7 @@ try {
         ...(Number.isNaN(slowMs) ? {} : { dbTracing: { slowMs } }),
         ...(process.env[ENV.backupBeforeMigrate] === '0' ? { backupBeforeMigrate: false } : {}),
         // 账本写入事件：桥回主进程（主进程去广播 ledger.changed）
-        onLedgerChange: (taskId) => send({ t: 'event', event: 'ledger', taskId }),
+        onLedgerChange: (workId) => send({ t: 'event', event: 'ledger', workId }),
         // 租约变更事件：桥回主进程（主进程去项目房广播 lease.changed）
         onLeaseChange: (workId) => send({ t: 'event', event: 'lease', workId }),
         // 租约告警（expired 仍补写交付等）：桥回主进程写 warn 日志

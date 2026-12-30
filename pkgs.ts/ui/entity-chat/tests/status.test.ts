@@ -4,7 +4,7 @@
 // 所以在这里锁行为。
 //
 // **读取侧不再归一**（2026-12-06）：以前这里把 todo/doing/done 折成两态，等于让库里
-// 可以有任意脏值而永远不报错。归一现在在迁移 040（存量）+ `writeTask`（写入只认两态）+
+// 可以有任意脏值而永远不报错。归一现在在迁移 040（存量）+ `writeWork`（写入只认两态）+
 // 表上的 CHECK。所以这里的用例改成「非法值 = 库/协议坏了：按 open 显示，但有声音」。
 
 import { createElement } from 'react';
@@ -14,12 +14,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { StatusGlyph } from '../src/components/ChatName';
 import {
     closedAtOf,
-    closedTasksOf,
+    closedWorksOf,
     formatClosedAgo,
     formatClosedAtAbsolute,
     isClosed,
     taskStatusOf,
-    toggleTaskStatus,
+    toggleWorkStatus,
     visibleInTree,
 } from '../src/model';
 import type { Chat } from '../src/model';
@@ -102,10 +102,10 @@ describe('taskStatusOf —— 只认两态，非法值不再静默归一', () =>
     });
 });
 
-describe('toggleTaskStatus', () => {
+describe('toggleWorkStatus', () => {
     it('两态来回切', () => {
-        expect(toggleTaskStatus('open')).toBe('closed');
-        expect(toggleTaskStatus('closed')).toBe('open');
+        expect(toggleWorkStatus('open')).toBe('closed');
+        expect(toggleWorkStatus('closed')).toBe('open');
     });
 });
 
@@ -131,7 +131,7 @@ describe('visibleInTree —— closed 的任务不進项目树', () => {
     });
 });
 
-describe('closedTasksOf', () => {
+describe('closedWorksOf', () => {
     it('只收已关闭的任务，按关闭时刻倒序，没有 closedAt 的老数据垫底', () => {
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         const chats = [
@@ -142,7 +142,7 @@ describe('closedTasksOf', () => {
             chat('open1', 'task', { status: 'open' }),
             chat('proj', 'project', { status: 'closed' }),
         ];
-        expect(closedTasksOf(chats).map((item) => item.id)).toEqual(['k2', 'k1', 'old']);
+        expect(closedWorksOf(chats).map((item) => item.id)).toEqual(['k2', 'k1', 'old']);
     });
 
     it('不改入参顺序（filter 出新数组再排）', () => {
@@ -150,7 +150,7 @@ describe('closedTasksOf', () => {
             chat('a', 'task', { status: 'closed', closedAt: 1 }),
             chat('b', 'task', { status: 'closed', closedAt: 2 }),
         ];
-        closedTasksOf(chats);
+        closedWorksOf(chats);
         expect(chats.map((item) => item.id)).toEqual(['a', 'b']);
     });
 });

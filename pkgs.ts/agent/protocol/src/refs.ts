@@ -190,9 +190,9 @@ function matchBareRefAt(text: string, pos: number): BareMatch | undefined {
     }
 
     // ④ 任务号：`t23`
-    const task = /^t(\d{1,6})(?![\w])/.exec(rest);
-    if (task !== null && !/[A-Za-z0-9_]/.test(prev)) {
-        return { type: 'task', number: Number(task[1]), length: task[0].length };
+    const work = /^t(\d{1,6})(?![\w])/.exec(rest);
+    if (work !== null && !/[A-Za-z0-9_]/.test(prev)) {
+        return { type: 'task', number: Number(work[1]), length: work[0].length };
     }
 
     // ④b 任务提及：`@1`（旧写法）

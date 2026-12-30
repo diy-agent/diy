@@ -48,8 +48,8 @@ async function setup(picked: { dir: string | null; reason?: string }): Promise<{
     const store = await import('../src/store');
     store.setDiyClient({
         chat: { list: async () => [], bots: async () => [] },
-        tasks: {
-            list: async () => ({ tasks: [] }),
+        works: {
+            list: async () => ({ works: [] }),
             update: async () => ({}),
             create: async () => ({}),
             remove: async () => ({}),

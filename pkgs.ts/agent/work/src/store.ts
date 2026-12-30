@@ -1,8 +1,8 @@
-// store.ts —— WorkItem账本（workitem）与 Work（task）的持久化：work_items / work_tasks / work_flow_events 的读写。
+// store.ts —— WorkItem账本（workitem）与 Work（work）的持久化：work_items / work_works / work_flow_events 的读写。
 //
 // 2026-12-15（#73）：从 entity-runtime 的 db.ts 整块搬出来 —— 域逻辑属于 @diy-agent/work，
 // 上游（entity-runtime 的 Store 门面）只做委托。
-// 2026-12-28：批（work_batches）彻底退役 —— WorkItem 直接挂 Work；flow 游标迁到 `work_tasks.flow_current`。
+// 2026-12-28：批（work_batches）彻底退役 —— WorkItem 直接挂 Work；flow 游标迁到 `work_works.flow_current`。
 
 import type { DbWriter } from '@diy-agent/sqlite';
 import type { ApprovalMode, FlowCatalog, FlowEventRecord, FlowMove } from '@diy-agent/protocol';
@@ -23,9 +23,9 @@ function isWorkItemStatus(value: string): value is WorkItemStatus {
 }
 
 /**
- * 任务内的工作单元（`work_items` 一行）—— **task 私有**，不是实体：
- * 不占 #号、不进侧栏、不被 `entity_links` 引用。`id` 形如 `u1`、`u2`，**只在同一 task 内唯一**，
- * 所以所有读写入口都必须带上 `taskId`（跨 task 会重号，这是刻意的：人读短、agent 引用短）。
+ * 任务内的工作单元（`work_items` 一行）—— **work 私有**，不是实体：
+ * 不占 #号、不进侧栏、不被 `entity_links` 引用。`id` 形如 `u1`、`u2`，**只在同一 work 内唯一**，
+ * 所以所有读写入口都必须带上 `workId`（跨 work 会重号，这是刻意的：人读短、agent 引用短）。
  *
  * 2026-11-25 用户裁：这里只记**WorkItem**（要做成什么样），不记执行规划。
  * 2026-12-09 起**连父子也不要**了：一条工作就是一个条目，没有依赖边、没有分层。
@@ -41,7 +41,7 @@ function isWorkItemStatus(value: string): value is WorkItemStatus {
  *
  * 但**只有一个勾**（2026-12-10 用户裁「取消逐条：验收 = 人点一次」）：
  * `botDone` = 我核对过；人不再逐条勾 —— 人要做的动作只有「这条我验收了」那一次点击
- * （Work 级 `tasks.accept`）。为什么不再共用 `FlowAcceptanceItem`：工作流那边的两个勾是给
+ * （Work 级 `works.accept`）。为什么不再共用 `FlowAcceptanceItem`：工作流那边的两个勾是给
  * 人逐步走查用的，而账本上 916 条验收里人勾过 0 条 —— 同一列里塞两种东西是死锁的根。
  * 落库时老数据的 `humanDone` 直接忽略（读时丢掉，不迁移）。
  */
@@ -88,7 +88,7 @@ function workItemChecksJson(text: string): unknown {
 }
 
 export interface WorkItemRecord {
-    taskId: string;
+    workId: string;
     /**
      * 给人看的**任务内编号**（`#3`）：创建时分配、**永不复用**（删了也不回收）。
      *
@@ -165,23 +165,23 @@ export type WorkItemInput = Omit<
 /** WorkItem 写入的旁路钩子（2026-12-20：账本变更改走房间事件订阅，不再轮询） */
 export interface WorkItemStoreHooks {
     /** WorkItem 真的写入了（任何路径：工具 / RPC / 测试）—— 宿主拿它广播 `ledger.changed` */
-    onLedgerChange?: (taskId: string) => void;
+    onLedgerChange?: (workId: string) => void;
 }
 
 export * from './leases.js';
 
 export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}) {
-    const notifyLedger = (taskId: string): void => {
-        hooks.onLedgerChange?.(taskId);
+    const notifyLedger = (workId: string): void => {
+        hooks.onLedgerChange?.(workId);
     };
     // ── workitem（任务私有的WorkItem账本树）──────────────────────────
     //
-    // 与 entity_links 是**两套结构**：实体关系图（task ↔ task，有外键）和任务内部的父子树。
+    // 与 entity_links 是**两套结构**：实体关系图（work ↔ work，有外键）和任务内部的父子树。
     // 不复用 entity_links 是因为 workitem 不是实体（无 identity 行 / 不进侧栏 / 不占 #号）——
     // 而 entity_links 有 `REFERENCES entities(id)` 外键。
 
     const readWorkItemRow = (row: Record<string, unknown>): WorkItemRecord => ({
-        taskId: String(row['task_id']),
+        workId: String(row['work_id']),
         id: String(row['id']),
         workitem: row['workitem'] === null || row['workitem'] === undefined ? '' : String(row['workitem']),
         source:
@@ -204,53 +204,53 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         receipt: row['receipt'] == null ? '' : String(row['receipt']),
     });
 
-    const readWorkItem = (taskId: string, workItemId: string): WorkItemRecord | undefined => {
-        const row = db.prepare('SELECT * FROM work_items WHERE task_id = ? AND id = ?').get(taskId, workItemId) as
+    const readWorkItem = (workId: string, workItemId: string): WorkItemRecord | undefined => {
+        const row = db.prepare('SELECT * FROM work_items WHERE work_id = ? AND id = ?').get(workId, workItemId) as
             | Record<string, unknown>
             | undefined;
         return row === undefined ? undefined : readWorkItemRow(row);
     };
 
     /**
-     * 分配 workitem id（`u1` / `u2`…）。scope 按 task 分开 —— 删掉的号**不会被后来者顶替**
-     *（同 task 内 u3 永远是 u3），这也是「聊天里引用过的号还能对得上」的前提。
+     * 分配 workitem id（`u1` / `u2`…）。scope 按 work 分开 —— 删掉的号**不会被后来者顶替**
+     *（同 work 内 u3 永远是 u3），这也是「聊天里引用过的号还能对得上」的前提。
      */
     /** 任务内递增的**号**（`#3`）；scope 与 id 分开，号一旦发出永不回收。
      *
      * 号必须与库里**已有的号**对齐（不能只看计数器）：迁移 / 导入进来的旧号（`1,6,12,17,25`…）
      * 没走过计数器，计数器还停在起点 —— 这时只按计数器发就会重新发出 `u6`（id = `u<号>`），
-     * `ON CONFLICT(task_id, id) DO UPDATE` 于是**覆盖掉已有的那条WorkItem**（实测 2026-12-17：
+     * `ON CONFLICT(work_id, id) DO UPDATE` 于是**覆盖掉已有的那条WorkItem**（实测 2026-12-17：
      * 批 1 的 u1 被一条新WorkItem顶掉）。所以取 `max(计数器 + 1, MAX(number) + 2)`：
      * 既保持「删掉的号不回收」（计数器单调），又保证新号 ≥ 库里最大号 + 1。
      */
-    const allocateWorkItemNumber = (taskId: string): number => {
+    const allocateWorkItemNumber = (workId: string): number => {
         const row = db
             .prepare(
-                'INSERT INTO work_counters (scope, next) VALUES (?, COALESCE((SELECT MAX(number) FROM work_items WHERE task_id = ?), 0) + 2) ' +
+                'INSERT INTO work_counters (scope, next) VALUES (?, COALESCE((SELECT MAX(number) FROM work_items WHERE work_id = ?), 0) + 2) ' +
                     'ON CONFLICT(scope) DO UPDATE SET next = MAX(work_counters.next + 1, excluded.next) ' +
                     'RETURNING next - 1 AS n',
             )
-            .get(`workitemnum:${taskId}`, taskId) as { n: number };
+            .get(`workitemnum:${workId}`, workId) as { n: number };
         return Number(row.n);
     };
 
-    const _allocateWorkItemId = (taskId: string): string => {
+    const _allocateWorkItemId = (workId: string): string => {
         const row = db
             .prepare(
                 'INSERT INTO work_counters (scope, next) VALUES (?, 2) ' +
                     'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
             )
-            .get(`workitem:${taskId}`) as { n: number };
+            .get(`workitem:${workId}`) as { n: number };
         return `u${Number(row.n)}`;
     };
 
-    /** 从 chat_entries 解来源消息的行号（同 task 房内按 item.id 取最新一条；没有就 undefined） */
-    const resolveSourceSeq = (taskId: string, source: string): number | undefined => {
+    /** 从 chat_entries 解来源消息的行号（同 work 房内按 item.id 取最新一条；没有就 undefined） */
+    const resolveSourceSeq = (workId: string, source: string): number | undefined => {
         if (source === '') return undefined;
         try {
             const row = db
                 .prepare('SELECT seq FROM chat_entries WHERE chat_id = ? AND item_id = ? ORDER BY seq DESC LIMIT 1')
-                .get(taskId, source) as { seq?: number } | undefined;
+                .get(workId, source) as { seq?: number } | undefined;
             return row?.seq === undefined ? undefined : Number(row.seq);
         } catch {
             return undefined; // work 单测可能只建了 work_* 表（没有 chat_entries）
@@ -264,7 +264,7 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         if (!isWorkItemStatus(input.status)) {
             throw new Error(`workitem 状态不合法：${input.status}（只有 ${WORKITEM_STATUSES.join(' / ')}）`);
         }
-        const previous = input.id === undefined ? undefined : readWorkItem(input.taskId, input.id);
+        const previous = input.id === undefined ? undefined : readWorkItem(input.workId, input.id);
         // 新建必须带WorkItem：`workitem` 是这条工作唯一的名字，空串等于「没有这条工作」
         if (workItemText === '' && previous === undefined) {
             throw new Error('workitem 的 workitem（WorkItem全文）不能为空');
@@ -280,7 +280,7 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         const now = Date.now();
         // seq 的作用域 = **整个任务**（2026-12-09 一级账本：没有父，也就没有「同父兄弟」这层）
         const nextSeq = (
-            db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM work_items WHERE task_id = ?').get(input.taskId) as {
+            db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM work_items WHERE work_id = ?').get(input.workId) as {
                 n: number;
             }
         ).n;
@@ -289,13 +289,13 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
             input.sourceSeq ??
             (source === previous?.source && previous?.sourceSeq !== undefined
                 ? previous.sourceSeq
-                : resolveSourceSeq(input.taskId, source));
+                : resolveSourceSeq(input.workId, source));
         const record: WorkItemRecord = {
-            taskId: input.taskId,
+            workId: input.workId,
             // 号只在**新建**时分配；改标题/换挂点都不动它（否则「#3」会漂成别的WorkItem）
             // 号用**计数器**分配（不是 `MAX(number)+1`）：删掉的号不能回收 ——
             // 「#3 是那条WorkItem」这句话得永远成立，否则聊天里引用过的号会指到别人身上。
-            number: previous?.number ?? allocateWorkItemNumber(input.taskId),
+            number: previous?.number ?? allocateWorkItemNumber(input.workId),
             // id **与号同源**（`u3` ⇔ `#3`）：身份只有一个，显示由号承担（2026-12-01 用户裁：
             // 「迁移到 number 吧」）。测试/导入可以显式给 id（`allowNewId`），其余一律系统分配。
             id: previous?.id ?? input.id ?? '',
@@ -314,12 +314,12 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
         db.prepare(
-            'INSERT INTO work_items (task_id, id, number, workitem, source_message_id, source_entry_seq, status, seq, created_at, updated_at) ' +
+            'INSERT INTO work_items (work_id, id, number, workitem, source_message_id, source_entry_seq, status, seq, created_at, updated_at) ' +
                 'VALUES (?,?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET workitem=?, source_message_id=?, source_entry_seq=?, status=?, updated_at=?',
+                'ON CONFLICT(work_id, id) DO UPDATE SET workitem=?, source_message_id=?, source_entry_seq=?, status=?, updated_at=?',
         ).run(
-            record.taskId,
+            record.workId,
             record.id,
             record.number,
             record.workitem,
@@ -335,21 +335,21 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
             record.status,
             record.updatedAt,
         );
-        notifyLedger(input.taskId);
+        notifyLedger(input.workId);
         return record;
     };
 
     /** 删一条 workitem（2026-12-09 起账本只有一级：没有子项要处理，删就是删这一条） */
-    const dropWorkItem = (taskId: string, workItemId: string): boolean => {
-        const result = db.prepare('DELETE FROM work_items WHERE task_id = ? AND id = ?').run(taskId, workItemId);
+    const dropWorkItem = (workId: string, workItemId: string): boolean => {
+        const result = db.prepare('DELETE FROM work_items WHERE work_id = ? AND id = ?').run(workId, workItemId);
         const removed = Number(result.changes) > 0;
-        if (removed) notifyLedger(taskId);
+        if (removed) notifyLedger(workId);
         return removed;
     };
 
     /** 收一条 WorkItem（Work 级验收 / 自动挡用）：done → closed；open 的不能验收（还没标完成） */
-    const acceptWorkItem = (taskId: string, workItemId: string): WorkItemRecord => {
-        const current = readWorkItem(taskId, workItemId);
+    const acceptWorkItem = (workId: string, workItemId: string): WorkItemRecord => {
+        const current = readWorkItem(workId, workItemId);
         if (current === undefined) throw new Error(`WorkItem不存在：${workItemId}`);
         if (current.status === 'closed') throw new Error(`WorkItem #${String(current.number)} 已经验收过了`);
         if (current.status !== 'done') {
@@ -359,8 +359,8 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
     };
 
     /** 打回一条 WorkItem：done → open（原因由调用方写 journal） */
-    const rejectWorkItem = (taskId: string, workItemId: string): WorkItemRecord => {
-        const current = readWorkItem(taskId, workItemId);
+    const rejectWorkItem = (workId: string, workItemId: string): WorkItemRecord => {
+        const current = readWorkItem(workId, workItemId);
         if (current === undefined) throw new Error(`WorkItem不存在：${workItemId}`);
         if (current.status !== 'done') {
             throw new Error(
@@ -373,9 +373,9 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
     };
 
     /** 收掉这个 Work 下全部 done 的 WorkItem（flow-loop 自动挡用）—— 返回被收掉的 id */
-    const acceptDoneWorkItems = (taskId: string): string[] => {
+    const acceptDoneWorkItems = (workId: string): string[] => {
         const closed: string[] = [];
-        for (const item of listWorkItems(taskId)) {
+        for (const item of listWorkItems(workId)) {
             if (item.status !== 'done') continue;
             writeWorkItem({ ...item, status: 'closed' });
             closed.push(item.id);
@@ -383,8 +383,8 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         return closed;
     };
 
-    const listWorkItems = (taskId: string): WorkItemRecord[] => {
-        const rows = db.prepare('SELECT * FROM work_items WHERE task_id = ? ORDER BY seq ASC').all(taskId) as Array<
+    const listWorkItems = (workId: string): WorkItemRecord[] => {
+        const rows = db.prepare('SELECT * FROM work_items WHERE work_id = ? ORDER BY seq ASC').all(workId) as Array<
             Record<string, unknown>
         >;
         return rows.map(readWorkItemRow);
@@ -401,31 +401,31 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
     };
 }
 
-// ── 任务 / 项目域（tasks / projects / counters）──────────────────────────────
+// ── 任务 / 项目域（works / projects / counters）──────────────────────────────
 //
 // 2026-12-15（#73）：从 entity-runtime 的 db.ts 搬来。写入口带两个宿主依赖：
 // `transaction`（可重入事务）与 `writeLegacyIdentity`（老库搬家期补身份行，新库里是空操作）。
 // 本包不碰文件系统（任务行不再导 `task.md`，2026-12-21）。
 
-export interface TaskStoreDeps {
+export interface WorkStoreDeps {
     transaction<T>(fn: () => T): T;
     writeLegacyIdentity(id: string, type: string, createdAt: number): void;
 }
 
-const TASK_STATUSES = ['open', 'closed'] as const;
-export type TaskStatus = (typeof TASK_STATUSES)[number];
+const WORK_STATUSES = ['open', 'closed'] as const;
+export type WorkStatus = (typeof WORK_STATUSES)[number];
 
-export const TASK_STATUS_SET = new Set<string>(TASK_STATUSES);
+export const WORK_STATUS_SET = new Set<string>(WORK_STATUSES);
 
 /** 历史三态 → 两态。只给迁移与老库搬家（`rooms.data`）用，写入路径不再认这些词 */
-export const LEGACY_TASK_STATUS: Readonly<Record<string, TaskStatus>> = {
+export const LEGACY_WORK_STATUS: Readonly<Record<string, WorkStatus>> = {
     todo: 'open',
     doing: 'open',
     done: 'closed',
 };
 
-/** 任务域记录（`tasks` 一行）—— 真源。`Chat` 只是它的线上投影（给旧 UI 用） */
-export interface TaskRecord {
+/** 任务域记录（`works` 一行）—— 真源。`Chat` 只是它的线上投影（给旧 UI 用） */
+export interface WorkRecord {
     id: string;
     /** 实例内的显示号：不回收、不重分配（换项目 / 换目录都不变） */
     number: number;
@@ -435,7 +435,7 @@ export interface TaskRecord {
      *
      * 以前这里是 `string | null`，类型允许「没有归属」，于是一路 `?? null` 落库，
      * 侧栏只能拿「未归属」分组兜底显示。现在三处一起收紧：建表 NOT NULL + 外键、
-     * `writeTask` 先校验、迁移 039 把存量归到收容项目。类型跟着收，是为了让
+     * `writeWork` 先校验、迁移 039 把存量归到收容项目。类型跟着收，是为了让
      * 「没归属」这种状态**根本写不出来**，而不是写在注释里靠人记。
      */
     projectId: string;
@@ -461,14 +461,14 @@ export interface TaskRecord {
     /** 审批挡覆写（批 24 v3）：null = 跟随全局默认；'auto' 自动挡（agent 自行决定）| 'human' 人参与 */
     approvalMode?: ApprovalMode | null;
     /**
-     * 责任归属 bot（批 11 / u43 task bot 收敛）：task bot 退场后 = 所属 project 的 dir bot。
+     * 责任归属 bot（批 11 / u43 work bot 收敛）：work bot 退场后 = 所属 project 的 dir bot。
      * 可空只为兼容迁移前的库 / 测试（迁移 150 会全部回填）。
      */
     ownerBotId?: string | null;
 }
 
 /** 写任务：`number` / `createdAt` / `updatedAt` 缺省由 store 补（number 走 counters，永不回收） */
-export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt' | 'flowId' | 'flowCurrent' | 'approvalMode'> & {
+export type WorkInput = Omit<WorkRecord, 'number' | 'createdAt' | 'updatedAt' | 'flowId' | 'flowCurrent' | 'approvalMode'> & {
     number?: number;
     createdAt?: number;
     updatedAt?: number;
@@ -501,23 +501,26 @@ export type ProjectInput = Omit<ProjectRecord, 'createdAt' | 'workSpecId'> & {
 /** 一条实体关系（有向）：`from --kind--> to` */
 
 /** 表名（2026-12-16 表名前缀改名：默认走 `work_*`；老库迁移途中还叫原名时由宿主显式传旧名） */
-export interface TaskStoreTables {
-    tasks: string;
+export interface WorkStoreTables {
+    works: string;
     projects: string;
     counters: string;
     /** 目录列名；默认 `dir`（老库搬家 013 在 137 改名之前，表里还叫 `workspace`） */
     dirColumn?: string;
+    /** Work 编号游标在 `work_counters.scope` 里的键；默认 `work`（老库迁移途中还是 `task`，由 157 改名） */
+    numberScope?: string;
 }
 
 /** 运行时表名（`work_*`）；老库迁移途中由调用方显式传旧名 */
-export const TASK_STORE_TABLES: TaskStoreTables = {
-    tasks: 'work_tasks',
+export const WORK_STORE_TABLES: WorkStoreTables = {
+    works: 'work_works',
     projects: 'work_projects',
     counters: 'work_counters',
 };
 
-export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskStoreTables) {
+export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkStoreTables) {
     const dirColumn = tables.dirColumn ?? 'dir';
+    const numberScope = tables.numberScope ?? 'work';
     /** 旧库迁移途中表还没 ALTER 出新列（批 24：flow_id / work_form_id 在迁移 144 才加）→ 写语句去掉那一列 */
     const hasColumn = (table: string, column: string): boolean => {
         try {
@@ -527,10 +530,10 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
             return false;
         }
     };
-    const allocateTaskNumber = (): number => {
+    const allocateWorkNumber = (): number => {
         const row = db
             .prepare(
-                `INSERT INTO ${tables.counters} (scope, next) VALUES ('task', 2) ` +
+                `INSERT INTO ${tables.counters} (scope, next) VALUES ('${numberScope}', 2) ` +
                     'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
             )
             .get() as { n: number };
@@ -540,7 +543,7 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
     const optionalText = (row: Record<string, unknown>, key: string): string | null =>
         row[key] === null || row[key] === undefined ? null : String(row[key]);
 
-    const readTaskRow = (row: Record<string, unknown>): TaskRecord => ({
+    const readWorkRow = (row: Record<string, unknown>): WorkRecord => ({
         id: String(row['id']),
         number: Number(row['number']),
         title: String(row['title']),
@@ -570,13 +573,13 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
             : { workSpecId: String(row['work_spec_id']) }),
     });
 
-    const readTask = (id: string): TaskRecord | undefined => {
-        const row = db.prepare(`SELECT * FROM ${tables.tasks} WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
-        return row === undefined ? undefined : readTaskRow(row);
+    const readWork = (id: string): WorkRecord | undefined => {
+        const row = db.prepare(`SELECT * FROM ${tables.works} WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+        return row === undefined ? undefined : readWorkRow(row);
     };
 
     /** 内容是否真的变了（changed 才盖 updated_at） */
-    const sameTaskContent = (a: TaskRecord, b: TaskRecord): boolean =>
+    const sameWorkContent = (a: WorkRecord, b: WorkRecord): boolean =>
         a.title === b.title &&
         a.projectId === b.projectId &&
         a.dir === b.dir &&
@@ -590,52 +593,52 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         (a.approvalMode ?? null) === (b.approvalMode ?? null) &&
         (a.ownerBotId ?? null) === (b.ownerBotId ?? null);
 
-    const writeTask = (task: TaskInput): TaskRecord => {
+    const writeWork = (work: WorkInput): WorkRecord => {
         // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
         // 校验放在这条写入路径上，而不是 RPC —— 老库搬家 / 迁移回填 / seed / 测试脚本
-        // 全都走 writeTask；只放在 chats.create 里就是只挡了 UI 那一条，其余照样能造出孤儿。
+        // 全都走 writeWork；只放在 chats.create 里就是只挡了 UI 那一条，其余照样能造出孤儿。
         // 类型上 projectId 已经不是可空，但**运行时**还有别的入口：老调用方传 undefined、
         // JSON 里少这个键、JS 调用点绕过类型检查。所以照样判 —— 这里判的是「值对不对」，
         // 不是「类型对不对」；少了它就会变成 `bind undefined` 那种看不出因果的底层错。
-        const projectId = task.projectId;
+        const projectId = work.projectId;
         if (typeof projectId !== 'string' || projectId === '') {
-            throw new Error(`任务「${task.title}」没有所属项目：projectId 必填（侧栏按它分组，缺了等于隐身）`);
+            throw new Error(`任务「${work.title}」没有所属项目：projectId 必填（侧栏按它分组，缺了等于隐身）`);
         }
         if (db.prepare(`SELECT 1 AS x FROM ${tables.projects} WHERE id = ?`).get(projectId) === undefined) {
-            throw new Error(`任务「${task.title}」的 projectId「${projectId}」不存在：不能挂在已删或不存在的项目下`);
+            throw new Error(`任务「${work.title}」的 projectId「${projectId}」不存在：不能挂在已删或不存在的项目下`);
         }
-        const status = task.status;
-        if (!TASK_STATUS_SET.has(status)) {
-            // 只认 open / closed：归一留给**迁移**（LEGACY_TASK_STATUS），不留给写入
-            throw new Error(`任务「${task.title}」的 status「${status}」不是合法值（只认 ${TASK_STATUSES.join(' / ')}）`);
+        const status = work.status;
+        if (!WORK_STATUS_SET.has(status)) {
+            // 只认 open / closed：归一留给**迁移**（LEGACY_WORK_STATUS），不留给写入
+            throw new Error(`任务「${work.title}」的 status「${status}」不是合法值（只认 ${WORK_STATUSES.join(' / ')}）`);
         }
-        const previous = readTask(task.id);
-        const createdAt = previous?.createdAt ?? task.createdAt ?? Date.now();
-        const number = previous?.number ?? task.number ?? allocateTaskNumber();
+        const previous = readWork(work.id);
+        const createdAt = previous?.createdAt ?? work.createdAt ?? Date.now();
+        const number = previous?.number ?? work.number ?? allocateWorkNumber();
 
-        const draft: TaskRecord = {
-            ...task,
+        const draft: WorkRecord = {
+            ...work,
             projectId,
             status,
             number,
             createdAt,
             // 归一成 `number | null`：调用方不给就是「没置顶」（undefined），
-            // 不归一的话 `sameTaskContent` 会把 undefined ≠ null 当成内容变化、白盖一次 updatedAt
-            pinnedAt: task.pinnedAt ?? null,
-            updatedAt: task.updatedAt ?? Date.now(),
-            flowId: task.flowId ?? null,
-            flowCurrent: task.flowCurrent ?? null,
-            approvalMode: task.approvalMode ?? null,
-            ownerBotId: task.ownerBotId ?? null,
+            // 不归一的话 `sameWorkContent` 会把 undefined ≠ null 当成内容变化、白盖一次 updatedAt
+            pinnedAt: work.pinnedAt ?? null,
+            updatedAt: work.updatedAt ?? Date.now(),
+            flowId: work.flowId ?? null,
+            flowCurrent: work.flowCurrent ?? null,
+            approvalMode: work.approvalMode ?? null,
+            ownerBotId: work.ownerBotId ?? null,
         };
         // 启动时会把所有任务重存一遍：内容没变就不该盖「最后更新」、也不该重写文件
-        const changed = previous === undefined || !sameTaskContent(previous, draft);
+        const changed = previous === undefined || !sameWorkContent(previous, draft);
         const updatedAt = changed ? draft.updatedAt : previous.updatedAt;
-        const record: TaskRecord = { ...draft, updatedAt };
+        const record: WorkRecord = { ...draft, updatedAt };
 
         deps.transaction(() => {
             // 同 writeProject：老库搬家期补一行身份（新库里没有那张表，直接跳过）
-            deps.writeLegacyIdentity(task.id, 'task', createdAt);
+            deps.writeLegacyIdentity(work.id, 'task', createdAt);
             // 列按「库里有没有」剪裁（老库搬家途中 flow_id / approval_mode 在 144 才加；
             // u43 的 owner_bot_id / model_key / reasoning_effort / instructions 在 146 / 150 才加）
             const columns: string[] = [
@@ -651,31 +654,31 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
                 'updated_at',
             ];
             const values: Array<string | number | null> = [
-                task.id,
+                work.id,
                 number,
-                task.title,
+                work.title,
                 projectId,
-                task.dir ?? null,
-                task.status,
-                task.closedAt ?? null,
-                task.pinnedAt ?? null,
+                work.dir ?? null,
+                work.status,
+                work.closedAt ?? null,
+                work.pinnedAt ?? null,
                 createdAt,
                 updatedAt,
             ];
             const optional: Array<[string, string | number | null]> = [
-                ['flow_id', task.flowId ?? null],
+                ['flow_id', work.flowId ?? null],
                 ['flow_current', draft.flowCurrent ?? null],
-                ['approval_mode', task.approvalMode ?? null],
+                ['approval_mode', work.approvalMode ?? null],
                 ['owner_bot_id', draft.ownerBotId ?? null],
             ];
             for (const [column, value] of optional) {
-                if (!hasColumn(tables.tasks, column)) continue;
+                if (!hasColumn(tables.works, column)) continue;
                 columns.push(column);
                 values.push(value);
             }
             const updates = columns.filter((column) => column !== 'id').map((column) => `${column}=excluded.${column}`);
             db.prepare(
-                `INSERT INTO ${tables.tasks} (${columns.join(', ')}) ` +
+                `INSERT INTO ${tables.works} (${columns.join(', ')}) ` +
                     `VALUES (${columns.map(() => '?').join(',')}) ON CONFLICT(id) DO UPDATE SET ${updates.join(', ')}`,
             ).run(...values);
         });
@@ -712,11 +715,11 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         return row === undefined ? undefined : readProjectRow(row);
     };
 
-    const listTasks = (): TaskRecord[] => {
-        const rows = db.prepare(`SELECT * FROM ${tables.tasks} ORDER BY created_at ASC, rowid ASC`).all() as Array<
+    const listWorks = (): WorkRecord[] => {
+        const rows = db.prepare(`SELECT * FROM ${tables.works} ORDER BY created_at ASC, rowid ASC`).all() as Array<
             Record<string, unknown>
         >;
-        return rows.map(readTaskRow);
+        return rows.map(readWorkRow);
     };
 
     const listProjects = (): ProjectRecord[] => {
@@ -730,12 +733,12 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
 
     const appendFlowEvent = (event: FlowEventRecord): void => {
         db.prepare(
-            'INSERT INTO work_flow_events (task_id, at, kind, from_stage, to_stage, flow_id, "by", reason) VALUES (?,?,?,?,?,?,?,?)',
-        ).run(event.taskId, event.at, event.kind, event.from, event.to, event.flowId, event.by, event.reason ?? null);
+            'INSERT INTO work_flow_events (work_id, at, kind, from_stage, to_stage, flow_id, "by", reason) VALUES (?,?,?,?,?,?,?,?)',
+        ).run(event.workId, event.at, event.kind, event.from, event.to, event.flowId, event.by, event.reason ?? null);
     };
 
     const readFlowEventRow = (row: Record<string, unknown>): FlowEventRecord => ({
-        taskId: String(row['task_id']),
+        workId: String(row['work_id']),
         at: Number(row['at']),
         kind: String(row['kind']) as FlowEventRecord['kind'],
         from: row['from_stage'] === null ? null : String(row['from_stage']),
@@ -745,39 +748,39 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         ...(row['reason'] === null || row['reason'] === undefined ? {} : { reason: String(row['reason']) }),
     });
 
-    const listFlowEvents = (taskId: string): FlowEventRecord[] => {
+    const listFlowEvents = (workId: string): FlowEventRecord[] => {
         const rows = db
             .prepare(
-                'SELECT task_id, at, kind, from_stage, to_stage, flow_id, "by", reason FROM work_flow_events WHERE task_id = ? ORDER BY at ASC, rowid ASC',
+                'SELECT work_id, at, kind, from_stage, to_stage, flow_id, "by", reason FROM work_flow_events WHERE work_id = ? ORDER BY at ASC, rowid ASC',
             )
-            .all(taskId) as Array<Record<string, unknown>>;
+            .all(workId) as Array<Record<string, unknown>>;
         return rows.map(readFlowEventRow);
     };
 
     /**
-     * 阶段动作（Work 级 flow）：改 `work_tasks.flow_current` + 追加一条执行事件（只追加，不作闸门）。
+     * 阶段动作（Work 级 flow）：改 `work_works.flow_current` + 追加一条执行事件（只追加，不作闸门）。
      * 纯判据在 protocol.transitionFlow；这里只管落库。
      */
-    const moveTaskFlow = (
-        taskId: string,
+    const moveWorkFlow = (
+        workId: string,
         action: FlowMove,
         opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' },
         ctx: { catalog: FlowCatalog | null | undefined },
-    ): { task: TaskRecord; flowCurrent: string | null } => {
-        const task = readTask(taskId);
-        if (task === undefined) throw new Error(`Work 不存在：${taskId}`);
-        const flowId = task.flowId ?? null;
+    ): { work: WorkRecord; flowCurrent: string | null } => {
+        const work = readWork(workId);
+        if (work === undefined) throw new Error(`Work 不存在：${workId}`);
+        const flowId = work.flowId ?? null;
         const flowDef = flowById(ctx.catalog, flowId);
         if (flowDef === undefined) throw new Error('这个 Work 没有 flow（未启用工作流）——没有阶段可操作');
-        const before = flowView(ctx.catalog, flowId, task.flowCurrent ?? null);
-        const next = transitionFlow(flowDef, task.flowCurrent ?? null, action, opts.target);
-        db.prepare(`UPDATE ${tables.tasks} SET flow_current = ?, updated_at = ? WHERE id = ?`).run(
+        const before = flowView(ctx.catalog, flowId, work.flowCurrent ?? null);
+        const next = transitionFlow(flowDef, work.flowCurrent ?? null, action, opts.target);
+        db.prepare(`UPDATE ${tables.works} SET flow_current = ?, updated_at = ? WHERE id = ?`).run(
             next,
             Date.now(),
-            taskId,
+            workId,
         );
         appendFlowEvent({
-            taskId,
+            workId,
             at: Date.now(),
             kind: action,
             from: before.current,
@@ -786,21 +789,21 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
             by: opts.by ?? 'human',
             ...(opts.reason === undefined || opts.reason === '' ? {} : { reason: opts.reason }),
         });
-        const updated = readTask(taskId) ?? { ...task, flowCurrent: next };
-        return { task: updated, flowCurrent: next };
+        const updated = readWork(workId) ?? { ...work, flowCurrent: next };
+        return { work: updated, flowCurrent: next };
     };
 
     return {
-        listTasks,
+        listWorks,
         listProjects,
-        allocateTaskNumber,
-        readTask,
+        allocateWorkNumber,
+        readWork,
         readProject,
-        writeTask,
+        writeWork,
         writeProject,
-        sameTaskContent,
+        sameWorkContent,
         appendFlowEvent,
         listFlowEvents,
-        moveTaskFlow,
+        moveWorkFlow,
     };
 }

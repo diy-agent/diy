@@ -1,13 +1,13 @@
 /**
  * workItems.ts —— Work 内「WorkItem 账本」的**派生量**（纯函数，无 IO）。
  *
- * 2026-12-28：批（work_batches）彻底退役 —— WorkItem 直接挂 Work（`work_items.task_id`），
+ * 2026-12-28：批（work_batches）彻底退役 —— WorkItem 直接挂 Work（`work_items.work_id`），
  * 不再分批。上下文唯一账本是 `vars.works`（进行中 Work 的 map，附 items / counts / flow）；
  * 不再有「聚焦 Work」（2026-12-28 u80）：全部进行中 Work 平权，工具一律显式传 workId。
  *
  *   · 只有一级（2026-12-09 用户裁）：一条工作就是一个条目。
  *   · 状态：open（未做）/ done（bot 标完成，待人验收）/ closed（人验收过）。
- *   · 验收 / 打回是 WorkItem 级动作（人操作）；flow 游标在 Work 级（`work_tasks.flow_current`）。
+ *   · 验收 / 打回是 WorkItem 级动作（人操作）；flow 游标在 Work 级（`work_works.flow_current`）。
  */
 import { toYaml } from '@diy-agent/context';
 import { effectiveApprovalMode, type ApprovalMode, type FlowCatalog, type FlowEventRecord, type Item } from '@diy-agent/protocol';
@@ -24,7 +24,7 @@ export interface WorkItemFacts {
     readonly workitem?: string;
     readonly source?: string;
     readonly sourceSeq?: number;
-    readonly taskId?: string;
+    readonly workId?: string;
     readonly number?: number;
     readonly createdAt?: number;
     readonly updatedAt?: number;
@@ -192,11 +192,11 @@ export interface WorksFlowValue {
 
 function flowValueOf(input: {
     catalog?: FlowCatalog;
-    taskFlowId?: string | null;
+    workFlowId?: string | null;
     flowCurrent?: string | null;
     flowEvents?: readonly FlowEventRecord[];
 }): WorksFlowValue | undefined {
-    const view = flowView(input.catalog, input.taskFlowId ?? null, input.flowCurrent ?? null, input.flowEvents);
+    const view = flowView(input.catalog, input.workFlowId ?? null, input.flowCurrent ?? null, input.flowEvents);
     if (view.flow === null) return undefined;
     return {
         id: view.flow.id,
@@ -286,7 +286,7 @@ export function worksContextValue(src: WorksContextSource): WorksContextValue | 
     for (const work of active) {
         const flow = flowValueOf({
             ...(src.catalog === undefined ? {} : { catalog: src.catalog }),
-            taskFlowId: work.flowId ?? null,
+            workFlowId: work.flowId ?? null,
             flowCurrent: work.flowCurrent ?? null,
             ...(work.flowEvents === undefined ? {} : { flowEvents: work.flowEvents }),
         });

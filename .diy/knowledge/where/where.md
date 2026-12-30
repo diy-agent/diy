@@ -53,7 +53,7 @@ updated: 2026-12-23
 
 ## task
 
-「谁在做什么 / 任务树 / 某任务目标」→ `api.chat.list({})`（编号 / 标题 / 状态 / running；任务 id = 房间 id）· 改体走 `api.tasks.update`；body 只留结论，过程走 `where#history`。
+「谁在做什么 / 任务树 / 某任务目标」→ `api.chat.list({})`（编号 / 标题 / 状态 / running；任务 id = 房间 id）· 改体走 `api.works.update`；body 只留结论，过程走 `where#history`。
 
 ## traffic
 

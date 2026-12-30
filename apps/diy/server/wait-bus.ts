@@ -13,7 +13,7 @@
 export interface ChangeEvent {
     /** 单调递增的全局序号（从 1 开始；一次 publish +1） */
     cursor: number;
-    /** 作用域：`chat:<id>` / `task:<id>` / `job:<id>` / `global` / `op:<opId>` */
+    /** 作用域：`chat:<id>` / `work:<id>` / `job:<id>` / `global` / `op:<opId>` */
     scope: string;
     /** 变化种类（房间事件的 kind / `activity` / `job.state` / `compact` …） */
     kind: string;

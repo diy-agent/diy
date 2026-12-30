@@ -16,7 +16,7 @@ function toolOf(tools: ReturnType<typeof buildWorkTools>, name: string): Executa
 
 function setup() {
     const store = openTestStore(':memory:');
-    store.saveTask({
+    store.saveWork({
         id: 't1',
         title: '任务',
         projectId: TEST_PROJECT_ID,
@@ -26,8 +26,8 @@ function setup() {
         pinnedAt: null,
     });
     seedBot(store, { id: 'owner-bot', type: 'project', domainId: 't1' });
-    store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
-    const workitem = store.saveWorkItem({ taskId: 't1', workitem: '这条交给 worker', status: 'open' });
+    store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
+    const workitem = store.saveWorkItem({ workId: 't1', workitem: '这条交给 worker', status: 'open' });
     const workIdOf = (input: unknown): string => {
         const workId = typeof input === 'string' ? input.trim() : '';
         if (workId === '') throw new Error('workId 必填：传 vars.works 条目里的 id（没有默认 Work）');
@@ -152,7 +152,7 @@ describe('worker_lease_* 工具面', () => {
         await expect(toolOf(ownerTools, 'worker_lease_list').execute({})).rejects.toThrow(/workId 必填/);
 
         const other = openTestStore(':memory:');
-        other.saveTask({
+        other.saveWork({
             id: 't1',
             title: '任务',
             projectId: TEST_PROJECT_ID,

@@ -97,7 +97,7 @@ import {
     toolsFingerprintOf,
     type Compactor,
 } from '@diy-agent/agent';
-import { ASK_DRAFT_PREFIX, type CoreStore, type JournalEntry, type TaskRecord } from './db';
+import { ASK_DRAFT_PREFIX, type CoreStore, type JournalEntry, type WorkRecord } from './db';
 import type { AsyncCoreStore, AsyncStore } from './async-store';
 import { sourceOf } from '@diy-agent/agent';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf, modelHome, parseModelKey } from '@diy-agent/model-runtime';
@@ -322,7 +322,7 @@ export interface BotRuntimeDeps {
      * `vars.task` 的上层扩展（如委派的 parent / children）：**现取**（改了立刻进增量）。
      * 中立端口 —— 核心不认识委派词，只把返回对象摊进 `vars.task`。
      */
-    taskExtensions?: (taskId: string) => Record<string, unknown> | undefined;
+    taskExtensions?: (workId: string) => Record<string, unknown> | undefined;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
     /**
@@ -2321,16 +2321,16 @@ export class BotRuntime {
                                     sourceOf: () => this.turnSources.get(botId),
                                     // 工作流目录（flow 进度 / flow_move 阶段动作）：装配方注入
                                     ...(this.deps.catalog === undefined ? {} : { catalog: this.deps.catalog }),
-                                    taskFlow: async (workId: string) => {
-                                        const task = await this.deps.store.taskOf(workId);
-                                        if (task === undefined) return undefined;
-                                        return { flowId: task.flowId ?? null, flowCurrent: task.flowCurrent ?? null };
+                                    workFlow: async (workId: string) => {
+                                        const work = await this.deps.store.workOf(workId);
+                                        if (work === undefined) return undefined;
+                                        return { flowId: work.flowId ?? null, flowCurrent: work.flowCurrent ?? null };
                                     },
                                     moveFlow: async (workId: string, action, opts) => {
-                                        const task = await this.deps.store.taskOf(workId);
-                                        const flowId = task?.flowId ?? null;
+                                        const work = await this.deps.store.workOf(workId);
+                                        const flowId = work?.flowId ?? null;
                                         if (flowId === null) throw new Error('这个 Work 没有 flow（普通态）');
-                                        const moved = await this.deps.domainStore.moveTaskFlow(
+                                        const moved = await this.deps.domainStore.moveWorkFlow(
                                             workId,
                                             action,
                                             { ...opts, by: 'bot' },
@@ -2458,11 +2458,11 @@ export class BotRuntime {
         workItems: readonly WorkItemFacts[],
         lastHuman: number,
         catalog?: FlowCatalog,
-        taskFlowId?: string | null,
+        workFlowId?: string | null,
         flowCurrent?: string | null,
         approvalMode: ApprovalMode = 'auto',
     ): RemindState {
-        const flowStep = flowStepOf(catalog, taskFlowId, flowCurrent);
+        const flowStep = flowStepOf(catalog, workFlowId, flowCurrent);
         const empty = workItems.length === 0;
         if (empty && flowStep === undefined) {
             return { empty: true, humanSince: true, waiting: [], openCount: 0 };
@@ -2627,8 +2627,8 @@ export class BotRuntime {
             return workId;
         }
         if (this.deps.spec.type === 'project') {
-            const task = await this.deps.store.taskOf(workId);
-            if (task === undefined || task.projectId !== this.id) {
+            const work = await this.deps.store.workOf(workId);
+            if (work === undefined || work.projectId !== this.id) {
                 throw new Error(`Work 不存在或不属于本项目：${workId}（从 vars.works 里取 id）`, {
                     cause: { code: 'work/not-found' },
                 });
@@ -2701,51 +2701,51 @@ export class BotRuntime {
     private async refreshWorksContextData(): Promise<void> {
         const catalog = this.deps.catalog?.();
         const defaultApprovalMode = this.deps.flowSettings?.()?.approvalMode ?? 'auto';
-        let tasks: TaskRecord[] = [];
+        let works: WorkRecord[] = [];
         if (this.deps.spec.type === 'task') {
-            const task = await this.deps.store.taskOf(this.id);
-            if (task !== undefined) tasks = [task];
+            const work = await this.deps.store.workOf(this.id);
+            if (work !== undefined) works = [work];
         } else if (this.deps.spec.type === 'project') {
-            tasks = (await this.deps.domainStore.listTasks()).filter(
-                (task) => task.projectId === this.id && task.status !== 'closed',
+            works = (await this.deps.domainStore.listWorks()).filter(
+                (work) => work.projectId === this.id && work.status !== 'closed',
             );
         } else if (this.deps.spec.type === 'worker') {
             // worker 房：只装它领的那个 Work
             const leaseWorkId = this.leaseWorkId;
             if (leaseWorkId !== null) {
-                const task = await this.deps.store.taskOf(leaseWorkId);
-                if (task !== undefined) tasks = [task];
+                const work = await this.deps.store.workOf(leaseWorkId);
+                if (work !== undefined) works = [work];
             }
         }
         const facts: WorkContextFacts[] = await Promise.all(
-            tasks.map(async (task) => {
-                const workItems = await this.deps.store.listWorkItems(task.id);
-                const flowEvents = await this.deps.store.listFlowEvents(task.id);
+            works.map(async (work) => {
+                const workItems = await this.deps.store.listWorkItems(work.id);
+                const flowEvents = await this.deps.store.listFlowEvents(work.id);
                 const approvalMode = effectiveApprovalMode(
-                    task.approvalMode ?? null,
+                    work.approvalMode ?? null,
                     this.deps.flowSettings?.() ?? null,
                 );
-                const lastHuman = await this.deps.store.lastHumanChatAt(task.id);
+                const lastHuman = await this.deps.store.lastHumanChatAt(work.id);
                 const remindState = this.workItemsRemindStateOf(
                     workItems,
                     lastHuman,
                     catalog,
-                    task.flowId ?? null,
-                    task.flowCurrent ?? null,
+                    work.flowId ?? null,
+                    work.flowCurrent ?? null,
                     approvalMode,
                 );
                 // 委派子任务默认无账本 —— 账本空着时不再催它自建 WorkItem 账本
                 const hint =
                     this.isDelegatedChild() && remindState.empty ? undefined : envelopeHint(this.remindMode, remindState);
                 return {
-                    id: task.id,
-                    number: task.number,
-                    title: task.title,
-                    status: task.status,
-                    updatedAt: task.updatedAt,
-                    flowId: task.flowId ?? null,
-                    flowCurrent: task.flowCurrent ?? null,
-                    approvalMode: task.approvalMode ?? null,
+                    id: work.id,
+                    number: work.number,
+                    title: work.title,
+                    status: work.status,
+                    updatedAt: work.updatedAt,
+                    flowId: work.flowId ?? null,
+                    flowCurrent: work.flowCurrent ?? null,
+                    approvalMode: work.approvalMode ?? null,
                     workItems,
                     flowEvents,
                     ...(hint === undefined ? {} : { hint }),

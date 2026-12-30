@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { FlowCatalog } from '@diy-agent/protocol';
 
-import { backfillFlowTaskLevel, type FlowBackfillDb } from '../server/flow-backfill';
+import { backfillFlowWorkLevel, type FlowBackfillDb } from '../server/flow-backfill';
 
 let home = '';
 
@@ -47,14 +47,14 @@ describe('flow-backfill（老数据回填）', () => {
         const db = new DatabaseSync(join(home, 'diy.db'));
         db.exec(`
             CREATE TABLE work_projects (id TEXT PRIMARY KEY, work_spec_id TEXT);
-            CREATE TABLE work_tasks (id TEXT PRIMARY KEY, project_id TEXT, flow_id TEXT);
+            CREATE TABLE work_works (id TEXT PRIMARY KEY, project_id TEXT, flow_id TEXT);
             CREATE TABLE work_batches (
                 task_id TEXT, id TEXT, type TEXT, closed_at INTEGER, flow TEXT, updated_at INTEGER,
                 PRIMARY KEY (task_id, id)
             );
             CREATE TABLE work_backfill (id TEXT PRIMARY KEY, at INTEGER);
             INSERT INTO work_projects (id, work_spec_id) VALUES ('p1', NULL);
-            INSERT INTO work_tasks (id, project_id, flow_id) VALUES ('t1', 'p1', NULL);
+            INSERT INTO work_works (id, project_id, flow_id) VALUES ('t1', 'p1', NULL);
         `);
         const insertBatch = db.prepare(
             'INSERT INTO work_batches (task_id, id, type, closed_at, flow, updated_at) VALUES (?,?,?,?,?,?)',
@@ -83,12 +83,12 @@ describe('flow-backfill（老数据回填）', () => {
             ],
         };
 
-        const result = await backfillFlowTaskLevel(db as unknown as FlowBackfillDb, { home, catalog });
+        const result = await backfillFlowWorkLevel(db as unknown as FlowBackfillDb, { home, catalog });
         expect(result.ran).toBe(true);
         expect(result.tasksWithFlow).toBe(1);
 
-        const task = db.prepare('SELECT flow_id FROM work_tasks WHERE id = ?').get('t1') as { flow_id: string };
-        expect(task.flow_id).toBe('dev');
+        const work = db.prepare('SELECT flow_id FROM work_works WHERE id = ?').get('t1') as { flow_id: string };
+        expect(work.flow_id).toBe('dev');
 
         const spec = db.prepare('SELECT work_spec_id FROM work_projects WHERE id = ?').get('p1') as {
             work_spec_id: string | null;

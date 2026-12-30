@@ -364,7 +364,7 @@ const SCOPE_ALL: HistoryScope[] = ['conversation', 'decision', 'execution', 'wor
 const RANK = {
     artifact: 1,
     workitem: 2,
-    task: 3,
+    work: 3,
     journal: 4,
     session: 5,
     chat: 6,
@@ -678,7 +678,7 @@ function overviewWork(db: DbReader, input: HistoryOverviewInput, id?: string): H
     const snapshotAt = cursor?.snapshotAt ?? Date.now();
     const offset = cursor?.offset ?? 0;
     const items: HistoryOverviewItem[] = [];
-    if (tableExists(db, 'work_tasks') && id === undefined) {
+    if (tableExists(db, 'work_works') && id === undefined) {
         // from / to / topic 要真的过滤（codex review：之前收了入参、也进了 cursor 指纹，但 SQL 没用）
         const conds: string[] = [];
         const params: SQLInputValue[] = [];
@@ -698,7 +698,7 @@ function overviewWork(db: DbReader, input: HistoryOverviewInput, id?: string): H
         const whereSql = conds.length === 0 ? '' : ` WHERE ${conds.join(' AND ')}`;
         const rows = db
             .prepare(
-                `SELECT id, number, title, status, updated_at, created_at FROM work_tasks${whereSql} ` +
+                `SELECT id, number, title, status, updated_at, created_at FROM work_works${whereSql} ` +
                     'ORDER BY updated_at DESC LIMIT ? OFFSET ?',
             )
             .all(...params, limit + 1, offset) as Array<Record<string, unknown>>;
@@ -735,17 +735,17 @@ function overviewWork(db: DbReader, input: HistoryOverviewInput, id?: string): H
         if (tableExists(db, 'work_items')) {
             const rows = db
                 .prepare(
-                    'SELECT task_id, id, number, status, workitem, updated_at, created_at FROM work_items ' +
-                        'WHERE task_id = ?',
+                    'SELECT work_id, id, number, status, workitem, updated_at, created_at FROM work_items ' +
+                        'WHERE work_id = ?',
                 )
                 .all(id) as Array<Record<string, unknown>>;
             for (const row of rows) {
                 const number = num(row['number']);
                 units.push({
                     item: {
-                        ref: buildRef('work', 'workitem', str(row['task_id']), str(row['id'])),
+                        ref: buildRef('work', 'workitem', str(row['work_id']), str(row['id'])),
                         kind: 'workitem',
-                        chatId: str(row['task_id']),
+                        chatId: str(row['work_id']),
                         at: num(row['updated_at']) ?? num(row['created_at']) ?? 0,
                         ...(number === undefined ? {} : { number }),
                         topic: `#${String(number ?? '')} ${titleOf(str(row['workitem']), '')}`.trim(),
@@ -1320,8 +1320,8 @@ function searchWork(
     if (!scopes.has('work')) return result;
     if (input.filters?.source !== undefined && !input.filters.source.includes('work')) return result;
     const hasReq = tableExists(db, 'work_items');
-    const hasTask = tableExists(db, 'work_tasks');
-    if (!hasReq && !hasTask) {
+    const hasWork = tableExists(db, 'work_works');
+    if (!hasReq && !hasWork) {
         result.missing.push('work');
         return result;
     }
@@ -1368,7 +1368,7 @@ function searchWork(
         const where: string[] = ['1=1'];
         const params: SQLInputValue[] = [];
         if (chatIds.length > 0) {
-            where.push(`r.task_id IN (${chatIds.map(() => '?').join(',')})`);
+            where.push(`r.work_id IN (${chatIds.map(() => '?').join(',')})`);
             params.push(...chatIds);
         }
         if (input.filters?.workItemId !== undefined) {
@@ -1400,17 +1400,17 @@ function searchWork(
         params.push(...cur.params);
         const rows = db
             .prepare(
-                `SELECT r.task_id, r.id, r.number, r.status, r.workitem, r.seq, ` +
+                `SELECT r.work_id, r.id, r.number, r.status, r.workitem, r.seq, ` +
                     `COALESCE(r.updated_at, r.created_at) AS at FROM work_items r ` +
                     `WHERE ${where.join(' AND ')} ORDER BY at DESC, r.seq DESC LIMIT ?`,
             )
             .all(...params, limit + 1) as Array<Record<string, unknown>>;
         for (const row of rows) {
-            const taskId = str(row['task_id']);
+            const workId = str(row['work_id']);
             const id = str(row['id']);
             const at = num(row['at']) ?? 0;
             addCommon(
-                buildRef('work', 'workitem', taskId, id),
+                buildRef('work', 'workitem', workId, id),
                 'work',
                 'work',
                 'workitem',
@@ -1419,13 +1419,13 @@ function searchWork(
                 num(row['seq']) ?? 0,
                 str(row['workitem']),
                 `#${String(num(row['number']) ?? '')} ${titleOf(str(row['workitem']), '')}`,
-                { chatId: taskId, workItemId: id, number: num(row['number']) },
+                { chatId: workId, workItemId: id, number: num(row['number']) },
                 str(row['status']),
             );
         }
     }
     // 3) tasks
-    if (hasTask && typeAllowed('task')) {
+    if (hasWork && typeAllowed('task')) {
         if (input.filters?.workItemId !== undefined) return result;
         const where: string[] = ['1=1'];
         const params: SQLInputValue[] = [];
@@ -1438,13 +1438,13 @@ function searchWork(
             params.push(...input.filters.status);
         }
         if (terms.length > 0) where.push('1=1' + likeSql("COALESCE(t.title,'') || ' ' || COALESCE(t.id,'')", params));
-        const cur = beforeCondExpr(RANK.task, cursor, 'COALESCE(t.updated_at, t.created_at)', 't.rowid');
+        const cur = beforeCondExpr(RANK.work, cursor, 'COALESCE(t.updated_at, t.created_at)', 't.rowid');
         withWhere(where, cur);
         params.push(...cur.params);
         const rows = db
             .prepare(
                 `SELECT t.id, t.number, t.title, t.status, COALESCE(t.updated_at, t.created_at) AS at, t.rowid AS seq ` +
-                    `FROM work_tasks t WHERE ${where.join(' AND ')} ORDER BY at DESC, t.rowid DESC LIMIT ?`,
+                    `FROM work_works t WHERE ${where.join(' AND ')} ORDER BY at DESC, t.rowid DESC LIMIT ?`,
             )
             .all(...params, limit + 1) as Array<Record<string, unknown>>;
         for (const row of rows) {
@@ -1456,7 +1456,7 @@ function searchWork(
                 'work',
                 'task',
                 num(row['at']) ?? 0,
-                RANK.task,
+                RANK.work,
                 num(row['rowid']) ?? 0,
                 text,
                 `#${String(num(row['number']) ?? '')} ${str(row['title'])}`,
@@ -1859,12 +1859,12 @@ function describeRef(
                 };
         } else if (p.source === 'workitem') {
             const reqId = p.segments[3] ?? '';
-            const taskId = p.segments[2] ?? '';
+            const workId = p.segments[2] ?? '';
             const row = db
                 .prepare(
-                    'SELECT workitem, number, status, updated_at FROM work_items WHERE task_id = ? AND id = ?',
+                    'SELECT workitem, number, status, updated_at FROM work_items WHERE work_id = ? AND id = ?',
                 )
-                .get(taskId, reqId) as Record<string, unknown> | undefined;
+                .get(workId, reqId) as Record<string, unknown> | undefined;
             if (row !== undefined)
                 return {
                     title: `#${str(row['number'])} ${titleOf(str(row['workitem']), '')}`,
@@ -2059,13 +2059,13 @@ export function historyGet(
     }
 
     if (p.source === 'workitem') {
-        const taskId = p.segments[2] ?? '';
+        const workId = p.segments[2] ?? '';
         const reqId = p.segments[3] ?? '';
         const row = db
             .prepare(
-                'SELECT task_id, id, number, status, workitem, created_at, updated_at FROM work_items WHERE task_id = ? AND id = ?',
+                'SELECT work_id, id, number, status, workitem, created_at, updated_at FROM work_items WHERE work_id = ? AND id = ?',
             )
-            .get(taskId, reqId) as Record<string, unknown> | undefined;
+            .get(workId, reqId) as Record<string, unknown> | undefined;
         if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
         const text = `#${String(row['number'])} [${str(row['status'])}]\n${str(row['workitem'])}`;
         const sl = sliceText(text, offset, maxChars);
@@ -2080,10 +2080,10 @@ export function historyGet(
     }
 
     if (p.source === 'task') {
-        const taskId = p.segments[2] ?? '';
+        const workId = p.segments[2] ?? '';
         const row = db
-            .prepare('SELECT id, number, title, status, updated_at, created_at FROM work_tasks WHERE id = ?')
-            .get(taskId) as Record<string, unknown> | undefined;
+            .prepare('SELECT id, number, title, status, updated_at, created_at FROM work_works WHERE id = ?')
+            .get(workId) as Record<string, unknown> | undefined;
         if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
         const text = `#${String(row['number'])} [${str(row['status'])}] ${str(row['title'])}`.trim();
         const sl = sliceText(text, offset, maxChars);
@@ -2204,18 +2204,18 @@ export function historyRelated(db: DbReader, input: HistoryRelatedInput): Histor
             pushRef(buildRef('work', 'workitem', chatId, req), 'belongs_to');
         }
     } else if (p.source === 'workitem') {
-        const taskId = p.segments[2] ?? '';
+        const workId = p.segments[2] ?? '';
         const reqId = p.segments[3] ?? '';
         if (tableExists(db, 'work_journal')) {
             const js = db
                 .prepare('SELECT seq FROM work_journal WHERE chat_id = ? AND workitem_id = ? ORDER BY seq DESC LIMIT ?')
-                .all(taskId, reqId, limit) as Array<{ seq: number }>;
-            for (const j of js) pushRef(buildRef('decision', 'journal', taskId, j.seq), 'discussed_in');
+                .all(workId, reqId, limit) as Array<{ seq: number }>;
+            for (const j of js) pushRef(buildRef('decision', 'journal', workId, j.seq), 'discussed_in');
         }
         if (tableExists(db, 'work_artifacts')) {
             const arts = db
                 .prepare('SELECT id FROM work_artifacts WHERE chat_id = ? AND workitem_id = ? LIMIT ?')
-                .all(taskId, reqId, limit) as Array<{ id: string }>;
+                .all(workId, reqId, limit) as Array<{ id: string }>;
             for (const a of arts) pushRef(buildRef('artifact', 'artifact', a.id), 'produced');
         }
     } else if (p.source === 'artifact') {

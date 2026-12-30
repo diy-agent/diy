@@ -24,11 +24,11 @@ function addTask(
 ): void {
     // 一个库里可能放多个任务：number 是 UNIQUE，按已有最大值 +1（不是写死 1）
     const number = (
-        store.db.prepare('SELECT COALESCE(MAX(number), 0) + 1 AS n FROM work_tasks').get() as { n: number }
+        store.db.prepare('SELECT COALESCE(MAX(number), 0) + 1 AS n FROM work_works').get() as { n: number }
     ).n;
     store.db
         .prepare(
-            'INSERT INTO work_tasks (id, number, title, project_id, dir, status, closed_at, pinned_at, created_at, updated_at) ' +
+            'INSERT INTO work_works (id, number, title, project_id, dir, status, closed_at, pinned_at, created_at, updated_at) ' +
                 'VALUES (?,?,?,?,?,?,?,?,?,?)',
         )
         .run(id, number, id, TEST_PROJECT_ID, null, opts.status ?? 'open', opts.closedAt ?? null, null, opts.at, opts.at);

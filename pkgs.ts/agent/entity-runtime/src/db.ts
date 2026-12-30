@@ -20,19 +20,19 @@ const dbLog = logs.getLogger('entity-runtime:db');
 /** 每个房间保留多少条**已收尾**的提问（与旧 `pruneAsks(id, 50)` 一致；pending 不计入） */
 const ASK_KEEP_SETTLED = 50;
 import {
-    TASK_STORE_TABLES,
-    LEGACY_TASK_STATUS,
-    TASK_STATUS_SET,
-    createTaskStore,
+    WORK_STORE_TABLES,
+    LEGACY_WORK_STATUS,
+    WORK_STATUS_SET,
+    createWorkStore,
     createWorkItemStore,
     createWorkerLeaseStore,
 } from '@diy-agent/work/store';
 import type {
     ProjectInput,
     ProjectRecord,
-    TaskInput,
-    TaskRecord,
-    TaskStatus,
+    WorkInput,
+    WorkRecord,
+    WorkStatus,
     WorkItemInput,
     WorkItemRecord,
     WorkerLeaseAcquireInput,
@@ -45,9 +45,9 @@ import type {
 export type {
     ProjectInput,
     ProjectRecord,
-    TaskInput,
-    TaskRecord,
-    TaskStatus,
+    WorkInput,
+    WorkRecord,
+    WorkStatus,
     WorkItemInput,
     WorkItemRecord,
     WorkItemStatus,
@@ -403,7 +403,7 @@ export type CoreStore = Pick<
     | 'putAsk'
     | 'saveChat'
     | 'saveSettlement'
-    | 'taskOf'
+    | 'workOf'
     | 'seqOf'
     | 'sessionJournal'
     | 'setDelivery'
@@ -427,9 +427,9 @@ export interface DelegationRecord {
     /** 执行租约 id（`work_worker_leases.id`；NOT NULL） */
     leaseId: string;
     /** 只读投影：lease.work_id（父 Work） */
-    parentTaskId: string;
+    parentWorkId: string;
     /** 只读投影：lease.session_id（worker session） */
-    childTaskId: string | null;
+    childWorkId: string | null;
     /** 只读投影：lease.status（执行事实） */
     leaseStatus: DelegationLeaseStatus | null;
     parentWorkItemId: string | null;
@@ -445,7 +445,7 @@ export interface DelegationEventRecord {
     seq: number;
     eventId: string;
     delegationId: string;
-    parentTaskId: string;
+    parentWorkId: string;
     kind: string;
     replyTo: string | null;
     artifactVersion: number | null;
@@ -468,7 +468,7 @@ export interface DelegationInsertInput {
 export interface DelegationEventInput {
     eventId: string;
     delegationId: string;
-    parentTaskId: string;
+    parentWorkId: string;
     kind: string;
     replyTo?: string | null;
     artifactVersion?: number | null;
@@ -481,15 +481,15 @@ export interface DelegationEventInput {
 
 export interface DelegationFilter {
     /** 按 lease.work_id 筛（父 Work） */
-    parentTaskId?: string;
+    parentWorkId?: string;
     /** 按 lease.session_id 筛（子 session） */
-    childTaskId?: string;
+    childWorkId?: string;
     leaseId?: string;
     reviewState?: DelegationReviewState;
 }
 
 export interface DelegationEventFilter {
-    parentTaskId?: string;
+    parentWorkId?: string;
     delegationId?: string;
     sinceSeq?: number;
     limit?: number;
@@ -503,8 +503,8 @@ function delegationRowOf(row: Record<string, unknown>): DelegationRecord {
     return {
         id: String(row['id']),
         leaseId: String(row['lease_id']),
-        parentTaskId: String(row['lease_work_id'] ?? ''),
-        childTaskId: text('lease_session_id'),
+        parentWorkId: String(row['lease_work_id'] ?? ''),
+        childWorkId: text('lease_session_id'),
         leaseStatus:
             leaseStatus === 'active' ||
             leaseStatus === 'released' ||
@@ -537,7 +537,7 @@ function delegationEventRowOf(row: Record<string, unknown>): DelegationEventReco
         seq: Number(row['seq']),
         eventId: String(row['event_id']),
         delegationId: String(row['delegation_id']),
-        parentTaskId: String(row['parent_task_id']),
+        parentWorkId: String(row['parent_work_id']),
         kind: String(row['kind']),
         replyTo: text('reply_to'),
         artifactVersion:
@@ -606,10 +606,10 @@ export interface Store {
     entityOf(id: string): EntityRecord | undefined;
 
     // ── 任务域（真源）─────────────────────────────────────────
-    listTasks(): TaskRecord[];
-    taskOf(id: string): TaskRecord | undefined;
+    listWorks(): WorkRecord[];
+    workOf(id: string): WorkRecord | undefined;
     /** upsert；新任务分配一个永不回收的 number */
-    saveTask(task: TaskInput): TaskRecord;
+    saveWork(work: WorkInput): WorkRecord;
     /**
      * 任务的产物目录（`<数据根>/tasks/2026-11-21/<id>/`）：由创建日派生，**只算路径不创建**。
      * `:memory:` 库或不是任务时返回 undefined。
@@ -623,7 +623,7 @@ export interface Store {
 
     // ── 任务的WorkItem账本（task 私有；2026-12-09 起只有一级：一个条目就是一条工作）──────
     /** 某任务的全部 workitem（创建序）。**不是实体**：没有 number / 不进侧栏 */
-    listWorkItems(taskId: string): WorkItemRecord[];
+    listWorkItems(workId: string): WorkItemRecord[];
     /**
      * 一条 workitem 的**原始行**（`work_items` 的全部列，按列名给）。
      *
@@ -631,11 +631,11 @@ export interface Store {
      * 「数据库里到底存了什么」—— 投影（`WorkItemRecord`）会补缺省值、换算字段名，
      * 拿它当「原文」给用户看，等于让人以为库里就长这样。
      */
-    workItemOf(taskId: string, workItemId: string): WorkItemRecord | undefined;
+    workItemOf(workId: string, workItemId: string): WorkItemRecord | undefined;
     /** upsert；新 workitem 分配 `u<n>`（不回收），显式给的 id 必须已存在 */
     saveWorkItem(workitem: WorkItemInput): WorkItemRecord;
     /** 删一个 workitem；返回是否真删了（幂等） */
-    removeWorkItem(taskId: string, workItemId: string): boolean;
+    removeWorkItem(workId: string, workItemId: string): boolean;
 
     // ── worker 租约（批 11 / u42；迁移 148 建表）──────────────────
     /**
@@ -665,15 +665,15 @@ export interface Store {
     }): WorkerLeaseWriteResult;
 
     /** 验收一条 WorkItem（done → closed；open 拒绝） */
-    acceptWorkItem(taskId: string, workItemId: string): WorkItemRecord;
+    acceptWorkItem(workId: string, workItemId: string): WorkItemRecord;
     /** 打回一条 WorkItem（done → open） */
-    rejectWorkItem(taskId: string, workItemId: string): WorkItemRecord;
+    rejectWorkItem(workId: string, workItemId: string): WorkItemRecord;
     /** 收掉这个 Work 下全部 done 的 WorkItem（flow-loop 自动挡用）—— 返回被收掉的 id */
-    acceptDoneWorkItems(taskId: string): string[];
+    acceptDoneWorkItems(workId: string): string[];
     /** 追加一条执行事件（`work_flow_events`，Work 级；只追加历史，不作闸门） */
     appendFlowEvent(event: FlowEventRecord): void;
     /** 某个 Work 的执行事件（按时间正序） */
-    listFlowEvents(taskId: string): FlowEventRecord[];
+    listFlowEvents(workId: string): FlowEventRecord[];
     /**
      * 每个 Work 的**最后活动时刻**（毫秒；u81 只记录 / 只读展示，不做门禁）：
      * 取这个 Work 自己 / 它的 WorkItem / journal / 产物 / flow 事件 / worker 租约 中最晚的那个。
@@ -682,13 +682,13 @@ export interface Store {
     lastActivityAtByWork(workIds: readonly string[]): Record<string, number>;
     /** 单个 Work 的最后活动时刻；没有 → undefined */
     workActivityAt(workId: string): number | undefined;
-    /** 阶段动作（advance / skip / reject / assess）：改 work_tasks.flow_current + 追加事件 */
-    moveTaskFlow(
-        taskId: string,
+    /** 阶段动作（advance / skip / reject / assess）：改 work_works.flow_current + 追加事件 */
+    moveWorkFlow(
+        workId: string,
         action: FlowMove,
         opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' },
         ctx: { catalog: FlowCatalog | null | undefined },
-    ): { task: TaskRecord; flowCurrent: string | null };
+    ): { work: WorkRecord; flowCurrent: string | null };
 
     // ── 关系（替代父子）──────────────────────────────────────
     /**
@@ -706,7 +706,7 @@ export interface Store {
     insertDelegation(input: DelegationInsertInput): { row: DelegationRecord; created: boolean };
     delegationOf(id: string): DelegationRecord | undefined;
     /** 按 (父 Work, requestId) 查最新一条（经 lease 关联） */
-    delegationByRequest(parentTaskId: string, requestId: string): DelegationRecord | undefined;
+    delegationByRequest(parentWorkId: string, requestId: string): DelegationRecord | undefined;
     /** 按 created_at 正序 */
     listDelegations(filter?: DelegationFilter): DelegationRecord[];
     /** 追加回执（event_id 唯一：已存在返回已存在那行，created=false）；带 reviewState 时同事务改评审态 */
@@ -716,7 +716,7 @@ export interface Store {
 
     /** worker 租约按 id 查（PR-B；委派收口/停止时按 delegation.leaseId 操作租约） */
     workerLeaseOf(leaseId: string): WorkerLeaseRecord | undefined;
-    /** worker 租约按 Session（chat id）查最新一张（停止/回收时从 childTaskId 反查租约） */
+    /** worker 租约按 Session（chat id）查最新一张（停止/回收时从 childWorkId 反查租约） */
     workerLeaseBySession(sessionId: string): WorkerLeaseRecord | undefined;
     /**
      * worker Session 的 Chat 投影（PR-B；u78 租约 = Work 级）：从租约 + 它的 Work 算出一个可运行的 Chat spec
@@ -727,7 +727,7 @@ export interface Store {
 
     /**
      * 旧容器接口（**兼容层**）：把 `Chat` 拆成/拼回 entities + tasks / projects。
-     * 新代码请直接用 `saveTask` / `saveProject`；这里只为 UI 与服务端路由平滑迁移。
+     * 新代码请直接用 `saveWork` / `saveProject`；这里只为 UI 与服务端路由平滑迁移。
      * core 只有 project / task 两类容器 —— 其它类型走实体会话，不走 Chat。
      *
      * 批 11 / u43：`listChats()` **不再派生 task 房**（Work 没有自己的聊天房），
@@ -1140,14 +1140,14 @@ function projectIdOf(chat: Chat): string {
     return value;
 }
 
-function chatToTask(chat: Chat): TaskInput {
+function chatToWork(chat: Chat): WorkInput {
     const closedAt = chat.data['closedAt'];
     const pinnedAt = chat.data['pinnedAt'];
     return {
         id: chat.id,
         title: dataText(chat, 'title'),
         // 缺 projectId 在这里就报：这一层知道是哪个 chat，报错能指名；
-        // 传个 null 下去只会在 writeTask 里抛一句「任务『』没有所属项目」，看不出是谁。
+        // 传个 null 下去只会在 writeWork 里抛一句「任务『』没有所属项目」，看不出是谁。
         projectId: projectIdOf(chat),
         dir: dataText(chat, 'dir') || null,
         status: dataText(chat, 'status') || 'open',
@@ -1206,7 +1206,7 @@ export interface OpenStoreOptions {
      * 账本（WorkItem / 批次）写入后的回调（2026-12-20，u39）：宿主拿它往房间流广播 `ledger.changed`，
      * 界面改订阅、不再 5 秒轮询。任何写入路径（工具 / RPC / 测试）都走 store，所以挂在这一层。
      */
-    onLedgerChange?: (taskId: string) => void;
+    onLedgerChange?: (workId: string) => void;
     /**
      * worker 租约真的变了（u84）：acquire / release / revoke / 过期懒判 / write。
      * 宿主拿它往项目房广播 `lease.changed`（侧栏蜂窝订阅即时刷新）。
@@ -1355,7 +1355,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         if (hint !== undefined) return [...hint];
         // 房间全集 = 域表（任务 / 项目 / 工作流 run）∪ items 里出现过的房
         // （2026-12-11，u249：以前还有一张 `entities` 身份表，删掉之后域表就是全集）
-        stmts.domainIds ??= db.prepare('SELECT id FROM work_tasks UNION SELECT id FROM work_projects');
+        stmts.domainIds ??= db.prepare('SELECT id FROM work_works UNION SELECT id FROM work_projects');
         stmts.itemChatIds ??= db.prepare('SELECT DISTINCT chat_id FROM chat_entries');
         const ids = new Set<string>();
         for (const row of stmts.domainIds.all() as Array<{ id: string }>) ids.add(String(row.id));
@@ -1551,7 +1551,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
      * 事务，**可重入**。
      *
      * 迁移器会给每个迁移包一层（保证「执行 + 记账」同进同退），而里面的写入路径
-     * （writeTask / writeProject）平时自己也开事务 —— 已在事务里就直接跑，不撞 BEGIN。
+     * （writeWork / writeProject）平时自己也开事务 —— 已在事务里就直接跑，不撞 BEGIN。
      */
     let txDepth = 0;
     const transaction = <T>(fn: () => T): T => {
@@ -1806,7 +1806,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         );
         INSERT OR IGNORE INTO counters (scope, next) VALUES ('task', 1);
         -- 任务的WorkItem账本树（**不是实体**：不占 #号、不进侧栏、不进 entity_links）。
-        -- 主键 (task_id, id)：id 只在同一 task 内唯一，人读短、agent 引用短。
+        -- 主键 (work_id, id)：id 只在同一 task 内唯一，人读短、agent 引用短。
         -- 2026-11-25 裁：只记「要做什么」，执行规划不落库（见 UnitRecord 注释）
         -- 2026-12-09 裁：**只有一级**（父子退役，parent_id 留作死列）；kind 列同样已退役
         --（代码不再读写，只保留 DEFAULT 'need' 以免老库写入报错，见 migration 019）
@@ -2042,12 +2042,12 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         return out;
     };
 
-    // ── 域表读写（saveTask / saveProject 与老库迁移共用）─────────────────
+    // ── 域表读写（saveWork / saveProject 与老库迁移共用）─────────────────
 
     /**
      * 老库搬家期补一行**身份**（`entities`）—— 只在「那张表此刻还在」时做。
      *
-     * 为什么还留着这一手（2026-12-11，u249 删掉身份表之后）：老库的 `projects` / `tasks`
+     * 为什么还留着这一手（2026-12-11，u249 删掉身份表之后）：老库的 `projects` / `works`
      * 身上还带着 `REFERENCES entities(id)` 外键，而搬家（003 之后的那一趟）跑在
      * `093-drop-entities` **之前** —— 不补身份行，外键直接报 `FOREIGN KEY constraint failed`，
      * 整个老库搬不动。093 跑完表就没了，这些行跟着消失，所以它只服务「搬家的那几百毫秒」。
@@ -2066,17 +2066,17 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
      * 「这个 id 是什么东西」—— **由域表自己回答**（2026-12-11，u249 删掉 `entities` 之后）。
      *
      * 以前这里查那张身份表；现在一个 id 只可能落在三个地方，按它们各自的真源问一遍：
-     * `tasks` → task、`projects` → project、`bots` → bot（用它的 type）。
+     * `works` → task、`projects` → project、`bots` → bot（用它的 type）。
      * 三张表都不认 ⇒ 这个实体不存在（调用方原来也是这么用 `readEntity` 的）。
      *
      * 为什么不再维护一张「身份登记处」：它记的 `type` 与域表逐行相同（生产不一致 0 条），
      * 等于换个名字把同一张表重造一遍（见 093-drop-entities）。
      */
     const readEntity = (id: string): EntityRecord | undefined => {
-        const task = db.prepare('SELECT created_at FROM work_tasks WHERE id = ?').get(id) as
+        const work = db.prepare('SELECT created_at FROM work_works WHERE id = ?').get(id) as
             | { created_at: number }
             | undefined;
-        if (task !== undefined) return { id, type: 'task', createdAt: Number(task.created_at) };
+        if (work !== undefined) return { id, type: 'task', createdAt: Number(work.created_at) };
         const project = db.prepare('SELECT created_at FROM work_projects WHERE id = ?').get(id) as
             | { created_at: number }
             | undefined;
@@ -2142,20 +2142,21 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
      * 一条语句原子完成（counters 不存在就种 1，否则 +1 并返回旧值），所以删掉最大号也不会被回收。
      */
     // 任务 / 项目域的读写已搬进 @diy-agent/work/store（2026-12-15 #73）：Store 只做委托。
-    const taskStoreDeps = {
+    const workStoreDeps = {
         transaction,
         writeLegacyIdentity,
     };
-    const taskStore = createTaskStore(db, taskStoreDeps, TASK_STORE_TABLES);
+    const workStore = createWorkStore(db, workStoreDeps, WORK_STORE_TABLES);
     // 迁移期的老库搬家（013/014 等）跑在表名迁移 116 与目录列改名 137 之前：
     // 表还叫 tasks / projects / counters，目录列还叫 workspace
-    const legacyTaskStore = createTaskStore(db, taskStoreDeps, {
-        tasks: 'tasks',
+    const legacyWorkStore = createWorkStore(db, workStoreDeps, {
+        works: 'tasks',
         projects: 'projects',
         counters: 'counters',
         dirColumn: 'workspace',
+        numberScope: 'task',
     });
-    const { readTask, writeTask, writeProject } = taskStore;
+    const { readWork, writeWork, writeProject } = workStore;
     /**
      * 写 `bot_messages` 行（`out` / `note` 与 `in` 共用；`in` 靠 `(bot_id, source)` 幂等）。
      */
@@ -2271,20 +2272,20 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
     /**
      * 老库搬家：`rooms.data.status` → 两态。
      *
-     * 这一趟是**归一唯一的地方**（写入路径只认两态，见 `writeTask`）：历史三态按
-     * `LEGACY_TASK_STATUS` 折，空值当 open —— 这两种都是「有明确答案的转换」。
+     * 这一趟是**归一唯一的地方**（写入路径只认两态，见 `writeWork`）：历史三态按
+     * `LEGACY_WORK_STATUS` 折，空值当 open —— 这两种都是「有明确答案的转换」。
      * 折不动的是真脏值（手改库 / 别的脚本写进来的），落 open 但**念出来**：
      * 静默把一个不认识的词变成 open，等于把数据问题做成常态。
      */
-    const normalizeLegacyStatus = (id: string, raw: string, name: string): TaskStatus => {
+    const normalizeLegacyStatus = (id: string, raw: string, name: string): WorkStatus => {
         if (raw === '') return 'open';
-        const mapped = LEGACY_TASK_STATUS[raw];
+        const mapped = LEGACY_WORK_STATUS[raw];
         if (mapped !== undefined) return mapped;
-        if (TASK_STATUS_SET.has(raw)) return raw as TaskStatus;
+        if (WORK_STATUS_SET.has(raw)) return raw as WorkStatus;
         dbLog.emit({
             severityNumber: SeverityNumber.ERROR,
             body: '任务 status 不是合法值 → 按 open 处理',
-            attributes: { taskId: id, name, raw },
+            attributes: { workId: id, name, raw },
         });
         return 'open';
     };
@@ -2295,7 +2296,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
      */
     const ensureRehouseProject = (): string => {
         if (db.prepare('SELECT 1 AS x FROM projects WHERE id = ?').get(REHOUSE_PROJECT.id) === undefined) {
-            legacyTaskStore.writeProject({
+            legacyWorkStore.writeProject({
                 id: REHOUSE_PROJECT.id,
                 name: REHOUSE_PROJECT.name,
                 dir: null,
@@ -2325,13 +2326,13 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             return {};
         };
 
-        // 两趟而不是一趟：`writeTask` 现在要求 projectId 指向一个**已存在**的项目，
+        // 两趟而不是一趟：`writeWork` 现在要求 projectId 指向一个**已存在**的项目，
         // 而老库按 created_at 排队时任务可能排在它的项目前面（历史数据没这个顺序保证）。
         // 先把项目全部落地，再搬任务 —— 否则一次顺序不合就整库搬不动。
         for (const row of rows) {
             if (String(row['type']) !== 'project') continue;
             const data = dataOf(row);
-            legacyTaskStore.writeProject({
+            legacyWorkStore.writeProject({
                 id: String(row['id']),
                 name: String(row['name']),
                 dir: typeof data['dir'] === 'string' ? data['dir'] : null,
@@ -2360,14 +2361,14 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                         severityNumber: SeverityNumber.ERROR,
                         body: '任务的 projectId 不存在 → 改挂默认项目',
                         attributes: {
-                            taskId: id,
+                            workId: id,
                             name: String(row['name']),
                             projectId: declared,
                             fallback: REHOUSE_PROJECT.name,
                         },
                     });
                 }
-                legacyTaskStore.writeTask({
+                legacyWorkStore.writeWork({
                     id,
                     title: String(row['name']),
                     projectId: alive ? declared : ensureRehouseProject(),
@@ -2626,7 +2627,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
     /**
      * 退役：房间级 `model_key`（2026-11-27 用户裁「模型真源 = 人设」）。
      *
-     * `tasks` / `projects` 的 model_key 曾是「建容器时把默认模型写死一份」，于是角色级改动
+     * `works` / `projects` 的 model_key 曾是「建容器时把默认模型写死一份」，于是角色级改动
      * 永远被它盖住（UI 显示角色级、执行读房间级）。这里把列直接删掉（SQLite ≥ 3.35）；
      * 删不动（老版本 / 被索引引用）就清空 —— 代码已经不再读写它，留着只是噪音。
      */
@@ -2776,10 +2777,10 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
          *
          * 以前看 `entities` —— 那张身份表 2026-12-11（u249）删掉了，任何库都没有它；
          * 继续用它当判据会把**每个老库都当成新的**（于是破坏性迁移不备份，正好反了）。
-         * 取 `tasks`：它是最早由 003 建出来的域表之一，老库一定有。
-         * 2026-12-16 表名迁移之后它叫 `work_tasks` —— 两个名字都认，别把已迁库当新库。
+         * 取 `works`：它是最早由 003 建出来的域表之一，老库一定有。
+         * 2026-12-16 表名迁移之后它叫 `work_works` —— 两个名字都认，别把已迁库当新库。
          */
-        const fresh = !runtime.hasTable('tasks') && !runtime.hasTable('work_tasks');
+        const fresh = !runtime.hasTable('tasks') && !runtime.hasTable('work_tasks') && !runtime.hasTable('work_works');
         if (pending.length > 0 && !fresh) {
             try {
                 const backup = backupBeforeMigrate(file);
@@ -2911,9 +2912,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 /* 单表缺失（剪裁过的测试库）不影响其余来源；活动时间是只读投影，不该让它炸 */
             }
         };
-        scan(`SELECT id, updated_at AS at FROM work_tasks WHERE id IN (${marks})`);
+        scan(`SELECT id, updated_at AS at FROM work_works WHERE id IN (${marks})`);
         scan(
-            `SELECT task_id AS id, MAX(updated_at) AS at FROM work_items WHERE task_id IN (${marks}) GROUP BY task_id`,
+            `SELECT work_id AS id, MAX(updated_at) AS at FROM work_items WHERE work_id IN (${marks}) GROUP BY work_id`,
         );
         scan(
             `SELECT ${journalBotColumn()} AS id, MAX(at) AS at FROM work_journal WHERE ${journalBotColumn()} IN (${marks}) GROUP BY ${journalBotColumn()}`,
@@ -2922,7 +2923,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             `SELECT chat_id AS id, MAX(COALESCE(checked_at, created_at)) AS at FROM work_artifacts ` +
                 `WHERE chat_id IN (${marks}) GROUP BY chat_id`,
         );
-        scan(`SELECT task_id AS id, MAX(at) AS at FROM work_flow_events WHERE task_id IN (${marks}) GROUP BY task_id`);
+        scan(`SELECT work_id AS id, MAX(at) AS at FROM work_flow_events WHERE work_id IN (${marks}) GROUP BY work_id`);
         scan(
             `SELECT work_id AS id, MAX(updated_at) AS at FROM work_worker_leases WHERE work_id IN (${marks}) GROUP BY work_id`,
         );
@@ -3133,8 +3134,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 ...(workitemId === undefined ? {} : { workitemId }),
             };
             // 任务的日志同时追加到 <任务目录>/journal.jsonl（append-only 的天然形状）
-            const task = dataRoot === undefined ? undefined : readTask(chatId);
-            if (dataRoot !== undefined && task !== undefined) mirror(() => appendJournalLine(dataRoot, task, entry));
+            const work = dataRoot === undefined ? undefined : readWork(chatId);
+            if (dataRoot !== undefined && work !== undefined) mirror(() => appendJournalLine(dataRoot, work, entry));
             return entry;
         },
         journalOf(chatId: string, limit: number): JournalEntry[] {
@@ -3328,7 +3329,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         deleteChat(chatId: string): void {
             // 删之前记下任务（目录要按创建日挪进 _trash），删之后就读不到了
-            const task = dataRoot === undefined ? undefined : readTask(chatId);
+            const work = dataRoot === undefined ? undefined : readWork(chatId);
             // 顺序不重要（没有外键），但都按 chat_id 走索引或主键
             db.prepare('DELETE FROM chat_entries WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM agent_turns WHERE chat_id = ?').run(chatId);
@@ -3355,7 +3356,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
              * bot 那一行现在按 `domain_id` 找（bot id 与领域 id 脱钩，#11）。
              */
             db.prepare('DELETE FROM agent_bots WHERE domain_id = ?').run(chatId);
-            db.prepare('DELETE FROM work_tasks WHERE id = ?').run(chatId);
+            db.prepare('DELETE FROM work_works WHERE id = ?').run(chatId);
             db.prepare('DELETE FROM work_projects WHERE id = ?').run(chatId);
             // 日志是自己的表（2026-12-12，u252）：以前随 `events.subject` 的级联 / 显式删一起没了，
             // 现在得单独点名 —— 漏掉就是删了房间还留着一串日志。（`events` 表本身已在迁移 101 删掉，
@@ -3374,9 +3375,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             // workitem 不是实体（没有外键可跟），删房间时**得自己清**：否则整张分解图留在库里当孤儿，
             // 而它没有任何其他入口能被发现（侧栏看不见、任务没了、RPC 也不会再查它）。
             // 发号游标一起清 —— 「号不回收」说的是同一个任务内，任务本身没了就没有「同任务内」了
-            db.prepare('DELETE FROM work_items WHERE task_id = ?').run(chatId);
+            db.prepare('DELETE FROM work_items WHERE work_id = ?').run(chatId);
             db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitem:${chatId}`);
-            // 号游标（`workitemnum:<task>`）同样要清：房间都没了，号留着只会在重建同名任务时接着往上跳
+            // 号游标（`workitemnum:<work>`）同样要清：房间都没了，号留着只会在重建同名任务时接着往上跳
             db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitemnum:${chatId}`);
             // worker 租约（批 11 / u42）：work 没了租约行与续期游标一起清（否则 orphan 且会挡住重名）；
             // worker 的 Session 房（聊天条目 / bot / 会话快照）也一起点名清（它们没有自己的 task 行，没别处能发现）
@@ -3406,7 +3407,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             // `dlg:<用途>:<chatId>`。删房间时一起清，不等 TTL
             db.prepare("DELETE FROM chat_drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(chatId)}`);
             // 产物目录不删，挪进 _trash（截图 / 日志是排查材料，删任务通常只是不想再看到它）
-            if (dataRoot !== undefined && task !== undefined) mirror(() => trashTaskDir(dataRoot, task));
+            if (dataRoot !== undefined && work !== undefined) mirror(() => trashTaskDir(dataRoot, work));
             // 外置的工具输出正文**真删**（不是挪 _trash）：它是可重建的中间产物，
             // 而且按房间分目录，房间没了它就再没有入口能发现（账本 read-path 的验收之一）。
             // 不用 mirror 包：removeChatOutputs 自己吞掉所有失败（删不掉不让删房间失败）
@@ -3415,25 +3416,25 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         entityOf(id: string): EntityRecord | undefined {
             return readEntity(id);
         },
-        listTasks(): TaskRecord[] {
-            return taskStore.listTasks();
+        listWorks(): WorkRecord[] {
+            return workStore.listWorks();
         },
-        taskOf(id: string): TaskRecord | undefined {
-            return readTask(id);
+        workOf(id: string): WorkRecord | undefined {
+            return readWork(id);
         },
-        saveTask(task: TaskInput): TaskRecord {
-            return writeTask(task);
+        saveWork(work: WorkInput): WorkRecord {
+            return writeWork(work);
         },
         taskDirOf(id: string): string | undefined {
             if (dataRoot === undefined) return undefined;
-            const task = readTask(id);
-            return task === undefined ? undefined : taskDirAt(dataRoot, task);
+            const work = readWork(id);
+            return work === undefined ? undefined : taskDirAt(dataRoot, work);
         },
         listProjects(): ProjectRecord[] {
-            return taskStore.listProjects();
+            return workStore.listProjects();
         },
         projectOf(id: string): ProjectRecord | undefined {
-            return taskStore.readProject(id);
+            return workStore.readProject(id);
         },
         saveProject(project: ProjectInput): ProjectRecord {
             return writeProject(project);
@@ -3498,24 +3499,24 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         delegationOf(id: string): DelegationRecord | undefined {
             return delegationOfDb(id);
         },
-        delegationByRequest(parentTaskId: string, requestId: string): DelegationRecord | undefined {
+        delegationByRequest(parentWorkId: string, requestId: string): DelegationRecord | undefined {
             const row = db
                 .prepare(
                     `${DELEGATION_SELECT} WHERE l.work_id = ? AND d.request_id = ? ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`,
                 )
-                .get(parentTaskId, requestId) as Record<string, unknown> | undefined;
+                .get(parentWorkId, requestId) as Record<string, unknown> | undefined;
             return row === undefined ? undefined : delegationRowOf(row);
         },
         listDelegations(filter?: DelegationFilter): DelegationRecord[] {
             const where: string[] = [];
             const args: Array<string> = [];
-            if (filter?.parentTaskId !== undefined) {
+            if (filter?.parentWorkId !== undefined) {
                 where.push('l.work_id = ?');
-                args.push(filter.parentTaskId);
+                args.push(filter.parentWorkId);
             }
-            if (filter?.childTaskId !== undefined) {
+            if (filter?.childWorkId !== undefined) {
                 where.push('l.session_id = ?');
-                args.push(filter.childTaskId);
+                args.push(filter.childWorkId);
             }
             if (filter?.leaseId !== undefined) {
                 where.push('d.lease_id = ?');
@@ -3538,13 +3539,13 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 const result = db
                     .prepare(
                         'INSERT OR IGNORE INTO work_delegation_events ' +
-                            '(event_id, delegation_id, parent_task_id, kind, reply_to, artifact_version, attempt, at, data) ' +
+                            '(event_id, delegation_id, parent_work_id, kind, reply_to, artifact_version, attempt, at, data) ' +
                             'VALUES (?,?,?,?,?,?,?,?,?)',
                     )
                     .run(
                         input.eventId,
                         input.delegationId,
-                        input.parentTaskId,
+                        input.parentWorkId,
                         input.kind,
                         input.replyTo ?? null,
                         input.artifactVersion ?? null,
@@ -3575,9 +3576,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         listDelegationEvents(filter?: DelegationEventFilter): DelegationEventRecord[] {
             const where: string[] = [];
             const args: Array<string | number> = [];
-            if (filter?.parentTaskId !== undefined) {
-                where.push('parent_task_id = ?');
-                args.push(filter.parentTaskId);
+            if (filter?.parentWorkId !== undefined) {
+                where.push('parent_work_id = ?');
+                args.push(filter.parentWorkId);
             }
             if (filter?.delegationId !== undefined) {
                 where.push('delegation_id = ?');
@@ -3595,17 +3596,17 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             const rows = db.prepare(sql).all(...args) as Record<string, unknown>[];
             return rows.map(delegationEventRowOf);
         },
-        listWorkItems(taskId: string): WorkItemRecord[] {
-            return workItemStore.listWorkItems(taskId);
+        listWorkItems(workId: string): WorkItemRecord[] {
+            return workItemStore.listWorkItems(workId);
         },
-        workItemOf(taskId: string, workItemId: string): WorkItemRecord | undefined {
-            return readWorkItem(taskId, workItemId);
+        workItemOf(workId: string, workItemId: string): WorkItemRecord | undefined {
+            return readWorkItem(workId, workItemId);
         },
         saveWorkItem(input: WorkItemInput): WorkItemRecord {
             return writeWorkItem(input);
         },
-        removeWorkItem(taskId: string, workItemId: string): boolean {
-            return dropWorkItem(taskId, workItemId);
+        removeWorkItem(workId: string, workItemId: string): boolean {
+            return dropWorkItem(workId, workItemId);
         },
         workerLeaseOf(leaseId: string): WorkerLeaseRecord | undefined {
             return workerLeaseStore.of(leaseId);
@@ -3622,18 +3623,18 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             if (row === undefined) return undefined;
             const workId = String(row['work_id']);
             // u78：租约是 Work 级（没有 workitem_id）—— worker 会话标题用 Work 标题
-            const task = readTask(workId);
-            const project = task === undefined ? undefined : taskStore.readProject(task.projectId);
-            const workTitle = (task?.title ?? '').trim();
+            const work = readWork(workId);
+            const project = work === undefined ? undefined : workStore.readProject(work.projectId);
+            const workTitle = (work?.title ?? '').trim();
             const title = workTitle === '' ? 'worker' : workTitle;
-            const dir = task?.dir ?? project?.dir ?? null;
+            const dir = work?.dir ?? project?.dir ?? null;
             return {
                 id: sessionId,
                 type: 'worker',
                 data: {
                     title,
                     ...(dir === null || dir === '' ? {} : { dir }),
-                    ...(task === undefined ? {} : { projectId: task.projectId }),
+                    ...(work === undefined ? {} : { projectId: work.projectId }),
                     workId,
                     leaseId: String(row['id']),
                 },
@@ -3668,20 +3669,20 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         }): WorkerLeaseWriteResult {
             return workerLeaseStore.write(input);
         },
-        acceptWorkItem(taskId: string, workItemId: string): WorkItemRecord {
-            return acceptWorkItem(taskId, workItemId);
+        acceptWorkItem(workId: string, workItemId: string): WorkItemRecord {
+            return acceptWorkItem(workId, workItemId);
         },
-        rejectWorkItem(taskId: string, workItemId: string): WorkItemRecord {
-            return rejectWorkItem(taskId, workItemId);
+        rejectWorkItem(workId: string, workItemId: string): WorkItemRecord {
+            return rejectWorkItem(workId, workItemId);
         },
-        acceptDoneWorkItems(taskId: string): string[] {
-            return acceptDoneWorkItems(taskId);
+        acceptDoneWorkItems(workId: string): string[] {
+            return acceptDoneWorkItems(workId);
         },
         appendFlowEvent(event: FlowEventRecord): void {
-            taskStore.appendFlowEvent(event);
+            workStore.appendFlowEvent(event);
         },
-        listFlowEvents(taskId: string): FlowEventRecord[] {
-            return taskStore.listFlowEvents(taskId);
+        listFlowEvents(workId: string): FlowEventRecord[] {
+            return workStore.listFlowEvents(workId);
         },
         lastActivityAtByWork(workIds: readonly string[]): Record<string, number> {
             return lastActivityAtByWork(workIds);
@@ -3689,13 +3690,13 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         workActivityAt(workId: string): number | undefined {
             return lastActivityAtByWork([workId])[workId];
         },
-        moveTaskFlow(
-            taskId: string,
+        moveWorkFlow(
+            workId: string,
             action: FlowMove,
             opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' },
             ctx: { catalog: FlowCatalog | null | undefined },
-        ): { task: TaskRecord; flowCurrent: string | null } {
-            return taskStore.moveTaskFlow(taskId, action, opts, ctx);
+        ): { work: WorkRecord; flowCurrent: string | null } {
+            return workStore.moveWorkFlow(workId, action, opts, ctx);
         },
         linksOf(id: string): LinkSets {
             const outRows = db
@@ -3764,8 +3765,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             }
             if (chat.type === 'task') {
                 // 2026-12-13 合并 main（第二次）：main 那段是「聚焦指针续着走」的修补，而本分支已把单条焦点
-                // 退役（u6：工作范围就是当前批），`tasks.focus_workitem` 连同这个修补一起没了 —— 取本分支。
-                writeTask(chatToTask(chat));
+                // 退役（u6：工作范围就是当前批），`works.focus_workitem` 连同这个修补一起没了 —— 取本分支。
+                writeWork(chatToWork(chat));
                 return;
             }
             throw new Error(
@@ -3776,15 +3777,15 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             const chatBots = readChatBotIds();
             const out: Array<{ createdAt: number; chat: Chat }> = [];
             const known = new Set<string>();
-            for (const project of taskStore.listProjects()) {
+            for (const project of workStore.listProjects()) {
                 known.add(project.id);
                 out.push({
                     createdAt: project.createdAt,
                     chat: projectToChat(project, chatBots[project.id] ?? project.id),
                 });
             }
-            // 批 11 / u43：**不再派生 task 房**。Work（work_tasks）没有自己的 bot / 聊天房，
-            // 工作对话统一到 dir bot 房（project 房）；旧 task 房消息保留只读（chat_entries 按 taskId 查）。
+            // 批 11 / u43：**不再派生 task 房**。Work（work_works）没有自己的 bot / 聊天房，
+            // 工作对话统一到 dir bot 房（project 房）；旧 task 房消息保留只读（chat_entries 按 workId 查）。
             // 内置「页面助手」房间（批 12 / u24）：没有域表，存在性由 agent_bots 行（type = assistant）
             // 与 entries 构成。只收这一类内置房；阶段 / 插件 bot 不是房间，不能混进来。
             const builtinRows = db

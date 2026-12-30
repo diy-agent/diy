@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { migrations, type MigrationRuntime } from '@diy-agent/migration';
 
-import { TEST_PROJECT_ID, openTestStore } from './test-store';
+import { TEST_PROJECT_ID, applyWorkNaming, openTestStore, rewindWorkNaming } from './test-store';
 
 function runtimeOf(store: ReturnType<typeof openTestStore>): MigrationRuntime {
     const hasTable = (name: string): boolean =>
@@ -58,12 +58,12 @@ function seedLegacy(store: Store): void {
     bot.run('bot-c', 't-child');
     bot.run('bot-n', 't-empty');
     bot.run('bot-orphan', 't-gone');
-    const task = db.prepare(
+    const work = db.prepare(
         'INSERT INTO work_tasks (id, number, title, project_id, dir, status, closed_at, pinned_at, created_at, updated_at, owner_bot_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
     );
-    task.run('t-parent', 10, '父 Work', TEST_PROJECT_ID, null, 'open', null, 777, 100, 200, 'dir-bot');
-    task.run('t-child', 11, '子 Work 标题', TEST_PROJECT_ID, null, 'closed', 500, null, 300, 400, 'dir-bot');
-    task.run('t-empty', 12, '无条目旧 Work', TEST_PROJECT_ID, null, 'closed', 900, null, 700, 800, 'dir-bot');
+    work.run('t-parent', 10, '父 Work', TEST_PROJECT_ID, null, 'open', null, 777, 100, 200, 'dir-bot');
+    work.run('t-child', 11, '子 Work 标题', TEST_PROJECT_ID, null, 'closed', 500, null, 300, 400, 'dir-bot');
+    work.run('t-empty', 12, '无条目旧 Work', TEST_PROJECT_ID, null, 'closed', 900, null, 700, 800, 'dir-bot');
     db.prepare('UPDATE work_tasks SET owner_bot_id = ? WHERE id IN (?,?)').run('dir-bot', 't-parent', 't-empty');
 
     // 父 Work 已有 1 条 WorkItem（number=1）；计数器推进到 5 测「不重号」
@@ -101,7 +101,7 @@ function seedLegacy(store: Store): void {
     artifact.run('art-c3', 't-child', 'u2', 'doc', 'docs/c.md', 'child-c', 'live', '', 13, '');
     artifact.run('art-orphan', 'ghost-chat', '', 'doc', 'docs/x.md', 'x', 'live', '', 14, '');
 
-    // 迁移 154 之后 work_delegations 已是新形态（无 parent_task_id 等旧列）；
+    // 迁移 154 之后 work_delegations 已是新形态（无 parent_work_id 等旧列）；
     // 本用例测的是 153 对旧库的改写 → 先把表还原成 153 之前的旧形态再种数据。
     db.exec('DROP TABLE IF EXISTS work_delegations');
     db.exec(`
@@ -150,7 +150,7 @@ function seedLegacy(store: Store): void {
 
 function snapshot(store: Store): string {
     const tables = [
-        'work_tasks',
+        'work_works',
         'work_items',
         'work_links',
         'work_journal',
@@ -176,9 +176,12 @@ describe('legacy-work-migrate 迁移 153', () => {
         const migration = migrations.find((item) => item.id === 'legacy-work-migrate');
         expect(migration).toBeDefined();
         if (migration === undefined) throw new Error('missing migration');
+        // 153 是历史迁移（跑在 157 改名之前）：先把 schema 摆回 156 形态，跑完再前推到 157 形态
+        rewindWorkNaming(store);
         seedLegacy(store);
         expect(migration.done(rt)).toBe(false);
         migration.up(rt);
+        applyWorkNaming(store);
         return { store, rt, migration };
     }
 
@@ -186,7 +189,7 @@ describe('legacy-work-migrate 迁移 153', () => {
         const { store } = migrated();
         const parentItems = store.db
             .prepare(
-                'SELECT id, number, seq, status, workitem, assignee_bot_id, deliverable, receipt FROM work_items WHERE task_id = ? ORDER BY seq',
+                'SELECT id, number, seq, status, workitem, assignee_bot_id, deliverable, receipt FROM work_items WHERE work_id = ? ORDER BY seq',
             )
             .all('t-parent') as Array<Record<string, unknown>>;
         expect(parentItems.map((row) => row['id'])).toEqual(['u1', 'u5', 'u6', 'u7']);
@@ -217,7 +220,7 @@ describe('legacy-work-migrate 迁移 153', () => {
         expect(counter?.next).toBe(8);
 
         // 子 task / delegates 边已删；别的边折到父
-        expect(store.taskOf('t-child')).toBeUndefined();
+        expect(store.workOf('t-child')).toBeUndefined();
         expect(store.db.prepare("SELECT COUNT(*) AS n FROM work_links WHERE kind='delegates'").get()).toEqual({ n: 0 });
         expect(store.db.prepare('SELECT from_id, to_id, kind FROM work_links').all()).toEqual([
             { from_id: 't-parent', to_id: 't-empty', kind: 'related' },
@@ -370,7 +373,7 @@ describe('legacy-work-migrate 迁移 153', () => {
         const { store } = migrated();
         const items = store.db
             .prepare(
-                'SELECT id, number, status, workitem, assignee_bot_id, deliverable, receipt FROM work_items WHERE task_id = ?',
+                'SELECT id, number, status, workitem, assignee_bot_id, deliverable, receipt FROM work_items WHERE work_id = ?',
             )
             .all('t-empty') as Array<Record<string, unknown>>;
         expect(items).toHaveLength(1);
@@ -389,7 +392,7 @@ describe('legacy-work-migrate 迁移 153', () => {
             .get() as { n: number };
         expect(missing.n).toBe(0);
 
-        const pinned = store.db.prepare('SELECT pinned_at FROM work_tasks WHERE id = ?').get('t-parent') as {
+        const pinned = store.db.prepare('SELECT pinned_at FROM work_works WHERE id = ?').get('t-parent') as {
             pinned_at: number | null;
         };
         expect(pinned.pinned_at).toBeNull();

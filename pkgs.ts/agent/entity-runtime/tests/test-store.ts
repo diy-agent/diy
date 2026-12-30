@@ -75,3 +75,65 @@ export function eventsRowCount(store: Store): number {
     if (exists === undefined) return 0;
     return Number((store.db.prepare('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n);
 }
+
+/** 测试专用：把 157（work-naming）改名后的 schema 摆回 156 形态（work_tasks / task_id / parent_task_id） */
+export function rewindWorkNaming(store: Store): void {
+    const db = store.db;
+    const hasTable = (name: string): boolean =>
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    const colsOf = (table: string): Set<string> =>
+        new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+    const renameIndex = (from: string, to: string): void => {
+        const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?").get(from) as
+            | { sql?: string }
+            | undefined;
+        if (row?.sql === undefined || row.sql === null) return;
+        db.exec(`DROP INDEX "${from}"`);
+        db.exec(row.sql.replace(new RegExp(`^(CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?)${from}(?=\\s|$)`), `$1${to}`));
+    };
+    if (hasTable('work_works') && !hasTable('work_tasks')) db.exec('ALTER TABLE work_works RENAME TO work_tasks');
+    if (hasTable('work_items') && colsOf('work_items').has('work_id') && !colsOf('work_items').has('task_id')) {
+        db.exec('ALTER TABLE work_items RENAME COLUMN work_id TO task_id');
+    }
+    if (hasTable('work_flow_events') && colsOf('work_flow_events').has('work_id')) {
+        db.exec('ALTER TABLE work_flow_events RENAME COLUMN work_id TO task_id');
+    }
+    if (hasTable('work_delegation_events') && colsOf('work_delegation_events').has('parent_work_id')) {
+        db.exec('ALTER TABLE work_delegation_events RENAME COLUMN parent_work_id TO parent_task_id');
+    }
+    renameIndex('work_works_project', 'work_tasks_project');
+    renameIndex('work_items_work', 'work_items_task');
+    renameIndex('work_flow_events_work', 'work_flow_events_task');
+    if (hasTable('work_counters')) db.prepare("UPDATE work_counters SET scope = 'task' WHERE scope = 'work'").run();
+}
+
+/** 测试专用：把 rewind 过的 schema 再前推到 157 形态（work_works / work_id / parent_work_id） */
+export function applyWorkNaming(store: Store): void {
+    const db = store.db;
+    const hasTable = (name: string): boolean =>
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    const colsOf = (table: string): Set<string> =>
+        new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+    const renameIndex = (from: string, to: string): void => {
+        const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?").get(from) as
+            | { sql?: string }
+            | undefined;
+        if (row?.sql === undefined || row.sql === null) return;
+        db.exec(`DROP INDEX "${from}"`);
+        db.exec(row.sql.replace(new RegExp(`^(CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?)${from}(?=\\s|$)`), `$1${to}`));
+    };
+    if (hasTable('work_tasks') && !hasTable('work_works')) db.exec('ALTER TABLE work_tasks RENAME TO work_works');
+    if (hasTable('work_items') && colsOf('work_items').has('task_id')) {
+        db.exec('ALTER TABLE work_items RENAME COLUMN task_id TO work_id');
+    }
+    if (hasTable('work_flow_events') && colsOf('work_flow_events').has('task_id')) {
+        db.exec('ALTER TABLE work_flow_events RENAME COLUMN task_id TO work_id');
+    }
+    if (hasTable('work_delegation_events') && colsOf('work_delegation_events').has('parent_task_id')) {
+        db.exec('ALTER TABLE work_delegation_events RENAME COLUMN parent_task_id TO parent_work_id');
+    }
+    renameIndex('work_tasks_project', 'work_works_project');
+    renameIndex('work_items_task', 'work_items_work');
+    renameIndex('work_flow_events_task', 'work_flow_events_work');
+    if (hasTable('work_counters')) db.prepare("UPDATE work_counters SET scope = 'work' WHERE scope = 'task'").run();
+}

@@ -16,7 +16,7 @@ import type { SubagentAdapter, SubagentStartRequest } from '@diy-agent/subagent-
 /** 上层委派随 meta 透传给适配器的创建信息（meta 是下层不解释的不透明字段） */
 export interface ChildSpawnInput {
     delegationId: string;
-    parentTaskId: string;
+    parentWorkId: string;
     requestId: string;
     title: string;
     parentWorkItemId?: string | null;
@@ -28,13 +28,13 @@ export interface SubagentAdapterDeps {
      * 失败自己收口（不留孤儿）。
      */
     spawnChild(input: ChildSpawnInput): Promise<{
-        childTaskId: string;
+        childWorkId: string;
         leaseId: string;
     }>;
     /** 投一条消息（首条任务说明也走这里）；失败回 ok:false + 人话 */
     deliverMessage(input: {
-        fromTaskId: string;
-        toTaskId: string;
+        fromWorkId: string;
+        toWorkId: string;
         text: string;
         first: boolean;
     }): Promise<{ ok: true; messageId: string } | { ok: false; error: string }>;
@@ -48,9 +48,9 @@ export interface SubagentAdapterDeps {
         requestId: string;
         parentWorkItemId?: string | null;
     }): Promise<void>;
-    stopChild?(input: { taskId: string; reason?: string }): Promise<void>;
+    stopChild?(input: { workId: string; reason?: string }): Promise<void>;
     /** spawn 失败后的补偿（删刚建的子任务，防孤儿） */
-    cleanupChild?(input: { childTaskId: string }): Promise<void>;
+    cleanupChild?(input: { childWorkId: string }): Promise<void>;
 }
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -62,20 +62,20 @@ export function createSubagentAdapter(deps: SubagentAdapterDeps): SubagentAdapte
     const spawn = async ({ request }: { request: SubagentStartRequest }): Promise<{ id: string; name?: string }> => {
         const meta = request.meta ?? {};
         const delegationId = str(meta['delegationId']);
-        const parentTaskId = str(meta['parentTaskId']);
+        const parentWorkId = str(meta['parentWorkId']);
         const requestId = str(meta['requestId']);
         const title = str(meta['title']) || request.name || request.label || '委派子任务';
-        if (delegationId === '' || parentTaskId === '' || requestId === '') {
-            throw new Error('委派适配器缺少 meta（delegationId / parentTaskId / requestId）', {
+        if (delegationId === '' || parentWorkId === '' || requestId === '') {
+            throw new Error('委派适配器缺少 meta（delegationId / parentWorkId / requestId）', {
                 cause: { code: 'delegation/adapter-meta-missing' },
             });
         }
         const parentWorkItemId = meta['parentWorkItemId'];
-        let spawned: { childTaskId: string; leaseId: string };
+        let spawned: { childWorkId: string; leaseId: string };
         try {
             spawned = await deps.spawnChild({
                 delegationId,
-                parentTaskId,
+                parentWorkId,
                 requestId,
                 title,
                 parentWorkItemId: typeof parentWorkItemId === 'string' ? parentWorkItemId : null,
@@ -83,7 +83,7 @@ export function createSubagentAdapter(deps: SubagentAdapterDeps): SubagentAdapte
         } catch (error) {
             throw error instanceof Error ? error : new Error(String(error));
         }
-        pending.set(spawned.childTaskId, {
+        pending.set(spawned.childWorkId, {
             delegationId,
             autoStart: meta['autoStart'] !== false,
         });
@@ -94,7 +94,7 @@ export function createSubagentAdapter(deps: SubagentAdapterDeps): SubagentAdapte
             parentWorkItemId: typeof parentWorkItemId === 'string' ? parentWorkItemId : null,
         });
         return {
-            id: spawned.childTaskId,
+            id: spawned.childWorkId,
             ...(request.name === undefined ? {} : { name: request.name }),
         };
     };
@@ -113,8 +113,8 @@ export function createSubagentAdapter(deps: SubagentAdapterDeps): SubagentAdapte
             if (!info.autoStart) return;
         }
         const sent = await deps.deliverMessage({
-            fromTaskId: message.fromId,
-            toTaskId: message.toId,
+            fromWorkId: message.fromId,
+            toWorkId: message.toId,
             text: message.text,
             first,
         });
@@ -126,7 +126,7 @@ export function createSubagentAdapter(deps: SubagentAdapterDeps): SubagentAdapte
         deliver,
         stop: async ({ id, reason }) => {
             if (deps.stopChild !== undefined) {
-                await deps.stopChild({ taskId: id, ...(reason === undefined ? {} : { reason }) });
+                await deps.stopChild({ workId: id, ...(reason === undefined ? {} : { reason }) });
             }
         },
     };

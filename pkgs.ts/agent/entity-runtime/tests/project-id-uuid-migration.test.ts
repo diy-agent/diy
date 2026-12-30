@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { migrations, type MigrationRuntime } from '@diy-agent/migration';
 import type { Item } from '@diy-agent/protocol';
 
-import { openTestStore, seedBot } from './test-store';
+import { applyWorkNaming, openTestStore, rewindWorkNaming, seedBot } from './test-store';
 
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -52,7 +52,7 @@ describe('project-id-uuid 迁移', () => {
         // ── 造旧数据（迁移已跑过的库里再种回旧 id，模拟升前库）────────────────
         store.saveProject({ id: 'proj:diy', name: 'diy', dir: '~/git/diy/diy', createdAt: 100 });
         store.saveProject({ id: 'proj:cops', name: 'cops', dir: '~/git/cops', createdAt: 200 });
-        store.saveTask({
+        store.saveWork({
             id: 'task:t-001',
             title: '任务树与多会话',
             summary: '',
@@ -63,7 +63,7 @@ describe('project-id-uuid 迁移', () => {
             closedAt: null,
             pinnedAt: null,
         });
-        store.saveTask({
+        store.saveWork({
             id: 'task:t-002',
             title: 'cops 任务',
             summary: '',
@@ -178,7 +178,10 @@ describe('project-id-uuid 迁移', () => {
         store.db.exec('ALTER TABLE work_artifacts RENAME COLUMN workitem_id TO requirement_id');
         const rt = runtimeOf(store);
         expect(migration.done(rt)).toBe(false);
+        // 135 是历史迁移（写的是 work_tasks 等旧表名）：先摆回 156 形态，跑完再前推到 157
+        rewindWorkNaming(store);
         migration.up(rt);
+        applyWorkNaming(store);
         store.db.exec('ALTER TABLE work_projects RENAME COLUMN workspace TO dir');
         store.db.exec('ALTER TABLE work_artifacts RENAME COLUMN requirement_id TO workitem_id');
         expect(migration.done(rt)).toBe(true);
@@ -196,8 +199,8 @@ describe('project-id-uuid 迁移', () => {
         const copsId = cops!.id;
 
         // 域表 / chat_id 各表
-        expect(store.taskOf('task:t-001')?.projectId).toBe(diyId);
-        expect(store.taskOf('task:t-002')?.projectId).toBe(copsId);
+        expect(store.workOf('task:t-001')?.projectId).toBe(diyId);
+        expect(store.workOf('task:t-002')?.projectId).toBe(copsId);
         expect(
             (store.db.prepare("SELECT domain_id FROM agent_bots WHERE id = 'bot-diy'").get() as { domain_id: string })
                 .domain_id,
@@ -292,7 +295,9 @@ describe('project-id-uuid 迁移', () => {
         // ── 幂等：再跑一次不炸、不再改 id ─────────────────────────────────
         const before = store.listProjects().map((project) => project.id).sort();
         store.db.exec('ALTER TABLE work_projects RENAME COLUMN dir TO workspace');
+        rewindWorkNaming(store);
         migration.up(rt);
+        applyWorkNaming(store);
         store.db.exec('ALTER TABLE work_projects RENAME COLUMN workspace TO dir');
         expect(store.listProjects().map((project) => project.id).sort()).toEqual(before);
         expect(migration.done(rt)).toBe(true);

@@ -226,7 +226,7 @@ describe('history.related / overview：关联图与目录（u37）', () => {
     it('journal → WorkItem belongs_to；WorkItem → 产物 produced', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-r1';
-        const req = store.saveWorkItem({ taskId: chatId, workitem: '优化历史查找功能', status: 'open' });
+        const req = store.saveWorkItem({ workId: chatId, workitem: '优化历史查找功能', status: 'open' });
         const journal = store.appendJournal(chatId, { kind: 'decision', text: '定了：先做统一入口', workitemId: req.id });
         addArtifact(store, 'art-1', chatId, req.id, { title: '历史查找 RFC' });
 
@@ -271,7 +271,7 @@ describe('history.related / overview：关联图与目录（u37）', () => {
     it('overview(scope=work, id=…) 把 WorkItem 排成工作单元目录，并带 budget', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-o2';
-        store.saveWorkItem({ taskId: chatId, workitem: '统一历史入口', status: 'open' });
+        store.saveWorkItem({ workId: chatId, workitem: '统一历史入口', status: 'open' });
 
         const res = historyOverview(store.db, { id: chatId, scope: 'work' });
         expect(res.items.some((i) => i.kind === 'workitem')).toBe(true);
@@ -390,7 +390,7 @@ describe('复审修项：describeRef / 外置工具输出 / supersededBy / adapt
     it('旧决策标 superseded + supersededBy 指向取代它的那条；新决策不标', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-sup';
-        const req = store.saveWorkItem({ taskId: chatId, workitem: '规则', status: 'open' });
+        const req = store.saveWorkItem({ workId: chatId, workitem: '规则', status: 'open' });
         const j1 = store.appendJournal(chatId, { kind: 'decision', text: '先按甲方案', workitemId: req.id });
         const j2 = store.appendJournal(chatId, { kind: 'decision', text: '改成乙方案', workitemId: req.id });
 
@@ -583,11 +583,11 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
             modelKey: 'm',
             ...extra,
         });
-        store.saveTask(input('t-a', { title: '甲 找接口', createdAt: 1000 }) as never);
-        store.saveTask(input('t-b', { title: '乙 找接口', createdAt: 2000 }) as never);
-        // saveTask 会把 updated_at 写成现在 —— 直接钉成想测的时间
-        store.db.prepare('UPDATE work_tasks SET updated_at = ? WHERE id = ?').run(1000, 't-a');
-        store.db.prepare('UPDATE work_tasks SET updated_at = ? WHERE id = ?').run(2000, 't-b');
+        store.saveWork(input('t-a', { title: '甲 找接口', createdAt: 1000 }) as never);
+        store.saveWork(input('t-b', { title: '乙 找接口', createdAt: 2000 }) as never);
+        // saveWork 会把 updated_at 写成现在 —— 直接钉成想测的时间
+        store.db.prepare('UPDATE work_works SET updated_at = ? WHERE id = ?').run(1000, 't-a');
+        store.db.prepare('UPDATE work_works SET updated_at = ? WHERE id = ?').run(2000, 't-b');
 
         const all = historyOverview(store.db, {});
         expect(all.items.length).toBe(2);

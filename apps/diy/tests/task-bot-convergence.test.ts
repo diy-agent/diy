@@ -1,6 +1,6 @@
 // task-bot-convergence.test.ts —— 批 11 / u43（task bot 收敛）的 RPC 面：
 //
-// 钉：新 Work 不建 task bot / 不建聊天房；listChats 不含 task；tasks.list / update（Work 覆盖列）+
+// 钉：新 Work 不建 task bot / 不建聊天房；listChats 不含 task；works.list / update（Work 覆盖列）+
 //     lastActivityAt（u81 Work 活动时间）；旧 task 会话已迁为 worker session（不再有 task 房 readOnly 分支）；
 //     委派用 owner dir bot 派 worker；2026-12-28 u80 去聚焦：chat.list 无 focusWork、ref:task 不再聚焦。
 
@@ -57,7 +57,7 @@ afterEach(async () => {
     rmSync(home, { recursive: true, force: true });
 });
 
-interface TaskRow {
+interface WorkRow {
     id: string;
     type?: string;
     title?: string;
@@ -75,22 +75,22 @@ describe('task bot 收敛（批 11 / u43）', () => {
             const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
                 input: { name: '收敛项目', dir: '/tmp/diy-tbc-project' },
             });
-            const task = await binding.invoke<unknown, TaskRow>('diy.tasks.create', {
+            const work = await binding.invoke<unknown, WorkRow>('diy.works.create', {
                 input: { projectId: project.id, title: '收敛 Work' },
             });
-            expect(task.id).toBeTruthy();
-            expect(task.ownerBotId).toBeTruthy();
-            expect(task).not.toHaveProperty('modelKey');
+            expect(work.id).toBeTruthy();
+            expect(work.ownerBotId).toBeTruthy();
+            expect(work).not.toHaveProperty('modelKey');
 
             // 库里：dir bot = owner；没有新建 task bot；tasks.list 能看到它
             const seed = openStore(join(home, 'diy.db'));
             try {
                 const dirBot = seed.listBots().find((bot) => bot.domainId === project.id);
-                expect(task.ownerBotId).toBe(dirBot?.id);
+                expect(work.ownerBotId).toBe(dirBot?.id);
                 expect(seed.db.prepare("SELECT COUNT(*) AS n FROM agent_bots WHERE type = 'task'").get()).toEqual({
                     n: 0,
                 });
-                expect(seed.taskOf(task.id)?.ownerBotId).toBe(dirBot?.id);
+                expect(seed.workOf(work.id)?.ownerBotId).toBe(dirBot?.id);
             } finally {
                 seed.db.close();
             }
@@ -99,30 +99,30 @@ describe('task bot 收敛（批 11 / u43）', () => {
             const chats = await binding.invoke<unknown, Array<{ id: string; type: string }>>('diy.chat.list', {
                 input: {},
             });
-            expect(chats.some((chat) => chat.id === task.id)).toBe(false);
+            expect(chats.some((chat) => chat.id === work.id)).toBe(false);
             expect(chats.some((chat) => chat.id === project.id && chat.type === 'project')).toBe(true);
 
             // tasks.list 有这条 Work
-            const list = await binding.invoke<unknown, { tasks: TaskRow[] }>('diy.tasks.list', { input: {} });
-            expect(list.tasks.map((row) => row.id)).toContain(task.id);
-            expect(list.tasks.find((row) => row.id === task.id)?.ownerBotId).toBe(task.ownerBotId);
+            const list = await binding.invoke<unknown, { works: WorkRow[] }>('diy.works.list', { input: {} });
+            expect(list.works.map((row) => row.id)).toContain(work.id);
+            expect(list.works.find((row) => row.id === work.id)?.ownerBotId).toBe(work.ownerBotId);
 
             // 旧 task 房只读兼容已删：Work id 不是房间（chat.history 报 bot 不存在），
             // 旧 task 会话由 153 迁成 worker session（workerChatOf 投影，id = 原 task id）。
-            await expect(binding.invoke('diy.chat.history', { input: { id: task.id } })).rejects.toThrow(/bot 不存在/);
+            await expect(binding.invoke('diy.chat.history', { input: { id: work.id } })).rejects.toThrow(/bot 不存在/);
 
             // Work 级覆盖三列 2026-12-28 已删（不进 tasks 行）
-            expect(task).not.toHaveProperty('instructions');
+            expect(work).not.toHaveProperty('instructions');
 
             // 回归（PR #1332 review）：tasks.update 改内容后 updatedAt 必须推进
             await new Promise((resolve) => setTimeout(resolve, 5));
-            const renamed = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
-                input: { id: task.id, title: '收敛 Work（改名）' },
+            const renamed = await binding.invoke<unknown, WorkRow>('diy.works.update', {
+                input: { id: work.id, title: '收敛 Work（改名）' },
             });
-            expect(renamed.updatedAt).toBeGreaterThan(task.updatedAt ?? 0);
+            expect(renamed.updatedAt).toBeGreaterThan(work.updatedAt ?? 0);
             await new Promise((resolve) => setTimeout(resolve, 5));
-            const closedRow = await binding.invoke<unknown, TaskRow>('diy.tasks.update', {
-                input: { id: task.id, status: 'closed' },
+            const closedRow = await binding.invoke<unknown, WorkRow>('diy.works.update', {
+                input: { id: work.id, status: 'closed' },
             });
             expect(closedRow.updatedAt).toBeGreaterThan(renamed.updatedAt ?? 0);
         } finally {
@@ -130,21 +130,21 @@ describe('task bot 收敛（批 11 / u43）', () => {
         }
     });
 
-    it('去聚焦（u80）+ Work 活动时间（u81）：chat.list 无 focusWork；tasks.list 的 lastActivityAt 跟着 WorkItem/journal 走', async () => {
+    it('去聚焦（u80）+ Work 活动时间（u81）：chat.list 无 focusWork；works.list 的 lastActivityAt 跟着 WorkItem/journal 走', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
                 input: { name: '去聚焦项目', dir: '/tmp/diy-tbc-focus' },
             });
-            const task = await binding.invoke<unknown, TaskRow>('diy.tasks.create', {
+            const work = await binding.invoke<unknown, WorkRow>('diy.works.create', {
                 input: { projectId: project.id, title: '活动时间 Work' },
             });
             const row0 = (
-                await binding.invoke<unknown, { tasks: Array<Record<string, unknown>> }>('diy.tasks.list', {
+                await binding.invoke<unknown, { works: Array<Record<string, unknown>> }>('diy.works.list', {
                     input: { projectId: project.id },
                 })
-            ).tasks.find((row) => row['id'] === task.id);
+            ).works.find((row) => row['id'] === work.id);
             expect(row0).toBeDefined();
             expect(typeof row0?.['lastActivityAt']).toBe('number');
             // 新建 Work 后至少是创建 / 更新时刻
@@ -162,7 +162,7 @@ describe('task bot 收敛（批 11 / u43）', () => {
             await binding.invoke('diy.chat.send', {
                 input: {
                     chatId: project.id,
-                    text: `看这个 ${refLinkOf('task', task.id, '#1')}`,
+                    text: `看这个 ${refLinkOf('task', work.id, '#1')}`,
                     source: { kind: 'human', id: 'human:我', via: 'ui' },
                 },
             });
@@ -175,16 +175,16 @@ describe('task bot 收敛（批 11 / u43）', () => {
             const seed = openStore(join(home, 'diy.db'));
             const laterAt = Date.now() + 60_000;
             try {
-                seed.saveWorkItem({ taskId: task.id, workitem: '活动时间的条目', status: 'open' });
-                seed.appendJournal(task.id, { kind: 'decision', text: '记一条活动', at: laterAt });
+                seed.saveWorkItem({ workId: work.id, workitem: '活动时间的条目', status: 'open' });
+                seed.appendJournal(work.id, { kind: 'decision', text: '记一条活动', at: laterAt });
             } finally {
                 seed.db.close();
             }
-            const after = await binding.invoke<unknown, { tasks: Array<{ id: string; lastActivityAt?: number }> }>(
-                'diy.tasks.list',
+            const after = await binding.invoke<unknown, { works: Array<{ id: string; lastActivityAt?: number }> }>(
+                'diy.works.list',
                 { input: { projectId: project.id } },
             );
-            const row = after.tasks.find((item) => item.id === task.id);
+            const row = after.works.find((item) => item.id === work.id);
             expect(row?.lastActivityAt).toBe(laterAt);
         } finally {
             transport.close();
@@ -198,22 +198,22 @@ describe('task bot 收敛（批 11 / u43）', () => {
             const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
                 input: { name: '委派项目', dir: '/tmp/diy-tbc-delegation' },
             });
-            const task = await binding.invoke<unknown, TaskRow>('diy.tasks.create', {
+            const work = await binding.invoke<unknown, WorkRow>('diy.works.create', {
                 input: { projectId: project.id, title: '委派父 Work' },
             });
             const seed = openStore(join(home, 'diy.db'));
             let workitemId = '';
             try {
-                workitemId = seed.saveWorkItem({ taskId: task.id, workitem: '委派测试条目', status: 'open' }).id;
+                workitemId = seed.saveWorkItem({ workId: work.id, workitem: '委派测试条目', status: 'open' }).id;
             } finally {
                 seed.db.close();
             }
             const delegated = await binding.invoke<
                 unknown,
-                { delegation: { leaseId?: string | null; childTaskId?: string | null; reviewState: string } }
+                { delegation: { leaseId?: string | null; childWorkId?: string | null; reviewState: string } }
             >('diy.delegation.delegate', {
                 input: {
-                    parentTaskId: task.id,
+                    parentWorkId: work.id,
                     parentWorkItemId: workitemId,
                     requestId: 'conv-delegate-1',
                     title: 'worker 子任务',
@@ -223,11 +223,11 @@ describe('task bot 收敛（批 11 / u43）', () => {
             expect(delegated.delegation.leaseId).toBeTruthy();
             const leases = await binding.invoke<unknown, { leases: Array<{ parentBotId: string; workId: string }> }>(
                 'diy.workerLeases.list',
-                { input: { workId: task.id } },
+                { input: { workId: work.id } },
             );
             expect(leases.leases).toHaveLength(1);
-            expect(leases.leases[0]?.parentBotId).toBe(task.ownerBotId);
-            expect(leases.leases[0]?.workId).toBe(task.id);
+            expect(leases.leases[0]?.parentBotId).toBe(work.ownerBotId);
+            expect(leases.leases[0]?.workId).toBe(work.id);
         } finally {
             transport.close();
         }

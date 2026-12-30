@@ -23,7 +23,7 @@ export interface NavContext {
 
 export interface NavHost {
     onCreateProject(): void;
-    onCreateTask(projectId: string): void;
+    onCreateWork(projectId: string): void;
     onRequestDelete(chat: Chat): void;
     /** 收起态里某些入口需要「先展开侧栏」才能继续 */
     onExpandSidebar(): void;

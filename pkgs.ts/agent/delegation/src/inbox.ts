@@ -34,13 +34,13 @@ export interface DelegationReceiptInput {
 export interface DelegationInbox {
     receipt(input: DelegationReceiptInput): Promise<{ event: DelegationEventRow; created: boolean }>;
     list(input: {
-        parentTaskId: string;
+        parentWorkId: string;
         sinceSeq?: number;
         delegationId?: string;
         limit?: number;
     }): Promise<DelegationEventRow[]>;
     wait(input: {
-        parentTaskId: string;
+        parentWorkId: string;
         sinceSeq?: number;
         timeoutMs?: number;
         signal?: AbortSignal;
@@ -67,7 +67,7 @@ export function createDelegationInbox(deps: DelegationInboxDeps): DelegationInbo
         const eventInput: DelegationEventInput = {
             eventId,
             delegationId: input.delegation.id,
-            parentTaskId: input.delegation.parentTaskId,
+            parentWorkId: input.delegation.parentWorkId,
             kind: input.kind,
             replyTo: input.replyTo ?? null,
             artifactVersion: input.artifactVersion ?? null,
@@ -83,11 +83,11 @@ export function createDelegationInbox(deps: DelegationInboxDeps): DelegationInbo
 
     const list: DelegationInbox['list'] = async (input) => {
         const filter: {
-            parentTaskId?: string;
+            parentWorkId?: string;
             delegationId?: string;
             sinceSeq?: number;
             limit?: number;
-        } = { parentTaskId: input.parentTaskId };
+        } = { parentWorkId: input.parentWorkId };
         if (input.delegationId !== undefined) filter.delegationId = input.delegationId;
         if (input.sinceSeq !== undefined) filter.sinceSeq = input.sinceSeq;
         if (input.limit !== undefined) filter.limit = input.limit;
@@ -98,7 +98,7 @@ export function createDelegationInbox(deps: DelegationInboxDeps): DelegationInbo
         const sinceSeq = input.sinceSeq ?? 0;
         const deadline = input.timeoutMs === undefined ? undefined : now() + input.timeoutMs;
         for (;;) {
-            const events = await list({ parentTaskId: input.parentTaskId, sinceSeq });
+            const events = await list({ parentWorkId: input.parentWorkId, sinceSeq });
             if (events.length > 0) {
                 return { timedOut: false, events, nextSeq: events.at(-1)?.seq ?? sinceSeq };
             }

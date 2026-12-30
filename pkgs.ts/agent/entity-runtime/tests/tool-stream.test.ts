@@ -12,14 +12,14 @@ describe('createToolChunkStreamer', () => {
     it('首块立刻发；窗口内合并；到点由 schedule 回调 flush', async () => {
         let at = 1000;
         const emitted: Array<{ tool: string; toolCallId?: string; chunk: string }> = [];
-        const tasks: Array<{ fn: () => void; ms: number }> = [];
+        const works: Array<{ fn: () => void; ms: number }> = [];
         const stream = createToolChunkStreamer(
             (info) => emitted.push(info),
             {
                 now: () => at,
                 windowMs: 150,
                 schedule: (fn, ms) => {
-                    tasks.push({ fn, ms });
+                    works.push({ fn, ms });
                     return () => {};
                 },
             },
@@ -31,10 +31,10 @@ describe('createToolChunkStreamer', () => {
         stream.push({ tool: 'bash', toolCallId: 'c1', bytes: Buffer.from('wor') });
         stream.push({ tool: 'bash', toolCallId: 'c1', bytes: Buffer.from('ld') });
         expect(emitted).toHaveLength(1);
-        expect(tasks).toHaveLength(1);
-        expect(tasks[0]?.ms).toBe(50);
+        expect(works).toHaveLength(1);
+        expect(works[0]?.ms).toBe(50);
 
-        tasks.shift()!.fn();
+        works.shift()!.fn();
         expect(emitted.at(-1)).toEqual({ tool: 'bash', toolCallId: 'c1', chunk: 'world' });
     });
 

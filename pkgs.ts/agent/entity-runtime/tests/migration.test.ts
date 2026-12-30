@@ -84,7 +84,7 @@ describe('rooms → entities + tasks / projects', () => {
                 createdAt: 1_000,
             });
 
-            const [a, b] = store.listTasks();
+            const [a, b] = store.listWorks();
             expect(a).toMatchObject({
                 id: 'task-a',
                 title: 'A',
@@ -111,14 +111,14 @@ describe('rooms → entities + tasks / projects', () => {
     it('编号按创建顺序补 1..N；再开一次不重号', async () => {
         legacyDb();
         const first = openTestStore(file);
-        expect(first.listTasks().map((task) => task.number)).toEqual([1, 2]);
+        expect(first.listWorks().map((work) => work.number)).toEqual([1, 2]);
         first.db.close();
 
         const again = openTestStore(file);
         try {
-            expect(again.listTasks().map((task) => task.number)).toEqual([1, 2]);
+            expect(again.listWorks().map((work) => work.number)).toEqual([1, 2]);
             // 新任务接着往后排，不回收
-            expect(again.saveTask(input('task-c')).number).toBe(3);
+            expect(again.saveWork(input('task-c')).number).toBe(3);
         } finally {
             again.db.close();
         }
@@ -152,7 +152,7 @@ describe('rooms → entities + tasks / projects', () => {
 
         const store = openTestStore(file);
         try {
-            expect(store.taskOf('task-bad')).toMatchObject({ title: '坏数据', status: 'open', dir: null });
+            expect(store.workOf('task-bad')).toMatchObject({ title: '坏数据', status: 'open', dir: null });
         } finally {
             store.db.close();
         }
@@ -824,11 +824,16 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         const colsT = (table: string): Set<string> =>
             new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
         if (hasT('work_items') && !hasT('work_requirements')) {
+            // 157 逆操作之一：列名先回到 task_id，再按 147 期望的旧形态重排
+            if (colsT('work_items').has('work_id') && !colsT('work_items').has('task_id')) {
+                db.exec('ALTER TABLE work_items RENAME COLUMN work_id TO task_id');
+            }
             db.exec('ALTER TABLE work_items RENAME TO work_requirements');
             if (colsT('work_requirements').has('workitem') && !colsT('work_requirements').has('requirement')) {
                 db.exec('ALTER TABLE work_requirements RENAME COLUMN workitem TO requirement');
             }
             db.exec('DROP INDEX IF EXISTS work_items_number');
+            db.exec('DROP INDEX IF EXISTS work_items_work');
             db.exec('DROP INDEX IF EXISTS work_items_task');
             db.exec('CREATE UNIQUE INDEX IF NOT EXISTS work_requirements_number ON work_requirements(task_id, number)');
             db.exec('CREATE INDEX IF NOT EXISTS work_requirements_task ON work_requirements(task_id, seq)');
@@ -853,7 +858,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         }
     }
     const tables: Array<[string, string]> = [
-        ['tasks', 'work_tasks'],
+        ['tasks', 'work_works'],
         ['projects', 'work_projects'],
         ['task_units', 'work_requirements'],
         ['task_batches', 'work_batches'],
@@ -889,7 +894,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         ['journal_bot_id', 'work_journal_chat'],
         ['task_units_number', 'work_requirements_number'],
         ['task_units_task', 'work_requirements_task'],
-        ['tasks_project', 'work_tasks_project'],
+        ['tasks_project', 'work_works_project'],
         ['turns_entity', 'agent_turns_chat'],
         ['turns_open_one', 'agent_turns_open_one'],
     ];
@@ -898,7 +903,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     const colsOf = (table: string): Set<string> =>
         new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
     db.prepare(
-        "DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy', 'workitem-rename')",
+        "DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy', 'workitem-rename', 'work-naming')",
     ).run();
     // 125 requirement-rename 的逆操作：列/留档表/游标先改回 unit 名
     if (has('work_artifacts') && colsOf('work_artifacts').has('requirement_id')) {
@@ -1044,7 +1049,7 @@ describe('116 table-prefix：表名按模块组前缀改名（2026-12-16）', ()
         try {
             const names = tableNames(store);
             const NEW_TABLES = [
-                'work_tasks',
+                'work_works',
                 'work_projects',
                 'work_items',
                 'work_artifacts',
@@ -1099,7 +1104,7 @@ describe('116 table-prefix：表名按模块组前缀改名（2026-12-16）', ()
                 .get() as { n: number };
             expect(Number(record.n)).toBe(1);
             // 外键引用也跟表名一起改了（tasks.project_id → work_projects）
-            const fk = store.db.prepare('PRAGMA foreign_key_list(work_tasks)').all() as Array<{ table: string }>;
+            const fk = store.db.prepare('PRAGMA foreign_key_list(work_works)').all() as Array<{ table: string }>;
             expect(fk.some((row) => row.table === 'work_projects')).toBe(true);
         } finally {
             store.db.close();
@@ -1412,7 +1417,7 @@ describe('102 清掉 entity_items 里挂在不存在的房上的行（u272）', 
             const orphans = second.db
                 .prepare(
                     `SELECT COUNT(*) AS n FROM chat_entries i
-                      WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = i.chat_id)
+                      WHERE NOT EXISTS (SELECT 1 FROM work_works t WHERE t.id = i.chat_id)
                         AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = i.chat_id)`,
                 )
                 .get() as { n: number };
@@ -1431,7 +1436,7 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
     it('bots 换 UUIDv7 + domain_id 指回旧 id；活状态列 / items 结构化字段 / 正文不动', async () => {
         const first = openStore(file);
         first.saveProject({ id: 'proj:p1', name: 'p1', dir: null, createdAt: 1 });
-        first.saveTask({
+        first.saveWork({
             id: 'task:t1',
             title: 't1',
             projectId: 'proj:p1',

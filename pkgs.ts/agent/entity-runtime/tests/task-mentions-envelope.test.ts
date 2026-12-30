@@ -8,10 +8,10 @@ import { describe, expect, it } from 'vitest';
 
 import { promptOf } from '@diy-agent/agent';
 import { entriesFromItems, envelopePartsOf } from '@diy-agent/agent/timeline-log';
-import type { ChatTaskMentionRef, Item } from '@diy-agent/protocol';
+import type { ChatWorkMentionRef, Item } from '@diy-agent/protocol';
 
 const HUMAN = { id: 'human:我', name: '我', color: '#999', role: 'human' as const };
-const MENTION: ChatTaskMentionRef = {
+const MENTION: ChatWorkMentionRef = {
     kind: 'task',
     number: 1,
     id: 'task:t-001',

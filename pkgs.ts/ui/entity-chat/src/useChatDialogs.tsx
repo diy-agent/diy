@@ -16,7 +16,7 @@
 
 import * as React from 'react';
 
-import { ConfirmDeleteDialog, CreateTaskDialog, SettingsDialog } from './components/Dialogs';
+import { ConfirmDeleteDialog, CreateWorkDialog, SettingsDialog } from './components/Dialogs';
 import type { Chat } from './model';
 import { actions, useDefaultModelKey, useChats, useWorks } from './store';
 
@@ -31,7 +31,7 @@ export interface Dialogs {
     element: React.ReactElement;
     openProject: () => void;
     /** 在指定项目下建任务（侧栏项目行的「+」用它） */
-    openTask: (projectId: string) => void;
+    openWork: (projectId: string) => void;
     openSettings: () => void;
     requestDelete: (chat: Chat) => void;
 }
@@ -56,11 +56,11 @@ export function useChatDialogs(): Dialogs {
             pickingRef.current = false;
         });
     }, []);
-    const openTask = React.useCallback((projectId: string) => setDialog({ kind: 'task', projectId }), []);
+    const openWork = React.useCallback((projectId: string) => setDialog({ kind: 'task', projectId }), []);
     const openSettings = React.useCallback(() => setDialog({ kind: 'settings' }), []);
     const requestDelete = React.useCallback((target: Chat) => setDialog({ kind: 'delete', chatId: target.id }), []);
 
-    const taskProject = dialog?.kind === 'task' ? chats.find((item) => item.id === dialog.projectId) : undefined;
+    const workProject = dialog?.kind === 'task' ? chats.find((item) => item.id === dialog.projectId) : undefined;
     const deleteTarget =
         dialog?.kind === 'delete'
             ? (chats.find((item) => item.id === dialog.chatId) ?? works.find((item) => item.id === dialog.chatId))
@@ -68,13 +68,13 @@ export function useChatDialogs(): Dialogs {
 
     const element = (
         <>
-            {dialog?.kind === 'task' && taskProject !== undefined && (
-                <CreateTaskDialog
-                    project={taskProject}
+            {dialog?.kind === 'task' && workProject !== undefined && (
+                <CreateWorkDialog
+                    project={workProject}
                     suggestedName={`新任务 ${works.filter((item) => item.projectId === dialog.projectId).length + 1}`}
                     onClose={() => setDialog(null)}
                     // 不 void：对话框要等"建成了"才关（失败留在对话框里重试）
-                    onSubmit={(input) => actions.createTask(dialog.projectId, input.name)}
+                    onSubmit={(input) => actions.createWork(dialog.projectId, input.name)}
                 />
             )}
             {dialog?.kind === 'delete' && deleteTarget !== undefined && (
@@ -95,7 +95,7 @@ export function useChatDialogs(): Dialogs {
         </>
     );
 
-    return { element, openProject, openTask, openSettings, requestDelete };
+    return { element, openProject, openWork, openSettings, requestDelete };
 }
 
 /**

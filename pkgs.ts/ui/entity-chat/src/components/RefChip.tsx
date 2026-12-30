@@ -20,7 +20,7 @@ import { isRefType } from '@diy-agent/protocol';
 import { CiteChip, refTargetOf } from './CiteChip';
 import { WorkItemRefChip } from './WorkItemRefChip';
 import { SkillInlineCitation } from './SkillCitation';
-import { MentionChip, TaskMentionChip } from './TaskMentionChip';
+import { MentionChip, WorkMentionChip } from './WorkMentionChip';
 
 export interface RefChipProps {
     type: RefType;
@@ -89,7 +89,7 @@ export function RefChip({ type, id, number, label, ref }: RefChipProps): React.J
                       };
             return <MentionChip kind="task" id={entityId} label={label} mention={mention} />;
         }
-        if (number !== undefined) return <TaskMentionChip number={number} label={label} />;
+        if (number !== undefined) return <WorkMentionChip number={number} label={label} />;
         return <>{label}</>;
     }
     if (type === 'project' || type === 'global') {

@@ -734,7 +734,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     // 房间名：任务 `#号 标题` / 项目名（与 demo 同口径）
     const nameById = new Map<string, string>();
     try {
-        for (const r of (await db.prepare('SELECT id, number, title FROM work_tasks').all()) as Array<{
+        for (const r of (await db.prepare('SELECT id, number, title FROM work_works').all()) as Array<{
             id: string;
             number: number;
             title: string;

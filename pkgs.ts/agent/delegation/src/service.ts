@@ -81,7 +81,7 @@ export interface DelegationServiceDeps {
 }
 
 export interface DelegateInput {
-    parentTaskId: string;
+    parentWorkId: string;
     parentWorkItemId?: string;
     requestId: string;
     title: string;
@@ -96,8 +96,8 @@ export interface DelegateInput {
 
 export interface DelegateResult {
     delegation: DelegationRow;
-    /** worker session id（按租约关联出来的 childTaskId） */
-    childTaskId: string | null;
+    /** worker session id（按租约关联出来的 childWorkId） */
+    childWorkId: string | null;
     messageId: string | null;
     /** false = 幂等命中（同一个 requestId 已经委派过，不会再建第二个子） */
     created: boolean;
@@ -105,7 +105,7 @@ export interface DelegateResult {
 
 /** 子侧主动回报（请审 / 阻塞 / 合入回执） */
 export interface DelegationReportInput {
-    childTaskId: string;
+    childWorkId: string;
     kind: DelegationReportKind;
     replyTo?: string | null;
     artifactVersion?: number | null;
@@ -119,10 +119,10 @@ export interface DelegationReportInput {
     notifyParent?: boolean;
 }
 
-/** 父侧决策 / 指令的公共入参（actorTaskId 必须是该委派的父任务） */
+/** 父侧决策 / 指令的公共入参（actorWorkId 必须是该委派的父任务） */
 export interface DelegationDecisionBaseInput {
     delegationId: string;
-    actorTaskId: string;
+    actorWorkId: string;
     eventId?: string;
 }
 
@@ -162,15 +162,15 @@ export interface DelegationDecisionResult extends DelegationReportResult {}
 export interface DelegationService {
     delegate(input: DelegateInput): Promise<DelegateResult>;
     /** 由适配器在子结算时调（subagent.settle）；没有 subagent 记录时直接落库 */
-    settle(input: { childTaskId: string; outcome: SubagentOutcome }): Promise<DelegationRow | undefined>;
+    settle(input: { childWorkId: string; outcome: SubagentOutcome }): Promise<DelegationRow | undefined>;
     /** 下层生命周期事件（policy.onEvent 转发进来）：结算回执；子→父消息 → 请审回执 */
     onEvent(event: SubagentEvent): Promise<void>;
     /** 子侧回报（review-request / blocked / merged）——幂等 eventId，通知父（不自动改父WorkItem状态） */
     report(input: DelegationReportInput): Promise<DelegationReportResult>;
     /** 子向父请审（post_message 走父别名时由组合根调用）→ 写 review-request 回执 */
     recordReviewRequest(input: {
-        fromTaskId: string;
-        toTaskId: string;
+        fromWorkId: string;
+        toWorkId: string;
         messageId: string;
         replyTo?: string;
         artifactVersion?: number;
@@ -185,9 +185,9 @@ export interface DelegationService {
     authorizeMerge(input: DelegationAuthorizeMergeInput): Promise<DelegationDecisionResult>;
     /** 父回收（要求已有子侧回执；幂等）+ 通知子；不改父WorkItem状态 */
     reclaim(input: DelegationReclaimInput): Promise<DelegationDecisionResult>;
-    list(input?: { parentTaskId?: string; childTaskId?: string; reviewState?: DelegationReviewState }): DelegationRow[];
+    list(input?: { parentWorkId?: string; childWorkId?: string; reviewState?: DelegationReviewState }): DelegationRow[];
     inbox(input: {
-        parentTaskId: string;
+        parentWorkId: string;
         delegationId?: string;
         sinceSeq?: number;
         limit?: number;
@@ -195,9 +195,9 @@ export interface DelegationService {
     /** 某条委派的全部事件（回执 + 指令，按 seq 正序；审计 / 子读指令用） */
     events(delegationId: string): Promise<DelegationEventRow[]>;
     /** 父任务委派待办聚合视图：一次看全（委派 + 待处理回执 + 下一步动作提示） */
-    pending(input: { parentTaskId: string }): Promise<DelegationPendingView>;
+    pending(input: { parentWorkId: string }): Promise<DelegationPendingView>;
     waitInbox(input: {
-        parentTaskId: string;
+        parentWorkId: string;
         sinceSeq?: number;
         timeoutMs?: number;
         signal?: AbortSignal;
@@ -230,10 +230,10 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
         return `dlg-${now().toString(36)}-${String(seq)}`;
     };
 
-    const latestOfChild = async (childTaskId: string): Promise<DelegationRow | undefined> => {
-        const hit = snapshot.byChild(childTaskId);
+    const latestOfChild = async (childWorkId: string): Promise<DelegationRow | undefined> => {
+        const hit = snapshot.byChild(childWorkId);
         if (hit !== undefined) return hit;
-        const rows = (await deps.store.listDelegations({ childTaskId }))
+        const rows = (await deps.store.listDelegations({ childWorkId }))
             .slice()
             .sort((a, b) => a.createdAt - b.createdAt || a.attempt - b.attempt);
         const row = rows.at(-1);
@@ -350,14 +350,14 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     /** 父复核的公共前检：委派存在 + 来的是父任务 + 没被回收（**不查租约状态** → 过期仍可迟到评审） */
     const requireParent = async (
         delegationId: string,
-        actorTaskId: string,
+        actorWorkId: string,
     ): Promise<{ row: DelegationRow; events: DelegationEventRow[] }> => {
         const row = await rowOf(delegationId);
         if (row === undefined) throw delegationError('delegation/not-found', `委派记录不存在：${delegationId}`);
-        if (row.parentTaskId !== actorTaskId) {
+        if (row.parentWorkId !== actorWorkId) {
             throw delegationError(
                 'delegation/not-parent',
-                `只有父任务能复核 / 下指令（委派 ${row.id} 的父任务是 ${row.parentTaskId}，来的是 ${actorTaskId}）`,
+                `只有父任务能复核 / 下指令（委派 ${row.id} 的父任务是 ${row.parentWorkId}，来的是 ${actorWorkId}）`,
             );
         }
         const events = await eventsOf(row.id);
@@ -400,7 +400,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
         },
 
         delegate: async (input: DelegateInput): Promise<DelegateResult> => {
-            const existing = await deps.store.delegationByRequest(input.parentTaskId, input.requestId);
+            const existing = await deps.store.delegationByRequest(input.parentWorkId, input.requestId);
             // 失败尝试（租约 expired / revoked 且评审还没发起）允许重派；其余命中即幂等返回
             const retryable =
                 existing !== undefined &&
@@ -410,21 +410,21 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
                 snapshot.upsert(existing);
                 return {
                     delegation: existing,
-                    childTaskId: existing.childTaskId,
+                    childWorkId: existing.childWorkId,
                     messageId: null,
                     created: false,
                 };
             }
 
-            if (deps.subagent.get(input.parentTaskId) === undefined) {
-                deps.subagent.registerRoot({ id: input.parentTaskId, name: input.parentTaskId });
+            if (deps.subagent.get(input.parentWorkId) === undefined) {
+                deps.subagent.registerRoot({ id: input.parentWorkId, name: input.parentWorkId });
             }
             const delegationId = newDelegationId();
             const meta: Record<string, unknown> = {
                 ...(input.meta ?? {}),
                 delegationId,
                 requestId: input.requestId,
-                parentTaskId: input.parentTaskId,
+                parentWorkId: input.parentWorkId,
                 parentWorkItemId: input.parentWorkItemId ?? null,
                 title: input.title,
                 // 2026-12-25 用户裁：子任务默认无批无流 —— 不再传 workItems / withBatch 派活批信息
@@ -434,7 +434,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             try {
                 // 建子 = acquire worker 租约（宿主适配器）；委派行在拿到租约 id 之后才落库（lease_id NOT NULL）
                 started = await deps.subagent.start({
-                    parentId: input.parentTaskId,
+                    parentId: input.parentWorkId,
                     prompt: input.prompt,
                     label: input.label ?? input.title,
                     name: input.name ?? input.title,
@@ -443,12 +443,12 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             } catch (cause) {
                 // 并发重复派活（同 requestId）：另一路已经建好委派（id 不是这次的）→ 按幂等命中返回；
                 // 本次自己建好又失败（如首投消息失败）→ 照常抛，不粉饰
-                const raced = await deps.store.delegationByRequest(input.parentTaskId, input.requestId);
+                const raced = await deps.store.delegationByRequest(input.parentWorkId, input.requestId);
                 if (raced !== undefined && raced.id !== delegationId) {
                     snapshot.upsert(raced);
                     return {
                         delegation: raced,
-                        childTaskId: raced.childTaskId,
+                        childWorkId: raced.childWorkId,
                         messageId: null,
                         created: false,
                     };
@@ -458,7 +458,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             let current = await deps.store.delegationOf(delegationId);
             if (current === undefined) {
                 // 适配器没回写委派行（异常装配）：兜底按 (Work, requestId) 找记录
-                current = await deps.store.delegationByRequest(input.parentTaskId, input.requestId);
+                current = await deps.store.delegationByRequest(input.parentWorkId, input.requestId);
             }
             if (current === undefined) {
                 throw delegationError('delegation/not-recorded', `委派已派出但记录没落库：${delegationId}`);
@@ -466,21 +466,21 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             snapshot.upsert(current);
             return {
                 delegation: current,
-                childTaskId: current.childTaskId ?? started.childId,
+                childWorkId: current.childWorkId ?? started.childId,
                 messageId: started.messageId,
                 created: true,
             };
         },
 
-        settle: async ({ childTaskId, outcome }): Promise<DelegationRow | undefined> => {
-            const row = await latestOfChild(childTaskId);
+        settle: async ({ childWorkId, outcome }): Promise<DelegationRow | undefined> => {
+            const row = await latestOfChild(childWorkId);
             if (row === undefined) return undefined;
-            const record = deps.subagent.get(childTaskId);
+            const record = deps.subagent.get(childWorkId);
             if (record !== undefined && !isTerminalState(record.state)) {
-                await deps.subagent.settle({ id: childTaskId, outcome });
+                await deps.subagent.settle({ id: childWorkId, outcome });
                 const updated = (await deps.store.delegationOf(row.id)) ?? undefined;
                 if (updated !== undefined) snapshot.upsert(updated);
-                return updated ?? snapshot.byChild(childTaskId);
+                return updated ?? snapshot.byChild(childWorkId);
             }
             // 没有下层记录，或下层记录已是终态（例如打回后回到工作、再次结算）：不再触发下层事件，
             // 直接落委派侧的结算回执（幂等 eventId；带最新 artifactVersion）
@@ -493,7 +493,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             if (event.kind === 'message' && event.message !== undefined) {
                 const message = event.message;
                 const row = await latestOfChild(message.fromId);
-                if (row === undefined || row.parentTaskId !== message.toId) return;
+                if (row === undefined || row.parentWorkId !== message.toId) return;
                 const version = message.meta?.['artifactVersion'];
                 const events = await eventsOf(row.id);
                 await writeReceipt({
@@ -522,11 +522,11 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
                     `子回执种类不支持：${String(input.kind)}（可用：${DELEGATION_REPORT_KINDS.join(' / ')}）`,
                 );
             }
-            const row = await latestOfChild(input.childTaskId);
+            const row = await latestOfChild(input.childWorkId);
             if (row === undefined) {
                 throw delegationError(
                     'delegation/not-found',
-                    `不是委派子任务（或还没有委派记录）：${input.childTaskId}`,
+                    `不是委派子任务（或还没有委派记录）：${input.childWorkId}`,
                 );
             }
             const events = await eventsOf(row.id);
@@ -567,8 +567,8 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
         },
 
         recordReviewRequest: async (input) => {
-            const row = await latestOfChild(input.fromTaskId);
-            if (row === undefined || row.parentTaskId !== input.toTaskId) return undefined;
+            const row = await latestOfChild(input.fromWorkId);
+            if (row === undefined || row.parentWorkId !== input.toWorkId) return undefined;
             const kind: DelegationReportKind = input.kind ?? 'review-request';
             const version = input.artifactVersion ?? null;
             const replyTo = input.replyTo ?? input.messageId;
@@ -591,7 +591,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
         },
 
         approve: async (input): Promise<DelegationDecisionResult> => {
-            const { row, events } = await requireParent(input.delegationId, input.actorTaskId);
+            const { row, events } = await requireParent(input.delegationId, input.actorWorkId);
             const latest = latestReviewOf(events);
             const version = resolveVersion(input.artifactVersion, latest);
             const replyTo = input.replyTo ?? latest?.eventId ?? null;
@@ -612,7 +612,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
         reject: async (input): Promise<DelegationDecisionResult> => {
             const reason = input.reason.trim();
             if (reason === '') throw delegationError('delegation/reason-required', '打回必须写原因');
-            const { row, events } = await requireParent(input.delegationId, input.actorTaskId);
+            const { row, events } = await requireParent(input.delegationId, input.actorWorkId);
             const latest = latestReviewOf(events);
             const version = resolveVersion(input.artifactVersion, latest);
             const replyTo = input.replyTo ?? latest?.eventId ?? null;
@@ -636,7 +636,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
         },
 
         authorizeMerge: async (input): Promise<DelegationDecisionResult> => {
-            const { row, events } = await requireParent(input.delegationId, input.actorTaskId);
+            const { row, events } = await requireParent(input.delegationId, input.actorWorkId);
             const latest = latestReviewOf(events);
             if (latest === undefined) {
                 throw delegationError('delegation/no-review-request', '还没有请审回执（review-request），不能授权合入');
@@ -668,10 +668,10 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             const row = await rowOf(input.delegationId);
             if (row === undefined)
                 throw delegationError('delegation/not-found', `委派记录不存在：${input.delegationId}`);
-            if (row.parentTaskId !== input.actorTaskId) {
+            if (row.parentWorkId !== input.actorWorkId) {
                 throw delegationError(
                     'delegation/not-parent',
-                    `只有父任务能回收委派（委派 ${row.id} 的父任务是 ${row.parentTaskId}，来的是 ${input.actorTaskId}）`,
+                    `只有父任务能回收委派（委派 ${row.id} 的父任务是 ${row.parentWorkId}，来的是 ${input.actorWorkId}）`,
                 );
             }
             const events = await eventsOf(row.id);
@@ -710,8 +710,8 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             snapshot
                 .rows()
                 .filter((row) => {
-                    if (input?.parentTaskId !== undefined && row.parentTaskId !== input.parentTaskId) return false;
-                    if (input?.childTaskId !== undefined && row.childTaskId !== input.childTaskId) return false;
+                    if (input?.parentWorkId !== undefined && row.parentWorkId !== input.parentWorkId) return false;
+                    if (input?.childWorkId !== undefined && row.childWorkId !== input.childWorkId) return false;
                     if (input?.reviewState !== undefined && row.reviewState !== input.reviewState) return false;
                     return true;
                 })
@@ -720,7 +720,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
 
         inbox: (input) =>
             inbox.list({
-                parentTaskId: input.parentTaskId,
+                parentWorkId: input.parentWorkId,
                 ...(input.delegationId === undefined ? {} : { delegationId: input.delegationId }),
                 ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
                 ...(input.limit === undefined ? {} : { limit: input.limit }),
@@ -729,14 +729,14 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
         events: async (delegationId) => await deps.store.listDelegationEvents({ delegationId }),
 
         pending: async (input) => {
-            const rows = service.list({ parentTaskId: input.parentTaskId });
-            const events = await deps.store.listDelegationEvents({ parentTaskId: input.parentTaskId });
-            return buildDelegationPending({ parentTaskId: input.parentTaskId, rows, events });
+            const rows = service.list({ parentWorkId: input.parentWorkId });
+            const events = await deps.store.listDelegationEvents({ parentWorkId: input.parentWorkId });
+            return buildDelegationPending({ parentWorkId: input.parentWorkId, rows, events });
         },
 
         waitInbox: (input) =>
             inbox.wait({
-                parentTaskId: input.parentTaskId,
+                parentWorkId: input.parentWorkId,
                 ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
                 ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
                 ...(input.signal === undefined ? {} : { signal: input.signal }),
@@ -746,27 +746,27 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
             await service.hydrate();
             const open = snapshot
                 .rows()
-                .filter((row) => row.leaseStatus === 'active' && row.childTaskId !== null)
+                .filter((row) => row.leaseStatus === 'active' && row.childWorkId !== null)
                 .slice()
                 .sort((a, b) => a.createdAt - b.createdAt);
             for (const row of open) {
-                const childId = row.childTaskId as string;
-                if (deps.subagent.get(row.parentTaskId) === undefined) {
-                    deps.subagent.registerRoot({ id: row.parentTaskId, name: row.parentTaskId });
+                const childId = row.childWorkId as string;
+                if (deps.subagent.get(row.parentWorkId) === undefined) {
+                    deps.subagent.registerRoot({ id: row.parentWorkId, name: row.parentWorkId });
                 }
                 if (deps.subagent.get(childId) === undefined) {
-                    const parent = deps.subagent.get(row.parentTaskId);
+                    const parent = deps.subagent.get(row.parentWorkId);
                     deps.subagent.adopt({
                         id: childId,
-                        parentId: row.parentTaskId,
-                        rootId: parent?.rootId ?? row.parentTaskId,
+                        parentId: row.parentWorkId,
+                        rootId: parent?.rootId ?? row.parentWorkId,
                         name: childId,
                         label: row.id,
                         state: 'running',
                         meta: {
                             delegationId: row.id,
                             requestId: row.requestId,
-                            parentTaskId: row.parentTaskId,
+                            parentWorkId: row.parentWorkId,
                             attempt: row.attempt,
                         },
                         createdAt: row.createdAt,

@@ -39,7 +39,7 @@ export interface DelegationPendingItem {
 }
 
 export interface DelegationPendingView {
-    parentTaskId: string;
+    parentWorkId: string;
     items: DelegationPendingItem[];
     /** 所有待处理回执（子侧回执，按 seq 正序） */
     events: DelegationEventRow[];
@@ -133,18 +133,18 @@ export function pendingItemOf(
 
 /** 父任务的全部委派待办视图（纯函数） */
 export function buildDelegationPending(input: {
-    parentTaskId: string;
+    parentWorkId: string;
     rows: readonly DelegationRow[];
     events: readonly DelegationEventRow[];
 }): DelegationPendingView {
     const rows = input.rows
-        .filter((row) => row.parentTaskId === input.parentTaskId)
+        .filter((row) => row.parentWorkId === input.parentWorkId)
         .slice()
         .sort((a, b) => a.createdAt - b.createdAt);
     const items = rows.map((row) => pendingItemOf(row, input.events));
     const cursor = input.events.reduce((max, event) => Math.max(max, event.seq), 0);
     return {
-        parentTaskId: input.parentTaskId,
+        parentWorkId: input.parentWorkId,
         items,
         events: input.events
             .filter((event) => RECEIPT_KINDS.has(event.kind))

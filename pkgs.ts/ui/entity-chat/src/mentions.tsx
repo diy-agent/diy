@@ -16,10 +16,10 @@ import {
     entityMentionCandidatesOf,
     globalBotMentionCandidatesOf,
     refMentionCandidatesOf,
-} from './taskMentions';
+} from './workMentions';
 import { useLedgerChange } from './useLedgerChange';
 
-export { entityMentionCandidatesOf, mentionLabelOf, projectMentionCandidatesOf, taskMentionCandidatesOf } from './taskMentions';
+export { entityMentionCandidatesOf, mentionLabelOf, projectMentionCandidatesOf, workMentionCandidatesOf } from './workMentions';
 
 export type MentionBot = MentionCandidate;
 
@@ -46,7 +46,7 @@ export function useRoomBotMentionCandidates(chatId: string): MentionCandidate[] 
 }
 
 /** 全量任务候选（输入 `@` 时按查询过滤由 chat-core 的 filterMentionCandidates 做） */
-export function useTaskMentionCandidates(): MentionCandidate[] {
+export function useWorkMentionCandidates(): MentionCandidate[] {
     const chats = useChats();
     const profiles = useBotProfiles();
     return useMemo(

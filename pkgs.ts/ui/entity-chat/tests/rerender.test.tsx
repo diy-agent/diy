@@ -107,7 +107,7 @@ const HOST = {
     open: true,
     onToggle: () => undefined,
     onCreateProject: () => undefined,
-    onCreateTask: () => undefined,
+    onCreateWork: () => undefined,
     onRequestDelete: () => undefined,
     onOpenSettings: () => undefined,
 };
@@ -170,9 +170,9 @@ beforeEach(async () => {
                 })),
         },
         // Work 列表单独一条 RPC（每次也回新对象，同 chat.list）
-        tasks: {
+        works: {
             list: async () => ({
-                tasks: works.map((work) => ({
+                works: works.map((work) => ({
                     ...work,
                     ...work.data,
                 })),

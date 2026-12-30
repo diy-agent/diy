@@ -45,7 +45,7 @@ export interface ExecutionRetentionResult {
     readonly toolPurgedChatIds: readonly string[];
 }
 
-interface TaskRow {
+interface WorkRow {
     id: string;
     status: string;
     closed_at: number | null;
@@ -114,8 +114,8 @@ export function pruneExecutionContent(
     const { now, archiveIdleMs, toolKeepMs } = options;
 
     const taskRows = db
-        .prepare('SELECT id, status, closed_at, updated_at, created_at FROM work_tasks')
-        .all() as unknown as TaskRow[];
+        .prepare('SELECT id, status, closed_at, updated_at, created_at FROM work_works')
+        .all() as unknown as WorkRow[];
     const projectRows = db
         .prepare('SELECT id, created_at FROM work_projects')
         .all() as unknown as ProjectRow[];
@@ -132,12 +132,12 @@ export function pruneExecutionContent(
         .prepare('SELECT DISTINCT domain_id AS chat_id FROM agent_bots WHERE domain_id IS NOT NULL')
         .all() as unknown as ActivityRow[];
 
-    const tasks = new Map(taskRows.map((row) => [row.id, row]));
+    const works = new Map(taskRows.map((row) => [row.id, row]));
     const projects = new Map(projectRows.map((row) => [row.id, row]));
     const lastEntry = new Map(entryRows.map((row) => [row.chat_id, num(row.at)]));
     const lastMessage = new Map(messageRows.map((row) => [row.chat_id, num(row.at)]));
     const chatIds = new Set<string>([
-        ...tasks.keys(),
+        ...works.keys(),
         ...projects.keys(),
         ...lastEntry.keys(),
         ...lastMessage.keys(),
@@ -155,12 +155,12 @@ export function pruneExecutionContent(
     const deleteTools = db.prepare("DELETE FROM chat_entries WHERE chat_id = ? AND type = 'tool'");
 
     for (const chatId of chatIds) {
-        const task = tasks.get(chatId);
+        const work = works.get(chatId);
         const project = projects.get(chatId);
-        const closed = task?.status === 'closed';
-        const closedAt = closed ? num(task.closed_at ?? task.updated_at ?? task.created_at) : 0;
-        const fallbackAt = task
-            ? num(task.updated_at ?? task.created_at)
+        const closed = work?.status === 'closed';
+        const closedAt = closed ? num(work.closed_at ?? work.updated_at ?? work.created_at) : 0;
+        const fallbackAt = work
+            ? num(work.updated_at ?? work.created_at)
             : project !== undefined
               ? num(project.created_at)
               : 0;
@@ -263,8 +263,8 @@ export async function pruneExecutionContentChunked(
     const yieldToLoop = options.yieldToLoop ?? yieldToEventLoop;
 
     const taskRows = db
-        .prepare('SELECT id, status, closed_at, updated_at, created_at FROM work_tasks')
-        .all() as unknown as TaskRow[];
+        .prepare('SELECT id, status, closed_at, updated_at, created_at FROM work_works')
+        .all() as unknown as WorkRow[];
     const projectRows = db
         .prepare('SELECT id, created_at FROM work_projects')
         .all() as unknown as ProjectRow[];
@@ -281,13 +281,13 @@ export async function pruneExecutionContentChunked(
         .prepare('SELECT DISTINCT domain_id AS chat_id FROM agent_bots WHERE domain_id IS NOT NULL')
         .all() as unknown as ActivityRow[];
 
-    const tasks = new Map(taskRows.map((row) => [row.id, row]));
+    const works = new Map(taskRows.map((row) => [row.id, row]));
     const projects = new Map(projectRows.map((row) => [row.id, row]));
     const lastEntry = new Map(entryRows.map((row) => [row.chat_id, num(row.at)]));
     const lastMessage = new Map(messageRows.map((row) => [row.chat_id, num(row.at)]));
     const chatIds = [
         ...new Set<string>([
-            ...tasks.keys(),
+            ...works.keys(),
             ...projects.keys(),
             ...lastEntry.keys(),
             ...lastMessage.keys(),
@@ -313,12 +313,12 @@ export async function pruneExecutionContentChunked(
             cancelled = true;
             break;
         }
-        const task = tasks.get(chatId);
+        const work = works.get(chatId);
         const project = projects.get(chatId);
-        const closed = task?.status === 'closed';
-        const closedAt = closed ? num(task.closed_at ?? task.updated_at ?? task.created_at) : 0;
-        const fallbackAt = task
-            ? num(task.updated_at ?? task.created_at)
+        const closed = work?.status === 'closed';
+        const closedAt = closed ? num(work.closed_at ?? work.updated_at ?? work.created_at) : 0;
+        const fallbackAt = work
+            ? num(work.updated_at ?? work.created_at)
             : project !== undefined
               ? num(project.created_at)
               : 0;

@@ -105,7 +105,7 @@ describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦
         const dir = tmp();
         const store = openTestStore();
         store.saveProject({ id: TEST_PROJECT_ID, name: '项目', dir, createdAt: 1 });
-        store.saveTask({
+        store.saveWork({
             id: 'w-open',
             title: '进行中的 Work',
             projectId: TEST_PROJECT_ID,
@@ -114,7 +114,7 @@ describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦
             closedAt: null,
             pinnedAt: null,
         });
-        store.saveTask({
+        store.saveWork({
             id: 'w-closed',
             title: '已归档的 Work',
             projectId: TEST_PROJECT_ID,
@@ -123,8 +123,8 @@ describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦
             closedAt: 100,
             pinnedAt: null,
         });
-        store.saveWorkItem({ taskId: 'w-open', workitem: '做这一步', status: 'open' });
-        store.saveWorkItem({ taskId: 'w-closed', workitem: '归档里的东西', status: 'open' });
+        store.saveWorkItem({ workId: 'w-open', workitem: '做这一步', status: 'open' });
+        store.saveWorkItem({ workId: 'w-closed', workitem: '归档里的东西', status: 'open' });
         const spec: Chat = {
             id: TEST_PROJECT_ID,
             type: 'project',
@@ -159,7 +159,7 @@ describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦
             ['w-b', 'open'],
             ['w-c', 'closed'],
         ] as const) {
-            store.saveTask({
+            store.saveWork({
                 id,
                 title: `Work ${id}`,
                 projectId: TEST_PROJECT_ID,

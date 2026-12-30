@@ -158,7 +158,7 @@ export const versionKey = (version: number | null): string => (version === null 
 export function receiptTextOf(row: DelegationRow, event: DelegationEventRow): string {
     const label = RECEIPT_LABEL[event.kind] ?? event.kind;
     return (
-        `【委派回执】子任务 ${row.childTaskId ?? '(未建)'}（委派 ${row.id}，第 ${String(row.attempt)} 次尝试` +
+        `【委派回执】子任务 ${row.childWorkId ?? '(未建)'}（委派 ${row.id}，第 ${String(row.attempt)} 次尝试` +
         `${versionTag(event.artifactVersion)}）${label}。` +
         '请父复核（不会自动改父WorkItem状态；答复走 delegation.approve / reject / authorizeMerge / reclaim）。'
     );

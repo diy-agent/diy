@@ -19,7 +19,7 @@ import {
 import type { NavContext, NavSource } from '../nav';
 import { actions, useBrokenOf, useIsCurrentChat, useLastActivityOf, useChats, useRunningOf } from '../store';
 import { projectNamesOf } from './projects';
-import { onLocateTask } from '../workItemLocate';
+import { onLocateWork } from '../workItemLocate';
 import { Button } from '@diy-agent/ui-shadcn';
 
 /** 历史任务区展开状态：默认展开（用户要的是“方便回头看”，默认收起等于又藏起来了） */
@@ -43,7 +43,7 @@ function loadHistoryOpen(): boolean {
  * 行尾有一颗**显式**的「打开」按钮（用户 2026-11-24）：以前只有「点状态图标」这一条隐含路径，
  * 同一颗图标既表示状态又当开关，没人能看见“能点”。状态图标现在只画形状。
  *
- * 行尾是**关闭时刻**，不是最后活动：这张表按 `closedAt` 倒序（`closedTasksOf`），
+ * 行尾是**关闭时刻**，不是最后活动：这张表按 `closedAt` 倒序（`closedWorksOf`），
  * 显示别的字段会让列表的时间不单调（3h、2d、5h…），看着像没排序。最后活动放悬停 ——
  * 「关了之后又说过话」是个值得知道的例外，但它不该占这一列。
  */
@@ -71,8 +71,8 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
      * 「导航树导航到任务，和WorkItem一样框选即可，不需要改变当前页面」）。
      */
     React.useEffect(() => {
-        return onLocateTask((target) => {
-            const row = document.querySelector<HTMLElement>(`[data-task-number="${CSS.escape(target)}"]`);
+        return onLocateWork((target) => {
+            const row = document.querySelector<HTMLElement>(`[data-work-number="${CSS.escape(target)}"]`);
             if (row === null) return;
             row.scrollIntoView({ block: 'center', behavior: 'smooth' });
             row.classList.add('ring-2', 'ring-amber-400');
@@ -81,7 +81,7 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
     }, []);
     return (
         <div
-            data-task-number={number === undefined ? undefined : String(number)}
+            data-work-number={number === undefined ? undefined : String(number)}
             className={`group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm ${
                 active
                     ? 'bg-primary/20 font-medium text-sidebar-accent-foreground ring-1 ring-primary/40'
@@ -162,8 +162,8 @@ function HistoryBlock({ context }: { context: NavContext }) {
     }, []);
 
     // 批 15 / u55：Work 不进侧栏（含历史区）—— 历史区先只留房间；Work 的历史从 bot 页 Works 里看。
-    const closedTasks: Chat[] = [];
-    if (closedTasks.length === 0) return null;
+    const closedWorks: Chat[] = [];
+    if (closedWorks.length === 0) return null;
     const { open } = context;
     const projectNames = projectNamesOf(chats);
     const historyRows: Array<{ chat: Chat; depth: number }> = [];
@@ -181,7 +181,7 @@ function HistoryBlock({ context }: { context: NavContext }) {
                     variant="ghost"
                     size="xs"
                     onClick={toggleHistory}
-                    title={historyOpen ? '收起历史任务' : `展开历史任务（${closedTasks.length}）`}
+                    title={historyOpen ? '收起历史任务' : `展开历史任务（${closedWorks.length}）`}
                     aria-expanded={historyOpen}
                     // 分组折叠标题**不是选中项**：它默认就是展开的（方便回头看的默认值），
                     // 而 ghost Button 自带 `aria-expanded:bg-muted aria-expanded:text-foreground`，
@@ -197,7 +197,7 @@ function HistoryBlock({ context }: { context: NavContext }) {
                     <Archive className="size-3.5 shrink-0" />
                     历史任务
                     <span className="ml-auto rounded-full border px-1.5 text-xs tabular-nums">
-                        {closedTasks.length}
+                        {closedWorks.length}
                     </span>
                 </Button>
             ) : (
@@ -205,8 +205,8 @@ function HistoryBlock({ context }: { context: NavContext }) {
                     variant="ghost"
                     size="sm"
                     onClick={context.host.onExpandSidebar}
-                    title={`历史任务（${closedTasks.length}）—— 点开展开侧栏`}
-                    aria-label={`历史任务（${closedTasks.length}）`}
+                    title={`历史任务（${closedWorks.length}）—— 点开展开侧栏`}
+                    aria-label={`历史任务（${closedWorks.length}）`}
                     className="w-full justify-center py-2 text-muted-foreground"
                 >
                     <Archive className="size-4" />
@@ -214,18 +214,18 @@ function HistoryBlock({ context }: { context: NavContext }) {
             )}
             {open && historyOpen && (
                 <div className="mt-0.5 max-h-72 overflow-y-auto">
-                    {historyRows.map(({ chat: task, depth }) => {
-                        const projectId = task.projectId;
+                    {historyRows.map(({ chat: work, depth }) => {
+                        const projectId = work.projectId;
                         const row = (
                             <HistoryRow
-                                key={task.id}
-                                chat={task}
+                                key={work.id}
+                                chat={work}
                                 projectName={typeof projectId === 'string' ? projectNames.get(projectId) : undefined}
                             />
                         );
                         if (depth === 0) return row;
                         return (
-                            <div key={task.id} className={depth === 1 ? 'ml-4' : 'ml-8'}>
+                            <div key={work.id} className={depth === 1 ? 'ml-4' : 'ml-8'}>
                                 {row}
                             </div>
                         );

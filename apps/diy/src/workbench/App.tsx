@@ -165,7 +165,7 @@ function NavRail({ nav }: { nav: NavState }) {
             navMode={nav.mode}
             onCycleNavMode={nav.cycleMode}
             onCreateProject={dialogs.openProject}
-            onCreateTask={dialogs.openTask}
+            onCreateWork={dialogs.openWork}
             onRequestDelete={dialogs.requestDelete}
             // `onOpenSettings` **不传**：设置入口只在标题栏右端一处（原来侧栏底部还有
             // 一颗，两边做同一件事，留在左下角只会让人犹豫点哪个）
