@@ -160,6 +160,7 @@ import {
     flowGateError,
     flowInSpec,
     flowView,
+    isStepBlockingWork,
     legacyTypeToFlowMap,
     specOfProject,
     requestIdOf,
@@ -1752,12 +1753,80 @@ async function notifyWorkStepEscalate(step: WorkStepRecord): Promise<void> {
                     ],
                 },
             ],
-            note: `Work ${step.workId} / step ${step.id}（requestId=${requestIdOf(step)}）`,
+            note: `${workStepAskTag(step)} Work ${step.workId} / step ${step.id}（requestId=${requestIdOf(step)}）`,
         },
         owner,
     );
     if (ask === undefined) {
         log.warn('work-steps escalate 提问创建失败', { workId: step.workId, stepId: step.id });
+    }
+}
+
+/** escalate ask 的机器可读标记（note 里）：回答时据此回写对应 step（跨重启也不丢） */
+const WORK_STEP_ASK_TAG = /\[work-step:([^\s\]]+):([^\s\]:@]+)@r(\d+)\]/;
+
+export function workStepAskTag(step: Pick<WorkStepRecord, 'workId' | 'id' | 'rev'>): string {
+    return `[work-step:${step.workId}:${step.id}@r${String(step.rev)}]`;
+}
+
+function workStepOfAskNote(note: string | undefined): { workId: string; stepId: string; rev: number } | undefined {
+    if (note === undefined) return undefined;
+    const match = WORK_STEP_ASK_TAG.exec(note);
+    if (match === null) return undefined;
+    return { workId: match[1]!, stepId: match[2]!, rev: Number(match[3]) };
+}
+
+/**
+ * escalate ask 的回答 → 自动回写 step（不用等 owner bot 自己调 works.steps.*）：
+ *   retry    → 重置重试计数并立即重排催办（attempts=0，下一轮扫描重新 nudge）
+ *   skip     → 标 done（视为放行）
+ *   cancel   → 软取消该步骤
+ *   takeover → 不改状态（人接手，停止自动催办）+ 记一条 journal 留痕
+ * 只认当前 rev / 仍在等（waiting/open）的 step；过期 / 已终态的一律不动（只回执给 owner 的消息仍在）。
+ */
+export async function applyWorkStepAskAnswer(request: AskRequest, answer: AskAnswer): Promise<void> {
+    const ref = workStepOfAskNote(request.note);
+    if (ref === undefined) return;
+    const entry = answer.answers[0];
+    const value = entry?.values?.[0] ?? entry?.text?.trim() ?? '';
+    if (value === '') return;
+    try {
+        const step = await store.workStepOf(ref.workId, ref.stepId);
+        if (step === undefined) return;
+        if (step.rev !== ref.rev) return; // 定义已改版：这张卡对应的是旧定义，不回写
+        if (step.status !== 'waiting' && step.status !== 'open') return; // 已 done / cancelled
+        if (value === 'retry') {
+            await store.notifyWorkStep({
+                workId: ref.workId,
+                id: ref.stepId,
+                reason: 'nudge',
+                actor: HUMAN.id,
+                nextAt: Date.now(),
+                resetAttempts: true,
+                note: 'escalate ask 回答：再试一次',
+            });
+        } else if (value === 'skip') {
+            await store.completeWorkStep({
+                workId: ref.workId,
+                id: ref.stepId,
+                actor: HUMAN.id,
+                evidence: 'escalate ask 回答：跳过这一步',
+            });
+        } else if (value === 'cancel') {
+            await store.cancelWorkStep({
+                workId: ref.workId,
+                id: ref.stepId,
+                actor: HUMAN.id,
+                reason: 'escalate ask 回答：取消该步骤',
+            });
+        } else if (value === 'takeover') {
+            await store.appendJournal(ref.workId, {
+                kind: 'decision',
+                text: `人工接管步骤「${step.title}」(${step.id})（escalate ask 回答）：不再自动催办`,
+            });
+        }
+    } catch (error) {
+        log.warn('work-steps ask 回答回写失败', { workId: ref.workId, stepId: ref.stepId, value }, error);
     }
 }
 
@@ -1816,6 +1885,8 @@ function mountFlowLoopSupervisor(): void {
         closeWork: async (workId) => {
             const work = await store.workOf(workId);
             if (work === undefined || work.status === 'closed' || work.closedAt !== null) return false;
+            // 归档 blocker（Work #283）：还有没 done/cancelled 的 step 不归档
+            if ((await store.listWorkSteps(workId)).some((step) => isStepBlockingWork(step))) return false;
             const { updatedAt: _omit, ...rest } = work;
             await store.saveWork({ ...rest, status: 'closed', closedAt: Date.now() });
             // 归档时落一条 journal + 房间公告（flow-loop 自动挡验收通过）
@@ -4327,6 +4398,16 @@ export async function createDiyApp(opts: {
                     cause: { code: 'work/active-worker' },
                 });
             }
+            // 归档 blocker（Work #283 试验）：没 done/cancelled 的 step 挡验收（flow-loop 自动挡 / 人工验收同一道门）
+            const blockingSteps = (await store.listWorkSteps(workId)).filter((step) => isStepBlockingWork(step));
+            if (blockingSteps.length > 0) {
+                throw new Error(
+                    `还有 ${String(blockingSteps.length)} 条步骤未完成（${blockingSteps
+                        .map((step) => `${step.id}(${step.status})`)
+                        .join('、')}）：不能验收 Work`,
+                    { cause: { code: 'work/steps-open' } },
+                );
+            }
             const closedIds = await store.acceptDoneWorkItems(workId);
             const autoTag = actor.kind === 'system' ? '自动挡' : '';
             const text = `${autoTag}验收通过 Work「${work.title}」并归档（收口 ${String(closedIds.length)} 条 WorkItem）`;
@@ -4350,6 +4431,7 @@ export async function createDiyApp(opts: {
             'work/open-items',
             'work/flow-incomplete',
             'work/active-worker',
+            'work/steps-open',
             'agent/approval-human-required',
         ]);
         /** 过渡期互斥：旧 flow-loop 自动挡仍按旧配置开着时让它处理，避免两套同时动作 / 跳环 */
@@ -5762,8 +5844,14 @@ export async function createDiyApp(opts: {
                 },
                 answer: async ({ input }) => {
                     const actor = await requireBot(input.id);
+                    const pending = actor.pendingAskRequests().find((request) => request.askId === input.askId);
                     const outcome = actor.answerAsk(input.askId, input.answer as AskAnswer);
-                    if (outcome.ok) return { ok: true };
+                    if (outcome.ok) {
+                        if (pending !== undefined) {
+                            await applyWorkStepAskAnswer(pending, input.answer as AskAnswer);
+                        }
+                        return { ok: true };
+                    }
                     throw new Error(outcome.code === 'bad-answer' ? outcome.reason : 'no such pending ask');
                 },
                 cancel: async ({ input }) => {

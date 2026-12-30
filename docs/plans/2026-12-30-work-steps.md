@@ -60,10 +60,14 @@ wait: { to: string, expect?: string, retry?: { attempts, max, nextAt? } }
 - **扫描器 + 真通知**：`stepSupervisor.ts`（纯编排：scanWorkSteps → notifyWorkStep → notifier.nudge/escalate；失败进 errors 不阻断）+ app.ts `mountWorkStepsLoop`（60s 定时；nudge → 向目标 bot 房/Work 房发系统消息；escalate → `requestAsk` 建 ask 卡，选项重试/跳过/接管/取消）；
 - `./sha.sh check fast` EXIT 0；测试 18 条全过。
 
-未做（下一步）：
-- ask 卡回答后如何回写/驱动 step（目前答题只是用户消息给 owner bot，由它自己调 works.steps.*）；
-- UI 展示（Work 详情里的步骤列表）；
-- 与 auto 挡归档 blocker 的接线（非 done/cancelled step 挡 Work 归档）。
+后续三项（Work #287，已补）：
+- **escalate ask 回答自动回写**：escalate 的 ask note 带 `[work-step:<workId>:<stepId>@r<rev>]` 标记；`asks.answer`
+  成功后 `applyWorkStepAskAnswer` 直接驱动 step —— retry（`resetAttempts`：attempts 清零 + nextAt 重排）、
+  skip（→ done）、cancel（→ cancelled）、takeover（不改状态 + journal 留痕）；旧 rev / 已终态不回写；
+- **归档 blocker**：`acceptWorkCore` / flow-loop `closeWork` 拒掉还有 open/waiting step 的 Work
+  （`work/steps-open`，auto 挡同判据、安静跳过）；
+- **UI**：左栏 Work 卡片展开区 `WorkStepsSection`（`works.steps.list`，只读；显示 status / type / rev / 等谁 / 通知次数；
+  未完成条数提示「挡归档」）。
 
 ## 4. @bot 评审与修正（2026-12-30）
 

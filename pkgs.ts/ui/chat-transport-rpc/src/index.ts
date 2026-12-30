@@ -69,6 +69,22 @@ export type WorkEventRow = {
     readonly data: Record<string, unknown> | null;
 };
 
+/** 一条动态步骤（`work_steps` 的一行；`works.steps.list` 返回，按创建序） */
+export type WorkStepRow = {
+    readonly workId: string;
+    /** Work 内唯一可读 slug（如 review / debate-r2） */
+    readonly id: string;
+    readonly title: string;
+    readonly type: 'do' | 'wait';
+    readonly status: 'open' | 'waiting' | 'done' | 'cancelled';
+    readonly after: string[];
+    readonly dueAt: number | null;
+    readonly rev: number;
+    readonly data: Record<string, unknown>;
+    readonly createdAt: number;
+    readonly updatedAt: number;
+};
+
 /**
  * Work（`work_works` 的一行；`works.list` 返回）：与 Chat 同形（type='task'）+ Work 级字段。
  * 批 11 / u43：Work 不再有自己的聊天房，UI 的 Work 行 / Work 页都读这份投影。
@@ -610,6 +626,11 @@ export class RpcChatClient implements ChatClient {
          * 历史 / 回执的唯一读口；当前态（执行者 / 评审态 / flow 游标）在 Work 行上。
          */
         events: (id: string): Promise<{ events: WorkEventRow[] }> => this.call('works.events', { id }),
+        /** 动态步骤（work_steps；Work #283 试验）：只读列表，左栏 Work 卡片展示用 */
+        steps: {
+            list: (workId: string): Promise<{ steps: WorkStepRow[] }> =>
+                this.call('works.steps.list', { workId }),
+        },
     };
 
     /** 项目的增删改（同上） */

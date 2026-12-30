@@ -545,3 +545,31 @@ describe('work_steps supervisor（扫描器）', () => {
         expect(second.applied).toEqual([{ workId: 'w1', stepId: 'review', action: 'escalate' }]);
     });
 });
+
+describe('work_steps：重试重置（escalate ask 的「再试一次」）', () => {
+    it('resetAttempts：attempts 归零 + nextAt 重排，scan 重新走 nudge 而不是立刻 escalate', () => {
+        const store = setup();
+        store.addWorkStep({
+            workId: 'w1',
+            id: 'review',
+            title: '等审',
+            type: 'wait',
+            data: { to: 'dev', retry: { attempts: 0, max: 1 } },
+        });
+        store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'sent', nextAt: 10 });
+        store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'nudge', nextAt: 20 });
+        expect(store.scanWorkSteps(20).map((hit) => hit.action)).toEqual(['escalate']);
+        store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'escalate' });
+        expect(store.scanWorkSteps(1_000_000)).toEqual([]);
+
+        const reset = store.notifyWorkStep({
+            workId: 'w1',
+            id: 'review',
+            reason: 'nudge',
+            nextAt: 30,
+            resetAttempts: true,
+        });
+        expect((reset.data as { retry?: unknown }).retry).toEqual({ attempts: 0, max: 1, nextAt: 30 });
+        expect(store.scanWorkSteps(30)).toMatchObject([{ step: { id: 'review' }, action: 'nudge' }]);
+    });
+});
