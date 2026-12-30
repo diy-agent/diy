@@ -47,51 +47,45 @@ export interface BotSourceRow {
     readonly reasoningEffort?: string;
 }
 
-/** 租约里名字要用的两列（worker bot → 它领的 Work） */
-export interface WorkerLeaseLite {
-    readonly workerBotId: string;
-    readonly workId: string;
-}
-
-/** Work 名册里名字要用的两列 */
+/** Work 名册里名字要用的列（worker bot → 它的 Work 编号；2026-12-30 模型收敛后执行者落 Work 行） */
 export interface WorkNumberLite {
     readonly id: string;
     readonly number: number;
+    readonly workerBotId?: string | null;
 }
 
 /**
- * 只需要「列房间 / 列 bot / 租约与 Work 名册」（同步 Store 与异步 AsyncStore 都吃；u11）。
- * 后两个可选：老测试 / 最小桩可以不给 —— 那时 worker bot 的名字退回出厂简称 `worker`。
+ * 只需要「列房间 / 列 bot / Work 名册」（同步 Store 与异步 AsyncStore 都吃；u11）。
+ * Work 名册可选：老测试 / 最小桩可以不给 —— 那时 worker bot 的名字退回出厂简称 `worker`。
  */
 export interface BotIdentityStore {
     listChats(): Chat[] | Promise<Chat[]>;
     listBots(): readonly BotSourceRow[] | Promise<readonly BotSourceRow[]>;
-    listWorkerLeases?(): readonly WorkerLeaseLite[] | Promise<readonly WorkerLeaseLite[]>;
     listWorks?(): readonly WorkNumberLite[] | Promise<readonly WorkNumberLite[]>;
 }
 
 export async function botIdentitiesOf(store: BotIdentityStore): Promise<Bot[]> {
-    const [chatRows, botRows, leaseRows, taskRows] = await Promise.all([
+    const [chatRows, botRows, taskRows] = await Promise.all([
         store.listChats(),
         store.listBots(),
-        store.listWorkerLeases?.() ?? Promise.resolve([]),
         store.listWorks?.() ?? Promise.resolve([]),
     ]);
     const chats = new Map(chatRows.map((chat) => [chat.id, chat] as const));
     // worker bot 的名字 = `#<Work 编号>`（用户 2026-12-29：子 bot 全叫 `bot` 分不清谁是谁，把 number 加上）。
     // 名字现算不存：Work 改名 / 换号都该立刻可见。
-    const taskNumbers = new Map(taskRows.map((task) => [task.id, task.number] as const));
+    // 2026-12-30 Work 模型收敛（#1393）：work_worker_leases 表已删，执行者并回 Work 行的 `worker_bot_id`。
     const workNumberOfBot = new Map<string, number>();
-    for (const lease of leaseRows) {
-        const number = taskNumbers.get(lease.workId);
-        if (number !== undefined) workNumberOfBot.set(lease.workerBotId, number);
+    for (const work of taskRows) {
+        if (work.workerBotId !== undefined && work.workerBotId !== null) {
+            workNumberOfBot.set(work.workerBotId, work.number);
+        }
     }
     return botRows.map((row) => {
         const fallback = defaultBotTraitsOf(row.domainType);
         // 阶段 bot 的 domainId 是 `${runId}:${stageId}`，不是一个房间 ⇒ 取不到名字，退成 `bot`；
         // 内置 / 插件房间（如「页面助手」）没有域表、 Chat.data 为空 ⇒ 退到该类型的出厂简称；
         // 全局助手（domainId 空）没有房间可依附，用该类型的出厂简称（「助手」）而不是 `bot`；
-        // worker bot 依附的 worker 会话不进 listChats ⇒ 名字取它领的 Work 编号（`#247`），没有租约退回 `worker`。
+        // worker bot 依附的 worker 会话不进 listChats ⇒ 名字取它领的 Work 编号（`#247`），没有对应 Work 退回 `worker`。
         const chat = row.domainId === undefined ? undefined : chats.get(row.domainId);
         const fromChat = chatLabel(chat);
         const workerNumber = row.domainType === 'worker' ? workNumberOfBot.get(row.id) : undefined;
