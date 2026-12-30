@@ -20,6 +20,7 @@ import * as React from 'react';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 import {
     BotAvatar,
+    actions,
     addressOf,
     chatTitle,
     diy,
@@ -29,6 +30,7 @@ import {
     openLinkedChat,
     useBots,
     useConversationOf,
+    useLedgerChange,
     usePendingAskOf,
     usePendingAskTitlesOf,
     useSelectedChat,
@@ -164,6 +166,18 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const bots = useBots();
     const mine = works.filter((work) => work.projectId === chat.id);
     const { map: summaries, reload: reloadSummaries } = useWorkSummaries(mine);
+    /**
+     * 账本 / Work 变化就重拉：`works` 投影（state.works，决定卡片在不在进行中 / 待验收）
+     * 不是流自己维护的 —— 以前只 reloadSummaries（boards + leases），验收 / 归档后 Work
+     * 行还是旧状态，要等 30s 轮询或刷新页面才变。
+     *
+     * 服务端在 works.accept / reject / update / create / remove、自动验收与 flow-loop 归档时
+     * 都向项目房广播 `ledger.changed`（另外本端动作完也立刻拉一次，不等广播往返）。
+     */
+    useLedgerChange(chat.id, () => {
+        reloadSummaries();
+        void actions.refresh();
+    });
     const pendingAsk = usePendingAskOf(chat.id);
     const askTitles = usePendingAskTitlesOf(chat.id);
     const askRows = usePendingAskRows(chat.id);
@@ -201,6 +215,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         try {
             await action();
             reloadSummaries();
+            // 本端写完立刻重拉 works 投影（已经验收 / 归档的 Work 不再等 30s 轮询或刷新页面）
+            void actions.refresh();
             setBusyKey(null);
         } catch (cause: unknown) {
             setRowErrors((prev) => ({ ...prev, [key]: cause instanceof Error ? cause.message : String(cause) }));

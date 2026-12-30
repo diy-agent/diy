@@ -8,7 +8,7 @@
 // 账本变更走房间事件订阅 `ledger.changed`（不再轮询）；写完立刻重拉一次。
 import * as React from 'react';
 
-import { diy } from './store';
+import { actions, diy } from './store';
 import type { WorkItemBoardView } from '@diy-agent/chat-transport-rpc';
 import { useLedgerChange } from './useLedgerChange';
 
@@ -85,9 +85,22 @@ export function useWorkItemBoard(chatId: string): {
         board,
         error,
         reload: load,
-        acceptWork: React.useCallback(() => run(() => diy.works.accept(chatId)), [chatId, run]),
+        // Work 级验收 / 打回会改 Work 行（关闭 / 归档）—— 除了重拉本账本，还要重拉 works 投影，
+        // 否则侧栏 / 导航的 Work 状态要等 30s 轮询或刷新页面才变。
+        acceptWork: React.useCallback(
+            () =>
+                run(() => diy.works.accept(chatId)).then((ok) => {
+                    if (ok) void actions.refresh();
+                    return ok;
+                }),
+            [chatId, run],
+        ),
         rejectWork: React.useCallback(
-            (reason?: string) => run(() => diy.works.reject(chatId, reason)),
+            (reason?: string) =>
+                run(() => diy.works.reject(chatId, reason)).then((ok) => {
+                    if (ok) void actions.refresh();
+                    return ok;
+                }),
             [chatId, run],
         ),
         setClosed,

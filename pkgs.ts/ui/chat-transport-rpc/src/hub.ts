@@ -54,6 +54,22 @@ function isKeepaliveFrame(value: unknown): boolean {
     return (value as { kind?: unknown }).kind === 'keepalive';
 }
 
+/**
+ * `ready` 帧里的保活声明：`keepaliveMs > 0` = 服务端承诺按这个间隔发 keepalive；
+ * 缺省 / 非法 / <=0 = 没声明（老服务端 / 保活被关）→ 客户端不应对这个话题启静默看门狗。
+ *
+ * 为什么必须握手（2026-12-30 部署偏斜）：build prod 先换静态资产、服务进程还没重启时，
+ * 新客户端（带 30s 静默看门狗）向老服务端（不发 keepalive）收流 —— 每条流 30s 就被判死
+ * 重开，所有房间的流每 ~35s 同时断一次（事件丢、RPC 风暴）。
+ */
+function readyPolicyOf(value: unknown): { keepaliveMs: number | null } | undefined {
+    if (value === null || typeof value !== 'object') return undefined;
+    const frame = value as { kind?: unknown; keepaliveMs?: unknown };
+    if (frame.kind !== 'ready') return undefined;
+    const ms = frame.keepaliveMs;
+    return { keepaliveMs: typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? ms : null };
+}
+
 const topicOfChat = (chatId: string): string => `chat:${chatId}`;
 const chatOfTopic = (topic: string): string => topic.slice('chat:'.length);
 
@@ -116,6 +132,11 @@ export class StreamHub {
     private readonly controllers = new Map<string, AbortController>();
     /** 话题 → 最近一次收到帧（含 keepalive）的时刻：静默卡死巡检用 */
     private readonly lastFrameAt = new Map<string, number>();
+    /**
+     * 话题 → 服务端在 `ready` 帧里声明的保活间隔（ms；null = 没声明 → 不启用看门狗）。
+     * 没进表 = 还没收到 ready（建流 ack 还在路上），此时沿用缺省阈值兜底。
+     */
+    private readonly readyKeepalive = new Map<string, number | null>();
     /** 正在后台退避重开的话题（同一话题只会有一个重开循环） */
     private readonly reopening = new Set<string>();
     private watchdog: ReturnType<typeof setInterval> | undefined;
@@ -280,6 +301,7 @@ export class StreamHub {
         this.starting.clear();
         this.reopening.clear();
         this.lastFrameAt.clear();
+        this.readyKeepalive.clear();
         this.transport?.close();
         this.transport = undefined;
         this.binding = undefined;
@@ -317,6 +339,7 @@ export class StreamHub {
                 // 上次连接的流已经死了：清掉登记，重开还活着的那些话题
                 this.controllers.clear();
                 this.lastFrameAt.clear();
+                this.readyKeepalive.clear();
                 for (const topic of this.topics.keys()) {
                     void this.ensure(topic).then((ok) => {
                         if (!ok) this.reopen(topic);
@@ -338,6 +361,7 @@ export class StreamHub {
             this.transport = undefined;
             this.controllers.clear();
             this.lastFrameAt.clear();
+            this.readyKeepalive.clear();
             this.settleWaiters();
             this.setConnected(false);
 
@@ -397,6 +421,9 @@ export class StreamHub {
                 // 任何帧（含 keepalive / ready）都算「流还活着」
                 this.lastFrameAt.set(topic, Date.now());
                 this.streamAttempts.delete(topic);
+                // ready 帧声明了服务端是否发 keepalive（决定这个话题要不要启静默看门狗）
+                const ready = readyPolicyOf(event);
+                if (ready !== undefined) this.readyKeepalive.set(topic, ready.keepaliveMs);
                 // 保活帧只证明活着，不进业务事件（监听者类型里没有它）
                 if (isKeepaliveFrame(event)) continue;
                 const value = topic === ACTIVITY_TOPIC ? activityFrameOf(event) : event;
@@ -464,14 +491,20 @@ export class StreamHub {
         if (this.closed) return;
         const now = Date.now();
         // 边遍历边删是安全的（Map 迭代器跳过已删项）
-        for (const topic of this.controllers.keys()) {
+        for (const topic of [...this.controllers.keys()]) {
             const controller = this.controllers.get(topic);
             if (controller === undefined) continue;
+            const keepaliveMs = this.readyKeepalive.get(topic);
+            // 服务端 ready 帧没声明 keepalive（老服务端 / 关掉保活）→ 看门狗没有依据，不启用
+            if (keepaliveMs === null) continue;
+            // 服务端声明了间隔就按「至少 3 个周期」算阈值（自洽，不靠两处常量各写一份）
+            const limit = keepaliveMs === undefined ? this.idleTimeoutMs : Math.max(this.idleTimeoutMs, keepaliveMs * 3);
             const last = this.lastFrameAt.get(topic) ?? now;
-            if (now - last <= this.idleTimeoutMs) continue;
+            if (now - last <= limit) continue;
             console.error(`[StreamHub] 流静默超时（${topic}，${now - last}ms 无帧）→ 重开`);
             this.controllers.delete(topic);
             this.lastFrameAt.delete(topic);
+            this.readyKeepalive.delete(topic);
             controller.abort();
             this.reopen(topic);
         }
@@ -481,6 +514,7 @@ export class StreamHub {
         const controller = this.controllers.get(topic);
         this.controllers.delete(topic);
         this.lastFrameAt.delete(topic);
+        this.readyKeepalive.delete(topic);
         // ack 还在路上的建流也一并作废（不然它回来后会把 StreamHandle 挂上来，见 openTopic）
         this.starting.delete(topic);
         controller?.abort();
