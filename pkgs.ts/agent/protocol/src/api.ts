@@ -270,6 +270,76 @@ export const worksApi = RpcSchema.group({
                 }),
             },
         }),
+        /** 动态步骤（work_steps；Work #283 试验）：do|wait + type/data；横向流程保证 */
+        steps: RpcSchema.group({
+            desc: '动态步骤 work_steps：列 / 增 / 改 / notify / receipt / complete / cancel',
+            children: {
+                list: RpcSchema.unary({
+                    input: { workId: Id.describe('Work id') },
+                    output: Any,
+                }),
+                add: RpcSchema.unary({
+                    input: {
+                        workId: Id.describe('Work id'),
+                        id: z.string().min(1).describe('可读 slug（Work 内唯一；如 review / debate-r2）'),
+                        title: z.string().min(1).describe('人话：做什么 / 等什么'),
+                        type: z.enum(['do', 'wait']).describe('type：do=本地动作/闸门；wait=等回执'),
+                        data: Data.optional().describe('type 私有字段（do{verify?,acceptBy?} / wait{to,expect?,retry?}）'),
+                        after: z.array(z.string().min(1)).optional().describe('前置 step id 数组'),
+                        dueAt: z.number().int().nullable().optional().describe('截止时刻（毫秒；null = 无期限）'),
+                    },
+                    output: Any,
+                }),
+                update: RpcSchema.unary({
+                    input: {
+                        workId: Id.describe('Work id'),
+                        id: z.string().min(1).describe('step id'),
+                        title: z.string().min(1).optional(),
+                        data: Data.optional(),
+                        after: z.array(z.string().min(1)).optional(),
+                        dueAt: z.number().int().nullable().optional(),
+                    },
+                    output: Any,
+                }),
+                notify: RpcSchema.unary({
+                    input: {
+                        workId: Id.describe('Work id'),
+                        id: z.string().min(1).describe('step id'),
+                        reason: z.enum(['sent', 'nudge', 'escalate']),
+                        nextAt: z.number().int().nullable().optional(),
+                        note: z.string().optional(),
+                    },
+                    output: Any,
+                }),
+                receipt: RpcSchema.unary({
+                    input: {
+                        workId: Id.describe('Work id'),
+                        id: z.string().min(1).describe('step id'),
+                        requestId: z.string().min(1).describe('回执带的 request_id（须等于当前 id@r<rev>）'),
+                        replyTo: z.string().min(1).optional(),
+                        artifactVersion: z.number().int().optional(),
+                        note: z.string().optional(),
+                    },
+                    output: Any,
+                }),
+                complete: RpcSchema.unary({
+                    input: {
+                        workId: Id.describe('Work id'),
+                        id: z.string().min(1).describe('step id'),
+                        evidence: z.string().optional(),
+                    },
+                    output: Any,
+                }),
+                cancel: RpcSchema.unary({
+                    input: {
+                        workId: Id.describe('Work id'),
+                        id: z.string().min(1).describe('step id'),
+                        reason: z.string().optional(),
+                    },
+                    output: Any,
+                }),
+            },
+        }),
         /** 某个 Work 的全部事件（worker 节点 / 评审回执 / 工作流阶段；按 seq 正序） */
         events: RpcSchema.unary({
             input: { id: Id.describe('Work id') },
@@ -1462,6 +1532,13 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'works.worker.list': '查执行者（读前先懒判过期）+ activity：按 Work 投影的 worker 会话活动（running / queued / pendingAsks / unread / broken）',
     'works.worker.reclaimExpired': '显式跑一遍过期懒判（active 且 expires_at < now → expired + 事件）',
     'works.worker.write': 'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前执行者，否则拒）',
+    'works.steps.list': '某个 Work 的动态步骤（work_steps）',
+    'works.steps.add': '新建一条动态步骤（type+data 严格校验；open / rev=1）',
+    'works.steps.update': '改步骤（语义变更 rev++；waiting 退回 open；无变化不误伤）',
+    'works.steps.notify': '记一次步骤通知（sent / nudge / escalate）',
+    'works.steps.receipt': '记一条步骤回执（requestId 匹配当前 rev 才 done；否则 stale）',
+    'works.steps.complete': '完成一条步骤（open/waiting → done）',
+    'works.steps.cancel': '取消一条步骤（软取消，行留事件留痕）',
     'works.events': '某个 Work 的全部事件（worker 节点 / 评审回执 / 工作流阶段；按 seq 正序）',
     'works.report': 'worker 回报（review-request / blocked / merged）；幂等 eventId；可选通知父房间',
     'works.reviewApprove': '父复核通过：review_state→approved（只记决策，不自动合入、不改 WorkItem 状态、不替人验收）',
@@ -1564,7 +1641,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     skills: '技能清单：列（名字 + 说明）',
     history:
         '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
-    works: 'Work：列 / 建 / 改 / 删 / 验收 / 打回 / 执行者（worker）/ 评审回执 / 事件',
+    works: 'Work：列 / 建 / 改 / 删 / 验收 / 打回 / 执行者（worker）/ 评审回执 / 动态步骤（steps）/ 事件',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
     workItems: 'WorkItem账本：条目 / 产物 / 改正文 / 设优先级 / 关闭重开 / 删除',
     usage: '用量花费聚合（看板与 diy usage 同一份数）',

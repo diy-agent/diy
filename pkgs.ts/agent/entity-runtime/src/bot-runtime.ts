@@ -2397,6 +2397,11 @@ export class BotRuntime {
                                     botId,
                                     workIdOf: (input: unknown) => this.workIdOf(input),
                                 },
+                                steps: {
+                                    store: this.deps.domainStore,
+                                    botId,
+                                    workIdOf: (input: unknown) => this.workIdOf(input),
+                                },
                             }
                           : {}),
                       ...(() => {

@@ -19,7 +19,13 @@ import {
     type WorkStepRecord,
 } from '@diy-agent/work';
 
+import { buildWorkTools } from '../../work-tools/src/index';
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
+
+type Executable = { execute: (input: unknown) => Promise<unknown> };
+function toolOf(tools: ReturnType<typeof buildWorkTools>, name: string): Executable {
+    return tools[name] as unknown as Executable;
+}
 
 function setup() {
     const store = openTestStore(':memory:');
@@ -321,5 +327,112 @@ describe('work_steps：after 依赖 / 扫描 / 阻塞', () => {
             n: number;
         };
         expect(Number(n.n)).toBe(0);
+    });
+});
+
+describe('work_step_* 工具面', () => {
+    function setupTools() {
+        const store = setup();
+        const calls: unknown[] = [];
+        const tools = buildWorkTools({
+            steps: {
+                store,
+                botId: 'bot-x',
+                workIdOf: (input: unknown) => {
+                    calls.push(input);
+                    return String(input);
+                },
+            },
+        });
+        return { store, tools, calls };
+    }
+
+    it('没传 steps 宿主就没这些工具；传了齐 7 个', () => {
+        expect(Object.keys(buildWorkTools({})).filter((n) => n.startsWith('work_step_'))).toEqual([]);
+        const { tools } = setupTools();
+        expect(
+            Object.keys(tools)
+                .filter((n) => n.startsWith('work_step_'))
+                .sort(),
+        ).toEqual([
+            'work_step_add',
+            'work_step_cancel',
+            'work_step_complete',
+            'work_step_list',
+            'work_step_notify',
+            'work_step_receipt',
+            'work_step_update',
+        ]);
+    });
+
+    it('add / list / update / complete / cancel 走通（actor 绑 botId；workIdOf 被调）', async () => {
+        const { store, tools, calls } = setupTools();
+        const added = (await toolOf(tools, 'work_step_add').execute({
+            workId: 'w1',
+            id: 'edit',
+            title: '改代码',
+            type: 'do',
+            data: { verify: 'diff' },
+        })) as WorkStepRecord;
+        expect(added.status).toBe('open');
+        expect(calls).toEqual(['w1']);
+
+        const list = (await toolOf(tools, 'work_step_list').execute({ workId: 'w1' })) as {
+            steps: WorkStepRecord[];
+        };
+        expect(list.steps.map((s) => s.id)).toEqual(['edit']);
+
+        const updated = (await toolOf(tools, 'work_step_update').execute({
+            workId: 'w1',
+            id: 'edit',
+            title: '改代码 v2',
+        })) as WorkStepRecord;
+        expect(updated.rev).toBe(2);
+
+        const completed = (await toolOf(tools, 'work_step_complete').execute({
+            workId: 'w1',
+            id: 'edit',
+            evidence: 'commit abc',
+        })) as WorkStepRecord;
+        expect(completed.status).toBe('done');
+        const doneEvent = store.listStepEvents('w1', 'edit').at(-1);
+        expect(doneEvent?.actor).toBe('bot-x');
+        expect(doneEvent?.data).toMatchObject({ by: 'manual', evidence: 'commit abc' });
+
+        await toolOf(tools, 'work_step_add').execute({ workId: 'w1', id: 'x', title: 'x', type: 'do' });
+        const cancelled = (await toolOf(tools, 'work_step_cancel').execute({
+            workId: 'w1',
+            id: 'x',
+            reason: '不要了',
+        })) as WorkStepRecord;
+        expect(cancelled.status).toBe('cancelled');
+    });
+
+    it('wait：notify sent → receipt 匹配当前 requestId → done（重投幂等）', async () => {
+        const { store, tools } = setupTools();
+        await toolOf(tools, 'work_step_add').execute({
+            workId: 'w1',
+            id: 'review',
+            title: '请审',
+            type: 'wait',
+            data: { to: 'reviewer', retry: { attempts: 0, max: 3 } },
+        });
+        const sent = (await toolOf(tools, 'work_step_notify').execute({
+            workId: 'w1',
+            id: 'review',
+            reason: 'sent',
+            nextAt: 1000,
+        })) as WorkStepRecord;
+        expect(sent.status).toBe('waiting');
+        expect(sent.rev).toBe(1);
+
+        const rec = (await toolOf(tools, 'work_step_receipt').execute({
+            workId: 'w1',
+            id: 'review',
+            requestId: requestIdOf(sent),
+            replyTo: 'msg-1',
+        })) as { step: WorkStepRecord; accepted: boolean };
+        expect(rec.accepted).toBe(true);
+        expect(store.workStepOf('w1', 'review')?.status).toBe('done');
     });
 });

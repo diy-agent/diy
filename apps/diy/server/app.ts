@@ -1661,7 +1661,7 @@ async function adoptDerived(spec: Chat): Promise<void> {
  * 两半加起来与搬出前的 `buildChatTools` 一样：diy 房间的工具表不变。
  */
 function buildDiyTools(options: ChatToolsOptions): ToolSet {
-    const { onJournal, workItems, artifacts, workers, ...generic } = options;
+    const { onJournal, workItems, artifacts, workers, steps, ...generic } = options;
     return {
         ...buildChatTools(generic),
         ...buildWorkTools({
@@ -1670,6 +1670,7 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
             ...(workItems === undefined ? {} : { workItems }),
             ...(artifacts === undefined ? {} : { artifacts }),
             ...(workers === undefined ? {} : { workers }),
+            ...(steps === undefined ? {} : { steps }),
             artifactKinds: ARTIFACT_KINDS,
         }),
         // MCP 工具（`mcp__<server>__<tool>`）：快照每轮现取，后台连接成功后下一轮即可见
@@ -4737,6 +4738,65 @@ export async function createDiyApp(opts: {
                             fencingToken: input.token,
                             ...(input.deliverable === undefined ? {} : { deliverable: input.deliverable }),
                             ...(input.receipt === undefined ? {} : { receipt: input.receipt }),
+                        }),
+                    }),
+                },
+                /** 动态步骤（work_steps；Work #283 试验）：do|wait + type/data */
+                steps: {
+                    list: async ({ input }) => ({ steps: await store.listWorkSteps(input.workId) }),
+                    add: async ({ input }) => ({
+                        step: await store.addWorkStep({
+                            workId: input.workId,
+                            id: input.id,
+                            title: input.title,
+                            type: input.type,
+                            ...(input.data === undefined ? {} : { data: input.data }),
+                            ...(input.after === undefined ? {} : { after: input.after }),
+                            ...(input.dueAt === undefined ? {} : { dueAt: input.dueAt }),
+                        }),
+                    }),
+                    update: async ({ input }) => ({
+                        step: await store.updateWorkStep({
+                            workId: input.workId,
+                            id: input.id,
+                            ...(input.title === undefined ? {} : { title: input.title }),
+                            ...(input.data === undefined ? {} : { data: input.data }),
+                            ...(input.after === undefined ? {} : { after: input.after }),
+                            ...(input.dueAt === undefined ? {} : { dueAt: input.dueAt }),
+                        }),
+                    }),
+                    notify: async ({ input }) => ({
+                        step: await store.notifyWorkStep({
+                            workId: input.workId,
+                            id: input.id,
+                            reason: input.reason,
+                            ...(input.nextAt === undefined ? {} : { nextAt: input.nextAt }),
+                            ...(input.note === undefined ? {} : { note: input.note }),
+                        }),
+                    }),
+                    receipt: async ({ input }) =>
+                        await store.recordWorkStepReceipt({
+                            workId: input.workId,
+                            id: input.id,
+                            requestId: input.requestId,
+                            ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                            ...(input.artifactVersion === undefined
+                                ? {}
+                                : { artifactVersion: input.artifactVersion }),
+                            ...(input.note === undefined ? {} : { note: input.note }),
+                        }),
+                    complete: async ({ input }) => ({
+                        step: await store.completeWorkStep({
+                            workId: input.workId,
+                            id: input.id,
+                            ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+                        }),
+                    }),
+                    cancel: async ({ input }) => ({
+                        step: await store.cancelWorkStep({
+                            workId: input.workId,
+                            id: input.id,
+                            ...(input.reason === undefined ? {} : { reason: input.reason }),
                         }),
                     }),
                 },
