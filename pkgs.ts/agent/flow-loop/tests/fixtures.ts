@@ -2,7 +2,7 @@
 import { defaultFlowCatalog, type FlowCatalog } from '@diy-agent/protocol';
 import type {
     FlowLoopContextSnapshot,
-    FlowLoopDelegationSnapshot,
+    FlowLoopWorkerSnapshot,
     FlowLoopWorkItemSnapshot,
     FlowLoopWorkSnapshot,
 } from '../src/rules';
@@ -21,10 +21,9 @@ export const req = (
     updatedAt = 1_000,
 ): FlowLoopWorkItemSnapshot => ({ id, workitem: `WorkItem ${id}`, status, updatedAt });
 
-export const delegation = (overrides: Partial<FlowLoopDelegationSnapshot> = {}): FlowLoopDelegationSnapshot => ({
-    id: 'd1',
-    childWorkId: 'child-1',
-    leaseStatus: 'active',
+export const worker = (overrides: Partial<FlowLoopWorkerSnapshot> = {}): FlowLoopWorkerSnapshot => ({
+    workerBotId: 'worker-1',
+    workerStatus: 'active',
     reviewState: 'not_requested',
     updatedAt: 1_000,
     ...overrides,
@@ -40,7 +39,7 @@ export const workSnapshot = (overrides: Partial<FlowLoopWorkSnapshot> = {}): Flo
         closed: false,
     },
     workItems: [req('u1', 'open')],
-    delegations: [],
+    worker: null,
     activity: { lastItemAt: 900_000, lastLedgerAt: 900_000 },
     ...overrides,
 });

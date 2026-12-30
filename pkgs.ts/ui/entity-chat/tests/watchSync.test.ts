@@ -123,6 +123,57 @@ async function boot(state: FakeState) {
     return { store, fake };
 }
 
+describe('refresh 并发防乱序', () => {
+    it('旧 refresh 的晚到回包不覆盖新 refresh 的结果；旧调用等新的一次落地才 resolve', async () => {
+        const resolvers: Array<(chats: unknown[]) => void> = [];
+        const client = {
+            chat: {
+                list: () => new Promise<unknown[]>((resolve) => resolvers.push(resolve)),
+                get: async () => null,
+                update: async () => ({}),
+                bots: async () => [],
+                setModel: async () => ({}),
+            },
+            works: { list: async () => ({ works: [] }), update: async () => ({}), remove: async () => ({}) },
+            projects: { update: async () => ({}), remove: async () => ({}) },
+            models: { list: async () => EMPTY_CATALOG },
+            drafts: { list: async () => ({ drafts: [] }), put: async () => ({ updatedAt: 0 }), remove: async () => ({}) },
+            load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
+            watch: () => () => undefined,
+        };
+        const store = await import('../src/store');
+        store.setDiyClient(client as never);
+
+        const project = (id: string, name: string) => ({ id, type: 'project', name, botId: '' });
+
+        // 首屏
+        store.actions.bootstrap();
+        await flush();
+        resolvers[0]!([project('proj:a', 'A')]);
+        await flush();
+        await flush();
+        expect(store.shellSnapshot().loaded).toBe(true);
+        expect(store.shellSnapshot().chats.map((chat) => chat.id)).toEqual(['proj:a']);
+
+        // 两次 refresh 并发：先发的 r1 晚回（旧数据），后发的 r2 先回（新数据）
+        let r1Done = false;
+        const r1 = store.actions.refresh().then(() => {
+            r1Done = true;
+        });
+        const r2 = store.actions.refresh();
+        expect(resolvers).toHaveLength(3);
+        resolvers[2]!([project('proj:a', 'A'), project('proj:b', 'B')]);
+        await r2;
+        expect(store.shellSnapshot().chats.map((chat) => chat.id)).toEqual(['proj:a', 'proj:b']);
+
+        // r1（旧）：回包已晚，但不得把 chats 盖回只有 proj:a
+        resolvers[1]!([project('proj:a', 'A')]);
+        await r1;
+        expect(r1Done).toBe(true);
+        expect(store.shellSnapshot().chats.map((chat) => chat.id)).toEqual(['proj:a', 'proj:b']);
+    });
+});
+
 describe('watch / 状态同步兜底', () => {
     it('切走再切回一个建过 store 的房间：进房间就地重拉快照，补上离开期间到的 ask', async () => {
         const state: FakeState = { asks: {}, pendingAsks: {}, loads: {} };

@@ -7,7 +7,13 @@ import { describe, expect, it } from 'vitest';
 
 import { migrations, type MigrationRuntime } from '@diy-agent/migration';
 
-import { TEST_PROJECT_ID, applyWorkNaming, openTestStore, rewindWorkNaming, seedBot } from './test-store';
+import {
+    TEST_PROJECT_ID,
+    applyWorkNaming,
+    openTestStore,
+    recreateLegacyWorkTables,
+    rewindWorkNaming,
+} from './test-store';
 
 function runtimeOf(store: ReturnType<typeof openTestStore>): MigrationRuntime {
     return {
@@ -138,6 +144,8 @@ function seedEvent(
 describe('迁移 154 delegation-review-state', () => {
     function setup() {
         const store = openTestStore(':memory:');
+        // 154 是 162 之前的历史迁移（当时还有 work_worker_leases / work_delegation_events）：先重建旧表
+        recreateLegacyWorkTables(store);
         const rt = runtimeOf(store);
         const migration = migrations.find((item) => item.id === 'delegation-review-state');
         expect(migration).toBeDefined();
@@ -379,99 +387,7 @@ describe('迁移 154 delegation-review-state', () => {
     });
 });
 
-describe('fencing 与迟到评审边界（执行写入受 fencing 保护；评审不因租约终态被拒）', () => {
-    it('租约 revoked 后：worker 带旧 token 写交付被拒；委派仍可记迟到评审（review_state 照常过渡）', () => {
-        const store = openTestStore(':memory:');
-        seedBot(store, { id: 'bot-parent', type: 'project', domainId: TEST_PROJECT_ID });
-        store.saveWork({
-            id: 'task-fence',
-            title: 'fence',
-            projectId: TEST_PROJECT_ID,
-            dir: null,
-            status: 'open',
-            closedAt: null,
-            ownerBotId: 'bot-parent',
-        });
-        const item = store.saveWorkItem({ workId: 'task-fence', workitem: '交付', status: 'open' });
-        // 执行事实：acquire 租约（token=1）
-        const lease = store.acquireWorkerLease({ workId: 'task-fence', parentBotId: 'bot-parent' });
-        expect(lease.fencingToken).toBe(1);
-        // 委派挂同一张租约（Lease 1:N）：先一条，同 (lease_id, request_id) 幂等
-        const inserted = store.insertDelegation({ id: 'dlg-f1', leaseId: lease.id, requestId: 'rq-1' });
-        expect(inserted.created).toBe(true);
-        expect(inserted.row.parentWorkId).toBe('task-fence');
-        expect(inserted.row.childWorkId).toBe(lease.sessionId);
-        expect(inserted.row.attempt).toBe(1);
-        const again = store.insertDelegation({ id: 'dlg-f2', leaseId: lease.id, requestId: 'rq-1' });
-        expect(again.created).toBe(false);
-        expect(again.row.id).toBe('dlg-f1');
-        // 另一条委派（同租约不同 requestId）→ 1:N 允许
-        expect(store.insertDelegation({ id: 'dlg-f3', leaseId: lease.id, requestId: 'rq-2' }).created).toBe(true);
-
-        // 执行写入：正确 token 可写；错 token 被 fencing 拒
-        expect(() =>
-            store.writeWorkerOutput({
-                workId: 'task-fence',
-                workitemId: item.id,
-                workerBotId: lease.workerBotId,
-                fencingToken: 99,
-                deliverable: 'x',
-            }),
-        ).toThrow(/fencing token/);
-        store.writeWorkerOutput({
-            workId: 'task-fence',
-            workitemId: item.id,
-            workerBotId: lease.workerBotId,
-            fencingToken: lease.fencingToken,
-            deliverable: '交付正文',
-            receipt: '回执',
-        });
-        // 子请审（review_state → pending）
-        store.appendDelegationEvent({
-            eventId: 'ev-f1',
-            delegationId: 'dlg-f1',
-            parentWorkId: 'task-fence',
-            kind: 'review-request',
-            attempt: 1,
-            at: 10,
-            reviewState: 'pending',
-        });
-        expect(store.delegationOf('dlg-f1')?.reviewState).toBe('pending');
-
-        // 租约被回收（revoked）→ 执行写入彻底被拒（fencing 只护执行）
-        store.revokeWorkerLease({ leaseId: lease.id });
-        expect(() =>
-            store.writeWorkerOutput({
-                workId: 'task-fence',
-                workitemId: item.id,
-                workerBotId: lease.workerBotId,
-                fencingToken: lease.fencingToken,
-                deliverable: '想改',
-            }),
-        ).toThrow(/没有 active 租约|租约/);
-        // 但已有交付的迟到评审照常记录（不因租约终态被拒）
-        const late = store.appendDelegationEvent({
-            eventId: 'ev-f2',
-            delegationId: 'dlg-f1',
-            parentWorkId: 'task-fence',
-            kind: 'review-approved',
-            attempt: 1,
-            at: 20,
-            reviewState: 'approved',
-        });
-        expect(late.created).toBe(true);
-        expect(store.delegationOf('dlg-f1')?.reviewState).toBe('approved');
-        // 同一事件重放：幂等命中，不改评审态
-        const replayEvent = store.appendDelegationEvent({
-            eventId: 'ev-f2',
-            delegationId: 'dlg-f1',
-            parentWorkId: 'task-fence',
-            kind: 'review-approved',
-            attempt: 1,
-            at: 20,
-            reviewState: 'pending',
-        });
-        expect(replayEvent.created).toBe(false);
-        expect(store.delegationOf('dlg-f1')?.reviewState).toBe('approved');
-    });
-});
+// 旧「fencing 与迟到评审边界」用例已在 Work #281 模型收敛后改由新契约覆盖：
+//   · 执行者 fencing / revoke 写拒绝：worker.test.ts；
+//   · 评审事件（appendWorkEvent + review_state 投影）：worker.test.ts / works 相关用例。
+// 这里原本的委派接口（acquireWorkerLease / insertDelegation / appendDelegationEvent）已删。

@@ -101,10 +101,10 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
             expect(sys['work']).toBeUndefined();
             expect(sys['workItems']).toBeUndefined();
             expect(sys).not.toHaveProperty('batches');
-            // 工具面：账本 / 产物 / 租约工具都在
+            // 工具面：账本 / 产物 / 执行者工具都在
             expect(after.text).toContain('"workitem_upsert"');
             expect(after.text).toContain('"work_artifact"');
-            expect(after.text).toContain('"worker_lease_acquire"');
+            expect(after.text).toContain('"work_worker_assign"');
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
@@ -182,7 +182,7 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
             rmSync(dir, { recursive: true, force: true });
         }
     });
-    it('worker 房：租约领的 Work 进 vars.works（无 focused）；workId 只能是租约那个', async () => {
+    it('worker 房：它执行的 Work 进 vars.works（无 focused）；workId 只能是那个', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'entity-worker-works-'));
         try {
             const store = openTestStore();
@@ -199,8 +199,8 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
                 ownerBotId: BOT_A.id,
             });
             store.db.prepare("UPDATE work_works SET owner_bot_id = ? WHERE id IN ('work-1','work-2')").run(BOT_A.id);
-            const lease = store.acquireWorkerLease({ workId: 'work-2', parentBotId: BOT_A.id });
-            const workerSpec = store.workerChatOf(lease.sessionId);
+            const { worker } = store.assignWorker({ workId: 'work-2', parentBotId: BOT_A.id });
+            const workerSpec = store.workerChatOf(worker.sessionId);
             expect(workerSpec?.type).toBe('worker');
             if (workerSpec === undefined) throw new Error('没有 worker 会话投影');
 
@@ -252,7 +252,7 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
             nextArgs = { workId: 'work-1' };
             await h.chat.say({ text: '看别的 Work', author: HUMAN });
             await waitFor(() => outcomes.length === 1);
-            expect(JSON.stringify(outcomes[0])).toContain('不在这个 worker 的租约里');
+            expect(JSON.stringify(outcomes[0])).toContain('不是这个 worker 执行的 Work');
             nextArgs = { workId: 'work-2' };
             await h.chat.say({ text: '看租约的 Work', author: HUMAN });
             await waitFor(() => outcomes.length === 2);

@@ -34,7 +34,14 @@ import {
     WORK_STATUS_SET,
     createWorkStore,
     createWorkItemStore,
-    createWorkerLeaseStore,
+    createWorkerStore,
+    appendWorkEventRow,
+    listWorkEventRows,
+    listWorkEventsOf,
+    type WorkEventRecord,
+    type WorkEventInput,
+    type WorkReviewState,
+    type WorkerListFilter,
 } from '@diy-agent/work/store';
 import type {
     ProjectInput,
@@ -44,13 +51,13 @@ import type {
     WorkStatus,
     WorkItemInput,
     WorkItemRecord,
-    WorkerLeaseAcquireInput,
-    WorkerLeaseListFilter,
-    WorkerLeaseRecord,
-    WorkerLeaseWriteResult,
+    WorkerAssignInput,
+    WorkerAssignResult,
+    WorkerRecord,
+    WorkerWriteResult,
 } from '@diy-agent/work/store';
 
-// WorkItem 账本（workitem）的类型与常量真源在 @diy-agent/work/store；这里转手，老 import 不用改。
+// WorkItem 账本 / Work 事件 / 执行者的类型与常量真源在 @diy-agent/work/store；这里转手，老 import 不用改。
 export type {
     ProjectInput,
     ProjectRecord,
@@ -61,11 +68,15 @@ export type {
     WorkItemRecord,
     WorkItemStatus,
     WorkItemTodo,
-    WorkerLeaseAcquireInput,
-    WorkerLeaseListFilter,
-    WorkerLeaseRecord,
-    WorkerLeaseStatus,
-    WorkerLeaseWriteResult,
+    WorkEventRecord,
+    WorkEventInput,
+    WorkReviewState,
+    WorkerAssignInput,
+    WorkerAssignResult,
+    WorkerListFilter,
+    WorkerRecord,
+    WorkerStatus,
+    WorkerWriteResult,
 } from '@diy-agent/work/store';
 export { WORKITEM_STATUSES } from '@diy-agent/work/store';
 import { safeName } from '@diy-agent/agent/output-store';
@@ -385,8 +396,8 @@ export type CoreStore = Pick<
     | 'chatEntries'
     | 'chatStatusOf'
     | 'closeTurn'
+    | 'heartbeatWorker'
     | 'countItemsOf'
-    | 'heartbeatWorkerLease'
     | 'deleteDraft'
     | 'deleteInterruptedFacts'
     | 'itemOf'
@@ -412,145 +423,11 @@ export type CoreStore = Pick<
     | 'setChatStatus'
     | 'textOf'
     | 'turnSettlements'
-    | 'workerLeaseBySession'
+    | 'workerBySession'
 >;
 
-// ── 委派记录 + 回执（批 25 / P0-2；迁移 145 建表；迁移 154 收为 C1 薄叠加）────────────
-//
-// C1（2026-12-29 u1）：`work_delegations` 挂在 `work_worker_leases` 上（Lease 1:N Delegation；
-// 唯一键 `(lease_id, request_id)`）；评审态 `review_state` 不再与 lease 状态互抄。
-// 父 Work / 子 session / 租约状态不落 work_delegations 列 —— 一律按 lease_id JOIN 投影出来。
-export type DelegationReviewState = 'not_requested' | 'pending' | 'approved' | 'rejected' | 'merged' | 'abandoned';
-
-export type DelegationLeaseStatus = 'active' | 'released' | 'expired' | 'revoked';
-
-export interface DelegationRecord {
-    id: string;
-    /** 执行租约 id（`work_worker_leases.id`；NOT NULL） */
-    leaseId: string;
-    /** 只读投影：lease.work_id（父 Work） */
-    parentWorkId: string;
-    /** 只读投影：lease.session_id（worker session） */
-    childWorkId: string | null;
-    /** 只读投影：lease.status（执行事实） */
-    leaseStatus: DelegationLeaseStatus | null;
-    parentWorkItemId: string | null;
-    requestId: string;
-    revision: number;
-    attempt: number;
-    reviewState: DelegationReviewState;
-    createdAt: number;
-    updatedAt: number;
-}
-
-export interface DelegationEventRecord {
-    seq: number;
-    eventId: string;
-    delegationId: string;
-    parentWorkId: string;
-    kind: string;
-    replyTo: string | null;
-    artifactVersion: number | null;
-    attempt: number;
-    at: number;
-    data: Record<string, unknown> | null;
-}
-
-export interface DelegationInsertInput {
-    id: string;
-    /** 执行租约 id（必填；父 Work / 子 session 从租约投影） */
-    leaseId: string;
-    parentWorkItemId?: string | null;
-    requestId: string;
-    /** 默认 = 该租约的 fencing token（执行尝试号） */
-    attempt?: number;
-    createdAt?: number;
-}
-
-export interface DelegationEventInput {
-    eventId: string;
-    delegationId: string;
-    parentWorkId: string;
-    kind: string;
-    replyTo?: string | null;
-    artifactVersion?: number | null;
-    attempt: number;
-    at: number;
-    data?: Record<string, unknown> | null;
-    /** 本次事件要同事务落到的下一个评审态（created=false 时不改） */
-    reviewState?: DelegationReviewState;
-}
-
-export interface DelegationFilter {
-    /** 按 lease.work_id 筛（父 Work） */
-    parentWorkId?: string;
-    /** 按 lease.session_id 筛（子 session） */
-    childWorkId?: string;
-    leaseId?: string;
-    reviewState?: DelegationReviewState;
-}
-
-export interface DelegationEventFilter {
-    parentWorkId?: string;
-    delegationId?: string;
-    sinceSeq?: number;
-    limit?: number;
-}
-
-/** work_delegations 行 + 按 lease JOIN 出来的投影列（lease_work_id / lease_session_id / lease_status） */
-function delegationRowOf(row: Record<string, unknown>): DelegationRecord {
-    const text = (key: string): string | null =>
-        row[key] === null || row[key] === undefined ? null : String(row[key]);
-    const leaseStatus = text('lease_status');
-    return {
-        id: String(row['id']),
-        leaseId: String(row['lease_id']),
-        parentWorkId: String(row['lease_work_id'] ?? ''),
-        childWorkId: text('lease_session_id'),
-        leaseStatus:
-            leaseStatus === 'active' ||
-            leaseStatus === 'released' ||
-            leaseStatus === 'expired' ||
-            leaseStatus === 'revoked'
-                ? leaseStatus
-                : null,
-        parentWorkItemId: text('parent_workitem_id'),
-        requestId: String(row['request_id']),
-        revision: Number(row['revision']),
-        attempt: Number(row['attempt']),
-        reviewState: String(row['review_state']) as DelegationReviewState,
-        createdAt: Number(row['created_at']),
-        updatedAt: Number(row['updated_at']),
-    };
-}
-
-function delegationEventRowOf(row: Record<string, unknown>): DelegationEventRecord {
-    const text = (key: string): string | null =>
-        row[key] === null || row[key] === undefined ? null : String(row[key]);
-    let data: Record<string, unknown> | null = null;
-    if (typeof row['data'] === 'string' && row['data'] !== '') {
-        try {
-            data = JSON.parse(row['data']) as Record<string, unknown>;
-        } catch {
-            data = null;
-        }
-    }
-    return {
-        seq: Number(row['seq']),
-        eventId: String(row['event_id']),
-        delegationId: String(row['delegation_id']),
-        parentWorkId: String(row['parent_work_id']),
-        kind: String(row['kind']),
-        replyTo: text('reply_to'),
-        artifactVersion:
-            row['artifact_version'] === null || row['artifact_version'] === undefined
-                ? null
-                : Number(row['artifact_version']),
-        attempt: Number(row['attempt']),
-        at: Number(row['at']),
-        data,
-    };
-}
+// 委派（delegation）概念已于 2026-12-30 取消（Work #281）：Work ↔ 执行者 1:1，
+// 历史 / 回执统一落 `work_events`（类型见 @diy-agent/work 的 workEvents.ts）。
 
 export interface Store {
     readonly db: DbWriter;
@@ -646,23 +523,22 @@ export interface Store {
     /** 删一个 workitem；返回是否真删了（幂等） */
     removeWorkItem(workId: string, workItemId: string): boolean;
 
-    // ── worker 租约（批 11 / u42；迁移 148 建表）──────────────────
+    // ── 执行者（worker；2026-12-30 Work #281：并回 Work 行，1:1）──────────────────
     /**
-     * owner bot 派活：建 worker bot（origin=worker · parent_bot_id）+ Session（1:1 该 WorkItem）
-     * + lease 行（fencing token = 每 WorkItem 单调 +1）。
-     * 事务内；同 WorkItem 已有 active 租约 → 报错（先 revoke 或等过期）。
+     * 给 Work 指派执行者：建 worker bot（type='worker' · parent_bot_id）+ Session + 写 Work 执行者列
+     * + 追加 worker_assigned 事件。同 Work 已有 active 执行者 → 报错（先 revoke 或等过期）。
      */
-    acquireWorkerLease(input: WorkerLeaseAcquireInput): WorkerLeaseRecord;
+    assignWorker(input: WorkerAssignInput): WorkerAssignResult;
     /** 续期（心跳）：worker 只能续自己的 + token 要匹配；人 / owner bot 不受持有者限制 */
-    heartbeatWorkerLease(input: { leaseId: string; token: number; callerBotId?: string }): WorkerLeaseRecord;
-    /** worker 干完 / owner 代收：active → released + 清 assignee */
-    releaseWorkerLease(input: { leaseId: string; token?: number; callerBotId?: string }): WorkerLeaseRecord;
-    /** owner / 人回收：active → revoked + 清 assignee（同 workitem 可再 acquire → 新 token） */
-    revokeWorkerLease(input: { leaseId: string; reason?: string; callerBotId?: string }): WorkerLeaseRecord;
-    /** 查租约（读路径先懒判过期） */
-    listWorkerLeases(filter?: WorkerLeaseListFilter): WorkerLeaseRecord[];
-    /** 显式跑一遍过期懒判（返回判掉了几条） */
-    reclaimExpiredWorkerLeases(input?: { workId?: string }): { expired: number; leases: WorkerLeaseRecord[] };
+    heartbeatWorker(input: { workId: string; token: number; callerBotId?: string }): WorkerRecord;
+    /** worker 干完 / owner 代收：active → released + 事件 */
+    releaseWorker(input: { workId: string; token?: number; callerBotId?: string }): WorkerRecord;
+    /** owner / 人回收：active → revoked + 事件（同 Work 可再 assign → 新 token） */
+    revokeWorker(input: { workId: string; reason?: string; callerBotId?: string }): WorkerRecord;
+    /** 查执行者（读路径先懒判过期） */
+    listWorkers(filter?: WorkerListFilter): WorkerRecord[];
+    /** 显式跑一遍过期懒判 */
+    reclaimExpiredWorkers(input?: { workId?: string }): { expired: number; workers: WorkerRecord[] };
     /** worker 写 deliverable / receipt（fencing token 校验；不匹配 → 拒） */
     writeWorkerOutput(input: {
         workId: string;
@@ -671,7 +547,15 @@ export interface Store {
         fencingToken: number;
         deliverable?: string;
         receipt?: string;
-    }): WorkerLeaseWriteResult;
+    }): WorkerWriteResult;
+    /** 某个 Work 当前的执行者（读路径先懒判过期） */
+    workerOfWork(workId: string): WorkerRecord | undefined;
+    /** 按 worker Session（chat id）查它所属 Work 的执行者（当前 or 历史） */
+    workerBySession(sessionId: string): WorkerRecord | undefined;
+    /** 追加一条 Work 事件（event_id 幂等；带 reviewState 同事务更新 work_works.review_state） */
+    appendWorkEvent(input: WorkEventInput): { row: WorkEventRecord; created: boolean };
+    /** 某个 Work 的全部事件（按 seq 正序） */
+    listWorkEvents(workId: string): WorkEventRecord[];
 
     /** 验收一条 WorkItem（done → closed；open 拒绝） */
     acceptWorkItem(workId: string, workItemId: string): WorkItemRecord;
@@ -679,7 +563,7 @@ export interface Store {
     rejectWorkItem(workId: string, workItemId: string): WorkItemRecord;
     /** 收掉这个 Work 下全部 done 的 WorkItem（flow-loop 自动挡用）—— 返回被收掉的 id */
     acceptDoneWorkItems(workId: string): string[];
-    /** 追加一条执行事件（`work_flow_events`，Work 级；只追加历史，不作闸门） */
+    /** 追加一条执行事件（`work_events`，kind 前缀 flow.；只追加历史，不作闸门） */
     appendFlowEvent(event: FlowEventRecord): void;
     /** 某个 Work 的执行事件（按时间正序） */
     listFlowEvents(workId: string): FlowEventRecord[];
@@ -704,26 +588,11 @@ export interface Store {
         ctx: { catalog: FlowCatalog | null | undefined },
     ): { work: WorkRecord; flowCurrent: string | null };
 
-    // ── 委派记录 + 回执（批 25 / P0-2；154 收为 C1 薄叠加）────────────
-    /** 插入一行；唯一键 `(lease_id, request_id)` 冲突时返回已存在那行（created=false） */
-    insertDelegation(input: DelegationInsertInput): { row: DelegationRecord; created: boolean };
-    delegationOf(id: string): DelegationRecord | undefined;
-    /** 按 (父 Work, requestId) 查最新一条（经 lease 关联） */
-    delegationByRequest(parentWorkId: string, requestId: string): DelegationRecord | undefined;
-    /** 按 created_at 正序 */
-    listDelegations(filter?: DelegationFilter): DelegationRecord[];
-    /** 追加回执（event_id 唯一：已存在返回已存在那行，created=false）；带 reviewState 时同事务改评审态 */
-    appendDelegationEvent(input: DelegationEventInput): { row: DelegationEventRecord; created: boolean };
-    /** 按 seq 正序 */
-    listDelegationEvents(filter?: DelegationEventFilter): DelegationEventRecord[];
+    // ── 委派（delegation）已取消（Work #281）：原 insertDelegation / delegationOf / listDelegations /
+    // appendDelegationEvent / listDelegationEvents 全部并入上面的 work_events 方法。
 
-    /** worker 租约按 id 查（PR-B；委派收口/停止时按 delegation.leaseId 操作租约） */
-    workerLeaseOf(leaseId: string): WorkerLeaseRecord | undefined;
-    /** worker 租约按 Session（chat id）查最新一张（停止/回收时从 childWorkId 反查租约） */
-    workerLeaseBySession(sessionId: string): WorkerLeaseRecord | undefined;
-    /**
-     * worker Session 的 Chat 投影（PR-B；u78 租约 = Work 级）：从租约 + 它的 Work 算出一个可运行的 Chat spec
-     *（type='worker'，data 带 title / dir / projectId / workId / leaseId）。
+    /** worker Session 的 Chat 投影（u78 租约 = Work 级）：从 Work 执行者列 + Work 算出一个可运行的 Chat spec
+     *（type='worker'，data 带 title / dir / projectId / workId）。
      * 不进 listChats（不进侧栏）；chatOf 拿不到房间时回退到它。
      */
     workerChatOf(sessionId: string): Chat | undefined;
@@ -1211,11 +1080,11 @@ export interface OpenStoreOptions {
     onLedgerChange?: (workId: string) => void;
     /**
      * worker 租约真的变了（u84）：acquire / release / revoke / 过期懒判 / write。
-     * 宿主拿它往项目房广播 `lease.changed`（侧栏蜂窝订阅即时刷新）。
+     * 宿主拿它往项目房广播 `worker.changed`（侧栏蜂窝订阅即时刷新）。
      */
-    onLeaseChange?: (workId: string) => void;
+    onWorkerChange?: (workId: string) => void;
     /** worker 租约的非致命告警（#259 u3：expired 仍补写交付等）；不传 = console.warn */
-    onLeaseWarn?: (message: string, meta?: Record<string, unknown>) => void;
+    onWorkerWarn?: (message: string, meta?: Record<string, unknown>) => void;
     /**
      * 跑迁移前要不要先备份（缺省要）。
      *
@@ -1572,10 +1441,10 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         }
     };
 
-    // ── worker 租约（批 11 / u42；迁移 148）：建 worker bot / Session 的端口由本层实现 ──
+    // ── 执行者（worker；2026-12-30 Work #281：并回 Work 行，1:1）：建 worker bot / Session 的端口由本层实现 ──
     // worker bot：type='worker'、parent_bot_id=派活者；domain_id 指它自己的 Session
-    // （session_id = 新 chat id；一次执行实例，与 work_worker_leases 1:1）。
-    const createWorkerBotForLease = (input: { parentBotId: string }): { botId: string; sessionId: string } => {
+    // （session_id = 新 chat id；一次执行实例，就是 work_works 那一行的执行者列）。
+    const createWorkerBot = (input: { parentBotId: string }): { botId: string; sessionId: string } => {
         const sessionId = newEntityId(Date.now());
         const botId = newEntityId(Date.now());
         const traits = defaultBotTraitsOf('worker');
@@ -1584,8 +1453,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         ).run(botId, 'worker', sessionId, traits.color, traits.instructions, input.parentBotId);
         return { botId, sessionId };
     };
-    const workerLeaseStore = createWorkerLeaseStore(db, {
-        createWorker: ({ parentBotId }) => createWorkerBotForLease({ parentBotId }),
+    const workerStore = createWorkerStore(db, {
+        createWorker: ({ parentBotId }) => createWorkerBot({ parentBotId }),
         // 这个 bot 的 type（agent_bots.type：project / worker / assistant / global）；undefined = 查无此 bot
         botTypeOf: (botId) => {
             const row = db
@@ -1596,8 +1465,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         transaction,
         ...(options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange }),
-        ...(options.onLeaseChange === undefined ? {} : { onLeaseChange: options.onLeaseChange }),
-        ...(options.onLeaseWarn === undefined ? {} : { onWarn: options.onLeaseWarn }),
+        ...(options.onWorkerChange === undefined ? {} : { onWorkerChange: options.onWorkerChange }),
+        ...(options.onWorkerWarn === undefined ? {} : { onWarn: options.onWorkerWarn }),
     });
 
     const report: MigrationReporter = options.onMigrationStep ?? ((): void => undefined);
@@ -2133,7 +2002,12 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         transaction,
         writeLegacyIdentity,
     };
-    const workStore = createWorkStore(db, workStoreDeps, WORK_STORE_TABLES);
+    // 只有现行 workStore 挂账本变更钩子（旧表迁移途中不广播）：Work / 项目行变化也需要 UI 实时刷新
+    const workStore = createWorkStore(
+        db,
+        { ...workStoreDeps, ...(options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange }) },
+        WORK_STORE_TABLES,
+    );
     // 迁移期的老库搬家（013/014 等）跑在表名迁移 116 与目录列改名 137 之前：
     // 表还叫 tasks / projects / counters，目录列还叫 workspace
     const legacyWorkStore = createWorkStore(db, workStoreDeps, {
@@ -2866,17 +2740,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
     // 磁盘卫生：一次性清掉存量 `task.md` 导出物（2026-12-21 用户裁：值全在库里，文件没用）。
     if (dataRoot !== undefined) mirror(() => sweepTaskDocs(dataRoot));
 
-    /** 委派行 + lease 投影列（父 Work / 子 session / 租约状态全按 lease_id JOIN 出来，不在 work_delegations 落列） */
-    const DELEGATION_SELECT =
-        'SELECT d.*, l.work_id AS lease_work_id, l.session_id AS lease_session_id, l.status AS lease_status ' +
-        'FROM work_delegations d JOIN work_worker_leases l ON l.id = d.lease_id';
-    const delegationOfDb = (id: string): DelegationRecord | undefined => {
-        const row = db.prepare(`${DELEGATION_SELECT} WHERE d.id = ?`).get(id) as Record<string, unknown> | undefined;
-        return row === undefined ? undefined : delegationRowOf(row);
-    };
-
     /**
-     * Work 级活动时间的唯一算法（u81）：取这个 Work 自己 / WorkItem / journal / 产物 / flow 事件 / 租约
+     * Work 级活动时间的唯一算法（u81）：取这个 Work 自己 / WorkItem / journal / 产物 / work_events
      * 这些表里最晚的时刻。只读投影（不落列、不迁移、不做门禁）。
      */
     const lastActivityAtByWork = (workIds: readonly string[]): Record<string, number> => {
@@ -2909,10 +2774,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             `SELECT chat_id AS id, MAX(COALESCE(checked_at, created_at)) AS at FROM work_artifacts ` +
                 `WHERE chat_id IN (${marks}) GROUP BY chat_id`,
         );
-        scan(`SELECT work_id AS id, MAX(at) AS at FROM work_flow_events WHERE work_id IN (${marks}) GROUP BY work_id`);
-        scan(
-            `SELECT work_id AS id, MAX(updated_at) AS at FROM work_worker_leases WHERE work_id IN (${marks}) GROUP BY work_id`,
-        );
+        scan(`SELECT work_id AS id, MAX(at) AS at FROM work_events WHERE work_id IN (${marks}) GROUP BY work_id`);
         return out;
     };
 
@@ -3019,7 +2881,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             const result = db
                 .prepare("UPDATE agent_bots SET approval_mode = ? WHERE domain_id = ? AND type = 'project'")
                 .run(approvalMode === 'auto' || approvalMode === 'human' ? approvalMode : null, projectId);
-            return Number(result.changes) > 0;
+            const changed = Number(result.changes) > 0;
+            if (changed) options.onLedgerChange?.(projectId);
+            return changed;
         },
         softDeleteBot(botId: string): boolean {
             const result = db
@@ -3160,8 +3024,10 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 ...(workitemId === undefined ? {} : { workitemId }),
             };
             // 任务的日志同时追加到 <任务目录>/journal.jsonl（append-only 的天然形状）
-            const work = dataRoot === undefined ? undefined : readWork(chatId);
+            const work = readWork(chatId);
             if (dataRoot !== undefined && work !== undefined) mirror(() => appendJournalLine(dataRoot, work, entry));
+            // 日志变了（Work 活动时刻 / 详情里的决策清单跟着变）→ 通知宿主广播 ledger.changed
+            if (work !== undefined) options.onLedgerChange?.(chatId);
             return entry;
         },
         journalOf(chatId: string, limit: number): JournalEntry[] {
@@ -3382,7 +3248,6 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
              * bot 那一行现在按 `domain_id` 找（bot id 与领域 id 脱钩，#11）。
              */
             db.prepare('DELETE FROM agent_bots WHERE domain_id = ?').run(chatId);
-            db.prepare('DELETE FROM work_works WHERE id = ?').run(chatId);
             db.prepare('DELETE FROM work_projects WHERE id = ?').run(chatId);
             // 日志是自己的表（2026-12-12，u252）：以前随 `events.subject` 的级联 / 显式删一起没了，
             // 现在得单独点名 —— 漏掉就是删了房间还留着一串日志。（`events` 表本身已在迁移 101 删掉，
@@ -3403,30 +3268,40 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitem:${chatId}`);
             // 号游标（`workitemnum:<work>`）同样要清：房间都没了，号留着只会在重建同名任务时接着往上跳
             db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitemnum:${chatId}`);
-            // worker 租约（批 11 / u42）：work 没了租约行与续期游标一起清（否则 orphan 且会挡住重名）；
-            // worker 的 Session 房（聊天条目 / bot / 会话快照）也一起点名清（它们没有自己的 task 行，没别处能发现）
-            const workerLeasesOf = db
-                .prepare('SELECT worker_bot_id, session_id FROM work_worker_leases WHERE work_id = ?')
-                .all(chatId) as Array<{ worker_bot_id: string; session_id: string }>;
-            for (const leaseRow of workerLeasesOf) {
-                db.prepare('DELETE FROM chat_entries WHERE chat_id = ?').run(leaseRow.session_id);
-                db.prepare('DELETE FROM agent_bots WHERE id = ?').run(leaseRow.worker_bot_id);
-                db.prepare('DELETE FROM agent_session_messages WHERE bot_id = ?').run(leaseRow.worker_bot_id);
-                db.prepare('DELETE FROM agent_session_state WHERE bot_id = ?').run(leaseRow.worker_bot_id);
+            // 执行者（worker）：work 没了，历次 worker 的 Session 房（聊天条目 / bot / 会话快照）也一起点名清
+            // （它们没有自己的 task 行，没别处能发现）。历史执行者从 work_events（worker_assigned）里找，
+            // 当前执行者直接从 work_works 行取（删除 work 行之前）。
+            const workerPairs = new Map<string, string>();
+            const workRowForWorkers = db.prepare('SELECT worker_bot_id, worker_session_id FROM work_works WHERE id = ?').get(chatId) as
+                | { worker_bot_id?: string | null; worker_session_id?: string | null }
+                | undefined;
+            if (
+                workRowForWorkers?.worker_bot_id != null &&
+                workRowForWorkers.worker_session_id != null
+            ) {
+                workerPairs.set(workRowForWorkers.worker_session_id, workRowForWorkers.worker_bot_id);
             }
-            // 委派（C1 薄叠加）：挂在租约上 —— 租约删了委派行 / 事件一起清（否则孤儿，且 JOIN 查不到）
-            const delegationsOfWork = db
-                .prepare(
-                    'SELECT d.id FROM work_delegations d JOIN work_worker_leases l ON l.id = d.lease_id ' +
-                        'WHERE l.work_id = ?',
-                )
-                .all(chatId) as Array<{ id: string }>;
-            for (const delegationRow of delegationsOfWork) {
-                db.prepare('DELETE FROM work_delegation_events WHERE delegation_id = ?').run(delegationRow.id);
-                db.prepare('DELETE FROM work_delegations WHERE id = ?').run(delegationRow.id);
+            const workerEvents = db
+                .prepare("SELECT data FROM work_events WHERE work_id = ? AND kind = 'worker_assigned'")
+                .all(chatId) as Array<{ data?: string | null }>;
+            for (const eventRow of workerEvents) {
+                try {
+                    const data = JSON.parse(String(eventRow.data ?? '')) as Record<string, unknown>;
+                    if (typeof data['sessionId'] === 'string' && typeof data['workerBotId'] === 'string') {
+                        workerPairs.set(data['sessionId'], data['workerBotId']);
+                    }
+                } catch {
+                    /* 数据坏了不影响删 Work */
+                }
             }
-            db.prepare('DELETE FROM work_worker_leases WHERE work_id = ?').run(chatId);
-            db.prepare('DELETE FROM work_counters WHERE scope LIKE ?').run(`lease:${chatId}:%`);
+            for (const [sessionId, workerBotId] of workerPairs) {
+                db.prepare('DELETE FROM chat_entries WHERE chat_id = ?').run(sessionId);
+                db.prepare('DELETE FROM agent_bots WHERE id = ?').run(workerBotId);
+                db.prepare('DELETE FROM agent_session_messages WHERE bot_id = ?').run(workerBotId);
+                db.prepare('DELETE FROM agent_session_state WHERE bot_id = ?').run(workerBotId);
+            }
+            db.prepare('DELETE FROM work_events WHERE work_id = ?').run(chatId);
+            db.prepare('DELETE FROM work_works WHERE id = ?').run(chatId);
             // 对话框草稿（synthetic scope，见 docs/drafts-design.md）挂在房间后面：
             // `dlg:<用途>:<chatId>`。删房间时一起清，不等 TTL
             db.prepare("DELETE FROM chat_drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(chatId)}`);
@@ -3463,139 +3338,14 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         saveProject(project: ProjectInput): ProjectRecord {
             return writeProject(project);
         },
-        insertDelegation(input: DelegationInsertInput): { row: DelegationRecord; created: boolean } {
-            const at = input.createdAt ?? Date.now();
-            return transaction(() => {
-                const lease = db
-                    .prepare('SELECT id, fencing_token FROM work_worker_leases WHERE id = ?')
-                    .get(input.leaseId) as { id: string; fencing_token: number } | undefined;
-                if (lease === undefined) {
-                    throw new Error(`委派挂的租约不存在：${input.leaseId}`, {
-                        cause: { code: 'delegation/lease-not-found' },
-                    });
-                }
-                // 幂等键 (lease_id, request_id)；attempt 缺省 = 该 Work 租约的 fencing token（执行尝试号）
-                const attempt = input.attempt ?? Number(lease.fencing_token);
-                const result = db
-                    .prepare(
-                        'INSERT OR IGNORE INTO work_delegations ' +
-                            '(id, lease_id, parent_workitem_id, request_id, revision, attempt, review_state, created_at, updated_at) ' +
-                            "VALUES (?,?,?,?,1,?,'not_requested',?,?)",
-                    )
-                    .run(input.id, input.leaseId, input.parentWorkItemId ?? null, input.requestId, attempt, at, at);
-                if (Number(result.changes) === 0) {
-                    const existing = db
-                        .prepare('SELECT id FROM work_delegations WHERE lease_id = ? AND request_id = ?')
-                        .get(input.leaseId, input.requestId) as { id: string } | undefined;
-                    if (existing === undefined) throw new Error(`委派记录已存在但查不到：${input.id}`);
-                    const row = delegationOfDb(existing.id);
-                    if (row === undefined) throw new Error(`委派记录已存在但查不到：${existing.id}`);
-                    return { row, created: false };
-                }
-                const inserted = delegationOfDb(input.id);
-                if (inserted === undefined) throw new Error(`委派记录刚写入却查不到：${input.id}`);
-                return { row: inserted, created: true };
-            });
+        appendWorkEvent(input: WorkEventInput): { row: WorkEventRecord; created: boolean } {
+            const result = transaction(() => appendWorkEventRow(db, input));
+            // 新事件可能同事务改了 review_state / 评审回执：通知宿主广播（created=false 的幂等重放不重复报）
+            if (result.created) options.onLedgerChange?.(input.workId);
+            return result;
         },
-        delegationOf(id: string): DelegationRecord | undefined {
-            return delegationOfDb(id);
-        },
-        delegationByRequest(parentWorkId: string, requestId: string): DelegationRecord | undefined {
-            const row = db
-                .prepare(
-                    `${DELEGATION_SELECT} WHERE l.work_id = ? AND d.request_id = ? ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`,
-                )
-                .get(parentWorkId, requestId) as Record<string, unknown> | undefined;
-            return row === undefined ? undefined : delegationRowOf(row);
-        },
-        listDelegations(filter?: DelegationFilter): DelegationRecord[] {
-            const where: string[] = [];
-            const args: Array<string> = [];
-            if (filter?.parentWorkId !== undefined) {
-                where.push('l.work_id = ?');
-                args.push(filter.parentWorkId);
-            }
-            if (filter?.childWorkId !== undefined) {
-                where.push('l.session_id = ?');
-                args.push(filter.childWorkId);
-            }
-            if (filter?.leaseId !== undefined) {
-                where.push('d.lease_id = ?');
-                args.push(filter.leaseId);
-            }
-            if (filter?.reviewState !== undefined) {
-                where.push('d.review_state = ?');
-                args.push(filter.reviewState);
-            }
-            const sql =
-                DELEGATION_SELECT +
-                (where.length === 0 ? '' : ` WHERE ${where.join(' AND ')}`) +
-                ' ORDER BY d.created_at ASC, d.rowid ASC';
-            const rows = db.prepare(sql).all(...args) as Record<string, unknown>[];
-            return rows.map(delegationRowOf);
-        },
-        appendDelegationEvent(input: DelegationEventInput): { row: DelegationEventRecord; created: boolean } {
-            const data = input.data === undefined || input.data === null ? null : JSON.stringify(input.data);
-            return transaction(() => {
-                const result = db
-                    .prepare(
-                        'INSERT OR IGNORE INTO work_delegation_events ' +
-                            '(event_id, delegation_id, parent_work_id, kind, reply_to, artifact_version, attempt, at, data) ' +
-                            'VALUES (?,?,?,?,?,?,?,?,?)',
-                    )
-                    .run(
-                        input.eventId,
-                        input.delegationId,
-                        input.parentWorkId,
-                        input.kind,
-                        input.replyTo ?? null,
-                        input.artifactVersion ?? null,
-                        input.attempt,
-                        input.at,
-                        data,
-                    );
-                if (Number(result.changes) === 0) {
-                    const existing = db
-                        .prepare('SELECT * FROM work_delegation_events WHERE event_id = ?')
-                        .get(input.eventId) as Record<string, unknown> | undefined;
-                    if (existing === undefined) throw new Error(`回执已存在但查不到：${input.eventId}`);
-                    return { row: delegationEventRowOf(existing), created: false };
-                }
-                // 评审态与事件同事务落库（events 是审计历史，review_state 是当前投影）
-                if (input.reviewState !== undefined) {
-                    db.prepare(
-                        'UPDATE work_delegations SET review_state = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
-                    ).run(input.reviewState, input.at, input.delegationId);
-                }
-                const inserted = db
-                    .prepare('SELECT * FROM work_delegation_events WHERE event_id = ?')
-                    .get(input.eventId) as Record<string, unknown> | undefined;
-                if (inserted === undefined) throw new Error(`回执刚写入却查不到：${input.eventId}`);
-                return { row: delegationEventRowOf(inserted), created: true };
-            });
-        },
-        listDelegationEvents(filter?: DelegationEventFilter): DelegationEventRecord[] {
-            const where: string[] = [];
-            const args: Array<string | number> = [];
-            if (filter?.parentWorkId !== undefined) {
-                where.push('parent_work_id = ?');
-                args.push(filter.parentWorkId);
-            }
-            if (filter?.delegationId !== undefined) {
-                where.push('delegation_id = ?');
-                args.push(filter.delegationId);
-            }
-            if (filter?.sinceSeq !== undefined) {
-                where.push('seq > ?');
-                args.push(filter.sinceSeq);
-            }
-            const sql =
-                'SELECT * FROM work_delegation_events' +
-                (where.length === 0 ? '' : ` WHERE ${where.join(' AND ')}`) +
-                ' ORDER BY seq ASC' +
-                (filter?.limit !== undefined ? ` LIMIT ${String(Math.max(0, Math.floor(filter.limit)))}` : '');
-            const rows = db.prepare(sql).all(...args) as Record<string, unknown>[];
-            return rows.map(delegationEventRowOf);
+        listWorkEvents(workId: string): WorkEventRecord[] {
+            return listWorkEventsOf(db, workId);
         },
         listWorkItems(workId: string): WorkItemRecord[] {
             return workItemStore.listWorkItems(workId);
@@ -3609,21 +3359,16 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         removeWorkItem(workId: string, workItemId: string): boolean {
             return dropWorkItem(workId, workItemId);
         },
-        workerLeaseOf(leaseId: string): WorkerLeaseRecord | undefined {
-            return workerLeaseStore.of(leaseId);
+        workerOfWork(workId: string): WorkerRecord | undefined {
+            return workerStore.workerOf(workId);
         },
-        workerLeaseBySession(sessionId: string): WorkerLeaseRecord | undefined {
-            return workerLeaseStore.ofSession(sessionId);
+        workerBySession(sessionId: string): WorkerRecord | undefined {
+            return workerStore.ofSession(sessionId);
         },
         workerChatOf(sessionId: string): Chat | undefined {
-            const row = db
-                .prepare(
-                    'SELECT * FROM work_worker_leases WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1',
-                )
-                .get(sessionId) as Record<string, unknown> | undefined;
-            if (row === undefined) return undefined;
-            const workId = String(row['work_id']);
-            // u78：租约是 Work 级（没有 workitem_id）—— worker 会话标题用 Work 标题
+            const worker = workerStore.ofSession(sessionId);
+            if (worker === undefined) return undefined;
+            const workId = worker.workId;
             const work = readWork(workId);
             const project = work === undefined ? undefined : workStore.readProject(work.projectId);
             const workTitle = (work?.title ?? '').trim();
@@ -3637,28 +3382,27 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     ...(dir === null || dir === '' ? {} : { dir }),
                     ...(work === undefined ? {} : { projectId: work.projectId }),
                     workId,
-                    leaseId: String(row['id']),
                 },
-                botId: String(row['worker_bot_id']),
+                botId: worker.workerBotId,
             };
         },
-        acquireWorkerLease(input: WorkerLeaseAcquireInput): WorkerLeaseRecord {
-            return workerLeaseStore.acquire(input);
+        assignWorker(input: WorkerAssignInput): WorkerAssignResult {
+            return workerStore.assign(input);
         },
-        heartbeatWorkerLease(input: { leaseId: string; token: number; callerBotId?: string }): WorkerLeaseRecord {
-            return workerLeaseStore.heartbeat(input);
+        heartbeatWorker(input: { workId: string; token: number; callerBotId?: string }): WorkerRecord {
+            return workerStore.heartbeat(input);
         },
-        releaseWorkerLease(input: { leaseId: string; token?: number; callerBotId?: string }): WorkerLeaseRecord {
-            return workerLeaseStore.release(input);
+        releaseWorker(input: { workId: string; token?: number; callerBotId?: string }): WorkerRecord {
+            return workerStore.release(input);
         },
-        revokeWorkerLease(input: { leaseId: string; reason?: string; callerBotId?: string }): WorkerLeaseRecord {
-            return workerLeaseStore.revoke(input);
+        revokeWorker(input: { workId: string; reason?: string; callerBotId?: string }): WorkerRecord {
+            return workerStore.revoke(input);
         },
-        listWorkerLeases(filter?: WorkerLeaseListFilter): WorkerLeaseRecord[] {
-            return workerLeaseStore.list(filter);
+        listWorkers(filter?: WorkerListFilter): WorkerRecord[] {
+            return workerStore.list(filter);
         },
-        reclaimExpiredWorkerLeases(input?: { workId?: string }): { expired: number; leases: WorkerLeaseRecord[] } {
-            return workerLeaseStore.reclaimExpired(input);
+        reclaimExpiredWorkers(input?: { workId?: string }): { expired: number; workers: WorkerRecord[] } {
+            return workerStore.reclaimExpired(input);
         },
         writeWorkerOutput(input: {
             workId: string;
@@ -3667,8 +3411,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             fencingToken: number;
             deliverable?: string;
             receipt?: string;
-        }): WorkerLeaseWriteResult {
-            return workerLeaseStore.write(input);
+        }): WorkerWriteResult {
+            return workerStore.write(input);
         },
         acceptWorkItem(workId: string, workItemId: string): WorkItemRecord {
             return acceptWorkItem(workId, workItemId);

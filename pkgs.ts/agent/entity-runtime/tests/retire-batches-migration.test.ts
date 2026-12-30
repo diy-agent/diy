@@ -35,7 +35,7 @@ function runtimeOf(store: ReturnType<typeof openTestStore>): MigrationRuntime {
 }
 
 describe('retire-batches 迁移 151', () => {
-    it('最终 schema：work_batches 不在；work_works 有 flow_current、无三列覆盖；work_flow_events 无 batch_id', () => {
+    it('最终 schema（含 162）：work_batches 不在；work_works 有 flow_current、无三列覆盖；flow 事件统一进 work_events', () => {
         const store = openTestStore(':memory:');
         const tables = new Set(
             (store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(
@@ -48,11 +48,13 @@ describe('retire-batches 迁移 151', () => {
         );
         expect(taskCols.has('flow_current')).toBe(true);
         for (const gone of ['model_key', 'reasoning_effort', 'instructions']) expect(taskCols.has(gone)).toBe(false);
+        // 162 起 work_flow_events 已并进 work_events（flow.* 事件，带 work_id）
+        expect(tables.has('work_flow_events')).toBe(false);
         const eventCols = new Set(
-            (store.db.prepare('PRAGMA table_info(work_flow_events)').all() as Array<{ name: string }>).map((r) => r.name),
+            (store.db.prepare('PRAGMA table_info(work_events)').all() as Array<{ name: string }>).map((r) => r.name),
         );
-        expect(eventCols.has('batch_id')).toBe(false);
         expect(eventCols.has('work_id')).toBe(true);
+        expect(eventCols.has('kind')).toBe(true);
         store.db.close();
     });
 
@@ -76,7 +78,7 @@ describe('retire-batches 迁移 151', () => {
             ALTER TABLE work_tasks ADD COLUMN model_key TEXT;
             ALTER TABLE work_tasks ADD COLUMN reasoning_effort TEXT;
             ALTER TABLE work_tasks ADD COLUMN instructions TEXT;
-            DROP TABLE work_flow_events;
+            DROP TABLE IF EXISTS work_flow_events;
             CREATE TABLE work_flow_events (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, batch_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, from_stage TEXT, to_stage TEXT, flow_id TEXT NOT NULL, "by" TEXT NOT NULL, reason TEXT);
             INSERT INTO work_flow_events (task_id, batch_id, at, kind, from_stage, to_stage, flow_id, "by") VALUES ('w1', '2', 10, 'advance', 'dev', 'verify', 'dev', 'human');
         `);

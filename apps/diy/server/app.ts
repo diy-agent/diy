@@ -237,23 +237,13 @@ import {
     startSourcesRefresh,
 } from '@diy-agent/model-catalog';
 import { recoverAll, recoverTargets } from '@diy-agent/diy-maintenance';
-import {
-    createDelegationPolicy,
-    createDelegationService,
-    createDelegationSnapshot,
-    type DelegationContext,
-    type DelegationService,
-    type DelegationStorePort,
-} from '@diy-agent/delegation';
-import { createSubagentService, type SubagentRuntime } from '@diy-agent/subagent';
-import type { SubagentEvent, SubagentPolicyPort } from '@diy-agent/subagent-contracts';
-import { createSubagentAdapter, type ChildSpawnInput } from './subagent-adapter';
-import { buildDelegationPrompt, createDelegationAdapter } from './delegation-adapter';
+import { createWorkReviewService, type WorkReviewService } from './work-review';
+import { buildWorkerPrompt } from './worker-prompt';
 import { createAutoAcceptScheduler, type AutoAcceptScheduler } from './auto-accept';
 import {
     createFlowLoopSupervisor,
     DEFAULT_FLOW_LOOP_SETTINGS,
-    isOpenDelegation,
+    isOpenWorker,
     normalizeFlowLoopSettings,
     type FlowLoopSettings,
     type FlowLoopSupervisor,
@@ -523,12 +513,10 @@ const _COLORS = ['#7cc4ff', '#f7b267', '#a3e635', '#f472b6', '#c084fc', '#38bdf8
 let config: DiyConfig;
 let store: AsyncStore;
 /**
- * 上层委派 + 下层 subagent（批 25 / P0-2）：组合根装配的进程级一份（createDiyApp 每次重写）。
- * 放模块级是因为 `botOf()` / `postMessage` 宿主 / 上下文 provider 都是模块级函数，要现取。
+ * Work 评审 / 回执服务（Work #281：没有 delegation —— 评审就是 Work 的状态）：
+ * 组合根装配的进程级一份（createDiyApp 每次重写）。
  */
-let delegationService: DelegationService | undefined;
-let delegationContext: DelegationContext | undefined;
-let subagentRuntime: SubagentRuntime | undefined;
+let workReviewService: WorkReviewService | undefined;
 /**
  * flow-loop（上层监督 / 恢复，批 25 / P0-3）：组合根装配的进程级一份（createDiyApp 每次重写）。
  * 默认自动挡开启（非只读 + 自动挡开，bot 代驾）；readonly=true 是主动关闭（只检测记录、不通知不写账）。
@@ -538,28 +526,27 @@ let flowLoopSupervisor: FlowLoopSupervisor | undefined;
 let flowLoopSettings: FlowLoopSettings = { ...DEFAULT_FLOW_LOOP_SETTINGS };
 /** flow-loop 通知的作者（进房间时间线；监督通知唤醒 bot，自动挡动作结果 quiet 只留痕） */
 const FLOW_LOOP_AUTHOR: Author = { id: 'flow-loop', name: 'flow-loop', color: '#a1a1aa', role: 'system' };
-/** 委派回执 / 父指令的作者（进房间时间线，quiet 不叫醒） */
-const DELEGATION_AUTHOR: Author = { id: 'delegation', name: '委派回执', color: '#a1a1aa', role: 'system' };
+/** Work 回执 / 父指令的作者（进房间时间线，quiet 不叫醒） */
+const WORK_AUTHOR: Author = { id: 'work', name: 'Work 回执', color: '#a1a1aa', role: 'system' };
 
 /**
- * 委派「状态类」通知（请审进父 inbox / settled 等回执）落房间的 quiet 系统条目：
+ * Work 评审「状态类」通知（回执 / 回收留痕）落房间的 quiet 系统条目：
  * 推变化、不打断当前轮（下一轮才 ingress），不占模型轮次。
  *
- * 注意：「指令类」（打回 / 授权合入 / 回收）不走这里 —— 那些要唤醒子起一轮按指令走
- * （普通 bot → 子房间消息，见下面 notifyChild）；这里的 quiet 只留给状态通知与降级兜底。
+ * 「指令类」（打回 / 授权合入）不走这里 —— 那些要唤醒 worker 起一轮按指令走
+ * （普通 bot → worker 房间消息，见 notifyChild）；quiet 只留给状态通知与降级兜底。
  */
-async function notifyDelegationQuiet(input: { workId: string; text: string; tag: string }): Promise<void> {
-    // 批 11 / u43：Work → 所属项目的 dir bot 房（project 房）；worker Session 等非 task 房间 → 它自己
+async function notifyWorkQuiet(input: { workId: string; text: string; tag: string }): Promise<void> {
     const roomId = (await workRoomIdOf(input.workId)) ?? input.workId;
     const actor = await chatOf(roomId);
     if (actor === undefined) return;
     await actor.say({
         text: input.text,
-        author: DELEGATION_AUTHOR,
+        author: WORK_AUTHOR,
         kind: 'system',
         quiet: true,
-        quietReason: `委派${input.tag}（只留痕、不打断；下一轮才 ingress）`,
-        notify: { kind: 'delegation', text: input.text },
+        quietReason: `Work${input.tag}（只留痕、不打断；下一轮才 ingress）`,
+        notify: { kind: 'work', text: input.text },
     });
 }
 /** 建任务（建房 + 建 bot）的唯一实现由 `bindDiyApi` 里的 `createDomainBot` 注入（避免第二份建房代码） */
@@ -570,8 +557,6 @@ let createChildWorkImpl:
           data?: Record<string, unknown>;
       }) => Promise<Omit<Chat, 'data'> & Record<string, unknown>>)
     | undefined;
-/** 委派树最大深度（父可派子，子不能再派孙） */
-const DELEGATION_MAX_DEPTH = 1;
 /**
  * 模型请求最底层 fetch 的装饰器（故障注入；缺省由 devChaos.decorate 提供）。
  *
@@ -1112,41 +1097,60 @@ function scheduleLedgerChange(workId: string): void {
         const ids = [...ledgerChangedPending];
         ledgerChangedPending.clear();
         for (const id of ids) broadcast(id, { kind: 'ledger.changed' });
+        /*
+         * store 写钩子只报 workId（它不知道房间拓扑），而项目页左栏 / 导航蜂窝订阅的是**项目房**。
+         * 这里把 Work / 账本变化同步广播到所属项目房 —— 不补这一步，项目页要等 30s 轮询才更新
+         * （validator: 写入后 project room 收到 ledger.changed）。
+         */
+        void (async () => {
+            if ((store as AsyncStore | undefined) === undefined) return;
+            const projectIds = new Set<string>();
+            for (const id of ids) {
+                const work = await store.workOf(id).catch(() => undefined);
+                if (work !== undefined) projectIds.add(work.projectId);
+            }
+            for (const projectId of projectIds) {
+                if (ids.includes(projectId)) continue;
+                broadcast(projectId, { kind: 'ledger.changed' });
+            }
+        })().catch((error: unknown) => {
+            log.warn('广播 ledger.changed 到项目房失败', { ids }, error);
+        });
     }, 30);
     (ledgerChangedTimer as { unref?: () => void }).unref?.();
 }
 
 /**
- * worker 租约变化 → 项目房事件 `lease.changed`（u84）。
+ * 执行者（worker）变化 → 项目房事件 `worker.changed`（Work #281，原 lease.changed）。
  *
- * 挂在租约 store 的变更钩子上（acquire / release / revoke / 过期懒判 / write —— 心跳不触发），
- * 30ms 合并同一 tick 的多次变；侧栏蜂窝收到即重拉 `workerLeases.list`（不再只靠 5s 轮询）。
+ * 挂在 worker store 的变更钩子上（assign / release / revoke / 过期懒判 / write —— 心跳不触发），
+ * 30ms 合并同一 tick 的多次变；侧栏蜂窝收到即重拉 `works.worker.list`（不再只靠 5s 轮询）。
  * 广播到**项目房**（蜂窝挂在项目行上），不是 Work 房。
  */
-const leaseChangedPending = new Set<string>();
-let leaseChangedTimer: ReturnType<typeof setTimeout> | undefined;
-function scheduleLeaseChange(workId: string): void {
+const workerChangedPending = new Set<string>();
+let workerChangedTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleWorkerChange(workId: string): void {
     if (workId === '') return;
-    // 租约变化（释放 / 回收 / 过期）可能让「在办委派」清空 → 可验收
+    // 执行者变化（释放 / 回收 / 过期）可能让「在办」清空 → 可验收
     autoAcceptScheduler?.schedule(workId);
-    leaseChangedPending.add(workId);
-    if (leaseChangedTimer !== undefined) return;
-    leaseChangedTimer = setTimeout(() => {
-        leaseChangedTimer = undefined;
-        const ids = [...leaseChangedPending];
-        leaseChangedPending.clear();
+    workerChangedPending.add(workId);
+    if (workerChangedTimer !== undefined) return;
+    workerChangedTimer = setTimeout(() => {
+        workerChangedTimer = undefined;
+        const ids = [...workerChangedPending];
+        workerChangedPending.clear();
         void (async () => {
             const projectIds = new Set<string>();
             for (const id of ids) {
                 const work = await store.workOf(id);
                 if (work !== undefined) projectIds.add(work.projectId);
             }
-            for (const projectId of projectIds) broadcast(projectId, { kind: 'lease.changed' });
+            for (const projectId of projectIds) broadcast(projectId, { kind: 'worker.changed' });
         })().catch((error: unknown) => {
-            log.warn('广播 lease.changed 失败', { ids }, error);
+            log.warn('广播 worker.changed 失败', { ids }, error);
         });
     }, 30);
-    (leaseChangedTimer as { unref?: () => void }).unref?.();
+    (workerChangedTimer as { unref?: () => void }).unref?.();
 }
 
 // ─── 全局活动（实例级，不属于任何房间）───────────────────────────
@@ -1657,7 +1661,7 @@ async function adoptDerived(spec: Chat): Promise<void> {
  * 两半加起来与搬出前的 `buildChatTools` 一样：diy 房间的工具表不变。
  */
 function buildDiyTools(options: ChatToolsOptions): ToolSet {
-    const { onJournal, workItems, artifacts, workerLeases, ...generic } = options;
+    const { onJournal, workItems, artifacts, workers, ...generic } = options;
     return {
         ...buildChatTools(generic),
         ...buildWorkTools({
@@ -1665,7 +1669,7 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
             journalKinds: JOURNAL_KINDS,
             ...(workItems === undefined ? {} : { workItems }),
             ...(artifacts === undefined ? {} : { artifacts }),
-            ...(workerLeases === undefined ? {} : { workerLeases }),
+            ...(workers === undefined ? {} : { workers }),
             artifactKinds: ARTIFACT_KINDS,
         }),
         // MCP 工具（`mcp__<server>__<tool>`）：快照每轮现取，后台连接成功后下一轮即可见
@@ -1674,54 +1678,16 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
 }
 
 /**
- * 派活建子（批 11 / u42 PR-B：委派切流）：**acquire worker 租约** ——
- * 建 worker bot（type=worker · parent_bot_id）+ Session（1:1 租约/会话），
- * 不建子 task 账本 / 不建子批。
- *
- * 旧的「建子 task」机制退出新派（153 已把旧子 Work / task session 迁到新结构）。
- * 返回 `childWorkId` = worker Session id（委派行这条仍是回执 / 待办 / 审批的定位键）。
+ * 收口 / 停止 worker（Work #281：执行者是 Work 的属性，1:1）：按 workId 释放或回收当前执行者。
  */
-async function spawnDelegatedChild(input: ChildSpawnInput): Promise<{
-    childWorkId: string;
-    leaseId: string;
-}> {
-    // 批 11 / u43：父任务是 Work（没有聊天房 / task bot）→ 查 work_works 行，派活者 = Work.owner_bot_id（dir bot）
-    const parent = await store.workOf(input.parentWorkId);
-    if (parent === undefined) {
-        throw new Error(`父任务不存在：${input.parentWorkId}`, { cause: { code: 'work/spawn-parent-not-work' } });
-    }
-    // u78：租约是 Work 级（worker 领整个 Work，覆盖它的全部 WorkItem）；parentWorkItemId 仅作委派记录
-    const parentBotId = parent.ownerBotId ?? (await dirBotOfProject(parent.projectId))?.id;
-    if (parentBotId === undefined || parentBotId === '') {
-        throw new Error(`父任务没有 owner dir bot，不能派活：${input.parentWorkId}`, {
-            cause: { code: 'delegation/parent-bot-missing' },
-        });
-    }
-    // acquire 全程一个事务（建 worker bot + Session + 租约；失败不留孤儿）
-    const lease = await store.acquireWorkerLease({
-        workId: input.parentWorkId,
-        parentBotId,
-    });
-    return { childWorkId: lease.sessionId, leaseId: lease.id };
-}
-
-/**
- * 委派收口 / 停止时映射到租约（PR-B）：
- *   · 停止（stopChild） / 失败收口 → revoke；子完则（merged / settled）→ release。
- */
-async function endWorkerLeaseOf(
-    leaseId: string | null | undefined,
-    action: 'release' | 'revoke',
-    reason: string,
-): Promise<void> {
-    if (leaseId === null || leaseId === undefined || leaseId === '') return;
+async function endWorkerOf(workId: string, action: 'release' | 'revoke', reason: string): Promise<void> {
     try {
-        const lease = await store.workerLeaseOf(leaseId);
-        if (lease === undefined || lease.status !== 'active') return;
-        if (action === 'release') await store.releaseWorkerLease({ leaseId });
-        else await store.revokeWorkerLease({ leaseId, reason });
+        const worker = await store.workerOfWork(workId);
+        if (worker === undefined || worker.status !== 'active') return;
+        if (action === 'release') await store.releaseWorker({ workId });
+        else await store.revokeWorker({ workId, reason });
     } catch (error) {
-        log.warn('收口 / 停止 worker 租约失败', { leaseId, action, reason }, error);
+        log.warn('收口 / 停止 worker 失败', { workId, action, reason }, error);
     }
 }
 
@@ -1741,7 +1707,6 @@ function mountFlowLoopSupervisor(): void {
         listWorks: () => store.listWorks(),
         workOf: (workId) => store.workOf(workId),
         listWorkItems: (workId) => store.listWorkItems(workId),
-        listDelegations: (filter) => store.listDelegations(filter),
         lastItemAtByChat: (chatIds) => store.lastItemAtByChat(chatIds),
         pendingAsksByChat: () => store.pendingAsksByChat(),
         queuedByChat: () => store.queuedByChat(),
@@ -1881,8 +1846,6 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             catalog: () => flowsConfig,
             // 全局审批挡默认（任务可覆写）：上下文 / batch 工具读它
             flowSettings: () => flowSettings,
-            // 任务上下文扩展（委派父子身份）：上层贡献者，现取（改了立刻进增量）
-            taskExtensions: (workId) => delegationContext?.taskExtensions(workId),
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
@@ -1954,58 +1917,50 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
                 post: async ({ fromBotId, toBotId, text, replyTo, kind, artifactVersion }) => {
                     const fromChatId = (await store.listBots()).find((item) => item.id === fromBotId)?.domainId;
                     let target = toBotId;
-                    // 委派别名（parent / child）：由上层目标解析端口展开（同树内）
-                    if (fromChatId !== undefined && (toBotId === 'parent' || toBotId === 'child')) {
-                        const resolved = delegationContext?.resolveTargetOf(fromChatId, toBotId);
-                        if (resolved === undefined) {
-                            return {
-                                ok: false,
-                                error: `找不到委派别名「${toBotId}」（当前任务不在委派树里，或没有唯一的对应任务）`,
-                            };
+                    // 父别名（parent）：worker 会话（执行者）的 parent = 该 Work 所属项目的 dir bot 房
+                    const workerOfFrom =
+                        fromChatId === undefined ? undefined : await store.workerBySession(fromChatId);
+                    if (toBotId === 'parent' || toBotId === 'child') {
+                        if (toBotId === 'child') {
+                            return { ok: false, error: '没有 child：Work 与执行者 1:1，worker 不再下派' };
                         }
-                        target = resolved;
+                        const parentRoom = workerOfFrom === undefined ? undefined : await workRoomIdOf(workerOfFrom.workId);
+                        if (parentRoom === undefined) {
+                            return { ok: false, error: '找不到 parent（当前会话不是某张 Work 的执行者）' };
+                        }
+                        target = parentRoom;
                     }
                     // 与 `chat.send` 的 bot 分支同一实现（`sendAsBot`）。
                     // （`toBotId` 其实是对方对话的 id —— post-message 工具从 `chat.list` 拿的，老名字是成员时代的遗留。）
                     const sent = await sendAsBot({ chatId: target, text, sourceBotId: fromBotId });
-                    if (sent.ok && fromChatId !== undefined) {
-                        // 可审回执（P0-4）：子 → 父发消息记一条回执（review-request / blocked / merged；幂等 eventId）
-                        const parentOfFrom = delegationContext?.resolveTargetOf(fromChatId, 'parent');
-                        if (parentOfFrom === target) {
+                    if (sent.ok && workerOfFrom !== undefined) {
+                        const parentRoom = await workRoomIdOf(workerOfFrom.workId);
+                        if (parentRoom === target) {
+                            const workId = workerOfFrom.workId;
                             if (kind === undefined || kind === 'review-request') {
-                                await delegationService
+                                await workReviewService
                                     ?.recordReviewRequest({
-                                        fromWorkId: fromChatId,
-                                        toWorkId: target,
+                                        workId,
                                         messageId: sent.messageId,
                                         ...(replyTo === undefined ? {} : { replyTo }),
                                         ...(artifactVersion === undefined ? {} : { artifactVersion }),
                                     })
                                     .catch((error: unknown) =>
-                                        log.warn(
-                                            'post_message 回执落库失败（消息已送达）',
-                                            { fromChatId, kind },
-                                            error,
-                                        ),
+                                        log.warn('post_message 回执落库失败（消息已送达）', { workId, kind }, error),
                                     );
                             } else {
-                                await delegationService
+                                await workReviewService
                                     ?.report({
-                                        childWorkId: fromChatId,
+                                        workId,
                                         kind,
                                         eventId: `msg:${sent.messageId}`,
-                                        // 消息本身已投到父房间：不再另发 quiet 系统通知（时间线不重复一条）
                                         notifyParent: false,
                                         ...(replyTo === undefined ? {} : { replyTo }),
                                         ...(artifactVersion === undefined ? {} : { artifactVersion }),
                                         data: { messageId: sent.messageId },
                                     })
                                     .catch((error: unknown) =>
-                                        log.warn(
-                                            'post_message 回执落库失败（消息已送达）',
-                                            { fromChatId, kind },
-                                            error,
-                                        ),
+                                        log.warn('post_message 回执落库失败（消息已送达）', { workId, kind }, error),
                                     );
                             }
                         }
@@ -2444,6 +2399,17 @@ async function workRowOf(
         flowCurrent?: string | null;
         approvalMode?: string | null;
         ownerBotId?: string | null;
+        workerBotId?: string | null;
+        workerSessionId?: string | null;
+        fencingToken?: number;
+        workerStatus?: string | null;
+        workerHeartbeatAt?: number | null;
+        workerExpiresAt?: number | null;
+        workerStartedAt?: number | null;
+        workerEndedAt?: number | null;
+        reviewState?: string;
+        reviewRequestId?: string | null;
+        reviewRevision?: number;
     },
     /** works.list 批量算好的活动时间（不传就点查一次；避免列表 N+1） */
     lastActivityAt?: number,
@@ -2472,6 +2438,18 @@ async function workRowOf(
         // Work 级优先级 = 它全部 WorkItems 的最大优先级投影（2026-12-30 Work #278；不落列）
         ...(priority === undefined ? {} : { priority }),
         ...(taskDir === undefined ? {} : { taskDir }),
+        // 执行者 / 评审态（Work #281：并回 Work 行，1:1）
+        ...(work.workerBotId == null ? {} : { workerBotId: work.workerBotId }),
+        ...(work.workerSessionId == null ? {} : { workerSessionId: work.workerSessionId }),
+        ...(work.fencingToken === undefined ? {} : { fencingToken: work.fencingToken }),
+        ...(work.workerStatus == null ? {} : { workerStatus: work.workerStatus }),
+        ...(work.workerHeartbeatAt == null ? {} : { workerHeartbeatAt: work.workerHeartbeatAt }),
+        ...(work.workerExpiresAt == null ? {} : { workerExpiresAt: work.workerExpiresAt }),
+        ...(work.workerStartedAt == null ? {} : { workerStartedAt: work.workerStartedAt }),
+        ...(work.workerEndedAt == null ? {} : { workerEndedAt: work.workerEndedAt }),
+        reviewState: work.reviewState ?? 'not_requested',
+        ...(work.reviewRequestId == null ? {} : { reviewRequestId: work.reviewRequestId }),
+        ...(work.reviewRevision === undefined ? {} : { reviewRevision: work.reviewRevision }),
     };
 }
 
@@ -3571,8 +3549,8 @@ export async function createDiyApp(opts: {
                 isolated: config.dbMode === 'isolated',
                 dbTracing: { slowMs: Number.isNaN(slowDbMs) ? DEFAULT_SLOW_DB_MS : Math.max(0, slowDbMs) },
                 onLedgerChange: scheduleLedgerChange,
-                onLeaseChange: scheduleLeaseChange,
-                onLeaseWarn: (message, meta) => log.warn(message, meta ?? {}),
+                onWorkerChange: scheduleWorkerChange,
+                onWorkerWarn: (message, meta) => log.warn(message, meta ?? {}),
             }),
         );
     } catch (error) {
@@ -3777,128 +3755,47 @@ export async function createDiyApp(opts: {
     );
 
     /*
-     * 上层委派 + 下层 subagent（批 25 / P0-2）装配。
-     * 依赖倒置：store 端口 → 适配器（建子 / 投递 / 开工）→ 策略 + 上下文端口 → subagent → delegation。
-     * 幂等键 / 委派记录的真源在 work_delegations（迁移 145）；这里只管装配。
+     * Work 评审 / 回执服务（Work #281：没有 delegation —— 评审就是 Work 的状态）装配。
+     * 真源：work_works.review_state（当前态）+ work_events（历史 / 回执）。
      */
     {
-        const delegationSnapshot = createDelegationSnapshot();
-        const delegationStorePort: DelegationStorePort = {
-            insertDelegation: (input) => store.insertDelegation(input),
-            delegationOf: (id) => store.delegationOf(id),
-            delegationByRequest: (parentWorkId, requestId) => store.delegationByRequest(parentWorkId, requestId),
-            listDelegations: (filter) => store.listDelegations(filter),
-            appendDelegationEvent: (input) => store.appendDelegationEvent(input),
-            listDelegationEvents: (filter) => store.listDelegationEvents(filter),
-        };
-        const context = createDelegationAdapter({ snapshot: delegationSnapshot });
-        const adapter = createSubagentAdapter({
-            spawnChild: spawnDelegatedChild,
-            deliverMessage: async ({ fromWorkId, toWorkId, text }) => {
-                // 批 11 / u43：父 Work 没有 task bot → 来源 = Work.owner_bot_id（dir bot）
-                const sourceBotId = await senderBotIdOf(fromWorkId);
-                if (sourceBotId === undefined) return { ok: false, error: `发送方任务没有 bot：${fromWorkId}` };
-                return await sendAsBot({ chatId: toWorkId, text, sourceBotId });
+        const service = createWorkReviewService({
+            store,
+            notifyParent: async ({ work, text }) => {
+                await notifyWorkQuiet({ workId: work.id, text, tag: '回执' });
             },
-            attachChild: async ({ delegationId, leaseId, requestId, parentWorkItemId }) => {
-                // C1（2026-12-29 u1）：委派行挂在刚 acquire 的租约上（lease_id NOT NULL）；
-                // 父 Work / 子 session 由存储按 lease 关联投影，不落重复列。
-                const inserted = await store.insertDelegation({
-                    id: delegationId,
-                    leaseId,
-                    requestId,
-                    parentWorkItemId: parentWorkItemId ?? null,
-                });
-                // 2026-12-26（第三轮实验 F1）：内存快照也要立刻更新 —— attachChild 在首投消息之前跑；
-                // 若等 delegate() 里那份 upsert（在子被叫醒之后），子首轮建上下文时 snapshot.byChild
-                // 还是 undefined → 委派子判定为假 → 账本提示照旧注入（system 快照固化整会话）。
-                delegationSnapshot.upsert(inserted.row);
-            },
-            stopChild: async ({ workId }) => {
-                bots.get(workId)?.stop();
-                // 新委派（worker 租约）的「停子」= revoke 它名下的租约
-                const lease = await store.workerLeaseBySession(workId);
-                if (lease !== undefined && lease.status === 'active') {
-                    await endWorkerLeaseOf(lease.id, 'revoke', '委派停止');
-                }
-            },
-        });
-        let eventSink: ((event: SubagentEvent) => Promise<void>) | undefined;
-        const policy = createDelegationPolicy({
-            store: delegationStorePort,
-            isClosed: async (workId) => (await store.workOf(workId))?.status === 'closed',
-            maxDepth: DELEGATION_MAX_DEPTH,
-        });
-        const policyPort: SubagentPolicyPort = {
-            ...policy,
-            onEvent: async (event) => {
-                // flow-loop 事件驱动：子 agent 生命周期事件（去抖合并）
-                flowLoopSupervisor?.trigger({ kind: 'event', workId: event.id, detail: event.kind });
-                if (eventSink !== undefined) await eventSink(event);
-            },
-        };
-        subagentRuntime = createSubagentService({
-            adapter,
-            policy: policyPort,
-            context: context.contextPort,
-            resolver: context.resolver,
-            maxDepth: DELEGATION_MAX_DEPTH,
-        });
-        const service = createDelegationService({
-            subagent: subagentRuntime,
-            store: delegationStorePort,
-            snapshot: delegationSnapshot,
-            // 状态类通知（请审进父 inbox / settled 等回执）：quiet 系统条目（推变化、不打断父轮；下一轮才 ingress）
-            notifyParent: async ({ delegation, text }) => {
-                await notifyDelegationQuiet({ workId: delegation.parentWorkId, text, tag: '回执' });
-            },
-            //
-            // 指令类（打回 / 授权合入）：唤醒式投递 —— 父 bot → 子房间的普通消息
-            // （普通消息会叫醒成员，起一轮让子按指令走；走 sendAsBot 与 post_message 同一条路）。
-            // 2026-12-26（第二轮实验 F3）：`reclaimed`（回收）是**收口信息**，不需要子再干活 →
-            // 走 quiet 系统条目（只留痕，不唤醒子多跑一轮）。
-            // 父 bot 不在 / 投递失败时退化为 quiet 系统条目（至少留痕，不静默丢指令）。
-            notifyChild: async ({ delegation, event, text }) => {
-                const childWorkId = delegation.childWorkId;
-                if (childWorkId === null) return;
-                if (event.kind === 'reclaimed') {
-                    await notifyDelegationQuiet({ workId: childWorkId, text, tag: '回收（只留痕）' });
+            notifyChild: async ({ work, event, text, quiet }) => {
+                const workerSessionId = work.workerSessionId;
+                if (workerSessionId === null || workerSessionId === undefined) return;
+                if (quiet) {
+                    await notifyWorkQuiet({ workId: workerSessionId, text, tag: '回收（只留痕）' });
                     return;
                 }
-                // 批 11 / u43：父 Work 没有 task bot → 来源 = Work.owner_bot_id（dir bot）
-                const parentBotId = await senderBotIdOf(delegation.parentWorkId);
+                const parentBotId = await senderBotIdOf(work.id);
                 if (parentBotId === undefined) {
-                    log.warn('委派指令找不到父 bot，退化 quiet 系统条目', { delegationId: delegation.id });
-                    await notifyDelegationQuiet({ workId: childWorkId, text, tag: '指令（降级）' });
+                    log.warn('Work 指令找不到父 bot，退化 quiet 系统条目', { workId: work.id, event: event.eventId });
+                    await notifyWorkQuiet({ workId: workerSessionId, text, tag: '指令（降级）' });
                     return;
                 }
-                const sent = await sendAsBot({ chatId: childWorkId, text, sourceBotId: parentBotId });
+                const sent = await sendAsBot({ chatId: workerSessionId, text, sourceBotId: parentBotId });
                 if (!sent.ok) {
-                    log.warn('委派指令唤醒式投递失败，退化 quiet 系统条目', {
-                        delegationId: delegation.id,
-                        childWorkId,
+                    log.warn('Work 指令唤醒式投递失败，退化 quiet 系统条目', {
+                        workId: work.id,
+                        workerSessionId,
                         error: sent.error,
                     });
-                    await notifyDelegationQuiet({ workId: childWorkId, text, tag: '指令（降级）' });
+                    await notifyWorkQuiet({ workId: workerSessionId, text, tag: '指令（降级）' });
                 }
             },
-            // 委派收口（子回报 merged / 父 reclaim / 结算回执 settled·failed·stopped）→ 映射到 worker 租约：
-            // 子完则 release，回收·失败·停止 revoke。worker Session 没有 task 状态可改。
-            onConcluded: async ({ delegation, cause }) => {
-                const childWorkId = delegation.childWorkId;
-                if (childWorkId !== null) bots.get(childWorkId)?.stop();
-                const leaseId = delegation.leaseId;
-                if (leaseId === null || leaseId === undefined || leaseId === '') return;
-                const action = cause === 'merged' || cause === 'settled' ? 'release' : 'revoke';
-                await endWorkerLeaseOf(leaseId, action, `委派收口：${cause}`);
+            onConcluded: async ({ work, cause }) => {
+                const workerSessionId = work.workerSessionId;
+                if (workerSessionId !== null && workerSessionId !== undefined) {
+                    bots.get(workerSessionId)?.stop();
+                }
+                await endWorkerOf(work.id, cause === 'merged' ? 'release' : 'revoke', `Work 收口：${cause}`);
             },
         });
-        eventSink = async (event) => await service.onEvent(event);
-        delegationService = service;
-        delegationContext = context;
-        // 启动重放（D2/D5）：未收口委派的子记录装回 subagent。
-        const open = await bootStageAsync('delegationReplay', () => service.replayOpen());
-        void open;
+        workReviewService = service;
     }
 
     // flow-loop（上层监督 / 恢复，批 25 / P0-3）装配：默认自动挡开启，见 mountFlowLoopSupervisor 头注
@@ -4282,7 +4179,7 @@ export async function createDiyApp(opts: {
          * Work 级验收 / 归档核心（2026-12-28 u74；Work #276 起 `works.accept` 与 auto 挡自动验收**共用**）：
          * done WorkItem 全收成 closed + Work 归档（close）。
          * 前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（执行租约 active；
-         * 评审 pending 但租约已终态不算在办 —— 判据与 flow-loop 的 isOpenDelegation 同一份）。
+         * 评审 pending 但执行者已终态不算在办 —— 判据与 flow-loop 的 isOpenWorker 同一份）。
          */
         const acceptWorkCore = async (
             workId: string,
@@ -4320,12 +4217,10 @@ export async function createDiyApp(opts: {
             if (flowError !== undefined) {
                 throw new Error(flowError, { cause: { code: 'work/flow-incomplete' } });
             }
-            const activeDelegations = (await store.listDelegations({ parentWorkId: workId })).filter((row) =>
-                isOpenDelegation(row),
-            );
-            if (activeDelegations.length > 0) {
-                throw new Error(`还有 ${String(activeDelegations.length)} 个在办委派：不能验收 Work`, {
-                    cause: { code: 'work/active-delegations' },
+            const worker = await store.workerOfWork(workId);
+            if (worker !== undefined && isOpenWorker({ workerStatus: worker.status })) {
+                throw new Error('还有在办的执行者（worker 仍在做）：不能验收 Work', {
+                    cause: { code: 'work/active-worker' },
                 });
             }
             const closedIds = await store.acceptDoneWorkItems(workId);
@@ -4350,7 +4245,7 @@ export async function createDiyApp(opts: {
             'work/empty',
             'work/open-items',
             'work/flow-incomplete',
-            'work/active-delegations',
+            'work/active-worker',
             'agent/approval-human-required',
         ]);
         /** 过渡期互斥：旧 flow-loop 自动挡仍按旧配置开着时让它处理，避免两套同时动作 / 跳环 */
@@ -4624,40 +4519,45 @@ export async function createDiyApp(opts: {
                     return await workRowOf(work);
                 },
                 /**
-                 * 父任务按需创建子任务（兼容薄壳 → 批 25 / P0-2 委派）：
-                 * 改走上层 delegation + subagent 端口（幂等 requestId / 父批WorkItem绑定 / 委派记录）。
-                 * 不传 autoStart 时保持旧语义（只建不叫醒）；传 requestId 则幂等。
+                 * 给 Work 派执行者（worker；Work #281：执行者并回 Work，1:1）并投首条说明叫醒它。
+                 * 不建子 Work 账本 / 不建子批；幂等键 = requestId（写进 review_request_id）。
                  */
                 spawn: async ({ input }) => {
-                    if (delegationService === undefined) {
-                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    const work = await store.workOf(input.workId);
+                    if (work === undefined) {
+                        throw new Error(`Work 不存在：${input.workId}`, { cause: { code: 'work/not-found' } });
+                    }
+                    const parentBotId = (await senderBotIdOf(work.id)) ?? undefined;
+                    if (parentBotId === undefined) {
+                        throw new Error(`Work 没有 owner dir bot，不能派活：${work.id}`, {
+                            cause: { code: 'work/parent-bot-missing' },
+                        });
                     }
                     const requestId = input.requestId ?? `spawn:${crypto.randomUUID()}`;
                     const prompt =
                         input.prompt ??
-                        buildDelegationPrompt({
-                            title: input.title,
-                            workItems: input.workItems,
+                        buildWorkerPrompt({
+                            title: input.title ?? work.title,
+                            ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
                             ...(input.plan === undefined ? {} : { plan: input.plan }),
                         });
-                    // 2026-12-25 用户裁：子任务默认无批无流 —— 不建派活批/子WorkItem、不继承父 flow；
-                    // workItems 只进首条任务说明（buildDelegationPrompt 已拼进 prompt）。
-                    const result = await delegationService.delegate({
-                        parentWorkId: input.parentId,
+                    const { worker, created } = await store.assignWorker({
+                        workId: work.id,
+                        parentBotId,
                         requestId,
-                        title: input.title,
-                        prompt,
-                        autoStart: input.autoStart === true,
-                        ...(input.parentWorkItemId === undefined ? {} : { parentWorkItemId: input.parentWorkItemId }),
                     });
-                    const childId = result.childWorkId;
-                    if (childId === null) {
-                        throw new Error('委派未产出子任务 id', { cause: { code: 'delegation/missing-child' } });
+                    let messageId: string | null = null;
+                    if (created && input.autoStart !== false) {
+                        const sent = await sendAsBot({ chatId: worker.sessionId, text: prompt, sourceBotId: parentBotId });
+                        if (!sent.ok) {
+                            // 首投失败：回收刚建的执行者（不留孤儿）
+                            await store.revokeWorker({ workId: work.id, reason: '首投任务说明失败' }).catch(() => {});
+                            throw new Error(sent.error, { cause: { code: 'work/prompt-deliver-failed' } });
+                        }
+                        messageId = sent.messageId;
                     }
-                    const childRow = (await store.listChats()).find((chat) => chat.id === childId);
-                    const childSpec = childRow ?? (await requireBot(childId)).spec;
-                    const work = domainRowOf(childSpec);
-                    return { work };
+                    const childSpec = (await store.workerChatOf(worker.sessionId)) ?? (await requireBot(worker.sessionId)).spec;
+                    return { work: domainRowOf(childSpec), worker, created, messageId };
                 },
                 update: async ({ input }) => {
                     // 批 24 v3：task 级工作流（默认工作态：选流 = 工作流态 / null = 普通态）+ 审批挡覆写
@@ -4731,7 +4631,7 @@ export async function createDiyApp(opts: {
                 /**
                  * **Work 级验收**（2026-12-28 u74）：done WorkItem 全收成 closed + Work 归档（close）。
                  * 前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（执行租约 active；
-                 * 评审 pending 但租约已终态不算在办 —— 判据与 flow-loop 的 isOpenDelegation 同一份）。
+                 * 评审 pending 但执行者已终态不算在办 —— 判据与 flow-loop 的 isOpenWorker 同一份）。
                  */
                 accept: async ({ input }) => await acceptWorkCore(input.id, input.actor),
                 /**
@@ -4760,90 +4660,95 @@ export async function createDiyApp(opts: {
                     broadcast(work.projectId, { kind: 'ledger.changed' });
                     return { ok: true, status: 'open', workItemIds: doneItems.map((item) => item.id) };
                 },
-                remove: async ({ input }) => {
-                    // 删 Work 连带它的 worker 租约 / worker 会话（store.deleteChat 按 work_id 点名清）
-                    const work = await store.workOf(input.id);
-                    const res = await removeDomainBot({ id: input.id });
-                    // Work 被删 → 所属项目房广播（项目页左栏 / 导航重拉 works 投影）
-                    if (work !== undefined) broadcast(work.projectId, { kind: 'ledger.changed' });
-                    return { id: input.id, deleted: res.deleted };
-                },
-            },
-            /**
-             * 委派（批 25 / P0-2）：幂等派活 / 记录 / 回执 inbox（上层 delegation）。
-             */
-            delegation: {
-                delegate: async ({ input }) => {
-                    if (delegationService === undefined) {
-                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
-                    }
-                    const prompt =
-                        input.prompt ??
-                        buildDelegationPrompt({
-                            title: input.title,
-                            ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
-                            ...(input.plan === undefined ? {} : { plan: input.plan }),
+                /** 执行者（worker）—— Work 的属性（1:1）：指派 / 心跳 / 释放 / 回收 / 查 / fencing 写 */
+                worker: {
+                    assign: async ({ input }) => ({
+                        ...(await store.assignWorker({
+                            workId: input.workId,
+                            ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
+                            ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+                        })),
+                    }),
+                    heartbeat: async ({ input }) => ({
+                        worker: await store.heartbeatWorker({
+                            workId: input.workId,
+                            token: input.token,
+                            ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
+                        }),
+                    }),
+                    release: async ({ input }) => ({
+                        worker: await store.releaseWorker({
+                            workId: input.workId,
+                            ...(input.token === undefined ? {} : { token: input.token }),
+                            ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
+                        }),
+                    }),
+                    revoke: async ({ input }) => ({
+                        worker: await store.revokeWorker({
+                            workId: input.workId,
+                            ...(input.reason === undefined ? {} : { reason: input.reason }),
+                            ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
+                        }),
+                    }),
+                    /**
+                     * 查执行者 + 按 Work 投影的 worker 活动（u85）：`activity[workId]` = 该 Work 的
+                     * worker 会话的 running / queued / pendingAsks / unread / broken（侧栏蜂窝直接读）。
+                     */
+                    list: async ({ input }) => {
+                        const workers = await store.listWorkers({
+                            ...(input.workId === undefined ? {} : { workId: input.workId }),
+                            ...(input.workIds === undefined ? {} : { workIds: input.workIds }),
+                            ...(input.workerBotId === undefined ? {} : { workerBotId: input.workerBotId }),
+                            ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
+                            ...(input.status === undefined ? {} : { status: input.status }),
                         });
-                    // 轻量委派（默认且唯一途径）：不给子建批 / 子WorkItem；workItems 只进首条任务说明
-                    // （上面 buildDelegationPrompt 已拼进 prompt）。委派行挂 worker 租约（C1 薄叠加）。
-                    const result = await delegationService.delegate({
-                        parentWorkId: input.parentWorkId,
-                        requestId: input.requestId,
-                        title: input.title,
-                        prompt,
-                        autoStart: input.autoStart !== false,
-                        ...(input.parentWorkItemId === undefined ? {} : { parentWorkItemId: input.parentWorkItemId }),
-                    });
-                    const childId = result.childWorkId;
-                    if (childId === null) {
-                        throw new Error('委派未产出子任务 id', { cause: { code: 'delegation/missing-child' } });
-                    }
-                    const childRow = (await store.listChats()).find((chat) => chat.id === childId);
-                    const childSpec = childRow ?? (await requireBot(childId)).spec;
-                    const work = domainRowOf(childSpec);
-                    return { delegation: result.delegation, work, created: result.created };
-                },
-                list: async ({ input }) => ({
-                    delegations:
-                        delegationService?.list({
-                            ...(input.parentWorkId === undefined ? {} : { parentWorkId: input.parentWorkId }),
-                            ...(input.childWorkId === undefined ? {} : { childWorkId: input.childWorkId }),
-                            ...(input.reviewState === undefined ? {} : { reviewState: input.reviewState }),
-                        }) ?? [],
-                }),
-                inbox: async ({ input }) => ({
-                    events:
-                        (await delegationService?.inbox({
-                            parentWorkId: input.parentWorkId,
-                            ...(input.delegationId === undefined ? {} : { delegationId: input.delegationId }),
-                            ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
-                            ...(input.limit === undefined ? {} : { limit: input.limit }),
-                        })) ?? [],
-                }),
-                wait: async ({ input }) =>
-                    (await delegationService?.waitInbox({
-                        parentWorkId: input.parentWorkId,
-                        ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
-                        timeoutMs: input.timeoutMs ?? 30_000,
-                    })) ?? { timedOut: true, events: [], nextSeq: input.sinceSeq ?? 0 },
-                events: async ({ input }) => ({
-                    events: (await delegationService?.events(input.delegationId)) ?? [],
-                }),
-                // 父任务委派待办聚合（读口）：一次看全（deput + 最新回执 + nextActions 提示）
-                pending: async ({ input }) =>
-                    (await delegationService?.pending({ parentWorkId: input.parentWorkId })) ?? {
-                        parentWorkId: input.parentWorkId,
-                        items: [],
-                        events: [],
-                        cursor: 0,
+                        if (input.activity === false) return { workers, activity: {} };
+                        return {
+                            workers,
+                            activity: await workerActivityByWork(
+                                workers.map((worker) => ({
+                                    workId: worker.workId,
+                                    workerBotId: worker.workerBotId,
+                                    sessionId: worker.sessionId,
+                                    status: worker.status,
+                                    fencingToken: worker.fencingToken,
+                                    startedAt: worker.startedAt,
+                                })),
+                                {
+                                    isRunning: async (chatId, botId) => {
+                                        const hot = bots.get(chatId);
+                                        return hot !== undefined && (await hot.runningBots()).includes(botId);
+                                    },
+                                    queuedByChat: () => queuedByChatCached(),
+                                    pendingAsksByChat: () => pendingAsksByChatCached(),
+                                    unreadByChat: () => unreadByChatCached(),
+                                    outcomeOf: async (chatId, botId) => (await turnOf(chatId, botId))?.outcome,
+                                },
+                            ),
+                        };
                     },
-                // 子侧回报（review-request / blocked / merged）：幂等 eventId，回执带 attempt + artifactVersion
+                    reclaimExpired: async ({ input }) =>
+                        await store.reclaimExpiredWorkers(input.workId === undefined ? {} : { workId: input.workId }),
+                    write: async ({ input }) => ({
+                        workitem: await store.writeWorkerOutput({
+                            workId: input.workId,
+                            workitemId: input.workitemId,
+                            workerBotId: input.workerBotId,
+                            fencingToken: input.token,
+                            ...(input.deliverable === undefined ? {} : { deliverable: input.deliverable }),
+                            ...(input.receipt === undefined ? {} : { receipt: input.receipt }),
+                        }),
+                    }),
+                },
+                /** 某个 Work 的全部事件（worker 节点 / 评审回执 / 工作流阶段；按 seq 正序） */
+                events: async ({ input }) => ({ events: await store.listWorkEvents(input.id) }),
+                /** worker 回报（review-request / blocked / merged） */
                 report: async ({ input }) => {
-                    if (delegationService === undefined) {
-                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                    if (workReviewService === undefined) {
+                        throw new Error('Work 评审服务尚未装配', { cause: { code: 'work/review-not-assembled' } });
                     }
-                    return await delegationService.report({
-                        childWorkId: input.childWorkId,
+                    return await workReviewService.report({
+                        workId: input.workId,
                         kind: input.kind,
                         ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
                         ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
@@ -4851,61 +4756,89 @@ export async function createDiyApp(opts: {
                         ...(input.data === undefined ? {} : { data: input.data }),
                     });
                 },
-                // 父复核通过：只记决策（不自动合入、不改父WorkItem状态、不替人验收）
-                approve: async ({ input }) => {
-                    if (delegationService === undefined) {
-                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                reviewApprove: async ({ input }) => {
+                    if (workReviewService === undefined) {
+                        throw new Error('Work 评审服务尚未装配', { cause: { code: 'work/review-not-assembled' } });
                     }
-                    return await delegationService.approve({
-                        delegationId: input.delegationId,
-                        actorWorkId: input.actorWorkId,
+                    return await workReviewService.approve({
+                        workId: input.workId,
                         ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
                         ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
                         ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
                         ...(input.note === undefined ? {} : { note: input.note }),
                     });
                 },
-                // 父打回（带原因）→ 委派回 active + 通知子回到工作
-                reject: async ({ input }) => {
-                    if (delegationService === undefined) {
-                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                reviewReject: async ({ input }) => {
+                    if (workReviewService === undefined) {
+                        throw new Error('Work 评审服务尚未装配', { cause: { code: 'work/review-not-assembled' } });
                     }
-                    return await delegationService.reject({
-                        delegationId: input.delegationId,
-                        actorWorkId: input.actorWorkId,
+                    return await workReviewService.reject({
+                        workId: input.workId,
                         reason: input.reason,
                         ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
                         ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
                         ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
                     });
                 },
-                // 父授权合入（同 attempt + 版本只允许一次；重复调用幂等）+ 通知子
-                authorizeMerge: async ({ input }) => {
-                    if (delegationService === undefined) {
-                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                reviewAuthorizeMerge: async ({ input }) => {
+                    if (workReviewService === undefined) {
+                        throw new Error('Work 评审服务尚未装配', { cause: { code: 'work/review-not-assembled' } });
                     }
-                    return await delegationService.authorizeMerge({
-                        delegationId: input.delegationId,
-                        actorWorkId: input.actorWorkId,
+                    return await workReviewService.authorizeMerge({
+                        workId: input.workId,
                         ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
                         ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
                         ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
                         ...(input.note === undefined ? {} : { note: input.note }),
                     });
                 },
-                // 父回收（需已有子侧回执；幂等）+ 通知子；不改父WorkItem状态
-                reclaim: async ({ input }) => {
-                    if (delegationService === undefined) {
-                        throw new Error('委派服务尚未装配', { cause: { code: 'delegation/not-assembled' } });
+                reviewReclaim: async ({ input }) => {
+                    if (workReviewService === undefined) {
+                        throw new Error('Work 评审服务尚未装配', { cause: { code: 'work/review-not-assembled' } });
                     }
-                    return await delegationService.reclaim({
-                        delegationId: input.delegationId,
-                        actorWorkId: input.actorWorkId,
+                    return await workReviewService.reclaim({
+                        workId: input.workId,
                         ...(input.artifactVersion === undefined ? {} : { artifactVersion: input.artifactVersion }),
                         ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
                         ...(input.eventId === undefined ? {} : { eventId: input.eventId }),
                         ...(input.note === undefined ? {} : { note: input.note }),
                     });
+                },
+                reviewInbox: async ({ input }) => {
+                    if (workReviewService === undefined) {
+                        throw new Error('Work 评审服务尚未装配', { cause: { code: 'work/review-not-assembled' } });
+                    }
+                    return {
+                        events: await workReviewService.inbox({
+                            workId: input.workId,
+                            ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
+                            ...(input.limit === undefined ? {} : { limit: input.limit }),
+                        }),
+                    };
+                },
+                reviewWait: async ({ input }) => {
+                    if (workReviewService === undefined) {
+                        throw new Error('Work 评审服务尚未装配', { cause: { code: 'work/review-not-assembled' } });
+                    }
+                    return await workReviewService.wait({
+                        workId: input.workId,
+                        ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
+                        ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+                    });
+                },
+                reviewPending: async ({ input }) => {
+                    if (workReviewService === undefined) {
+                        throw new Error('Work 评审服务尚未装配', { cause: { code: 'work/review-not-assembled' } });
+                    }
+                    return await workReviewService.pending({ workId: input.workId });
+                },
+                remove: async ({ input }) => {
+                    // 删 Work 连带它的 worker 租约 / worker 会话（store.deleteChat 按 work_id 点名清）
+                    const work = await store.workOf(input.id);
+                    const res = await removeDomainBot({ id: input.id });
+                    // Work 被删 → 所属项目房广播（项目页左栏 / 导航重拉 works 投影）
+                    if (work !== undefined) broadcast(work.projectId, { kind: 'ledger.changed' });
+                    return { id: input.id, deleted: res.deleted };
                 },
             },
             /**
@@ -5052,6 +4985,8 @@ export async function createDiyApp(opts: {
                             ? {}
                             : { data: { ...restData, ...workSpecPatch } }),
                     });
+                    // 项目行变了（名字 / 目录 / 工作规范 / 审批挡）→ 项目房广播，开着的窗口不用等轮询
+                    broadcast(input.id, { kind: 'ledger.changed' });
                     if (projectApprovalPatch === undefined) return updated;
                     await store.setProjectApprovalMode(input.id, projectApprovalPatch.approvalMode);
                     // 切到 auto（或清掉 human 覆盖）→ 立刻扫一次，已可验收的 Work 马上收
@@ -6354,85 +6289,6 @@ export async function createDiyApp(opts: {
                     });
                     return { ok: true };
                 },
-            },
-            /**
-             * worker 租约（批 11 / u42；设计 docs/plans/2026-12-27-worker-lease.md）：
-             * 派活 / 心跳 / 释放 / 回收 / 查 / fencing 写 deliverable·receipt。
-             * 与 agent 工具 `worker_lease_*` 同一套语义（实现在 @diy-agent/work/store 的 leases.ts）。
-             */
-            workerLeases: {
-                acquire: async ({ input }) => ({
-                    lease: await store.acquireWorkerLease({
-                        workId: input.workId,
-                        ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
-                    }),
-                }),
-                heartbeat: async ({ input }) => ({
-                    lease: await store.heartbeatWorkerLease({
-                        leaseId: input.leaseId,
-                        token: input.token,
-                        ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
-                    }),
-                }),
-                release: async ({ input }) => ({
-                    lease: await store.releaseWorkerLease({
-                        leaseId: input.leaseId,
-                        ...(input.token === undefined ? {} : { token: input.token }),
-                        ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
-                    }),
-                }),
-                revoke: async ({ input }) => ({
-                    lease: await store.revokeWorkerLease({
-                        leaseId: input.leaseId,
-                        ...(input.reason === undefined ? {} : { reason: input.reason }),
-                        ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
-                    }),
-                }),
-                /**
-                 * 查租约 + 按 Work 投影的 worker 活动（u85）：`activity[workId]` = 该 Work 最新
-                 * worker 会话的 running / queued / pendingAsks / unread / broken（侧栏蜂窝直接读，
-                 * 不必逐 Work 再问 actor；没有租约的 Work 不出键）。口径与 chat.list 的侧栏字段同源。
-                 */
-                list: async ({ input }) => {
-                    const workIds = input.workIds === undefined ? undefined : new Set(input.workIds);
-                    const leases = (
-                        await store.listWorkerLeases({
-                            ...(input.workId === undefined ? {} : { workId: input.workId }),
-                            ...(input.workerBotId === undefined ? {} : { workerBotId: input.workerBotId }),
-                            ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
-                            ...(input.status === undefined ? {} : { status: input.status }),
-                        })
-                    ).filter((lease) => workIds === undefined || workIds.has(lease.workId));
-                    // `activity: false`：调用方只要租约行（如项目页左栏一次列全项目的租约）时，
-                    // 省掉三条全局聚合与逐 Work 查结局 —— 否则每个 Work 一次 RPC 就是 135 遍。
-                    if (input.activity === false) return { leases, activity: {} };
-                    return {
-                        leases,
-                        activity: await workerActivityByWork(leases, {
-                            // 在跑只问已激活的房间（没激活的 worker 会话不可能在跑）
-                            isRunning: async (chatId, botId) => {
-                                const hot = bots.get(chatId);
-                                return hot !== undefined && (await hot.runningBots()).includes(botId);
-                            },
-                            queuedByChat: () => queuedByChatCached(),
-                            pendingAsksByChat: () => pendingAsksByChatCached(),
-                            unreadByChat: () => unreadByChatCached(),
-                            outcomeOf: async (chatId, botId) => (await turnOf(chatId, botId))?.outcome,
-                        }),
-                    };
-                },
-                reclaimExpired: async ({ input }) =>
-                    await store.reclaimExpiredWorkerLeases(input.workId === undefined ? {} : { workId: input.workId }),
-                write: async ({ input }) => ({
-                    workitem: await store.writeWorkerOutput({
-                        workId: input.workId,
-                        workitemId: input.workitemId, // 写在哪条 WorkItem 上（租约覆盖整个 Work）
-                        workerBotId: input.workerBotId,
-                        fencingToken: input.token,
-                        ...(input.deliverable === undefined ? {} : { deliverable: input.deliverable }),
-                        ...(input.receipt === undefined ? {} : { receipt: input.receipt }),
-                    }),
-                }),
             },
             /**
              * run 表的**只读投影** + 停一个。

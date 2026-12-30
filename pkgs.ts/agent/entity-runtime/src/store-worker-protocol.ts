@@ -35,8 +35,8 @@ export type StoreWorkerResponse =
     | { t: 'result'; id: number; value: unknown }
     | { t: 'error'; id: number; error: SerializedError }
     | { t: 'event'; event: 'ledger'; workId: string }
-    | { t: 'event'; event: 'lease'; workId: string }
-    | { t: 'event'; event: 'lease-warn'; message: string; meta?: Record<string, unknown> };
+    | { t: 'event'; event: 'worker'; workId: string }
+    | { t: 'event'; event: 'worker-warn'; message: string; meta?: Record<string, unknown> };
 
 function encodeCause(cause: unknown): unknown {
     if (cause instanceof Error) return encodeError(cause);

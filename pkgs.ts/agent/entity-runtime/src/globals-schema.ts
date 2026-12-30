@@ -116,24 +116,10 @@ export const AssembleGlobalsSchema = z.object({
             // TASK_HEAD_FIELDS 派生（##322 review R3）—— 三处手抄必漏一处。它们是任务文件
             // frontmatter 的同一份；空串 = 文件头里没有这个键。
             ...TASK_HEAD_SHAPE,
-            // 委派父子上下文（批 25 / P0-2）：`parent` 仍是字符串（老读法兼容），结构化信息另放
-            parentWorkItem: z.string().nullable().optional().describe('父WorkItem id（委派子任务才有）'),
-            delegationId: z.string().optional().describe('委派记录 id（子侧）'),
-            attempt: z.number().optional().describe('第几次执行尝试'),
-            reviewState: z.string().optional().describe('委派评审态（子侧才有）'),
-            children: z
-                .array(
-                    z.object({
-                        workId: z.string(),
-                        workItemId: z.string().nullable(),
-                        reviewState: z.string(),
-                        attempt: z.number(),
-                    }),
-                )
-                .optional()
-                .describe(
-                    '直接子委派摘要（评审态 reviewState：not_requested / pending / approved / rejected / merged / abandoned）',
-                ),
+            // 执行者（worker）上下文（Work #281：Work ↔ 执行者 1:1，没有 delegation）
+            work: z.string().optional().describe('worker 执行的 Work id'),
+            attempt: z.number().optional().describe('第几次执行尝试（= fencing token）'),
+            reviewState: z.string().optional().describe('Work 评审态（worker 侧才有）'),
             dir: z.string().describe('任务目录'),
         })
         .optional()

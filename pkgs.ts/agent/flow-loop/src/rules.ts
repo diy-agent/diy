@@ -29,28 +29,28 @@ export interface FlowLoopWorkItemSnapshot {
     updatedAt: number;
 }
 
-/** 这个任务作为父的委派（挂在 worker 租约上的评审叠加）—— 只取判定要用的列 */
-export interface FlowLoopDelegationSnapshot {
-    id: string;
-    childWorkId: string | null;
-    /** 执行租约状态（work_worker_leases.status：执行事实） */
-    leaseStatus: 'active' | 'released' | 'expired' | 'revoked' | null;
+/** 这个 Work 的执行者（worker；1:1 属性）—— 只取判定要用的列（Work #281：没有委派） */
+export interface FlowLoopWorkerSnapshot {
+    workerBotId: string | null;
+    /** 执行者状态（active / released / expired / revoked；null = 从未派过） */
+    workerStatus: 'active' | 'released' | 'expired' | 'revoked' | null;
     /** 评审态（not_requested / pending / approved / rejected / merged / abandoned） */
     reviewState: string;
     updatedAt: number;
 }
 
 /**
- * 在办委派：执行租约仍 active（worker 还在做 / 没收口）。
- * 评审 pending 但租约已终态（expired / released / revoked）不算在办 —— 那只是父侧待看的
- * 历史评审请求（评审操作本身不因租约过期被拒），不挡验收 / 归档。
+ * 在办执行者：workerStatus 仍 active（worker 还在做 / 没收口）。
+ * 评审 pending 但执行者已终态（expired / released / revoked）不算在办 —— 那只是父侧待看的
+ * 历史评审请求（评审操作本身不因过期被拒），不挡验收 / 归档。
  */
-export const isOpenDelegation = (row: Pick<FlowLoopDelegationSnapshot, 'leaseStatus'>): boolean =>
-    row.leaseStatus === 'active';
+export const isOpenWorker = (worker: Pick<FlowLoopWorkerSnapshot, 'workerStatus'>): boolean =>
+    worker.workerStatus === 'active';
 
-/** 异常委派：执行被 revoke，或租约过期但评审一直没发起（worker 死了没交付） */
-const isFailedDelegation = (row: FlowLoopDelegationSnapshot): boolean =>
-    row.leaseStatus === 'revoked' || (row.leaseStatus === 'expired' && row.reviewState === 'not_requested');
+/** 异常执行者：被 revoke，或过期但评审一直没发起（worker 死了没交付） */
+const isFailedWorker = (worker: FlowLoopWorkerSnapshot): boolean =>
+    worker.workerStatus === 'revoked' ||
+    (worker.workerStatus === 'expired' && worker.reviewState === 'not_requested');
 
 export interface FlowLoopActivitySnapshot {
     /** 最近一条时间线条目的时刻（房间活动） */
@@ -76,7 +76,7 @@ export interface FlowLoopWorkSnapshot {
         closed: boolean;
     };
     workItems: readonly FlowLoopWorkItemSnapshot[];
-    delegations: readonly FlowLoopDelegationSnapshot[];
+    worker: FlowLoopWorkerSnapshot | null;
     activity: FlowLoopActivitySnapshot;
 }
 
@@ -231,8 +231,7 @@ export function workCloseBlockers(input: {
     if (templateMissing === true) blockers.push('工作流模板失效（任务绑定的流不在目录里）');
     const flowError = view.flow === null ? undefined : flowGateError(view);
     if (flowError !== undefined) blockers.push(flowError);
-    const active = snapshot.delegations.filter(isOpenDelegation).length;
-    if (active > 0) blockers.push(`还有 ${String(active)} 个在办委派`);
+    if (snapshot.worker !== null && isOpenWorker(snapshot.worker)) blockers.push('还有在办执行者（worker 仍在做）');
     return blockers;
 }
 
@@ -277,7 +276,7 @@ function lastProgressAtOf(snapshot: FlowLoopWorkSnapshot): number {
         snapshot.activity.lastItemAt ?? 0,
         snapshot.activity.lastLedgerAt ?? 0,
         ...snapshot.workItems.map((item) => item.updatedAt),
-        ...snapshot.delegations.map((row) => row.updatedAt),
+        ...(snapshot.worker === null ? [] : [snapshot.worker.updatedAt]),
     ];
     return times.reduce((max, at) => (at > max ? at : max), 0);
 }
@@ -302,13 +301,11 @@ function classifyBlockedBy(
     if (approvalMode === 'human' && open === 0 && !view.done) {
         return { kind: 'awaiting-human', reason: '人参与挡：流程推进（advance / assess）等人' };
     }
-    const failed = snapshot.delegations.filter(isFailedDelegation).length;
-    if (failed > 0) {
-        return { kind: 'abnormal', reason: `有 ${String(failed)} 条委派子任务失败 / 停止` };
+    if (snapshot.worker !== null && isFailedWorker(snapshot.worker)) {
+        return { kind: 'abnormal', reason: '执行者失败 / 停止（revoked 或过期且未交付）' };
     }
-    const openChildren = snapshot.delegations.filter(isOpenDelegation).length;
-    if (openChildren > 0) {
-        return { kind: 'awaiting-child', reason: `等 ${String(openChildren)} 个在办子任务` };
+    if (snapshot.worker !== null && isOpenWorker(snapshot.worker)) {
+        return { kind: 'awaiting-child', reason: '等 worker（执行者）完成' };
     }
     return { kind: 'no-progress', reason: '无人等、无子在办、无异常，只是没有新进展' };
 }

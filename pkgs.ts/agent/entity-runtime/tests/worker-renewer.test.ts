@@ -1,4 +1,4 @@
-// worker-lease-renewer.test.ts —— worker 租约「宿主自动续租」的行为（#259 u1）。
+// worker-renewer.test.ts —— worker「宿主自动续期」的行为（#259 u1；Work #281 模型）。
 //
 // 钉：
 //   1. 事件驱动：首次活动就续；同一窗口（30s）里多次事件只续一次；
@@ -9,22 +9,22 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createWorkerLeaseRenewer } from '../src/worker-lease-renewer';
+import { createWorkerRenewer } from '../src/worker-renewer';
 
 function setup(options: { status?: string; reject?: unknown } = {}) {
     let clock = 1_000;
-    const lease = { id: 'wl-1', fencingToken: 1, status: options.status ?? 'active' };
-    const calls: Array<{ leaseId: string; token: number }> = [];
-    const renewer = createWorkerLeaseRenewer({
+    const worker = { workId: 't1', fencingToken: 1, status: options.status ?? 'active' };
+    const calls: Array<{ workId: string; token: number }> = [];
+    const renewer = createWorkerRenewer({
         sessionId: 'sess-1',
-        leaseOfSession: () => lease,
+        workerOfSession: () => worker,
         heartbeat: async (input) => {
             calls.push(input);
             if (options.reject !== undefined) throw options.reject;
         },
         now: () => clock,
     });
-    return { renewer, lease, calls, advanceClock: (ms: number) => (clock += ms), clock: () => clock };
+    return { renewer, worker, calls, advanceClock: (ms: number) => (clock += ms), clock: () => clock };
 }
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -33,12 +33,12 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-describe('worker 租约宿主自动续租（#259 u1）', () => {
+describe('worker 宿主自动续期（#259 u1）', () => {
     it('事件驱动：首次事件立刻续；30s 窗口内多次事件只续一次', async () => {
         const { renewer, calls, advanceClock } = setup();
         renewer.noteActivity();
         await flush();
-        expect(calls).toEqual([{ leaseId: 'wl-1', token: 1 }]);
+        expect(calls).toEqual([{ workId: 't1', token: 1 }]);
 
         // 同窗口里连着几个事件（step / 工具 / chat）→ 不再打库
         advanceClock(5_000);
@@ -52,7 +52,7 @@ describe('worker 租约宿主自动续租（#259 u1）', () => {
         renewer.noteActivity();
         await flush();
         expect(calls).toHaveLength(2);
-        expect(calls[1]).toEqual({ leaseId: 'wl-1', token: 1 });
+        expect(calls[1]).toEqual({ workId: 't1', token: 1 });
         renewer.dispose();
     });
 
@@ -74,14 +74,14 @@ describe('worker 租约宿主自动续租（#259 u1）', () => {
     it('expired（失联未被接管）仍会尝试续租（续回 active 由 store.heartbeat 决定）', async () => {
         const { renewer, calls } = setup({ status: 'expired' });
         await renewer.renewNow();
-        expect(calls).toEqual([{ leaseId: 'wl-1', token: 1 }]);
+        expect(calls).toEqual([{ workId: 't1', token: 1 }]);
         renewer.dispose();
     });
 
     it('被回收 / 被接管（terminal）：不再续，定时也停掉', async () => {
         vi.useFakeTimers();
         const { renewer, calls } = setup({
-            reject: new Error('租约已被回收（revoked），不能心跳：wl-1', { cause: { code: 'worker-lease/revoked' } }),
+            reject: new Error('执行者已被回收（revoked），不能心跳：t1', { cause: { code: 'worker/revoked' } }),
         });
         await renewer.renewNow();
         expect(calls).toHaveLength(1);

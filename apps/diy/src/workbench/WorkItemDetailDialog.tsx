@@ -7,7 +7,7 @@
 import * as React from 'react';
 
 import type { WorkItemPriority } from '@diy-agent/protocol';
-import { Markdown, Modal, PriorityBadge, PrioritySelect, diy } from '@diy-agent/entity-chat';
+import { Markdown, Modal, PriorityBadge, PrioritySelect, diy, useLedgerChange } from '@diy-agent/entity-chat';
 
 export type WorkItemDetailRef = {
     workId: string;
@@ -51,31 +51,39 @@ export function WorkItemDetailDialog({
     const [priorityOverride, setPriorityOverride] = React.useState<WorkItemPriority | null | undefined>(undefined);
     const [priorityBusy, setPriorityBusy] = React.useState(false);
 
-    React.useEffect(() => {
-        let alive = true;
-        setDetail(null);
-        setRaw(null);
-        setError(null);
-        setPriorityOverride(undefined);
+    // 同一对话框里的请求防乱序：切条目 / 重拉时只让最新一次响应落地
+    const requestSeq = React.useRef(0);
+    const load = React.useCallback((): void => {
+        const token = ++requestSeq.current;
         void Promise.all([
             diy.workItems.get(workId, workitemId) as Promise<DetailShape>,
             // storage 拉整张 work_items 原样表（含 deliverable / receipt 两列）—— 拿不到不算失败
             diy.workItems.storage(workId).catch(() => null),
         ])
             .then(([body, storage]) => {
-                if (!alive) return;
+                if (token !== requestSeq.current) return;
                 setDetail(body);
                 const rows =
                     (storage as unknown as { workItems?: Array<Record<string, unknown>> } | null)?.workItems ?? [];
                 setRaw(rows.find((row) => row['id'] === workitemId) ?? null);
+                setError(null);
             })
             .catch((cause: unknown) => {
-                if (alive) setError(cause instanceof Error ? cause.message : String(cause));
+                if (token === requestSeq.current) {
+                    setError(cause instanceof Error ? cause.message : String(cause));
+                }
             });
-        return () => {
-            alive = false;
-        };
     }, [workId, workitemId]);
+
+    React.useEffect(() => {
+        setDetail(null);
+        setRaw(null);
+        setError(null);
+        setPriorityOverride(undefined);
+        load();
+    }, [load]);
+    // 账本 / 执行者变了（worker 写 deliverable / receipt、评审、人改正文）→ 弹窗不关也能看到新的
+    useLedgerChange(workId, load);
 
     const fullText = detail?.need?.workitem ?? asText(raw?.['workitem']);
     const status = detail?.need?.status ?? asText(raw?.['status']);

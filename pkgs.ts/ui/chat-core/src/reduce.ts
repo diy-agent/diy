@@ -89,8 +89,28 @@ function isStale(current: Item, next: Item): boolean {
     if (STATUS_RANK[next.status] < STATUS_RANK[current.status]) return true;
     if (current.type === 'chat' && next.type === 'chat' && next.data.text.length < current.data.text.length)
         return true;
+    if (
+        current.type === 'reasoning' &&
+        next.type === 'reasoning' &&
+        next.data.text.length < current.data.text.length
+    )
+        return true;
+    if (current.type === 'tool' && next.type === 'tool') {
+        const currentLen = typeof current.data.result === 'string' ? current.data.result.length : 0;
+        const nextLen = typeof next.data.result === 'string' ? next.data.result.length : 0;
+        if (nextLen < currentLen) return true;
+    }
     return false;
 }
+
+/** 投递状态单调：pending → working → delivered / failed / cancelled（终态不回退到在途态） */
+const DELIVERY_RANK: Record<Delivery['state'], number> = {
+    pending: 0,
+    working: 1,
+    delivered: 2,
+    failed: 2,
+    cancelled: 2,
+};
 
 function sortItems(items: Item[]): Item[] {
     return [...items].sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0) || (a.order ?? a.seq) - (b.order ?? b.seq));
@@ -123,6 +143,11 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
             const index = state.deliveries.findIndex(
                 (existing) => existing.messageId === delivery.messageId && existing.botId === delivery.botId,
             );
+            if (index >= 0) {
+                const current = state.deliveries[index]!;
+                // 快照 / 事件重放时迟到的旧投递状态不能把终态回滚成在途
+                if (DELIVERY_RANK[delivery.state] < DELIVERY_RANK[current.state]) return state;
+            }
             const deliveries =
                 index < 0
                     ? [...state.deliveries, delivery]
@@ -245,21 +270,20 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
             // 卡片不消失：搬进 answered，界面把它渲染成「已选」的只读状态。
             // request 只能从已知的 pending 里找（事件只带 askId）；找不到就只删 ——
             // 刷新时由快照里的 answeredAsks 补齐，不会永久丢。
+            // 已经不在 pending 里（快照已收走 / 幂等重放）：不改状态对象，别白白惊动订阅者。
             const request = state.asks.find((entry) => entry.askId === event.askId);
-            const answers =
-                request === undefined
-                    ? state.answered
-                    : [
-                          ...state.answered,
-                          {
-                              request,
-                              ...(event.answer === undefined ? {} : { answer: event.answer }),
-                              ...(event.cancelled === true ? { cancelled: true } : {}),
-                              ...(event.expired === true ? { expired: true } : {}),
-                              ...(event.reason === undefined ? {} : { reason: event.reason }),
-                              at: Date.now(),
-                          },
-                      ];
+            if (request === undefined) return state;
+            const answers: AnsweredAsk[] = [
+                ...state.answered,
+                {
+                    request,
+                    ...(event.answer === undefined ? {} : { answer: event.answer }),
+                    ...(event.cancelled === true ? { cancelled: true } : {}),
+                    ...(event.expired === true ? { expired: true } : {}),
+                    ...(event.reason === undefined ? {} : { reason: event.reason }),
+                    at: Date.now(),
+                },
+            ];
             return { ...state, asks: state.asks.filter((entry) => entry.askId !== event.askId), answered: answers };
         }
         case 'error':

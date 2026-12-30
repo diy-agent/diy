@@ -101,6 +101,156 @@ describe('ConversationStore', () => {
     });
 });
 
+describe('ConversationStore：ready 重拉的快照不能盖掉在途事件（2026-12-30）', () => {
+    /** 可手动 resolve 的 load：用来把快照回包压在事件之后 */
+    function deferredClient(initial: Snapshot): {
+        client: ChatClient;
+        watchers: Array<(event: StreamEvent) => void>;
+        loads: Array<(snapshot: Snapshot) => void>;
+    } {
+        const watchers: Array<(event: StreamEvent) => void> = [];
+        const loads: Array<(snapshot: Snapshot) => void> = [];
+        let initialServed = false;
+        const client: ChatClient = {
+            load: async () => {
+                // 首个快照直接给（模拟进房间时先拉到的一份）；之后由测试手动 resolve
+                if (!initialServed) {
+                    initialServed = true;
+                    return initial;
+                }
+                return await new Promise<Snapshot>((resolve) => loads.push(resolve));
+            },
+            post: async () => undefined,
+            watch: (_entityId, onEvent) => {
+                watchers.push(onEvent);
+                return () => undefined;
+            },
+        };
+        return { client, watchers, loads };
+    }
+
+    it('ready 重拉期间到达的流式输出 / ask：快照（更旧）落地后仍保留，不被整体覆盖', async () => {
+        const { client, watchers, loads } = deferredClient(emptySnapshot);
+        const store = new ConversationStore(client, 'proj:x');
+        store.reload();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        // 流 ready → 触发重拉快照（load 在途）
+        watchers[0]!({ kind: 'ready' });
+        expect(loads).toHaveLength(1);
+
+        // 快照还在路上时：流来了半截输出 + 一条提问
+        watchers[0]!({
+            kind: 'item',
+            item: {
+                id: 'i1',
+                seq: 1,
+                at: 1,
+                turn: 1,
+                turnId: 'turn-1',
+                status: 'streaming',
+                type: 'chat',
+                author: { id: 'b1', name: 'bot', role: 'bot' },
+                data: { text: '已经输出了一半' },
+            } as never,
+        });
+        watchers[0]!({
+            kind: 'ask',
+            request: {
+                askId: 'ask-1',
+                at: 2,
+                owner: 'b1',
+                questions: [{ id: 'q1', question: '选哪个？', kind: 'text' }],
+            } as never,
+        });
+
+        // 服务端那份快照是更早算好的（没有这条流式输出、没有这个 ask）
+        loads[0]!({ items: [], deliveries: [], asks: [] });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(store.get().items.map((item) => item.id)).toEqual(['i1']);
+        expect(store.get().asks.map((ask) => ask.askId)).toEqual(['ask-1']);
+    });
+
+    it('快照比在途事件更新时以快照为准（已完成的长文本不被旧的流式事件盖回去）', async () => {
+        const { client, watchers, loads } = deferredClient(emptySnapshot);
+        const store = new ConversationStore(client, 'proj:x');
+        store.reload();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        watchers[0]!({ kind: 'ready' });
+        // 在途事件：旧的半截流（text 短、streaming）
+        watchers[0]!({
+            kind: 'item',
+            item: {
+                id: 'i1',
+                seq: 1,
+                at: 1,
+                turn: 1,
+                turnId: 't1',
+                status: 'streaming',
+                type: 'chat',
+                author: { id: 'b1', name: 'bot', role: 'bot' },
+                data: { text: '半截' },
+            } as never,
+        });
+        // 快照：同一条已完成、正文更长
+        loads[0]!({
+            items: [
+                {
+                    id: 'i1',
+                    seq: 9,
+                    at: 1,
+                    turn: 1,
+                    turnId: 't1',
+                    status: 'done',
+                    type: 'chat',
+                    author: { id: 'b1', name: 'bot', role: 'bot' },
+                    data: { text: '完整的一段回答' },
+                } as never,
+            ],
+            deliveries: [],
+            asks: [],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        const item = store.get().items[0]!;
+        expect(item.status).toBe('done');
+        expect(item.type === 'chat' ? item.data.text : '').toBe('完整的一段回答');
+    });
+
+    it('重拉保留仍在跑 bot 的「重试中」（快照里没有这份 ephemeral 事实）', async () => {
+        const withSpeaking: Snapshot = { items: [], deliveries: [], asks: [], speaking: ['b1'] };
+        const { client, watchers, loads } = deferredClient(withSpeaking);
+        const store = new ConversationStore(client, 'proj:x');
+        store.reload();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(store.get().speaking).toEqual(['b1']);
+
+        watchers[0]!({
+            kind: 'retry',
+            botId: 'b1',
+            turnId: 't1',
+            attempt: 1,
+            max: 5,
+            code: 'rate_limit',
+            reason: '限流',
+            delayMs: 3000,
+            at: Date.now(),
+        } as never);
+        expect(store.get().retrying['b1']?.attempt).toBe(1);
+
+        // ready 重拉：快照仍说 b1 在跑 → 保留重试倒计时
+        watchers[0]!({ kind: 'ready' });
+        expect(loads).toHaveLength(1);
+        loads[0]!(withSpeaking);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(store.get().retrying['b1']?.attempt).toBe(1);
+    });
+});
+
 describe('ConversationStore.send', () => {
     it('首条事件到达即 resolve（不用等整轮结束），UI 才能只在这时清草稿', async () => {
         let unblock: (() => void) | undefined;

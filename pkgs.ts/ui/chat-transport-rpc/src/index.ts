@@ -48,9 +48,31 @@ import type {
 export type { Bot, BotRow, JobRunRow };
 export type { BotOutcome } from '@diy-agent/protocol';
 
+/** Work 级评审态（当前值的投影缓存；Work #281：并回 Work 行，1:1） */
+export type WorkReviewState = 'not_requested' | 'pending' | 'approved' | 'rejected' | 'merged' | 'abandoned';
+
+/** 一条 Work 事件（`work_events` 的一行；`works.events` 返回，按 seq 正序） */
+export type WorkEventRow = {
+    readonly seq: number;
+    /** 幂等键（回执 / 指令 / worker 事件有；flow 事件为 null） */
+    readonly eventId: string | null;
+    readonly workId: string;
+    readonly kind: string;
+    /** 谁做的（bot id / 'human' / 'system'） */
+    readonly actor: string | null;
+    /** 第几次执行（= 该次 worker 的 fencing token；flow 事件为 0） */
+    readonly attempt: number;
+    readonly workitemId: string | null;
+    readonly replyTo: string | null;
+    readonly artifactVersion: number | null;
+    readonly at: number;
+    readonly data: Record<string, unknown> | null;
+};
+
 /**
  * Work（`work_works` 的一行；`works.list` 返回）：与 Chat 同形（type='task'）+ Work 级字段。
  * 批 11 / u43：Work 不再有自己的聊天房，UI 的 Work 行 / Work 页都读这份投影。
+ * 2026-12-30 Work #281：执行者（worker）与评审态并回 Work 行（1:1）。
  */
 export type WorkRow = Chat & {
     readonly ownerBotId?: string | null;
@@ -67,6 +89,21 @@ export type WorkRow = Chat & {
      */
     readonly priority?: WorkItemPriority;
     readonly taskDir?: string;
+    // ── 执行者（worker；1:1，Work #281）──
+    readonly workerBotId?: string | null;
+    readonly workerSessionId?: string | null;
+    /** 第几次执行（每 Work 单调 +1，不回收） */
+    readonly fencingToken?: number;
+    /** active / released / expired / revoked */
+    readonly workerStatus?: string | null;
+    readonly workerHeartbeatAt?: number | null;
+    readonly workerExpiresAt?: number | null;
+    readonly workerStartedAt?: number | null;
+    readonly workerEndedAt?: number | null;
+    // ── 评审态（当前值的投影缓存）──
+    readonly reviewState?: WorkReviewState;
+    readonly reviewRequestId?: string | null;
+    readonly reviewRevision?: number;
 };
 
 /** 项目文档挂载的一根（`docs.*` 的项；与服务端 `DocMountInfo` 同形） */
@@ -568,6 +605,11 @@ export class RpcChatClient implements ChatClient {
                 ...(reason === undefined ? {} : { reason }),
                 actor: HUMAN_ACTOR,
             }),
+        /**
+         * 某个 Work 的全部事件（`work_events`：worker 节点 / 评审回执 / 工作流阶段；按 seq 正序）。
+         * 历史 / 回执的唯一读口；当前态（执行者 / 评审态 / flow 游标）在 Work 行上。
+         */
+        events: (id: string): Promise<{ events: WorkEventRow[] }> => this.call('works.events', { id }),
     };
 
     /** 项目的增删改（同上） */
@@ -806,21 +848,22 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
-     * worker 租约（批 15 / lab：worker session 暴露）。
-     * 一条 lease 带 sessionId —— 打开它的 `chat.history(sessionId)` 就是子 bot 的会话。
+     * Work 的执行者（worker；Work #281：执行者并回 Work 行，1:1）。
+     * 每个 WorkerRecord 带 sessionId —— 打开它的 `chat.history(sessionId)` 就是 worker 会话。
      */
-    readonly workerLeases = {
-        list: (
-            input: {
-                workId?: string;
-                workIds?: string[];
-                workitemId?: string;
-                status?: string;
-                /** false = 只要租约行，不算 activity 投影（省掉全局聚合与逐 Work 查结局） */
-                activity?: boolean;
-            } = {},
-        ): Promise<{ leases: Array<Record<string, unknown>> }> =>
-            this.call('workerLeases.list', input) as Promise<{ leases: Array<Record<string, unknown>> }>,
+    readonly worksWorker = {
+        list: (input: {
+            workId?: string;
+            workIds?: string[];
+            workerBotId?: string;
+            status?: string;
+            /** false = 只要执行者行，不算 activity 投影 */
+            activity?: boolean;
+        } = {}): Promise<{ workers: Array<Record<string, unknown>>; activity?: Record<string, unknown> }> =>
+            this.call('works.worker.list', input) as Promise<{
+                workers: Array<Record<string, unknown>>;
+                activity?: Record<string, unknown>;
+            }>,
     };
 
     /**

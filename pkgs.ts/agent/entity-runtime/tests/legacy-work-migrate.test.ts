@@ -8,7 +8,14 @@ import { describe, expect, it } from 'vitest';
 
 import { migrations, type MigrationRuntime } from '@diy-agent/migration';
 
-import { TEST_PROJECT_ID, applyWorkNaming, openTestStore, rewindLegacyCleanup, rewindWorkNaming } from './test-store';
+import {
+    TEST_PROJECT_ID,
+    applyWorkNaming,
+    openTestStore,
+    recreateLegacyWorkTables,
+    rewindLegacyCleanup,
+    rewindWorkNaming,
+} from './test-store';
 
 function runtimeOf(store: ReturnType<typeof openTestStore>): MigrationRuntime {
     const hasTable = (name: string): boolean =>
@@ -172,6 +179,8 @@ function snapshot(store: Store): string {
 describe('legacy-work-migrate 迁移 153', () => {
     function migrated() {
         const store = openTestStore(':memory:');
+        // 153 是 162 之前的历史迁移（当时还有 work_worker_leases 等旧表）：先重建那四张旧表
+        recreateLegacyWorkTables(store);
         const rt = runtimeOf(store);
         const migration = migrations.find((item) => item.id === 'legacy-work-migrate');
         expect(migration).toBeDefined();
@@ -266,7 +275,7 @@ describe('legacy-work-migrate 迁移 153', () => {
         });
     });
 
-    it('旧 task bot → worker bot + 历史租约；workerChatOf 可解析；孤儿 bot 删除', () => {
+    it('旧 task bot → worker bot + 历史租约；162 迁移后 workerChatOf 可解析；孤儿 bot 删除', () => {
         const { store } = migrated();
         const bots = store.db
             .prepare(
@@ -344,20 +353,24 @@ describe('legacy-work-migrate 迁移 153', () => {
             { scope: 'lease:t-parent', next: 3 },
         ]);
 
+        // 162 上线后 workerChatOf 读 work_works 的执行者列（不再读旧租约表）——先历史迁移 162 把租约并回 Work 行
+        const m162 = migrations.find((item) => item.id === 'work-model-collapse');
+        expect(m162).toBeDefined();
+        m162?.up(runtimeOf(store));
         // 旧会话可解析（152 起租约是 Work 级、标题用 Work 标题）：子会话归父 Work
         const childChat = store.workerChatOf('t-child');
         expect(childChat).toMatchObject({
             id: 't-child',
             type: 'worker',
             botId: 'bot-c',
-            data: { workId: 't-parent', leaseId: 'wl-legacy-t-child', title: '父 Work' },
+            data: { workId: 't-parent', title: '父 Work' },
         });
         const emptyChat = store.workerChatOf('t-empty');
         expect(emptyChat).toMatchObject({
             id: 't-empty',
             type: 'worker',
             botId: 'bot-n',
-            data: { workId: 't-empty', leaseId: 'wl-legacy-t-empty', title: '无条目旧 Work' },
+            data: { workId: 't-empty', title: '无条目旧 Work' },
         });
         const parentChat = store.workerChatOf('t-parent');
         expect(parentChat?.data['title']).toBe('父 Work');

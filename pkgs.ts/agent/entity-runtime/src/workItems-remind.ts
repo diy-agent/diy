@@ -103,7 +103,7 @@ const DECOMPOSE =
  */
 export const LEDGER_SHAPE =
     '**账本（WorkItem 直接挂 Work，没有批）**：`vars.works` 是**唯一账本上下文** —— 本 bot 全部**进行中（open）Work 的 map**（key = Work 号）：每个 Work 带 `id` / `title` / `items`（只列 open·done 的 WorkItem；closed 只进 counts）/ `counts` / `flow` / `approvalMode`；已归档（closed）的 Work 整项不在里面。' +
-    '**Work 级工具（`workitem_*` / `journal` / `flow_move` / `work_artifact` / `worker_lease_acquire|list` 等）一律必填 `workId`**（= `vars.works` 对应条目里的 `id`）—— 没有默认 / 当前 Work；跨 Work 直接换 workId。' +
+    '**Work 级工具（`workitem_*` / `journal` / `flow_move` / `work_artifact` / `work_worker_*` 等）一律必填 `workId`**（= `vars.works` 对应条目里的 `id`）—— 没有默认 / 当前 Work；跨 Work 直接换 workId。' +
     '一条WorkItem = `workitem`（WorkItem全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**由你标注完成**）/ `closed`（**验收过**）+ 可选 `priority`（P0 最高 / P1 / P2 / P3；未设 = null；只在用户明确说了优先级时写）。' +
     'Work 的优先级 = 它的 WorkItems 的最大优先级投影（`vars.works` 条目的 `priority`；不落列）—— 看条目上的 `P0` 就知道先做哪个。' +
     '**WorkItem勾选只有 AI（你）能做**：每做完一条**立刻**用 `workitem_upsert` 把它 `status: "done"`（可一次多条）；' +

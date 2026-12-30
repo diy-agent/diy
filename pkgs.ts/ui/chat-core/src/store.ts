@@ -6,7 +6,7 @@ import type { AttachmentRef } from '@diy-agent/protocol';
 
 import type { ChatClient } from './client';
 import { applyEvent, emptyState, fromSnapshot, type ConversationState } from './reduce';
-import { DEFAULT_CAPABILITIES, type Capabilities, type Command } from './types';
+import { DEFAULT_CAPABILITIES, type Capabilities, type Command, type StreamEvent } from './types';
 
 /** Error → 人能读的一句话（别把 "Error: ..." 前缀甩给用户） */
 function messageOf(error: unknown): string {
@@ -41,6 +41,15 @@ export class ConversationStore implements ConversationModel {
     private state: ConversationState = emptyState();
     private readonly listeners = new Set<() => void>();
     private loadToken = 0;
+    /**
+     * 在途 reload 期间到达的流事件：快照落地后按原序重放（2026-12-30）。
+     *
+     * 为什么必须有：ready（首次 / 重连 / 流重开）会重拉快照，而快照是服务端在**某个时刻**算的；
+     * 快照计算完成之前、回包到达之前到达的流事件（半截输出、新 ask、turn.end…）如果只写进实时
+     * state，就会被随后到来的 `fromSnapshot` 整体覆盖 —— 那些事件不会再来一遍，页面就永久停在
+     * 旧状态（输出停在半截 / 进房间没有 ask 卡片，刷新才对）。
+     */
+    private reloadEvents: StreamEvent[] | undefined;
 
     readonly capabilities = DEFAULT_CAPABILITIES;
 
@@ -80,7 +89,7 @@ export class ConversationStore implements ConversationModel {
         for (const listener of this.listeners) listener();
     }
 
-    private apply(event: Parameters<typeof applyEvent>[1]): void {
+    private apply(event: StreamEvent): void {
         if (event.kind === 'ready') {
             // 每条流都以 ready 开头（首连 / 重连 / 静默流重开 / 主动重开）—— **一律重拉快照**。
             //
@@ -91,6 +100,8 @@ export class ConversationStore implements ConversationModel {
             this.reload();
             return;
         }
+        // 在途 reload 期间先记账：快照回来时会在它之后重放（否则被 fromSnapshot 盖掉）
+        this.reloadEvents?.push(event);
         const next = applyEvent(this.state, event);
         // 认不出的 frame（含 keepalive 被 mock 漏下来）不产生新对象：别白白惊动订阅者
         if (next === this.state) return;
@@ -100,13 +111,29 @@ export class ConversationStore implements ConversationModel {
     /** 箭头方法：surface 可以把 reload 直接当回调传（不解绑 this） */
     reload = (limit?: number): void => {
         const token = ++this.loadToken;
+        // 多个 reload 同时在跑时只保留一份缓冲（最早那次开始时建，最新那次落地时消费）
+        this.reloadEvents ??= [];
         void this.client
             .load(this.entityId, limit === undefined ? undefined : { limit })
             .then((snapshot) => {
                 if (token !== this.loadToken) return;
-                this.emit(fromSnapshot(snapshot));
+                const events = this.reloadEvents ?? [];
+                this.reloadEvents = undefined;
+                let next = fromSnapshot(snapshot);
+                // ephemeral 的「重试中」快照里没有：仍在跑的 bot 保留它，免得重连瞬间指示消失
+                const retrying = Object.entries(this.state.retrying).filter(([botId]) =>
+                    next.speaking.includes(botId),
+                );
+                if (retrying.length > 0) next = { ...next, retrying: Object.fromEntries(retrying) };
+                // 重放：快照落地前到达的事件比快照新（或与快照重复，applyEvent 幂等 / 单调）
+                for (const event of events) next = applyEvent(next, event);
+                this.emit(next);
             })
-            .catch((error: unknown) => this.emit({ ...this.state, error: messageOf(error) }));
+            .catch((error: unknown) => {
+                if (token !== this.loadToken) return;
+                this.reloadEvents = undefined;
+                this.emit({ ...this.state, error: messageOf(error) });
+            });
     };
 
     /**

@@ -167,23 +167,27 @@ const CHECKS: Check[] = [
         detail: 'project bot 没有绑定目录（root_dir 必须非空；project bot 必须绑定目录，迁移 156）',
     },
     {
-        // 迁移 156：worker bot 与租约 1:1 —— 租约的 worker_bot_id 必须指一个 type='worker' 的 bot
-        id: 'lease-worker-bot-invalid',
+        // 迁移 162（Work #281）：当前执行者 1:1 —— work_works.worker_bot_id 必须指一个 type='worker' 的 bot
+        id: 'worker-bot-invalid',
         level: 'error',
-        table: 'work_worker_leases',
-        sql: `SELECT COUNT(*) AS n FROM work_worker_leases l
-                LEFT JOIN agent_bots b ON b.id = l.worker_bot_id
-               WHERE b.id IS NULL OR b.type <> 'worker'`,
-        detail: '租约的 worker_bot_id 缺失或不是 worker type（worker bot = 一次执行实例，与租约 1:1）',
+        table: 'work_works',
+        sql: `SELECT COUNT(*) AS n FROM work_works w
+                LEFT JOIN agent_bots b ON b.id = w.worker_bot_id
+               WHERE w.worker_bot_id IS NOT NULL AND (b.id IS NULL OR b.type <> 'worker')`,
+        detail: 'Work 当前执行者的 worker_bot_id 缺失或不是 worker type（worker bot 与 Work 执行者 1:1）',
     },
     {
-        id: 'worker-bot-without-lease',
+        id: 'worker-bot-without-work',
         level: 'warn',
-        table: 'work_worker_leases',
+        table: 'work_works',
         sql: `SELECT COUNT(*) AS n FROM agent_bots b
                WHERE b.type = 'worker'
-                 AND NOT EXISTS (SELECT 1 FROM work_worker_leases l WHERE l.worker_bot_id = b.id)`,
-        detail: 'worker bot 没有对应的租约（worker bot 与租约应 1:1；历史遗留 / 手工改库）',
+                 AND NOT EXISTS (SELECT 1 FROM work_works w WHERE w.worker_bot_id = b.id)
+                 AND NOT EXISTS (
+                   SELECT 1 FROM work_events e
+                   WHERE e.kind = 'worker_assigned' AND json_extract(e.data, '$.workerBotId') = b.id
+                 )`,
+        detail: 'worker bot 没有对应的 Work 执行记录（当前执行者列 / work_events 都查不到；历史遗留 / 手工改库）',
     },
     {
         id: 'conclusion-without-item',

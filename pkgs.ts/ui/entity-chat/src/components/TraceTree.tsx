@@ -387,7 +387,13 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
             };
         }
         const off = watch.call(client, chatId, (event) => {
-            if (!alive || event.kind !== 'trace') return;
+            if (!alive) return;
+            if (event.kind === 'ready') {
+                // 重连 / 流重开：补拉一次（断线期间的 span 回声只能靠重拉）
+                void load();
+                return;
+            }
+            if (event.kind !== 'trace') return;
             const span = event.span as RecentSpan;
             setSpans((current) => {
                 const bySeq = new Map<number, RecentSpan>();

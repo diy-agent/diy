@@ -1152,7 +1152,22 @@ function watchActivityFeed(): void {
     });
 }
 
-async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
+/**
+ * refresh 并发防乱序（2026-12-30）：多次 refresh 同时飞（轮询 / 事件 / 本地写后）时，
+ * 服务端回包可能后发先至 —— 只让**最新一次发起**的结果落地，旧的晚到不能把新状态盖回去。
+ * 被取代的调用方等最新那次落地再 resolve（它等的结果才是最新事实）。
+ */
+let refreshSeq = 0;
+let latestRefresh: Promise<void> | undefined;
+
+function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
+    const token = ++refreshSeq;
+    const run = runRefresh(token, opts);
+    latestRefresh = run;
+    return run;
+}
+
+async function runRefresh(token: number, opts: { keepError?: boolean } = {}): Promise<void> {
     // 模型目录跟着同一趟回来（真源 model.yaml；界面不再自带 provider 表）：
     // 走 `diy.models.list`，与 chats / bots 共用同一条 RPC 连接
     const [chats, workRes, botRows, catalog] = await Promise.all([
@@ -1195,7 +1210,9 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
      * 就是有一边漏了事件（流静默卡死 / 快照与流之间的缺口）。以服务端快照为准重拉一次，
      * 让两边收敛到同一份事实上（症状：侧栏有 ask 图标，进聊天却什么都没有，刷新才对）。
      */
-    if (liveChatId !== '') {
+    // 只对 chat.list 投影里有一行的房间对账（worker 会话不在 chat.list 里，服务端这份没有它，
+    // 拿它当 0 会在 worker 有待答提问时每 30s 白重拉一次）。
+    if (liveChatId !== '' && chats.some((chat) => chat.id === liveChatId)) {
         const liveStore = conversations.get(liveChatId);
         const liveCount = liveStore?.get().asks.length;
         if (liveStore !== undefined && liveCount !== undefined && liveCount !== (serverPendingAsks[liveChatId] ?? 0)) {
@@ -1243,6 +1260,11 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     // `/chat/<sessionId>` 直达 worker 会话：那条房间不在 chat.list 里，按地址向服务端取一行
     const extraChats = await extraChatsFor(rawUrl ?? state.address, visibleChats, works);
     const address = resolveAddress(visibleChats, works, extraChats);
+    if (token !== refreshSeq) {
+        // 已经被更晚发起的一次刷新取代：等它落地（它才是最新事实），不用旧结果盖掉它
+        await latestRefresh?.catch(() => undefined);
+        return;
+    }
     // 用户 2026-11-28 裁：**不兜底**。没设默认就是没有 —— 界面显示「未设置」，
     // 建实体时不带模型，不再悄悄用「第一个可用模型」顶替（那会让配置页与 bot 处两个口径）。
     const defaultModelKey = catalog.defaultModelKey ?? '';

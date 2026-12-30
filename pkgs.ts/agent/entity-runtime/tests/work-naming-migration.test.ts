@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { migrations, type MigrationRuntime } from '@diy-agent/migration';
 
-import { rewindWorkNaming, openTestStore, seedBot } from './test-store';
+import { recreateLegacyWorkTables, rewindWorkNaming, openTestStore, seedBot } from './test-store';
 
 function runtimeOf(store: ReturnType<typeof openTestStore>): MigrationRuntime {
     return {
@@ -51,6 +51,8 @@ function countOf(store: ReturnType<typeof openTestStore>, table: string): number
 describe('迁移 157 work-naming', () => {
     function setup() {
         const store = openTestStore(':memory:');
+        // 157 时代还有这四张旧表（162 删的）：按 157 命名重建后再 rewindWorkNaming 摆回 156 形态
+        recreateLegacyWorkTables(store);
         store.saveWork({
             id: 'w1',
             title: 'Work 一',
@@ -184,7 +186,10 @@ describe('迁移 157 work-naming', () => {
         const indexes = indexNames(store);
         expect(indexes.has('work_works_project')).toBe(true);
         expect(indexes.has('work_items_work')).toBe(true);
-        expect(indexes.has('work_flow_events_work')).toBe(true);
+        // 162 把 work_flow_events 统一进 work_events（flow.* 事件）：157 改名的旧表/索引在终态不再存在
+        expect(tables.has('work_flow_events')).toBe(false);
+        expect(tables.has('work_events')).toBe(true);
+        expect(indexes.has('work_events_work')).toBe(true);
         // 新库基座的计数器行也被 157 改成 work
         expect(store.db.prepare("SELECT COUNT(*) AS n FROM work_counters WHERE scope = 'task'").get()).toEqual({ n: 0 });
     });

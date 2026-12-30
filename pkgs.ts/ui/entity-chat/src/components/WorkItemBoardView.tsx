@@ -124,7 +124,7 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     const [sourceTab, setSourceTab] = React.useState<'storage' | 'task' | 'context'>('storage');
     const [storage, setStorage] = React.useState<WorkItemStorageView | null>(null);
     const [storageError, setStorageError] = React.useState<string | null>(null);
-    const [_storageRev, setStorageRev] = React.useState(0);
+    const [storageRev, setStorageRev] = React.useState(0);
     const storageEnabled = source && sourceTab !== 'context';
     React.useEffect(() => {
         if (!storageEnabled) return;
@@ -142,7 +142,8 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
         return () => {
             alive = false;
         };
-    }, [chat.id, storageEnabled]);
+        // storageRev：ledger.changed 推进的版本号 —— 少了它，useLedgerChange 的重拉永远不生效
+    }, [chat.id, storageEnabled, storageRev]);
     useLedgerChange(chat.id, () => setStorageRev((n) => n + 1), storageEnabled);
     React.useEffect(() => {
         return onLocateWorkItem((workItemId) => {

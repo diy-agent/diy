@@ -24,6 +24,12 @@ export {
 export type { WorkItemPriority } from '@diy-agent/protocol';
 
 import { flowById, flowView, transitionFlow } from './flows.js';
+import {
+    appendFlowEventRow,
+    listFlowEventRows,
+    type WorkReviewState,
+} from './workEvents.js';
+import type { WorkerStatus } from './worker.js';
 
 /**
  * WorkItem三态（2026-12-16 用户裁：bot 标注完成、人只验收整批）：
@@ -192,7 +198,9 @@ export interface WorkItemStoreHooks {
     onLedgerChange?: (workId: string) => void;
 }
 
-export * from './leases.js';
+export * from './worker.js';
+export * from './workEvents.js';
+export * from './review.js';
 
 export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}) {
     const notifyLedger = (workId: string): void => {
@@ -439,6 +447,11 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
 export interface WorkStoreDeps {
     transaction<T>(fn: () => T): T;
     writeLegacyIdentity(id: string, type: string, createdAt: number): void;
+    /**
+     * Work / 项目行真的变了（创建 / 内容变更 / flow 游标 / 流事件 / 评审态）—— 宿主拿它广播
+     * `ledger.changed`（到达对应房间与所属项目房，2026-12-30 补全广播面）。
+     */
+    onLedgerChange?: (workId: string) => void;
 }
 
 const WORK_STATUSES = ['open', 'closed'] as const;
@@ -479,6 +492,20 @@ export interface WorkRecord {
     flowId?: string | null;
     /** flow 游标（2026-12-28 批退役后从批迁到 Work 级）：阶段 id | '__assess__' | null（走完 / 无 flow） */
     flowCurrent?: string | null;
+    // ── 执行者（worker；2026-12-30 Work #281 模型收敛：Work ↔ 执行者 1:1，落 Work 行）──
+    workerBotId?: string | null;
+    workerSessionId?: string | null;
+    /** 第几次执行（每 Work 单调递增，不回收） */
+    fencingToken?: number;
+    workerStatus?: WorkerStatus | null;
+    workerHeartbeatAt?: number | null;
+    workerExpiresAt?: number | null;
+    workerStartedAt?: number | null;
+    workerEndedAt?: number | null;
+    /** Work 级评审态（当前值投影；历史在 work_events） */
+    reviewState?: WorkReviewState;
+    reviewRequestId?: string | null;
+    reviewRevision?: number;
     /** 审批挡覆写（批 24 v3）：null = 跟随全局默认；'auto' 自动挡（agent 自行决定）| 'human' 人参与 */
     approvalMode?: ApprovalMode | null;
     /**
@@ -540,6 +567,9 @@ export const WORK_STORE_TABLES: WorkStoreTables = {
 };
 
 export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkStoreTables) {
+    const notifyLedger = (workId: string): void => {
+        deps.onLedgerChange?.(workId);
+    };
     const dirColumn = tables.dirColumn ?? 'dir';
     const numberScope = tables.numberScope ?? 'work';
     /** 旧库迁移途中表还没 ALTER 出新列（批 24：flow_id / work_form_id 在迁移 144 才加）→ 写语句去掉那一列 */
@@ -580,6 +610,31 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
             : {}),
         ownerBotId: optionalText(row, 'owner_bot_id'),
         flowCurrent: optionalText(row, 'flow_current'),
+        workerBotId: optionalText(row, 'worker_bot_id'),
+        workerSessionId: optionalText(row, 'worker_session_id'),
+        fencingToken: Number(row['fencing_token'] ?? 0),
+        workerStatus: (() => {
+            const value = row['worker_status'];
+            return value === 'active' || value === 'released' || value === 'expired' || value === 'revoked'
+                ? value
+                : null;
+        })(),
+        workerHeartbeatAt: row['worker_heartbeat_at'] == null ? null : Number(row['worker_heartbeat_at']),
+        workerExpiresAt: row['worker_expires_at'] == null ? null : Number(row['worker_expires_at']),
+        workerStartedAt: row['worker_started_at'] == null ? null : Number(row['worker_started_at']),
+        workerEndedAt: row['worker_ended_at'] == null ? null : Number(row['worker_ended_at']),
+        reviewState: (() => {
+            const value = row['review_state'];
+            return value === 'pending' ||
+                value === 'approved' ||
+                value === 'rejected' ||
+                value === 'merged' ||
+                value === 'abandoned'
+                ? value
+                : 'not_requested';
+        })(),
+        reviewRequestId: optionalText(row, 'review_request_id'),
+        reviewRevision: Number(row['review_revision'] ?? 1),
     });
 
     const readProjectRow = (row: Record<string, unknown>): ProjectRecord => ({
@@ -693,14 +748,22 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
                     `VALUES (${columns.map(() => '?').join(',')}) ON CONFLICT(id) DO UPDATE SET ${updates.join(', ')}`,
             ).run(...values);
         });
+        // 内容真的变了（或新建）才通知：启动时的重复保存不广播（否则启动就刷一串事件）
+        if (changed) notifyLedger(work.id);
         return record;
     };
 
     const writeProject = (project: ProjectInput): ProjectRecord => {
-        const existing = db.prepare(`SELECT created_at FROM ${tables.projects} WHERE id = ?`).get(project.id) as
-            | { created_at: number }
-            | undefined;
+        const specExpr = hasColumn(tables.projects, 'work_spec_id') ? 'work_spec_id' : 'NULL';
+        const existing = db
+            .prepare(`SELECT created_at, name, ${dirColumn} AS dir, ${specExpr} AS spec FROM ${tables.projects} WHERE id = ?`)
+            .get(project.id) as { created_at: number; name?: string; dir?: string | null; spec?: string | null } | undefined;
         const createdAt = existing?.created_at ?? project.createdAt ?? Date.now();
+        const changed =
+            existing === undefined ||
+            existing.name !== project.name ||
+            (existing.dir ?? null) !== (project.dir ?? null) ||
+            (existing.spec ?? null) !== (project.workSpecId ?? null);
 
         deps.transaction(() => {
             // 老库的外键还指着 `entities`（093 才删它）—— 搬家期先补身份，新库里这句是空操作
@@ -717,6 +780,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
                 ).run(project.id, project.name, project.dir ?? null, createdAt);
             }
         });
+        if (changed) notifyLedger(project.id);
         return { ...project, createdAt, ...(project.workSpecId == null ? {} : { workSpecId: project.workSpecId }) };
     };
 
@@ -742,31 +806,13 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
 
     // ── Work 级 flow 游标与执行事件（work_flow_events，2026-12-28 批退役后从批迁到 Work 级）──
 
+    // 工作流阶段事件并入统一 `work_events`（kind 前缀 `flow.`；2026-12-30 Work #281）
     const appendFlowEvent = (event: FlowEventRecord): void => {
-        db.prepare(
-            'INSERT INTO work_flow_events (work_id, at, kind, from_stage, to_stage, flow_id, "by", reason) VALUES (?,?,?,?,?,?,?,?)',
-        ).run(event.workId, event.at, event.kind, event.from, event.to, event.flowId, event.by, event.reason ?? null);
+        appendFlowEventRow(db, event);
+        notifyLedger(event.workId);
     };
 
-    const readFlowEventRow = (row: Record<string, unknown>): FlowEventRecord => ({
-        workId: String(row['work_id']),
-        at: Number(row['at']),
-        kind: String(row['kind']) as FlowEventRecord['kind'],
-        from: row['from_stage'] === null ? null : String(row['from_stage']),
-        to: row['to_stage'] === null ? null : String(row['to_stage']),
-        flowId: String(row['flow_id']),
-        by: String(row['by']) as FlowEventRecord['by'],
-        ...(row['reason'] === null || row['reason'] === undefined ? {} : { reason: String(row['reason']) }),
-    });
-
-    const listFlowEvents = (workId: string): FlowEventRecord[] => {
-        const rows = db
-            .prepare(
-                'SELECT work_id, at, kind, from_stage, to_stage, flow_id, "by", reason FROM work_flow_events WHERE work_id = ? ORDER BY at ASC, rowid ASC',
-            )
-            .all(workId) as Array<Record<string, unknown>>;
-        return rows.map(readFlowEventRow);
-    };
+    const listFlowEvents = (workId: string): FlowEventRecord[] => listFlowEventRows(db, workId);
 
     /**
      * 阶段动作（Work 级 flow）：改 `work_works.flow_current` + 追加一条执行事件（只追加，不作闸门）。
