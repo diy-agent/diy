@@ -79,7 +79,14 @@ import type { ContextFaultDigest } from './context-faults';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import { activitySourceOf, touchActivity } from './activity';
-import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
+import {
+    AskGate,
+    askAnswerHeading,
+    describeAnswer,
+    type AnswerOutcome,
+    type AskInput,
+    type AskResult,
+} from './ask';
 import { skillLookupOf } from './skill-lookup';
 import {
     BASE_BACKOFF_MS,
@@ -1649,6 +1656,14 @@ export class BotRuntime {
     }
 
     /**
+     * 外部触发一条提问（系统监督 / work_steps escalate 等）：走同一个 AskGate（落库 + 广播）。
+     * owner = 提问的成员 id（回答时按它投递；缺省 = 没人接，仅卡片展示）。
+     */
+    requestAsk(input: AskInput, owner?: string): AskRequest | undefined {
+        return this.gate.request(input, owner);
+    }
+
+    /**
      * 提问解决：卡片收尾 + 留痕 + （关键）把回答变成一条用户消息投给提问的人。
      *
      * 为什么必须是消息：ask 不阻塞，模型的 run 早已结束，没有 tool call 能填回答案了。
@@ -2393,6 +2408,11 @@ export class BotRuntime {
                       this.deps.spec.type === 'project'
                           ? {
                                 workers: {
+                                    store: this.deps.domainStore,
+                                    botId,
+                                    workIdOf: (input: unknown) => this.workIdOf(input),
+                                },
+                                steps: {
                                     store: this.deps.domainStore,
                                     botId,
                                     workIdOf: (input: unknown) => this.workIdOf(input),

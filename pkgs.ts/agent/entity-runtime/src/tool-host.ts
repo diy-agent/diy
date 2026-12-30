@@ -20,7 +20,7 @@ import type {
     ChatToolsOptions as BaseChatToolsOptions,
     PostMessageReceiptKind,
 } from '@diy-agent/agent-tools-contracts';
-import type { ArtifactHost, JournalKind, WorkItemHost, WorkWorkerHost } from '@diy-agent/work-contracts';
+import type { ArtifactHost, JournalKind, WorkItemHost, WorkStepHost, WorkWorkerHost } from '@diy-agent/work-contracts';
 
 // ── 通用端口的转发（真源在 @diy-agent/agent-tools-contracts）─────────────
 
@@ -47,7 +47,7 @@ export type {
 
 // ── 域端口（真源已搬去 @diy-agent/work-contracts，这里转手）────────────────
 
-export type { ArtifactHost, JournalKind, WorkItemHost, WorkWorkerHost } from '@diy-agent/work-contracts';
+export type { ArtifactHost, JournalKind, WorkItemHost, WorkStepHost, WorkWorkerHost } from '@diy-agent/work-contracts';
 
 // ── 跨 bot 发消息的宿主门面（`BotRuntimeDeps.postMessage`）──────────────
 
@@ -97,4 +97,6 @@ export interface ChatToolsOptions extends BaseChatToolsOptions {
     artifacts?: ArtifactHost;
     /** 执行者（worker）工具（`work_worker_*`，Work #281）；不传 = 没这些工具 */
     workers?: WorkWorkerHost;
+    /** 动态步骤工具（`work_step_*`，Work #283 试验）；不传 = 没这些工具 */
+    steps?: WorkStepHost;
 }

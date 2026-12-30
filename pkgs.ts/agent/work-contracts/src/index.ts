@@ -22,6 +22,11 @@ import type {
     WorkerListFilter,
     WorkerRecord,
     WorkerWriteResult,
+    WorkStepAddInput,
+    WorkStepNotifyInput,
+    WorkStepReceiptInput,
+    WorkStepRecord,
+    WorkStepUpdateInput,
 } from '@diy-agent/work/store';
 
 export type {
@@ -33,6 +38,11 @@ export type {
     WorkerListFilter,
     WorkerRecord,
     WorkerWriteResult,
+    WorkStepAddInput,
+    WorkStepNotifyInput,
+    WorkStepReceiptInput,
+    WorkStepRecord,
+    WorkStepUpdateInput,
 };
 
 /** 可能同步也可能异步（inline store 是同步，AsyncStore 是 Promise） */
@@ -173,5 +183,33 @@ export interface ArtifactPortStore {
 export interface ArtifactHost {
     store: ArtifactPortStore;
     /** 校验并解析工具**显式传入**的 workId（产物挂在某个 Work 下，按 Work id 存 chat_id 列） */
+    workIdOf: (input: unknown) => MaybePromise<string>;
+}
+
+/** 动态步骤（work_steps）工具用到的 store 最小面（只列 work_step_* 真正会调的方法） */
+export interface WorkStepsPortStore {
+    listWorkSteps(workId: string): MaybePromise<WorkStepRecord[]>;
+    addWorkStep(input: WorkStepAddInput): MaybePromise<WorkStepRecord>;
+    updateWorkStep(input: WorkStepUpdateInput): MaybePromise<WorkStepRecord>;
+    notifyWorkStep(input: WorkStepNotifyInput): MaybePromise<WorkStepRecord>;
+    recordWorkStepReceipt(input: WorkStepReceiptInput): MaybePromise<{ step: WorkStepRecord; accepted: boolean }>;
+    completeWorkStep(input: {
+        workId: string;
+        id: string;
+        actor?: string;
+        evidence?: string;
+    }): MaybePromise<WorkStepRecord>;
+    cancelWorkStep(input: {
+        workId: string;
+        id: string;
+        actor?: string;
+        reason?: string;
+    }): MaybePromise<WorkStepRecord>;
+}
+
+/** 动态步骤宿主（`work_step_*` 工具用）：workId 显式传 + 宿主校验范围 */
+export interface WorkStepHost {
+    store: WorkStepsPortStore;
+    botId: string;
     workIdOf: (input: unknown) => MaybePromise<string>;
 }

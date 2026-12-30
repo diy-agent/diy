@@ -30,6 +30,9 @@ import {
     type WorkReviewState,
 } from './workEvents.js';
 import type { WorkerStatus } from './worker.js';
+// 动态步骤（work_steps）的持久化与纯类型：2026-12-30 Work #283 试验。
+export * from './steps.js';
+export * from './stepStore.js';
 
 /**
  * WorkItem三态（2026-12-16 用户裁：bot 标注完成、人只验收整批）：

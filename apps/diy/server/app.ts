@@ -154,6 +154,7 @@ import {
 import {
     ARTIFACT_KINDS,
     ASSESS_STAGE,
+    createWorkStepSupervisor,
     defaultFlowCatalog,
     resolveApprovalMode,
     flowGateError,
@@ -161,6 +162,7 @@ import {
     flowView,
     legacyTypeToFlowMap,
     specOfProject,
+    requestIdOf,
     sourceQuotesOf,
     workItemBoard,
     worksContextText,
@@ -168,6 +170,7 @@ import {
 } from '@diy-agent/work';
 import type { BotRuntimeDeps, ChatToolsOptions } from '@diy-agent/entity-runtime';
 import type { WorkRecord } from '@diy-agent/work/store';
+import type { WorkStepRecord } from '@diy-agent/work';
 import type { ToolSet } from 'ai';
 import {
     ChannelClientBinding,
@@ -528,6 +531,10 @@ let flowLoopSettings: FlowLoopSettings = { ...DEFAULT_FLOW_LOOP_SETTINGS };
 const FLOW_LOOP_AUTHOR: Author = { id: 'flow-loop', name: 'flow-loop', color: '#a1a1aa', role: 'system' };
 /** Work 回执 / 父指令的作者（进房间时间线，quiet 不叫醒） */
 const WORK_AUTHOR: Author = { id: 'work', name: 'Work 回执', color: '#a1a1aa', role: 'system' };
+/** work_steps 扫描器：定时 + 通知的作者与间隔（Work #283 试验；不依赖 flow-loop，flow-loop 全局已关） */
+const WORK_STEPS_AUTHOR: Author = { id: 'work-steps', name: 'work-steps', color: '#a1a1aa', role: 'system' };
+const WORK_STEPS_SCAN_INTERVAL_MS = 60_000;
+let workStepsTimer: ReturnType<typeof setInterval> | undefined;
 
 /**
  * Work 评审「状态类」通知（回执 / 回收留痕）落房间的 quiet 系统条目：
@@ -1661,7 +1668,7 @@ async function adoptDerived(spec: Chat): Promise<void> {
  * 两半加起来与搬出前的 `buildChatTools` 一样：diy 房间的工具表不变。
  */
 function buildDiyTools(options: ChatToolsOptions): ToolSet {
-    const { onJournal, workItems, artifacts, workers, ...generic } = options;
+    const { onJournal, workItems, artifacts, workers, steps, ...generic } = options;
     return {
         ...buildChatTools(generic),
         ...buildWorkTools({
@@ -1670,6 +1677,7 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
             ...(workItems === undefined ? {} : { workItems }),
             ...(artifacts === undefined ? {} : { artifacts }),
             ...(workers === undefined ? {} : { workers }),
+            ...(steps === undefined ? {} : { steps }),
             artifactKinds: ARTIFACT_KINDS,
         }),
         // MCP 工具（`mcp__<server>__<tool>`）：快照每轮现取，后台连接成功后下一轮即可见
@@ -1701,6 +1709,100 @@ async function endWorkerOf(workId: string, action: 'release' | 'revoke', reason:
  *   · 默认自动挡开启（readonly=false + autoAccept=true）；readonly=true 是主动关闭（只检测记录，不通知不写账）；
  *   · 触发：事件（subagent 生命周期 / ledger.changed / loop-end）+ 定时扫描兜底（缺省 60s）。
  */
+/** work_steps：nudge / escalate 的真实通知（Work #283；与已关闭的 flow-loop 无关） */
+async function notifyWorkStepNudge(step: WorkStepRecord): Promise<void> {
+    const data = step.data as { to?: unknown; retry?: { attempts?: number } };
+    const to = typeof data.to === 'string' ? data.to : '';
+    const attempts = data.retry?.attempts ?? 0;
+    const text = `【work-steps】步骤「${step.title}」(${step.id}) 已等待回执超时（已通知 ${String(attempts)} 次，requestId=${requestIdOf(step)}）——请「${to === '' ? '对方' : to}」回传。`;
+    // 优先投目标 bot 房（名字/id 能对上时），否则落回 Work 的房间（叫醒负责人）
+    const chats = await store.listChats();
+    const targetChat = to === '' ? undefined : chats.find((chat) => chat.id === to || chatTitleOf(chat) === to);
+    const roomId = targetChat?.id ?? (await workRoomIdOf(step.workId)) ?? step.workId;
+    const actor = await chatOf(roomId);
+    if (actor === undefined) return;
+    await actor.say({
+        text,
+        author: WORK_STEPS_AUTHOR,
+        kind: 'system',
+        awaitRecipients: false,
+        notify: { kind: 'work-steps', text },
+    });
+}
+
+async function notifyWorkStepEscalate(step: WorkStepRecord): Promise<void> {
+    const data = step.data as { to?: unknown; retry?: { attempts?: number } };
+    const to = typeof data.to === 'string' ? data.to : '';
+    const attempts = data.retry?.attempts ?? 0;
+    const roomId = (await workRoomIdOf(step.workId)) ?? step.workId;
+    const actor = await chatOf(roomId);
+    if (actor === undefined) return;
+    const owner = await senderBotIdOf(step.workId);
+    const ask = actor.requestAsk(
+        {
+            questions: [
+                {
+                    question: `步骤「${step.title}」等待「${to === '' ? '对方' : to}」回执超时（已通知 ${String(attempts)} 次）。怎么处理？`,
+                    kind: 'choice',
+                    options: [
+                        { value: 'retry', label: '再试一次' },
+                        { value: 'skip', label: '跳过这一步' },
+                        { value: 'takeover', label: '我来接管' },
+                        { value: 'cancel', label: '取消该步骤' },
+                    ],
+                },
+            ],
+            note: `Work ${step.workId} / step ${step.id}（requestId=${requestIdOf(step)}）`,
+        },
+        owner,
+    );
+    if (ask === undefined) {
+        log.warn('work-steps escalate 提问创建失败', { workId: step.workId, stepId: step.id });
+    }
+}
+
+/** 装配 work_steps 扫描器：定时每 60s 扫一次未结 wait（nudge/escalate）；不依赖 flow-loop。 */
+function mountWorkStepsLoop(): void {
+    if (workStepsTimer !== undefined) {
+        clearInterval(workStepsTimer);
+        workStepsTimer = undefined;
+    }
+    const supervisor = createWorkStepSupervisor({
+        store: {
+            scanWorkSteps: (now) => store.scanWorkSteps(now),
+            notifyWorkStep: (input) => store.notifyWorkStep(input),
+        },
+        notifier: {
+            nudge: async ({ step }) => {
+                await notifyWorkStepNudge(step);
+            },
+            escalate: async ({ step }) => {
+                await notifyWorkStepEscalate(step);
+            },
+        },
+        log: ({ level, text, data }) => {
+            if (level === 'warn') log.warn(text, data ?? {});
+            else log.info(text, data ?? {});
+        },
+    });
+    let running = false;
+    const run = (): void => {
+        if (running) return; // 上一轮还没扫完（>60s）→ 跳过本轮，避免并发重复通知 / 重复 ask
+        running = true;
+        void supervisor
+            .scan()
+            .catch((error: unknown) => {
+                log.warn('work-steps 扫描失败', {}, error);
+            })
+            .finally(() => {
+                running = false;
+            });
+    };
+    run();
+    workStepsTimer = setInterval(run, WORK_STEPS_SCAN_INTERVAL_MS);
+    workStepsTimer.unref?.();
+}
+
 function mountFlowLoopSupervisor(): void {
     flowLoopSupervisor?.stop();
     const flowLoopStorePort: FlowLoopStorePort = {
@@ -3800,8 +3902,10 @@ export async function createDiyApp(opts: {
 
     // flow-loop（上层监督 / 恢复，批 25 / P0-3）装配：默认自动挡开启，见 mountFlowLoopSupervisor 头注
     mountFlowLoopSupervisor();
-
     await bootStageAsync('bootstrap', bootstrapBots);
+
+    // work_steps 扫描器（Work #283 试验；独立于 flow-loop）：放 bootstrap 后，等房间 / chatOf 就绪再首扫
+    mountWorkStepsLoop();
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
     // 剩下的（用户再也不打开那个对话框 / 房间 id 早就换掉）靠 TTL 收，别让库只增不减。
@@ -4737,6 +4841,69 @@ export async function createDiyApp(opts: {
                             fencingToken: input.token,
                             ...(input.deliverable === undefined ? {} : { deliverable: input.deliverable }),
                             ...(input.receipt === undefined ? {} : { receipt: input.receipt }),
+                        }),
+                    }),
+                },
+                /** 动态步骤（work_steps；Work #283 试验）：do|wait + type/data */
+                steps: {
+                    list: async ({ input }) => ({ steps: await store.listWorkSteps(input.workId) }),
+                    add: async ({ input }) => ({
+                        step: await store.addWorkStep({
+                            workId: input.workId,
+                            id: input.id,
+                            title: input.title,
+                            type: input.type,
+                            ...(input.data === undefined ? {} : { data: input.data }),
+                            ...(input.after === undefined ? {} : { after: input.after }),
+                            ...(input.dueAt === undefined ? {} : { dueAt: input.dueAt }),
+                        }),
+                    }),
+                    update: async ({ input }) => ({
+                        step: await store.updateWorkStep({
+                            workId: input.workId,
+                            id: input.id,
+                            ...(input.title === undefined ? {} : { title: input.title }),
+                            ...(input.data === undefined ? {} : { data: input.data }),
+                            ...(input.after === undefined ? {} : { after: input.after }),
+                            ...(input.dueAt === undefined ? {} : { dueAt: input.dueAt }),
+                        }),
+                    }),
+                    notify: async ({ input }) => ({
+                        step: await store.notifyWorkStep({
+                            workId: input.workId,
+                            id: input.id,
+                            reason: input.reason,
+                            ...(input.actor === undefined ? {} : { actor: input.actor }),
+                            ...(input.nextAt === undefined ? {} : { nextAt: input.nextAt }),
+                            ...(input.note === undefined ? {} : { note: input.note }),
+                        }),
+                    }),
+                    receipt: async ({ input }) =>
+                        await store.recordWorkStepReceipt({
+                            workId: input.workId,
+                            id: input.id,
+                            requestId: input.requestId,
+                            ...(input.actor === undefined ? {} : { actor: input.actor }),
+                            ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+                            ...(input.artifactVersion === undefined
+                                ? {}
+                                : { artifactVersion: input.artifactVersion }),
+                            ...(input.note === undefined ? {} : { note: input.note }),
+                        }),
+                    complete: async ({ input }) => ({
+                        step: await store.completeWorkStep({
+                            workId: input.workId,
+                            id: input.id,
+                            ...(input.actor === undefined ? {} : { actor: input.actor }),
+                            ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+                        }),
+                    }),
+                    cancel: async ({ input }) => ({
+                        step: await store.cancelWorkStep({
+                            workId: input.workId,
+                            id: input.id,
+                            ...(input.actor === undefined ? {} : { actor: input.actor }),
+                            ...(input.reason === undefined ? {} : { reason: input.reason }),
                         }),
                     }),
                 },
@@ -6590,6 +6757,10 @@ export async function createDiyApp(opts: {
         maintenanceScheduler = undefined;
         flowLoopSupervisor?.stop();
         flowLoopSupervisor = undefined;
+        if (workStepsTimer !== undefined) {
+            clearInterval(workStepsTimer);
+            workStepsTimer = undefined;
+        }
         autoAcceptScheduler?.stop();
         autoAcceptScheduler = undefined;
         void mcpHub?.close();

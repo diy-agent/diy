@@ -1,0 +1,83 @@
+# 动态步骤 work_steps（试验）—— 横向的、需求之外的流程保证
+
+> 状态：草稿（2026-12-30，Work #283 试验；基于 281-work-model）
+
+## 0. 结论
+
+需求一句话两句话随时变，**不做 flow 模板/阶段机**；用一张很小的 `work_steps` 记录「还必须发生什么」：
+每条步骤有 `type`（`do | wait`）+ `data`（type 私有）+ `after` + `due_at` + `rev` + `status`；
+事件统一进 `work_events`（加可空 `step_id`）。扫描器只盯 `wait` 到期的步骤（nudge/escalate），**不认 flow**。
+
+## 1. 数据模型（type + data）
+
+### `work_steps`（公共列 11 个）
+
+| 列 | 说明 |
+|---|---|
+| `work_id` + `id` | 复合主键；`id` 是 Work 内唯一可读 slug（如 `review` / `debate-r2`） |
+| `title` | 人话：做什么 / 等什么 |
+| `type` | 判别键：`do` / `wait` |
+| `status` | `open` / `waiting` / `done` / `cancelled`（after 未满足保持 open，不设 blocked） |
+| `after` | JSON 数组：前置 step id（全部 done/cancelled 才算满足） |
+| `due_at` | 截止时刻（可空） |
+| `rev` | 定义版本（改语义 ++；旧回执 stale） |
+| `data` | JSON：type 私有字段，严格校验（未知键即错） |
+| `created_at` / `updated_at` | |
+
+`data` 分支：
+
+```text
+do:   { verify?: string, acceptBy?: 'auto' | 'human' }              # 本地动作 / 闸门合一
+wait: { to: string, expect?: string, retry?: { attempts, max, nextAt? } }
+```
+
+- `request_id` 不落列：`<workId>:<id>@r<rev>` 派生；旧 rev 的回执不匹配当前 → 记 stale 事件、不改 status。
+- `work_events` 新增可空列 `step_id`；kind 6 个：`step.created / updated / notified / receipt / done / cancelled`
+  （`notified` 的 `data.reason` = sent | nudge | escalate）。
+
+## 2. 关键规则（已实现）
+
+- **strict type+data**：`parseWorkStepData` 校未知键 / 必填 / 类型 / 数值；`id` 校验可读 slug；`after` 拒自依赖与重复。
+- **rev++ 语义变更**：`updateWorkStep` 改任意字段 → `rev+1`；若原 `waiting` 退回 `open`，`retry.attempts` 归零、`nextAt` 清除。
+- **回执校验**：`recordWorkStepReceipt` 仅当 `status='waiting'` 且 `requestId === requestIdOf(step)` 才标 `done` + 记 `step.done`；
+  否则只记 `step.receipt`（`accepted:false`）。
+- **扫描（纯函数）**：`stepScanAction(step, now)` 只看 `wait` + `waiting` + `retry.nextAt <= now`：
+  `attempts < max` → `nudge`；`attempts >= max` → `escalate`；escalate 清 `nextAt` 后不再返回动作（避免刷屏）。
+- **after 依赖**：`canStartStep(step, byId)` = `open` 且全部前置存在且 `done/cancelled`；未知前置不放行。
+- **归档阻挡**：`isStepBlockingWork` = `open | waiting`（未 done/cancelled 的 step 不让 Work 收口）。
+- **删除 Work**：`deleteChat` 一并删 `work_steps`。
+
+## 3. 已完成 / 未做（试验边界）
+
+已完成（可跑）：
+- 迁移 163 `work-steps`（建表 + `work_events.step_id`）；生产库副本演练通过（`verify-migration-prod.mts`：✅ 升级路径走得住）；
+- `@diy-agent/work`：`steps.ts`（纯规则）+ `stepStore.ts`（持久化）+ 出口导出；
+- `entity-runtime` `Store`：`addWorkStep / updateWorkStep / notifyWorkStep / recordWorkStepReceipt / completeWorkStep /
+  cancelWorkStep / listWorkSteps / workStepOf / scanWorkSteps / listStepEvents`；
+- 测试 `pkgs.ts/agent/entity-runtime/tests/work-steps.test.ts`：16 条全过（含工具面）；`worker.test.ts` / 迁移测试回归过；
+- **RPC `works.steps.*`**（protocol `worksApi.steps` + server 手写路由：list/add/update/notify/receipt/complete/cancel）；
+- **agent 工具 `work_step_*`**（7 个，同语义；`WorkStepHost` 端口 + `buildWorkTools({ steps })` + bot-runtime 注入 task/worker/project 房）；
+- **扫描器 + 真通知**：`stepSupervisor.ts`（纯编排：scanWorkSteps → notifyWorkStep → notifier.nudge/escalate；失败进 errors 不阻断）+ app.ts `mountWorkStepsLoop`（60s 定时；nudge → 向目标 bot 房/Work 房发系统消息；escalate → `requestAsk` 建 ask 卡，选项重试/跳过/接管/取消）；
+- `./sha.sh check fast` EXIT 0；测试 18 条全过。
+
+未做（下一步）：
+- ask 卡回答后如何回写/驱动 step（目前答题只是用户消息给 owner bot，由它自己调 works.steps.*）；
+- UI 展示（Work 详情里的步骤列表）；
+- 与 auto 挡归档 blocker 的接线（非 done/cancelled step 挡 Work 归档）。
+
+## 4. @bot 评审与修正（2026-12-30）
+
+@bot 看完 `50e171402`：方向认可，值得继续；字段已收敛 OK。三处小改已补：
+- `updateWorkStep` 传入相同值不误伤（无变化直接返回，不 rev++ / 不 reset waiting）；
+- `recordWorkStepReceipt` 回执事件用派生 eventId（同 requestId 重投幂等，不重复记 receipt/done）；
+- `after` 加轻量环检测（A→B→A 拒绝；未知前置仍允许建但不放行）。
+
+下一步顺序（@bot 定）：**works.steps.* RPC + agent 工具** → 扫描器 + notify/escalate 真发消息 → UI。
+分支叠在未合入的 `281-work-model`（#1393）上；等 #1393 合入后 rebase 到 main 再开 PR。
+
+## 5. 待评审问题
+
+1. `work_steps` 独立表 + `type+data` 是否 OK；字段是否还能再砍？
+2. `do` 的 `verify` / `acceptBy` 目前只是文本/枚举，是否需要机判器字段（expr/脚本）？
+3. `work_events.step_id` 新列放 163 迁移是否合理（vs 并进 162）？
+4. 扫描器定时 60s（目前 app.ts 写死；是否要配置/事件驱动再议）。

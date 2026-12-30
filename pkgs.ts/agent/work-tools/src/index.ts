@@ -19,12 +19,13 @@
 import type { ToolSet } from 'ai';
 
 import type { ArtifactKind } from '@diy-agent/work';
-import type { ArtifactHost, JournalKind, WorkItemHost, WorkWorkerHost } from '@diy-agent/work-contracts';
+import type { ArtifactHost, JournalKind, WorkItemHost, WorkStepHost, WorkWorkerHost } from '@diy-agent/work-contracts';
 
 import { workArtifactTool, type ArtifactKindList } from './artifacts';
 import { flowTools } from './flow';
 import { journalTool, type JournalKindList } from './journal';
 import { workItemTools } from './workItems';
+import { stepTools } from './steps';
 import { workerTools } from './worker';
 
 export interface WorkToolsOptions {
@@ -43,6 +44,8 @@ export interface WorkToolsOptions {
     artifactKinds?: ArtifactKindList;
     /** 执行者（worker）宿主（Work #281）；不传 = 没有 `work_worker_*` 工具 */
     workers?: WorkWorkerHost;
+    /** 动态步骤（work_steps；Work #283 试验）宿主；不传 = 没有 `work_step_*` 工具 */
+    steps?: WorkStepHost;
 }
 
 /**
@@ -74,6 +77,9 @@ export function buildWorkTools(options: WorkToolsOptions): ToolSet {
     if (options.workers !== undefined) {
         Object.assign(extra, workerTools(options.workers));
     }
+    if (options.steps !== undefined) {
+        Object.assign(extra, stepTools(options.steps));
+    }
     return extra;
 }
 
@@ -81,5 +87,6 @@ export { journalTool, type JournalKindList } from './journal';
 export { workItemTools, ACCOUNT_FLOW } from './workItems';
 export { flowTools } from './flow';
 export { workerTools } from './worker';
+export { stepTools } from './steps';
 export { ARTIFACT_TOOL_HINT, workArtifactTool, type ArtifactHost, type ArtifactKindList } from './artifacts';
 export type { ArtifactKind };
