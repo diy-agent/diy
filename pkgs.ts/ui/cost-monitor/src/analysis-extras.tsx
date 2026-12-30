@@ -80,9 +80,12 @@ export function BacktestView({
                     <div className="text-xs text-muted-foreground">平均上下文 token</div>
                 </div>
                 <div className="rounded-lg border border-border bg-card p-2">
-                    <div className="text-xs text-muted-foreground">找回代价均值</div>
+                    <div className="text-xs text-muted-foreground">找回代价均值（整轮）</div>
                     <div className="text-lg font-medium tabular-nums">{money(backtest.compactionAvgCost)}</div>
-                    <div className="text-xs text-muted-foreground">每次压缩估算</div>
+                    <div className="text-xs text-muted-foreground">
+                        每次压缩的找回轮（整轮）· 平均 {num(backtest.recallAvgSteps)} 步 /{' '}
+                        {num(backtest.recallAvgTokens)} tok / {durationMsWords(backtest.recallAvgDurationMs)}
+                    </div>
                 </div>
                 <div className="rounded-lg border border-border bg-card p-2 sm:col-span-1 lg:col-span-2">
                     <div className="text-xs text-muted-foreground">口径</div>
@@ -210,9 +213,14 @@ export function CompactionStatsView({ data }: { data: CostAnalysisData | null })
                     <div className="text-lg font-medium tabular-nums">{durationMsWords(stats.avgMs)}</div>
                 </div>
                 <div className="rounded-lg border border-border bg-card p-2">
-                    <div className="text-xs text-muted-foreground">找回代价均值</div>
+                    <div className="text-xs text-muted-foreground">找回代价均值（整轮）</div>
                     <div className="text-lg font-medium tabular-nums">
                         {data.backtest === undefined ? '—' : money(data.backtest.compactionAvgCost)}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                        {data.backtest === undefined
+                            ? ''
+                            : `平均 ${num(data.backtest.recallAvgSteps)} 步 / ${num(data.backtest.recallAvgTokens)} tok / ${durationMsWords(data.backtest.recallAvgDurationMs)}`}
                     </div>
                 </div>
                 <div className="rounded-lg border border-border bg-card p-2">

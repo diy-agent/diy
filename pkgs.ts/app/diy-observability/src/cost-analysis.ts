@@ -211,8 +211,18 @@ export interface CompactionBacktest {
     readonly actualCompactions: number;
     /** 压缩后首请求的平均上下文（虚拟压缩后的基线 token） */
     readonly postCompactTokens: number;
-    /** 从零轮找回的压缩代价均值（取最近实际 compact 后首请求平均花费） */
+    /**
+     * 压缩找回代价均值（一轮 = 压缩后那个「找回轮」整轮的花费）。
+     * 口径：以 knownReset=compact 的那次请求为锚，取同一 (bot, turnId) 的**全部请求**求和 ——
+     * 不是首请求单条（2026-12-31 用户：「找回代价是一个轮次的，不然不好算」）。
+     */
     readonly compactionAvgCost: number;
+    /** 找回轮平均输入 token 合计（整轮） */
+    readonly recallAvgTokens: number;
+    /** 找回轮平均耗时（首请求起始 → 末请求结束） */
+    readonly recallAvgDurationMs: number;
+    /** 找回轮平均步数 */
+    readonly recallAvgSteps: number;
     readonly policies: readonly CompactionBacktestPolicyResult[];
     readonly note: string;
 }
@@ -264,14 +274,38 @@ export function simulateCompactionBacktest(
     const sorted = [...requests].sort((a, b) => (a.startedAt ?? a.at) - (b.startedAt ?? b.at) || a.id - b.id);
     const actualCost = sorted.reduce((a, r) => a + r.cost, 0);
     const compactRows = sorted.filter(isCompactReset);
+    // 找回轮 = 压缩锚点所在的整个 turn（同 bot + turnId 的全部请求）—— 压缩后那一轮往往多步（自查/召回），
+    // 只取首请求会把代价算小（2026-12-31 实测：一轮 5 步 262k tok / 19s / $0.010，首请求仅 $0.007）
+    const turnKeyOf = (r: CostRequest): string => `${r.botId}\u0000${r.turnId}`;
+    const byTurn = new Map<string, CostRequest[]>();
+    for (const r of sorted) {
+        const key = turnKeyOf(r);
+        const list = byTurn.get(key);
+        if (list === undefined) byTurn.set(key, [r]);
+        else list.push(r);
+    }
+    const turnStatsOf = (turn: readonly CostRequest[]): { cost: number; tokens: number; durationMs: number; steps: number } => {
+        let cost = 0;
+        let tokens = 0;
+        let start = Number.POSITIVE_INFINITY;
+        let end = Number.NEGATIVE_INFINITY;
+        for (const r of turn) {
+            cost += r.cost;
+            tokens += r.inputTokens;
+            start = Math.min(start, r.startedAt ?? r.at);
+            end = Math.max(end, r.at + r.durationMs);
+        }
+        return { cost, tokens, durationMs: Math.max(0, end - start), steps: turn.length };
+    };
+    const recallTurns = compactRows.map((r) => turnStatsOf(byTurn.get(turnKeyOf(r)) ?? [r]));
+    const meanOf = (xs: readonly number[]): number =>
+        xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length;
     const postCompactTokens =
-        compactRows.length === 0
-            ? 50_000
-            : Math.round(compactRows.reduce((a, r) => a + r.inputTokens, 0) / compactRows.length);
-    const compactionAvgCost =
-        compactRows.length === 0
-            ? 0
-            : compactRows.reduce((a, r) => a + r.cost, 0) / compactRows.length;
+        compactRows.length === 0 ? 50_000 : Math.round(meanOf(compactRows.map((r) => r.inputTokens)));
+    const compactionAvgCost = meanOf(recallTurns.map((s) => s.cost));
+    const recallAvgTokens = Math.round(meanOf(recallTurns.map((s) => s.tokens)));
+    const recallAvgDurationMs = Math.round(meanOf(recallTurns.map((s) => s.durationMs)));
+    const recallAvgSteps = Math.round(meanOf(recallTurns.map((s) => s.steps)) * 10) / 10;
 
     const simulate = (policy: CompactionBacktestPolicy): CompactionBacktestPolicyResult => {
         let compactions = 0;
@@ -360,10 +394,13 @@ export function simulateCompactionBacktest(
         actualCompactions: compactRows.length,
         postCompactTokens,
         compactionAvgCost,
+        recallAvgTokens,
+        recallAvgDurationMs,
+        recallAvgSteps,
         policies,
         note:
-            '估算：上下文按历史 token 增量虚拟重放；虚拟压缩后按历史压缩后基线 + 最近压缩找回均值计费；' +
-            '未计语义损失（丢上下文可能带来的重问/错误）。',
+            '估算：上下文按历史 token 增量虚拟重放；虚拟压缩后的找回代价按「找回轮整轮花费」均值计' +
+            '（压缩锚点所在 turn 的全部请求求和，不是首请求单条）；未计语义损失（丢上下文可能带来的重问/错误）。',
     };
 }
 

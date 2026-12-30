@@ -131,7 +131,14 @@ export interface CompactionBacktest {
     readonly requests: number;
     readonly actualCompactions: number;
     readonly postCompactTokens: number;
+    /** 找回代价均值（压缩锚点所在「找回轮」整轮花费；不是首请求单条） */
     readonly compactionAvgCost: number;
+    /** 找回轮平均输入 token 合计（整轮） */
+    readonly recallAvgTokens: number;
+    /** 找回轮平均耗时 */
+    readonly recallAvgDurationMs: number;
+    /** 找回轮平均步数 */
+    readonly recallAvgSteps: number;
     readonly policies: readonly CompactionBacktestPolicyResult[];
     readonly note: string;
 }
