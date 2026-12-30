@@ -62,6 +62,8 @@ export interface _CallMsg {
   id: number;
   method?: string;
   params?: unknown;
+  /** wire 上下文（header 字段）：客户端 context 处理器产出，服务端解析成 ctx 初值 */
+  header?: Record<string, unknown>;
   result?: unknown;
   error?: _ErrorPayload;
   /** undefined/false=unary, true=请求分配 streamId, number=携带 streamId */

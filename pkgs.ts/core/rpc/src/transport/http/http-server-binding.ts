@@ -37,8 +37,8 @@ export class HttpServerBinding extends ServerBindingCore implements ServerBindin
   async handleStream(stream: ServerHttp2Stream, headers: IncomingHttpHeaders): Promise<void> {
     const method = String(headers[':path'] ?? '').replace(/^\//, '');
 
-    if (this._getUnary(method)) return this._handleUnary(stream, method);
-    if (this._getServer(method)) return this._handleServerStream(stream, method);
+    if (this._getUnary(method)) return this._handleUnary(stream, method, headers);
+    if (this._getServer(method)) return this._handleServerStream(stream, method, headers);
     if (this._getClient(method)) return this._handleClientStream(stream, method, headers);
     if (this._getBidi(method)) return this._handleBidiStream(stream, method, headers);
 
@@ -51,7 +51,11 @@ export class HttpServerBinding extends ServerBindingCore implements ServerBindin
 
   // ── Unary ────────────────────────────────────────
 
-  private async _handleUnary(stream: ServerHttp2Stream, method: string): Promise<void> {
+  private async _handleUnary(
+    stream: ServerHttp2Stream,
+    method: string,
+    headers: IncomingHttpHeaders,
+  ): Promise<void> {
     const fn = this._getUnary(method)!;
     const ctrl = new AbortController();
     // 客户端断开/RST → 调用级 signal（handler 经 opts.signal 协作取消，任务 185）
@@ -59,7 +63,7 @@ export class HttpServerBinding extends ServerBindingCore implements ServerBindin
     stream.once('close', onClose);
     try {
       const body = await readBody(stream);
-      const result = await fn(parseBodyParams(body), ctrl.signal);
+      const result = await fn(parseBodyParams(body), ctrl.signal, ctxHeaderOf(headers));
       // handler 已正常完成：此后 close（响应自然结束）不再代表取消（review R10 P1）
       stream.removeListener('close', onClose);
       respondResult(stream, result);
@@ -71,13 +75,17 @@ export class HttpServerBinding extends ServerBindingCore implements ServerBindin
 
   // ── Server-Stream ────────────────────────────────
 
-  private async _handleServerStream(stream: ServerHttp2Stream, method: string): Promise<void> {
+  private async _handleServerStream(
+    stream: ServerHttp2Stream,
+    method: string,
+    headers: IncomingHttpHeaders,
+  ): Promise<void> {
     const fn = this._getServer(method)!;
     const ctrl = new AbortController();
     let g: AsyncGenerator<unknown>;
     try {
       const body = await readBody(stream);
-      g = fn(parseBodyParams(body), ctrl.signal);
+      g = fn(parseBodyParams(body), ctrl.signal, ctxHeaderOf(headers));
     } catch (e) {
       respondError(stream, e);
       return;
@@ -135,7 +143,7 @@ export class HttpServerBinding extends ServerBindingCore implements ServerBindin
     stream.once('close', onClose);
 
     try {
-      const result = await fn(params, incoming, ctrl.signal);
+      const result = await fn(params, incoming, ctrl.signal, ctxHeaderOf(headers));
       // handler 已正常完成：此后 close（响应自然结束）不再代表取消（review R10 P1）
       stream.removeListener('close', onClose);
       respondResult(stream, result);
@@ -179,7 +187,7 @@ export class HttpServerBinding extends ServerBindingCore implements ServerBindin
     stream.on('close', onClose);
 
     try {
-      gen = fn(params, incoming, ctrl.signal);
+      gen = fn(params, incoming, ctrl.signal, ctxHeaderOf(headers));
       for await (const out of gen) {
         if (aborted) break;
         safeWrite(stream, JSON.stringify({ v: out }) + '\n');
@@ -252,6 +260,21 @@ function parseBodyParams(body: Buffer): unknown {
     return JSON.parse(body.toString('utf8'));
   } catch {
     return {};
+  }
+}
+
+/** wire 上下文（header）：客户端放 `x-diy-ctx`（encodeURIComponent(JSON)），没有/坏格式 → undefined */
+function ctxHeaderOf(headers: IncomingHttpHeaders): Record<string, unknown> | undefined {
+  const raw = headers['x-diy-ctx'];
+  const s = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof s !== 'string' || s === '') return undefined;
+  try {
+    const parsed: unknown = JSON.parse(decodeURIComponent(s));
+    return parsed !== null && typeof parsed === 'object'
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
 

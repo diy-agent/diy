@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { CallOptions } from './channel-client-binding.js';
 import type { StreamHandle } from './types.js';
 import type { ClientBinding } from './server-binding.js';
+import type { WireCtxOf } from './service.js';
 import { _flattenRouter } from './_tree.js';
 
 // ═══════════════════════════════════════════════════
@@ -82,10 +83,30 @@ export function createTypedClient<const T>(
    *
    * 传空 / 不传 = 老行为（不加前缀），向后兼容。
    */
-  options?: { readonly prefix?: string },
+  options?: {
+    readonly prefix?: string;
+    /**
+     * 客户端 **wire 上下文**处理器：返回 header 字段（requestId / botId / chatId / jwt…）。
+     * 每次调用前求值，结果作为信封的 `header` 带给服务端（服务端据它造 ctx 初值）。
+     */
+    readonly context?: () => WireCtxOf<T> | Promise<WireCtxOf<T>>;
+  },
 ): TypedClient<T> {
   const binding = client;
   const prefix = options?.prefix ?? '';
+  const context = options?.context;
+  /** 有 context 处理器时：先求值它（可以 async），把 header 裹进 CallOptions 再发调用 */
+  const send = <R>(call: (o?: CallOptions) => R, callOpts?: CallOptions): R | Promise<R> => {
+    if (!context) return call(callOpts);
+    return Promise.resolve()
+      .then(() => context())
+      .then((header) =>
+        call({
+          ...callOpts,
+          header: { ...callOpts?.header, ...(header as Record<string, unknown>) },
+        }),
+      );
+  };
   const flat = _flattenRouter(meta as Parameters<typeof _flattenRouter>[0]);
   const modes: Record<string, string> = {};
   const schemas: Record<string, { input?: z.ZodType }> = {};
@@ -112,29 +133,29 @@ export function createTypedClient<const T>(
         if (!m) return buildProxy(name);
 
         if (m === 'server') {
-          return (input: any, options?: CallOptions) =>
-            binding.serverStream(name, { input: validate(name, input), meta: {} }, options);
+          return (input: any, options?: CallOptions) => {
+            const params = { input: validate(name, input), meta: {} };
+            return send((o) => binding.serverStream(name, params, o), options);
+          };
         }
         if (m === 'client') {
-          return (input: any, chunks: any, options?: CallOptions) =>
-            binding.clientStream(
-              name,
-              { input: validate(name, input), meta: {} },
-              resolveChunks(chunks),
-              options,
-            );
+          return (input: any, chunks: any, options?: CallOptions) => {
+            const params = { input: validate(name, input), meta: {} };
+            const resolved = resolveChunks(chunks);
+            return send((o) => binding.clientStream(name, params, resolved, o), options);
+          };
         }
         if (m === 'bidi') {
-          return (input: any, chunks: any, options?: CallOptions) =>
-            binding.bidiStream(
-              name,
-              { input: validate(name, input), meta: {} },
-              resolveChunks(chunks),
-              options,
-            );
+          return (input: any, chunks: any, options?: CallOptions) => {
+            const params = { input: validate(name, input), meta: {} };
+            const resolved = resolveChunks(chunks);
+            return send((o) => binding.bidiStream(name, params, resolved, o), options);
+          };
         }
-        return (input: any, options?: CallOptions) =>
-          binding.invoke(name, { input: validate(name, input), meta: {} }, options);
+        return (input: any, options?: CallOptions) => {
+          const params = { input: validate(name, input), meta: {} };
+          return send((o) => binding.invoke(name, params, o), options);
+        };
       },
     });
 

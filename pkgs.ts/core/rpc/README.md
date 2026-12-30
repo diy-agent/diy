@@ -40,6 +40,61 @@ const wb = workbenchService.use(client);
 await wb.page.list({});
 ```
 
+## 调用上下文（ctx）
+
+一次调用的上下文（ctx）分两类字段：
+
+- **wire**：随信封 header 走的可序列化短值（requestId / botId / chatId / jwt…），客户端填、服务端 zod 校验
+- **派生**：服务端 provider 算出来的对象（`user: User`、`room: Room`…），按 `.with()` 链序执行
+
+```ts
+// ① 定义（两端共享）：带 ctx 类型的工厂 + `.with()` 扩展派生字段
+const base = RpcSchema.of(
+  defineContext<AppCtx>({
+    jwt: ctxField(z.string().optional()),
+    chatId: ctxField(z.string().optional()),
+  }),
+);
+const withUser = base.with('user', derivedField<User>()); // ctx = AppCtx & { user: User }
+const withRoom = withUser.with('room', derivedField<Room>()); // 再叠 room
+
+const chatApi = base.group({
+  children: {
+    add: base.unary({ input: { a: z.number() }, output: z.number() }), // ctx = AppCtx
+    whoami: withUser.unary({ input: {}, output: z.string() }), // ctx = AppCtx & { user: User }
+  },
+});
+```
+
+```ts
+// ② 服务端：context = 派生字段的 provider（树里用到的字段必须给全，编译期 + use 时都拦）
+server.use({
+  prefix: 'diy',
+  api: chatApi,
+  context: {
+    user: ({ ctx }) => verifyJwt(ctx.jwt), // 验不过 throw RpcError → 整个调用失败
+    room: ({ ctx, input, path, signal }) => ..., // 能看 ctx.user / input(已过 zod) / path / signal
+  },
+  handlers: {
+    add: ({ input }) => input.a,
+    whoami: ({ ctx }) => ctx.user.name, // ctx 自动 = AppCtx & { user: User }
+  },
+});
+
+// ③ 客户端：context 处理器 = wire 字段（每调用前求值，随 header 带给服务端）
+const chat = createScopedClient({
+  api: chatApi,
+  client,
+  prefix: 'diy',
+  context: () => ({ jwt: currentJwt(), chatId }),
+});
+```
+
+- provider 执行顺序：header→wire ctx → input zod 校验 → 按 `.with()` 链序跑派生 provider → handler。
+- 线上：信封 `_CallMsg.header`（HTTP 传输走 `x-diy-ctx` 头）。
+- 存量静态 `RpcSchema.group/unary/...` 不变：`TCtx = CallContext`（requestId / botId / chatId 可选），无派生字段。
+- 用例见 `test/ctx.test.ts`。
+
 ## 开发一个 API 的完整步骤
 
 **这一步比以前多了「生成」一环**，但每一步都有它存在的理由。

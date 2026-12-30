@@ -32,8 +32,24 @@ export { ChannelServerBinding } from './channel-server-binding.js';
 export { ChannelClientBinding } from './channel-client-binding.js';
 export { createMemTransportPair } from './mem.js';
 // 第3层语义 API
-export { RpcSchema, createTypedClient } from './rpc.js';
+export { RpcSchema, RpcSchemaFactory, createTypedClient } from './rpc.js';
 export type { TypedClient } from './rpc.js';
+// 调用上下文（ctx）：wire / 派生字段定义与 provider 类型
+export {
+  baseContext,
+  ctxField,
+  defineContext,
+  derivedField,
+} from './context.js';
+export type {
+  CallContext,
+  ContextSpec,
+  CtxField,
+  CtxProvider,
+  CtxProviderArgs,
+  DerivedField,
+  WireFieldSpec,
+} from './context.js';
 
 // 模块化的 API 单元（defineService / HandlersOf）
 export * from './service.js';

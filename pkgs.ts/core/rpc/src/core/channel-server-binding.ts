@@ -170,7 +170,11 @@ export class ChannelServerBinding extends ServerBindingCore implements ServerBin
     const ctrl = new AbortController();
     this._unaryAborts.set(msg.id, ctrl);
     try {
-      this._send({ type: 'call', id: msg.id, result: await fn(msg.params, ctrl.signal) });
+      this._send({
+        type: 'call',
+        id: msg.id,
+        result: await fn(msg.params, ctrl.signal, msg.header),
+      });
     } catch (err: unknown) {
       this._send({ type: 'call', id: msg.id, error: _toErrorPayload(err) });
     } finally {
@@ -201,7 +205,7 @@ export class ChannelServerBinding extends ServerBindingCore implements ServerBin
 
     void (async () => {
       try {
-        gen = fn(msg.params, ctrl.signal);
+        gen = fn(msg.params, ctrl.signal, msg.header);
         for await (const value of gen) {
           if (cancelled) return;
           this._send({ type: 'data', stream: streamId, value });
@@ -233,7 +237,7 @@ export class ChannelServerBinding extends ServerBindingCore implements ServerBin
     this._send({ type: 'call', id: msg.id, stream: streamId });
 
     try {
-      const result = await fn(msg.params, queue, ctrl.signal);
+      const result = await fn(msg.params, queue, ctrl.signal, msg.header);
       this._send({ type: 'call', id: msg.id, result });
     } catch (err: unknown) {
       this._send({ type: 'call', id: msg.id, error: _toErrorPayload(err) });
@@ -270,7 +274,7 @@ export class ChannelServerBinding extends ServerBindingCore implements ServerBin
     });
 
     try {
-      gen = fn(msg.params, queue, ctrl.signal);
+      gen = fn(msg.params, queue, ctrl.signal, msg.header);
       for await (const value of gen) {
         if (cancelled) return;
         this._send({ type: 'data', stream: streamId, value });

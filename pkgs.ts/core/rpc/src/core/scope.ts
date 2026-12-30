@@ -34,7 +34,7 @@ import type { _AnyProcedureMeta, _Router } from './meta.js';
 import type { TypedClient } from './typed-client.js';
 import { createTypedClient } from './typed-client.js';
 import { _flattenRouter } from './_tree.js';
-import type { HandlersOf } from './service.js';
+import type { HandlersOf, WireCtxOf } from './service.js';
 
 /** 一个「挂载在某前缀下的 api」的客户端：强类型调用端 + 它自己的部署信息 */
 export type ScopedClient<T> = TypedClient<T> & {
@@ -56,10 +56,12 @@ export function createScopedClient<T extends _Router | _AnyProcedureMeta>(opts: 
   readonly api: T;
   readonly client: ClientBinding;
   readonly prefix: string;
+  /** 客户端 wire 上下文处理器（每调用前求值，结果作为 header 带给服务端） */
+  readonly context?: () => WireCtxOf<T> | Promise<WireCtxOf<T>>;
 }): ScopedClient<T> {
-  const { api, client, prefix } = opts;
+  const { api, client, prefix, context } = opts;
   if (!prefix) throw new Error('createScopedClient: prefix 不能为空');
-  const typed = createTypedClient(client, api, { prefix });
+  const typed = createTypedClient(client, api, { prefix, context });
   // 部署信息**不能** `Object.assign` 到 `typed` 上：那是个 Proxy，任何键都会被拼成方法名
   // （`prefix.<key>`）再读回来 —— `Object.assign` 看起来成功，`scoped.prefix` 拿到的却是子路径
   // Proxy（##87 实测：测试一读就抛 `Cannot convert a Symbol value to a string`）。
