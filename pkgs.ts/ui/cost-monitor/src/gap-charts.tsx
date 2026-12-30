@@ -1,17 +1,14 @@
-// gap-charts.tsx —— 冷却时间 × 缓存关系图（2026-12-31 用户：想看「冷却时间 × 步骤 × 缓存」有什么启发性）。
+// gap-charts.tsx —— 冷却时间 × 缓存关系图（2026-12-31；口径按用户纠偏重写）。
 //
-// 口径（统一，图上文案也照这个写）：
-//   · 冷却时间 = 同 bot 本次请求起始 − 上条请求起始（gapMin，分钟；来自 agent_turn_requests）。
-//     同轮内（step 连续调用，间隔≈上一步耗时，秒级）与跨轮（隔人/隔时间，分钟~天）**都画**，用符号/色区分；
-//     「首条（无上条请求）」没有间隔，不进散点，单独报数并留在「按间隔档」表的首条档里。
+// 口径（重要，2026-12-31 用户纠偏）：
+//   · **跨轮 / 同轮不是本质分类**：缓存头（前缀）是一样的，新用户消息只是追加 ——
+//     理论上跨轮和同轮的一次请求没区别；区别只在「**隔久了**（服务商 TTL 过期）」和「**前缀被换段**（压缩等）」这两个时间点。
+//   · 因此 x 轴只有「距上条请求的间隔 gapMin（分钟，log）」（同轮内自然落在左侧秒级区），
+//     点颜色 = **归因**（hit / provider=前缀没变却没命中（多为隔久 TTL 过期） / known-reset=前缀合法换段（压缩/工具/模型/help 变） / self=我们破坏前缀 bug / unknown）。
 //   · 命中率两种，图注写明：
 //       - 散点 y = **单请求命中率**（该请求 cacheRead / input）；
-//       - 折线 / 条图 = **token 加权命中率**（区间内 ΣcacheRead / Σinput）—— 和「按间隔档」条图、表格视图「冷却时间」表同一口径。
-//   · 多付 = wasted（该请求未命中的多付金额）。
-// 三张图：
-//   · GapHitChart：x=间隔（log）× y=单请求命中率散点 + log 分箱的 token 加权命中率折线（看 TTL 断崖）；
-//   · GapBucketBars：固定 6 档（同轮内 / <5m / 5–15 / 15–60 / ≥60 / 首条，同表格视图）的命中率条 + 多付 + n；
-//   · StepHitBars：按 step 分（轮首跨轮 / 轮内 step 1 / 2 / 3+）看命中率、平均间隔。
+//       - 折线 / 条图 = **token 加权命中率**（ΣcacheRead / Σinput）—— 和「按间隔档」条图、表格视图「冷却时间」表同一口径。
+//   · 「首条（无上条请求）」没有间隔，不进散点，单独报数，保留在「首条」档。
 
 import * as Plot from '@observablehq/plot';
 import * as React from 'react';
@@ -21,12 +18,14 @@ import {
     GAP_BUCKET_LABEL,
     GAP_BUCKET_ORDER,
     aggregateByGap,
+    gapBucketOf,
     money,
     num,
     pct,
     timeStr,
     type CostRow,
 } from './derive';
+import type { CostAttr } from './types';
 
 type PlotScale = { apply(value: unknown): number; invert(value: number): unknown };
 type PlotSvg = SVGSVGElement & { scale?: (name: string) => PlotScale | undefined };
@@ -50,14 +49,15 @@ function useBoxWidth(ref: React.RefObject<HTMLDivElement | null>, fallback: numb
     return width;
 }
 
-function findMainSvg(root: Element): PlotSvg | null {
-    const direct = root.tagName.toLowerCase() === 'svg' ? root : null;
-    const candidates = [direct, ...root.querySelectorAll('svg')].filter((x): x is PlotSvg => x !== null);
-    for (const svg of candidates) {
-        if (typeof svg.scale === 'function') return svg;
-    }
-    return candidates[0] ?? null;
-}
+/** 归因顺序与中文说明（图例 / 颜色） */
+const ATTR_ORDER_UI: readonly CostAttr[] = ['hit', 'provider', 'known-reset', 'self', 'unknown'];
+const ATTR_NOTE: Record<CostAttr, string> = {
+    hit: '命中',
+    provider: '服务商侧（前缀没变却没命中 = 多为隔久 TTL 过期）',
+    'known-reset': '前缀合法换段（压缩 / 工具 / 模型 / help 变）',
+    self: '我们破坏前缀（bug）',
+    unknown: '未知（无 manifest 可比）',
+};
 
 /** 冷却时间刻度文字 */
 function gapTick(v: number): string {
@@ -95,7 +95,7 @@ function gapBins(rows: readonly (CostRow & { gap: number })[]): GapBin[] {
             wasted += r.wasted ?? 0;
         }
         out.push({
-            x: Math.sqrt(from * to),
+            x: Math.sqrt(Math.max(from, 0.01) * to),
             from,
             to,
             n: slice.length,
@@ -106,45 +106,35 @@ function gapBins(rows: readonly (CostRow & { gap: number })[]): GapBin[] {
     return out;
 }
 
+function attrColorOf(pal: ReturnType<typeof paletteOf>, attr: CostAttr): string {
+    return pal[attr];
+}
+
 export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.ReactNode {
     const wrapRef = React.useRef<HTMLDivElement | null>(null);
     const boxRef = React.useRef<HTMLDivElement | null>(null);
     const width = useBoxWidth(wrapRef, 720);
 
-    const gapRows = React.useMemo(() => rows.filter((r) => r.gapMin !== null && r.gapMin > 0), [rows]);
     const typed = React.useMemo(
-        () =>
-            gapRows.map((r) => ({
-                ...r,
-                gap: r.gapMin as number,
-            })),
-        [gapRows],
+        () => rows.filter((r) => r.gapMin !== null && r.gapMin > 0).map((r) => ({ ...r, gap: r.gapMin as number })),
+        [rows],
     );
-    // 同轮内点太多（占 95%+）→ 采样画（统计仍用全量）；跨轮全画
+    // 命中点太多 → 等距采样到 ≤4000；非命中（miss/未知）全画（那才是要看的）
     const plotPoints = React.useMemo(() => {
-        const cross = typed.filter((r) => !r.sameTurn);
-        const same = typed.filter((r) => r.sameTurn);
-        const step = Math.max(1, Math.ceil(same.length / 3000));
-        return [...cross, ...same.filter((_, i) => i % step === 0)];
+        const miss = typed.filter((r) => r.hitKind !== 'hit');
+        const hit = typed.filter((r) => r.hitKind === 'hit');
+        const step = Math.max(1, Math.ceil(hit.length / 4000));
+        return [...miss, ...hit.filter((_, i) => i % step === 0)];
     }, [typed]);
     const bins = React.useMemo(() => gapBins(typed), [typed]);
-
-    const summary = React.useMemo(() => {
-        const hitOf = (list: readonly CostRow[]): { n: number; hitRate: number } => {
-            let input = 0;
-            let read = 0;
-            for (const r of list) {
-                input += r.inputTokens;
-                read += r.cacheReadTokens;
-            }
-            return { n: list.length, hitRate: input > 0 ? read / input : 0 };
-        };
-        return {
-            sameTurn: hitOf(rows.filter((r) => r.sameTurn)),
-            crossTurn: hitOf(rows.filter((r) => !r.sameTurn && r.gapMin !== null && r.gapMin > 0)),
-            noGap: hitOf(rows.filter((r) => r.gapMin === null)).n,
-        };
-    }, [rows]);
+    const noGap = React.useMemo(() => rows.filter((r) => r.gapMin === null).length, [rows]);
+    const sameTurnCount = React.useMemo(() => rows.filter((r) => r.sameTurn).length, [rows]);
+    const attrCounts = React.useMemo(() => {
+        const acc: Record<string, number> = {};
+        for (const r of typed) acc[r.attr] = (acc[r.attr] ?? 0) + 1;
+        return acc;
+    }, [typed]);
+    const pal = paletteOf();
 
     React.useEffect(() => {
         const box = boxRef.current;
@@ -153,7 +143,7 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
             box.replaceChildren();
             return;
         }
-        const pal = paletteOf();
+        const p = paletteOf();
         const svg = Plot.plot({
             width,
             height: 300,
@@ -175,39 +165,25 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
                 ticks: [0, 0.25, 0.5, 0.75, 1],
                 tickFormat: (d: number) => `${String(Math.round(d * 100))}%`,
             },
-            color: { domain: ['hit', 'partial', 'miss'], range: [pal.hit, pal.partial, pal.miss] },
-            style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: pal.text },
+            color: {
+                domain: [...ATTR_ORDER_UI],
+                range: ATTR_ORDER_UI.map((a) => attrColorOf(p, a)),
+            },
+            style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: p.text },
             marks: [
-                Plot.dot(
-                    plotPoints.filter((r) => r.sameTurn),
-                    {
-                        x: 'gap',
-                        y: 'hitRatio',
-                        fill: 'hitKind',
-                        symbol: 'square',
-                        r: 1.8,
-                        opacity: 0.25,
-                        title: (d: CostRow & { gap: number }) =>
-                            `同轮内 · 间隔 ${gapTick(d.gap)} · 命中率 ${pct(d.hitRatio)} · ${money(d.cost)}\n${d.modelKey ?? ''}`,
-                    },
-                ),
-                Plot.dot(
-                    plotPoints.filter((r) => !r.sameTurn),
-                    {
-                        x: 'gap',
-                        y: 'hitRatio',
-                        fill: 'hitKind',
-                        symbol: 'circle',
-                        r: 2.2,
-                        opacity: 0.45,
-                        title: (d: CostRow & { gap: number }) =>
-                            `跨轮 · ${timeStr(d.at)} · 间隔 ${gapTick(d.gap)} · 命中率 ${pct(d.hitRatio)} · ${money(d.cost)}\n${d.modelKey ?? ''}`,
-                    },
-                ),
+                Plot.dot(plotPoints, {
+                    x: 'gap',
+                    y: 'hitRatio',
+                    fill: 'attr',
+                    r: 2.2,
+                    opacity: 0.55,
+                    title: (d: CostRow & { gap: number }) =>
+                        `${timeStr(d.at)} · 间隔 ${gapTick(d.gap)} · 命中率 ${pct(d.hitRatio)} · ${ATTR_NOTE[d.attr]}\n${d.modelKey ?? ''}`,
+                }),
                 Plot.line(bins, {
                     x: 'x',
                     y: 'hitRate',
-                    stroke: pal.hit,
+                    stroke: p.text,
                     strokeWidth: 2,
                     title: (d: GapBin) =>
                         `间隔 ${gapTick(d.from)}–${gapTick(d.to)} · ${String(d.n)} 条 · token 加权命中率 ${pct(d.hitRate)} · 多付 ${money(d.wasted)}`,
@@ -215,17 +191,16 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
                 Plot.dot(bins, {
                     x: 'x',
                     y: 'hitRate',
-                    fill: pal.hit,
+                    fill: p.text,
                     stroke: 'white',
                     strokeWidth: 1,
-                    r: 3.5,
+                    r: 3,
                     title: (d: GapBin) =>
                         `间隔 ${gapTick(d.from)}–${gapTick(d.to)} · ${String(d.n)} 条 · token 加权命中率 ${pct(d.hitRate)} · 多付 ${money(d.wasted)}`,
                 }),
             ],
         }) as unknown as PlotSvg;
         box.replaceChildren(svg);
-        findMainSvg(svg);
     }, [typed, plotPoints, bins, width]);
 
     if (typed.length === 0) {
@@ -238,21 +213,38 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
 
     return (
         <div ref={wrapRef} className="relative w-full" data-chart="gap-hit">
-            <div className="mb-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <span>● 跨轮 {num(summary.crossTurn.n)} 条 · 命中 {pct(summary.crossTurn.hitRate)}</span>
-                <span>■ 同轮内 {num(summary.sameTurn.n)} 条 · 命中 {pct(summary.sameTurn.hitRate)}（散点采样画，统计全量）</span>
-                <span>首条（无上条）：{num(summary.noGap)} 条（不进散点，见下方「首条」档）</span>
+            {/* 颜色图例（归因） */}
+            <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                {ATTR_ORDER_UI.filter((a) => (attrCounts[a] ?? 0) > 0).map((a) => (
+                    <span key={a} className="inline-flex items-center gap-1" title={ATTR_NOTE[a]}>
+                        <i
+                            className="inline-block size-2 rounded-full"
+                            style={{ background: attrColorOf(pal, a) }}
+                        />
+                        {a === 'hit'
+                            ? '命中'
+                            : a === 'provider'
+                              ? '服务商侧（隔久过期）'
+                              : a === 'known-reset'
+                                ? '前缀换段（压缩等）'
+                                : a === 'self'
+                                  ? '我们破坏前缀（bug）'
+                                  : '未知'}
+                        <span className="tabular-nums">{num(attrCounts[a] ?? 0)}</span>
+                    </span>
+                ))}
             </div>
             <div ref={boxRef} />
             <div className="mt-1 text-xs text-muted-foreground">
-                点 y=单请求命中率（cacheRead/input）；折线 = 按 log 分箱的 token 加权命中率（ΣcacheRead/Σinput，与下方间隔档条图同口径）；
-                首条与同轮内均计入统计。
+                点 y=单请求命中率（cacheRead/input），颜色=归因（{ATTR_NOTE.provider}；{ATTR_NOTE['known-reset']}）；
+                折线=按 log 分箱的 token 加权命中率（ΣcacheRead/Σinput，与下方条图同口径）。
+                跨轮/同轮不分类（缓存头一样）——同轮内自然落在左侧秒级区（{num(sameTurnCount)} 条）；首条（无上条）{num(noGap)} 条不进散点（见「首条」档）。
             </div>
         </div>
     );
 }
 
-/** 按间隔档（同轮内 / <5m / … / ≥60m / 首条）：命中率条 + 多付 + n */
+/** 按间隔档（同轮内 / <5m / 5–15 / 15–60 / ≥60 / 首条）：命中率条 + 多付 + n */
 export function GapBucketBars({ rows }: { rows: readonly CostRow[] }): React.ReactNode {
     const stats = React.useMemo(() => aggregateByGap(rows), [rows]);
     const byBucket = new Map(stats.map((s) => [s.bucket, s]));
@@ -282,78 +274,78 @@ export function GapBucketBars({ rows }: { rows: readonly CostRow[] }): React.Rea
                     </div>
                 </div>
             ))}
-            <div className="text-right text-xs text-muted-foreground">token 加权命中率 · 条数 · 多付（与表格视图「冷却时间」表同一口径）</div>
+            <div className="text-right text-xs text-muted-foreground">
+                token 加权命中率 · 条数 · 多付（与表格视图「冷却时间」表同一口径）
+            </div>
         </div>
     );
 }
 
-interface StepStat {
-    readonly key: string;
+interface CauseCell {
     readonly n: number;
-    readonly hitRate: number;
-    readonly avgGapMin: number | null;
     readonly wasted: number;
 }
 
-/** 按 step 分：轮首（跨轮，挨 TTL）vs 轮内 step 1 / 2 / 3+ —— 命中率与平均间隔 */
-export function StepHitBars({ rows }: { rows: readonly CostRow[] }): React.ReactNode {
-    const stats = React.useMemo((): StepStat[] => {
-        const groups = new Map<string, CostRow[]>();
+/** 按间隔档 × 归因：每一档的多付构成（谁吃掉了钱：隔久过期 provider / 换段 known-reset / bug self） */
+export function GapCauseBars({ rows }: { rows: readonly CostRow[] }): React.ReactNode {
+    const pal = paletteOf();
+    const data = React.useMemo(() => {
+        const acc = new Map<string, Map<CostAttr, CauseCell>>();
         for (const r of rows) {
-            const key = !r.sameTurn ? '轮首（跨轮）' : r.step <= 1 ? '轮内 step 1' : r.step === 2 ? '轮内 step 2' : '轮内 step 3+';
-            const list = groups.get(key);
-            if (list === undefined) groups.set(key, [r]);
-            else list.push(r);
+            const b = gapBucketOf(r);
+            let m = acc.get(b);
+            if (m === undefined) {
+                m = new Map();
+                acc.set(b, m);
+            }
+            const cur = m.get(r.attr) ?? { n: 0, wasted: 0 };
+            m.set(r.attr, { n: cur.n + 1, wasted: cur.wasted + (r.wasted ?? 0) });
         }
-        const order = ['轮首（跨轮）', '轮内 step 1', '轮内 step 2', '轮内 step 3+'];
-        return order
-            .filter((k) => groups.has(k))
-            .map((key) => {
-                const list = groups.get(key)!;
-                let input = 0;
-                let read = 0;
-                let wasted = 0;
-                let gapSum = 0;
-                let gapN = 0;
-                for (const r of list) {
-                    input += r.inputTokens;
-                    read += r.cacheReadTokens;
-                    wasted += r.wasted ?? 0;
-                    if (r.gapMin !== null && r.gapMin > 0) {
-                        gapSum += r.gapMin;
-                        gapN += 1;
-                    }
-                }
-                return {
-                    key,
-                    n: list.length,
-                    hitRate: input > 0 ? read / input : 0,
-                    avgGapMin: gapN > 0 ? gapSum / gapN : null,
-                    wasted,
-                };
-            });
+        return GAP_BUCKET_ORDER.map((bucket) => {
+            const m = acc.get(bucket) ?? new Map<CostAttr, CauseCell>();
+            const cells = ATTR_ORDER_UI.filter((a) => a !== 'hit')
+                .map((a) => ({ attr: a, ...(m.get(a) ?? { n: 0, wasted: 0 }) }))
+                .filter((c) => c.n > 0);
+            const wasted = cells.reduce((s, c) => s + c.wasted, 0);
+            return { bucket, cells, wasted };
+        }).filter((x) => x.cells.length > 0);
     }, [rows]);
-    if (stats.length === 0) {
-        return <div className="py-4 text-center text-xs text-muted-foreground">还没有请求</div>;
+    const maxWasted = Math.max(1e-9, ...data.map((d) => d.wasted));
+    if (data.length === 0) {
+        return <div className="py-4 text-center text-xs text-muted-foreground">没有非命中的多付可拆</div>;
     }
     return (
-        <div className="space-y-1.5" data-testid="step-hit-bars">
-            {stats.map((s) => (
-                <div key={s.key} className="grid grid-cols-12 items-center gap-2 text-xs">
-                    <div className="col-span-4 truncate text-muted-foreground">{s.key}</div>
-                    <div className="col-span-4 h-2.5 overflow-hidden rounded-full bg-muted">
-                        <div
-                            className="h-full rounded-full bg-primary"
-                            style={{ width: `${String(Math.max(1, Math.round(s.hitRate * 100)))}%` }}
-                        />
+        <div className="space-y-1.5" data-testid="gap-cause-bars">
+            {data.map((d) => (
+                <div key={d.bucket} className="grid grid-cols-12 items-center gap-2 text-xs">
+                    <div className="col-span-3 truncate text-muted-foreground" title={GAP_BUCKET_LABEL[d.bucket]}>
+                        {GAP_BUCKET_LABEL[d.bucket]}
                     </div>
-                    <div className="col-span-2 text-right tabular-nums">{pct(s.hitRate)}</div>
-                    <div className="col-span-2 text-right tabular-nums text-muted-foreground">
-                        {s.avgGapMin === null ? '—' : gapTick(s.avgGapMin)}
+                    <div className="col-span-9">
+                        <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
+                            {d.cells.map((c) => {
+                                const w = (c.wasted / maxWasted) * 100;
+                                return (
+                                    <div
+                                        key={c.attr}
+                                        style={{ width: `${String(w)}%`, background: attrColorOf(pal, c.attr) }}
+                                        title={`${ATTR_NOTE[c.attr]}：${String(c.n)} 条 · 多付 ${money(c.wasted)}`}
+                                    />
+                                );
+                            })}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                            {d.cells.map((c) => (
+                                <span key={c.attr} className="tabular-nums">
+                                    {c.attr === 'provider' ? '过期' : c.attr === 'known-reset' ? '换段' : c.attr === 'self' ? 'bug' : '未知'}{' '}
+                                    {money(c.wasted)}（{num(c.n)}）
+                                </span>
+                            ))}
+                        </div>
                     </div>
                 </div>
             ))}
-            <div className="text-right text-xs text-muted-foreground">token 加权命中率 · 平均间隔（轮首 = 跨轮）</div>
+            <div className="text-right text-xs text-muted-foreground">条宽 = 多付金额（同色块归一），颜色 = 归因</div>
         </div>
     );
 }
