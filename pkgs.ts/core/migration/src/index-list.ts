@@ -167,6 +167,7 @@ import { migration as m154 } from './154-delegation-review-state.js';
 import { migration as m155 } from './155-model-account-id.js';
 import { migration as m156 } from './156-agent-bots-root-dir.js';
 import { migration as m157 } from './157-work-naming.js';
+import { migration as m158 } from './158-turn-request-started-at.js';
 import type { Migration } from './types.js';
 
 /**
@@ -334,6 +335,7 @@ export const migrations: readonly Migration[] = [
     m155,
     m156,
     m157,
+    m158,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

@@ -1,6 +1,7 @@
 // derive.ts —— 花费分析的纯函数：行补全 / 过滤 / 聚合 / 格式化。
 //
 // 这些口径写进纯函数是为了可单测，也为了「图表 / 表 / 详情」读的是同一份判断。
+// 全部口径（与服务端 cost-analysis.ts 一套）见 `docs/cost-analysis.md`（#272 走查后写定）。
 
 import type { CostAnalysisData, CostAttr, CostRequest, CostVersionStat } from './types';
 

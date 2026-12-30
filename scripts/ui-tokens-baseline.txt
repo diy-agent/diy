@@ -14,7 +14,6 @@ pkgs.ts/ui/entity-chat/src/components/AskCard.tsx 1
 pkgs.ts/ui/entity-chat/src/components/AttachmentsRow.tsx 3
 pkgs.ts/ui/entity-chat/src/components/BotConfigChip.tsx 8
 pkgs.ts/ui/entity-chat/src/components/ContextPanel.tsx 1
-pkgs.ts/ui/entity-chat/src/components/CostChip.tsx 1
 pkgs.ts/ui/entity-chat/src/components/EffortButtons.tsx 1
 pkgs.ts/ui/entity-chat/src/components/ErrorCard.tsx 2
 pkgs.ts/ui/entity-chat/src/components/JobsChip.tsx 6

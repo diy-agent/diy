@@ -222,6 +222,7 @@ export function readImageTool(options: ReadImageOptions) {
                     if (vision.usage !== undefined) {
                         options.onUsage?.(vision.usage, {
                             ...(vision.durationMs === undefined ? {} : { durationMs: vision.durationMs }),
+                            ...(vision.startedAt === undefined ? {} : { startedAt: vision.startedAt }),
                             ...(vision.finishReason === undefined ? {} : { finishReason: vision.finishReason }),
                         });
                     }
@@ -356,6 +357,7 @@ async function defaultVisionRead(
                     : { cacheWriteTokens: usage0.inputTokenDetails.cacheWriteTokens }),
             },
             durationMs,
+            startedAt,
             ...(result.finishReason === undefined ? {} : { finishReason: String(result.finishReason) }),
         };
     } catch (error) {

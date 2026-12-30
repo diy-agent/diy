@@ -977,7 +977,7 @@ export class TurnEngine {
     async recordVisionUsage(
         usage: TokenUsage,
         modelKey: string = this.effectiveModelKey(),
-        meta?: { durationMs?: number; finishReason?: string },
+        meta?: { durationMs?: number; finishReason?: string; startedAt?: number },
     ): Promise<void> {
         const key = effectiveModelKeyOf(modelKey);
         const priced = this.turnCostOf(usage, Date.now(), key);
@@ -1009,6 +1009,7 @@ export class TurnEngine {
             ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
             // 耗时 / 收尾原因：执行 / debug 表的「总耗时」「结束」列（2026-12-19 用户：看图请求没有耗时？）
             ...(meta?.durationMs === undefined ? {} : { durationMs: meta.durationMs }),
+            ...(meta?.startedAt === undefined ? {} : { startedAt: meta.startedAt }),
             ...(meta?.finishReason === undefined ? {} : { finishReason: meta.finishReason, status: 'ok' as const }),
             ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
             ...(prefixVerdict === undefined ? {} : { prefixVerdict }),
@@ -2235,6 +2236,7 @@ export class TurnEngine {
                             usage,
                             ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
                             ...(info.durationMs === undefined ? {} : { durationMs: info.durationMs }),
+                            ...(info.startedAt === undefined ? {} : { startedAt: info.startedAt }),
                             ...(info.status === undefined ? {} : { status: info.status }),
                             ...(info.finishReason === undefined ? {} : { finishReason: info.finishReason }),
                             ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),

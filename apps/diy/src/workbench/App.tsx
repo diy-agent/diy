@@ -17,7 +17,6 @@
 
 import {
     ChaosDock,
-    CostPanel,
     JobsPanel,
     DialogsProvider,
     Sidebar,
@@ -61,7 +60,8 @@ import { useChaosOpenSignal } from './chaosOpen';
 import { SwipeTuningPanel } from './SwipeTuningPanel';
 import { globalContributions } from './global';
 import { PageAssistant } from './PageAssistant';
-import { pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
+import { costPage, pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
+import { COST_PAGE, costAddressOf } from './cost';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE, SETTINGS_SECTIONS } from './settings';
 import { RecoveryNotice } from './RecoveryNotice';
 import { STATUS_PAGE } from './status';
@@ -202,6 +202,7 @@ function chaosViewOf(pageType: string, id: string, conversationView: string | un
     if (pageType === SETTINGS_PAGE) return `settings:${id === '' ? 'model' : id}`;
     if (pageType === STATUS_PAGE) return `status:${id === '' ? 'all' : id}`;
     if (pageType === USAGE_PAGE) return `usage:${id === '' ? 'all' : id}`;
+    if (pageType === COST_PAGE) return `cost:${id === '' ? 'all' : id}`;
     return `room:${conversationView ?? 'chat'}`;
 }
 
@@ -293,6 +294,8 @@ function Host() {
     const isStatus = address.page === STATUS_PAGE;
     /** 「用量花费」页（##49）：标题栏那颗按钮据此高亮，与「所有房间」同一套表达 */
     const isUsage = address.page === USAGE_PAGE;
+    /** 「花费分析」页（#272）：标题栏金额入口的主目标（弹窗已改成真 page） */
+    const isCost = address.page === COST_PAGE;
 
     /** 在设置页时 `useSelectedChat()` 是空的 —— 齿轮要「返回对话」就得知道回到哪一间 */
     // 必须是 state 而不是 ref：`backTo` 要参与渲染（菜单项的目标房间），在 render 期读 `ref.current`
@@ -343,8 +346,6 @@ function Host() {
     // 全局作业面板：标题栏那颗「作业 N」打开的。不挂在任何页里 —— 它要能在**没有房间**时也打开
     // （应用刚删完房间、或没人接的作业还在跑，正是需要看它的时候）
     const [jobsOpen, setJobsOpen] = useState(false);
-    // u68：标题栏「费用」入口打开的合并面板（当前会话 / 全部会话 / 全局助手）
-    const [costOpen, setCostOpen] = useState(false);
 
     // 全局层向标题栏**注册**的按钮：导航开关 + 活动区（Bot / 后台任务）+ 设置。
     // 清单本身住在 `global.tsx`（有洞就填在那里，别在壳里各写一份）—— 测试钉住
@@ -357,15 +358,25 @@ function Host() {
                 backToChatId: backTo?.id,
                 ...(backTo === undefined ? {} : { backToAddress: entityAddressOf(backTo) }),
                 status: { on: isStatus },
-                usage: { on: isUsage },
+                usage: { on: isUsage || isCost },
                 onOpenJobs: () => {
                     setJobsOpen(true);
                 },
+                // #272：金额入口 → 花费分析 **page**（不再是弹窗）：
+                // 在房间页就开当前会话档；不在房间页（设置 / 用量…）落全部会话；已在花费页则回到刚才那间房
                 onOpenCost: () => {
-                    setCostOpen(true);
+                    if (isCost) {
+                        if (backTo !== undefined) navigate(entityAddressOf(backTo));
+                        return;
+                    }
+                    navigate(
+                        costAddressOf(
+                            chat === undefined ? { scope: 'all', chatId: '' } : { scope: 'chat', chatId: chat.id },
+                        ),
+                    );
                 },
             }),
-        [open, toggle, isSettings, isStatus, isUsage, backTo],
+        [open, toggle, isSettings, isStatus, isUsage, isCost, backTo, chat],
     );
 
     /** 去设置（横幅上的「去配置」）—— 同一件导航，不是另一条路 */
@@ -411,7 +422,6 @@ function Host() {
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
-                {costOpen && <CostPanel onClose={() => setCostOpen(false)} />}
             </DialogsProvider>
         );
     }
@@ -433,7 +443,27 @@ function Host() {
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
-                {costOpen && <CostPanel onClose={() => setCostOpen(false)} />}
+            </DialogsProvider>
+        );
+    }
+
+    // 「花费分析」页（#272）：与设置 / 所有房间 / 用量花费同一套骨架，没有房间也能进
+    if (isCost) {
+        return (
+            <DialogsProvider value={dialogs}>
+                <ShellFrame>
+                    <ModelConfigBanner onConfigure={openSettings} />
+                    <PageShell
+                        key={costPage.type}
+                        page={costPage}
+                        nav={nav}
+                        global={global}
+                        chrome={chrome}
+                        onChromeChange={setChrome}
+                    />
+                </ShellFrame>
+                {dialogs.element}
+                {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
             </DialogsProvider>
         );
     }
@@ -457,7 +487,6 @@ function Host() {
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
-                {costOpen && <CostPanel onClose={() => setCostOpen(false)} />}
             </DialogsProvider>
         );
     }
@@ -479,7 +508,6 @@ function Host() {
             </ShellFrame>
             {dialogs.element}
             {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
-            {costOpen && <CostPanel onClose={() => setCostOpen(false)} />}
         </DialogsProvider>
     );
 }

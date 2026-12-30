@@ -600,3 +600,86 @@ describe('整请求摘要 verdict 归因（u11）', () => {
         rmSync(home, { recursive: true, force: true });
     });
 });
+
+describe('间隔口径（#272：请求起始时刻，不是结束 at）', () => {
+    it('gapMin = 本次 started_at − 上次 started_at：不被本次 duration 拉长', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'diy-cost-gap-'));
+        const db = new DatabaseSync(':memory:');
+        db.exec(`CREATE TABLE agent_turn_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
+            step INTEGER, kind TEXT, model_key TEXT, input_tokens INTEGER, output_tokens INTEGER,
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
+            status TEXT, finish_reason TEXT, at INTEGER, started_at INTEGER, app_version TEXT
+        )`);
+        const t0 = 1797580000000;
+        const ins = db.prepare(
+            'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, started_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        );
+        // 第 1 条：起始 t0，耗时 10s（结束 t0+10s）
+        ins.run('c1', 'b1', 1, 't1', 0, 'main', null, 1000, 100, 1000, 0, 0.001, 10_000, 'ok', 'stop', t0 + 10_000, t0);
+        // 第 2 条：起始 t0+5min，耗时 60s（结束 t0+6min）
+        //   · 起点差 = 5.0 min（正确）；结束差 = 5.83 min（旧算法：被本次 60s 拉长）
+        ins.run('c1', 'b1', 2, 't2', 0, 'main', null, 1000, 100, 1000, 0, 0.001, 60_000, 'ok', 'stop', t0 + 360_000, t0 + 300_000);
+        // 换一个 bot 的请求不参与 b1 的间隔（首条 → null）
+        ins.run('c1', 'b2', 2, 't2', 0, 'main', null, 1000, 100, 1000, 0, 0.001, 5_000, 'ok', 'stop', t0 + 310_000, t0 + 305_000);
+
+        clearCostAnalysisCache();
+        const data = await readCostAnalysis({
+            pricing,
+            db,
+            home,
+            scope: 'chat',
+            chatId: 'c1',
+            env: {} as NodeJS.ProcessEnv,
+        });
+        const b1 = data.requests.filter((r) => r.botId === 'b1');
+        expect(b1[0]?.gapMin).toBeNull();
+        expect(b1[0]?.startedAt).toBe(t0);
+        expect(b1[0]?.startedAtEstimated).toBeUndefined();
+        expect(b1[1]?.gapMin).toBe(5);
+        expect(b1[1]?.at).toBe(t0 + 360_000);
+        expect(b1[1]?.startedAt).toBe(t0 + 300_000);
+        const b2 = data.requests.filter((r) => r.botId === 'b2');
+        expect(b2[0]?.gapMin).toBeNull();
+        clearCostAnalysisCache();
+        rmSync(home, { recursive: true, force: true });
+    });
+
+    it('老行（无 started_at 列 / NULL）用 at − duration_ms 近似回填，标 startedAtEstimated', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'diy-cost-gap-old-'));
+        const db = new DatabaseSync(':memory:');
+        db.exec(`CREATE TABLE agent_turn_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
+            step INTEGER, kind TEXT, model_key TEXT, input_tokens INTEGER, output_tokens INTEGER,
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
+            status TEXT, finish_reason TEXT, at INTEGER, started_at INTEGER, app_version TEXT
+        )`);
+        const t0 = 1797580000000;
+        const ins = db.prepare(
+            'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, started_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        );
+        // started_at 为 NULL：start = at − duration
+        // 第 1 条：at=t0+10s, dur=10s → start=t0
+        ins.run('c1', 'b1', 1, 't1', 0, 'main', null, 1000, 100, 0, 0, 0.01, 10_000, 'ok', 'stop', t0 + 10_000, null);
+        // 第 2 条：at=t0+300s, dur=40s → start=t0+260s；gap = 260s = 4.333… → 4.3
+        ins.run('c1', 'b1', 2, 't2', 0, 'main', null, 1000, 100, 0, 0, 0.01, 40_000, 'ok', 'stop', t0 + 300_000, null);
+
+        clearCostAnalysisCache();
+        const data = await readCostAnalysis({
+            pricing,
+            db,
+            home,
+            scope: 'chat',
+            chatId: 'c1',
+            env: {} as NodeJS.ProcessEnv,
+        });
+        expect(data.requests[0]?.startedAt).toBe(t0);
+        expect(data.requests[0]?.startedAtEstimated).toBe(true);
+        expect(data.requests[1]?.startedAt).toBe(t0 + 260_000);
+        expect(data.requests[1]?.gapMin).toBe(4.3);
+        clearCostAnalysisCache();
+        rmSync(home, { recursive: true, force: true });
+    });
+});

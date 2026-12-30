@@ -26,7 +26,6 @@
         "@diy-agent/chat-core": "0.1.0-dev.1",
         "@diy-agent/chat-transport-rpc": "0.2.0-dev.1",
         "@diy-agent/context": "0.2.0-dev",
-        "@diy-agent/cost-monitor": "*",
         "@diy-agent/protocol": "0.3.0-dev.1",
         "@diy-agent/time": "*",
         "@diy-agent/ui-shadcn": "*",
