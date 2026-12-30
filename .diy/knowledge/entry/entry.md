@@ -23,9 +23,13 @@ updated: 2026-12-20
 
 `./sha.sh lab --app diy`（= `apps/diy/sha.sh dev`）：单端口、无 Electron，浏览器开 `app.port`；数据根 `run/diy/lab`（本 worktree 内，`.gitignore` 排除）；`./sha.sh sync` 建数据根并投影真配置。
 
+**一句话 `lab` = 起 lab 并只回三样**（①地址 ②用途 ③怎么停）；不顺手排障 / 不改数据（日志警示附一句就够）。
+
+**lab 数据是临时实验数据**：随时可 clean、可用生产数据覆盖（拷 `~/.diy` 库到 lab 数据根）—— 不为 lab 数据惜命、不犹豫清理重建（动之前报一声）。
+
 ## data-root
 
-数据根只认显式值：生产 `~/.diy`；lab `<worktree>/run/<app>/<label>`。别把 `~/.diy` 传给 lab（也不要把 lab 数据根当生产）。
+数据根只认显式值：生产 `~/.diy`；lab `<worktree>/run/<app>/<label>`。别把 `~/.diy` 传给 lab（也不要把 lab 数据根当生产）；反向可以 —— 把生产数据拷进 lab 做实验（lab 是可弃的副本）。
 
 ## permission
 
