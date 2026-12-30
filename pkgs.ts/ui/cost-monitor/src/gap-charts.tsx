@@ -1,10 +1,17 @@
 // gap-charts.tsx —— 冷却时间 × 缓存关系图（2026-12-31 用户：想看「冷却时间 × 步骤 × 缓存」有什么启发性）。
 //
+// 口径（统一，图上文案也照这个写）：
+//   · 冷却时间 = 同 bot 本次请求起始 − 上条请求起始（gapMin，分钟；来自 agent_turn_requests）。
+//     同轮内（step 连续调用，间隔≈上一步耗时，秒级）与跨轮（隔人/隔时间，分钟~天）**都画**，用符号/色区分；
+//     「首条（无上条请求）」没有间隔，不进散点，单独报数并留在「按间隔档」表的首条档里。
+//   · 命中率两种，图注写明：
+//       - 散点 y = **单请求命中率**（该请求 cacheRead / input）；
+//       - 折线 / 条图 = **token 加权命中率**（区间内 ΣcacheRead / Σinput）—— 和「按间隔档」条图、表格视图「冷却时间」表同一口径。
+//   · 多付 = wasted（该请求未命中的多付金额）。
 // 三张图：
-//   · GapHitChart：x=冷却时间（log）× y=缓存命中率 散点（点色=hit/partial/miss，大=花费）
-//     + 按 log 分箱的 token 加权命中率折线（看 TTL 断崖：哪个间隔之后命中率掉下去）；
-//   · GapBucketBars：现有 6 档（同轮内 / <5m / 5–15 / 15–60 / ≥60 / 首条）的命中率条 + 多付 + n；
-//   · StepHitBars：按 step 分（轮首跨轮 / 轮内 step 1 / 2 / 3+）看命中率、平均间隔、多付。
+//   · GapHitChart：x=间隔（log）× y=单请求命中率散点 + log 分箱的 token 加权命中率折线（看 TTL 断崖）；
+//   · GapBucketBars：固定 6 档（同轮内 / <5m / 5–15 / 15–60 / ≥60 / 首条，同表格视图）的命中率条 + 多付 + n；
+//   · StepHitBars：按 step 分（轮首跨轮 / 轮内 step 1 / 2 / 3+）看命中率、平均间隔。
 
 import * as Plot from '@observablehq/plot';
 import * as React from 'react';
@@ -60,8 +67,8 @@ function gapTick(v: number): string {
     return `${String(Math.round(v / 1440))}d`;
 }
 
-/** 分箱边界（分钟）：log 等距（约 ×2）覆盖 0.25m – 14d */
-const GAP_BIN_EDGES = [0.25, 0.5, 1, 2, 5, 10, 20, 40, 60, 120, 240, 480, 1440, 4320, 20160];
+/** 分箱边界（分钟）：log 等距覆盖 3s – 14d（含同轮内的秒级间隔） */
+const GAP_BIN_EDGES = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 40, 60, 120, 240, 480, 1440, 4320, 20160];
 
 interface GapBin {
     readonly x: number;
@@ -77,7 +84,6 @@ function gapBins(rows: readonly (CostRow & { gap: number })[]): GapBin[] {
     for (let i = 0; i < GAP_BIN_EDGES.length; i += 1) {
         const from = i === 0 ? 0 : GAP_BIN_EDGES[i - 1]!;
         const to = GAP_BIN_EDGES[i]!;
-        if (i === 0) continue; // 第一档由区间 [0, edges[0]) 处理
         const slice = rows.filter((r) => r.gap >= from && r.gap < to);
         if (slice.length === 0) continue;
         let input = 0;
@@ -105,27 +111,40 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
     const boxRef = React.useRef<HTMLDivElement | null>(null);
     const width = useBoxWidth(wrapRef, 720);
 
-    const crossTurn = React.useMemo(() => rows.filter((r) => r.gapMin !== null && r.gapMin > 0), [rows]);
-    const sameTurn = React.useMemo(() => rows.filter((r) => r.sameTurn), [rows]);
+    const gapRows = React.useMemo(() => rows.filter((r) => r.gapMin !== null && r.gapMin > 0), [rows]);
     const typed = React.useMemo(
         () =>
-            crossTurn.map((r) => ({
+            gapRows.map((r) => ({
                 ...r,
                 gap: r.gapMin as number,
             })),
-        [crossTurn],
+        [gapRows],
     );
+    // 同轮内点太多（占 95%+）→ 采样画（统计仍用全量）；跨轮全画
+    const plotPoints = React.useMemo(() => {
+        const cross = typed.filter((r) => !r.sameTurn);
+        const same = typed.filter((r) => r.sameTurn);
+        const step = Math.max(1, Math.ceil(same.length / 3000));
+        return [...cross, ...same.filter((_, i) => i % step === 0)];
+    }, [typed]);
     const bins = React.useMemo(() => gapBins(typed), [typed]);
 
-    const sameTurnHit = React.useMemo(() => {
-        let input = 0;
-        let read = 0;
-        for (const r of sameTurn) {
-            input += r.inputTokens;
-            read += r.cacheReadTokens;
-        }
-        return input > 0 ? read / input : 0;
-    }, [sameTurn]);
+    const summary = React.useMemo(() => {
+        const hitOf = (list: readonly CostRow[]): { n: number; hitRate: number } => {
+            let input = 0;
+            let read = 0;
+            for (const r of list) {
+                input += r.inputTokens;
+                read += r.cacheReadTokens;
+            }
+            return { n: list.length, hitRate: input > 0 ? read / input : 0 };
+        };
+        return {
+            sameTurn: hitOf(rows.filter((r) => r.sameTurn)),
+            crossTurn: hitOf(rows.filter((r) => !r.sameTurn && r.gapMin !== null && r.gapMin > 0)),
+            noGap: hitOf(rows.filter((r) => r.gapMin === null)).n,
+        };
+    }, [rows]);
 
     React.useEffect(() => {
         const box = boxRef.current;
@@ -137,21 +156,21 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
         const pal = paletteOf();
         const svg = Plot.plot({
             width,
-            height: 280,
-            marginLeft: 52,
+            height: 300,
+            marginLeft: 66,
             marginRight: 16,
             marginTop: 10,
-            marginBottom: 38,
+            marginBottom: 42,
             x: {
                 type: 'log',
-                label: '距上条请求的间隔（分钟，log）· 不含同轮内',
-                domain: [0.25, 20160],
-                ticks: [1, 5, 15, 60, 240, 1440, 10080],
+                label: '距上条请求的间隔（分钟，log）',
+                domain: [0.05, 20160],
+                ticks: [0.1, 1, 10, 60, 240, 1440, 10080],
                 tickFormat: gapTick,
             },
             y: {
                 domain: [0, 1],
-                label: '缓存命中率',
+                label: '单请求命中率',
                 grid: true,
                 ticks: [0, 0.25, 0.5, 0.75, 1],
                 tickFormat: (d: number) => `${String(Math.round(d * 100))}%`,
@@ -159,22 +178,39 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
             color: { domain: ['hit', 'partial', 'miss'], range: [pal.hit, pal.partial, pal.miss] },
             style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: pal.text },
             marks: [
-                Plot.dot(typed, {
-                    x: 'gap',
-                    y: 'hitRatio',
-                    fill: 'hitKind',
-                    r: 2,
-                    opacity: 0.35,
-                    title: (d: CostRow & { gap: number }) =>
-                        `${timeStr(d.at)} · 间隔 ${gapTick(d.gap)} · 命中率 ${pct(d.hitRatio)} · ${money(d.cost)}\n${d.modelKey ?? ''}`,
-                }),
+                Plot.dot(
+                    plotPoints.filter((r) => r.sameTurn),
+                    {
+                        x: 'gap',
+                        y: 'hitRatio',
+                        fill: 'hitKind',
+                        symbol: 'square',
+                        r: 1.8,
+                        opacity: 0.25,
+                        title: (d: CostRow & { gap: number }) =>
+                            `同轮内 · 间隔 ${gapTick(d.gap)} · 命中率 ${pct(d.hitRatio)} · ${money(d.cost)}\n${d.modelKey ?? ''}`,
+                    },
+                ),
+                Plot.dot(
+                    plotPoints.filter((r) => !r.sameTurn),
+                    {
+                        x: 'gap',
+                        y: 'hitRatio',
+                        fill: 'hitKind',
+                        symbol: 'circle',
+                        r: 2.2,
+                        opacity: 0.45,
+                        title: (d: CostRow & { gap: number }) =>
+                            `跨轮 · ${timeStr(d.at)} · 间隔 ${gapTick(d.gap)} · 命中率 ${pct(d.hitRatio)} · ${money(d.cost)}\n${d.modelKey ?? ''}`,
+                    },
+                ),
                 Plot.line(bins, {
                     x: 'x',
                     y: 'hitRate',
                     stroke: pal.hit,
                     strokeWidth: 2,
                     title: (d: GapBin) =>
-                        `间隔 ${gapTick(d.from)}–${gapTick(d.to)} · ${String(d.n)} 条 · 命中率 ${pct(d.hitRate)} · 多付 ${money(d.wasted)}`,
+                        `间隔 ${gapTick(d.from)}–${gapTick(d.to)} · ${String(d.n)} 条 · token 加权命中率 ${pct(d.hitRate)} · 多付 ${money(d.wasted)}`,
                 }),
                 Plot.dot(bins, {
                     x: 'x',
@@ -184,32 +220,34 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
                     strokeWidth: 1,
                     r: 3.5,
                     title: (d: GapBin) =>
-                        `间隔 ${gapTick(d.from)}–${gapTick(d.to)} · ${String(d.n)} 条 · 命中率 ${pct(d.hitRate)} · 多付 ${money(d.wasted)}`,
+                        `间隔 ${gapTick(d.from)}–${gapTick(d.to)} · ${String(d.n)} 条 · token 加权命中率 ${pct(d.hitRate)} · 多付 ${money(d.wasted)}`,
                 }),
             ],
         }) as unknown as PlotSvg;
         box.replaceChildren(svg);
-        // 触发一次宽度同步（Plot 的 svg 与容器同宽；此处仅为兼容 scale 探测路径）
         findMainSvg(svg);
-    }, [typed, bins, width]);
+    }, [typed, plotPoints, bins, width]);
 
     if (typed.length === 0) {
         return (
             <div className="py-8 text-center text-xs text-muted-foreground">
-                当前筛选下没有跨轮请求（冷却时间）可画（同轮内不参与间隔分布）
+                当前筛选下没有带间隔的请求可画（首条请求没有上条、不算间隔）
             </div>
         );
     }
 
     return (
         <div ref={wrapRef} className="relative w-full" data-chart="gap-hit">
-            <div className="mb-1 flex flex-wrap gap-3 text-xs text-muted-foreground">
-                <span>
-                    同轮内（无冷却）：{num(sameTurn.length)} 条 · 命中率 {pct(sameTurnHit)}
-                </span>
-                <span>跨轮：{num(typed.length)} 条 · 折线 = 按间隔 log 分箱的 token 加权命中率</span>
+            <div className="mb-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                <span>● 跨轮 {num(summary.crossTurn.n)} 条 · 命中 {pct(summary.crossTurn.hitRate)}</span>
+                <span>■ 同轮内 {num(summary.sameTurn.n)} 条 · 命中 {pct(summary.sameTurn.hitRate)}（散点采样画，统计全量）</span>
+                <span>首条（无上条）：{num(summary.noGap)} 条（不进散点，见下方「首条」档）</span>
             </div>
             <div ref={boxRef} />
+            <div className="mt-1 text-xs text-muted-foreground">
+                点 y=单请求命中率（cacheRead/input）；折线 = 按 log 分箱的 token 加权命中率（ΣcacheRead/Σinput，与下方间隔档条图同口径）；
+                首条与同轮内均计入统计。
+            </div>
         </div>
     );
 }
@@ -244,7 +282,7 @@ export function GapBucketBars({ rows }: { rows: readonly CostRow[] }): React.Rea
                     </div>
                 </div>
             ))}
-            <div className="text-right text-xs text-muted-foreground">命中率 · 条数 · 多付</div>
+            <div className="text-right text-xs text-muted-foreground">token 加权命中率 · 条数 · 多付（与表格视图「冷却时间」表同一口径）</div>
         </div>
     );
 }
@@ -315,7 +353,7 @@ export function StepHitBars({ rows }: { rows: readonly CostRow[] }): React.React
                     </div>
                 </div>
             ))}
-            <div className="text-right text-xs text-muted-foreground">命中率 · 平均间隔</div>
+            <div className="text-right text-xs text-muted-foreground">token 加权命中率 · 平均间隔（轮首 = 跨轮）</div>
         </div>
     );
 }
