@@ -162,6 +162,106 @@ export function rewindLegacyCleanup(store: Store): void {
     }
 }
 
+/**
+ * 测试专用：按 **157 命名**（`work_id` / `parent_work_id`）重建 162 删掉的四张旧表。
+ *
+ * 给历史迁移（151 / 153 / 154 / 157，以及 162 自己的数据搬迁测试）用；
+ * 后续需要 156 形态的用例再接 `rewindWorkNaming(store)`。
+ */
+export function recreateLegacyWorkTables(store: Store): void {
+    store.db.exec(`
+        CREATE TABLE IF NOT EXISTS work_worker_leases (
+            id            TEXT PRIMARY KEY,
+            work_id       TEXT NOT NULL,
+            parent_bot_id TEXT NOT NULL,
+            worker_bot_id TEXT NOT NULL,
+            session_id    TEXT NOT NULL,
+            fencing_token INTEGER NOT NULL,
+            status        TEXT NOT NULL DEFAULT 'active',
+            heartbeat_at  INTEGER NOT NULL,
+            expires_at    INTEGER NOT NULL,
+            created_at    INTEGER NOT NULL,
+            updated_at    INTEGER NOT NULL,
+            ended_at      INTEGER
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS work_worker_leases_active
+            ON work_worker_leases(work_id) WHERE status = 'active';
+        CREATE INDEX IF NOT EXISTS work_worker_leases_work ON work_worker_leases(work_id, status);
+        CREATE TABLE IF NOT EXISTS work_delegations (
+            id                 TEXT PRIMARY KEY,
+            lease_id           TEXT NOT NULL,
+            parent_workitem_id TEXT,
+            request_id         TEXT NOT NULL,
+            revision           INTEGER NOT NULL DEFAULT 1,
+            attempt            INTEGER NOT NULL DEFAULT 1,
+            review_state       TEXT NOT NULL DEFAULT 'not_requested'
+                CHECK (review_state IN ('not_requested','pending','approved','rejected','merged','abandoned')),
+            created_at         INTEGER NOT NULL,
+            updated_at         INTEGER NOT NULL,
+            UNIQUE (lease_id, request_id)
+        );
+        CREATE INDEX IF NOT EXISTS work_delegations_lease ON work_delegations(lease_id, created_at);
+        CREATE TABLE IF NOT EXISTS work_delegation_events (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT NOT NULL UNIQUE,
+            delegation_id TEXT NOT NULL,
+            parent_work_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            reply_to TEXT,
+            artifact_version INTEGER,
+            attempt INTEGER NOT NULL,
+            at INTEGER NOT NULL,
+            data TEXT
+        );
+        CREATE INDEX IF NOT EXISTS work_delegation_events_parent ON work_delegation_events(parent_work_id, seq);
+        CREATE INDEX IF NOT EXISTS work_delegation_events_delegation ON work_delegation_events(delegation_id, seq);
+        CREATE TABLE IF NOT EXISTS work_flow_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            work_id TEXT NOT NULL,
+            at INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            from_stage TEXT,
+            to_stage TEXT,
+            flow_id TEXT NOT NULL,
+            "by" TEXT NOT NULL,
+            reason TEXT
+        );
+        CREATE INDEX IF NOT EXISTS work_flow_events_work ON work_flow_events(work_id, at);
+        CREATE TRIGGER IF NOT EXISTS work_flow_events_no_update BEFORE UPDATE ON work_flow_events
+            BEGIN SELECT RAISE(ABORT, 'work_flow_events is append-only'); END;
+        CREATE TRIGGER IF NOT EXISTS work_flow_events_no_delete BEFORE DELETE ON work_flow_events
+            BEGIN SELECT RAISE(ABORT, 'work_flow_events is append-only'); END;
+    `);
+}
+
+/**
+ * 测试专用：把当前（162 之后）的 schema 摆回 162 之前的迁移面：
+ * 删 `work_events` + `work_works` 上 162 新增的执行者/评审列，并重建四张旧表（157 命名）。
+ */
+export function rewindWorkModelCollapse(store: Store): void {
+    const db = store.db;
+    const colsOf = (table: string): Set<string> =>
+        new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+    db.exec('DROP TABLE IF EXISTS work_events');
+    const worksCols = colsOf('work_works');
+    for (const column of [
+        'worker_bot_id',
+        'worker_session_id',
+        'fencing_token',
+        'worker_status',
+        'worker_heartbeat_at',
+        'worker_expires_at',
+        'worker_started_at',
+        'worker_ended_at',
+        'review_state',
+        'review_request_id',
+        'review_revision',
+    ]) {
+        if (worksCols.has(column)) db.exec(`ALTER TABLE work_works DROP COLUMN ${column}`);
+    }
+    recreateLegacyWorkTables(store);
+}
+
 /** 测试专用：把 rewind 过的 157 形态按 159 删四样（等价 legacy-cleanup 的 up） */
 export function applyLegacyCleanup(store: Store): void {
     const db = store.db;

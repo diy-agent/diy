@@ -82,6 +82,14 @@ describe('三档措辞', () => {
             expect(text).not.toContain('batch action');
         }
     });
+
+    it('不再点名已删的旧工具名（worker_lease_* / delegation_*）—— 现为 work_worker_*', () => {
+        for (const text of [LEDGER_SHAPE, promptReminder(ALL), toolReminder(ALL)]) {
+            expect(text).not.toMatch(/worker_lease_/);
+            expect(text).not.toMatch(/delegation_/);
+        }
+        expect(LEDGER_SHAPE).toContain('work_worker_*');
+    });
 });
 
 describe('B 档的触发条件', () => {
