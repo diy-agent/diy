@@ -40,7 +40,8 @@ describe('/rpc 流保活帧', () => {
                 { signal: controller.signal },
             );
             const iterator = handle[Symbol.asyncIterator]();
-            expect((await iterator.next()).value).toEqual({ kind: 'ready' });
+            // ready 声明了后续保活间隔（客户端据此启用静默看门狗）
+            expect((await iterator.next()).value).toEqual({ kind: 'ready', keepaliveMs: 30 });
             const keepalive = await Promise.race([
                 iterator.next(),
                 new Promise<never>((_, reject) => setTimeout(() => reject(new Error('等 keepalive 超时')), 1_500)),

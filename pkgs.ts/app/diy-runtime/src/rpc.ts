@@ -46,8 +46,9 @@ export const DEFAULT_KEEPALIVE_MS = 10_000;
 export const eventsApi = RpcSchema.group({
     children: {
         /**
-         * 订阅一个房间。连上立刻先发一条 `{ kind: 'ready' }`：
-         * 客户端据此知道「从现在起事件连续了」，补拉一次快照填断线期间的空洞。
+         * 订阅一个房间。连上立刻先发一条 `{ kind: 'ready', keepaliveMs }`：
+         * 客户端据此知道「从现在起事件连续了」，补拉一次快照填断线期间的空洞；
+         * `keepaliveMs` 声明之后会按这个间隔发 `keepalive`（客户端据此决定要不要开静默看门狗）。
          */
         chat: RpcSchema.serverStream({ input: { chat: z.string() }, output: z.unknown() }),
         /**
@@ -144,7 +145,9 @@ function chatFrames(
 
     return (async function* () {
         try {
-            yield { kind: 'ready' };
+            // 声明保活间隔：客户端（StreamHub）据此启用静默看门狗；老服务端不带这个字段，
+            // 新客户端看到缺省会关掉看门狗（不会把正常的空闲流当卡死每 30s 重开一遍）
+            yield keepAliveMs > 0 ? { kind: 'ready', keepaliveMs: keepAliveMs } : { kind: 'ready' };
             while (!signal.aborted) {
                 if (queue.length === 0) await new Promise<void>((resolve) => (wake = resolve));
                 while (queue.length > 0) yield queue.shift();

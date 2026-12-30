@@ -26,7 +26,7 @@ import * as React from 'react';
 import { ChatRow } from '../components/ChatRow';
 import { chatTitle, formatActivityAgo, formatAtAbsolute, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
-import { diy, useBots, useChats, useWorks } from '../store';
+import { actions, diy, useBots, useChats, useWorks } from '../store';
 import { useHoneyDensity } from './honeyDensity';
 
 export type LeaseLite = {
@@ -441,6 +441,8 @@ function ProjectsBlock({ context }: { context: NavContext }) {
         for (const projectId of projectIdsKey.split('\n')) {
             const off = diy.watch?.(projectId, (event) => {
                 if (event.kind === 'lease.changed' || event.kind === 'ready') load();
+                // Work 行增删改 / 验收 / 归档：重拉 Works 投影（蜂窝只画未归档 Work）
+                if (event.kind === 'ledger.changed') void actions.refresh();
             });
             if (typeof off === 'function') offs.push(off);
         }

@@ -4580,6 +4580,8 @@ export async function createDiyApp(opts: {
                         closedAt: null,
                         ownerBotId: ownerBot.id,
                     });
+                    // 新 Work → 所属项目房广播（项目页左栏 / 导航蜂窝重拉 works 投影）
+                    broadcast(input.projectId, { kind: 'ledger.changed' });
                     return await workRowOf(work);
                 },
                 /**
@@ -4682,6 +4684,9 @@ export async function createDiyApp(opts: {
                     });
                     // 挡位 / 流程 / 重开变化后，auto 挡可验的马上跑自动验收（去抖）
                     autoAcceptScheduler?.schedule(input.id);
+                    // Work 行变了（标题 / 状态 / flow / 挡位）→ 所属项目房广播（项目页左栏 / 导航重拉）
+                    const projectId = typeof updated['projectId'] === 'string' ? updated['projectId'] : '';
+                    if (projectId !== '') broadcast(projectId, { kind: 'ledger.changed' });
                     return updated;
                 },
                 /**
@@ -4718,7 +4723,10 @@ export async function createDiyApp(opts: {
                 },
                 remove: async ({ input }) => {
                     // 删 Work 连带它的 worker 租约 / worker 会话（store.deleteChat 按 work_id 点名清）
+                    const work = await store.workOf(input.id);
                     const res = await removeDomainBot({ id: input.id });
+                    // Work 被删 → 所属项目房广播（项目页左栏 / 导航重拉 works 投影）
+                    if (work !== undefined) broadcast(work.projectId, { kind: 'ledger.changed' });
                     return { id: input.id, deleted: res.deleted };
                 },
             },

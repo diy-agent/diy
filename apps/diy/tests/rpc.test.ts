@@ -84,7 +84,8 @@ describe('/rpc 房间事件流', () => {
             const iterator = handle[Symbol.asyncIterator]();
 
             // 首帧 ready：客户端据此知道「从现在起事件连续」，补拉一次快照
-            expect((await iterator.next()).value).toEqual({ kind: 'ready' });
+            // （并声明服务端后续 keepalive 间隔：客户端据此决定静默看门狗）
+            expect((await iterator.next()).value).toEqual({ kind: 'ready', keepaliveMs: 10_000 });
 
             // 观测：这条连接正在订 task:t-001
             const streams = await binding.invoke<unknown, Array<{ conn: string; chats: string[]; since: number }>>(
@@ -513,6 +514,50 @@ describe('/rpc 房间事件流', () => {
             });
             await waitFor(() => events.some((event) => event.kind === 'ledger.changed'));
             expect(events.some((event) => event.kind === 'ledger.changed')).toBe(true);
+        } finally {
+            off();
+            transport.close();
+            hub.close();
+        }
+    });
+
+    it('Work 新建 / 验收 → 所属项目房广播 ledger.changed（项目左栏不刷新就变）+ ready 声明 keepaliveMs', async () => {
+        const hub = new StreamHub({ rpcUrl, timeoutMs: 2_000 });
+        const events: Array<{ kind?: string; keepaliveMs?: number }> = [];
+        const off = hub.subscribe('chat:proj:diy', (event) => events.push(event as { kind?: string }));
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            await waitFor(() => events.some((event) => event.kind === 'ready'));
+            // ready 帧带上服务端保活间隔声明（新客户端据此启用静默看门狗；老服务端没这个字段）
+            expect(events[0]).toMatchObject({ kind: 'ready', keepaliveMs: 10_000 });
+
+            // 新建 Work 也广播：项目页 / 导航蜂窝立即看到新 Work
+            const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
+                input: { projectId: 'proj:diy', title: '验收广播测试' },
+            });
+            await waitFor(() => events.some((event) => event.kind === 'ledger.changed'));
+
+            // 种一条 done 的 WorkItem（直接落库绕过模型）→ 可验收
+            const seed = openStore(join(home, 'diy.db'));
+            try {
+                seed.saveWorkItem({ workId: created.id, workitem: '验收广播测试条目', status: 'done' });
+            } finally {
+                seed.db.close();
+            }
+            const before = events.filter((event) => event.kind === 'ledger.changed').length;
+            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.accept', {
+                input: { id: created.id, actor: { kind: 'human' } },
+            });
+            expect(accepted).toMatchObject({ ok: true, status: 'closed' });
+            // 验收 → 项目房立刻再广播一次 ledger.changed（左栏收到就重拉 works，不必等 30s 轮询）
+            await waitFor(() => events.filter((event) => event.kind === 'ledger.changed').length > before);
+
+            const listed = await binding.invoke<unknown, { works: Array<{ id: string; status: string }> }>(
+                'diy.works.list',
+                { input: { projectId: 'proj:diy' } },
+            );
+            expect(listed.works.find((work) => work.id === created.id)?.status).toBe('closed');
         } finally {
             off();
             transport.close();

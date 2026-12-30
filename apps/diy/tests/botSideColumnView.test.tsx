@@ -18,42 +18,101 @@ const mocks = vi.hoisted(() => ({
     summaries: {} as Record<string, { rows: Array<Record<string, unknown>>; leases: Array<Record<string, unknown>> }>,
     opened: [] as string[],
     conversationSnapshot: { asks: [] as Array<Record<string, unknown>> },
+    /** useWorks 的订阅者（模拟 entity-chat 的 useSyncExternalStore store） */
+    worksListeners: new Set<() => void>(),
+    /** actions.refresh 被调几次（= 重拉 works 投影） */
+    refreshCalls: 0,
+    /** 测试替身：refresh 时「服务端 → 本地」的更新动作 */
+    refreshImpl: async (): Promise<void> => {},
+    /** useLedgerChange 注册的回调（测试里手动触发 ledger.changed / ready） */
+    ledgerListeners: [] as Array<() => void>,
+    acceptImpl: async (): Promise<unknown> => ({}),
 }));
 
-vi.mock('@diy-agent/entity-chat', () => ({
-    diy: {
-        workItems: {
-            list: (id: string) => Promise.resolve({ rows: mocks.summaries[id]?.rows ?? [] }),
+/** 模拟 works 投影更新（触发订阅重渲） */
+function setWorks(next: Array<Record<string, unknown>>): void {
+    mocks.works = next;
+    for (const listener of [...mocks.worksListeners]) listener();
+}
+
+vi.mock('@diy-agent/entity-chat', async () => {
+    const React = await import('react');
+    return {
+        diy: {
+            workItems: {
+                list: (id: string) => Promise.resolve({ rows: mocks.summaries[id]?.rows ?? [] }),
+                // #263 起左侧栏用批量口：一次取多个 Work 的账本
+                boards: (ids: string[]) =>
+                    Promise.resolve({
+                        boards: Object.fromEntries(
+                            ids.map((id) => [id, { rows: mocks.summaries[id]?.rows ?? [] }]),
+                        ),
+                    }),
+            },
+            workerLeases: {
+                // 同时兼容旧单 workId 与 #263 批量口（workId 缺省 = 全部租约）
+                list: ({ workId }: { workId?: string } = {}) =>
+                    Promise.resolve({
+                        leases:
+                            workId === undefined
+                                ? Object.values(mocks.summaries).flatMap((summary) => summary.leases)
+                                : (mocks.summaries[workId]?.leases ?? []),
+                    }),
+            },
+            works: {
+                accept: () => mocks.acceptImpl(),
+                reject: () => Promise.resolve({}),
+            },
         },
-        workerLeases: {
-            list: ({ workId }: { workId: string }) =>
-                Promise.resolve({ leases: mocks.summaries[workId]?.leases ?? [] }),
+        actions: {
+            refresh: () => {
+                mocks.refreshCalls += 1;
+                return mocks.refreshImpl();
+            },
         },
-        works: {
-            accept: () => Promise.resolve({}),
-            reject: () => Promise.resolve({}),
+        useLedgerChange: (_chatId: string, onChange: () => void) => {
+            const ref = React.useRef(onChange);
+            ref.current = onChange;
+            React.useEffect(() => {
+                const listener = (): void => ref.current();
+                mocks.ledgerListeners.push(listener);
+                return () => {
+                    const index = mocks.ledgerListeners.indexOf(listener);
+                    if (index >= 0) mocks.ledgerListeners.splice(index, 1);
+                };
+            }, []);
         },
-    },
-    useWorks: () => mocks.works,
-    useBots: () => ({}),
-    usePendingAskOf: () => 0,
-    usePendingAskTitlesOf: () => [],
-    useConversationOf: () => ({
-        subscribe: () => () => {},
-        get: () => mocks.conversationSnapshot,
-    }),
-    useSelectedChat: () => null,
-    openLinkedChat: (sessionId: string) => {
-        mocks.opened.push(sessionId);
-        return Promise.resolve();
-    },
-    navigate: () => {},
-    addressOf: (page: string, id?: string) => (id === undefined ? `/${page}` : `/${page}/${id}`),
-    BotAvatar: () => null,
-    chatTitle: (chat: Record<string, unknown>) => String(chat['title'] ?? chat['id'] ?? ''),
-    formatAtAbsolute: () => '',
-    formatWorkActivity: () => undefined,
-}));
+        useWorks: () =>
+            React.useSyncExternalStore(
+                (cb: () => void) => {
+                    mocks.worksListeners.add(cb);
+                    return () => {
+                        mocks.worksListeners.delete(cb);
+                    };
+                },
+                () => mocks.works,
+                () => mocks.works,
+            ),
+        useBots: () => ({}),
+        usePendingAskOf: () => 0,
+        usePendingAskTitlesOf: () => [],
+        useConversationOf: () => ({
+            subscribe: () => () => {},
+            get: () => mocks.conversationSnapshot,
+        }),
+        useSelectedChat: () => null,
+        openLinkedChat: (sessionId: string) => {
+            mocks.opened.push(sessionId);
+            return Promise.resolve();
+        },
+        navigate: () => {},
+        addressOf: (page: string, id?: string) => (id === undefined ? `/${page}` : `/${page}/${id}`),
+        BotAvatar: () => null,
+        chatTitle: (chat: Record<string, unknown>) => String(chat['title'] ?? chat['id'] ?? ''),
+        formatAtAbsolute: () => '',
+        formatWorkActivity: () => undefined,
+    };
+});
 
 vi.mock('@diy-agent/ui-shadcn', async () => {
     const React = await import('react');
@@ -103,6 +162,11 @@ function textOf(selector: string): string | undefined {
 beforeEach(() => {
     vi.resetModules();
     mocks.opened = [];
+    mocks.worksListeners.clear();
+    mocks.ledgerListeners = [];
+    mocks.refreshCalls = 0;
+    mocks.refreshImpl = async () => {};
+    mocks.acceptImpl = async () => ({});
     mocks.works = [
         {
             id: 'w-open',
@@ -348,5 +412,51 @@ describe('BotSideColumn Work/Worker 一体化（#267）', () => {
             workerBtn?.click();
         });
         expect(mocks.opened).toEqual(['sess-ready']);
+    });
+});
+
+describe('验收后不刷新页面就更新（2026-12-30 回归）', () => {
+    beforeEach(() => {
+        // w-open 的条目全 done → 出现在待验收，也可验收
+        mocks.summaries['w-open']!.rows = [{ id: 'i1', number: 1, workitem: '做事', status: 'done' }];
+        // 服务端验收成功 = Work 归档；refresh 把最新的 works 投影换进本地 store
+        mocks.refreshImpl = async () => {
+            setWorks(mocks.works.map((work) => (work['id'] === 'w-open' ? { ...work, status: 'closed' } : work)));
+        };
+    });
+
+    it('点「验收」→ 不等 30s 轮询 / 不刷新页面，Work 立刻从待验收与进行中消失', async () => {
+        await renderColumn();
+        expect(container.querySelector('[data-todo-work="w-open"]')).not.toBeNull();
+        expect(container.querySelector('[data-work-card="w-open"]')).not.toBeNull();
+
+        const acceptBtn = container.querySelector('[data-todo-accept]') as HTMLButtonElement | null;
+        expect(acceptBtn).not.toBeNull();
+        await act(async () => {
+            acceptBtn?.click();
+        });
+        await flush();
+
+        // 验收成功后本端立刻重拉 works 投影（不是等 30s 一轮的 chat.list）
+        expect(mocks.refreshCalls).toBeGreaterThanOrEqual(1);
+        expect(container.querySelector('[data-todo-work="w-open"]')).toBeNull();
+        expect(container.querySelector('[data-work-card="w-open"]')).toBeNull();
+        expect(container.textContent).not.toContain('待验收：');
+        expect(container.textContent).toContain('待我处理 (0)');
+    });
+
+    it('服务端广播 ledger.changed（自动验收 / 别的页面验收）→ 收流后重拉 works，页面立即变', async () => {
+        await renderColumn();
+        expect(container.querySelector('[data-work-card="w-open"]')).not.toBeNull();
+        expect(mocks.ledgerListeners.length).toBeGreaterThan(0);
+
+        await act(async () => {
+            for (const listener of [...mocks.ledgerListeners]) listener();
+        });
+        await flush();
+
+        expect(mocks.refreshCalls).toBeGreaterThanOrEqual(1);
+        expect(container.querySelector('[data-work-card="w-open"]')).toBeNull();
+        expect(container.querySelector('[data-todo-work="w-open"]')).toBeNull();
     });
 });

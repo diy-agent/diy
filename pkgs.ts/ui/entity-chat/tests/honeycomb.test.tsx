@@ -22,6 +22,7 @@ import type { HoneyDensity } from '../src/nav/honeyDensity';
 const mocks = vi.hoisted(() => ({
     watch: vi.fn(),
     list: vi.fn(),
+    refresh: vi.fn(),
     chats: [] as Chat[],
     works: [] as Chat[],
     bots: {} as Record<string, { name?: string; color?: string }>,
@@ -33,6 +34,7 @@ vi.mock('../src/store', () => ({
         watch: mocks.watch,
         workerLeases: { list: mocks.list },
     },
+    actions: { refresh: mocks.refresh },
     useChats: () => mocks.chats,
     useWorks: () => mocks.works,
     useBots: () => mocks.bots,
@@ -213,6 +215,7 @@ describe('ProjectsBlock 蜂窝：订阅 lease.changed 即时刷新（u84）', ()
     let unsubs: Array<ReturnType<typeof vi.fn>>;
 
     beforeEach(() => {
+        mocks.refresh.mockClear();
         container = document.createElement('div');
         document.body.appendChild(container);
         root = createRoot(container);
@@ -277,6 +280,12 @@ describe('ProjectsBlock 蜂窝：订阅 lease.changed 即时刷新（u84）', ()
         expect(mocks.list).toHaveBeenCalledTimes(2);
 
         await act(async () => listener({ kind: 'ready' }));
+        expect(mocks.list).toHaveBeenCalledTimes(3);
+
+        // Work 增删改 / 验收 / 归档 → 重拉 works 投影（蜂窝只画未归档 Work）
+        mocks.refresh.mockClear();
+        await act(async () => listener({ kind: 'ledger.changed' }));
+        expect(mocks.refresh).toHaveBeenCalledTimes(1);
         expect(mocks.list).toHaveBeenCalledTimes(3);
 
         act(() => root.unmount());

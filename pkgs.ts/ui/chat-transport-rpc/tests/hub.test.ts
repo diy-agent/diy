@@ -108,13 +108,13 @@ describe('StreamHub 的静默卡死检测与重试', () => {
             chat: (_chat, attempt) => {
                 if (attempt === 1) {
                     return (async function* () {
-                        yield { kind: 'ready' };
+                        yield { kind: 'ready', keepaliveMs: 10 };
                         await new Promise<void>(() => undefined);
                         yield undefined;
                     })();
                 }
                 return (async function* () {
-                    yield { kind: 'ready' };
+                    yield { kind: 'ready', keepaliveMs: 10 };
                     yield { kind: 'running', botIds: ['b1'] };
                     await new Promise<void>(() => undefined);
                     yield undefined;
@@ -126,7 +126,7 @@ describe('StreamHub 的静默卡死检测与重试', () => {
         hub.subscribe(topicOfChat('c-stall'), (event) => seen.push(event));
         await waitFor(() => seen.length >= 3, 1500);
         expect(attempts).toBeGreaterThanOrEqual(2);
-        expect(seen[0]).toEqual({ kind: 'ready' });
+        expect(seen[0]).toEqual({ kind: 'ready', keepaliveMs: 10 });
         expect(seen.filter((event) => (event as { kind?: string }).kind === 'ready').length).toBeGreaterThanOrEqual(
             2,
         );
@@ -134,11 +134,54 @@ describe('StreamHub 的静默卡死检测与重试', () => {
         hub.close();
     });
 
-    it('心跳保活期间不会被判死', async () => {
+    it('老服务端 ready 没声明 keepaliveMs：不启静默看门狗，空闲流不被误杀（部署偏斜不炸）', async () => {
+        // 2026-12-30 现场：build prod 先换静态资产、服务进程还没重启（老服务端不发 keepalive），
+        // 新客户端 30s 静默看门狗把每条流当卡死，每 ~35s 全部 abort + 重开（事件丢、RPC 风暴）。
         script = {
             chat: () =>
                 (async function* () {
                     yield { kind: 'ready' };
+                    await new Promise<void>(() => undefined);
+                    yield undefined;
+                })(),
+        };
+        const hub = hubOf({ idleTimeoutMs: 30, watchdogIntervalMs: 10 });
+        const seen: unknown[] = [];
+        hub.subscribe(topicOfChat('c-old-server'), (event) => seen.push(event));
+        await waitFor(() => seen.length > 0);
+        await wait(150);
+        expect(attempts).toBe(1);
+        expect(seen).toEqual([{ kind: 'ready' }]);
+        hub.close();
+    });
+
+    it('ready 声明 keepaliveMs 后按「至少 3 个周期」算静默阈值（不按 30s 误杀慢心跳）', async () => {
+        script = {
+            chat: () =>
+                (async function* () {
+                    // 声明 20ms 心跳（阈值 = max(30, 60) = 60ms），但实际每 25ms 才发一次：不应被杀
+                    yield { kind: 'ready', keepaliveMs: 20 };
+                    for (let i = 0; i < 8; i += 1) {
+                        await wait(25);
+                        yield { kind: 'keepalive' };
+                    }
+                })(),
+        };
+        const hub = hubOf({ idleTimeoutMs: 30, watchdogIntervalMs: 10 });
+        const seen: unknown[] = [];
+        hub.subscribe(topicOfChat('c-slow-ka'), (event) => seen.push(event));
+        await waitFor(() => seen.length > 0);
+        await wait(180);
+        expect(attempts).toBe(1);
+        expect(seen).toEqual([{ kind: 'ready', keepaliveMs: 20 }]);
+        hub.close();
+    });
+
+    it('心跳保活期间不会被判死', async () => {
+        script = {
+            chat: () =>
+                (async function* () {
+                    yield { kind: 'ready', keepaliveMs: 10 };
                     for (let i = 0; i < 100; i += 1) {
                         await wait(10);
                         yield { kind: 'keepalive' };
@@ -151,7 +194,7 @@ describe('StreamHub 的静默卡死检测与重试', () => {
         await waitFor(() => seen.length > 0);
         await wait(100);
         expect(attempts).toBe(1);
-        expect(seen).toEqual([{ kind: 'ready' }]);
+        expect(seen).toEqual([{ kind: 'ready', keepaliveMs: 10 }]);
         hub.close();
     });
 
