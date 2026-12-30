@@ -24,6 +24,7 @@ import {
     type WorkStepReceiptInput,
     type WorkStepRecord,
     type WorkStepScanAction,
+    type WorkStepScanHit,
     type WorkStepStatus,
     type WorkStepType,
     type WorkStepUpdateInput,
@@ -106,10 +107,7 @@ function appendStepEvent(
     }).row;
 }
 
-export interface WorkStepScanHit {
-    step: WorkStepRecord;
-    action: Exclude<WorkStepScanAction, 'none'>;
-}
+export type { WorkStepScanHit } from './steps.js';
 
 export function createWorkStepsStore(db: DbWriter) {
     const listWorkSteps = (workId: string): WorkStepRecord[] => {

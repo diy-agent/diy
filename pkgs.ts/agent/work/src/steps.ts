@@ -244,6 +244,11 @@ export function isStepBlockingWork(step: Pick<WorkStepRecord, 'status'>): boolea
 
 export type WorkStepScanAction = 'none' | 'nudge' | 'escalate';
 
+export interface WorkStepScanHit {
+    step: WorkStepRecord;
+    action: Exclude<WorkStepScanAction, 'none'>;
+}
+
 /**
  * 扫描器对一条 step 的下一步动作（纯函数）：
  *   · 只看 wait + waiting + retry 到期；

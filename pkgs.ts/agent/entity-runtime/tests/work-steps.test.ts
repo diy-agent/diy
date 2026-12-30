@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     canStartStep,
+    createWorkStepSupervisor,
     isStepBlockingWork,
     parseWorkStepData,
     requestIdOf,
@@ -437,5 +438,76 @@ describe('work_step_* 工具面', () => {
         })) as { step: WorkStepRecord; accepted: boolean };
         expect(rec.accepted).toBe(true);
         expect(store.workStepOf('w1', 'review')?.status).toBe('done');
+    });
+});
+
+describe('work_steps supervisor（扫描器）', () => {
+    it('到 nextAt → nudge（记 notified + nextAt）；再到期 → escalate；escalate 后不再命中', async () => {
+        const store = setup();
+        const calls: string[] = [];
+        const supervisor = createWorkStepSupervisor({
+            store,
+            retryDelayMs: 50,
+            notifier: {
+                nudge: ({ step }) => {
+                    const data = step.data as { retry?: { attempts: number } };
+                    calls.push(`nudge:${step.id}:${data.retry?.attempts ?? -1}`);
+                },
+                escalate: ({ step }) => {
+                    calls.push(`escalate:${step.id}`);
+                },
+            },
+        });
+        store.addWorkStep({
+            workId: 'w1',
+            id: 'review',
+            title: '等审',
+            type: 'wait',
+            data: { to: 'dev', retry: { attempts: 0, max: 2 } },
+        });
+        store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'sent', nextAt: 100 });
+
+        const first = await supervisor.scan(100);
+        expect(first.hits).toBe(1);
+        expect(first.applied).toEqual([{ workId: 'w1', stepId: 'review', action: 'nudge' }]);
+        expect(calls).toEqual(['nudge:review:2']);
+        // nudge 把 nextAt 推到 150
+        expect((store.workStepOf('w1', 'review')?.data as { retry?: { nextAt?: number } }).retry?.nextAt).toBe(150);
+        expect((await supervisor.scan(149)).hits).toBe(0);
+
+        const second = await supervisor.scan(150);
+        expect(second.applied).toEqual([{ workId: 'w1', stepId: 'review', action: 'escalate' }]);
+        expect(calls).toEqual(['nudge:review:2', 'escalate:review']);
+        expect((await supervisor.scan(9999)).hits).toBe(0);
+    });
+
+    it('notifier 抛错进 errors 且不阻断后续步骤', async () => {
+        const store = setup();
+        const notified: string[] = [];
+        const supervisor = createWorkStepSupervisor({
+            store,
+            notifier: {
+                nudge: ({ step }) => {
+                    if (step.id === 'bad') throw new Error('boom');
+                    notified.push(step.id);
+                },
+                escalate: () => undefined,
+            },
+        });
+        for (const id of ['bad', 'good']) {
+            store.addWorkStep({
+                workId: 'w1',
+                id,
+                title: id,
+                type: 'wait',
+                data: { to: 'dev', retry: { attempts: 0, max: 3 } },
+            });
+            store.notifyWorkStep({ workId: 'w1', id, reason: 'sent', nextAt: 10 });
+        }
+        const result = await supervisor.scan(10);
+        expect(result.hits).toBe(2);
+        expect(result.applied.map((item) => item.stepId)).toEqual(['good']);
+        expect(result.errors).toMatchObject([{ stepId: 'bad', action: 'nudge', message: 'boom' }]);
+        expect(notified).toEqual(['good']);
     });
 });

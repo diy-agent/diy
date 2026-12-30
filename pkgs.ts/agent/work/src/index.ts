@@ -11,6 +11,7 @@ export * from './workItems.js';
 export * from './artifacts.js';
 export * from './flows.js';
 export * from './steps.js';
+export * from './stepSupervisor.js';
 export * from './review.js';
 export type {
     WorkEventRecord,

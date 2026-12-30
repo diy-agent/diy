@@ -57,12 +57,13 @@ wait: { to: string, expect?: string, retry?: { attempts, max, nextAt? } }
 - 测试 `pkgs.ts/agent/entity-runtime/tests/work-steps.test.ts`：16 条全过（含工具面）；`worker.test.ts` / 迁移测试回归过；
 - **RPC `works.steps.*`**（protocol `worksApi.steps` + server 手写路由：list/add/update/notify/receipt/complete/cancel）；
 - **agent 工具 `work_step_*`**（7 个，同语义；`WorkStepHost` 端口 + `buildWorkTools({ steps })` + bot-runtime 注入 task/worker/project 房）；
-- `./sha.sh check fast` EXIT 0。
+- **扫描器 + 真通知**：`stepSupervisor.ts`（纯编排：scanWorkSteps → notifyWorkStep → notifier.nudge/escalate；失败进 errors 不阻断）+ app.ts `mountWorkStepsLoop`（60s 定时；nudge → 向目标 bot 房/Work 房发系统消息；escalate → `requestAsk` 建 ask 卡，选项重试/跳过/接管/取消）；
+- `./sha.sh check fast` EXIT 0；测试 18 条全过。
 
 未做（下一步）：
-- 与 work_events 的自动流程（host 调用 notify / 扫描循环；目前纯函数 + store 手动调用）；
+- ask 卡回答后如何回写/驱动 step（目前答题只是用户消息给 owner bot，由它自己调 works.steps.*）；
 - UI 展示（Work 详情里的步骤列表）；
-- 多 Work 扫描器 / 与 auto 挡归档 blocker 的接线。
+- 与 auto 挡归档 blocker 的接线（非 done/cancelled step 挡 Work 归档）。
 
 ## 4. @bot 评审与修正（2026-12-30）
 
@@ -79,4 +80,4 @@ wait: { to: string, expect?: string, retry?: { attempts, max, nextAt? } }
 1. `work_steps` 独立表 + `type+data` 是否 OK；字段是否还能再砍？
 2. `do` 的 `verify` / `acceptBy` 目前只是文本/枚举，是否需要机判器字段（expr/脚本）？
 3. `work_events.step_id` 新列放 163 迁移是否合理（vs 并进 162）？
-4. 下一步接扫描器（通知 sent/nudge/escalate / 升级到人）的触发点：事件驱动 + 定时扫描怎么托？
+4. 扫描器定时 60s（目前 app.ts 写死；是否要配置/事件驱动再议）。

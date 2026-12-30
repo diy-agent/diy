@@ -79,7 +79,14 @@ import type { ContextFaultDigest } from './context-faults';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import { activitySourceOf, touchActivity } from './activity';
-import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
+import {
+    AskGate,
+    askAnswerHeading,
+    describeAnswer,
+    type AnswerOutcome,
+    type AskInput,
+    type AskResult,
+} from './ask';
 import { skillLookupOf } from './skill-lookup';
 import {
     BASE_BACKOFF_MS,
@@ -1646,6 +1653,14 @@ export class BotRuntime {
     /** 已有结局的提问（最近的若干条）：刷新后卡片仍在，并带着已选状态 */
     answeredAskRequests(): ReturnType<AskGate['answeredList']> {
         return this.gate.answeredList();
+    }
+
+    /**
+     * 外部触发一条提问（系统监督 / work_steps escalate 等）：走同一个 AskGate（落库 + 广播）。
+     * owner = 提问的成员 id（回答时按它投递；缺省 = 没人接，仅卡片展示）。
+     */
+    requestAsk(input: AskInput, owner?: string): AskRequest | undefined {
+        return this.gate.request(input, owner);
     }
 
     /**
