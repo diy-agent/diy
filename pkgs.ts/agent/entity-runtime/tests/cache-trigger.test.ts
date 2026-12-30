@@ -1,0 +1,116 @@
+// cache-trigger.test.ts —— 缓存过期触发的行为测试（不止纯函数）。
+import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
+import type { ModelMessage } from 'ai';
+import { tool } from 'ai';
+import { MockLanguageModelV3 } from 'ai/test';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { runAgent } from '@diy-agent/agent';
+import type { Bot } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
+import { HUMAN, makeChat, sleep, waitFor } from './support/harness';
+
+const usage: LanguageModelV3Usage = {
+    inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 5, text: 5, reasoning: 0 },
+};
+
+function stream(parts: LanguageModelV3StreamPart[]): LanguageModelV3StreamResult {
+    return {
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+            start(controller) {
+                for (const part of parts) controller.enqueue(part);
+                controller.close();
+            },
+        }),
+    };
+}
+
+const textReply = () =>
+    stream([
+        { type: 'stream-start', warnings: [] },
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: 'done' },
+        { type: 'text-end', id: 't' },
+        { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage },
+    ]);
+
+const toolCallReply = (callId: string) =>
+    stream([
+        { type: 'stream-start', warnings: [] },
+        { type: 'tool-input-start', id: callId, toolName: 'echo' },
+        { type: 'tool-input-delta', id: callId, delta: '{}' },
+        { type: 'tool-input-end', id: callId },
+        { type: 'tool-call', toolCallId: callId, toolName: 'echo', input: '{}' },
+        { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage },
+    ]);
+
+const bot: Bot = {
+    id: 'bot-1',
+    name: 'bot',
+    color: '#000',
+    persona: '测试',
+    homeChatId: 'chat-1',
+    modelKey: 'stub/model',
+};
+
+const tools = { echo: tool({ description: 'echo', inputSchema: z.object({}), execute: async () => 'ok' }) };
+
+describe('缓存过期触发', () => {
+    it('agent 每步判定：idle ≥ TTL 且上下文够大 → onWatermark(cache-expired) 只触发一次', async () => {
+        let call = 0;
+        const kinds: string[] = [];
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'model',
+            doStream: () => Promise.resolve(call++ === 0 ? toolCallReply('c1') : textReply()),
+        });
+        const messages: ModelMessage[] = [{ role: 'user', content: 'hi' }];
+        for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
+            bot,
+            modelKey: 'stub/model',
+            model,
+            messages,
+            signal: new AbortController().signal,
+            tools,
+            windowTokens: 1_000_000,
+            cacheTtlMsOf: () => 1_000,
+            initialLastRequestStartedAt: Date.now() - 2_000,
+            cacheCompactMinTokens: 1,
+            onWatermark: async (kind) => {
+                kinds.push(kind);
+            },
+        })) {
+            /* 吃完 */
+        }
+        expect(model.doStreamCalls.length).toBe(2);
+        expect(kinds).toEqual(['cache-expired']);
+    });
+
+    it('turn-engine 轮首缓存过期压一次，同轮 step 0 不重复压（reason/source 正确）', async () => {
+        const h = await makeChat({
+            realAgent: true,
+            mockReply: 'ok',
+            cacheTtlMsOf: () => 1,
+            cacheCompactMinTokens: 1,
+        });
+        await h.chat.say({ text: '第一句', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 8_000);
+        const compactsOf = () =>
+            h
+                .items()
+                .map((item) => (item.type === 'notice' ? (item.data as { kind?: string; compact?: Record<string, unknown> }).compact : undefined))
+                .filter((c): c is Record<string, unknown> => c !== undefined);
+        expect(compactsOf()).toHaveLength(0);
+        await sleep(10);
+        await h.chat.say({ text: '第二句', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 8_000);
+        const compacts = compactsOf();
+        expect(compacts).toHaveLength(1);
+        expect(compacts[0]?.reason).toContain('缓存过期');
+        expect(compacts[0]?.source).toBe('cache-state');
+    });
+});

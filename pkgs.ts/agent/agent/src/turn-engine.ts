@@ -1956,6 +1956,8 @@ export class TurnEngine {
                         : {}
                     : { force: true, budget: this.budgetWith({ keepTurns: forcedKeepTurns }) }),
             });
+            // 轮首压过就重置 idle 起点：同一轮 step 0 不得再命中一次 cache-expired（防同轮重复压缩）
+            if (compacted !== null) this.lastRequestStartedAt = undefined;
             // 压缩 = 换段：必须**等换段落地**（重建 system + 登记 known-reset）再发请求。
             // 以前只有 uncontrolled 才 await，轮首自动压缩靠异步事件链登记，和紧接着的发前预检
             // 赛跑输了就被误判成 unexpected（2026-12-22 用户报「每次发消息黄色 1/5 一闪而过」）。

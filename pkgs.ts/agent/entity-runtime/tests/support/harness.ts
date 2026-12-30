@@ -146,6 +146,10 @@ export async function makeChat(
         compactTriggerTokens?: () => number | undefined;
         /** 模型窗口（测轮内水位：得有个小窗口，否则触发线在 1M 附近摸不到） */
         windowTokens?: number;
+        /** 缓存过期触发：TTL 估计（ms） */
+        cacheTtlMsOf?: (modelKey: string) => number | undefined;
+        /** 缓存过期触发的最少上下文 token */
+        cacheCompactMinTokens?: number;
         /** 附件读法（缺省没有 —— 图上不了模型，正文后会带一行「未送达」） */
         readAttachment?: AttachmentReader;
         /** 当前有没有可用视觉模型（缺省查真实目录；测试里给常量，免得依赖真目录） */
@@ -358,6 +362,10 @@ export async function makeChat(
         ...(options.budget === undefined ? {} : { budget: options.budget }),
         ...(options.compactTriggerTokens === undefined ? {} : { compactTriggerTokens: options.compactTriggerTokens }),
         ...(options.windowTokens === undefined ? {} : { windowTokens: options.windowTokens }),
+        ...(options.cacheTtlMsOf === undefined ? {} : { cacheTtlMsOf: options.cacheTtlMsOf }),
+        ...(options.cacheCompactMinTokens === undefined
+            ? {}
+            : { cacheCompactMinTokens: options.cacheCompactMinTokens }),
         ...(options.readAttachment === undefined ? {} : { readAttachment: options.readAttachment }),
         ...(options.hasVision === undefined ? {} : { hasVision: options.hasVision }),
         ...(options.attachmentPath === undefined ? {} : { attachmentPath: options.attachmentPath }),
