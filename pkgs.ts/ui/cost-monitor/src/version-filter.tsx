@@ -30,11 +30,14 @@ export function versionFilterText(value: string, currentVersion?: string): strin
 export function VersionFilter({
     value,
     currentVersion,
+    currentHasData = true,
     versions,
     onSelect,
 }: {
     value: string;
     currentVersion?: string;
+    /** 当前版本在本份数据里有没有请求（没请求时「当前版本」回落到全部版本） */
+    currentHasData?: boolean;
     versions: readonly CostVersionStat[];
     onSelect: (value: string) => void;
 }): React.ReactNode {
@@ -43,10 +46,18 @@ export function VersionFilter({
     const [confirmAll, setConfirmAll] = React.useState(false);
 
     const hasCurrent = currentVersion !== undefined && currentVersion !== '';
+    /** 当前版本能当默认值：得有这个版本而且它有请求（否则默认就是「全部」） */
+    const currentDefaultable = hasCurrent && currentHasData;
     /** 当前生效的版本 key（用于高亮表格行；null = 全部） */
     const activeKey =
-        value === VERSION_CURRENT ? (hasCurrent ? currentVersion : null) : value === VERSION_ALL ? null : value;
-    const isAll = value === VERSION_ALL || (value === VERSION_CURRENT && !hasCurrent);
+        value === VERSION_CURRENT
+            ? currentDefaultable
+                ? currentVersion
+                : null
+            : value === VERSION_ALL
+              ? null
+              : value;
+    const isAll = value === VERSION_ALL || (value === VERSION_CURRENT && !currentDefaultable);
 
     const pick = (next: string): void => {
         onSelect(next);
@@ -54,7 +65,10 @@ export function VersionFilter({
         setOpen(false);
     };
 
-    const label = versionFilterText(value, currentVersion);
+    const label =
+        value === VERSION_CURRENT && !currentDefaultable
+            ? '全部版本（当前版本无请求）'
+            : versionFilterText(value, currentVersion);
 
     return (
         <Popover
@@ -138,7 +152,6 @@ export function VersionFilter({
                                     const key = v.version ?? '__none';
                                     const isCurrent = v.version !== null && v.version === currentVersion;
                                     const isActive = activeKey === key;
-                                    const clickable = v.requests > 0;
                                     return (
                                         <tr
                                             key={key}
@@ -149,22 +162,21 @@ export function VersionFilter({
                                                     : `${timeStr(v.firstAt)} → ${timeStr(v.lastAt)}`
                                             }
                                             className={cn(
-                                                'border-b border-border/50',
-                                                clickable && 'cursor-pointer hover:bg-accent/60',
+                                                'cursor-pointer border-b border-border/50 hover:bg-accent/60',
+                                                // 只有真正被选中的行有选中底色；「当前版本」只用徽标标（不再冒充选中）
                                                 isActive && 'bg-accent',
-                                                isCurrent && !isActive && 'bg-accent/40',
-                                                isCurrent && 'font-medium',
                                             )}
-                                            onClick={() => {
-                                                if (!clickable) return;
-                                                pick(isCurrent ? VERSION_CURRENT : key);
-                                            }}
+                                            // 点哪行就显式选哪个版本 key（包括当前版本；就算 0 请求也能选中，行为一致）
+                                            onClick={() => pick(key)}
                                         >
                                             <td className="px-1 py-1">
-                                                <span className="font-mono">{v.version ?? '未记录'}</span>
+                                                <span className={cn('font-mono', (isCurrent || isActive) && 'font-medium')}>
+                                                    {v.version ?? '未记录'}
+                                                </span>
                                                 {isCurrent ? (
                                                     <span className="ml-1 inline-block rounded-full border border-border bg-muted px-1.5 py-px text-xs text-muted-foreground">
                                                         当前
+                                                        {v.requests === 0 ? ' · 无请求' : ''}
                                                     </span>
                                                 ) : null}
                                             </td>

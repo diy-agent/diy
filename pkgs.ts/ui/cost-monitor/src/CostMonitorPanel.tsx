@@ -222,14 +222,17 @@ export function CostMonitorPanel({
         if (model !== '' && !models.includes(model)) setModel('');
     }, [models, model]);
     const hasCurrentVersion = currentVersion !== undefined && currentVersion !== '';
-    /** 实际生效的版本 key（'' = 全部）：默认跟随当前版本 */
-    const effectiveVersion =
-        version === VERSION_CURRENT ? (hasCurrentVersion ? currentVersion : '') : version === VERSION_ALL ? '' : version;
     const versionKeys = React.useMemo(() => new Set(rows.map((r) => versionKeyOf(r.appVersion))), [rows]);
+    /** 当前版本在本份数据里真的有请求（lab 快照 / 刚升级时可能还没当前版本的请求） */
+    const currentHasData = hasCurrentVersion && versionKeys.has(currentVersion);
+    /** 实际生效的版本 key（'' = 全部）：默认跟随当前版本；当前版本无数据时回落到全部版本 */
+    const effectiveVersion =
+        version === VERSION_CURRENT ? (currentHasData ? currentVersion : '') : version === VERSION_ALL ? '' : version;
     React.useEffect(() => {
         if (version === VERSION_CURRENT || version === VERSION_ALL) return;
-        if (!versionKeys.has(version)) setVersion(VERSION_CURRENT);
-    }, [versionKeys, version]);
+        // 当前版本即使还没请求（lab 快照 / 刚升级）也允许被显式选中
+        if (version !== currentVersion && !versionKeys.has(version)) setVersion(VERSION_CURRENT);
+    }, [versionKeys, version, currentVersion]);
 
     const base = React.useMemo(
         () => filterRows(rows, { provider, model, version: effectiveVersion, range: null }),
@@ -462,6 +465,7 @@ export function CostMonitorPanel({
                     <VersionFilter
                         value={version}
                         {...(currentVersion === undefined ? {} : { currentVersion })}
+                        currentHasData={currentHasData}
                         versions={versionStats}
                         onSelect={(next) => {
                             setVersion(next);

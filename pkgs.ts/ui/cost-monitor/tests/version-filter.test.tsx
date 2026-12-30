@@ -170,6 +170,56 @@ describe('版本全局筛选（默认当前版本 · 展开表格 · 全部需�
     });
 });
 
+describe('当前版本无请求（lab 快照）时的默认与可点性', () => {
+    const DATA2: CostAnalysisData = {
+        ...DATA,
+        currentVersion: 'v9',
+        byVersion: [
+            {
+                version: 'v9',
+                requests: 0,
+                cost: 0,
+                wasted: 0,
+                attrs: { hit: 0, 'known-reset': 0, self: 0, provider: 0, unknown: 0 },
+                firstAt: null,
+                lastAt: null,
+            },
+            ...(DATA.byVersion ?? []),
+        ],
+    };
+    const fetch2 = (() =>
+        Promise.resolve({ ok: true, json: () => Promise.resolve(DATA2) })) as unknown as typeof fetch;
+
+    it('当前版本无请求 → 默认回落全部版本（不空页）；当前行可点，点了能选中（即使 0 请求）', async () => {
+        act(() => {
+            root.render(<CostMonitorPanel chatId="c1" scope="chat" fetchImpl={fetch2} />);
+        });
+        await flush();
+        const trigger = container.querySelector('[data-testid="cost-version-filter"]');
+        // 默认不能是空页：当前版本无数据 → 全部版本
+        expect(trigger?.textContent).toContain('全部版本（当前版本无请求）');
+        const tableTab = [...container.querySelectorAll('button')].find((b) => b.textContent === '表格');
+        click(tableTab);
+        await flush();
+        const detailSection = [...container.querySelectorAll('section')].find((s) =>
+            s.textContent?.includes('逐请求明细'),
+        );
+        expect(detailSection?.textContent).toContain('4 条');
+
+        // 打开表格：当前行带「当前 · 无请求」徒标、没有选中底色，且点得动
+        click(trigger);
+        await flush();
+        const cur = document.body.querySelector('[data-testid="cost-version-option-v9"]');
+        expect(cur).not.toBeNull();
+        expect(cur?.textContent).toContain('当前 · 无请求');
+        expect(cur?.className.split(' ')).not.toContain('bg-accent');
+        click(cur);
+        await flush();
+        // 点了就能选中（显式选到该版本，哪怕它 0 请求）
+        expect(container.querySelector('[data-testid="cost-version-filter"]')?.textContent).toContain('版本：v9');
+    });
+});
+
 describe('逐请求明细：点行在行下展开详情', () => {
     it('详情行紧跟被点的那一行（同一个 tbody 内），页底不再有独立详情区', async () => {
         await renderPanel();
