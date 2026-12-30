@@ -91,11 +91,40 @@ describe('技能目录 watch（共享注册表）', () => {
 
         const woke = await pending;
         expect(woke.timedOut).toBe(false);
-        expect(woke.events.some((event) => event.scope === `chat:${project.id}` && event.kind === 'skills.changed')).toBe(
-            true,
+        expect(
+            woke.events.some((event) => event.scope === `chat:${project.id}` && event.kind === 'skills.changed'),
+        ).toBe(true);
+
+        const after = await call<{ rows: Array<{ name: string; desc: string }> }>('skills.list', {
+            chatId: project.id,
+        });
+        expect(after.rows.find((row) => row.name === 'watched-demo')?.desc).toBe('新建技能触发广播');
+    });
+
+    it('diy.yaml 的 skills.customDirs（相对项目目录）里的技能出现在 skills.list，source = custom；内置 diy-agent-a2ui 也在', async () => {
+        const project = await call<{ id: string }>('projects.create', { name: 'custom项目', dir: projectRoot });
+        mkdirSync(join(projectRoot, '.agents', 'skills'), { recursive: true });
+        const customDir = join(projectRoot, 'my-skills', 'nested', 'demo-custom');
+        mkdirSync(customDir, { recursive: true });
+        writeFileSync(
+            join(customDir, 'SKILL.md'),
+            '---\nname: demo-custom\ndescription: 来自 diy.yaml customDirs\n---\n\n正文\n',
+            'utf-8',
+        );
+        writeFileSync(
+            join(projectRoot, 'diy.yaml'),
+            'project:\n  name: demo\nskills:\n  customDirs:\n    - ./my-skills\n',
+            'utf-8',
         );
 
-        const after = await call<{ rows: Array<{ name: string; desc: string }> }>('skills.list', { chatId: project.id });
-        expect(after.rows.find((row) => row.name === 'watched-demo')?.desc).toBe('新建技能触发广播');
+        const res = await call<{ rows: Array<{ name: string; source: string; path: string }> }>('skills.list', {
+            chatId: project.id,
+        });
+        const custom = res.rows.find((row) => row.name === 'demo-custom');
+        expect(custom?.source).toBe('custom');
+        expect(custom?.path).toBe(join(customDir, 'SKILL.md'));
+        // 随包发布的内置技能（bundled，rank 400）
+        const bundled = res.rows.find((row) => row.name === 'diy-agent-a2ui');
+        expect(bundled?.source).toBe('bundled');
     });
 });

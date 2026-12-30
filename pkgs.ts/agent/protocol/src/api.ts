@@ -1383,7 +1383,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— worker 租约（批 11 / u42）——
     'workerLeases.acquire':
         'owner 派活：建 worker bot（origin=worker · parent_bot_id）+ Session + Work 级租约（u78：租约 = 整个 Work，无 workitem_id）；同一 Work 只一条 active 租约；fencing token 每 Work 单调 +1',
-    'workerLeases.heartbeat': '租约续期（宿主自动续租为主；worker 只能续自己的 + token 要匹配；expired 可续回 active，被回收 / 被接管拒）',
+    'workerLeases.heartbeat':
+        '租约续期（宿主自动续租为主；worker 只能续自己的 + token 要匹配；expired 可续回 active，被回收 / 被接管拒）',
     'workerLeases.release': '释放租约（worker 干完 / owner 代收）：active → released',
     'workerLeases.revoke': '回收租约（owner / 人）：active → revoked；同 Work 可再 acquire（新 token）',
     'workerLeases.list':
@@ -1395,7 +1396,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'workItems.text': '这个 Work 在 vars.works 的条目纯文本（YAML；与上下文注入同一份）',
     'workItems.storage': '库里那几行原样（work_items / work_works），给人核对存储用',
     'workItems.setWorkItem': '人改WorkItem正文（只动 workitem 一格）',
-    'workItems.setPriority': '人设 / 清一条WorkItem的优先级（P0-P3；null = 清除；Work 优先级 = WorkItems 最大优先级投影）',
+    'workItems.setPriority':
+        '人设 / 清一条WorkItem的优先级（P0-P3；null = 清除；Work 优先级 = WorkItems 最大优先级投影）',
     'works.accept': 'Work 级验收（actor 必填；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
     'works.reject': 'Work 级打回（actor 必填）：done WorkItem 回 open + 原因写 journal',
     'workItems.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
@@ -1589,13 +1591,13 @@ export const tracesApi = RpcSchema.group({
  * 技能（2026-12-12）：给输入框的 `+` 菜单与 `/skill:<名>` 补全用的清单。
  *
  * 为什么要按房间问、而不是一个全局清单：技能是**跟 cwd 走**的（项目 `.agents/skills` /
- * diy 内置 / 全局 `~/.agents/skills` 三源，项目那层还随任务目录变）。同一个实例里
+ * chain（cwd→home 逐级 .agents/skills）/ 全局 ~/.agents/skills / custom / diy 内置，项目那层还随任务目录变）。同一个实例里
  * 不同房间的 cwd 不同，清单就不同 —— 前端不能自己拼。
  *
  * 只回清单（名字 / 一句说明 / 来源），正文不进这条路径：要正文的是模型那个 `skill` 工具。
  */
 export const skillsApi = RpcSchema.group({
-    desc: '技能清单（三源：项目 .agents/skills / diy 内置 / 全局 ~/.agents/skills）',
+    desc: '技能清单（chain：cwd→home 逐级 .agents/skills；外加全局 ~/.agents/skills / custom / diy 内置）',
     children: {
         list: RpcSchema.unary({
             input: {
@@ -2296,8 +2298,14 @@ export const flowLoopApi = RpcSchema.group({
          */
         saveSettings: RpcSchema.unary({
             input: {
-                readonly: z.boolean().optional().describe('只读模式（默认 false）：设为 true 主动关闭 —— 只检测不通知不写账'),
-                autoAccept: z.boolean().optional().describe('自动挡独立开关（默认 true，bot 代驾）：资格全过时自动收批'),
+                readonly: z
+                    .boolean()
+                    .optional()
+                    .describe('只读模式（默认 false）：设为 true 主动关闭 —— 只检测不通知不写账'),
+                autoAccept: z
+                    .boolean()
+                    .optional()
+                    .describe('自动挡独立开关（默认 true，bot 代驾）：资格全过时自动收批'),
                 notify: z.boolean().optional().describe('通知责任人（默认 true；只读模式下不发）'),
                 staleAfterMs: z
                     .number()

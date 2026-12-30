@@ -16,7 +16,7 @@ mkdirSync(dir, { recursive: true });
 const file = join(dir, 'SKILL.md');
 writeFileSync(file, '---\nname: demo\ndescription: 演示用技能\n---\n\n正文第一行\n');
 
-const lookup = skillLookupOf(createSkillCatalog({ cwd: root, globalRoot }));
+const lookup = skillLookupOf(createSkillCatalog({ cwd: root, globalRoot, bundledRoots: [] }));
 
 /** ai sdk 的 execute 签名带第二个参数，测试里不关心 */
 type Exec = (input: { name: string }, opts: never) => Promise<Record<string, unknown>>;
@@ -36,7 +36,7 @@ describe('skill 工具：名字 → 正文 + location', () => {
         expect(out['candidates']).toContain('demo');
     });
 
-    it('名字查找不靠路径：catalog 三源去重后只有赢家', async () => {
+    it('名字查找不靠路径：catalog 各层去重后只有赢家', async () => {
         expect(lookup.names()).toEqual(['demo']);
         expect(lookup.find('demo')?.location).toBe(file);
         expect(lookup.find('missing')).toBeNull();

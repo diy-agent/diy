@@ -22,7 +22,7 @@ import type { Duplex } from 'node:stream';
 
 import { cwdOfChat } from '@diy-agent/diy-runtime';
 import type { DiyAppInfo } from '@diy-agent/diy-runtime';
-import { expandHome, guardLocalRequest, isPathWithinRoots } from '@diy-agent/diy-runtime';
+import { customSkillDirsOf, expandHome, guardLocalRequest, isPathWithinRoots } from '@diy-agent/diy-runtime';
 import { readBody, bundledSkillsDir, skillRoots } from '@diy-agent/skills';
 import { createRepoFileHandler, type RepoFileHandler } from '@diy-agent/diy-runtime';
 import { githubRepoOf } from '@diy-agent/diy-runtime';
@@ -1202,13 +1202,24 @@ function attachActivity(sink: (frame: ActivityFrame) => void): () => void {
 }
 
 const SKILLS_ROOT = join(homedir(), '.agents');
+/**
+ * 某个 cwd 的 custom 技能目录（rank 300）：app 自带 `<appRoot>/skills`（存在才有）+
+ * 项目 `diy.yaml` 的 `skills.customDirs`。
+ *
+ * 宿主 skills.list / watch、catalog、上下文 skills 节、`skill` 工具、挂载层全走这一份。
+ */
+function customSkillDirsForCwd(cwd: string): string[] {
+    // 单测直接调 parseSkillCommand 等纯函数时 app 还没创建（config 为 undefined）：只用 diy.yaml 配置
+    const appSkillsDir = config === undefined ? undefined : join(config.appRoot, 'skills');
+    return customSkillDirsOf(cwd, appSkillsDir);
+}
 
 /**
  * 技能目录 watch（u79）：新建 / 改名 / 删 / 改 SKILL.md → 失效共享 catalog +
  * 往用这份清单的房间广播 `skills.changed`（UI 收到重拉 `skills.list`，无需刷新页面）。
  *
  * 为什么挂在宿主：@diy-agent/skills 的 catalog 只做纯 IO + 缓存（catalog.ts 注释：
- * watch 依赖宿主生命周期）；三源里的 bundled 随包发布只读，不 watch。
+ * watch 依赖宿主生命周期）；bundled 随包发布只读，不 watch。
  *
  * Work #280：订阅走 entity-runtime 的共享 watch 注册表（`watchPaths`）——
  * 与上下文树的 `skills` provider 监听同一批目录时只挂一个 `fs.watch`，不再各建一套。
@@ -1220,7 +1231,7 @@ const skillsChangedPending = new Set<string>();
 let skillsChangedTimer: ReturnType<typeof setTimeout> | undefined;
 
 function scheduleSkillsChanged(chatId: string, cwd: string): void {
-    skillCatalogOf(cwd, SKILLS_ROOT).invalidate();
+    skillCatalogOf(cwd, SKILLS_ROOT, customSkillDirsForCwd(cwd)).invalidate();
     skillsChangedPending.add(chatId);
     if (skillsChangedTimer !== undefined) return;
     skillsChangedTimer = setTimeout(() => {
@@ -1233,7 +1244,12 @@ function scheduleSkillsChanged(chatId: string, cwd: string): void {
 }
 
 function watchSkillsForChat(chatId: string, cwd: string): void {
-    for (const root of skillRoots({ cwd, globalRoot: SKILLS_ROOT })) {
+    const customDirs = customSkillDirsForCwd(cwd);
+    for (const root of skillRoots({
+        cwd,
+        globalRoot: SKILLS_ROOT,
+        ...(customDirs.length === 0 ? {} : { customDirs }),
+    })) {
         if (root.source === 'bundled') continue;
         const dir = root.dir;
         let chats = skillWatchChats.get(dir);
@@ -1283,7 +1299,7 @@ function skillsOfCwd(
 } {
     // 与上下文 `vars.skills`、`skill` 工具**共用一份 catalog**（#25）：两套缓存会出现
     // 「菜单里有、模型索引里没有」的窗口 —— 装完技能一边刷新、另一边还是旧的。
-    const items = skillCatalogOf(cwd, SKILLS_ROOT).list();
+    const items = skillCatalogOf(cwd, SKILLS_ROOT, customSkillDirsForCwd(cwd)).list();
     // 用户入口（`+` 菜单 / `/skill:` 补全）只列 `user-invocable` 的（#26）；
     // 展开时要能区分「没有」与「有但不可调」，所以留 all 开关
     const picked = opts.all === true ? items : items.filter((item) => item.invocation.userInvocable);
@@ -1917,6 +1933,7 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             // app 版本（请求账 app_version；花费分析按版本收敛 bug 提示，2026-12-19 用户）
             ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
             ...(cwd === undefined ? {} : { cwd }),
+            ...(cwd === undefined ? {} : { customDirs: customSkillDirsForCwd(cwd) }),
             home: config.home,
             // 传 thunk 不传值：`bootstrapBots()` 建 actor 时 `codeHostFor` 还没赋值（见 `BotRuntimeDeps.code`）
             code: (botId) => codeHostFor?.(botId, spec.id === PAGE_ASSISTANT_CHAT_ID),
@@ -2661,15 +2678,20 @@ async function openDirectoryRoots(): Promise<string[]> {
         SKILLS_ROOT,
         bundledSkillsDir(),
     ];
+    roots.push(...customSkillDirsForCwd(config.workDir));
     if (config.repoRoot !== null) roots.push(config.repoRoot);
     try {
         const [projects, works] = await Promise.all([store.listProjects(), store.listWorks()]);
         // dir 可能是 `~/x` 形态（项目 / 任务目录都按原样存）：先展开再当根，否则家目录下的项目全被误拒
         for (const project of projects) {
-            if (project.dir !== null && project.dir !== '') roots.push(expandHome(project.dir));
+            if (project.dir === null || project.dir === '') continue;
+            const dir = expandHome(project.dir);
+            roots.push(dir, ...customSkillDirsForCwd(dir));
         }
         for (const work of works) {
-            if (work.dir !== null && work.dir !== '') roots.push(expandHome(work.dir));
+            if (work.dir === null || work.dir === '') continue;
+            const dir = expandHome(work.dir);
+            roots.push(dir, ...customSkillDirsForCwd(dir));
         }
     } catch {
         // 库还没打开（极早的启动期）：只用静态根
@@ -6066,7 +6088,7 @@ export async function createDiyApp(opts: {
                 /**
                  * 技能清单（给 `+` 菜单与 `/skill:<名>` 补全）
                  *
-                 * 按**房间的 cwd** 取，不是进程目录：三源里的项目那层跟任务目录走。
+                 * 按**房间的 cwd** 取，不是进程目录：chain 里的项目层跟任务目录走。
                  */
                 list: async ({ input }) => {
                     // 查库而不是查内存里的 actor 表：房间可能是懒建的（没被激活就没有 actor），

@@ -67,6 +67,8 @@ export interface ChatContextOptions {
     readonly home?: string;
     /** 全局 skills 根；缺省 `~/.agents`（测试可指向临时目录） */
     readonly skillsRoot?: string;
+    /** custom 技能目录（rank 300）：app 自己的技能目录 / diy.yaml 的 `skills.customDirs` / SDK 传入 */
+    readonly customDirs?: readonly string[];
     /** 重启恢复：上次落盘的变量树快照（user 增量比较的 cursor） */
     readonly initialSnapshot?: DeltaSnapshot | null;
     /** 重启恢复：上次真发的 system 信封（help + vars）—— 同段直接逐字复用 */
@@ -342,13 +344,20 @@ function taskProvider(
  * 为什么要长期持有、而不是每次 assemble 新建：catalog 的价值就在“上一次扫的结果还在内存里”——
  * 新建一个就只能重新扫盘，等于把 readdir 又放回步骤请求的路径上。
  * 新鲜度靠 `watchedValue` 的 watcher（事件 → 重算）+ catalog 自己的 30s 定时兜底。
+ *
+ * customDirs（rank 300）也进缓存 key：同一个 cwd 不同 app 配置（测试 / 多实例）不能串味。
  */
 const skillCatalogs = new Map<string, SkillCatalog>();
-export function skillCatalogOf(cwd: string, globalRoot: string): SkillCatalog {
-    const key = `${resolve(cwd)}\u0000${resolve(globalRoot)}`;
+export function skillCatalogOf(cwd: string, globalRoot: string, customDirs: readonly string[] = []): SkillCatalog {
+    const resolvedCustom = customDirs.map((dir) => resolve(dir));
+    const key = `${resolve(cwd)}\u0000${resolve(globalRoot)}\u0000${resolvedCustom.join('\u0000')}`;
     const hit = skillCatalogs.get(key);
     if (hit !== undefined) return hit;
-    const created = createSkillCatalog({ cwd, globalRoot });
+    const created = createSkillCatalog({
+        cwd,
+        globalRoot,
+        ...(resolvedCustom.length === 0 ? {} : { customDirs: resolvedCustom }),
+    });
     // 长驻进程里 cwd 会漂（每个任务一个目录）；超过上限整批丢掉，比无界增长好
     if (skillCatalogs.size > 64) skillCatalogs.clear();
     skillCatalogs.set(key, created);
@@ -439,6 +448,7 @@ function contextProvider(get?: () => string | undefined): ContextProvider {
 function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
+    const customDirs = (opts.customDirs ?? []).map((dir) => resolve(dir));
     const chainDirs = ancestorDirs(opts.cwd);
     if (!chainDirs.includes(resolve(appHome))) chainDirs.push(resolve(appHome));
     const chainValue = watchedValue(
@@ -455,15 +465,19 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         { recursive: false },
     );
     const skillsValue = watchedValue(
-        `skills:${opts.cwd}:${skillsRoot}`,
-        // watch 的目录 = catalog 真正要扫的那几个根（项目 / 全局 / custom + worktree 主仓根）。
+        `skills:${opts.cwd}:${skillsRoot}:${customDirs.join('\u0000')}`,
+        // watch 的目录 = catalog 真正要扫的那几个根（chain 项目 / 全局 / custom）。
         // bundled 根随包发布、只读（Work #280 对齐宿主 watchSkillsForChat 的口径）：不 watch。
-        skillRoots({ cwd: opts.cwd, globalRoot: skillsRoot })
+        skillRoots({
+            cwd: opts.cwd,
+            globalRoot: skillsRoot,
+            ...(customDirs.length === 0 ? {} : { customDirs }),
+        })
             .filter((root) => root.source !== 'bundled')
             .map((root) => root.dir),
         () =>
             Object.fromEntries(
-                skillCatalogOf(opts.cwd, skillsRoot)
+                skillCatalogOf(opts.cwd, skillsRoot, customDirs)
                     .refresh()
                     // `disable-model-invocation: true` 不进索引（#26）：告诉模型"有这个技能"却不让它调，
                     // 只会诱发瞎调；用户仍能用 `/skill:名` 显式带上

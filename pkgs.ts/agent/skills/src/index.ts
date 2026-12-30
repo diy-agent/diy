@@ -9,7 +9,7 @@
 // ── 2026-12-12 起：这里只做**转出**，取值层搬进 catalog.ts ──
 //   原先 `skillsOf()` 是在 assemble 的同步路径上现扫盘；用户要求「不要每次现查文件，
 //   用定时扫缓存 / watch」。于是：
-//     · catalog.ts  = 三源（项目 / 内置 / 全局）+ rank + **缓存**（`createSkillCatalog`）
+//     · catalog.ts  = chain + custom（+ global / bundled）+ rank + **缓存**（`createSkillCatalog`）
 //     · frontmatter.ts = 头部解析
 //   长期持有的宿主用 `createSkillCatalog({ cwd, ... }).list()`，每步只读内存；
 //   `skillsOf()` 保留给「现在就要一份」的一次性调用（不缓存）。

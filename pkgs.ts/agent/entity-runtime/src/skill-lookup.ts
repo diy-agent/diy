@@ -13,7 +13,7 @@ import type { SkillHit, SkillLookup } from '@diy-agent/agent-tools-contracts';
 
 export type { SkillHit, SkillLookup };
 
-/** 用现成的 catalog 造查找器（三源 + 同名优先级去重已在 catalog 里） */
+/** 用现成的 catalog 造查找器（chain + custom 等各层 + 同名优先级去重已在 catalog 里） */
 export function skillLookupOf(catalog: SkillCatalog): SkillLookup {
     /** 只算「模型能调」的那些（`disable-model-invocation: true` 一律排除，#26） */
     const visible = () => catalog.list().filter((row) => row.invocation.modelInvocable);

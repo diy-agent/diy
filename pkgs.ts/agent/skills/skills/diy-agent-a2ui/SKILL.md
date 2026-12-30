@@ -1,18 +1,18 @@
 ---
-name: a2ui
+name: diy-agent-a2ui
 description: >-
-  在聊天里「直接吐 UI」的组件用法：要展示结构化结果（卡片 / 列表 / 表格 / 对比 / 表单 / 交互按钮）时，
-  优先用 A2UI 围栏而不是纯文字列表或外部 HTML 链接；流程图 / 结构图 / 时序图 / 脑图用 mermaid 围栏。
-  触发词：a2ui、UI、卡片、表格、表单、按钮、组件、渲染、图表、流程图、结构图、架构图、脑图、mermaid。
+    在聊天里「直接吐 UI」的组件用法（diy-agent- 前缀 = diy 官方提供给用户的技能）：要展示结构化结果（卡片 / 列表 / 表格 / 对比 / 表单 / 交互按钮）时，
+    优先用 A2UI 围栏而不是纯文字列表或外部 HTML 链接；流程图 / 结构图 / 时序图 / 脑图用 mermaid 围栏。
+    触发词：a2ui、UI、卡片、表格、表单、按钮、组件、渲染、图表、流程图、结构图、架构图、脑图、mermaid。
 ---
 
-# a2ui —— 聊天里直接吐 UI
+# diy-agent-a2ui —— 聊天里直接吐 UI
 
 **什么时候用**：答案里要给人看**结构化/可交互**的东西（行情卡、对比表、选项、表单、确认按钮）→ 用
 A2UI 围栏，别只写一段文字列表或甩一个 HTML 链接出去。**数据图表/流程图**另说：流程图/结构图/脑图/
 时序图用 `mermaid` 围栏（普通 Markdown 渲染成 SVG）。
 
-详细字段速查 / 避坑 / 发前校验见仓库知识库：`diy facts get chat/a2ui`（`.diy/knowledge/chat/a2ui.md`）。
+详细字段速查 / 避坑 / 发前校验见仓库知识库：`read .diy/knowledge/chat/a2ui.md`（旧 `diy facts get chat/a2ui`）。
 
 ## 两种 A2UI 围栏（效果一样，任选）
 
@@ -41,6 +41,7 @@ Row · Column · List · Card · Tabs · Modal · Divider · Button（`child` �
 TextField · CheckBox · ChoicePicker · Slider · DateTimeInput
 
 避坑：
+
 - Button 的 `action` 必填：`{"event":{"name":"…","context":{…}}}`；点一下会把「（UI 操作）name + context」
   发回房间并触发新一轮 —— 别用 Button 当纯装饰；Modal 的 `trigger` 用 Row/Text。
 - 媒体 `url` 只收 `http(s):` / `data:`；别用 base64 内嵌大素材。

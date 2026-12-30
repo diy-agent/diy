@@ -25,15 +25,18 @@ describe('真实数据：本机 ~/.agents/skills', () => {
         expect(skills.some((s) => s.name === 'diy-cli')).toBe(true);
     });
 
-    it.skipIf(!existsSync(join(root, 'skills')))('description 触发句前置且 ≤120 字（2026-12-16 约定；不再要求字面「触发词」）', () => {
-        const skills = skillsOf({ cwd: homedir(), globalRoot: root, stopAt: homedir() });
-        const diyCli = skills.find((s) => s.name === 'diy-cli');
-        expect(diyCli).toBeDefined();
-        // 自研 skill 的 desc 以「…时用」触发句开头；bbb1a31 已把字面「触发词：…」改成触发句前置
-        expect(diyCli!.desc).toContain('时用');
-        expect(diyCli!.desc.length).toBeGreaterThan(50);
-        expect(diyCli!.desc.length).toBeLessThanOrEqual(120);
-    });
+    it.skipIf(!existsSync(join(root, 'skills')))(
+        'description 触发句前置且 ≤120 字（2026-12-16 约定；不再要求字面「触发词」）',
+        () => {
+            const skills = skillsOf({ cwd: homedir(), globalRoot: root, stopAt: homedir() });
+            const diyCli = skills.find((s) => s.name === 'diy-cli');
+            expect(diyCli).toBeDefined();
+            // 自研 skill 的 desc 以「…时用」触发句开头；bbb1a31 已把字面「触发词：…」改成触发句前置
+            expect(diyCli!.desc).toContain('时用');
+            expect(diyCli!.desc.length).toBeGreaterThan(50);
+            expect(diyCli!.desc.length).toBeLessThanOrEqual(120);
+        },
+    );
 });
 
 describe('fixture：各级合并与 frontmatter', () => {
@@ -60,7 +63,7 @@ describe('fixture：各级合并与 frontmatter', () => {
         const repo = join(root, 'repo');
         skill(globalRoot, 'aaa', '全局的');
         skill(join(repo, '.agents'), 'zzz', '项目的');
-        const out = skillsOf({ cwd: repo, globalRoot, stopAt: root });
+        const out = skillsOf({ cwd: repo, globalRoot, stopAt: root, bundledRoots: [] });
         expect(out.map((s) => s.name)).toEqual(['aaa', 'zzz']);
         // scope 已删（用户 2026-11-07：只留 path 先试效果）—— 改断言 path 落在哪一层
         expect(out[0]!.path).toContain('global');
@@ -72,7 +75,7 @@ describe('fixture：各级合并与 frontmatter', () => {
         const repo = join(root, 'repo');
         skill(globalRoot, 'same', '全局版本');
         skill(join(repo, '.agents'), 'same', '项目版本');
-        const out = skillsOf({ cwd: repo, globalRoot, stopAt: root });
+        const out = skillsOf({ cwd: repo, globalRoot, stopAt: root, bundledRoots: [] });
         expect(out).toHaveLength(1);
         expect(out[0]!.desc).toBe('项目版本');
     });
@@ -84,18 +87,20 @@ describe('fixture：各级合并与 frontmatter', () => {
         mkdirSync(sub, { recursive: true });
         skill(join(repo, '.agents'), 'outer', '外层的');
         skill(join(sub, '.agents'), 'inner', '内层的');
-        const out = skillsOf({ cwd: sub, globalRoot, stopAt: root });
+        const out = skillsOf({ cwd: sub, globalRoot, stopAt: root, bundledRoots: [] });
         expect(out.map((s) => s.name).sort()).toEqual(['inner', 'outer']);
     });
 
     it('目录不存在 ⇒ 空数组，不抛', () => {
-        expect(skillsOf({ cwd: join(root, 'nope'), globalRoot: join(root, 'nope2'), stopAt: root })).toEqual([]);
+        expect(
+            skillsOf({ cwd: join(root, 'nope'), globalRoot: join(root, 'nope2'), stopAt: root, bundledRoots: [] }),
+        ).toEqual([]);
     });
 
     it('没有 SKILL.md 的子目录被跳过', () => {
         const globalRoot = join(root, 'global');
         mkdirSync(join(globalRoot, 'skills', 'empty-dir'), { recursive: true });
-        expect(skillsOf({ cwd: root, globalRoot, stopAt: root })).toEqual([]);
+        expect(skillsOf({ cwd: root, globalRoot, stopAt: root, bundledRoots: [] })).toEqual([]);
     });
 });
 

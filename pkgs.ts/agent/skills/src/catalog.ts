@@ -1,4 +1,4 @@
-// catalog.ts —— skills 的**取值层**：三源发现 + 优先级 + 缓存（每步只读内存）。
+// catalog.ts —— skills 的**取值层**：chain + custom 发现 + 优先级 + 缓存（每步只读内存）。
 //
 // ── 为什么要有这一层（2026-12-12 用户裁）──
 //   「注意 vars 是每步上下文动态变更机制，skills 的获取不要每次现查文件，
@@ -17,27 +17,28 @@
 //   watch 本身不在这里挂：它依赖宿主（Electron / 服务端）的生命周期，由宿主挂了之后调
 //   `invalidate()`。本包保持「纯 IO + 内存缓存」，不带平台依赖。
 //
-// ── 三源与优先级（照 dsh 的 rank 表，2026-12-12）──
+// ── chain + custom 与优先级（2026-12-30 用户裁「custom+chain」重构）──
 //   rank 小者胜（同名时）：
-//     100 项目   `<项目根>/.agents/skills`（向上到 git 根停；worktree 里额外并上主仓根）
-//     200 diy 内置 `skills/`（随 npm 包发布，只读；dsh 叫 bundled）
-//     250 custom 调用方给的目录（diy.yaml 里的扩展位）
-//     300 全局   `~/.agents/skills`（业界共享规范目录）
+//     100 chain  `cwd` → … → `home` 逐级 `<dir>/.agents/skills`（近处覆盖远处；**不设 git 边界**）
+//     200 global `~/.agents/skills`（= home 那一级的 `.agents/skills`，同一目录只扫一次按 global）
+//     300 custom 调用方给的目录（diy.yaml 的 `skills.customDirs` / app / SDK 自己的技能目录）
+//     400 bundled `skills/`（随 npm 包发布，只读；SDK 内置技能，最低优先级）
 //
-//   为什么项目层要「到 git 根停」而不是一路走到 homedir：一路走到 home 会把
-//   `~/git/.agents/skills` 这种「上一层仓库的配置」也吸进来；dsh 的判据是
-//   「最近的含 .git 的祖先」。worktree 里的 `.git` 是**文件**，它指向主仓的
-//   `.git/worktrees/<名>` —— 从那里能反推主仓根，于是 worktree 干活时也能看见主仓的项目技能
-//   （现状缺口：从 `~/git/diy/diy.worktrees/x` 向上扫，`~/git/diy/diy/.agents/skills` 不在链上）。
+//   为什么 chain 不限 git 边界：用户裁定「home 是 chain 的头，cwd 是尾」——
+//   `cwd` 在 home 之内时逐级从 cwd 向上到 home；`cwd` 不在 home 之内（如 /tmp、挂载盘）
+//   只取 cwd 自身一层，不向上爬到无关目录。
+//   **worktree 不并主仓**（用户原话：要并主仓就自己把 worktree 放进主仓目录，我们不做这个多余的事）。
+//   custom 本质就是「定制 bundled」：app / Agent SDK 自己的内置技能目录都走 customDirs。
+//   扫描顺序按优先级从低到高（bundled → custom → global → chain 远→近），后写覆盖先写。
 
-import { existsSync, readdirSync, readFileSync, statSync, type Dirent } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFrontmatter } from './frontmatter.js';
 
 /** 技能来自哪一层（进摘要，供界面 / 诊断说「这条是哪来的」） */
-export type SkillSource = 'project' | 'bundled' | 'custom' | 'global';
+export type SkillSource = 'project' | 'global' | 'custom' | 'bundled';
 
 /** 一条技能的调用许可（照 dsh 的 `SkillInvocationPolicy`；四组合都保留） */
 export interface SkillInvocation {
@@ -88,12 +89,15 @@ export interface SkillCatalogOptions {
     readonly globalRoot?: string;
     /**
      * diy 内置（随 npm 包发布）的目录，**已经是 skills 目录本身**（不是它的父目录）。
-     * 缺省 = 本包的 `<pkg>/skills`（`bundledSkillsDir()`）。
+     * 缺省 = 本包的 `<pkg>/skills`（`bundledSkillsDir()`）。rank 400（最低）。
      */
     readonly bundledRoots?: readonly string[];
-    /** 调用方额外给的目录（diy.yaml 的扩展位） */
+    /**
+     * 调用方额外给的目录（custom 层，rank 300：diy.yaml 的 `skills.customDirs` /
+     * app 自己的技能目录 / Agent SDK 传入的自定义目录）。
+     */
     readonly customDirs?: readonly string[];
-    /** 向上收集的上界（含）；缺省 `homedir()`。找到 git 根时以 git 根为界（更近者生效） */
+    /** chain 向上收集的上界（含）；缺省 `homedir()`。cwd 在它之内时逐级到它，否则只取 cwd 一层 */
     readonly stopAt?: string;
     /**
      * 定时重扫间隔（毫秒）。缺省 30000；`<= 0` = 不自动重扫（只靠 `invalidate()`）。
@@ -133,30 +137,6 @@ export interface SkillCatalog {
 
 // ── 根解析 ────────────────────────────────────────────────────────────────
 
-/** `.git` 可以是目录（普通仓库）或文件（worktree）；后者能反推主仓根 */
-function gitRootsOf(dir: string): { root: string; mainRoot?: string } | undefined {
-    for (let current = resolve(dir); ; current = dirname(current)) {
-        const dotGit = join(current, '.git');
-        if (existsSync(dotGit)) {
-            try {
-                if (statSync(dotGit).isDirectory()) return { root: current };
-                const text = readFileSync(dotGit, 'utf-8');
-                const m = /^gitdir:\s*(.+)$/m.exec(text);
-                if (m === null) return { root: current };
-                const gitdir = resolve(current, m[1]!.trim());
-                // `<主仓>/.git/worktrees/<名>` → 往上三级 = 主仓根
-                if (gitdir.includes(`${sep}worktrees${sep}`)) {
-                    return { root: current, mainRoot: resolve(gitdir, '..', '..', '..') };
-                }
-                return { root: current };
-            } catch {
-                return { root: current };
-            }
-        }
-        if (current === dirname(current)) return undefined;
-    }
-}
-
 /**
  * diy 内置技能目录 —— 跟着 npm 包一起发布的那一份（dsh 叫 `bundled`）。
  *
@@ -175,40 +155,35 @@ export function bundledSkillsDir(): string {
 /**
  * 解析参与扫描的根，**按优先级从低到高排**（后面的覆盖前面的）。
  *
- * 这个顺序就是 `skillsOf` 的合并语义：全局在最前（最容易被覆盖），项目在最末（最硬）。
+ * 顺序 = bundled(400) → custom(300) → global(200) → chain 远→近(100)。
+ * 同一目录只扫一次（先出现的那条生效）：缺省 `globalRoot = ~/.agents` 时，home 那一级的
+ * `.agents/skills` 与全局根是同一个目录 → 记作 global（rank 200），不重复扫描。
  */
 export function skillRoots(opts: SkillCatalogOptions): SkillRoot[] {
     const cwd = resolve(opts.cwd);
     const stop = resolve(opts.stopAt ?? homedir());
     const globalRoot = resolve(opts.globalRoot ?? join(homedir(), '.agents'));
 
-    const roots: SkillRoot[] = [{ dir: join(globalRoot, 'skills'), source: 'global', rank: 300 }];
-    for (const dir of opts.customDirs ?? []) roots.push({ dir: resolve(dir), source: 'custom', rank: 250 });
+    const roots: SkillRoot[] = [];
+    // 从低优先级到高优先级：后写覆盖先写（rank 小者胜）
     for (const dir of opts.bundledRoots ?? [bundledSkillsDir()]) {
-        // rank 小者胜：project(100) < custom(250) < global(300) < bundled(400)。
-        // 内置排**最后**（2026-12-14，按业界口径）：用户装同名技能就是想覆盖内置，
-        // 而包升级不该悄悄赢过用户那份（Claude Code / opencode / dsh 同序）。
         roots.push({ dir: resolve(dir), source: 'bundled', rank: 400 });
     }
+    for (const dir of opts.customDirs ?? []) roots.push({ dir: resolve(dir), source: 'custom', rank: 300 });
+    roots.push({ dir: join(globalRoot, 'skills'), source: 'global', rank: 200 });
 
-    const git = gitRootsOf(cwd);
-    const top = git?.root ?? (cwd === stop || cwd.startsWith(stop + sep) ? stop : cwd);
-
-    // worktree：先垫主仓根（比本 worktree 的链**优先**低）
-    if (git?.mainRoot !== undefined && git.mainRoot !== git.root) {
-        roots.push({ dir: join(git.mainRoot, '.agents', 'skills'), source: 'project', rank: 100 });
-    }
-
-    // 项目链：从远到近（近者胜）
+    // chain：cwd 在 stop(home) 之内时从 cwd 逐级到 stop；不在时只取 cwd 一层（不向上爬到无关目录）
+    const inStop = cwd === stop || cwd.startsWith(stop + sep);
+    const top = inStop ? stop : cwd;
     const chain: string[] = [];
     for (let dir = cwd; ; dir = dirname(dir)) {
         chain.push(dir);
         if (dir === top || dir === dirname(dir)) break;
     }
-    chain.reverse();
+    chain.reverse(); // 从远到近（近者胜）
     for (const dir of chain) roots.push({ dir: join(dir, '.agents', 'skills'), source: 'project', rank: 100 });
 
-    // 去重（同一目录只扫一次，取先出现的那条 = 优先级更低 / 更外）
+    // 去重：同一目录只扫一次，取先出现的那条（优先级更低 / 更外）
     const seen = new Set<string>();
     return roots.filter((root) => {
         const key = resolve(root.dir);
@@ -241,10 +216,18 @@ function invert(value: string | undefined): string {
     return truthy(value) ? 'false' : 'true';
 }
 
+/** 递归扫描子目录的最大深度（相对技能根本身，2026-12-30 用户要「多层级递归找 skills」） */
+const MAX_SCAN_DEPTH = 6;
+
 /**
  * 扫一个根。两种形态都收（照 dsh / pi）：
  *   · bundle：`<名>/SKILL.md`（可移植形态，优先；名字缺省 = 目录名）
  *   · flat：`<名>.md`（单文件技能；**必须自带 `name` 才算**，见下）
+ *
+ * **多层级递归**（2026-12-30 用户要求）：根下可以嵌套任意层子目录（如
+ * `<根>/diy/diy-use-help/SKILL.md`），目录里有 `SKILL.md` 就当一个技能（不再往下钻），
+ * 否则继续递归子目录。跳过 `.` 开头的目录 / 文件与 `node_modules`，最多 `MAX_SCAN_DEPTH` 层，
+ * 用真实路径去重防软链环。
  *
  * 为什么 flat 要「自带 name」：`.agents/skills/DESCRIPTION.md` 这种目录说明在真实世界里
  * 就是裸 md（本机就有），它只有 description —— 按 flat 收进来会凭空多出一个叫
@@ -312,28 +295,52 @@ function scanRoot(root: SkillRoot, diagnostics: SkillDiagnostic[]): SkillItem[] 
         });
     };
 
-    for (const entry of entries) {
-        const full = join(root.dir, entry.name);
+    /** 见过的目录真实路径（防软链环）；真实路径拿不到时退回逻辑路径 */
+    const visited = new Set<string>();
+
+    const scanDir = (dir: string, entries: Dirent[], depth: number): void => {
+        let real: string;
         try {
-            let isDirectory = entry.isDirectory();
-            let isFile = entry.isFile();
-            if (entry.isSymbolicLink()) {
-                isDirectory = statSync(full).isDirectory();
-                isFile = statSync(full).isFile();
-            }
-            if (isDirectory) {
-                if (entry.name.startsWith('.')) continue;
-                const file = join(full, 'SKILL.md');
-                if (existsSync(file)) read(file, entry.name, false);
+            real = realpathSync(dir);
+        } catch {
+            real = resolve(dir);
+        }
+        if (visited.has(real)) return;
+        visited.add(real);
+
+        for (const entry of entries) {
+            const full = join(dir, entry.name);
+            try {
+                let isDirectory = entry.isDirectory();
+                let isFile = entry.isFile();
+                if (entry.isSymbolicLink()) {
+                    isDirectory = statSync(full).isDirectory();
+                    isFile = statSync(full).isFile();
+                }
+                if (isDirectory) {
+                    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+                    const file = join(full, 'SKILL.md');
+                    if (existsSync(file)) {
+                        // 目录里有 SKILL.md = 一个技能；不再往它里面钻
+                        read(file, entry.name, false);
+                        continue;
+                    }
+                    if (depth + 1 < MAX_SCAN_DEPTH) {
+                        scanDir(full, readdirSync(full, { withFileTypes: true }), depth + 1);
+                    }
+                    continue;
+                }
+                if (!isFile) continue;
+                if (!entry.name.endsWith('.md') || entry.name === 'SKILL.md') continue;
+                if (depth > 0 && entry.name.startsWith('.')) continue;
+                read(full, entry.name.slice(0, -'.md'.length), true);
+            } catch {
                 continue;
             }
-            if (!isFile) continue;
-            if (!entry.name.endsWith('.md') || entry.name === 'SKILL.md') continue;
-            read(full, entry.name.slice(0, -'.md'.length), true);
-        } catch {
-            continue;
         }
-    }
+    };
+
+    scanDir(root.dir, entries, 0);
     return out;
 }
 
@@ -355,7 +362,7 @@ function scanAll(opts: SkillCatalogOptions): ScanResult {
                     path: winner.path,
                     name: item.name,
                     source: item.source,
-                    message: `同名技能被 ${root.source} 层（rank ${root.rank}）的 ${item.path} 覆盖（rank 小者胜：项目 > 用户 > 内置）`,
+                    message: `同名技能被 ${root.source} 层（rank ${root.rank}）的 ${item.path} 覆盖（rank 小者胜：chain 近处 > 全局 > custom > 内置）`,
                 });
             }
             byName.set(item.name, item);

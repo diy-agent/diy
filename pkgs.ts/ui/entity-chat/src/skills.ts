@@ -1,7 +1,7 @@
 // skills.ts —— 技能清单（输入框 `+` 菜单与 `/skill:<名>` 补全共用的一份）。
 //
 // 为什么走 RPC、而不是前端自己扫：技能是**跟 cwd 走**的 —— 项目 `.agents/skills`、
-// diy 内置（随 npm 包发布）、全局 `~/.agents/skills` 三源，项目那层还随任务目录变；
+// 全局 `~/.agents/skills`、diy 内置（随 npm 包发布）等来源，项目层 chain 还随任务目录变；
 // 而浏览器拿不到文件系统，也拿不到「这个房间的 cwd 是哪」。
 //
 // 为什么只在挂载 / 事件时拉：补全是**每敲一个字符**都要过滤 —— 过滤在本地做，
@@ -18,7 +18,7 @@ export { skillCommand } from '@diy-agent/agent-ui-shadcn';
 export interface SkillRow {
     readonly name: string;
     readonly desc: string;
-    /** 来自哪一层：`project` / `bundled` / `custom` / `global` */
+    /** 来自哪一层：`project`（chain 逐级）/ `global` / `custom` / `bundled` */
     readonly source: string;
     /** SKILL.md 绝对路径（界面上只用来做 tooltip，不展示全文） */
     readonly path: string;

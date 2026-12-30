@@ -151,4 +151,4 @@ flowchart LR
 ```
 
 **何时主动用**：要给用户看结构化/可交互结果（行情卡、对比表、选项、表单、确认按钮）就写 A2UI 围栏，
-别只丢文字列表或外部 HTML 链接；项目技能 `a2ui`（`.agents/skills/a2ui/SKILL.md`）有同样说明。
+别只丢文字列表或外部 HTML 链接；内置技能 `diy-agent-a2ui`（`pkgs.ts/agent/skills/skills/diy-agent-a2ui/SKILL.md`）有同样说明。

@@ -42,18 +42,14 @@ import {
     type AgentContextSession,
     type AgentSkillProvider,
 } from '@diy-agent/agent-runtime';
-import {
-    DEFAULT_BASH_TIMEOUT_MS,
-    DEFAULT_RUN_CODE_TIMEOUT_MS,
-    buildChatTools,
-} from '@diy-agent/chat-tools';
+import { DEFAULT_BASH_TIMEOUT_MS, DEFAULT_RUN_CODE_TIMEOUT_MS, buildChatTools } from '@diy-agent/chat-tools';
 import { defaultCodeRuntime } from '@diy-agent/code-runtime';
 import { defaultModelKeyOf } from '@diy-agent/model-runtime';
 import { createChatContext, skillCatalogOf } from '@diy-agent/entity-runtime/system-context';
 import { skillLookupOf } from '@diy-agent/entity-runtime/skill-lookup';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
-import { bridgeAgentRequest } from '@diy-agent/diy-runtime';
+import { bridgeAgentRequest, customSkillDirsOf } from '@diy-agent/diy-runtime';
 import { createPageA11yBridge, PAGE_COMMAND_TIMEOUT_MS } from '@diy-agent/diy-runtime';
 import { createPageTools } from '@diy-agent/diy-runtime';
 
@@ -538,7 +534,8 @@ export async function createMigrateModeApp(opts: {
     const migrateCwd = nonEmpty(opts.config.workDir) ?? nonEmpty(opts.config.home) ?? dirname(opts.config.dbPath);
     const migrateAppHome = nonEmpty(opts.config.home) ?? migrateCwd;
     const skillsRoot = join(homedir(), '.agents');
-    const skillCatalog = skillCatalogOf(migrateCwd, skillsRoot);
+    const customDirs = customSkillDirsOf(migrateCwd);
+    const skillCatalog = skillCatalogOf(migrateCwd, skillsRoot, customDirs);
     const skillLookup = skillLookupOf(skillCatalog);
     const skillProvider: AgentSkillProvider = {
         list: () =>
@@ -573,8 +570,7 @@ export async function createMigrateModeApp(opts: {
                 migrate: {
                     state: async () => ({
                         version: snapshot['version'] ?? null,
-                        missing:
-                            (snapshot['missing'] as Array<{ id: string; title: string }> | undefined) ?? [],
+                        missing: (snapshot['missing'] as Array<{ id: string; title: string }> | undefined) ?? [],
                         running,
                         finished,
                     }),
@@ -610,6 +606,7 @@ export async function createMigrateModeApp(opts: {
                 cwd: migrateCwd,
                 home: migrateAppHome,
                 skillsRoot,
+                ...(customDirs.length === 0 ? {} : { customDirs }),
                 ...(opts.config.repoRoot === undefined || opts.config.repoRoot === null
                     ? {}
                     : { dirs: { project: opts.config.repoRoot } }),

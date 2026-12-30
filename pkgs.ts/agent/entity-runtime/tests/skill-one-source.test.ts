@@ -35,8 +35,9 @@ describe('技能清单一份真源（#25）', () => {
         expect(listed).toEqual(['alpha', 'beta']);
 
         // 工具侧读同一个 skillsRoot（缺省是 ~/.agents —— 正是之前分叉的地方）
+        // 另带随包发布的 diy-agent-a2ui（bundled 层，rank 400）
         const lookup = skillLookupOf(skillCatalogOf(cwd, skillsRoot));
-        expect(lookup.names()).toEqual(['alpha', 'beta']);
+        expect(lookup.names()).toEqual(['alpha', 'beta', 'diy-agent-a2ui']);
         expect(lookup.find('alpha')?.location).toBe(join(skillsRoot, 'skills', 'alpha', 'SKILL.md'));
     });
 
@@ -58,5 +59,25 @@ describe('技能清单一份真源（#25）', () => {
     it('缺省根与自定义根互不串味：不传 skillsRoot 时看不到上面那两个技能', async () => {
         const lookup = skillLookupOf(skillCatalogOf(cwd, join(home, 'empty-agents')));
         expect(lookup.names()).not.toContain('alpha');
+    });
+
+    it('customDirs 透传到 context 列表与 skill 工具同源（rank 300，低于全局链）', async () => {
+        const customDir = join(home, 'custom-skills');
+        const dir = join(customDir, 'custom-only');
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'SKILL.md'), '---\nname: custom-only\ndescription: 自定义目录里的技能\n---\n\n正文\n');
+        skillCatalogOf(cwd, skillsRoot, [customDir]).refresh();
+
+        const spec = { id: 'proj:p-1', type: 'project', data: {} as Record<string, unknown> };
+        const text = createChatContext({ spec, cwd, skillsRoot, customDirs: [customDir] }).open().system;
+        expect(hasSkill(text, 'custom-only')).toBe(true);
+
+        const lookup = skillLookupOf(skillCatalogOf(cwd, skillsRoot, [customDir]));
+        expect(lookup.names()).toContain('custom-only');
+        expect(lookup.find('custom-only')?.location).toBe(join(customDir, 'custom-only', 'SKILL.md'));
+
+        // 不传 customDirs 的同一 cwd 看不到它（缓存 key 含 customDirs，不串味）
+        const plain = skillLookupOf(skillCatalogOf(cwd, skillsRoot));
+        expect(plain.names()).not.toContain('custom-only');
     });
 });

@@ -4,7 +4,7 @@
 //   ① 把 `skill:<名>` 挂进 context 的 mounts 层（正文随 vars 增量投递、可卸载、跨轮持久）
 //   ② 用户消息保留原文 + 结构化 skills 字段（item.data.skills → UI 折叠附属组件）
 //
-// 命名空间条目现算（catalog 三源 + 缓存），挂载 id = `skill:${name}`；值 = 纯结构化的
+// 命名空间条目现算（catalog 各层 + 缓存），挂载 id = `skill:${name}`；值 = 纯结构化的
 // `{ path, dir, content }`（不再把 `<skill name=… location=…>` XML 块嵌进 YAML）。
 
 import { readFileSync } from 'node:fs';
@@ -35,6 +35,8 @@ export interface SkillNamespaceOptions {
     readonly cwd: string;
     /** 全局 skills 根（缺省 `~/.agents`；与 context skills 节 / skill 工具同一个） */
     readonly skillsRoot: string;
+    /** custom 技能目录（rank 300；与 context skills 节 / skill 工具同一个） */
+    readonly customDirs?: readonly string[];
 }
 
 /** 把 `skill` 命名空间注册到挂载层；返回注销函数（同名重注册 / 测试用） */
@@ -42,12 +44,15 @@ export function registerSkillNamespace(layer: MountLayer, opts: SkillNamespaceOp
     return layer.register(SKILL_NAMESPACE, {
         desc: '技能正文（`/skill:<名>` 或 bot 挂载）：挂载后以 `mounts` 单元进上下文；可挂项 = skills 索引里的技能名',
         entries: () => {
-            const fresh = skillCatalogOf(opts.cwd, opts.skillsRoot).list();
+            const fresh = skillCatalogOf(opts.cwd, opts.skillsRoot, opts.customDirs).list();
             return fresh.map((item) => ({
                 key: item.name,
                 desc: item.desc,
                 read: () => {
-                    const current = skillCatalogOf(opts.cwd, opts.skillsRoot).list().find((row) => row.name === item.name) ?? item;
+                    const current =
+                        skillCatalogOf(opts.cwd, opts.skillsRoot, opts.customDirs)
+                            .list()
+                            .find((row) => row.name === item.name) ?? item;
                     try {
                         return skillValueOf(current);
                     } catch (cause) {
