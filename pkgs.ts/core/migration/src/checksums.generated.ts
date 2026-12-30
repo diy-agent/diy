@@ -96,6 +96,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'journal-kind': 'b7d7eb5670900756', /* 087-journal-kind.ts */
     'journal-table': 'fe91ad12f5847a71', /* 094-journal-table.ts */
     'lease-work-level': '80ef5ba1c78ec2b7', /* 152-lease-work-level.ts */
+    'legacy-cleanup': 'efa4ace184e7e1cd', /* 159-legacy-cleanup.ts */
     'legacy-journal': '75d19a91e0d9d747', /* 015-legacy-journal.ts */
     'legacy-rooms': 'ee709fb164247179', /* 013-legacy-rooms.ts */
     'legacy-work-migrate': '07ae9cbc37e603f7', /* 153-legacy-work-migrate.ts */

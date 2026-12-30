@@ -298,53 +298,6 @@ describe('侧栏按注册表渲染', () => {
 	});
 });
 
-// ── 置顶区（pin）────────────────────────────────────────────
-describe('侧栏顶部「置顶」区', () => {
-	/** 一个被 pin 的房（批 11 / u43：置顶只对房生效 —— Work 的 pin 语义退场） */
-	const pinnedProject: Chat = ({
-		id: 'proj:pin',
-		type: 'project',
-		modelKey: 'm',
-		name: 'pinned',
-		dir: '~/git/pinned',
-		pinnedAt: 2e3,
-		botIds: [],
-	});
-
-	it('被 pin 的房在顶部单独一块，项目树里不再有第二份', async () => {
-		await boot({ rooms: [...chats, pinnedProject] });
-		const html = render();
-		// 位置：置顶块在项目树那一行**之前**（它是侧栏最上面那块）
-		const pinnedAt = html.indexOf('data-sidebar-pinned');
-		expect(pinnedAt).toBeGreaterThanOrEqual(0);
-		expect(pinnedAt).toBeLessThan(html.indexOf('href="/project/diy"'));
-		expect(html).toContain('pinned');
-		// 去重：整个侧栏里这个链接只出现一次（不在项目树下再重复一份）
-		expect(html.split('href="/project/pin"').length - 1).toBe(1);
-	});
-
-	it('没有 pin 的房时整块不渲染（不留一个空分组头）', () => {
-		expect(render()).not.toContain('data-sidebar-pinned');
-	});
-
-	it('置顶按钮在项目行上，不在 ⋮ 菜单里（用户 2026-11-28：“放到外面，用的很频繁”）', async () => {
-		await boot({ rooms: [...chats, pinnedProject] });
-		const html = render();
-		// 未置顶的行没有「取消置顶」→ 新一行带「置顶」
-		expect(rowOf(html, '/project/pin')).toContain('aria-label="取消置顶"');
-		expect(rowOf(html, '/project/diy')).toContain('aria-label="置顶"');
-		// 同一个动作不“在菜单里再放一份”：侧栏 HTML 里每行只有一颗置顶按钮
-		expect(html.split('aria-label="取消置顶"').length - 1).toBe(1);
-	});
-
-	it('侧栏收起成 rail 时置顶的房仍以图标可见（pin 的用处就是快切）', async () => {
-		await boot({ rooms: [...chats, pinnedProject] });
-		const html = renderToStaticMarkup(<Sidebar {...HOST} open={false} />);
-		expect(html).toContain('data-sidebar-pinned');
-		expect(html).toContain('href="/project/pin"');
-	});
-});
-
 // u84：导航栏收起成 rail 后，图标中间改显会话标题首字（区分多个房间）
 describe('rail 收起态图标：会话首字（u84）', () => {
 	/** SSR 出来的 HTML 里按 href 切出一段（链接起点之后的上下文） */

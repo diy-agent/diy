@@ -28,10 +28,10 @@ function addTask(
     ).n;
     store.db
         .prepare(
-            'INSERT INTO work_works (id, number, title, project_id, dir, status, closed_at, pinned_at, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?)',
+            'INSERT INTO work_works (id, number, title, project_id, dir, status, closed_at, created_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?)',
         )
-        .run(id, number, id, TEST_PROJECT_ID, null, opts.status ?? 'open', opts.closedAt ?? null, null, opts.at, opts.at);
+        .run(id, number, id, TEST_PROJECT_ID, null, opts.status ?? 'open', opts.closedAt ?? null, opts.at, opts.at);
 }
 
 function insertMsg(

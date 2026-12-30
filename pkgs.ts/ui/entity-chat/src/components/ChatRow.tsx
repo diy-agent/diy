@@ -11,8 +11,6 @@ import {
     ListPlus,
     Pencil,
     PenLine,
-    Pin,
-    PinOff,
     RotateCcw,
     Trash2,
 } from 'lucide-react';
@@ -23,7 +21,6 @@ import { useHasDraft } from '../drafts';
 import {
     formatActivityAgo,
     formatAtAbsolute,
-    isPinned,
     chatTitle,
     taskNumberOf,
     taskStatusOf,
@@ -174,8 +171,6 @@ export function ChatRowView({
      * 画了「关闭」按钮，点了会把 `data.status` 写成 closed，而它根本不是任务状态。
      */
     const openWork = isWork && taskStatusOf(chat) === 'open';
-    /** 批 11 / u43：置顶只对房（dir bot 房 = 项目行）生效 —— Work 的 pin 语义退场 */
-    const pinned = isProject && isPinned(chat);
     /** 任务编号（非 task / 没编号 = undefined）。提出来是为了 narrow 后直接用 */
     const number = taskNumberOf(chat);
     // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装。
@@ -392,24 +387,6 @@ export function ChatRowView({
                             className="hidden shrink-0 text-muted-foreground group-hover:inline-flex focus-visible:inline-flex"
                         >
                             <ListPlus className="size-3.5" />
-                        </Button>
-                    )}
-
-                    {/* 批 11 / u43：置顶只对房（项目行 = dir bot 房）生效 */}
-                    {isProject && (
-                        <Button
-                            variant="ghost"
-                            size="icon-2xs"
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                void actions.setPinned(chat.id, !pinned);
-                            }}
-                            title={pinned ? '取消置顶（回到项目树里）' : '置顶到侧栏顶部'}
-                            aria-label={pinned ? '取消置顶' : '置顶'}
-                            aria-pressed={pinned}
-                            className="hidden shrink-0 text-muted-foreground group-hover:inline-flex focus-visible:inline-flex"
-                        >
-                            {pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
                         </Button>
                     )}
 

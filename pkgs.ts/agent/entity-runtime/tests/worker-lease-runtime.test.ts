@@ -20,7 +20,6 @@ function workerFixture() {
         dir: null,
         status: 'open',
         closedAt: null,
-        pinnedAt: null,
     });
     seedBot(store, { id: 'owner-bot', type: 'project', domainId: TEST_PROJECT_ID });
     store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();

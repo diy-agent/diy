@@ -11,7 +11,7 @@
 //   · 取号走 `work_counters`（scope = `lease:<workId>`，单调不回收；按 Work 递增）。
 //
 // 过期是**读时懒判**（§3.2）：任何读 / 写路径先把 `status='active' && expires_at < now` 的行
-// 置 `expired` 并清 `work_items.assignee_bot_id`（历史列）；不要求常驻定时器。
+// 置 `expired`；不要求常驻定时器。
 
 import type { DbWriter } from '@diy-agent/sqlite';
 
@@ -51,7 +51,6 @@ export interface WorkerLeaseWriteResult {
     workId: string;
     /** 写在哪条 WorkItem 上（u78：租约覆盖整个 Work，写的是其中某条 WorkItem） */
     workitemId: string;
-    assigneeBotId: string | null;
     deliverable: string;
     receipt: string;
     updatedAt: number;
@@ -464,7 +463,6 @@ export function createWorkerLeaseStore(db: DbWriter, options: WorkerLeaseStoreOp
             return {
                 workId: input.workId,
                 workitemId: input.workitemId,
-                assigneeBotId: row['assignee_bot_id'] == null ? null : String(row['assignee_bot_id']),
                 deliverable,
                 receipt,
                 updatedAt: now,

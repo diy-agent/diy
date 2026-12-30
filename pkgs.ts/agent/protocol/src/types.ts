@@ -86,9 +86,8 @@ export interface ChatView extends ChatLike {
     /** 任务正文 / 说明 */
     body?: string;
     desc?: string;
-    /** 完成 / 置顶时刻（毫秒） */
+    /** 完成时刻（毫秒） */
     closedAt?: number;
-    pinnedAt?: number;
     /** 任务的工作目录（与 `dir` 的项目目录不是一回事） */
     taskDir?: string;
     /** 项目目录的 GitHub 仓库（`owner/repo`，服务端从 `.git/config` 补，见 `apps/diy/server/git-repo.ts`） */

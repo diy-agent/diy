@@ -122,8 +122,6 @@ export interface WorkItemRecord {
     seq: number;
     createdAt: number;
     updatedAt: number;
-    /** 当前被指派的 worker bot（= active 租约的 worker_bot_id）；null = 未指派（批 11 / u42） */
-    assigneeBotId: string | null;
     /** worker 的交付正文（写校验走 fencing token） */
     deliverable: string;
     /** worker 的回执（做了什么 + 证据） */
@@ -140,7 +138,6 @@ export type WorkItemInput = Omit<
     | 'updatedAt'
     | 'source'
     | 'workitem'
-    | 'assigneeBotId'
     | 'deliverable'
     | 'receipt'
 > & {
@@ -196,10 +193,6 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         seq: Number(row['seq']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
-        assigneeBotId:
-            row['assignee_bot_id'] === null || row['assignee_bot_id'] === undefined
-                ? null
-                : String(row['assignee_bot_id']),
         deliverable: row['deliverable'] == null ? '' : String(row['deliverable']),
         receipt: row['receipt'] == null ? '' : String(row['receipt']),
     });
@@ -308,7 +301,6 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
             seq: previous === undefined ? Number(nextSeq) : previous.seq,
             createdAt: previous?.createdAt ?? input.createdAt ?? now,
             updatedAt: input.updatedAt ?? now,
-            assigneeBotId: previous?.assigneeBotId ?? null,
             deliverable: previous?.deliverable ?? '',
             receipt: previous?.receipt ?? '',
         };
@@ -443,14 +435,6 @@ export interface WorkRecord {
     dir: string | null;
     status: string;
     closedAt: number | null;
-    /**
-     * 置顶时刻：有值 = 被 pin 到侧栏顶部「置顶」区，值就是 pin 的那一刻（侧栏按它倒序）。
-     *
-     * 与 `closedAt` 同一形状（时刻当状态，NULL = 没置顶），不是布尔 —— 侧栏要拿它排序。
-     * 关闭任务时由 UI 一并清掉（`setChatStatus` 写 `pinnedAt: null`）：置顶区只列未关闭的，
-     * 留一个看不见的 pin 会让「重开后突然又回到顶上」。
-     */
-    pinnedAt: number | null;
     createdAt: number;
     /** 最后一次**内容变化**的时刻（启动时的重复保存不算） */
     updatedAt: number;
@@ -551,8 +535,6 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
         dir: row[dirColumn] === null ? null : String(row[dirColumn]),
         status: String(row['status']),
         closedAt: row['closed_at'] === null ? null : Number(row['closed_at']),
-        // `pinned_at` 可空（NULL = 没置顶），不是老库兜底：023 之后这一列一直在
-        pinnedAt: typeof row['pinned_at'] === 'number' ? (row['pinned_at'] as number) : null,
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
         flowId: row['flow_id'] === null || row['flow_id'] === undefined ? null : String(row['flow_id']),
@@ -585,9 +567,6 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
         a.dir === b.dir &&
         a.status === b.status &&
         a.closedAt === b.closedAt &&
-        // 置顶也算内容：不改这里的话，pin 落库后 `updatedAt` 不动（看着像没生效），
-        // 而且启动重存时的「没变就不写」会把刚 pin 的那次静默跳过。
-        a.pinnedAt === b.pinnedAt &&
         (a.flowId ?? null) === (b.flowId ?? null) &&
         (a.flowCurrent ?? null) === (b.flowCurrent ?? null) &&
         (a.approvalMode ?? null) === (b.approvalMode ?? null) &&
@@ -622,9 +601,6 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
             status,
             number,
             createdAt,
-            // 归一成 `number | null`：调用方不给就是「没置顶」（undefined），
-            // 不归一的话 `sameWorkContent` 会把 undefined ≠ null 当成内容变化、白盖一次 updatedAt
-            pinnedAt: work.pinnedAt ?? null,
             updatedAt: work.updatedAt ?? Date.now(),
             flowId: work.flowId ?? null,
             flowCurrent: work.flowCurrent ?? null,
@@ -649,7 +625,6 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
                 dirColumn,
                 'status',
                 'closed_at',
-                'pinned_at',
                 'created_at',
                 'updated_at',
             ];
@@ -661,7 +636,6 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
                 work.dir ?? null,
                 work.status,
                 work.closedAt ?? null,
-                work.pinnedAt ?? null,
                 createdAt,
                 updatedAt,
             ];

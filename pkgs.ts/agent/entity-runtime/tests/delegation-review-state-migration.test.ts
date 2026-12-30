@@ -152,7 +152,6 @@ describe('迁移 154 delegation-review-state', () => {
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
             ownerBotId: null,
         });
         store.db
@@ -391,7 +390,6 @@ describe('fencing 与迟到评审边界（执行写入受 fencing 保护；评�
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
             ownerBotId: 'bot-parent',
         });
         const item = store.saveWorkItem({ workId: 'task-fence', workitem: '交付', status: 'open' });

@@ -137,3 +137,44 @@ export function applyWorkNaming(store: Store): void {
     renameIndex('work_flow_events_task', 'work_flow_events_work');
     if (hasTable('work_counters')) db.prepare("UPDATE work_counters SET scope = 'work' WHERE scope = 'task'").run();
 }
+
+/** 测试专用：把 159（legacy-cleanup）删掉的四样摆回 157 形态（work_links / chat_focus_work / pinned_at / assignee_bot_id） */
+export function rewindLegacyCleanup(store: Store): void {
+    const db = store.db;
+    const hasTable = (name: string): boolean =>
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    const colsOf = (table: string): Set<string> =>
+        new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+    db.exec(
+        'CREATE TABLE IF NOT EXISTS work_links (' +
+            'from_id TEXT NOT NULL, to_id TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (from_id, to_id, kind))',
+    );
+    db.exec('CREATE INDEX IF NOT EXISTS work_links_to ON work_links(to_id, kind)');
+    db.exec(
+        'CREATE TABLE IF NOT EXISTS chat_focus_work (chat_id TEXT PRIMARY KEY, work_id TEXT NOT NULL, at INTEGER NOT NULL)',
+    );
+    db.exec('CREATE INDEX IF NOT EXISTS chat_focus_work_work ON chat_focus_work(work_id)');
+    if (hasTable('work_works') && !colsOf('work_works').has('pinned_at')) {
+        db.exec('ALTER TABLE work_works ADD COLUMN pinned_at INTEGER');
+    }
+    if (hasTable('work_items') && !colsOf('work_items').has('assignee_bot_id')) {
+        db.exec('ALTER TABLE work_items ADD COLUMN assignee_bot_id TEXT');
+    }
+}
+
+/** 测试专用：把 rewind 过的 157 形态按 159 删四样（等价 legacy-cleanup 的 up） */
+export function applyLegacyCleanup(store: Store): void {
+    const db = store.db;
+    const hasTable = (name: string): boolean =>
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    const colsOf = (table: string): Set<string> =>
+        new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+    if (hasTable('work_links')) db.exec('DROP TABLE work_links');
+    if (hasTable('chat_focus_work')) db.exec('DROP TABLE chat_focus_work');
+    if (hasTable('work_works') && colsOf('work_works').has('pinned_at')) {
+        db.exec('ALTER TABLE work_works DROP COLUMN pinned_at');
+    }
+    if (hasTable('work_items') && colsOf('work_items').has('assignee_bot_id')) {
+        db.exec('ALTER TABLE work_items DROP COLUMN assignee_bot_id');
+    }
+}

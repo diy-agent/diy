@@ -25,7 +25,6 @@ function setup() {
         dir: null,
         status: 'open',
         closedAt: null,
-        pinnedAt: null,
     });
     seedBot(store, { id: 'owner-bot', type: 'project', domainId: 't1' });
     store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
@@ -55,8 +54,10 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
             domain_id: lease.sessionId,
         });
 
-        // 整 Work 租约不写某条 WorkItem 的 assignee
-        expect(store.workItemOf('t1', workitem.id)?.assigneeBotId).toBeNull();
+        // 整 Work 租约不写某条 WorkItem 的 assignee（159 起那一列已删）
+        expect(
+            store.db.prepare("SELECT 1 AS x FROM pragma_table_info('work_items') WHERE name = 'assignee_bot_id'").get(),
+        ).toBeUndefined();
 
         // Session 1:1：一个 session_id；worker 不建 task 账本（没有 task 行 / 没有 workitem）
         expect(lease.sessionId).not.toBe('');
@@ -103,8 +104,7 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
-        });
+            });
         seedBot(store, { id: 'owner-bot-x', type: 'project', domainId: 't1-other' });
         store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot-x' WHERE id = 't1-other'").run();
         const otherLease = store.acquireWorkerLease({ workId: 't1-other' });
@@ -170,8 +170,7 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
-        });
+            });
         seedBot(store, { id: 'owner-bot', type: 'project', domainId: 't1' });
         store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
         const workitem = store.saveWorkItem({ workId: 't1', workitem: '交付', status: 'open' });
@@ -235,8 +234,7 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
-        });
+            });
         seedBot(store, { id: 'owner-bot', type: 'project', domainId: 't1' });
         store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
 
@@ -336,8 +334,7 @@ describe('worker 租约（acquire / heartbeat / 过期 / fencing / release / rev
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
-        });
+            });
         seedBot(store, { id: 'owner-bot-2', type: 'project', domainId: 't2' });
         store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot-2' WHERE id = 't2'").run();
         const b = store.acquireWorkerLease({ workId: 't2' });
@@ -367,8 +364,7 @@ describe('租约变更回调（u84：宿主据此往项目房广播 lease.change
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
-        });
+            });
         seedBot(store, { id: 'owner-bot', type: 'project', domainId: 't1' });
         store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
         const workitem = store.saveWorkItem({ workId: 't1', workitem: '子任务', status: 'open' });
@@ -421,7 +417,7 @@ describe('迁移 148-worker-leases + 152-lease-work-level', () => {
             );
         expect(hasTable('work_worker_leases')).toBe(true);
         expect(columns('work_worker_leases').has('workitem_id')).toBe(false);
-        expect(columns('work_items').has('assignee_bot_id')).toBe(true);
+        expect(columns('work_items').has('assignee_bot_id')).toBe(false); // 159 legacy-cleanup 删列
         expect(columns('work_items').has('deliverable')).toBe(true);
         expect(columns('work_items').has('receipt')).toBe(true);
 

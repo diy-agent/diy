@@ -58,7 +58,6 @@ describe('迁移 157 work-naming', () => {
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
         });
         store.saveWorkItem({ workId: 'w1', workitem: '要做一件事', status: 'open' });
         store.db

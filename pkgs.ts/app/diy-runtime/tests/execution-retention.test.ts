@@ -19,9 +19,9 @@ function seedOldTask(store: ReturnType<typeof openStore>, id: string, closedAt: 
     store.saveProject({ id: 'proj:p', name: 'p', dir: null, createdAt: 0 });
     store.db
         .prepare(
-            'INSERT INTO work_works (id, number, title, project_id, dir, status, closed_at, pinned_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            'INSERT INTO work_works (id, number, title, project_id, dir, status, closed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
         )
-        .run(id, 1, id, 'proj:p', null, 'closed', closedAt, null, closedAt, closedAt);
+        .run(id, 1, id, 'proj:p', null, 'closed', closedAt, closedAt, closedAt);
 }
 
 describe('#15 执行内容清理（server）', () => {

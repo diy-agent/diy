@@ -30,7 +30,7 @@ export {
     type WorkItemRecord,
     type WorkItemStatus,
 } from './db';
-export { LINK_KINDS, isCoreType, isEntityId, isEntityType, isPluginType, newEntityId, splitPluginType } from './id';
+export { isCoreType, isEntityId, isEntityType, isPluginType, newEntityId, splitPluginType } from './id';
 export {
     botLastTurnOf,
     createCachedTurnLookup,

@@ -26,7 +26,6 @@ describe('listChats / 聚焦 Work（store）', () => {
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
             ownerBotId: 'bot-dir-a',
         });
         // 读回 Work（Work 级覆盖三列 2026-12-28 已删）
@@ -64,7 +63,6 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
             ownerBotId: BOT_A.id,
         });
         store.saveWork({
@@ -74,7 +72,6 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
             ownerBotId: BOT_A.id,
         });
     }
@@ -127,7 +124,6 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
                 dir: null,
                 status: 'open',
                 closedAt: null,
-                pinnedAt: null,
                 ownerBotId: BOT_A.id,
             });
             const calls: Array<{ input: Record<string, unknown>; outcome: unknown }> = [];
@@ -200,7 +196,6 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
                 dir: null,
                 status: 'open',
                 closedAt: null,
-                pinnedAt: null,
                 ownerBotId: BOT_A.id,
             });
             store.db.prepare("UPDATE work_works SET owner_bot_id = ? WHERE id IN ('work-1','work-2')").run(BOT_A.id);

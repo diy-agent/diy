@@ -903,13 +903,6 @@ export class RpcChatClient implements ChatClient {
         read: (input: { chatId?: string; name: string }): Promise<SkillReadRow> => this.call('skills.read', input),
     };
 
-    readonly links = {
-        list: (id: string): Promise<{ out: unknown[]; in: unknown[] }> => this.call('links.list', { id }),
-        add: (id: string, to: string, kind: string): Promise<unknown> => this.call('links.add', { id, to, kind }),
-        remove: (id: string, to: string, kind: string): Promise<{ removed: boolean }> =>
-            this.call('links.remove', { id, to, kind }),
-    };
-
     // ── ChatClient ──────────────────────────────────────────────
 
     /**

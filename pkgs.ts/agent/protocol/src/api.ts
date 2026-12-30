@@ -785,24 +785,6 @@ export const workerLeasesApi = RpcSchema.group({
     },
 });
 
-export const linksApi = RpcSchema.group({
-    children: {
-        list: RpcSchema.unary({ input: { id: Id.describe('记录 id') }, output: Any }),
-        add: RpcSchema.unary({
-            input: {
-                id: Id.describe('源记录 id'),
-                to: Id.describe('目标记录 id'),
-                kind: z.string().optional().describe('引用类型（如 artifact / doc）'),
-            },
-            output: Any,
-        }),
-        remove: RpcSchema.unary({
-            input: { id: Id.describe('源记录 id'), to: Id.describe('目标记录 id'), kind: Id.describe('引用类型') },
-            output: Any,
-        }),
-    },
-});
-
 /**
  * 启动恢复：**上次进程退出时还有活在跑的东西**，让人决定要不要接着推。
  *
@@ -1394,10 +1376,6 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'workItems.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'workItems.remove': '人删掉一条WorkItem（真删）',
     'workItems.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
-    // —— 引用 ——
-    'links.list': '一条记录的引用关系',
-    'links.add': '加一条引用',
-    'links.remove': '删一条引用',
     // —— 作业 ——
     'jobs.list': '后台作业账本（在跑 / 已结束）',
     'jobs.tail': '取某个作业的输出尾部',
@@ -1479,7 +1457,6 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     drafts: '输入框草稿：列 / 存 / 删',
     jobs: '后台作业账本：列 / 输出尾巴 / 杀',
     journal: '房间日志：决策 / 踩坑 / 评审 / 进度',
-    links: '引用关系：加 / 列 / 删',
     maintenance: '系统维护任务：列 / 运行 / 停止 / 开关与周期',
     models: '模型配置：目录 / provider / 账号 / 默认 / 视觉模型',
     projects: '项目：建 / 改 / 删',
@@ -2338,7 +2315,6 @@ export const diyApi = RpcSchema.group({
         workItems: workItemsApi,
         workerLeases: workerLeasesApi,
         skills: skillsApi,
-        links: linksApi,
         jobs: jobsApi,
         recovery: recoveryApi,
         attachment: attachmentApi,
