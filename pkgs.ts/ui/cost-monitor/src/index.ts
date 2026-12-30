@@ -13,4 +13,6 @@ export type {
     CostContextSegment,
     CostRequest,
     CostScope,
+    CompactionBacktest,
+    CompactionBacktestPolicyResult,
 } from './types';

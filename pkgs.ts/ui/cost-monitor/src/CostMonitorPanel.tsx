@@ -27,6 +27,7 @@ import {
     cn,
 } from '@diy-agent/ui-shadcn';
 
+import { BacktestView, CompactionStatsView } from './analysis-extras';
 import { CompositionChart, FlowChart, ScatterChart, TimeChart } from './charts';
 import {
     ATTR_LABEL,
@@ -88,7 +89,7 @@ export interface CostMonitorPanelProps {
 /** 全局助手会话 id（与 apps/diy/server 的 PAGE_ASSISTANT_CHAT_ID 一致） */
 const DEFAULT_GLOBAL_CHAT_ID = 'page-assistant';
 
-type ViewMode = 'chart' | 'table';
+type ViewMode = 'chart' | 'table' | 'backtest' | 'stats';
 
 type SortState = { key: RequestSortKey; dir: 'asc' | 'desc' };
 
@@ -496,13 +497,28 @@ export function CostMonitorPanel({
                     ) : null}
                     {/* 视图切换：图-first（默认图表，可切表格） */}
                     <div className="ml-auto">
-                        <Tabs value={view} onValueChange={(value) => setView(value === 'table' ? 'table' : 'chart')}>
+                        <Tabs
+                            value={view}
+                            onValueChange={(value) =>
+                                setView(
+                                    value === 'table' || value === 'backtest' || value === 'stats'
+                                        ? value
+                                        : 'chart',
+                                )
+                            }
+                        >
                             <TabsList>
                                 <TabsTrigger value="chart" data-testid="cost-view-chart">
                                     图表
                                 </TabsTrigger>
                                 <TabsTrigger value="table" data-testid="cost-view-table">
                                     表格
+                                </TabsTrigger>
+                                <TabsTrigger value="backtest" data-testid="cost-view-backtest">
+                                    回测
+                                </TabsTrigger>
+                                <TabsTrigger value="stats" data-testid="cost-view-stats">
+                                    压缩效果
                                 </TabsTrigger>
                             </TabsList>
                         </Tabs>
@@ -548,7 +564,11 @@ export function CostMonitorPanel({
                     />
                 </div>
 
-                {view === 'chart' ? (
+                {view === 'backtest' ? (
+                    <BacktestView backtest={data?.backtest} loading={loading} />
+                ) : view === 'stats' ? (
+                    <CompactionStatsView data={data} />
+                ) : view === 'chart' ? (
                     <>
                         {/* ① 时序 */}
                         <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">

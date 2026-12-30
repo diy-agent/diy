@@ -173,6 +173,198 @@ export interface CostAnalysis {
     readonly currentVersion?: string;
     /** 当前构建标识（git 短 commit；单独的构建标识，不混进 version；供显示 / 排障） */
     readonly currentCommit?: string;
+    /** 历史花费回测（虚拟压缩策略对比；`/api/cost/analysis` 附带，可缺省） */
+    readonly backtest?: CompactionBacktest;
+}
+
+/** 回测策略：token 水位触发 / 缓存过期触发 / 二者任一触发 */
+export interface CompactionBacktestPolicy {
+    readonly id: string;
+    readonly label: string;
+    /** token 水位触发线（undefined = 不启用） */
+    readonly tokenTrigger?: number;
+    /** 缓存过期触发 TTL（ms；undefined = 不启用） */
+    readonly cacheTtlMs?: number;
+    /** 缓存过期触发最少上下文 token（缺省 100k） */
+    readonly minCacheTokens?: number;
+}
+
+export interface CompactionBacktestPolicyResult {
+    readonly id: string;
+    readonly label: string;
+    readonly actualCost: number;
+    readonly virtualCost: number;
+    readonly saved: number;
+    readonly savedPct: number;
+    readonly compactions: number;
+    readonly tokenTriggers: number;
+    readonly cacheTriggers: number;
+    /** 估算的压缩找回代价（compactions × compactionAvgCost） */
+    readonly compactionCost: number;
+}
+
+export interface CompactionBacktest {
+    readonly generatedAt: number;
+    readonly actualCost: number;
+    readonly requests: number;
+    /** 实际压缩次数（known-reset compact） */
+    readonly actualCompactions: number;
+    /** 压缩后首请求的平均上下文（虚拟压缩后的基线 token） */
+    readonly postCompactTokens: number;
+    /** 从零轮找回的压缩代价均值（取最近实际 compact 后首请求平均花费） */
+    readonly compactionAvgCost: number;
+    readonly policies: readonly CompactionBacktestPolicyResult[];
+    readonly note: string;
+}
+
+const BACKTEST_POLICIES: readonly CompactionBacktestPolicy[] = [
+    { id: 'token-300k', label: 'token 线 300K', tokenTrigger: 300_000 },
+    { id: 'token-500k', label: 'token 线 500K', tokenTrigger: 500_000 },
+    { id: 'token-700k', label: 'token 线 700K（当前配置）', tokenTrigger: 700_000 },
+    { id: 'token-900k', label: 'token 线 900K（1M 默认）', tokenTrigger: 900_000 },
+    { id: 'cache-20m', label: '缓存 TTL 20m + ≥100k', cacheTtlMs: 20 * 60_000, minCacheTokens: 100_000 },
+    { id: 'cache-40m', label: '缓存 TTL 40m + ≥100k', cacheTtlMs: 40 * 60_000, minCacheTokens: 100_000 },
+    {
+        id: 'hybrid-700k-40m',
+        label: '700K 或 缓存40m',
+        tokenTrigger: 700_000,
+        cacheTtlMs: 40 * 60_000,
+        minCacheTokens: 100_000,
+    },
+    {
+        id: 'hybrid-900k-40m',
+        label: '900K 或 缓存40m',
+        tokenTrigger: 900_000,
+        cacheTtlMs: 40 * 60_000,
+        minCacheTokens: 100_000,
+    },
+];
+
+function isCompactReset(r: CostRequest): boolean {
+    const kind = r.knownResetKind ?? r.knownReset ?? '';
+    return kind === 'compact' || kind.startsWith('compact ');
+}
+
+/**
+ * 历史花费回测（**估算**）：按历史请求序列虚拟重算若干压缩策略的花费。
+ *
+ * 模型假设（都写进界面 note）：
+ *   · 上下文增长：同 (chat,bot) 按实际 inputTokens 增量估；实际 compact 处按「实际压缩后基线」估增长；
+ *   · 虚拟压缩触发后：上下文回到 postCompactTokens；该请求按「压缩找回均值」计费（不再按 token 价重算），
+ *     后续请求按虚拟上下文与实际缓存命中比例的线性价目重算（峰谷按请求 at 时刻）；
+ *   · 无价目时按实际成本 × token 比例近似；回测不含语义损失（丢上下文可能带来的重问/错误）。
+ */
+export function simulateCompactionBacktest(
+    requests: readonly CostRequest[],
+    options: {
+        pricing: ModelPricing;
+        ratesOf: (modelKey: string | null) => ReturnType<typeof modelRatesOf>;
+    },
+): CompactionBacktest {
+    const sorted = [...requests].sort((a, b) => (a.startedAt ?? a.at) - (b.startedAt ?? b.at) || a.id - b.id);
+    const actualCost = sorted.reduce((a, r) => a + r.cost, 0);
+    const compactRows = sorted.filter(isCompactReset);
+    const postCompactTokens =
+        compactRows.length === 0
+            ? 50_000
+            : Math.round(compactRows.reduce((a, r) => a + r.inputTokens, 0) / compactRows.length);
+    const compactionAvgCost =
+        compactRows.length === 0
+            ? 0
+            : compactRows.reduce((a, r) => a + r.cost, 0) / compactRows.length;
+
+    const simulate = (policy: CompactionBacktestPolicy): CompactionBacktestPolicyResult => {
+        let compactions = 0;
+        let tokenTriggers = 0;
+        let cacheTriggers = 0;
+        let virtualCost = 0;
+        const states = new Map<string, { prevInput: number; prevStart: number; virtualTokens: number }>();
+        for (const r of sorted) {
+            const key = `${r.chatId}\u0000${r.botId}`;
+            const st = states.get(key);
+            const startedAt = r.startedAt ?? r.at;
+            let virtualTokens: number;
+            let growth: number;
+            if (st === undefined) {
+                growth = r.inputTokens;
+                virtualTokens = r.inputTokens;
+            } else {
+                if (isCompactReset(r)) growth = Math.max(0, r.inputTokens - postCompactTokens);
+                else if (r.inputTokens >= st.prevInput) growth = r.inputTokens - st.prevInput;
+                else growth = 0;
+                virtualTokens = st.virtualTokens + growth;
+            }
+            const idleMs = st === undefined ? undefined : startedAt - st.prevStart;
+            const tokenHit =
+                policy.tokenTrigger !== undefined && virtualTokens >= policy.tokenTrigger;
+            const cacheHit =
+                policy.cacheTtlMs !== undefined &&
+                idleMs !== undefined &&
+                idleMs >= policy.cacheTtlMs &&
+                virtualTokens >= (policy.minCacheTokens ?? 100_000);
+            const triggered = tokenHit || cacheHit;
+            if (triggered) {
+                compactions += 1;
+                if (tokenHit) tokenTriggers += 1;
+                if (cacheHit) cacheTriggers += 1;
+                virtualTokens = postCompactTokens;
+                virtualCost += compactionAvgCost;
+            } else {
+                // 实际发生强制换段（tools/model/help 变 / 已知的非 compact reset）或明显掉档：
+                // 这些换段在任何策略下都会发生 —— 虚拟基线同步到实际压缩后的上下文，避免旧虚拟值虚高
+                const mandatoryReset =
+                    st !== undefined &&
+                    (r.knownResetKind !== undefined
+                        ? !isCompactReset(r)
+                        : r.inputTokens < st.prevInput * 0.5);
+                if (mandatoryReset) virtualTokens = r.inputTokens;
+                const rates = options.ratesOf(r.modelKey);
+                let cost: number | undefined;
+                if (rates?.cost !== undefined) {
+                    const ratio = r.inputTokens > 0 ? Math.min(1, Math.max(0, r.cacheReadTokens / r.inputTokens)) : 0;
+                    const cacheRead = Math.floor(virtualTokens * ratio);
+                    cost = options.pricing.costOf(
+                        rates.cost,
+                        {
+                            inputTokens: virtualTokens,
+                            outputTokens: r.outputTokens,
+                            cacheReadTokens: cacheRead,
+                            cacheWriteTokens: r.cacheWriteTokens,
+                        },
+                        { providerId: rates.providerId, modelId: rates.modelId, at: new Date(r.at) },
+                    );
+                }
+                virtualCost += cost ?? (r.inputTokens > 0 ? r.cost * (virtualTokens / r.inputTokens) : r.cost);
+            }
+            states.set(key, { prevInput: r.inputTokens, prevStart: startedAt, virtualTokens });
+        }
+        const saved = actualCost - virtualCost;
+        return {
+            id: policy.id,
+            label: policy.label,
+            actualCost,
+            virtualCost,
+            saved,
+            savedPct: actualCost > 0 ? saved / actualCost : 0,
+            compactions,
+            tokenTriggers,
+            cacheTriggers,
+            compactionCost: compactions * compactionAvgCost,
+        };
+    };
+    const policies = BACKTEST_POLICIES.map(simulate);
+    return {
+        generatedAt: Date.now(),
+        actualCost,
+        requests: sorted.length,
+        actualCompactions: compactRows.length,
+        postCompactTokens,
+        compactionAvgCost,
+        policies,
+        note:
+            '估算：上下文按历史 token 增量虚拟重放；虚拟压缩后按历史压缩后基线 + 最近压缩找回均值计费；' +
+            '未计语义损失（丢上下文可能带来的重问/错误）。',
+    };
 }
 
 export interface CostAnalysisOptions {
@@ -858,6 +1050,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         compactions,
     );
 
+    const backtest = simulateCompactionBacktest(requests, { pricing: options.pricing, ratesOf });
     const data: CostAnalysis = {
         generatedAt: Date.now(),
         scope,
@@ -868,6 +1061,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         byContext,
         ...(options.appVersion === undefined ? {} : { currentVersion: options.appVersion }),
         ...(options.buildCommit === undefined ? {} : { currentCommit: options.buildCommit }),
+        backtest,
     };
     cache.set(cacheKey, { signature, data });
     return data;
