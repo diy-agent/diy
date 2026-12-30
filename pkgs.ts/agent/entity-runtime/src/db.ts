@@ -422,6 +422,7 @@ export type CoreStore = Pick<
     | 'listDeliveries'
     | 'listFlowEvents'
     | 'listWorkItems'
+    | 'listWorkSteps'
     | 'maxOrderTurnOf'
     | 'openTurn'
     | 'openTurns'
@@ -581,12 +582,13 @@ export interface Store {
     notifyWorkStep(input: WorkStepNotifyInput): WorkStepRecord;
     /** 记一条回执；匹配当前 rev 才标 done，不匹配只记 stale 事件 */
     recordWorkStepReceipt(input: WorkStepReceiptInput): { step: WorkStepRecord; accepted: boolean };
-    /** 本地/人工完成（open/waiting → done） */
+    /** 本地/人工完成（open/waiting → done）；after 未满足拒（force=true 强制放行） */
     completeWorkStep(input: {
         workId: string;
         id: string;
         actor?: string;
         evidence?: string;
+        force?: boolean;
     }): WorkStepRecord;
     /** 软取消（行留着，事件留痕） */
     cancelWorkStep(input: { workId: string; id: string; actor?: string; reason?: string }): WorkStepRecord;
@@ -3418,6 +3420,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             id: string;
             actor?: string;
             evidence?: string;
+            force?: boolean;
         }): WorkStepRecord {
             const step = transaction(() => workStepsStore.completeWorkStep(input));
             options.onLedgerChange?.(input.workId);

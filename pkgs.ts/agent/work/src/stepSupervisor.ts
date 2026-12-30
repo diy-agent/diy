@@ -81,14 +81,20 @@ export function createWorkStepSupervisor(deps: WorkStepSupervisorDeps) {
                     const nextAt = action === 'nudge' ? time + retryDelayMs : undefined;
                     // 先算好「预览态」给 notifier（与 store.notifyWorkStep 同一份 retry 算法）；
                     // notifier 成功后才落 notifyWorkStep —— 失败不推进状态，下轮可重试。
-                    const waitData = step.data as WorkStepWaitData;
-                    const previewRetry = nextWorkStepRetry(waitData.retry, action, nextAt);
-                    const preview: WorkStepRecord = {
-                        ...step,
-                        status: 'waiting',
-                        data: { ...waitData, retry: previewRetry },
-                        updatedAt: time,
-                    };
+                    // do 步骤没有 waiting / retry（只可能是 open + dueAt 过期 → escalate）：预览保持原样
+                    const preview: WorkStepRecord =
+                        step.type === 'wait'
+                            ? (() => {
+                                  const waitData = step.data as WorkStepWaitData;
+                                  const previewRetry = nextWorkStepRetry(waitData.retry, action, nextAt);
+                                  return {
+                                      ...step,
+                                      status: 'waiting',
+                                      data: { ...waitData, retry: previewRetry },
+                                      updatedAt: time,
+                                  };
+                              })()
+                            : { ...step };
                     await deps.notifier[action]({ step: preview, previous: step, now: time });
                     await deps.store.notifyWorkStep({
                         workId: step.workId,

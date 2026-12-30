@@ -20,6 +20,7 @@ import {
     type WorkItemPriority,
 } from '@diy-agent/protocol';
 import { flowView } from './flows.js';
+import { requestIdOf, type WorkStepRecord } from './steps.js';
 
 // ── 消费方自己的最小形状（2026-12-14 #73 搬包时窄化）─────────────────
 export type WorkItemStatus = 'open' | 'done' | 'closed';
@@ -190,6 +191,34 @@ export function withSourceQuotes(board: WorkItemBoard, quotes: ReadonlyMap<strin
 /** 全量形态的硬线：过线就退化成摘要（只给计数，全量按需 `workitem_list`）。 */
 const WORKITEMS_FULL_MAX_BYTES = 4096;
 const WORKITEMS_FULL_MAX_LINES = 40;
+/** 上下文里每条 Work 最多给几条 step 摘要行（超过只给计数，全量用 work_step_list） */
+const WORK_STEPS_CONTEXT_MAX_LINES = 12;
+
+/**
+ * 动态步骤 → 上下文摘要行（只含 open / waiting，按创建序）。
+ * 格式：`<id> (<type>/<status> [r<rev>] [after=…] [dueAt=…]): <title> [→ to] [· requestId=…]`
+ * waiting 带 requestId（回执直接抄它，不用自己拼）。
+ */
+export function workStepLines(steps: readonly WorkStepRecord[]): string[] {
+    const active = steps
+        .filter((step) => step.status === 'open' || step.status === 'waiting')
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    if (active.length === 0) return [];
+    const lines = active.slice(0, WORK_STEPS_CONTEXT_MAX_LINES).map((step) => {
+        const meta: string[] = [`${step.type}/${step.status}`];
+        if (step.rev > 1) meta.push(`r${step.rev}`);
+        if (step.after.length > 0) meta.push(`after=${step.after.join(',')}`);
+        if (step.status === 'open' && step.dueAt !== null) meta.push(`dueAt=${step.dueAt}`);
+        const data = step.data as { to?: unknown };
+        const to = typeof data.to === 'string' && data.to !== '' ? ` → ${data.to}` : '';
+        const requestId = step.type === 'wait' && step.status === 'waiting' ? ` · requestId=${requestIdOf(step)}` : '';
+        return `${step.id} (${meta.join(' ')}): ${step.title}${to}${requestId}`;
+    });
+    if (active.length > WORK_STEPS_CONTEXT_MAX_LINES) {
+        lines.push(`… 另有 ${String(active.length - WORK_STEPS_CONTEXT_MAX_LINES)} 条未结步骤（work_step_list 看全量）`);
+    }
+    return lines;
+}
 
 /** 上下文里 Work 级 flow 视图（来自 `flowView`；无 flow = 不出这个键） */
 export interface WorksFlowValue {
@@ -266,6 +295,8 @@ export interface WorkContextFacts {
     readonly approvalMode?: ApprovalMode | null;
     readonly workItems: readonly WorkItemFacts[];
     readonly flowEvents?: readonly FlowEventRecord[];
+    /** 动态步骤（work_steps，可选）：只有 open/waiting 的进上下文（摘要行，见 workStepLines） */
+    readonly steps?: readonly WorkStepRecord[];
     /** 这个 Work 的 B 档提醒（账本空 / 有 done 待验收 / 有 open / flow 没走完 / 上一轮有人发言）；无则不投 */
     readonly hint?: string;
 }
@@ -295,6 +326,8 @@ export interface WorksContextEntry {
      */
     approvalMode?: ApprovalMode;
     flow?: WorksFlowValue;
+    /** 动态步骤摘要行（只有 open / waiting 的；work_steps 全结后不出这个键） */
+    steps?: string[];
     /** 未 closed 的 WorkItem 行（open / done）；全部 closed 或为空时不出这个键 */
     items?: string[];
     counts?: { open: number; done: number; closed: number };
@@ -347,12 +380,14 @@ export function worksContextValue(src: WorksContextSource): WorksContextValue | 
             global: src.defaultApprovalMode ?? null,
         });
         const workPriority = maxWorkItemPriority(rows);
+        const stepLines = workStepLines(work.steps ?? []);
         const entry: WorksContextEntry = {
             id: work.id,
             title: work.title,
             ...(workPriority === undefined ? {} : { priority: workPriority }),
             approvalMode,
             ...(flow === undefined ? {} : { flow }),
+            ...(stepLines.length === 0 ? {} : { steps: stepLines }),
             counts,
             ...(activeRows.length === 0
                 ? {}
@@ -383,7 +418,10 @@ export function worksContextText(src: WorksContextSource): WorksContextText {
     if (value === undefined) return { text: '', chars: 0, mode: 'empty', poolLines: 0 };
     const text = toYaml({ works: value }, 0);
     const entries = Object.values(value);
-    const poolLines = entries.reduce((sum, entry) => sum + (entry.items?.length ?? 0), 0);
-    const mode = entries.some((entry) => entry.items !== undefined) ? 'full' : 'summary';
+    const poolLines = entries.reduce(
+        (sum, entry) => sum + (entry.items?.length ?? 0) + (entry.steps?.length ?? 0),
+        0,
+    );
+    const mode = entries.some((entry) => entry.items !== undefined || entry.steps !== undefined) ? 'full' : 'summary';
     return { text, chars: text.length, mode, poolLines };
 }

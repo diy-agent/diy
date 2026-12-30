@@ -85,3 +85,21 @@ wait: { to: string, expect?: string, retry?: { attempts, max, nextAt? } }
 2. `do` 的 `verify` / `acceptBy` 目前只是文本/枚举，是否需要机判器字段（expr/脚本）？
 3. `work_events.step_id` 新列放 163 迁移是否合理（vs 并进 162）？
 4. 扫描器定时 60s（目前 app.ts 写死；是否要配置/事件驱动再议）。
+
+## 6. 缺口补齐（Work #290，2026-12-30）
+
+针对 lab 评估（`/project/diy` 的房间对话）指出的缺口：
+
+- **steps 进 Work 上下文**：`WorkContextFacts.steps` → `vars.works.<key>.steps` 摘要行（只列 open/waiting）：
+  `id (type/status [r<rev>] [after=…] [dueAt=…]): title [→ to] [· requestId=…]`；每 Work 最多 12 行（超出给计数提示）；
+  waiting 带 requestId（回执直接抄）。节点值由 bot-runtime `refreshWorksContextData` 拉 `listWorkSteps`。
+- **open 也扫**：`stepScanAction`：`status=open && dueAt 过期 → escalate`（do / wait 一样）；`scanWorkSteps` 的 SQL 纳入
+  open+dueAt 过期行（同一次定义只 escalate 一次：按 `step.notified(escalate)` 事件 vs `updated_at` 抑制）；`do` 的 notify
+  只记事件不改状态（换新 dueAt / 新 rev 后重新生效）。escalate ask 文案区分「过期未开始」与「等回执超时」；
+  ask 回答 `retry`：wait → 重排 nudge；open do → dueAt 重排到 5 分钟后。启动首轮扫描（已有）即覆盖重启对账。
+- **after 强制**：`completeWorkStep` 前置未满足拒（`force=true` 仅给 escalate ask 的「跳过」）；`addWorkStep` /
+  `updateWorkStep` 拒 after 指向不存在 step（不再「未知前置先允许建」）。
+- **回执门槛**：`works.steps.receipt` / `work_step_receipt` 的 `requestId` 可省（缺省 = 当前 rev 派生）；
+  `WorkStepHost.requestIdOf` 由宿主注入（work-tools 不直引 `@diy-agent/work` 值实现，避免 barrel 闭包）。
+
+仍留待后续：消息文字→回执的自动关联（任意消息不对应回执，需单独设计）；`failed` 状态；`acceptBy` 的执行点。

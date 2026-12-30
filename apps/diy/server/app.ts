@@ -1741,11 +1741,16 @@ async function notifyWorkStepEscalate(step: WorkStepRecord): Promise<void> {
     const actor = await chatOf(roomId);
     if (actor === undefined) return;
     const owner = await senderBotIdOf(step.workId);
+    // open 超时（dueAt 过期还没开始 / 没发出）与 wait 催办超限是两种语义，问法分开
+    const overdueOpen = step.status === 'open';
+    const questionText = overdueOpen
+        ? `步骤「${step.title}」(${step.id}) 已过截止时间仍停在 open（${step.type === 'do' ? '该做的本地动作' : '该发出的等待'}）。怎么处理？`
+        : `步骤「${step.title}」等待「${to === '' ? '对方' : to}」回执超时（已通知 ${String(attempts)} 次）。怎么处理？`;
     const ask = actor.requestAsk(
         {
             questions: [
                 {
-                    question: `步骤「${step.title}」等待「${to === '' ? '对方' : to}」回执超时（已通知 ${String(attempts)} 次）。怎么处理？`,
+                    question: questionText,
                     kind: 'choice',
                     options: [
                         { value: 'retry', label: '再试一次' },
@@ -1780,8 +1785,9 @@ function workStepOfAskNote(note: string | undefined): { workId: string; stepId: 
 
 /**
  * escalate ask 的回答 → 自动回写 step（不用等 owner bot 自己调 works.steps.*）：
- *   retry    → 重置重试计数并立即重排催办（attempts=0，下一轮扫描重新 nudge）
- *   skip     → 标 done（视为放行）
+ *   retry    → 重置重试计数并立即重排催办（attempts=0，下一轮扫描重新 nudge）；
+ *              open 的 do 没有 retry/nextAt → 把 dueAt 重排到 5 分钟后（重新给一个窗口，到期再升级）
+ *   skip     → 标 done（视为放行；force 跳过 after 前置检查 —— 人明确说跳过）
  *   cancel   → 软取消该步骤
  *   takeover → 不改状态（人接手，停止自动催办）+ 记一条 journal 留痕
  * 只认当前 rev / 仍在等（waiting/open）的 step；过期 / 已终态的一律不动（只回执给 owner 的消息仍在）。
@@ -1798,21 +1804,31 @@ export async function applyWorkStepAskAnswer(request: AskRequest, answer: AskAns
         if (step.rev !== ref.rev) return; // 定义已改版：这张卡对应的是旧定义，不回写
         if (step.status !== 'waiting' && step.status !== 'open') return; // 已 done / cancelled
         if (value === 'retry') {
-            await store.notifyWorkStep({
-                workId: ref.workId,
-                id: ref.stepId,
-                reason: 'nudge',
-                actor: HUMAN.id,
-                nextAt: Date.now(),
-                resetAttempts: true,
-                note: 'escalate ask 回答：再试一次',
-            });
+            if (step.status === 'open' && step.type === 'do') {
+                // 重新给一个截止窗口（rev++ 会把这次的 escalate 事件推到 updated_at 之前，扫描重新生效）
+                await store.updateWorkStep({
+                    workId: ref.workId,
+                    id: ref.stepId,
+                    dueAt: Date.now() + 5 * 60_000,
+                });
+            } else {
+                await store.notifyWorkStep({
+                    workId: ref.workId,
+                    id: ref.stepId,
+                    reason: 'nudge',
+                    actor: HUMAN.id,
+                    nextAt: Date.now(),
+                    resetAttempts: true,
+                    note: 'escalate ask 回答：再试一次',
+                });
+            }
         } else if (value === 'skip') {
             await store.completeWorkStep({
                 workId: ref.workId,
                 id: ref.stepId,
                 actor: HUMAN.id,
                 evidence: 'escalate ask 回答：跳过这一步',
+                force: true,
             });
         } else if (value === 'cancel') {
             await store.cancelWorkStep({
@@ -5011,18 +5027,26 @@ export async function createDiyApp(opts: {
                             ...(input.note === undefined ? {} : { note: input.note }),
                         }),
                     }),
-                    receipt: async ({ input }) =>
-                        await store.recordWorkStepReceipt({
+                    receipt: async ({ input }) => {
+                        // requestId 可省：不给 = 当前 rev 派生的那个（`<workId>:<id>@r<rev>`）
+                        const target = await store.workStepOf(input.workId, input.id);
+                        if (target === undefined) {
+                            throw new Error(`step 不存在：${input.workId}/${input.id}`, {
+                                cause: { code: 'work/step-not-found' },
+                            });
+                        }
+                        return await store.recordWorkStepReceipt({
                             workId: input.workId,
                             id: input.id,
-                            requestId: input.requestId,
+                            requestId: input.requestId ?? requestIdOf(target),
                             ...(input.actor === undefined ? {} : { actor: input.actor }),
                             ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
                             ...(input.artifactVersion === undefined
                                 ? {}
                                 : { artifactVersion: input.artifactVersion }),
                             ...(input.note === undefined ? {} : { note: input.note }),
-                        }),
+                        });
+                    },
                     complete: async ({ input }) => ({
                         step: await store.completeWorkStep({
                             workId: input.workId,
