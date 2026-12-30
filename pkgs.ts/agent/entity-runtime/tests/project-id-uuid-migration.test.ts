@@ -61,7 +61,6 @@ describe('project-id-uuid 迁移', () => {
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
         });
         store.saveWork({
             id: 'task:t-002',
@@ -72,7 +71,6 @@ describe('project-id-uuid 迁移', () => {
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
         });
         seedBot(store, { id: 'bot-diy', type: 'project', domainId: 'proj:diy' });
         seedBot(store, { id: 'bot-cops', type: 'project', domainId: 'proj:cops' });

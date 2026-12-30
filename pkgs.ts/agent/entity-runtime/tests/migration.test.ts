@@ -903,7 +903,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     const colsOf = (table: string): Set<string> =>
         new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
     db.prepare(
-        "DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy', 'workitem-rename', 'work-naming')",
+        "DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy', 'workitem-rename', 'work-naming', 'legacy-cleanup')",
     ).run();
     // 125 requirement-rename 的逆操作：列/留档表/游标先改回 unit 名
     if (has('work_artifacts') && colsOf('work_artifacts').has('requirement_id')) {
@@ -1054,7 +1054,6 @@ describe('116 table-prefix：表名按模块组前缀改名（2026-12-16）', ()
                 'work_items',
                 'work_artifacts',
                 'work_counters',
-                'work_links',
                 'work_journal',
                 'chat_entries',
                 'chat_deliveries',
@@ -1443,7 +1442,6 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
             createdAt: 2,
             updatedAt: 2,
         } as never);

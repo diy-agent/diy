@@ -1527,15 +1527,6 @@ async function cwdOf(spec: Chat): Promise<string | undefined> {
     });
 }
 
-/** 关系里「另一边」怎么显示：任务 `@12 标题`、项目名字、其它实体（未来的插件类型）退回 id */
-async function labelOf(id: string): Promise<{ label: string; type: string }> {
-    const work = await store.workOf(id);
-    if (work !== undefined) return { label: `@${work.number} ${work.title}`, type: 'task' };
-    const project = await store.projectOf(id);
-    if (project !== undefined) return { label: project.name, type: 'project' };
-    return { label: id, type: (await store.entityOf(id))?.type ?? 'unknown' };
-}
-
 /**
  * 目录 → GitHub 仓库（`owner/repo`）。缓存的是「这个目录属于哪个仓」—— 项目目录不变，
  * 命中率接近 100%；读一次 `.git/config`（异步，不碰同步 IO 的硬约束）。
@@ -1707,7 +1698,7 @@ function mountFlowLoopSupervisor(): void {
             const work = await store.workOf(workId);
             if (work === undefined || work.status === 'closed' || work.closedAt !== null) return false;
             const { updatedAt: _omit, ...rest } = work;
-            await store.saveWork({ ...rest, status: 'closed', closedAt: Date.now(), pinnedAt: null });
+            await store.saveWork({ ...rest, status: 'closed', closedAt: Date.now() });
             // 归档时落一条 journal + 房间公告（flow-loop 自动挡验收通过）
             // 口径（2026-12-30 用户定 C）：自动挡动作结果只是留痕、不需要 bot 再响应 → 保持 quiet 不叫醒
             const text = `flow-loop 自动挡验收通过 Work「${work.title}」#${work.number} 并归档（WorkItem 已全部验收、流程走完）`;
@@ -2394,7 +2385,6 @@ async function workRowOf(
         projectId: string;
         dir: string | null;
         closedAt: number | null;
-        pinnedAt: number | null;
         createdAt: number;
         updatedAt: number;
         flowId?: string | null;
@@ -2416,7 +2406,6 @@ async function workRowOf(
         projectId: work.projectId,
         ...(work.dir === null ? {} : { dir: work.dir }),
         ...(work.closedAt === null ? {} : { closedAt: work.closedAt }),
-        ...(work.pinnedAt === null ? {} : { pinnedAt: work.pinnedAt }),
         ...(work.flowId === undefined || work.flowId === null ? {} : { flowId: work.flowId }),
         ...(work.flowCurrent === undefined || work.flowCurrent === null ? {} : { flowCurrent: work.flowCurrent }),
         ...(work.approvalMode === undefined || work.approvalMode === null ? {} : { approvalMode: work.approvalMode }),
@@ -2455,7 +2444,6 @@ async function updateWorkDomain(input: {
         ...(typeof data['title'] === 'string' ? { title: data['title'] } : {}),
         ...(data['status'] === 'open' || data['status'] === 'closed' ? { status: data['status'] } : {}),
         ...('closedAt' in data ? { closedAt: data['closedAt'] === null ? null : Number(data['closedAt']) } : {}),
-        ...('pinnedAt' in data ? { pinnedAt: data['pinnedAt'] === null ? null : Number(data['pinnedAt']) } : {}),
         ...('dir' in data ? { dir: data['dir'] === null || data['dir'] === '' ? null : String(data['dir']) } : {}),
         ...(typeof data['flowId'] === 'string' || data['flowId'] === null
             ? { flowId: data['flowId'] as string | null }
@@ -4444,7 +4432,6 @@ export async function createDiyApp(opts: {
                         dir: input.dir ?? null,
                         status: 'open',
                         closedAt: null,
-                        pinnedAt: null,
                         ownerBotId: ownerBot.id,
                     });
                     return await workRowOf(work);
@@ -4603,7 +4590,7 @@ export async function createDiyApp(opts: {
                     await announceWorkItemAction({ workId: input.id, text, kind: 'work', paths: ['workItems'] });
                     const updated = await updateWorkDomain({
                         id: input.id,
-                        data: { status: 'closed', closedAt: Date.now(), pinnedAt: null },
+                        data: { status: 'closed', closedAt: Date.now() },
                     });
                     broadcast(work.projectId, { kind: 'ledger.changed' });
                     return { ok: true, status: 'closed', workItemIds: closedIds, work: updated };
@@ -6249,25 +6236,6 @@ export async function createDiyApp(opts: {
                         ...(input.receipt === undefined ? {} : { receipt: input.receipt }),
                     }),
                 }),
-            },
-            links: {
-                list: async ({ input }) => {
-                    const links = await store.linksOf(input.id);
-                    const out = [];
-                    for (const link of links.out) {
-                        out.push({ id: link.to, kind: link.kind, ...(await labelOf(link.to)) });
-                    }
-                    const incoming = [];
-                    for (const link of links.in) {
-                        incoming.push({ id: link.from, kind: link.kind, ...(await labelOf(link.from)) });
-                    }
-                    return { out, in: incoming };
-                },
-                add: async ({ input }) => {
-                    await store.link(input.id, input.to, input.kind ?? 'related');
-                    return { ok: true };
-                },
-                remove: async ({ input }) => ({ removed: await store.unlink(input.id, input.to, input.kind) }),
             },
             /**
              * run 表的**只读投影** + 停一个。

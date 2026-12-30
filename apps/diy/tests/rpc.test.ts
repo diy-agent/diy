@@ -196,30 +196,6 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it('links：RPC 增删，两端都带显示名', async () => {
-        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
-        const binding = new ChannelClientBinding(transport);
-        try {
-            const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { projectId: 'proj:diy', title: 'B' },
-            });
-            await binding.invoke('diy.links.add', {
-                input: { id: 'task:t-001', to: created.id, kind: 'related' },
-            });
-            const mine = await binding.invoke<unknown, { out: Array<Record<string, unknown>> }>('diy.links.list', {
-                input: { id: 'task:t-001' },
-            });
-            expect(mine.out[0]).toMatchObject({ id: created.id, kind: 'related', label: '@2 B', type: 'task' });
-
-            const removed = await binding.invoke<unknown, { removed: boolean }>('diy.links.remove', {
-                input: { id: 'task:t-001', to: created.id, kind: 'related' },
-            });
-            expect(removed.removed).toBe(true);
-        } finally {
-            transport.close();
-        }
-    });
-
     it('workItems.list：只读 board 的推导在服务端（空图也是同一形状）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
@@ -648,8 +624,7 @@ describe('委派走 worker 租约（tasks.spawn · PR-B 委派切流）', () => 
             try {
                 expect(inspect.workOf(sessionId)).toBeUndefined();
                 expect(inspect.listWorkItems(sessionId)).toEqual([]);
-                // 不建 work_links delegates 边（父任务不把 worker 当子 task）
-                expect(inspect.linksOf('task:t-001').out.some((link) => link.to === sessionId)).toBe(false);
+                // 不再有 work_links 表（159 删；旧 delegates 边已随 153 退役）
                 // 委派行挂 sessionId + lease_id；租约 active、挂在该父 WorkItem 上
                 const row = inspect
                     .listDelegations({ parentWorkId: 'task:t-001' })
@@ -671,8 +646,10 @@ describe('委派走 worker 租约（tasks.spawn · PR-B 委派切流）', () => 
                     parent_bot_id: parentBotId,
                     domain_id: sessionId,
                 });
-                // u78：租约是 Work 级 —— 不写某条 WorkItem 的 assignee
-                expect(inspect.workItemOf('task:t-001', workitemId)?.assigneeBotId ?? null).toBeNull();
+                // u78：租约是 Work 级 —— 不写某条 WorkItem 的 assignee；159 起那一列也删了
+                expect(
+                    inspect.db.prepare("SELECT 1 AS x FROM pragma_table_info('work_items') WHERE name = 'assignee_bot_id'").get(),
+                ).toBeUndefined();
             } finally {
                 inspect.db.close();
             }
@@ -1758,8 +1735,9 @@ describe('委派 P0-4 可审回执闭环（外部项目 #143 场景）', () => {
             expect(leaseRows2.leases.find((row) => row.sessionId === child4)?.status).toBe('released');
             const inspectAfter = openStore(join(home, 'diy.db'));
             try {
-                expect(inspectAfter.workItemOf(parentWorkId, req3)?.assigneeBotId ?? null).toBeNull();
-                expect(inspectAfter.workItemOf(parent2, req4)?.assigneeBotId ?? null).toBeNull();
+                expect(
+                    inspectAfter.db.prepare("SELECT 1 AS x FROM pragma_table_info('work_items') WHERE name = 'assignee_bot_id'").get(),
+                ).toBeUndefined();
             } finally {
                 inspectAfter.db.close();
             }
@@ -2315,7 +2293,9 @@ describe('委派走 worker 租约（PR-B 委派切流）', () => {
             expect(leasesAfter.leases.find((row) => row.sessionId === sessionId)?.status).toBe('revoked');
             const inspectAfterReclaim = openStore(join(home, 'diy.db'));
             try {
-                expect(inspectAfterReclaim.workItemOf(parentWorkId, workitemId)?.assigneeBotId ?? null).toBeNull();
+                expect(
+                    inspectAfterReclaim.db.prepare("SELECT 1 AS x FROM pragma_table_info('work_items') WHERE name = 'assignee_bot_id'").get(),
+                ).toBeUndefined();
             } finally {
                 inspectAfterReclaim.db.close();
             }

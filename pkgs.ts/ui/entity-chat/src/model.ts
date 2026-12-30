@@ -136,23 +136,6 @@ export function closedAtOf(chat: Chat): number | undefined {
 }
 
 /**
- * 置顶时刻（`data.pinnedAt`）：有值 = 被 pin，值就是 pin 的那一刻。
- *
- * 为什么不是布尔：置顶区要按它排序（后 pin 的在最上面），布尔还得另开一个键放时刻；
- * 取消置顶传 `null` 把键删掉 —— 与 `closedAt` 同一个范式，`BotRuntime.update` 把 null 当删除。
- * 时刻只由 UI 盖（`actions.setPinned`）：CLI / 手改 data 直接写 true 不算置顶。
- */
-export function pinnedAtOf(chat: Chat): number | undefined {
-    const raw = chat.pinnedAt;
-    return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined;
-}
-
-/** 这一行是不是被置顶了（只有任务有意义，见 `pinnedWorksOf`） */
-export function isPinned(chat: Chat): boolean {
-    return pinnedAtOf(chat) !== undefined;
-}
-
-/**
  * 历史行的关闭时间：**相对**说法（「3 小时前」），不是时间戳。
  *
  * 侧栏只有 256px，一行里塞着名字 + 项目 tag，再放 `2026-11-17 06:14` 就把名字挤没了；
@@ -287,14 +270,12 @@ export function visibleInTree(chat: Chat): boolean {
 }
 
 /**
- * 项目树 / 未归属里该不该出现这一行 = `visibleInTree` **再去掉置顶的**。
+ * 项目树 / 未归属里该不该出现这一行 = `visibleInTree`。
  *
- * 置顶的任务从原位挪走（用户 2026-11-28 裁「去重」）：同一任务在树上出现两次会双高亮、
- * 两处 hover 动作各一份，而且「关掉它」这种动作两行都能点、看不出点的是哪个。
- * 归属改由置顶行上的项目 tag 认（与历史区同一个做法）。
+ * （2026-12-30 起 pin 下线：不再有「挪到置顶区」这件事。）
  */
 export function visibleInProjectTree(chat: Chat): boolean {
-    return visibleInTree(chat) && !isPinned(chat);
+    return visibleInTree(chat);
 }
 
 /**
@@ -305,27 +286,3 @@ export function closedWorksOf(chats: Chat[]): Chat[] {
     return chats.filter(isClosed).sort((a, b) => (closedAtOf(b) ?? 0) - (closedAtOf(a) ?? 0));
 }
 
-/**
- * 侧栏顶部「置顶」区的行：被 pin 的**任务**，按 pin 时刻倒序（最后 pin 的在最上面）。
- *
- * 三条口径：
- *   · 只收 `type === 'task'` —— pin 是对「这一件事」的惦记，项目本来就在树顶（2026-11-28 裁）；
- *   · 已关闭的**过滤掉**：关掉的任务归历史区。UI 这层过滤 + `setChatStatus` 落库时清
- *     `pinnedAt`，两处都做 —— 只靠落库那处，CLI 改状态就会留下一条看不见的 pin；
- *   · 没有 `pinnedAt` 的老数据自然不在里面（不需要迁移）。
- */
-export function pinnedWorksOf(chats: Chat[]): Chat[] {
-    return chats
-        .filter((chat) => chat.type === 'task' && !isClosed(chat) && isPinned(chat))
-        .sort((a, b) => (pinnedAtOf(b) ?? 0) - (pinnedAtOf(a) ?? 0));
-}
-
-/**
- * 批 11 / u43：置顶只对房（dir bot 房 / 内置房）生效 —— Work 的 pin 语义退场。
- * 返回被 pin 的**房间**（非 task），按 pin 时刻倒序。
- */
-export function pinnedRoomsOf(chats: Chat[]): Chat[] {
-    return chats
-        .filter((chat) => chat.type !== 'task' && isPinned(chat))
-        .sort((a, b) => (pinnedAtOf(b) ?? 0) - (pinnedAtOf(a) ?? 0));
-}

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { migrations, type MigrationRuntime } from '@diy-agent/migration';
 
-import { TEST_PROJECT_ID, applyWorkNaming, openTestStore, rewindWorkNaming } from './test-store';
+import { TEST_PROJECT_ID, applyWorkNaming, openTestStore, rewindLegacyCleanup, rewindWorkNaming } from './test-store';
 
 function runtimeOf(store: ReturnType<typeof openTestStore>): MigrationRuntime {
     const hasTable = (name: string): boolean =>
@@ -177,6 +177,8 @@ describe('legacy-work-migrate 迁移 153', () => {
         expect(migration).toBeDefined();
         if (migration === undefined) throw new Error('missing migration');
         // 153 是历史迁移（跑在 157 改名之前）：先把 schema 摆回 156 形态，跑完再前推到 157 形态
+        // 153 跑在 159 之前：那四样（work_links / chat_focus_work / pinned_at / assignee_bot_id）先摆回来（在 157 改名之前调）
+        rewindLegacyCleanup(store);
         rewindWorkNaming(store);
         seedLegacy(store);
         expect(migration.done(rt)).toBe(false);

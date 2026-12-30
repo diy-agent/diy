@@ -90,7 +90,7 @@ import {
     setArtifactStatus as setArtifactStatusInDb,
     type Artifact,
 } from '@diy-agent/work';
-import { isLinkKind, newEntityId } from './id';
+import { newEntityId } from './id';
 import { extractItemText, extractSessionText } from './history-text';
 import { reindexHistorySearch } from './history';
 import { entriesFromItems, type TimelineEntry } from '@diy-agent/agent/timeline-log';
@@ -321,18 +321,6 @@ export interface EntityRecord {
  * 与 `workitem` 的三种状态（open / doing / done）别混：那是WorkItem账本自己的词，
  * 任务状态里的人手填结论没有「进行中」（真在跑没在跑看会话）。
  */
-export interface EntityLink {
-    from: string;
-    to: string;
-    kind: string;
-}
-
-/** 某个实体的关系：出边与入边分开（反向链接由索引算，不要求手写双向） */
-export interface LinkSets {
-    out: EntityLink[];
-    in: EntityLink[];
-}
-
 /** 投递时的入队信息：崩溃后据此重新投递 */
 export interface DeliveryInput extends Omit<Delivery, 'updatedAt'> {
     /**
@@ -640,7 +628,7 @@ export interface Store {
     // ── worker 租约（批 11 / u42；迁移 148 建表）──────────────────
     /**
      * owner bot 派活：建 worker bot（origin=worker · parent_bot_id）+ Session（1:1 该 WorkItem）
-     * + lease 行（fencing token = 每 WorkItem 单调 +1）+ 同步 work_items.assignee_bot_id。
+     * + lease 行（fencing token = 每 WorkItem 单调 +1）。
      * 事务内；同 WorkItem 已有 active 租约 → 报错（先 revoke 或等过期）。
      */
     acquireWorkerLease(input: WorkerLeaseAcquireInput): WorkerLeaseRecord;
@@ -689,17 +677,6 @@ export interface Store {
         opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' },
         ctx: { catalog: FlowCatalog | null | undefined },
     ): { work: WorkRecord; flowCurrent: string | null };
-
-    // ── 关系（替代父子）──────────────────────────────────────
-    /**
-     * 建一条有向关系。校验：kind 合法、两端实体存在、不自连；
-     * `blocks` 额外查环（A→B→…→A 会让任务永远阻塞）。
-     */
-    link(from: string, to: string, kind: string): EntityLink;
-    /** 删一条关系；返回是否真的删掉了（幂等） */
-    unlink(from: string, to: string, kind: string): boolean;
-    /** 出边 + 入边（入边 = 「谁指向我」，不需要调用方写反向） */
-    linksOf(id: string): LinkSets;
 
     // ── 委派记录 + 回执（批 25 / P0-2；154 收为 C1 薄叠加）────────────
     /** 插入一行；唯一键 `(lease_id, request_id)` 冲突时返回已存在那行（created=false） */
@@ -1142,7 +1119,6 @@ function projectIdOf(chat: Chat): string {
 
 function chatToWork(chat: Chat): WorkInput {
     const closedAt = chat.data['closedAt'];
-    const pinnedAt = chat.data['pinnedAt'];
     return {
         id: chat.id,
         title: dataText(chat, 'title'),
@@ -1152,8 +1128,6 @@ function chatToWork(chat: Chat): WorkInput {
         dir: dataText(chat, 'dir') || null,
         status: dataText(chat, 'status') || 'open',
         closedAt: typeof closedAt === 'number' ? closedAt : null,
-        // 非正数 / 非数一律当没置顶（与 UI 侧 `pinnedAtOf` 同一判据，手改库也不会多出脏行）
-        pinnedAt: typeof pinnedAt === 'number' && pinnedAt > 0 ? pinnedAt : null,
         // 批 24：task 级工作流（null = 普通态；有值 = 工作流态）
         flowId: typeof chat.data['flowId'] === 'string' && chat.data['flowId'] !== '' ? chat.data['flowId'] : null,
         // 批 24 v3：审批挡覆写（null = 跟随全局默认）
@@ -2086,23 +2060,6 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         return undefined;
     };
 
-    /** `blocks` 边是否已经从 start 走到 target（建边前用它挡环） */
-    const blocksReaches = (start: string, target: string): boolean => {
-        const seen = new Set<string>();
-        const stack = [start];
-        while (stack.length > 0) {
-            const current = stack.pop()!;
-            if (current === target) return true;
-            if (seen.has(current)) continue;
-            seen.add(current);
-            const rows = db
-                .prepare("SELECT to_id FROM work_links WHERE from_id = ? AND kind = 'blocks'")
-                .all(current) as Array<Record<string, unknown>>;
-            for (const row of rows) stack.push(String(row['to_id']));
-        }
-        return false;
-    };
-
     /** 事件名 = `<type>.<verb>`：插件事件因此自动带上自己的命名空间 */
 
     /**
@@ -2377,7 +2334,6 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     // 归不了就落 open 并**念出来**（写入路径已经只认两态，脏值进不去）
                     status: normalizeLegacyStatus(id, rawStatus, String(row['name'])),
                     closedAt: typeof data['closedAt'] === 'number' ? data['closedAt'] : null,
-                    pinnedAt: typeof data['pinnedAt'] === 'number' ? data['pinnedAt'] : null,
                     // 老 chats 没有聚焦这一维（2026-12-13：单条焦点已退役）
                     createdAt,
                     // 历史任务没有「最后改动」概念：用创建时刻兜，别让迁移当天变成全员更新
@@ -3367,8 +3323,6 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 db.prepare('DELETE FROM agent_session_messages WHERE bot_id = ?').run(botRow.id);
                 db.prepare('DELETE FROM agent_session_state WHERE bot_id = ?').run(botRow.id);
             }
-            // 关系边以前也靠 entities 级联 —— 现在自己清（生产 0 行，但读端 links.list 还在）
-            db.prepare('DELETE FROM work_links WHERE from_id = ? OR to_id = ?').run(chatId, chatId);
             // 2026-12-17（#1025 review）：产物表同样靠点名删 —— 漏了会留孤儿（无 FK）
             db.prepare('DELETE FROM work_artifacts WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM chat_drafts WHERE owner_id = ?').run(chatId);
@@ -3438,29 +3392,6 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         saveProject(project: ProjectInput): ProjectRecord {
             return writeProject(project);
-        },
-        link(from: string, to: string, kind: string): EntityLink {
-            if (!isLinkKind(kind)) {
-                throw new Error(
-                    `关系 kind 不合法：${kind}（core 用 related / blocks / duplicate；插件用 <plugin_id>/<kind>）`,
-                );
-            }
-            if (from === to) throw new Error(`实体不能和自己建立关系：${from}`);
-            for (const id of [from, to]) {
-                if (readEntity(id) === undefined) throw new Error(`实体不存在：${id}`);
-            }
-            // blocks 是有向的「先 A 后 B」：再加 A→…→A 会让两边永远等对方
-            if (kind === 'blocks' && blocksReaches(to, from)) {
-                throw new Error(`blocks 会成环：${from} → ${to} → … → ${from}`);
-            }
-            db.prepare('INSERT OR IGNORE INTO work_links (from_id, to_id, kind) VALUES (?,?,?)').run(from, to, kind);
-            return { from, to, kind };
-        },
-        unlink(from: string, to: string, kind: string): boolean {
-            const result = db
-                .prepare('DELETE FROM work_links WHERE from_id = ? AND to_id = ? AND kind = ?')
-                .run(from, to, kind);
-            return Number(result.changes) > 0;
         },
         insertDelegation(input: DelegationInsertInput): { row: DelegationRecord; created: boolean } {
             const at = input.createdAt ?? Date.now();
@@ -3697,20 +3628,6 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             ctx: { catalog: FlowCatalog | null | undefined },
         ): { work: WorkRecord; flowCurrent: string | null } {
             return workStore.moveWorkFlow(workId, action, opts, ctx);
-        },
-        linksOf(id: string): LinkSets {
-            const outRows = db
-                .prepare('SELECT from_id, to_id, kind FROM work_links WHERE from_id = ? ORDER BY rowid ASC')
-                .all(id) as Array<Record<string, unknown>>;
-            const inRows = db
-                .prepare('SELECT from_id, to_id, kind FROM work_links WHERE to_id = ? ORDER BY rowid ASC')
-                .all(id) as Array<Record<string, unknown>>;
-            const toLink = (row: Record<string, unknown>): EntityLink => ({
-                from: String(row['from_id']),
-                to: String(row['to_id']),
-                kind: String(row['kind']),
-            });
-            return { out: outRows.map(toLink), in: inRows.map(toLink) };
         },
         /*
          * 生命周期状态在 **bot 行**上（2026-12-10，u239：`room_status` 退役）。

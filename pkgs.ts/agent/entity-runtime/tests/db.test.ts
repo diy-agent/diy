@@ -25,7 +25,6 @@ function taskInput(id: string, extra: Partial<WorkInput> = {}): WorkInput {
         dir: null,
         status: 'open',
         closedAt: null,
-        pinnedAt: null,
         ...extra,
     };
 }
@@ -189,7 +188,6 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         ['task_batches', 'work_batches'],
         ['artifacts', 'work_artifacts'],
         ['counters', 'work_counters'],
-        ['entity_links', 'work_links'],
         ['journal', 'work_journal'],
         ['entity_items', 'chat_entries'],
         ['deliveries', 'chat_deliveries'],
@@ -215,7 +213,6 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         ['items_fact_owner_seq', 'chat_entries_fact_owner_seq'],
         ['items_interrupted', 'chat_entries_interrupted'],
         ['items_item_id', 'chat_entries_item_id'],
-        ['entity_links_to', 'work_links_to'],
         ['journal_bot_id', 'work_journal_chat'],
         ['task_batches_one_active', 'work_batches_one_active'],
         ['task_batches_task', 'work_batches_task'],
@@ -275,27 +272,6 @@ function rollbackTablePrefix(db: DatabaseSync): void {
 }
 
 describe('chats 持久化', () => {
-    it('置顶时刻进库、能回来（任 = `tasks.pinned_at`，`data.pinnedAt` 只是它的投影）', async () => {
-        const store = openTestStore(':memory:');
-        store.saveWork(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
-        expect(store.workOf('t')?.pinnedAt).toBe(1_700_000_000_000);
-    });
-
-    it('取消置顶清成 NULL（不是留个 0），重存后 `data.pinnedAt` 整个消失', async () => {
-        const store = openTestStore(':memory:');
-        store.saveWork(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
-        store.saveWork(taskInput('t', { pinnedAt: null }));
-        expect(store.workOf('t')?.pinnedAt).toBeNull();
-    });
-
-    it('saveChat（Chat.data 那条路）也带得动置顶 —— UI 走的正是它', async () => {
-        const store = openTestStore(':memory:');
-        store.saveChat({ ...chat, data: { ...chat.data, pinnedAt: 1_700_000_000_500 } });
-        expect(store.workOf('task-abc')?.pinnedAt).toBe(1_700_000_000_500);
-        store.saveChat({ ...chat, data: { ...chat.data, pinnedAt: null } });
-        expect(store.workOf('task-abc')?.pinnedAt).toBeNull();
-    });
-
     it('批 11 / u43：saveChat(task) 兼容写入 work_works，但 listChats 不再派生 task 房', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
@@ -703,61 +679,6 @@ describe('实体 + 域表', () => {
         // 同样的内容再存一遍（botOf 每次启动都这么干）：不盖时间
         expect(store.saveWork(taskInput('t', { updatedAt: 2_000 })).updatedAt).toBe(1_000);
         expect(store.saveWork(taskInput('t', { updatedAt: 3_000, title: '改名' })).updatedAt).toBe(3_000);
-    });
-});
-
-describe('实体关系（替代父子）', () => {
-    it('link / linksOf：出边入边都算（不要求手写反向）', async () => {
-        const store = openTestStore(':memory:');
-        store.saveWork(taskInput('a'));
-        store.saveWork(taskInput('b'));
-        store.link('a', 'b', 'related');
-
-        expect(store.linksOf('a')).toEqual({ out: [{ from: 'a', to: 'b', kind: 'related' }], in: [] });
-        expect(store.linksOf('b')).toEqual({ out: [], in: [{ from: 'a', to: 'b', kind: 'related' }] });
-    });
-
-    it('重复建边幂等；unlink 返回是否真删了', async () => {
-        const store = openTestStore(':memory:');
-        store.saveWork(taskInput('a'));
-        store.saveWork(taskInput('b'));
-        store.link('a', 'b', 'related');
-        store.link('a', 'b', 'related');
-        expect(store.linksOf('a').out).toHaveLength(1);
-
-        expect(store.unlink('a', 'b', 'related')).toBe(true);
-        expect(store.unlink('a', 'b', 'related')).toBe(false);
-    });
-
-    it('kind：core 三种之外必须带插件命名空间', async () => {
-        const store = openTestStore(':memory:');
-        store.saveWork(taskInput('a'));
-        store.saveWork(taskInput('b'));
-        expect(() => store.link('a', 'b', 'parent')).toThrow(/kind 不合法/);
-        expect(store.link('a', 'b', '@acme/github/implements')).toMatchObject({ kind: '@acme/github/implements' });
-    });
-
-    it('自连 / 实体不存在 / blocks 成环都拒绝', async () => {
-        const store = openTestStore(':memory:');
-        for (const id of ['a', 'b', 'c']) store.saveWork(taskInput(id));
-
-        expect(() => store.link('a', 'a', 'related')).toThrow(/自己/);
-        expect(() => store.link('a', 'ghost', 'related')).toThrow(/不存在/);
-
-        store.link('a', 'b', 'blocks');
-        store.link('b', 'c', 'blocks');
-        expect(() => store.link('c', 'a', 'blocks')).toThrow(/成环/);
-        // related 不查环：纯关联允许互相指
-        store.link('b', 'a', 'related');
-    });
-
-    it('删实体带走它的关系（from / to 两个方向）', async () => {
-        const store = openTestStore(':memory:');
-        store.saveWork(taskInput('a'));
-        store.saveWork(taskInput('b'));
-        store.link('a', 'b', 'related');
-        store.deleteChat('a');
-        expect(store.linksOf('b')).toEqual({ out: [], in: [] });
     });
 });
 

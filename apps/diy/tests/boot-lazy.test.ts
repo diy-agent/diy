@@ -50,7 +50,6 @@ beforeEach(async () => {
         dir: '/tmp',
         status: 'open',
         closedAt: null,
-        pinnedAt: null,
     });
     fixture.db.close();
 

@@ -17,7 +17,6 @@ function setup() {
         dir: null,
         status: 'open',
         closedAt: null,
-        pinnedAt: null,
         flowId: 'dev',
         flowCurrent: 'dev',
     });

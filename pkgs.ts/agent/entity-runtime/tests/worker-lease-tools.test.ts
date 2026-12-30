@@ -23,7 +23,6 @@ function setup() {
         dir: null,
         status: 'open',
         closedAt: null,
-        pinnedAt: null,
     });
     seedBot(store, { id: 'owner-bot', type: 'project', domainId: 't1' });
     store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
@@ -159,7 +158,6 @@ describe('worker_lease_* 工具面', () => {
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
         });
         seedBot(other, { id: 'w', type: 'worker', domainId: 't1' });
         const workerTools = buildWorkTools({ workerLeases: { store: other, botId: 'w', workIdOf: (id) => String(id) } });

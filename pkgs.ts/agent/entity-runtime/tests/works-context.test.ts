@@ -112,7 +112,6 @@ describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦
             dir: null,
             status: 'open',
             closedAt: null,
-            pinnedAt: null,
         });
         store.saveWork({
             id: 'w-closed',
@@ -121,7 +120,6 @@ describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦
             dir: null,
             status: 'closed',
             closedAt: 100,
-            pinnedAt: null,
         });
         store.saveWorkItem({ workId: 'w-open', workitem: '做这一步', status: 'open' });
         store.saveWorkItem({ workId: 'w-closed', workitem: '归档里的东西', status: 'open' });
@@ -166,7 +164,6 @@ describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦
                 dir: null,
                 status,
                 closedAt: status === 'closed' ? 100 : null,
-                pinnedAt: null,
             });
         }
         store.appendJournal('w-a', { kind: 'decision', text: '甲的决策' });

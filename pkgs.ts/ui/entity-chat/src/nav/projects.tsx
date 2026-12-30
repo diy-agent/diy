@@ -24,7 +24,7 @@ import { Hourglass, Plus } from 'lucide-react';
 import * as React from 'react';
 
 import { ChatRow } from '../components/ChatRow';
-import { chatTitle, formatActivityAgo, formatAtAbsolute, isPinned, type Chat } from '../model';
+import { chatTitle, formatActivityAgo, formatAtAbsolute, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { diy, useBots, useChats, useWorks } from '../store';
 import { useHoneyDensity } from './honeyDensity';
@@ -433,8 +433,7 @@ function ProjectsBlock({ context }: { context: NavContext }) {
         return () => clearInterval(timer);
     }, [load]);
     const allProjects = chats.filter((chat) => chat.type === 'project');
-    // 批 11 / u43：置顶只对房生效 —— 被 pin 的项目行归置顶区（同一行不在两处重复）
-    const projects = allProjects.filter((chat) => !isPinned(chat));
+    const projects = allProjects;
     const projectIdsKey = projects.map((project) => project.id).join('\n');
     React.useEffect(() => {
         if (projectIdsKey === '') return;
