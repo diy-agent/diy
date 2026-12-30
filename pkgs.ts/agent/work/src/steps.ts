@@ -267,11 +267,14 @@ export interface WorkStepScanHit {
 
 /**
  * 扫描器对一条 step 的下一步动作（纯函数）：
- *   · 只看 wait + waiting + retry 到期；
- *   · attempts >= max → escalate（升级时把 nextAt 清掉，之后返回 none，不刷屏）；
- *   · attempts < max  → nudge。
+ *   · 先看 **open + dueAt 到期** → escalate（「说好要做，但一直没开始 / 没发出」；do 与 wait 都管）；
+ *     （open 的重复 escalate 由持久层按事件抑制，见 stepStore.scanWorkSteps）
+ *   · 再看 wait + waiting + retry 到期：attempts >= max → escalate（升级清 nextAt、不刷屏）；attempts < max → nudge。
  */
 export function stepScanAction(step: WorkStepRecord, now: number): WorkStepScanAction {
+    if (step.status === 'open') {
+        return step.dueAt !== null && now >= step.dueAt ? 'escalate' : 'none';
+    }
     if (step.type !== 'wait' || step.status !== 'waiting') return 'none';
     const retry = (step.data as WorkStepWaitData).retry;
     if (retry === undefined || retry.nextAt === undefined) return 'none';

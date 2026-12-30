@@ -128,7 +128,7 @@ import {
 } from './workItems-remind';
 import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
-import { type WorkContextFacts, type WorkItemFacts, type WorksContextSource } from '@diy-agent/work';
+import { requestIdOf, type WorkContextFacts, type WorkItemFacts, type WorksContextSource } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
@@ -2416,6 +2416,7 @@ export class BotRuntime {
                                     store: this.deps.domainStore,
                                     botId,
                                     workIdOf: (input: unknown) => this.workIdOf(input),
+                                    requestIdOf,
                                 },
                             }
                           : {}),
@@ -2758,6 +2759,7 @@ export class BotRuntime {
             works.map(async (work) => {
                 const workItems = await this.deps.store.listWorkItems(work.id);
                 const flowEvents = await this.deps.store.listFlowEvents(work.id);
+                const workSteps = await this.deps.store.listWorkSteps(work.id);
                 const approvalMode = resolveApprovalMode({
                     work: work.approvalMode ?? null,
                     projectBot: projectModes.get(work.projectId) ?? null,
@@ -2786,6 +2788,7 @@ export class BotRuntime {
                     approvalMode: work.approvalMode ?? null,
                     workItems,
                     flowEvents,
+                    ...(workSteps.length === 0 ? {} : { steps: workSteps }),
                     ...(hint === undefined ? {} : { hint }),
                 };
             }),

@@ -316,7 +316,11 @@ export const worksApi = RpcSchema.group({
                     input: {
                         workId: Id.describe('Work id'),
                         id: z.string().min(1).describe('step id'),
-                        requestId: z.string().min(1).describe('回执带的 request_id（须等于当前 id@r<rev>）'),
+                        requestId: z
+                            .string()
+                            .min(1)
+                            .optional()
+                            .describe('回执带的 request_id（缺省 = 当前 `<workId>:<id>@r<rev>`）'),
                         actor: z.string().min(1).optional().describe('谁记的（bot id / human；审计字段）'),
                         replyTo: z.string().min(1).optional(),
                         artifactVersion: z.number().int().optional(),
@@ -1540,7 +1544,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'works.steps.add': '新建一条动态步骤（type+data 严格校验；open / rev=1）',
     'works.steps.update': '改步骤（语义变更 rev++；waiting 退回 open；无变化不误伤）',
     'works.steps.notify': '记一次步骤通知（sent / nudge / escalate）',
-    'works.steps.receipt': '记一条步骤回执（requestId 匹配当前 rev 才 done；否则 stale）',
+    'works.steps.receipt': '记一条步骤回执（requestId 缺省=当前 rev；匹配当前 rev 才 done，否则 stale）',
     'works.steps.complete': '完成一条步骤（open/waiting → done）',
     'works.steps.cancel': '取消一条步骤（软取消，行留事件留痕）',
     'works.events': '某个 Work 的全部事件（worker 节点 / 评审回执 / 工作流阶段；按 seq 正序）',

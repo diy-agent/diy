@@ -17,6 +17,7 @@ import {
     parseWorkStepData,
     requestIdOf,
     stepScanAction,
+    worksContextValue,
     type WorkStepRecord,
 } from '@diy-agent/work';
 
@@ -222,19 +223,21 @@ describe('work_steps：update / rev / 回执校验', () => {
         expect(dones).toHaveLength(1);
     });
 
-    it('after 环检测：A→B→A 拒绝；更新出环也拒绝（未知前置保持不放行但不报错）', () => {
+    it('after 环检测与存在性：A→B→A 拒绝；指向不存在的 step 拒（add / update 都拒）', () => {
         const store = setup();
-        store.addWorkStep({ workId: 'w1', id: 'a', title: 'a', type: 'do', after: ['b'] });
-        expect(() => store.addWorkStep({ workId: 'w1', id: 'b', title: 'b', type: 'do', after: ['a'] })).toThrow(
-            /循环依赖/,
-        );
-        store.addWorkStep({ workId: 'w1', id: 'c', title: 'c', type: 'do' });
-        store.addWorkStep({ workId: 'w1', id: 'b', title: 'b', type: 'do', after: ['c'] });
-        expect(() => store.updateWorkStep({ workId: 'w1', id: 'c', after: ['a'] })).toThrow(/循环依赖/);
-        // 未知前置：允许建，但不放行（canStartStep=false）
-        store.addWorkStep({ workId: 'w1', id: 'future', title: 'future', type: 'do', after: ['not-yet'] });
+        // 前置必须已存在：指向不存在 id 直接拒
+        expect(() =>
+            store.addWorkStep({ workId: 'w1', id: 'future', title: 'future', type: 'do', after: ['not-yet'] }),
+        ).toThrow(/不存在的 step/);
+        store.addWorkStep({ workId: 'w1', id: 'a', title: 'a', type: 'do' });
+        store.addWorkStep({ workId: 'w1', id: 'b', title: 'b', type: 'do', after: ['a'] });
+        // 更新成环（a after b，而 b after a）→ 拒
+        expect(() => store.updateWorkStep({ workId: 'w1', id: 'a', after: ['b'] })).toThrow(/循环依赖/);
+        // 更新指向不存在 → 拒
+        expect(() => store.updateWorkStep({ workId: 'w1', id: 'a', after: ['nope'] })).toThrow(/不存在的 step/);
         const all = Object.fromEntries(store.listWorkSteps('w1').map((s) => [s.id, s]));
-        expect(canStartStep(all['future']!, all)).toBe(false);
+        expect(canStartStep(all['a']!, all)).toBe(true);
+        expect(canStartStep(all['b']!, all)).toBe(false);
     });
 
     it('done/cancelled 不能再改；done 不能取消；cancelled 软取消可选择不放行 after', () => {
@@ -253,20 +256,33 @@ describe('work_steps：update / rev / 回执校验', () => {
 });
 
 describe('work_steps：after 依赖 / 扫描 / 阻塞', () => {
-    it('after：前置都 done/cancelled 才可做；未知前置不放行', () => {
+    it('after：前置都 done/cancelled 才可做；complete 前置未满足拒绝（force 可必须放行）', () => {
         const store = setup();
         store.addWorkStep({ workId: 'w1', id: 'edit', title: '改代码', type: 'do' });
         store.addWorkStep({ workId: 'w1', id: 'test', title: '跑测试', type: 'do', after: ['edit'] });
-        store.addWorkStep({ workId: 'w1', id: 'ghost', title: '等不存在', type: 'do', after: ['nope'] });
+        // 指向不存在的 after：add 就拒（不再允许先建后补）
+        expect(() =>
+            store.addWorkStep({ workId: 'w1', id: 'ghost', title: '等不存在', type: 'do', after: ['nope'] }),
+        ).toThrow(/不存在的 step/);
 
         const byId = Object.fromEntries(store.listWorkSteps('w1').map((s) => [s.id, s]));
         expect(canStartStep(byId['test']!, byId)).toBe(false);
-        expect(canStartStep(byId['ghost']!, byId)).toBe(false);
         expect(canStartStep(byId['edit']!, byId)).toBe(true);
 
+        // 前置未满足：complete 被拒
+        expect(() => store.completeWorkStep({ workId: 'w1', id: 'test' })).toThrow(/前置未完成.*edit/);
+        // force=true（如 escalate ask 的「跳过」）→ 放行
+        store.completeWorkStep({ workId: 'w1', id: 'test', force: true });
+        expect(store.workStepOf('w1', 'test')?.status).toBe('done');
+
+        // 正常路径：edit done 后 test 才可 complete
+        store.addWorkStep({ workId: 'w1', id: 'test2', title: '再测', type: 'do', after: ['edit'] });
+        expect(() => store.completeWorkStep({ workId: 'w1', id: 'test2' })).toThrow(/前置未完成/);
         store.completeWorkStep({ workId: 'w1', id: 'edit' });
         const byId2 = Object.fromEntries(store.listWorkSteps('w1').map((s) => [s.id, s]));
-        expect(canStartStep(byId2['test']!, byId2)).toBe(true);
+        expect(canStartStep(byId2['test2']!, byId2)).toBe(true);
+        store.completeWorkStep({ workId: 'w1', id: 'test2' });
+        expect(store.workStepOf('w1', 'test2')?.status).toBe('done');
 
         expect(isStepBlockingWork({ status: 'open' })).toBe(true);
         expect(isStepBlockingWork({ status: 'waiting' })).toBe(true);
@@ -319,8 +335,65 @@ describe('work_steps：after 依赖 / 扫描 / 阻塞', () => {
         expect(stepScanAction(base({ data: { to: 'x', retry: { attempts: 2, max: 2, nextAt: 10 } } }), 10)).toBe(
             'escalate',
         );
+        // open：没有 dueAt 不扫；dueAt 到 → escalate（do / wait 一样）
         expect(stepScanAction(base({ status: 'open' }), 10)).toBe('none');
+        expect(stepScanAction(base({ status: 'open', dueAt: 10 }), 9)).toBe('none');
+        expect(stepScanAction(base({ status: 'open', dueAt: 10 }), 10)).toBe('escalate');
+        expect(stepScanAction(base({ status: 'open', dueAt: 10, type: 'do', data: {} }), 10)).toBe('escalate');
         expect(stepScanAction(base({ type: 'do' }), 10)).toBe('none');
+    });
+
+    it('open + dueAt 过期 → escalate（只一次）；do 不改变状态；新窗口后可再次 escalate', async () => {
+        const store = setup();
+        store.addWorkStep({ workId: 'w1', id: 'a', title: '做一件事', type: 'do', dueAt: 100 });
+        expect(store.scanWorkSteps(99)).toEqual([]);
+        expect(store.scanWorkSteps(100)).toMatchObject([{ step: { id: 'a' }, action: 'escalate' }]);
+        // escalate 记录：do 只记事件，状态仍 open
+        store.notifyWorkStep({ workId: 'w1', id: 'a', reason: 'escalate', note: '过期升级' });
+        expect(store.workStepOf('w1', 'a')?.status).toBe('open');
+        expect(store.listStepEvents('w1', 'a').at(-1)).toMatchObject({
+            kind: 'step.notified',
+            data: { reason: 'escalate' },
+        });
+        // 同一窗口不重复 escalate
+        expect(store.scanWorkSteps(1_000_000)).toEqual([]);
+        // 改了 dueAt（新窗口）→ 重新可扫（updated_at 晚于上次 escalate 事件）
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        store.updateWorkStep({ workId: 'w1', id: 'a', dueAt: 2_000_000 });
+        expect(store.scanWorkSteps(2_000_000)).toMatchObject([{ step: { id: 'a' }, action: 'escalate' }]);
+    });
+
+    it('worksContextValue：每条 Work 带未结 steps 摘要（waiting 带 requestId；已结的过滤）', () => {
+        const store = setup();
+        store.addWorkStep({ workId: 'w1', id: 'plan', title: '拆计划', type: 'do' });
+        store.addWorkStep({
+            workId: 'w1',
+            id: 'review',
+            title: '等审',
+            type: 'wait',
+            after: ['plan'],
+            data: { to: 'dev', retry: { attempts: 0, max: 2 } },
+        });
+        store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'sent', nextAt: 123 });
+        store.addWorkStep({ workId: 'w1', id: 'later', title: '收尾', type: 'do' });
+        store.completeWorkStep({ workId: 'w1', id: 'later' });
+        const value = worksContextValue({
+            works: [
+                {
+                    id: 'w1',
+                    number: 1,
+                    title: 'T',
+                    status: 'open',
+                    workItems: [],
+                    steps: store.listWorkSteps('w1'),
+                },
+            ],
+        });
+        const entry = value?.['1'];
+        expect(entry?.steps).toEqual([
+            'plan (do/open): 拆计划',
+            'review (wait/waiting after=plan): 等审 → dev · requestId=w1:review@r1',
+        ]);
     });
 
     it('删除 Work 时清理 work_steps', () => {
@@ -346,6 +419,7 @@ describe('work_step_* 工具面', () => {
                     calls.push(input);
                     return String(input);
                 },
+                requestIdOf,
             },
         });
         return { store, tools, calls };
@@ -436,6 +510,23 @@ describe('work_step_* 工具面', () => {
             requestId: requestIdOf(sent),
             replyTo: 'msg-1',
         })) as { step: WorkStepRecord; accepted: boolean };
+        expect(rec.accepted).toBe(true);
+        expect(store.workStepOf('w1', 'review')?.status).toBe('done');
+    });
+
+    it('wait：receipt 的 requestId 可省（缺省 = 当前 rev 派生的那个）', async () => {
+        const { store, tools } = setupTools();
+        await toolOf(tools, 'work_step_add').execute({
+            workId: 'w1',
+            id: 'review',
+            title: '请审',
+            type: 'wait',
+            data: { to: 'reviewer', retry: { attempts: 0, max: 1 } },
+        });
+        await toolOf(tools, 'work_step_notify').execute({ workId: 'w1', id: 'review', reason: 'sent', nextAt: 1 });
+        const rec = (await toolOf(tools, 'work_step_receipt').execute({ workId: 'w1', id: 'review' })) as {
+            accepted: boolean;
+        };
         expect(rec.accepted).toBe(true);
         expect(store.workStepOf('w1', 'review')?.status).toBe('done');
     });

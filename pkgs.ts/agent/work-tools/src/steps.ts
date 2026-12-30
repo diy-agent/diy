@@ -38,8 +38,13 @@ export function stepTools(host: WorkStepHost): ToolSet {
                 data: StepDataSchema.optional().describe(
                     'type 私有字段：do{verify?,acceptBy?:auto|human} / wait{to, expect?, retry?:{attempts,max,nextAt?}}',
                 ),
-                after: z.array(z.string().min(1)).optional().describe('前置 step id 数组'),
-                dueAt: z.number().int().nullable().optional().describe('截止时刻（毫秒；null=无期限）'),
+                after: z.array(z.string().min(1)).optional().describe('前置 step id 数组（必须已存在；成环拒）'),
+                dueAt: z
+                    .number()
+                    .int()
+                    .nullable()
+                    .optional()
+                    .describe('截止时刻（毫秒；null=无期限）。open 超 dueAt 会被扫描器 escalate'),
             }),
             execute: async ({ workId, id, title, type, data, after, dueAt }) => {
                 const targetWork = await host.workIdOf(workId);
@@ -108,22 +113,25 @@ export function stepTools(host: WorkStepHost): ToolSet {
         work_step_receipt: tool({
             description:
                 '**何时用**：收到（或试图记录）一条 wait 步骤的回执。' +
-                '**效果**：requestId 必须等于当前 `<workId>:<id>@r<rev>` 才 accepted（步骤→done 并记 step.done）；' +
-                '否则只记 stale step.receipt 不改状态。同 requestId 重投幂等。',
+                '**效果**：requestId 缺省 = 当前 `<workId>:<id>@r<rev>`（回执必须对得上当前 rev 才 accepted → 步骤→done）；' +
+                '对不上只记 stale step.receipt 不改状态。同 requestId 重投幂等。',
             inputSchema: z.object({
                 workId: z.string().min(1).describe('Work id'),
                 id: z.string().min(1).describe('step id'),
-                requestId: z.string().min(1).describe('回执带的 request_id（须等于当前 id@r<rev>）'),
+                requestId: z.string().min(1).optional().describe('回执带的 request_id（缺省 = 当前 rev 派生的那个）'),
                 replyTo: z.string().min(1).optional().describe('回执回复的是哪条消息 id'),
                 artifactVersion: z.number().int().optional().describe('复核的产物版本'),
                 note: z.string().optional(),
             }),
             execute: async ({ workId, id, requestId, replyTo, artifactVersion, note }) => {
                 const targetWork = await host.workIdOf(workId);
+                const steps = await host.store.listWorkSteps(targetWork);
+                const step = steps.find((s) => s.id === id);
+                if (step === undefined) throw new Error(`step 不存在：${targetWork}/${id}`);
                 return await host.store.recordWorkStepReceipt({
                     workId: targetWork,
                     id,
-                    requestId,
+                    requestId: requestId ?? host.requestIdOf(step),
                     actor: host.botId,
                     ...(replyTo === undefined ? {} : { replyTo }),
                     ...(artifactVersion === undefined ? {} : { artifactVersion }),
@@ -134,7 +142,8 @@ export function stepTools(host: WorkStepHost): ToolSet {
 
         work_step_complete: tool({
             description:
-                '**何时用**：一条 do 步骤（或人工裁决的 step）做完了。**效果**：open/waiting → done，写 step.done 事件。',
+                '**何时用**：一条 do 步骤（或人工裁决的 step）做完了。**效果**：open/waiting → done，写 step.done 事件；' +
+                'after 前置未满足（不全 done/cancelled）会被拒。',
             inputSchema: z.object({
                 workId: z.string().min(1).describe('Work id'),
                 id: z.string().min(1).describe('step id'),

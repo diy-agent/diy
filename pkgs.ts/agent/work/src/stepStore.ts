@@ -13,6 +13,7 @@ import {
     WORK_STEP_TYPES,
     canStartStep,
     hasAfterCycle,
+    isAfterSatisfied,
     nextWorkStepRetry,
     parseWorkStepData,
     receiptMatchesStep,
@@ -135,7 +136,12 @@ export function createWorkStepsStore(db: DbWriter) {
         if (workStepOf(input.workId, input.id) !== undefined) {
             throw new Error(`step 已存在：${input.workId}/${input.id}`);
         }
-        if (hasAfterCycle(input.id, after, listWorkSteps(input.workId))) {
+        const existing = listWorkSteps(input.workId);
+        const existingIds = new Set(existing.map((step) => step.id));
+        for (const dep of after) {
+            if (!existingIds.has(dep)) throw new Error(`step.after 指向不存在的 step：${dep}`);
+        }
+        if (hasAfterCycle(input.id, after, existing)) {
             throw new Error(`step.after 形成循环依赖：${input.id} → ${after.join(' / ')}`);
         }
         const now = Date.now();
@@ -202,8 +208,15 @@ export function createWorkStepsStore(db: DbWriter) {
         const sameData = JSON.stringify(nextData) === JSON.stringify(previous.data);
         // 完全没变 = 不做事（不误伤 rev / waiting / attempts）
         if (title === previous.title && sameAfter && dueAt === previous.dueAt && sameData) return previous;
-        if (!sameAfter && hasAfterCycle(input.id, after, listWorkSteps(input.workId))) {
-            throw new Error(`step.after 形成循环依赖：${input.id} → ${after.join(' / ')}`);
+        if (!sameAfter) {
+            const existing = listWorkSteps(input.workId);
+            const existingIds = new Set(existing.map((step) => step.id));
+            for (const dep of after) {
+                if (!existingIds.has(dep)) throw new Error(`step.after 指向不存在的 step：${dep}`);
+            }
+            if (hasAfterCycle(input.id, after, existing)) {
+                throw new Error(`step.after 形成循环依赖：${input.id} → ${after.join(' / ')}`);
+            }
         }
         let data: WorkStepData = nextData;
         // rev++ ⇒ 新 request_id；若原来在等回执，旧回执作废，退回 open（重试归零）
@@ -253,13 +266,31 @@ export function createWorkStepsStore(db: DbWriter) {
         };
     };
 
-    /** 记录一次通知（sent / nudge / escalate）；wait 才需要 */
+    /** 记录一次通知（sent / nudge / escalate）；wait 改状态为 waiting；do 只记事件（不改状态，仅推 updated_at 以标记本次超时已升级） */
     const notifyWorkStep = (input: WorkStepNotifyInput): WorkStepRecord => {
         const previous = workStepOf(input.workId, input.id);
         if (previous === undefined) throw new Error(`step 不存在：${input.workId}/${input.id}`);
-        if (previous.type !== 'wait') throw new Error(`只有 wait 类型的 step 能 notified：${input.workId}/${input.id}`);
         if (previous.status === 'done' || previous.status === 'cancelled') {
             throw new Error(`step 已 ${previous.status}，不能再通知：${input.workId}/${input.id}`);
+        }
+        if (previous.type === 'do') {
+            // do 没有 waiting / retry：只记一条 step.notified 事件（如 open + dueAt 到期后的 escalate）
+            const now = Date.now();
+            db.prepare('UPDATE work_steps SET updated_at = ? WHERE work_id = ? AND id = ?').run(now, input.workId, input.id);
+            appendStepEvent(db, {
+                eventId: null,
+                workId: input.workId,
+                kind: 'step.notified',
+                stepId: input.id,
+                actor: input.actor ?? null,
+                at: now,
+                data: {
+                    reason: input.reason,
+                    ...(input.note === undefined ? {} : { note: input.note }),
+                    requestId: requestIdOf(previous),
+                },
+            });
+            return { ...previous, updatedAt: now };
         }
         const waitData = previous.data as WorkStepWaitData;
         const nextAt = input.reason === 'escalate' ? undefined : input.nextAt === null ? undefined : input.nextAt;
@@ -344,17 +375,28 @@ export function createWorkStepsStore(db: DbWriter) {
         return { step: { ...previous, status: 'done', updatedAt: now }, accepted: true };
     };
 
-    /** 本地步骤/manual 完成（open/waiting → done） */
+    /** 本地步骤/manual 完成（open/waiting → done）；after 未满足拒（force=true 强制放行——如 escalate ask 的「跳过」） */
     const completeWorkStep = (input: {
         workId: string;
         id: string;
         actor?: string;
         evidence?: string;
+        force?: boolean;
     }): WorkStepRecord => {
         const previous = workStepOf(input.workId, input.id);
         if (previous === undefined) throw new Error(`step 不存在：${input.workId}/${input.id}`);
         if (previous.status === 'done') return previous;
         if (previous.status === 'cancelled') throw new Error(`step 已 cancelled，不能 done：${input.workId}/${input.id}`);
+        if (input.force !== true) {
+            const byId = new Map(listWorkSteps(input.workId).map((step) => [step.id, step]));
+            if (!isAfterSatisfied(previous, byId)) {
+                const pending = previous.after.filter((dep) => {
+                    const target = byId.get(dep);
+                    return target === undefined || (target.status !== 'done' && target.status !== 'cancelled');
+                });
+                throw new Error(`step 的前置未完成（after: ${pending.join(' / ')}）：不能完成 ${input.id}`);
+            }
+        }
         const now = Date.now();
         db.prepare('UPDATE work_steps SET status = ?, updated_at = ? WHERE work_id = ? AND id = ?').run(
             'done',
@@ -399,16 +441,28 @@ export function createWorkStepsStore(db: DbWriter) {
         return { ...previous, status: 'cancelled', updatedAt: now };
     };
 
-    /** 扫描所有到期的 wait step（返回需要 nudge/escalate 的） */
+    /** 扫描到期 step（wait+waiting 到期 / open+dueAt 过期），返回需要 nudge/escalate 的 */
     const scanWorkSteps = (now: number = Date.now()): WorkStepScanHit[] => {
         const rows = db
-            .prepare("SELECT * FROM work_steps WHERE type = 'wait' AND status = 'waiting'")
-            .all() as Array<Record<string, unknown>>;
+            .prepare(
+                "SELECT * FROM work_steps WHERE (type = 'wait' AND status = 'waiting') " +
+                    "OR (status = 'open' AND due_at IS NOT NULL AND due_at <= ?)",
+            )
+            .all(now) as Array<Record<string, unknown>>;
+        const escalatedStmt = db.prepare(
+            "SELECT 1 AS x FROM work_events WHERE work_id = ? AND step_id = ? AND kind = 'step.notified' " +
+                "AND at >= ? AND json_extract(data, '$.reason') = 'escalate' LIMIT 1",
+        );
         const hits: WorkStepScanHit[] = [];
         for (const row of rows) {
             const step = readStepRow(row);
             const action = stepScanAction(step, now);
-            if (action !== 'none') hits.push({ step, action });
+            if (action === 'none') continue;
+            // open 超时 escalate 一次就够：本次定义（updated_at 之后）已记过 escalate → 不再刷
+            if (step.status === 'open' && escalatedStmt.get(step.workId, step.id, step.updatedAt) !== undefined) {
+                continue;
+            }
+            hits.push({ step, action });
         }
         return hits;
     };

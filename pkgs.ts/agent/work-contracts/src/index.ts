@@ -198,6 +198,8 @@ export interface WorkStepsPortStore {
         id: string;
         actor?: string;
         evidence?: string;
+        /** 跳过 after 前置检查（如 escalate ask 的「跳过」） */
+        force?: boolean;
     }): MaybePromise<WorkStepRecord>;
     cancelWorkStep(input: {
         workId: string;
@@ -212,4 +214,6 @@ export interface WorkStepHost {
     store: WorkStepsPortStore;
     botId: string;
     workIdOf: (input: unknown) => MaybePromise<string>;
+    /** 当前 rev 的 request_id（`<workId>:<id>@r<rev>`）—— 工具不直引 @diy-agent/work 的值实现 */
+    requestIdOf: (step: Pick<WorkStepRecord, 'workId' | 'id' | 'rev'>) => string;
 }
