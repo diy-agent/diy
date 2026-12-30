@@ -688,6 +688,23 @@ export const workItemsApi = RpcSchema.group({
             output: Any,
         }),
         /**
+         * 人设 / 清一条WorkItem的优先级（2026-12-30 Work #278）。
+         *
+         * 只动 `priority` 一格：枚举 P0（最高）/ P1 / P2 / P3；`null` = 清成未设。
+         * Work 级优先级 = 它的 WorkItems 的最大优先级投影（不落列，实时算）。
+         */
+        setPriority: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                workItemId: Id.describe('WorkItem id'),
+                priority: z
+                    .enum(['P0', 'P1', 'P2', 'P3'])
+                    .nullable()
+                    .describe('优先级（P0 最高 → P3）；null = 清除（未设）'),
+            },
+            output: Any,
+        }),
+        /**
          * 人自己关闭 / 重开一条（2026-12-09 用户裁：「关闭权在人」）。
          *
          * 为什么人这一侧不走 `workitem_upsert` 的那道查验收的闸：验收没通过而人还是要关，
@@ -1378,6 +1395,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'workItems.text': '这个 Work 在 vars.works 的条目纯文本（YAML；与上下文注入同一份）',
     'workItems.storage': '库里那几行原样（work_items / work_works），给人核对存储用',
     'workItems.setWorkItem': '人改WorkItem正文（只动 workitem 一格）',
+    'workItems.setPriority': '人设 / 清一条WorkItem的优先级（P0-P3；null = 清除；Work 优先级 = WorkItems 最大优先级投影）',
     'works.accept': 'Work 级验收（actor 必填；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
     'works.reject': 'Work 级打回（actor 必填）：done WorkItem 回 open + 原因写 journal',
     'workItems.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
@@ -1476,7 +1494,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
         '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
     works: 'Work：列 / 建 / 改 / 删 / 验收 / 打回',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
-    workItems: 'WorkItem账本：条目 / 产物 / 改正文 / 关闭重开 / 删除',
+    workItems: 'WorkItem账本：条目 / 产物 / 改正文 / 设优先级 / 关闭重开 / 删除',
     workerLeases: 'worker 租约：派活（acquire）/ 心跳 / 释放 / 回收 / 查 / fencing 写 deliverable·receipt',
     usage: '用量花费聚合（看板与 diy usage 同一份数）',
     telemetry: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',

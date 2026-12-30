@@ -323,6 +323,12 @@ export const AssembleGlobalsSchema = z.object({
             z.object({
                 id: z.string().describe('Work id（= work_works.id）'),
                 title: z.string().describe('Work 标题'),
+                priority: z
+                    .enum(['P0', 'P1', 'P2', 'P3'])
+                    .optional()
+                    .describe(
+                        'Work 级优先级 = 它的 WorkItems 的最大优先级投影（P0 最高）；所有 WorkItem 都未设时不出这个键',
+                    ),
                 approvalMode: z
                     .enum(['auto', 'human'])
                     .optional()
@@ -362,7 +368,9 @@ export const AssembleGlobalsSchema = z.object({
                 items: z
                     .array(z.string())
                     .optional()
-                    .describe('未 closed 的 WorkItem（open / done）列表；全 closed 时不出这个键'),
+                    .describe(
+                        '未 closed 的 WorkItem（open / done）列表：`- [状态] #号 首行 (id)`；设了优先级的在 #号 前多一个 `P0`~`P3`；全 closed 时不出这个键',
+                    ),
                 counts: z
                     .object({ open: z.number().int(), done: z.number().int(), closed: z.number().int() })
                     .optional()

@@ -2,13 +2,14 @@
 //
 // 写入：
 //   · 验收 / 打回：`works.accept` / `works.reject`（人动作，**Work 级**，2026-12-28 u74）；
-//   · 关闭 / 重开：`workItems.close`；删：`workItems.remove`；改正文：`workItems.setWorkItem`；
+//   · 关闭 / 重开：`workItems.close`；删：`workItems.remove`；改正文：`workItems.setWorkItem`；设优先级：`workItems.setPriority`；
 //   · flow 阶段动作（Work 级）：`flows.advance / skip / assess / reject`。
 //
 // 账本变更走房间事件订阅 `ledger.changed`（不再轮询）；写完立刻重拉一次。
 import * as React from 'react';
 
 import { actions, diy } from './store';
+import type { WorkItemPriority } from '@diy-agent/protocol';
 import type { WorkItemBoardView } from '@diy-agent/chat-transport-rpc';
 import { useLedgerChange } from './useLedgerChange';
 
@@ -26,6 +27,8 @@ export function useWorkItemBoard(chatId: string): {
     removeWorkItem: (workItemId: string) => Promise<boolean>;
     /** 现场改 WorkItem 正文（只动 workitem 一格） */
     saveWorkItem: (workItemId: string, workitem: string) => Promise<boolean>;
+    /** 设 / 清一条 WorkItem 的优先级（`null` = 清除 / 未设） */
+    setPriority: (workItemId: string, priority: WorkItemPriority | null) => Promise<boolean>;
     /** 推进当前 flow 阶段 */
     advanceFlow: () => Promise<boolean>;
     /** 跳过当前 flow 阶段 */
@@ -110,6 +113,10 @@ export function useWorkItemBoard(chatId: string): {
         ),
         saveWorkItem: React.useCallback(
             (workItemId, workitem) => run(() => diy.workItems.setWorkItem(chatId, workItemId, workitem)),
+            [chatId, run],
+        ),
+        setPriority: React.useCallback(
+            (workItemId, priority) => run(() => diy.workItems.setPriority(chatId, workItemId, priority)),
             [chatId, run],
         ),
         advanceFlow: React.useCallback(() => run(() => diy.flows.advance(chatId)), [chatId, run]),

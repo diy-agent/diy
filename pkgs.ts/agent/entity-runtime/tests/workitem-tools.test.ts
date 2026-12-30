@@ -112,10 +112,47 @@ describe('workitem 工具面', () => {
             inputSchema: { shape: { items: { element: { shape: Record<string, unknown> } } } };
         };
         expect(Object.keys(upsert.inputSchema.shape)).toEqual(['workId', 'items']);
-        expect(Object.keys(upsert.inputSchema.shape.items.element.shape).sort()).toEqual(['id', 'status', 'workitem']);
+        expect(Object.keys(upsert.inputSchema.shape.items.element.shape).sort()).toEqual([
+            'id',
+            'priority',
+            'status',
+            'workitem',
+        ]);
         for (const dead of ['plan', 'todos', 'owner', 'accept', 'parent', 'note', 'progress']) {
             expect(Object.keys(upsert.inputSchema.shape.items.element.shape)).not.toContain(dead);
         }
+    });
+
+    it('priority：P0-P3 / null 清除 / 不给 = 不改（新建 = 未设）；写回 get / list', async () => {
+        const { store, tools } = setup();
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: 'A', priority: 'P0' }] });
+        expect(store.workItemOf('t1', 'u1')?.priority).toBe('P0');
+        // 不给 priority 的更新不动它；改 status 也不把它抹掉
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ id: 'u1', status: 'done' }] });
+        expect(store.workItemOf('t1', 'u1')?.priority).toBe('P0');
+        // 降级 / 清除
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ id: 'u1', priority: 'P2' }] });
+        expect(store.workItemOf('t1', 'u1')?.priority).toBe('P2');
+        const cleared = (await toolOf(tools, 'workitem_upsert').execute({
+            workId: 't1',
+            items: [{ id: 'u1', priority: null }],
+        })) as { items: Array<{ priority: string | null }> };
+        expect(cleared.items[0]?.priority).toBeNull();
+        expect(store.workItemOf('t1', 'u1')?.priority).toBeNull();
+        // get / list 也带出 priority
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ id: 'u1', priority: 'P1' }] });
+        const got = (await toolOf(tools, 'workitem_get').execute({ workId: 't1', ids: ['u1'] })) as {
+            items: Array<{ priority: string | null }>;
+        };
+        expect(got.items[0]?.priority).toBe('P1');
+        const listed = (await toolOf(tools, 'workitem_list').execute({ workId: 't1' })) as {
+            items: Array<{ priority: string | null }>;
+        };
+        expect(listed.items[0]?.priority).toBe('P1');
+        // 非法枚举被拒（store 层校验兜住）
+        await expect(
+            toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ id: 'u1', priority: 'P9' }] }),
+        ).rejects.toThrow();
     });
 
     it('自动盖「来自哪句话」（宿主给的触发消息），模型不用也不能填', async () => {
@@ -271,5 +308,11 @@ describe('worker 受限视图（u78：workerScope 只能把已有条目标 done�
         await expect(
             toolOf(tools, 'workitem_drop').execute({ workId: 't-w', ids: [a.id], reason: '不做了' }),
         ).rejects.toThrow(/worker 不能删 WorkItem/);
+        await expect(
+            toolOf(tools, 'workitem_upsert').execute({
+                workId: 't-w',
+                items: [{ id: a.id, priority: 'P0', status: 'done' }],
+            }),
+        ).rejects.toThrow(/worker 不能改 WorkItem 优先级/);
     });
 });

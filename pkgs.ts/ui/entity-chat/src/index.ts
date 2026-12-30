@@ -65,6 +65,8 @@ export { Modal } from './components/Dialogs';
 // 三段式模型选择器（provider → account → model）：角色的「模型」字段复用它，
 // 空串 = 跟随房间 / 全局默认 —— 不让使用方自己再写一份 key 拼法
 export { ModelPicker } from './components/ModelPicker';
+// WorkItem 优先级（P0 最高）：徽章 + 选择器（2026-12-30 Work #278）—— 目标页 / 左栏 / 详情对话框共用
+export { PriorityBadge, PrioritySelect, WORK_ITEM_PRIORITIES } from './components/WorkItemPriority';
 // 三处同构的模型选择：默认模型配置 / bot 配置 / 聊天页配置共用这一份表格与胶囊
 export { ModelSelectPanel, ModelSelectButton } from './components/ModelSelectPanel';
 // 推理强度：档位来自模型（models.dev reasoning_options），缺省占位符对齐 dsh

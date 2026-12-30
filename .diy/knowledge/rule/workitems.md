@@ -1,5 +1,5 @@
 ---
-desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收 + u80 去聚焦 / u81 活动时间 + 2026-12-30 u4 命名统一 Work）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；唯一账本上下文 vars.works（进行中 Work 自动挂，全部平权）；Work 级工具一律显式传 workId
+desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收 + u80 去聚焦 / u81 活动时间 + 2026-12-30 u4 命名统一 Work + #278 优先级）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；唯一账本上下文 vars.works（进行中 Work 自动挂，全部平权）；Work 级工具一律显式传 workId；priority 挂在 WorkItem，Work 优先级 = WorkItems 最大优先级投影
 updated: 2026-12-30
 ---
 
@@ -10,7 +10,10 @@ updated: 2026-12-30
 ## 数据模型
 
 - **Work**（`work_works`）：`flow_id`（选的工作流；null = 普通态）+ `flow_current`（阶段 id ｜ `__assess__` ｜ null = 走完 / 无 flow）+ `approval_mode`；**没有** `model_key` / `reasoning_effort` / `instructions`（Work 级覆盖三列 2026-12-28 删，无实际作用）。
-- **WorkItem**（`work_items`）：`work_id` / `id`（`u3`）/ `number`（`#3`）/ `workitem`（全文，唯一的名字）/ `status` / `seq` / `assignee_bot_id` / `deliverable` / `receipt`。**只有一级**（没有父子）；不记 plan / todos / notes。
+- **WorkItem**（`work_items`）：`work_id` / `id`（`u3`）/ `number`（`#3`）/ `workitem`（全文，唯一的名字）/ `status` / `seq` / `assignee_bot_id` / `deliverable` / `receipt` / `priority`。**只有一级**（没有父子）；不记 plan / todos / notes。
+- **优先级（2026-12-30 Work #278）**：`work_items.priority` = `P0`（最高）/ `P1` / `P2` / `P3` / `NULL`（未设，**没有默认值**；迁移 161 加列）。
+  - **Work 的优先级 = 它全部 WorkItem 的最大优先级投影**（P0 最高）—— **不落列**，实时算（同 `lastActivityAt` 是只读投影）：`works.list` 的 `priority` / `workItems.boards` 的 `priority` / `vars.works` 条目的 `priority` 同一份口径；所有 WorkItem 都未设时不出这个键。
+  - 写入：人界面 `workItems.setPriority`（`null` = 清除）；agent `workitem_upsert` 的 `priority`（只在用户明确说了优先级时写；worker 不能改）。
 - **批（`work_batches`）整张表已删**（迁移 `151-retire-batches`）：`title` / `workItems` 顺序 / `plan` / `todos` / `git` / `notes` / `closed_at` 全消失；人的意见走对话。
 - **`work_flow_events`**：Work 级执行事件（去 `batch_id`；append-only 触发器保留）。
 
@@ -43,7 +46,7 @@ updated: 2026-12-30
 
 ## 上下文
 
-- **唯一账本上下文 = `vars.works`**（dir bot 房 / task 房；2026-12-28 u74）：**进行中（open）Work 的 map**（key = Work 号）—— 每 Work 带 `id` / `title` / `approvalMode` / `flow?` / `items?`（只列未 closed 的 WorkItem：`- [open|done] #号 首行 (id)`；超 40 行 / 4KB 退化成 counts+note）/ `counts{open,done,closed}` / `hint?`（B 档提醒，挂在该 Work 条目自己身上）。
+- **唯一账本上下文 = `vars.works`**（dir bot 房 / task 房；2026-12-28 u74）：**进行中（open）Work 的 map**（key = Work 号）—— 每 Work 带 `id` / `title` / `priority?`（Work 级 = WorkItems 最大优先级投影；未定级不出键）/ `approvalMode` / `flow?` / `items?`（只列未 closed 的 WorkItem：`- [open|done] [P0 ]#号 首行 (id)` —— 设了优先级的在 # 号前多一个 `P0`~`P3`；超 40 行 / 4KB 退化成 counts+note）/ `counts{open,done,closed}` / `hint?`（B 档提醒，挂在该 Work 条目自己身上）。
   - **没有「聚焦 Work」**（2026-12-28 u80 取消 `works.focus` / `chat_focus_work` 读写口 / `focused` 标志）：全部 open Work 平权，工具一律**显式传 `workId`**（= 条目里的 `id`）；
   - **归档（closed）的 Work 整项不在 map 里**（归档 = 不再进 context）；
   - MAP_SECTIONS 按 work key 拆增量单元（改哪只只发那条）。
@@ -52,7 +55,7 @@ updated: 2026-12-30
 ## RPC
 
 - `works.accept / reject`（Work 级，actor 必填；human 挡只收 human）
-- `workItems.list / get / text / storage / setWorkItem / close / remove / artifacts`
+- `workItems.list / get / text / storage / setWorkItem / setPriority / close / remove / artifacts`
 - `flows.list / saveSpec / removeSpec / resetSpec / saveFlow / archiveFlow / unarchiveFlow / resetFlow / source / settings / saveSettings / advance / skip / assess / reject / events`
 - `works.update flowId / approvalMode`；`projects.create/update workSpecId`
 - **删掉**：`batches.*` 全域、`workItems.acceptBatch`。
@@ -61,12 +64,14 @@ updated: 2026-12-30
 
 - **Work 页已删（`/work/<id>` 没了）**：`/work/<id>` 与 `ref:task` = 回到所属 dir bot 页（project 页，无聚焦副作用）；Work 显示在项目页左栏「工作」视图（Works 卡片：WorkItem 列表 + 「x 分钟前活动」= 最后活动时间 `works.list` 的 `lastActivityAt`；验收 / 打回在 Work 级——「待我处理」里对 Work 点「验收 / 打回」）。
 - **Work 活动时间（u81）**：`lastActivityAt` 是只读投影（不落列、不迁移、不做门禁）—— 取该 Work 自己（`work_works.updated_at`）/ WorkItem / journal / 产物 / flow 事件 / worker 租约 中最晚的时刻（`store.lastActivityAtByWork`）。
+- **Work 优先级（#278）**：`priority` 同样是只读投影（`store.priorityByWork` = 该 Work 全部 WorkItems 的最大优先级）；左栏 Works 卡片头 / 「待我处理」待验收行带 Work 级徽章并按它排序（P0 → P3 → 未设），WorkItem 行带自己的徽章；目标页（`WorkItemBoardView`）与 WorkItem 详情对话框可设 / 清（`PrioritySelect`）。
 - 「待我处理」= 待答提问 + 待验收的 **Work**（该 dir bot 下 WorkItem 全 done/closed 的 open Work；Work 级验收 / 打回）。
 - 任务页「目标」视图：WorkItem 列表 + 工作流条（Work 级：推进 / 跳过 / 打回 / 待评估选阶段）；「源码」面板 = 存储（work_items）/ 任务（work_works 那一行）/ 上下文（vars.works 里这个 Work 的条目 YAML）。
 - 账本界面不轮询：`ledger.changed` 广播 → `useLedgerChange` 重拉 `workItems.list`。
 
 ## 历史
 
+- 2026-12-30（#278）：**优先级**—— `work_items.priority`（P0 最高…P3；NULL 未设，迁移 161）；**Work 优先级 = WorkItems 最大优先级投影**（不落列；`works.list` / `workItems.boards` / `vars.works` 带出）；RPC `workItems.setPriority`；`workitem_upsert` 可带 `priority`（worker 不能改）；左栏 / 目标页 / 详情对话框显示并可设，左栏按优先级排序。
 - 2026-12-30（u4）：命名统一 Work —— 表 `work_tasks`→`work_works`，列 `task_id`→`work_id`（`work_flow_events`）、`parent_task_id`→`parent_work_id`（`work_delegation_events`），RPC 域 `tasks.*`→`works.*`（回包 `{ works }` / `{ work }`），迁移 157 `work-naming`；`ref:task` / `mention:task` / chat `type='task'` 保留（历史消息里的协议值）。
 
 - 2026-12-28（u80 / u81 / u82）：**取消「聚焦 Work」**（删 `works.focus` RPC、chat.list 的 `focusWork` 投影、`chat_focus_work` 读写口（死表留库，不加迁移）、`ref:task` 自动聚焦、上下文 `focused` 标志与 FocusWorkBar / 聚焦入口）；**Work 活动时间**（`lastActivityAt` 投影 + Works 列表「x 分钟前活动」）；**Work 级工具一律显式传 `workId`**（workitem_* / journal / flow_move / work_artifact / worker_lease_acquire|list|write；没有默认 / 当前 Work）。

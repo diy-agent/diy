@@ -2420,9 +2420,12 @@ async function workRowOf(
     },
     /** works.list 批量算好的活动时间（不传就点查一次；避免列表 N+1） */
     lastActivityAt?: number,
+    /** works.list 批量算好的 Work 级优先级投影（不传就点查一次）；undefined = 没有 WorkItem 设了优先级 */
+    priorityArg?: string,
 ): Promise<Record<string, unknown>> {
     const taskDir = await store.taskDirOf(work.id);
     const activityAt = lastActivityAt ?? (await store.workActivityAt(work.id));
+    const priority = priorityArg ?? (await store.priorityByWork([work.id]))[work.id];
     return {
         id: work.id,
         type: 'task',
@@ -2439,6 +2442,8 @@ async function workRowOf(
         createdAt: work.createdAt,
         updatedAt: work.updatedAt,
         ...(activityAt === undefined ? {} : { lastActivityAt: activityAt }),
+        // Work 级优先级 = 它全部 WorkItems 的最大优先级投影（2026-12-30 Work #278；不落列）
+        ...(priority === undefined ? {} : { priority }),
         ...(taskDir === undefined ? {} : { taskDir }),
     };
 }
@@ -4550,8 +4555,10 @@ export async function createDiyApp(opts: {
                     );
                     // 活动时间一次批量算（u81：只读投影，不做门禁）
                     const activity = await store.lastActivityAtByWork(works.map((work) => work.id));
+                    // 优先级也一次批量算（#278：Work 级 = 它的 WorkItems 的最大优先级投影）
+                    const priorities = await store.priorityByWork(works.map((work) => work.id));
                     const rows: Array<Record<string, unknown>> = [];
-                    for (const work of works) rows.push(await workRowOf(work, activity[work.id]));
+                    for (const work of works) rows.push(await workRowOf(work, activity[work.id], priorities[work.id]));
                     return { works: rows };
                 },
                 /**
@@ -5866,7 +5873,11 @@ export async function createDiyApp(opts: {
                     const updated = results.filter((item) => item.state === 'updated');
                     const failed = results.filter((item) => item.state === 'failed');
                     const state =
-                        updated.length > 0 ? 'updated' : results.length > 0 && failed.length === results.length ? 'failed' : 'unchanged';
+                        updated.length > 0
+                            ? 'updated'
+                            : results.length > 0 && failed.length === results.length
+                              ? 'failed'
+                              : 'unchanged';
                     const providers = updated.reduce((sum, item) => sum + (item.providers ?? 0), 0);
                     const error =
                         failed.length === 0
@@ -6241,6 +6252,28 @@ export async function createDiyApp(opts: {
                         status: current.status,
                     });
                     return { ok: true, workitem };
+                },
+                /**
+                 * 人设 / 清一条WorkItem的优先级（2026-12-30 Work #278）：只动 `priority` 一格。
+                 * 优先级挂在 WorkItem 上；Work 级优先级 = 它全部 WorkItems 的最大优先级投影（不落列，实时算）。
+                 */
+                setPriority: async ({ input }) => {
+                    const current = await store.workItemOf(input.id, input.workItemId);
+                    if (current === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
+                    const saved = await store.saveWorkItem({
+                        workId: input.id,
+                        id: current.id,
+                        workitem: current.workitem,
+                        status: current.status,
+                        priority: input.priority,
+                    });
+                    await announceWorkItemAction({
+                        workId: input.id,
+                        text: `人把WorkItem「${briefWorkItem(current.workitem)}」的优先级设为 ${saved.priority ?? '未设'}`,
+                        kind: 'workitem',
+                        paths: ['workItems'],
+                    });
+                    return { ok: true, priority: saved.priority };
                 },
                 /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
