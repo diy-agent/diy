@@ -96,6 +96,9 @@ describe('work_steps：表与 add 校验', () => {
         ).toThrow(/max/);
         expect(() => store.addWorkStep({ workId: 'w1', id: 'bad id!', title: 'x', type: 'do' })).toThrow(/id/);
         expect(() =>
+            store.addWorkStep({ workId: 'no-such-work', id: 'a', title: 'x', type: 'do' }),
+        ).toThrow(/Work 不存在/);
+        expect(() =>
             store.addWorkStep({ workId: 'w1', id: 'a', title: 'x', type: 'do', after: ['a'] }),
         ).toThrow(/依赖自己/);
 

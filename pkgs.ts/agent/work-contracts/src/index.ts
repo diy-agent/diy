@@ -186,10 +186,9 @@ export interface ArtifactHost {
     workIdOf: (input: unknown) => MaybePromise<string>;
 }
 
-/** 动态步骤（work_steps）工具用到的 store 最小面 */
+/** 动态步骤（work_steps）工具用到的 store 最小面（只列 work_step_* 真正会调的方法） */
 export interface WorkStepsPortStore {
     listWorkSteps(workId: string): MaybePromise<WorkStepRecord[]>;
-    workStepOf(workId: string, id: string): MaybePromise<WorkStepRecord | undefined>;
     addWorkStep(input: WorkStepAddInput): MaybePromise<WorkStepRecord>;
     updateWorkStep(input: WorkStepUpdateInput): MaybePromise<WorkStepRecord>;
     notifyWorkStep(input: WorkStepNotifyInput): MaybePromise<WorkStepRecord>;
@@ -206,7 +205,6 @@ export interface WorkStepsPortStore {
         actor?: string;
         reason?: string;
     }): MaybePromise<WorkStepRecord>;
-    listStepEvents(workId: string, stepId: string): MaybePromise<unknown[]>;
 }
 
 /** 动态步骤宿主（`work_step_*` 工具用）：workId 显式传 + 宿主校验范围 */

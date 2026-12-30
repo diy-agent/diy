@@ -306,6 +306,7 @@ export const worksApi = RpcSchema.group({
                         workId: Id.describe('Work id'),
                         id: z.string().min(1).describe('step id'),
                         reason: z.enum(['sent', 'nudge', 'escalate']),
+                        actor: z.string().min(1).optional().describe('谁记的（bot id / human；审计字段）'),
                         nextAt: z.number().int().nullable().optional(),
                         note: z.string().optional(),
                     },
@@ -316,6 +317,7 @@ export const worksApi = RpcSchema.group({
                         workId: Id.describe('Work id'),
                         id: z.string().min(1).describe('step id'),
                         requestId: z.string().min(1).describe('回执带的 request_id（须等于当前 id@r<rev>）'),
+                        actor: z.string().min(1).optional().describe('谁记的（bot id / human；审计字段）'),
                         replyTo: z.string().min(1).optional(),
                         artifactVersion: z.number().int().optional(),
                         note: z.string().optional(),
@@ -326,6 +328,7 @@ export const worksApi = RpcSchema.group({
                     input: {
                         workId: Id.describe('Work id'),
                         id: z.string().min(1).describe('step id'),
+                        actor: z.string().min(1).optional().describe('谁标的（bot id / human；审计字段）'),
                         evidence: z.string().optional(),
                     },
                     output: Any,
@@ -334,6 +337,7 @@ export const worksApi = RpcSchema.group({
                     input: {
                         workId: Id.describe('Work id'),
                         id: z.string().min(1).describe('step id'),
+                        actor: z.string().min(1).optional().describe('谁取消的（bot id / human；审计字段）'),
                         reason: z.string().optional(),
                     },
                     output: Any,

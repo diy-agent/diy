@@ -127,6 +127,8 @@ export function createWorkStepsStore(db: DbWriter) {
     };
 
     const addWorkStep = (input: WorkStepAddInput): WorkStepRecord => {
+        const workExists = db.prepare('SELECT 1 AS x FROM work_works WHERE id = ?').get(input.workId);
+        if (workExists === undefined) throw new Error(`Work 不存在：${input.workId}`);
         validateWorkStepId(input.id);
         assertTitle(input.title);
         const data = parseWorkStepData(input.type, input.data);

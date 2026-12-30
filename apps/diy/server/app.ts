@@ -4770,6 +4770,7 @@ export async function createDiyApp(opts: {
                             workId: input.workId,
                             id: input.id,
                             reason: input.reason,
+                            ...(input.actor === undefined ? {} : { actor: input.actor }),
                             ...(input.nextAt === undefined ? {} : { nextAt: input.nextAt }),
                             ...(input.note === undefined ? {} : { note: input.note }),
                         }),
@@ -4779,6 +4780,7 @@ export async function createDiyApp(opts: {
                             workId: input.workId,
                             id: input.id,
                             requestId: input.requestId,
+                            ...(input.actor === undefined ? {} : { actor: input.actor }),
                             ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
                             ...(input.artifactVersion === undefined
                                 ? {}
@@ -4789,6 +4791,7 @@ export async function createDiyApp(opts: {
                         step: await store.completeWorkStep({
                             workId: input.workId,
                             id: input.id,
+                            ...(input.actor === undefined ? {} : { actor: input.actor }),
                             ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
                         }),
                     }),
@@ -4796,6 +4799,7 @@ export async function createDiyApp(opts: {
                         step: await store.cancelWorkStep({
                             workId: input.workId,
                             id: input.id,
+                            ...(input.actor === undefined ? {} : { actor: input.actor }),
                             ...(input.reason === undefined ? {} : { reason: input.reason }),
                         }),
                     }),
