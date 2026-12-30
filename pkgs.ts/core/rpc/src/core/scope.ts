@@ -44,6 +44,18 @@ export type ScopedClient<T> = TypedClient<T> & {
   readonly prefix: string;
   /** 底层连接（CLI 路由器用它发调用；业务代码用上面的强类型方法即可） */
   readonly transport: ClientBinding;
+  /**
+   * 绑定（或换掉）动态的 wire context 处理器：静态参数（api / client / prefix）沿用，返回新 client。
+   *
+   * 静态一份、动态一份（每个 bot / 每个会话各自一个带 context 的客户端）：
+   *
+   * ```ts
+   * const base = createScopedClient({ api: demoApi, client, prefix: 'diy' });
+   * const botApi = base.withContext(() => ({ botId: currentBotId(), requestId: uuid() }));
+   * await botApi.math.whoami({});
+   * ```
+   */
+  withContext(context: () => WireCtxOf<T> | Promise<WireCtxOf<T>>): ScopedClient<T>;
 };
 
 /**
@@ -70,6 +82,10 @@ export function createScopedClient<T extends _Router | _AnyProcedureMeta>(opts: 
     api,
     prefix,
     transport: client,
+    // 静态参数一次给齐 → 动态 context 各自一个 client（与 api/prefix/transport 一样是自有键，
+    // 优先于树内方法名；若 api 真有一个根方法叫 withContext 会被它遮住）
+    withContext: (next: () => WireCtxOf<T> | Promise<WireCtxOf<T>>) =>
+      createScopedClient({ api, client, prefix, context: next }),
   };
   return new Proxy({} as ScopedClient<T>, {
     get(_target, key) {

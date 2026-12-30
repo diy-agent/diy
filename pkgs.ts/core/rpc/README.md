@@ -88,6 +88,10 @@ const chat = createScopedClient({
   prefix: 'diy',
   context: () => ({ jwt: currentJwt(), chatId }),
 });
+
+// 静态参数（api / client / prefix）与动态 context 分开：静态一次给齐，动态按 bot 各自绑
+const base = createScopedClient({ api: chatApi, client, prefix: 'diy' });
+const botApi = base.withContext(() => ({ jwt: currentJwt(botId), chatId }));
 ```
 
 - provider 执行顺序：header→wire ctx → input zod 校验 → 按 `.with()` 链序跑派生 provider → handler。
