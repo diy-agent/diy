@@ -198,7 +198,7 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                             {sourceTab === 'storage' ? (
                                 <span>库里 work_items 原样（不补缺省、不做投影）</span>
                             ) : sourceTab === 'task' ? (
-                                <span>work_tasks 那一行（任务数据的原始行）</span>
+                                <span>work_works 那一行（任务数据的原始行）</span>
                             ) : (
                                 <span>注入 system 的 vars.works（这个 Work 的条目）</span>
                             )}
@@ -233,9 +233,9 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                             ) : (
                                 <CodePane
                                     text={
-                                        storage.task === undefined || storage.task === null
+                                        storage.work === undefined || storage.work === null
                                             ? ''
-                                            : JSON.stringify(humanizeTimestamps(storage.task), null, 2)
+                                            : JSON.stringify(humanizeTimestamps(storage.work), null, 2)
                                     }
                                     empty="还没有任务行。"
                                     height="min-h-0 flex-1"

@@ -219,7 +219,7 @@ export async function makeChat(
                   ? spec.data['title']
                   : spec.id;
         store.db
-            .prepare('INSERT OR IGNORE INTO work_tasks (id, number, title, project_id, created_at) VALUES (?,?,?,?,?)')
+            .prepare('INSERT OR IGNORE INTO work_works (id, number, title, project_id, created_at) VALUES (?,?,?,?,?)')
             .run(spec.id, HARNESS_TASK_NUMBER++, label, 'proj:harness', 0);
     }
     // 成员不落库（2026-12-10 起 `room_members` 已退役）：名单走 `spec.members`，不用写一遍。

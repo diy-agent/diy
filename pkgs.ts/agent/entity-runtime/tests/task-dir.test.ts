@@ -53,10 +53,10 @@ describe('dayOf', () => {
 describe('任务目录', () => {
     it('保存任务不写磁盘；写日志才建目录（路径按创建日）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
-        const task = store.saveTask(input('t-1', { createdAt }));
+        const work = store.saveWork(input('t-1', { createdAt }));
         const dir = join(root, 'tasks', '2026-11-21', 't-1');
 
-        expect(store.taskDirOf(task.id)).toBe(dir);
+        expect(store.taskDirOf(work.id)).toBe(dir);
         // 2026-12-21：不再导 task.md —— 保存任务本身不碰文件系统
         expect(existsSync(join(dir, 'task.md'))).toBe(false);
 
@@ -67,22 +67,22 @@ describe('任务目录', () => {
 
     it('改标题 / 状态 / dir 不换目录（日期只认 createdAt）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
-        store.saveTask(input('t-1', { createdAt }));
+        store.saveWork(input('t-1', { createdAt }));
         const before = store.taskDirOf('t-1');
 
-        store.saveTask(input('t-1', { createdAt, title: '改名', status: 'closed', dir: '~/w' }));
+        store.saveWork(input('t-1', { createdAt, title: '改名', status: 'closed', dir: '~/w' }));
         expect(store.taskDirOf('t-1')).toBe(before);
     });
 
     it('历史 id 里的 ":" 换成分隔符（Windows 上非法）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
-        const task = store.saveTask(input('task:t-001', { createdAt }));
-        expect(store.taskDirOf(task.id)).toBe(join(root, 'tasks', '2026-11-21', 'task-t-001'));
+        const work = store.saveWork(input('task:t-001', { createdAt }));
+        expect(store.taskDirOf(work.id)).toBe(join(root, 'tasks', '2026-11-21', 'task-t-001'));
     });
 
     it('journal 追加到 journal.jsonl（一行一条，append-only）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
-        store.saveTask(input('t-1', { createdAt }));
+        store.saveWork(input('t-1', { createdAt }));
         const a = store.appendJournal('t-1', { kind: 'decision', text: '选了 A' });
         const b = store.appendJournal('t-1', { kind: 'pitfall', text: 'B 会炸' });
 
@@ -98,7 +98,7 @@ describe('任务目录', () => {
 
     it('删任务把目录挪进 _trash（产物不跟着消失）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
-        store.saveTask(input('t-1', { createdAt }));
+        store.saveWork(input('t-1', { createdAt }));
         store.appendJournal('t-1', { kind: 'progress', text: '干了点活' });
         expect(existsSync(join(root, 'tasks', '2026-11-21', 't-1'))).toBe(true);
 
@@ -134,7 +134,7 @@ describe('任务目录', () => {
         // 身份表 2026-12-11（u249）删了：任务行本身就是身份
         store.db
             .prepare(
-                'INSERT INTO work_tasks (id, number, title, project_id, dir, status, closed_at, created_at) ' +
+                'INSERT INTO work_works (id, number, title, project_id, dir, status, closed_at, created_at) ' +
                     'VALUES (?,?,?,?,?,?,?,?)',
             )
             .run('ghost', 99, 'ghost', TEST_PROJECT_ID, null, 'open', null, createdAt);
@@ -144,21 +144,21 @@ describe('任务目录', () => {
     it(':memory: 没有磁盘产物，也不去碰文件系统', async () => {
         const memory = openTestStore(':memory:');
         try {
-            const task = memory.saveTask(input('t-1'));
-            expect(memory.taskDirOf(task.id)).toBeUndefined();
-            expect(memory.taskOf(task.id)?.title).toBe('t-1');
+            const work = memory.saveWork(input('t-1'));
+            expect(memory.taskDirOf(work.id)).toBeUndefined();
+            expect(memory.workOf(work.id)?.title).toBe('t-1');
         } finally {
             memory.db.close();
         }
     });
 
-    it('taskDir 由 store 按创建日派生（批 11 / u43：Work 不在 listChats 里，直接读 taskOf / taskDirOf）', async () => {
+    it('taskDir 由 store 按创建日派生（批 11 / u43：Work 不在 listChats 里，直接读 workOf / taskDirOf）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
-        store.saveTask(input('t-1', { createdAt }));
-        expect(store.taskOf('t-1')?.number).toBe(1);
+        store.saveWork(input('t-1', { createdAt }));
+        expect(store.workOf('t-1')?.number).toBe(1);
         expect(store.taskDirOf('t-1')).toBe(join(root, 'tasks', '2026-11-21', 't-1'));
         expect(store.listChats().some((item) => item.id === 't-1')).toBe(false);
         // 派生字段不落库：再取一次仍然由 store 算
-        expect(store.taskOf('t-1')?.title).toBe('t-1');
+        expect(store.workOf('t-1')?.title).toBe('t-1');
     });
 });

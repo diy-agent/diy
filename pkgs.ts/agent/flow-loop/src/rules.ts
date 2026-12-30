@@ -32,7 +32,7 @@ export interface FlowLoopWorkItemSnapshot {
 /** 这个任务作为父的委派（挂在 worker 租约上的评审叠加）—— 只取判定要用的列 */
 export interface FlowLoopDelegationSnapshot {
     id: string;
-    childTaskId: string | null;
+    childWorkId: string | null;
     /** 执行租约状态（work_worker_leases.status：执行事实） */
     leaseStatus: 'active' | 'released' | 'expired' | 'revoked' | null;
     /** 评审态（not_requested / pending / approved / rejected / merged / abandoned） */
@@ -65,12 +65,12 @@ export interface FlowLoopActivitySnapshot {
     lastLedgerAt?: number;
 }
 
-export interface FlowLoopTaskSnapshot {
-    task: {
+export interface FlowLoopWorkSnapshot {
+    work: {
         id: string;
         title: string;
         flowId: string | null;
-        /** flow 游标（`work_tasks.flow_current`）：阶段 id | '__assess__' | null */
+        /** flow 游标（`work_works.flow_current`）：阶段 id | '__assess__' | null */
         flowCurrent: string | null;
         approvalMode: ApprovalMode | null;
         closed: boolean;
@@ -158,8 +158,8 @@ export interface FlowLoopAcceptEligibility {
 export interface FlowLoopFinding {
     kind: FlowLoopFindingKind;
     severity: 'info' | 'warn';
-    taskId: string;
-    taskTitle: string;
+    workId: string;
+    workTitle: string;
     /** 给责任人看的一句话 */
     message: string;
     /** kind=stalled 时必带 */
@@ -173,7 +173,7 @@ export interface FlowLoopFinding {
 }
 
 export interface FlowLoopEvaluateInput {
-    snapshot: FlowLoopTaskSnapshot;
+    snapshot: FlowLoopWorkSnapshot;
     context: FlowLoopContextSnapshot;
     now: number;
     staleAfterMs: number;
@@ -186,16 +186,16 @@ export interface FlowLoopEvaluateInput {
  * （task 的 flow 游标 + WorkItem 状态 / updatedAt）。
  * 动作前重读账本再算一遍：不一致 → 不写（CAS 失配），等下一轮扫描重新判定。
  */
-export function acceptCasToken(snapshot: FlowLoopTaskSnapshot): string {
+export function acceptCasToken(snapshot: FlowLoopWorkSnapshot): string {
     const itemPart = [...snapshot.workItems]
         .sort((a, b) => a.id.localeCompare(b.id))
         .map((item) => `${item.id}:${item.status}:${item.updatedAt}`)
         .join(',');
     return [
-        snapshot.task.id,
-        snapshot.task.flowId ?? '',
-        snapshot.task.flowCurrent ?? '',
-        snapshot.task.closed ? 'closed' : 'open',
+        snapshot.work.id,
+        snapshot.work.flowId ?? '',
+        snapshot.work.flowCurrent ?? '',
+        snapshot.work.closed ? 'closed' : 'open',
         itemPart,
     ].join('|');
 }
@@ -209,7 +209,7 @@ export function acceptCasToken(snapshot: FlowLoopTaskSnapshot): string {
  * 空数组 = 结构上可以归档（自动挡直接关；人参与挡等人验收）。
  */
 export function workCloseBlockers(input: {
-    snapshot: FlowLoopTaskSnapshot;
+    snapshot: FlowLoopWorkSnapshot;
     view: FlowView;
     templateMissing?: boolean;
 }): string[] {
@@ -238,7 +238,7 @@ export function workCloseBlockers(input: {
 
 /** Work 级归档资格（结构拦阻 + 审批挡）—— 自动挡 close 的纯判据 */
 export function closeEligibility(input: {
-    snapshot: FlowLoopTaskSnapshot;
+    snapshot: FlowLoopWorkSnapshot;
     view: FlowView;
     approvalMode: ApprovalMode;
     templateMissing?: boolean;
@@ -254,7 +254,7 @@ export function closeEligibility(input: {
 
 /** 自动挡资格（纯判据；不看 flow-loop 自身的 readonly / autoAccept 开关） */
 export function acceptEligibility(input: {
-    snapshot: FlowLoopTaskSnapshot;
+    snapshot: FlowLoopWorkSnapshot;
     view: FlowView;
     approvalMode: ApprovalMode;
     /** 任务绑了 flowId 但目录里找不到那条流（模板失效）→ 先修模板再收，不自动收 */
@@ -272,7 +272,7 @@ export function acceptEligibility(input: {
 }
 
 /** 停滞判定的「最后一次进展」时刻：时间线 / 账本 / 委派，取最大 */
-function lastProgressAtOf(snapshot: FlowLoopTaskSnapshot): number {
+function lastProgressAtOf(snapshot: FlowLoopWorkSnapshot): number {
     const times = [
         snapshot.activity.lastItemAt ?? 0,
         snapshot.activity.lastLedgerAt ?? 0,
@@ -286,7 +286,7 @@ function lastProgressAtOf(snapshot: FlowLoopTaskSnapshot): number {
  * 停滞的 blockedBy 分类（判定顺序：等人 → 异常 → 等子 → 真正无进展）。
  */
 function classifyBlockedBy(
-    snapshot: FlowLoopTaskSnapshot,
+    snapshot: FlowLoopWorkSnapshot,
     view: FlowView,
     approvalMode: ApprovalMode,
 ): FlowLoopBlockedBy {
@@ -330,30 +330,30 @@ const stageTitleOf = (view: FlowView): string => {
  * 注意：这里**不会**产出 advance / skip / reject / assess —— flow-loop 只能报告问题与
  * （在授权与开关内）触发「收掉 done 的 WorkItem」（自动挡）。
  */
-export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
+export function evaluateWork(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
     const { snapshot, context, now, staleAfterMs } = input;
-    const task = snapshot.task;
-    if (task.closed) return [];
+    const work = snapshot.work;
+    if (work.closed) return [];
 
     const findings: FlowLoopFinding[] = [];
-    const taskBase = { taskId: task.id, taskTitle: task.title };
-    const view = flowView(context.catalog, task.flowId, task.flowCurrent);
+    const workBase = { workId: work.id, workTitle: work.title };
+    const view = flowView(context.catalog, work.flowId, work.flowCurrent);
 
     // 模板失效：任务绑了 flowId，但目录里找不到那条流
-    const templateMissing = task.flowId !== null && flowById(context.catalog, task.flowId) === undefined;
+    const templateMissing = work.flowId !== null && flowById(context.catalog, work.flowId) === undefined;
     if (templateMissing) {
         findings.push({
             kind: 'template-missing',
             severity: 'warn',
-            ...taskBase,
+            ...workBase,
             message:
-                `任务「${task.title}」绑定的工作流「${task.flowId}」已不在模板目录里（模板失效）——` +
+                `任务「${work.title}」绑定的工作流「${work.flowId}」已不在模板目录里（模板失效）——` +
                 '请责任人重选工作流或改回普通态（flow-loop 不自动改流 / 选阶段）。',
-            detail: `flowId=${task.flowId}`,
+            detail: `flowId=${work.flowId}`,
         });
     }
 
-    const approvalMode = effectiveApprovalMode(task.approvalMode, { approvalMode: context.approvalMode });
+    const approvalMode = effectiveApprovalMode(work.approvalMode, { approvalMode: context.approvalMode });
     const openItems = snapshot.workItems.filter((item) => item.status === 'open');
     const doneItems = snapshot.workItems.filter((item) => item.status === 'done');
 
@@ -362,9 +362,9 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
         findings.push({
             kind: 'assess-needed',
             severity: 'warn',
-            ...taskBase,
+            ...workBase,
             message:
-                `任务「${task.title}」的 flow 待评估：当前阶段已失效（换流 / 模板改版）——` +
+                `任务「${work.title}」的 flow 待评估：当前阶段已失效（换流 / 模板改版）——` +
                 '请责任人评估并选一个阶段（flow-loop 不自动选阶段）。',
             detail: `current=${view.current ?? ''}`,
         });
@@ -376,9 +376,9 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
         findings.push({
             kind: 'awaiting-accept',
             severity: 'info',
-            ...taskBase,
+            ...workBase,
             message:
-                `任务「${task.title}」有 ${String(doneItems.length)} 条 WorkItem 已标 done 待人验收` +
+                `任务「${work.title}」有 ${String(doneItems.length)} 条 WorkItem 已标 done 待人验收` +
                 `（${doneItems
                     .slice(0, 5)
                     .map((item) => (item.workitem.split('\n')[0] ?? '').slice(0, 20))
@@ -396,9 +396,9 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
         findings.push({
             kind: 'work-complete',
             severity: 'info',
-            ...taskBase,
+            ...workBase,
             message:
-                `任务「${task.title}」已完成（WorkItem 全部验收、流程走完）—— ` +
+                `任务「${work.title}」已完成（WorkItem 全部验收、流程走完）—— ` +
                 (eligibility.eligible ? '自动挡将归档（close）。' : '待人验收 / 归档。'),
             eligibility,
             casToken: acceptCasToken(snapshot),
@@ -411,9 +411,9 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
         findings.push({
             kind: 'flow-incomplete',
             severity: 'info',
-            ...taskBase,
+            ...workBase,
             message:
-                `任务「${task.title}」WorkItem 已全 done，但工作流还停在「${stageTitleOf(view)}」——` +
+                `任务「${work.title}」WorkItem 已全 done，但工作流还停在「${stageTitleOf(view)}」——` +
                 '请执行者推进或跳过（flow-loop 不自动推进 / 跳过 / 打回）。',
             detail: `current=${view.current ?? ''};stage=${stageTitleOf(view)}`,
         });
@@ -430,8 +430,8 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
             findings.push({
                 kind: 'stalled',
                 severity: 'warn',
-                ...taskBase,
-                message: `任务「${task.title}」停滞（${minutesOf(idle)}无进展）：${blockedBy.reason}。`,
+                ...workBase,
+                message: `任务「${work.title}」停滞（${minutesOf(idle)}无进展）：${blockedBy.reason}。`,
                 blockedBy,
                 detail: `blockedBy=${blockedBy.kind}`,
             });
@@ -445,7 +445,7 @@ export function evaluateTask(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
 
 /** 同一 finding 的身份（跨扫描稳定）：任务 + kind */
 export function findingKey(finding: FlowLoopFinding): string {
-    return `${finding.taskId}:${finding.kind}`;
+    return `${finding.workId}:${finding.kind}`;
 }
 
 /** 同身份下「内容变了没有」的指纹（变了才重新通知；同指纹只通知一次，直到 finding 消失或指纹变化） */
@@ -480,7 +480,7 @@ export type FlowLoopAcceptRecheck =
  *   · 都过 → ok。
  */
 export function recheckAccept(input: {
-    snapshot: FlowLoopTaskSnapshot;
+    snapshot: FlowLoopWorkSnapshot;
     context: FlowLoopContextSnapshot;
     expectedCas: string;
 }): FlowLoopAcceptRecheck {
@@ -491,12 +491,12 @@ export function recheckAccept(input: {
     }
     const done = snapshot.workItems.filter((item) => item.status === 'done');
     if (done.length === 0) return { state: 'already-closed' };
-    const view = flowView(context.catalog, snapshot.task.flowId, snapshot.task.flowCurrent);
-    const approvalMode = effectiveApprovalMode(snapshot.task.approvalMode, {
+    const view = flowView(context.catalog, snapshot.work.flowId, snapshot.work.flowCurrent);
+    const approvalMode = effectiveApprovalMode(snapshot.work.approvalMode, {
         approvalMode: context.approvalMode,
     });
     const templateMissing =
-        snapshot.task.flowId !== null && flowById(context.catalog, snapshot.task.flowId) === undefined;
+        snapshot.work.flowId !== null && flowById(context.catalog, snapshot.work.flowId) === undefined;
     const eligibility = acceptEligibility({ snapshot, view, approvalMode, templateMissing });
     if (!eligibility.eligible) {
         return { state: 'ineligible', casToken, reason: eligibility.blockers.join('；') };
@@ -512,22 +512,22 @@ export function recheckAccept(input: {
  *   · 都过 → ok。
  */
 export function recheckClose(input: {
-    snapshot: FlowLoopTaskSnapshot;
+    snapshot: FlowLoopWorkSnapshot;
     context: FlowLoopContextSnapshot;
     expectedCas: string;
 }): FlowLoopAcceptRecheck {
     const { snapshot, context, expectedCas } = input;
-    if (snapshot.task.closed) return { state: 'already-closed' };
+    if (snapshot.work.closed) return { state: 'already-closed' };
     const casToken = acceptCasToken(snapshot);
     if (casToken !== expectedCas) {
         return { state: 'cas-mismatch', casToken, reason: '重读账本与发现时的 CAS 指纹不一致' };
     }
-    const view = flowView(context.catalog, snapshot.task.flowId, snapshot.task.flowCurrent);
-    const approvalMode = effectiveApprovalMode(snapshot.task.approvalMode, {
+    const view = flowView(context.catalog, snapshot.work.flowId, snapshot.work.flowCurrent);
+    const approvalMode = effectiveApprovalMode(snapshot.work.approvalMode, {
         approvalMode: context.approvalMode,
     });
     const templateMissing =
-        snapshot.task.flowId !== null && flowById(context.catalog, snapshot.task.flowId) === undefined;
+        snapshot.work.flowId !== null && flowById(context.catalog, snapshot.work.flowId) === undefined;
     const eligibility = closeEligibility({ snapshot, view, approvalMode, templateMissing });
     if (!eligibility.eligible) {
         return { state: 'ineligible', casToken, reason: eligibility.blockers.join('；') };

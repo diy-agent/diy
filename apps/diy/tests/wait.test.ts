@@ -108,7 +108,7 @@ describe('wait.watch', () => {
         });
         await sleep(20);
         // 删房间会广播 { kind: 'done' }（不跑模型）
-        await call('tasks.remove', { id: 'task:t-001' });
+        await call('works.remove', { id: 'task:t-001' });
         const woke = await pending;
         expect(woke.timedOut).toBe(false);
         expect(woke.cursorExpired).toBe(false);
@@ -118,7 +118,7 @@ describe('wait.watch', () => {
 
     it('先拿 cursor → 变化已发生 → 带 cursor 等立即回（读-等之间不丢事件）', async () => {
         const { cursor } = await call<WatchResult>('wait.watch', {});
-        await call('tasks.remove', { id: 'task:t-001' });
+        await call('works.remove', { id: 'task:t-001' });
         const got = await call<WatchResult>('wait.watch', {
             scopes: ['chat:task:t-001'],
             sinceCursor: cursor,
@@ -172,7 +172,7 @@ describe('wait.idle', () => {
             sinceCursor: cursor,
         });
         await sleep(20);
-        await call('tasks.remove', { id: 'task:t-001' });
+        await call('works.remove', { id: 'task:t-001' });
         const ok = await waiting;
         expect(ok.timedOut).toBe(false);
         expect(ok.idle).toBe(true);

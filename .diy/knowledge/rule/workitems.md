@@ -1,16 +1,16 @@
 ---
-desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收 + u80 去聚焦 / u81 活动时间）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；唯一账本上下文 vars.works（进行中 Work 自动挂，全部平权）；Work 级工具一律显式传 workId
-updated: 2026-12-29
+desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收 + u80 去聚焦 / u81 活动时间 + 2026-12-30 u4 命名统一 Work）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；唯一账本上下文 vars.works（进行中 Work 自动挂，全部平权）；Work 级工具一律显式传 workId
+updated: 2026-12-30
 ---
 
 ## 一句话
 
-**WorkItem 直接挂 Work（`work_items.task_id`）；没有「批（work_batches）」了。** 状态三态：`open`（未做）/ `done`（**bot 标完成**）/ `closed`（**验收过**）。验收 / 打回是 **Work 级**（2026-12-28 u74：不是 WorkItem 级）—— 人参与挡由人对 Work 验收/打回；自动挡由 flow-loop 自动收 done + 归档完成 Work。
+**WorkItem 直接挂 Work（`work_items.work_id`）；没有「批（work_batches）」了。** 状态三态：`open`（未做）/ `done`（**bot 标完成**）/ `closed`（**验收过**）。验收 / 打回是 **Work 级**（2026-12-28 u74：不是 WorkItem 级）—— 人参与挡由人对 Work 验收/打回；自动挡由 flow-loop 自动收 done + 归档完成 Work。
 
 ## 数据模型
 
-- **Work**（`work_tasks`）：`flow_id`（选的工作流；null = 普通态）+ `flow_current`（阶段 id ｜ `__assess__` ｜ null = 走完 / 无 flow）+ `approval_mode`；**没有** `model_key` / `reasoning_effort` / `instructions`（Work 级覆盖三列 2026-12-28 删，无实际作用）。
-- **WorkItem**（`work_items`）：`task_id` / `id`（`u3`）/ `number`（`#3`）/ `workitem`（全文，唯一的名字）/ `status` / `seq` / `assignee_bot_id` / `deliverable` / `receipt`。**只有一级**（没有父子）；不记 plan / todos / notes。
+- **Work**（`work_works`）：`flow_id`（选的工作流；null = 普通态）+ `flow_current`（阶段 id ｜ `__assess__` ｜ null = 走完 / 无 flow）+ `approval_mode`；**没有** `model_key` / `reasoning_effort` / `instructions`（Work 级覆盖三列 2026-12-28 删，无实际作用）。
+- **WorkItem**（`work_items`）：`work_id` / `id`（`u3`）/ `number`（`#3`）/ `workitem`（全文，唯一的名字）/ `status` / `seq` / `assignee_bot_id` / `deliverable` / `receipt`。**只有一级**（没有父子）；不记 plan / todos / notes。
 - **批（`work_batches`）整张表已删**（迁移 `151-retire-batches`）：`title` / `workItems` 顺序 / `plan` / `todos` / `git` / `notes` / `closed_at` 全消失；人的意见走对话。
 - **`work_flow_events`**：Work 级执行事件（去 `batch_id`；append-only 触发器保留）。
 
@@ -18,8 +18,8 @@ updated: 2026-12-29
 
 - **WorkItem 勾选只有 bot / AI 能做**：每做完一条立刻 `workitem_upsert` 标 `status: "done"`；**人界面没有打勾按钮**。
 - **人做两个动作（Work 级，不是 WorkItem 级）**：
-  - **验收**（`tasks.accept`）：done WorkItem 全→`closed` + Work 归档（status=closed / closedAt / 清 pin）；前置 = 无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（在办 = 执行租约仍 `active`；评审 `pending` 但租约已终态 expired/released/revoked 不算在办，不挡验收/归档）；
-  - **打回**（`tasks.reject`，可带 reason）：done WorkItem 全退回 `open`（Work 保持 open），原因写 journal（decision）。
+  - **验收**（`works.accept`）：done WorkItem 全→`closed` + Work 归档（status=closed / closedAt / 清 pin）；前置 = 无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（在办 = 执行租约仍 `active`；评审 `pending` 但租约已终态 expired/released/revoked 不算在办，不挡验收/归档）；
+  - **打回**（`works.reject`，可带 reason）：done WorkItem 全退回 `open`（Work 保持 open），原因写 journal（decision）。
 - 自动挡：flow-loop 自动收掉 done WorkItem（`acceptDoneWorkItems`）；WorkItem 全 closed + flow 走完 + 无在办委派（执行租约 active）→ finding `work-complete` → 自动 close 归档（CAS + 授权内）。
 - `workitem_upsert` / `workitem_get` / `workitem_list` / `workitem_drop`：**没有 `batch` 参数**；新建直接挂 Work。
 - **done 的判据（2026-12-23 用户裁）**：开发活动完成（worktree 里功能做完、测试过、开 PR 交 review）就算 done；review / 合入 / 上线是流程层（flow），不改 WorkItem 状态。
@@ -27,45 +27,47 @@ updated: 2026-12-29
 
 ## flow（可选，Work 级）
 
-- 选流在 `work_tasks.flow_id`（null = 普通态；选了 flow = 工作流态）。全局配置真源 `<home>/flow/`：`index.json` + `flows/<flowId>/flow.json` + `specs/<specId>/spec.json` + `settings.json`（`approvalMode` 缺省 auto）。
-- **游标只记当前阶段**：`work_tasks.flow_current` = 阶段 id ｜ `__assess__`（待评估）｜ `null`（走完）。视图 `flowView(catalog, taskFlowId, flowCurrent, events?)` 按 current 位置推每步 `state: done | current | pending`（事件里补 `at` / `skipped` / 最近 `reject`）。
+- 选流在 `work_works.flow_id`（null = 普通态；选了 flow = 工作流态）。全局配置真源 `<home>/flow/`：`index.json` + `flows/<flowId>/flow.json` + `specs/<specId>/spec.json` + `settings.json`（`approvalMode` 缺省 auto）。
+- **游标只记当前阶段**：`work_works.flow_current` = 阶段 id ｜ `__assess__`（待评估）｜ `null`（走完）。视图 `flowView(catalog, taskFlowId, flowCurrent, events?)` 按 current 位置推每步 `state: done | current | pending`（事件里补 `at` / `skipped` / 最近 `reject`）。
 - **阶段动作**（工具 `flow_move` / RPC `flows.advance / skip / assess / reject / events`）：
   - `advance` 推进到下一阶段（末阶段 → null）；`skip` 跳过当前阶段；
   - `reject` 打回到更早阶段（`to` 必填，只能往回；已走完可选任一阶段；`reason` 可带）；
   - `assess` 待评估 → 选一个阶段（`to` 必填）。
   - 每次动作改 `flow_current` + 追加一条 `work_flow_events`（只追加历史，不作闸门）。
-- **换流 / 启用流**（`tasks.update flowId` 变到非 null）：`flow_current = '__assess__'` + 记 `switch` 事件；退回普通态（flowId → null）不动 `flow_current`。
+- **换流 / 启用流**（`works.update flowId` 变到非 null）：`flow_current = '__assess__'` + 记 `switch` 事件；退回普通态（flowId → null）不动 `flow_current`。
 - **模板改版**（`flows.saveFlow` / `resetFlow`）：绑该流且当前阶段已不在新模板里的 Work → `__assess__` + switch 事件（reason「模板阶段已失效」）；只改标题 / 提示不影响游标。
 - **Work 级验收绑 flow**：flow 走完（current=null 或无 flow）才能验收 Work（同 flowGateError）。
-- **审批挡**（`work_tasks.approval_mode` = `auto`/`human`/null 跟随全局；全局 `<home>/flow/settings.json` 缺省 auto）：`auto` 自动挡允许 bot 调验收 + flow-loop 自动挡（只读关 + 开关开 + 授权内：收 done 条目 + 归档完成 Work）；`human` 人参与挡只允许人点 Work 级验收/打回。
+- **审批挡**（`work_works.approval_mode` = `auto`/`human`/null 跟随全局；全局 `<home>/flow/settings.json` 缺省 auto）：`auto` 自动挡允许 bot 调验收 + flow-loop 自动挡（只读关 + 开关开 + 授权内：收 done 条目 + 归档完成 Work）；`human` 人参与挡只允许人点 Work 级验收/打回。
 
 ## 上下文
 
 - **唯一账本上下文 = `vars.works`**（dir bot 房 / task 房；2026-12-28 u74）：**进行中（open）Work 的 map**（key = Work 号）—— 每 Work 带 `id` / `title` / `approvalMode` / `flow?` / `items?`（只列未 closed 的 WorkItem：`- [open|done] #号 首行 (id)`；超 40 行 / 4KB 退化成 counts+note）/ `counts{open,done,closed}` / `hint?`（B 档提醒，挂在该 Work 条目自己身上）。
-  - **没有「聚焦 Work」**（2026-12-28 u80 取消 `tasks.focus` / `chat_focus_work` 读写口 / `focused` 标志）：全部 open Work 平权，工具一律**显式传 `workId`**（= 条目里的 `id`）；
+  - **没有「聚焦 Work」**（2026-12-28 u80 取消 `works.focus` / `chat_focus_work` 读写口 / `focused` 标志）：全部 open Work 平权，工具一律**显式传 `workId`**（= 条目里的 `id`）；
   - **归档（closed）的 Work 整项不在 map 里**（归档 = 不再进 context）；
   - MAP_SECTIONS 按 work key 拆增量单元（改哪只只发那条）。
 - 提醒文案（`workItems-remind.ts`）三档（A prompt / B envelope / C tool）照旧；提醒里的动作是 `workitem_upsert` 标 done、`flow_move` 推阶段；验收 / 打回归人或在自动挡由 flow-loop 完成。
 
 ## RPC
 
-- `tasks.accept / reject`（Work 级，actor 必填；human 挡只收 human）
+- `works.accept / reject`（Work 级，actor 必填；human 挡只收 human）
 - `workItems.list / get / text / storage / setWorkItem / close / remove / artifacts`
 - `flows.list / saveSpec / removeSpec / resetSpec / saveFlow / archiveFlow / unarchiveFlow / resetFlow / source / settings / saveSettings / advance / skip / assess / reject / events`
-- `tasks.update flowId / approvalMode`；`projects.create/update workSpecId`
+- `works.update flowId / approvalMode`；`projects.create/update workSpecId`
 - **删掉**：`batches.*` 全域、`workItems.acceptBatch`。
 
 ## 界面
 
-- **Work 页已删（`/work/<id>` 没了）**：`/work/<id>` 与 `ref:task` = 回到所属 dir bot 页（project 页，无聚焦副作用）；Work 显示在项目页左栏「工作」视图（Works 卡片：WorkItem 列表 + 「x 分钟前活动」= 最后活动时间 `tasks.list` 的 `lastActivityAt`；验收 / 打回在 Work 级——「待我处理」里对 Work 点「验收 / 打回」）。
-- **Work 活动时间（u81）**：`lastActivityAt` 是只读投影（不落列、不迁移、不做门禁）—— 取该 Work 自己（`work_tasks.updated_at`）/ WorkItem / journal / 产物 / flow 事件 / worker 租约 中最晚的时刻（`store.lastActivityAtByWork`）。
+- **Work 页已删（`/work/<id>` 没了）**：`/work/<id>` 与 `ref:task` = 回到所属 dir bot 页（project 页，无聚焦副作用）；Work 显示在项目页左栏「工作」视图（Works 卡片：WorkItem 列表 + 「x 分钟前活动」= 最后活动时间 `works.list` 的 `lastActivityAt`；验收 / 打回在 Work 级——「待我处理」里对 Work 点「验收 / 打回」）。
+- **Work 活动时间（u81）**：`lastActivityAt` 是只读投影（不落列、不迁移、不做门禁）—— 取该 Work 自己（`work_works.updated_at`）/ WorkItem / journal / 产物 / flow 事件 / worker 租约 中最晚的时刻（`store.lastActivityAtByWork`）。
 - 「待我处理」= 待答提问 + 待验收的 **Work**（该 dir bot 下 WorkItem 全 done/closed 的 open Work；Work 级验收 / 打回）。
-- 任务页「目标」视图：WorkItem 列表 + 工作流条（Work 级：推进 / 跳过 / 打回 / 待评估选阶段）；「源码」面板 = 存储（work_items）/ 任务（work_tasks 那一行）/ 上下文（vars.works 里这个 Work 的条目 YAML）。
+- 任务页「目标」视图：WorkItem 列表 + 工作流条（Work 级：推进 / 跳过 / 打回 / 待评估选阶段）；「源码」面板 = 存储（work_items）/ 任务（work_works 那一行）/ 上下文（vars.works 里这个 Work 的条目 YAML）。
 - 账本界面不轮询：`ledger.changed` 广播 → `useLedgerChange` 重拉 `workItems.list`。
 
 ## 历史
 
-- 2026-12-28（u80 / u81 / u82）：**取消「聚焦 Work」**（删 `tasks.focus` RPC、chat.list 的 `focusWork` 投影、`chat_focus_work` 读写口（死表留库，不加迁移）、`ref:task` 自动聚焦、上下文 `focused` 标志与 FocusWorkBar / 聚焦入口）；**Work 活动时间**（`lastActivityAt` 投影 + Works 列表「x 分钟前活动」）；**Work 级工具一律显式传 `workId`**（workitem_* / journal / flow_move / work_artifact / worker_lease_acquire|list|write；没有默认 / 当前 Work）。
-- 2026-12-28（u74）：验收 / 打回改 **Work 级**（`tasks.accept / reject`，删 `workItems.accept / reject`）；flow-loop 自动挡新增完成 Work 自动 close 归档（落 journal + 房间公告）；上下文只留 `vars.works`（进行中 Work 自动挂、focused 项即聚焦 Work，归档脱开；删 `vars.workItems` / `vars.work`）。
+- 2026-12-30（u4）：命名统一 Work —— 表 `work_tasks`→`work_works`，列 `task_id`→`work_id`（`work_flow_events`）、`parent_task_id`→`parent_work_id`（`work_delegation_events`），RPC 域 `tasks.*`→`works.*`（回包 `{ works }` / `{ work }`），迁移 157 `work-naming`；`ref:task` / `mention:task` / chat `type='task'` 保留（历史消息里的协议值）。
+
+- 2026-12-28（u80 / u81 / u82）：**取消「聚焦 Work」**（删 `works.focus` RPC、chat.list 的 `focusWork` 投影、`chat_focus_work` 读写口（死表留库，不加迁移）、`ref:task` 自动聚焦、上下文 `focused` 标志与 FocusWorkBar / 聚焦入口）；**Work 活动时间**（`lastActivityAt` 投影 + Works 列表「x 分钟前活动」）；**Work 级工具一律显式传 `workId`**（workitem_* / journal / flow_move / work_artifact / worker_lease_acquire|list|write；没有默认 / 当前 Work）。
+- 2026-12-28（u74）：验收 / 打回改 **Work 级**（`works.accept / reject`，删 `workItems.accept / reject`）；flow-loop 自动挡新增完成 Work 自动 close 归档（落 journal + 房间公告）；上下文只留 `vars.works`（进行中 Work 自动挂、focused 项即聚焦 Work，归档脱开；删 `vars.workItems` / `vars.work`）。
 - 2026-12-09：一级账本（父子退役）；2026-12-12 ~ 2026-12-27 曾以「批（work_batches）」为容器（plan/todos/notes/验收收批）—— **2026-12-28 整批退役**，回归 WorkItem 直接挂 Work + 人验收/打回。
 - 旧 `vars.batches` / `batch` 工具 / `batches.*` RPC / `workItems.acceptBatch` / Work 级覆盖三列 / `#B2` 批号引用 —— 已删，别接回来。

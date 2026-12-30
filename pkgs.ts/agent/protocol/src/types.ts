@@ -440,7 +440,7 @@ export interface ChatMentionRef {
 }
 
 /** 旧名字（u35 只有任务提及）；保持导出名兼容，新代码用 `ChatMentionRef` */
-export type ChatTaskMentionRef = ChatMentionRef;
+export type ChatWorkMentionRef = ChatMentionRef;
 
 export type Item =
     | (ItemBase & {

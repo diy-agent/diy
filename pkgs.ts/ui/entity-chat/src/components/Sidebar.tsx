@@ -57,7 +57,7 @@ export function Sidebar({
     open,
     onToggle,
     onCreateProject,
-    onCreateTask,
+    onCreateWork,
     onRequestDelete,
     onOpenSettings,
     widthMode = 'own',
@@ -67,7 +67,7 @@ export function Sidebar({
     open: boolean;
     onToggle: () => void;
     onCreateProject: () => void;
-    onCreateTask: (projectId: string) => void;
+    onCreateWork: (projectId: string) => void;
     onRequestDelete: (chat: Chat) => void;
     /**
      * 底部的模型设置入口。**可选** —— 不传 = 不渲染。
@@ -153,8 +153,8 @@ export function Sidebar({
     // 来源只拿到壳的动作，不拿到整个 Sidebar 的 props（否则来源迟早会开始依赖
     // 「侧栏能干什么」，而壳就再也改不动了）
     const host = React.useMemo<NavHost>(
-        () => ({ onCreateProject, onCreateTask, onRequestDelete, onExpandSidebar: onToggle }),
-        [onCreateProject, onCreateTask, onRequestDelete, onToggle],
+        () => ({ onCreateProject, onCreateWork, onRequestDelete, onExpandSidebar: onToggle }),
+        [onCreateProject, onCreateWork, onRequestDelete, onToggle],
     );
     const navContext = React.useMemo<NavContext>(() => ({ open: expanded, address, host }), [expanded, address, host]);
 

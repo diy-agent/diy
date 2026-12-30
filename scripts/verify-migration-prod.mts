@@ -96,7 +96,7 @@ function rowsOf(db: DatabaseSync, table: string): number {
 // 2026-12-16 表名迁移（116）之后的现役表名；老名（tasks / entity_items / …）在迁移前统计时会是 -1
 const TABLES = [
     'work_projects',
-    'work_tasks',
+    'work_works',
     'work_items',
     'work_batches',
     'work_artifacts',
@@ -185,13 +185,13 @@ async function main(): Promise<void> {
 
     console.log('\n=== 关键不变量');
     const orphan = store.db
-        .prepare("SELECT COUNT(*) AS n FROM work_tasks WHERE project_id IS NULL OR length(project_id) = 0")
+        .prepare("SELECT COUNT(*) AS n FROM work_works WHERE project_id IS NULL OR length(project_id) = 0")
         .get() as { n: number };
     const oddStatus = store.db
-        .prepare("SELECT COUNT(*) AS n FROM work_tasks WHERE status NOT IN ('open','closed')")
+        .prepare("SELECT COUNT(*) AS n FROM work_works WHERE status NOT IN ('open','closed')")
         .get() as { n: number };
     const rehoused = store.db
-        .prepare("SELECT number, title FROM work_tasks WHERE project_id = 'proj:unsorted' ORDER BY number")
+        .prepare("SELECT number, title FROM work_works WHERE project_id = 'proj:unsorted' ORDER BY number")
         .all() as Array<{ number: number; title: string }>;
     const findings = verifyDatabase({
         db: store.db,

@@ -505,7 +505,7 @@ describe('BotRuntime', () => {
 
     it('改 data：浅合并并落库（重启后任务状态 / 工作目录还在）', async () => {
         const h = await makeChat({ spec: taskSpec() });
-        // 2026-12-06 起 status 只认 open / closed（三态的 doing 会被 writeTask 拒掉），
+        // 2026-12-06 起 status 只认 open / closed（三态的 doing 会被 writeWork 拒掉），
         // 这条用例本来测的是「data 浅合并 + 落库」，换个合法值即可，语义不变。
         // 2026-12-21：summary / body 已删（模块 / 描述不再是任务列，不落库）→ 用 dir
         // （task.dir，旧名 workspace）这个真落库的字段钉同一件事。

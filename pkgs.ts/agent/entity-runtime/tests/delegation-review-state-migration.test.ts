@@ -1,5 +1,5 @@
 // delegation-review-state-migration.test.ts —— 迁移 154（2026-12-29，Work #256 u1）：
-//   · work_delegations 收成 C1 薄叠加：删 parent_task_id / child_task_id / parent_batch_id /
+//   · work_delegations 收成 C1 薄叠加：删 parent_work_id / child_task_id / parent_batch_id /
 //     child_batch_id / summary；新增 review_state；唯一键改 (lease_id, request_id)（Lease 1:N）；
 //   · 历史 status=active 的死记录逐条按「事件 + 交付 + 租约终态」修正 review_state；
 //   · work_delegation_events 原样保留（审计历史）；幂等。
@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { migrations, type MigrationRuntime } from '@diy-agent/migration';
 
-import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
+import { TEST_PROJECT_ID, applyWorkNaming, openTestStore, rewindWorkNaming, seedBot } from './test-store';
 
 function runtimeOf(store: ReturnType<typeof openTestStore>): MigrationRuntime {
     return {
@@ -145,7 +145,7 @@ describe('迁移 154 delegation-review-state', () => {
         rewindDelegations(store);
 
         // Work + WorkItem（交付判据：deliverable 非空且不是 153 历史回填占位）
-        store.saveTask({
+        store.saveWork({
             id: 'task-w',
             title: 'Work',
             projectId: TEST_PROJECT_ID,
@@ -157,16 +157,18 @@ describe('迁移 154 delegation-review-state', () => {
         });
         store.db
             .prepare(
-                'INSERT INTO work_items (task_id, id, number, workitem, source_message_id, status, seq, created_at, updated_at, deliverable, receipt) ' +
+                'INSERT INTO work_items (work_id, id, number, workitem, source_message_id, status, seq, created_at, updated_at, deliverable, receipt) ' +
                     "VALUES ('task-w','u1',1,'已交付但没请审','', 'done', 1, 1, 1, ?, '')",
             )
             .run('真正的交付正文（非历史回填）');
         store.db
             .prepare(
-                'INSERT INTO work_items (task_id, id, number, workitem, source_message_id, status, seq, created_at, updated_at, deliverable, receipt) ' +
+                'INSERT INTO work_items (work_id, id, number, workitem, source_message_id, status, seq, created_at, updated_at, deliverable, receipt) ' +
                     "VALUES ('task-w','u2',2,'只有历史回填占位','', 'done', 2, 1, 1, ?, '')",
             )
             .run('（历史回填）迁移 153 legacy-work-migrate：旧 WorkItem 未记录交付正文');
+        // 154 是历史迁移（期望 156 形态的 work_items.task_id）：种完数据后摆回 156 命名
+        rewindWorkNaming(store);
 
         // 租约：一条 expired（旧死 active 委派挂它）、一条 released（交付那条）、一条 active（在办）
         seedLease(store, { id: 'wl-expired', workId: 'task-w', sessionId: 'sess-expired', status: 'expired' });
@@ -191,6 +193,7 @@ describe('迁移 154 delegation-review-state', () => {
         expect(migration.done(rt)).toBe(false);
         migration.up(rt);
         expect(migration.done(rt)).toBe(true);
+        applyWorkNaming(store);
 
         const cols = rt.columns('work_delegations');
         for (const gone of [
@@ -370,6 +373,7 @@ describe('迁移 154 delegation-review-state', () => {
         });
         migration.up(rt);
         expect(migration.done(rt)).toBe(true);
+        applyWorkNaming(store);
         const before = JSON.stringify(store.db.prepare('SELECT * FROM work_delegations ORDER BY id').all());
         migration.up(rt);
         expect(JSON.stringify(store.db.prepare('SELECT * FROM work_delegations ORDER BY id').all())).toBe(before);
@@ -380,7 +384,7 @@ describe('fencing 与迟到评审边界（执行写入受 fencing 保护；评�
     it('租约 revoked 后：worker 带旧 token 写交付被拒；委派仍可记迟到评审（review_state 照常过渡）', () => {
         const store = openTestStore(':memory:');
         seedBot(store, { id: 'bot-parent', type: 'project', domainId: TEST_PROJECT_ID });
-        store.saveTask({
+        store.saveWork({
             id: 'task-fence',
             title: 'fence',
             projectId: TEST_PROJECT_ID,
@@ -390,15 +394,15 @@ describe('fencing 与迟到评审边界（执行写入受 fencing 保护；评�
             pinnedAt: null,
             ownerBotId: 'bot-parent',
         });
-        const item = store.saveWorkItem({ taskId: 'task-fence', workitem: '交付', status: 'open' });
+        const item = store.saveWorkItem({ workId: 'task-fence', workitem: '交付', status: 'open' });
         // 执行事实：acquire 租约（token=1）
         const lease = store.acquireWorkerLease({ workId: 'task-fence', parentBotId: 'bot-parent' });
         expect(lease.fencingToken).toBe(1);
         // 委派挂同一张租约（Lease 1:N）：先一条，同 (lease_id, request_id) 幂等
         const inserted = store.insertDelegation({ id: 'dlg-f1', leaseId: lease.id, requestId: 'rq-1' });
         expect(inserted.created).toBe(true);
-        expect(inserted.row.parentTaskId).toBe('task-fence');
-        expect(inserted.row.childTaskId).toBe(lease.sessionId);
+        expect(inserted.row.parentWorkId).toBe('task-fence');
+        expect(inserted.row.childWorkId).toBe(lease.sessionId);
         expect(inserted.row.attempt).toBe(1);
         const again = store.insertDelegation({ id: 'dlg-f2', leaseId: lease.id, requestId: 'rq-1' });
         expect(again.created).toBe(false);
@@ -428,7 +432,7 @@ describe('fencing 与迟到评审边界（执行写入受 fencing 保护；评�
         store.appendDelegationEvent({
             eventId: 'ev-f1',
             delegationId: 'dlg-f1',
-            parentTaskId: 'task-fence',
+            parentWorkId: 'task-fence',
             kind: 'review-request',
             attempt: 1,
             at: 10,
@@ -451,7 +455,7 @@ describe('fencing 与迟到评审边界（执行写入受 fencing 保护；评�
         const late = store.appendDelegationEvent({
             eventId: 'ev-f2',
             delegationId: 'dlg-f1',
-            parentTaskId: 'task-fence',
+            parentWorkId: 'task-fence',
             kind: 'review-approved',
             attempt: 1,
             at: 20,
@@ -463,7 +467,7 @@ describe('fencing 与迟到评审边界（执行写入受 fencing 保护；评�
         const replayEvent = store.appendDelegationEvent({
             eventId: 'ev-f2',
             delegationId: 'dlg-f1',
-            parentTaskId: 'task-fence',
+            parentWorkId: 'task-fence',
             kind: 'review-approved',
             attempt: 1,
             at: 20,

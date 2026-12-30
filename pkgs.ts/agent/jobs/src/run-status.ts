@@ -224,6 +224,6 @@ export function jobDoneNotify(p: RunLike, tail: TailResult, maxLines: number): N
  *
  * 抽成纯函数是为了能钉测试（工具层只做接线）。
  */
-export function runsOfTask<T extends { origin?: { taskUri?: string } }>(runs: readonly T[], taskUri: string): T[] {
+export function runsOfWork<T extends { origin?: { taskUri?: string } }>(runs: readonly T[], taskUri: string): T[] {
     return runs.filter((r) => r.origin?.taskUri === taskUri);
 }

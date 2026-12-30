@@ -301,7 +301,7 @@ export interface JobDoneEvent {
  *
  * **不传 = `silent` 模式**（明确语义：run 照常收口、账照常落盘，**不通知任何人** ——
  * 调用方不会收到任何"已通知"的假象；`notifyMode` 会把这件事说出口，见 `RunRegistry.notifyMode`）。
- * diy-app 传的是「插话唤醒」（`wakeTaskWithSteer`）；bot 目前也不传（3b 用 `job wait` 同步等）。
+ * diy-app 传的是「插话唤醒」（`wakeWorkWithSteer`）；bot 目前也不传（3b 用 `job wait` 同步等）。
  */
 /**
  * 结束通知出口。

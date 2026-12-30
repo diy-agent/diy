@@ -467,7 +467,7 @@ function ProjectsBlock({ context }: { context: NavContext }) {
                     activity={activity}
                     bots={bots}
                     compact={!open}
-                    onCreateTask={host.onCreateTask}
+                    onCreateWork={host.onCreateWork}
                     onRequestDelete={host.onRequestDelete}
                 />
             ))}
@@ -487,7 +487,7 @@ const ProjectRow = React.memo(function ProjectRow({
     activity,
     bots,
     compact,
-    onCreateTask,
+    onCreateWork,
     onRequestDelete,
 }: {
     project: Chat;
@@ -497,7 +497,7 @@ const ProjectRow = React.memo(function ProjectRow({
     activity: Record<string, WorkerActivity>;
     bots: Record<string, BotLite>;
     compact: boolean;
-    onCreateTask: (projectId: string) => void;
+    onCreateWork: (projectId: string) => void;
     onRequestDelete: (chat: Chat) => void;
 }) {
     const { id } = project;
@@ -506,14 +506,14 @@ const ProjectRow = React.memo(function ProjectRow({
         [id, works, leases, activity, bots],
     );
     const density = useHoneyDensity();
-    const create = React.useCallback(() => onCreateTask(id), [onCreateTask, id]);
+    const create = React.useCallback(() => onCreateWork(id), [onCreateWork, id]);
     const oneLine = density === 'one-line';
     return (
         <div className={compact ? 'mb-1' : 'mb-2'}>
             <ChatRow
                 chat={project}
                 compact={compact}
-                onCreateTask={create}
+                onCreateWork={create}
                 onRequestDelete={onRequestDelete}
                 trailing={oneLine && !compact ? <Honeycomb cells={cells} inline /> : undefined}
             />

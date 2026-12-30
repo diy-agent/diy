@@ -300,7 +300,7 @@ export const OUTPUT_CONVENTIONS = [
     '· 代码 / 命令 / 文件路径用反引号；仓库内文件给相对路径，不贴绝对路径。',
     '· 引用（**唯一形式**，宿主会渲染成可悬停芯片）：`[显示快照](ref:<type>:<id>)`。type = task / project /',
     '  global / workitem / skill / gh / path；id 用实体 id（skill = 技能名、gh = PR 号、path = 仓库相对路径）。',
-    '  例：`[@12 修崩溃](ref:task:<taskId>)` · `[@diy 项目名](ref:project:<projectId>)` ·',
+    '  例：`[@12 修崩溃](ref:task:<workId>)` · `[@diy 项目名](ref:project:<projectId>)` ·',
     '  `[#W3 WorkItem首行](ref:workitem:<workItemId>)` ·',
     '  `[PR #787](ref:gh:787)` · `[docs/testing.md](ref:path:docs/testing.md)`。',
     '  旧写法（`t23` / `#W3` / `@1` / `PR #787` / 路径 / `/skill:<名>`）仍认，但新写一律用 ref 链接。',

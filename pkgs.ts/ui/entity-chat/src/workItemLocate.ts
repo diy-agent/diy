@@ -45,14 +45,14 @@ export function onLocateWorkItem(handler: (workItemId: string) => void): () => v
 export const LOCATE_TASK_EVENT = 'diy:locate-task';
 
 /** 请侧栏把某个任务号的那一行滚到可见处并闪一下（不改当前页面） */
-export function locateTask(number: string): void {
+export function locateWork(number: string): void {
     if (locator?.({ kind: 'task', id: number }) === true) return;
     if (typeof window === 'undefined') return;
     window.dispatchEvent(new CustomEvent(LOCATE_TASK_EVENT, { detail: number }));
 }
 
 /** 订阅任务定位请求；返回取消订阅 */
-export function onLocateTask(handler: (number: string) => void): () => void {
+export function onLocateWork(handler: (number: string) => void): () => void {
     if (typeof window === 'undefined') return () => {};
     const listener = (event: Event): void => {
         const detail = (event as CustomEvent<string>).detail;

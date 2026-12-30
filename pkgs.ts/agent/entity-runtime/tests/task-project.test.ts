@@ -1,7 +1,7 @@
 // task-project.test.ts —— 「任务必须有归属」这条硬约束（2026-12-02）。
 //
 // 钉两件事：
-//   1. 写入路径：`saveTask` / `saveChat` 缺 projectId、或指向不存在的项目，一律抛错；
+//   1. 写入路径：`saveWork` / `saveChat` 缺 projectId、或指向不存在的项目，一律抛错；
 //   2. 升级路径：升级前的库（`tasks.project_id` 可空）跑完迁移后，孤儿任务落到收容项目，
 //      列本身变成 NOT NULL —— 否则「代码挡住了」只是挡住了这一次，库还是漏的。
 //
@@ -17,7 +17,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { REHOUSE_PROJECT } from '@diy-agent/migration';
 
-import { openStore, type TaskInput } from '../src/db';
+import { openStore, type WorkInput } from '../src/db';
 import { verifyDatabase } from '../src/verify-migrations';
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 
@@ -26,7 +26,7 @@ afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
-function taskInput(id: string, projectId?: string): TaskInput {
+function taskInput(id: string, projectId?: string): WorkInput {
     return {
         id,
         title: id,
@@ -38,16 +38,16 @@ function taskInput(id: string, projectId?: string): TaskInput {
 }
 
 describe('写入路径：没有有效归属就不落库', () => {
-    it('saveTask 不带 projectId → 抛错，且一行都没写进去', async () => {
+    it('saveWork 不带 projectId → 抛错，且一行都没写进去', async () => {
         const store = openTestStore(':memory:');
-        expect(() => store.saveTask(taskInput('t1'))).toThrow(/没有所属项目/);
-        expect(store.listTasks()).toHaveLength(0);
+        expect(() => store.saveWork(taskInput('t1'))).toThrow(/没有所属项目/);
+        expect(store.listWorks()).toHaveLength(0);
     });
 
-    it('saveTask 指向不存在的项目 → 抛错（不能挂在已删的项目下）', async () => {
+    it('saveWork 指向不存在的项目 → 抛错（不能挂在已删的项目下）', async () => {
         const store = openTestStore(':memory:');
-        expect(() => store.saveTask(taskInput('t1', 'proj:gone'))).toThrow(/不存在/);
-        expect(store.listTasks()).toHaveLength(0);
+        expect(() => store.saveWork(taskInput('t1', 'proj:gone'))).toThrow(/不存在/);
+        expect(store.listWorks()).toHaveLength(0);
     });
 
     it('saveChat（Chat.data 那条路）同样拦：UI / 旧调用都走它', async () => {
@@ -119,7 +119,7 @@ describe('升级路径：老库里的孤儿任务', () => {
         const file = legacyDb();
         const store = openStore(file);
         try {
-            const byId = new Map(store.listTasks().map((task) => [task.id, task]));
+            const byId = new Map(store.listWorks().map((work) => [work.id, work]));
             expect(byId.get('t-ok')?.projectId).toBe('proj:x');
             expect(byId.get('t-orphan')?.projectId).toBe(REHOUSE_PROJECT.id);
             expect(byId.get('t-dangling')?.projectId).toBe(REHOUSE_PROJECT.id);
@@ -128,13 +128,13 @@ describe('升级路径：老库里的孤儿任务', () => {
 
             // 约束真的落到老库上了（不是只有代码在拦）
             const column = (
-                store.db.prepare('PRAGMA table_info(work_tasks)').all() as Array<{ name: string; notnull: number }>
+                store.db.prepare('PRAGMA table_info(work_works)').all() as Array<{ name: string; notnull: number }>
             ).find((item) => item.name === 'project_id');
             expect(column?.notnull).toBe(1);
 
             // 自检也认这件事
             expect(verifyDatabase({ db: store.db } as never).map((item) => item.check)).not.toContain(
-                'task-without-project',
+                'work-without-project',
             );
         } finally {
             store.db.close();
@@ -160,8 +160,8 @@ describe('升级路径：老库里的孤儿任务', () => {
 describe('收容项目是唯一入口', () => {
     it('重开不抛：孤儿已经归位，不会每次启动都重跑收容', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(taskInput('t1', TEST_PROJECT_ID));
-        expect(store.taskOf('t1')?.projectId).toBe(TEST_PROJECT_ID);
+        store.saveWork(taskInput('t1', TEST_PROJECT_ID));
+        expect(store.workOf('t1')?.projectId).toBe(TEST_PROJECT_ID);
     });
 });
 
@@ -169,17 +169,17 @@ describe('任务状态只有两态（2026-12-06）', () => {
     it('写入只认 open / closed：todo / doing / done 与脏值都被拒', async () => {
         const store = openTestStore(':memory:');
         for (const status of ['todo', 'doing', 'done', '', 'OPEN']) {
-            expect(() => store.saveTask({ ...taskInput('t1', TEST_PROJECT_ID), status })).toThrow(/不是合法值/);
+            expect(() => store.saveWork({ ...taskInput('t1', TEST_PROJECT_ID), status })).toThrow(/不是合法值/);
         }
-        expect(store.listTasks()).toHaveLength(0);
+        expect(store.listWorks()).toHaveLength(0);
     });
 
-    it('表上有 CHECK：绕过 writeTask 直连 SQL 也写不进脏值', async () => {
+    it('表上有 CHECK：绕过 writeWork 直连 SQL 也写不进脏值', async () => {
         const store = openTestStore(':memory:');
         expect(() =>
             store.db
                 .prepare(
-                    'INSERT INTO work_tasks (id, number, title, project_id, status, created_at) VALUES (?,?,?,?,?,?)',
+                    'INSERT INTO work_works (id, number, title, project_id, status, created_at) VALUES (?,?,?,?,?,?)',
                 )
                 .run('t-sql', 99, 'sql', TEST_PROJECT_ID, 'doing', 0),
         ).toThrow();
@@ -213,13 +213,13 @@ describe('任务状态只有两态（2026-12-06）', () => {
 
         const store = openStore(file);
         try {
-            const byId = new Map(store.listTasks().map((task) => [task.id, task.status]));
+            const byId = new Map(store.listWorks().map((work) => [work.id, work.status]));
             expect(byId.get('t1')).toBe('open'); // todo → open
             expect(byId.get('t2')).toBe('closed'); // done → closed
             expect(byId.get('t3')).toBe('open'); // 认不出 → open（并打日志）
             // 约束也落到老库上了
             expect(() =>
-                store.db.prepare("UPDATE work_tasks SET status = 'doing' WHERE id = 't1'").run(),
+                store.db.prepare("UPDATE work_works SET status = 'doing' WHERE id = 't1'").run(),
             ).toThrow();
         } finally {
             store.db.close();

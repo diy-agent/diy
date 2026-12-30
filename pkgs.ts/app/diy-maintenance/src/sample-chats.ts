@@ -64,7 +64,7 @@ export function seedSampleChats(store: Store, options: { force?: boolean } = {})
     const result: SeedSampleResult = { created: [], replaced: [], kept: [], roles: [] };
     const existing = new Set([
         ...store.listChats().map((chat) => chat.id),
-        ...store.listTasks().map((task) => task.id),
+        ...store.listWorks().map((task) => task.id),
     ]);
 
     for (const sample of SAMPLE_CHATS) {
@@ -84,12 +84,12 @@ export function seedSampleChats(store: Store, options: { force?: boolean } = {})
             store.ensureBot(sample.type, sample.id);
         }
         if (sample.type === 'task') {
-            // Work.owner_bot_id = 所属项目的 dir bot（与新 tasks.create 同一口径）
+            // Work.owner_bot_id = 所属项目的 dir bot（与新 works.create 同一口径）
             const projectId = typeof sample.data['projectId'] === 'string' ? sample.data['projectId'] : '';
             const owner = store.listBots().find((bot) => bot.domainId === projectId);
-            const task = store.taskOf(sample.id);
+            const task = store.workOf(sample.id);
             if (owner !== undefined && task !== undefined && (task.ownerBotId ?? null) !== owner.id) {
-                store.saveTask({ ...task, ownerBotId: owner.id, updatedAt: Date.now() });
+                store.saveWork({ ...task, ownerBotId: owner.id, updatedAt: Date.now() });
             }
         }
         (existing.has(sample.id) ? result.replaced : result.created).push(sample.id);

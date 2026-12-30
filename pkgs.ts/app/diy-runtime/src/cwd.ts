@@ -26,7 +26,7 @@ export interface CwdDeps {
     /** 项目目录（`projects.dir`） */
     projectDir: (projectId: string) => string | undefined;
     /** 任务的工作目录（`tasks.dir`） */
-    taskDir: (taskId: string) => string | undefined;
+    taskDir: (workId: string) => string | undefined;
 }
 
 /** `~/x` → 真的家目录；其它原样。 */

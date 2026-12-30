@@ -48,7 +48,7 @@ export type { Bot, BotRow, JobRunRow };
 export type { BotOutcome } from '@diy-agent/protocol';
 
 /**
- * Work（`work_tasks` 的一行；`tasks.list` 返回）：与 Chat 同形（type='task'）+ Work 级字段。
+ * Work（`work_works` 的一行；`works.list` 返回）：与 Chat 同形（type='task'）+ Work 级字段。
  * 批 11 / u43：Work 不再有自己的聊天房，UI 的 Work 行 / Work 页都读这份投影。
  */
 export type WorkRow = Chat & {
@@ -363,8 +363,8 @@ export interface WorkItemTextView {
 export interface WorkItemStorageView {
     /** `work_items` 的行（每条WorkItem一行，原样字段） */
     workItems: Array<Record<string, unknown>>;
-    /** `work_tasks` 的行（任务数据；没有 = null） */
-    task?: Record<string, unknown> | null;
+    /** `work_works` 的行（数据；没有 = null） */
+    work?: Record<string, unknown> | null;
 }
 
 /** 一条草稿（服务端 chats/drafts 的返回项） */
@@ -476,7 +476,7 @@ export class RpcChatClient implements ChatClient {
         /** 单取一个房间（与 list 同形状）；worker Session 也能取（不在 list 里 / 不进侧栏）；找不到 = null */
         get: (id: string): Promise<ChatRow | null> => this.call('chat.get', { id }),
         /*
-         * 建 / 改 / 删 **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
+         * 建 / 改 / 删 **已移到 `works.*` / `projects.*`**（2026-12-11，u248）：
          * 那是域写入，不是「房间」的动作。这里只留会话级的三件事（列 / 发言 / 未读水位）。
          */
         /**
@@ -527,14 +527,14 @@ export class RpcChatClient implements ChatClient {
     };
 
     /** 任务（Work）的增删改 + 列表（批 11 / u43：Work 无房，列表分离出来；2026-12-28 u80 去聚焦删 focus） */
-    readonly tasks = {
-        /** Work 列表（tasks.list）：Work 不在 chat.list 里了，侧栏 Work 行 / 工作视图用它（带 lastActivityAt） */
-        list: (input: { projectId?: string } = {}): Promise<{ tasks: WorkRow[] }> => this.call('tasks.list', input),
+    readonly works = {
+        /** Work 列表（works.list）：Work 不在 chat.list 里了，侧栏 Work 行 / 工作视图用它（带 lastActivityAt） */
+        list: (input: { projectId?: string } = {}): Promise<{ works: WorkRow[] }> => this.call('works.list', input),
         create: (input: {
             projectId: string;
             title: string;
             dir?: string;
-        }): Promise<WorkRow> => this.call('tasks.create', input),
+        }): Promise<WorkRow> => this.call('works.create', input),
         update: (input: {
             id: string;
             title?: string;
@@ -550,14 +550,14 @@ export class RpcChatClient implements ChatClient {
             /** 批 24 v3：审批挡覆写（auto / human）；null = 跟随全局默认 */
             approvalMode?: ApprovalMode | null;
             data?: Record<string, unknown>;
-        }): Promise<WorkRow> => this.call('tasks.update', input),
-        remove: (id: string): Promise<{ deleted?: string[] }> => this.call('tasks.remove', { id }),
+        }): Promise<WorkRow> => this.call('works.update', input),
+        remove: (id: string): Promise<{ deleted?: string[] }> => this.call('works.remove', { id }),
         /** Work 级验收（done WorkItem 全 closed + Work 归档）；前端 RPC = 人点的动作 → actor human */
         accept: (id: string): Promise<{ ok: boolean; status: 'closed' }> =>
-            this.call('tasks.accept', { id, actor: HUMAN_ACTOR }),
+            this.call('works.accept', { id, actor: HUMAN_ACTOR }),
         /** Work 级打回（done WorkItem 回 open；原因写 journal） */
         reject: (id: string, reason?: string): Promise<{ ok: boolean; status: 'open' }> =>
-            this.call('tasks.reject', {
+            this.call('works.reject', {
                 id,
                 ...(reason === undefined ? {} : { reason }),
                 actor: HUMAN_ACTOR,
@@ -816,7 +816,7 @@ export class RpcChatClient implements ChatClient {
         /** 库里存的那几行（真源，不加工）：界面上「数据」面板用它当场核对投影 */
         /** 模型实际读到的 `workItems` 节原文（YAML）：树视图与图视图共用这一段，不是两份 */
         text: (id: string): Promise<WorkItemTextView> => this.call('workItems.text', { id }),
-        /** 库里那几行（work_items / work_tasks 原样）：与 `text` 对照着看，确认「存」与「拼」是两件事 */
+        /** 库里那几行（work_items / work_works 原样）：与 `text` 对照着看，确认「存」与「拼」是两件事 */
         storage: (id: string): Promise<WorkItemStorageView> => this.call('workItems.storage', { id }),
         /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`workItemId` 给了就只要挂在它名下的 + 房间级的 */
         artifacts: (id: string, workItemId?: string): Promise<{ rows: WorkItemArtifact[] }> =>
@@ -867,20 +867,20 @@ export class RpcChatClient implements ChatClient {
         settings: (): Promise<FlowSettings> => this.call('flows.settings', {}),
         saveSettings: (input: FlowSettings): Promise<FlowSettings> => this.call('flows.saveSettings', input),
         /** 推进 Work 当前 flow 阶段（末阶段 → 走完 null） */
-        advance: (id: string): Promise<{ ok: boolean; task: Record<string, unknown> }> =>
+        advance: (id: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
             this.call('flows.advance', { id, actor: HUMAN_ACTOR }),
         /** 跳过 Work 当前 flow 阶段 */
-        skip: (id: string): Promise<{ ok: boolean; task: Record<string, unknown> }> =>
+        skip: (id: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
             this.call('flows.skip', { id, actor: HUMAN_ACTOR }),
         /** 待评估 → 选一个阶段 */
-        assess: (id: string, to: string): Promise<{ ok: boolean; task: Record<string, unknown> }> =>
+        assess: (id: string, to: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
             this.call('flows.assess', { id, to, actor: HUMAN_ACTOR }),
         /** 打回到更早的阶段（只能往回） */
         reject: (
             id: string,
             to: string,
             reason?: string,
-        ): Promise<{ ok: boolean; task: Record<string, unknown> }> =>
+        ): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
             this.call('flows.reject', {
                 id,
                 to,

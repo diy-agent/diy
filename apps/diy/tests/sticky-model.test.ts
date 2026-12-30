@@ -136,13 +136,13 @@ describe('会话模型粘性', () => {
     });
 
     it('新任务（批 11 / u43：Work 没有自己的 bot）：owner=dir bot 拿着缺省模型，Work.modelKey 留空（继承）', async () => {
-        const task = await call<{ id: string; ownerBotId?: string | null; modelKey?: string | null }>('tasks.create', {
+        const work = await call<{ id: string; ownerBotId?: string | null; modelKey?: string | null }>('works.create', {
             projectId: OLD_PROJECT,
             title: '新任务',
         });
-        expect(task.modelKey ?? null).toBeNull();
-        expect(task.ownerBotId).toBe(oldBotId);
-        expect(await modelOfBot(String(task.ownerBotId))).toBe('main@acme/fast');
+        expect(work.modelKey ?? null).toBeNull();
+        expect(work.ownerBotId).toBe(oldBotId);
+        expect(await modelOfBot(String(work.ownerBotId))).toBe('main@acme/fast');
     });
 
     it('只改 effort（不传 modelKey）不会把会话模型清掉', async () => {

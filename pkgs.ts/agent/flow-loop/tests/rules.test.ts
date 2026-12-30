@@ -1,4 +1,4 @@
-// rules.test.ts —— 纯判定（无 IO）：acceptEligibility / evaluateTask / acceptCasToken / recheckAccept。
+// rules.test.ts —— 纯判定（无 IO）：acceptEligibility / evaluateWork / acceptCasToken / recheckAccept。
 import { describe, expect, it } from 'vitest';
 
 import { flowView } from '@diy-agent/protocol';
@@ -7,16 +7,16 @@ import {
     acceptCasToken,
     acceptEligibility,
     closeEligibility,
-    evaluateTask,
+    evaluateWork,
     findingFingerprint,
     findingKey,
     formatFindingText,
     recheckAccept,
     recheckClose,
     workCloseBlockers,
-    type FlowLoopTaskSnapshot,
+    type FlowLoopWorkSnapshot,
 } from '../src/rules';
-import { context, delegation, readySnapshot, req, STALE, taskSnapshot } from './fixtures';
+import { context, delegation, readySnapshot, req, STALE, workSnapshot } from './fixtures';
 
 const NOW = 10_000_000;
 
@@ -29,7 +29,7 @@ describe('flow-loop rules（Work 级）', () => {
     });
 
     it('acceptEligibility：没有 done 条目 / flow 没走完 / human 挡 / 模板失效 → 挡住', () => {
-        const openSnapshot = taskSnapshot();
+        const openSnapshot = workSnapshot();
         const viewDev = flowView(context().catalog, 'dev', 'dev');
         expect(
             acceptEligibility({ snapshot: openSnapshot, view: viewDev, approvalMode: 'auto' }).blockers.join('|'),
@@ -53,9 +53,9 @@ describe('flow-loop rules（Work 级）', () => {
         ).toBe(false);
     });
 
-    it('evaluateTask：模板失效 → template-missing', () => {
-        const snapshot = taskSnapshot({
-            task: {
+    it('evaluateWork：模板失效 → template-missing', () => {
+        const snapshot = workSnapshot({
+            work: {
                 id: 'task:t-001',
                 title: '任务一',
                 flowId: 'gone',
@@ -64,13 +64,13 @@ describe('flow-loop rules（Work 级）', () => {
                 closed: false,
             },
         });
-        const findings = evaluateTask({ snapshot, context: context(), now: NOW, staleAfterMs: STALE });
+        const findings = evaluateWork({ snapshot, context: context(), now: NOW, staleAfterMs: STALE });
         expect(findings.some((item) => item.kind === 'template-missing')).toBe(true);
     });
 
-    it('evaluateTask：flow 待评估 → assess-needed（不自动选阶段）', () => {
-        const snapshot = taskSnapshot({
-            task: {
+    it('evaluateWork：flow 待评估 → assess-needed（不自动选阶段）', () => {
+        const snapshot = workSnapshot({
+            work: {
                 id: 'task:t-001',
                 title: '任务一',
                 flowId: 'dev',
@@ -79,36 +79,36 @@ describe('flow-loop rules（Work 级）', () => {
                 closed: false,
             },
         });
-        const findings = evaluateTask({ snapshot, context: context(), now: NOW, staleAfterMs: STALE });
+        const findings = evaluateWork({ snapshot, context: context(), now: NOW, staleAfterMs: STALE });
         expect(findings.some((item) => item.kind === 'assess-needed')).toBe(true);
     });
 
-    it('evaluateTask：有 done 待验收 → awaiting-accept（带 eligibility + casToken）', () => {
+    it('evaluateWork：有 done 待验收 → awaiting-accept（带 eligibility + casToken）', () => {
         const snapshot = readySnapshot();
-        const findings = evaluateTask({ snapshot, context: context(), now: NOW, staleAfterMs: STALE });
+        const findings = evaluateWork({ snapshot, context: context(), now: NOW, staleAfterMs: STALE });
         const finding = findings.find((item) => item.kind === 'awaiting-accept');
         expect(finding).toBeDefined();
         expect(finding?.casToken).toBe(acceptCasToken(snapshot));
         expect(finding?.eligibility?.eligible).toBe(true);
     });
 
-    it('evaluateTask：flow 没走完但 WorkItem 全 done → flow-incomplete', () => {
-        const snapshot = taskSnapshot({
+    it('evaluateWork：flow 没走完但 WorkItem 全 done → flow-incomplete', () => {
+        const snapshot = workSnapshot({
             workItems: [req('u1', 'done')],
             activity: { lastItemAt: NOW - 10, lastLedgerAt: NOW - 10 },
         });
-        const findings = evaluateTask({ snapshot, context: context(), now: NOW, staleAfterMs: STALE });
+        const findings = evaluateWork({ snapshot, context: context(), now: NOW, staleAfterMs: STALE });
         expect(findings.some((item) => item.kind === 'flow-incomplete')).toBe(true);
         expect(findings.some((item) => item.kind === 'awaiting-accept')).toBe(true);
     });
 
-    it('evaluateTask：停滞分类 —— 待答提问 / 等子 / 异常 / 无进展', () => {
-        const staleOpen = (over: Partial<FlowLoopTaskSnapshot> = {}): FlowLoopTaskSnapshot =>
-            taskSnapshot({
+    it('evaluateWork：停滞分类 —— 待答提问 / 等子 / 异常 / 无进展', () => {
+        const staleOpen = (over: Partial<FlowLoopWorkSnapshot> = {}): FlowLoopWorkSnapshot =>
+            workSnapshot({
                 activity: { lastItemAt: 1_000, lastLedgerAt: 1_000, pendingAsks: 1 },
                 ...over,
             });
-        const ask = evaluateTask({
+        const ask = evaluateWork({
             snapshot: staleOpen(),
             context: context(),
             now: NOW,
@@ -116,7 +116,7 @@ describe('flow-loop rules（Work 级）', () => {
         });
         expect(ask.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('awaiting-human');
 
-        const child = evaluateTask({
+        const child = evaluateWork({
             snapshot: staleOpen({
                 activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
                 delegations: [delegation()],
@@ -127,7 +127,7 @@ describe('flow-loop rules（Work 级）', () => {
         });
         expect(child.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('awaiting-child');
 
-        const failed = evaluateTask({
+        const failed = evaluateWork({
             snapshot: staleOpen({
                 activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
                 delegations: [delegation({ leaseStatus: 'revoked', reviewState: 'not_requested' })],
@@ -139,7 +139,7 @@ describe('flow-loop rules（Work 级）', () => {
         expect(failed.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('abnormal');
 
         // pending 但租约已终态不算在办子任务（不归 awaiting-child）
-        const deadPending = evaluateTask({
+        const deadPending = evaluateWork({
             snapshot: staleOpen({
                 activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
                 delegations: [delegation({ leaseStatus: 'expired', reviewState: 'pending' })],
@@ -150,7 +150,7 @@ describe('flow-loop rules（Work 级）', () => {
         });
         expect(deadPending.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('no-progress');
 
-        const noProgress = evaluateTask({
+        const noProgress = evaluateWork({
             snapshot: staleOpen({ activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 } }),
             context: context(),
             now: NOW,
@@ -167,7 +167,7 @@ describe('flow-loop rules（Work 级）', () => {
         expect(
             acceptCasToken(
                 readySnapshot({
-                    task: { ...base.task, flowCurrent: 'dev' },
+                    work: { ...base.work, flowCurrent: 'dev' },
                 }),
             ),
         ).not.toBe(token);
@@ -198,7 +198,7 @@ describe('flow-loop rules（Work 级）', () => {
 
     it('work-complete：WorkItem 全 closed + flow 走完 + 无在办委派 → eligible（auto 挡）；有其他拦阻不出', () => {
         const closedAll = readySnapshot({ workItems: [req('u1', 'closed')] });
-        const findings = evaluateTask({ snapshot: closedAll, context: context(), now: NOW, staleAfterMs: STALE });
+        const findings = evaluateWork({ snapshot: closedAll, context: context(), now: NOW, staleAfterMs: STALE });
         const hit = findings.find((item) => item.kind === 'work-complete');
         expect(hit?.eligibility?.eligible).toBe(true);
         expect(hit?.casToken).toBe(acceptCasToken(closedAll));
@@ -206,7 +206,7 @@ describe('flow-loop rules（Work 级）', () => {
         // 还有 done / open 条目 → 结构拦阻，不出 work-complete
         const withDone = readySnapshot({ workItems: [req('u1', 'done')] });
         expect(
-            evaluateTask({ snapshot: withDone, context: context(), now: NOW, staleAfterMs: STALE }).some(
+            evaluateWork({ snapshot: withDone, context: context(), now: NOW, staleAfterMs: STALE }).some(
                 (item) => item.kind === 'work-complete',
             ),
         ).toBe(false);
@@ -248,7 +248,7 @@ describe('flow-loop rules（Work 级）', () => {
             });
             const view = flowView(context().catalog, 'dev', null);
             expect(workCloseBlockers({ snapshot: deadPending, view })).toEqual([]);
-            const findings = evaluateTask({ snapshot: deadPending, context: context(), now: NOW, staleAfterMs: STALE });
+            const findings = evaluateWork({ snapshot: deadPending, context: context(), now: NOW, staleAfterMs: STALE });
             const hit = findings.find((item) => item.kind === 'work-complete');
             expect(hit?.eligibility?.eligible).toBe(true);
         }
@@ -272,7 +272,7 @@ describe('flow-loop rules（Work 级）', () => {
         expect(
             recheckClose({
                 snapshot: readySnapshot({
-                    task: { ...readySnapshot().task, closed: true },
+                    work: { ...readySnapshot().work, closed: true },
                     workItems: [req('u1', 'closed')],
                 }),
                 context: context(),
@@ -290,8 +290,8 @@ describe('flow-loop rules（Work 级）', () => {
         const finding = {
             kind: 'assess-needed' as const,
             severity: 'warn' as const,
-            taskId: 'task:t-001',
-            taskTitle: '任务一',
+            workId: 'task:t-001',
+            workTitle: '任务一',
             message: '待评估',
         };
         expect(findingKey(finding)).toBe('task:t-001:assess-needed');

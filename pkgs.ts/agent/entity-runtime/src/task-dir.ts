@@ -6,7 +6,7 @@
 //   2. **平铺日期段**，不用 `YYYY/MM/DD`：最后一级都是「当日任务数」，扇出一样；
 //      平铺路径更短，一年 365 个目录一眼可浏览，`rm -rf tasks/2025-*` 也能归档。
 //   3. **DB 是唯一真源**。目录里只留 `journal.jsonl`（append-only 日志）与 `artifacts/`（产物）；
-//      2026-12-21 用户裁：`task.md` 导出物已删（值全在 `work_tasks` 里，再导一份只会漂）。
+//      2026-12-21 用户裁：`task.md` 导出物已删（值全在 `work_works` 里，再导一份只会漂）。
 //      存量 `task.md` 用 `sweepTaskDocs()` 一次性清掉（存 `tasks/.task-md-swept` 记号，之后不扫）。
 //
 // 写文件失败只记日志、不影响 DB：磁盘满 / 权限不对不该让任务存不下去。
@@ -16,7 +16,7 @@ import { join } from 'node:path';
 
 import { localISOString } from '@diy-agent/time';
 
-import type { JournalEntry, TaskRecord } from './db';
+import type { JournalEntry, WorkRecord } from './db';
 
 const pad = (value: number): string => String(value).padStart(2, '0');
 
@@ -70,7 +70,7 @@ export function sweepTaskDocs(root: string): void {
 }
 
 /** 追加一条日志（append-only；文件不存在就创建 —— 目录由第一次保存建好） */
-export function appendJournalLine(root: string, task: TaskRecord, entry: JournalEntry): void {
+export function appendJournalLine(root: string, task: WorkRecord, entry: JournalEntry): void {
     const dir = taskDirOf(root, task);
     mkdirSync(dir, { recursive: true });
     appendFileSync(join(dir, 'journal.jsonl'), `${JSON.stringify(entry)}\n`, 'utf8');
@@ -80,7 +80,7 @@ export function appendJournalLine(root: string, task: TaskRecord, entry: Journal
  * 删任务不删产物：整个目录挪进 `tasks/_trash/<日期>-<id>`。
  * 直接 `rm -rf` 会把截图 / 日志一起删掉，而「删任务」通常只是不想再看到它。
  */
-export function trashTaskDir(root: string, task: TaskRecord): void {
+export function trashTaskDir(root: string, task: WorkRecord): void {
     const from = taskDirOf(root, task);
     if (!existsSync(from)) return; // 从没写过文件的旧任务：没有目录可挪
     const to = join(root, 'tasks', '_trash', `${dayOf(task.createdAt)}-${safeSegment(task.id)}`);

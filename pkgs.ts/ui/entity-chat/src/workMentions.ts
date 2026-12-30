@@ -1,4 +1,4 @@
-// taskMentions.ts —— 实体（任务 / 项目）→ 输入框 `@` 候选（纯函数，便于单测）。
+// workMentions.ts —— 实体（任务 / 项目）→ 输入框 `@` 候选（纯函数，便于单测）。
 // （`mentionLabelOf` 从 chat-core 转手导出，两面共用同一份显示文本规则）
 //
 // 2026-12-20 用户：输入框按 `@23` 也能像 `/skill:xx` 那样激活列表，显示过滤后的任务
@@ -50,7 +50,7 @@ function projectDisambigOf(chats: readonly Chat[]): Map<string, ProjectDisambig>
  * 只收 `type === 'task'` 且有合法编号的容器（别的类型哪怕碰巧有 number 也不是「任务 #n」）。
  * 顺序：进行中（open）在前、已关闭在后；同类按编号倒序（越新的越靠前）。
  */
-export function taskMentionCandidatesOf(chats: readonly Chat[]): MentionCandidate[] {
+export function workMentionCandidatesOf(chats: readonly Chat[]): MentionCandidate[] {
     // 面包屑上层（2026-12-22 批 31 修改要求）：@ 任务的显示是「项目-任务」
     // 同名项目重名时上层带目录（u97）：`diy（~/git/a）-任务`
     const projectLabel = projectDisambigOf(chats);
@@ -146,7 +146,7 @@ export function entityMentionCandidatesOf(
     const chatGlobals = globalMentionCandidatesOf(chats);
     const seen = new Set(chatGlobals.map((item) => item.id));
     return [
-        ...taskMentionCandidatesOf(chats),
+        ...workMentionCandidatesOf(chats),
         ...projectMentionCandidatesOf(chats),
         ...chatGlobals,
         ...botGlobals.filter((item) => !seen.has(item.id)),

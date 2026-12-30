@@ -29,7 +29,7 @@ vi.mock('@diy-agent/entity-chat', () => ({
             list: ({ workId }: { workId: string }) =>
                 Promise.resolve({ leases: mocks.summaries[workId]?.leases ?? [] }),
         },
-        tasks: {
+        works: {
             accept: () => Promise.resolve({}),
             reject: () => Promise.resolve({}),
         },

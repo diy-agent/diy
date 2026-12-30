@@ -20,27 +20,27 @@ import { Button } from '@diy-agent/ui-shadcn';
  * 置顶区里的一支：父任务 + 它的委派子树（子任务随父置顶，缩进挂在父行下面）。
  * 子任务在树里被父任务一起挪走后，只能从这里看到；行本身还是完整任务页。
  */
-function renderPinnedTask(
-    task: Chat,
+function renderPinnedWork(
+    work: Chat,
     depth: number,
     childrenOf: ReadonlyMap<string, Chat[]>,
     projectNames: ReadonlyMap<string, string>,
     onRequestDelete: (chat: Chat) => void,
 ): React.ReactNode {
-    const projectId = task.projectId;
-    const children = (childrenOf.get(task.id) ?? []).filter((child) => visibleInTree(child));
+    const projectId = work.projectId;
+    const children = (childrenOf.get(work.id) ?? []).filter((child) => visibleInTree(child));
     return (
-        <React.Fragment key={task.id}>
+        <React.Fragment key={work.id}>
             <div className={depth === 0 ? undefined : depth === 1 ? 'ml-4' : 'ml-8'}>
                 <ChatRow
-                    chat={task}
+                    chat={work}
                     compact={false}
                     // 任务从项目树挪到了这里（去重），归属只能写在行上
                     tag={typeof projectId === 'string' ? projectNames.get(projectId) : undefined}
                     onRequestDelete={onRequestDelete}
                 />
             </div>
-            {children.map((child) => renderPinnedTask(child, depth + 1, childrenOf, projectNames, onRequestDelete))}
+            {children.map((child) => renderPinnedWork(child, depth + 1, childrenOf, projectNames, onRequestDelete))}
         </React.Fragment>
     );
 }
@@ -84,8 +84,8 @@ function PinnedBlock({ context }: { context: NavContext }) {
     if (!open) {
         return (
             <div className="mb-1 border-b pb-1" data-sidebar-pinned>
-                {pinned.map((task) => (
-                    <ChatRow key={task.id} chat={task} compact onRequestDelete={host.onRequestDelete} />
+                {pinned.map((work) => (
+                    <ChatRow key={work.id} chat={work} compact onRequestDelete={host.onRequestDelete} />
                 ))}
             </div>
         );
@@ -117,7 +117,7 @@ function PinnedBlock({ context }: { context: NavContext }) {
             </Button>
             {pinnedOpen && (
                 <div className="mt-0.5">
-                    {pinned.map((task) => renderPinnedTask(task, 0, childrenOf, projectNames, host.onRequestDelete))}
+                    {pinned.map((work) => renderPinnedWork(work, 0, childrenOf, projectNames, host.onRequestDelete))}
                 </div>
             )}
         </div>

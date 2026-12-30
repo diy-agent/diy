@@ -34,7 +34,7 @@ export type StoreWorkerResponse =
     | { t: 'initError'; error: SerializedError }
     | { t: 'result'; id: number; value: unknown }
     | { t: 'error'; id: number; error: SerializedError }
-    | { t: 'event'; event: 'ledger'; taskId: string }
+    | { t: 'event'; event: 'ledger'; workId: string }
     | { t: 'event'; event: 'lease'; workId: string }
     | { t: 'event'; event: 'lease-warn'; message: string; meta?: Record<string, unknown> };
 

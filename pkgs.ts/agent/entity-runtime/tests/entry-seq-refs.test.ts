@@ -36,7 +36,7 @@ describe('来源引用 entry_seq（迁移 123）', () => {
             expect(saved.seq).toBeGreaterThan(0);
 
             const workitem = store.saveWorkItem({
-                taskId: 'task:a',
+                workId: 'task:a',
                 workitem: '要有导出',
                 status: 'open',
                 source: saved.id,
@@ -80,7 +80,7 @@ describe('来源引用 entry_seq（迁移 123）', () => {
             const first = store.appendItem('task:x', chatItem('dup-1', '第一条', 1) as never);
             store.appendItem('task:y', chatItem('dup-1', '第二条', 2) as never);
             const workitem = store.saveWorkItem({
-                taskId: 'task:x',
+                workId: 'task:x',
                 workitem: 'x 的WorkItem',
                 status: 'open',
                 source: 'dup-1',

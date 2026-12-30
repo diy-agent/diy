@@ -57,7 +57,7 @@ async function bootstrap(): Promise<typeof import('../src/store')> {
             },
         },
         // 改任务 / 项目走域入口（2026-12-11，u248：`chats.update` 已拆走）
-        tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
+        works: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
         projects: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
         // 模型目录与 chats / roles 同一趟回来（真源 model.yaml；界面不自带 provider 表）
         models: {
@@ -121,7 +121,7 @@ describe('房间列表轮询', () => {
         // 制造一条该被用户看到的错误（改名走 RPC：让 update 抛）
         store.setDiyClient({
             chat: { list: async () => [], bots: async () => [] },
-            tasks: {
+            works: {
                 update: async () => {
                     throw new Error('boom');
                 },
@@ -155,7 +155,7 @@ describe('房间列表轮询', () => {
                     throw new Error('断线');
                 },
             },
-            tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
+            works: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
             models: { list: async () => EMPTY_CATALOG },
             drafts: { list: async () => ({ drafts: [] }), put: async () => ({ updatedAt: 0 }), remove: async () => ({}) },
         } as never);
@@ -175,7 +175,7 @@ describe('房间列表轮询', () => {
                     return [];
                 },
             },
-            tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
+            works: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
             models: {
                 list: async () => {
                     calls.push('/models');

@@ -8,42 +8,42 @@ import {
     type FlowLoopEventSourcePort,
     type FlowLoopReaderPort,
     type FlowLoopSettings,
-    type FlowLoopTaskSnapshot,
+    type FlowLoopWorkSnapshot,
     type FlowLoopTrigger,
 } from '../src/index';
-import { context, delegation, readySnapshot, taskSnapshot } from './fixtures';
+import { context, delegation, readySnapshot, workSnapshot } from './fixtures';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface Harness {
-    snapshots: Map<string, FlowLoopTaskSnapshot>;
-    texts: Array<{ taskId: string; text: string; kind: string }>;
-    acceptCalls: Array<{ taskId: string; expectedCas: string }>;
-    closeCalls: Array<{ taskId: string; expectedCas: string }>;
-    authCalls: Array<{ taskId: string }>;
+    snapshots: Map<string, FlowLoopWorkSnapshot>;
+    texts: Array<{ workId: string; text: string; kind: string }>;
+    acceptCalls: Array<{ workId: string; expectedCas: string }>;
+    closeCalls: Array<{ workId: string; expectedCas: string }>;
+    authCalls: Array<{ workId: string }>;
     settings: FlowLoopSettings;
     reader: FlowLoopReaderPort;
     actions: FlowLoopActionPort;
 }
 
 function makeHarness(overrides: Partial<Harness> = {}): Harness {
-    const snapshots = overrides.snapshots ?? new Map<string, FlowLoopTaskSnapshot>();
+    const snapshots = overrides.snapshots ?? new Map<string, FlowLoopWorkSnapshot>();
     const texts: Harness['texts'] = [];
     const acceptCalls: Harness['acceptCalls'] = [];
     const closeCalls: Harness['closeCalls'] = [];
     const authCalls: Harness['authCalls'] = [];
     const reader: FlowLoopReaderPort = {
-        listTaskIds: async () => [...snapshots.keys()],
-        readTask: async (taskId) => snapshots.get(taskId),
+        listWorkIds: async () => [...snapshots.keys()],
+        readWork: async (workId) => snapshots.get(workId),
         readContext: async () => context(),
     };
     const actions: FlowLoopActionPort = {
         accept: async (input) => {
-            acceptCalls.push({ taskId: input.taskId, expectedCas: input.expectedCas });
+            acceptCalls.push({ workId: input.workId, expectedCas: input.expectedCas });
             return { state: 'accepted', closed: ['u1'] };
         },
         close: async (input) => {
-            closeCalls.push({ taskId: input.taskId, expectedCas: input.expectedCas });
+            closeCalls.push({ workId: input.workId, expectedCas: input.expectedCas });
             return { state: 'closed-work' };
         },
     };
@@ -67,7 +67,7 @@ function makeHarness(overrides: Partial<Harness> = {}): Harness {
 }
 
 const t0 = 1_000_000_000;
-const staleReady = (): FlowLoopTaskSnapshot =>
+const staleReady = (): FlowLoopWorkSnapshot =>
     readySnapshot({ activity: { lastItemAt: t0 - 10_000, lastLedgerAt: t0 - 10_000 } });
 
 describe('flow-loop supervisor：只读模式 + 通知去重', () => {
@@ -77,7 +77,7 @@ describe('flow-loop supervisor：只读模式 + 通知去重', () => {
             reader: h.reader,
             settings: () => h.settings,
             now: () => t0,
-            notifier: { notify: (input) => void h.texts.push({ taskId: input.finding.taskId, text: input.text, kind: input.finding.kind }) },
+            notifier: { notify: (input) => void h.texts.push({ workId: input.finding.workId, text: input.text, kind: input.finding.kind }) },
             actions: h.actions,
             authorization: { allowAccept: async () => true },
         });
@@ -98,7 +98,7 @@ describe('flow-loop supervisor：只读模式 + 通知去重', () => {
             reader: h.reader,
             settings: () => h.settings,
             now: () => clock,
-            notifier: { notify: (input) => void h.texts.push({ taskId: input.finding.taskId, text: input.text, kind: input.finding.kind }) },
+            notifier: { notify: (input) => void h.texts.push({ workId: input.finding.workId, text: input.text, kind: input.finding.kind }) },
         });
         const first = await supervisor.scan();
         expect(first.notified).toHaveLength(1);
@@ -123,7 +123,7 @@ describe('flow-loop supervisor：只读模式 + 通知去重', () => {
         h.snapshots.set(
             'task:t-001',
             readySnapshot({
-                task: { id: 'task:t-001', title: '任务一', flowId: 'dev', flowCurrent: '__assess__', approvalMode: null, closed: false },
+                work: { id: 'task:t-001', title: '任务一', flowId: 'dev', flowCurrent: '__assess__', approvalMode: null, closed: false },
                 activity: { lastItemAt: t0 - 10_000, lastLedgerAt: t0 - 10_000 },
             }),
         );
@@ -148,8 +148,8 @@ describe('flow-loop supervisor：只读模式 + 通知去重', () => {
     });
 
     it('长期停滞：同 fingerprint 跨多次扫描、跨很久都只通知一次；blockedBy 变了才重发', async () => {
-        const stalledSnapshot = (delegations: FlowLoopTaskSnapshot['delegations'] = []): FlowLoopTaskSnapshot =>
-            taskSnapshot({
+        const stalledSnapshot = (delegations: FlowLoopWorkSnapshot['delegations'] = []): FlowLoopWorkSnapshot =>
+            workSnapshot({
                 activity: { lastItemAt: t0 - 10_000, lastLedgerAt: t0 - 10_000 },
                 delegations,
             });
@@ -162,7 +162,7 @@ describe('flow-loop supervisor：只读模式 + 通知去重', () => {
             now: () => clock,
             notifier: {
                 notify: (input) =>
-                    void h.texts.push({ taskId: input.finding.taskId, text: input.text, kind: input.finding.kind }),
+                    void h.texts.push({ workId: input.finding.workId, text: input.text, kind: input.finding.kind }),
             },
         });
 
@@ -268,13 +268,13 @@ describe('flow-loop supervisor：自动挡（授权内）', () => {
             actions: h.actions,
             authorization: {
                 allowAccept: async (input) => {
-                    h.authCalls.push({ taskId: input.finding.taskId });
+                    h.authCalls.push({ workId: input.finding.workId });
                     return true;
                 },
             },
         });
         const first = await supervisor.scan();
-        expect(first.actions[0]).toMatchObject({ taskId: 'task:t-001', state: 'accepted' });
+        expect(first.actions[0]).toMatchObject({ workId: 'task:t-001', state: 'accepted' });
         expect(h.acceptCalls).toHaveLength(1);
         expect(h.authCalls).toHaveLength(1);
         const second = await supervisor.scan();
@@ -287,11 +287,11 @@ describe('flow-loop supervisor：自动挡（授权内）', () => {
         const h = makeHarness({ snapshots, settings: autoSettings() });
         const reader: FlowLoopReaderPort = {
             ...h.reader,
-            readTask: async (taskId) => {
-                // 第一次读（evaluateTask）给旧状态；之后重读给新状态
+            readWork: async (workId) => {
+                // 第一次读（evaluateWork）给旧状态；之后重读给新状态
                 const calls = (reader as unknown as { n?: number }).n ?? 0;
                 (reader as unknown as { n?: number }).n = calls + 1;
-                return calls === 0 ? snapshots.get(taskId) : readySnapshot({ workItems: [reqDone(2_000)] });
+                return calls === 0 ? snapshots.get(workId) : readySnapshot({ workItems: [reqDone(2_000)] });
             },
         };
         const supervisor = createFlowLoopSupervisor({
@@ -370,11 +370,11 @@ describe('flow-loop supervisor：自动挡（授权内）', () => {
     });
 });
 
-function reqDone(updatedAt: number): FlowLoopTaskSnapshot['workItems'][number] {
+function reqDone(updatedAt: number): FlowLoopWorkSnapshot['workItems'][number] {
     return { id: 'u1', workitem: 'WorkItem u1', status: 'done', updatedAt };
 }
 
-function closedReady(): FlowLoopTaskSnapshot {
+function closedReady(): FlowLoopWorkSnapshot {
     return readySnapshot({ workItems: [{ id: 'u1', workitem: 'WorkItem u1', status: 'closed', updatedAt: 1_000 }] });
 }
 
@@ -400,7 +400,7 @@ describe('flow-loop supervisor：自动挡归档 Work（close）', () => {
             authorization: { allowAccept: async () => true, allowClose: async () => true },
         });
         const deadResult = await deadSupervisor.scan();
-        expect(deadResult.actions[0]).toMatchObject({ action: 'close', state: 'closed-work', taskId: 'task:t-001' });
+        expect(deadResult.actions[0]).toMatchObject({ action: 'close', state: 'closed-work', workId: 'task:t-001' });
         expect(hDead.closeCalls).toHaveLength(1);
 
         // active 租约仍挡（不管评审态）
@@ -439,7 +439,7 @@ describe('flow-loop supervisor：自动挡归档 Work（close）', () => {
             },
         });
         const first = await supervisor.scan();
-        expect(first.actions[0]).toMatchObject({ action: 'close', state: 'closed-work', taskId: 'task:t-001' });
+        expect(first.actions[0]).toMatchObject({ action: 'close', state: 'closed-work', workId: 'task:t-001' });
         expect(h.closeCalls).toHaveLength(1);
         expect(closeAuth).toBe(1);
         const second = await supervisor.scan();
@@ -527,16 +527,16 @@ describe('flow-loop supervisor：触发 / 端口事件', () => {
         });
         const reader: FlowLoopReaderPort = {
             ...h.reader,
-            readTask: async (taskId) => {
-                if (taskId === 'task:bad') throw new Error('db down');
-                return h.snapshots.get(taskId);
+            readWork: async (workId) => {
+                if (workId === 'task:bad') throw new Error('db down');
+                return h.snapshots.get(workId);
             },
         };
         const supervisor = createFlowLoopSupervisor({ reader, settings: () => h.settings, now: () => t0 });
         const result = await supervisor.scan();
-        expect(result.tasksScanned).toBe(1);
-        expect(result.errors.some((item) => item.taskId === 'task:bad')).toBe(true);
-        expect(result.findings.some((item) => item.taskId === 'task:t-001')).toBe(true);
+        expect(result.worksScanned).toBe(1);
+        expect(result.errors.some((item) => item.workId === 'task:bad')).toBe(true);
+        expect(result.findings.some((item) => item.workId === 'task:t-001')).toBe(true);
     });
 
     it('在办任务等子：stalled finding 带 awaiting-child（事件驱动的典型场景）', async () => {
@@ -544,7 +544,7 @@ describe('flow-loop supervisor：触发 / 端口事件', () => {
             snapshots: new Map([
                 [
                     'task:t-001',
-                    taskSnapshot({
+                    workSnapshot({
                         activity: { lastItemAt: t0 - 10_000, lastLedgerAt: t0 - 10_000 },
                         delegations: [delegation()],
                     }),

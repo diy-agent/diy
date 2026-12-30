@@ -71,22 +71,22 @@ const CHECKS: Check[] = [
     {
         id: 'dangling-project',
         level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM work_tasks t LEFT JOIN work_projects p ON p.id = t.project_id WHERE t.project_id IS NOT NULL AND p.id IS NULL',
-        detail: 'tasks.project_id 指向不存在的项目',
+        sql: 'SELECT COUNT(*) AS n FROM work_works t LEFT JOIN work_projects p ON p.id = t.project_id WHERE t.project_id IS NOT NULL AND p.id IS NULL',
+        detail: 'work_works.project_id 指向不存在的项目',
     },
     {
         // 2026-12-02：归属从「可缺省字段」改成硬约束。列已经 NOT NULL 了，这条对新建的库
         // 永远返回 0；它挡的是**别的途径**弄出来的空值（手工建表 / 从旧备份恢复 / 绕过
         // 建表语句写进来的行）—— 那种库不该静默启动。
-        id: 'task-without-project',
+        id: 'work-without-project',
         level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM work_tasks WHERE project_id IS NULL OR length(project_id) = 0',
+        sql: 'SELECT COUNT(*) AS n FROM work_works WHERE project_id IS NULL OR length(project_id) = 0',
         detail: '任务没有所属项目（任务必须有归属：project_id NOT NULL，见 039-task-project-required）',
     },
     {
-        id: 'orphan-task-workItems',
+        id: 'orphan-work-workItems',
         level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM work_items u LEFT JOIN work_tasks t ON t.id = u.task_id WHERE t.id IS NULL',
+        sql: 'SELECT COUNT(*) AS n FROM work_items u LEFT JOIN work_works t ON t.id = u.work_id WHERE t.id IS NULL',
         detail: 'work_items 挂在不存在的任务上',
     },
     {
@@ -120,7 +120,7 @@ const CHECKS: Check[] = [
          * 历史调试行会留在这里（记录表本来就没有外键）。
          */
         sql: `SELECT COUNT(*) AS n FROM chat_entries i
-              WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = i.chat_id)
+              WHERE NOT EXISTS (SELECT 1 FROM work_works t WHERE t.id = i.chat_id)
                 AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = i.chat_id)`,
         detail: 'entity_items 挂在不存在的房上（记录表无外键；历史调试行会留在这里）',
     },
@@ -128,7 +128,7 @@ const CHECKS: Check[] = [
         id: 'orphan-artifacts',
         level: 'warn',
         sql: `SELECT COUNT(*) AS n FROM work_artifacts a
-              WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = a.chat_id)
+              WHERE NOT EXISTS (SELECT 1 FROM work_works t WHERE t.id = a.chat_id)
                 AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = a.chat_id)`,
         detail: 'work_artifacts 挂在不存在的工作室（任务 / 项目）上（记录表无外键；历史调试行会留在这里）',
     },
@@ -142,7 +142,7 @@ const CHECKS: Check[] = [
         sql: `SELECT COUNT(*) AS n FROM agent_bots b
               WHERE b.deleted_at IS NULL AND b.type IN ('task','project')
                 AND (b.domain_id IS NULL
-                     OR (NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = b.domain_id)
+                     OR (NOT EXISTS (SELECT 1 FROM work_works t WHERE t.id = b.domain_id)
                          AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = b.domain_id)))`,
         detail: '活 bot 自称属于 task / project，但 domain_id 指不到对应的领域行（或 domain_id 为空）',
     },
@@ -154,7 +154,7 @@ const CHECKS: Check[] = [
         id: 'bot-id-collides-domain',
         level: 'warn',
         sql: `SELECT COUNT(*) AS n FROM agent_bots b
-              WHERE EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = b.id)
+              WHERE EXISTS (SELECT 1 FROM work_works t WHERE t.id = b.id)
                  OR EXISTS (SELECT 1 FROM work_projects p WHERE p.id = b.id)`,
         detail: 'bots.id 与 task / project 的 id 同值（脱钩之后不该再出现；有代码还在拿领域 id 当 bot id）',
     },
@@ -218,9 +218,9 @@ const CHECKS: Check[] = [
         // 2026-12-06：状态从「读取时归一」改成「写入时只认两态」。CHECK 已经在表上，
         // 这条对新建的库永远 0；它挡的是「旧备份恢复 / 手工建表 / 直连 SQL 写进来」的库
         // —— 那种库里留着 todo / doing，UI 一改状态就会把老值当成内容变化写回并被拒。
-        id: 'task-status-legacy',
+        id: 'work-status-legacy',
         level: 'error',
-        sql: "SELECT COUNT(*) AS n FROM work_tasks WHERE status NOT IN ('open','closed')",
+        sql: "SELECT COUNT(*) AS n FROM work_works WHERE status NOT IN ('open','closed')",
         detail: "任务状态不是 open / closed（历史三态见 040-task-status-two-states）",
     },
     {

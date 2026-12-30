@@ -243,7 +243,7 @@ describe('批 11 / u43：Work 页地址 /work/<id> 与旧地址归一', () => {
         expect(knownPage('work')).toBe(true);
     });
 
-    it('resolveLegacyWorkAddress：/chat/<taskId> 与 /task/<taskId> → /work/<taskId>；别的地址不动', () => {
+    it('resolveLegacyWorkAddress：/chat/<workId> 与 /task/<workId> → /work/<workId>；别的地址不动', () => {
         const ids = ['work-1', 'work-2'];
         expect(resolveLegacyWorkAddress(addressOf('chat', 'work-1'), ids)).toEqual(addressOf('work', 'work-1'));
         expect(resolveLegacyWorkAddress(addressOf('task', 'work-2'), ids)).toEqual(addressOf('work', 'work-2'));

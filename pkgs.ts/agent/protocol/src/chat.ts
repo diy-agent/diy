@@ -166,7 +166,7 @@ export function stripMentionLinks(text: string): string {
  * 边界：`@` 前面不能紧贴字母数字（避免 `foo@1` / 邮箱），后面必须是 1~6 位数字且
  * 不紧跟字母数字下划线（`@1a` 不算）。`文本 @1 看下` / 行首 `@1` 都算。
  */
-export interface TaskMentionToken {
+export interface WorkMentionToken {
     readonly number: number;
     /** 整段记号文本（`@1`） */
     readonly text: string;
@@ -174,8 +174,8 @@ export interface TaskMentionToken {
     readonly index: number;
 }
 
-export function taskMentionTokensOf(text: string): TaskMentionToken[] {
-    const out: TaskMentionToken[] = [];
+export function workMentionTokensOf(text: string): WorkMentionToken[] {
+    const out: WorkMentionToken[] = [];
     for (const match of text.matchAll(/(^|[^A-Za-z0-9_.@])@(\d{1,6})(?![0-9A-Za-z_])/g)) {
         const raw = match[2] ?? '';
         const number = Number(raw);

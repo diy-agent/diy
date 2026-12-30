@@ -241,7 +241,7 @@ export function listArtifacts(db: DbLike, query: { entityId: string; workItemId?
     // 再让 UI 去查一遍等于每个房间里 N+1 次 RPC。
     const base =
         'SELECT a.*, u.workitem AS workitem_title, u.status AS workitem_status FROM work_artifacts a ' +
-        'LEFT JOIN work_items u ON u.task_id = a.chat_id AND u.id = a.workitem_id ';
+        'LEFT JOIN work_items u ON u.work_id = a.chat_id AND u.id = a.workitem_id ';
     const rows =
         query.workItemId === undefined || query.workItemId === ''
             ? (db.prepare(`${base}WHERE a.chat_id = ? ORDER BY a.id DESC`).all(query.entityId) as Record<

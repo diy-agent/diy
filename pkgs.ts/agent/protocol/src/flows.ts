@@ -7,8 +7,8 @@
 //   · 工作流定义**独立共享**（flow 不带所属分组，可被多个规范引用）；flow 可归档不可删。
 //   · **工作规范**（workSpec，风格）= 一组工作流 + 预留扩展字段（目前无）；系统自带一套默认演示规范。
 //   项目选一个规范（默认演示规范），任务的 flow 只能从项目规范的流里选。
-//   · 工作流挂 **Work 级**（`work_tasks.flow_id`；null = 普通态，默认工作态不再有启用开关）。
-// 2026-12-28 批（work_batches）退役：**flow 游标迁到 Work 级**（`work_tasks.flow_current`）：
+//   · 工作流挂 **Work 级**（`work_works.flow_id`；null = 普通态，默认工作态不再有启用开关）。
+// 2026-12-28 批（work_batches）退役：**flow 游标迁到 Work 级**（`work_works.flow_current`）：
 //   · `flow_current` 只记当前阶段：stageId | `__assess__` | null（null = 走完 / 无 flow）。
 //   · 阶段动作 advance / skip / reject / assess；历史落 work_flow_events（只追加，不作闸门）。
 //   · 模板改版：增删 / 重排 / 换阶段 ID → 绑定的 Work 置待评估；只改标题 / 提示 → 保留游标。
@@ -72,10 +72,10 @@ export const DEFAULT_APPROVAL_MODE: ApprovalMode = 'auto';
 
 /** 生效的审批挡：任务覆写优先 → 全局设置 → 默认 auto */
 export function effectiveApprovalMode(
-    taskMode?: ApprovalMode | null,
+    workMode?: ApprovalMode | null,
     settings?: { approvalMode?: ApprovalMode } | null,
 ): ApprovalMode {
-    return taskMode ?? settings?.approvalMode ?? DEFAULT_APPROVAL_MODE;
+    return workMode ?? settings?.approvalMode ?? DEFAULT_APPROVAL_MODE;
 }
 
 /** 旧 `<home>/flows.json`（迁移 142 时代）—— 只给迁移拆分 / 回填读，新代码不写 */
@@ -110,7 +110,7 @@ export type FlowEventKind = FlowMove | 'switch';
 
 /** 执行事件（`work_flow_events` 一行，Work 级）：历史，只追加，不作闸门 / 勾选 */
 export interface FlowEventRecord {
-    taskId: string;
+    workId: string;
     at: number;
     kind: FlowEventKind;
     /** 动作前的 current（null = 当时走完；null 也是「无」） */
@@ -365,12 +365,12 @@ export function flowById(catalog: FlowCatalog | undefined | null, flowId: string
  */
 export function flowView(
     catalog: FlowCatalog | undefined | null,
-    taskFlowId: string | null | undefined,
+    workFlowId: string | null | undefined,
     flowCurrent: string | null | undefined,
     /** 这个 Work 的执行事件（时间正序；用来补 at / skipped / reject —— 可选，不传就只看 current） */
     events?: readonly FlowEventRecord[],
 ): FlowView {
-    const flowDef = flowById(catalog, taskFlowId);
+    const flowDef = flowById(catalog, workFlowId);
     if (flowDef === undefined) {
         return {
             flow: null,

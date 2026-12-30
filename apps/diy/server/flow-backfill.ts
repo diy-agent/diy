@@ -60,13 +60,13 @@ function legacyStateOf(raw: unknown): Record<string, { done?: boolean; skipped?:
 export interface FlowBackfillResult {
     /** 这次是否真的跑了回填（false = 之前已回填过） */
     ran: boolean;
-    tasks: number;
+    works: number;
     tasksWithFlow: number;
     batches: number;
     hiddenBatches: number;
 }
 
-export async function backfillFlowTaskLevel(
+export async function backfillFlowWorkLevel(
     db: FlowBackfillDb,
     opts: { home: string; catalog: FlowCatalog },
 ): Promise<FlowBackfillResult> {
@@ -77,7 +77,7 @@ export async function backfillFlowTaskLevel(
             .get(name)) as unknown;
         return row !== undefined && row !== null;
     };
-    const result: FlowBackfillResult = { ran: false, tasks: 0, tasksWithFlow: 0, batches: 0, hiddenBatches: 0 };
+    const result: FlowBackfillResult = { ran: false, works: 0, tasksWithFlow: 0, batches: 0, hiddenBatches: 0 };
     if (!(await hasTable('work_backfill'))) return result;
 
     const marker = await db.prepare('SELECT 1 AS hit FROM work_backfill WHERE id = ?').get(MARKER_ID);
@@ -94,19 +94,19 @@ export async function backfillFlowTaskLevel(
 
         // 2026-12-28 批退役（迁移 152）后 work_batches 已被删：老批相关的回填已由迁移 152 做完
         const hasBatches = await hasTable('work_batches');
-        const tasks = (await db.prepare('SELECT id, project_id AS project, flow_id AS flow FROM work_tasks').all()) as Row[];
-        for (const task of tasks) {
-            result.tasks += 1;
-            const taskId = String(task['id']);
+        const works = (await db.prepare('SELECT id, project_id AS project, flow_id AS flow FROM work_works').all()) as Row[];
+        for (const work of works) {
+            result.works += 1;
+            const workId = String(work['id']);
             const rows = hasBatches
                 ? ((await db
                       .prepare(
                           'SELECT id, type, closed_at, flow FROM work_batches WHERE task_id = ? ORDER BY updated_at DESC, id DESC',
                       )
-                      .all(taskId)) as Row[])
+                      .all(workId)) as Row[])
                 : [];
             // 任务已经有 flow_id（新数据 / 之前回填过）→ 沿用它；没有才从旧 type 映射推导
-            const existing = task['flow'];
+            const existing = work['flow'];
             let flowId: string | null = typeof existing === 'string' && existing !== '' ? existing : null;
             if (flowId === null) {
                 const firstTyped = rows.find((row) => {
@@ -120,10 +120,10 @@ export async function backfillFlowTaskLevel(
             }
             if (flowId !== null) {
                 result.tasksWithFlow += 1;
-                await db.prepare('UPDATE work_tasks SET flow_id = ? WHERE id = ? AND flow_id IS NULL').run(flowId, taskId);
+                await db.prepare('UPDATE work_works SET flow_id = ? WHERE id = ? AND flow_id IS NULL').run(flowId, workId);
                 // 项目的工作规范跟 task 的 flow 走：优先按旧 flow 的 scope（工作形式）对同名规范；
                 // 对不上再找包含该流的第一个规范；都没有则默认规范
-                const projectId = String(task['project'] ?? '');
+                const projectId = String(work['project'] ?? '');
                 const legacyScope = legacyRaw?.flows.find((item) => item.id === flowId)?.scope;
                 const scopeSpec =
                     typeof legacyScope === 'string'
@@ -146,7 +146,7 @@ export async function backfillFlowTaskLevel(
                     result.hiddenBatches += 1;
                     await db
                         .prepare('UPDATE work_batches SET flow = ? WHERE task_id = ? AND id = ?')
-                        .run(null, taskId, String(row['id']));
+                        .run(null, workId, String(row['id']));
                     continue;
                 }
                 const alreadyNew = newShapeCurrentOf(row['flow']);
@@ -172,7 +172,7 @@ export async function backfillFlowTaskLevel(
                 }
                 await db
                     .prepare('UPDATE work_batches SET flow = ? WHERE task_id = ? AND id = ?')
-                    .run(flowJson, taskId, String(row['id']));
+                    .run(flowJson, workId, String(row['id']));
             }
         }
         // 没被任何 task 推到的项目：默认演示规范

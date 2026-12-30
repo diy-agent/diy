@@ -45,10 +45,10 @@ export type JournalKind = 'decision' | 'pitfall' | 'review' | 'progress' | 'lear
  * 窄接口 = 依赖倒置的端口：宿主可以拿完整 `AsyncStore`（结构满足），也可以是测试里的假对象。
  */
 export interface WorkItemPortStore {
-    workItemOf(taskId: string, workItemId: string): MaybePromise<WorkItemRecord | undefined>;
-    listWorkItems(taskId: string): MaybePromise<WorkItemRecord[]>;
+    workItemOf(workId: string, workItemId: string): MaybePromise<WorkItemRecord | undefined>;
+    listWorkItems(workId: string): MaybePromise<WorkItemRecord[]>;
     saveWorkItem(workitem: WorkItemInput): MaybePromise<WorkItemRecord>;
-    removeWorkItem(taskId: string, workItemId: string): MaybePromise<boolean>;
+    removeWorkItem(workId: string, workItemId: string): MaybePromise<boolean>;
     appendJournal(
         chatId: string,
         input: { kind: JournalKind; text: string; at?: number; workitemId?: string },
@@ -58,7 +58,7 @@ export interface WorkItemPortStore {
 /**
  * WorkItem 账本宿主（`workitem_*` / `flow_move` 工具用）。
  *
- * 2026-12-28：批退役后 flow 游标在 Work 级（`work_tasks.flow_current`）——
+ * 2026-12-28：批退役后 flow 游标在 Work 级（`work_works.flow_current`）——
  * `flow_move` 工具需要宿主告诉它当前 flow 状态并执行阶段动作（统一落库 + 记事件由宿主做）。
  */
 export interface WorkItemHost {
@@ -82,7 +82,7 @@ export interface WorkItemHost {
     /** 工作规范 + 工作流目录（`<home>/flow/` 读出来的）；不传 = 工具不知道模板 */
     catalog?: () => FlowCatalog | undefined;
     /** 某个 Work 当前的 flow：flowId（null = 普通态）+ 游标 flowCurrent（阶段 | '__assess__' | null） */
-    taskFlow?: (workId: string) => MaybePromise<{ flowId: string | null; flowCurrent: string | null } | undefined>;
+    workFlow?: (workId: string) => MaybePromise<{ flowId: string | null; flowCurrent: string | null } | undefined>;
     /** 推进某个 Work 的 flow 阶段（宿主落库 + 记事件）；返回新游标 + 一句人话 */
     moveFlow?: (
         workId: string,

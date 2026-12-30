@@ -28,10 +28,10 @@ export function chatMenuItems(
     chat: Chat,
     opts: { onAddMember?: (() => void) | undefined; onOpenSettings: () => void },
 ): MenuItem[] {
-    const openTask = chat.type !== 'project' && taskStatusOf(chat) === 'open';
+    const openWork = chat.type !== 'project' && taskStatusOf(chat) === 'open';
     // 子任务的 open / close 是基本状态（2026-12-26 用户裁：像归档一样自由）—— 关闭入口照给，
     // 不按「已完成」拦（服务端不再拒；父→子级联只管父关时带不带子树）。
-    const closeable = openTask;
+    const closeable = openWork;
     return [
         ...(opts.onAddMember === undefined
             ? []

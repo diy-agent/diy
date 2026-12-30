@@ -2,11 +2,11 @@
 //
 // 分工（对齐 Q3「规则吃纯快照输入，组合根注入读端口」）：
 //   · 规则 / 监督器在 @diy-agent/flow-loop（纯逻辑，不 import entity-runtime / app）；
-//   · 本文件把 AsyncStore 的只读查询拼成 FlowLoopTaskSnapshot（纯数据），并实现自动挡验收的
+//   · 本文件把 AsyncStore 的只读查询拼成 FlowLoopWorkSnapshot（纯数据），并实现自动挡验收的
 //     「再重读一次 + CAS 比对 + 落 store.acceptDoneWorkItems」；
 //   · 通知通道 / 授权检查 / 事件订阅留在 app.ts。
 //
-// 2026-12-28 批（work_batches）退役：flow 游标在 Work 级（`work_tasks.flow_current`）——
+// 2026-12-28 批（work_batches）退役：flow 游标在 Work 级（`work_works.flow_current`）——
 // 快照只有 task + workItems + delegations，不再有 batches。
 import {
     recheckAccept,
@@ -16,12 +16,12 @@ import {
     type FlowLoopCloseOutcome,
     type FlowLoopContextSnapshot,
     type FlowLoopReaderPort,
-    type FlowLoopTaskSnapshot,
+    type FlowLoopWorkSnapshot,
 } from '@diy-agent/flow-loop';
 import type { ApprovalMode, FlowCatalog } from '@diy-agent/protocol';
 
 /** 读端口要的最小账本行（结构类型：AsyncStore 的返回原样传得进来） */
-export interface FlowLoopTaskRow {
+export interface FlowLoopWorkRow {
     id: string;
     title: string;
     flowId?: string | null;
@@ -40,7 +40,7 @@ export interface FlowLoopWorkItemRow {
 
 export interface FlowLoopDelegationRow {
     id: string;
-    childTaskId: string | null;
+    childWorkId: string | null;
     leaseStatus: 'active' | 'released' | 'expired' | 'revoked' | null;
     reviewState: string;
     updatedAt: number;
@@ -48,17 +48,17 @@ export interface FlowLoopDelegationRow {
 
 /** 宿主端口（app.ts 把 AsyncStore 的方法逐个透传进来；测试可给内存实现） */
 export interface FlowLoopStorePort {
-    listTasks(): Promise<readonly FlowLoopTaskRow[]>;
-    taskOf(taskId: string): Promise<FlowLoopTaskRow | undefined>;
-    listWorkItems(taskId: string): Promise<readonly FlowLoopWorkItemRow[]>;
-    listDelegations(filter: { parentTaskId: string }): Promise<readonly FlowLoopDelegationRow[]>;
+    listWorks(): Promise<readonly FlowLoopWorkRow[]>;
+    workOf(workId: string): Promise<FlowLoopWorkRow | undefined>;
+    listWorkItems(workId: string): Promise<readonly FlowLoopWorkItemRow[]>;
+    listDelegations(filter: { parentWorkId: string }): Promise<readonly FlowLoopDelegationRow[]>;
     lastItemAtByChat(chatIds?: readonly string[]): Promise<Record<string, number>>;
     pendingAsksByChat(): Promise<Record<string, string[]>>;
     queuedByChat(): Promise<Record<string, number>>;
     /** 收掉这个 Work 下全部 done 的 WorkItem（返回被收掉的 id） */
-    acceptDoneWorkItems(taskId: string): Promise<string[]>;
+    acceptDoneWorkItems(workId: string): Promise<string[]>;
     /** Work 级归档（close）：status=closed + closedAt + 清 pin；返回是否本次关掉（false = 早已关 / 不存在） */
-    closeTask(taskId: string): Promise<boolean>;
+    closeWork(workId: string): Promise<boolean>;
 }
 
 export interface FlowLoopReaderDeps {
@@ -69,9 +69,9 @@ export interface FlowLoopReaderDeps {
      * 有活的 Work 任务 id（可选；组合根给一条轻 SQL 时只监督这些 + 绑了 flow 的任务）。
      * 不给 = 监督全部未关任务。
      */
-    activeTaskIds?: () => Promise<readonly string[]>;
+    activeWorkIds?: () => Promise<readonly string[]>;
     /** 内存侧信号（不懒建房间，只看已激活 actor）：有轮在跑 */
-    runningOf?: (taskId: string) => boolean;
+    runningOf?: (workId: string) => boolean;
 }
 
 const maxOf = (values: readonly number[]): number => values.reduce((max, value) => (value > max ? value : max), 0);
@@ -79,54 +79,54 @@ const maxOf = (values: readonly number[]): number => values.reduce((max, value) 
 export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPort {
     const { store } = deps;
     return {
-        listTaskIds: async () => {
-            const tasks = await store.listTasks();
-            const open = tasks.filter((task) => task.status !== 'closed' && task.closedAt === null);
-            if (deps.activeTaskIds === undefined) return open.map((task) => task.id);
-            const openIds = new Set(open.map((task) => task.id));
+        listWorkIds: async () => {
+            const works = await store.listWorks();
+            const open = works.filter((work) => work.status !== 'closed' && work.closedAt === null);
+            if (deps.activeWorkIds === undefined) return open.map((work) => work.id);
+            const openIds = new Set(open.map((work) => work.id));
             const targeted = new Set<string>();
-            for (const id of await deps.activeTaskIds()) {
+            for (const id of await deps.activeWorkIds()) {
                 if (openIds.has(id)) targeted.add(id);
             }
             // 绑了 flow 的任务也要监督（模板失效 / 待评估要报给责任人）
-            for (const task of open) {
-                if ((task.flowId ?? null) !== null) targeted.add(task.id);
+            for (const work of open) {
+                if ((work.flowId ?? null) !== null) targeted.add(work.id);
             }
             return [...targeted];
         },
 
-        readTask: async (taskId): Promise<FlowLoopTaskSnapshot | undefined> => {
-            const task = await store.taskOf(taskId);
-            if (task === undefined) return undefined;
+        readWork: async (workId): Promise<FlowLoopWorkSnapshot | undefined> => {
+            const work = await store.workOf(workId);
+            if (work === undefined) return undefined;
             const [workItems, delegations, lastItem, pendingAsks, queued] = await Promise.all([
-                store.listWorkItems(taskId),
-                store.listDelegations({ parentTaskId: taskId }),
-                store.lastItemAtByChat([taskId]),
+                store.listWorkItems(workId),
+                store.listDelegations({ parentWorkId: workId }),
+                store.lastItemAtByChat([workId]),
                 store.pendingAsksByChat(),
                 store.queuedByChat(),
             ]);
-            const lastItemAt = lastItem[taskId];
-            const askCount = pendingAsks[taskId]?.length ?? 0;
-            const queuedCount = queued[taskId] ?? 0;
+            const lastItemAt = lastItem[workId];
+            const askCount = pendingAsks[workId]?.length ?? 0;
+            const queuedCount = queued[workId] ?? 0;
             const lastLedgerAt = maxOf([
                 ...workItems.map((item) => item.updatedAt),
                 ...delegations.map((row) => row.updatedAt),
             ]);
-            const activity: FlowLoopTaskSnapshot['activity'] = {
+            const activity: FlowLoopWorkSnapshot['activity'] = {
                 ...(lastItemAt === undefined ? {} : { lastItemAt }),
                 ...(askCount > 0 ? { pendingAsks: askCount } : {}),
                 ...(queuedCount > 0 ? { queued: queuedCount } : {}),
                 ...(lastLedgerAt > 0 ? { lastLedgerAt } : {}),
-                ...(deps.runningOf?.(taskId) === true ? { running: true } : {}),
+                ...(deps.runningOf?.(workId) === true ? { running: true } : {}),
             };
             return {
-                task: {
-                    id: task.id,
-                    title: task.title,
-                    flowId: task.flowId ?? null,
-                    flowCurrent: task.flowCurrent ?? null,
-                    approvalMode: task.approvalMode ?? null,
-                    closed: task.status === 'closed' || task.closedAt !== null,
+                work: {
+                    id: work.id,
+                    title: work.title,
+                    flowId: work.flowId ?? null,
+                    flowCurrent: work.flowCurrent ?? null,
+                    approvalMode: work.approvalMode ?? null,
+                    closed: work.status === 'closed' || work.closedAt !== null,
                 },
                 workItems: workItems.map((item) => ({
                     id: item.id,
@@ -136,7 +136,7 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
                 })),
                 delegations: delegations.map((row) => ({
                     id: row.id,
-                    childTaskId: row.childTaskId,
+                    childWorkId: row.childWorkId,
                     leaseStatus: row.leaseStatus,
                     reviewState: row.reviewState,
                     updatedAt: row.updatedAt,
@@ -158,8 +158,8 @@ export function createFlowLoopAcceptAction(deps: {
     context: () => FlowLoopContextSnapshot;
 }): FlowLoopActionPort {
     return {
-        accept: async ({ taskId, expectedCas }): Promise<FlowLoopAcceptOutcome> => {
-            const fresh = await deps.reader.readTask(taskId);
+        accept: async ({ workId, expectedCas }): Promise<FlowLoopAcceptOutcome> => {
+            const fresh = await deps.reader.readWork(workId);
             if (fresh === undefined) return { state: 'ineligible', reason: '任务不存在' };
             const context = deps.context();
             const recheck = recheckAccept({ snapshot: fresh, context, expectedCas });
@@ -167,7 +167,7 @@ export function createFlowLoopAcceptAction(deps: {
             if (recheck.state === 'cas-mismatch') return { state: 'cas-mismatch', reason: recheck.reason };
             if (recheck.state === 'ineligible') return { state: 'ineligible', reason: recheck.reason };
             try {
-                const closed = await deps.store.acceptDoneWorkItems(taskId);
+                const closed = await deps.store.acceptDoneWorkItems(workId);
                 return { state: 'accepted', closed };
             } catch (cause) {
                 return { state: 'error', reason: cause instanceof Error ? cause.message : String(cause) };
@@ -177,15 +177,15 @@ export function createFlowLoopAcceptAction(deps: {
 }
 
 /**
- * 自动挡归档动作端口（Work 级 close）：**落库前再重读一次 + 比 expectedCas**（CAS），才调 store.closeTask。
+ * 自动挡归档动作端口（Work 级 close）：**落库前再重读一次 + 比 expectedCas**（CAS），才调 store.closeWork。
  */
 export function createFlowLoopCloseAction(deps: {
     store: FlowLoopStorePort;
     reader: FlowLoopReaderPort;
     context: () => FlowLoopContextSnapshot;
 }): NonNullable<FlowLoopActionPort['close']> {
-    return async ({ taskId, expectedCas }): Promise<FlowLoopCloseOutcome> => {
-        const fresh = await deps.reader.readTask(taskId);
+    return async ({ workId, expectedCas }): Promise<FlowLoopCloseOutcome> => {
+        const fresh = await deps.reader.readWork(workId);
         if (fresh === undefined) return { state: 'ineligible', reason: '任务不存在' };
         const context = deps.context();
         const recheck = recheckClose({ snapshot: fresh, context, expectedCas });
@@ -193,7 +193,7 @@ export function createFlowLoopCloseAction(deps: {
         if (recheck.state === 'cas-mismatch') return { state: 'cas-mismatch', reason: recheck.reason };
         if (recheck.state === 'ineligible') return { state: 'ineligible', reason: recheck.reason };
         try {
-            const closed = await deps.store.closeTask(taskId);
+            const closed = await deps.store.closeWork(workId);
             if (!closed) return { state: 'already-closed' };
             return { state: 'closed-work' };
         } catch (cause) {

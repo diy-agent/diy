@@ -1,4 +1,4 @@
-// workitem-flow.test.ts —— Work 级工作流（2026-12-28 批退役后：游标在 work_tasks.flow_current）。
+// workitem-flow.test.ts —— Work 级工作流（2026-12-28 批退役后：游标在 work_works.flow_current）。
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -19,25 +19,25 @@ import { buildWorkTools } from '../../work-tools/src/index';
 
 type Executable = { execute: (input: unknown) => Promise<unknown> };
 
-function setup(taskFlowId: string | null = 'dev', flowCurrent: string | null = 'dev', approvalMode: 'auto' | 'human' = 'auto') {
+function setup(workFlowId: string | null = 'dev', flowCurrent: string | null = 'dev', approvalMode: 'auto' | 'human' = 'auto') {
     const store = openTestStore(':memory:');
-    store.saveTask({
+    store.saveWork({
         id: 't1',
         title: '任务',
         projectId: TEST_PROJECT_ID,
         dir: null,
         status: 'open',
         closedAt: null,
-        flowId: taskFlowId,
+        flowId: workFlowId,
         flowCurrent,
         approvalMode,
     });
     const catalog = defaultFlowCatalog();
     const hostStore = {
-        workItemOf: async (taskId: string, id: string) => store.workItemOf(taskId, id),
-        listWorkItems: async (taskId: string) => store.listWorkItems(taskId),
+        workItemOf: async (workId: string, id: string) => store.workItemOf(workId, id),
+        listWorkItems: async (workId: string) => store.listWorkItems(workId),
         saveWorkItem: async (input: Parameters<typeof store.saveWorkItem>[0]) => store.saveWorkItem(input),
-        removeWorkItem: async (taskId: string, id: string) => store.removeWorkItem(taskId, id),
+        removeWorkItem: async (workId: string, id: string) => store.removeWorkItem(workId, id),
         appendJournal: async (chatId: string, input: Parameters<typeof store.appendJournal>[1]) =>
             store.appendJournal(chatId, input),
     };
@@ -50,18 +50,18 @@ function setup(taskFlowId: string | null = 'dev', flowCurrent: string | null = '
                 return workId;
             },
             catalog: () => catalog,
-            taskFlow: (workId) => ({
-                flowId: store.taskOf(workId)?.flowId ?? null,
-                flowCurrent: store.taskOf(workId)?.flowCurrent ?? null,
+            workFlow: (workId) => ({
+                flowId: store.workOf(workId)?.flowId ?? null,
+                flowCurrent: store.workOf(workId)?.flowCurrent ?? null,
             }),
             moveFlow: async (workId, action, opts) => {
-                const moved = store.moveTaskFlow(workId, action, { ...opts, by: 'bot' }, { catalog });
+                const moved = store.moveWorkFlow(workId, action, { ...opts, by: 'bot' }, { catalog });
                 return { flowCurrent: moved.flowCurrent, message: `已${action}` };
             },
             approvalMode: () => approvalMode,
         },
     });
-    const req = store.saveWorkItem({ taskId: 't1', workitem: '要做的事', status: 'done' });
+    const req = store.saveWorkItem({ workId: 't1', workitem: '要做的事', status: 'done' });
     return { store, catalog, tools, req };
 }
 
@@ -122,11 +122,11 @@ describe('flow 纯判据（Work 级）', () => {
 });
 
 describe('store：Work 级 flow 游标与执行事件', () => {
-    it('moveTaskFlow：改 flow_current + 追加一条执行事件（不改 WorkItem 状态）', () => {
+    it('moveWorkFlow：改 flow_current + 追加一条执行事件（不改 WorkItem 状态）', () => {
         const { store, req } = setup();
-        const moved = store.moveTaskFlow('t1', 'advance', { by: 'bot' }, { catalog: defaultFlowCatalog() });
+        const moved = store.moveWorkFlow('t1', 'advance', { by: 'bot' }, { catalog: defaultFlowCatalog() });
         expect(moved.flowCurrent).toBe('verify');
-        expect(store.taskOf('t1')?.flowCurrent).toBe('verify');
+        expect(store.workOf('t1')?.flowCurrent).toBe('verify');
         const events = store.listFlowEvents('t1');
         expect(events).toHaveLength(1);
         expect(events[0]).toMatchObject({ kind: 'advance', from: 'dev', to: 'verify', by: 'bot', flowId: 'dev' });
@@ -137,9 +137,9 @@ describe('store：Work 级 flow 游标与执行事件', () => {
 
     it('执行事件补视图：reject → flowView.reject；skip → skipped；at = 离开/进入时刻', () => {
         const { store, catalog } = setup('dev', 'review');
-        store.moveTaskFlow('t1', 'reject', { target: 'dev', reason: '回炉' }, { catalog });
-        store.moveTaskFlow('t1', 'skip', {}, { catalog });
-        const view = flowView(catalog, 'dev', store.taskOf('t1')?.flowCurrent ?? null, store.listFlowEvents('t1'));
+        store.moveWorkFlow('t1', 'reject', { target: 'dev', reason: '回炉' }, { catalog });
+        store.moveWorkFlow('t1', 'skip', {}, { catalog });
+        const view = flowView(catalog, 'dev', store.workOf('t1')?.flowCurrent ?? null, store.listFlowEvents('t1'));
         expect(view.reject?.to).toBe('dev');
         expect(view.reject?.reason).toBe('回炉');
         expect(view.steps.find((step) => step.id === 'dev')?.skipped).toBe(true);
@@ -172,17 +172,17 @@ describe('flow_move 工具（Work 级）', () => {
     it('advance / skip / reject / assess 各落一条 bot 事件；普通态（无 flow）报错', async () => {
         const { store, tools } = setup();
         await exec(tools, 'flow_move', { workId: 't1', action: 'advance' });
-        expect(store.taskOf('t1')?.flowCurrent).toBe('verify');
+        expect(store.workOf('t1')?.flowCurrent).toBe('verify');
         await exec(tools, 'flow_move', { workId: 't1', action: 'skip' });
-        expect(store.taskOf('t1')?.flowCurrent).toBe('review');
+        expect(store.workOf('t1')?.flowCurrent).toBe('review');
         await exec(tools, 'flow_move', { workId: 't1', action: 'reject', to: 'dev', reason: '再想想' });
-        expect(store.taskOf('t1')?.flowCurrent).toBe('dev');
+        expect(store.workOf('t1')?.flowCurrent).toBe('dev');
         expect(store.listFlowEvents('t1').map((event) => event.kind)).toEqual(['advance', 'skip', 'reject']);
         expect(store.listFlowEvents('t1').at(-1)?.reason).toBe('再想想');
 
-        store.saveTask({ ...store.taskOf('t1')!, flowCurrent: '__assess__' });
+        store.saveWork({ ...store.workOf('t1')!, flowCurrent: '__assess__' });
         await exec(tools, 'flow_move', { workId: 't1', action: 'assess', to: 'verify' });
-        expect(store.taskOf('t1')?.flowCurrent).toBe('verify');
+        expect(store.workOf('t1')?.flowCurrent).toBe('verify');
 
         const plain = setup(null, null);
         await expect(exec(plain.tools, 'flow_move', { workId: 't1', action: 'advance' })).rejects.toThrow(/没有 flow/);

@@ -225,10 +225,10 @@ export interface RemindState {
  */
 export function flowStepOf(
     catalog: FlowCatalog | undefined,
-    taskFlowId: string | null | undefined,
+    workFlowId: string | null | undefined,
     flowCurrent: string | null | undefined,
 ): string | undefined {
-    const view = flowView(catalog, taskFlowId ?? null, flowCurrent ?? null);
+    const view = flowView(catalog, workFlowId ?? null, flowCurrent ?? null);
     if (view.flow === null || view.done) return undefined;
     if (view.assess) return '待评估（换流 / 改模板后，要先选一个阶段）';
     return view.steps.find((item) => item.id === view.current)?.title ?? view.current ?? '';

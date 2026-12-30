@@ -1,7 +1,7 @@
 // supervisor.ts —— flow-loop 监督器：事件驱动为主 + 定时扫描兜底 + 去重 / 抑制 + 授权内自动挡。
 //
 // 边界（Codex Q3）：
-//   · 只做三件事：① 停滞检测 + blockedBy（rules.evaluateTask）；② 待评估 / 模板失效 / 遗留未收批
+//   · 只做三件事：① 停滞检测 + blockedBy（rules.evaluateWork）；② 待评估 / 模板失效 / 遗留未收批
 //     → 通知责任人；③ 自动挡（独立开关 + 非只读）满足条件时触发 accept（重读 + 授权 + CAS + 幂等）。
 //   · **不做** advance / skip / reject / assess（规则就不产出这些动作）。
 //   · 读账本走注入的 FlowLoopReaderPort；通知 / 授权 / 动作都是可选端口 —— 缺任何一个都不越权
@@ -9,7 +9,7 @@
 //   · 默认自动挡开启（readonly=false, autoAccept=true，bot 代驾）；readonly=true 是主动关闭：只检测 + 记录在 status 里，不通知、不写账。
 
 import {
-    evaluateTask,
+    evaluateWork,
     findingFingerprint,
     findingKey,
     formatFindingText,
@@ -20,21 +20,21 @@ import {
     type FlowLoopFinding,
     type FlowLoopFindingKind,
     type FlowLoopSettings,
-    type FlowLoopTaskSnapshot,
+    type FlowLoopWorkSnapshot,
 } from './rules.js';
 
 /** 外部推给监督器的触发（事件 / 账本 / 审批 / 模板 / 定时 / 手动） */
 export interface FlowLoopTrigger {
     kind: 'startup' | 'timer' | 'event' | 'ledger' | 'approval' | 'template' | 'manual';
-    /** 事件相关任务（只作记录；扫描仍按 reader.listTaskIds 全量） */
-    taskId?: string;
+    /** 事件相关任务（只作记录；扫描仍按 reader.listWorkIds 全量） */
+    workId?: string;
     detail?: string;
 }
 
 /** 读端口（组合根实现）：列出监督范围 / 读一个任务的纯快照 / 读全局上下文 */
 export interface FlowLoopReaderPort {
-    listTaskIds(): Promise<readonly string[]>;
-    readTask(taskId: string): Promise<FlowLoopTaskSnapshot | undefined>;
+    listWorkIds(): Promise<readonly string[]>;
+    readWork(workId: string): Promise<FlowLoopWorkSnapshot | undefined>;
     readContext(): Promise<FlowLoopContextSnapshot>;
 }
 
@@ -49,9 +49,9 @@ export interface FlowLoopNotifierPort {
 
 /** 授权检查（组合根实现）：自动挡只在授权内动作（审批挡 / 任务未关 / 开关仍开…） */
 export interface FlowLoopAuthorizationPort {
-    allowAccept(input: { finding: FlowLoopFinding; fresh: FlowLoopTaskSnapshot }): boolean | Promise<boolean>;
+    allowAccept(input: { finding: FlowLoopFinding; fresh: FlowLoopWorkSnapshot }): boolean | Promise<boolean>;
     /** Work 级归档授权（可选；不给时退回 allowAccept） */
-    allowClose?(input: { finding: FlowLoopFinding; fresh: FlowLoopTaskSnapshot }): boolean | Promise<boolean>;
+    allowClose?(input: { finding: FlowLoopFinding; fresh: FlowLoopWorkSnapshot }): boolean | Promise<boolean>;
 }
 
 export type FlowLoopAcceptOutcomeState =
@@ -86,13 +86,13 @@ export interface FlowLoopCloseOutcome {
 export interface FlowLoopActionPort {
     /** 组合根在内部**再重读一次**并对 expectedCas 做 CAS 比对后才落 store.acceptDoneWorkItems */
     accept(input: {
-        taskId: string;
+        workId: string;
         expectedCas: string;
         finding: FlowLoopFinding;
     }): Promise<FlowLoopAcceptOutcome>;
     /** Work 级归档：同样重读 + CAS 后落账（close Work：status=closed + closedAt） */
     close?(input: {
-        taskId: string;
+        workId: string;
         expectedCas: string;
         finding: FlowLoopFinding;
     }): Promise<FlowLoopCloseOutcome>;
@@ -124,11 +124,11 @@ export interface FlowLoopNotifiedRecord {
     key: string;
     fingerprint: string;
     kind: FlowLoopFindingKind;
-    taskId: string;
+    workId: string;
 }
 
 export interface FlowLoopActionResult {
-    taskId: string;
+    workId: string;
     casToken: string;
     action: 'accept' | 'close';
     state: FlowLoopAcceptOutcomeState | FlowLoopCloseOutcomeState | 'skipped';
@@ -140,12 +140,12 @@ export interface FlowLoopScanResult {
     at: number;
     trigger: FlowLoopTrigger;
     settings: FlowLoopSettings;
-    tasksScanned: number;
+    worksScanned: number;
     findings: FlowLoopFinding[];
     notified: FlowLoopNotifiedRecord[];
     suppressedNotifications: number;
     actions: FlowLoopActionResult[];
-    errors: Array<{ taskId?: string; message: string }>;
+    errors: Array<{ workId?: string; message: string }>;
 }
 
 export interface FlowLoopStatus {
@@ -205,7 +205,7 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
      */
     const lastNotified = new Map<string, string>();
     /**
-     * 自动挡的决定记录：`taskId:casToken` → 上次结果与时刻。
+     * 自动挡的决定记录：`workId:casToken` → 上次结果与时刻。
      * 同一 CAS 一旦落过决定（accepted / cas-mismatch / ineligible / unauthorized / already-closed）
      * 不再重复动作；error 只在冷却后重试。**CAS 指纹变了 = 账本变了 = 新的一次判定**。
      */
@@ -226,19 +226,19 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
         context: FlowLoopContextSnapshot,
         settings: FlowLoopSettings,
         at: number,
-        errors: Array<{ taskId?: string; message: string }>,
+        errors: Array<{ workId?: string; message: string }>,
     ): Promise<FlowLoopActionResult | undefined> => {
         if (finding.kind !== 'awaiting-accept') return undefined;
         if (finding.eligibility?.eligible !== true) return undefined;
         if (settings.readonly || !settings.autoAccept) return undefined;
 
-        const taskId = finding.taskId;
+        const workId = finding.workId;
         const casToken = finding.casToken ?? '';
-        const casKey = `${taskId}:${casToken}`;
+        const casKey = `${workId}:${casToken}`;
         const previous = acceptDecisions.get(casKey);
         if (previous !== undefined && !(previous.state === 'error' && at - previous.at >= retryCooldownMs)) {
             const skipped: FlowLoopActionResult = {
-                taskId,
+                workId,
                 casToken,
                 action: 'accept',
                 state: 'skipped',
@@ -256,7 +256,7 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
         ): FlowLoopActionResult => {
             acceptDecisions.set(casKey, { state: state === 'skipped' ? 'ineligible' : state, at });
             const action: FlowLoopActionResult = {
-                taskId,
+                workId,
                 casToken,
                 action: 'accept',
                 state,
@@ -268,9 +268,9 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
                 level: state === 'accepted' ? 'info' : 'warn',
                 text:
                     state === 'accepted'
-                        ? `flow-loop 自动挡验收：${taskId}（收掉 ${String(closed?.length ?? 0)} 条 done WorkItem）`
-                        : `flow-loop 自动挡未执行（${state}）：${taskId}${reason === undefined ? '' : ` —— ${reason}`}`,
-                data: { taskId, casKey, ...(closed === undefined ? {} : { closed }) },
+                        ? `flow-loop 自动挡验收：${workId}（收掉 ${String(closed?.length ?? 0)} 条 done WorkItem）`
+                        : `flow-loop 自动挡未执行（${state}）：${workId}${reason === undefined ? '' : ` —— ${reason}`}`,
+                data: { workId, casKey, ...(closed === undefined ? {} : { closed }) },
             });
             return action;
         };
@@ -279,12 +279,12 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
         if (deps.authorization === undefined) return finish('unauthorized', '未装配授权端口（宁可不动作）');
 
         // 重读账本（fresh）：组合根读端口现读；与发现时 CAS 不一致 → 不写
-        let fresh: FlowLoopTaskSnapshot | undefined;
+        let fresh: FlowLoopWorkSnapshot | undefined;
         try {
-            fresh = await deps.reader.readTask(taskId);
+            fresh = await deps.reader.readWork(workId);
         } catch (cause) {
             const message = messageOf(cause);
-            errors.push({ taskId, message });
+            errors.push({ workId, message });
             return finish('error', message);
         }
         if (fresh === undefined) return finish('ineligible', '任务已不存在');
@@ -299,7 +299,7 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
             allowed = await deps.authorization.allowAccept({ finding, fresh });
         } catch (cause) {
             const message = messageOf(cause);
-            errors.push({ taskId, message });
+            errors.push({ workId, message });
             return finish('error', `授权检查异常：${message}`);
         }
         if (!allowed) return finish('unauthorized', '授权检查未通过');
@@ -307,14 +307,14 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
         // 动作（组合根内部还会再重读 + CAS 后再落 store.acceptDoneWorkItems）
         try {
             const outcome = await deps.actions.accept({
-                taskId,
+                workId,
                 expectedCas: recheck.casToken,
                 finding,
             });
             return finish(outcome.state, outcome.reason, outcome.closed);
         } catch (cause) {
             const message = messageOf(cause);
-            errors.push({ taskId, message });
+            errors.push({ workId, message });
             return finish('error', message);
         }
     };
@@ -325,19 +325,19 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
         context: FlowLoopContextSnapshot,
         settings: FlowLoopSettings,
         at: number,
-        errors: Array<{ taskId?: string; message: string }>,
+        errors: Array<{ workId?: string; message: string }>,
     ): Promise<FlowLoopActionResult | undefined> => {
         if (finding.kind !== 'work-complete') return undefined;
         if (finding.eligibility?.eligible !== true) return undefined;
         if (settings.readonly || !settings.autoAccept) return undefined;
 
-        const taskId = finding.taskId;
+        const workId = finding.workId;
         const casToken = finding.casToken ?? '';
-        const casKey = `${taskId}:${casToken}`;
+        const casKey = `${workId}:${casToken}`;
         const previous = closeDecisions.get(casKey);
         if (previous !== undefined && !(previous.state === 'error' && at - previous.at >= retryCooldownMs)) {
             const skipped: FlowLoopActionResult = {
-                taskId,
+                workId,
                 casToken,
                 action: 'close',
                 state: 'skipped',
@@ -354,7 +354,7 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
         ): FlowLoopActionResult => {
             closeDecisions.set(casKey, { state: state === 'skipped' ? 'ineligible' : state, at });
             const action: FlowLoopActionResult = {
-                taskId,
+                workId,
                 casToken,
                 action: 'close',
                 state,
@@ -366,9 +366,9 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
                 level: state === 'closed-work' ? 'info' : 'warn',
                 text:
                     state === 'closed-work'
-                        ? `flow-loop 自动挡归档：${taskId}`
-                        : `flow-loop 自动挡归档未执行（${state}）：${taskId}${reason === undefined ? '' : ` —— ${reason}`}`,
-                data: { taskId, casKey },
+                        ? `flow-loop 自动挡归档：${workId}`
+                        : `flow-loop 自动挡归档未执行（${state}）：${workId}${reason === undefined ? '' : ` —— ${reason}`}`,
+                data: { workId, casKey },
             });
             return action;
         };
@@ -376,12 +376,12 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
         if (deps.actions?.close === undefined) return finish('skipped', '未装配归档动作端口');
         if (deps.authorization === undefined) return finish('unauthorized', '未装配授权端口（宁可不动作）');
 
-        let fresh: FlowLoopTaskSnapshot | undefined;
+        let fresh: FlowLoopWorkSnapshot | undefined;
         try {
-            fresh = await deps.reader.readTask(taskId);
+            fresh = await deps.reader.readWork(workId);
         } catch (cause) {
             const message = messageOf(cause);
-            errors.push({ taskId, message });
+            errors.push({ workId, message });
             return finish('error', message);
         }
         if (fresh === undefined) return finish('ineligible', '任务已不存在');
@@ -396,21 +396,21 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
             allowed = await allow({ finding, fresh });
         } catch (cause) {
             const message = messageOf(cause);
-            errors.push({ taskId, message });
+            errors.push({ workId, message });
             return finish('error', `授权检查异常：${message}`);
         }
         if (!allowed) return finish('unauthorized', '授权检查未通过');
 
         try {
             const outcome = await deps.actions.close({
-                taskId,
+                workId,
                 expectedCas: recheck.casToken,
                 finding,
             });
             return finish(outcome.state, outcome.reason);
         } catch (cause) {
             const message = messageOf(cause);
-            errors.push({ taskId, message });
+            errors.push({ workId, message });
             return finish('error', message);
         }
     };
@@ -421,15 +421,15 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
         const findings: FlowLoopFinding[] = [];
         const notified: FlowLoopNotifiedRecord[] = [];
         const actions: FlowLoopActionResult[] = [];
-        const errors: Array<{ taskId?: string; message: string }> = [];
+        const errors: Array<{ workId?: string; message: string }> = [];
         let suppressedNotifications = 0;
-        let tasksScanned = 0;
+        let worksScanned = 0;
 
         let context: FlowLoopContextSnapshot;
-        let taskIds: readonly string[];
+        let workIds: readonly string[];
         try {
             context = await deps.reader.readContext();
-            taskIds = await deps.reader.listTaskIds();
+            workIds = await deps.reader.listWorkIds();
         } catch (cause) {
             const message = messageOf(cause);
             lastError = message;
@@ -438,7 +438,7 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
                 at,
                 trigger,
                 settings,
-                tasksScanned: 0,
+                worksScanned: 0,
                 findings: [],
                 notified: [],
                 suppressedNotifications: 0,
@@ -452,26 +452,26 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
         }
 
         const seenKeys = new Set<string>();
-        for (const taskId of taskIds) {
-            let snapshot: FlowLoopTaskSnapshot | undefined;
+        for (const workId of workIds) {
+            let snapshot: FlowLoopWorkSnapshot | undefined;
             try {
-                snapshot = await deps.reader.readTask(taskId);
+                snapshot = await deps.reader.readWork(workId);
             } catch (cause) {
-                errors.push({ taskId, message: messageOf(cause) });
+                errors.push({ workId, message: messageOf(cause) });
                 continue;
             }
             if (snapshot === undefined) continue;
-            tasksScanned += 1;
+            worksScanned += 1;
 
-            let taskFindings: FlowLoopFinding[];
+            let workFindings: FlowLoopFinding[];
             try {
-                taskFindings = evaluateTask({ snapshot, context, now: at, staleAfterMs: settings.staleAfterMs });
+                workFindings = evaluateWork({ snapshot, context, now: at, staleAfterMs: settings.staleAfterMs });
             } catch (cause) {
-                errors.push({ taskId, message: messageOf(cause) });
+                errors.push({ workId, message: messageOf(cause) });
                 continue;
             }
 
-            for (const finding of taskFindings) {
+            for (const finding of workFindings) {
                 findings.push(finding);
                 const key = findingKey(finding);
                 seenKeys.add(key);
@@ -494,10 +494,10 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
                                 key,
                                 fingerprint,
                                 kind: finding.kind,
-                                taskId: finding.taskId,
+                                workId: finding.workId,
                             });
                         } catch (cause) {
-                            errors.push({ taskId, message: `通知失败：${messageOf(cause)}` });
+                            errors.push({ workId, message: `通知失败：${messageOf(cause)}` });
                         }
                     }
                 }
@@ -524,7 +524,7 @@ export function createFlowLoopSupervisor(deps: FlowLoopSupervisorDeps): FlowLoop
             at,
             trigger,
             settings,
-            tasksScanned,
+            worksScanned,
             findings,
             notified,
             suppressedNotifications,

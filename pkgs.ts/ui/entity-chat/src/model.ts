@@ -60,7 +60,7 @@ export function chatTitle(chat: Chat, bots?: Record<string, Bot>): string {
  *
  * **读取侧不再归一**（2026-12-06）：以前这里有个 `LEGACY_STATUS`，把 todo/doing/done 与
  * 认不出的脏值一起折成 open —— 那意味着库里可以有任意脏值而永远不报错。现在归一挪到了
- * 该在的地方：迁移 040 折存量、`writeTask` 只认两态、表上有 CHECK。所以这里遇到
+ * 该在的地方：迁移 040 折存量、`writeWork` 只认两态、表上有 CHECK。所以这里遇到
  * 非两态的值就是「库/协议坏了」，按 open 显示但**留警告**，别再把它当成正常情况。
  *
  * 已没有 `dot`（彩色圆点）字段：状态改成一个**形状**之后，圆点那套颜色就是第二份真相，
@@ -71,7 +71,7 @@ export const TASK_STATUSES = [
     { value: 'closed', label: 'closed', text: 'text-violet-400' },
 ] as const;
 
-export type TaskStatus = (typeof TASK_STATUSES)[number]['value'];
+export type WorkStatus = (typeof TASK_STATUSES)[number]['value'];
 
 const STATUS_VALUES = new Set<string>(TASK_STATUSES.map((item) => item.value));
 
@@ -79,13 +79,13 @@ const STATUS_VALUES = new Set<string>(TASK_STATUSES.map((item) => item.value));
  * 容器上的状态。**不归一**：合法值原样用，其余按 open 显示并报警。
  *
  * 以前这里会默默把 todo/doing/done 与各种脏值折成 open —— 那让「库里出现了不该有的值」
- * 变成一个看不出来的状态。归一的责任已经交给迁移（040）、写入校验（`writeTask`）与表约束；
+ * 变成一个看不出来的状态。归一的责任已经交给迁移（040）、写入校验（`writeWork`）与表约束；
  * 走到这里的非法值只可能是协议/库真的坏了，所以要有声音（`console.warn`），
  * 而不是假装它一直是 open。
  */
-export function taskStatusOf(chat: Chat): TaskStatus {
+export function taskStatusOf(chat: Chat): WorkStatus {
     const raw = chat.status;
-    if (typeof raw === 'string' && STATUS_VALUES.has(raw)) return raw as TaskStatus;
+    if (typeof raw === 'string' && STATUS_VALUES.has(raw)) return raw as WorkStatus;
     console.warn(`[task-status] 房间 ${chat.id} 的 status「${String(raw)}」不是 open / closed，按 open 显示`);
     return 'open';
 }
@@ -147,7 +147,7 @@ export function pinnedAtOf(chat: Chat): number | undefined {
     return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined;
 }
 
-/** 这一行是不是被置顶了（只有任务有意义，见 `pinnedTasksOf`） */
+/** 这一行是不是被置顶了（只有任务有意义，见 `pinnedWorksOf`） */
 export function isPinned(chat: Chat): boolean {
     return pinnedAtOf(chat) !== undefined;
 }
@@ -269,12 +269,12 @@ export function formatActivityAgo(at: number | undefined, now: number): string |
  */
 export { formatActivityAgo as formatCompactAgo };
 
-export function statusMeta(status: TaskStatus): (typeof TASK_STATUSES)[number] {
+export function statusMeta(status: WorkStatus): (typeof TASK_STATUSES)[number] {
     return TASK_STATUSES.find((item) => item.value === status) ?? TASK_STATUSES[0];
 }
 
 /** 点一下在 open / closed 之间切（两态，所以是 toggle，不是循环里的下一个） */
-export function toggleTaskStatus(status: TaskStatus): TaskStatus {
+export function toggleWorkStatus(status: WorkStatus): WorkStatus {
     return status === 'open' ? 'closed' : 'open';
 }
 
@@ -301,7 +301,7 @@ export function visibleInProjectTree(chat: Chat): boolean {
  * 导航底部「历史任务」区的行：所有已关闭的任务，按关闭时刻倒序（最近关的在最上面）。
  * 没有 `closedAt` 的老数据垫底（当 0）—— 不给它们抢最近的位置。
  */
-export function closedTasksOf(chats: Chat[]): Chat[] {
+export function closedWorksOf(chats: Chat[]): Chat[] {
     return chats.filter(isClosed).sort((a, b) => (closedAtOf(b) ?? 0) - (closedAtOf(a) ?? 0));
 }
 
@@ -314,7 +314,7 @@ export function closedTasksOf(chats: Chat[]): Chat[] {
  *     `pinnedAt`，两处都做 —— 只靠落库那处，CLI 改状态就会留下一条看不见的 pin；
  *   · 没有 `pinnedAt` 的老数据自然不在里面（不需要迁移）。
  */
-export function pinnedTasksOf(chats: Chat[]): Chat[] {
+export function pinnedWorksOf(chats: Chat[]): Chat[] {
     return chats
         .filter((chat) => chat.type === 'task' && !isClosed(chat) && isPinned(chat))
         .sort((a, b) => (pinnedAtOf(b) ?? 0) - (pinnedAtOf(a) ?? 0));

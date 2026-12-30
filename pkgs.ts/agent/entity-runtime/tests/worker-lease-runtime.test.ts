@@ -13,7 +13,7 @@ import { HUMAN, makeChat, waitFor } from './support/harness';
 
 function workerFixture() {
     const store = openTestStore(':memory:');
-    store.saveTask({
+    store.saveWork({
         id: 't1',
         title: '任务',
         projectId: TEST_PROJECT_ID,
@@ -23,8 +23,8 @@ function workerFixture() {
         pinnedAt: null,
     });
     seedBot(store, { id: 'owner-bot', type: 'project', domainId: TEST_PROJECT_ID });
-    store.db.prepare("UPDATE work_tasks SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
-    const workitem = store.saveWorkItem({ taskId: 't1', workitem: '做点事', status: 'open' });
+    store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
+    const workitem = store.saveWorkItem({ workId: 't1', workitem: '做点事', status: 'open' });
     const lease = store.acquireWorkerLease({ workId: 't1' });
     const spec = store.workerChatOf(lease.sessionId);
     if (spec === undefined) throw new Error('workerChatOf 没给出 worker 会话投影');

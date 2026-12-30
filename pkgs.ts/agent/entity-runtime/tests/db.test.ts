@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { describe, expect, it } from 'vitest';
 import { migrations } from '@diy-agent/migration';
-import { type TaskInput, openStore } from '../src/db';
+import { type WorkInput, openStore } from '../src/db';
 import { TEST_PROJECT_ID, eventsRowCount, openTestStore, seedBot } from './test-store';
 import type { Item, Chat } from '@diy-agent/agent';
 
@@ -17,7 +17,7 @@ const chat: Chat = {
 };
 
 /** 任务输入的最小合法形状（number / createdAt 交给 store 补） */
-function taskInput(id: string, extra: Partial<TaskInput> = {}): TaskInput {
+function taskInput(id: string, extra: Partial<WorkInput> = {}): WorkInput {
     return {
         id,
         title: id,
@@ -126,6 +126,22 @@ function rollbackHistoryIndex(db: DatabaseSync): void {
 
 /** 116 表名迁移的逆操作（测试专用）：表名 + 索引名改回 116 之前，并抹掉 table-prefix 记账 */
 function rollbackTablePrefix(db: DatabaseSync): void {
+    // 157 work-naming 的逆操作：列名 / 游标（work_id→task_id、parent_work_id→parent_task_id、scope work→task）
+    {
+        const hasT = (name: string): boolean =>
+            db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+        const colsT = (table: string): Set<string> =>
+            new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+        if (hasT('work_flow_events') && colsT('work_flow_events').has('work_id')) {
+            db.exec('ALTER TABLE work_flow_events RENAME COLUMN work_id TO task_id');
+        }
+        if (hasT('work_delegation_events') && colsT('work_delegation_events').has('parent_work_id')) {
+            db.exec('ALTER TABLE work_delegation_events RENAME COLUMN parent_work_id TO parent_task_id');
+        }
+        if (hasT('work_counters')) {
+            db.prepare("UPDATE work_counters SET scope = 'task' WHERE scope = 'work'").run();
+        }
+    }
     // 147 workitem-rename 的逆操作：先把名字改回 requirement / work_requirements（下面 125/116 的逆操作才认）
     {
         const hasT = (name: string): boolean =>
@@ -133,11 +149,16 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         const colsT = (table: string): Set<string> =>
             new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
         if (hasT('work_items') && !hasT('work_requirements')) {
+            // 157 逆操作之一：列名先回到 task_id，再按 147 期望的旧形态重排
+            if (colsT('work_items').has('work_id') && !colsT('work_items').has('task_id')) {
+                db.exec('ALTER TABLE work_items RENAME COLUMN work_id TO task_id');
+            }
             db.exec('ALTER TABLE work_items RENAME TO work_requirements');
             if (colsT('work_requirements').has('workitem') && !colsT('work_requirements').has('requirement')) {
                 db.exec('ALTER TABLE work_requirements RENAME COLUMN workitem TO requirement');
             }
             db.exec('DROP INDEX IF EXISTS work_items_number');
+            db.exec('DROP INDEX IF EXISTS work_items_work');
             db.exec('DROP INDEX IF EXISTS work_items_task');
             db.exec('CREATE UNIQUE INDEX IF NOT EXISTS work_requirements_number ON work_requirements(task_id, number)');
             db.exec('CREATE INDEX IF NOT EXISTS work_requirements_task ON work_requirements(task_id, seq)');
@@ -162,7 +183,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         }
     }
     const tables: Array<[string, string]> = [
-        ['tasks', 'work_tasks'],
+        ['tasks', 'work_works'],
         ['projects', 'work_projects'],
         ['task_units', 'work_requirements'],
         ['task_batches', 'work_batches'],
@@ -200,7 +221,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         ['task_batches_task', 'work_batches_task'],
         ['task_units_number', 'work_requirements_number'],
         ['task_units_task', 'work_requirements_task'],
-        ['tasks_project', 'work_tasks_project'],
+        ['tasks_project', 'work_works_project'],
         ['turns_entity', 'agent_turns_chat'],
         ['turns_open_one', 'agent_turns_open_one'],
     ];
@@ -209,7 +230,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     const colsOf = (table: string): Set<string> =>
         new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
     db.prepare(
-        "DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy', 'workitem-rename')",
+        "DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy', 'workitem-rename', 'work-naming')",
     ).run();
     // 125 requirement-rename 的逆操作：列/留档表/游标先改回 unit 名
     if (has('work_artifacts') && colsOf('work_artifacts').has('requirement_id')) {
@@ -256,31 +277,31 @@ function rollbackTablePrefix(db: DatabaseSync): void {
 describe('chats 持久化', () => {
     it('置顶时刻进库、能回来（任 = `tasks.pinned_at`，`data.pinnedAt` 只是它的投影）', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
-        expect(store.taskOf('t')?.pinnedAt).toBe(1_700_000_000_000);
+        store.saveWork(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
+        expect(store.workOf('t')?.pinnedAt).toBe(1_700_000_000_000);
     });
 
     it('取消置顶清成 NULL（不是留个 0），重存后 `data.pinnedAt` 整个消失', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
-        store.saveTask(taskInput('t', { pinnedAt: null }));
-        expect(store.taskOf('t')?.pinnedAt).toBeNull();
+        store.saveWork(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
+        store.saveWork(taskInput('t', { pinnedAt: null }));
+        expect(store.workOf('t')?.pinnedAt).toBeNull();
     });
 
     it('saveChat（Chat.data 那条路）也带得动置顶 —— UI 走的正是它', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, data: { ...chat.data, pinnedAt: 1_700_000_000_500 } });
-        expect(store.taskOf('task-abc')?.pinnedAt).toBe(1_700_000_000_500);
+        expect(store.workOf('task-abc')?.pinnedAt).toBe(1_700_000_000_500);
         store.saveChat({ ...chat, data: { ...chat.data, pinnedAt: null } });
-        expect(store.taskOf('task-abc')?.pinnedAt).toBeNull();
+        expect(store.workOf('task-abc')?.pinnedAt).toBeNull();
     });
 
-    it('批 11 / u43：saveChat(task) 兼容写入 work_tasks，但 listChats 不再派生 task 房', async () => {
+    it('批 11 / u43：saveChat(task) 兼容写入 work_works，但 listChats 不再派生 task 房', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         // Work 不在 listChats 里（没有自己的聊天房）；域行照常可读
         expect(store.listChats().filter((item) => item.type === 'task')).toEqual([]);
-        const saved = store.taskOf(chat.id);
+        const saved = store.workOf(chat.id);
         expect(saved).toMatchObject({ id: chat.id, title: '新任务 2', status: 'open', projectId: TEST_PROJECT_ID });
         // 任务号是 store 分配的
         expect(saved?.number).toBe(1);
@@ -305,9 +326,9 @@ describe('chats 持久化', () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.saveChat({ ...chat, data: { ...chat.data, title: '改名后' } });
-        const tasks = store.listTasks().filter((item) => item.id === chat.id);
-        expect(tasks).toHaveLength(1);
-        expect(tasks[0]).toMatchObject({ title: '改名后' });
+        const works = store.listWorks().filter((item) => item.id === chat.id);
+        expect(works).toHaveLength(1);
+        expect(works[0]).toMatchObject({ title: '改名后' });
     });
 
     it('project bot 必须绑定目录（迁移 156）：ensureBot 缺目录报错；改项目目录同步 root_dir', () => {
@@ -332,7 +353,7 @@ describe('chats 持久化', () => {
     it('Chat.data 里的未知键不再被存回去（core 已无开放袋子）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, data: { ...chat.data, parent: 'task-other', legacy: 'diy1 残留' } });
-        const saved = store.taskOf(chat.id) as unknown as Record<string, unknown>;
+        const saved = store.workOf(chat.id) as unknown as Record<string, unknown>;
         expect(saved['parent']).toBeUndefined();
         expect(saved['legacy']).toBeUndefined();
     });
@@ -361,7 +382,7 @@ describe('删除容器', () => {
 
         store.deleteChat(chat.id);
 
-        expect(store.taskOf(chat.id)).toBeUndefined();
+        expect(store.workOf(chat.id)).toBeUndefined();
         expect(store.itemsOf(chat.id, 0)).toEqual([]);
         expect(store.chatEntries(chat.id)).toEqual([]);
         expect(store.sessionJournal(botId).load()).toBeUndefined();
@@ -613,32 +634,32 @@ describe('任务日志（journal）', () => {
 });
 
 describe('实体 + 域表', () => {
-    it('saveTask 分配递增编号；同一 id 再存仍是原号', async () => {
+    it('saveWork 分配递增编号；同一 id 再存仍是原号', async () => {
         const store = openTestStore(':memory:');
-        const a = store.saveTask(taskInput('t-a'));
-        const b = store.saveTask(taskInput('t-b'));
+        const a = store.saveWork(taskInput('t-a'));
+        const b = store.saveWork(taskInput('t-b'));
         expect([a.number, b.number]).toEqual([1, 2]);
-        expect(store.saveTask({ ...taskInput('t-a'), title: '改名' }).number).toBe(1);
-        expect(store.taskOf('t-a')?.title).toBe('改名');
+        expect(store.saveWork({ ...taskInput('t-a'), title: '改名' }).number).toBe(1);
+        expect(store.workOf('t-a')?.title).toBe('改名');
     });
 
     it('删掉任务后编号不回收（counters 独立于任务行）', async () => {
         const store = openTestStore(':memory:');
-        const a = store.saveTask(taskInput('t-a'));
+        const a = store.saveWork(taskInput('t-a'));
         store.deleteChat(a.id);
-        expect(store.saveTask(taskInput('t-b')).number).toBe(2);
+        expect(store.saveWork(taskInput('t-b')).number).toBe(2);
     });
 
     it('身份行与域行 1:1；删实体带走域行，不碰别的实体', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(taskInput('t-a'));
+        store.saveWork(taskInput('t-a'));
         store.saveProject({ id: 'p-a', name: 'p', dir: null, modelKey: 'm' });
         expect(store.entityOf('t-a')).toMatchObject({ type: 'task' });
         expect(store.entityOf('p-a')).toMatchObject({ type: 'project' });
 
         store.deleteChat('t-a');
         expect(store.entityOf('t-a')).toBeUndefined();
-        expect(store.taskOf('t-a')).toBeUndefined();
+        expect(store.workOf('t-a')).toBeUndefined();
         expect(store.entityOf('p-a')).toBeDefined();
     });
 
@@ -650,9 +671,9 @@ describe('实体 + 域表', () => {
     it('项目只是任务的字段：改项目不动任务的工作目录', async () => {
         const store = openTestStore(':memory:');
         store.saveProject({ id: 'p', name: 'p', dir: '~/a', modelKey: 'm' });
-        store.saveTask(taskInput('t', { projectId: 'p', dir: '~/worktree' }));
+        store.saveWork(taskInput('t', { projectId: 'p', dir: '~/worktree' }));
         store.saveProject({ id: 'p', name: 'p', dir: '~/b', modelKey: 'm' });
-        expect(store.taskOf('t')?.dir).toBe('~/worktree');
+        expect(store.workOf('t')?.dir).toBe('~/worktree');
         expect(store.projectOf('p')?.dir).toBe('~/b');
     });
 
@@ -669,7 +690,7 @@ describe('实体 + 域表', () => {
             domainId: 'proj:b1',
         });
         // 域本身（task）还是实体
-        store.saveTask(taskInput('task-b1', { projectId: TEST_PROJECT_ID }));
+        store.saveWork(taskInput('task-b1', { projectId: TEST_PROJECT_ID }));
         expect(store.entityOf('task-b1')).toMatchObject({ id: 'task-b1', type: 'task' });
         // 直接塞行的 helper：domain_id 显式给才有归属
         seedBot(store, { id: 'b1', domainId: 'proj:b1' });
@@ -678,18 +699,18 @@ describe('实体 + 域表', () => {
 
     it('updated_at 只在内容变了才动（启动时的重复保存不算）', async () => {
         const store = openTestStore(':memory:');
-        expect(store.saveTask(taskInput('t', { updatedAt: 1_000 })).updatedAt).toBe(1_000);
+        expect(store.saveWork(taskInput('t', { updatedAt: 1_000 })).updatedAt).toBe(1_000);
         // 同样的内容再存一遍（botOf 每次启动都这么干）：不盖时间
-        expect(store.saveTask(taskInput('t', { updatedAt: 2_000 })).updatedAt).toBe(1_000);
-        expect(store.saveTask(taskInput('t', { updatedAt: 3_000, title: '改名' })).updatedAt).toBe(3_000);
+        expect(store.saveWork(taskInput('t', { updatedAt: 2_000 })).updatedAt).toBe(1_000);
+        expect(store.saveWork(taskInput('t', { updatedAt: 3_000, title: '改名' })).updatedAt).toBe(3_000);
     });
 });
 
 describe('实体关系（替代父子）', () => {
     it('link / linksOf：出边入边都算（不要求手写反向）', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(taskInput('a'));
-        store.saveTask(taskInput('b'));
+        store.saveWork(taskInput('a'));
+        store.saveWork(taskInput('b'));
         store.link('a', 'b', 'related');
 
         expect(store.linksOf('a')).toEqual({ out: [{ from: 'a', to: 'b', kind: 'related' }], in: [] });
@@ -698,8 +719,8 @@ describe('实体关系（替代父子）', () => {
 
     it('重复建边幂等；unlink 返回是否真删了', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(taskInput('a'));
-        store.saveTask(taskInput('b'));
+        store.saveWork(taskInput('a'));
+        store.saveWork(taskInput('b'));
         store.link('a', 'b', 'related');
         store.link('a', 'b', 'related');
         expect(store.linksOf('a').out).toHaveLength(1);
@@ -710,15 +731,15 @@ describe('实体关系（替代父子）', () => {
 
     it('kind：core 三种之外必须带插件命名空间', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(taskInput('a'));
-        store.saveTask(taskInput('b'));
+        store.saveWork(taskInput('a'));
+        store.saveWork(taskInput('b'));
         expect(() => store.link('a', 'b', 'parent')).toThrow(/kind 不合法/);
         expect(store.link('a', 'b', '@acme/github/implements')).toMatchObject({ kind: '@acme/github/implements' });
     });
 
     it('自连 / 实体不存在 / blocks 成环都拒绝', async () => {
         const store = openTestStore(':memory:');
-        for (const id of ['a', 'b', 'c']) store.saveTask(taskInput(id));
+        for (const id of ['a', 'b', 'c']) store.saveWork(taskInput(id));
 
         expect(() => store.link('a', 'a', 'related')).toThrow(/自己/);
         expect(() => store.link('a', 'ghost', 'related')).toThrow(/不存在/);
@@ -732,8 +753,8 @@ describe('实体关系（替代父子）', () => {
 
     it('删实体带走它的关系（from / to 两个方向）', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(taskInput('a'));
-        store.saveTask(taskInput('b'));
+        store.saveWork(taskInput('a'));
+        store.saveWork(taskInput('b'));
         store.link('a', 'b', 'related');
         store.deleteChat('a');
         expect(store.linksOf('b')).toEqual({ out: [], in: [] });
@@ -989,12 +1010,12 @@ describe('workitem（WorkItem账本树的节点）', () => {
             expect(columns).not.toContain(dead);
         }
         // 真源还在，且写进去读得出来
-        const saved = store.saveWorkItem({ taskId: 't1', workitem: '要成什么', status: 'open' });
+        const saved = store.saveWorkItem({ workId: 't1', workitem: '要成什么', status: 'open' });
         expect(store.workItemOf('t1', saved.id)).toMatchObject({ workitem: '要成什么' });
     });
 
-    const add = (store: ReturnType<typeof openStore>, taskId: string, workitem: string) =>
-        store.saveWorkItem({ taskId, workitem, status: 'open' });
+    const add = (store: ReturnType<typeof openStore>, workId: string, workitem: string) =>
+        store.saveWorkItem({ workId, workitem, status: 'open' });
 
     it('新 workitem 分配 u1 / u2…（task 内递增，删掉的号不回收）', async () => {
         const store = openTestStore(':memory:');
@@ -1011,7 +1032,7 @@ describe('workitem（WorkItem账本树的节点）', () => {
         const first = add(store, 't1', 'a');
         add(store, 't1', 'b');
         const updated = store.saveWorkItem({
-            taskId: 't1',
+            workId: 't1',
             id: first.id,
             workitem: 'a2',
             plan: '说明',
@@ -1036,7 +1057,7 @@ describe('workitem（WorkItem账本树的节点）', () => {
         const file = join(mkdtempSync(join(tmpdir(), 'diy-deadcols-')), 'diy.db');
         const first = openTestStore(file);
         first.saveChat(chat);
-        const saved = first.saveWorkItem({ taskId: chat.id, workitem: '导出可用', status: 'open' });
+        const saved = first.saveWorkItem({ workId: chat.id, workitem: '导出可用', status: 'open' });
         // 手动把退役列加回来并填值（模拟老库）
         for (const column of ['parent_id', 'kind', 'accept', 'plan', 'todos', 'review_notes', 'owner', 'batch']) {
             first.db.exec(`ALTER TABLE work_items ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
@@ -1097,7 +1118,7 @@ describe('workitem（WorkItem账本树的节点）', () => {
             ).toBeUndefined();
             // 删列之后照常写
             const again = store.saveWorkItem({
-                taskId: chat.id,
+                workId: chat.id,
                 id: saved.id,
                 workitem: '换了说法',
                 status: 'open',
@@ -1169,7 +1190,7 @@ describe('workitem（WorkItem账本树的节点）', () => {
     it('source（来自哪句人话）落库；缺省空串，更新时不会被抹掉', async () => {
         const store = openTestStore(':memory:');
         const workitem = store.saveWorkItem({
-            taskId: 't1',
+            workId: 't1',
             workitem: '导出可用',
             status: 'open',
             source: 'u-mwwtvgiy-1',
@@ -1177,20 +1198,20 @@ describe('workitem（WorkItem账本树的节点）', () => {
         expect(workitem.source).toBe('u-mwwtvgiy-1');
         // 不带 source 的更新（改状态）不能让来源丢掉
         const closed = store.saveWorkItem({
-            taskId: 't1',
+            workId: 't1',
             id: workitem.id,
             workitem: workitem.workitem,
             status: 'closed',
         });
         expect(closed.source).toBe('u-mwwtvgiy-1');
         // 没有来源的条目（老数据 / 非人类触发）一律空串，别编
-        const bare = store.saveWorkItem({ taskId: 't1', workitem: 'b', status: 'open' });
+        const bare = store.saveWorkItem({ workId: 't1', workitem: 'b', status: 'open' });
         expect(bare.source).toBe('');
     });
 
     it('显式 id 但不存在 → 抛（新号只能由 counters 发）', async () => {
         const store = openTestStore(':memory:');
-        expect(() => store.saveWorkItem({ taskId: 't1', id: 'u9', workitem: 'x', status: 'open' })).toThrow(
+        expect(() => store.saveWorkItem({ workId: 't1', id: 'u9', workitem: 'x', status: 'open' })).toThrow(
             /不存在/,
         );
     });
@@ -1200,7 +1221,7 @@ describe('workitem（WorkItem账本树的节点）', () => {
         // 但「搬动不是新建」这条判据还在别的形态上：改字段不该让条目换号。
         const store = openTestStore(':memory:');
         const first = add(store, 't1', 'a');
-        const updated = store.saveWorkItem({ taskId: 't1', id: first.id, workitem: 'a2', status: 'closed' });
+        const updated = store.saveWorkItem({ workId: 't1', id: first.id, workitem: 'a2', status: 'closed' });
         expect(updated.id).toBe('u1');
         expect(updated.number).toBe(first.number);
         expect(updated.seq).toBe(first.seq);
@@ -1216,7 +1237,7 @@ describe('workitem（WorkItem账本树的节点）', () => {
         store.saveChat(chat);
         add(store, chat.id, 'a');
         const b = add(store, chat.id, 'b').id;
-        store.saveWorkItem({ taskId: chat.id, id: b, workitem: 'b', status: 'open' });
+        store.saveWorkItem({ workId: chat.id, id: b, workitem: 'b', status: 'open' });
 
         store.deleteChat(chat.id);
 

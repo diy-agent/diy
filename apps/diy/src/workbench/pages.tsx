@@ -28,8 +28,8 @@ import {
     ChatStatusBoard,
     WorkItemBoardView,
     WorkItemSourceToggle,
-    setTaskApprovalMode,
-    setTaskFlow,
+    setWorkApprovalMode,
+    setWorkFlow,
     useAddress,
     useChats,
     useSelectedChat,
@@ -432,15 +432,15 @@ function SettingsBody() {
  * 两种读法 —— 一个是扫一眼，一个是核对模型输入。两个 tab 会让人以为有两份东西。
  */
 /**
- * Work 级工作流条（2026-12-28 批退役后：flow 游标在 Work 上 `work_tasks.flow_current`）。
+ * Work 级工作流条（2026-12-28 批退役后：flow 游标在 Work 上 `work_works.flow_current`）。
  *   · 普通态（flowId 为空）：显示「普通态」+「参与工作流」（选一条项目规范里的流 → 工作流态）；
  *   · 工作流态：当前流 + 顶部阶段条（done / current / pending）+ 推进 / 跳过 / 打回（更早阶段）；
  *     待评估（__assess__）→ 点一个阶段设为当前；右侧审批挡（Work 覆写 / 跟随全局）。
  */
 function WorkflowBar({
-    taskId,
+    workId,
 }: {
-    taskId: string;
+    workId: string;
 }): React.JSX.Element | null {
     const chat = useSelectedChat();
     const chats = useChats();
@@ -493,7 +493,7 @@ function WorkflowBar({
     const updateFlow = (next: string | null): void => {
         setBusy(true);
         setError(null);
-        void setTaskFlow(taskId, next).then(
+        void setWorkFlow(workId, next).then(
             () => {
                 setBusy(false);
                 setPicking(false);
@@ -508,7 +508,7 @@ function WorkflowBar({
     const updateMode = (next: 'auto' | 'human' | null): void => {
         setBusy(true);
         setError(null);
-        void setTaskApprovalMode(taskId, next).then(
+        void setWorkApprovalMode(workId, next).then(
             () => setBusy(false),
             (cause: unknown) => {
                 setBusy(false);
@@ -690,7 +690,7 @@ function WorkflowBar({
                         disabled={busy}
                         title={step.hint ?? step.title}
                         onClick={() => {
-                            if (view.assess) runFlow(() => diy.flows.assess(taskId, step.id));
+                            if (view.assess) runFlow(() => diy.flows.assess(workId, step.id));
                         }}
                         className={`rounded-md border px-1.5 py-0.5 ${
                             step.state === 'current'
@@ -713,7 +713,7 @@ function WorkflowBar({
                             disabled={busy}
                             data-flow-advance
                             title="当前阶段做完 → 下一阶段"
-                            onClick={() => runFlow(() => diy.flows.advance(taskId))}
+                            onClick={() => runFlow(() => diy.flows.advance(workId))}
                         >
                             推进
                         </Button>
@@ -723,7 +723,7 @@ function WorkflowBar({
                             disabled={busy}
                             data-flow-skip
                             title="这步不做 → 跳过"
-                            onClick={() => runFlow(() => diy.flows.skip(taskId))}
+                            onClick={() => runFlow(() => diy.flows.skip(workId))}
                         >
                             跳过
                         </Button>
@@ -752,7 +752,7 @@ function WorkflowBar({
                             variant="ghost"
                             disabled={busy || rejectTo === ''}
                             data-flow-reject
-                            onClick={() => runFlow(() => diy.flows.reject(taskId, rejectTo))}
+                            onClick={() => runFlow(() => diy.flows.reject(workId, rejectTo))}
                         >
                             打回
                         </Button>
@@ -772,7 +772,7 @@ function WorkItemsBody() {
     if (!chat) return <Empty>没有选中房间</Empty>;
     return (
         <div className="wb-fill flex flex-col">
-            {chat.type === 'task' && <WorkflowBar taskId={chat.id} />}
+            {chat.type === 'task' && <WorkflowBar workId={chat.id} />}
             <div className="min-h-0 flex-1">
                 <WorkItemBoardView chat={chat} />
             </div>

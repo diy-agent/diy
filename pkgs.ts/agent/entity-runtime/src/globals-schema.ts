@@ -124,7 +124,7 @@ export const AssembleGlobalsSchema = z.object({
             children: z
                 .array(
                     z.object({
-                        taskId: z.string(),
+                        workId: z.string(),
                         workItemId: z.string().nullable(),
                         reviewState: z.string(),
                         attempt: z.number(),
@@ -321,7 +321,7 @@ export const AssembleGlobalsSchema = z.object({
         .record(
             z.string().describe('Work 号（`225`）'),
             z.object({
-                id: z.string().describe('Work id（= work_tasks.id）'),
+                id: z.string().describe('Work id（= work_works.id）'),
                 title: z.string().describe('Work 标题'),
                 approvalMode: z
                     .enum(['auto', 'human'])

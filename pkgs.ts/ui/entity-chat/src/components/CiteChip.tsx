@@ -28,7 +28,7 @@ import {
 import { artifactHref } from '../artifactLink';
 import { taskNumberOf, type Chat } from '../model';
 import { actions, diy, useChats, useSelectedChat, useWorks } from '../store';
-import { locateTask, locateWorkItem } from '../workItemLocate';
+import { locateWork, locateWorkItem } from '../workItemLocate';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
 export type PathRefOpener = (path: string) => boolean;
@@ -53,7 +53,7 @@ export function refTargetOf(url: string | undefined): RefTarget | undefined {
     return { kind, value: url.slice(colon + 1) };
 }
 
-function taskByNumber(chats: readonly Chat[], number: string): Chat | undefined {
+function workByNumber(chats: readonly Chat[], number: string): Chat | undefined {
     return chats.find((chat) => String(taskNumberOf(chat)) === number);
 }
 
@@ -181,7 +181,7 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
 
     // ── task：按号找房间（2026-12-12 起正文写作 `##76`）──────────────────
     if (target.kind === 'task') {
-        const chat = taskByNumber(works, target.value) ?? taskByNumber(chats, target.value);
+        const chat = workByNumber(works, target.value) ?? workByNumber(chats, target.value);
         const title = chat === undefined ? undefined : chatTitleOf(chat);
         const onOpen = (): void => {
             // 批 11 / u43：有 Work 引用的消息点击 → 打开 Work 页（不再只是侧栏定位）

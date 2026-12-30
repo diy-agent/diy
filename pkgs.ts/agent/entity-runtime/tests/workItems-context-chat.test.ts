@@ -23,7 +23,7 @@ describe('房间注入的唯一账本上下文 vars.works（task 房 = 本房那
     it('有 WorkItem 时 system 里有 vars.works（items + counts；无 focused）；没有 vars.workItems / vars.work', async () => {
         const dir = tmp();
         const store = openTestStore(':memory:');
-        store.saveTask({
+        store.saveWork({
             id: 't-ctx',
             title: '任务',
             projectId: TEST_PROJECT_ID,
@@ -31,7 +31,7 @@ describe('房间注入的唯一账本上下文 vars.works（task 房 = 本房那
             status: 'open',
             closedAt: null,
         });
-        store.saveWorkItem({ taskId: 't-ctx', workitem: '把账本改平', status: 'open' });
+        store.saveWorkItem({ workId: 't-ctx', workitem: '把账本改平', status: 'open' });
         const spec: Chat = { id: 't-ctx', type: 'task', botId: BOT_A.id, data: { title: '任务', projectId: TEST_PROJECT_ID, dir } };
         store.saveChat(spec as never);
         const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills') });
@@ -50,7 +50,7 @@ describe('房间注入的唯一账本上下文 vars.works（task 房 = 本房那
     it('没有 WorkItem 的 open Work 也在 works 里（counts 0 + B 档 hint 挂该 Work 条目）', async () => {
         const dir = tmp();
         const store = openTestStore(':memory:');
-        store.saveTask({
+        store.saveWork({
             id: 't-empty',
             title: '空任务',
             projectId: TEST_PROJECT_ID,

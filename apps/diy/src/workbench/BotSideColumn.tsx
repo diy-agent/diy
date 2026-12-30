@@ -12,7 +12,7 @@
 //   · 历史工作（closed Work + 无 WorkItem 的旧 Work）统一收进折叠区，默认收起（u75 / #262）：
 //     主视图只显示进行中 Work；worker 每个进行中 Work 最多一条（当前/最新租约，active 优先）；
 //     历史工作的 worker 会话在展开后仍可点开（#262）。
-// 2026-12-28 u80：取消「聚焦 Work」—— 点 Work 不再聚焦（无 tasks.focus）。
+// 2026-12-28 u80：取消「聚焦 Work」—— 点 Work 不再聚焦（无 works.focus）。
 //
 // 与 ChatBody 的联动走 `workView.ts` 的模块级小 store（左栏现在挂在项目页 viewset 里）。
 import * as React from 'react';
@@ -53,7 +53,7 @@ function shortText(text: string | undefined, max = 40): string {
     return oneLine.length > max ? `${oneLine.slice(0, max)}…` : oneLine;
 }
 
-/** Work 行里带的最后活动时刻（tasks.list 投影字段） */
+/** Work 行里带的最后活动时刻（works.list 投影字段） */
 function workActivityAtOf(work: Chat): number | undefined {
     const at = (work as unknown as Record<string, unknown>)['lastActivityAt'];
     return typeof at === 'number' ? at : undefined;
@@ -208,10 +208,10 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         }
     };
 
-    const acceptWork = (key: string, workId: string): Promise<void> => act(key, () => diy.tasks.accept(workId));
+    const acceptWork = (key: string, workId: string): Promise<void> => act(key, () => diy.works.accept(workId));
 
     const rejectWork = (key: string, workId: string, reason?: string): Promise<void> =>
-        act(key, () => diy.tasks.reject(workId, reason)).then(() => {
+        act(key, () => diy.works.reject(workId, reason)).then(() => {
             setRejectKey(null);
             setRejectText('');
         });

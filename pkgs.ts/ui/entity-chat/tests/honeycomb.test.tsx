@@ -62,7 +62,7 @@ function ctxOf(): NavContext {
         address: {} as never,
         host: {
             onCreateProject: () => undefined,
-            onCreateTask: () => undefined,
+            onCreateWork: () => undefined,
             onRequestDelete: () => undefined,
             onExpandSidebar: () => undefined,
         },

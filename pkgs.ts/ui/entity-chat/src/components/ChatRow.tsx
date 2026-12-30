@@ -80,9 +80,9 @@ export interface ChatRowProps {
     compact: boolean;
     /** 项目行：任务列表是否收起（只有项目有）；收起时行尾显示未关闭任务数 */
     collapsed?: boolean;
-    openTaskCount?: number;
+    openWorkCount?: number;
     onToggleCollapse?: () => void;
-    onCreateTask?: () => void;
+    onCreateWork?: () => void;
     onRequestDelete: (chat: Chat) => void;
     /**
      * 行上附带的一小段归属文字（现在只有「置顶」区传项目名）。
@@ -111,9 +111,9 @@ export function ChatRowView({
     chat,
     compact,
     collapsed = false,
-    openTaskCount,
+    openWorkCount,
     onToggleCollapse,
-    onCreateTask,
+    onCreateWork,
     onRequestDelete,
     tag,
     trailing,
@@ -150,7 +150,7 @@ export function ChatRowView({
     // **聚合子任务**的运行态（子行自己会亮，同一个状态在树上出现两次，还被读成“项目在跑”）；
     // 这里只看这个项目房间自己的状态。
     const isProject = chat.type === 'project';
-    const isTask = chat.type === 'task';
+    const isWork = chat.type === 'task';
     const running = useRunningOf(chat.id) > 0;
     /**
      * 排队中的投递（含重启后的待续跑）。与 `running` 同一个口径：项目房间自己的投递也算。
@@ -169,17 +169,17 @@ export function ChatRowView({
     /**
      * 任务当前是 open（行尾显「关闭」还是「打开」—— 状态只有这一个判据）。
      *
-     * 判据从 `!isProject` 收到 `isTask`：open / closed 是**任务**的两态，项目和
+     * 判据从 `!isProject` 收到 `isWork`：open / closed 是**任务**的两态，项目和
      * 工作流 chat 都没有这件事（`model.ts::isClosed` 早就是这个口径）—— 以前给工作流行
      * 画了「关闭」按钮，点了会把 `data.status` 写成 closed，而它根本不是任务状态。
      */
-    const openTask = isTask && taskStatusOf(chat) === 'open';
+    const openWork = isWork && taskStatusOf(chat) === 'open';
     /** 批 11 / u43：置顶只对房（dir bot 房 = 项目行）生效 —— Work 的 pin 语义退场 */
     const pinned = isProject && isPinned(chat);
     /** 任务编号（非 task / 没编号 = undefined）。提出来是为了 narrow 后直接用 */
     const number = taskNumberOf(chat);
     // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装。
-    // 批 11 / u43：task 行 = Work → /work/<taskId>（Work 页）；项目行 = /project/...
+    // 批 11 / u43：task 行 = Work → /work/<workId>（Work 页）；项目行 = /project/...
     const href = formatAddress(entityAddressOf(chat));
 
     // 收起态（rail 56px）：**只留一个图标**。形状 = 容器种类（任务 open/closed，项目 =
@@ -330,12 +330,12 @@ export function ChatRowView({
                 </span>
             )}
 
-            {isProject && collapsed && (openTaskCount ?? 0) > 0 && (
+            {isProject && collapsed && (openWorkCount ?? 0) > 0 && (
                 <span
-                    title={`${openTaskCount} 个未关闭任务`}
+                    title={`${openWorkCount} 个未关闭任务`}
                     className="shrink-0 rounded-full border px-1.5 text-xs tabular-nums text-muted-foreground"
                 >
-                    {openTaskCount}
+                    {openWorkCount}
                 </span>
             )}
 
@@ -379,13 +379,13 @@ export function ChatRowView({
                 重启后 `listChats` 会把它重新读成一个条目）。 */}
             {
                 <div className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0 rounded-r-lg bg-gradient-to-l from-background via-background pl-4 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
-                    {isProject && onCreateTask !== undefined && (
+                    {isProject && onCreateWork !== undefined && (
                         <Button
                             variant="ghost"
                             size="icon-2xs"
                             onClick={(event) => {
                                 event.stopPropagation();
-                                onCreateTask();
+                                onCreateWork();
                             }}
                             title={`在「${chatTitle(chat)}」下新建任务`}
                             aria-label={`在「${chatTitle(chat)}」下新建任务`}
@@ -414,19 +414,19 @@ export function ChatRowView({
                     )}
 
                     {/* open / close 是基本状态（2026-12-26）：子任务也照给（pin 仍随父，不上这个入口） */}
-                    {isTask && (
+                    {isWork && (
                         <Button
                             variant="ghost"
                             size="icon-2xs"
                             onClick={(event) => {
                                 event.stopPropagation();
-                                void actions.setChatStatus(chat.id, openTask ? 'closed' : 'open');
+                                void actions.setChatStatus(chat.id, openWork ? 'closed' : 'open');
                             }}
-                            title={openTask ? '关闭这个任务（收进历史，不再挂在项目树下）' : '重新打开这个任务'}
-                            aria-label={openTask ? '关闭任务' : '打开任务'}
+                            title={openWork ? '关闭这个任务（收进历史，不再挂在项目树下）' : '重新打开这个任务'}
+                            aria-label={openWork ? '关闭任务' : '打开任务'}
                             className="hidden shrink-0 text-muted-foreground group-hover:inline-flex focus-visible:inline-flex"
                         >
-                            {openTask ? <CheckCircle2 className="size-3.5" /> : <RotateCcw className="size-3.5" />}
+                            {openWork ? <CheckCircle2 className="size-3.5" /> : <RotateCcw className="size-3.5" />}
                         </Button>
                     )}
 

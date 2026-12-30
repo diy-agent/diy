@@ -39,7 +39,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
  * `columns` 是「指标名」；`sql` 返回的行数要与它一致（group by 那类自己拼）。
  */
 export const QUERIES = {
-    tasks: { label: '任务', sql: 'select count(*) as n from work_tasks', unit: '个任务' },
+    tasks: { label: '任务', sql: 'select count(*) as n from work_works', unit: '个任务' },
     projects: { label: '项目', sql: 'select count(*) as n from work_projects', unit: '个项目' },
     'entities-by-type': {
         label: '实体（按类型）',
@@ -136,6 +136,7 @@ function prettyPath(path) {
  * 116 上生产后这次回退自然用不到（新名字直接查通）。
  */
 const LEGACY_TABLE_NAMES = [
+    ['work_works', 'work_tasks'],
     ['work_tasks', 'tasks'],
     ['work_projects', 'projects'],
     ['work_items', 'task_units'],

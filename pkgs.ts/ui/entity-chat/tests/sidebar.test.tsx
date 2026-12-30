@@ -6,8 +6,8 @@
 //   2. 底部设置入口是可选的（宿主自己已有入口时不传，如工作台的标题栏）。
 //
 // 批 11 / u43（task bot 收敛）：任务（Work）不再住在 `chat.list` 里 —— 房间（项目 dir bot 房、
-// 未归属容器）来自 `chat.list`，Work 行来自 `tasks.list`（store 的 `works`）。地址也跟着换：
-// 项目 → `/project/<名>`，Work → `/work/<taskId>`（旧 `/chat/task/<id>` 归一重定向）。
+// 未归属容器）来自 `chat.list`，Work 行来自 `works.list`（store 的 `works`）。地址也跟着换：
+// 项目 → `/project/<名>`，Work → `/work/<workId>`（旧 `/chat/task/<id>` 归一重定向）。
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -74,7 +74,7 @@ const HOST = {
 	open: true,
 	onToggle: () => undefined,
 	onCreateProject: () => undefined,
-	onCreateTask: () => undefined,
+	onCreateWork: () => undefined,
 	onRequestDelete: () => undefined,
 	onOpenSettings: () => undefined,
 };
@@ -104,7 +104,7 @@ function clientOf(input: { rooms?: Chat[]; taskRows?: Chat[] } = {}): never {
 	const taskRows = input.taskRows ?? works;
 	return {
 		chat: { list: async () => rooms, bots: async () => [] },
-		tasks: { list: async () => ({ tasks: taskRows }) },
+		works: { list: async () => ({ works: taskRows }) },
 		// 模型目录回包里的 `configured` / `snapshotMissing` 是真状态字段（横幅据此画），不是兼容字段
 		models: {
 			list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
@@ -278,7 +278,7 @@ describe('侧栏按注册表渲染', () => {
 
 	it('导航项是真链接（可以直接复制 / 中键新窗口）', () => {
 		const html = render();
-		// 项目行 = dir bot 房 → /project/<名>；Work 行 → /work/<taskId>（批 11 / u43）
+		// 项目行 = dir bot 房 → /project/<名>；Work 行 → /work/<workId>（批 11 / u43）
 		expect(html).toContain('href="/project/diy"');
 		expect(html).toContain('href="/work/task/t-open"');
 	});

@@ -25,7 +25,7 @@ export {
     type DelegationReviewState,
     type DelegationLeaseStatus,
     type Store,
-    type TaskInput,
+    type WorkInput,
     WORKITEM_STATUSES,
     type WorkItemRecord,
     type WorkItemStatus,

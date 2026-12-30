@@ -10,7 +10,7 @@ import { refLinkOf } from '@diy-agent/protocol';
 import { globalsTargetOf, parseChatRefs, type RefTargets } from '../server/app';
 
 const TARGETS: RefTargets = {
-    tasks: [{ id: 'task:t-001', number: 1, title: '任务树与多会话', status: 'open' }],
+    works: [{ id: 'task:t-001', number: 1, title: '任务树与多会话', status: 'open' }],
     projects: [{ id: 'proj:diy', name: 'diy' }],
     globals: [{ id: 'global:1', name: '助手' }],
     workItems: [{ id: 'u-1', number: 3, workitem: '统一引用', status: 'open' }],

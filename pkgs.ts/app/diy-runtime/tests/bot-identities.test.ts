@@ -52,7 +52,7 @@ describe('房间身份表', () => {
                 { id: 'bot-w2', domainType: 'worker', domainId: 'session-w2' },
             ],
             listWorkerLeases: () => [{ workerBotId: 'bot-w', workId: 'work-1' }],
-            listTasks: () => [{ id: 'work-1', number: 247 }],
+            listWorks: () => [{ id: 'work-1', number: 247 }],
         })).filter((item) => item.id.startsWith('bot-w'));
         expect(bots.find((item) => item.id === 'bot-w')?.name).toBe('#247');
         expect(bots.find((item) => item.id === 'bot-w2')?.name).toBe('worker');

@@ -223,8 +223,8 @@ export function DiyChatView({
         [chatId, botMentionCandidates],
     );
     /** 任务 chip 点击 / 悬停卡片里的「打开任务」：跳去那个任务的页 */
-    const openTask = React.useCallback((taskId: string) => {
-        actions.select(taskId);
+    const openWork = React.useCallback((workId: string) => {
+        actions.select(workId);
     }, []);
     /**
      * 输入框里任何引用 chip 的导航（u99）：任务/项目/全局打开对应页面；
@@ -326,7 +326,7 @@ export function DiyChatView({
         skills,
         mentionCandidates,
         refCandidates,
-        openTask,
+        openWork,
         navigateMention,
         // u100：输入框 skill chip 悬停卡片（与消息历史同一个 SkillCard）
         renderSkillCard: (name) => <ComposerSkillCard name={name} />,

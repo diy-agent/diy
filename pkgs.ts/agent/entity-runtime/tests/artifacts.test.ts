@@ -12,8 +12,8 @@ import { ARTIFACT_KINDS, artifactLabel, detectArtifacts } from '@diy-agent/work'
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { workArtifactTool } from '../../work-tools/src/index';
 
-/** 建任务的最小输入（字段与 store.saveTask 的 TaskInput 一致） */
-function task(id: string) {
+/** 建任务的最小输入（字段与 store.saveWork 的 WorkInput 一致） */
+function work(id: string) {
     return {
         id,
         title: id,
@@ -26,9 +26,9 @@ function task(id: string) {
 }
 
 /** 建/改一条 workitem（`saveWorkItem` 是 upsert） */
-function workitem(taskId: string, id: string, parent: string | null, status: 'open' | 'closed' = 'open') {
+function workitem(workId: string, id: string, parent: string | null, status: 'open' | 'closed' = 'open') {
     // allowNewId：测试要固定 id（真实写入由 workitem_upsert 走 counters 分配）
-    return { taskId, id, workitem: id, status, allowNewId: true };
+    return { workId, id, workitem: id, status, allowNewId: true };
 }
 
 describe('detectArtifacts', () => {
@@ -73,7 +73,7 @@ describe('artifactLabel', () => {
 describe('落库 + 归属', () => {
     it('落消息时自动认产物，按**任务级**记（单条焦点退役后不再猜归属）', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(task('task-a'));
+        store.saveWork(work('task-a'));
         store.saveWorkItem(workitem('task-a', 'goal-1', null));
         store.saveWorkItem(workitem('task-a', 'need-1', 'goal-1'));
 
@@ -101,7 +101,7 @@ describe('落库 + 归属', () => {
         // 2026-11-30 起 >120 字的工具结果直接外置，条目里没有 result ——
         // 不拿 preview 兑底的话，`lab` 打印的地址就再也不会被认成产物。
         const store = openTestStore(':memory:');
-        store.saveTask(task('task-out'));
+        store.saveWork(work('task-out'));
         store.appendItem('task-out', {
             id: 'u-tool',
             seq: 0,
@@ -131,7 +131,7 @@ describe('落库 + 归属', () => {
 
     it('没有当前批 / 焦点时也照记 —— 归到任务级（不再假装知道它属于哪条WorkItem）', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(task('task-b'));
+        store.saveWork(work('task-b'));
         store.appendItem('task-b', {
             id: 'u-2',
             seq: 0,
@@ -153,7 +153,7 @@ describe('落库 + 归属', () => {
 
     it('同一地址再来一次不新增行，归属也不被后来的空归属覆盖', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(task('task-c'));
+        store.saveWork(work('task-c'));
         const item = (id: string, at: number) =>
             ({
                 id,
@@ -176,7 +176,7 @@ describe('落库 + 归属', () => {
         // 2026-11-29 用户报：每个 goal 的详情里都有一样的产物 —— 因为按WorkItem查时把
         // 房间级（workitem_id = ''）的那些也带上了。共用 ≠ 复制。
         const store = openTestStore(':memory:');
-        store.saveTask(task('task-d'));
+        store.saveWork(work('task-d'));
         store.saveWorkItem(workitem('task-d', 'goal-1', null));
         const push = (id: string, text: string, at: number): void =>
             void store.appendItem('task-d', {
@@ -206,7 +206,7 @@ describe('落库 + 归属', () => {
 describe('显式维护（artifact 工具的三个动作）', () => {
     const setup = () => {
         const store = openTestStore(':memory:');
-        store.saveTask(task('task-e'));
+        store.saveWork(work('task-e'));
         store.saveWorkItem(workitem('task-e', 'goal-1', null));
         return store;
     };
@@ -264,7 +264,7 @@ describe('显式维护（artifact 工具的三个动作）', () => {
 describe('work_artifact（工作产物：模型的那条出口）', () => {
     const setup = () => {
         const store = openTestStore(':memory:');
-        store.saveTask(task('task-f'));
+        store.saveWork(work('task-f'));
         const tool = workArtifactTool(
             {
                 store,
@@ -312,7 +312,7 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
 
     it('title / 归属标题：写进去能读出来，读时 join 出WorkItem标题与状态', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(task('task-g'));
+        store.saveWork(work('task-g'));
         store.saveWorkItem(workitem('task-g', 'goal-1', null));
         store.saveWorkItem(workitem('task-g', 'need-1', 'goal-1'));
 
@@ -331,7 +331,7 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
 
     it('update 只改 title 时不动地址与归属', async () => {
         const store = openTestStore(':memory:');
-        store.saveTask(task('task-h'));
+        store.saveWork(work('task-h'));
         store.attachArtifact('task-h', { url: 'http://127.0.0.1:7000/', workItemId: '', label: 'lab' });
         store.updateArtifact('task-h', { url: 'http://127.0.0.1:7000/', title: '这个 lab 是四状态 demo' });
         const [row] = store.listArtifacts('task-h');

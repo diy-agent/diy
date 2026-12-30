@@ -247,16 +247,16 @@ export function MentionMenu({
                 //   · workitem / batch：`#W5` / `#B31`（面包屑）淡色 + 标题普通色；
                 //   · project / global / bot：本就是 名（淡色）+ 描述（普通色）。
                 const label = mentionLabelOf(candidate);
-                const taskPrefix =
+                const workPrefix =
                     candidate.number === undefined ? `@${candidate.name}` : `@${candidate.number}`;
-                const taskTitle = candidate.title ?? '';
-                const taskDesc =
+                const workTitle = candidate.title ?? '';
+                const workDesc =
                     candidate.parent !== undefined && candidate.parent !== ''
-                        ? taskTitle === ''
+                        ? workTitle === ''
                             ? candidate.parent
-                            : `${candidate.parent} - ${taskTitle}`
-                        : taskTitle;
-                const showTitle = candidate.kind === 'task' ? taskDesc !== '' : true;
+                            : `${candidate.parent} - ${workTitle}`
+                        : workTitle;
+                const showTitle = candidate.kind === 'task' ? workDesc !== '' : true;
                 return (
                 <li key={candidate.id}>
                     <button
@@ -276,11 +276,11 @@ export function MentionMenu({
                         {candidate.kind === 'task' || candidate.kind === 'workitem' ? (
                             <>
                                 <span className="shrink-0 font-mono text-muted-foreground">
-                                    {candidate.kind === 'task' ? taskPrefix : label}
+                                    {candidate.kind === 'task' ? workPrefix : label}
                                 </span>
                                 {showTitle && (
                                     <span className="min-w-0 truncate">
-                                        {candidate.kind === 'task' ? taskDesc : (candidate.title ?? '')}
+                                        {candidate.kind === 'task' ? workDesc : (candidate.title ?? '')}
                                     </span>
                                 )}
                                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
@@ -371,13 +371,13 @@ export interface ChatViewComposerProps {
     /** 输入草稿变化时上报当前 @ 了谁（宿主接线到 diy composerMentions） */
     reportMentions?: (text: string) => void;
     /**
-     * 任务提及 chip 的导航动作（`taskId` = 任务 chat id）—— 偏移：host 用 store 导航。
+     * 任务提及 chip 的导航动作（`workId` = 任务 chat id）—— 偏移：host 用 store 导航。
      * 不传 = chip 不可点（共享演示面没有任务域）。
      */
-    openTask?: (taskId: string) => void;
+    openWork?: (workId: string) => void;
     /**
      * 点击输入框里任意引用 chip 的导航：任务/项目/全局打开对应页面，WorkItem/批次定位账本条目。
-     * 不传就退回只看 task/project 的 openTask。
+     * 不传就退回只看 task/project 的 openWork。
      */
     navigateMention?: (candidate: MentionCandidate) => void;
     /**
@@ -406,7 +406,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         send: sendMessage,
         cancel,
         reportMentions,
-        openTask,
+        openWork,
         navigateMention,
         renderSkillCard,
     } = props;
@@ -634,10 +634,10 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     /**
      * 任务 chip 的悬停卡片 + 点击导航（2026-12-20 用户）。
      *
-     * chip 是 Lexical 自己 createDOM 出来的 span（带 `data-task-number`），不归 React 管；
+     * chip 是 Lexical 自己 createDOM 出来的 span（带 `data-work-number`），不归 React 管；
      * 这里在外层做事件委托：mouseover 读属性 → 查候选表 → 用 `position: fixed` 画卡片。
      */
-    const [taskHover, setTaskHover] = React.useState<{
+    const [workHover, setWorkHover] = React.useState<{
         candidate: MentionCandidate;
         left: number;
         bottom: number;
@@ -658,7 +658,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     const scheduleHide = React.useCallback(() => {
         cancelHide();
         hideTimer.current = window.setTimeout(() => {
-            setTaskHover(null);
+            setWorkHover(null);
             setSkillHover(null);
         }, 220);
     }, [cancelHide]);
@@ -708,7 +708,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         if (found === undefined) return;
         cancelHide();
         const rect = found.element.getBoundingClientRect();
-        setTaskHover({
+        setWorkHover({
             candidate: found.candidate,
             left: Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - 320)),
             bottom: window.innerHeight - rect.top + 6,
@@ -721,13 +721,13 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     const onComposerClick = (event: React.MouseEvent): void => {
         const found = taskChipAt(event.target);
         if (found === undefined) return;
-        if (navigateMention === undefined && openTask === undefined) return;
+        if (navigateMention === undefined && openWork === undefined) return;
         event.preventDefault();
         cancelHide();
-        setTaskHover(null);
+        setWorkHover(null);
         if (navigateMention !== undefined) navigateMention(found.candidate);
         else if (found.candidate.kind === 'task' || found.candidate.kind === 'project') {
-            openTask?.(found.candidate.id);
+            openWork?.(found.candidate.id);
         }
     };
 
@@ -1068,45 +1068,45 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                         {renderSkillCard(skillHover.name)}
                     </div>
                 )}
-                {taskHover !== null && (
+                {workHover !== null && (
                     <div
                         role="tooltip"
-                        data-task-hover-card
+                        data-work-hover-card
                         className="fixed z-50 w-72 rounded-md border border-border bg-popover p-3 text-xs shadow-md"
-                        style={{ left: taskHover.left, bottom: taskHover.bottom }}
+                        style={{ left: workHover.left, bottom: workHover.bottom }}
                         onMouseEnter={cancelHide}
                         onMouseLeave={scheduleHide}
                         onMouseDown={(event) => event.preventDefault()}
                     >
                         <div className="flex items-baseline gap-2">
                             <span className="shrink-0 font-mono text-muted-foreground">
-                                {mentionLabelOf(taskHover.candidate)}
+                                {mentionLabelOf(workHover.candidate)}
                             </span>
-                            {taskHover.candidate.kind !== 'task' && (
+                            {workHover.candidate.kind !== 'task' && (
                                 <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                                    {taskHover.candidate.title ?? taskHover.candidate.name}
+                                    {workHover.candidate.title ?? workHover.candidate.name}
                                 </span>
                             )}
                         </div>
                         <div className="mt-1.5 flex items-center gap-2 text-muted-foreground">
-                            <span>{hoverStatusTextOf(taskHover.candidate)}</span>
+                            <span>{hoverStatusTextOf(workHover.candidate)}</span>
                             {navigateMention !== undefined ||
-                            (openTask !== undefined &&
-                                (taskHover.candidate.kind === 'task' || taskHover.candidate.kind === 'project')) ? (
+                            (openWork !== undefined &&
+                                (workHover.candidate.kind === 'task' || workHover.candidate.kind === 'project')) ? (
                                 <Button
                                     variant="ghost"
                                     size="xs"
                                     className="ml-auto"
                                     onClick={() => {
-                                        if (navigateMention !== undefined) navigateMention(taskHover.candidate);
-                                        else openTask?.(taskHover.candidate.id);
+                                        if (navigateMention !== undefined) navigateMention(workHover.candidate);
+                                        else openWork?.(workHover.candidate.id);
                                     }}
                                 >
-                                    {taskHover.candidate.kind === 'project'
+                                    {workHover.candidate.kind === 'project'
                                         ? '打开项目'
-                                        : taskHover.candidate.kind === 'global'
+                                        : workHover.candidate.kind === 'global'
                                           ? '打开全局'
-                                          : taskHover.candidate.kind === 'workitem'
+                                          : workHover.candidate.kind === 'workitem'
                                             ? '定位WorkItem'
                                             : '打开任务'}
                                 </Button>

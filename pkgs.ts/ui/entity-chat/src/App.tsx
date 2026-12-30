@@ -132,9 +132,9 @@ export function App({
     // 传给侧栏的回调必须 stable：`Sidebar` 把它们放进 `useMemo` 的 host，再传给每一行；
     // 每次渲染新建一个函数，行上的 `React.memo` 就永远拦不住（props 比不等）。
     // useChatDialogs 返回的动作本身已经是 useCallback，直接透传即可。
-    const { openProject, openTask, requestDelete, openSettings } = dialogs;
+    const { openProject, openWork, requestDelete, openSettings } = dialogs;
     const onCreateProject = openProject;
-    const onCreateTask = openTask;
+    const onCreateWork = openWork;
     const onRequestDelete = requestDelete;
     const onOpenSettings = openSettings;
 
@@ -183,7 +183,7 @@ export function App({
                     open={sidebarOpen}
                     onToggle={toggleSidebar}
                     onCreateProject={onCreateProject}
-                    onCreateTask={onCreateTask}
+                    onCreateWork={onCreateWork}
                     onRequestDelete={onRequestDelete}
                     onOpenSettings={onOpenSettings}
                 />
