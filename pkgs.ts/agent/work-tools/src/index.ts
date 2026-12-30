@@ -19,13 +19,13 @@
 import type { ToolSet } from 'ai';
 
 import type { ArtifactKind } from '@diy-agent/work';
-import type { ArtifactHost, JournalKind, WorkItemHost, WorkerLeaseHost } from '@diy-agent/work-contracts';
+import type { ArtifactHost, JournalKind, WorkItemHost, WorkWorkerHost } from '@diy-agent/work-contracts';
 
 import { workArtifactTool, type ArtifactKindList } from './artifacts';
 import { flowTools } from './flow';
 import { journalTool, type JournalKindList } from './journal';
 import { workItemTools } from './workItems';
-import { workerLeaseTools } from './workerLeases';
+import { workerTools } from './worker';
 
 export interface WorkToolsOptions {
     /** 任务日志写入口（workId = 工具显式传的 Work id）；不传 = 没有 journal 工具 */
@@ -41,14 +41,14 @@ export interface WorkToolsOptions {
     artifacts?: ArtifactHost;
     /** 产物种类枚举（宿主注入：`@diy-agent/work` 的 `ARTIFACT_KINDS`）；传了 `artifacts` 必须一并传 */
     artifactKinds?: ArtifactKindList;
-    /** worker 租约宿主（批 11 / u42）；不传 = 没有 `worker_lease_*` 工具 */
-    workerLeases?: WorkerLeaseHost;
+    /** 执行者（worker）宿主（Work #281）；不传 = 没有 `work_worker_*` 工具 */
+    workers?: WorkWorkerHost;
 }
 
 /**
  * 装配域工具：与 `@diy-agent/chat-tools` 的 `buildChatTools` 拼在同一个 ToolSet 里。
  *
- * 返回值只含域工具（journal / workitem_* / flow_move / work_artifact / worker_lease_*），通用工具不在这里。
+ * 返回值只含域工具（journal / workitem_* / flow_move / work_artifact / work_worker_*），通用工具不在这里。
  */
 export function buildWorkTools(options: WorkToolsOptions): ToolSet {
     const extra: ToolSet = {};
@@ -71,8 +71,8 @@ export function buildWorkTools(options: WorkToolsOptions): ToolSet {
         }
         extra['work_artifact'] = workArtifactTool(options.artifacts, options.artifactKinds);
     }
-    if (options.workerLeases !== undefined) {
-        Object.assign(extra, workerLeaseTools(options.workerLeases));
+    if (options.workers !== undefined) {
+        Object.assign(extra, workerTools(options.workers));
     }
     return extra;
 }
@@ -80,6 +80,6 @@ export function buildWorkTools(options: WorkToolsOptions): ToolSet {
 export { journalTool, type JournalKindList } from './journal';
 export { workItemTools, ACCOUNT_FLOW } from './workItems';
 export { flowTools } from './flow';
-export { workerLeaseTools } from './workerLeases';
+export { workerTools } from './worker';
 export { ARTIFACT_TOOL_HINT, workArtifactTool, type ArtifactHost, type ArtifactKindList } from './artifacts';
 export type { ArtifactKind };

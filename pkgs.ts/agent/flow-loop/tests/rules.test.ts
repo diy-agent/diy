@@ -16,7 +16,7 @@ import {
     workCloseBlockers,
     type FlowLoopWorkSnapshot,
 } from '../src/rules';
-import { context, delegation, readySnapshot, req, STALE, workSnapshot } from './fixtures';
+import { context, worker, readySnapshot, req, STALE, workSnapshot } from './fixtures';
 
 const NOW = 10_000_000;
 
@@ -119,7 +119,7 @@ describe('flow-loop rules（Work 级）', () => {
         const child = evaluateWork({
             snapshot: staleOpen({
                 activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
-                delegations: [delegation()],
+                worker: worker(),
             }),
             context: context(),
             now: NOW,
@@ -130,7 +130,7 @@ describe('flow-loop rules（Work 级）', () => {
         const failed = evaluateWork({
             snapshot: staleOpen({
                 activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
-                delegations: [delegation({ leaseStatus: 'revoked', reviewState: 'not_requested' })],
+                worker: worker({ workerStatus: 'revoked', reviewState: 'not_requested' }),
             }),
             context: context(),
             now: NOW,
@@ -142,7 +142,7 @@ describe('flow-loop rules（Work 级）', () => {
         const deadPending = evaluateWork({
             snapshot: staleOpen({
                 activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
-                delegations: [delegation({ leaseStatus: 'expired', reviewState: 'pending' })],
+                worker: worker({ workerStatus: 'expired', reviewState: 'pending' }),
             }),
             context: context(),
             now: NOW,
@@ -224,27 +224,27 @@ describe('flow-loop rules（Work 级）', () => {
                 view: flowView(context().catalog, 'dev', 'dev'),
             }).join('|'),
         ).toContain('flow 还没走完');
-        // 有在办委派（租约 active）→ 拦（不管评审态）
+        // 有在办执行者（worker active）→ 拦（不管评审态）
         expect(
             workCloseBlockers({
-                snapshot: readySnapshot({ workItems: [req('u1', 'closed')], delegations: [delegation()] }),
+                snapshot: readySnapshot({ workItems: [req('u1', 'closed')], worker: worker() }),
                 view: flowView(context().catalog, 'dev', null),
             }).join('|'),
-        ).toContain('在办委派');
+        ).toContain('在办执行者');
         expect(
             workCloseBlockers({
                 snapshot: readySnapshot({
                     workItems: [req('u1', 'closed')],
-                    delegations: [delegation({ leaseStatus: 'active', reviewState: 'pending' })],
+                    worker: worker({ workerStatus: 'active', reviewState: 'pending' }),
                 }),
                 view: flowView(context().catalog, 'dev', null),
             }).join('|'),
-        ).toContain('在办委派');
-        // 评审 pending 但租约已终态（expired / released / revoked）不算在办 → 不挡 work-complete
-        for (const leaseStatus of ['expired', 'released', 'revoked'] as const) {
+        ).toContain('在办执行者');
+        // 评审 pending 但执行者已终态（expired / released / revoked）不算在办 → 不挡 work-complete
+        for (const workerStatus of ['expired', 'released', 'revoked'] as const) {
             const deadPending = readySnapshot({
                 workItems: [req('u1', 'closed')],
-                delegations: [delegation({ leaseStatus, reviewState: 'pending' })],
+                worker: worker({ workerStatus, reviewState: 'pending' }),
             });
             const view = flowView(context().catalog, 'dev', null);
             expect(workCloseBlockers({ snapshot: deadPending, view })).toEqual([]);

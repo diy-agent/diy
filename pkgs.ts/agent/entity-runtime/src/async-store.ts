@@ -196,8 +196,8 @@ function createWorkerTransport(file: string, options: OpenAsyncStoreOptions): Wo
                 if (message.t === 'initError') return settle(decodeError(message.error));
                 if (message.t === 'event') {
                     if (message.event === 'ledger') options.onLedgerChange?.(message.workId);
-                    else if (message.event === 'lease') options.onLeaseChange?.(message.workId);
-                    else if (message.event === 'lease-warn') options.onLeaseWarn?.(message.message, message.meta);
+                    else if (message.event === 'worker') options.onWorkerChange?.(message.workId);
+                    else if (message.event === 'worker-warn') options.onWorkerWarn?.(message.message, message.meta);
                     return;
                 }
                 if (message.t === 'result' || message.t === 'error') {

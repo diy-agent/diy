@@ -11,7 +11,7 @@ import {
     type FlowLoopWorkSnapshot,
     type FlowLoopTrigger,
 } from '../src/index';
-import { context, delegation, readySnapshot, workSnapshot } from './fixtures';
+import { context, worker, readySnapshot, workSnapshot } from './fixtures';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -148,10 +148,10 @@ describe('flow-loop supervisor：只读模式 + 通知去重', () => {
     });
 
     it('长期停滞：同 fingerprint 跨多次扫描、跨很久都只通知一次；blockedBy 变了才重发', async () => {
-        const stalledSnapshot = (delegations: FlowLoopWorkSnapshot['delegations'] = []): FlowLoopWorkSnapshot =>
+        const stalledSnapshot = (snapWorker: FlowLoopWorkSnapshot['worker'] = null): FlowLoopWorkSnapshot =>
             workSnapshot({
                 activity: { lastItemAt: t0 - 10_000, lastLedgerAt: t0 - 10_000 },
-                delegations,
+                worker: snapWorker,
             });
         const h = makeHarness({ snapshots: new Map([['task:t-001', stalledSnapshot()]]) });
         let clock = t0;
@@ -181,7 +181,7 @@ describe('flow-loop supervisor：只读模式 + 通知去重', () => {
 
         // blockedBy 变了（无进展 → 等子任务）→ 指纹变 → 通知一次，之后又不重发
         clock += 10 * 60 * 1000;
-        h.snapshots.set('task:t-001', stalledSnapshot([delegation()]));
+        h.snapshots.set('task:t-001', stalledSnapshot(worker()));
         const changed = await supervisor.scan();
         expect(changed.notified.map((item) => item.kind)).toContain('stalled');
         expect(h.texts).toHaveLength(sent + 1);
@@ -388,9 +388,9 @@ describe('flow-loop supervisor：自动挡归档 Work（close）', () => {
         ...over,
     });
 
-    it('在办委派：租约 active 仍挡 close；pending 但租约已终态（死 pending）不挡 close', async () => {
+    it('在办执行者：worker active 仍挡 close；pending 但执行者已终态（死 pending）不挡 close', async () => {
         // 死 pending（expired + reviewState=pending）不挡归档
-        const deadPending = { ...closedReady(), delegations: [delegation({ leaseStatus: 'expired', reviewState: 'pending' })] };
+        const deadPending = { ...closedReady(), worker: worker({ workerStatus: 'expired', reviewState: 'pending' }) };
         const hDead = makeHarness({ snapshots: new Map([['task:t-001', deadPending]]), settings: autoSettings() });
         const deadSupervisor = createFlowLoopSupervisor({
             reader: hDead.reader,
@@ -404,7 +404,7 @@ describe('flow-loop supervisor：自动挡归档 Work（close）', () => {
         expect(hDead.closeCalls).toHaveLength(1);
 
         // active 租约仍挡（不管评审态）
-        const activeDeleg = { ...closedReady(), delegations: [delegation({ leaseStatus: 'active', reviewState: 'pending' })] };
+        const activeDeleg = { ...closedReady(), worker: worker({ workerStatus: 'active', reviewState: 'pending' }) };
         const hActive = makeHarness({ snapshots: new Map([['task:t-001', activeDeleg]]), settings: autoSettings() });
         const activeSupervisor = createFlowLoopSupervisor({
             reader: hActive.reader,
@@ -546,7 +546,7 @@ describe('flow-loop supervisor：触发 / 端口事件', () => {
                     'task:t-001',
                     workSnapshot({
                         activity: { lastItemAt: t0 - 10_000, lastLedgerAt: t0 - 10_000 },
-                        delegations: [delegation()],
+                        worker: worker(),
                     }),
                 ],
             ]),

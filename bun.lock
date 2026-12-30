@@ -77,7 +77,6 @@
         "@diy-agent/compaction": "0.1.4-dev",
         "@diy-agent/context": "0.2.0-dev",
         "@diy-agent/cost-monitor": "*",
-        "@diy-agent/delegation": "*",
         "@diy-agent/diy-cli": "*",
         "@diy-agent/diy-maintenance": "*",
         "@diy-agent/diy-observability": "*",
@@ -320,17 +319,6 @@
       "devDependencies": {
         "oxfmt": "^0.57.0",
         "oxlint": "^1.72.0",
-        "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
-      },
-    },
-    "pkgs.ts/agent/delegation": {
-      "name": "@diy-agent/delegation",
-      "version": "0.2.0",
-      "dependencies": {
-        "@diy-agent/subagent-contracts": "*",
-      },
-      "devDependencies": {
         "typescript": "^7.0.2",
         "vitest": "^4.1.10",
       },
@@ -1160,8 +1148,6 @@
     "@diy-agent/context": ["@diy-agent/context@workspace:pkgs.ts/agent/context"],
 
     "@diy-agent/cost-monitor": ["@diy-agent/cost-monitor@workspace:pkgs.ts/ui/cost-monitor"],
-
-    "@diy-agent/delegation": ["@diy-agent/delegation@workspace:pkgs.ts/agent/delegation"],
 
     "@diy-agent/dev-paths": ["@diy-agent/dev-paths@workspace:pkgs.ts/core/dev-paths"],
 

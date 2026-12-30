@@ -1,4 +1,4 @@
-// worker-lease-renewer.ts —— worker 租约的宿主自动续租（#259 u1 / u2）。
+// worker-renewer.ts —— Work 执行者（worker）的宿主自动续期（心跳）（#259 u1 / u2）。
 //
 // 为什么要有（2026-12-29 用户拍板「全做」）：租约 TTL 10 分钟；单次 LLM 请求 / 一条 bash
 // （全量测试 / build / 读库）常超过 10 分钟，期间模型根本调不了 worker_lease_heartbeat。
@@ -8,20 +8,20 @@
 //   · 只要 worker 会话还在跑（turn.start / 每次 step / 工具调用 / chat 等事件），宿主替它续租；
 //     事件驱动（节流）+ 在跑时每 60s 兜底定时。
 //   · 进程活着且在干活，租约就一定 active；过期只表示宿主真不在了。
-//   · 心跳不广播 lease.changed（别刷 UI），fencing token 不变。
-//   · 失联（expired）但未被接管 / 未被回收的租约可续回 active（store.heartbeat 的口径）。
+//   · 心跳不广播 worker.changed（别刷 UI），fencing token 不变。
+//   · 失联（expired）但未被接管 / 未被回收的执行者可由 heartbeat 续回 active（worker.ts 的口径）。
 
-export interface WorkerLeaseRenewerLease {
-    id: string;
+export interface WorkerRenewerWorker {
+    workId: string;
     fencingToken: number;
     status: string;
 }
 
-export interface WorkerLeaseRenewerDeps {
+export interface WorkerRenewerDeps {
     /** worker 的 Session（chat id，1:1 该租约） */
     sessionId: string;
-    leaseOfSession: (sessionId: string) => WorkerLeaseRenewerLease | undefined | Promise<WorkerLeaseRenewerLease | undefined>;
-    heartbeat: (input: { leaseId: string; token: number }) => unknown | Promise<unknown>;
+    workerOfSession: (sessionId: string) => WorkerRenewerWorker | undefined | Promise<WorkerRenewerWorker | undefined>;
+    heartbeat: (input: { workId: string; token: number }) => unknown | Promise<unknown>;
     now?: () => number;
     /** 事件驱动续租的最小间隔（同一窗口里多次事件只续一次；缺省 30s） */
     eventIntervalMs?: number;
@@ -29,7 +29,7 @@ export interface WorkerLeaseRenewerDeps {
     runningIntervalMs?: number;
 }
 
-export interface WorkerLeaseRenewer {
+export interface WorkerRenewer {
     /** 会话有事件（turn.start / step / 工具 / chat 等）：节流后触发一次续租 */
     noteActivity: () => void;
     /** 会话开始跑一轮：开兜底定时 */
@@ -42,26 +42,26 @@ export interface WorkerLeaseRenewer {
     dispose: () => void;
 }
 
-export const WORKER_LEASE_EVENT_RENEW_INTERVAL_MS = 30_000;
-export const WORKER_LEASE_RUNNING_RENEW_INTERVAL_MS = 60_000;
+export const WORKER_EVENT_RENEW_INTERVAL_MS = 30_000;
+export const WORKER_RUNNING_RENEW_INTERVAL_MS = 60_000;
 
 /** 这些错误说明这张租约已经不能续了（被回收 / 被接管 / 已释放 / 已被取代）—— 停掉定时，别再刷写 */
 function isTerminalRenewError(error: unknown): boolean {
     const cause = (error as { cause?: { code?: unknown } } | null | undefined)?.cause;
     const code = typeof cause?.code === 'string' ? cause.code : '';
     return (
-        code === 'worker-lease/revoked' ||
-        code === 'worker-lease/not-active' ||
-        code === 'worker-lease/taken-over' ||
-        code === 'worker-lease/token-mismatch' ||
-        code === 'worker-lease/not-found'
+        code === 'worker/revoked' ||
+        code === 'worker/not-active' ||
+        code === 'worker/token-mismatch' ||
+        code === 'worker/no-active' ||
+        code === 'worker/work-not-found'
     );
 }
 
-export function createWorkerLeaseRenewer(deps: WorkerLeaseRenewerDeps): WorkerLeaseRenewer {
+export function createWorkerRenewer(deps: WorkerRenewerDeps): WorkerRenewer {
     const now = deps.now ?? (() => Date.now());
-    const eventIntervalMs = deps.eventIntervalMs ?? WORKER_LEASE_EVENT_RENEW_INTERVAL_MS;
-    const runningIntervalMs = deps.runningIntervalMs ?? WORKER_LEASE_RUNNING_RENEW_INTERVAL_MS;
+    const eventIntervalMs = deps.eventIntervalMs ?? WORKER_EVENT_RENEW_INTERVAL_MS;
+    const runningIntervalMs = deps.runningIntervalMs ?? WORKER_RUNNING_RENEW_INTERVAL_MS;
 
     let lastAttemptAt = 0;
     let inflight: Promise<void> | undefined;
@@ -85,13 +85,13 @@ export function createWorkerLeaseRenewer(deps: WorkerLeaseRenewerDeps): WorkerLe
         if (inflight !== undefined) return inflight;
         const run = (async () => {
             try {
-                const lease = await deps.leaseOfSession(deps.sessionId);
-                if (lease === undefined) return;
-                if (lease.status !== 'active' && lease.status !== 'expired') {
+                const worker = await deps.workerOfSession(deps.sessionId);
+                if (worker === undefined) return;
+                if (worker.status !== 'active' && worker.status !== 'expired') {
                     stopForGood();
                     return;
                 }
-                await deps.heartbeat({ leaseId: lease.id, token: lease.fencingToken });
+                await deps.heartbeat({ workId: worker.workId, token: worker.fencingToken });
             } catch (error) {
                 if (isTerminalRenewError(error)) stopForGood();
                 // 非终态错误（database is locked 等）：吞掉，下个事件 / 下个 60s 定时再试

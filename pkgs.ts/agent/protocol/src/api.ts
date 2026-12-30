@@ -132,28 +132,23 @@ export const worksApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 父任务派活（兼容薄壳；批 11 / u42 PR-B 起 = `delegation.delegate`）：
-         * 新委派走 worker 租约（建 worker bot + Session，**不建子 Work 账本 / 不建子批**）。
-         * 返回值 `work` 是 worker Session 的投影（`id` = sessionId，`type: 'worker'`），但无 task 行；
-         * 租约是 **Work 级**（u78：worker 领整个 Work）；`parentWorkItemId` 仅作委派记录（可不填）。
+         * 给 Work 派执行者（worker；Work #281：执行者并回 Work，1:1）并投首条说明叫醒它。
+         * 新派活 = assign worker（建 worker bot + Session，写进 Work 执行者列，不建子 Work 账本）。
+         * 幂等键 requestId（同 Work + 同 requestId 再派返回已存在执行者）；autoStart≠false 时把 prompt 投进 worker Session。
+         * 返回 { work: worker Session 投影（id=sessionId·type=worker）, worker, created, messageId }。
          */
         spawn: RpcSchema.unary({
             input: {
-                parentId: Id.describe('父任务 id（派活的父任务）'),
-                title: z.string().min(1).describe('子任务标题'),
-                workItems: z.array(z.string().min(1)).min(1).describe('派给子任务的交付WorkItem（每条一条）'),
+                workId: Id.describe('Work（任务）id：把执行者派到这张 Work 上'),
+                title: z.string().optional().describe('worker 首条说明标题（可省，缺省取 Work 标题）'),
+                workItems: z
+                    .array(z.string().min(1))
+                    .optional()
+                    .describe('交付 WorkItem 清单（只写进首条说明，不建子账本）'),
                 plan: z.string().optional().describe('派活约束 / 验收场景（写进首条任务说明）'),
-                requestId: z
-                    .string()
-                    .min(1)
-                    .optional()
-                    .describe('幂等派活键（批 25 / P0-2：同一父任务 + requestId 只建一个子；不给 = 不幂等）'),
-                parentWorkItemId: Id.optional().describe('仅作委派记录（u78：租约是 Work 级，不按它切；可不填）'),
-                prompt: z.string().optional().describe('给子的首条任务说明（缺省自动拼）'),
-                autoStart: z
-                    .boolean()
-                    .optional()
-                    .describe('子自动开工（缺省 false：兼容旧语义只建不叫醒；true = 投首条消息叫醒）'),
+                requestId: z.string().min(1).optional().describe('幂等派活键（同 Work + requestId 只建一个执行者；不给 = 不幂等）'),
+                prompt: z.string().optional().describe('给 worker 的首条任务说明（缺省自动拼）'),
+                autoStart: z.boolean().optional().describe('自动开工（缺省 true：投首条消息叫醒 worker）'),
             },
             output: Any,
         }),
@@ -201,6 +196,167 @@ export const worksApi = RpcSchema.group({
                 reason: z.string().optional().describe('为什么打回（可选，写进 journal）'),
                 actor: ActorParam,
             },
+            output: Any,
+        }),
+        /** 执行者（worker）—— Work 的属性（1:1）：指派 / 心跳 / 释放 / 回收 / 查 / fencing 写 */
+        worker: RpcSchema.group({
+            desc: 'Work 的执行者（1:1）：assign / heartbeat / release / revoke / list / reclaimExpired / write',
+            children: {
+                assign: RpcSchema.unary({
+                    input: {
+                        workId: Id.describe('Work id'),
+                        parentBotId: Id.optional().describe('派活者 bot id（缺省 = Work 的 owner bot）'),
+                        requestId: z.string().min(1).optional().describe('幂等键'),
+                    },
+                    output: Any,
+                }),
+                heartbeat: RpcSchema.unary({
+                    input: {
+                        workId: Id.describe('Work id'),
+                        token: z.number().int().describe('fencing token'),
+                        callerBotId: Id.optional().describe('调用者 bot id'),
+                    },
+                    output: Any,
+                }),
+                release: RpcSchema.unary({
+                    input: {
+                        workId: Id.describe('Work id'),
+                        token: z.number().int().optional().describe('fencing token'),
+                        callerBotId: Id.optional().describe('调用者 bot id'),
+                    },
+                    output: Any,
+                }),
+                revoke: RpcSchema.unary({
+                    input: {
+                        workId: Id.describe('Work id'),
+                        reason: z.string().optional().describe('回收原因'),
+                        callerBotId: Id.optional().describe('调用者 bot id'),
+                    },
+                    output: Any,
+                }),
+                list: RpcSchema.unary({
+                    input: {
+                        workId: Id.optional().describe('只看这个 Work 的执行者'),
+                        workIds: z
+                            .array(Id)
+                            .min(1)
+                            .max(500)
+                            .optional()
+                            .describe('只看这几个 Work 的执行者（批量）'),
+                        workerBotId: Id.optional(),
+                        parentBotId: Id.optional(),
+                        status: z.enum(['active', 'released', 'expired', 'revoked']).optional(),
+                        activity: z
+                            .boolean()
+                            .optional()
+                            .describe('false = 不算 activity 投影（只要执行者行）'),
+                    },
+                    output: Any,
+                }),
+                reclaimExpired: RpcSchema.unary({
+                    input: { workId: Id.optional().describe('只扫这个 Work（缺省全库）') },
+                    output: Any,
+                }),
+                write: RpcSchema.unary({
+                    input: {
+                        workId: Id.describe('Work id'),
+                        workitemId: Id.describe('WorkItem id'),
+                        workerBotId: Id.describe('worker bot id'),
+                        token: z.number().int().describe('fencing token（必须是当前执行者的 token）'),
+                        deliverable: z.string().optional().describe('交付正文（不给 = 不改）'),
+                        receipt: z.string().optional().describe('回执（做了什么 + 证据；不给 = 不改）'),
+                    },
+                    output: Any,
+                }),
+            },
+        }),
+        /** 某个 Work 的全部事件（worker 节点 / 评审回执 / 工作流阶段；按 seq 正序） */
+        events: RpcSchema.unary({
+            input: { id: Id.describe('Work id') },
+            output: Any,
+        }),
+        /** worker 回报（review-request 请审 / blocked 阻塞 / merged 合入回执；幂等 eventId） */
+        report: RpcSchema.unary({
+            input: {
+                workId: Id.describe('Work id'),
+                kind: z.enum(['review-request', 'blocked', 'merged']).describe('回执种类：请审 / 阻塞 / 合入回执'),
+                replyTo: z.string().min(1).optional().describe('回复指的是哪条事件'),
+                artifactVersion: z
+                    .number()
+                    .int()
+                    .min(1)
+                    .optional()
+                    .describe('实际复核的产物版本（merged 必带，或由 replyTo 指向授权指令继承）'),
+                eventId: z.string().min(1).optional().describe('幂等键；缺省按 (Work, 种类, attempt, replyTo, 版本) 派生'),
+                data: z.record(z.string(), z.unknown()).optional().describe('结构化附加信息（原因 / 证据等）'),
+            },
+            output: Any,
+        }),
+        /** 父复核通过（review_state → approved；不自动合入、不改 WorkItem 状态、不替人验收） */
+        reviewApprove: RpcSchema.unary({
+            input: {
+                workId: Id.describe('Work id'),
+                artifactVersion: z.number().int().min(1).optional().describe('复核的产物版本（缺省取最新请审版本）'),
+                replyTo: z.string().min(1).optional().describe('回复的请审事件 id'),
+                eventId: z.string().min(1).optional().describe('幂等键'),
+                note: z.string().optional().describe('复核备注'),
+            },
+            output: Any,
+        }),
+        /** 父打回（reason 必填）→ review_state → rejected + 给 worker 房投唤醒消息 */
+        reviewReject: RpcSchema.unary({
+            input: {
+                workId: Id.describe('Work id'),
+                reason: z.string().min(1).describe('打回原因（必填）'),
+                artifactVersion: z.number().int().min(1).optional().describe('打回的产物版本（缺省取最新请审版本）'),
+                replyTo: z.string().min(1).optional().describe('回复的请审事件 id'),
+                eventId: z.string().min(1).optional().describe('幂等键'),
+            },
+            output: Any,
+        }),
+        /** 父授权合入（同 attempt + 版本只允许一次；重复调用幂等）+ 通知 worker */
+        reviewAuthorizeMerge: RpcSchema.unary({
+            input: {
+                workId: Id.describe('Work id'),
+                artifactVersion: z.number().int().min(1).optional().describe('授权合入的产物版本（缺省取最新请审版本）'),
+                replyTo: z.string().min(1).optional().describe('回复的请审事件 id'),
+                eventId: z.string().min(1).optional().describe('幂等键'),
+                note: z.string().optional().describe('授权备注'),
+            },
+            output: Any,
+        }),
+        /** 父回收（需已有 worker 侧回执；幂等）+ 留痕（quiet 不唤醒）；review_state 无结论 → abandoned */
+        reviewReclaim: RpcSchema.unary({
+            input: {
+                workId: Id.describe('Work id'),
+                artifactVersion: z.number().int().min(1).optional().describe('回收对应的产物版本（缺省取最新）'),
+                replyTo: z.string().min(1).optional().describe('回收对应的回执事件 id'),
+                eventId: z.string().min(1).optional().describe('幂等键'),
+                note: z.string().optional().describe('回收备注'),
+            },
+            output: Any,
+        }),
+        /** 父的评审 inbox（worker 回执 + 父指令；按 seq 正序；sinceSeq 增量） */
+        reviewInbox: RpcSchema.unary({
+            input: {
+                workId: Id.describe('Work id'),
+                sinceSeq: z.number().int().min(0).optional().describe('只取 seq 大于它的回执'),
+                limit: z.number().int().min(1).max(200).optional(),
+            },
+            output: Any,
+        }),
+        /** 等新回执（长轮询；不占模型轮次） */
+        reviewWait: RpcSchema.unary({
+            input: {
+                workId: Id.describe('Work id'),
+                sinceSeq: z.number().int().min(0).optional().describe('从哪条之后开始等'),
+                timeoutMs: z.number().int().min(0).max(600_000).optional().describe('最多等多久（缺省 30s）'),
+            },
+            output: Any,
+        }),
+        /** 父的待办评审视图：Work 的评审态 + 最新回执 + nextActions + 一句话下一步 */
+        reviewPending: RpcSchema.unary({
+            input: { workId: Id.describe('Work id') },
             output: Any,
         }),
     },
@@ -737,78 +893,6 @@ export const workItemsApi = RpcSchema.group({
  * 把「谁在替谁做哪条 WorkItem」做成显式租约（worker bot + fencing token）。
  * 写 deliverable / receipt 走 `write`（带 fencing token：旧 worker 被回收 / 重派后写不进去）。
  */
-export const workerLeasesApi = RpcSchema.group({
-    desc: 'worker 租约：派活（acquire）/ 心跳 / 释放 / 回收 / 查 / fencing 写 deliverable·receipt',
-    children: {
-        acquire: RpcSchema.unary({
-            input: {
-                workId: Id.describe('Work（任务）id（u78：租约是 Work 级，worker 领整个 Work）'),
-                parentBotId: Id.optional().describe('派活者 bot id（缺省 = Work 的 owner bot）'),
-            },
-            output: Any,
-        }),
-        heartbeat: RpcSchema.unary({
-            input: {
-                leaseId: Id.describe('租约 id'),
-                token: z.number().int().describe('fencing token'),
-                callerBotId: Id.optional().describe('调用者 bot id（给了才判 worker 持有者限制）'),
-            },
-            output: Any,
-        }),
-        release: RpcSchema.unary({
-            input: {
-                leaseId: Id.describe('租约 id'),
-                token: z.number().int().optional().describe('fencing token（worker 释放时必带）'),
-                callerBotId: Id.optional().describe('调用者 bot id'),
-            },
-            output: Any,
-        }),
-        revoke: RpcSchema.unary({
-            input: {
-                leaseId: Id.describe('租约 id'),
-                reason: z.string().optional().describe('回收原因（给人看）'),
-                callerBotId: Id.optional().describe('调用者 bot id（worker 不能 revoke）'),
-            },
-            output: Any,
-        }),
-        list: RpcSchema.unary({
-            input: {
-                workId: Id.optional().describe('只看这个 Work 的租约'),
-                workIds: z
-                    .array(Id)
-                    .min(1)
-                    .max(500)
-                    .optional()
-                    .describe('只看这几个 Work 的租约（批量；蜂窝只算未归档 Work 的活动）'),
-                workerBotId: Id.optional().describe('只看这个 worker bot 的租约'),
-                parentBotId: Id.optional().describe('只看这个派活者的租约'),
-                status: z.enum(['active', 'released', 'expired', 'revoked']).optional(),
-                activity: z
-                    .boolean()
-                    .optional()
-                    .describe('false = 不算 activity 投影（只要租约行；省掉全局聚合与逐 Work 查结局）'),
-            },
-            // { leases, activity }：activity 按 Work 投影最新 worker 会话的活动（u85，键 = workId）
-            output: Any,
-        }),
-        reclaimExpired: RpcSchema.unary({
-            input: { workId: Id.optional().describe('只扫这个 Work（缺省全库）') },
-            output: Any,
-        }),
-        write: RpcSchema.unary({
-            input: {
-                workId: Id.describe('Work（任务）id'),
-                workitemId: Id.describe('WorkItem id'),
-                workerBotId: Id.describe('worker bot id'),
-                token: z.number().int().describe('fencing token（必须是当前 active 租约的 token）'),
-                deliverable: z.string().optional().describe('交付正文（不给 = 不改）'),
-                receipt: z.string().optional().describe('回执（做了什么 + 证据；不给 = 不改）'),
-            },
-            output: Any,
-        }),
-    },
-});
-
 /**
  * 启动恢复：**上次进程退出时还有活在跑的东西**，让人决定要不要接着推。
  *
@@ -1298,25 +1382,6 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'history.timeline':
         '压缩/老历史找回的第一个调用口：两档预算（tier1 房间主时间线：user 发言 + agent 结论 + notice，工具/思考折成 steps-index 带 ref，缺省 30K token；tier2 向前更早的 user 发言，缺省 10K）',
     // —— 委派（批 25 / P0-2）——
-    'delegation.delegate':
-        '父任务委派一个子（新委派 = acquire worker 租约 —— 建 worker bot + Session，不建子 Work 账本）。租约是 Work 级（worker 领整个 Work；parentWorkItemId 仅作委派记录、可不填；Lease 1:N Delegation）；幂等键 (lease_id, request_id)（同 Work 在办租约 + 同一 requestId 再派返回同一条）；autoStart≠false 时把首条说明投进 worker Session 叫醒它。返回 work 是 worker Session 投影（id=sessionId·type=worker·无 Work 行）；回执走 delegation.report（childWorkId=sessionId）；你之后看 delegation.pending / inbox 等回执',
-    'delegation.list': '查委派记录（按父 / 子任务 / 评审态筛；含 reviewState / attempt / lease 投影的 childWorkId）',
-    'delegation.inbox':
-        '父任务的回执 inbox（请审 / 阻塞 / 结算 / 合入；按 delegationId 或 sinceSeq 筛；也含父指令事件）',
-    'delegation.wait': '等父任务的 inbox 新回执（只等 inbox，不扫子账本、不占模型轮次）',
-    'delegation.events': '某条委派的全部事件（回执 + 父指令，按 seq 正序；审计 / 查指令用）',
-    'delegation.pending':
-        '父任务先看这里：每条委派 + 最新回执 + 待处理回执 + nextActions（approve/reject/authorizeMerge/reclaim）+ 一句话下一步。纯读，不改状态；不替代 list/inbox/events。注意：pending 评审只是父的待办，不挡 Work 验收（挡验收的在办委派 = 执行租约仍 active）',
-    'delegation.report':
-        '子任务主动回报（也可用 post_message 发给 parent 自动落回执）：review-request 请审（可带 artifactVersion）/ blocked 阻塞 / merged 合入回执；幂等 eventId。效果：父 inbox / pending 多一条回执并收到通知',
-    'delegation.approve':
-        '父复核通过（记一条 review-approved，review_state→approved：只记决策，不自动合入、不改父WorkItem状态、不替人验收）。效果：pending 的 nextActions 变成 authorizeMerge / reject',
-    'delegation.reject':
-        '父打回（reason 必填）：review_state→rejected + 给子房投一条唤醒消息（普通消息，子起一轮按 reason 改）。效果：pending 变「已打回，等子返工」；子重新请审后恢复动作',
-    'delegation.authorizeMerge':
-        '父授权合入（同 attempt + artifactVersion 只允许一次，重复调幂等）+ 唤醒子。效果：pending 变「已授权，等子回 merged」',
-    'delegation.reclaim':
-        '父回收委派（需已有子侧回执；幂等）：只给子房留一条 quiet 系统条目（不唤醒子）+ 委派收口（review_state 无结论→abandoned，已有 approved 等保留）。效果：pending 变「已回收」；不改父WorkItem状态',
     // —— flow-loop（批 25 / P0-3：上层监督 / 自动挡）——
     'flowLoop.status': 'flow-loop 监督器状态（最近扫描 findings / 最近自动挡动作 / 扫描计数 / 当前配置）',
     'flowLoop.settings': '读 flow-loop 配置（只读模式 / 自动挡独立开关 / 通知 / 阈值与间隔）',
@@ -1381,17 +1446,6 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'workItems.list': '任务账本树（哪些做完、哪些现在能做）',
     'workItems.boards': '一次取多个 Work 的账本（批量版 workItems.list：项目页一次列全项目的 Work）',
     // —— worker 租约（批 11 / u42）——
-    'workerLeases.acquire':
-        'owner 派活：建 worker bot（origin=worker · parent_bot_id）+ Session + Work 级租约（u78：租约 = 整个 Work，无 workitem_id）；同一 Work 只一条 active 租约；fencing token 每 Work 单调 +1',
-    'workerLeases.heartbeat':
-        '租约续期（宿主自动续租为主；worker 只能续自己的 + token 要匹配；expired 可续回 active，被回收 / 被接管拒）',
-    'workerLeases.release': '释放租约（worker 干完 / owner 代收）：active → released',
-    'workerLeases.revoke': '回收租约（owner / 人）：active → revoked；同 Work 可再 acquire（新 token）',
-    'workerLeases.list':
-        '查租约（读前先懒判过期；按 work / worker / parent / status 筛）+ activity：按 Work 投影的 worker 会话活动（running / queued / pendingAsks / unread / broken）',
-    'workerLeases.reclaimExpired': '显式跑一遍过期懒判（active 且 expires_at < now → expired + 清 assignee）',
-    'workerLeases.write':
-        'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前 active 租约，否则拒）',
     'workItems.get': '一条WorkItem的全貌：本身 + 步骤 + 挂在上面的决策与日志',
     'workItems.text': '这个 Work 在 vars.works 的条目纯文本（YAML；与上下文注入同一份）',
     'workItems.storage': '库里那几行原样（work_items / work_works），给人核对存储用',
@@ -1400,6 +1454,23 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
         '人设 / 清一条WorkItem的优先级（P0-P3；null = 清除；Work 优先级 = WorkItems 最大优先级投影）',
     'works.accept': 'Work 级验收（actor 必填；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
     'works.reject': 'Work 级打回（actor 必填）：done WorkItem 回 open + 原因写 journal',
+    'works.spawn': '给 Work 派执行者（worker）并投首条说明：assign worker（建 worker bot + Session）+ 幂等 requestId + 投首条消息',
+    'works.worker.assign': '给 Work 指派执行者（1:1）：建 worker bot + Session + 写 Work 执行者列 + worker_assigned 事件；同 Work 只一条 active',
+    'works.worker.heartbeat': '执行者续期（宿主自动为主；token 要匹配；expired 可续回 active，被回收 / 被接管拒）',
+    'works.worker.release': '释放执行者（worker 干完 / owner 代收）：active → released',
+    'works.worker.revoke': '回收执行者（owner / 人）：active → revoked；同 Work 可再 assign（新 token）',
+    'works.worker.list': '查执行者（读前先懒判过期）+ activity：按 Work 投影的 worker 会话活动（running / queued / pendingAsks / unread / broken）',
+    'works.worker.reclaimExpired': '显式跑一遍过期懒判（active 且 expires_at < now → expired + 事件）',
+    'works.worker.write': 'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前执行者，否则拒）',
+    'works.events': '某个 Work 的全部事件（worker 节点 / 评审回执 / 工作流阶段；按 seq 正序）',
+    'works.report': 'worker 回报（review-request / blocked / merged）；幂等 eventId；可选通知父房间',
+    'works.reviewApprove': '父复核通过：review_state→approved（只记决策，不自动合入、不改 WorkItem 状态、不替人验收）',
+    'works.reviewReject': '父打回（reason 必填）：review_state→rejected + 给 worker 房投唤醒消息',
+    'works.reviewAuthorizeMerge': '父授权合入（同 attempt + 版本只一次，幂等）+ 通知 worker',
+    'works.reviewReclaim': '父回收（需已有 worker 回执；幂等）：留痕 quiet + review_state 无结论→abandoned',
+    'works.reviewInbox': '父的评审 inbox（worker 回执 + 父指令；按 seq 正序；sinceSeq 增量）',
+    'works.reviewWait': '等新回执（长轮询）',
+    'works.reviewPending': '父的待办评审视图：Work 评审态 + 最新回执 + nextActions + 一句话下一步', 
     'workItems.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'workItems.remove': '人删掉一条WorkItem（真删）',
     'workItems.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
@@ -1488,16 +1559,14 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     models: '模型配置：目录 / provider / 账号 / 默认 / 视觉模型',
     projects: '项目：建 / 改 / 删',
     docs: '项目文档挂载：列 / 加 / 删（挂载根 → vars.docs 文档树）',
-    delegation: '委派（上层 delegation）：幂等派活 / 记录查询 / 回执 inbox / 复核打回授权合入回收',
     flowLoop: 'flow-loop（上层监督 / 自动挡）：状态 / 配置（只读 + 自动挡开关）/ 手动扫描',
     recovery: '启动时可恢复的房间：清单 / 恢复',
     skills: '技能清单：列（名字 + 说明）',
     history:
         '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
-    works: 'Work：列 / 建 / 改 / 删 / 验收 / 打回',
+    works: 'Work：列 / 建 / 改 / 删 / 验收 / 打回 / 执行者（worker）/ 评审回执 / 事件',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
     workItems: 'WorkItem账本：条目 / 产物 / 改正文 / 设优先级 / 关闭重开 / 删除',
-    workerLeases: 'worker 租约：派活（acquire）/ 心跳 / 释放 / 回收 / 查 / fencing 写 deliverable·receipt',
     usage: '用量花费聚合（看板与 diy usage 同一份数）',
     telemetry: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',
     compactions: '压缩结算账：读（每次压缩一行，按房间 / bot / 上下文段）',
@@ -2146,142 +2215,6 @@ export const pageApi = RpcSchema.group({
 /**
  * 委派（批 25 / P0-2）：上层 delegation 的 RPC 面 —— 幂等派活 / 绑定记录 / 回执 inbox。
  */
-export const delegationApi = RpcSchema.group({
-    desc: '委派（上层 delegation）：幂等派活 / 记录查询 / 回执 inbox / 复核打回授权合入回收',
-    children: {
-        delegate: RpcSchema.unary({
-            input: {
-                parentWorkId: Id.describe('父任务 id'),
-                parentWorkItemId: Id.optional().describe('仅作委派记录（u78：租约是 Work 级，不按它切；可不填）'),
-                requestId: z
-                    .string()
-                    .min(1)
-                    .describe('幂等派活键（幂等键 = 租约 + requestId；同 Work 在办租约内同一 requestId 只会有一个子）'),
-                title: z.string().min(1).describe('子任务标题'),
-                workItems: z
-                    .array(z.string().min(1))
-                    .optional()
-                    .describe(
-                        '交付WorkItem（可选：轻量委派不建子批 / 子WorkItem，仅写进首条消息说明；不给就只按标题 + plan）',
-                    ),
-                prompt: z.string().optional().describe('给子的首条任务说明（缺省按标题 / WorkItem / plan 自动拼）'),
-                plan: z.string().optional().describe('派活约束 / 验收场景（写进首条消息说明）'),
-                autoStart: z.boolean().optional().describe('子自动开工（缺省 true）'),
-            },
-            output: Any,
-        }),
-        list: RpcSchema.unary({
-            input: {
-                parentWorkId: Id.optional().describe('只看这个父任务的委派'),
-                childWorkId: Id.optional().describe('只看这个子任务的委派（按 lease.session_id 关联）'),
-                reviewState: z
-                    .enum(['not_requested', 'pending', 'approved', 'rejected', 'merged', 'abandoned'])
-                    .optional()
-                    .describe('只看某个评审态（not_requested / pending / approved / rejected / merged / abandoned）'),
-            },
-            output: Any,
-        }),
-        inbox: RpcSchema.unary({
-            input: {
-                parentWorkId: Id.describe('父任务 id'),
-                delegationId: Id.optional().describe('只看这条委派的事件（回执 + 父指令）'),
-                sinceSeq: z.number().int().min(0).optional().describe('只取 seq 大于它的回执'),
-                limit: z.number().int().min(1).max(200).optional(),
-            },
-            output: Any,
-        }),
-        wait: RpcSchema.unary({
-            input: {
-                parentWorkId: Id.describe('父任务 id'),
-                sinceSeq: z.number().int().min(0).optional().describe('从哪条之后开始等'),
-                timeoutMs: z.number().int().min(0).max(600_000).optional().describe('最多等多久（缺省 30s）'),
-            },
-            output: Any,
-        }),
-        events: RpcSchema.unary({
-            input: {
-                delegationId: Id.describe('委派 id'),
-            },
-            output: Any,
-        }),
-        pending: RpcSchema.unary({
-            input: {
-                parentWorkId: Id.describe('父任务 id'),
-            },
-            output: Any,
-        }),
-        report: RpcSchema.unary({
-            input: {
-                childWorkId: Id.describe('worker session id（经委派挂的租约 lease.session_id 解析）'),
-                kind: z.enum(['review-request', 'blocked', 'merged']).describe('回执种类：请审 / 阻塞 / 合入回执'),
-                replyTo: z.string().min(1).optional().describe('回复指的是哪条事件（请审事件 / 授权合入指令事件）'),
-                artifactVersion: z
-                    .number()
-                    .int()
-                    .min(1)
-                    .optional()
-                    .describe('实际复核的产物版本（merged 必带，或由 replyTo 指向授权指令继承）'),
-                eventId: z
-                    .string()
-                    .min(1)
-                    .optional()
-                    .describe('幂等键；缺省按 (委派, 种类, attempt, replyTo, 版本) 派生'),
-                data: z.record(z.string(), z.unknown()).optional().describe('结构化附加信息（原因 / 证据等）'),
-            },
-            output: Any,
-        }),
-        approve: RpcSchema.unary({
-            input: {
-                delegationId: Id.describe('委派 id'),
-                actorWorkId: Id.describe('来复核的任务 id（必须是该委派的父任务）'),
-                artifactVersion: z.number().int().min(1).optional().describe('复核的产物版本（缺省取最新请审版本）'),
-                replyTo: z.string().min(1).optional().describe('回复的请审事件 id（缺省取最新请审回执）'),
-                eventId: z.string().min(1).optional().describe('幂等键（缺省按 attempt + 版本 + replyTo 派生）'),
-                note: z.string().optional().describe('复核备注'),
-            },
-            output: Any,
-        }),
-        reject: RpcSchema.unary({
-            input: {
-                delegationId: Id.describe('委派 id'),
-                actorWorkId: Id.describe('来复核的任务 id（必须是该委派的父任务）'),
-                reason: z.string().min(1).describe('打回原因（必填）'),
-                artifactVersion: z.number().int().min(1).optional().describe('打回的产物版本（缺省取最新请审版本）'),
-                replyTo: z.string().min(1).optional().describe('回复的请审事件 id（缺省取最新请审回执）'),
-                eventId: z.string().min(1).optional().describe('幂等键（缺省按 attempt + 版本 + replyTo + 原因派生）'),
-            },
-            output: Any,
-        }),
-        authorizeMerge: RpcSchema.unary({
-            input: {
-                delegationId: Id.describe('委派 id'),
-                actorWorkId: Id.describe('下指令的任务 id（必须是该委派的父任务）'),
-                artifactVersion: z
-                    .number()
-                    .int()
-                    .min(1)
-                    .optional()
-                    .describe('授权合入的产物版本（缺省取最新请审版本；旧版本会被新提交判 stale）'),
-                replyTo: z.string().min(1).optional().describe('回复的请审事件 id（缺省取最新请审回执）'),
-                eventId: z.string().min(1).optional().describe('幂等键（缺省 = attempt + 版本；重复调用幂等）'),
-                note: z.string().optional().describe('授权备注'),
-            },
-            output: Any,
-        }),
-        reclaim: RpcSchema.unary({
-            input: {
-                delegationId: Id.describe('委派 id'),
-                actorWorkId: Id.describe('来回收的任务 id（必须是该委派的父任务）'),
-                artifactVersion: z.number().int().min(1).optional().describe('回收对应的产物版本（缺省取最新）'),
-                replyTo: z.string().min(1).optional().describe('回收对应的回执事件 id'),
-                eventId: z.string().min(1).optional().describe('幂等键（缺省 = attempt + 版本；重复调用幂等）'),
-                note: z.string().optional().describe('回收备注（父核对结论）'),
-            },
-            output: Any,
-        }),
-    },
-});
-
 /**
  * flow-loop（批 25 / P0-3）：上层监督 / 恢复的 RPC 面 —— 状态 / 配置（只读模式 + 独立自动挡开关；默认自动挡开启）/ 手动扫描。
  *
@@ -2332,7 +2265,6 @@ export const diyApi = RpcSchema.group({
     desc: 'diy 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
         works: worksApi,
-        delegation: delegationApi,
         flowLoop: flowLoopApi,
         projects: projectsApi,
         docs: docsApi,
@@ -2346,7 +2278,6 @@ export const diyApi = RpcSchema.group({
         usage: usageApi,
         compactions: compactionsApi,
         workItems: workItemsApi,
-        workerLeases: workerLeasesApi,
         skills: skillsApi,
         jobs: jobsApi,
         recovery: recoveryApi,

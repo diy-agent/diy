@@ -5,9 +5,9 @@
 // 判据：
 //   · 一格 = 一个**未归档** Work；closed 不占格子；
 //   · 主状态优先级（u85）：出错红 > 待答 ? > 在跑绿闪 > 已开工淡 > 未开工空框；
-//     worker 活动读服务端按 Work 投影的 `workerLeases.list().activity`；
+//     worker 活动读服务端按 Work 投影的 `worksWorker.list().activity`；
 //   · 有 worker 会话（lease.sessionId）即可点开（沿用 diy:open-worker）；
-//   · 收到项目房 `lease.changed` / 重连 `ready` 立即重拉 workerLeases.list；别的 kind 不重拉；
+//   · 收到项目房 `worker.changed` / 重连 `ready` 立即重拉 worksWorker.list；别的 kind 不重拉；
 //   · 5s 轮询降为兜底（没有广播时仍会刷）；
 //   · rich：首字母块带 bot 颜色；环（绿闪 / 红边 / sky）与角标（? / 沙漏）可同时出现；
 //     hover 给全（work 标题 + worker 名 + 状态 + 最后活动）；点击开 worker 会话。
@@ -32,7 +32,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../src/store', () => ({
     diy: {
         watch: mocks.watch,
-        workerLeases: { list: mocks.list },
+        worksWorker: { list: mocks.list },
     },
     actions: { refresh: mocks.refresh },
     useChats: () => mocks.chats,
@@ -208,7 +208,7 @@ describe('cellsOf：只画 open + 五态 + worker 信息（u83 / u85）', () => 
     });
 });
 
-describe('ProjectsBlock 蜂窝：订阅 lease.changed 即时刷新（u84）', () => {
+describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
     let container: HTMLDivElement;
     let root: Root;
     let listeners: Map<string, (event: { kind: string }) => void>;
@@ -251,8 +251,8 @@ describe('ProjectsBlock 蜂窝：订阅 lease.changed 即时刷新（u84）', ()
         });
     }
 
-    it('挂载拉一次并画五态（只画 open）；lease.changed / ready 重拉；别的 kind 不重拉', async () => {
-        mocks.list.mockResolvedValue({ leases: [LEASE_ACTIVE, LEASE_RELEASED], activity: {} });
+    it('挂载拉一次并画五态（只画 open）；worker.changed / ready 重拉；别的 kind 不重拉', async () => {
+        mocks.list.mockResolvedValue({ workers: [LEASE_ACTIVE, LEASE_RELEASED], activity: {} });
         await mount();
         expect(mocks.list).toHaveBeenCalledTimes(1);
         expect(mocks.watch).toHaveBeenCalledWith('proj:diy', expect.any(Function));
@@ -276,7 +276,7 @@ describe('ProjectsBlock 蜂窝：订阅 lease.changed 即时刷新（u84）', ()
         await act(async () => listener({ kind: 'item' }));
         expect(mocks.list).toHaveBeenCalledTimes(1);
 
-        await act(async () => listener({ kind: 'lease.changed' }));
+        await act(async () => listener({ kind: 'worker.changed' }));
         expect(mocks.list).toHaveBeenCalledTimes(2);
 
         await act(async () => listener({ kind: 'ready' }));
@@ -295,7 +295,7 @@ describe('ProjectsBlock 蜂窝：订阅 lease.changed 即时刷新（u84）', ()
 
     it('paused 格画出来了（有租约历史）；有 worker 会话的格（run / paused）可点，unstarted 不可点', async () => {
         mocks.works = [work('w-run', '在跑'), work('w-paused', '停工'), work('w-todo', '没开工')];
-        mocks.list.mockResolvedValue({ leases: [LEASE_ACTIVE, LEASE_RELEASED], activity: {} });
+        mocks.list.mockResolvedValue({ workers: [LEASE_ACTIVE, LEASE_RELEASED], activity: {} });
         await mount();
         const cells = [...container.querySelectorAll<HTMLElement>('[data-honey-cell]')];
         expect(cells.map((cell) => cell.dataset['honeyCell'])).toEqual(['running', 'paused', 'unstarted']);
@@ -318,7 +318,7 @@ describe('ProjectsBlock 蜂窝：订阅 lease.changed 即时刷新（u84）', ()
     it('服务端 activity 的出错 / 待答状态画进小格（u85）', async () => {
         mocks.works = [work('w-run', '在跑'), work('w-err', '出错'), work('w-ask', '待答')];
         mocks.list.mockResolvedValue({
-            leases: [
+            workers: [
                 LEASE_ACTIVE,
                 { id: 'wl-e', workId: 'w-err', sessionId: 's-err', status: 'active', workerBotId: 'b-e' },
                 { id: 'wl-a', workId: 'w-ask', sessionId: 's-ask', status: 'active', workerBotId: 'b-a' },
@@ -347,7 +347,7 @@ describe('ProjectsBlock 蜂窝：订阅 lease.changed 即时刷新（u84）', ()
         ];
         mocks.bots = { 'b-run': { name: 'bot', color: '#fbbf24' } };
         mocks.list.mockResolvedValue({
-            leases: [
+            workers: [
                 { id: 'wl-run', workId: 'w-run', sessionId: 's-run', status: 'active', workerBotId: 'b-run' },
                 { id: 'wl-err', workId: 'w-err', sessionId: 's-err', status: 'active', workerBotId: 'b-err' },
                 { id: 'wl-q', workId: 'w-queued', sessionId: 's-q', status: 'released', workerBotId: 'b-q' },
@@ -417,7 +417,7 @@ describe('ProjectsBlock 蜂窝：订阅 lease.changed 即时刷新（u84）', ()
     it('5s 轮询留作兜底：没有广播时仍会刷新', async () => {
         vi.useFakeTimers();
         try {
-            mocks.list.mockResolvedValue({ leases: [] });
+            mocks.list.mockResolvedValue({ workers: [] });
             await act(async () => {
                 root.render(projectsSource.render(ctxOf()));
                 await Promise.resolve();

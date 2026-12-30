@@ -107,7 +107,7 @@ import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent/session-journal';
 import { loadMountedIds, saveMountedIds } from './mount-store';
 import { registerSkillNamespace } from './skill-mount';
-import { createWorkerLeaseRenewer, type WorkerLeaseRenewer } from './worker-lease-renewer';
+import { createWorkerRenewer, type WorkerRenewer } from './worker-renewer';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 import { A2UI_COMPOSER_HINT, A2UI_COMPOSER_SYSTEM_NOTE, a2uiModeFromEnv, type A2uiMode } from './a2ui-mode';
 import {
@@ -2392,7 +2392,7 @@ export class BotRuntime {
                       this.deps.spec.type === 'worker' ||
                       this.deps.spec.type === 'project'
                           ? {
-                                workerLeases: {
+                                workers: {
                                     store: this.deps.domainStore,
                                     botId,
                                     workIdOf: (input: unknown) => this.workIdOf(input),
@@ -2509,7 +2509,7 @@ export class BotRuntime {
         });
         // 2026-12-26（第二轮实验 F1）：委派子任务不注入「先看账本再回答 / 每轮从账本里挑活」的 A 档提示
         // （子默认无批无流；子要自己建账本由它决定，不主动推）。
-        if (this.isDelegatedChild()) delete out['workItems'];
+        if (this.isWorkerSession()) delete out['workItems'];
         out['mounts'] =
             '可挂载上下文资源：要把现成的资源（如 `skill:<名>`）挂进上下文时，先 `mount_list` 看可挂什么（**别猜 id**），' +
             '再用 `mount` / `unmount`；挂上的项进 `vars.mounts` 随下一步增量投递，不要自己拼路径读文件。';
@@ -2593,9 +2593,9 @@ export class BotRuntime {
      * worker 房领的 Work（u78）：从租约反查；null = 没领到租约。
      * dir bot 房 / task 房不再有「当前 Work」—— 工具一律显式传 workId（2026-12-28 u80）。
      */
-    private leaseWorkId: string | null = null;
+    private workerWorkId: string | null = null;
     /** worker 房宿主自动续租（#259 u1）：事件驱动 + 在跑时 60s 兜底定时；懒建 */
-    private workerLeaseRenewer: WorkerLeaseRenewer | undefined;
+    private workerRenewer: WorkerRenewer | undefined;
     /** worker 房正在跑的轮（turn.start 加 / turn.end 删；非空 ⇒ 兜底定时开着） */
     private readonly workerRunningTurns = new Set<string>();
 
@@ -2622,13 +2622,13 @@ export class BotRuntime {
             return workId;
         }
         if (this.deps.spec.type === 'worker') {
-            if (this.leaseWorkId === null) {
-                throw new Error('worker 还没有领到 Work（没有 active 租约）', {
-                    cause: { code: 'worker-lease/no-active' },
+            if (this.workerWorkId === null) {
+                throw new Error('worker 还没有领到 Work（没有 active 执行者）', {
+                    cause: { code: 'worker/no-active' },
                 });
             }
-            if (workId !== this.leaseWorkId) {
-                throw new Error(`workId 不在这个 worker 的租约里：${workId}（租约 Work 是 ${this.leaseWorkId}）`, {
+            if (workId !== this.workerWorkId) {
+                throw new Error(`workId 不是这个 worker 执行的 Work：${workId}（当前执行的是 ${this.workerWorkId}）`, {
                     cause: { code: 'work/not-found' },
                 });
             }
@@ -2647,17 +2647,17 @@ export class BotRuntime {
     }
 
     /** worker 房（spec.type='worker'）的宿主自动续租器；非 worker 房 = undefined */
-    private renewerOfWorker(): WorkerLeaseRenewer | undefined {
+    private renewerOfWorker(): WorkerRenewer | undefined {
         if (this.deps.spec.type !== 'worker') return undefined;
-        if (this.workerLeaseRenewer === undefined) {
-            this.workerLeaseRenewer = createWorkerLeaseRenewer({
+        if (this.workerRenewer === undefined) {
+            this.workerRenewer = createWorkerRenewer({
                 sessionId: this.id,
-                leaseOfSession: (sessionId) => this.deps.store.workerLeaseBySession(sessionId),
-                heartbeat: (input) => this.deps.store.heartbeatWorkerLease(input),
+                workerOfSession: (sessionId) => this.deps.store.workerBySession(sessionId),
+                heartbeat: (input) => this.deps.store.heartbeatWorker(input),
                 ...(this.deps.now === undefined ? {} : { now: this.deps.now }),
             });
         }
-        return this.workerLeaseRenewer;
+        return this.workerRenewer;
     }
 
     private async refreshContextData(): Promise<void> {
@@ -2670,10 +2670,10 @@ export class BotRuntime {
         }
         if (this.deps.spec.type === 'worker') {
             // worker 房（u78）：租约是 Work 级 —— 从租约反查它领的 Work，上下文只给这个 Work
-            const lease = await this.deps.store.workerLeaseBySession(this.id);
-            this.leaseWorkId = lease?.workId ?? null;
-            this.journalContextCache = await this.deps.store.journalOf(lease?.workId ?? this.id, 24);
-            if (lease === undefined) {
+            const worker = await this.deps.store.workerBySession(this.id);
+            this.workerWorkId = worker?.workId ?? null;
+            this.journalContextCache = await this.deps.store.journalOf(worker?.workId ?? this.id, 24);
+            if (worker === undefined) {
                 this.worksContextCache = { works: [] };
                 return;
             }
@@ -2719,9 +2719,8 @@ export class BotRuntime {
             );
         } else if (this.deps.spec.type === 'worker') {
             // worker 房：只装它领的那个 Work
-            const leaseWorkId = this.leaseWorkId;
-            if (leaseWorkId !== null) {
-                const work = await this.deps.store.workOf(leaseWorkId);
+            if (this.workerWorkId !== null) {
+                const work = await this.deps.store.workOf(this.workerWorkId);
                 if (work !== undefined) works = [work];
             }
         }
@@ -2755,9 +2754,7 @@ export class BotRuntime {
                 );
                 // 委派子任务默认无账本 —— 账本空着时不再催它自建 WorkItem 账本
                 const hint =
-                    this.isDelegatedChild() && remindState.empty
-                        ? undefined
-                        : envelopeHint(this.remindMode, remindState);
+                    this.isWorkerSession() && remindState.empty ? undefined : envelopeHint(this.remindMode, remindState);
                 return {
                     id: work.id,
                     number: work.number,
@@ -2786,14 +2783,13 @@ export class BotRuntime {
             return undefined;
         }
         // worker 房没有租约（没领到 Work）→ 不投这节（不造一份空的冒充）
-        if (this.deps.spec.type === 'worker' && this.leaseWorkId === null) return undefined;
+        if (this.deps.spec.type === 'worker' && this.workerWorkId === null) return undefined;
         return this.worksContextCache;
     }
 
-    /** 是不是委派子任务（上层 taskExtensions 带 delegationId） */
-    private isDelegatedChild(): boolean {
-        const ext = this.deps.taskExtensions?.(this.deps.spec.id);
-        return ext !== undefined && typeof ext['delegationId'] === 'string';
+    /** 是不是 worker 房（执行者会话） */
+    private isWorkerSession(): boolean {
+        return this.deps.spec.type === 'worker';
     }
 
     /**

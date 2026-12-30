@@ -11,13 +11,12 @@ import * as React from 'react';
 import { openLinkedChat } from '@diy-agent/entity-chat';
 
 export type WorkerLease = {
-    id: string;
     workId?: string;
     workerBotId?: string;
     sessionId?: string;
     fencingToken?: number;
     status?: string;
-    createdAt?: number;
+    startedAt?: number;
     heartbeatAt?: number;
     expiresAt?: number;
     endedAt?: number | null;

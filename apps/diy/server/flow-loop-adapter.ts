@@ -29,6 +29,11 @@ export interface FlowLoopWorkRow {
     approvalMode?: ApprovalMode | null;
     status: string;
     closedAt: number | null;
+    /** 执行者（Work #281：并回 Work 行，1:1） */
+    workerBotId?: string | null;
+    workerStatus?: 'active' | 'released' | 'expired' | 'revoked' | null;
+    reviewState?: string;
+    updatedAt?: number;
 }
 
 export interface FlowLoopWorkItemRow {
@@ -38,20 +43,11 @@ export interface FlowLoopWorkItemRow {
     updatedAt: number;
 }
 
-export interface FlowLoopDelegationRow {
-    id: string;
-    childWorkId: string | null;
-    leaseStatus: 'active' | 'released' | 'expired' | 'revoked' | null;
-    reviewState: string;
-    updatedAt: number;
-}
-
 /** 宿主端口（app.ts 把 AsyncStore 的方法逐个透传进来；测试可给内存实现） */
 export interface FlowLoopStorePort {
     listWorks(): Promise<readonly FlowLoopWorkRow[]>;
     workOf(workId: string): Promise<FlowLoopWorkRow | undefined>;
     listWorkItems(workId: string): Promise<readonly FlowLoopWorkItemRow[]>;
-    listDelegations(filter: { parentWorkId: string }): Promise<readonly FlowLoopDelegationRow[]>;
     lastItemAtByChat(chatIds?: readonly string[]): Promise<Record<string, number>>;
     pendingAsksByChat(): Promise<Record<string, string[]>>;
     queuedByChat(): Promise<Record<string, number>>;
@@ -98,19 +94,27 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
         readWork: async (workId): Promise<FlowLoopWorkSnapshot | undefined> => {
             const work = await store.workOf(workId);
             if (work === undefined) return undefined;
-            const [workItems, delegations, lastItem, pendingAsks, queued] = await Promise.all([
+            const [workItems, lastItem, pendingAsks, queued] = await Promise.all([
                 store.listWorkItems(workId),
-                store.listDelegations({ parentWorkId: workId }),
                 store.lastItemAtByChat([workId]),
                 store.pendingAsksByChat(),
                 store.queuedByChat(),
             ]);
+            const worker =
+                work.workerBotId == null
+                    ? null
+                    : {
+                          workerBotId: work.workerBotId,
+                          workerStatus: work.workerStatus ?? null,
+                          reviewState: work.reviewState ?? 'not_requested',
+                          updatedAt: work.updatedAt ?? 0,
+                      };
             const lastItemAt = lastItem[workId];
             const askCount = pendingAsks[workId]?.length ?? 0;
             const queuedCount = queued[workId] ?? 0;
             const lastLedgerAt = maxOf([
                 ...workItems.map((item) => item.updatedAt),
-                ...delegations.map((row) => row.updatedAt),
+                ...(worker === null ? [] : [worker.updatedAt]),
             ]);
             const activity: FlowLoopWorkSnapshot['activity'] = {
                 ...(lastItemAt === undefined ? {} : { lastItemAt }),
@@ -134,13 +138,7 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
                     status: item.status,
                     updatedAt: item.updatedAt,
                 })),
-                delegations: delegations.map((row) => ({
-                    id: row.id,
-                    childWorkId: row.childWorkId,
-                    leaseStatus: row.leaseStatus,
-                    reviewState: row.reviewState,
-                    updatedAt: row.updatedAt,
-                })),
+                worker,
                 activity,
             };
         },

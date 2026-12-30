@@ -6,7 +6,7 @@
 //     u86 加第三档「多行丰富」大头像式）。一格只说主状态，优先级：
 //       出错红（broken）> 待答 ?（pendingAsks）> 在跑绿闪（active 租约 / running）
 //       > 已开工淡（有租约历史）> 未开工空框（没有任何租约）。
-//     worker 活动来自服务端按 Work 投影的 `workerLeases.list().activity`（u85）——
+//     worker 活动来自服务端按 Work 投影的 `worksWorker.list().activity`（u85）——
 //     worker 会话不进 chat.list，界面自己算不出 running / queued / pendingAsks / unread / broken。
 //   · closed 的 Work 不占格子（历史区已有入口）。铺不下就自动换行（不截断）。
 //   · 密度三档（`honeyDensity.ts`）：
@@ -16,7 +16,7 @@
 //                               多个：在跑=绿环呼吸 / 待答=? 角标 / 出错=红边 / 排队=沙漏角标 /
 //                               已开工停工=实心静态），hover 给全（work 标题 + worker 名 + 状态 +
 //                               最后活动），点击开 worker 会话（沿用 diy:open-worker）。
-//   · 租约变更走项目房广播 `lease.changed`（u84）：收到即重拉 workerLeases.list；5s 轮询留作兜底。
+//   · 租约变更走项目房广播 `worker.changed`（Work #281）：收到即重拉 worksWorker.list；5s 轮询留作兜底。
 //
 // 三块内建来源都长这样：导出一个 `NavSource`，注册在 `nav/index.ts`。
 
@@ -30,16 +30,15 @@ import { actions, diy, useBots, useChats, useWorks } from '../store';
 import { useHoneyDensity } from './honeyDensity';
 
 export type LeaseLite = {
-    id: string;
     workId?: string;
     workerBotId?: string;
     sessionId?: string;
     status?: string;
     fencingToken?: number;
-    createdAt?: number;
+    startedAt?: number;
 };
 
-/** 服务端按 Work 投影的 worker 会话活动（u85；`workerLeases.list().activity[workId]`） */
+/** 服务端按 Work 投影的 worker 会话活动（u85；`worksWorker.list().activity[workId]`） */
 export type WorkerActivity = {
     running?: boolean;
     queued?: number;
@@ -94,8 +93,8 @@ function latestLeaseByWork(leases: readonly LeaseLite[]): Map<string, LeaseLite>
         }
         const token = lease.fencingToken ?? 0;
         const prevToken = prev.fencingToken ?? 0;
-        const createdAt = lease.createdAt ?? 0;
-        const prevAt = prev.createdAt ?? 0;
+        const createdAt = lease.startedAt ?? 0;
+        const prevAt = prev.startedAt ?? 0;
         if (token > prevToken || (token === prevToken && createdAt >= prevAt)) latest.set(workId, lease);
     }
     return latest;
@@ -400,21 +399,21 @@ function ProjectsBlock({ context }: { context: NavContext }) {
     const load = React.useCallback((): void => {
         const api = (
             diy as unknown as {
-                workerLeases?: {
+                worksWorker?: {
                     list: (i?: Record<string, unknown>) => Promise<{
-                        leases: LeaseLite[];
+                        workers: LeaseLite[];
                         activity?: Record<string, WorkerActivity>;
                     }>;
                 };
             }
-        ).workerLeases;
+        ).worksWorker;
         if (api === undefined) return;
         const workIds = openWorkKey === '' ? [] : openWorkKey.split(',');
         void api
             .list(workIds.length === 0 ? { activity: false } : { workIds })
             .then((res) => {
                 if (!aliveRef.current) return;
-                setLeases(res.leases ?? []);
+                setLeases(res.workers ?? []);
                 setActivity(res.activity ?? {});
             })
             .catch(() => {
@@ -440,7 +439,7 @@ function ProjectsBlock({ context }: { context: NavContext }) {
         const offs: Array<() => void> = [];
         for (const projectId of projectIdsKey.split('\n')) {
             const off = diy.watch?.(projectId, (event) => {
-                if (event.kind === 'lease.changed' || event.kind === 'ready') load();
+                if (event.kind === 'worker.changed' || event.kind === 'ready') load();
                 // Work 行增删改 / 验收 / 归档：重拉 Works 投影（蜂窝只画未归档 Work）
                 if (event.kind === 'ledger.changed') void actions.refresh();
             });

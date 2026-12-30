@@ -36,7 +36,6 @@
         "@diy-agent/diy-storage": "*",
         "@diy-agent/compaction": "0.1.4-dev",
         "@diy-agent/context": "0.2.0-dev",
-        "@diy-agent/delegation": "*",
         "@diy-agent/flow-loop": "*",
         "@diy-agent/subagent": "*",
         "@diy-agent/subagent-contracts": "*",

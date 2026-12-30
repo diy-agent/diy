@@ -65,11 +65,11 @@ vi.mock('@diy-agent/entity-chat', async () => {
                         ),
                     }),
             },
-            workerLeases: {
-                // 同时兼容旧单 workId 与 #263 批量口（workId 缺省 = 全部租约）
+            worksWorker: {
+                // 同时兼容旧单 workId 与 #263 批量口（workId 缺省 = 全部执行者）
                 list: ({ workId }: { workId?: string } = {}) =>
                     Promise.resolve({
-                        leases:
+                        workers:
                             workId === undefined
                                 ? Object.values(mocks.summaries).flatMap((summary) => summary.leases)
                                 : (mocks.summaries[workId]?.leases ?? []),
@@ -288,10 +288,9 @@ describe('BotSideColumn 工作视图收拢（#262）', () => {
         // 没有独立的「Worker 会话」区块（#267 一体化）
         expect(container.textContent).not.toContain('Worker 会话 (');
         // worker 行在 Work 卡片里：只列当前/最新一条（active 优先）
-        expect(container.querySelector('[data-work-card-wrap="w-open"] [data-worker-entry="l-active"]')).not.toBeNull();
-        expect(container.querySelector('[data-worker-entry="l-old"]')).toBeNull();
-        expect(container.querySelector('[data-worker-entry="l-expired-new"]')).toBeNull();
-        expect(container.querySelector('[data-worker-entry="l-closed"]')).toBeNull();
+        expect(container.querySelector('[data-work-card-wrap="w-open"] [data-worker-entry="w-open"]')).not.toBeNull();
+        expect(container.querySelectorAll('[data-work-card-wrap="w-open"] [data-worker-entry]')).toHaveLength(1);
+        expect(container.querySelector('[data-worker-entry="w-closed"]')).toBeNull();
     });
 
     it('closed 与无 WorkItem 旧 Work 一起收进「历史工作」，默认收起，展开后 worker 会话仍可点开', async () => {
@@ -309,14 +308,14 @@ describe('BotSideColumn 工作视图收拢（#262）', () => {
         expect(container.querySelector('[data-history-work="w-closed"]')).not.toBeNull();
         expect(container.querySelector('[data-history-work="w-legacy"]')).not.toBeNull();
 
-        const closedWorker = container.querySelector('[data-history-worker="l-closed"]') as HTMLButtonElement | null;
+        const closedWorker = container.querySelector('[data-history-worker="w-closed"]') as HTMLButtonElement | null;
         expect(closedWorker).not.toBeNull();
         await act(async () => {
             closedWorker?.click();
         });
         expect(mocks.opened).toEqual(['sess-closed']);
 
-        const legacyWorker = container.querySelector('[data-history-worker="l-legacy"]') as HTMLButtonElement | null;
+        const legacyWorker = container.querySelector('[data-history-worker="w-legacy"]') as HTMLButtonElement | null;
         expect(legacyWorker).not.toBeNull();
         await act(async () => {
             legacyWorker?.click();
@@ -335,16 +334,21 @@ describe('BotSideColumn 工作视图收拢（#262）', () => {
         // 无 active 租约且不可验收 → 默认收起，worker 行不可见
         const wrap = container.querySelector('[data-work-card-wrap="w-open"]');
         expect(wrap?.getAttribute('data-work-expanded')).toBe('false');
-        expect(container.querySelector('[data-worker-entry="l-b"]')).toBeNull();
+        expect(container.querySelector('[data-worker-entry="w-open"]')).toBeNull();
 
         const header = container.querySelector('[data-work-card="w-open"]') as HTMLButtonElement | null;
         await act(async () => {
             header?.click();
         });
         expect(wrap?.getAttribute('data-work-expanded')).toBe('true');
-        expect(textOf('[data-worker-entry="l-b"]')).toBeDefined();
-        expect(container.querySelector('[data-worker-entry="l-a"]')).toBeNull();
-        expect(container.querySelector('[data-worker-entry="l-c"]')).toBeNull();
+        expect(textOf('[data-worker-entry="w-open"]')).toBeDefined();
+        expect(container.querySelectorAll('[data-work-card-wrap="w-open"] [data-worker-entry]')).toHaveLength(1);
+        // 选中的是最新一条（fencingToken 最大的 l-b → sess-b）
+        const latest = container.querySelector('[data-worker-entry="w-open"]') as HTMLButtonElement | null;
+        await act(async () => {
+            latest?.click();
+        });
+        expect(mocks.opened).toContain('s-b');
     });
 });
 

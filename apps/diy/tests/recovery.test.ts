@@ -230,21 +230,20 @@ describe('启动恢复清单', () => {
         expect(stale?.idleMs).toBeGreaterThanOrEqual(29 * 60 * 1000);
     });
 
-    it('恢复 worker 会话时续租（#259 u2）：expired 租约续回 active，不等过期', async () => {
+    it('恢复 worker 会话时续期（#259 u2）：expired 执行者续回 active，不等过期', async () => {
         const db = openStore(join(home, 'diy.db'));
         let sessionId = '';
-        let leaseId = '';
+        const workId = 'task:t-001';
         try {
-            const lease = db.acquireWorkerLease({ workId: 'task:t-001' });
-            sessionId = lease.sessionId;
-            leaseId = lease.id;
-            // 上次宿主不在了 → 租约过期
-            db.db.prepare('UPDATE work_worker_leases SET expires_at = 1 WHERE id = ?').run(lease.id);
-            // 未投递且没有正文 → recover 不会真发模型请求（走 failed 分支），但会先续租
+            const { worker } = db.assignWorker({ workId });
+            sessionId = worker.sessionId;
+            // 上次宿主不在了 → 执行者过期
+            db.db.prepare('UPDATE work_works SET worker_expires_at = 1 WHERE id = ?').run(workId);
+            // 未投递且没有正文 → recover 不会真发模型请求（走 failed 分支），但会先续期
             db.setDelivery({
                 chatId: sessionId,
                 messageId: 'm-worker-recover',
-                botId: lease.workerBotId,
+                botId: worker.workerBotId,
                 state: 'pending',
             });
         } finally {
@@ -258,10 +257,10 @@ describe('启动恢复清单', () => {
 
         const after = openStore(join(home, 'diy.db'));
         try {
-            let fresh = after.workerLeaseOf(leaseId);
+            let fresh = after.workerOfWork(workId);
             for (let i = 0; i < 100 && fresh?.status !== 'active'; i++) {
                 await new Promise((resolve) => setTimeout(resolve, 20));
-                fresh = after.workerLeaseOf(leaseId);
+                fresh = after.workerOfWork(workId);
             }
             expect(fresh?.status).toBe('active');
             expect(fresh?.endedAt).toBeNull();

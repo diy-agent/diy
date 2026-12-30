@@ -60,11 +60,11 @@ try {
         ...(process.env[ENV.backupBeforeMigrate] === '0' ? { backupBeforeMigrate: false } : {}),
         // 账本写入事件：桥回主进程（主进程去广播 ledger.changed）
         onLedgerChange: (workId) => send({ t: 'event', event: 'ledger', workId }),
-        // 租约变更事件：桥回主进程（主进程去项目房广播 lease.changed）
-        onLeaseChange: (workId) => send({ t: 'event', event: 'lease', workId }),
-        // 租约告警（expired 仍补写交付等）：桥回主进程写 warn 日志
-        onLeaseWarn: (message, meta) =>
-            send({ t: 'event', event: 'lease-warn', message, ...(meta === undefined ? {} : { meta }) }),
+        // 执行者变更事件：桥回主进程（主进程去项目房广播 worker.changed）
+        onWorkerChange: (workId) => send({ t: 'event', event: 'worker', workId }),
+        // 执行者告警（expired 仍补写交付等）：桥回主进程写 warn 日志
+        onWorkerWarn: (message, meta) =>
+            send({ t: 'event', event: 'worker-warn', message, ...(meta === undefined ? {} : { meta }) }),
     });
 } catch (error) {
     send({ t: 'initError', error: encodeError(error) });

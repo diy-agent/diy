@@ -95,7 +95,7 @@ export function currentLeaseOf(leases: WorkerLease[]): WorkerLease | undefined {
     const pool = active.length > 0 ? active : leases;
     return pool
         .slice()
-        .sort((a, b) => (b.fencingToken ?? 0) - (a.fencingToken ?? 0) || (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
+        .sort((a, b) => (b.fencingToken ?? 0) - (a.fencingToken ?? 0) || (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
 }
 
 /** 当前房间的待答提问（带 askId）：从会话流的快照拿，点一下才能交给 jumpToAsk */
@@ -141,14 +141,14 @@ function useWorkSummaries(works: Chat[]): {
             setMap({});
             return;
         }
-        void Promise.all([diy.workItems.boards(ids), diy.workerLeases.list({ activity: false })])
+        void Promise.all([diy.workItems.boards(ids), diy.worksWorker.list({ activity: false })])
             .then(([boardsRes, leaseRes]) => {
                 const boards = (boardsRes.boards ?? {}) as Record<
                     string,
                     { rows?: WorkItemRow[]; priority?: WorkItemPriority }
                 >;
                 const leasesByWork = new Map<string, WorkerLease[]>();
-                for (const lease of (leaseRes.leases ?? []) as unknown as WorkerLease[]) {
+                for (const lease of (leaseRes.workers ?? []) as unknown as WorkerLease[]) {
                     const workId = lease.workId;
                     if (workId === undefined || workId === '') continue;
                     const list = leasesByWork.get(workId) ?? [];
@@ -573,10 +573,10 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                           );
                                           return canOpen ? (
                                               <button
-                                                  key={lease.id}
+                                                  key={lease.workId ?? lease.sessionId ?? ''}
                                                   type="button"
                                                   data-work-worker={work.id}
-                                                  data-worker-entry={lease.id}
+                                                  data-worker-entry={lease.workId ?? ''}
                                                   title={`打开这个 Work 的 worker 会话（${leaseStatusLabel(lease.status)}）`}
                                                   className={`flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1 text-left hover:bg-accent ${
                                                       activeRow ? 'bg-accent ring-1 ring-sky-400' : ''
@@ -587,9 +587,9 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                               </button>
                                           ) : (
                                               <div
-                                                  key={lease.id}
+                                                  key={lease.workId ?? lease.sessionId ?? ''}
                                                   data-work-worker={work.id}
-                                                  data-worker-entry={lease.id}
+                                                  data-worker-entry={lease.workId ?? ''}
                                                   title={leaseStatusLabel(lease.status)}
                                                   className="flex min-w-0 items-center gap-1.5 border-t border-border px-2 py-1"
                                               >
@@ -706,7 +706,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                   .sort(
                                       (a, b) =>
                                           (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1) ||
-                                          (b.createdAt ?? 0) - (a.createdAt ?? 0),
+                                          (b.startedAt ?? 0) - (a.startedAt ?? 0),
                                   );
                               return (
                                   <div key={work.id} className="min-w-0" data-history-work={work.id}>
@@ -747,9 +747,9 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                           );
                                           return canOpen ? (
                                               <button
-                                                  key={lease.id}
+                                                  key={lease.workId ?? lease.sessionId ?? ''}
                                                   type="button"
-                                                  data-history-worker={lease.id}
+                                                  data-history-worker={lease.workId ?? ''}
                                                   title={`打开历史 worker 会话（${leaseStatusLabel(lease.status)}）`}
                                                   className={`flex w-full min-w-0 items-center gap-1.5 rounded px-3 py-1 text-left text-muted-foreground hover:bg-accent ${
                                                       activeRow ? 'bg-accent ring-1 ring-sky-400' : ''
@@ -760,8 +760,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                               </button>
                                           ) : (
                                               <div
-                                                  key={lease.id}
-                                                  data-history-worker={lease.id}
+                                                  key={lease.workId ?? lease.sessionId ?? ''}
+                                                  data-history-worker={lease.workId ?? ''}
                                                   title={leaseStatusLabel(lease.status)}
                                                   className="flex w-full min-w-0 items-center gap-1.5 px-3 py-1 text-muted-foreground"
                                               >

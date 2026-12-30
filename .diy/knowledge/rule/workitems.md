@@ -1,5 +1,5 @@
 ---
-desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收 + u80 去聚焦 / u81 活动时间 + 2026-12-30 u4 命名统一 Work + #278 优先级）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；唯一账本上下文 vars.works（进行中 Work 自动挂，全部平权）；Work 级工具一律显式传 workId；priority 挂在 WorkItem，Work 优先级 = WorkItems 最大优先级投影
+desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收 + u80 去聚焦 / u81 活动时间 + 2026-12-30 u4 命名统一 Work + #278 优先级 + #281 Work 模型收敛：执行者并回 Work 1:1 / 取消 delegation / 统一 work_events）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；唯一账本上下文 vars.works（进行中 Work 自动挂，全部平权）；Work 级工具一律显式传 workId；priority 挂在 WorkItem，Work 优先级 = WorkItems 最大优先级投影
 updated: 2026-12-30
 ---
 
@@ -15,15 +15,16 @@ updated: 2026-12-30
   - **Work 的优先级 = 它全部 WorkItem 的最大优先级投影**（P0 最高）—— **不落列**，实时算（同 `lastActivityAt` 是只读投影）：`works.list` 的 `priority` / `workItems.boards` 的 `priority` / `vars.works` 条目的 `priority` 同一份口径；所有 WorkItem 都未设时不出这个键。
   - 写入：人界面 `workItems.setPriority`（`null` = 清除）；agent `workitem_upsert` 的 `priority`（只在用户明确说了优先级时写；worker 不能改）。
 - **批（`work_batches`）整张表已删**（迁移 `151-retire-batches`）：`title` / `workItems` 顺序 / `plan` / `todos` / `git` / `notes` / `closed_at` 全消失；人的意见走对话。
-- **`work_flow_events`**：Work 级执行事件（去 `batch_id`；append-only 触发器保留）。
+- **`work_events`**（迁移 162，Work #281）：统一 Work 级事件（append-only）——worker 节点（`worker_assigned`/`worker_released`/`worker_expired`/`worker_revoked`）、评审回执与指令（`review-request`/`blocked`/`settled`/`failed`/`stopped`/`merged`/`review-approved`/`reject`/`merge-authorized`/`reclaimed`）、工作流阶段（`flow.advance`/`flow.skip`/`flow.reject`/`flow.assess`/`flow.switch`）。旧 `work_flow_events` / `work_delegation_events` 已并进来。
+- **执行者（worker）= Work 的属性（1:1）**（迁移 162）：`work_works` 上有 `worker_bot_id` / `worker_session_id` / `fencing_token` / `worker_status`（active/released/expired/revoked）/ `worker_heartbeat_at` / `worker_expires_at` / `worker_started_at` / `worker_ended_at`，以及 `review_state`（not_requested/pending/approved/rejected/merged/abandoned）/ `review_request_id` / `review_revision`。**没有 `work_worker_leases` / `work_delegations` 表，也没有「委派（delegation）」概念**。RPC：`works.spawn`（派 worker + 投首条说明）、`works.worker.{assign,heartbeat,release,revoke,list,reclaimExpired,write}`、`works.events`、`works.report`、`works.review{Approve,Reject,AuthorizeMerge,Reclaim,Inbox,Wait,Pending}`；agent 工具 `work_worker_{assign,heartbeat,release,revoke,write}`。旧 `workerLeases.*` / `delegation.*` / `worker_lease_*` 已删除（直接切，无别名）。
 
 ## 谁干什么
 
 - **WorkItem 勾选只有 bot / AI 能做**：每做完一条立刻 `workitem_upsert` 标 `status: "done"`；**人界面没有打勾按钮**。
 - **人做两个动作（Work 级，不是 WorkItem 级）**：
-  - **验收**（`works.accept`）：done WorkItem 全→`closed` + Work 归档（status=closed / closedAt / 清 pin）；前置 = 无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（在办 = 执行租约仍 `active`；评审 `pending` 但租约已终态 expired/released/revoked 不算在办，不挡验收/归档）；
+  - **验收**（`works.accept`）：done WorkItem 全→`closed` + Work 归档（status=closed / closedAt / 清 pin）；前置 = 无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办执行者（在办 = `worker_status` 仍 `active`；评审 `pending` 但执行者已终态 expired/released/revoked 不算在办，不挡验收/归档）；
   - **打回**（`works.reject`，可带 reason）：done WorkItem 全退回 `open`（Work 保持 open），原因写 journal（decision）。
-- 自动挡：flow-loop 自动收掉 done WorkItem（`acceptDoneWorkItems`）；WorkItem 全 closed + flow 走完 + 无在办委派（执行租约 active）→ finding `work-complete` → 自动 close 归档（CAS + 授权内）。
+- 自动挡：flow-loop 自动收掉 done WorkItem（`acceptDoneWorkItems`）；WorkItem 全 closed + flow 走完 + 无在办执行者（`worker_status` active）→ finding `work-complete` → 自动 close 归档（CAS + 授权内）。
 - `workitem_upsert` / `workitem_get` / `workitem_list` / `workitem_drop`：**没有 `batch` 参数**；新建直接挂 Work。
 - **done 的判据（2026-12-23 用户裁）**：开发活动完成（worktree 里功能做完、测试过、开 PR 交 review）就算 done；review / 合入 / 上线是流程层（flow），不改 WorkItem 状态。
 - **调查不是目的**：「调查 X 能不能优化」问题没解决（没落地 / 没有可验证依据证明无解）不标 `done`。
@@ -38,7 +39,7 @@ updated: 2026-12-30
   - `advance` 推进到下一阶段（末阶段 → null）；`skip` 跳过当前阶段；
   - `reject` 打回到更早阶段（`to` 必填，只能往回；已走完可选任一阶段；`reason` 可带）；
   - `assess` 待评估 → 选一个阶段（`to` 必填）。
-  - 每次动作改 `flow_current` + 追加一条 `work_flow_events`（只追加历史，不作闸门）。
+  - 每次动作改 `flow_current` + 追加一条 `work_events`（kind 前缀 `flow.`；只追加历史，不作闸门）。
 - **换流 / 启用流**（`works.update flowId` 变到非 null）：`flow_current = '__assess__'` + 记 `switch` 事件；退回普通态（flowId → null）不动 `flow_current`。
 - **模板改版**（`flows.saveFlow` / `resetFlow`）：绑该流且当前阶段已不在新模板里的 Work → `__assess__` + switch 事件（reason「模板阶段已失效」）；只改标题 / 提示不影响游标。
 - **Work 级验收绑 flow**：flow 走完（current=null 或无 flow）才能验收 Work（同 flowGateError）。
@@ -63,7 +64,7 @@ updated: 2026-12-30
 ## 界面
 
 - **Work 页已删（`/work/<id>` 没了）**：`/work/<id>` 与 `ref:task` = 回到所属 dir bot 页（project 页，无聚焦副作用）；Work 显示在项目页左栏「工作」视图（Works 卡片：WorkItem 列表 + 「x 分钟前活动」= 最后活动时间 `works.list` 的 `lastActivityAt`；验收 / 打回在 Work 级——「待我处理」里对 Work 点「验收 / 打回」）。
-- **Work 活动时间（u81）**：`lastActivityAt` 是只读投影（不落列、不迁移、不做门禁）—— 取该 Work 自己（`work_works.updated_at`）/ WorkItem / journal / 产物 / flow 事件 / worker 租约 中最晚的时刻（`store.lastActivityAtByWork`）。
+- **Work 活动时间（u81）**：`lastActivityAt` 是只读投影（不落列、不迁移、不做门禁）—— 取该 Work 自己（`work_works.updated_at`）/ WorkItem / journal / 产物 / work_events 中最晚的时刻（`store.lastActivityAtByWork`）。
 - **Work 优先级（#278）**：`priority` 同样是只读投影（`store.priorityByWork` = 该 Work 全部 WorkItems 的最大优先级）；左栏 Works 卡片头 / 「待我处理」待验收行带 Work 级徽章并按它排序（P0 → P3 → 未设），WorkItem 行带自己的徽章；目标页（`WorkItemBoardView`）与 WorkItem 详情对话框可设 / 清（`PrioritySelect`）。
 - 「待我处理」= 待答提问 + 待验收的 **Work**（该 dir bot 下 WorkItem 全 done/closed 的 open Work；Work 级验收 / 打回）。
 - 任务页「目标」视图：WorkItem 列表 + 工作流条（Work 级：推进 / 跳过 / 打回 / 待评估选阶段）；「源码」面板 = 存储（work_items）/ 任务（work_works 那一行）/ 上下文（vars.works 里这个 Work 的条目 YAML）。
@@ -72,9 +73,10 @@ updated: 2026-12-30
 ## 历史
 
 - 2026-12-30（#278）：**优先级**—— `work_items.priority`（P0 最高…P3；NULL 未设，迁移 161）；**Work 优先级 = WorkItems 最大优先级投影**（不落列；`works.list` / `workItems.boards` / `vars.works` 带出）；RPC `workItems.setPriority`；`workitem_upsert` 可带 `priority`（worker 不能改）；左栏 / 目标页 / 详情对话框显示并可设，左栏按优先级排序。
+- 2026-12-30（#281 Work 模型收敛）：**Work ↔ 执行者 1:1，取消 delegation 概念，统一 work_events**（迁移 162 `work-model-collapse`）—— 删 `work_worker_leases` / `work_delegations` / `work_delegation_events` / `work_flow_events`；执行者/评审态并回 `work_works` 行；事件进 `work_events`；RPC 收敛到 `works.worker.*` / `works.events` / `works.report` / `works.review*`；`@diy-agent/delegation` 包删除；`lease.changed` 广播改 `worker.changed`。
 - 2026-12-30（u4）：命名统一 Work —— 表 `work_tasks`→`work_works`，列 `task_id`→`work_id`（`work_flow_events`）、`parent_task_id`→`parent_work_id`（`work_delegation_events`），RPC 域 `tasks.*`→`works.*`（回包 `{ works }` / `{ work }`），迁移 157 `work-naming`；`ref:task` / `mention:task` / chat `type='task'` 保留（历史消息里的协议值）。
 
-- 2026-12-28（u80 / u81 / u82）：**取消「聚焦 Work」**（删 `works.focus` RPC、chat.list 的 `focusWork` 投影、`chat_focus_work` 读写口（死表留库，不加迁移）、`ref:task` 自动聚焦、上下文 `focused` 标志与 FocusWorkBar / 聚焦入口）；**Work 活动时间**（`lastActivityAt` 投影 + Works 列表「x 分钟前活动」）；**Work 级工具一律显式传 `workId`**（workitem_* / journal / flow_move / work_artifact / worker_lease_acquire|list|write；没有默认 / 当前 Work）。
+- 2026-12-28（u80 / u81 / u82）：**取消「聚焦 Work」**（删 `works.focus` RPC、chat.list 的 `focusWork` 投影、`chat_focus_work` 读写口（死表留库，不加迁移）、`ref:task` 自动聚焦、上下文 `focused` 标志与 FocusWorkBar / 聚焦入口）；**Work 活动时间**（`lastActivityAt` 投影 + Works 列表「x 分钟前活动」）；**Work 级工具一律显式传 `workId`**（workitem_* / journal / flow_move / work_artifact / work_worker_*；没有默认 / 当前 Work）。
 - 2026-12-28（u74）：验收 / 打回改 **Work 级**（`works.accept / reject`，删 `workItems.accept / reject`）；flow-loop 自动挡新增完成 Work 自动 close 归档（落 journal + 房间公告）；上下文只留 `vars.works`（进行中 Work 自动挂、focused 项即聚焦 Work，归档脱开；删 `vars.workItems` / `vars.work`）。
 - 2026-12-09：一级账本（父子退役）；2026-12-12 ~ 2026-12-27 曾以「批（work_batches）」为容器（plan/todos/notes/验收收批）—— **2026-12-28 整批退役**，回归 WorkItem 直接挂 Work + 人验收/打回。
 - 旧 `vars.batches` / `batch` 工具 / `batches.*` RPC / `workItems.acceptBatch` / Work 级覆盖三列 / `#B2` 批号引用 —— 已删，别接回来。

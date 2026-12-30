@@ -191,7 +191,7 @@ describe('task bot 收敛（批 11 / u43）', () => {
         }
     });
 
-    it('委派：Work 没有聊天房也能派 worker，派活者 = Work.owner_bot_id（dir bot）', async () => {
+    it('派 worker：Work 没有聊天房也能派 worker，派活者 = Work.owner_bot_id（dir bot）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
@@ -202,32 +202,30 @@ describe('task bot 收敛（批 11 / u43）', () => {
                 input: { projectId: project.id, title: '委派父 Work' },
             });
             const seed = openStore(join(home, 'diy.db'));
-            let workitemId = '';
             try {
-                workitemId = seed.saveWorkItem({ workId: work.id, workitem: '委派测试条目', status: 'open' }).id;
+                seed.saveWorkItem({ workId: work.id, workitem: '委派测试条目', status: 'open' });
             } finally {
                 seed.db.close();
             }
-            const delegated = await binding.invoke<
+            const spawned = await binding.invoke<
                 unknown,
-                { delegation: { leaseId?: string | null; childWorkId?: string | null; reviewState: string } }
-            >('diy.delegation.delegate', {
+                { worker: { workerBotId: string; fencingToken: number }; created: boolean }
+            >('diy.works.spawn', {
                 input: {
-                    parentWorkId: work.id,
-                    parentWorkItemId: workitemId,
+                    workId: work.id,
                     requestId: 'conv-delegate-1',
                     title: 'worker 子任务',
                     autoStart: false,
                 },
             });
-            expect(delegated.delegation.leaseId).toBeTruthy();
-            const leases = await binding.invoke<unknown, { leases: Array<{ parentBotId: string; workId: string }> }>(
-                'diy.workerLeases.list',
-                { input: { workId: work.id } },
-            );
-            expect(leases.leases).toHaveLength(1);
-            expect(leases.leases[0]?.parentBotId).toBe(work.ownerBotId);
-            expect(leases.leases[0]?.workId).toBe(work.id);
+            expect(spawned.created).toBe(true);
+            const workers = await binding.invoke<
+                unknown,
+                { workers: Array<{ parentBotId: string; workId: string; workerBotId: string }> }
+            >('diy.works.worker.list', { input: { workId: work.id } });
+            expect(workers.workers).toHaveLength(1);
+            expect(workers.workers[0]?.parentBotId).toBe(work.ownerBotId);
+            expect(workers.workers[0]?.workId).toBe(work.id);
         } finally {
             transport.close();
         }

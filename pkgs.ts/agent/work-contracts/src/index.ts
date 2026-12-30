@@ -18,9 +18,10 @@ import type { Artifact, ArtifactKind } from '@diy-agent/work';
 import type {
     WorkItemInput,
     WorkItemRecord,
-    WorkerLeaseListFilter,
-    WorkerLeaseRecord,
-    WorkerLeaseWriteResult,
+    WorkerAssignResult,
+    WorkerListFilter,
+    WorkerRecord,
+    WorkerWriteResult,
 } from '@diy-agent/work/store';
 
 export type {
@@ -28,9 +29,10 @@ export type {
     ArtifactKind,
     WorkItemInput,
     WorkItemRecord,
-    WorkerLeaseListFilter,
-    WorkerLeaseRecord,
-    WorkerLeaseWriteResult,
+    WorkerAssignResult,
+    WorkerListFilter,
+    WorkerRecord,
+    WorkerWriteResult,
 };
 
 /** 可能同步也可能异步（inline store 是同步，AsyncStore 是 Promise） */
@@ -99,30 +101,31 @@ export interface WorkItemHost {
 }
 
 /**
- * worker 租约工具（`worker_lease_*`）用到的 store 最小面（批 11 / u42）。
+ * 执行者（worker）工具（`work_worker_*`）用到的 store 最小面（2026-12-30 Work #281：
+ * 执行者并回 Work 行，1:1；没有 delegation，也没有独立租约 id）。
  * 宿主可以拿完整 AsyncStore（结构满足），也可以是测试里的假对象。
  */
-export interface WorkerLeasePortStore {
-    acquireWorkerLease(input: {
+export interface WorkWorkerPortStore {
+    assignWorker(input: {
         workId: string;
         parentBotId?: string;
-    }): MaybePromise<WorkerLeaseRecord>;
-    heartbeatWorkerLease(input: {
-        leaseId: string;
+        requestId?: string;
+    }): MaybePromise<WorkerAssignResult>;
+    heartbeatWorker(input: {
+        workId: string;
         token: number;
         callerBotId?: string;
-    }): MaybePromise<WorkerLeaseRecord>;
-    releaseWorkerLease(input: {
-        leaseId: string;
+    }): MaybePromise<WorkerRecord>;
+    releaseWorker(input: {
+        workId: string;
         token?: number;
         callerBotId?: string;
-    }): MaybePromise<WorkerLeaseRecord>;
-    revokeWorkerLease(input: {
-        leaseId: string;
+    }): MaybePromise<WorkerRecord>;
+    revokeWorker(input: {
+        workId: string;
         reason?: string;
         callerBotId?: string;
-    }): MaybePromise<WorkerLeaseRecord>;
-    listWorkerLeases(filter?: WorkerLeaseListFilter): MaybePromise<WorkerLeaseRecord[]>;
+    }): MaybePromise<WorkerRecord>;
     writeWorkerOutput(input: {
         workId: string;
         workitemId: string;
@@ -130,17 +133,17 @@ export interface WorkerLeasePortStore {
         fencingToken: number;
         deliverable?: string;
         receipt?: string;
-    }): MaybePromise<WorkerLeaseWriteResult>;
+    }): MaybePromise<WorkerWriteResult>;
 }
 
 /**
- * worker 租约宿主（`worker_lease_*` 工具用）。
+ * 执行者（worker）宿主（`work_worker_*` 工具用）。
  *
  * `botId` = 调用者自己（worker 写时 = workerBotId；owner 派活时 = parentBotId）；
  * `workIdOf` = 校验并解析工具**显式传入**的 workId（与 `WorkItemHost.workIdOf` 同一口径）。
  */
-export interface WorkerLeaseHost {
-    store: WorkerLeasePortStore;
+export interface WorkWorkerHost {
+    store: WorkWorkerPortStore;
     botId: string;
     workIdOf: (input: unknown) => MaybePromise<string>;
 }

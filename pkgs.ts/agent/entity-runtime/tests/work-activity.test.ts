@@ -31,7 +31,7 @@ describe('lastActivityAtByWork（Work 最后活动时间）', () => {
         expect(map['nope']).toBeUndefined();
     });
 
-    it('六类来源取最晚：WorkItem / journal / 产物 / flow 事件 / 租约', () => {
+    it('六类来源取最晚：WorkItem / journal / 产物 / flow 事件 / 执行者事件', () => {
         const store = setup();
         const base = Date.now();
         // WorkItem 的活动
@@ -54,9 +54,9 @@ describe('lastActivityAtByWork（Work 最后活动时间）', () => {
         // 租约：建租约后 updated_at 进活动时间
         seedBot(store, { id: 'owner-act', type: 'project', domainId: 'w-act' });
         store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-act' WHERE id = 'w-act'").run();
-        const lease = store.acquireWorkerLease({ workId: 'w-act', parentBotId: 'owner-act' });
+        const assigned = store.assignWorker({ workId: 'w-act', parentBotId: 'owner-act' });
         const withLease = store.workActivityAt('w-act') ?? 0;
-        expect(withLease).toBeGreaterThanOrEqual(lease.updatedAt);
+        expect(withLease).toBeGreaterThanOrEqual(assigned.worker.startedAt);
         expect(store.lastActivityAtByWork(['w-act'])['w-act']).toBe(withLease);
     });
 });

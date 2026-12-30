@@ -806,21 +806,22 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
-     * worker 租约（批 15 / lab：worker session 暴露）。
-     * 一条 lease 带 sessionId —— 打开它的 `chat.history(sessionId)` 就是子 bot 的会话。
+     * Work 的执行者（worker；Work #281：执行者并回 Work 行，1:1）。
+     * 每个 WorkerRecord 带 sessionId —— 打开它的 `chat.history(sessionId)` 就是 worker 会话。
      */
-    readonly workerLeases = {
-        list: (
-            input: {
-                workId?: string;
-                workIds?: string[];
-                workitemId?: string;
-                status?: string;
-                /** false = 只要租约行，不算 activity 投影（省掉全局聚合与逐 Work 查结局） */
-                activity?: boolean;
-            } = {},
-        ): Promise<{ leases: Array<Record<string, unknown>> }> =>
-            this.call('workerLeases.list', input) as Promise<{ leases: Array<Record<string, unknown>> }>,
+    readonly worksWorker = {
+        list: (input: {
+            workId?: string;
+            workIds?: string[];
+            workerBotId?: string;
+            status?: string;
+            /** false = 只要执行者行，不算 activity 投影 */
+            activity?: boolean;
+        } = {}): Promise<{ workers: Array<Record<string, unknown>>; activity?: Record<string, unknown> }> =>
+            this.call('works.worker.list', input) as Promise<{
+                workers: Array<Record<string, unknown>>;
+                activity?: Record<string, unknown>;
+            }>,
     };
 
     /**

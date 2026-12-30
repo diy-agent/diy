@@ -89,7 +89,7 @@ export interface Harness {
 
 /** 与 apps/diy 同一份装配：通用工具（chat-tools）+ 域工具（work-tools，注入域枚举） */
 function buildHarnessTools(options: ChatToolsOptions): ToolSet {
-    const { onJournal, workItems, artifacts, workerLeases, ...generic } = options;
+    const { onJournal, workItems, artifacts, workers, ...generic } = options;
     return {
         ...buildChatTools(generic),
         ...buildWorkTools({
@@ -97,7 +97,7 @@ function buildHarnessTools(options: ChatToolsOptions): ToolSet {
             journalKinds: JOURNAL_KINDS,
             ...(workItems === undefined ? {} : { workItems }),
             ...(artifacts === undefined ? {} : { artifacts }),
-            ...(workerLeases === undefined ? {} : { workerLeases }),
+            ...(workers === undefined ? {} : { workers }),
             artifactKinds: ARTIFACT_KINDS,
         }),
     };

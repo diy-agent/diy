@@ -9,14 +9,13 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-    latestLeaseByWork,
     workerActivityByWork,
     type WorkerActivityDeps,
-    type WorkerLeaseLite,
+    type WorkerLite,
 } from '../server/worker-activity';
 
-function lease(over: Partial<WorkerLeaseLite> & { workId: string; sessionId: string; workerBotId: string }): WorkerLeaseLite {
-    return { status: 'active', fencingToken: 1, createdAt: 1, ...over };
+function lease(over: Partial<WorkerLite> & { workId: string; sessionId: string; workerBotId: string }): WorkerLite {
+    return { status: 'active', fencingToken: 1, startedAt: 1, ...over };
 }
 
 function depsOf(over: Partial<WorkerActivityDeps> = {}): WorkerActivityDeps {
@@ -29,19 +28,6 @@ function depsOf(over: Partial<WorkerActivityDeps> = {}): WorkerActivityDeps {
         ...over,
     };
 }
-
-describe('latestLeaseByWork：每 Work 只取最新租约', () => {
-    it('fencing token 大的胜出；同 token 取 createdAt 更新的', () => {
-        const latest = latestLeaseByWork([
-            lease({ workId: 'w1', sessionId: 's-old', workerBotId: 'b-old', status: 'released', fencingToken: 1, createdAt: 100 }),
-            lease({ workId: 'w1', sessionId: 's-new', workerBotId: 'b-new', fencingToken: 2, createdAt: 200 }),
-            lease({ workId: 'w2', sessionId: 's-2a', workerBotId: 'b-2a', fencingToken: 1, createdAt: 100 }),
-            lease({ workId: 'w2', sessionId: 's-2b', workerBotId: 'b-2b', fencingToken: 1, createdAt: 300 }),
-        ]);
-        expect(latest.get('w1')?.sessionId).toBe('s-new');
-        expect(latest.get('w2')?.sessionId).toBe('s-2b');
-    });
-});
 
 describe('workerActivityByWork：按 Work 投影 worker 会话活动', () => {
     it('running / queued / pendingAsks / unread / broken 各归各的会话', async () => {
@@ -67,24 +53,6 @@ describe('workerActivityByWork：按 Work 投影 worker 会话活动', () => {
         expect(activity['w-ask']).toEqual({ running: false, queued: 1, pendingAsks: 2, unread: 0, broken: false });
         expect(activity['w-err']).toEqual({ running: false, queued: 0, pendingAsks: 0, unread: 0, broken: true });
         expect(calls).toContainEqual(['s-run', 'b-run']);
-    });
-
-    it('只算最新租约的会话（老 worker 会话的 running 不挂在 Work 上）', async () => {
-        const seen: string[] = [];
-        const activity = await workerActivityByWork(
-            [
-                lease({ workId: 'w1', sessionId: 's-old', workerBotId: 'b-old', status: 'revoked', fencingToken: 1, createdAt: 100 }),
-                lease({ workId: 'w1', sessionId: 's-new', workerBotId: 'b-new', fencingToken: 2, createdAt: 200 }),
-            ],
-            depsOf({
-                isRunning: async (chatId) => {
-                    seen.push(chatId);
-                    return chatId === 's-old';
-                },
-            }),
-        );
-        expect(seen).toEqual(['s-new']);
-        expect(activity['w1']?.running).toBe(false);
     });
 
     it('broken 用 needsAttentionOutcome 口径：interrupted 不算错', async () => {

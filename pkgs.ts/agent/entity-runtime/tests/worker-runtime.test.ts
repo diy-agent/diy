@@ -1,4 +1,4 @@
-// worker-lease-runtime.test.ts —— worker 租约的宿主自动续租（#259 u1）与恢复续租（#259 u2）。
+// worker-runtime.test.ts —— Work 执行者（worker）的宿主自动续期（#259 u1）与恢复续期（#259 u2）；Work #281 模型。
 //
 // 判据（用户口径）：
 //   · u1：只要 worker 会话还在跑（turn.start / step / 工具 / chat 等事件），宿主自动续租；
@@ -24,50 +24,50 @@ function workerFixture() {
     seedBot(store, { id: 'owner-bot', type: 'project', domainId: TEST_PROJECT_ID });
     store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
     const workitem = store.saveWorkItem({ workId: 't1', workitem: '做点事', status: 'open' });
-    const lease = store.acquireWorkerLease({ workId: 't1' });
-    const spec = store.workerChatOf(lease.sessionId);
+    const { worker } = store.assignWorker({ workId: 't1' });
+    const spec = store.workerChatOf(worker.sessionId);
     if (spec === undefined) throw new Error('workerChatOf 没给出 worker 会话投影');
-    return { store, lease, spec, workitem };
+    return { store, worker, spec, workitem };
 }
 
-describe('worker 租约宿主自动续租 / 恢复续租（#259）', () => {
+describe('worker 宿主自动续期 / 恢复续期（#259）', () => {
     it('u1：worker 会话一有活动（turn.start 等）宿主自动续租 —— 过期前也不再靠模型手动 heartbeat', async () => {
-        const { store, lease, spec } = workerFixture();
-        // 把租约推到过期（模拟长时间在跑 / 上次宿主不在）：事件到来后应被续回 active
-        store.db.prepare("UPDATE work_worker_leases SET status = 'active', expires_at = 1 WHERE id = ?").run(lease.id);
+        const { store, worker, spec } = workerFixture();
+        // 把执行者推到过期（模拟长时间在跑 / 上次宿主不在）：事件到来后应被续回 active
+        store.db.prepare("UPDATE work_works SET worker_expires_at = 1 WHERE id = 't1'").run();
 
         const h = await makeChat({ spec, store });
         await h.chat.say({ text: '开始干活', author: HUMAN });
 
         await waitFor(() => {
-            const fresh = store.workerLeaseOf(lease.id);
+            const fresh = store.workerOfWork('t1');
             return fresh?.status === 'active' && fresh.expiresAt > Date.now() + 5 * 60_000;
         });
-        const fresh = store.workerLeaseOf(lease.id);
+        const fresh = store.workerOfWork('t1');
         expect(fresh?.status).toBe('active');
-        expect(fresh?.fencingToken).toBe(lease.fencingToken);
+        expect(fresh?.fencingToken).toBe(worker.fencingToken);
         expect(fresh?.endedAt).toBeNull();
-        // 续租不动 fencing token（模型手里的旧 token 仍然有效）
-        expect(fresh?.workerBotId).toBe(lease.workerBotId);
+        // 续期不动 fencing token（模型手里的旧 token 仍然有效）
+        expect(fresh?.workerBotId).toBe(worker.workerBotId);
     });
 
     it('u2：重启恢复（recover）时先续租再重投 —— expired 租约续回 active，工作接着跑', async () => {
-        const { store, lease, spec } = workerFixture();
-        // 进程死前留下的 pending 投递 + 已过期的租约
+        const { store, worker, spec } = workerFixture();
+        // 进程死前留下的 pending 投递 + 已过期的执行者
         store.setDelivery({
-            chatId: lease.sessionId,
+            chatId: worker.sessionId,
             messageId: 'm-recover',
-            botId: lease.workerBotId,
+            botId: worker.workerBotId,
             state: 'pending',
             text: '继续干活',
         });
-        store.db.prepare('UPDATE work_worker_leases SET expires_at = 1 WHERE id = ?').run(lease.id);
-        expect(store.workerLeaseOf(lease.id)?.status).toBe('expired');
+        store.db.prepare("UPDATE work_works SET worker_expires_at = 1 WHERE id = 't1'").run();
+        expect(store.workerOfWork('t1')?.status).toBe('expired');
 
         const h = await makeChat({ spec, store });
         await h.chat.recover();
 
-        const fresh = store.workerLeaseOf(lease.id);
+        const fresh = store.workerOfWork('t1');
         expect(fresh?.status).toBe('active');
         expect(fresh?.endedAt).toBeNull();
         expect(fresh?.expiresAt).toBeGreaterThan(Date.now() + 5 * 60_000);
@@ -75,10 +75,10 @@ describe('worker 租约宿主自动续租 / 恢复续租（#259）', () => {
         await waitFor(
             () =>
                 store
-                    .listDeliveries(lease.sessionId)
+                    .listDeliveries(worker.sessionId)
                     .find((item) => item.messageId === 'm-recover')?.state === 'delivered',
         );
-        const delivery = store.listDeliveries(lease.sessionId).find((item) => item.messageId === 'm-recover');
+        const delivery = store.listDeliveries(worker.sessionId).find((item) => item.messageId === 'm-recover');
         expect(delivery?.state).toBe('delivered');
         expect(h.runs.length).toBeGreaterThan(0);
     });
