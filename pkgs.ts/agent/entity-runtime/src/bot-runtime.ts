@@ -96,7 +96,6 @@ import {
     DEFAULT_MAX_STEPS,
     MAX_RETRIES,
     instructionsOf,
-    staticSigOf,
     selfcheckInstruction,
     describeToolsDiff,
     diffToolsDigest,
@@ -281,6 +280,10 @@ export interface BotRuntimeDeps {
      * thunk：系统配置里改完立刻生效，不必重建房间。
      */
     compactTriggerTokens?: () => number | undefined;
+    /** 模型 prompt cache TTL 估计（ms）供触发压缩；不传 = 不判断缓存过期 */
+    cacheTtlMsOf?: (modelKey: string) => number | undefined;
+    /** 缓存过期触发的最少上下文 token（缺省 100k） */
+    cacheCompactMinTokens?: number;
     /** 房间的工作目录；不传 = 不给文件/命令工具（只用内置 get_time） */
     cwd?: string;
     /**
@@ -2925,22 +2928,10 @@ export class BotRuntime {
                     kind: 'strategy-changed',
                     detail: `${persisted.presentation} → ${ctx.presentation}`,
                 });
-            } else if (persisted.staticSig !== undefined && persisted.staticSig !== this.staticSigOfBot(bot.id)) {
-                this.pendingResetKind.set(bot.id, {
-                    kind: 'static-changed',
-                    detail: 'system 静态段变了（工具说明 / 输出约定）',
-                });
             }
         }
         await this.persistContextState(bot.id, ctx, false);
         return ctx;
-    }
-
-    /** system 静态段指纹（与信封 helpSig 并列；改了 toolsHint / OUTPUT_CONVENTIONS 就变） */
-    private staticSigOfBot(botId: string): string {
-        // 2026-12-27（u13）：tools / conventions / systemNote 都搬成 provider 了 → 静态段只剩空
-        void botId;
-        return staticSigOf({});
     }
 
     /** 当前想要用的呈现策略（混沌注入优先；否则配置；缺省 envelope-in-system） */
@@ -2975,7 +2966,6 @@ export class BotRuntime {
             initialUser: ctx.initialUser,
             presentation: ctx.presentation,
             helpSig: ctx.helpSig,
-            staticSig: this.staticSigOfBot(botId),
             snapshot,
             ...(toolsHash === undefined ? {} : { toolsHash }),
             ...(toolsDigest === undefined ? {} : { toolsDigest }),
@@ -3121,9 +3111,7 @@ export class BotRuntime {
     private applyPendingDrift(botId: string, session: TurnEngine): void {
         const pending = this.pendingResetKind.get(botId);
         if (pending === undefined) return;
-        // 静态段变了算「指令 / 约定改」：结算行 source 留 `instructions`（其余沿用 bot-runtime）
-        const source = pending.kind === 'static-changed' ? 'instructions' : 'bot-runtime';
-        session.noteUncontrolledChange(pending.detail ?? pending.kind, source);
+        session.noteUncontrolledChange(pending.detail ?? pending.kind, 'bot-runtime');
     }
 
     /**
@@ -3211,6 +3199,10 @@ export class BotRuntime {
             ...(this.deps.compactTriggerTokens === undefined
                 ? {}
                 : { compactTriggerTokens: this.deps.compactTriggerTokens }),
+            ...(this.deps.cacheTtlMsOf === undefined ? {} : { cacheTtlMsOf: this.deps.cacheTtlMsOf }),
+            ...(this.deps.cacheCompactMinTokens === undefined
+                ? {}
+                : { cacheCompactMinTokens: this.deps.cacheCompactMinTokens }),
             ...(this.deps.windowTokens === undefined ? {} : { windowTokens: this.deps.windowTokens }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),

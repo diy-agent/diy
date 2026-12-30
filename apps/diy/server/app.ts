@@ -63,7 +63,7 @@ import {
 import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy-runtime';
 import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } from './wait-bus';
 import { openMcpHub, type McpHub } from './mcp';
-import { cacheStateOf } from './cache-state';
+import { cacheStateOf, cacheTtlOf } from './cache-state';
 import { workerActivityByWork } from './worker-activity';
 import { createActivityFeed } from './activity-feed';
 import { backfillFlowWorkLevel, type FlowBackfillDb } from './flow-backfill';
@@ -151,6 +151,7 @@ import {
     GoUsageMonitor,
     modelProviders,
     modelRatesOf,
+    parseModelKey,
     snapshotAvailable,
 } from '@diy-agent/model-runtime';
 import {
@@ -2106,6 +2107,14 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
             budget: config.compact,
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
             compactTriggerTokens: () => config.compact.triggerTokens,
+            // 缓存过期触发：按 provider TTL 表估（与底栏「缓存剩余」同一张表）
+            cacheTtlMsOf: (modelKey) => {
+                try {
+                    return cacheTtlOf(parseModelKey(modelKey).provider);
+                } catch {
+                    return cacheTtlOf(undefined);
+                }
+            },
             onCompact: (bot, event) => {
                 logCompact(spec.id, bot, event);
                 // 房间变化（wait.watch 盯 compact）→ 顺便认领最早的 chat.compact op（FEFO）

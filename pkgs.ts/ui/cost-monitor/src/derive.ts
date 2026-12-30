@@ -25,7 +25,6 @@ export type ResetKind =
     | 'compact'
     | 'uncontrolled-change'
     | 'help-changed'
-    | 'static-changed'
     | 'strategy-changed'
     | 'model-changed'
     | 'reset'
@@ -35,7 +34,6 @@ export const RESET_KIND_ORDER: readonly ResetKind[] = [
     'compact',
     'uncontrolled-change',
     'help-changed',
-    'static-changed',
     'strategy-changed',
     'model-changed',
     'reset',
@@ -46,7 +44,6 @@ export const RESET_KIND_LABEL: Record<ResetKind, string> = {
     compact: '压缩换段',
     'uncontrolled-change': '不可控前缀变更',
     'help-changed': 'help 段变',
-    'static-changed': '静态段变',
     'strategy-changed': '策略切换',
     'model-changed': '换模型',
     reset: '清零',
@@ -60,7 +57,6 @@ export function resetKindOf(row: Pick<CostRequest, 'knownResetKind' | 'knownRese
         raw === 'compact' ||
         raw === 'uncontrolled-change' ||
         raw === 'help-changed' ||
-        raw === 'static-changed' ||
         raw === 'strategy-changed' ||
         raw === 'model-changed' ||
         raw === 'reset'
@@ -82,7 +78,6 @@ export const CLASS_ORDER: readonly CostClass[] = [
     'known-reset:compact',
     'known-reset:uncontrolled-change',
     'known-reset:help-changed',
-    'known-reset:static-changed',
     'known-reset:strategy-changed',
     'known-reset:model-changed',
     'known-reset:reset',
@@ -97,7 +92,6 @@ export const CLASS_LABEL: Record<CostClass, string> = {
     'known-reset:compact': '换段 · 压缩',
     'known-reset:uncontrolled-change': '换段 · 不可控前缀',
     'known-reset:help-changed': '换段 · help 变',
-    'known-reset:static-changed': '换段 · 静态段变',
     'known-reset:strategy-changed': '换段 · 策略切换',
     'known-reset:model-changed': '换段 · 换模型',
     'known-reset:reset': '换段 · 清零',
@@ -112,7 +106,6 @@ export const CLASS_VAR: Record<CostClass, string> = {
     'known-reset:compact': '--chart-3',
     'known-reset:uncontrolled-change': '--chart-4',
     'known-reset:help-changed': '--chart-5',
-    'known-reset:static-changed': '--chart-4',
     'known-reset:strategy-changed': '--chart-1',
     'known-reset:model-changed': '--chart-3',
     'known-reset:reset': '--muted-foreground',
@@ -599,7 +592,6 @@ export function kpisOf(rows: readonly CostRow[], options: { currentVersion?: str
         compact: 0,
         'uncontrolled-change': 0,
         'help-changed': 0,
-        'static-changed': 0,
         'strategy-changed': 0,
         'model-changed': 0,
         reset: 0,

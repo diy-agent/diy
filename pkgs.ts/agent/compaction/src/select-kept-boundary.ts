@@ -73,6 +73,18 @@ export function triggerTokensOf(windowTokens: number): number {
 }
 
 /**
+ * 统一触发线：窗口默认线（W − max(10%W, 16k)）与配置上限（compact.json triggerTokens）取 min。
+ * 配置只能把线往下压，不能把窗口顶爆；窗口未知时若给了配置就用配置。
+ */
+export function effectiveTriggerTokensOf(windowTokens: number | undefined, limitTokens?: number): number {
+    const cap = limitTokens !== undefined && limitTokens > 0 ? Math.floor(limitTokens) : undefined;
+    if (windowTokens === undefined || !(windowTokens > 0)) return cap ?? 0;
+    const derived = triggerTokensOf(windowTokens);
+    if (derived <= 0) return cap ?? 0;
+    return cap === undefined ? derived : Math.min(derived, cap);
+}
+
+/**
  * 压缩用的窗口 = 消息预算 = 窗口 − 输出预留。
  *
  * 窗口是 **input + output 共享**的（deepseek 等：`input + max_tokens ≤ window`），所以压缩判据

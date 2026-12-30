@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ModelMessage } from 'ai';
 
-import { diagnoseWatermark, estimateMessagesTokens, guardMessages, watermarkOf } from '@diy-agent/agent';
+import { cacheExpiredTriggerOf, diagnoseWatermark, estimateMessagesTokens, guardMessages, watermarkOf } from '@diy-agent/agent';
 
 const big = (chars: number): string => 'x'.repeat(chars);
 
@@ -78,6 +78,21 @@ describe('guardMessages', () => {
         expect(guardMessages(messages, { windowTokens: 100_000 })).toBeNull();
         // 把 8 万的 system 算进来就超线了
         expect(guardMessages(messages, { windowTokens: 100_000, fixedTokens: 80_000 })).not.toBeNull();
+    });
+
+    it('配置上限触发线（compact.json triggerTokens）与窗口默认线取 min', async () => {
+        // 10k 窗口：默认线 = 10k − max(1k,16k) = 0（不自动触发）；配置 5k 生效；配置 5M 也不抬高
+        const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 40_000)];
+        expect(guardMessages(messages, { windowTokens: 10_000 })).toBeNull();
+        expect(guardMessages(messages, { windowTokens: 10_000, triggerTokens: 5_000 })).not.toBeNull();
+        expect(guardMessages(messages, { windowTokens: 10_000, triggerTokens: 5_000_000 })).toBeNull();
+    });
+
+    it('缓存过期触发判定：idle ≥ TTL 且上下文够大才触发', () => {
+        expect(cacheExpiredTriggerOf({ cacheTtlMs: 40 * 60_000, idleMs: 39 * 60_000, totalTokens: 500_000 })).toBe(false);
+        expect(cacheExpiredTriggerOf({ cacheTtlMs: 40 * 60_000, idleMs: 40 * 60_000, totalTokens: 50_000 })).toBe(false);
+        expect(cacheExpiredTriggerOf({ cacheTtlMs: 40 * 60_000, idleMs: 40 * 60_000, totalTokens: 100_000 })).toBe(true);
+        expect(cacheExpiredTriggerOf({ totalTokens: 500_000 })).toBe(false);
     });
 
     it('小输出不折（折了只是噪音）', async () => {

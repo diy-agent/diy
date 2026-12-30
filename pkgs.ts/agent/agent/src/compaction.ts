@@ -29,7 +29,7 @@ import {
     selectCompactableRange,
     summaryExtractionPrompt,
     summaryHasContent,
-    triggerTokensOf,
+    effectiveTriggerTokensOf,
     type CompactableMessage,
     type SummaryData,
 } from '@diy-agent/compaction';
@@ -362,7 +362,7 @@ export const simpleCompactor: Compactor = {
         //    取两者较大值：估算只看 transcript（不含 tools / system），实测是上一轮的，
         //    宁可早压一次也不赌「下一条工具结果刚好不超」。
         // 配置里给了覆盖值就用它（测自动压缩用），否则仍按窗口推算
-        const triggerTokens = overrideTriggerTokens ?? (windowTokens === undefined ? 0 : triggerTokensOf(windowTokens));
+        const triggerTokens = effectiveTriggerTokensOf(windowTokens, overrideTriggerTokens);
 
         if (!force) {
             if (!(triggerTokens > 0)) return null;
