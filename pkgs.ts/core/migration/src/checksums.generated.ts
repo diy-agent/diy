@@ -164,5 +164,6 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'workflow-status-words': 'e769cf33124bfc3a', /* 044-workflow-status-words.ts */
     'workflow-title': 'e55346d563821657', /* 047-workflow-title.ts */
     'workflow-units': 'cecedd4f21e065e5', /* 040-workflow-units.ts */
+    'workitem-priority': '4d627c78c9eb0676', /* 161-workitem-priority.ts */
     'workitem-rename': 'd4ef98d34baf5621', /* 147-workitem-rename.ts */
 };

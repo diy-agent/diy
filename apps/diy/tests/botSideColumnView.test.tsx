@@ -15,7 +15,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     works: [] as Array<Record<string, unknown>>,
-    summaries: {} as Record<string, { rows: Array<Record<string, unknown>>; leases: Array<Record<string, unknown>> }>,
+    summaries: {} as Record<
+        string,
+        {
+            rows: Array<Record<string, unknown>>;
+            leases: Array<Record<string, unknown>>;
+            /** Work 级优先级投影（boards.priority） */
+            priority?: string;
+        }
+    >,
     opened: [] as string[],
     conversationSnapshot: { asks: [] as Array<Record<string, unknown>> },
     /** useWorks 的订阅者（模拟 entity-chat 的 useSyncExternalStore store） */
@@ -41,11 +49,19 @@ vi.mock('@diy-agent/entity-chat', async () => {
         diy: {
             workItems: {
                 list: (id: string) => Promise.resolve({ rows: mocks.summaries[id]?.rows ?? [] }),
-                // #263 起左侧栏用批量口：一次取多个 Work 的账本
+                // #263 起左侧栏用批量口：一次取多个 Work 的账本（带 Work 级 priority 投影）
                 boards: (ids: string[]) =>
                     Promise.resolve({
                         boards: Object.fromEntries(
-                            ids.map((id) => [id, { rows: mocks.summaries[id]?.rows ?? [] }]),
+                            ids.map((id) => [
+                                id,
+                                {
+                                    rows: mocks.summaries[id]?.rows ?? [],
+                                    ...(mocks.summaries[id]?.priority === undefined
+                                        ? {}
+                                        : { priority: mocks.summaries[id]?.priority }),
+                                },
+                            ]),
                         ),
                     }),
             },
@@ -108,6 +124,8 @@ vi.mock('@diy-agent/entity-chat', async () => {
         navigate: () => {},
         addressOf: (page: string, id?: string) => (id === undefined ? `/${page}` : `/${page}/${id}`),
         BotAvatar: () => null,
+        PriorityBadge: ({ priority }: { priority: string }) =>
+            React.createElement('span', { 'data-priority-badge': priority }, priority),
         chatTitle: (chat: Record<string, unknown>) => String(chat['title'] ?? chat['id'] ?? ''),
         formatAtAbsolute: () => '',
         formatWorkActivity: () => undefined,
@@ -458,5 +476,34 @@ describe('验收后不刷新页面就更新（2026-12-30 回归）', () => {
         expect(mocks.refreshCalls).toBeGreaterThanOrEqual(1);
         expect(container.querySelector('[data-work-card="w-open"]')).toBeNull();
         expect(container.querySelector('[data-todo-work="w-open"]')).toBeNull();
+    });
+});
+
+describe('BotSideColumn 优先级（#278）', () => {
+    it('Works 按 Work 级优先级排序（P0 → P2 → 未设）；卡片头带 Work 级徽章', async () => {
+        mocks.works.push(
+            { id: 'w-p2', projectId: 'proj:1', status: 'open', title: '中优先', number: 5 },
+            { id: 'w-p0', projectId: 'proj:1', status: 'open', title: '最优先', number: 4 },
+        );
+        mocks.summaries['w-p2'] = {
+            rows: [{ id: 'p2-1', number: 1, workitem: '中', status: 'open', priority: 'P2' }],
+            leases: [],
+            priority: 'P2',
+        };
+        mocks.summaries['w-p0'] = {
+            rows: [{ id: 'p0-1', number: 1, workitem: '急', status: 'open', priority: 'P0' }],
+            leases: [],
+            priority: 'P0',
+        };
+        await renderColumn();
+
+        const cards = [...container.querySelectorAll('[data-work-card-wrap]')].map((el) =>
+            el.getAttribute('data-work-card-wrap'),
+        );
+        // P0 → P2 → 未设（w-open）；同优先级保持原序
+        expect(cards).toEqual(['w-p0', 'w-p2', 'w-open']);
+        expect(container.querySelector('[data-work-card-wrap="w-p0"] [data-priority-badge="P0"]')).not.toBeNull();
+        expect(container.querySelector('[data-work-card-wrap="w-p2"] [data-priority-badge="P2"]')).not.toBeNull();
+        expect(container.querySelector('[data-work-card-wrap="w-open"] [data-priority-badge]')).toBeNull();
     });
 });

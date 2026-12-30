@@ -392,6 +392,75 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
+    it('优先级：workItems.setPriority 挂在 WorkItem 上；Work 优先级 = WorkItems 最大优先级投影（boards / works.list）', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const seed = openStore(join(home, 'diy.db'));
+            let a = '';
+            let b = '';
+            try {
+                a = seed.saveWorkItem({ workId: 'task:t-001', workitem: '优先级甲', status: 'open' }).id;
+                b = seed.saveWorkItem({ workId: 'task:t-001', workitem: '优先级乙', status: 'open' }).id;
+            } finally {
+                seed.db.close();
+            }
+            // 都没设 → board / works 行都没有 priority 键
+            const before = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
+                input: { id: 'task:t-001' },
+            });
+            expect(before).not.toHaveProperty('priority');
+
+            // 人设 P2 → 单条带出；Work 级投影 = P2
+            const set = await binding.invoke<unknown, { ok: boolean; priority: string | null }>(
+                'diy.workItems.setPriority',
+                { input: { id: 'task:t-001', workItemId: a, priority: 'P2' } },
+            );
+            expect(set).toMatchObject({ ok: true, priority: 'P2' });
+            const afterOne = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
+                input: { id: 'task:t-001' },
+            });
+            expect(afterOne.priority).toBe('P2');
+            expect(afterOne.rows.find((row) => row.id === a)?.priority).toBe('P2');
+            expect(afterOne.rows.find((row) => row.id === b)).not.toHaveProperty('priority');
+
+            // 另一条 P0（更高）→ Work 级投影取最大（P0）
+            await binding.invoke('diy.workItems.setPriority', {
+                input: { id: 'task:t-001', workItemId: b, priority: 'P0' },
+            });
+            const afterTwo = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
+                input: { id: 'task:t-001' },
+            });
+            expect(afterTwo.priority).toBe('P0');
+
+            // works.list 行上也带同一份投影
+            const listed = await binding.invoke<unknown, { works: Array<Record<string, unknown>> }>('diy.works.list', {
+                input: {},
+            });
+            expect(listed.works.find((work) => work['id'] === 'task:t-001')?.['priority']).toBe('P0');
+
+            // 清成 null：这条不再带；Work 投影回到 P2
+            const cleared = await binding.invoke<unknown, { ok: boolean; priority: string | null }>(
+                'diy.workItems.setPriority',
+                { input: { id: 'task:t-001', workItemId: b, priority: null } },
+            );
+            expect(cleared.priority).toBeNull();
+            const afterClear = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
+                input: { id: 'task:t-001' },
+            });
+            expect(afterClear.priority).toBe('P2');
+
+            // 非法枚举 → 拒
+            await expect(
+                binding.invoke('diy.workItems.setPriority', {
+                    input: { id: 'task:t-001', workItemId: a, priority: 'P9' },
+                }),
+            ).rejects.toThrow();
+        } finally {
+            transport.close();
+        }
+    });
+
     it('在办委派判据：lease active 挡验收；pending 但租约已终态（released）不挡验收', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
@@ -693,7 +762,9 @@ describe('委派走 worker 租约（tasks.spawn · PR-B 委派切流）', () => 
                 });
                 // u78：租约是 Work 级 —— 不写某条 WorkItem 的 assignee；159 起那一列也删了
                 expect(
-                    inspect.db.prepare("SELECT 1 AS x FROM pragma_table_info('work_items') WHERE name = 'assignee_bot_id'").get(),
+                    inspect.db
+                        .prepare("SELECT 1 AS x FROM pragma_table_info('work_items') WHERE name = 'assignee_bot_id'")
+                        .get(),
                 ).toBeUndefined();
             } finally {
                 inspect.db.close();
@@ -1373,9 +1444,7 @@ describe('flow-loop（上层监督：默认自动挡（bot 代驾）/ 只读可�
                 const notice = seen
                     .itemsOf('proj:diy', 0)
                     .find(
-                        (item) =>
-                            item.notify?.kind === 'flow-loop' &&
-                            (item.notify['text'] ?? '').includes('待人验收'),
+                        (item) => item.notify?.kind === 'flow-loop' && (item.notify['text'] ?? '').includes('待人验收'),
                     );
                 expect(notice).toBeDefined();
                 expect(notice?.author?.id).toBe('flow-loop');
@@ -1781,7 +1850,9 @@ describe('委派 P0-4 可审回执闭环（外部项目 #143 场景）', () => {
             const inspectAfter = openStore(join(home, 'diy.db'));
             try {
                 expect(
-                    inspectAfter.db.prepare("SELECT 1 AS x FROM pragma_table_info('work_items') WHERE name = 'assignee_bot_id'").get(),
+                    inspectAfter.db
+                        .prepare("SELECT 1 AS x FROM pragma_table_info('work_items') WHERE name = 'assignee_bot_id'")
+                        .get(),
                 ).toBeUndefined();
             } finally {
                 inspectAfter.db.close();
@@ -2339,7 +2410,9 @@ describe('委派走 worker 租约（PR-B 委派切流）', () => {
             const inspectAfterReclaim = openStore(join(home, 'diy.db'));
             try {
                 expect(
-                    inspectAfterReclaim.db.prepare("SELECT 1 AS x FROM pragma_table_info('work_items') WHERE name = 'assignee_bot_id'").get(),
+                    inspectAfterReclaim.db
+                        .prepare("SELECT 1 AS x FROM pragma_table_info('work_items') WHERE name = 'assignee_bot_id'")
+                        .get(),
                 ).toBeUndefined();
             } finally {
                 inspectAfterReclaim.db.close();

@@ -10,8 +10,10 @@ import * as React from 'react';
 
 import { Button, Textarea, TooltipProvider } from '@diy-agent/ui-shadcn';
 
+import type { WorkItemPriority } from '@diy-agent/protocol';
 import type { WorkItemItem, WorkItemStorageView } from '@diy-agent/chat-transport-rpc';
 import { CodePane } from './CodePane';
+import { PriorityBadge, PrioritySelect } from './WorkItemPriority';
 import { humanizeTimestamps } from '../lib/yaml';
 import { type Chat } from '../model';
 import { useWorkItemsSource } from '../workItemsSource';
@@ -36,6 +38,7 @@ function WorkItemRow({
     onCancelEdit,
     onSave,
     onRemove,
+    onPriority,
 }: {
     workitem: WorkItemItem;
     editing: boolean;
@@ -46,6 +49,7 @@ function WorkItemRow({
     onCancelEdit: () => void;
     onSave: () => void;
     onRemove: () => void;
+    onPriority: (next: WorkItemPriority | null) => void;
 }): React.JSX.Element {
     const meta = workItemStatusMeta(workitem.status, false);
     return (
@@ -62,6 +66,7 @@ function WorkItemRow({
                 {workitem.number > 0 && (
                     <span className="shrink-0 font-mono text-muted-foreground">{`#W${String(workitem.number)}`}</span>
                 )}
+                {workitem.priority === undefined ? null : <PriorityBadge priority={workitem.priority} />}
                 <div className="min-w-0 flex-1 overflow-hidden">
                     {editing ? (
                         <div className="flex flex-col gap-1">
@@ -88,6 +93,12 @@ function WorkItemRow({
             </div>
             {editing ? null : (
                 <div className="flex flex-wrap items-center gap-1 pl-3.5">
+                    <PrioritySelect
+                        value={workitem.priority ?? null}
+                        disabled={busy}
+                        ariaLabel={`优先级：#W${String(workitem.number)}`}
+                        onChange={onPriority}
+                    />
                     <Button size="xs" variant="ghost" disabled={busy} onClick={onEdit}>
                         改正文
                     </Button>
@@ -105,7 +116,9 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     const [editingId, setEditingId] = React.useState<string | null>(null);
     const [draft, setDraft] = React.useState('');
     const [busyId, setBusyId] = React.useState<string | null>(null);
-    const { board, error, acceptWork, rejectWork, removeWorkItem, saveWorkItem } = useWorkItemBoard(chat.id);
+    const { board, error, acceptWork, rejectWork, removeWorkItem, saveWorkItem, setPriority } = useWorkItemBoard(
+        chat.id,
+    );
     // 源码只在切过去时才拉（常量开关：不轮询浪费 RPC）
     const { view: textView, error: textError } = useWorkItemText(chat.id, source);
     const [sourceTab, setSourceTab] = React.useState<'storage' | 'task' | 'context'>('storage');
@@ -147,7 +160,8 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
 
     const loading = board === null;
     const workItems = board?.rows ?? [];
-    const allVerified = workItems.length > 0 && workItems.every((row) => row.status === 'done' || row.status === 'closed');
+    const allVerified =
+        workItems.length > 0 && workItems.every((row) => row.status === 'done' || row.status === 'closed');
     const hasDone = workItems.some((row) => row.status === 'done');
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
     const act = async (id: string, action: () => Promise<boolean>): Promise<boolean> => {
@@ -218,11 +232,7 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                 <div className="text-muted-foreground">读取中…</div>
                             ) : (
                                 <CodePane
-                                    text={JSON.stringify(
-                                        humanizeTimestamps({ workItems: storage.workItems }),
-                                        null,
-                                        2,
-                                    )}
+                                    text={JSON.stringify(humanizeTimestamps({ workItems: storage.workItems }), null, 2)}
                                     empty="库里没有 work_items 的行。"
                                     height="min-h-0 flex-1"
                                 />
@@ -257,21 +267,41 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                     <div className="flex flex-col gap-2 p-3 text-xs text-muted-foreground">
                         <div className="font-medium text-foreground">还没有工作</div>
                         <p className="leading-relaxed">
-                            跟 agent 说一句「这件事要解决成什么样」，WorkItem 会长在这里；AI 做完标 done，你点「验收」或「打回」。
+                            跟 agent 说一句「这件事要解决成什么样」，WorkItem 会长在这里；AI 做完标
+                            done，你点「验收」或「打回」。
                         </p>
                     </div>
                 ) : (
                     <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto bg-muted p-1.5">
+                        {board?.priority === undefined ? null : (
+                            <div className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
+                                <span>Work 优先级</span>
+                                <PriorityBadge priority={board.priority} />
+                                <span>（WorkItems 最大优先级投影）</span>
+                            </div>
+                        )}
                         {allVerified ? (
                             <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs">
                                 <span className="min-w-0 flex-1">
-                                    Work 级验收：{hasDone ? 'done 条目全收成 closed 并归档 Work' : 'Work 已全验收，可归档'}
+                                    Work 级验收：
+                                    {hasDone ? 'done 条目全收成 closed 并归档 Work' : 'Work 已全验收，可归档'}
                                 </span>
-                                <Button size="xs" disabled={busyId === '__work__'} data-work-accept onClick={() => void act('__work__', () => acceptWork())}>
+                                <Button
+                                    size="xs"
+                                    disabled={busyId === '__work__'}
+                                    data-work-accept
+                                    onClick={() => void act('__work__', () => acceptWork())}
+                                >
                                     验收 Work（归档）
                                 </Button>
                                 {hasDone ? (
-                                    <Button size="xs" variant="outline" disabled={busyId === '__work__'} data-work-reject onClick={() => void act('__work__', () => rejectWork())}>
+                                    <Button
+                                        size="xs"
+                                        variant="outline"
+                                        disabled={busyId === '__work__'}
+                                        data-work-reject
+                                        onClick={() => void act('__work__', () => rejectWork())}
+                                    >
                                         打回 Work
                                     </Button>
                                 ) : null}
@@ -296,6 +326,7 @@ export function WorkItemBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                     })
                                 }
                                 onRemove={() => void act(workitem.id, () => removeWorkItem(workitem.id))}
+                                onPriority={(next) => void act(workitem.id, () => setPriority(workitem.id, next))}
                             />
                         ))}
                     </div>

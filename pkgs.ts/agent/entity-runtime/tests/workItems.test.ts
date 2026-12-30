@@ -34,6 +34,23 @@ describe('workItemBoard：一本平铺的账本', () => {
         expect(row['workitem']).toBe('A');
     });
 
+    it('优先级：行上带 priority（未设不出键）；Work 级 priority = 最大优先级投影（P0 最高）', () => {
+        const board = workItemBoard([
+            workitem('u1'),
+            { ...workitem('u2'), priority: 'P2' as const },
+            { ...workitem('u3'), priority: 'P0' as const },
+            { ...workitem('u4'), priority: null },
+        ]);
+        expect(board.rows[0]).not.toHaveProperty('priority');
+        expect(board.rows[1]?.priority).toBe('P2');
+        expect(board.rows[2]?.priority).toBe('P0');
+        expect(board.rows[3]).not.toHaveProperty('priority');
+        // Work 级 = 最大优先级投影（P0 最高；不看 done / closed 状态）
+        expect(board.priority).toBe('P0');
+        // 都没设 → 没有这个键
+        expect(workItemBoard([workitem('u1')])).not.toHaveProperty('priority');
+    });
+
     it('历史按最后关闭时间倒序', () => {
         const board = workItemBoard([
             { id: 'a', workitem: 'A', status: 'closed', seq: 1, updatedAt: 100 },
@@ -43,5 +60,3 @@ describe('workItemBoard：一本平铺的账本', () => {
         expect(board.closed).toEqual(['b', 'c', 'a']);
     });
 });
-
-

@@ -13,10 +13,13 @@ import { defaultBotTraitsOf } from './bot-defaults.js';
 import { DEFAULT_SLOW_DB_MS } from './db-tracing.js';
 import {
     eventScopeOf,
+    isWorkItemPriority,
+    workItemPriorityRank,
     type ApprovalMode,
     type FlowCatalog,
     type FlowEventRecord,
     type FlowMove,
+    type WorkItemPriority,
 } from '@diy-agent/protocol';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 
@@ -688,6 +691,11 @@ export interface Store {
     lastActivityAtByWork(workIds: readonly string[]): Record<string, number>;
     /** 单个 Work 的最后活动时刻；没有 → undefined */
     workActivityAt(workId: string): number | undefined;
+    /**
+     * 每个 Work 的**优先级投影**（2026-12-30 Work #278）：= 它全部 WorkItems 的最大优先级（P0 最高）。
+     * 只读投影（不落列、不迁移）；一个 WorkItem 都没设 priority 的 Work 不出键。
+     */
+    priorityByWork(workIds: readonly string[]): Record<string, WorkItemPriority>;
     /** 阶段动作（advance / skip / reject / assess）：改 work_works.flow_current + 追加事件 */
     moveWorkFlow(
         workId: string,
@@ -2908,6 +2916,32 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         return out;
     };
 
+    /**
+     * Work 级优先级投影（2026-12-30 Work #278）：= 该 Work 全部 WorkItems 的最大优先级（P0 最高）。
+     * 只读投影，不落列；没有任何 WorkItem 设了 priority 的 Work 不出键。
+     */
+    const priorityByWork = (workIds: readonly string[]): Record<string, WorkItemPriority> => {
+        const ids = [...new Set(workIds.filter((id) => typeof id === 'string' && id !== ''))];
+        const out: Record<string, WorkItemPriority> = {};
+        if (ids.length === 0) return out;
+        const marks = ids.map(() => '?').join(',');
+        try {
+            const rows = db
+                .prepare(`SELECT work_id, priority FROM work_items WHERE work_id IN (${marks}) AND priority IS NOT NULL`)
+                .all(...ids) as Array<Record<string, unknown>>;
+            for (const row of rows) {
+                const workId = row['work_id'];
+                const p = row['priority'];
+                if (typeof workId !== 'string' || !isWorkItemPriority(p)) continue;
+                const best = out[workId];
+                if (best === undefined || workItemPriorityRank(p) < workItemPriorityRank(best)) out[workId] = p;
+            }
+        } catch {
+            /* 剪裁过的测试库（没有 work_items 表）当没优先级：只读投影不该炸 */
+        }
+        return out;
+    };
+
     return {
         db,
         ensureBot(domainType: string, domainId: string): string {
@@ -3656,6 +3690,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         workActivityAt(workId: string): number | undefined {
             return lastActivityAtByWork([workId])[workId];
+        },
+        priorityByWork(workIds: readonly string[]): Record<string, WorkItemPriority> {
+            return priorityByWork(workIds);
         },
         moveWorkFlow(
             workId: string,

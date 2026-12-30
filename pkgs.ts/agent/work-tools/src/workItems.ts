@@ -14,7 +14,7 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
 import type { WorkItemHost } from '@diy-agent/work-contracts';
-import type { WorkItemRecord, WorkItemStatus } from '@diy-agent/work/store';
+import type { WorkItemPriority, WorkItemRecord, WorkItemStatus } from '@diy-agent/work/store';
 
 /**
  * WorkItem 短名：全文第一行、截到 `max` 字（超出加省略号）。
@@ -49,6 +49,7 @@ function itemOf(workitem: WorkItemRecord): {
     number: number;
     workitem: string;
     status: WorkItemStatus;
+    priority: WorkItemPriority | null;
     source: string;
 } {
     return {
@@ -56,6 +57,7 @@ function itemOf(workitem: WorkItemRecord): {
         number: workitem.number,
         workitem: workitem.workitem,
         status: workitem.status,
+        priority: workitem.priority,
         source: workitem.source,
     };
 }
@@ -77,7 +79,8 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                 '',
                 ACCOUNT_FLOW,
                 '',
-                '**WorkItem 只有两样东西**：`workitem`（WorkItem 全文，唯一的名字）+ `status`（`open` / `done` / `closed`）。',
+                '**WorkItem 的字段**：`workitem`（WorkItem 全文，唯一的名字）+ `status`（`open` / `done` / `closed`）+ 可选 `priority`（P0 最高 / P1 / P2 / P3；未设 = null）。',
+                '**优先级只在用户明确说了时才写**（如「这个 P0」）—— 别自己给人家的活定级；`priority: null` = 清成未设。',
                 '**做法 / 步骤 / 计划不写进 WorkItem** —— 写 journal / 消息里；不写进 `workitem`。',
                 '**写错格子就是把 WorkItem 当记事本**：`workitem` 里出现第二个句号或编号列表 = 该拆成几条。',
                 '**不要为还没想清楚的事硬凑条目**；**不要**在 WorkItem 里排先后。',
@@ -99,6 +102,13 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                                 .enum(['open', 'done'])
                                 .optional()
                                 .describe('open = 还没做完；done = **你标注完成**（人看就是打勾）。不能用它标 closed'),
+                            priority: z
+                                .enum(['P0', 'P1', 'P2', 'P3'])
+                                .nullable()
+                                .optional()
+                                .describe(
+                                    '优先级（P0 最高 → P3）；null = 清成未设；不给 = 不改（新建 = 未设）。只在用户明确说了优先级时写',
+                                ),
                         }),
                     )
                     .min(1),
@@ -126,6 +136,11 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                                 cause: { code: 'worker-lease/scope' },
                             });
                         }
+                        if (item.priority !== undefined) {
+                            throw new Error('worker 不能改 WorkItem 优先级（只许标 done）', {
+                                cause: { code: 'worker-lease/scope' },
+                            });
+                        }
                         if (item.status !== 'done') {
                             throw new Error('worker 只能把已有 WorkItem 标 done（不能 reopen / closed）', {
                                 cause: { code: 'worker-lease/scope' },
@@ -141,6 +156,7 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                             workitem: item.workitem ?? '',
                             ...(host.sourceOf?.() === undefined ? {} : { source: host.sourceOf() }),
                             status: item.status ?? 'open',
+                            ...(item.priority === undefined ? {} : { priority: item.priority }),
                         });
                         touched.push(saved);
                         continue;
@@ -158,6 +174,7 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                         id: item.id,
                         workitem: item.workitem ?? current.workitem,
                         status: nextStatus as WorkItemStatus,
+                        ...(item.priority === undefined ? {} : { priority: item.priority }),
                     });
                     touched.push(saved);
                 }

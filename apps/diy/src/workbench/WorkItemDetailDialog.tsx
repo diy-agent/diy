@@ -6,7 +6,8 @@
 //   · 所属 Work（Work 页已删 / 去聚焦后不再有跳转按钮，只显示归属）。
 import * as React from 'react';
 
-import { Markdown, Modal, diy } from '@diy-agent/entity-chat';
+import type { WorkItemPriority } from '@diy-agent/protocol';
+import { Markdown, Modal, PriorityBadge, PrioritySelect, diy } from '@diy-agent/entity-chat';
 
 export type WorkItemDetailRef = {
     workId: string;
@@ -17,7 +18,7 @@ export type WorkItemDetailRef = {
 };
 
 type DetailShape = {
-    need?: { number?: number; workitem?: string; status?: string };
+    need?: { number?: number; workitem?: string; status?: string; priority?: WorkItemPriority };
     decisions?: Array<{ seq?: number; at?: number; kind?: string; text?: string }>;
     notes?: Array<{ seq?: number; at?: number; kind?: string; text?: string }>;
 };
@@ -35,20 +36,27 @@ function asText(value: unknown): string {
 export function WorkItemDetailDialog({
     target,
     onClose,
+    onChanged,
 }: {
     target: WorkItemDetailRef;
     onClose: () => void;
+    /** 改了优先级等字段后通知外层重拉（左栏卡片里的 Work 优先级随之刷新）；不传 = 不通知 */
+    onChanged?: () => void;
 }): React.JSX.Element {
     const { workId, workTitle, workitemId } = target;
     const [detail, setDetail] = React.useState<DetailShape | null>(null);
     const [raw, setRaw] = React.useState<Record<string, unknown> | null>(null);
     const [error, setError] = React.useState<string | null>(null);
+    // 设完优先级后本地先盖住（不用为了一个 select 重拉整条详情）
+    const [priorityOverride, setPriorityOverride] = React.useState<WorkItemPriority | null | undefined>(undefined);
+    const [priorityBusy, setPriorityBusy] = React.useState(false);
 
     React.useEffect(() => {
         let alive = true;
         setDetail(null);
         setRaw(null);
         setError(null);
+        setPriorityOverride(undefined);
         void Promise.all([
             diy.workItems.get(workId, workitemId) as Promise<DetailShape>,
             // storage 拉整张 work_items 原样表（含 deliverable / receipt 两列）—— 拿不到不算失败
@@ -77,6 +85,27 @@ export function WorkItemDetailDialog({
     const receipt = asText(raw?.['receipt']);
     const decisions = detail?.decisions ?? [];
     const notes = detail?.notes ?? [];
+    const rawPriority = raw?.['priority'];
+    const priority: WorkItemPriority | null =
+        priorityOverride !== undefined
+            ? priorityOverride
+            : (detail?.need?.priority ??
+              (rawPriority === 'P0' || rawPriority === 'P1' || rawPriority === 'P2' || rawPriority === 'P3'
+                  ? rawPriority
+                  : null));
+
+    const changePriority = (next: WorkItemPriority | null): void => {
+        setError(null);
+        setPriorityBusy(true);
+        void diy.workItems
+            .setPriority(workId, workitemId, next)
+            .then((res) => {
+                setPriorityOverride(res.priority);
+                onChanged?.();
+            })
+            .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+            .finally(() => setPriorityBusy(false));
+    };
 
     return (
         <Modal title={`WorkItem ${number === undefined ? workitemId : `#${number}`}`} onClose={onClose} size="wide">
@@ -88,6 +117,13 @@ export function WorkItemDetailDialog({
                             {STATUS_LABEL[status] ?? status}
                         </span>
                     ) : null}
+                    {priority === null ? null : <PriorityBadge priority={priority} />}
+                    <PrioritySelect
+                        value={priority}
+                        disabled={priorityBusy}
+                        ariaLabel={`优先级：#${number === undefined ? workitemId : String(number)}`}
+                        onChange={changePriority}
+                    />
                 </div>
 
                 {error !== null ? <div className="text-destructive">读取详情失败：{error}</div> : null}

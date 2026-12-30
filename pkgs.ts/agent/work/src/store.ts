@@ -5,7 +5,23 @@
 // 2026-12-28：批（work_batches）彻底退役 —— WorkItem 直接挂 Work；flow 游标迁到 `work_works.flow_current`。
 
 import type { DbWriter } from '@diy-agent/sqlite';
-import type { ApprovalMode, FlowCatalog, FlowEventRecord, FlowMove } from '@diy-agent/protocol';
+import {
+    isWorkItemPriority,
+    type ApprovalMode,
+    type FlowCatalog,
+    type FlowEventRecord,
+    type FlowMove,
+    type WorkItemPriority,
+} from '@diy-agent/protocol';
+
+// 优先级的枚举与排序口径住在 protocol（api.ts 的 zod schema 也用同一套值）；
+export {
+    WORKITEM_PRIORITIES,
+    isWorkItemPriority,
+    maxWorkItemPriority,
+    workItemPriorityRank,
+} from '@diy-agent/protocol';
+export type { WorkItemPriority } from '@diy-agent/protocol';
 
 import { flowById, flowView, transitionFlow } from './flows.js';
 
@@ -126,6 +142,11 @@ export interface WorkItemRecord {
     deliverable: string;
     /** worker 的回执（做了什么 + 证据） */
     receipt: string;
+    /**
+     * 优先级（2026-12-30 Work #278）：`P0` 最高 → `P3` 最低；`null` = 未设（**没有默认值**）。
+     * 挂在 WorkItem 上；Work 级优先级 = 它的 WorkItems 的最大优先级投影（不落列）。
+     */
+    priority: WorkItemPriority | null;
 }
 
 /** 写 workitem：`id` / `seq` / 时间戳缺省由 store 补（新 workitem 的 id 走 counters，永不回收） */
@@ -140,10 +161,16 @@ export type WorkItemInput = Omit<
     | 'workitem'
     | 'deliverable'
     | 'receipt'
+    | 'priority'
 > & {
     id?: string;
     /** 用户WorkItem全文（这条工作唯一的「名字」）。更新时缺省沿用库里已有的 */
     workitem?: string;
+    /**
+     * 优先级：`undefined` = 不改（新建 = null）｜ `null` = 清成未设 ｜ `P0`~`P3` = 设定。
+     * 与 `source` 同口径：只在显式给的时候覆盖，缺省沿用库里已有的。
+     */
+    priority?: WorkItemPriority | null;
     /**
      * 来自哪句人话（`entity_items.id`）。缺省沿用库里已有的；新建缺省空串。
      * 同样**不设成必填**：宿主盖章是锦上添花，缺了不该让写入失败。
@@ -195,6 +222,7 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         updatedAt: Number(row['updated_at']),
         deliverable: row['deliverable'] == null ? '' : String(row['deliverable']),
         receipt: row['receipt'] == null ? '' : String(row['receipt']),
+        priority: isWorkItemPriority(row['priority']) ? row['priority'] : null,
     });
 
     const readWorkItem = (workId: string, workItemId: string): WorkItemRecord | undefined => {
@@ -283,6 +311,12 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
             (source === previous?.source && previous?.sourceSeq !== undefined
                 ? previous.sourceSeq
                 : resolveSourceSeq(input.workId, source));
+        // 优先级：undefined = 不改（新建 = null）；null = 清除；其它值必须是合法枚举
+        const priorityInput = input.priority === undefined ? (previous?.priority ?? null) : input.priority;
+        if (priorityInput !== null && !isWorkItemPriority(priorityInput)) {
+            throw new Error(`workitem 优先级不合法：${String(priorityInput)}（只有 P0 / P1 / P2 / P3 或 null）`);
+        }
+        const priority: WorkItemPriority | null = priorityInput;
         const record: WorkItemRecord = {
             workId: input.workId,
             // 号只在**新建**时分配；改标题/换挂点都不动它（否则「#3」会漂成别的WorkItem）
@@ -303,13 +337,14 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
             updatedAt: input.updatedAt ?? now,
             deliverable: previous?.deliverable ?? '',
             receipt: previous?.receipt ?? '',
+            priority,
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
         db.prepare(
-            'INSERT INTO work_items (work_id, id, number, workitem, source_message_id, source_entry_seq, status, seq, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO work_items (work_id, id, number, workitem, source_message_id, source_entry_seq, status, seq, created_at, updated_at, priority) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(work_id, id) DO UPDATE SET workitem=?, source_message_id=?, source_entry_seq=?, status=?, updated_at=?',
+                'ON CONFLICT(work_id, id) DO UPDATE SET workitem=?, source_message_id=?, source_entry_seq=?, status=?, priority=?, updated_at=?',
         ).run(
             record.workId,
             record.id,
@@ -321,10 +356,12 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
             record.seq,
             record.createdAt,
             record.updatedAt,
+            record.priority,
             record.workitem,
             record.source,
             record.sourceSeq ?? null,
             record.status,
+            record.priority,
             record.updatedAt,
         );
         notifyLedger(input.workId);

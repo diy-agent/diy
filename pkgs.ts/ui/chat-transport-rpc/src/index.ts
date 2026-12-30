@@ -42,6 +42,7 @@ import type {
     ModelConfigSnapshot,
     ModelCostView,
     NextRequestPreview,
+    WorkItemPriority,
 } from '@diy-agent/protocol';
 
 export type { Bot, BotRow, JobRunRow };
@@ -60,6 +61,11 @@ export type WorkRow = Chat & {
     readonly createdAt?: number;
     /** Work 最后活动时刻（毫秒；u81：WorkItem / journal / 产物 / flow / 租约 中最晚那个） */
     readonly lastActivityAt?: number;
+    /**
+     * Work 级优先级 = 它全部 WorkItems 的最大优先级投影（P0 最高；2026-12-30 Work #278）。
+     * 不落列，实时算；没有 WorkItem 设了优先级时不出这个键。
+     */
+    readonly priority?: WorkItemPriority;
     readonly taskDir?: string;
 };
 
@@ -249,6 +255,8 @@ export interface WorkItemItem {
     status: 'open' | 'done' | 'closed';
     /** @deprecated 2026-12-13 用户裁「owner 暂时删掉，目前不用」：不再返回也不再用，旧前端读到的是空串 */
     owner?: string;
+    /** 优先级（P0 最高…）；**没有这个键 = 未设**（2026-12-30 Work #278） */
+    priority?: WorkItemPriority;
     /** 书写顺序（账本只有一级，整个任务一把序） */
     seq: number;
 }
@@ -333,6 +341,8 @@ export interface JournalLineView {
 export interface WorkItemBoardView {
     /** 全部条目，按书写顺序（seq） */
     rows: WorkItemItem[];
+    /** **Work 级优先级 = 本 Work 的 WorkItems 的最大优先级投影**（P0 最高）；都没设时无此键 */
+    priority?: WorkItemPriority;
     /** 现在能挑的：open */
     ready: string[];
     /** @deprecated 恒为空（留键兜底） */
@@ -838,6 +848,13 @@ export class RpcChatClient implements ChatClient {
             workitem: string,
         ): Promise<{ ok: boolean; workitem: string }> =>
             this.call('workItems.setWorkItem', { id, workItemId, workitem }),
+        /** 人设 / 清一条WorkItem的优先级（`null` = 清除 / 未设）；Work 级优先级 = WorkItems 最大优先级投影 */
+        setPriority: (
+            id: string,
+            workItemId: string,
+            priority: WorkItemPriority | null,
+        ): Promise<{ ok: boolean; priority: WorkItemPriority | null }> =>
+            this.call('workItems.setPriority', { id, workItemId, priority }),
         /**
          * 人自己关闭 / 重开一条（**关闭权在人**）。`closed: false` = 重开。
          *

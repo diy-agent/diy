@@ -83,6 +83,32 @@ describe('worksContextValue：进行中 Work 的 map（vars.works）', () => {
         expect(value?.['227']).toBeUndefined();
     });
 
+    it('优先级：Work 条目 priority = WorkItems 最大优先级投影；条目行上设了的带 P0~P3', () => {
+        const value = worksContextValue({
+            works: [
+                work({
+                    id: 'w1',
+                    number: 1,
+                    title: '带优先级',
+                    workItems: [
+                        { ...item('u1', 'open', 1), priority: 'P2' as const },
+                        { ...item('u2', 'done', 2), priority: 'P0' as const },
+                        item('u3', 'open', 3),
+                    ],
+                }),
+                work({ id: 'w2', number: 2, title: '未定级', workItems: [item('u4', 'open', 1)] }),
+            ],
+        });
+        expect(value?.['1']?.priority).toBe('P0');
+        expect(value?.['1']?.items).toEqual([
+            '- [open] P2 #1 工作 u1 (u1)',
+            '- [done] P0 #2 工作 u2 (u2)',
+            '- [open] #3 工作 u3 (u3)',
+        ]);
+        expect(value?.['2']).not.toHaveProperty('priority');
+        expect(value?.['2']?.items).toEqual(['- [open] #1 工作 u4 (u4)']);
+    });
+
     it('审批挡三层生效：Work 覆写 → project bot 覆写 → 全局 → auto', () => {
         const base = work({ id: 'w1', number: 1, title: 'Work', workItems: [item('u1', 'open', 1)] });
         // project bot 覆盖全局

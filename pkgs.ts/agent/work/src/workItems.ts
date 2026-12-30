@@ -10,7 +10,15 @@
  *   · 验收 / 打回是 WorkItem 级动作（人操作）；flow 游标在 Work 级（`work_works.flow_current`）。
  */
 import { toYaml } from '@diy-agent/context';
-import { resolveApprovalMode, type ApprovalMode, type FlowCatalog, type FlowEventRecord, type Item } from '@diy-agent/protocol';
+import {
+    maxWorkItemPriority,
+    resolveApprovalMode,
+    type ApprovalMode,
+    type FlowCatalog,
+    type FlowEventRecord,
+    type Item,
+    type WorkItemPriority,
+} from '@diy-agent/protocol';
 import { flowView } from './flows.js';
 
 // ── 消费方自己的最小形状（2026-12-14 #73 搬包时窄化）─────────────────
@@ -28,6 +36,8 @@ export interface WorkItemFacts {
     readonly number?: number;
     readonly createdAt?: number;
     readonly updatedAt?: number;
+    /** 优先级（2026-12-30 Work #278）：P0 最高；null / 未设 = 未定级 */
+    readonly priority?: WorkItemPriority | null;
 }
 
 /**
@@ -67,6 +77,8 @@ export interface WorkItemBoardRow {
     sourceQuote?: SourceQuote;
     /** 状态：open / done / closed */
     status: WorkItemStatus;
+    /** 优先级（P0 最高…）；**没有这个键 = 未设** */
+    priority?: WorkItemPriority;
     /** 书写顺序（整个 Work 一把号） */
     seq: number;
 }
@@ -74,6 +86,11 @@ export interface WorkItemBoardRow {
 export interface WorkItemBoard {
     /** 全部条目，按 `seq`（书写顺序）—— 视图照这个顺序平铺即可 */
     rows: WorkItemBoardRow[];
+    /**
+     * **Work 级优先级 = 本 Work 的 WorkItems 的最大优先级投影**（P0 最高；2026-12-30 Work #278）。
+     * 不落列，实时算；所有 WorkItem 都未设时没有这个键。
+     */
+    priority?: WorkItemPriority;
     /** 现在能挑的：open（还没做完） */
     ready: string[];
     /** @deprecated 2026-12-13 退役（批级 notes 已随批删除），恒空，留键给老调用兜底 */
@@ -97,10 +114,13 @@ export function workItemBoard(allWorkItems: readonly WorkItemFacts[]): WorkItemB
         source: workitem.source ?? '',
         ...(workitem.sourceSeq === undefined ? {} : { sourceSeq: workitem.sourceSeq }),
         status: workitem.status,
+        ...(workitem.priority === undefined || workitem.priority === null ? {} : { priority: workitem.priority }),
         seq: workitem.seq,
     }));
+    const priority = maxWorkItemPriority(rows);
     return {
         rows,
+        ...(priority === undefined ? {} : { priority }),
         ready: rows.filter((row) => row.status === 'open').map((row) => row.id),
         toFix: [],
         toCheck: [],
@@ -220,7 +240,9 @@ function flowValueOf(input: {
 function workItemLines(rows: readonly WorkItemBoardRow[]): string[] {
     return rows.map((row) => {
         const num = row.number > 0 ? `#${row.number} ` : '';
-        return `- [${row.status}] ${num}${workItemLabel(row.workitem, 30)} (${row.id})`;
+        // 优先级只在设了的时候画（P0 最高）；未设不占位
+        const priority = row.priority === undefined ? '' : `${row.priority} `;
+        return `- [${row.status}] ${priority}${num}${workItemLabel(row.workitem, 30)} (${row.id})`;
     });
 }
 
@@ -263,6 +285,11 @@ export interface WorksContextEntry {
     id: string;
     title: string;
     /**
+     * **Work 级优先级 = 它的 WorkItems 的最大优先级投影**（P0 最高；2026-12-30 Work #278）。
+     * 真实时算（不落列）；所有 WorkItem 都未设时没有这个键。
+     */
+    priority?: WorkItemPriority;
+    /**
      * 生效的审批挡（Work 覆写 → project bot → 全局 → auto）：
      * auto = 系统自动验收归档（不用等人）；human = 人接管（等人验收 / 打回）。
      */
@@ -304,6 +331,9 @@ export function worksContextValue(src: WorksContextSource): WorksContextValue | 
                 source: workitem.source ?? '',
                 ...(workitem.sourceSeq === undefined ? {} : { sourceSeq: workitem.sourceSeq }),
                 status: workitem.status,
+                ...(workitem.priority === undefined || workitem.priority === null
+                    ? {}
+                    : { priority: workitem.priority }),
                 seq: workitem.seq,
             }));
         const counts = { open: 0, done: 0, closed: 0 };
@@ -316,9 +346,11 @@ export function worksContextValue(src: WorksContextSource): WorksContextValue | 
             projectBot: src.projectApprovalMode ?? null,
             global: src.defaultApprovalMode ?? null,
         });
+        const workPriority = maxWorkItemPriority(rows);
         const entry: WorksContextEntry = {
             id: work.id,
             title: work.title,
+            ...(workPriority === undefined ? {} : { priority: workPriority }),
             approvalMode,
             ...(flow === undefined ? {} : { flow }),
             counts,

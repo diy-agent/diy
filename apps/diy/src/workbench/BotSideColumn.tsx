@@ -18,8 +18,10 @@
 import * as React from 'react';
 
 import { Button, Input } from '@diy-agent/ui-shadcn';
+import { workItemPriorityRank, type WorkItemPriority } from '@diy-agent/protocol';
 import {
     BotAvatar,
+    PriorityBadge,
     actions,
     addressOf,
     chatTitle,
@@ -48,6 +50,8 @@ export type WorkItemRow = {
     number?: number;
     workitem?: string;
     status?: string;
+    /** 优先级（P0 最高…）；没有这个键 = 未设（2026-12-30 Work #278） */
+    priority?: WorkItemPriority;
 };
 
 function shortText(text: string | undefined, max = 40): string {
@@ -59,6 +63,12 @@ function shortText(text: string | undefined, max = 40): string {
 function workActivityAtOf(work: Chat): number | undefined {
     const at = (work as unknown as Record<string, unknown>)['lastActivityAt'];
     return typeof at === 'number' ? at : undefined;
+}
+
+/** Work 行里带的优先级（works.list 投影字段：WorkItems 最大优先级） */
+function workPriorityOfRow(work: Chat): WorkItemPriority | undefined {
+    const p = (work as unknown as Record<string, unknown>)['priority'];
+    return p === 'P0' || p === 'P1' || p === 'P2' || p === 'P3' ? p : undefined;
 }
 
 const STATUS_TONE: Record<string, string> = {
@@ -103,6 +113,8 @@ type WorkSummary = {
     finished: number;
     items: WorkItemRow[];
     leases: WorkerLease[];
+    /** Work 级优先级投影（boards.priority = 该 Work 全部 WorkItems 的最大优先级）；未设不出键 */
+    priority?: WorkItemPriority;
 };
 
 const EMPTY_SUMMARY: WorkSummary = { total: 0, finished: 0, items: [], leases: [] };
@@ -131,7 +143,10 @@ function useWorkSummaries(works: Chat[]): {
         }
         void Promise.all([diy.workItems.boards(ids), diy.workerLeases.list({ activity: false })])
             .then(([boardsRes, leaseRes]) => {
-                const boards = (boardsRes.boards ?? {}) as Record<string, { rows?: WorkItemRow[] }>;
+                const boards = (boardsRes.boards ?? {}) as Record<
+                    string,
+                    { rows?: WorkItemRow[]; priority?: WorkItemPriority }
+                >;
                 const leasesByWork = new Map<string, WorkerLease[]>();
                 for (const lease of (leaseRes.leases ?? []) as unknown as WorkerLease[]) {
                     const workId = lease.workId;
@@ -143,9 +158,16 @@ function useWorkSummaries(works: Chat[]): {
                 const entries = ids.map((id): [string, WorkSummary] => {
                     const rows = (boards[id]?.rows ?? []) as WorkItemRow[];
                     const finished = rows.filter((row) => row.status === 'done' || row.status === 'closed').length;
+                    const priority = boards[id]?.priority;
                     return [
                         id,
-                        { total: rows.length, finished, items: rows, leases: leasesByWork.get(id) ?? [] },
+                        {
+                            total: rows.length,
+                            finished,
+                            items: rows,
+                            leases: leasesByWork.get(id) ?? [],
+                            ...(priority === undefined ? {} : { priority }),
+                        },
                     ];
                 });
                 if (alive) setMap(Object.fromEntries(entries));
@@ -194,14 +216,20 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const cardRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
     const dirBot = Object.values(bots).find((bot) => bot.homeChatId === chat.id);
 
-    // 待验收 = **Work 级**（2026-12-28 u74）：有 WorkItem 且全部 done/closed 的 open Work（人验收后收口并归档）
+    /** Work 级优先级：boards 投影优先（刚改完就新），没加载完退回 works.list 行上的投影 */
+    const priorityOfWork = (work: Chat): WorkItemPriority | undefined =>
+        summaries[work.id]?.priority ?? workPriorityOfRow(work);
+
+    // 待验收 = **Work 级**（2026-12-28 u74）：有 WorkItem 且全部 done/closed 的 open Work（人验收后收口并归档）；
+    // 优先级高的排前面（P0 → P3 → 未设；同级保持原序）
     const pendingWorks = mine
         .filter((work) => {
             if (work.status === 'closed') return false;
             const items = summaries[work.id]?.items ?? [];
             return items.length > 0 && items.every((row) => row.status === 'done' || row.status === 'closed');
         })
-        .map((work) => ({ work, summary: summaries[work.id] ?? EMPTY_SUMMARY }));
+        .map((work) => ({ work, summary: summaries[work.id] ?? EMPTY_SUMMARY }))
+        .sort((a, b) => workItemPriorityRank(priorityOfWork(a.work)) - workItemPriorityRank(priorityOfWork(b.work)));
     const askCount = askRows.length > 0 ? askRows.length : pendingAsk;
     const todoCount = askCount + pendingWorks.length;
 
@@ -238,12 +266,15 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         void openLinkedChat(lease.sessionId);
     }, []);
 
-    // 进行中 Work = open 且有 WorkItem（或还在读取）；closed / 无 WorkItem 的旧 Work 进「历史工作」（#262）
-    const activeWorks = mine.filter((work) => {
-        if (work.status === 'closed') return false;
-        const summary = summaries[work.id];
-        return summary === undefined || summary.total > 0;
-    });
+    // 进行中 Work = open 且有 WorkItem（或还在读取）；closed / 无 WorkItem 的旧 Work 进「历史工作」（#262）；
+    // 优先级高的排前面（P0 → P3 → 未设；同级保持原序）
+    const activeWorks = mine
+        .filter((work) => {
+            if (work.status === 'closed') return false;
+            const summary = summaries[work.id];
+            return summary === undefined || summary.total > 0;
+        })
+        .sort((a, b) => workItemPriorityRank(priorityOfWork(a)) - workItemPriorityRank(priorityOfWork(b)));
     const legacyWorks = mine.filter((work) => {
         if (work.status === 'closed') return false;
         const summary = summaries[work.id];
@@ -369,6 +400,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                 const number = (work as unknown as { number?: number }).number;
                 const lease = currentLeaseOf(summary.leases);
                 const canOpenWorker = lease !== undefined && lease.sessionId !== undefined && lease.sessionId !== '';
+                const workPriority = priorityOfWork(work);
                 return (
                     <div
                         key={`todo-${rowKey}`}
@@ -385,6 +417,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                             onClick={() => focusWork(work.id)}
                         >
                             <span className="shrink-0 text-amber-500">◐</span>
+                            {workPriority === undefined ? null : <PriorityBadge priority={workPriority} />}
                             <span className="min-w-0 break-words">
                                 待验收：{chatTitle(work)} · #{typeof number === 'number' ? number : '?'} （
                                 {summary.finished}/{summary.total} 条）
@@ -448,6 +481,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                 const activityText = formatWorkActivity(activityAt, Date.now());
                 const cardKey = `card:${work.id}`;
                 const cardBusy = busyKey === cardKey;
+                const workPriority = priorityOfWork(work);
                 const readyForAccept =
                     work.status !== 'closed' &&
                     summary.items.length > 0 &&
@@ -481,6 +515,12 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                 <span className="shrink-0 text-muted-foreground">
                                     #{typeof number === 'number' ? number : '?'}
                                 </span>
+                                {workPriority === undefined ? null : (
+                                    <PriorityBadge
+                                        priority={workPriority}
+                                        title={`Work 优先级 ${workPriority}（= WorkItems 的最大优先级投影）`}
+                                    />
+                                )}
                                 <span className="min-w-0 flex-1 break-words">{chatTitle(work)}</span>
                                 <span className="shrink-0 text-muted-foreground">
                                     {work.status === 'closed' ? 'closed' : 'open'}
@@ -622,6 +662,9 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                                     >
                                                         {row.status === 'done' || row.status === 'closed' ? '✓' : '○'}
                                                     </span>
+                                                    {row.priority === undefined ? null : (
+                                                        <PriorityBadge priority={row.priority} />
+                                                    )}
                                                     <span className="shrink-0 tabular-nums text-muted-foreground">
                                                         #{row.number ?? '?'}
                                                     </span>
@@ -733,7 +776,9 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                 </div>
             ) : null}
 
-            {detail !== null ? <WorkItemDetailDialog target={detail} onClose={() => setDetail(null)} /> : null}
+            {detail !== null ? (
+                <WorkItemDetailDialog target={detail} onClose={() => setDetail(null)} onChanged={reloadSummaries} />
+            ) : null}
         </div>
     );
 }
