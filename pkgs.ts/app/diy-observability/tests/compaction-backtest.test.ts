@@ -76,3 +76,21 @@ describe('simulateCompactionBacktest —— 找回代价按整轮计', () => {
         expect(p!.virtualCost).toBeCloseTo(0.6 + 0.4 + 1.0, 10);
     });
 });
+
+describe('filterBacktestRequests —— 回测也按筛选条件过滤（时段/供应商/模型/版本）', () => {
+    it('按 from/to/provider/model/version 过滤', async () => {
+        const { filterBacktestRequests } = await import('../src/cost-analysis');
+        const list: CostRequest[] = [
+            req({ id: 1, turnId: 't1', step: 0, at: 10_000, cost: 1, provider: 'p1', modelKey: 'a@p1/m1', appVersion: 'v1' }),
+            req({ id: 2, turnId: 't2', step: 0, at: 20_000, cost: 1, provider: 'p2', modelKey: 'a@p2/m2', appVersion: 'v2' }),
+            req({ id: 3, turnId: 't3', step: 0, at: 30_000, cost: 1, provider: 'p1', modelKey: 'a@p1/m1', appVersion: 'v2' }),
+            req({ id: 4, turnId: 't4', step: 0, at: 40_000, cost: 1, provider: 'p1', modelKey: 'a@p1/m1' }),
+        ];
+        expect(filterBacktestRequests(list, { from: 15_000, to: 35_000 }).map((r) => r.id)).toEqual([2, 3]);
+        expect(filterBacktestRequests(list, { provider: 'p1' }).map((r) => r.id)).toEqual([1, 3, 4]);
+        expect(filterBacktestRequests(list, { model: 'a@p2/m2' }).map((r) => r.id)).toEqual([2]);
+        expect(filterBacktestRequests(list, { version: 'v2' }).map((r) => r.id)).toEqual([2, 3]);
+        expect(filterBacktestRequests(list, { version: '__none' }).map((r) => r.id)).toEqual([4]);
+        expect(filterBacktestRequests(list, {}).map((r) => r.id)).toEqual([1, 2, 3, 4]);
+    });
+});

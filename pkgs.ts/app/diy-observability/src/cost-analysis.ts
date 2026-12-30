@@ -419,6 +419,18 @@ export interface CostAnalysisOptions {
     readonly appVersion?: string;
     /** 当前构建标识（git 短 commit）；给了就写进返回的 currentCommit */
     readonly buildCommit?: string;
+    /**
+     * 回测筛选（2026-12-31 用户：筛选条件也要对回测 tab 生效）：
+     * 只在筛选后的请求上重放虚拟压缩策略；不传 = 当前 scope 全量。
+     */
+    readonly backtestFilter?: {
+        readonly from?: number;
+        readonly to?: number;
+        readonly provider?: string;
+        readonly model?: string;
+        /** 版本 key（'__none' = 未记录） */
+        readonly version?: string;
+    };
 }
 
 // ---------- manifest 摘要与比较（纯函数，可单测） ----------
@@ -803,9 +815,24 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     }
     // appVersion / buildCommit 不进签名的话，换了版本还拿旧缓存（currentVersion 会不对）
     const signature = `${String(sigRow.n)}:${String(sigRow.m)}:${compactionSig}:${options.appVersion ?? ''}:${options.buildCommit ?? ''}`;
+    const env: NodeJS.ProcessEnv =
+        options.modelConfigPath === undefined
+            ? (options.env ?? process.env)
+            : { ...(options.env ?? process.env), DIY_MODEL_CONFIG: options.modelConfigPath };
+    const ratesCache = new Map<string, ReturnType<typeof modelRatesOf>>();
+    const ratesOf = (modelKey: string | null): ReturnType<typeof modelRatesOf> => {
+        if (modelKey === null) return undefined;
+        if (!ratesCache.has(modelKey)) ratesCache.set(modelKey, modelRatesOf(modelKey, env));
+        return ratesCache.get(modelKey);
+    };
+
     const cacheKey = `${scope}:${chatId}`;
     const hit = cache.get(cacheKey);
-    if (hit !== undefined && hit.signature === signature) return hit.data;
+    if (hit !== undefined && hit.signature === signature) {
+        return options.backtestFilter === undefined
+            ? hit.data
+            : { ...hit.data, backtest: backtestOf(hit.data.requests, options, ratesOf) };
+    }
 
     // 老 fixture / 旧库可能缺列（prefix_verdict 是迁移 138、account_id 是迁移 155）：
     // 没这列就只读旧列（归因退回 manifest 自算；账号身份退回 model_key 快照解析）
@@ -860,17 +887,6 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     } catch {
         /* 单测的老库可能没这张表：当无记录 */
     }
-
-    const env: NodeJS.ProcessEnv =
-        options.modelConfigPath === undefined
-            ? (options.env ?? process.env)
-            : { ...(options.env ?? process.env), DIY_MODEL_CONFIG: options.modelConfigPath };
-    const ratesCache = new Map<string, ReturnType<typeof modelRatesOf>>();
-    const ratesOf = (modelKey: string | null): ReturnType<typeof modelRatesOf> => {
-        if (modelKey === null) return undefined;
-        if (!ratesCache.has(modelKey)) ratesCache.set(modelKey, modelRatesOf(modelKey, env));
-        return ratesCache.get(modelKey);
-    };
 
     // 摘要按 row id 缓存：未命中的行要它自己和前一条的
     const summaryCache = new Map<number, ManifestSummary | null>();
@@ -1101,5 +1117,34 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         backtest,
     };
     cache.set(cacheKey, { signature, data });
-    return data;
+    return options.backtestFilter === undefined ? data : { ...data, backtest: backtestOf(requests, options, ratesOf) };
+}
+
+/** 回测的请求筛选（时间窗 / 供应商 / 模型 / 版本）—— 纯函数，可单测 */
+export function filterBacktestRequests(
+    requests: readonly CostRequest[],
+    f: NonNullable<CostAnalysisOptions['backtestFilter']>,
+): CostRequest[] {
+    return requests.filter((r) => {
+        if (f.from !== undefined && r.at < f.from) return false;
+        if (f.to !== undefined && r.at > f.to) return false;
+        if (f.provider !== undefined && r.provider !== f.provider) return false;
+        if (f.model !== undefined && r.modelKey !== f.model) return false;
+        if (f.version !== undefined) {
+            const key = r.appVersion === undefined || r.appVersion === '' ? '__none' : r.appVersion;
+            if (key !== f.version) return false;
+        }
+        return true;
+    });
+}
+
+/** 回测（按 backtestFilter 筛请求后重放虚拟策略） */
+function backtestOf(
+    requests: readonly CostRequest[],
+    options: CostAnalysisOptions,
+    ratesOf: (modelKey: string | null) => ReturnType<typeof modelRatesOf>,
+): CompactionBacktest {
+    const f = options.backtestFilter;
+    const list = f === undefined ? requests : filterBacktestRequests(requests, f);
+    return simulateCompactionBacktest(list, { pricing: options.pricing, ratesOf });
 }

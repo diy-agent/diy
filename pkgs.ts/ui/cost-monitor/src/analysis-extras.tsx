@@ -94,7 +94,7 @@ export function BacktestView({
             </div>
 
             <section className="rounded-lg border border-border bg-card p-2.5">
-                <h3 className="mb-2 text-xs font-medium">策略对比 · 实际花费 vs 虚拟花费（全段，不受上方筛选影响）</h3>
+                <h3 className="mb-2 text-xs font-medium">策略对比 · 实际花费 vs 虚拟花费（按当前筛选：档位/时段/供应商/模型/版本）</h3>
                 <div className="space-y-2">
                     {backtest.policies.map((p) => {
                         const saving = p.saved >= 0;
@@ -142,15 +142,15 @@ function dayOf(at: number): string {
     return `${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-export function CompactionStatsView({ data }: { data: CostAnalysisData | null }): React.ReactNode {
+export function CompactionStatsView({
+    segments,
+    backtest,
+}: {
+    /** 已按当前筛选（档位 / 时段 / 供应商 / 模型 / 版本）过滤的压缩记录（上下文段） */
+    segments: readonly SegWithCompaction[];
+    backtest?: CompactionBacktest;
+}): React.ReactNode {
     const [page, setPage] = React.useState(0);
-    const segments = React.useMemo(
-        () =>
-            (data?.byContext ?? [])
-                .filter((seg): seg is SegWithCompaction => seg.compaction !== null)
-                .sort((a, b) => b.compaction.at - a.compaction.at),
-        [data],
-    );
     const comps = React.useMemo(() => segments.map((s) => s.compaction), [segments]);
     const stats = React.useMemo(() => {
         const auto = comps.filter((c) => c.origin === 'auto').length;
@@ -185,9 +185,6 @@ export function CompactionStatsView({ data }: { data: CostAnalysisData | null })
         };
     }, [comps]);
 
-    if (data === null) {
-        return <div className="rounded-lg border border-border bg-card p-6 text-center text-xs text-muted-foreground">加载中…</div>;
-    }
     const maxReason = Math.max(1, ...stats.byReason.map(([, n]) => n));
     const maxDay = Math.max(1, ...stats.byDay.map(([, n]) => n));
     return (
@@ -215,12 +212,12 @@ export function CompactionStatsView({ data }: { data: CostAnalysisData | null })
                 <div className="rounded-lg border border-border bg-card p-2">
                     <div className="text-xs text-muted-foreground">找回代价均值（整轮）</div>
                     <div className="text-lg font-medium tabular-nums">
-                        {data.backtest === undefined ? '—' : money(data.backtest.compactionAvgCost)}
+                        {backtest === undefined ? '—' : money(backtest.compactionAvgCost)}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                        {data.backtest === undefined
+                        {backtest === undefined
                             ? ''
-                            : `平均 ${num(data.backtest.recallAvgSteps)} 步 / ${num(data.backtest.recallAvgTokens)} tok / ${durationMsWords(data.backtest.recallAvgDurationMs)}`}
+                            : `平均 ${num(backtest.recallAvgSteps)} 步 / ${num(backtest.recallAvgTokens)} tok / ${durationMsWords(backtest.recallAvgDurationMs)}`}
                     </div>
                 </div>
                 <div className="rounded-lg border border-border bg-card p-2">

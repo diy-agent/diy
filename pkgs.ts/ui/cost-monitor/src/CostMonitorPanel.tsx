@@ -64,7 +64,7 @@ import {
     type RequestSortKey,
     type SegWithCompaction,
 } from './tables';
-import type { CostAnalysisData, CostScope, CostVersionStat } from './types';
+import type { CompactionBacktest, CostAnalysisData, CostScope, CostVersionStat } from './types';
 import { VERSION_ALL, VERSION_CURRENT, VersionFilter } from './version-filter';
 
 export interface CostMonitorPanelProps {
@@ -130,6 +130,9 @@ export function CostMonitorPanel({
     /** 视图：图-first（默认图，可切表） */
     const [view, setView] = React.useState<ViewMode>('chart');
     /** 表格视图里的收折状态（长表默认收起，不把页面撑成几百行） */
+    /** 回测 tab 的筛选版数据（/api/cost/backtest，按当前筛选重算） */
+    const [backtest, setBacktest] = React.useState<CompactionBacktest | undefined>(undefined);
+    const [backtestLoading, setBacktestLoading] = React.useState(false);
     const [openVersion, setOpenVersion] = React.useState(false);
     const [openCompactions, setOpenCompactions] = React.useState(false);
     const [openGap, setOpenGap] = React.useState(false);
@@ -242,6 +245,93 @@ export function CostMonitorPanel({
         () => filterRows(rows, { provider, model, version: effectiveVersion, range }),
         [rows, provider, model, effectiveVersion, range],
     );
+
+    // 压缩记录（按上下文段）：应用当前筛选 —— 档位 / 时段（压缩时刻）/ 供应商·模型·版本（看紧接压缩后的第一条请求）
+    const compactionSegments = React.useMemo((): readonly SegWithCompaction[] => {
+        const all = (data?.byContext ?? []).filter((s): s is SegWithCompaction => s.compaction !== null);
+        const scoped = scope === 'global' ? all.filter((s) => s.chatId === globalChatId) : all;
+        const hasAttr = provider !== '' || model !== '' || effectiveVersion !== '';
+        let out = scoped;
+        if (range !== null) {
+            out = out.filter((s) => s.compaction.at >= range[0] && s.compaction.at <= range[1]);
+        }
+        if (hasAttr) {
+            // (chatId, botId) → 按 at 排序的请求（二分找「压缩后第一条请求」= 压缩影响了哪次调用）
+            const byBot = new Map<string, CostRow[]>();
+            for (const r of rows) {
+                const key = `${r.chatId}\u0000${r.botId}`;
+                const list = byBot.get(key);
+                if (list === undefined) byBot.set(key, [r]);
+                else list.push(r);
+            }
+            for (const list of byBot.values()) list.sort((a, b) => a.at - b.at);
+            const anchorOf = (seg: SegWithCompaction): CostRow | undefined => {
+                const list = byBot.get(`${seg.chatId}\u0000${seg.botId}`);
+                if (list === undefined || list.length === 0) return undefined;
+                let lo = 0;
+                let hi = list.length;
+                const t = seg.compaction.at;
+                while (lo < hi) {
+                    const mid = (lo + hi) >> 1;
+                    if (list[mid]!.at >= t) hi = mid;
+                    else lo = mid + 1;
+                }
+                return list[lo] ?? list[list.length - 1];
+            };
+            out = out.filter((seg) => {
+                const a = anchorOf(seg);
+                if (a === undefined) return false;
+                if (provider !== '' && a.provider !== provider) return false;
+                if (model !== '' && a.modelKey !== model) return false;
+                if (effectiveVersion !== '' && versionKeyOf(a.appVersion) !== effectiveVersion) return false;
+                return true;
+            });
+        }
+        return [...out].sort((a, b) => b.compaction.at - a.compaction.at);
+    }, [data, scope, globalChatId, provider, model, effectiveVersion, range, rows]);
+    // 回测 / 压缩效果 tab 的数据：按当前筛选（档位 / 时段 / 供应商 / 模型 / 版本）向后端要回测。
+    // 主分析返回的 data.backtest 是不带筛选的全量，这里筛了就要重算（后端 readCostAnalysis 有缓存，只重跑回测）。
+    React.useEffect(() => {
+        if (view !== 'backtest' && view !== 'stats') return;
+        let alive = true;
+        const q = new URLSearchParams();
+        if (scope === 'chat') {
+            q.set('scope', 'chat');
+            q.set('chat', chatId);
+        } else if (scope === 'global') {
+            q.set('scope', 'chat');
+            q.set('chat', globalChatId);
+        } else {
+            q.set('scope', 'all');
+        }
+        if (provider !== '') q.set('provider', provider);
+        if (model !== '') q.set('model', model);
+        if (effectiveVersion !== '') q.set('version', effectiveVersion);
+        if (range !== null) {
+            q.set('from', String(range[0]));
+            q.set('to', String(range[1]));
+        }
+        setBacktestLoading(true);
+        const f = fetchImpl ?? fetch;
+        f(`/api/cost/backtest?${q.toString()}`, { headers: { accept: 'application/json' } })
+            .then(async (res) => {
+                if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
+                return (await res.json()) as { backtest?: CompactionBacktest };
+            })
+            .then((body) => {
+                if (!alive) return;
+                setBacktest(body.backtest);
+                setBacktestLoading(false);
+            })
+            .catch(() => {
+                if (!alive) return;
+                setBacktest(undefined);
+                setBacktestLoading(false);
+            });
+        return () => {
+            alive = false;
+        };
+    }, [view, scope, chatId, globalChatId, provider, model, effectiveVersion, range, fetchImpl, tick]);
     const kpis = React.useMemo(
         () => kpisOf(inRange, currentVersion === undefined ? {} : { currentVersion }),
         [inRange, currentVersion],
@@ -287,14 +377,10 @@ export function CostMonitorPanel({
         tableRows: readonly CostRow[];
     } | null => {
         if (view !== 'table') return null;
-        // 压缩记录：按段（段尾有压缩的段），全局按压缩时刻最近在前（scope=all 多房间也按时间排）
-        const compactionSegments = (data?.byContext ?? [])
-            .filter((seg): seg is SegWithCompaction => seg.compaction !== null)
-            .sort((a, b) => b.compaction.at - a.compaction.at);
         const gapStats = aggregateByGap(inRange).filter((s) => s.n > 0);
         const tableRows = selectRows(inRange, { cat, region });
         return { versions: versionStats, compactionSegments, gapStats, tableRows };
-    }, [view, versionStats, inRange, cat, region]);
+    }, [view, versionStats, compactionSegments, inRange, cat, region]);
 
     const sortedTableRows = React.useMemo(() => {
         if (tableData === null) return [];
@@ -335,16 +421,6 @@ export function CostMonitorPanel({
             {/* 标题 + 三档切换 */}
             <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
                 <h2 className="text-sm font-medium">花费分析</h2>
-                <Tabs
-                    value={scope}
-                    onValueChange={(value) => changeScope(value === 'all' ? 'all' : value === 'global' ? 'global' : 'chat')}
-                >
-                    <TabsList>
-                        <TabsTrigger value="chat">当前会话</TabsTrigger>
-                        <TabsTrigger value="all">全部会话</TabsTrigger>
-                        <TabsTrigger value="global">全局助手</TabsTrigger>
-                    </TabsList>
-                </Tabs>
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums">
                     {data === null
                         ? loading
@@ -415,6 +491,17 @@ export function CostMonitorPanel({
 
                 {/* 过滤器 + 视图切换 */}
                 <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {/* 2026-12-31 用户：当前会话/全部会话/全局助手 与供应商/模型/版本同级（默认当前会话） */}
+                    <Tabs
+                        value={scope}
+                        onValueChange={(value) => changeScope(value === 'all' ? 'all' : value === 'global' ? 'global' : 'chat')}
+                    >
+                        <TabsList>
+                            <TabsTrigger value="chat">当前会话</TabsTrigger>
+                            <TabsTrigger value="all">全部会话</TabsTrigger>
+                            <TabsTrigger value="global">全局助手</TabsTrigger>
+                        </TabsList>
+                    </Tabs>
                     <Select
                         items={[{ value: '__all', label: '全部供应商' }, ...providers.map((p) => ({ value: p, label: p }))]}
                         value={provider === '' ? '__all' : provider}
@@ -583,9 +670,9 @@ export function CostMonitorPanel({
                 </div>
 
                 {view === 'backtest' ? (
-                    <BacktestView backtest={data?.backtest} loading={loading} />
+                    <BacktestView backtest={backtest} loading={loading || backtestLoading} />
                 ) : view === 'stats' ? (
-                    <CompactionStatsView data={data} />
+                    <CompactionStatsView segments={compactionSegments} backtest={backtest} />
                 ) : view === 'chart' ? (
                     <>
                         {/* ① 时序 */}

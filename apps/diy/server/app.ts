@@ -3297,6 +3297,63 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             return;
         }
 
+        // GET /api/cost/backtest?scope=chat|all&chat=<chatId>&from=&to=&provider=&model=&version=
+        // 回测 tab 的筛选版本：只回 backtest（轻）；筛选条件 = 时间窗 / 供应商 / 模型 / 版本（2026-12-31 用户）。
+        // 底层 readCostAnalysis 按 scope+chat 缓存，重复调只重跑回测这一小段。
+        if (req.method === 'GET' && url.pathname === '/api/cost/backtest') {
+            const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
+            const chat = url.searchParams.get('chat') ?? '';
+            if (scope === 'chat' && chat === '') {
+                json(res, 400, { error: 'scope=chat 需要 chat 参数' });
+                return;
+            }
+            const numParam = (key: string): number | undefined => {
+                const raw = url.searchParams.get(key);
+                if (raw === null || raw === '') return undefined;
+                const n = Number(raw);
+                return Number.isFinite(n) ? n : undefined;
+            };
+            const from = numParam('from');
+            const to = numParam('to');
+            const provider = url.searchParams.get('provider');
+            const model = url.searchParams.get('model');
+            const version = url.searchParams.get('version');
+            const hasFilter =
+                from !== undefined ||
+                to !== undefined ||
+                (provider !== null && provider !== '') ||
+                (model !== null && model !== '') ||
+                (version !== null && version !== '');
+            try {
+                const currentVersion = currentAppVersion;
+                const data = await readCostAnalysis({
+                    pricing: modelPricing,
+                    db: store.db,
+                    home: config.home,
+                    scope,
+                    ...(scope === 'chat' ? { chatId: chat } : {}),
+                    modelConfigPath: config.modelConfigPath,
+                    ...(currentVersion === '' ? {} : { appVersion: currentVersion }),
+                    ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
+                    ...(hasFilter
+                        ? {
+                              backtestFilter: {
+                                  ...(from === undefined ? {} : { from }),
+                                  ...(to === undefined ? {} : { to }),
+                                  ...(provider === null || provider === '' ? {} : { provider }),
+                                  ...(model === null || model === '' ? {} : { model }),
+                                  ...(version === null || version === '' ? {} : { version }),
+                              },
+                          }
+                        : {}),
+                });
+                json(res, 200, { backtest: data.backtest });
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
         if (req.method === 'GET' && url.pathname === '/api/traces/recent') {
             const limitRaw = url.searchParams.get('limit');
             const limit = limitRaw === null ? undefined : Number.parseInt(limitRaw, 10);
