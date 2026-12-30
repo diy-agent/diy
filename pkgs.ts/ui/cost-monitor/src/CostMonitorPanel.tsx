@@ -245,6 +245,10 @@ export function CostMonitorPanel({
         () => filterRows(rows, { provider, model, version: effectiveVersion, range }),
         [rows, provider, model, effectiveVersion, range],
     );
+    // 行级选择条件（散点框选 region + 点柱 cat）也是全局筛选（2026-12-31 用户）：
+    // KPI / 所有图表（除散点自身）/ 明细表 / 冷却时间都吃它；散点图本身保持显示 inRange（不然框选后会缩放失真）。
+    const scopedRows = React.useMemo(() => selectRows(inRange, { cat, region }), [inRange, cat, region]);
+    const scopedBase = React.useMemo(() => selectRows(base, { cat, region }), [base, cat, region]);
 
     // 压缩记录（按上下文段）：应用当前筛选 —— 档位 / 时段（压缩时刻）/ 供应商·模型·版本（看紧接压缩后的第一条请求）
     const compactionSegments = React.useMemo((): readonly SegWithCompaction[] => {
@@ -333,8 +337,8 @@ export function CostMonitorPanel({
         };
     }, [view, scope, chatId, globalChatId, provider, model, effectiveVersion, range, fetchImpl, tick]);
     const kpis = React.useMemo(
-        () => kpisOf(inRange, currentVersion === undefined ? {} : { currentVersion }),
-        [inRange, currentVersion],
+        () => kpisOf(scopedRows, currentVersion === undefined ? {} : { currentVersion }),
+        [scopedRows, currentVersion],
     );
     // 告警：我们破坏了缓存前缀（bug）—— 按整份范围算（不受时间窗/筛选遮蔽，免得清掉时间窗就看不见告警）；
     // 有 currentVersion 时**只报当前版本**的（2026-12-19 用户：升级后旧版本的 bug 不再持续提示）
@@ -377,10 +381,9 @@ export function CostMonitorPanel({
         tableRows: readonly CostRow[];
     } | null => {
         if (view !== 'table') return null;
-        const gapStats = aggregateByGap(inRange).filter((s) => s.n > 0);
-        const tableRows = selectRows(inRange, { cat, region });
-        return { versions: versionStats, compactionSegments, gapStats, tableRows };
-    }, [view, versionStats, compactionSegments, inRange, cat, region]);
+        const gapStats = aggregateByGap(scopedRows).filter((s) => s.n > 0);
+        return { versions: versionStats, compactionSegments, gapStats, tableRows: scopedRows };
+    }, [view, versionStats, compactionSegments, scopedRows]);
 
     const sortedTableRows = React.useMemo(() => {
         if (tableData === null) return [];
@@ -691,7 +694,7 @@ export function CostMonitorPanel({
                                 </div>
                             ) : (
                                 <TimeChart
-                                    rows={base}
+                                    rows={scopedBase}
                                     range={range}
                                     onRangeChange={(next) => {
                                         setRange(next);
@@ -741,7 +744,7 @@ export function CostMonitorPanel({
                                         供应商 → 归因（带宽=花费）· 点带/节点→按归因或供应商过滤
                                     </p>
                                 </div>
-                                <FlowChart rows={inRange} cat={cat} onCatChange={setCat} highlight={highlight} />
+                                <FlowChart rows={scopedRows} cat={cat} onCatChange={setCat} highlight={highlight} />
                             </section>
                             <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
                                 <div className="mb-1">
@@ -751,7 +754,7 @@ export function CostMonitorPanel({
                                     </p>
                                 </div>
                                 <CompositionChart
-                                    rows={inRange}
+                                    rows={scopedRows}
                                     cat={cat}
                                     onCatChange={setCat}
                                     highlight={highlight}
