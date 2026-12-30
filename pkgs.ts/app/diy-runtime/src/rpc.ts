@@ -31,6 +31,18 @@ export const ACTIVITY_TOPIC = '@activity';
 type Frame = unknown;
 type Attach = (chatId: string, sink: (frame: Frame) => void) => () => void;
 
+/**
+ * 服务端保活帧的 kind（**不是业务事件**，客户端 StreamHub 消费它做存活判断、不投给监听者）。
+ *
+ * 为什么必须有：房间流只在有事发生时才吐帧。连接看着还在、流却不再产出（服务端卡住 /
+ * 半开连接）时，客户端没有任何办法察觉 —— 页面就停在上一个状态（半截输出 / 缺 ask 卡片），
+ * 刷新才恢复。空闲时定期发一条保活，客户端超过阈值没收到任何帧就判定静默卡死并重开。
+ */
+export const KEEPALIVE_KIND = 'keepalive';
+
+/** 默认保活间隔（ms）：客户端 StreamHub 的静默阈值（缺省 30s）必须大于它 */
+export const DEFAULT_KEEPALIVE_MS = 10_000;
+
 export const eventsApi = RpcSchema.group({
     children: {
         /**
@@ -78,6 +90,8 @@ export interface RpcSocketOptions {
     bind?: (server: ChannelServerBinding) => void;
     /** RPC 路径（组合根传 `/rpc`） */
     path: string;
+    /** 空闲保活帧间隔（ms；<=0 关掉，测试用；缺省 `DEFAULT_KEEPALIVE_MS`） */
+    keepAliveMs?: number;
 }
 
 export interface RpcSocket {
@@ -97,7 +111,12 @@ export interface RpcSocket {
  * 事件是**推**进来的（广播），而 rpc 的 server-stream 是**拉**的（async generator）：
  * 这里做一次转换。取消（客户端断开 / 显式 cancel）走 signal，一条路径收尾。
  */
-function chatFrames(chatId: string, signal: AbortSignal, attach: Attach): AsyncGenerator<Frame> {
+function chatFrames(
+    chatId: string,
+    signal: AbortSignal,
+    attach: Attach,
+    keepAliveMs: number,
+): AsyncGenerator<Frame> {
     const queue: Frame[] = [];
     let wake: (() => void) | undefined;
 
@@ -113,6 +132,15 @@ function chatFrames(chatId: string, signal: AbortSignal, attach: Attach): AsyncG
     });
     const onAbort = (): void => ping();
     signal.addEventListener('abort', onAbort, { once: true });
+    // 空闲保活：流没事发生也要定期吐一条 keepalive，让客户端的静默卡死检测有据可依
+    let keepAlive: ReturnType<typeof setInterval> | undefined;
+    if (keepAliveMs > 0) {
+        keepAlive = setInterval(() => {
+            queue.push({ kind: KEEPALIVE_KIND });
+            ping();
+        }, keepAliveMs);
+        (keepAlive as { unref?: () => void }).unref?.();
+    }
 
     return (async function* () {
         try {
@@ -123,6 +151,7 @@ function chatFrames(chatId: string, signal: AbortSignal, attach: Attach): AsyncG
             }
         } finally {
             off();
+            if (keepAlive !== undefined) clearInterval(keepAlive);
             signal.removeEventListener('abort', onAbort);
         }
     })();
@@ -141,6 +170,8 @@ export function createRpcSocket(options: RpcSocketOptions): RpcSocket {
             since: state.since,
         }));
 
+    const keepAliveMs = options.keepAliveMs ?? DEFAULT_KEEPALIVE_MS;
+
     wss.on('connection', (socket: WebSocket) => {
         const state: ConnState = { conn: `ws-${++seq}`, chats: new Set(), since: Date.now() };
         conns.set(socket, state);
@@ -151,7 +182,7 @@ export function createRpcSocket(options: RpcSocketOptions): RpcSocket {
             if (!(await options.hasChat(chat))) throw new Error(`会话不存在：${chat}`);
             state.chats.add(chat);
             try {
-                yield* chatFrames(chat, signal, options.attach);
+                yield* chatFrames(chat, signal, options.attach, keepAliveMs);
             } finally {
                 state.chats.delete(chat);
             }
@@ -168,7 +199,7 @@ export function createRpcSocket(options: RpcSocketOptions): RpcSocket {
             state.chats.add(ACTIVITY_TOPIC);
             try {
                 // 活动流没有「房间号」这个维度：包一层把 `Attach` 的 (chatId, sink) 适配成 sink
-                yield* chatFrames(ACTIVITY_TOPIC, signal, (_topic, sink) => attachActivity(sink));
+                yield* chatFrames(ACTIVITY_TOPIC, signal, (_topic, sink) => attachActivity(sink), keepAliveMs);
             } finally {
                 state.chats.delete(ACTIVITY_TOPIC);
             }

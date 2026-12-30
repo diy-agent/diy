@@ -9,13 +9,25 @@
 //
 // 连接**惰性**：第一次 subscribe 才拨号；断线退避重连，重连后把还在被监听的话题重开一遍，
 // 每条流的首帧是 `{ kind: 'ready' }` —— 上层据此补拉快照，填断线期间的空洞。
+//
+// 三层保命（2026-12-30，页面「停在上一个状态，刷新才好」的剩余故障）：
+//  ① 建流失败不只静默返回：还有监听者就退避重试（以前 `openTopic` 一次失败就再也没人开）；
+//  ② 静默卡死检测：服务端空闲时每 10s 发一条 `{ kind: 'keepalive' }`，这里跑巡检 ——
+//     单条流超过 `idleTimeoutMs` 没有任何帧（含 keepalive）就判它卡死，abort + 重开（新流首帧
+//     `ready` → 上层重拉快照）；心跳不投给监听者，只是存活信号；
+//  ③ 建流 ack 期间退订不会泄漏流：controller 在 await ack 之前就登记，`stopTopic` 能取消它；
+//     否则 ack 回来后会挂上一条**没人听**的流，下次订阅看到 controller 就复用它、永远等不到
+//     新流的 `ready`（事件缺口再也补不上）。
 
 import { ChannelClientBinding, type StreamHandle } from '@diy-agent/rpc';
-import { WsTransport, connectWs } from '@diy-agent/rpc/ws/browser';
+import { WsTransport, connectWs, type WsLike } from '@diy-agent/rpc/ws/browser';
 import type { StreamEvent } from '@diy-agent/chat-core';
 import type { ActivityFrame } from '@diy-agent/protocol';
 
 const RECONNECT = { baseMs: 500, maxMs: 30_000 } as const;
+/** 服务端保活间隔 10s（diy-runtime/rpc.ts 的 DEFAULT_KEEPALIVE_MS）→ 30s 没帧才算卡死 */
+const DEFAULT_IDLE_TIMEOUT_MS = 30_000;
+const DEFAULT_WATCHDOG_INTERVAL_MS = 5_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export interface StreamHubOptions {
@@ -23,6 +35,23 @@ export interface StreamHubOptions {
     rpcUrl?: string;
     /** 建连超时（透传 connectWs） */
     timeoutMs?: number;
+    /** 单条话题流多久没收到**任何**帧（含 keepalive）就判定静默卡死并重开 */
+    idleTimeoutMs?: number;
+    /** 静默巡检间隔 */
+    watchdogIntervalMs?: number;
+    /** 重连 / 重开退避（测试用；缺省 `RECONNECT`） */
+    reconnect?: { baseMs: number; maxMs: number };
+    /** 建连函数（缺省 `connectWs`；测试注入内存 socket 用） */
+    connect?: (url: string, options: { timeoutMs?: number }) => Promise<WsLike>;
+}
+
+/**
+ * 服务端保活帧（`{ kind: 'keepalive' }`，见 diy-runtime/rpc.ts）。
+ * 它只用于存活判断，**不是业务事件**：不投给监听者（监听者只认 StreamEvent / ActivityFrame）。
+ */
+function isKeepaliveFrame(value: unknown): boolean {
+    if (value === null || typeof value !== 'object') return false;
+    return (value as { kind?: unknown }).kind === 'keepalive';
 }
 
 const topicOfChat = (chatId: string): string => `chat:${chatId}`;
@@ -63,6 +92,10 @@ export class StreamHub {
     /** undefined = 没有可推导的地址（SSR / 单测）：不连、也不报错 —— 事件流在这里不是必需品 */
     private readonly rpcUrl: string | undefined;
     private readonly timeoutMs: number;
+    private readonly idleTimeoutMs: number;
+    private readonly watchdogIntervalMs: number;
+    private readonly reconnect: { baseMs: number; maxMs: number };
+    private readonly connect: (url: string, options: { timeoutMs?: number }) => Promise<WsLike>;
     /**
      * 话题 → 监听者。连接断着也留着：重连后照这张表重开。
      *
@@ -72,10 +105,20 @@ export class StreamHub {
     private readonly topics = new Map<string, Set<(event: unknown) => void>>();
     /** 话题 → 单条流意外结束后重开的次数（成功收到帧就归零）：退避用 */
     private readonly streamAttempts = new Map<string, number>();
-    /** 正在开的流（同一个话题可能被 watch 和 post 同时要，别开两遍） */
-    private readonly starting = new Map<string, Promise<boolean>>();
+    /**
+     * 正在开的流（同一个话题可能被 watch 和 post 同时要，别开两遍）。
+     *
+     * 记着它属于哪条连接：换连接后旧的 inflight 不能复用（它属于死掉的 binding，结果只会是
+     * false）—— 不然重连后这个话题永远不会在新连接上开流（静默死亡）。
+     */
+    private readonly starting = new Map<string, { binding: ChannelClientBinding; promise: Promise<boolean> }>();
     /** 话题 → 取消信号（stop 时 abort；rpc 会同时给服务端发 cancel 帧） */
     private readonly controllers = new Map<string, AbortController>();
+    /** 话题 → 最近一次收到帧（含 keepalive）的时刻：静默卡死巡检用 */
+    private readonly lastFrameAt = new Map<string, number>();
+    /** 正在后台退避重开的话题（同一话题只会有一个重开循环） */
+    private readonly reopening = new Set<string>();
+    private watchdog: ReturnType<typeof setInterval> | undefined;
     private transport: WsTransport | undefined;
     private binding: ChannelClientBinding | undefined;
     /** 等连接的命令调用（首次 refresh 可能早于 watch） */
@@ -93,6 +136,10 @@ export class StreamHub {
     constructor(options: StreamHubOptions = {}) {
         this.rpcUrl = options.rpcUrl ?? defaultRpcUrl();
         this.timeoutMs = options.timeoutMs ?? 10_000;
+        this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+        this.watchdogIntervalMs = options.watchdogIntervalMs ?? DEFAULT_WATCHDOG_INTERVAL_MS;
+        this.reconnect = options.reconnect ?? RECONNECT;
+        this.connect = options.connect ?? connectWs;
     }
 
     /**
@@ -121,7 +168,12 @@ export class StreamHub {
         }
         set.add(listener);
         this.start();
-        if (this.binding !== undefined) void this.ensure(topic);
+        if (this.binding !== undefined) {
+            // 第一次建流失败也要兜住：还有监听者就退避重试（以前失败了就静默死着）
+            void this.ensure(topic).then((ok) => {
+                if (!ok) this.reopen(topic);
+            });
+        }
 
         return () => {
             const current = this.topics.get(topic);
@@ -140,17 +192,21 @@ export class StreamHub {
     ensure(topic: string): Promise<boolean> {
         this.start();
         if (this.closed || this.rpcUrl === undefined) return Promise.resolve(false);
-        if (this.controllers.has(topic)) return Promise.resolve(true);
+        const binding = this.binding;
+        if (binding === undefined) return Promise.resolve(false);
+        // 先看 inflight（等 ack）：建流中 controllers 里可能已经先登记了取消信号
         const inflight = this.starting.get(topic);
-        if (inflight !== undefined) return inflight;
+        if (inflight !== undefined && inflight.binding === binding) return inflight.promise;
+        if (this.controllers.has(topic)) return Promise.resolve(true);
 
-        const run = this.openTopic(topic);
-        this.starting.set(topic, run);
-        void run.then(
-            () => this.starting.delete(topic),
-            () => this.starting.delete(topic),
-        );
-        return run;
+        const promise = this.openTopic(topic, binding);
+        const record = { binding, promise };
+        this.starting.set(topic, record);
+        const done = (): void => {
+            if (this.starting.get(topic) === record) this.starting.delete(topic);
+        };
+        void promise.then(done, done);
+        return promise;
     }
 
     /**
@@ -212,11 +268,18 @@ export class StreamHub {
 
     close(): void {
         this.closed = true;
+        if (this.watchdog !== undefined) {
+            clearInterval(this.watchdog);
+            this.watchdog = undefined;
+        }
         this.setConnected(false);
         this.topics.clear();
         // 快照必须：`stopTopic` 会从 `controllers` 里删（边遍历边改会跳过）
         // oxlint-disable-next-line no-useless-spread
         for (const topic of [...this.controllers.keys()]) this.stopTopic(topic);
+        this.starting.clear();
+        this.reopening.clear();
+        this.lastFrameAt.clear();
         this.transport?.close();
         this.transport = undefined;
         this.binding = undefined;
@@ -229,6 +292,10 @@ export class StreamHub {
         if (this.started || this.closed || this.rpcUrl === undefined) return;
         this.started = true;
         void this.loop();
+        if (this.watchdog === undefined) {
+            this.watchdog = setInterval(() => this.checkStalls(), this.watchdogIntervalMs);
+            (this.watchdog as { unref?: () => void }).unref?.();
+        }
     }
 
     private async loop(): Promise<void> {
@@ -236,7 +303,7 @@ export class StreamHub {
         if (url === undefined) return;
         while (!this.closed) {
             try {
-                const transport = new WsTransport(await connectWs(url, { timeoutMs: this.timeoutMs }));
+                const transport = new WsTransport(await this.connect(url, { timeoutMs: this.timeoutMs }));
                 if (this.closed) {
                     transport.close();
                     return;
@@ -249,7 +316,12 @@ export class StreamHub {
 
                 // 上次连接的流已经死了：清掉登记，重开还活着的那些话题
                 this.controllers.clear();
-                for (const topic of this.topics.keys()) void this.ensure(topic);
+                this.lastFrameAt.clear();
+                for (const topic of this.topics.keys()) {
+                    void this.ensure(topic).then((ok) => {
+                        if (!ok) this.reopen(topic);
+                    });
+                }
 
                 await new Promise<void>((resolve) => {
                     transport.onClose(() => resolve());
@@ -265,10 +337,14 @@ export class StreamHub {
             this.binding = undefined;
             this.transport = undefined;
             this.controllers.clear();
+            this.lastFrameAt.clear();
             this.settleWaiters();
             this.setConnected(false);
 
-            const wait = Math.min(RECONNECT.maxMs, RECONNECT.baseMs * 2 ** Math.min(this.attempt, 6));
+            const wait = Math.min(
+                this.reconnect.maxMs,
+                this.reconnect.baseMs * 2 ** Math.min(this.attempt, 6),
+            );
             this.attempt += 1;
             await sleep(wait);
         }
@@ -276,11 +352,16 @@ export class StreamHub {
 
     // ── 单条流 ──────────────────────────────────────────────────
 
-    private async openTopic(topic: string): Promise<boolean> {
-        const binding = this.binding;
-        if (binding === undefined) return false;
+    private async openTopic(topic: string, binding: ChannelClientBinding): Promise<boolean> {
+        if (this.binding !== binding) return false;
 
         const controller = new AbortController();
+        // 先登记取消信号：ack 还在路上时退订（stopTopic）也能把这次建流取消掉。
+        // 否则 ack 回来后会给一条**没人听**的流挂上 controller，下次订阅看到 controllers 命中
+        // 就直接复用旧流 —— 旧流不会再发 `ready`，缺口永远补不回来。
+        this.controllers.set(topic, controller);
+        // 等 ack 也计在静默巡检里：ack 永久挂住（服务端卡在查库）也要能被判死重开
+        this.lastFrameAt.set(topic, Date.now());
         let handle: StreamHandle<unknown>;
         try {
             // 活动流不属任何房间：走 `activity` 那条 server-stream（入参为空）
@@ -293,16 +374,19 @@ export class StreamHub {
                           { signal: controller.signal },
                       );
         } catch {
-            return false;
-        }
-
-        // 等 ack 期间连接换了：这条流属于旧连接，直接丢弃
-        if (this.binding !== binding) {
+            if (this.controllers.get(topic) === controller) this.controllers.delete(topic);
             controller.abort();
             return false;
         }
 
-        this.controllers.set(topic, controller);
+        // 等 ack 期间连接换了 / 这期间被退订或替换：这条流作废，直接丢弃
+        if (this.binding !== binding || this.controllers.get(topic) !== controller) {
+            if (this.controllers.get(topic) === controller) this.controllers.delete(topic);
+            controller.abort();
+            return false;
+        }
+
+        this.lastFrameAt.set(topic, Date.now());
         void this.pump(topic, handle, controller);
         return true;
     }
@@ -310,10 +394,14 @@ export class StreamHub {
     private async pump(topic: string, handle: StreamHandle<unknown>, controller: AbortController): Promise<void> {
         try {
             for await (const event of handle) {
+                // 任何帧（含 keepalive / ready）都算「流还活着」
+                this.lastFrameAt.set(topic, Date.now());
+                this.streamAttempts.delete(topic);
+                // 保活帧只证明活着，不进业务事件（监听者类型里没有它）
+                if (isKeepaliveFrame(event)) continue;
                 const value = topic === ACTIVITY_TOPIC ? activityFrameOf(event) : event;
                 // 活动流上的 `ready` / 认不出的帧：既不是数据，也不是终态，跳过就是了
                 if (value === undefined) continue;
-                this.streamAttempts.delete(topic);
                 for (const listener of this.topics.get(topic) ?? []) {
                     // 单个监听者抛错不能带走整条流：一条流喂多个监听者，谁炸谁负责
                     try {
@@ -326,7 +414,7 @@ export class StreamHub {
         } catch {
             /* 连接断了 / 被 abort：交给 loop 重连后重开 */
         } finally {
-            // 不是我们主动停的（stopTopic 先删 controllers 再 abort）⇒ 这条流自己结束了
+            // 不是我们主动停的（stopTopic / 巡检先删 controllers 再 abort）⇒ 这条流自己结束了
             if (this.controllers.get(topic) === controller) {
                 this.controllers.delete(topic);
                 this.reopen(topic);
@@ -335,25 +423,66 @@ export class StreamHub {
     }
 
     /**
-     * 单条流意外结束（服务端关流 / 这条流报错）时把它重开。
+     * 单条流意外结束（服务端关流 / 这条流报错 / 静默卡死 / 建流失败）时把它重开。
      *
      * 不重开就等于**静默死亡**：`topics` 里还留着监听者，连接也还活着，所以整条连接的重连
      * 逻辑不会介入 —— 页面上表现为「状态卡住，刷新才好」。退避与整连接重连同参。
+     *
+     * 会一直重试到流真的开起来（或话题没了 / hub 关了）：建流失败（瞬时错误 / 连接正在重连）
+     * 也不能把监听者静默丢下。同一话题只跑一个重开循环。
      */
     private reopen(topic: string): void {
-        if (this.closed || !this.topics.has(topic)) return;
-        const attempt = this.streamAttempts.get(topic) ?? 0;
-        this.streamAttempts.set(topic, attempt + 1);
-        const wait = Math.min(RECONNECT.maxMs, RECONNECT.baseMs * 2 ** Math.min(attempt, 6));
-        void sleep(wait).then(() => {
-            if (this.closed || !this.topics.has(topic) || this.controllers.has(topic)) return;
-            void this.ensure(topic);
-        });
+        if (this.closed || !this.topics.has(topic) || this.reopening.has(topic)) return;
+        this.reopening.add(topic);
+        void (async () => {
+            try {
+                while (!this.closed && this.topics.has(topic) && !this.controllers.has(topic)) {
+                    const attempt = this.streamAttempts.get(topic) ?? 0;
+                    this.streamAttempts.set(topic, attempt + 1);
+                    const wait = Math.min(
+                        this.reconnect.maxMs,
+                        this.reconnect.baseMs * 2 ** Math.min(attempt, 6),
+                    );
+                    await sleep(wait);
+                    if (this.closed || !this.topics.has(topic) || this.controllers.has(topic)) return;
+                    if (await this.ensure(topic)) return;
+                }
+            } finally {
+                this.reopening.delete(topic);
+            }
+        })();
+    }
+
+    /**
+     * 静默卡死巡检：单条流超过 `idleTimeoutMs` 没收到任何帧（服务端每 10s 发 keepalive）
+     * 就判它卡死 —— abort 掉并重开（新流首帧 `ready` → 上层重拉快照填缺口）。
+     *
+     * 为什么需要：连接还活着、流却不再吐帧（服务端卡住 / 半开连接 / 标签页休眠后流已死），
+     * 客户端没有任何别的信号能发现 —— 页面就停在上一个状态（半截输出 / 缺 ask 卡片）。
+     */
+    private checkStalls(): void {
+        if (this.closed) return;
+        const now = Date.now();
+        // 边遍历边删是安全的（Map 迭代器跳过已删项）
+        for (const topic of this.controllers.keys()) {
+            const controller = this.controllers.get(topic);
+            if (controller === undefined) continue;
+            const last = this.lastFrameAt.get(topic) ?? now;
+            if (now - last <= this.idleTimeoutMs) continue;
+            console.error(`[StreamHub] 流静默超时（${topic}，${now - last}ms 无帧）→ 重开`);
+            this.controllers.delete(topic);
+            this.lastFrameAt.delete(topic);
+            controller.abort();
+            this.reopen(topic);
+        }
     }
 
     private stopTopic(topic: string): void {
         const controller = this.controllers.get(topic);
         this.controllers.delete(topic);
+        this.lastFrameAt.delete(topic);
+        // ack 还在路上的建流也一并作废（不然它回来后会把 StreamHandle 挂上来，见 openTopic）
+        this.starting.delete(topic);
         controller?.abort();
     }
 }
