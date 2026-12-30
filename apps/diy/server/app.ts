@@ -1785,10 +1785,18 @@ function mountWorkStepsLoop(): void {
             else log.info(text, data ?? {});
         },
     });
+    let running = false;
     const run = (): void => {
-        void supervisor.scan().catch((error: unknown) => {
-            log.warn('work-steps 扫描失败', {}, error);
-        });
+        if (running) return; // 上一轮还没扫完（>60s）→ 跳过本轮，避免并发重复通知 / 重复 ask
+        running = true;
+        void supervisor
+            .scan()
+            .catch((error: unknown) => {
+                log.warn('work-steps 扫描失败', {}, error);
+            })
+            .finally(() => {
+                running = false;
+            });
     };
     run();
     workStepsTimer = setInterval(run, WORK_STEPS_SCAN_INTERVAL_MS);
@@ -3894,10 +3902,10 @@ export async function createDiyApp(opts: {
 
     // flow-loop（上层监督 / 恢复，批 25 / P0-3）装配：默认自动挡开启，见 mountFlowLoopSupervisor 头注
     mountFlowLoopSupervisor();
-    // work_steps 扫描器（Work #283 试验；独立于 flow-loop，flow-loop 全局已关）
-    mountWorkStepsLoop();
-
     await bootStageAsync('bootstrap', bootstrapBots);
+
+    // work_steps 扫描器（Work #283 试验；独立于 flow-loop）：放 bootstrap 后，等房间 / chatOf 就绪再首扫
+    mountWorkStepsLoop();
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
     // 剩下的（用户再也不打开那个对话框 / 房间 id 早就换掉）靠 TTL 收，别让库只增不减。

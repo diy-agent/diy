@@ -2,11 +2,18 @@
 //
 // 不做 IO（通知怎么发 / ask 怎么建都由宿主端口实现）：
 //   · 扫描 = deps.store.scanWorkSteps(now)（steps.ts 的 stepScanAction 纯函数决定的）；
-//   · 对每个命中：先 store.notifyWorkStep（nudge 反向 attempts+1 并写下一催办时间；escalate 清 nextAt），
-//     再调 notifier.nudge / notifier.escalate（宿主真发消息 / 建 ask 人）；
-//   · 失败只记 errors / log，不中断其余步骤（下一轮扫描还会重新命中：state 已推进则会自然跳过）。
+//   · 对每个命中：先调 notifier.nudge / notifier.escalate（宿主真发消息 / 建 ask 人），
+//     **成功后再** store.notifyWorkStep（nudge 推进 attempts+1 并写下一催办时间；escalate 清 nextAt）；
+//   · notifier 失败不推进状态：下一轮扫描会重新命中（尤其 escalate 不会静默丢）；
+//     若 notifier 成功而 store 写失败，下一轮可能重复通知（at-least-once，可接受）。
 
-import type { WorkStepNotifyInput, WorkStepRecord, WorkStepScanHit } from './steps.js';
+import {
+    nextWorkStepRetry,
+    type WorkStepNotifyInput,
+    type WorkStepRecord,
+    type WorkStepScanHit,
+    type WorkStepWaitData,
+} from './steps.js';
 
 export interface WorkStepSupervisorStore {
     scanWorkSteps(now?: number): WorkStepScanHit[] | Promise<WorkStepScanHit[]>;
@@ -72,7 +79,18 @@ export function createWorkStepSupervisor(deps: WorkStepSupervisorDeps) {
                 const { step, action } = hit;
                 try {
                     const nextAt = action === 'nudge' ? time + retryDelayMs : undefined;
-                    const updated = await deps.store.notifyWorkStep({
+                    // 先算好「预览态」给 notifier（与 store.notifyWorkStep 同一份 retry 算法）；
+                    // notifier 成功后才落 notifyWorkStep —— 失败不推进状态，下轮可重试。
+                    const waitData = step.data as WorkStepWaitData;
+                    const previewRetry = nextWorkStepRetry(waitData.retry, action, nextAt);
+                    const preview: WorkStepRecord = {
+                        ...step,
+                        status: 'waiting',
+                        data: { ...waitData, retry: previewRetry },
+                        updatedAt: time,
+                    };
+                    await deps.notifier[action]({ step: preview, previous: step, now: time });
+                    await deps.store.notifyWorkStep({
                         workId: step.workId,
                         id: step.id,
                         reason: action,
@@ -80,7 +98,6 @@ export function createWorkStepSupervisor(deps: WorkStepSupervisorDeps) {
                         ...(nextAt === undefined ? {} : { nextAt }),
                         note: `work-steps supervisor: ${action}`,
                     });
-                    await deps.notifier[action]({ step: updated, previous: step, now: time });
                     applied.push({ workId: step.workId, stepId: step.id, action });
                 } catch (error) {
                     const message = messageOf(error);

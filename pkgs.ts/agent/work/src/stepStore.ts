@@ -13,6 +13,7 @@ import {
     WORK_STEP_TYPES,
     canStartStep,
     hasAfterCycle,
+    nextWorkStepRetry,
     parseWorkStepData,
     receiptMatchesStep,
     requestIdOf,
@@ -261,13 +262,8 @@ export function createWorkStepsStore(db: DbWriter) {
             throw new Error(`step 已 ${previous.status}，不能再通知：${input.workId}/${input.id}`);
         }
         const waitData = previous.data as WorkStepWaitData;
-        const baseRetry = waitData.retry ?? { attempts: 0, max: 1 };
-        const attempts =
-            input.reason === 'escalate' ? baseRetry.attempts : baseRetry.attempts + 1;
-        const nextAt =
-            input.reason === 'escalate' ? undefined : input.nextAt === null ? undefined : input.nextAt;
-        const nextRetry =
-            nextAt === undefined ? { attempts, max: baseRetry.max } : { attempts, max: baseRetry.max, nextAt };
+        const nextAt = input.reason === 'escalate' ? undefined : input.nextAt === null ? undefined : input.nextAt;
+        const nextRetry = nextWorkStepRetry(waitData.retry, input.reason, nextAt);
         const data: WorkStepWaitData = { ...waitData, retry: nextRetry };
         const now = Date.now();
         db.prepare(
@@ -282,7 +278,7 @@ export function createWorkStepsStore(db: DbWriter) {
             at: now,
             data: {
                 reason: input.reason,
-                attempt: attempts,
+                attempt: nextRetry.attempts,
                 ...(nextAt === undefined ? {} : { nextAt }),
                 ...(input.note === undefined ? {} : { note: input.note }),
                 requestId: requestIdOf(previous),

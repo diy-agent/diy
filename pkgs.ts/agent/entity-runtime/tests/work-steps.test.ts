@@ -509,5 +509,39 @@ describe('work_steps supervisor（扫描器）', () => {
         expect(result.applied.map((item) => item.stepId)).toEqual(['good']);
         expect(result.errors).toMatchObject([{ stepId: 'bad', action: 'nudge', message: 'boom' }]);
         expect(notified).toEqual(['good']);
+        // notifier 失败 → 状态不推进（attempts 仍 1、nextAt 仍 10；下一轮会重新命中）
+        const badData = store.workStepOf('w1', 'bad')?.data as { retry?: { attempts: number; nextAt?: number } };
+        expect(badData.retry?.attempts).toBe(1);
+        expect(badData.retry?.nextAt).toBe(10);
+        expect((await supervisor.scan(10)).errors).toHaveLength(1);
+    });
+
+    it('escalate notifier 失败不被静默丢：状态不变，下一轮仍命中 escalate', async () => {
+        const store = setup();
+        let attempts = 0;
+        const supervisor = createWorkStepSupervisor({
+            store,
+            notifier: {
+                nudge: () => undefined,
+                escalate: () => {
+                    attempts += 1;
+                    if (attempts === 1) throw new Error('ask 建失败');
+                },
+            },
+        });
+        store.addWorkStep({
+            workId: 'w1',
+            id: 'review',
+            title: '等审',
+            type: 'wait',
+            data: { to: 'dev', retry: { attempts: 0, max: 1 } },
+        });
+        store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'sent', nextAt: 10 });
+        const first = await supervisor.scan(10);
+        expect(first.errors).toHaveLength(1);
+        expect(first.applied).toEqual([]);
+        const second = await supervisor.scan(10);
+        expect(second.errors).toEqual([]);
+        expect(second.applied).toEqual([{ workId: 'w1', stepId: 'review', action: 'escalate' }]);
     });
 });

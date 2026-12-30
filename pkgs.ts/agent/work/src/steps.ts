@@ -145,6 +145,20 @@ function parseRetry(raw: unknown, where: string): WorkStepRetry {
     return { attempts, max, ...(nextAt === undefined ? {} : { nextAt }) };
 }
 
+/** notify 后的 retry 状态（store 与 supervisor 预览共用同一份，避免两处算法分叉） */
+export function nextWorkStepRetry(
+    retry: WorkStepRetry | undefined,
+    reason: WorkStepNotifyReason,
+    nextAt?: number,
+): WorkStepRetry {
+    const base = retry ?? { attempts: 0, max: 1 };
+    const attempts = reason === 'escalate' ? base.attempts : base.attempts + 1;
+    const next = reason === 'escalate' ? undefined : nextAt;
+    return next === undefined
+        ? { attempts, max: base.max }
+        : { attempts, max: base.max, nextAt: next };
+}
+
 /** 严格校验 type + data（未知键即错）；返回归一后的 data */
 export function parseWorkStepData(type: WorkStepType, raw: unknown): WorkStepData {
     if (raw === undefined) raw = {};
