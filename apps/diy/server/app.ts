@@ -17,7 +17,7 @@ import { existsSync, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { cpus, homedir, loadavg } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { cwdOfChat } from '@diy-agent/diy-runtime';
@@ -139,9 +139,11 @@ import {
     docMountInfos,
     removeDocMount,
     defaultBotTraitsOf,
+    taskDirOf,
     type AsyncStore,
     diagnoseCompactions,
 } from '@diy-agent/entity-runtime';
+import { singleFlight } from './in-flight';
 import { DEFAULT_BUDGET, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import {
@@ -1995,7 +1997,11 @@ function mountFlowLoopSupervisor(): void {
 const modelPricing = builtinModelPricing();
 const providerStrategies = builtinProviderStrategies();
 
-async function botOf(spec: Chat): Promise<BotRuntime> {
+/**
+ * 真正造一个房间 actor（懒建时的单次重活：`BotRuntime.create` + 落库 + 派生值回填）。
+ * 并发调用由 `botOf` 的在飞去重（`createBotOnce`）合流，见下。
+ */
+async function createBot(spec: Chat): Promise<BotRuntime> {
     let actor = bots.get(spec.id);
     if (actor === undefined) {
         const cwd = await cwdOf(spec);
@@ -2153,6 +2159,25 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
         await adoptDerived(spec);
     }
     return actor;
+}
+
+/**
+ * 同名 actor 建的**在飞去重**（Work #288）：多标签页 / 多个 RPC 同时要同一个房间时
+ * （chat.history / chat.sessions / chat.send …），`bots` 在 create 完成前还是空的 ——
+ * 不去重就各起一份 BotRuntime.create（含全房 `chat_entries`、`maxOrderTurnOf` 全房
+ * json_extract 扫描、会话快照加载）。几份重活同时压进单线程 store-worker，后面的
+ * 点查（turnLookup / lastItemAtByChat 等）就只能排队等（实测 715~2200ms）。
+ * 只去重还在飞的那一次，落定后不缓存（下一次照常新建）。
+ */
+const createBotOnce = singleFlight(
+    (spec: Chat) => spec.id,
+    (spec: Chat) => createBot(spec),
+);
+
+async function botOf(spec: Chat): Promise<BotRuntime> {
+    const hot = bots.get(spec.id);
+    if (hot !== undefined) return hot;
+    return createBotOnce(spec);
 }
 
 /**
@@ -2554,6 +2579,14 @@ async function senderBotIdOf(workId: string): Promise<string | undefined> {
 }
 
 /**
+ * 数据根（库文件所在目录）：与 entity-runtime 里的 `dataRoot` 同口径（`:memory:` 没有数据根）。
+ * 用来本地派生任务目录 —— 不为它逐条问 store（见 `workRowOf`）。
+ */
+function dataRootOf(dbPath: string): string | undefined {
+    return dbPath === ':memory:' ? undefined : dirname(resolve(dbPath));
+}
+
+/**
  * Work 行（`works.*` 回包 / `works.list` 的行形状；与旧的 `domainRowOf(taskChat)` 同形）：
  * 域字段摊平 + owner dir bot + Work 级覆盖列。
  */
@@ -2584,14 +2617,27 @@ async function workRowOf(
         reviewRequestId?: string | null;
         reviewRevision?: number;
     },
-    /** works.list 批量算好的活动时间（不传就点查一次；避免列表 N+1） */
-    lastActivityAt?: number,
-    /** works.list 批量算好的 Work 级优先级投影（不传就点查一次）；undefined = 没有 WorkItem 设了优先级 */
-    priorityArg?: string,
+    /**
+     * works.list 批量算好的活动时间：
+     *   · `undefined` = 调用方没算 → 点查一次兜底；
+     *   · `null` = 批量算过、这个 Work 没有活动 → **不再逐条补查**（那是 225 次串行 store IPC）。
+     */
+    lastActivityAt?: number | null,
+    /**
+     * works.list 批量算好的 Work 级优先级投影：
+     *   · `undefined` = 调用方没算 → 点查一次兜底；
+     *   · `null` = 批量算过、这个 Work 没有优先级（**绝大多数 Work 都是这种**）。
+     */
+    priorityArg?: string | null,
 ): Promise<Record<string, unknown>> {
-    const taskDir = await store.taskDirOf(work.id);
-    const activityAt = lastActivityAt ?? (await store.workActivityAt(work.id));
-    const priority = priorityArg ?? (await store.priorityByWork([work.id]))[work.id];
+    // 任务目录是纯路径派生（dataRoot + createdAt），用不着为它逐条问 store（store 的
+    // `taskDirOf` 每次还要点查整行 Work）—— 225 个 Work 串行来回一趟就是几秒的 store 队列。
+    const dataRoot = dataRootOf(config.dbPath);
+    const taskDir = dataRoot === undefined ? undefined : taskDirOf(dataRoot, work);
+    const activityAt =
+        lastActivityAt === undefined ? await store.workActivityAt(work.id) : (lastActivityAt ?? undefined);
+    const priority =
+        priorityArg === undefined ? (await store.priorityByWork([work.id]))[work.id] : (priorityArg ?? undefined);
     return {
         id: work.id,
         type: 'task',
@@ -4671,7 +4717,12 @@ export async function createDiyApp(opts: {
                     // 优先级也一次批量算（#278：Work 级 = 它的 WorkItems 的最大优先级投影）
                     const priorities = await store.priorityByWork(works.map((work) => work.id));
                     const rows: Array<Record<string, unknown>> = [];
-                    for (const work of works) rows.push(await workRowOf(work, activity[work.id], priorities[work.id]));
+                    // 批量算过就用批量结果（缺失 = null，**不是** undefined）—— 否则 workRowOf
+                    // 会对每个「没活动 / 没优先级」的 Work 各补一次 store 点查（#288：225 个 Work
+                    // 全无优先级 → ~450 次串行 IPC，把 store-worker 队列堵成几秒）。
+                    for (const work of works) {
+                        rows.push(await workRowOf(work, activity[work.id] ?? null, priorities[work.id] ?? null));
+                    }
                     return { works: rows };
                 },
                 /**
