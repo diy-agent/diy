@@ -245,10 +245,12 @@ export function CostMonitorPanel({
         () => filterRows(rows, { provider, model, version: effectiveVersion, range }),
         [rows, provider, model, effectiveVersion, range],
     );
-    // 行级选择条件（散点框选 region + 点柱 cat）也是全局筛选（2026-12-31 用户）：
-    // KPI / 所有图表（除散点自身）/ 明细表 / 冷却时间都吃它；散点图本身保持显示 inRange（不然框选后会缩放失真）。
-    const scopedRows = React.useMemo(() => selectRows(inRange, { cat, region }), [inRange, cat, region]);
-    const scopedBase = React.useMemo(() => selectRows(base, { cat, region }), [base, cat, region]);
+    // 点柱归类过滤（cat）：全局行级条件（KPI / 图表 / 表格都吃）
+    const catRows = React.useMemo(() => selectRows(inRange, { cat, region: null }), [inRange, cat]);
+    // 散点框选（region）只对**图表视图内容**起作用（2026-12-31 用户：散点只对本页面内容起作用）；
+    // 散点图自身保持显示 inRange（不然框选后坐标轴缩放、框会跑进）。
+    const chartRows = React.useMemo(() => selectRows(inRange, { cat, region }), [inRange, cat, region]);
+    const chartBase = React.useMemo(() => selectRows(base, { cat, region }), [base, cat, region]);
 
     // 压缩记录（按上下文段）：应用当前筛选 —— 档位 / 时段（压缩时刻）/ 供应商·模型·版本（看紧接压缩后的第一条请求）
     const compactionSegments = React.useMemo((): readonly SegWithCompaction[] => {
@@ -337,8 +339,8 @@ export function CostMonitorPanel({
         };
     }, [view, scope, chatId, globalChatId, provider, model, effectiveVersion, range, fetchImpl, tick]);
     const kpis = React.useMemo(
-        () => kpisOf(scopedRows, currentVersion === undefined ? {} : { currentVersion }),
-        [scopedRows, currentVersion],
+        () => kpisOf(catRows, currentVersion === undefined ? {} : { currentVersion }),
+        [catRows, currentVersion],
     );
     // 告警：我们破坏了缓存前缀（bug）—— 按整份范围算（不受时间窗/筛选遮蔽，免得清掉时间窗就看不见告警）；
     // 有 currentVersion 时**只报当前版本**的（2026-12-19 用户：升级后旧版本的 bug 不再持续提示）
@@ -381,9 +383,9 @@ export function CostMonitorPanel({
         tableRows: readonly CostRow[];
     } | null => {
         if (view !== 'table') return null;
-        const gapStats = aggregateByGap(scopedRows).filter((s) => s.n > 0);
-        return { versions: versionStats, compactionSegments, gapStats, tableRows: scopedRows };
-    }, [view, versionStats, compactionSegments, scopedRows]);
+        const gapStats = aggregateByGap(catRows).filter((s) => s.n > 0);
+        return { versions: versionStats, compactionSegments, gapStats, tableRows: catRows };
+    }, [view, versionStats, compactionSegments, catRows]);
 
     const sortedTableRows = React.useMemo(() => {
         if (tableData === null) return [];
@@ -603,34 +605,6 @@ export function CostMonitorPanel({
                             onClear={() => setHighlight(null)}
                         />
                     ) : null}
-                    {/* 视图切换：图-first（默认图表，可切表格） */}
-                    <div className="ml-auto">
-                        <Tabs
-                            value={view}
-                            onValueChange={(value) =>
-                                setView(
-                                    value === 'table' || value === 'backtest' || value === 'stats'
-                                        ? value
-                                        : 'chart',
-                                )
-                            }
-                        >
-                            <TabsList>
-                                <TabsTrigger value="chart" data-testid="cost-view-chart">
-                                    图表
-                                </TabsTrigger>
-                                <TabsTrigger value="table" data-testid="cost-view-table">
-                                    表格
-                                </TabsTrigger>
-                                <TabsTrigger value="backtest" data-testid="cost-view-backtest">
-                                    回测
-                                </TabsTrigger>
-                                <TabsTrigger value="stats" data-testid="cost-view-stats">
-                                    压缩效果
-                                </TabsTrigger>
-                            </TabsList>
-                        </Tabs>
-                    </div>
                 </div>
 
                 {/* KPI（按新能力分类：已知换段按语义拆开、bug 只认当前版本） */}
@@ -672,6 +646,31 @@ export function CostMonitorPanel({
                     />
                 </div>
 
+                {/* 视图切换：放到「当前时间段」KPI 行下面（2026-12-31 用户）；上面的筛选条件（全局）在各 tab 间保留 */}
+                <Tabs
+                    value={view}
+                    onValueChange={(value) =>
+                        setView(
+                            value === 'table' || value === 'backtest' || value === 'stats' ? value : 'chart',
+                        )
+                    }
+                >
+                    <TabsList>
+                        <TabsTrigger value="chart" data-testid="cost-view-chart">
+                            图表
+                        </TabsTrigger>
+                        <TabsTrigger value="table" data-testid="cost-view-table">
+                            表格
+                        </TabsTrigger>
+                        <TabsTrigger value="backtest" data-testid="cost-view-backtest">
+                            回测
+                        </TabsTrigger>
+                        <TabsTrigger value="stats" data-testid="cost-view-stats">
+                            压缩效果
+                        </TabsTrigger>
+                    </TabsList>
+                </Tabs>
+
                 {view === 'backtest' ? (
                     <BacktestView backtest={backtest} loading={loading || backtestLoading} />
                 ) : view === 'stats' ? (
@@ -694,7 +693,7 @@ export function CostMonitorPanel({
                                 </div>
                             ) : (
                                 <TimeChart
-                                    rows={scopedBase}
+                                    rows={chartBase}
                                     range={range}
                                     onRangeChange={(next) => {
                                         setRange(next);
@@ -744,7 +743,7 @@ export function CostMonitorPanel({
                                         供应商 → 归因（带宽=花费）· 点带/节点→按归因或供应商过滤
                                     </p>
                                 </div>
-                                <FlowChart rows={scopedRows} cat={cat} onCatChange={setCat} highlight={highlight} />
+                                <FlowChart rows={chartRows} cat={cat} onCatChange={setCat} highlight={highlight} />
                             </section>
                             <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
                                 <div className="mb-1">
@@ -754,7 +753,7 @@ export function CostMonitorPanel({
                                     </p>
                                 </div>
                                 <CompositionChart
-                                    rows={scopedRows}
+                                    rows={chartRows}
                                     cat={cat}
                                     onCatChange={setCat}
                                     highlight={highlight}
