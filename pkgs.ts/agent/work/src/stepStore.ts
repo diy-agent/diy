@@ -263,7 +263,13 @@ export function createWorkStepsStore(db: DbWriter) {
         }
         const waitData = previous.data as WorkStepWaitData;
         const nextAt = input.reason === 'escalate' ? undefined : input.nextAt === null ? undefined : input.nextAt;
-        const nextRetry = nextWorkStepRetry(waitData.retry, input.reason, nextAt);
+        const nextRetry = input.resetAttempts === true
+            ? {
+                  attempts: 0,
+                  max: waitData.retry?.max ?? 1,
+                  ...(nextAt === undefined ? {} : { nextAt }),
+              }
+            : nextWorkStepRetry(waitData.retry, input.reason, nextAt);
         const data: WorkStepWaitData = { ...waitData, retry: nextRetry };
         const now = Date.now();
         db.prepare(

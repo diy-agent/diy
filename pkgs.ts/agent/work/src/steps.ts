@@ -85,6 +85,8 @@ export interface WorkStepNotifyInput {
     nextAt?: number | null;
     /** 事件里的可读备注（如消息 id / 目标） */
     note?: string;
+    /** 重试：把 attempts 清零再记这一次通知（escalate ask 选「再试一次」用；只对 nudge 有意义） */
+    resetAttempts?: boolean;
 }
 
 export interface WorkStepReceiptInput {

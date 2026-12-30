@@ -19,7 +19,7 @@ import * as React from 'react';
 
 import { Badge, Button, Input } from '@diy-agent/ui-shadcn';
 import { workItemPriorityRank, type WorkItemPriority } from '@diy-agent/protocol';
-import type { WorkEventRow, WorkReviewState } from '@diy-agent/chat-transport-rpc';
+import type { WorkEventRow, WorkReviewState, WorkStepRow } from '@diy-agent/chat-transport-rpc';
 import {
     BotAvatar,
     PriorityBadge,
@@ -289,6 +289,123 @@ function WorkEventsSection({
                                 {summary === undefined ? null : (
                                     <div className="min-w-0 break-all text-muted-foreground">{summary}</div>
                                 )}
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+        </div>
+    );
+}
+
+const WORK_STEP_STATUS_LABEL: Record<string, string> = {
+    open: '待做',
+    waiting: '等回执',
+    done: '完成',
+    cancelled: '已取消',
+};
+
+const WORK_STEP_STATUS_TONE: Record<string, string> = {
+    open: 'text-muted-foreground',
+    waiting: 'text-amber-500',
+    done: 'text-emerald-500',
+    cancelled: 'text-muted-foreground line-through',
+};
+
+/** 步骤副标题（wait：等谁 + 已通知次数；do：verify）—— 空不显示 */
+function workStepSubtitle(step: WorkStepRow): string | undefined {
+    if (step.type === 'wait') {
+        const data = step.data as { to?: unknown; retry?: { attempts?: number; max?: number } };
+        const to = typeof data.to === 'string' ? data.to : '';
+        const retry = data.retry;
+        const parts: string[] = [];
+        if (to !== '') parts.push(`等 ${to}`);
+        if (retry !== undefined) parts.push(`已通知 ${String(retry.attempts ?? 0)}/${String(retry.max ?? 1)}`);
+        return parts.length === 0 ? undefined : parts.join(' · ');
+    }
+    const verify = (step.data as { verify?: unknown }).verify;
+    return typeof verify === 'string' && verify !== '' ? `verify: ${shortText(verify, 40)}` : undefined;
+}
+
+/**
+ * 一个 Work 的动态步骤（`work_steps`；Work #283）：展开才拉 `works.steps.list`。
+ * 只读展示：id / title / type / 状态 / rev + 副标题（等谁 / 已通知次数 / verify）。
+ */
+function WorkStepsSection({ workId, tick }: { workId: string; tick: number }): React.JSX.Element {
+    const [open, setOpen] = React.useState(false);
+    const [loading, setLoading] = React.useState(false);
+    const [error, setError] = React.useState<string | undefined>(undefined);
+    const [steps, setSteps] = React.useState<WorkStepRow[] | undefined>(undefined);
+    React.useEffect(() => {
+        if (!open) return;
+        let alive = true;
+        setLoading(true);
+        setError(undefined);
+        void diy.works.steps
+            .list(workId)
+            .then((res) => {
+                if (!alive) return;
+                setSteps(res.steps ?? []);
+                setLoading(false);
+            })
+            .catch((cause: unknown) => {
+                if (!alive) return;
+                setError(cause instanceof Error ? cause.message : String(cause));
+                setLoading(false);
+            });
+        return () => {
+            alive = false;
+        };
+    }, [open, workId, tick]);
+    const blocking = (steps ?? []).filter((step) => step.status === 'open' || step.status === 'waiting').length;
+    return (
+        <div className="flex flex-col gap-0.5 border-t border-border px-2 py-1" data-work-steps={workId}>
+            <button
+                type="button"
+                data-work-steps-toggle={workId}
+                aria-expanded={open}
+                title="展开这个 Work 的动态步骤（work_steps：do / wait）"
+                className="flex w-full min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-accent"
+                onClick={() => setOpen((value) => !value)}
+            >
+                <span className="shrink-0 text-muted-foreground">{open ? '▾' : '▸'}</span>
+                <span className="min-w-0 flex-1 text-muted-foreground">
+                    步骤{steps === undefined ? '' : ` (${String(steps.length)})`}
+                    {blocking > 0 ? ` · 未完成 ${String(blocking)} 挡归档` : ''}
+                </span>
+            </button>
+            {!open ? null : loading && steps === undefined ? (
+                <div className="px-1 text-muted-foreground">读取中…</div>
+            ) : error !== undefined ? (
+                <div className="break-words px-1 text-destructive">{error}</div>
+            ) : (steps ?? []).length === 0 ? (
+                <div className="px-1 text-muted-foreground">（没有步骤）</div>
+            ) : (
+                <ul className="flex flex-col gap-0.5" data-work-step-list={workId}>
+                    {(steps ?? []).map((step) => {
+                        const subtitle = workStepSubtitle(step);
+                        const marker = step.status === 'done' ? '✓' : step.status === 'cancelled' ? '✕' : '○';
+                        return (
+                            <li
+                                key={step.id}
+                                data-work-step={step.id}
+                                data-work-step-status={step.status}
+                                title={`${step.id} · ${step.type} · rev ${String(step.rev)}${step.after.length > 0 ? ` · after ${step.after.join(',')}` : ''}`}
+                                className="flex min-w-0 items-start gap-1.5 rounded px-1 py-0.5"
+                            >
+                                <span className={`shrink-0 ${WORK_STEP_STATUS_TONE[step.status] ?? ''}`}>{marker}</span>
+                                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                    <span className="min-w-0 break-words">
+                                        <span className="text-muted-foreground">{step.id}</span>{' '}
+                                        {step.title}
+                                    </span>
+                                    {subtitle === undefined ? null : (
+                                        <span className="min-w-0 break-words text-muted-foreground">{subtitle}</span>
+                                    )}
+                                </span>
+                                <span className="shrink-0 text-muted-foreground">
+                                    {step.type} · {WORK_STEP_STATUS_LABEL[step.status] ?? step.status}
+                                </span>
                             </li>
                         );
                     })}
@@ -956,6 +1073,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                         );
                                     })}
                                 </ul>
+                                <WorkStepsSection workId={work.id} tick={eventsTick} />
                                 <WorkEventsSection workId={work.id} tick={eventsTick} bots={bots} />
                             </>
                         )}
