@@ -250,7 +250,8 @@ export function CostMonitorPanel({
     // 散点框选（region）只对**图表视图内容**起作用（2026-12-31 用户：散点只对本页面内容起作用）；
     // 散点图自身保持显示 inRange（不然框选后坐标轴缩放、框会跑进）。
     const chartRows = React.useMemo(() => selectRows(inRange, { cat, region }), [inRange, cat, region]);
-    const chartBase = React.useMemo(() => selectRows(base, { cat, region }), [base, cat, region]);
+    // 全局时序图（在 tab 上方）：不吃散点框选；也不套时段窗（要保留完整时间轴供圈选）
+    const timeRows = React.useMemo(() => selectRows(base, { cat, region: null }), [base, cat]);
 
     // 压缩记录（按上下文段）：应用当前筛选 —— 档位 / 时段（压缩时刻）/ 供应商·模型·版本（看紧接压缩后的第一条请求）
     const compactionSegments = React.useMemo((): readonly SegWithCompaction[] => {
@@ -607,6 +608,47 @@ export function CostMonitorPanel({
                     ) : null}
                 </div>
 
+                {/* ① 时序 */}
+                <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                    <div className="mb-1 flex flex-wrap items-baseline gap-2">
+                        <h3 className="text-xs font-medium">时序 · 每个请求的花费（全局时间窗 · 点列圈选）</h3>
+                        <span className="text-xs text-muted-foreground">
+                            拖动圈时间段（两端都能拖、窗内可平移），点空白清除；点 = 选中请求
+                        </span>
+                    </div>
+                    {loading && data === null ? (
+                        <div className="py-16 text-center text-xs text-muted-foreground">加载中…</div>
+                    ) : base.length === 0 ? (
+                        <div className="py-16 text-center text-xs text-muted-foreground">
+                            还没有带金额的请求（发一条消息再回来看）
+                        </div>
+                    ) : (
+                        <TimeChart
+                            rows={timeRows}
+                            range={range}
+                            onRangeChange={(next) => {
+                                setRange(next);
+                                if (next === null) setSelectedId(null);
+                            }}
+                            selectedId={selectedId}
+                            onSelect={setSelectedId}
+                            highlight={highlight}
+                        />
+                    )}
+                    <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                        {CLASS_ORDER.filter((c) => base.some((r) => r.cls === c)).map((c) => (
+                            <span key={c} className="inline-flex items-center gap-1">
+                                <i
+                                    className="inline-block size-2 rounded-full"
+                                    style={{ background: `var(${CLASS_VAR[c]})` }}
+                                />
+                                {CLASS_LABEL[c]}
+                            </span>
+                        ))}
+                        <span className="ml-auto">虚线 = $0.05 高额线</span>
+                    </div>
+                </section>
+
                 {/* KPI（按新能力分类：已知换段按语义拆开、bug 只认当前版本） */}
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                     <KpiCard label="当前时间段" value={range === null ? '全段' : '已圈选'} note={rangeLabel(range)} />
@@ -677,47 +719,6 @@ export function CostMonitorPanel({
                     <CompactionStatsView segments={compactionSegments} backtest={backtest} />
                 ) : view === 'chart' ? (
                     <>
-                        {/* ① 时序 */}
-                        <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
-                            <div className="mb-1 flex flex-wrap items-baseline gap-2">
-                                <h3 className="text-xs font-medium">① 时序 · 每个请求的花费</h3>
-                                <span className="text-xs text-muted-foreground">
-                                    拖动圈时间段（两端都能拖、窗内可平移），点空白清除；点 = 选中请求
-                                </span>
-                            </div>
-                            {loading && data === null ? (
-                                <div className="py-16 text-center text-xs text-muted-foreground">加载中…</div>
-                            ) : base.length === 0 ? (
-                                <div className="py-16 text-center text-xs text-muted-foreground">
-                                    还没有带金额的请求（发一条消息再回来看）
-                                </div>
-                            ) : (
-                                <TimeChart
-                                    rows={chartBase}
-                                    range={range}
-                                    onRangeChange={(next) => {
-                                        setRange(next);
-                                        if (next === null) setSelectedId(null);
-                                    }}
-                                    selectedId={selectedId}
-                                    onSelect={setSelectedId}
-                                    highlight={highlight}
-                                />
-                            )}
-                            <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                                {CLASS_ORDER.filter((c) => base.some((r) => r.cls === c)).map((c) => (
-                                    <span key={c} className="inline-flex items-center gap-1">
-                                        <i
-                                            className="inline-block size-2 rounded-full"
-                                            style={{ background: `var(${CLASS_VAR[c]})` }}
-                                        />
-                                        {CLASS_LABEL[c]}
-                                    </span>
-                                ))}
-                                <span className="ml-auto">虚线 = $0.05 高额线</span>
-                            </div>
-                        </section>
-
                         {/* ② 剖面三图 */}
                         <div className="grid gap-3 lg:grid-cols-3">
                             <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
