@@ -27,6 +27,8 @@ updated: 2026-12-30
 
 ## flow（可选，Work 级）
 
+> ⚠ **2026-12-30 起 flow / flow-loop 暂停使用**（用户定）：flow 模块已暂停，flow-loop 已全局关闭（`~/.diy/flow/flow-loop.json`：readonly=true、notify=false、scanIntervalMs=0）。以下内容仅存档，别启用、别依赖。
+
 - 选流在 `work_works.flow_id`（null = 普通态；选了 flow = 工作流态）。全局配置真源 `<home>/flow/`：`index.json` + `flows/<flowId>/flow.json` + `specs/<specId>/spec.json` + `settings.json`（`approvalMode` 缺省 auto）。
 - **游标只记当前阶段**：`work_works.flow_current` = 阶段 id ｜ `__assess__`（待评估）｜ `null`（走完）。视图 `flowView(catalog, taskFlowId, flowCurrent, events?)` 按 current 位置推每步 `state: done | current | pending`（事件里补 `at` / `skipped` / 最近 `reject`）。
 - **阶段动作**（工具 `flow_move` / RPC `flows.advance / skip / assess / reject / events`）：
