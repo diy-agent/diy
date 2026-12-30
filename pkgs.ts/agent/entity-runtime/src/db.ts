@@ -35,6 +35,7 @@ import {
     createWorkStore,
     createWorkItemStore,
     createWorkerStore,
+    createWorkStepsStore,
     appendWorkEventRow,
     listWorkEventRows,
     listWorkEventsOf,
@@ -42,6 +43,12 @@ import {
     type WorkEventInput,
     type WorkReviewState,
     type WorkerListFilter,
+    type WorkStepAddInput,
+    type WorkStepNotifyInput,
+    type WorkStepReceiptInput,
+    type WorkStepRecord,
+    type WorkStepScanHit,
+    type WorkStepUpdateInput,
 } from '@diy-agent/work/store';
 import type {
     ProjectInput,
@@ -77,6 +84,12 @@ export type {
     WorkerRecord,
     WorkerStatus,
     WorkerWriteResult,
+    WorkStepAddInput,
+    WorkStepNotifyInput,
+    WorkStepReceiptInput,
+    WorkStepRecord,
+    WorkStepScanHit,
+    WorkStepUpdateInput,
 } from '@diy-agent/work/store';
 export { WORKITEM_STATUSES } from '@diy-agent/work/store';
 import { safeName } from '@diy-agent/agent/output-store';
@@ -556,6 +569,31 @@ export interface Store {
     appendWorkEvent(input: WorkEventInput): { row: WorkEventRecord; created: boolean };
     /** 某个 Work 的全部事件（按 seq 正序） */
     listWorkEvents(workId: string): WorkEventRecord[];
+    /** 某个 Work 的动态步骤（work_steps；按创建序） */
+    listWorkSteps(workId: string): WorkStepRecord[];
+    /** 某条动态步骤 */
+    workStepOf(workId: string, id: string): WorkStepRecord | undefined;
+    /** 新建一条步骤（校验 type+data；open / rev=1；写 step.created 事件） */
+    addWorkStep(input: WorkStepAddInput): WorkStepRecord;
+    /** 改语义：rev++、waiting 退回 open、旧 request_id 作废、写 step.updated */
+    updateWorkStep(input: WorkStepUpdateInput): WorkStepRecord;
+    /** 记一次通知（sent / nudge / escalate）；wait 类型；写 step.notified */
+    notifyWorkStep(input: WorkStepNotifyInput): WorkStepRecord;
+    /** 记一条回执；匹配当前 rev 才标 done，不匹配只记 stale 事件 */
+    recordWorkStepReceipt(input: WorkStepReceiptInput): { step: WorkStepRecord; accepted: boolean };
+    /** 本地/人工完成（open/waiting → done） */
+    completeWorkStep(input: {
+        workId: string;
+        id: string;
+        actor?: string;
+        evidence?: string;
+    }): WorkStepRecord;
+    /** 软取消（行留着，事件留痕） */
+    cancelWorkStep(input: { workId: string; id: string; actor?: string; reason?: string }): WorkStepRecord;
+    /** 扫到期 wait step（纯函数 stepScanAction 抽出来） */
+    scanWorkSteps(now?: number): WorkStepScanHit[];
+    /** 某条 step 的全部事件（按 seq 正序） */
+    listStepEvents(workId: string, stepId: string): WorkEventRecord[];
 
     /** 验收一条 WorkItem（done → closed；open 拒绝） */
     acceptWorkItem(workId: string, workItemId: string): WorkItemRecord;
@@ -1196,6 +1234,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         db,
         options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange },
     );
+    const workStepsStore = createWorkStepsStore(db);
     const { readWorkItem, writeWorkItem, dropWorkItem, acceptWorkItem, rejectWorkItem, acceptDoneWorkItems } =
         workItemStore;
     /**
@@ -3265,6 +3304,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             // 而它没有任何其他入口能被发现（侧栏看不见、任务没了、RPC 也不会再查它）。
             // 发号游标一起清 —— 「号不回收」说的是同一个任务内，任务本身没了就没有「同任务内」了
             db.prepare('DELETE FROM work_items WHERE work_id = ?').run(chatId);
+            db.prepare('DELETE FROM work_steps WHERE work_id = ?').run(chatId);
             db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitem:${chatId}`);
             // 号游标（`workitemnum:<work>`）同样要清：房间都没了，号留着只会在重建同名任务时接着往上跳
             db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitemnum:${chatId}`);
@@ -3346,6 +3386,53 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         listWorkEvents(workId: string): WorkEventRecord[] {
             return listWorkEventsOf(db, workId);
+        },
+        listWorkSteps(workId: string): WorkStepRecord[] {
+            return workStepsStore.listWorkSteps(workId);
+        },
+        workStepOf(workId: string, id: string): WorkStepRecord | undefined {
+            return workStepsStore.workStepOf(workId, id);
+        },
+        addWorkStep(input: WorkStepAddInput): WorkStepRecord {
+            const step = transaction(() => workStepsStore.addWorkStep(input));
+            options.onLedgerChange?.(input.workId);
+            return step;
+        },
+        updateWorkStep(input: WorkStepUpdateInput): WorkStepRecord {
+            const step = transaction(() => workStepsStore.updateWorkStep(input));
+            options.onLedgerChange?.(input.workId);
+            return step;
+        },
+        notifyWorkStep(input: WorkStepNotifyInput): WorkStepRecord {
+            const step = transaction(() => workStepsStore.notifyWorkStep(input));
+            options.onLedgerChange?.(input.workId);
+            return step;
+        },
+        recordWorkStepReceipt(input: WorkStepReceiptInput): { step: WorkStepRecord; accepted: boolean } {
+            const result = transaction(() => workStepsStore.recordWorkStepReceipt(input));
+            options.onLedgerChange?.(input.workId);
+            return result;
+        },
+        completeWorkStep(input: {
+            workId: string;
+            id: string;
+            actor?: string;
+            evidence?: string;
+        }): WorkStepRecord {
+            const step = transaction(() => workStepsStore.completeWorkStep(input));
+            options.onLedgerChange?.(input.workId);
+            return step;
+        },
+        cancelWorkStep(input: { workId: string; id: string; actor?: string; reason?: string }): WorkStepRecord {
+            const step = transaction(() => workStepsStore.cancelWorkStep(input));
+            options.onLedgerChange?.(input.workId);
+            return step;
+        },
+        scanWorkSteps(now?: number): WorkStepScanHit[] {
+            return workStepsStore.scanWorkSteps(now);
+        },
+        listStepEvents(workId: string, stepId: string): WorkEventRecord[] {
+            return workStepsStore.listStepEvents(workId, stepId);
         },
         listWorkItems(workId: string): WorkItemRecord[] {
             return workItemStore.listWorkItems(workId);

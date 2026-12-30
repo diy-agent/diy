@@ -1,0 +1,260 @@
+// work-steps.test.ts —— 动态步骤（work_steps / Work #283 试验）的存储层 + 纯规则契约。
+//
+// 钉：
+//   1. 迁移 163 建表 work_steps + work_events.step_id；
+//   2. add：type+data 严格校验（未知键即错）、默认 open/rev=1、step.created 事件带 step_id；
+//   3. update：rev++、waiting 退回 open、attempts 归零、旧 request_id 的回执 stale 不改状态；
+//   4. notify/scan：wait 的通知计数 / 下个催办时刻 / 到上限 escalate 后不刷屏；
+//   5. 纯规则：after 依赖满足才可做、阻塞归档、回执匹配；
+//   6. 删除 Work 时清理 work_steps。
+
+import { describe, expect, it } from 'vitest';
+
+import {
+    canStartStep,
+    isStepBlockingWork,
+    parseWorkStepData,
+    requestIdOf,
+    stepScanAction,
+    type WorkStepRecord,
+} from '@diy-agent/work';
+
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
+
+function setup() {
+    const store = openTestStore(':memory:');
+    store.saveWork({
+        id: 'w1',
+        title: '动态步骤试验',
+        projectId: TEST_PROJECT_ID,
+        dir: null,
+        status: 'open',
+        closedAt: null,
+    });
+    return store;
+}
+
+describe('work_steps：表与 add 校验', () => {
+    it('迁移 163：有 work_steps 表与 work_events.step_id', () => {
+        const store = setup();
+        const table = store.db
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='work_steps'")
+            .get() as { name?: string } | undefined;
+        expect(table?.name).toBe('work_steps');
+        const cols = (store.db.prepare('PRAGMA table_info(work_events)').all() as Array<{ name: string }>).map(
+            (col) => col.name,
+        );
+        expect(cols).toContain('step_id');
+    });
+
+    it('add：默认 open / rev=1；step.created 事件带 step_id；id 用可读 slug', () => {
+        const store = setup();
+        const step = store.addWorkStep({
+            workId: 'w1',
+            id: 'edit',
+            title: '改登录超时逻辑',
+            type: 'do',
+            data: { verify: 'diff 已落盘' },
+        });
+        expect(step).toMatchObject({
+            workId: 'w1',
+            id: 'edit',
+            type: 'do',
+            status: 'open',
+            after: [],
+            rev: 1,
+            dueAt: null,
+        });
+        expect(step.data).toEqual({ verify: 'diff 已落盘' });
+
+        const events = store.listStepEvents('w1', 'edit');
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({ kind: 'step.created', stepId: 'edit' });
+        expect(events[0]?.data).toMatchObject({ type: 'do', rev: 1 });
+    });
+
+    it('type+data 严格校验：未知键 / 缺必填 / 坏 retry / 坏 id 都拒', () => {
+        const store = setup();
+        expect(() =>
+            store.addWorkStep({ workId: 'w1', id: 'a', title: 'x', type: 'do', data: { foo: 1 } }),
+        ).toThrow(/未知字段/);
+        expect(() => store.addWorkStep({ workId: 'w1', id: 'a', title: 'x', type: 'wait', data: {} })).toThrow(/to/);
+        expect(() =>
+            store.addWorkStep({
+                workId: 'w1',
+                id: 'a',
+                title: 'x',
+                type: 'wait',
+                data: { to: 'reviewer', retry: { attempts: 0, max: 0 } },
+            }),
+        ).toThrow(/max/);
+        expect(() => store.addWorkStep({ workId: 'w1', id: 'bad id!', title: 'x', type: 'do' })).toThrow(/id/);
+        expect(() =>
+            store.addWorkStep({ workId: 'w1', id: 'a', title: 'x', type: 'do', after: ['a'] }),
+        ).toThrow(/依赖自己/);
+
+        store.addWorkStep({ workId: 'w1', id: 'a', title: 'x', type: 'do' });
+        expect(() => store.addWorkStep({ workId: 'w1', id: 'a', title: 'y', type: 'do' })).toThrow(/已存在/);
+    });
+
+    it('parseWorkStepData 归一 & 无未知键', () => {
+        expect(parseWorkStepData('do', { acceptBy: 'human' })).toEqual({ acceptBy: 'human' });
+        expect(parseWorkStepData('wait', { to: 'dev', expect: 'review' })).toEqual({ to: 'dev', expect: 'review' });
+        expect(() => parseWorkStepData('wait', { to: 'dev', retry: { attempts: 0, max: 3, foo: 1 } })).toThrow(
+            /未知字段/,
+        );
+    });
+});
+
+describe('work_steps：update / rev / 回执校验', () => {
+    it('update：rev++、waiting 退回 open、attempts 归零、旧 request_id 回执 stale', () => {
+        const store = setup();
+        store.addWorkStep({
+            workId: 'w1',
+            id: 'review',
+            title: '请 reviewer 审',
+            type: 'wait',
+            data: { to: 'reviewer', expect: 'review-result', retry: { attempts: 0, max: 3 } },
+        });
+        const sent = store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'sent', nextAt: 1000 });
+        expect(sent.status).toBe('waiting');
+        expect(requestIdOf(sent)).toBe('w1:review@r1');
+        expect((sent.data as { retry: { attempts: number } }).retry.attempts).toBe(1);
+
+        const updated = store.updateWorkStep({ workId: 'w1', id: 'review', title: '请 reviewer 审 v2' });
+        expect(updated.rev).toBe(2);
+        expect(updated.status).toBe('open');
+        expect(requestIdOf(updated)).toBe('w1:review@r2');
+        expect((updated.data as { retry: { attempts: number } }).retry.attempts).toBe(0);
+
+        // 再发（新 rev）→ waiting
+        const resent = store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'sent', nextAt: 2000 });
+        expect(resent.status).toBe('waiting');
+
+        // 旧 rev 回执：只记 stale，不改状态
+        const stale = store.recordWorkStepReceipt({ workId: 'w1', id: 'review', requestId: 'w1:review@r1' });
+        expect(stale.accepted).toBe(false);
+        expect(store.workStepOf('w1', 'review')?.status).toBe('waiting');
+
+        // 新 rev 回执：accepted，标 done
+        const ok = store.recordWorkStepReceipt({
+            workId: 'w1',
+            id: 'review',
+            requestId: 'w1:review@r2',
+            replyTo: 'msg-1',
+            artifactVersion: 5,
+        });
+        expect(ok.accepted).toBe(true);
+        expect(store.workStepOf('w1', 'review')?.status).toBe('done');
+
+        const kinds = store.listStepEvents('w1', 'review').map((event) => event.kind);
+        expect(kinds).toEqual([
+            'step.created',
+            'step.notified',
+            'step.updated',
+            'step.notified',
+            'step.receipt',
+            'step.receipt',
+            'step.done',
+        ]);
+        const receiptEvents = store.listStepEvents('w1', 'review').filter((e) => e.kind === 'step.receipt');
+        expect(receiptEvents.map((e) => e.data?.['accepted'])).toEqual([false, true]);
+        expect(receiptEvents[1]).toMatchObject({ replyTo: 'msg-1', artifactVersion: 5 });
+    });
+
+    it('done/cancelled 不能再改；done 不能取消；cancelled 软取消可选择不放行 after', () => {
+        const store = setup();
+        store.addWorkStep({ workId: 'w1', id: 'a', title: 'a', type: 'do' });
+        store.completeWorkStep({ workId: 'w1', id: 'a', evidence: 'ok' });
+        expect(store.workStepOf('w1', 'a')?.status).toBe('done');
+        expect(() => store.updateWorkStep({ workId: 'w1', id: 'a', title: 'x' })).toThrow(/不能.*改/);
+        expect(() => store.cancelWorkStep({ workId: 'w1', id: 'a' })).toThrow(/不能取消/);
+
+        store.addWorkStep({ workId: 'w1', id: 'b', title: 'b', type: 'do' });
+        const cancelled = store.cancelWorkStep({ workId: 'w1', id: 'b', reason: '不需要了' });
+        expect(cancelled.status).toBe('cancelled');
+        expect(store.listStepEvents('w1', 'b').at(-1)?.kind).toBe('step.cancelled');
+    });
+});
+
+describe('work_steps：after 依赖 / 扫描 / 阻塞', () => {
+    it('after：前置都 done/cancelled 才可做；未知前置不放行', () => {
+        const store = setup();
+        store.addWorkStep({ workId: 'w1', id: 'edit', title: '改代码', type: 'do' });
+        store.addWorkStep({ workId: 'w1', id: 'test', title: '跑测试', type: 'do', after: ['edit'] });
+        store.addWorkStep({ workId: 'w1', id: 'ghost', title: '等不存在', type: 'do', after: ['nope'] });
+
+        const byId = Object.fromEntries(store.listWorkSteps('w1').map((s) => [s.id, s]));
+        expect(canStartStep(byId['test']!, byId)).toBe(false);
+        expect(canStartStep(byId['ghost']!, byId)).toBe(false);
+        expect(canStartStep(byId['edit']!, byId)).toBe(true);
+
+        store.completeWorkStep({ workId: 'w1', id: 'edit' });
+        const byId2 = Object.fromEntries(store.listWorkSteps('w1').map((s) => [s.id, s]));
+        expect(canStartStep(byId2['test']!, byId2)).toBe(true);
+
+        expect(isStepBlockingWork({ status: 'open' })).toBe(true);
+        expect(isStepBlockingWork({ status: 'waiting' })).toBe(true);
+        expect(isStepBlockingWork({ status: 'done' })).toBe(false);
+        expect(isStepBlockingWork({ status: 'cancelled' })).toBe(false);
+    });
+
+    it('scan：到 nextAt → nudge；attempts 到 max → escalate；escalate 清 nextAt 后不再刷', () => {
+        const store = setup();
+        store.addWorkStep({
+            workId: 'w1',
+            id: 'review',
+            title: '等回执',
+            type: 'wait',
+            data: { to: 'dev', retry: { attempts: 0, max: 2 } },
+        });
+        store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'sent', nextAt: 100 });
+        expect(store.scanWorkSteps(99)).toHaveLength(0);
+        expect(store.scanWorkSteps(100)).toMatchObject([{ action: 'nudge' }]);
+
+        // nudge 后 attempts=2（=max）→ 下一次到期 escalate
+        store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'nudge', nextAt: 200 });
+        expect(store.scanWorkSteps(200)).toMatchObject([{ action: 'escalate' }]);
+        store.notifyWorkStep({ workId: 'w1', id: 'review', reason: 'escalate' });
+        expect(store.workStepOf('w1', 'review')?.status).toBe('waiting');
+        const data = store.workStepOf('w1', 'review')?.data as { retry: { attempts: number; nextAt?: number } };
+        expect(data.retry.attempts).toBe(2);
+        expect(data.retry.nextAt).toBeUndefined();
+        expect(store.scanWorkSteps(9999)).toHaveLength(0);
+        expect(store.listStepEvents('w1', 'review').at(-1)?.data).toMatchObject({ reason: 'escalate' });
+    });
+
+    it('stepScanAction：只看 wait+waiting，且受 nextAt 约束', () => {
+        const base = (over: Partial<WorkStepRecord>): WorkStepRecord => ({
+            workId: 'w',
+            id: 's',
+            title: 's',
+            type: 'wait',
+            status: 'waiting',
+            after: [],
+            dueAt: null,
+            rev: 1,
+            data: { to: 'x', retry: { attempts: 0, max: 2, nextAt: 10 } },
+            createdAt: 0,
+            updatedAt: 0,
+            ...over,
+        });
+        expect(stepScanAction(base({}), 9)).toBe('none');
+        expect(stepScanAction(base({}), 10)).toBe('nudge');
+        expect(stepScanAction(base({ data: { to: 'x', retry: { attempts: 2, max: 2, nextAt: 10 } } }), 10)).toBe(
+            'escalate',
+        );
+        expect(stepScanAction(base({ status: 'open' }), 10)).toBe('none');
+        expect(stepScanAction(base({ type: 'do' }), 10)).toBe('none');
+    });
+
+    it('删除 Work 时清理 work_steps', () => {
+        const store = setup();
+        store.addWorkStep({ workId: 'w1', id: 'a', title: 'a', type: 'do' });
+        store.deleteChat('w1');
+        const n = store.db.prepare('SELECT COUNT(*) AS n FROM work_steps WHERE work_id = ?').get('w1') as {
+            n: number;
+        };
+        expect(Number(n.n)).toBe(0);
+    });
+});

@@ -157,6 +157,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'unit-todos': '631d0fd68e0b0813', /* 073-unit-todos.ts */
     'work-model-collapse': '9c263615837d81af', /* 162-work-model-collapse.ts */
     'work-naming': '4c2b3e0e445a490b', /* 157-work-naming.ts */
+    'work-steps': 'd7662c840035964b', /* 163-work-steps.ts */
     'worker-leases': 'fa3af7d96cb4a4fa', /* 148-worker-leases.ts */
     'workflow': '54045aacdefec553', /* 039-workflow.ts */
     'workflow-abilities': '9b40b19e34753169', /* 042-workflow-abilities.ts */

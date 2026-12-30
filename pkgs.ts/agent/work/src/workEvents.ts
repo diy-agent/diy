@@ -38,6 +38,8 @@ export interface WorkEventRecord {
     /** 第几次执行（= 该次 worker 的 fencing token；flow 事件为 0） */
     attempt: number;
     workitemId: string | null;
+    /** 关联的动态步骤（work_steps.id；2026-12-30 Work #283） */
+    stepId: string | null;
     replyTo: string | null;
     artifactVersion: number | null;
     at: number;
@@ -51,6 +53,8 @@ export interface WorkEventInput {
     actor?: string | null;
     attempt?: number;
     workitemId?: string | null;
+    /** 关联的动态步骤（work_steps.id） */
+    stepId?: string | null;
     replyTo?: string | null;
     artifactVersion?: number | null;
     at: number;
@@ -62,6 +66,8 @@ export interface WorkEventInput {
 export interface WorkEventFilter {
     workId?: string;
     kinds?: readonly string[];
+    /** 只看某个 step 的事件 */
+    stepId?: string;
     /** 只取 seq > sinceSeq 的（inbox 增量） */
     sinceSeq?: number;
     limit?: number;
@@ -92,6 +98,7 @@ export function readWorkEventRow(row: Record<string, unknown>): WorkEventRecord 
         actor: textOf(row['actor']),
         attempt: Number(row['attempt'] ?? 0),
         workitemId: textOf(row['workitem_id']),
+        stepId: textOf(row['step_id']),
         replyTo: textOf(row['reply_to']),
         artifactVersion:
             row['artifact_version'] === null || row['artifact_version'] === undefined
@@ -113,8 +120,8 @@ export function appendWorkEventRow(db: DbWriter, input: WorkEventInput): { row: 
     const result = db
         .prepare(
             'INSERT OR IGNORE INTO work_events ' +
-                '(event_id, work_id, kind, actor, attempt, workitem_id, reply_to, artifact_version, at, data) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?)',
+                '(event_id, work_id, kind, actor, attempt, workitem_id, step_id, reply_to, artifact_version, at, data) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
         )
         .run(
             eventId,
@@ -123,6 +130,7 @@ export function appendWorkEventRow(db: DbWriter, input: WorkEventInput): { row: 
             input.actor ?? null,
             input.attempt ?? 0,
             input.workitemId ?? null,
+            input.stepId ?? null,
             input.replyTo ?? null,
             input.artifactVersion ?? null,
             input.at,
@@ -166,6 +174,10 @@ export function listWorkEventRows(db: DbWriter, filter: WorkEventFilter = {}): W
     if (filter.kinds !== undefined && filter.kinds.length > 0) {
         where.push(`kind IN (${filter.kinds.map(() => '?').join(',')})`);
         args.push(...filter.kinds);
+    }
+    if (filter.stepId !== undefined) {
+        where.push('step_id = ?');
+        args.push(filter.stepId);
     }
     if (filter.sinceSeq !== undefined) {
         where.push('seq > ?');

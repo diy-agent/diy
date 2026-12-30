@@ -172,6 +172,7 @@ import { migration as m159 } from './159-legacy-cleanup.js';
 import { migration as m160 } from './160-agent-bot-approval-mode.js';
 import { migration as m161 } from './161-workitem-priority.js';
 import { migration as m162 } from './162-work-model-collapse.js';
+import { migration as m163 } from './163-work-steps.js';
 import type { Migration } from './types.js';
 
 /**
@@ -344,6 +345,7 @@ export const migrations: readonly Migration[] = [
     m160,
     m161,
     m162,
+    m163,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */
