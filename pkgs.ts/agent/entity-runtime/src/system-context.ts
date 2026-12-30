@@ -456,8 +456,11 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     );
     const skillsValue = watchedValue(
         `skills:${opts.cwd}:${skillsRoot}`,
-        // watch 的目录 = catalog 真正要扫的那几个根（三源 + worktree 主仓根）
-        skillRoots({ cwd: opts.cwd, globalRoot: skillsRoot }).map((root) => root.dir),
+        // watch 的目录 = catalog 真正要扫的那几个根（项目 / 全局 / custom + worktree 主仓根）。
+        // bundled 根随包发布、只读（Work #280 对齐宿主 watchSkillsForChat 的口径）：不 watch。
+        skillRoots({ cwd: opts.cwd, globalRoot: skillsRoot })
+            .filter((root) => root.source !== 'bundled')
+            .map((root) => root.dir),
         () =>
             Object.fromEntries(
                 skillCatalogOf(opts.cwd, skillsRoot)

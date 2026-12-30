@@ -13,7 +13,7 @@
 // 监听由调用方做：`server/index.ts`（生产）、`server/dev.ts`（单端口 dev）、`bin/cli.mjs`（开发入口）。
 
 import { type IncomingMessage, type ServerResponse } from 'node:http';
-import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { cpus, homedir, loadavg } from 'node:os';
@@ -132,6 +132,9 @@ import {
     newEntityId,
     openAsyncStore,
     skillCatalogOf,
+    watchPaths,
+    clearWatchCache,
+    type WatchHandle,
     addDocMount,
     docMountInfos,
     removeDocMount,
@@ -1206,9 +1209,13 @@ const SKILLS_ROOT = join(homedir(), '.agents');
  *
  * 为什么挂在宿主：@diy-agent/skills 的 catalog 只做纯 IO + 缓存（catalog.ts 注释：
  * watch 依赖宿主生命周期）；三源里的 bundled 随包发布只读，不 watch。
+ *
+ * Work #280：订阅走 entity-runtime 的共享 watch 注册表（`watchPaths`）——
+ * 与上下文树的 `skills` provider 监听同一批目录时只挂一个 `fs.watch`，不再各建一套。
  * 目录不存在时跳过：项目层 `.agents/skills` 可能晚建，catalog 的 30s 兜底会补上。
  */
-const skillWatchEntries = new Map<string, { watcher: FSWatcher; chats: Map<string, string> }>();
+const skillWatchChats = new Map<string, Map<string, string>>();
+const skillWatchHandles = new Map<string, WatchHandle>();
 const skillsChangedPending = new Set<string>();
 let skillsChangedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -1229,33 +1236,36 @@ function watchSkillsForChat(chatId: string, cwd: string): void {
     for (const root of skillRoots({ cwd, globalRoot: SKILLS_ROOT })) {
         if (root.source === 'bundled') continue;
         const dir = root.dir;
-        let entry = skillWatchEntries.get(dir);
-        if (entry === undefined) {
-            const chats = new Map<string, string>();
-            try {
-                const watcher = watch(dir, { recursive: true }, () => {
-                    for (const [id, chatCwd] of chats) scheduleSkillsChanged(id, chatCwd);
-                });
-                watcher.unref?.();
-                entry = { watcher, chats };
-                skillWatchEntries.set(dir, entry);
-            } catch {
-                continue;
-            }
+        let chats = skillWatchChats.get(dir);
+        if (chats === undefined) {
+            const nextChats = new Map<string, string>();
+            const handle = watchPaths(
+                [dir],
+                () => {
+                    for (const [id, chatCwd] of nextChats) scheduleSkillsChanged(id, chatCwd);
+                },
+                { recursive: true },
+            );
+            if (!handle.watching) continue;
+            skillWatchChats.set(dir, nextChats);
+            skillWatchHandles.set(dir, handle);
+            chats = nextChats;
         }
-        entry.chats.set(chatId, cwd);
+        chats.set(chatId, cwd);
     }
 }
 
-/** 关 app 时停掉全部技能目录 watcher（同进程测试会重开 app） */
+/** 关 app 时退订全部技能目录 watch + 清掉 provider 的 watch 缓存（同进程测试会重开 app） */
 function closeSkillWatchers(): void {
     if (skillsChangedTimer !== undefined) {
         clearTimeout(skillsChangedTimer);
         skillsChangedTimer = undefined;
     }
     skillsChangedPending.clear();
-    for (const entry of skillWatchEntries.values()) entry.watcher.close();
-    skillWatchEntries.clear();
+    for (const handle of skillWatchHandles.values()) handle.close();
+    skillWatchHandles.clear();
+    skillWatchChats.clear();
+    clearWatchCache();
 }
 
 /**

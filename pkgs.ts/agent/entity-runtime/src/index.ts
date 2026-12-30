@@ -62,6 +62,18 @@ export {
 } from './bot-runtime';
 
 export { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
+// 共享目录 watch 注册表（Work #280）：一个目录只挂一个 fs.watch，多订阅者共享事件源
+export {
+    clearWatchCache,
+    clearWatchRegistry,
+    dropWatchCache,
+    watchedPaths,
+    watchedValue,
+    watchPaths,
+    type WatchedValueOptions,
+    type WatchHandle,
+    type WatchPathsOptions,
+} from './watch-cache';
 export {
     addDocMount,
     DEFAULT_DOC_MOUNT,
