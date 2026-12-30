@@ -28,6 +28,7 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { BacktestView, CompactionStatsView } from './analysis-extras';
+import { GapBucketBars, GapHitChart, StepHitBars } from './gap-charts';
 import { CompositionChart, FlowChart, ScatterChart, TimeChart } from './charts';
 import {
     ATTR_LABEL,
@@ -760,6 +761,34 @@ export function CostMonitorPanel({
                                     highlight={highlight}
                                     onHighlight={(cls) => toggleHighlight({ field: 'class', value: cls })}
                                 />
+                            </section>
+                        </div>
+
+                        {/* ③ 冷却时间 × 缓存（2026-12-31）：间隔(log) × 命中率散点 + log 分箱折线（TTL 断崖） */}
+                        <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                            <div className="mb-1 flex flex-wrap items-baseline gap-2">
+                                <h3 className="text-xs font-medium">③ 冷却时间 × 缓存</h3>
+                                <span className="text-xs text-muted-foreground">
+                                    距上条请求的间隔（log）× 命中率；折线 = 按 log 分箱的 token 加权命中率（看 TTL 断崖）
+                                </span>
+                            </div>
+                            <GapHitChart rows={catRows} />
+                        </section>
+
+                        <div className="grid gap-3 lg:grid-cols-2">
+                            <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                                <div className="mb-1">
+                                    <h3 className="text-xs font-medium">按间隔档 · 命中率 / 多付</h3>
+                                    <p className="text-xs text-muted-foreground">同轮内 / &lt;5m / 5–15 / 15–60 / ≥60 / 首条</p>
+                                </div>
+                                <GapBucketBars rows={catRows} />
+                            </section>
+                            <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                                <div className="mb-1">
+                                    <h3 className="text-xs font-medium">按 step · 轮首 vs 轮内</h3>
+                                    <p className="text-xs text-muted-foreground">轮首（跨轮）挨 TTL；轮内后续步理论必中</p>
+                                </div>
+                                <StepHitBars rows={catRows} />
                             </section>
                         </div>
 
