@@ -60,6 +60,12 @@
 
 > astryx 面已于 2026-11-26 **删除**（11-25 先冻结、11-26 标废弃后删）—— 现在只有 shadcn 一面，历史见 `~/.diy/docs-archive/plans/2026-11-24-surface-parity.md` §7。
 
+## 暂停使用（2026-12-30）
+
+- **flow / flow-loop：暂停使用** —— 用户 2026-12-30 定：flow 模块已暂停；flow-loop 已全局关闭
+  （`flowLoop.saveSettings` → `readonly:true` + `notify:false` + `scanIntervalMs:0`，落 `~/.diy/flow/flow-loop.json`）。
+  **不要再启用 / 依赖 flow-loop 的通知或自动验收**，也不要新增 flow 功能，除非用户明确要求。
+
 ## 历史归档
 
 - `pkgs/` 下 Python 包（`diy-core`/`diy-app`/`diy-cli`/`diy-clirpc`/`diy-test`/`diy-ui`）仅归档，不演进
