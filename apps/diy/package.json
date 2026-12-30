@@ -28,6 +28,7 @@
         "@diy-agent/chat-tools": "0.2.0-dev.1",
         "@diy-agent/chat-transport-rpc": "0.2.0-dev.1",
         "@diy-agent/code-runtime": "*",
+        "@diy-agent/cost-monitor": "*",
         "@diy-agent/diy-cli": "*",
         "@diy-agent/diy-maintenance": "*",
         "@diy-agent/diy-observability": "*",

@@ -126,6 +126,7 @@ describe('失败轮的花费', () => {
                         modelKey: 'm-default',
                         usage: { inputTokens: 1200, outputTokens: 80 },
                         durationMs: 777,
+                        startedAt: 1_700_000_000_000,
                         status: 'ok',
                         finishReason: 'stop',
                     });
@@ -145,7 +146,9 @@ describe('失败轮的花费', () => {
         expect(h.events.some((event) => event.kind === 'turn.usage')).toBe(true);
         // 请求账也带上 119 的三个事实列（TurnEngine → journal.usage → agent_turn_requests）
         const request = h.store.db
-            .prepare('SELECT input_tokens, output_tokens, duration_ms, status, finish_reason FROM agent_turn_requests ORDER BY id DESC LIMIT 1')
+            .prepare(
+                'SELECT input_tokens, output_tokens, duration_ms, status, finish_reason, started_at FROM agent_turn_requests ORDER BY id DESC LIMIT 1',
+            )
             .get() as Record<string, unknown>;
         expect(request).toEqual({
             input_tokens: 1200,
@@ -153,6 +156,8 @@ describe('失败轮的花费', () => {
             duration_ms: 777,
             status: 'ok',
             finish_reason: 'stop',
+            // 请求起始时刻（#272）：info.startedAt → journal → started_at 列
+            started_at: 1_700_000_000_000,
         });
     });
 });

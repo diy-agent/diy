@@ -7,8 +7,13 @@
 //     是不是纯追加、tools 的 sha 串是否一致。纯追加 + tools 不变 ⇒ 不是我们改的（服务商侧丢缓存）。
 //   · hitRatio >= 0.8 记「命中」；未命中的再分 我们破坏前缀（self）/ 服务商侧（provider）/ 无 manifest（unknown）。
 //
+// 时间口径（#272）：`at` = 落账/完成时刻；`startedAt` = 请求起始时刻（`started_at`，老行 `at - duration_ms` 近似）。
+// 间隔 `gapMin` = 同 bot 本次 startedAt − 上次 startedAt（不用 at：那会被本次耗时拉长）。
+// 全部口径（hitCost / wasted / attr / 分档 / 版本 / 上下文段 / KPI）见 `docs/cost-analysis.md`。
+//
 // 性能：只为「未命中」的行（以及它们的前一条）读 manifest 帧；按天开文件句柄、按需解帧。
-// 全部结果按 (scope, chatId, count, maxId) 缓存在内存里（新请求落库后签名会变，自动重算）。
+// 全部结果按 (scope, chatId, count, maxId) 缓存在内存里（新请求落库后签名会变，自动重算）；
+// manifest 摘要另外跨调用记忆（新请求触发整份重算时不再重复读盘）。
 
 import { open, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -57,7 +62,15 @@ export interface CostRequest {
     readonly durationMs: number;
     readonly status: string;
     readonly finishReason: string;
+    /** 请求完成（落账）时刻 = `agent_turn_requests.at`（时间轴 / 切段 / 峰谷计价都用它） */
     readonly at: number;
+    /**
+     * 请求**起始**时刻（epoch ms）：`started_at`；老行为 NULL 时用 `at - duration_ms` 近似回填。
+     * 间隔（冷却时间）口径用 `startedAt − 上次 startedAt`，不用 `at`（否则被本次耗时拉长）。
+     */
+    readonly startedAt: number;
+    /** `startedAt` 是 `at - duration_ms` 近似回填的（老数据没有 started_at 列 / 值为 NULL） */
+    readonly startedAtEstimated?: boolean;
     /** 缓存命中率 = cache_read / input */
     readonly hitRatio: number;
     /** 归因：正常命中 / 已知换段（压缩/检测到不可控变更）/ 我们破坏缓存（未发现）/ 服务商侧 / 无 manifest */
@@ -379,6 +392,8 @@ interface DbRow {
     readonly status: string | null;
     readonly finish_reason: string | null;
     readonly at: number;
+    /** 请求起始时刻（迁移 158 加的列；老库 / 老 fixture 可能没有这一列或为 NULL） */
+    readonly started_at?: number | null;
     readonly app_version?: string | null;
     /** 整请求摘要的预检判定（u11）：JSON `{kind, reason?, text}`；旧行为 NULL */
     readonly prefix_verdict?: string | null;
@@ -495,8 +510,38 @@ class ManifestStore {
 
 const cache = new Map<string, { signature: string; data: CostAnalysis }>();
 
+/**
+ * manifest 摘要跨调用记忆（`turnId\0startedAt` → 摘要）。
+ *
+ * 为什么不能只在一次 readCostAnalysis 里缓存：新请求一落库签名就变 → 整份重算，
+ * 历史未命中行会再把 manifest 帧全读一遍（总统计越用越慢的根因之一）。manifest 帧写完即不可变，
+ * 按 (turnId, 起始时刻) 记忆是安全的；有上限防无界增长。
+ */
+const summaryMemo = new Map<string, ManifestSummary>();
+const SUMMARY_MEMO_LIMIT = 20_000;
+
+function memoSet(key: string, value: ManifestSummary): void {
+    if (summaryMemo.size >= SUMMARY_MEMO_LIMIT) {
+        const first = summaryMemo.keys().next().value;
+        if (first !== undefined) summaryMemo.delete(first);
+    }
+    summaryMemo.set(key, value);
+}
+
 export function clearCostAnalysisCache(): void {
     cache.clear();
+    summaryMemo.clear();
+}
+
+/** 请求起始时刻：优先 started_at，老行用 at - duration_ms 近似（标 estimated） */
+function requestStartedAtOf(row: Pick<DbRow, 'at' | 'duration_ms' | 'started_at'>): {
+    startedAt: number;
+    estimated: boolean;
+} {
+    if (typeof row.started_at === 'number' && Number.isFinite(row.started_at)) {
+        return { startedAt: row.started_at, estimated: false };
+    }
+    return { startedAt: Math.max(0, Number(row.at) - Number(row.duration_ms ?? 0)), estimated: true };
 }
 
 export async function readCostAnalysis(options: CostAnalysisOptions): Promise<CostAnalysis> {
@@ -546,7 +591,8 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     })();
     const verdictColumn = columns.has('prefix_verdict') ? ', prefix_verdict' : '';
     const accountColumn = columns.has('account_id') ? ', account_id' : '';
-    const extraColumns = `${accountColumn}${verdictColumn}`;
+    const startedColumn = columns.has('started_at') ? ', started_at' : '';
+    const extraColumns = `${accountColumn}${verdictColumn}${startedColumn}`;
     const rows = (await (scope === 'chat'
         ? db
               .prepare(
@@ -604,20 +650,30 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         if (existing !== undefined) return existing;
         // manifest 的 `at` 是请求**开始**（写请求体时），而 DB 的 `at` 是响应**结束**。
         // 以前直接拿 `row.at` 配最近帧：长耗时请求会被下一请求的 manifest 吸走（2026-12-20 20413 实际
-        // 配到了同轮 step1 的 seq2，而不是自己的 seq1）。用 at - duration_ms 近似开始时刻再配。
-        const startAt = row.at - Number(row.duration_ms ?? 0);
+        // 配到了同轮 step1 的 seq2，而不是自己的 seq1）。现在优先用 started_at，老行回退 at - duration_ms。
+        const startAt = requestStartedAtOf(row).startedAt;
+        const memoKey = `${row.turn_id}\u0000${String(startAt)}`;
+        const memo = summaryMemo.get(memoKey);
+        if (memo !== undefined) {
+            summaryCache.set(row.id, memo);
+            return memo;
+        }
         const value = await store.summaryAt(row.turn_id, startAt);
+        if (value !== null) memoSet(memoKey, value);
         summaryCache.set(row.id, value);
         return value;
     };
 
     const requests: CostRequest[] = [];
-    const prevByBot = new Map<string, DbRow>();
+    /** 每个 bot 的上一条：row + 它的起始时刻（间隔口径用「起始−起始」，不用结束 at） */
+    const prevByBot = new Map<string, { row: DbRow; startedAt: number }>();
     /** 已用过的换段记录（`bot\0at\0kind`）—— 同一条 reset 只归一次（不重复匹配多条非 append 行） */
     const usedResets = new Set<string>();
     for (const row of rows) {
         // 同一 bot 的上一行才是可比的上一条（同房间可能多个 bot 交错，拿别的 bot 的 manifest 比会误判）
-        const prevRow = prevByBot.get(row.bot_id) ?? null;
+        const prevEntry = prevByBot.get(row.bot_id) ?? null;
+        const prevRow = prevEntry === null ? null : prevEntry.row;
+        const { startedAt, estimated: startedAtEstimated } = requestStartedAtOf(row);
         const inputTokens = Number(row.input_tokens ?? 0);
         const outputTokens = Number(row.output_tokens ?? 0);
         const cacheReadTokens = Number(row.cache_read_tokens ?? 0);
@@ -637,11 +693,11 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             }
         }
         /*
-         * 已知换段（known reset）：只在该行与上一条之间的时间窗里找（换段发生在这一请求之前）；
-         * `at` 是响应完写行，所以窗口取 [prev.at - 1s, row.at + 1s]。
+         * 已知换段（known reset）：只在该行与上一条之间的时间窗里找（换段发生在这一请求**开始**之前）；
+         * 窗口取 [prev.at - 1s, startedAt + 1s]（prev.at 是上一条完成时刻；本次起始用 started_at）。
          */
         const resets = resetsByBot.get(row.bot_id) ?? [];
-        const resetWindowStart = (prevRow?.at ?? row.at) - 1_000;
+        const resetWindowStart = (prevRow?.at ?? startedAt) - 1_000;
         // 时间窗内**最后一条**还没被消费的换段（reset 发生在该请求之前）；
         // 旧实现 `find()` 拿最早的、且同一条 reset 能被多条非 append 行重复匹配（窗口边缘重叠）
         const matchedReset =
@@ -650,7 +706,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
                       .filter(
                           (r) =>
                               r.at >= resetWindowStart &&
-                              r.at <= row.at + 1_000 &&
+                              r.at <= startedAt + 1_000 &&
                               !usedResets.has(`${row.bot_id}\u0000${String(r.at)}\u0000${r.kind}`),
                       )
                       .at(-1)
@@ -665,6 +721,8 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
                 : attributeOfVerdict(kind, verdict);
 
         // 命中本该花多少：按模型价目、把输入全算成 cacheRead（同口径成本，峰谷倍率按当时时刻）
+        // 时刻用 row.at（落账时刻）—— 与实际 cost 的计价时刻（usage 回调里的 Date.now()）同一口径，
+        // 别拿 startedAt 算峰谷倍率，否则 hitCost 与 cost 跨峰谷边界时会拿来两个倍率。
         const rates = ratesOf(row.model_key);
         let hitCost: number | null = null;
         if (rates?.cost !== undefined) {
@@ -690,7 +748,8 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         const { account, provider, model } = parseModelKey(row.model_key);
         const accountId =
             typeof row.account_id === 'string' && row.account_id !== '' ? row.account_id : undefined;
-        const gapMin = prevRow === null ? null : (row.at - prevRow.at) / 60_000;
+        // 间隔口径（#272）：同一 bot 本次**请求起始** − 上次**请求起始**（不是 at−at：那会被本次耗时拉长）
+        const gapMin = prevEntry === null ? null : (startedAt - prevEntry.startedAt) / 60_000;
         requests.push({
             id: row.id,
             chatId: row.chat_id,
@@ -713,6 +772,8 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             status: row.status ?? '',
             finishReason: row.finish_reason ?? '',
             at: row.at,
+            startedAt,
+            ...(startedAtEstimated ? { startedAtEstimated: true } : {}),
             hitRatio,
             attr,
             ...(attr === 'known-reset' ? { knownReset: knownResetKind ?? verdict?.reason ?? 'known-reset' } : {}),
@@ -727,7 +788,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             hitCost,
             wasted,
         });
-        prevByBot.set(row.bot_id, row);
+        prevByBot.set(row.bot_id, { row, startedAt });
     }
     await store.close();
 

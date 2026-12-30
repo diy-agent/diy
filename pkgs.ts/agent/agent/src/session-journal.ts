@@ -249,6 +249,11 @@ export interface JournalUsageRecord {
     kind?: 'vision';
     /** 一次模型调用的耗时（毫秒；来自 onLanguageModelCallEnd 的 performance.responseTimeMs） */
     durationMs?: number;
+    /**
+     * 一次模型调用的**起始时刻**（epoch ms；onLanguageModelCallStart 记下）。
+     * 与 `at`（落账 = 请求结束）分开：间隔（冷却时间）口径要用「起始−起始」（#272）。
+     */
+    startedAt?: number;
     /** 'ok' / 'error'（缺省不写 = 不知道） */
     status?: 'ok' | 'error';
     /** 模型收尾原因（`stop` / `tool-calls` / `length` …） */

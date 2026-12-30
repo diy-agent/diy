@@ -76,8 +76,6 @@ export { Sidebar, nextNavMode, type NavMode } from './components/Sidebar';
 export { ChatMenu, chatMenuItems } from './components/ConversationBar';
 export { ComposerBar, ComposerBarForChat } from './components/ComposerBar';
 export { CostAlertBanner } from './components/CostAlertBanner';
-// u68：金额面板（标题栏金额入口打开的合并多 tab 面板：当前会话 / 全部会话 / 全局助手）
-export { CostPanel } from './components/CostChip';
 export { TraceLedger } from './components/TraceLedger';
 export { TraceTree } from './components/TraceTree';
 // 工作流页要嵌一段「这个 chat 的对话」：直接复用同一份 shadcn 面，不另写一套消息流

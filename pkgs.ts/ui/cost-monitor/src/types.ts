@@ -5,6 +5,9 @@
 
 export type CostAttr = 'hit' | 'known-reset' | 'self' | 'provider' | 'unknown';
 
+/** 花费分析的三个档位（在当前会话 / 全部会话 / 全局助手之间切） */
+export type CostScope = 'chat' | 'all' | 'global';
+
 export interface CostRequest {
     readonly id: number;
     readonly chatId: string;
@@ -28,7 +31,12 @@ export interface CostRequest {
     readonly durationMs: number;
     readonly status: string;
     readonly finishReason: string;
+    /** 请求完成（落账）时刻（agent_turn_requests.at） */
     readonly at: number;
+    /** 请求起始时刻（started_at；老数据 at − duration_ms 近似回填，#272） */
+    readonly startedAt?: number;
+    /** startedAt 是近似回填（老数据没有 started_at） */
+    readonly startedAtEstimated?: boolean;
     readonly hitRatio: number;
     readonly attr: CostAttr;
     /** attr === 'known-reset' 时的换段语义（compact / uncontrolled-change / …） */
@@ -39,6 +47,7 @@ export interface CostRequest {
     readonly appVersion?: string;
     readonly cmpState: string;
     readonly diffText: string;
+    /** 同 bot 本次起始 − 上次起始（分钟）；首条 null */
     readonly gapMin: number | null;
     readonly sameTurn: boolean;
     readonly appended: number | null;

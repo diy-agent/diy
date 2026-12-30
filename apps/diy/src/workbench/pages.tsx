@@ -49,6 +49,8 @@ import { MaintenanceView } from './MaintenanceView';
 import { ModelConfigView } from './ModelConfigView';
 import { DocsMountsCard } from './DocsMountsCard';
 import { area, definePage, defineView, type PageDef } from '@diy-agent/workbench-shell';
+import { COST_PAGE } from './cost';
+import { CostView } from './CostView';
 import { SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
@@ -164,6 +166,18 @@ export const usagePage = definePage({
     type: USAGE_PAGE,
     title: '用量花费',
     center: area('usage', { slot: 'center', title: '用量花费', size: 'fr', min: 480 }),
+});
+
+/**
+ * 「花费分析」页（#272）：单区域 —— 逐请求花费 / 缓存归因，替代原来的弹窗面板。
+ *
+ * 与「用量花费」/「所有房间」同一套骨架：可寻址（`/cost/all` / `/cost/global` / `/cost/chat/<id>`）、
+ * 可刷新、可开第二个（docs/standards/design.md §6.5）。
+ */
+export const costPage = definePage({
+    type: COST_PAGE,
+    title: '花费分析',
+    center: area('cost', { slot: 'center', title: '花费分析', size: 'fr', min: 480 }),
 });
 
 
@@ -1041,6 +1055,13 @@ export const wbViews = [
         title: '用量花费',
         placement: { [USAGE_PAGE]: { area: 'usage' } },
         render: () => <UsageView />,
+    }),
+    // 花费分析（#272）：逐请求花费与缓存归因（原弹窗面板 → 普通 page）
+    defineView({
+        id: 'cost',
+        title: '花费分析',
+        placement: { [COST_PAGE]: { area: 'cost' } },
+        render: () => <CostView />,
     }),
     defineView({
         id: 'guide',

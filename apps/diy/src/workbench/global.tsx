@@ -43,7 +43,7 @@ export interface GlobalChrome {
     settings: { on: boolean };
     /** 「所有房间」这一页：进了就高亮（与设置齿轮同一套「代表当前页」的表达） */
     status: { on: boolean };
-    /** 「用量花费」页（##49）：与「所有房间」同一套「代表当前页」的表达 */
+    /** 「花费」入口（##49 / #272）：当前在花费分析页或用量花费页时高亮 */
     usage: { on: boolean };
     /**
      * 进「整页」类页面（设置 / 所有房间 / 用量花费）之前看的那间房。
@@ -56,7 +56,7 @@ export interface GlobalChrome {
     backToAddress?: NavAddress | undefined;
     /** 活动区那颗「后台任务」点击后要打开的（作业面板不挂任何页，没房间时也要能开） */
     onOpenJobs: () => void;
-    /** u68：活动区那颗「金额」点击后打开的合并面板（缺省退回旧行为：导航到用量花费页） */
+    /** 活动区那颗「金额」点击后的目标（缺省退回旧行为：导航到用量花费页）；#272 起打开的是真 page */
     onOpenCost?: () => void;
 }
 

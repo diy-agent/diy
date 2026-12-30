@@ -6,4 +6,11 @@
 export { CostMonitorPanel } from './CostMonitorPanel';
 export type { CostMonitorPanelProps } from './CostMonitorPanel';
 export * from './derive';
-export type { CostAnalysisData, CostAttr, CostContextCompaction, CostContextSegment, CostRequest } from './types';
+export type {
+    CostAnalysisData,
+    CostAttr,
+    CostContextCompaction,
+    CostContextSegment,
+    CostRequest,
+    CostScope,
+} from './types';

@@ -47,7 +47,7 @@ export function ComposerBar({
             {/* 底栏原来有枚「执行链」按钮（u28）：弹一个小树看这一轮怎么跑的。
                 2026-12-11 用户：「顺便把『执行链』这个按钮删掉」—— 区域 tab「执行」就是
                 同一份数据（而且能排序、能看详情），底栏这枚是重复入口，白占一格。 */}
-            {/* u68：原底栏花费 chip 与标题栏金额合并为多 tab 面板（CostPanel，当前会话 / 全部会话 / 全局助手）。 */}
+            {/* 花费入口已收进标题栏金额按钮（#272：打开 /cost 页面，不再走弹窗）。 */}
             <BotConfigChip
                 chat={chat}
                 onManageRoles={onManageRoles}

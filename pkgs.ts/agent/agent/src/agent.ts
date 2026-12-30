@@ -184,6 +184,8 @@ export interface RunOptions {
         };
         /** 一次模型调用的耗时（毫秒；onLanguageModelCallEnd 的 responseTimeMs） */
         durationMs?: number;
+        /** 一次模型调用的起始时刻（epoch ms；onLanguageModelCallStart 记下，间隔口径用） */
+        startedAt?: number;
         /** 调用结束状态 */
         status?: 'ok' | 'error';
         /** 模型收尾原因（stop / tool-calls / length …） */
@@ -805,6 +807,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         onLanguageModelCallStart: (event: { provider?: string; modelId?: string }) => {
             emittedInCall = false;
             lastCallDurationMs = undefined;
+            lastCallStartedAt = Date.now();
             lastCallStatus = undefined;
             lastCallFinishReason = undefined;
             watchdog.beginFirst();
@@ -1013,6 +1016,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 modelKey: currentModelKey,
                 usage: tokenUsageOf(step.usage),
                 ...(lastCallDurationMs === undefined ? {} : { durationMs: lastCallDurationMs }),
+                ...(lastCallStartedAt === undefined ? {} : { startedAt: lastCallStartedAt }),
                 ...(lastCallStatus === undefined ? {} : { status: lastCallStatus }),
                 ...(lastCallFinishReason === undefined ? {} : { finishReason: lastCallFinishReason }),
             });
@@ -1092,6 +1096,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let llmSpan: Span | undefined;
     /** 最近一次模型调用（onLanguageModelCallEnd）的事实；onStepFinish 一并交给 usage 落库 */
     let lastCallDurationMs: number | undefined;
+    /** 最近一次模型调用的起始时刻（onLanguageModelCallStart 记下；间隔口径用，#272） */
+    let lastCallStartedAt: number | undefined;
     let lastCallStatus: 'ok' | 'error' | undefined;
     let lastCallFinishReason: string | undefined;
     const toolSpans = new Map<string, Span>();
