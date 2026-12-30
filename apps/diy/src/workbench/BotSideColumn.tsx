@@ -409,6 +409,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const bots = useBots();
     const mine = works.filter((work) => work.projectId === chat.id);
     const { map: summaries, reload: reloadSummaries } = useWorkSummaries(mine);
+    /** 展开的 work_events 列表跟着账本 / 执行者变化重拉（只在展开时拉） */
+    const [eventsTick, setEventsTick] = React.useState(0);
     /**
      * 账本 / Work 变化就重拉：`works` 投影（state.works，决定卡片在不在进行中 / 待验收）
      * 不是流自己维护的 —— 以前只 reloadSummaries（boards + leases），验收 / 归档后 Work
@@ -435,8 +437,6 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const [historyOpen, setHistoryOpen] = React.useState(false);
     const [expandedOverride, setExpandedOverride] = React.useState<Record<string, boolean>>({});
     const [focusWorkId, setFocusWorkId] = React.useState<string | null>(null);
-    /** 展开的 work_events 列表跟着账本 / 执行者变化重拉（只在展开时拉） */
-    const [eventsTick, setEventsTick] = React.useState(0);
     const cardRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
     const dirBot = Object.values(bots).find((bot) => bot.homeChatId === chat.id);
 
