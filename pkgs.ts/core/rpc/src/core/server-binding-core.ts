@@ -14,28 +14,102 @@ import {
   type _HandlerForProc,
   type _Router,
 } from './meta.js';
+import { _parseWireCtx, type CtxProvider } from './context.js';
+import { RpcError } from './error.js';
 import { _flattenRouter, _isProcedure } from './_tree.js';
 import { mountService } from './scope.js';
 
-type UnaryHandler = (params: unknown, signal: AbortSignal) => unknown;
-type ServerStreamHandler = (params: unknown, signal: AbortSignal) => AsyncGenerator<unknown>;
+type Header = Record<string, unknown> | undefined;
+type UnaryHandler = (params: unknown, signal: AbortSignal, header?: Header) => unknown;
+type ServerStreamHandler = (
+  params: unknown,
+  signal: AbortSignal,
+  header?: Header,
+) => AsyncGenerator<unknown>;
 type ClientStreamHandler = (
   params: unknown,
   chunks: StreamHandle<unknown>,
   signal: AbortSignal,
+  header?: Header,
 ) => Promise<unknown>;
 type BidiStreamHandler = (
   params: unknown,
   incoming: StreamHandle<unknown>,
   signal: AbortSignal,
+  header?: Header,
 ) => AsyncGenerator<unknown>;
-/** 各 onXxx 内部 handler 形态：收 { input, meta, stream?, signal }（与 _HandlerForProc 一致） */
+/** 各 onXxx 内部 handler 形态：收 { input, meta, ctx, stream?, signal }（与 _HandlerForProc 一致） */
 type HandlerFn = (opts: {
   input: unknown;
   meta: unknown;
+  ctx: Record<string, unknown>;
   stream?: unknown;
   signal: AbortSignal;
 }) => unknown;
+
+/**
+ * 延迟到 `prepare()` resolved 才开始拉的内层生成器（用于喂 handler 前的异步 ctx 准备）。
+ *
+ * 为什么不用 `async function* + yield*`：async generator 的 `.return()` 会排队到下一个
+ * yield（JS 语义）—— 取消时内层 handler 的 return() 就不能「立即」到达（self-iterable 的
+ * 判别性测试，见 cancel-propagation.test.ts）。这里返回一个自管的 async iterator：
+ * `.return()` 立即记下意向——内层已在则直接转给它；prepare 未完成则等它完成那拍
+ * 启动内层后立刻收尾（不停在它下一次 yield）。
+ */
+function _deferGenerator<T>(prepare: () => Promise<AsyncGenerator<T>>): AsyncGenerator<T> {
+  let inner: AsyncGenerator<T> | undefined;
+  let pendingReturn = false;
+  let returned = false;
+  // 懒启动：没人 next() 就不跑 prepare（免得错误没人接 → unhandledRejection）
+  let started: Promise<AsyncGenerator<T>> | undefined;
+  const begin = (): Promise<AsyncGenerator<T>> => {
+    started ??= prepare().then((g) => {
+      inner = g;
+      return g;
+    });
+    return started;
+  };
+  const iterator: AsyncIterableIterator<T> = {
+    async next(): Promise<IteratorResult<T>> {
+      if (pendingReturn && !started) return { done: true, value: undefined };
+      const g = await begin();
+      if (pendingReturn) {
+        // 取消先于 prepare 完成：先把内层启动一拍（与「handler 已启动」的旧语义对齐——
+        // 它的 try/finally 要跑），再立即收尾；不等它下一次 yield
+        void g.next().catch(() => {});
+        return g.return ? g.return(undefined) : { done: true, value: undefined };
+      }
+      return g.next();
+    },
+    async return(value?: unknown): Promise<IteratorResult<T>> {
+      pendingReturn = true;
+      if (inner) {
+        if (returned) return { done: true, value: undefined };
+        returned = true;
+        return inner.return ? inner.return(value) : { done: true, value: undefined };
+      }
+      return { done: true, value: undefined };
+    },
+    async throw(e?: unknown): Promise<IteratorResult<T>> {
+      const g = await begin();
+      if (g.throw) return g.throw(e);
+      throw e;
+    },
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+  };
+  return iterator as unknown as AsyncGenerator<T>;
+}
+
+/** 一次调用传入 handler 的全部实参（wire 解析 + input 校验 + 派生字段都完成） */
+interface PreparedArgs {
+  input: unknown;
+  meta: unknown;
+  ctx: Record<string, unknown>;
+  stream?: unknown;
+  signal: AbortSignal;
+}
 
 /** 从 envelope params 解包出 { input, meta, stream?, signal }，并对 input 做 zod 校验 */
 function unwrap(
@@ -71,6 +145,38 @@ export abstract class ServerBindingCore {
     ];
   }
 
+  /**
+   * ctx 派生字段的 provider（字段名 → provider）。`use({ context })` 登记；
+   * 调用时按节点 meta 的 `_ctxDerived` 链序依次跑。
+   */
+  private _ctxProviders = new Map<string, CtxProvider>();
+
+  /**
+   * 一次调用的 ctx 装配（顺序固定）：
+   *   ① header → wire 字段（zod）
+   *   ② input zod 校验
+   *   ③ 派生字段按 `.with()` 链序跑 provider（后一个能看到前面的；抛错 = 调用失败）
+   */
+  private async _prepareArgs(
+    name: string,
+    meta: _AnyProcedureMeta,
+    params: unknown,
+    signal: AbortSignal | undefined,
+    header: Header,
+    stream?: unknown,
+  ): Promise<PreparedArgs> {
+    const ctx = _parseWireCtx(meta._ctxWire, header);
+    const { input, meta: m, signal: sig } = unwrap(meta, params, stream, signal);
+    for (const field of meta._ctxDerived ?? []) {
+      const provider = this._ctxProviders.get(field);
+      if (typeof provider !== 'function') {
+        throw new RpcError('INTERNAL', `context 字段 "${field}" 没有 provider（${name}）`);
+      }
+      ctx[field] = await provider({ ctx, input, path: name, signal: sig });
+    }
+    return { input, meta: m, ctx, stream, signal: sig };
+  }
+
   /** 从 meta 取方法全名；未经 router() 回写（无 name）则明确报错 */
   protected _nameOf(meta: _AnyProcedureMeta): string {
     const name = meta.name;
@@ -101,28 +207,28 @@ export abstract class ServerBindingCore {
     this._assertNotRegistered(name);
     const mode = meta._streamMode;
     if (mode === 'unary') {
-      this._unaries.set(name, (params, signal) =>
-        (handler as HandlerFn)(unwrap(meta, params, undefined, signal)),
-      );
+      this._unaries.set(name, async (params, signal, header) => {
+        const args = await this._prepareArgs(name, meta, params, signal, header);
+        return (handler as HandlerFn)(args);
+      });
     } else if (mode === 'server') {
-      this._serverStreams.set(
-        name,
-        (params, signal) =>
-          (handler as HandlerFn)(
-            unwrap(meta, params, undefined, signal),
-          ) as AsyncGenerator<unknown>,
+      this._serverStreams.set(name, (params, signal, header) =>
+        _deferGenerator(async () => {
+          const args = await this._prepareArgs(name, meta, params, signal, header);
+          return (handler as HandlerFn)(args) as AsyncGenerator<unknown>;
+        }),
       );
     } else if (mode === 'client') {
-      this._clientStreams.set(
-        name,
-        (params, chunks, signal) =>
-          (handler as HandlerFn)(unwrap(meta, params, chunks, signal)) as Promise<unknown>,
-      );
+      this._clientStreams.set(name, async (params, chunks, signal, header) => {
+        const args = await this._prepareArgs(name, meta, params, signal, header, chunks);
+        return (handler as HandlerFn)(args) as Promise<unknown>;
+      });
     } else if (mode === 'bidi') {
-      this._bidiStreams.set(
-        name,
-        (params, incoming, signal) =>
-          (handler as HandlerFn)(unwrap(meta, params, incoming, signal)) as AsyncGenerator<unknown>,
+      this._bidiStreams.set(name, (params, incoming, signal, header) =>
+        _deferGenerator(async () => {
+          const args = await this._prepareArgs(name, meta, params, signal, header, incoming);
+          return (handler as HandlerFn)(args) as AsyncGenerator<unknown>;
+        }),
       );
     }
   }
@@ -132,7 +238,27 @@ export abstract class ServerBindingCore {
     readonly prefix: string;
     readonly api: T;
     readonly handlers: unknown;
+    readonly context?: Record<string, unknown>;
   }): void {
+    if (options.context) {
+      for (const [field, provider] of Object.entries(options.context)) {
+        if (typeof provider === 'function') {
+          this._ctxProviders.set(field, provider as CtxProvider);
+        }
+      }
+    }
+    // 启动期兜底：树里用到的派生字段必须都有 provider（类型上已拦，防 as never 绕过）
+    const missing = new Set<string>();
+    for (const meta of Object.values(_flattenRouter(options.api))) {
+      for (const field of meta._ctxDerived ?? []) {
+        if (typeof this._ctxProviders.get(field) !== 'function') missing.add(field);
+      }
+    }
+    if (missing.size > 0) {
+      throw new Error(
+        `[ServerBinding] use(${options.prefix}): 缺少 context provider —— ${[...missing].sort().join(', ')}`,
+      );
+    }
     mountService(this as never, options as never);
   }
 
@@ -142,6 +268,7 @@ export abstract class ServerBindingCore {
     this._serverStreams.clear();
     this._clientStreams.clear();
     this._bidiStreams.clear();
+    this._ctxProviders.clear();
   }
 
   // ═══════════════════════════════════════════════════

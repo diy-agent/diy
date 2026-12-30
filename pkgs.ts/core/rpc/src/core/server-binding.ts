@@ -12,13 +12,18 @@
 import type { StreamHandle } from './types.js';
 import type { _ErrorPayload, _ErrorProtocolExt } from './error.js';
 import type { _AnyProcedureMeta, _HandlerForProc, _Router } from './meta.js';
-import type { HandlersOf } from './service.js';
+import type { HandlersOf, UseContextOption } from './service.js';
 
 // ═══════════════════════════════════════════════════
 //  CallOptions — 通用调用选项（取消/超时）
 // ═══════════════════════════════════════════════════
 
 export interface CallOptions {
+  /**
+   * 这次调用随信封带的 **wire 上下文**（header 字段：requestId / botId / chatId / jwt…）。
+   * typed client 的 `context` 处理器产出它，一般不用手写。
+   */
+  header?: Record<string, unknown>;
   /**
    * 取消信号。abort → 调用立即以 `CANCELLED` 落定（流式调用同时向服务端发 cancel
    * 帧并 error 本地队列）；共享 signal 的 listener 随调用落定自动移除。
@@ -72,11 +77,13 @@ export interface ServerBinding {
    * 不同前缀（多租户 / 兼容别名），换部署位置不用改模块源码。
    * `handlers` 与 api 同构（`HandlersOf<typeof api>`）：少一个方法就是编译错误。
    */
-  use<T extends _Router | _AnyProcedureMeta>(options: {
-    readonly prefix: string;
-    readonly api: T;
-    readonly handlers: HandlersOf<T>;
-  }): void;
+  use<T extends _Router | _AnyProcedureMeta>(
+    options: {
+      readonly prefix: string;
+      readonly api: T;
+      readonly handlers: HandlersOf<T>;
+    } & UseContextOption<T>,
+  ): void;
   /**
    * 列出**已注册**的全部方法名。
    *

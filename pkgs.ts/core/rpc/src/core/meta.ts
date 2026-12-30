@@ -11,21 +11,27 @@
 import { z } from 'zod';
 import type { StreamHandle } from './types.js';
 import { toRpcError } from './error.js';
+import type { CallContext, WireFieldSpec } from './context.js';
 
-/** 从 ProcedureMeta 的类型参数推导 handler 签名（四模式统一带 signal：调用级协作取消，任务 185） */
-type HandlerFor<TIn, TOut, TChIn, TChOut, TMode> = TMode extends 'unary'
-  ? (opts: { input: TIn; signal: AbortSignal }) => TOut | Promise<TOut>
+/**
+ * 从 ProcedureMeta 的类型参数推导 handler 签名（四模式统一带 signal：调用级协作取消，任务 185）。
+ * `ctx` 由建这个节点的 RpcSchema 工厂决定（`RpcSchema.of(...)` / `.with(...)` 链累积出来的类型）。
+ */
+type HandlerFor<TIn, TOut, TChIn, TChOut, TMode, TCtx> = TMode extends 'unary'
+  ? (opts: { input: TIn; ctx: TCtx; signal: AbortSignal }) => TOut | Promise<TOut>
   : TMode extends 'server'
-    ? (opts: { input: TIn; signal: AbortSignal }) => AsyncGenerator<TOut>
+    ? (opts: { input: TIn; ctx: TCtx; signal: AbortSignal }) => AsyncGenerator<TOut>
     : TMode extends 'client'
       ? (opts: {
           input: TIn;
+          ctx: TCtx;
           stream: StreamHandle<TChIn>;
           signal: AbortSignal;
         }) => TOut | Promise<TOut>
       : TMode extends 'bidi'
         ? (opts: {
             input: TIn;
+            ctx: TCtx;
             stream: StreamHandle<TChIn>;
             signal: AbortSignal;
           }) => AsyncGenerator<TChOut>
@@ -34,8 +40,17 @@ type HandlerFor<TIn, TOut, TChIn, TChOut, TMode> = TMode extends 'unary'
 /** 从 ProcedureMeta 类型参数推导 handler 签名（供 on() / onForward 使用） */
 /** @internal */
 export type _HandlerForProc<T> =
-  T extends ProcedureMeta<infer TIn, infer TOut, infer TChIn, infer TChOut, infer TMode>
-    ? HandlerFor<TIn, TOut, TChIn, TChOut, TMode>
+  T extends ProcedureMeta<
+    infer TIn,
+    infer TOut,
+    infer TChIn,
+    infer TChOut,
+    infer TMode,
+    infer TCtx,
+    any,
+    any
+  >
+    ? HandlerFor<TIn, TOut, TChIn, TChOut, TMode, TCtx>
     : never;
 
 // ═══════════════════════════════════════════════════
@@ -48,6 +63,9 @@ export interface ProcedureMeta<
   TChIn = never,
   TChOut = never,
   TMode extends string = 'unary',
+  TCtx extends object = CallContext,
+  TDerived extends object = {},
+  TBase extends object = CallContext,
 > {
   readonly _type: 'procedure';
   readonly _input: TIn;
@@ -55,6 +73,16 @@ export interface ProcedureMeta<
   readonly _chunkIn: TChIn;
   readonly _chunkOut: TChOut;
   readonly _streamMode: TMode;
+  /** 类型位：这个 procedure 的 handler 看到的 ctx 类型（由建它的 RpcSchema 工厂决定） */
+  readonly _ctx?: TCtx;
+  /** 类型位：本节点沿 `.with()` 声明的派生字段（给 server.use 的 context 推导用） */
+  readonly _derived?: TDerived;
+  /** 类型位：基础（wire）ctx 类型 —— 客户端 context 处理器返回它 */
+  readonly _baseCtx?: TBase;
+  /** 运行时：wire 字段规格（gate 用 header 解析出 ctx 初值） */
+  readonly _ctxWire?: readonly WireFieldSpec[];
+  /** 运行时：派生字段名（按 `.with()` 链序，server 按此顺序跑 provider） */
+  readonly _ctxDerived?: readonly string[];
   inputSchema?: z.ZodType<TIn>;
   outputSchema?: z.ZodType<TOut>;
   chunkInSchema?: z.ZodType<TChIn>;
@@ -85,7 +113,7 @@ export interface ProcedureMeta<
 }
 
 /** @internal */
-export type _AnyProcedureMeta = ProcedureMeta<any, any, any, any, any>;
+export type _AnyProcedureMeta = ProcedureMeta<any, any, any, any, any, any, any, any>;
 
 /** @internal */
 export interface _Router {

@@ -27,7 +27,13 @@
 
 import type { ClientBinding } from './server-binding.js';
 import type { ServerBinding } from './server-binding.js';
-import type { _AnyProcedureMeta, _HandlerForProc, _Router } from './meta.js';
+import type {
+  ProcedureMeta,
+  _AnyProcedureMeta,
+  _HandlerForProc,
+  _Router,
+} from './meta.js';
+import type { CallContext, CtxProvider } from './context.js';
 import type { TypedClient } from './typed-client.js';
 import { _flattenRouter } from './_tree.js';
 import { createTypedClient } from './typed-client.js';
@@ -68,7 +74,11 @@ type MetaField =
   | 'chunkOutSchema'
   | 'desc'
   | 'title'
-  | 'children';
+  | 'children'
+  | '_ctx'
+  | '_derived'
+  | '_ctxWire'
+  | '_ctxDerived';
 
 /**
  * 是不是 `RpcSchema.group` 的返回值。
@@ -82,6 +92,63 @@ type MetaField =
  * 实测后果（##518 重构）：dev-fs 用 group 做命令组时 `bind()` 直接类型报错。
  */
 type IsGroup<T> = T extends { _streamMode: 'group' } ? true : false;
+
+/** 树里所有叶子 procedure 的并集（类型工具） */
+type _LeafMetaOf<R> = {
+  [K in keyof R]: K extends MetaField
+    ? never
+    : IsGroup<R[K]> extends true
+      ? _LeafMetaOf<R[K]>
+      : R[K] extends _Router
+        ? _LeafMetaOf<R[K]>
+        : R[K] extends _AnyProcedureMeta
+          ? R[K]
+          : never;
+}[keyof R];
+
+type _UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends (
+  k: infer I,
+) => void
+  ? I
+  : never;
+
+type _DerivedOfLeaf<M> = M extends ProcedureMeta<any, any, any, any, any, any, infer D, any>
+  ? [keyof D] extends [never]
+    ? never
+    : D
+  : never;
+
+/**
+ * 树里所有派生字段的合并（`{ user: User } & { room: Room }`）。
+ * 树里没有派生字段时 = `unknown`（`keyof Unknown` = never）。
+ */
+export type DerivedOfTree<R> = _UnionToIntersection<_DerivedOfLeaf<_LeafMetaOf<R>>>;
+
+/**
+ * 树的 wire（基础）ctx 类型：节点 meta 的 `_baseCtx` 位（建树的工厂的 TBase）——
+ * 客户端 context 处理器返回它。树根不是 group（无该类型位）时回退到 CallContext。
+ */
+export type WireCtxOf<R> = '_baseCtx' extends keyof R
+  ? R extends { readonly _baseCtx?: infer B }
+    ? Exclude<B, undefined>
+    : CallContext
+  : CallContext;
+
+/** provider 拿到的 ctx：基础 ctx + 派生字段（Partial：运行时只含链上已算出的那些） */
+export type ProviderCtxOf<R> = WireCtxOf<R> & Partial<DerivedOfTree<R>>;
+
+/** `server.use` 的 `context` 参数：树里用到的派生字段 → provider 函数 */
+export type CtxProvidersOf<R> = {
+  [K in keyof DerivedOfTree<R>]: CtxProvider<DerivedOfTree<R>[K], ProviderCtxOf<R>>;
+};
+
+/** 树里有没有派生字段（决定 `context` 是必填还是可选） */
+export type HasDerivedCtx<R> = [keyof DerivedOfTree<R>] extends [never] ? false : true;
+
+/** `server.use` 的 context 选项：树里声明了派生字段就必须给全 */
+export type UseContextOption<R> = HasDerivedCtx<R> extends true
+  ? { readonly context: CtxProvidersOf<R> }
+  : { readonly context?: CtxProvidersOf<R> };
 
 /** `defineService` 的入参 */
 /**

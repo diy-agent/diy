@@ -144,7 +144,7 @@ export class HttpClientBinding implements ClientBinding {
     params?: TReq,
     options?: CallOptions,
   ): Promise<TRes> {
-    const stream = this.request(method, 'application/json');
+    const stream = this.request(method, 'application/json', undefined, options?.header);
     stream.write(JSON.stringify(params ?? {}));
     stream.end();
     const resp = await this._track(collectResponse(stream, options));
@@ -158,7 +158,7 @@ export class HttpClientBinding implements ClientBinding {
     params?: TReq,
     options?: CallOptions,
   ): Promise<StreamHandle<TYield>> {
-    const stream = this.request(method, 'application/json');
+    const stream = this.request(method, 'application/json', undefined, options?.header);
     stream.write(JSON.stringify(params ?? {}));
     stream.end();
 
@@ -179,7 +179,7 @@ export class HttpClientBinding implements ClientBinding {
     options?: CallOptions,
   ): Promise<TRes> {
     const { signal } = options ?? {};
-    const stream = this.request(method, 'application/x-ndjson', params);
+    const stream = this.request(method, 'application/x-ndjson', params, options?.header);
 
     /** 远端终态（响应 resolve/reject）已到——终态后不再发送上游数据（review R10 P1） */
     let remoteSettled = false;
@@ -266,7 +266,7 @@ export class HttpClientBinding implements ClientBinding {
     options?: CallOptions,
   ): Promise<StreamHandle<TChOut>> {
     const { signal } = options ?? {};
-    const stream = this.request(method, 'application/x-ndjson', params);
+    const stream = this.request(method, 'application/x-ndjson', params, options?.header);
 
     /** 远端终态（响应结束/队列 settle/早错）已到——终态后不再发送上游数据（review R10 P1） */
     let remoteEnded = false;
@@ -353,7 +353,12 @@ export class HttpClientBinding implements ClientBinding {
 
   // ── 内部 ─────────────────────────────────────────
 
-  private request(method: string, contentType: string, params?: unknown): ClientHttp2Stream {
+  private request(
+    method: string,
+    contentType: string,
+    params?: unknown,
+    ctxHeader?: Record<string, unknown>,
+  ): ClientHttp2Stream {
     if (this.disposed) throw new RpcError('DISPOSED', 'Client disposed');
     const headers: Record<string, string> = {
       ':path': `/${method}`,
@@ -361,6 +366,7 @@ export class HttpClientBinding implements ClientBinding {
       'content-type': contentType,
     };
     if (params !== undefined) headers['x-diy-params'] = JSON.stringify(params);
+    if (ctxHeader) headers['x-diy-ctx'] = encodeURIComponent(JSON.stringify(ctxHeader));
     const stream = this.session.request(headers);
     // 统一登记所有流（unary 与流式）：dispose 时才能一个不漏地取消
     this.activeStreams.add(stream);

@@ -6,6 +6,11 @@ import { _AsyncQueue } from './_async-queue.js';
 
 export type { CallOptions };
 
+/** 把调用选项里的 wire 上下文（header）带到信封上（只有真的给了才带这个字段） */
+function _headerOf(options?: CallOptions): { header?: Record<string, unknown> } {
+  return options?.header ? { header: options.header } : {};
+}
+
 interface PendingEntry {
   onMessage: (msg: _CallMsg) => boolean;
   timer?: ReturnType<typeof setTimeout>;
@@ -178,7 +183,7 @@ export class ChannelClientBinding implements ClientBinding {
       entry.cleanup = cleanup;
 
       this.pending.set(id, entry);
-      this._send({ type: 'call', id, method, params });
+      this._send({ type: 'call', id, method, params, ..._headerOf(options) });
       signal?.addEventListener('abort', onAbort, { once: true });
     });
   }
@@ -262,7 +267,7 @@ export class ChannelClientBinding implements ClientBinding {
       }
 
       this.pending.set(id, entry);
-      this._send({ type: 'call', id, method, params, stream: true });
+      this._send({ type: 'call', id, method, params, stream: true, ..._headerOf(options) });
       // 先注册再发帧之后（同步区）监听 abort：覆盖 init 窗口 + 已建立两个阶段，无竞态缝
       signal?.addEventListener('abort', onAbort, { once: true });
     });
@@ -385,7 +390,7 @@ export class ChannelClientBinding implements ClientBinding {
       }
 
       this.pending.set(id, entry);
-      this._send({ type: 'call', id, method, params, stream: true });
+      this._send({ type: 'call', id, method, params, stream: true, ..._headerOf(options) });
       signal?.addEventListener('abort', onAbort, { once: true });
     });
 
@@ -526,7 +531,7 @@ export class ChannelClientBinding implements ClientBinding {
       }
 
       this.pending.set(id, entry);
-      this._send({ type: 'call', id, method, params, stream: true });
+      this._send({ type: 'call', id, method, params, stream: true, ..._headerOf(options) });
       signal?.addEventListener('abort', onAbort, { once: true });
     });
 

@@ -13,6 +13,13 @@
 
 import { z } from 'zod';
 import { type ProcedureMeta, type _Router, type _AnyProcedureMeta } from './meta.js';
+import {
+  baseContext,
+  type CallContext,
+  type ContextSpec,
+  type DerivedField,
+  type WireFieldSpec,
+} from './context.js';
 
 // ═══════════════════════════════════════════════════
 //  RpcSchema 配置类型（纯定义，无 call）
@@ -83,53 +90,116 @@ export interface _RpcSchemaGroupConfig {
 //  RpcSchema — 纯定义工厂（返回 ProcedureMeta，无 call）
 // ═══════════════════════════════════════════════════
 
-export class RpcSchema {
-  static unary<const TSchema extends Record<string, z.ZodTypeAny>, TOutput>(
-    config: _RpcSchemaUnaryConfig<TSchema, TOutput>,
-  ): ProcedureMeta<{ [K in keyof TSchema]: z.output<TSchema[K]> }, TOutput, never, never, 'unary'> {
-    return _makeMeta(config, 'unary', z.object(config.input), config.output);
+/**
+ * 带 ctx 类型的 schema 工厂（`RpcSchema.of(ctxSpec)` 的返回值）。
+ *
+ * 和静态 `RpcSchema.unary(...)` 的区别：工厂**实例**带着 ctx 类型 `TCtx`，它产出的每个节点
+ * （`ProcedureMeta`）也就带上这个 ctx —— handler 的 `opts.ctx` 自动是这个类型。
+ *
+ * ```ts
+ * const base = RpcSchema.of(defineContext<CallContext>({ chatId: ctxField(z.string().optional()) }));
+ * const withRoom = base.with('room', derivedField<Room>());   // 新工厂：ctx & { room: Room }
+ * const api = base.group({ children: { list: base.unary(...), get: withRoom.unary(...) } });
+ * ```
+ */
+export class RpcSchemaFactory<
+  TBase extends object = CallContext,
+  TDerived extends object = {},
+> {
+  constructor(
+    private readonly _wire: readonly WireFieldSpec[],
+    private readonly _derived: readonly string[],
+  ) {}
+
+  /** 挂上 ctx 需求（运行时字段：gate 用 `_ctxWire` 解析 header，用 `_ctxDerived` 依次跑 provider） */
+  private _attach(meta: any): any {
+    meta._ctxWire = this._wire;
+    meta._ctxDerived = this._derived;
+    return meta;
   }
 
-  static serverStream<const TSchema extends Record<string, z.ZodTypeAny>, TOutput>(
+  /**
+   * 扩展一层 **server 派生** ctx 字段，返回新工厂（原工厂不变）。
+   *
+   * 生成的节点要求 ctx 里有 `name: T`；server.use 的 `context[name]` provider 负责算它。
+   * 例：`const withRoom = base.with('room', derivedField<Room>());`
+   */
+  with<T, const N extends string>(
+    name: N,
+    _field: DerivedField<T>,
+  ): RpcSchemaFactory<TBase, TDerived & Record<N, T>> {
+    const derived = this._derived.includes(name) ? this._derived : [...this._derived, name];
+    return new RpcSchemaFactory<TBase, TDerived & Record<N, T>>(this._wire, derived);
+  }
+
+  unary<const TSchema extends Record<string, z.ZodTypeAny>, TOutput>(
+    config: _RpcSchemaUnaryConfig<TSchema, TOutput>,
+  ): ProcedureMeta<
+    { [K in keyof TSchema]: z.output<TSchema[K]> },
+    TOutput,
+    never,
+    never,
+    'unary',
+    TBase & TDerived,
+    TDerived,
+    TBase
+  > {
+    return this._attach(_makeMeta(config, 'unary', z.object(config.input), config.output));
+  }
+
+  serverStream<const TSchema extends Record<string, z.ZodTypeAny>, TOutput>(
     config: _RpcSchemaServerStreamConfig<TSchema, TOutput>,
   ): ProcedureMeta<
     { [K in keyof TSchema]: z.output<TSchema[K]> },
     TOutput,
     never,
     TOutput,
-    'server'
+    'server',
+    TBase & TDerived,
+    TDerived,
+    TBase
   > {
-    return _makeMeta(config, 'server', z.object(config.input), config.output);
+    return this._attach(_makeMeta(config, 'server', z.object(config.input), config.output));
   }
 
-  static clientStream<const TSchema extends Record<string, z.ZodTypeAny>, TChunk, TOutput>(
+  clientStream<const TSchema extends Record<string, z.ZodTypeAny>, TChunk, TOutput>(
     config: _RpcSchemaClientStreamConfig<TSchema, TChunk, TOutput>,
   ): ProcedureMeta<
     { [K in keyof TSchema]: z.output<TSchema[K]> },
     TOutput,
     TChunk,
     never,
-    'client'
+    'client',
+    TBase & TDerived,
+    TDerived,
+    TBase
   > {
-    return _makeMeta(config, 'client', z.object(config.input), config.output, config.chunkIn);
+    return this._attach(
+      _makeMeta(config, 'client', z.object(config.input), config.output, config.chunkIn),
+    );
   }
 
-  static bidiStream<const TSchema extends Record<string, z.ZodTypeAny>, TChunkIn, TChunkOut>(
+  bidiStream<const TSchema extends Record<string, z.ZodTypeAny>, TChunkIn, TChunkOut>(
     config: _RpcSchemaBidiStreamConfig<TSchema, TChunkIn, TChunkOut>,
   ): ProcedureMeta<
     { [K in keyof TSchema]: z.output<TSchema[K]> },
     TChunkOut,
     TChunkIn,
     TChunkOut,
-    'bidi'
+    'bidi',
+    TBase & TDerived,
+    TDerived,
+    TBase
   > {
-    return _makeMeta(
-      config,
-      'bidi',
-      z.object(config.input),
-      undefined,
-      config.chunkIn,
-      config.chunkOut,
+    return this._attach(
+      _makeMeta(
+        config,
+        'bidi',
+        z.object(config.input),
+        undefined,
+        config.chunkIn,
+        config.chunkOut,
+      ),
     );
   }
 
@@ -137,9 +207,19 @@ export class RpcSchema {
    * 纯父命令工厂：只有 desc + children，无 input/output（不可执行，仅承载子命令与描述）。
    * _streamMode 标记为 'group'，buildRouteTree 据此识别为父命令节点。
    */
-  static group<const TChildren extends _Router>(
+  group<const TChildren extends _Router>(
     config: _RpcSchemaGroupConfig & { children: TChildren },
-  ): ProcedureMeta<unknown, unknown, never, never, 'group'> & TChildren {
+  ): ProcedureMeta<
+    unknown,
+    unknown,
+    never,
+    never,
+    'group',
+    TBase & TDerived,
+    TDerived,
+    TBase
+  > &
+    TChildren {
     const meta = _makeMeta(config, 'group');
     // **自己摊平**（2026-11-06）：以前靠 `router()` 末尾调 `_flattenChildren`，
     // 于是 group 单独存在时 `g.add` 是 undefined —— 只有被 router 包过才能写 `apiDef.a.b.c`。
@@ -152,7 +232,83 @@ export class RpcSchema {
       }
     }
     _flattenChildren(meta as unknown as _Router);
-    return meta as ProcedureMeta<unknown, unknown, never, never, 'group'> & TChildren;
+    this._attach(meta);
+    return meta as ProcedureMeta<
+      unknown,
+      unknown,
+      never,
+      never,
+      'group',
+      TBase & TDerived,
+      TDerived,
+      TBase
+    > &
+      TChildren;
+  }
+}
+
+/** 缺省上下文工厂（TCtx = CallContext）：静态 `RpcSchema.unary(...)` 等的实现 */
+const _defaultFactory = new RpcSchemaFactory<CallContext, {}>(baseContext.wire, []);
+
+export class RpcSchema {
+  /**
+   * 按 ctx 规格建一个**带 ctx 类型**的 schema 工厂（实例）。
+   *
+   * 之后用它（或 `.with(...)` 扩展出来的新工厂）产出的每个节点都带着 ctx 类型。
+   */
+  static of<TCtx extends object>(spec: ContextSpec<TCtx>): RpcSchemaFactory<TCtx, {}> {
+    return new RpcSchemaFactory<TCtx, {}>(spec.wire, []);
+  }
+
+  static unary<const TSchema extends Record<string, z.ZodTypeAny>, TOutput>(
+    config: _RpcSchemaUnaryConfig<TSchema, TOutput>,
+  ): ProcedureMeta<{ [K in keyof TSchema]: z.output<TSchema[K]> }, TOutput, never, never, 'unary'> {
+    return _defaultFactory.unary(config);
+  }
+
+  static serverStream<const TSchema extends Record<string, z.ZodTypeAny>, TOutput>(
+    config: _RpcSchemaServerStreamConfig<TSchema, TOutput>,
+  ): ProcedureMeta<
+    { [K in keyof TSchema]: z.output<TSchema[K]> },
+    TOutput,
+    never,
+    TOutput,
+    'server'
+  > {
+    return _defaultFactory.serverStream(config);
+  }
+
+  static clientStream<const TSchema extends Record<string, z.ZodTypeAny>, TChunk, TOutput>(
+    config: _RpcSchemaClientStreamConfig<TSchema, TChunk, TOutput>,
+  ): ProcedureMeta<
+    { [K in keyof TSchema]: z.output<TSchema[K]> },
+    TOutput,
+    TChunk,
+    never,
+    'client'
+  > {
+    return _defaultFactory.clientStream(config);
+  }
+
+  static bidiStream<const TSchema extends Record<string, z.ZodTypeAny>, TChunkIn, TChunkOut>(
+    config: _RpcSchemaBidiStreamConfig<TSchema, TChunkIn, TChunkOut>,
+  ): ProcedureMeta<
+    { [K in keyof TSchema]: z.output<TSchema[K]> },
+    TChunkOut,
+    TChunkIn,
+    TChunkOut,
+    'bidi'
+  > {
+    return _defaultFactory.bidiStream(config);
+  }
+
+  /**
+   * 静态 group：TCtx = CallContext（库缺省基础 ctx）。需要自定义 ctx 用 `RpcSchema.of(spec).group(...)`。
+   */
+  static group<const TChildren extends _Router>(
+    config: _RpcSchemaGroupConfig & { children: TChildren },
+  ): ProcedureMeta<unknown, unknown, never, never, 'group'> & TChildren {
+    return _defaultFactory.group(config);
   }
 }
 
