@@ -327,9 +327,9 @@ export function GapTable({
                     <tr className="border-b border-border">
                         <th className="px-1 py-1 text-left">间隔档位</th>
                         <th className="px-1 py-1 text-right">请求数</th>
-                        <th className="px-1 py-1 text-right">命中率</th>
-                        <th className="px-1 py-1 text-right">花费</th>
-                        <th className="px-1 py-1 text-right">多付</th>
+                        <th className="px-1 py-1 text-right" title="ΣcacheRead / Σinput（token 加权）">命中率(加权)</th>
+                        <th className="px-1 py-1 text-right" title="该档请求的花费合计（总费用）">总花费</th>
+                        <th className="px-1 py-1 text-right" title="未命中多花的钱（wasted）">多付(未命中)</th>
                         <th className="px-1 py-1 text-right">已知换段</th>
                         <th className="px-1 py-1 text-right">服务商侧</th>
                         <th className="px-1 py-1 text-right">我们破坏缓存</th>

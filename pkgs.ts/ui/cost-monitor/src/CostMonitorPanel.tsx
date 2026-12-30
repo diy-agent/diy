@@ -28,7 +28,7 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { BacktestView, CompactionStatsView } from './analysis-extras';
-import { GapBucketBars, GapCauseBars, GapHitChart } from './gap-charts';
+import { GapCauseBars, GapHitChart } from './gap-charts';
 import { CompositionChart, FlowChart, ScatterChart, TimeChart } from './charts';
 import {
     ATTR_LABEL,
@@ -775,22 +775,15 @@ export function CostMonitorPanel({
                             <GapHitChart rows={catRows} />
                         </section>
 
-                        <div className="grid gap-3 lg:grid-cols-2">
-                            <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
-                                <div className="mb-1">
-                                    <h3 className="text-xs font-medium">按间隔档 · 命中率 / 多付</h3>
-                                    <p className="text-xs text-muted-foreground">同轮内 / &lt;5m / 5–15 / 15–60 / ≥60 / 首条（同表格视图冷却时间表）</p>
-                                </div>
-                                <GapBucketBars rows={catRows} />
-                            </section>
-                            <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
-                                <div className="mb-1">
-                                    <h3 className="text-xs font-medium">按间隔档 · 多付归因（钱花在哪）</h3>
-                                    <p className="text-xs text-muted-foreground">每档的多付拆成：隔久过期（provider）/ 前缀换段（压缩等）/ bug（self）</p>
-                                </div>
-                                <GapCauseBars rows={catRows} />
-                            </section>
-                        </div>
+                        <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                            <div className="mb-1">
+                                <h3 className="text-xs font-medium">按间隔档 · 多付归因（钱花在哪）</h3>
+                                <p className="text-xs text-muted-foreground">
+                                    每档的多付（未命中多花的钱）拆成：隔久过期（provider）/ 前缀换段（压缩等）/ bug（self）；命中率/总花费见表格视图「冷却时间」表
+                                </p>
+                            </div>
+                            <GapCauseBars rows={catRows} />
+                        </section>
 
                         {/* 选中请求详情（图视图里点中一个点就在下面展开） */}
                         {selected === null ? null : (
