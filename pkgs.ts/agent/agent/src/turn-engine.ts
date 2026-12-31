@@ -153,6 +153,14 @@ export const MAX_PREFIX_REBUILDS = 2;
  */
 export const COMPACT_SEGMENT_REASON = 'compact';
 
+/**
+ * 轮内水位折叠（`context-guard` 视图改了已发消息）但**没有旧历史可压**（compact 返回 null）时的换段理由。
+ *
+ * 折叠改了早先发过的消息 ⇒ 前缀已变；不登记换段的话发前预检会把它判成 unexpected 并拦下
+ * （2026-12-31 实测：轮首刚压完，轮内水位折叠触发 onWatermark，compact 无旧可压 → 下一请求被拦、整轮报错）。
+ */
+export const GUARD_FOLD_SEGMENT_REASON = 'context-guard-fold：轮内水位折叠（无旧历史可压）';
+
 export interface Turn {
     turn: number;
     turnId: string;
@@ -2219,6 +2227,10 @@ export class TurnEngine {
                             });
                             // 压完先等换段落地再发下一步请求（否则预检按旧段比对会误判 unexpected）
                             if (compacted !== null) await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
+                            // 没压动（无旧历史可压）但本步仍按折叠视图发（kind === 'watermark'）：折叠已改前缀 ⇒
+                            // 同样登记换段，别让预检把我们自己的折叠判成 unexpected（传 COMPACT_SEGMENT_REASON
+                            // 在宿主侧是「压过了，别再重置」的空操作，必须用独有的原因字串）
+                            else if (kind === 'watermark') await this.deps.onSegmentReset?.(GUARD_FOLD_SEGMENT_REASON);
                         } catch {
                             // 静默：真发不出去的错会由本步的请求自己报
                         }
@@ -2332,9 +2344,14 @@ export class TurnEngine {
                             (event.transport === true && !attemptEmitted
                                 ? ({ cause: 'network', code: 'network/unknown' } as const)
                                 : undefined);
-                        // 安全性：只有「本次尝试一个字都没发出去」才重发（超窗除外 —— 请求被拒了，
-                        // 没有产出可重复）。已经吐过字还重发，时间线上会出现同一段话两遍。
-                        const safeToResend = decision === undefined || decision.cause === 'overflow' || !attemptEmitted;
+                        // 安全性：只有「本次尝试一个字都没发出去」才重发（超窗 / 预检拦截除外 —— 请求
+                        // 根本没被上游处理，没有产出可重复；此前步骤的产出已在 transcript 里，重发只是
+                        // 接着看它，不会跑两遍）。已经吐过字还重发，时间线上会出现同一段话两遍。
+                        const safeToResend =
+                            decision === undefined ||
+                            decision.cause === 'overflow' ||
+                            decision.cause === 'prefix' ||
+                            !attemptEmitted;
                         // prefix/break = 预检拦下、请求根本没发出去：内部换段重建，不占 5 次重试预算
                         // （单独一份上限，重建完还破就别无限转圈）
                         let canGo =
@@ -2456,7 +2473,12 @@ export class TurnEngine {
                          * 「会重发一次」，可它不知道这一圈有没有产出。跑过工具之后再重发会把那些
                          * 工具重跑一遍 ⇒ 安全边界挡住了，人却在页面上被告知「会重发」。
                          */
-                        if (decision !== undefined && decision.cause !== 'overflow' && attemptEmitted) {
+                        if (
+                            decision !== undefined &&
+                            decision.cause !== 'overflow' &&
+                            decision.cause !== 'prefix' &&
+                            attemptEmitted
+                        ) {
                             declinedResend = declinedResendText(decision.cause);
                         }
                     }

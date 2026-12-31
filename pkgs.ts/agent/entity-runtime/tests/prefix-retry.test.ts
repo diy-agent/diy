@@ -50,7 +50,7 @@ const SEED: NonNullable<ReturnType<NonNullable<SessionDeps['seed']>>> = {
 
 function makeSession(
     prefixTimes: number,
-    opts: { flag?: boolean; gatewayTimes?: number; backoffMs?: number } = {},
+    opts: { flag?: boolean; gatewayTimes?: number; backoffMs?: number; emitBeforeFail?: boolean } = {},
 ) {
     const runs: RunOptions['messages'][] = [];
     const items: Item[] = [];
@@ -63,6 +63,10 @@ function makeSession(
         runs.push(input.messages);
         yield { seq: 1, type: 'run.started', turnId, messageId: `msg-${runs.length}` };
         if (runs.length <= prefixTimes) {
+            // 多步轮：本次尝试里先吐了字（attemptEmitted=true），后面某一步才被预检拦下
+            if (opts.emitBeforeFail === true) {
+                yield { seq: 1, type: 'text.delta', turnId, messageId: `msg-${runs.length}`, delta: '前面步骤的话' };
+            }
             yield {
                 seq: 2,
                 type: 'run.failed',
@@ -162,5 +166,17 @@ describe('发前预检未过的自愈', () => {
         await h.session.post({ messageId: 'm1', text: '继续干活' });
         expect(h.runs).toHaveLength(1);
         expect(h.resets).toHaveLength(0);
+    });
+
+    it('本轮已产出（多步轮的第 N 步）后才被预检拦下 ⇒ 仍然静默重建重发（请求没发出去，重发安全）', async () => {
+        const h = makeSession(1, { emitBeforeFail: true });
+        await h.session.post({ messageId: 'm1', text: '继续干活' });
+        // 预检拦下的请求根本没到上游：此前步骤的产出已在 transcript 里，重建重发不会重复跑
+        expect(h.runs).toHaveLength(2);
+        expect(h.resets).toHaveLength(1);
+        expect(h.resets[0]).toContain('缓存前缀预检未过');
+        const ends = h.events.filter((event) => event.type === 'turn.end');
+        expect(ends).toHaveLength(1);
+        expect(ends[0]!.type === 'turn.end' && ends[0]!.result.failed).toBe(false);
     });
 });

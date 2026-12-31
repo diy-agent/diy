@@ -10,6 +10,20 @@ import { tmpdir } from 'node:os';
 import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
 import { describe, expect, it } from 'vitest';
 
+import {
+    BASE_BACKOFF_MS,
+    DEFAULT_MAX_STEPS,
+    GUARD_FOLD_SEGMENT_REASON,
+    MAX_RETRIES,
+    TurnEngine,
+    type AgentEvent,
+    type Bot,
+    type RunOptions,
+    type SessionEvent,
+    type Turn,
+} from '@diy-agent/agent';
+
+import { testPricing, testProviderStrategies } from './support/inject';
 import { HUMAN, makeChat, waitFor } from './support/harness';
 
 const usage: LanguageModelV3Usage = {
@@ -90,4 +104,50 @@ describe('轮内首次超线：折叠之外还真压一次', () => {
         expect(result.data.compact.auto).toBe(true);
         expect(result.data.compact.dropped).toBeGreaterThan(0);
     }, 30_000);
+});
+
+describe('轮内水位折叠但无旧历史可压（compact 返回 null）', () => {
+    it('仍登记一条换段（guard-fold），不让发前预检把我们自己的折叠判成 unexpected', async () => {
+        const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
+        const resets: string[] = [];
+        const run = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
+            const turnId = input.turnId ?? 'turn';
+            yield { seq: 1, type: 'run.started', turnId, messageId: 'm1' };
+            // agent 层判定 pre-send 折叠需要真压一次 ⇒ 回调宿主
+            await input.onWatermark?.('watermark');
+            yield { seq: 2, type: 'text.delta', messageId: 'm1', delta: '收到' };
+            yield {
+                seq: 3,
+                type: 'run.finished',
+                turnId,
+                finishReason: 'stop',
+                steps: 1,
+                maxOutputTokens: input.maxOutputTokens ?? 0,
+            };
+            yield { seq: 4, type: 'run.completed', turnId };
+        } as (input: RunOptions) => AsyncIterable<AgentEvent>;
+        const events: SessionEvent[] = [];
+        const session = new TurnEngine({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
+            bot: BOT,
+            modelKey: 'm',
+            // 无旧历史可压：compact 返回 null
+            compactor: { name: 'null-compactor', compact: () => null },
+            allocateTurn: (): Turn => ({ turn: 1, turnId: 'turn-1' }),
+            maxSteps: DEFAULT_MAX_STEPS,
+            maxRetries: MAX_RETRIES,
+            stallRetryBackoffMs: BASE_BACKOFF_MS,
+            run,
+            onSegmentReset: (reason) => {
+                resets.push(reason);
+            },
+        });
+        session.subscribe((event) => events.push(event));
+        await session.post({ messageId: 'm1', text: '继续干活' });
+        // 折叠改变了之前发过的消息 ⇒ 必须登记换段（且不能用 COMPACT_SEGMENT_REASON：宿主侧把它当“已压过”的空操作）
+        expect(resets).toEqual([GUARD_FOLD_SEGMENT_REASON]);
+        // 轮内没报错
+        expect(events.some((event) => event.type === 'turn.end' && !event.result.failed)).toBe(true);
+    });
 });
