@@ -38,6 +38,8 @@ export interface ExecutorRecord {
     fencingToken: number;
     /** Work 级评审态（当前值投影；历史在 work_events） */
     reviewState: WorkReviewState;
+    /** Work 状态（open / closed）—— 读侧据此判断「归档的 Work 不算活动」（#309） */
+    status: string;
     updatedAt: number;
 }
 
@@ -123,6 +125,7 @@ function executorRowOf(row: Record<string, unknown>): ExecutorRecord {
         parentBotId: ownerBotId ?? '',
         fencingToken: Number(row['fencing_token'] ?? 0),
         reviewState: reviewStateOf(row['review_state']),
+        status: typeof row['status'] === 'string' && row['status'] !== '' ? row['status'] : 'open',
         updatedAt: Number(row['updated_at'] ?? 0),
     };
 }
@@ -405,6 +408,7 @@ export function createWorkerStore(db: DbWriter, options: WorkerStoreOptions) {
                 parentBotId: live.ownerBotId ?? '',
                 fencingToken: Number(event['attempt'] ?? 0),
                 reviewState: live.reviewState,
+                status: live.status,
                 updatedAt: Number(event['at'] ?? 0),
             };
         }

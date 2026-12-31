@@ -75,4 +75,43 @@ describe('workerActivityByWork：按 Work 投影 worker 会话活动', () => {
         expect(out).toEqual({});
         expect(queried).toBe(false);
     });
+
+    it('已归档（closed）的 Work 不算活动：不查库、不出键（服务端兜底 activity 只算 open Work）', async () => {
+        // 生产做过的错事：侧栏把项目全部 155 个 Work（147 个带 worker，多为 closed）都拿来要 activity
+        // → 一次轮询上百个 turnLookup 同时未命中，把单线程 store-worker 队列堵成秒级。
+        const queried: string[] = [];
+        const activity = await workerActivityByWork(
+            [
+                lease({ workId: 'w-open', sessionId: 's-open', workerBotId: 'b-open' }),
+                lease({ workId: 'w-closed', sessionId: 's-closed', workerBotId: 'b-closed', closed: true }),
+            ],
+            depsOf({
+                isRunning: async (chatId) => {
+                    queried.push(`run:${chatId}`);
+                    return false;
+                },
+                outcomeOf: async (chatId) => {
+                    queried.push(`out:${chatId}`);
+                    return undefined;
+                },
+            }),
+        );
+        expect(Object.keys(activity)).toEqual(['w-open']);
+        expect(queried.some((entry) => entry.includes('s-closed'))).toBe(false);
+    });
+
+    it('全是 closed Work：和「没有租约」一样直接空对象，不查库', async () => {
+        let queried = false;
+        const out = await workerActivityByWork(
+            [lease({ workId: 'w-closed', sessionId: 's-closed', workerBotId: 'b-closed', closed: true })],
+            depsOf({
+                queuedByChat: async () => {
+                    queried = true;
+                    return {};
+                },
+            }),
+        );
+        expect(out).toEqual({});
+        expect(queried).toBe(false);
+    });
 });

@@ -40,6 +40,8 @@ const mocks = vi.hoisted(() => ({
     /** useLedgerChange 注册的回调（测试里手动触发 ledger.changed / ready） */
     ledgerListeners: [] as Array<() => void>,
     acceptImpl: async (): Promise<unknown> => ({}),
+    /** worksWorker.list 的入参记录（检查 activity 只问 open Work） */
+    workerListCalls: [] as Array<{ workId?: string; workIds?: string[]; activity?: boolean }>,
 }));
 
 /** 模拟 works 投影更新（触发订阅重渲） */
@@ -71,14 +73,16 @@ vi.mock('@diy-agent/entity-chat', async () => {
                     }),
             },
             worksWorker: {
-                // 同时兼容旧单 workId 与 #263 批量口（workId 缺省 = 全部执行者）
-                list: ({ workId }: { workId?: string } = {}) =>
-                    Promise.resolve({
-                        workers:
-                            workId === undefined
-                                ? Object.values(mocks.summaries).flatMap((summary) => summary.leases)
-                                : (mocks.summaries[workId]?.leases ?? []),
-                    }),
+                // 同时兼容旧单 workId 与 #263 批量口（workId/workIds 缺省 = 全部执行者）
+                list: (input: { workId?: string; workIds?: string[]; activity?: boolean } = {}) => {
+                    mocks.workerListCalls.push(input);
+                    const ids = input.workId !== undefined ? [input.workId] : input.workIds;
+                    const workers =
+                        ids === undefined
+                            ? Object.values(mocks.summaries).flatMap((summary) => summary.leases)
+                            : ids.flatMap((id) => mocks.summaries[id]?.leases ?? []);
+                    return Promise.resolve({ workers, activity: {} });
+                },
             },
             works: {
                 accept: () => mocks.acceptImpl(),
@@ -242,6 +246,7 @@ beforeEach(() => {
     mocks.acceptImpl = async () => ({});
     mocks.eventRows = {};
     mocks.eventCalls = [];
+    mocks.workerListCalls = [];
     mocks.works = [
         {
             id: 'w-open',
@@ -313,6 +318,16 @@ afterEach(async () => {
 });
 
 describe('BotSideColumn 工作视图收拢（#262）', () => {
+    it('activity 只对 open Work 请求：closed 历史 Work 不拉 worker 活动（#309 扇出根因）', async () => {
+        await renderColumn();
+        const activityCalls = mocks.workerListCalls.filter((call) => call.activity === true);
+        expect(activityCalls).toHaveLength(1);
+        // 进行中（open）的 w-open / w-legacy 要活动；已归档的 w-closed 不要
+        expect(activityCalls[0]?.workIds?.slice().sort()).toEqual(['w-legacy', 'w-open']);
+        // 执行者行仍要全部（历史卡片也要能点开 worker 会话）
+        expect(mocks.workerListCalls.flatMap((call) => call.workIds ?? [])).toContain('w-closed');
+    });
+
     it('主视图只列进行中 Work，worker 融进 Work 卡片（active 优先），closed 不摊出来', async () => {
         await renderColumn();
 

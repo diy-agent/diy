@@ -16,6 +16,12 @@ export interface WorkerLite {
     workerBotId: string;
     sessionId: string;
     fencingToken?: number;
+    /**
+     * Work 是否已归档（closed）：归档 Work 不算活动（界面只给进行中 Work 画在跑 / 出错 / 待答）。
+     * 服务端兜底（#309）：哪怕调用方把几十上百个 closed Work 都拿来要 activity，这里也直接跳过 ——
+     * 否则每个 closed worker 都要一轮上一轮结局点查（生产一次扇出 147 个 turnLookup）。
+     */
+    closed?: boolean;
 }
 
 /** 一个 Work 的 worker 会话活动（投影字段，界面的小格 / 丰富格都读这一份） */
@@ -49,7 +55,9 @@ export async function workerActivityByWork(
     workers: readonly WorkerLite[],
     deps: WorkerActivityDeps,
 ): Promise<Record<string, WorkerActivity>> {
-    const latest = new Map(workers.map((worker) => [worker.workId, worker] as const));
+    const latest = new Map(
+        workers.filter((worker) => worker.closed !== true).map((worker) => [worker.workId, worker] as const),
+    );
     if (latest.size === 0) return {};
     const [queued, pendingAsks, unread] = await Promise.all([
         deps.queuedByChat(),
