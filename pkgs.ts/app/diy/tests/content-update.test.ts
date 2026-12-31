@@ -138,12 +138,21 @@ describe('extractTarGz', () => {
         expect(readFileSync(join(dest, 'ok.txt'), 'utf8')).toBe('ok');
     });
 
-    it('mode 去掉 setuid/setgid/sticky，只留 0o777 并保留可执行位', async () => {
+    it('权限只留属主：setuid/setgid/sticky 与组/其它位全去掉，保留属主可执行位（0755 → 0700）', async () => {
         const dest = tmp();
         await extractTarGz(tarballOf([{ name: 'package/tool', content: '#!/bin/sh\n', mode: 0o4755 }]), dest);
+        await extractTarGz(tarballOf([{ name: 'package/plain.txt', content: 'x', mode: 0o644 }]), dest);
         if (process.platform !== 'win32') {
-            const mode = statSync(join(dest, 'tool')).mode & 0o7777;
-            expect(mode).toBe(0o755);
+            expect(statSync(join(dest, 'tool')).mode & 0o7777).toBe(0o700);
+            expect(statSync(join(dest, 'plain.txt')).mode & 0o7777).toBe(0o600);
+        }
+    });
+
+    it('tar 头没写 mode 的文件也写成 0600（不靠 umask）', async () => {
+        const dest = tmp();
+        await extractTarGz(tarballOf([{ name: 'package/a.txt', content: 'a' }]), dest);
+        if (process.platform !== 'win32') {
+            expect(statSync(join(dest, 'a.txt')).mode & 0o777).toBe(0o600);
         }
     });
 
@@ -335,6 +344,9 @@ describe('installContentVersion / resolveContent', () => {
             dir: string;
         };
         expect(pointer).toEqual({ version: '0.1.3', dir: 'app-0.1.3' });
+        if (process.platform !== 'win32') {
+            expect(statSync(join(runtimeRootOf(home), 'current.json')).mode & 0o777).toBe(0o600);
+        }
 
         const resolved = await resolveContent(home, bundled);
         expect(resolved.source).toBe('runtime');

@@ -61,12 +61,20 @@ async function readPointer(home: string): Promise<Pointer | null> {
     }
 }
 
+const PRIVATE_FILE_MODE = 0o600;
+const PRIVATE_DIR_MODE = 0o700;
+
 async function writePointer(home: string, pointer: Pointer): Promise<void> {
     const root = runtimeRootOf(home);
-    await mkdir(root, { recursive: true });
+    await mkdir(root, { recursive: true, mode: PRIVATE_DIR_MODE });
     const target = join(root, POINTER_FILE);
     const tmp = join(root, `.${POINTER_FILE}.tmp-${String(process.pid)}`);
-    await writeFile(tmp, `${JSON.stringify(pointer, null, 2)}\n`, 'utf8');
+    await writeFile(tmp, `${JSON.stringify(pointer, null, 2)}\n`, { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
+    try {
+        await chmod(tmp, PRIVATE_FILE_MODE);
+    } catch {
+        /* Windows 等不支持 POSIX 权限位：忽略 */
+    }
     await rename(tmp, target);
 }
 
@@ -112,7 +120,8 @@ export async function resolveContent(home: string, bundledDir: string): Promise<
 //   · symlink（'2'）、hardlink（'1'）与其他特殊类型（char/block/fifo 等）一律拒绝整包；
 //   · 重复条目、截断 tar、非法头 / 校验和不符、超长路径、超过单文件 / 总量 / 条目数上限 → 拒绝；
 //   · pax 的 `path` / `size` 作用于紧随其后的一个条目；其它 pax 字段忽略；
-//   · mode 只保留权限位（& 0o777，去掉 setuid/setgid/sticky），保留可执行位。
+//   · 权限只留属主（0o700）：去掉 setuid/setgid/sticky 与组/其它位，保留属主可执行位；
+//     没写 mode 的也建 0600（umask 下新建会是 0644）；内容包是要被执行的代码，只给属主。
 
 export const MAX_TAR_ENTRIES = 20_000;
 export const MAX_TAR_PATH_BYTES = 1024;
@@ -285,7 +294,7 @@ export async function extractTarGz(
                     if (seen.has(target)) throw new Error(`tar 有重复条目：${rel}`);
                     seen.add(target);
                     if (type === '5') {
-                        await mkdir(target, { recursive: true });
+                        await mkdir(target, { recursive: true, mode: PRIVATE_DIR_MODE });
                     } else {
                         if (size > L.maxFileBytes) {
                             throw new Error(`tar 单文件超过上限（${size} > ${L.maxFileBytes}）：${rel}`);
@@ -294,15 +303,13 @@ export async function extractTarGz(
                         if (totalBytes > L.maxTotalBytes) {
                             throw new Error(`tar 解压总量超过上限（${L.maxTotalBytes}）—— 拒绝 tar bomb`);
                         }
-                        await mkdir(dirname(target), { recursive: true });
-                        await writeFile(target, tar.subarray(dataStart, dataStart + size));
-                        if (mode > 0) {
-                            try {
-                                // 只留权限位（0o777）：去掉 setuid / setgid / sticky，保留可执行位
-                                await chmod(target, mode & 0o777);
-                            } catch {
-                                /* 平台不支持可执行位（Windows）：忽略 */
-                            }
+                        await mkdir(dirname(target), { recursive: true, mode: PRIVATE_DIR_MODE });
+                        await writeFile(target, tar.subarray(dataStart, dataStart + size), { mode: PRIVATE_FILE_MODE });
+                        try {
+                            // 只留属主位（0o700）：去掉 setuid / setgid / sticky 与组/其它位，保留属主可执行位
+                            await chmod(target, mode > 0 ? mode & 0o700 : PRIVATE_FILE_MODE);
+                        } catch {
+                            /* 平台不支持可执行位（Windows）：忽略 */
                         }
                     }
                 }
@@ -354,11 +361,11 @@ export async function installContentVersion(opts: InstallContentOptions): Promis
         throw new Error(`缺少可用的 integrity（${String(opts.integrity)}）—— 拒绝安装内容包`);
     }
     const root = runtimeRootOf(opts.home);
-    await mkdir(root, { recursive: true });
+    await mkdir(root, { recursive: true, mode: PRIVATE_DIR_MODE });
     const finalDir = contentDirOf(opts.home, opts.version);
     const staging = join(root, `.staging-${opts.version}-${String(process.pid)}`);
     await rm(staging, { recursive: true, force: true });
-    await mkdir(staging, { recursive: true });
+    await mkdir(staging, { recursive: true, mode: PRIVATE_DIR_MODE });
     try {
         const fetchImpl = (opts.fetch ?? fetch) as typeof fetch;
         const res = await fetchImpl(opts.tarballUrl, { signal: AbortSignal.timeout(opts.timeoutMs ?? 120_000) });

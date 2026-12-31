@@ -128,8 +128,8 @@ void launchAppShell({
     name: 'diy',
     home: earlyHome,
     window: { title: 'diy', width: 1200, height: 800, minWidth: 900, minHeight: 600 },
-    // preload 与主进程产物同目录（build/prod/main/preload.cjs，打包后在 app.asar 里）
-    webPreferences: { preload: join(import.meta.dirname, 'preload.cjs') },
+    // preload 与主进程产物同目录（build/prod/main/preload.cjs，打包后在 app.asar 里）；webSecurity 显式声明
+    webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), webSecurity: true },
 
     preReady: async ({ home }) => {
         serverStarting = false;

@@ -8,18 +8,23 @@
 //   · 失败 = 原样上抛，目标文件逐字不变；自己的 tmp 尽力清掉。
 //   · tmp 必须与目标同目录（跨目录 rename 退化 copy+unlink，丢原子性）。
 //   · tmp 名带 pid + 随机串，避免两个进程同时写互相踩。
-//   · 目标已存在则继承其权限位（配置文件常是 600，别被 rename 悄悄放宽成 644）。
+//   · **一律 0600**（只给属主读写）：本包写的 config.yaml 含 API key / custom.json 是手编配置源。
+//     不继承旧权限位（旧文件若是 0644 也收紧），也不靠 umask（umask 022 下新建会是 0644）。
+//     权限位只在 POSIX 上有意义；Windows 上 chmod 失败直接忽略。
 
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+
+/** 敏感配置文件的权限：属主读写（0600） */
+const PRIVATE_MODE = 0o600;
 
 export function writeFileAtomic(path: string, content: string): void {
     const tmp = join(dirname(path), `${basename(path)}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`);
     try {
         mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(tmp, content, 'utf-8');
-        inheritMode(path, tmp);
+        writeFileSync(tmp, content, { encoding: 'utf-8', mode: PRIVATE_MODE });
+        applyPrivateMode(tmp);
         renameSync(tmp, path);
     } catch (e) {
         try {
@@ -31,10 +36,10 @@ export function writeFileAtomic(path: string, content: string): void {
     }
 }
 
-function inheritMode(target: string, tmp: string): void {
+function applyPrivateMode(file: string): void {
     try {
-        chmodSync(tmp, statSync(target).mode & 0o777);
+        chmodSync(file, PRIVATE_MODE);
     } catch {
-        /* 目标不存在（新建）或不可 stat —— 保持缺省权限 */
+        /* Windows 等不支持 POSIX 权限位的平台：忽略 */
     }
 }

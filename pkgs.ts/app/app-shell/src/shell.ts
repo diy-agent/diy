@@ -136,6 +136,39 @@ export function windowDefaultsFor(
     };
 }
 
+/**
+ * 取 http(s) URL 的 origin（`scheme://host:port`）；非法 / 非 http(s) → null。
+ *
+ * 只接 http/https：`data:` / `file:` 的 `URL.origin` 是字符串 `'null'`，不能当「同源」用。
+ */
+export function originOfUrl(url: string): string | null {
+    let parsed: URL;
+    try {
+        parsed = new URL(url);
+    } catch {
+        return null;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.origin;
+}
+
+/**
+ * `will-navigate` 的判据（纯函数，单测直跑）：
+ *   · 同源（origin 等于窗口加载的 server origin）→ 放行（应用自己 SPA 内跳）；
+ *   · 其它一律拦；http(s) 的交给系统浏览器（`external: true`），其它协议（file:/javascript:/data:）连浏览器都不交。
+ *
+ * 为什么要这层：`loadURL` 是壳自己发起的（不触发 will-navigate），但页面里的链接 / 脚本可以把
+ * 窗口**整页导航**到外站 —— 那会把 preload 暴露的宿主 API 带过去。外跳只走系统浏览器。
+ */
+export function navigationDecision(url: string, allowedOrigin: string | null): { allow: boolean; external: boolean } {
+    const origin = originOfUrl(url);
+    if (allowedOrigin !== null && origin !== null && origin === allowedOrigin) {
+        return { allow: true, external: false };
+    }
+    const external = origin !== null && /^https?:/i.test(url);
+    return { allow: false, external };
+}
+
 /** CDP 开启判据（只有对应 env **设了**才开；未设 = 不开） */
 export interface CdpConfig {
     enabled: boolean;

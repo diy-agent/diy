@@ -16,10 +16,12 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { os } from '@diy-agent/os';
-import { app, BrowserWindow, dialog, shell as electronShell, type WebPreferences } from 'electron';
+import { app, BrowserWindow, dialog, session as electronSession, shell as electronShell, type WebPreferences } from 'electron';
 
 import {
     cdpConfigFromEnv,
+    navigationDecision,
+    originOfUrl,
     runWithStartupRecovery,
     waitForDevToolsPort,
     waitForInstance,
@@ -70,7 +72,7 @@ export interface AppShellOptions<S extends ServerHandle = ServerHandle> {
     };
     window?: Partial<WindowDefaults>;
     /**
-     * 缺省窗口的 webPreferences 追加项（默认已是 contextIsolation:true / nodeIntegration:false）。
+     * 缺省窗口的 webPreferences 追加项（默认已是 contextIsolation:true / nodeIntegration:false / webSecurity:true）。
      * 典型用法：传 `preload` 把宿主 API 经 contextBridge 暴露给页面（如自动更新的 diyUpdater）。
      */
     webPreferences?: WebPreferences;
@@ -118,6 +120,39 @@ export function setAppUserDataEarly(userDataDir: string): void {
 
 function log(name: string, message: string): void {
     console.log(`[${name}] ${message}`);
+}
+
+/**
+ * 窗口导航 / 弹窗护栏（导出给自建窗口的 consumer，如 diy 的恢复窗）：
+ *   · `window.open` → 一律不开新 Electron 窗，http(s) 外链交系统浏览器；
+ *   · `will-navigate` → 只允许同源（`allowedOriginOf()`），其余拦（http(s) 外链交系统浏览器）。
+ *
+ * 为什么要这层：页面里的链接 / 脚本能把窗口整页导航到外站，把 preload 暴露的宿主 API 带过去。
+ */
+export function hardenWebContents(
+    win: Pick<BrowserWindow, 'webContents'>,
+    allowedOriginOf: () => string | null = () => null,
+): void {
+    win.webContents.setWindowOpenHandler(({ url }) => {
+        if (/^https?:/i.test(url)) void electronShell.openExternal(url);
+        return { action: 'deny' };
+    });
+    win.webContents.on('will-navigate', (details) => {
+        const decision = navigationDecision(details.url, allowedOriginOf());
+        if (decision.allow) return;
+        details.preventDefault();
+        if (decision.external) void electronShell.openExternal(details.url);
+    });
+}
+
+/**
+ * 权限请求全拒（摄像头 / 麦克风 / 地理位置 / 通知 / 剪贴板……）：
+ * 本机页面只是 diy 自己的 UI，不需要任何浏览器权限；模型给的东西也不该能要到权限。
+ */
+function denyAllPermissions(): void {
+    const ses = electronSession.defaultSession;
+    ses.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+    ses.setPermissionCheckHandler(() => false);
 }
 
 async function withTimeout(promise: Promise<void>, ms: number): Promise<void> {
@@ -207,6 +242,8 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
                 if (cdp.enabled) app.commandLine.appendSwitch('remote-debugging-port', cdp.flagPort);
 
                 await app.whenReady();
+                // 权限请求全拒（必须在 whenReady 之后、任何窗口加载之前装上）
+                denyAllPermissions();
 
                 let cdpPort: number | undefined;
                 if (cdp.enabled) {
@@ -215,14 +252,14 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
 
                 const defaults = windowDefaultsFor(opts.name, opts.window);
 
+                /** 每个窗口被允许导航到的 origin（openWindow 加载 server 时写入；null = 还没定） */
+                const allowedOrigins = new WeakMap<BrowserWindow, string | null>();
+
                 const wireWindow = (win: BrowserWindow): void => {
                     retainWindow(win);
                     win.on('page-title-updated', (event) => event.preventDefault());
                     showWhenReady(win);
-                    win.webContents.setWindowOpenHandler(({ url }) => {
-                        if (/^https?:/i.test(url)) void electronShell.openExternal(url);
-                        return { action: 'deny' };
-                    });
+                    hardenWebContents(win, () => allowedOrigins.get(win) ?? null);
                 };
 
                 const makeWindow = (): BrowserWindow => {
@@ -232,7 +269,13 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
                               ...defaults,
                               title: defaults.title,
                               show: false,
-                              webPreferences: { contextIsolation: true, nodeIntegration: false, ...opts.webPreferences },
+                              webPreferences: {
+                                  contextIsolation: true,
+                                  nodeIntegration: false,
+                                  // 显式写死：默认虽为 true，写出来防将来误关（同源页面加载 / 外链拦截都靠它）
+                                  webSecurity: true,
+                                  ...opts.webPreferences,
+                              },
                           });
                     attemptWindows.push(win);
                     wireWindow(win);
@@ -244,6 +287,8 @@ export async function launchAppShell<S extends ServerHandle = ServerHandle>(opts
                         await opts.onBeforeLoad({ win, server, home: opts.home, cdpPort });
                     }
                     const target = opts.loadUrl !== undefined ? opts.loadUrl({ server, home: opts.home }) : server.url;
+                    // 只允许窗口导航到它自己加载的 server origin（其余走 will-navigate 拦）
+                    allowedOrigins.set(win, originOfUrl(target));
                     await win.loadURL(target);
                     if (opts.onReady !== undefined) {
                         await opts.onReady({ win, server, home: opts.home, cdpPort });

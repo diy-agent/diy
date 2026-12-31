@@ -6,7 +6,7 @@
 //   · config.yaml 原文照搬（注释 / account_id / 键序全保留）、custom YAML→JSON、快照 + etag 搬过去；
 //   · 旧文件改名 .bak；幂等；旧目录已在 / 没有旧文件 → 什么都不动。
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -87,6 +87,16 @@ describe('migrateModelLayout', () => {
         expect(existsSync(join(root, 'data', 'models.dev.json.bak'))).toBe(true);
         expect(existsSync(join(root, 'data', 'models.dev.etag.bak'))).toBe(true);
         expect(report.backups).toHaveLength(4);
+    });
+
+    it.skipIf(process.platform === 'win32')('迁过来的 config.yaml / sources 文件是 0600（旧文件 0644 不放宽）', () => {
+        const root = makeDataRoot();
+        writeFileSync(join(root, 'model.yaml'), LEGACY_CONFIG, 'utf-8');
+        writeFileSync(join(root, 'providers.custom.yaml'), LEGACY_CUSTOM, 'utf-8');
+        migrateModelLayout(root);
+        const modelDir = join(root, 'model');
+        expect(statSync(join(modelDir, 'config.yaml')).mode & 0o777).toBe(0o600);
+        expect(statSync(join(modelDir, 'sources', 'custom.json')).mode & 0o777).toBe(0o600);
     });
 
     it('迁完目录立刻能读：目录 / 来源状态都来自新布局', () => {
