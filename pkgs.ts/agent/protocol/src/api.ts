@@ -1037,6 +1037,26 @@ export const compactApi = RpcSchema.group({
 });
 
 /**
+ * 缓存 TTL 兜底（系统设置 → 压缩 页；#321）：`<home>/cache.json` 的 `fallbackTtlMs`，
+ * 无历史数据 / 样本不足时的缓存 TTL 兜底，默认 24h。
+ */
+export const cacheConfigApi = RpcSchema.group({
+    children: {
+        get: RpcSchema.unary({ input: {}, output: Any }),
+        save: RpcSchema.unary({
+            input: {
+                fallbackTtlMs: z
+                    .number()
+                    .nullable()
+                    .optional()
+                    .describe('缓存 TTL 兜底（ms）；null = 复位 24h；非法 / 越界也回落 24h；不传 = 不改'),
+            },
+            output: Any,
+        }),
+    },
+});
+
+/**
  * flow 模板 / 批次类型（全局配置 `<home>/flow/`）。
  * 每个写方法都回整张配置（界面一次刷新到位）。
  */
@@ -1588,6 +1608,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 其它 ——
     'compact.get': '压缩运行配置（自动压缩触发线 + 默认保留轮次）',
     'compact.save': '改压缩运行配置（triggerTokens / keepTurns；null = 恢复缺省）',
+    'cacheConfig.get': '缓存 TTL 兜底配置（无历史数据时的 fallbackTtlMs；默认 24h）',
+    'cacheConfig.save': '改缓存 TTL 兜底（fallbackTtlMs；null / 非法 / 越界 → 24h）',
     'flows.list': '工作流 + 工作规范（specs / flows；规范 = 工作流集合 + 预留扩展字段）',
     'flows.saveSpec': '新建 / 修改工作规范（名称 / 所含工作流），回整张配置',
     'flows.removeSpec': '删一个工作规范（内置默认规范 / 仍被项目引用 → 拒），回整张配置',
@@ -1654,6 +1676,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     attachment: '附件：传内容拿 ref / 按 ref 取回',
     chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
     compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
+    cacheConfig: '缓存 TTL 兜底配置：读 / 改无历史数据时的缓存 TTL 兜底（<home>/cache.json；默认 24h）',
     flows: '工作流 + 工作规范（全局配置 <home>/flow/）：列 / 存删规范 / 存 flow / 归档 / 恢复默认 / 源码 / 审批挡设置',
     db: '只读查库：直接 SQL 检索 diy 的 SQLite（没有现成 RPC 时的检索口）',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
@@ -2382,6 +2405,7 @@ export const diyApi = RpcSchema.group({
         journal: journalApi,
         models: modelsApi,
         compact: compactApi,
+        cacheConfig: cacheConfigApi,
         flows: flowsApi,
         usage: usageApi,
         compactions: compactionsApi,

@@ -1,11 +1,12 @@
 // cache-ttl.test.ts —— 动态缓存 TTL 估算（生存分析 / 条件失败率滚动窗口；替代固定 TTL 表）。
 // 钉：条件失败率分桶 + 贝叶斯平滑 + isotonic 单调 + 交叉阈值 T = min{t : f(t) ≥ p*}；
-//     known-reset / unexpected / 压缩干预区间 剔除（删失）；小样本回落固定表；provider 分组。
+//     known-reset / unexpected / 压缩干预区间 剔除（删失）；小样本回落配置兜底（默认 24h）；provider 分组。
 
 import { describe, expect, it } from 'vitest';
 
 import {
     cacheTtlFor,
+    cacheTtlSourceOf,
     estimateCacheTtl,
     isotonicNonDecreasing,
     CACHE_TTL_FAIL_HIT_RATIO,
@@ -86,7 +87,7 @@ describe('estimateCacheTtl：条件失败率 → 阈值 T', () => {
         expect(est.details['opencode-go']!.ttlMs).toBe(60 * MIN);
     });
 
-    it('known-reset / unexpected 的 miss 不计入 TTL 失效（剔除）；全是这类 miss → 无交叉回落固定表 40m', () => {
+    it('known-reset / unexpected 的 miss 不计入 TTL 失效（剔除）；全是这类 miss → 无交叉回落 24h 兜底', () => {
         const { rows, push } = chain();
         for (let i = 0; i < 120; i += 1) push(10 * MIN, false);
         for (let i = 0; i < 40; i += 1) push(2 * HOUR, true, { prefixVerdictKind: 'known-reset' });
@@ -94,7 +95,7 @@ describe('estimateCacheTtl：条件失败率 → 阈值 T', () => {
         const est = estimateCacheTtl(rows, [], { now: NOW });
         const st = est.details['opencode-go']!;
         expect(st.estimated).toBe(false);
-        expect(st.ttlMs).toBe(40 * MIN); // cacheTtlOf('opencode-go') 兜底
+        expect(st.ttlMs).toBe(24 * HOUR); // 配置兜底默认 24h（不再用固定表 40m）
     });
 
     it('压缩干预区间（(prev.at, cur.at] 内有 compaction）→ 该观察删失，不当 fail', () => {
@@ -110,10 +111,10 @@ describe('estimateCacheTtl：条件失败率 → 阈值 T', () => {
         }
         const est = estimateCacheTtl(rows, compactions, { now: NOW });
         expect(est.details['opencode-go']!.estimated).toBe(false);
-        expect(est.details['opencode-go']!.ttlMs).toBe(40 * MIN);
+        expect(est.details['opencode-go']!.ttlMs).toBe(24 * HOUR);
     });
 
-    it('provider 分组：小样本 provider 回落固定 5m；样本够的 provider 各自估 T', () => {
+    it('provider 分组：小样本 provider 回落 24h 兜底；样本够的 provider 各自估 T', () => {
         const a = chain({ modelKey: 'a@prov-a/m1' });
         for (let i = 0; i < 150; i += 1) a.push(10 * MIN, false);
         for (let i = 0; i < 50; i += 1) a.push(60 * MIN, true);
@@ -122,19 +123,30 @@ describe('estimateCacheTtl：条件失败率 → 阈值 T', () => {
         const est = estimateCacheTtl([...a.rows, ...b.rows], [], { now: NOW });
         expect(est.byProvider['prov-a']).toBe(60 * MIN);
         expect(est.details['prov-a']!.estimated).toBe(true);
-        expect(est.byProvider['prov-b']).toBe(5 * MIN); // 样本 <100 → 固定兜底
+        expect(est.byProvider['prov-b']).toBe(24 * HOUR); // 样本 <100 → 配置兜底默认 24h
         expect(est.details['prov-b']!.estimated).toBe(false);
     });
 
-    it('窗口外的老数据不参与；未知 provider 回落 5m', () => {
+    it('窗口外的老数据不参与；未知 provider 回落 24h；可传 fallbackMs 覆盖兜底', () => {
         const old = chain({ startAt: NOW - 90 * DAY });
         for (let i = 0; i < 150; i += 1) old.push(10 * MIN, false);
         for (let i = 0; i < 50; i += 1) old.push(60 * MIN, true);
         const est = estimateCacheTtl(old.rows, [], { now: NOW });
         expect(est.details['opencode-go']?.estimated ?? false).toBe(false);
-        expect(cacheTtlFor(est, 'unknown-provider')).toBe(5 * MIN);
-        expect(cacheTtlFor(est, '')).toBe(5 * MIN);
-        expect(cacheTtlFor(undefined, 'opencode-go')).toBe(40 * MIN);
+        expect(cacheTtlFor(est, 'unknown-provider')).toBe(24 * HOUR);
+        expect(cacheTtlFor(est, '')).toBe(24 * HOUR);
+        expect(cacheTtlFor(undefined, 'opencode-go')).toBe(24 * HOUR);
+        expect(cacheTtlFor(undefined, 'opencode-go', 2 * HOUR)).toBe(2 * HOUR);
+        expect(cacheTtlSourceOf(est, 'unknown-provider')).toBe('fallback');
+        expect(cacheTtlSourceOf(est, 'opencode-go')).toBe('fallback');
+    });
+
+    it('estimateCacheTtl 的 fallbackMs 覆盖小样本 / 无交叉的兜底', () => {
+        const { rows, push } = chain();
+        for (let i = 0; i < 10; i += 1) push(10 * MIN, false);
+        const est = estimateCacheTtl(rows, [], { now: NOW, minObservations: 100, fallbackMs: 6 * HOUR });
+        expect(est.details['opencode-go']!.ttlMs).toBe(6 * HOUR);
+        expect(est.details['opencode-go']!.estimated).toBe(false);
     });
 
     it('fail 判据 = cache_read / input < 0.5（边界 0.5 算命中）', () => {
@@ -153,7 +165,8 @@ describe('estimateCacheTtl：条件失败率 → 阈值 T', () => {
         });
         expect(CACHE_TTL_FAIL_HIT_RATIO).toBe(0.5);
         const est = estimateCacheTtl(chain2.rows, [], { now: NOW, minObservations: 1 });
-        // 全部命中 → 无交叉 → 回落固定表
+        // 全部命中 → 无交叉 → 回落兜底（默认 24h）
         expect(est.details['opencode-go']!.estimated).toBe(false);
+        expect(est.details['opencode-go']!.ttlMs).toBe(24 * HOUR);
     });
 });

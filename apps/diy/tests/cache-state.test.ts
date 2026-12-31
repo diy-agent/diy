@@ -1,7 +1,8 @@
-// cache-state.test.ts —— 缓存剩余时间估算（#240 调研 §6.2）。
+// cache-state.test.ts —— 缓存剩余时间估算（#240 / #321）。
 //
 // 判据：
-//   · TTL 表：opencode-go = 40m，未知 provider / 空 = 5m 兜底；
+//   · 无固定表兜底：未给 ttlMs 时一律用配置兜底（默认 24h；可传 fallbackTtlMs 覆盖）；
+//   · ttlSource：给了显式 ttlMs = estimated；否则 fallback（底栏不显示）；
 //   · idle ≥ ttl = expired；idle ≥ ttl×0.75（未过期）= expiring；
 //   · estHitPct = cacheRead / input（input=0 缺省）；
 //   · missExtraCost = (input 价 − cacheRead 价) × inputTokens（缺价目缺省）；
@@ -18,20 +19,23 @@ import {
 } from '../server/cache-state';
 
 const MIN = 60_000;
+const HOUR = 60 * MIN;
 const T0 = 1_800_000_000_000;
 
 describe('cacheTtlOf', () => {
-    it('opencode-go = 40m；未知 / 空 = 5m 兜底', () => {
-        expect(cacheTtlOf('opencode-go')).toBe(40 * MIN);
-        expect(cacheTtlOf('opencode-go')).toBe(CACHE_TTL_FALLBACK_MS * 8);
-        expect(cacheTtlOf('deepseek')).toBe(CACHE_TTL_FALLBACK_MS);
-        expect(cacheTtlOf('')).toBe(CACHE_TTL_FALLBACK_MS);
-        expect(cacheTtlOf(undefined)).toBe(CACHE_TTL_FALLBACK_MS);
+    it('不再用固定表：所有 provider 都返回兜底（默认 24h；可传 fallbackMs）', () => {
+        expect(CACHE_TTL_FALLBACK_MS).toBe(24 * HOUR);
+        expect(cacheTtlOf('opencode-go')).toBe(24 * HOUR);
+        expect(cacheTtlOf('deepseek')).toBe(24 * HOUR);
+        expect(cacheTtlOf('')).toBe(24 * HOUR);
+        expect(cacheTtlOf(undefined)).toBe(24 * HOUR);
+        expect(cacheTtlOf('opencode-go', 2 * HOUR)).toBe(2 * HOUR);
+        expect(cacheTtlOf('opencode-go', 0)).toBe(24 * HOUR); // 非法 → 默认
     });
 });
 
 describe('cacheStateOf', () => {
-    it('空闲 10m（opencode-go）：未过期、不算临近', () => {
+    it('未给 ttlMs：走 24h 兜底，ttlSource=fallback', () => {
         const state = cacheStateOf({
             now: T0 + 10 * MIN,
             lastRequestAt: T0,
@@ -39,52 +43,52 @@ describe('cacheStateOf', () => {
             cacheReadTokens: 900,
             providerId: 'opencode-go',
         });
-        expect(state.ttlMs).toBe(40 * MIN);
+        expect(state.ttlMs).toBe(24 * HOUR);
+        expect(state.ttlSource).toBe('fallback');
         expect(state.idleMs).toBe(10 * MIN);
-        expect(state.expiresAt).toBe(T0 + 40 * MIN);
+        expect(state.expiresAt).toBe(T0 + 24 * HOUR);
         expect(state.expired).toBe(false);
         expect(state.expiring).toBe(false);
         expect(state.estHitPct).toBeCloseTo(0.9, 6);
     });
 
-    it('空闲 30m（TTL×0.75）起算临近过期', () => {
+    it('fallbackTtlMs 覆盖兜底', () => {
         const state = cacheStateOf({
-            now: T0 + 40 * MIN * CACHE_EXPIRING_RATIO,
+            now: T0 + 6 * MIN,
+            lastRequestAt: T0,
+            inputTokens: 1000,
+            cacheReadTokens: 900,
+            fallbackTtlMs: 5 * MIN,
+        });
+        expect(state.ttlMs).toBe(5 * MIN);
+        expect(state.ttlSource).toBe('fallback');
+        expect(state.expired).toBe(true);
+    });
+
+    it('空闲 ≥ TTL×0.75 起算临近（24h 兜底 → 18h）', () => {
+        const state = cacheStateOf({
+            now: T0 + 24 * HOUR * CACHE_EXPIRING_RATIO,
             lastRequestAt: T0,
             inputTokens: 1000,
             cacheReadTokens: 800,
-            providerId: 'opencode-go',
         });
         expect(state.expiring).toBe(true);
         expect(state.expired).toBe(false);
     });
 
-    it('空闲 45m：已过期（不再算临近）', () => {
+    it('空闲 25h：已过期（不再算临近）', () => {
         const state = cacheStateOf({
-            now: T0 + 45 * MIN,
+            now: T0 + 25 * HOUR,
             lastRequestAt: T0,
             inputTokens: 1000,
             cacheReadTokens: 0,
-            providerId: 'opencode-go',
         });
         expect(state.expired).toBe(true);
         expect(state.expiring).toBe(false);
         expect(state.estHitPct).toBe(0);
     });
 
-    it('未知 provider 用 5m 兜底：空闲 5m 就过期', () => {
-        const state = cacheStateOf({
-            now: T0 + 5 * MIN,
-            lastRequestAt: T0,
-            inputTokens: 100,
-            cacheReadTokens: 50,
-            providerId: 'deepseek',
-        });
-        expect(state.ttlMs).toBe(5 * MIN);
-        expect(state.expired).toBe(true);
-    });
-
-    it('动态估算的 ttlMs 覆盖固定表（同一份估算供 chip 与压缩触发）', () => {
+    it('动态估算的 ttlMs 覆盖兜底 → ttlSource=estimated（同一份估算供 chip 与压缩触发）', () => {
         const state = cacheStateOf({
             now: T0 + 20 * MIN,
             lastRequestAt: T0,
@@ -94,7 +98,20 @@ describe('cacheStateOf', () => {
             ttlMs: 15 * MIN,
         });
         expect(state.ttlMs).toBe(15 * MIN);
+        expect(state.ttlSource).toBe('estimated');
         expect(state.expired).toBe(true);
+    });
+
+    it('显式 ttlSource=fallback（即使给了 ttlMs）→ 保留 fallback', () => {
+        const state = cacheStateOf({
+            now: T0 + 1 * MIN,
+            lastRequestAt: T0,
+            inputTokens: 1000,
+            cacheReadTokens: 900,
+            ttlMs: 24 * HOUR,
+            ttlSource: 'fallback',
+        });
+        expect(state.ttlSource).toBe('fallback');
     });
 
     it('没有输入 token ⇒ 不算命中率；clock 回拨不算负空闲', () => {
@@ -111,7 +128,7 @@ describe('cacheStateOf', () => {
 
     it('价目齐备：missExtraCost / missMultiple（200k 输入、input 0.15 / cacheRead 0.003）', () => {
         const state = cacheStateOf({
-            now: T0 + 45 * MIN,
+            now: T0 + 25 * HOUR,
             lastRequestAt: T0,
             inputTokens: 200_000,
             cacheReadTokens: 0,
@@ -125,7 +142,7 @@ describe('cacheStateOf', () => {
 
     it('缺价目 ⇒ 不算钱（不是 0）', () => {
         const state = cacheStateOf({
-            now: T0 + 45 * MIN,
+            now: T0 + 25 * HOUR,
             lastRequestAt: T0,
             inputTokens: 200_000,
             cacheReadTokens: 0,

@@ -724,6 +724,12 @@ export class RpcChatClient implements ChatClient {
         }): Promise<{ triggerTokens: number | null; keepTurns: number }> => this.call('compact.save', input),
     };
 
+    readonly cacheConfig = {
+        get: (): Promise<{ fallbackTtlMs: number }> => this.call('cacheConfig.get', {}),
+        save: (input: { fallbackTtlMs?: number | null }): Promise<{ fallbackTtlMs: number }> =>
+            this.call('cacheConfig.save', input),
+    };
+
     /** 项目文档挂载（项目页「文档挂载」）：真源 = `<项目目录>/.diy/mounts.yaml` */
     readonly docs = {
         list: (projectId: string): Promise<{ mounts: DocMountInfo[] }> => this.call('docs.list', { projectId }),

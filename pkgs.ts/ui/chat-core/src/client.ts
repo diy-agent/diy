@@ -38,8 +38,10 @@ export interface CompactEventInfo {
 export interface SessionCacheState {
     /** 距上一次请求的空闲时长（ms） */
     idleMs: number;
-    /** TTL 估计（ms）：opencode-go = 40m；未知 provider = 5m 兜底 */
+    /** TTL 估计（ms）：动态估计或配置兜底（默认 24h） */
     ttlMs: number;
+    /** TTL 来源：estimated = 动态估计（底栏显示剩余）；fallback = 兜底（不显示；#321） */
+    ttlSource?: 'estimated' | 'fallback';
     /** 估计过期时刻（epoch ms） */
     expiresAt: number;
     /** 已过期（idle ≥ ttl） */
@@ -158,6 +160,14 @@ export interface ChatClient {
             triggerTokens?: number | null;
             keepTurns?: number | null;
         }): Promise<{ triggerTokens: number | null; keepTurns: number }>;
+    };
+    /**
+     * 缓存 TTL 兜底（`<home>/cache.json` 的 `fallbackTtlMs`，默认 24h）：
+     * 无历史数据 / 样本不足时用。`null` = 复位 24h。老服务端没有这一组 ⇒ undefined。
+     */
+    cacheConfig?: {
+        get(): Promise<{ fallbackTtlMs: number }>;
+        save(input: { fallbackTtlMs?: number | null }): Promise<{ fallbackTtlMs: number }>;
     };
 
     /** 可选：压缩对比预测（只读）：不压缩下一请求 vs 当前压缩选项整体（各带缓存命中/过期两档） */

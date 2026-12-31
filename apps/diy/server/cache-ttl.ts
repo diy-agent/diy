@@ -109,6 +109,8 @@ export interface EstimateCacheTtlOptions {
     readonly windowMs?: number;
     readonly minObservations?: number;
     readonly targetFailRate?: number;
+    /** 无数据 / 小样本时的兜底 TTL（ms；缺省 24h；来自 `<home>/cache.json`） */
+    readonly fallbackMs?: number;
 }
 
 function providerOf(modelKey: string | null): string {
@@ -230,7 +232,7 @@ export function estimateCacheTtl(
     for (const provider of allProviders) {
         const b = buckets.get(provider);
         const observations = totalByProvider.get(provider) ?? 0;
-        const fallback = cacheTtlOf(provider === '' ? undefined : provider);
+        const fallback = cacheTtlOf(provider === '' ? undefined : provider, options.fallbackMs);
         if (b === undefined || observations < minObs) {
             byProvider[provider] = fallback;
             details[provider] = { provider, ttlMs: fallback, estimated: false, observations, failures: 0 };
@@ -276,17 +278,30 @@ export function estimateCacheTtl(
     return { computedAt: now, byProvider, details };
 }
 
-/** 估算结果 → 某 provider 的 TTL（ms；没估过 → 固定表兜底） */
-export function cacheTtlFor(estimate: CacheTtlEstimate | undefined, providerId?: string | null): number {
+/** 估算结果 → 某 provider 的 TTL（ms；没估过 → 配置兜底，默认 24h） */
+export function cacheTtlFor(
+    estimate: CacheTtlEstimate | undefined,
+    providerId?: string | null,
+    fallbackMs?: number,
+): number {
     const id = providerId?.trim() ?? '';
     if (estimate !== undefined) {
         const hit = estimate.byProvider[id];
         if (hit !== undefined) return hit;
     }
-    return cacheTtlOf(id === '' ? undefined : id);
+    return cacheTtlOf(id === '' ? undefined : id, fallbackMs);
 }
 
-/** 空估算（启动 / 刷新前兜底：全走固定表） */
+/** 某 provider 的 TTL 来源：动态估计（样本足够）还是兜底（不向用户展示剩余时间） */
+export function cacheTtlSourceOf(
+    estimate: CacheTtlEstimate | undefined,
+    providerId?: string | null,
+): 'estimated' | 'fallback' {
+    const id = providerId?.trim() ?? '';
+    return estimate?.details[id]?.estimated === true ? 'estimated' : 'fallback';
+}
+
+/** 空估算（启动 / 刷新前兜底：全走配置兜底） */
 export function emptyCacheTtlEstimate(now = Date.now()): CacheTtlEstimate {
     return { computedAt: now, byProvider: {}, details: {} };
 }

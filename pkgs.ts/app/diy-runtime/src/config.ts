@@ -66,6 +66,25 @@ export const PROD_DEFAULT_PORT = 5192;
 /** 产物根目录名：一个包目录一份产物（`<appRoot>/build/prod/{web,server,cli}`） */
 export const BUILD_DIR_NAME = 'prod';
 
+/** 缓存 TTL 兜底缺省：24h（无历史数据时的兜底上界；#321） */
+// default-params-ok: 缓存 TTL 兜底的配置缺省值（用户 #321 确认默认 24h；非法 / 越界回落它）
+export const DEFAULT_CACHE_TTL_FALLBACK_MS = 24 * 60 * 60_000;
+/** 缓存 TTL 兜底合法范围：1 分钟 ~ 7 天（越界 / 非法回落 24h） */
+export const CACHE_TTL_FALLBACK_MIN_MS = 60_000;
+export const CACHE_TTL_FALLBACK_MAX_MS = 7 * 24 * 60 * 60_000;
+/** 非法 / 越界 → 24h；合法 → 取整（毫秒） */
+export function normalizeCacheFallbackTtlMs(value: unknown): number {
+    if (
+        typeof value === 'number' &&
+        Number.isFinite(value) &&
+        value >= CACHE_TTL_FALLBACK_MIN_MS &&
+        value <= CACHE_TTL_FALLBACK_MAX_MS
+    ) {
+        return Math.floor(value);
+    }
+    return DEFAULT_CACHE_TTL_FALLBACK_MS;
+}
+
 export type DiyEnv = 'production' | 'development' | 'test';
 /** 启动时自动恢复未投递消息：`auto` = 恢复，`off` = 不恢复（等人手动） */
 export type ResumeMode = 'auto' | 'off';
@@ -187,6 +206,15 @@ export interface DiyConfig {
      *     自动与手工压缩都读它（同一判据）；
      *   · `triggerTokens` —— 覆盖自动压缩的触发线（token）；undefined = 按窗口推算。
      */
+    /**
+     * 缓存 TTL 兜底（系统设置页「设置 → 压缩」写 `<home>/cache.json`；#321）。
+     *
+     *   · `fallbackTtlMs` —— 无历史数据（或样本不足）时的缓存 TTL 兜底，默认 24h；
+     *     非法 / 越界（不在 1 分钟 ~ 7 天）一律回落 24h。
+     */
+    cache: {
+        fallbackTtlMs: number;
+    };
     compact: {
         keepTurns: number;
         /**
@@ -547,6 +575,7 @@ export async function resolveConfig(opts?: {
         modelConfigPath,
         modelDir,
         name: overrides.name?.trim() || null,
+        cache: { fallbackTtlMs: await cacheOverridesOf(home) },
         compact: { ...DEFAULT_BUDGET, ...(await compactOverridesOf(home)) },
         tools: overrides.tools === 'files' ? 'files' : 'shell',
         notes,
@@ -593,6 +622,20 @@ export function describeConfig(config: DiyConfig, actualPort?: number): string {
 }
 
 /**
+ * `<home>/cache.json` 的缓存 TTL 兜底（#321；只管这一个兜底项，compact 触发线仍在 compact.json）。
+ * 读失败 / 非法值 / 越界一律回 24h（兜底配置不该挡住启动）。
+ */
+async function cacheOverridesOf(home: string): Promise<number> {
+    try {
+        const raw = await readFile(join(home, 'cache.json'), 'utf8');
+        const parsed = JSON.parse(raw) as { fallbackTtlMs?: unknown };
+        return normalizeCacheFallbackTtlMs(parsed.fallbackTtlMs);
+    } catch {
+        return DEFAULT_CACHE_TTL_FALLBACK_MS;
+    }
+}
+
+/**
  * `<home>/compact.json` 里的压缩覆盖项（系统设置页写它）。
  *
  * 为什么单独一个文件而不是塞进 `model.yaml`：那是**模型目录**的配置（provider / 账号 /
@@ -600,6 +643,7 @@ export function describeConfig(config: DiyConfig, actualPort?: number): string {
  *
  * 读失败（没有文件 / JSON 坏了）一律当"没配"—— 压缩配置不该挡住启动。
  */
+
 async function compactOverridesOf(home: string): Promise<{ keepTurns?: number; triggerTokens?: number }> {
     try {
         const raw = await readFile(join(home, 'compact.json'), 'utf8');

@@ -323,6 +323,22 @@ describe('resolveConfig', () => {
         expect(config.compact).toEqual(DEFAULT_BUDGET);
     });
 
+    it('cache.json 的 fallbackTtlMs 读进 config.cache（默认 24h）；非法 / 越界回落 24h', async () => {
+        const home = tmp();
+        const base = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
+        expect(base.cache).toEqual({ fallbackTtlMs: 24 * 60 * 60_000 });
+
+        writeFileSync(join(home, 'cache.json'), JSON.stringify({ fallbackTtlMs: 2 * 60 * 60_000 }), 'utf8');
+        const custom = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
+        expect(custom.cache).toEqual({ fallbackTtlMs: 2 * 60 * 60_000 });
+
+        for (const bad of [-1, 0, 'x', 8 * 24 * 60 * 60_000, null]) {
+            writeFileSync(join(home, 'cache.json'), JSON.stringify({ fallbackTtlMs: bad }), 'utf8');
+            const fallback = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
+            expect(fallback.cache).toEqual({ fallbackTtlMs: 24 * 60 * 60_000 });
+        }
+    });
+
     it('retention.json 读进 config.retention（#15 策略可配）；非法值回缺省', async () => {
         const home = tmp();
         writeFileSync(
