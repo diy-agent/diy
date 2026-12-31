@@ -76,7 +76,11 @@ describe('task bot 收敛（批 11 / u43）', () => {
                 input: { name: '收敛项目', dir: '/tmp/diy-tbc-project' },
             });
             const work = await binding.invoke<unknown, WorkRow>('diy.works.create', {
-                input: { projectId: project.id, title: '收敛 Work', workItems: ['做收敛 Work'] },
+                input: {
+                    projectId: project.id,
+                    title: '收敛 Work',
+                    workItems: [{ workitem: '做收敛 Work', priority: 'P2' }],
+                },
             });
             expect(work.id).toBeTruthy();
             expect(work.ownerBotId).toBeTruthy();
@@ -138,7 +142,11 @@ describe('task bot 收敛（批 11 / u43）', () => {
                 input: { name: '去聚焦项目', dir: '/tmp/diy-tbc-focus' },
             });
             const work = await binding.invoke<unknown, WorkRow>('diy.works.create', {
-                input: { projectId: project.id, title: '活动时间 Work', workItems: ['做活动时间 Work'] },
+                input: {
+                    projectId: project.id,
+                    title: '活动时间 Work',
+                    workItems: [{ workitem: '做活动时间 Work', priority: 'P2' }],
+                },
             });
             const row0 = (
                 await binding.invoke<unknown, { works: Array<Record<string, unknown>> }>('diy.works.list', {
@@ -199,7 +207,11 @@ describe('task bot 收敛（批 11 / u43）', () => {
                 input: { name: '委派项目', dir: '/tmp/diy-tbc-delegation' },
             });
             const work = await binding.invoke<unknown, WorkRow>('diy.works.create', {
-                input: { projectId: project.id, title: '委派父 Work', workItems: ['做委派父 Work'] },
+                input: {
+                    projectId: project.id,
+                    title: '委派父 Work',
+                    workItems: [{ workitem: '做委派父 Work', priority: 'P2' }],
+                },
             });
             const seed = openStore(join(home, 'diy.db'));
             try {

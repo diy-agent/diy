@@ -334,9 +334,17 @@ function QueuedBadge(): React.JSX.Element {
     );
 }
 
+/** 导航栏点 bot / subbot：先请求工作视图滚到对应卡片并聚焦（2026-12-31 Work #311） */
+function requestBotFocus(kind: 'project' | 'worker', id: string): void {
+    window.dispatchEvent(new CustomEvent('diy:focus-bot', { detail: { kind, id } }));
+}
+
 /** 触发器：点格子开 worker 会话（沿用全页面的 diy:open-worker 入口） */
 function openWorkerOf(cell: CellView): void {
     if (!cell.clickable || cell.lease === undefined) return;
+    if (typeof cell.lease.sessionId === 'string' && cell.lease.sessionId !== '') {
+        requestBotFocus('worker', cell.lease.sessionId);
+    }
     window.dispatchEvent(new CustomEvent('diy:open-worker', { detail: cell.lease }));
 }
 
@@ -719,6 +727,8 @@ const ProjectRow = React.memo(function ProjectRow({
     );
     const density = useHoneyDensity();
     const create = React.useCallback(() => onCreateWork(id), [onCreateWork, id]);
+    // 点 bot（项目行）= 打开项目页并聚焦工作视图里的 dir bot 卡片（2026-12-31 Work #311）
+    const openBotRow = React.useCallback(() => requestBotFocus('project', id), [id]);
     const oneLine = density === 'one-line';
     return (
         <div className={compact ? 'mb-1' : 'mb-2'}>
@@ -727,6 +737,7 @@ const ProjectRow = React.memo(function ProjectRow({
                 compact={compact}
                 onCreateWork={create}
                 onRequestDelete={onRequestDelete}
+                onOpen={openBotRow}
                 trailing={
                     oneLine && !compact ? (
                         <Honeycomb cells={cells} inline {...(selectedWorkerSessionId === undefined ? {} : { selectedSessionId: selectedWorkerSessionId })} />

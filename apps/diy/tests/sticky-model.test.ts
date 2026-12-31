@@ -139,7 +139,7 @@ describe('会话模型粘性', () => {
         const work = await call<{ id: string; ownerBotId?: string | null; modelKey?: string | null }>('works.create', {
             projectId: OLD_PROJECT,
             title: '新任务',
-            workItems: ['做新任务'],
+            workItems: [{ workitem: '做新任务', priority: 'P2' }],
         });
         expect(work.modelKey ?? null).toBeNull();
         expect(work.ownerBotId).toBe(oldBotId);

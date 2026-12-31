@@ -24,12 +24,18 @@ export type WorkerLease = {
     reviewState?: string;
 };
 
+export type BotFocusTarget = { kind: 'project' | 'worker'; id: string };
+export type BotFocusRequest = BotFocusTarget & { seq: number };
+
 export interface WorkViewState {
     /** 待跳转的提问 id（左栏点了「待答」→ ChatBody 切回 dir bot 会话后跳 AskCard） */
     jumpAskId: string | null;
+    /** 导航栏点了 bot / subbot：左栏「工作」视图滚到对应卡片并聚焦（2026-12-31 Work #311） */
+    botFocus: BotFocusRequest | null;
 }
 
-let state: WorkViewState = { jumpAskId: null };
+let state: WorkViewState = { jumpAskId: null, botFocus: null };
+let botFocusSeq = 0;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -52,7 +58,24 @@ export function useWorkView(): WorkViewState {
 }
 
 export function requestJumpAsk(askId: string): void {
-    state = { jumpAskId: askId };
+    state = { ...state, jumpAskId: askId };
+    emit();
+}
+
+/** 请求定位并聚焦到某个 bot / subbot 卡片（kind=project = dir bot；worker = worker 会话） */
+export function requestBotFocus(target: BotFocusTarget): BotFocusRequest {
+    botFocusSeq += 1;
+    const request: BotFocusRequest = { ...target, seq: botFocusSeq };
+    state = { ...state, botFocus: request };
+    emit();
+    return request;
+}
+
+/** 定位完成后清掉待处理请求（seq 对不上 = 已被新请求取代，不动） */
+export function clearBotFocus(seq?: number): void {
+    if (state.botFocus === null) return;
+    if (seq !== undefined && state.botFocus.seq !== seq) return;
+    state = { ...state, botFocus: null };
     emit();
 }
 
@@ -71,8 +94,20 @@ export function useGlobalOpenWorker(): void {
             if (lease === undefined || typeof lease.sessionId !== 'string' || lease.sessionId === '') return;
             void openLinkedChat(lease.sessionId);
         };
+        // 导航栏点 bot / subbot：先记下聚焦请求（页面切过去后由工作视图滚到卡片并聚焦）
+        const onFocus = (event: Event): void => {
+            const detail = (event as CustomEvent).detail as BotFocusTarget | undefined;
+            if (detail === undefined) return;
+            if (detail.kind !== 'project' && detail.kind !== 'worker') return;
+            if (typeof detail.id !== 'string' || detail.id === '') return;
+            requestBotFocus({ kind: detail.kind, id: detail.id });
+        };
         window.addEventListener('diy:open-worker', onOpen);
-        return () => window.removeEventListener('diy:open-worker', onOpen);
+        window.addEventListener('diy:focus-bot', onFocus);
+        return () => {
+            window.removeEventListener('diy:open-worker', onOpen);
+            window.removeEventListener('diy:focus-bot', onFocus);
+        };
     }, []);
 }
 

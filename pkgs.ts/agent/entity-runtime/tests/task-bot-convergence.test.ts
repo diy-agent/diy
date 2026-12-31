@@ -172,7 +172,7 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
             expect(store.listWorkItems('work-other')).toHaveLength(0);
 
             // 显式给 work-2 → 写到 work-2（不碰 work-1）
-            nextInput = { workId: 'work-2', items: [{ workitem: '显式写入' }] };
+            nextInput = { workId: 'work-2', items: [{ workitem: '显式写入', priority: 'P2' }] };
             await h.chat.say({ text: '记到工作二', author: HUMAN });
             await waitFor(() => calls.length === 3);
             expect(JSON.stringify(calls[2]?.outcome)).not.toContain('error');

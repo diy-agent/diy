@@ -609,8 +609,8 @@ export class RpcChatClient implements ChatClient {
             projectId: string;
             title: string;
             dir?: string;
-            /** 必填：至少 1 条 WorkItem（建 Work 时一起建，状态 open） */
-            workItems: string[];
+            /** 必填：至少 1 条 WorkItem，每条带 priority（建 Work 时一起建，状态 open） */
+            workItems: Array<{ workitem: string; priority: 'P0' | 'P1' | 'P2' | 'P3' }>;
         }): Promise<WorkRow> =>
             this.call('works.create', input),
         update: (input: {
@@ -953,6 +953,13 @@ export class RpcChatClient implements ChatClient {
         /** 人删掉一条WorkItem（真删；误记 / 不做 / 重复时用） */
         remove: (id: string, workItemId: string): Promise<{ ok: boolean }> =>
             this.call('workItems.remove', { id, workItemId }),
+        /** 跨 Work 移动一条 WorkItem（零碎需求归并到合适 Work；目标 Work 重新分配 id / 号） */
+        move: (
+            id: string,
+            workItemId: string,
+            toWorkId: string,
+        ): Promise<{ ok: boolean; item: Record<string, unknown> }> =>
+            this.call('workItems.move', { id, workItemId, toWorkId }),
     };
 
     /**

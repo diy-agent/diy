@@ -63,7 +63,7 @@ async function typeAndEnter(text: string, composing: boolean): Promise<void> {
         input!.dispatchEvent(new Event('input', { bubbles: true }));
         // 建 Work 必须带 WorkItem（2026-12-30）：填一条才能提交
         const textSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-        textSetter?.call(textarea, `${text} 的工作项`);
+        textSetter?.call(textarea, `P2 ${text} 的工作项`);
         textarea!.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => {
@@ -80,10 +80,36 @@ describe('新建任务弹窗：IME 组合态回车', () => {
         expect(onSubmit).not.toHaveBeenCalled();
     });
 
+    it('WorkItem 没带优先级（不以 P0-P3 开头）→ 不能提交（2026-12-31 Work #311）', async () => {
+        onSubmit.mockClear();
+        await act(async () => {
+            root.render(
+                <CreateWorkDialog project={project} suggestedName="" onClose={() => undefined} onSubmit={onSubmit} />,
+            );
+        });
+        const input = document.querySelector('input')!;
+        const textarea = document.querySelector('textarea')!;
+        await act(async () => {
+            const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+            inputSetter?.call(input, '缺优先级');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            const textSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+            textSetter?.call(textarea, '没有优先级前缀');
+            textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        });
+        expect(onSubmit).not.toHaveBeenCalled();
+    });
+
     it('组合结束后的回车照常提交', async () => {
         onSubmit.mockClear();
         await typeAndEnter('修输入法', false);
         expect(onSubmit).toHaveBeenCalledTimes(1);
-        expect(onSubmit.mock.calls[0]?.[0]).toEqual({ name: '修输入法', workItems: ['修输入法 的工作项'] });
+        expect(onSubmit.mock.calls[0]?.[0]).toEqual({
+            name: '修输入法',
+            workItems: [{ workitem: '修输入法 的工作项', priority: 'P2' }],
+        });
     });
 });

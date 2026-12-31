@@ -378,6 +378,34 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         return record;
     };
 
+    /**
+     * 跨 Work 移动一条 WorkItem（2026-12-31 Work #311）：原 Work 删行、目标 Work 建行。
+     *
+     * 身份（id / number）按目标 Work 的计数器重新分配 —— 号只在 Work 内唯一且永不回收，
+     * 直接改 work_id 会和目标 Work 已有的号 / id 撞；正文、状态、优先级、来源、交付与回执原样带走。
+     */
+    const moveWorkItem = (fromWorkId: string, workItemId: string, toWorkId: string): WorkItemRecord => {
+        if (fromWorkId === toWorkId) throw new Error(`WorkItem 已经在目标 Work：${workItemId}`);
+        const current = readWorkItem(fromWorkId, workItemId);
+        if (current === undefined) throw new Error(`WorkItem不存在：${workItemId}`);
+        const number = allocateWorkItemNumber(toWorkId);
+        const id = `u${number}`;
+        if (readWorkItem(toWorkId, id) !== undefined) throw new Error(`目标 Work 已有同号 WorkItem：${id}`);
+        const nextSeq = (
+            db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM work_items WHERE work_id = ?').get(toWorkId) as {
+                n: number;
+            }
+        ).n;
+        db.prepare(
+            'UPDATE work_items SET work_id = ?, id = ?, number = ?, seq = ?, updated_at = ? WHERE work_id = ? AND id = ?',
+        ).run(toWorkId, id, number, Number(nextSeq), Date.now(), fromWorkId, workItemId);
+        notifyLedger(fromWorkId);
+        notifyLedger(toWorkId);
+        const moved = readWorkItem(toWorkId, id);
+        if (moved === undefined) throw new Error(`WorkItem 移动失败：${workItemId}`);
+        return moved;
+    };
+
     /** 删一条 workitem（2026-12-09 起账本只有一级：没有子项要处理，删就是删这一条） */
     const dropWorkItem = (workId: string, workItemId: string): boolean => {
         const result = db.prepare('DELETE FROM work_items WHERE work_id = ? AND id = ?').run(workId, workItemId);
@@ -433,6 +461,7 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         listWorkItems,
         readWorkItem,
         writeWorkItem,
+        moveWorkItem,
         dropWorkItem,
         acceptWorkItem,
         rejectWorkItem,

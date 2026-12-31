@@ -1,11 +1,19 @@
 ---
-desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收 + u80 去聚焦 / u81 活动时间 + 2026-12-30 u4 命名统一 Work + #278 优先级 + #281 Work 模型收敛：执行者并回 Work 1:1 / 取消 delegation / 统一 work_events）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；唯一账本上下文 vars.works（进行中 Work 自动挂，全部平权）；Work 级工具一律显式传 workId；priority 挂在 WorkItem，Work 优先级 = WorkItems 最大优先级投影
-updated: 2026-12-30
+desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收 + u80 去聚焦 / u81 活动时间 + 2026-12-30 u4 命名统一 Work + #278 优先级 + #281 Work 模型收敛 + #311 入库必设优先级 / Work 使用方式与跨 Work 归并）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；唯一账本上下文 vars.works（进行中 Work 自动挂，全部平权）；Work 级工具一律显式传 workId；priority 必填挂在 WorkItem（bot 自判、人可改），Work 优先级 = WorkItems 最大优先级投影；一个 Work = 一个完整需求单元，零碎需求归并 / 跨 Work 移动（workitem_move / workItems.move）
+updated: 2026-12-31
 ---
 
 ## 一句话
 
 **WorkItem 直接挂 Work（`work_items.work_id`）；没有「批（work_batches）」了。** 状态三态：`open`（未做）/ `done`（**bot 标完成**）/ `closed`（**验收过**）。验收 / 打回是 **Work 级**（2026-12-28 u74：不是 WorkItem 级）—— 人参与挡由人对 Work 验收/打回；自动挡由 flow-loop 自动收 done + 归档完成 Work。
+
+## Work 的使用方式（2026-12-31 Work #311）
+
+- **一个 Work = 一个完整需求的单元**（一摊可验收的完整需求），不是「一条零碎诉求一个 Work」。零碎需求先进最相近的已有 Work 的账本（一条 WorkItem）。
+- **需求随时可能归并 / 重组**：写码前、讨论中、发现重复或同主题时，把零碎 WorkItem 移到更合适的 Work（搬完在原 / 目标 Work 各记一条 journal）；空掉 / 脱离原需求的 Work 可以关掉，别让同一件事散在多张 Work 里。
+- **跨 Work 移动能力**：agent 工具 `workitem_move({ workId, id, toWorkId })`；RPC `workItems.move({ id, workItemId, toWorkId })`。目标 Work 重新分配 `id` / 号（`u<n>` / `#n`）与 `seq`（号只在 Work 内唯一且不回收），正文 / 状态 / 优先级 / 交付 / 回执原样带走。
+- **新建 Work 时**（`works.create` / 界面「新建任务」）：标题是这摊完整需求的名字；`workItems` 至少 1 条且**每条必须带 `priority`**（P0-P3）。界面对话框里一行一条：`P0-P3` + 空格 + 内容（例：`P1 修导航聚焦`）。
+- **dbot 视角**：在已有 Work 里添零碎需求前先想「它是不是该归到已有 Work」；跨 Work 找错家了用 `workitem_move` 搬过去，别新建一张 Work。
 
 ## 数据模型
 
@@ -13,21 +21,21 @@ updated: 2026-12-30
 - **WorkItem**（`work_items`）：`work_id` / `id`（`u3`）/ `number`（`#3`）/ `workitem`（全文，唯一的名字）/ `status` / `seq` / `assignee_bot_id` / `deliverable` / `receipt` / `priority`。**只有一级**（没有父子）；不记 plan / todos / notes。
 - **优先级（2026-12-30 Work #278）**：`work_items.priority` = `P0`（最高）/ `P1` / `P2` / `P3` / `NULL`（未设，**没有默认值**；迁移 161 加列）。
   - **Work 的优先级 = 它全部 WorkItem 的最大优先级投影**（P0 最高）—— **不落列**，实时算（同 `lastActivityAt` 是只读投影）：`works.list` 的 `priority` / `workItems.boards` 的 `priority` / `vars.works` 条目的 `priority` 同一份口径；所有 WorkItem 都未设时不出这个键。
-  - 写入：人界面 `workItems.setPriority`（`null` = 清除）；agent `workitem_upsert` 的 `priority`（只在用户明确说了优先级时写；worker 不能改）。
+  - 写入：**入库必设优先级**（2026-12-31 Work #311 用户裁）—— agent `workitem_upsert` **新建必填** `priority`（P0-P3；bot 按影响面 / 紧急度 / 阻塞关系自行判断），不能清成 `null`（被拒）；`works.create` 的每条 WorkItem 必带 `priority`；人界面 `workItems.setPriority` 可随时修改（`null` = 清除）。worker 不能改。存量未设的 open WorkItem 由 bot 逐条补（#311 u2）。
 - **批（`work_batches`）整张表已删**（迁移 `151-retire-batches`）：`title` / `workItems` 顺序 / `plan` / `todos` / `git` / `notes` / `closed_at` 全消失；人的意见走对话。
 - **`work_events`**（迁移 162，Work #281）：统一 Work 级事件（append-only）——执行者变更（**v3 只写 `executor_changed`**（data: from/to/reason）；旧 `worker_assigned`/`worker_released`/`worker_expired`/`worker_revoked` 不迁移、读侧别名兼容 `isExecutorEventKind`）、评审回执与指令（`review-request`/`blocked`/`settled`/`failed`/`stopped`/`merged`/`review-approved`/`reject`/`merge-authorized`/`reclaimed`）、工作流阶段（`flow.advance`/`flow.skip`/`flow.reject`/`flow.assess`/`flow.switch`）。旧 `work_flow_events` / `work_delegation_events` 已并进来。
 - **执行者（2026-12-30 执行者建模 v3 / Work #305）：executor = `worker_bot_id ?? owner_bot_id`**（不增列 / 不迁移，**无「未分配」态**）。不再有 worker 生命周期对外状态机（active/released/expired/revoked、心跳 / TTL / reclaim 已删）——**谁负责 = executor；在不在跑 = 该 bot 会话 activity（running/queued）；交付 = WorkItem done / review_state**。`work_works` 仍保留 `worker_bot_id` / `worker_session_id` / `fencing_token` / `review_state` / `review_request_id` / `review_revision`（老库的 `worker_status` / `worker_heartbeat_at` / `worker_expires_at` 等列不读不写）；`fencing_token` 留内部写保护（换人 +1，旧 token 的 `work_worker_write` 被拒）；**换执行者仅 owner / 人 / Work 归档可触发**（worker 只能报完成 review-request，不能换自己）。**没有 `work_worker_leases` / `work_delegations` 表，也没有「委派（delegation）」概念**。RPC：`works.spawn`（派 / 换 worker + 投首条说明）、`works.worker.{assign,list,write}`（assign 是换人底层 RPC）、`works.events`、`works.report`、`works.review{Approve,Reject,AuthorizeMerge,Reclaim,Inbox,Wait,Pending}`；agent 工具只留 `work_worker_write`（交付；heartbeat/release/revoke/assign 工具已撤）。旧 `workerLeases.*` / `delegation.*` / `worker_lease_*` 已删除（直接切，无别名）。
 
 ## 谁干什么
 
-- **建 Work 必须带 WorkItem**（2026-12-30 用户裁）：`works.create` 的 `workItems: string[]` **必填（至少 1 条）**—— 建 Work 时一起建出 open 状态的 WorkItem；空 Work 不许建（`work/workitems-required`）。理由：auto 挡下 bot 一次 `workitem_upsert` 能把条目直接建成 done → 自动挡当场验收归档，新建的 Work 人还没看到就进历史了。
+- **建 Work 必须带 WorkItem**（2026-12-30 用户裁）：`works.create` 的 `workItems` **必填（至少 1 条，每条 `{ workitem, priority }`）**—— 建 Work 时一起建出 open 状态的 WorkItem；空 Work 不许建（`work/workitems-required`）。理由：auto 挡下 bot 一次 `workitem_upsert` 能把条目直接建成 done → 自动挡当场验收归档，新建的 Work 人还没看到就进历史了。
 - **WorkItem 勾选只有 bot / AI 能做**：每做完一条立刻 `workitem_upsert` 标 `status: "done"`；**人界面没有打勾按钮**。
 - **人做两个动作（Work 级，不是 WorkItem 级）**：
   - **验收**（`works.accept`）：done WorkItem 全→`closed` + Work 归档（status=closed / closedAt / 清 pin）；前置 = 无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办执行者（**在办 = Work open 且（执行者会话 activity running/queued 或 review_state=pending）**，不能写成 worker_bot_id 非空）；归档会触发换执行者：执行者回 owner（清 worker_bot_id/session_id；fencing token +1；executor_changed reason=Work 归档）；
   - **打回**（`works.reject`，可带 reason）：done WorkItem 全退回 `open`（Work 保持 open），原因写 journal（decision）。
 - **自动挡不再「WorkItem 全 done 就自动关 Work」**（2026-12-30 用户裁）：关 Work 必须**单独调 work 级接口** `works.accept({ id, actor, note })` —— `note` 是一段**结案描述**，落 `work_events`（kind=`settled`，data.note）+ journal。auto 挡下 bot 可调（`actor: { kind: 'bot' }`，不用等人）；human 挡只收 human。原 autoAccept 调度器已删（不自动收 done 条目）。
 - **新建 WorkItem 不能直接建成 done**（`workitem_upsert` 新建时必须 open，`workitem/new-must-be-open`）—— 先建 open，做完再标 done。
-- `workitem_upsert` / `workitem_get` / `workitem_list` / `workitem_drop`：**没有 `batch` 参数**；新建直接挂 Work。
+- `workitem_upsert` / `workitem_get` / `workitem_list` / `workitem_drop` / `workitem_move`：**没有 `batch` 参数**；新建直接挂 Work；**新建必带 `priority`（P0-P3）**；`workitem_move` 跨 Work 归并（worker 不能移动）。
 - **done 的判据（2026-12-23 用户裁）**：开发活动完成（worktree 里功能做完、测试过、开 PR 交 review）就算 done；review / 合入 / 上线是流程层（flow），不改 WorkItem 状态。
 - **调查不是目的**：「调查 X 能不能优化」问题没解决（没落地 / 没有可验证依据证明无解）不标 `done`。
 
@@ -58,7 +66,7 @@ updated: 2026-12-30
 ## RPC
 
 - `works.accept / reject`（Work 级，actor 必填；human 挡只收 human）
-- `workItems.list / get / text / storage / setWorkItem / setPriority / close / remove / artifacts`
+- `workItems.list / get / text / storage / setWorkItem / setPriority / move / close / remove / artifacts`
 - `flows.list / saveSpec / removeSpec / resetSpec / saveFlow / archiveFlow / unarchiveFlow / resetFlow / source / settings / saveSettings / advance / skip / assess / reject / events`
 - `works.update flowId / approvalMode`；`projects.create/update workSpecId`
 - **删掉**：`batches.*` 全域、`workItems.acceptBatch`。
@@ -74,6 +82,7 @@ updated: 2026-12-30
 
 ## 历史
 
+- 2026-12-31（Work #311）：**入库需求必设优先级**（`workitem_upsert` 新建必填 / `works.create` 每条 WorkItem 必带 / 对话框行首 `P0-P3`）+ **Work 使用方式与工作项重组**（一个 Work = 一个完整需求单元；零碎需求归并到合适 Work；新增 `workitem_move` 工具 / `workItems.move` RPC：目标 Work 重新分配 id/号/seq，两边记 journal）+ 导航栏点 bot / subbot 打开工作视图并滚动聚焦对应卡片。
 - 2026-12-30（#305 执行者建模 v3）：**executor = worker_bot_id ?? owner_bot_id**（无未分配态）；删 worker 生命周期状态机/心跳/TTL/reclaim，状态改派生（executor / 会话 activity / review_state）；事件只写 `executor_changed`（旧 kind 读侧别名兼容）；在办判据 = Work open 且（会话 running/queued 或 review_state=pending）；换人仅 owner/人/Work 归档触发（归档回 owner），fencing token 留内部写保护；工具收敛只留 `work_worker_write`，RPC 只留 `works.worker.{assign,list,write}`；flow-loop/UI 同步改派生读模型。
 - 2026-12-30（#278）：**优先级**—— `work_items.priority`（P0 最高…P3；NULL 未设，迁移 161）；**Work 优先级 = WorkItems 最大优先级投影**（不落列；`works.list` / `workItems.boards` / `vars.works` 带出）；RPC `workItems.setPriority`；`workitem_upsert` 可带 `priority`（worker 不能改）；左栏 / 目标页 / 详情对话框显示并可设，左栏按优先级排序。
 - 2026-12-30（#281 Work 模型收敛）：**Work ↔ 执行者 1:1，取消 delegation 概念，统一 work_events**（迁移 162 `work-model-collapse`）—— 删 `work_worker_leases` / `work_delegations` / `work_delegation_events` / `work_flow_events`；执行者/评审态并回 `work_works` 行；事件进 `work_events`；RPC 收敛到 `works.worker.*` / `works.events` / `works.report` / `works.review*`；`@diy-agent/delegation` 包删除；`lease.changed` 广播改 `worker.changed`。

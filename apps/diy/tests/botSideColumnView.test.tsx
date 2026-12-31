@@ -953,3 +953,61 @@ describe('工作视图选中态（2026-12-30：bot 卡 + work 卡 = 一个整体
         expect(worker?.className ?? '').toContain('w-full');
     });
 });
+
+describe('导航栏点 bot / subbot → 工作视图定位聚焦（2026-12-31 Work #311）', () => {
+    async function triggerFocus(target: { kind: 'project' | 'worker'; id: string }): Promise<void> {
+        const { requestBotFocus } = await import('../src/workbench/workView');
+        await act(async () => {
+            requestBotFocus(target);
+        });
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+    }
+
+    it('点 subbot（worker 会话）：滚到对应 Work 卡并聚焦 worker bot 卡，然后清掉请求', async () => {
+        mocks.selectedChat = { id: 'sess-active', type: 'worker' };
+        await renderColumn();
+        const wrap = container.querySelector<HTMLElement>('[data-work-card-wrap="w-open"]');
+        const bot = container.querySelector<HTMLElement>('[data-work-worker="w-open"]');
+        expect(wrap).not.toBeNull();
+        expect(bot).not.toBeNull();
+        const scroll = vi.fn();
+        const focus = vi.fn();
+        wrap!.scrollIntoView = scroll as unknown as HTMLElement['scrollIntoView'];
+        bot!.focus = focus as unknown as HTMLElement['focus'];
+        await triggerFocus({ kind: 'worker', id: 'sess-active' });
+        expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }));
+        expect(focus).toHaveBeenCalledWith(expect.objectContaining({ preventScroll: true }));
+        expect(wrap?.getAttribute('data-work-selected')).toBe('true');
+        const { getWorkView } = await import('../src/workbench/workView');
+        expect(getWorkView().botFocus).toBeNull();
+    });
+
+    it('点 bot（项目行）：滚到 dir bot 卡并聚焦', async () => {
+        mocks.selectedChat = { id: 'proj:1', type: 'project', title: '项目一' };
+        await renderColumn();
+        const dirCard = container.querySelector<HTMLElement>('[data-dir-bot-entry="true"]');
+        expect(dirCard).not.toBeNull();
+        const scroll = vi.fn();
+        const focus = vi.fn();
+        dirCard!.scrollIntoView = scroll as unknown as HTMLElement['scrollIntoView'];
+        dirCard!.focus = focus as unknown as HTMLElement['focus'];
+        await triggerFocus({ kind: 'project', id: 'proj:1' });
+        expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }));
+        expect(focus).toHaveBeenCalledWith(expect.objectContaining({ preventScroll: true }));
+        expect(dirCard?.className ?? '').toContain('border-sky-400');
+        const { getWorkView } = await import('../src/workbench/workView');
+        expect(getWorkView().botFocus).toBeNull();
+    });
+
+    it('别的项目的聚焦请求不影响本列', async () => {
+        mocks.selectedChat = { id: 'proj:1', type: 'project', title: '项目一' };
+        await renderColumn();
+        const dirCard = container.querySelector<HTMLElement>('[data-dir-bot-entry="true"]');
+        const scroll = vi.fn();
+        dirCard!.scrollIntoView = scroll as unknown as HTMLElement['scrollIntoView'];
+        await triggerFocus({ kind: 'project', id: 'proj:other' });
+        expect(scroll).not.toHaveBeenCalled();
+    });
+});

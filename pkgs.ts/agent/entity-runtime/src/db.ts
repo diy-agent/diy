@@ -536,6 +536,8 @@ export interface Store {
     saveWorkItem(workitem: WorkItemInput): WorkItemRecord;
     /** 删一个 workitem；返回是否真删了（幂等） */
     removeWorkItem(workId: string, workItemId: string): boolean;
+    /** 跨 Work 移动一条 workitem（目标 Work 重新分配 id / 号 / seq） */
+    moveWorkItem(fromWorkId: string, workItemId: string, toWorkId: string): WorkItemRecord;
 
     // ── 执行者（2026-12-30 执行者建模 v3 / Work #305：executor = worker_bot_id ?? owner_bot_id；
     //    生命周期状态机已删 —— 状态派生：谁负责=executor / 在不在跑=会话 activity / 交付=WorkItem+review_state）──
@@ -1232,7 +1234,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange },
     );
     const workStepsStore = createWorkStepsStore(db);
-    const { readWorkItem, writeWorkItem, dropWorkItem, acceptWorkItem, rejectWorkItem, acceptDoneWorkItems } =
+    const { readWorkItem, writeWorkItem, moveWorkItem, dropWorkItem, acceptWorkItem, rejectWorkItem, acceptDoneWorkItems } =
         workItemStore;
     /**
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
@@ -3465,6 +3467,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         removeWorkItem(workId: string, workItemId: string): boolean {
             return dropWorkItem(workId, workItemId);
+        },
+        moveWorkItem(fromWorkId: string, workItemId: string, toWorkId: string): WorkItemRecord {
+            return workItemStore.moveWorkItem(fromWorkId, workItemId, toWorkId);
         },
         executorOfWork(workId: string): ExecutorRecord | undefined {
             return workerStore.executorOf(workId);

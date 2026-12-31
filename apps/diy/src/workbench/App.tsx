@@ -60,7 +60,7 @@ import { useChaosOpenSignal } from './chaosOpen';
 import { SwipeTuningPanel } from './SwipeTuningPanel';
 import { globalContributions } from './global';
 import { PageAssistant } from './PageAssistant';
-import { costPage, pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
+import { costPage, ensureWorksViewVisible, pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
 import { COST_PAGE, costAddressOf } from './cost';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE, SETTINGS_SECTIONS } from './settings';
 import { RecoveryNotice } from './RecoveryNotice';
@@ -68,7 +68,7 @@ import { SourceDialogHost } from './SourceDialog';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { useThemeBootstrap } from './ThemePicker';
-import { useGlobalOpenWorker } from './workView';
+import { useGlobalOpenWorker, useWorkView } from './workView';
 
 // ── 全局层：导航 ───────────────────────────────────────────────────────────────
 
@@ -228,6 +228,12 @@ function PageShell({
 }) {
     const api = usePageWorkbench(page, wbViews);
     const address = useAddress();
+    const { botFocus } = useWorkView();
+    // 导航栏点了 bot / subbot：先确保左栏停在「工作」视图且展开（卡片定位/聚焦由 BotSideColumn 做）
+    useEffect(() => {
+        if (botFocus === null || page.type !== 'project') return;
+        ensureWorksViewVisible(api);
+    }, [botFocus, page.type, api]);
     const chaosView = chaosViewOf(page.type, address.id, api.activeOf('conversation'));
     const chaosOpenSignal = useChaosOpenSignal();
     // 正文里的 `#41` / `##23` 走 workbench 的定位能力（2026-12-12：替代 window 事件约定）

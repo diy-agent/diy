@@ -406,16 +406,27 @@ describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
 
         const opened: Array<unknown> = [];
         const onOpen = (event: Event): void => opened.push((event as CustomEvent).detail);
+        // 点 subbot 格子同时发“聚焦工作视图里的那张 bot 卡”请求（2026-12-31 Work #311）
+        const focused: Array<unknown> = [];
+        const onFocus = (event: Event): void => focused.push((event as CustomEvent).detail);
         window.addEventListener('diy:open-worker', onOpen);
+        window.addEventListener('diy:focus-bot', onFocus);
         try {
             cells[2]!.click(); // unstarted：没有 worker 会话，不可点
             expect(opened).toHaveLength(0);
+            expect(focused).toHaveLength(0);
             cells[1]!.click(); // paused：有 worker 会话，点开
             expect(opened).toEqual([LEASE_RELEASED]);
+            expect(focused).toEqual([{ kind: 'worker', id: 'sess-paused' }]);
             cells[0]!.click(); // running：点开 worker 会话
             expect(opened).toEqual([LEASE_RELEASED, LEASE_ACTIVE]);
+            expect(focused).toEqual([
+                { kind: 'worker', id: 'sess-paused' },
+                { kind: 'worker', id: 'sess-run' },
+            ]);
         } finally {
             window.removeEventListener('diy:open-worker', onOpen);
+            window.removeEventListener('diy:focus-bot', onFocus);
         }
     });
 

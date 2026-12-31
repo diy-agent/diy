@@ -63,6 +63,8 @@ export interface WorkItemPortStore {
     listWorkItems(workId: string): MaybePromise<WorkItemRecord[]>;
     saveWorkItem(workitem: WorkItemInput): MaybePromise<WorkItemRecord>;
     removeWorkItem(workId: string, workItemId: string): MaybePromise<boolean>;
+    /** 跨 Work 移动一条 WorkItem（目标 Work 重新分配 id / 号 / seq） */
+    moveWorkItem(fromWorkId: string, workItemId: string, toWorkId: string): MaybePromise<WorkItemRecord>;
     appendJournal(
         chatId: string,
         input: { kind: JournalKind; text: string; at?: number; workitemId?: string },

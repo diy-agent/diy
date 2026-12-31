@@ -82,7 +82,10 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
                     return toolCall('c0', 'batch', { action: 'create', title: '投递' });
                 }
                 if (call === 1) {
-                    return toolCall('c1', 'workitem_upsert', { workId: 'chat:1', items: [{ workitem: '把投递关掉' }] });
+                    return toolCall('c1', 'workitem_upsert', {
+                        workId: 'chat:1',
+                        items: [{ workitem: '把投递关掉', priority: 'P2' }],
+                    });
                 }
                 if (call === 2) {
                     return toolCall('c2', 'journal', { workId: 'chat:1', kind: 'decision', text: '定了：账本不再投递' });

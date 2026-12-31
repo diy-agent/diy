@@ -91,6 +91,8 @@ export interface ChatRowProps {
     tag?: string;
     /** 批 15：行尾附带的一段内容（蜂窝：单行密度时挤在行里） */
     trailing?: React.ReactNode;
+    /** 点行打开之前（导航栏点 bot / subbot 时拿来发“聚焦卡片”请求，2026-12-31 Work #311） */
+    onOpen?: (chat: Chat) => void;
 }
 
 /**
@@ -101,7 +103,8 @@ export interface ChatRowProps {
  * 那一半，而真正要证的恰恰是「这一行自己该不该进 render」。
  */
 /** 点一行去哪 */
-function openChat(chat: Chat): void {
+function openChat(chat: Chat, onOpen?: (chat: Chat) => void): void {
+    onOpen?.(chat);
     actions.select(chat.id);
 }
 
@@ -115,6 +118,7 @@ export function ChatRowView({
     onRequestDelete,
     tag,
     trailing,
+    onOpen,
 }: ChatRowProps) {
     // 细粒度订阅：这一行只关心「是不是当前那一行」「自己的草稿 / 待答提问 / 最后活动」。
     // 用 `useStore()` 拿整份快照的话，别的房间来了消息、一条错误冒出来，整张侧栏都重渲。
@@ -191,7 +195,7 @@ export function ChatRowView({
                 onClick={(event) => {
                     if (!isPlainLeftClick(event)) return;
                     event.preventDefault();
-                    openChat(chat);
+                    openChat(chat, onOpen);
                 }}
                 title={`${chat.type}：${chatTitle(chat)}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
                 className={`relative flex w-full items-center justify-center rounded-lg py-2 ${
@@ -317,7 +321,7 @@ export function ChatRowView({
                 editing={renaming}
                 onEditingChange={setRenaming}
                 draftOwner={renaming ? chat.id : undefined}
-                onClick={() => openChat(chat)}
+                onClick={() => openChat(chat, onOpen)}
                 href={href}
                 onCommit={(next) => void actions.renameChat(chat.id, next)}
             />
