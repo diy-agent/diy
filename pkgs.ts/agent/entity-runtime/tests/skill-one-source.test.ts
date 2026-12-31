@@ -2,10 +2,11 @@
 //
 // 之前的问题：`skill` 工具硬编码 `~/.agents`，而 context 的 skills 节读
 // `opts.skillsRoot` —— 房间配了自定义根时，列表里有、工具说没有。
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { bundledSkillsDir } from '@diy-agent/skills';
 
 import { createChatContext, skillCatalogOf } from '../src/system-context';
 import { skillLookupOf } from '../src/skill-lookup';
@@ -35,9 +36,12 @@ describe('技能清单一份真源（#25）', () => {
         expect(listed).toEqual(['alpha', 'beta']);
 
         // 工具侧读同一个 skillsRoot（缺省是 ~/.agents —— 正是之前分叉的地方）
-        // 另带随包发布的 diy-agent-a2ui（bundled 层，rank 400）
+        // 另带随包发布的 bundled 技能（bundled 层，rank 400；名单随包变，动态取）
+        const bundled = readdirSync(bundledSkillsDir())
+            .filter((n) => existsSync(join(bundledSkillsDir(), n, 'SKILL.md')))
+            .sort();
         const lookup = skillLookupOf(skillCatalogOf(cwd, skillsRoot));
-        expect(lookup.names()).toEqual(['alpha', 'beta', 'diy-agent-a2ui']);
+        expect(lookup.names()).toEqual(['alpha', 'beta', ...bundled]);
         expect(lookup.find('alpha')?.location).toBe(join(skillsRoot, 'skills', 'alpha', 'SKILL.md'));
     });
 

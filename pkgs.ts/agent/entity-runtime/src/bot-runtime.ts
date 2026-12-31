@@ -64,6 +64,7 @@ import {
 } from '@diy-agent/protocol';
 import type { ProgressFact } from '@diy-agent/agent';
 import { createBlobStore, DEFAULT_HASH_LIMIT, DEFAULT_MAX_BYTES } from '@diy-agent/attachment';
+import { TOOL_OUTPUT_MAX_BYTES, TOOL_OUTPUT_MAX_LINES } from '@diy-agent/tools';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ModelPricing } from '@diy-agent/llm-provider/cost';
 import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
@@ -398,13 +399,10 @@ export interface BotRuntimeDeps {
  * **测试**列进了该 job 的例子，于是 check / test / tsc 全被后台化 —— job runs 从每日 26
  * 涨到 138（2026-11-26 查）。**例子会过时，判据不会**：先给判据，例子只当注脚。
  */
-export const JOB_HINT_BODY =
-    '**要不要 background（进 job 账本）看一条：本轮下一步要不要用它的输出？** ' +
-    '要 → **前台同步等**（`./sha.sh check` / `test` / `tsc` / `build` / `npm ci` / `git push` / `gh pr …` ' +
-    '都是**轮次内的工具步骤**，不是后台任务：后台化只会让 job 结束通知刷屏、状态分散到 job status，' +
-    '而你反正要等它的结果才能继续）；' +
-    '不要、且它会一直活着 → 才 `background: true`（起服务给人开窗口看的 `lab` / `staging` / `dev`、' +
-    '用户会离开的超长跑、跨轮次才收口的活）。';
+/**
+ * 后台作业取舍判据的**极短引用**（全文搬到内置技能 `diy-agent-jobs/SKILL.md`，Work #325 u1）。
+ */
+export const JOB_HINT_BODY = '后台作业取舍见内置技能 diy-agent-jobs（skill 工具按名读全文）。';
 // 「起完别轮询 / 查状态 / 取输出 / 停用 job」不再重复：bash / job 的工具描述里已经有。
 
 /**
@@ -414,37 +412,12 @@ export const JOB_HINT_BODY =
  * Markdown 查注册表交给 @diy-agent/a2ui 渲染（不加工具、不改协议）。这里只列口径与速查入口，
  * 组件字段以知识库 chat/a2ui.md 为准。
  */
+/**
+ * A2UI 输出说明的**极短引用**（全文并入内置技能 `diy-agent-a2ui/SKILL.md`，Work #325 u1）。
+ */
 export const A2UI_HINT_BODY =
-    '\n**拿结果说话时优先用 UI**：结构化/可交互的东西（行情卡、对比、表单、按钮）优先用围栏呈现（`a2ui` / `a2ui-express` / `mermaid`），' +
-    '**别只写文字列表或甩外部 HTML 链接**；流程图/结构图/时序图/脑图用 `mermaid` 围栏（普通 Markdown，自动渲染 SVG）。' +
-    '组件用法技能：`diy-agent-a2ui`（需要时可用 skill 工具读全文）。' +
-    '\n要直接给用户看界面（而不只是文字）时，在回复正文里写一个 `a2ui` 围栏代码块：' +
-    '内容是 **A2UI 1.0** 消息数组（JSON：`createSurface` → `updateComponents` → `updateDataModel`），' +
-    '前端会把它画成真组件（不写 HTML/CSS/JS，只发组件名+属性+`{"@path":"/x"}` 数据绑定）。' +
-    'Basic Catalog 可用组件：Text / Image / Icon / Row / Column / List / Card / Tabs / Modal / Divider / ' +
-    'Button / TextField / CheckBox / ChoicePicker / Slider / DateTimeInput / Video / AudioPlayer。' +
-    '**图表**（常见图走富组件）：在 `a2ui` JSON 围栏里写 `Chart`（`chartType`: bar|line|area|scatter|pie|donut；' +
-    '`data` 长表 + `xKey` + 可选 `series`/`stacked`/`height`/`title`）或 `Sparkline`（`values`）/ `Heatmap`（`data:[{x,y,value}]`）；' +
-    '`a2ui-express` 只认 Basic 18 组件，别写图表。' +
-    '**形状是 v1.0**：`version` 必须是 `"1.0"`；Text 的 `variant` 只有 `caption` / `body`，**没有加粗/字重字段**' +
-    '（`weight` 是 Row/Column 里的弹性权重，不是 font-weight）；按钮 action 必须写 ' +
-    '`"action":{"event":{"name":"…","context":{…}}}`；Button 用 `child` 指向一个 Text 组件。' +
-    '**JSON 字符串里不能直接断行**：`text` 要换行写 `\\n`（裸换行是非法 JSON，围栏不渲染）。' +
-    '更省的写法：围栏语言写 **`a2ui-express`**，用官方 Express DSL（一行一个组件，token 约省一半）：' +
-    '`root = Column([t1])` / `t1 = Text("你好", "body")` / `b1 = Button(b1t, "primary", Event("ping"))`；' +
-    '**`root` 必须直接写成组件**（`root = Column([...])`），别写别名 `root = col`；组件变量名随意（前端会把组件 id 统一规范化成 `root` + `c1`、`c2`…）；' +
-    '**`Card` 只吃单个 `child`**（`Card(inner)`）：多个块写成 `inner = Column([t1, t2])` 再 `Card(inner)`，别写 `Card([t1, t2])`；' +
-    '数据绑定写 `$/path`（如 `Text($/title)`），初始化写 `$/title = "你好"`；动态列表用 `_template($/items, item)`。' +
-    '两种围栏（`a2ui` = JSON、`a2ui-express` = Express）任选一种，效果一样。' +
-    '**完整组件字段速查 / 避坑 / 校验方法见知识库 `chat/a2ui.md`**（`read .diy/knowledge/chat/a2ui.md`）。' +
-    '最小例子：\n```a2ui\n' +
-    '[{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},' +
-    '{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[' +
-    '{"id":"root","component":"Column","children":["t1","b1"]},' +
-    '{"id":"t1","component":"Text","text":"你好"},' +
-    '{"id":"b1","component":"Button","variant":"primary","child":"b1t",' +
-    '"action":{"event":{"name":"ping","context":{}}}},' +
-    '{"id":"b1t","component":"Text","text":"点我"}]}}]\n```';
+    '结构化 / 可交互的东西优先用 A2UI 围栏（`a2ui` / `a2ui-express`）呈现，流程图/结构图用 `mermaid` 围栏；' +
+    '别再只写文字列表或甩外部链接。组件字段、A2UI 1.0 形状与避坑见内置技能 diy-agent-a2ui（skill 工具按名读全文）。';
 
 /**
  * system `tools:` 段的内容（**只放工具描述里没有的东西**）。
@@ -656,6 +629,8 @@ export class BotRuntime {
         // 可挂载上下文资源（u15）：挂载集从磁盘恢复；变化时写回（home 不传 = 只活内存）
         this.mounts = createMountLayer({
             initial: loadMountedIds(deps.home, this.id),
+            // 单条挂载值上限与 read 工具同一份预算（64KB / 2000 行，Work #325 u6）
+            limits: { maxBytes: TOOL_OUTPUT_MAX_BYTES, maxLines: TOOL_OUTPUT_MAX_LINES },
             ...(deps.home === undefined ? {} : { onChange: (ids) => saveMountedIds(deps.home, this.id, ids) }),
         });
         // 技能命名空间（u16）：`/skill:<名>` 与 bot 工具挂的就是这里的 `skill:<名>` 条目
@@ -665,6 +640,8 @@ export class BotRuntime {
                 skillsRoot: deps.skillsRoot ?? join(homedir(), '.agents'),
                 ...(deps.customDirs === undefined ? {} : { customDirs: deps.customDirs }),
             });
+            // frontmatter `auto-mount: true` 的技能默认自动挂上（Work #325 u2/u3）
+            this.mounts.autoMount();
         }
         this.human = deps.human ?? { id: 'human:我', name: '我', color: '#9ca3af', role: 'human' };
     }
@@ -2559,8 +2536,8 @@ export class BotRuntime {
         // （子默认无批无流；子要自己建账本由它决定，不主动推）。
         if (this.isWorkerSession()) delete out['workItems'];
         out['mounts'] =
-            '可挂载上下文资源：要把现成的资源（如 `skill:<名>`）挂进上下文时，先 `mount_list` 看可挂什么（**别猜 id**），' +
-            '再用 `mount` / `unmount`；挂上的项进 `vars.mounts` 随下一步增量投递，不要自己拼路径读文件。';
+            '可挂载上下文资源：要挂 skill:<名> 等资源时先 mount_list 看可挂什么，再 mount / unmount；' +
+            '挂上的项进 vars.mounts 随增量投递（单条超 64KB / 2000 行会截断）。细则见内置技能 diy-agent-mounts。';
         return out;
     }
 

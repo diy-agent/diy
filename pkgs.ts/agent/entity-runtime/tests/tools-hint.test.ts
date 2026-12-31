@@ -4,10 +4,16 @@
 // files / journal / ask / run_code / vision（有视觉模型时）就是第二层同义描述。
 // 这里钉住：该去的一直不在，该留的（workItems 提醒 / a2ui 协议 / jobs 判据 / 无视觉模型告知）仍在。
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { bundledSkillsDir } from '@diy-agent/skills';
 import { chatToolsHint } from '../src/bot-runtime';
 import { LEDGER_SHAPE } from '../src/workItems-remind';
+
+// Work #325 u1：规则全文搬到内置技能（system 只剩极短引用）
+const WORKITEMS_SKILL = readFileSync(join(bundledSkillsDir(), 'diy-agent-workitems', 'SKILL.md'), 'utf-8');
 
 const base = {
     chatType: 'task',
@@ -26,12 +32,14 @@ describe('chatToolsHint（system.tools 去重）', () => {
         expect(Object.keys(hint)).not.toContain('vision');
     });
 
-    it('任务房间的 workItems 提醒仍在，但 C 档开着时不重复 LEDGER_SHAPE（只留系统侧独有的部分）', async () => {
+    it('任务房间的 workItems 提醒只剩极短引用；全文在内置技能 diy-agent-workitems', async () => {
         const hint = chatToolsHint(base);
-        expect(hint['workItems']).toContain('先看账本再回答');
+        expect(hint['workItems']).toContain('diy-agent-workitems');
         expect(hint['workItems']).not.toContain(LEDGER_SHAPE);
-        expect(hint['workItems']).toContain('地址');
-        expect(hint['workItems']).toContain('寿命');
+        expect(hint['workItems']).not.toContain('地址');
+        expect(WORKITEMS_SKILL).toContain('先看账本再回答');
+        expect(WORKITEMS_SKILL).toContain('地址');
+        expect(WORKITEMS_SKILL).toContain('寿命');
     });
 
     it('没有视觉模型时仍然明说（动态事实，工具描述里写不出）', async () => {

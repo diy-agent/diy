@@ -17,6 +17,7 @@ import {
     MOUNTS_KEY,
     mountIdOf,
     parseMountId,
+    truncateMountText,
 } from '../src/index.js';
 
 describe('M1 挂载层：注册 / 清单 / mount / unmount / onChange', () => {
@@ -167,5 +168,77 @@ describe('M5 动态单元进 vars：挂载 / 改值 / 卸载落 null', () => {
             units,
         });
         expect(session.open().system).toContain('预挂正文');
+    });
+});
+
+describe('M6 挂载上限与超限截断（Work #325 u6）', () => {
+    it('小内容原样不截断；超 64KB 或 2000 行 → 截断并带说明', () => {
+        const layer = createMountLayer();
+        layer.register('skill', {
+            entries: () => [
+                { key: 'small', read: () => '短文本' },
+                { key: 'manylines', read: () => Array.from({ length: 2005 }, (_, i) => `L${String(i)}`).join('\n') },
+                { key: 'bigbytes', read: () => '汉'.repeat(30_000) },
+            ],
+        });
+        layer.mount('skill:small');
+        layer.mount('skill:manylines');
+        layer.mount('skill:bigbytes');
+        const values = layer.values() as Record<string, string>;
+        expect(values['skill:small']).toBe('短文本');
+        expect(values['skill:manylines']).toContain('挂载内容已截断');
+        expect(values['skill:manylines']).toContain('64KB / 2000 行');
+        expect(values['skill:bigbytes']).toContain('挂载内容已截断');
+        // 截断后正文不超过上限（marker 之外）
+        const markerAt = values['skill:bigbytes']!.indexOf('\n…[挂载内容已截断');
+        expect(new TextEncoder().encode(values['skill:bigbytes']!.slice(0, markerAt)).length).toBeLessThanOrEqual(
+            64 * 1024,
+        );
+    });
+
+    it('对象型挂载（如 skill 的 {path,dir,content}）只截断超限的字符串字段并标 truncated', () => {
+        const layer = createMountLayer({ limits: { maxBytes: 100, maxLines: 10 } });
+        layer.register('skill', {
+            entries: () => [
+                { key: 'a', read: () => ({ path: '/x/SKILL.md', dir: '/x', content: 'x'.repeat(500) }) },
+                { key: 'b', read: () => ({ path: '/y/SKILL.md', dir: '/y', content: '短' }) },
+            ],
+        });
+        layer.mount('skill:a');
+        layer.mount('skill:b');
+        const values = layer.values() as Record<string, { path: string; content: string; truncated?: boolean }>;
+        expect(values['skill:a']!.truncated).toBe(true);
+        expect(values['skill:a']!.path).toBe('/x/SKILL.md');
+        expect(values['skill:a']!.content).toContain('挂载内容已截断');
+        expect(values['skill:b']!.truncated).toBeUndefined();
+        expect(values['skill:b']!.content).toBe('短');
+    });
+
+    it('truncateMountText：多字节字符不被切坏（UTF-8 字节上限）', () => {
+        const cut = truncateMountText('汉'.repeat(100), { maxBytes: 10, maxLines: 100 });
+        expect(cut.truncated).toBe(true);
+        expect(cut.text).not.toContain('\ufffd');
+        expect(cut.text.startsWith('汉'.repeat(3))).toBe(true);
+    });
+});
+
+describe('M7 autoMount：frontmatter auto-mount 的默认挂载', () => {
+    it('只挂 autoMount=true 的项；已挂不重复、回调只通知一次', () => {
+        const changes: string[][] = [];
+        const layer = createMountLayer({ onChange: (ids) => changes.push([...ids]) });
+        layer.register('skill', {
+            entries: () => [
+                { key: 'auto', read: () => 'A', autoMount: true },
+                { key: 'manual', read: () => 'M' },
+            ],
+        });
+        expect(layer.autoMount()).toEqual(['skill:auto']);
+        expect(layer.list().find((item) => item.id === 'skill:auto')!.mounted).toBe(true);
+        expect(layer.list().find((item) => item.id === 'skill:manual')!.mounted).toBe(false);
+        expect(changes).toEqual([['skill:auto']]);
+        // 已经挂上 ⇒ 再调一次不重复、不再回调
+        expect(layer.autoMount()).toEqual([]);
+        expect(changes).toHaveLength(1);
+        expect(layer.values()).toEqual({ 'skill:auto': 'A' });
     });
 });

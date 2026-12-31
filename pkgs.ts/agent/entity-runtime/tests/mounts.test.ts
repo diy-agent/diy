@@ -125,3 +125,47 @@ describe('R3 skill 命名空间（u16）', () => {
         expect(layer.values()).toBeUndefined();
     });
 });
+
+describe('R4 skill 扩展字段 auto-mount + 挂载上限（Work #325 u2/u6）', () => {
+    it('frontmatter 写 auto-mount: true 的技能 → autoMount() 自动挂上；没写的不会自动挂', async () => {
+        const root = tmp();
+        const skillsRoot = join(root, 'agents');
+        const writeSkill = (name: string, extra: string): void => {
+            const dir = join(skillsRoot, 'skills', name);
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(
+                join(dir, 'SKILL.md'),
+                `---\nname: ${name}\ndescription: ${name} 的说明\n${extra}---\n\n# ${name}\n正文\n`,
+                'utf-8',
+            );
+        };
+        writeSkill('auto-skill', 'auto-mount: true\n');
+        writeSkill('manual-skill', '');
+        const layer = createMountLayer();
+        registerSkillNamespace(layer, { cwd: root, skillsRoot });
+        expect(layer.mounted()).toEqual([]);
+        expect(layer.autoMount()).toEqual(['skill:auto-skill']);
+        expect(layer.mounted()).toEqual(['skill:auto-skill']);
+        const value = layer.values()?.['skill:auto-skill'] as { content?: string } | undefined;
+        expect(value?.content).toContain('正文');
+        expect(layer.values()?.['skill:manual-skill']).toBeUndefined();
+    });
+
+    it('大技能挂载超限时截断（按宿主传的 limits；同 read 工具 64KB / 2000 行规格）', async () => {
+        const root = tmp();
+        const skillsRoot = join(root, 'agents');
+        const dir = join(skillsRoot, 'skills', 'huge');
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+            join(dir, 'SKILL.md'),
+            `---\nname: huge\ndescription: 大技能\n---\n\n${'x'.repeat(500)}\n`,
+            'utf-8',
+        );
+        const layer = createMountLayer({ limits: { maxBytes: 100, maxLines: 50 } });
+        registerSkillNamespace(layer, { cwd: root, skillsRoot });
+        layer.mount('skill:huge');
+        const value = layer.values()?.['skill:huge'] as { content?: string; truncated?: boolean } | undefined;
+        expect(value?.truncated).toBe(true);
+        expect(value?.content).toContain('挂载内容已截断');
+    });
+});

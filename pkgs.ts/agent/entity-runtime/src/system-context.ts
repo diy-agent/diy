@@ -397,23 +397,13 @@ function identityProvider(identity: ChatContextOptions['identity']): ContextProv
 }
 
 /**
- * 历史检索指南（RFC v2 / 批 8 §11）：固定 10 条进 vars.history（很小，防压缩后忘）。
+ * 历史检索指南的**极短引用**（全文 10 条搬到内置技能 `diy-agent-history/SKILL.md`，Work #325 u1）。
  *
  * 字面量恒定（不进时间戳 / 不随状态变）—— 保证 system 段首逐字稳定、不破前缀缓存。
- * 三处注入之一：① 这里；② `apiHelp('history')`（api.ts 域/方法说明）；③ 压缩自查 / 折叠 note 一句。
+ * 另两处入口：`apiHelp('history')`（api.ts 域/方法说明）与压缩自查 / 折叠 note 一句。
  */
-const HISTORY_GUIDE = [
-    '① 当前WorkItem / 已确认决策 / 账本 / 产物索引优先于翻旧聊天；',
-    '② 先判问题类型选数据域，不机械走层级；',
-    '③ 不要一次性拉全部历史；',
-    "④ 找回老历史先 api.history.timeline({ id: '<房间 id>' })（tier1 主时间线 + tier2 更早的 user 发言，带预算；工具/思考折成 steps-index）；要发给模型的原文用 api.history.messages({ id, turns })；更早的：overview 看目录 → search 定位（拿 ref）→ get 原文 → related 追关联；跨全库 search 必须显式 scope（能限定房间就给 filters.chatId）；",
-    '⑤ snippet 只是定位，不是证据；',
-    '⑥ 无结果先看 coverage / hasMore，不要认定不存在；',
-    '⑦ 截断用 nextOffset 续读，不重搜；',
-    '⑧ 摘要 / memory 不能冒充原始记录；',
-    '⑨ 决策原因 / 用户原话 / 执行结果尽量读原始证据（get）；',
-    '⑩ 别为查历史先做全量 SQL 或完整 Timeline（db.query 只是 P4 兜底）。',
-].join('\n');
+const HISTORY_GUIDE =
+    '历史检索规则（先 overview → search → get → related；无结果看 coverage）见内置技能 diy-agent-history（skill 工具按名读全文）。';
 
 function historyProvider(): ContextProvider {
     return { key: 'history', provide: () => HISTORY_GUIDE };
@@ -473,18 +463,21 @@ function isDirPath(path: string): boolean {
     }
 }
 function chatProviders(opts: ChatContextOptions): ContextProvider[] {
-    const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
     const customDirs = (opts.customDirs ?? []).map((dir) => resolve(dir));
+    // Work #325 u4（规则分层）：**用户规则链**只从 cwd 爬到 $HOME（`~/AGENTS.md`、`~/git/AGENTS.md`、项目 AGENTS.md …，
+    // 都是用户空间）；**diy app 自己的规则**在内置层（随包 `diy-agent-*` skill，启动时装到
+    // `<diyhome>/.agents/skills/`），不再把 `<diyhome>/AGENTS.md` 掺进用户链（两个层不要混）。
+    // 无应用级概念 = 传一个不存在的 appHome（agents-chain 自己约定的关法）。
+    const chainAppHome = join(opts.cwd, '__no_app__');
     const chainDirs = ancestorDirs(opts.cwd);
-    if (!chainDirs.includes(resolve(appHome))) chainDirs.push(resolve(appHome));
     const chainValue = watchedValue(
-        `chain:${opts.cwd}:${appHome}`,
+        `chain:${opts.cwd}`,
         chainDirs,
         // agent_md_chain：map（键 = 文件路径）——一个文件一个单元，改一个只发那一条增量（`#18`）
         () =>
             Object.fromEntries(
-                agentsChain({ appHome, cwd: opts.cwd }).map((item) => [
+                agentsChain({ appHome: chainAppHome, cwd: opts.cwd }).map((item) => [
                     item.path,
                     { scope: item.scope, content: item.content },
                 ]),

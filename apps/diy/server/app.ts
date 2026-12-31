@@ -24,7 +24,7 @@ import type { Duplex } from 'node:stream';
 import { cwdInfoOfChat, latestWorktreeOf, type CwdInfo } from '@diy-agent/diy-runtime';
 import type { DiyAppInfo } from '@diy-agent/diy-runtime';
 import { customSkillDirsOf, expandHome, guardLocalRequest, isPathWithinRoots } from '@diy-agent/diy-runtime';
-import { readBody, bundledSkillsDir, skillRoots } from '@diy-agent/skills';
+import { readBody, bundledSkillsDir, diyInstalledSkillsDir, installBundledSkills, skillRoots } from '@diy-agent/skills';
 import { createRepoFileHandler, type RepoFileHandler } from '@diy-agent/diy-runtime';
 import { githubRepoOf } from '@diy-agent/diy-runtime';
 import { createStaticHandler, type StaticHandler } from '@diy-agent/diy-runtime';
@@ -1311,7 +1311,14 @@ const SKILLS_ROOT = join(homedir(), '.agents');
 function customSkillDirsForCwd(cwd: string): string[] {
     // 单测直接调 parseSkillCommand 等纯函数时 app 还没创建（config 为 undefined）：只用 diy.yaml 配置
     const appSkillsDir = config === undefined ? undefined : join(config.appRoot, 'skills');
-    return customSkillDirsOf(cwd, appSkillsDir);
+    const dirs = customSkillDirsOf(cwd, appSkillsDir);
+    // Work #325 u2：内置 skill 自动安装到 `<diyhome>/.agents/skills/`，它自动作为 custom 技能目录被扫到
+    // （排最后：diy.yaml 里用户自己配的 customDirs 先胜；同目录已存在时 catalog 会去重）
+    if (config !== undefined) {
+        const installed = diyInstalledSkillsDir(config.home);
+        if (!dirs.includes(installed)) dirs.push(installed);
+    }
+    return dirs;
 }
 
 /**
@@ -4355,6 +4362,15 @@ export async function createDiyApp(opts: {
 
     // flow-loop（上层监督 / 恢复，批 25 / P0-3）装配：默认自动挡开启，见 mountFlowLoopSupervisor 头注
     mountFlowLoopSupervisor(turnOf);
+    // Work #325 u2：每次启动把最新内置 skill 同步到 `<diyhome>/.agents/skills/`（内容相同不重写；
+    // 用户改过的内置 skill 会被覆盖回包内版本；Windows 上带重试的原子覆盖写）。
+    await bootStageAsync('installSkills', () =>
+        installBundledSkills({
+            home: config.home,
+            roots: [join(config.appRoot, 'skills'), bundledSkillsDir()],
+            version: currentAppVersion,
+        }),
+    );
     await bootStageAsync('bootstrap', bootstrapBots);
 
     // work_steps 扫描器（Work #283 试验；独立于 flow-loop）：放 bootstrap 后，等房间 / chatOf 就绪再首扫

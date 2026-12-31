@@ -63,6 +63,11 @@ export interface SkillItem {
     /** 优先级（小者胜；同名时只有赢家出现） */
     readonly rank: number;
     readonly invocation: SkillInvocation;
+    /**
+     * frontmatter 的扩展字段 `auto-mount: true`：这条技能注册进挂载层后**默认自动挂上**
+     * （把技能全文投进上下文的 `vars.mounts`，模型不必先调 skill 工具）。缺省 false。
+     */
+    readonly autoMount: boolean;
 }
 
 /** 扫描过程中发现的问题（不静默：pi / dsh 都是出 diagnostics 而不是悄悄跳过） */
@@ -292,6 +297,7 @@ function scanRoot(root: SkillRoot, diagnostics: SkillDiagnostic[]): SkillItem[] 
             source: root.source,
             rank: root.rank,
             invocation: invocationOf(meta),
+            autoMount: meta['auto-mount'] !== undefined && truthy(meta['auto-mount']),
         });
     };
 
