@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import type { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 
-import { BOT_A, HUMAN, makeChat, waitFor } from './support/harness';
+import { BOT_A, buildHarnessTools, HUMAN, makeChat, waitFor } from './support/harness';
 
 function promptMessages(call: MockLanguageModelV3): Array<{ role: string; content: unknown }> {
     return call.doStreamCalls[0]!.prompt as Array<{ role: string; content: unknown }>;
@@ -182,5 +182,52 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         const last = restarted.chat.sessionInfo()?.compactions.at(-1);
         expect(last?.budget.keepTurns).toBe(0);
         expect(last?.summarized).toBe(false);
+    });
+
+    it('外部工具（如 MCP）晚就绪：等它就绪后才定工具快照，之后不误报 tools-changed', async () => {
+        const cwd = mkdtempSync(join(tmpdir(), 'ctx-snapshot-tools-ready-'));
+        writeFileSync(join(cwd, 'AGENTS.md'), '规则：改代码先开 worktree。\n');
+        let lateReady = false;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const lateTool = { description: 'late mcp tool', execute: async () => 'ok' } as ToolSet[string];
+        let made = false;
+        const pending = makeChat({
+            realAgent: true,
+            cwd,
+            mockReply: '好',
+            waitForToolsReady: () => gate,
+            buildTools: (opts) => ({
+                ...buildHarnessTools(opts),
+                ...(lateReady ? { mcp__late__echo: lateTool } : {}),
+            }),
+        }).then((h) => {
+            made = true;
+            return h;
+        });
+
+        // 工具还没就绪 → 房间装配不该先拿「缺 MCP」的工具集定指纹
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(made).toBe(false);
+        lateReady = true;
+        release();
+        const h = await pending;
+        expect(made).toBe(true);
+
+        await h.chat.say({ text: '@diy 第一句', author: HUMAN });
+        await waitFor(async () => h.modelCalls.length >= 1, 5000);
+        await waitFor(async () => !h.chat.busy(), 5000);
+        const persisted = h.store.sessionJournal(BOT_A.id).loadContextState?.();
+        expect(Object.keys(persisted?.toolsDigest ?? {})).toContain('mcp__late__echo');
+        const firstSystem = sysOf(promptMessages(h.modelCalls[0]!));
+
+        await h.chat.say({ text: '@diy 第二句', author: HUMAN });
+        await waitFor(async () => h.modelCalls.length >= 2, 5000);
+        await waitFor(async () => !h.chat.busy(), 5000);
+        expect(sysOf(promptMessages(h.modelCalls[1]!))).toBe(firstSystem);
+        const resets = h.store.sessionJournal(BOT_A.id).loadContextState?.()?.resets ?? [];
+        expect(JSON.stringify(resets)).not.toContain('tools-changed');
     });
 });

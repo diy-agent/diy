@@ -297,6 +297,37 @@ describe('MCP 工具合并与失败降级', () => {
         expect(hub.tools()).toEqual({});
     });
 
+    it('ready()：等后台连接完成才 resolve，之后 tools() 就是完整快照', async () => {
+        let releaseTools!: () => void;
+        const toolsGate = new Promise<void>((resolve) => {
+            releaseTools = resolve;
+        });
+        const hub = new McpHub({
+            servers: [{ name: 'slow', command: 'x', args: [], env: {} }],
+            createClient: async () => ({
+                tools: async () => {
+                    await toolsGate;
+                    return { echo: { description: 'echo' } };
+                },
+                close: async () => undefined,
+            }),
+        });
+
+        void hub.start();
+        let ready = false;
+        const readyPromise = hub.ready().then(() => {
+            ready = true;
+        });
+        await Promise.resolve();
+        expect(ready).toBe(false);
+        expect(hub.tools()).toEqual({});
+
+        releaseTools();
+        await readyPromise;
+        expect(ready).toBe(true);
+        expect(Object.keys(hub.tools())).toEqual(['mcp__slow__echo']);
+    });
+
     it('没有配置的 server 时不创建任何客户端', async () => {
         let called = 0;
         const hub = new McpHub({

@@ -281,6 +281,17 @@ export class McpHub {
         return this.startPromise;
     }
 
+    /**
+     * 工具快照就绪（连接完成或失败都算就绪）。
+     *
+     * 启动时连接放后台是为了不挡 boot；但会话第一次对齐工具前必须等它：
+     * 否则会先把「没有 MCP」的集合写成 toolsHash，连接完成后再变成「新增 mcp__…」——
+     * 每次重启都误报 tools-changed 并全清上下文。
+     */
+    ready(): Promise<void> {
+        return this.start();
+    }
+
     async close(): Promise<void> {
         if (this.closed) return;
         this.closed = true;

@@ -254,6 +254,14 @@ export interface BotRuntimeDeps {
      */
     buildTools?: (options: ChatToolsOptions) => ToolSet;
     /**
+     * 外部工具就绪闸（如 MCP 后台连接）：会话第一次对齐工具前先等它。
+     *
+     * 为什么不能在连接完成后才把工具加进来：tools 定义是指纹 / 前缀的一部分，
+     * 先拿「缺外部工具」的快照开跑、随后补进来 ⇒ 每次重启都误报 tools-changed 并全清上下文。
+     * 不传 = 没有外部工具（单测 / 纯对话）。
+     */
+    waitForToolsReady?: () => Promise<void>;
+    /**
      * 全量 store：**只给工具装配**（artifacts / workItems 那些工具确实要读写域表）。
      * 核心逻辑（会话 / 对话循环 / 投递）禁止用这个 —— 它存在的意义就是把这个
      * 「核心要做域的事」的事实收在一处，将来工具变插件时删的就是它。
@@ -3113,6 +3121,9 @@ export class BotRuntime {
 
     /** 取/建某个成员的 session；新建时回放公共日志（后加入的成员也能读到此前结论） */
     private async sessionOf(bot: Bot): Promise<TurnEngine> {
+        // 外部工具（MCP）后台连接完成前先别定工具集：否则重启后第一次唤醒记下「缺 MCP」的指纹，
+        // 连接完成再变「新增 mcp__…」→ 每次更新都 tools-changed + 全清上下文。
+        if (this.deps.waitForToolsReady !== undefined) await this.deps.waitForToolsReady();
         let session = this.engineOf(bot.id);
         if (session !== undefined) {
             // 工具不是「构造那一刻的事实」（`run_code` 的 client 晚于 actor 就绪）：
