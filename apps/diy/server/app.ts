@@ -7182,8 +7182,11 @@ export async function createDiyApp(opts: {
         flowLoopSupervisor = undefined;
         if (workStepsTimer !== undefined) {
             clearInterval(workStepsTimer);
-            if (cacheTtlTimer !== undefined) clearInterval(cacheTtlTimer);
             workStepsTimer = undefined;
+        }
+        if (cacheTtlTimer !== undefined) {
+            clearInterval(cacheTtlTimer);
+            cacheTtlTimer = undefined;
         }
         void mcpHub?.close();
         mcpHub = undefined;
