@@ -116,20 +116,20 @@ export function AttrPill({
 
 /** 「复制 bug 报告」的正文：开发拿去定位用的最小信息集（chatId + 请求 id / turnId + 模型 + 时间） */
 export function bugReportText(
-    rows: readonly CostRow[],
+    bug: { readonly count: number; readonly wasted: number; readonly sample: readonly CostRow[] },
     chatId: string,
     scope: CostScope,
     currentVersion?: string,
     currentCommit?: string,
 ): string {
-    const sample = [...rows].sort((a, b) => b.cost - a.cost).slice(0, 20);
-    const wasted = rows.reduce((a, r) => a + (r.wasted ?? 0), 0);
+    const sample = bug.sample;
+    const wasted = bug.wasted;
     const models = [...new Set(sample.map((r) => r.modelKey ?? '—'))].join(', ');
     return [
         '【diy 花费分析 · bug 报告】',
         `chatId: ${chatId}（范围：${scope === 'chat' ? '当前会话' : scope === 'global' ? '全局助手' : '全部会话'}）`,
         `app 版本: ${currentVersion ?? '未知'}${currentCommit === undefined ? '' : `（构建 ${currentCommit}）`}`,
-        `「我们破坏缓存」次数: ${String(rows.length)}，多付: $${wasted.toFixed(4)}`,
+        `「我们破坏缓存」次数: ${String(bug.count)}，多付: $${wasted.toFixed(4)}`,
         `请求 id: ${sample.map((r) => String(r.id)).join(', ')}`,
         `turnId: ${[...new Set(sample.map((r) => r.turnId))].join(', ')}`,
         `模型: ${models}`,

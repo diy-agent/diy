@@ -10,6 +10,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { CostMonitorPanel } from '../src/CostMonitorPanel';
+import { makeCostServer } from './cost-test-server';
 import type { CompactionBacktest, CostAnalysisData, CostContextCompaction, CostRequest } from '../src/types';
 
 declare global {
@@ -199,16 +200,7 @@ function click(el: Element | null | undefined): void {
 describe('压缩效果 / 回测 tab 跟随筛选条件', () => {
     it('版本=当前（v2）：压缩记录只剩锚请求是 v2 的那次；回测请求带 version=v2', async () => {
         const urls: string[] = [];
-        const fetchImpl = ((url: string) => {
-            urls.push(url);
-            const body = url.startsWith('/api/cost/backtest')
-                ? { backtest: BT }
-                : (() => {
-                      if (url.includes('scope=chat')) return DATA;
-                      return DATA;
-                  })();
-            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
-        }) as unknown as typeof fetch;
+        const fetchImpl = makeCostServer(DATA, { backtest: BT, urls });
 
         act(() => {
             root.render(<CostMonitorPanel chatId="c1" scope="chat" fetchImpl={fetchImpl} />);
@@ -242,21 +234,17 @@ describe('压缩效果 / 回测 tab 跟随筛选条件', () => {
 
     it('会话档位（当前会话/全部会话/全局助手）在筛选行里，默认当前会话', async () => {
         const urls: string[] = [];
-        const fetchImpl = ((url: string) => {
-            urls.push(url);
-            const body = url.startsWith('/api/cost/backtest') ? { backtest: BT } : DATA;
-            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
-        }) as unknown as typeof fetch;
+        const fetchImpl = makeCostServer(DATA, { backtest: BT, urls });
         act(() => {
             root.render(<CostMonitorPanel chatId="c1" fetchImpl={fetchImpl} />);
         });
         await flush();
         // 默认当前会话：第一次拉的 scope=chat
-        expect(urls[0]).toBe('/api/cost/analysis?scope=chat&chat=c1');
+        expect(urls[0]).toBe('/api/cost/overview?scope=chat&chat=c1&version=__current');
         // 三档都在（筛选行），点全部会话 → scope=all
         const allTab = [...container.querySelectorAll('button')].find((b) => b.textContent === '全部会话');
         click(allTab);
         await flush();
-        expect(urls.some((u) => u === '/api/cost/analysis?scope=all')).toBe(true);
+        expect(urls.some((u) => u === '/api/cost/overview?scope=all&version=__current')).toBe(true);
     });
 });

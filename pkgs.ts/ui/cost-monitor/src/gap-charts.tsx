@@ -16,13 +16,13 @@ import * as React from 'react';
 import { paletteOf } from './charts';
 import {
     GAP_BUCKET_LABEL,
-    GAP_BUCKET_ORDER,
-    gapBucketOf,
     money,
     num,
     pct,
     timeStr,
     type CostRow,
+    type GapBin,
+    type GapCauseRow,
 } from './derive';
 import type { CostAttr } from './types';
 
@@ -75,50 +75,24 @@ function gapTick(v: number): string {
     return `${String(Math.round(v / 1440))}d`;
 }
 
-/** 分箱边界（分钟）：log 等距覆盖 3s – 14d（含同轮内的秒级间隔） */
-const GAP_BIN_EDGES = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 40, 60, 120, 240, 480, 1440, 4320, 20160];
-
-interface GapBin {
-    readonly x: number;
-    readonly from: number;
-    readonly to: number;
-    readonly n: number;
-    readonly hitRate: number;
-    readonly wasted: number;
-}
-
-function gapBins(rows: readonly (CostRow & { gap: number })[]): GapBin[] {
-    const out: GapBin[] = [];
-    for (let i = 0; i < GAP_BIN_EDGES.length; i += 1) {
-        const from = i === 0 ? 0 : GAP_BIN_EDGES[i - 1]!;
-        const to = GAP_BIN_EDGES[i]!;
-        const slice = rows.filter((r) => r.gap >= from && r.gap < to);
-        if (slice.length === 0) continue;
-        let input = 0;
-        let cacheRead = 0;
-        let wasted = 0;
-        for (const r of slice) {
-            input += r.inputTokens;
-            cacheRead += r.cacheReadTokens;
-            wasted += r.wasted ?? 0;
-        }
-        out.push({
-            x: Math.sqrt(Math.max(from, 0.01) * to),
-            from,
-            to,
-            n: slice.length,
-            hitRate: input > 0 ? cacheRead / input : 0,
-            wasted,
-        });
-    }
-    return out;
-}
-
 function attrColorOf(pal: ReturnType<typeof paletteOf>, attr: CostAttr): string {
     return pal[attr];
 }
 
-export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.ReactNode {
+export function GapHitChart({
+    points,
+    bins,
+    attrCounts,
+    sameTurnCount,
+    noGap,
+}: {
+    /** 服务端降采样后的点（gapMin 一定非空且 > 0） */
+    points: readonly CostRow[];
+    bins: readonly GapBin[];
+    attrCounts: Readonly<Record<string, number>>;
+    sameTurnCount: number;
+    noGap: number;
+}): React.ReactNode {
     const wrapRef = React.useRef<HTMLDivElement | null>(null);
     const boxRef = React.useRef<HTMLDivElement | null>(null);
     const width = useBoxWidth(wrapRef, 720);
@@ -142,30 +116,15 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
     const MB = 42;
 
     const typed = React.useMemo(
-        () => rows.filter((r) => r.gapMin !== null && r.gapMin > 0).map((r) => ({ ...r, gap: r.gapMin as number })),
-        [rows],
+        () => points.map((r) => ({ ...r, gap: r.gapMin as number })),
+        [points],
     );
-    // 命中点太多 → 等距采样到 ≤4000；非命中（miss/未知）全画（那才是要看的）
-    const plotPoints = React.useMemo(() => {
-        const miss = typed.filter((r) => r.hitKind !== 'hit');
-        const hit = typed.filter((r) => r.hitKind === 'hit');
-        const step = Math.max(1, Math.ceil(hit.length / 4000));
-        return [...miss, ...hit.filter((_, i) => i % step === 0)];
-    }, [typed]);
-    const bins = React.useMemo(() => gapBins(typed), [typed]);
-    const noGap = React.useMemo(() => rows.filter((r) => r.gapMin === null).length, [rows]);
-    const sameTurnCount = React.useMemo(() => rows.filter((r) => r.sameTurn).length, [rows]);
-    const attrCounts = React.useMemo(() => {
-        const acc: Record<string, number> = {};
-        for (const r of typed) acc[r.attr] = (acc[r.attr] ?? 0) + 1;
-        return acc;
-    }, [typed]);
     const pal = paletteOf();
 
     React.useEffect(() => {
         const box = boxRef.current;
         if (box === null) return;
-        if (typed.length === 0) {
+        if (points.length === 0) {
             box.replaceChildren();
             setGeom(null);
             return;
@@ -198,7 +157,7 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
             },
             style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: p.text },
             marks: [
-                Plot.dot(plotPoints, { x: 'gap', y: 'hitRatio', fill: 'attr', r: 2.2, opacity: 0.55 }),
+                Plot.dot(typed, { x: 'gap', y: 'hitRatio', fill: 'attr', r: 2.2, opacity: 0.55 }),
                 Plot.line(bins, { x: 'x', y: 'hitRate', stroke: p.text, strokeWidth: 2 }),
                 Plot.dot(bins, { x: 'x', y: 'hitRate', fill: p.text, stroke: 'white', strokeWidth: 1, r: 3 }),
             ],
@@ -213,7 +172,7 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
         const attrW = Number(mainSvg.getAttribute('width')) || rect.width || width;
         const k = attrW > 0 && rect.width > 0 ? rect.width / attrW : 1;
         setGeom({ xs, ys, k, ML, MT });
-    }, [typed, plotPoints, bins, width]);
+    }, [typed, bins, width]);
 
     if (typed.length === 0) {
         return (
@@ -235,7 +194,7 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
         const sy = py / (geom.k || 1) + MT;
         let best: (CostRow & { gap: number }) | null = null;
         let bestD = Number.POSITIVE_INFINITY;
-        for (const r of plotPoints) {
+        for (const r of typed) {
             const dx = Number(geom.xs.apply(r.gap)) - sx;
             const dy = Number(geom.ys.apply(r.hitRatio)) - sy;
             const d = dx * dx + dy * dy;
@@ -304,35 +263,8 @@ export function GapHitChart({ rows }: { rows: readonly CostRow[] }): React.React
     );
 }
 
-interface CauseCell {
-    readonly n: number;
-    readonly wasted: number;
-}
-
-/** 按间隔档 × 归因：每一档的多付构成（谁吃掉了钱：隔久过期 provider / 换段 known-reset / bug self） */
-export function GapCauseBars({ rows }: { rows: readonly CostRow[] }): React.ReactNode {
+export function GapCauseBars({ data }: { data: readonly GapCauseRow[] }): React.ReactNode {
     const pal = paletteOf();
-    const data = React.useMemo(() => {
-        const acc = new Map<string, Map<CostAttr, CauseCell>>();
-        for (const r of rows) {
-            const b = gapBucketOf(r);
-            let m = acc.get(b);
-            if (m === undefined) {
-                m = new Map();
-                acc.set(b, m);
-            }
-            const cur = m.get(r.attr) ?? { n: 0, wasted: 0 };
-            m.set(r.attr, { n: cur.n + 1, wasted: cur.wasted + (r.wasted ?? 0) });
-        }
-        return GAP_BUCKET_ORDER.map((bucket) => {
-            const m = acc.get(bucket) ?? new Map<CostAttr, CauseCell>();
-            const cells = ATTR_ORDER_UI.filter((a) => a !== 'hit')
-                .map((a) => ({ attr: a, ...(m.get(a) ?? { n: 0, wasted: 0 }) }))
-                .filter((c) => c.n > 0);
-            const wasted = cells.reduce((s, c) => s + c.wasted, 0);
-            return { bucket, cells, wasted };
-        }).filter((x) => x.cells.length > 0);
-    }, [rows]);
     const maxWasted = Math.max(1e-9, ...data.map((d) => d.wasted));
     if (data.length === 0) {
         return <div className="py-4 text-center text-xs text-muted-foreground">没有非命中的多付可拆</div>;

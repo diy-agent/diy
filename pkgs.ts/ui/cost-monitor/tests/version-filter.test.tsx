@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { CostMonitorPanel } from '../src/CostMonitorPanel';
+import { makeCostServer } from './cost-test-server';
 import type { CostAnalysisData, CostRequest } from '../src/types';
 
 declare global {
@@ -107,8 +108,7 @@ async function flush(): Promise<void> {
     });
 }
 
-const fetchImpl = (() =>
-    Promise.resolve({ ok: true, json: () => Promise.resolve(DATA) })) as unknown as typeof fetch;
+const fetchImpl = makeCostServer(DATA);
 
 async function renderPanel(): Promise<void> {
     act(() => {
@@ -187,8 +187,7 @@ describe('当前版本无请求（lab 快照）时的默认与可点性', () => 
             ...(DATA.byVersion ?? []),
         ],
     };
-    const fetch2 = (() =>
-        Promise.resolve({ ok: true, json: () => Promise.resolve(DATA2) })) as unknown as typeof fetch;
+    const fetch2 = makeCostServer(DATA2);
 
     it('当前版本无请求 → 默认回落全部版本（不空页）；当前行可点，点了能选中（即使 0 请求）', async () => {
         act(() => {

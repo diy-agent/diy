@@ -3,7 +3,7 @@
 // 这些口径写进纯函数是为了可单测，也为了「图表 / 表 / 详情」读的是同一份判断。
 // 全部口径（与服务端 cost-analysis.ts 一套）见 `docs/cost-analysis.md`（#272 走查后写定）。
 
-import type { CostAnalysisData, CostAttr, CostRequest, CostVersionStat } from './types';
+import type { CostAnalysisData, CostAttr, CostContextSegment, CostRequest, CostVersionStat } from './types';
 
 export type HitKind = 'hit' | 'partial' | 'miss';
 
@@ -123,15 +123,21 @@ export interface ClassAggregate {
 }
 
 export function aggregateByClass(rows: readonly CostRow[]): ClassAggregate[] {
-    return CLASS_ORDER.map((cls) => {
-        const rs = rows.filter((r) => r.cls === cls);
-        return {
-            cls,
-            cost: rs.reduce((a, r) => a + r.cost, 0),
-            wasted: rs.reduce((a, r) => a + (r.wasted ?? 0), 0),
-            n: rs.length,
-        };
-    }).filter((g) => g.n > 0);
+    const acc = new Map<CostClass, { cls: CostClass; cost: number; wasted: number; n: number }>();
+    for (const r of rows) {
+        let g = acc.get(r.cls);
+        if (g === undefined) {
+            g = { cls: r.cls, cost: 0, wasted: 0, n: 0 };
+            acc.set(r.cls, g);
+        }
+        g.cost += r.cost;
+        g.wasted += r.wasted ?? 0;
+        g.n += 1;
+    }
+    return CLASS_ORDER.flatMap((cls) => {
+        const g = acc.get(cls);
+        return g === undefined ? [] : [g];
+    });
 }
 
 export const ATTR_ORDER: readonly CostAttr[] = ['hit', 'known-reset', 'self', 'provider', 'unknown'];
@@ -176,21 +182,23 @@ export function hitKindOf(hitRatio: number): HitKind {
     return 'miss';
 }
 
+export function enrichRow(r: CostRequest, nameById: ReadonlyMap<string, string>): CostRow {
+    return {
+        ...r,
+        date: new Date(r.at),
+        hitKind: hitKindOf(r.hitRatio),
+        chatName: nameById.get(r.chatId) ?? r.chatId,
+        modelShort: r.model.includes('/') ? (r.model.split('/').pop() ?? r.model) : r.model,
+        cls: classOf(r),
+        ...(r.attr === 'known-reset' ? { resetKind: resetKindOf(r) } : {}),
+    };
+}
+
 export function enrichRows(data: CostAnalysisData | null): CostRow[] {
     if (data === null) return [];
     const nameById = new Map(data.chats.map((c) => [c.id, c.name]));
     return data.requests
-        .map(
-            (r): CostRow => ({
-                ...r,
-                date: new Date(r.at),
-                hitKind: hitKindOf(r.hitRatio),
-                chatName: nameById.get(r.chatId) ?? r.chatId,
-                modelShort: r.model.includes('/') ? (r.model.split('/').pop() ?? r.model) : r.model,
-                cls: classOf(r),
-                ...(r.attr === 'known-reset' ? { resetKind: resetKindOf(r) } : {}),
-            }),
-        )
+        .map((r): CostRow => enrichRow(r, nameById))
         .sort((a, b) => a.at - b.at || a.id - b.id);
 }
 
@@ -203,8 +211,8 @@ export interface RowFilters {
 }
 
 /** 版本过滤值：未记录版本归到 `__none`（与 UI 表行 key 同口径） */
-export function versionKeyOf(version: string | undefined): string {
-    return version === undefined || version === '' ? '__none' : version;
+export function versionKeyOf(version: string | undefined | null): string {
+    return version === undefined || version === null || version === '' ? '__none' : version;
 }
 
 /** 供应商 / 模型 / 版本 / 时间窗过滤（三张剖面图与表格共用这一段） */
@@ -752,4 +760,429 @@ export function usdTick(d: number): string {
 export function rangeLabel(range: readonly [number, number] | null): string {
     if (range === null) return '全段（默认）';
     return `${timeStr(range[0])} → ${timeStr(range[1])}（${durationWords((range[1] - range[0]) / 60_000)}）`;
+}
+
+// ---------- 服务端视图：列式紧凑传输 / 采样 / 冷却分箱 / 排序（server 与 UI 共用，纯函数） ----------
+
+/** 列式传输块：cols[i] 列名，data[i] 是该列全部行的值（缺省写 null） */
+export interface CompactBlock {
+    readonly cols: readonly string[];
+    readonly data: readonly (readonly unknown[])[];
+}
+
+/** 把行对象数组编成列式（去掉每条重复的 key；服务端用） */
+export function encodeCompact<T extends object>(rows: readonly T[], cols: readonly string[]): CompactBlock {
+    const recs = rows as readonly Record<string, unknown>[];
+    return {
+        cols,
+        data: cols.map((c) => recs.map((r) => (r[c] === undefined ? null : r[c]))),
+    };
+}
+
+/** 列式块 → 记录数组（未收录的字段缺席；客户端解码用） */
+export function decodeCompact(block: CompactBlock): Array<Record<string, unknown>> {
+    const n = block.data[0]?.length ?? 0;
+    const out: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < n; i += 1) {
+        const o: Record<string, unknown> = {};
+        for (let c = 0; c < block.cols.length; c += 1) {
+            o[block.cols[c]!] = block.data[c]?.[i] ?? null;
+        }
+        out.push(o);
+    }
+    return out;
+}
+
+/** 请求明细的列（服务端分页用；cost-monitor 客户端与 server 同一份） */
+export const REQUEST_COLUMNS = [
+    'id',
+    'chatId',
+    'botId',
+    'turn',
+    'turnId',
+    'step',
+    'kind',
+    'modelKey',
+    'account',
+    'accountId',
+    'provider',
+    'model',
+    'inputTokens',
+    'outputTokens',
+    'cacheReadTokens',
+    'cacheWriteTokens',
+    'cost',
+    'durationMs',
+    'status',
+    'finishReason',
+    'at',
+    'startedAt',
+    'startedAtEstimated',
+    'hitRatio',
+    'attr',
+    'knownReset',
+    'knownResetKind',
+    'appVersion',
+    'cmpState',
+    'diffText',
+    'gapMin',
+    'sameTurn',
+    'appended',
+    'prevLen',
+    'hitCost',
+    'wasted',
+] as const;
+
+/** 图表散点用的列（只带图 / hover / 选中需要字段；不带 diffText 等长文本） */
+export const POINT_COLUMNS = [
+    'id',
+    'chatId',
+    'botId',
+    'turn',
+    'turnId',
+    'step',
+    'modelKey',
+    'provider',
+    'model',
+    'account',
+    'inputTokens',
+    'outputTokens',
+    'cacheReadTokens',
+    'cacheWriteTokens',
+    'cost',
+    'durationMs',
+    'status',
+    'finishReason',
+    'at',
+    'startedAt',
+    'appVersion',
+    'hitRatio',
+    'attr',
+    'knownReset',
+    'knownResetKind',
+    'gapMin',
+    'sameTurn',
+    'hitCost',
+    'wasted',
+] as const;
+
+const strOrUndef = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
+const numOrUndef = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** 列式记录 → CostRequest（缺省字段补默认 / null 归一成 undefined；客户端解码用） */
+export function requestFromCompact(rec: Record<string, unknown>): CostRequest {
+    const env = '';
+    const out: CostRequest = {
+        id: Number(rec.id ?? 0),
+        chatId: String(rec.chatId ?? ''),
+        ...(strOrUndef(rec.botId) === undefined ? {} : { botId: strOrUndef(rec.botId) }),
+        turn: Number(rec.turn ?? 0),
+        turnId: String(rec.turnId ?? ''),
+        step: Number(rec.step ?? 0),
+        kind: rec.kind === 'vision' ? 'vision' : 'main',
+        modelKey: typeof rec.modelKey === 'string' ? rec.modelKey : null,
+        account: String(rec.account ?? env),
+        ...(strOrUndef(rec.accountId) === undefined ? {} : { accountId: strOrUndef(rec.accountId) }),
+        provider: String(rec.provider ?? ''),
+        model: String(rec.model ?? ''),
+        inputTokens: Number(rec.inputTokens ?? 0),
+        outputTokens: Number(rec.outputTokens ?? 0),
+        cacheReadTokens: Number(rec.cacheReadTokens ?? 0),
+        cacheWriteTokens: Number(rec.cacheWriteTokens ?? 0),
+        cost: Number(rec.cost ?? 0),
+        durationMs: Number(rec.durationMs ?? 0),
+        status: String(rec.status ?? ''),
+        finishReason: String(rec.finishReason ?? ''),
+        at: Number(rec.at ?? 0),
+        ...(numOrUndef(rec.startedAt) === undefined ? {} : { startedAt: numOrUndef(rec.startedAt) }),
+        ...(rec.startedAtEstimated === true ? { startedAtEstimated: true } : {}),
+        hitRatio: Number(rec.hitRatio ?? 0),
+        attr: (typeof rec.attr === 'string' ? rec.attr : 'unknown') as CostAttr,
+        ...(strOrUndef(rec.knownReset) === undefined ? {} : { knownReset: strOrUndef(rec.knownReset) }),
+        ...(strOrUndef(rec.knownResetKind) === undefined ? {} : { knownResetKind: strOrUndef(rec.knownResetKind) }),
+        ...(strOrUndef(rec.appVersion) === undefined ? {} : { appVersion: strOrUndef(rec.appVersion) }),
+        cmpState: String(rec.cmpState ?? ''),
+        diffText: String(rec.diffText ?? ''),
+        gapMin: numOrNull(rec.gapMin),
+        sameTurn: rec.sameTurn === true,
+        appended: numOrNull(rec.appended),
+        prevLen: numOrNull(rec.prevLen),
+        hitCost: numOrNull(rec.hitCost),
+        wasted: numOrNull(rec.wasted),
+    };
+    return out;
+}
+
+/** 列式请求页 → CostRow[]（带 chats 名字表补全；**保持服务端排好的顺序**，这里不重排） */
+export function decodeRequestBlock(
+    block: CompactBlock,
+    chats: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+): CostRow[] {
+    const nameById = new Map(chats.map((c) => [c.id, c.name]));
+    return decodeCompact(block).map((rec) => enrichRow(requestFromCompact(rec), nameById));
+}
+
+/** 列式图表点 → CostRow[]（点块字段少，缺的字段补默认） */
+export function decodePointBlock(
+    block: CompactBlock,
+    chats: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+): CostRow[] {
+    return decodeRequestBlock(block, chats);
+}
+
+/** 清掉派生字段，只留 CostRequest（服务端返回单条详情时用） */
+export function plainRequest(r: CostRequest): CostRequest {
+    const rec: Record<string, unknown> = {};
+    for (const c of REQUEST_COLUMNS) {
+        const v = (r as unknown as Record<string, unknown>)[c];
+        if (v !== undefined) rec[c] = v;
+    }
+    return requestFromCompact(rec);
+}
+
+/**
+ * 图表降采样（服务端）：总点数 ≤ cap。
+ * 优先保留非命中（要看的），命中等距采样；首尾必留（时间轴范围）。
+ */
+export function downsampleForPlot(rows: readonly CostRow[], cap: number): readonly CostRow[] {
+    if (rows.length <= cap) return rows;
+    const chosen = new Set<number>([0, rows.length - 1]);
+    const pickEvenly = (indices: number[], budget: number): void => {
+        if (budget <= 0 || indices.length === 0) return;
+        if (indices.length <= budget) {
+            for (const i of indices) chosen.add(i);
+            return;
+        }
+        const stride = indices.length / budget;
+        for (let k = 0; k < budget; k += 1) {
+            chosen.add(indices[Math.min(indices.length - 1, Math.floor(k * stride))]!);
+        }
+    };
+    const nonHit: number[] = [];
+    const hit: number[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+        (rows[i]!.hitKind === 'hit' ? hit : nonHit).push(i);
+    }
+    const nonHitBudget = Math.min(nonHit.length, Math.max(1, Math.floor(cap * 0.7)));
+    pickEvenly(nonHit, nonHitBudget);
+    const remaining = Math.max(0, cap - chosen.size);
+    pickEvenly(
+        hit.filter((i) => !chosen.has(i)),
+        remaining,
+    );
+    return [...chosen]
+        .sort((a, b) => a - b)
+        .map((i) => rows[i]!);
+}
+
+// ---------- 冷却时间分箱 / 归因（服务端算好回给图；口径与 derive 顶层一致） ----------
+
+/** 分箱边界（分钟）：log 等距覆盖 3s – 14d（含同轮内的秒级间隔） */
+export const GAP_BIN_EDGES = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 40, 60, 120, 240, 480, 1440, 4320, 20160] as const;
+
+export interface GapBin {
+    readonly x: number;
+    readonly from: number;
+    readonly to: number;
+    readonly n: number;
+    readonly hitRate: number;
+    readonly wasted: number;
+}
+
+/** 按间隔 log 分箱聚合（token 加权命中率） */
+export function gapBins(rows: readonly CostRow[]): GapBin[] {
+    const acc = GAP_BIN_EDGES.map(() => ({ n: 0, input: 0, cacheRead: 0, wasted: 0 }));
+    for (const r of rows) {
+        if (r.gapMin === null || r.gapMin <= 0) continue;
+        const g = r.gapMin;
+        // 二分找第一个 > g 的边界（分箱 [edge[i-1], edge[i])）
+        let lo = 0;
+        let hi = GAP_BIN_EDGES.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (GAP_BIN_EDGES[mid]! > g) hi = mid;
+            else lo = mid + 1;
+        }
+        if (g >= GAP_BIN_EDGES[GAP_BIN_EDGES.length - 1]!) continue;
+        const b = acc[lo]!;
+        b.n += 1;
+        b.input += r.inputTokens;
+        b.cacheRead += r.cacheReadTokens;
+        b.wasted += r.wasted ?? 0;
+    }
+    const out: GapBin[] = [];
+    for (let i = 0; i < GAP_BIN_EDGES.length; i += 1) {
+        const b = acc[i]!;
+        if (b.n === 0) continue;
+        const from = i === 0 ? 0 : GAP_BIN_EDGES[i - 1]!;
+        const to = GAP_BIN_EDGES[i]!;
+        out.push({
+            x: Math.sqrt(Math.max(from, 0.01) * to),
+            from,
+            to,
+            n: b.n,
+            hitRate: b.input > 0 ? b.cacheRead / b.input : 0,
+            wasted: b.wasted,
+        });
+    }
+    return out;
+}
+
+/** 按间隔档 × 归因的多付拆分（GapCauseBars 直接用） */
+export interface GapCauseCell {
+    readonly attr: CostAttr;
+    readonly n: number;
+    readonly wasted: number;
+}
+export interface GapCauseRow {
+    readonly bucket: GapBucket;
+    readonly cells: readonly GapCauseCell[];
+    readonly wasted: number;
+}
+
+const GAP_CAUSE_ATTRS: readonly CostAttr[] = ['provider', 'known-reset', 'self', 'unknown'];
+
+export function gapCausesOf(rows: readonly CostRow[]): GapCauseRow[] {
+    const acc = new Map<GapBucket, Map<CostAttr, { n: number; wasted: number }>>();
+    for (const r of rows) {
+        const bucket = gapBucketOf(r);
+        let m = acc.get(bucket);
+        if (m === undefined) {
+            m = new Map();
+            acc.set(bucket, m);
+        }
+        const cur = m.get(r.attr) ?? { n: 0, wasted: 0 };
+        m.set(r.attr, { n: cur.n + 1, wasted: cur.wasted + (r.wasted ?? 0) });
+    }
+    return GAP_BUCKET_ORDER.flatMap((bucket) => {
+        const m = acc.get(bucket);
+        if (m === undefined) return [];
+        const cells = GAP_CAUSE_ATTRS.filter((a) => (m.get(a)?.n ?? 0) > 0).map((attr) => ({
+            attr,
+            n: m.get(attr)!.n,
+            wasted: m.get(attr)!.wasted,
+        }));
+        if (cells.length === 0) return [];
+        return [{ bucket, cells, wasted: cells.reduce((s, c) => s + c.wasted, 0) }];
+    });
+}
+
+/** 逐请求明细排序键（与表格列头一致） */
+export type CostRequestSortKey =
+    | 'at'
+    | 'chatName'
+    | 'provider'
+    | 'appVersion'
+    | 'step'
+    | 'inputTokens'
+    | 'hitRatio'
+    | 'cost'
+    | 'attr';
+
+export const REQUEST_SORT_KEYS: readonly CostRequestSortKey[] = [
+    'at',
+    'chatName',
+    'provider',
+    'appVersion',
+    'step',
+    'inputTokens',
+    'hitRatio',
+    'cost',
+    'attr',
+];
+
+export function sortValueOf(r: CostRow, key: CostRequestSortKey): number | string {
+    switch (key) {
+        case 'at':
+            return r.at;
+        case 'chatName':
+            return r.chatName;
+        case 'provider':
+            return r.provider;
+        case 'appVersion':
+            return versionKeyOf(r.appVersion);
+        case 'step':
+            return r.step;
+        case 'inputTokens':
+            return r.inputTokens;
+        case 'hitRatio':
+            return r.hitRatio;
+        case 'cost':
+            return r.cost;
+        case 'attr':
+            return ATTR_ORDER.indexOf(r.attr);
+    }
+}
+
+export function sortCostRows(
+    rows: readonly CostRow[],
+    key: CostRequestSortKey,
+    dir: 'asc' | 'desc',
+): CostRow[] {
+    const mul = dir === 'asc' ? 1 : -1;
+    return rows.slice().sort((a, b) => {
+        const av = sortValueOf(a, key);
+        const bv = sortValueOf(b, key);
+        const cmp = typeof av === 'number' && typeof bv === 'number' ? av - bv : String(av).localeCompare(String(bv), 'zh');
+        return cmp !== 0 ? cmp * mul : a.id - b.id;
+    });
+}
+
+// ---------- 服务端视图的契约（/api/cost/overview、/api/cost/requests） ----------
+
+export interface CostOverviewData {
+    readonly generatedAt: number;
+    readonly scope: 'chat' | 'all';
+    readonly chatId: string | null;
+    readonly chats: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    readonly currentVersion?: string;
+    readonly currentCommit?: string;
+    /** 档位内全部请求数（未套筛选） */
+    readonly allCount: number;
+    /** 当前筛选下（时段 + 归因点选）请求数 */
+    readonly filteredCount: number;
+    readonly providers: readonly string[];
+    readonly models: readonly string[];
+    readonly versionKeys: readonly string[];
+    readonly effectiveVersion: string;
+    readonly versionStats: readonly CostVersionStat[];
+    readonly kpis: Kpis;
+    readonly legendClasses: readonly CostClass[];
+    readonly bug: {
+        readonly count: number;
+        readonly wasted: number;
+        readonly historyCount: number;
+        /** 花费最高的 ≤20 条（给「复制 bug 报告」） */
+        readonly sample: readonly CostRequest[];
+    };
+    readonly timeBounds: readonly [number, number] | null;
+    readonly timePoints: CompactBlock;
+    readonly scatterPoints: CompactBlock;
+    readonly flow: ClassFlowAggregate;
+    readonly composition: readonly ClassAggregate[];
+    readonly gap: {
+        readonly points: CompactBlock;
+        readonly bins: readonly GapBin[];
+        readonly stats: readonly GapBucketStat[];
+        readonly causes: readonly GapCauseRow[];
+        readonly attrCounts: Readonly<Record<string, number>>;
+        readonly sameTurnCount: number;
+        readonly noGap: number;
+    };
+    readonly compactions: ReadonlyArray<CostContextSegment & { readonly compaction: NonNullable<CostContextSegment['compaction']> }>;
+    readonly totalUnpriced?: number;
+}
+
+export interface CostRequestsPage {
+    readonly total: number;
+    readonly page: number;
+    readonly pageSize: number;
+    readonly pageCount: number;
+    readonly block: CompactBlock;
+}
+
+export interface CostRequestDetailData {
+    readonly row: CostRequest;
+    readonly turnRows: readonly CostRequest[];
 }

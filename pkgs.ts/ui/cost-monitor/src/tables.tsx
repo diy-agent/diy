@@ -457,6 +457,8 @@ export function requestSortValue(r: CostRow, key: RequestSortKey): number | stri
 
 export function RequestsTable({
     rows,
+    total,
+    detail,
     selectedId,
     onSelect,
     sort,
@@ -464,7 +466,12 @@ export function RequestsTable({
     page,
     onPageChange,
 }: {
+    /** 当前页的行（服务端分页：一页 50 行） */
     rows: readonly CostRow[];
+    /** 过滤后的总行数（服务端给） */
+    total: number;
+    /** 选中行的详情（含同一轮各 step；服务端按 id 取） */
+    detail?: { readonly row: CostRow; readonly turnRows: readonly CostRow[] } | null;
     selectedId: number | null;
     onSelect: (id: number | null) => void;
     sort: { key: RequestSortKey; dir: 'asc' | 'desc' };
@@ -472,10 +479,10 @@ export function RequestsTable({
     page: number;
     onPageChange: (page: number) => void;
 }): React.ReactNode {
-    if (rows.length === 0) {
+    if (total === 0) {
         return <div className="py-8 text-center text-xs text-muted-foreground">当前范围 / 过滤下没有请求</div>;
     }
-    const slice = rows.slice(page * REQUEST_PAGE_SIZE, (page + 1) * REQUEST_PAGE_SIZE);
+    const slice = rows;
     return (
         <>
             <div className="overflow-x-auto">
@@ -544,7 +551,14 @@ export function RequestsTable({
                                         className="border-b border-border/50 bg-muted/30"
                                     >
                                         <td colSpan={REQUEST_SORT_COLUMNS.length} className="px-2 py-2 align-top">
-                                            <RequestDetail row={r} rows={rows} selectedId={selectedId} onSelect={onSelect} />
+                                            {detail !== undefined && detail !== null && detail.row.id === r.id ? (
+                                                <RequestDetail
+                                                    row={detail.row}
+                                                    rows={detail.turnRows}
+                                                    selectedId={selectedId}
+                                                    onSelect={onSelect}
+                                                />
+                                            ) : null}
                                         </td>
                                     </tr>
                                 ) : null}
@@ -553,7 +567,7 @@ export function RequestsTable({
                     </tbody>
                 </table>
             </div>
-            <Pager page={page} total={rows.length} pageSize={REQUEST_PAGE_SIZE} onChange={onPageChange} />
+            <Pager page={page} total={total} pageSize={REQUEST_PAGE_SIZE} onChange={onPageChange} />
         </>
     );
 }

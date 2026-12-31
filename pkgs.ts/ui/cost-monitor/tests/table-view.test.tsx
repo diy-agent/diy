@@ -10,6 +10,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { CostMonitorPanel } from '../src/CostMonitorPanel';
+import { makeCostServer } from './cost-test-server';
 import type { CostAnalysisData, CostRequest } from '../src/types';
 
 declare global {
@@ -97,8 +98,7 @@ async function flush(): Promise<void> {
     });
 }
 
-const fetchImpl = (() =>
-    Promise.resolve({ ok: true, json: () => Promise.resolve(DATA) })) as unknown as typeof fetch;
+const fetchImpl = makeCostServer(DATA);
 
 describe('#272 表格视图：分页 + 折叠', () => {
     it('逐请求明细分页 50 行/页；下一页能看到第 51 条', async () => {

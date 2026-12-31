@@ -14,8 +14,6 @@ import {
     CLASS_ORDER,
     CLASS_VAR,
     KIND_VAR,
-    aggregateByClass,
-    aggregateFlowByClass,
     classHighlighted,
     highlightAlpha,
     isHighlighted,
@@ -27,6 +25,8 @@ import {
     usdTick,
     type CostClass,
     type HighlightTarget,
+    type ClassAggregate,
+    type ClassFlowAggregate,
     type CostRow,
     type ScatterRegion,
 } from './derive';
@@ -674,14 +674,15 @@ export function ScatterChart({
 // ---------- ②b 归因流向（供应商 → 归因，真带宽流） ----------
 
 export interface FlowChartProps {
-    rows: readonly CostRow[];
+    /** 服务端聚合好的「供应商 → 归因细分」流向 */
+    agg: ClassFlowAggregate;
     cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null;
     onCatChange: (cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null) => void;
     /** 高亮的分类（只影响视觉，不过滤数据） */
     highlight?: HighlightTarget | null;
 }
 
-export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChartProps): React.ReactNode {
+export function FlowChart({ agg, cat, onCatChange, highlight = null }: FlowChartProps): React.ReactNode {
     const wrapRef = React.useRef<HTMLDivElement | null>(null);
     const width = useWidth(wrapRef, 380);
     const [hover, setHover] = React.useState<{
@@ -689,8 +690,6 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
         left: number;
         top: number;
     } | null>(null);
-    // 右轴 = **归因细分**（新能力分类；2026-12-19 用户）：已知换段按语义拆开
-    const agg = React.useMemo(() => aggregateFlowByClass(rows), [rows]);
     const H = 270;
     const LEFT = 88;
     const RIGHT = 132;
@@ -886,7 +885,8 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
 // ---------- ②c 花费构成（按归因，可点柱过滤） ----------
 
 export interface CompositionChartProps {
-    rows: readonly CostRow[];
+    /** 服务端聚合好的「按归因细分的花费构成」 */
+    agg: readonly ClassAggregate[];
     cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null;
     onCatChange: (cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null) => void;
     /** 高亮的分类（只影响视觉，不过滤数据） */
@@ -896,7 +896,7 @@ export interface CompositionChartProps {
 }
 
 export function CompositionChart({
-    rows,
+    agg,
     cat,
     onCatChange,
     highlight = null,
@@ -905,8 +905,6 @@ export function CompositionChart({
     const wrapRef = React.useRef<HTMLDivElement | null>(null);
     const boxRef = React.useRef<HTMLDivElement | null>(null);
     const width = useWidth(wrapRef, 340);
-    // 按**归因细分**（新能力分类；2026-12-19 用户）—— 已知换段按语义拆开
-    const agg = React.useMemo(() => aggregateByClass(rows), [rows]);
     const [geom, setGeom] = React.useState<{
         xs: PlotScale;
         ys: PlotScale;

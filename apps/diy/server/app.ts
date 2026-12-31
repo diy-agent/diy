@@ -94,6 +94,13 @@ import {
 import { readRawRequest } from '@diy-agent/diy-observability';
 import { loadContentConfig, recordRequest as recordContentRequest } from '@diy-agent/diy-storage';
 import { readCostAnalysis } from '@diy-agent/diy-observability';
+import {
+    buildCostOverview,
+    buildCostRequestDetail,
+    buildCostRequestsPage,
+    parseCostViewParams,
+    type CostSortSpec,
+} from './cost-views';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from '@diy-agent/diy-runtime';
@@ -3318,6 +3325,108 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     return;
                 }
                 sendBigJson(req, res, 200, data);
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        // GET /api/cost/overview?scope=chat|all&chat=<chatId>&provider=&model=&version=&from=&to=&catField=&catValue=&regionX0=...
+        // 图表视图的服务端聚合（#272 性能优化：前端不再持有全量请求行）：
+        // 服务端过滤 + 聚合 + 降采样，只回 KPI / 版本 / 冷却分箱 / 几百~几千个图点；请求点列式紧凑传输。
+        // version: 省略 / '__all' = 全部；'__current' = 当前版本（当前版本无请求则回落全部）；其余 = 具体版本 key。
+        if (req.method === 'GET' && url.pathname === '/api/cost/overview') {
+            const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
+            const chat = url.searchParams.get('chat') ?? '';
+            if (scope === 'chat' && chat === '') {
+                json(res, 400, { error: 'scope=chat 需要 chat 参数' });
+                return;
+            }
+            try {
+                const data = await readCostAnalysis({
+                    pricing: modelPricing,
+                    db: store.db,
+                    home: config.home,
+                    scope,
+                    ...(scope === 'chat' ? { chatId: chat } : {}),
+                    modelConfigPath: config.modelConfigPath,
+                    ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
+                    ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
+                });
+                const params = parseCostViewParams((k) => url.searchParams.get(k));
+                sendBigJson(req, res, 200, buildCostOverview(data, params));
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        // GET /api/cost/requests?scope=&chat=&<同 overview 过滤>&sort=&dir=&page=&pageSize=
+        // 逐请求明细：服务端过滤 + 排序 + 分页；回列式紧凑块（cols + 每列数组，去重复 key）。
+        if (req.method === 'GET' && url.pathname === '/api/cost/requests') {
+            const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
+            const chat = url.searchParams.get('chat') ?? '';
+            if (scope === 'chat' && chat === '') {
+                json(res, 400, { error: 'scope=chat 需要 chat 参数' });
+                return;
+            }
+            try {
+                const data = await readCostAnalysis({
+                    pricing: modelPricing,
+                    db: store.db,
+                    home: config.home,
+                    scope,
+                    ...(scope === 'chat' ? { chatId: chat } : {}),
+                    modelConfigPath: config.modelConfigPath,
+                    ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
+                    ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
+                });
+                const params = parseCostViewParams((k) => url.searchParams.get(k));
+                const rawSort = url.searchParams.get('sort') ?? '';
+                const sortKey = (
+                    ['at', 'chatName', 'provider', 'appVersion', 'step', 'inputTokens', 'hitRatio', 'cost', 'attr'] as const
+                ).find((k) => k === rawSort) ?? 'cost';
+                const sort: CostSortSpec = { key: sortKey, dir: url.searchParams.get('dir') === 'asc' ? 'asc' : 'desc' };
+                const page = Number(url.searchParams.get('page') ?? '0');
+                const pageSize = Number(url.searchParams.get('pageSize') ?? '50');
+                json(res, 200, buildCostRequestsPage(data, params, sort, page, pageSize));
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        // GET /api/cost/request?scope=&chat=&id=<requestId>
+        // 单条请求 + 同一轮各 step（选中详情用；少、明文回）。
+        if (req.method === 'GET' && url.pathname === '/api/cost/request') {
+            const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
+            const chat = url.searchParams.get('chat') ?? '';
+            const id = Number(url.searchParams.get('id'));
+            if (scope === 'chat' && chat === '') {
+                json(res, 400, { error: 'scope=chat 需要 chat 参数' });
+                return;
+            }
+            if (!Number.isFinite(id)) {
+                json(res, 400, { error: '需要 id 参数' });
+                return;
+            }
+            try {
+                const data = await readCostAnalysis({
+                    pricing: modelPricing,
+                    db: store.db,
+                    home: config.home,
+                    scope,
+                    ...(scope === 'chat' ? { chatId: chat } : {}),
+                    modelConfigPath: config.modelConfigPath,
+                    ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
+                    ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
+                });
+                const detail = buildCostRequestDetail(data, id);
+                if (detail === null) {
+                    json(res, 404, { error: '没有这条请求' });
+                    return;
+                }
+                json(res, 200, detail);
             } catch (error) {
                 json(res, 500, { error: error instanceof Error ? error.message : String(error) });
             }
