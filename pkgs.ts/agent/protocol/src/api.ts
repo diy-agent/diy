@@ -128,6 +128,10 @@ export const worksApi = RpcSchema.group({
                 projectId: Id.describe('归属项目（任务必须有归属）'),
                 title: z.string().min(1).describe('任务标题'),
                 dir: z.string().min(1).optional().describe('工作目录（缺省继承项目）'),
+                workItems: z
+                    .array(z.string().min(1))
+                    .min(1)
+                    .describe('WorkItem 清单（必填，至少 1 条）：建 Work 时必须同时给出要做的工作项（建成 open）'),
             },
             output: Any,
         }),
@@ -167,7 +171,7 @@ export const worksApi = RpcSchema.group({
                     .nullable()
                     .optional()
                     .describe(
-                        '审批挡覆写：auto 自动挡（系统自动验收归档）| human 人接管（等人验收）| null = 跟随 project bot / 全局默认',
+                        '审批挡覆写：auto 自动挡（bot 可调 works.accept 验收/结案，不用等人；不自动关）| human 人接管（只等人验收）| null = 跟随 project bot / 全局默认',
                     ),
                 data: Data.optional().describe('其余要写的键（与现有合并；pin 等走这里）'),
             },
@@ -183,7 +187,14 @@ export const worksApi = RpcSchema.group({
          * 审批挡沿用 `assertAcceptActor`：human 挡只允许人（bot 不能调），auto 挡允许 bot。
          */
         accept: RpcSchema.unary({
-            input: { id: Id.describe('Work id'), actor: ActorParam },
+            input: {
+                id: Id.describe('Work id'),
+                actor: ActorParam,
+                note: z
+                    .string()
+                    .optional()
+                    .describe('结案描述（一段话：做了什么 / 证据 / 遗留）—— 落 work_events（kind=settled）与 journal'),
+            },
             output: Any,
         }),
         /**
@@ -466,7 +477,7 @@ export const projectsApi = RpcSchema.group({
                     .nullable()
                     .optional()
                     .describe(
-                        'project bot 审批挡（2026-12-30）：auto 自动挡（项目内 Work 默认由系统自动验收归档）| human 人接管 | null = 跟随全局默认',
+                        'project bot 审批挡（2026-12-30）：auto 自动挡（bot 可调 works.accept 验收/结案，不用等人）| human 人接管 | null = 跟随全局默认',
                     ),
                 data: Data.optional().describe('其余要写的键（与现有合并）'),
             },
@@ -1058,7 +1069,7 @@ export const flowsApi = RpcSchema.group({
         settings: RpcSchema.unary({ input: {}, output: Any }),
         saveSettings: RpcSchema.unary({
             input: {
-                approvalMode: z.enum(['auto', 'human']).describe('全局审批挡默认：auto 自动挡（默认）| human 人参与'),
+                approvalMode: z.enum(['auto', 'human']).describe('全局审批挡默认：auto 自动挡（bot 可调 works.accept 关；不自动关）| human 人参与（只等人）'),
             },
             output: Any,
         }),

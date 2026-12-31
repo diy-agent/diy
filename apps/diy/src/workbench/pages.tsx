@@ -16,8 +16,9 @@
 // 字符串（`stock` 之类都可能出现），没有它时未知类型会掉进任务页。
 // 未知类型只配一个只读信息卡（任务页 2026-12-16 起也没有任务详情了）。
 
+import { Code2 } from 'lucide-react';
 import * as React from 'react';
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@diy-agent/ui-shadcn';
+import { Button, DropdownMenuItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@diy-agent/ui-shadcn';
 import { flowView, specOfProject, type FlowCatalog, type FlowSettings } from '@diy-agent/protocol';
 import {
     actions,
@@ -34,11 +35,13 @@ import {
     useChats,
     useSelectedChat,
     ChaosPanel,
+    chatTitle,
     jumpToAsk,
     type Chat,
 } from '@diy-agent/entity-chat';
 import { BotSideColumn } from './BotSideColumn';
 import { clearJumpAsk, useWorkView } from './workView';
+import { openSource } from './SourceDialog';
 
 import { useWb } from '@diy-agent/workbench-shell';
 import { DIY_CHAT_COPY } from './chat-copy';
@@ -99,7 +102,14 @@ export const projectPage = definePage({
     title: '项目',
     center: conversation(),
     sides: [
-        area('detail', { slot: 'left', title: '项目信息', size: 320, min: 240 }),
+        area('detail', {
+            slot: 'left',
+            title: '项目信息',
+            size: 320,
+            min: 240,
+            // 左栏区域菜单 ⋯ 的「显示源码」：按当前视图给工作列表 / 项目的原始数据（2026-12-30 用户）
+            menuItems: <ProjectDetailMenuItems />,
+        }),
         /*
          * 项目页**没有**右侧区（2026-12-06）。
          *
@@ -265,31 +275,10 @@ function ChatBody() {
             if (timer !== undefined) window.clearTimeout(timer);
         };
     }, [jumpAskId]);
-    // worker 会话页的「← 返回 dir bot 会话」：回它所属项目的 dir bot 房
-    const onWorkerBack = React.useCallback((): void => {
-        const projectId = chat?.type === 'worker' ? workerProjectIdOf(chat) : '';
-        if (projectId !== '') navigate(addressOf('project', projectId.replace(/^proj:/, '')));
-    }, [chat]);
+    // worker 会话（`/chat/<sessionId>`）就是普通会话（同一套 EntityChatApp）——
+    // 2026-12-30 用户：不要「← 返回 dir bot 会话」那条 bar（导航与工作视图都标了当前选中的 bot）。
     return (
         <div className="flex h-full min-h-0 flex-col">
-            {/* worker 会话（`/chat/<sessionId>`）：就是普通会话（同一套 EntityChatApp），只多一条回 dir bot 的入口 */}
-            {chat?.type === 'worker' ? (
-                <div
-                    className="flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs"
-                    data-worker-session-bar
-                >
-                    <Button
-                        size="xs"
-                        variant="outline"
-                        data-worker-back
-                        title="回到 dir bot 管理者会话"
-                        onClick={onWorkerBack}
-                    >
-                        ← 返回 dir bot 会话
-                    </Button>
-                    <span className="min-w-0 truncate text-muted-foreground">worker 会话 · {chat.id}</span>
-                </div>
-            ) : null}
             <div className="flex min-h-0 flex-1">
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                     <div className="wb-chat min-h-0 flex-1">
@@ -929,6 +918,49 @@ function Empty({ children }: { children: string }) {
     return <div className="wb-empty">{children}</div>;
 }
 
+/**
+ * 项目页左栏（工作 / 项目信息）区域菜单的额外项：「显示源码」——按当前看的视图给原始数据：
+ *   · 工作视图 → 整个工作列表（works.list 的原始行）
+ *   · 项目信息视图 → 项目这一行（chat.get 的原始行）
+ */
+function ProjectDetailMenuItems(): React.JSX.Element | null {
+    const chat = useSelectedChat();
+    const api = useWb();
+    if (chat === undefined || chat.type !== 'project') return null;
+    const active = api.activeOf('detail');
+    if (active === 'works') {
+        return (
+            <DropdownMenuItem
+                onClick={() =>
+                    openSource({
+                        title: `工作源码 · ${chatTitle(chat)}`,
+                        load: () => diy.works.list({ projectId: chat.id }),
+                    })
+                }
+            >
+                <Code2 className="size-3.5" />
+                显示源码
+            </DropdownMenuItem>
+        );
+    }
+    if (active === 'detail') {
+        return (
+            <DropdownMenuItem
+                onClick={() =>
+                    openSource({
+                        title: `项目源码 · ${chatTitle(chat)}`,
+                        load: () => diy.chat.get(chat.id),
+                    })
+                }
+            >
+                <Code2 className="size-3.5" />
+                显示源码
+            </DropdownMenuItem>
+        );
+    }
+    return null;
+}
+
 /** 项目页左栏「工作」视图（u64）：原 ChatBody 里的 BotSideColumn 搬进 viewset */
 function ProjectWorksView(): React.JSX.Element {
     const chat = useSelectedChat();
@@ -945,7 +977,7 @@ function ProjectWorksView(): React.JSX.Element {
 }
 
 export const wbViews = [
-    // 项目页左栏「工作」视图（u64，2026-12-28）：待我处理 + Works 卡片；排在 detail 之前 = 默认选中
+    // 项目页左栏「工作」视图（u64，2026-12-28）：Works 卡片（待验收卡排最上面高亮）；排在 detail 之前 = 默认选中
     defineView({
         id: 'works',
         title: '工作',

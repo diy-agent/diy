@@ -64,6 +64,7 @@ import { costPage, pageFor, settingsPage, statusPage, usagePage, wbViews } from 
 import { COST_PAGE, costAddressOf } from './cost';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE, SETTINGS_SECTIONS } from './settings';
 import { RecoveryNotice } from './RecoveryNotice';
+import { SourceDialogHost } from './SourceDialog';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { useThemeBootstrap } from './ThemePicker';
@@ -610,6 +611,7 @@ export function WorkbenchApp() {
             </div>
             <PageAssistant />
             <SwipeTuningPanel />
+            <SourceDialogHost />
             {capConfirm !== null && (
                 <Modal title="确认页面能力" onClose={() => settleCapabilityConfirm(false)}>
                     <div className="space-y-3 text-sm">

@@ -1,6 +1,6 @@
 // workView.ts —— 项目页左栏「工作」列表与中间对话区共享的小状态（2026-12-28 u64）。
 //
-// 左栏工作列表（待我处理 + Works 卡片）搬到项目页左栏 viewset（`ProjectWorksView`）后，
+// 左栏工作列表（Works 卡片）搬到项目页左栏 viewset（`ProjectWorksView`）后，
 // 它与中间对话区（`ChatBody`）不再是同一棵组件树 —— 但两边要联动：
 //   · 左栏点「待答」→ 中间区切回 dir bot 会话并跳 AskCard；
 //   · 左栏点带 worker 的条目 / 侧栏蜂窝绿格 → 导航到 `/chat/<sessionId>`

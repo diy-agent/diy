@@ -150,6 +150,10 @@ export class StreamHub {
     private started = false;
     private closed = false;
     private attempt = 0;
+    /** 退避重连的 sleep 中途叫醒（wake() 用：从睡眠/后台回来别干等 30s） */
+    private wakeSleep: (() => void) | undefined;
+    /** 页面级唤醒监听（visibilitychange / online）是否已装、卸载函数 */
+    private wakeListenersOff: (() => void) | undefined;
     /** 连接状态监听的记录（首次连上 / 断开 / 重连都会回调；只报变化，不重复报） */
     private readonly connectionListeners = new Set<(connected: boolean) => void>();
     private connected = false;
@@ -287,8 +291,74 @@ export class StreamHub {
         this.waiters.clear();
     }
 
+    /**
+     * 从睡眠 / 后台恢复时叫一下（visibilitychange 变可见 / online 事件会自动调；也可手动调）：
+     *   · 连接断着 → 立刻结束退避等待、马上重连（不等 backoff 上限 30s）；
+     *   · 连接在、但某条流超过阈值没收到任何帧（含 keepalive）→ 立刻 abort 重开
+     *     （新流首帧 ready → 上层重拉快照填睡眠期间的空洞；不等 30s 静默看门狗）。
+     */
+    wake(): void {
+        if (this.closed || this.rpcUrl === undefined) return;
+        if (this.binding === undefined) {
+            this.attempt = 0;
+            this.wakeSleep?.();
+            return;
+        }
+        const now = Date.now();
+        for (const [topic, controller] of [...this.controllers]) {
+            const keepaliveMs = this.readyKeepalive.get(topic);
+            // 阈值：min(idleTimeoutMs, max(15s, 2×keepalive))—— 测试能调小 idleTimeoutMs，生产取 20s
+            const threshold = Math.min(this.idleTimeoutMs, Math.max(15_000, (keepaliveMs ?? 10_000) * 2));
+            const last = this.lastFrameAt.get(topic) ?? 0;
+            if (now - last <= threshold) continue;
+            this.controllers.delete(topic);
+            this.lastFrameAt.delete(topic);
+            this.readyKeepalive.delete(topic);
+            controller.abort();
+            this.reopen(topic);
+        }
+    }
+
+    /** 退避等待（可被 wake() 提前叫醒） */
+    private sleepUnlessWoken(ms: number): Promise<void> {
+        return new Promise((resolve) => {
+            let settled = false;
+            const finish = (): void => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                if (this.wakeSleep === finish) this.wakeSleep = undefined;
+                resolve();
+            };
+            const timer = setTimeout(finish, ms);
+            this.wakeSleep = finish;
+        });
+    }
+
+    /** 装页面级唤醒监听（浏览器才有 document/window；Node 测试 / SSR 里自动跳过） */
+    private installWakeListeners(): void {
+        if (this.wakeListenersOff !== undefined) return;
+        type Target = { addEventListener?: (type: string, cb: () => void) => void; removeEventListener?: (type: string, cb: () => void) => void };
+        const doc = (globalThis as { document?: Target & { visibilityState?: string } }).document;
+        const win = globalThis as unknown as Target;
+        const onVisible = (): void => {
+            if (doc?.visibilityState === 'hidden') return;
+            this.wake();
+        };
+        doc?.addEventListener?.('visibilitychange', onVisible);
+        win.addEventListener?.('online', onVisible);
+        if (doc?.addEventListener === undefined && win.addEventListener === undefined) return;
+        this.wakeListenersOff = () => {
+            doc?.removeEventListener?.('visibilitychange', onVisible);
+            win.removeEventListener?.('online', onVisible);
+        };
+    }
+
     close(): void {
         this.closed = true;
+        this.wakeListenersOff?.();
+        this.wakeListenersOff = undefined;
+        this.wakeSleep?.();
         if (this.watchdog !== undefined) {
             clearInterval(this.watchdog);
             this.watchdog = undefined;
@@ -313,6 +383,7 @@ export class StreamHub {
     private start(): void {
         if (this.started || this.closed || this.rpcUrl === undefined) return;
         this.started = true;
+        this.installWakeListeners();
         void this.loop();
         if (this.watchdog === undefined) {
             this.watchdog = setInterval(() => this.checkStalls(), this.watchdogIntervalMs);
@@ -370,7 +441,7 @@ export class StreamHub {
                 this.reconnect.baseMs * 2 ** Math.min(this.attempt, 6),
             );
             this.attempt += 1;
-            await sleep(wait);
+            await this.sleepUnlessWoken(wait);
         }
     }
 

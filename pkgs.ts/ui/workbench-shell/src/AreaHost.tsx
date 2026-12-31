@@ -404,7 +404,19 @@ function ModeMenu({
             >
                 <span aria-hidden="true">⋯</span>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="wb-menu" style={{ width: MENU_WIDTH }}>
+            <DropdownMenuContent
+                align="end"
+                className="wb-menu"
+                style={{ width: MENU_WIDTH }}
+                // 菜单是 portal，但 React 合成事件仍沿组件树冒到区域条的「单击折叠 / 双击最大化」手势上
+                // —— 点菜单项会让区域莫名折叠 / 最大化（2026-12-30 报：点「显示源码」把工作视图最大化了）。
+                // 菜单里的任何点击/按下都在这里截住，并续 400ms 手势静默。
+                onClick={(event) => {
+                    event.stopPropagation();
+                    onInteract?.();
+                }}
+                onPointerDown={() => onInteract?.()}
+            >
                 {hasModes && (
                     <DropdownMenuRadioGroup
                         value={now}

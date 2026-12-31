@@ -5,7 +5,8 @@
 //   · 主视图只显示进行中 Work（open 且有 WorkItem），closed Work 收进「历史工作」折叠区（默认收起）；
 //   · 不再有独立的「Worker 会话」区块：worker 融进 Work 卡片（每个 Work 至多一条当前/最新租约）；
 //   · Work 卡片可展开/收起（默认展开 = 可验收 或 有 active 租约），展开显示 worker / WorkItem / 验收；
-//   · 「待我处理」待验收行显示完整标题（不截断），可点开定位到 Work 卡片，可一键去 worker 会话；
+//   · 待验收（WorkItem 全 done/closed 的 open Work）= 工作卡的状态：排 Works 最上面 + amber 令牌高亮 +
+//     默认展开（2026-12-30 用户：单独的「待我处理」区块去掉）；卡内仍可验收 / 打回 / 点 worker；
 //   · 历史工作展开后，closed / 无 WorkItem 旧 Work 及其 worker 会话仍能点到（openLinkedChat）；
 //   · 计数反映过滤后的数量。
 
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
         }
     >,
     opened: [] as string[],
+    selectedChat: null as Record<string, unknown> | null,
     conversationSnapshot: { asks: [] as Array<Record<string, unknown>> },
     /** useWorks 的订阅者（模拟 entity-chat 的 useSyncExternalStore store） */
     worksListeners: new Set<() => void>(),
@@ -92,6 +94,7 @@ vi.mock('@diy-agent/entity-chat', async () => {
                 mocks.refreshCalls += 1;
                 return mocks.refreshImpl();
             },
+            refreshSessions: () => undefined,
         },
         useLedgerChange: (_chatId: string, onChange: () => void) => {
             const ref = React.useRef(onChange);
@@ -123,7 +126,7 @@ vi.mock('@diy-agent/entity-chat', async () => {
             subscribe: () => () => {},
             get: () => mocks.conversationSnapshot,
         }),
-        useSelectedChat: () => null,
+        useSelectedChat: () => mocks.selectedChat,
         openLinkedChat: (sessionId: string) => {
             mocks.opened.push(sessionId);
             return Promise.resolve();
@@ -131,8 +134,51 @@ vi.mock('@diy-agent/entity-chat', async () => {
         navigate: () => {},
         addressOf: (page: string, id?: string) => (id === undefined ? `/${page}` : `/${page}/${id}`),
         BotAvatar: () => null,
+        BotStatusGlyph: () => null,
+        ModelChip: () => null,
+        cacheChipViewOf: () => undefined,
+        contextWindowOf: () => undefined,
+        useProviders: () => [],
+        useSessionCacheOf: () => undefined,
+        useSessionInfoOf: () => undefined,
+        useSessionModelOf: () => '',
+        useRunningOf: () => 0,
+        useBrokenOf: () => 0,
+        useStatusMotion: () => 'breathe',
+        BOT_STATE_RING: {
+            error: 'ring-2 ring-destructive',
+            asking: 'ring-2 ring-sky-500',
+            running: 'ring-2 ring-emerald-500',
+            paused: 'ring-1 ring-foreground/20',
+            unstarted: '',
+        },
+        BOT_STATE_DASHED_RING: 'border border-dashed border-muted-foreground/70',
+        botStateMotionClass: () => '',
+        botStatePings: () => false,
+        ContextWindowArc: () => null,
+        useSessionWindowRatio: () => ({ ratio: undefined, tokens: undefined, windowTokens: undefined }),
+        windowRatioTitleOf: () => '',
         PriorityBadge: ({ priority }: { priority: string }) =>
             React.createElement('span', { 'data-priority-badge': priority }, priority),
+        MenuButton: ({
+            title,
+            items,
+        }: {
+            title?: string;
+            items?: Array<{ key: string; label: string; onClick: () => void }>;
+        }) =>
+            React.createElement(
+                'button',
+                {
+                    type: 'button',
+                    'data-more-menu': title ?? '更多',
+                    onClick: () => items?.[0]?.onClick(),
+                },
+                items?.[0]?.label ?? '⋮',
+            ),
+        Modal: () => null,
+        CodePane: () => null,
+        toYamlDisplay: (value: unknown) => JSON.stringify(value),
         chatTitle: (chat: Record<string, unknown>) => String(chat['title'] ?? chat['id'] ?? ''),
         formatAtAbsolute: (at?: number) => (at === undefined ? undefined : `T${String(at)}`),
         formatWorkActivity: () => undefined,
@@ -188,6 +234,7 @@ function textOf(selector: string): string | undefined {
 beforeEach(() => {
     vi.resetModules();
     mocks.opened = [];
+    mocks.selectedChat = null;
     mocks.worksListeners.clear();
     mocks.ledgerListeners = [];
     mocks.refreshCalls = 0;
@@ -318,19 +365,60 @@ describe('BotSideColumn 工作视图收拢（#262）', () => {
         expect(container.querySelector('[data-history-work="w-closed"]')).not.toBeNull();
         expect(container.querySelector('[data-history-work="w-legacy"]')).not.toBeNull();
 
-        const closedWorker = container.querySelector('[data-history-worker="w-closed"]') as HTMLButtonElement | null;
+        // 历史工作用同款 Work 卡片（2026-12-30）：worker 卡片仍是卡片最上面那张 BotCard
+        const closedWorker = container.querySelector(
+            '[data-history-work="w-closed"] [data-work-worker="w-closed"]',
+        ) as HTMLButtonElement | null;
         expect(closedWorker).not.toBeNull();
         await act(async () => {
             closedWorker?.click();
         });
         expect(mocks.opened).toEqual(['sess-closed']);
 
-        const legacyWorker = container.querySelector('[data-history-worker="w-legacy"]') as HTMLButtonElement | null;
+        const legacyWorker = container.querySelector(
+            '[data-history-work="w-legacy"] [data-work-worker="w-legacy"]',
+        ) as HTMLButtonElement | null;
         expect(legacyWorker).not.toBeNull();
         await act(async () => {
             legacyWorker?.click();
         });
         expect(mocks.opened).toEqual(['sess-closed', 'sess-legacy']);
+        // 历史卡片与进行中同一套：卡片头 / WorkItem 列表
+        expect(container.querySelector('[data-history-work="w-closed"] [data-work-card="w-closed"]')).not.toBeNull();
+        expect(textOf('[data-history-work="w-closed"]')).toContain('已完成工作');
+        expect(textOf('[data-history-work="w-closed"]')).toContain('closed');
+    });
+
+    it('历史工作分页：默认只渲染 100 条，点「加载更多」再加 100 条', async () => {
+        const many: Array<Record<string, unknown>> = [];
+        const summaries: Record<string, { rows: Array<Record<string, unknown>>; leases: Array<Record<string, unknown>> }> =
+            {};
+        for (let i = 0; i < 105; i += 1) {
+            const id = `w-h-${i}`;
+            many.push({ id, projectId: 'proj:1', status: 'closed', title: `历史 ${i}`, number: 100 + i });
+            summaries[id] = { rows: [{ id: 'i', number: 1, workitem: '做完', status: 'closed' }], leases: [] };
+        }
+        mocks.works = [...mocks.works, ...many];
+        mocks.summaries = { ...mocks.summaries, ...summaries };
+        await renderColumn();
+
+        const toggle = container.querySelector('[data-history-toggle]') as HTMLButtonElement | null;
+        expect(toggle).not.toBeNull();
+        expect(toggle?.textContent).toContain('历史工作 (107)');
+        await act(async () => {
+            toggle?.click();
+        });
+
+        // 默认只渲染 100 条 + 「加载更多」
+        expect(container.querySelectorAll('[data-history-work]')).toHaveLength(100);
+        const more = container.querySelector('[data-history-more]') as HTMLButtonElement | null;
+        expect(more).not.toBeNull();
+        expect(more?.textContent).toContain('已显示 100 / 107');
+        await act(async () => {
+            more?.click();
+        });
+        expect(container.querySelectorAll('[data-history-work]')).toHaveLength(107);
+        expect(container.querySelector('[data-history-more]')).toBeNull();
     });
 
     it('进行中 Work 没有 active 租约时取最新一条（fencingToken 最大），默认收起，展开后可见', async () => {
@@ -341,10 +429,10 @@ describe('BotSideColumn 工作视图收拢（#262）', () => {
         ];
         await renderColumn();
 
-        // 无 active 租约且不可验收 → 默认收起，worker 行不可见
+        // 无 active 租约且不可验收 → 默认收起；worker 卡片在 Work 卡最上面（2026-12-30 用户），收起时也可见
         const wrap = container.querySelector('[data-work-card-wrap="w-open"]');
         expect(wrap?.getAttribute('data-work-expanded')).toBe('false');
-        expect(container.querySelector('[data-worker-entry="w-open"]')).toBeNull();
+        expect(container.querySelector('[data-worker-entry="w-open"]')).not.toBeNull();
 
         const header = container.querySelector('[data-work-card="w-open"]') as HTMLButtonElement | null;
         await act(async () => {
@@ -363,6 +451,13 @@ describe('BotSideColumn 工作视图收拢（#262）', () => {
 });
 
 describe('BotSideColumn Work/Worker 一体化（#267）', () => {
+    it('每张 Work 卡右上角有更多菜单（含「显示源码」）', async () => {
+        await renderColumn();
+        const menu = container.querySelector('[data-work-more="w-open"]') as HTMLElement | null;
+        expect(menu).not.toBeNull();
+        expect(menu?.querySelector('[data-more-menu]')?.textContent).toContain('显示源码');
+    });
+
     it('Work 卡片点卡片头可展开/收起，收起时只露摘要行', async () => {
         await renderColumn();
 
@@ -388,7 +483,7 @@ describe('BotSideColumn Work/Worker 一体化（#267）', () => {
         expect(container.querySelector('[data-work-items="w-open"]')).not.toBeNull();
     });
 
-    it('待验收行显示完整标题（不截断），可点开定位 Work 卡片，并可一键去 worker 会话', async () => {
+    it('待验收卡排 Works 最上面 + amber 令牌高亮 + 默认展开（无单独「待我处理」区块）', async () => {
         const longTitle = 'bug：验收不通过 —— 旧 pending 委派挡住 Work 验收的问题需要修掉';
         mocks.works.push({
             id: 'w-ready',
@@ -412,36 +507,60 @@ describe('BotSideColumn Work/Worker 一体化（#267）', () => {
         };
         await renderColumn();
 
-        // 待验收行完整标题（没有 shortText 的省略号截断）
-        const openBtn = container.querySelector('[data-todo-work-open="w-ready"]') as HTMLButtonElement | null;
-        expect(openBtn).not.toBeNull();
-        const todoText = textOf('[data-todo-work="w-ready"]') ?? '';
-        expect(todoText).toContain(longTitle);
-        expect(todoText).not.toContain('…');
-        expect(todoText).toContain('#9');
+        // 不再有单独的「待我处理」区块（2026-12-30 用户）
+        expect(container.textContent).not.toContain('待我处理');
+        expect(container.querySelector('[data-todo-work]')).toBeNull();
 
-        // 可验收 → 默认展开的 Work 卡片
+        // 待验收卡排在 Works 最上面（只是状态导致的位置变化）
+        const cards = [...container.querySelectorAll('[data-work-card-wrap]')].map((el) =>
+            el.getAttribute('data-work-card-wrap'),
+        );
+        expect(cards[0]).toBe('w-ready');
+
+        // 卡片本身普通色（整卡 amber 描边会和选中态撞色），只有「可验收归档」审批区块高亮
+        const box = container.querySelector('[data-work-card-box="w-ready"]')!;
+        expect(box.getAttribute('data-work-ready')).toBe('true');
+        expect(box.className).not.toContain('amber');
+        expect(box.className).not.toContain('bg-amber-500');
+        expect(textOf('[data-work-card="w-ready"]')).toContain(longTitle);
+        expect(textOf('[data-work-card="w-ready"]')).toContain('#9');
+
+        const approval = container.querySelector('[data-work-approval="w-ready"]')!;
+        expect(approval.className).toContain('bg-amber-500/10');
+        expect(approval.className).toContain('border-amber-500/40');
+        expect(textOf('[data-work-approval="w-ready"]')).toContain('可验收归档');
+
+        // 审批区块在 bot panel（worker 行）下方、Work 卡按钮上方（不在可折叠的卡片头按钮里）
+        const approvalEl = container.querySelector('[data-work-approval="w-ready"]')!;
+        const workerRow = container.querySelector('[data-work-worker-row="w-ready"]')!;
+        const cardBtn = container.querySelector('[data-work-card="w-ready"]')!;
+        expect(workerRow.compareDocumentPosition(approvalEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(approvalEl.compareDocumentPosition(cardBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(cardBtn.querySelector('[data-work-approval]')).toBeNull();
+
+        // 待验收卡默认展开（不被折叠），验收 / 打回按钮就在高亮区块里
         const wrap = container.querySelector('[data-work-card-wrap="w-ready"]')!;
         expect(wrap.getAttribute('data-work-expanded')).toBe('true');
+        expect(container.querySelector('[data-work-card-accept="w-ready"]')).not.toBeNull();
+        expect(container.querySelector('[data-work-card-reject="w-ready"]')).not.toBeNull();
 
-        // 先收起，再点待验收条目 → 展开并高亮
+        // 折叠卡片后审批区块仍在（不随折叠隐藏）
         const header = container.querySelector('[data-work-card="w-ready"]') as HTMLButtonElement;
         await act(async () => {
             header.click();
         });
         expect(wrap.getAttribute('data-work-expanded')).toBe('false');
-
+        expect(container.querySelector('[data-work-approval="w-ready"]')).not.toBeNull();
         await act(async () => {
-            openBtn?.click();
+            header.click();
         });
         expect(wrap.getAttribute('data-work-expanded')).toBe('true');
-        expect(wrap.className).toContain('ring-sky-400');
 
-        // 一键去 worker 会话
-        const workerBtn = container.querySelector('[data-todo-worker="w-ready"]') as HTMLButtonElement | null;
-        expect(workerBtn).not.toBeNull();
+        // 卡里的 worker 行仍可点开 worker 会话
+        const workerEntry = container.querySelector('[data-worker-entry="w-ready"]') as HTMLButtonElement | null;
+        expect(workerEntry).not.toBeNull();
         await act(async () => {
-            workerBtn?.click();
+            workerEntry?.click();
         });
         expect(mocks.opened).toEqual(['sess-ready']);
     });
@@ -457,12 +576,12 @@ describe('验收后不刷新页面就更新（2026-12-30 回归）', () => {
         };
     });
 
-    it('点「验收」→ 不等 30s 轮询 / 不刷新页面，Work 立刻从待验收与进行中消失', async () => {
+    it('点「验收」→ 不等 30s 轮询 / 不刷新页面，Work 立刻从 Works 消失', async () => {
         await renderColumn();
-        expect(container.querySelector('[data-todo-work="w-open"]')).not.toBeNull();
+        expect(container.querySelector('[data-work-card-box="w-open"]')?.getAttribute('data-work-ready')).toBe('true');
         expect(container.querySelector('[data-work-card="w-open"]')).not.toBeNull();
 
-        const acceptBtn = container.querySelector('[data-todo-accept]') as HTMLButtonElement | null;
+        const acceptBtn = container.querySelector('[data-work-card-accept="w-open"]') as HTMLButtonElement | null;
         expect(acceptBtn).not.toBeNull();
         await act(async () => {
             acceptBtn?.click();
@@ -471,10 +590,8 @@ describe('验收后不刷新页面就更新（2026-12-30 回归）', () => {
 
         // 验收成功后本端立刻重拉 works 投影（不是等 30s 一轮的 chat.list）
         expect(mocks.refreshCalls).toBeGreaterThanOrEqual(1);
-        expect(container.querySelector('[data-todo-work="w-open"]')).toBeNull();
         expect(container.querySelector('[data-work-card="w-open"]')).toBeNull();
-        expect(container.textContent).not.toContain('待验收：');
-        expect(container.textContent).toContain('待我处理 (0)');
+        expect(container.querySelector('[data-work-card-box="w-open"]')).toBeNull();
     });
 
     it('服务端广播 ledger.changed（自动验收 / 别的页面验收）→ 收流后重拉 works，页面立即变', async () => {
@@ -489,7 +606,6 @@ describe('验收后不刷新页面就更新（2026-12-30 回归）', () => {
 
         expect(mocks.refreshCalls).toBeGreaterThanOrEqual(1);
         expect(container.querySelector('[data-work-card="w-open"]')).toBeNull();
-        expect(container.querySelector('[data-todo-work="w-open"]')).toBeNull();
     });
 });
 
@@ -544,7 +660,7 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
         ).toBe('未请审');
     });
 
-    it('执行者信息：状态 / fencing token / 心跳 / 过期时刻，可点开 worker 会话', async () => {
+    it('worker 卡片：头像 + 名字（#number）+ 状态，可点开 worker 会话；不再显示 fencing / 心跳文字', async () => {
         mocks.works = [
             {
                 id: 'w-exec',
@@ -568,13 +684,15 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
         };
         await renderColumn();
 
-        const row = container.querySelector('[data-work-card-wrap="w-exec"] [data-work-executor="w-exec"]');
+        const row = container.querySelector('[data-work-card-wrap="w-exec"] [data-work-worker="w-exec"]');
         expect(row).not.toBeNull();
-        expect(row?.getAttribute('data-work-executor-status')).toBe('active');
-        expect(row?.textContent).toContain('执行者 · 运行中');
-        expect(row?.textContent).toContain('fencing #3');
-        expect(textOf('[data-work-card-wrap="w-exec"] [data-work-executor-heartbeat="w-exec"]')).toBe('心跳 T1000');
-        expect(textOf('[data-work-card-wrap="w-exec"] [data-work-executor-expires="w-exec"]')).toBe('过期 T2000');
+        expect(row?.getAttribute('data-bot-card')).toBe('worker');
+        // worker bot 名字：bots 表里查不到 → 回退 `#<Work number>`
+        expect(row?.textContent).toContain('#7');
+        // 旧的执行者文字块（fencing / 心跳 / 过期）不再显示
+        expect(row?.textContent).not.toContain('fencing');
+        expect(row?.textContent).not.toContain('心跳');
+        expect(row?.textContent).not.toContain('过期');
 
         await act(async () => {
             (row as HTMLButtonElement).click();
@@ -667,5 +785,63 @@ describe('BotSideColumn 优先级（#278）', () => {
         expect(container.querySelector('[data-work-card-wrap="w-p0"] [data-priority-badge="P0"]')).not.toBeNull();
         expect(container.querySelector('[data-work-card-wrap="w-p2"] [data-priority-badge="P2"]')).not.toBeNull();
         expect(container.querySelector('[data-work-card-wrap="w-open"] [data-priority-badge]')).toBeNull();
+    });
+});
+
+describe('工作视图选中态（2026-12-30：bot 卡 + work 卡 = 一个整体框）', () => {
+    it('选中 worker 会话 → 这个 Work 框整体选中（一个框）；worker 行与 work 在同一个框里', async () => {
+        mocks.selectedChat = { id: 'sess-active', type: 'worker' };
+        await renderColumn();
+
+        const wrap = container.querySelector('[data-work-card-wrap="w-open"]');
+        expect(wrap?.getAttribute('data-work-selected')).toBe('true');
+        expect(container.querySelectorAll('[data-work-selected="true"]')).toHaveLength(1);
+        // bot 卡 + work 卡在一个框里（不是两个框）
+        const box = container.querySelector('[data-work-card-box="w-open"]');
+        expect(box?.querySelector('[data-work-worker="w-open"]')).not.toBeNull();
+        expect(box?.className ?? '').toContain('ring-sky-400');
+        // 嵌在框里的 worker 卡自己不再带边框
+        expect(container.querySelector('[data-worker-entry="w-open"]')?.className ?? '').not.toContain('border');
+        // dir bot 卡片没被选中
+        expect(container.querySelector('[data-dir-bot-entry]')?.className ?? '').not.toContain('border-sky-400');
+    });
+
+    it('没派 worker 的进行中 Work 也有 bot 卡片（占位 / 未开工）', async () => {
+        mocks.works = [
+            { id: 'w-noworker', projectId: 'proj:1', status: 'open', title: '没派活的 Work', number: 8 },
+        ];
+        mocks.summaries = {
+            'w-noworker': { rows: [{ id: 'i1', number: 1, workitem: '做', status: 'open' }], leases: [] },
+        };
+        // 当前在看项目房（主 bot 选中）→ 点占位卡后选中要让给占位的 Work（只能有一个 bot 被选中）
+        mocks.selectedChat = { id: 'proj:1', type: 'project' };
+        await renderColumn();
+        expect(container.querySelector('[data-dir-bot-entry]')?.className ?? '').toContain('border-sky-400');
+
+        const worker = container.querySelector('[data-work-card-box="w-noworker"] [data-work-worker="w-noworker"]');
+        expect(worker).not.toBeNull();
+        expect(worker?.getAttribute('data-bot-card')).toBe('worker');
+        expect(worker?.getAttribute('data-worker-placeholder')).toBe('true');
+        expect(worker?.textContent).toContain('#8');
+        // 占位 = 头像虚线环（unstarted）；有 worker 的卡没有虚线环
+        expect(worker?.querySelector('[data-bot-avatar-ring="unstarted"]')).not.toBeNull();
+        expect(
+            container.querySelector('[data-worker-entry="w-exec"] [data-bot-avatar-ring="unstarted"]'),
+        ).toBeNull();
+
+        // 点占位卡 → 选中这个 Work 并展开（没有 worker 会话也能选中）
+        const wrap = container.querySelector('[data-work-card-wrap="w-noworker"]');
+        expect(wrap?.getAttribute('data-work-selected')).toBe('false');
+        expect(wrap?.getAttribute('data-work-expanded')).toBe('false');
+        await act(async () => {
+            (worker as HTMLElement).click();
+        });
+        expect(wrap?.getAttribute('data-work-selected')).toBe('true');
+        expect(wrap?.getAttribute('data-work-expanded')).toBe('true');
+        expect(container.querySelectorAll('[data-work-selected="true"]')).toHaveLength(1);
+        // 主 bot 卡片失去选中（同一时刻只有一个 bot 选中）
+        expect(container.querySelector('[data-dir-bot-entry]')?.className ?? '').not.toContain('border-sky-400');
+        // 占位卡整条都是点击区（w-full）
+        expect(worker?.className ?? '').toContain('w-full');
     });
 });

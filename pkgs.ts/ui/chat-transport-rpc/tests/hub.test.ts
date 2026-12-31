@@ -103,6 +103,41 @@ beforeEach(() => {
 });
 
 describe('StreamHub 的静默卡死检测与重试', () => {
+    it('wake()：流超过阈值没帧时立刻重开（睡眠/后台回来后不等看门狗）；新鲜的流不动', async () => {
+        script = {
+            chat: (_chat, attempt) => {
+                if (attempt === 1) {
+                    return (async function* () {
+                        yield { kind: 'ready', keepaliveMs: 10 };
+                        await new Promise<void>(() => undefined);
+                        yield undefined;
+                    })();
+                }
+                return (async function* () {
+                    yield { kind: 'ready', keepaliveMs: 10 };
+                    yield { kind: 'running', botIds: ['b1'] };
+                    await new Promise<void>(() => undefined);
+                })();
+            },
+        };
+        // 看门狗间隔拉很大：只有 wake() 能触发重开（阈值 = min(idleTimeoutMs, 15s) = 40ms）
+        const hub = hubOf({ idleTimeoutMs: 40, watchdogIntervalMs: 600_000 });
+        const seen: unknown[] = [];
+        hub.subscribe(topicOfChat('c-wake'), (event) => seen.push(event));
+        await waitFor(() => seen.length >= 1);
+        // 刚收到帧（不 stale）→ wake 不该重开
+        hub.wake();
+        await wait(20);
+        expect(attempts).toBe(1);
+        // 超过阈值没帧（模拟睡眠后醒来）→ wake 立刻重开，新流 ready → 上层重拉快照
+        await wait(60);
+        hub.wake();
+        await waitFor(() => seen.length >= 3, 1500);
+        expect(attempts).toBeGreaterThanOrEqual(2);
+        expect(seen).toContainEqual({ kind: 'running', botIds: ['b1'] });
+        hub.close();
+    });
+
     it('超时没有任何帧的流会被判死并重开（新流送 ready）', async () => {
         script = {
             chat: (_chat, attempt) => {

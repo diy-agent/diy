@@ -42,6 +42,7 @@ import {
     useUnreadOf,
 } from '../store';
 import { isPlainLeftClick } from './link';
+import { ContextWindowArc, useSessionWindowRatio, windowRatioTitleOf } from '../contextWindow';
 /**
  * 房间状态全部按 **docs/standards/design.md §6.5「信息的三个层级」** 摆位：聊天窗口是来源、侧栏是就近索引、
  * 标题栏是全局总量。改这一行之前先读那一节（表里写了每个事实该出现在哪、以及为什么有些格子
@@ -147,6 +148,9 @@ export function ChatRowView({
     // **聚合子任务**的运行态（子行自己会亮，同一个状态在树上出现两次，还被读成“项目在跑”）；
     // 这里只看这个项目房间自己的状态。
     const isProject = chat.type === 'project';
+    // 项目 bot（dir bot）自己的上下文窗口占用：与所有 bot 头像同一份 window 半圆环
+    // （2026-12-30 用户：project bot 的 Folder 图标缺 token window 环）
+    const projectWindow = useSessionWindowRatio(isProject ? chat.id : '');
     const isWork = chat.type === 'task';
     const running = useRunningOf(chat.id) > 0;
     /**
@@ -268,7 +272,13 @@ export function ChatRowView({
                 </Button>
             )}
 
-            <span className="relative inline-flex shrink-0">
+            <span
+                className={`relative inline-flex shrink-0 ${
+                    isProject ? 'size-5 items-center justify-center' : ''
+                }`}
+                {...(isProject ? { title: windowRatioTitleOf(projectWindow) } : {})}
+            >
+                {isProject && <ContextWindowArc ratio={projectWindow.ratio} box={20} />}
                 {/* 只画形状，不接点击：状态切换现在有行尾那颗**显式**的关闭/打开按钮。
                     一颗图标既当状态又当开关，双击误触就直接把任务关了（用户报过这个隐含交互）。 */}
                 <StatusGlyph chat={chat} iconClass="size-3.5" running={running} broken={broken > 0} />

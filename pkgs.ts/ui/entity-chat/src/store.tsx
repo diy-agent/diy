@@ -520,6 +520,20 @@ export function useSessionModelOf(chatId: string): string {
     );
 }
 
+/**
+ * 只订阅一个房间的会话概况（`chat.sessions` 里的那一条；还没拉过 / 没建会话 = undefined）。
+ *
+ * 工作视图的 bot 卡片拿它画「上下文 window 半圆」（`stats.tokens / windowTokens`）；
+ * worker 会话也能查（`chat.sessions` 对 worker session id 一样成立）。
+ */
+export function useSessionInfoOf(chatId: string): SessionInfo | undefined {
+    return React.useSyncExternalStore(
+        subscribeShell,
+        () => state.sessions[chatId]?.[0],
+        () => state.sessions[chatId]?.[0],
+    );
+}
+
 /** 只订阅一个房间的「缓存剩余时间」估算（`chat.sessions` 的 `stats.cache`；#240 §6.2） */
 export function useSessionCacheOf(chatId: string): SessionCacheState | undefined {
     return React.useSyncExternalStore(
@@ -1707,14 +1721,16 @@ export const actions = {
      * 失败会 rethrow（同时也写 state.error）：对话框要靠这个信号决定「描述草稿清不清」——
      * 建任务失败还清掉草稿，等于把用户写的一大段话丢了一次。
      */
-    createWork(projectId: string, name: string): Promise<void> {
+    createWork(projectId: string, name: string, workItems: string[]): Promise<void> {
         const project = chatOf(projectId);
         const trimmed = name.trim();
-        if (trimmed === '') return Promise.resolve();
+        const items = workItems.map((text) => text.trim()).filter((text) => text !== '');
+        if (trimmed === '' || items.length === 0) return Promise.resolve();
         return client.works
             .create({
                 projectId,
                 title: trimmed,
+                workItems: items,
                 ...(typeof project?.dir === 'string' ? { dir: project.dir } : {}),
             })
             .then((chat) => actions.openEntity(entityAddressOf(chat)))

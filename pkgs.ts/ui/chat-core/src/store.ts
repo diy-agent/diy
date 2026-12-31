@@ -37,10 +37,23 @@ export interface ConversationModel {
     reload(limit?: number): void;
 }
 
+/**
+ * 流式 item 更新（status=streaming）的通知节流（2026-12-31）：模型每吐一个 delta，服务端就推一条
+ * 「整条 item」；一条事件一次 emit → 一帧一次整页重渲。长回合（几十步 / 几万输出 token）里
+ * 上万条 delta 事件会把浏览器主线程占满 —— 页面卡在接收 delta 事件、点不动，刷新才看到已完成。
+ *
+ * 只节流 streaming item：首条立即发（有输出立刻可见），其后最多每 `STREAM_EMIT_MS` 发一次（最新状态）；
+ * 其它事件（running / done item / turn.end / ask…）照旧立刻发（状态机收敛不拖）。
+ */
+const STREAM_EMIT_MS = 100;
+
 export class ConversationStore implements ConversationModel {
     private state: ConversationState = emptyState();
     private readonly listeners = new Set<() => void>();
     private loadToken = 0;
+    /** 节流计时器：streaming item 合帧通知（见 STREAM_EMIT_MS） */
+    private emitTimer: ReturnType<typeof setTimeout> | undefined;
+    private lastEmitAt = 0;
     /**
      * 在途 reload 期间到达的流事件：快照落地后按原序重放（2026-12-30）。
      *
@@ -86,7 +99,34 @@ export class ConversationStore implements ConversationModel {
 
     private emit(next: ConversationState): void {
         this.state = next;
+        this.emitNow();
+    }
+
+    /** 立刻通知订阅者（新的 state 已在 this.state 里）；顺带取消挂着的合帧通知 */
+    private emitNow(): void {
+        if (this.emitTimer !== undefined) {
+            clearTimeout(this.emitTimer);
+            this.emitTimer = undefined;
+        }
+        this.lastEmitAt = Date.now();
         for (const listener of this.listeners) listener();
+    }
+
+    /**
+     * streaming item 的合帧通知：距上次通知满 STREAM_EMIT_MS 就立刻发，否则攒到计时器到点发
+     * （state 已更新，`get()` 永远是最新；只是不每条都惊动 React 整页重渲）。
+     */
+    private emitCoalesced(): void {
+        const wait = STREAM_EMIT_MS - (Date.now() - this.lastEmitAt);
+        if (wait <= 0) {
+            this.emitNow();
+            return;
+        }
+        if (this.emitTimer !== undefined) return;
+        this.emitTimer = setTimeout(() => {
+            this.emitTimer = undefined;
+            this.emitNow();
+        }, wait);
     }
 
     private apply(event: StreamEvent): void {
@@ -105,7 +145,10 @@ export class ConversationStore implements ConversationModel {
         const next = applyEvent(this.state, event);
         // 认不出的 frame（含 keepalive 被 mock 漏下来）不产生新对象：别白白惊动订阅者
         if (next === this.state) return;
-        this.emit(next);
+        this.state = next;
+        // 流式增量（逐 delta 的整条 item 更新）合帧通知；其余事件立刻通知
+        if (event.kind === 'item' && event.item.status === 'streaming') this.emitCoalesced();
+        else this.emitNow();
     }
 
     /** 箭头方法：surface 可以把 reload 直接当回调传（不解绑 this） */

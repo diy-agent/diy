@@ -319,7 +319,7 @@ export const AssembleGlobalsSchema = z.object({
                     .enum(['auto', 'human'])
                     .optional()
                     .describe(
-                        '生效的审批挡（Work 覆写 → project bot → 全局 → auto）：auto = 自动挡（满足条件时系统自动验收归档，不用等人）；human = 人接管（等人验收 / 打回）',
+                        '生效的审批挡（Work 覆写 → project bot → 全局 → auto）：auto = 自动挡（bot 可调 works.accept 验收 / 结案，不用等人；不自动关）；human = 人接管（只等人验收 / 打回）',
                     ),
                 flow: z
                     .object({

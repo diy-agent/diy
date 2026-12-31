@@ -64,20 +64,28 @@ export function CreateWorkDialog({
     suggestedName: string;
     onClose: () => void;
     /** 成功才 resolve：失败时草稿要留着（见 submit） */
-    onSubmit: (input: { name: string }) => void | Promise<void>;
+    onSubmit: (input: { name: string; workItems: string[] }) => void | Promise<void>;
 }) {
-    const form = useDraftForm(dialogOwner('create-task', project.id), 'create-task', { name: suggestedName });
+    const form = useDraftForm(dialogOwner('create-task', project.id), 'create-task', {
+        name: suggestedName,
+        workItems: '',
+    });
     const name = form.value.name;
+    // 建 Work 必须带 WorkItem（2026-12-30 用户裁）：一行一条
+    const workItems = form.value.workItems
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line !== '');
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState<string | null>(null);
     // 标题就是描述（2026-11-22）：不再有「任务名 + 可选描述」两栏 —— 建任务时写的那句
     // 就是它的标题，也是它在侧栏/项目树里显示的那句。长内容留给建成后的正文。
     const submit = (): void => {
-        if (name.trim() === '' || busy) return;
+        if (name.trim() === '' || workItems.length === 0 || busy) return;
         setBusy(true);
         setError(null);
         const submitted = form.value;
-        void Promise.resolve(onSubmit({ name: name.trim() }))
+        void Promise.resolve(onSubmit({ name: name.trim(), workItems }))
             .then(() => {
                 form.clearIfMatches(submitted);
                 onClose();
@@ -105,6 +113,18 @@ export function CreateWorkDialog({
                         className="w-full rounded-lg border bg-card px-2 py-1.5 outline-none"
                     />
                 </label>
+                <label className="block">
+                    <span className="mb-1 block text-xs text-muted-foreground">
+                        WorkItem（要做的事，一行一条；至少 1 条 —— 建 Work 必须带）
+                    </span>
+                    <textarea
+                        value={form.value.workItems}
+                        onChange={(event) => form.update({ workItems: event.target.value })}
+                        rows={3}
+                        placeholder="一行一条"
+                        className="w-full rounded-lg border bg-card px-2 py-1.5 text-sm outline-none"
+                    />
+                </label>
                 {error !== null && (
                     <p className="rounded-lg border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs">
                         {error}
@@ -126,7 +146,12 @@ export function CreateWorkDialog({
                 >
                     取消
                 </Button>
-                <Button disabled={name.trim() === '' || busy} onClick={submit} variant="default" size="lg">
+                <Button
+                    disabled={name.trim() === '' || workItems.length === 0 || busy}
+                    onClick={submit}
+                    variant="default"
+                    size="lg"
+                >
                     创建
                 </Button>
             </div>

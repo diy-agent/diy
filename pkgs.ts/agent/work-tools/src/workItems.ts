@@ -123,6 +123,15 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                         throw new Error('workitem（WorkItem全文）不能为空');
                     }
                 }
+                // 2026-12-30 用户裁：新建 WorkItem 不能直接建成 done —— 先建成 open，做完再标 done
+                // （防「一次 upsert 把条目建成 done」→ 自动挡当场满足条件）。
+                for (const item of items) {
+                    if (item.id === undefined && item.status === 'done') {
+                        throw new Error('新建 WorkItem 不能直接建成 done —— 先建成 open（不给 status），做完再标 done', {
+                            cause: { code: 'workitem/new-must-be-open' },
+                        });
+                    }
+                }
                 if (host.workerScope === true) {
                     // worker 房的受限视图（u78）：只能把已有条目 status → done（不能新建 / 改正文 / 标 closed）
                     for (const item of items) {
