@@ -68,6 +68,7 @@ export {
     clearWatchRegistry,
     dropWatchCache,
     watchedPaths,
+    watchedTargets,
     watchedValue,
     watchPaths,
     type WatchedValueOptions,
