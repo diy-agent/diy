@@ -67,7 +67,7 @@ export interface WorkItemPortStore {
     moveWorkItem(fromWorkId: string, workItemId: string, toWorkId: string): MaybePromise<WorkItemRecord>;
     appendJournal(
         chatId: string,
-        input: { kind: JournalKind; text: string; at?: number; workitemId?: string },
+        input: { kind: JournalKind; text: string; at?: number; workitemId?: string; writer?: string },
     ): MaybePromise<unknown>;
 }
 
@@ -79,6 +79,8 @@ export interface WorkItemPortStore {
  */
 export interface WorkItemHost {
     store: WorkItemPortStore;
+    /** 调用者 bot id（2026-12-31 Work #304 u1）：自动记的 journal 带上 writer；不传 = 不标作者 */
+    botId?: string;
     /**
      * 解析并校验调用方**显式传入**的 workId（2026-12-28：不再有「当前聚焦 Work」默认值）。
      * 宿主按房间范围校验（task 房只能是自己；dir bot 房只能是自己项目下的 Work；worker 房只能是

@@ -304,6 +304,11 @@ export interface JournalEntry {
      * 不需要维护「这条决策还有效吗」。
      */
     workitemId?: string;
+    /**
+     * 写这条日志的 actor（2026-12-31，Work #304 u1）：bot id（owner / worker）或 `human` / `system` 这类记号。
+     * 缺省 = 存量日志（当时没有作者列）—— 读端不把它认成「自己写的」。
+     */
+    writer?: string;
 }
 
 /**
@@ -688,7 +693,7 @@ export interface Store {
     /** 追加一条任务日志（append-only；回放用 `journalOf`） */
     appendJournal(
         chatId: string,
-        input: { kind: JournalKind; text: string; at?: number; workitemId?: string },
+        input: { kind: JournalKind; text: string; at?: number; workitemId?: string; writer?: string },
     ): JournalEntry;
     /**
      * 追加一条**账本变更档案**（2026-12-12，u253：从事件流搬出来的子表）。
@@ -3048,10 +3053,11 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         appendJournal(
             chatId: string,
-            input: { kind: JournalKind; text: string; at?: number; workitemId?: string },
+            input: { kind: JournalKind; text: string; at?: number; workitemId?: string; writer?: string },
         ): JournalEntry {
             const at = input.at ?? Date.now();
             const workitemId = input.workitemId === undefined || input.workitemId === '' ? undefined : input.workitemId;
+            const writer = input.writer === undefined || input.writer === '' ? undefined : input.writer;
             /*
              * 直接写 `journal` 表（2026-12-12，u252）。以前这一步是 `insertEvent({event:'journal'})`，
              * 而读端要的只是「这个房记过哪几条」—— 让内容走一遍事件流的形状（JSON data +
@@ -3059,7 +3065,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
              */
             const result = db
                 .prepare(
-                    `INSERT INTO work_journal (${journalBotColumn()}, at, kind, text, workitem_id, search_text) VALUES (?,?,?,?,?,?)`,
+                    `INSERT INTO work_journal (${journalBotColumn()}, at, kind, text, workitem_id, writer, search_text) VALUES (?,?,?,?,?,?,?)`,
                 )
                 .run(
                     chatId,
@@ -3067,6 +3073,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     input.kind,
                     input.text,
                     workitemId ?? null,
+                    writer ?? null,
                     extractItemText({ type: 'chat', data: { text: input.text } }, true),
                 );
             const seq = Number(result.lastInsertRowid);
@@ -3076,6 +3083,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 kind: input.kind,
                 text: input.text,
                 ...(workitemId === undefined ? {} : { workitemId }),
+                ...(writer === undefined ? {} : { writer }),
             };
             // 任务的日志同时追加到 <任务目录>/journal.jsonl（append-only 的天然形状）
             const work = readWork(chatId);
@@ -3091,7 +3099,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
              */
             const rows = db
                 .prepare(
-                    `SELECT seq, at, kind, text, workitem_id FROM work_journal WHERE ${journalBotColumn()} = ? ORDER BY seq DESC LIMIT ?`,
+                    `SELECT seq, at, kind, text, workitem_id, writer FROM work_journal WHERE ${journalBotColumn()} = ? ORDER BY seq DESC LIMIT ?`,
                 )
                 .all(chatId, limit) as Array<Record<string, unknown>>;
             return rows
@@ -3103,12 +3111,14 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                         ? (row['kind'] as JournalKind)
                         : 'progress';
                     const workitemId = row['workitem_id'];
+                    const writer = row['writer'];
                     return {
                         seq: Number(row['seq']),
                         at: Number(row['at']),
                         kind,
                         text: String(row['text'] ?? ''),
                         ...(typeof workitemId === 'string' && workitemId !== '' ? { workitemId } : {}),
+                        ...(typeof writer === 'string' && writer !== '' ? { writer } : {}),
                     };
                 })
                 .reverse();

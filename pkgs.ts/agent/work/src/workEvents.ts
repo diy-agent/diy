@@ -38,6 +38,11 @@ export const WORK_REVIEW_STATES: readonly WorkReviewState[] = [
 ];
 
 export interface WorkEventRecord {
+    /**
+     * **全局 #seq**（`work_events` 整表的 AUTOINCREMENT 主键，所有 Work 共用一条序列）。
+     * 2026-12-31 Work #304 u5：它不是「这个 Work 的第几条事件」—— 两个 Work 的 seq 会差很远，
+     * 拿它当条数 / 本 Work 编号会错。只用做同一查询内的排序与增量游标（`sinceSeq`）。
+     */
     seq: number;
     /** 幂等键（回执 / 指令 / worker 事件有；flow 事件为 null） */
     eventId: string | null;
@@ -78,7 +83,7 @@ export interface WorkEventFilter {
     kinds?: readonly string[];
     /** 只看某个 step 的事件 */
     stepId?: string;
-    /** 只取 seq > sinceSeq 的（inbox 增量） */
+    /** 只取 seq > sinceSeq 的（inbox 增量；seq 是整表自增的**全局 #seq**，不是本 Work 条数） */
     sinceSeq?: number;
     limit?: number;
 }
@@ -202,7 +207,10 @@ export function listWorkEventRows(db: DbWriter, filter: WorkEventFilter = {}): W
     return rows.map(readWorkEventRow);
 }
 
-/** 该 Work 的全部事件（时间正序） */
+/**
+ * 该 Work 的全部事件（按 seq 正序）。
+ * ⚠ seq 是 `work_events` 整表的**全局 #seq**（AUTOINCREMENT），不是这个 Work 的条数/编号。
+ */
 export function listWorkEventsOf(db: DbWriter, workId: string): WorkEventRecord[] {
     return listWorkEventRows(db, { workId });
 }

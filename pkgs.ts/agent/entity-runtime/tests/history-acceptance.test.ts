@@ -226,11 +226,14 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.appendItem('task-r1', chatItem('u-1', 1000, '跨房间样本 甲') as never);
         store.appendItem('task-r2', chatItem('u-2', 2000, '跨房间样本 乙') as never);
 
-        const both = historySearch(store.db, { q: '跨房间样本' });
+        // 2026-12-31 Work #304 u4：跨全库（无 chatId）必须显式 scope（防全表扫 >30s）
+        const both = historySearch(store.db, { q: '跨房间样本', scope: ['conversation'] });
         expect(new Set(both.results.map((r) => r.location.chatId)).size).toBe(2);
         const one = historySearch(store.db, { q: '跨房间样本', filters: { chatId: 'task-r2' } });
         expect(one.results).toHaveLength(1);
         expect(one.results[0]!.location.chatId).toBe('task-r2');
+        // 没 chatId 也没 scope → 直接拒，不让它扫全库
+        expect(() => historySearch(store.db, { q: '跨房间样本' })).toThrow(/scope/);
         store.db.close();
     });
 

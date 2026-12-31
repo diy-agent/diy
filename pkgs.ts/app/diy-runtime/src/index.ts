@@ -12,6 +12,7 @@ export * from './runtime-env';
 export * from './open-dir';
 export * from './pick-dir';
 export * from './cwd';
+export * from './worktree';
 export * from './skills-config';
 export * from './git-repo';
 export * from './repo-files';

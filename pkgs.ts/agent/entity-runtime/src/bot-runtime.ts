@@ -294,6 +294,12 @@ export interface BotRuntimeDeps {
     /** 房间的工作目录；不传 = 不给文件/命令工具（只用内置 get_time） */
     cwd?: string;
     /**
+     * 现行工作目录 + 缺失 / 回退说明（2026-12-31，Work #304 u2）：**每步现取** ——
+     * worktree 改名 / 删除后上下文能标「目录不存在」并跟上最新 worktree。
+     * 不传 = 用 cwd（context 自己做目录存在检查）。
+     */
+    cwdInfo?: () => { path: string; note?: string; isFallback?: boolean } | undefined;
+    /**
      * 技能根（缺省 `~/.agents`）。**context 的 skills 节与 `skill` 工具读同一个值** ——
      * 传了就必须两边一致，否则会出现「列表里有、工具说没有」（#25）。
      */
@@ -2129,7 +2135,7 @@ export class BotRuntime {
         const bot = this.bot();
         if (bot === undefined) throw new Error('房间没有 bot');
         const engine = await this.sessionOf(bot);
-        const context = this.deps.cwd === undefined ? null : await this.contextSessionOf(bot);
+        const context = this.cwdNow() === undefined ? null : await this.contextSessionOf(bot);
         if (context !== null && options.includeDelta !== false) await this.refreshContextData();
         const peeked = context === null || options.includeDelta === false ? null : context.preview();
         const deltaText = peeked === null || peeked.delta === null ? '' : peeked.user;
@@ -2252,8 +2258,22 @@ export class BotRuntime {
      * 实测重启后所有存量房间都拿不到 `run_code`，只有重启后新建的房间有。
      * 每轮重建一次 ToolSet 只是几个对象字面量，比“静默拿到降级能力”便宜得多。
      */
+    /**
+     * 现行工作目录 + 状态（2026-12-31，Work #304 u2）：有 `cwdInfo` 用现取值，
+     * 否则退回构造时的 `cwd`（context 层仍会查目录是否存在）。
+     */
+    private cwdInfoNow(): { path: string; note?: string; isFallback?: boolean } | undefined {
+        const info = this.deps.cwdInfo?.();
+        if (info !== undefined) return info;
+        return this.deps.cwd === undefined ? undefined : { path: this.deps.cwd };
+    }
+
+    private cwdNow(): string | undefined {
+        return this.cwdInfoNow()?.path;
+    }
+
     private toolsFor(botId: string): ToolSet | undefined {
-        const cwd = this.deps.cwd;
+        const cwd = this.cwdNow();
         const build = this.deps.buildTools;
         const tools =
             cwd === undefined || build === undefined
@@ -2327,6 +2347,8 @@ export class BotRuntime {
                               kind: input.kind,
                               text: input.text,
                               ...(input.workitemId === undefined ? {} : { workitemId: input.workitemId }),
+                              // 2026-12-31 Work #304 u1：记下写它的 bot —— owner 与 worker 不再互相误认待办
+                              writer: this.deps.spec.botId,
                           });
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
@@ -2340,6 +2362,7 @@ export class BotRuntime {
                           ? {
                                 workItems: {
                                     store: this.deps.domainStore,
+                                    botId,
                                     workIdOf: (input: unknown) => this.workIdOf(input),
                                     // C 档提醒文案由宿主算好注入（work-tools 不再值导入 toolReminder，见 tool-host.ts 注释）
                                     toolReminder: toolReminder(this.remindMode),
@@ -2399,6 +2422,7 @@ export class BotRuntime {
                           ? {
                                 workItems: {
                                     store: this.deps.domainStore,
+                                    botId,
                                     workIdOf: (input: unknown) => this.workIdOf(input),
                                     workerScope: true,
                                 },
@@ -2453,9 +2477,9 @@ export class BotRuntime {
         return tools;
     }
 
-    /** 房间是否给成员配了工具（工具提示词据此决定说不说） */
+    /** 房间是否给成员配了工具（提示词据此决定说不说） */
     private get hasTools(): boolean {
-        return this.deps.cwd !== undefined;
+        return this.cwdNow() !== undefined;
     }
 
     /**
@@ -2695,6 +2719,22 @@ export class BotRuntime {
     }
 
     /**
+     * `vars.journal` 每条的 writer 显示串（2026-12-31 Work #304 u1）。
+     *
+     * 判据：自己写的 → 自己的名字；别的 bot 写的 → `他人写（名字）`；
+     * 存量（没记 writer）/ 认不出的 → 一律 `他人写` —— **未识别的日志不认领成自己的**，
+     * 否则 worker 会把 owner 以前定的决策当成自己的待办。
+     */
+    private journalWriterLabel(writer: string | undefined): string {
+        if (writer === undefined || writer === '') return '他人写';
+        if (writer === this.deps.spec.botId) return this.bot()?.name ?? '我';
+        if (writer === 'system') return '系统';
+        if (writer === 'human' || writer.startsWith('human:')) return '人';
+        const other = this.botsCache.find((item) => item.id === writer);
+        return other === undefined ? `他人写（${writer}）` : `他人写（${other.name}）`;
+    }
+
+    /**
      * dir bot 房 `vars.journal` 的来源（2026-12-28 u80 去聚焦）：没有「当前聚焦 Work」之后，
      * 汇总全部进行中 Work 的最近日志 —— 每个 Work 取最近 `limit` 条，再按 seq 合并取最新 `limit` 条（时间正序）。
      */
@@ -2812,7 +2852,7 @@ export class BotRuntime {
     private async contextSessionOf(bot: Bot): Promise<ContextSession> {
         const existing = this.contexts.get(bot.id);
         if (existing !== undefined) return existing;
-        const cwd = this.deps.cwd;
+        const cwd = this.cwdNow();
         if (cwd === undefined) throw new Error('contextOf: 房间没有 cwd');
         const journal = this.deps.store.sessionJournal(bot.id);
         const persisted = await journal.loadContextState?.();
@@ -2830,6 +2870,7 @@ export class BotRuntime {
         const ctx = createChatContext({
             spec: this.deps.spec,
             cwd,
+            cwdInfo: () => this.cwdInfoNow(),
             presentation,
             ...(persisted === undefined
                 ? {}
@@ -2855,6 +2896,7 @@ export class BotRuntime {
             ...(this.deps.customDirs === undefined ? {} : { customDirs: this.deps.customDirs }),
             mounts: this.mounts,
             journal: () => this.journalContextCache,
+            journalWriter: (writer) => this.journalWriterLabel(writer),
             ...(this.deps.spec.type === 'task' || this.deps.spec.type === 'project' || this.deps.spec.type === 'worker'
                 ? { works: () => this.worksContextSource() }
                 : {}),
@@ -3138,7 +3180,7 @@ export class BotRuntime {
         // 唯一真源：`.jsonl` 增量日志（旧 `session_state` / `.json` 已在 openStore 时迁完并退役）。
         const saved = await journal.load();
         if (saved !== undefined) this.turnSeq = Math.max(this.turnSeq, saved.turn);
-        const context = this.deps.cwd === undefined ? null : await this.contextSessionOf(bot);
+        const context = this.cwdNow() === undefined ? null : await this.contextSessionOf(bot);
         const tools = this.toolsFor(bot.id);
         session = new TurnEngine({
             stallRetryBackoffMs: BASE_BACKOFF_MS,

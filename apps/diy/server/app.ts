@@ -21,7 +21,7 @@ import { cpus, homedir, loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 
-import { cwdOfChat } from '@diy-agent/diy-runtime';
+import { cwdInfoOfChat, latestWorktreeOf, type CwdInfo } from '@diy-agent/diy-runtime';
 import type { DiyAppInfo } from '@diy-agent/diy-runtime';
 import { customSkillDirsOf, expandHome, guardLocalRequest, isPathWithinRoots } from '@diy-agent/diy-runtime';
 import { readBody, bundledSkillsDir, skillRoots } from '@diy-agent/skills';
@@ -1661,18 +1661,43 @@ export function globalsTargetOf(bots: readonly { id: string; domainType: string 
     return bots.filter((row) => row.domainType === 'global').map((row) => ({ id: row.id, name }));
 }
 
-/** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
-async function cwdOf(spec: Chat): Promise<string | undefined> {
+/**
+ * 房间的现行工作目录 + 变化解析（2026-12-31，Work #304 u2）。
+ *
+ * Worker 会话 / Work 的目录不再靠手写绝对路径：
+ *   ① 目录指向的 worktree 没了（改名 / 删除）→ 跟到项目下 `<Work 号>-*` 的最新 worktree；
+ *   ② 目录确实不存在 → 上下文 `cwd` 标「目录不存在」（见 system-context 的 cwd provider）。
+ * `info` 是个函数：BotRuntime 每步现取，worktree 建/删后上下文能跟上（走 updates）。
+ */
+async function cwdResolverOf(spec: Chat): Promise<{ cwd?: string; info: () => CwdInfo | undefined }> {
     const projectId = typeof spec.data['projectId'] === 'string' ? spec.data['projectId'] : '';
     // 查库而不是查 `chats`：父项目 / owner 可能没被激活（2026-12-08 懒建后必须）
     const project = projectId === '' ? undefined : await store.projectOf(projectId);
-    return cwdOfChat(spec, {
-        launchDir: config.workDir,
-        botData: () => undefined,
-        // `dir` 是 `string | null`，而 CwdDeps 只说「没有」= undefined（null 归一掉）
-        projectDir: () => project?.dir ?? undefined,
-        taskDir: () => undefined,
-    });
+    const workId =
+        typeof spec.data['workId'] === 'string' && spec.data['workId'] !== ''
+            ? spec.data['workId']
+            : spec.type === 'task'
+              ? spec.id
+              : '';
+    const work = workId === '' ? undefined : await store.workOf(workId);
+    const workNumber = work?.number;
+    const info = (): CwdInfo | undefined =>
+        cwdInfoOfChat(spec, {
+            launchDir: config.workDir,
+            botData: () => undefined,
+            // `dir` 是 `string | null`，而 CwdDeps 只说「没有」= undefined（null 归一掉）
+            projectDir: () => project?.dir ?? undefined,
+            taskDir: () => undefined,
+            ...(workNumber === undefined
+                ? {}
+                : { worktreeOf: (repoDir: string) => latestWorktreeOf(expandHome(repoDir), workNumber) }),
+        });
+    return { cwd: info()?.path, info };
+}
+
+/** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
+async function cwdOf(spec: Chat): Promise<string | undefined> {
+    return (await cwdResolverOf(spec)).cwd;
 }
 
 /**
@@ -1909,6 +1934,7 @@ export async function applyWorkStepAskAnswer(request: AskRequest, answer: AskAns
             await store.appendJournal(ref.workId, {
                 kind: 'decision',
                 text: `人工接管步骤「${step.title}」(${step.id})（escalate ask 回答）：不再自动催办`,
+                writer: 'human',
             });
         }
     } catch (error) {
@@ -1987,7 +2013,7 @@ function mountFlowLoopSupervisor(
             // 口径（2026-12-30 用户定 C）：自动挡动作结果只是留痕、不需要 bot 再响应 → 保持 quiet 不叫醒
             const text = `flow-loop 自动挡验收通过 Work「${work.title}」#${work.number} 并归档（WorkItem 已全部验收、流程走完）`;
             try {
-                await store.appendJournal(workId, { kind: 'decision', text });
+                await store.appendJournal(workId, { kind: 'decision', text, writer: 'system' });
             } catch {
                 /* 归档已落库；journal 是旁路，失败不回滚 */
             }
@@ -2105,7 +2131,8 @@ const providerStrategies = builtinProviderStrategies();
 async function createBot(spec: Chat): Promise<BotRuntime> {
     let actor = bots.get(spec.id);
     if (actor === undefined) {
-        const cwd = await cwdOf(spec);
+        const cwdResolution = await cwdResolverOf(spec);
+        const cwd = cwdResolution.cwd;
         const deps: BotRuntimeDeps = {
             spec,
             pricing: modelPricing,
@@ -2188,7 +2215,7 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
             ...(contextChaos === undefined ? {} : { contextFaults: contextChaos }),
             // app 版本（请求账 app_version；花费分析按版本收敛 bug 提示，2026-12-19 用户）
             ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
-            ...(cwd === undefined ? {} : { cwd }),
+            ...(cwd === undefined ? {} : { cwd, cwdInfo: cwdResolution.info }),
             ...(cwd === undefined ? {} : { customDirs: customSkillDirsForCwd(cwd) }),
             home: config.home,
             // 传 thunk 不传值：`bootstrapBots()` 建 actor 时 `codeHostFor` 还没赋值（见 `BotRuntimeDeps.code`）
@@ -4707,6 +4734,9 @@ export async function createDiyApp(opts: {
          * 前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（执行租约 active；
          * 评审 pending 但执行者已终态不算在办 —— 判据与 flow-loop 的 isOpenWorker 同一份）。
          */
+        /** 验收 / 打回这类动作的 journal 作者（bot → 它的 id；human → human；system → system） */
+        const journalWriterOfActor = (actor: { kind: 'human' | 'bot' | 'system'; id?: string }): string =>
+            actor.kind === 'bot' ? (actor.id ?? 'bot') : actor.kind === 'human' ? (actor.id ?? 'human') : 'system';
         const acceptWorkCore = async (
             workId: string,
             actor: { kind: 'human' | 'bot' | 'system'; id?: string },
@@ -4780,7 +4810,7 @@ export async function createDiyApp(opts: {
             const closingNote = (note ?? '').trim();
             const autoTag = actor.kind === 'system' ? '自动挡' : '';
             const text = `${autoTag}验收通过 Work「${work.title}」并归档（收口 ${String(closedIds.length)} 条 WorkItem）${closingNote === '' ? '' : `：${closingNote}`}`;
-            await store.appendJournal(workId, { kind: 'decision', text });
+            await store.appendJournal(workId, { kind: 'decision', text, writer: journalWriterOfActor(actor) });
             // 结案描述落 work_events（kind = settled；用户 2026-12-30：关闭 Work 要带一段结案描述形成事件）
             await store.appendWorkEvent({
                 workId,
@@ -5206,7 +5236,11 @@ export async function createDiyApp(opts: {
                     for (const item of doneItems) await store.rejectWorkItem(input.id, item.id);
                     const reason = (input.reason ?? '').trim();
                     const text = `打回 Work「${work.title}」：${String(doneItems.length)} 条 WorkItem 退回 open${reason === '' ? '' : `（${reason}）`}`;
-                    await store.appendJournal(input.id, { kind: 'decision', text });
+                    await store.appendJournal(input.id, {
+                        kind: 'decision',
+                        text,
+                        writer: journalWriterOfActor(input.actor),
+                    });
                     await announceWorkItemAction({ workId: input.id, text, kind: 'work', paths: ['workItems'] });
                     broadcast(work.projectId, { kind: 'ledger.changed' });
                     return { ok: true, status: 'open', workItemIds: doneItems.map((item) => item.id) };

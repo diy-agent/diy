@@ -39,7 +39,13 @@ describe('createChatContext：context 通用 deep diff 出 updates（u37）', ()
         entries.push({ seq: 2, at: Date.now(), kind: 'pitfall' as const, text: 'B 会炸' });
         const step = ctx.step();
         expect(step.delta?.updates['journal']).toEqual({
-            changes: [{ path: ['vars', 'entries', 1], set: { at: expect.any(String), kind: 'pitfall', text: 'B 会炸' } }],
+            changes: [
+                {
+                    path: ['vars', 'entries', 1],
+                    // 2026-12-31 Work #304 u1：每条日志带 writer（存量 / 没标作者 → 「他人写」）
+                    set: { at: expect.any(String), kind: 'pitfall', text: 'B 会炸', writer: '他人写' },
+                },
+            ],
         });
         expect(JSON.parse(step.user)).toEqual({ updates: step.delta?.updates });
         expect(step.user).toContain('B 会炸');

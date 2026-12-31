@@ -1653,6 +1653,21 @@ export function historySearch(
     options: { limitCap?: number } = {},
 ): HistorySearchResult {
     const limit = ceilLimit(input.budget?.maxResults ?? input.limit, 20, options.limitCap ?? 50);
+    /*
+     * 无房间过滤的跨全库查询必须显式给 scope（2026-12-31，Work #304 u4）：
+     * 默认 scope 是全部（含 chat_entries / agent_session_messages 两张几十万行的大表）——
+     * 不带 chatId 时这两张表没有全局时间索引，会全表扫 + 排序，实测 >30s（超时被中断）。
+     * 要么缩到单个/多个房间（filters.chatId / filters.chatIds），
+     * 要么显式说明查哪类（scope: ['decision'] / ['conversation'] …），别默认扫全库。
+     */
+    const explicitScope = input.scope !== undefined && input.scope.length > 0;
+    if (chatIdsOf(input).length === 0 && !explicitScope) {
+        throw new Error(
+            'history.search 无 chatId/chatIds 过滤时必须显式传 scope（例：scope:["decision"] / ["conversation"]）' +
+                ' —— 跨全库默认全部 scope 会扫全表（>30s）；能限定房间请用 filters.chatId / filters.chatIds',
+            { cause: { code: 'history/scope-required' } },
+        );
+    }
     const scopes = new Set<HistoryScope>(input.scope !== undefined && input.scope.length > 0 ? input.scope : SCOPE_ALL);
     const terms = (input.q ?? '')
         .trim()

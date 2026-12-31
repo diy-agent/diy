@@ -13,6 +13,7 @@
 //   · `<home>/AGENTS.md`（应用级）在链首；home 不传 = 没有应用级规范
 //   · 文档只投索引（挂载目录树：path + size + desc），正文按需 `read` / `rg`
 
+import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 
@@ -63,6 +64,12 @@ export interface ChatContextOptions {
     readonly spec: ChatContextSpec;
     /** 房间的工作目录（`data.dir`） */
     readonly cwd: string;
+    /**
+     * 现行工作目录 + 回退 / 缺失说明（2026-12-31，Work #304 u2）：**每步现取** ——
+     * worktree 改名 / 删除后上下文能标「目录不存在」并跟上最新 worktree。
+     * 不传 = 只用 `cwd`，本层会做一次目录存在检查。
+     */
+    readonly cwdInfo?: () => { path: string; note?: string; isFallback?: boolean } | undefined;
     /** 应用数据根（diy = 实例 home）：应用级 AGENTS.md 从这里取 */
     readonly home?: string;
     /** 全局 skills 根；缺省 `~/.agents`（测试可指向临时目录） */
@@ -83,6 +90,12 @@ export interface ChatContextOptions {
     readonly mounts?: MountLayer;
     /** 任务日志（append-only）：由宿主给取数函数；不传 = 不投 journal 节 */
     readonly journal?: () => readonly JournalEntry[];
+    /**
+     * `vars.journal` 每条的 `writer` 显示串（2026-12-31，Work #304 u1）。
+     * 入参 = 日志行里存的 writer（bot id 或 human / system 这类记号；存量日志为 undefined）。
+     * 不传 = 有 writer 原样显、没有的标「他人写」—— 不会把不明作者的日志认成「我写的」。
+     */
+    readonly journalWriter?: (writer: string | undefined) => string;
     /** 进行中 Work 的 map（`works` 一节的唯一账本上下文）：宿主给取数函数；不传 = 不投这节 */
     readonly works?: () => WorksContextSource | undefined;
     /**
@@ -146,7 +159,10 @@ function ancestorDirs(from: string): string[] {
 }
 
 /** 任务日志（append-only）：宿主给取数函数；空 = 整节缺席 */
-function journalProvider(get?: () => readonly JournalEntry[]): ContextProvider {
+function journalProvider(
+    get?: () => readonly JournalEntry[],
+    writerLabel?: (writer: string | undefined) => string,
+): ContextProvider {
     return {
         key: 'journal',
         provide: () => {
@@ -158,6 +174,8 @@ function journalProvider(get?: () => readonly JournalEntry[]): ContextProvider {
                     at: localTimeText(new Date(entry.at)),
                     kind: entry.kind,
                     text: entry.text,
+                    // 2026-12-31 Work #304 u1：每条日志带作者 —— 防 owner 与 worker 互相误认待办
+                    writer: writerLabel === undefined ? (entry.writer ?? '他人写') : writerLabel(entry.writer),
                 })),
             };
         },
@@ -232,7 +250,7 @@ function dirsProvider(opts: ChatContextOptions): ContextProvider {
             if (project !== '') out.project = project;
             const home = opts.dirs?.home?.trim() ?? '';
             if (home !== '') out.home = home;
-            const workdir = opts.cwd.trim();
+            const workdir = (opts.cwdInfo?.()?.path ?? opts.cwd).trim();
             if (workdir !== '') out.workdir = workdir;
             // 三项全空（没有 cwd 的房间）= 整节省略，不造空串冒充
             return out.workdir === undefined && out.project === undefined && out.home === undefined ? undefined : out;
@@ -388,7 +406,7 @@ const HISTORY_GUIDE = [
     '① 当前WorkItem / 已确认决策 / 账本 / 产物索引优先于翻旧聊天；',
     '② 先判问题类型选数据域，不机械走层级；',
     '③ 不要一次性拉全部历史；',
-    "④ 找回老历史先 api.history.timeline({ id: '<房间 id>' })（tier1 主时间线 + tier2 更早的 user 发言，带预算；工具/思考折成 steps-index）；要发给模型的原文用 api.history.messages({ id, turns })；更早的：overview 看目录 → search 定位（拿 ref）→ get 原文 → related 追关联；",
+    "④ 找回老历史先 api.history.timeline({ id: '<房间 id>' })（tier1 主时间线 + tier2 更早的 user 发言，带预算；工具/思考折成 steps-index）；要发给模型的原文用 api.history.messages({ id, turns })；更早的：overview 看目录 → search 定位（拿 ref）→ get 原文 → related 追关联；跨全库 search 必须显式 scope（能限定房间就给 filters.chatId）；",
     '⑤ snippet 只是定位，不是证据；',
     '⑥ 无结果先看 coverage / hasMore，不要认定不存在；',
     '⑦ 截断用 nextOffset 续读，不重搜；',
@@ -445,6 +463,15 @@ function contextProvider(get?: () => string | undefined): ContextProvider {
 }
 
 /** 房间 provider 集：diy / cwd / identity / chain / skills / docs / works / task */
+/** 目录是否存在（stat 错误 = 不存在） */
+function isDirPath(path: string): boolean {
+    if (path === '') return false;
+    try {
+        return statSync(path).isDirectory();
+    } catch {
+        return false;
+    }
+}
 function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
@@ -495,13 +522,18 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         },
         {
             key: 'cwd',
-            provide: () => ({
-                path: opts.cwd,
-                note: '',
-                isFallback: false,
-                isTaskDir: opts.spec.type === 'task',
-                isAppDir: false,
-            }),
+            provide: () => {
+                // 2026-12-31 Work #304 u2：每步现取（worktree 删 / 改后能标「目录不存在」并跟上最新 worktree）
+                const info = opts.cwdInfo?.() ?? { path: opts.cwd };
+                const exists = isDirPath(info.path);
+                return {
+                    path: info.path,
+                    note: info.note ?? (exists ? '' : `目录不存在：${info.path}（worktree 可能已删除 / 改名）`),
+                    isFallback: info.isFallback ?? false,
+                    isTaskDir: opts.spec.type === 'task',
+                    isAppDir: false,
+                };
+            },
         },
         identityProvider(opts.identity),
         {
@@ -521,7 +553,7 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         historyProvider(),
         chatProvider(opts),
         dirsProvider(opts),
-        journalProvider(opts.journal),
+        journalProvider(opts.journal, opts.journalWriter),
         worksProvider(opts.works),
         selfProvider(opts.self),
         taskProvider(opts.spec, opts.cwd, opts.taskExtensions),
