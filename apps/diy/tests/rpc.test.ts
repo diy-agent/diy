@@ -1156,6 +1156,56 @@ describe('附件：字节进 / 字节出', () => {
     });
 });
 
+describe('缓存 TTL 兜底配置 RPC（cacheConfig.get / cacheConfig.save，#321）', () => {
+    type CacheConfig = { fallbackTtlMs: number };
+
+    it('get 默认 24h；save 落盘 cache.json + 就地改 config.cache；非法 / 越界回落 24h；null 复位', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const day = 24 * 60 * 60_000;
+            expect(await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.get', { input: {} })).toEqual({
+                fallbackTtlMs: day,
+            });
+
+            const saved = await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.save', {
+                input: { fallbackTtlMs: 2 * 60 * 60_000 },
+            });
+            expect(saved).toEqual({ fallbackTtlMs: 2 * 60 * 60_000 });
+            // 落盘：<home>/cache.json（只管这一个兜底项，不碰 compact.json）
+            expect(JSON.parse(readFileSync(join(home, 'cache.json'), 'utf8'))).toEqual({
+                fallbackTtlMs: 2 * 60 * 60_000,
+            });
+            // 同一对象被就地改写（估算刷新 / cacheTtlMsOf 都读它）
+            expect(config.cache.fallbackTtlMs).toBe(2 * 60 * 60_000);
+
+            // 非法 / 越界 → 回落 24h
+            expect(
+                await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.save', {
+                    input: { fallbackTtlMs: -1 },
+                }),
+            ).toEqual({ fallbackTtlMs: day });
+            expect(config.cache.fallbackTtlMs).toBe(day);
+            expect(
+                await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.save', {
+                    input: { fallbackTtlMs: 30 * day },
+                }),
+            ).toEqual({ fallbackTtlMs: day });
+
+            // 改一个合法值后 null 复位 24h
+            await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.save', {
+                input: { fallbackTtlMs: 60 * 60_000 },
+            });
+            expect(
+                await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.save', { input: { fallbackTtlMs: null } }),
+            ).toEqual({ fallbackTtlMs: day });
+            expect(config.cache.fallbackTtlMs).toBe(day);
+        } finally {
+            transport.close();
+        }
+    });
+});
+
 describe('压缩配置 RPC（compact.get / compact.save，2026-12-16）', () => {
     type CompactConfig = { triggerTokens: number | null; keepTurns: number };
 

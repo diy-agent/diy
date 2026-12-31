@@ -36,6 +36,7 @@ import {
     type PageActInput,
 } from '@diy-agent/diy-runtime';
 import { createPageTools } from '@diy-agent/diy-runtime';
+import { normalizeCacheFallbackTtlMs } from '@diy-agent/diy-runtime';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import {
     buildChatTools,
@@ -67,6 +68,7 @@ import { openMcpHub, type McpHub } from './mcp';
 import { cacheStateOf } from './cache-state';
 import {
     cacheTtlFor,
+    cacheTtlSourceOf,
     emptyCacheTtlEstimate,
     readCacheTtlEstimate,
     type CacheTtlEstimate,
@@ -562,7 +564,9 @@ let cacheTtlRefreshing = false;
 function refreshCacheTtlEstimate(): void {
     if (cacheTtlRefreshing) return;
     cacheTtlRefreshing = true;
-    void readCacheTtlEstimate(store.db as unknown as Parameters<typeof readCacheTtlEstimate>[0])
+    void readCacheTtlEstimate(store.db as unknown as Parameters<typeof readCacheTtlEstimate>[0], {
+        fallbackMs: config.cache.fallbackTtlMs,
+    })
         .then((next) => {
             cacheTtlEstimate = next;
         })
@@ -2184,10 +2188,11 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
             // 缓存过期触发：按历史数据动态估算的 TTL（生存分析滚窗；与底栏「缓存剩余」同一份估算；
             // 冷启动 / 某 provider 样本不足时兜底回固定表）
             cacheTtlMsOf: (modelKey) => {
+                const fallbackMs = config.cache.fallbackTtlMs;
                 try {
-                    return cacheTtlFor(cacheTtlEstimate, parseModelKey(modelKey).provider);
+                    return cacheTtlFor(cacheTtlEstimate, parseModelKey(modelKey).provider, fallbackMs);
                 } catch {
-                    return cacheTtlFor(cacheTtlEstimate, undefined);
+                    return cacheTtlFor(cacheTtlEstimate, undefined, fallbackMs);
                 }
             },
             onCompact: (bot, event) => {
@@ -5960,7 +5965,8 @@ export async function createDiyApp(opts: {
                                         inputTokens: last.inputTokens,
                                         cacheReadTokens: last.cacheReadTokens ?? 0,
                                         ...(providerId === undefined ? {} : { providerId }),
-                                        ttlMs: cacheTtlFor(cacheTtlEstimate, providerId),
+                                        ttlMs: cacheTtlFor(cacheTtlEstimate, providerId, config.cache.fallbackTtlMs),
+                                        ttlSource: cacheTtlSourceOf(cacheTtlEstimate, providerId),
                                         ...(rates?.cost === undefined
                                             ? {}
                                             : {
@@ -6328,6 +6334,26 @@ export async function createDiyApp(opts: {
                     config.compact.keepTurns = keepTurns;
                     config.compact.triggerTokens = triggerTokens;
                     return { triggerTokens: config.compact.triggerTokens ?? null, keepTurns: config.compact.keepTurns };
+                },
+            },
+            /**
+             * 缓存 TTL 兜底（系统设置 → 压缩 页里的「缓存 TTL 兜底（无历史数据时）」，#321）。
+             * 落 `<home>/cache.json`：`{ fallbackTtlMs }`（只管这一个兜底项，
+             * compact 触发线仍在 compact.json）；`null` = 复位 24h。
+             * 非法 / 越界（不在 1 分钟 ~ 7 天）一律回落 24h。
+             */
+            cacheConfig: {
+                get: async () => ({ fallbackTtlMs: config.cache.fallbackTtlMs }),
+                save: async ({ input }) => {
+                    const raw = input.fallbackTtlMs;
+                    const fallbackTtlMs =
+                        raw === undefined ? config.cache.fallbackTtlMs : normalizeCacheFallbackTtlMs(raw === null ? undefined : raw);
+                    const file = join(config.home, 'cache.json');
+                    await writeFile(file, `${JSON.stringify({ fallbackTtlMs }, null, 2)}\n`, 'utf8');
+                    // 就地改（同 compact）：估算刷新 / cacheStateOf / cacheTtlMsOf 都读这个引用
+                    config.cache.fallbackTtlMs = fallbackTtlMs;
+                    refreshCacheTtlEstimate();
+                    return { fallbackTtlMs };
                 },
             },
             /**

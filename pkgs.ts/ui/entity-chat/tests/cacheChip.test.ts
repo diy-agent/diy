@@ -1,9 +1,10 @@
 // tests/cacheChip.test.ts —— 缓存剩余时间 chip 的界面判据（纯函数）。
 //
-// 判据：
+// 判据（#321 §4.5）：
 //   · 没有 cache（无请求 / 后端没给）= 不画；
-//   · 三档：ok（还早）/ warn（剩 ≤ TTL×0.25 或后端标 expiring）/ bad（expired 或 remaining ≤ 0）；
-//   · 文案：未过期 `缓存剩 ~N 分`（向上取整）；过期 `缓存已过期`；
+//   · ttlSource = fallback（无历史数据时的 24h 兜底）= 不画；
+//   · 不再有「缓存已过期」文案 / 红色告警；只剩 ok（muted）/ warn（剩 ≤ TTL×0.25 或后端标 expiring）；
+//   · 文案：`缓存剩 ~N 分`（向上取整）；剩 0 时 `缓存剩 ~0 分`；
 //   · 分钟数：idle 向下取整、ttl 四舍五入到分钟。
 
 import { describe, expect, it } from 'vitest';
@@ -19,6 +20,7 @@ function cacheOf(partial: Partial<SessionCacheState>): SessionCacheState {
     return {
         idleMs: 10 * MIN,
         ttlMs: 40 * MIN,
+        ttlSource: 'estimated',
         expiresAt: NOW + 30 * MIN,
         expired: false,
         expiring: false,
@@ -29,6 +31,12 @@ function cacheOf(partial: Partial<SessionCacheState>): SessionCacheState {
 describe('cacheChipViewOf', () => {
     it('没有 cache ⇒ undefined（不画）', () => {
         expect(cacheChipViewOf(undefined, NOW)).toBeUndefined();
+    });
+
+    it('兜底 TTL（fallback）⇒ undefined（不画，避免误导）', () => {
+        expect(
+            cacheChipViewOf(cacheOf({ ttlSource: 'fallback', ttlMs: 24 * 60 * MIN, expiresAt: NOW + 24 * 60 * MIN }), NOW),
+        ).toBeUndefined();
     });
 
     it('还早：ok，文案「缓存剩 ~N 分」（向上取整）', () => {
@@ -50,20 +58,29 @@ describe('cacheChipViewOf', () => {
         expect(view?.tone).toBe('warn');
     });
 
-    it('过期：bad + 「缓存已过期」+ remainingMs 0', () => {
+    it('到点（expired）不再写「缓存已过期」、不再有 bad 红色态：仍只是「缓存剩 ~0 分」', () => {
         const view = cacheChipViewOf(
-            cacheOf({ expired: true, expiresAt: NOW - 5 * MIN, idleMs: 45 * MIN, missExtraCost: 0.03, missMultiple: 50 }),
+            cacheOf({
+                expired: true,
+                expiresAt: NOW - 5 * MIN,
+                idleMs: 45 * MIN,
+                missExtraCost: 0.03,
+                missMultiple: 50,
+            }),
             NOW,
         );
-        expect(view?.tone).toBe('bad');
-        expect(view?.label).toBe('缓存已过期');
+        expect(view?.tone).toBe('ok');
+        expect(view?.label).toBe('缓存剩 ~0 分');
+        expect(view?.label).not.toContain('过期');
         expect(view?.remainingMs).toBe(0);
+        // 数据仍带着（供排障/扩展），只是不再当告警文案
         expect(view?.missExtraCost).toBeCloseTo(0.03, 6);
         expect(view?.missMultiple).toBe(50);
     });
 
-    it('expiresAt 已过（即使 expired 字段还是 false）⇒ 也按过期算', () => {
+    it('expiresAt 已过（即使 expired 字段还是 false）⇒ 也按到点算（不是 bad）', () => {
         const view = cacheChipViewOf(cacheOf({ expiresAt: NOW - 1 }), NOW);
-        expect(view?.tone).toBe('bad');
+        expect(view?.tone).toBe('ok');
+        expect(view?.label).toBe('缓存剩 ~0 分');
     });
 });
