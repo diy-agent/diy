@@ -446,6 +446,42 @@ export function compactRowOf(span: RecentSpan): LedgerRow {
     else if (before !== undefined) metrics.push({ key: '压前', text: `${String(before)} 条` });
     if (dropped !== undefined) metrics.push({ key: '丢弃', text: `${String(dropped)} 条` });
     if (attrs['diy.compact.summarized'] === true) metrics.push({ key: '摘要', text: '有' });
+    // #321 §4.4：压缩卡写清原因 + 数据（reason 文案 / reasonCode / 空闲·TTL / 桶命中率 / f(gap)）
+    const reason = str(attrs['diy.compact.reason']);
+    const reasonCode = str(attrs['diy.compact.reason_code']);
+    if (reason !== undefined || reasonCode !== undefined) {
+        metrics.push({
+            key: '原因',
+            text: `${reason ?? reasonCode ?? ''}${reasonCode === undefined || reason === undefined ? '' : ` [${reasonCode}]`}`,
+        });
+    }
+    const idleMs = num(attrs['diy.compact.data.idleMs']);
+    const ttlMs = num(attrs['diy.compact.data.ttlMs']);
+    if (idleMs !== undefined || ttlMs !== undefined) {
+        const dur = (ms: number): string =>
+            ms >= 3_600_000
+                ? `${(ms / 3_600_000).toFixed(1)}h`
+                : ms >= 60_000
+                  ? `${String(Math.round(ms / 60_000))}m`
+                  : `${String(Math.round(ms))}ms`;
+        metrics.push({
+            key: '空闲/TTL',
+            text: `${idleMs === undefined ? '—' : dur(idleMs)} / ${ttlMs === undefined ? '—' : dur(ttlMs)}`,
+        });
+    }
+    const hitRate = num(attrs['diy.compact.data.bucketHitRate']);
+    const missProb = num(attrs['diy.compact.data.missProb']);
+    const missThreshold = num(attrs['diy.compact.data.missProbThreshold']);
+    if (hitRate !== undefined || missProb !== undefined) {
+        const pct = (rate: number): string => `${String(Math.round(rate * 100))}%`;
+        metrics.push({
+            key: '桶命中/期望miss',
+            text:
+                `${hitRate === undefined ? '—' : pct(hitRate)} / ` +
+                `${missProb === undefined ? '—' : pct(missProb)}` +
+                (missThreshold === undefined ? '' : `（阈 ${pct(missThreshold)}）`),
+        });
+    }
     if (outcome === 'cancelled') metrics.push({ key: '结果', text: '已取消' });
     return {
         kind: 'compact',

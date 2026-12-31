@@ -67,7 +67,11 @@ import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } f
 import { openMcpHub, type McpHub } from './mcp';
 import { cacheStateOf } from './cache-state';
 import {
+    CACHE_TTL_TARGET_FAIL_RATE,
+    cacheBucketHitRateAt,
+    cacheMissProbAt,
     cacheTtlFor,
+    cacheTtlLowerOf,
     cacheTtlSourceOf,
     emptyCacheTtlEstimate,
     readCacheTtlEstimate,
@@ -2200,6 +2204,31 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
                 } catch {
                     return cacheTtlFor(cacheTtlEstimate, undefined, fallbackMs);
                 }
+            },
+            // 缓存 TTL 估计事实（#321 u3）：来源 / 历史 f(gap) / 桶命中率 → cache-hit-drop 触发与压缩卡数据
+            cacheTtlFactsOf: (modelKey) => {
+                const fallbackMs = config.cache.fallbackTtlMs;
+                let provider = '';
+                try {
+                    provider = parseModelKey(modelKey).provider ?? '';
+                } catch {
+                    provider = '';
+                }
+                const providerKey = provider === '' ? undefined : provider;
+                const stat = cacheTtlEstimate.details[provider];
+                return {
+                    ttlMs: cacheTtlFor(cacheTtlEstimate, providerKey, fallbackMs),
+                    source: cacheTtlSourceOf(cacheTtlEstimate, providerKey),
+                    provider,
+                    estimated: stat?.estimated === true,
+                    observations: stat?.observations ?? 0,
+                    incidents: stat?.incidents ?? 0,
+                    fallbackMs: stat?.fallbackMs ?? fallbackMs,
+                    lowerMs: stat?.lowerMs ?? cacheTtlLowerOf(provider),
+                    missProbAt: (gapMs) => cacheMissProbAt(cacheTtlEstimate, providerKey, gapMs),
+                    bucketHitRateAt: (gapMs) => cacheBucketHitRateAt(cacheTtlEstimate, providerKey, gapMs),
+                    targetFailRate: CACHE_TTL_TARGET_FAIL_RATE,
+                };
             },
             onCompact: (bot, event) => {
                 logCompact(spec.id, bot, event);

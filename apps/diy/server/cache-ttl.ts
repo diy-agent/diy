@@ -18,7 +18,7 @@
 
 import { parseModelKey } from '@diy-agent/model-runtime';
 
-import { cacheTtlOf } from './cache-state';
+import { CACHE_TTL_BY_PROVIDER, cacheTtlOf } from './cache-state';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -35,6 +35,21 @@ export const CACHE_TTL_TARGET_FAIL_RATE = 0.1;
 /** 最小 TTL 下限 / 上限（防止噪声给出极端值） */
 export const CACHE_TTL_MIN_MS = 1 * MIN;
 export const CACHE_TTL_MAX_MS = 24 * HOUR;
+
+/** 未声明 TTL 的 provider 的下界（#321 §4.2：T_lower 默认 5m） */
+export const CACHE_TTL_LOWER_DEFAULT_MS = 5 * MIN;
+/** 服务器异常点分类（#321 §4.2）：按 5 分钟 wall-clock 桶聚合短 gap 失败样本 */
+export const CACHE_TTL_INCIDENT_BUCKET_MS = 5 * MIN;
+export const CACHE_TTL_INCIDENT_MIN_SAMPLES = 8;
+export const CACHE_TTL_INCIDENT_MIN_MISS_RATE = 0.3;
+export const CACHE_TTL_INCIDENT_BASELINE_MULT = 3;
+export const CACHE_TTL_INCIDENT_BASELINE_WINDOW_MS = 7 * DAY;
+/** 某 provider 的 T_lower：声明过 TTL 就用它（opencode-go 40m），未声明 → 5m */
+export function cacheTtlLowerOf(providerId?: string | null): number {
+    const id = providerId?.trim() ?? '';
+    if (id === '') return CACHE_TTL_LOWER_DEFAULT_MS;
+    return CACHE_TTL_BY_PROVIDER[id] ?? CACHE_TTL_LOWER_DEFAULT_MS;
+}
 
 /** 分桶边界（毫秒）；覆盖 0–30d，越界样本并入最后一桶（≥30d 视为必然过期） */
 export const CACHE_TTL_BIN_EDGES_MS: readonly number[] = [
@@ -91,10 +106,23 @@ export interface CacheTtlProviderStat {
     readonly provider: string;
     readonly ttlMs: number;
     readonly estimated: boolean;
+    /** 有效观察数（已剔除服务器异常点桶内的样本） */
     readonly observations: number;
     readonly failures: number;
-    /** 各桶（用于排障 / 图） */
-    readonly bins?: ReadonlyArray<{ fromMs: number; toMs: number; n: number; fail: number; rate: number }>;
+    /** 服务器异常点（被判 incident 的 5 分钟桶数）；样本不进 TTL 估计 */
+    readonly incidents?: number;
+    /** 兜底 TTL / 下界（ms；#321 §4.2 details 扩展） */
+    readonly fallbackMs?: number;
+    readonly lowerMs?: number;
+    /** 各桶（用于排障 / 图）；rate = 平滑后的期望 miss 概率，hitRate = 原始历史命中率 */
+    readonly bins?: ReadonlyArray<{
+        fromMs: number;
+        toMs: number;
+        n: number;
+        fail: number;
+        rate: number;
+        hitRate: number;
+    }>;
 }
 
 export interface CacheTtlEstimate {
@@ -193,11 +221,15 @@ export function estimateCacheTtl(
         if (list === undefined) groups.set(key, [r]);
         else list.push(r);
     }
-    const buckets = new Map<string, { counts: number[]; fails: number[] }>();
-    const binCount = CACHE_TTL_BIN_EDGES_MS.length - 1;
-    const totalByProvider = new Map<string, number>();
-
-    for (const [key, list] of groups) {
+    // 先收集合法观察（去掉压缩干预 / 前缀变化 / 无输入），再做服务器异常点分类（#321 §4.2）
+    interface RawObservation {
+        provider: string;
+        at: number;
+        gap: number;
+        fail: number;
+    }
+    const observationsAll: RawObservation[] = [];
+    for (const [, list] of groups) {
         list.sort((a, b) => a.at - b.at || (a.id ?? 0) - (b.id ?? 0));
         for (let i = 1; i < list.length; i += 1) {
             const prev = list[i - 1]!;
@@ -212,33 +244,117 @@ export function estimateCacheTtl(
             if (!(cur.inputTokens > 0)) continue;
             const provider = providerOf(cur.modelKey);
             const fail = cur.cacheReadTokens / cur.inputTokens < CACHE_TTL_FAIL_HIT_RATIO ? 1 : 0;
-            totalByProvider.set(provider, (totalByProvider.get(provider) ?? 0) + 1);
-            // 分桶：最后一个边界是 30d，>=30d 并入最后一桶
-            let bin = 0;
-            while (bin < binCount - 1 && gap >= CACHE_TTL_BIN_EDGES_MS[bin + 1]!) bin += 1;
-            let b = buckets.get(provider);
-            if (b === undefined) {
-                b = { counts: new Array<number>(binCount).fill(0), fails: new Array<number>(binCount).fill(0) };
-                buckets.set(provider, b);
-            }
-            b.counts[bin]! += 1;
-            b.fails[bin]! += fail;
+            observationsAll.push({ provider, at: cur.at, gap, fail });
         }
+    }
+
+    /*
+     * 服务器异常点分类（#321 §4.2）：
+     *   · 只针对「短 gap」（gap < T_lower）却 fail 的请求；
+     *   · 按 floor(at / 5min) 分 wall-clock 桶、按 provider 聚合；
+     *   · 桶内 n ≥ 8 且 miss 率 ≥ max(30%, 3 × 近 7 天同 provider 短 gap 基线) → incident；
+     *   · incident 桶内所有样本不计入 TTL 估计，桶数记进 details[provider].incidents。
+     * 基线剔除该桶自身样本（否则异常桶会把自己抬高到过不了线）。
+     */
+    const baselineCutoff = now - CACHE_TTL_INCIDENT_BASELINE_WINDOW_MS;
+    const incidentBuckets = new Map<string, Set<number>>();
+    {
+        interface ShortStat {
+            buckets: Map<number, { n: number; fail: number }>;
+            recentN: number;
+            recentFail: number;
+            recentBuckets: Map<number, { n: number; fail: number }>;
+        }
+        const shortByProvider = new Map<string, ShortStat>();
+        for (const obs of observationsAll) {
+            if (!(obs.gap < cacheTtlLowerOf(obs.provider))) continue;
+            let st = shortByProvider.get(obs.provider);
+            if (st === undefined) {
+                st = { buckets: new Map(), recentN: 0, recentFail: 0, recentBuckets: new Map() };
+                shortByProvider.set(obs.provider, st);
+            }
+            const key = Math.floor(obs.at / CACHE_TTL_INCIDENT_BUCKET_MS);
+            const bump = (map: Map<number, { n: number; fail: number }>): void => {
+                const cur = map.get(key);
+                if (cur === undefined) map.set(key, { n: 1, fail: obs.fail });
+                else {
+                    cur.n += 1;
+                    cur.fail += obs.fail;
+                }
+            };
+            bump(st.buckets);
+            if (obs.at >= baselineCutoff) {
+                st.recentN += 1;
+                st.recentFail += obs.fail;
+                bump(st.recentBuckets);
+            }
+        }
+        for (const [provider, st] of shortByProvider) {
+            const set = new Set<number>();
+            for (const [key, bucket] of st.buckets) {
+                if (bucket.n < CACHE_TTL_INCIDENT_MIN_SAMPLES) continue;
+                const missRate = bucket.fail / bucket.n;
+                const recent = st.recentBuckets.get(key);
+                const baseN = st.recentN - (recent?.n ?? 0);
+                const baseFail = st.recentFail - (recent?.fail ?? 0);
+                const baseline = baseN > 0 ? baseFail / baseN : 0;
+                const threshold = Math.max(
+                    CACHE_TTL_INCIDENT_MIN_MISS_RATE,
+                    CACHE_TTL_INCIDENT_BASELINE_MULT * baseline,
+                );
+                if (missRate >= threshold) set.add(key);
+            }
+            if (set.size > 0) incidentBuckets.set(provider, set);
+        }
+    }
+
+    const buckets = new Map<string, { counts: number[]; fails: number[] }>();
+    const binCount = CACHE_TTL_BIN_EDGES_MS.length - 1;
+    const totalByProvider = new Map<string, number>();
+    for (const obs of observationsAll) {
+        const incidentSet = incidentBuckets.get(obs.provider);
+        if (incidentSet?.has(Math.floor(obs.at / CACHE_TTL_INCIDENT_BUCKET_MS)) === true) continue;
+        totalByProvider.set(obs.provider, (totalByProvider.get(obs.provider) ?? 0) + 1);
+        // 分桶：最后一个边界是 30d，>=30d 并入最后一桶
+        let bin = 0;
+        while (bin < binCount - 1 && obs.gap >= CACHE_TTL_BIN_EDGES_MS[bin + 1]!) bin += 1;
+        let b = buckets.get(obs.provider);
+        if (b === undefined) {
+            b = { counts: new Array<number>(binCount).fill(0), fails: new Array<number>(binCount).fill(0) };
+            buckets.set(obs.provider, b);
+        }
+        b.counts[bin]! += 1;
+        b.fails[bin]! += obs.fail;
     }
 
     const byProvider: Record<string, number> = {};
     const details: Record<string, CacheTtlProviderStat> = {};
-    const allProviders = new Set<string>([...buckets.keys(), ...totalByProvider.keys()]);
+    const allProviders = new Set<string>([
+        ...buckets.keys(),
+        ...totalByProvider.keys(),
+        ...observationsAll.map((o) => o.provider),
+    ]);
     for (const provider of allProviders) {
         const b = buckets.get(provider);
         const observations = totalByProvider.get(provider) ?? 0;
+        const failures = b === undefined ? 0 : b.fails.reduce((a, x) => a + x, 0);
         const fallback = cacheTtlOf(provider === '' ? undefined : provider, options.fallbackMs);
+        const lowerMs = cacheTtlLowerOf(provider);
+        const incidents = incidentBuckets.get(provider)?.size ?? 0;
         if (b === undefined || observations < minObs) {
             byProvider[provider] = fallback;
-            details[provider] = { provider, ttlMs: fallback, estimated: false, observations, failures: 0 };
+            details[provider] = {
+                provider,
+                ttlMs: fallback,
+                estimated: false,
+                observations,
+                failures,
+                incidents,
+                fallbackMs: fallback,
+                lowerMs,
+            };
             continue;
         }
-        const failures = b.fails.reduce((a, x) => a + x, 0);
         // 只对**有观察**的桶做平滑 + isotonic（空桶不参与，否则先验权重会把交叉点拖低）
         const observed = b.counts
             .map((n, idx) => ({ idx, n, fail: b.fails[idx]! }))
@@ -256,7 +372,9 @@ export function estimateCacheTtl(
                 break;
             }
         }
-        const ttlMs = crossing ?? fallback;
+        // T_eff = clamp(T_hat, T_lower, T_fallback)；没有交叉点（数据上到上限仍 < p*）→ 取上限 T_fallback
+        const effectiveLower = Math.min(lowerMs, fallback);
+        const ttlMs = Math.max(effectiveLower, Math.min(fallback, crossing ?? fallback));
         byProvider[provider] = ttlMs;
         details[provider] = {
             provider,
@@ -264,6 +382,9 @@ export function estimateCacheTtl(
             estimated: crossing !== null,
             observations,
             failures,
+            incidents,
+            fallbackMs: fallback,
+            lowerMs,
             bins: b.counts
                 .map((n, idx) => ({
                     fromMs: CACHE_TTL_BIN_EDGES_MS[idx]!,
@@ -271,6 +392,7 @@ export function estimateCacheTtl(
                     n,
                     fail: b.fails[idx]!,
                     rate: (b.fails[idx]! + PRIOR_A) / (n + PRIOR_A + PRIOR_B),
+                    hitRate: n > 0 ? 1 - b.fails[idx]! / n : 0,
                 }))
                 .filter((x) => x.n > 0),
         };
@@ -299,6 +421,41 @@ export function cacheTtlSourceOf(
 ): 'estimated' | 'fallback' {
     const id = providerId?.trim() ?? '';
     return estimate?.details[id]?.estimated === true ? 'estimated' : 'fallback';
+}
+
+/** 找一个 provider 在 gapMs 所处桶的详情（精确覆盖 gap 的桶；越界 / 无样本 = undefined） */
+function binAtGap(
+    estimate: CacheTtlEstimate | undefined,
+    providerId: string | null | undefined,
+    gapMs: number,
+): { rate: number; hitRate: number } | undefined {
+    if (!(gapMs >= 0) || !Number.isFinite(gapMs)) return undefined;
+    const id = providerId?.trim() ?? '';
+    const stat = estimate?.details[id];
+    if (stat === undefined || !stat.estimated || stat.bins === undefined) return undefined;
+    const lastEdge = CACHE_TTL_BIN_EDGES_MS[CACHE_TTL_BIN_EDGES_MS.length - 1]!;
+    const bin = [...stat.bins].reverse().find((b) => gapMs >= b.fromMs);
+    if (bin === undefined) return undefined;
+    if (gapMs >= bin.toMs && bin.toMs < lastEdge) return undefined;
+    return { rate: bin.rate, hitRate: bin.hitRate };
+}
+
+/** 当前 gap 所在桶的历史命中率（原始）；无估计 / 桶无样本 = undefined */
+export function cacheBucketHitRateAt(
+    estimate: CacheTtlEstimate | undefined,
+    providerId: string | null | undefined,
+    gapMs: number,
+): number | undefined {
+    return binAtGap(estimate, providerId, gapMs)?.hitRate;
+}
+
+/** 当前 gap 的期望 miss 概率 f_provider(gap)（平滑后）；无估计 / 无样本 = undefined */
+export function cacheMissProbAt(
+    estimate: CacheTtlEstimate | undefined,
+    providerId: string | null | undefined,
+    gapMs: number,
+): number | undefined {
+    return binAtGap(estimate, providerId, gapMs)?.rate;
 }
 
 /** 空估算（启动 / 刷新前兜底：全走配置兜底） */

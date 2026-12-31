@@ -38,7 +38,13 @@ import { experimental_createSteering, type Experimental_Steering, type ModelMess
 import { localISOString } from '@diy-agent/time';
 
 import { instructionsOf, runAgent, type RunOptions } from './agent';
-import { shouldCompact, estimateMessagesTokens, type ShouldCompactDecision } from './context-guard';
+import {
+    shouldCompact,
+    estimateMessagesTokens,
+    type CacheTtlFacts,
+    type CompactReasonCode,
+    type ShouldCompactDecision,
+} from './context-guard';
 import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './tracing';
 import type { Span } from '@opentelemetry/api';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
@@ -160,6 +166,23 @@ export const COMPACT_SEGMENT_REASON = 'compact';
  * （2026-12-31 实测：轮首刚压完，轮内水位折叠触发 onWatermark，compact 无旧可压 → 下一请求被拦、整轮报错）。
  */
 export const GUARD_FOLD_SEGMENT_REASON = 'context-guard-fold：轮内水位折叠（无旧历史可压）';
+
+/** 压缩决策数据 → `diy.compact.data.*` 标量 span 属性（OTel 不收对象） */
+function compactDataSpanAttrs(data: Record<string, unknown> | undefined): Record<string, string | number | boolean> {
+    const out: Record<string, string | number | boolean> = {};
+    if (data === undefined) return out;
+    const walk = (prefix: string, value: unknown): void => {
+        if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+            out[prefix] = value;
+            return;
+        }
+        if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+            for (const [key, inner] of Object.entries(value as Record<string, unknown>)) walk(`${prefix}.${key}`, inner);
+        }
+    };
+    for (const [key, value] of Object.entries(data)) walk(`diy.compact.data.${key}`, value);
+    return out;
+}
 
 export interface Turn {
     turn: number;
@@ -392,6 +415,8 @@ export interface SessionDeps {
     compactTriggerTokens?: () => number | undefined;
     /** 模型 prompt cache TTL 估计（ms，宿主注入：按 provider 表；不传 = 不触发缓存过期压缩） */
     cacheTtlMsOf?: (modelKey: string) => number | undefined;
+    /** 缓存 TTL 估计事实（#321 u3：含来源 / 历史 f(gap) / 桶命中率，用于 cache-hit-drop 与压缩卡数据） */
+    cacheTtlFactsOf?: (modelKey: string) => CacheTtlFacts | undefined;
     /** 缓存过期触发的最少上下文 token（缺省 100k） */
     cacheCompactMinTokens?: number;
     /** 房间装配的工具（不传 = 内置 get_time） */
@@ -1416,6 +1441,7 @@ export class TurnEngine {
         return this.compact({
             force: true,
             origin: 'manual',
+            reasonCode: 'manual',
             turn: this.turnNow,
             turnId: `force-${now.toString(36)}`,
             budget,
@@ -1925,7 +1951,12 @@ export class TurnEngine {
                 : modelChangedDetail !== null
                   ? 'model-changed'
                   : null;
-        const cacheTtlMs = this.deps.cacheTtlMsOf?.(this.modelKey);
+        const cacheFacts = this.deps.cacheTtlFactsOf?.(this.modelKey);
+        const cacheTtlMs = cacheFacts?.ttlMs ?? this.deps.cacheTtlMsOf?.(this.modelKey);
+        const gapMs = this.lastRequestEndedAt === undefined ? undefined : Date.now() - this.lastRequestEndedAt;
+        const cacheHitMissProb = cacheFacts !== undefined && gapMs !== undefined ? cacheFacts.missProbAt(gapMs) : undefined;
+        const cacheBucketHitRate =
+            cacheFacts !== undefined && gapMs !== undefined ? cacheFacts.bucketHitRateAt(gapMs) : undefined;
         const usedTokens = Math.max(this.lastUsage?.inputTokens ?? 0, estimateTokens(this.transcript));
         const cacheUsedTokens = Math.max(
             this.lastUsage?.inputTokens ?? 0,
@@ -1945,17 +1976,31 @@ export class TurnEngine {
                 : compactBudgetOf(rawWindow, maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens));
         const decision: ShouldCompactDecision =
             forceReason !== null
-                ? { trigger: null, data: {} }
+                ? { trigger: null, reasonCode: null, data: {} }
                 : shouldCompact({
                       usedTokens,
                       windowTokens: budgetWindow ?? null,
                       ...(this.deps.compactTriggerTokens?.() === undefined
                           ? {}
                           : { triggerTokens: this.deps.compactTriggerTokens?.() }),
-                      ...(this.lastRequestEndedAt === undefined
-                          ? {}
-                          : { idleMs: Date.now() - this.lastRequestEndedAt }),
+                      ...(gapMs === undefined ? {} : { idleMs: gapMs }),
                       ...(cacheTtlMs === undefined ? {} : { cacheTtlMs }),
+                      ...(cacheFacts === undefined
+                          ? {}
+                          : {
+                                cacheTtlSource: cacheFacts.source,
+                                cacheProvider: cacheFacts.provider,
+                                cacheProviderTtl: {
+                                    estimated: cacheFacts.estimated,
+                                    observations: cacheFacts.observations,
+                                    incidents: cacheFacts.incidents,
+                                    fallbackMs: cacheFacts.fallbackMs,
+                                    lowerMs: cacheFacts.lowerMs,
+                                },
+                                cacheHitTarget: cacheFacts.targetFailRate,
+                            }),
+                      ...(cacheHitMissProb === undefined ? {} : { cacheHitMissProb }),
+                      ...(cacheBucketHitRate === undefined ? {} : { cacheBucketHitRate }),
                       cacheTokens: cacheUsedTokens,
                       ...(this.deps.cacheCompactMinTokens === undefined
                           ? {}
@@ -1976,17 +2021,36 @@ export class TurnEngine {
             const shouldAuto = forceReason !== null || autoTrigger !== null;
             // 压缩前先把最近上下文抽出来（u33）—— 压缩后照样进自查指令
             const recallDigest = this.recallDigestText();
+            const autoReason =
+                forceReason !== null
+                    ? forceReason
+                    : autoTrigger === 'context-watermark'
+                      ? '轮首水位到触发线'
+                      : autoTrigger === 'cache-ttl'
+                        ? decision.data.ttlSource === 'fallback'
+                            ? '缓存 TTL 兜底到点（无历史数据，空闲 ≥ 兜底）'
+                            : '缓存 TTL 估计到点（空闲 ≥ 估计）'
+                        : autoTrigger === 'cache-hit-drop'
+                          ? '缓存命中率降幅到边缘（期望 miss 概率 ≥ 阈值）'
+                          : '轮首水位到触发线';
+            const autoReasonCode: CompactReasonCode | undefined =
+                forceReason !== null ? 'forced-uncontrolled' : (decision.reasonCode ?? undefined);
+            const autoSource =
+                forceReason !== null
+                    ? (forceSource ?? 'bot-runtime')
+                    : autoTrigger === 'context-watermark'
+                      ? 'turn-engine'
+                      : 'cache-state';
             const compacted = shouldAuto
                 ? await this.compact({
                       turn: turn.turn,
                       turnId: turn.turnId,
                       origin: 'auto',
                       // 为什么压 / 哪个模块干的（自动压缩卡上要显示；2026-12-19 用户）
-                      ...(forceReason !== null
-                          ? { reason: forceReason, source: forceSource ?? 'bot-runtime' }
-                          : autoTrigger === 'cache-ttl'
-                            ? { reason: '缓存过期（idle ≥ TTL）', source: 'cache-state' }
-                            : { reason: '轮首水位到触发线', source: 'turn-engine' }),
+                      reason: autoReason,
+                      source: autoSource,
+                      ...(autoReasonCode === undefined ? {} : { reasonCode: autoReasonCode }),
+                      ...(Object.keys(decision.data).length === 0 ? {} : { data: decision.data }),
                       // 统一判定已经决定「要压」⇒ 跳过 compactor 自己的触发线早退（force）；
                       // pending watermark 时估算值可能仍低于水位线（轮内折叠只是视图），不 force 会被静默跳过。
                       ...(forcedKeepTurns === undefined
@@ -2396,6 +2460,7 @@ export class TurnEngine {
                                     force: true,
                                     origin: 'auto',
                                     reason: '上下文超窗（provider 拒绝：context/overflow）',
+                                    reasonCode: 'prefix-overflow',
                                     source: 'turn-engine',
                                 });
                             } finally {
@@ -2720,6 +2785,10 @@ export class TurnEngine {
         origin?: 'auto' | 'manual';
         /** 自动压缩的原因（写进结论卡的 reason）；手动不给 */
         reason?: string;
+        /** 稳定原因枚举（#321 §4.4） */
+        reasonCode?: CompactReasonCode;
+        /** 触发决策数据（#321 §4.4；进事件与 span 属性） */
+        data?: Record<string, unknown>;
         /** 触发这次自动压缩的模块名（写进结论卡的 source，如 `turn-engine` / `context-guard`） */
         source?: string;
         signal?: AbortSignal;
@@ -2758,7 +2827,9 @@ export class TurnEngine {
             'diy.compact.context_id': contextId,
             'diy.compact.origin': options.origin ?? 'manual',
             ...(options.reason === undefined ? {} : { 'diy.compact.reason': options.reason }),
+            ...(options.reasonCode === undefined ? {} : { 'diy.compact.reason_code': options.reasonCode }),
             ...(options.source === undefined ? {} : { 'diy.compact.source': options.source }),
+            ...compactDataSpanAttrs(options.data),
             'diy.compact.before.entries': before.entries,
             'diy.compact.force': options.force === true,
         });
@@ -2845,6 +2916,8 @@ export class TurnEngine {
             strategy: compactor.name,
             origin: options.origin ?? 'manual',
             ...(options.reason === undefined ? {} : { reason: options.reason }),
+            ...(options.reasonCode === undefined ? {} : { reasonCode: options.reasonCode }),
+            ...(options.data === undefined ? {} : { data: options.data }),
             ...(options.source === undefined ? {} : { source: options.source }),
             turn: options.turn,
             turnId: options.turnId,

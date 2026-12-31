@@ -43,12 +43,69 @@ export interface CompactResultNotice {
     auto?: boolean;
     /** 自动压缩为什么压（人话；手动缺省） */
     reason?: string;
+    /** 稳定原因枚举（#321 §4.4） */
+    reasonCode?: string;
+    /** 触发决策数据（#321 §4.4：idleMs / ttlMs / ttlSource / providerTtl / bucketHitRate / missProb） */
+    data?: Record<string, unknown>;
     /** 触发这次自动压缩的模块名（如 `turn-engine` / `context-guard` / `bot-runtime`） */
     source?: string;
 }
 
 function fmt(value: number): string {
     return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
+}
+
+/** 时长：h / m / ms（压缩卡缓存数据用） */
+function fmtDur(ms: number): string {
+    if (ms >= 3_600_000) return `${(ms / 3_600_000).toFixed(1)}h`;
+    if (ms >= 60_000) return `${String(Math.round(ms / 60_000))}m`;
+    return `${String(Math.round(ms))}ms`;
+}
+
+function numOf(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function pctOf(rate: number): string {
+    return `${String(Math.round(rate * 100))}%`;
+}
+
+/** 压缩卡展开层的「原因 + 数据」行（#321 §4.4） */
+function compactDataLines(data: Record<string, unknown> | undefined): string[] {
+    if (data === undefined) return [];
+    const lines: string[] = [];
+    const idle = numOf(data['idleMs']);
+    const ttl = numOf(data['ttlMs']);
+    if (idle !== undefined || ttl !== undefined) {
+        const source = data['ttlSource'] === 'fallback' ? '兜底' : data['ttlSource'] === 'estimated' ? '估计' : '';
+        lines.push(
+            `空闲 ${idle === undefined ? '—' : fmtDur(idle)} / TTL ${ttl === undefined ? '—' : fmtDur(ttl)}` +
+                (source === '' ? '' : `（${source}）`),
+        );
+    }
+    const pt = data['providerTtl'] as
+        | { estimated?: unknown; observations?: unknown; incidents?: unknown; fallbackMs?: unknown }
+        | undefined;
+    if (pt !== undefined && pt !== null) {
+        const provider = typeof data['provider'] === 'string' ? data['provider'] : '';
+        lines.push(
+            `provider ${provider === '' ? '—' : provider} · 观察 ${String(numOf(pt.observations) ?? 0)} · ` +
+                `服务器异常点 ${String(numOf(pt.incidents) ?? 0)} 个` +
+                (pt.estimated === true ? '' : ' · 走兜底'),
+        );
+    }
+    const hit = numOf(data['bucketHitRate']);
+    const miss = numOf(data['missProb']);
+    const threshold = numOf(data['missProbThreshold']);
+    if (hit !== undefined || miss !== undefined) {
+        const parts: string[] = [];
+        if (hit !== undefined) parts.push(`当前桶历史命中率 ${pctOf(hit)}`);
+        if (miss !== undefined) {
+            parts.push(`期望 miss 率 ${pctOf(miss)}${threshold === undefined ? '' : `（阈值 ${pctOf(threshold)}）`}`);
+        }
+        lines.push(parts.join(' · '));
+    }
+    return lines;
 }
 
 /** 点「压缩」落下的那条普通消息：收起只有一行标题；保留轮数与指令原文进展开层 */
@@ -108,13 +165,22 @@ export function CompactResultCard({ notice, text }: { notice: CompactResultNotic
                 </TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>
                     <div className="space-y-1">
-                        {(notice.reason !== undefined || notice.source !== undefined) && (
+                        {(notice.reason !== undefined || notice.source !== undefined || notice.reasonCode !== undefined) && (
                             <div className="text-muted-foreground/60">
                                 {notice.reason === undefined ? null : <>原因：{notice.reason}</>}
-                                {notice.reason !== undefined && notice.source !== undefined ? ' · ' : null}
+                                {notice.reasonCode === undefined ? null : ` [${notice.reasonCode}]`}
+                                {(notice.reason !== undefined || notice.reasonCode !== undefined) &&
+                                notice.source !== undefined
+                                    ? ' · '
+                                    : null}
                                 {notice.source === undefined ? null : <>来源：{notice.source}</>}
                             </div>
                         )}
+                        {compactDataLines(notice.data).map((line, index) => (
+                            <div key={index} className="text-muted-foreground/60 tabular-nums">
+                                {line}
+                            </div>
+                        ))}
                         <div className="text-muted-foreground/60 tabular-nums">
                             {notice.before.entries} → {notice.after.entries} 条 · {fmt(notice.before.chars)} →{' '}
                             {fmt(notice.after.chars)} 字符
@@ -156,6 +222,10 @@ export function CompactCard({ item }: { item: AgentItem }): React.JSX.Element {
         after: { entries: after.entries ?? 0, chars: after.chars ?? 0 },
         ...(data['summarize'] === true ? { summary: item.text ?? '' } : {}),
         ...(typeof data['reason'] === 'string' ? { reason: data['reason'] } : {}),
+        ...(typeof data['reasonCode'] === 'string' ? { reasonCode: data['reasonCode'] } : {}),
+        ...(typeof data['data'] === 'object' && data['data'] !== null
+            ? { data: data['data'] as Record<string, unknown> }
+            : {}),
         ...(typeof data['source'] === 'string' ? { source: data['source'] } : {}),
     };
     return <CompactResultCard notice={notice} {...(item.text === undefined ? {} : { text: item.text })} />;
