@@ -927,7 +927,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         },
         onLanguageModelCallEnd: (event: {
             finishReason?: string;
-            usage?: { inputTokens?: number; outputTokens?: number };
+            // 复用会话落账的同一个 LanguageModelUsage：带 inputTokenDetails（cacheRead / cacheWrite），
+            // 算价必须连缓存桶一起给 costOf —— 只给 inputTokens 会把缓存读按全价算（#303）
+            usage?: LanguageModelUsage;
             performance?: { responseTimeMs?: number; timeToFirstOutputMs?: number };
         }) => {
             if (llmSpan === undefined) return;
@@ -964,28 +966,23 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     rateInfo === undefined
                         ? undefined
                         : { providerId: rateInfo.providerId, modelId: rateInfo.modelId, at: new Date() };
+                // 与请求账 / usage 看板同口径：缓存读写桶一起传入（inputTokens 含它们，
+                // costOf 先扣出来再按缓存价算）。缺省不带 = 上游没报（不补 0）。
+                const costUsage = tokenUsageOf(event.usage);
                 const cost =
-                    rates === undefined
-                        ? undefined
-                        : options.pricing.costOf(
-                              rates,
-                              {
-                                  inputTokens: event.usage.inputTokens,
-                                  outputTokens: event.usage.outputTokens,
-                              },
-                              pricing,
-                          );
+                    rates === undefined ? undefined : options.pricing.costOf(rates, costUsage, pricing);
                 if (cost !== undefined) {
                     // 拆成输入 / 输出两份（Langfuse 的 cost_details 是分项结构，写死 output:0
                     // 会让「输出贵」的模型看起来免费）。两次 `costOf` 共用同一个价目与倍率。
+                    // 输入分项同样带缓存桶（否则分项之和 ≠ 总额）。
                     const inputCost = options.pricing.costOf(
                         rates!,
-                        { inputTokens: event.usage.inputTokens, outputTokens: 0 },
+                        { ...costUsage, outputTokens: 0 },
                         pricing,
                     );
                     const outputCost = options.pricing.costOf(
                         rates!,
-                        { inputTokens: 0, outputTokens: event.usage.outputTokens },
+                        { inputTokens: 0, outputTokens: costUsage.outputTokens },
                         pricing,
                     );
                     llmSpan.setAttribute('gen_ai.usage.cost', cost);
@@ -993,9 +990,12 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                         'langfuse.observation.cost_details',
                         JSON.stringify({ input: inputCost ?? 0, output: outputCost ?? 0, total: cost }),
                     );
-                    // 口径标出来：这一步没扣 cache 折扣（usage 里只有 total input），
-                    // 也不含「一轮里其它调用」—— 别让人把它当整轮花费
-                    llmSpan.setAttribute('diy.cost.basis', '一次调用 · 输入全价 + 输出 · 不含 cache 折扣');
+                    // 口径标出来：与用量看板（usage.summary / 请求账）同价目同口径，
+                    // 含 cache 读写折扣与峰谷倍率；但只是「一次调用」—— 别当整轮花费
+                    llmSpan.setAttribute(
+                        'diy.cost.basis',
+                        '一次调用 · 含 cache 读写折扣 · 与用量看板同口径',
+                    );
                 }
             }
             // 请求构成（字节 / 计数）：**永远有** —— 开关关着也能对账「token 涨在哪一段」。

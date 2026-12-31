@@ -133,6 +133,14 @@ export function usd(value: unknown): string | undefined {
 const num = (value: unknown): number | undefined => (typeof value === 'number' ? value : undefined);
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
+/** 「花费」列的口径说明（表头 hint 与单元格缺省 title 共用一份；旧 trace 的 span 会自带 `diy.cost.basis`） */
+const COST_BASIS_HINT = '一次模型调用的金额（含 cache 读写折扣，与用量看板同价目同口径）';
+
+/** 这一行花费的口径：优先用 span 自报的 `diy.cost.basis`（旧 trace 会写「不含 cache 折扣」） */
+function costBasisOf(attrs: Record<string, unknown>): string {
+    return str(attrs['diy.cost.basis']) ?? COST_BASIS_HINT;
+}
+
 /** 一行的「种类」——决定左侧标签的措辞与配色（对齐 dsh 的 cell kind 用意） */
 export type RowKind = 'turn' | 'user' | 'request' | 'vision' | 'tool' | 'compact' | 'step';
 
@@ -1831,7 +1839,7 @@ export const COLUMNS: readonly LedgerColumn[] = [
     { id: 'at', key: 'at', label: '时间', align: 'left', className: 'tabular-nums text-muted-foreground' },
     { id: 'turn', key: 'turn', label: '轮', align: 'right', className: 'tabular-nums' },
     { id: 'step', key: 'step', label: '步', align: 'right', className: 'tabular-nums' },
-    { id: 'cost', key: 'cost', label: '花费', align: 'right', className: 'tabular-nums' },
+    { id: 'cost', key: 'cost', label: '花费', align: 'right', className: 'tabular-nums', hint: COST_BASIS_HINT },
     { id: 'content', label: '内容', align: 'left' },
     { id: 'input', key: 'input', label: 'tok 入', align: 'right', className: 'tabular-nums' },
     { id: 'output', key: 'output', label: 'tok 出', align: 'right', className: 'tabular-nums' },
@@ -2149,7 +2157,12 @@ export function LedgerCells({
             <TableCell className="overflow-hidden text-right tabular-nums text-muted-foreground">
                 {entry.stepNumber === undefined ? '—' : entry.stepNumber}
             </TableCell>
-            <TableCell className="overflow-hidden text-right tabular-nums">{metricOf('cost') ?? '—'}</TableCell>
+            <TableCell
+                className="overflow-hidden text-right tabular-nums"
+                title={costBasisOf(row.attrs)}
+            >
+                {metricOf('cost') ?? '—'}
+            </TableCell>
             {/* 「内容」是有界的那一列：宽度由列宽控制（不靠 max-w 撑） */}
             <TableCell className="overflow-hidden">
                 <span className="flex min-w-0 items-center gap-2">
