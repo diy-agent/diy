@@ -192,6 +192,18 @@ export function guardFoldSigOf(
     return sig;
 }
 
+/**
+ * 本步折叠签名相对**上一条请求已发过的签名**（`prev`）是否真变了。
+ *
+ * 签名的长度随 messages 增长（每步 SDK 都追加 assistant / tool 消息）—— 尾巴变长
+ * 不算「折点变了」（新追加的消息折没折都还没发出去过，不是破前缀）。只有**已发过的那段**
+ * （`prev` 覆盖的前缀）里某位 0/1 变了（折点前移 / 后退），才算变了。
+ */
+export function guardFoldChanged(prev: string | undefined, cur: string): boolean {
+    if (prev === undefined) return true;
+    return !cur.startsWith(prev);
+}
+
 /** 消息里**可折**的字符数（工具结果的长文本 + content 型里的长文本块） */
 function countFoldableChars(messages: readonly ModelMessage[]): number {
     let total = 0;

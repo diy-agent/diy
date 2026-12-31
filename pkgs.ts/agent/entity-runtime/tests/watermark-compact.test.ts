@@ -8,14 +8,20 @@
 import { tmpdir } from 'node:os';
 
 import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
+import type { ModelMessage } from 'ai';
+import { tool } from 'ai';
+import { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import {
     BASE_BACKOFF_MS,
     DEFAULT_MAX_STEPS,
     GUARD_FOLD_SEGMENT_REASON,
+    guardFoldChanged,
     guardFoldSigOf,
     MAX_RETRIES,
+    runAgent,
     TurnEngine,
     type AgentEvent,
     type Bot,
@@ -192,6 +198,139 @@ describe('轮内水位折叠但无旧历史可压（compact 返回 null）', () 
         await session.post({ messageId: 'm1', text: '继续干活' });
         expect(resets).toEqual([GUARD_FOLD_SEGMENT_REASON, GUARD_FOLD_SEGMENT_REASON]);
         expect(events.some((event) => event.type === 'turn.end' && !event.result.failed)).toBe(true);
+    });
+});
+
+describe('guardFoldChanged：只认已发过前缀的变化（追加尾巴不算）', () => {
+    it('prev 是前缀 → 未变；0/1 改了 → 变了；prev 缺失 → 变了', () => {
+        expect(guardFoldChanged(undefined, '010')).toBe(true);
+        // 折点不变、messages 增长 → 签名只是尾巴变长
+        expect(guardFoldChanged('010', '010000')).toBe(false);
+        expect(guardFoldChanged('010', '010')).toBe(false);
+        // 折点前移（已发过的那条被折）
+        expect(guardFoldChanged('010', '011000')).toBe(true);
+        // 折点后退（折了变没折）
+        expect(guardFoldChanged('011', '010000')).toBe(true);
+    });
+});
+
+describe('agent 层触发条件：onGuardFold 只在已发过前缀的折点变化时调', () => {
+    const stream = (parts: LanguageModelV3StreamPart[]): LanguageModelV3StreamResult => ({
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+            start(controller) {
+                for (const part of parts) controller.enqueue(part);
+                controller.close();
+            },
+        }),
+    });
+    const textReply = () =>
+        stream([
+            { type: 'stream-start', warnings: [] },
+            { type: 'text-start', id: 't' },
+            { type: 'text-delta', id: 't', delta: 'done' },
+            { type: 'text-end', id: 't' },
+            { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage },
+        ]);
+    const toolCallReply = (callId: string): LanguageModelV3StreamResult =>
+        stream([
+            { type: 'stream-start', warnings: [] },
+            { type: 'tool-input-start', id: callId, toolName: 'echo' },
+            { type: 'tool-input-delta', id: callId, delta: '{}' },
+            { type: 'tool-input-end', id: callId },
+            { type: 'tool-call', toolCallId: callId, toolName: 'echo', input: '{}' },
+            { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage },
+        ]);
+    const BOT: Bot = { id: 'bot-1', name: 'bot', color: '#000', persona: '测试', homeChatId: 'chat-1', modelKey: 'stub/model' };
+    const initialMessages = (): ModelMessage[] => [
+        { role: 'user', content: '开始' },
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'old1', toolName: 'echo', input: '{}' }] },
+        {
+            role: 'tool',
+            content: [
+                {
+                    type: 'tool-result',
+                    toolCallId: 'old1',
+                    toolName: 'echo',
+                    output: { type: 'text', value: 'x'.repeat(9000) },
+                },
+            ],
+        },
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'old2', toolName: 'echo', input: '{}' }] },
+        {
+            role: 'tool',
+            content: [
+                {
+                    type: 'tool-result',
+                    toolCallId: 'old2',
+                    toolName: 'echo',
+                    output: { type: 'text', value: 'y'.repeat(9000) },
+                },
+            ],
+        },
+    ];
+
+    async function run(opts: { watermarkReturns: boolean }) {
+        let call = 0;
+        let toolExecs = 0;
+        const watermarkKinds: string[] = [];
+        let guardFolds = 0;
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'model',
+            doStream: () => {
+                call += 1;
+                // 步 0：小输出（折点不变，只是追加）→ 步 1：大输出（折点前移）→ 步 2：结束
+                if (call === 1) return Promise.resolve(toolCallReply('c1'));
+                if (call === 2) return Promise.resolve(toolCallReply('c2'));
+                return Promise.resolve(textReply());
+            },
+        });
+        const tools = {
+            echo: tool({
+                description: 'echo',
+                inputSchema: z.object({}),
+                execute: async () => {
+                    toolExecs += 1;
+                    return toolExecs === 1 ? 'ok' : 'z'.repeat(20000);
+                },
+            }),
+        };
+        for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
+            bot: BOT,
+            modelKey: 'stub/model',
+            model,
+            messages: initialMessages(),
+            signal: new AbortController().signal,
+            tools,
+            // 20k 窗口 ⇒ 触发线 4k / 折到 3.2k：两条 9000 字符的工具输出（≈4.5k token）一进来就超线
+            windowTokens: 20_000,
+            onWatermark: async (kind) => {
+                watermarkKinds.push(kind);
+                return opts.watermarkReturns;
+            },
+            onGuardFold: async () => {
+                guardFolds += 1;
+            },
+        })) {
+            /* 吃完 */
+        }
+        return { watermarkKinds, guardFolds, calls: model.doStreamCalls.length };
+    }
+
+    it('① 折点不变 + 追加消息 → 不调；② 折点前移 → 调；③ onWatermark 已处理的那步 → 不调', async () => {
+        const { watermarkKinds, guardFolds, calls } = await run({ watermarkReturns: true });
+        expect(calls).toBe(3);
+        expect(watermarkKinds).toEqual(['watermark']);
+        // 步 0 由 onWatermark 处理；步 1 只追加且折点没动；步 2 折点前移 → 只调 1 次
+        expect(guardFolds).toBe(1);
+    });
+
+    it('onWatermark 没处理（压不动 / 抛错 → 返回 false）⇒ 本步折叠改前缀时补调 onGuardFold', async () => {
+        const { guardFolds } = await run({ watermarkReturns: false });
+        // 步 0 补登记 1 次 + 步 2 折点前移 1 次
+        expect(guardFolds).toBe(2);
     });
 });
 

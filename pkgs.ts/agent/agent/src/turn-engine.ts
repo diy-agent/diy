@@ -2226,13 +2226,22 @@ export class TurnEngine {
                                 source: kind === 'cache-expired' ? 'cache-state' : 'context-guard',
                             });
                             // 压完先等换段落地再发下一步请求（否则预检按旧段比对会误判 unexpected）
-                            if (compacted !== null) await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
+                            if (compacted !== null) {
+                                await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
+                                return true;
+                            }
                             // 没压动（无旧历史可压）但本步仍按折叠视图发（kind === 'watermark'）：折叠已改前缀 ⇒
                             // 同样登记换段，别让预检把我们自己的折叠判成 unexpected（传 COMPACT_SEGMENT_REASON
                             // 在宿主侧是「压过了，别再重置」的空操作，必须用独有的原因字串）
-                            else if (kind === 'watermark') await this.deps.onSegmentReset?.(GUARD_FOLD_SEGMENT_REASON);
+                            if (kind === 'watermark') {
+                                await this.deps.onSegmentReset?.(GUARD_FOLD_SEGMENT_REASON);
+                                return true;
+                            }
+                            return false;
                         } catch {
-                            // 静默：真发不出去的错会由本步的请求自己报
+                            // 静默：真发不出去的错会由本步的请求自己报。返回 false 让 agent 层在本步
+                            // 折叠改了前缀时补调 onGuardFold 登记换段。
+                            return false;
                         }
                     },
                     // 折点本步又变了（后续步 token 还在涨 → 从最早多折几条）：再登记一条换段
