@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { load as loadYaml } from 'js-yaml';
@@ -206,5 +206,24 @@ describe('默认模型 / 原子写', () => {
         saveProvider(home, { providerId: 'solo', spec: { api: 'https://solo.example/v1' } });
         expect(existsSync(join(home, 'config.yaml'))).toBe(true);
         expect(statSync(join(home, 'config.yaml')).isFile()).toBe(true);
+    });
+});
+
+describe('敏感文件权限（config.yaml / sources 一律 0600）', () => {
+    // POSIX 权限位（Windows 没有 0600 这回事 ⇒ 跳过）
+    it.skipIf(process.platform === 'win32')('新建的 config.yaml / custom.json 就是 0600（不靠 umask）', () => {
+        const home = mkdtempSync(join(tmpdir(), 'model-catalog-mode-'));
+        saveDefaultModel(home, 'acme/small-1');
+        saveProvider(home, { providerId: 'solo', spec: { api: 'https://solo.example/v1' } });
+        expect(statSync(join(home, 'config.yaml')).mode & 0o777).toBe(0o600);
+        expect(statSync(join(home, 'sources', 'custom.json')).mode & 0o777).toBe(0o600);
+    });
+
+    it.skipIf(process.platform === 'win32')('已有 0644 的 config.yaml 写完也收紧到 0600（不放宽）', () => {
+        const home = makeHome({ model: MODEL });
+        const path = join(home, 'config.yaml');
+        chmodSync(path, 0o644);
+        saveAccount(home, { providerId: 'acme', name: 'one', value: 'sk-next' });
+        expect(statSync(path).mode & 0o777).toBe(0o600);
     });
 });

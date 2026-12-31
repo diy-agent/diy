@@ -8,10 +8,11 @@
 //       `<home>/data/models.dev.json`    → `<home>/model/sources/models.dev.json`
 //       `<home>/data/models.dev.etag`    → `<home>/model/sources/models.dev.etag`
 //   · 原子性：先写 `<home>/.model-migrate-*` 临时目录，再整体 rename 成 `<home>/model/`；
+//   · 权限：新布局里的文件一律 0600（config.yaml 含 API key；旧文件是 0644 也不放宽），目录 0700；
 //   · 原文件改名 `.bak`（已有同名 `.bak` 先删）；迁完只认新路径（本包不再读旧路径）；
 //   · 幂等：`<home>/model/` 存在就直接返回 `{ migrated: false }`；没有旧文件也不建目录。
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { load as loadYaml } from 'js-yaml';
 import { configPath, customSourcePath } from './paths.js';
@@ -47,6 +48,20 @@ export function legacyModelPaths(dataRoot: string): {
     };
 }
 
+const PRIVATE_DIR_MODE = 0o700;
+const PRIVATE_FILE_MODE = 0o600;
+
+/** 按 0600 写一份文件到临时目录（mode 选项也不尽可靠，写完再 chmod 一刀） */
+function writePrivate(root: string, rel: string, content: string): void {
+    const path = join(root, rel);
+    writeFileSync(path, content, { encoding: 'utf-8', mode: PRIVATE_FILE_MODE });
+    try {
+        chmodSync(path, PRIVATE_FILE_MODE);
+    } catch {
+        /* Windows 等不支持 POSIX 权限位：忽略 */
+    }
+}
+
 /**
  * 旧模型配置 → `<数据根>/model/` 一次性迁移（幂等、原子目录切换）。
  *
@@ -74,11 +89,11 @@ export function migrateModelLayout(dataRoot: string): MigrationReport {
     const targetEtag = join(targetDir, 'sources', 'models.dev.etag');
 
     try {
-        mkdirSync(join(tmpDir, 'sources'), { recursive: true });
+        mkdirSync(join(tmpDir, 'sources'), { recursive: true, mode: PRIVATE_DIR_MODE });
 
         // 1. config.yaml：原文照搬（不重新序列化 —— 注释、键序、account_id 全都原样保留）
         if (existsSync(legacy.config)) {
-            writeFileSync(join(tmpDir, 'config.yaml'), readFileSync(legacy.config, 'utf8'));
+            writePrivate(tmpDir, 'config.yaml', readFileSync(legacy.config, 'utf8'));
             moved.push({ from: legacy.config, to: targetConfig });
             movedFrom.add(legacy.config);
         }
@@ -91,7 +106,7 @@ export function migrateModelLayout(dataRoot: string): MigrationReport {
                 if (typeof doc !== 'object' || Array.isArray(doc)) {
                     throw new Error('顶层必须是映射（providerId → provider 规格）');
                 }
-                writeFileSync(join(tmpDir, 'sources', 'custom.json'), `${JSON.stringify(doc, null, 2)}\n`);
+                writePrivate(tmpDir, 'sources/custom.json', `${JSON.stringify(doc, null, 2)}\n`);
                 moved.push({ from: legacy.custom, to: targetCustom });
                 movedFrom.add(legacy.custom);
             } catch (cause) {
@@ -103,12 +118,12 @@ export function migrateModelLayout(dataRoot: string): MigrationReport {
 
         // 3. data/models.dev.json（+ etag）→ sources/models.dev.json（+ .etag）
         if (existsSync(legacy.snapshot)) {
-            writeFileSync(join(tmpDir, 'sources', 'models.dev.json'), readFileSync(legacy.snapshot, 'utf8'));
+            writePrivate(tmpDir, 'sources/models.dev.json', readFileSync(legacy.snapshot, 'utf8'));
             moved.push({ from: legacy.snapshot, to: targetSnapshot });
             movedFrom.add(legacy.snapshot);
         }
         if (existsSync(legacy.etag)) {
-            writeFileSync(join(tmpDir, 'sources', 'models.dev.etag'), readFileSync(legacy.etag, 'utf8'));
+            writePrivate(tmpDir, 'sources/models.dev.etag', readFileSync(legacy.etag, 'utf8'));
             moved.push({ from: legacy.etag, to: targetEtag });
             movedFrom.add(legacy.etag);
         }

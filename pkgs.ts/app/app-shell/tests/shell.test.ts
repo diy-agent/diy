@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     cdpConfigFromEnv,
     earlyHomeOf,
+    navigationDecision,
+    originOfUrl,
     readDevToolsPort,
     waitForDevToolsPort,
     waitForInstance,
@@ -123,6 +125,46 @@ describe('windowDefaultsFor', () => {
             backgroundColor: '#ffffff',
         });
         expect(windowDefaultsFor('demo', { title: 'demo — 工具', width: 1440 }).title).toBe('demo — 工具');
+    });
+});
+
+describe('导航护栏（will-navigate 判据）', () => {
+    const HOME = 'http://127.0.0.1:5192';
+
+    it('同源导航放行（应用自己的 SPA 内跳）', () => {
+        expect(navigationDecision('http://127.0.0.1:5192/workbench/x', HOME)).toEqual({ allow: true, external: false });
+    });
+
+    it('外站 https → 拦，并交系统浏览器打开', () => {
+        expect(navigationDecision('https://example.com/a', HOME)).toEqual({ allow: false, external: true });
+        expect(navigationDecision('http://example.com/a', HOME)).toEqual({ allow: false, external: true });
+    });
+
+    it('端口不同 / host 不同 → 不算同源', () => {
+        expect(navigationDecision('http://127.0.0.1:5193/', HOME).allow).toBe(false);
+        expect(navigationDecision('http://localhost:5192/', HOME).allow).toBe(false);
+    });
+
+    it('file: / javascript: / data: → 拦且不交给系统浏览器', () => {
+        for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,<h1>x</h1>']) {
+            expect(navigationDecision(url, HOME)).toEqual({ allow: false, external: false });
+        }
+    });
+
+    it('没有允许源（恢复窗等）→ 一切导航都拦', () => {
+        expect(navigationDecision('http://127.0.0.1:5192/', null).allow).toBe(false);
+    });
+
+    it('非法 URL → 拦', () => {
+        expect(navigationDecision('not a url', HOME).allow).toBe(false);
+    });
+});
+
+describe('originOfUrl', () => {
+    it('取 http(s) 的 origin；data: / 非法 URL → null', () => {
+        expect(originOfUrl('http://127.0.0.1:5192/x')).toBe('http://127.0.0.1:5192');
+        expect(originOfUrl('data:text/html,x')).toBeNull();
+        expect(originOfUrl('bad')).toBeNull();
     });
 });
 

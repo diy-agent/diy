@@ -6,7 +6,7 @@
 
 import { BrowserWindow, clipboard, ipcMain, shell as electronShell, type IpcMainInvokeEvent } from 'electron';
 
-import { retainWindow, showWhenReady, windowDefaultsFor } from '@diy-agent/app-shell';
+import { hardenWebContents, retainWindow, showWhenReady, windowDefaultsFor } from '@diy-agent/app-shell';
 
 import { recoveryPageHtml } from './recovery-page-html';
 
@@ -41,11 +41,14 @@ export function showRecoveryWindow(opts: RecoveryWindowOptions): Promise<'retry'
             webPreferences: {
                 contextIsolation: true,
                 nodeIntegration: false,
+                webSecurity: true,
                 preload: opts.preload,
             },
         });
         retainWindow(win);
         showWhenReady(win);
+        // 恢复页是 data: URL，不需要任何导航 / 弹窗（一律拦）
+        hardenWebContents(win);
 
         let settled = false;
         const finish = (decision: 'retry' | 'quit'): void => {
