@@ -120,11 +120,8 @@ export function makeJobTool(host: JobToolHost) {
         // 改这里 ⇒ 同步更新 `apps/diy-app/tests/services/tools-surface-golden.test.ts` 的快照，
         // 那个 diff 就是「本次会冷启一次」的签字。
         description:
-            '**何时用**：要管 bash(background: true) 起的后台进程（看状态 / 取输出 / 停止 / 等结束）时用。' +
-            // 「别的任务的 run」那个空格是原文案的一部分：抽包时丢了它，一样砸缓存（##519）。
-            `管理**${scope}**用 bash(background: true) 起的后台进程（别的${scope === '本任务' ? '任务的 ' : ' '}run 看不见、停不掉）。action：` +
-            `list（${scope === '本任务' ? '本任务全部' : '全部'}，活着的在前）· status（一条的详情 + 输出尾巴）· output（取输出 tail）· ` +
-            'kill（按进程组停止）· wait（等它结束，最多 timeoutMs；**0 = 等 10 分钟上限**，不能无限等）。' +
+            `**何时用**：管 bash(background: true) 起的后台进程（别的${scope === '本任务' ? '任务的 ' : ''}run 看不见、停不掉）。` +
+            'action：list（活着的在前）· status（详情 + 输出尾巴）· output · kill（按进程组停）· wait（最多 timeoutMs；**0 = 10 分钟上限**）。' +
             '**有完成通知，不需要轮询。**',
         inputSchema: z.object({
             action: z.enum(['list', 'status', 'output', 'kill', 'wait']),
@@ -133,7 +130,7 @@ export function makeJobTool(host: JobToolHost) {
             timeoutMs: z
                 .number()
                 .optional()
-                .describe('wait 的等待上限（毫秒，缺省 30000；0 = 用上限 10 分钟，不能无限等）'),
+                .describe('wait 等待上限（毫秒，缺省 30000；0 = 10 分钟上限）'),
         }),
         execute: async ({ action, id, lines, timeoutMs }, execCtx?: { toolCallId?: string }) => {
             const now = Date.now();

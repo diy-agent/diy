@@ -49,22 +49,21 @@ describe('workitem 工具面', () => {
         const tools = buildChatTools({ cwd: dir, shell: false });
         expect(tools['workitem_upsert']).toBeUndefined();
         expect(tools['workitem_list']).toBeUndefined();
-        expect(tools['flow_move']).toBeUndefined();
     });
 
-    it('工具面：workitem_upsert / get / list / drop / flow_move（没有 batch / link / 排期这类工具）', () => {
+    it('工具面：workitem_upsert / get / list / drop（move / flow 走 api.* RPC；没有 batch / link / 排期这类工具）', () => {
         const { tools } = setup();
         const names = Object.keys(tools)
             .filter((name) => name.startsWith('workitem_') || name === 'flow_move' || name === 'batch')
             .sort();
         expect(names).toEqual([
-            'flow_move',
             'workitem_drop',
             'workitem_get',
             'workitem_list',
-            'workitem_move',
             'workitem_upsert',
         ]);
+        expect(tools['workitem_move']).toBeUndefined();
+        expect(tools['flow_move']).toBeUndefined();
     });
 
     it('workId 必填：不传 / 传空 → 可读错误（没有默认 / 聚焦 Work）', async () => {
@@ -214,80 +213,17 @@ describe('workitem 工具面', () => {
         expect(entry?.text).toContain('这两条不需要了');
     });
 
-    it('workitem_move：跨 Work 移动 —— 目标 Work 重新分配号，正文 / 优先级带走，两边记 journal', async () => {
-        const { store, tools } = setup('t-from');
-        store.saveWork({
-            id: 't-to',
-            title: '目标 Work',
-            projectId: TEST_PROJECT_ID,
-            dir: null,
-            status: 'open',
-            closedAt: null,
-        });
-        store.saveWorkItem({ workId: 't-to', workitem: '已有的', status: 'open', priority: 'P2' });
-        await toolOf(tools, 'workitem_upsert').execute({
-            workId: 't-from',
-            items: [{ workitem: '零碎需求', priority: 'P1' }],
-        });
-        store.attachArtifact('t-from', {
-            url: 'https://example.com/a',
-            kind: 'link',
-            workItemId: 'u1',
-        });
-        const moved = (await toolOf(tools, 'workitem_move').execute({
-            workId: 't-from',
-            id: 'u1',
-            toWorkId: 't-to',
-        })) as { ok: boolean; item: { id: string; number: number; workitem: string; priority: string } };
-        expect(moved.ok).toBe(true);
-        expect(moved.item).toMatchObject({ workitem: '零碎需求', priority: 'P1', number: 2 });
-        expect(store.listWorkItems('t-from')).toHaveLength(0);
-        expect(store.listWorkItems('t-to').map((item) => item.workitem)).toEqual(['已有的', '零碎需求']);
-        expect(store.journalOf('t-from', 24).some((line) => line.text.includes('移到 Work t-to'))).toBe(true);
-        expect(store.journalOf('t-to', 24).some((line) => line.text.includes('从 Work t-from 移入'))).toBe(true);
-        // 挂在 WorkItem 名下的产物跟着搬（目标 Work + 新 id 下可见，原 Work 下不再有）
-        expect(store.listArtifacts('t-to', moved.item.id).some((artifact) => artifact.url === 'https://example.com/a')).toBe(true);
-        expect(store.listArtifacts('t-from', 'u1')).toHaveLength(0);
-        await expect(
-            toolOf(tools, 'workitem_move').execute({ workId: 't-to', id: moved.item.id, toWorkId: 't-to' }),
-        ).rejects.toThrow(/已经在目标 Work/);
-
-        // 工具路径同样被 store 校验拦住：目标已归档 / 跨项目
-        store.saveWork({
-            id: 't-closed',
-            title: '归档 Work',
-            projectId: TEST_PROJECT_ID,
-            dir: null,
-            status: 'closed',
-            closedAt: 1,
-        });
-        await expect(
-            toolOf(tools, 'workitem_move').execute({ workId: 't-to', id: moved.item.id, toWorkId: 't-closed' }),
-        ).rejects.toThrow(/已归档/);
-        store.saveProject({ id: 'proj:other', name: '别的项目', dir: null, createdAt: 1 });
-        store.saveWork({
-            id: 't-other-proj',
-            title: '别的项目的 Work',
-            projectId: 'proj:other',
-            dir: null,
-            status: 'open',
-            closedAt: null,
-        });
-        await expect(
-            toolOf(tools, 'workitem_move').execute({ workId: 't-to', id: moved.item.id, toWorkId: 't-other-proj' }),
-        ).rejects.toThrow(/同一项目/);
-    });
 });
 
 describe('帮助文字', () => {
-    it('workitem_upsert 写着用法（WorkItem 直接挂 Work，没有批）', () => {
+    it('workitem_upsert 写着用法（新建必填 priority；标 done 归 bot、不能标 closed；跨 Work 用 api.workItems.move）', () => {
         const { tools } = setup();
         const upsert = toolOf(tools, 'workitem_upsert').description ?? '';
-        expect(upsert).toContain('账本怎么用（WorkItem 直接挂 Work，没有批）');
-        expect(upsert).toContain('workitem_upsert');
-        expect(upsert).toContain('新建必填 `priority`');
-        expect(upsert).toContain('一个 Work = 一个完整需求单元');
-        expect(upsert).toContain('workitem_move');
+        expect(upsert).toContain('priority');
+        expect(upsert).toContain('P0-P3');
+        expect(upsert).toContain('done');
+        expect(upsert).toContain('closed');
+        expect(upsert).toContain('workItems.move');
         expect(upsert).not.toContain('batch({ action:');
     });
 
@@ -360,8 +296,9 @@ describe('worker 受限视图（u78：workerScope 只能把已有条目标 done�
                 workerScope: true,
             },
         });
-        // worker 不给 flow_move
+        // 已无 flow_move / workitem_move 工具（能力在 RPC）
         expect(Object.keys(tools).includes('flow_move')).toBe(false);
+        expect(Object.keys(tools).includes('workitem_move')).toBe(false);
 
         // 把已有条目标 done：允许
         const ok = (await toolOf(tools, 'workitem_upsert').execute({ workId: 't-w', items: [{ id: a.id, status: 'done' }] })) as {
@@ -390,9 +327,5 @@ describe('worker 受限视图（u78：workerScope 只能把已有条目标 done�
                 items: [{ id: a.id, priority: 'P0', status: 'done' }],
             }),
         ).rejects.toThrow(/worker 不能改 WorkItem 优先级/);
-        // 跨 Work 移动同样不允许（worker 只能标 done）
-        await expect(
-            toolOf(tools, 'workitem_move').execute({ workId: 't-w', id: a.id, toWorkId: 't-other' }),
-        ).rejects.toThrow(/worker 不能移动 WorkItem/);
     });
 });

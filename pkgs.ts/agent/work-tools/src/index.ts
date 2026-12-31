@@ -1,6 +1,6 @@
-// work-tools/src/index.ts —— diy 域工具集（任务日志 / WorkItem账本 / 批次 / 产物）的装配面。
+// work-tools/src/index.ts —— diy 域工具集（任务日志 / WorkItem账本 / 产物 / worker 交付）的装配面。
 //
-// 为什么从 chat-tools 搬出来（2026-12-20 审计 ②）：这 4 个工具是**域**概念（要 `Store` /
+// 为什么从 chat-tools 搬出来（2026-12-20 审计 ②）：这几个工具是**域**概念（要 `Store` /
 // `WorkItemHost`），以前和通用工具挤在 `@diy-agent/chat-tools` 同一个 barrel 里 ——
 // 于是 `import('@diy-agent/chat-tools')` 会把 `node:sqlite` 和 5 个域包一起拖进来。
 //
@@ -11,6 +11,13 @@
 //   · 装配方（apps/diy / 测试 harness）把两个 `build*` 拼成一个 ToolSet，并把域枚举注入进来
 //     （`journalKinds` = `JOURNAL_KINDS`、`artifactKinds` = `ARTIFACT_KINDS`）。
 //
+// Work #327（2026-12-31 工具治理）：**低频工具转 API RPC**（能力不变，走 run_code 的 `api.*`）：
+//   · `work_step_*`（7 个，全期仅 `work_step_list` 3 次）→ `api.works.steps.*`；
+//   · `flow_move`（0 次）→ `api.flows.advance / skip / assess / reject`；
+//   · `workitem_move`（0 次）→ `api.workItems.move`。
+// 为什么用 RPC 而不是留着：这些工具每轮都随 tools schema 常驻（7 个 work_step 工具 ~6KB），
+// 而 RPC 能力一模一样、run_code 里 `apiHelp()` 能现查参数——模型真要用时一次 run_code 即可。
+//
 // 「4 个域值导入去值依赖」（审计 ②）：
 //   · `JOURNAL_KINDS` / `ARTIFACT_KINDS` —— 宿主注入（下面的 `journalKinds` / `artifactKinds`）；
 //   · `toolReminder` —— 走 `WorkItemHost.toolReminder`（宿主已经把 `remind` 传进来了）；
@@ -19,13 +26,11 @@
 import type { ToolSet } from 'ai';
 
 import type { ArtifactKind } from '@diy-agent/work';
-import type { ArtifactHost, JournalKind, WorkItemHost, WorkStepHost, WorkWorkerHost } from '@diy-agent/work-contracts';
+import type { ArtifactHost, JournalKind, WorkItemHost, WorkWorkerHost } from '@diy-agent/work-contracts';
 
 import { workArtifactTool, type ArtifactKindList } from './artifacts';
-import { flowTools } from './flow';
 import { journalTool, type JournalKindList } from './journal';
 import { workItemTools } from './workItems';
-import { stepTools } from './steps';
 import { workerTools } from './worker';
 
 export interface WorkToolsOptions {
@@ -36,7 +41,7 @@ export interface WorkToolsOptions {
      * 传了 `onJournal` 就必须一并传它（缺了会抛错，免得静默少一个工具）。
      */
     journalKinds?: JournalKindList;
-    /** 任务的WorkItem账本宿主；不传 = 没有 `workitem_*` 与 `flow_move` 工具 */
+    /** 任务的WorkItem账本宿主；不传 = 没有 `workitem_*` 工具 */
     workItems?: WorkItemHost;
     /** 产物清单的显式维护宿主；不传 = 没有 `work_artifact` 工具 */
     artifacts?: ArtifactHost;
@@ -44,14 +49,12 @@ export interface WorkToolsOptions {
     artifactKinds?: ArtifactKindList;
     /** 执行者（worker）宿主（Work #281）；不传 = 没有 `work_worker_*` 工具 */
     workers?: WorkWorkerHost;
-    /** 动态步骤（work_steps；Work #283 试验）宿主；不传 = 没有 `work_step_*` 工具 */
-    steps?: WorkStepHost;
 }
 
 /**
  * 装配域工具：与 `@diy-agent/chat-tools` 的 `buildChatTools` 拼在同一个 ToolSet 里。
  *
- * 返回值只含域工具（journal / workitem_* / flow_move / work_artifact / work_worker_*），通用工具不在这里。
+ * 返回值只含域工具（journal / workitem_* / work_artifact / work_worker_*），通用工具不在这里。
  */
 export function buildWorkTools(options: WorkToolsOptions): ToolSet {
     const extra: ToolSet = {};
@@ -64,9 +67,6 @@ export function buildWorkTools(options: WorkToolsOptions): ToolSet {
     }
     if (options.workItems !== undefined) {
         Object.assign(extra, workItemTools(options.workItems));
-        // Work 级 flow 阶段动作（2026-12-28 批退役后从 batch 工具拆出）：flow 游标在 work_works.flow_current。
-        // worker 房的受限视图（u78）不给 flow_move（worker 只许把条目标 done）。
-        if (options.workItems.workerScope !== true) Object.assign(extra, flowTools(options.workItems));
     }
     if (options.artifacts !== undefined) {
         if (options.artifactKinds === undefined) {
@@ -77,16 +77,11 @@ export function buildWorkTools(options: WorkToolsOptions): ToolSet {
     if (options.workers !== undefined) {
         Object.assign(extra, workerTools(options.workers));
     }
-    if (options.steps !== undefined) {
-        Object.assign(extra, stepTools(options.steps));
-    }
     return extra;
 }
 
 export { journalTool, type JournalKindList } from './journal';
-export { workItemTools, ACCOUNT_FLOW } from './workItems';
-export { flowTools } from './flow';
+export { workItemTools } from './workItems';
 export { workerTools } from './worker';
-export { stepTools } from './steps';
 export { ARTIFACT_TOOL_HINT, workArtifactTool, type ArtifactHost, type ArtifactKindList } from './artifacts';
 export type { ArtifactKind };

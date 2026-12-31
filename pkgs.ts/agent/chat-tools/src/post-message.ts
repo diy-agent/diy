@@ -29,39 +29,30 @@ export function postMessageTool(host: BotPoster) {
     let posted = 0;
     return tool({
         description:
-            '**何时用**：要把结论 / 请求告诉另一个 bot（任务 / 会议）时用。' +
-            '往**另一个 bot** 发一条消息（以你自己的身份，不是用户）。' +
-            '用途：把结论 / 请求告诉另一个任务或会议 —— 对方会像收到人话一样读到它。' +
-            `一轮最多 ${String(MAX_POSTS_PER_TURN)} 条；能当面说清的事不要发消息。` +
-            '返回 ok 只表示**已送达对方**，不代表对方同意或处理成功 —— ' +
-            '对方怎么回应你看不到，**别因为没看到回复就重发**。',
+            '**何时用**：要把结论 / 请求告诉另一个 bot（任务 / 会议）时（以你自己身份发消息）。' +
+            `一轮最多 ${String(MAX_POSTS_PER_TURN)} 条；能当面说清的事不要发。` +
+            '返回 ok 只表示**已送达对方**（不代表对方同意 / 处理成功）；**没看到回复别重发**。',
         inputSchema: z.object({
             to: z
                 .string()
                 .min(1)
-                .describe(
-                    '目标 bot：id（task-xxx / proj:xxx）或名字（先用 conversation 里的列表看一眼）；' +
-                        '委派子任务可用别名 parent（发给父任务）/ child（只有一个直接子时）',
-                ),
-            text: z.string().min(1).describe('要对那边说的话（一两句，说明你这边在做什么、需要什么）'),
+                .describe('目标 bot：id（task-xxx / proj:xxx）或名字；委派可用别名 parent / child'),
+            text: z.string().min(1).describe('要对那边说的话（一两句：我在做什么、需要什么）'),
             replyTo: z
                 .string()
                 .min(1)
                 .optional()
-                .describe('可选：回复哪条消息的 id（线程关联；委派请审回执用它对齐）'),
+                .describe('可选：回复哪条消息 id（线程关联；回执对齐用）'),
             kind: z
                 .enum(['review-request', 'blocked', 'merged'])
                 .optional()
-                .describe(
-                    '可选：委派回执种类 —— 缺省 review-request（交可审版本，请父复核）；' +
-                        'blocked（阻塞，需父做决定）；merged（按父的授权合入指令合入完毕）',
-                ),
+                .describe('可选：委派回执种类 —— 缺省 review-request / blocked / merged'),
             artifactVersion: z
                 .number()
                 .int()
                 .min(1)
                 .optional()
-                .describe('可选：实际复核 / 合入的产物版本（委派回执带上，父据此对齐版本；已合入回执必带它或靠 replyTo 指向授权指令）'),
+                .describe('可选：复核 / 合入的产物版本（merged 回执必带或靠 replyTo）'),
         }),
         execute: async ({ to, text, replyTo, kind, artifactVersion }) => {
             if (posted >= MAX_POSTS_PER_TURN) {

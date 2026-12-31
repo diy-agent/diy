@@ -15,7 +15,7 @@ description: 工作账本（vars.works / WorkItem / journal / flow）的操作�
 
 **账本（WorkItem 直接挂 Work，没有批）**：`vars.works` 是**唯一账本上下文** —— 本 bot 全部**进行中（open）Work 的 map**
 （key = Work 号）：每个 Work 带 `id` / `title` / `items`（只列 open·done 的 WorkItem；closed 只进 counts）/ `counts` / `flow` / `approvalMode`；
-已归档（closed）的 Work 整项不在里面。**Work 级工具（`workitem_*` / `journal` / `flow_move` / `work_artifact` / `work_worker_*` 等）
+已归档（closed）的 Work 整项不在里面。**Work 级工具（`workitem_*` / `journal` / `work_artifact` / `work_worker_*` 等）
 一律必填 `workId`**（= `vars.works` 对应条目里的 `id`）—— 没有默认 / 当前 Work；跨 Work 直接换 workId。
 一条 WorkItem = `workitem`（WorkItem 全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**由你标注完成**）/ `closed`（**验收过**）
 + 可选 `priority`（P0 最高 / P1 / P2 / P3；未设 = null；只在用户明确说了优先级时写）。
@@ -29,8 +29,8 @@ Work 的优先级 = 它的 WorkItems 的最大优先级投影（`vars.works` 条
 review / 合入 / 上线是**流程层**的事，不改变 WorkItem 状态（流程进度在 `vars.works` 对应条目的 `flow` 里，见下）；
 **没标 done = 你的活没交付**。
 **工作流（可选）**：条目没有 `flow` = 普通态（没有阶段）；有 `flow` = 工作流态：游标在 Work 级 —— 做完当前阶段用
-`flow_move({ workId, action: "advance" })` 推进；不做这步 `action: "skip"`；退回更早阶段 `action: "reject", to, reason?`；
-待评估（换流 / 改模板后）先 `action: "assess", to` 选阶段；**flow 没走完时继续推 flow**。
+`api.flows.advance({ id: workId, ... })` 推进；不做这步 `api.flows.skip`；退回更早阶段 `api.flows.reject`（带 `to`）；
+待评估（换流 / 改模板后）先 `api.flows.assess`（带 `to`）选阶段；**flow 没走完时继续推 flow**。
 **计划 / 步骤 / 检查清单写 journal 或消息里**（账本只有 WorkItem）；要记下来的是非（决策 / 踩坑 / 里程碑 / 学到什么）用 `journal` 工具。
 **写错格子就是把 WorkItem 当记事本**：`workitem` 里出现第二个句号或编号列表 = 该拆；步骤 / 改哪个文件 / 跑什么命令不进 `workitem`。
 **进展不进账本**：做完什么、遇到什么只进 journal 与工具记录。
@@ -61,7 +61,7 @@ pr-merge 阶段正要在刚被删掉的那个 worktree 里干活）。不是你�
 ## 每轮从账本里挑活
 
 `vars.works`（按 Work 号；全部进行中 Work）的 `items` —— 先挑 `open` 的，按顺序做，**一次做一条**：
-做完把该条 `status` 标 `done`（`workitem_upsert`）、要记的写进 `journal`；有 flow 时跟着对应条目的 `flow.current` 推进（`flow_move`）；
+做完把该条 `status` 标 `done`（`workitem_upsert`）、要记的写进 `journal`；有 flow 时跟着对应条目的 `flow.current` 推进（`api.flows.advance`）；
 **工具一律显式传 `workId`**（= `vars.works` 条目里的 `id`；没有默认 / 当前 Work，跨 Work 直接换 id）；
 Work 级验收 / 打回：auto 自动挡 —— 全部 WorkItem done 后由你调 `api.works.accept({ id, actor: { kind: "bot" }, note: "结案描述" })`
 关（不自动关）；human 人接管则等人点（你不能标 closed）。WorkItem 变了就让账本跟着变（`workitem_upsert` / `workitem_drop`）。

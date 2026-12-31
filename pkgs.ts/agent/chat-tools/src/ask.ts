@@ -82,7 +82,7 @@ const QUESTION_SCHEMA = z.object({
     required: z
         .boolean()
         .optional()
-        .describe('这题是否必须作答（缺省 true）。次要的顺带确认可以标 false，用户能直接跳过去'),
+        .describe('这题必答（缺省 true）；次要确认可标 false'),
 });
 
 /** 一张卡最多几题（超过只发前几条，剩下的在回执里点明） */
@@ -92,14 +92,9 @@ export function askTool(gate: AskGate | undefined, owner?: string): ToolSet[stri
     if (gate === undefined) return undefined;
     return tool({
         description:
-            '**何时用**：需要用户做决定时用（选方案 / 定范围 / 填参数）。**不要在正文里提问** —— 正文的问题会被淹没。' +
-            '**有好几件相关的事要定就一次问完**：传 questions 数组，界面一张卡列出全部、用户一次提交；' +
-            '分开问会变成多张卡、用户要逐张点提交、你也会收到多条问候。' +
-            '只问一件事时可以简写：直接给 question + options / fields。' +
-            '**调用后本轮会停在这一步**（不再往下跑），等你把问题展示给用户后得到回答；' +
-            '用户作答时会以一条新的用户消息到来（形如「回答提问（3 题）：- 题目 → 答案」）。' +
-            '如果用户说信息不足 / 要换个问法，可先调用 `ask_cancel` 撤回，再按新理解重新调 `ask`' +
-            '（直接重新 `ask` 也会把上一张未结提问取代掉）。',
+            '**何时用**：需要用户做决定时（选方案 / 定范围 / 填参数）。**不要在正文里提问**（会被淹没）。' +
+            '**好几件相关的事一次问完**：传 questions 数组（一张卡、一次提交，≤8 题）；只问一件事直接给 question + options / fields。' +
+            '**调用后本轮停在这一步**等回答（答案以新用户消息回来）；信息不足 / 要换问法先 `ask_cancel` 撤回（重新 `ask` 也会取代旧提问）。',
         inputSchema: z.object({
             // `nullish`：模型会把「这次只问一件事」写成 `questions: null`（库里 21 条），
             // 以前一样被 schema 拒 —— 容忍它，当没给处理。
@@ -108,20 +103,18 @@ export function askTool(gate: AskGate | undefined, owner?: string): ToolSet[stri
             questions: z
                 .array(QUESTION_SCHEMA)
                 .nullish()
-                .describe(
-                    '要一起问的多个问题（一张卡、一次提交；建议不超过 8 题，多了分批问）。只问一件事就用下面的简写字段',
-                ),
-            question: z.string().optional().describe('单题简写：只问一件事时用它，配合 kind/options/fields'),
+                .describe('要一起问的问题（一张卡、≤8 题）；单题用下面的简写字段'),
+            question: z.string().optional().describe('单题简写：只问一件事时用，配合 kind/options/fields'),
             kind: z
                 .enum(['choice', 'form', 'text'])
                 .optional()
-                .describe('缺省：有 fields 就是 form，有 options 就是 choice，否则 text'),
+                .describe('缺省：有 fields=form、有 options=choice、否则 text'),
             allowFreeform: z.boolean().optional().describe('选项之外还允许自由输入（"其他"）'),
             options: z.array(OPTION_SCHEMA).nullish().describe('选项（choice 用）'),
             fields: z.array(FIELD_SCHEMA).nullish().describe('表单字段（form 用）'),
             multiple: z.boolean().optional().describe('选项是否多选'),
-            required: z.boolean().optional().describe('单题简写：这题是否必须作答（缺省 true）'),
-            note: z.string().optional().describe('补充说明：背景 / 影响 / 默认建议（批量时作为整批的背景）'),
+            required: z.boolean().optional().describe('单题简写：这题必答（缺省 true）'),
+            note: z.string().optional().describe('补充说明（批量时是整批背景）'),
         }),
         execute: async (input, options) => {
             const callId = (options as { toolCallId?: string } | undefined)?.toolCallId;
@@ -195,9 +188,7 @@ export function askTool(gate: AskGate | undefined, owner?: string): ToolSet[stri
 export function askCancelTool(gate: AskGate | undefined, owner?: string): ToolSet[string] | undefined {
     if (gate === undefined) return undefined;
     return tool({
-        description:
-            '撤回你（同一个 bot）还没被回答的提问：当用户说信息不足 / 问题不合适 / 要换个问法，' +
-            '或你已经不需要这个答案时用。撤回后可以重新调用 `ask` 提问（新提问也会自动取代旧的未结提问）。',
+        description: '撤回你（同一个 bot）还没被回答的提问（信息不足 / 问得不合适 / 要换问法 / 不需要答案时）。撤回后可重新 `ask`。',
         inputSchema: z.object({
             reason: z.string().optional().describe('撤回原因（记在卡片上给用户看）'),
         }),

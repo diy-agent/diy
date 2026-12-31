@@ -689,6 +689,14 @@ doc-stats() {
     run node scripts/doc-stats.mjs "$@"
 }
 
+sha.def "tools-stats" \
+  --desc "工具调用统计（只读）：频次 / 失败率 / 失败原因分类（--days N · --top N · --db path · --json）"
+
+# 口径固定、可复跑只读统计（Work #327 u1）：用户「很多工具调用失败率很高，需要专门调研」。
+tools-stats() {
+    run node scripts/tools-stats.mjs "$@"
+}
+
 sha.def "migrate" --desc "迁移工具：checksums（重算指纹）/ verify（prod 副本演练）；不带参数打用法"
 sha.def "migrate.checksums" --desc "重算迁移指纹表（改 / 加迁移后跑；不跑 check-migration-checksums 会红）"
 sha.def "migrate.verify" --desc "拿生产库副本跑一遍完整迁移（缺省 ~/.diy；可透传 --home / --db / --keep）"

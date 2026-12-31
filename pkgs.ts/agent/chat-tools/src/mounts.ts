@@ -15,11 +15,10 @@ import type { MountHost } from '@diy-agent/agent-tools-contracts';
 export function mountTools(host: MountHost) {
     const mount = tool({
         description:
-            '**何时用**：要把一份现成的上下文资源挂进自己上下文时（如技能 `skill:<名>`，或别的 `namespace:key`）—— ' +
-            '先 `mount_list` 看可挂什么，再用返回的 id 调它。挂载后内容作为 `vars.mounts` 的一个单元在下一步投递进来，' +
-            '**不用自己拼路径读文件**；已挂过的再挂幂等。',
+            '把现成上下文资源挂进自己上下文（如 `skill:<名>`）—— 先 `mount_list` 看可挂什么，再用返回的 id 调它。' +
+            '内容作为 `vars.mounts` 单元下一步投递，**不用自己拼路径读文件**；重复挂幂等。',
         inputSchema: z.object({
-            id: z.string().min(1).describe('挂载 id：`namespace:key`（从 `mount_list` 的返回里取，别猜）'),
+            id: z.string().min(1).describe('挂载 id：`namespace:key`（从 mount_list 取，别猜）'),
         }),
         execute: async ({ id }) => {
             const res = host.mount(id);
@@ -35,8 +34,7 @@ export function mountTools(host: MountHost) {
     });
     const unmount = tool({
         description:
-            '**何时用**：某个已挂资源不再需要（用完 / 换另一个）时从上下文卸掉：从 `vars.mounts` 摘掉，下一步增量落 `null`。' +
-            '不知道挂过什么先 `mount_list({ mountedOnly: true })`。',
+            '把已挂资源从上下文卸掉（用完 / 换另一个）：`vars.mounts` 摘掉、下一步增量落 null。不知道挂过什么先 `mount_list({ mountedOnly: true })`。',
         inputSchema: z.object({
             id: z.string().min(1).describe('要卸的挂载 id：`namespace:key`'),
         }),
@@ -49,11 +47,10 @@ export function mountTools(host: MountHost) {
     });
     const mount_list = tool({
         description:
-            '**何时用**：要挂资源（技能等）之前先调它看**可挂什么**（别猜 id）；也可看当前已挂了什么。' +
-            '返回 `items`（id / namespace / key / 一句说明 / mounted）与 `mounted`（已挂的 id）。',
+            '**何时用**：挂资源前先看**可挂什么**（别猜 id）；也可看已挂什么。返回 `items`（id / namespace / key / desc / mounted）与 `mounted`。',
         inputSchema: z.object({
-            namespace: z.string().optional().describe('只看某个命名空间（缺省全部；如 `skill`）'),
-            mountedOnly: z.boolean().optional().describe('只看当前已挂的'),
+            namespace: z.string().optional().describe('只看某命名空间（缺省全部；如 skill）'),
+            mountedOnly: z.boolean().optional().describe('只看已挂的'),
         }),
         execute: async ({ namespace, mountedOnly }) => {
             const all = host.list();

@@ -191,7 +191,7 @@ export function withSourceQuotes(board: WorkItemBoard, quotes: ReadonlyMap<strin
 /** 全量形态的硬线：过线就退化成摘要（只给计数，全量按需 `workitem_list`）。 */
 const WORKITEMS_FULL_MAX_BYTES = 4096;
 const WORKITEMS_FULL_MAX_LINES = 40;
-/** 上下文里每条 Work 最多给几条 step 摘要行（超过只给计数，全量用 work_step_list） */
+/** 上下文里每条 Work 最多给几条 step 摘要行（超过只给计数，全量用 api.works.steps.list） */
 const WORK_STEPS_CONTEXT_MAX_LINES = 12;
 
 /**
@@ -215,7 +215,7 @@ export function workStepLines(steps: readonly WorkStepRecord[]): string[] {
         return `${step.id} (${meta.join(' ')}): ${step.title}${to}${requestId}`;
     });
     if (active.length > WORK_STEPS_CONTEXT_MAX_LINES) {
-        lines.push(`… 另有 ${String(active.length - WORK_STEPS_CONTEXT_MAX_LINES)} 条未结步骤（work_step_list 看全量）`);
+        lines.push(`… 另有 ${String(active.length - WORK_STEPS_CONTEXT_MAX_LINES)} 条未结步骤（api.works.steps.list 看全量）`);
     }
     return lines;
 }

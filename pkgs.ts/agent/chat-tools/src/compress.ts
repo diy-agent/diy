@@ -18,24 +18,21 @@ export function compressTool(host: CompressHost | undefined): ToolSet[string] | 
     if (host === undefined) return undefined;
     return tool({
         description:
-            '**何时用**：只在收到「要开始压缩了」的系统消息时用（手动 / 自动共用）。' +
-            '压缩会话上下文（把较早的历史折叠成一份**交给下一个接手者用的检查点**）：先自己读全当前上下文、按指令里的分节模板写好检查点，' +
-            '再把它作为 summary 参数传进来 —— 工具只落盘（替换历史 / 记折叠账），不替你读历史、也不替你写。' +
-            '如果压缩指令说「不写摘要」，就**不要传 summary**（只折叠）。' +
-            '折叠从**下一轮**生效（本轮请求已按旧上下文发出），结果里会写清压了多少。' +
-            '**调用后这一轮就收尾**：正文回一句结果即可，不要再执行其他步骤（不要跑 git / 读文件 / 做任务）。',
+            '**何时用**：只在收到「要开始压缩了」的系统消息时（手动 / 自动共用）。' +
+            '把较早历史折叠成一份给下一个接手者的检查点：先读全当前上下文、按指令里的分节模板写好并作为 summary 传进来（只说「不写摘要」时**不传 summary**）。' +
+            '工具只落盘，不替你读 / 不替你写；折叠从**下一轮**生效。**调用后这一轮就收尾**：正文回一句结果即可，不要再做其他步骤。',
         inputSchema: z.object({
             summary: z
                 .string()
                 .min(1)
                 .optional()
-                .describe('检查点正文（中文，按指令里的 ## 分节模板写；只有正文，无前言）；压缩指令说「不写摘要」时可省略'),
+                .describe('检查点正文（按指令里的 ## 分节模板写，无前言）；指令说不写摘要时省略'),
             keepTurns: z
                 .number()
                 .int()
                 .min(0)
                 .optional()
-                .describe('保留最近几轮（0 = 压到头）；不填 = 指令里给你的值 / 房间缺省'),
+                .describe('保留最近几轮（0 = 压到头）；不填 = 指令值 / 房间缺省'),
         }),
         execute: async ({ summary, keepTurns }) => {
             const outcome = await host.compress({

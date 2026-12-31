@@ -119,7 +119,7 @@ describe('B 档的触发条件', () => {
         const hint = envelopeHint(ALL, state({ flowStep: 'verify', openCount: 0 }));
         expect(hint).toContain('flow 还没走完');
         expect(hint).toContain('verify');
-        expect(hint).toContain('flow_move');
+        expect(hint).toContain('api.flows.advance');
     });
 
     it('有 open WorkItem ⇒ 提醒「勾选只有你能做」并立刻标 done', () => {
