@@ -36,6 +36,18 @@
 - **`wasted`**（多付）：`max(0, cost − hitCost)`；无价目 → `null`。所有行都算（命中行也有很小的
   未命中 / 缓存写那部分），不是只算 miss。
 
+## OTel span 的 `gen_ai.usage.cost`（执行视图花费列）
+
+- **与请求账 / `usage.summary` 同口径**：`diy.llm.request` 收尾时用**同一份** `LanguageModelUsage`
+  （`tokenUsageOf`：`inputTokens` + `outputTokens` + `cacheReadTokens` / `cacheWriteTokens`）交给
+  `ModelPricing.costOf`，价目 / 峰谷倍率同一份（`modelRatesOf` + 当时时刻）。
+  `inputTokens` 含缓存读写，`costOf` 先扣出来再按缓存价算 —— **2026-12-31 前** span 只传了
+  `inputTokens`/`outputTokens`，缓存读按全价算导致执行 view 花费虚高（#303 已修）。
+- `langfuse.observation.cost_details` 的 `input` 分项同样含缓存桶（分项之和 = `total`）。
+- `diy.cost.basis` 标明口径：新 span = `一次调用 · 含 cache 读写折扣 · 与用量看板同口径`；
+  旧 span 带着 `不含 cache 折扣`，界面悬停花费格会显示该口径（`TraceLedger` 花费列表头 hint 同口径）。
+- 只算**这一次调用**（不是整轮）—— 一轮多步要看轮结算 / `usage.summary`。
+
 ## 归因 `attr`
 
 优先级：

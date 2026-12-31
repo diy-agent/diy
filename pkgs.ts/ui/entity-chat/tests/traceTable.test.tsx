@@ -13,6 +13,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import {
+    COLUMNS,
     compactColumnWidths,
     DEFAULT_COLUMN_WIDTHS,
     filterEntriesByKind,
@@ -252,6 +253,27 @@ describe('L 列结构（u91）', () => {
         }
         // `<thead` 也以 `<th` 开头，所以按 `<th ` / `<th>` 数（踩过一次：数出 13 列）
         expect((headerRow.replace(/<thead/g, '').match(/<th[ >]/g) ?? []).length).toBe(labels.length);
+    });
+
+    it('L1b 花费列标口径（表头 hint = 含 cache 折扣；旧 span 的花费格悬停显示自报的 diy.cost.basis）', () => {
+        expect(COLUMNS.find((column) => column.id === 'cost')?.hint).toContain('cache');
+        const oldEntry = entryOf({
+            turnId: 'turn-old',
+            turnNumber: 1,
+            rowIndex: 0,
+            at: '2026-12-11T10:00:00.000+0800',
+            attrs: { 'diy.cost.basis': '一次调用 · 输入全价 + 输出 · 不含 cache 折扣' },
+        });
+        const oldHtml = renderToStaticMarkup(
+            <LedgerTable
+                entries={[oldEntry]}
+                sort={{ key: 'at', desc: false }}
+                onSortChange={() => undefined}
+                selectedKey={null}
+                onOpen={() => undefined}
+            />,
+        );
+        expect(oldHtml).toContain('title="一次调用 · 输入全价 + 输出 · 不含 cache 折扣"');
     });
 
     it('L2 不再按容器宽隐列（没有 hidden @xl 这类类名）', () => {
