@@ -134,7 +134,6 @@ export function reviewSubjectOf(work: WorkRecord): WorkReviewSubject {
     return {
         workId: work.id,
         workerBotId: work.workerBotId ?? null,
-        workerSessionId: work.workerSessionId ?? null,
         attempt: work.fencingToken ?? 0,
         reviewState: work.reviewState ?? 'not_requested',
         requestId: work.reviewRequestId ?? null,

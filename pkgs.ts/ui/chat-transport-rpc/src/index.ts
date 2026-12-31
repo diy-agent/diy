@@ -106,9 +106,9 @@ export type WorkRow = Chat & {
     readonly priority?: WorkItemPriority;
     readonly taskDir?: string;
     // ── 执行者（2026-12-30 执行者建模 v3：executor = worker_bot_id ?? owner_bot_id；
+    //    2026-12-31 合并 worker_session_id：session 由 bot 反查（看 works.worker.list 的执行者行 sessionId）；
     //    状态派生，不再有 worker_status / heartbeat / expires 等生命周期字段）──
     readonly workerBotId?: string | null;
-    readonly workerSessionId?: string | null;
     /** 第几次执行 / 换人（每 Work 单调 +1，不回收；内部 fencing token） */
     readonly fencingToken?: number;
     /** 派生读模型：当前执行者 bot id（worker_bot_id ?? owner_bot_id） */

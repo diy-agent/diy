@@ -597,7 +597,6 @@ describe('/rpc 房间事件流', () => {
             try {
                 expect(inspect.workOf('task:t-001')).toMatchObject({
                     workerBotId: null,
-                    workerSessionId: null,
                     fencingToken: 2,
                 });
                 expect(inspect.executorOfWork('task:t-001')).toMatchObject({ kind: 'owner', sessionId: null });
@@ -865,12 +864,13 @@ describe('works.spawn：给 Work 派执行者（worker；Work #281：1:1）', ()
                 expect(inspect.listWorkItems(sessionId)).toEqual([]);
                 const workRow = inspect.workOf(created.id);
                 expect(workRow).toMatchObject({
-                    workerSessionId: sessionId,
                     fencingToken: 1,
                 });
                 const worker = inspect.executorOfWork(created.id);
                 expect(worker).toMatchObject({ workId: created.id, sessionId, kind: 'worker' });
                 workerBotId = worker?.workerBotId ?? '';
+                // worker_session_id 列已删（迁移 165）：session 由 worker bot 反查（domain_id）
+                expect(inspect.sessionOfBot(workerBotId)).toBe(sessionId);
                 const parentBotId = inspect.listBots().find((bot) => bot.domainId === 'proj:diy')?.id;
                 const botRow = inspect.db
                     .prepare('SELECT type, parent_bot_id, domain_id FROM agent_bots WHERE id = ?')

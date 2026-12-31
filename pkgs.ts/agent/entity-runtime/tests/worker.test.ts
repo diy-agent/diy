@@ -2,12 +2,14 @@
 //
 // 钉：
 //   1. 读模型：executor = worker_bot_id ?? owner_bot_id（不增列 / 不迁移，无「未分配」态）；
+//      session 由 worker bot 反查（agent_bots.domain_id）—— 不再存 worker_session_id 列（迁移 165 删列）；
 //   2. assign（换执行者）：建 worker bot + Session + 写 Work 执行者列 + executor_changed 事件；token=1；
+//      事件只带 from/to botId（不带 fromSessionId/toSessionId）；
 //      requestId 幂等；worker 不能派 worker / 不能换执行者；直接再 assign = 换人（token +1，旧 token 写被拒）；
 //   3. fencing 写：当前 token 可写任意 WorkItem；错 token / 非持有者 / 换人后的旧 token 被拒；
 //   4. resetToOwner（Work 归档）：执行者回 owner，token +1，事件 executor_changed(from→owner, reason)；
-//   5. ofSession：当前与历史 session 都能反查 Work 执行者；
-//   6. 迁移 162：旧四张表没了、work_events 在、work_works 有执行者列。
+//   5. ofSession：当前与历史 session 都能反查 Work 执行者（通过 botOfSession → worker_bot_id / 历史事件 botId）；
+//   6. 迁移 162 + 165：旧四张表没了、work_events 在、work_works 有执行者列、无 worker_session_id 列。
 
 import { describe, expect, it } from 'vitest';
 
@@ -72,10 +74,12 @@ describe('Work 执行者（assign / 换人 / fencing / resetToOwner）', () => {
         const work = store.workOf('t1');
         expect(work).toMatchObject({
             workerBotId: worker.workerBotId,
-            workerSessionId: worker.sessionId,
             fencingToken: 1,
             reviewState: 'not_requested',
         });
+        // work_works 不再有 worker_session_id 列（session 已改由 worker bot 反查）
+        const workCols = store.db.prepare('PRAGMA table_info(work_works)').all() as Array<{ name: string }>;
+        expect(workCols.map((col) => col.name)).not.toContain('worker_session_id');
 
         const bot = store.db
             .prepare('SELECT type, parent_bot_id, domain_id FROM agent_bots WHERE id = ?')
@@ -87,7 +91,7 @@ describe('Work 执行者（assign / 换人 / fencing / resetToOwner）', () => {
         expect(store.listWorkItems(worker.sessionId ?? '')).toEqual([]);
         expect(store.listChats().some((chat) => chat.id === worker.sessionId)).toBe(false);
 
-        // 事件：executor_changed（from owner → to worker；attempt = token）
+        // 事件：executor_changed（from owner → to worker；attempt = token）—— 只带 botId，不带 session
         const events = store.listWorkEvents('t1');
         expect(events).toHaveLength(1);
         expect(events[0]).toMatchObject({ kind: 'executor_changed', attempt: 1, actor: 'owner-bot' });
@@ -96,8 +100,9 @@ describe('Work 执行者（assign / 换人 / fencing / resetToOwner）', () => {
             to: worker.workerBotId,
             fromKind: 'owner',
             toKind: 'worker',
-            toSessionId: worker.sessionId,
         });
+        expect(events[0]?.data?.['toSessionId']).toBeUndefined();
+        expect(events[0]?.data?.['fromSessionId']).toBeUndefined();
         expect(typeof events[0]?.data?.['reason']).toBe('string');
 
         // worker 会话投影（title = Work 标题）
@@ -138,7 +143,6 @@ describe('Work 执行者（assign / 换人 / fencing / resetToOwner）', () => {
         const { store, workitem } = setup();
         const { worker: first } = store.assignWorker({ workId: 't1' });
         const firstBotId = first.workerBotId ?? '';
-        const firstSession = first.sessionId ?? '';
 
         const written = store.writeWorkerOutput({
             workId: 't1',
@@ -201,10 +205,10 @@ describe('Work 执行者（assign / 换人 / fencing / resetToOwner）', () => {
             to: second.workerBotId,
             fromKind: 'worker',
             toKind: 'worker',
-            fromSessionId: firstSession,
-            toSessionId: second.sessionId,
             reason: '换一个',
         });
+        expect(events[1]?.data?.['toSessionId']).toBeUndefined();
+        expect(events[1]?.data?.['fromSessionId']).toBeUndefined();
     });
 
     it('resetToOwner（Work 归档触发）：执行者回 owner，token +1，executor_changed(reason=Work 归档)', () => {
@@ -219,7 +223,7 @@ describe('Work 执行者（assign / 换人 / fencing / resetToOwner）', () => {
             ownerBotId: 'owner-bot',
             fencingToken: 2,
         });
-        expect(store.workOf('t1')).toMatchObject({ workerBotId: null, workerSessionId: null, fencingToken: 2 });
+        expect(store.workOf('t1')).toMatchObject({ workerBotId: null, fencingToken: 2 });
         const last = store.listWorkEvents('t1').at(-1);
         expect(last).toMatchObject({ kind: 'executor_changed', attempt: 2 });
         expect(last?.data).toMatchObject({
@@ -249,6 +253,19 @@ describe('Work 执行者（assign / 换人 / fencing / resetToOwner）', () => {
         const historical = store.workerBySession(first.sessionId ?? '');
         expect(historical).toMatchObject({ workId: 't1', workerBotId: first.workerBotId, fencingToken: 1 });
         expect(historical?.sessionId).toBe(first.sessionId);
+    });
+
+    it('session 由 worker bot 反查（agent_bots.domain_id）：改 domain_id 就读新 session；owner 自做无独立会话', () => {
+        const { store } = setup();
+        const { worker } = store.assignWorker({ workId: 't1' });
+        const botId = worker.workerBotId ?? '';
+        expect(store.executorOfWork('t1')?.sessionId).toBe(worker.sessionId);
+        store.db.prepare('UPDATE agent_bots SET domain_id = ? WHERE id = ?').run('sess-new', botId);
+        expect(store.sessionOfBot(botId)).toBe('sess-new');
+        expect(store.executorOfWork('t1')?.sessionId).toBe('sess-new');
+        expect(store.workerBySession('sess-new')?.workerBotId).toBe(botId);
+        // 老 session（已不在 domain_id 上）仍能靠历史事件反查（bot 还在 => botOfSession 查不到，走事件 sessionId 兼容）
+        expect(store.workerBySession(worker.sessionId ?? '')).toBeUndefined();
     });
 
     it('list：派生读模型列出所有 Work 的执行者（owner 自做 + worker 都在）', () => {

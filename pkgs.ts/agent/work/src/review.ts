@@ -162,7 +162,6 @@ export const versionKey = (version: number | null): string => (version === null 
 export interface WorkReviewSubject {
     workId: string;
     workerBotId: string | null;
-    workerSessionId: string | null;
     attempt: number;
     reviewState: WorkReviewState;
     requestId: string | null;
@@ -174,7 +173,7 @@ export interface WorkReviewSubject {
 export function receiptTextOf(work: WorkReviewSubject, event: WorkEventRecord): string {
     const label = RECEIPT_LABEL[event.kind] ?? event.kind;
     return (
-        `【Work 回执】Work ${work.workId} 的执行者 ${work.workerSessionId ?? '(无会话)'}` +
+        `【Work 回执】Work ${work.workId} 的执行者 ${work.workerBotId ?? '(无执行者)'}` +
         `（第 ${String(work.attempt)} 次执行${versionTag(event.artifactVersion)}）${label}。` +
         '请父复核（不会自动改 WorkItem 状态；答复走 works.reviewApprove / reviewReject / reviewAuthorizeMerge / reviewReclaim）。'
     );

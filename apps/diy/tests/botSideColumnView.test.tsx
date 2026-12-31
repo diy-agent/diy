@@ -271,7 +271,6 @@ beforeEach(() => {
             number: 1,
             ownerBotId: 'bot-owner',
             workerBotId: 'bot-w',
-            workerSessionId: 'sess-active',
             fencingToken: 2,
             executorBotId: 'bot-w',
             executorKind: 'worker',
@@ -285,7 +284,6 @@ beforeEach(() => {
             number: 2,
             ownerBotId: 'bot-owner',
             workerBotId: 'bot-closed',
-            workerSessionId: 'sess-closed',
             fencingToken: 1,
             executorBotId: 'bot-closed',
             executorKind: 'worker',
@@ -299,25 +297,55 @@ beforeEach(() => {
             number: 3,
             ownerBotId: 'bot-owner',
             workerBotId: 'bot-legacy',
-            workerSessionId: 'sess-legacy',
             fencingToken: 1,
             executorBotId: 'bot-legacy',
             executorKind: 'worker',
             reviewState: 'not_requested',
         },
     ];
+    // 执行者行（works.worker.list）是真源：worker_session_id 列已删（2026-12-31），session 由 bot 反查后随 lease 下发
     mocks.summaries = {
         'w-open': {
             rows: [{ id: 'i1', number: 1, workitem: '做事', status: 'open' }],
-            leases: [],
+            leases: [
+                {
+                    workId: 'w-open',
+                    botId: 'bot-w',
+                    workerBotId: 'bot-w',
+                    sessionId: 'sess-active',
+                    fencingToken: 2,
+                    kind: 'worker',
+                    reviewState: 'pending',
+                },
+            ],
         },
         'w-closed': {
             rows: [{ id: 'i2', number: 1, workitem: '做完', status: 'closed' }],
-            leases: [],
+            leases: [
+                {
+                    workId: 'w-closed',
+                    botId: 'bot-closed',
+                    workerBotId: 'bot-closed',
+                    sessionId: 'sess-closed',
+                    fencingToken: 1,
+                    kind: 'worker',
+                    reviewState: 'merged',
+                },
+            ],
         },
         'w-legacy': {
             rows: [],
-            leases: [],
+            leases: [
+                {
+                    workId: 'w-legacy',
+                    botId: 'bot-legacy',
+                    workerBotId: 'bot-legacy',
+                    sessionId: 'sess-legacy',
+                    fencingToken: 1,
+                    kind: 'worker',
+                    reviewState: 'not_requested',
+                },
+            ],
         },
     };
     container = document.createElement('div');
@@ -727,17 +755,26 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
                 number: 7,
                 ownerBotId: 'bot-owner',
                 workerBotId: 'bot-w',
-                workerSessionId: 'sess-exec',
                 fencingToken: 3,
                 executorBotId: 'bot-w',
                 executorKind: 'worker',
                 reviewState: 'pending',
             },
         ];
-        // 新模型：执行者挂在 Work 行上（worksWorker.list 可以什么也不回）
+        // 新模型：执行者行随 worksWorker.list 下来（session 由 bot 反查，2026-12-31）
         mocks.summaries['w-exec'] = {
             rows: [{ id: 'e1', number: 1, workitem: '做', status: 'open' }],
-            leases: [],
+            leases: [
+                {
+                    workId: 'w-exec',
+                    botId: 'bot-w',
+                    workerBotId: 'bot-w',
+                    sessionId: 'sess-exec',
+                    fencingToken: 3,
+                    kind: 'worker',
+                    reviewState: 'pending',
+                },
+            ],
         };
         await renderColumn();
 
@@ -778,7 +815,6 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
                     to: 'bot-w',
                     fromKind: 'owner',
                     toKind: 'worker',
-                    toSessionId: 'sess-active',
                     reason: '派 worker',
                 },
             },
