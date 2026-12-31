@@ -16,6 +16,7 @@ import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
+import { gzipSync } from 'node:zlib';
 import { cpus, homedir, loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -2565,6 +2566,32 @@ function json(res: ServerResponse, status: number, body: unknown): void {
     res.end(JSON.stringify(body));
 }
 
+/**
+ * 大 JSON 响应（花费分析：76k 请求 ≈ 59MB）：gzip 后 ~5MB（12×）。
+ * 同一个 body 对象（readCostAnalysis 的缓存引用）的序列化 / gzip 结果用 WeakMap 复用，
+ * 后续请求只发字节、不重复 stringify/gzip。accept-encoding 无 gzip 就发明文。
+ */
+const bigJsonCache = new WeakMap<object, { raw: string; gz: Buffer }>();
+function sendBigJson(req: IncomingMessage, res: ServerResponse, status: number, body: object): void {
+    let cached = bigJsonCache.get(body);
+    if (cached === undefined) {
+        const raw = JSON.stringify(body);
+        cached = { raw, gz: raw.length > 200_000 ? gzipSync(raw, { level: 4 }) : Buffer.alloc(0) };
+        bigJsonCache.set(body, cached);
+    }
+    if (cached.gz.length > 0 && String(req.headers['accept-encoding'] ?? '').includes('gzip')) {
+        res.writeHead(status, {
+            'content-type': 'application/json; charset=utf-8',
+            'content-encoding': 'gzip',
+            vary: 'Accept-Encoding',
+        });
+        res.end(cached.gz);
+        return;
+    }
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(cached.raw);
+}
+
 /** 读一个小 JSON 请求体（超过 64KB 直接抛；页面桥回包这类小请求用） */
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
     const chunks: Buffer[] = [];
@@ -3290,7 +3317,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     });
                     return;
                 }
-                json(res, 200, data);
+                sendBigJson(req, res, 200, data);
             } catch (error) {
                 json(res, 500, { error: error instanceof Error ? error.message : String(error) });
             }

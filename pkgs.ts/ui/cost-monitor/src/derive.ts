@@ -326,6 +326,33 @@ export interface GapBucketStat {
 }
 
 /**
+ * 图表降采样（2026-12-31）：把占绝大多数的 hitKind==='hit' 行等距采样到 ≤ maxHit；
+ * 非命中（miss/unknown）全保留（那才是要看的）；keep 指定的行（选中/高亮）强制保留。
+ * 只用于**画图**（统计/KPI/表格仍用全量）。
+ */
+export function sampleRowsForPlot(
+    rows: readonly CostRow[],
+    opts: { maxHit?: number; keep?: (r: CostRow) => boolean } = {},
+): readonly CostRow[] {
+    const maxHit = opts.maxHit ?? 3000;
+    let hitCount = 0;
+    for (const r of rows) if (r.hitKind === 'hit') hitCount += 1;
+    if (hitCount <= maxHit) return rows;
+    const step = Math.ceil(hitCount / maxHit);
+    let i = 0;
+    const out: CostRow[] = [];
+    for (const r of rows) {
+        if (r.hitKind !== 'hit' || opts.keep?.(r) === true) {
+            out.push(r);
+            continue;
+        }
+        if (i % step === 0) out.push(r);
+        i += 1;
+    }
+    return out;
+}
+
+/**
  * 冷却时间视角：按间隔分档聚合（固定输出全部六档，顺序同 GAP_BUCKET_ORDER）。
  * 用来回答「隔多久没请求才容易缓存过期（服务商侧 miss）/ 多付多少」。
  */

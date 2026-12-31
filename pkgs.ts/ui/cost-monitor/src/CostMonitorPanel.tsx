@@ -146,7 +146,12 @@ export function CostMonitorPanel({
         if (scopeProp === undefined) setScopeState(next);
         onScopeChange?.(next);
     };
-    const reload = (): void => setTick((n) => n + 1);
+    // 会话内响应缓存（同一 scope/chat 切来切去不重复下载 59MB）；点刷新清掉
+    const responseCacheRef = React.useRef<Map<string, CostAnalysisData>>(new Map());
+    const reload = (): void => {
+        responseCacheRef.current.clear();
+        setTick((n) => n + 1);
+    };
 
     React.useEffect(() => {
         let alive = true;
@@ -157,6 +162,12 @@ export function CostMonitorPanel({
             scope === 'chat'
                 ? `/api/cost/analysis?scope=chat&chat=${encodeURIComponent(chatId)}`
                 : '/api/cost/analysis?scope=all';
+        const cached = responseCacheRef.current.get(url);
+        if (cached !== undefined) {
+            setData(cached);
+            setLoading(false);
+            return;
+        }
         f(url, { headers: { accept: 'application/json' } })
             .then(async (res) => {
                 if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
@@ -164,6 +175,7 @@ export function CostMonitorPanel({
             })
             .then((body) => {
                 if (!alive) return;
+                responseCacheRef.current.set(url, body);
                 setData(body);
                 setLoading(false);
             })
