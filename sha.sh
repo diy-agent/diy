@@ -621,6 +621,10 @@ _check_full_body() {
   # 时间口径护栏（2026-12-21）：记录类时间一律本地时区 + 偏移（`toISOString()` 恒 UTC）；
   # 实现见 scripts/check-time-caliber.mjs，判据见 docs/standards/time.md#time-caliber
     "node scripts/check-time-caliber.mjs"
+  # 默认参数治理护栏（Work #260 u2）：危险参数不得有默认（生产数据根缺省 / 敏感 schema 默认 /
+  # 库内读 process.env / 新增 DEFAULT_* 常量）；存量按 scripts/default-params-baseline.txt 棘轮递减。
+  # 实现见 scripts/check-default-params.mjs，判据见 docs/standards/default-params.md#default-params
+    "node scripts/check-default-params.mjs"
   # 异步必须 await 护栏（2026-12-25）：Promise 值被同步取值 / as 断言抹掉 Promise / 浮空 Promise；
   # 实现见 scripts/check-async-await.mjs，判据见 docs/standards/runtime-boundaries.md#await-required
     "node scripts/check-async-await.mjs"
