@@ -29,28 +29,44 @@ export interface FlowLoopWorkItemSnapshot {
     updatedAt: number;
 }
 
-/** 这个 Work 的执行者（worker；1:1 属性）—— 只取判定要用的列（Work #281：没有委派） */
+/**
+ * 这个 Work 的执行者（2026-12-30 执行者建模 v3 / Work #305：executor = worker_bot_id ?? owner_bot_id；
+ * 没有生命周期状态机 —— 状态全部派生：谁负责 = 执行者，在不在跑 = 会话 activity，交付 = review_state）。
+ */
 export interface FlowLoopWorkerSnapshot {
-    workerBotId: string | null;
-    /** 执行者状态（active / released / expired / revoked；null = 从未派过） */
-    workerStatus: 'active' | 'released' | 'expired' | 'revoked' | null;
+    /** 执行者 bot（worker_bot_id ?? owner_bot_id；无「未分配」态） */
+    botId: string | null;
+    /** 'worker' = 派了 worker；'owner' = owner 自做（没有 worker 会话） */
+    kind: 'worker' | 'owner';
+    /** 执行者会话（只有 worker 有；owner 自做 / 无会话 = null） */
+    sessionId: string | null;
     /** 评审态（not_requested / pending / approved / rejected / merged / abandoned） */
     reviewState: string;
+    /** 会话 activity：此刻有轮在跑 */
+    running?: boolean;
+    /** 会话 activity：排队中的投递数 */
+    queued?: number;
+    /** 会话 activity：上一轮要人管（失败 / 截断 / 超时…） */
+    broken?: boolean;
     updatedAt: number;
 }
 
 /**
- * 在办执行者：workerStatus 仍 active（worker 还在做 / 没收口）。
- * 评审 pending 但执行者已终态（expired / released / revoked）不算在办 —— 那只是父侧待看的
- * 历史评审请求（评审操作本身不因过期被拒），不挡验收 / 归档。
+ * 「在办」判据（定稿 ④）：Work open 且（执行者会话 activity running/queued 或 review_state=pending）。
+ * **不能**写成 worker_bot_id 非空 —— 派了 worker 但会话没在跑、也没交审，不算在办。
  */
-export const isOpenWorker = (worker: Pick<FlowLoopWorkerSnapshot, 'workerStatus'>): boolean =>
-    worker.workerStatus === 'active';
+export const isOpenWorker = (
+    worker: Pick<FlowLoopWorkerSnapshot, 'reviewState' | 'running' | 'queued'>,
+): boolean => worker.running === true || (worker.queued ?? 0) > 0 || worker.reviewState === 'pending';
 
-/** 异常执行者：被 revoke，或过期但评审一直没发起（worker 死了没交付） */
-const isFailedWorker = (worker: FlowLoopWorkerSnapshot): boolean =>
-    worker.workerStatus === 'revoked' ||
-    (worker.workerStatus === 'expired' && worker.reviewState === 'not_requested');
+/** Work open 且执行者在办（Work 归档后一律不算在办） */
+export const isWorkInProgress = (input: {
+    closed: boolean;
+    worker: Pick<FlowLoopWorkerSnapshot, 'reviewState' | 'running' | 'queued'> | null;
+}): boolean => !input.closed && input.worker !== null && isOpenWorker(input.worker);
+
+/** 异常执行者：会话上一轮失败 / 截断 / 需人管（派生自 activity.broken，不看生命周期状态） */
+const isFailedWorker = (worker: FlowLoopWorkerSnapshot): boolean => worker.broken === true;
 
 export interface FlowLoopActivitySnapshot {
     /** 最近一条时间线条目的时刻（房间活动） */
@@ -146,7 +162,7 @@ export type FlowLoopFindingKind =
     | 'flow-incomplete'
     /** 遗留待验收（有 done 的 WorkItem 还没验收 / 打回；Work 级验收） */
     | 'awaiting-accept'
-    /** Work 已完成（WorkItem 全部 closed + flow 走完 + 无在办委派）—— 自动挡归档 / 人参与挡待人验收 */
+    /** Work 已完成（WorkItem 全部 closed + flow 走完 + 无在办执行者）—— 自动挡归档 / 人参与挡待人验收 */
     | 'work-complete';
 
 export interface FlowLoopAcceptEligibility {
@@ -205,7 +221,7 @@ export function acceptCasToken(snapshot: FlowLoopWorkSnapshot): string {
  *   · 必须有 WorkItem 且全部 closed；
  *   · flow 走完（无 flow 或 current=null，不在待评估）；
  *   · 模板未失效；
- *   · 没有在办（执行租约 active）的委派；评审 pending 但租约已终态不算在办。
+ *   · 没有在办执行者（Work open 且 执行者会话 activity running/queued 或 review_state=pending）。
  * 空数组 = 结构上可以归档（自动挡直接关；人参与挡等人验收）。
  */
 export function workCloseBlockers(input: {
@@ -231,7 +247,9 @@ export function workCloseBlockers(input: {
     if (templateMissing === true) blockers.push('工作流模板失效（任务绑定的流不在目录里）');
     const flowError = view.flow === null ? undefined : flowGateError(view);
     if (flowError !== undefined) blockers.push(flowError);
-    if (snapshot.worker !== null && isOpenWorker(snapshot.worker)) blockers.push('还有在办执行者（worker 仍在做）');
+    if (isWorkInProgress({ closed: snapshot.work.closed, worker: snapshot.worker })) {
+        blockers.push('还有在办执行者（执行者会话在跑 / 有待审评审）');
+    }
     return blockers;
 }
 
@@ -301,11 +319,20 @@ function classifyBlockedBy(
     if (approvalMode === 'human' && open === 0 && !view.done) {
         return { kind: 'awaiting-human', reason: '人参与挡：流程推进（advance / assess）等人' };
     }
+    if (snapshot.worker !== null && snapshot.worker.reviewState === 'pending') {
+        return { kind: 'awaiting-human', reason: '执行者已提交评审（review_state=pending），等 owner / 人复核' };
+    }
     if (snapshot.worker !== null && isFailedWorker(snapshot.worker)) {
-        return { kind: 'abnormal', reason: '执行者失败 / 停止（revoked 或过期且未交付）' };
+        return { kind: 'abnormal', reason: '执行者会话异常（上一轮失败 / 需人处理）' };
     }
     if (snapshot.worker !== null && isOpenWorker(snapshot.worker)) {
         return { kind: 'awaiting-child', reason: '等 worker（执行者）完成' };
+    }
+    if (snapshot.worker !== null && snapshot.worker.kind === 'worker') {
+        return {
+            kind: 'no-progress',
+            reason: '执行者会话长期无动静、WorkItem 无进展 —— 可换执行者（由 owner / 人决断，works.spawn）',
+        };
     }
     return { kind: 'no-progress', reason: '无人等、无子在办、无异常，只是没有新进展' };
 }
@@ -386,7 +413,7 @@ export function evaluateWork(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
         });
     }
 
-    // 2b) Work 级完成（WorkItem 全部 closed + flow 走完 + 无在办委派）：自动挡归档 / 人参与挡待人验收
+    // 2b) Work 级完成（WorkItem 全部 closed + flow 走完 + 无在办执行者）：自动挡归档 / 人参与挡待人验收
     const closeBlockers = workCloseBlockers({ snapshot, view, templateMissing });
     if (closeBlockers.length === 0) {
         const eligibility = closeEligibility({ snapshot, view, approvalMode, templateMissing });

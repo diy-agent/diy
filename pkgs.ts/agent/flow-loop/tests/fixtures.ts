@@ -22,9 +22,12 @@ export const req = (
 ): FlowLoopWorkItemSnapshot => ({ id, workitem: `WorkItem ${id}`, status, updatedAt });
 
 export const worker = (overrides: Partial<FlowLoopWorkerSnapshot> = {}): FlowLoopWorkerSnapshot => ({
-    workerBotId: 'worker-1',
-    workerStatus: 'active',
+    botId: 'worker-1',
+    kind: 'worker',
+    sessionId: 'sess-worker-1',
     reviewState: 'not_requested',
+    running: false,
+    queued: 0,
     updatedAt: 1_000,
     ...overrides,
 });

@@ -1,7 +1,7 @@
 // worker-activity.test.ts —— 按 Work 投影 worker 会话活动（u85）的单元测试。
 //
 // 判据：
-//   · 每个 Work 只认**最新**那张租约（fencing token 每 Work 单调 +1；同 token 退 createdAt）；
+//   · 每个 Work 只认**最新**的执行者会话（fencing token 每 Work 单调 +1）；
 //   · running / queued / pendingAsks / unread / broken 全部按最新 worker 会话算；
 //   · broken 用 needsAttentionOutcome（interrupted 不算错，与侧栏红图标同一口径）；
 //   · 没有任何租约 → 直接空表，不白查三次库。
@@ -15,7 +15,7 @@ import {
 } from '../server/worker-activity';
 
 function lease(over: Partial<WorkerLite> & { workId: string; sessionId: string; workerBotId: string }): WorkerLite {
-    return { status: 'active', fencingToken: 1, startedAt: 1, ...over };
+    return { fencingToken: 1, ...over };
 }
 
 function depsOf(over: Partial<WorkerActivityDeps> = {}): WorkerActivityDeps {
@@ -35,8 +35,8 @@ describe('workerActivityByWork：按 Work 投影 worker 会话活动', () => {
         const activity = await workerActivityByWork(
             [
                 lease({ workId: 'w-run', sessionId: 's-run', workerBotId: 'b-run' }),
-                lease({ workId: 'w-ask', sessionId: 's-ask', workerBotId: 'b-ask', status: 'released' }),
-                lease({ workId: 'w-err', sessionId: 's-err', workerBotId: 'b-err', status: 'released' }),
+                lease({ workId: 'w-ask', sessionId: 's-ask', workerBotId: 'b-ask' }),
+                lease({ workId: 'w-err', sessionId: 's-err', workerBotId: 'b-err' }),
             ],
             depsOf({
                 isRunning: async (chatId, botId) => {

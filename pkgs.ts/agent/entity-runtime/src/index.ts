@@ -18,6 +18,7 @@ export {
     type ProjectInput,
     type WorkEventRecord,
     type WorkEventInput,
+    type ExecutorRecord,
     type WorkerRecord,
     type WorkerAssignInput,
     type WorkerAssignResult,

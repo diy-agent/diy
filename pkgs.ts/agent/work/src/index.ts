@@ -19,14 +19,12 @@ export type {
     WorkEventFilter,
     WorkReviewState,
 } from './workEvents.js';
-export { WORK_REVIEW_STATES } from './workEvents.js';
-export {
-    WORKER_STATUSES,
-    WORKER_TTL_MS,
-    type WorkerStatus,
-    type WorkerRecord,
-    type WorkerAssignInput,
-    type WorkerAssignResult,
-    type WorkerListFilter,
-    type WorkerWriteResult,
+export { WORK_REVIEW_STATES, LEGACY_EXECUTOR_EVENT_KINDS, isExecutorEventKind } from './workEvents.js';
+export type {
+    ExecutorRecord,
+    WorkerRecord,
+    WorkerAssignInput,
+    WorkerAssignResult,
+    WorkerListFilter,
+    WorkerWriteResult,
 } from './worker.js';

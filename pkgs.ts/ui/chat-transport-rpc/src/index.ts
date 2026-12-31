@@ -105,17 +105,16 @@ export type WorkRow = Chat & {
      */
     readonly priority?: WorkItemPriority;
     readonly taskDir?: string;
-    // ── 执行者（worker；1:1，Work #281）──
+    // ── 执行者（2026-12-30 执行者建模 v3：executor = worker_bot_id ?? owner_bot_id；
+    //    状态派生，不再有 worker_status / heartbeat / expires 等生命周期字段）──
     readonly workerBotId?: string | null;
     readonly workerSessionId?: string | null;
-    /** 第几次执行（每 Work 单调 +1，不回收） */
+    /** 第几次执行 / 换人（每 Work 单调 +1，不回收；内部 fencing token） */
     readonly fencingToken?: number;
-    /** active / released / expired / revoked */
-    readonly workerStatus?: string | null;
-    readonly workerHeartbeatAt?: number | null;
-    readonly workerExpiresAt?: number | null;
-    readonly workerStartedAt?: number | null;
-    readonly workerEndedAt?: number | null;
+    /** 派生读模型：当前执行者 bot id（worker_bot_id ?? owner_bot_id） */
+    readonly executorBotId?: string | null;
+    /** 派生读模型：'worker' | 'owner'（owner 自做 = 没派 worker） */
+    readonly executorKind?: 'worker' | 'owner';
     // ── 评审态（当前值的投影缓存）──
     readonly reviewState?: WorkReviewState;
     readonly reviewRequestId?: string | null;
@@ -901,7 +900,6 @@ export class RpcChatClient implements ChatClient {
             workId?: string;
             workIds?: string[];
             workerBotId?: string;
-            status?: string;
             /** false = 只要执行者行，不算 activity 投影 */
             activity?: boolean;
         } = {}): Promise<{ workers: Array<Record<string, unknown>>; activity?: Record<string, unknown> }> =>

@@ -10,16 +10,18 @@ import * as React from 'react';
 
 import { openLinkedChat } from '@diy-agent/entity-chat';
 
+/**
+ * 执行者（2026-12-30 执行者建模 v3：executor = worker_bot_id ?? owner_bot_id）。
+ * 没有生命周期状态机 —— 谁负责看 botId/kind，在不在跑看会话 activity，交付看 review_state。
+ */
 export type WorkerLease = {
     workId?: string;
-    workerBotId?: string;
-    sessionId?: string;
+    botId?: string;
+    workerBotId?: string | null;
+    sessionId?: string | null;
     fencingToken?: number;
-    status?: string;
-    startedAt?: number;
-    heartbeatAt?: number;
-    expiresAt?: number;
-    endedAt?: number | null;
+    kind?: 'worker' | 'owner';
+    reviewState?: string;
 };
 
 export interface WorkViewState {
@@ -66,7 +68,7 @@ export function useGlobalOpenWorker(): void {
     React.useEffect(() => {
         const onOpen = (event: Event): void => {
             const lease = (event as CustomEvent).detail as WorkerLease | undefined;
-            if (lease === undefined || lease.sessionId === undefined || lease.sessionId === '') return;
+            if (lease === undefined || typeof lease.sessionId !== 'string' || lease.sessionId === '') return;
             void openLinkedChat(lease.sessionId);
         };
         window.addEventListener('diy:open-worker', onOpen);

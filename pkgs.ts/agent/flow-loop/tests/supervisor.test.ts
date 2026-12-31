@@ -388,10 +388,10 @@ describe('flow-loop supervisor：自动挡归档 Work（close）', () => {
         ...over,
     });
 
-    it('在办执行者：worker active 仍挡 close；pending 但执行者已终态（死 pending）不挡 close', async () => {
-        // 死 pending（expired + reviewState=pending）不挡归档
-        const deadPending = { ...closedReady(), worker: worker({ workerStatus: 'expired', reviewState: 'pending' }) };
-        const hDead = makeHarness({ snapshots: new Map([['task:t-001', deadPending]]), settings: autoSettings() });
+    it('在办执行者：review_state=pending / 会话在跑挡 close；只派了 worker 但空闲不挡 close', async () => {
+        // 只是派了 worker（空闲、未交审）不算在办 → 不挡归档（不能写成 worker_bot_id 非空）
+        const idleAssigned = { ...closedReady(), worker: worker({ running: false, queued: 0, reviewState: 'not_requested' }) };
+        const hDead = makeHarness({ snapshots: new Map([['task:t-001', idleAssigned]]), settings: autoSettings() });
         const deadSupervisor = createFlowLoopSupervisor({
             reader: hDead.reader,
             settings: () => hDead.settings,
@@ -403,9 +403,24 @@ describe('flow-loop supervisor：自动挡归档 Work（close）', () => {
         expect(deadResult.actions[0]).toMatchObject({ action: 'close', state: 'closed-work', workId: 'task:t-001' });
         expect(hDead.closeCalls).toHaveLength(1);
 
-        // active 租约仍挡（不管评审态）
-        const activeDeleg = { ...closedReady(), worker: worker({ workerStatus: 'active', reviewState: 'pending' }) };
-        const hActive = makeHarness({ snapshots: new Map([['task:t-001', activeDeleg]]), settings: autoSettings() });
+        // 评审 pending（在办）仍挡
+        const pending = { ...closedReady(), worker: worker({ reviewState: 'pending' }) };
+        const hPending = makeHarness({ snapshots: new Map([['task:t-001', pending]]), settings: autoSettings() });
+        const pendingSupervisor = createFlowLoopSupervisor({
+            reader: hPending.reader,
+            settings: () => hPending.settings,
+            now: () => t0,
+            actions: hPending.actions,
+            authorization: { allowAccept: async () => true, allowClose: async () => true },
+        });
+        const pendingResult = await pendingSupervisor.scan();
+        expect(pendingResult.findings.some((item) => item.kind === 'work-complete')).toBe(false);
+        expect(pendingResult.actions).toEqual([]);
+        expect(hPending.closeCalls).toEqual([]);
+
+        // 会话在跑（在办）仍挡
+        const running = { ...closedReady(), worker: worker({ running: true }) };
+        const hActive = makeHarness({ snapshots: new Map([['task:t-001', running]]), settings: autoSettings() });
         const activeSupervisor = createFlowLoopSupervisor({
             reader: hActive.reader,
             settings: () => hActive.settings,
@@ -546,7 +561,7 @@ describe('flow-loop supervisor：触发 / 端口事件', () => {
                     'task:t-001',
                     workSnapshot({
                         activity: { lastItemAt: t0 - 10_000, lastLedgerAt: t0 - 10_000 },
-                        worker: worker(),
+                        worker: worker({ running: true }),
                     }),
                 ],
             ]),

@@ -1,15 +1,14 @@
-// worker-runtime.test.ts —— Work 执行者（worker）的宿主自动续期（#259 u1）与恢复续期（#259 u2）；Work #281 模型。
+// worker-runtime.test.ts —— Work 执行者（worker）会话的运行时行为（2026-12-30 执行者建模 v3 / Work #305）。
 //
-// 判据（用户口径）：
-//   · u1：只要 worker 会话还在跑（turn.start / step / 工具 / chat 等事件），宿主自动续租；
-//         进程活着且在干活，租约就一定 active；过期只表示宿主真不在了。
-//   · u2：重启恢复时，恢复清单里带 interrupted / working 投递的 worker 会话 → 恢复直接续租
-//         （expired 也能续回 active），不是等过期。
+// 生命周期状态机 / 心跳 / TTL / 自动续期已删（定稿 ②⑤）：
+//   · worker 会话照常跑（恢复 / 投递 / 工具面），但不再写任何租约续期状态；
+//   · 谁在执行看 executor 派生读模型（executor = worker_bot_id ?? owner_bot_id），
+//     在不在跑看会话 activity（running/queued），交付看 WorkItem / review_state。
 
 import { describe, expect, it } from 'vitest';
 
 import { openTestStore, seedBot, TEST_PROJECT_ID } from './test-store';
-import { HUMAN, makeChat, waitFor } from './support/harness';
+import { makeChat, waitFor } from './support/harness';
 
 function workerFixture() {
     const store = openTestStore(':memory:');
@@ -25,61 +24,65 @@ function workerFixture() {
     store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-bot' WHERE id = 't1'").run();
     const workitem = store.saveWorkItem({ workId: 't1', workitem: '做点事', status: 'open' });
     const { worker } = store.assignWorker({ workId: 't1' });
-    const spec = store.workerChatOf(worker.sessionId);
+    const spec = store.workerChatOf(worker.sessionId ?? '');
     if (spec === undefined) throw new Error('workerChatOf 没给出 worker 会话投影');
     return { store, worker, spec, workitem };
 }
 
-describe('worker 宿主自动续期 / 恢复续期（#259）', () => {
-    it('u1：worker 会话一有活动（turn.start 等）宿主自动续租 —— 过期前也不再靠模型手动 heartbeat', async () => {
+describe('worker 会话运行时（v3：无心跳 / TTL / 续期状态机）', () => {
+    it('重启恢复：pending 投递照常重投（不依赖租约续期；executor 读模型不变）', async () => {
         const { store, worker, spec } = workerFixture();
-        // 把执行者推到过期（模拟长时间在跑 / 上次宿主不在）：事件到来后应被续回 active
-        store.db.prepare("UPDATE work_works SET worker_expires_at = 1 WHERE id = 't1'").run();
-
-        const h = await makeChat({ spec, store });
-        await h.chat.say({ text: '开始干活', author: HUMAN });
-
-        await waitFor(() => {
-            const fresh = store.workerOfWork('t1');
-            return fresh?.status === 'active' && fresh.expiresAt > Date.now() + 5 * 60_000;
-        });
-        const fresh = store.workerOfWork('t1');
-        expect(fresh?.status).toBe('active');
-        expect(fresh?.fencingToken).toBe(worker.fencingToken);
-        expect(fresh?.endedAt).toBeNull();
-        // 续期不动 fencing token（模型手里的旧 token 仍然有效）
-        expect(fresh?.workerBotId).toBe(worker.workerBotId);
-    });
-
-    it('u2：重启恢复（recover）时先续租再重投 —— expired 租约续回 active，工作接着跑', async () => {
-        const { store, worker, spec } = workerFixture();
-        // 进程死前留下的 pending 投递 + 已过期的执行者
+        const sessionId = worker.sessionId ?? '';
+        const workerBotId = worker.workerBotId ?? '';
+        // 进程死前留下的 pending 投递（旧库里的 worker_expires_at 残留值不影响读模型）
+        store.db.prepare("UPDATE work_works SET worker_expires_at = 1, worker_status = 'active' WHERE id = 't1'").run();
         store.setDelivery({
-            chatId: worker.sessionId,
+            chatId: sessionId,
             messageId: 'm-recover',
-            botId: worker.workerBotId,
+            botId: workerBotId,
             state: 'pending',
             text: '继续干活',
         });
-        store.db.prepare("UPDATE work_works SET worker_expires_at = 1 WHERE id = 't1'").run();
-        expect(store.workerOfWork('t1')?.status).toBe('expired');
 
         const h = await makeChat({ spec, store });
         await h.chat.recover();
 
-        const fresh = store.workerOfWork('t1');
-        expect(fresh?.status).toBe('active');
-        expect(fresh?.endedAt).toBeNull();
-        expect(fresh?.expiresAt).toBeGreaterThan(Date.now() + 5 * 60_000);
-        // 恢复续租后，那条 pending 投递被正常重投并送达
+        // 恢复后投递被正常送达；执行者读模型仍是这个 worker（没有 heartbeat/TTL 写回）
         await waitFor(
             () =>
                 store
-                    .listDeliveries(worker.sessionId)
+                    .listDeliveries(sessionId)
                     .find((item) => item.messageId === 'm-recover')?.state === 'delivered',
         );
-        const delivery = store.listDeliveries(worker.sessionId).find((item) => item.messageId === 'm-recover');
+        const delivery = store.listDeliveries(sessionId).find((item) => item.messageId === 'm-recover');
         expect(delivery?.state).toBe('delivered');
         expect(h.runs.length).toBeGreaterThan(0);
+        expect(store.executorOfWork('t1')).toMatchObject({
+            workId: 't1',
+            botId: workerBotId,
+            kind: 'worker',
+            sessionId,
+            fencingToken: worker.fencingToken,
+        });
+    });
+
+    it('worker 会话活动不写执行者生命周期列（老列留原值，读模型只看派生）', async () => {
+        const { store, worker, spec } = workerFixture();
+        store.db
+            .prepare("UPDATE work_works SET worker_status = 'released', worker_heartbeat_at = 123, worker_expires_at = 456 WHERE id = 't1'")
+            .run();
+        const h = await makeChat({ spec, store });
+        await h.chat.say({ text: '开始干活', author: { id: 'human:1', name: '我', role: 'human' } });
+        await waitFor(() => h.runs.length > 0);
+        // 老 lifecycle 列没被续期器改写；executor 读模型仍是当前 worker
+        const row = store.db
+            .prepare('SELECT worker_status, worker_heartbeat_at, worker_expires_at FROM work_works WHERE id = ?')
+            .get('t1') as Record<string, unknown>;
+        expect(row).toEqual({ worker_status: 'released', worker_heartbeat_at: 123, worker_expires_at: 456 });
+        expect(store.executorOfWork('t1')).toMatchObject({
+            botId: worker.workerBotId,
+            kind: 'worker',
+            sessionId: worker.sessionId,
+        });
     });
 });

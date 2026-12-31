@@ -119,7 +119,7 @@ describe('flow-loop rules（Work 级）', () => {
         const child = evaluateWork({
             snapshot: staleOpen({
                 activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
-                worker: worker(),
+                worker: worker({ running: true }),
             }),
             context: context(),
             now: NOW,
@@ -130,7 +130,7 @@ describe('flow-loop rules（Work 级）', () => {
         const failed = evaluateWork({
             snapshot: staleOpen({
                 activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
-                worker: worker({ workerStatus: 'revoked', reviewState: 'not_requested' }),
+                worker: worker({ broken: true, reviewState: 'not_requested' }),
             }),
             context: context(),
             now: NOW,
@@ -138,17 +138,31 @@ describe('flow-loop rules（Work 级）', () => {
         });
         expect(failed.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('abnormal');
 
-        // pending 但租约已终态不算在办子任务（不归 awaiting-child）
-        const deadPending = evaluateWork({
+        // review_state=pending = 在办（等 owner / 人复核），不归 awaiting-child
+        const pending = evaluateWork({
             snapshot: staleOpen({
                 activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
-                worker: worker({ workerStatus: 'expired', reviewState: 'pending' }),
+                worker: worker({ reviewState: 'pending' }),
             }),
             context: context(),
             now: NOW,
             staleAfterMs: STALE,
         });
-        expect(deadPending.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('no-progress');
+        expect(pending.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('awaiting-human');
+
+        // 派了 worker 但会话长期无动静、WorkItem 无进展 → 提示换执行者（owner / 人决断）
+        const idleWorker = evaluateWork({
+            snapshot: staleOpen({
+                activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
+                worker: worker({ kind: 'worker', running: false, queued: 0, reviewState: 'not_requested' }),
+            }),
+            context: context(),
+            now: NOW,
+            staleAfterMs: STALE,
+        });
+        const idleStalled = idleWorker.find((item) => item.kind === 'stalled');
+        expect(idleStalled?.blockedBy?.kind).toBe('no-progress');
+        expect(idleStalled?.blockedBy?.reason).toContain('换执行者');
 
         const noProgress = evaluateWork({
             snapshot: staleOpen({ activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 } }),
@@ -224,34 +238,28 @@ describe('flow-loop rules（Work 级）', () => {
                 view: flowView(context().catalog, 'dev', 'dev'),
             }).join('|'),
         ).toContain('flow 还没走完');
-        // 有在办执行者（worker active）→ 拦（不管评审态）
-        expect(
-            workCloseBlockers({
-                snapshot: readySnapshot({ workItems: [req('u1', 'closed')], worker: worker() }),
-                view: flowView(context().catalog, 'dev', null),
-            }).join('|'),
-        ).toContain('在办执行者');
-        expect(
-            workCloseBlockers({
-                snapshot: readySnapshot({
-                    workItems: [req('u1', 'closed')],
-                    worker: worker({ workerStatus: 'active', reviewState: 'pending' }),
-                }),
-                view: flowView(context().catalog, 'dev', null),
-            }).join('|'),
-        ).toContain('在办执行者');
-        // 评审 pending 但执行者已终态（expired / released / revoked）不算在办 → 不挡 work-complete
-        for (const workerStatus of ['expired', 'released', 'revoked'] as const) {
-            const deadPending = readySnapshot({
-                workItems: [req('u1', 'closed')],
-                worker: worker({ workerStatus, reviewState: 'pending' }),
-            });
-            const view = flowView(context().catalog, 'dev', null);
-            expect(workCloseBlockers({ snapshot: deadPending, view })).toEqual([]);
-            const findings = evaluateWork({ snapshot: deadPending, context: context(), now: NOW, staleAfterMs: STALE });
-            const hit = findings.find((item) => item.kind === 'work-complete');
-            expect(hit?.eligibility?.eligible).toBe(true);
+        // 在办 = Work open 且（执行者会话 activity running/queued 或 review_state=pending）→ 拦
+        for (const inProgress of [
+            worker({ running: true }),
+            worker({ queued: 2 }),
+            worker({ reviewState: 'pending' }),
+        ]) {
+            expect(
+                workCloseBlockers({
+                    snapshot: readySnapshot({ workItems: [req('u1', 'closed')], worker: inProgress }),
+                    view: flowView(context().catalog, 'dev', null),
+                }).join('|'),
+            ).toContain('在办执行者');
         }
+        // 只是「派了 worker」（botId 非空）—— 会话没在跑、也没交审 → 不算在办，不挡 work-complete
+        const idleAssigned = readySnapshot({
+            workItems: [req('u1', 'closed')],
+            worker: worker({ running: false, queued: 0, reviewState: 'not_requested' }),
+        });
+        const view = flowView(context().catalog, 'dev', null);
+        expect(workCloseBlockers({ snapshot: idleAssigned, view })).toEqual([]);
+        const idleFindings = evaluateWork({ snapshot: idleAssigned, context: context(), now: NOW, staleAfterMs: STALE });
+        expect(idleFindings.find((item) => item.kind === 'work-complete')?.eligibility?.eligible).toBe(true);
         // human 挡：eligible=false，但仍可通知（结构上完成）
         const human = closeEligibility({
             snapshot: closedAll,

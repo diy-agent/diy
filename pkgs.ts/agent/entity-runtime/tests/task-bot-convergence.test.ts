@@ -104,7 +104,7 @@ describe('dir bot 房去聚焦（BotRuntime 上下文与工具，u80）', () => 
             // 工具面：账本 / 产物 / 执行者工具都在
             expect(after.text).toContain('"workitem_upsert"');
             expect(after.text).toContain('"work_artifact"');
-            expect(after.text).toContain('"work_worker_assign"');
+            expect(after.text).toContain('"work_worker_write"');
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }

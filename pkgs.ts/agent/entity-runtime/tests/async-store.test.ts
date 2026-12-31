@@ -95,7 +95,7 @@ describe('openAsyncStore（isolated）', () => {
         await again.close();
     });
 
-    it('执行者事件：isolated 下 onWorkerChange 也桥回主进程（assign / release 各一次）', async () => {
+    it('执行者事件：isolated 下 onWorkerChange 也桥回主进程（assign / 换人 各一次）', async () => {
         const file = join(dir, 'lease.db');
         const seen: string[] = [];
         const store = await openAsyncStore(file, {
@@ -115,7 +115,7 @@ describe('openAsyncStore（isolated）', () => {
         const assigned = await store.assignWorker({ workId: 'task:lease' });
         await until(() => seen.includes('task:lease'));
         const afterAcquire = seen.length;
-        await store.releaseWorker({ workId: assigned.worker.workId });
+        await store.assignWorker({ workId: assigned.worker.workId, reason: '换人' });
         await until(() => seen.length > afterAcquire);
         await store.close();
     });

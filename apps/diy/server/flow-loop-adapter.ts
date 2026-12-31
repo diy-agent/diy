@@ -29,9 +29,10 @@ export interface FlowLoopWorkRow {
     approvalMode?: ApprovalMode | null;
     status: string;
     closedAt: number | null;
-    /** 执行者（Work #281：并回 Work 行，1:1） */
+    /** 执行者（2026-12-30 执行者建模 v3：executor = worker_bot_id ?? owner_bot_id） */
     workerBotId?: string | null;
-    workerStatus?: 'active' | 'released' | 'expired' | 'revoked' | null;
+    workerSessionId?: string | null;
+    ownerBotId?: string | null;
     reviewState?: string;
     updatedAt?: number;
 }
@@ -68,6 +69,11 @@ export interface FlowLoopReaderDeps {
     activeWorkIds?: () => Promise<readonly string[]>;
     /** 内存侧信号（不懒建房间，只看已激活 actor）：有轮在跑 */
     runningOf?: (workId: string) => boolean;
+    /** 执行者会话 activity（running / queued / broken）—— 派生「在办」判据用 */
+    executorActivityOf?: (input: {
+        sessionId: string;
+        botId: string;
+    }) => Promise<{ running: boolean; queued: number; broken: boolean }>;
 }
 
 const maxOf = (values: readonly number[]): number => values.reduce((max, value) => (value > max ? value : max), 0);
@@ -100,13 +106,27 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
                 store.pendingAsksByChat(),
                 store.queuedByChat(),
             ]);
+            // 执行者读模型（v3）：executor = worker_bot_id ?? owner_bot_id（无「未分配」态）
+            const workerBotId = work.workerBotId ?? null;
+            const ownerBotId = work.ownerBotId ?? null;
+            const executorBotId = workerBotId ?? ownerBotId;
+            const executorKind: 'worker' | 'owner' = workerBotId === null ? 'owner' : 'worker';
+            const executorSessionId = workerBotId === null ? null : (work.workerSessionId ?? null);
+            const liveActivity =
+                executorBotId !== null && executorSessionId !== null && deps.executorActivityOf !== undefined
+                    ? await deps.executorActivityOf({ sessionId: executorSessionId, botId: executorBotId })
+                    : undefined;
             const worker =
-                work.workerBotId == null
+                executorBotId === null
                     ? null
                     : {
-                          workerBotId: work.workerBotId,
-                          workerStatus: work.workerStatus ?? null,
+                          botId: executorBotId,
+                          kind: executorKind,
+                          sessionId: executorSessionId,
                           reviewState: work.reviewState ?? 'not_requested',
+                          ...(liveActivity === undefined ? {} : { running: liveActivity.running }),
+                          ...(liveActivity === undefined ? {} : { queued: liveActivity.queued }),
+                          ...(liveActivity?.broken === true ? { broken: true } : {}),
                           updatedAt: work.updatedAt ?? 0,
                       };
             const lastItemAt = lastItem[workId];
@@ -114,7 +134,7 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
             const queuedCount = queued[workId] ?? 0;
             const lastLedgerAt = maxOf([
                 ...workItems.map((item) => item.updatedAt),
-                ...(worker === null ? [] : [worker.updatedAt]),
+                ...(work.updatedAt == null ? [] : [work.updatedAt]),
             ]);
             const activity: FlowLoopWorkSnapshot['activity'] = {
                 ...(lastItemAt === undefined ? {} : { lastItemAt }),

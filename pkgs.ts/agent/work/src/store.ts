@@ -29,7 +29,6 @@ import {
     listFlowEventRows,
     type WorkReviewState,
 } from './workEvents.js';
-import type { WorkerStatus } from './worker.js';
 // 动态步骤（work_steps）的持久化与纯类型：2026-12-30 Work #283 试验。
 export * from './steps.js';
 export * from './stepStore.js';
@@ -495,16 +494,12 @@ export interface WorkRecord {
     flowId?: string | null;
     /** flow 游标（2026-12-28 批退役后从批迁到 Work 级）：阶段 id | '__assess__' | null（走完 / 无 flow） */
     flowCurrent?: string | null;
-    // ── 执行者（worker；2026-12-30 Work #281 模型收敛：Work ↔ 执行者 1:1，落 Work 行）──
+    // ── 执行者（2026-12-30 执行者建模 v3：executor = worker_bot_id ?? owner_bot_id；
+    //    不再有 worker_status / 心跳 / TTL 等生命周期列（老库列仍在，不读不写））──
     workerBotId?: string | null;
     workerSessionId?: string | null;
-    /** 第几次执行（每 Work 单调递增，不回收） */
+    /** 第几次执行 / 换人（每 Work 单调递增，不回收；内部写保护 fencing token） */
     fencingToken?: number;
-    workerStatus?: WorkerStatus | null;
-    workerHeartbeatAt?: number | null;
-    workerExpiresAt?: number | null;
-    workerStartedAt?: number | null;
-    workerEndedAt?: number | null;
     /** Work 级评审态（当前值投影；历史在 work_events） */
     reviewState?: WorkReviewState;
     reviewRequestId?: string | null;
@@ -616,16 +611,6 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
         workerBotId: optionalText(row, 'worker_bot_id'),
         workerSessionId: optionalText(row, 'worker_session_id'),
         fencingToken: Number(row['fencing_token'] ?? 0),
-        workerStatus: (() => {
-            const value = row['worker_status'];
-            return value === 'active' || value === 'released' || value === 'expired' || value === 'revoked'
-                ? value
-                : null;
-        })(),
-        workerHeartbeatAt: row['worker_heartbeat_at'] == null ? null : Number(row['worker_heartbeat_at']),
-        workerExpiresAt: row['worker_expires_at'] == null ? null : Number(row['worker_expires_at']),
-        workerStartedAt: row['worker_started_at'] == null ? null : Number(row['worker_started_at']),
-        workerEndedAt: row['worker_ended_at'] == null ? null : Number(row['worker_ended_at']),
         reviewState: (() => {
             const value = row['review_state'];
             return value === 'pending' ||

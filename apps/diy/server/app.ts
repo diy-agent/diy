@@ -1769,20 +1769,6 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
 }
 
 /**
- * 收口 / 停止 worker（Work #281：执行者是 Work 的属性，1:1）：按 workId 释放或回收当前执行者。
- */
-async function endWorkerOf(workId: string, action: 'release' | 'revoke', reason: string): Promise<void> {
-    try {
-        const worker = await store.workerOfWork(workId);
-        if (worker === undefined || worker.status !== 'active') return;
-        if (action === 'release') await store.releaseWorker({ workId });
-        else await store.revokeWorker({ workId, reason });
-    } catch (error) {
-        log.warn('收口 / 停止 worker 失败', { workId, action, reason }, error);
-    }
-}
-
-/**
  * 装配 / 重启 flow-loop 监督器（组合根唯一装配点；saveSettings 改了定时器间隔也调它重启）。
  *
  * 口径（批 25 / P0-3）：
@@ -1987,6 +1973,11 @@ function mountFlowLoopSupervisor(): void {
             if ((await store.listWorkSteps(workId)).some((step) => isStepBlockingWork(step))) return false;
             const { updatedAt: _omit, ...rest } = work;
             await store.saveWork({ ...rest, status: 'closed', closedAt: Date.now() });
+            try {
+                await store.resetExecutorToOwner({ workId, reason: 'Work 归档（flow-loop）' });
+            } catch (error) {
+                log.warn('归档换执行者（回 owner）失败', { workId }, error);
+            }
             // 归档时落一条 journal + 房间公告（flow-loop 自动挡验收通过）
             // 口径（2026-12-30 用户定 C）：自动挡动作结果只是留痕、不需要 bot 再响应 → 保持 quiet 不叫醒
             const text = `flow-loop 自动挡验收通过 Work「${work.title}」#${work.number} 并归档（WorkItem 已全部验收、流程走完）`;
@@ -2031,6 +2022,13 @@ function mountFlowLoopSupervisor(): void {
         },
         // 内存侧粗判（不懒建房间，只看已激活 actor 有没有在跑的进度事实）
         runningOf: (workId) => (bots.get(workId)?.progressFacts().length ?? 0) > 0,
+        // 执行者会话 activity（v3 派生「在办」判据用）
+        executorActivityOf: async ({ sessionId, botId }) => {
+            const hot = bots.get(sessionId);
+            const running = hot !== undefined && (await hot.runningBots()).includes(botId);
+            const queued = (await store.queuedByChat())[sessionId] ?? 0;
+            return { running, queued, broken: false };
+        },
     });
     const supervisor = createFlowLoopSupervisor({
         reader: flowLoopReader,
@@ -2740,11 +2738,6 @@ async function workRowOf(
         workerBotId?: string | null;
         workerSessionId?: string | null;
         fencingToken?: number;
-        workerStatus?: string | null;
-        workerHeartbeatAt?: number | null;
-        workerExpiresAt?: number | null;
-        workerStartedAt?: number | null;
-        workerEndedAt?: number | null;
         reviewState?: string;
         reviewRequestId?: string | null;
         reviewRevision?: number;
@@ -2789,15 +2782,18 @@ async function workRowOf(
         // Work 级优先级 = 它全部 WorkItems 的最大优先级投影（2026-12-30 Work #278；不落列）
         ...(priority === undefined ? {} : { priority }),
         ...(taskDir === undefined ? {} : { taskDir }),
-        // 执行者 / 评审态（Work #281：并回 Work 行，1:1）
+        // 执行者 / 评审态（2026-12-30 执行者建模 v3：executor = worker_bot_id ?? owner_bot_id；
+        // 不再输出 worker_status / heartbeat / expires 等生命周期字段）
         ...(work.workerBotId == null ? {} : { workerBotId: work.workerBotId }),
         ...(work.workerSessionId == null ? {} : { workerSessionId: work.workerSessionId }),
         ...(work.fencingToken === undefined ? {} : { fencingToken: work.fencingToken }),
-        ...(work.workerStatus == null ? {} : { workerStatus: work.workerStatus }),
-        ...(work.workerHeartbeatAt == null ? {} : { workerHeartbeatAt: work.workerHeartbeatAt }),
-        ...(work.workerExpiresAt == null ? {} : { workerExpiresAt: work.workerExpiresAt }),
-        ...(work.workerStartedAt == null ? {} : { workerStartedAt: work.workerStartedAt }),
-        ...(work.workerEndedAt == null ? {} : { workerEndedAt: work.workerEndedAt }),
+        ...(work.ownerBotId == null ? {} : { ownerBotId: work.ownerBotId }),
+        ...((work.workerBotId ?? work.ownerBotId) == null
+            ? {}
+            : {
+                  executorBotId: work.workerBotId ?? work.ownerBotId,
+                  executorKind: work.workerBotId != null ? 'worker' : 'owner',
+              }),
         reviewState: work.reviewState ?? 'not_requested',
         ...(work.reviewRequestId == null ? {} : { reviewRequestId: work.reviewRequestId }),
         ...(work.reviewRevision === undefined ? {} : { reviewRevision: work.reviewRevision }),
@@ -4297,12 +4293,11 @@ export async function createDiyApp(opts: {
                     await notifyWorkQuiet({ workId: workerSessionId, text, tag: '指令（降级）' });
                 }
             },
-            onConcluded: async ({ work, cause }) => {
+            onConcluded: async ({ work }) => {
                 const workerSessionId = work.workerSessionId;
                 if (workerSessionId !== null && workerSessionId !== undefined) {
                     bots.get(workerSessionId)?.stop();
                 }
-                await endWorkerOf(work.id, cause === 'merged' ? 'release' : 'revoke', `Work 收口：${cause}`);
             },
         });
         workReviewService = service;
@@ -4731,9 +4726,25 @@ export async function createDiyApp(opts: {
             if (flowError !== undefined) {
                 throw new Error(flowError, { cause: { code: 'work/flow-incomplete' } });
             }
-            const worker = await store.workerOfWork(workId);
-            if (worker !== undefined && isOpenWorker({ workerStatus: worker.status })) {
-                throw new Error('还有在办的执行者（worker 仍在做）：不能验收 Work', {
+            // 「在办」判据（2026-12-30 执行者建模 v3）：Work open 且（执行者会话 activity running/queued
+            // 或 review_state=pending）—— 不能写成 worker_bot_id 非空（派了 worker 但没在跑、也没交审不算在办）。
+            const executor = await store.executorOfWork(workId);
+            const executorSessionId = executor?.sessionId ?? null;
+            let executorRunning = false;
+            let executorQueued = 0;
+            if (executor !== undefined && executorSessionId !== null) {
+                const hot = bots.get(executorSessionId);
+                executorRunning = hot !== undefined && (await hot.runningBots()).includes(executor.botId);
+                executorQueued = (await queuedByChatCached())[executorSessionId] ?? 0;
+            }
+            if (
+                isOpenWorker({
+                    reviewState: work.reviewState ?? 'not_requested',
+                    running: executorRunning,
+                    queued: executorQueued,
+                })
+            ) {
+                throw new Error('还有在办的执行者（执行者会话在跑 / 有待审评审）：不能验收 Work', {
                     cause: { code: 'work/active-worker' },
                 });
             }
@@ -4770,6 +4781,16 @@ export async function createDiyApp(opts: {
                 id: workId,
                 data: { status: 'closed', closedAt: Date.now() },
             });
+            // Work 归档触发换执行者：执行者回 owner（清 worker_bot_id / session_id；fencing token +1）
+            try {
+                await store.resetExecutorToOwner({
+                    workId,
+                    ...(actor.id === undefined ? {} : { callerBotId: actor.id }),
+                    reason: 'Work 归档',
+                });
+            } catch (error) {
+                log.warn('归档换执行者（回 owner）失败', { workId }, error);
+            }
             broadcast(work.projectId, { kind: 'ledger.changed' });
             return { ok: true, status: 'closed', workItemIds: closedIds, work: updated };
         };
@@ -5044,18 +5065,25 @@ export async function createDiyApp(opts: {
                         workId: work.id,
                         parentBotId,
                         requestId,
+                        callerBotId: parentBotId,
+                        reason: 'works.spawn（派 / 换执行者）',
                     });
                     let messageId: string | null = null;
-                    if (created && input.autoStart !== false) {
+                    if (created && input.autoStart !== false && worker.sessionId !== null) {
                         const sent = await sendAsBot({ chatId: worker.sessionId, text: prompt, sourceBotId: parentBotId });
                         if (!sent.ok) {
-                            // 首投失败：回收刚建的执行者（不留孤儿）
-                            await store.revokeWorker({ workId: work.id, reason: '首投任务说明失败' }).catch(() => {});
+                            // 首投失败：不再有 release/revoke 状态机 —— 执行者留在 worker（owner 可重试 spawn 换人）
                             throw new Error(sent.error, { cause: { code: 'work/prompt-deliver-failed' } });
                         }
                         messageId = sent.messageId;
                     }
-                    const childSpec = (await store.workerChatOf(worker.sessionId)) ?? (await requireBot(worker.sessionId)).spec;
+                    const workerSessionId = worker.sessionId;
+                    if (workerSessionId === null) {
+                        throw new Error(`执行者刚建立却没有会话：${work.id}`, {
+                            cause: { code: 'work/worker-session-missing' },
+                        });
+                    }
+                    const childSpec = (await store.workerChatOf(workerSessionId)) ?? (await requireBot(workerSessionId)).spec;
                     return { work: domainRowOf(childSpec), worker, created, messageId };
                 },
                 update: async ({ input }) => {
@@ -5157,39 +5185,20 @@ export async function createDiyApp(opts: {
                     broadcast(work.projectId, { kind: 'ledger.changed' });
                     return { ok: true, status: 'open', workItemIds: doneItems.map((item) => item.id) };
                 },
-                /** 执行者（worker）—— Work 的属性（1:1）：指派 / 心跳 / 释放 / 回收 / 查 / fencing 写 */
+                /** 执行者（2026-12-30 v3）：换执行者底层 RPC（assign）/ 查（list + activity）/ 交付写（write） */
                 worker: {
                     assign: async ({ input }) => ({
                         ...(await store.assignWorker({
                             workId: input.workId,
                             ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
                             ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+                            ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
+                            ...(input.reason === undefined ? {} : { reason: input.reason }),
                         })),
                     }),
-                    heartbeat: async ({ input }) => ({
-                        worker: await store.heartbeatWorker({
-                            workId: input.workId,
-                            token: input.token,
-                            ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
-                        }),
-                    }),
-                    release: async ({ input }) => ({
-                        worker: await store.releaseWorker({
-                            workId: input.workId,
-                            ...(input.token === undefined ? {} : { token: input.token }),
-                            ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
-                        }),
-                    }),
-                    revoke: async ({ input }) => ({
-                        worker: await store.revokeWorker({
-                            workId: input.workId,
-                            ...(input.reason === undefined ? {} : { reason: input.reason }),
-                            ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
-                        }),
-                    }),
                     /**
-                     * 查执行者 + 按 Work 投影的 worker 活动（u85）：`activity[workId]` = 该 Work 的
-                     * worker 会话的 running / queued / pendingAsks / unread / broken（侧栏蜂窝直接读）。
+                     * 查执行者（派生：worker_bot_id ?? owner_bot_id）+ 按 Work 投影的会话活动：
+                     * `activity[workId]` = 执行者会话的 running / queued / pendingAsks / unread / broken。
                      */
                     list: async ({ input }) => {
                         const workers = await store.listWorkers({
@@ -5197,35 +5206,34 @@ export async function createDiyApp(opts: {
                             ...(input.workIds === undefined ? {} : { workIds: input.workIds }),
                             ...(input.workerBotId === undefined ? {} : { workerBotId: input.workerBotId }),
                             ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
-                            ...(input.status === undefined ? {} : { status: input.status }),
                         });
                         if (input.activity === false) return { workers, activity: {} };
+                        const active = workers.flatMap((worker) =>
+                            worker.sessionId === null || worker.workerBotId === null
+                                ? []
+                                : [
+                                      {
+                                          workId: worker.workId,
+                                          workerBotId: worker.workerBotId,
+                                          sessionId: worker.sessionId,
+                                          fencingToken: worker.fencingToken,
+                                      },
+                                  ],
+                        );
                         return {
                             workers,
-                            activity: await workerActivityByWork(
-                                workers.map((worker) => ({
-                                    workId: worker.workId,
-                                    workerBotId: worker.workerBotId,
-                                    sessionId: worker.sessionId,
-                                    status: worker.status,
-                                    fencingToken: worker.fencingToken,
-                                    startedAt: worker.startedAt,
-                                })),
-                                {
-                                    isRunning: async (chatId, botId) => {
-                                        const hot = bots.get(chatId);
-                                        return hot !== undefined && (await hot.runningBots()).includes(botId);
-                                    },
-                                    queuedByChat: () => queuedByChatCached(),
-                                    pendingAsksByChat: () => pendingAsksByChatCached(),
-                                    unreadByChat: () => unreadByChatCached(),
-                                    outcomeOf: async (chatId, botId) => (await turnOf(chatId, botId))?.outcome,
+                            activity: await workerActivityByWork(active, {
+                                isRunning: async (chatId, botId) => {
+                                    const hot = bots.get(chatId);
+                                    return hot !== undefined && (await hot.runningBots()).includes(botId);
                                 },
-                            ),
+                                queuedByChat: () => queuedByChatCached(),
+                                pendingAsksByChat: () => pendingAsksByChatCached(),
+                                unreadByChat: () => unreadByChatCached(),
+                                outcomeOf: async (chatId, botId) => (await turnOf(chatId, botId))?.outcome,
+                            }),
                         };
                     },
-                    reclaimExpired: async ({ input }) =>
-                        await store.reclaimExpiredWorkers(input.workId === undefined ? {} : { workId: input.workId }),
                     write: async ({ input }) => ({
                         workitem: await store.writeWorkerOutput({
                             workId: input.workId,

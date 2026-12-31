@@ -461,7 +461,7 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it('在办执行者判据：worker active 挡验收；released 后不挡验收', async () => {
+    it('在办执行者判据（v3 派生）：review_state=pending 挡验收；打回后不挡验收（归档触发执行者回 owner）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
@@ -479,43 +479,53 @@ describe('/rpc 房间事件流', () => {
             );
             expect(spawned.work.id).toBe(spawned.worker.sessionId);
 
-            // active 执行者 → 挡验收
-            await expect(
-                binding.invoke('diy.works.accept', {
-                    input: { id: 'task:t-001', actor: { kind: 'human' } },
-                }),
-            ).rejects.toThrow(/在办/);
-
-            // 请审后执行者仍 active、reviewState=pending → 仍挡
+            // 请审 → review_state=pending = 在办（Work open 且 review_state=pending）→ 挡验收
             await binding.invoke('diy.works.report', {
                 input: { workId: 'task:t-001', kind: 'review-request', artifactVersion: 1 },
             });
             const listed = await binding.invoke<
                 unknown,
-                { workers: Array<{ status: string; workId: string }> }
+                { workers: Array<{ botId: string; kind: string; sessionId: string | null; workerBotId: string | null }> }
             >('diy.works.worker.list', { input: { workId: 'task:t-001' } });
-            expect(listed.workers[0]).toMatchObject({ status: 'active' });
+            expect(listed.workers[0]).toMatchObject({
+                kind: 'worker',
+                sessionId: spawned.worker.sessionId,
+            });
             await expect(
                 binding.invoke('diy.works.accept', {
                     input: { id: 'task:t-001', actor: { kind: 'human' } },
                 }),
             ).rejects.toThrow(/在办/);
 
-            // 执行者 released（终态）但 reviewState 仍 pending → 不算在办，不挡验收
-            await binding.invoke('diy.works.worker.release', { input: { workId: 'task:t-001' } });
-            const inspect = openStore(join(home, 'diy.db'));
-            try {
-                expect(inspect.workOf('task:t-001')).toMatchObject({
-                    reviewState: 'pending',
-                    workerStatus: 'released',
-                });
-            } finally {
-                inspect.db.close();
-            }
+            // 父复核打回 → review_state=rejected（不在办）→ 验收可过
+            await binding.invoke('diy.works.reviewReject', {
+                input: { workId: 'task:t-001', reason: '改一下' },
+            });
             const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.accept', {
                 input: { id: 'task:t-001', actor: { kind: 'human' } },
             });
             expect(accepted).toMatchObject({ ok: true, status: 'closed' });
+
+            // Work 归档触发换执行者：执行者回 owner（清 worker 列；fencing token +1）
+            const inspect = openStore(join(home, 'diy.db'));
+            try {
+                expect(inspect.workOf('task:t-001')).toMatchObject({
+                    workerBotId: null,
+                    workerSessionId: null,
+                    fencingToken: 2,
+                });
+                expect(inspect.executorOfWork('task:t-001')).toMatchObject({ kind: 'owner', sessionId: null });
+            } finally {
+                inspect.db.close();
+            }
+            const events = await binding.invoke<unknown, { events: Array<{ kind: string; data: Record<string, unknown> | null }> }>(
+                'diy.works.events',
+                { input: { id: 'task:t-001' } },
+            );
+            const executorEvents = events.events.filter((event) => event.kind === 'executor_changed');
+            expect(executorEvents.length).toBeGreaterThanOrEqual(2);
+            expect(executorEvents.at(-1)?.data).toMatchObject({ toKind: 'owner' });
+            expect(String(executorEvents.at(-1)?.data?.['reason'] ?? '')).toContain('Work 归档');
         } finally {
             transport.close();
         }
@@ -762,11 +772,10 @@ describe('works.spawn：给 Work 派执行者（worker；Work #281：1:1）', ()
                 const workRow = inspect.workOf(created.id);
                 expect(workRow).toMatchObject({
                     workerSessionId: sessionId,
-                    workerStatus: 'active',
                     fencingToken: 1,
                 });
-                const worker = inspect.workerOfWork(created.id);
-                expect(worker).toMatchObject({ workId: created.id, sessionId, status: 'active' });
+                const worker = inspect.executorOfWork(created.id);
+                expect(worker).toMatchObject({ workId: created.id, sessionId, kind: 'worker' });
                 workerBotId = worker?.workerBotId ?? '';
                 const parentBotId = inspect.listBots().find((bot) => bot.domainId === 'proj:diy')?.id;
                 const botRow = inspect.db
@@ -786,7 +795,7 @@ describe('works.spawn：给 Work 派执行者（worker；Work #281：1:1）', ()
             await binding.invoke('diy.works.remove', { input: { id: created.id } });
             const after = openStore(join(home, 'diy.db'));
             try {
-                expect(after.workerOfWork(created.id)).toBeUndefined();
+                expect(after.executorOfWork(created.id)).toBeUndefined();
                 expect(after.db.prepare('SELECT 1 AS x FROM agent_bots WHERE id = ?').get(workerBotId)).toBeUndefined();
                 expect(after.listWorkEvents(created.id)).toEqual([]);
             } finally {
@@ -1382,25 +1391,24 @@ describe('Work 评审闭环（works.report / reviewApprove / reviewReject / revi
             expect(auth1.created).toBe(true);
             expect(auth2.created).toBe(false);
 
-            // 合入回执 → merged（终态）+ 执行者 release
+            // 合入回执 → merged（终态）；执行者仍是这个 worker（v3 没有 release 状态机）
             const merged = await binding.invoke<unknown, { work: { reviewState: string } }>(
                 'diy.works.report',
                 { input: { workId, kind: 'merged', artifactVersion: 2 } },
             );
             expect(merged.work.reviewState).toBe('merged');
-            // 收口钩子把执行者 release（onConcluded）
-            const afterMerge = await binding.invoke<unknown, { workers: Array<{ status: string }> }>(
+            const afterMerge = await binding.invoke<unknown, { workers: Array<{ kind: string }> }>(
                 'diy.works.worker.list',
                 { input: { workId } },
             );
-            expect(afterMerge.workers[0]?.status).toBe('released');
+            expect(afterMerge.workers[0]).toMatchObject({ kind: 'worker' });
 
-            // 全部事件留痕（works.events 统一读口：worker_* + 评审事件）
+            // 全部事件留痕（works.events 统一读口：executor_changed + 评审事件）
             const all = await binding.invoke<unknown, { events: Array<{ kind: string }> }>('diy.works.events', {
                 input: { id: workId },
             });
             const kinds = all.events.map((event) => event.kind);
-            expect(kinds).toContain('worker_assigned');
+            expect(kinds).toContain('executor_changed');
             expect(kinds).toContain('review-request');
             expect(kinds).toContain('reject');
             expect(kinds).toContain('review-approved');
@@ -1466,8 +1474,8 @@ describe('actor 过渡参数（2026-12-25）', () => {
     });
 });
 
-describe('works.worker.* RPC（执行者 1:1：assign / heartbeat / release / revoke / list / write）', () => {
-    it('assign → 心跳 → release → 重派（新 token）→ revoke；旧 token 写被拒', async () => {
+describe('works.worker.* RPC（v3：assign 换人 / list 派生读模型+activity / write fencing）', () => {
+    it('assign → write → 换人（token 2，旧 token 拒）→ list（executor_changed 事件）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
@@ -1483,22 +1491,20 @@ describe('works.worker.* RPC（执行者 1:1：assign / heartbeat / release / re
                 seed.db.close();
             }
 
-            // 空跑
-            const empty = await binding.invoke<unknown, { workers: unknown[] }>('diy.works.worker.list', {
-                input: { workId },
-            });
-            expect(empty.workers).toEqual([]);
+            // 没派 worker 时 executor = owner（owner 自做，无「未分配」态）
+            const initial = await binding.invoke<
+                unknown,
+                { workers: Array<{ kind: string; botId: string; sessionId: string | null }> }
+            >('diy.works.worker.list', { input: { workId } });
+            expect(initial.workers).toHaveLength(1);
+            expect(initial.workers[0]).toMatchObject({ kind: 'owner', sessionId: null });
 
-            const first = await binding.invoke<unknown, { worker: { workerBotId: string; fencingToken: number } }>(
+            const first = await binding.invoke<unknown, { worker: { workerBotId: string; fencingToken: number; kind: string } }>(
                 'diy.works.worker.assign',
                 { input: { workId } },
             );
             expect(first.worker.fencingToken).toBe(1);
-
-            // 已有 active 执行者 → 拒
-            await expect(binding.invoke('diy.works.worker.assign', { input: { workId } })).rejects.toThrow(
-                /已有 active/,
-            );
+            expect(first.worker.kind).toBe('worker');
 
             // fencing 写（当前 token 可写；错 token 拒）
             await binding.invoke('diy.works.worker.write', {
@@ -1522,22 +1528,10 @@ describe('works.worker.* RPC（执行者 1:1：assign / heartbeat / release / re
                 }),
             ).rejects.toThrow(/token/);
 
-            // 心跳续期
-            const beat = await binding.invoke<unknown, { worker: { status: string } }>('diy.works.worker.heartbeat', {
-                input: { workId, token: 1 },
-            });
-            expect(beat.worker.status).toBe('active');
-
-            // 释放 → 不能心跳
-            await binding.invoke('diy.works.worker.release', { input: { workId, token: 1 } });
-            await expect(
-                binding.invoke('diy.works.worker.heartbeat', { input: { workId, token: 1 } }),
-            ).rejects.toThrow(/released|not-active/);
-
-            // 重派 → token 2；旧 token 写被拒
+            // 直接换人（v3：不需要先 release / revoke）→ token 2；旧 token 写被拒
             const second = await binding.invoke<unknown, { worker: { fencingToken: number; workerBotId: string } }>(
                 'diy.works.worker.assign',
-                { input: { workId } },
+                { input: { workId, reason: '换一个' } },
             );
             expect(second.worker.fencingToken).toBe(2);
             await expect(
@@ -1552,25 +1546,35 @@ describe('works.worker.* RPC（执行者 1:1：assign / heartbeat / release / re
                 }),
             ).rejects.toThrow(/持有者|token/);
 
-            // revoke → 状态 revoked，list 可查
-            await binding.invoke('diy.works.worker.revoke', { input: { workId, reason: '重派' } });
-            const listed = await binding.invoke<unknown, { workers: Array<{ status: string; fencingToken: number }> }>(
+            // list 显示当前执行者（worker）
+            const listed = await binding.invoke<unknown, { workers: Array<{ kind: string; fencingToken: number }> }>(
                 'diy.works.worker.list',
                 { input: { workId } },
             );
-            expect(listed.workers[0]).toMatchObject({ status: 'revoked', fencingToken: 2 });
+            expect(listed.workers[0]).toMatchObject({ kind: 'worker', fencingToken: 2 });
 
-            // reclaimExpired 可跑（空）
-            const reclaimed = await binding.invoke<unknown, { expired: number }>('diy.works.worker.reclaimExpired', {
-                input: { workId },
-            });
-            expect(reclaimed.expired).toBe(0);
+            // 事件只写 executor_changed（from/to/reason）
+            const events = await binding.invoke<unknown, { events: Array<{ kind: string; data: Record<string, unknown> | null }> }>(
+                'diy.works.events',
+                { input: { id: workId } },
+            );
+            const changed = events.events.filter((event) => event.kind === 'executor_changed');
+            expect(changed).toHaveLength(2);
+            expect(changed[1]?.data).toMatchObject({ toKind: 'worker', reason: '换一个' });
+            expect(events.events.some((event) => ['worker_assigned', 'worker_released', 'worker_revoked', 'worker_expired'].includes(event.kind))).toBe(false);
+
+            // worker 不能换执行者（callerBotId = worker → 拒）
+            await expect(
+                binding.invoke('diy.works.worker.assign', {
+                    input: { workId, callerBotId: second.worker.workerBotId },
+                }),
+            ).rejects.toThrow(/不能派 \/ 换执行者/);
         } finally {
             transport.close();
         }
     });
 
-    it('works.worker.list 带 activity 投影（按 Work 给 worker 会话的活动）', async () => {
+    it('works.worker.list 带 activity 投影（按 Work 给执行者会话的活动）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {

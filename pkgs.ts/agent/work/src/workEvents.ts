@@ -2,7 +2,9 @@
 //
 // 2026-12-30 Work #281（Work 模型收敛）：没有「委派」这回事 —— 执行者（worker）是 Work 的属性（1:1），
 // 原来散在三处的历史（worker 租约 / 委派回执 / 工作流阶段事件）统一成这一张表：
-//   · worker：`worker_assigned` / `worker_released` / `worker_expired` / `worker_revoked`
+//   · 执行者（2026-12-30 执行者建模 v3 / Work #305）：只写 `executor_changed`（data: from / to / reason）；
+//     旧 `worker_assigned` / `worker_released` / `worker_expired` / `worker_revoked` 不迁移、读侧别名兼容
+//     （见 `isExecutorEventKind`）
 //   · 评审 / 回执：`review-request` / `blocked` / `settled` / `failed` / `stopped` / `merged` /
 //     `review-approved` / `reject` / `merge-authorized` / `reclaimed`
 //   · 工作流：`flow.advance` / `flow.skip` / `flow.reject` / `flow.assess` / `flow.switch`（前缀 `flow.`）
@@ -14,6 +16,14 @@
 
 import type { DbWriter } from '@diy-agent/sqlite';
 import type { FlowEventRecord } from '@diy-agent/protocol';
+
+/** 旧版执行者生命周期事件（不迁移；读侧按 executor_changed 别名兼容） */
+export const LEGACY_EXECUTOR_EVENT_KINDS = ['worker_assigned', 'worker_released', 'worker_expired', 'worker_revoked'] as const;
+
+/** 这个事件是不是「换执行者」（新 kind executor_changed + 旧 kind 读侧别名） */
+export function isExecutorEventKind(kind: string): boolean {
+    return kind === 'executor_changed' || (LEGACY_EXECUTOR_EVENT_KINDS as readonly string[]).includes(kind);
+}
 
 /** Work 级评审态（当前值的投影缓存；`review_state` 列） */
 export type WorkReviewState = 'not_requested' | 'pending' | 'approved' | 'rejected' | 'merged' | 'abandoned';

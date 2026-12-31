@@ -249,6 +249,13 @@ beforeEach(() => {
             status: 'open',
             title: '进行中工作',
             number: 1,
+            ownerBotId: 'bot-owner',
+            workerBotId: 'bot-w',
+            workerSessionId: 'sess-active',
+            fencingToken: 2,
+            executorBotId: 'bot-w',
+            executorKind: 'worker',
+            reviewState: 'pending',
         },
         {
             id: 'w-closed',
@@ -256,6 +263,13 @@ beforeEach(() => {
             status: 'closed',
             title: '已完成工作',
             number: 2,
+            ownerBotId: 'bot-owner',
+            workerBotId: 'bot-closed',
+            workerSessionId: 'sess-closed',
+            fencingToken: 1,
+            executorBotId: 'bot-closed',
+            executorKind: 'worker',
+            reviewState: 'merged',
         },
         {
             id: 'w-legacy',
@@ -263,63 +277,27 @@ beforeEach(() => {
             status: 'open',
             title: '旧任务',
             number: 3,
+            ownerBotId: 'bot-owner',
+            workerBotId: 'bot-legacy',
+            workerSessionId: 'sess-legacy',
+            fencingToken: 1,
+            executorBotId: 'bot-legacy',
+            executorKind: 'worker',
+            reviewState: 'not_requested',
         },
     ];
     mocks.summaries = {
         'w-open': {
             rows: [{ id: 'i1', number: 1, workitem: '做事', status: 'open' }],
-            leases: [
-                {
-                    id: 'l-old',
-                    workId: 'w-open',
-                    sessionId: 'sess-old',
-                    status: 'expired',
-                    fencingToken: 1,
-                    createdAt: 100,
-                },
-                {
-                    id: 'l-active',
-                    workId: 'w-open',
-                    sessionId: 'sess-active',
-                    status: 'active',
-                    fencingToken: 2,
-                    createdAt: 200,
-                },
-                {
-                    id: 'l-expired-new',
-                    workId: 'w-open',
-                    sessionId: 'sess-expired-new',
-                    status: 'expired',
-                    fencingToken: 3,
-                    createdAt: 300,
-                },
-            ],
+            leases: [],
         },
         'w-closed': {
             rows: [{ id: 'i2', number: 1, workitem: '做完', status: 'closed' }],
-            leases: [
-                {
-                    id: 'l-closed',
-                    workId: 'w-closed',
-                    sessionId: 'sess-closed',
-                    status: 'released',
-                    fencingToken: 1,
-                    createdAt: 50,
-                },
-            ],
+            leases: [],
         },
         'w-legacy': {
             rows: [],
-            leases: [
-                {
-                    id: 'l-legacy',
-                    workId: 'w-legacy',
-                    sessionId: 'sess-legacy',
-                    status: 'released',
-                    fencingToken: 1,
-                    createdAt: 20,
-                },
-            ],
+            leases: [],
         },
     };
     container = document.createElement('div');
@@ -421,32 +399,33 @@ describe('BotSideColumn 工作视图收拢（#262）', () => {
         expect(container.querySelector('[data-history-more]')).toBeNull();
     });
 
-    it('进行中 Work 没有 active 租约时取最新一条（fencingToken 最大），默认收起，展开后可见', async () => {
-        mocks.summaries['w-open']!.leases = [
-            { id: 'l-a', workId: 'w-open', sessionId: 's-a', status: 'released', fencingToken: 1, createdAt: 100 },
-            { id: 'l-b', workId: 'w-open', sessionId: 's-b', status: 'expired', fencingToken: 4, createdAt: 200 },
-            { id: 'l-c', workId: 'w-open', sessionId: 's-c', status: 'released', fencingToken: 2, createdAt: 300 },
+    it('owner 自做态（没派 worker）：执行者卡显示 owner（data-executor-kind=owner），不依赖 worker_status', async () => {
+        mocks.works = [
+            {
+                id: 'w-owner',
+                projectId: 'proj:1',
+                status: 'open',
+                title: 'owner 自做的工作',
+                number: 6,
+                ownerBotId: 'bot-owner',
+                executorBotId: 'bot-owner',
+                executorKind: 'owner',
+                reviewState: 'not_requested',
+            },
         ];
+        mocks.summaries = {
+            'w-owner': { rows: [{ id: 'o1', number: 1, workitem: '做', status: 'open' }], leases: [] },
+        };
         await renderColumn();
 
-        // 无 active 租约且不可验收 → 默认收起；worker 卡片在 Work 卡最上面（2026-12-30 用户），收起时也可见
-        const wrap = container.querySelector('[data-work-card-wrap="w-open"]');
+        const wrap = container.querySelector('[data-work-card-wrap="w-owner"]');
         expect(wrap?.getAttribute('data-work-expanded')).toBe('false');
-        expect(container.querySelector('[data-worker-entry="w-open"]')).not.toBeNull();
-
-        const header = container.querySelector('[data-work-card="w-open"]') as HTMLButtonElement | null;
-        await act(async () => {
-            header?.click();
-        });
-        expect(wrap?.getAttribute('data-work-expanded')).toBe('true');
-        expect(textOf('[data-worker-entry="w-open"]')).toBeDefined();
-        expect(container.querySelectorAll('[data-work-card-wrap="w-open"] [data-worker-entry]')).toHaveLength(1);
-        // 选中的是最新一条（fencingToken 最大的 l-b → sess-b）
-        const latest = container.querySelector('[data-worker-entry="w-open"]') as HTMLButtonElement | null;
-        await act(async () => {
-            latest?.click();
-        });
-        expect(mocks.opened).toContain('s-b');
+        const entry = container.querySelector('[data-worker-entry="w-owner"]') as HTMLButtonElement | null;
+        expect(entry).not.toBeNull();
+        expect(entry?.getAttribute('data-executor-kind')).toBe('owner');
+        expect(entry?.getAttribute('data-review-state')).toBe('not_requested');
+        expect(entry?.getAttribute('title')).toContain('owner 自做');
+        expect(entry?.textContent).toContain('#6');
     });
 });
 
@@ -461,7 +440,7 @@ describe('BotSideColumn Work/Worker 一体化（#267）', () => {
     it('Work 卡片点卡片头可展开/收起，收起时只露摘要行', async () => {
         await renderColumn();
 
-        // w-open 有 active 租约 → 默认展开
+        // w-open 执行者 review_state=pending（在办）→ 默认展开
         const wrap = container.querySelector('[data-work-card-wrap="w-open"]')!;
         expect(wrap.getAttribute('data-work-expanded')).toBe('true');
         expect(container.querySelector('[data-work-items="w-open"]')).not.toBeNull();
@@ -496,12 +475,12 @@ describe('BotSideColumn Work/Worker 一体化（#267）', () => {
             rows: [{ id: 'r1', number: 1, workitem: '修完', status: 'done' }],
             leases: [
                 {
-                    id: 'l-ready',
                     workId: 'w-ready',
+                    botId: 'bot-ready',
+                    workerBotId: 'bot-ready',
                     sessionId: 'sess-ready',
-                    status: 'released',
+                    kind: 'worker',
                     fencingToken: 1,
-                    createdAt: 400,
                 },
             ],
         };
@@ -660,7 +639,7 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
         ).toBe('未请审');
     });
 
-    it('worker 卡片：头像 + 名字（#number）+ 状态，可点开 worker 会话；不再显示 fencing / 心跳文字', async () => {
+    it('worker 卡片：执行者（kind=worker）+ 派生状态（review_state / activity），可点开 worker 会话；不显示生命周期字段', async () => {
         mocks.works = [
             {
                 id: 'w-exec',
@@ -668,12 +647,12 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
                 status: 'open',
                 title: '带执行者的 Work',
                 number: 7,
+                ownerBotId: 'bot-owner',
                 workerBotId: 'bot-w',
                 workerSessionId: 'sess-exec',
                 fencingToken: 3,
-                workerStatus: 'active',
-                workerHeartbeatAt: 1000,
-                workerExpiresAt: 2000,
+                executorBotId: 'bot-w',
+                executorKind: 'worker',
                 reviewState: 'pending',
             },
         ];
@@ -689,7 +668,10 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
         expect(row?.getAttribute('data-bot-card')).toBe('worker');
         // worker bot 名字：bots 表里查不到 → 回退 `#<Work number>`
         expect(row?.textContent).toContain('#7');
-        // 旧的执行者文字块（fencing / 心跳 / 过期）不再显示
+        expect(row?.getAttribute('data-executor-kind')).toBe('worker');
+        expect(row?.getAttribute('data-review-state')).toBe('pending');
+        expect(row?.getAttribute('data-executor-activity')).toBeDefined();
+        // 旧的执行者生命周期文字块（fencing / 心跳 / 过期）不再显示
         expect(row?.textContent).not.toContain('fencing');
         expect(row?.textContent).not.toContain('心跳');
         expect(row?.textContent).not.toContain('过期');
@@ -706,14 +688,21 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
                 seq: 1,
                 eventId: 'e1',
                 workId: 'w-open',
-                kind: 'worker_assigned',
+                kind: 'executor_changed',
                 actor: 'bot-dir',
                 attempt: 1,
                 workitemId: null,
                 replyTo: null,
                 artifactVersion: null,
                 at: 1700,
-                data: { sessionId: 'sess-active' },
+                data: {
+                    from: 'bot-owner',
+                    to: 'bot-w',
+                    fromKind: 'owner',
+                    toKind: 'worker',
+                    toSessionId: 'sess-active',
+                    reason: '派 worker',
+                },
             },
             {
                 seq: 2,
@@ -746,16 +735,47 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
         expect(mocks.eventCalls).toEqual(['w-open']);
         const rows = [...container.querySelectorAll('[data-work-card-wrap="w-open"] [data-work-event]')];
         expect(rows).toHaveLength(2);
-        expect(rows[0]?.getAttribute('data-work-event-kind')).toBe('worker_assigned');
+        expect(rows[0]?.getAttribute('data-work-event-kind')).toBe('executor_changed');
         expect(rows[0]?.textContent).toContain('T1700');
-        expect(rows[0]?.textContent).toContain('worker_assigned');
+        expect(rows[0]?.textContent).toContain('executor_changed');
         expect(rows[0]?.textContent).toContain('bot-dir');
         expect(rows[0]?.textContent).toContain('#1');
-        expect(rows[0]?.textContent).toContain('sess-active');
+        expect(rows[0]?.textContent).toContain('bot-owner → bot-w');
+        expect(rows[0]?.textContent).toContain('派 worker');
         expect(rows[1]?.textContent).toContain('review-request');
         expect(rows[1]?.textContent).toContain('#2');
         // 展开后事件数写进标题
         expect(textOf('[data-work-card-wrap="w-open"] [data-work-events-toggle="w-open"]')).toContain('事件 (2)');
+    });
+
+    it('work_events 旧 kind 读侧兼容：worker_assigned 仍显示（别名 executor_changed）', async () => {
+        mocks.eventRows['w-open'] = [
+            {
+                seq: 3,
+                eventId: 'e-legacy',
+                workId: 'w-open',
+                kind: 'worker_assigned',
+                actor: 'bot-dir',
+                attempt: 1,
+                workitemId: null,
+                replyTo: null,
+                artifactVersion: null,
+                at: 1900,
+                data: { workerBotId: 'bot-old', sessionId: 'sess-old' },
+            },
+        ];
+        await renderColumn();
+        const toggle = container.querySelector(
+            '[data-work-card-wrap="w-open"] [data-work-events-toggle="w-open"]',
+        ) as HTMLButtonElement | null;
+        await act(async () => {
+            toggle?.click();
+        });
+        await flush();
+        const row = container.querySelector('[data-work-card-wrap="w-open"] [data-work-event="3"]');
+        expect(row?.getAttribute('data-work-event-kind')).toBe('worker_assigned');
+        expect(row?.textContent).toContain('worker_assigned');
+        expect(row?.getAttribute('title') ?? row?.textContent ?? '').toBeDefined();
     });
 });
 
@@ -808,7 +828,16 @@ describe('工作视图选中态（2026-12-30：bot 卡 + work 卡 = 一个整体
 
     it('没派 worker 的进行中 Work 也有 bot 卡片（占位 / 未开工）', async () => {
         mocks.works = [
-            { id: 'w-noworker', projectId: 'proj:1', status: 'open', title: '没派活的 Work', number: 8 },
+            {
+                id: 'w-noworker',
+                projectId: 'proj:1',
+                status: 'open',
+                title: '没派活的 Work',
+                number: 8,
+                ownerBotId: 'bot-owner',
+                executorBotId: 'bot-owner',
+                executorKind: 'owner',
+            },
         ];
         mocks.summaries = {
             'w-noworker': { rows: [{ id: 'i1', number: 1, workitem: '做', status: 'open' }], leases: [] },
@@ -822,6 +851,7 @@ describe('工作视图选中态（2026-12-30：bot 卡 + work 卡 = 一个整体
         expect(worker).not.toBeNull();
         expect(worker?.getAttribute('data-bot-card')).toBe('worker');
         expect(worker?.getAttribute('data-worker-placeholder')).toBe('true');
+        expect(worker?.getAttribute('data-executor-kind')).toBe('owner');
         expect(worker?.textContent).toContain('#8');
         // 占位 = 头像虚线环（unstarted）；有 worker 的卡没有虚线环
         expect(worker?.querySelector('[data-bot-avatar-ring="unstarted"]')).not.toBeNull();

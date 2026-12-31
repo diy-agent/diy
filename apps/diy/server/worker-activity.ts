@@ -1,10 +1,10 @@
-// worker-activity.ts —— 按 Work 投影 worker 会话的活动（u85；Work #281：执行者并回 Work 行，1:1）。
+// worker-activity.ts —— 按 Work 投影执行者会话的活动（u85；2026-12-30 v3：executor = worker_bot_id ?? owner_bot_id）。
 //
 // 蜂窝（侧栏）要一格看出这个 Work 的 worker 是不是在跑 / 排队 / 待答 / 出错。
 // 这些事实散在几处真源（runs 在内存、queued / asks / unread 在库、上一轮结局在 turn 查表），
 // 而 worker 会话又**不进 `chat.list`**（不进侧栏）—— 界面自己拼不出来。
 // 所以在 `works.worker.list` 的服务端出口统一按 Work 投影一份 `activity`（key = workId）：
-//   · 每个 Work 的执行者就是 Work 行上的那一个（1:1；历史在 work_events）；
+//   · 每个 Work 的执行者就是 Work 行上的那一个（1:1；状态派生，不看生命周期列）；
 //   · 五项事实各归最新的 worker 会话，口径与侧栏行（`queued` / `pendingAsks` / `unread` /
 //     `broken`）同源 —— 不另算一套；
 //   · 没有任何租约就返回空对象，一次库都不查。
@@ -15,9 +15,7 @@ export interface WorkerLite {
     workId: string;
     workerBotId: string;
     sessionId: string;
-    status?: string;
     fencingToken?: number;
-    startedAt?: number;
 }
 
 /** 一个 Work 的 worker 会话活动（投影字段，界面的小格 / 丰富格都读这一份） */

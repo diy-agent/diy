@@ -56,7 +56,7 @@ describe('lastActivityAtByWork（Work 最后活动时间）', () => {
         store.db.prepare("UPDATE work_works SET owner_bot_id = 'owner-act' WHERE id = 'w-act'").run();
         const assigned = store.assignWorker({ workId: 'w-act', parentBotId: 'owner-act' });
         const withLease = store.workActivityAt('w-act') ?? 0;
-        expect(withLease).toBeGreaterThanOrEqual(assigned.worker.startedAt);
+        expect(withLease).toBeGreaterThanOrEqual(assigned.worker.updatedAt);
         expect(store.lastActivityAtByWork(['w-act'])['w-act']).toBe(withLease);
     });
 });

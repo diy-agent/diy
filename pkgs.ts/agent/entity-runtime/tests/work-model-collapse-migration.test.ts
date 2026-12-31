@@ -112,33 +112,50 @@ describe('迁移 162 work-model-collapse（数据级）', () => {
         migration.up(rt);
         expect(migration.done(rt)).toBe(true);
 
-        // 每个 Work 最新一张租约（按 fencing_token / created_at 取最大）回填当前执行者
+        // 每个 Work 最新一张租约（按 fencing_token / created_at 取最大）回填当前执行者；
+        // 读模型（v3）只读 executor 派生字段，老 lifecycle 列仍在库里（迁移回填原样，不读不写）
         expect(store.workOf('w1')).toMatchObject({
             workerBotId: 'wb2',
             workerSessionId: 's2',
             fencingToken: 2,
-            workerStatus: 'active',
-            workerHeartbeatAt: 300,
-            workerExpiresAt: 400,
-            workerStartedAt: 300,
-            workerEndedAt: null,
             // delegation 最新一行（d1）回填评审投影
             reviewState: 'pending',
             reviewRequestId: 'req-1',
             reviewRevision: 5,
         });
+        expect(
+            store.db
+                .prepare(
+                    'SELECT worker_status, worker_heartbeat_at, worker_expires_at, worker_started_at, worker_ended_at FROM work_works WHERE id = ?',
+                )
+                .get('w1'),
+        ).toEqual({
+            worker_status: 'active',
+            worker_heartbeat_at: 300,
+            worker_expires_at: 400,
+            worker_started_at: 300,
+            worker_ended_at: null,
+        });
         expect(store.workOf('w2')).toMatchObject({
             workerBotId: 'wb4',
             workerSessionId: 's4',
             fencingToken: 2,
-            workerStatus: 'revoked',
-            workerHeartbeatAt: 90,
-            workerExpiresAt: 95,
-            workerStartedAt: 80,
-            workerEndedAt: 120,
             reviewState: 'approved',
             reviewRequestId: 'req-2',
             reviewRevision: 3,
+        });
+        expect(
+            store.db
+                .prepare(
+                    'SELECT worker_status, worker_heartbeat_at, worker_expires_at, worker_started_at, worker_ended_at FROM work_works WHERE id = ?',
+                )
+                .get('w2'),
+        ).toEqual({
+            worker_status: 'revoked',
+            worker_heartbeat_at: 90,
+            worker_expires_at: 95,
+            worker_started_at: 80,
+            worker_ended_at: 120,
         });
 
         // 旧四表已删，work_events 建好

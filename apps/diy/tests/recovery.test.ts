@@ -230,20 +230,20 @@ describe('启动恢复清单', () => {
         expect(stale?.idleMs).toBeGreaterThanOrEqual(29 * 60 * 1000);
     });
 
-    it('恢复 worker 会话时续期（#259 u2）：expired 执行者续回 active，不等过期', async () => {
+    it('恢复 worker 会话（v3：无租约续期状态；executor 读模型不变，pending 投递照常重投）', async () => {
         const db = openStore(join(home, 'diy.db'));
         let sessionId = '';
+        let workerBotId = '';
         const workId = 'task:t-001';
         try {
             const { worker } = db.assignWorker({ workId });
-            sessionId = worker.sessionId;
-            // 上次宿主不在了 → 执行者过期
-            db.db.prepare('UPDATE work_works SET worker_expires_at = 1 WHERE id = ?').run(workId);
-            // 未投递且没有正文 → recover 不会真发模型请求（走 failed 分支），但会先续期
+            sessionId = worker.sessionId ?? '';
+            workerBotId = worker.workerBotId ?? '';
+            // 未投递且没有正文 → recover 不会真发模型请求（走 failed 分支），但会照常恢复会话
             db.setDelivery({
                 chatId: sessionId,
                 messageId: 'm-worker-recover',
-                botId: worker.workerBotId,
+                botId: workerBotId,
                 state: 'pending',
             });
         } finally {
@@ -257,14 +257,13 @@ describe('启动恢复清单', () => {
 
         const after = openStore(join(home, 'diy.db'));
         try {
-            let fresh = after.workerOfWork(workId);
-            for (let i = 0; i < 100 && fresh?.status !== 'active'; i++) {
-                await new Promise((resolve) => setTimeout(resolve, 20));
-                fresh = after.workerOfWork(workId);
-            }
-            expect(fresh?.status).toBe('active');
-            expect(fresh?.endedAt).toBeNull();
-            expect(fresh?.expiresAt).toBeGreaterThan(Date.now() + 5 * 60_000);
+            const fresh = after.executorOfWork(workId);
+            expect(fresh).toMatchObject({
+                workId,
+                botId: workerBotId,
+                kind: 'worker',
+                sessionId,
+            });
         } finally {
             after.db.close();
         }

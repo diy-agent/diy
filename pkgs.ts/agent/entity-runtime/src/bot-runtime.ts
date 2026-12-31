@@ -113,7 +113,6 @@ import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent/session-journal';
 import { loadMountedIds, saveMountedIds } from './mount-store';
 import { registerSkillNamespace } from './skill-mount';
-import { createWorkerRenewer, type WorkerRenewer } from './worker-renewer';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 import { A2UI_COMPOSER_HINT, A2UI_COMPOSER_SYSTEM_NOTE, a2uiModeFromEnv, type A2uiMode } from './a2ui-mode';
 import {
@@ -1336,12 +1335,6 @@ export class BotRuntime {
             });
             return;
         }
-        /*
-         * #259 u2：重启恢复时续租 —— 恢复清单里的 worker 会话（带 interrupted / working 投递）
-         * 恢复时先把它的租约续上（active → 推 expires_at；expired → 续回 active），而不是等它过期。
-         * 被回收 / 被接管（terminal）的租约续不上也不拦恢复 —— 后面的 fencing 写会照常拒。
-         */
-        if (this.deps.spec.type === 'worker') await this.renewerOfWorker()?.renewNow();
         /**
          * 这一轮恢复里「该成员续跑用的新轮」—— 每个成员只开一轮。
          *
@@ -1560,7 +1553,6 @@ export class BotRuntime {
      * 不先停就删行的话，跑到一半的 race 收尾时还会往已删的容器里写条目。
      */
     stop(): void {
-        this.renewerOfWorker()?.dispose();
         if (this.busy()) this.cancel();
         // 容器要没了：挂在界面上的提问一并清掉，否则回答还会往已删的容器里投递
         this.gate.cancelAll('容器已关闭');
@@ -2618,10 +2610,6 @@ export class BotRuntime {
      * dir bot 房 / task 房不再有「当前 Work」—— 工具一律显式传 workId（2026-12-28 u80）。
      */
     private workerWorkId: string | null = null;
-    /** worker 房宿主自动续租（#259 u1）：事件驱动 + 在跑时 60s 兜底定时；懒建 */
-    private workerRenewer: WorkerRenewer | undefined;
-    /** worker 房正在跑的轮（turn.start 加 / turn.end 删；非空 ⇒ 兜底定时开着） */
-    private readonly workerRunningTurns = new Set<string>();
 
     /**
      * 解析并校验 Work 级工具**显式传入**的 workId（2026-12-28 u80 去聚焦）：
@@ -2668,20 +2656,6 @@ export class BotRuntime {
             return workId;
         }
         return workId;
-    }
-
-    /** worker 房（spec.type='worker'）的宿主自动续租器；非 worker 房 = undefined */
-    private renewerOfWorker(): WorkerRenewer | undefined {
-        if (this.deps.spec.type !== 'worker') return undefined;
-        if (this.workerRenewer === undefined) {
-            this.workerRenewer = createWorkerRenewer({
-                sessionId: this.id,
-                workerOfSession: (sessionId) => this.deps.store.workerBySession(sessionId),
-                heartbeat: (input) => this.deps.store.heartbeatWorker(input),
-                ...(this.deps.now === undefined ? {} : { now: this.deps.now }),
-            });
-        }
-        return this.workerRenewer;
     }
 
     private async refreshContextData(): Promise<void> {
@@ -3288,8 +3262,6 @@ export class BotRuntime {
      * session 的唯一出口：序号与持久化都在这里补齐。
      */
     private onSessionEvent(bot: Bot, event: SessionEvent): void {
-        // #259 u1：worker 会话的任何活动都算「宿主还在干活」→ 自动续租（节流后）
-        this.renewerOfWorker()?.noteActivity();
         /*
          * 心跳：**每一个** session 出口事件都算一次「这个 bot 还在动」（##46）。
          *
@@ -3348,9 +3320,6 @@ export class BotRuntime {
                 return;
             }
             case 'turn.start':
-                // #259 u1：在跑时开 60s 兜底定时（turn.end 收）
-                this.workerRunningTurns.add(event.turn.turnId);
-                this.renewerOfWorker()?.startRunning();
                 this.deps.emit({
                     kind: 'turn.start',
                     botId: bot.id,
@@ -3411,9 +3380,6 @@ export class BotRuntime {
                 });
                 return;
             case 'turn.end': {
-                // #259 u1：这一轮收尾 → 没有在跑的轮就停掉兜底定时
-                this.workerRunningTurns.delete(event.result.turnId);
-                if (this.workerRunningTurns.size === 0) this.renewerOfWorker()?.stopRunning();
                 // 事件回调是同步的；后面的落库 / 发结论排进串行链（顺序保持）
                 this.chainEvent('turn.end 收尾失败', () => this.finishTurnEvent(bot, event));
                 return;

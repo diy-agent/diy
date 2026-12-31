@@ -16,6 +16,7 @@
 import type { ApprovalMode, FlowCatalog, FlowMove } from '@diy-agent/protocol';
 import type { Artifact, ArtifactKind } from '@diy-agent/work';
 import type {
+    ExecutorRecord,
     WorkItemInput,
     WorkItemRecord,
     WorkerAssignResult,
@@ -34,6 +35,7 @@ export type {
     ArtifactKind,
     WorkItemInput,
     WorkItemRecord,
+    ExecutorRecord,
     WorkerAssignResult,
     WorkerListFilter,
     WorkerRecord,
@@ -111,31 +113,11 @@ export interface WorkItemHost {
 }
 
 /**
- * 执行者（worker）工具（`work_worker_*`）用到的 store 最小面（2026-12-30 Work #281：
- * 执行者并回 Work 行，1:1；没有 delegation，也没有独立租约 id）。
+ * 执行者（worker）工具（`work_worker_write`）用到的 store 最小面（2026-12-30 执行者建模 v3 / Work #305：
+ * 生命周期状态机已删，工具只剩交付写；换执行者走 works.spawn / works.worker.assign 底层 RPC）。
  * 宿主可以拿完整 AsyncStore（结构满足），也可以是测试里的假对象。
  */
 export interface WorkWorkerPortStore {
-    assignWorker(input: {
-        workId: string;
-        parentBotId?: string;
-        requestId?: string;
-    }): MaybePromise<WorkerAssignResult>;
-    heartbeatWorker(input: {
-        workId: string;
-        token: number;
-        callerBotId?: string;
-    }): MaybePromise<WorkerRecord>;
-    releaseWorker(input: {
-        workId: string;
-        token?: number;
-        callerBotId?: string;
-    }): MaybePromise<WorkerRecord>;
-    revokeWorker(input: {
-        workId: string;
-        reason?: string;
-        callerBotId?: string;
-    }): MaybePromise<WorkerRecord>;
     writeWorkerOutput(input: {
         workId: string;
         workitemId: string;

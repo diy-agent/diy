@@ -185,7 +185,8 @@ const CHECKS: Check[] = [
                  AND NOT EXISTS (SELECT 1 FROM work_works w WHERE w.worker_bot_id = b.id)
                  AND NOT EXISTS (
                    SELECT 1 FROM work_events e
-                   WHERE e.kind = 'worker_assigned' AND json_extract(e.data, '$.workerBotId') = b.id
+                   WHERE (e.kind = 'worker_assigned' AND json_extract(e.data, '$.workerBotId') = b.id)
+                      OR (e.kind = 'executor_changed' AND json_extract(e.data, '$.to') = b.id)
                  )`,
         detail: 'worker bot 没有对应的 Work 执行记录（当前执行者列 / work_events 都查不到；历史遗留 / 手工改库）',
     },

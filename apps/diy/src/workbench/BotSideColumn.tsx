@@ -127,17 +127,20 @@ function ReviewStateBadge({ state }: { state: WorkReviewState }): React.JSX.Elem
 }
 
 /**
- * Work 的执行者（1:1；Work #281）：状态 / fencing token / 心跳与过期时刻 / worker 会话 id。
- * 优先读 Work 行上的执行者列（新模型真源），缺了退回 `worksWorker.list` 的行（老服务端 / 未加载）。
+ * Work 的执行者（2026-12-30 执行者建模 v3）：executor = worker_bot_id ?? owner_bot_id（无「未分配」态），
+ * 状态全部派生 —— 谁负责 = executor（含 owner 自做）、在不在跑 = 会话 activity（running/queued）、
+ * 交付 = review_state / WorkItem done。不再依赖 worker_status / heartbeat / TTL。
  */
 export type WorkExecutor = {
-    sessionId: string;
+    /** 执行者 bot = worker_bot_id ?? owner_bot_id */
+    botId: string;
+    /** worker = 派了 worker；owner = owner 自做（没有 worker 会话） */
+    kind: 'worker' | 'owner';
+    /** 执行者会话（只有 worker 有） */
+    sessionId?: string;
     workerBotId?: string;
     fencingToken?: number;
-    status?: string;
-    heartbeatAt?: number;
-    expiresAt?: number;
-    startedAt?: number;
+    reviewState: WorkReviewState;
 };
 
 export function workExecutorOf(work: Chat, lease: WorkerLease | undefined): WorkExecutor | undefined {
@@ -150,31 +153,48 @@ export function workExecutorOf(work: Chat, lease: WorkerLease | undefined): Work
         const value = row[key];
         return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
     };
-    const sessionId = rowText('workerSessionId') ?? lease?.sessionId;
-    if (sessionId === undefined) return undefined;
-    const status = rowText('workerStatus') ?? lease?.status;
+    const workerBotId =
+        rowText('workerBotId') ?? (typeof lease?.workerBotId === 'string' && lease.workerBotId !== '' ? lease.workerBotId : undefined);
+    const ownerBotId = rowText('ownerBotId');
+    const kindText = rowText('executorKind');
+    const botId = rowText('executorBotId') ?? workerBotId ?? ownerBotId ?? lease?.botId;
+    const sessionId =
+        rowText('workerSessionId') ??
+        (typeof lease?.sessionId === 'string' && lease.sessionId !== '' ? lease.sessionId : undefined);
+    if (botId === undefined && sessionId === undefined) return undefined;
+    const kind: WorkExecutor['kind'] =
+        kindText === 'worker' || (kindText === undefined && workerBotId !== undefined) ? 'worker' : 'owner';
     const fencingToken = rowNumber('fencingToken') ?? lease?.fencingToken;
-    const heartbeatAt = rowNumber('workerHeartbeatAt') ?? lease?.heartbeatAt;
-    const expiresAt = rowNumber('workerExpiresAt') ?? lease?.expiresAt;
-    const startedAt = rowNumber('workerStartedAt') ?? lease?.startedAt;
-    const workerBotId = rowText('workerBotId') ?? lease?.workerBotId;
     return {
-        sessionId,
+        botId: botId ?? '',
+        kind,
+        ...(sessionId === undefined ? {} : { sessionId }),
         ...(workerBotId === undefined ? {} : { workerBotId }),
-        ...(status === undefined ? {} : { status }),
         ...(fencingToken === undefined ? {} : { fencingToken }),
-        ...(heartbeatAt === undefined ? {} : { heartbeatAt }),
-        ...(expiresAt === undefined ? {} : { expiresAt }),
-        ...(startedAt === undefined ? {} : { startedAt }),
+        reviewState: workReviewStateOf(work),
     };
+}
+
+/** 派生会话活动标签（会话 running/queued / 待答 / 异常；无会话 = owner 自做 / 空闲） */
+export function executorActivityOf(
+    activity: { running?: boolean; queued?: number; pendingAsks?: number; broken?: boolean } | undefined,
+    reviewState: WorkReviewState,
+): string {
+    if (activity?.broken === true) return '异常';
+    if ((activity?.pendingAsks ?? 0) > 0) return '待答';
+    if (activity?.running === true) return 'running';
+    if ((activity?.queued ?? 0) > 0) return 'queued';
+    return reviewState === 'pending' ? '待审' : '空闲';
 }
 
 /** work_events 的 kind → 中文一句话（认不得的原样显 kind） */
 const WORK_EVENT_LABEL: Record<string, string> = {
-    worker_assigned: '派执行者',
-    worker_released: '执行者释放',
-    worker_expired: '执行者过期',
-    worker_revoked: '执行者回收',
+    executor_changed: '换执行者',
+    // 旧 kind 读侧别名兼容（不迁移；新事件只写 executor_changed）
+    worker_assigned: '换执行者（旧 worker_assigned）',
+    worker_released: '换执行者（旧 worker_released）',
+    worker_expired: '换执行者（旧 worker_expired）',
+    worker_revoked: '换执行者（旧 worker_revoked）',
     'review-request': '请审',
     'review-approved': '复核通过',
     reject: '打回',
@@ -192,8 +212,19 @@ function workEventKindLabel(kind: string): string {
 }
 
 /** 事件 data 的一行摘要（JSON；空对象 / null 不出） */
-function workEventDataSummary(data: Record<string, unknown> | null): string | undefined {
+function workEventDataSummary(
+    data: Record<string, unknown> | null,
+    kind?: string,
+): string | undefined {
     if (data === null) return undefined;
+    if (kind === 'executor_changed' || kind === 'worker_assigned') {
+        const from = data['from'] ?? data['workerBotId'];
+        const to = data['to'] ?? data['sessionId'];
+        if (from !== undefined || to !== undefined) {
+            const reason = typeof data['reason'] === 'string' && data['reason'] !== '' ? `（${data['reason']}）` : '';
+            return shortText(`${String(from ?? '—')} → ${String(to ?? '—')}${reason}`, 64);
+        }
+    }
     if (Object.keys(data).length === 0) return undefined;
     return shortText(JSON.stringify(data), 64);
 }
@@ -263,7 +294,7 @@ function WorkEventsSection({
                         const at = formatAtAbsolute(event.at);
                         const atText = at === undefined || at === '' ? '—' : at;
                         const actorName = event.actor === null ? undefined : (bots[event.actor]?.name ?? event.actor);
-                        const summary = workEventDataSummary(event.data);
+                        const summary = workEventDataSummary(event.data, event.kind);
                         return (
                             <li
                                 key={event.seq}
@@ -421,25 +452,13 @@ function WorkStepsSection({ workId, tick }: { workId: string; tick: number }): R
     );
 }
 
-export function leaseStatusLabel(status: string | undefined): string {
-    if (status === 'active') return '运行中';
-    if (status === 'released') return '已释放';
-    if (status === 'expired') return '已过期';
-    if (status === 'revoked') return '已回收';
-    return status ?? '—';
-}
-
 /**
- * 一个 Work 的当前/最新租约（#262）：active 优先，否则按 fencingToken 最新（再按 createdAt）。
- * 「Worker 会话」每个进行中 Work 只列这一条，不再把历史租约全部摊开。
+ * 一个 Work 的当前执行者行：按 fencingToken 最新（同 token 按原序）。
+ * 每个进行中 Work 只列这一条（执行者 1:1）。
  */
 export function currentLeaseOf(leases: WorkerLease[]): WorkerLease | undefined {
     if (leases.length === 0) return undefined;
-    const active = leases.filter((lease) => lease.status === 'active');
-    const pool = active.length > 0 ? active : leases;
-    return pool
-        .slice()
-        .sort((a, b) => (b.fencingToken ?? 0) - (a.fencingToken ?? 0) || (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+    return leases.slice().sort((a, b) => (b.fencingToken ?? 0) - (a.fencingToken ?? 0))[0];
 }
 
 /** 服务端按 Work 投影的 worker 会话活动（`works.worker.list().activity[workId]`） */
@@ -659,7 +678,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
 
     // 点 worker 条目 / 蜂窝格子 → 导航到 `/chat/<sessionId>`（worker 会话有独立地址，可分享 / 刷新 / 后退）
     const openWorkerByLease = React.useCallback((lease: WorkerLease): void => {
-        if (lease.sessionId === undefined || lease.sessionId === '') return;
+        if (typeof lease.sessionId !== 'string' || lease.sessionId === '') return;
         void openLinkedChat(lease.sessionId);
     }, []);
 
@@ -748,22 +767,40 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
             summary.items.every((row) => row.status === 'done' || row.status === 'closed');
         // 整 Work worker（u78：租约是 Work 级，挂在 Work 一级）；只列当前/最新一条（#262）
         const workLease = currentLeaseOf(summary.leases);
-        // 执行者：优先 Work 行上的执行者列（Work #281 新模型），缺了退回租约行
+        // 执行者（v3 派生读模型）：executor = worker_bot_id ?? owner_bot_id（含 owner 自做态）
         const workExecutor = workExecutorOf(work, workLease);
         const workReviewState = workReviewStateOf(work);
         const workActivity = summary.activity;
-        const workerBot =
-            workExecutor?.workerBotId === undefined ? undefined : bots[workExecutor.workerBotId];
-        const workerName = workerBot?.name ?? (typeof number === 'number' ? `#${number}` : 'worker');
-        // worker 状态（与导航蜂窝同一套五态）：在跑以全局活动流为准（实时），没有活动流才退回 activity 投影
-        const workerRunning =
+        const hasWorkerSession = workExecutor?.kind === 'worker' && workExecutor.sessionId !== undefined;
+        const executorBot =
             workExecutor === undefined
+                ? undefined
+                : (workExecutor.workerBotId === undefined ? undefined : bots[workExecutor.workerBotId]) ??
+                  bots[workExecutor.botId];
+        const workerName =
+            executorBot?.name ??
+            (workExecutor?.kind === 'owner'
+                ? `owner${typeof number === 'number' ? ` #${number}` : ''}`
+                : typeof number === 'number'
+                  ? `#${number}`
+                  : 'worker');
+        // 派生状态：会话 activity（running/queued）+ review_state（不再看 worker_status/heartbeat/TTL）
+        const workerRunning =
+            !hasWorkerSession || workExecutor?.sessionId === undefined
                 ? false
                 : runningSessions !== null
                   ? runningSessions.has(workExecutor.sessionId)
                   : workActivity?.running === true;
+        const executorStateKey =
+            workActivity?.broken === true
+                ? 'broken'
+                : workerRunning
+                  ? 'running'
+                  : (workActivity?.queued ?? 0) > 0
+                    ? 'queued'
+                    : 'idle';
         const workerState: BotCardState =
-            workExecutor === undefined
+            workExecutor === undefined || !hasWorkerSession
                 ? 'unstarted'
                 : workActivity?.broken === true
                   ? 'error'
@@ -772,16 +809,16 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                     : workerRunning
                       ? 'running'
                       : 'paused';
-        // 默认展开：可验收 或 有 active 执行者；其余折叠（#267，点卡片头切换）
-        const expanded =
-            expandedOverride[work.id] ??
-            (readyForAccept || workLease?.status === 'active' || workExecutor?.status === 'active');
+        // 默认展开：可验收 或 执行者在办（会话 running/queued 或 review_state=pending）；其余折叠（#267）
+        const executorInProgress =
+            hasWorkerSession &&
+            (workerRunning || (workActivity?.queued ?? 0) > 0 || workReviewState === 'pending');
+        const expanded = expandedOverride[work.id] ?? (readyForAccept || executorInProgress);
         // 选中的是这 Work 的 worker 会话 → worker 卡片与 Work 卡片一起选中（work 与 worker 一体）；
-        // 没派 worker 的 Work：点它的占位 bot 卡也算选中（只有它一个被选中）
-        const selected =
-            workExecutor !== undefined
-                ? workExecutor.sessionId === activeWorkerSessionId
-                : placeholderSelected === work.id;
+        // owner 自做 / 没派 worker 的 Work：点它的占位 bot 卡也算选中（只有它一个被选中）
+        const selected = hasWorkerSession
+            ? workExecutor?.sessionId === activeWorkerSessionId
+            : placeholderSelected === work.id;
         return (
             <div
                 key={work.id}
@@ -808,29 +845,47 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                         <BotCard
                             kind="worker"
                             embedded
-                            placeholder={workExecutor === undefined}
-                            chatId={workExecutor?.sessionId ?? ''}
+                            placeholder={!hasWorkerSession}
+                            chatId={hasWorkerSession ? (workExecutor?.sessionId ?? '') : ''}
                             name={workerName}
                             author={{
-                                id: workExecutor?.workerBotId ?? '',
+                                id: workExecutor?.botId ?? workExecutor?.workerBotId ?? '',
                                 name: workerName,
-                                color: workerBot?.color ?? '',
+                                color: executorBot?.color ?? '',
                                 role: 'bot',
                             }}
                             state={workerState}
                             title={
                                 workExecutor === undefined
-                                    ? '还没派 worker（未开工）—— 点一下选中并展开这个 Work'
-                                    : `打开这个 Work 的 worker 会话（${leaseStatusLabel(workExecutor.status)}）`
+                                    ? '还没有执行者 —— 点一下选中并展开这个 Work'
+                                    : hasWorkerSession
+                                      ? `打开这个 Work 的 worker 会话（执行者 ${workerName} · ${executorActivityOf(workActivity, workReviewState)} · ${REVIEW_STATE_LABEL[workReviewState]}）`
+                                      : `执行者：${workerName}（owner 自做 · ${REVIEW_STATE_LABEL[workReviewState]}）—— 点一下选中并展开这个 Work`
                             }
                             dataAttrs={{
                                 'data-work-worker': work.id,
                                 'data-work-executor': work.id,
                                 'data-worker-entry': work.id,
-                                ...(workExecutor === undefined ? { 'data-worker-placeholder': 'true' } : {}),
+                                ...(workExecutor === undefined ? {} : { 'data-executor-kind': workExecutor.kind }),
+                                ...(workExecutor === undefined
+                                    ? {}
+                                    : { 'data-executor-activity': executorStateKey }),
+                                'data-review-state': workReviewState,
+                                ...(!hasWorkerSession ? { 'data-worker-placeholder': 'true' } : {}),
                             }}
-                            {...(workExecutor === undefined
+                            {...(hasWorkerSession
                                 ? {
+                                      onClick: () =>
+                                          void openWorkerByLease({
+                                              workId: work.id,
+                                              sessionId: workExecutor?.sessionId,
+                                              workerBotId: workExecutor?.workerBotId,
+                                              botId: workExecutor?.botId,
+                                              fencingToken: workExecutor?.fencingToken,
+                                              kind: workExecutor?.kind,
+                                          }),
+                                  }
+                                : {
                                       onClick: () => {
                                           setSelectedPlaceholderWorkId(work.id);
                                           setExpandedOverride((prev) => ({ ...prev, [work.id]: true }));
@@ -839,8 +894,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                               navigate(addressOf('project', chat.id.replace(/^proj:/, '')));
                                           }
                                       },
-                                  }
-                                : { onClick: () => void openWorkerByLease({ ...workExecutor, workId: work.id }) })}
+                                  })}
                         />
                     </div>
                     {readyForAccept ? (

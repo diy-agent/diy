@@ -181,8 +181,8 @@ export const worksApi = RpcSchema.group({
         remove: RpcSchema.unary({ input: { id: Id.describe('任务 id') }, output: Any }),
         /**
          * **Work 级验收**（2026-12-28 u74）：可验收判据与自动挡同一套 ——
-         * 至少一条 WorkItem 且全部 done/closed + flow 走完（无 flow 或 current=null）+ 无在办委派
-         * （在办 = 执行租约仍 active；评审 pending 但租约已终态 expired/released/revoked 不算，不挡验收）。
+         * 至少一条 WorkItem 且全部 done/closed + flow 走完（无 flow 或 current=null）+ 无在办执行者
+         * （在办 = Work open 且 执行者会话 activity running/queued 或 review_state=pending，2026-12-30 v3）。
          * 通过 → 一次性把该 Work 的 done 条目标 closed，再 close 归档（status=closed / closedAt / 清 pin）。
          * 审批挡沿用 `assertAcceptActor`：human 挡只允许人（bot 不能调），auto 挡允许 bot。
          */
@@ -209,39 +209,20 @@ export const worksApi = RpcSchema.group({
             },
             output: Any,
         }),
-        /** 执行者（worker）—— Work 的属性（1:1）：指派 / 心跳 / 释放 / 回收 / 查 / fencing 写 */
+        /**
+         * 执行者（2026-12-30 执行者建模 v3 / Work #305：executor = worker_bot_id ?? owner_bot_id；
+         * 生命周期状态机已删 —— 只留底层换人（assign）/ 查（list + activity）/ 交付写（write））。
+         */
         worker: RpcSchema.group({
-            desc: 'Work 的执行者（1:1）：assign / heartbeat / release / revoke / list / reclaimExpired / write',
+            desc: 'Work 的执行者（派生读模型）：assign（换人底层 RPC）/ list（+ activity）/ write（fencing）',
             children: {
                 assign: RpcSchema.unary({
                     input: {
                         workId: Id.describe('Work id'),
                         parentBotId: Id.optional().describe('派活者 bot id（缺省 = Work 的 owner bot）'),
                         requestId: z.string().min(1).optional().describe('幂等键'),
-                    },
-                    output: Any,
-                }),
-                heartbeat: RpcSchema.unary({
-                    input: {
-                        workId: Id.describe('Work id'),
-                        token: z.number().int().describe('fencing token'),
-                        callerBotId: Id.optional().describe('调用者 bot id'),
-                    },
-                    output: Any,
-                }),
-                release: RpcSchema.unary({
-                    input: {
-                        workId: Id.describe('Work id'),
-                        token: z.number().int().optional().describe('fencing token'),
-                        callerBotId: Id.optional().describe('调用者 bot id'),
-                    },
-                    output: Any,
-                }),
-                revoke: RpcSchema.unary({
-                    input: {
-                        workId: Id.describe('Work id'),
-                        reason: z.string().optional().describe('回收原因'),
-                        callerBotId: Id.optional().describe('调用者 bot id'),
+                        callerBotId: Id.optional().describe('触发者 bot id（worker 不能派 / 换执行者）'),
+                        reason: z.string().optional().describe('换执行者原因（落 executor_changed.data.reason）'),
                     },
                     output: Any,
                 }),
@@ -256,16 +237,11 @@ export const worksApi = RpcSchema.group({
                             .describe('只看这几个 Work 的执行者（批量）'),
                         workerBotId: Id.optional(),
                         parentBotId: Id.optional(),
-                        status: z.enum(['active', 'released', 'expired', 'revoked']).optional(),
                         activity: z
                             .boolean()
                             .optional()
                             .describe('false = 不算 activity 投影（只要执行者行）'),
                     },
-                    output: Any,
-                }),
-                reclaimExpired: RpcSchema.unary({
-                    input: { workId: Id.optional().describe('只扫这个 Work（缺省全库）') },
                     output: Any,
                 }),
                 write: RpcSchema.unary({
@@ -1543,13 +1519,9 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
         '人设 / 清一条WorkItem的优先级（P0-P3；null = 清除；Work 优先级 = WorkItems 最大优先级投影）',
     'works.accept': 'Work 级验收（actor 必填；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
     'works.reject': 'Work 级打回（actor 必填）：done WorkItem 回 open + 原因写 journal',
-    'works.spawn': '给 Work 派执行者（worker）并投首条说明：assign worker（建 worker bot + Session）+ 幂等 requestId + 投首条消息',
-    'works.worker.assign': '给 Work 指派执行者（1:1）：建 worker bot + Session + 写 Work 执行者列 + worker_assigned 事件；同 Work 只一条 active',
-    'works.worker.heartbeat': '执行者续期（宿主自动为主；token 要匹配；expired 可续回 active，被回收 / 被接管拒）',
-    'works.worker.release': '释放执行者（worker 干完 / owner 代收）：active → released',
-    'works.worker.revoke': '回收执行者（owner / 人）：active → revoked；同 Work 可再 assign（新 token）',
-    'works.worker.list': '查执行者（读前先懒判过期）+ activity：按 Work 投影的 worker 会话活动（running / queued / pendingAsks / unread / broken）',
-    'works.worker.reclaimExpired': '显式跑一遍过期懒判（active 且 expires_at < now → expired + 事件）',
+    'works.spawn': '给 Work 派 / 换执行者（worker，executor_changed）并投首条说明：assign worker + 幂等 requestId + 投首条消息',
+    'works.worker.assign': '换执行者底层 RPC：派 / 换 worker（建 worker bot + Session + 写 Work 执行者列 + executor_changed 事件；fencing token +1）',
+    'works.worker.list': '查执行者（派生：worker_bot_id ?? owner_bot_id）+ activity：按 Work 投影的会话活动（running / queued / pendingAsks / unread / broken）',
     'works.worker.write': 'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前执行者，否则拒）',
     'works.steps.list': '某个 Work 的动态步骤（work_steps）',
     'works.steps.add': '新建一条动态步骤（type+data 严格校验；open / rev=1）',

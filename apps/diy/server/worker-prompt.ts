@@ -22,7 +22,7 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     lines.push(
         '',
         '完成后用 post_message 发给 parent 请审（或 api.works.report 回报 review-request / blocked / merged）。' +
-            '写交付用 work_worker_write({ workId, workitemId, token, deliverable, receipt })；workId / token 见上下文 vars.task。',
+            '写交付用 work_worker_write({ workId, workitemId, token, deliverable, receipt })；workId 见上下文 vars.works，token / executor 见上下文 / 首条说明。',
     );
     return lines.join('\n');
 }

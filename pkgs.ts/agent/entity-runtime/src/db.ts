@@ -58,6 +58,7 @@ import type {
     WorkStatus,
     WorkItemInput,
     WorkItemRecord,
+    ExecutorRecord,
     WorkerAssignInput,
     WorkerAssignResult,
     WorkerRecord,
@@ -81,8 +82,8 @@ export type {
     WorkerAssignInput,
     WorkerAssignResult,
     WorkerListFilter,
+    ExecutorRecord,
     WorkerRecord,
-    WorkerStatus,
     WorkerWriteResult,
     WorkStepAddInput,
     WorkStepNotifyInput,
@@ -409,7 +410,6 @@ export type CoreStore = Pick<
     | 'chatEntries'
     | 'chatStatusOf'
     | 'closeTurn'
-    | 'heartbeatWorker'
     | 'countItemsOf'
     | 'deleteDraft'
     | 'deleteInterruptedFacts'
@@ -537,23 +537,18 @@ export interface Store {
     /** 删一个 workitem；返回是否真删了（幂等） */
     removeWorkItem(workId: string, workItemId: string): boolean;
 
-    // ── 执行者（worker；2026-12-30 Work #281：并回 Work 行，1:1）──────────────────
+    // ── 执行者（2026-12-30 执行者建模 v3 / Work #305：executor = worker_bot_id ?? owner_bot_id；
+    //    生命周期状态机已删 —— 状态派生：谁负责=executor / 在不在跑=会话 activity / 交付=WorkItem+review_state）──
     /**
-     * 给 Work 指派执行者：建 worker bot（type='worker' · parent_bot_id）+ Session + 写 Work 执行者列
-     * + 追加 worker_assigned 事件。同 Work 已有 active 执行者 → 报错（先 revoke 或等过期）。
+     * 换执行者（派 / 换 worker）：建 worker bot（type='worker' · parent_bot_id）+ Session + 写 Work 执行者列
+     * + 追加 executor_changed 事件（fencing token +1；旧 token 写被拒）。
      */
     assignWorker(input: WorkerAssignInput): WorkerAssignResult;
-    /** 续期（心跳）：worker 只能续自己的 + token 要匹配；人 / owner bot 不受持有者限制 */
-    heartbeatWorker(input: { workId: string; token: number; callerBotId?: string }): WorkerRecord;
-    /** worker 干完 / owner 代收：active → released + 事件 */
-    releaseWorker(input: { workId: string; token?: number; callerBotId?: string }): WorkerRecord;
-    /** owner / 人回收：active → revoked + 事件（同 Work 可再 assign → 新 token） */
-    revokeWorker(input: { workId: string; reason?: string; callerBotId?: string }): WorkerRecord;
-    /** 查执行者（读路径先懒判过期） */
-    listWorkers(filter?: WorkerListFilter): WorkerRecord[];
-    /** 显式跑一遍过期懒判 */
-    reclaimExpiredWorkers(input?: { workId?: string }): { expired: number; workers: WorkerRecord[] };
-    /** worker 写 deliverable / receipt（fencing token 校验；不匹配 → 拒） */
+    /** Work 归档触发换执行者：执行者回 owner（清 worker_bot_id / session_id；fencing token +1） */
+    resetExecutorToOwner(input: { workId: string; callerBotId?: string; reason?: string }): ExecutorRecord;
+    /** 查执行者（派生读模型：worker_bot_id ?? owner_bot_id；无未分配态） */
+    listWorkers(filter?: WorkerListFilter): ExecutorRecord[];
+    /** worker 写 deliverable / receipt（fencing token 校验；不匹配 / 非持有者 → 拒） */
     writeWorkerOutput(input: {
         workId: string;
         workitemId: string;
@@ -562,10 +557,10 @@ export interface Store {
         deliverable?: string;
         receipt?: string;
     }): WorkerWriteResult;
-    /** 某个 Work 当前的执行者（读路径先懒判过期） */
-    workerOfWork(workId: string): WorkerRecord | undefined;
+    /** 某个 Work 当前的执行者（派生读模型：executor = worker_bot_id ?? owner_bot_id） */
+    executorOfWork(workId: string): ExecutorRecord | undefined;
     /** 按 worker Session（chat id）查它所属 Work 的执行者（当前 or 历史） */
-    workerBySession(sessionId: string): WorkerRecord | undefined;
+    workerBySession(sessionId: string): ExecutorRecord | undefined;
     /** 追加一条 Work 事件（event_id 幂等；带 reviewState 同事务更新 work_works.review_state） */
     appendWorkEvent(input: WorkEventInput): { row: WorkEventRecord; created: boolean };
     /** 某个 Work 的全部事件（按 seq 正序） */
@@ -1507,7 +1502,6 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         transaction,
         ...(options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange }),
         ...(options.onWorkerChange === undefined ? {} : { onWorkerChange: options.onWorkerChange }),
-        ...(options.onWorkerWarn === undefined ? {} : { onWarn: options.onWorkerWarn }),
     });
 
     const report: MigrationReporter = options.onMigrationStep ?? ((): void => undefined);
@@ -3324,13 +3318,36 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 workerPairs.set(workRowForWorkers.worker_session_id, workRowForWorkers.worker_bot_id);
             }
             const workerEvents = db
-                .prepare("SELECT data FROM work_events WHERE work_id = ? AND kind = 'worker_assigned'")
-                .all(chatId) as Array<{ data?: string | null }>;
+                .prepare(
+                    "SELECT kind, data FROM work_events WHERE work_id = ? AND kind IN ('worker_assigned', 'executor_changed')",
+                )
+                .all(chatId) as Array<{ kind?: string | null; data?: string | null }>;
             for (const eventRow of workerEvents) {
                 try {
                     const data = JSON.parse(String(eventRow.data ?? '')) as Record<string, unknown>;
+                    if (eventRow.kind === 'worker_assigned') {
+                        if (typeof data['sessionId'] === 'string' && typeof data['workerBotId'] === 'string') {
+                            workerPairs.set(data['sessionId'], data['workerBotId']);
+                        }
+                        continue;
+                    }
+                    // executor_changed：from/to + fromSessionId/toSessionId（新模型）；老数据可能只有 workerBotId/sessionId
                     if (typeof data['sessionId'] === 'string' && typeof data['workerBotId'] === 'string') {
                         workerPairs.set(data['sessionId'], data['workerBotId']);
+                    }
+                    if (
+                        data['fromKind'] === 'worker' &&
+                        typeof data['from'] === 'string' &&
+                        typeof data['fromSessionId'] === 'string'
+                    ) {
+                        workerPairs.set(data['fromSessionId'], data['from']);
+                    }
+                    if (
+                        data['toKind'] === 'worker' &&
+                        typeof data['to'] === 'string' &&
+                        typeof data['toSessionId'] === 'string'
+                    ) {
+                        workerPairs.set(data['toSessionId'], data['to']);
                     }
                 } catch {
                     /* 数据坏了不影响删 Work */
@@ -3449,10 +3466,10 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         removeWorkItem(workId: string, workItemId: string): boolean {
             return dropWorkItem(workId, workItemId);
         },
-        workerOfWork(workId: string): WorkerRecord | undefined {
-            return workerStore.workerOf(workId);
+        executorOfWork(workId: string): ExecutorRecord | undefined {
+            return workerStore.executorOf(workId);
         },
-        workerBySession(sessionId: string): WorkerRecord | undefined {
+        workerBySession(sessionId: string): ExecutorRecord | undefined {
             return workerStore.ofSession(sessionId);
         },
         workerChatOf(sessionId: string): Chat | undefined {
@@ -3473,26 +3490,17 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     ...(work === undefined ? {} : { projectId: work.projectId }),
                     workId,
                 },
-                botId: worker.workerBotId,
+                botId: worker.workerBotId ?? worker.botId,
             };
         },
         assignWorker(input: WorkerAssignInput): WorkerAssignResult {
             return workerStore.assign(input);
         },
-        heartbeatWorker(input: { workId: string; token: number; callerBotId?: string }): WorkerRecord {
-            return workerStore.heartbeat(input);
+        resetExecutorToOwner(input: { workId: string; callerBotId?: string; reason?: string }): ExecutorRecord {
+            return workerStore.resetToOwner(input);
         },
-        releaseWorker(input: { workId: string; token?: number; callerBotId?: string }): WorkerRecord {
-            return workerStore.release(input);
-        },
-        revokeWorker(input: { workId: string; reason?: string; callerBotId?: string }): WorkerRecord {
-            return workerStore.revoke(input);
-        },
-        listWorkers(filter?: WorkerListFilter): WorkerRecord[] {
+        listWorkers(filter?: WorkerListFilter): ExecutorRecord[] {
             return workerStore.list(filter);
-        },
-        reclaimExpiredWorkers(input?: { workId?: string }): { expired: number; workers: WorkerRecord[] } {
-            return workerStore.reclaimExpired(input);
         },
         writeWorkerOutput(input: {
             workId: string;
