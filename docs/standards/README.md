@@ -67,6 +67,7 @@
 | `spec-index` | 同一条规范在两处写法不同，review 时判不出「是不是已经有了」 | `docs.md#spec-index` | 棘轮存量 | `scripts/check-specs.mts` |
 | `kb-fresh` | 知识库（`.diy/knowledge`）的 INDEX / 出处 / 命令词会随代码大改漂掉（旧 `diy` CLI 这轮清了一整批） | `docs.md#kb-fresh` | 机器强判 | `scripts/check-kb.mjs` |
 | `time-caliber` | 同一张表里 UTC 与本地混着就差 8 小时；单调数当墙钟还会把 span 写成 1970 并被按天清理删掉 | `time.md#time-caliber` | 机器强判 | `scripts/check-time-caliber.mjs` |
+| `default-params` | 数据根 / 身份 / 写副作用 / 超时上限的参数一旦有默认，漏传就静默落到生产数据根或默认放权（真事故） | `default-params.md#default-params` | 棘轮存量 | `scripts/check-default-params.mjs` |
 | `interaction-kinds` | 控制入口分散在 UI 与对话两处，状态就必然有两个真源；「bot 能做到」≠「对话指令」 | `interaction.md#判据` | 靠 review | `scripts/check-standards.mjs` |
 | `plugin-namespace` | 命名空间就是模块身份（`<origin>.<id>`，origin ∈ npm/git/local）：不规范化就辨认不出来源、带版本就升级即全量失效、重名就说不清是谁的 | `plugin-naming.md#plugin-namespace` | 靠 review | `scripts/check-standards.mjs` |
 | `context-section` | section 自己攒 diff / 搬模块级单例 / 把业务 schema 塞回 core，都会让「一份值两个真源」或空壳再装业务 | `context-tree.md#context-section` | 靠 review | `scripts/check-standards.mjs` |
