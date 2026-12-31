@@ -1,0 +1,490 @@
+#!/usr/bin/env node
+/**
+ * exp-compact-turn.mts —— 轮内压缩 vs 轮间压缩 实跑对照实验装置（#272 u7 / Work #315）
+ *
+ * 方案文档：docs/plans/2026-12-31-compact-turn-mode-experiment.md
+ *
+ * 做四件事（每次 run 一个全新的隔离数据根 + 全新工程目录，不碰任何老会话）：
+ *   1. 建 `run/diy/exp-compact/<runId>/home`，从 ~/.diy/model 拷模型配置，写 compact.json（triggerTokens）
+ *   2. resolveConfig({ overrides: { home, maxSteps } }) → createDiyApp（与 apps/diy/tests 同一入口）
+ *   3. diy.projects.create（dir = 任务工程目录，modelKey 钉死）→ diy.chat.send → diy.wait.idle
+ *      本轮结尾 max-steps 且 checker 未过 → 自动发「继续」开下一轮（轮间）
+ *   4. 落 result.json（checker / 轮数 / 压缩事件按 reason 分 / 总 cost / 每步请求行）
+ *
+ * 用法（在仓根）：
+ *   npx tsx scripts/exp-compact-turn.mts --group A --task file-hunt --repeat 1 --dry
+ *   npx tsx scripts/exp-compact-turn.mts --group A,B --task file-hunt --repeat 2 --model <modelKey>
+ *   npx tsx scripts/exp-compact-turn.mts --summarize run/diy/exp-compact
+ *
+ * 参数：
+ *   --group A|B|C|A,B   组（可多个）：A=轮内压缩（maxSteps 缺省 200 + 低 triggerTokens）；
+ *                       B=轮间压缩（maxSteps 小 + 同触发线）；C=无压缩对照
+ *   --task <name>       file-hunt | code-fix（缺省 file-hunt）
+ *   --repeat N          每格重复次数（缺省 1）
+ *   --model <key>       模型 key（projects.create 的 modelKey；缺省用数据根的 defaultModel）
+ *   --out <dir>         输出根（缺省 run/diy/exp-compact）
+ *   --dry               只建数据根 + 工程目录 + 写 plan.json，不起实例、不花钱
+ *   --max-turns N       每 run 最多续几轮「继续」（缺省 12）
+ *   --turn-timeout-ms N 单轮 wait.idle 上限（缺省 900000 = 15 分钟）
+ *   --summarize <dir>   只汇总（读该目录下所有 result.json）
+ */
+
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = join(HERE, '..');
+const MODULE_DIR = join(REPO, 'apps', 'diy');
+
+interface Group {
+    name: 'A' | 'B' | 'C';
+    maxSteps: number | undefined;
+    triggerTokens: number;
+}
+
+const GROUPS: Record<'A' | 'B' | 'C', Group> = {
+    // 轮内压缩：一轮跑到底（缺省 200 步），触发线低 → 轮内水位超线（context-guard 折不动）真压
+    A: { name: 'A', maxSteps: undefined, triggerTokens: 30_000 },
+    // 轮间压缩：每轮只给 5 步 → 轮末 max-steps 掐停 → 「继续」开新轮 → 轮首水位到触发线
+    B: { name: 'B', maxSteps: 5, triggerTokens: 30_000 },
+    // 无压缩对照：触发线高到碰不着
+    C: { name: 'C', maxSteps: undefined, triggerTokens: 700_000 },
+};
+
+interface TaskDef {
+    name: string;
+    seed: (dir: string) => void;
+    prompt: string;
+    check: (dir: string) => boolean;
+}
+
+function readText(path: string): string | undefined {
+    try {
+        return readFileSync(path, 'utf8');
+    } catch {
+        return undefined;
+    }
+}
+
+const TASKS: Record<string, TaskDef> = {
+    // 便宜 / 快：16 个小文件里找带标记的那个（每文件 < 300 字节 → 工具输出都 < 2000 字符，context-guard 折不动）
+    'file-hunt': {
+        name: 'file-hunt',
+        seed(dir) {
+            mkdirSync(dir, { recursive: true });
+            for (let i = 1; i <= 16; i += 1) {
+                const name = `f${String(i).padStart(2, '0')}.txt`;
+                const lines = [
+                    `记录 ${name}`,
+                    '这是一份巡检记录，请阅读。',
+                    `编号：${1000 + i}`,
+                    name === 'f07.txt' ? '备注：标记 [[TARGET]] 在本文件。' : '备注：无特殊标记。',
+                ];
+                writeFileSync(join(dir, name), lines.join('\n'));
+            }
+        },
+        prompt:
+            '工作目录里有 16 个文件 f01.txt … f16.txt。请逐个读取，找出内容里含标记 [[TARGET]] 的那个文件，' +
+            '把它的文件名（例如 f01.txt）写进 answer.txt（只写文件名，不要写别的）。全程用工具完成，不要问我。',
+        check(dir) {
+            return readText(join(dir, 'answer.txt'))?.trim() === 'f07.txt';
+        },
+    },
+    // 真实感：小 TS 工程 3 个 bug（node --test 红）→ 修到全绿
+    'code-fix': {
+        name: 'code-fix',
+        seed(dir) {
+            mkdirSync(join(dir, 'src'), { recursive: true });
+            mkdirSync(join(dir, 'test'), { recursive: true });
+            writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'exp-code-fix', type: 'module' }));
+            writeFileSync(
+                join(dir, 'src', 'strings.mjs'),
+                [
+                    'export function reverse(s) { return s.split("").reverse().join(""); }',
+                    '',
+                    'export function countWords(s) {',
+                    '    // BUG 1: 空串应当返回 0 个词；现在 split(" ") 会得到 [""]',
+                    '    return s.split(" ").length;',
+                    '}',
+                    '',
+                    'export function firstChar(s) {',
+                    '    // BUG 2: 空串应当返回 ""；现在会抛',
+                    '    return s[0];',
+                    '}',
+                    '',
+                    'export function isPalindrome(s) {',
+                    '    // BUG 3: 大小写敏感（"Abcba" 应为 true）',
+                    '    return s === reverse(s);',
+                    '}',
+                    '',
+                ].join('\n'),
+            );
+            writeFileSync(
+                join(dir, 'test', 'strings.test.mjs'),
+                [
+                    "import { test } from 'node:test';",
+                    "import assert from 'node:assert/strict';",
+                    "import { countWords, firstChar, isPalindrome } from '../src/strings.mjs';",
+                    '',
+                    "test('countWords', () => {",
+                    "    assert.equal(countWords(''), 0);",
+                    "    assert.equal(countWords('a b c'), 3);",
+                    '});',
+                    '',
+                    "test('firstChar', () => {",
+                    "    assert.equal(firstChar(''), '');",
+                    "    assert.equal(firstChar('abc'), 'a');",
+                    '});',
+                    '',
+                    "test('isPalindrome', () => {",
+                    "    assert.equal(isPalindrome('Abcba'), true);",
+                    "    assert.equal(isPalindrome('abc'), false);",
+                    '});',
+                    '',
+                ].join('\n'),
+            );
+        },
+        prompt:
+            '工作目录里是一个小工程：`npm test`（node --test）现在有几条失败。请读代码、定位并修复 bug，' +
+            '让 `npm test` 全部通过。修完自己跑一次确认。全程用工具完成，不要问我。',
+        check(dir) {
+            const r = spawnSync(process.execPath, ['--test', 'test/'], {
+                cwd: dir,
+                encoding: 'utf8',
+                timeout: 60_000,
+            });
+            return r.status === 0;
+        },
+    },
+};
+
+interface CliArgs {
+    groups: Array<'A' | 'B' | 'C'>;
+    task: string;
+    repeat: number;
+    model?: string;
+    out: string;
+    dry: boolean;
+    maxTurns: number;
+    turnTimeoutMs: number;
+    summarize?: string;
+}
+
+function parseArgs(argv: string[]): CliArgs {
+    const args: CliArgs = {
+        groups: ['A'],
+        task: 'file-hunt',
+        repeat: 1,
+        out: 'run/diy/exp-compact',
+        dry: false,
+        maxTurns: 12,
+        turnTimeoutMs: 900_000,
+    };
+    for (let i = 0; i < argv.length; i += 1) {
+        const k = argv[i];
+        const v = argv[i + 1];
+        switch (k) {
+            case '--group':
+                args.groups = (v ?? 'A').split(',').filter(Boolean) as Array<'A' | 'B' | 'C'>;
+                i += 1;
+                break;
+            case '--task':
+                args.task = v ?? 'file-hunt';
+                i += 1;
+                break;
+            case '--repeat':
+                args.repeat = Number(v ?? '1');
+                i += 1;
+                break;
+            case '--model':
+                args.model = v;
+                i += 1;
+                break;
+            case '--out':
+                args.out = v ?? args.out;
+                i += 1;
+                break;
+            case '--dry':
+                args.dry = true;
+                break;
+            case '--max-turns':
+                args.maxTurns = Number(v ?? '12');
+                i += 1;
+                break;
+            case '--turn-timeout-ms':
+                args.turnTimeoutMs = Number(v ?? '900000');
+                i += 1;
+                break;
+            case '--summarize':
+                args.summarize = v;
+                i += 1;
+                break;
+            default:
+                break;
+        }
+    }
+    return args;
+}
+
+/** 从 ~/.diy 拷模型配置（只拷 model/；不拷 db / 会话 / compact.json） */
+function seedModelConfig(home: string): void {
+    const prodModel = join(homedir(), '.diy', 'model');
+    if (!existsSync(prodModel)) throw new Error(`没有生产模型配置：${prodModel}`);
+    cpSync(prodModel, join(home, 'model'), { recursive: true });
+}
+
+interface RunRecord {
+    runId: string;
+    group: string;
+    task: string;
+    repeat: number;
+    model: string | undefined;
+    maxSteps: number | undefined;
+    triggerTokens: number;
+    dry: boolean;
+    passed: boolean;
+    turns: number;
+    turnEndReasons: unknown[];
+    checkAfterTurn: boolean[];
+    compactions: Array<Record<string, unknown>>;
+    compactionReasonCounts: Record<string, number>;
+    totals: {
+        requests: number;
+        inputTokens: number;
+        cacheReadTokens: number;
+        outputTokens: number;
+        costUsd: number;
+        hitRatio: number;
+    };
+    requests: Array<Record<string, unknown>>;
+    startedAt: string;
+    endedAt: string;
+    error?: string;
+}
+
+function aggregate(requests: Array<Record<string, unknown>>): RunRecord['totals'] {
+    let input = 0;
+    let out = 0;
+    let cacheRead = 0;
+    let cost = 0;
+    for (const r of requests) {
+        input += Number(r['input_tokens'] ?? 0);
+        out += Number(r['output_tokens'] ?? 0);
+        cacheRead += Number(r['cache_read_tokens'] ?? 0);
+        cost += Number(r['cost'] ?? 0);
+    }
+    return {
+        requests: requests.length,
+        inputTokens: input,
+        cacheReadTokens: cacheRead,
+        outputTokens: out,
+        costUsd: Math.round(cost * 1e6) / 1e6,
+        hitRatio: input > 0 ? Math.round((cacheRead / input) * 1000) / 1000 : 0,
+    };
+}
+
+async function runOne(group: Group, task: TaskDef, repeat: number, args: CliArgs): Promise<RunRecord> {
+    const outRoot = resolve(REPO, args.out);
+    const runId = `${group.name}-${task.name}-r${repeat}`;
+    const runDir = join(outRoot, runId);
+    rmSync(runDir, { recursive: true, force: true });
+    const home = join(runDir, 'home');
+    const workdir = join(runDir, 'work');
+    mkdirSync(home, { recursive: true });
+    seedModelConfig(home);
+    writeFileSync(
+        join(home, 'compact.json'),
+        JSON.stringify({ triggerTokens: group.triggerTokens, keepTurns: 0 }, null, 2),
+    );
+    task.seed(workdir);
+
+    const startedAt = new Date().toISOString();
+    const record: RunRecord = {
+        runId,
+        group: group.name,
+        task: task.name,
+        repeat,
+        model: args.model,
+        maxSteps: group.maxSteps,
+        triggerTokens: group.triggerTokens,
+        dry: args.dry,
+        passed: false,
+        turns: 0,
+        turnEndReasons: [],
+        checkAfterTurn: [],
+        compactions: [],
+        compactionReasonCounts: {},
+        totals: aggregate([]),
+        requests: [],
+        startedAt,
+        endedAt: startedAt,
+    };
+
+    if (args.dry) {
+        writeFileSync(join(runDir, 'plan.json'), JSON.stringify(record, null, 2));
+        return record;
+    }
+
+    // 延迟 import：--dry 不需要起运行时（也避免 dry 时加载重模块）
+    const { ChannelClientBinding } = await import('@diy-agent/rpc');
+    const { WsTransport, connectWs } = await import('@diy-agent/rpc/ws/browser');
+    const { resolveConfig } = await import('@diy-agent/diy-runtime');
+    const { createDiyApp } = await import('../apps/diy/server/app');
+    const { openDb } = await import('@diy-agent/sqlite');
+
+    const config = await resolveConfig({
+        moduleDir: MODULE_DIR,
+        mode: 'development',
+        overrides: { home, ...(group.maxSteps === undefined ? {} : { maxSteps: group.maxSteps }) },
+    });
+    const prevEnv = { home: process.env['DIY_HOME'], model: process.env['DIY_MODEL_CONFIG'] };
+    process.env['DIY_HOME'] = home;
+    process.env['DIY_MODEL_CONFIG'] = config.modelConfigPath;
+
+    const app = await createDiyApp({ config, webDir: null });
+    const server = createServer(app.handle);
+    server.on('upgrade', (req, socket, head) => app.handleUpgrade(req, socket, head));
+    await new Promise<void>((res) => server.listen(0, '127.0.0.1', res));
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('没拿到端口');
+    const rpcUrl = `ws://127.0.0.1:${address.port}/rpc`;
+
+    let chatId = '';
+    try {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 5_000 }));
+        const binding = new ChannelClientBinding(transport);
+        const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
+            input: {
+                name: `exp-${runId}`,
+                dir: workdir,
+                ...(args.model === undefined ? {} : { modelKey: args.model }),
+            },
+        });
+        chatId = project.id;
+        const source = { kind: 'human' as const, id: 'human:我', via: 'ui' as const };
+
+        for (let turn = 1; turn <= args.maxTurns; turn += 1) {
+            const before = await binding.invoke<unknown, { cursor?: number }>('diy.wait.watch', { input: {} });
+            await binding.invoke('diy.chat.send', {
+                input: { chatId, text: turn === 1 ? task.prompt : '继续。', source },
+            });
+            const idle = await binding.invoke<unknown, { lastSettlement?: { reason?: unknown } }>('diy.wait.idle', {
+                input: {
+                    scope: `chat:${chatId}`,
+                    sinceCursor: before.cursor,
+                    timeoutMs: args.turnTimeoutMs,
+                },
+            });
+            record.turns = turn;
+            record.turnEndReasons.push(idle.lastSettlement?.reason ?? null);
+            const passed = task.check(workdir);
+            record.checkAfterTurn.push(passed);
+            if (passed) {
+                record.passed = true;
+                break;
+            }
+            const reasonType =
+                (idle.lastSettlement?.reason as { type?: string } | undefined)?.type ?? 'unknown';
+            // 只有 max-steps 掐停才自动「继续」；completed / error 说明模型自己停了 → 不再推
+            if (turn > 1 && reasonType !== 'max-steps') break;
+        }
+    } catch (e) {
+        record.error = String(e);
+    } finally {
+        app.close();
+        server.closeAllConnections();
+        await new Promise<void>((res) => server.close(() => res()));
+        if (prevEnv.home === undefined) delete process.env['DIY_HOME'];
+        else process.env['DIY_HOME'] = prevEnv.home;
+        if (prevEnv.model === undefined) delete process.env['DIY_MODEL_CONFIG'];
+        else process.env['DIY_MODEL_CONFIG'] = prevEnv.model;
+    }
+
+    // 收数：每步请求行 + 压缩事件（app 已关，另开读连接）
+    try {
+        const db = openDb(join(home, 'diy.db'), { readOnly: true });
+        try {
+            const requests = db
+                .prepare('SELECT * FROM agent_turn_requests WHERE chat_id = ? ORDER BY id')
+                .all(chatId) as Array<Record<string, unknown>>;
+            const compactions = db
+                .prepare('SELECT * FROM agent_context_compactions WHERE chat_id = ? ORDER BY id')
+                .all(chatId) as Array<Record<string, unknown>>;
+            record.requests = requests;
+            record.compactions = compactions.map((c) => ({
+                turn: c['turn'],
+                at: c['at'],
+                origin: c['origin'],
+                reason: c['reason'],
+                source: c['source'],
+                dropped: c['dropped'],
+                before_chars: c['before_chars'],
+                after_chars: c['after_chars'],
+                duration_ms: c['duration_ms'],
+            }));
+            for (const c of compactions) {
+                const key = String(c['reason'] ?? '(无)');
+                record.compactionReasonCounts[key] = (record.compactionReasonCounts[key] ?? 0) + 1;
+            }
+            record.totals = aggregate(requests);
+        } finally {
+            db.close();
+        }
+    } catch (e) {
+        record.error = `${record.error ?? ''} collect: ${String(e)}`;
+    }
+    record.endedAt = new Date().toISOString();
+    writeFileSync(join(runDir, 'result.json'), JSON.stringify(record, null, 2));
+    return record;
+}
+
+function summarize(dir: string): void {
+    const rows: RunRecord[] = [];
+    for (const name of readdirSync(dir)) {
+        const p = join(dir, name, 'result.json');
+        if (existsSync(p)) rows.push(JSON.parse(readFileSync(p, 'utf8')) as RunRecord);
+    }
+    rows.sort((a, b) => `${a.group}${a.task}${a.repeat}`.localeCompare(`${b.group}${b.task}${b.repeat}`));
+    const head = ['group', 'task', 'r', 'pass', 'turns', 'requests', 'input', 'cacheHit', 'cost', 'compactions'];
+    console.log(head.join('\t'));
+    for (const r of rows) {
+        console.log(
+            [
+                r.group,
+                r.task,
+                r.repeat,
+                r.passed ? 'Y' : 'N',
+                r.turns,
+                r.totals.requests,
+                r.totals.inputTokens,
+                r.totals.hitRatio,
+                r.totals.costUsd.toFixed(4),
+                JSON.stringify(r.compactionReasonCounts),
+            ].join('\t'),
+        );
+    }
+}
+
+const args = parseArgs(process.argv.slice(2));
+if (args.summarize !== undefined) {
+    summarize(resolve(REPO, args.summarize));
+} else {
+    const task = TASKS[args.task];
+    if (task === undefined) throw new Error(`未知任务：${args.task}（可用：${Object.keys(TASKS).join(' / ')}）`);
+    for (let r = 1; r <= args.repeat; r += 1) {
+        for (const g of args.groups) {
+            const group = GROUPS[g];
+            if (group === undefined) throw new Error(`未知组：${g}`);
+            const rec = await runOne(group, task, r, args);
+            console.log(
+                `${rec.runId}: pass=${String(rec.passed)} turns=${rec.turns} req=${rec.totals.requests} ` +
+                    `cost=${rec.totals.costUsd} compactions=${JSON.stringify(rec.compactionReasonCounts)}` +
+                    (rec.error === undefined ? '' : ` error=${rec.error}`),
+            );
+        }
+    }
+}
