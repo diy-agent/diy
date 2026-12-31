@@ -39,6 +39,13 @@ import {
     useRunningOf,
     useSelectedChat,
     useWorks,
+    WORK_MAIN_STATE_LABEL,
+    WORK_MAIN_STATE_TONE,
+    WORK_REVIEW_STATE_LABEL,
+    WORK_REVIEW_STATE_TONE,
+    workItemsAwaitingAccept,
+    workMainStateOf,
+    workReviewStateOf,
     type Chat,
 } from '@diy-agent/entity-chat';
 
@@ -84,44 +91,15 @@ const STATUS_TONE: Record<string, string> = {
     closed: 'text-muted-foreground',
 };
 
-/** Work 评审态六档文案（Work #281：review_state 并回 Work 行） */
-export const REVIEW_STATE_LABEL: Record<WorkReviewState, string> = {
-    not_requested: '未请审',
-    pending: '待审',
-    approved: '已通过',
-    rejected: '已打回',
-    merged: '已合入',
-    abandoned: '已放弃',
-};
-
-/**
- * 评审态的墨色（design.md 状态色只有四档）：待审 sky（人在等你）、
- * 通过 / 合入 emerald、打回 destructive，其余用 muted 浓淡（不上新颜色）。
- */
-const REVIEW_STATE_TONE: Record<WorkReviewState, string> = {
-    not_requested: 'text-muted-foreground',
-    pending: 'text-sky-500',
-    approved: 'text-emerald-500',
-    rejected: 'text-destructive',
-    merged: 'text-emerald-500',
-    abandoned: 'text-muted-foreground',
-};
-
-/** Work 行里带的评审态（works.list 投影字段；缺键 / 不认识的值按 not_requested） */
-export function workReviewStateOf(work: Chat): WorkReviewState {
-    const value = (work as unknown as Record<string, unknown>)['reviewState'];
-    return typeof value === 'string' && value in REVIEW_STATE_LABEL ? (value as WorkReviewState) : 'not_requested';
-}
-
 function ReviewStateBadge({ state }: { state: WorkReviewState }): React.JSX.Element {
     return (
         <Badge
             variant="outline"
             data-work-review-state={state}
-            title={`Work 评审态：${REVIEW_STATE_LABEL[state]}（${state}）`}
-            className={`shrink-0 ${REVIEW_STATE_TONE[state]}`}
+            title={`Work 评审态：${WORK_REVIEW_STATE_LABEL[state]}（${state}）`}
+            className={`shrink-0 ${WORK_REVIEW_STATE_TONE[state]}`}
         >
-            {REVIEW_STATE_LABEL[state]}
+            {WORK_REVIEW_STATE_LABEL[state]}
         </Badge>
     );
 }
@@ -664,8 +642,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const pendingWorks = mine
         .filter((work) => {
             if (work.status === 'closed') return false;
-            const items = summaries[work.id]?.items ?? [];
-            return items.length > 0 && items.every((row) => row.status === 'done' || row.status === 'closed');
+            return workItemsAwaitingAccept(summaries[work.id]?.items ?? []);
         })
         .map((work) => ({ work, summary: summaries[work.id] ?? EMPTY_SUMMARY }))
         .sort((a, b) => workItemPriorityRank(priorityOfWork(a.work)) - workItemPriorityRank(priorityOfWork(b.work)));
@@ -783,16 +760,23 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         const cardKey = `card:${work.id}`;
         const cardBusy = busyKey === cardKey;
         const workPriority = priorityOfWork(work);
-        const readyForAccept =
-            work.status !== 'closed' &&
-            summary.items.length > 0 &&
-            summary.items.every((row) => row.status === 'done' || row.status === 'closed');
+        const readyForAccept = work.status !== 'closed' && workItemsAwaitingAccept(summary.items);
         // 整 Work worker（u78：租约是 Work 级，挂在 Work 一级）；只列当前/最新一条（#262）
         const workLease = currentLeaseOf(summary.leases);
         // 执行者（v3 派生读模型）：executor = worker_bot_id ?? owner_bot_id（含 owner 自做态）
         const workExecutor = workExecutorOf(work, workLease);
         const workReviewState = workReviewStateOf(work);
         const workActivity = summary.activity;
+        // 主状态（统一推导：待验收 / 执行中 / 待审 / 已归档…；评审态降为次要素）
+        const workMainState = workMainStateOf({
+            status: work.status,
+            reviewState: workReviewState,
+            ...(loaded === undefined
+                ? {}
+                : { itemsTotal: summary.total, itemsOpen: summary.total - summary.finished }),
+            ...(workActivity === undefined ? {} : { activity: workActivity }),
+            started: workExecutor !== undefined,
+        });
         const hasWorkerSession = workExecutor?.kind === 'worker' && workExecutor.sessionId !== undefined;
         const executorBot =
             workExecutor === undefined
@@ -881,8 +865,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                 workExecutor === undefined
                                     ? '还没有执行者 —— 点一下选中并展开这个 Work'
                                     : hasWorkerSession
-                                      ? `打开这个 Work 的 worker 会话（执行者 ${workerName} · ${executorActivityOf(workActivity, workReviewState)} · ${REVIEW_STATE_LABEL[workReviewState]}）`
-                                      : `执行者：${workerName}（owner 自做 · ${REVIEW_STATE_LABEL[workReviewState]}）—— 点一下选中并展开这个 Work`
+                                      ? `打开这个 Work 的 worker 会话（执行者 ${workerName} · ${executorActivityOf(workActivity, workReviewState)} · ${WORK_REVIEW_STATE_LABEL[workReviewState]}）`
+                                      : `执行者：${workerName}（owner 自做 · ${WORK_REVIEW_STATE_LABEL[workReviewState]}）—— 点一下选中并展开这个 Work`
                             }
                             dataAttrs={{
                                 'data-work-worker': work.id,
@@ -985,10 +969,14 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                             {opts.legacy === true ? (
                                 <span className="shrink-0 rounded-full border border-border px-1.5">历史任务</span>
                             ) : null}
-                            <ReviewStateBadge state={workReviewState} />
-                            <span className="shrink-0 text-muted-foreground">
-                                {work.status === 'closed' ? 'closed' : 'open'}
+                            <span
+                                className={`shrink-0 ${WORK_MAIN_STATE_TONE[workMainState]}`}
+                                data-work-main-state={workMainState}
+                                title={`Work 主状态：${WORK_MAIN_STATE_LABEL[workMainState]}（按生命周期 / WorkItem / 执行者活动推导；评审态是次要素）`}
+                            >
+                                {WORK_MAIN_STATE_LABEL[workMainState]}
                             </span>
+                            <ReviewStateBadge state={workReviewState} />
                         </div>
                         {loaded === undefined ? (
                             <div className="pl-3.5 text-muted-foreground">读取中…</div>

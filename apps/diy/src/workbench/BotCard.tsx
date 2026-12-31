@@ -6,19 +6,20 @@
 //
 // 2026-12-30 晚：头像外面那圈**实心状态圈**去掉 —— 头像的状态靠「自己闪烁」（running 动效）+
 // 头像颜色（error 红）/ 未开工虚线环表达；窗口环 = 上下文 window 数据。状态口径统一走 botState.ts。
+//
+// 2026-12-30（Work #310 u3 / u4）：
+//   · 去掉「缓存已过期」label（缓存剩余只在输入框底栏 CacheChip）；
+//   · 模型名与输入框底栏共用一份表示法（agent-ui-shadcn 的 ModelChipText / modelChipTextOf）。
 
-import { Timer } from 'lucide-react';
+import { ModelChipText } from '@diy-agent/agent-ui-shadcn';
 import * as React from 'react';
 
 import {
     BOT_STATE_DASHED_RING,
     BotAvatar,
     ContextWindowArc,
-    ModelChip,
     botStateMotionClass,
     botStatePings,
-    cacheChipViewOf,
-    useSessionCacheOf,
     useSessionModelOf,
     useSessionWindowRatio,
     useStatusMotion,
@@ -26,29 +27,10 @@ import {
     type BotState,
 } from '@diy-agent/entity-chat';
 
-const TICK_MS = 30_000;
-
 export type BotCardAuthor = { id: string; name: string; color: string; role: 'bot' | 'human' | 'system' };
 
-/** bot 卡片状态 = 共享的 BotState（与导航栏蜂窝同一套五态 / 同一套颜色与动效，见 entity-chat 的 botState.ts） */
+/** bot 卡片状态 = 共享的 BotState（与导航栏蜂窝同一套主状态 / 同一套颜色与动效，见 entity-chat 的 botState.ts） */
 export type BotCardState = BotState;
-
-/** 模型 + 缓存（窗口占用走共享的 `useSessionWindowRatio`）。缓存剩余时间每 30s 重算一次 */
-function useModelAndCache(chatId: string): {
-    modelKey: string;
-    cacheLabel: string | undefined;
-    cacheTone: 'ok' | 'warn' | 'bad';
-} {
-    const modelKey = useSessionModelOf(chatId);
-    const cache = useSessionCacheOf(chatId);
-    const [now, setNow] = React.useState(() => Date.now());
-    React.useEffect(() => {
-        const tick = setInterval(() => setNow(Date.now()), TICK_MS);
-        return () => clearInterval(tick);
-    }, []);
-    const view = cacheChipViewOf(cache, now);
-    return { modelKey, cacheLabel: view?.label, cacheTone: view?.tone ?? 'ok' };
-}
 
 /**
  * 圆形头像 + **上半圆的上下文 window 环**（共享 `ContextWindowArc`）。
@@ -149,24 +131,20 @@ export function BotCard({
     onClick?: () => void;
     dataAttrs?: Record<string, string>;
 }): React.JSX.Element {
-    const { modelKey, cacheLabel, cacheTone } = useModelAndCache(chatId);
-    const cacheToneClass =
-        cacheTone === 'bad' ? 'text-destructive' : cacheTone === 'warn' ? 'text-amber-600' : 'text-muted-foreground';
+    const modelKey = useSessionModelOf(chatId);
     const resolvedState: BotCardState | undefined =
         state ?? (placeholder ? 'unstarted' : broken ? 'error' : running ? 'running' : undefined);
     const body = (
         <>
             <AvatarWithWindow author={author} chatId={chatId} size={22} state={resolvedState} />
             <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
-            {modelKey === '' ? null : <ModelChip readonly value={modelKey} />}
-            {cacheLabel === undefined ? null : (
+            {modelKey === '' ? null : (
                 <span
-                    className={`inline-flex shrink-0 items-center gap-1 ${cacheToneClass}`}
-                    title="输入缓存剩余时间（TTL 估算）"
-                    data-bot-cache
+                    title={`模型：${modelKey}`}
+                    data-bot-model
+                    className="inline-flex max-w-40 shrink-0 items-center rounded-md border border-border px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
                 >
-                    <Timer className="size-3" aria-hidden="true" />
-                    {cacheLabel}
+                    <ModelChipText value={modelKey} />
                 </span>
             )}
         </>

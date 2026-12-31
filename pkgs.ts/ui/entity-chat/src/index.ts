@@ -97,7 +97,7 @@ export {
     windowRatioTitleOf,
     type SessionWindowInfo,
 } from './contextWindow';
-// bot 状态口径（唯一一处）：五态推导 + 状态色 + 动效（蜂窝 / 工作视图 bot 卡片 / 字形共用）
+// bot 状态口径（唯一一处）：主状态推导 + 状态色 + 动效（蜂窝 / 工作视图 bot 卡片 / 字形共用）
 export {
     BOT_STATE_DASHED,
     BOT_STATE_DASHED_RING,
@@ -109,11 +109,22 @@ export {
     type BotState,
     type BotStateFacts,
 } from './botState';
+// Work 主状态 × 评审态的读 / 显示口径（唯一一处；导航蜂窝 / 工作卡共用）
+export {
+    WORK_MAIN_STATE_LABEL,
+    WORK_MAIN_STATE_TONE,
+    WORK_REVIEW_STATE_LABEL,
+    WORK_REVIEW_STATE_TONE,
+    workItemsAwaitingAccept,
+    workMainStateOf,
+    workReviewStateOf,
+    type WorkMainState,
+    type WorkStateFacts,
+} from './workState';
 // bot 状态图标（无容器形状，与导航栏 StatusGlyph 同一口径）——工作视图的子 bot 卡片用
 export { BotStatusGlyph } from './components/ChatName';
 // 缓存剩余时间 chip 的判据（纯函数）—— bot 卡片也要显示缓存
 export { cacheChipViewOf, type CacheChipView } from './cacheChip';
-export { ModelChip } from './components/ModelChip';
 // opencode-go 套餐限额（三色 Meter）+ 发送前提示（#240 调研 §6.3）
 export { ChatGoUsageMeter, GoLimitNotice, GoUsageMeter } from './components/GoUsageMeter';
 // markdown 渲染（react-markdown + gfm，行内 code / 表格 / 代码块高亮都在里面）：

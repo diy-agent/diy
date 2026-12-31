@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
     refresh: vi.fn(),
     chats: [] as Chat[],
     works: [] as Chat[],
+    /** workId → WorkItem 行（只用到 status；支持待验收推导） */
+    boards: {} as Record<string, Array<{ status?: string }>>,
     bots: {} as Record<string, { name?: string; color?: string }>,
     density: 'two-line' as HoneyDensity,
     selectedChat: undefined as Chat | undefined,
@@ -37,6 +39,12 @@ vi.mock('../src/store', () => ({
     diy: {
         watch: mocks.watch,
         worksWorker: { list: mocks.list },
+        workItems: {
+            boards: (ids: string[]) =>
+                Promise.resolve({
+                    boards: Object.fromEntries(ids.map((id) => [id, { rows: mocks.boards[id] ?? [] }])),
+                }),
+        },
         subscribeActivity: (listener: (frame: { chats: Array<{ id: string; botIds: string[] }> }) => void) => {
             mocks.activity.listener = listener;
             return () => {
@@ -235,6 +243,42 @@ describe('cellsOf：只画 open + 五态 + worker 信息（u83 / u85）', () => 
         );
         expect(cells.map((cell) => cell.state)).toEqual(['paused', 'paused']);
     });
+
+    it('#310 u2：WorkItem 全 done/closed → 待验收（即使没 worker 会话 / 没租约）', () => {
+        const cells = cellsOf(
+            'proj:diy',
+            [work('w-308', 'A 股 5 分钟线接入')],
+            [],
+            {},
+            {},
+            { 'w-308': { total: 3, open: 0 } },
+        );
+        expect(cells[0]).toMatchObject({ state: 'awaiting', clickable: false });
+        expect(cells[0]!.label).toContain('待验收');
+        expect(cells[0]!.label).toContain('WorkItem 已全部完成');
+        // rich hover 也给全（标题 + 待验收 + 最后活动）
+        expect(richLabelOf(cells[0]!, 1_700_000_000_000)).toContain('待验收');
+    });
+
+    it('#310 u1/u2：待审（review_state=pending）与评审未结论（abandoned）按同一条推导排序', () => {
+        const works = [
+            work('w-review', '待复核', 'open', 'proj:diy', { reviewState: 'pending' }),
+            work('w-abandoned', '评审未结论', 'open', 'proj:diy', { reviewState: 'abandoned' }),
+        ];
+        const leases = [
+            { id: 'wl-r', workId: 'w-review', sessionId: 's-r', status: 'released' },
+            { id: 'wl-a', workId: 'w-abandoned', sessionId: 's-a', status: 'released' },
+        ];
+        const cells = cellsOf('proj:diy', works, leases, {}, {}, {
+            'w-review': { total: 1, open: 1 },
+            'w-abandoned': { total: 1, open: 1 },
+        });
+        expect(cells.map((cell) => cell.state)).toEqual(['reviewing', 'paused']);
+        expect(cells[0]!.label).toContain('待审');
+        // abandoned 不会把 open Work 伪装成「已归档 / 已放弃」
+        expect(richLabelOf(cells[1]!, 1_700_000_000_000)).toContain('评审态：评审未结论');
+        expect(richLabelOf(cells[1]!, 1_700_000_000_000)).not.toContain('已放弃');
+    });
 });
 
 describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
@@ -253,6 +297,7 @@ describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
         mocks.watch.mockReset();
         mocks.list.mockReset();
         mocks.density = 'two-line';
+        mocks.boards = {};
         mocks.chats = [project('proj:diy', 'diy')];
         mocks.works = [work('w-run', '在跑'), work('w-todo', '没开工'), work('w-closed', '归档了', 'closed')];
         mocks.bots = {};
@@ -550,6 +595,41 @@ describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
         } finally {
             mocks.selectedChat = undefined;
         }
+    });
+
+    it('#310 u2：导航蜂窝显式标出待验收（橙 ✓ 角标 + hover 文案）', async () => {
+        mocks.works = [work('w-308', 'A 股 5 分钟线接入')];
+        mocks.boards['w-308'] = [{ status: 'done' }, { status: 'done' }, { status: 'done' }];
+        mocks.list.mockResolvedValue({
+            workers: [],
+            activity: {},
+        });
+        await mount();
+        const cell = container.querySelector<HTMLElement>('[data-honey-work="w-308"]');
+        expect(cell?.dataset['honeyCell']).toBe('awaiting');
+        expect(cell?.className).toContain('bg-amber-500');
+        expect(cell?.querySelector('[data-honey-awaiting-badge]')?.textContent).toBe('✓');
+        expect(cell?.getAttribute('title')).toContain('待验收');
+    });
+
+    it('#310 u2：rich 密度丰富格也标出待验收 / 待审角标', async () => {
+        mocks.density = 'rich';
+        mocks.works = [
+            work('w-308', '待验收活'),
+            work('w-review', '待审活', 'open', 'proj:diy', { reviewState: 'pending' }),
+        ];
+        mocks.boards['w-308'] = [{ status: 'done' }];
+        mocks.boards['w-review'] = [{ status: 'open' }];
+        mocks.list.mockResolvedValue({ workers: [], activity: {} });
+        await mount();
+        const ready = container.querySelector<HTMLElement>('[data-honey-work="w-308"]');
+        expect(ready?.dataset['honeyCell']).toBe('awaiting');
+        expect(ready?.className).toContain('text-amber-500');
+        expect(ready?.querySelector('[data-honey-awaiting-badge]')).not.toBeNull();
+        const review = container.querySelector<HTMLElement>('[data-honey-work="w-review"]');
+        expect(review?.dataset['honeyCell']).toBe('reviewing');
+        expect(review?.querySelector('[data-honey-reviewing-badge]')).not.toBeNull();
+        expect(review?.getAttribute('title')).toContain('待审');
     });
 
     it('5s 轮询留作兜底：没有广播时仍会刷新', async () => {

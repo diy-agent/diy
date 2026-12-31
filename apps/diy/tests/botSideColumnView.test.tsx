@@ -52,7 +52,23 @@ function setWorks(next: Array<Record<string, unknown>>): void {
 
 vi.mock('@diy-agent/entity-chat', async () => {
     const React = await import('react');
+    // 主状态 / 评审态口径（纯函数真源，避免测试里再抄一套）
+    const actual = await vi.importActual<Record<string, unknown>>('@diy-agent/entity-chat');
+    const workState = Object.fromEntries(
+        Object.entries(actual).filter(([key]) =>
+            [
+                'WORK_MAIN_STATE_LABEL',
+                'WORK_MAIN_STATE_TONE',
+                'WORK_REVIEW_STATE_LABEL',
+                'WORK_REVIEW_STATE_TONE',
+                'workItemsAwaitingAccept',
+                'workMainStateOf',
+                'workReviewStateOf',
+            ].includes(key),
+        ),
+    );
     return {
+        ...workState,
         diy: {
             workItems: {
                 list: (id: string) => Promise.resolve({ rows: mocks.summaries[id]?.rows ?? [] }),
@@ -139,7 +155,6 @@ vi.mock('@diy-agent/entity-chat', async () => {
         addressOf: (page: string, id?: string) => (id === undefined ? `/${page}` : `/${page}/${id}`),
         BotAvatar: () => null,
         BotStatusGlyph: () => null,
-        ModelChip: () => null,
         cacheChipViewOf: () => undefined,
         contextWindowOf: () => undefined,
         useProviders: () => [],
@@ -379,7 +394,8 @@ describe('BotSideColumn 工作视图收拢（#262）', () => {
         // 历史卡片与进行中同一套：卡片头 / WorkItem 列表
         expect(container.querySelector('[data-history-work="w-closed"] [data-work-card="w-closed"]')).not.toBeNull();
         expect(textOf('[data-history-work="w-closed"]')).toContain('已完成工作');
-        expect(textOf('[data-history-work="w-closed"]')).toContain('closed');
+        // 主状态按统一派生显示（不再裸显 open / closed）
+        expect(textOf('[data-history-work="w-closed"]')).toContain('已归档');
     });
 
     it('历史工作分页：默认只渲染 100 条，点「加载更多」再加 100 条', async () => {
@@ -652,6 +668,53 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
             container.querySelector('[data-work-card-wrap="w-none"] [data-work-review-state="not_requested"]')
                 ?.textContent,
         ).toBe('未请审');
+    });
+
+    it('u1 abandoned 是评审未结论（不是 Work 已放弃）；主状态按生命周期 / WorkItem 派生', async () => {
+        mocks.works = [
+            {
+                id: 'w-195',
+                projectId: 'proj:1',
+                status: 'closed',
+                title: '#195 遗留已收口',
+                number: 195,
+                reviewState: 'abandoned',
+            },
+            {
+                id: 'w-open-abandoned',
+                projectId: 'proj:1',
+                status: 'open',
+                title: '评审未结论但 Work 还开着',
+                number: 196,
+                ownerBotId: 'bot-owner',
+                executorBotId: 'bot-owner',
+                executorKind: 'owner',
+                reviewState: 'abandoned',
+            },
+        ];
+        mocks.summaries = {
+            'w-195': { rows: [{ id: 'a1', number: 1, workitem: '旧条目', status: 'closed' }], leases: [] },
+            'w-open-abandoned': { rows: [{ id: 'a2', number: 1, workitem: '还在做', status: 'open' }], leases: [] },
+        };
+        await renderColumn();
+        // 归档的 #195 在「历史工作」折叠区，先展开
+        const historyToggle = container.querySelector('[data-history-toggle]') as HTMLButtonElement | null;
+        await act(async () => {
+            historyToggle?.click();
+        });
+
+        // 归档的 #195：主状态 = 已归档；评审态是次要素「评审未结论」，不再显示成「已放弃」
+        const closed = container.querySelector('[data-history-work="w-195"]')!;
+        expect(closed).not.toBeNull();
+        expect(textOf('[data-history-work="w-195"]')).toContain('已归档');
+        expect(textOf('[data-history-work="w-195"]')).toContain('评审未结论');
+        expect(textOf('[data-history-work="w-195"]')).not.toContain('已放弃');
+        // 评审态不会把 open Work 变成「已归档」（abandoned 不是 Work 生命周期）
+        const open = container.querySelector('[data-work-card-wrap="w-open-abandoned"]')!;
+        expect(open).not.toBeNull();
+        expect(open.querySelector('[data-work-main-state]')?.getAttribute('data-work-main-state')).toBe('paused');
+        expect(open.querySelector('[data-work-review-state="abandoned"]')?.textContent).toBe('评审未结论');
+        expect(open.textContent).not.toContain('已放弃');
     });
 
     it('worker 卡片：执行者（kind=worker）+ 派生状态（review_state / activity），可点开 worker 会话；不显示生命周期字段', async () => {

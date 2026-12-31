@@ -3,9 +3,10 @@
 // 设计：
 //   · 侧栏只列 bot（项目 / dir bot 房）—— Work 是 bot 的内部工作，不再作为导航树节点；
 //   · bot 行下一条「蜂窝」：**一格 = 一个未归档的 Work**（u78；u83 四态；u85 挂 worker 活动；
-//     u86 加第三档「多行丰富」大头像式）。一格只说主状态，优先级：
-//       出错红（broken）> 待答 ?（pendingAsks）> 在跑绿闪（activity.running，真的有轮在跑）
-//       > 已开工淡（有执行者历史，当前没在跑）> 未开工空框（还没派过 worker）。
+//     u86 加第三档「多行丰富」大头像式；#310 接共享 Work 主状态：待验收 ✓ / 待审）。
+//     一格只说主状态，优先级（唯一一份推导 = workState.ts 的 workMainStateOf）：
+//       出错红 > 待答 ? > 在跑绿闪 > 待验收橙✓（WorkItem 全 done/closed，等你验收）
+//       > 待审（review_state=pending）> 已开工淡（有执行者历史，当前没在跑）> 未开工空框（还没派过活）。
 //
 //     **在跑只认 activity.running**（不认租约 active）：刚派完 worker 时租约已 active 但 worker
 //     还没开跑 —— 那时不能闪；阀值跟主 bot 的 running（useRunningOf）同一口径。
@@ -27,6 +28,8 @@
 import { Hourglass, Plus } from 'lucide-react';
 import * as React from 'react';
 
+import type { WorkReviewState } from '@diy-agent/chat-transport-rpc';
+
 import { ChatRow } from '../components/ChatRow';
 import { chatTitle, formatActivityAgo, formatAtAbsolute, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
@@ -35,10 +38,10 @@ import {
     BOT_STATE_DASHED,
     BOT_STATE_DOT,
     botStateMotionClass,
-    botStateOf,
     botStatePings,
     type BotState,
 } from '../botState';
+import { WORK_REVIEW_STATE_LABEL, workMainStateOf, workReviewStateOf } from '../workState';
 import { ContextWindowArc, useSessionWindowRatio } from '../contextWindow';
 import { useStatusMotion } from '../statusMotion';
 import { useHoneyDensity } from './honeyDensity';
@@ -68,10 +71,19 @@ export type BeeState = BotState;
 export type BotLite = { name?: string; color?: string };
 
 /** 一格（小格 / 丰富格共用一份投影；render 只按 density 选画法） */
+export type WorkItemsSummary = {
+    /** 这个 Work 的 WorkItem 总数 */
+    total: number;
+    /** 还没 done/closed 的条数（0 = 全部收口 → 待验收） */
+    open: number;
+};
+
 export type CellView = {
     workId: string;
     workTitle: string;
     state: BeeState;
+    /** 评审态（次要素；hover 里补齐） */
+    reviewState: WorkReviewState;
     /** 该 Work 最新一张租约（active 或历史）；未开工 = 无 */
     lease?: LeaseLite;
     /** 服务端按 Work 投影的 worker 活动（缺省 = 老服务端 / 没数据） */
@@ -90,7 +102,8 @@ function honeyHint(count: number): string {
     return (
         `一格 = 一个未归档 Work（共 ${count} 个）：` +
         '红=worker 出错｜?=worker 待答｜亮绿闪=worker 在跑（真的有轮在运行，可点开 worker 会话）｜' +
-        '淡实心=已开工、当前没在跑｜空框=未开工（还没派过 worker）｜已归档的不占格子'
+        '橙✓=待验收（WorkItem 全部完成，等你验收）｜蓝=待审（评审等复核）｜' +
+        '淡实心=已开工、当前没在跑｜空框=未开工（还没派过活）｜已归档的不占格子'
     );
 }
 
@@ -123,14 +136,22 @@ function latestLeaseByWork(leases: readonly LeaseLite[]): Map<string, LeaseLite>
  * 那时闪就是误报（用户 2026-12-30 报的「分配完 worker 后没运行也闪」）。与主 bot 的
  * running（真实有轮在跑）同一个口径。
  */
-export function cellStateOf(input: { lease?: LeaseLite; activity?: WorkerActivity }): BeeState {
+export function cellStateOf(input: {
+    lease?: LeaseLite;
+    activity?: WorkerActivity;
+    reviewState?: string;
+    itemsTotal?: number;
+    itemsOpen?: number;
+}): BeeState {
     const { lease, activity } = input;
-    return botStateOf({
-        ...(activity?.broken === undefined ? {} : { broken: activity.broken }),
-        ...(activity?.pendingAsks === undefined ? {} : { pendingAsks: activity.pendingAsks }),
-        ...(activity?.running === undefined ? {} : { running: activity.running }),
+    const state = workMainStateOf({
+        reviewState: input.reviewState,
+        ...(input.itemsTotal === undefined ? {} : { itemsTotal: input.itemsTotal }),
+        ...(input.itemsOpen === undefined ? {} : { itemsOpen: input.itemsOpen }),
+        ...(activity === undefined ? {} : { activity }),
         started: lease !== undefined,
     });
+    return state === 'archived' ? 'unstarted' : state;
 }
 
 function cellLabelOf(input: {
@@ -150,6 +171,8 @@ function cellLabelOf(input: {
             ? `${workTitle} · worker 在跑（点开 worker 会话）`
             : `${workTitle} · worker 在跑（没有 session，不可点）`;
     }
+    if (state === 'awaiting') return `${workTitle} · 待验收（WorkItem 已全部完成，等你验收）${openHint}`;
+    if (state === 'reviewing') return `${workTitle} · 待审（评审等复核）${openHint}`;
     if (state === 'paused') return `${workTitle}（已开工，当前没在跑）`;
     return `${workTitle}（未开工，还没有执行者）`;
 }
@@ -164,14 +187,21 @@ function cellStateTextOf(cell: CellView): string {
               ? `待答（${act?.pendingAsks ?? 1} 个提问等你回答）`
               : cell.state === 'running'
                 ? 'worker 在跑'
-                : cell.state === 'paused'
-                  ? '已开工，当前没在跑'
-                  : '未开工';
+                : cell.state === 'awaiting'
+                  ? '待验收（WorkItem 已全部完成，等你验收）'
+                  : cell.state === 'reviewing'
+                    ? '待审（评审等复核）'
+                    : cell.state === 'paused'
+                      ? '已开工，当前没在跑'
+                      : '未开工';
     const extras: string[] = [];
-    // 次要事实（被主状态盖住的待答 / 排队 / 未读）不丢：hover 里补齐（用户 2026-12-29：丰富格「hover 给全」）
+    // 次要事实（被主状态盖住的待答 / 排队 / 未读 / 评审态）不丢：hover 里补齐（用户 2026-12-29：丰富格「hover 给全」）
     if ((act?.pendingAsks ?? 0) > 0 && cell.state !== 'asking') extras.push(`待答 ${act?.pendingAsks}`);
     if ((act?.queued ?? 0) > 0) extras.push(`排队 ${act?.queued}`);
     if ((act?.unread ?? 0) > 0) extras.push(`未读 ${act?.unread}`);
+    if (cell.reviewState !== 'not_requested' && cell.state !== 'reviewing') {
+        extras.push(`评审态：${WORK_REVIEW_STATE_LABEL[cell.reviewState]}`);
+    }
     return extras.length === 0 ? base : `${base} · ${extras.join(' · ')}`;
 }
 
@@ -195,6 +225,7 @@ export function cellsOf(
     leases: LeaseLite[],
     activity: Record<string, WorkerActivity> = {},
     bots: Record<string, BotLite> = {},
+    items: Record<string, WorkItemsSummary> = {},
 ): CellView[] {
     const openWorks = works.filter((work) => work.projectId === projectId && work.status !== 'closed');
     const latestByWork = latestLeaseByWork(leases);
@@ -203,9 +234,13 @@ export function cellsOf(
         const workTitle = chatTitle(work);
         const lease = latestByWork.get(work.id);
         const act = activity[work.id];
+        const reviewState = workReviewStateOf(work);
+        const item = items[work.id];
         const state = cellStateOf({
             ...(lease === undefined ? {} : { lease }),
             ...(act === undefined ? {} : { activity: act }),
+            reviewState,
+            ...(item === undefined ? {} : { itemsTotal: item.total, itemsOpen: item.open }),
         });
         const clickable = lease?.sessionId !== undefined && lease.sessionId !== '';
         const bot = lease?.workerBotId === undefined ? undefined : bots[lease.workerBotId];
@@ -219,6 +254,7 @@ export function cellsOf(
             workId: work.id,
             workTitle,
             state,
+            reviewState,
             ...(lease === undefined ? {} : { lease }),
             ...(act === undefined ? {} : { activity: act }),
             clickable,
@@ -254,6 +290,34 @@ function AskDot({ small = false }: { small?: boolean }): React.JSX.Element {
             }`}
         >
             ?
+        </span>
+    );
+}
+
+/** 待验收角标 ✓（橙，与审批区块同一个 amber 令牌）：小格 / 丰富格共用 */
+function AwaitingBadge({ small = false }: { small?: boolean }): React.JSX.Element {
+    return (
+        <span
+            aria-hidden
+            data-honey-awaiting-badge
+            className={`pointer-events-none absolute flex items-center justify-center rounded-full bg-sidebar font-semibold leading-none text-amber-500 ring-1 ring-amber-500/40 ${
+                small ? '-right-1.5 -top-1.5 size-3 text-xs' : '-right-1 -top-1 size-4 text-xs'
+            }`}
+        >
+            ✓
+        </span>
+    );
+}
+
+/** 待审角标「审」（sky，与待答同一套「等你处理」色）：丰富格用 */
+function ReviewingBadge(): React.JSX.Element {
+    return (
+        <span
+            aria-hidden
+            data-honey-reviewing-badge
+            className="pointer-events-none absolute -bottom-1 -right-1 flex size-4 items-center justify-center rounded-full bg-sidebar text-xs font-semibold leading-none text-sky-500 ring-1 ring-sky-500/40"
+        >
+            审
         </span>
     );
 }
@@ -331,6 +395,7 @@ function Honeycomb({
                     >
                         {botStatePings(cell.state, motion) ? <RunningPing /> : null}
                         {cell.state === 'asking' ? <AskDot small /> : null}
+                        {cell.state === 'awaiting' ? <AwaitingBadge small /> : null}
                     </button>
                 );
             })}
@@ -366,11 +431,13 @@ function RichCell({ cell, selectedSessionId }: { cell: CellView; selectedSession
         ? 'text-primary'
         : cell.state === 'error'
           ? 'text-destructive'
-          : cell.state === 'asking'
+          : cell.state === 'asking' || cell.state === 'reviewing'
             ? 'text-sky-500'
-            : cell.state === 'unstarted'
-              ? 'text-muted-foreground'
-              : 'text-foreground';
+            : cell.state === 'awaiting'
+              ? 'text-amber-500'
+              : cell.state === 'unstarted'
+                ? 'text-muted-foreground'
+                : 'text-foreground';
     const interactive = cell.clickable ? 'cursor-pointer hover:brightness-110' : 'cursor-default';
     const box = 36;
     return (
@@ -400,6 +467,8 @@ function RichCell({ cell, selectedSessionId }: { cell: CellView; selectedSession
                 <span aria-hidden>{initialOf(cell)}</span>
                 {(cell.activity?.pendingAsks ?? 0) > 0 ? <AskDot /> : null}
                 {(cell.activity?.queued ?? 0) > 0 ? <QueuedBadge /> : null}
+                {cell.state === 'awaiting' ? <AwaitingBadge /> : null}
+                {cell.state === 'reviewing' ? <ReviewingBadge /> : null}
             </button>
         </span>
     );
@@ -443,6 +512,8 @@ function ProjectsBlock({ context }: { context: NavContext }) {
     // 重连 `ready` 时即时重拉；5s 轮询降为兜底（传输层没有 watch 的宿主 / 丢事件时靠它）
     const [leases, setLeases] = React.useState<LeaseLite[]>([]);
     const [activity, setActivity] = React.useState<Record<string, WorkerActivity>>({});
+    /** 每个 open Work 的 WorkItem 汇总（待验收判据 = 有条目且全部 done/closed） */
+    const [items, setItems] = React.useState<Record<string, WorkItemsSummary>>({});
     /**
      * 全局活动流（实例级）报的「正在跑的会话 id」集合：worker 会话开跑 / 停那一瞬间就更新
      * 蜂窝的在跑态（不等 5s 轮询 / worker.changed）。null = 活动流还没来过帧（用 activity 列表的值）。
@@ -476,6 +547,41 @@ function ProjectsBlock({ context }: { context: NavContext }) {
                 .join(','),
         [works],
     );
+    /** 只重拉 WorkItem 汇总（ledger.changed 时用；不重拉执行者/活动） */
+    const loadItems = React.useCallback((): void => {
+        const workIds = openWorkKey === '' ? [] : openWorkKey.split(',');
+        const boardsApi = (
+            diy as unknown as {
+                workItems?: {
+                    boards: (ids: string[]) => Promise<{
+                        boards?: Record<string, { rows?: Array<{ status?: string }> }>;
+                    }>;
+                };
+            }
+        ).workItems;
+        if (workIds.length === 0 || boardsApi?.boards === undefined) {
+            setItems({});
+            return;
+        }
+        void boardsApi
+            .boards(workIds)
+            .then((boardsRes) => {
+                if (!aliveRef.current) return;
+                const boards = boardsRes.boards ?? {};
+                const nextItems: Record<string, WorkItemsSummary> = {};
+                for (const id of workIds) {
+                    const rows = boards[id]?.rows ?? [];
+                    nextItems[id] = {
+                        total: rows.length,
+                        open: rows.filter((row) => row.status !== 'done' && row.status !== 'closed').length,
+                    };
+                }
+                setItems(nextItems);
+            })
+            .catch(() => {
+                /* 拉不到就空：下一轮轮询 / 广播再试 */
+            });
+    }, [openWorkKey]);
     const load = React.useCallback((): void => {
         const api = (
             diy as unknown as {
@@ -499,7 +605,8 @@ function ProjectsBlock({ context }: { context: NavContext }) {
             .catch(() => {
                 /* 拉不到就空：下一轮轮询 / 广播再试 */
             });
-    }, [openWorkKey]);
+        loadItems();
+    }, [openWorkKey, loadItems]);
     React.useEffect(() => {
         aliveRef.current = true;
         return () => {
@@ -520,15 +627,19 @@ function ProjectsBlock({ context }: { context: NavContext }) {
         for (const projectId of projectIdsKey.split('\n')) {
             const off = diy.watch?.(projectId, (event) => {
                 if (event.kind === 'worker.changed' || event.kind === 'ready') load();
-                // Work 行增删改 / 验收 / 归档：重拉 Works 投影（蜂窝只画未归档 Work）
-                if (event.kind === 'ledger.changed') void actions.refresh();
+                // Work 行增删改 / 验收 / 归档：重拉 Works 投影（蜂窝只画未归档 Work）；
+                // WorkItem 变更也走 ledger.changed → 重拉 items（待验收状态跟着变）
+                if (event.kind === 'ledger.changed') {
+                    void actions.refresh();
+                    loadItems();
+                }
             });
             if (typeof off === 'function') offs.push(off);
         }
         return () => {
             for (const off of offs) off();
         };
-    }, [projectIdsKey, load]);
+    }, [projectIdsKey, load, loadItems]);
 
     // 在跑以全局活动流为准（真的有一轮在跑）：按租约的 sessionId 映射回 Work；
     // 活动流尚未报到时用 worksWorker.list 的 activity（5s 轮询兼底）。
@@ -560,6 +671,7 @@ function ProjectsBlock({ context }: { context: NavContext }) {
                     leases={leases}
                     activity={liveActivity}
                     bots={bots}
+                    items={items}
                     compact={!open}
                     {...(selectedWorkerSessionId === undefined ? {} : { selectedWorkerSessionId })}
                     onCreateWork={host.onCreateWork}
@@ -581,6 +693,7 @@ const ProjectRow = React.memo(function ProjectRow({
     leases,
     activity,
     bots,
+    items,
     compact,
     onCreateWork,
     onRequestDelete,
@@ -592,6 +705,7 @@ const ProjectRow = React.memo(function ProjectRow({
     leases: LeaseLite[];
     activity: Record<string, WorkerActivity>;
     bots: Record<string, BotLite>;
+    items: Record<string, WorkItemsSummary>;
     compact: boolean;
     onCreateWork: (projectId: string) => void;
     onRequestDelete: (chat: Chat) => void;
@@ -599,7 +713,10 @@ const ProjectRow = React.memo(function ProjectRow({
     selectedWorkerSessionId?: string;
 }) {
     const { id } = project;
-    const cells = React.useMemo(() => cellsOf(id, works, leases, activity, bots), [id, works, leases, activity, bots]);
+    const cells = React.useMemo(
+        () => cellsOf(id, works, leases, activity, bots, items),
+        [id, works, leases, activity, bots, items],
+    );
     const density = useHoneyDensity();
     const create = React.useCallback(() => onCreateWork(id), [onCreateWork, id]);
     const oneLine = density === 'one-line';

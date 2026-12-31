@@ -20,7 +20,7 @@ const CHIP_TEXT = 'text-[10px]';
 // ui-token-ok: 模型名按「前 8 后 8」中间隐藏，宽度上限留 8px 余量给角标（u74）
 const CHIP_MAX_W = 'max-w-[160px]';
 // u74：模型名太长 —— 前 8 后 8 字符、中间省略（而不是 32 字符宽截断）
-const MODEL_LABEL_MAX = 17;
+export const MODEL_CHIP_LABEL_MAX = 17;
 // ui-token-ok: 与 entity-chat 原 BotConfigChip 错误文案宽度一致（120px）
 const ERR_MAX_W = 'max-w-[120px]';
 // ui-token-ok: 与 entity-chat 原 BotConfigChip effort 提示字号一致（11px）
@@ -32,6 +32,19 @@ export function middleTruncate(text: string, max: number): string {
     const head = Math.ceil((max - 1) / 2);
     const tail = max - 1 - head;
     return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
+}
+
+/**
+ * 模型名展示串（**输入框底栏 chip + 只读展示共用这一份**）：
+ * 同一个 modelKey 在各处显示同一个串（前 8 后 8、中间省略）。
+ */
+export function modelChipTextOf(modelLabel: string): string {
+    return middleTruncate(modelLabel, MODEL_CHIP_LABEL_MAX);
+}
+
+/** 模型名文本（只负责共享表示法；外框 / 按钮 / 只读壳由调用方给） */
+export function ModelChipText({ value }: { value: string }): ReactNode {
+    return <span className="truncate">{modelChipTextOf(value)}</span>;
 }
 
 /** 模型键拆两段展示：`account@provider` 小字 + `model` 大字 */
@@ -237,7 +250,7 @@ export function ModelConfigChip(props: ModelConfigChipProps): ReactNode {
                     title={`${modelTitle ?? `模型：${modelLabel} · 点击直接选`} · 推理强度：${effortLabel}`}
                     className={`relative flex ${CHIP_MAX_W} items-center rounded-md border px-1.5 py-0.5 font-mono ${CHIP_TEXT} text-muted-foreground hover:bg-muted`}
                 >
-                    <span className="truncate">{middleTruncate(modelLabel, MODEL_LABEL_MAX)}</span>
+                    <ModelChipText value={modelLabel} />
                     {effortBadge}
                 </button>
                 {error === undefined ? null : (
