@@ -191,6 +191,13 @@ describe('侧栏按注册表渲染', () => {
 		expect(projectRow).toContain('lucide-folder');
 	});
 
+	it('项目行 Folder 图标外圈画上下文 window 半圆环（与其它 bot 头像同一份）', () => {
+		// 2026-12-30 用户：project bot 的图标缺 token window 环
+		const projectRow = rowOf(render(), '/project/diy');
+		expect(projectRow).toContain('lucide-folder');
+		expect(projectRow).toContain('data-context-window-arc');
+	});
+
 	it('排队中的投递在行上看得到（灰旋转，且不被读成「在跑」）', async () => {
 		// 刀 2：以前 `deliveries` 的 queued / delivering（含重启后的待续跑）在界面完全看不见 ——
 		// 房间看着“什么都没发生”，其实它排着队

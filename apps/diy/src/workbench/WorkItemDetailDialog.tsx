@@ -1,4 +1,4 @@
-// WorkItemDetailDialog.tsx —— 点「待我处理」里的一条 / 左栏 Works 卡片里的一条 → 看这条 WorkItem 全貌。
+// WorkItemDetailDialog.tsx —— 点左栏 Works 卡片里的一条 → 看这条 WorkItem 全貌。
 //
 // 以前只有一行截断文本 + 验收/打回按钮，点不进去看详情（Work 页已删）。这个弹窗回答三件事：
 //   · 全文（workItems.get 的 need.workitem，Markdown 渲染）；

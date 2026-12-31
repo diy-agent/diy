@@ -30,8 +30,17 @@ import * as React from 'react';
 import { ChatRow } from '../components/ChatRow';
 import { chatTitle, formatActivityAgo, formatAtAbsolute, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
-import { actions, diy, useBots, useChats, useWorks } from '../store';
-import { useStatusMotion, type StatusMotion } from '../statusMotion';
+import { actions, diy, useBots, useChats, useSelectedChat, useWorks } from '../store';
+import {
+    BOT_STATE_DASHED,
+    BOT_STATE_DOT,
+    botStateMotionClass,
+    botStateOf,
+    botStatePings,
+    type BotState,
+} from '../botState';
+import { ContextWindowArc, useSessionWindowRatio } from '../contextWindow';
+import { useStatusMotion } from '../statusMotion';
 import { useHoneyDensity } from './honeyDensity';
 
 export type LeaseLite = {
@@ -52,8 +61,8 @@ export type WorkerActivity = {
     broken?: boolean;
 };
 
-/** 一格的主状态（u85 五态；优先级见 `cellStateOf`） */
-export type BeeState = 'error' | 'asking' | 'running' | 'paused' | 'unstarted';
+/** 一格的主状态（u85 五态；= 共享的 bot 状态口径 `BotState`，见 botState.ts） */
+export type BeeState = BotState;
 
 /** 丰富格需要的最小 bot 信息（名字 / 颜色；`store` 的 bots 表结构兼容） */
 export type BotLite = { name?: string; color?: string };
@@ -116,11 +125,12 @@ function latestLeaseByWork(leases: readonly LeaseLite[]): Map<string, LeaseLite>
  */
 export function cellStateOf(input: { lease?: LeaseLite; activity?: WorkerActivity }): BeeState {
     const { lease, activity } = input;
-    if (activity?.broken === true) return 'error';
-    if ((activity?.pendingAsks ?? 0) > 0) return 'asking';
-    if (activity?.running === true) return 'running';
-    if (lease !== undefined) return 'paused';
-    return 'unstarted';
+    return botStateOf({
+        ...(activity?.broken === undefined ? {} : { broken: activity.broken }),
+        ...(activity?.pendingAsks === undefined ? {} : { pendingAsks: activity.pendingAsks }),
+        ...(activity?.running === undefined ? {} : { running: activity.running }),
+        started: lease !== undefined,
+    });
 }
 
 function cellLabelOf(input: {
@@ -221,23 +231,7 @@ export function cellsOf(
     return cells;
 }
 
-const CELL_CLASS: Record<BeeState, string> = {
-    error: 'bg-destructive',
-    asking: 'bg-sky-500',
-    running: 'bg-emerald-500',
-    paused: 'bg-emerald-500/30',
-    unstarted: 'border border-muted-foreground/50',
-};
 
-/**
- * 在跑格子的动效（与导航主 bot 的状态图标同构）：读同一份 statusMotion 偏好。
- *   breathe → animate-pulse + wb-status-glow；spin → wb-status-spin；ping → 额外画一层扩散环。
- */
-function runningMotionClass(motion: StatusMotion): string {
-    if (motion === 'spin') return 'wb-status-spin';
-    if (motion === 'breathe') return 'animate-pulse wb-status-glow';
-    return '';
-}
 
 function RunningPing({ round }: { round?: boolean }): React.JSX.Element {
     return (
@@ -283,7 +277,16 @@ function openWorkerOf(cell: CellView): void {
 }
 
 /** 小格蜂窝（单行 / 多行简单）：一格一个主状态 */
-function Honeycomb({ cells, inline }: { cells: CellView[]; inline?: boolean }) {
+function Honeycomb({
+    cells,
+    inline,
+    selectedSessionId,
+}: {
+    cells: CellView[];
+    inline?: boolean;
+    /** 当前选中的是哪个 worker 会话：对应那一格标出选中态（2026-12-30 用户） */
+    selectedSessionId?: string;
+}) {
     const motion = useStatusMotion();
     if (cells.length === 0) return null;
     const size = inline ? 'size-1.5' : 'size-2';
@@ -298,11 +301,16 @@ function Honeycomb({ cells, inline }: { cells: CellView[]; inline?: boolean }) {
         >
             {cells.map((cell) => {
                 // 在跑动效与主 bot 同构（同一份 statusMotion 偏好）；其他状态无动效
-                const motionClass = cell.state === 'running' ? runningMotionClass(motion) : '';
+                const motionClass = botStateMotionClass(cell.state, motion);
                 // 可点（有 worker 会话）vs 不可点：环 + hover 环 + cursor-pointer 只给可点的
+                // 选中的那一格（当前正看它的 worker 会话）加一圈 sky 描边 —— 与工作视图的选中态同一套颜色
+                const selected =
+                    selectedSessionId !== undefined && cell.lease?.sessionId === selectedSessionId;
                 const tone = cell.clickable
-                    ? `${CELL_CLASS[cell.state]} ${motionClass} cursor-pointer ring-1 ring-foreground/25 hover:ring-2 hover:ring-foreground/50`
-                    : `${CELL_CLASS[cell.state]} ${motionClass} cursor-default`;
+                    ? `${BOT_STATE_DOT[cell.state]} ${motionClass} cursor-pointer ring-1 ring-foreground/25 hover:ring-2 hover:ring-foreground/50 ${
+                          selected ? 'outline outline-2 outline-offset-1 outline-primary' : ''
+                      }`
+                    : `${BOT_STATE_DOT[cell.state]} ${motionClass} cursor-default`;
                 return (
                     <button
                         key={cell.workId}
@@ -314,13 +322,14 @@ function Honeycomb({ cells, inline }: { cells: CellView[]; inline?: boolean }) {
                         data-honey-cell={cell.state}
                         data-honey-work={cell.workId}
                         data-honey-clickable={cell.clickable ? 'true' : 'false'}
+                        data-honey-selected={selected ? 'true' : undefined}
                         className={`relative ${size} rounded-xs ${tone}`}
                         onClick={(event) => {
                             event.stopPropagation();
                             openWorkerOf(cell);
                         }}
                     >
-                        {cell.state === 'running' && motion === 'ping' ? <RunningPing /> : null}
+                        {botStatePings(cell.state, motion) ? <RunningPing /> : null}
                         {cell.state === 'asking' ? <AskDot small /> : null}
                     </button>
                 );
@@ -329,38 +338,77 @@ function Honeycomb({ cells, inline }: { cells: CellView[]; inline?: boolean }) {
     );
 }
 
-const RICH_RING: Record<BeeState, string> = {
-    error: 'ring-2 ring-destructive',
-    asking: 'ring-2 ring-sky-500',
-    running: 'ring-2 ring-emerald-500',
-    // 已开工停工 = 实心静态（底色见 richStyleOf 的 38% 混合；无 bot 颜色时退成淡底）
-    paused: '',
-    unstarted: 'border border-dashed border-muted-foreground/50 text-muted-foreground',
-};
 
-/** 首字母块取 Work 标题首字（worker 名现在统一 'worker'，取它分不出是哪件事） */
+/**
+ * 头像块取 Work 标题**前两个字**（只取一个字看不出是哪件事 —— 2026-12-30 用户；
+ * worker 名统一 'worker'，取它分不出是哪件事）。
+ */
 function initialOf(cell: CellView): string {
     const source = cell.workTitle.trim() || cell.workerName.trim();
-    const chars = Array.from(source);
-    return chars.length === 0 ? '?' : chars[0]!.toUpperCase();
+    const chars = Array.from(source).slice(0, 2);
+    return chars.length === 0 ? '?' : chars.join('').toUpperCase();
 }
 
-/** 头像块的 bot 颜色：字色 = bot.color，底色 = 同色 22%（已开工停工 38% = 更实的静态填充） */
-function richStyleOf(cell: CellView): React.CSSProperties | undefined {
-    if (cell.state === 'unstarted' || cell.workerColor === undefined) return undefined;
-    const mix = cell.state === 'paused' ? 38 : 22;
-    return {
-        color: cell.workerColor,
-        background: `color-mix(in oklab, ${cell.workerColor} ${mix}%, transparent)`,
-    };
-}
+/** 选中态 = 与标题栏按钮（workbench-shell `wb-tb-btn.on`）同一套主色效果（2026-12-30 用户：
+ *  按钮选择全 app 统一，别自己换一套颜色）：主色 20% 底 + 主色 45% 描边 + 底部 2px 主色条。 */
+const HONEY_SELECTED =
+    'border-primary/45 bg-primary/20 after:absolute after:inset-x-1 after:bottom-px after:h-0.5 after:rounded after:bg-primary';
 
-/** 多行丰富（u86）：大头像式——状态用 环 + 角标 同时表达多个 */
-function RichHoneycomb({ cells }: { cells: CellView[] }) {
+/** 丰富格的一个头像块（独立组件：要按 worker 会话查上下文 window 环） */
+function RichCell({ cell, selectedSessionId }: { cell: CellView; selectedSessionId?: string }) {
     const motion = useStatusMotion();
+    const window = useSessionWindowRatio(cell.lease?.sessionId ?? '');
+    const label = richLabelOf(cell, Date.now());
+    const motionClass = botStateMotionClass(cell.state, motion);
+    const pings = botStatePings(cell.state, motion);
+    const selected = selectedSessionId !== undefined && cell.lease?.sessionId === selectedSessionId;
+    const tone = selected
+        ? 'text-primary'
+        : cell.state === 'error'
+          ? 'text-destructive'
+          : cell.state === 'asking'
+            ? 'text-sky-500'
+            : cell.state === 'unstarted'
+              ? 'text-muted-foreground'
+              : 'text-foreground';
+    const interactive = cell.clickable ? 'cursor-pointer hover:brightness-110' : 'cursor-default';
+    const box = 36;
+    return (
+        <span className="relative inline-flex items-center justify-center" style={{ width: box, height: box }}>
+            {/* 头像外面那圈**实心状态圈去掉**，改画上下文 window 半圆环（所有 bot 头像同一份）—— 2026-12-30 用户 */}
+            <ContextWindowArc ratio={window.ratio} box={box} />
+            <button
+                type="button"
+                title={label}
+                aria-label={label}
+                aria-disabled={cell.clickable ? undefined : true}
+                tabIndex={cell.clickable ? 0 : -1}
+                data-honey-cell={cell.state}
+                data-honey-work={cell.workId}
+                data-honey-clickable={cell.clickable ? 'true' : 'false'}
+                data-honey-rich="true"
+                data-honey-selected={selected ? 'true' : undefined}
+                className={`relative flex size-7 items-center justify-center rounded-full border text-xs font-medium leading-none tracking-tighter ${motionClass} ${tone} ${interactive} ${
+                    cell.state === 'unstarted' ? BOT_STATE_DASHED : selected ? '' : 'border-transparent'
+                } ${selected ? HONEY_SELECTED : ''}`}
+                onClick={(event) => {
+                    event.stopPropagation();
+                    openWorkerOf(cell);
+                }}
+            >
+                {pings ? <RunningPing round /> : null}
+                <span aria-hidden>{initialOf(cell)}</span>
+                {(cell.activity?.pendingAsks ?? 0) > 0 ? <AskDot /> : null}
+                {(cell.activity?.queued ?? 0) > 0 ? <QueuedBadge /> : null}
+            </button>
+        </span>
+    );
+}
+
+/** 多行丰富（u86）：大头像式——头像（前两个字）+ 上下文 window 半圆环 + 角标 */
+function RichHoneycomb({ cells, selectedSessionId }: { cells: CellView[]; selectedSessionId?: string }) {
     if (cells.length === 0) return null;
     const hint = honeyHint(cells.length);
-    const now = Date.now();
     return (
         <div
             className="ml-8 mt-1.5 flex shrink-0 flex-wrap items-center gap-2"
@@ -370,42 +418,13 @@ function RichHoneycomb({ cells }: { cells: CellView[] }) {
             title={hint}
             aria-label={hint}
         >
-            {cells.map((cell) => {
-                const label = richLabelOf(cell, now);
-                // 在跑动效与主 bot 同构（同一份 statusMotion 偏好）
-                const motionClass = cell.state === 'running' ? runningMotionClass(motion) : '';
-                const tone = `${RICH_RING[cell.state]} ${motionClass}`;
-                const fallbackFill =
-                    cell.workerColor === undefined && cell.state !== 'unstarted'
-                        ? 'bg-foreground/10 text-foreground'
-                        : '';
-                const interactive = cell.clickable ? 'cursor-pointer hover:brightness-110' : 'cursor-default';
-                return (
-                    <button
-                        key={cell.workId}
-                        type="button"
-                        title={label}
-                        aria-label={label}
-                        aria-disabled={cell.clickable ? undefined : true}
-                        tabIndex={cell.clickable ? 0 : -1}
-                        data-honey-cell={cell.state}
-                        data-honey-work={cell.workId}
-                        data-honey-clickable={cell.clickable ? 'true' : 'false'}
-                        data-honey-rich="true"
-                        className={`relative flex size-7 items-center justify-center rounded-full text-xs font-medium ${tone} ${fallbackFill} ${interactive}`}
-                        style={richStyleOf(cell)}
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            openWorkerOf(cell);
-                        }}
-                    >
-                        {cell.state === 'running' && motion === 'ping' ? <RunningPing round /> : null}
-                        <span aria-hidden>{initialOf(cell)}</span>
-                        {(cell.activity?.pendingAsks ?? 0) > 0 ? <AskDot /> : null}
-                        {(cell.activity?.queued ?? 0) > 0 ? <QueuedBadge /> : null}
-                    </button>
-                );
-            })}
+            {cells.map((cell) => (
+                <RichCell
+                    key={cell.workId}
+                    cell={cell}
+                    {...(selectedSessionId === undefined ? {} : { selectedSessionId })}
+                />
+            ))}
         </div>
     );
 }
@@ -416,6 +435,9 @@ function ProjectsBlock({ context }: { context: NavContext }) {
     const chats = useChats();
     const works = useWorks();
     const bots = useBots();
+    // 导航栏选中的 subbot（当前打开的是某个 worker 会话）→ 蜂窝上那一格标出选中（2026-12-30 用户）
+    const selectedChat = useSelectedChat();
+    const selectedWorkerSessionId = selectedChat?.type === 'worker' ? selectedChat.id : undefined;
     const { open, host } = context;
     // 拉 worker 租约 + 按 Work 投影的 worker 活动（u85）：收到项目房广播 `lease.changed` /
     // 重连 `ready` 时即时重拉；5s 轮询降为兜底（传输层没有 watch 的宿主 / 丢事件时靠它）
@@ -539,6 +561,7 @@ function ProjectsBlock({ context }: { context: NavContext }) {
                     activity={liveActivity}
                     bots={bots}
                     compact={!open}
+                    {...(selectedWorkerSessionId === undefined ? {} : { selectedWorkerSessionId })}
                     onCreateWork={host.onCreateWork}
                     onRequestDelete={host.onRequestDelete}
                 />
@@ -561,6 +584,7 @@ const ProjectRow = React.memo(function ProjectRow({
     compact,
     onCreateWork,
     onRequestDelete,
+    selectedWorkerSessionId,
 }: {
     project: Chat;
     /** 批 15：只用来算蜂窝状态，不再当导航子行渲染 */
@@ -571,6 +595,8 @@ const ProjectRow = React.memo(function ProjectRow({
     compact: boolean;
     onCreateWork: (projectId: string) => void;
     onRequestDelete: (chat: Chat) => void;
+    /** 当前选中的 worker 会话 id（导航里那一格标选中） */
+    selectedWorkerSessionId?: string;
 }) {
     const { id } = project;
     const cells = React.useMemo(() => cellsOf(id, works, leases, activity, bots), [id, works, leases, activity, bots]);
@@ -584,12 +610,16 @@ const ProjectRow = React.memo(function ProjectRow({
                 compact={compact}
                 onCreateWork={create}
                 onRequestDelete={onRequestDelete}
-                trailing={oneLine && !compact ? <Honeycomb cells={cells} inline /> : undefined}
+                trailing={
+                    oneLine && !compact ? (
+                        <Honeycomb cells={cells} inline {...(selectedWorkerSessionId === undefined ? {} : { selectedSessionId: selectedWorkerSessionId })} />
+                    ) : undefined
+                }
             />
             {compact || oneLine ? null : density === 'rich' ? (
-                <RichHoneycomb cells={cells} />
+                <RichHoneycomb cells={cells} {...(selectedWorkerSessionId === undefined ? {} : { selectedSessionId: selectedWorkerSessionId })} />
             ) : (
-                <Honeycomb cells={cells} />
+                <Honeycomb cells={cells} {...(selectedWorkerSessionId === undefined ? {} : { selectedSessionId: selectedWorkerSessionId })} />
             )}
         </div>
     );

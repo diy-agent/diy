@@ -510,6 +510,18 @@ export interface SkillReadRow {
     readonly raw?: string;
 }
 
+/** 连接断开 / 重连窗口里的 RPC 失败 → 人话（别把 `Client disposed` / `rpc 连接断开` 原样甩给用户） */
+function friendlyCallError(error: unknown): unknown {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    const code = (error as { code?: unknown } | null)?.code;
+    const disconnected =
+        code === 'DISPOSED' ||
+        /Client disposed/i.test(message) ||
+        /rpc 连接(断开|超时|已关闭)/.test(message);
+    if (!disconnected) return error;
+    return new Error('连接已断开（正在自动重连，连上后会自动补齐）');
+}
+
 export class RpcChatClient implements ChatClient {
     private readonly hub: StreamHub;
 
@@ -528,7 +540,9 @@ export class RpcChatClient implements ChatClient {
 
     /** 命令面：`diy.<method>` */
     private call<T>(method: string, input: unknown): Promise<T> {
-        return this.hub.invoke<T>(`diy.${method}`, input);
+        return this.hub.invoke<T>(`diy.${method}`, input).catch((error: unknown) => {
+            throw friendlyCallError(error);
+        });
     }
 
     // ── 命令面（UI 直接用：store / drafts / TaskPanel）──────────────
@@ -592,7 +606,13 @@ export class RpcChatClient implements ChatClient {
     readonly works = {
         /** Work 列表（works.list）：Work 不在 chat.list 里了，侧栏 Work 行 / 工作视图用它（带 lastActivityAt） */
         list: (input: { projectId?: string } = {}): Promise<{ works: WorkRow[] }> => this.call('works.list', input),
-        create: (input: { projectId: string; title: string; dir?: string }): Promise<WorkRow> =>
+        create: (input: {
+            projectId: string;
+            title: string;
+            dir?: string;
+            /** 必填：至少 1 条 WorkItem（建 Work 时一起建，状态 open） */
+            workItems: string[];
+        }): Promise<WorkRow> =>
             this.call('works.create', input),
         update: (input: {
             id: string;
@@ -611,9 +631,13 @@ export class RpcChatClient implements ChatClient {
             data?: Record<string, unknown>;
         }): Promise<WorkRow> => this.call('works.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('works.remove', { id }),
-        /** Work 级验收（done WorkItem 全 closed + Work 归档）；前端 RPC = 人点的动作 → actor human */
-        accept: (id: string): Promise<{ ok: boolean; status: 'closed' }> =>
-            this.call('works.accept', { id, actor: HUMAN_ACTOR }),
+        /** Work 级验收 / 结案（done WorkItem 全 closed + Work 归档）；前端 RPC = 人点的动作 → actor human */
+        accept: (id: string, note?: string): Promise<{ ok: boolean; status: 'closed' }> =>
+            this.call('works.accept', {
+                id,
+                actor: HUMAN_ACTOR,
+                ...(note === undefined || note.trim() === '' ? {} : { note: note.trim() }),
+            }),
         /** Work 级打回（done WorkItem 回 open；原因写 journal） */
         reject: (id: string, reason?: string): Promise<{ ok: boolean; status: 'open' }> =>
             this.call('works.reject', {

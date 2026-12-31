@@ -5,11 +5,11 @@
 //  用户报的就是「项目/任务无法修改名称」）。
 // 行为统一在这里：回车提交、Esc 取消、失焦提交，提交失败由 store 亮错误。
 
-import { CircleCheck, CircleDot, Folder } from 'lucide-react';
+import { CircleCheck, CircleDashed, CircleDot, Folder } from 'lucide-react';
 import * as React from 'react';
 
 import { useEnterSubmit } from '@diy-agent/agent-ui';
-import { chatTitle, navInkOf, statusMeta, taskStatusOf, type Chat } from '../model';
+import { chatTitle, navInkOf, statusInkOf, statusMeta, taskStatusOf, type Chat } from '../model';
 import { StatusMotionMark, useStatusMotion } from '../statusMotion';
 import { isPlainLeftClick } from './link';
 import { useDraftForm } from '../drafts';
@@ -241,6 +241,47 @@ export function StatusGlyph({
         <span
             className={`relative inline-flex shrink-0 ${ink} ${className}`}
             title={`${broken ? '上一轮出错 · ' : ''}${running ? '正在运行 · ' : ''}${kindText}`}
+        >
+            {running ? (
+                <StatusMotionMark icon={Icon} iconClass={iconClass} strokeWidth={2.4} />
+            ) : (
+                <Icon className={iconClass} strokeWidth={2.4} />
+            )}
+        </span>
+    );
+}
+
+/**
+ * bot 状态图标（无容器形状）：与导航栏 `StatusGlyph` **同一套颜色 + 动效口径**
+ * （出错红 > 在跑绿（呼吸/扩散/旋转，读 Theme 面板那份偏好）> 常态灰）。
+ *
+ * 给「不属于任务 / 项目房间」的 bot 用 —— 工作视图里的 worker 子 bot 卡片，
+ * 形状固定是圆点（GitHub open 读法），与导航栏那颗同一个语言。
+ */
+export function BotStatusGlyph({
+    running = false,
+    broken = false,
+    dashed = false,
+    className = '',
+    iconClass = 'size-3.5',
+}: {
+    running?: boolean;
+    broken?: boolean;
+    /** 没派 bot（占位）：虚线圆（CircleDashed）—— 与「有 bot」的实线圆（CircleDot）区分开 */
+    dashed?: boolean;
+    className?: string;
+    iconClass?: string;
+}): React.JSX.Element {
+    const ink = statusInkOf(broken, running);
+    const Icon = dashed ? CircleDashed : CircleDot;
+    return (
+        <span
+            data-bot-status-glyph
+            data-running={running ? 'true' : 'false'}
+            data-broken={broken ? 'true' : 'false'}
+            data-dashed={dashed ? 'true' : undefined}
+            className={`relative inline-flex shrink-0 ${ink} ${className}`}
+            title={`${broken ? '上一轮出错 · ' : ''}${running ? '正在运行' : dashed ? '还没派 bot' : '空闲'}`}
         >
             {running ? (
                 <StatusMotionMark icon={Icon} iconClass={iconClass} strokeWidth={2.4} />

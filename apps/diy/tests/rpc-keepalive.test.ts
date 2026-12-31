@@ -54,4 +54,63 @@ describe('/rpc 流保活帧', () => {
             await new Promise<void>((resolve) => server.close(() => resolve()));
         }
     });
+
+    it('单条流队列有上限：慢消费时丢过期 streaming item（留最新），不会无界增长', async () => {
+        // attach 一次性灌 5000 条流式 item（队列上限 3000）：留最新的一批（n=2000..4999）
+        const rpc = createRpcSocket({
+            path: RPC_PATH,
+            keepAliveMs: 0,
+            attach: (_chat, sink) => {
+                for (let i = 0; i < 5000; i += 1) {
+                    sink({ kind: 'item', item: { id: 'm1', status: 'streaming', n: i } });
+                }
+                return () => undefined;
+            },
+            hasChat: () => true,
+        });
+        const server: Server = createServer((_req, res) => {
+            res.statusCode = 404;
+            res.end();
+        });
+        server.on('upgrade', (req, socket, head) => {
+            rpc.handleUpgrade(req, socket, head);
+        });
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const address = server.address();
+        if (address === null || typeof address === 'string') throw new Error('没有端口');
+
+        const transport = new WsTransport(
+            await connectWs(`ws://127.0.0.1:${address.port}${RPC_PATH}`, { timeoutMs: 2_000 }),
+        );
+        const binding = new ChannelClientBinding(transport);
+        const controller = new AbortController();
+        try {
+            const handle = await binding.serverStream('chat', { input: { chat: 'any' } }, { signal: controller.signal });
+            const iterator = handle[Symbol.asyncIterator]();
+            expect((await iterator.next()).value).toEqual({ kind: 'ready' });
+            let count = 0;
+            let lastN = -1;
+            for (;;) {
+                const next = await Promise.race([
+                    iterator.next(),
+                    new Promise<null>((resolve) => setTimeout(() => resolve(null), 200)),
+                ]);
+                if (next === null || next.done === true) break;
+                const value = next.value as { kind?: string; item?: { n?: number } };
+                if (value.kind === 'item') {
+                    count += 1;
+                    lastN = value.item?.n ?? lastN;
+                }
+            }
+            expect(count).toBeLessThanOrEqual(3000);
+            expect(count).toBeGreaterThan(0);
+            // 丢的是最早的 streaming item：最后收到的是最新那条
+            expect(lastN).toBe(4999);
+        } finally {
+            controller.abort();
+            transport.close();
+            rpc.close();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+    });
 });

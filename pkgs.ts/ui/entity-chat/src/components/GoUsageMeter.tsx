@@ -6,7 +6,8 @@
 //
 // 色档走共享 `Progress` 的三档（DESIGN 状态色）：primary 常规 / amber 接近阈值 / destructive 超限。
 
-import { TriangleAlert } from 'lucide-react';
+import { TriangleAlert, X } from 'lucide-react';
+import * as React from 'react';
 
 import { Button, Progress } from '@diy-agent/ui-shadcn';
 
@@ -118,17 +119,41 @@ export function ChatGoUsageMeter({ chat, showRefresh = false }: { chat: Chat; sh
  * 只提醒、不拦发送（`percent` 的判定在 `goLimitWarningOf`）：客户端的快照最多 60s 旧，
  * 真被拒时错误话术里已经带上 limitName / resetsAt（见 agent/errors.ts）。
  */
+/** 关闭记忆（localStorage）：值 = 被关掉的那条提示指纹（账号|窗口|状态|重置时刻） */
+const GO_LIMIT_NOTICE_DISMISS_KEY = 'diy:go-limit-notice.dismissed';
+
+function readDismissedNotice(): string {
+    try {
+        return localStorage.getItem(GO_LIMIT_NOTICE_DISMISS_KEY) ?? '';
+    } catch {
+        return '';
+    }
+}
+
+function writeDismissedNotice(value: string): void {
+    try {
+        localStorage.setItem(GO_LIMIT_NOTICE_DISMISS_KEY, value);
+    } catch {
+        /* 存储不可用：本次会话仍关掉（组件 state） */
+    }
+}
+
 export function GoLimitNotice({ chatId }: { chatId: string }) {
     const modelKey = useEffectiveModelKeyOfChat(chatId);
     const account = goAccountOf(modelKey);
     const { snapshot } = useGoUsage();
+    const [dismissed, setDismissed] = React.useState(readDismissedNotice);
     const usage = goAccountUsageOf(snapshot, account);
     const warning = goLimitWarningOf(usage);
     if (warning === undefined || account === undefined) return null;
+    // 指纹含 账号 / 窗口 / 状态 / 重置时刻：关掉后同一状态不再弹；
+    // 升档（快满 → 已用尽）或换了窗口 / 重置后是新提示，会再出现。
+    const noticeKey = `${account}|${warning.window}|${warning.status}|${warning.resetsAt}`;
+    if (dismissed === noticeKey) return null;
     const reset = formatGoReset(warning.resetsAt);
     const lead =
         warning.status === 'rate-limited'
-            ? '额度已用尽，现在发送会被上游 429'
+            ? '已用尽，现在发送会被上游 429'
             : '接近上限，可能很快被限流';
     return (
         <div
@@ -137,10 +162,23 @@ export function GoLimitNotice({ chatId }: { chatId: string }) {
             className="mx-4 mb-2 flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-600"
         >
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-            <span>
+            <span className="min-w-0 flex-1">
                 opencode-go 账号 <span className="font-mono">{account}</span> 的{warning.label}额度已用{' '}
                 <span className="tabular-nums">{warning.percent}%</span>（{lead}；预计 {reset} 重置）
             </span>
+            <button
+                type="button"
+                data-testid="go-limit-notice-dismiss"
+                aria-label="关闭额度提示"
+                title="关闭这条提示（同一状态不再显示；额度用尽或重置后会再提醒）"
+                className="-mr-0.5 shrink-0 rounded p-0.5 text-amber-600/80 hover:bg-amber-500/20 hover:text-amber-700"
+                onClick={() => {
+                    writeDismissedNotice(noticeKey);
+                    setDismissed(noticeKey);
+                }}
+            >
+                <X className="size-3.5" aria-hidden="true" />
+            </button>
         </div>
     );
 }

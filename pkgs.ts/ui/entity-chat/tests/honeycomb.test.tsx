@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
     works: [] as Chat[],
     bots: {} as Record<string, { name?: string; color?: string }>,
     density: 'two-line' as HoneyDensity,
+    selectedChat: undefined as Chat | undefined,
     activity: {
         listener: null as null | ((frame: { chats: Array<{ id: string; botIds: string[] }> }) => void),
     },
@@ -43,10 +44,15 @@ vi.mock('../src/store', () => ({
             };
         },
     },
-    actions: { refresh: mocks.refresh },
+    actions: { refresh: mocks.refresh, refreshSessions: () => undefined },
+    useProviders: () => [],
+    useSessionInfoOf: () => undefined,
+    useSessionModelOf: () => '',
+    useSessionCacheOf: () => undefined,
     useChats: () => mocks.chats,
     useWorks: () => mocks.works,
     useBots: () => mocks.bots,
+    useSelectedChat: () => mocks.selectedChat,
 }));
 vi.mock('../src/components/ChatRow', () => ({ ChatRow: () => null }));
 vi.mock('../src/nav/honeyDensity', () => ({ useHoneyDensity: () => mocks.density }));
@@ -426,17 +432,17 @@ describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
             ['w-todo', 'unstarted'],
         ]);
 
-        // 首字母块：Work 标题首字；带 bot 颜色的字色 + 淡底（color-mix）
+        // 头像块：Work 标题前两个字（一个字看不出哪件事）；**不带 bot 颜色**（统一中性 token）—— 2026-12-30 用户
         const runCell = cells[0]!;
-        expect(runCell.textContent).toContain('蜂');
-        // （happy-dom 会把不认识的 color-mix background 剥掉，只验字色；背景与共享 BotAvatar 同一写法）
-        expect(runCell.getAttribute('style')).toContain('#fbbf24');
-        // 在跑 = 绿环呼吸
-        expect(runCell.className).toContain('ring-emerald-500');
+        expect(runCell.textContent).toContain('蜂巢');
+        expect(runCell.getAttribute('style')).toBeNull();
+        // 实心状态圈去掉了（2026-12-30）：状态靠文字色 + 在跑动效；头像外是上下文 window 半圆环
+        expect(runCell.className).not.toContain('ring-emerald-500');
         expect(runCell.className).toContain('animate-pulse');
-        // 出错 = 红边 + 红边压过状态，但有待答 / 排队角标同时表达
+        expect(container.querySelectorAll('[data-context-window-arc]').length).toBeGreaterThan(0);
+        // 出错 = 字色破坏色（红），待答 / 排队角标同时表达
         const errCell = cells[1]!;
-        expect(errCell.className).toContain('ring-destructive');
+        expect(errCell.className).toContain('text-destructive');
         expect(errCell.textContent).toContain('?');
         expect(errCell.querySelector('.lucide-hourglass')).not.toBeNull();
         // hover 给全：work 标题 + worker 名 + 状态 + 最后活动
@@ -509,6 +515,40 @@ describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
             expect(ping?.querySelector('.animate-ping')).not.toBeNull();
         } finally {
             setStatusMotion('breathe');
+        }
+    });
+
+    it('选中的 worker 会话 → 蜂窝里对应那格标出选中（data-honey-selected），其它格不选', async () => {
+        mocks.list.mockResolvedValue({ workers: [LEASE_ACTIVE, LEASE_RELEASED], activity: {} });
+        mocks.works = [work('w-run', '在跑'), work('w-pause', '干过'), work('w-todo', '没开工')];
+        mocks.selectedChat = { id: 'sess-run', type: 'worker' } as unknown as Chat;
+        try {
+            await mount();
+            const selected = [...container.querySelectorAll('[data-honey-selected="true"]')];
+            expect(selected).toHaveLength(1);
+            expect(selected[0]?.getAttribute('data-honey-work')).toBe('w-run');
+        } finally {
+            mocks.selectedChat = undefined;
+        }
+    });
+
+    it('rich 密度下选中的 worker 头像用标题栏按钮同一套主色选中态（不用 sky 自造一套）', async () => {
+        // 2026-12-30 用户：按钮选择全 app 统一（看标题栏 wb-tb-btn.on）—— 主色 20% 底 + 45% 描边 + 底部主色条
+        mocks.density = 'rich';
+        mocks.list.mockResolvedValue({ workers: [LEASE_ACTIVE], activity: {} });
+        mocks.works = [work('w-run', '在跑')];
+        mocks.selectedChat = { id: 'sess-run', type: 'worker' } as unknown as Chat;
+        try {
+            await mount();
+            const selected = container.querySelector<HTMLElement>('[data-honey-selected="true"]');
+            expect(selected).not.toBeNull();
+            expect(selected?.className).toContain('bg-primary/20');
+            expect(selected?.className).toContain('border-primary/45');
+            expect(selected?.className).toContain('text-primary');
+            expect(selected?.className).toContain('after:bg-primary');
+            expect(selected?.className).not.toContain('sky');
+        } finally {
+            mocks.selectedChat = undefined;
         }
     });
 

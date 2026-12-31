@@ -140,7 +140,7 @@ describe('/rpc 房间事件流', () => {
              */
             const created = await binding.invoke<unknown, { id: string; number?: number; taskDir?: string }>(
                 'diy.works.create',
-                { input: { projectId: 'proj:diy', title: 'RPC 任务' } },
+                { input: { projectId: 'proj:diy', title: 'RPC 任务', workItems: ['做 RPC 任务'] } },
             );
             expect(created.id).toMatch(/^[0-9a-f-]{36}$/);
             expect(created.number).toBeGreaterThan(0);
@@ -587,14 +587,16 @@ describe('/rpc 房间事件流', () => {
 
             // 新建 Work 也广播：项目页 / 导航蜂窝立即看到新 Work
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { projectId: 'proj:diy', title: '验收广播测试' },
+                input: { projectId: 'proj:diy', title: '验收广播测试', workItems: ['验收广播条目'] },
             });
             await waitFor(() => events.some((event) => event.kind === 'ledger.changed'));
 
-            // 种一条 done 的 WorkItem（直接落库绕过模型）→ 可验收
+            // 建 Work 时带的那条 WorkItem 标 done（直接落库绕过模型）→ 可验收
             const seed = openStore(join(home, 'diy.db'));
             try {
-                seed.saveWorkItem({ workId: created.id, workitem: '验收广播测试条目', status: 'done' });
+                const item = seed.listWorkItems(created.id)[0];
+                if (item === undefined) throw new Error('建 Work 时没建出 WorkItem');
+                seed.saveWorkItem({ workId: created.id, id: item.id, workitem: item.workitem, status: 'done' });
             } finally {
                 seed.db.close();
             }
@@ -737,7 +739,7 @@ describe('works.spawn：给 Work 派执行者（worker；Work #281：1:1）', ()
         const binding = new ChannelClientBinding(transport);
         try {
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { title: 'spawn 任务', projectId: 'proj:diy' },
+                input: { title: 'spawn 任务', projectId: 'proj:diy', workItems: ['做 spawn 任务'] },
             });
             const spawned = await binding.invoke<
                 unknown,
@@ -800,7 +802,7 @@ describe('works.spawn：给 Work 派执行者（worker；Work #281：1:1）', ()
         const binding = new ChannelClientBinding(transport);
         try {
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { title: '幂等 spawn', projectId: 'proj:diy' },
+                input: { title: '幂等 spawn', projectId: 'proj:diy', workItems: ['做幂等 spawn'] },
             });
             const first = await binding.invoke<unknown, { worker: { workerBotId: string }; created: boolean }>(
                 'diy.works.spawn',
@@ -1322,7 +1324,7 @@ describe('Work 评审闭环（works.report / reviewApprove / reviewReject / revi
         const binding = new ChannelClientBinding(transport);
         try {
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { title: '评审闭环', projectId: 'proj:diy' },
+                input: { title: '评审闭环', projectId: 'proj:diy', workItems: ['走评审闭环'] },
             });
             const workId = created.id;
             await binding.invoke('diy.works.spawn', {
@@ -1470,7 +1472,7 @@ describe('works.worker.* RPC（执行者 1:1：assign / heartbeat / release / re
         const binding = new ChannelClientBinding(transport);
         try {
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { title: 'worker RPC 任务', projectId: 'proj:diy' },
+                input: { title: 'worker RPC 任务', projectId: 'proj:diy', workItems: ['做 worker RPC 任务'] },
             });
             const workId = created.id;
             const seed = openStore(join(home, 'diy.db'));
@@ -1573,7 +1575,7 @@ describe('works.worker.* RPC（执行者 1:1：assign / heartbeat / release / re
         const binding = new ChannelClientBinding(transport);
         try {
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { title: 'activity 任务', projectId: 'proj:diy' },
+                input: { title: 'activity 任务', projectId: 'proj:diy', workItems: ['做 activity 任务'] },
             });
             await binding.invoke('diy.works.worker.assign', { input: { workId: created.id } });
             const listed = await binding.invoke<

@@ -93,6 +93,45 @@ describe('ConversationStore', () => {
         expect(notified).toBe(0);
     });
 
+    it('流式 item 合帧通知：高频 streaming 更新只通知一次（state 仍最新）；done 立刻通知', async () => {
+        const { client, watchers } = fakeClient([emptySnapshot]);
+        const store = new ConversationStore(client, 'proj:x');
+        await new Promise((r) => setTimeout(r, 0));
+        let notified = 0;
+        store.subscribe(() => {
+            notified += 1;
+        });
+        const item = (text: string, status: 'streaming' | 'done') =>
+            ({
+                id: 'm1',
+                seq: 1,
+                order: 1,
+                turn: 1,
+                turnId: 't1',
+                at: 1,
+                status,
+                type: 'chat',
+                data: { text },
+            }) as never;
+
+        // 首条 streaming：leading 立刻通知
+        watchers[0]!({ kind: 'item', item: item('a', 'streaming') });
+        expect(notified).toBe(1);
+        // 紧接着的高频 delta：合帧（不每条都通知），但 get() 已经是最新文本
+        for (const text of ['ab', 'abc', 'abcd']) {
+            watchers[0]!({ kind: 'item', item: item(text, 'streaming') });
+        }
+        expect((store.get().items[0] as { data?: { text?: string } }).data?.text).toBe('abcd');
+        expect(notified).toBe(1);
+        // 到点补一次 trailing 通知（反应最新状态）
+        await new Promise((r) => setTimeout(r, 160));
+        expect(notified).toBe(2);
+        expect((store.get().items[0] as { data?: { text?: string } }).data?.text).toBe('abcd');
+        // 非 streaming（done）立刻通知（不排到下一个窗口）
+        watchers[0]!({ kind: 'item', item: item('abcd', 'done') });
+        expect(notified).toBe(3);
+    });
+
     it('dispose：退掉常驻订阅（连接是共用的，没有「收掉这个房间的连接」这回事）', () => {
         const { client, unsubscribed } = fakeClient([emptySnapshot]);
         const store = new ConversationStore(client, 'proj:x');

@@ -9,7 +9,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 
-import { ChannelServerBinding, RpcSchema } from '@diy-agent/rpc';
+import { ChannelServerBinding, RpcSchema, type EnvelopeTransport } from '@diy-agent/rpc';
 import { WsTransport } from '@diy-agent/rpc/ws';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
@@ -42,6 +42,16 @@ export const KEEPALIVE_KIND = 'keepalive';
 
 /** 默认保活间隔（ms）：客户端 StreamHub 的静默阈值（缺省 30s）必须大于它 */
 export const DEFAULT_KEEPALIVE_MS = 10_000;
+
+/**
+ * 单条连接允许攒的**待发字节**上限（2026-12-31 加固）：客户端标签页冻结 / 沉睡读不动时，
+ * 内核 socket 缓冲写满后 `ws.send` 的剩余数据会堆在 Node 进程内存里，不设上限能涨到 GB 级把服务撑爆。
+ * 超过这个量直接 terminate 这条连接（回收内存；客户端 StreamHub 会退避重连、ready 后重拉快照自愈）。
+ */
+export const DEFAULT_MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
+
+/** 单条流攒着的未消费帧上限（防御消费方真被卡住时无界增长；正常时消费方立刻取走） */
+const MAX_QUEUED_FRAMES = 3000;
 
 export const eventsApi = RpcSchema.group({
     children: {
@@ -93,6 +103,8 @@ export interface RpcSocketOptions {
     path: string;
     /** 空闲保活帧间隔（ms；<=0 关掉，测试用；缺省 `DEFAULT_KEEPALIVE_MS`） */
     keepAliveMs?: number;
+    /** 单条连接待发字节上限（缺省 `DEFAULT_MAX_BUFFERED_BYTES`）；超了直接断连（客户端自愈）。测试可调小 */
+    maxBufferedBytes?: number;
 }
 
 export interface RpcSocket {
@@ -120,6 +132,8 @@ function chatFrames(
 ): AsyncGenerator<Frame> {
     const queue: Frame[] = [];
     let wake: (() => void) | undefined;
+    /** 队列被结构性帧塞满（无 streaming item 可丢）：结束这条流，客户端重连 + 快照自愈 */
+    let overflowed = false;
 
     const ping = (): void => {
         const resolve = wake;
@@ -127,18 +141,29 @@ function chatFrames(
         resolve?.();
     };
 
-    const off = attach(chatId, (frame) => {
+    const isStreamingItemFrame = (frame: Frame): boolean => {
+        const value = frame as { kind?: unknown; item?: { status?: unknown } } | null;
+        return value?.kind === 'item' && value.item?.status === 'streaming';
+    };
+    const enqueue = (frame: Frame): void => {
+        if (queue.length >= MAX_QUEUED_FRAMES) {
+            // 先丢最早的一条 streaming item：每条都是累计全文的整条快照，丢中间态不丢信息
+            const index = queue.findIndex(isStreamingItemFrame);
+            if (index >= 0) queue.splice(index, 1);
+            else overflowed = true;
+        }
         queue.push(frame);
         ping();
-    });
+    };
+
+    const off = attach(chatId, enqueue);
     const onAbort = (): void => ping();
     signal.addEventListener('abort', onAbort, { once: true });
     // 空闲保活：流没事发生也要定期吐一条 keepalive，让客户端的静默卡死检测有据可依
     let keepAlive: ReturnType<typeof setInterval> | undefined;
     if (keepAliveMs > 0) {
         keepAlive = setInterval(() => {
-            queue.push({ kind: KEEPALIVE_KIND });
-            ping();
+            enqueue({ kind: KEEPALIVE_KIND });
         }, keepAliveMs);
         (keepAlive as { unref?: () => void }).unref?.();
     }
@@ -148,9 +173,9 @@ function chatFrames(
             // 声明保活间隔：客户端（StreamHub）据此启用静默看门狗；老服务端不带这个字段，
             // 新客户端看到缺省会关掉看门狗（不会把正常的空闲流当卡死每 30s 重开一遍）
             yield keepAliveMs > 0 ? { kind: 'ready', keepaliveMs: keepAliveMs } : { kind: 'ready' };
-            while (!signal.aborted) {
+            while (!signal.aborted && !overflowed) {
                 if (queue.length === 0) await new Promise<void>((resolve) => (wake = resolve));
-                while (queue.length > 0) yield queue.shift();
+                while (queue.length > 0 && !overflowed) yield queue.shift();
             }
         } finally {
             off();
@@ -174,11 +199,32 @@ export function createRpcSocket(options: RpcSocketOptions): RpcSocket {
         }));
 
     const keepAliveMs = options.keepAliveMs ?? DEFAULT_KEEPALIVE_MS;
+    const maxBufferedBytes = options.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES;
 
     wss.on('connection', (socket: WebSocket) => {
         const state: ConnState = { conn: `ws-${++seq}`, chats: new Set(), since: Date.now() };
         conns.set(socket, state);
-        const binding = new ChannelServerBinding(new WsTransport(socket));
+        const rawTx = new WsTransport(socket);
+        /*
+         * 慢客户端保护（2026-12-31）：标签页冻结 / 沉睡读不动 → socket 缓冲写满后 `ws.send`
+         * 的积压留在本进程内存里，不设上限能涨到 GB 级把服务 OOM 掉。超阈值直接 terminate
+         * 这条连接（内存立刻回收；客户端 StreamHub 退避重连，新流 ready → 快照重拉，数据不丢）。
+         */
+        let droppedForBuffer = false;
+        const tx: EnvelopeTransport = {
+            send(payload: unknown): void {
+                if (droppedForBuffer) return;
+                if (socket.bufferedAmount > maxBufferedBytes) {
+                    droppedForBuffer = true;
+                    socket.terminate();
+                    return;
+                }
+                rawTx.send(payload);
+            },
+            on: (handler) => rawTx.on(handler),
+            onClose: (cb) => rawTx.onClose(cb),
+        };
+        const binding = new ChannelServerBinding(tx);
 
         binding._on('chat', eventsApi.chat, async function* ({ input, signal }) {
             const chat = input.chat;

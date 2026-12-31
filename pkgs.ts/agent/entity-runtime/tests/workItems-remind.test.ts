@@ -101,12 +101,12 @@ describe('B 档的触发条件', () => {
         expect(envelopeHint(ALL, state({ humanSince: true }))).toContain('有人发言');
     });
 
-    it('有 done 待验收：auto 挡说系统自动验收（不用等人），human 挡说等人点', () => {
+    it('有 done 待验收：auto 挡说调 works.accept 结案（不自动关），human 挡说等人点', () => {
         const autoHint = envelopeHint(ALL, state({ waiting: ['#1'], approvalMode: 'auto' }));
         expect(autoHint).toContain('#1 已标 done 等验收');
         expect(autoHint).toContain('自动挡');
-        expect(autoHint).toContain('系统会自动验收');
-        expect(autoHint).not.toContain('accept');
+        expect(autoHint).toContain('works.accept');
+        expect(autoHint).toContain('不调不会自动关');
         const humanHint = envelopeHint(ALL, state({ waiting: ['#1'], approvalMode: 'human' }));
         expect(humanHint).toContain('人接管挡');
         expect(humanHint).toContain('等人点验收');

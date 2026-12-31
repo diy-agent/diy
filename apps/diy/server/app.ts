@@ -245,7 +245,6 @@ import {
 import { recoverAll, recoverTargets } from '@diy-agent/diy-maintenance';
 import { createWorkReviewService, type WorkReviewService } from './work-review';
 import { buildWorkerPrompt } from './worker-prompt';
-import { createAutoAcceptScheduler, type AutoAcceptScheduler } from './auto-accept';
 import {
     createFlowLoopSupervisor,
     DEFAULT_FLOW_LOOP_SETTINGS,
@@ -598,8 +597,6 @@ let contextChaos: ContextChaos | undefined;
 let flowsConfig: FlowCatalog = defaultFlowCatalog();
 /** 全局审批挡默认（`<home>/flow/settings.json`）：启动读一次，RPC 写后就地换 */
 let flowSettings: FlowSettings = { approvalMode: 'auto' };
-/** auto 挡自动验收 / 归档的轻量调度器（2026-12-30 Work #276）：组合根装配，事件驱动 + 兜底扫描 */
-let autoAcceptScheduler: AutoAcceptScheduler | undefined;
 
 /**
  * 生效的审批挡（三层，Work #276）：Work 覆写 → project bot 覆写 → 全局 → 默认 auto。
@@ -1087,6 +1084,53 @@ function broadcast(chatId: string, payload: ChatFrame): void {
 }
 
 /**
+ * 流式 item 合流（2026-12-31，修「页面卡在 delta 事件接收中」）。
+ *
+ * 模型每吐一个 delta，Projector 就产出一条**整条 item**（data.text 是累计全文）→ broadcast →
+ * 客户端每条都重算时间线 + 重渲整页。90 步 / 4.4 万输出 token 的回合 ≈ 上万条事件、
+ * O(n²) 字节 + 上万次整页重渲：浏览器主线程被 delta 淹死（页面卡住、点不动），刷新才看到完成。
+ *
+ * 这里按 (chatId, itemId) 合并 streaming 更新：同一 item 最多每 STREAM_COALESCE_MS 发一次最新版
+ * （每条都是整条快照，合并只省中间态、不丢信息）。非 streaming 事件（done/failed item、turn.end、
+ * running…）先把缓冲冲干净再发，顺序不乱；终态 item 直接顶掉同 id 的旧 streaming 缓冲。
+ */
+const STREAM_COALESCE_MS = 100;
+const streamPending = new Map<string, Map<string, Extract<ChatFrame, { kind: 'item' }>['item']>>();
+const streamFlushTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** 把某个房间攒着的 streaming item 按入队顺序冲出去 */
+function flushStreamPending(chatId: string): void {
+    const pending = streamPending.get(chatId);
+    if (pending === undefined) return;
+    streamPending.delete(chatId);
+    for (const item of pending.values()) broadcast(chatId, { kind: 'item', item });
+}
+
+/** 发一条房间事件（流式 item 合并在这一层；见 STREAM_COALESCE_MS 注释） */
+function emitRoomEvent(chatId: string, event: ChatFrame): void {
+    if (event.kind === 'item' && event.item.status === 'streaming') {
+        let pending = streamPending.get(chatId);
+        if (pending === undefined) {
+            pending = new Map();
+            streamPending.set(chatId, pending);
+        }
+        pending.set(event.item.id, event.item);
+        if (!streamFlushTimers.has(chatId)) {
+            const timer = setTimeout(() => {
+                streamFlushTimers.delete(chatId);
+                flushStreamPending(chatId);
+            }, STREAM_COALESCE_MS);
+            (timer as { unref?: () => void }).unref?.();
+            streamFlushTimers.set(chatId, timer);
+        }
+        return;
+    }
+    if (event.kind === 'item') streamPending.get(chatId)?.delete(event.item.id);
+    flushStreamPending(chatId);
+    broadcast(chatId, event);
+}
+
+/**
  * 账本 / 批次变化 → 房间事件 `ledger.changed`（2026-12-20，u39）。
  *
  * 挂在 store 写钩子上（工具 / RPC 都经过它），30ms 合并同一 tick 的多次写 ——
@@ -1098,8 +1142,6 @@ function scheduleLedgerChange(workId: string): void {
     if (workId === '') return;
     // flow-loop 事件触发（账本 / 审批变化不产生执行事件）：去抖合并；只读模式下不动作
     flowLoopSupervisor?.trigger({ kind: 'ledger', workId });
-    // auto 挡自动验收（Work #276）：账本变化去抖后试收（与 flow-loop 互斥，见 autoAcceptAttempt）
-    autoAcceptScheduler?.schedule(workId);
     ledgerChangedPending.add(workId);
     if (ledgerChangedTimer !== undefined) return;
     ledgerChangedTimer = setTimeout(() => {
@@ -1141,8 +1183,6 @@ const workerChangedPending = new Set<string>();
 let workerChangedTimer: ReturnType<typeof setTimeout> | undefined;
 function scheduleWorkerChange(workId: string): void {
     if (workId === '') return;
-    // 执行者变化（释放 / 回收 / 过期）可能让「在办」清空 → 可验收
-    autoAcceptScheduler?.schedule(workId);
     workerChangedPending.add(workId);
     if (workerChangedTimer !== undefined) return;
     workerChangedTimer = setTimeout(() => {
@@ -2058,7 +2098,8 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
             // 实例只覆盖 identity，名字 / 颜色 / 人格 / 模型仍从它的 profile 继承。
             bots: () => botIdentitiesOf(store),
             emit: (event) => {
-                broadcast(spec.id, event);
+                // 流式 item 合流后再广播（逐 delta 的整条 item 更新不再一条一帧；见 emitRoomEvent）
+                emitRoomEvent(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
                 if (event.kind === 'running') broadcastActivity();
             },
@@ -4421,6 +4462,7 @@ export async function createDiyApp(opts: {
         const acceptWorkCore = async (
             workId: string,
             actor: { kind: 'human' | 'bot' | 'system'; id?: string },
+            note?: string,
         ): Promise<Record<string, unknown>> => {
             await assertAcceptActor(workId, actor);
             const work = await store.workOf(workId);
@@ -4471,9 +4513,22 @@ export async function createDiyApp(opts: {
                 );
             }
             const closedIds = await store.acceptDoneWorkItems(workId);
+            const closingNote = (note ?? '').trim();
             const autoTag = actor.kind === 'system' ? '自动挡' : '';
-            const text = `${autoTag}验收通过 Work「${work.title}」并归档（收口 ${String(closedIds.length)} 条 WorkItem）`;
+            const text = `${autoTag}验收通过 Work「${work.title}」并归档（收口 ${String(closedIds.length)} 条 WorkItem）${closingNote === '' ? '' : `：${closingNote}`}`;
             await store.appendJournal(workId, { kind: 'decision', text });
+            // 结案描述落 work_events（kind = settled；用户 2026-12-30：关闭 Work 要带一段结案描述形成事件）
+            await store.appendWorkEvent({
+                workId,
+                kind: 'settled',
+                actor: actor.id ?? actor.kind,
+                at: Date.now(),
+                data: {
+                    by: actor.kind,
+                    closedWorkItems: closedIds.length,
+                    ...(closingNote === '' ? {} : { note: closingNote }),
+                },
+            });
             // 先公告再归档（归档后 ctx 脱开，公告仍能落到所属 dir bot 房）
             await announceWorkItemAction({ workId, text, kind: 'work', paths: ['workItems'] });
             const updated = await updateWorkDomain({
@@ -4484,62 +4539,6 @@ export async function createDiyApp(opts: {
             return { ok: true, status: 'closed', workItemIds: closedIds, work: updated };
         };
 
-        /**
-         * auto 挡自动验收（Work #276）：同一份 `acceptWorkCore`（actor = system），
-         * 只做资格快照判断 + 异常分类 —— 满足不了前置检查就安静跳过。
-         */
-        const AUTO_ACCEPT_EXPECTED_CODES = new Set([
-            'work/empty',
-            'work/open-items',
-            'work/flow-incomplete',
-            'work/active-worker',
-            'work/steps-open',
-            'agent/approval-human-required',
-        ]);
-        /** 过渡期互斥：旧 flow-loop 自动挡仍按旧配置开着时让它处理，避免两套同时动作 / 跳环 */
-        const flowLoopAutoActive = (): boolean =>
-            flowLoopSupervisor !== undefined && !flowLoopSettings.readonly && flowLoopSettings.autoAccept;
-        const autoAcceptAttempt = async (workId: string): Promise<boolean> => {
-            if (flowLoopAutoActive()) return false;
-            const work = await store.workOf(workId);
-            if (work === undefined || work.status === 'closed' || work.closedAt !== null) return false;
-            if ((await approvalModeOfWork(work)) !== 'auto') return false;
-            // 至少一条 done 才自动收：否则「重开已归档的 Work」（条目全 closed）会被立刻再次归档
-            const items = await store.listWorkItems(workId);
-            if (!items.some((item) => item.status === 'done')) return false;
-            try {
-                await acceptWorkCore(workId, { kind: 'system', id: 'auto-accept' });
-                return true;
-            } catch (error) {
-                const code = (error as { cause?: { code?: unknown } } | undefined)?.cause?.code;
-                if (typeof code === 'string' && AUTO_ACCEPT_EXPECTED_CODES.has(code)) return false;
-                log.warn('自动挡验收异常（已跳过）', {
-                    workId,
-                    error: error instanceof Error ? error.message : String(error),
-                });
-                return false;
-            }
-        };
-        const autoAcceptCandidates = async (): Promise<readonly string[]> => {
-            const rows = (await store.db
-                .prepare(
-                    "SELECT w.id AS id FROM work_works w WHERE w.status != 'closed' AND w.closed_at IS NULL " +
-                        'AND EXISTS (SELECT 1 FROM work_items i WHERE i.work_id = w.id) ' +
-                        "AND NOT EXISTS (SELECT 1 FROM work_items i WHERE i.work_id = w.id AND i.status = 'open')",
-                )
-                .all()) as Array<Record<string, unknown>>;
-            return rows.map((row) => String(row['id'] ?? '')).filter((id) => id !== '');
-        };
-        autoAcceptScheduler?.stop();
-        autoAcceptScheduler = createAutoAcceptScheduler({
-            attempt: autoAcceptAttempt,
-            candidates: autoAcceptCandidates,
-            debounceMs: 50,
-            scanIntervalMs: 60_000,
-            log: (message, data) => log.info(message, data ?? {}),
-        });
-        // 启动后补一次：停机期间攒下的可验收 Work（以及刚切成 auto 的环境）马上收掉
-        void autoAcceptScheduler.scanNow();
 
         const handlers: DiyHandlers = {
             /**
@@ -4746,6 +4745,14 @@ export async function createDiyApp(opts: {
                  * `owner_bot_id` = 所属项目的 dir bot；per-Work 覆盖列先空（继承 dir bot）。
                  */
                 create: async ({ input }) => {
+                    // 2026-12-30 用户：新建 Work 必须带 WorkItem（不许建空 Work；空 Work 的条目要后补，
+                    // 而且 bot 可以一次把条目建成 done → auto 挡当秒验收归档，人看不到 Work）。
+                    const workItemTexts = input.workItems.map((text) => text.trim()).filter((text) => text !== '');
+                    if (workItemTexts.length === 0) {
+                        throw new Error('建 Work 必须至少带一条 WorkItem（workItems 不能为空）', {
+                            cause: { code: 'work/workitems-required' },
+                        });
+                    }
                     const project = await store.projectOf(input.projectId);
                     if (project === undefined) {
                         throw new Error('建任务需要有效的 projectId（任务必须有归属）', {
@@ -4767,6 +4774,10 @@ export async function createDiyApp(opts: {
                         closedAt: null,
                         ownerBotId: ownerBot.id,
                     });
+                    // WorkItem 随 Work 一起建（状态 open；做完由 bot 自己 workitem_upsert 标 done）
+                    for (const workitem of workItemTexts) {
+                        await store.saveWorkItem({ workId: work.id, workitem, status: 'open' });
+                    }
                     // 新 Work → 所属项目房广播（项目页左栏 / 导航蜂窝重拉 works 投影）
                     broadcast(input.projectId, { kind: 'ledger.changed' });
                     return await workRowOf(work);
@@ -4874,8 +4885,6 @@ export async function createDiyApp(opts: {
                             ...approvalModePatch,
                         },
                     });
-                    // 挡位 / 流程 / 重开变化后，auto 挡可验的马上跑自动验收（去抖）
-                    autoAcceptScheduler?.schedule(input.id);
                     // Work 行变了（标题 / 状态 / flow / 挡位）→ 所属项目房广播（项目页左栏 / 导航重拉）
                     const projectId = typeof updated['projectId'] === 'string' ? updated['projectId'] : '';
                     if (projectId !== '') broadcast(projectId, { kind: 'ledger.changed' });
@@ -4886,7 +4895,7 @@ export async function createDiyApp(opts: {
                  * 前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（执行租约 active；
                  * 评审 pending 但执行者已终态不算在办 —— 判据与 flow-loop 的 isOpenWorker 同一份）。
                  */
-                accept: async ({ input }) => await acceptWorkCore(input.id, input.actor),
+                accept: async ({ input }) => await acceptWorkCore(input.id, input.actor, input.note),
                 /**
                  * **Work 级打回**：done WorkItem 退回 open（Work 保持 open）；原因写 journal + 公告。
                  */
@@ -5313,8 +5322,6 @@ export async function createDiyApp(opts: {
                     broadcast(input.id, { kind: 'ledger.changed' });
                     if (projectApprovalPatch === undefined) return updated;
                     await store.setProjectApprovalMode(input.id, projectApprovalPatch.approvalMode);
-                    // 切到 auto（或清掉 human 覆盖）→ 立刻扫一次，已可验收的 Work 马上收
-                    if (projectApprovalPatch.approvalMode !== 'human') void autoAcceptScheduler?.scanNow();
                     // 回包按库重读：approvalMode 投影在 projectToChat（listChats），不在 actor.spec.data
                     const fresh = (await store.listChats()).find((chat) => chat.id === input.id);
                     return fresh === undefined ? updated : domainRowOf(fresh);
@@ -6123,26 +6130,21 @@ export async function createDiyApp(opts: {
                     flowSettings = await saveFlowSettings(config.home, { approvalMode: input.approvalMode });
                     // 审批挡切换不产生执行事件 → 提醒 flow-loop 扫一次
                     flowLoopSupervisor?.trigger({ kind: 'approval' });
-                    // 切到 auto 后立刻补扫一遍（已可验收的 Work 马上收，不等下一次变化）
-                    if (flowSettings.approvalMode === 'auto') void autoAcceptScheduler?.scanNow();
                     return flowSettings;
                 },
                 /** 推进 Work 当前 flow 阶段（current → 下一阶段；末阶段 → 走完 null） */
                 advance: async ({ input }) => {
                     const work = await moveWorkFlowByActor(input.id, 'advance', {}, input.actor);
-                    autoAcceptScheduler?.schedule(input.id);
                     return { ok: true, work };
                 },
                 /** 跳过当前阶段（这步不做 → 下一阶段） */
                 skip: async ({ input }) => {
                     const work = await moveWorkFlowByActor(input.id, 'skip', {}, input.actor);
-                    autoAcceptScheduler?.schedule(input.id);
                     return { ok: true, work };
                 },
                 /** 待评估 → 选一个阶段 */
                 assess: async ({ input }) => {
                     const work = await moveWorkFlowByActor(input.id, 'assess', { target: input.to }, input.actor);
-                    autoAcceptScheduler?.schedule(input.id);
                     return { ok: true, work };
                 },
                 /** 打回到更早的阶段（只能往回；记一条执行事件） */
@@ -6156,7 +6158,6 @@ export async function createDiyApp(opts: {
                         },
                         input.actor,
                     );
-                    autoAcceptScheduler?.schedule(input.id);
                     return { ok: true, work };
                 },
                 /** 执行事件（work_flow_events）：只追加历史，按时间正序 */
@@ -6924,8 +6925,6 @@ export async function createDiyApp(opts: {
             clearInterval(workStepsTimer);
             workStepsTimer = undefined;
         }
-        autoAcceptScheduler?.stop();
-        autoAcceptScheduler = undefined;
         void mcpHub?.close();
         mcpHub = undefined;
         // 异步 Store 门面：isolated 时会让 worker 子进程退出（inline 时关连接）
@@ -6933,6 +6932,9 @@ export async function createDiyApp(opts: {
         rpc.close();
         closeSkillWatchers();
         subscribers.clear();
+        for (const timer of streamFlushTimers.values()) clearTimeout(timer);
+        streamFlushTimers.clear();
+        streamPending.clear();
         activityFeed.reset();
         changeBus.reset();
         ops.reset();

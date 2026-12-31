@@ -74,7 +74,7 @@ export function useChatDialogs(): Dialogs {
                     suggestedName={`新任务 ${works.filter((item) => item.projectId === dialog.projectId).length + 1}`}
                     onClose={() => setDialog(null)}
                     // 不 void：对话框要等"建成了"才关（失败留在对话框里重试）
-                    onSubmit={(input) => actions.createWork(dialog.projectId, input.name)}
+                    onSubmit={(input) => actions.createWork(dialog.projectId, input.name, input.workItems)}
                 />
             )}
             {dialog?.kind === 'delete' && deleteTarget !== undefined && (

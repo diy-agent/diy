@@ -78,6 +78,7 @@ export { Sidebar, nextNavMode, type NavMode } from './components/Sidebar';
 // 对话区那一条的房间菜单：宿主可以把它摆进自己的区域标题栏
 // （工作台就是这么做的，`bar="host"` 时对话区不再自己画那一行）。
 export { ChatMenu, chatMenuItems } from './components/ConversationBar';
+export { MenuButton, type MenuItem } from './components/Menu';
 export { ComposerBar, ComposerBarForChat } from './components/ComposerBar';
 export { CostAlertBanner } from './components/CostAlertBanner';
 export { TraceLedger } from './components/TraceLedger';
@@ -88,6 +89,30 @@ export { DEFAULT_CONVERSATION_VIEW, type ConversationView } from './view';
 // 左栏 bot 列表（2026-12-04）：头像与模型 chip 都复用会话面那一份，
 // readonly 是**能力参数**（只显示、不给改），不是在只读处另画一枚。
 export { BotAvatar } from './components/BotAvatar';
+// 上下文 window 半圆环（所有 bot 头像共用）：hook + 组件
+export {
+    ContextWindowArc,
+    fmtWindowTokens,
+    useSessionWindowRatio,
+    windowRatioTitleOf,
+    type SessionWindowInfo,
+} from './contextWindow';
+// bot 状态口径（唯一一处）：五态推导 + 状态色 + 动效（蜂窝 / 工作视图 bot 卡片 / 字形共用）
+export {
+    BOT_STATE_DASHED,
+    BOT_STATE_DASHED_RING,
+    BOT_STATE_DOT,
+    BOT_STATE_RING,
+    botStateMotionClass,
+    botStateOf,
+    botStatePings,
+    type BotState,
+    type BotStateFacts,
+} from './botState';
+// bot 状态图标（无容器形状，与导航栏 StatusGlyph 同一口径）——工作视图的子 bot 卡片用
+export { BotStatusGlyph } from './components/ChatName';
+// 缓存剩余时间 chip 的判据（纯函数）—— bot 卡片也要显示缓存
+export { cacheChipViewOf, type CacheChipView } from './cacheChip';
 export { ModelChip } from './components/ModelChip';
 // opencode-go 套餐限额（三色 Meter）+ 发送前提示（#240 调研 §6.3）
 export { ChatGoUsageMeter, GoLimitNotice, GoUsageMeter } from './components/GoUsageMeter';
@@ -103,6 +128,7 @@ export { ListRow, LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE } from './compone
 export { WorkItemBoardView } from './components/WorkItemBoardView';
 export { WorkItemSourceToggle } from './components/WorkItemSourceToggle';
 export { CodePane } from './components/CodePane';
+export { humanizeTimestamps, toYamlDisplay, toYamlText } from './lib/yaml';
 export { setLocator, locateWorkItem, locateWork } from './workItemLocate';
 // 标题栏右端的两颗活动图标（会话 N / 作业 M）：壳只负责把它们摆进 tools，
 // 数字由组件自己订阅（全实例活动流）—— 宿主不会为「有人开跑」重渲一遍。
@@ -204,6 +230,9 @@ export {
     useProviders,
     useBotProfiles,
     useChats,
+    useSessionInfoOf,
+    useSessionModelOf,
+    useSessionCacheOf,
     useConversationOf,
     useRunningOf,
     useSelectedChat,

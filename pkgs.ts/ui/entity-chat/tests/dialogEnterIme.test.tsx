@@ -55,10 +55,16 @@ async function typeAndEnter(text: string, composing: boolean): Promise<void> {
     // Dialog 走 portal 挂 body，不在 container 里
     const input = document.querySelector('input');
     expect(input, '标题输入框没渲染出来').not.toBeNull();
+    const textarea = document.querySelector('textarea');
+    expect(textarea, 'WorkItem 输入框没渲染出来').not.toBeNull();
     await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
         setter?.call(input, text);
         input!.dispatchEvent(new Event('input', { bubbles: true }));
+        // 建 Work 必须带 WorkItem（2026-12-30）：填一条才能提交
+        const textSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+        textSetter?.call(textarea, `${text} 的工作项`);
+        textarea!.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => {
         input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: composing }));
@@ -78,6 +84,6 @@ describe('新建任务弹窗：IME 组合态回车', () => {
         onSubmit.mockClear();
         await typeAndEnter('修输入法', false);
         expect(onSubmit).toHaveBeenCalledTimes(1);
-        expect(onSubmit.mock.calls[0]?.[0]).toEqual({ name: '修输入法' });
+        expect(onSubmit.mock.calls[0]?.[0]).toEqual({ name: '修输入法', workItems: ['修输入法 的工作项'] });
     });
 });

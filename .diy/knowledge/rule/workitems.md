@@ -20,11 +20,13 @@ updated: 2026-12-30
 
 ## 谁干什么
 
+- **建 Work 必须带 WorkItem**（2026-12-30 用户裁）：`works.create` 的 `workItems: string[]` **必填（至少 1 条）**—— 建 Work 时一起建出 open 状态的 WorkItem；空 Work 不许建（`work/workitems-required`）。理由：auto 挡下 bot 一次 `workitem_upsert` 能把条目直接建成 done → 自动挡当场验收归档，新建的 Work 人还没看到就进历史了。
 - **WorkItem 勾选只有 bot / AI 能做**：每做完一条立刻 `workitem_upsert` 标 `status: "done"`；**人界面没有打勾按钮**。
 - **人做两个动作（Work 级，不是 WorkItem 级）**：
   - **验收**（`works.accept`）：done WorkItem 全→`closed` + Work 归档（status=closed / closedAt / 清 pin）；前置 = 无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办执行者（在办 = `worker_status` 仍 `active`；评审 `pending` 但执行者已终态 expired/released/revoked 不算在办，不挡验收/归档）；
   - **打回**（`works.reject`，可带 reason）：done WorkItem 全退回 `open`（Work 保持 open），原因写 journal（decision）。
-- 自动挡：flow-loop 自动收掉 done WorkItem（`acceptDoneWorkItems`）；WorkItem 全 closed + flow 走完 + 无在办执行者（`worker_status` active）→ finding `work-complete` → 自动 close 归档（CAS + 授权内）。
+- **自动挡不再「WorkItem 全 done 就自动关 Work」**（2026-12-30 用户裁）：关 Work 必须**单独调 work 级接口** `works.accept({ id, actor, note })` —— `note` 是一段**结案描述**，落 `work_events`（kind=`settled`，data.note）+ journal。auto 挡下 bot 可调（`actor: { kind: 'bot' }`，不用等人）；human 挡只收 human。原 autoAccept 调度器已删（不自动收 done 条目）。
+- **新建 WorkItem 不能直接建成 done**（`workitem_upsert` 新建时必须 open，`workitem/new-must-be-open`）—— 先建 open，做完再标 done。
 - `workitem_upsert` / `workitem_get` / `workitem_list` / `workitem_drop`：**没有 `batch` 参数**；新建直接挂 Work。
 - **done 的判据（2026-12-23 用户裁）**：开发活动完成（worktree 里功能做完、测试过、开 PR 交 review）就算 done；review / 合入 / 上线是流程层（flow），不改 WorkItem 状态。
 - **调查不是目的**：「调查 X 能不能优化」问题没解决（没落地 / 没有可验证依据证明无解）不标 `done`。
