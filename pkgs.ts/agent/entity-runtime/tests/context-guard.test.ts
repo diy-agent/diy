@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ModelMessage } from 'ai';
 
-import { cacheExpiredTriggerOf, diagnoseWatermark, estimateMessagesTokens, guardMessages, watermarkOf } from '@diy-agent/agent';
+import { cacheExpiredTriggerOf, diagnoseWatermark, estimateMessagesTokens, guardMessages, shouldCompact, watermarkOf } from '@diy-agent/agent';
 
 const big = (chars: number): string => 'x'.repeat(chars);
 
@@ -93,6 +93,40 @@ describe('guardMessages', () => {
         expect(cacheExpiredTriggerOf({ cacheTtlMs: 40 * 60_000, idleMs: 40 * 60_000, totalTokens: 50_000 })).toBe(false);
         expect(cacheExpiredTriggerOf({ cacheTtlMs: 40 * 60_000, idleMs: 40 * 60_000, totalTokens: 100_000 })).toBe(true);
         expect(cacheExpiredTriggerOf({ totalTokens: 500_000 })).toBe(false);
+    });
+
+    it('统一判定 shouldCompact：水位 / 缓存过期走同一条；pending 语义（#321）', () => {
+        // 水位：used ≥ 窗口 − max(10%,16k)（100k 窗口 ⇒ 触发线 84k）
+        expect(shouldCompact({ usedTokens: 90_000, windowTokens: 100_000 }).trigger).toBe('context-watermark');
+        expect(shouldCompact({ usedTokens: 10_000, windowTokens: 100_000 }).trigger).toBeNull();
+        // 配置上限（compact.json triggerTokens）取 min
+        expect(
+            shouldCompact({ usedTokens: 1_500, windowTokens: 100_000, triggerTokens: 1_000 }).trigger,
+        ).toBe('context-watermark');
+        // 窗口未知 ⇒ 水位不判
+        expect(shouldCompact({ usedTokens: 9_000, windowTokens: null }).trigger).toBeNull();
+        // 缓存过期：idle ≥ TTL 且上下文 ≥ min
+        expect(
+            shouldCompact({ usedTokens: 200_000, windowTokens: 1_000_000, idleMs: 5_000, cacheTtlMs: 4_000 }).trigger,
+        ).toBe('cache-ttl');
+        expect(
+            shouldCompact({ usedTokens: 200_000, windowTokens: 1_000_000, idleMs: 3_000, cacheTtlMs: 4_000 }).trigger,
+        ).toBeNull();
+        expect(
+            shouldCompact({ usedTokens: 50_000, windowTokens: 1_000_000, idleMs: 5_000, cacheTtlMs: 4_000 }).trigger,
+        ).toBeNull();
+        // 水位优先于缓存过期
+        expect(
+            shouldCompact({ usedTokens: 900_000, windowTokens: 1_000_000, idleMs: 5_000, cacheTtlMs: 4_000 }).trigger,
+        ).toBe('context-watermark');
+        // pending watermark ⇒ 即使 used 小也算（transcript 只增，轮内看过就成立）
+        expect(
+            shouldCompact({ usedTokens: 1_000, windowTokens: 1_000_000, pending: 'watermark' }).trigger,
+        ).toBe('context-watermark');
+        // pending cache-expired 不单独触发：轮内之后已发过请求（缓存已重建），轮首只当诊断
+        expect(
+            shouldCompact({ usedTokens: 200_000, windowTokens: 1_000_000, pending: 'cache-expired' }).trigger,
+        ).toBeNull();
     });
 
     it('小输出不折（折了只是噪音）', async () => {

@@ -68,6 +68,97 @@ export function cacheExpiredTriggerOf(input: {
     return idle >= ttl && input.totalTokens >= (input.minTokens ?? CACHE_COMPACT_MIN_TOKENS);
 }
 
+/**
+ * 轮首自动压缩的统一触发（`shouldCompact`）：**水位 / 缓存过期走同一条判定**。
+ *
+ * 为什么收成一处（Work #321，2026-12-31）：以前轮内 `onWatermark` 会「真压一次」，
+ * 但本轮后续请求仍用压缩前的旧快照发 → 换段登记被后面的请求越过 → 下一轮预检判成
+ * `unexpected` → 兜底再删一次历史（turn 199 整轮被删）。现在轮内只记 pending，
+ * 所有自动压缩都只在轮首由这里判一次。
+ *
+ * 优先级：水位（更硬，顶窗口）→ 缓存过期（idle ≥ TTL 且上下文够大）。
+ * 纯函数：不读钟、不读盘，所有事实由调用方给。
+ */
+export type ShouldCompactTrigger = 'context-watermark' | 'cache-ttl';
+
+export interface ShouldCompactFacts {
+    /** 上下文占用（token）：上一轮最后一步实测 usage.inputTokens 与上下文估算的较大值 */
+    usedTokens: number | null;
+    /** 模型窗口上限（token）；null = 未知（水位不判） */
+    windowTokens: number | null;
+    /** 配置上限（compact.json triggerTokens）；与窗口默认线取 min */
+    triggerTokens?: number;
+    /** 距上一次模型请求**结束**的空闲时长（ms） */
+    idleMs?: number;
+    /** 模型 prompt cache TTL（ms；宿主注入的估计值或配置兜底） */
+    cacheTtlMs?: number;
+    /** 缓存过期判定的上下文规模（token）；缺省 = usedTokens */
+    cacheTokens?: number;
+    /** 缓存过期触发的最少上下文 token（缺省 100k） */
+    cacheMinTokens?: number;
+    /**
+     * 上一轮轮内打下的 pending 标记（轮内不真压，只记下来）。
+     *
+     * 语义：`watermark` = 轮内已真看出水位超线（transcript 只增 → 轮首仍成立）；
+     * `cache-expired` = 轮内曾看到 idle ≥ TTL——但它之后已经发过请求（缓存已重建），
+     * 轮首不再单独拿它触发，只当诊断信息。
+     */
+    pending?: 'watermark' | 'cache-expired';
+}
+
+export interface ShouldCompactDecision {
+    /** 触发原因；null = 不压 */
+    trigger: ShouldCompactTrigger | null;
+    /** 压缩卡 / 排障要的数据（触发时才有） */
+    data: {
+        usedTokens?: number;
+        triggerTokens?: number;
+        idleMs?: number;
+        ttlMs?: number;
+        pending?: 'watermark' | 'cache-expired';
+    };
+}
+
+export function shouldCompact(facts: ShouldCompactFacts): ShouldCompactDecision {
+    const used = facts.usedTokens;
+    const line = effectiveTriggerTokensOf(facts.windowTokens ?? undefined, facts.triggerTokens);
+    if (
+        (used !== null && line > 0 && used >= line) ||
+        (facts.pending === 'watermark' && used !== null)
+    ) {
+        return {
+            trigger: 'context-watermark',
+            data: {
+                ...(used === null ? {} : { usedTokens: used }),
+                ...(line > 0 ? { triggerTokens: line } : {}),
+                ...(facts.pending === undefined ? {} : { pending: facts.pending }),
+            },
+        };
+    }
+    const ttl = facts.cacheTtlMs;
+    const idle = facts.idleMs;
+    const cacheTokens = facts.cacheTokens ?? used ?? 0;
+    if (
+        cacheExpiredTriggerOf({
+            ...(ttl === undefined ? {} : { cacheTtlMs: ttl }),
+            ...(idle === undefined ? {} : { idleMs: idle }),
+            totalTokens: cacheTokens,
+            ...(facts.cacheMinTokens === undefined ? {} : { minTokens: facts.cacheMinTokens }),
+        })
+    ) {
+        return {
+            trigger: 'cache-ttl',
+            data: {
+                ...(idle === undefined ? {} : { idleMs: idle }),
+                ...(ttl === undefined ? {} : { ttlMs: ttl }),
+                ...(used === null ? {} : { usedTokens: cacheTokens }),
+                ...(facts.pending === undefined ? {} : { pending: facts.pending }),
+            },
+        };
+    }
+    return { trigger: null, data: {} };
+}
+
 export interface WatermarkResult {
     messages: ModelMessage[];
     /** 折叠掉几条工具输出 */
