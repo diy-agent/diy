@@ -48,9 +48,9 @@ interface Group {
 
 const GROUPS: Record<'A' | 'B' | 'C', Group> = {
     // 轮内压缩：一轮跑到底（缺省 200 步），触发线低 → 轮内水位超线（context-guard 折不动）真压
-    A: { name: 'A', maxSteps: undefined, triggerTokens: 30_000 },
+    A: { name: 'A', maxSteps: undefined, triggerTokens: 35_000 },
     // 轮间压缩：每轮只给 5 步 → 轮末 max-steps 掐停 → 「继续」开新轮 → 轮首水位到触发线
-    B: { name: 'B', maxSteps: 5, triggerTokens: 30_000 },
+    B: { name: 'B', maxSteps: 5, triggerTokens: 35_000 },
     // 无压缩对照：触发线高到碰不着
     C: { name: 'C', maxSteps: undefined, triggerTokens: 700_000 },
 };
@@ -94,16 +94,55 @@ const TASKS: Record<string, TaskDef> = {
             return readText(join(dir, 'answer.txt'))?.trim() === 'f07.txt';
         },
     },
+    // 大输出：16 个 ~60KB 文件，逼出 context-guard 折叠（>2000 字符工具输出）→ 轮内水位真压
+    'big-read': {
+        name: 'big-read',
+        seed(dir) {
+            mkdirSync(join(dir, 'big'), { recursive: true });
+            const filler = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau';
+            for (let i = 1; i <= 16; i += 1) {
+                const name = `f${String(i).padStart(2, '0')}.txt`;
+                const lines: string[] = [];
+                for (let j = 1; j <= 1500; j += 1) {
+                    const needle = j % 500 === 0 ? ' needle' : '';
+                    lines.push(`line ${String(j).padStart(5, '0')}: ${filler}${needle}`);
+                }
+                writeFileSync(join(dir, 'big', name), lines.join('\n'));
+            }
+        },
+        prompt:
+            'big/ 目录下有 16 个文件 f01.txt … f16.txt。请用 read 工具**逐个**读取（每个都要读，不要用 bash/grep 统计），' +
+            '统计这 16 个文件里单词 needle 出现的总次数，把总数（纯数字）写进 answer.txt。全程用工具完成，不要问我。',
+        check(dir) {
+            return readText(join(dir, 'answer.txt'))?.trim() === '48';
+        },
+    },
     // 真实感：小 TS 工程 3 个 bug（node --test 红）→ 修到全绿
     'code-fix': {
         name: 'code-fix',
         seed(dir) {
             mkdirSync(join(dir, 'src'), { recursive: true });
             mkdirSync(join(dir, 'test'), { recursive: true });
-            writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'exp-code-fix', type: 'module' }));
+            writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'exp-code-fix', type: 'module', scripts: { test: 'node --test' } }));
+            writeFileSync(
+                join(dir, 'README.md'),
+                [
+                    '# exp-code-fix',
+                    '',
+                    '这是一个用于对比「轮内压缩 vs 轮间压缩」的小型实验工程。',
+                    '下面是一段很长的说明文本（让工具读到它的输出超过 2000 字符，从而可被 context-guard 折叠）：',
+                    '',
+                    ...Array.from({ length: 60 }, (_, i) => `- 说明第 ${String(i + 1)} 条：这一行只是为了把文件撑长，没有业务含义。`),
+                    '',
+                ].join('\n'),
+            );
             writeFileSync(
                 join(dir, 'src', 'strings.mjs'),
                 [
+                    '// 说明：本文件里的三个函数各带一个 bug，请读注释与测试后修复。',
+                    '// ' + 'padding '.repeat(40),
+                    '// ' + '更长的注释 '.repeat(200),
+                    '',
                     'export function reverse(s) { return s.split("").reverse().join(""); }',
                     '',
                     'export function countWords(s) {',
@@ -152,7 +191,7 @@ const TASKS: Record<string, TaskDef> = {
             '工作目录里是一个小工程：`npm test`（node --test）现在有几条失败。请读代码、定位并修复 bug，' +
             '让 `npm test` 全部通过。修完自己跑一次确认。全程用工具完成，不要问我。',
         check(dir) {
-            const r = spawnSync(process.execPath, ['--test', 'test/'], {
+            const r = spawnSync(process.execPath, ['--test'], {
                 cwd: dir,
                 encoding: 'utf8',
                 timeout: 60_000,
@@ -172,6 +211,8 @@ interface CliArgs {
     maxTurns: number;
     turnTimeoutMs: number;
     summarize?: string;
+    trigger?: number;
+    maxStepsOverride?: number;
 }
 
 function parseArgs(argv: string[]): CliArgs {
@@ -223,6 +264,14 @@ function parseArgs(argv: string[]): CliArgs {
                 args.summarize = v;
                 i += 1;
                 break;
+            case '--trigger':
+                args.trigger = Number(v);
+                i += 1;
+                break;
+            case '--max-steps':
+                args.maxStepsOverride = Number(v);
+                i += 1;
+                break;
             default:
                 break;
         }
@@ -261,6 +310,7 @@ interface RunRecord {
         hitRatio: number;
     };
     requests: Array<Record<string, unknown>>;
+    nextRequestTexts?: string[];
     startedAt: string;
     endedAt: string;
     error?: string;
@@ -357,14 +407,13 @@ async function runOne(group: Group, task: TaskDef, repeat: number, args: CliArgs
     try {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 5_000 }));
         const binding = new ChannelClientBinding(transport);
-        const project = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
-            input: {
-                name: `exp-${runId}`,
-                dir: workdir,
-                ...(args.model === undefined ? {} : { modelKey: args.model }),
-            },
+        const project = await binding.invoke<unknown, { id: string; botId?: string }>('diy.projects.create', {
+            input: { name: `exp-${runId}`, dir: workdir },
         });
         chatId = project.id;
+        if (args.model !== undefined && project.botId !== undefined) {
+            await binding.invoke('diy.chat.setModel', { input: { botId: project.botId, modelKey: args.model } });
+        }
         const source = { kind: 'human' as const, id: 'human:我', via: 'ui' as const };
 
         for (let turn = 1; turn <= args.maxTurns; turn += 1) {
@@ -372,15 +421,33 @@ async function runOne(group: Group, task: TaskDef, repeat: number, args: CliArgs
             await binding.invoke('diy.chat.send', {
                 input: { chatId, text: turn === 1 ? task.prompt : '继续。', source },
             });
-            const idle = await binding.invoke<unknown, { lastSettlement?: { reason?: unknown } }>('diy.wait.idle', {
-                input: {
-                    scope: `chat:${chatId}`,
-                    sinceCursor: before.cursor,
-                    timeoutMs: args.turnTimeoutMs,
-                },
-            });
+            // wait.idle 的 timeoutMs 上限 120s（schema 硬顶）→ 循环等直到 idle 或总超时
+            const deadline = Date.now() + args.turnTimeoutMs;
+            let idle: { idle?: boolean; lastSettlement?: { reason?: unknown } } = {};
+            while (Date.now() < deadline) {
+                const r = await binding.invoke<unknown, typeof idle>('diy.wait.idle', {
+                    input: {
+                        scope: `chat:${chatId}`,
+                        sinceCursor: before.cursor,
+                        timeoutMs: Math.min(120_000, Math.max(1, deadline - Date.now())),
+                    },
+                });
+                if (r.idle === true) {
+                    idle = r;
+                    break;
+                }
+            }
             record.turns = turn;
             record.turnEndReasons.push(idle.lastSettlement?.reason ?? null);
+            try {
+                const nr = await binding.invoke<unknown, { next?: { text?: string } }>('diy.chat.nextRequest', {
+                    input: { id: chatId },
+                });
+                record.nextRequestTexts = record.nextRequestTexts ?? [];
+                record.nextRequestTexts.push(String(nr?.next?.text ?? '').slice(0, 1200));
+            } catch {
+                // 只读预估，失败不影响实验
+            }
             const passed = task.check(workdir);
             record.checkAfterTurn.push(passed);
             if (passed) {
@@ -477,8 +544,13 @@ if (args.summarize !== undefined) {
     if (task === undefined) throw new Error(`未知任务：${args.task}（可用：${Object.keys(TASKS).join(' / ')}）`);
     for (let r = 1; r <= args.repeat; r += 1) {
         for (const g of args.groups) {
-            const group = GROUPS[g];
-            if (group === undefined) throw new Error(`未知组：${g}`);
+            const base = GROUPS[g];
+            if (base === undefined) throw new Error(`未知组：${g}`);
+            const group: Group = {
+                ...base,
+                ...(args.trigger === undefined ? {} : { triggerTokens: args.trigger }),
+                ...(args.maxStepsOverride === undefined ? {} : { maxSteps: args.maxStepsOverride }),
+            };
             const rec = await runOne(group, task, r, args);
             console.log(
                 `${rec.runId}: pass=${String(rec.passed)} turns=${rec.turns} req=${rec.totals.requests} ` +
