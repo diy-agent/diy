@@ -1,9 +1,9 @@
-// watermark-compact.test.ts —— 轮内首次超线：除了折本步，还真压一次（2026-12-12 用户裁）。
+// watermark-compact.test.ts —— 轮内水位：只折叠视图 + 打 pending，**不真压**（Work #321，2026-12-31）。
 //
-// 用户原话：「这种所有的类似的场景……我认为这就是自动压缩，需要统一」。折叠（context-guard）
-// 原来只改本步请求：历史一条没少，下一步再折一遍、折点每步前移、prompt 缓存每步全 miss。
-// 统一之后：首次超线 ⇉ 折本步（保证发得出去）+ 让 session 真压一次（transcript 真变短）
-// + 落一张与手动同形的结论卡（带 `auto`）。
+// 历史：2026-12-12 曾改成「轮内首次超线就真压一次」。2026-12-31 事故（#321）：轮内压完本轮后续请求
+// 仍用压缩前的旧快照发 → 换段登记被后续请求越过 → 下一轮预检判 unexpected → 兜底又把整轮删一遍。
+// 现在：轮内只折视图（保证发得出去）+ 打 pending；真压只在**下一轮轮首**由 `shouldCompact` 统一判，
+// 并落一张与手动同形的结论卡（带 `auto`）。
 
 import { tmpdir } from 'node:os';
 
@@ -70,8 +70,8 @@ const sayAndStop = (text: string): LanguageModelV3StreamResult => ({
     }),
 });
 
-describe('轮内首次超线：折叠之外还真压一次', () => {
-    it('一轮多步把请求顶过触发线 ⇒ 真压一次并落一张带 auto 的结论卡', async () => {
+describe('轮内超线：只折叠 + 打 pending，不真压；下一轮轮首才真压', () => {
+    it('一轮多步把请求顶过触发线 ⇒ 当轮不压（只有折叠视图），下一轮轮首统一判定压一次并落带 auto 的结论卡', async () => {
         let round = 0;
         const h = await makeChat({
             realAgent: true,
@@ -92,20 +92,30 @@ describe('轮内首次超线：折叠之外还真压一次', () => {
                 return sayAndStop(round === 0 ? '好' : '收到');
             },
         });
-        // 先垫两轮历史（轮内压缩压的正是「本轮之前」的东西；只有一轮时切点会落在
+        const compactsOf = () =>
+            h.items().filter(
+                (item): item is Extract<typeof item, { type: 'notice' }> =>
+                    item.type === 'notice' && item.data.kind === 'compact-result',
+            );
+        // 先垫两轮历史（压缩压的正是「本轮之前」的东西；只有一轮时切点会落在
         // 第一条 user 上，《压到 ≤ 上限》的判据会说无可切）
         await h.chat.say({ text: '记住：紫色', author: HUMAN });
         await waitFor(async () => !h.chat.busy(), 15_000);
         await h.chat.say({ text: `背景：${'x'.repeat(4000)}`, author: HUMAN });
         await waitFor(async () => !h.chat.busy(), 15_000);
-        // 第二轮：一步工具输出就超线 ⇒ 该步折叠 + 真压一次
+        // 第二轮：一步工具输出就超线 ⇒ 该步折叠（视图）+ 打 pending，**当轮不真压**
         round = 1;
         await h.chat.say({ text: '跑一个大的', author: HUMAN });
         await waitFor(async () => !h.chat.busy(), 15_000);
+        expect(compactsOf()).toHaveLength(0);
 
-        const result = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-result');
+        // 下一轮轮首：shouldCompact 统一判定（水位到线 / pending watermark）→ 真压一次
+        round = 2;
+        await h.chat.say({ text: '继续', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 15_000);
+        const result = compactsOf()[0];
         expect(result).toBeDefined();
-        if (result === undefined || result.type !== 'notice') return;
+        if (result === undefined) return;
         if (result.data.compact?.kind !== 'result') return;
         // 与手动同一张卡，只多一个「自动」；真的压掉了东西（不是折一下就完）
         expect(result.data.compact.auto).toBe(true);
@@ -113,15 +123,16 @@ describe('轮内首次超线：折叠之外还真压一次', () => {
     }, 30_000);
 });
 
-describe('轮内水位折叠但无旧历史可压（compact 返回 null）', () => {
-    it('仍登记一条换段（guard-fold），不让发前预检把我们自己的折叠判成 unexpected', async () => {
-        const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
+describe('轮内水位折叠：折叠视图改了消息 ⇒ 登记换段（guard-fold）', () => {
+    const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
+
+    function makeSessionWithRun(onRun: (input: RunOptions) => Promise<void>) {
         const resets: string[] = [];
+        const events: SessionEvent[] = [];
         const run = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
             const turnId = input.turnId ?? 'turn';
             yield { seq: 1, type: 'run.started', turnId, messageId: 'm1' };
-            // agent 层判定 pre-send 折叠需要真压一次 ⇒ 回调宿主
-            await input.onWatermark?.('watermark');
+            await onRun(input);
             yield { seq: 2, type: 'text.delta', messageId: 'm1', delta: '收到' };
             yield {
                 seq: 3,
@@ -133,15 +144,14 @@ describe('轮内水位折叠但无旧历史可压（compact 返回 null）', () 
             };
             yield { seq: 4, type: 'run.completed', turnId };
         } as (input: RunOptions) => AsyncIterable<AgentEvent>;
-        const events: SessionEvent[] = [];
+        let turn = 0;
         const session = new TurnEngine({
             pricing: testPricing,
             providerStrategies: testProviderStrategies,
             bot: BOT,
             modelKey: 'm',
-            // 无旧历史可压：compact 返回 null
             compactor: { name: 'null-compactor', compact: () => null },
-            allocateTurn: (): Turn => ({ turn: 1, turnId: 'turn-1' }),
+            allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
             maxSteps: DEFAULT_MAX_STEPS,
             maxRetries: MAX_RETRIES,
             stallRetryBackoffMs: BASE_BACKOFF_MS,
@@ -151,22 +161,40 @@ describe('轮内水位折叠但无旧历史可压（compact 返回 null）', () 
             },
         });
         session.subscribe((event) => events.push(event));
-        await session.post({ messageId: 'm1', text: '继续干活' });
+        return { session, resets, events };
+    }
+
+    it('折叠改了已发消息（agent 层 onGuardFold）⇒ 登记一条换段（guard-fold），不让发前预检把我们自己的折叠判成 unexpected', async () => {
+        const h = makeSessionWithRun(async (input) => {
+            await input.onGuardFold?.();
+        });
+        await h.session.post({ messageId: 'm1', text: '继续干活' });
         // 折叠改变了之前发过的消息 ⇒ 必须登记换段（且不能用 COMPACT_SEGMENT_REASON：宿主侧把它当“已压过”的空操作）
-        expect(resets).toEqual([GUARD_FOLD_SEGMENT_REASON]);
+        expect(h.resets).toEqual([GUARD_FOLD_SEGMENT_REASON]);
         // 轮内没报错
-        expect(events.some((event) => event.type === 'turn.end' && !event.result.failed)).toBe(true);
+        expect(h.events.some((event) => event.type === 'turn.end' && !event.result.failed)).toBe(true);
     });
 
-    it('同一步之后的折点又变了（onGuardFold）⇒ 再登记一条换段（一次不够）', async () => {
-        const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
-        const resets: string[] = [];
+    it('同一步之后的折点又变了（onGuardFold 再来一次）⇒ 再登记一条换段（一次不够）', async () => {
+        const h = makeSessionWithRun(async (input) => {
+            await input.onWatermark?.('watermark');
+            await input.onGuardFold?.();
+            await input.onGuardFold?.();
+        });
+        await h.session.post({ messageId: 'm1', text: '继续干活' });
+        expect(h.resets).toEqual([GUARD_FOLD_SEGMENT_REASON, GUARD_FOLD_SEGMENT_REASON]);
+        expect(h.events.some((event) => event.type === 'turn.end' && !event.result.failed)).toBe(true);
+    });
+
+    it('轮内 onWatermark 只打 pending、不真压；下一轮轮首才压（#321 事故回归）', async () => {
+        const BOT2: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
+        let turn = 0;
+        const events: SessionEvent[] = [];
         const run = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
             const turnId = input.turnId ?? 'turn';
             yield { seq: 1, type: 'run.started', turnId, messageId: 'm1' };
-            // 首次超线：onWatermark 登记一条；后续步折点又变了：onGuardFold 再登记一条
+            // 轮内：水位超线只打 pending（agent 层一轮只报一次，第一个触发优先）
             await input.onWatermark?.('watermark');
-            await input.onGuardFold?.();
             yield { seq: 2, type: 'text.delta', messageId: 'm1', delta: '收到' };
             yield {
                 seq: 3,
@@ -178,26 +206,38 @@ describe('轮内水位折叠但无旧历史可压（compact 返回 null）', () 
             };
             yield { seq: 4, type: 'run.completed', turnId };
         } as (input: RunOptions) => AsyncIterable<AgentEvent>;
-        const events: SessionEvent[] = [];
         const session = new TurnEngine({
             pricing: testPricing,
             providerStrategies: testProviderStrategies,
-            bot: BOT,
+            bot: BOT2,
             modelKey: 'm',
-            compactor: { name: 'null-compactor', compact: () => null },
-            allocateTurn: (): Turn => ({ turn: 1, turnId: 'turn-1' }),
+            windowTokens: 1_000_000,
+            seed: () => ({
+                entries: [
+                    { message: { role: 'user' as const, content: '早期问题' }, origin: 'public' as const, turn: 1 },
+                    {
+                        message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: '早期回答' }] },
+                        origin: 'self' as const,
+                        turn: 1,
+                    },
+                ],
+            }),
+            allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
             maxSteps: DEFAULT_MAX_STEPS,
             maxRetries: MAX_RETRIES,
             stallRetryBackoffMs: BASE_BACKOFF_MS,
             run,
-            onSegmentReset: (reason) => {
-                resets.push(reason);
-            },
         });
         session.subscribe((event) => events.push(event));
-        await session.post({ messageId: 'm1', text: '继续干活' });
-        expect(resets).toEqual([GUARD_FOLD_SEGMENT_REASON, GUARD_FOLD_SEGMENT_REASON]);
-        expect(events.some((event) => event.type === 'turn.end' && !event.result.failed)).toBe(true);
+        await session.post({ messageId: 'm1', text: '第一轮（轮内超线）' });
+        // 轮内：一次真压都没有（不落 compact 事件，历史没被删）
+        expect(events.some((event) => event.type === 'compact')).toBe(false);
+        // 下一轮轮首：pending watermark 被 shouldCompact 消费 → 真压一次（force，不看估算是否到线）
+        await session.post({ messageId: 'm2', text: '第二轮' });
+        const compacts = events.flatMap((event) => (event.type === 'compact' ? [event.event] : []));
+        expect(compacts).toHaveLength(1);
+        // 真的丢了东西（不是折一下就完）
+        expect(compacts[0]!.dropped).toBeGreaterThan(0);
     });
 });
 
@@ -319,17 +359,17 @@ describe('agent 层触发条件：onGuardFold 只在已发过前缀的折点变�
         return { watermarkKinds, guardFolds, calls: model.doStreamCalls.length };
     }
 
-    it('① 折点不变 + 追加消息 → 不调；② 折点前移 → 调；③ onWatermark 已处理的那步 → 不调', async () => {
+    it('折点变化就登记（步 0 折叠改前缀 + 步 2 折点前移；不再由 onWatermark 处理）', async () => {
         const { watermarkKinds, guardFolds, calls } = await run({ watermarkReturns: true });
         expect(calls).toBe(3);
         expect(watermarkKinds).toEqual(['watermark']);
-        // 步 0 由 onWatermark 处理；步 1 只追加且折点没动；步 2 折点前移 → 只调 1 次
-        expect(guardFolds).toBe(1);
+        // #321 起不再由 onWatermark 返回值抑制：步 0 折叠改了前缀登记 1 次 + 步 2 折点前移 1 次
+        expect(guardFolds).toBe(2);
     });
 
-    it('onWatermark 没处理（压不动 / 抛错 → 返回 false）⇒ 本步折叠改前缀时补调 onGuardFold', async () => {
+    it('onWatermark 不处理（压不动 / 抛错 → 返回 false）也是同一结果：折点变化就登记 onGuardFold', async () => {
         const { guardFolds } = await run({ watermarkReturns: false });
-        // 步 0 补登记 1 次 + 步 2 折点前移 1 次
+        // 步 0 登记 1 次 + 步 2 折点前移 1 次
         expect(guardFolds).toBe(2);
     });
 });

@@ -186,6 +186,8 @@ export interface RunOptions {
         durationMs?: number;
         /** 一次模型调用的起始时刻（epoch ms；onLanguageModelCallStart 记下，间隔口径用） */
         startedAt?: number;
+        /** 一次模型调用**结束**时刻（epoch ms；onLanguageModelCallEnd 时记下）—— 缓存 idle 的起点 */
+        endedAt?: number;
         /** 调用结束状态 */
         status?: 'ok' | 'error';
         /** 模型收尾原因（stop / tool-calls / length …） */
@@ -256,6 +258,10 @@ export interface RunOptions {
      *
      * 返回 `true` = 已由它处理了本步的换段（真压了 / 登记了 guard-fold）；返回 `false` / `void` = 没处理
      * （压不动 / 压的时候抛了错）—— 此时若本步折叠改了前缀，调用方会补调 `onGuardFold` 登记换段。
+     *
+     * ⚠ 2026-12-31（Work #321 起）：轮内**不再真压**（真压留给下一轮轮首的统一判定
+     * `shouldCompact`）—— `onWatermark` 现在只是「本步看到了触发条件」的**通知**（宿主打 pending 标记）。
+     * 轮内折叠视图的换段登记一律走 `onGuardFold`，不再用本回调返回值抑制。
      */
     onWatermark?: (kind: 'watermark' | 'cache-expired') => Promise<boolean | void> | boolean | void;
     /**
@@ -272,8 +278,8 @@ export interface RunOptions {
     getCompactTriggerTokens?: () => number | undefined;
     /** 模型 prompt cache TTL 估计（ms）：用于缓存过期触发；不传 = 不判断缓存过期 */
     cacheTtlMsOf?: (modelKey: string) => number | undefined;
-    /** 上一轮的请求起始时刻（本步 step 0 判 idle 用；轮内后续步用 lastCallStartedAt） */
-    initialLastRequestStartedAt?: number;
+    /** 上一轮模型请求**结束**时刻（本步 step 0 判 idle 用；轮内后续步用 lastCallEndedAt） */
+    initialLastRequestEndedAt?: number;
     /** 缓存过期触发的最少上下文 token（缺省 CACHE_COMPACT_MIN_TOKENS = 100k） */
     cacheCompactMinTokens?: number;
     /**
@@ -784,11 +790,11 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
              * 注：TTL 表由宿主注入（cacheTtlMsOf）；未知 = 不触发。
              */
             const totalTokens = systemTokens + estimateMessagesTokens(messages);
-            const lastStartedAt = lastCallStartedAt ?? options.initialLastRequestStartedAt;
+            const lastEndedAt = lastCallEndedAt ?? options.initialLastRequestEndedAt;
             const cacheTtlMs = options.cacheTtlMsOf?.(currentModelKey);
             const cacheExpired = cacheExpiredTriggerOf({
                 ...(cacheTtlMs === undefined ? {} : { cacheTtlMs }),
-                ...(lastStartedAt === undefined ? {} : { idleMs: Date.now() - lastStartedAt }),
+                ...(lastEndedAt === undefined ? {} : { idleMs: Date.now() - lastEndedAt }),
                 totalTokens,
                 ...(options.cacheCompactMinTokens === undefined
                     ? {}
@@ -796,27 +802,26 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             });
             const triggerKind = guarded !== null ? 'watermark' : cacheExpired ? 'cache-expired' : null;
             /*
-             * 轮内首次超线 / 缓存过期：除了折本步（若有），还让 session **真压一次**（一轮最多一次）。
+             * 轮内首次超线 / 缓存过期：**只通知（打 pending 标记），不在轮内真压**（Work #321，2026-12-31）。
              *
-             * 折叠只是本步的临时视图：历史一条没少，下一步还要再折一遍，折点每步前移、
-             * prompt 缓存每步全 miss（2026-12-12 用户指出）。真压一次之后，下一轮从更短的
-             * transcript 起步，本步则照旧用折叠视图发出（SDK 累积的消息改不了）。
+             * 以前轮内真压一次（作为「自动压缩统一」的手段），但本轮后续请求仍用压缩前的旧快照发，
+             * 换段登记被后续请求越过 → 下一轮预检判 unexpected → 兜底再删一次历史。
+             * 现在：本步仍按折叠视图发（SDK 累积的消息改不了）；真压留到下一轮轮首由
+             * `shouldCompact` 统一判定（水位 / 缓存 TTL 走同一条）。
              */
-            let watermarkHandled = false;
             if (triggerKind !== null && !watermarkCompacted) {
                 watermarkCompacted = true;
-                watermarkHandled = (await options.onWatermark?.(triggerKind)) === true;
+                await options.onWatermark?.(triggerKind);
             }
             // 折叠视图本步变了（已发过的那段里折点前移 / 后退）⇒ 前缀又破了一次，登记换段（否则预检判 unexpected）。
             // 签名随消息增长而变长 —— 只比「上一条已发过的前缀」，追加的尾巴不算变（见 guardFoldChanged）。
-            // 首次触发那一角若 onWatermark 已处理（返回 true）就不重复登记。
             if (guarded === null) {
                 lastGuardFoldSig = undefined;
             } else {
                 const foldSig = guardFoldSigOf(messages, guarded.messages);
                 const changed = guardFoldChanged(lastGuardFoldSig, foldSig);
                 lastGuardFoldSig = foldSig;
-                if (changed && !watermarkHandled) await options.onGuardFold?.();
+                if (changed) await options.onGuardFold?.();
             }
             const base = guarded === null ? messages : guarded.messages;
             // ② 变量增量（不折它：它是本步的新信息，而且很小）
@@ -966,6 +971,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 llmSpan.setAttribute('diy.llm.ttfb_ms', Math.round(perf.timeToFirstOutputMs));
             }
             lastCallDurationMs = perf.responseTimeMs === undefined ? undefined : Math.round(perf.responseTimeMs);
+            lastCallEndedAt = Date.now();
             lastCallStatus = event.finishReason === 'error' ? 'error' : 'ok';
             lastCallFinishReason = event.finishReason;
             if (event.finishReason !== undefined) {
@@ -1065,6 +1071,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 usage: tokenUsageOf(step.usage),
                 ...(lastCallDurationMs === undefined ? {} : { durationMs: lastCallDurationMs }),
                 ...(lastCallStartedAt === undefined ? {} : { startedAt: lastCallStartedAt }),
+                ...(lastCallEndedAt === undefined ? {} : { endedAt: lastCallEndedAt }),
                 ...(lastCallStatus === undefined ? {} : { status: lastCallStatus }),
                 ...(lastCallFinishReason === undefined ? {} : { finishReason: lastCallFinishReason }),
             });
@@ -1146,6 +1153,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let lastCallDurationMs: number | undefined;
     /** 最近一次模型调用的起始时刻（onLanguageModelCallStart 记下；间隔口径用，#272） */
     let lastCallStartedAt: number | undefined;
+    /** 最近一次模型调用的**结束**时刻（onLanguageModelCallEnd 记下；缓存 idle 起点用，#321） */
+    let lastCallEndedAt: number | undefined;
     let lastCallStatus: 'ok' | 'error' | undefined;
     let lastCallFinishReason: string | undefined;
     const toolSpans = new Map<string, Span>();

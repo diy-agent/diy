@@ -78,7 +78,7 @@ describe('缓存过期触发', () => {
             tools,
             windowTokens: 1_000_000,
             cacheTtlMsOf: () => 1_000,
-            initialLastRequestStartedAt: Date.now() - 2_000,
+            initialLastRequestEndedAt: Date.now() - 2_000,
             cacheCompactMinTokens: 1,
             onWatermark: async (kind) => {
                 kinds.push(kind);
@@ -112,5 +112,83 @@ describe('缓存过期触发', () => {
         expect(compacts).toHaveLength(1);
         expect(compacts[0]?.reason).toContain('缓存过期');
         expect(compacts[0]?.source).toBe('cache-state');
+    });
+
+    it('idle 起点用请求**结束**时刻（#321）：请求本身耗掉的时长不算缓存空闲', async () => {
+        let call = 0;
+        const kinds: string[] = [];
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'model',
+            doStream: async () => {
+                const n = call++;
+                // 第一次请求本身耗时 600ms（> TTL 500ms）：拿「请求开始」算就会误判为缓存过期
+                if (n === 0) {
+                    await sleep(600);
+                    return toolCallReply('c1');
+                }
+                return textReply();
+            },
+        });
+        for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
+            bot,
+            modelKey: 'stub/model',
+            model,
+            messages: [{ role: 'user', content: 'hi' }],
+            signal: new AbortController().signal,
+            tools,
+            windowTokens: 1_000_000,
+            cacheTtlMsOf: () => 500,
+            cacheCompactMinTokens: 1,
+            onWatermark: async (kind) => {
+                kinds.push(kind);
+            },
+        })) {
+            /* 吃完 */
+        }
+        expect(model.doStreamCalls.length).toBe(2);
+        expect(kinds).toEqual([]);
+    });
+
+    it('工具执行耗时让 idle ≥ TTL ⇒ 仍然触发 cache-expired（按结束时刻算）', async () => {
+        let call = 0;
+        const kinds: string[] = [];
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'model',
+            doStream: () => Promise.resolve(call++ === 0 ? toolCallReply('c1') : textReply()),
+        });
+        const slowTools = {
+            echo: tool({
+                description: 'echo',
+                inputSchema: z.object({}),
+                execute: async () => {
+                    await sleep(600);
+                    return 'ok';
+                },
+            }),
+        };
+        for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
+            bot,
+            modelKey: 'stub/model',
+            model,
+            messages: [{ role: 'user', content: 'hi' }],
+            signal: new AbortController().signal,
+            tools: slowTools,
+            windowTokens: 1_000_000,
+            cacheTtlMsOf: () => 500,
+            cacheCompactMinTokens: 1,
+            onWatermark: async (kind) => {
+                kinds.push(kind);
+            },
+        })) {
+            /* 吃完 */
+        }
+        expect(model.doStreamCalls.length).toBe(2);
+        expect(kinds).toEqual(['cache-expired']);
     });
 });
