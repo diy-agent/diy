@@ -34,32 +34,18 @@ const ACTIONS = ['attach', 'update', 'drop'] as const;
 export function workArtifactTool(host: ArtifactHost, kinds: ArtifactKindList) {
     return tool({
         description:
-            '**何时用**：用户说「这条是 X 的产物」「地址换了」「更新一下产物链接」，或你要挂 / 改产物时用。' +
-            '**workId 必填**（取自 `vars.works` 条目里的 id）—— 没有默认 Work。' +
-            '维护这个任务的**工作产物清单**（lab 地址 / 阶段文档 / PR / 截图）。' +
-            '落消息时宿主会自动认一批，但**归属经常落不到具体WorkItem上**（实测 83/106 落在任务级）；' +
-            '用户说「这条是 X 的产物」「lab 换端口了」「更新一下产物链接」时，用这个工具改，**不要只在正文里答应**。' +
-            'action=attach 挂一条（可指定 workitem / kind / label；同地址已存在则就地更新）；' +
-            'update 换地址或改名或改归属，服务停了用 status=gone（**别删**，删了历史就查不到）；' +
-            'drop 只在「认错了、这不是产物」时用。',
+            '**何时用**：用户说「这是 X 的产物」「地址换了」，或要挂/改产物时（别只在正文里答应）。' +
+            '**workId 必填**（vars.works 条目的 id）；attach 要传 workitem；停服用 update status=gone，别删。',
         inputSchema: z.object({
-            workId: z.string().min(1).describe('Work id（必填；取自上下文 vars.works 条目里的 id）'),
-            action: z.enum(ACTIONS).describe('attach=挂/更新一条；update=改已有那条；drop=删掉（认错了才用）'),
-            url: z.string().min(1).describe('产物地址（update / drop 时是**现在**账本里的那个地址）'),
-            newUrl: z.string().optional().describe('update 用：换成这个新地址（旧地址作废）'),
-            kind: z
-                .enum(kinds)
-                .optional()
-                .describe('产物种类：service=lab/staging 地址、doc=阶段文档、evidence=PR/commit、image、report、link'),
-            label: z.string().optional().describe('文件名类的短标签（不给就从地址里取）'),
-            title: z
-                .string()
-                .optional()
-                .describe(
-                    '**一句话短描述**（≤40 字，说清这条是干啥的，如「四状态 UI：执行中/暂停/会议/完成」）—— 界面主要显示它',
-                ),
-            workitem: z.string().optional().describe('挂到哪条WorkItem/目标（账本条目 id）；不给 = 任务级（整个任务共用）'),
-            status: z.enum(['live', 'gone']).optional().describe('update 用：gone = 服务停了 / 文件没了'),
+            workId: z.string().min(1).describe('Work id（必填；vars.works 条目的 id）'),
+            action: z.enum(ACTIONS).describe('attach=挂/更新；update=改；drop=删（认错才用）'),
+            url: z.string().min(1).describe('产物地址（update/drop 用账本里现有地址）'),
+            newUrl: z.string().optional().describe('update：换成这个新地址'),
+            kind: z.enum(kinds).optional().describe('产物种类（service/doc/evidence/image/report/link）'),
+            label: z.string().optional().describe('短标签（缺省取地址）'),
+            title: z.string().optional().describe('一句话短描述（≤40 字，界面主显示）'),
+            workitem: z.string().optional().describe('挂到哪条 WorkItem（attach 必填）'),
+            status: z.enum(['live', 'gone']).optional().describe('update：gone=停服/文件没了'),
         }),
         execute: async ({ workId, action, url, newUrl, kind, label, title, workitem, status }) => {
             const chatId = await host.workIdOf(workId);

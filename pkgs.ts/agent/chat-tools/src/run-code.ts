@@ -25,30 +25,18 @@ export const DEFAULT_RUN_CODE_TIMEOUT_MS = 30_000;
 function describe(host: RunCodeHost): string {
     const hasApi = host.api !== undefined;
     const lines = [
-        '**何时用**：要调后台 API（`api.*`）、数 / 筛数据、一次改多条时用。',
-        '执行一段 **JS 代码体**（不是表达式）：可以直接写 await / return，不用自己套 IIFE。',
-        '**每次调用先写 `description`**（一句话说清这段代码在干什么，如「数各包里的 TODO」）—— 它是必填，漏了这条调用会被入参校验直接拒掉（代码不跑、这一步白跑）。',
-        '比 bash+CLI 更可靠：参数错会立刻报错，返回值是结构化对象，不用解析文本。',
-        '',
-        '可用：',
+        '**何时用**：调后台 API（`api.*`）、数 / 筛数据、一次改多条时用（比 bash 拼 CLI 可靠）。**每次先写 `description`**（必填，漏了直接被拒）。',
+        '执行一段 **JS 代码体**：可直接 await / return（不用套 IIFE）。',
         ...(hasApi
             ? [
-                  '· api.… —— 后台 RPC（强类型）。调用形式：`await api.chat.list({})`；',
-                  '  参数别猜：`apiHelp()` 列全部方法 + 签名，`apiHelp("chat")` 只看一个域，',
-                  '  `apiHelp("chat.wait")` 看单个方法的参数说明与返回形状。',
+                  'api.* 调用形式 `await api.chat.list({})`；参数别猜：`apiHelp()` 看全部方法、`apiHelp("chat")` 看一个域、`apiHelp("chat.wait")` 看单方法签名。',
               ]
-            : ['· （这个会话没有挂 RPC，只能用纯 JS）']),
-        '· console.log/info/warn/error —— 输出随结果返回（总量超 64KB 截断）',
-        '· sleep(ms) / now() / clone(v) / fetch',
-        '· JSON / Math / Date / URL / TextEncoder / TextDecoder',
-        '',
-        '没有：process / require / import —— 读写文件用 `read` / `write` / `edit`，跑命令用 `bash`（本工具只跑代码体）。',
-        '代码里**没有 `vars` / 上下文变量**（系统消息里的 `vars.*` 不是 JS 变量；要什么值就从消息正文抄进代码，或调 api 查）。',
-        '失败（抛异常 / 超时）会把错误正文 + console 日志作为失败结果返回（与 bash 一样标错）。',
-        '**分工**：要数东西 / 筛数据 / 一次改多条 → 用它（比 bash 拼 CLI 再解析文本可靠）；只是看一眼文件 / 改几行 → `read` / `edit`。',
-        '返回值必须可序列化：函数、循环引用会得到 `[unserializable: …]` 占位串。',
-        `超时缺省 ${String(host.timeoutMs)}ms（可用 timeoutMs 调）。`,
-        '同步死循环会被杀掉；`await` 之后卡住的长任务只能等超时 —— 长时间活请用 bash 的 background。',
+            : ['（这个会话没有挂 RPC，只能用纯 JS）']),
+        '可用：console.log/info/warn/error（输出随结果返回，超 64KB 截断）· sleep(ms) / now() / clone(v) / fetch · JSON / Math / Date / URL / TextEncoder / TextDecoder。',
+        '没有 process / require / import；读写文件用 `read`/`write`/`edit`，跑命令用 `bash`。代码里**没有 `vars`**（要值从消息正文抄进代码或调 api 查）。',
+        '返回值必须可序列化（函数 / 循环引用 → `[unserializable: …]`）。',
+        `超时缺省 ${String(host.timeoutMs)}ms（timeoutMs 可调）；同步死循环会被杀；长任务用 bash background。失败（抛异常 / 超时）会把错误正文 + console 日志作为失败返回。`,
+        '**分工**：数 / 筛 / 批改用它；只看文件 / 改几行用 `read` / `edit`。',
     ];
     return lines.join('\n');
 }
@@ -62,10 +50,7 @@ export function runCodeTool(host: RunCodeHost) {
                 .string()
                 .min(1)
                 .describe(
-                    // 与 bash / pwsh 同一句写法（短 + required 打头 + 三个例子）
-                    '**必填**：一句话说清这段代码在干什么（主动语态，5~10 个词，会当作卡片标题）。' +
-                        '漏了这条调用会被直接拒掉（代码不跑）。' +
-                        '例：「数各包里的 TODO」「读失败的测试和 fixture」「把配置键改名」。',
+                    '**必填**：一句话说清这段代码干什么（5~10 词，卡片标题）；漏了直接拒。例：「数各包里的 TODO」',
                 ),
             code: z.string().min(1).describe('JS 代码体（可含 await / return）'),
             timeoutMs: z.number().int().min(0).optional().describe('本次超时（毫秒；0 = 不设，排障用）'),

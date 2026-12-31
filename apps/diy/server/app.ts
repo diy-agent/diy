@@ -1789,7 +1789,7 @@ async function adoptDerived(spec: Chat): Promise<void> {
  * 两半加起来与搬出前的 `buildChatTools` 一样：diy 房间的工具表不变。
  */
 function buildDiyTools(options: ChatToolsOptions): ToolSet {
-    const { onJournal, workItems, artifacts, workers, steps, ...generic } = options;
+    const { onJournal, workItems, artifacts, workers, ...generic } = options;
     return {
         ...buildChatTools(generic),
         ...buildWorkTools({
@@ -1798,7 +1798,6 @@ function buildDiyTools(options: ChatToolsOptions): ToolSet {
             ...(workItems === undefined ? {} : { workItems }),
             ...(artifacts === undefined ? {} : { artifacts }),
             ...(workers === undefined ? {} : { workers }),
-            ...(steps === undefined ? {} : { steps }),
             artifactKinds: ARTIFACT_KINDS,
         }),
         // MCP 工具（`mcp__<server>__<tool>`）：快照每轮现取，后台连接成功后下一轮即可见
@@ -4887,8 +4886,7 @@ export async function createDiyApp(opts: {
                         {
                             ...(input.text === undefined ? {} : { text: input.text }),
                             ...(input.note === undefined ? {} : { note: input.note }),
-                            ...(steps === undefined ? {} : { steps }),
-                            ...(input.focus === undefined ? {} : { focus: input.focus }),
+                                            ...(input.focus === undefined ? {} : { focus: input.focus }),
                         },
                         PAGE_COMMAND_TIMEOUT_MS,
                     );

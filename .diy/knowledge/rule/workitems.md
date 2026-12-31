@@ -1,5 +1,5 @@
 ---
-desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收 + u80 去聚焦 / u81 活动时间 + 2026-12-30 u4 命名统一 Work + #278 优先级 + #281 Work 模型收敛 + #311 入库必设优先级 / Work 使用方式与跨 Work 归并）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；唯一账本上下文 vars.works（进行中 Work 自动挂，全部平权）；Work 级工具一律显式传 workId；priority 必填挂在 WorkItem（bot 自判、人可改），Work 优先级 = WorkItems 最大优先级投影；一个 Work = 一个完整需求单元，零碎需求归并 / 跨 Work 移动（workitem_move / workItems.move）
+desc: WorkItem 账本用法（2026-12-28 批退役 + u74 Work 级验收 + u80 去聚焦 / u81 活动时间 + 2026-12-30 u4 命名统一 Work + #278 优先级 + #281 Work 模型收敛 + #311 入库必设优先级 / Work 使用方式与跨 Work 归并）：WorkItem 直接挂 Work（无批）；open/done/closed；bot 标 done、人对 Work 级验收/打回；flow 游标在 Work 级；唯一账本上下文 vars.works（进行中 Work 自动挂，全部平权）；Work 级工具一律显式传 workId；priority 必填挂在 WorkItem（bot 自判、人可改），Work 优先级 = WorkItems 最大优先级投影；一个 Work = 一个完整需求单元，零碎需求归并 / 跨 Work 移动（workItems.move RPC）
 updated: 2026-12-31
 ---
 
@@ -11,9 +11,9 @@ updated: 2026-12-31
 
 - **一个 Work = 一个完整需求的单元**（一摊可验收的完整需求），不是「一条零碎诉求一个 Work」。零碎需求先进最相近的已有 Work 的账本（一条 WorkItem）。
 - **需求随时可能归并 / 重组**：写码前、讨论中、发现重复或同主题时，把零碎 WorkItem 移到更合适的 Work（搬完在原 / 目标 Work 各记一条 journal）；空掉 / 脱离原需求的 Work 可以关掉，别让同一件事散在多张 Work 里。
-- **跨 Work 移动能力**：agent 工具 `workitem_move({ workId, id, toWorkId })`；RPC `workItems.move({ id, workItemId, toWorkId })`。**同项目内**移动（目标 Work 已归档 / 跨项目被拒；源 / 目标存在性与这一校验在 store 层统一做，RPC 与工具共用；整段在事务里）。目标 Work 重新分配 `id` / 号（`u<n>` / `#n`）与 `seq`（号只在 Work 内唯一且不回收），正文 / 状态 / 优先级 / 交付 / 回执与挂在它名下的产物（`work_artifacts`）一起搬；历史 `work_journal` / `work_events` 引用保持原 Work（已发生的事实不跟着改名）。
+- **跨 Work 移动能力**：RPC `workItems.move({ id, workItemId, toWorkId })`（agent 在 `run_code` 里调 `api.workItems.move`；原 `workitem_move` 工具已撤 —— #327 工具治理）。**同项目内**移动（目标 Work 已归档 / 跨项目被拒；源 / 目标存在性与这一校验在 store 层统一做；整段在事务里）。目标 Work 重新分配 `id` / 号（`u<n>` / `#n`）与 `seq`（号只在 Work 内唯一且不回收），正文 / 状态 / 优先级 / 交付 / 回执与挂在它名下的产物（`work_artifacts`）一起搬；历史 `work_journal` / `work_events` 引用保持原 Work（已发生的事实不跟着改名）。
 - **新建 Work 时**（`works.create` / 界面「新建任务」）：标题是这摊完整需求的名字；`workItems` 至少 1 条且**每条必须带 `priority`**（P0-P3）。界面对话框里一行一条：`P0-P3` + 空格 + 内容（例：`P1 修导航聚焦`）。
-- **dbot 视角**：在已有 Work 里添零碎需求前先想「它是不是该归到已有 Work」；跨 Work 找错家了用 `workitem_move` 搬过去，别新建一张 Work。
+- **dbot 视角**：在已有 Work 里添零碎需求前先想「它是不是该归到已有 Work」；跨 Work 找错家了用 `api.workItems.move` 搬过去，别新建一张 Work。
 
 ## 数据模型
 
@@ -35,7 +35,7 @@ updated: 2026-12-31
   - **打回**（`works.reject`，可带 reason）：done WorkItem 全退回 `open`（Work 保持 open），原因写 journal（decision）。
 - **自动挡不再「WorkItem 全 done 就自动关 Work」**（2026-12-30 用户裁）：关 Work 必须**单独调 work 级接口** `works.accept({ id, actor, note })` —— `note` 是一段**结案描述**，落 `work_events`（kind=`settled`，data.note）+ journal。auto 挡下 bot 可调（`actor: { kind: 'bot' }`，不用等人）；human 挡只收 human。原 autoAccept 调度器已删（不自动收 done 条目）。
 - **新建 WorkItem 不能直接建成 done**（`workitem_upsert` 新建时必须 open，`workitem/new-must-be-open`）—— 先建 open，做完再标 done。
-- `workitem_upsert` / `workitem_get` / `workitem_list` / `workitem_drop` / `workitem_move`：**没有 `batch` 参数**；新建直接挂 Work；**新建必带 `priority`（P0-P3）**；`workitem_move` 跨 Work 归并（worker 不能移动）。
+- `workitem_upsert` / `workitem_get` / `workitem_list` / `workitem_drop`：**没有 `batch` 参数**；新建直接挂 Work；**新建必带 `priority`（P0-P3）**；跨 Work 归并走 `api.workItems.move`（worker 不能移动）。
 - **done 的判据（2026-12-23 用户裁）**：开发活动完成（worktree 里功能做完、测试过、开 PR 交 review）就算 done；review / 合入 / 上线是流程层（flow），不改 WorkItem 状态。
 - **调查不是目的**：「调查 X 能不能优化」问题没解决（没落地 / 没有可验证依据证明无解）不标 `done`。
 
@@ -45,7 +45,7 @@ updated: 2026-12-31
 
 - 选流在 `work_works.flow_id`（null = 普通态；选了 flow = 工作流态）。全局配置真源 `<home>/flow/`：`index.json` + `flows/<flowId>/flow.json` + `specs/<specId>/spec.json` + `settings.json`（`approvalMode` 缺省 auto）。
 - **游标只记当前阶段**：`work_works.flow_current` = 阶段 id ｜ `__assess__`（待评估）｜ `null`（走完）。视图 `flowView(catalog, taskFlowId, flowCurrent, events?)` 按 current 位置推每步 `state: done | current | pending`（事件里补 `at` / `skipped` / 最近 `reject`）。
-- **阶段动作**（工具 `flow_move` / RPC `flows.advance / skip / assess / reject / events`）：
+- **阶段动作**（RPC `flows.advance / skip / assess / reject / events`；原 `flow_move` 工具已撤 #327，agent 用 `api.flows.advance({ id, actor })`）：
   - `advance` 推进到下一阶段（末阶段 → null）；`skip` 跳过当前阶段；
   - `reject` 打回到更早阶段（`to` 必填，只能往回；已走完可选任一阶段；`reason` 可带）；
   - `assess` 待评估 → 选一个阶段（`to` 必填）。
@@ -61,7 +61,7 @@ updated: 2026-12-31
   - **没有「聚焦 Work」**（2026-12-28 u80 取消 `works.focus` / `chat_focus_work` 读写口 / `focused` 标志）：全部 open Work 平权，工具一律**显式传 `workId`**（= 条目里的 `id`）；
   - **归档（closed）的 Work 整项不在 map 里**（归档 = 不再进 context）；
   - MAP_SECTIONS 按 work key 拆增量单元（改哪只只发那条）。
-- 提醒文案（`workItems-remind.ts`）三档（A prompt / B envelope / C tool）照旧；提醒里的动作是 `workitem_upsert` 标 done、`flow_move` 推阶段；验收 / 打回归人或在自动挡由 flow-loop 完成。
+- 提醒文案（`workItems-remind.ts`）三档（A prompt / B envelope / C tool）照旧；提醒里的动作是 `workitem_upsert` 标 done、`api.flows.advance` 推阶段；验收 / 打回归人或在自动挡由 flow-loop 完成。
 
 ## RPC
 
@@ -82,6 +82,7 @@ updated: 2026-12-31
 
 ## 历史
 
+- 2026-12-31（Work #327 工具治理）：**低频工具转 RPC** —— 删 `work_step_*`（7 个）→ `api.works.steps.*`、`flow_move` → `api.flows.*`、`workitem_move` → `api.workItems.move`；工具描述 / 参数说明 / 提醒文案压缩，工具面预算测试守账（`tool-surface-budget.test.ts`）；调研口径固化为 `./sha.sh tools-stats`（详见 `docs/tool-governance.md`）。
 - 2026-12-31（Work #311）：**入库需求必设优先级**（`workitem_upsert` 新建必填 / `works.create` 每条 WorkItem 必带 / 对话框行首 `P0-P3`）+ **Work 使用方式与工作项重组**（一个 Work = 一个完整需求单元；零碎需求归并到合适 Work；新增 `workitem_move` 工具 / `workItems.move` RPC：目标 Work 重新分配 id/号/seq，两边记 journal）+ 导航栏点 bot / subbot 打开工作视图并滚动聚焦对应卡片。
 - 2026-12-31（#305 重做）：**合并 worker_session_id**（迁移 165 删列）——session 由执行者 bot 反查 `agent_bots.domain_id`（1:1）；`executor_changed` 事件只带 from/to botId（不再带 fromSessionId/toSessionId）；读侧（worker 通知/stop/executorActivityOf/flow-loop-adapter/删 Work 清理/UI）统一改由 botId 反查；owner 自做无独立 worker 会话（sessionId=null）。
 - 2026-12-30（#305 执行者建模 v3）：**executor = worker_bot_id ?? owner_bot_id**（无未分配态）；删 worker 生命周期状态机/心跳/TTL/reclaim，状态改派生（executor / 会话 activity / review_state）；事件只写 `executor_changed`（旧 kind 读侧别名兼容）；在办判据 = Work open 且（会话 running/queued 或 review_state=pending）；换人仅 owner/人/Work 归档触发（归档回 owner），fencing token 留内部写保护；工具收敛只留 `work_worker_write`，RPC 只留 `works.worker.{assign,list,write}`；flow-loop/UI 同步改派生读模型。

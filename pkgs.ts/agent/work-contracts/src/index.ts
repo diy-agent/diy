@@ -13,7 +13,6 @@
 // 边界：这里只放「工具消费宿主要的那一面」（窄接口）—— 不引用 entity-runtime 的 AsyncStore /
 // 整张 Store；宿主那边怎么实现（inline / worker / 远端）与本包无关。
 
-import type { ApprovalMode, FlowCatalog, FlowMove } from '@diy-agent/protocol';
 import type { Artifact, ArtifactKind } from '@diy-agent/work';
 import type {
     ExecutorRecord,
@@ -23,11 +22,6 @@ import type {
     WorkerListFilter,
     WorkerRecord,
     WorkerWriteResult,
-    WorkStepAddInput,
-    WorkStepNotifyInput,
-    WorkStepReceiptInput,
-    WorkStepRecord,
-    WorkStepUpdateInput,
 } from '@diy-agent/work/store';
 
 export type {
@@ -40,11 +34,6 @@ export type {
     WorkerListFilter,
     WorkerRecord,
     WorkerWriteResult,
-    WorkStepAddInput,
-    WorkStepNotifyInput,
-    WorkStepReceiptInput,
-    WorkStepRecord,
-    WorkStepUpdateInput,
 };
 
 /** 可能同步也可能异步（inline store 是同步，AsyncStore 是 Promise） */
@@ -54,7 +43,7 @@ export type MaybePromise<T> = T | Promise<T>;
 export type JournalKind = 'decision' | 'pitfall' | 'review' | 'progress' | 'learn';
 
 /**
- * WorkItem 账本工具（`workitem_*` / `flow_move`）真正用到的 **store 最小面**。
+ * WorkItem 账本工具（`workitem_*`）真正用到的 **store 最小面**。
  *
  * 窄接口 = 依赖倒置的端口：宿主可以拿完整 `AsyncStore`（结构满足），也可以是测试里的假对象。
  */
@@ -63,8 +52,6 @@ export interface WorkItemPortStore {
     listWorkItems(workId: string): MaybePromise<WorkItemRecord[]>;
     saveWorkItem(workitem: WorkItemInput): MaybePromise<WorkItemRecord>;
     removeWorkItem(workId: string, workItemId: string): MaybePromise<boolean>;
-    /** 跨 Work 移动一条 WorkItem（目标 Work 重新分配 id / 号 / seq） */
-    moveWorkItem(fromWorkId: string, workItemId: string, toWorkId: string): MaybePromise<WorkItemRecord>;
     appendJournal(
         chatId: string,
         input: { kind: JournalKind; text: string; at?: number; workitemId?: string; writer?: string },
@@ -72,10 +59,10 @@ export interface WorkItemPortStore {
 }
 
 /**
- * WorkItem 账本宿主（`workitem_*` / `flow_move` 工具用）。
+ * WorkItem 账本宿主（`workitem_*` 工具用）。
  *
- * 2026-12-28：批退役后 flow 游标在 Work 级（`work_works.flow_current`）——
- * `flow_move` 工具需要宿主告诉它当前 flow 状态并执行阶段动作（统一落库 + 记事件由宿主做）。
+ * 2026-12-31（Work #327 工具治理）：`flow_move` / `workitem_move` 工具已撤（转 RPC：
+ * `api.flows.*` / `api.workItems.move`）—— 宿主不再需要 catalog / workFlow / moveFlow 端口。
  */
 export interface WorkItemHost {
     store: WorkItemPortStore;
@@ -97,21 +84,9 @@ export interface WorkItemHost {
      * 所以由房间在「本轮触发消息」上取，`workitem_upsert` 落库时自动带上。
      */
     sourceOf?: () => string | undefined;
-    /** 工作规范 + 工作流目录（`<home>/flow/` 读出来的）；不传 = 工具不知道模板 */
-    catalog?: () => FlowCatalog | undefined;
-    /** 某个 Work 当前的 flow：flowId（null = 普通态）+ 游标 flowCurrent（阶段 | '__assess__' | null） */
-    workFlow?: (workId: string) => MaybePromise<{ flowId: string | null; flowCurrent: string | null } | undefined>;
-    /** 推进某个 Work 的 flow 阶段（宿主落库 + 记事件）；返回新游标 + 一句人话 */
-    moveFlow?: (
-        workId: string,
-        action: FlowMove,
-        opts: { target?: string; reason?: string },
-    ) => MaybePromise<{ flowCurrent: string | null; message: string } | undefined>;
-    /** 某个 Work 生效的审批挡（Work 覆写 → 全局默认）；不传 = auto（默认自动挡） */
-    approvalMode?: (workId: string) => MaybePromise<ApprovalMode>;
     /**
      * worker 房的受限视图（u78，租约 = Work 级）：租约覆盖的 Work，但 worker **只能把已有条目标 done**
-     * （不能新建 / 改正文 / 删；不能 flow_move）。只读 `workitem_list` / `workitem_get` 照常。
+     * （不能新建 / 改正文 / 删）。只读 `workitem_list` / `workitem_get` 照常。
      */
     workerScope?: boolean;
 }
@@ -170,36 +145,4 @@ export interface ArtifactHost {
     store: ArtifactPortStore;
     /** 校验并解析工具**显式传入**的 workId（产物挂在某个 Work 下，按 Work id 存 chat_id 列） */
     workIdOf: (input: unknown) => MaybePromise<string>;
-}
-
-/** 动态步骤（work_steps）工具用到的 store 最小面（只列 work_step_* 真正会调的方法） */
-export interface WorkStepsPortStore {
-    listWorkSteps(workId: string): MaybePromise<WorkStepRecord[]>;
-    addWorkStep(input: WorkStepAddInput): MaybePromise<WorkStepRecord>;
-    updateWorkStep(input: WorkStepUpdateInput): MaybePromise<WorkStepRecord>;
-    notifyWorkStep(input: WorkStepNotifyInput): MaybePromise<WorkStepRecord>;
-    recordWorkStepReceipt(input: WorkStepReceiptInput): MaybePromise<{ step: WorkStepRecord; accepted: boolean }>;
-    completeWorkStep(input: {
-        workId: string;
-        id: string;
-        actor?: string;
-        evidence?: string;
-        /** 跳过 after 前置检查（如 escalate ask 的「跳过」） */
-        force?: boolean;
-    }): MaybePromise<WorkStepRecord>;
-    cancelWorkStep(input: {
-        workId: string;
-        id: string;
-        actor?: string;
-        reason?: string;
-    }): MaybePromise<WorkStepRecord>;
-}
-
-/** 动态步骤宿主（`work_step_*` 工具用）：workId 显式传 + 宿主校验范围 */
-export interface WorkStepHost {
-    store: WorkStepsPortStore;
-    botId: string;
-    workIdOf: (input: unknown) => MaybePromise<string>;
-    /** 当前 rev 的 request_id（`<workId>:<id>@r<rev>`）—— 工具不直引 @diy-agent/work 的值实现 */
-    requestIdOf: (step: Pick<WorkStepRecord, 'workId' | 'id' | 'rev'>) => string;
 }

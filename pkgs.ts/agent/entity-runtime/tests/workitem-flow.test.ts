@@ -38,8 +38,6 @@ function setup(workFlowId: string | null = 'dev', flowCurrent: string | null = '
         listWorkItems: async (workId: string) => store.listWorkItems(workId),
         saveWorkItem: async (input: Parameters<typeof store.saveWorkItem>[0]) => store.saveWorkItem(input),
         removeWorkItem: async (workId: string, id: string) => store.removeWorkItem(workId, id),
-        moveWorkItem: async (fromWorkId: string, workItemId: string, toWorkId: string) =>
-            store.moveWorkItem(fromWorkId, workItemId, toWorkId),
         appendJournal: async (chatId: string, input: Parameters<typeof store.appendJournal>[1]) =>
             store.appendJournal(chatId, input),
     };
@@ -51,16 +49,6 @@ function setup(workFlowId: string | null = 'dev', flowCurrent: string | null = '
                 if (workId === '') throw new Error('workId 必填：传 vars.works 条目里的 id（没有默认 Work）');
                 return workId;
             },
-            catalog: () => catalog,
-            workFlow: (workId) => ({
-                flowId: store.workOf(workId)?.flowId ?? null,
-                flowCurrent: store.workOf(workId)?.flowCurrent ?? null,
-            }),
-            moveFlow: async (workId, action, opts) => {
-                const moved = store.moveWorkFlow(workId, action, { ...opts, by: 'bot' }, { catalog });
-                return { flowCurrent: moved.flowCurrent, message: `已${action}` };
-            },
-            approvalMode: () => approvalMode,
         },
     });
     const req = store.saveWorkItem({ workId: 't1', workitem: '要做的事', status: 'done' });
@@ -170,31 +158,7 @@ describe('store：Work 级 flow 游标与执行事件', () => {
     });
 });
 
-describe('flow_move 工具（Work 级）', () => {
-    it('advance / skip / reject / assess 各落一条 bot 事件；普通态（无 flow）报错', async () => {
-        const { store, tools } = setup();
-        await exec(tools, 'flow_move', { workId: 't1', action: 'advance' });
-        expect(store.workOf('t1')?.flowCurrent).toBe('verify');
-        await exec(tools, 'flow_move', { workId: 't1', action: 'skip' });
-        expect(store.workOf('t1')?.flowCurrent).toBe('review');
-        await exec(tools, 'flow_move', { workId: 't1', action: 'reject', to: 'dev', reason: '再想想' });
-        expect(store.workOf('t1')?.flowCurrent).toBe('dev');
-        expect(store.listFlowEvents('t1').map((event) => event.kind)).toEqual(['advance', 'skip', 'reject']);
-        expect(store.listFlowEvents('t1').at(-1)?.reason).toBe('再想想');
-
-        store.saveWork({ ...store.workOf('t1')!, flowCurrent: '__assess__' });
-        await exec(tools, 'flow_move', { workId: 't1', action: 'assess', to: 'verify' });
-        expect(store.workOf('t1')?.flowCurrent).toBe('verify');
-
-        const plain = setup(null, null);
-        await expect(exec(plain.tools, 'flow_move', { workId: 't1', action: 'advance' })).rejects.toThrow(/没有 flow/);
-    });
-
-    it('flow_move 必传 workId（没有默认 Work）', async () => {
-        const { tools } = setup();
-        await expect(exec(tools, 'flow_move', { action: 'advance' })).rejects.toThrow(/workId 必填/);
-    });
-
+describe('Work 级账本工具（batch 已退役）', () => {
     it('没有 batch 工具了；workitem_upsert 直接在 Work 下落条目（无 batch 参数）', async () => {
         const { tools } = setup();
         expect(tools['batch']).toBeUndefined();

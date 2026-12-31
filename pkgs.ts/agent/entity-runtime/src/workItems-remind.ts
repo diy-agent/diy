@@ -92,9 +92,8 @@ export function resolveRemindMode(opts: { env?: NodeJS.ProcessEnv; home?: string
  */
 const DECOMPOSE =
     '**落条目先定形状**：数这句话里有几件「做完能被人验收的产出」—— ' +
-    '≥2 件就一次 `workitem_upsert` 出 2~5 条**平级**WorkItem（每件产出一条，账本只有一级、没有父子）；' +
-    '只有 1 件、验收一句话说得完，才落单条。把整句话概括成一条就完事 = 人还得再说一遍「拆成几步」。' +
-    '拆完在正文里用一行说清「拆成了哪几条」，人好核对。';
+    '≥2 件就一次 `workitem_upsert` 出 2~5 条**平级**WorkItem（账本只有一级，没有父子）；' +
+    '只有 1 件才落单条。别把整句话概括成一条，也别把执行步骤写成条目。';
 
 /**
  * 账本的形状：几层、每层是什么、什么不进账本（A / C 共用同一份措辞；别在两处各写一句）。
@@ -103,21 +102,14 @@ const DECOMPOSE =
  * 153 条 workitem 里 step **一条都没被用过** —— 那一层事实上不存在，改成直接告诉它「步骤不进账本」。
  */
 export const LEDGER_SHAPE =
-    '**账本（WorkItem 直接挂 Work，没有批）**：`vars.works` 是**唯一账本上下文** —— 本 bot 全部**进行中（open）Work 的 map**（key = Work 号）：每个 Work 带 `id` / `title` / `items`（只列 open·done 的 WorkItem；closed 只进 counts）/ `counts` / `flow` / `approvalMode`；已归档（closed）的 Work 整项不在里面。' +
-    '**Work 级工具（`workitem_*` / `journal` / `flow_move` / `work_artifact` / `work_worker_*` 等）一律必填 `workId`**（= `vars.works` 对应条目里的 `id`）—— 没有默认 / 当前 Work；跨 Work 直接换 workId。' +
-    '一条WorkItem = `workitem`（WorkItem全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**由你标注完成**）/ `closed`（**验收过**）+ 可选 `priority`（P0 最高 / P1 / P2 / P3；未设 = null；只在用户明确说了优先级时写）。' +
-    'Work 的优先级 = 它的 WorkItems 的最大优先级投影（`vars.works` 条目的 `priority`；不落列）—— 看条目上的 `P0` 就知道先做哪个。' +
-    '**WorkItem勾选只有 AI（你）能做**：每做完一条**立刻**用 `workitem_upsert` 把它 `status: "done"`（可一次多条）；' +
-    '**验收 / 打回是 Work 级**：`vars.works` 条目的 `approvalMode` 是生效挡 —— **auto 自动挡**：你（bot）可调 `api.works.accept({ id: workId, actor: { kind: "bot" }, note: "结案描述" })` 验收 / 结案（**不用等人**）；**不自动关** —— 全部 WorkItem done 也不会自己归档，要单独调它并给一段结案描述（落 work_events kind=settled）；**human 人接管**：只等人点验收 / 打回；打回 → done 条目退回 open。' +
-    '**新建 WorkItem 只能建成 open**（不能一次建成 done；做完再标 done）。' +
-    '**done 的判据 = 开发活动完成**（2026-12-23 用户裁）：worktree 里功能做完（测试过、开 PR 交 review）就算 done；' +
-    'review / 合入 / 上线是**流程层**的事，不改变WorkItem状态（流程进度在 `vars.works` 对应条目的 `flow` 里，见下）；' +
-    '**没标 done = 你的活没交付**。' +
-    '**工作流（可选）**：条目没有 `flow` = 普通态（没有阶段）；有 `flow` = 工作流态：游标在 Work 级 —— 做完当前阶段用 `flow_move({ workId, action: "advance" })` 推进；不做这步 `action: "skip"`；退回更早阶段 `action: "reject", to, reason?`；待评估（换流 / 改模板后）先 `action: "assess", to` 选阶段；**flow 没走完时继续推 flow**。' +
-    '**计划 / 步骤 / 检查清单写 journal 或消息里**（账本只有 WorkItem）；要记下来的是非（决策 / 踩坑 / 里程碑 / 学到什么）用 `journal` 工具。' +
-    '**写错格子就是把WorkItem当记事本**：`workitem` 里出现第二个句号或编号列表 = 该拆；步骤 / 改哪个文件 / 跑什么命令不进 `workitem`。' +
-    '**进展不进账本**：做完什么、遇到什么只进 journal 与工具记录。' +
-    '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `workitemId` 指向那条工作。';
+    '**账本**：`vars.works` 是唯一账本上下文（进行中 Work 的 map，key = Work 号）—— 每个 Work 带 `id` / `title` / `items`（open·done）/ `counts` / `approvalMode` / `flow?`。' +
+    '**Work 级工具（`workitem_*` / `journal` / `work_artifact` / `work_worker_*` 等）一律必填 `workId`** = `vars.works` 条目的 `id`（没有默认 / 当前 Work）。' +
+    'WorkItem = `workitem`（全文）+ `status`（`open` 没做 / `done` **你标注完成** / `closed` **人验收过**）+ 可选 `priority`（P0 最高…P3）。' +
+    '**勾选只有 AI（你）能做**：做完一条立刻 `workitem_upsert` 标 `done`（可一次多条）；**不要标 `closed`**（验收归人）。' +
+    '**auto 自动挡**：全部 done 后你调 `api.works.accept({ id: workId, actor: { kind: "bot" }, note: "结案描述" })` 收（**不自动关**）；**human 挡**只等人验收 / 打回。' +
+    '**新建只能建成 open**（先 open，做完再 done）。**没标 done = 没交付**。' +
+    '工作流：有 `flow` 阶段时用 `api.flows.advance / skip / reject / assess`（`{ id: workId, actor: { kind: "bot" } }`）；flow 模块已暂停，普通态别碰。' +
+    '计划 / 步骤 / 进展写 journal 或消息，**不进 `workitem`**（出现编号列表 = 该拆）；跨 Work 搬条目用 `api.workItems.move`。';
 
 /**
  * A 档常驻提示词的**极短引用**：全文（账本判据 / 产物汇报 / 目录归属 / 每轮挑活）搬到内置技能
@@ -202,9 +194,8 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
     }
     if (state.flowStep !== undefined && state.openCount === 0) {
         return (
-            `flow 还没走完（当前阶段：${state.flowStep}）—— 按当前阶段 hint 做完后 ` +
-            '`flow_move({ action: "advance" })` 推进到下一阶段（不做的阶段用 `action: "skip"` 跳过；' +
-            '退回到更早阶段用 `action: "reject", to`；待评估先用 `action: "assess", to` 选阶段）'
+            `flow 还没走完（当前阶段：${state.flowStep}）—— 做完后 ` +
+            '`api.flows.advance({ id: workId, actor: { kind: "bot" } })` 推进下一阶段（skip / reject / assess 同理）'
         );
     }
     if (state.openCount > 0)
@@ -214,7 +205,7 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
             (state.approvalMode === 'auto' ? '（auto 挡）调 api.works.accept 结案并带结案描述（不自动关）' : '等人验收') +
             (state.flowStep === undefined
                 ? ''
-                : `；另外 flow 还没走完（当前阶段：${state.flowStep}）——做完用 \`flow_move({ action: "advance" })\` 推进`)
+                : `；另外 flow 还没走完（当前阶段：${state.flowStep}）——做完用 \`api.flows.advance({ id, actor: { kind: "bot" } })\` 推进`)
         );
     if (state.humanSince)
         return (

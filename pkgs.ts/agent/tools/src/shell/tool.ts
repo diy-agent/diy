@@ -202,48 +202,34 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
     const cwd = host.cwd;
     const supportsBackground = host.background !== undefined;
     return tool({
+        // 2026-12-31 Work #327 工具治理：描述压短（长篇细则移到 docs/tool-governance.md）；
+        // 保留分工段 + 必填/调用范例 + 后台/服务汇报（这几条是失败率与回执质量的判据，测试钉住）。
         description: (isBash
             ? [
-                  '**何时用**：要跑命令（构建 / 测试 / git / 搜索 rg / 起服务）时用。',
-                  '在项目目录执行 bash 命令并返回输出（查文件、跑命令、看系统信息）。',
-                  '**缺省不设超时**（命令跑多久工具就等多久）；要限时就显式给 `timeout`（毫秒，到点整组 SIGKILL，并照样返回已收到的输出）。超时 / 取消 / 输出溢出都会杀掉整个进程组，且**照样返回结果**（不抛错）—— 看头里 timed_out / killed 判断怎么结束的。',
-                  '命令退出后若有子孙进程还握着输出管道，最多再等 200ms 就返回（拿到已收到的输出），不会因为 `nohup … &` 这类后台孙进程挂死。',
+                  '**分工**：看文件用 `read`（带行号）、改几行用 `edit`、新建整份用 `write`、调 API / 批处理用 `run_code`；' +
+                      '本工具跑命令（构建 / 测试 / git / 搜索 `rg` / 起服务）。',
+                  '**必填**：先写 `description`（一句话说清这条命令干什么，5~10 词，卡片标题）再写 `command`，并给 `cwd`（真跑目录；**换目录就换 `cwd`，不要写 `cd xx && …`**）—— 漏了会被入参校验拒掉。' +
+                      '调用范例：`{"description": "列当前目录", "command": "ls", "cwd": "<本房间目录>"}`。',
+                  '缺省不设超时（要限时给 `timeout` 毫秒；超时 / 取消照样返回已收到的输出）。结果 = YAML 头 + 正文原文（头：ok / exit_code / duration_ms / truncated / timed_out / killed / signal）。',
                   ...(supportsBackground
                       ? [
-                            '`background: true` 把长任务转到后台并**立即返回**作业 id —— 结束时会插话通知你，**不要轮询**（sleep 再查属于轮询），期间可以放心结束本轮去做别的事。查状态 / 取输出 / 停止用 `job` 工具。',
-                            '后台起的是**服务**（lab / dev server）时，本轮回复必须给全：地址（带端口、能点）+ 用途 + 怎么停 —— 只说「已启动」等于没说（人还得回来问「链接呢」）。',
+                            '`background: true` 转后台并立即返回作业 id —— 结束会插话通知你，**不要轮询**（查状态 / 取输出 / 停用 `job` 工具）。' +
+                                '起服务（lab / dev server）时本轮回复必须给全：地址（带端口）+ 用途 + 怎么停。长任务也可 `nohup <命令> > /tmp/x.log 2>&1 < /dev/null & disown`。',
+                            'stdin 已接 /dev/null：`cat`、无参 `grep` / `rg` 立刻拿到 EOF，不会挂住等输入。',
                         ]
                       : []),
-                  // 与其它工具的分工（2026-12-12 u10）：bash 最容易变成「什么都在里面干」的万能工具
-                  '**分工**：看文件内容用 `read`（带行号、可 offset 续读）、改几行用 `edit`、新建整份用 `write`、调 API / 批处理用 `run_code`；本工具留给「跑命令」本身（构建 / 测试 / git / 搜索 `rg` / 起服务）。',
-                  '长任务写法：`nohup <命令> > /tmp/x.log 2>&1 < /dev/null & disown` 立刻返回，然后用**另一条**命令 `tail /tmp/x.log` 取增量；不要在同一条命令里 sleep 等它跑完。',
-                  'stdin 已接 /dev/null：`cat`、无参 `grep` / `rg` 立刻拿到 EOF，不会挂住等输入。',
-                  '`cwd` = **这条命令真正要跑的目录**（不一定是房间目录）：绝对路径，或相对房间目录的相对路径（`~/x` 会展开）；房间目录见上下文里的 `cwd`。**每一条命令都写它**。**换目录就换 `cwd`，不要写 `cd xx && …`**（写了的话工具会把那个目录折进 `cwd` 再跑，但那是兜底，不是写法）；结果头里带的就是实际跑的那个目录 —— 它和参数不一样，就说明你写错了。',
-                  '**每次调用先写 `description`（一句话说清这条命令在干什么），再写 `command`** —— 它和 `cwd` 一样是**必填**，漏了这条调用会被入参校验直接拒掉：命令不会执行、这一步等于白跑（卡片上也只剩命令原文，人看不出意图）。',
-                  '**调用范例**（本目录 / 换目录两种）：',
-                  '· `{"description": "列仓库里的 TODO", "command": "rg -n TODO pkgs.ts", "cwd": "<本房间目录>"}`',
-                  '· `{"description": "跑工具包单测", "command": "npx vitest run", "cwd": "/abs/path/pkgs.ts/agent/tools"}` —— 换目录就换 `cwd`，**不写** `cd /abs/… && npx vitest run`。',
-                  '结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
-                  ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA, '#   '),
               ]
             : [
-                  '**何时用**：要跑命令（构建 / 测试 / git / 搜索 / 起服务）时用。',
-                  '在项目目录执行 **PowerShell** 命令并返回输出（查文件、跑命令、看系统信息）。', // os-boundary-ok: 用户可见文案
-                  // os-boundary-ok: 用户可见文案（语法边界）
-                  '语法是 PowerShell，不是 bash：没有 `ls -la` / `grep` / `&&` 这套；文件用 `Get-ChildItem` / `Select-String` / `Get-Content`。Windows PowerShell 5.1 不支持 `&&` / `??`，需要串行就写两条命令或用 `;`。',
-                  '**缺省不设超时**；要限时就显式给 `timeout`（毫秒，到点杀整棵进程树，并照样返回已收到的输出）。超时 / 取消 / 输出溢出都会杀掉整棵树，且**照样返回结果**（不抛错）。',
+                  '**何时用**：要跑命令（构建 / 测试 / git / 搜索 / 起服务）时用（**PowerShell**，不是 bash：文件用 `Get-ChildItem` / `Select-String` / `Get-Content`；5.1 无 `&&`）。', // os-boundary-ok: 用户可见文案
+                  '**必填**：先写 `description`（5~10 词说清干什么）再写 `command`，并给 `cwd`（真跑目录）—— 漏了会被拒。',
+                  '缺省不设超时；给 `timeout`（毫秒）可限时。结果 = YAML 头 + 正文原文（超时 / 取消照样返回已收到的输出）。',
                   ...(supportsBackground
                       ? [
-                            '`background: true` 把长任务转到后台并**立即返回**作业 id —— 结束时会插话通知你，**不要轮询**；查状态 / 取输出 / 停止用 `job` 工具。长任务用 `Start-Process` 或 `background: true`，不要在同一条命令里 `Start-Sleep` 等它。',
+                            '`background: true` 转后台并立即返回作业 id，结束插话通知，**不要轮询**（查状态 / 取输出 / 停用 `job`）；起服务时回复要给地址 + 用途 + 怎么停。',
                         ]
-                      : ['长任务用 `Start-Process` 起，不要在同一条命令里 `Start-Sleep` 等它。']),
-                  '相对路径按 cwd（**必填**：绝对路径，或相对本房间目录的相对路径）解析；结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
-                  '**每次调用先写 `description`（一句话说清这条命令在干什么），再写 `command`** —— 它和 `cwd` 一样是**必填**，漏了会被入参校验直接拒掉：命令不执行、这一步白跑。',
-                  '**调用范例**：`{"description": "列出所有 TS 文件", "command": "Get-ChildItem -Recurse *.ts", "cwd": "<本房间目录>"}` —— 三个必填都写上。',
+                      : []),
                   '**分工**：看文件用 `read`、改几行用 `edit`、新建用 `write`；本工具留给「跑命令」本身。',
-                  'stdin 已接 /dev/null：`Read-Host` / 无参命令会立刻拿到 EOF，不会挂住等输入。',
-                  '后台（`background: true`）起的是服务时：本轮回复必须给全地址（带端口）+ 用途 + 怎么停 —— 只说「已启动」等于没说。',
-                  ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA, '#   '),
+                  'stdin 已接 /dev/null（无参命令立刻 EOF，不挂住）。',
               ]
         ).join('\n'),
         inputSchema: z.object({
@@ -256,31 +242,27 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                 .string()
                 .min(1)
                 .describe(
-                    '**必填**：一句话说清这条命令在干什么（主动语态，5~10 个词，会当作卡片标题）。' +
-                        '漏了这次调用会被直接拒掉（命令不执行）。' +
-                        '例：`ls` → 「列当前目录」；`git status` → 「看工作区状态」；`npm install` → 「装依赖」。',
+                    '**必填**：一句话说清命令干什么（主动语态 5~10 词，卡片标题）；漏了直接拒。' +
+                        '例：`ls`→「列当前目录」；`git status`→「看工作区状态」；`npm install`→「装依赖」。',
                 ),
             command: z.string().describe(isBash ? '要执行的 bash 命令' : '要执行的 PowerShell 命令'), // os-boundary-ok: 用户可见文案
             cwd: z
                 .string()
                 .min(1)
                 .describe(
-                    '**必填**：这条命令真正要跑的目录（绝对路径，或相对房间目录；`~/x` 会展开，房间目录见上下文 `cwd`）。' +
-                        '**换目录就写这里，不要写 `cd xx && …`**；目录不存在会当场报错。',
+                    '**必填**：命令真跑的目录（绝对或相对房间目录）；换目录写这里，别写 `cd xx && …`。',
                 ),
             timeout: z
                 .number()
                 .optional()
-                .describe('本次执行的超时（毫秒）；0 = 不设超时；省略 = 不设超时（##454：默认不超时，显式设置就尊重）'),
+                .describe('本次超时（毫秒）；0 / 省略 = 不设超时（显式设置就尊重）'),
             ...(supportsBackground
                 ? {
                       background: z
                           .boolean()
                           .optional()
                           .describe(
-                              '后台执行：立即返回作业 id，输出落日志文件；结束时会插话通知你。不需要在命令末尾加 &。' +
-                                  '查状态/输出/停止用 job 工具。**后台同样缺省不设超时**；' +
-                                  '要限时就显式给 timeout，到点整组停止。',
+                              '后台执行：立即返回作业 id，输出落日志文件，结束时插话通知你；不需要加 &。查状态 / 停用 job 工具。',
                           ),
                   }
                 : {}),

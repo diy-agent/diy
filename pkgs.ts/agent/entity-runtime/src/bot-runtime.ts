@@ -46,7 +46,6 @@ import {
 } from '@ai-sdk/openai-compatible/internal';
 
 import {
-    flowView,
     resolveApprovalMode,
     mentionsOf,
     stripMentionLinks,
@@ -127,7 +126,7 @@ import {
 } from './workItems-remind';
 import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
-import { requestIdOf, type WorkContextFacts, type WorkItemFacts, type WorksContextSource } from '@diy-agent/work';
+import type { WorkContextFacts, WorkItemFacts, WorksContextSource } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
@@ -2345,43 +2344,6 @@ export class BotRuntime {
                                     toolReminder: toolReminder(this.remindMode),
                                     // 「这条WorkItem来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
-                                    // 工作流目录（flow 进度 / flow_move 阶段动作）：装配方注入
-                                    ...(this.deps.catalog === undefined ? {} : { catalog: this.deps.catalog }),
-                                    workFlow: async (workId: string) => {
-                                        const work = await this.deps.store.workOf(workId);
-                                        if (work === undefined) return undefined;
-                                        return { flowId: work.flowId ?? null, flowCurrent: work.flowCurrent ?? null };
-                                    },
-                                    moveFlow: async (workId: string, action, opts) => {
-                                        const work = await this.deps.store.workOf(workId);
-                                        const flowId = work?.flowId ?? null;
-                                        if (flowId === null) throw new Error('这个 Work 没有 flow（普通态）');
-                                        const moved = await this.deps.domainStore.moveWorkFlow(
-                                            workId,
-                                            action,
-                                            { ...opts, by: 'bot' },
-                                            { catalog: this.deps.catalog?.() ?? null },
-                                        );
-                                        const catalog = this.deps.catalog?.();
-                                        const view = flowView(catalog, flowId, moved.flowCurrent);
-                                        const stage =
-                                            moved.flowCurrent === null
-                                                ? '已走完'
-                                                : moved.flowCurrent === '__assess__'
-                                                  ? '待评估'
-                                                  : (view.steps.find((step) => step.id === moved.flowCurrent)?.title ??
-                                                    moved.flowCurrent);
-                                        const label: Record<string, string> = {
-                                            advance: '推进',
-                                            skip: '跳过',
-                                            reject: '打回',
-                                            assess: '评估',
-                                        };
-                                        return {
-                                            flowCurrent: moved.flowCurrent,
-                                            message: `已${label[action] ?? action}：当前阶段 → ${stage}`,
-                                        };
-                                    },
                                     /*
                                      * 账本变了**不再投递进会话窗口**（2026-12-10 用户裁，##236）：
                                      * 以前每次 `workitem_upsert` / `workitem_upsert` 都发一条「账本新增：…」的
@@ -2394,7 +2356,7 @@ export class BotRuntime {
                                 },
                             }
                           : {}),
-                      // worker 房（u78）：租约覆盖的 Work —— 受限账本工具（只读 + 只能把已有条目标 done；不给 flow_move）
+                      // worker 房（u78）：租约覆盖的 Work —— 受限账本工具（只读 + 只能把已有条目标 done）
                       ...(this.deps.spec.type === 'worker'
                           ? {
                                 workItems: {
@@ -2415,12 +2377,6 @@ export class BotRuntime {
                                     store: this.deps.domainStore,
                                     botId,
                                     workIdOf: (input: unknown) => this.workIdOf(input),
-                                },
-                                steps: {
-                                    store: this.deps.domainStore,
-                                    botId,
-                                    workIdOf: (input: unknown) => this.workIdOf(input),
-                                    requestIdOf,
                                 },
                             }
                           : {}),

@@ -28,18 +28,13 @@ export function journalTool(
 ) {
     return tool({
         description:
-            '**何时用**：要留下决策 / 踩坑 / 评审结论 / 进展 / 学到的东西时用。' +
-            '**workId 必填**（取自 `vars.works` 条目里的 id）—— 没有默认 Work。' +
-            '记一条任务日志（append-only，一句话一条，不记流水账）：' +
-            'decision=定了什么（含改了主意）/ pitfall=踩了什么坑 / review=评审结论 / progress=里程碑或卡点（一句话，不写流水账） / learn=学到什么。' +
-            '批上的 `memo` 已删（2026-12-22）—— 要记下来的是非一律写这里。' +
-            '如果这条讲的是**某条WorkItem**（尤其 decision：这条WorkItem怎么定的、为什么），传 `workitemId` 挂上去 —— ' +
-            '界面上它就出现在那条WorkItem的「决策」里，不用另开一份决策清单。',
+            '**何时用**：记决策/踩坑/评审/进展/学到的东西（一句话一条，不记流水账）。' +
+            '**workId 必填**（vars.works 条目的 id）；传 workitemId 就挂到那条 WorkItem 的决策里。',
         inputSchema: z.object({
-            workId: z.string().min(1).describe('Work id（必填；取自上下文 vars.works 条目里的 id）'),
+            workId: z.string().min(1).describe('Work id（必填；vars.works 条目的 id）'),
             kind: z.enum(kinds).describe('日志种类'),
-            text: z.string().min(1).describe('一句事件句（「选了什么 / 为什么 / 代价」）'),
-            workitemId: z.string().optional().describe('可选：这条日志属于哪条WorkItem（账本条目的 id）'),
+            text: z.string().min(1).describe('一句事件句（选了什么/为什么/代价）'),
+            workitemId: z.string().optional().describe('可选：挂到哪条 WorkItem'),
         }),
         execute: async ({ workId, kind, text, workitemId }) => {
             await onJournal({

@@ -55,19 +55,15 @@ export function buildTools(ctx: ToolsContext): ToolSet {
     const built: ToolSet = {
         read: tool({
             description:
-                // 触发句前置（2026-12-16 用户裁）：先一句「何时用」，再写是什么（四段结构照旧）。
-                '**何时用**：要看文件内容（带行号、可 offset 续读）时用。' +
-                // 四段结构（2026-12-12 u10，对齐 dsh 的"说清干什么 / 边界 / 与别的工具的分工"）：
-                // 一句话干什么 → 上限 → 分工（别用谁）→ 例子。缺的从来不是第一句，是后面两段。
-                '读取文件的文本内容（带行号；相对路径按项目目录解析）。' +
-                '**看文件内容用它，不要用 bash 的 `cat` / `head` / `tail` / `sed -n`** —— 那些没有行号、也没法用 offset 续读；' +
-                '搜索用 bash 的 `rg`，找到位置后再用本工具读那一段。' +
-                `单次最多 ${READ_MAX_LINES} 行 / ${Math.round(READ_MAX_BYTES / 1024)}KB，` +
-                '超限时输出尾部会给出下一段 offset —— 用 offset 继续读，不要重复读同一段。' +
-                '例：`{"path": "pkgs.ts/agent/tools/src/build.ts"}`；长文件接着读 `{"path": "…", "offset": 2001}`。',
+                // 触发句前置（2026-12-16 用户裁）：先一句「何时用」，再写分工与例子。
+                // 2026-12-31 Work #327 工具治理：描述压短（细则留在本文件头注 / docs/tool-governance.md）。
+                '**何时用**：看文件内容（带行号、可 offset 续读）。**不要用 bash 的 `cat` / `head` / `tail` / `sed -n`**' +
+                '（没有行号、不能续读）；搜索用 bash 的 `rg`，找到位置再读那一段。' +
+                `单次最多 ${READ_MAX_LINES} 行 / ${Math.round(READ_MAX_BYTES / 1024)}KB，超限尾部给下一段 offset（别重复读同一段）。` +
+                '例：`{"path": "pkgs.ts/agent/tools/src/build.ts"}`；续读 `{"path": "…", "offset": 2001}`。',
             inputSchema: z.object({
                 path: z.string().describe('文件路径'),
-                offset: z.number().optional().describe('起始行，1-based（缺省 1；续读时传上次提示的 offset）'),
+                offset: z.number().optional().describe('起始行，1-based（续读传上次提示的 offset）'),
                 limit: z.number().optional().describe('最大行数（缺省 2000）'),
             }),
             execute: async ({ path: filePath, offset, limit }) => {
@@ -108,17 +104,14 @@ export function buildTools(ctx: ToolsContext): ToolSet {
          */
         write: tool({
             description:
-                '**何时用**：要新建整份文件、或整份覆盖时用。' +
-                '整文件写入（**新建**或**整份覆盖**；相对路径按项目目录解析）。' +
+                '**何时用**：新建整份文件或整份覆盖（相对路径按项目目录解析）。' +
                 '**改几行不要用本工具** —— 那用 `edit`（否则整份重写、diff 一堆噪音）；只想看内容用 `read`。' +
-                `**父目录不存在会自动创建**（mkdir -p），这不是错误。` +
-                `content 上限 ${Math.round(WRITE_MAX_BYTES / 1024)}KB（报 fs/content-too-large）；` +
-                '目标是目录报 fs/is-directory。UTF-8 原样写：行尾不转换，原文件有 BOM 会保留。' +
-                '返回 `+N/-M 行` 与 unified diff 摘要。' +
+                '父目录不存在会自动创建（mkdir -p）；' +
+                `content 上限 ${Math.round(WRITE_MAX_BYTES / 1024)}KB；UTF-8 原样写（不转行尾 / 保留 BOM）；返回 \`+N/-M 行\` 与 diff。` +
                 '例：`{"path": "docs/testing.md", "content": "# 标题\\n\\n正文\\n"}`。',
             inputSchema: z.object({
                 path: z.string().describe('文件路径（相对项目目录解析）'),
-                content: z.string().describe('完整文件内容（UTF-8 文本；原样写入，不做转义处理）'),
+                content: z.string().describe('完整文件内容（UTF-8；原样写入）'),
             }),
             execute: async ({ path: filePath, content }) => {
                 // **抛，不 return**（##414 / 与 read 的 ##329 同口径）：失败是工具错误（UI ✗ 且自动展开），
@@ -144,27 +137,23 @@ export function buildTools(ctx: ToolsContext): ToolSet {
             // ⚠️ 文案进 wire 的 tools 段（排在 system 之前）—— 改一个字节 = 整段前缀缓存作废（##519）。
             // 改这里 ⇒ 同步更新 tools-surface-golden 快照（那个 diff 就是「本次冷启一次」的签字）。
             description:
-                '**何时用**：只改文件里几处（局部替换）时用。' +
-                '对**单个已存在的文件**做局部替换（不要为了改几行就重写整个文件，那是 write 的事）。' +
-                '**改之前先 `read`**：oldText 必须逐字来自文件（含缩进与行尾空格），没读就写等于瞎猜。' +
-                'edits 是**有序**的：后一条基于前一条的结果匹配。每条 oldText 必须逐字来自文件且**唯一命中**' +
-                '（命中多处会报错并给出次数；确实要全改就传 replaceAll: true）。' +
-                '精确匹配失败时会做字符归一（全角/半角、弯直引号、行尾空白）再试，命中后在返回里**明确说明**用了归一；' +
-                '未命中的行逐字保留。返回 unified patch。' +
+                '**何时用**：只改文件里几处（局部替换；整份重写用 write）。' +
+                '**改之前先 `read`**：oldText 必须逐字来自文件（含缩进与行尾空格），且**唯一命中**（多处报错；全改传 replaceAll: true）。' +
+                'edits 有序（后一条基于前一条的结果）；精确匹配失败会做字符归一并在返回里明说。返回 unified patch。' +
                 '例：`{"path": "a.ts", "edits": [{"oldText": "const a = 1;", "newText": "const a = 2;"}]}`。',
             inputSchema: z.object({
-                path: z.string().describe('目标文件路径（相对项目目录或绝对路径，必须在项目目录内）'),
+                path: z.string().describe('目标文件路径（相对项目目录或绝对路径）'),
                 edits: z
                     .array(
                         z.object({
                             oldText: z
                                 .string()
-                                .describe('要替换的原文（逐字来自文件；必须唯一命中，除非 replaceAll: true）'),
-                            newText: z.string().describe('替换成什么（空串 = 删除这段原文）'),
-                            replaceAll: z.boolean().optional().describe('允许替换全部命中（缺省 false = 必须唯一）'),
+                                .describe('要替换的原文（逐字来自文件；唯一命中，除非 replaceAll）'),
+                            newText: z.string().describe('替换成什么（空串 = 删除这段）'),
+                            replaceAll: z.boolean().optional().describe('允许替换全部命中（缺省 false = 唯一）'),
                         }),
                     )
-                    .describe('有序的替换列表：后一条基于前一条的结果匹配'),
+                    .describe('有序的替换列表：后一条基于前一条的结果'),
             }),
             execute: async ({ path: filePath, edits }) => {
                 const abs = resolveEditablePath(cwd, filePath);
