@@ -1026,7 +1026,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             ...(typeof row.app_version === 'string' && row.app_version !== '' ? { appVersion: row.app_version } : {}),
             cmpState: verdict !== null ? verdict.kind : (cmp?.state ?? (kind === 'hit' ? 'hit' : 'unknown')),
             diffText: verdict !== null ? (verdict.text ?? '') : diffTextOf(cmp),
-            gapMin: gapMin === null ? null : Math.round(gapMin * 10) / 10,
+            gapMin: gapMin === null ? null : Math.round(gapMin * 1000) / 1000,
             sameTurn: prevRow !== null && prevRow.turn_id === row.turn_id,
             appended: cmp?.appended ?? null,
             prevLen: cmp?.prevLen ?? null,
