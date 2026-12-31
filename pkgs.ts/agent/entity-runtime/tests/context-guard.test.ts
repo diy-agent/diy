@@ -11,6 +11,9 @@ import type { ModelMessage } from 'ai';
 
 import { cacheExpiredTriggerOf, diagnoseWatermark, estimateMessagesTokens, guardMessages, shouldCompact, watermarkOf } from '@diy-agent/agent';
 
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
 const big = (chars: number): string => 'x'.repeat(chars);
 
 /** 一条 assistant 工具调用 + 它的结果（结构照 AI SDK 的形状，toolCallId 必须能对上） */
@@ -126,6 +129,74 @@ describe('guardMessages', () => {
         // pending cache-expired 不单独触发：轮内之后已发过请求（缓存已重建），轮首只当诊断
         expect(
             shouldCompact({ usedTokens: 200_000, windowTokens: 1_000_000, pending: 'cache-expired' }).trigger,
+        ).toBeNull();
+    });
+
+    it('shouldCompact 原因码（#321 §4.4）：cache-ttl-estimated / cache-ttl-fallback / cache-hit-drop', () => {
+        // cache-ttl：来源 estimated vs fallback
+        const estimated = shouldCompact({
+            usedTokens: 200_000,
+            windowTokens: 1_000_000,
+            idleMs: 5_000,
+            cacheTtlMs: 4_000,
+            cacheTtlSource: 'estimated',
+            cacheProvider: 'opencode-go',
+            cacheProviderTtl: { estimated: true, observations: 200, incidents: 1, fallbackMs: 24 * HOUR, lowerMs: 40 * MIN },
+            cacheBucketHitRate: 0.6,
+            cacheHitMissProb: 0.2,
+            cacheHitTarget: 0.1,
+        });
+        expect(estimated.trigger).toBe('cache-ttl');
+        expect(estimated.reasonCode).toBe('cache-ttl-estimated');
+        expect(estimated.data.ttlSource).toBe('estimated');
+        expect(estimated.data.providerTtl?.incidents).toBe(1);
+
+        const fallback = shouldCompact({
+            usedTokens: 200_000,
+            windowTokens: 1_000_000,
+            idleMs: 5_000,
+            cacheTtlMs: 4_000,
+            cacheTtlSource: 'fallback',
+        });
+        expect(fallback.reasonCode).toBe('cache-ttl-fallback');
+        expect(fallback.data.ttlSource).toBe('fallback');
+
+        // cache-hit-drop：f(gap) ≥ p* 且上下文够大
+        const drop = shouldCompact({
+            usedTokens: 200_000,
+            windowTokens: 1_000_000,
+            idleMs: 60_000,
+            cacheTtlMs: 24 * HOUR,
+            cacheTtlSource: 'estimated',
+            cacheProvider: 'opencode-go',
+            cacheHitMissProb: 0.25,
+            cacheHitTarget: 0.1,
+            cacheBucketHitRate: 0.75,
+        });
+        expect(drop.trigger).toBe('cache-hit-drop');
+        expect(drop.reasonCode).toBe('cache-hit-drop');
+        expect(drop.data.missProb).toBe(0.25);
+        expect(drop.data.bucketHitRate).toBe(0.75);
+        // f(gap) 未到边缘 / 上下文太小 → 不触发
+        expect(
+            shouldCompact({
+                usedTokens: 200_000,
+                windowTokens: 1_000_000,
+                idleMs: 60_000,
+                cacheTtlMs: 24 * HOUR,
+                cacheHitMissProb: 0.05,
+                cacheHitTarget: 0.1,
+            }).trigger,
+        ).toBeNull();
+        expect(
+            shouldCompact({
+                usedTokens: 50_000,
+                windowTokens: 1_000_000,
+                idleMs: 60_000,
+                cacheTtlMs: 24 * HOUR,
+                cacheHitMissProb: 0.25,
+                cacheHitTarget: 0.1,
+            }).trigger,
         ).toBeNull();
     });
 

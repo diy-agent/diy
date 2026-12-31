@@ -148,6 +148,8 @@ export async function makeChat(
         windowTokens?: number;
         /** 缓存过期触发：TTL 估计（ms） */
         cacheTtlMsOf?: (modelKey: string) => number | undefined;
+        /** 缓存 TTL 估计事实（#321 u3：来源 / f(gap) / 桶命中率） */
+        cacheTtlFactsOf?: (modelKey: string) => import('@diy-agent/agent').CacheTtlFacts | undefined;
         /** 缓存过期触发的最少上下文 token */
         cacheCompactMinTokens?: number;
         /** 附件读法（缺省没有 —— 图上不了模型，正文后会带一行「未送达」） */
@@ -368,6 +370,7 @@ export async function makeChat(
         ...(options.compactTriggerTokens === undefined ? {} : { compactTriggerTokens: options.compactTriggerTokens }),
         ...(options.windowTokens === undefined ? {} : { windowTokens: options.windowTokens }),
         ...(options.cacheTtlMsOf === undefined ? {} : { cacheTtlMsOf: options.cacheTtlMsOf }),
+        ...(options.cacheTtlFactsOf === undefined ? {} : { cacheTtlFactsOf: options.cacheTtlFactsOf }),
         ...(options.cacheCompactMinTokens === undefined
             ? {}
             : { cacheCompactMinTokens: options.cacheCompactMinTokens }),

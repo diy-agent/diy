@@ -263,6 +263,17 @@ export interface CompactEvent {
      */
     reason?: string;
     /**
+     * 稳定的原因枚举（#321 §4.4）：`context-watermark` / `cache-ttl-estimated` /
+     * `cache-ttl-fallback` / `cache-hit-drop` / `manual` / `forced-uncontrolled` /
+     * `prefix-overflow` / `prefix-break`。旧事件缺省 = 未记录。
+     */
+    reasonCode?: string;
+    /**
+     * 触发决策的数据（#321 §4.4；向后兼容、可选）：如 `idleMs` / `ttlMs` / `ttlSource` /
+     * `providerTtl`（estimated/observations/incidents/fallbackMs）/ `bucketHitRate` / `missProb`。
+     */
+    data?: Record<string, unknown>;
+    /**
      * 触发这次压缩的**模块名**（自动压缩才有）：`turn-engine`（轮首水位 / 超窗自救）/
      * `context-guard`（轮内水位）/ `bot-runtime`（不可控前缀变更）……
      * 自动压缩结论卡与账本用它回答「谁干的」。

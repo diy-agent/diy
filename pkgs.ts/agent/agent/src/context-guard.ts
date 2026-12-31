@@ -37,6 +37,9 @@ const MIN_COLLAPSIBLE_CHARS = 2_000;
 /** 缓存过期触发的上下文最小规模：太小的上下文压缩收益覆盖不了语义损失（讨论里的 >100k 口径） */
 export const CACHE_COMPACT_MIN_TOKENS = 100_000;
 
+/** 命中率降幅触发的阈值 p*（期望 miss 概率 ≥ 它 = 降幅到边缘；与 cache-ttl §4.2 同值） */
+export const CACHE_HIT_DROP_TARGET_FAIL_RATE = 0.1;
+
 export interface WatermarkOptions {
     /** 模型窗口（token）；未知就别调本函数 */
     windowTokens: number;
@@ -79,7 +82,36 @@ export function cacheExpiredTriggerOf(input: {
  * 优先级：水位（更硬，顶窗口）→ 缓存过期（idle ≥ TTL 且上下文够大）。
  * 纯函数：不读钟、不读盘，所有事实由调用方给。
  */
-export type ShouldCompactTrigger = 'context-watermark' | 'cache-ttl';
+/** 压缩原因的稳定枚举（#321 §4.4；压缩卡 / 账本 / 排障共用） */
+export type CompactReasonCode =
+    | 'context-watermark'
+    | 'cache-ttl-estimated'
+    | 'cache-ttl-fallback'
+    | 'cache-hit-drop'
+    | 'manual'
+    | 'forced-uncontrolled'
+    | 'prefix-overflow'
+    | 'prefix-break';
+
+export type ShouldCompactTrigger = 'context-watermark' | 'cache-ttl' | 'cache-hit-drop';
+
+/** 宿主注入的缓存 TTL 估计事实（#321 §4.2/4.3/4.4；app 侧从 cacheTtlEstimate 构造） */
+export interface CacheTtlFacts {
+    ttlMs: number;
+    source: 'estimated' | 'fallback';
+    provider: string;
+    estimated: boolean;
+    observations: number;
+    incidents: number;
+    fallbackMs: number;
+    lowerMs: number;
+    /** 当前 gap 的期望 miss 概率 f(gap)；无估计 / 无样本 = undefined */
+    missProbAt: (gapMs: number) => number | undefined;
+    /** 当前 gap 所在桶的历史命中率（原始）；无估计 / 无样本 = undefined */
+    bucketHitRateAt: (gapMs: number) => number | undefined;
+    /** 降幅触发阈值 p*（f(gap) ≥ 它 = 已到降幅边缘） */
+    targetFailRate: number;
+}
 
 export interface ShouldCompactFacts {
     /** 上下文占用（token）：上一轮最后一步实测 usage.inputTokens 与上下文估算的较大值 */
@@ -92,6 +124,17 @@ export interface ShouldCompactFacts {
     idleMs?: number;
     /** 模型 prompt cache TTL（ms；宿主注入的估计值或配置兜底） */
     cacheTtlMs?: number;
+    /** TTL 来源：estimated = 动态估计；fallback = 配置兜底 */
+    cacheTtlSource?: 'estimated' | 'fallback';
+    /** provider / 估计详情（压缩卡数据） */
+    cacheProvider?: string;
+    cacheProviderTtl?: { estimated: boolean; observations: number; incidents: number; fallbackMs: number; lowerMs?: number };
+    /** 当前 gap 的期望 miss 概率 f(gap)（cache-hit-drop 用） */
+    cacheHitMissProb?: number;
+    /** 降幅触发阈值 p*（缺省 0.1） */
+    cacheHitTarget?: number;
+    /** 当前 gap 所在桶的历史命中率 */
+    cacheBucketHitRate?: number;
     /** 缓存过期判定的上下文规模（token）；缺省 = usedTokens */
     cacheTokens?: number;
     /** 缓存过期触发的最少上下文 token（缺省 100k） */
@@ -109,12 +152,20 @@ export interface ShouldCompactFacts {
 export interface ShouldCompactDecision {
     /** 触发原因；null = 不压 */
     trigger: ShouldCompactTrigger | null;
+    /** 稳定原因枚举；null = 不压 */
+    reasonCode: CompactReasonCode | null;
     /** 压缩卡 / 排障要的数据（触发时才有） */
     data: {
         usedTokens?: number;
         triggerTokens?: number;
         idleMs?: number;
         ttlMs?: number;
+        ttlSource?: 'estimated' | 'fallback';
+        provider?: string;
+        providerTtl?: { estimated: boolean; observations: number; incidents: number; fallbackMs: number; lowerMs?: number };
+        bucketHitRate?: number;
+        missProb?: number;
+        missProbThreshold?: number;
         pending?: 'watermark' | 'cache-expired';
     };
 }
@@ -128,6 +179,7 @@ export function shouldCompact(facts: ShouldCompactFacts): ShouldCompactDecision 
     ) {
         return {
             trigger: 'context-watermark',
+            reasonCode: 'context-watermark',
             data: {
                 ...(used === null ? {} : { usedTokens: used }),
                 ...(line > 0 ? { triggerTokens: line } : {}),
@@ -138,6 +190,20 @@ export function shouldCompact(facts: ShouldCompactFacts): ShouldCompactDecision 
     const ttl = facts.cacheTtlMs;
     const idle = facts.idleMs;
     const cacheTokens = facts.cacheTokens ?? used ?? 0;
+    const ttlSource = facts.cacheTtlSource ?? 'estimated';
+    const cacheData = {
+        ...(idle === undefined ? {} : { idleMs: idle }),
+        ...(ttl === undefined ? {} : { ttlMs: ttl }),
+        ttlSource,
+        ...(facts.cacheProvider === undefined ? {} : { provider: facts.cacheProvider }),
+        ...(facts.cacheProviderTtl === undefined ? {} : { providerTtl: facts.cacheProviderTtl }),
+        ...(facts.cacheBucketHitRate === undefined ? {} : { bucketHitRate: facts.cacheBucketHitRate }),
+        ...(facts.cacheHitMissProb === undefined ? {} : { missProb: facts.cacheHitMissProb }),
+        ...(facts.cacheHitMissProb === undefined
+            ? {}
+            : { missProbThreshold: facts.cacheHitTarget ?? CACHE_HIT_DROP_TARGET_FAIL_RATE }),
+        ...(used === null ? {} : { usedTokens: cacheTokens }),
+    };
     if (
         cacheExpiredTriggerOf({
             ...(ttl === undefined ? {} : { cacheTtlMs: ttl }),
@@ -148,15 +214,29 @@ export function shouldCompact(facts: ShouldCompactFacts): ShouldCompactDecision 
     ) {
         return {
             trigger: 'cache-ttl',
+            reasonCode: ttlSource === 'fallback' ? 'cache-ttl-fallback' : 'cache-ttl-estimated',
             data: {
-                ...(idle === undefined ? {} : { idleMs: idle }),
-                ...(ttl === undefined ? {} : { ttlMs: ttl }),
-                ...(used === null ? {} : { usedTokens: cacheTokens }),
+                ...cacheData,
                 ...(facts.pending === undefined ? {} : { pending: facts.pending }),
             },
         };
     }
-    return { trigger: null, data: {} };
+    // 命中率降幅边缘（#321 §4.3）：当前 gap 的期望 miss 概率 f(gap) ≥ p*（默认 10%）
+    if (
+        cacheTokens >= (facts.cacheMinTokens ?? CACHE_COMPACT_MIN_TOKENS) &&
+        facts.cacheHitMissProb !== undefined &&
+        facts.cacheHitMissProb >= (facts.cacheHitTarget ?? CACHE_HIT_DROP_TARGET_FAIL_RATE)
+    ) {
+        return {
+            trigger: 'cache-hit-drop',
+            reasonCode: 'cache-hit-drop',
+            data: {
+                ...cacheData,
+                ...(facts.pending === undefined ? {} : { pending: facts.pending }),
+            },
+        };
+    }
+    return { trigger: null, reasonCode: null, data: {} };
 }
 
 export interface WatermarkResult {

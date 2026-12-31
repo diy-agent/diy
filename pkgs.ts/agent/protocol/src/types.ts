@@ -312,6 +312,10 @@ export type CompactNotice =
           auto?: boolean;
           /** 自动压缩为什么压（人话；手动 / compress 工具缺省） */
           reason?: string;
+          /** 稳定的原因枚举（#321 §4.4：context-watermark / cache-ttl-* / cache-hit-drop…） */
+          reasonCode?: string;
+          /** 触发决策数据（#321 §4.4：idleMs / ttlMs / ttlSource / providerTtl / bucketHitRate / missProb） */
+          data?: Record<string, unknown>;
           /** 触发这次自动压缩的模块名（如 `turn-engine` / `context-guard` / `bot-runtime`） */
           source?: string;
           /** bot 写的摘要正文（结论卡展开看的）；没成 = 缺省，看 summaryError */

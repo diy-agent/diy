@@ -110,8 +110,98 @@ describe('缓存过期触发', () => {
         await waitFor(async () => !h.chat.busy(), 8_000);
         const compacts = compactsOf();
         expect(compacts).toHaveLength(1);
-        expect(compacts[0]?.reason).toContain('缓存过期');
+        expect(compacts[0]?.reason).toContain('缓存 TTL');
+        expect(compacts[0]?.reasonCode).toBe('cache-ttl-estimated');
         expect(compacts[0]?.source).toBe('cache-state');
+        // 决策数据进卡（#321 §4.4）：idle / ttl / ttlSource / providerTtl
+        const data = compacts[0]?.data as Record<string, unknown> | undefined;
+        expect(data?.ttlMs).toBe(1);
+        expect(data?.ttlSource).toBe('estimated');
+        expect(typeof data?.idleMs).toBe('number');
+    });
+
+    it('命中率降幅边缘（f(gap) ≥ p*）→ 轮首压缩，原因码 cache-hit-drop + 数据入卡', async () => {
+        const facts = {
+            ttlMs: 60_000,
+            source: 'estimated' as const,
+            provider: 'stub',
+            estimated: true,
+            observations: 200,
+            incidents: 2,
+            fallbackMs: 24 * 60 * 60_000,
+            lowerMs: 5 * 60_000,
+            missProbAt: () => 0.25,
+            bucketHitRateAt: () => 0.75,
+            targetFailRate: 0.1,
+        };
+        const h = await makeChat({
+            realAgent: true,
+            mockReply: 'ok',
+            cacheTtlMsOf: () => 60_000,
+            cacheTtlFactsOf: () => facts,
+            cacheCompactMinTokens: 1,
+        });
+        await h.chat.say({ text: '第一句', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 8_000);
+        await sleep(10);
+        await h.chat.say({ text: '第二句', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 8_000);
+        const compacts = h
+            .items()
+            .map((item) =>
+                item.type === 'notice'
+                    ? (item.data as { kind?: string; compact?: Record<string, unknown> }).compact
+                    : undefined,
+            )
+            .filter((c): c is Record<string, unknown> => c !== undefined);
+        expect(compacts).toHaveLength(1);
+        expect(compacts[0]?.reasonCode).toBe('cache-hit-drop');
+        expect(compacts[0]?.reason).toContain('命中率降幅');
+        const data = compacts[0]?.data as Record<string, unknown>;
+        expect(data.missProb).toBe(0.25);
+        expect(data.bucketHitRate).toBe(0.75);
+        expect(data.missProbThreshold).toBe(0.1);
+        expect((data.providerTtl as Record<string, unknown>).incidents).toBe(2);
+    });
+
+    it('缓存 TTL 走兜底（无历史数据）→ 原因码 cache-ttl-fallback', async () => {
+        const facts = {
+            ttlMs: 1,
+            source: 'fallback' as const,
+            provider: 'stub',
+            estimated: false,
+            observations: 0,
+            incidents: 0,
+            fallbackMs: 1,
+            lowerMs: 5 * 60_000,
+            missProbAt: () => undefined,
+            bucketHitRateAt: () => undefined,
+            targetFailRate: 0.1,
+        };
+        const h = await makeChat({
+            realAgent: true,
+            mockReply: 'ok',
+            cacheTtlMsOf: () => 1,
+            cacheTtlFactsOf: () => facts,
+            cacheCompactMinTokens: 1,
+        });
+        await h.chat.say({ text: '第一句', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 8_000);
+        await sleep(10);
+        await h.chat.say({ text: '第二句', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 8_000);
+        const compacts = h
+            .items()
+            .map((item) =>
+                item.type === 'notice'
+                    ? (item.data as { kind?: string; compact?: Record<string, unknown> }).compact
+                    : undefined,
+            )
+            .filter((c): c is Record<string, unknown> => c !== undefined);
+        expect(compacts).toHaveLength(1);
+        expect(compacts[0]?.reasonCode).toBe('cache-ttl-fallback');
+        expect(compacts[0]?.reason).toContain('兜底');
+        expect((compacts[0]?.data as Record<string, unknown>).ttlSource).toBe('fallback');
     });
 
     it('idle 起点用请求**结束**时刻（#321）：请求本身耗掉的时长不算缓存空闲', async () => {

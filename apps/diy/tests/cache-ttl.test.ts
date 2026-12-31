@@ -5,7 +5,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    cacheBucketHitRateAt,
+    cacheMissProbAt,
     cacheTtlFor,
+    cacheTtlLowerOf,
     cacheTtlSourceOf,
     estimateCacheTtl,
     isotonicNonDecreasing,
@@ -147,6 +150,86 @@ describe('estimateCacheTtl：条件失败率 → 阈值 T', () => {
         const est = estimateCacheTtl(rows, [], { now: NOW, minObservations: 100, fallbackMs: 6 * HOUR });
         expect(est.details['opencode-go']!.ttlMs).toBe(6 * HOUR);
         expect(est.details['opencode-go']!.estimated).toBe(false);
+    });
+
+    it('服务器异常点（#321）：短 gap 失败成桶（n≥8 且 miss 率≥30%）→ 整桶样本不计入估计', () => {
+        const provider = 'prov-a';
+        const modelKey = `a@${provider}/m1`;
+        const rows: CacheTtlRequestRow[] = [];
+        let id = 0;
+        let at = T0 + 2 * DAY;
+        const push = (gap: number, fail: boolean): void => {
+            const startedAt = at + gap;
+            at = startedAt;
+            rows.push({
+                chatId: 'c1',
+                botId: 'b1',
+                modelKey,
+                at,
+                startedAt,
+                inputTokens: 1000,
+                cacheReadTokens: fail ? 0 : 900,
+                id: id++,
+            });
+        };
+        // 基线一条 + 12 条长 gap（10m ≥ lower 5m）命中
+        rows.push({ chatId: 'c1', botId: 'b1', modelKey, at, inputTokens: 1000, cacheReadTokens: 900, id: id++ });
+        for (let i = 0; i < 12; i += 1) push(10 * MIN, false);
+        // 8 条短 gap（10s < 5m）失败，全部落在同一个 5 分钟 wall-clock 桶
+        const bucketStart = Math.floor((at + 60_000) / (5 * MIN)) * (5 * MIN) + 10_000;
+        rows.push({
+            chatId: 'c1',
+            botId: 'b1',
+            modelKey,
+            at: bucketStart - 10_000,
+            inputTokens: 1000,
+            cacheReadTokens: 900,
+            id: id++,
+        });
+        at = bucketStart - 10_000;
+        for (let i = 0; i < 8; i += 1) push(10_000, true);
+        const est = estimateCacheTtl(rows, [], { now: NOW, minObservations: 10 });
+        const st = est.details[provider]!;
+        expect(st.incidents).toBe(1);
+        // 异常桶的 8 条不进估计：observations = 12 条长 gap + 1 条基线段观察等（这里只断言异常桶被剔除）
+        expect(st.observations).toBeLessThan(21);
+        expect(st.failures).toBe(0);
+        // 没有失败峰 → 无交叉 → 兜底 24h
+        expect(st.ttlMs).toBe(24 * HOUR);
+        expect(st.fallbackMs).toBe(24 * HOUR);
+        expect(st.lowerMs).toBe(5 * MIN);
+        expect(cacheTtlLowerOf(provider)).toBe(5 * MIN);
+        expect(cacheTtlLowerOf('opencode-go')).toBe(40 * MIN);
+    });
+
+    it('T_eff = clamp(T_hat, T_lower, T_fallback)（#321）：低于下界 → 下界；高于兜底 → 兜底', () => {
+        // 低交叉（2m 桶开始大量 fail）→ clamp 到 lower 5m
+        const low = chain({ modelKey: 'a@prov-x/m1' });
+        for (let i = 0; i < 100; i += 1) low.push(30_000, false);
+        for (let i = 0; i < 10; i += 1) low.push(2 * MIN, true);
+        const estLow = estimateCacheTtl(low.rows, [], { now: NOW, minObservations: 50 });
+        expect(estLow.details['prov-x']!.estimated).toBe(true);
+        expect(estLow.details['prov-x']!.ttlMs).toBe(5 * MIN);
+
+        // 高交叉（8h 桶才 fail）且兜底只有 2h → clamp 到 2h
+        const high = chain({ modelKey: 'a@opencode-go/m1' });
+        for (let i = 0; i < 120; i += 1) high.push(10 * MIN, false);
+        for (let i = 0; i < 20; i += 1) high.push(4 * HOUR, true);
+        const estHigh = estimateCacheTtl(high.rows, [], { now: NOW, minObservations: 50, fallbackMs: 2 * HOUR });
+        expect(estHigh.details['opencode-go']!.estimated).toBe(true);
+        expect(estHigh.details['opencode-go']!.ttlMs).toBe(2 * HOUR);
+    });
+
+    it('桶命中率 / 当前 gap f(gap)（#321）：按 gap 所在桶取值；无样本桶 = undefined', () => {
+        const { rows, push } = chain({ modelKey: 'a@opencode-go/m1' });
+        for (let i = 0; i < 120; i += 1) push(10 * MIN, false);
+        for (let i = 0; i < 60; i += 1) push(60 * MIN, true);
+        const est = estimateCacheTtl(rows, [], { now: NOW });
+        expect(cacheBucketHitRateAt(est, 'opencode-go', 10 * MIN + 1000)).toBe(1);
+        expect(cacheBucketHitRateAt(est, 'opencode-go', 60 * MIN + 1000)).toBe(0);
+        expect(cacheMissProbAt(est, 'opencode-go', 60 * MIN + 1000)).toBeGreaterThanOrEqual(0.1);
+        expect(cacheMissProbAt(est, 'opencode-go', 3 * MIN)).toBeUndefined();
+        expect(cacheMissProbAt(undefined, 'opencode-go', 10 * MIN)).toBeUndefined();
     });
 
     it('fail 判据 = cache_read / input < 0.5（边界 0.5 算命中）', () => {

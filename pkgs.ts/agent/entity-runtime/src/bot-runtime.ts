@@ -130,7 +130,7 @@ import { requestIdOf, type WorkContextFacts, type WorkItemFacts, type WorksConte
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
-import type { CompactEvent } from '@diy-agent/agent';
+import type { CacheTtlFacts, CompactEvent } from '@diy-agent/agent';
 import type { SegmentResetKind, SegmentResetRecord } from '@diy-agent/agent/session-journal';
 import {
     TurnEngine,
@@ -289,6 +289,8 @@ export interface BotRuntimeDeps {
     compactTriggerTokens?: () => number | undefined;
     /** 模型 prompt cache TTL 估计（ms）供触发压缩；不传 = 不判断缓存过期 */
     cacheTtlMsOf?: (modelKey: string) => number | undefined;
+    /** 缓存 TTL 估计事实（#321 u3：来源 / 历史 f(gap) / 桶命中率） */
+    cacheTtlFactsOf?: (modelKey: string) => CacheTtlFacts | undefined;
     /** 缓存过期触发的最少上下文 token（缺省 100k） */
     cacheCompactMinTokens?: number;
     /** 房间的工作目录；不传 = 不给文件/命令工具（只用内置 get_time） */
@@ -2019,6 +2021,8 @@ export class BotRuntime {
                     ...(event.origin === 'auto' ? { auto: true } : {}),
                     // 为什么压 / 哪个模块干的（自动压缩的来源说明；2026-12-19 用户）
                     ...(event.reason === undefined ? {} : { reason: event.reason }),
+                    ...(event.reasonCode === undefined ? {} : { reasonCode: event.reasonCode }),
+                    ...(event.data === undefined ? {} : { data: event.data }),
                     ...(event.source === undefined ? {} : { source: event.source }),
                     ...(event.summary === undefined ? {} : { summary: event.summary }),
                     ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
@@ -3227,6 +3231,7 @@ export class BotRuntime {
                 ? {}
                 : { compactTriggerTokens: this.deps.compactTriggerTokens }),
             ...(this.deps.cacheTtlMsOf === undefined ? {} : { cacheTtlMsOf: this.deps.cacheTtlMsOf }),
+            ...(this.deps.cacheTtlFactsOf === undefined ? {} : { cacheTtlFactsOf: this.deps.cacheTtlFactsOf }),
             ...(this.deps.cacheCompactMinTokens === undefined
                 ? {}
                 : { cacheCompactMinTokens: this.deps.cacheCompactMinTokens }),
