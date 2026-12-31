@@ -271,7 +271,10 @@ try {
             state.body?.mode === 'migrate' || state.body?.mode === 'ready',
             JSON.stringify(state.body).slice(0, 200),
         );
-        if (state.body?.mode === 'migrate') {
+        // 小库上迁移可能「毫秒级完成」：这时 /api/migrate/state 返回的是迁完那一刻拍的 finalSnapshot
+        // （mode 仍报 'migrate'，但 missing 已重读为 []、switching=true）—— 不能再断言 missing 里有它；
+        // 只有迁移还在跑（switching !== true）时，missing 才是对照的「待迁清单」。
+        if (state.body?.mode === 'migrate' && state.body?.switching !== true) {
             const missing = (state.body?.missing ?? []).find((entry) => entry.id === 'turn-facts');
             check('刚删的那条在 missing 里', missing !== undefined, JSON.stringify(state.body?.missing));
         }
