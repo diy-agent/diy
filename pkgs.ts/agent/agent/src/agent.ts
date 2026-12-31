@@ -20,7 +20,7 @@ import { localISOString } from '@diy-agent/time';
 import { sha256Hex } from './sha256';
 
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
-import { cacheExpiredTriggerOf, CACHE_COMPACT_MIN_TOKENS, estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
+import { cacheExpiredTriggerOf, CACHE_COMPACT_MIN_TOKENS, estimateMessagesTokens, guardFoldChanged, guardFoldSigOf, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { contextWithSpan, endChildSpan, startChildSpan } from './tracing';
 import { parseEnvelopeObject } from '@diy-agent/context';
@@ -253,8 +253,21 @@ export interface RunOptions {
      * 这里只负责**通知**（session 拿得到 turn/turnId，压缩与落卡都在它那侧）；
      * 本步仍然用折叠后的消息发（消息是 SDK 累积的，压缩改变不了本步）。
      * 一轮最多叫一次。
+     *
+     * 返回 `true` = 已由它处理了本步的换段（真压了 / 登记了 guard-fold）；返回 `false` / `void` = 没处理
+     * （压不动 / 压的时候抛了错）—— 此时若本步折叠改了前缀，调用方会补调 `onGuardFold` 登记换段。
      */
-    onWatermark?: (kind: 'watermark' | 'cache-expired') => Promise<void> | void;
+    onWatermark?: (kind: 'watermark' | 'cache-expired') => Promise<boolean | void> | boolean | void;
+    /**
+     * 轮内水位折叠视图（`guarded`）**本步改了折点**（折了多少条变了）时叫一次。
+     *
+     * 与 `onWatermark` 分工：`onWatermark` 是「首次超线 → 真压一次」（一轮一次，且可能压不动）；
+     * 这个是「折叠视图又变了 → 再登记一条换段」。折叠是「按 token 从最早折到 target」算的 ——
+     * 后续步骤 token 还在涨，折点会继续前移（多折几条更早的工具输出），前缀就再破一次；
+     * 只登记一次的话下一步会被发前预检判成 unexpected，prefix 重建两次用尽即整轮报错
+     * （2026-12-31 实测 A-big-read：一轮 12 步后撞 #39 条消息变 + 重建 2 次 → 整轮失败）。
+     */
+    onGuardFold?: () => Promise<void> | void;
     /** 统一触发线：窗口默认线 与 配置上限（compact.json triggerTokens）取 min（thunk 热生效） */
     getCompactTriggerTokens?: () => number | undefined;
     /** 模型 prompt cache TTL 估计（ms）：用于缓存过期触发；不传 = 不判断缓存过期 */
@@ -497,6 +510,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let emittedAtStall: boolean | undefined;
     /** 轮内首次超线是否已经叫过 `onWatermark`（一轮只压一次，不每步压） */
     let watermarkCompacted = false;
+    /** 上一步折叠视图的「哪几条被折了」签名（undefined = 上一步没折；变了才再登记换段） */
+    let lastGuardFoldSig: string | undefined;
     /**
      * 本步 `prepareStep` 注入的 `vars:` 增量原文（没有变化 = undefined）。
      *
@@ -787,9 +802,21 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
              * prompt 缓存每步全 miss（2026-12-12 用户指出）。真压一次之后，下一轮从更短的
              * transcript 起步，本步则照旧用折叠视图发出（SDK 累积的消息改不了）。
              */
+            let watermarkHandled = false;
             if (triggerKind !== null && !watermarkCompacted) {
                 watermarkCompacted = true;
-                await options.onWatermark?.(triggerKind);
+                watermarkHandled = (await options.onWatermark?.(triggerKind)) === true;
+            }
+            // 折叠视图本步变了（已发过的那段里折点前移 / 后退）⇒ 前缀又破了一次，登记换段（否则预检判 unexpected）。
+            // 签名随消息增长而变长 —— 只比「上一条已发过的前缀」，追加的尾巴不算变（见 guardFoldChanged）。
+            // 首次触发那一角若 onWatermark 已处理（返回 true）就不重复登记。
+            if (guarded === null) {
+                lastGuardFoldSig = undefined;
+            } else {
+                const foldSig = guardFoldSigOf(messages, guarded.messages);
+                const changed = guardFoldChanged(lastGuardFoldSig, foldSig);
+                lastGuardFoldSig = foldSig;
+                if (changed && !watermarkHandled) await options.onGuardFold?.();
             }
             const base = guarded === null ? messages : guarded.messages;
             // ② 变量增量（不折它：它是本步的新信息，而且很小）
