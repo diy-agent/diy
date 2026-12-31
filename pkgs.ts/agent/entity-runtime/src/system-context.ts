@@ -422,26 +422,26 @@ function historyProvider(): ContextProvider {
     return { key: 'history', provide: () => HISTORY_GUIDE };
 }
 
-/** 输出约定（话术在 @diy-agent/agent，不在这里抄） */
+/**
+ * 输出约定（话术在 @diy-agent/agent，不在这里抄）。
+ *
+ * 不手写 `help`：声明优先会覆盖 zod → 文案两份必然漂移（Work #326 u1）。
+ * 这里缺省 help 由 zod describeSchema 派生（单一真源）。
+ */
 function conventionsProvider(): ContextProvider {
     return {
         key: 'conventions',
-        help: {
-            desc: '输出约定（产品级）：结论先行 / 列表与表格 / 给地址写法 / 引用写法 —— 与用户风格冲突时以它为准',
-            type: 'string',
-        },
         provide: () => OUTPUT_CONVENTIONS,
     };
 }
 
-/** 工具用法说明（只放工具描述里没有的东西；改了走 updates，不重写 system） */
+/**
+ * 工具用法说明（只放工具描述里没有的东西；改了走 updates，不重写 system）。
+ * 不手写 `help`：由 zod 派生（与 conventions 同理，避免两份文案漂移）。
+ */
 function toolsProvider(get?: () => ToolsHint | undefined): ContextProvider {
     return {
         key: 'tools',
-        help: {
-            desc: '工具用法说明（主题 → 一段）：只放工具描述里没有的东西（workItems 提醒 / jobs 取舍 / a2ui / 无视觉模型）',
-            type: 'object',
-        },
         provide: () => {
             const hint = get?.();
             if (hint === undefined) return { general: '回答简洁；需要时间时调用 get_time 工具。' };
@@ -475,7 +475,11 @@ function isDirPath(path: string): boolean {
         return false;
     }
 }
-function chatProviders(opts: ChatContextOptions): ContextProvider[] {
+/**
+ * 房间 provider 集（导出给契约测试：`tests/context-contract.test.ts` 直接拿 provider 名单
+ * 对 zod 契约逐节核对 —— key 集合是否一致、值是否通过严格校验）。
+ */
+export function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
     const customDirs = (opts.customDirs ?? []).map((dir) => resolve(dir));
     // Work #325 u4（规则分层）：**用户规则链**只从 cwd 爬到 $HOME（`~/AGENTS.md`、`~/git/AGENTS.md`、项目 AGENTS.md …，
