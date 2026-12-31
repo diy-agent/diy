@@ -43,8 +43,10 @@ import type { ChangeSignal } from './updates.js';
  *
  * 两条判据：
  *   · **只补本宿主真有的 key**（provider 名单），不按 schema 全量写 —— 写进去却永不出现的节
- *     等于对模型说谎（`facts` 在 diy 就没有）；
- *   · **声明优先**：provider 自己给了 help 就用它（它可能比 zod 更准，或它的值不是 zod 形状）。
+ *     等于对模型说谎（Work #326 u1 已把 diy 契约里的死声明清干净）；
+ *   · **声明优先**：provider 自己给了 help 就用它（它可能比 zod 更准，或它的值不是 zod 形状）——
+ *     但手抄一份与 zod 同形的 help 必然漂移（Work #326 u1 删了 conventions / tools 的手写 help），
+ *     只有 zod 描述不了的机制说明（`context` 的 mechanismHelp）才该用声明。
  */
 function resolveHelps(
     providers: readonly ContextProvider[],

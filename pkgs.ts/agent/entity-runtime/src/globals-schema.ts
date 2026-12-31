@@ -10,7 +10,7 @@
 // 约定：本文件只放 schema/类型，禁止 import node:fs 等 main 专属模块 —— renderer 会打进包。
 
 import { z } from 'zod';
-import { ReqlogSchema, TASK_HEAD_FIELDS, type TaskHeadField } from '@diy-agent/context';
+import { TASK_HEAD_FIELDS, type TaskHeadField } from '@diy-agent/context';
 
 /** 头字段的 zod 形状：从 TASK_HEAD_FIELDS 派生（清单在 ./task-head，见该文件头注）*/
 const TASK_HEAD_SHAPE = Object.fromEntries(
@@ -62,64 +62,31 @@ export const ChainItemSchema = z
     })
     .meta({ id: 'ChainEntry' });
 
-/** 事实投影的一个值（见 AssembleGlobalsSchema.facts 的说明） */
-export const FactsCellSchema = z
-    .object({
-        value: z.string().describe('已解析的值'),
-        resolvedBy: z
-            .string()
-            .optional()
-            .describe('按什么解析出此值（`env=development` / `paths=…`）；缺省 = 全局唯一'),
-        variants: z.number().optional().describe('同 claim 的变体总数；缺省 = 1'),
-    })
-    .meta({ id: 'FactsCell' });
-export type FactsCell = z.infer<typeof FactsCellSchema>;
-
-/**
- * 任务分解图里的一个 workitem 引用（只给定位与原因所需的最小信息）。
- * 正文（body）不进上下文：要全文用 `workitem_get`。
- *
- * 两种粒度：`WORKITEM_REF`
- * （+ deps，给 `layers` 里的全图）。blocked / done 不单列 —— 它们是 `layers` 的派生读法。
- */
-/** 一条 workitem 在「行动指令」里的样子：只点名 id + WorkItem首行（2026-12-09 起没有 title 字段） */
-
 /**
  * 注入 globals 的**契约（单一真源）**：
- *   · `flattenVars()` 派生出引擎静态校验用的扁平 VarSpec[]
- *   · `buildVarTree()` 派生出试验场「变量定义」view 的二维树（名字/类型 + 说明）
- *   · 装配时 `safeParse` 校验注入与契约是否漂移（漂移 → 上屏告警，不静默）
+ *   · 信封的 `help:` 段由它派生（`describeSchema`）
+ *   · 装配时 `assembleFromProviders` 用它校验 provider 的值（含未声明字段 → 报错，不静默）
+ *
+ * 顶层键必须与 `system-context.ts::chatProviders` 的 provider 名单**一一对应**（Work #326 u1：
+ * 有声明无 provider = 对模型说谎的死字段；有 provider 无声明 = 静默被 zod 删掉）。
+ * 单测 `tests/context-contract.test.ts` 守着这条。
+ *
  * 注意：只放 schema/类型，禁止 import node:fs（renderer 会打进包）。
  */
 export const AssembleGlobalsSchema = z.object({
-    persona: z
-        .object({
-            name: z.string().describe('当前人物名'),
-            instructions: z.string().describe('人物行为指令（空则不注入）'),
-        })
-        .optional()
-        .describe('agent 人物（可选：没有人物概念的宿主整节省略）'),
     diy: z
         .object({
             cli: z.string().describe('CLI 入口'),
             home: z.string().describe('数据根'),
         })
         .describe('diy 本体'),
-    project: z
-        .object({ path: z.string().describe('项目工作目录') })
-        .optional()
-        .describe('项目（可选：任务/项目都不在仓库里时整节省略）'),
     task: z
         .object({
             uri: z.string().describe('任务 URI'),
-            // 任务头字段（含 title/state）：**清单不在此手抄**，从 shared/task-detail.ts 的
+            // 任务头字段（含 title/state）：**清单不在此手抄**，从 `@diy-agent/context` 的
             // TASK_HEAD_FIELDS 派生（##322 review R3）—— 三处手抄必漏一处。它们是任务文件
             // frontmatter 的同一份；空串 = 文件头里没有这个键。
             ...TASK_HEAD_SHAPE,
-            // 执行者（worker）上下文（Work #281：Work ↔ 执行者 1:1，没有 delegation）
-            work: z.string().optional().describe('worker 执行的 Work id'),
-            attempt: z.number().optional().describe('第几次执行尝试（= fencing token）'),
-            reviewState: z.string().optional().describe('Work 评审态（worker 侧才有）'),
             dir: z.string().describe('任务目录'),
         })
         .optional()
@@ -149,7 +116,7 @@ export const AssembleGlobalsSchema = z.object({
     mounts: z
         .record(z.string().describe('挂载项 id（`namespace:key`，如 `skill:名`）'), z.unknown())
         .optional()
-        .describe('挂载的上下文资源（键 = `namespace:key`；值 = 该资源提供的内容；空则整节跳过）'),
+        .describe('挂载的上下文资源（键 = `namespace:key`，如 `skill:名`；值 = 该资源提供的内容；空则整节跳过）'),
     api: z
         .record(
             z.string().describe('域（如 `chat` / `tasks` / `workItems`）'),
@@ -169,28 +136,24 @@ export const AssembleGlobalsSchema = z.object({
             '历史检索指南（10 条固定指令，RFC v2 §11）：找历史先 overview → search → get → related；无结果看 coverage',
         ),
     /**
-     * 模版节的**渲染结果**（144「模版即节点」方向的第一步）。
+     * 三节**现取文本**（都进 globals 而不是在投递处另拼一段：投递构造保持**单一入口**
+     * buildDelivery，页面结构树也能看见它们）。
      *
-     * 为什么放进 globals：真发（Context Tree 投递）要的不只是 `persona` 的**值**，
-     * 而是模版渲染出来的**整节文本** —— identity.md 里有身份行 + 人物行为指令，
-     * rules.md 是行为规范，_guard.md 是保命契约（禁止自杀式命令）。它们不在这里，
-     * 真发就一样不投（209 review P0-1：真发 system 里 persona/身份/<rules>/<guard> 全 false）。
-     * 渲染结果进 globals 而不是在投递处另拼一段：投递构造保持**单一入口**（buildDelivery），
-     * 页面结构树/规则表也能看见这三个节点（否则页面上会多出一段"无来源"的文本）。
-     */
-    identity: z.string().optional().describe('身份节（identity.md 渲染结果；没有模版节的宿主整节省略）'),
-    rules: z.string().optional().describe('规范节（rules.md 渲染结果；同上）'),
-    guard: z.string().optional().describe('保命契约（_guard.md 渲染结果；同上）'),
-    /**
-     * 真发请求的**流量日志**（用户 2026-10-15）。
+     * - `identity`：身份句 + 人物行为指令（`system-context.ts::identityProvider` 现拼）
+     * - `guard`：保命契约（`@diy-agent/tools` 的 GUARD_SECTION 常量）
+     * - `rules` 已删（2026-12-16 u21：风格类归 `~/AGENTS.md`，工具纪律在 tools / guard / kb）
      *
-     * 为什么进变量树：「我自己的东西在哪、怎么找」是**稳定**信息（只在换天时变文件名），
-     * 模型才能自查"我上一步到底发出去了什么"——上下文树主要是给模型**定位**信息用的。
-     * **值只有 `file` 一个字段**；路径规则 / 定位命令 / 字段表全在 `.describe()` 里，
-     * 派生进信封的 `help.reqlog`（值节点里禁出现解释性字段：一条信息只在一处，见 envelope.ts）。
-     * 行号给不出来：那条记录是请求发出**之后**才落盘的（UI 侧由流量日志反查）。
+     * ⚠️ 2026-12-31（Work #326 u1）：旧文案写「identity.md 渲染结果 / _guard.md 渲染结果」
+     * 是假的 —— 模版机制已删，这两节根本不是从模版文件渲染的。
      */
-    reqlog: ReqlogSchema.optional().describe('流量日志位置（可选：没有该机制的宿主整节省略）'),
+    identity: z
+        .string()
+        .optional()
+        .describe('身份节（身份句 + 人物行为指令，现取）：一行身份句 + persona；没有名字的宿主整节省略'),
+    guard: z
+        .string()
+        .optional()
+        .describe('保命契约（@diy-agent/tools 的 GUARD_SECTION 常量：生产实例绝不可杀 / 按精确 pid 杀 / 禁无差别 kill）'),
     /**
      * **房间上下文**（##377 第 26 刀）：这一轮该看到的房间成员 + 近期别人的发言。
      *
@@ -200,60 +163,6 @@ export const AssembleGlobalsSchema = z.object({
      * 缺席（`undefined`）= 这个任务没有房间（从没开过任务页、也没被投递过）⇒ 单人任务逐字不变。
      * Work #328 u1（2026-12-31）：删掉从未有 provider 产出的 `recent` 死字段（过期 schema 残留）。
      */
-    /**
-     * **事实库投影**（##404 待办 4）：任务库 + 项目库已解析后的值。
-     *
-     * 为什么进变量树而不是在投递处拼一段文本：与 identity / rules 同理 ——
-     * 拼好的文本既看不见（上下文树页无节点）、也没法 diff（改一条 = 整段重发），
-     * 还会退化成"与正文不可区分的机制文本"（压缩会当人话改写）。
-     *
-     * 为什么给**已解析值**而不是变体列表：让 agent 读到 `18888` 却不知道自己在哪个
-     * 环境，就会把 production 的端口当成 lab 的。故条目带 `resolvedBy` / `variants`，
-     * 由它自己判断要不要追问（`rg <关键词> .diy/knowledge` / `read <路径>`）。
-     *
-     * 为什么 claim 作 map 的 key 而不是数组里的 id 字段：`id` 可派生（= `subject#aspect`），
-     * 数组形式每个元素都要重复一遍 subject 与 aspect，且引用起来要遍历。
-     *
-     * 缺席（`undefined`）= 这个任务既没有任务级库、也没有项目级库 ⇒ 与未接入前逐字不变。
-     */
-    facts: z
-        .object({
-            algorithm: z
-                .enum(['yaml-nested', 'flat-gid', 'md-list'])
-                .describe('投影算法：yaml-nested（缺省）/ flat-gid / md-list'),
-            env: z.string().describe('解析变体用的环境（`DIY_ENV`）：production / development / test'),
-            task: z
-                .record(z.string(), FactsCellSchema)
-                .optional()
-                .describe('任务级库的已解析值（claim → 值），优先级最高'),
-            global: z
-                .record(z.string(), FactsCellSchema)
-                .optional()
-                .describe('设备级库（`~/.diy/knowledge/`）的已解析值；同名 claim 时项目库优先'),
-            project: z.record(z.string(), FactsCellSchema).optional().describe('项目级库的已解析值（跨任务共享）'),
-            text: z.string().optional().describe('仅 `md-list` 算法：整份投影的 markdown 表（此时 task/project 缺席）'),
-            omitted: z.number().describe('因预算被裁掉的条目数；>0 时用 `fd .diy/knowledge -e md` 看还有哪些'),
-            omittedClaims: z
-                .array(z.string())
-                .optional()
-                .describe('被裁掉的 claim 采样（≤5 个）；用 `read <路径>` / `rg` 取回全文'),
-            overhead: z
-                .number()
-                .optional()
-                .describe(
-                    '包装开销（字节，不计入预算）：`<claim>: {value,resolvedBy,variants}` 外壳本身。`omitted > 0` 才是真的装不下',
-                ),
-            problems: z
-                .array(
-                    z.object({
-                        gid: z.string().describe('哪一条（`<ns>:<claim>`）'),
-                        code: z.string().describe('机器码（`facts/*`）'),
-                    }),
-                )
-                .describe('真问题：冲突 / 库内缺 claim。空数组 = 正常'),
-        })
-        .optional()
-        .describe('事实库投影（没有库时缺席）'),
     /**
      * **文档挂载树**（2026-12-22 批 10）：`vars.docs` = 挂载根 path → 该目录的 md 元数据。
      *
@@ -360,6 +269,12 @@ export const AssembleGlobalsSchema = z.object({
                     .object({ open: z.number().int(), done: z.number().int(), closed: z.number().int() })
                     .optional()
                     .describe('WorkItem 条数（按状态）'),
+                steps: z
+                    .array(z.string())
+                    .optional()
+                    .describe(
+                        '动态步骤（work_steps）摘要行（只列 open / waiting）：`<id> (<type>/<status> …): <title>`；全结后不出这个键（Work #326 u1 补声明：原先 provider 产出但被 zod 静默 strip）',
+                    ),
                 note: z.string().optional().describe('条数过线退化成摘要时的说明'),
                 hint: z
                     .string()
@@ -442,7 +357,9 @@ export const AssembleGlobalsSchema = z.object({
      * 2026-12-27（u13）：原来的 system 静态段现在是三个普通 provider（"没有例外"）——
      * conventions / tools / context（机制 help + 情境说明）。
      */
-    conventions: z.string().describe('输出约定（产品级）：给地址 / 代码反引号 / 引用写法等；与用户风格冲突时以它为准'),
+    conventions: z
+        .string()
+        .describe('输出约定（产品级）：给地址 / 代码反引号 / 引用写法等；与用户风格冲突时以它为准'),
     tools: z
         .record(z.string(), z.string())
         .describe(
@@ -451,7 +368,7 @@ export const AssembleGlobalsSchema = z.object({
     context: z
         .string()
         .optional()
-        .describe('情境说明（可选，如迁移态 / A2UI 模式提示）；这个 provider 的 help 是上下文机制自己的说明'),
+        .describe('情境说明（可选，如迁移态 / A2UI 模式提示）；本节 help 由上下文机制的 mechanismHelp() 给出（信封形状 / updates 写法），不由本字段派生'),
 });
 export type AssembleGlobals = z.infer<typeof AssembleGlobalsSchema>;
 

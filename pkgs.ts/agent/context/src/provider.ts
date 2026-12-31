@@ -53,14 +53,51 @@ function allowedKeysOf(schema: z.ZodObject<z.ZodRawShape>): ReadonlySet<string> 
 }
 
 /**
+ * 找出「provider 给了、zod 解析后会静默删掉」的字段（点分路径；`a.b` / `items[0].x`）。
+ *
+ * 判据：拿 zod 的解析结果 parsed 对照 provider 原值 raw 递归走 ——
+ *   · raw 有、parsed 没有（且 raw 的值不是 `undefined`：显式 undefined 视同缺席）⇒ 未声明字段
+ *   · 数组按位比，对象按键比；`z.unknown()` 这类原样返回的值 raw === parsed，直接短路
+ *
+ * 为什么在 parse **之后**查：只认 zod 的解析结果才知道「契约到底声明了哪些字段」——
+ * 自己再读一遍 zod schema 的 shape 必然漏掉 `.optional()` / record / 嵌套的解包。
+ */
+function undeclaredFieldsOf(raw: unknown, parsed: unknown, path: string): string[] {
+    if (raw === undefined || raw === parsed || raw === null || typeof raw !== 'object') return [];
+    if (Array.isArray(raw)) {
+        if (!Array.isArray(parsed)) return [];
+        const out: string[] = [];
+        for (let i = 0; i < raw.length && i < parsed.length; i++) {
+            out.push(...undeclaredFieldsOf(raw[i], parsed[i], `${path}[${i}]`));
+        }
+        return out;
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+    const parsedObj = parsed as Record<string, unknown>;
+    const out: string[] = [];
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (value === undefined) continue;
+        const next = path === '' ? key : `${path}.${key}`;
+        if (!(key in parsedObj)) out.push(next);
+        else out.push(...undeclaredFieldsOf(value, parsedObj[key], next));
+    }
+    return out;
+}
+
+/**
  * 按 provider 列表拼一棵树并校验。
  *
- * 两种失败都**直接抛**（不静默降级）：
- *   · 未知 key —— provider 加了契约里没有的键（说明它和 `prompt-schema.ts` 漂移了）
+ * 三种失败都**直接抛**（不静默降级）：
+ *   · 未知 key —— provider 加了契约里没有的键（说明它和契约漂移了）
  *   · 形状不对 —— `AssembleGlobalsSchema` 校验失败
+ *   · **未声明字段** —— provider 的值里有契约没声明的字段（Work #326 u1）
  *
  * 为什么不吞：上下文一旦静默少一节，模型就少了规则/知识，且**没有任何地方会报错**——
  * 这类漂移只能靠抛错暴露（宁可发不出去，也不发一份残缺的 system）。
+ *
+ * 为什么「未声明字段」要单独查：`z.object` 默认**静默 strip** 未声明的键 —— 形状校验
+ * 照样通过，多给的字段却凭空消失（实测：`works[].steps` 真产出、契约忘声明 ⇒ 模型
+ * 永远看不到它，也没人报错）。判据见 `undeclaredFieldsOf()`。
  *
  * 同 key 后注册的覆盖先注册的：允许装配方用「兜底 provider + 覆盖 provider」的模式。
  */
@@ -85,7 +122,16 @@ export function assembleFromProviders<T extends z.ZodObject<z.ZodRawShape>>(
         if (value === undefined || value === null) continue;
         tree[provider.key] = value;
     }
-    return schema.parse(tree) as z.infer<T>;
+    const parsed = schema.parse(tree) as z.infer<T>;
+    const undeclared = undeclaredFieldsOf(tree, parsed, '');
+    if (undeclared.length > 0) {
+        throw new Error(
+            `上下文 provider 的值里有契约未声明的字段：${undeclared.join(' / ')}` +
+                ' —— 要么改 zod 契约声明它、要么从 provider 删掉（zod 静默 strip，不能当校验通过）',
+            { cause: { code: 'context/unknown-field', fields: undeclared } },
+        );
+    }
+    return parsed;
 }
 
 /**
