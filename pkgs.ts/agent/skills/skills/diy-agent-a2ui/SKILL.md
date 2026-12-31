@@ -65,3 +65,26 @@ flowchart LR
 ```
 
 （`mermaid` 围栏不是 A2UI 组件 —— 纯文本图形走 Markdown，交互 UI 数据走 A2UI；两者可以出现在同一条回复里。）
+
+## A2UI 1.0 形状硬约束（写前必看）
+
+- **形状是 v1.0**：JSON 围栏里 `version` 必须是 `"1.0"`；三条消息按 `createSurface` → `updateComponents` → `updateDataModel`；
+  catalogId 写 `https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json`；数据绑定写 `{"@path":"/x"}`。
+  最小例子：
+  ```a2ui
+  [{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},
+  {"version":"1.0","updateComponents":{"surfaceId":"s1","components":[
+  {"id":"root","component":"Column","children":["t1","b1"]},
+  {"id":"t1","component":"Text","text":"你好"},
+  {"id":"b1","component":"Button","variant":"primary","child":"b1t","action":{"event":{"name":"ping","context":{}}}},
+  {"id":"b1t","component":"Text","text":"点我"}]}}]
+  ```
+- Text 的 `variant` 只有 `caption` / `body`，**没有加粗/字重字段**（`weight` 是 Row/Column 里的弹性权重，不是 font-weight）。
+- Button 用 `child` 指向一个 Text 组件，并必填 `action:{"event":{"name":…,"context":{…}}}`。
+- **JSON 字符串里不能直接断行**：`text` 要换行写 `\\n`（裸换行是非法 JSON，围栏不渲染）。
+- **Express 写法**：`root` 必须直接写成组件（`root = Column([...])`），别写别名 `root = col`；
+  组件变量名随意（前端会把组件 id 统一规范化成 `root` + `c1`、`c2`…）；
+  **`Card` 只吃单个 `child`**（`Card(inner)`）：多个块写成 `inner = Column([t1, t2])` 再 `Card(inner)`，别写 `Card([t1, t2])`。
+- **拿结果说话时优先用 UI**：结构化/可交互的内容优先用围栏呈现（`a2ui` / `a2ui-express` / `mermaid`），
+  **别只写文字列表或甩外部 HTML 链接**。
+

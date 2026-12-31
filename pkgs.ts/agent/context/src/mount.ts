@@ -31,6 +31,11 @@ export interface MountEntry {
     readonly key: string;
     /** 一句话说明（「可挂什么」清单里给人/模型看） */
     readonly desc?: string;
+    /**
+     * 默认挂载（Work #325 u2：技能 frontmatter `auto-mount: true` 的落地）：
+     * `layer.autoMount()` 会把标了它的项自动挂上（用户仍可显式 unmount）。
+     */
+    readonly autoMount?: boolean;
     /** 当前值（现算）；`undefined` / `null` = 此刻给不出（不投） */
     read(): unknown;
 }
@@ -69,6 +74,11 @@ export interface MountLayer {
     isMounted(id: MountId): boolean;
     mount(id: MountId): MountResult;
     unmount(id: MountId): MountResult;
+    /**
+     * 把登记了 `autoMount: true` 的可挂项自动挂上（已挂 / 不存在的跳过）；
+     * 返回本次新挂的 id。宿主在注册完命名空间后调一次。
+     */
+    autoMount(): MountId[];
     /** 当前已挂项的值（`id → 值`）；一项都投不出来 = undefined */
     values(): Record<string, unknown> | undefined;
     /** 持久化用的快照：已挂 id 的有序副本 */
@@ -78,11 +88,85 @@ export interface MountLayer {
 /** 顶层 vars 键（与 globals schema 的 `mounts` 一致） */
 export const MOUNTS_KEY = 'mounts';
 
+/** 挂载值大小上限（Work #325 u6）：与 `@diy-agent/tools` 的 read 工具同一规格 */
+export interface MountLimits {
+    /** 字节上限（UTF-8） */
+    readonly maxBytes: number;
+    /** 行数上限 */
+    readonly maxLines: number;
+}
+
+// default-params-ok: 挂载截断上限（纯内部调优，与 read 工具 64KB / 2000 行同规格）
+const DEFAULT_MOUNT_LIMITS: MountLimits = { maxBytes: 64 * 1024, maxLines: 2000 };
+
 export interface MountLayerOptions {
     /** 持久化恢复的已挂 id（未注册 namespace 的也先留着，等它注册） */
     readonly initial?: readonly MountId[];
     /** 挂载集变化（mount / unmount 真改了集合）时回调 —— 宿主在这里落盘 */
     readonly onChange?: (mounted: readonly MountId[]) => void;
+    /** 单条挂载值的大小上限（缺省 64KB / 2000 行，与 read 工具同规格） */
+    readonly limits?: MountLimits;
+}
+
+/**
+ * 挂载文本超限截断（同 read 截断规格：64KB / 2000 行）：
+ * 行数、字节数谁先到算谁；不切多字节字符；尾部带一句截断说明（防模型把残文当全文）。
+ */
+export function truncateMountText(
+    text: string,
+    limits: MountLimits,
+): { text: string; truncated: boolean; bytes: number; lines: number } {
+    const encoder = new TextEncoder();
+    const bytes = encoder.encode(text).length;
+    const allLines = text.split('\n');
+    const lines = allLines.length;
+    const overLines = lines > limits.maxLines;
+    const overBytes = bytes > limits.maxBytes;
+    if (!overLines && !overBytes) return { text, truncated: false, bytes, lines };
+
+    let kept = overLines ? allLines.slice(0, limits.maxLines).join('\n') : text;
+    if (encoder.encode(kept).length > limits.maxBytes) {
+        // 二分找不超过字节上限的最长前缀（再回退不完整的代理对）
+        let lo = 0;
+        let hi = kept.length;
+        while (lo < hi) {
+            const mid = Math.ceil((lo + hi) / 2);
+            if (encoder.encode(kept.slice(0, mid)).length <= limits.maxBytes) lo = mid;
+            else hi = mid - 1;
+        }
+        if (lo > 0) {
+            const code = kept.charCodeAt(lo - 1);
+            if (code >= 0xd800 && code <= 0xdbff) lo -= 1;
+        }
+        kept = kept.slice(0, lo);
+    }
+    const kb = Math.round(limits.maxBytes / 1024);
+    const marker = `\n…[挂载内容已截断：超出上限 ${String(kb)}KB / ${String(limits.maxLines)} 行（原文 ${String(
+        bytes,
+    )} 字节 / ${String(lines)} 行）—— 完整内容用 read 读源文件]`;
+    return { text: kept + marker, truncated: true, bytes, lines };
+}
+
+/** 挂载值（字符串 / 对象里的字符串字段）应用上限；其它类型原样（体积小或有结构） */
+function truncateMountValue(value: unknown, limits: MountLimits): unknown {
+    if (typeof value === 'string') {
+        const cut = truncateMountText(value, limits);
+        return cut.truncated ? cut.text : value;
+    }
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        let changed = false;
+        const out: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+        for (const [key, field] of Object.entries(out)) {
+            if (typeof field !== 'string') continue;
+            const cut = truncateMountText(field, limits);
+            if (!cut.truncated) continue;
+            out[key] = cut.text;
+            changed = true;
+        }
+        if (changed) out['truncated'] = true;
+        return changed ? out : value;
+    }
+    return value;
 }
 
 const NAMESPACE_RE = /^[a-z][a-z0-9_-]*$/;
@@ -112,6 +196,7 @@ const MOUNTS_HELP: SchemaDoc = {
 export function createMountLayer(opts: MountLayerOptions = {}): MountLayer {
     const namespaces = new Map<string, MountNamespaceSpec>();
     const mounted = new Set<MountId>();
+    const limits = opts.limits ?? DEFAULT_MOUNT_LIMITS;
     for (const raw of opts.initial ?? []) {
         if (parseMountId(raw) !== null) mounted.add(raw);
     }
@@ -182,6 +267,22 @@ export function createMountLayer(opts: MountLayerOptions = {}): MountLayer {
             if (mounted.delete(id)) notify();
             return { ok: true };
         },
+        autoMount() {
+            const added: MountId[] = [];
+            for (const namespace of [...namespaces.keys()].sort()) {
+                const spec = namespaces.get(namespace);
+                if (spec === undefined) continue;
+                for (const entry of spec.entries()) {
+                    if (entry.autoMount !== true) continue;
+                    const id = mountIdOf(namespace, entry.key);
+                    if (mounted.has(id)) continue;
+                    mounted.add(id);
+                    added.push(id);
+                }
+            }
+            if (added.length > 0) notify();
+            return added.sort();
+        },
         values() {
             const out: Record<string, unknown> = {};
             for (const id of sortedMounted()) {
@@ -191,7 +292,7 @@ export function createMountLayer(opts: MountLayerOptions = {}): MountLayer {
                 if (entry === undefined) continue;
                 const value = entry.read();
                 if (value === undefined || value === null) continue;
-                out[id] = value;
+                out[id] = truncateMountValue(value, limits);
             }
             return Object.keys(out).length === 0 ? undefined : out;
         },

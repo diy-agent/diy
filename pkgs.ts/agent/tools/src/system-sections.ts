@@ -10,6 +10,10 @@
 // 原来的 `rules.md`（对话 ≤5 行 / 汇报骨架 / 工具纪律……）按 2026-12-16 u21 用户裁分流：
 // 风格类归用户 `~/AGENTS.md`（已搬），工具纪律已在 `tools:` map / `guard` / kb / skill 里 ——
 // diy 不再单独投一节 `rules`（重复文本不投）。
+//
+// 2026-12-31（Work #325 u1）：**规则类文本不再常驻 system** —— 保命契约全文搬到内置 skill
+// `diy-agent-guard/SKILL.md`（随包发布、启动时自动装到 `<diyhome>/.agents/skills/`）；
+// 这里只留一句极短引用（告诉模型去哪读全文）。
 
 /** 与 `@diy-agent/context` 的 `ContextProvider` 同形（只声明本包用得到的部分） */
 export interface SystemSectionProvider {
@@ -17,13 +21,13 @@ export interface SystemSectionProvider {
     provide(): string;
 }
 
-/** 保命契约（原 _guard.md）：diy 界面与本地 agent 同机，生产实例绝不可杀 */
-export const GUARD_SECTION = [
-    'diy 的界面与服务进程和本地 agent 跑在同一台机器上。生产实例（数据根 ~/.diy）等于宿主，绝不可杀 —— 杀了就是自杀：界面白屏、进程被 SIGKILL 不留日志。',
-    '你自己 agent 起的实例（dev / 测试，数据根指向 worktree 或 /tmp）尽管收 —— 按精确 pid 杀，连它的子进程一起；别的 agent 起的实例不归你动。',
-    "判据看数据根（`ps eww -p <pid> | grep -o 'DIY_HOME=[^ ]*'`），别按命令行 / 路径判（同一个 build/lab 既可能是生产也可能是自建）。",
-    '禁 pkill -9 -f electron / killall 这类无差别指令（会捎带生产实例）；需重启生产 diy 时交用户手动操作。',
-].join('\n');
+/**
+ * 保命契约的**极短引用**（全文在随包内置技能 `diy-agent-guard`，见 Work #325 u1）。
+ *
+ * 为什么不设 `guard` 节为空：模型得知道有这么一份契约、去哪读（skill 工具按名读全文）。
+ */
+export const GUARD_SECTION =
+    '保命契约（diy 生产实例绝不可杀等）见内置技能 diy-agent-guard：用 skill 工具按名读全文；动进程 / 重启 / 清理前先读它。';
 
 export function guardProvider(): SystemSectionProvider {
     return { key: 'guard', provide: () => GUARD_SECTION };

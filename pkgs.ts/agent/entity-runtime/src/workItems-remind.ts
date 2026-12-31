@@ -7,7 +7,8 @@
 // 「怎么做」是执行过程，写 journal 或不写。
 //
 // ── 三种提醒（用户裁：每条人话都该先判一遍有没有WorkItem）──
-//   A 常驻提示词：每轮 system 里都写「先判这句话里有没有新WorkItem」+ WorkItem / 步骤判据
+//   A 常驻提示词：每轮 system 里告诉模型「先判这句话里有没有新WorkItem」并指向内置技能
+//     `diy-agent-workitems`（2026-12-31 Work #325 u1：整段规则文本搬到内置 skill，system 只留极短引用）
 //   B 信封注记：只在**有触发条件**时才在 `workItems` 节挂一行 `hint`（账本空 / 上一轮有人发言）
 //   C 工具话术：把触发条件写进 `workitem_upsert` 的描述（模型选工具时读的就是它）
 //
@@ -119,80 +120,19 @@ export const LEDGER_SHAPE =
     '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `workitemId` 指向那条工作。';
 
 /**
- * 产物的汇报格式（2026-11-28 用户：「问链接、起 lab 的发言非常多，说明是个WorkItem」）。
+ * A 档常驻提示词的**极短引用**：全文（账本判据 / 产物汇报 / 目录归属 / 每轮挑活）搬到内置技能
+ * `diy-agent-workitems/SKILL.md`（Work #325 u1）—— system 里不再常驻整段规则文本。
  *
- * 实测：当前库 1414 条人类发言里 150 条（10.6%）在提链接 / lab / 端口，其中大量是
- * 「给我链接」「弄完先看 lab 给链接」「lab 挂了重启一下」—— 因为汇报里只有「已启动 / 已完成」，
- * 地址得再问一次。这一段就是那个往复的最小成本解法：**没有地址 = 没汇报**。
- *
- * 为什么写「寿命」而不只写地址：lab 会停、端口会被重占、worktree 一删文档就没了
- * （今天刚删了 9 个 worktree，里面就有别人要看的阶段文档）。地址 + 寿命才是能用的产物。
+ * 历史（移至 skill 文件保留）：ARTIFACT_REPORT（产物给地址/用途/寿命）与 DIR_OWNERSHIP（目录归属口径）
+ * 是过去实事故的判据，全文在 skill 的「产物汇报格式」「目录 / 分支的归属口径」两节。
  */
-export const ARTIFACT_REPORT =
-    '**产物要给地址、用途、寿命**（起服务 / 写文档 / 出报告之后，汇报里**必须有**这三样，缺一样等于没汇报）：' +
-    '① 地址 —— 能点的 URL 或**仓库相对路径**（`docs/testing.md`；**别贴 worktree 绝对路径 / `file://`**，' +
-    '分支一删就打不开）；' +
-    '② 用途 —— 一句话，点开能看到什么；' +
-    '③ 寿命 —— 怎么停（`./sha.sh stop`）/ 什么时候失效（"分支合并后失效"）；' +
-    '写文档时一并说档位（草稿 / 候选 / 定稿）：草稿只活在工作区/分支，定稿才在 main 且被索引收录 —— 别让草稿听起来像口径。' +
-    '**不要只说「已启动」「已完成」而不给地址**；同一个产物在一轮里只给一次地址，旧地址作废要明说。' +
-    '用 `work_artifact` 挂产物时**写一句 `title`**（≤40 字说清它是干啥的，如「四状态 UI：执行中/暂停/会议/完成」）—— ' +
-    '界面主要显示它，只留文件名人看不出内容。' +
-    '用户说「更新产物链接 / 这个地址换了 / 这条是某条WorkItem的产物」时，用 `work_artifact` 工具改账本里那条' +
-    '（attach / update / drop），**不要只在正文里答应** —— 正文会被压缩改写，账本里还是旧地址。';
-
-/**
- * 目录 / 分支的归属口径（2026-11-29 立、2026-12-08 改）。
- *
- * 实证一：房间 29 的 bot 看到 `41-mig-hardening` 这种**不是本房间号前缀**的 worktree、文件又刚被改过，
- * 就断言「另一个 bot 正在写」，还写进了 journal（seq 948，后来用 seq 1354 纠正）—— 之后每一轮都
- * 当事实引用，于是用户「多次看到」。真相是同一个 bot 在房间 #41 的**另一条会话**里干的。
- *
- * 实证二（2026-12-08，更严重）：bot 看到 `68-workflow-nav` 的内容已全部合入 main，当死料删掉；
- * 而那条 run 的 pr-merge 阶段正要在这目录里干活。用户的话是判据：「以前没有的时候很少删错」。
- *
- * 两次同一个根：**目录名 + mtime 不是归属证据**（对「另一个房间的我」同样成立），
- * 而「内容已合入」也不是「没人还在用」。所以这段不教它「怎么分辨」，只教它**先查、别断言、别动手**：
- * 猜错一次的代价是一条错结论被反复引用，比多查一次贵得多。
- */
-export const DIR_OWNERSHIP =
-    '**别人的目录 / 分支：先查，再判断，别默认「可以删」** —— 你（同一个 bot）在多个房间并行，' +
-    '每个房间一条独立会话、互相看不见；上下文里看到的一个目录名**不是归属证据**。' +
-    '「内容已合入 main」也**不等于**「没人还在用」（2026-12-08 的真事：一条工作流的 pr-merge 阶段正要' +
-    '在刚被删掉的那个 worktree 里干活）。不是你自己这次开出来的目录，**不提交、不 rebase、不 push、不删**：' +
-    '先问人，或先确认没有在跑的 run / 作业在用它。查不清就说查不清（「这个目录的来历我确认不了」）；' +
-    '**不要断言「另一个 bot 正在写」** —— 这句话一旦写进回复或 journal，后面每一轮都会当事实引用。';
-
-/** 对外复述WorkItem的写法（2026-12-01 用户：「这些英文 key 没有和树展示对应，看不懂」） */
-const _WORKITEM_NARRATION =
-    '**对人复述WorkItem时用「标题（#3）」**：`#3` 是给人看的号（创建时分配、永不复用），标题是中文句子；' +
-    '`id`（`chaos-cases-drop` 这种 slug）只在工具参数里用，不要直接说给人听。' +
-    '正文里要指向某条WorkItem时写 `[#W3 WorkItem首行](ref:workitem:<workItemId>)`（统一引用形式；宿主会渲染成可点的 chip，悬停能看状态与验收口径）。';
+export const WORKITEMS_SKILL_REF =
+    '工作账本判据与汇报约定（WorkItem / journal / flow、产物汇报、目录归属、每轮挑活）见内置技能 diy-agent-workitems（skill 工具按名读全文）。';
 
 /** A：常驻提示词（接在 toolsHint 末尾；`mode.prompt` 关着返回空串） */
 export function promptReminder(mode: RemindMode): string {
     if (!mode.prompt) return '';
-    // A / C 共用同一份判据：C 档（workitem_upsert 描述）开着时由工具描述负责，
-    // system 里不再重复第二遍（2026-12-17 用户指 tools 描述两层重复）。
-    const shared = mode.tool ? '' : '\n' + DECOMPOSE + '\n' + LEDGER_SHAPE;
-    return (
-        // 「先看账本再回答」这句是实验里 bot 自己提的（它跑 B 档时把这条WorkItem写进了自己改的文案）：
-        // 光说「有WorkItem就先 workitem_upsert」时，模型倾向于先长篇回答、事后再补（那时已经忘了）。
-        '\n**人说话的当轮，先看账本再回答**：用户每句话先问一遍「这要我做点什么」—— ' +
-        '要做就把 `workitem_upsert` 当第一个动作落成条目，然后才回答；不要先写长篇回答、事后再补账本。' +
-        '只有纯提问（要的只是一句话的答案、没让你改任何东西）才不落条目；别等人说「拆一下」。' +
-        shared +
-        '\n' +
-        ARTIFACT_REPORT +
-        '\n' +
-        DIR_OWNERSHIP +
-        '\n**每轮从账本里挑活**：`vars.works`（按 Work 号；全部进行中 Work）的 `items` —— 先挑 `open` 的，按顺序做，**一次做一条**：' +
-        '做完把该条 `status` 标 `done`（`workitem_upsert`）、要记的写进 `journal`；' +
-        '有 flow 时跟着对应条目的 `flow.current` 推进（`flow_move`）；' +
-        '**工具一律显式传 `workId`**（= `vars.works` 条目里的 `id`；没有默认 / 当前 Work，跨 Work 直接换 id）；' +
-        'Work 级验收 / 打回：auto 自动挡 —— 全部 WorkItem done 后由你调 `api.works.accept({ id, actor: { kind: "bot" }, note: "结案描述" })` 关（不自动关）；human 人接管则等人点（你不能标 closed）。' +
-        'WorkItem变了就让账本跟着变（`workitem_upsert` / `workitem_drop`）。'
-    );
+    return '\n' + WORKITEMS_SKILL_REF;
 }
 
 /** C：`workitem_upsert` 描述里的触发条件（`mode.tool` 关着返回空串） */

@@ -1,10 +1,11 @@
 // workItems-remind.test.ts —— 提醒模型的三种做法 + WorkItem 级判据（2026-12-28 批退役后）。
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { bundledSkillsDir } from '@diy-agent/skills';
 import { defaultFlowCatalog } from '@diy-agent/protocol';
 import {
-    ARTIFACT_REPORT,
-    DIR_OWNERSHIP,
     envelopeHint,
     flowStepOf,
     LEDGER_SHAPE,
@@ -12,8 +13,12 @@ import {
     promptReminder,
     resolveRemindMode,
     toolReminder,
+    WORKITEMS_SKILL_REF,
     type RemindState,
 } from '../src/workItems-remind';
+
+// Work #325 u1：A 档长规则搬到内置技能 `diy-agent-workitems/SKILL.md`（system 只留极短引用）
+const WORKITEMS_SKILL = readFileSync(join(bundledSkillsDir(), 'diy-agent-workitems', 'SKILL.md'), 'utf-8');
 
 const ALL = { prompt: true, envelope: true, tool: true };
 const OFF = { prompt: false, envelope: false, tool: false };
@@ -48,26 +53,24 @@ describe('档位解析', () => {
 });
 
 describe('三档措辞', () => {
-    it('同一份判据只出现一份：C 开着时 A 不再重复（C 关着时退回 A）', () => {
+    it('A 档只剩极短引用（指向内置技能）；LEDGER_SHAPE 只在 C 档工具描述里', () => {
         const withC = promptReminder(ALL);
+        expect(withC).toContain(WORKITEMS_SKILL_REF);
         expect(withC).not.toContain(LEDGER_SHAPE);
         const withoutC = promptReminder({ prompt: true, envelope: false, tool: false });
-        expect(withoutC).toContain(LEDGER_SHAPE);
+        expect(withoutC).toBe(withC);
         expect(toolReminder(ALL)).toContain(LEDGER_SHAPE);
     });
 
-    it('常驻提示词要求产物带「地址 / 用途 / 寿命」，且点名禁止 worktree 绝对路径', () => {
-        const text = promptReminder(ALL);
-        expect(text).toContain(ARTIFACT_REPORT);
-        expect(text).toContain('地址');
-        expect(text).toContain('寿命');
-        expect(text).toContain('别贴 worktree 绝对路径');
+    it('产物汇报要求（地址 / 用途 / 寿命、禁 worktree 绝对路径）在内置技能全文里', () => {
+        expect(WORKITEMS_SKILL).toContain('地址');
+        expect(WORKITEMS_SKILL).toContain('寿命');
+        expect(WORKITEMS_SKILL).toContain('别贴 worktree 绝对路径');
     });
 
-    it('常驻提示词给目录归属口径', () => {
-        const text = promptReminder(ALL);
-        expect(text).toContain(DIR_OWNERSHIP);
-        expect(text).toContain('目录名');
+    it('目录归属口径在内置技能全文里', () => {
+        expect(WORKITEMS_SKILL).toContain('目录名');
+        expect(WORKITEMS_SKILL).toContain('不是归属证据');
     });
 
     it('关掉的档位产出空串', () => {
@@ -76,7 +79,7 @@ describe('三档措辞', () => {
     });
 
     it('账本口径：WorkItem 直接挂 Work，没有批 / batch 工具', () => {
-        for (const text of [LEDGER_SHAPE, promptReminder(ALL), toolReminder(ALL)]) {
+        for (const text of [LEDGER_SHAPE, WORKITEMS_SKILL, toolReminder(ALL)]) {
             expect(text).toContain('WorkItem');
             expect(text).not.toContain('batch({ action');
             expect(text).not.toContain('batch action');
@@ -84,7 +87,7 @@ describe('三档措辞', () => {
     });
 
     it('不再点名已删的旧工具名（worker_lease_* / delegation_*）—— 现为 work_worker_*', () => {
-        for (const text of [LEDGER_SHAPE, promptReminder(ALL), toolReminder(ALL)]) {
+        for (const text of [LEDGER_SHAPE, WORKITEMS_SKILL, toolReminder(ALL)]) {
             expect(text).not.toMatch(/worker_lease_/);
             expect(text).not.toMatch(/delegation_/);
         }

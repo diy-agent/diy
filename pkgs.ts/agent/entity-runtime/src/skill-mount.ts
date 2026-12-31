@@ -48,6 +48,8 @@ export function registerSkillNamespace(layer: MountLayer, opts: SkillNamespaceOp
             return fresh.map((item) => ({
                 key: item.name,
                 desc: item.desc,
+                // frontmatter `auto-mount: true` ⇒ 注册后默认自动挂上（Work #325 u2）
+                ...(item.autoMount ? { autoMount: true } : {}),
                 read: () => {
                     const current =
                         skillCatalogOf(opts.cwd, opts.skillsRoot, opts.customDirs)

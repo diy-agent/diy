@@ -31,4 +31,13 @@ export {
     type SkillSource,
 } from './catalog.js';
 export { readBody, readFrontmatter } from './frontmatter.js';
+export {
+    diyInstalledSkillsDir,
+    installBundledSkills,
+    installManifestPath,
+    isInsideDir,
+    type InstallBundledSkillsOptions,
+    type InstallBundledSkillsResult,
+    type InstallDeps,
+} from './install.js';
 export * from './provider.js';

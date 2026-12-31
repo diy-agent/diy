@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { instructionsOf, OUTPUT_CONVENTIONS, staticSectionsOf } from '@diy-agent/agent';
+import { bundledSkillsDir, createSkillCatalog, diyInstalledSkillsDir, installBundledSkills } from '@diy-agent/skills';
 import type { WorkItemFacts } from '@diy-agent/work';
 import { defaultFlowCatalog } from '@diy-agent/protocol';
 import { buildChatSystemContext, createChatContext, dirsOfChat } from '../src/system-context';
@@ -134,13 +135,57 @@ describe('identity 节（u28：从 system 顶层搬回 vars.identity，人物名
     });
 });
 
-describe('模版节 guard（u28 找回；rules 按 u21 分流进 ~/AGENTS.md，diy 不再投）', () => {
-    it('vars 里有 guard 正文；rules 不单投（provider 在 @diy-agent/tools）', async () => {
+describe('规则分层（Work #325 u1/u4）：app 规则在内置技能，system 只留极短引用', () => {
+    it('guard 节只剩极短引用；保命契约全文在随包内置技能 diy-agent-guard', async () => {
         const text = buildChatSystemContext({ cwd: tmp() });
         expect(varsDocOf(text)).toHaveProperty('guard');
-        expect(JSON.stringify(varsDocOf(text))).toContain('"guard":"');
-        expect(text).toContain('生产实例（数据根 ~/.diy）等于宿主，绝不可杀');
+        // 规则正文不再常驻 system
+        expect(text).not.toContain('生产实例（数据根 ~/.diy）等于宿主，绝不可杀 —— 杀了就是自杀');
+        expect(text).toContain('diy-agent-guard');
+        const skill = readFileSync(join(bundledSkillsDir(), 'diy-agent-guard', 'SKILL.md'), 'utf-8');
+        expect(skill).toContain('生产实例（数据根 `~/.diy`）等于宿主');
         expect(text).not.toContain('"rules":');
+    });
+
+    it('内置规则技能自动装到 <diyhome>/.agents/skills/ 且能被 catalog（custom 目录）扫到', async () => {
+        const home = tmp();
+        await installBundledSkills({ home, roots: [bundledSkillsDir()], version: 'test' });
+        const catalog = createSkillCatalog({
+            cwd: tmp(),
+            globalRoot: join(tmp(), 'global'),
+            stopAt: home,
+            bundledRoots: [],
+            customDirs: [diyInstalledSkillsDir(home)],
+        });
+        const names = catalog.list().map((item) => item.name);
+        for (const expected of [
+            'diy-agent-guard',
+            'diy-agent-output-conventions',
+            'diy-agent-history',
+            'diy-agent-jobs',
+            'diy-agent-mounts',
+            'diy-agent-workitems',
+            'diy-agent-a2ui',
+            'diy-agent-a2ui-composer',
+        ]) {
+            expect(names).toContain(expected);
+        }
+        expect(catalog.list().every((item) => item.source === 'custom')).toBe(true);
+    });
+
+    it('u4：用户规则链只读用户空间（<diyhome>/AGENTS.md 不掺进 agent_md_chain）', () => {
+        const repo = tmp();
+        const home = tmp();
+        seedAgents(repo, 'USER_RULE_TEXT');
+        writeFileSync(join(home, 'AGENTS.md'), 'APP_RULE_TEXT');
+        const text = createChatContext({
+            spec: { id: 'task:t-chain', type: 'task', data: {} },
+            cwd: repo,
+            home,
+            skillsRoot: join(tmp(), 'skills'),
+        }).open().system;
+        expect(text).toContain('USER_RULE_TEXT');
+        expect(text).not.toContain('APP_RULE_TEXT');
     });
 });
 
@@ -489,20 +534,29 @@ describe('instructionsOf', () => {
         expect(instructionsOf({ systemNote: '  ' })).toBe('');
     });
 
-    it('输出约定里的产品级规则（现在由 conventions provider 的 vars 出）', () => {
-        const conventions = OUTPUT_CONVENTIONS;
+    it('输出约定全文在内置技能 diy-agent-output-conventions；system 里只剩极短引用', () => {
+        expect(OUTPUT_CONVENTIONS).toContain('diy-agent-output-conventions');
+        expect(OUTPUT_CONVENTIONS).not.toContain('结论先行，简单问题直接答');
+        const skill = readFileSync(
+            join(bundledSkillsDir(), 'diy-agent-output-conventions', 'SKILL.md'),
+            'utf-8',
+        );
         for (const rule of ['结论先行', '简单问题直接答', '短句', '小标题', '列表', '编号', '表格', 'ASCII', 'Mermaid']) {
-            expect(conventions).toContain(rule);
+            expect(skill).toContain(rule);
         }
-        expect(conventions).toContain('[显示快照](ref:<type>:<id>)');
-        expect(conventions).toContain('仓库内文件给相对路径');
+        expect(skill).toContain('[显示快照](ref:<type>:<id>)');
+        expect(skill).toContain('仓库内文件给相对路径');
     });
 
     it('输出约定里钉住最要紧的一条：地址要裸写、别裹强调/反引号/中文括号', async () => {
         // 依据 `rule/deliver#address-form`：裹了就是 about:blank#blocked（2026-11-30 实测）
-        expect(OUTPUT_CONVENTIONS).toContain('裸 URL 单独一行');
-        expect(OUTPUT_CONVENTIONS).toContain('中文括号');
-        expect(OUTPUT_CONVENTIONS).toContain('用途与怎么停');
+        const skill = readFileSync(
+            join(bundledSkillsDir(), 'diy-agent-output-conventions', 'SKILL.md'),
+            'utf-8',
+        );
+        expect(skill).toContain('裸 URL 单独一行');
+        expect(skill).toContain('中文括号');
+        expect(skill).toContain('用途与怎么停');
     });
 });
 

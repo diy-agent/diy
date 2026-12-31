@@ -319,23 +319,13 @@ const defaultTools = {
  * 结果是用户点开链接是 `about:blank#blocked`。凡是「每个 bot 每轮都必须守」的规矩，
  * 不能依赖主动查询；`instructionsOf()` 是唯一每个 bot 每轮都经过的地方。
  *
- * 只写**形式**，不写语气（语气归 persona）；保持缓存前缀短而稳定。
+ * 2026-12-31（Work #325 u1）：规则类文本不再常驻 system —— 输出约定全文搬到内置 skill
+ * `diy-agent-output-conventions/SKILL.md`（随包发布、启动时自动装到 `<diyhome>/.agents/skills/`）；
+ * 这里只留一句极短引用（告诉模型去哪读全文，保持缓存前缀短而稳定）。
  */
-export const OUTPUT_CONVENTIONS = [
-    '输出约定（产品级；与用户风格冲突时以这里为准）：',
-    '· 结论先行，简单问题直接答。用短句，一段一个意思；长答按问题加小标题，避免大段连续文字。',
-    '· 并列要点用列表，操作步骤用编号，同维度对比用表格。保留关键依据和限制，不重复总结。',
-    '· 架构、流程或依赖关系用图更清楚时，画简短 ASCII 图；复杂关系且确认能渲染时用 Mermaid。',
-    '· 给地址：裸 URL 单独一行；不要用 **、反引号、中文括号包住（那样点不开）。',
-    '· 代码 / 命令 / 文件路径用反引号；仓库内文件给相对路径，不贴绝对路径。',
-    '· 引用（**唯一形式**，宿主会渲染成可悬停芯片）：`[显示快照](ref:<type>:<id>)`。type = task / project /',
-    '  global / workitem / skill / gh / path；id 用实体 id（skill = 技能名、gh = PR 号、path = 仓库相对路径）。',
-    '  例：`[@12 修崩溃](ref:task:<workId>)` · `[@diy 项目名](ref:project:<projectId>)` ·',
-    '  `[#W3 WorkItem首行](ref:workitem:<workItemId>)` ·',
-    '  `[PR #787](ref:gh:787)` · `[docs/testing.md](ref:path:docs/testing.md)`。',
-    '  旧写法（`t23` / `#W3` / `@1` / `PR #787` / 路径 / `/skill:<名>`）仍认，但新写一律用 ref 链接。',
-    '· 服务地址后面补一句用途与怎么停。',
-].join('\n');
+export const OUTPUT_CONVENTIONS =
+    '输出约定（产品级）见内置技能 diy-agent-output-conventions：结论先行 / 列表表格 / 图 / 裸 URL 给地址 / ref 引用写法；' +
+    '用 skill 工具按名读全文（与用户风格冲突时以它为准）。';
 
 /** 工具用法说明：结构化 map（键 = 主题）或单串（包成 `general`） */
 export type ToolsHint = string | Readonly<Record<string, string>>;
