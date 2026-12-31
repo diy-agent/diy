@@ -14,8 +14,10 @@
 //   · 生命周期：`warm()`（提前起 worker，首条查询不吃加载成本）/ `dispose()`（app.close 调）/
 //     `health()`（alive + pid + ready）。
 //
-// 源码态（dev / 测试）worker 是 `db-query-worker.ts`，fork 时靠 `execArgv: ['--import', 'tsx']`
-// 直接加载 TS；产物态是同目录 `db-query-worker.mjs`（vite `build/lib` 多入口里一起产出）。
+// 源码态（dev 测试走 src）worker 是 `db-query-worker.ts`，fork 时靠 `execArgv: ['--import', 'tsx']`
+// 直接加载 TS；dev 经 node_modules 解析到包时，import.meta.dirname 落在 `dist/`（tsc 产物
+// `db-query-worker.js`，不是 .ts / .mjs）；打包产物态是 bundle 同目录的 `db-query-worker.mjs`。
+// 所以入口按**实际存在的文件**探测（resolveWorkerEntry），不能只看 .ts / .mjs 两种。
 // **tinypool 自己不能被 vite 打进 bundle**：它按 `import.meta.url` 找自己的
 // `dist/entry/process.js`（fork 的入口）——更新 `vite.server.config.ts` 里放 external，
 // 靠 `apps/diy/package.json` 的 dependencies 在运行时装上。
@@ -33,9 +35,24 @@ import type { DbQueryInput, DbQueryResult } from './db-read';
 /** `api.db.query` 单条查询超时（毫秒）：超了 abort 任务 → 杀 worker → 下次查询用新 worker */
 export const DB_QUERY_TIMEOUT_MS = 2000;
 
-/** worker 模块路径：源码态 .ts（`--import tsx` 加载）；产物态同目录 .mjs（vite 多入口一起构建） */
-const WORKER_TS = join(import.meta.dirname, 'db-query-worker.ts');
-const WORKER_MJS = join(import.meta.dirname, 'db-query-worker.mjs');
+/** worker 入口：filename + 是否需要 tsx 加载 TS（dev 经 node_modules 解析到 dist 时是 tsc 产物 .js） */
+export interface WorkerEntry {
+    filename: string;
+    needsTsx: boolean;
+}
+
+/**
+ * 按优先级探测 worker 入口：源码态 `db-query-worker.ts`（带 tsx）
+ * → dev 经包解析到 `dist/` 的 tsc 产物 `db-query-worker.js`
+ * → 打包产物 `db-query-worker.mjs`（缺省幂底：都不存在时仍报 .mjs，错误信息能看出预期文件名）。
+ */
+export function resolveWorkerEntry(dir: string): WorkerEntry {
+    const ts = join(dir, 'db-query-worker.ts');
+    if (existsSync(ts)) return { filename: ts, needsTsx: true };
+    const js = join(dir, 'db-query-worker.js');
+    if (existsSync(js)) return { filename: js, needsTsx: false };
+    return { filename: join(dir, 'db-query-worker.mjs'), needsTsx: false };
+}
 
 /** 常驻 worker 的健康快照（`DbQueryRunner.health()`） */
 export interface DbQueryHealth {
@@ -88,15 +105,15 @@ export function createDbQueryRunner(dbPath: string, options?: { timeoutMs?: numb
 
     const ensurePool = (): Tinypool => {
         if (pool !== undefined) return pool;
-        // sync-io-ok: 只在第一次起池时探一次「源码态 / 产物态」（之后走缓存 pool）
-        const source = existsSync(WORKER_TS);
+        // sync-io-ok: 只在第一次起池时探一次入口（之后走缓存 pool）
+        const entry = resolveWorkerEntry(import.meta.dirname);
         const created = new Tinypool({
             runtime: 'child_process',
-            filename: source ? WORKER_TS : WORKER_MJS,
+            filename: entry.filename,
             minThreads: 1,
             maxThreads: 1,
             env: workerEnv(dbPath, timeoutMs),
-            ...(source ? { execArgv: ['--import', 'tsx'] } : {}),
+            ...(entry.needsTsx ? { execArgv: ['--import', 'tsx'] } : {}),
         });
         // worker 意外退出时 tinypool 会在池上 emit('error')；不挂监听器 = 未捕获异常崩父进程
         created.on('error', () => {
