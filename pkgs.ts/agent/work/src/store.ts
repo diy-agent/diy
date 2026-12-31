@@ -573,9 +573,9 @@ export interface WorkRecord {
     /** flow 游标（2026-12-28 批退役后从批迁到 Work 级）：阶段 id | '__assess__' | null（走完 / 无 flow） */
     flowCurrent?: string | null;
     // ── 执行者（2026-12-30 执行者建模 v3：executor = worker_bot_id ?? owner_bot_id；
+    //    2026-12-31 合并 worker_session_id：session 由 worker bot 反查 agent_bots.domain_id（不落列）；
     //    不再有 worker_status / 心跳 / TTL 等生命周期列（老库列仍在，不读不写））──
     workerBotId?: string | null;
-    workerSessionId?: string | null;
     /** 第几次执行 / 换人（每 Work 单调递增，不回收；内部写保护 fencing token） */
     fencingToken?: number;
     /** Work 级评审态（当前值投影；历史在 work_events） */
@@ -687,7 +687,6 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
         ownerBotId: optionalText(row, 'owner_bot_id'),
         flowCurrent: optionalText(row, 'flow_current'),
         workerBotId: optionalText(row, 'worker_bot_id'),
-        workerSessionId: optionalText(row, 'worker_session_id'),
         fencingToken: Number(row['fencing_token'] ?? 0),
         reviewState: (() => {
             const value = row['review_state'];

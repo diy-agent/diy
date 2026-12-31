@@ -136,9 +136,9 @@ export function workExecutorOf(work: Chat, lease: WorkerLease | undefined): Work
     const ownerBotId = rowText('ownerBotId');
     const kindText = rowText('executorKind');
     const botId = rowText('executorBotId') ?? workerBotId ?? ownerBotId ?? lease?.botId;
+    // 执行者会话：worker_session_id 列已删（2026-12-31）—— session 由 bot 反查，随 works.worker.list 的执行者行（lease）下来
     const sessionId =
-        rowText('workerSessionId') ??
-        (typeof lease?.sessionId === 'string' && lease.sessionId !== '' ? lease.sessionId : undefined);
+        typeof lease?.sessionId === 'string' && lease.sessionId !== '' ? lease.sessionId : undefined;
     if (botId === undefined && sessionId === undefined) return undefined;
     const kind: WorkExecutor['kind'] =
         kindText === 'worker' || (kindText === undefined && workerBotId !== undefined) ? 'worker' : 'owner';

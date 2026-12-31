@@ -113,16 +113,19 @@ describe('迁移 162 work-model-collapse（数据级）', () => {
         expect(migration.done(rt)).toBe(true);
 
         // 每个 Work 最新一张租约（按 fencing_token / created_at 取最大）回填当前执行者；
-        // 读模型（v3）只读 executor 派生字段，老 lifecycle 列仍在库里（迁移回填原样，不读不写）
+        // 读模型（v3）只读 executor 派生字段，老 lifecycle 列仍在库里（迁移回填原样，不读不写）；
+        // worker_session_id 在迁移 165 删列，这里直接读库验 162 的回填（此时库里那列还在）
         expect(store.workOf('w1')).toMatchObject({
             workerBotId: 'wb2',
-            workerSessionId: 's2',
             fencingToken: 2,
             // delegation 最新一行（d1）回填评审投影
             reviewState: 'pending',
             reviewRequestId: 'req-1',
             reviewRevision: 5,
         });
+        expect(
+            (store.db.prepare('SELECT worker_session_id FROM work_works WHERE id = ?').get('w1') as { worker_session_id?: string }).worker_session_id,
+        ).toBe('s2');
         expect(
             store.db
                 .prepare(
@@ -138,12 +141,14 @@ describe('迁移 162 work-model-collapse（数据级）', () => {
         });
         expect(store.workOf('w2')).toMatchObject({
             workerBotId: 'wb4',
-            workerSessionId: 's4',
             fencingToken: 2,
             reviewState: 'approved',
             reviewRequestId: 'req-2',
             reviewRevision: 3,
         });
+        expect(
+            (store.db.prepare('SELECT worker_session_id FROM work_works WHERE id = ?').get('w2') as { worker_session_id?: string }).worker_session_id,
+        ).toBe('s4');
         expect(
             store.db
                 .prepare(

@@ -1964,6 +1964,7 @@ function mountFlowLoopSupervisor(
     flowLoopSupervisor?.stop();
     const flowLoopStorePort: FlowLoopStorePort = {
         listWorks: () => store.listWorks(),
+        sessionOfBot: (botId) => store.sessionOfBot(botId),
         workOf: (workId) => store.workOf(workId),
         listWorkItems: (workId) => store.listWorkItems(workId),
         lastItemAtByChat: (chatIds) => store.lastItemAtByChat(chatIds),
@@ -2745,7 +2746,6 @@ async function workRowOf(
         approvalMode?: string | null;
         ownerBotId?: string | null;
         workerBotId?: string | null;
-        workerSessionId?: string | null;
         fencingToken?: number;
         reviewState?: string;
         reviewRequestId?: string | null;
@@ -2792,9 +2792,9 @@ async function workRowOf(
         ...(priority === undefined ? {} : { priority }),
         ...(taskDir === undefined ? {} : { taskDir }),
         // 执行者 / 评审态（2026-12-30 执行者建模 v3：executor = worker_bot_id ?? owner_bot_id；
-        // 不再输出 worker_status / heartbeat / expires 等生命周期字段）
+        // 2026-12-31 合并 worker_session_id：不再输出 workerSessionId，session 由 bot 反查
+        //（works.worker.list 的执行者行带 sessionId）；不再输出 worker_status / heartbeat / expires 等生命周期字段）
         ...(work.workerBotId == null ? {} : { workerBotId: work.workerBotId }),
-        ...(work.workerSessionId == null ? {} : { workerSessionId: work.workerSessionId }),
         ...(work.fencingToken === undefined ? {} : { fencingToken: work.fencingToken }),
         ...(work.ownerBotId == null ? {} : { ownerBotId: work.ownerBotId }),
         ...((work.workerBotId ?? work.ownerBotId) == null
@@ -4284,8 +4284,11 @@ export async function createDiyApp(opts: {
                 await notifyWorkQuiet({ workId: work.id, text, tag: '回执' });
             },
             notifyChild: async ({ work, event, text, quiet }) => {
-                const workerSessionId = work.workerSessionId;
-                if (workerSessionId === null || workerSessionId === undefined) return;
+                // worker_session_id 已删（2026-12-31）：session 由 worker bot 反查（单 session）
+                const workerBotId = work.workerBotId;
+                if (workerBotId === null || workerBotId === undefined) return;
+                const workerSessionId = await store.sessionOfBot(workerBotId);
+                if (workerSessionId === null) return;
                 if (quiet) {
                     await notifyWorkQuiet({ workId: workerSessionId, text, tag: '回收（只留痕）' });
                     return;
@@ -4307,8 +4310,10 @@ export async function createDiyApp(opts: {
                 }
             },
             onConcluded: async ({ work }) => {
-                const workerSessionId = work.workerSessionId;
-                if (workerSessionId !== null && workerSessionId !== undefined) {
+                const workerBotId = work.workerBotId;
+                if (workerBotId === null || workerBotId === undefined) return;
+                const workerSessionId = await store.sessionOfBot(workerBotId);
+                if (workerSessionId !== null) {
                     bots.get(workerSessionId)?.stop();
                 }
             },
@@ -5231,13 +5236,14 @@ export async function createDiyApp(opts: {
                         if (input.activity === false) return { workers, activity: {} };
                         // 服务端兜底（#309）：activity 只算 open Work —— 调用方把 closed Work 也传进来时
                         // workerActivityByWork 直接跳过（不给归档 Work 扇出 turnLookup）。
+                        // 只有 worker 执行者有独立会话（owner 自做 sessionId=null）；worker session 由 bot 反查
                         const active = workers.flatMap((worker) =>
-                            worker.sessionId === null || worker.workerBotId === null
+                            worker.sessionId === null
                                 ? []
                                 : [
                                       {
                                           workId: worker.workId,
-                                          workerBotId: worker.workerBotId,
+                                          workerBotId: worker.workerBotId ?? worker.botId,
                                           sessionId: worker.sessionId,
                                           fencingToken: worker.fencingToken,
                                           closed: worker.status === 'closed',

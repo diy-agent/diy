@@ -561,7 +561,9 @@ export interface Store {
     }): WorkerWriteResult;
     /** 某个 Work 当前的执行者（派生读模型：executor = worker_bot_id ?? owner_bot_id） */
     executorOfWork(workId: string): ExecutorRecord | undefined;
-    /** 按 worker Session（chat id）查它所属 Work 的执行者（当前 or 历史） */
+    /** 执行者 bot 反查它自己的单 session（agent_bots.domain_id；2026-12-31 合并 worker_session_id） */
+    sessionOfBot(botId: string): string | null;
+    /** 按 worker Session（chat id）查它所属 Work 的执行者（当前 or 历史；session 由 bot 反查） */
     workerBySession(sessionId: string): ExecutorRecord | undefined;
     /** 追加一条 Work 事件（event_id 幂等；带 reviewState 同事务更新 work_works.review_state） */
     appendWorkEvent(input: WorkEventInput): { row: WorkEventRecord; created: boolean };
@@ -1481,7 +1483,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
 
     // ── 执行者（worker；2026-12-30 Work #281：并回 Work 行，1:1）：建 worker bot / Session 的端口由本层实现 ──
     // worker bot：type='worker'、parent_bot_id=派活者；domain_id 指它自己的 Session
-    // （session_id = 新 chat id；一次执行实例，就是 work_works 那一行的执行者列）。
+    // （session_id = 新 chat id；一次执行实例 = work_works.worker_bot_id，session 由 bot 反查）。
     const createWorkerBot = (input: { parentBotId: string }): { botId: string; sessionId: string } => {
         const sessionId = newEntityId(Date.now());
         const botId = newEntityId(Date.now());
@@ -1490,6 +1492,19 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             'INSERT INTO agent_bots (id, type, domain_id, color, instructions, parent_bot_id) VALUES (?,?,?,?,?,?)',
         ).run(botId, 'worker', sessionId, traits.color, traits.instructions, input.parentBotId);
         return { botId, sessionId };
+    };
+    // 执行者 bot ↔ 它的单 session（agent_bots.domain_id，1:1；2026-12-31 合并 worker_session_id 后统一走这里）
+    const sessionOfBot = (botId: string): string | null => {
+        const row = db
+            .prepare('SELECT domain_id FROM agent_bots WHERE id = ? AND deleted_at IS NULL')
+            .get(botId) as { domain_id?: string | null } | undefined;
+        return typeof row?.domain_id === 'string' && row.domain_id !== '' ? row.domain_id : null;
+    };
+    const botOfSession = (sessionId: string): string | null => {
+        const row = db
+            .prepare('SELECT id FROM agent_bots WHERE domain_id = ? AND deleted_at IS NULL LIMIT 1')
+            .get(sessionId) as { id?: string | null } | undefined;
+        return typeof row?.id === 'string' && row.id !== '' ? row.id : null;
     };
     const workerStore = createWorkerStore(db, {
         createWorker: ({ parentBotId }) => createWorkerBot({ parentBotId }),
@@ -1501,6 +1516,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             if (row === undefined) return undefined;
             return row.type ?? null;
         },
+        sessionOfBot,
+        botOfSession,
         transaction,
         ...(options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange }),
         ...(options.onWorkerChange === undefined ? {} : { onWorkerChange: options.onWorkerChange }),
@@ -3307,59 +3324,59 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             // 号游标（`workitemnum:<work>`）同样要清：房间都没了，号留着只会在重建同名任务时接着往上跳
             db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`workitemnum:${chatId}`);
             // 执行者（worker）：work 没了，历次 worker 的 Session 房（聊天条目 / bot / 会话快照）也一起点名清
-            // （它们没有自己的 task 行，没别处能发现）。历史执行者从 work_events（worker_assigned）里找，
-            // 当前执行者直接从 work_works 行取（删除 work 行之前）。
-            const workerPairs = new Map<string, string>();
-            const workRowForWorkers = db.prepare('SELECT worker_bot_id, worker_session_id FROM work_works WHERE id = ?').get(chatId) as
-                | { worker_bot_id?: string | null; worker_session_id?: string | null }
+            // （它们没有自己的 task 行，没别处能发现）。历史执行者从 work_events（worker_assigned / executor_changed）
+            // 里找，当前执行者直接从 work_works 行取（删除 work 行之前）。
+            // 2026-12-31：worker_session_id 已删 —— session 由 bot 反查（agent_bots.domain_id）。
+            const workerBotIds = new Set<string>();
+            const extraSessionIds = new Set<string>();
+            const workRowForWorkers = db.prepare('SELECT worker_bot_id FROM work_works WHERE id = ?').get(chatId) as
+                | { worker_bot_id?: string | null }
                 | undefined;
-            if (
-                workRowForWorkers?.worker_bot_id != null &&
-                workRowForWorkers.worker_session_id != null
-            ) {
-                workerPairs.set(workRowForWorkers.worker_session_id, workRowForWorkers.worker_bot_id);
+            if (typeof workRowForWorkers?.worker_bot_id === 'string' && workRowForWorkers.worker_bot_id !== '') {
+                workerBotIds.add(workRowForWorkers.worker_bot_id);
             }
             const workerEvents = db
                 .prepare(
                     "SELECT kind, data FROM work_events WHERE work_id = ? AND kind IN ('worker_assigned', 'executor_changed')",
                 )
                 .all(chatId) as Array<{ kind?: string | null; data?: string | null }>;
+            const addId = (set: Set<string>, value: unknown): void => {
+                if (typeof value === 'string' && value !== '') set.add(value);
+            };
             for (const eventRow of workerEvents) {
                 try {
                     const data = JSON.parse(String(eventRow.data ?? '')) as Record<string, unknown>;
                     if (eventRow.kind === 'worker_assigned') {
-                        if (typeof data['sessionId'] === 'string' && typeof data['workerBotId'] === 'string') {
-                            workerPairs.set(data['sessionId'], data['workerBotId']);
-                        }
+                        addId(workerBotIds, data['workerBotId']);
+                        addId(extraSessionIds, data['sessionId']);
                         continue;
                     }
-                    // executor_changed：from/to + fromSessionId/toSessionId（新模型）；老数据可能只有 workerBotId/sessionId
-                    if (typeof data['sessionId'] === 'string' && typeof data['workerBotId'] === 'string') {
-                        workerPairs.set(data['sessionId'], data['workerBotId']);
-                    }
-                    if (
-                        data['fromKind'] === 'worker' &&
-                        typeof data['from'] === 'string' &&
-                        typeof data['fromSessionId'] === 'string'
-                    ) {
-                        workerPairs.set(data['fromSessionId'], data['from']);
-                    }
-                    if (
-                        data['toKind'] === 'worker' &&
-                        typeof data['to'] === 'string' &&
-                        typeof data['toSessionId'] === 'string'
-                    ) {
-                        workerPairs.set(data['toSessionId'], data['to']);
-                    }
+                    // executor_changed：from/to botId（新模型）；老事件可能带 sessionId 字段（读侧兼容）
+                    addId(workerBotIds, data['from']);
+                    addId(workerBotIds, data['to']);
+                    addId(workerBotIds, data['workerBotId']);
+                    addId(extraSessionIds, data['fromSessionId']);
+                    addId(extraSessionIds, data['toSessionId']);
+                    addId(extraSessionIds, data['sessionId']);
                 } catch {
                     /* 数据坏了不影响删 Work */
                 }
             }
-            for (const [sessionId, workerBotId] of workerPairs) {
-                db.prepare('DELETE FROM chat_entries WHERE chat_id = ?').run(sessionId);
+            for (const workerBotId of workerBotIds) {
+                // 只删真正的 worker bot：事件里的 from / to 也可能是 owner bot（project 类型）
+                const botRow = db.prepare('SELECT type, domain_id FROM agent_bots WHERE id = ?').get(workerBotId) as
+                    | { type?: string | null; domain_id?: string | null }
+                    | undefined;
+                if (botRow === undefined || botRow.type !== 'worker') continue;
+                if (typeof botRow.domain_id === 'string' && botRow.domain_id !== '') {
+                    db.prepare('DELETE FROM chat_entries WHERE chat_id = ?').run(botRow.domain_id);
+                }
                 db.prepare('DELETE FROM agent_bots WHERE id = ?').run(workerBotId);
                 db.prepare('DELETE FROM agent_session_messages WHERE bot_id = ?').run(workerBotId);
                 db.prepare('DELETE FROM agent_session_state WHERE bot_id = ?').run(workerBotId);
+            }
+            for (const sessionId of extraSessionIds) {
+                db.prepare('DELETE FROM chat_entries WHERE chat_id = ?').run(sessionId);
             }
             db.prepare('DELETE FROM work_events WHERE work_id = ?').run(chatId);
             db.prepare('DELETE FROM work_works WHERE id = ?').run(chatId);
@@ -3474,6 +3491,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         executorOfWork(workId: string): ExecutorRecord | undefined {
             return workerStore.executorOf(workId);
         },
+        sessionOfBot,
         workerBySession(sessionId: string): ExecutorRecord | undefined {
             return workerStore.ofSession(sessionId);
         },

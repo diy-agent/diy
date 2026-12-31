@@ -8,8 +8,11 @@
 //   ⑥ 换执行者仅 owner / 人 / Work 归档可触发（worker 只能报完成 review-request，不能换自己）；
 //      fencing_token 留内部写保护（换人 +1，旧 token 的 work_worker_write 被拒）。
 //
-// 数据落点不变：`work_works` 上的 worker_bot_id / worker_session_id / fencing_token / review_* 列
-// （老库里的 worker_status / worker_heartbeat_at / worker_expires_at 等列不再读，也不再写）。
+// 数据落点：`work_works` 上的 worker_bot_id / fencing_token / review_* 列。
+// 2026-12-31 用户口径（合并 worker_session_id）：bot 是单 session 的 —— session 由执行者 bot 反查
+// `agent_bots.domain_id`（1:1，createWorkerBot 里 sessionId 写在 domain_id 上），不再存
+// `worker_session_id` 列；executor_changed 事件只带 from/to botId（不再带 fromSessionId/toSessionId）。
+// 老库里的 worker_status / worker_heartbeat_at / worker_expires_at 等列不再读，也不再写。
 //
 // 分工（同 store.ts 的依赖倒置）：
 //   · 本文件只认 db + 两个宿主端口（createWorker / botTypeOf），不 import entity-runtime；
@@ -24,7 +27,7 @@ export interface ExecutorRecord {
     workId: string;
     /** 当前执行者 bot = worker_bot_id ?? owner_bot_id（没有「未分配」态） */
     botId: string;
-    /** 执行者会话：派了 worker → worker Session（chat id）；owner 自做 → null */
+    /** 执行者会话：派了 worker → 该 bot 的单 session（由 botId 反查 domain_id）；owner 自做 → null */
     sessionId: string | null;
     /** 'worker' = 派了 worker；'owner' = 没派 worker（owner 自做） */
     kind: 'worker' | 'owner';
@@ -87,6 +90,10 @@ export interface WorkerStoreOptions {
     };
     /** bot 的 type（agent_bots.type：project / worker / assistant / global）；undefined = 查无此 bot */
     botTypeOf: (botId: string) => string | null | undefined;
+    /** 执行者 bot 反查它自己的单 session（agent_bots.domain_id）；查无 → null / undefined */
+    sessionOfBot: (botId: string) => string | null | undefined;
+    /** 按 session 反查它所属的 bot（agent_bots.domain_id → id）；查无 → null / undefined */
+    botOfSession: (sessionId: string) => string | null | undefined;
     now?: () => number;
     /** 可重入事务（宿主注入；缺省直接跑） */
     transaction?: <T>(fn: () => T) => T;
@@ -109,11 +116,14 @@ function reviewStateOf(value: unknown): WorkReviewState {
         : 'not_requested';
 }
 
-/** 派生读模型：executor = worker_bot_id ?? owner_bot_id（不读 lifecycle 列） */
-function executorRowOf(row: Record<string, unknown>): ExecutorRecord {
+/** 派生读模型：executor = worker_bot_id ?? owner_bot_id（不读 lifecycle 列；session 由 worker bot 反查） */
+function executorRowOf(
+    row: Record<string, unknown>,
+    sessionOfBot: (botId: string) => string | null | undefined,
+): ExecutorRecord {
     const workerBotId = textOrNull(row['worker_bot_id']);
     const ownerBotId = textOrNull(row['owner_bot_id']);
-    const sessionId = workerBotId === null ? null : textOrNull(row['worker_session_id']);
+    const sessionId = workerBotId === null ? null : (textOrNull(sessionOfBot(workerBotId)) ?? null);
     const kind: ExecutorRecord['kind'] = workerBotId === null ? 'owner' : 'worker';
     return {
         workId: String(row['id']),
@@ -132,15 +142,13 @@ function executorRowOf(row: Record<string, unknown>): ExecutorRecord {
 
 interface ExecutorChangeTarget {
     botId: string | null;
-    sessionId: string | null;
     kind: 'worker' | 'owner' | 'none';
 }
 
 function targetOf(record: ExecutorRecord): ExecutorChangeTarget {
-    if (record.botId === '') return { botId: null, sessionId: null, kind: 'none' };
+    if (record.botId === '') return { botId: null, kind: 'none' };
     return {
         botId: record.botId,
-        sessionId: record.sessionId,
         kind: record.kind,
     };
 }
@@ -152,9 +160,11 @@ export function createWorkerStore(db: DbWriter, options: WorkerStoreOptions) {
     const workRow = (workId: string): Record<string, unknown> | undefined =>
         db.prepare('SELECT * FROM work_works WHERE id = ?').get(workId) as Record<string, unknown> | undefined;
 
+    const rowOf = (row: Record<string, unknown>): ExecutorRecord => executorRowOf(row, options.sessionOfBot);
+
     const executorOf = (workId: string): ExecutorRecord | undefined => {
         const row = workRow(workId);
-        return row === undefined ? undefined : executorRowOf(row);
+        return row === undefined ? undefined : rowOf(row);
     };
 
     const assign = (input: WorkerAssignInput): WorkerAssignResult => {
@@ -177,7 +187,7 @@ export function createWorkerStore(db: DbWriter, options: WorkerStoreOptions) {
                 input.requestId !== '' &&
                 row['review_request_id'] === input.requestId
             ) {
-                const existing = executorRowOf(row);
+                const existing = rowOf(row);
                 if (existing.kind === 'worker') return { worker: existing, created: false };
             }
             const ownerBotId = textOrNull(row['owner_bot_id']);
@@ -195,16 +205,16 @@ export function createWorkerStore(db: DbWriter, options: WorkerStoreOptions) {
             if (parentType === 'worker') {
                 throw workerError('worker/nested', `worker 不能再派 worker（单级）：${parentBotId}`);
             }
-            const previous = executorRowOf(row);
+            const previous = rowOf(row);
             const from = targetOf(previous);
             // fencing token：每 Work 单调递增（从 1 开始，不回收）—— 换人 +1，旧 token 写被拒
             const fencingToken = Number(row['fencing_token'] ?? 0) + 1;
-            const { botId, sessionId } = options.createWorker({ workId: input.workId, parentBotId });
+            const { botId } = options.createWorker({ workId: input.workId, parentBotId });
             db.prepare(
-                'UPDATE work_works SET worker_bot_id = ?, worker_session_id = ?, fencing_token = ?, ' +
+                'UPDATE work_works SET worker_bot_id = ?, fencing_token = ?, ' +
                     "review_state = 'not_requested', review_request_id = ?, review_revision = review_revision + 1, " +
                     'updated_at = ? WHERE id = ?',
-            ).run(botId, sessionId, fencingToken, input.requestId ?? null, now, input.workId);
+            ).run(botId, fencingToken, input.requestId ?? null, now, input.workId);
             const reason =
                 input.reason ??
                 (from.kind === 'worker' ? '换执行者' : '派 worker（owner → worker）');
@@ -220,8 +230,6 @@ export function createWorkerStore(db: DbWriter, options: WorkerStoreOptions) {
                     to: botId,
                     fromKind: from.kind,
                     toKind: 'worker',
-                    ...(from.sessionId === null ? {} : { fromSessionId: from.sessionId }),
-                    toSessionId: sessionId,
                     reason,
                     ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
                 },
@@ -235,7 +243,7 @@ export function createWorkerStore(db: DbWriter, options: WorkerStoreOptions) {
     };
 
     /**
-     * Work 归档触发换执行者：执行者回 owner（清 worker_bot_id / worker_session_id；fencing token +1）。
+     * Work 归档触发换执行者：执行者回 owner（清 worker_bot_id；fencing token +1）。
      * 只由 owner / 人 / Work 归档触发（归档走这里）；worker 自己不能调。
      */
     const resetToOwner = (input: { workId: string; callerBotId?: string; reason?: string }): ExecutorRecord => {
@@ -248,13 +256,15 @@ export function createWorkerStore(db: DbWriter, options: WorkerStoreOptions) {
             if (input.callerBotId !== undefined && options.botTypeOf(input.callerBotId) === 'worker') {
                 throw workerError('worker/forbidden', `worker 不能换执行者：${input.callerBotId}`);
             }
-            const previous = executorRowOf(row);
+            const previous = rowOf(row);
             if (previous.kind !== 'worker') return previous;
             const ownerBotId = previous.ownerBotId;
             const fencingToken = previous.fencingToken + 1;
-            db.prepare(
-                'UPDATE work_works SET worker_bot_id = NULL, worker_session_id = NULL, fencing_token = ?, updated_at = ? WHERE id = ?',
-            ).run(fencingToken, now, input.workId);
+            db.prepare('UPDATE work_works SET worker_bot_id = NULL, fencing_token = ?, updated_at = ? WHERE id = ?').run(
+                fencingToken,
+                now,
+                input.workId,
+            );
             appendWorkEventRow(db, {
                 eventId: `executor:changed:${input.workId}:${String(fencingToken)}`,
                 workId: input.workId,
@@ -267,7 +277,6 @@ export function createWorkerStore(db: DbWriter, options: WorkerStoreOptions) {
                     to: ownerBotId,
                     fromKind: 'worker',
                     toKind: 'owner',
-                    ...(previous.sessionId === null ? {} : { fromSessionId: previous.sessionId }),
                     reason: input.reason ?? 'Work 归档',
                 },
             });
@@ -305,7 +314,7 @@ export function createWorkerStore(db: DbWriter, options: WorkerStoreOptions) {
                     'ORDER BY created_at ASC, rowid ASC',
             )
             .all(...args) as Array<Record<string, unknown>>;
-        return rows.map(executorRowOf).filter((executor) => executor.botId !== '');
+        return rows.map(rowOf).filter((executor) => executor.botId !== '');
     };
 
     /**
@@ -360,16 +369,21 @@ export function createWorkerStore(db: DbWriter, options: WorkerStoreOptions) {
     };
 
     /**
-     * 按 worker Session（chat id）找它所属的 Work 执行者：
-     *   · 当前执行者直接按 `work_works.worker_session_id` 命中；
-     *   · 历史会话（被换掉的旧 session）从 `work_events` 的 executor_changed（旧 worker_assigned 读侧兼容）
-     *     里找，返回一条只读记录。
+     * 按 worker Session（chat id）找它所属的 Work 执行者（2026-12-31 合并 worker_session_id 后）：
+     *   · session 由 bot 反查：`botOfSession`（agent_bots.domain_id）→ worker bot id；
+     *   · 当前执行者：按 `work_works.worker_bot_id = botId` 命中；
+     *   · 历史会话（被换掉的旧 worker bot）：从 `work_events` 的 executor_changed（旧 worker_assigned 读侧兼容）
+     *     里按 botId（to / workerBotId；老事件里的 toSessionId / fromSessionId / sessionId 也兼容）找，
+     *     返回一条只读记录。
      */
     const ofSession = (sessionId: string): ExecutorRecord | undefined => {
-        const currentRow = db
-            .prepare('SELECT * FROM work_works WHERE worker_session_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1')
-            .get(sessionId) as Record<string, unknown> | undefined;
-        if (currentRow !== undefined) return executorRowOf(currentRow);
+        const botId = textOrNull(options.botOfSession(sessionId));
+        if (botId !== null) {
+            const currentRow = db
+                .prepare('SELECT * FROM work_works WHERE worker_bot_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1')
+                .get(botId) as Record<string, unknown> | undefined;
+            if (currentRow !== undefined) return rowOf(currentRow);
+        }
         const events = db
             .prepare("SELECT * FROM work_events WHERE kind IN ('executor_changed', 'worker_assigned') ORDER BY seq DESC")
             .all() as Array<Record<string, unknown>>;
@@ -383,27 +397,32 @@ export function createWorkerStore(db: DbWriter, options: WorkerStoreOptions) {
             }
             if (data === null) continue;
             const kind = String(event['kind']);
-            const eventSession = kind === 'worker_assigned' ? data['sessionId'] : data['toSessionId'];
-            if (eventSession !== sessionId) continue;
+            const legacyAssigned = kind === 'worker_assigned';
+            const eventBotId = legacyAssigned
+                ? typeof data['workerBotId'] === 'string'
+                    ? data['workerBotId']
+                    : ''
+                : typeof data['to'] === 'string'
+                  ? data['to']
+                  : '';
+            // 匹配：按 bot id（新事件 to / 旧 worker_assigned.workerBotId），或老事件里的 sessionId 字段
+            const sessionMatched = legacyAssigned
+                ? data['sessionId'] === sessionId
+                : data['toSessionId'] === sessionId || data['fromSessionId'] === sessionId;
+            const matched = (botId !== null && eventBotId === botId) || sessionMatched;
+            if (!matched) continue;
             const workId = String(event['work_id']);
             const row = workRow(workId);
             if (row === undefined) continue;
-            const live = executorRowOf(row);
-            if (live.kind === 'worker' && live.sessionId === sessionId) return live;
-            const botId =
-                kind === 'worker_assigned'
-                    ? typeof data['workerBotId'] === 'string'
-                        ? data['workerBotId']
-                        : ''
-                    : typeof data['to'] === 'string'
-                      ? data['to']
-                      : '';
+            const live = rowOf(row);
+            if (live.kind === 'worker' && (live.botId === eventBotId || live.sessionId === sessionId)) return live;
+            const recordBotId = eventBotId !== '' ? eventBotId : (botId ?? '');
             return {
                 workId,
-                botId,
+                botId: recordBotId,
                 sessionId,
                 kind: 'worker',
-                workerBotId: botId === '' ? null : botId,
+                workerBotId: recordBotId === '' ? null : recordBotId,
                 ownerBotId: live.ownerBotId,
                 parentBotId: live.ownerBotId ?? '',
                 fencingToken: Number(event['attempt'] ?? 0),

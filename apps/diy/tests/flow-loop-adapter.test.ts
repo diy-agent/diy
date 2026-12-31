@@ -30,7 +30,6 @@ const work: FlowLoopWorkRow = {
     closedAt: null,
     ownerBotId: 'owner-bot',
     workerBotId: 'worker-bot',
-    workerSessionId: 'sess-exec',
     reviewState: 'not_requested',
     updatedAt: 1_000,
 };
@@ -38,6 +37,8 @@ const work: FlowLoopWorkRow = {
 const store: FlowLoopStorePort = {
     listWorks: async () => [work],
     workOf: async (id) => (id === work.id ? work : undefined),
+    // session 由 worker bot 反查（2026-12-31 合并 worker_session_id）
+    sessionOfBot: async (botId) => (botId === 'worker-bot' ? 'sess-exec' : null),
     listWorkItems: async () => [{ id: 'u1', workitem: '做点事', status: 'open', updatedAt: 1_000 }],
     lastItemAtByChat: async () => ({ w1: 1_000 }),
     pendingAsksByChat: async () => ({}),

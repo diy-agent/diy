@@ -49,7 +49,6 @@ function setup() {
         closedAt: null,
         ownerBotId: 'bot-owner',
         workerBotId: 'bot-w',
-        workerSessionId: 'sess-w',
         fencingToken: 2,
     });
     store.db
@@ -88,7 +87,6 @@ describe('迁移 164 work-archive-abandoned（数据级）', () => {
         expect(w195.closedAt).toBeTypeOf('number');
         expect(w195.reviewState).toBe('abandoned');
         expect(w195.workerBotId).toBeNull();
-        expect(w195.workerSessionId).toBeNull();
         expect(w195.fencingToken).toBe(3);
 
         // WorkItem 不伪造验收：原来 open 的仍 open

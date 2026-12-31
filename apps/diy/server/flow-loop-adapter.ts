@@ -29,9 +29,8 @@ export interface FlowLoopWorkRow {
     approvalMode?: ApprovalMode | null;
     status: string;
     closedAt: number | null;
-    /** 执行者（2026-12-30 执行者建模 v3：executor = worker_bot_id ?? owner_bot_id） */
+    /** 执行者（2026-12-30 执行者建模 v3：executor = worker_bot_id ?? owner_bot_id）；session 由 bot 反查（2026-12-31） */
     workerBotId?: string | null;
-    workerSessionId?: string | null;
     ownerBotId?: string | null;
     reviewState?: string;
     updatedAt?: number;
@@ -48,6 +47,8 @@ export interface FlowLoopWorkItemRow {
 export interface FlowLoopStorePort {
     listWorks(): Promise<readonly FlowLoopWorkRow[]>;
     workOf(workId: string): Promise<FlowLoopWorkRow | undefined>;
+    /** 执行者 bot 反查它的单 session（agent_bots.domain_id；2026-12-31 合并 worker_session_id 后不再存列） */
+    sessionOfBot(botId: string): Promise<string | null> | string | null;
     listWorkItems(workId: string): Promise<readonly FlowLoopWorkItemRow[]>;
     lastItemAtByChat(chatIds?: readonly string[]): Promise<Record<string, number>>;
     pendingAsksByChat(): Promise<Record<string, string[]>>;
@@ -120,7 +121,9 @@ export function createFlowLoopReader(deps: FlowLoopReaderDeps): FlowLoopReaderPo
             const ownerBotId = work.ownerBotId ?? null;
             const executorBotId = workerBotId ?? ownerBotId;
             const executorKind: 'worker' | 'owner' = workerBotId === null ? 'owner' : 'worker';
-            const executorSessionId = workerBotId === null ? null : (work.workerSessionId ?? null);
+            // 执行者会话由 worker bot 反查（owner 自做没有独立的 worker 会话）
+            const executorSessionId =
+                workerBotId === null ? null : ((await store.sessionOfBot(workerBotId)) ?? null);
             const liveActivity =
                 executorBotId !== null && executorSessionId !== null && deps.executorActivityOf !== undefined
                     ? await deps.executorActivityOf({ sessionId: executorSessionId, botId: executorBotId })
