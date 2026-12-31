@@ -554,8 +554,8 @@ describe('flow-loop supervisor：触发 / 端口事件', () => {
         expect(result.findings.some((item) => item.workId === 'task:t-001')).toBe(true);
     });
 
-    it('在办任务等子：stalled finding 带 awaiting-child（事件驱动的典型场景）', async () => {
-        const h = makeHarness({
+    it('执行者会话在跑：stalled 的 busy 并入 worker.running/queued → 不报 stalled；空闲才报', async () => {
+        const running = makeHarness({
             snapshots: new Map([
                 [
                     'task:t-001',
@@ -566,9 +566,52 @@ describe('flow-loop supervisor：触发 / 端口事件', () => {
                 ],
             ]),
         });
-        const supervisor = createFlowLoopSupervisor({ reader: h.reader, settings: () => h.settings, now: () => t0 });
-        const result = await supervisor.scan();
-        const stalled = result.findings.find((item) => item.kind === 'stalled');
-        expect(stalled?.blockedBy?.kind).toBe('awaiting-child');
+        const runningSupervisor = createFlowLoopSupervisor({
+            reader: running.reader,
+            settings: () => running.settings,
+            now: () => t0,
+        });
+        const runningResult = await runningSupervisor.scan();
+        expect(runningResult.findings.some((item) => item.kind === 'stalled')).toBe(false);
+
+        const queued = makeHarness({
+            snapshots: new Map([
+                [
+                    'task:t-001',
+                    workSnapshot({
+                        activity: { lastItemAt: t0 - 10_000, lastLedgerAt: t0 - 10_000 },
+                        worker: worker({ queued: 1 }),
+                    }),
+                ],
+            ]),
+        });
+        const queuedSupervisor = createFlowLoopSupervisor({
+            reader: queued.reader,
+            settings: () => queued.settings,
+            now: () => t0,
+        });
+        const queuedResult = await queuedSupervisor.scan();
+        expect(queuedResult.findings.some((item) => item.kind === 'stalled')).toBe(false);
+
+        const idle = makeHarness({
+            snapshots: new Map([
+                [
+                    'task:t-001',
+                    workSnapshot({
+                        activity: { lastItemAt: t0 - 10_000, lastLedgerAt: t0 - 10_000 },
+                        worker: worker({ running: false, queued: 0 }),
+                    }),
+                ],
+            ]),
+        });
+        const idleSupervisor = createFlowLoopSupervisor({
+            reader: idle.reader,
+            settings: () => idle.settings,
+            now: () => t0,
+        });
+        const idleResult = await idleSupervisor.scan();
+        const stalled = idleResult.findings.find((item) => item.kind === 'stalled');
+        expect(stalled?.blockedBy?.kind).toBe('no-progress');
+        expect(stalled?.blockedBy?.reason).toContain('换执行者');
     });
 });

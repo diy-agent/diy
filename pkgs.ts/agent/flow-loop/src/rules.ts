@@ -446,7 +446,13 @@ export function evaluateWork(input: FlowLoopEvaluateInput): FlowLoopFinding[] {
     // 4) 停滞检测（只针对在办的 Work）→ 生成 blockedBy
     const inProgress = openItems.length > 0 || (!view.assess && view.flow !== null && !view.done);
     if (inProgress && !view.assess) {
-        const busy = snapshot.activity.running === true || (snapshot.activity.queued ?? 0) > 0;
+        // busy 的口径（2026-12-30 v3）：Work 房间活动 **或** 执行者会话 activity（running/queued）——
+        // 执行者跑长轮时 Work 房间 actor 可能什么都不动，只看 activity 会误报 stalled。
+        const busy =
+            snapshot.activity.running === true ||
+            (snapshot.activity.queued ?? 0) > 0 ||
+            snapshot.worker?.running === true ||
+            (snapshot.worker?.queued ?? 0) > 0;
         const lastAt = lastProgressAtOf(snapshot);
         const idle = now - lastAt;
         if (!busy && lastAt > 0 && idle >= staleAfterMs) {

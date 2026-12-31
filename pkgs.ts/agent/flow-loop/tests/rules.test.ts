@@ -116,7 +116,8 @@ describe('flow-loop rules（Work 级）', () => {
         });
         expect(ask.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('awaiting-human');
 
-        const child = evaluateWork({
+        // 执行者会话在跑/排队 = busy（Work 房间 activity 没动静也不报 stalled）
+        const running = evaluateWork({
             snapshot: staleOpen({
                 activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
                 worker: worker({ running: true }),
@@ -125,7 +126,7 @@ describe('flow-loop rules（Work 级）', () => {
             now: NOW,
             staleAfterMs: STALE,
         });
-        expect(child.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('awaiting-child');
+        expect(running.some((item) => item.kind === 'stalled')).toBe(false);
 
         const failed = evaluateWork({
             snapshot: staleOpen({
@@ -171,6 +172,41 @@ describe('flow-loop rules（Work 级）', () => {
             staleAfterMs: STALE,
         });
         expect(noProgress.find((item) => item.kind === 'stalled')?.blockedBy?.kind).toBe('no-progress');
+    });
+
+    it('evaluateWork：执行者会话 running/queued 并入 stalled 的 busy（Work 房间 activity 不动也不误报）', () => {
+        const staleBase = (workerOver: Parameters<typeof worker>[0]): FlowLoopWorkSnapshot =>
+            workSnapshot({
+                activity: { lastItemAt: 1_000, lastLedgerAt: 1_000 },
+                worker: worker(workerOver),
+            });
+        // 执行者会话在跑（running）→ busy，不报 stalled
+        expect(
+            evaluateWork({
+                snapshot: staleBase({ running: true }),
+                context: context(),
+                now: NOW,
+                staleAfterMs: STALE,
+            }).some((item) => item.kind === 'stalled'),
+        ).toBe(false);
+        // 执行者会话排队（queued）→ busy，不报 stalled
+        expect(
+            evaluateWork({
+                snapshot: staleBase({ queued: 2 }),
+                context: context(),
+                now: NOW,
+                staleAfterMs: STALE,
+            }).some((item) => item.kind === 'stalled'),
+        ).toBe(false);
+        // 执行者会话空闲且无进展 → 才报 stalled
+        expect(
+            evaluateWork({
+                snapshot: staleBase({ running: false, queued: 0 }),
+                context: context(),
+                now: NOW,
+                staleAfterMs: STALE,
+            }).some((item) => item.kind === 'stalled'),
+        ).toBe(true);
     });
 
     it('acceptCasToken 确定性：同状态同 token；WorkItem 状态 / flow 游标 / updatedAt 变了就变', () => {

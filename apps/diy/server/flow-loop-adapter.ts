@@ -18,7 +18,7 @@ import {
     type FlowLoopReaderPort,
     type FlowLoopWorkSnapshot,
 } from '@diy-agent/flow-loop';
-import type { ApprovalMode, FlowCatalog } from '@diy-agent/protocol';
+import { needsAttentionOutcome, type ApprovalMode, type BotOutcome, type FlowCatalog } from '@diy-agent/protocol';
 
 /** 读端口要的最小账本行（结构类型：AsyncStore 的返回原样传得进来） */
 export interface FlowLoopWorkRow {
@@ -56,6 +56,15 @@ export interface FlowLoopStorePort {
     acceptDoneWorkItems(workId: string): Promise<string[]>;
     /** Work 级归档（close）：status=closed + closedAt + 清 pin；返回是否本次关掉（false = 早已关 / 不存在） */
     closeWork(workId: string): Promise<boolean>;
+}
+
+/** 执行者会话 activity 的统一装配（running / queued / broken 三项同源；worker-activity 同口径） */
+export function buildExecutorActivity(input: {
+    running: boolean;
+    queued: number;
+    outcome: BotOutcome | undefined;
+}): { running: boolean; queued: number; broken: boolean } {
+    return { running: input.running, queued: input.queued, broken: needsAttentionOutcome(input.outcome) };
 }
 
 export interface FlowLoopReaderDeps {

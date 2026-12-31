@@ -222,6 +222,7 @@ import {
 import type {
     ActivityFrame,
     ApprovalMode,
+    BotOutcome,
     AskAnswer,
     AskRequest,
     Author,
@@ -269,6 +270,7 @@ import {
     type FlowLoopSupervisor,
 } from '@diy-agent/flow-loop';
 import {
+    buildExecutorActivity,
     createFlowLoopAcceptAction,
     createFlowLoopCloseAction,
     createFlowLoopReader,
@@ -1956,7 +1958,9 @@ function mountWorkStepsLoop(): void {
     workStepsTimer.unref?.();
 }
 
-function mountFlowLoopSupervisor(): void {
+function mountFlowLoopSupervisor(
+    turnOf: (chatId: string, botId: string) => Promise<{ outcome?: BotOutcome } | undefined>,
+): void {
     flowLoopSupervisor?.stop();
     const flowLoopStorePort: FlowLoopStorePort = {
         listWorks: () => store.listWorks(),
@@ -2022,12 +2026,14 @@ function mountFlowLoopSupervisor(): void {
         },
         // 内存侧粗判（不懒建房间，只看已激活 actor 有没有在跑的进度事实）
         runningOf: (workId) => (bots.get(workId)?.progressFacts().length ?? 0) > 0,
-        // 执行者会话 activity（v3 派生「在办」判据用）
+        // 执行者会话 activity（v3 派生「在办」/ 异常判据用）：与 worker-activity 同口径 ——
+        // running 看内存 actor、queued 看库存、broken 看上一轮结局（needsAttentionOutcome，缓存 lookup）
         executorActivityOf: async ({ sessionId, botId }) => {
             const hot = bots.get(sessionId);
             const running = hot !== undefined && (await hot.runningBots()).includes(botId);
             const queued = (await store.queuedByChat())[sessionId] ?? 0;
-            return { running, queued, broken: false };
+            const outcome = (await turnOf(sessionId, botId))?.outcome;
+            return buildExecutorActivity({ running, queued, outcome });
         },
     });
     const supervisor = createFlowLoopSupervisor({
@@ -4304,7 +4310,7 @@ export async function createDiyApp(opts: {
     }
 
     // flow-loop（上层监督 / 恢复，批 25 / P0-3）装配：默认自动挡开启，见 mountFlowLoopSupervisor 头注
-    mountFlowLoopSupervisor();
+    mountFlowLoopSupervisor(turnOf);
     await bootStageAsync('bootstrap', bootstrapBots);
 
     // work_steps 扫描器（Work #283 试验；独立于 flow-loop）：放 bootstrap 后，等房间 / chatOf 就绪再首扫
@@ -5440,7 +5446,7 @@ export async function createDiyApp(opts: {
                     await saveFlowLoopConfig(config.home, merged as unknown as Record<string, unknown>);
                     flowLoopSettings = merged;
                     // 配置变了（含定时器间隔）：重建监督器让新间隔立刻生效（会再跑一次只读启动扫描）
-                    mountFlowLoopSupervisor();
+                    mountFlowLoopSupervisor(turnOf);
                     return merged;
                 },
                 scan: async () => {
