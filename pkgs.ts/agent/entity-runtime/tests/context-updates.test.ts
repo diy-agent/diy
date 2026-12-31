@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 describe('createChatContext：context 通用 deep diff 出 updates（u37）', () => {
-    it('help 带 updates 形状说明；journal 追加只发新条目；改写只发差异', () => {
+    it('help 带 updates 形状说明；journal 追加只发新条目（键 = seq）；改写只发差异', () => {
         const repo = tmp();
         const entries = [{ seq: 1, at: Date.now(), kind: 'decision' as const, text: '选了 A' }];
         const ctx = createChatContext({
@@ -41,7 +41,8 @@ describe('createChatContext：context 通用 deep diff 出 updates（u37）', ()
         expect(step.delta?.updates['journal']).toEqual({
             changes: [
                 {
-                    path: ['vars', 'entries', 1],
+                    // Work #328 u1：entries 从数组改成 map（键 = seq）—— 追加 / 淘汰不再让下标整体位移
+                    path: ['vars', 'entries', '2'],
                     // 2026-12-31 Work #304 u1：每条日志带 writer（存量 / 没标作者 → 「他人写」）
                     set: { at: expect.any(String), kind: 'pitfall', text: 'B 会炸', writer: '他人写' },
                 },
@@ -56,10 +57,41 @@ describe('createChatContext：context 通用 deep diff 出 updates（u37）', ()
         entries[0] = { ...entries[0]!, text: '换了内容' };
         const rewritten = ctx.step();
         expect(rewritten.delta?.updates['journal']).toEqual({
-            changes: [{ path: ['vars', 'entries', 0, 'text'], set: '换了内容' }],
+            changes: [{ path: ['vars', 'entries', '1', 'text'], set: '换了内容' }],
         });
         expect(rewritten.user).toContain('"updates"');
         expect(rewritten.user).not.toContain('"vars":');
+    });
+
+    it('journal 满 24 条后追加一条：只发新增 + 淘汰各一条（下标不再整体位移重发）', () => {
+        const repo = tmp();
+        // 实测（Work #328 u1）：数组按下标 diff 时，满 24 条后每追加一条最早那条被挤出 →
+        // 24 个下标全位移 → 整份 ~9KB 全部重发（实测单条更新 9282B / 53 处变更）。
+        let entries = Array.from({ length: 24 }, (_, i) => ({
+            seq: i + 1,
+            at: 1000 + i,
+            kind: 'progress' as const,
+            text: `日志 ${i + 1}`,
+        }));
+        const ctx = createChatContext({
+            spec: { id: 'task:t-journal', type: 'task', data: { title: '日志窗口' } },
+            cwd: repo,
+            skillsRoot: join(tmp(), 'skills'),
+            journal: () => entries,
+        });
+        ctx.open();
+        ctx.step();
+        ctx.commit();
+
+        // 追加第 25 条并保留最近 24 条（淘汰 seq 1）
+        entries = [...entries.slice(1), { seq: 25, at: 2000, kind: 'decision' as const, text: '最新决定' }];
+        const step = ctx.step();
+        const journal = step.delta?.updates['journal'];
+        expect(journal?.changes.length).toBeLessThanOrEqual(2);
+        expect(step.user).toContain('最新决定');
+        expect(Buffer.byteLength(step.user)).toBeLessThan(400);
+        // 旧条目一个都不重发
+        expect(step.user).not.toContain('日志 1');
     });
 
     it('task 字段变了走 updates（path 相对 task 根）；无旧值残留', () => {

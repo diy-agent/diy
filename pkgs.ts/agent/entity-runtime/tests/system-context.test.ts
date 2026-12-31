@@ -453,7 +453,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
     it('self：开段那一刻缺席（system 里没有它），有了用量只走 self 增量', async () => {
         const repo = tmp();
         // 模拟 session 那边的取数：先没有（一步都没跑），再给一个
-        let self: { window?: { used: number; limit: number; ratio: number } } | undefined;
+        let self: { window?: { ratio: number } } | undefined;
         const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
@@ -469,7 +469,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         expect(ctx.step().user).toBe('');
         ctx.commit();
 
-        self = { window: { used: 52000, limit: 200000, ratio: 26 } };
+        self = { window: { ratio: 26 } };
         const step = ctx.step();
         expect(step.delta?.paths).toEqual(['self']);
         expect(step.user).toContain('"ratio":26');
@@ -477,7 +477,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         ctx.commit();
 
         // 再变一次 → 再一条；system 依旧逐字不动（前缀缓存不破）
-        self = { window: { used: 61000, limit: 200000, ratio: 30.5 } };
+        self = { window: { ratio: 30.5 } };
         const again = ctx.step();
         expect(again.delta?.paths).toEqual(['self']);
         expect(again.user).toContain('30.5');
@@ -561,7 +561,7 @@ describe('instructionsOf', () => {
 });
 
 describe('dirs 节：目录三层（##213/214）', () => {
-    it('任务房：项目目录 / 专属目录 / 工作目录三项都投', async () => {
+    it('任务房：项目目录 / 专属目录进 dirs，工作目录只在 cwd.path（不再重复 dirs.workdir）', async () => {
         const ctx = createChatContext({
             spec: { id: 'task:t-dirs', type: 'task', data: { title: '带目录的任务' } },
             cwd: '/repo/worktrees/46-dirs',
@@ -569,13 +569,16 @@ describe('dirs 节：目录三层（##213/214）', () => {
             skillsRoot: join(tmp(), 'skills'),
         });
         const system = ctx.open().system;
-        expect(system).toContain('"dirs":');
-        expect(system).toContain('/repo/main');
-        expect(system).toContain('/home/tasks/2026-12-08/t-dirs');
-        expect(system).toContain('/repo/worktrees/46-dirs');
+        const vars = varsDocOf(system) as {
+            dirs?: { project?: string; home?: string; workdir?: string };
+            cwd?: { path?: string };
+        };
+        expect(vars.dirs).toEqual({ project: '/repo/main', home: '/home/tasks/2026-12-08/t-dirs' });
+        expect(vars.dirs?.workdir).toBeUndefined();
+        expect(vars.cwd?.path).toBe('/repo/worktrees/46-dirs');
     });
 
-    it('没有项目 / 专属目录时只剩 workdir（不造空串冒充）', async () => {
+    it('没有项目 / 专属目录 ⇒ dirs 整节缺席（工作目录只在 cwd.path，不造空串冒充）', async () => {
         const repo = tmp();
         const ctx = createChatContext({
             spec: { id: 'project:p-1', type: 'project', data: {} },
@@ -583,8 +586,8 @@ describe('dirs 节：目录三层（##213/214）', () => {
             skillsRoot: join(tmp(), 'skills'),
         });
         const system = ctx.open().system;
-        expect(system).toContain('"workdir":');
-        expect(varsOf(system)).not.toContain('"project"');
+        expect(varsDocOf(system)).not.toHaveProperty('dirs');
+        expect((varsDocOf(system) as { cwd?: { path?: string } }).cwd?.path).toBe(repo);
     });
 
     it('dirsOfChat：任务房直接读自己快照好的 data；没有字段就整项不给', async () => {
@@ -632,7 +635,7 @@ describe('cwd 节：目录不存在 / cwdInfo（2026-12-31 Work #304 u2）', () 
         expect(system).toContain('目录不存在');
     });
 
-    it('cwdInfo 现取值（path/note/isFallback）原样进 cwd 与 dirs.workdir', () => {
+    it('cwdInfo 现取值（path/note/isFallback）原样进 cwd（不再重复 dirs.workdir）', () => {
         const repo = tmp();
         const ctx = createChatContext({
             spec: { id: 'worker:w-2', type: 'worker', data: {} },
@@ -643,6 +646,37 @@ describe('cwd 节：目录不存在 / cwdInfo（2026-12-31 Work #304 u2）', () 
         const system = ctx.open().system;
         expect(system).toContain('已随最新 worktree 更新');
         expect(system).toContain('"isFallback":true');
-        expect(varsOf(system)).toContain(repo);
+        expect((varsDocOf(system) as { cwd?: { path?: string } }).cwd?.path).toBe(repo);
+        expect(varsOf(system)).not.toContain('"workdir"');
+    });
+});
+
+describe('字段盘点清理（Work #328 u1）：死字段不再进信封', () => {
+    it('cwd 不再有恒为 false 的 isAppDir；dirs 不再重复 cwd.path 的 workdir', () => {
+        const repo = tmp();
+        const ctx = createChatContext({
+            spec: { id: 'task:t-dead', type: 'task', data: { title: '死字段' } },
+            cwd: repo,
+            skillsRoot: join(tmp(), 'skills'),
+        });
+        const system = ctx.open().system;
+        const sys = sysOf(system) as Record<string, { help?: unknown; vars?: Record<string, unknown> }>;
+        // cwd 的 schema help 与 value 都不再提 isAppDir（恒为 false，从未被消费）
+        expect(JSON.stringify(sys['cwd'])).not.toContain('isAppDir');
+        // dirs 不再带 workdir（与 cwd.path 永远同值 → 重复字段 + 双份增量）
+        expect(JSON.stringify(sys['dirs'])).not.toContain('workdir');
+    });
+
+    it('chat 不再有从未产出的 recent 死字段（help 与 schema 契约里也没有）', () => {
+        const ctx = createChatContext({
+            spec: { id: 'task:t-chat', type: 'task', data: { title: '房间' } },
+            cwd: tmp(),
+            skillsRoot: join(tmp(), 'skills'),
+            members: () => [{ id: 'b1', name: '#1', key: '#1', main: true }],
+        });
+        const sys = sysOf(ctx.open().system) as Record<string, { help?: unknown; vars?: Record<string, unknown> }>;
+        expect(sys['chat']?.vars?.['members']).toBeDefined();
+        // 这个节只有 members（recent 没有 provider 产出 → 属于过期 schema 残留）
+        expect(JSON.stringify(sys['chat'])).not.toContain('recent');
     });
 });
