@@ -6,7 +6,7 @@
 // 主线程不等 SQLite；单条超时 abort → tinypool 杀 worker 并自动重起；父进程被 kill 时
 // worker 的看门狗线程自行退出（tinypool 管不到父被 SIGKILL 的孤儿）。
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -16,7 +16,7 @@ import Tinypool from 'tinypool';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { DB_QUERY_ENV } from '../src/db-query-env';
-import { createDbQueryRunner, type DbQueryRunner } from '../src/db-query-runner';
+import { createDbQueryRunner, resolveWorkerEntry, type DbQueryRunner } from '../src/db-query-runner';
 
 const WORKER_TS = fileURLToPath(new URL('../src/db-query-worker.ts', import.meta.url));
 
@@ -260,4 +260,43 @@ describe('api.db.query —— worker 看门狗（父进程死了不留孤儿 / �
         await expect(pool.run({ sql: SLOW_SQL })).rejects.toThrow(/exit/i);
         expect(Date.now() - started).toBeLessThan(5_000);
     }, 20_000);
+});
+
+describe('db-query-runner 入口选择（源码态 / tsc 产物 / 打包产物）', () => {
+    it('只有 .js（dev 经 node_modules 解析到 dist）→ 选 .js，不加 tsx', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'diy-worker-entry-'));
+        try {
+            writeFileSync(join(dir, 'db-query-worker.js'), '// compiled');
+            const entry = resolveWorkerEntry(dir);
+            expect(entry.filename).toBe(join(dir, 'db-query-worker.js'));
+            expect(entry.needsTsx).toBe(false);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('.ts 与 .js 都在（源码仓）→ 优先 .ts 并带 tsx', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'diy-worker-entry-'));
+        try {
+            writeFileSync(join(dir, 'db-query-worker.ts'), '// src');
+            writeFileSync(join(dir, 'db-query-worker.js'), '// compiled');
+            const entry = resolveWorkerEntry(dir);
+            expect(entry.filename).toBe(join(dir, 'db-query-worker.ts'));
+            expect(entry.needsTsx).toBe(true);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('只有 .mjs（打包产物目录）→ 选 .mjs，不加 tsx', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'diy-worker-entry-'));
+        try {
+            writeFileSync(join(dir, 'db-query-worker.mjs'), '// bundle');
+            const entry = resolveWorkerEntry(dir);
+            expect(entry.filename).toBe(join(dir, 'db-query-worker.mjs'));
+            expect(entry.needsTsx).toBe(false);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
 });
