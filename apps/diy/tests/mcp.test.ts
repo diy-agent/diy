@@ -297,6 +297,71 @@ describe('MCP 工具合并与失败降级', () => {
         expect(hub.tools()).toEqual({});
     });
 
+    it('ready()：等后台连接完成才 resolve，之后 tools() 就是完整快照', async () => {
+        let releaseTools!: () => void;
+        const toolsGate = new Promise<void>((resolve) => {
+            releaseTools = resolve;
+        });
+        const hub = new McpHub({
+            servers: [{ name: 'slow', command: 'x', args: [], env: {} }],
+            createClient: async () => ({
+                tools: async () => {
+                    await toolsGate;
+                    return { echo: { description: 'echo' } };
+                },
+                close: async () => undefined,
+            }),
+        });
+
+        void hub.start();
+        let ready = false;
+        const readyPromise = hub.ready().then(() => {
+            ready = true;
+        });
+        await Promise.resolve();
+        expect(ready).toBe(false);
+        expect(hub.tools()).toEqual({});
+
+        releaseTools();
+        await readyPromise;
+        expect(ready).toBe(true);
+        expect(Object.keys(hub.tools())).toEqual(['mcp__slow__echo']);
+    });
+
+    it('createClient 永不 resolve：ready() 仍按超时 resolve，不堵死会话', async () => {
+        const { log, warnings } = captureLog();
+        const hub = new McpHub({
+            servers: [{ name: 'hang', command: 'x', args: [], env: {} }],
+            log,
+            timeoutMs: 30,
+            createClient: () => new Promise<McpClient>(() => undefined),
+        });
+        const startedAt = Date.now();
+        await hub.start();
+        await hub.ready();
+        expect(Date.now() - startedAt).toBeLessThan(2000);
+        expect(warnings.map((item) => item.data?.['server'])).toEqual(['hang']);
+        expect(warnings[0]?.message).toContain('超时');
+        expect(hub.tools()).toEqual({});
+    });
+
+    it('createClient 超时后才返回：迟到的客户端会被关闭，不泄漏', async () => {
+        const state = { closed: false };
+        const { log } = captureLog();
+        const hub = new McpHub({
+            servers: [{ name: 'late', command: 'x', args: [], env: {} }],
+            log,
+            timeoutMs: 20,
+            createClient: async () => {
+                await new Promise((resolve) => setTimeout(resolve, 40));
+                return fakeClient({ echo: { description: 'echo' } }, state);
+            },
+        });
+        await hub.start();
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        expect(state.closed).toBe(true);
+    });
+
     it('没有配置的 server 时不创建任何客户端', async () => {
         let called = 0;
         const hub = new McpHub({

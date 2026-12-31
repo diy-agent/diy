@@ -2119,6 +2119,9 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
                 ...buildDiyTools(options),
                 ...(spec.id === PAGE_ASSISTANT_CHAT_ID ? createPageTools(pageBridge, { evalEnabled: true }) : {}),
             }),
+            // MCP 工具后台连接：会话第一次对齐工具前等它就绪 —— 不然每次重启都会
+            // 先记下「缺 MCP」的指纹、连接完再报 tools-changed 并全清上下文。
+            waitForToolsReady: () => mcpHub?.ready() ?? Promise.resolve(),
             // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识具体工具（依赖倒置）
             stopWhen: chatToolsStopWhen,
             // 工作规范 + 工作流目录：上下文 vars.batches 与 batch 工具读它
