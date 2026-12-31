@@ -111,6 +111,38 @@ export interface CostContextSegment {
     readonly compaction: CostContextCompaction | null;
 }
 
+
+export interface CompactionBacktestPolicyResult {
+    readonly id: string;
+    readonly label: string;
+    readonly actualCost: number;
+    readonly virtualCost: number;
+    readonly saved: number;
+    readonly savedPct: number;
+    readonly compactions: number;
+    readonly tokenTriggers: number;
+    readonly cacheTriggers: number;
+    readonly compactionCost: number;
+}
+
+export interface CompactionBacktest {
+    readonly generatedAt: number;
+    readonly actualCost: number;
+    readonly requests: number;
+    readonly actualCompactions: number;
+    readonly postCompactTokens: number;
+    /** 找回代价均值（压缩锚点所在「找回轮」整轮花费；不是首请求单条） */
+    readonly compactionAvgCost: number;
+    /** 找回轮平均输入 token 合计（整轮） */
+    readonly recallAvgTokens: number;
+    /** 找回轮平均耗时 */
+    readonly recallAvgDurationMs: number;
+    /** 找回轮平均步数 */
+    readonly recallAvgSteps: number;
+    readonly policies: readonly CompactionBacktestPolicyResult[];
+    readonly note: string;
+}
+
 export interface CostAnalysisData {
     readonly generatedAt: number;
     readonly scope: 'chat' | 'all';
@@ -125,4 +157,6 @@ export interface CostAnalysisData {
     readonly currentVersion?: string;
     /** 当前构建标识（git 短 commit；单独的构建标识，不混进 version；供显示 / 排障） */
     readonly currentCommit?: string;
+    /** 历史花费回测（虚拟压缩策略对比；可缺省） */
+    readonly backtest?: CompactionBacktest;
 }

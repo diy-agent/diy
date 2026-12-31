@@ -1,7 +1,8 @@
 # 花费分析口径（docs/cost-analysis.md）
 
-> 状态：定稿（#272 走查后写定）。代码真源：`pkgs.ts/app/diy-observability/src/cost-analysis.ts`（服务端聚合）
-> 与 `pkgs.ts/ui/cost-monitor/src/derive.ts`（界面计算）。两份口径冲突时以本文为准，并把代码改对。
+> 状态：定稿（#272 走查后写定）。代码真源：`pkgs.ts/app/diy-observability/src/cost-analysis.ts`（读数/归因/回测）、
+> `apps/diy/server/cost-views.ts`（服务端视图：过滤/聚合/分页）、`pkgs.ts/ui/cost-monitor/src/derive.ts`（共享纯函数口径）
+> 与 `pkgs.ts/ui/cost-monitor/src/api.ts`（前端取数/列式解码）。口径冲突时以本文为准，并把代码改对。
 
 ## 数据来源
 
@@ -50,13 +51,14 @@
    - 前缀变了但没有换段记录 → `self`（我们破坏缓存 = bug）。
 
 `knownResetKind` / `resetKind` 是裸类名：`compact` / `uncontrolled-change` / `help-changed` /
-`static-changed` / `strategy-changed` / `model-changed` / `reset` / `other`。
+`strategy-changed` / `model-changed` / `reset` / `other`（`static-changed` 旧兼容已删，不再产/不再认）。
 界面 `cls` = 「归因 + 换段语义」的细分（`hit` / `known-reset:<kind>` / `self` / `provider` / `unknown`）。
 
 ## 间隔与分档
 
-- **`gapMin`** = 同一 bot（`bot_id`）本次**请求起始** − 上次**请求起始**，分钟（1 位小数）；首条 → `null`。
-  （2026-12-30 #272 修正：原用 `at − prev.at`，被本次 duration 拉长。）
+- **`gapMin`** = 同一 bot（`bot_id`）本次**请求起始** − 上次**请求起始**，分钟（保留到 **0.001 分钟**，约 60ms；首条 → `null`）。
+  （2026-12-30 #272 修正：原用 `at − prev.at`，被本次 duration 拉长；2026-12-31 精度从 0.1 分钟（=6s）提到 0.001 分钟，
+  否则 1 分钟内的间隔会被量化成 6s/12s/18s 竖条。）
 - `sameTurn` = 同一 bot 上一条与本条 `turn_id` 相同。
 - 分档 `GAP_BUCKET`（`aggregateByGap`）：
   1. `sameTurn === true` → `same-turn`（同轮内）；
@@ -80,8 +82,48 @@
   （旧版本归 `selfHistory*`，不告警）；无 `currentVersion` 时全部算当前。
 - `providerCount` / `providerWasted`、`knownResetCount` / `knownResetWasted` / `knownResetByKind`。
 
-## 性能约定
+## 回测 / 压缩效果（`/api/cost/backtest`）
 
-- 读侧对整份分析结果按 `(scope, chatId, 行数, maxId, 压缩签名, appVersion, commit)` 做内存缓存。
+- 请求筛选：`scope=chat|all`、`chat`、`from`/`to`、`provider`、`model`、`version`（与页面筛选同口径；只重跑回测，分析主体走缓存）。
+- 历史花费回测（`simulateCompactionBacktest`）是**估算**：按历史请求序列虚拟重放若干压缩策略（token 线 300K/500K/700K/900K、
+  缓存 TTL 20m/40m + ≥100k、混合策略），对比实际花费。
+- **找回代价按「找回轮整轮」计**：以 `knownReset=compact` 的请求为锚，取同一 `(bot, turnId)` 的**全部请求**求和，
+  不是首请求单条（压缩后那一轮常有多步：自查/召回）；`recallAvgTokens` / `recallAvgDurationMs` / `recallAvgSteps` 同为整轮口径。
+- 模型假设：虚拟触发后上下文回到 `postCompactTokens`，该请求按找回轮均值计费，后续按虚拟上下文与实际缓存命中比例线性算价
+  （峰谷按 `at`）；无价目按实际成本 × token 比例近似。
+- **不含语义损失**（丢上下文可能带来的重问/错误）——界面 note 明示，别当精确预测。
+
+## 自动压缩触发（缓存过期 · `source=cache-state`）
+
+- **TTL 不是固定表，而是从历史数据动态估算**（`apps/diy/server/cache-ttl.ts`，2026-12-30 讨论定下的算法）：
+  1. 滚动窗口最近 30 天，逐 `(chat, bot)` 看相邻请求 `idle = started_at − prev.at`；
+     失效 `fail = cache_read / input < 0.5`（`CACHE_TTL_FAIL_HIT_RATIO`），命中当右删失；
+  2. 剔除 `prefix_verdict` 为 `known-reset` / `unexpected`（前缀变了，不是 TTL 失效）；
+  3. 区间 `(prev.at, cur.at]` 内有压缩（manual/auto，干预）→ 该观察删失（`agent_context_compactions`）；
+  4. 按 gap 分桶（0–30d 对数式边界）+ 贝叶斯平滑 `(fail + 0.4)/(n + 20)` + isotonic（PAVA） 单调非降；
+  5. 阈值 `T = min { t : f(t) ≥ p* }`，`p* = 10%`（`CACHE_TTL_TARGET_FAIL_RATE`）；
+  6. 有效观察 < 100 的 provider / 冷启动 → 兜底固定表（`cacheTtlOf`：`opencode-go` 40m、其它/未知 5m）。
+  服务端每 10 分钟异步重算一份内存快照，经 `cacheTtlMsOf` 注入 agent；底栏「缓存剩余」也用同一份 TTL。
+- 判定（`cacheExpiredTriggerOf`）：`idle ≥ T`（缓存已过期）**且** 上下文 token ≥ `100_000`（`CACHE_COMPACT_MIN_TOKENS`）；T/idle 未知不触发。
+  `idle = now − 上一次模型请求起始时刻`。底栏 75% 变色只是提示，不触发压缩。
+- 两处检查共用同一判据：
+  1. **轮首**（`turn-engine`）：命中则真压一次（`force: true`、`origin: 'auto'`、`reason: '缓存过期（idle ≥ TTL）'`、`source: 'cache-state'`），
+     压完清空 idle 起点（防同轮 step 0 重复命中）并 `await onSegmentReset` 等换段落定。
+  2. **轮内每步**（`agent` 请求前 preflight 的 `onWatermark`）：token 水位（`effectiveTriggerTokensOf = min(W − max(10%W, 16k), compact.json triggerTokens)`）
+     与缓存过期统一看；一轮首次命中任一条件 → 真压一次（缓存过期同样标 `reason`/`source=cache-state`），后续步骤靠折叠视图兜底。
+- 自动压缩走 `simpleCompactor`（不调 LLM 摘要，`keepTurns=0`）；不可控前缀变更 / 换模型走同一条强制换段路径。
+
+## 性能约定（服务端视图 + 列式紧凑传输）
+
+- 前端**不再拉全量** `/api/cost/analysis`（7.6 万行 ≈ 59MB）；页面改走服务端视图（`apps/diy/server/cost-views.ts`）：
+  - `GET /api/cost/overview`：服务端过滤 + 聚合 + 降采样图点（KPI / 版本表 / 压缩记录 / 冷却分箱 + 多付归因 /
+    时序 ≤1800、散点 ≤1200、冷却点 ≤1500 个点）；口径复用 `@diy-agent/cost-monitor/derive` 纯函数。
+  - `GET /api/cost/requests`：逐请求明细的**服务端过滤 + 排序 + 分页**（每页 50 行，`pageSize` 上限 500）。
+  - `GET /api/cost/request`：单条请求 + 同一轮各 step（选中详情）。
+  - `GET /api/cost/backtest`：回测/压缩效果 tab 的筛选版回测。
+- **列式紧凑传输**：图点与请求页都是 `{ cols, data }`（列名数组 + 每列值数组，去重复 key）；客户端 `api.ts` 解码回 `CostRow`。
+  实测 76,820 行时 overview ≈ 2.1MB（未压缩，原 59MB）、明细页 ≈ 22KB。
+- 读侧对整份分析结果按 `(scope, chatId, 行数, maxId, 压缩签名, appVersion, commit)` 做内存缓存；
+  服务端视图基于该缓存做过滤/聚合（无需重读库）。
 - manifest 摘要跨调用记忆（`turnId + startedAt`，上限 20000 条），新请求落库触发整份重算时不再重复读盘。
 - 界面默认图视图；表格视图里长表分区折叠 + 分页（见 `docs/plans/2026-12-30-cost-page.md`）。

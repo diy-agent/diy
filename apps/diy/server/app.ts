@@ -16,6 +16,7 @@ import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
+import { gzipSync } from 'node:zlib';
 import { cpus, homedir, loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -64,6 +65,12 @@ import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy-ru
 import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } from './wait-bus';
 import { openMcpHub, type McpHub } from './mcp';
 import { cacheStateOf } from './cache-state';
+import {
+    cacheTtlFor,
+    emptyCacheTtlEstimate,
+    readCacheTtlEstimate,
+    type CacheTtlEstimate,
+} from './cache-ttl';
 import { workerActivityByWork } from './worker-activity';
 import { createActivityFeed } from './activity-feed';
 import { backfillFlowWorkLevel, type FlowBackfillDb } from './flow-backfill';
@@ -93,6 +100,13 @@ import {
 import { readRawRequest } from '@diy-agent/diy-observability';
 import { loadContentConfig, recordRequest as recordContentRequest } from '@diy-agent/diy-storage';
 import { readCostAnalysis } from '@diy-agent/diy-observability';
+import {
+    buildCostOverview,
+    buildCostRequestDetail,
+    buildCostRequestsPage,
+    parseCostViewParams,
+    type CostSortSpec,
+} from './cost-views';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from '@diy-agent/diy-runtime';
@@ -151,6 +165,7 @@ import {
     GoUsageMonitor,
     modelProviders,
     modelRatesOf,
+    parseModelKey,
     snapshotAvailable,
 } from '@diy-agent/model-runtime';
 import {
@@ -537,6 +552,31 @@ const WORK_AUTHOR: Author = { id: 'work', name: 'Work 回执', color: '#a1a1aa',
 const WORK_STEPS_AUTHOR: Author = { id: 'work-steps', name: 'work-steps', color: '#a1a1aa', role: 'system' };
 const WORK_STEPS_SCAN_INTERVAL_MS = 60_000;
 let workStepsTimer: ReturnType<typeof setInterval> | undefined;
+/** 动态缓存 TTL 估算（生存分析滚窗；10 分钟刷新一次；运行期同步读快照） */
+const CACHE_TTL_REFRESH_INTERVAL_MS = 10 * 60_000;
+let cacheTtlEstimate: CacheTtlEstimate = emptyCacheTtlEstimate();
+let cacheTtlTimer: ReturnType<typeof setInterval> | undefined;
+let cacheTtlRefreshing = false;
+function refreshCacheTtlEstimate(): void {
+    if (cacheTtlRefreshing) return;
+    cacheTtlRefreshing = true;
+    void readCacheTtlEstimate(store.db as unknown as Parameters<typeof readCacheTtlEstimate>[0])
+        .then((next) => {
+            cacheTtlEstimate = next;
+        })
+        .catch((error: unknown) => {
+            log.warn('[cache-ttl] 动态 TTL 估算失败（沿用上次结果 / 固定兜底）', {}, error);
+        })
+        .finally(() => {
+            cacheTtlRefreshing = false;
+        });
+}
+function startCacheTtlRefresh(): void {
+    if (cacheTtlTimer !== undefined) clearInterval(cacheTtlTimer);
+    refreshCacheTtlEstimate();
+    cacheTtlTimer = setInterval(refreshCacheTtlEstimate, CACHE_TTL_REFRESH_INTERVAL_MS);
+    cacheTtlTimer.unref?.();
+}
 
 /**
  * Work 评审「状态类」通知（回执 / 回收留痕）落房间的 quiet 系统条目：
@@ -2106,6 +2146,15 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
             budget: config.compact,
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
             compactTriggerTokens: () => config.compact.triggerTokens,
+            // 缓存过期触发：按历史数据动态估算的 TTL（生存分析滚窗；与底栏「缓存剩余」同一份估算；
+            // 冷启动 / 某 provider 样本不足时兜底回固定表）
+            cacheTtlMsOf: (modelKey) => {
+                try {
+                    return cacheTtlFor(cacheTtlEstimate, parseModelKey(modelKey).provider);
+                } catch {
+                    return cacheTtlFor(cacheTtlEstimate, undefined);
+                }
+            },
             onCompact: (bot, event) => {
                 logCompact(spec.id, bot, event);
                 // 房间变化（wait.watch 盯 compact）→ 顺便认领最早的 chat.compact op（FEFO）
@@ -2554,6 +2603,32 @@ async function resume(): Promise<void> {
 function json(res: ServerResponse, status: number, body: unknown): void {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(body));
+}
+
+/**
+ * 大 JSON 响应（花费分析：76k 请求 ≈ 59MB）：gzip 后 ~5MB（12×）。
+ * 同一个 body 对象（readCostAnalysis 的缓存引用）的序列化 / gzip 结果用 WeakMap 复用，
+ * 后续请求只发字节、不重复 stringify/gzip。accept-encoding 无 gzip 就发明文。
+ */
+const bigJsonCache = new WeakMap<object, { raw: string; gz: Buffer }>();
+function sendBigJson(req: IncomingMessage, res: ServerResponse, status: number, body: object): void {
+    let cached = bigJsonCache.get(body);
+    if (cached === undefined) {
+        const raw = JSON.stringify(body);
+        cached = { raw, gz: raw.length > 200_000 ? gzipSync(raw, { level: 4 }) : Buffer.alloc(0) };
+        bigJsonCache.set(body, cached);
+    }
+    if (cached.gz.length > 0 && String(req.headers['accept-encoding'] ?? '').includes('gzip')) {
+        res.writeHead(status, {
+            'content-type': 'application/json; charset=utf-8',
+            'content-encoding': 'gzip',
+            vary: 'Accept-Encoding',
+        });
+        res.end(cached.gz);
+        return;
+    }
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(cached.raw);
 }
 
 /** 读一个小 JSON 请求体（超过 64KB 直接抛；页面桥回包这类小请求用） */
@@ -3281,7 +3356,166 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     });
                     return;
                 }
-                json(res, 200, data);
+                sendBigJson(req, res, 200, data);
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        // GET /api/cost/overview?scope=chat|all&chat=<chatId>&provider=&model=&version=&from=&to=&catField=&catValue=&regionX0=...
+        // 图表视图的服务端聚合（#272 性能优化：前端不再持有全量请求行）：
+        // 服务端过滤 + 聚合 + 降采样，只回 KPI / 版本 / 冷却分箱 / 几百~几千个图点；请求点列式紧凑传输。
+        // version: 省略 / '__all' = 全部；'__current' = 当前版本（当前版本无请求则回落全部）；其余 = 具体版本 key。
+        if (req.method === 'GET' && url.pathname === '/api/cost/overview') {
+            const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
+            const chat = url.searchParams.get('chat') ?? '';
+            if (scope === 'chat' && chat === '') {
+                json(res, 400, { error: 'scope=chat 需要 chat 参数' });
+                return;
+            }
+            try {
+                const data = await readCostAnalysis({
+                    pricing: modelPricing,
+                    db: store.db,
+                    home: config.home,
+                    scope,
+                    ...(scope === 'chat' ? { chatId: chat } : {}),
+                    modelConfigPath: config.modelConfigPath,
+                    ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
+                    ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
+                });
+                const params = parseCostViewParams((k) => url.searchParams.get(k));
+                sendBigJson(req, res, 200, buildCostOverview(data, params));
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        // GET /api/cost/requests?scope=&chat=&<同 overview 过滤>&sort=&dir=&page=&pageSize=
+        // 逐请求明细：服务端过滤 + 排序 + 分页；回列式紧凑块（cols + 每列数组，去重复 key）。
+        if (req.method === 'GET' && url.pathname === '/api/cost/requests') {
+            const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
+            const chat = url.searchParams.get('chat') ?? '';
+            if (scope === 'chat' && chat === '') {
+                json(res, 400, { error: 'scope=chat 需要 chat 参数' });
+                return;
+            }
+            try {
+                const data = await readCostAnalysis({
+                    pricing: modelPricing,
+                    db: store.db,
+                    home: config.home,
+                    scope,
+                    ...(scope === 'chat' ? { chatId: chat } : {}),
+                    modelConfigPath: config.modelConfigPath,
+                    ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
+                    ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
+                });
+                const params = parseCostViewParams((k) => url.searchParams.get(k));
+                const rawSort = url.searchParams.get('sort') ?? '';
+                const sortKey = (
+                    ['at', 'chatName', 'provider', 'appVersion', 'step', 'inputTokens', 'hitRatio', 'cost', 'attr'] as const
+                ).find((k) => k === rawSort) ?? 'cost';
+                const sort: CostSortSpec = { key: sortKey, dir: url.searchParams.get('dir') === 'asc' ? 'asc' : 'desc' };
+                const page = Number(url.searchParams.get('page') ?? '0');
+                const pageSize = Number(url.searchParams.get('pageSize') ?? '50');
+                json(res, 200, buildCostRequestsPage(data, params, sort, page, pageSize));
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        // GET /api/cost/request?scope=&chat=&id=<requestId>
+        // 单条请求 + 同一轮各 step（选中详情用；少、明文回）。
+        if (req.method === 'GET' && url.pathname === '/api/cost/request') {
+            const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
+            const chat = url.searchParams.get('chat') ?? '';
+            const id = Number(url.searchParams.get('id'));
+            if (scope === 'chat' && chat === '') {
+                json(res, 400, { error: 'scope=chat 需要 chat 参数' });
+                return;
+            }
+            if (!Number.isFinite(id)) {
+                json(res, 400, { error: '需要 id 参数' });
+                return;
+            }
+            try {
+                const data = await readCostAnalysis({
+                    pricing: modelPricing,
+                    db: store.db,
+                    home: config.home,
+                    scope,
+                    ...(scope === 'chat' ? { chatId: chat } : {}),
+                    modelConfigPath: config.modelConfigPath,
+                    ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
+                    ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
+                });
+                const detail = buildCostRequestDetail(data, id);
+                if (detail === null) {
+                    json(res, 404, { error: '没有这条请求' });
+                    return;
+                }
+                json(res, 200, detail);
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        // GET /api/cost/backtest?scope=chat|all&chat=<chatId>&from=&to=&provider=&model=&version=
+        // 回测 tab 的筛选版本：只回 backtest（轻）；筛选条件 = 时间窗 / 供应商 / 模型 / 版本（2026-12-31 用户）。
+        // 底层 readCostAnalysis 按 scope+chat 缓存，重复调只重跑回测这一小段。
+        if (req.method === 'GET' && url.pathname === '/api/cost/backtest') {
+            const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
+            const chat = url.searchParams.get('chat') ?? '';
+            if (scope === 'chat' && chat === '') {
+                json(res, 400, { error: 'scope=chat 需要 chat 参数' });
+                return;
+            }
+            const numParam = (key: string): number | undefined => {
+                const raw = url.searchParams.get(key);
+                if (raw === null || raw === '') return undefined;
+                const n = Number(raw);
+                return Number.isFinite(n) ? n : undefined;
+            };
+            const from = numParam('from');
+            const to = numParam('to');
+            const provider = url.searchParams.get('provider');
+            const model = url.searchParams.get('model');
+            const version = url.searchParams.get('version');
+            const hasFilter =
+                from !== undefined ||
+                to !== undefined ||
+                (provider !== null && provider !== '') ||
+                (model !== null && model !== '') ||
+                (version !== null && version !== '');
+            try {
+                const currentVersion = currentAppVersion;
+                const data = await readCostAnalysis({
+                    pricing: modelPricing,
+                    db: store.db,
+                    home: config.home,
+                    scope,
+                    ...(scope === 'chat' ? { chatId: chat } : {}),
+                    modelConfigPath: config.modelConfigPath,
+                    ...(currentVersion === '' ? {} : { appVersion: currentVersion }),
+                    ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
+                    ...(hasFilter
+                        ? {
+                              backtestFilter: {
+                                  ...(from === undefined ? {} : { from }),
+                                  ...(to === undefined ? {} : { to }),
+                                  ...(provider === null || provider === '' ? {} : { provider }),
+                                  ...(model === null || model === '' ? {} : { model }),
+                                  ...(version === null || version === '' ? {} : { version }),
+                              },
+                          }
+                        : {}),
+                });
+                json(res, 200, { backtest: data.backtest });
             } catch (error) {
                 json(res, 500, { error: error instanceof Error ? error.message : String(error) });
             }
@@ -4080,6 +4314,7 @@ export async function createDiyApp(opts: {
 
     // work_steps 扫描器（Work #283 试验；独立于 flow-loop）：放 bootstrap 后，等房间 / chatOf 就绪再首扫
     mountWorkStepsLoop();
+    startCacheTtlRefresh();
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
     // 剩下的（用户再也不打开那个对话框 / 房间 id 早就换掉）靠 TTL 收，别让库只增不减。
@@ -5634,6 +5869,15 @@ export async function createDiyApp(opts: {
                     return {
                         sessions: sessions.map((session) => {
                             const rates = modelRatesOf(session.modelKey);
+                            const providerId =
+                                rates?.providerId ??
+                                (() => {
+                                    try {
+                                        return parseModelKey(session.modelKey).provider;
+                                    } catch {
+                                        return undefined;
+                                    }
+                                })();
                             return {
                                 ...session,
                                 stats: {
@@ -5643,7 +5887,8 @@ export async function createDiyApp(opts: {
                                         lastRequestAt: last.at,
                                         inputTokens: last.inputTokens,
                                         cacheReadTokens: last.cacheReadTokens ?? 0,
-                                        ...(rates === undefined ? {} : { providerId: rates.providerId }),
+                                        ...(providerId === undefined ? {} : { providerId }),
+                                        ttlMs: cacheTtlFor(cacheTtlEstimate, providerId),
                                         ...(rates?.cost === undefined
                                             ? {}
                                             : {
@@ -6923,6 +7168,7 @@ export async function createDiyApp(opts: {
         flowLoopSupervisor = undefined;
         if (workStepsTimer !== undefined) {
             clearInterval(workStepsTimer);
+            if (cacheTtlTimer !== undefined) clearInterval(cacheTtlTimer);
             workStepsTimer = undefined;
         }
         void mcpHub?.close();

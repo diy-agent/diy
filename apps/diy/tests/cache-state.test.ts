@@ -84,6 +84,19 @@ describe('cacheStateOf', () => {
         expect(state.expired).toBe(true);
     });
 
+    it('动态估算的 ttlMs 覆盖固定表（同一份估算供 chip 与压缩触发）', () => {
+        const state = cacheStateOf({
+            now: T0 + 20 * MIN,
+            lastRequestAt: T0,
+            inputTokens: 1000,
+            cacheReadTokens: 900,
+            providerId: 'opencode-go',
+            ttlMs: 15 * MIN,
+        });
+        expect(state.ttlMs).toBe(15 * MIN);
+        expect(state.expired).toBe(true);
+    });
+
     it('没有输入 token ⇒ 不算命中率；clock 回拨不算负空闲', () => {
         const state = cacheStateOf({
             now: T0 - 1000,

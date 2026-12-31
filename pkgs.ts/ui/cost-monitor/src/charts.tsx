@@ -14,18 +14,19 @@ import {
     CLASS_ORDER,
     CLASS_VAR,
     KIND_VAR,
-    aggregateByClass,
-    aggregateFlowByClass,
     classHighlighted,
     highlightAlpha,
     isHighlighted,
     money,
+    sampleRowsForPlot,
     num,
     pct,
     timeStr,
     usdTick,
     type CostClass,
     type HighlightTarget,
+    type ClassAggregate,
+    type ClassFlowAggregate,
     type CostRow,
     type ScatterRegion,
 } from './derive';
@@ -214,6 +215,15 @@ export function TimeChart({
     const MB = 28;
     const tMin = rows.length > 0 ? rows[0]!.at : 0;
     const tMax = rows.length > 0 ? rows[rows.length - 1]!.at : 1;
+    // 降采样画点（命中点太多；非命中全留 + 选中/高亮强制保留）—— 统计仍用全量 rows
+    const shownRows = React.useMemo(
+        () =>
+            sampleRowsForPlot(rows, {
+                maxHit: 3000,
+                keep: (r) => r.id === selectedId || (highlight !== null && isHighlighted(r, highlight)),
+            }),
+        [rows, selectedId, highlight],
+    );
 
     React.useEffect(() => {
         const box = boxRef.current;
@@ -241,7 +251,7 @@ export function TimeChart({
             style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: pal.text },
             marks: [
                 Plot.ruleY([0.05], { stroke: pal.self, strokeDasharray: '3 3', opacity: 0.45 }),
-                Plot.dot(rows, {
+                Plot.dot(shownRows, {
                     x: 'date',
                     y: 'cost',
                     fill: 'cls',
@@ -261,7 +271,7 @@ export function TimeChart({
         const attrW = Number(mainSvg.getAttribute('width')) || rect.width || width;
         const k = attrW > 0 && rect.width > 0 ? rect.width / attrW : 1;
         setGeom({ xs, ys, k, H, ML, MR, MT, MB });
-    }, [rows, width, selectedId, highlight, ML, MR, MT, MB]);
+    }, [shownRows, rows, width, selectedId, highlight, ML, MR, MT, MB]);
 
     // 卸载 / 重画时清掉悬浮
     React.useEffect(() => () => setHover(null), [rows]);
@@ -317,7 +327,7 @@ export function TimeChart({
         const drag = dragRef.current;
         if (drag === null) {
             // hover 最近点
-            const hit = nearestRow(rows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.at);
+            const hit = nearestRow(shownRows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.at);
             const pos = hoverPosOf(wrapRef.current, e.clientX, e.clientY);
             setHover(hit === null ? null : { row: hit, ...pos });
             return;
@@ -373,7 +383,7 @@ export function TimeChart({
             const rect = e.currentTarget.getBoundingClientRect();
             const px = e.clientX - rect.left;
             const py = e.clientY - rect.top;
-            const hit = nearestRow(rows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.at);
+            const hit = nearestRow(shownRows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.at);
             if (hit !== null) {
                 onSelect(hit.id);
             } else if (range !== null) {
@@ -480,6 +490,16 @@ export function ScatterChart({
     const MT = 8;
     const MB = 34;
 
+    // 降采样画点（命中点太多；非命中全留 + 选中/高亮强制保留）；框选/统计仍按全量 rows
+    const shownRows = React.useMemo(
+        () =>
+            sampleRowsForPlot(rows, {
+                maxHit: 3000,
+                keep: (r) => r.id === selectedId || (highlight !== null && isHighlighted(r, highlight)),
+            }),
+        [rows, selectedId, highlight],
+    );
+
     React.useEffect(() => {
         const box = boxRef.current;
         if (box === null) return;
@@ -507,7 +527,7 @@ export function ScatterChart({
             r: { range: [1.5, 6] },
             style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: pal.text },
             marks: [
-                Plot.dot(rows, {
+                Plot.dot(shownRows, {
                     x: 'hitRatio',
                     y: 'cost',
                     fill: 'hitKind',
@@ -542,7 +562,7 @@ export function ScatterChart({
         const attrW = Number(mainSvg.getAttribute('width')) || rect.width || width;
         const k = attrW > 0 && rect.width > 0 ? rect.width / attrW : 1;
         setGeom({ xs, ys, k, ML, MR, MT, MB });
-    }, [rows, width, selectedId, highlight, ML, MR, MT, MB]);
+    }, [shownRows, rows, width, selectedId, highlight, ML, MR, MT, MB]);
 
     const plotW = Math.max(10, width - ML - MR);
     const plotH = H - MT - MB;
@@ -568,7 +588,7 @@ export function ScatterChart({
         const py = e.clientY - rect.top;
         const drag = dragRef.current;
         if (drag === null) {
-            const hit = nearestRow(rows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.hitRatio);
+            const hit = nearestRow(shownRows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.hitRatio);
             const pos = hoverPosOf(wrapRef.current, e.clientX, e.clientY);
             setHover(hit === null ? null : { row: hit, ...pos });
             return;
@@ -603,7 +623,7 @@ export function ScatterChart({
             }
         }
         // 单击：点中选点；点空白清除框选
-        const hit = nearestRow(rows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.hitRatio, 16);
+        const hit = nearestRow(shownRows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.hitRatio, 16);
         if (hit !== null) onSelect(hit.id);
         else if (region !== null) onRegionChange(null);
     };
@@ -654,14 +674,15 @@ export function ScatterChart({
 // ---------- ②b 归因流向（供应商 → 归因，真带宽流） ----------
 
 export interface FlowChartProps {
-    rows: readonly CostRow[];
+    /** 服务端聚合好的「供应商 → 归因细分」流向 */
+    agg: ClassFlowAggregate;
     cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null;
     onCatChange: (cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null) => void;
     /** 高亮的分类（只影响视觉，不过滤数据） */
     highlight?: HighlightTarget | null;
 }
 
-export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChartProps): React.ReactNode {
+export function FlowChart({ agg, cat, onCatChange, highlight = null }: FlowChartProps): React.ReactNode {
     const wrapRef = React.useRef<HTMLDivElement | null>(null);
     const width = useWidth(wrapRef, 380);
     const [hover, setHover] = React.useState<{
@@ -669,8 +690,6 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
         left: number;
         top: number;
     } | null>(null);
-    // 右轴 = **归因细分**（新能力分类；2026-12-19 用户）：已知换段按语义拆开
-    const agg = React.useMemo(() => aggregateFlowByClass(rows), [rows]);
     const H = 270;
     const LEFT = 88;
     const RIGHT = 132;
@@ -866,7 +885,8 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
 // ---------- ②c 花费构成（按归因，可点柱过滤） ----------
 
 export interface CompositionChartProps {
-    rows: readonly CostRow[];
+    /** 服务端聚合好的「按归因细分的花费构成」 */
+    agg: readonly ClassAggregate[];
     cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null;
     onCatChange: (cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null) => void;
     /** 高亮的分类（只影响视觉，不过滤数据） */
@@ -876,7 +896,7 @@ export interface CompositionChartProps {
 }
 
 export function CompositionChart({
-    rows,
+    agg,
     cat,
     onCatChange,
     highlight = null,
@@ -885,8 +905,6 @@ export function CompositionChart({
     const wrapRef = React.useRef<HTMLDivElement | null>(null);
     const boxRef = React.useRef<HTMLDivElement | null>(null);
     const width = useWidth(wrapRef, 340);
-    // 按**归因细分**（新能力分类；2026-12-19 用户）—— 已知换段按语义拆开
-    const agg = React.useMemo(() => aggregateByClass(rows), [rows]);
     const [geom, setGeom] = React.useState<{
         xs: PlotScale;
         ys: PlotScale;

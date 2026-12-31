@@ -10,6 +10,10 @@
         ".": {
             "types": "./src/index.ts",
             "default": "./dist/index.js"
+        },
+        "./derive": {
+            "types": "./src/derive.ts",
+            "default": "./dist/derive.js"
         }
     },
     "dependencies": {

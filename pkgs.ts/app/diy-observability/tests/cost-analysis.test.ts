@@ -663,7 +663,7 @@ describe('间隔口径（#272：请求起始时刻，不是结束 at）', () => 
         // started_at 为 NULL：start = at − duration
         // 第 1 条：at=t0+10s, dur=10s → start=t0
         ins.run('c1', 'b1', 1, 't1', 0, 'main', null, 1000, 100, 0, 0, 0.01, 10_000, 'ok', 'stop', t0 + 10_000, null);
-        // 第 2 条：at=t0+300s, dur=40s → start=t0+260s；gap = 260s = 4.333… → 4.3
+        // 第 2 条：at=t0+300s, dur=40s → start=t0+260s；gap = 260s = 4.333…（保留到 0.001 分钟，不再压到 0.1 分钟）
         ins.run('c1', 'b1', 2, 't2', 0, 'main', null, 1000, 100, 0, 0, 0.01, 40_000, 'ok', 'stop', t0 + 300_000, null);
 
         clearCostAnalysisCache();
@@ -678,7 +678,7 @@ describe('间隔口径（#272：请求起始时刻，不是结束 at）', () => 
         expect(data.requests[0]?.startedAt).toBe(t0);
         expect(data.requests[0]?.startedAtEstimated).toBe(true);
         expect(data.requests[1]?.startedAt).toBe(t0 + 260_000);
-        expect(data.requests[1]?.gapMin).toBe(4.3);
+        expect(data.requests[1]?.gapMin).toBe(4.333);
         clearCostAnalysisCache();
         rmSync(home, { recursive: true, force: true });
     });

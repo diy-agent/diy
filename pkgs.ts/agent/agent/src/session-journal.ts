@@ -60,7 +60,6 @@ export type SegmentResetKind =
     | 'compact'
     | 'uncontrolled-change'
     | 'help-changed'
-    | 'static-changed'
     | 'strategy-changed'
     | 'model-changed'
     | 'reset';
@@ -94,8 +93,6 @@ export interface PersistedContextState {
     /** 呈现策略 + help 指纹 + 段首首条 user 消息（新策略 / 重启复用判据） */
     readonly presentation?: PresentationStrategy;
     readonly helpSig?: string;
-    /** system 静态段指纹（tools 说明 + 输出约定 + systemNote）：重启时变了 → static-changed 换段 */
-    readonly staticSig?: string;
     readonly initialUser?: string | null;
     /** 最近的换段记录（append-only，上限由写侧控；成本归因 known-reset 靠它） */
     readonly resets?: readonly SegmentResetRecord[];

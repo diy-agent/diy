@@ -38,7 +38,7 @@ import { experimental_createSteering, type Experimental_Steering, type ModelMess
 import { localISOString } from '@diy-agent/time';
 
 import { instructionsOf, runAgent, type RunOptions } from './agent';
-import { estimateMessagesTokens } from './context-guard';
+import { cacheExpiredTriggerOf, CACHE_COMPACT_MIN_TOKENS, estimateMessagesTokens } from './context-guard';
 import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './tracing';
 import type { Span } from '@opentelemetry/api';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
@@ -382,6 +382,10 @@ export interface SessionDeps {
      * （用户 2026-12-09：设一个小值来测自动压缩）。
      */
     compactTriggerTokens?: () => number | undefined;
+    /** 模型 prompt cache TTL 估计（ms，宿主注入：按 provider 表；不传 = 不触发缓存过期压缩） */
+    cacheTtlMsOf?: (modelKey: string) => number | undefined;
+    /** 缓存过期触发的最少上下文 token（缺省 100k） */
+    cacheCompactMinTokens?: number;
     /** 房间装配的工具（不传 = 内置 get_time） */
     tools?: ToolSet;
     /** 工具用法说明：结构化 map（主题 → 一段）或单串（包成 general）—— 见 RunOptions.toolsHint */
@@ -524,6 +528,8 @@ export class TurnEngine {
      * 续跑读）。三者分工见 `.diy/knowledge/chat/state.md`。
      */
     private activeTurn: { turnId: string; startedAt: number } | null = null;
+    /** 上一模型请求的起始时刻（缓存过期触发的 idle 起点；成功请求后更新） */
+    private lastRequestStartedAt: number | undefined;
     /**
      * 本轮的进展账本（`ProgressWatch`）：存着不只为了 tick 自己用 ——
      * **新订阅的房间流 / 首屏快照要问它「此刻在干什么」**，否则只能等到下一次事实变化
@@ -1908,6 +1914,23 @@ export class TurnEngine {
                 : modelChangedDetail !== null
                   ? 'model-changed'
                   : null;
+        const cacheTtlMs = this.deps.cacheTtlMsOf?.(this.modelKey);
+        const cacheUsedTokens = Math.max(
+            this.lastUsage?.inputTokens ?? 0,
+            estimateTokens([...this.transcript, ...this.pending]),
+        );
+        const cacheExpired =
+            forceReason === null &&
+            cacheExpiredTriggerOf({
+                ...(cacheTtlMs === undefined ? {} : { cacheTtlMs }),
+                ...(this.lastRequestStartedAt === undefined
+                    ? {}
+                    : { idleMs: Date.now() - this.lastRequestStartedAt }),
+                totalTokens: cacheUsedTokens,
+                ...(this.deps.cacheCompactMinTokens === undefined
+                    ? {}
+                    : { minTokens: this.deps.cacheCompactMinTokens }),
+            });
         try {
             /*
              * 不可控前缀变了 / 换模型 ⇒ 旧段整段作废：**强制保留 0 轮**（不看配置的 keepTurns）。
@@ -1923,12 +1946,18 @@ export class TurnEngine {
                 origin: 'auto',
                 // 为什么压 / 哪个模块干的（自动压缩卡上要显示；2026-12-19 用户）
                 ...(forceReason === null
-                    ? { reason: '轮首水位到触发线', source: 'turn-engine' }
+                    ? cacheExpired
+                        ? { reason: '缓存过期（idle ≥ TTL）', source: 'cache-state' }
+                        : { reason: '轮首水位到触发线', source: 'turn-engine' }
                     : { reason: forceReason, source: forceSource ?? 'bot-runtime' }),
                 ...(forcedKeepTurns === undefined
-                    ? {}
+                    ? cacheExpired
+                        ? { force: true }
+                        : {}
                     : { force: true, budget: this.budgetWith({ keepTurns: forcedKeepTurns }) }),
             });
+            // 轮首压过就重置 idle 起点：同一轮 step 0 不得再命中一次 cache-expired（防同轮重复压缩）
+            if (compacted !== null) this.lastRequestStartedAt = undefined;
             // 压缩 = 换段：必须**等换段落地**（重建 system + 登记 known-reset）再发请求。
             // 以前只有 uncontrolled 才 await，轮首自动压缩靠异步事件链登记，和紧接着的发前预检
             // 赛跑输了就被误判成 unexpected（2026-12-22 用户报「每次发消息黄色 1/5 一闪而过」）。
@@ -2160,20 +2189,33 @@ export class TurnEngine {
                     ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                     ...(windowTokens === undefined ? {} : { windowTokens }),
+                    ...(this.deps.compactTriggerTokens === undefined
+                        ? {}
+                        : { getCompactTriggerTokens: this.deps.compactTriggerTokens }),
+                    ...(this.deps.cacheTtlMsOf === undefined ? {} : { cacheTtlMsOf: this.deps.cacheTtlMsOf }),
+                    ...(this.lastRequestStartedAt === undefined
+                        ? {}
+                        : { initialLastRequestStartedAt: this.lastRequestStartedAt }),
+                    ...(this.deps.cacheCompactMinTokens === undefined
+                        ? {}
+                        : { cacheCompactMinTokens: this.deps.cacheCompactMinTokens }),
                     /*
-                     * 轮内首次超线（`context-guard` 折不动了）→ 真压一次（2026-12-12 用户裁：
+                     * 轮内首次超线 / 缓存过期（`context-guard` 折不动了）→ 真压一次（2026-12-12 用户裁：
                      * 自动与手动统一）。压完历史真的变短（下一轮从短历史起步），本步仍用折叠视图发；
                      * 失败不打断本轮 —— 折叠视图本身能发出去，与超窗自救同一条兑底。
                      */
-                    onWatermark: async () => {
+                    onWatermark: async (kind) => {
                         try {
                             const compacted = await this.compact({
                                 turn: turn.turn,
                                 turnId: turn.turnId,
                                 force: true,
                                 origin: 'auto',
-                                reason: '轮内水位超线（context-guard 折不动 → 真压一次）',
-                                source: 'context-guard',
+                                reason:
+                                    kind === 'cache-expired'
+                                        ? '缓存过期（idle ≥ TTL）'
+                                        : '轮内水位超线（context-guard 折不动 → 真压一次）',
+                                source: kind === 'cache-expired' ? 'cache-state' : 'context-guard',
                             });
                             // 压完先等换段落地再发下一步请求（否则预检按旧段比对会误判 unexpected）
                             if (compacted !== null) await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
@@ -2216,6 +2258,7 @@ export class TurnEngine {
                     // 每步的用量与金额：**当场**算钱、当场落 journal、当场广播。
                     // 三件事都在这里发生，所以「进程被杀」「以失败收尾」都带不走已经花掉的那部分。
                     onStepUsage: async (info) => {
+                        this.lastRequestStartedAt = info.startedAt ?? Date.now();
                         const modelKey = effectiveModelKeyOf(info.modelKey);
                         const usage: TokenUsage = info.usage;
                         const priced = this.turnCostOf(usage, Date.now(), modelKey);

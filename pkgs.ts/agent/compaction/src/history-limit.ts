@@ -18,7 +18,7 @@
 
 import { z } from 'zod';
 
-import { retainTokensOf, selectKeptBoundary, triggerTokensOf, type BoundaryMessage } from './select-kept-boundary.js';
+import { effectiveTriggerTokensOf, retainTokensOf, selectKeptBoundary, type BoundaryMessage } from './select-kept-boundary.js';
 
 /** 摘要模式：`model` = 压缩时生成摘要；`self` = 只给 source，让模型自己查 */
 export const SummaryModeSchema = z
@@ -191,7 +191,7 @@ export function selectCompactableRange(
         user: m.role === 'user',
         ...(m.turn ? { turn: m.turn } : {}),
     }));
-    const triggerTokens = opts.triggerTokens ?? triggerTokensOf(windowTokens);
+    const triggerTokens = effectiveTriggerTokensOf(windowTokens, opts.triggerTokens);
 
     const boundary = selectKeptBoundary(msgs, retainTokens, triggerTokens, {
         force,

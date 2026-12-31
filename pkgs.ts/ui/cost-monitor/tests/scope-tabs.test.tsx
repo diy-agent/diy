@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { CostMonitorPanel } from '../src/CostMonitorPanel';
+import { makeCostServer } from './cost-test-server';
 import type { CostAnalysisData, CostRequest } from '../src/types';
 
 declare global {
@@ -96,15 +97,7 @@ function render(fetchImpl: typeof fetch): void {
 }
 
 /** 模拟服务端：scope=chat 只回本会话，scope=all 回全部 */
-const serverFetch = (urls?: string[]): typeof fetch =>
-    ((url: string) => {
-        urls?.push(url);
-        const isChat = url.includes('scope=chat');
-        const body: CostAnalysisData = isChat
-            ? { ...DATA, scope: 'chat', chatId: 'c1', requests: DATA.requests.filter((r) => r.chatId === 'c1') }
-            : DATA;
-        return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
-    }) as unknown as typeof fetch;
+const serverFetch = (urls?: string[]): typeof fetch => makeCostServer(DATA, { urls });
 
 const clickTab = async (label: string): Promise<void> => {
     const tab = [...container.querySelectorAll('button')].find((b) => b.textContent === label);
@@ -120,7 +113,7 @@ describe('花费分析多 tab / 图-first（#272）', () => {
         const urls: string[] = [];
         render(serverFetch(urls));
         await flush();
-        expect(urls[0]).toBe('/api/cost/analysis?scope=chat&chat=c1');
+        expect(urls[0]).toBe('/api/cost/overview?scope=chat&chat=c1&version=__current');
         expect(container.textContent).toContain('当前会话');
         expect(container.textContent).toContain('全部会话');
         expect(container.textContent).toContain('全局助手');
@@ -138,10 +131,10 @@ describe('花费分析多 tab / 图-first（#272）', () => {
         const urls: string[] = [];
         render(serverFetch(urls));
         await flush();
-        expect(urls[0]).toBe('/api/cost/analysis?scope=chat&chat=c1');
+        expect(urls[0]).toBe('/api/cost/overview?scope=chat&chat=c1&version=__current');
 
         await clickTab('全局助手');
-        expect(urls).toContain('/api/cost/analysis?scope=all');
+        expect(urls).toContain('/api/cost/overview?scope=chat&chat=page-assistant&version=__current');
         expect(container.textContent).toContain('1 条逐请求记录');
         await clickTab('表格');
         expect(container.textContent).toContain('助手会话乙');

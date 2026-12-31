@@ -48,14 +48,16 @@ export interface CacheStateInput {
     lastRequestAt: number;
     inputTokens: number;
     cacheReadTokens: number;
-    /** provider id（定 TTL 表；缺省 = 5m 兜底） */
+    /** provider id（固定兜底表用；缺省 = 5m 兜底） */
     providerId?: string | null;
+    /** 动态估算的 TTL（新算法；缺省 = cacheTtlOf(providerId) 固定表兜底） */
+    ttlMs?: number;
     /** 价目（USD / 1M tokens）→ missExtraCost / missMultiple；缺 = 不算钱 */
     rates?: { input?: number; cacheRead?: number };
 }
 
 export function cacheStateOf(input: CacheStateInput): CacheState {
-    const ttlMs = cacheTtlOf(input.providerId);
+    const ttlMs = input.ttlMs !== undefined && input.ttlMs > 0 ? input.ttlMs : cacheTtlOf(input.providerId);
     const idleMs = Math.max(0, input.now - input.lastRequestAt);
     const expired = idleMs >= ttlMs;
     const expiring = !expired && idleMs >= ttlMs * CACHE_EXPIRING_RATIO;

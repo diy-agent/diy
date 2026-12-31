@@ -22,7 +22,7 @@ import {
     type GapBucketStat,
     type HighlightTarget,
 } from './derive';
-import { AttrPill } from './parts';
+import { AttrPill, RequestDetail } from './parts';
 import type { CostContextSegment, CostVersionStat } from './types';
 
 /** 表格分页大小（长表不一次渲染完） */
@@ -327,9 +327,9 @@ export function GapTable({
                     <tr className="border-b border-border">
                         <th className="px-1 py-1 text-left">间隔档位</th>
                         <th className="px-1 py-1 text-right">请求数</th>
-                        <th className="px-1 py-1 text-right">命中率</th>
-                        <th className="px-1 py-1 text-right">花费</th>
-                        <th className="px-1 py-1 text-right">多付</th>
+                        <th className="px-1 py-1 text-right" title="ΣcacheRead / Σinput（token 加权）">命中率(加权)</th>
+                        <th className="px-1 py-1 text-right" title="该档请求的花费合计（总费用）">总花费</th>
+                        <th className="px-1 py-1 text-right" title="未命中多花的钱（wasted）">多付(未命中)</th>
                         <th className="px-1 py-1 text-right">已知换段</th>
                         <th className="px-1 py-1 text-right">服务商侧</th>
                         <th className="px-1 py-1 text-right">我们破坏缓存</th>
@@ -457,6 +457,8 @@ export function requestSortValue(r: CostRow, key: RequestSortKey): number | stri
 
 export function RequestsTable({
     rows,
+    total,
+    detail,
     selectedId,
     onSelect,
     sort,
@@ -464,18 +466,23 @@ export function RequestsTable({
     page,
     onPageChange,
 }: {
+    /** 当前页的行（服务端分页：一页 50 行） */
     rows: readonly CostRow[];
+    /** 过滤后的总行数（服务端给） */
+    total: number;
+    /** 选中行的详情（含同一轮各 step；服务端按 id 取） */
+    detail?: { readonly row: CostRow; readonly turnRows: readonly CostRow[] } | null;
     selectedId: number | null;
-    onSelect: (id: number) => void;
+    onSelect: (id: number | null) => void;
     sort: { key: RequestSortKey; dir: 'asc' | 'desc' };
     onToggleSort: (key: RequestSortKey) => void;
     page: number;
     onPageChange: (page: number) => void;
 }): React.ReactNode {
-    if (rows.length === 0) {
+    if (total === 0) {
         return <div className="py-8 text-center text-xs text-muted-foreground">当前范围 / 过滤下没有请求</div>;
     }
-    const slice = rows.slice(page * REQUEST_PAGE_SIZE, (page + 1) * REQUEST_PAGE_SIZE);
+    const slice = rows;
     return (
         <>
             <div className="overflow-x-auto">
@@ -514,34 +521,53 @@ export function RequestsTable({
                     </thead>
                     <tbody>
                         {slice.map((r) => (
-                            <tr
-                                key={r.id}
-                                className={cn(
-                                    'cursor-pointer border-b border-border/50 hover:bg-accent/50',
-                                    selectedId === r.id && 'bg-accent',
-                                )}
-                                onClick={() => onSelect(r.id)}
-                            >
-                                <td className="px-1 py-1 tabular-nums">{timeStr(r.at)}</td>
-                                <td className="max-w-32 truncate px-1 py-1">{r.chatName}</td>
-                                <td className="px-1 py-1">{r.provider}</td>
-                                <td className="px-1 py-1 font-mono">{r.appVersion ?? '未记录'}</td>
-                                <td className="px-1 py-1 text-right tabular-nums">{r.step}</td>
-                                <td className="px-1 py-1 text-right tabular-nums">{num(r.inputTokens)}</td>
-                                <td className="px-1 py-1 text-right tabular-nums">{pct(r.hitRatio)}</td>
-                                <td className="px-1 py-1 text-right font-medium tabular-nums">{money(r.cost)}</td>
-                                <td className="px-1 py-1">
-                                    <AttrPill attr={r.attr} resetKind={r.resetKind} />
-                                    {r.diffText !== '' ? (
-                                        <span className="ml-1 text-muted-foreground">{r.diffText}</span>
-                                    ) : null}
-                                </td>
-                            </tr>
+                            <React.Fragment key={r.id}>
+                                <tr
+                                    className={cn(
+                                        'cursor-pointer border-b border-border/50 hover:bg-accent/50',
+                                        selectedId === r.id && 'bg-accent',
+                                    )}
+                                    onClick={() => onSelect(selectedId === r.id ? null : r.id)}
+                                >
+                                    <td className="px-1 py-1 tabular-nums">{timeStr(r.at)}</td>
+                                    <td className="max-w-32 truncate px-1 py-1">{r.chatName}</td>
+                                    <td className="px-1 py-1">{r.provider}</td>
+                                    <td className="px-1 py-1 font-mono">{r.appVersion ?? '未记录'}</td>
+                                    <td className="px-1 py-1 text-right tabular-nums">{r.step}</td>
+                                    <td className="px-1 py-1 text-right tabular-nums">{num(r.inputTokens)}</td>
+                                    <td className="px-1 py-1 text-right tabular-nums">{pct(r.hitRatio)}</td>
+                                    <td className="px-1 py-1 text-right font-medium tabular-nums">{money(r.cost)}</td>
+                                    <td className="px-1 py-1">
+                                        <AttrPill attr={r.attr} resetKind={r.resetKind} />
+                                        {r.diffText !== '' ? (
+                                            <span className="ml-1 text-muted-foreground">{r.diffText}</span>
+                                        ) : null}
+                                    </td>
+                                </tr>
+                                {/* 2026-12-31 用户：详情就在行下展开（不再放到页尾，隔着几百行看不方便） */}
+                                {selectedId === r.id ? (
+                                    <tr
+                                        data-testid={`request-detail-row-${String(r.id)}`}
+                                        className="border-b border-border/50 bg-muted/30"
+                                    >
+                                        <td colSpan={REQUEST_SORT_COLUMNS.length} className="px-2 py-2 align-top">
+                                            {detail !== undefined && detail !== null && detail.row.id === r.id ? (
+                                                <RequestDetail
+                                                    row={detail.row}
+                                                    rows={detail.turnRows}
+                                                    selectedId={selectedId}
+                                                    onSelect={onSelect}
+                                                />
+                                            ) : null}
+                                        </td>
+                                    </tr>
+                                ) : null}
+                            </React.Fragment>
                         ))}
                     </tbody>
                 </table>
             </div>
-            <Pager page={page} total={rows.length} pageSize={REQUEST_PAGE_SIZE} onChange={onPageChange} />
+            <Pager page={page} total={total} pageSize={REQUEST_PAGE_SIZE} onChange={onPageChange} />
         </>
     );
 }

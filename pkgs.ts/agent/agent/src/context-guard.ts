@@ -19,7 +19,7 @@
 
 import type { ModelMessage, ToolResultPart } from 'ai';
 
-import { estimateTokensOf, retainTokensOf, triggerTokensOf } from '@diy-agent/compaction';
+import { effectiveTriggerTokensOf, estimateTokensOf, retainTokensOf } from '@diy-agent/compaction';
 
 /**
  * 两个阀值**不是新旋钮**，全部来自 `@diy-agent/compaction`：
@@ -34,6 +34,9 @@ import { estimateTokensOf, retainTokensOf, triggerTokensOf } from '@diy-agent/co
 /** 太小的工具输出折了没意义，反而多一行噪音 */
 const MIN_COLLAPSIBLE_CHARS = 2_000;
 
+/** 缓存过期触发的上下文最小规模：太小的上下文压缩收益覆盖不了语义损失（讨论里的 >100k 口径） */
+export const CACHE_COMPACT_MIN_TOKENS = 100_000;
+
 export interface WatermarkOptions {
     /** 模型窗口（token）；未知就别调本函数 */
     windowTokens: number;
@@ -44,6 +47,25 @@ export interface WatermarkOptions {
      *（`estimateRequest`: system + tools + messages）。不给 = 0（只看 messages）。
      */
     fixedTokens?: number;
+    /** 配置上限（compact.json triggerTokens）；与窗口默认线取 min */
+    triggerTokens?: number;
+}
+
+
+/**
+ * 缓存过期触发判定（与 token 水位统一入口，纯函数）：
+ * idle ≥ TTL 且上下文规模够大（≥ minTokens）才值得压缩。
+ */
+export function cacheExpiredTriggerOf(input: {
+    cacheTtlMs?: number;
+    idleMs?: number;
+    totalTokens: number;
+    minTokens?: number;
+}): boolean {
+    const ttl = input.cacheTtlMs;
+    const idle = input.idleMs;
+    if (ttl === undefined || !(ttl > 0) || idle === undefined) return false;
+    return idle >= ttl && input.totalTokens >= (input.minTokens ?? CACHE_COMPACT_MIN_TOKENS);
 }
 
 export interface WatermarkResult {
@@ -145,8 +167,8 @@ export function diagnoseWatermark(messages: readonly ModelMessage[], options: Wa
     const foldableChars = countFoldableChars(messages);
     if (!(window > 0)) return { before, foldableChars };
     return {
-        // 与压缩同一把尺子（见函数头：这两个数不许自己拍）
-        trigger: triggerTokensOf(window),
+        // 与压缩同一把尺子：窗口默认线 与 配置上限 取 min
+        trigger: effectiveTriggerTokensOf(window, options.triggerTokens),
         // ⚠️ 与 `before` **同口径**：before 含 fixed（真发出去的量），所以 target 也得是总量。
         // 若写成 `retain − fixed` 再跟含 fixed 的 before 比，system 会被扣两次 —— 折得过狠。
         target: retainTokensOf(window),

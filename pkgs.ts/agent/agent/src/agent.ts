@@ -20,7 +20,7 @@ import { localISOString } from '@diy-agent/time';
 import { sha256Hex } from './sha256';
 
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
-import { estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
+import { cacheExpiredTriggerOf, CACHE_COMPACT_MIN_TOKENS, estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { contextWithSpan, endChildSpan, startChildSpan } from './tracing';
 import { parseEnvelopeObject } from '@diy-agent/context';
@@ -245,7 +245,8 @@ export interface RunOptions {
      */
     windowTokens?: number;
     /**
-     * 轮内首次超线（本步要发的东西超过触发线）时叫一次：**让 session 真压一次**。
+     * 轮内首次超线（本步要发的东西超过触发线）或缓存过期时叫一次：**让 session 真压一次**。
+     * kind = 'watermark'（token 超线）/ 'cache-expired'（idle ≥ TTL 且上下文够大）。
      *
      * 为什么在轮内也要压（2026-12-12 用户裁：自动压缩与手动压缩统一）：只折叠的话，
      * 历史一条没少、下一步还要再折一遍，而且折点每步变一次、prompt 缓存每步全 miss。
@@ -253,7 +254,15 @@ export interface RunOptions {
      * 本步仍然用折叠后的消息发（消息是 SDK 累积的，压缩改变不了本步）。
      * 一轮最多叫一次。
      */
-    onWatermark?: () => Promise<void> | void;
+    onWatermark?: (kind: 'watermark' | 'cache-expired') => Promise<void> | void;
+    /** 统一触发线：窗口默认线 与 配置上限（compact.json triggerTokens）取 min（thunk 热生效） */
+    getCompactTriggerTokens?: () => number | undefined;
+    /** 模型 prompt cache TTL 估计（ms）：用于缓存过期触发；不传 = 不判断缓存过期 */
+    cacheTtlMsOf?: (modelKey: string) => number | undefined;
+    /** 上一轮的请求起始时刻（本步 step 0 判 idle 用；轮内后续步用 lastCallStartedAt） */
+    initialLastRequestStartedAt?: number;
+    /** 缓存过期触发的最少上下文 token（缺省 CACHE_COMPACT_MIN_TOKENS = 100k） */
+    cacheCompactMinTokens?: number;
     /**
      * 失败轮留一份 case（`CapturedCase`，永不抛）：**由宿主注入**（entity-runtime 接
      * `captureCase(modelHome(), c)`）。不进这个文件静态 import：`case-capture.ts` 是
@@ -369,22 +378,12 @@ function staticObjectOf(opts: { systemNote?: string; toolsHint?: ToolsHint } = {
 /**
  * system 的**静态段**（不含信封 `help` / `vars`）：`context?` → `tools` → `conventions`（紧凑 JSON）。
  *
- * 与上下文信封分开：静态段由代码现拼（toolsHint / OUTPUT_CONVENTIONS / systemNote），
- * 改一个字节旧前缀就不可命中 —— 需要单独的指纹（`staticSigOf`），见 bot-runtime 的
- * 重启换段判据（2026-12-22 30071 事故：改一句 A2UI hint，4 个长会话全价重算）。
+ * 与上下文信封分开：静态段由代码现拼（toolsHint / OUTPUT_CONVENTIONS / systemNote）；
+ * 2026-12-27 u13 起这些内容已迁到 context provider（vars/updates），静态段只作兼容兜底，
+ * 不再参与独立的 static-changed 换段判据。
  */
 export function staticSectionsOf(opts: { systemNote?: string; toolsHint?: ToolsHint } = {}): string {
     return JSON.stringify(staticObjectOf(opts));
-}
-
-/** system 静态段指纹（sha256 前 12 位）—— 与上下文信封的 `helpSig` 并列的换段判据 */
-export function staticSigOf(opts: { systemNote?: string; toolsHint?: ToolsHint } = {}): string {
-    // u37：`conventions` 已变量化（context 会话的 sections 走 updates）—— 换段判据不再含它；
-    // 这里只哈希真正的静态段：context（systemNote）+ tools（toolsHint）。
-    const head: Record<string, unknown> = {};
-    if (opts.systemNote !== undefined && opts.systemNote.trim() !== '') head['context'] = opts.systemNote;
-    const core = { ...head, tools: toolsSectionOf(opts.toolsHint) };
-    return sha256Hex(JSON.stringify(core)).slice(0, 12);
 }
 
 /**
@@ -753,22 +752,44 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             // 每一步都留一行诊断（不管有没有折）：**超线但一条都折不动**是一个真实的状态
             // （2026-12-07 fl-01a24bb7：水位量到了 4MB，那条 content 型工具结果折不动，
             // 原样发出去 ⇒ 上游 400。当时日志里一个字都没有，只能靠事后翻 session 摘要猜）。
+            const triggerTokens = options.getCompactTriggerTokens?.();
             const watermarked =
                 options.windowTokens === undefined || stepNumber === 0
                     ? null
-                    : watermarkOf(messages, { windowTokens: options.windowTokens, fixedTokens: systemTokens });
+                    : watermarkOf(messages, {
+                          windowTokens: options.windowTokens,
+                          fixedTokens: systemTokens,
+                          ...(triggerTokens === undefined ? {} : { triggerTokens }),
+                      });
             const guarded = watermarked?.result ?? null;
             if (watermarked !== null) logWatermark(watermarked.diagnosis, watermarked.result);
             /*
-             * 轮内首次超线：除了折本步，还让 session **真压一次**（一轮最多一次）。
+             * 缓存过期触发（与 token 水位共用同一次 onWatermark）：
+             *   idle = 上一次模型请求起始时刻 → 现在；idle ≥ 模型 TTL 且上下文够大 ⇒ 视为自动压缩时机。
+             * 注：TTL 表由宿主注入（cacheTtlMsOf）；未知 = 不触发。
+             */
+            const totalTokens = systemTokens + estimateMessagesTokens(messages);
+            const lastStartedAt = lastCallStartedAt ?? options.initialLastRequestStartedAt;
+            const cacheTtlMs = options.cacheTtlMsOf?.(currentModelKey);
+            const cacheExpired = cacheExpiredTriggerOf({
+                ...(cacheTtlMs === undefined ? {} : { cacheTtlMs }),
+                ...(lastStartedAt === undefined ? {} : { idleMs: Date.now() - lastStartedAt }),
+                totalTokens,
+                ...(options.cacheCompactMinTokens === undefined
+                    ? {}
+                    : { minTokens: options.cacheCompactMinTokens }),
+            });
+            const triggerKind = guarded !== null ? 'watermark' : cacheExpired ? 'cache-expired' : null;
+            /*
+             * 轮内首次超线 / 缓存过期：除了折本步（若有），还让 session **真压一次**（一轮最多一次）。
              *
              * 折叠只是本步的临时视图：历史一条没少，下一步还要再折一遍，折点每步前移、
              * prompt 缓存每步全 miss（2026-12-12 用户指出）。真压一次之后，下一轮从更短的
              * transcript 起步，本步则照旧用折叠视图发出（SDK 累积的消息改不了）。
              */
-            if (guarded !== null && !watermarkCompacted) {
+            if (triggerKind !== null && !watermarkCompacted) {
                 watermarkCompacted = true;
-                await options.onWatermark?.();
+                await options.onWatermark?.(triggerKind);
             }
             const base = guarded === null ? messages : guarded.messages;
             // ② 变量增量（不折它：它是本步的新信息，而且很小）
