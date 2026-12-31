@@ -64,7 +64,13 @@ import {
 import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy-runtime';
 import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } from './wait-bus';
 import { openMcpHub, type McpHub } from './mcp';
-import { cacheStateOf, cacheTtlOf } from './cache-state';
+import { cacheStateOf } from './cache-state';
+import {
+    cacheTtlFor,
+    emptyCacheTtlEstimate,
+    readCacheTtlEstimate,
+    type CacheTtlEstimate,
+} from './cache-ttl';
 import { workerActivityByWork } from './worker-activity';
 import { createActivityFeed } from './activity-feed';
 import { backfillFlowWorkLevel, type FlowBackfillDb } from './flow-backfill';
@@ -546,6 +552,31 @@ const WORK_AUTHOR: Author = { id: 'work', name: 'Work 回执', color: '#a1a1aa',
 const WORK_STEPS_AUTHOR: Author = { id: 'work-steps', name: 'work-steps', color: '#a1a1aa', role: 'system' };
 const WORK_STEPS_SCAN_INTERVAL_MS = 60_000;
 let workStepsTimer: ReturnType<typeof setInterval> | undefined;
+/** 动态缓存 TTL 估算（生存分析滚窗；10 分钟刷新一次；运行期同步读快照） */
+const CACHE_TTL_REFRESH_INTERVAL_MS = 10 * 60_000;
+let cacheTtlEstimate: CacheTtlEstimate = emptyCacheTtlEstimate();
+let cacheTtlTimer: ReturnType<typeof setInterval> | undefined;
+let cacheTtlRefreshing = false;
+function refreshCacheTtlEstimate(): void {
+    if (cacheTtlRefreshing) return;
+    cacheTtlRefreshing = true;
+    void readCacheTtlEstimate(store.db as unknown as Parameters<typeof readCacheTtlEstimate>[0])
+        .then((next) => {
+            cacheTtlEstimate = next;
+        })
+        .catch((error: unknown) => {
+            log.warn('[cache-ttl] 动态 TTL 估算失败（沿用上次结果 / 固定兜底）', {}, error);
+        })
+        .finally(() => {
+            cacheTtlRefreshing = false;
+        });
+}
+function startCacheTtlRefresh(): void {
+    if (cacheTtlTimer !== undefined) clearInterval(cacheTtlTimer);
+    refreshCacheTtlEstimate();
+    cacheTtlTimer = setInterval(refreshCacheTtlEstimate, CACHE_TTL_REFRESH_INTERVAL_MS);
+    cacheTtlTimer.unref?.();
+}
 
 /**
  * Work 评审「状态类」通知（回执 / 回收留痕）落房间的 quiet 系统条目：
@@ -2115,12 +2146,13 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
             budget: config.compact,
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
             compactTriggerTokens: () => config.compact.triggerTokens,
-            // 缓存过期触发：按 provider TTL 表估（与底栏「缓存剩余」同一张表）
+            // 缓存过期触发：按历史数据动态估算的 TTL（生存分析滚窗；与底栏「缓存剩余」同一份估算；
+            // 冷启动 / 某 provider 样本不足时兜底回固定表）
             cacheTtlMsOf: (modelKey) => {
                 try {
-                    return cacheTtlOf(parseModelKey(modelKey).provider);
+                    return cacheTtlFor(cacheTtlEstimate, parseModelKey(modelKey).provider);
                 } catch {
-                    return cacheTtlOf(undefined);
+                    return cacheTtlFor(cacheTtlEstimate, undefined);
                 }
             },
             onCompact: (bot, event) => {
@@ -4282,6 +4314,7 @@ export async function createDiyApp(opts: {
 
     // work_steps 扫描器（Work #283 试验；独立于 flow-loop）：放 bootstrap 后，等房间 / chatOf 就绪再首扫
     mountWorkStepsLoop();
+    startCacheTtlRefresh();
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
     // 剩下的（用户再也不打开那个对话框 / 房间 id 早就换掉）靠 TTL 收，别让库只增不减。
@@ -5836,6 +5869,15 @@ export async function createDiyApp(opts: {
                     return {
                         sessions: sessions.map((session) => {
                             const rates = modelRatesOf(session.modelKey);
+                            const providerId =
+                                rates?.providerId ??
+                                (() => {
+                                    try {
+                                        return parseModelKey(session.modelKey).provider;
+                                    } catch {
+                                        return undefined;
+                                    }
+                                })();
                             return {
                                 ...session,
                                 stats: {
@@ -5845,7 +5887,8 @@ export async function createDiyApp(opts: {
                                         lastRequestAt: last.at,
                                         inputTokens: last.inputTokens,
                                         cacheReadTokens: last.cacheReadTokens ?? 0,
-                                        ...(rates === undefined ? {} : { providerId: rates.providerId }),
+                                        ...(providerId === undefined ? {} : { providerId }),
+                                        ttlMs: cacheTtlFor(cacheTtlEstimate, providerId),
                                         ...(rates?.cost === undefined
                                             ? {}
                                             : {
@@ -7125,6 +7168,7 @@ export async function createDiyApp(opts: {
         flowLoopSupervisor = undefined;
         if (workStepsTimer !== undefined) {
             clearInterval(workStepsTimer);
+            if (cacheTtlTimer !== undefined) clearInterval(cacheTtlTimer);
             workStepsTimer = undefined;
         }
         void mcpHub?.close();

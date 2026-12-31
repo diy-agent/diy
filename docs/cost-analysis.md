@@ -95,10 +95,17 @@
 
 ## 自动压缩触发（缓存过期 · `source=cache-state`）
 
-- TTL 表与底栏「缓存剩余」同一份（`apps/diy/server/cache-state.ts::cacheTtlOf`）：`opencode-go` 估 **40 分钟**，其它/未知 provider 兜底 **5 分钟**；
-  TTL 由宿主经 `cacheTtlMsOf` 注入 agent。底栏 75% 变色只是提示，不触发压缩。
-- 判定（`cacheExpiredTriggerOf`）：`idle ≥ TTL`（缓存已过期）**且** 上下文 token ≥ `100_000`（`CACHE_COMPACT_MIN_TOKENS`）；TTL/idle 未知不触发。
-  `idle = now − 上一次模型请求起始时刻`。
+- **TTL 不是固定表，而是从历史数据动态估算**（`apps/diy/server/cache-ttl.ts`，2026-12-30 讨论定下的算法）：
+  1. 滚动窗口最近 30 天，逐 `(chat, bot)` 看相邻请求 `idle = started_at − prev.at`；
+     失效 `fail = cache_read / input < 0.5`（`CACHE_TTL_FAIL_HIT_RATIO`），命中当右删失；
+  2. 剔除 `prefix_verdict` 为 `known-reset` / `unexpected`（前缀变了，不是 TTL 失效）；
+  3. 区间 `(prev.at, cur.at]` 内有压缩（manual/auto，干预）→ 该观察删失（`agent_context_compactions`）；
+  4. 按 gap 分桶（0–30d 对数式边界）+ 贝叶斯平滑 `(fail + 0.4)/(n + 20)` + isotonic（PAVA） 单调非降；
+  5. 阈值 `T = min { t : f(t) ≥ p* }`，`p* = 10%`（`CACHE_TTL_TARGET_FAIL_RATE`）；
+  6. 有效观察 < 100 的 provider / 冷启动 → 兜底固定表（`cacheTtlOf`：`opencode-go` 40m、其它/未知 5m）。
+  服务端每 10 分钟异步重算一份内存快照，经 `cacheTtlMsOf` 注入 agent；底栏「缓存剩余」也用同一份 TTL。
+- 判定（`cacheExpiredTriggerOf`）：`idle ≥ T`（缓存已过期）**且** 上下文 token ≥ `100_000`（`CACHE_COMPACT_MIN_TOKENS`）；T/idle 未知不触发。
+  `idle = now − 上一次模型请求起始时刻`。底栏 75% 变色只是提示，不触发压缩。
 - 两处检查共用同一判据：
   1. **轮首**（`turn-engine`）：命中则真压一次（`force: true`、`origin: 'auto'`、`reason: '缓存过期（idle ≥ TTL）'`、`source: 'cache-state'`），
      压完清空 idle 起点（防同轮 step 0 重复命中）并 `await onSegmentReset` 等换段落定。
