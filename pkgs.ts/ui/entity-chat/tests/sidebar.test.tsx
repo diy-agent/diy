@@ -1,13 +1,15 @@
-// sidebar.test.tsx —— 侧栏四块真的被铺出来了吗？（SSR 到字符串，不需要 DOM）
+// sidebar.test.tsx —— 侧栏两块真的被铺出来了吗？（SSR 到字符串，不需要 DOM）
 //
 // 为什么值得一个「渲染冒烟」：类型检查和纯函数测试盖不到「来源到底有没有被铺出来」——
 // 表现只是侧栏安静地空着。这里用 renderToStaticMarkup 断言：
-//   1. 有数据时内建四块都在（置顶 / 项目 / 历史 / 未归属）；
+//   1. 有数据时内建两块都在（项目 / 未归属）；
 //   2. 底部设置入口是可选的（宿主自己已有入口时不传，如工作台的标题栏）。
 //
 // 批 11 / u43（task bot 收敛）：任务（Work）不再住在 `chat.list` 里 —— 房间（项目 dir bot 房、
-// 未归属容器）来自 `chat.list`，Work 行来自 `works.list`（store 的 `works`）。地址也跟着换：
-// 项目 → `/project/<名>`，Work → `/work/<workId>`（旧 `/chat/task/<id>` 归一重定向）。
+// 未归属容器）来自 `chat.list`，Work 来自 `works.list`（store 的 `works`）。地址也跟着换：
+// 项目 → `/project/<名>`。
+// 批 15 / u55（2026-12-28）：Work 不进侧栏（含历史区）—— 侧栏只列 bot 行 + 蜂窝格，
+// Work 的历史（closed）从 bot 页 Works 里看；历史区整个撤掉。
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -88,16 +90,6 @@ function rowOf(html: string, href: string): string {
 	return html.split('class="group relative flex w-full').find((row) => row.includes(`href="${href}"`)) ?? '';
 }
 
-/**
- * 历史任务行的切分点（与项目树不同：没有 `relative`）。
- *
- * 单独立一个：历史行要断言「编号 / 项目 tag / 关闭时刻」这些只属于这一区的字段，
- * 用 `rowOf` 会切到项目树的行上去。
- */
-function historyRowOf(html: string, href: string): string {
-	return html.split('class="group flex w-full').find((row) => row.includes(`href="${href}"`)) ?? '';
-}
-
 /** 假客户端：房间走 chat.list、Work 走 tasks.list（批 11 / u43） */
 function clientOf(input: { rooms?: Chat[]; taskRows?: Chat[] } = {}): never {
 	const rooms = input.rooms ?? chats;
@@ -131,33 +123,17 @@ afterEach(() => {
 });
 
 describe('侧栏按注册表渲染', () => {
-	it('内建三块都在：项目树 / 历史任务 / 未归属', () => {
+	it('内建两块都在：项目树 / 未归属（Work 不进侧栏）', () => {
 		const html = render();
 		expect(html).toContain('项目');
 		expect(html).toContain('diy');
 		// 侧栏统一 @ 符号：项目行显示 @diy
 		expect(rowOf(html, '/project/diy')).toContain('>@<');
-		expect(html).toContain('data-sidebar-history');
-		expect(html).toContain('收工的任务');
 		expect(html).toContain('未归属');
 		expect(html).toContain('孤儿容器');
-	});
-
-	it('历史任务行显示任务编号（@n），老数据没编号就不画', () => {
-		// 用户 2026-12-09：历史任务列表要能看见任务序号。
-		// 项目树的任务行早就有（ChatRow），历史区漏了 —— 翻旧账时标题重名 / 被改过，
-		// 编号是唯一能认人的东西。
-		const html = render();
-		const closed = historyRowOf(html, '/work/task/t-closed');
-		expect(closed).toMatch(/>@42</);
-		// 位置与项目树一致：在状态图标之后、标题之前
-		expect(closed.indexOf('@42')).toBeLessThan(closed.indexOf('收工的任务'));
-		// 老数据没 number：不显示占位（0 / id 都不是编号）。
-		// 断言用 `>@n<` 这个形态，不用裸 `@` —— 切出来的这一行还会带上 buttons 的 class
-		// （里面就有 `&#x27;`），裸 `@` 会假阳性。
-		const legacy = historyRowOf(html, '/work/task/t-closed-legacy');
-		expect(legacy).toContain('老数据任务');
-		expect(legacy).not.toMatch(/>@\d+</);
+		// 批 15 / u55：Work 不进侧栏（含历史区）—— 历史块整个不画（历史从 bot 页 Works 看）
+		expect(html).not.toContain('data-sidebar-history');
+		expect(html).not.toContain('收工的任务');
 	});
 
 	it('运行态画在状态图标上：在跑的房染绿并呼吸，别的行不跟风', async () => {
@@ -285,17 +261,17 @@ describe('侧栏按注册表渲染', () => {
 
 	it('导航项是真链接（可以直接复制 / 中键新窗口）', () => {
 		const html = render();
-		// 项目行 = dir bot 房 → /project/<名>；Work 行 → /work/<workId>（批 11 / u43）
+		// 项目行 = dir bot 房 → /project/<名>（Work 不再是导航节点：批 15 / u55）
 		expect(html).toContain('href="/project/diy"');
-		expect(html).toContain('href="/work/task/t-open"');
+		expect(html).not.toContain('href="/work/task/t-open"');
 	});
 
-	it('已关闭的任务不进项目树（避免一处任务两处出现）', () => {
+	it('Work 不进侧栏导航（已关闭 / 未关闭都不画成导航行）', () => {
 		const html = render();
-		// 链接只出现一次 = 只在历史区那一行（项目树里不再有它）
-		expect(html.split('href="/work/task/t-closed"').length - 1).toBe(1);
-		// 未关闭的那个反过来：只在项目树里
-		expect(html.split('href="/work/task/t-open"').length - 1).toBe(1);
+		// 批 15 / u55：Work 从侧栏撤出（含历史区）；已关闭的 Work 在 bot 页 Works 里看
+		expect(html).not.toContain('href="/work/task/t-closed"');
+		expect(html).not.toContain('href="/work/task/t-open"');
+		expect(html).not.toContain('收工的任务');
 	});
 
 	it('底部设置入口可选：不传就不渲染（工作台把它放在标题栏）', () => {
@@ -320,9 +296,9 @@ describe('rail 收起态图标：会话首字（u84）', () => {
 
 	it('收起态每个会话行中间显示首字，不再画容器形状图标', () => {
 		const html = renderToStaticMarkup(<Sidebar {...HOST} open={false} />);
-		// 项目 diy → D；未关闭任务「在跑的任务」→ 在；未归属「孤儿容器」→ 孤
+		// 项目 diy → D；未归属「孤儿容器」→ 孤（Work 不进侧栏：无 Work 行）
 		expect(anchorOf(html, '/project/diy')).toContain('>D<');
-		expect(anchorOf(html, '/work/task/t-open')).toContain('>在<');
+		expect(html).not.toContain('/work/task/t-open');
 		expect(anchorOf(html, '/chat/stock-1')).toContain('>孤<');
 		// 收起态不再用 lucide 形状图标充当图标
 		expect(html).not.toContain('lucide-folder');

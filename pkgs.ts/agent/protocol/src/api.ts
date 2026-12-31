@@ -342,7 +342,10 @@ export const worksApi = RpcSchema.group({
                 }),
             },
         }),
-        /** 某个 Work 的全部事件（worker 节点 / 评审回执 / 工作流阶段；按 seq 正序） */
+        /**
+         * 某个 Work 的全部事件（worker 节点 / 评审回执 / 工作流阶段；按 seq 正序）。
+         * ⚠ 每条 `seq` 是 work_events 整表自增的**全局 #seq**（不是本 Work 的条数/序号）。
+         */
         events: RpcSchema.unary({
             input: { id: Id.describe('Work id') },
             output: Any,
@@ -408,11 +411,16 @@ export const worksApi = RpcSchema.group({
             },
             output: Any,
         }),
-        /** 父的评审 inbox（worker 回执 + 父指令；按 seq 正序；sinceSeq 增量） */
+        /** 父的评审 inbox（worker 回执 + 父指令；按 seq 正序；sinceSeq 增量；seq 是全局 #seq） */
         reviewInbox: RpcSchema.unary({
             input: {
                 workId: Id.describe('Work id'),
-                sinceSeq: z.number().int().min(0).optional().describe('只取 seq 大于它的回执'),
+                sinceSeq: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .optional()
+                    .describe('只取 seq 大于它的回执（seq = work_events 整表自增的全局 #seq，不是本 Work 条数）'),
                 limit: z.number().int().min(1).max(200).optional(),
             },
             output: Any,
@@ -1464,7 +1472,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'history.overview':
         '先看这里：一轮 / 一个WorkItem / 一个批次一行的工作单元目录（人话 + 结果 + 关联数），不知道从哪查时先过一遍',
     'history.search':
-        '定位历史：在对话 / 决策 / 执行 / 工作 / 产物 / 记忆里按关键词 + 过滤条件找，只回片段与 ref，分页用 nextCursor',
+        '定位历史：在对话 / 决策 / 执行 / 工作 / 产物 / 记忆里按关键词 + 过滤条件找，只回片段与 ref，分页用 nextCursor；' +
+        '不带 filters.chatId/chatIds 的跨全库查询必须显式给 scope（否则报错，防全表扫 >30s）',
     'history.get': '按 ref 取原文（结构化切片 + nextOffset 续读）—— 摘录/回包都不算证据，结论要落到这里',
     'history.related': '从一条记录追关联：讨论它的对话 / 实现它的WorkItem与批次 / 产出的产物 / model supersedes',
     'history.messages':
@@ -1557,13 +1566,14 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'works.steps.receipt': '记一条步骤回执（requestId 缺省=当前 rev；匹配当前 rev 才 done，否则 stale）',
     'works.steps.complete': '完成一条步骤（open/waiting → done）',
     'works.steps.cancel': '取消一条步骤（软取消，行留事件留痕）',
-    'works.events': '某个 Work 的全部事件（worker 节点 / 评审回执 / 工作流阶段；按 seq 正序）',
+    'works.events':
+        '某个 Work 的全部事件（worker 节点 / 评审回执 / 工作流阶段；按 seq 正序；seq 是整表自增的全局 #seq，不是本 Work 条数）',
     'works.report': 'worker 回报（review-request / blocked / merged）；幂等 eventId；可选通知父房间',
     'works.reviewApprove': '父复核通过：review_state→approved（只记决策，不自动合入、不改 WorkItem 状态、不替人验收）',
     'works.reviewReject': '父打回（reason 必填）：review_state→rejected + 给 worker 房投唤醒消息',
     'works.reviewAuthorizeMerge': '父授权合入（同 attempt + 版本只一次，幂等）+ 通知 worker',
     'works.reviewReclaim': '父回收（需已有 worker 回执；幂等）：留痕 quiet + review_state 无结论→abandoned',
-    'works.reviewInbox': '父的评审 inbox（worker 回执 + 父指令；按 seq 正序；sinceSeq 增量）',
+    'works.reviewInbox': '父的评审 inbox（worker 回执 + 父指令；按 seq 正序；sinceSeq 增量；seq = 全局 #seq）',
     'works.reviewWait': '等新回执（长轮询）',
     'works.reviewPending': '父的待办评审视图：Work 评审态 + 最新回执 + nextActions + 一句话下一步', 
     'workItems.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
@@ -1933,7 +1943,10 @@ export const historyApi = RpcSchema.group({
         search: RpcSchema.unary({
             input: {
                 q: z.string().optional().describe('关键词（空格分隔 = 都要命中；在抽取后的纯文本上搜，中文子串可搜）'),
-                scope: z.array(historyScopeEnum).optional().describe('只查这几类（缺省全部）'),
+                scope: z
+                    .array(historyScopeEnum)
+                    .optional()
+                    .describe('只查这几类（缺省全部；没给 filters.chatId/chatIds 时必须显式给，防跨全库全表扫）'),
                 filters: z
                     .object({
                         time: z

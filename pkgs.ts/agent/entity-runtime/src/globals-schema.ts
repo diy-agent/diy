@@ -290,6 +290,9 @@ export const AssembleGlobalsSchema = z.object({
                         at: z.string().describe('发生时刻（本地时区，`YYYY-MM-DD HH:mm`）'),
                         kind: z.enum(['decision', 'pitfall', 'review', 'progress', 'learn']).describe('日志种类'),
                         text: z.string().describe('一句结论（事件句；不是流水账）'),
+                        writer: z
+                            .string()
+                            .describe('作者（bot 名/id；不是本 bot 写的标「他人写」；老日志无作者也是「他人写」）'),
                     }),
                 )
                 .describe('最近的任务日志（时间正序；上限 24 条）'),

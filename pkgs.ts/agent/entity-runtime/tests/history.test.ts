@@ -534,7 +534,8 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
         store.appendItem(chatId, chatItem('u-1', 1000, '普通对话 关键词甲乙', { turn: 1 }) as never);
         store.appendJournal(chatId, { kind: 'decision', text: '决定：统一走新入口' });
 
-        const res = historySearch(store.db, { filters: { kinds: ['decision'] } });
+        // 2026-12-31 Work #304 u4：无 chatId 要显式 scope
+        const res = historySearch(store.db, { scope: ['decision'], filters: { kinds: ['decision'] } });
         expect(res.results.length).toBeGreaterThan(0);
         expect(res.results.every((r) => r.source === 'journal')).toBe(true);
         store.db.close();

@@ -268,13 +268,16 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                 }
                 const current = await requireWorkItem(host, workId, id);
                 const moved = await host.store.moveWorkItem(workId, id, toWorkId);
+                const writer = host.botId === undefined ? {} : { writer: host.botId };
                 await host.store.appendJournal(workId, {
                     kind: 'decision',
                     text: `WorkItem #${String(current.number)}（${workItemLabel(current.workitem, 30)}）移到 Work ${toWorkId} #${String(moved.number)}`,
+                    ...writer,
                 });
                 await host.store.appendJournal(toWorkId, {
                     kind: 'decision',
                     text: `从 Work ${workId} 移入 WorkItem #${String(moved.number)}（${workItemLabel(moved.workitem, 30)}）`,
+                    ...writer,
                 });
                 return { ok: true, fromWorkId: workId, toWorkId, item: itemOf(moved) };
             },
@@ -303,6 +306,7 @@ export function workItemTools(host: WorkItemHost): ToolSet {
                     await host.store.appendJournal(workId, {
                         kind: 'decision',
                         text: `取消WorkItem #${String(current.number)}（${workItemLabel(current.workitem, 30)}）：${reason}`,
+                        ...(host.botId === undefined ? {} : { writer: host.botId }),
                     });
                     dropped.push(id);
                 }

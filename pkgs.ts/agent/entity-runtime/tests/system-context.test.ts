@@ -563,3 +563,32 @@ describe('skills 节：索引是 名字 → 说明 map（2026-12-16）', () => {
         expect(readFileSync(file, 'utf8')).toContain('正文');
     });
 });
+
+describe('cwd 节：目录不存在 / cwdInfo（2026-12-31 Work #304 u2）', () => {
+    it('cwd 指向不存在的目录 → note 标「目录不存在」（不再装作正常）', () => {
+        const repo = tmp();
+        const missing = join(repo, 'gone-worktree');
+        const ctx = createChatContext({
+            spec: { id: 'worker:w-1', type: 'worker', data: {} },
+            cwd: missing,
+            skillsRoot: join(tmp(), 'skills'),
+        });
+        const system = ctx.open().system;
+        expect(system).toContain(missing);
+        expect(system).toContain('目录不存在');
+    });
+
+    it('cwdInfo 现取值（path/note/isFallback）原样进 cwd 与 dirs.workdir', () => {
+        const repo = tmp();
+        const ctx = createChatContext({
+            spec: { id: 'worker:w-2', type: 'worker', data: {} },
+            cwd: repo,
+            cwdInfo: () => ({ path: repo, note: '目录不存在：/old（已随最新 worktree 更新）', isFallback: true }),
+            skillsRoot: join(tmp(), 'skills'),
+        });
+        const system = ctx.open().system;
+        expect(system).toContain('已随最新 worktree 更新');
+        expect(system).toContain('"isFallback":true');
+        expect(varsOf(system)).toContain(repo);
+    });
+});

@@ -13,7 +13,7 @@
 //     在跑的动效也是主 bot 状态图标那一份（statusMotion：呼吸 / 扩散 / 旋转，用户偏好共用）。
 //     worker 活动来自服务端按 Work 投影的 `worksWorker.list().activity`（u85）——
 //     worker 会话不进 chat.list，界面自己算不出 running / queued / pendingAsks / unread / broken。
-//   · closed 的 Work 不占格子（历史区已有入口）。铺不下就自动换行（不截断）。
+//   · closed 的 Work 不占格子（历史在 bot 页 Works 里看）。铺不下就自动换行（不截断）。
 //   · 密度三档（`honeyDensity.ts`）：
 //       one-line 单行        —— 小格挤在 bot 行里；
 //       two-line 多行简单    —— bot 行 + 下一行小格；
