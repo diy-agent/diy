@@ -177,6 +177,21 @@ export function diagnoseWatermark(messages: readonly ModelMessage[], options: Wa
     };
 }
 
+/**
+ * 折叠视图的「哪几条被折了」签名（等长 0/1 串；`guarded` 是 `watermarkOf` 返回的那份）。
+ *
+ * 两边同下标逐个比引用：`watermarkOf` 折过的消息是新建对象、没折的 push 原引用。
+ * 签名变了 = 折点前移 / 后退 ⇒ 相对上一条发出过的请求，前缀被改写了（调用方据此登记换段）。
+ */
+export function guardFoldSigOf(
+    messages: readonly ModelMessage[],
+    guarded: readonly ModelMessage[],
+): string {
+    let sig = '';
+    for (let i = 0; i < guarded.length; i += 1) sig += guarded[i] === messages[i] ? '0' : '1';
+    return sig;
+}
+
 /** 消息里**可折**的字符数（工具结果的长文本 + content 型里的长文本块） */
 function countFoldableChars(messages: readonly ModelMessage[]): number {
     let total = 0;

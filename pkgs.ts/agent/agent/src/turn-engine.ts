@@ -2235,6 +2235,11 @@ export class TurnEngine {
                             // 静默：真发不出去的错会由本步的请求自己报
                         }
                     },
+                    // 折点本步又变了（后续步 token 还在涨 → 从最早多折几条）：再登记一条换段
+                    // （只登记首次触发那一次不够：下一步折点前移，预检又判 unexpected）
+                    onGuardFold: async () => {
+                        await this.deps.onSegmentReset?.(GUARD_FOLD_SEGMENT_REASON);
+                    },
                     ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
                     ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
                     ...(this.deps.onRawRequest === undefined ? {} : { onRawRequest: this.deps.onRawRequest }),

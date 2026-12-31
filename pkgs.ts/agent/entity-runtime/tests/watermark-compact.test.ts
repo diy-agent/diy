@@ -14,6 +14,7 @@ import {
     BASE_BACKOFF_MS,
     DEFAULT_MAX_STEPS,
     GUARD_FOLD_SEGMENT_REASON,
+    guardFoldSigOf,
     MAX_RETRIES,
     TurnEngine,
     type AgentEvent,
@@ -149,5 +150,62 @@ describe('轮内水位折叠但无旧历史可压（compact 返回 null）', () 
         expect(resets).toEqual([GUARD_FOLD_SEGMENT_REASON]);
         // 轮内没报错
         expect(events.some((event) => event.type === 'turn.end' && !event.result.failed)).toBe(true);
+    });
+
+    it('同一步之后的折点又变了（onGuardFold）⇒ 再登记一条换段（一次不够）', async () => {
+        const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
+        const resets: string[] = [];
+        const run = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
+            const turnId = input.turnId ?? 'turn';
+            yield { seq: 1, type: 'run.started', turnId, messageId: 'm1' };
+            // 首次超线：onWatermark 登记一条；后续步折点又变了：onGuardFold 再登记一条
+            await input.onWatermark?.('watermark');
+            await input.onGuardFold?.();
+            yield { seq: 2, type: 'text.delta', messageId: 'm1', delta: '收到' };
+            yield {
+                seq: 3,
+                type: 'run.finished',
+                turnId,
+                finishReason: 'stop',
+                steps: 1,
+                maxOutputTokens: input.maxOutputTokens ?? 0,
+            };
+            yield { seq: 4, type: 'run.completed', turnId };
+        } as (input: RunOptions) => AsyncIterable<AgentEvent>;
+        const events: SessionEvent[] = [];
+        const session = new TurnEngine({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
+            bot: BOT,
+            modelKey: 'm',
+            compactor: { name: 'null-compactor', compact: () => null },
+            allocateTurn: (): Turn => ({ turn: 1, turnId: 'turn-1' }),
+            maxSteps: DEFAULT_MAX_STEPS,
+            maxRetries: MAX_RETRIES,
+            stallRetryBackoffMs: BASE_BACKOFF_MS,
+            run,
+            onSegmentReset: (reason) => {
+                resets.push(reason);
+            },
+        });
+        session.subscribe((event) => events.push(event));
+        await session.post({ messageId: 'm1', text: '继续干活' });
+        expect(resets).toEqual([GUARD_FOLD_SEGMENT_REASON, GUARD_FOLD_SEGMENT_REASON]);
+        expect(events.some((event) => event.type === 'turn.end' && !event.result.failed)).toBe(true);
+    });
+});
+
+describe('guardFoldSigOf：折叠视图的「哪几条被折了」签名', () => {
+    it('同下标引用不同 = 1（被折）；折点前移 ⇒ 签名变', () => {
+        const a = { role: 'user', content: 'a' } as const;
+        const b = { role: 'tool', content: 'b' } as const;
+        const aFold = { role: 'user', content: 'a-folded' } as const;
+        const bFold = { role: 'tool', content: 'b-folded' } as const;
+        const messages = [a, b];
+        expect(guardFoldSigOf(messages, [a, b])).toBe('00');
+        expect(guardFoldSigOf(messages, [aFold, b])).toBe('10');
+        expect(guardFoldSigOf(messages, [aFold, bFold])).toBe('11');
+        // 折点前移（多折一条）⇒ 与上一步的签名不同（调用方据此再登记换段）
+        expect(guardFoldSigOf(messages, [aFold, bFold])).not.toBe(guardFoldSigOf(messages, [aFold, b]));
     });
 });
