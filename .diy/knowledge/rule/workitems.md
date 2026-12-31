@@ -11,7 +11,7 @@ updated: 2026-12-31
 
 - **一个 Work = 一个完整需求的单元**（一摊可验收的完整需求），不是「一条零碎诉求一个 Work」。零碎需求先进最相近的已有 Work 的账本（一条 WorkItem）。
 - **需求随时可能归并 / 重组**：写码前、讨论中、发现重复或同主题时，把零碎 WorkItem 移到更合适的 Work（搬完在原 / 目标 Work 各记一条 journal）；空掉 / 脱离原需求的 Work 可以关掉，别让同一件事散在多张 Work 里。
-- **跨 Work 移动能力**：agent 工具 `workitem_move({ workId, id, toWorkId })`；RPC `workItems.move({ id, workItemId, toWorkId })`。目标 Work 重新分配 `id` / 号（`u<n>` / `#n`）与 `seq`（号只在 Work 内唯一且不回收），正文 / 状态 / 优先级 / 交付 / 回执原样带走。
+- **跨 Work 移动能力**：agent 工具 `workitem_move({ workId, id, toWorkId })`；RPC `workItems.move({ id, workItemId, toWorkId })`。**同项目内**移动（目标 Work 已归档 / 跨项目被拒；源 / 目标存在性与这一校验在 store 层统一做，RPC 与工具共用；整段在事务里）。目标 Work 重新分配 `id` / 号（`u<n>` / `#n`）与 `seq`（号只在 Work 内唯一且不回收），正文 / 状态 / 优先级 / 交付 / 回执与挂在它名下的产物（`work_artifacts`）一起搬；历史 `work_journal` / `work_events` 引用保持原 Work（已发生的事实不跟着改名）。
 - **新建 Work 时**（`works.create` / 界面「新建任务」）：标题是这摊完整需求的名字；`workItems` 至少 1 条且**每条必须带 `priority`**（P0-P3）。界面对话框里一行一条：`P0-P3` + 空格 + 内容（例：`P1 修导航聚焦`）。
 - **dbot 视角**：在已有 Work 里添零碎需求前先想「它是不是该归到已有 Work」；跨 Work 找错家了用 `workitem_move` 搬过去，别新建一张 Work。
 

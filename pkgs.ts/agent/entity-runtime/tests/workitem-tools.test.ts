@@ -229,6 +229,11 @@ describe('workitem 工具面', () => {
             workId: 't-from',
             items: [{ workitem: '零碎需求', priority: 'P1' }],
         });
+        store.attachArtifact('t-from', {
+            url: 'https://example.com/a',
+            kind: 'link',
+            workItemId: 'u1',
+        });
         const moved = (await toolOf(tools, 'workitem_move').execute({
             workId: 't-from',
             id: 'u1',
@@ -240,9 +245,37 @@ describe('workitem 工具面', () => {
         expect(store.listWorkItems('t-to').map((item) => item.workitem)).toEqual(['已有的', '零碎需求']);
         expect(store.journalOf('t-from', 24).some((line) => line.text.includes('移到 Work t-to'))).toBe(true);
         expect(store.journalOf('t-to', 24).some((line) => line.text.includes('从 Work t-from 移入'))).toBe(true);
+        // 挂在 WorkItem 名下的产物跟着搬（目标 Work + 新 id 下可见，原 Work 下不再有）
+        expect(store.listArtifacts('t-to', moved.item.id).some((artifact) => artifact.url === 'https://example.com/a')).toBe(true);
+        expect(store.listArtifacts('t-from', 'u1')).toHaveLength(0);
         await expect(
             toolOf(tools, 'workitem_move').execute({ workId: 't-to', id: moved.item.id, toWorkId: 't-to' }),
         ).rejects.toThrow(/已经在目标 Work/);
+
+        // 工具路径同样被 store 校验拦住：目标已归档 / 跨项目
+        store.saveWork({
+            id: 't-closed',
+            title: '归档 Work',
+            projectId: TEST_PROJECT_ID,
+            dir: null,
+            status: 'closed',
+            closedAt: 1,
+        });
+        await expect(
+            toolOf(tools, 'workitem_move').execute({ workId: 't-to', id: moved.item.id, toWorkId: 't-closed' }),
+        ).rejects.toThrow(/已归档/);
+        store.saveProject({ id: 'proj:other', name: '别的项目', dir: null, createdAt: 1 });
+        store.saveWork({
+            id: 't-other-proj',
+            title: '别的项目的 Work',
+            projectId: 'proj:other',
+            dir: null,
+            status: 'open',
+            closedAt: null,
+        });
+        await expect(
+            toolOf(tools, 'workitem_move').execute({ workId: 't-to', id: moved.item.id, toWorkId: 't-other-proj' }),
+        ).rejects.toThrow(/同一项目/);
     });
 });
 

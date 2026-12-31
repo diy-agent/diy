@@ -6854,49 +6854,23 @@ export async function createDiyApp(opts: {
                  * 目标 Work 重新分配 id / 号 / seq；正文 / 状态 / 优先级 / 交付 / 回执原样带走；两边各记 journal。
                  */
                 move: async ({ input }) => {
-                    if (input.id === input.toWorkId) {
-                        throw new Error('WorkItem 已经在目标 Work 上（来源与目标相同）', {
-                            cause: { code: 'workitem/same-work' },
-                        });
-                    }
-                    const current = await store.workItemOf(input.id, input.workItemId);
-                    if (current === undefined) {
-                        throw new Error(`没有这条WorkItem：${input.workItemId}`, {
-                            cause: { code: 'agent/workitem-not-found' },
-                        });
-                    }
-                    const fromWork = await store.workOf(input.id);
-                    const toWork = await store.workOf(input.toWorkId);
-                    if (toWork === undefined) {
-                        throw new Error(`目标 Work 不存在：${input.toWorkId}`, {
-                            cause: { code: 'work/not-found' },
-                        });
-                    }
-                    if (fromWork === undefined) {
-                        throw new Error(`来源 Work 不存在：${input.id}`, {
-                            cause: { code: 'work/not-found' },
-                        });
-                    }
-                    if (toWork.status === 'closed') {
-                        throw new Error(`目标 Work 已归档，不能移入：${input.toWorkId}`, {
-                            cause: { code: 'work/closed' },
-                        });
-                    }
+                    // 校验（源 / 目标存在、目标未归档、同项目、WorkItem 存在）与整段事务都在 store.moveWorkItem 里 ——
+                    // RPC 与 agent 工具共用同一条路。
+                    const before = await store.workItemOf(input.id, input.workItemId);
                     const moved = await store.moveWorkItem(input.id, input.workItemId, input.toWorkId);
-                    if (fromWork.projectId !== toWork.projectId) {
-                        // 跨项目搬：两边项目房都要重拉 works 投影
-                        broadcast(fromWork.projectId, { kind: 'ledger.changed' });
-                        broadcast(toWork.projectId, { kind: 'ledger.changed' });
-                    }
+                    const [fromWork, toWork] = await Promise.all([
+                        store.workOf(input.id),
+                        store.workOf(input.toWorkId),
+                    ]);
                     await announceWorkItemAction({
                         workId: input.id,
-                        text: `WorkItem #${String(current.number)}「${briefWorkItem(current.workitem)}」移到 Work #${String(toWork.number ?? '?')}`,
+                        text: `WorkItem #${String(before?.number ?? '?')}「${briefWorkItem(before?.workitem ?? moved.workitem)}」移到 Work #${String(toWork?.number ?? '?')}`,
                         kind: 'workitem',
                         paths: ['workItems'],
                     });
                     await announceWorkItemAction({
                         workId: input.toWorkId,
-                        text: `从 Work #${String(fromWork.number ?? '?')} 移入 WorkItem #${String(moved.number)}「${briefWorkItem(moved.workitem)}」`,
+                        text: `从 Work #${String(fromWork?.number ?? '?')} 移入 WorkItem #${String(moved.number)}「${briefWorkItem(moved.workitem)}」`,
                         kind: 'workitem',
                         paths: ['workItems'],
                     });

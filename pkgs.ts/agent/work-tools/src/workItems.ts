@@ -248,12 +248,12 @@ export function workItemTools(host: WorkItemHost): ToolSet {
 
         workitem_move: tool({
             description:
-                '**何时用**：把一条 WorkItem 归并到另一个 Work（一个 Work = 一个完整需求单元；零碎需求应收拾到合适的 Work 里）。' +
-                '**效果**：把 `id` 从 `workId` 移到 `toWorkId`（目标 Work 重新分配号；正文 / 状态 / 优先级 / 交付原样带走），两边各记一条 journal。',
+                '**何时用**：把一条 WorkItem 归并到同项目下另一个 Work（一个 Work = 一个完整需求单元；零碎需求应收拾到合适的 Work 里）。' +
+                '**效果**：把 `id` 从 `workId` 移到 `toWorkId`（目标 Work 重新分配号；正文 / 状态 / 优先级 / 交付与名下产物一起带走；目标已归档 / 跨项目被拒），两边各记一条 journal。',
             inputSchema: z.object({
                 workId: z.string().min(1).describe('来源 Work id（必填；取自上下文 vars.works 条目的 id）'),
                 id: z.string().min(1).describe('要移动的 WorkItem id（如 `u3`）'),
-                toWorkId: z.string().min(1).describe('目标 Work id（同一个项目下的另一个 Work）'),
+                toWorkId: z.string().min(1).describe('目标 Work id（同项目下另一个未归档的 Work）'),
             }),
             execute: async ({ workId: workIdInput, id, toWorkId: toWorkIdInput }) => {
                 if (host.workerScope === true) {

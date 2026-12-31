@@ -938,14 +938,15 @@ export const workItemsApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 跨 Work 移动一条 WorkItem（2026-12-31 Work #311）：把零碎需求归并到合适的 Work 单元。
-         * 目标 Work 重新分配 id / 号 / seq；正文 / 状态 / 优先级 / 交付 / 回执原样带走；两边各记 journal。
+         * 同项目内跨 Work 移动一条 WorkItem（2026-12-31 Work #311）：把零碎需求归并到合适的 Work 单元。
+         * 目标 Work 重新分配 id / 号 / seq；正文 / 状态 / 优先级 / 交付 / 回执与挂在它名下的产物一起带走；
+         * 目标已归档 / 跨项目 / 来源或目标不存在 → 拒。两边各记 journal。
          */
         move: RpcSchema.unary({
             input: {
                 id: Id.describe('来源 Work（任务）id'),
                 workItemId: Id.describe('要移动的 WorkItem id'),
-                toWorkId: Id.describe('目标 Work（任务）id（同项目下的另一个 Work）'),
+                toWorkId: Id.describe('目标 Work（任务）id（同项目下的另一个 Work；目标已归档拒绝）'),
             },
             output: Any,
         }),

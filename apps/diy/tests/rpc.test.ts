@@ -416,6 +416,11 @@ describe('/rpc 房间事件流', () => {
                     status: 'open',
                     priority: 'P1',
                 }).id;
+                seed.attachArtifact('task:t-001', {
+                    url: 'https://example.com/moved',
+                    kind: 'link',
+                    workItemId: itemId,
+                });
             } finally {
                 seed.db.close();
             }
@@ -443,11 +448,31 @@ describe('/rpc 房间事件流', () => {
             });
             expect(dst.rows.map((row) => row.workitem)).toEqual(['已有条目', '零碎需求']);
             expect(dst.priority).toBe('P1');
+            // 挂在 WorkItem 名下的产物跟着搬到目标 Work + 新 id
+            const movedArtifacts = await binding.invoke<unknown, { rows: Array<{ url: string }> }>(
+                'diy.workItems.artifacts',
+                { input: { id: created.id, workItemId: moved.item.id } },
+            );
+            expect(movedArtifacts.rows.some((row) => row.url === 'https://example.com/moved')).toBe(true);
             await expect(
                 binding.invoke('diy.workItems.move', {
                     input: { id: created.id, workItemId: moved.item.id, toWorkId: created.id },
                 }),
             ).rejects.toThrow();
+            // 目标是已归档的 Work → 拒
+            const closedTarget = await binding.invoke<unknown, { id: string }>('diy.works.create', {
+                input: {
+                    projectId: 'proj:diy',
+                    title: '归档目标',
+                    workItems: [{ workitem: '归档目标条目', priority: 'P2' }],
+                },
+            });
+            await binding.invoke('diy.works.update', { input: { id: closedTarget.id, status: 'closed' } });
+            await expect(
+                binding.invoke('diy.workItems.move', {
+                    input: { id: created.id, workItemId: moved.item.id, toWorkId: closedTarget.id },
+                }),
+            ).rejects.toThrow(/已归档/);
         } finally {
             transport.close();
         }
