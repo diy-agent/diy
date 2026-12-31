@@ -115,11 +115,11 @@ export interface ChatContextOptions {
      */
     readonly self?: () => SelfValue | undefined;
     /**
-     * 目录三层的头两项（`workdir` 就是 `cwd`）：**项目目录 / 专属目录**。
+     * 目录的头两项：**项目目录 / 专属目录**（工作目录就是 `cwd.path`，不重复投 —— Work #328 u1）。
      *
      * 为什么要它（2026-12-08 用户裁）：`worktrees` 节删掉之后，模型连「这次该在哪个目录动手」
      * 都只能从 `cwd` 一处推；而「项目在哪」「这个任务自己的记录放哪」是两件不同的事：
-     * 前者稳定、后者是产物的家。三样分开投，模型才不用猜（##213/214）。
+     * 前者稳定、后者是产物的家。两项分开投，模型才不用猜（##213/214）。
      */
     readonly dirs?: { readonly project?: string; readonly home?: string };
     /**
@@ -158,7 +158,14 @@ function ancestorDirs(from: string): string[] {
     return out;
 }
 
-/** 任务日志（append-only）：宿主给取数函数；空 = 整节缺席 */
+/**
+ * 任务日志（append-only）：宿主给取数函数；空 = 整节缺席。
+ *
+ * entries 是 **map（键 = seq）** 而不是数组（Work #328 u1，2026-12-31）：
+ * 数组按**下标** diff，满 24 条后每追加一条、最早那条被挤出 → 24 个下标全部位移 →
+ * 整份 ~9KB 全部重发（实测单条更新 9282B / 53 处变更）。键 = seq 后：追加只发 1 条 set、
+ * 淘汰只发 1 条 delete（旧条目的键不动）。JSON 数字键按升序枚举 ⇒ 仍是时间正序。
+ */
 function journalProvider(
     get?: () => readonly JournalEntry[],
     writerLabel?: (writer: string | undefined) => string,
@@ -169,14 +176,19 @@ function journalProvider(
             const entries = get?.() ?? [];
             if (entries.length === 0) return undefined;
             return {
-                entries: entries.map((entry) => ({
-                    // 2026-12-21 用户：日志里的时间要人能直接读懂（本地时区）—— 不用 ISO 数字串
-                    at: localTimeText(new Date(entry.at)),
-                    kind: entry.kind,
-                    text: entry.text,
-                    // 2026-12-31 Work #304 u1：每条日志带作者 —— 防 owner 与 worker 互相误认待办
-                    writer: writerLabel === undefined ? (entry.writer ?? '他人写') : writerLabel(entry.writer),
-                })),
+                entries: Object.fromEntries(
+                    entries.map((entry) => [
+                        String(entry.seq),
+                        {
+                            // 2026-12-21 用户：日志里的时间要人能直接读懂（本地时区）—— 不用 ISO 数字串
+                            at: localTimeText(new Date(entry.at)),
+                            kind: entry.kind,
+                            text: entry.text,
+                            // 2026-12-31 Work #304 u1：每条日志带作者 —— 防 owner 与 worker 互相误认待办
+                            writer: writerLabel === undefined ? (entry.writer ?? '他人写') : writerLabel(entry.writer),
+                        },
+                    ]),
+                ),
             };
         },
     };
@@ -199,11 +211,11 @@ function worksProvider(get?: () => WorksContextSource | undefined): ContextProvi
 }
 
 /**
- * 自量（`self` 节）：窗口占用 / 上一步消耗 / 本轮累计。
+ * 自量（`self` 节）：窗口占比 / 缓存命中率 / 本轮花费（Work #328 u1 瘦身：只剩能改变决定的数）。
  *
  * **为什么它是唯一每步都变的单元，却必须投**：模型看不到窗口占用，就不会主动收尾
  * （2026-12-09 用户：「self、chain/skills 应该进 vars，符合一般性 agent 形态」）。
- * 代价可控：它很小（三四个数），且**不进变更历史**（`PLACE_CANDIDATES` 里
+ * 代价可控：它很小（≤3 个叶子数），且**不进变更历史**（`PLACE_CANDIDATES` 里
  * `changelog: false`）—— 每步一条 `changed` 会把真变化淹掉。
  */
 function selfProvider(get?: () => SelfValue | undefined): ContextProvider {
@@ -235,25 +247,26 @@ export function dirsOfChat(input: { spec: ChatContextSpec }): { project?: string
 }
 
 /**
- * 目录三层：项目目录 / 专属目录 / 工作目录（`workdir` = 房间的 cwd）。
+ * 目录：项目目录 / 专属目录（工作目录只在 `cwd.path` —— Work #328 u1 删了重复的 `workdir`）。
  *
- * **只给这三项**，不给「全机 worktree 一览」：后者的 `chat` / `title` 是从目录名数字前缀猜的、
+ * **只给这两项**，不给「全机 worktree 一览」：后者的 `chat` / `title` 是从目录名数字前缀猜的、
  * `ago` 是 mtime —— 对「另一个房间里的我」同样成立，于是「内容已合入 ⇒ 可以删」有了错误支撑
  * （2026-12-08 真事，见 `DIR_OWNERSHIP`）。归属只能靠登记，不能靠扫盘。
+ *
+ * 为什么删 `workdir`（Work #328 u1）：它与 `cwd.path` **永远同值**（同一个取数表达式），
+ * 目录一换两份同时进 updates（双份字节）；工作目录本来就是 cwd 的职责。
  */
 function dirsProvider(opts: ChatContextOptions): ContextProvider {
     return {
         key: 'dirs',
         provide: () => {
-            const out: { project?: string; home?: string; workdir?: string } = {};
+            const out: { project?: string; home?: string } = {};
             const project = opts.dirs?.project?.trim() ?? '';
             if (project !== '') out.project = project;
             const home = opts.dirs?.home?.trim() ?? '';
             if (home !== '') out.home = home;
-            const workdir = (opts.cwdInfo?.()?.path ?? opts.cwd).trim();
-            if (workdir !== '') out.workdir = workdir;
-            // 三项全空（没有 cwd 的房间）= 整节省略，不造空串冒充
-            return out.workdir === undefined && out.project === undefined && out.home === undefined ? undefined : out;
+            // 两项全空（没有项目 / 专属目录的房间）= 整节省略，不造空串冒充
+            return out.project === undefined && out.home === undefined ? undefined : out;
         },
     };
 }
@@ -526,12 +539,12 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
                 // 2026-12-31 Work #304 u2：每步现取（worktree 删 / 改后能标「目录不存在」并跟上最新 worktree）
                 const info = opts.cwdInfo?.() ?? { path: opts.cwd };
                 const exists = isDirPath(info.path);
+                // Work #328 u1（2026-12-31）：删掉恒为 false 的 isAppDir（diy-app 时代遗留，零消费方）
                 return {
                     path: info.path,
                     note: info.note ?? (exists ? '' : `目录不存在：${info.path}（worktree 可能已删除 / 改名）`),
                     isFallback: info.isFallback ?? false,
                     isTaskDir: opts.spec.type === 'task',
-                    isAppDir: false,
                 };
             },
         },

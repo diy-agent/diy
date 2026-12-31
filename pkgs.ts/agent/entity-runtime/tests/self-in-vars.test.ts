@@ -33,7 +33,8 @@ function textOf(content: unknown): string {
 describe('self 进 vars：只走 user 增量，system 不动', () => {
     it('第二轮的真请求里出现 `vars: self`，而 system 段与第一轮逐字相同', async () => {
         const cwd = mkdtempSync(join(tmpdir(), 'self-vars-'));
-        const h = await makeChat({ realAgent: true, cwd, mockReply: '好' });
+        // windowTokens 给出窗口上限（否则 window 缺席，只剩 last.cacheHit；见 self-value）
+        const h = await makeChat({ realAgent: true, cwd, mockReply: '好', windowTokens: 200000 });
 
         // 第一轮：跑完一步之后 session 才有用量
         await h.chat.say({ text: '@diy 第一句', author: HUMAN });
@@ -71,10 +72,18 @@ describe('self 进 vars：只走 user 增量，system 不动', () => {
         expect(withSelf.length).toBeGreaterThan(0);
 
         const selfUpdate = withSelf[0]!.updates!['self'] as { changes?: Array<{ path: unknown[]; set?: unknown }> };
-        const self = selfUpdate.changes?.[0]?.set as { last?: { output?: number }; turn?: unknown } | undefined;
-        // 上一步的输出 token 是真数（mock 每步 output=5，见 harness 的 mockUsage）
-        expect(self?.last?.output).toBeGreaterThan(0);
-        // 第一轮已经收尾 ⇒ 第二轮首步时本轮步数是 0，所以 turn 缺席（不编 0）
-        expect(self?.turn).toBeUndefined();
+        // 首次出现是整节点 set（path ['vars']）；后续步是叶子 path（['vars','window','ratio'] …）
+        const firstSet = selfUpdate.changes?.[0]?.set as
+            | { window?: { ratio?: number }; last?: { cacheHit?: number }; turn?: unknown }
+            | undefined;
+        // 窗口占比是真数（mock 的 usage：input 10 / output 5；窗口上限 200000 ⇒ ratio 有值，虽很小）
+        expect(typeof firstSet === 'object' && firstSet !== null).toBe(true);
+        expect(typeof firstSet?.window?.ratio).toBe('number');
+        // Work #328 u1：只留能改变决定的数 —— 遥测字段（last.output / last.cost / turn.steps / window.used）不再进上下文
+        expect(JSON.stringify(firstSet)).not.toContain('"output"');
+        expect(JSON.stringify(firstSet)).not.toContain('"used"');
+        expect(JSON.stringify(firstSet)).not.toContain('"steps"');
+        // 第一轮已经收尾 ⇒ 第二轮首步时本轮无花费（0 步）→ turn 缺席（不编 0）
+        expect(firstSet?.turn).toBeUndefined();
     });
 });

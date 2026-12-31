@@ -1146,7 +1146,7 @@ export class TurnEngine {
      * + `resumedUsage`，与结算行同一口径）。放到宿主侧去凑，三个数会各算一套。
      *
      * 返回 `undefined` = 一条数都给不出（新进程、一步还没跑过）⇒ 整节缺席。
-     * 缺的子项也缺席：`window` 要窗口上限、`last.cost` 要价目表 —— **不补 0**。
+     * 缺的子项也缺席：`window` 要窗口上限、`turn.cost` 要价目表 —— **不补 0**。
      */
     selfValue(): SelfValue | undefined {
         // 「上一步」取**本轮最近一步的完整用量**（`stepUsages` 带缓存桶），退到 `lastUsage`
@@ -1155,10 +1155,8 @@ export class TurnEngine {
         const lastStep = this.stepUsages.at(-1);
         const last = lastStep?.usage ?? this.lastUsage;
         const running = this.usageRunning();
-        const lastCost = lastStep?.cost;
         return buildSelfValue({
             last: last === undefined ? null : last,
-            lastCost: lastCost ?? null,
             contextLimit: this.windowTokensOf() ?? null,
             turnSteps: this.stepUsages.length + (this.resumedUsage?.requests ?? 0),
             turnCost: running.cost ?? null,

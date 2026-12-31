@@ -65,9 +65,10 @@ describe('work_journal.writer：日志作者', () => {
         const body = JSON.parse(estimate.text) as { system?: string };
         const sys = JSON.parse(body.system ?? '{}') as Record<
             string,
-            { vars?: { entries?: Array<{ text: string; writer?: string }> } }
+            // Work #328 u1：entries 是 map（键 = seq），不是数组
+            { vars?: { entries?: Record<string, { text: string; writer?: string }> } }
         >;
-        const entries = sys['journal']?.vars?.entries ?? [];
+        const entries = Object.values(sys['journal']?.vars?.entries ?? {});
         const writerOf = new Map(entries.map((entry) => [entry.text, entry.writer] as const));
 
         // 自己（BOT_A，名字 = diy）写的 → 显示自己的名字

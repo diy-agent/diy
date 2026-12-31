@@ -47,7 +47,7 @@ interface Env {
     members: Member[];
     journal: Array<{ seq: number; at: number; kind: string; text: string }>;
     facts: Array<{ id: string; workitem: string; status: 'open'; seq: number; parent: string | null }>;
-    self: { window?: { used: number; limit: number; ratio: number }; last?: { output: number } };
+    self: { window?: { ratio: number }; last?: { cacheHit?: number }; turn?: { cost?: number } };
     dirs: { project?: string; home?: string };
 }
 
@@ -78,7 +78,7 @@ function fixture(): Env {
         members: [{ id: 'b1', name: '甲', key: 'b1', main: true }],
         journal: [{ seq: 1, at: 1, kind: 'decision', text: '第一条决定' }],
         facts: [{ id: 'u1', workitem: '第一条WorkItem', status: 'open', seq: 1, parent: null }],
-        self: { window: { used: 100, limit: 1000, ratio: 10 }, last: { output: 3 } },
+        self: { window: { ratio: 10 }, last: { cacheHit: 90 }, turn: { cost: 0.01 } },
         dirs: { project: repo, home: join(repo, 'home') },
     };
 }
@@ -246,9 +246,9 @@ const CASES: Case[] = [
     },
     {
         name: 'self',
-        mutate: (env) => (env.self = { window: { used: 500, limit: 1000, ratio: 50 }, last: { output: 9 } }),
-        revert: (env) => (env.self = { window: { used: 100, limit: 1000, ratio: 10 }, last: { output: 3 } }),
-        expect: '500',
+        mutate: (env) => (env.self = { window: { ratio: 50 }, last: { cacheHit: 90 }, turn: { cost: 0.02 } }),
+        revert: (env) => (env.self = { window: { ratio: 10 }, last: { cacheHit: 90 }, turn: { cost: 0.01 } }),
+        expect: '50',
     },
 ];
 

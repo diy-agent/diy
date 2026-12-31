@@ -126,23 +126,21 @@ export const AssembleGlobalsSchema = z.object({
         .describe('当前任务（**可选**：没有任务概念的宿主 —— 比如 bot —— 整节省略，不要造一堆空串冒充）'),
     cwd: z
         .object({
-            path: z.string().describe('工具执行目录'),
-            note: z.string().describe('回退原因'),
+            path: z.string().describe('工具执行目录（本次干活目录：workdir）'),
+            note: z.string().describe('回退原因 / 目录不存在提示（正常为空串）'),
             isFallback: z.boolean().describe('是否已回退'),
             isTaskDir: z.boolean().describe('是否任务目录'),
-            isAppDir: z.boolean().describe('是否 diy 仓库'),
         })
         .describe('工作目录与回退'),
     dirs: z
         .object({
             project: z.string().optional().describe('项目目录（稳定）：这条工作所属项目在哪个仓'),
             home: z.string().optional().describe('专属目录：这个任务自己的记录 / 产物的家'),
-            workdir: z.string().optional().describe('本次干活目录（流动）：这次真在哪个目录动手'),
         })
         .optional()
         .describe(
-            '目录三层（2026-12-08）：**项目目录 / 专属目录 / 工作目录**。' +
-                '只有这三项，**没有「全机 worktree 一览」**——目录名不是归属证据，未登记的目录不是你的',
+            '目录（2026-12-08）：**项目目录 / 专属目录**（工作目录见 cwd.path，不重复投）。' +
+                '**没有「全机 worktree 一览」**——目录名不是归属证据，未登记的目录不是你的',
         ),
     agent_md_chain: z
         .record(z.string(), ChainItemSchema)
@@ -196,14 +194,11 @@ export const AssembleGlobalsSchema = z.object({
     /**
      * **房间上下文**（##377 第 26 刀）：这一轮该看到的房间成员 + 近期别人的发言。
      *
-     * 为什么拆成 `members` / `recent` **两个原子单元**：runtime 的增量判定是
-     * `renderedHash` **按 place 逐条比**（`shared/context/projection.ts`）—— 合成一个单元时，
-     * 成员改个名就会把整段 recent 重发一遍 diff（白烧 token、把上下文变成高频消息流）。
-     *
-     * 为什么不是一段拼好的中文：值是**结构化数据**，拼装归模版层（信封由通用渲染器出 YAML）。
+     * 为什么不是一段拼好的中文：值是**结构化数据**，拼装归模版层（信封由通用渲染器出 JSON）。
      * 拼好的话既没法裁、也没法 diff，还会退化成"与正文不可区分的机制文本"（压缩会当人话改写）。
      *
      * 缺席（`undefined`）= 这个任务没有房间（从没开过任务页、也没被投递过）⇒ 单人任务逐字不变。
+     * Work #328 u1（2026-12-31）：删掉从未有 provider 产出的 `recent` 死字段（过期 schema 残留）。
      */
     /**
      * **事实库投影**（##404 待办 4）：任务库 + 项目库已解析后的值。
@@ -285,7 +280,8 @@ export const AssembleGlobalsSchema = z.object({
     journal: z
         .object({
             entries: z
-                .array(
+                .record(
+                    z.string().describe('日志 seq（自增号；追加 / 淘汰不改变其它条的键）'),
                     z.object({
                         at: z.string().describe('发生时刻（本地时区，`YYYY-MM-DD HH:mm`）'),
                         kind: z.enum(['decision', 'pitfall', 'review', 'progress', 'learn']).describe('日志种类'),
@@ -295,7 +291,7 @@ export const AssembleGlobalsSchema = z.object({
                             .describe('作者（bot 名/id；不是本 bot 写的标「他人写」；老日志无作者也是「他人写」）'),
                     }),
                 )
-                .describe('最近的任务日志（时间正序；上限 24 条）'),
+                .describe('最近的任务日志（键 = seq；按 seq 升序即时间正序；上限 24 条）'),
         })
         .optional()
         .describe('任务日志（append-only 的决策/踩坑/评审）：没有记录时整节缺席'),
@@ -397,21 +393,6 @@ export const AssembleGlobalsSchema = z.object({
                         .describe('房间成员（按人先 agent 后排序）'),
                 })
                 .describe('房间成员：低频单元（谁在房里 / 别名 / 是否主人格；改成员才变）'),
-            recent: z
-                .object({
-                    items: z
-                        .array(
-                            z.object({
-                                from: z.string().describe('发言者的 @ 键'),
-                                at: z.string().describe('发言时刻（ISO）'),
-                                text: z.string().describe('发言正文'),
-                            }),
-                        )
-                        .describe('自上次以来**别人**的发言（时间正序；不含自己说的、不含正文里这一条）'),
-                    omitted: z.number().describe('因上限被省略的更早条数（>0 ⇒ 更早的没带进来）'),
-                })
-                .describe('房间近期发言：高频单元（有人说话就变；没有新发言时**整个单元缺席**）')
-                .optional(),
         })
         .optional()
         .describe('房间上下文（没有房间时缺席）'),
@@ -425,41 +406,38 @@ export const AssembleGlobalsSchema = z.object({
      * （`bot-runtime.ts::contextSessionOf` 的 `self: () => engineOf(bot.id)?.selfValue()` ——
      * 建段那一刻 engine 还不存在）—— 它只会以 `vars:` 增量出现。
      *
-     * 为什么只这三个：别的（tok/s、per-tool 耗时、chunk 间隔）看得到但无法据此改变决定 ——
-     * 纯占字节且稀释注意力（判据在 `shared/context/self.ts` 头注）。
+     * 为什么只这三个（Work #328 u1，2026-12-31 盘点）：每步遥测（`window.used` / `window.limit`、
+     * `last.output` / `last.cost`、`turn.steps`）实测占每步增量 95%（7 字段 ≈455B/步）却无法据此
+     * 改变决定 —— 删掉；留窗口占比 / 命中率 / 本轮花费三个能改变决定的数（判据在
+     * `@diy-agent/agent` 的 `self-value.ts` 头注）。
      *
      * 缺席（`undefined`）= 一条数都给不出（新进程首轮首步）⇒ 与未接入前逐字不变。
-     * 子项缺席 = **量不到**（不是 0）：`window` 要窗口上限、`last.cost` 要价目表。
+     * 子项缺席 = **量不到**（不是 0）：`window` 要窗口上限、`turn.cost` 要价目表。
      */
     self: z
         .object({
             window: z
                 .object({
-                    used: z.number().describe('上一步请求的总 token（输入 + 输出）；窗口占用的分子'),
-                    limit: z.number().describe('模型窗口上限（tokens）'),
-                    ratio: z.number().describe('`used / limit` 百分数（0~100）：>60 就该收尾 / 少堆长输出'),
+                    ratio: z.number().describe('上下文窗口占用百分数（0~100，上一步 token / 上限）：>60 就该收尾 / 少堆长输出'),
                 })
                 .optional()
                 .describe('上下文窗口占用（取上一步）；上限未知则缺席'),
             last: z
                 .object({
-                    cacheHit: z.number().optional().describe('上一步缓存命中率（%）；骤然下跌 = 前缀缓存被打断'),
-                    output: z.number().describe('上一步的输出 token（文本 + 思考）'),
-                    cost: z.number().optional().describe('上一步金额（USD）；无价目则缺席（不是 0）'),
+                    cacheHit: z.number().describe('上一步缓存命中率（%）；骤然下跌 = 前缀缓存被打断'),
                 })
                 .optional()
-                .describe('上一步的实际消耗'),
+                .describe('上一步的缓存命中率（上游不报缓存桶则缺席）'),
             turn: z
                 .object({
-                    steps: z.number().describe('本轮已走步数'),
                     cost: z.number().optional().describe('本轮累计金额（USD）；一步都没价目则缺席'),
                     unpriced: z.number().optional().describe('本轮无价目的步数（>0 ⇒ `cost` 只是部分和）'),
                 })
                 .optional()
-                .describe('本轮累计（进程重启不影响：来自本轮现场）'),
+                .describe('本轮累计花费（进程重启不影响：来自本轮现场）'),
         })
         .optional()
-        .describe('自量：窗口占用 / 上一步消耗 / 本轮累计（每步都变，只走 user 增量；量不到的子项缺席）'),
+        .describe('自量：窗口占比 / 缓存命中率 / 本轮花费（每步都变，只走 user 增量；量不到的子项缺席）'),
     /*
      * 2026-12-27（u13）：原来的 system 静态段现在是三个普通 provider（"没有例外"）——
      * conventions / tools / context（机制 help + 情境说明）。
