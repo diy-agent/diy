@@ -2837,6 +2837,10 @@ export class TurnEngine {
         // 压缩结果更准确：那条 note 不是「保留段里的一条」）。
         const position = deriveCompactPosition(result);
         await this.applyCollapsedNote(result.summary, position);
+        // 任何一次成功落账的压缩（手动 / 轮首 / 超窗 / 兜底）都把 transcript 变短了：
+        // 之前轮内打下的 pending 标记是对压缩前 transcript 的估算，此时已过期 ——
+        // 不清掉的话，缩小的 transcript 在下一轮轮首还会被 force 再压一次（白断热缓存）。
+        this.pendingTurnTrigger = null;
 
         const event: CompactEvent = {
             at: Date.now(),
