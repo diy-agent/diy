@@ -16,6 +16,8 @@
 import { RpcSchema } from '@diy-agent/rpc';
 import { z } from 'zod';
 
+import { WORKITEM_PRIORITIES } from './priority';
+
 const Any = z.unknown();
 const Id = z.string().min(1);
 const Data = z.record(z.string(), Any);
@@ -126,12 +128,17 @@ export const worksApi = RpcSchema.group({
         create: RpcSchema.unary({
             input: {
                 projectId: Id.describe('归属项目（任务必须有归属）'),
-                title: z.string().min(1).describe('任务标题'),
+                title: z.string().min(1).describe('任务标题（= 一个完整需求单元）'),
                 dir: z.string().min(1).optional().describe('工作目录（缺省继承项目）'),
                 workItems: z
-                    .array(z.string().min(1))
+                    .array(
+                        z.object({
+                            workitem: z.string().min(1).describe('WorkItem 全文'),
+                            priority: z.enum(WORKITEM_PRIORITIES).describe('优先级 P0（最高）→ P3（必填；人可稍后改）'),
+                        }),
+                    )
                     .min(1)
-                    .describe('WorkItem 清单（必填，至少 1 条）：建 Work 时必须同时给出要做的工作项（建成 open）'),
+                    .describe('WorkItem 清单（必填，至少 1 条，每条必须带 priority）：建 Work 时一起建成 open'),
             },
             output: Any,
         }),
@@ -909,7 +916,8 @@ export const workItemsApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 人设 / 清一条WorkItem的优先级（2026-12-30 Work #278）。
+         * 人设 / 清一条WorkItem的优先级（2026-12-30 Work #278；2026-12-31 Work #311：新入库需求必带优先级，
+         * bot 自判、人可随时改）。
          *
          * 只动 `priority` 一格：枚举 P0（最高）/ P1 / P2 / P3；`null` = 清成未设。
          * Work 级优先级 = 它的 WorkItems 的最大优先级投影（不落列，实时算）。
@@ -919,9 +927,26 @@ export const workItemsApi = RpcSchema.group({
                 id: Id.describe('任务房间 id'),
                 workItemId: Id.describe('WorkItem id'),
                 priority: z
-                    .enum(['P0', 'P1', 'P2', 'P3'])
+                    .enum(WORKITEM_PRIORITIES)
                     .nullable()
                     .describe('优先级（P0 最高 → P3）；null = 清除（未设）'),
+                silent: z
+                    .boolean()
+                    .optional()
+                    .describe('true = 不向房间发公告（批量补级 / 脚本用）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 同项目内跨 Work 移动一条 WorkItem（2026-12-31 Work #311）：把零碎需求归并到合适的 Work 单元。
+         * 目标 Work 重新分配 id / 号 / seq；正文 / 状态 / 优先级 / 交付 / 回执与挂在它名下的产物一起带走；
+         * 目标已归档 / 跨项目 / 来源或目标不存在 → 拒。两边各记 journal。
+         */
+        move: RpcSchema.unary({
+            input: {
+                id: Id.describe('来源 Work（任务）id'),
+                workItemId: Id.describe('要移动的 WorkItem id'),
+                toWorkId: Id.describe('目标 Work（任务）id（同项目下的另一个 Work；目标已归档拒绝）'),
             },
             output: Any,
         }),
@@ -1517,6 +1542,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'workItems.setWorkItem': '人改WorkItem正文（只动 workitem 一格）',
     'workItems.setPriority':
         '人设 / 清一条WorkItem的优先级（P0-P3；null = 清除；Work 优先级 = WorkItems 最大优先级投影）',
+    'workItems.move':
+        '跨 Work 移动一条 WorkItem（零碎需求归并到合适的 Work 单元；目标 Work 重新分配 id/号/seq；两边记 journal）',
     'works.accept': 'Work 级验收（actor 必填；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
     'works.reject': 'Work 级打回（actor 必填）：done WorkItem 回 open + 原因写 journal',
     'works.spawn': '给 Work 派 / 换执行者（worker，executor_changed）并投首条说明：assign worker + 幂等 requestId + 投首条消息',

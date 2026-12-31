@@ -50,7 +50,7 @@ import {
 } from '@diy-agent/entity-chat';
 
 import { BotCard, type BotCardState } from './BotCard';
-import type { WorkerLease } from './workView';
+import { clearBotFocus, useWorkView, type WorkerLease } from './workView';
 import { openSource } from './SourceDialog';
 import { WorkItemDetailDialog, type WorkItemDetailRef } from './WorkItemDetailDialog';
 
@@ -597,6 +597,67 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     }, [activeWorkerSessionId]);
     // 以 bot 为单位只选中一个：看的若是 worker 会话（activeWorkerSessionId），占位选中让位
     const placeholderSelected = activeWorkerSessionId === null ? selectedPlaceholderWorkId : null;
+    // 导航栏点 bot / subbot：打开工作视图后，滚到对应卡片并聚焦（2026-12-31 Work #311）
+    const columnRef = React.useRef<HTMLDivElement>(null);
+    const botFocus = useWorkView().botFocus;
+    React.useEffect(() => {
+        if (botFocus === null) return;
+        const isProject = botFocus.kind === 'project';
+        if (isProject && botFocus.id !== chat.id) return;
+        const focusSeq = botFocus.seq;
+        const focusId = botFocus.id;
+        if (isProject) setSelectedPlaceholderWorkId(null);
+        let tries = 0;
+        let timer: number | undefined;
+        const attempt = (): void => {
+            const root = columnRef.current;
+            if (root !== null) {
+                if (isProject) {
+                    const dirCard = root.querySelector<HTMLElement>('[data-dir-bot-entry="true"]');
+                    if (dirCard !== null && selectedChat?.type === 'project' && selectedChat.id === chat.id) {
+                        dirCard.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+                        dirCard.focus?.({ preventScroll: true });
+                        clearBotFocus(focusSeq);
+                        return;
+                    }
+                } else if (selectedChat?.type === 'worker' && selectedChat.id === focusId) {
+                    const work = works.find(
+                        (item) =>
+                            item.projectId === chat.id &&
+                            workExecutorOf(
+                                item,
+                                currentLeaseOf(summaries[item.id]?.leases ?? []),
+                            )?.sessionId === focusId,
+                    );
+                    if (work !== undefined) {
+                        const escape =
+                            typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                                ? CSS.escape
+                                : (value: string) => value;
+                        const wrap = root.querySelector<HTMLElement>(
+                            `[data-work-card-wrap="${escape(work.id)}"]`,
+                        );
+                        const botCard = root.querySelector<HTMLElement>(
+                            `[data-work-worker="${escape(work.id)}"]`,
+                        );
+                        if (wrap !== null && botCard !== null) {
+                            wrap.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+                            botCard.focus?.({ preventScroll: true });
+                            clearBotFocus(focusSeq);
+                            return;
+                        }
+                    }
+                }
+            }
+            tries += 1;
+            if (tries < 80) timer = window.setTimeout(attempt, 50);
+            else clearBotFocus(focusSeq);
+        };
+        timer = window.setTimeout(attempt, 0);
+        return () => {
+            if (timer !== undefined) window.clearTimeout(timer);
+        };
+    }, [botFocus, chat.id, works, summaries, selectedChat]);
     /**
      * 全局活动流（实例级）报的「正在跑的会话 id」集合：worker 会话开跑 / 停那一瞬间就更新。
      * works.worker.list 的 activity 只在重拉时刷新，而 turn 起停不发 ledger / worker 事件 →
@@ -1076,7 +1137,11 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     };
 
     return (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-y-auto p-3 text-xs" data-bot-side-column>
+        <div
+            ref={columnRef}
+            className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-y-auto p-3 text-xs"
+            data-bot-side-column
+        >
             <BotCard
                 kind="dir"
                 chatId={chat.id}

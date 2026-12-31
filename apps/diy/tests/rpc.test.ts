@@ -140,11 +140,22 @@ describe('/rpc 房间事件流', () => {
              */
             const created = await binding.invoke<unknown, { id: string; number?: number; taskDir?: string }>(
                 'diy.works.create',
-                { input: { projectId: 'proj:diy', title: 'RPC 任务', workItems: ['做 RPC 任务'] } },
+                { input: { projectId: 'proj:diy', title: 'RPC 任务', workItems: [{ workitem: '做 RPC 任务', priority: 'P2' }] } },
             );
             expect(created.id).toMatch(/^[0-9a-f-]{36}$/);
             expect(created.number).toBeGreaterThan(0);
             expect(created.taskDir).toMatch(/tasks\/\d{4}-\d{2}-\d{2}\//);
+            // 2026-12-31 Work #311：入库必设优先级 —— 建 Work 时每条 WorkItem 的 priority 落库
+            const createdBoard = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
+                input: { id: created.id },
+            });
+            expect(createdBoard.rows[0]?.priority).toBe('P2');
+            // 不合规新建（没带 priority）→ 协议层直接拒
+            await expect(
+                binding.invoke('diy.works.create', {
+                    input: { projectId: 'proj:diy', title: '缺优先级', workItems: ['没带优先级'] },
+                }),
+            ).rejects.toThrow();
 
             // 侧栏的 #号 来自 `chat.list`（内存 spec），不是 create 的回包：
             // 只验 create 会漏掉「本次运行内建的任务没有 number」这个 bug（用户报过）。
@@ -392,6 +403,81 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
+    it('workItems.move：跨 Work 移动（目标重新分配号；正文 / 优先级带走；同 Work 拒）', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const seed = openStore(join(home, 'diy.db'));
+            let itemId = '';
+            try {
+                itemId = seed.saveWorkItem({
+                    workId: 'task:t-001',
+                    workitem: '零碎需求',
+                    status: 'open',
+                    priority: 'P1',
+                }).id;
+                seed.attachArtifact('task:t-001', {
+                    url: 'https://example.com/moved',
+                    kind: 'link',
+                    workItemId: itemId,
+                });
+            } finally {
+                seed.db.close();
+            }
+            const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
+                input: {
+                    projectId: 'proj:diy',
+                    title: '归并目标 Work',
+                    workItems: [{ workitem: '已有条目', priority: 'P2' }],
+                },
+            });
+            const moved = await binding.invoke<
+                unknown,
+                { ok: boolean; item: { id: string; number: number; workitem: string; priority: string } }
+            >('diy.workItems.move', {
+                input: { id: 'task:t-001', workItemId: itemId, toWorkId: created.id },
+            });
+            expect(moved.ok).toBe(true);
+            expect(moved.item).toMatchObject({ workitem: '零碎需求', priority: 'P1', number: 2 });
+            const src = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
+                input: { id: 'task:t-001' },
+            });
+            expect(src.rows.some((row) => row.id === itemId)).toBe(false);
+            const dst = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
+                input: { id: created.id },
+            });
+            expect(dst.rows.map((row) => row.workitem)).toEqual(['已有条目', '零碎需求']);
+            expect(dst.priority).toBe('P1');
+            // 挂在 WorkItem 名下的产物跟着搬到目标 Work + 新 id
+            const movedArtifacts = await binding.invoke<unknown, { rows: Array<{ url: string }> }>(
+                'diy.workItems.artifacts',
+                { input: { id: created.id, workItemId: moved.item.id } },
+            );
+            expect(movedArtifacts.rows.some((row) => row.url === 'https://example.com/moved')).toBe(true);
+            await expect(
+                binding.invoke('diy.workItems.move', {
+                    input: { id: created.id, workItemId: moved.item.id, toWorkId: created.id },
+                }),
+            ).rejects.toThrow();
+            // 目标是已归档的 Work → 拒
+            const closedTarget = await binding.invoke<unknown, { id: string }>('diy.works.create', {
+                input: {
+                    projectId: 'proj:diy',
+                    title: '归档目标',
+                    workItems: [{ workitem: '归档目标条目', priority: 'P2' }],
+                },
+            });
+            await binding.invoke('diy.works.update', { input: { id: closedTarget.id, status: 'closed' } });
+            await expect(
+                binding.invoke('diy.workItems.move', {
+                    input: { id: created.id, workItemId: moved.item.id, toWorkId: closedTarget.id },
+                }),
+            ).rejects.toThrow(/已归档/);
+        } finally {
+            transport.close();
+        }
+    });
+
     it('优先级：workItems.setPriority 挂在 WorkItem 上；Work 优先级 = WorkItems 最大优先级投影（boards / works.list）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
@@ -597,7 +683,11 @@ describe('/rpc 房间事件流', () => {
 
             // 新建 Work 也广播：项目页 / 导航蜂窝立即看到新 Work
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { projectId: 'proj:diy', title: '验收广播测试', workItems: ['验收广播条目'] },
+                input: {
+                    projectId: 'proj:diy',
+                    title: '验收广播测试',
+                    workItems: [{ workitem: '验收广播条目', priority: 'P2' }],
+                },
             });
             await waitFor(() => events.some((event) => event.kind === 'ledger.changed'));
 
@@ -749,7 +839,11 @@ describe('works.spawn：给 Work 派执行者（worker；Work #281：1:1）', ()
         const binding = new ChannelClientBinding(transport);
         try {
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { title: 'spawn 任务', projectId: 'proj:diy', workItems: ['做 spawn 任务'] },
+                input: {
+                    title: 'spawn 任务',
+                    projectId: 'proj:diy',
+                    workItems: [{ workitem: '做 spawn 任务', priority: 'P2' }],
+                },
             });
             const spawned = await binding.invoke<
                 unknown,
@@ -811,7 +905,11 @@ describe('works.spawn：给 Work 派执行者（worker；Work #281：1:1）', ()
         const binding = new ChannelClientBinding(transport);
         try {
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { title: '幂等 spawn', projectId: 'proj:diy', workItems: ['做幂等 spawn'] },
+                input: {
+                    title: '幂等 spawn',
+                    projectId: 'proj:diy',
+                    workItems: [{ workitem: '做幂等 spawn', priority: 'P2' }],
+                },
             });
             const first = await binding.invoke<unknown, { worker: { workerBotId: string }; created: boolean }>(
                 'diy.works.spawn',
@@ -1333,7 +1431,11 @@ describe('Work 评审闭环（works.report / reviewApprove / reviewReject / revi
         const binding = new ChannelClientBinding(transport);
         try {
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { title: '评审闭环', projectId: 'proj:diy', workItems: ['走评审闭环'] },
+                input: {
+                    title: '评审闭环',
+                    projectId: 'proj:diy',
+                    workItems: [{ workitem: '走评审闭环', priority: 'P2' }],
+                },
             });
             const workId = created.id;
             await binding.invoke('diy.works.spawn', {
@@ -1480,7 +1582,11 @@ describe('works.worker.* RPC（v3：assign 换人 / list 派生读模型+activit
         const binding = new ChannelClientBinding(transport);
         try {
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { title: 'worker RPC 任务', projectId: 'proj:diy', workItems: ['做 worker RPC 任务'] },
+                input: {
+                    title: 'worker RPC 任务',
+                    projectId: 'proj:diy',
+                    workItems: [{ workitem: '做 worker RPC 任务', priority: 'P2' }],
+                },
             });
             const workId = created.id;
             const seed = openStore(join(home, 'diy.db'));
@@ -1579,7 +1685,11 @@ describe('works.worker.* RPC（v3：assign 换人 / list 派生读模型+activit
         const binding = new ChannelClientBinding(transport);
         try {
             const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
-                input: { title: 'activity 任务', projectId: 'proj:diy', workItems: ['做 activity 任务'] },
+                input: {
+                    title: 'activity 任务',
+                    projectId: 'proj:diy',
+                    workItems: [{ workitem: '做 activity 任务', priority: 'P2' }],
+                },
             });
             await binding.invoke('diy.works.worker.assign', { input: { workId: created.id } });
             const listed = await binding.invoke<

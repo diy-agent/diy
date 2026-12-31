@@ -22,7 +22,7 @@ import {
     type PageState,
 } from '@diy-agent/workbench-shell';
 import { AREA_SLOTS } from '../src/workbench/App';
-import { genericPage, pageFor, wbViews } from '../src/workbench/pages';
+import { ensureWorksViewVisible, genericPage, pageFor, wbViews } from '../src/workbench/pages';
 import { combineWindow } from '@diy-agent/workbench-shell';
 import { GLOBAL_ACTIVITY_IDS, globalContributions } from '../src/workbench/global';
 
@@ -67,6 +67,29 @@ const view = (id: string, placement: Record<string, { area: string }>) =>
 // ##43：这里原来是「自造一份活动清单，断言 combineWindow 能拼」—— 降着，但壳里那颗 Bot
 // 已经丢了两回。自造的清单测不到 App.tsx 到底注册了什么，所以改测**真清单**：
 // `globalContributions` 就是壳交给标题栏的东西，它少了谁这里就红。
+describe('导航栏点 bot / subbot → 打开左栏「工作」视图（Work #311）', () => {
+    it('左栏不在 works 视图时切过去；区域折叠时展开；已就绪不重复调用', () => {
+        const calls: string[] = [];
+        const api = {
+            activeOf: (areaId: string) => (areaId === 'detail' ? 'detail' : undefined),
+            setActive: (areaId: string, viewId: string) => calls.push(`active:${areaId}=${viewId}`),
+            isOpen: (areaId: string) => (areaId === 'detail' ? false : true),
+            toggleArea: (areaId: string) => calls.push(`open:${areaId}`),
+        };
+        ensureWorksViewVisible(api);
+        expect(calls).toEqual(['active:detail=works', 'open:detail']);
+
+        const noopCalls: string[] = [];
+        ensureWorksViewVisible({
+            activeOf: () => 'works',
+            setActive: (...args: [string, string]) => noopCalls.push(`active:${args.join('=')}`),
+            isOpen: () => true,
+            toggleArea: (areaId: string) => noopCalls.push(`open:${areaId}`),
+        });
+        expect(noopCalls).toEqual([]);
+    });
+});
+
 describe('标题栏的活动入口', () => {
     const parts = combineWindow(
         globalContributions({

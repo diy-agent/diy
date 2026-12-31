@@ -38,6 +38,8 @@ function setup(workFlowId: string | null = 'dev', flowCurrent: string | null = '
         listWorkItems: async (workId: string) => store.listWorkItems(workId),
         saveWorkItem: async (input: Parameters<typeof store.saveWorkItem>[0]) => store.saveWorkItem(input),
         removeWorkItem: async (workId: string, id: string) => store.removeWorkItem(workId, id),
+        moveWorkItem: async (fromWorkId: string, workItemId: string, toWorkId: string) =>
+            store.moveWorkItem(fromWorkId, workItemId, toWorkId),
         appendJournal: async (chatId: string, input: Parameters<typeof store.appendJournal>[1]) =>
             store.appendJournal(chatId, input),
     };
@@ -196,7 +198,10 @@ describe('flow_move 工具（Work 级）', () => {
     it('没有 batch 工具了；workitem_upsert 直接在 Work 下落条目（无 batch 参数）', async () => {
         const { tools } = setup();
         expect(tools['batch']).toBeUndefined();
-        const out = (await exec(tools, 'workitem_upsert', { workId: 't1', items: [{ workitem: '新条目' }] })) as {
+        const out = (await exec(tools, 'workitem_upsert', {
+            workId: 't1',
+            items: [{ workitem: '新条目', priority: 'P2' }],
+        })) as {
             ok: boolean;
             items: Array<{ workitem: string; status: string }>;
         };

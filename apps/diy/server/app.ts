@@ -5013,8 +5013,11 @@ export async function createDiyApp(opts: {
                 create: async ({ input }) => {
                     // 2026-12-30 用户：新建 Work 必须带 WorkItem（不许建空 Work；空 Work 的条目要后补，
                     // 而且 bot 可以一次把条目建成 done → auto 挡当秒验收归档，人看不到 Work）。
-                    const workItemTexts = input.workItems.map((text) => text.trim()).filter((text) => text !== '');
-                    if (workItemTexts.length === 0) {
+                    // 2026-12-31 用户（Work #311）：入库需求必设优先级 —— 每条 WorkItem 必须带 priority（P0-P3）。
+                    const workItemInputs = input.workItems
+                        .map((entry) => ({ workitem: entry.workitem.trim(), priority: entry.priority }))
+                        .filter((entry) => entry.workitem !== '');
+                    if (workItemInputs.length === 0) {
                         throw new Error('建 Work 必须至少带一条 WorkItem（workItems 不能为空）', {
                             cause: { code: 'work/workitems-required' },
                         });
@@ -5041,8 +5044,13 @@ export async function createDiyApp(opts: {
                         ownerBotId: ownerBot.id,
                     });
                     // WorkItem 随 Work 一起建（状态 open；做完由 bot 自己 workitem_upsert 标 done）
-                    for (const workitem of workItemTexts) {
-                        await store.saveWorkItem({ workId: work.id, workitem, status: 'open' });
+                    for (const entry of workItemInputs) {
+                        await store.saveWorkItem({
+                            workId: work.id,
+                            workitem: entry.workitem,
+                            status: 'open',
+                            priority: entry.priority,
+                        });
                     }
                     // 新 Work → 所属项目房广播（项目页左栏 / 导航蜂窝重拉 works 投影）
                     broadcast(input.projectId, { kind: 'ledger.changed' });
@@ -6831,13 +6839,42 @@ export async function createDiyApp(opts: {
                         status: current.status,
                         priority: input.priority,
                     });
+                    if (input.silent !== true) {
+                        await announceWorkItemAction({
+                            workId: input.id,
+                            text: `WorkItem「${briefWorkItem(current.workitem)}」的优先级设为 ${saved.priority ?? '未设'}`,
+                            kind: 'workitem',
+                            paths: ['workItems'],
+                        });
+                    }
+                    return { ok: true, priority: saved.priority };
+                },
+                /**
+                 * 跨 Work 移动一条 WorkItem（2026-12-31 Work #311）：零碎需求归并到合适的 Work 单元。
+                 * 目标 Work 重新分配 id / 号 / seq；正文 / 状态 / 优先级 / 交付 / 回执原样带走；两边各记 journal。
+                 */
+                move: async ({ input }) => {
+                    // 校验（源 / 目标存在、目标未归档、同项目、WorkItem 存在）与整段事务都在 store.moveWorkItem 里 ——
+                    // RPC 与 agent 工具共用同一条路。
+                    const before = await store.workItemOf(input.id, input.workItemId);
+                    const moved = await store.moveWorkItem(input.id, input.workItemId, input.toWorkId);
+                    const [fromWork, toWork] = await Promise.all([
+                        store.workOf(input.id),
+                        store.workOf(input.toWorkId),
+                    ]);
                     await announceWorkItemAction({
                         workId: input.id,
-                        text: `人把WorkItem「${briefWorkItem(current.workitem)}」的优先级设为 ${saved.priority ?? '未设'}`,
+                        text: `WorkItem #${String(before?.number ?? '?')}「${briefWorkItem(before?.workitem ?? moved.workitem)}」移到 Work #${String(toWork?.number ?? '?')}`,
                         kind: 'workitem',
                         paths: ['workItems'],
                     });
-                    return { ok: true, priority: saved.priority };
+                    await announceWorkItemAction({
+                        workId: input.toWorkId,
+                        text: `从 Work #${String(fromWork?.number ?? '?')} 移入 WorkItem #${String(moved.number)}「${briefWorkItem(moved.workitem)}」`,
+                        kind: 'workitem',
+                        paths: ['workItems'],
+                    });
+                    return { ok: true, fromWorkId: input.id, toWorkId: input.toWorkId, item: moved };
                 },
                 /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。

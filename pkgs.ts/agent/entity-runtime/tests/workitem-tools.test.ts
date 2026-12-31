@@ -62,6 +62,7 @@ describe('workitem 工具面', () => {
             'workitem_drop',
             'workitem_get',
             'workitem_list',
+            'workitem_move',
             'workitem_upsert',
         ]);
     });
@@ -78,7 +79,7 @@ describe('workitem 工具面', () => {
     it('workitem_upsert：一次落多条（直接挂 Work，没有 batch 参数）', async () => {
         const { store, tools } = setup();
         const out = (await toolOf(tools, 'workitem_upsert').execute({ workId: 't1',
-            items: [{ workitem: '第一条' }, { workitem: '第二条' }],
+            items: [{ workitem: '第一条', priority: 'P2' }, { workitem: '第二条', priority: 'P3' }],
         })) as { items: Array<{ id: string; number: number; status: string }> };
         expect(out.items.map((item) => [item.id, item.number, item.status])).toEqual([
             ['u1', 1, 'open'],
@@ -89,7 +90,7 @@ describe('workitem 工具面', () => {
 
     it('workitem_upsert 改已有：workitem 改口径 / status 标 done；不能标 closed', async () => {
         const { store, tools } = setup();
-        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: '旧口径' }] });
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: '旧口径', priority: 'P2' }] });
         const changed = (await toolOf(tools, 'workitem_upsert').execute({ workId: 't1',
             items: [{ id: 'u1', workitem: '新口径' }],
         })) as { items: Array<{ id: string; workitem: string; status: string }> };
@@ -123,22 +124,30 @@ describe('workitem 工具面', () => {
         }
     });
 
-    it('priority：P0-P3 / null 清除 / 不给 = 不改（新建 = 未设）；写回 get / list', async () => {
+    it('priority：新建必填 P0-P3；不改时沿用；null（清成未设）被拒；写回 get / list', async () => {
         const { store, tools } = setup();
+        // 新建没带 priority → 被拒，不落库
+        await expect(
+            toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: '没定级' }] }),
+        ).rejects.toThrow(/新建 WorkItem 必须设置 priority/);
+        await expect(
+            toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: '没定级', priority: null }] }),
+        ).rejects.toThrow(/新建 WorkItem 必须设置 priority/);
+        expect(store.listWorkItems('t1')).toHaveLength(0);
+
         await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: 'A', priority: 'P0' }] });
         expect(store.workItemOf('t1', 'u1')?.priority).toBe('P0');
         // 不给 priority 的更新不动它；改 status 也不把它抹掉
         await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ id: 'u1', status: 'done' }] });
         expect(store.workItemOf('t1', 'u1')?.priority).toBe('P0');
-        // 降级 / 清除
+        // 降级
         await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ id: 'u1', priority: 'P2' }] });
         expect(store.workItemOf('t1', 'u1')?.priority).toBe('P2');
-        const cleared = (await toolOf(tools, 'workitem_upsert').execute({
-            workId: 't1',
-            items: [{ id: 'u1', priority: null }],
-        })) as { items: Array<{ priority: string | null }> };
-        expect(cleared.items[0]?.priority).toBeNull();
-        expect(store.workItemOf('t1', 'u1')?.priority).toBeNull();
+        // 清成未设 → 被拒（入库需求必须有优先级）
+        await expect(
+            toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ id: 'u1', priority: null }] }),
+        ).rejects.toThrow(/优先级必填/);
+        expect(store.workItemOf('t1', 'u1')?.priority).toBe('P2');
         // get / list 也带出 priority
         await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ id: 'u1', priority: 'P1' }] });
         const got = (await toolOf(tools, 'workitem_get').execute({ workId: 't1', ids: ['u1'] })) as {
@@ -157,7 +166,7 @@ describe('workitem 工具面', () => {
 
     it('自动盖「来自哪句话」（宿主给的触发消息），模型不用也不能填', async () => {
         const { tools } = setup('t1', { sourceOf: () => 'u-mwwtvgiy-7' });
-        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: '导出可用' }] });
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: '导出可用', priority: 'P2' }] });
         const got = (await toolOf(tools, 'workitem_get').execute({ workId: 't1', ids: ['u1'] })) as {
             items: Array<{ source?: string }>;
         };
@@ -166,7 +175,7 @@ describe('workitem 工具面', () => {
 
     it('workitem_get：一次多条；不存在的报错', async () => {
         const { tools } = setup();
-        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: 'A' }, { workitem: 'B' }] });
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: 'A', priority: 'P2' }, { workitem: 'B', priority: 'P2' }] });
         const byIds = (await toolOf(tools, 'workitem_get').execute({ workId: 't1', ids: ['u1', 'u2'] })) as {
             items: Array<{ id: string; number: number }>;
         };
@@ -176,7 +185,7 @@ describe('workitem 工具面', () => {
 
     it('workitem_list：全账本 / 按状态，带 counts', async () => {
         const { tools } = setup();
-        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: 'A' }, { workitem: 'B' }] });
+        await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ workitem: 'A', priority: 'P2' }, { workitem: 'B', priority: 'P2' }] });
         await toolOf(tools, 'workitem_upsert').execute({ workId: 't1', items: [{ id: 'u1', status: 'done' }] });
         const all = (await toolOf(tools, 'workitem_list').execute({ workId: 't1',})) as {
             items: Array<{ id: string; status: string }>;
@@ -193,7 +202,7 @@ describe('workitem 工具面', () => {
     it('workitem_drop：一次多条真删 + 落 journal（原因留痕）', async () => {
         const { store, tools } = setup();
         await toolOf(tools, 'workitem_upsert').execute({ workId: 't1',
-            items: [{ workitem: 'A' }, { workitem: 'B' }, { workitem: 'C' }],
+            items: [{ workitem: 'A', priority: 'P2' }, { workitem: 'B', priority: 'P2' }, { workitem: 'C', priority: 'P2' }],
         });
         const dropped = (await toolOf(tools, 'workitem_drop').execute({ workId: 't1',
             ids: ['u1', 'u3'],
@@ -204,6 +213,70 @@ describe('workitem 工具面', () => {
         const entry = store.journalOf('t1', 24).find((line) => line.text.includes('取消WorkItem'));
         expect(entry?.text).toContain('这两条不需要了');
     });
+
+    it('workitem_move：跨 Work 移动 —— 目标 Work 重新分配号，正文 / 优先级带走，两边记 journal', async () => {
+        const { store, tools } = setup('t-from');
+        store.saveWork({
+            id: 't-to',
+            title: '目标 Work',
+            projectId: TEST_PROJECT_ID,
+            dir: null,
+            status: 'open',
+            closedAt: null,
+        });
+        store.saveWorkItem({ workId: 't-to', workitem: '已有的', status: 'open', priority: 'P2' });
+        await toolOf(tools, 'workitem_upsert').execute({
+            workId: 't-from',
+            items: [{ workitem: '零碎需求', priority: 'P1' }],
+        });
+        store.attachArtifact('t-from', {
+            url: 'https://example.com/a',
+            kind: 'link',
+            workItemId: 'u1',
+        });
+        const moved = (await toolOf(tools, 'workitem_move').execute({
+            workId: 't-from',
+            id: 'u1',
+            toWorkId: 't-to',
+        })) as { ok: boolean; item: { id: string; number: number; workitem: string; priority: string } };
+        expect(moved.ok).toBe(true);
+        expect(moved.item).toMatchObject({ workitem: '零碎需求', priority: 'P1', number: 2 });
+        expect(store.listWorkItems('t-from')).toHaveLength(0);
+        expect(store.listWorkItems('t-to').map((item) => item.workitem)).toEqual(['已有的', '零碎需求']);
+        expect(store.journalOf('t-from', 24).some((line) => line.text.includes('移到 Work t-to'))).toBe(true);
+        expect(store.journalOf('t-to', 24).some((line) => line.text.includes('从 Work t-from 移入'))).toBe(true);
+        // 挂在 WorkItem 名下的产物跟着搬（目标 Work + 新 id 下可见，原 Work 下不再有）
+        expect(store.listArtifacts('t-to', moved.item.id).some((artifact) => artifact.url === 'https://example.com/a')).toBe(true);
+        expect(store.listArtifacts('t-from', 'u1')).toHaveLength(0);
+        await expect(
+            toolOf(tools, 'workitem_move').execute({ workId: 't-to', id: moved.item.id, toWorkId: 't-to' }),
+        ).rejects.toThrow(/已经在目标 Work/);
+
+        // 工具路径同样被 store 校验拦住：目标已归档 / 跨项目
+        store.saveWork({
+            id: 't-closed',
+            title: '归档 Work',
+            projectId: TEST_PROJECT_ID,
+            dir: null,
+            status: 'closed',
+            closedAt: 1,
+        });
+        await expect(
+            toolOf(tools, 'workitem_move').execute({ workId: 't-to', id: moved.item.id, toWorkId: 't-closed' }),
+        ).rejects.toThrow(/已归档/);
+        store.saveProject({ id: 'proj:other', name: '别的项目', dir: null, createdAt: 1 });
+        store.saveWork({
+            id: 't-other-proj',
+            title: '别的项目的 Work',
+            projectId: 'proj:other',
+            dir: null,
+            status: 'open',
+            closedAt: null,
+        });
+        await expect(
+            toolOf(tools, 'workitem_move').execute({ workId: 't-to', id: moved.item.id, toWorkId: 't-other-proj' }),
+        ).rejects.toThrow(/同一项目/);
+    });
 });
 
 describe('帮助文字', () => {
@@ -212,6 +285,9 @@ describe('帮助文字', () => {
         const upsert = toolOf(tools, 'workitem_upsert').description ?? '';
         expect(upsert).toContain('账本怎么用（WorkItem 直接挂 Work，没有批）');
         expect(upsert).toContain('workitem_upsert');
+        expect(upsert).toContain('新建必填 `priority`');
+        expect(upsert).toContain('一个 Work = 一个完整需求单元');
+        expect(upsert).toContain('workitem_move');
         expect(upsert).not.toContain('batch({ action:');
     });
 
@@ -314,5 +390,9 @@ describe('worker 受限视图（u78：workerScope 只能把已有条目标 done�
                 items: [{ id: a.id, priority: 'P0', status: 'done' }],
             }),
         ).rejects.toThrow(/worker 不能改 WorkItem 优先级/);
+        // 跨 Work 移动同样不允许（worker 只能标 done）
+        await expect(
+            toolOf(tools, 'workitem_move').execute({ workId: 't-w', id: a.id, toWorkId: 't-other' }),
+        ).rejects.toThrow(/worker 不能移动 WorkItem/);
     });
 });

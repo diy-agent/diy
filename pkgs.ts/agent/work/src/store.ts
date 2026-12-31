@@ -198,6 +198,8 @@ export type WorkItemInput = Omit<
 export interface WorkItemStoreHooks {
     /** WorkItem 真的写入了（任何路径：工具 / RPC / 测试）—— 宿主拿它广播 `ledger.changed` */
     onLedgerChange?: (workId: string) => void;
+    /** 可重入事务（宿主注入；不传 = 不开事务，单测 / 假 store 可用） */
+    transaction?: <T>(fn: () => T) => T;
 }
 
 export * from './worker.js';
@@ -378,6 +380,81 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         return record;
     };
 
+    /**
+     * 跨 Work 移动一条 WorkItem（2026-12-31 Work #311）：原 Work 删行、目标 Work 建行。
+     *
+     * 身份（id / number）按目标 Work 的计数器重新分配 —— 号只在 Work 内唯一且永不回收，
+     * 直接改 work_id 会和目标 Work 已有的号 / id 撞；正文、状态、优先级、来源、交付与回执原样带走。
+     * 挂在 WorkItem 名下的产物（`work_artifacts` 按 `(chat_id=workId, workitem_id=id)` 归属）一起搬；
+     * 历史 `work_journal` / `work_events` 引用保持原 Work（已发生的事实不跟着改名）。
+     *
+     * 校验在这里统一做（RPC 与工具共用一条路）：源 / 目标 Work 存在、目标未归档、必须先同项目；
+     * 整段（work_items + work_artifacts）在一个事务里，失败全回滚。
+     */
+    const moveWorkItem = (fromWorkId: string, workItemId: string, toWorkId: string): WorkItemRecord => {
+        const run = hooks.transaction ?? ((fn: () => WorkItemRecord): WorkItemRecord => fn());
+        const moved = run(() => {
+            if (fromWorkId === toWorkId) {
+                throw new Error(`WorkItem 已经在目标 Work：${workItemId}`, {
+                    cause: { code: 'workitem/same-work' },
+                });
+            }
+            const readWorkRow = (workId: string): { projectId: string; status: string } | undefined => {
+                const row = db
+                    .prepare('SELECT project_id, status FROM work_works WHERE id = ?')
+                    .get(workId) as { project_id?: string; status?: string } | undefined;
+                return row === undefined
+                    ? undefined
+                    : { projectId: String(row.project_id ?? ''), status: String(row.status ?? '') };
+            };
+            const fromWork = readWorkRow(fromWorkId);
+            if (fromWork === undefined) {
+                throw new Error(`来源 Work 不存在：${fromWorkId}`, { cause: { code: 'work/not-found' } });
+            }
+            const toWork = readWorkRow(toWorkId);
+            if (toWork === undefined) {
+                throw new Error(`目标 Work 不存在：${toWorkId}`, { cause: { code: 'work/not-found' } });
+            }
+            if (toWork.status === 'closed') {
+                throw new Error(`目标 Work 已归档，不能移入：${toWorkId}`, { cause: { code: 'work/closed' } });
+            }
+            if (fromWork.projectId !== toWork.projectId) {
+                throw new Error(`只能在同一项目下移动 WorkItem（${fromWork.projectId} → ${toWork.projectId}）`, {
+                    cause: { code: 'workitem/cross-project' },
+                });
+            }
+            const current = readWorkItem(fromWorkId, workItemId);
+            if (current === undefined) {
+                throw new Error(`WorkItem不存在：${workItemId}`, { cause: { code: 'agent/workitem-not-found' } });
+            }
+            const number = allocateWorkItemNumber(toWorkId);
+            const id = `u${number}`;
+            if (readWorkItem(toWorkId, id) !== undefined) {
+                throw new Error(`目标 Work 已有同号 WorkItem：${id}`, { cause: { code: 'workitem/number-conflict' } });
+            }
+            const nextSeq = (
+                db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM work_items WHERE work_id = ?').get(toWorkId) as {
+                    n: number;
+                }
+            ).n;
+            db.prepare(
+                'UPDATE work_items SET work_id = ?, id = ?, number = ?, seq = ?, updated_at = ? WHERE work_id = ? AND id = ?',
+            ).run(toWorkId, id, number, Number(nextSeq), Date.now(), fromWorkId, workItemId);
+            // 挂在 WorkItem 名下的产物跟着搬（按原 (chat_id, workitem_id) 定位，改到目标 Work + 新 id）
+            db.prepare(
+                'UPDATE work_artifacts SET chat_id = ?, workitem_id = ? WHERE chat_id = ? AND workitem_id = ?',
+            ).run(toWorkId, id, fromWorkId, workItemId);
+            const record = readWorkItem(toWorkId, id);
+            if (record === undefined) {
+                throw new Error(`WorkItem 移动失败：${workItemId}`, { cause: { code: 'workitem/move-failed' } });
+            }
+            return record;
+        });
+        notifyLedger(fromWorkId);
+        notifyLedger(toWorkId);
+        return moved;
+    };
+
     /** 删一条 workitem（2026-12-09 起账本只有一级：没有子项要处理，删就是删这一条） */
     const dropWorkItem = (workId: string, workItemId: string): boolean => {
         const result = db.prepare('DELETE FROM work_items WHERE work_id = ? AND id = ?').run(workId, workItemId);
@@ -433,6 +510,7 @@ export function createWorkItemStore(db: DbWriter, hooks: WorkItemStoreHooks = {}
         listWorkItems,
         readWorkItem,
         writeWorkItem,
+        moveWorkItem,
         dropWorkItem,
         acceptWorkItem,
         rejectWorkItem,

@@ -976,6 +976,20 @@ function ProjectWorksView(): React.JSX.Element {
     return <BotSideColumn chat={projectChat} />;
 }
 
+/**
+ * 导航栏点 bot / subbot 时用（2026-12-31 Work #311）：把项目页左栏切到「工作」视图，
+ * 并确保左栏区域是展开的 —— 否则卡片不在屏上，下面的 BotSideColumn 也挂载不出来。
+ */
+export function ensureWorksViewVisible(api: {
+    activeOf: (areaId: string) => string | undefined;
+    setActive: (areaId: string, viewId: string) => void;
+    isOpen: (areaId: string) => boolean;
+    toggleArea: (areaId: string) => void;
+}): void {
+    if (api.activeOf('detail') !== 'works') api.setActive('detail', 'works');
+    if (!api.isOpen('detail')) api.toggleArea('detail');
+}
+
 export const wbViews = [
     // 项目页左栏「工作」视图（u64，2026-12-28）：Works 卡片（待验收卡排最上面高亮）；排在 detail 之前 = 默认选中
     defineView({

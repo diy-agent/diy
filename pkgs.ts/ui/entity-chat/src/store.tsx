@@ -1721,10 +1721,16 @@ export const actions = {
      * 失败会 rethrow（同时也写 state.error）：对话框要靠这个信号决定「描述草稿清不清」——
      * 建任务失败还清掉草稿，等于把用户写的一大段话丢了一次。
      */
-    createWork(projectId: string, name: string, workItems: string[]): Promise<void> {
+    createWork(
+        projectId: string,
+        name: string,
+        workItems: Array<{ workitem: string; priority: 'P0' | 'P1' | 'P2' | 'P3' }>,
+    ): Promise<void> {
         const project = chatOf(projectId);
         const trimmed = name.trim();
-        const items = workItems.map((text) => text.trim()).filter((text) => text !== '');
+        const items = workItems
+            .map((entry) => ({ workitem: entry.workitem.trim(), priority: entry.priority }))
+            .filter((entry) => entry.workitem !== '');
         if (trimmed === '' || items.length === 0) return Promise.resolve();
         return client.works
             .create({

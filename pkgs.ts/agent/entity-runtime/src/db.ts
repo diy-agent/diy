@@ -536,6 +536,8 @@ export interface Store {
     saveWorkItem(workitem: WorkItemInput): WorkItemRecord;
     /** 删一个 workitem；返回是否真删了（幂等） */
     removeWorkItem(workId: string, workItemId: string): boolean;
+    /** 跨 Work 移动一条 workitem（目标 Work 重新分配 id / 号 / seq） */
+    moveWorkItem(fromWorkId: string, workItemId: string, toWorkId: string): WorkItemRecord;
 
     // ── 执行者（2026-12-30 执行者建模 v3 / Work #305：executor = worker_bot_id ?? owner_bot_id；
     //    生命周期状态机已删 —— 状态派生：谁负责=executor / 在不在跑=会话 activity / 交付=WorkItem+review_state）──
@@ -1226,13 +1228,36 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
  * 装配点想换实现（异步 / worker 隔离 / 远端）时改的是 `openDb` 那一层，Store 这层不动。
  */
 export function createStore(db: DbWriter, file: string, options: OpenStoreOptions = {}): Store {
+    /**
+     * 事务，**可重入**。
+     *
+     * 迁移器会给每个迁移包一层（保证「执行 + 记账」同进同退），而里面的写入路径
+     * （writeWork / writeProject）平时自己也开事务 —— 已在事务里就直接跑，不撞 BEGIN。
+     * 提到 workItemStore 之前：跨 Work 移动（work_items + work_artifacts）需要同一个事务。
+     */
+    let txDepth = 0;
+    const transaction = <T>(fn: () => T): T => {
+        if (txDepth > 0) return fn();
+        txDepth += 1;
+        db.exec('BEGIN IMMEDIATE');
+        try {
+            const result = fn();
+            db.exec('COMMIT');
+            return result;
+        } catch (error) {
+            db.exec('ROLLBACK');
+            throw error;
+        } finally {
+            txDepth -= 1;
+        }
+    };
     // WorkItem账本（workitem / batch）的读写已搬进 @diy-agent/work/store（2026-12-15 #73）：Store 只做委托。
-    const workItemStore = createWorkItemStore(
-        db,
-        options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange },
-    );
+    const workItemStore = createWorkItemStore(db, {
+        ...(options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange }),
+        transaction,
+    });
     const workStepsStore = createWorkStepsStore(db);
-    const { readWorkItem, writeWorkItem, dropWorkItem, acceptWorkItem, rejectWorkItem, acceptDoneWorkItems } =
+    const { readWorkItem, writeWorkItem, moveWorkItem, dropWorkItem, acceptWorkItem, rejectWorkItem, acceptDoneWorkItems } =
         workItemStore;
     /**
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
@@ -1453,29 +1478,6 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
     };
     // 域表用 ON DELETE CASCADE 挂在 entities 上；不打开这个 pragma 就只是注释
     db.exec('PRAGMA foreign_keys = ON');
-
-    /**
-     * 事务，**可重入**。
-     *
-     * 迁移器会给每个迁移包一层（保证「执行 + 记账」同进同退），而里面的写入路径
-     * （writeWork / writeProject）平时自己也开事务 —— 已在事务里就直接跑，不撞 BEGIN。
-     */
-    let txDepth = 0;
-    const transaction = <T>(fn: () => T): T => {
-        if (txDepth > 0) return fn();
-        txDepth += 1;
-        db.exec('BEGIN IMMEDIATE');
-        try {
-            const result = fn();
-            db.exec('COMMIT');
-            return result;
-        } catch (error) {
-            db.exec('ROLLBACK');
-            throw error;
-        } finally {
-            txDepth -= 1;
-        }
-    };
 
     // ── 执行者（worker；2026-12-30 Work #281：并回 Work 行，1:1）：建 worker bot / Session 的端口由本层实现 ──
     // worker bot：type='worker'、parent_bot_id=派活者；domain_id 指它自己的 Session
@@ -3465,6 +3467,9 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         removeWorkItem(workId: string, workItemId: string): boolean {
             return dropWorkItem(workId, workItemId);
+        },
+        moveWorkItem(fromWorkId: string, workItemId: string, toWorkId: string): WorkItemRecord {
+            return workItemStore.moveWorkItem(fromWorkId, workItemId, toWorkId);
         },
         executorOfWork(workId: string): ExecutorRecord | undefined {
             return workerStore.executorOf(workId);

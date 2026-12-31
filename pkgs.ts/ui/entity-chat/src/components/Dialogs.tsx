@@ -54,6 +54,31 @@ export function Modal({
  * 默认名 `suggestedName` 只在没有草稿时当初始值 —— 用户打了一半的标题优先。
  * 提交成功 / 明确取消才清，点外面或 Esc 关掉保留（那是误关）。
  */
+export type WorkItemDraft = { workitem: string; priority: 'P0' | 'P1' | 'P2' | 'P3' };
+
+const WORK_ITEM_LINE = /^(P[0-3])\s+(.+)$/;
+
+/**
+ * 「新建任务」里的 WorkItem 文本框：一行一条，**必须带优先级**（2026-12-31 Work #311）。
+ * 格式：`P0-P3` + 空格 + 内容（例：`P1 修导航聚焦`）。不合格的行单独返回给界面提示。
+ */
+export function parseWorkItemLines(text: string): { items: WorkItemDraft[]; invalid: string[] } {
+    const items: WorkItemDraft[] = [];
+    const invalid: string[] = [];
+    for (const raw of text.split('\n')) {
+        const line = raw.trim();
+        if (line === '') continue;
+        const matched = WORK_ITEM_LINE.exec(line);
+        const content = matched?.[2]?.trim() ?? '';
+        if (matched === null || content === '') {
+            invalid.push(line);
+            continue;
+        }
+        items.push({ workitem: content, priority: matched[1] as WorkItemDraft['priority'] });
+    }
+    return { items, invalid };
+}
+
 export function CreateWorkDialog({
     project,
     suggestedName,
@@ -64,24 +89,22 @@ export function CreateWorkDialog({
     suggestedName: string;
     onClose: () => void;
     /** 成功才 resolve：失败时草稿要留着（见 submit） */
-    onSubmit: (input: { name: string; workItems: string[] }) => void | Promise<void>;
+    onSubmit: (input: { name: string; workItems: WorkItemDraft[] }) => void | Promise<void>;
 }) {
     const form = useDraftForm(dialogOwner('create-task', project.id), 'create-task', {
         name: suggestedName,
         workItems: '',
     });
     const name = form.value.name;
-    // 建 Work 必须带 WorkItem（2026-12-30 用户裁）：一行一条
-    const workItems = form.value.workItems
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line !== '');
+    // 建 Work 必须带 WorkItem（2026-12-30）+ 每条必须带优先级（2026-12-31 Work #311）：一行一条
+    const parsed = parseWorkItemLines(form.value.workItems);
+    const workItems = parsed.items;
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState<string | null>(null);
     // 标题就是描述（2026-11-22）：不再有「任务名 + 可选描述」两栏 —— 建任务时写的那句
     // 就是它的标题，也是它在侧栏/项目树里显示的那句。长内容留给建成后的正文。
     const submit = (): void => {
-        if (name.trim() === '' || workItems.length === 0 || busy) return;
+        if (name.trim() === '' || workItems.length === 0 || parsed.invalid.length > 0 || busy) return;
         setBusy(true);
         setError(null);
         const submitted = form.value;
@@ -115,15 +138,20 @@ export function CreateWorkDialog({
                 </label>
                 <label className="block">
                     <span className="mb-1 block text-xs text-muted-foreground">
-                        WorkItem（要做的事，一行一条；至少 1 条 —— 建 Work 必须带）
+                        WorkItem（一行一条，**每行以优先级开头**：`P0`–`P3` + 空格 + 内容；至少 1 条）
                     </span>
                     <textarea
                         value={form.value.workItems}
                         onChange={(event) => form.update({ workItems: event.target.value })}
                         rows={3}
-                        placeholder="一行一条"
+                        placeholder={"P1 做第一件事\nP2 做第二件事"}
                         className="w-full rounded-lg border bg-card px-2 py-1.5 text-sm outline-none"
                     />
+                    {parsed.invalid.length > 0 ? (
+                        <span className="mt-1 block text-xs text-destructive">
+                            这些行缺优先级（格式：P0-P3 + 空格 + 内容）：{parsed.invalid.join(' / ')}
+                        </span>
+                    ) : null}
                 </label>
                 {error !== null && (
                     <p className="rounded-lg border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs">
@@ -147,7 +175,7 @@ export function CreateWorkDialog({
                     取消
                 </Button>
                 <Button
-                    disabled={name.trim() === '' || workItems.length === 0 || busy}
+                    disabled={name.trim() === '' || workItems.length === 0 || parsed.invalid.length > 0 || busy}
                     onClick={submit}
                     variant="default"
                     size="lg"
