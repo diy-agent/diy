@@ -4238,6 +4238,10 @@ export async function createDiyApp(opts: {
         // 旧写法包住整个 turnOf，store 一排队，同一份查询的每个等待者各落一条
         // `[diy:slow] turnLookup`（实测 1130 条 / 33 分钟，全是同一批等待者）。
         onLookupMs: (ms) => recordTimed('turnLookup', ms),
+        // TTL 错开（#309）：一次 chat.list / worker 活动会一口气缓存上百个 (房间, bot)，
+        // 不错开的话它们同一毫秒到期、下一轮同时未命中 → 上百条点查一起涌进 store 队列。
+        // 按 key 把到期时刻摊开：基础 TTL 5s + 0~4s 的错开偏移（同「上一轮结局」的迟滞取舍）。
+        staggerMs: 4000,
     });
     const turnOf = (chatId: string, botId: string) => lookupTurn(chatId, botId);
 
@@ -5214,6 +5218,8 @@ export async function createDiyApp(opts: {
                             ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
                         });
                         if (input.activity === false) return { workers, activity: {} };
+                        // 服务端兜底（#309）：activity 只算 open Work —— 调用方把 closed Work 也传进来时
+                        // workerActivityByWork 直接跳过（不给归档 Work 扇出 turnLookup）。
                         const active = workers.flatMap((worker) =>
                             worker.sessionId === null || worker.workerBotId === null
                                 ? []
@@ -5223,6 +5229,7 @@ export async function createDiyApp(opts: {
                                           workerBotId: worker.workerBotId,
                                           sessionId: worker.sessionId,
                                           fencingToken: worker.fencingToken,
+                                          closed: worker.status === 'closed',
                                       },
                                   ],
                         );

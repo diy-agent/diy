@@ -495,4 +495,35 @@ describe('createCachedTurnLookup —— 单个 (房间, bot) 的 TTL 缓存', as
         await lookup('r1', 'bot:1'); // 过期重查：再报一次
         expect(reported).toHaveLength(2);
     });
+
+    it('staggerMs：不同键的到期时刻错开（不会同一毫秒整批 miss）', async () => {
+        // 一次 chat.list / worker 活动投影会一口气缓存上百个 (房间, bot)；TTL 相同的话它们会在同一毫秒
+        // 整批到期，下一轮轮询又整批重查 → 一次涌进 store 队列，把几十微秒的点查堵成秒级。
+        // staggerMs 按 key 把到期时刻分散在 [ttl, ttl + staggerMs) 里。
+        const queried: string[] = [];
+        const source = {
+            lastItemOfBot: (chatId: string) => {
+                queried.push(chatId);
+                return undefined;
+            },
+            lastFactOfOwner: () => undefined,
+        };
+        let now = 1_000_000;
+        const lookup = createCachedTurnLookup(source, 5000, () => now, { staggerMs: 5000 });
+        const rooms = Array.from({ length: 20 }, (_, i) => `room-${i}`);
+        for (const room of rooms) await lookup(room, 'bot:1');
+        expect(queried).toHaveLength(20);
+
+        // 过了基础 TTL + 错开区间的一半：一部分键已过期重查，另一部分仍命中
+        now += 5000 + 2500;
+        for (const room of rooms) await lookup(room, 'bot:1');
+        const secondWave = queried.length - 20;
+        expect(secondWave).toBeGreaterThan(0);
+        expect(secondWave).toBeLessThan(20);
+
+        // 过了最长的错开上限（ttl + stagger）：全部过期
+        now += 5000 + 5000 + 1;
+        for (const room of rooms) await lookup(room, 'bot:1');
+        expect(queried.length).toBe(20 + secondWave + 20);
+    });
 });

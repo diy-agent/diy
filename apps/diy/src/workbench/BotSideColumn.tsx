@@ -495,18 +495,40 @@ function useWorkSummaries(works: Chat[]): {
     reload: () => void;
 } {
     const key = works.map((work) => work.id).join(',');
+    /**
+     * activity 只向未归档（open）的 Work 要（#309）：历史卡片（closed / 无 WorkItem 旧 Work）
+     * 不需要 worker 活动；以前把项目全部 155 个 Work（147 个带 worker，多为 closed）都拿去要
+     * activity → 一次轮询扇出上百个 turnLookup，把 store-worker 队列堵成秒级。
+     */
+    const openKey = works
+        .filter((work) => work.status !== 'closed')
+        .map((work) => work.id)
+        .join(',');
     const [map, setMap] = React.useState<Record<string, WorkSummary>>({});
     const [tick, setTick] = React.useState(0);
     const reload = React.useCallback(() => setTick((n) => n + 1), []);
     React.useEffect(() => {
         let alive = true;
         const ids = key === '' ? [] : key.split(',');
+        const openIds = openKey === '' ? [] : openKey.split(',');
         if (ids.length === 0) {
             setMap({});
             return;
         }
-        void Promise.all([diy.workItems.boards(ids), diy.worksWorker.list({ workIds: ids, activity: true })])
-            .then(([boardsRes, leaseRes]) => {
+        // 执行者行要全部 Work（历史卡片也能点开 worker 会话）；activity 另问、只问 open Work
+        const activityCall =
+            openIds.length === 0
+                ? Promise.resolve({
+                      workers: [] as Array<Record<string, unknown>>,
+                      activity: {} as Record<string, unknown>,
+                  })
+                : diy.worksWorker.list({ workIds: openIds, activity: true });
+        void Promise.all([
+            diy.workItems.boards(ids),
+            diy.worksWorker.list({ workIds: ids, activity: false }),
+            activityCall,
+        ])
+            .then(([boardsRes, leaseRes, activityRes]) => {
                 const boards = (boardsRes.boards ?? {}) as Record<
                     string,
                     { rows?: WorkItemRow[]; priority?: WorkItemPriority }
@@ -519,7 +541,7 @@ function useWorkSummaries(works: Chat[]): {
                     list.push(lease);
                     leasesByWork.set(workId, list);
                 }
-                const activityByWork = (leaseRes.activity ?? {}) as Record<string, WorkerActivityLite>;
+                const activityByWork = (activityRes.activity ?? {}) as Record<string, WorkerActivityLite>;
                 const entries = ids.map((id): [string, WorkSummary] => {
                     const rows = (boards[id]?.rows ?? []) as WorkItemRow[];
                     const finished = rows.filter((row) => row.status === 'done' || row.status === 'closed').length;
@@ -545,7 +567,7 @@ function useWorkSummaries(works: Chat[]): {
         return () => {
             alive = false;
         };
-    }, [key, tick]);
+    }, [key, openKey, tick]);
     return { map, reload };
 }
 

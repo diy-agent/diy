@@ -235,6 +235,28 @@ export interface CachedTurnLookupOptions {
      * 否则 store 一排队，一群等待者会同时落下上百条同样的慢日志（实测 1130 条 / 33 分钟）。
      */
     onLookupMs?: (ms: number) => void;
+    /**
+     * TTL 错开（毫秒）：每个键的过期时限 = ttlMs + (hash(key) % staggerMs)，错开区间
+     * [ttlMs, ttlMs + staggerMs)。缺省 0 = 所有键同一 TTL 一起过期（旧行为）。
+     *
+     * 为什么要错开（#309）：一次 `chat.list` / worker 活动投影会一口气缓存上百个 (房间, bot)。
+     * 它们 TTL 相同、缓存时刻也几乎相同 → 会在同一毫秒整批到期，下一轮轮询又整批一起
+     * 未命中：上百条点查同一瞬间涌进单线程 store-worker 队列，把本来几十微秒的 seek
+     * 堵成秒级（生产 `[diy:slow] turnLookup` 一次上百条 0.9~1.6s）。按 key 把到期时刻
+     * 错开后，同一波到期被摊成每次漏一小截，不再一次压满 store 队列。
+     */
+    staggerMs?: number;
+}
+
+/** 键 → 稳定的错开偏移（[0, span)）：同一个键每次算一样，好复现 / 好测 */
+function staggerOffset(key: string, span: number): number {
+    if (span <= 0) return 0;
+    let hash = 2166136261;
+    for (let i = 0; i < key.length; i += 1) {
+        hash ^= key.charCodeAt(i);
+        hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    return hash % span;
 }
 
 /**
@@ -249,6 +271,7 @@ export interface CachedTurnLookupOptions {
  * 为什么不用「seq 变了就失效」：agent 在跑时每秒都在写 item，那样会 100% 命中不了。
  *
  * 默认 5s：比 `POLL_IDLE_MS`(6s) 短一点、比 `POLL_ACTIVE_MS`(2.5s) 长一倍。
+ * 到期时刻可按 key 错开（`staggerMs`，见 `CachedTurnLookupOptions`）。
  */
 export function createCachedTurnLookup(
     source: TurnFactSource,
@@ -257,7 +280,10 @@ export function createCachedTurnLookup(
     options: CachedTurnLookupOptions = {},
 ): (chatId: string, botId: string) => Promise<BotLastTurn | undefined> {
     const lookup = createTurnLookup(source);
-    const cache = new Map<string, { at: number; value: Promise<BotLastTurn | undefined>; settled: boolean }>();
+    const cache = new Map<
+        string,
+        { at: number; ttl: number; value: Promise<BotLastTurn | undefined>; settled: boolean }
+    >();
     /** 条目上限：房间×成员 的量级是百级，上千只可能是房间被删 / id 轮换 —— 到顶就整表丢 */
     const MAX_ENTRIES = 1024;
     return (chatId, botId) => {
@@ -267,10 +293,11 @@ export function createCachedTurnLookup(
         // 还在飞（未落定）的一律复用、不看 TTL：
         // 一次慢查（>TTL，比如 store-worker 被排队拖到几秒）如果按 TTL 判过期，
         // 并发调用者会各起一份新查询 —— 越慢重复越多（雪崩），也把日志刷成一片。
-        if (hit !== undefined && (!hit.settled || at - hit.at < ttlMs)) return hit.value;
+        if (hit !== undefined && (!hit.settled || at - hit.at < hit.ttl)) return hit.value;
         const started = performance.now();
         const value = lookup(chatId, botId);
-        const entry = { at, value, settled: false };
+        const ttl = ttlMs + staggerOffset(key, options.staggerMs ?? 0);
+        const entry = { at, ttl, value, settled: false };
         void value.then(
             () => {
                 entry.settled = true;

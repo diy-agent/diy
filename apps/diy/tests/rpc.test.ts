@@ -1593,6 +1593,15 @@ describe('works.worker.* RPC（v3：assign 换人 / list 派生读模型+activit
                 { input: { workId: created.id, activity: false } },
             );
             expect(noActivity.activity).toEqual({});
+
+            // 已归档（closed）的 Work 不算活动（#309 服务端兜底）：执行者行照样返回，activity 不给
+            await binding.invoke('diy.works.update', { input: { id: created.id, status: 'closed' } });
+            const closed = await binding.invoke<
+                unknown,
+                { workers: unknown[]; activity: Record<string, unknown> }
+            >('diy.works.worker.list', { input: { workId: created.id } });
+            expect(closed.workers).toHaveLength(1);
+            expect(closed.activity).toEqual({});
         } finally {
             transport.close();
         }
