@@ -320,8 +320,25 @@ export class McpHub {
         server: McpServerConfig,
     ): Promise<{ server: string; tools: Record<string, unknown> } | undefined> {
         let client: McpClient | undefined;
+        // 连接（initialize / 过程启动）也必须受同一个超时约束：以前只给 tools() 套了 timeout，
+        // createClient 一旦挂死，start() / ready() 永不 resolve → waitForToolsReady 会把所有
+        // bot 的 sessionOf 全堵死（比误报 tools-changed 更严重）。
+        let finished = false;
+        const created = this.createClient(server);
+        // 超时后才 resolve 的 client 没人认领 → 等它回来时顺手关掉，不泄漏子进程
+        void created.then(
+            (late) => {
+                if (finished) void closeQuietly(late);
+            },
+            () => undefined,
+        );
         try {
-            client = await this.createClient(server);
+            client = await withTimeout(
+                created,
+                this.timeoutMs,
+                `连接 MCP server「${server.name}」超时（${String(this.timeoutMs)}ms）`,
+            );
+            finished = true;
             if (this.closed) {
                 await closeQuietly(client);
                 return undefined;
@@ -335,6 +352,7 @@ export class McpHub {
             if (this.closed) return undefined;
             return { server: server.name, tools };
         } catch (error) {
+            finished = true;
             if (client !== undefined) {
                 const index = this.clients.findIndex((entry) => entry.client === client);
                 if (index >= 0) this.clients.splice(index, 1);
