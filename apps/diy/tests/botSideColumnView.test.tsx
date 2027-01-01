@@ -594,13 +594,13 @@ describe('BotSideColumn Work/Worker 一体化（#267）', () => {
         });
         expect(wrap.getAttribute('data-work-expanded')).toBe('true');
 
-        // 卡里的 worker 行仍可点开 worker 会话
+        // 卡里的 worker 行仍可点开 worker 会话（#312 u2：点一次 = 展开/折叠 + 打开会话，同一个动作）
         const workerEntry = container.querySelector('[data-worker-entry="w-ready"]') as HTMLButtonElement | null;
         expect(workerEntry).not.toBeNull();
         await act(async () => {
             workerEntry?.click();
         });
-        expect(mocks.opened).toEqual(['sess-ready']);
+        expect(mocks.opened).toEqual(['sess-ready', 'sess-ready', 'sess-ready']);
     });
 });
 
@@ -987,6 +987,100 @@ describe('工作视图选中态（2026-12-30：bot 卡 + work 卡 = 一个整体
         expect(container.querySelector('[data-dir-bot-entry]')?.className ?? '').not.toContain('border-sky-400');
         // 占位卡整条都是点击区（w-full）
         expect(worker?.className ?? '').toContain('w-full');
+    });
+});
+
+describe('Work 卡交互简化（2027-01-01 Work #312 u1 / u2）', () => {
+    it('u1：标题移到 #编号 / 状态行之下单独一行（data-work-title 在状态行之后）', async () => {
+        await renderColumn();
+        const card = container.querySelector(`[data-work-card="w-open"]`)!;
+        const title = card.querySelector('[data-work-title]')!;
+        const state = card.querySelector('[data-work-main-state]')!;
+        expect(title).not.toBeNull();
+        expect(title.textContent).toContain('进行中工作');
+        // 标题在状态行之后（单独下一行，不再与 #号 / 状态挤一行）
+        expect(state.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        // #号 + 状态同一行（第一行不含标题）
+        expect(state.parentElement?.textContent).not.toContain('进行中工作');
+        expect(state.parentElement?.textContent).toContain('#1');
+    });
+
+    it('u2：bot 卡与 Work 标题块点击合一 —— 点一次展开/折叠 + 打开 worker 会话', async () => {
+        await renderColumn();
+        const wrap = container.querySelector('[data-work-card-wrap="w-open"]')!;
+        expect(wrap.getAttribute('data-work-expanded')).toBe('true');
+        const header = container.querySelector('[data-work-card="w-open"]') as HTMLButtonElement;
+        const botCard = container.querySelector('[data-work-worker="w-open"]') as HTMLButtonElement;
+
+        await act(async () => header.click());
+        expect(wrap.getAttribute('data-work-expanded')).toBe('false');
+        expect(mocks.opened).toEqual(['sess-active']);
+
+        await act(async () => header.click());
+        expect(wrap.getAttribute('data-work-expanded')).toBe('true');
+        expect(mocks.opened).toEqual(['sess-active', 'sess-active']);
+
+        // bot 卡走同一个动作（不是两个分开的 action）
+        await act(async () => botCard.click());
+        expect(wrap.getAttribute('data-work-expanded')).toBe('false');
+        expect(mocks.opened).toEqual(['sess-active', 'sess-active', 'sess-active']);
+    });
+
+    it('u2：没配置 worker（owner 自做）—— 点卡片也打开聊天窗：占位禁用窗，并说明原因', async () => {
+        mocks.works = [
+            {
+                id: 'w-noworker',
+                projectId: 'proj:1',
+                status: 'open',
+                title: '没派活的 Work',
+                number: 8,
+                ownerBotId: 'bot-owner',
+                executorBotId: 'bot-owner',
+                executorKind: 'owner',
+            },
+        ];
+        mocks.summaries = {
+            'w-noworker': { rows: [{ id: 'i1', number: 1, workitem: '做', status: 'open' }], leases: [] },
+        };
+        await renderColumn();
+        const { getWorkView } = await import('../src/workbench/workView');
+        expect(getWorkView().placeholderChat).toBeNull();
+        const wrap = container.querySelector('[data-work-card-wrap="w-noworker"]')!;
+        expect(wrap.getAttribute('data-work-expanded')).toBe('false');
+        const header = container.querySelector('[data-work-card="w-noworker"]') as HTMLButtonElement;
+        await act(async () => header.click());
+        expect(wrap.getAttribute('data-work-expanded')).toBe('true');
+        const placeholder = getWorkView().placeholderChat;
+        expect(placeholder).not.toBeNull();
+        expect(placeholder).toMatchObject({
+            workId: 'w-noworker',
+            projectId: 'proj:1',
+            workTitle: '没派活的 Work',
+            number: 8,
+        });
+        // 告诉用户发生了什么
+        expect(placeholder?.reason).toContain('owner');
+        // 没 worker 会话 → 不导航到 worker 会话
+        expect(mocks.opened).toEqual([]);
+        // 再点一次：折叠列表，但占位聊天窗仍开着（打开聊天窗不受展开/折叠影响）
+        await act(async () => header.click());
+        expect(wrap.getAttribute('data-work-expanded')).toBe('false');
+        expect(getWorkView().placeholderChat?.workId).toBe('w-noworker');
+    });
+
+    it('u2：完全没有执行者的 Work —— 占位聊天窗说明「还没有执行者」', async () => {
+        mocks.works = [
+            { id: 'w-noexec', projectId: 'proj:1', status: 'open', title: '没执行者', number: 12 },
+        ];
+        mocks.summaries = {
+            'w-noexec': { rows: [{ id: 'i1', number: 1, workitem: '做', status: 'open' }], leases: [] },
+        };
+        await renderColumn();
+        const botCard = container.querySelector('[data-work-worker="w-noexec"]') as HTMLButtonElement;
+        await act(async () => botCard.click());
+        const { getWorkView } = await import('../src/workbench/workView');
+        expect(getWorkView().placeholderChat?.reason).toContain('还没有执行者');
+        expect(getWorkView().placeholderChat?.number).toBe(12);
     });
 });
 

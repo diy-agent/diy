@@ -81,6 +81,25 @@ describe('parseChatRefs', () => {
         ])).toEqual([{ id: 'bot-global', name: '助手' }]);
     });
 
+    it('#312 u4：组合 workitem 引用（`<workId>::<itemId>`）按 workId+itemId 解析，快照 id 回组合 id', () => {
+        const targets: RefTargets = {
+            ...TARGETS,
+            workItems: [{ id: 'u1', number: 1, workitem: 'work 卡布局', status: 'open', workId: 'w-312' }],
+        };
+        const refs = parseChatRefs(refLinkOf('workitem', 'w-312::u1', '#312.1'), targets);
+        expect(refs).toHaveLength(1);
+        expect(refs[0]).toMatchObject({
+            type: 'workitem',
+            id: 'w-312::u1',
+            label: '#312.1',
+            number: 1,
+            workitem: 'work 卡布局',
+            status: 'open',
+        });
+        // Work 不对的组合 id 不认（不会把两个 Work 的 u1 搞混）
+        expect(parseChatRefs(refLinkOf('workitem', 'w-other::u1', '#999.1'), targets)).toEqual([]);
+    });
+
     it('认不出的实体不进结果（不假装认得出）；同一实体只留一次', () => {
         expect(parseChatRefs(`${refLinkOf('task', 'task:gone', '#9')} 和 #W99`, TARGETS)).toEqual([]);
         const refs = parseChatRefs(`${refLinkOf('workitem', 'u-1', '#W3')} 再提一下 #W3`, TARGETS);

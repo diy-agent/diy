@@ -27,14 +27,30 @@ export type WorkerLease = {
 export type BotFocusTarget = { kind: 'project' | 'worker'; id: string };
 export type BotFocusRequest = BotFocusTarget & { seq: number };
 
+/**
+ * 占位聊天窗（#312 u2）：没配置 worker（无执行者会话）的 Work，点击后不导航到 worker 会话，
+ * 而是在中间对话区显示一个**禁用的占位聊天窗**告诉用户发生了什么（等执行者关系理顺后再弄）。
+ */
+export type WorkPlaceholderChat = {
+    workId: string;
+    /** 属于哪个项目房（只有当前选中的是它时才显示占位窗） */
+    projectId: string;
+    workTitle: string;
+    number?: number;
+    /** 为什么禁用（一句话告诉用户） */
+    reason: string;
+};
+
 export interface WorkViewState {
     /** 待跳转的提问 id（左栏点了「待答」→ ChatBody 切回 dir bot 会话后跳 AskCard） */
     jumpAskId: string | null;
     /** 导航栏点了 bot / subbot：左栏「工作」视图滚到对应卡片并聚焦（2026-12-31 Work #311） */
     botFocus: BotFocusRequest | null;
+    /** 禁用的占位聊天窗（#312 u2；null = 正常显示当前会话） */
+    placeholderChat: WorkPlaceholderChat | null;
 }
 
-let state: WorkViewState = { jumpAskId: null, botFocus: null };
+let state: WorkViewState = { jumpAskId: null, botFocus: null, placeholderChat: null };
 let botFocusSeq = 0;
 const listeners = new Set<() => void>();
 
@@ -114,5 +130,18 @@ export function useGlobalOpenWorker(): void {
 export function clearJumpAsk(): void {
     if (state.jumpAskId === null) return;
     state = { ...state, jumpAskId: null };
+    emit();
+}
+
+/** 打开占位聊天窗（没执行者的 Work 点击后调用） */
+export function openWorkPlaceholder(info: WorkPlaceholderChat): void {
+    state = { ...state, placeholderChat: info };
+    emit();
+}
+
+/** 关掉占位聊天窗（切到 dir bot / worker 会话 / 其他房间时调用） */
+export function clearWorkPlaceholder(): void {
+    if (state.placeholderChat === null) return;
+    state = { ...state, placeholderChat: null };
     emit();
 }

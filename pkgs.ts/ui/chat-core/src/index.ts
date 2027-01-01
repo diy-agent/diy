@@ -20,10 +20,13 @@ export {
     mentionLinkTokensOf,
     mentionQuery,
     moveActive,
+    refLabelOf,
     refQuery,
     refLinkOf,
     refTokensOf,
     isRefType,
+    parseWorkItemRefId,
+    workItemRefIdOf,
     stripMentionLinks,
     type MentionCandidate,
     type MentionKind,
@@ -31,6 +34,17 @@ export {
     type RefToken,
     type RefType,
 } from './mention';
+export {
+    editDistance,
+    matchTriggerFields,
+    mergeTriggerRanges,
+    rankTriggerMatches,
+    triggerQueryTokens,
+    type TriggerFieldMatch,
+    type TriggerFieldRole,
+    type TriggerSearchField,
+    type TriggerSearchMatch,
+} from './trigger-search';
 export { MockChatClient, type MockOptions, type MockStep } from './mock';
 export { applyEvent, emptyState, fromSnapshot, type ConversationState, type TurnRetryState } from './reduce';
 export { jobOf, jobViewOfNotice, stripAnsi, type JobRow, type JobState, type JobView } from './job';

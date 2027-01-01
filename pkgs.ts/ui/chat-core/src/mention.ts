@@ -3,6 +3,7 @@
 // 两个表面必须给出同样的候选、同样的补全结果，所以查询解析/过滤/补全只写一遍。
 // 键盘选择（↑↓/Enter/Esc）由各表面用自己的输入框实现，规则一致。
 
+import { rankTriggerMatches, type TriggerSearchField } from './trigger-search';
 import type { Bot } from './types';
 
 /** 提及富文本记号的编解码（`[显示](mention:<type>:<id>)`）—— 唯一实现在 protocol，这里转手给 UI 包 */
@@ -15,7 +16,15 @@ export {
 } from '@diy-agent/protocol';
 
 /** 统一引用记号的编解码（u92）：`[显示](ref:<type>:<id>)` —— 唯一实现在 protocol，这里转手给 UI 包 */
-export { isRefType, refLinkOf, refTokensOf, type RefToken, type RefType } from '@diy-agent/protocol';
+export {
+    isRefType,
+    parseWorkItemRefId,
+    refLinkOf,
+    refTokensOf,
+    workItemRefIdOf,
+    type RefToken,
+    type RefType,
+} from '@diy-agent/protocol';
 
 export interface MentionCandidate {
     id: string;
@@ -30,6 +39,10 @@ export interface MentionCandidate {
     kind?: 'bot' | 'task' | 'project' | 'global' | 'workitem';
     /** 任务候选：编号（`chat.data.number`） */
     number?: number;
+    /** WorkItem 候选：所属 Work 的编号（`#312.1` 里的 312，Work #312 的 WorkItem #1，2027-01-01 u4） */
+    workNumber?: number;
+    /** WorkItem 候选：所属 Work 的标题（详情 / 搜索用） */
+    workTitle?: string;
     /** 任务候选：标题 */
     title?: string;
     /** 任务候选：状态（open / closed） */
@@ -62,42 +75,45 @@ export function refQuery(text: string): string | null {
  *   · bot / project —— 名字子串匹配（不区分大小写）
  *   · task —— 任务号或标题子串匹配（允许写成 `@23` / `#23`，比较前剥掉前导 @ / #）
  */
+/** 候选的搜索字段：主字段（名字 / 标题 / 编号 / 别名）优先，次字段（desc）其次 */
+function candidateSearchFields(candidate: MentionCandidate): TriggerSearchField[] {
+    const fields: TriggerSearchField[] = [];
+    const primary = (source: string, text: string | undefined): void => {
+        if (text !== undefined && text.trim() !== '') fields.push({ source, text, role: 'primary' });
+    };
+    primary('name', candidate.name);
+    primary('title', candidate.title);
+    if (candidate.number !== undefined) primary('number', String(candidate.number));
+    if (candidate.dir !== undefined && candidate.dir !== '') primary('dir', candidate.dir);
+    // 面包屑（项目-任务）也当搜索键：2026-12-22 批 31 修改要求
+    if (candidate.parent !== undefined && candidate.parent !== '') {
+        primary('parent', `${candidate.parent}-${candidate.title ?? ''}`);
+    }
+    if (candidate.kind === 'workitem') {
+        const number = candidate.number === undefined ? candidate.name : String(candidate.number);
+        if (number !== '') {
+            // 旧写法 `#W89` / `#R89` / `#D89` / `u89` 仍能搜到（兼容存量文本）
+            for (const prefix of ['w', 'r', 'd', 'u']) primary('alias', `${prefix}${number}`);
+        }
+        // 新写法 `#312.1`：按「所属 Work 编号 . WorkItem 编号」搜
+        if (candidate.workNumber !== undefined && candidate.number !== undefined) {
+            primary('composite', `${candidate.workNumber}.${candidate.number}`);
+        }
+    }
+    // 按描述搜（技能等有 desc 的候选）：永远排在主字段命中的后面
+    const desc = (candidate as { desc?: unknown }).desc;
+    if (typeof desc === 'string' && desc !== '') fields.push({ source: 'desc', text: desc, role: 'secondary' });
+    return fields;
+}
+
+/**
+ * 候选过滤（统一搜索算法，见 trigger-search.ts）：空查询返回全部；主字段优先、desc 其次，按档位排序。
+ *   · bot / project —— 名字子串匹配（不区分大小写）
+ *   · task —— 任务号 / 标题（`@23` / `#23` 都行：查询会去掉开头的一个 @ / #）
+ *   · workitem —— `#312.1` / `#W89` / `u89` / 标题
+ */
 export function filterMentionCandidates(candidates: readonly MentionCandidate[], query: string): MentionCandidate[] {
-    const lower = query.toLowerCase();
-    if (lower === '') return [...candidates];
-    const bare = lower.replace(/^[#@]/, '');
-    return candidates.filter((candidate) => {
-        // 重名项目的目录也当搜索键（u97）：@ 列表里可以直接敲路径片段挑
-        if (candidate.dir !== undefined && candidate.dir !== '') {
-            const dir = candidate.dir.toLowerCase();
-            if (dir.includes(lower) || dir.includes(bare)) return true;
-        }
-        if (candidate.kind === 'task') {
-            const number = candidate.number === undefined ? '' : String(candidate.number);
-            const title = (candidate.title ?? '').toLowerCase();
-            // 面包屑（项目-任务）也当搜索键：2026-12-22 批 31 修改要求
-            const crumb =
-                candidate.parent === undefined || candidate.parent === ''
-                    ? ''
-                    : `${candidate.parent}-${candidate.title ?? ''}`.toLowerCase();
-            return (
-                number.includes(bare) ||
-                title.includes(lower) ||
-                (bare !== '' && title.includes(bare)) ||
-                (crumb !== '' && (crumb.includes(lower) || (bare !== '' && crumb.includes(bare))))
-            );
-        }
-        if (candidate.kind === 'workitem') {
-            // `#W89` / `#D89` 这种带字母的写法也能搜到
-            const number = candidate.number === undefined ? candidate.name : String(candidate.number);
-            const prefixes = ['w', 'r', 'd', 'u'];
-            const keys = [number, ...prefixes.map((prefix) => `${prefix}${number}`), (candidate.title ?? '').toLowerCase()];
-            return keys.some((key) => key !== '' && (key.includes(bare) || key.includes(lower)));
-        }
-        const name = candidate.name.toLowerCase();
-        const title = (candidate.title ?? '').toLowerCase();
-        return name.includes(lower) || title.includes(lower) || (bare !== '' && title.includes(bare));
-    });
+    return rankTriggerMatches(candidates, query, candidateSearchFields).map((entry) => entry.item);
 }
 
 /** 把末尾的 @query 替换成 @name （补一个空格） */
@@ -139,6 +155,29 @@ export function mentionLabelOf(
         return `@${candidate.name}（${candidate.dir}）`;
     }
     return `@${candidate.name}`;
+}
+
+/**
+ * 引用（`#` 触发词）里候选的显示 / 插入文本（2027-01-01 u4）：
+ *   · Work：`#312`（= 任务概念的编号）
+ *   · WorkItem：`#312.1`（所属 Work 编号 . WorkItem 编号）；老候选没有 workNumber 时退回 `#W1`
+ *   · 其它（项目 / 全局 / bot）：走 mentionLabelOf（`@名字`）
+ */
+export function refLabelOf(
+    candidate: Pick<MentionCandidate, 'kind' | 'name' | 'number' | 'workNumber' | 'title' | 'parent' | 'dir'>,
+): string {
+    if (candidate.kind === 'workitem') {
+        if (candidate.workNumber !== undefined && candidate.number !== undefined) {
+            return `#${String(candidate.workNumber)}.${String(candidate.number)}`;
+        }
+        const number = candidate.number === undefined ? candidate.name : String(candidate.number);
+        return `#W${number}`;
+    }
+    if (candidate.kind === 'task') {
+        const number = candidate.number === undefined ? candidate.name : String(candidate.number);
+        return `#${number}`;
+    }
+    return mentionLabelOf(candidate);
 }
 
 /** ↑↓ 循环移动选中项 */

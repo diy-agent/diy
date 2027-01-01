@@ -251,7 +251,9 @@ import {
     botPhaseOf,
     mentionLinkTokensOf,
     needsAttentionOutcome,
+    parseWorkItemRefId,
     refTokensOf,
+    workItemRefIdOf,
     workMentionTokensOf,
 } from '@diy-agent/protocol';
 import type {
@@ -1624,7 +1626,7 @@ export interface RefTargets {
     readonly works: readonly { id: string; number: number; title: string; status: string }[];
     readonly projects: readonly { id: string; name: string }[];
     readonly globals: readonly { id: string; name: string }[];
-    readonly workItems: readonly { id: string; number: number; workitem: string; status: string }[];
+    readonly workItems: readonly { id: string; number: number; workitem: string; status: string; workId?: string }[];
     readonly skills: readonly ChatSkillRef[];
 }
 
@@ -1671,14 +1673,21 @@ export function parseChatRefs(text: string, targets: RefTargets): readonly ChatR
             continue;
         }
         if (token.type === 'workitem') {
+            // #312 u4：跨 Work 引用是组合 id（`<workId>::<itemId>`）；裸 id 老行为不变
+            const composite = token.id === undefined ? undefined : parseWorkItemRefId(token.id);
             const workitem =
-                token.id !== undefined
-                    ? targets.workItems.find((item) => item.id === token.id)
-                    : targets.workItems.find((item) => item.number === token.number);
+                composite !== undefined
+                    ? targets.workItems.find(
+                          (item) => item.workId === composite.workId && item.id === composite.workItemId,
+                      )
+                    : token.id !== undefined
+                      ? targets.workItems.find((item) => item.id === token.id)
+                      : targets.workItems.find((item) => item.number === token.number);
             if (workitem === undefined) continue;
             push({
                 type: 'workitem',
-                id: workitem.id,
+                // 快照 id 与 token 对齐：组合引用回组合 id（UI 才能按 token.id 命中快照）
+                id: composite === undefined ? workitem.id : workItemRefIdOf(composite.workId, workitem.id),
                 label: token.label,
                 number: workitem.number,
                 workitem: workitem.workitem,
@@ -1712,13 +1721,32 @@ export function parseChatRefs(text: string, targets: RefTargets): readonly ChatR
 }
 
 /** 统一引用解析的目标快照（tasks / projects / globals / 本房账本 / 本次调用技能的 catalog） */
-async function refTargetsOf(chatId: string, skills: readonly ChatSkillRef[]): Promise<RefTargets> {
-    const [works, projects, bots, workItems] = await Promise.all([
+async function refTargetsOf(
+    chatId: string,
+    skills: readonly ChatSkillRef[],
+    text = '',
+): Promise<RefTargets> {
+    // #312 u4：正文里的跨 Work 组合引用 `workitem:<workId>::<itemId>` 要按 workId 把对应账本也捞来
+    const extraWorkIds = [
+        ...new Set(
+            refTokensOf(text).flatMap((token) => {
+                if (token.type !== 'workitem' || token.id === undefined) return [];
+                const parsed = parseWorkItemRefId(token.id);
+                return parsed === undefined || parsed.workId === chatId ? [] : [parsed.workId];
+            }),
+        ),
+    ];
+    const [works, projects, bots, currentItems, extraItems] = await Promise.all([
         store.listWorks(),
         store.listProjects(),
         store.listBots(),
         store.listWorkItems(chatId),
+        Promise.all(extraWorkIds.map(async (workId) => (await store.listWorkItems(workId)).map((item) => ({ ...item, workId })))),
     ]);
+    const workItems = [
+        ...currentItems.map((item) => ({ ...item, workId: chatId })),
+        ...extraItems.flat(),
+    ];
     return { works, projects, globals: globalsTargetOf(bots), workItems, skills };
 }
 
@@ -2694,7 +2722,7 @@ async function sendAsBot(input: {
         return { ok: false, error: '这条消息的来源 bot 已不在' };
     }
     const mentions = parseMentions(input.text, await mentionTargetsOf());
-    const refs = parseChatRefs(input.text, await refTargetsOf(input.chatId, []));
+    const refs = parseChatRefs(input.text, await refTargetsOf(input.chatId, [], input.text));
     const item = await target.say({
         text: input.text,
         author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
@@ -6256,7 +6284,7 @@ export async function createDiyApp(opts: {
                     // 正文里提及记号 → 结构化实体引用（u41；旧 `@<n>` 仍兼容）：存储 + 模型信封都带
                     const workMentions = parseMentions(parsed.text, await mentionTargetsOf());
                     // 统一引用（u93）：正文里的全部引用记号（含 `/skill:`）→ item.data.refs + 信封 chat[].refs
-                    const refs = parseChatRefs(input.text, await refTargetsOf(input.chatId, parsed.skills));
+                    const refs = parseChatRefs(input.text, await refTargetsOf(input.chatId, parsed.skills, input.text));
                     // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
                     // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
                     const attachments =

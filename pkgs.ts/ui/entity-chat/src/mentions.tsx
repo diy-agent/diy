@@ -11,11 +11,12 @@
 import { mentionCandidatesOf, type MentionCandidate } from '@diy-agent/chat-core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { diy, useBotProfiles, useChats, useStore } from './store';
+import { diy, useBotProfiles, useChats, useStore, useWorks } from './store';
 import {
     entityMentionCandidatesOf,
     globalBotMentionCandidatesOf,
-    refMentionCandidatesOf,
+    hashRefCandidatesOf,
+    type WorkItemBoardRowLite,
 } from './workMentions';
 import { useLedgerChange } from './useLedgerChange';
 
@@ -56,13 +57,19 @@ export function useWorkMentionCandidates(): MentionCandidate[] {
 }
 
 /**
- * `#` 引用候选（u95）：WorkItem（任务归 `@`；批 2026-12-28 退役）。
- * 跟着 `ledger.changed` / 重连 `ready` 重拉。
+ * `#` 引用候选（u95 / #312 u4）：Work（`#312`）+ WorkItem（`#312.1`）。
+ *
+ * 2027-01-01 u4：Work 编号引用改成全库 Works（从 useWorks 拿）+ 进行中 Works 的 WorkItem 账本
+ * （一次 boards 批量拉，不搬 267 个历史 Work 的全部账本）；跟着 `ledger.changed` / 重连 `ready` 重拉。
  */
 export function useRefCandidates(chatId: string): MentionCandidate[] {
-    const [workItems, setWorkItems] = useState<
-        Array<{ id: string; number: number; workitem: string; status?: string }>
-    >([]);
+    const works = useWorks();
+    const openWorks = useMemo(
+        () => works.filter((work) => work.status !== 'closed' && typeof work.number === 'number'),
+        [works],
+    );
+    const openKey = openWorks.map((work) => work.id).join(',');
+    const [boards, setBoards] = useState<Record<string, { rows?: WorkItemBoardRowLite[] }>>({});
     const aliveRef = useRef(true);
     useEffect(() => {
         aliveRef.current = true;
@@ -70,25 +77,34 @@ export function useRefCandidates(chatId: string): MentionCandidate[] {
             aliveRef.current = false;
         };
     }, []);
-    const loadWorkItems = useCallback((): void => {
-        void diy.workItems
-            .list(chatId)
+    const loadBoards = useCallback((): void => {
+        if (openKey === '') {
+            setBoards({});
+            return;
+        }
+        const api = (
+            diy as unknown as {
+                workItems?: {
+                    boards?: (ids: string[]) => Promise<{
+                        boards?: Record<string, { rows?: WorkItemBoardRowLite[] }>;
+                    }>;
+                };
+            }
+        ).workItems;
+        if (api?.boards === undefined) {
+            setBoards({});
+            return;
+        }
+        void api
+            .boards(openKey.split(','))
             .then((body) => {
-                if (!aliveRef.current) return;
-                setWorkItems(
-                    (body.rows ?? []) as Array<{
-                        id: string;
-                        number: number;
-                        workitem: string;
-                        status?: string;
-                    }>,
-                );
+                if (aliveRef.current) setBoards(body.boards ?? {});
             })
             .catch(() => undefined);
-    }, [chatId]);
+    }, [openKey]);
     useEffect(() => {
-        loadWorkItems();
-    }, [loadWorkItems]);
-    useLedgerChange(chatId, loadWorkItems);
-    return useMemo(() => refMentionCandidatesOf(workItems), [workItems]);
+        loadBoards();
+    }, [loadBoards]);
+    useLedgerChange(chatId, loadBoards);
+    return useMemo(() => hashRefCandidatesOf(works, boards), [works, boards]);
 }
