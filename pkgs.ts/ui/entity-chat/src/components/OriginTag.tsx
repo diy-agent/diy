@@ -5,10 +5,14 @@
 //
 // 点击 = 切到来源房间。定位到具体那条消息（`origin.itemId`）还没做 —— 需要先有
 // 「按 itemId 滚动到消息」的通用能力（同房间的 askJump 已经有了，跨房间要先加载那边）。
+//
+// ⚠ 来源房间可能是 worker 会话（`type='worker'`，不进 `chat.list`）：裸 `navigate`
+// 会被 isKnown 当坏地址落回原地（2027-01-01 用户报「点不动」）。不在列表里的走
+// `openLinkedChat`（`chat.get` → extraChats → navigate）。
 
 import { chatAddressOf } from '../address';
 import { expectLocate } from '../originLocate';
-import { actions } from '../store';
+import { actions, chatOf } from '../store';
 
 export function OriginTag({ origin }: { origin: { chatId: string; roomId?: string; name?: string; itemId?: string } }) {
     // 旧数据只有 `roomId` 键（Room → Chat 之前落库）；读端双认
@@ -22,7 +26,13 @@ export function OriginTag({ origin }: { origin: { chatId: string; roomId?: strin
             onClick={() => {
                 // 有具体条目就登记「到了那边滚到它」（取走即焚）
                 if (origin.itemId !== undefined) expectLocate(chatId, origin.itemId);
-                actions.navigate(chatAddressOf({ id: chatId }));
+                // 列表里的房间（chats / works / extraChats）直接导航；不在列表里的
+                // （worker 会话）走 openLinkedChat 先 chat.get 再导航。
+                if (chatOf(chatId) !== undefined) {
+                    actions.navigate(chatAddressOf({ id: chatId }));
+                    return;
+                }
+                void actions.openLinkedChat(chatId);
             }}
         >
             ← 来自 {label}
