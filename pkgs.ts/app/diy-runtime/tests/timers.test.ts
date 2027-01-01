@@ -27,7 +27,7 @@ import {
     type TimerDbLike,
     type TimerRecord,
     type TimersFile,
-} from '../server/timers';
+} from '../src/timers';
 
 function fpOf(chat: number, extra?: Partial<Record<string, string>>): RoomFingerprint {
     const parts: Record<string, string> = {

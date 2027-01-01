@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { createActivityFeed } from '../server/activity-feed';
+import { createActivityFeed } from '../src/index';
 
 interface Frame {
     kind: 'activity';

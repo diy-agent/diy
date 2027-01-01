@@ -88,15 +88,16 @@ import {
     type CacheTtlEstimate,
 } from './cache-ttl';
 import { workerActivityByWork } from './worker-activity';
-import { createActivityFeed } from './activity-feed';
-import { AlertLedger, alertForTurnFailure } from './alerts';
-import { createWakeWatch, type WakeGap } from './wake-watch';
+import { createActivityFeed } from '@diy-agent/activity-feed';
 import {
+    AlertLedger,
+    alertForTurnFailure,
     AskEscalationTracker,
     DEFAULT_ASK_ESCALATION_POLICY,
     escalationText,
     pendingRestartAskInput,
-} from './ask-escalation';
+} from '@diy-agent/attention';
+import { clockGapRule, createWatcher, type Watcher } from '@diy-agent/watch';
 import { backfillFlowWorkLevel, type FlowBackfillDb } from './flow-backfill';
 import type { RecentSpanEntry } from '@diy-agent/diy-observability';
 import {
@@ -190,7 +191,7 @@ import {
     writeTimersFile,
     type TimerDbLike,
     type TimerManager,
-} from './timers';
+} from '@diy-agent/diy-runtime';
 import {
     DEFAULT_BUDGET,
     DEFAULT_TOOL_HARD_TIMEOUT_MS,
@@ -603,8 +604,8 @@ let alertLedger = new AlertLedger();
 /** ask 超时升级状态机（扫描 `chat_asks` 的 pending 行；「待重启」也是同一套 ask） */
 let askEscalationTracker = new AskEscalationTracker(DEFAULT_ASK_ESCALATION_POLICY);
 let askEscalationTimer: ReturnType<typeof setInterval> | undefined;
-/** 休眠 / 时钟跳变知情（心跳间隔检测；醒来后主动对账，见 `reconcileAfterWake`） */
-let wakeWatch: ReturnType<typeof createWakeWatch> | undefined;
+/** 休眠 / 时钟跳变知情（@diy-agent/watch 的 clock-gap 规则；醒来后主动对账，见 `reconcileAfterWake`） */
+let wakeWatch: Watcher | undefined;
 
 /** 记一条提醒并推一次活动帧（同 id 已存在则忽略） */
 function pushAlert(input: Parameters<AlertLedger['add']>[0]): void {
@@ -2144,16 +2145,16 @@ function mountAskEscalationLoop(): void {
  * 只报告、不改变运行态：正在跑的轮有 StallWatchdog 兑底（醒来后定时器到点会给结论）；
  * 待答提问会立刻重播给已连接的页面，并由升级扫描按当前时长升级提醒。
  */
-async function reconcileAfterWake(gap: WakeGap): Promise<void> {
-    const minutes = Math.max(1, Math.round(gap.gapMs / 60_000));
-    log.warn('[wake] 检测到时间跳变（睡眠 / 冻结后恢复）', { gapMs: gap.gapMs, minutes });
+async function reconcileAfterWake(gapMs: number, at: number): Promise<void> {
+    const minutes = Math.max(1, Math.round(gapMs / 60_000));
+    log.warn('[wake] 检测到时间跳变（睡眠 / 冻结后恢复）', { gapMs, minutes });
     pushAlert({
-        id: `wake:${String(gap.at)}`,
+        id: `wake:${String(at)}`,
         kind: 'wake',
         level: 'info',
         title: `本机休眠 / 冻结约 ${String(minutes)} 分钟后恢复`,
         body: '已对账待答提问与运行中的轮次',
-        at: gap.at,
+        at,
     });
     for (const actor of bots.values()) {
         const pending = actor.pendingAskRequests();
@@ -4685,7 +4686,19 @@ export async function createDiyApp(opts: {
     mountWorkStepsLoop();
     mountAskEscalationLoop();
     wakeWatch?.stop();
-    wakeWatch = createWakeWatch({ onWake: (gap) => void reconcileAfterWake(gap) });
+    wakeWatch = createWatcher<null>({
+        name: 'wake',
+        everyMs: 15_000,
+        readSnapshot: () => null,
+        rules: [clockGapRule({ thresholdMs: 60_000 })],
+        onFinding: (finding) => {
+            const gapMs =
+                typeof finding.evidence?.['sinceLastScanMs'] === 'number'
+                    ? finding.evidence['sinceLastScanMs']
+                    : 0;
+            void reconcileAfterWake(gapMs, Date.now());
+        },
+    });
     wakeWatch.start();
     startCacheTtlRefresh();
 
