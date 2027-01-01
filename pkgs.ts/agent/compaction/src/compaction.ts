@@ -21,6 +21,8 @@
 import { z } from 'zod';
 import { cutMarker } from '@diy-agent/context/format/cut-marker';
 
+import { DEFAULT_COMPACT_SETTINGS } from './compact-settings.js';
+
 // ─── ① 策略 ───────────────────────────────────────────
 
 /** 工具输出的处理方式（只作用于**投递**，UI 与落盘永远保留原文） */
@@ -396,13 +398,16 @@ function truncLine(line: string, max: number): string {
  * 为什么是 100 KB：单条正常的工具输出上限本来就是同一份预算（`TOOL_OUTPUT_MAX_BYTES` = 64 KB），
  * 硬顶只比它高半档（1.5 倍），既不误伤正常阅读，也把「MB 级单条」关在门外。
  * `callpath`（只留调用）本身就是最小形态，不受影响。
+ *
+ * Work #334 改名（原 `HARD_MAX_TOOL_RESULT_BYTES` → `TOOL_RESULT_HARD_LIMIT_BYTES`）：
+ * 数值与 `CompactSettings.toolResultHardLimitBytes` 的缺省同源（102400）。
  */
-export const HARD_MAX_TOOL_RESULT_BYTES = 100 * 1024;
+export const TOOL_RESULT_HARD_LIMIT_BYTES = DEFAULT_COMPACT_SETTINGS.toolResultHardLimitBytes;
 
 /** 触及硬顶时强制使用的裁剪参数（头 2000 行 / 尾 2000 行 / 单行 4000 字符 / 总 100 KB） */
 const HARD_CAP_POLICY: ToolResultPolicy = {
     render: 'headtail',
-    renderData: { head: 2000, tail: 2000, maxLineChars: 4000, maxKeepBytes: HARD_MAX_TOOL_RESULT_BYTES },
+    renderData: { head: 2000, tail: 2000, maxLineChars: 4000, maxKeepBytes: TOOL_RESULT_HARD_LIMIT_BYTES },
 };
 
 /**
@@ -421,7 +426,7 @@ export function clipToolResult(text: string, raw: ToolResultPolicy, opts: ClipOp
     // 硬顶（##406）：**先于**任何级声明生效 —— `full` / `asis` 都翻不过去。
     // 不递归：把策略就地换成硬顶 headtail，继续走下面同一条路径。
     const toolResult: ToolResultPolicy =
-        origBytes > HARD_MAX_TOOL_RESULT_BYTES && raw.render !== 'callpath' ? HARD_CAP_POLICY : raw;
+        origBytes > TOOL_RESULT_HARD_LIMIT_BYTES && raw.render !== 'callpath' ? HARD_CAP_POLICY : raw;
     const same = (): ToolClipResult => ({
         text,
         clipped: false,

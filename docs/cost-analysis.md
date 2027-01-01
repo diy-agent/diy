@@ -121,8 +121,10 @@
 - 两处检查共用同一判据：
   1. **轮首**（`turn-engine`）：命中则真压一次（`force: true`、`origin: 'auto'`、`reason: '缓存过期（idle ≥ TTL）'`、`source: 'cache-state'`），
      压完清空 idle 起点（防同轮 step 0 重复命中）并 `await onSegmentReset` 等换段落定。
-  2. **轮内每步**（`agent` 请求前 preflight 的 `onWatermark`）：token 水位（`effectiveTriggerTokensOf = min(W − max(10%W, 16k), compact.json triggerTokens)`）
-     与缓存过期统一看；一轮首次命中任一条件 → 真压一次（缓存过期同样标 `reason`/`source=cache-state`），后续步骤靠折叠视图兜底。
+  2. **轮内每步**（`agent` 请求前 preflight 的 `onWatermark` / `context-guard`）：token 水位（`W × ceilingRatio`，
+     `compact.yaml` 的 `ceilingRatio` / `foldToRatio` 一对比例，缺省 0.90 / 0.16；`triggerTokens` 已删）
+     与缓存过期统一看；一轮首次命中任一条件 → 只打 pending（#321），下一轮轮首由 `shouldCompact` 统一真压；
+     本轮后续步骤靠折叠视图兜底（折点变 → `onGuardFold` 登记换段）。
 - 自动压缩走 `simpleCompactor`（不调 LLM 摘要，`keepTurns=0`）；不可控前缀变更 / 换模型走同一条强制换段路径。
 
 ## 性能约定（服务端视图 + 列式紧凑传输）

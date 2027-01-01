@@ -316,6 +316,8 @@ export function watermarkOf(
     if (locked.length === 0 && before < trigger) return { result: null, diagnosis };
 
     const foldedSet = new Set<string>(locked);
+    /** 这一步**真的**被换成 marker 的 toolCallId（minChars 热改大后旧 locked 可能折不动 → 不算） */
+    const actual = new Set<string>();
     let total = before;
     const next: ModelMessage[] = new Array<ModelMessage>(messages.length);
 
@@ -329,6 +331,7 @@ export function watermarkOf(
         if (folded === null) continue;
         total -= folded.saved;
         next[i] = folded.message;
+        for (const id of folded.ids) actual.add(id);
     }
 
     // ② 折叠视图仍然 ≥ ceiling ⇒ 从最早的未折工具输出起继续折，直到 ≤ foldTo 或没有可折
@@ -343,12 +346,17 @@ export function watermarkOf(
             if (delta <= 0) continue;
             total -= delta;
             next[i] = folded.message;
+            for (const id of folded.ids) {
+                foldedSet.add(id);
+                actual.add(id);
+            }
         }
     }
 
     // 一条都折不动（本轮的增长不在工具输出里，比如全是模型自己写的大段文本）：
     // 不假装收过 —— 让调用方按原样发，由超窗 400 的自愈路径兜底
-    const { count, ids } = countFolded(next, foldedSet);
+    // 计数按**真正折了的**（actual），不是「台账里有」：minChars 热改大后旧 locked 仍在视图里但没折 → 不计不报。
+    const { count, ids } = countFolded(next, actual);
     if (count === 0) return { result: null, diagnosis };
     return { result: { messages: next, collapsed: count, before, after: total, foldedIds: ids }, diagnosis };
 }
@@ -451,9 +459,11 @@ function foldToolOutputs(
     foldedSet: Set<string>,
     minChars: number,
     acceptNew: boolean,
-): { message: ModelMessage; folded: number; saved: number } | null {
+): { message: ModelMessage; folded: number; saved: number; ids: string[] } | null {
     if (message.role !== 'tool' || !Array.isArray(message.content)) return null;
     let folded = 0;
+    /** 这次调用**实际**折了的 toolCallId（折不动的 locked 不进） */
+    const ids: string[] = [];
     const content = message.content.map((part) => {
         if (part.type !== 'tool-result') return part;
         const already = foldedSet.has(part.toolCallId);
@@ -461,15 +471,15 @@ function foldToolOutputs(
         if (!already && !acceptNew) return part;
         const out = foldToolResultOutput(part, minChars);
         if (out === null) return part;
-        if (!already) foldedSet.add(part.toolCallId);
         folded += out.folded;
+        ids.push(part.toolCallId);
         return out.part;
     });
     if (folded === 0) return null;
     const foldedMessage: ModelMessage = { ...message, content };
     // saved 用同一个估算函数量前后两份；文本与 marker 是同一把尺子，不自己拼字符口径。
     const saved = estimateMessagesTokens([message]) - estimateMessagesTokens([foldedMessage]);
-    return { message: foldedMessage, folded, saved };
+    return { message: foldedMessage, folded, saved, ids };
 }
 
 /** 折叠视图里的折叠条数（按 toolCallId 计）与台账（实际折了的 id） */

@@ -9,7 +9,16 @@ import { describe, expect, it } from 'vitest';
 
 import type { ModelMessage } from 'ai';
 
-import { cacheExpiredTriggerOf, diagnoseWatermark, estimateMessagesTokens, guardMessages, shouldCompact, watermarkOf } from '@diy-agent/agent';
+import {
+    cacheExpiredTriggerOf,
+    diagnoseWatermark,
+    estimateMessagesTokens,
+    guardFoldCutIndexOf,
+    guardFoldSigOf,
+    guardMessages,
+    shouldCompact,
+    watermarkOf,
+} from '@diy-agent/agent';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -289,5 +298,121 @@ describe('guardMessages', () => {
             },
         ];
         expect(guardMessages(messages, { windowTokens: 10 })).toBeNull();
+    });
+});
+
+/** tool 消息里的文本输出（折过的会变成 marker 串） */
+function toolValues(messages: readonly ModelMessage[]): string[] {
+    return messages
+        .filter((message) => message.role === 'tool')
+        .map((message) => {
+            const part = (message.content as Array<{ output: { value: string } }>)[0]!;
+            return part.output.value;
+        });
+}
+
+describe('轮内护栏：折点锁住 / 再超才再折一档（#334 u2 P0 不变量）', () => {
+    // 20k 窗口 + ceilingRatio 0.2 ⇒ 触发线 4000；foldToRatio 缺省 0.16 ⇒ 折到 3200。
+    // toolPair(20_000 字符) ≈ 5060 token：单条一进来就超线；折后 ≈ 136 token。
+    const OPTS = { windowTokens: 20_000, ceilingRatio: 0.2 } as const;
+
+    it('跨步锁住：已折的不摆回（即使本步低于触发线）；追加小输出也不多折', () => {
+        const m1: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 20_000)];
+        const r1 = watermarkOf(m1, OPTS).result!;
+        expect(r1).not.toBeNull();
+        expect(r1.foldedIds).toEqual(['t1']);
+        expect(toolValues(r1.messages)[0]).toContain('已折叠');
+
+        // 下一步：把 foldedIds 传回（模拟 agent 的 guardFoldedIds 台账）→ 视图仍是折的（不摆回）
+        const r2 = watermarkOf(m1, { ...OPTS, foldedIds: r1.foldedIds }).result!;
+        expect(r2).not.toBeNull();
+        expect(r2.foldedIds).toEqual(['t1']);
+        expect(r2.collapsed).toBe(1);
+        expect(toolValues(r2.messages)[0]).toContain('已折叠');
+        expect(r2.after).toBe(r1.after);
+
+        // 窗口变大、原始总量低于触发线（5069 < 20000）→ 只要有 locked 也照样保持折叠视图
+        const below = watermarkOf(m1, { ...OPTS, windowTokens: 100_000, foldedIds: r1.foldedIds }).result!;
+        expect(below).not.toBeNull();
+        expect(below.foldedIds).toEqual(['t1']);
+        expect(toolValues(below.messages)[0]).toContain('已折叠');
+
+        // 追加一个小工具输出（折后总量仍低于触发线）⇒ 只保持 t1 折，不多折 t2
+        const m2: ModelMessage[] = [...m1, ...toolPair('t2', 5_000)];
+        const r3 = watermarkOf(m2, { ...OPTS, foldedIds: r2.foldedIds }).result!;
+        expect(r3).not.toBeNull();
+        expect(r3.foldedIds).toEqual(['t1']);
+        expect(toolValues(r3.messages)[1]).not.toContain('已折叠');
+    });
+
+    it('再超才再折一档：foldedIds 只增不减，折到 ≤ foldTo', () => {
+        const m1: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 20_000)];
+        const r1 = watermarkOf(m1, OPTS).result!;
+        // 第 2 步加一条同样大的输出：锁住 t1 后总量重新 ≥ 触发线 → 才多折 t2
+        const m2: ModelMessage[] = [...m1, ...toolPair('t2', 20_000)];
+        const r2 = watermarkOf(m2, { ...OPTS, foldedIds: r1.foldedIds }).result!;
+        expect(r2.foldedIds).toEqual(['t1', 't2']);
+        expect(r2.collapsed).toBe(2);
+        for (const id of r1.foldedIds) expect(r2.foldedIds).toContain(id);
+        expect(r2.after).toBeLessThanOrEqual(3200);
+        expect(toolValues(r2.messages)[1]).toContain('已折叠');
+    });
+
+    it('换段签名：同折点（重复传 locked / 追加尾巴）不变；多折一条才变', () => {
+        const m1: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 20_000)];
+        const r1 = watermarkOf(m1, OPTS).result!;
+        const sig1 = guardFoldSigOf(r1.foldedIds, guardFoldCutIndexOf(m1, r1.foldedIds));
+        expect(sig1).toBe('fold:2:t1');
+
+        // 下一步同折点（再传 locked）—— 签名不变
+        const r2 = watermarkOf(m1, { ...OPTS, foldedIds: r1.foldedIds }).result!;
+        const sig2 = guardFoldSigOf(r2.foldedIds, guardFoldCutIndexOf(m1, r2.foldedIds));
+        expect(sig2).toBe(sig1);
+
+        // 追加小消息（尾巴没折）—— cutIndex 不变 → 签名不变
+        const m2: ModelMessage[] = [...m1, ...toolPair('t2', 5_000)];
+        const r3 = watermarkOf(m2, { ...OPTS, foldedIds: r1.foldedIds }).result!;
+        const sig3 = guardFoldSigOf(r3.foldedIds, guardFoldCutIndexOf(m2, r3.foldedIds));
+        expect(sig3).toBe(sig1);
+
+        // 再超 → 多折 t2 → 签名变
+        const m3: ModelMessage[] = [...m1, ...toolPair('t2', 20_000)];
+        const r4 = watermarkOf(m3, { ...OPTS, foldedIds: r1.foldedIds }).result!;
+        const sig4 = guardFoldSigOf(r4.foldedIds, guardFoldCutIndexOf(m3, r4.foldedIds));
+        expect(sig4).not.toBe(sig1);
+        expect(sig4).toBe('fold:4:t1,t2');
+    });
+
+    it('stale locked（轮间压缩后 id 已不在 messages）：不误折 / 不误报', () => {
+        // 轮间压缩把旧消息删了：locked 里的 t1/t2 已不在 messages 里
+        const afterCompaction: ModelMessage[] = [
+            { role: 'user', content: '早期总结' },
+            { role: 'assistant', content: [{ type: 'text', text: '好的' }] },
+        ];
+        const stale = watermarkOf(afterCompaction, { ...OPTS, foldedIds: ['t1', 't2'] });
+        expect(stale.result).toBeNull(); // 没东西可折 → null，不假装有视图
+
+        // 旧 locked 已不在，但新来一条大输出 ≥ 触发线：照常折它，返回的 foldedIds 只剩实际折的
+        const fresh: ModelMessage[] = [...afterCompaction, ...toolPair('t9', 20_000)];
+        const res = watermarkOf(fresh, { ...OPTS, foldedIds: ['t1', 't2'] }).result;
+        expect(res).not.toBeNull();
+        expect(res!.foldedIds).toEqual(['t9']);
+        expect(res!.collapsed).toBe(1);
+    });
+
+    it('minCollapsibleChars 热改大：旧 locked 折不动时不计 collapsed / 不返 foldedIds（只算真折了的）', () => {
+        const m1: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 20_000)];
+        const r1 = watermarkOf(m1, OPTS).result!;
+        expect(r1.foldedIds).toEqual(['t1']);
+
+        // minChars 调到大过 20000 ⇒ t1 折不动 → 即使 locked 里有 t1，也不能假装折了
+        const raised = watermarkOf(m1, { ...OPTS, foldedIds: r1.foldedIds, minCollapsibleChars: 50_000 });
+        expect(raised.result).toBeNull();
+
+        // 同上，但新来一条更大（30000）的输出：只折新的 t9，旧 locked t1 不进 foldedIds
+        const m2: ModelMessage[] = [...m1, ...toolPair('t9', 30_000)];
+        const r2 = watermarkOf(m2, { ...OPTS, foldedIds: r1.foldedIds, minCollapsibleChars: 25_000 }).result;
+        expect(r2!.foldedIds).toEqual(['t9']);
+        expect(r2!.collapsed).toBe(1);
     });
 });

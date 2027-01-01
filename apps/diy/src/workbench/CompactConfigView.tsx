@@ -56,7 +56,14 @@ const NUMERIC_KEYS: Array<Exclude<keyof Edit, 'strategy'>> = [
     'toolResultHardLimitBytes',
 ];
 
-const FIELDS: Array<{ key: Exclude<keyof Edit, 'strategy'>; label: string; hint: string; placeholder: string }> = [
+const FIELDS: Array<{
+    key: Exclude<keyof Edit, 'strategy'>;
+    label: string;
+    hint: string;
+    placeholder: string;
+    /** 运行时尚未消费、只落了配置契约的字段：标「u3/u5 落地后生效」 */
+    pending?: string;
+}> = [
     {
         key: 'ceilingRatio',
         label: '触发比例 ceilingRatio',
@@ -80,12 +87,14 @@ const FIELDS: Array<{ key: Exclude<keyof Edit, 'strategy'>; label: string; hint:
         label: '折叠留头字符 foldHeadChars',
         hint: '只折工具输出正文，留前 N 字符；缺省 200。',
         placeholder: '200',
+        pending: 'u3',
     },
     {
         key: 'foldTailChars',
         label: '折叠留尾字符 foldTailChars',
         hint: '只折工具输出正文，留后 N 字符；缺省 200。',
         placeholder: '200',
+        pending: 'u3',
     },
     {
         key: 'minCollapsibleChars',
@@ -98,18 +107,21 @@ const FIELDS: Array<{ key: Exclude<keyof Edit, 'strategy'>; label: string; hint:
         label: '单条工具输出上限（字节） toolOutputMaxBytes',
         hint: '工具刚产出、进上下文时的单条预算；缺省 65536（64KB）。',
         placeholder: '65536',
+        pending: 'u3',
     },
     {
         key: 'toolOutputMaxLines',
         label: '单条工具输出行数上限 toolOutputMaxLines',
         hint: '单条工具输出的行数上限；缺省 2000。',
         placeholder: '2000',
+        pending: 'u3',
     },
     {
         key: 'toolResultHardLimitBytes',
         label: '单条 tool 结果硬顶（字节） toolResultHardLimitBytes',
-        hint: '任何裁剪策略都翻不过去的硬顶（原 HARD_MAX_TOOL_RESULT_BYTES）；缺省 102400（100KB）。',
+        hint: '任何裁剪策略都翻不过去的硬顶（原 HARD_MAX_TOOL_RESULT_BYTES → TOOL_RESULT_HARD_LIMIT_BYTES）；缺省 102400（100KB）。',
         placeholder: '102400',
+        pending: 'u3',
     },
 ];
 
@@ -275,6 +287,8 @@ export function CompactConfigView() {
                     <h2 className="text-sm font-semibold text-foreground">压缩</h2>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                         Work #334：触发与目标统一为 ceilingRatio / foldToRatio 一对比例；未填项走缺省。
+                        标「落地后生效」的字段目前只落配置契约、运行时尚未消费（已生效：ceilingRatio / foldToRatio /
+                        minCollapsibleChars / keepTurns）。
                     </p>
                 </div>
 
@@ -291,10 +305,18 @@ export function CompactConfigView() {
                             <option value="recompute">recompute（全重算压缩）</option>
                         </select>
                     </label>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                        u5 落地后生效：当前运行时只有 fold（省略折叠）。
+                    </p>
                     {FIELDS.map((field, index) => (
                         <div key={field.key} className={index === 0 ? 'border-t border-border pt-3' : 'border-t border-border pt-3'}>
                             <label className="flex items-center gap-2 text-xs">
                                 <span className="shrink-0 text-muted-foreground">{field.label}</span>
+                                {field.pending === undefined ? null : (
+                                    <span className="rounded bg-muted px-1 text-xs text-muted-foreground">
+                                        {field.pending} 落地后生效
+                                    </span>
+                                )}
                                 <input
                                     value={form.value[field.key]}
                                     disabled={!loaded || busy}
