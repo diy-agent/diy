@@ -108,6 +108,8 @@ export interface ConfigOverrides {
     maxSteps?: number | undefined;
     /** 单条 bash 命令的超时（`--bash-timeout-ms`）；缺省 = 内核 300s */
     bashTimeoutMs?: number | undefined;
+    /** 所有工具的统一硬超时（`--tool-timeout-ms`）；缺省 = 内核 600s（Work #330 u1） */
+    toolTimeoutMs?: number | undefined;
     // 压缩预算不再是运行参数：上限是全局常量（`DEFAULT_BUDGET`），
     // 手工压缩在 UI 上按「保留最近几轮」调（2026-11-25 对齐 diy1 的 keepRounds）。
     /** 显式放行生产数据根（只给 dev 入口用；生产入口不需要） */
@@ -233,6 +235,8 @@ export interface DiyConfig {
     maxSteps: number | undefined;
     /** 单条 bash 命令的超时（`--bash-timeout-ms`）；undefined = 用内核缺省（300s，与 diy1 同值） */
     bashTimeoutMs: number | undefined;
+    /** 所有工具的统一硬超时（`--tool-timeout-ms`）；undefined = 用内核缺省（600s） */
+    toolTimeoutMs: number | undefined;
     /** Store 跑在哪（u11）：isolated = 存子进程托管，inline = 同进程 */
     dbMode: DbMode;
 }
@@ -583,6 +587,7 @@ export async function resolveConfig(opts?: {
         maxSteps: overrides.maxSteps,
         // 同上：不写就用内核缺省（300s）；显式正整数才覆盖（0 在这里没有"不限"的语义）
         bashTimeoutMs: overrides.bashTimeoutMs,
+        toolTimeoutMs: overrides.toolTimeoutMs,
         // Store 整进程托管（u11）：生产缺省 isolated（慢 SQL 不卡主线程）；开发 / 测试缺省 inline
         dbMode: overrides.dbMode ?? (mode === 'production' ? 'isolated' : 'inline'),
     };

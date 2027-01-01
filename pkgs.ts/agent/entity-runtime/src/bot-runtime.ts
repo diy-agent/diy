@@ -385,6 +385,8 @@ export interface BotRuntimeDeps {
     stopWhen?: RunStopWhen;
     /** shell 超时（组合根传 DEFAULT_BASH_TIMEOUT_MS） */
     bashTimeoutMs: number;
+    /** 所有工具的统一硬超时（组合根传 `--tool-timeout-ms` 的解析值 / 内核缺省）；不传 = 不装 */
+    toolHardTimeoutMs?: number;
 
     /** 压缩事件（日志 / 监控） */
     onCompact?: (bot: Bot, event: CompactEvent) => void;
@@ -3207,6 +3209,9 @@ export class BotRuntime {
             ...(this.deps.windowTokens === undefined ? {} : { windowTokens: this.deps.windowTokens }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
+            ...(this.deps.toolHardTimeoutMs === undefined
+                ? {}
+                : { toolHardTimeoutMs: this.deps.toolHardTimeoutMs }),
             ...(tools === undefined ? {} : { tools }),
             ...(context === null
                 ? {}

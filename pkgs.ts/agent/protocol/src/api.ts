@@ -1078,6 +1078,42 @@ export const cacheConfigApi = RpcSchema.group({
 });
 
 /**
+ * 定时唤醒（timer）：默认走「规则探针」——到点先查 DB 算房间指纹，无变化不唤醒（0 LLM 成本）；
+ * 有变化才往房间投一条系统消息叫醒 bot。TTL 心跳（缓存保活）先不做（只留开关位）。
+ */
+export const timersApi = RpcSchema.group({
+    desc: '定时唤醒：默认规则探针（查 DB，无变化不唤醒）+ TTL 心跳开关位（不做）',
+    children: {
+        set: RpcSchema.unary({
+            input: {
+                chatId: Id.describe('要定时唤醒的房间 id'),
+                delayMs: z.number().int().positive().describe('距第一次到点的毫秒（必填；正数）'),
+                everyMs: z
+                    .number()
+                    .int()
+                    .positive()
+                    .optional()
+                    .describe('重复周期（毫秒）；不传 = 一次性（到点探一次就结束）'),
+                label: z.string().optional().describe('短标签（唤醒文案里显示，可选）'),
+                probe: z
+                    .enum(['room-changes', 'none'])
+                    .optional()
+                    .describe('缺省 room-changes（规则探针：无变化不唤醒）；none = 每次到点都唤醒'),
+            },
+            output: Any,
+        }),
+        list: RpcSchema.unary({
+            input: { chatId: Id.optional().describe('只看这个房间的定时器（不传 = 全部）') },
+            output: Any,
+        }),
+        cancel: RpcSchema.unary({
+            input: { id: Id.describe('要取消的定时器 id') },
+            output: Any,
+        }),
+    },
+});
+
+/**
  * flow 模板 / 批次类型（全局配置 `<home>/flow/`）。
  * 每个写方法都回整张配置（界面一次刷新到位）。
  */
@@ -1632,6 +1668,9 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'compact.save': '改压缩运行配置（triggerTokens / keepTurns；null = 恢复缺省）',
     'cacheConfig.get': '缓存 TTL 兜底配置（无历史数据时的 fallbackTtlMs；默认 24h）',
     'cacheConfig.save': '改缓存 TTL 兜底（fallbackTtlMs；null / 非法 / 越界 → 24h）',
+    'timers.set': '设定时器（默认规则探针：查 DB 指纹，无变化不唤醒；everyMs = 重复）',
+    'timers.list': '列定时器（可按 chatId 过滤；带 TTL 心跳开关当前值）',
+    'timers.cancel': '取消一个定时器',
     'flows.list': '工作流 + 工作规范（specs / flows；规范 = 工作流集合 + 预留扩展字段）',
     'flows.saveSpec': '新建 / 修改工作规范（名称 / 所含工作流），回整张配置',
     'flows.removeSpec': '删一个工作规范（内置默认规范 / 仍被项目引用 → 拒），回整张配置',
@@ -1699,6 +1738,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
     compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
     cacheConfig: '缓存 TTL 兜底配置：读 / 改无历史数据时的缓存 TTL 兜底（<home>/cache.json；默认 24h）',
+    timers: '定时唤醒：定时器 / 默认规则探针（查 DB，无变化不唤醒）· TTL 心跳先不做（只留开关）',
     flows: '工作流 + 工作规范（全局配置 <home>/flow/）：列 / 存删规范 / 存 flow / 归档 / 恢复默认 / 源码 / 审批挡设置',
     db: '只读查库：直接 SQL 检索 diy 的 SQLite（没有现成 RPC 时的检索口）',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
@@ -2428,6 +2468,7 @@ export const diyApi = RpcSchema.group({
         models: modelsApi,
         compact: compactApi,
         cacheConfig: cacheConfigApi,
+        timers: timersApi,
         flows: flowsApi,
         usage: usageApi,
         compactions: compactionsApi,

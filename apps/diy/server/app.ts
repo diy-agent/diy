@@ -179,7 +179,21 @@ import {
     diagnoseCompactions,
 } from '@diy-agent/entity-runtime';
 import { singleFlight } from './in-flight';
-import { DEFAULT_BUDGET, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
+import {
+    createTimerManager,
+    describeFingerprintChanges,
+    readTimersFile,
+    roomFingerprintOf,
+    writeTimersFile,
+    type TimerDbLike,
+    type TimerManager,
+} from './timers';
+import {
+    DEFAULT_BUDGET,
+    DEFAULT_TOOL_HARD_TIMEOUT_MS,
+    type ChatEvent,
+    type CompactEvent,
+} from '@diy-agent/agent';
 import { TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import {
     defaultModelKeyOf,
@@ -574,6 +588,13 @@ const SYSTEM_AUTHOR: Author = { id: 'system', name: '系统', color: '#a1a1aa', 
 /** Work 回执 / 父指令的作者（进房间时间线，quiet 不叫醒） */
 const WORK_AUTHOR: Author = { id: 'work', name: 'Work 回执', color: '#a1a1aa', role: 'system' };
 /** work_steps 扫描器：扫描间隔（Work #283 试验；不依赖 flow-loop，flow-loop 全局已关） */
+/** 定时器唤醒消息的作者（进房间时间线） */
+const TIMER_AUTHOR: Author = { id: 'timer', name: '定时器', color: '#a1a1aa', role: 'system' };
+/**
+ * 定时唤醒（Work #330 u5）：默认走规则探针（查 DB 指纹，无变化不唤醒）；持久化在 `<home>/timers.json`。
+ * 进程级一份（createDiyApp 每次重写；close 时停掉全部挂着的定时器）。
+ */
+let timerManager: TimerManager | undefined;
 const WORK_STEPS_SCAN_INTERVAL_MS = 60_000;
 let workStepsTimer: ReturnType<typeof setInterval> | undefined;
 /**
@@ -2483,6 +2504,8 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
             },
             ...(config.maxSteps === undefined ? {} : { maxSteps: config.maxSteps }),
             bashTimeoutMs: config.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS,
+            // 所有工具的统一硬超时（Work #330 u1）：`--tool-timeout-ms` 覆盖，缺省内核 600s
+            toolHardTimeoutMs: config.toolTimeoutMs ?? DEFAULT_TOOL_HARD_TIMEOUT_MS,
         };
         actor = await BotRuntime.create(deps);
         bots.set(spec.id, actor);
@@ -4494,6 +4517,54 @@ export async function createDiyApp(opts: {
             },
         }),
     );
+
+    // 定时唤醒（Work #330 u5）：默认规则探针（查 DB，无变化不唤醒）；持久化在 `<home>/timers.json`
+    timerManager = await bootStageAsync('timers', async () => {
+        const manager = createTimerManager({
+            fingerprintOf: async (chatId) => {
+                // 房间存在性（与 rpc 订阅的 hasChat 同一份判据）—— 不存在就不给设（manager 会报 timer/unknown-room）
+                const known =
+                    chatId === PAGE_ASSISTANT_CHAT_ID ||
+                    (await store.workerChatOf(chatId)) !== undefined ||
+                    (await store.workOf(chatId)) !== undefined ||
+                    (await store.listChats()).some((chat) => chat.id === chatId);
+                if (!known) return undefined;
+                return roomFingerprintOf(store.db as unknown as TimerDbLike, chatId);
+            },
+            wake: async (record, info) => {
+                const actor = await chatOf(record.chatId);
+                if (actor === undefined) {
+                    log.warn('定时器唤醒无人接收：房间不存在', { timerId: record.id, chatId: record.chatId });
+                    return;
+                }
+                const what =
+                    info.changes.length === 1 && info.changes[0] === 'probe=none'
+                        ? '到点提醒（probe=none，未走规则探针）'
+                        : `检测到变化（${describeFingerprintChanges(info.changes)}）`;
+                const label = record.label === undefined ? '' : `「${record.label}」`;
+                const text =
+                    `【定时器】${label}${what}，请复查房间状态（timer ${record.id}，第 ${String(info.tick)} 次探针` +
+                    `${record.everyMs === undefined ? '' : '，重复中'}）。`;
+                await actor.say({
+                    text,
+                    author: TIMER_AUTHOR,
+                    kind: 'system',
+                    awaitRecipients: false,
+                    notify: { kind: 'timer', text },
+                });
+            },
+            load: () => readTimersFile(config.home),
+            save: (file) => writeTimersFile(config.home, file),
+            log: (level, text, data) => (level === 'warn' ? log.warn(text, data ?? {}) : log.info(text, data ?? {})),
+        });
+        try {
+            await manager.restore();
+        } catch (error) {
+            // 坏文件的 timers.json 不能挡启动（startup-nonblocking）：记一行，按空表起
+            log.warn('timers.json 读取失败（定时器按空表启动）', {}, error);
+        }
+        return manager;
+    });
 
     /*
      * Work 评审 / 回执服务（Work #281：没有 delegation —— 评审就是 Work 的状态）装配。
@@ -6656,6 +6727,23 @@ export async function createDiyApp(opts: {
              * compact 触发线仍在 compact.json）；`null` = 复位 24h。
              * 非法 / 越界（不在 1 分钟 ~ 7 天）一律回落 24h。
              */
+            /**
+             * 定时唤醒（Work #330 u5）：默认规则探针（查 DB 指纹，无变化不唤醒）；
+             * TTL 心跳先不做（settings.ttlHeartbeat 只是开关位，开了也没有实现）。
+             */
+            timers: {
+                set: async ({ input }) => {
+                    if (timerManager === undefined) {
+                        throw new Error('定时器还没装配（app 尚未创建）', { cause: { code: 'timer/not-ready' } });
+                    }
+                    return await timerManager.set(input);
+                },
+                list: async ({ input }) => ({
+                    timers: timerManager?.list(input.chatId === undefined ? {} : { chatId: input.chatId }) ?? [],
+                    settings: timerManager?.getSettings() ?? { ttlHeartbeat: { enabled: false } },
+                }),
+                cancel: async ({ input }) => ({ ok: (await timerManager?.cancel(input.id)) ?? false }),
+            },
             cacheConfig: {
                 get: async () => ({ fallbackTtlMs: config.cache.fallbackTtlMs }),
                 save: async ({ input }) => {
@@ -7607,6 +7695,8 @@ export async function createDiyApp(opts: {
         maintenanceScheduler = undefined;
         flowLoopSupervisor?.stop();
         flowLoopSupervisor = undefined;
+        timerManager?.close();
+        timerManager = undefined;
         if (workStepsTimer !== undefined) {
             clearInterval(workStepsTimer);
             workStepsTimer = undefined;

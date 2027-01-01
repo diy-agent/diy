@@ -12,7 +12,7 @@
 // ⚠️ 这些用例真跑 `bash`（走 PATH），不依赖 diy-app。
 
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FALLBACK_SHELL, runBash, type ShellLimits } from '../src/index.js';
@@ -76,8 +76,11 @@ describe('runBash（搬包后的行为，##515）', () => {
         expect(body.startsWith('boom')).toBe(true);
     });
 
-    it('③ 超时：已收到的输出照样返回，不抛错', async () => {
+    it('③ 超时：已收到的输出照样返回，到点必返回（不抛错）', async () => {
+        const t0 = Date.now();
         const run = await runBash('echo started; sleep 30', process.cwd(), limits(300), FALLBACK_SHELL);
+        // 到点必返回：不能等 sleep 30 自己结束
+        expect(Date.now() - t0).toBeLessThan(3_000);
         const { head, body } = splitHead(run.text);
         expect(run.outcome).toBe('timeout');
         expect(run.failed).toBe(false); // 超时当数据（##332 ②）
@@ -114,6 +117,31 @@ describe('runBash（搬包后的行为，##515）', () => {
         expect(run.outcome).toBe('fail');
         expect(run.text).toContain('[命令未能启动]');
         expect(run.text).toContain('已尝试：/bin/bash');
+    });
+
+    it('⑧ 超时杀整进程组：bash 的子孙进程一起收掉（不能只杀 bash）', async () => {
+        // Work #330 u1：超时那一刻要按组补一刀 SIGKILL —— `sleep 30 &` 是 bash 的子孙，
+        // 只杀直接子进程的话它会继续跑满（孤儿缺口）。
+        const dir = mkdtempSync(join(tmpdir(), 't330-group-'));
+        try {
+            const run = await runBash('sleep 30 & echo $! > grandchild.pid; wait', dir, limits(300), FALLBACK_SHELL);
+            expect(run.outcome).toBe('timeout');
+            const pid = Number(readFileSync(join(dir, 'grandchild.pid'), 'utf8').trim());
+            expect(Number.isInteger(pid) && pid > 0, `grandchild.pid = ${String(pid)}`).toBe(true);
+            // 组杀是同步发出的 SIGKILL；给一个很短的重试窗口（防内核回收调度延迟）
+            let alive = true;
+            for (let i = 0; i < 40 && alive; i += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+                try {
+                    process.kill(pid, 0);
+                } catch {
+                    alive = false;
+                }
+            }
+            expect(alive, `子孙进程 ${String(pid)} 在超时后还活着（孤儿）`).toBe(false);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 
     it('⑦ 孙进程握着写端：命令已退也要收尾（timeout=0 不许永挂，##560）', async () => {

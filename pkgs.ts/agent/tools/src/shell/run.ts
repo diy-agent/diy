@@ -254,6 +254,8 @@ export function runBash(
             stderr: string,
             sig?: string | null,
             timedOut = false,
+            /** 超时定时器「晚到」了多少毫秒（>0 只可能是事件循环被冻住——典型是本机睡眠） */
+            lateMs?: number,
         ): void => {
             offAbort?.();
             offAbort = undefined;
@@ -302,15 +304,24 @@ export function runBash(
                     outcome: 'fail',
                 });
             else if (err?.killed)
-                // 带上时长与出路：模型看到「30s 被杀」才会去 nohup / 分批，只写「超时」它会原样重试
-                resolve({
-                    text:
-                        head({ ok: false, signal: sig }) +
-                        `[命令超时被杀]（超过 ${fmtTimeout(effectiveTimeoutMs)}，由本步显式给 timeout 指定；缺省是不设超时。长任务请后台跑 + 取增量日志）\n${out}`,
-                    failed: false,
-                    outcome: 'timeout',
-                    ...(sig ? { signal: sig } : {}),
-                });
+                // 带上时长与出路：模型看到「30s 被杀」才会去 nohup / 分批，只写「超时」它会原样重试。
+                // 定时器晚到（Work #330 u1：2027-01-01 实测 600s → 2,256,622ms 才收尾）时**如实标注**：
+                // 那不是「超时失效」，是整台机器进了睡眠（pmset 00:12:47 Idle Sleep → 00:47:31 DarkWake）——
+                // 睡眠期间事件循环与全部定时器一起冻结，醒来瞬间才触发。不能把锅算在超时头上。
+                {
+                    const lateNote =
+                        lateMs !== undefined && lateMs >= 5_000
+                            ? `（计时器晚到 ${fmtTimeout(lateMs)} 才触发 —— 通常是本机睡眠/休眠冻结了定时器，醒来后立刻收尾）`
+                            : '';
+                    resolve({
+                        text:
+                            head({ ok: false, signal: sig }) +
+                            `[命令超时被杀]（超过 ${fmtTimeout(effectiveTimeoutMs)}，由本步显式给 timeout 指定；缺省是不设超时。长任务请后台跑 + 取增量日志）${lateNote}\n${out}`,
+                        failed: false,
+                        outcome: 'timeout',
+                        ...(sig ? { signal: sig } : {}),
+                    });
+                }
             else if (typeof err?.code === 'number')
                 // 命令级非零退出（##353）：有 stderr = 失败，无 stderr = 查询未命中（数据）
                 // 退出码只由头里的 `exit_code` 表达（2026-12-22 用户：正文不再重复 [退出码 N]）。
@@ -375,10 +386,17 @@ export function runBash(
                 // 进程真被创建了才有"起跑时刻"（cwd 同步抛的那条走不到这里）
                 launchedAt = Date.now();
             }
-            const finish = (err: BashExecError, o: string, e: string, timedOut = false, sig?: string): void => {
+            const finish = (
+                err: BashExecError,
+                o: string,
+                e: string,
+                timedOut = false,
+                sig?: string,
+                lateMs?: number,
+            ): void => {
                 if (done) return; // settle 内部（唯一落点）负责解绑 abort 监听与超时定时器
                 done = true;
-                settle(err, o, e, sig ?? child.signalCode, timedOut);
+                settle(err, o, e, sig ?? child.signalCode, timedOut, lateMs);
             };
             /**
              * 转后台之后的写入口（`handoff` 设置）。
@@ -502,7 +520,16 @@ export function runBash(
             if (effectiveTimeoutMs > 0) {
                 timeoutId = setTimeout(() => {
                     killed = true;
-                    finish({ code: null, message: 'timeout', killed: true }, dump('out'), dump('err'), true, 'SIGKILL');
+                    // 墙钟（startedAt）与定时器实到时刻的差 = 被冻住的时间（睡眠 / 长阻塞）；>0 才如实标进文案
+                    const lateMs = Math.max(0, Date.now() - startedAt - effectiveTimeoutMs);
+                    finish(
+                        { code: null, message: 'timeout', killed: true },
+                        dump('out'),
+                        dump('err'),
+                        true,
+                        'SIGKILL',
+                        lateMs,
+                    );
                     runtime.killGroup(child);
                 }, effectiveTimeoutMs);
             }
