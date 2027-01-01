@@ -27,15 +27,21 @@ describe('renderBashHead（字段口径）', () => {
     });
 
     it('异常位只在 true / 有值时出现（timed_out / killed / signal）', () => {
-        const timeout = renderBashHead({ ok: false, duration_ms: 120_000, timed_out: true, truncated: true });
+        const timeout = renderBashHead({
+            ok: false,
+            duration_ms: 120_000,
+            timed_out: true,
+            truncated: { offset: 200, size: 15_600, resume: 'toolout/call_1.txt' },
+        });
         expect(timeout).toContain('timed_out: true');
-        expect(timeout).toContain('truncated: true');
+        expect(timeout).toContain('truncated:\n  offset: 200\n  size: 15600\n  resume: toolout/call_1.txt');
         expect(timeout).not.toContain('killed');
         expect(timeout).not.toContain('signal');
 
         const killed = renderBashHead({ ok: false, duration_ms: 5, killed: true, signal: 'SIGKILL', truncated: false });
         expect(killed).toContain('killed: true');
         expect(killed).toContain('signal: SIGKILL');
+        expect(killed).toContain('truncated: false');
     });
 
     it('exit_code 缺席时整行省略（超时 / 取消 / 命令没跑起来）', () => {
@@ -44,16 +50,29 @@ describe('renderBashHead（字段口径）', () => {
     });
 });
 
-describe('markBashTruncated', () => {
-    it('把 truncated 改写成 true，正文逐字不动', () => {
+describe('markBashTruncated（#334 u3：truncated: { offset, size, resume }，字符口径）', () => {
+    it('把 truncated 改写成对象（offset 换算成正文口径），正文逐字不动', () => {
         const text = renderBashHead({ ok: true, exit_code: 0, duration_ms: 3, truncated: false }) + 'body\n';
-        const marked = markBashTruncated(text);
-        expect(marked).toContain('truncated: true');
+        const bodyStart = text.indexOf('\n---\n') + 5;
+        // gap 是「原 text（含头）」字符口径：bodyStart + 2 → 正文里 offset = 2
+        const marked = markBashTruncated(text, { gap: { offset: bodyStart + 2, size: 3 }, resume: '/abs/x.txt' });
+        expect(marked).toContain('truncated:\n  offset: 2\n  size: 3\n  resume: /abs/x.txt');
         expect(marked).not.toContain('truncated: false');
         expect(marked.endsWith('\n---\nbody\n')).toBe(true);
+        // 其余头字段逐字不动
+        expect(marked.startsWith('---\nok: true\nexit_code: 0\nduration_ms: 3\n')).toBe(true);
+    });
+
+    it('没有 resume 就不写 resume 行；老的 truncated 块可被整块替换', () => {
+        const body = renderBashHead({ ok: true, exit_code: 0, duration_ms: 3, truncated: false }) + 'body\n';
+        const first = markBashTruncated(body, { gap: { offset: body.length, size: 1 }, resume: 'a.txt' });
+        const second = markBashTruncated(first, { gap: { offset: first.length - 1, size: 2 } });
+        expect(second).toContain('truncated:\n  offset: ');
+        expect(second).toContain('size: 2');
+        expect(second).not.toContain('resume');
     });
 
     it('没有头 ⇒ 原样返回，绝不改正文', () => {
-        expect(markBashTruncated('plain output\n')).toBe('plain output\n');
+        expect(markBashTruncated('plain output\n', { gap: { offset: 0, size: 1 } })).toBe('plain output\n');
     });
 });

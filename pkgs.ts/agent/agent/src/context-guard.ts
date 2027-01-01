@@ -32,6 +32,18 @@ import { DEFAULT_COMPACT_SETTINGS, estimateTokensOf, ratioTokensOf } from '@diy-
 /** 太小的工具输出折了没意义，反而多一行噪音（缺省值；可被 CompactSettings.minCollapsibleChars 覆盖） */
 const MIN_COLLAPSIBLE_CHARS = DEFAULT_COMPACT_SETTINGS.minCollapsibleChars;
 
+/** 折后正文留的头 / 尾字符数（缺省；可被 CompactSettings.foldHeadChars / foldTailChars 覆盖） */
+const FOLD_HEAD_CHARS = DEFAULT_COMPACT_SETTINGS.foldHeadChars;
+const FOLD_TAIL_CHARS = DEFAULT_COMPACT_SETTINGS.foldTailChars;
+
+/** 折叠文本时的参数（#334 u3）：只有正文 ≥ minChars 才折，留前 headChars + 后 tailChars 字符 */
+interface FoldTextCtx {
+    readonly minChars: number;
+    readonly headChars: number;
+    readonly tailChars: number;
+    readonly resumeOf?: (toolCallId: string) => string | undefined;
+}
+
 /** 缓存过期触发的上下文最小规模：太小的上下文压缩收益覆盖不了语义损失（讨论里的 >100k 口径） */
 export const CACHE_COMPACT_MIN_TOKENS = 100_000;
 
@@ -54,6 +66,11 @@ export interface WatermarkOptions {
     foldToRatio?: number;
     /** 只折正文 ≥ 这个字符数的工具输出：缺省 2000 */
     minCollapsibleChars?: number;
+    /** 折后正文保留的前 / 后字符数（#334 u3；缺省 foldHeadChars / foldTailChars = 200） */
+    foldHeadChars?: number;
+    foldTailChars?: number;
+    /** 原文位置查询（toolCallId → resume，写进 truncated.resume）；给不了就不写 resume（#334 u3） */
+    resumeOf?: (toolCallId: string) => string | undefined;
     /** 已折过的 toolCallId（折点锁住：只增不减）；缺省 = 从零开始 */
     foldedIds?: readonly string[];
 }
@@ -310,6 +327,12 @@ export function watermarkOf(
     if (trigger === undefined || target === undefined) return { result: null, diagnosis };
     if (!(trigger > 0)) return { result: null, diagnosis };
     const minChars = options.minCollapsibleChars ?? MIN_COLLAPSIBLE_CHARS;
+    const fold: FoldTextCtx = {
+        minChars,
+        headChars: options.foldHeadChars ?? FOLD_HEAD_CHARS,
+        tailChars: options.foldTailChars ?? FOLD_TAIL_CHARS,
+        ...(options.resumeOf === undefined ? {} : { resumeOf: options.resumeOf }),
+    };
     const locked = options.foldedIds ?? [];
     const before = diagnosis.before; // 量的是真发出去的量：system + tools + messages
     // 平时不折：没有台账、也没到 ceiling ⇒ 一个字节都不改
@@ -327,7 +350,7 @@ export function watermarkOf(
         const message = messages[i]!;
         next[i] = message;
         if (message.role !== 'tool') continue;
-        const folded = foldToolOutputs(message, foldedSet, minChars, false);
+        const folded = foldToolOutputs(message, foldedSet, fold, false);
         if (folded === null) continue;
         total -= folded.saved;
         next[i] = folded.message;
@@ -340,7 +363,7 @@ export function watermarkOf(
         for (let i = 0; i < messages.length && total > target; i += 1) {
             const message = messages[i]!;
             if (message.role !== 'tool') continue;
-            const folded = foldToolOutputs(message, foldedSet, minChars, true);
+            const folded = foldToolOutputs(message, foldedSet, fold, true);
             if (folded === null) continue;
             const delta = estimateMessagesTokens([next[i]!]) - estimateMessagesTokens([folded.message]);
             if (delta <= 0) continue;
@@ -415,7 +438,13 @@ export function guardFoldSigOf(
     return `${policy}:${String(cutIndex)}:${ids.join(',')}`;
 }
 
-/** 消息里**可折**的字符数（工具结果的长文本 + content 型里的长文本块） */
+/** 正文长度（拆掉 bash YAML 头后；无头 = 整段）—— 折叠判据与「可折字符数」都用它（#334 u3） */
+function bodyLengthOf(text: string): number {
+    const parts = splitBashHead(text);
+    return (parts === null ? text : parts.body).length;
+}
+
+/** 消息里**可折**的字符数（工具结果的长文本 + content 型里的长文本块；按正文口径） */
 function countFoldableChars(messages: readonly ModelMessage[], minChars: number): number {
     let total = 0;
     for (const message of messages) {
@@ -425,15 +454,19 @@ function countFoldableChars(messages: readonly ModelMessage[], minChars: number)
             const output = part.output as { type?: unknown; value?: unknown } | undefined;
             if (output === undefined || typeof output !== 'object') continue;
             if (output.type === 'text') {
-                if (typeof output.value === 'string' && output.value.length >= minChars) {
-                    total += output.value.length;
+                if (typeof output.value === 'string') {
+                    const n = bodyLengthOf(output.value);
+                    if (n >= minChars) total += n;
                 }
                 continue;
             }
             if (output.type !== 'content' || !Array.isArray(output.value)) continue;
             for (const block of output.value) {
                 const text = (block as { type?: unknown; text?: unknown } | null)?.text;
-                if (typeof text === 'string' && text.length >= minChars) total += text.length;
+                if (typeof text === 'string') {
+                    const n = bodyLengthOf(text);
+                    if (n >= minChars) total += n;
+                }
             }
         }
     }
@@ -457,7 +490,7 @@ function countFoldableChars(messages: readonly ModelMessage[], minChars: number)
 function foldToolOutputs(
     message: ModelMessage,
     foldedSet: Set<string>,
-    minChars: number,
+    fold: FoldTextCtx,
     acceptNew: boolean,
 ): { message: ModelMessage; folded: number; saved: number; ids: string[] } | null {
     if (message.role !== 'tool' || !Array.isArray(message.content)) return null;
@@ -469,7 +502,7 @@ function foldToolOutputs(
         const already = foldedSet.has(part.toolCallId);
         // 折点锁住：台账里已折过的照旧折；没在台账里的只有「可继续折」时才折（新一档）
         if (!already && !acceptNew) return part;
-        const out = foldToolResultOutput(part, minChars);
+        const out = foldToolResultOutput(part, fold);
         if (out === null) return part;
         folded += out.folded;
         ids.push(part.toolCallId);
@@ -503,15 +536,17 @@ function countFolded(view: readonly ModelMessage[], foldedSet: ReadonlySet<strin
  * 结构（toolCallId / toolName / output.type / providerOptions）全部保留，只把长文本换 marker ——
  * 上游对 tool-result 的形状很挑，改形状换回来的是 400。
  */
-function foldToolResultOutput(part: ToolResultPart, minChars: number): { part: ToolResultPart; folded: number } | null {
+function foldToolResultOutput(part: ToolResultPart, fold: FoldTextCtx): { part: ToolResultPart; folded: number } | null {
     const output = part.output as { type?: unknown; value?: unknown } | undefined;
     if (output === undefined || typeof output !== 'object') return null;
     if (output.type !== 'text' && output.type !== 'content') return null;
     if (output.type === 'text') {
         const value = output.value;
-        if (typeof value !== 'string' || value.length < minChars) return null;
+        if (typeof value !== 'string') return null;
+        const folded = foldTextValue(value, fold, part.toolCallId);
+        if (folded === null) return null;
         return {
-            part: { ...part, output: { type: 'text', value: foldTextMarker(part.toolName, value.length) } },
+            part: { ...part, output: { type: 'text', value: folded } },
             folded: 1,
         };
     }
@@ -522,19 +557,102 @@ function foldToolResultOutput(part: ToolResultPart, minChars: number): { part: T
         if (block === null || typeof block !== 'object') return block;
         const textBlock = block as { type?: unknown; text?: unknown };
         if (textBlock.type !== 'text' || typeof textBlock.text !== 'string') return block;
-        if (textBlock.text.length < minChars) return block;
+        const foldedText = foldTextValue(textBlock.text, fold, part.toolCallId);
+        if (foldedText === null) return block;
         folded += 1;
-        return { ...textBlock, text: foldTextMarker(part.toolName, textBlock.text.length) };
+        return { ...textBlock, text: foldedText };
     });
     if (folded === 0) return null;
     return { part: { ...part, output: { ...output, value: next } as ToolResultPart['output'] }, folded };
 }
 
-/** 文本输出被折时替换成的那行说明 */
-function foldTextMarker(toolName: string, chars: number): string {
-    return (
-        `[已折叠：这次 ${toolName} 的输出约 ${String(Math.round(chars / 1000))} 千字符，` +
-        '为了给本轮后面的步骤腾出窗口而没有随本次请求发出。需要时重新调用工具取回，' +
-        '或在 toolout 目录下按 toolCallId 找原文。]'
-    );
+/**
+ * 拆开「bash 结果 YAML 头 + 正文」（#334 u3）：头（`---\n…\n---\n`，含 `truncated:` 字段）逐字保留，
+ * **只折正文**。不像 bash 头（没有头 / 头里没 `truncated:`）⇒ null（整段当正文折）。
+ */
+function splitBashHead(text: string): { head: string; body: string } | null {
+    if (!text.startsWith('---\n')) return null;
+    const end = text.indexOf('\n---\n', 4);
+    if (end < 0) return null;
+    const head = text.slice(0, end + 5);
+    if (!/\ntruncated:/.test(head)) return null;
+    return { head, body: text.slice(end + 5) };
+}
+
+/** 头里原有 truncated.resume（比如 64KB 投递上限写进去的）—— 没有 = undefined */
+function resumeOfHead(head: string): string | undefined {
+    const m = /^[ \t]+resume:[ \t]*(.+)$/m.exec(head);
+    if (m === null) return undefined;
+    const raw = m[1]!.trim();
+    const unquoted = /^".*"$/.test(raw) ? (JSON.parse(raw) as string) : raw;
+    return unquoted === '' ? undefined : unquoted;
+}
+
+/** 头里已有的 truncated 记录（{ offset, size }；`truncated: false` / 没有 → undefined） */
+function truncatedOfHead(head: string): { offset: number; size: number } | undefined {
+    const block = /^truncated:\n((?:[ \t]+[^\n]*(?:\n|$))*)/m.exec(head);
+    if (block === null) return undefined;
+    const o = /^[ \t]+offset:[ \t]*(\d+)/m.exec(block[1]!);
+    const s = /^[ \t]+size:[ \t]*(\d+)/m.exec(block[1]!);
+    if (o === null || s === null) return undefined;
+    return { offset: Number(o[1]), size: Number(s[1]) };
+}
+
+/** 正文在 `at` 位置是不是 64KB 上限插的 `<cut …/>` marker —— 是就返回它的长度 */
+function cutMarkerLengthAt(body: string, at: number): number | undefined {
+    if (!body.startsWith('<cut ', at)) return undefined;
+    const end = body.indexOf('/>', at);
+    return end < 0 ? undefined : end + 2 - at;
+}
+
+/** 把 bash 头里的 `truncated:` 块换成新记录（只改这一块，其余头字段逐字不动） */
+function replaceTruncatedBlock(head: string, info: { offset: number; size: number; resume?: string }): string {
+    const block = [
+        'truncated:',
+        `  offset: ${info.offset}`,
+        `  size: ${info.size}`,
+        ...(info.resume === undefined ? [] : [`  resume: ${info.resume}`]),
+    ].join('\n');
+    return head.replace(/^truncated:[^\n]*(?:\n[ \t]+[^\n]*)*/m, () => block);
+}
+
+/**
+ * 折叠一段工具输出文本（#334 u3）：
+ *   · 有 bash YAML 头 ⇒ 头不动（ok / exit_code / duration_ms 等结构化元数据保留），只折正文；
+ *     头里的 `truncated:` 改成 `{ offset, size, resume }`（字符口径，相对原文正文：
+ *     `原文.slice(offset, offset + size)` = 被省略的那段）；
+ *   · 无头 ⇒ 整段当正文折（没有 truncated 记录）；
+ *   · 只有正文 ≥ minChars 才折，留前 headChars + 后 tailChars 字符；折不动 ⇒ null。
+ */
+function foldTextValue(text: string, fold: FoldTextCtx, toolCallId: string): string | null {
+    const parts = splitBashHead(text);
+    const body = parts === null ? text : parts.body;
+    if (body.length < fold.minChars) return null;
+    let size = body.length - fold.headChars - fold.tailChars;
+    if (size <= 0) return null;
+    const resume = parts === null ? undefined : (resumeOfHead(parts.head) ?? fold.resumeOf?.(toolCallId));
+    if (parts !== null) {
+        // 之前已被 64KB 上限截过（头里已有 truncated 对象）：把这次的 offset/size 合成到**同一份原文**
+        // （resume 指向的那份）坐标上。上一层的视图 = 原文[0:prior.offset] + <cut marker> + 原文[prior.offset+prior.size:]
+        // ⇒ 原文长度 = 视图正文长度 + prior.size − marker 长度。
+        const prior = truncatedOfHead(parts.head);
+        if (prior !== undefined && fold.headChars <= prior.offset) {
+            const m = cutMarkerLengthAt(body, prior.offset);
+            if (m !== undefined) {
+                const origLen = body.length + prior.size - m;
+                const combined = origLen - fold.headChars - fold.tailChars;
+                if (combined > 0) size = combined;
+            }
+        }
+    }
+    const tail = resume === undefined ? '' : `；原文：${resume}`;
+    const marker = `…[已省略 ${String(size)} 字符（offset ${String(fold.headChars)}）${tail}]…`;
+    const foldedBody = `${body.slice(0, fold.headChars)}${marker}${body.slice(body.length - fold.tailChars)}`;
+    if (parts === null) return foldedBody;
+    const head = replaceTruncatedBlock(parts.head, {
+        offset: fold.headChars,
+        size,
+        ...(resume === undefined ? {} : { resume }),
+    });
+    return head + foldedBody;
 }

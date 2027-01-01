@@ -46,7 +46,20 @@ export function createToolOutputCapper(options: { readonly home?: string; readon
         // 先探一次（只在真要裁的时候才写盘，免得给每条小输出建文件）
         const probe = capToolOutput(text, { policy });
         if (!probe.clipped) return text;
-        if (dir === undefined) return markBashTruncated(probe.text);
+        // 截断记录（#334 u3）：把 gap 换算进 bash 头（`truncated: { offset, size, resume }`）；
+        // 非 bash 输出（没有头）⇒ markBashTruncated 原样返回。
+        const markOf = (out: {
+            text: string;
+            gap?: { offset: number; size: number };
+            origPath?: string;
+        }): string =>
+            out.gap === undefined
+                ? out.text
+                : markBashTruncated(out.text, {
+                      gap: out.gap,
+                      ...(out.origPath === undefined ? {} : { resume: out.origPath }),
+                  });
+        if (dir === undefined) return markOf(probe);
 
         // **与投影层同一个路径函数**（`runs/tool/<日>/<房间>/<id>.txt`）：
         // 两边各算各的会把同一份原文写两份 —— 投影层先写、投递层再覆盖同内容，等于白写一次。
@@ -59,8 +72,8 @@ export function createToolOutputCapper(options: { readonly home?: string; readon
             await mkdir(path.dirname(file), { recursive: true });
             await writeFile(file, text, 'utf8');
         } catch {
-            return markBashTruncated(probe.text);
+            return markOf(probe);
         }
-        return markBashTruncated(capToolOutput(text, { policy, writeOriginal: () => file }).text);
+        return markOf(capToolOutput(text, { policy, writeOriginal: () => file }));
     };
 }

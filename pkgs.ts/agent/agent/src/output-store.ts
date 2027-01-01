@@ -100,13 +100,39 @@ export function createOutputStore(options: { readonly dataRoot?: string; readonl
     put(chatId: string, at: number, toolCallId: string, text: string): ToolOutputRef | undefined;
     /** ref → 绝对路径（读取端用；不校验是否越界 —— 调用方只该传自己存下来的 ref） */
     absolute(path: string): string | undefined;
+    /**
+     * 按 (chatId, toolCallId) 找已落盘的原文 ref（按日目录扫同名文件；命中缓存）。
+     * 给轮内折叠填 `truncated.resume` 用（#334 u3）；找不到 = undefined。
+     */
+    refOf(chatId: string, toolCallId: string): string | undefined;
 } {
     const root = options.dataRoot;
     const minChars = options.minChars ?? 0;
     const absolute = (ref: string): string | undefined => (root === undefined ? undefined : join(root, ref));
+    const refCache = new Map<string, string>();
+    const refOf = (chatId: string, toolCallId: string): string | undefined => {
+        if (root === undefined) return undefined;
+        const key = `${chatId}\u0000${toolCallId}`;
+        const hit = refCache.get(key);
+        if (hit !== undefined) return hit;
+        const name = `${safeName(toolCallId)}.txt`;
+        try {
+            for (const day of readdirSync(join(root, 'runs', 'tool'))) {
+                const candidate = ['runs', 'tool', day, safeName(chatId), name].join('/');
+                if (existsSync(join(root, candidate))) {
+                    refCache.set(key, candidate);
+                    return candidate;
+                }
+            }
+        } catch {
+            /* 还没有 runs/tool 目录 → 找不到 */
+        }
+        return undefined;
+    };
 
     return {
         absolute,
+        refOf,
         put(chatId, at, toolCallId, text) {
             if (root === undefined) return undefined;
             const bytes = Buffer.byteLength(text, 'utf8');

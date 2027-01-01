@@ -64,6 +64,8 @@ export interface CappedToolOutput {
     clipped: boolean;
     /** 原文落盘位置（调用方给的字符串，通常是绝对路径；未截断 = 无） */
     origPath?: string;
+    /** 省略段的**字符区间**（原 text 口径：`clipToolResult` 的 gap；截断时才有） */
+    gap?: { offset: number; size: number };
 }
 
 export interface CapToolOutputOptions {
@@ -89,10 +91,11 @@ export function capToolOutput(text: string, options: CapToolOutputOptions): Capp
     const policy = options.policy;
     const probe = clipToolResult(text, policy);
     if (!probe.clipped) return { text, clipped: false };
+    const gap = probe.gap;
 
     if (options.writeOriginal === undefined) {
         // 没给落盘能力：只裁，不给 resume（与「落盘失败」同一档语义）
-        return { text: probe.text, clipped: true };
+        return { text: probe.text, clipped: true, ...(gap === undefined ? {} : { gap }) };
     }
 
     let origPath: string | undefined;
@@ -101,8 +104,13 @@ export function capToolOutput(text: string, options: CapToolOutputOptions): Capp
     } catch {
         origPath = undefined;
     }
-    if (origPath === undefined) return { text: probe.text, clipped: true };
+    if (origPath === undefined) return { text: probe.text, clipped: true, ...(gap === undefined ? {} : { gap }) };
 
     const withResume = clipToolResult(text, policy, { origPath });
-    return { text: withResume.text, clipped: true, origPath };
+    return {
+        text: withResume.text,
+        clipped: true,
+        origPath,
+        ...(withResume.gap === undefined ? {} : { gap: withResume.gap }),
+    };
 }

@@ -654,6 +654,20 @@ export class TurnEngine {
      */
     private readonly logSeqs = new Map<string, number>();
 
+    /** 轮内折叠的 resume 缓存（#334 u3）：toolCallId → 原文绝对路径（只缓存命中） */
+    private readonly toolResumeCache = new Map<string, string>();
+
+    /** 工具输出原文位置（写进折叠视图的 `truncated.resume`）：按 chatId + toolCallId 找 runs/tool 下的文件 */
+    private toolOutputResumeOf(toolCallId: string): string | undefined {
+        const hit = this.toolResumeCache.get(toolCallId);
+        if (hit !== undefined) return hit;
+        const store = this.deps.output;
+        const ref = store?.refOf(this.deps.chatId, toolCallId);
+        const abs = ref === undefined ? undefined : store?.absolute(ref);
+        if (abs !== undefined) this.toolResumeCache.set(toolCallId, abs);
+        return abs;
+    }
+
     constructor(private readonly deps: SessionDeps) {
         // 工具顺序统一规范化：AI SDK 按对象键序序列化 tools，插入顺序不同就会破缓存前缀
         // （2026-12-20 #1166 拆分 chat-tools/work-tools 后 work 工具被拼到末尾 → 132k 全价未命中）。
@@ -2294,6 +2308,9 @@ export class TurnEngine {
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                     ...(windowTokens === undefined ? {} : { windowTokens }),
                     ...(this.deps.compactSettings === undefined ? {} : { getCompactSettings: this.deps.compactSettings }),
+                    ...(this.deps.output === undefined
+                        ? {}
+                        : { toolOutputResumeOf: (id: string) => this.toolOutputResumeOf(id) }),
                     ...(this.deps.cacheTtlMsOf === undefined ? {} : { cacheTtlMsOf: this.deps.cacheTtlMsOf }),
                     ...(this.lastRequestEndedAt === undefined
                         ? {}

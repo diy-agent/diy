@@ -372,6 +372,12 @@ export interface ToolClipResult {
     keptBytes: number;
     droppedLines: number;
     droppedBytes: number;
+    /**
+     * 省略段的**字符区间**（原 text 口径，0-based）：`原text.slice(offset, offset + size)` = 被省略的那段。
+     * 只在 clipped 时有。头尾裁剪 = 中间整段；只截超长行（多段不连续时）offset 取第一处、size 是共删了多少字符。
+     * 口径与 `foldHeadChars / foldTailChars` 一致（字符，不是字节 / 行）。
+     */
+    gap?: { offset: number; size: number };
 }
 
 export interface ClipOpts {
@@ -382,6 +388,24 @@ export interface ClipOpts {
 /** 单行截断（只动超长行；短行原样，保证 marker 之外的文本与原文逐字符一致） */
 function truncLine(line: string, max: number): string {
     return line.length > max ? `${line.slice(0, max)}…` : line;
+}
+
+/**
+ * 省略段的字符区间（原 text 口径）：orig 与 clipped 的**公共前后缀**之间那一整段
+ * （头尾裁剪 = 中间整段；单行截断、callpath 也能算；不依赖别的中间量）。
+ */
+function charGapOf(orig: string, clipped: string): { offset: number; size: number } {
+    const min = Math.min(orig.length, clipped.length);
+    let prefix = 0;
+    while (prefix < min && orig.charCodeAt(prefix) === clipped.charCodeAt(prefix)) prefix += 1;
+    let suffix = 0;
+    while (
+        suffix < min - prefix &&
+        orig.charCodeAt(orig.length - 1 - suffix) === clipped.charCodeAt(clipped.length - 1 - suffix)
+    ) {
+        suffix += 1;
+    }
+    return { offset: prefix, size: Math.max(0, orig.length - prefix - suffix) };
 }
 
 /**
@@ -464,6 +488,7 @@ export function clipToolResult(text: string, raw: ToolResultPolicy, opts: ClipOp
             keptBytes: utf8Bytes(marker),
             droppedLines: origLines,
             droppedBytes: origBytes,
+            gap: charGapOf(text, marker),
         };
     }
 
@@ -492,6 +517,7 @@ export function clipToolResult(text: string, raw: ToolResultPolicy, opts: ClipOp
             keptBytes: utf8Bytes(out),
             droppedLines: 0,
             droppedBytes: 0,
+            gap: charGapOf(text, out),
         };
     }
 
@@ -528,6 +554,8 @@ export function clipToolResult(text: string, raw: ToolResultPolicy, opts: ClipOp
         keptBytes: utf8Bytes(out),
         droppedLines: origLines - headN - tailN,
         droppedBytes: Math.max(0, origBytes - utf8Bytes(out)),
+        // 省略段 = 头 headN 行之后、尾 tailN 行之前的那一整段（原 text 字符口径）。
+        gap: charGapOf(text, out),
     };
 }
 

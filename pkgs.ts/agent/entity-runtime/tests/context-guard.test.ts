@@ -70,7 +70,7 @@ describe('guardMessages', () => {
         expect(folded.content[0]!['toolName']).toBe('bash');
         const output = folded.content[0]!['output'] as { type: string; value: string };
         expect(output.type).toBe('text');
-        expect(output.value).toContain('已折叠');
+        expect(output.value).toContain('已省略');
         // 原数组没被就地改（只影响这一次请求）
         const original = messages[2] as { content: Array<{ output: { value: string } }> };
         expect(original.content[0]!.output.value).toHaveLength(400_000);
@@ -81,7 +81,7 @@ describe('guardMessages', () => {
         const guard = guardMessages(messages, { windowTokens: 100_000 });
         expect(guard).not.toBeNull();
         const first = (guard!.messages[1] as { content: Array<{ output: { value: string } }> }).content[0]!;
-        expect(first.output.value).toContain('已折叠');
+        expect(first.output.value).toContain('已省略');
     });
 
     it('system + tools 也算进水位（diy1 预检的三段之和）', async () => {
@@ -255,7 +255,7 @@ describe('guardMessages', () => {
         expect(part['toolCallId']).toBe('c1');
         const output = part['output'] as { type: string; value: Array<{ type: string; text: string }> };
         expect(output.type).toBe('content');
-        expect(output.value[0]!.text).toContain('已折叠');
+        expect(output.value[0]!.text).toContain('已省略');
     });
 
     it('超线但一条都折不动 ⇒ result 为 null，但诊断说得出「量到了」「没东西可折」', async () => {
@@ -321,28 +321,28 @@ describe('轮内护栏：折点锁住 / 再超才再折一档（#334 u2 P0 不�
         const r1 = watermarkOf(m1, OPTS).result!;
         expect(r1).not.toBeNull();
         expect(r1.foldedIds).toEqual(['t1']);
-        expect(toolValues(r1.messages)[0]).toContain('已折叠');
+        expect(toolValues(r1.messages)[0]).toContain('已省略');
 
         // 下一步：把 foldedIds 传回（模拟 agent 的 guardFoldedIds 台账）→ 视图仍是折的（不摆回）
         const r2 = watermarkOf(m1, { ...OPTS, foldedIds: r1.foldedIds }).result!;
         expect(r2).not.toBeNull();
         expect(r2.foldedIds).toEqual(['t1']);
         expect(r2.collapsed).toBe(1);
-        expect(toolValues(r2.messages)[0]).toContain('已折叠');
+        expect(toolValues(r2.messages)[0]).toContain('已省略');
         expect(r2.after).toBe(r1.after);
 
         // 窗口变大、原始总量低于触发线（5069 < 20000）→ 只要有 locked 也照样保持折叠视图
         const below = watermarkOf(m1, { ...OPTS, windowTokens: 100_000, foldedIds: r1.foldedIds }).result!;
         expect(below).not.toBeNull();
         expect(below.foldedIds).toEqual(['t1']);
-        expect(toolValues(below.messages)[0]).toContain('已折叠');
+        expect(toolValues(below.messages)[0]).toContain('已省略');
 
         // 追加一个小工具输出（折后总量仍低于触发线）⇒ 只保持 t1 折，不多折 t2
         const m2: ModelMessage[] = [...m1, ...toolPair('t2', 5_000)];
         const r3 = watermarkOf(m2, { ...OPTS, foldedIds: r2.foldedIds }).result!;
         expect(r3).not.toBeNull();
         expect(r3.foldedIds).toEqual(['t1']);
-        expect(toolValues(r3.messages)[1]).not.toContain('已折叠');
+        expect(toolValues(r3.messages)[1]).not.toContain('已省略');
     });
 
     it('再超才再折一档：foldedIds 只增不减，折到 ≤ foldTo', () => {
@@ -355,7 +355,7 @@ describe('轮内护栏：折点锁住 / 再超才再折一档（#334 u2 P0 不�
         expect(r2.collapsed).toBe(2);
         for (const id of r1.foldedIds) expect(r2.foldedIds).toContain(id);
         expect(r2.after).toBeLessThanOrEqual(3200);
-        expect(toolValues(r2.messages)[1]).toContain('已折叠');
+        expect(toolValues(r2.messages)[1]).toContain('已省略');
     });
 
     it('换段签名：同折点（重复传 locked / 追加尾巴）不变；多折一条才变', () => {
@@ -414,5 +414,87 @@ describe('轮内护栏：折点锁住 / 再超才再折一档（#334 u2 P0 不�
         const r2 = watermarkOf(m2, { ...OPTS, foldedIds: r1.foldedIds, minCollapsibleChars: 25_000 }).result;
         expect(r2!.foldedIds).toEqual(['t9']);
         expect(r2!.collapsed).toBe(1);
+    });
+});
+
+/** tool 消息（单条 tool-result，output 为 text） */
+function toolMessageOf(toolCallId: string, value: string): ModelMessage {
+    return {
+        role: 'tool',
+        content: [{ type: 'tool-result', toolCallId, toolName: 'bash', output: { type: 'text', value } }],
+    };
+}
+
+/** bash 风格的「YAML 头 + 正文」文本（`truncated` 行可换成对象 / false） */
+function bashResultOf(body: string, truncated = 'truncated: false'): string {
+    return `---\nok: true\nexit_code: 0\nduration_ms: 123\n${truncated}\n---\n${body}`;
+}
+
+describe('折叠只折正文、保留结构化元数据（#334 u3）', () => {
+    const BODY = 'b'.repeat(5_000);
+
+    it('头原样（ok/exit_code/duration_ms 不折）+ 正文留前 200 后 200 + truncated 变对象（字符口径）', () => {
+        const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, toolMessageOf('t1', bashResultOf(BODY))];
+        const res = guardMessages(messages, { windowTokens: 1_000 });
+        expect(res).not.toBeNull();
+        const out = toolValues(res!.messages)[0]!;
+        expect(out).toContain('ok: true');
+        expect(out).toContain('exit_code: 0');
+        expect(out).toContain('duration_ms: 123');
+        expect(out).toContain('truncated:\n  offset: 200\n  size: 4600');
+        expect(out).not.toContain('truncated: false');
+        const outBody = out.slice(out.indexOf('\n---\n') + 5);
+        expect(outBody.startsWith('b'.repeat(200))).toBe(true);
+        expect(outBody.endsWith('b'.repeat(200))).toBe(true);
+        expect(outBody).toContain('已省略 4600 字符（offset 200）');
+    });
+
+    it('resumeOf 给了就写进 truncated.resume 与正文 marker', () => {
+        const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, toolMessageOf('t1', bashResultOf(BODY))];
+        const res = guardMessages(messages, { windowTokens: 1_000, resumeOf: () => '/tmp/toolout/t1.txt' });
+        const out = toolValues(res!.messages)[0]!;
+        expect(out).toContain('  resume: /tmp/toolout/t1.txt');
+        expect(out).toContain('原文：/tmp/toolout/t1.txt');
+    });
+
+    it('头里已有 resume（比如 64KB 上限写的）—— 折叠沿用（resume 不丢）', () => {
+        const head = 'truncated:\n  offset: 300\n  size: 4400\n  resume: /abs/orig.txt';
+        const messages: ModelMessage[] = [
+            { role: 'user', content: '开始' },
+            toolMessageOf('t1', bashResultOf(BODY, head)),
+        ];
+        const res = guardMessages(messages, { windowTokens: 1_000 });
+        const out = toolValues(res!.messages)[0]!;
+        expect(out).toContain('truncated:\n  offset: 200\n  size: 4600\n  resume: /abs/orig.txt');
+    });
+
+    it('判据按**正文**长度（≥ minCollapsibleChars 才折）：头让整段过 2000 但正文 1800 不折', () => {
+        const short = toolMessageOf('t1', bashResultOf('c'.repeat(1_800)));
+        expect(guardMessages([{ role: 'user', content: '开始' }, short], { windowTokens: 100 })).toBeNull();
+        const justEnough = toolMessageOf('t1', bashResultOf('c'.repeat(2_000)));
+        expect(guardMessages([{ role: 'user', content: '开始' }, justEnough], { windowTokens: 100 })).not.toBeNull();
+    });
+
+    it('foldHeadChars / foldTailChars 可配：offset 跟着变', () => {
+        const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, toolMessageOf('t1', bashResultOf(BODY))];
+        const res = guardMessages(messages, { windowTokens: 1_000, foldHeadChars: 10, foldTailChars: 5 });
+        const out = toolValues(res!.messages)[0]!;
+        expect(out).toContain('truncated:\n  offset: 10\n  size: 4985');
+        expect(out).toContain('已省略 4985 字符（offset 10）');
+    });
+
+    it('先被 64KB 上限截过（头里已有 truncated + <cut> marker）：offset/size 合成到同一原文坐标', () => {
+        // 原文正文 20000 字符；模拟 cap：保留前 5000 + <cut …/> + 后 5000（省 10000）
+        const origLen = 20_000;
+        const p = 5_000;
+        const s = 10_000;
+        const cut = '<cut by="tool-output" scope="wire" why="budget" unit="lines" total="10" kept="4"/>';
+        const viewBody = 'q'.repeat(p) + cut + 'q'.repeat(origLen - p - s);
+        const head = `truncated:\n  offset: ${p}\n  size: ${s}\n  resume: /abs/out.txt`;
+        const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, toolMessageOf('t1', bashResultOf(viewBody, head))];
+        const res = guardMessages(messages, { windowTokens: 1_000 });
+        const out = toolValues(res!.messages)[0]!;
+        // fold 后省略的是原文 [200, 20000−200) → size = 19600（不是按视图长度的 19700−400）
+        expect(out).toContain('truncated:\n  offset: 200\n  size: 19600\n  resume: /abs/out.txt');
     });
 });
