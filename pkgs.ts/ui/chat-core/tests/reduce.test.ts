@@ -279,3 +279,51 @@ describe('重放幂等 / 单调（快照与在途事件重放时不能回退）'
         expect(reasoning.type === 'reasoning' ? reasoning.data.text : '').toBe('想了一千字');
     });
 });
+
+describe('streaming → 终态：不比内容长度（Work #341）', () => {
+    // 2027-01-01 用户报：轮次已完成，消息尾部光标仍常闪。
+    // 根因：大工具输出 done 时被外置（不带 result、只有 output.preview），比在途流式累加的
+    // result 短 → isStale 按长度判「旧」→ 丢弃 done → 工具条目永远 streaming → 整条回复 streaming。
+    it('streaming tool（有 result）→ done（外置：无 result，只有 output.preview）不被丢弃', () => {
+        const streaming = item({
+            id: 'tool-c1',
+            type: 'tool',
+            status: 'streaming',
+            data: { name: 'bash', args: {}, result: '流式已出的正文……', state: 'running' },
+        } as never);
+        const done = item({
+            id: 'tool-c1',
+            type: 'tool',
+            status: 'done',
+            data: {
+                name: 'bash',
+                args: {},
+                state: 'ok',
+                output: {
+                    ref: 'runs/tool/2027-01-01/room/tool-c1.txt',
+                    bytes: 9000,
+                    lines: 10,
+                    truncated: true,
+                    preview: { head: 'h', tail: 't' },
+                },
+            },
+        } as never);
+        let state = applyEvent(emptyState(), { kind: 'item', item: streaming });
+        state = applyEvent(state, { kind: 'item', item: done });
+        const tool = state.items[0]!;
+        expect(tool.status).toBe('done');
+        expect(tool.type === 'tool' ? 'result' in tool.data : false).toBe(false);
+    });
+
+    it('同档仍防回滚：done 后迟到的 streaming 被丢（不会把光标带回来）', () => {
+        let state = applyEvent(emptyState(), {
+            kind: 'item',
+            item: item({ id: 'c1', status: 'done', data: { text: '全部正文' } } as never),
+        });
+        state = applyEvent(state, {
+            kind: 'item',
+            item: item({ id: 'c1', status: 'streaming', data: { text: '全部正文' } } as never),
+        });
+        expect(state.items[0]?.status).toBe('done');
+    });
+});
