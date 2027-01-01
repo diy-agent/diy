@@ -81,7 +81,7 @@ import {
     type TokenUsage,
     type TranscriptEntry,
 } from './compaction';
-import { compactBudgetOf, estimateTokensOf } from '@diy-agent/compaction';
+import { compactBudgetOf, estimateTokensOf, type CompactSettings } from '@diy-agent/compaction';
 import type { ModelPricing, ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
@@ -407,12 +407,10 @@ export interface SessionDeps {
      */
     windowTokens?: number;
     /**
-     * 覆盖自动压缩的触发线（token）。返回 undefined = 用窗口推算（缺省口径）。
-     *
-     * 做成 **thunk** 而不是值：系统配置里改完要立刻生效，不必等房间 / 会话重建
-     * （用户 2026-12-09：设一个小值来测自动压缩）。
+     * 压缩配置（`compact.yaml`；Work #334）：`ceilingRatio` / `foldToRatio` 一对比例 +
+     * 折叠与截断配置。**thunk**（不是值）：系统配置改完要立刻生效，不必等房间 / 会话重建。
      */
-    compactTriggerTokens?: () => number | undefined;
+    compactSettings?: () => CompactSettings;
     /** 模型 prompt cache TTL 估计（ms，宿主注入：按 provider 表；不传 = 不触发缓存过期压缩） */
     cacheTtlMsOf?: (modelKey: string) => number | undefined;
     /** 缓存 TTL 估计事实（#321 u3：含来源 / 历史 f(gap) / 桶命中率，用于 cache-hit-drop 与压缩卡数据） */
@@ -1976,15 +1974,14 @@ export class TurnEngine {
             rawWindow === undefined
                 ? undefined
                 : compactBudgetOf(rawWindow, maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens));
+        const compactSettings = this.deps.compactSettings?.();
         const decision: ShouldCompactDecision =
             forceReason !== null
                 ? { trigger: null, reasonCode: null, data: {} }
                 : shouldCompact({
                       usedTokens,
                       windowTokens: budgetWindow ?? null,
-                      ...(this.deps.compactTriggerTokens?.() === undefined
-                          ? {}
-                          : { triggerTokens: this.deps.compactTriggerTokens?.() }),
+                      ...(compactSettings === undefined ? {} : { ceilingRatio: compactSettings.ceilingRatio }),
                       ...(gapMs === undefined ? {} : { idleMs: gapMs }),
                       ...(cacheTtlMs === undefined ? {} : { cacheTtlMs }),
                       ...(cacheFacts === undefined
@@ -2296,9 +2293,7 @@ export class TurnEngine {
                     ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                     ...(windowTokens === undefined ? {} : { windowTokens }),
-                    ...(this.deps.compactTriggerTokens === undefined
-                        ? {}
-                        : { getCompactTriggerTokens: this.deps.compactTriggerTokens }),
+                    ...(this.deps.compactSettings === undefined ? {} : { getCompactSettings: this.deps.compactSettings }),
                     ...(this.deps.cacheTtlMsOf === undefined ? {} : { cacheTtlMsOf: this.deps.cacheTtlMsOf }),
                     ...(this.lastRequestEndedAt === undefined
                         ? {}
@@ -2856,10 +2851,10 @@ export class TurnEngine {
                 ...(budgetWindowTokens === undefined ? {} : { windowTokens: budgetWindowTokens }),
                 ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
                 ...(options.force === true ? { force: true } : {}),
-                // 配置里的「覆盖触发线」（测自动压缩用）；没配就是 undefined ⇒ 走老口径
-                ...(this.deps.compactTriggerTokens?.() === undefined
+                // 触发比例（W×ceilingRatio，与轮内护栏同一条线）；没配就走缺省
+                ...(this.deps.compactSettings?.() === undefined
                     ? {}
-                    : { triggerTokens: this.deps.compactTriggerTokens?.() }),
+                    : { ceilingRatio: this.deps.compactSettings?.().ceilingRatio }),
                 ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),
                 ...(options.signal === undefined ? {} : { signal: options.signal }),
             });

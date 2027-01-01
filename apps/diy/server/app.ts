@@ -46,7 +46,7 @@ import {
     type PageActInput,
 } from '@diy-agent/diy-runtime';
 import { createPageTools } from '@diy-agent/diy-runtime';
-import { normalizeCacheFallbackTtlMs } from '@diy-agent/diy-runtime';
+import { normalizeCacheFallbackTtlMs, writeCompactSettings } from '@diy-agent/diy-runtime';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import {
     buildChatTools,
@@ -252,7 +252,7 @@ import {
     type DiyCallContext,
     type MessageSource,
 } from '@diy-agent/protocol';
-import { createCompactUiRpc } from '@diy-agent/compaction';
+import { createCompactUiRpc, normalizeCompactSettings, type CompactSettingsIssue } from '@diy-agent/compaction';
 import { MAX_TAIL_BYTES } from '@diy-agent/jobs';
 import { uiRpcMountOf, withUiRpcs } from '@diy-agent/rpc';
 import type { UiRpcPiece } from '@diy-agent/rpc';
@@ -2391,8 +2391,8 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
                 }
             },
             budget: config.compact,
-            // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
-            compactTriggerTokens: () => config.compact.triggerTokens,
+            // 系统设置里的压缩配置（比例一对 + 折叠/截断配置）：thunk ⇒ 改完立刻生效，不必重建房间
+            compactSettings: () => config.compact,
             // 缓存过期触发：按历史数据动态估算的 TTL（生存分析滚窗；与底栏「缓存剩余」同一份估算；
             // 冷启动 / 某 provider 样本不足时兜底回固定表）
             cacheTtlMsOf: (modelKey) => {
@@ -6798,53 +6798,35 @@ export async function createDiyApp(opts: {
              * 服务端发不出去」就是这么来的。回包永不含 key 值（账号只有名字与填没填）。
              */
             /**
-             * 压缩的**运行配置**（系统设置 → 压缩 页）。两个旋钮：
-             *   · `triggerTokens` —— 自动压缩的触发线（token）；null = 按模型窗口推算
-             *     （2026-12-09 用户：默认线几十万，设小值才能测自动压缩）；
-             *   · `keepTurns` —— 压缩后保留的最近轮数（默认 0 = 压到头、一条不留）；
-             *     **自动与手工都按它压**（2026-12-16 用户：可调保留轮次 + 两条路同一算法）。
-             * 落到 `<home>/compact.json`：**重启仍生效**；`null` = 复位缺省。
+             * 压缩的**运行配置**（系统设置 → 压缩 页；Work #334）：字段与缺省见
+             * `CompactSettings` / `DEFAULT_COMPACT_SETTINGS`（ceilingRatio / foldToRatio 一对比例 +
+             * 折叠与截断配置 + keepTurns + strategy）。
+             * 落到 `<home>/bot/compact/compact.yaml`：**重启仍生效**；单项 `null` = 该项复位缺省。
              */
             compact: {
-                get: async () => ({
-                    triggerTokens: config.compact.triggerTokens ?? null,
-                    keepTurns: config.compact.keepTurns,
-                }),
+                get: async () => ({ ...config.compact }),
                 save: async ({ input }) => {
-                    const triggerIn = input.triggerTokens;
-                    const keepIn = input.keepTurns;
-                    // undefined = 不改这一项；null = 复位到缺省（trigger 按窗口推算 / keepTurns 0）
-                    let triggerTokens = config.compact.triggerTokens;
-                    let keepTurns = config.compact.keepTurns;
-                    if (triggerIn !== undefined) {
-                        const next = triggerIn === null ? undefined : Math.floor(triggerIn);
-                        if (next !== undefined && !(Number.isFinite(next) && next > 0)) {
-                            throw new Error('触发线要是正整数（或 null = 恢复缺省）', {
-                                cause: { code: 'compact/bad-trigger-tokens' },
-                            });
-                        }
-                        triggerTokens = next;
+                    // undefined = 不改这一项；null = 该项复位缺省（normalize 补缺省值）
+                    const inRec = input as Record<string, unknown>;
+                    const merged: Record<string, unknown> = { ...config.compact };
+                    for (const key of Object.keys(config.compact)) {
+                        const v = inRec[key];
+                        if (v === undefined) continue;
+                        if (v === null) delete merged[key];
+                        else merged[key] = v;
                     }
-                    if (keepIn !== undefined) {
-                        const next = keepIn === null ? DEFAULT_BUDGET.keepTurns : Math.floor(keepIn);
-                        if (!(Number.isFinite(next) && next >= 0)) {
-                            throw new Error('默认保留轮次要是非负整数（或 null = 恢复缺省 0）', {
-                                cause: { code: 'compact/bad-keep-turns' },
-                            });
-                        }
-                        keepTurns = next;
+                    const issues: CompactSettingsIssue[] = [];
+                    const next = normalizeCompactSettings(merged, issues);
+                    if (issues.length > 0) {
+                        throw new Error(`压缩配置非法：${issues.map((i) => i.message).join('；')}`, {
+                            cause: { code: 'compact/bad-settings' },
+                        });
                     }
-                    const file = join(config.home, 'compact.json');
-                    const body = {
-                        ...(triggerTokens === undefined ? {} : { triggerTokens }),
-                        keepTurns,
-                    };
-                    await writeFile(file, `${JSON.stringify(body, null, 2)}\n`, 'utf8');
+                    await writeCompactSettings(config.home, next);
                     // **就地改** config.compact（不是换新对象）：deps.budget 拿的是它的引用，
                     // 换对象会让已经起来的房间继续读旧值（改了设置要「下一次压缩就生效」）。
-                    config.compact.keepTurns = keepTurns;
-                    config.compact.triggerTokens = triggerTokens;
-                    return { triggerTokens: config.compact.triggerTokens ?? null, keepTurns: config.compact.keepTurns };
+                    Object.assign(config.compact, next);
+                    return { ...config.compact };
                 },
             },
             /**

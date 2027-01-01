@@ -594,8 +594,8 @@ describe('BotRuntime', () => {
         });
 
         it('自动压缩（轮首水位）也落一张结论卡，与手动同形、带 auto 标记', async () => {
-            // 触发线调到 2000：默认 1M 窗口下永远摸不到（与 compact-trigger-override 同一旋钮）
-            const h = await makeChat({ compactTriggerTokens: () => 2000 });
+            // 小窗口（2k ⇒ 触发线 0.9×2k=1800 token）：默认 1M 窗口下永远摸不到
+            const h = await makeChat({ windowTokens: 2_000 });
             // 前两轮把 transcript 堆过触发线（只有 1 轮时切点会落到第一条 user ⇒ 压不动）
             await h.chat.say({ text: `第零轮：${'x'.repeat(6000)}`, author: HUMAN });
             await waitFor(async () => h.runs.length >= 1);

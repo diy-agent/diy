@@ -1,10 +1,9 @@
-// compact-trigger-override —— 「把自动压缩的触发线调低来验」这条配置的行为（用户 2026-12-10）。
+// compact-trigger-override —— 自动压缩的**触发比例**（Work #334 起；旧 triggerTokens 已删）。
 //
-// 三个判据，每一个都是实测踩出来的：
-//   ① 给了覆盖值：小会话也真压（默认线是「窗口 − max(10%, 16k)」，1M 窗口下永远摸不到）；
-//   ② 不给覆盖值：行为与以前一致（1M 窗口 + 十几 k 用量 ⇒ 不压）；
-//   ③ 保留量也跟着缩：只改触发线的话，保留量仍是「窗口 × 0.16」—— 十几条的会话
-//      会被判「保留区比全文还长」而**无可压**（第一次实现就是这么白配的）。
+// 判据：
+//   ① 给了小的 ceilingRatio：小会话也真压（默认 0.90，1M 窗口下永远摸不到）；
+//   ② 不给：行为与缺省一致（1M 窗口 + 17k 用量 ⇒ 不压）；
+//   ③ 保留量由 keepTurns 决定（0 = 真 0 轮）；比例只回答「什么时候压」。
 
 import { describe, expect, it } from 'vitest';
 import { simpleCompactor, type TranscriptEntry } from '@diy-agent/agent';
@@ -24,7 +23,7 @@ const entries = [
     entry(4, 'd'.repeat(400)),
 ];
 
-function run(extra: { triggerTokens?: number }) {
+function run(extra: { ceilingRatio?: number }) {
     return simpleCompactor.compact({
         entries,
         budget: { keepTurns: 0 },
@@ -36,15 +35,15 @@ function run(extra: { triggerTokens?: number }) {
     } as never);
 }
 
-describe('自动压缩：触发线覆盖', () => {
-    it('给了覆盖值（2000）⇒ 真压，且保留量随全文缩（不会「无可压」）', async () => {
-        const result = run({ triggerTokens: 2000 });
+describe('自动压缩：触发比例（ceilingRatio）', () => {
+    it('给了小的 ceilingRatio（0.001 ⇒ 线 1000）⇒ 真压（keepTurns 0 压到头）', async () => {
+        const result = run({ ceilingRatio: 0.001 });
         expect(result).not.toBeNull();
         expect(result!.dropped).toBeGreaterThan(0);
         expect(result!.entries.length).toBeLessThan(entries.length);
     });
 
-    it('没给覆盖值 ⇒ 与老口径一致（1M 窗口 + 17k 用量不触发）', async () => {
+    it('没给 ceilingRatio ⇒ 缺省 0.90（1M 窗口 + 17k 用量不触发）', async () => {
         expect(run({})).toBeNull();
     });
 });

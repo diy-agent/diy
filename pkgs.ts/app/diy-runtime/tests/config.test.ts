@@ -10,7 +10,7 @@ import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { DEFAULT_BUDGET } from '@diy-agent/agent';
+import { DEFAULT_COMPACT_SETTINGS } from '@diy-agent/compaction';
 
 import {
     PROD_DEFAULT_PORT,
@@ -306,21 +306,48 @@ describe('resolveConfig', () => {
             overrides: { home: tmp(), tools: 'files' },
         });
         expect(config.tools).toBe('files');
-        expect(config.compact).toEqual(DEFAULT_BUDGET);
+        expect(config.compact).toEqual(DEFAULT_COMPACT_SETTINGS);
     });
 
-    it('compact.json 里的 keepTurns / triggerTokens 读进 config.compact（keepTurns 缺省 0）', async () => {
+    it('compact.yaml：<home>/bot/compact/compact.yaml 读进 config.compact（字段同 CompactSettings）', async () => {
         const home = tmp();
-        writeFileSync(join(home, 'compact.json'), JSON.stringify({ triggerTokens: 2000, keepTurns: 2 }), 'utf8');
+        mkdirSync(join(home, 'bot', 'compact'), { recursive: true });
+        writeFileSync(
+            join(home, 'bot', 'compact', 'compact.yaml'),
+            'ceilingRatio: 0.8\nfoldToRatio: 0.4\nkeepTurns: 2\n',
+            'utf8',
+        );
         const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
-        expect(config.compact).toEqual({ keepTurns: 2, triggerTokens: 2000 });
+        expect(config.compact).toEqual({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.8, foldToRatio: 0.4, keepTurns: 2 });
     });
 
-    it('compact.json 的 keepTurns 非法（负数 / 非数字）⇒ 回缺省 0', async () => {
+    it('旧 <home>/compact.json 兼容读一次（keepTurns 读入；triggerTokens 已删被忽略）；keepTurns 非法回缺省 0', async () => {
         const home = tmp();
-        writeFileSync(join(home, 'compact.json'), JSON.stringify({ keepTurns: -1 }), 'utf8');
+        writeFileSync(join(home, 'compact.json'), JSON.stringify({ triggerTokens: 700000, keepTurns: 2 }), 'utf8');
         const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
-        expect(config.compact).toEqual(DEFAULT_BUDGET);
+        expect(config.compact.keepTurns).toBe(2);
+        expect(config.compact.ceilingRatio).toBe(0.9);
+        expect((config.compact as unknown as Record<string, unknown>)['triggerTokens']).toBeUndefined();
+
+        const bad = tmp();
+        writeFileSync(join(bad, 'compact.json'), JSON.stringify({ keepTurns: -1 }), 'utf8');
+        const fallback = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home: bad } });
+        expect(fallback.compact).toEqual(DEFAULT_COMPACT_SETTINGS);
+    });
+
+    it('新 yaml 优先于旧 compact.json；比例不合法（foldToRatio ≥ ceilingRatio）回缺省 0.90 / 0.16', async () => {
+        const home = tmp();
+        writeFileSync(join(home, 'compact.json'), JSON.stringify({ keepTurns: 3 }), 'utf8');
+        mkdirSync(join(home, 'bot', 'compact'), { recursive: true });
+        writeFileSync(
+            join(home, 'bot', 'compact', 'compact.yaml'),
+            'keepTurns: 1\nceilingRatio: 0.7\nfoldToRatio: 0.9\n',
+            'utf8',
+        );
+        const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
+        expect(config.compact.keepTurns).toBe(1);
+        expect(config.compact.ceilingRatio).toBe(0.9);
+        expect(config.compact.foldToRatio).toBe(0.16);
     });
 
     it('cache.json 的 fallbackTtlMs 读进 config.cache（默认 24h）；非法 / 越界回落 24h', async () => {

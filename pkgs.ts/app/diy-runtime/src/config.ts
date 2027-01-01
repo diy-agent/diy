@@ -25,8 +25,10 @@
 // 纯函数尽量多：端口裁决 / 数据根裁决 / 生产根判据都有单测（tests/config.test.ts），
 // 因为这三条都是「错了不会报错，只会静默用错数据」的类型。
 
-import { DEFAULT_BUDGET } from '@diy-agent/agent';
+import { DEFAULT_COMPACT_SETTINGS, normalizeCompactSettings, type CompactSettings } from '@diy-agent/compaction';
 import { migrateModelLayout } from '@diy-agent/model-catalog';
+
+import { dump as dumpCompactYaml, load as loadCompactYaml } from 'js-yaml';
 
 import { DEFAULT_CONTENT_RETENTION, type ContentRetentionPolicy } from './retention';
 import { existsSync } from 'node:fs';
@@ -202,11 +204,10 @@ export interface DiyConfig {
     /** 实例名（`--name`），多实例时人认得出的身份；缺省 null */
     name: string | null;
     /**
-     * 压缩配置（系统设置页「设置 → 压缩」写 `<home>/compact.json`）。
+     * 压缩配置（系统设置页「设置 → 压缩」写 `<home>/bot/compact/compact.yaml`；Work #334）。
      *
-     *   · `keepTurns` —— 压缩后保留的最近轮数（**默认 0**，= 压到头、一条不留）；
-     *     自动与手工压缩都读它（同一判据）；
-     *   · `triggerTokens` —— 覆盖自动压缩的触发线（token）；undefined = 按窗口推算。
+     * 字段与缺省见 `@diy-agent/compaction` 的 `CompactSettings` / `DEFAULT_COMPACT_SETTINGS`
+     * （ratio 一对「到多少折 / 折到多少」：`ceilingRatio` 0.90 · `foldToRatio` 0.16；`triggerTokens` 已删）。
      */
     /**
      * 缓存 TTL 兜底（系统设置页「设置 → 压缩」写 `<home>/cache.json`；#321）。
@@ -217,16 +218,7 @@ export interface DiyConfig {
     cache: {
         fallbackTtlMs: number;
     };
-    compact: {
-        keepTurns: number;
-        /**
-         * 覆盖自动压缩的触发线（token）。undefined = 按窗口推算（缺省口径）。
-         *
-         * 从 `<home>/compact.json` 读（系统设置页写它）—— 用户 2026-12-09：
-         * 自动压缩默认线几十万 token，正常对话摸不到，得能设个小值来测。
-         */
-        triggerTokens?: number;
-    };
+    compact: CompactSettings;
     /** 工具面：shell = 带 bash；files = 只读文件工具（`--tools files`） */
     tools: 'shell' | 'files';
     /** 裁决过程中的「本该报却没报」的事（被拒的生产根等）：入口负责打出来 */
@@ -580,7 +572,7 @@ export async function resolveConfig(opts?: {
         modelDir,
         name: overrides.name?.trim() || null,
         cache: { fallbackTtlMs: await cacheOverridesOf(home) },
-        compact: { ...DEFAULT_BUDGET, ...(await compactOverridesOf(home)) },
+        compact: await compactSettingsOf(home),
         tools: overrides.tools === 'files' ? 'files' : 'shell',
         notes,
         // 没给 = 用内核缺省；正数才覆盖（0 步 = 每轮直接掐停，不是想要的语义，故下限 1）
@@ -641,31 +633,44 @@ async function cacheOverridesOf(home: string): Promise<number> {
 }
 
 /**
- * `<home>/compact.json` 里的压缩覆盖项（系统设置页写它）。
+ * 压缩配置的落盘位置（相对 `<home>`）：`<home>/bot/compact/compact.yaml`（Work #334）。
  *
  * 为什么单独一个文件而不是塞进 `model.yaml`：那是**模型目录**的配置（provider / 账号 /
  * 价目），压缩策略是运行行为；混在一起会让「换模型」与「调压缩」互相牵动。
- *
- * 读失败（没有文件 / JSON 坏了）一律当"没配"—— 压缩配置不该挡住启动。
  */
+export const COMPACT_CONFIG_PATH = join('bot', 'compact', 'compact.yaml');
 
-async function compactOverridesOf(home: string): Promise<{ keepTurns?: number; triggerTokens?: number }> {
+/** 压缩配置的绝对路径（`<home>/bot/compact/compact.yaml`） */
+export function compactConfigPathOf(home: string): string {
+    return join(home, COMPACT_CONFIG_PATH);
+}
+
+/** 写压缩配置（`<home>/bot/compact/compact.yaml`；目录不存在则建）。归一后的全量写盘。 */
+export async function writeCompactSettings(home: string, settings: CompactSettings): Promise<void> {
+    const file = compactConfigPathOf(home);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, dumpCompactYaml(settings), 'utf8');
+}
+
+/**
+ * 读 `<home>/bot/compact/compact.yaml`（YAML；字段与缺省见 `CompactSettings`）。
+ *
+ * 旧 `<home>/compact.json` 兼容：新文件不在（或读坏了）时读它并归一一次（只映射仍存在的
+ * `keepTurns` 等字段；`triggerTokens` 已删 —— 归一器会忽略并出声）。
+ * 读失败（没有文件 / 解析坏了）一律回缺省 —— 压缩配置不该挡住启动。
+ */
+async function compactSettingsOf(home: string): Promise<CompactSettings> {
+    try {
+        const raw = await readFile(compactConfigPathOf(home), 'utf8');
+        return normalizeCompactSettings(loadCompactYaml(raw));
+    } catch {
+        /* 新文件不在 / 读坏了 → 试旧 compact.json（兼容一次） */
+    }
     try {
         const raw = await readFile(join(home, 'compact.json'), 'utf8');
-        const parsed = JSON.parse(raw) as { triggerTokens?: unknown; keepTurns?: unknown };
-        const trigger = parsed.triggerTokens;
-        const keep = parsed.keepTurns;
-        return {
-            ...(typeof trigger === 'number' && Number.isFinite(trigger) && trigger > 0
-                ? { triggerTokens: Math.floor(trigger) }
-                : {}),
-            // 0 是合法值（压到头），也是缺省；接受非负整数
-            ...(typeof keep === 'number' && Number.isFinite(keep) && keep >= 0
-                ? { keepTurns: Math.floor(keep) }
-                : {}),
-        };
+        return normalizeCompactSettings(JSON.parse(raw) as unknown);
     } catch {
-        return {};
+        return { ...DEFAULT_COMPACT_SETTINGS };
     }
 }
 

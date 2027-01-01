@@ -1052,23 +1052,33 @@ export const workItemsApi = diy.group({
  * `FlowHost.recoverActive()`，不存在第二份实现。
  */
 /**
- * 压缩的运行配置（系统设置 → 压缩 页）。两个旋钮：
- *   · `triggerTokens` —— 自动压缩的触发线（token）；null = 按窗口推算（2026-12-09 用户）；
- *   · `keepTurns` —— 压缩后保留的最近轮数（默认 0 = 压到头、一条不留）；
- *     **自动与手工都按它压**（2026-12-16 用户：可调保留轮次 + 两条路同一算法）。
+ * 压缩的运行配置（系统设置 → 压缩 页；Work #334 比例一对 + 折叠/截断配置 + keepTurns + strategy）。
+ * 字段与缺省见 `@diy-agent/compaction` 的 `CompactSettings` / `DEFAULT_COMPACT_SETTINGS`；
+ * 单项 `null` = 该项复位缺省，不传 = 不改。
  */
 export const compactApi = diy.group({
     children: {
         get: diy.unary({ input: {}, output: Any }),
         save: diy.unary({
             input: {
-                triggerTokens: z
+                strategy: z
+                    .enum(['fold', 'recompute'])
+                    .nullable()
+                    .optional()
+                    .describe('压缩策略：fold（省略折叠）/ recompute（全重算压缩）；null = 恢复缺省'),
+                ceilingRatio: z
                     .number()
-                    .int()
+                    .positive()
+                    .max(1)
+                    .nullable()
+                    .optional()
+                    .describe('触发比例（总量到 窗口×它 才动手；缺省 0.90）；null = 恢复缺省；不传 = 不改'),
+                foldToRatio: z
+                    .number()
                     .positive()
                     .nullable()
                     .optional()
-                    .describe('自动压缩的触发线（token）；null = 恢复缺省（按窗口推算）；不传 = 不改'),
+                    .describe('折到比例（≤ 窗口×它；缺省 0.16；要求 foldToRatio < ceilingRatio）；null = 恢复缺省'),
                 keepTurns: z
                     .number()
                     .int()
@@ -1076,6 +1086,48 @@ export const compactApi = diy.group({
                     .nullable()
                     .optional()
                     .describe('压缩后保留的最近轮数（0 = 压到头）；null = 恢复缺省 0；不传 = 不改'),
+                foldHeadChars: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .nullable()
+                    .optional()
+                    .describe('只折工具输出正文：留前 N 字符（缺省 200）；null = 恢复缺省'),
+                foldTailChars: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .nullable()
+                    .optional()
+                    .describe('只折工具输出正文：留后 N 字符（缺省 200）；null = 恢复缺省'),
+                minCollapsibleChars: z
+                    .number()
+                    .int()
+                    .positive()
+                    .nullable()
+                    .optional()
+                    .describe('正文 ≥ 这个字符数才折（缺省 2000）；null = 恢复缺省'),
+                toolOutputMaxBytes: z
+                    .number()
+                    .int()
+                    .positive()
+                    .nullable()
+                    .optional()
+                    .describe('单条工具输出上限（字节，缺省 65536）；null = 恢复缺省'),
+                toolOutputMaxLines: z
+                    .number()
+                    .int()
+                    .positive()
+                    .nullable()
+                    .optional()
+                    .describe('单条工具输出行数上限（缺省 2000）；null = 恢复缺省'),
+                toolResultHardLimitBytes: z
+                    .number()
+                    .int()
+                    .positive()
+                    .nullable()
+                    .optional()
+                    .describe('单条 tool 结果硬顶（字节，缺省 102400）；null = 恢复缺省'),
             },
             output: Any,
         }),
@@ -1688,8 +1740,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'recovery.list': '启动时可恢复的清单（还有活在排队的房间）',
     'recovery.run': '恢复选中的房间',
     // —— 其它 ——
-    'compact.get': '压缩运行配置（自动压缩触发线 + 默认保留轮次）',
-    'compact.save': '改压缩运行配置（triggerTokens / keepTurns；null = 恢复缺省）',
+    'compact.get': '压缩运行配置（ceilingRatio / foldToRatio 一对比例 + 折叠/截断配置 + keepTurns + strategy）',
+    'compact.save': '改压缩运行配置（字段同 compact.get；单项 null = 该项复位缺省）',
     'cacheConfig.get': '缓存 TTL 兜底配置（无历史数据时的 fallbackTtlMs；默认 24h）',
     'cacheConfig.save': '改缓存 TTL 兜底（fallbackTtlMs；null / 非法 / 越界 → 24h）',
     'timers.set': '设定时器（默认规则探针：查 DB 指纹，无变化不唤醒；everyMs = 重复）',

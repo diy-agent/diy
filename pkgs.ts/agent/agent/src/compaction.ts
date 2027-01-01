@@ -29,7 +29,8 @@ import {
     selectCompactableRange,
     summaryExtractionPrompt,
     summaryHasContent,
-    effectiveTriggerTokensOf,
+    DEFAULT_COMPACT_SETTINGS,
+    ratioTokensOf,
     type CompactableMessage,
     type SummaryData,
 } from '@diy-agent/compaction';
@@ -135,13 +136,10 @@ export interface CompactionInput {
     /** 上一轮的实测用量（真实 token）；刚启动 / 首轮没有 */
     usage?: TokenUsage;
     /**
-     * **覆盖触发线**（token）：设了就用它当「超过多少就压」的线，不再按窗口推算。
-     *
-     * 用户 2026-12-09：自动压缩没法测 —— 默认线是「窗口 − max(10%, 16k)」（几十万 token），
-     * 正常对话几十轮也摸不到。系统配置里给一个小值（比如 2000）就能几轮内看到它真的跑。
-     * 不设 = 老口径（零旋钮），默认行为不变。
+     * 触发线比例（`W × ceilingRatio`；缺省 0.90，与轮内护栏同一条线 / 同一份配置）。
+     * 旧 `triggerTokens` 已删（Work #334）。
      */
-    triggerTokens?: number;
+    ceilingRatio?: number;
     /** 手动触发：跳过"其实不用压"的早退 */
     force?: boolean;
     /**
@@ -366,14 +364,16 @@ export function estimateTokens(entries: readonly TranscriptEntry[]): number {
 export const simpleCompactor: Compactor = {
     name: 'simple-drop',
 
-    compact({ entries, budget, windowTokens, usage, force = false, triggerTokens: overrideTriggerTokens }): CompactionResult | null {
+    compact({ entries, budget, windowTokens, usage, force = false, ceilingRatio }): CompactionResult | null {
         if (entries.length === 0) return null;
-        // ① 什么时候压：没到触发线就不动（diy1 同一判据：实测用量或上下文估算超过
-        //    窗口 − max(10%, 16k) 才压）。窗口未知 ⇒ 自动不压（不猜数）。
+        // ① 什么时候压：没到触发线就不动（quota 同一条线：W × ceilingRatio，缺省 0.90）。
+        //    窗口未知 ⇒ 自动不压（不猜数）。
         //    取两者较大值：估算只看 transcript（不含 tools / system），实测是上一轮的，
         //    宁可早压一次也不赌「下一条工具结果刚好不超」。
-        // 配置里给了覆盖值就用它（测自动压缩用），否则仍按窗口推算
-        const triggerTokens = effectiveTriggerTokensOf(windowTokens, overrideTriggerTokens);
+        const triggerTokens = ratioTokensOf(
+            windowTokens ?? 0,
+            ceilingRatio ?? DEFAULT_COMPACT_SETTINGS.ceilingRatio,
+        );
 
         if (!force) {
             if (!(triggerTokens > 0)) return null;

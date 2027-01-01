@@ -18,6 +18,13 @@ import {
     type Turn,
 } from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item, StallPhase, TurnEndReason } from '@diy-agent/agent';
+import { DEFAULT_COMPACT_SETTINGS } from '@diy-agent/compaction';
+
+/** 20k 窗口下把触发线调回 4k（旧口径：0.2×W）—— 这几条种子约 4.4k token */
+const SMALL_CEILING = (): import('@diy-agent/compaction').CompactSettings => ({
+    ...DEFAULT_COMPACT_SETTINGS,
+    ceilingRatio: 0.2,
+});
 
 import { useModelHome, type ModelHome } from './support/model-home';
 import { testPricing, testProviderStrategies } from './support/inject';
@@ -102,6 +109,8 @@ function makeSession(
         modelKey?: string;
         /** 模型窗口（token）：不注入时 modelKey 'm' 查不到目录 ⇒ 自动压缩不触发 */
         windowTokens?: number;
+        /** 压缩配置（Work #334 比例一对；测「轮首水位压」时把 ceilingRatio 调小） */
+        compactSettings?: () => import('@diy-agent/compaction').CompactSettings;
         /**
          * 假 run 回传的用量。`total` = 整轮各步之和（计费口径），`context` = 最后一步
          * （压缩水位）。两者分开注入，才能锁住 session 用的是哪一个。
@@ -182,6 +191,7 @@ function makeSession(
         compactor: options.compactor,
         ...(options.journal === undefined ? {} : { journal: options.journal }),
         ...(options.windowTokens === undefined ? {} : { windowTokens: options.windowTokens }),
+        ...(options.compactSettings === undefined ? {} : { compactSettings: options.compactSettings }),
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
         progressPolicy: options.progressPolicy,
         progressTickMs: options.progressTickMs,
@@ -563,7 +573,7 @@ describe('TurnEngine', () => {
             ],
         });
         // 保留 1 轮：老的那轮丢、最后一轮留着（默认 keepTurns=0 是压到头，本条测「只压自己」不依赖那个）
-        const a = makeSession({ seed, windowTokens: 20_000, budget: { keepTurns: 1 } });
+        const a = makeSession({ seed, windowTokens: 20_000, budget: { keepTurns: 1 }, compactSettings: SMALL_CEILING });
         const b = makeSession({ bot: BOT_B, seed, windowTokens: 20_000 });
 
         await a.session.post({ messageId: 'm1', text: '继续' });
@@ -600,7 +610,7 @@ describe('TurnEngine', () => {
                 },
             ],
         });
-        const h = makeSession({ seed, windowTokens: 20_000 });
+        const h = makeSession({ seed, windowTokens: 20_000, compactSettings: SMALL_CEILING });
         await h.session.post({ messageId: 'm1', text: '继续' });
 
         const text = JSON.stringify(h.seen[0]!);
@@ -753,7 +763,7 @@ describe('TurnEngine', () => {
                 },
             ],
         });
-        const auto = makeSession({ seed: autoSeed, windowTokens: 20_000, journal });
+        const auto = makeSession({ seed: autoSeed, windowTokens: 20_000, journal, compactSettings: SMALL_CEILING });
         await auto.session.post({ messageId: 'm1', text: '继续' });
         // 手动：origin=manual（不给 reason / source）
         const manual = makeSession({ seed: compressibleSeed, journal });

@@ -20,7 +20,8 @@ import { localISOString } from '@diy-agent/time';
 import { sha256Hex } from './sha256';
 
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
-import { cacheExpiredTriggerOf, CACHE_COMPACT_MIN_TOKENS, estimateMessagesTokens, guardFoldChanged, guardFoldSigOf, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
+import { cacheExpiredTriggerOf, CACHE_COMPACT_MIN_TOKENS, estimateMessagesTokens, guardFoldCutIndexOf, guardFoldSigOf, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
+import type { CompactSettings } from '@diy-agent/compaction';
 import { scrubMedia } from './media-scrub';
 import { contextWithSpan, endChildSpan, startChildSpan } from './tracing';
 import { parseEnvelopeObject } from '@diy-agent/context';
@@ -289,8 +290,8 @@ export interface RunOptions {
      * （2026-12-31 实测 A-big-read：一轮 12 步后撞 #39 条消息变 + 重建 2 次 → 整轮失败）。
      */
     onGuardFold?: () => Promise<void> | void;
-    /** 统一触发线：窗口默认线 与 配置上限（compact.json triggerTokens）取 min（thunk 热生效） */
-    getCompactTriggerTokens?: () => number | undefined;
+    /** 压缩配置（`compact.yaml` 的 ratio 一对：轮内护栏与轮首压缩共用；thunk 热生效） */
+    getCompactSettings?: () => CompactSettings | undefined;
     /** 模型 prompt cache TTL 估计（ms）：用于缓存过期触发；不传 = 不判断缓存过期 */
     cacheTtlMsOf?: (modelKey: string) => number | undefined;
     /** 上一轮模型请求**结束**时刻（本步 step 0 判 idle 用；轮内后续步用 lastCallEndedAt） */
@@ -521,8 +522,10 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let emittedAtStall: boolean | undefined;
     /** 轮内首次超线是否已经叫过 `onWatermark`（一轮只压一次，不每步压） */
     let watermarkCompacted = false;
-    /** 上一步折叠视图的「哪几条被折了」签名（undefined = 上一步没折；变了才再登记换段） */
+    /** 上一步折叠视图的结构签名（undefined = 上一步没折；变了才再登记换段） */
     let lastGuardFoldSig: string | undefined;
+    /** 折叠台账（#334）：已折过的 toolCallId —— 折点锁住，只增不减（下一步原样传回给 watermarkOf） */
+    let guardFoldedIds: string[] = [];
     /**
      * 本步 `prepareStep` 注入的 `vars:` 增量原文（没有变化 = undefined）。
      *
@@ -796,15 +799,23 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             // 每一步都留一行诊断（不管有没有折）：**超线但一条都折不动**是一个真实的状态
             // （2026-12-07 fl-01a24bb7：水位量到了 4MB，那条 content 型工具结果折不动，
             // 原样发出去 ⇒ 上游 400。当时日志里一个字都没有，只能靠事后翻 session 摘要猜）。
-            const triggerTokens = options.getCompactTriggerTokens?.();
+            const compactSettings = options.getCompactSettings?.();
             const watermarked =
                 options.windowTokens === undefined || stepNumber === 0
                     ? null
                     : watermarkOf(messages, {
                           windowTokens: options.windowTokens,
                           fixedTokens: systemTokens,
-                          ...(triggerTokens === undefined ? {} : { triggerTokens }),
+                          ...(compactSettings === undefined
+                              ? {}
+                              : {
+                                    ceilingRatio: compactSettings.ceilingRatio,
+                                    foldToRatio: compactSettings.foldToRatio,
+                                    minCollapsibleChars: compactSettings.minCollapsibleChars,
+                                }),
+                          foldedIds: guardFoldedIds,
                       });
+            if (watermarked?.result != null) guardFoldedIds = watermarked.result.foldedIds;
             const guarded = watermarked?.result ?? null;
             if (watermarked !== null) logWatermark(watermarked.diagnosis, watermarked.result);
             /*
@@ -836,13 +847,14 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 watermarkCompacted = true;
                 await options.onWatermark?.(triggerKind);
             }
-            // 折叠视图本步变了（已发过的那段里折点前移 / 后退）⇒ 前缀又破了一次，登记换段（否则预检判 unexpected）。
-            // 签名随消息增长而变长 —— 只比「上一条已发过的前缀」，追加的尾巴不算变（见 guardFoldChanged）。
+            // 折叠视图本步变了（折点前移 / 多折一条）⇒ 前缀又破了一次，登记换段（否则预检判 unexpected）。
+            // 签名是结构量（policy.name + cutIndex + sorted(foldedToolCallIds) —— #334）：
+            // 追加新消息 / 涨 token 都不算变；只有真的多折了才变。
             if (guarded === null) {
                 lastGuardFoldSig = undefined;
             } else {
-                const foldSig = guardFoldSigOf(messages, guarded.messages);
-                const changed = guardFoldChanged(lastGuardFoldSig, foldSig);
+                const foldSig = guardFoldSigOf(guarded.foldedIds, guardFoldCutIndexOf(messages, guarded.foldedIds));
+                const changed = lastGuardFoldSig !== foldSig;
                 lastGuardFoldSig = foldSig;
                 if (changed) await options.onGuardFold?.();
             }

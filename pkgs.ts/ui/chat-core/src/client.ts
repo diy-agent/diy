@@ -99,6 +99,25 @@ export interface CompactOutcome {
     stats?: SessionStats;
 }
 
+/** 压缩运行配置（`<home>/bot/compact/compact.yaml`；Work #334；与 `@diy-agent/compaction` 的 `CompactSettings` 同形） */
+export interface CompactConfig {
+    strategy: 'fold' | 'recompute';
+    keepTurns: number;
+    ceilingRatio: number;
+    foldToRatio: number;
+    foldHeadChars: number;
+    foldTailChars: number;
+    minCollapsibleChars: number;
+    toolOutputMaxBytes: number;
+    toolOutputMaxLines: number;
+    toolResultHardLimitBytes: number;
+}
+
+/** 单项补丁：`null` = 该项复位缺省 */
+export type CompactConfigPatch = Partial<{
+    [K in keyof CompactConfig]: CompactConfig[K] | null;
+}>;
+
 export interface ChatClient {
     /** 拉历史快照（首屏 / 重载 / 重放） */
     /**
@@ -150,16 +169,11 @@ export interface ChatClient {
         botId: string,
         options?: { keepTurns?: number; summarize?: boolean; reset?: boolean },
     ): Promise<CompactOutcome>;
-    /**
-     * 压缩的运行配置（自动压缩的触发线 + 默认保留轮次）。老服务端没有这一组 ⇒ undefined。
-     * `null` = 恢复缺省（触发线按窗口推算 / 保留轮次 0）。
-     */
+    /** 压缩的运行配置（Work #334：ceilingRatio / foldToRatio 一对比例 + 折叠与截断配置 + keepTurns + strategy）。
+     * 老服务端没有这一组 ⇒ undefined；单项 `null` = 该项复位缺省。 */
     compactConfig?: {
-        get(): Promise<{ triggerTokens: number | null; keepTurns: number }>;
-        save(input: {
-            triggerTokens?: number | null;
-            keepTurns?: number | null;
-        }): Promise<{ triggerTokens: number | null; keepTurns: number }>;
+        get(): Promise<CompactConfig>;
+        save(input: CompactConfigPatch): Promise<CompactConfig>;
     };
     /**
      * 缓存 TTL 兜底（`<home>/cache.json` 的 `fallbackTtlMs`，默认 24h）：

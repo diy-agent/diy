@@ -77,18 +77,21 @@ describe('guardMessages', () => {
 
     it('system + tools 也算进水位（diy1 预检的三段之和）', async () => {
         const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 20_000)];
-        // 只看 messages 时在线下（2 万字符 ≈ 5k token，窗口 10 万的触发线是 8.4 万）
+        // 只看 messages 时在线下（2 万字符 ≈ 5k token，窗口 10 万的触发线是 9 万）
         expect(guardMessages(messages, { windowTokens: 100_000 })).toBeNull();
-        // 把 8 万的 system 算进来就超线了
-        expect(guardMessages(messages, { windowTokens: 100_000, fixedTokens: 80_000 })).not.toBeNull();
+        // 把 8.6 万的 system 算进来就超线了
+        expect(guardMessages(messages, { windowTokens: 100_000, fixedTokens: 86_000 })).not.toBeNull();
     });
 
-    it('配置上限触发线（compact.json triggerTokens）与窗口默认线取 min', async () => {
-        // 10k 窗口：默认线 = 10k − max(1k,16k) = 0（不自动触发）；配置 5k 生效；配置 5M 也不抬高
+    it('轮内触发线与目标按比例：窗口×ceilingRatio / 折到 窗口×foldToRatio（缺省 0.90 / 0.16）', async () => {
         const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 40_000)];
-        expect(guardMessages(messages, { windowTokens: 10_000 })).toBeNull();
-        expect(guardMessages(messages, { windowTokens: 10_000, triggerTokens: 5_000 })).not.toBeNull();
-        expect(guardMessages(messages, { windowTokens: 10_000, triggerTokens: 5_000_000 })).toBeNull();
+        // 10k 窗口 ⇒ ceiling 9k（4 万字符 ≈ 10k token ≥ 9k）→ 折；100k 窗口 ⇒ ceiling 90k > 10k → 不折
+        expect(guardMessages(messages, { windowTokens: 10_000 })).not.toBeNull();
+        expect(guardMessages(messages, { windowTokens: 100_000 })).toBeNull();
+        // 把比例一对调低（ceiling 0.05 / foldTo 0.04）⇒ 大窗口也会折
+        expect(
+            guardMessages(messages, { windowTokens: 100_000, ceilingRatio: 0.05, foldToRatio: 0.04 }),
+        ).not.toBeNull();
     });
 
     it('缓存过期触发判定：idle ≥ TTL 且上下文够大才触发', () => {
@@ -99,12 +102,12 @@ describe('guardMessages', () => {
     });
 
     it('统一判定 shouldCompact：水位 / 缓存过期走同一条；pending 语义（#321）', () => {
-        // 水位：used ≥ 窗口 − max(10%,16k)（100k 窗口 ⇒ 触发线 84k）
+        // 水位：used ≥ 窗口 × ceilingRatio（100k 窗口 ⇒ 触发线 90k）
         expect(shouldCompact({ usedTokens: 90_000, windowTokens: 100_000 }).trigger).toBe('context-watermark');
         expect(shouldCompact({ usedTokens: 10_000, windowTokens: 100_000 }).trigger).toBeNull();
-        // 配置上限（compact.json triggerTokens）取 min
+        // 触发线比例可覆盖（W×ceilingRatio；缺省 0.90）
         expect(
-            shouldCompact({ usedTokens: 1_500, windowTokens: 100_000, triggerTokens: 1_000 }).trigger,
+            shouldCompact({ usedTokens: 1_500, windowTokens: 100_000, ceilingRatio: 0.01 }).trigger,
         ).toBe('context-watermark');
         // 窗口未知 ⇒ 水位不判
         expect(shouldCompact({ usedTokens: 9_000, windowTokens: null }).trigger).toBeNull();
@@ -257,7 +260,7 @@ describe('guardMessages', () => {
     it('诊断与折叠同口径（折得动时 foldableChars > 0）', async () => {
         const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 400_000)];
         expect(diagnoseWatermark(messages, { windowTokens: 100_000 }).foldableChars).toBe(400_000);
-        expect(diagnoseWatermark(messages, { windowTokens: 100_000 }).trigger).toBe(84_000);
+        expect(diagnoseWatermark(messages, { windowTokens: 100_000 }).trigger).toBe(90_000);
     });
 
     it('content 型里只有媒体块（没有长文本）⇒ 不假装折了', async () => {

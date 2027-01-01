@@ -33,6 +33,7 @@ import {
     type RawRequestSink,
     type RunStopWhen,
 } from '@diy-agent/agent';
+import type { CompactSettings } from '@diy-agent/compaction';
 import { readFile } from 'node:fs/promises';
 import { localISOString } from '@diy-agent/time';
 import { homedir } from 'node:os';
@@ -312,10 +313,10 @@ export interface BotRuntimeDeps {
      */
     windowTokens?: number;
     /**
-     * 覆盖自动压缩的触发线（token，测自动压缩用）。不传 = 按窗口推算（老口径）。
-     * thunk：系统配置里改完立刻生效，不必重建房间。
+     * 压缩配置（`compact.yaml`；Work #334）：`ceilingRatio` / `foldToRatio` 一对比例 +
+     * 折叠与截断配置。thunk：系统配置里改完立刻生效，不必重建房间。
      */
-    compactTriggerTokens?: () => number | undefined;
+    compactSettings?: () => CompactSettings;
     /** 模型 prompt cache TTL 估计（ms）供触发压缩；不传 = 不判断缓存过期 */
     cacheTtlMsOf?: (modelKey: string) => number | undefined;
     /** 缓存 TTL 估计事实（#321 u3：来源 / 历史 f(gap) / 桶命中率） */
@@ -3204,9 +3205,7 @@ export class BotRuntime {
             // 发前预检（u10）：真 body 与上一条摘要比 —— 意外破坏就抛（请求不发出）
             onBeforeRequest: (body) => this.precheckRequestBody(bot.id, body),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
-            ...(this.deps.compactTriggerTokens === undefined
-                ? {}
-                : { compactTriggerTokens: this.deps.compactTriggerTokens }),
+            ...(this.deps.compactSettings === undefined ? {} : { compactSettings: this.deps.compactSettings }),
             ...(this.deps.cacheTtlMsOf === undefined ? {} : { cacheTtlMsOf: this.deps.cacheTtlMsOf }),
             ...(this.deps.cacheTtlFactsOf === undefined ? {} : { cacheTtlFactsOf: this.deps.cacheTtlFactsOf }),
             ...(this.deps.cacheCompactMinTokens === undefined

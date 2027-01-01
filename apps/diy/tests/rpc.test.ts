@@ -1234,44 +1234,46 @@ describe('缓存 TTL 兜底配置 RPC（cacheConfig.get / cacheConfig.save，#32
     });
 });
 
-describe('压缩配置 RPC（compact.get / compact.save，2026-12-16）', () => {
-    type CompactConfig = { triggerTokens: number | null; keepTurns: number };
+describe('压缩配置 RPC（compact.get / compact.save；Work #334 比例一对 + compact.yaml）', () => {
+    type CompactSettings = DiyConfig['compact'];
 
-    it('get 默认 {triggerTokens:null, keepTurns:0}；save 落地 + **就地**改 config.compact（热生效）', async () => {
+    it('get 返回缺省全部字段；save 落 <home>/bot/compact/compact.yaml + **就地**改 config.compact（热生效）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            expect(await binding.invoke<unknown, CompactConfig>('diy.compact.get', { input: {} })).toEqual({
-                triggerTokens: null,
-                keepTurns: 0,
-            });
+            const defaults = await binding.invoke<unknown, CompactSettings>('diy.compact.get', { input: {} });
+            expect(defaults.ceilingRatio).toBe(0.9);
+            expect(defaults.foldToRatio).toBe(0.16);
+            expect(defaults.keepTurns).toBe(0);
 
-            const saved = await binding.invoke<unknown, CompactConfig>('diy.compact.save', {
-                input: { triggerTokens: 2000, keepTurns: 2 },
+            const saved = await binding.invoke<unknown, CompactSettings>('diy.compact.save', {
+                input: { ceilingRatio: 0.8, foldToRatio: 0.5, keepTurns: 2 },
             });
-            expect(saved).toEqual({ triggerTokens: 2000, keepTurns: 2 });
-            // 落盘：<home>/compact.json
-            expect(JSON.parse(readFileSync(join(home, 'compact.json'), 'utf8'))).toEqual({
-                triggerTokens: 2000,
-                keepTurns: 2,
-            });
-            // **同一对象**被就地改写（不换引用）：已建好的 TurnEngine 的 deps.budget 就是它
+            expect(saved.ceilingRatio).toBe(0.8);
+            expect(saved.foldToRatio).toBe(0.5);
+            expect(saved.keepTurns).toBe(2);
+            // 落盘：<home>/bot/compact/compact.yaml
+            const yaml = readFileSync(join(home, 'bot/compact/compact.yaml'), 'utf8');
+            expect(yaml).toContain('ceilingRatio: 0.8');
+            expect(yaml).toContain('foldToRatio: 0.5');
+            expect(yaml).toContain('keepTurns: 2');
+            // **同一对象**被就地改写（不换引用）：已建好的房间读的是同一个 config.compact
+            expect(config.compact.ceilingRatio).toBe(0.8);
             expect(config.compact.keepTurns).toBe(2);
-            expect(config.compact.triggerTokens).toBe(2000);
 
             // 只改一项不覆盖另一项；null = 该项复位（keepTurns → 0）
-            const resetKeep = await binding.invoke<unknown, CompactConfig>('diy.compact.save', {
+            const resetKeep = await binding.invoke<unknown, CompactSettings>('diy.compact.save', {
                 input: { keepTurns: null },
             });
-            expect(resetKeep).toEqual({ triggerTokens: 2000, keepTurns: 0 });
+            expect(resetKeep.keepTurns).toBe(0);
+            expect(resetKeep.ceilingRatio).toBe(0.8);
             expect(config.compact.keepTurns).toBe(0);
-            expect(config.compact.triggerTokens).toBe(2000);
 
-            const resetTrigger = await binding.invoke<unknown, CompactConfig>('diy.compact.save', {
-                input: { triggerTokens: null },
-            });
-            expect(resetTrigger).toEqual({ triggerTokens: null, keepTurns: 0 });
-            expect(config.compact.triggerTokens).toBeUndefined();
+            // 非法比例（foldToRatio 不 < ceilingRatio）被拒、不改内存值
+            await expect(
+                binding.invoke('diy.compact.save', { input: { ceilingRatio: 0.4, foldToRatio: 0.6 } }),
+            ).rejects.toThrow(/比例/);
+            expect(config.compact.foldToRatio).toBe(0.5);
         } finally {
             transport.close();
         }
