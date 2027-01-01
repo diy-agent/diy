@@ -706,8 +706,22 @@ export class RpcChatClient implements ChatClient {
     /** 状态箱（Work #347 u2）：统一 notice 列表（待处理/已确认/已解决）+ 人轴 ack/unack */
     readonly notices = {
         list: (
-            input: { view?: NoticeView; channel?: string } = {},
-        ): Promise<{ notices: NoticeRow[]; counts: NoticeCounts }> => this.call('notices.list', input),
+            input: {
+                view?: NoticeView;
+                channel?: string;
+                level?: NoticeRow['level'];
+                q?: string;
+                limit?: number;
+                offset?: number;
+            } = {},
+        ): Promise<{
+            notices: NoticeRow[];
+            counts: NoticeCounts;
+            total: number;
+            channels: string[];
+            badge: number;
+        }> =>
+            this.call('notices.list', input),
         ack: (
             id: string,
             kind: NoticeAckKind,

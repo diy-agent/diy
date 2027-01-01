@@ -209,4 +209,50 @@ describe('createNoticeStore（统一 notice / 双轴）', () => {
         expect(store.listNotices({ channel: 'cost' }).map((n) => n.id)).toEqual(['cost:threshold']);
         expect(store.listNotices({ channel: 'watch' })).toEqual([]);
     });
+
+    it('搜索 q / level 过滤 / limit+offset 分页 / noticeStats（静默不计 pendingVisible）', () => {
+        const store = storeOf();
+        store.createNotice({
+            id: 'sim:a',
+            channel: 'sim',
+            kind: 'sim-condition',
+            conditionKey: 'sim:a',
+            title: '模拟：状态式通知',
+            body: '条件成立',
+            level: 'inbox',
+            at: 1000,
+        });
+        store.createNotice({
+            id: 'sim:b',
+            channel: 'cost',
+            kind: 'cost-threshold',
+            conditionKey: 'sim:b',
+            title: '模拟：今日花费 $123 超阈值 $20',
+            body: '监控值',
+            level: 'silent',
+            evidence: { todayCost: 123, threshold: 20 },
+            at: 2000,
+        });
+        store.createNotice({
+            id: 'sim:c',
+            channel: 'system',
+            kind: 'sim-level',
+            conditionKey: null,
+            title: '模拟：OS通知',
+            body: '一次性',
+            level: 'os',
+            at: 3000,
+        });
+        expect(store.listNotices({ q: '花费', limit: 20 }).map((n) => n.id)).toEqual(['sim:b']);
+        expect(store.listNotices({ q: 'todayCost', limit: 20 }).map((n) => n.id)).toEqual(['sim:b']);
+        expect(store.listNotices({ level: 'os', limit: 20 }).map((n) => n.id)).toEqual(['sim:c']);
+        expect(store.listNotices({ limit: 1, offset: 0 })).toHaveLength(1);
+        expect(store.listNotices({ limit: 1, offset: 1 })).toHaveLength(1);
+        expect(store.countNotices({ view: 'pending' })).toBe(3);
+        expect(store.countNotices({ view: 'pending', q: '花费' })).toBe(1);
+        const stats = store.noticeStats();
+        expect(stats.pending).toBe(3);
+        expect(stats.pendingVisible).toBe(2); // silent 不计
+        expect(stats.byChannel['cost']).toEqual({ pending: 1, acked: 0, resolved: 0 });
+    });
 });

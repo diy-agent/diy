@@ -107,6 +107,52 @@ export interface CreateNoticeInput {
 export interface NoticeFilter {
     view?: NoticeView;
     channel?: string;
+    level?: NoticeLevel;
+    /** 搜索（标题 / 正文 / channel / kind / id / evidence） */
+    q?: string;
+    /** 分页（缺省 20；上限 500） */
+    limit?: number;
+    offset?: number;
+}
+
+const NOTICE_PAGE_DEFAULT = 20;
+const NOTICE_PAGE_MAX = 500;
+
+/** LIKE 转义：用户输入里的 % _ \ 按字面量匹配 */
+function likeEscape(text: string): string {
+    return text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/** 拼 where（view / channel / level / q）；列表、计数、统计共用一份判据 */
+function buildNoticeWhere(
+    filter: { view?: NoticeView; channel?: string; level?: NoticeLevel; q?: string },
+    opts: { withView: boolean },
+): { clause: string; params: string[] } {
+    const where: string[] = [];
+    const params: string[] = [];
+    const view = filter.view ?? 'all';
+    if (opts.withView) {
+        if (view === 'pending') where.push('resolved_at IS NULL AND ack_at IS NULL');
+        else if (view === 'acked') where.push('ack_at IS NOT NULL AND resolved_at IS NULL');
+        else if (view === 'resolved') where.push('resolved_at IS NOT NULL');
+    }
+    if (filter.channel !== undefined && filter.channel !== '') {
+        where.push('channel = ?');
+        params.push(filter.channel);
+    }
+    if (filter.level !== undefined) {
+        where.push('level = ?');
+        params.push(filter.level);
+    }
+    const q = filter.q?.trim() ?? '';
+    if (q !== '') {
+        where.push(
+            "(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR channel LIKE ? ESCAPE '\\' OR kind LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\' OR evidence_json LIKE ? ESCAPE '\\')",
+        );
+        const pattern = `%${likeEscape(q)}%`;
+        params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+    }
+    return { clause: where.length === 0 ? '' : `WHERE ${where.join(' AND ')}`, params };
 }
 
 const strOrNull = (value: unknown): string | null =>
@@ -328,23 +374,67 @@ export function createNoticeStore(db: DbWriter) {
     };
 
     const listNotices = (filter: NoticeFilter = {}): NoticeRecord[] => {
-        const where: string[] = [];
-        const params: string[] = [];
-        const view = filter.view ?? 'all';
-        if (view === 'pending') where.push('resolved_at IS NULL AND ack_at IS NULL');
-        else if (view === 'acked') where.push('ack_at IS NOT NULL AND resolved_at IS NULL');
-        else if (view === 'resolved') where.push('resolved_at IS NOT NULL');
-        if (filter.channel !== undefined && filter.channel !== '') {
-            where.push('channel = ?');
-            params.push(filter.channel);
-        }
-        const clause = where.length === 0 ? '' : `WHERE ${where.join(' AND ')}`;
+        const { clause, params } = buildNoticeWhere(filter, { withView: true });
+        const limit = Math.min(NOTICE_PAGE_MAX, Math.max(1, Math.floor(filter.limit ?? NOTICE_PAGE_DEFAULT)));
+        const offset = Math.max(0, Math.floor(filter.offset ?? 0));
         const rows = db
             .prepare(
-                `SELECT * FROM notices ${clause} ORDER BY CASE WHEN resolved_at IS NULL AND ack_at IS NULL THEN 0 WHEN resolved_at IS NULL THEN 1 ELSE 2 END, last_seen_at DESC`,
+                `SELECT * FROM notices ${clause} ORDER BY CASE WHEN resolved_at IS NULL AND ack_at IS NULL THEN 0 WHEN resolved_at IS NULL THEN 1 ELSE 2 END, last_seen_at DESC LIMIT ? OFFSET ?`,
+            )
+            .all(...params, limit, offset) as Array<Record<string, unknown>>;
+        return rows.map(rowOf);
+    };
+
+    /** 符合过滤条件的总数（分页加载更多用；同 listNotices 的 where，不截 limit） */
+    const countNotices = (filter: { view?: NoticeView; channel?: string; level?: NoticeLevel; q?: string } = {}): number => {
+        const { clause, params } = buildNoticeWhere(filter, { withView: true });
+        const row = db.prepare(`SELECT COUNT(*) AS n FROM notices ${clause}`).get(...params) as
+            | { n?: unknown }
+            | undefined;
+        return Number(row?.n ?? 0);
+    };
+
+    /** 状态箱计数（tab 计数 + 按 channel 分组 + 静默排除的 pendingVisible）；可按 channel/level/q 收窄 */
+    const noticeStats = (
+        filter: { channel?: string; level?: NoticeLevel; q?: string } = {},
+    ): {
+        pending: number;
+        pendingVisible: number;
+        acked: number;
+        resolved: number;
+        byChannel: Record<string, { pending: number; acked: number; resolved: number }>;
+    } => {
+        const { clause, params } = buildNoticeWhere(filter, { withView: false });
+        const rows = db
+            .prepare(
+                `SELECT channel,
+                    SUM(CASE WHEN resolved_at IS NULL AND ack_at IS NULL THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN resolved_at IS NULL AND ack_at IS NULL AND level <> 'silent' THEN 1 ELSE 0 END) AS pending_visible,
+                    SUM(CASE WHEN resolved_at IS NULL AND ack_at IS NOT NULL THEN 1 ELSE 0 END) AS acked,
+                    SUM(CASE WHEN resolved_at IS NOT NULL THEN 1 ELSE 0 END) AS resolved
+                 FROM notices ${clause} GROUP BY channel`,
             )
             .all(...params) as Array<Record<string, unknown>>;
-        return rows.map(rowOf);
+        const stats = {
+            pending: 0,
+            pendingVisible: 0,
+            acked: 0,
+            resolved: 0,
+            byChannel: {} as Record<string, { pending: number; acked: number; resolved: number }>,
+        };
+        for (const row of rows) {
+            const channel = String(row['channel'] ?? '');
+            const pending = Number(row['pending'] ?? 0);
+            const pendingVisible = Number(row['pending_visible'] ?? 0);
+            const acked = Number(row['acked'] ?? 0);
+            const resolved = Number(row['resolved'] ?? 0);
+            stats.pending += pending;
+            stats.pendingVisible += pendingVisible;
+            stats.acked += acked;
+            stats.resolved += resolved;
+            stats.byChannel[channel] = { pending, acked, resolved };
+        }
+        return stats;
     };
 
     /** 人轴：已读/确认（confirmed）或忽略（ignored + reason）—— 只打标，不删行；系统轴 resolved_at 不碰 */
@@ -416,6 +506,8 @@ export function createNoticeStore(db: DbWriter) {
         applyNotices,
         createNotice,
         listNotices,
+        countNotices,
+        noticeStats,
         ackNotice,
         unackNotice,
         markNoticeNotified,

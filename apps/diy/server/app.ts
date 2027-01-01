@@ -5403,38 +5403,34 @@ export async function createDiyApp(opts: {
                 list: async ({ input }) => {
                     const due = await store.sweepDueNotices(Date.now());
                     if (due.length > 0) broadcastActivity();
-                    const all = await store.listNotices({});
-                    const counts = {
-                        pending: 0,
-                        pendingVisible: 0,
-                        acked: 0,
-                        resolved: 0,
-                        byChannel: {} as Record<string, { pending: number; acked: number; resolved: number }>,
-                    };
-                    for (const item of all) {
-                        const bucket = (counts.byChannel[item.channel] ??= { pending: 0, acked: 0, resolved: 0 });
-                        if (item.resolvedAt !== null) {
-                            counts.resolved += 1;
-                            bucket.resolved += 1;
-                        } else if (item.ackAt !== null) {
-                            counts.acked += 1;
-                            bucket.acked += 1;
-                        } else {
-                            counts.pending += 1;
-                            bucket.pending += 1;
-                            if (item.level !== 'silent') counts.pendingVisible += 1;
-                        }
-                    }
                     const view = input.view ?? 'pending';
-                    const channel = input.channel;
-                    const notices = all.filter((item) => {
-                        if (channel !== undefined && item.channel !== channel) return false;
-                        if (view === 'all') return true;
-                        if (view === 'pending') return item.resolvedAt === null && item.ackAt === null;
-                        if (view === 'acked') return item.ackAt !== null && item.resolvedAt === null;
-                        return item.resolvedAt !== null;
+                    const base = {
+                        ...(input.channel === undefined ? {} : { channel: input.channel }),
+                        ...(input.level === undefined ? {} : { level: input.level }),
+                        ...(input.q === undefined || input.q.trim() === '' ? {} : { q: input.q }),
+                    };
+                    const counts = await store.noticeStats(base);
+                    // channel 芯片的选项：不带 channel 过滤（否则选中某 channel 后其它芯片会消失）
+                    const channelPool = await store.noticeStats({
+                        ...(input.level === undefined ? {} : { level: input.level }),
+                        ...(input.q === undefined || input.q.trim() === '' ? {} : { q: input.q }),
                     });
-                    return { notices, counts };
+                    const total = await store.countNotices({ view, ...base });
+                    const notices = await store.listNotices({
+                        view,
+                        ...base,
+                        limit: input.limit ?? 20,
+                        offset: input.offset ?? 0,
+                    });
+                    // 角标 = 全局非静默待处理（不随面板里的 channel / level / 搜索过滤变化）
+                    const globalStats = await store.noticeStats({});
+                    return {
+                        notices,
+                        counts,
+                        total,
+                        channels: Object.keys(channelPool.byChannel),
+                        badge: globalStats.pendingVisible,
+                    };
                 },
                 ack: async ({ input }) => {
                     const notice = await store.ackNotice({

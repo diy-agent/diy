@@ -523,6 +523,14 @@ export interface Store {
     applyNotices(input: ApplyNoticesInput): ApplyNoticesResult;
     createNotice(input: CreateNoticeInput): NoticeRecord;
     listNotices(filter?: NoticeFilter): NoticeRecord[];
+    countNotices(filter: { view?: NoticeFilter['view']; channel?: string; level?: NoticeFilter['level']; q?: string }): number;
+    noticeStats(filter?: { channel?: string; level?: NoticeFilter['level']; q?: string }): {
+        pending: number;
+        pendingVisible: number;
+        acked: number;
+        resolved: number;
+        byChannel: Record<string, { pending: number; acked: number; resolved: number }>;
+    };
     ackNotice(input: {
         id: string;
         kind: NoticeAckKind;
@@ -3441,6 +3449,18 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         listNotices(filter?: NoticeFilter): NoticeRecord[] {
             return noticeStore.listNotices(filter);
+        },
+        countNotices(filter: { view?: NoticeFilter['view']; channel?: string; level?: NoticeFilter['level']; q?: string }): number {
+            return noticeStore.countNotices(filter);
+        },
+        noticeStats(filter?: { channel?: string; level?: NoticeFilter['level']; q?: string }): {
+            pending: number;
+            pendingVisible: number;
+            acked: number;
+            resolved: number;
+            byChannel: Record<string, { pending: number; acked: number; resolved: number }>;
+        } {
+            return noticeStore.noticeStats(filter);
         },
         ackNotice(input: {
             id: string;

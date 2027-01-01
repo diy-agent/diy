@@ -54,7 +54,7 @@ import {
 } from '@diy-agent/entity-chat';
 
 import { BotCard, type BotCardState } from './BotCard';
-import { clearBotFocus, clearWorkPlaceholder, openWorkPlaceholder, useWorkView, type WorkerLease } from './workView';
+import { clearBotFocus, clearWorkFocus, clearWorkPlaceholder, openWorkPlaceholder, useWorkView, type WorkerLease } from './workView';
 import { openSource } from './SourceDialog';
 import { WorkItemDetailDialog, type WorkItemDetailRef } from './WorkItemDetailDialog';
 
@@ -665,6 +665,45 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
             if (timer !== undefined) window.clearTimeout(timer);
         };
     }, [botFocus, chat.id, works, summaries, selectedChat]);
+    const [expandedOverride, setExpandedOverride] = React.useState<Record<string, boolean>>({});
+    /** 状态箱点标题后高亮那张 Work 卡片（Work #347 u4；2.5s 后自动淡出） */
+    const [focusWorkId, setFocusWorkId] = React.useState<string | null>(null);
+    // 状态箱点条目标题：滚到对应 Work 卡片并高亮（先 requestWorkFocus 再导航；本列挂载后找到卡片就清请求）
+    const workFocus = useWorkView().workFocus;
+    React.useEffect(() => {
+        if (workFocus === null) return;
+        const focusSeq = workFocus.seq;
+        const workId = workFocus.workId;
+        let tries = 0;
+        let timer: number | undefined;
+        const escape =
+            typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                ? CSS.escape
+                : (value: string) => value;
+        const attempt = (): void => {
+            const root = columnRef.current;
+            if (root !== null) {
+                const wrap = root.querySelector<HTMLElement>(`[data-work-card-wrap="${escape(workId)}"]`);
+                if (wrap !== null) {
+                    setExpandedOverride((prev) => ({ ...prev, [workId]: true }));
+                    setFocusWorkId(workId);
+                    wrap.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+                    clearWorkFocus(focusSeq);
+                    window.setTimeout(() => {
+                        setFocusWorkId((current) => (current === workId ? null : current));
+                    }, 2500);
+                    return;
+                }
+            }
+            tries += 1;
+            if (tries < 80) timer = window.setTimeout(attempt, 50);
+            else clearWorkFocus(focusSeq);
+        };
+        timer = window.setTimeout(attempt, 0);
+        return () => {
+            if (timer !== undefined) window.clearTimeout(timer);
+        };
+    }, [workFocus, chat.id, works, summaries]);
     /**
      * 全局活动流（实例级）报的「正在跑的会话 id」集合：worker 会话开跑 / 停那一瞬间就更新。
      * works.worker.list 的 activity 只在重拉时刷新，而 turn 起停不发 ledger / worker 事件 →
@@ -696,7 +735,6 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const [historyOpen, setHistoryOpen] = React.useState(false);
     /** 历史工作一次加载多少条（默认 100；「加载更多」每次再加 HISTORY_PAGE） */
     const [historyLimit, setHistoryLimit] = React.useState(HISTORY_PAGE);
-    const [expandedOverride, setExpandedOverride] = React.useState<Record<string, boolean>>({});
     const dirBot = Object.values(bots).find((bot) => bot.homeChatId === chat.id);
     const dirBotRunning = useRunningOf(chat.id) > 0;
     const dirBotBroken = useBrokenOf(chat.id) > 0;
@@ -936,10 +974,15 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         return (
             <div
                 key={work.id}
-                className="flex flex-col"
+                className={`flex flex-col ${
+                    focusWorkId === work.id
+                        ? 'rounded-md ring-2 ring-amber-400 ring-offset-2 ring-offset-background'
+                        : ''
+                }`}
                 data-work-card-wrap={work.id}
                 data-work-expanded={expanded ? 'true' : 'false'}
                 data-work-selected={selected ? 'true' : 'false'}
+                data-work-focused={focusWorkId === work.id ? 'true' : undefined}
             >
                 <div
                     className={`flex flex-col rounded-md border border-border bg-card ${

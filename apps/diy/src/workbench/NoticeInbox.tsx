@@ -9,8 +9,9 @@
 import * as React from 'react';
 import { CheckCircle2, Inbox, RotateCcw } from 'lucide-react';
 
-import { Badge, Button, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn'; // unit-boundary-ok: apps/diy 是顶层 app（无跨群消费者），与同目录面板同约定
-import { actions, addressOf, diy, navigate, openLinkedChat } from '@diy-agent/entity-chat'; // unit-boundary-ok: 同上（app 层 UI 直接消费 entity-chat 公共入口）
+import { Button, Input, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn'; // unit-boundary-ok: apps/diy 是顶层 app（无跨群消费者），与同目录面板同约定
+import { actions, addressOf, diy, navigate, openLinkedChat } from '@diy-agent/entity-chat';
+import { requestWorkFocus } from './workView'; // unit-boundary-ok: 同上（app 层 UI 直接消费 entity-chat 公共入口）
 import type {
     NoticeIgnoreReason,
     NoticeRow,
@@ -18,6 +19,13 @@ import type {
 } from '@diy-agent/chat-transport-rpc'; // unit-boundary-ok: 同上（RPC 客户端行类型）
 
 const POLL_MS = 10_000;
+const PAGE_SIZE = 20;
+const LEVEL_FILTERS: ReadonlyArray<{ value: 'all' | NoticeRow['level']; label: string }> = [
+    { value: 'all', label: '全部' },
+    { value: 'silent', label: '静默' },
+    { value: 'inbox', label: '站内' },
+    { value: 'os', label: 'OS' },
+];
 
 const VIEW_TABS: ReadonlyArray<{ id: NoticeView; label: string }> = [
     { id: 'pending', label: '待处理' },
@@ -143,6 +151,14 @@ function stateTextOf(notice: NoticeRow): string {
 }
 
 function jumpToNotice(notice: NoticeRow): void {
+    // 有 workId：跳到项目页并滚动高亮那张 Work 卡片（#347 u4）
+    if (notice.workId !== null && notice.workId !== '') {
+        requestWorkFocus(notice.workId);
+        if (notice.projectId !== null && notice.projectId !== '') {
+            navigate(addressOf('project', notice.projectId.replace(/^proj:/, '')));
+        }
+        return;
+    }
     if (notice.projectId !== null && notice.projectId !== '') {
         navigate(addressOf('project', notice.projectId.replace(/^proj:/, '')));
         return;
@@ -157,7 +173,14 @@ export function NoticeInboxButton(): React.JSX.Element {
     const [open, setOpen] = React.useState(false);
     const [view, setView] = React.useState<NoticeView>('pending');
     const [channel, setChannel] = React.useState('all');
+    const [level, setLevel] = React.useState<'all' | NoticeRow['level']>('all');
+    const [qInput, setQInput] = React.useState('');
+    const [q, setQ] = React.useState('');
+    const [limit, setLimit] = React.useState(PAGE_SIZE);
+    const [channels, setChannels] = React.useState<string[]>([]);
+    const [badge, setBadge] = React.useState(0);
     const [notices, setNotices] = React.useState<NoticeRow[]>([]);
+    const [total, setTotal] = React.useState(0);
     const [counts, setCounts] = React.useState({
         pending: 0,
         pendingVisible: 0,
@@ -172,17 +195,36 @@ export function NoticeInboxButton(): React.JSX.Element {
 
     const reload = React.useCallback(() => setTick((n) => n + 1), []);
 
+    // 搜索框输入防抖（250ms 后才发 RPC）
+    React.useEffect(() => {
+        const timer = window.setTimeout(() => setQ(qInput.trim()), 250);
+        return () => window.clearTimeout(timer);
+    }, [qInput]);
+    // 换视图 / channel / level / 搜索词 → 分页从头开始
+    React.useEffect(() => {
+        setLimit(PAGE_SIZE);
+    }, [view, channel, level, q]);
+
     React.useEffect(() => {
         let alive = true;
         const load = (): void => {
             const api = diy.notices;
             if (api?.list === undefined) return;
             void api
-                .list({ view, ...(channel === 'all' ? {} : { channel }) })
+                .list({
+                    view,
+                    ...(channel === 'all' ? {} : { channel }),
+                    ...(level === 'all' ? {} : { level }),
+                    ...(q === '' ? {} : { q }),
+                    limit,
+                })
                 .then((res) => {
                     if (!alive) return;
                     setNotices(res.notices ?? []);
+                    setTotal(res.total ?? (res.notices ?? []).length);
                     if (res.counts !== undefined) setCounts(res.counts);
+                    if (res.channels !== undefined) setChannels(res.channels);
+                    if (typeof res.badge === 'number') setBadge(res.badge);
                 })
                 .catch(() => {
                     /* 状态箱拉不到不打扰主流程（lab 原型） */
@@ -194,7 +236,7 @@ export function NoticeInboxButton(): React.JSX.Element {
             alive = false;
             window.clearInterval(timer);
         };
-    }, [view, channel, tick]);
+    }, [view, channel, level, q, limit, tick, open]);
 
     const runAction = async (key: string, action: () => Promise<unknown>): Promise<void> => {
         setBusy(key);
@@ -211,9 +253,9 @@ export function NoticeInboxButton(): React.JSX.Element {
     };
 
     const now = Date.now();
-    const channels = [
-        ...CHANNEL_ORDER.filter((c) => counts.byChannel[c] !== undefined),
-        ...Object.keys(counts.byChannel).filter((c) => !CHANNEL_ORDER.includes(c)),
+    const channelKeys = [
+        ...CHANNEL_ORDER.filter((c) => channels.includes(c)),
+        ...channels.filter((c) => !CHANNEL_ORDER.includes(c)),
     ];
     const grouped = new Map<string, NoticeRow[]>();
     for (const notice of notices) {
@@ -243,7 +285,7 @@ export function NoticeInboxButton(): React.JSX.Element {
                 data-notice-item={notice.id}
                 data-notice-channel={notice.channel}
                 data-notice-kind={notice.kind}
-                data-notice-level={notice.level}
+                data-notice-item-level={notice.level}
                 data-notice-state={notice.resolvedAt !== null ? 'resolved' : notice.ackAt !== null ? 'acked' : 'pending'}
             >
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -269,8 +311,12 @@ export function NoticeInboxButton(): React.JSX.Element {
                     {summaryOf(notice, now)}
                 </div>
                 <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
-                    <span className="shrink-0 rounded-full border border-border px-1.5 text-muted-foreground">
-                        {LEVEL_LABEL[notice.level]}
+                    <span
+                        className="shrink-0 rounded-full border border-border px-1.5 text-muted-foreground"
+                        title={`通知级别（level）：${LEVEL_LABEL[notice.level]}`}
+                        data-notice-level-label={notice.level}
+                    >
+                        级别：{LEVEL_LABEL[notice.level]}
                     </span>
                     <span className="shrink-0 text-muted-foreground">{stateful ? '状态式' : '一次性'}</span>
                     <span className="shrink-0 text-muted-foreground">{stateTextOf(notice)}</span>
@@ -356,32 +402,48 @@ export function NoticeInboxButton(): React.JSX.Element {
                         type="button"
                         variant="ghost"
                         size="icon-2xs"
-                        className={`relative ${counts.pendingVisible > 0 ? 'text-amber-500' : 'text-muted-foreground'}`}
-                        title={`状态箱：${String(counts.pendingVisible)} 条待处理（静默通知只记录，不计入角标）`}
-                        aria-label={`状态箱：${String(counts.pendingVisible)} 条待处理`}
+                        className={`relative ${badge > 0 ? 'text-amber-500' : 'text-muted-foreground'}`}
+                        title={`状态箱：${String(badge)} 条待处理（静默通知只记录，不计入角标）`}
+                        aria-label={`状态箱：${String(badge)} 条待处理`}
                         data-notice-inbox-button
                     />
                 }
             >
                 <span className="relative inline-flex shrink-0 items-center justify-center">
                     <Inbox aria-hidden className="size-3.5 shrink-0" />
-                    {counts.pendingVisible > 0 ? (
+                    {badge > 0 ? (
                         <span
                             className="absolute -right-2 -top-1.5 min-w-3 rounded-full bg-amber-500/20 px-1 text-center text-xs leading-4 text-amber-500 tabular-nums"
                             data-notice-inbox-badge
                         >
-                            {counts.pendingVisible}
+                            {badge}
                         </span>
                     ) : null}
                 </span>
             </PopoverTrigger>
             <PopoverContent side="bottom" align="end" aria-label="状态箱" className="w-96 p-2">
-                <div className="flex flex-wrap items-center gap-1.5 px-1 py-0.5">
-                    <span className="text-xs font-medium">状态箱</span>
-                    <Badge variant="outline">待处理 {counts.pending}</Badge>
-                    <Badge variant="outline">已确认 {counts.acked}</Badge>
-                    <Badge variant="outline">已解决 {counts.resolved}</Badge>
-                    <span className="text-xs text-muted-foreground">保留历史 · 可找回</span>
+                <div className="px-1 py-0.5 text-xs font-medium">状态箱</div>
+                <div className="mt-1 flex items-center gap-1 px-1">
+                    <Input
+                        value={qInput}
+                        onChange={(event) => setQInput(event.target.value)}
+                        placeholder="搜索标题 / 正文 / kind / channel…"
+                        className="h-7 min-w-0 flex-1 text-xs"
+                        data-notice-search
+                    />
+                    {qInput === '' ? null : (
+                        <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => {
+                                setQInput('');
+                                setQ('');
+                            }}
+                        >
+                            清除
+                        </Button>
+                    )}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1 px-1" data-notice-views>
                     {VIEW_TABS.map((tab) => (
@@ -418,7 +480,7 @@ export function NoticeInboxButton(): React.JSX.Element {
                         >
                             全部
                         </button>
-                        {channels.map((key) => (
+                        {channelKeys.map((key) => (
                             <button
                                 key={key}
                                 type="button"
@@ -434,6 +496,24 @@ export function NoticeInboxButton(): React.JSX.Element {
                             </button>
                         ))}
                     </span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-1 px-1" data-notice-levels>
+                    <span className="text-xs text-muted-foreground">level：</span>
+                    {LEVEL_FILTERS.map((entry) => (
+                        <button
+                            key={entry.value}
+                            type="button"
+                            data-notice-level={entry.value}
+                            onClick={() => setLevel(entry.value)}
+                            className={`rounded-full px-2 py-0.5 text-xs ${
+                                level === entry.value
+                                    ? 'bg-primary/20 text-foreground ring-1 ring-primary/40'
+                                    : 'text-muted-foreground hover:bg-muted'
+                            }`}
+                        >
+                            {entry.label}
+                        </button>
+                    ))}
                 </div>
                 <div className="mt-1 flex max-h-96 flex-col gap-2 overflow-y-auto" data-notice-inbox-list>
                     {notices.length === 0 ? (
@@ -458,6 +538,19 @@ export function NoticeInboxButton(): React.JSX.Element {
                         })
                     )}
                 </div>
+                {notices.length < total ? (
+                    <div className="mt-1 flex items-center justify-center px-1">
+                        <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            data-notice-more
+                            onClick={() => setLimit((n) => n + PAGE_SIZE)}
+                        >
+                            加载更多（已显示 {notices.length} / {total}）
+                        </Button>
+                    </div>
+                ) : null}
                 {error === null ? null : <div className="mt-1 px-1 text-xs text-destructive">{error}</div>}
                 <div className="mt-1 flex items-center justify-between border-t border-border px-1 pt-1">
                     <span className="text-xs text-muted-foreground">
