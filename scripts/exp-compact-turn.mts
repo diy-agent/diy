@@ -44,15 +44,21 @@ interface Group {
     name: 'A' | 'B' | 'C';
     maxSteps: number | undefined;
     triggerTokens: number;
+    /** 轮间压缩：每轮结束（任务未完成）直接调 diy.chat.compact（从零：keepTurns 0 / 不摘要）再发「继续」 */
+    directCompact?: boolean;
 }
 
+/** 垫一轮旧历史（prelude）：轮内水位压缩压的是「本轮之前」的历史；轮间压缩也压掉它。 */
+const PRELUDE_PROMPT =
+    '背景信息（请记住）：本次会话的项目代号是 ZEBRA-42，负责人是阿黎。你不必做任何事，回复「收到」即可。';
+
 const GROUPS: Record<'A' | 'B' | 'C', Group> = {
-    // 轮内压缩：一轮跑到底（缺省 200 步），触发线低 → 轮内水位超线（context-guard 折不动）真压
+    // 轮内压缩：一轮跑到底；触发线 ~35k（差不多就行，不设极小以免压缩风暴）→ 轮内 onWatermark 真压
     A: { name: 'A', maxSteps: undefined, triggerTokens: 35_000 },
-    // 轮间压缩：每轮只给 5 步 → 轮末 max-steps 掐停 → 「继续」开新轮 → 轮首水位到触发线
-    B: { name: 'B', maxSteps: 5, triggerTokens: 35_000 },
-    // 无压缩对照：触发线高到碰不着
-    C: { name: 'C', maxSteps: undefined, triggerTokens: 700_000 },
+    // 轮间压缩：不掐停；每轮结束直接调 chat.compact（从零、不摘要）→ 再发「继续」开下一轮
+    B: { name: 'B', maxSteps: undefined, triggerTokens: 35_000, directCompact: true },
+    // 无压缩对照：触发线高过窗口（1M）→ 任何自动剪口都碰不着
+    C: { name: 'C', maxSteps: undefined, triggerTokens: 2_000_000 },
 };
 
 interface TaskDef {
@@ -301,6 +307,10 @@ interface RunRecord {
     checkAfterTurn: boolean[];
     compactions: Array<Record<string, unknown>>;
     compactionReasonCounts: Record<string, number>;
+    /** prelude 轮（垫旧历史）的结束原因 */
+    preludeReason?: unknown;
+    /** 直接调 diy.chat.compact 的次数（轮间组） */
+    directCompacts?: number;
     totals: {
         requests: number;
         inputTokens: number;
@@ -415,28 +425,51 @@ async function runOne(group: Group, task: TaskDef, repeat: number, args: CliArgs
             await binding.invoke('diy.chat.setModel', { input: { botId: project.botId, modelKey: args.model } });
         }
         const source = { kind: 'human' as const, id: 'human:我', via: 'ui' as const };
+        const botId = project.botId;
+        if (botId === undefined) throw new Error('projects.create 没返回 botId');
+        // wait.idle 的 timeoutMs 上限 120s（schema 硬顶）→ 循环等直到 idle 或总超时
+        const waitIdleAfter = async (
+            cursor: number | undefined,
+        ): Promise<{ idle?: boolean; lastSettlement?: { reason?: unknown } }> => {
+            const deadline = Date.now() + args.turnTimeoutMs;
+            while (Date.now() < deadline) {
+                const r = await binding.invoke<unknown, { idle?: boolean; lastSettlement?: { reason?: unknown } }>(
+                    'diy.wait.idle',
+                    {
+                        input: {
+                            scope: `chat:${chatId}`,
+                            sinceCursor: cursor,
+                            timeoutMs: Math.min(120_000, Math.max(1, deadline - Date.now())),
+                        },
+                    },
+                );
+                if (r.idle === true) return r;
+            }
+            return {};
+        };
+        const sendAndWait = async (text: string) => {
+            const before = await binding.invoke<unknown, { cursor?: number }>('diy.wait.watch', { input: {} });
+            await binding.invoke('diy.chat.send', { input: { chatId, text, source } });
+            return waitIdleAfter(before.cursor);
+        };
+        /** 直接发起压缩（从零：keepTurns 0、不摘要），等「压缩 + 叫醒的自查轮」结束 */
+        const directCompact = async () => {
+            const before = await binding.invoke<unknown, { cursor?: number }>('diy.wait.watch', { input: {} });
+            await binding.invoke('diy.chat.compact', {
+                input: { id: chatId, botId, keepTurns: 0, summarize: false },
+            });
+            record.directCompacts = (record.directCompacts ?? 0) + 1;
+            await waitIdleAfter(before.cursor);
+        };
+
+        // 垫一轮旧历史（prelude）：轮内水位压缩压的是「本轮之前」的历史，没有它就没东西可压
+        const preludeIdle = await sendAndWait(PRELUDE_PROMPT);
+        record.preludeReason = (preludeIdle.lastSettlement?.reason as { type?: string } | undefined)?.type ?? null;
+        // 轮间组：上一轮（prelude）结束 → 直接压缩掉它 → 再发任务
+        if (group.directCompact === true) await directCompact();
 
         for (let turn = 1; turn <= args.maxTurns; turn += 1) {
-            const before = await binding.invoke<unknown, { cursor?: number }>('diy.wait.watch', { input: {} });
-            await binding.invoke('diy.chat.send', {
-                input: { chatId, text: turn === 1 ? task.prompt : '继续。', source },
-            });
-            // wait.idle 的 timeoutMs 上限 120s（schema 硬顶）→ 循环等直到 idle 或总超时
-            const deadline = Date.now() + args.turnTimeoutMs;
-            let idle: { idle?: boolean; lastSettlement?: { reason?: unknown } } = {};
-            while (Date.now() < deadline) {
-                const r = await binding.invoke<unknown, typeof idle>('diy.wait.idle', {
-                    input: {
-                        scope: `chat:${chatId}`,
-                        sinceCursor: before.cursor,
-                        timeoutMs: Math.min(120_000, Math.max(1, deadline - Date.now())),
-                    },
-                });
-                if (r.idle === true) {
-                    idle = r;
-                    break;
-                }
-            }
+            const idle = await sendAndWait(turn === 1 ? task.prompt : '继续。');
             record.turns = turn;
             record.turnEndReasons.push(idle.lastSettlement?.reason ?? null);
             try {
@@ -456,8 +489,10 @@ async function runOne(group: Group, task: TaskDef, repeat: number, args: CliArgs
             }
             const reasonType =
                 (idle.lastSettlement?.reason as { type?: string } | undefined)?.type ?? 'unknown';
+            // 轮间组：本轮结束（任务未完成）→ 直接压缩（从零）→ 发「继续」开下一轮
+            if (group.directCompact === true) await directCompact();
             // 只有 max-steps 掐停才自动「继续」；completed / error 说明模型自己停了 → 不再推
-            if (turn > 1 && reasonType !== 'max-steps') break;
+            else if (turn > 1 && reasonType !== 'max-steps') break;
         }
     } catch (e) {
         record.error = String(e);
