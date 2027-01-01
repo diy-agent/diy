@@ -48,7 +48,14 @@ import {
 import type { ErrorFacts } from '@diy-agent/protocol';
 
 import type { LlmTiming, TimingSink } from '@diy-agent/model-runtime';
-import { StallWatchdog, stallMessage, stallTimeoutsFromEnv, type StallInfo } from './stall-watchdog';
+import {
+    DEFAULT_UNBOUNDED_TOOLS,
+    StallWatchdog,
+    stallMessage,
+    stallTimeoutsFromEnv,
+    type StallInfo,
+} from './stall-watchdog';
+import { withToolHardTimeout } from './tool-hard-timeout';
 import type { AgentEvent, Bot } from './types';
 
 /**
@@ -226,6 +233,14 @@ export interface RunOptions {
      * 传空数组 = 所有工具都受 `stallTimeouts.toolMs` 约束（排障时用）。
      */
     unboundedTools?: Iterable<string>;
+    /**
+     * **所有工具的硬超时**（毫秒，Work #330 u1）：到点必返回一条工具级失败
+     * （`agent/tool-hard-timeout`），并 abort 传给工具的 signal（bash 据此杀整进程组）。
+     *
+     * 不传 = 不装（测试 / 无预算宿主）；装配根（diy）显式传 `--tool-timeout-ms` 的解析值。
+     * `unboundedTools` / `ask` 这类本来就该无界的工具不受它约束。
+     */
+    toolHardTimeoutMs?: number;
     /**
      * 步数上限（工具循环）。不传 = `DEFAULT_MAX_STEPS`。
      *
@@ -720,7 +735,25 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         ...(providerOptions === undefined ? {} : { providerOptions }),
         instructions,
         messages: options.messages,
-        tools: toolsWithSpanContext(options.tools ?? defaultTools),
+        // 统一硬超时（Work #330 u1）：所有工具套同一把预算（不传 = 不装）。
+        // 顺序有意：span 包装在内、硬超时在外 —— 超时也落在工具自己的 span 里。
+        tools: withToolHardTimeout(toolsWithSpanContext(options.tools ?? defaultTools), {
+            timeoutMs: options.toolHardTimeoutMs ?? 0,
+            exempt: options.unboundedTools ?? DEFAULT_UNBOUNDED_TOOLS,
+            onTimeout: (info) => {
+                agentLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: '[工具硬超时] 到点必返回：已中止未返回的工具',
+                    attributes: {
+                        turnId,
+                        botId: options.bot.id,
+                        tool: info.tool,
+                        ...(info.toolCallId === undefined ? {} : { toolCallId: info.toolCallId }),
+                        ms: info.ms,
+                    },
+                });
+            },
+        }),
         // 步数上限：到顶就停（`stopWhen` 缺省是 1 步，必须显式覆盖；**不能**写成 `() => false`
         // —— 那样唯一刹车就是用户点停止，见 `RunOptions.maxSteps`）。
         //

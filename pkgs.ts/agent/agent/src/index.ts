@@ -32,6 +32,7 @@ export * from './safe-bot';
 export * from './self-value';
 export * from './session-images';
 export * from './stall-watchdog';
+export * from './tool-hard-timeout';
 export * from './tracing';
 export * from './turn-engine';
 export * from './types';

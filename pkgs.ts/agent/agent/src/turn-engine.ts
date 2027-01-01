@@ -421,6 +421,8 @@ export interface SessionDeps {
     cacheCompactMinTokens?: number;
     /** 房间装配的工具（不传 = 内置 get_time） */
     tools?: ToolSet;
+    /** 所有工具的统一硬超时（毫秒，Work #330 u1）；不传 = 不装（见 RunOptions.toolHardTimeoutMs） */
+    toolHardTimeoutMs?: number;
     /** 工具用法说明：结构化 map（主题 → 一段）或单串（包成 general）—— 见 RunOptions.toolsHint */
     toolsHint?: RunOptions['toolsHint'];
     /** 额外停止条件（装配方注入；原样透传给 runAgent —— 何时算本轮收尾由工具方定，引擎不认工具） */
@@ -2283,6 +2285,9 @@ export class TurnEngine {
                     steering,
                     maxOutputTokens,
                     maxSteps,
+                    ...(this.deps.toolHardTimeoutMs === undefined
+                        ? {}
+                        : { toolHardTimeoutMs: this.deps.toolHardTimeoutMs }),
                     ...(this.deps.tools === undefined ? {} : { tools: this.deps.tools }),
                     ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
                     ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
