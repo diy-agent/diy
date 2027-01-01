@@ -244,7 +244,14 @@ import {
     parseAttachmentRefs,
 } from '@diy-agent/attachment';
 import { apiHelpOf, defaultCodeRuntime, type ApiHelpItem } from '@diy-agent/code-runtime';
-import { API_DOMAIN_DESC, METHOD_DESC, diyApi, type DiyActor, type DiyCallContext } from '@diy-agent/protocol';
+import {
+    API_DOMAIN_DESC,
+    METHOD_DESC,
+    diyApi,
+    type DiyActor,
+    type DiyCallContext,
+    type MessageSource,
+} from '@diy-agent/protocol';
 import { createCompactUiRpc } from '@diy-agent/compaction';
 import { MAX_TAIL_BYTES } from '@diy-agent/jobs';
 import { uiRpcMountOf, withUiRpcs } from '@diy-agent/rpc';
@@ -480,46 +487,35 @@ function actorKeyOf(actor: DiyActor): string {
     return actor.id?.trim() || actor.kind;
 }
 
+/** ctx.actor 是 bot 时的 bot id（caller / parent 推导用，Wire #336 u2）；否则 undefined。 */
+function botIdOfActor(ctx: DiyCallContext): string | undefined {
+    const actor = ctx.actor;
+    if (actor?.kind !== 'bot') return undefined;
+    const id = actor.id?.trim() ?? '';
+    return id === '' ? undefined : id;
+}
+
 /**
  * bot 环境里的 `api`：**按 bot 身份封装**。
  *
- * · `chat.send` 的 `source` 必传（没有缺省值），bot 侧由这里自动注入 `{kind:'bot', botId}`：
- *   模型只填 `chatId` / `text`；模型硬传的 `source` 被后写覆盖。
  * · `page` 调用面（批 5）只给页面助手会话：`allowPage = false` 时 `api.page` 直接是 undefined
  *   （普通房间的 run_code 不该能读 / 操作用户当前页面）；apiHelp 同步过滤（见 botApiHelpOf）。
  *
- * 操作者身份（`actor`）不在这里注入 —— 它在 `codeHostFor` 里作为 RPC wire context（header）
- * 预装在客户端上（Work #274 u5）；模型看不到也改不了。
+ * 操作者身份（`actor`）与调用面（`via: 'api'`）不在这里注入 —— 它们在 `codeHostFor` 里作为
+ * RPC wire context（header）预装在客户端上（Work #274 u5 / #336 u1）；模型看不到也改不了。
+ * `chat.send` 的来源也由服务端从 ctx 派生，这里不再改写入参。
  */
-export function botScopedApi(baseApi: unknown, botId: string, allowPage = false): unknown {
-    const wrapChat = (chat: object): object =>
-        new Proxy(chat, {
-            get(target, prop, receiver) {
-                if (prop !== 'send') return Reflect.get(target, prop, receiver);
-                const send = Reflect.get(target, prop, receiver) as (
-                    input: object,
-                    ...rest: unknown[]
-                ) => Promise<unknown>;
-                return (input: object, ...rest: unknown[]) =>
-                    send({ ...input, source: { kind: 'bot', botId } }, ...rest);
-            },
-        });
+export function botScopedApi(baseApi: unknown, allowPage = false): unknown {
     return new Proxy(baseApi as object, {
         get(target, prop, receiver) {
             if (prop === 'page' && !allowPage) return undefined;
-            const value: unknown = Reflect.get(target, prop, receiver);
-            if (typeof value !== 'object' || value === null) return value;
-            if (prop === 'chat') return wrapChat(value as object);
-            return value;
+            return Reflect.get(target, prop, receiver);
         },
     });
 }
 
 /**
- * bot 看到的 `apiHelp`：`chat.send` 只列 bot 实际能填的 `chatId` / `text`。
- * `source` 由环境注入（必传但模型不用填，也不能填）；`attachments` 只给 human 发可带。
- *
- * 契约里 `source` 仍是必传（无缺省）；人 / UI 那边在参数表里看得见它。
+ * bot 看到的 `apiHelp`：`chat.send` 只列 bot 实际能填的 `chatId` / `text`（`attachments` 只给 human 发可带）。
  *
  * 页面助手调用面（批 5）：`page.*` 只给页面助手会话；`page.eval` 的开关在页面助手标题栏 /
  * 头像辅助图标（页面自报 `eval` 能力）；开关关着时页面桥快速报「开关未开启」。
@@ -539,14 +535,14 @@ export function botApiHelpOf(
         })
         .map((item) => {
             if (item.path !== 'chat.send') return item;
-            const params = (item.params ?? []).filter((p) => p.name !== 'source' && p.name !== 'attachments');
+            const params = (item.params ?? []).filter((p) => p.name !== 'attachments');
             const sig =
                 params.length === 0
                     ? '{}'
                     : `{ ${params.map((p) => `${p.name}${p.required ? '' : '?'}: ${p.type}`).join(', ')} }`;
             return {
                 ...item,
-                desc: '发一条消息到 chatId 房间（以你自己这个 bot 的身份发：作者 / 来源由环境自动带上）',
+                desc: '发一条消息到 chatId 房间（以你自己这个 bot 的身份发：作者 / 来源由 RPC 上下文自动带上）',
                 sig,
                 params,
             };
@@ -2696,6 +2692,35 @@ function humanAuthorOf(source: { id: string; label?: string | undefined }): Auth
         color: HUMAN.color,
         role: 'human',
     };
+}
+
+/**
+ * `chat.send` 的 MessageSource（2027-01-01，Work #336 u1）：从 RPC 上下文派生，不再由入参手传。
+ * · human actor → `{ kind:'human', id:'human:<名>', label:<名>, via }`（作者 id 保持 `human:我` 口径）；
+ * · bot actor → `{ kind:'bot', botId, label: bot 名字（现查 bot 身份投影） }`；
+ * · 其余（client / system / 没带 header）→ 拒（不悄悄变成「人说的」）。
+ */
+async function messageSourceOfCtx(ctx: DiyCallContext): Promise<MessageSource> {
+    const actor = actorOfCtx(ctx);
+    if (actor.kind === 'human') {
+        const raw = actor.id?.trim() ?? '';
+        const id = raw === '' ? HUMAN.id : raw.startsWith('human:') ? raw : `human:${raw}`;
+        const label = raw === '' ? HUMAN.name : raw.replace(/^human:/, '');
+        return { kind: 'human', id, label, ...(ctx.via === undefined ? {} : { via: ctx.via }) };
+    }
+    if (actor.kind === 'bot') {
+        const botId = actor.id?.trim() ?? '';
+        if (botId === '') {
+            throw new Error('chat.send 的 bot 身份缺少 bot id（RPC header actor.id）', {
+                cause: { code: 'chat/send-actor-missing-id' },
+            });
+        }
+        const bot = (await botIdentitiesOf(store)).find((item) => item.id === botId);
+        return { kind: 'bot', botId, ...(bot === undefined ? {} : { label: bot.name }) };
+    }
+    throw new Error(`chat.send 需要 human / bot 身份（当前 actor=${actor.kind}）`, {
+        cause: { code: 'chat/send-actor-invalid' },
+    });
 }
 
 /**
@@ -5514,12 +5539,15 @@ export async function createDiyApp(opts: {
                  * 给 Work 派执行者（worker；Work #281：执行者并回 Work，1:1）并投首条说明叫醒它。
                  * 不建子 Work 账本 / 不建子批；幂等键 = requestId（写进 review_request_id）。
                  */
-                spawn: async ({ input }) => {
+                spawn: async ({ input, ctx }) => {
                     const work = await store.workOf(input.workId);
                     if (work === undefined) {
                         throw new Error(`Work 不存在：${input.workId}`, { cause: { code: 'work/not-found' } });
                     }
-                    const parentBotId = (await senderBotIdOf(work.id)) ?? undefined;
+                    // caller 取 ctx.actor 的 bot id（worker 不能派 / 换执行者，由 store 拒）；
+                    // parentBotId 缺省由 ctx → owner 推（Wire #336 u2）
+                    const callerBotId = botIdOfActor(ctx);
+                    const parentBotId = callerBotId ?? (await senderBotIdOf(work.id)) ?? undefined;
                     if (parentBotId === undefined) {
                         throw new Error(`Work 没有 owner dir bot，不能派活：${work.id}`, {
                             cause: { code: 'work/parent-bot-missing' },
@@ -5577,7 +5605,7 @@ export async function createDiyApp(opts: {
                         workId: work.id,
                         parentBotId,
                         requestId,
-                        callerBotId: parentBotId,
+                        ...(callerBotId === undefined ? {} : { callerBotId }),
                         reason: 'works.spawn（派 / 换执行者）',
                     });
                     let messageId: string | null = null;
@@ -5704,15 +5732,21 @@ export async function createDiyApp(opts: {
                 },
                 /** 执行者（2026-12-30 v3）：换执行者底层 RPC（assign）/ 查（list + activity）/ 交付写（write） */
                 worker: {
-                    assign: async ({ input }) => ({
-                        ...(await store.assignWorker({
-                            workId: input.workId,
-                            ...(input.parentBotId === undefined ? {} : { parentBotId: input.parentBotId }),
-                            ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
-                            ...(input.callerBotId === undefined ? {} : { callerBotId: input.callerBotId }),
-                            ...(input.reason === undefined ? {} : { reason: input.reason }),
-                        })),
-                    }),
+                    assign: async ({ input, ctx }) => {
+                        // caller 取 ctx.actor 的 bot id（worker 不能换执行者，由 store 拒）；
+                        // parentBotId 缺省由 ctx.actor → owner 推（Wire #336 u2）
+                        const callerBotId = botIdOfActor(ctx);
+                        const parentBotId = input.parentBotId ?? callerBotId;
+                        return {
+                            ...(await store.assignWorker({
+                                workId: input.workId,
+                                ...(parentBotId === undefined ? {} : { parentBotId }),
+                                ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+                                ...(callerBotId === undefined ? {} : { callerBotId }),
+                                ...(input.reason === undefined ? {} : { reason: input.reason }),
+                            })),
+                        };
+                    },
                     /**
                      * 查执行者（派生：worker_bot_id ?? owner_bot_id）+ 按 Work 投影的会话活动：
                      * `activity[workId]` = 执行者会话的 running / queued / pendingAsks / unread / broken。
@@ -6303,23 +6337,25 @@ export async function createDiyApp(opts: {
                         });
                     }
                 },
-                send: async ({ input }) => {
+                send: async ({ input, ctx }) => {
                     const actor = await requireBot(input.chatId);
+                    // 来源由 RPC 上下文（actor / via）派生 —— 不再由入参手传（Work #336 u1）
+                    const source = await messageSourceOfCtx(ctx);
                     // ── bot 发的：以来源 bot 身份投递（不解析人的命令、不收附件）──
-                    if (input.source.kind === 'bot') {
+                    if (source.kind === 'bot') {
                         if ((input.attachments ?? []).length > 0) {
                             throw new Error('bot 发的消息不能带附件', { cause: { code: 'chat/send-bot-attachments' } });
                         }
                         const sent = await sendAsBot({
                             chatId: input.chatId,
                             text: input.text,
-                            sourceBotId: input.source.botId,
+                            sourceBotId: source.botId,
                         });
                         if (!sent.ok) throw new Error(sent.error, { cause: { code: 'chat/send-unknown-bot' } });
                         return { ok: true, messageId: sent.messageId };
                     }
                     // ── 人发的：走人类命令解析 + 附件 / skill 挂载 ──
-                    const author = humanAuthorOf(input.source);
+                    const author = humanAuthorOf(source);
                     // ── /loop:<策略> <任务>：2026-12-25 用户裁 Loop 停用（控制入口先注释掉；消息按普通文本处理）──
                     // 恢复时把下面这段解回（并去掉上面注释里的「按普通文本处理」分支）。
                     // const loopMatch = /^\/loop(?::([a-z0-9-]+))?\s+([\s\S]+)$/.exec(input.text.trim());
@@ -6369,6 +6405,7 @@ export async function createDiyApp(opts: {
                     const item = await actor.say({
                         text: parsed.text,
                         author,
+                        source,
                         attachments,
                         ...(parsed.skills.length === 0 ? {} : { skills: parsed.skills }),
                         ...(workMentions.length === 0 ? {} : { mentions: workMentions }),
@@ -7731,17 +7768,17 @@ export async function createDiyApp(opts: {
             // 域摘要（vars.api 用）：与 API_DOMAIN_DESC 同一份表，域存在与否由单测钉住
             groupDescOf: (group) => API_DOMAIN_DESC[group],
         });
-        // api / apiHelp 按 bot 封装（chat.send 的 source、页面助手调用面 page.* 只给页面助手；
-        // 操作者身份走 RPC wire context（header）—— 每个 bot 一个带 `actor:{kind:'bot', id:botId}` 的 client，
-        // 模型看不到也改不了；不再靠 method 入参手传 actor）
+        // api / apiHelp 按 bot 封装（页面助手调用面 page.* 只给页面助手；
+        // 操作者身份走 RPC wire context（header）—— 每个 bot 一个带 `actor:{kind:'bot', id:botId}`
+        // + `via:'api'` 的 client，模型看不到也改不了；chat.send 的来源也由服务端从 ctx 派生）
         codeHostFor = (botId: string, allowPage = false) => {
             const botApi = createTypedClient(clientBinding, fullApi, {
                 prefix: 'diy',
-                context: () => ({ actor: { kind: 'bot' as const, id: botId } }),
+                context: () => ({ actor: { kind: 'bot' as const, id: botId }, via: 'api' as const }),
             });
             return {
                 runtime: defaultCodeRuntime,
-                api: botScopedApi(botApi, botId, allowPage),
+                api: botScopedApi(botApi, allowPage),
                 apiHelp: botApiHelpOf(baseApiHelp, { allowPage, allowEval: allowPage }),
                 timeoutMs: DEFAULT_RUN_CODE_TIMEOUT_MS,
             };

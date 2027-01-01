@@ -167,13 +167,16 @@ describe('task bot 收敛（批 11 / u43）', () => {
             expect(projectRow).not.toHaveProperty('focusWork');
 
             // 发带 ref:task 的消息 → 不再有聚焦副作用
-            await binding.invoke('diy.chat.send', {
-                input: {
-                    chatId: project.id,
-                    text: `看这个 ${refLinkOf('task', work.id, '#1')}`,
-                    source: { kind: 'human', id: 'human:我', via: 'ui' },
+            await binding.invoke(
+                'diy.chat.send',
+                {
+                    input: {
+                        chatId: project.id,
+                        text: `看这个 ${refLinkOf('task', work.id, '#1')}`,
+                    },
                 },
-            });
+                { header: { actor: { kind: 'human', id: '我' }, via: 'ui' } },
+            );
             const chatsAfterRef = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.chat.list', {
                 input: {},
             });

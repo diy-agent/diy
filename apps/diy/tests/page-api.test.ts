@@ -208,9 +208,9 @@ describe('page.* RPC（批 5）', () => {
 
     it('会话门控：api.page 与 apiHelp 的 page.* 只对页面助手会话暴露', () => {
         const baseApi = { page: { snapshot: () => 'x' }, chat: { send: async () => 'sent' } };
-        const plain = botScopedApi(baseApi, 'bot-1', false) as { page?: unknown };
+        const plain = botScopedApi(baseApi, false) as { page?: unknown };
         expect(plain.page).toBeUndefined();
-        const assistant = botScopedApi(baseApi, 'bot-2', true) as { page?: unknown };
+        const assistant = botScopedApi(baseApi, true) as { page?: unknown };
         expect(assistant.page).toBeDefined();
 
         const items: ApiHelpItem[] = [

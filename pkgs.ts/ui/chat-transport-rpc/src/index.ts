@@ -134,7 +134,7 @@ export interface DocMountInfo {
 
 import { StreamHub } from './hub';
 
-/** RPC 操作者身份走 header（2027-01-01 Work #274 u5）：前端（界面）的调用都是人点的 */
+/** RPC 操作者身份走 header（2027-01-01 Work #274 u5）：前端（界面）的调用都是人点的；via 表明是界面（Work #336 u1） */
 const HUMAN_ACTOR = { kind: 'human', id: '我' } as const;
 
 export interface RpcChatClientOptions {
@@ -537,10 +537,10 @@ export class RpcChatClient implements ChatClient {
         this.hub.close();
     }
 
-    /** 命令面：`diy.<method>`（每个请求都带 wire context：操作者 = 人） */
+    /** 命令面：`diy.<method>`（每个请求都带 wire context：操作者 = 人，via = ui） */
     private call<T>(method: string, input: unknown): Promise<T> {
         return this.hub
-            .invoke<T>(`diy.${method}`, input, { header: { actor: HUMAN_ACTOR } })
+            .invoke<T>(`diy.${method}`, input, { header: { actor: HUMAN_ACTOR, via: 'ui' } })
             .catch((error: unknown) => {
                 throw friendlyCallError(error);
             });
@@ -1125,8 +1125,7 @@ export class RpcChatClient implements ChatClient {
             chatId: entityId,
             text: command.text,
             ...(command.attachments === undefined ? {} : { attachments: command.attachments }),
-            // 人发的命令：来源显式传（`chat.send` 没有缺省值，不传就报错）
-            source: { kind: 'human', id: 'human:我', label: '我', via: 'ui' },
+            // 来源由 RPC 上下文（header actor + via）派生，入参不再传 source（Work #336 u1）
         });
     }
 

@@ -57,6 +57,7 @@ import {
     type ApprovalMode,
     type EventOrigin,
     type EventScope,
+    type EventSource,
     type FlowCatalog,
     type FlowSettings,
     type JobNotice,
@@ -1015,6 +1016,11 @@ export class BotRuntime {
         recipients?: string[];
         /** 谁发的：缺省 `human`（人的话，能并进当前轮就并）；系统消息传 `system` */
         kind?: MessageKind;
+        /**
+         * 事件信封的来源（谁发的 / 从哪个面发）—— 缺省由 author 推（`sourceOf`）。
+         * `chat.send` 从 RPC 上下文派生好来源（含 via / bot 名字）时显式给（Wire #336 u1）。
+         */
+        source?: EventSource;
         quiet?: boolean;
         /** `quiet` 时条目上那行回执（缺省 `quiet：只留痕，不叫醒`）—— `/loop:` 命令用「已起循环」 */
         quietReason?: string;
@@ -1125,7 +1131,7 @@ export class BotRuntime {
             author: input.author,
             type: 'chat',
             // 事件信封：谁发的 / 谁读得到 / 叫醒谁（三件各管各的，不再由 type 推）
-            source: sourceOf(input.author),
+            source: input.source ?? sourceOf(input.author),
             scope: input.scope ?? 'public',
             target: {
                 how: 'mention',
