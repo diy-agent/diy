@@ -100,7 +100,7 @@ import {
 } from './progress';
 import { DEFAULT_STALL } from './stall-watchdog';
 import type { createOutputStore } from './output-store';
-import { Projector, TOOL_STREAM_MAX_CHARS } from './projection';
+import { nextId, Projector, TOOL_STREAM_MAX_CHARS } from './projection';
 import { envelopePartsOf, type TimelineEntry } from './timeline-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
@@ -163,12 +163,12 @@ export const MAX_PREFIX_REBUILDS = 2;
 export const COMPACT_SEGMENT_REASON = 'compact';
 
 /**
- * 轮内水位折叠（`context-guard` 视图改了已发消息）但**没有旧历史可压**（compact 返回 null）时的换段理由。
+ * #348 接力上限：一条接力链（打断 → 压缩轮 → 继续轮 → …）**最多发这么多张接力指令**。
  *
- * 折叠改了早先发过的消息 ⇒ 前缀已变；不登记换段的话发前预检会把它判成 unexpected 并拦下
- * （2026-12-31 实测：轮首刚压完，轮内水位折叠触发 onWatermark，compact 无旧可压 → 下一请求被拦、整轮报错）。
+ * 没有上限时的死循环：压缩没真压下来（dropped 0）/ 窗口极小 → 压缩轮或继续轮一开轮又到线 →
+ * 再发压缩轮 → 永远循环，每轮都花钱。超了不再发、留一条 notice 让人接手。
  */
-export const GUARD_FOLD_SEGMENT_REASON = 'context-guard-fold：轮内水位折叠（无旧历史可压）';
+export const MAX_COMPACT_RELAY_HOPS = 3;
 
 /** 压缩决策数据 → `diy.compact.data.*` 标量 span 属性（OTel 不收对象） */
 function compactDataSpanAttrs(data: Record<string, unknown> | undefined): Record<string, string | number | boolean> {
@@ -574,9 +574,15 @@ export class TurnEngine {
     /**
      * #348 接力：轮内水位打断 → 「压缩轮」（找回记忆口径，回一句就收尾）→ 「继续轮」（接着被打断的那轮干）。
      * `compress` = 已发压缩轮指令、等它结束；`continue` = 已发继续轮指令、等它结束（结束后清）。
+     * `hops` = 这条链已经发过的接力指令张数（上限 `MAX_COMPACT_RELAY_HOPS`）。
      */
-    private compactRelay: { phase: 'compress' | 'continue'; originText: string; originTurn: number; steps?: number } | null =
-        null;
+    private compactRelay: {
+        phase: 'compress' | 'continue';
+        originText: string;
+        originTurn: number;
+        steps: number;
+        hops: number;
+    } | null = null;
     /**
      * 本轮的进展账本（`ProgressWatch`）：存着不只为了 tick 自己用 ——
      * **新订阅的房间流 / 首屏快照要问它「此刻在干什么」**，否则只能等到下一次事实变化
@@ -662,20 +668,6 @@ export class TurnEngine {
      * 回放直接跳过，那些条目永远进不了上下文。
      */
     private readonly logSeqs = new Map<string, number>();
-
-    /** 轮内折叠的 resume 缓存（#334 u3）：toolCallId → 原文绝对路径（只缓存命中） */
-    private readonly toolResumeCache = new Map<string, string>();
-
-    /** 工具输出原文位置（写进折叠视图的 `truncated.resume`）：按 chatId + toolCallId 找 runs/tool 下的文件 */
-    private toolOutputResumeOf(toolCallId: string): string | undefined {
-        const hit = this.toolResumeCache.get(toolCallId);
-        if (hit !== undefined) return hit;
-        const store = this.deps.output;
-        const ref = store?.refOf(this.deps.chatId, toolCallId);
-        const abs = ref === undefined ? undefined : store?.absolute(ref);
-        if (abs !== undefined) this.toolResumeCache.set(toolCallId, abs);
-        return abs;
-    }
 
     constructor(private readonly deps: SessionDeps) {
         // 工具顺序统一规范化：AI SDK 按对象键序序列化 tools，插入顺序不同就会破缓存前缀
@@ -2030,6 +2022,8 @@ export class TurnEngine {
                       ...(pendingTrigger === undefined ? {} : { pending: pendingTrigger }),
                   });
         const autoTrigger = decision.trigger;
+        /** 本轮真的压掉了多少（轮首自动压缩 / 超窗自救，成功一次就累加）—— #348 接力判「压缩轮没真压就别继续」 */
+        let droppedThisTurn = 0;
         try {
             /*
              * 不可控前缀变了 / 换模型 ⇒ 旧段整段作废：**强制保留 0 轮**（不看配置的 keepTurns）。
@@ -2081,7 +2075,10 @@ export class TurnEngine {
                   })
                 : null;
             // 轮首压过就重置 idle 起点：同一轮 step 0 不得再命中一次 cache-expired（防同轮重复压缩）
-            if (compacted !== null) this.lastRequestEndedAt = undefined;
+            if (compacted !== null) {
+                this.lastRequestEndedAt = undefined;
+                droppedThisTurn += compacted.dropped;
+            }
             // 压缩 = 换段：必须**等换段落地**（重建 system + 登记 known-reset）再发请求。
             // 以前只有 uncontrolled 才 await，轮首自动压缩靠异步事件链登记，和紧接着的发前预检
             // 赛跑输了就被误判成 unexpected（2026-12-22 用户报「每次发消息黄色 1/5 一闪而过」）。
@@ -2322,9 +2319,6 @@ export class TurnEngine {
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                     ...(windowTokens === undefined ? {} : { windowTokens }),
                     ...(this.deps.compactSettings === undefined ? {} : { getCompactSettings: this.deps.compactSettings }),
-                    ...(this.deps.output === undefined
-                        ? {}
-                        : { toolOutputResumeOf: (id: string) => this.toolOutputResumeOf(id) }),
                     ...(this.deps.cacheTtlMsOf === undefined ? {} : { cacheTtlMsOf: this.deps.cacheTtlMsOf }),
                     ...(this.lastRequestEndedAt === undefined
                         ? {}
@@ -2335,16 +2329,11 @@ export class TurnEngine {
                     /*
                      * 轮内首次超线 / 缓存过期：**只打 pending 标记，不真压**（Work #321，2026-12-31）。
                      * 以前轮内真压会让本轮后续请求把换段登记越过（后续请求仍用旧快照发），下一轮预检判
-                     * unexpected → 兜底再删一次历史。现在真压只在下一轮轮首由 `shouldCompact` 统一判。
-                     * 本步折叠视图的换段登记仍由 agent 层在折点变化时调 `onGuardFold`。
+                     * unexpected → 兜底再删一次历史。现在真压只在下一轮轮首由 `shouldCompact` 统一判；
+                     * 轮内到线直接打断本轮（#348，agent 层 `watermarkInterrupt`）—— 不再折视图。
                      */
                     onWatermark: async (kind) => {
                         this.pendingTurnTrigger = { kind, at: Date.now() };
-                    },
-                    // 折点本步又变了（后续步 token 还在涨 → 从最早多折几条）：再登记一条换段
-                    // （只登记首次触发那一次不够：下一步折点前移，预检又判 unexpected）
-                    onGuardFold: async () => {
-                        await this.deps.onSegmentReset?.(GUARD_FOLD_SEGMENT_REASON);
                     },
                     ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
                     ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
@@ -2498,6 +2487,7 @@ export class TurnEngine {
                                 watch.settle('compact');
                             }
                             canGo = compressed !== null && compressed.after.tokens < compressed.before.tokens;
+                            if (compressed !== null) droppedThisTurn += compressed.dropped;
                             // 换段重建要先落地（登记 known-reset）再重发
                             if (compressed !== null) await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
                             if (compressed !== null && compressed.summarized !== true && compressed.dropped > 0) {
@@ -2770,8 +2760,11 @@ export class TurnEngine {
             this.advanceCompactRelay({
                 watermarkInterrupt: watermarkInterrupt && endReason.type === 'context-watermark',
                 turn: turn.turn,
+                turnId: turn.turnId,
                 steps,
                 originText: (items[0]?.text ?? '').trim().slice(0, 500),
+                dropped: droppedThisTurn,
+                endType: endReason.type,
             });
             // 这一轮已经消费了这些消息 ⇒ 投递成功；跑失败是 bot 的问题（会有 error 条目），
             // 不该在用户消息上标"未送达"（那是传输层的事）。
@@ -2822,42 +2815,85 @@ export class TurnEngine {
      *
      * 只做「发下一条系统消息」（post → 新开一轮）：
      *   · 打断（watermarkInterrupt）⇒ 记下原轮首消息，发**压缩轮**指令（轮首 shouldCompact 会压）→ phase=compress
-     *   · 压缩轮结束 ⇒ 发**继续轮**指令（极简：被打断 + 原轮首消息 + 自己查 + 接着做完）→ phase=continue
+     *   · 压缩轮结束（completed 且真压了）⇒ 发**继续轮**指令（极简：被打断 + 原轮首消息 + 自己查 + 接着做完）→ phase=continue
      *   · 继续轮结束 ⇒ 清掉接力
+     *
+     * 两条刹车（防「没压下来 → 又到线 → 再压一轮」无限循环烧钱）：
+     *   · 一条链最多发 `MAX_COMPACT_RELAY_HOPS` 张接力指令（压缩轮 / 继续轮都算）—— 超了不再 post，留 notice 让人接手；
+     *   · 压缩轮没真压（`dropped === 0`）或没跑完（非 completed）⇒ 不再发继续轮，留 notice。
      */
     private advanceCompactRelay(input: {
         watermarkInterrupt: boolean;
         turn: number;
+        turnId: string;
         steps: number;
         originText: string;
+        /** 本轮真实压掉了多少（轮首 / 超窗自救累加） */
+        dropped: number;
+        /** 本轮的结局类型（压缩轮必须是 completed 才算接力成功） */
+        endType: TurnEndReason['type'];
     }): void {
         if (input.watermarkInterrupt) {
             const prev = this.compactRelay;
+            const hops = (prev?.hops ?? 0) + 1;
+            if (hops > MAX_COMPACT_RELAY_HOPS) {
+                this.compactRelay = null;
+                this.emitRelayStopNotice({
+                    turn: input.turn,
+                    turnId: input.turnId,
+                    text: `上下文水位自动接力停下：连续 ${String(MAX_COMPACT_RELAY_HOPS)} 次接力后仍然到线 —— 请说「继续」或手动压缩后再试`,
+                });
+                return;
+            }
             // 链上已有「原轮首消息」就沿用（压缩轮自己又被水位打断时，不要把它的指令当成原轮首）
-            const keep = prev !== null;
             this.compactRelay = {
                 phase: 'compress',
-                originText: keep ? prev.originText : input.originText,
-                originTurn: keep ? prev.originTurn : input.turn,
-                steps: keep && prev.steps !== undefined ? prev.steps : input.steps,
+                originText: prev !== null ? prev.originText : input.originText,
+                originTurn: prev !== null ? prev.originTurn : input.turn,
+                steps: prev !== null ? prev.steps : input.steps,
+                hops,
             };
             void this.post({
                 messageId: `auto-compress-${String(input.turn)}-${String(Date.now())}`,
                 text: compactRelayInstruction({
                     interruptedTurn: this.compactRelay.originTurn,
-                    ...(this.compactRelay.steps === undefined ? {} : { steps: this.compactRelay.steps }),
+                    steps: this.compactRelay.steps,
                 }),
                 kind: 'system',
             });
             return;
         }
         if (this.compactRelay?.phase === 'compress') {
-            this.compactRelay = { ...this.compactRelay, phase: 'continue' };
+            const relay = this.compactRelay;
+            // 压缩轮没跑完 / 没真压下来 ⇒ 不再接力（否则继续轮一开轮就又到线 → 再压一轮，白花钱）
+            if (input.endType !== 'completed' || input.dropped <= 0) {
+                this.compactRelay = null;
+                this.emitRelayStopNotice({
+                    turn: input.turn,
+                    turnId: input.turnId,
+                    text:
+                        input.endType !== 'completed'
+                            ? '上下文水位自动接力停下：压缩轮没正常跑完 —— 请说「继续」或手动压缩后再试'
+                            : '上下文水位自动接力停下：压缩轮没有真的压下来（可压的历史不够）—— 请说「继续」或手动压缩后再试',
+                });
+                return;
+            }
+            const hops = relay.hops + 1;
+            if (hops > MAX_COMPACT_RELAY_HOPS) {
+                this.compactRelay = null;
+                this.emitRelayStopNotice({
+                    turn: input.turn,
+                    turnId: input.turnId,
+                    text: `上下文水位自动接力停下：连续 ${String(MAX_COMPACT_RELAY_HOPS)} 次接力后仍然到线 —— 请说「继续」或手动压缩后再试`,
+                });
+                return;
+            }
+            this.compactRelay = { ...relay, phase: 'continue', hops };
             void this.post({
                 messageId: `auto-continue-${String(input.turn)}-${String(Date.now())}`,
                 text: continueRelayInstruction({
                     interruptedTurn: this.compactRelay.originTurn,
-                    ...(this.compactRelay.steps === undefined ? {} : { steps: this.compactRelay.steps }),
+                    steps: this.compactRelay.steps,
                     originText: this.compactRelay.originText,
                 }),
                 kind: 'system',
@@ -2865,6 +2901,23 @@ export class TurnEngine {
             return;
         }
         if (this.compactRelay?.phase === 'continue') this.compactRelay = null;
+    }
+
+    /** 接力停下时给界面 / 人留一条 notice（不再自动继续，等人接手） */
+    private emitRelayStopNotice(input: { turn: number; turnId: string; text: string }): void {
+        this.emitItem({
+            id: nextId('notice'),
+            seq: 0,
+            turn: input.turn,
+            turnId: input.turnId,
+            at: Date.now(),
+            status: 'done',
+            type: 'notice',
+            source: { kind: 'bot', botId: this.deps.bot.id },
+            scope: 'ui',
+            target: { how: 'explicit', recipients: [], reason: '只给界面' },
+            data: { text: input.text, kind: 'context-watermark-stopped', botId: this.deps.bot.id },
+        });
     }
 
     /**
