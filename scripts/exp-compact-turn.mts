@@ -5,27 +5,31 @@
  * 方案文档：docs/plans/2026-12-31-compact-turn-mode-experiment.md
  *
  * 做四件事（每次 run 一个全新的隔离数据根 + 全新工程目录，不碰任何老会话）：
- *   1. 建 `run/diy/exp-compact/<runId>/home`，从 ~/.diy/model 拷模型配置，写 compact.json（triggerTokens）
+ *   1. 建 `run/diy/exp-compact/<runId>/home`，从 ~/.diy/model 拷模型配置，写 `<home>/bot/compact/compact.yaml`
+ *      （Work #334 起：ceilingRatio / foldToRatio 一对比例，triggerTokens 已删）
  *   2. resolveConfig({ overrides: { home, maxSteps } }) → createDiyApp（与 apps/diy/tests 同一入口）
  *   3. diy.projects.create（dir = 任务工程目录，modelKey 钉死）→ diy.chat.send → diy.wait.idle
- *      本轮结尾 max-steps 且 checker 未过 → 自动发「继续」开下一轮（轮间）
+ *      每轮结尾 checker 未过 → 轮间组直接调 diy.chat.compact（从零 / 不摘要）→ 再发「继续」
  *   4. 落 result.json（checker / 轮数 / 压缩事件按 reason 分 / 总 cost / 每步请求行）
  *
  * 用法（在仓根）：
- *   npx tsx scripts/exp-compact-turn.mts --group A --task file-hunt --repeat 1 --dry
- *   npx tsx scripts/exp-compact-turn.mts --group A,B --task file-hunt --repeat 2 --model <modelKey>
+ *   npx tsx scripts/exp-compact-turn.mts --group A --task mid-read --repeat 1 --dry
+ *   npx tsx scripts/exp-compact-turn.mts --group A,B,C --task mid-read --repeat 2 --model <modelKey>
  *   npx tsx scripts/exp-compact-turn.mts --summarize run/diy/exp-compact
  *
  * 参数：
- *   --group A|B|C|A,B   组（可多个）：A=轮内压缩（maxSteps 缺省 200 + 低 triggerTokens）；
- *                       B=轮间压缩（maxSteps 小 + 同触发线）；C=无压缩对照
- *   --task <name>       file-hunt | code-fix（缺省 file-hunt）
+ *   --group A|B|C|A,B   组（可多个）：A=轮内护栏（低 ceilingRatio 一对比例 → 轮内折/换段）；
+ *                       B=轮间压缩（同一对比例 + 每轮结束 directCompact）；C=无压缩对照（缺省比例）
+ *   --task <name>       mid-read | file-hunt | code-fix | big-read（缺省 file-hunt）
  *   --repeat N          每格重复次数（缺省 1）
  *   --model <key>       模型 key（projects.create 的 modelKey；缺省用数据根的 defaultModel）
  *   --out <dir>         输出根（缺省 run/diy/exp-compact）
  *   --dry               只建数据根 + 工程目录 + 写 plan.json，不起实例、不花钱
  *   --max-turns N       每 run 最多续几轮「继续」（缺省 12）
  *   --turn-timeout-ms N 单轮 wait.idle 上限（缺省 900000 = 15 分钟）
+ *   --ceiling R         覆盖组配置的 ceilingRatio（如 0.035；可选）
+ *   --fold-to R         覆盖组配置的 foldToRatio（如 0.01；可选）
+ *   --max-steps N       覆盖组配置的 maxSteps（可选）
  *   --summarize <dir>   只汇总（读该目录下所有 result.json）
  */
 
@@ -43,22 +47,38 @@ const MODULE_DIR = join(REPO, 'apps', 'diy');
 interface Group {
     name: 'A' | 'B' | 'C';
     maxSteps: number | undefined;
-    triggerTokens: number;
+    /** Work #334 起：压缩配置是一对比例（W = 窗口预算 ≈ 1M − 16k 输出预留） */
+    ceilingRatio: number;
+    foldToRatio: number;
     /** 轮间压缩：每轮结束（任务未完成）直接调 diy.chat.compact（从零：keepTurns 0 / 不摘要）再发「继续」 */
     directCompact?: boolean;
 }
 
-/** 垫一轮旧历史（prelude）：轮内水位压缩压的是「本轮之前」的历史；轮间压缩也压掉它。 */
+/** 垫一轮旧历史（prelude）：轮内水位折叠 / 轮间压缩都压得到它。 */
 const PRELUDE_PROMPT =
     '背景信息（请记住）：本次会话的项目代号是 ZEBRA-42，负责人是阿黎。你不必做任何事，回复「收到」即可。';
 
+/**
+ * 一对比例按窗口预算算：W ≈ 1,000,000 − 16,384 = 983,616（deepseek-v4.1-flash-eco-1214）。
+ * · ceilingRatio 0.035 → 触发线 ≈ 34.4k tokens（≈ 137KB 英文）；
+ * · foldToRatio 0.01 → 折到 ≈ 9.8k tokens（护栏 / 压缩目标）。
+ */
+const EXP_CEILING = 0.035;
+const EXP_FOLD_TO = 0.01;
+
 const GROUPS: Record<'A' | 'B' | 'C', Group> = {
-    // 轮内压缩：一轮跑到底；触发线 ~35k（差不多就行，不设极小以免压缩风暴）→ 轮内 onWatermark 真压
-    A: { name: 'A', maxSteps: undefined, triggerTokens: 35_000 },
+    // 轮内护栏：一轮跑到底；过线 → context-guard 折工具输出视图（折点锁住）+ 换段，到轮首才真压
+    A: { name: 'A', maxSteps: undefined, ceilingRatio: EXP_CEILING, foldToRatio: EXP_FOLD_TO },
     // 轮间压缩：不掐停；每轮结束直接调 chat.compact（从零、不摘要）→ 再发「继续」开下一轮
-    B: { name: 'B', maxSteps: undefined, triggerTokens: 35_000, directCompact: true },
-    // 无压缩对照：触发线高过窗口（1M）→ 任何自动剪口都碰不着
-    C: { name: 'C', maxSteps: undefined, triggerTokens: 2_000_000 },
+    B: {
+        name: 'B',
+        maxSteps: undefined,
+        ceilingRatio: EXP_CEILING,
+        foldToRatio: EXP_FOLD_TO,
+        directCompact: true,
+    },
+    // 无压缩对照：缺省比例（0.90 / 0.16）→ 触发线 ≈ 885k tokens，测试消息到不了
+    C: { name: 'C', maxSteps: undefined, ceilingRatio: 0.9, foldToRatio: 0.16 },
 };
 
 interface TaskDef {
@@ -100,7 +120,30 @@ const TASKS: Record<string, TaskDef> = {
             return readText(join(dir, 'answer.txt'))?.trim() === 'f07.txt';
         },
     },
-    // 大输出：16 个 ~60KB 文件，逼出 context-guard 折叠（>2000 字符工具输出）→ 轮内水位真压
+    // 2027-01-01 口径的小消息任务：16 个 ~12KB 文件（总计 ~197KB ≤ 256KB）→ 逼出轮内护栏折叠
+    'mid-read': {
+        name: 'mid-read',
+        seed(dir) {
+            mkdirSync(join(dir, 'big'), { recursive: true });
+            const filler = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau';
+            for (let i = 1; i <= 16; i += 1) {
+                const name = `f${String(i).padStart(2, '0')}.txt`;
+                const lines: string[] = [];
+                for (let j = 1; j <= 110; j += 1) {
+                    const needle = j % 50 === 0 ? ' needle' : '';
+                    lines.push(`line ${String(j).padStart(5, '0')}: ${filler}${needle}`);
+                }
+                writeFileSync(join(dir, 'big', name), lines.join('\n'));
+            }
+        },
+        prompt:
+            'big/ 目录下有 16 个文件 f01.txt … f16.txt。请用 read 工具**逐个**读取（每个都要读，不要用 bash/grep 统计），' +
+            '统计这 16 个文件里单词 needle 出现的总次数，把总数（纯数字）写进 answer.txt。全程用工具完成，不要问我。',
+        check(dir) {
+            return readText(join(dir, 'answer.txt'))?.trim() === '32';
+        },
+    },
+    // 大输出：16 个 ~165KB 文件（~2.6MB，超出 2027-01-01 口径，留作对照）
     'big-read': {
         name: 'big-read',
         seed(dir) {
@@ -217,7 +260,8 @@ interface CliArgs {
     maxTurns: number;
     turnTimeoutMs: number;
     summarize?: string;
-    trigger?: number;
+    ceiling?: number;
+    foldTo?: number;
     maxStepsOverride?: number;
 }
 
@@ -270,8 +314,12 @@ function parseArgs(argv: string[]): CliArgs {
                 args.summarize = v;
                 i += 1;
                 break;
-            case '--trigger':
-                args.trigger = Number(v);
+            case '--ceiling':
+                args.ceiling = Number(v);
+                i += 1;
+                break;
+            case '--fold-to':
+                args.foldTo = Number(v);
                 i += 1;
                 break;
             case '--max-steps':
@@ -299,7 +347,8 @@ interface RunRecord {
     repeat: number;
     model: string | undefined;
     maxSteps: number | undefined;
-    triggerTokens: number;
+    ceilingRatio: number;
+    foldToRatio: number;
     dry: boolean;
     passed: boolean;
     turns: number;
@@ -356,9 +405,11 @@ async function runOne(group: Group, task: TaskDef, repeat: number, args: CliArgs
     const workdir = join(runDir, 'work');
     mkdirSync(home, { recursive: true });
     seedModelConfig(home);
+    // Work #334：`<home>/bot/compact/compact.yaml`（ceilingRatio / foldToRatio 一对比例）
+    mkdirSync(join(home, 'bot', 'compact'), { recursive: true });
     writeFileSync(
-        join(home, 'compact.json'),
-        JSON.stringify({ triggerTokens: group.triggerTokens, keepTurns: 0 }, null, 2),
+        join(home, 'bot', 'compact', 'compact.yaml'),
+        [`ceilingRatio: ${group.ceilingRatio}`, `foldToRatio: ${group.foldToRatio}`, 'keepTurns: 0', ''].join('\n'),
     );
     task.seed(workdir);
 
@@ -370,7 +421,8 @@ async function runOne(group: Group, task: TaskDef, repeat: number, args: CliArgs
         repeat,
         model: args.model,
         maxSteps: group.maxSteps,
-        triggerTokens: group.triggerTokens,
+        ceilingRatio: group.ceilingRatio,
+        foldToRatio: group.foldToRatio,
         dry: args.dry,
         passed: false,
         turns: 0,
@@ -583,7 +635,8 @@ if (args.summarize !== undefined) {
             if (base === undefined) throw new Error(`未知组：${g}`);
             const group: Group = {
                 ...base,
-                ...(args.trigger === undefined ? {} : { triggerTokens: args.trigger }),
+                ...(args.ceiling === undefined ? {} : { ceilingRatio: args.ceiling }),
+                ...(args.foldTo === undefined ? {} : { foldToRatio: args.foldTo }),
                 ...(args.maxStepsOverride === undefined ? {} : { maxSteps: args.maxStepsOverride }),
             };
             const rec = await runOne(group, task, r, args);
