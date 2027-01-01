@@ -57,13 +57,17 @@ vi.mock('@diy-agent/entity-chat', async () => {
     const workState = Object.fromEntries(
         Object.entries(actual).filter(([key]) =>
             [
-                'WORK_MAIN_STATE_LABEL',
-                'WORK_MAIN_STATE_TONE',
+                'botTagsOf',
+                'botVisualStateOf',
+                'WORK_TAG_LABEL',
+                'WORK_TAG_TONE',
                 'WORK_REVIEW_STATE_LABEL',
                 'WORK_REVIEW_STATE_TONE',
+                'workFactsOf',
+                'workIntentOf',
                 'workItemsAwaitingAccept',
-                'workMainStateOf',
                 'workReviewStateOf',
+                'workTagsOf',
             ].includes(key),
         ),
     );
@@ -193,7 +197,7 @@ vi.mock('@diy-agent/entity-chat', async () => {
                     'data-more-menu': title ?? '更多',
                     onClick: () => items?.[0]?.onClick(),
                 },
-                items?.[0]?.label ?? '⋮',
+                items?.map((item) => item.label).join(' ') ?? '⋮',
             ),
         Modal: () => null,
         CodePane: () => null,
@@ -681,8 +685,9 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
         }
         await renderColumn();
 
+        // 待审（review_state=pending）是独立标签（#347 u1），不再占主状态一档；其余评审态仍用 reviewState 徽标
         expect(
-            container.querySelector('[data-work-card-wrap="w-pending"] [data-work-review-state="pending"]')
+            container.querySelector('[data-work-card-wrap="w-pending"] [data-work-tag="reviewing"]')
                 ?.textContent,
         ).toBe('待审');
         expect(
@@ -740,7 +745,7 @@ describe('BotSideColumn Work 新模型数据（Work #281）', () => {
         // 评审态不会把 open Work 变成「已归档」（abandoned 不是 Work 生命周期）
         const open = container.querySelector('[data-work-card-wrap="w-open-abandoned"]')!;
         expect(open).not.toBeNull();
-        expect(open.querySelector('[data-work-main-state]')?.getAttribute('data-work-main-state')).toBe('paused');
+        expect(open.querySelector('[data-work-tags]')?.getAttribute('data-work-tags')).toContain('started');
         expect(open.querySelector('[data-work-review-state="abandoned"]')?.textContent).toBe('评审未结论');
         expect(open.textContent).not.toContain('已放弃');
     });
@@ -995,7 +1000,7 @@ describe('Work 卡交互简化（2027-01-01 Work #312 u1 / u2）', () => {
         await renderColumn();
         const card = container.querySelector(`[data-work-card="w-open"]`)!;
         const title = card.querySelector('[data-work-title]')!;
-        const state = card.querySelector('[data-work-main-state]')!;
+        const state = card.querySelector('[data-work-tags]')!;
         expect(title).not.toBeNull();
         expect(title.textContent).toContain('进行中工作');
         // 标题在状态行之后（单独下一行，不再与 #号 / 状态挤一行）

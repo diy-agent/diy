@@ -65,7 +65,7 @@ vi.mock('../src/store', () => ({
 vi.mock('../src/components/ChatRow', () => ({ ChatRow: () => null }));
 vi.mock('../src/nav/honeyDensity', () => ({ useHoneyDensity: () => mocks.density }));
 
-const { cellsOf, cellStateOf, projectsSource, richLabelOf } = await import('../src/nav/projects');
+const { cellsOf, cellStateOf, cellTagsOf, projectsSource, richLabelOf } = await import('../src/nav/projects');
 
 declare global {
     // eslint-disable-next-line no-var
@@ -74,7 +74,13 @@ declare global {
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 function work(id: string, title: string, status = 'open', projectId = 'proj:diy', extra: Record<string, unknown> = {}): Chat {
-    return { id, type: 'task', title, projectId, status, ...extra } as unknown as Chat;
+    // 真实的 works.list 行总带 ownerBotId（#347 u1：有执行者 = 已开工事实之一）
+    return { id, type: 'task', title, projectId, status, ownerBotId: 'bot-owner', ...extra } as unknown as Chat;
+}
+
+/** 未开工的最小 Work（三样事实全没有：无执行者、无 WorkItem、无活动） */
+function todoWork(id: string, title: string): Chat {
+    return work(id, title, 'open', 'proj:diy', { ownerBotId: null });
 }
 
 function project(id: string, name: string): Chat {
@@ -97,34 +103,46 @@ function ctxOf(): NavContext {
 const LEASE_ACTIVE = { id: 'wl-1', workId: 'w-run', sessionId: 'sess-run', status: 'active', workerBotId: 'b1' };
 const LEASE_RELEASED = { id: 'wl-2', workId: 'w-paused', sessionId: 'sess-paused', status: 'released', workerBotId: 'b2' };
 
-describe('cellStateOf：主状态优先级（u85：出错 > 待答 > 在跑 > 已开工 > 未开工）', () => {
+describe('cellStateOf：视觉选色优先级（#347 u1：事实+多标签；cellTagsOf 才是语义）', () => {
     const active = { id: 'wl', workId: 'w', sessionId: 's', status: 'active' };
-    const released = { id: 'wl', workId: 'w', sessionId: 's', status: 'released' };
 
-    it('出错 red 压过待答 / 在跑', () => {
-        expect(cellStateOf({ lease: active, activity: { broken: true, pendingAsks: 2, running: true } })).toBe('error');
+    it('出错 red 压过待答 / 在跑（语义标签三个都在）', () => {
+        const input = { activity: { broken: true, pendingAsks: 2, running: true } };
+        expect(cellStateOf(input)).toBe('error');
+        expect(cellTagsOf(input)).toEqual(['error', 'asking', 'running', 'unstarted']);
     });
 
     it('待答压过在跑 / 已开工', () => {
-        expect(cellStateOf({ lease: active, activity: { pendingAsks: 1, running: true } })).toBe('asking');
-        expect(cellStateOf({ lease: released, activity: { pendingAsks: 1 } })).toBe('asking');
+        expect(cellStateOf({ activity: { pendingAsks: 1, running: true } })).toBe('asking');
+        expect(cellStateOf({ activity: { pendingAsks: 1 }, hasExecutor: true })).toBe('asking');
     });
 
     it('在跑只认 activity.running（真有一轮在跑）', () => {
-        expect(cellStateOf({ lease: active, activity: { running: true } })).toBe('running');
-        expect(cellStateOf({ lease: released, activity: { running: true } })).toBe('running');
+        expect(cellStateOf({ activity: { running: true } })).toBe('running');
+        expect(cellStateOf({ activity: { running: true }, updatedAt: 1000 })).toBe('running');
     });
 
     it('租约 active 但没在跑（刚派完 worker）不算在跑 → paused（不闪）', () => {
-        expect(cellStateOf({ lease: active })).toBe('paused');
-        expect(cellStateOf({ lease: active, activity: { running: false } })).toBe('paused');
-        expect(cellStateOf({ lease: active, activity: { queued: 1 } })).toBe('paused');
+        expect(cellStateOf({ lease: active, hasExecutor: true })).toBe('paused');
+        expect(cellStateOf({ lease: active, hasExecutor: true, activity: { running: false } })).toBe('paused');
+        expect(cellStateOf({ lease: active, hasExecutor: true, activity: { queued: 1 } })).toBe('paused');
     });
 
-    it('已开工停工（有租约历史无活动）→ paused；没有任何租约 → unstarted', () => {
-        expect(cellStateOf({ lease: released })).toBe('paused');
-        expect(cellStateOf({ lease: released, activity: { queued: 2 } })).toBe('paused');
+    it('开工口径统一（#347 u1）：租约不参与开工；有执行者 ∨ 有 WorkItem ∨ 有活动 才 paused，三样全无 unstarted', () => {
+        expect(cellStateOf({ lease: active })).toBe('unstarted'); // 只有租约 → 不算开工
+        expect(cellStateOf({ hasExecutor: true })).toBe('paused');
+        expect(cellStateOf({ itemsTotal: 1, itemsOpen: 1 })).toBe('paused');
+        expect(cellStateOf({ updatedAt: 1000 })).toBe('paused');
+        expect(cellStateOf({ lastActivityAt: 1000 })).toBe('paused');
         expect(cellStateOf({})).toBe('unstarted');
+        expect(cellTagsOf({})).toEqual(['unstarted']);
+        expect(cellTagsOf({ hasExecutor: true })).toEqual(['started']);
+    });
+
+    it('待验收 + 待审 并存（不互相吞）：视觉取 awaiting，hover 标签两个都在', () => {
+        const input = { itemsTotal: 3, itemsOpen: 0, reviewState: 'pending' };
+        expect(cellTagsOf(input)).toEqual(['awaiting', 'reviewing', 'started']);
+        expect(cellStateOf(input)).toBe('awaiting');
     });
 });
 
@@ -132,12 +150,12 @@ describe('cellsOf：只画 open + 五态 + worker 信息（u83 / u85）', () => 
     it('closed 的 Work 不再占格子（历史区已有入口）', () => {
         const cells = cellsOf('proj:diy', [work('w-open', '未归档'), work('w-closed', '已归档', 'closed')], []);
         expect(cells.map((cell) => cell.workId)).toEqual(['w-open']);
-        expect(cells[0]).toMatchObject({ state: 'unstarted', clickable: false });
+        expect(cells[0]).toMatchObject({ state: 'paused', clickable: false, tags: ['started'] });
     });
 
     it('基础五态：空框 unstarted / 淡实心 paused / 亮绿闪 running（有 session 可点）', () => {
         const works = [
-            work('w-todo', '没派过活'),
+            todoWork('w-todo', '没派过活'),
             work('w-paused', '干过又停了'),
             work('w-run', '现在在跑'),
             work('w-other', '别的项目的', 'open', 'proj:other'),
@@ -232,16 +250,22 @@ describe('cellsOf：只画 open + 五态 + worker 信息（u83 / u85）', () => 
         expect(cells[0]!.label).toContain('不可点');
     });
 
-    it('过期 / 回收的租约也算「已开工」（有租约历史 → paused）', () => {
+    it('开工口径统一（#347 u1）：只有租约历史不算开工；有执行者 / 有 WorkItem / 有活动 算已开工', () => {
         const cells = cellsOf(
             'proj:diy',
-            [work('w-expired', '过期过'), work('w-revoked', '被回收过')],
+            [todoWork('w-todo', '没开工'), work('w-owner', '有执行者'), work('w-item', '有 WorkItem')],
             [
-                { id: 'wl-a', workId: 'w-expired', sessionId: 's-a', status: 'expired' },
-                { id: 'wl-b', workId: 'w-revoked', sessionId: 's-b', status: 'revoked' },
+                { id: 'wl-a', workId: 'w-todo', sessionId: 's-a', status: 'expired' },
+                { id: 'wl-b', workId: 'w-item', sessionId: 's-b', status: 'revoked' },
             ],
+            {},
+            {},
+            { 'w-item': { total: 1, open: 1 } },
         );
-        expect(cells.map((cell) => cell.state)).toEqual(['paused', 'paused']);
+        const byId = new Map(cells.map((cell) => [cell.workId, cell]));
+        expect(byId.get('w-todo')).toMatchObject({ state: 'unstarted', tags: ['unstarted'], clickable: true });
+        expect(byId.get('w-owner')).toMatchObject({ state: 'paused', tags: ['started'] });
+        expect(byId.get('w-item')).toMatchObject({ state: 'paused', tags: ['started'] });
     });
 
     it('#310 u2：WorkItem 全 done/closed → 待验收（即使没 worker 会话 / 没租约）', () => {
@@ -299,7 +323,7 @@ describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
         mocks.density = 'two-line';
         mocks.boards = {};
         mocks.chats = [project('proj:diy', 'diy')];
-        mocks.works = [work('w-run', '在跑'), work('w-todo', '没开工'), work('w-closed', '归档了', 'closed')];
+        mocks.works = [work('w-run', '在跑'), todoWork('w-todo', '没开工'), work('w-closed', '归档了', 'closed')];
         mocks.bots = {};
         mocks.watch.mockImplementation((chatId: string, cb: (event: { kind: string }) => void) => {
             listeners.set(chatId, cb);
@@ -395,7 +419,7 @@ describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
     });
 
     it('paused 格画出来了（有租约历史）；有 worker 会话的格（run / paused）可点，unstarted 不可点', async () => {
-        mocks.works = [work('w-run', '在跑'), work('w-paused', '停工'), work('w-todo', '没开工')];
+        mocks.works = [work('w-run', '在跑'), work('w-paused', '停工'), todoWork('w-todo', '没开工')];
         mocks.list.mockResolvedValue({
             workers: [LEASE_ACTIVE, LEASE_RELEASED],
             activity: { 'w-run': { running: true } },
@@ -458,7 +482,7 @@ describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
             work('w-run', '蜂巢格子', 'open', 'proj:diy', { lastActivityAt: Date.now() - 60_000 }),
             work('w-err', '出错的活'),
             work('w-queued', '排队中'),
-            work('w-todo', '没开工'),
+            todoWork('w-todo', '没开工'),
         ];
         mocks.bots = { 'b-run': { name: 'bot', color: '#fbbf24' } };
         mocks.list.mockResolvedValue({
@@ -508,7 +532,8 @@ describe('ProjectsBlock 蜂窝：订阅 worker.changed 即时刷新', () => {
         expect(title).toContain('worker 在跑');
         expect(title).toContain('最后活动');
         expect(errCell.getAttribute('title')).toContain('出错');
-        expect(errCell.getAttribute('title')).toContain('待答 2');
+        expect(errCell.getAttribute('title')).toContain('待答');
+        expect(errCell.getAttribute('title')).toContain('2 个提问');
         expect(errCell.getAttribute('title')).toContain('排队 1');
         expect(errCell.getAttribute('title')).toContain('未读 1');
         // 未开工：虚线描边空块，不可点

@@ -27,6 +27,8 @@ import {
     PriorityBadge,
     actions,
     addressOf,
+    botTagsOf,
+    botVisualStateOf,
     chatTitle,
     diy,
     formatAtAbsolute,
@@ -39,13 +41,15 @@ import {
     useRunningOf,
     useSelectedChat,
     useWorks,
-    WORK_MAIN_STATE_LABEL,
-    WORK_MAIN_STATE_TONE,
     WORK_REVIEW_STATE_LABEL,
     WORK_REVIEW_STATE_TONE,
+    WORK_TAG_LABEL,
+    WORK_TAG_TONE,
+    workFactsOf,
+    workIntentOf,
     workItemsAwaitingAccept,
-    workMainStateOf,
     workReviewStateOf,
+    workTagsOf,
     type Chat,
 } from '@diy-agent/entity-chat';
 
@@ -74,12 +78,6 @@ function shortText(text: string | undefined, max = 40): string {
 function workActivityAtOf(work: Chat): number | undefined {
     const at = (work as unknown as Record<string, unknown>)['lastActivityAt'];
     return typeof at === 'number' ? at : undefined;
-}
-
-/** Work 意图（Work #347 u1）：parked = 已搁置（watch 不再巡检这个 Work） */
-function workIntentOf(work: Chat): 'active' | 'parked' {
-    const value = (work as unknown as Record<string, unknown>)['intent'];
-    return value === 'parked' ? 'parked' : 'active';
 }
 
 /** Work 行里带的优先级（works.list 投影字段：WorkItems 最大优先级） */
@@ -838,15 +836,15 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         const workExecutor = workExecutorOf(work, workLease);
         const workReviewState = workReviewStateOf(work);
         const workActivity = summary.activity;
-        // 主状态（统一推导：待验收 / 执行中 / 待审 / 已归档…；评审态降为次要素）
-        const workMainState = workMainStateOf({
-            status: work.status,
+        // 事实 + 多标签（#347 u1 方向 A：独立标签并存，不再用单一主状态枚举吞维度）：
+        // workFactsOf = 生命周期 / 评审态 / 意图 / 有执行者 / 活动时间；加 WorkItem 与 activity 事实。
+        const workTags = workTagsOf({
+            ...workFactsOf(work),
             reviewState: workReviewState,
             ...(loaded === undefined
                 ? {}
                 : { itemsTotal: summary.total, itemsOpen: summary.total - summary.finished }),
             ...(workActivity === undefined ? {} : { activity: workActivity }),
-            started: workExecutor !== undefined,
         });
         const hasWorkerSession = workExecutor?.kind === 'worker' && workExecutor.sessionId !== undefined;
         const executorBot =
@@ -879,13 +877,14 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         const workerState: BotCardState =
             workExecutor === undefined || !hasWorkerSession
                 ? 'unstarted'
-                : workActivity?.broken === true
-                  ? 'error'
-                  : (workActivity?.pendingAsks ?? 0) > 0
-                    ? 'asking'
-                    : workerRunning
-                      ? 'running'
-                      : 'paused';
+                : botVisualStateOf(
+                      botTagsOf({
+                          ...(workActivity?.broken === true ? { broken: true } : {}),
+                          ...((workActivity?.pendingAsks ?? 0) > 0 ? { pendingAsks: workActivity?.pendingAsks } : {}),
+                          ...(workerRunning ? { running: true } : {}),
+                          started: true,
+                      }),
+                  );
         // 默认展开：可验收 或 执行者在办（会话 running/queued 或 review_state=pending）；其余折叠（#267）
         const executorInProgress =
             hasWorkerSession &&
@@ -1047,8 +1046,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                         className="flex w-full min-w-0 flex-col gap-1 rounded-md px-2 py-1.5 text-left hover:bg-accent"
                         onClick={onCardClick}
                     >
-                        {/* #312 u1：第一行 = 折叠箭头 + #编号 + 优先级 + 主状态 + 评审态；标题单独下一行，不挤占空间 */}
-                        <div className="flex min-w-0 items-center gap-1.5 pr-6">
+                        {/* #312 u1：第一行 = 折叠箭头 + #编号 + 优先级 + 标签区（事实 + 多标签）；标题单独下一行 */}
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5 pr-6">
                             <span className="shrink-0 text-muted-foreground">{expanded ? '▾' : '▸'}</span>
                             <span className="shrink-0 text-muted-foreground">
                                 #{typeof number === 'number' ? number : '?'}
@@ -1062,23 +1061,29 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                             {opts.legacy === true ? (
                                 <span className="shrink-0 rounded-full border border-border px-1.5">历史任务</span>
                             ) : null}
-                            {parked && work.status !== 'closed' ? (
-                                <span
-                                    className="shrink-0 rounded-full border border-border px-1.5 text-muted-foreground"
-                                    data-work-parked={work.id}
-                                    title="已搁置：watch 不会巡检这个 Work（可在右上菜单恢复）"
-                                >
-                                    已搁置
-                                </span>
-                            ) : null}
                             <span
-                                className={`ml-auto shrink-0 ${WORK_MAIN_STATE_TONE[workMainState]}`}
-                                data-work-main-state={workMainState}
-                                title={`Work 主状态：${WORK_MAIN_STATE_LABEL[workMainState]}（按生命周期 / WorkItem / 执行者活动推导；评审态是次要素）`}
+                                className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1"
+                                data-work-tags={workTags.join(',')}
+                                data-work-tags-id={work.id}
                             >
-                                {WORK_MAIN_STATE_LABEL[workMainState]}
+                                {workTags.map((tag) => (
+                                    <span
+                                        key={tag}
+                                        className={`shrink-0 rounded-full border border-border px-1.5 ${WORK_TAG_TONE[tag]}`}
+                                        data-work-tag={tag}
+                                        data-work-tag-label={WORK_TAG_LABEL[tag]}
+                                        {...(tag === 'parked' ? { 'data-work-parked': work.id } : {})}
+                                        title={
+                                            tag === 'parked'
+                                                ? '已搁置：watch 不会巡检这个 Work（可在右上菜单恢复）'
+                                                : `Work 标签：${WORK_TAG_LABEL[tag]}（事实标签；各自独立并存）`
+                                        }
+                                    >
+                                        {WORK_TAG_LABEL[tag]}
+                                    </span>
+                                ))}
                             </span>
-                            <ReviewStateBadge state={workReviewState} />
+                            {workReviewState === 'pending' ? null : <ReviewStateBadge state={workReviewState} />}
                         </div>
                         <div className="min-w-0 break-words pl-3.5" data-work-title>
                             {chatTitle(work)}
