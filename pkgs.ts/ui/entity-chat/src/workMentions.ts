@@ -5,7 +5,7 @@
 // （按任务名或 number 搜索）、选中形成 chip。候选的过滤/补全规则仍在 chat-core 的 mention.ts。
 // 2026-12-20 u40：候选覆盖**所有**任务 / 项目 bot（不只当前房间的）；项目按项目名过滤。
 
-import { mentionLabelOf, type MentionCandidate } from '@diy-agent/chat-core';
+import { mentionLabelOf, workItemRefIdOf, type MentionCandidate } from '@diy-agent/chat-core';
 
 import { chatTitle, taskNumberOf, taskStatusOf, type Chat } from './model';
 
@@ -173,9 +173,89 @@ export function workItemMentionCandidatesOf(
 
 /**
  * `#` 引用候选：只给 WorkItem（任务本身归 `@`；批 2026-12-28 退役）。
+ * （旧签名保留给兼容调用；新代码用 `hashRefCandidatesOf`，见下）
  */
 export function refMentionCandidatesOf(
     workItems: readonly { id: string; number: number; workitem: string; status?: string }[],
 ): MentionCandidate[] {
     return workItemMentionCandidatesOf(workItems);
+}
+
+/** 一条 WorkItem 账本行（boards 请求回来的最小形状） */
+export type WorkItemBoardRowLite = {
+    id: string;
+    number?: number;
+    workitem?: string;
+    status?: string;
+};
+
+type WorkBoards = Readonly<Record<string, { rows?: readonly WorkItemBoardRowLite[] }>>;
+
+function workNumberOf(work: Chat): number | undefined {
+    const raw = (work as unknown as { number?: unknown }).number;
+    return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
+}
+
+/**
+ * `#` 的 Work 引用候选（#312 u4）：`#<Work 编号>`。
+ * 全部 Works（open 在前、编号倒序）；title = Work 标题，按标题 / `#编号` 都能搜。
+ */
+export function workRefCandidatesOf(works: readonly Chat[]): MentionCandidate[] {
+    const items: MentionCandidate[] = [];
+    for (const work of works) {
+        const number = workNumberOf(work);
+        if (number === undefined) continue;
+        items.push({
+            id: work.id,
+            name: String(number),
+            isOwner: false,
+            kind: 'task',
+            number,
+            title: chatTitle(work),
+            status: taskStatusOf(work),
+        });
+    }
+    items.sort((left, right) => {
+        const closed = Number(left.status === 'closed') - Number(right.status === 'closed');
+        if (closed !== 0) return closed;
+        return (right.number ?? 0) - (left.number ?? 0);
+    });
+    return items;
+}
+
+/**
+ * `#` 的 WorkItem 引用候选（#312 u4）：`#<Work 编号>.<WorkItem 编号>`（如 `#312.1`）。
+ * workNumber 来自所属 Work；title = WorkItem 首行（截 60 字）。
+ */
+export function workItemRefCandidatesOf(works: readonly Chat[], boards: WorkBoards): MentionCandidate[] {
+    const items: MentionCandidate[] = [];
+    for (const work of works) {
+        const workNumber = workNumberOf(work);
+        if (workNumber === undefined) continue;
+        const rows = boards[work.id]?.rows ?? [];
+        for (const row of rows) {
+            if (typeof row.number !== 'number' || !Number.isFinite(row.number)) continue;
+            items.push({
+                // 组合 id：`u1` 这类 id 只要 Work 内唯一，跨 Work 引用必须带 Work id（#312 u4）
+                id: workItemRefIdOf(work.id, row.id),
+                name: String(row.number),
+                isOwner: false,
+                kind: 'workitem',
+                number: row.number,
+                workNumber,
+                workTitle: chatTitle(work),
+                title: ((row.workitem ?? '').trim().split('\n')[0] ?? '').slice(0, 60),
+                ...(row.status === undefined ? {} : { status: row.status }),
+            });
+        }
+    }
+    return items;
+}
+
+/**
+ * `#` 的全部候选（#312 u4）：Work（`#312`）在前、WorkItem（`#312.1`）在后。
+ * `boards` 只给要展开 WorkItem 的 Works（当前只拉进行中 Works 的账本，避免一次搬全部历史）。
+ */
+export function hashRefCandidatesOf(works: readonly Chat[], boards: WorkBoards): MentionCandidate[] {
+    return [...workRefCandidatesOf(works), ...workItemRefCandidatesOf(works, boards)];
 }

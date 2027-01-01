@@ -10,6 +10,7 @@ import type { AgentAttachmentRef } from '@diy-agent/agent-protocol';
 import {
     botDisplayName,
     buildTimeline,
+    parseWorkItemRefId,
     type AttachmentRef,
     type MentionCandidate,
 } from '@diy-agent/chat-core';
@@ -53,6 +54,7 @@ import { useDraft } from './drafts';
 import { userMessageSourceOf } from './messageSource';
 import { useSkills } from './skills';
 import { mentionIdsOf, setComposerMentions } from './composerMentions';
+
 import { useMentionCandidates, useRefCandidates, useRoomBotMentionCandidates } from './mentions';
 import {
     actions,
@@ -231,8 +233,11 @@ export function DiyChatView({
      * WorkItem 没有自己的页面 → 聚焦左栏账本条目并高亮。
      */
     const navigateMention = React.useCallback((candidate: MentionCandidate) => {
-        if (candidate.kind === 'workitem') locateWorkItem(candidate.id);
-        else if (candidate.id !== '') actions.select(candidate.id);
+        if (candidate.kind === 'workitem') {
+            // #312 u4：跨 Work 候选是组合 id（`<workId>::<itemId>`）；定位用裸 item id
+            const parsed = parseWorkItemRefId(candidate.id);
+            locateWorkItem(parsed?.workItemId ?? candidate.id);
+        } else if (candidate.id !== '') actions.select(candidate.id);
     }, []);
 
     // 停某个成员：入口在「那一轮的底行」（房间状态条不再重复谁在跑）

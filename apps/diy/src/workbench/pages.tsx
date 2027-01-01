@@ -40,6 +40,7 @@ import {
     type Chat,
 } from '@diy-agent/entity-chat';
 import { BotSideColumn } from './BotSideColumn';
+import { WorkPlaceholderChat } from './WorkPlaceholderChat';
 import { clearJumpAsk, useWorkView } from './workView';
 import { openSource } from './SourceDialog';
 
@@ -255,7 +256,7 @@ function sharedSurfaceOn(): boolean {
 
 function ChatBody() {
     const chat = useSelectedChat();
-    const { jumpAskId } = useWorkView();
+    const { jumpAskId, placeholderChat } = useWorkView();
     // 点「待答」：先切回 dir bot 会话（AskCard 只在它那儿），再重试跳转
     React.useEffect(() => {
         if (jumpAskId === null) return;
@@ -275,6 +276,16 @@ function ChatBody() {
             if (timer !== undefined) window.clearTimeout(timer);
         };
     }, [jumpAskId]);
+    // #312 u2：没配置 worker 的 Work 点卡片 → 中间对话区显示禁用的占位聊天窗（告诉用户发生了什么），
+    // 不导航到 worker 会话；只在当前确实是它所属的项目房时生效。
+    if (
+        placeholderChat !== null &&
+        chat !== undefined &&
+        chat.type === 'project' &&
+        chat.id === placeholderChat.projectId
+    ) {
+        return <WorkPlaceholderChat placeholder={placeholderChat} />;
+    }
     // worker 会话（`/chat/<sessionId>`）就是普通会话（同一套 EntityChatApp）——
     // 2026-12-30 用户：不要「← 返回 dir bot 会话」那条 bar（导航与工作视图都标了当前选中的 bot）。
     return (

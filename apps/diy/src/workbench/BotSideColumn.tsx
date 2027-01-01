@@ -50,7 +50,7 @@ import {
 } from '@diy-agent/entity-chat';
 
 import { BotCard, type BotCardState } from './BotCard';
-import { clearBotFocus, useWorkView, type WorkerLease } from './workView';
+import { clearBotFocus, clearWorkPlaceholder, openWorkPlaceholder, useWorkView, type WorkerLease } from './workView';
 import { openSource } from './SourceDialog';
 import { WorkItemDetailDialog, type WorkItemDetailRef } from './WorkItemDetailDialog';
 
@@ -593,7 +593,10 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     /** 没派 worker 的 Work：点它的占位 bot 卡 = 选中这个 Work（有 worker 会话选中时以 worker 为准） */
     const [selectedPlaceholderWorkId, setSelectedPlaceholderWorkId] = React.useState<string | null>(null);
     React.useEffect(() => {
-        if (activeWorkerSessionId !== null) setSelectedPlaceholderWorkId(null);
+        if (activeWorkerSessionId !== null) {
+            setSelectedPlaceholderWorkId(null);
+            clearWorkPlaceholder();
+        }
     }, [activeWorkerSessionId]);
     // 以 bot 为单位只选中一个：看的若是 worker 会话（activeWorkerSessionId），占位选中让位
     const placeholderSelected = activeWorkerSessionId === null ? selectedPlaceholderWorkId : null;
@@ -886,6 +889,44 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         const selected = hasWorkerSession
             ? workExecutor?.sessionId === activeWorkerSessionId
             : placeholderSelected === work.id;
+        /**
+         * 点一下卡（bot 卡 / Work 标题块共用，2027-01-01 #312 u2）：
+         *   1. 展开 / 折叠 WorkItem 列表（及步骤 / 事件）；
+         *   2. 打开聊天窗口：有 worker 会话 → 导航到 `/chat/<sessionId>`；
+         *      没配置 worker（无会话）→ 不导航，改为打开禁用的占位聊天窗（告诉用户发生了什么）。
+         */
+        const onCardClick = (): void => {
+            setExpandedOverride((prev) => ({ ...prev, [work.id]: !expanded }));
+            if (hasWorkerSession && workExecutor?.sessionId !== undefined) {
+                clearWorkPlaceholder();
+                void openWorkerByLease({
+                    workId: work.id,
+                    sessionId: workExecutor.sessionId,
+                    workerBotId: workExecutor.workerBotId,
+                    botId: workExecutor.botId,
+                    fencingToken: workExecutor.fencingToken,
+                    kind: workExecutor.kind,
+                });
+                return;
+            }
+            setSelectedPlaceholderWorkId(work.id);
+            openWorkPlaceholder({
+                workId: work.id,
+                projectId: chat.id,
+                workTitle: chatTitle(work),
+                ...(typeof number === 'number' ? { number } : {}),
+                reason:
+                    workExecutor === undefined
+                        ? '这个 Work 还没有执行者（还没派 worker，也没有 owner 自做）。'
+                        : workExecutor.kind === 'owner'
+                          ? '这个 Work 由 owner 自做，没有 worker 会话。'
+                          : '这个 Work 还没有 worker 会话（执行者已登记，会话还没建）。',
+            });
+            // 只能选中一个 bot：正在看别的 bot（worker）会话时，先回项目房让出选中
+            if (activeWorkerSessionId !== null) {
+                navigate(addressOf('project', chat.id.replace(/^proj:/, '')));
+            }
+        };
         return (
             <div
                 key={work.id}
@@ -924,10 +965,10 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                             state={workerState}
                             title={
                                 workExecutor === undefined
-                                    ? '还没有执行者 —— 点一下选中并展开这个 Work'
+                                    ? '还没有执行者 —— 点一下展开/折叠 WorkItem 列表，并打开占位聊天窗（禁用）'
                                     : hasWorkerSession
-                                      ? `打开这个 Work 的 worker 会话（执行者 ${workerName} · ${executorActivityOf(workActivity, workReviewState)} · ${WORK_REVIEW_STATE_LABEL[workReviewState]}）`
-                                      : `执行者：${workerName}（owner 自做 · ${WORK_REVIEW_STATE_LABEL[workReviewState]}）—— 点一下选中并展开这个 Work`
+                                      ? `打开这个 Work 的 worker 会话并展开/折叠（执行者 ${workerName} · ${executorActivityOf(workActivity, workReviewState)} · ${WORK_REVIEW_STATE_LABEL[workReviewState]}）`
+                                      : `执行者：${workerName}（owner 自做 · ${WORK_REVIEW_STATE_LABEL[workReviewState]}）—— 点一下展开/折叠，并打开占位聊天窗（禁用）`
                             }
                             dataAttrs={{
                                 'data-work-worker': work.id,
@@ -940,28 +981,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                 'data-review-state': workReviewState,
                                 ...(!hasWorkerSession ? { 'data-worker-placeholder': 'true' } : {}),
                             }}
-                            {...(hasWorkerSession
-                                ? {
-                                      onClick: () =>
-                                          void openWorkerByLease({
-                                              workId: work.id,
-                                              sessionId: workExecutor?.sessionId,
-                                              workerBotId: workExecutor?.workerBotId,
-                                              botId: workExecutor?.botId,
-                                              fencingToken: workExecutor?.fencingToken,
-                                              kind: workExecutor?.kind,
-                                          }),
-                                  }
-                                : {
-                                      onClick: () => {
-                                          setSelectedPlaceholderWorkId(work.id);
-                                          setExpandedOverride((prev) => ({ ...prev, [work.id]: true }));
-                                          // 只能选中一个 bot：正在看别的 bot（worker）会话时，先回项目房让出选中
-                                          if (activeWorkerSessionId !== null) {
-                                              navigate(addressOf('project', chat.id.replace(/^proj:/, '')));
-                                          }
-                                      },
-                                  })}
+                            // #312 u2：bot 卡与 Work 标题块点击合一（同一动作：展开/折叠 + 打开聊天窗口）
+                            onClick={onCardClick}
                         />
                     </div>
                     {readyForAccept ? (
@@ -1011,11 +1032,16 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                         type="button"
                         data-work-card={work.id}
                         aria-expanded={expanded}
-                        title={expanded ? '收起 Work 卡片' : '展开 Work 卡片（WorkItem / worker / 验收）'}
+                        title={
+                            expanded
+                                ? '收起 Work 卡片（并打开聊天窗口）'
+                                : '展开 Work 卡片（WorkItem / worker / 验收）并打开聊天窗口'
+                        }
                         className="flex w-full min-w-0 flex-col gap-1 rounded-md px-2 py-1.5 text-left hover:bg-accent"
-                        onClick={() => setExpandedOverride((prev) => ({ ...prev, [work.id]: !expanded }))}
+                        onClick={onCardClick}
                     >
-                        <div className="flex min-w-0 items-start gap-1.5 pr-6">
+                        {/* #312 u1：第一行 = 折叠箭头 + #编号 + 优先级 + 主状态 + 评审态；标题单独下一行，不挤占空间 */}
+                        <div className="flex min-w-0 items-center gap-1.5 pr-6">
                             <span className="shrink-0 text-muted-foreground">{expanded ? '▾' : '▸'}</span>
                             <span className="shrink-0 text-muted-foreground">
                                 #{typeof number === 'number' ? number : '?'}
@@ -1026,18 +1052,20 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                     title={`Work 优先级 ${workPriority}（= WorkItems 的最大优先级投影）`}
                                 />
                             )}
-                            <span className="min-w-0 flex-1 break-words">{chatTitle(work)}</span>
                             {opts.legacy === true ? (
                                 <span className="shrink-0 rounded-full border border-border px-1.5">历史任务</span>
                             ) : null}
                             <span
-                                className={`shrink-0 ${WORK_MAIN_STATE_TONE[workMainState]}`}
+                                className={`ml-auto shrink-0 ${WORK_MAIN_STATE_TONE[workMainState]}`}
                                 data-work-main-state={workMainState}
                                 title={`Work 主状态：${WORK_MAIN_STATE_LABEL[workMainState]}（按生命周期 / WorkItem / 执行者活动推导；评审态是次要素）`}
                             >
                                 {WORK_MAIN_STATE_LABEL[workMainState]}
                             </span>
                             <ReviewStateBadge state={workReviewState} />
+                        </div>
+                        <div className="min-w-0 break-words pl-3.5" data-work-title>
+                            {chatTitle(work)}
                         </div>
                         {loaded === undefined ? (
                             <div className="pl-3.5 text-muted-foreground">读取中…</div>
@@ -1159,6 +1187,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                 dataAttrs={{ 'data-dir-bot-entry': 'true' }}
                 onClick={() => {
                     setSelectedPlaceholderWorkId(null);
+                    clearWorkPlaceholder();
                     if (activeWorkerSessionId !== null) {
                         navigate(addressOf('project', chat.id.replace(/^proj:/, '')));
                     }

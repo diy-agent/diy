@@ -32,6 +32,28 @@ export function isRefType(type: string): type is RefType {
     return REF_TYPES.has(type);
 }
 
+/**
+ * WorkItem 跨 Work 引用的 id 组合方式（#312 u4）：`<workId>::<workItemId>`。
+ *
+ * 为什么：`work_items` 的主键是 `(work_id, id)` —— `u1` 这类 id 在库里有 200+ 个重复
+ * （每个 Work 自己从 u1 开始编）。旧的裸 `workitem:<id>` 只在「当前房 = 那个 Work」时
+ * 有意义；支持 `#312.1` 跨 Work 引用后，id 必须能唯一定位到 Work。
+ */
+export const WORKITEM_REF_SEP = '::';
+
+export function workItemRefIdOf(workId: string, workItemId: string): string {
+    return `${workId}${WORKITEM_REF_SEP}${workItemId}`;
+}
+
+/** 解析 `workItemRefIdOf` 的产物；不是组合 id（老引用 / 裸 id）返回 undefined */
+export function parseWorkItemRefId(raw: string): { workId: string; workItemId: string } | undefined {
+    const at = raw.lastIndexOf(WORKITEM_REF_SEP);
+    if (at <= 0) return undefined;
+    const workId = raw.slice(0, at);
+    const workItemId = raw.slice(at + WORKITEM_REF_SEP.length);
+    return workId === '' || workItemId === '' ? undefined : { workId, workItemId };
+}
+
 /** 一条正文引用记号（渲染 / 解析共用） */
 export interface RefToken {
     readonly type: RefType;

@@ -15,6 +15,7 @@ import {
     mentionLabelOf,
     mentionQuery,
     moveActive,
+    refLabelOf,
     refLinkOf,
     refQuery,
     type MentionCandidate,
@@ -58,15 +59,25 @@ const MENTION_FILTERS = [
 ] as const;
 type MentionFilter = (typeof MENTION_FILTERS)[number]['value'];
 
-/** u104：# 候选的类别筛选（WorkItem；批 2026-12-28 退役） */
+/** u104 / #312 u4：# 候选的类别筛选（Work / WorkItem） */
 const REF_FILTERS = [
     { value: 'all', label: '全部' },
+    { value: 'task', label: 'Work' },
     { value: 'workitem', label: 'WorkItem' },
 ] as const;
 type RefFilter = (typeof REF_FILTERS)[number]['value'];
 
+/** 触发符：@ = 提及（mentionLabelOf）；# = 引用（refLabelOf：`#312` / `#312.1`） */
+export type TriggerSigil = 'mention' | 'ref';
+
 /** @ / # 选中项的右侧详情（u103：与 slash 同一个半屏分栏模式） */
-function MentionDetailPane({ candidate }: { candidate: MentionCandidate | null }): React.JSX.Element {
+function MentionDetailPane({
+    candidate,
+    sigil = 'mention',
+}: {
+    candidate: MentionCandidate | null;
+    sigil?: TriggerSigil;
+}): React.JSX.Element {
     if (candidate === null) {
         return (
             <div className="flex h-full min-h-0 flex-col gap-2" data-mention-detail>
@@ -75,8 +86,8 @@ function MentionDetailPane({ candidate }: { candidate: MentionCandidate | null }
             </div>
         );
     }
-    const label = mentionLabelOf(candidate);
-    const showTitle = candidate.kind === 'task' ? candidate.parent === undefined : true;
+    const label = sigil === 'ref' ? refLabelOf(candidate) : mentionLabelOf(candidate);
+    const showTitle = candidate.kind === 'task' ? sigil === 'ref' || candidate.parent === undefined : true;
     return (
         <div className="flex h-full min-h-0 flex-col gap-2" data-mention-detail>
             <div className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
@@ -88,7 +99,12 @@ function MentionDetailPane({ candidate }: { candidate: MentionCandidate | null }
             {showTitle && candidate.title !== undefined && candidate.title !== '' && (
                 <div className="shrink-0 break-words text-sm text-foreground">{candidate.title}</div>
             )}
-            {candidate.kind === 'workitem' && candidate.parent !== undefined && candidate.parent !== '' && (
+            {candidate.kind === 'workitem' && candidate.workNumber !== undefined && (
+                <div className="shrink-0 font-mono text-xs text-muted-foreground">
+                    {`所属 Work #${String(candidate.workNumber)}${candidate.workTitle === undefined || candidate.workTitle === '' ? '' : ` ${candidate.workTitle}`}`}
+                </div>
+            )}
+            {candidate.kind === 'workitem' && candidate.workNumber === undefined && candidate.parent !== undefined && candidate.parent !== '' && (
                 <div className="shrink-0 font-mono text-xs text-muted-foreground">
                     {`所在批 #B${candidate.parent}`}
                 </div>
@@ -109,9 +125,29 @@ function MentionDetailPane({ candidate }: { candidate: MentionCandidate | null }
     );
 }
 
+function escapeHtml(text: string): string {
+    return text.replace(/[&<>\u0022\u0027]/g, (ch) => {
+        const entity: Record<string, string> = {
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;',
+        };
+        return entity[ch] ?? ch;
+    });
+}
+
 /**
  * 搜索词高亮（u87）：把命中区间渲染成 <mark>。
  * ranges 是闭区间、已排序合并（fuzzy-match.ts 保证；u87）。
+ *
+ * 2027-01-01（Work #312 u6）：内容改走**非受管**的 `dangerouslySetInnerHTML`。
+ * 原因：豆包扩展的 `doubao-vocabulary-highlight` 会把列表里的英文文本节点包进自己的
+ * 自定义元素；而原来这里是 React 管理的 `<mark>` + 文本片段，查询一变（敲第一个字符）
+ * 就重新切分字符 > 需要 `removeChild/insertBefore` 被搬走的文本节点 → react-dom 抛
+ * `NotFoundError` → 根错误边界弹「界面报错了」提示（`@` 菜单没有这个高亮组件，所以不触发）。
+ * 改成整段 innerHTML 写入后，React 只更新这一个 span 的属性，不再逐节点对账树。
  */
 export function HighlightedText({
     text,
@@ -120,26 +156,21 @@ export function HighlightedText({
     text: string;
     ranges: readonly MatchRange[];
 }): React.JSX.Element {
-    if (ranges.length === 0 || text === '') return <>{text}</>;
-    const parts: React.ReactNode[] = [];
-    let cursor = 0;
-    for (const [start, end] of ranges) {
-        const from = Math.max(cursor, Math.min(start, text.length));
-        const to = Math.min(end, text.length - 1);
-        if (to < from) continue;
-        if (from > cursor) parts.push(text.slice(cursor, from));
-        parts.push(
-            <mark
-                key={`${String(from)}-${String(to)}`}
-                className="rounded-sm bg-primary/30 text-foreground"
-            >
-                {text.slice(from, to + 1)}
-            </mark>,
-        );
-        cursor = to + 1;
+    let html = escapeHtml(text);
+    if (ranges.length > 0 && text !== '') {
+        html = '';
+        let cursor = 0;
+        for (const [start, end] of ranges) {
+            const from = Math.max(cursor, Math.min(start, text.length));
+            const to = Math.min(end, text.length - 1);
+            if (to < from) continue;
+            if (from > cursor) html += escapeHtml(text.slice(cursor, from));
+            html += `<mark class="rounded-sm bg-primary/30 text-foreground">${escapeHtml(text.slice(from, to + 1))}</mark>`;
+            cursor = to + 1;
+        }
+        if (cursor < text.length) html += escapeHtml(text.slice(cursor));
     }
-    if (cursor < text.length) parts.push(text.slice(cursor));
-    return <>{parts}</>;
+    return <span className="contents" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /**
@@ -223,11 +254,14 @@ export function MentionMenu({
     activeIndex,
     onPick,
     onHover,
+    sigil = 'mention',
 }: {
     candidates: readonly MentionCandidate[];
     activeIndex: number;
     onPick: (candidate: MentionCandidate) => void;
     onHover: (index: number) => void;
+    /** 触发符：@ = 提及；# = 引用（显示 `#312` / `#312.1`） */
+    sigil?: TriggerSigil;
 }) {
     // 高亮跟着滚（与 / 命令那个列表同一个毛病：选到下面几行时不会自动滚）
     const listRef = React.useRef<HTMLUListElement | null>(null);
@@ -246,9 +280,13 @@ export function MentionMenu({
                 //   · task：`@23` 淡色 + `项目 - 标题` 普通色（没有项目时只给标题）；
                 //   · workitem / batch：`#W5` / `#B31`（面包屑）淡色 + 标题普通色；
                 //   · project / global / bot：本就是 名（淡色）+ 描述（普通色）。
-                const label = mentionLabelOf(candidate);
+                const label = sigil === 'ref' ? refLabelOf(candidate) : mentionLabelOf(candidate);
                 const workPrefix =
-                    candidate.number === undefined ? `@${candidate.name}` : `@${candidate.number}`;
+                    sigil === 'ref'
+                        ? label
+                        : candidate.number === undefined
+                          ? `@${candidate.name}`
+                          : `@${candidate.number}`;
                 const workTitle = candidate.title ?? '';
                 const workDesc =
                     candidate.parent !== undefined && candidate.parent !== ''
@@ -258,7 +296,7 @@ export function MentionMenu({
                         : workTitle;
                 const showTitle = candidate.kind === 'task' ? workDesc !== '' : true;
                 return (
-                <li key={candidate.id}>
+                <li key={`${candidate.kind ?? 'bot'}:${candidate.id}`}>
                     <button
                         role="option"
                         data-mention-index={index}
@@ -507,7 +545,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
      * slash 弹层（u86）：占满上半屏 —— 从视口顶到 50vh、横向铺满整个视口。
      * fixed 相对视口定位（不靠父级的 relative 上下文，那层只包住输入区、宽不是整屏）。
      */
-    const slashOpen = !menuOpen && !dismissed && slashQuery !== null && slashItems.length > 0;
+    const slashOpen = !menuOpen && !refMenuOpen && !dismissed && slashQuery !== null && slashItems.length > 0;
     /**
      * 半屏选择器的高度（u88/u103）：null = 默认 50%（上半屏）；拖底边改成 px，
      * 所有选择器（slash / @ / # / + 技能屏）**共用这一份状态与同一个 localStorage key**。
@@ -599,7 +637,11 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         insertCommand(value, { replace: true });
     };
 
-    const pick = (candidate: MentionCandidate, tokenLength: number = mentionTokenLength) => {
+    const pick = (
+        candidate: MentionCandidate,
+        tokenLength: number = mentionTokenLength,
+        sigil: TriggerSigil = 'mention',
+    ) => {
         // 任务 / 项目 / WorkItem / 批候选 ⇒ 形成统一引用 chip（u95：`[显示](ref:<type>:<id>)`）
         if (
             (candidate.kind === 'task' ||
@@ -609,7 +651,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
             candidate.id !== ''
         ) {
             const editor = editorRef.current;
-            const label = mentionLabelOf(candidate);
+            const label = sigil === 'ref' ? refLabelOf(candidate) : mentionLabelOf(candidate);
             if (editor !== null) {
                 editor.insertMention(candidate.kind, candidate.id, label, tokenLength);
             } else {
@@ -639,6 +681,8 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
      */
     const [workHover, setWorkHover] = React.useState<{
         candidate: MentionCandidate;
+        /** 是否来自 `#` 引用候选（显示 refLabelOf：`#312` / `#312.1`） */
+        fromRef: boolean;
         left: number;
         bottom: number;
     } | null>(null);
@@ -676,7 +720,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
 
     const taskChipAt = (
         target: EventTarget | null,
-    ): { candidate: MentionCandidate; element: HTMLElement } | undefined => {
+    ): { candidate: MentionCandidate; fromRef: boolean; element: HTMLElement } | undefined => {
         if (!(target instanceof Element)) return undefined;
         const element = target.closest<HTMLElement>('[data-mention-kind]');
         if (element === null) return undefined;
@@ -687,7 +731,9 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
             element.dataset.mentionKind,
             element.dataset.mentionId,
         );
-        return candidate === undefined ? undefined : { candidate, element };
+        if (candidate === undefined) return undefined;
+        const fromRef = refCandidates.some((item) => item.id === candidate.id && item.kind === candidate.kind);
+        return { candidate, fromRef, element };
     };
 
     const onComposerMouseOver = (event: React.MouseEvent): void => {
@@ -710,6 +756,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         const rect = found.element.getBoundingClientRect();
         setWorkHover({
             candidate: found.candidate,
+            fromRef: found.fromRef,
             left: Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - 320)),
             bottom: window.innerHeight - rect.top + 6,
         });
@@ -774,7 +821,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
             // IME 组合态：这里的回车 / Tab / 方向键都是输入法自己的，先让它上屏 / 选词
             if (event.isComposing) return false;
             // 斜杠菜单：上下选、Enter/Tab 确认、Esc 收起（不把前面已经写好的正文清掉）
-            if (!menuOpen && !dismissed && slashItems.length > 0) {
+            if (!menuOpen && !refMenuOpen && !dismissed && slashItems.length > 0) {
                 if (event.key === 'Escape') {
                     event.preventDefault();
                     setDismissed(true);
@@ -820,7 +867,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     // 否则按下去什么都不发生，看着就是「没效果」
                     if (picked !== undefined) {
                         event.preventDefault();
-                        pick(picked, refTokenLength);
+                        pick(picked, refTokenLength, 'ref');
                         return true;
                     }
                 }
@@ -1028,8 +1075,9 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                 <MentionMenu
                                     candidates={refMatches}
                                     activeIndex={refActive}
-                                    onPick={(candidate) => pick(candidate, refTokenLength)}
+                                    onPick={(candidate) => pick(candidate, refTokenLength, 'ref')}
                                     onHover={setRefActive}
+                                    sigil="ref"
                                 />
                             )
                         }
@@ -1051,6 +1099,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                             ) : (
                                 <MentionDetailPane
                                     candidate={activePicker === 'mention' ? activeMentionCandidate : activeRefCandidate}
+                                    sigil={activePicker === 'ref' ? 'ref' : 'mention'}
                                 />
                             )
                         }
@@ -1080,7 +1129,9 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     >
                         <div className="flex items-baseline gap-2">
                             <span className="shrink-0 font-mono text-muted-foreground">
-                                {mentionLabelOf(workHover.candidate)}
+                                {workHover.fromRef
+                                    ? refLabelOf(workHover.candidate)
+                                    : mentionLabelOf(workHover.candidate)}
                             </span>
                             {workHover.candidate.kind !== 'task' && (
                                 <span className="min-w-0 flex-1 truncate font-medium text-foreground">
@@ -1102,13 +1153,15 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                         else openWork?.(workHover.candidate.id);
                                     }}
                                 >
-                                    {workHover.candidate.kind === 'project'
-                                        ? '打开项目'
-                                        : workHover.candidate.kind === 'global'
-                                          ? '打开全局'
-                                          : workHover.candidate.kind === 'workitem'
-                                            ? '定位WorkItem'
-                                            : '打开任务'}
+                                    {workHover.fromRef
+                                        ? '打开 Work'
+                                        : workHover.candidate.kind === 'project'
+                                          ? '打开项目'
+                                          : workHover.candidate.kind === 'global'
+                                            ? '打开全局'
+                                            : workHover.candidate.kind === 'workitem'
+                                              ? '定位WorkItem'
+                                              : '打开任务'}
                                 </Button>
                             ) : null}
                         </div>

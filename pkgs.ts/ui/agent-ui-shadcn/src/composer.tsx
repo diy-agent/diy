@@ -21,6 +21,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, cn } from '@diy-agent/ui
 
 import { AttachmentsRow, useComposerAttachments, type AttachmentUploader } from './attachments';
 import { ComposerEditor, type ComposerEditorHandle } from './composer-editor';
+import { searchSkillHits } from './chat-view/fuzzy-match';
 import { slashTriggerOf } from './slash-trigger';
 
 export { slashTriggerOf };
@@ -39,21 +40,15 @@ export interface SlashMenuState {
     items: readonly SlashCandidate[];
 }
 
-/** 由输入草稿 + 技能清单算出 slash 候选（纯函数，便于单测） */
+/** 由输入草稿 + 技能清单算出 slash 候选（纯函数，便于单测；搜索走统一的 skill 搜索判据） */
 export function slashCandidatesOf(draft: string, skills: readonly AgentSkillInfo[]): SlashMenuState | undefined {
     const trigger = slashTriggerOf(draft);
     if (trigger === null) return undefined;
-    const tokens = trigger.query
-        .toLowerCase()
-        .split(/\s+/)
-        .filter((part) => part !== '');
-    const items: SlashCandidate[] = [];
-    for (const skill of skills) {
-        const haystack = `skill ${skill.name} ${skill.desc}`.toLowerCase();
-        if (tokens.every((token) => haystack.includes(token))) {
-            items.push({ name: skill.name, desc: skill.desc, command: `/skill:${skill.name} ` });
-        }
-    }
+    const items: SlashCandidate[] = searchSkillHits(skills, trigger.query).map((hit) => ({
+        name: hit.skill.name,
+        desc: hit.skill.desc,
+        command: `/skill:${hit.skill.name} `,
+    }));
     return items.length === 0 ? undefined : { tokenLength: trigger.tokenLength, query: trigger.query, items };
 }
 

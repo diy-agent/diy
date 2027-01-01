@@ -57,6 +57,18 @@ describe('searchSkills', () => {
         expect(names(searchSkills(skills, '理解需求'))[0]).toBe('挖需求');
         expect(names(searchSkills(skills, '重启后验证'))[0]).toBe('diy-ship');
     });
+
+    it('#312 u5 统一搜索算法：name 命中永远排在 desc 命中前面', () => {
+        const withDescHit: ChatSkill[] = [
+            { name: 'dev-flow-dev', desc: '正式开发 diy 改动时用', source: 'global', path: '/s/a' },
+            { name: 'diy-ship', desc: '要 PR / merge main', source: 'global', path: '/s/b' },
+            { name: 'diy-spike', desc: '试探性开发', source: 'global', path: '/s/c' },
+        ];
+        // 旧 Fuse 单字段会把 dev-flow-dev（只是 desc 里提了 diy）排到 diy-ship（name 命中）前面
+        const ranked = names(searchSkills(withDescHit, 'diy'));
+        expect(ranked.slice(0, 2).sort()).toEqual(['diy-ship', 'diy-spike']);
+        expect(ranked[2]).toBe('dev-flow-dev');
+    });
 });
 
 const marked = (text: string, ranges: readonly MatchRange[]): string =>

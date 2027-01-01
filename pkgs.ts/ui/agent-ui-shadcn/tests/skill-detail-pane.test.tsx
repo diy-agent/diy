@@ -19,7 +19,8 @@ describe('SkillDetailPane', () => {
                 }}
             />,
         );
-        expect(html).toContain('/skill:diy-spike');
+        // 高亮组件始终包一层固定 span（#312 u6 抗第三方改写），按纯文本核对命令串
+        expect(html.replace(/<[^>]+>/g, '')).toContain('/skill:diy-spike');
         expect(html).toContain('global');
         expect(html).toContain('/Users/you/.agents/skills/diy-spike/SKILL.md');
         expect(html).toContain(desc);
