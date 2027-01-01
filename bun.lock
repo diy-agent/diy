@@ -657,6 +657,16 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/common/watch": {
+      "name": "@diy-agent/watch",
+      "version": "0.1.0",
+      "devDependencies": {
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/core/dev-paths": {
       "name": "@diy-agent/dev-paths",
       "version": "0.1.3",
@@ -1211,6 +1221,8 @@
     "@diy-agent/tools": ["@diy-agent/tools@workspace:pkgs.ts/agent/tools"],
 
     "@diy-agent/ui-shadcn": ["@diy-agent/ui-shadcn@workspace:pkgs.ts/ui/shadcn"],
+
+    "@diy-agent/watch": ["@diy-agent/watch@workspace:pkgs.ts/common/watch"],
 
     "@diy-agent/work": ["@diy-agent/work@workspace:pkgs.ts/agent/work"],
 

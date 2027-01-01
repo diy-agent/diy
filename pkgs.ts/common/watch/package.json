@@ -1,0 +1,28 @@
+{
+    "name": "@diy-agent/watch",
+    "version": "0.1.0",
+    "private": true,
+    "description": "公共巡检引擎 @diy-agent/watch（common 包群，业务无关）：Finding / WatchRule<S> 纯函数规则 / createWatcher（everyMs 周期 + seen 去重 + 冷却 + 消解 + 手动 scanOnce）+ 通用内置规则（clock-gap 睡眠/时钟跳变）。不 import agent/protocol/work/app",
+    "files": [
+        "src/"
+    ],
+    "type": "module",
+    "scripts": {
+        "test": "vitest run"
+    },
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "dependencies": {},
+    "devDependencies": {
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}
