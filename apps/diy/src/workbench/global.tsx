@@ -96,7 +96,7 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                 {
                     // watch 收件箱（Work #347 u1 · lab 原型）：状态式 incident 列表 + open 角标
                     id: 'watch-inbox',
-                    label: 'watch 收件箱：等你答 / 等你验收 / 停滞在办（当前 open 条数）',
+                    label: 'watch 收件箱：等你答 / 待验收 / 停滞在办（当前 open 条数）',
                     glyph: <WatchInboxButton />,
                     standalone: true,
                 },

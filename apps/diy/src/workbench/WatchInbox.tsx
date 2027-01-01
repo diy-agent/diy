@@ -2,7 +2,7 @@
 //
 // 状态式、不是消息流：一条 = 一个当前仍成立的问题（stalled / ask_pending / ready 三种 kind）；
 // 条件消失自动 resolved；角标 = 当前 open 的条数；可忽略（带原因）/ 已处理 / 恢复。
-// 面板按 kind 分组：等你答 / 等你验收 / 停滞在办。点标题跳到它所属的项目页（或会话）。
+// 面板按 kind 分组：等你答 / 待验收 / 停滞在办。点标题跳到它所属的项目页（或会话）。
 
 import * as React from 'react';
 import { CheckCircle2, Inbox, RotateCcw } from 'lucide-react';
@@ -17,7 +17,7 @@ const KIND_ORDER: readonly WatchIncidentRow['kind'][] = ['ask_pending', 'ready',
 
 const KIND_META: Record<WatchIncidentRow['kind'], { label: string; tone: string }> = {
     ask_pending: { label: '等你答', tone: 'text-sky-500' },
-    ready: { label: '等你验收', tone: 'text-amber-500' },
+    ready: { label: '待验收', tone: 'text-amber-500' },
     stalled: { label: '停滞在办', tone: 'text-muted-foreground' },
 };
 
@@ -64,8 +64,9 @@ function evidenceText(incident: WatchIncidentRow, now: number): string {
             parts.push(`${String(doneCount)} 条 WorkItem 已标 done 待人验收`);
         }
         const eligibility = ev['eligibility'] as { eligible?: boolean; blockers?: unknown } | undefined;
-        if (eligibility?.eligible === true) parts.push('auto 挡可收');
-        else if (Array.isArray(eligibility?.blockers) && eligibility.blockers.length > 0) {
+        if (eligibility?.eligible === true) {
+            parts.push('auto 挡可收（flow-loop 已暂停：无人自动收，需人点或等恢复）');
+        } else if (Array.isArray(eligibility?.blockers) && eligibility.blockers.length > 0) {
             parts.push(eligibility.blockers.map(String).join('；'));
         }
         const pendingAsks = typeof ev['pendingAsks'] === 'number' ? ev['pendingAsks'] : 0;
