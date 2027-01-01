@@ -151,6 +151,11 @@ function stateTextOf(notice: NoticeRow): string {
 }
 
 function jumpToNotice(notice: NoticeRow): void {
+    // cost 异常：跳到该房间的花费分析页（Work #347 u5；evidence.costPath 同口径）
+    if (notice.channel === 'cost' && notice.subjectKind === 'chat' && notice.subjectId !== '') {
+        navigate(addressOf('cost', `chat:${notice.subjectId}`));
+        return;
+    }
     // 有 workId：跳到项目页并滚动高亮那张 Work 卡片（#347 u4）
     if (notice.workId !== null && notice.workId !== '') {
         requestWorkFocus(notice.workId);

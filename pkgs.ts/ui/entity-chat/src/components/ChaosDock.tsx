@@ -142,7 +142,7 @@ const SIM_LEVELS: ReadonlyArray<{ value: 'silent' | 'inbox' | 'os'; label: strin
     { value: 'os', label: 'OS', hint: '进状态箱 + 弹一次 OS 系统通知' },
 ];
 
-/** 通知模拟 / 监控值模拟（Work #347 u3）：造状态式 / 一次性 notice、各 level 各一例、监控值例子。 */
+/** 通知模拟 / 异常花费模拟（Work #347 u3）：造状态式 / 一次性 notice、各 level 各一例、监控值例子。 */
 function SimNoticeSection() {
     const [title, setTitle] = React.useState('模拟：自定义通知');
     const [body, setBody] = React.useState('来自模拟测试面板的通知');
@@ -191,10 +191,10 @@ function SimNoticeSection() {
     return (
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 text-xs" data-sim-notice>
             <div className="rounded-md border border-border bg-muted/30 px-2 py-1.5">
-                <div className="font-medium">通知模拟 / 监控值模拟</div>
+                <div className="font-medium">通知模拟 / 异常花费模拟</div>
                 <p className="mt-0.5 text-muted-foreground">
                     造出来的 notice 进顶栏「状态箱」：状态式（有 condition）条件消失自动 resolved；一次性事件只能已读/忽略、留在历史。
-                    level：静默（不弹角标）/ 站内（角标）/ OS（弹一次系统通知）。
+                    level：静默（不弹角标）/ 站内（角标）/ OS（弹一次系统通知）。「异常花费」示例对应真实的 channel=cost 异常（我们破坏缓存）。
                 </p>
             </div>
             <div className="flex flex-wrap items-center gap-1">
@@ -216,14 +216,14 @@ function SimNoticeSection() {
                     level: 'inbox',
                     evidence: { amount: 12, currency: 'USD' },
                 })}
-                {quick('监控值：花费 $123 超阈值 $20', 'data-sim-metric', {
+                {quick('异常花费：我们破坏缓存 3 次', 'data-sim-metric', {
                     mode: 'stateful',
                     channel: 'cost',
-                    kind: 'cost-threshold',
-                    title: '模拟：今日花费 $123 超阈值 $20',
-                    body: '监控值模拟（channel=cost，带数值 evidence）；60 秒后条件消失自动 resolved。',
+                    kind: 'cost-cache-bug',
+                    title: '模拟：我们破坏缓存 3 次、多付 $0.12',
+                    body: '异常花费示例（channel=cost，带 bugN / wasted 数值 evidence）；60 秒后条件消失自动 resolved。',
                     level: 'inbox',
-                    evidence: { todayCost: 123, threshold: 20, currency: 'USD' },
+                    evidence: { chatId: 'sim', bugN: 3, wasted: 0.12, currency: 'USD', costPath: '/cost/chat/sim' },
                     resolveAfterSeconds: 60,
                 })}
             </div>

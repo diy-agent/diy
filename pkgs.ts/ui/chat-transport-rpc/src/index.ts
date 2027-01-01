@@ -710,6 +710,7 @@ export class RpcChatClient implements ChatClient {
                 view?: NoticeView;
                 channel?: string;
                 level?: NoticeRow['level'];
+                subjectId?: string;
                 q?: string;
                 limit?: number;
                 offset?: number;

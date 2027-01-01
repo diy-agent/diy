@@ -108,6 +108,8 @@ export interface NoticeFilter {
     view?: NoticeView;
     channel?: string;
     level?: NoticeLevel;
+    /** 只看这个主体（如房间 id）；CostAlertBanner 与状态箱共用同一条 notice 用 */
+    subjectId?: string;
     /** 搜索（标题 / 正文 / channel / kind / id / evidence） */
     q?: string;
     /** 分页（缺省 20；上限 500） */
@@ -125,7 +127,7 @@ function likeEscape(text: string): string {
 
 /** 拼 where（view / channel / level / q）；列表、计数、统计共用一份判据 */
 function buildNoticeWhere(
-    filter: { view?: NoticeView; channel?: string; level?: NoticeLevel; q?: string },
+    filter: { view?: NoticeView; channel?: string; level?: NoticeLevel; q?: string; subjectId?: string },
     opts: { withView: boolean },
 ): { clause: string; params: string[] } {
     const where: string[] = [];
@@ -143,6 +145,10 @@ function buildNoticeWhere(
     if (filter.level !== undefined) {
         where.push('level = ?');
         params.push(filter.level);
+    }
+    if (filter.subjectId !== undefined && filter.subjectId !== '') {
+        where.push('subject_id = ?');
+        params.push(filter.subjectId);
     }
     const q = filter.q?.trim() ?? '';
     if (q !== '') {
@@ -386,7 +392,9 @@ export function createNoticeStore(db: DbWriter) {
     };
 
     /** 符合过滤条件的总数（分页加载更多用；同 listNotices 的 where，不截 limit） */
-    const countNotices = (filter: { view?: NoticeView; channel?: string; level?: NoticeLevel; q?: string } = {}): number => {
+    const countNotices = (
+        filter: { view?: NoticeView; channel?: string; level?: NoticeLevel; q?: string; subjectId?: string } = {},
+    ): number => {
         const { clause, params } = buildNoticeWhere(filter, { withView: true });
         const row = db.prepare(`SELECT COUNT(*) AS n FROM notices ${clause}`).get(...params) as
             | { n?: unknown }

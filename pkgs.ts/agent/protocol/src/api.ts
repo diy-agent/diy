@@ -2581,6 +2581,7 @@ export const noticesApi = diy.group({
                 channel: z.string().min(1).optional().describe('只看这个 channel（watch / cost / system / sim …）'),
                 level: z.enum(['silent', 'inbox', 'os']).optional().describe('只看这个 level（静默 / 站内 / OS）'),
                 q: z.string().optional().describe('搜索（标题 / 正文 / channel / kind / id / evidence）'),
+                subjectId: z.string().min(1).optional().describe('只看这个主体（如房间 id；横幅与状态箱共用同一条 notice）'),
                 limit: z.number().int().min(1).max(500).optional().describe('每页条数（缺省 20，上限 500）'),
                 offset: z.number().int().min(0).optional().describe('偏移（分页加载更多用；缺省 0）'),
             },

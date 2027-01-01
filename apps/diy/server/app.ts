@@ -89,6 +89,7 @@ import {
 } from './cache-ttl';
 import { workerActivityByWork } from './worker-activity';
 import { mountWatchWiring, type WatchWiring } from './watch-wiring';
+import { costAnomalyByChat, mountCostNoticeWatch, sumCostAnomaly, type CostNoticeWatch } from './cost-notices';
 import { createActivityFeed } from '@diy-agent/activity-feed';
 import { AlertLedger, alertForTurnFailure, pendingRestartAskInput } from '@diy-agent/attention';
 import { backfillFlowWorkLevel, type FlowBackfillDb } from './flow-backfill';
@@ -596,6 +597,8 @@ let workStepsTimer: ReturnType<typeof setInterval> | undefined;
 let alertLedger = new AlertLedger();
 /** 观测巡检装配（Work #338 u5）：agent / work / wake 三个 Watcher + ask 超时升级扫描（见 `./watch-wiring`） */
 let watchWiring: WatchWiring | undefined;
+/** 花费异常 → 状态箱 channel=cost 扫描（Work #347 u5） */
+let costNoticeWatch: CostNoticeWatch | undefined;
 
 /** 记一条提醒并推一次活动帧（同 id 已存在则忽略） */
 function pushAlert(input: Parameters<AlertLedger['add']>[0]): void {
@@ -3576,22 +3579,14 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
                 });
                 if (url.searchParams.get('summary') === '1') {
-                    /* 标记收敛到**当前版本**（2026-12-19 用户）：升级后旧版本出的 bug 不再持续报警 */
-                    const agg = (attr: string): { n: number; wasted: number } => {
-                        let n = 0;
-                        let wasted = 0;
-                        for (const r of data.requests) {
-                            if (r.attr !== attr) continue;
-                            if (attr === 'self' && currentVersion !== '' && r.appVersion !== currentVersion) continue;
-                            n += 1;
-                            wasted += r.wasted ?? 0;
-                        }
-                        return { n, wasted };
-                    };
+                    /* 唯一判据 costAnomalyByChat（与状态箱 channel=cost 扫描同一份算法）；
+                       标记收敛到**当前版本**（2026-12-19 用户）：升级后旧版本出的 bug 不再持续报警 */
+                    const map = costAnomalyByChat(data, currentVersion, scope === 'chat' ? chat : undefined);
+                    const summary = sumCostAnomaly(map);
                     json(res, 200, {
                         total: data.requests.length,
-                        bug: agg('self'),
-                        warn: agg('provider'),
+                        bug: summary.bug,
+                        warn: summary.warn,
                         currentVersion,
                         currentCommit: currentBuildCommit,
                     });
@@ -4290,6 +4285,8 @@ export async function createDiyApp(opts: {
     activityFeed.reset();
     watchWiring?.stop();
     watchWiring = undefined;
+    costNoticeWatch?.stop();
+    costNoticeWatch = undefined;
     alertLedger = new AlertLedger();
 
     await mkdir(config.home, { recursive: true });
@@ -4674,6 +4671,24 @@ export async function createDiyApp(opts: {
         log: (level, text, data) => (level === 'warn' ? log.warn(text, data ?? {}) : log.info(text, data ?? {})),
     });
     watchWiring.start();
+    costNoticeWatch = mountCostNoticeWatch({
+        store,
+        analyze: async () => {
+            const data = await readCostAnalysis({
+                pricing: modelPricing,
+                db: store.db,
+                home: config.home,
+                scope: 'all',
+                modelConfigPath: config.modelConfigPath,
+                ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
+                ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
+            });
+            return { data, currentVersion: currentAppVersion };
+        },
+        broadcastActivity: () => broadcastActivity(),
+        log: (level, text, data) => (level === 'warn' ? log.warn(text, data ?? {}) : log.info(text, data ?? {})),
+    });
+    costNoticeWatch.start();
     startCacheTtlRefresh();
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
@@ -5407,6 +5422,7 @@ export async function createDiyApp(opts: {
                     const base = {
                         ...(input.channel === undefined ? {} : { channel: input.channel }),
                         ...(input.level === undefined ? {} : { level: input.level }),
+                        ...(input.subjectId === undefined ? {} : { subjectId: input.subjectId }),
                         ...(input.q === undefined || input.q.trim() === '' ? {} : { q: input.q }),
                     };
                     const counts = await store.noticeStats(base);
@@ -7935,6 +7951,8 @@ export async function createDiyApp(opts: {
         }
         watchWiring?.stop();
         watchWiring = undefined;
+        costNoticeWatch?.stop();
+        costNoticeWatch = undefined;
         alertLedger.clear();
         if (cacheTtlTimer !== undefined) {
             clearInterval(cacheTtlTimer);
