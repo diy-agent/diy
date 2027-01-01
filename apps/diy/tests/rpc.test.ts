@@ -1796,11 +1796,13 @@ describe('works.worker.* RPC（v3：assign 换人 / list 派生读模型+activit
             expect(changed[1]?.data).toMatchObject({ toKind: 'worker', reason: '换一个' });
             expect(events.events.some((event) => ['worker_assigned', 'worker_released', 'worker_revoked', 'worker_expired'].includes(event.kind))).toBe(false);
 
-            // worker 不能换执行者（callerBotId = worker → 拒）
+            // worker 不能换执行者（caller 取 ctx.actor bot id = worker → 拒）
             await expect(
-                binding.invoke('diy.works.worker.assign', {
-                    input: { workId, callerBotId: second.worker.workerBotId },
-                }),
+                binding.invoke(
+                    'diy.works.worker.assign',
+                    { input: { workId } },
+                    { header: { actor: { kind: 'bot', id: second.worker.workerBotId } } },
+                ),
             ).rejects.toThrow(/不能派 \/ 换执行者/);
         } finally {
             transport.close();
@@ -1839,6 +1841,159 @@ describe('works.worker.* RPC（v3：assign 换人 / list 派生读模型+activit
             >('diy.works.worker.list', { input: { workId: created.id } });
             expect(closed.workers).toHaveLength(1);
             expect(closed.activity).toEqual({});
+        } finally {
+            transport.close();
+        }
+    });
+});
+
+describe('RPC 上下文：身份与来源走 header（Work #336）', () => {
+    it('chat.send：human actor + via 落盘；bot actor 以 bot 身份发；没身份 / system 拒', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            // bot actor 用 proj:diy 的 dir bot（每次发送由服务端反查 bot 名字当 label）
+            const seed = openStore(join(home, 'diy.db'));
+            let projBotId = '';
+            try {
+                projBotId = seed.listBots().find((item) => item.domainId === 'proj:diy')?.id ?? '';
+            } finally {
+                seed.db.close();
+            }
+            expect(projBotId).not.toBe('');
+            const botIdentities = await binding.invoke<unknown, Array<{ id: string; name: string }>>(
+                'diy.chat.bots',
+                { input: {} },
+            );
+            const projBotName = botIdentities.find((bot) => bot.id === projBotId)?.name ?? '';
+            expect(projBotName).not.toBe('');
+
+            // human：via 由 header 带（api，区别于 UI 的 ui）
+            await binding.invoke(
+                'diy.chat.send',
+                { input: { chatId: 'proj:diy', text: '人从 api 说一句' } },
+                { header: { actor: { kind: 'human', id: '我' }, via: 'api' } },
+            );
+            // bot：以来源 bot 身份投递
+            await binding.invoke(
+                'diy.chat.send',
+                { input: { chatId: 'proj:diy', text: 'bot 说一句' } },
+                { header: { actor: { kind: 'bot', id: projBotId } } },
+            );
+            // 没带身份（兜底 client）/ system 都不是发言者 → 拒（不悄悄变成人说的）
+            await expect(
+                binding.invoke('diy.chat.send', { input: { chatId: 'proj:diy', text: 'x' } }),
+            ).rejects.toThrow(/human \/ bot/);
+            await expect(
+                binding.invoke(
+                    'diy.chat.send',
+                    { input: { chatId: 'proj:diy', text: 'x' } },
+                    { header: { actor: { kind: 'system', id: 'monitor' } } },
+                ),
+            ).rejects.toThrow(/human \/ bot/);
+
+            const inspect = openStore(join(home, 'diy.db'));
+            try {
+                const items = inspect.itemsOf('proj:diy', 0).filter((item) => item.type === 'chat');
+                const humanItem = items.find((item) => item.data.text === '人从 api 说一句');
+                expect(humanItem?.author).toMatchObject({ id: 'human:我', name: '我', role: 'human' });
+                expect(humanItem?.source).toEqual({ kind: 'human', id: 'human:我', label: '我', via: 'api' });
+                const botItem = items.find((item) => item.data.text === 'bot 说一句');
+                expect(botItem?.author).toMatchObject({ role: 'bot', name: projBotName });
+                expect(botItem?.source).toEqual({ kind: 'bot', botId: projBotId, label: projBotName });
+            } finally {
+                inspect.db.close();
+            }
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('works.spawn / worker.assign：caller 取 ctx.actor（worker 被拒）；parentBotId 缺省由 ctx / owner 推', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
+                input: {
+                    projectId: 'proj:diy',
+                    title: 'ctx 身份',
+                    workItems: [{ workitem: '看 caller 与 parent', priority: 'P2' }],
+                },
+            });
+            const workId = created.id;
+            const ownerBotId = await (async () => {
+                const store = openStore(join(home, 'diy.db'));
+                try {
+                    return store.listBots().find((item) => item.domainId === 'proj:diy')?.id ?? '';
+                } finally {
+                    store.db.close();
+                }
+            })();
+            expect(ownerBotId).not.toBe('');
+
+            // spawn 没带 header（client）→ caller 空（不拒）；parent 缺省取 owner
+            const first = await binding.invoke<
+                unknown,
+                { worker: { workerBotId: string; fencingToken: number } }
+            >('diy.works.spawn', { input: { workId, autoStart: false } });
+            expect(first.worker.fencingToken).toBe(1);
+
+            // worker bot 调 spawn（header actor = worker）→ 拒（caller 取 ctx.actor）
+            await expect(
+                binding.invoke(
+                    'diy.works.spawn',
+                    { input: { workId, autoStart: false } },
+                    { header: { actor: { kind: 'bot', id: first.worker.workerBotId } } },
+                ),
+            ).rejects.toThrow(/不能派 \/ 换执行者/);
+
+            // human 调 assign → parentBotId 缺省取 owner
+            const byHuman = await binding.invoke<
+                unknown,
+                { worker: { workerBotId: string; fencingToken: number } }
+            >(
+                'diy.works.worker.assign',
+                { input: { workId, reason: '人换' } },
+                { header: { actor: { kind: 'human', id: '我' } } },
+            );
+            expect(byHuman.worker.fencingToken).toBe(2);
+
+            // bot 调 assign（另一个项目的 dir bot，非 worker）→ parentBotId 缺省取 ctx.actor bot id
+            const other = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
+                input: { name: 'ctx 别的项目', dir: join(home, 'ctx-other-proj') },
+            });
+            const otherBotId = await (async () => {
+                const store = openStore(join(home, 'diy.db'));
+                try {
+                    return store.listBots().find((item) => item.domainId === other.id)?.id ?? '';
+                } finally {
+                    store.db.close();
+                }
+            })();
+            expect(otherBotId).not.toBe('');
+            const byBot = await binding.invoke<
+                unknown,
+                { worker: { workerBotId: string; fencingToken: number } }
+            >(
+                'diy.works.worker.assign',
+                { input: { workId, reason: 'bot 换' } },
+                { header: { actor: { kind: 'bot', id: otherBotId } } },
+            );
+            expect(byBot.worker.fencingToken).toBe(3);
+
+            // 校验 worker bot 的 parent_bot_id（agent_bots）：human → owner；bot → ctx.actor
+            const inspect = openStore(join(home, 'diy.db'));
+            try {
+                const parentOf = (botId: string): unknown =>
+                    (inspect.db.prepare('SELECT parent_bot_id FROM agent_bots WHERE id = ?').get(botId) as
+                        | Record<string, unknown>
+                        | undefined)?.['parent_bot_id'];
+                expect(parentOf(first.worker.workerBotId)).toBe(ownerBotId);
+                expect(parentOf(byHuman.worker.workerBotId)).toBe(ownerBotId);
+                expect(parentOf(byBot.worker.workerBotId)).toBe(otherBotId);
+            } finally {
+                inspect.db.close();
+            }
         } finally {
             transport.close();
         }

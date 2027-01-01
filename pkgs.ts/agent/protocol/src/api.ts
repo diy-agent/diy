@@ -46,12 +46,18 @@ export const diyActorSchema = z.object({
     id: z.string().optional().describe('身份标识（human 名字 / botId / 系统组件名 / 客户端名，可选）'),
 });
 
+/** 调用面（Wire #274 u5 / #336 u1）：ui = 浏览器界面；api = 程序 / run_code；cli = 命令行。 */
+export const DIY_VIAS = ['ui', 'api', 'cli'] as const;
+export type DiyVia = (typeof DIY_VIAS)[number];
+export const diyViaSchema = z.enum(DIY_VIAS);
+
 /** diy RPC 的调用上下文（wire 字段）：header 里带，服务端按 zod 解析成 ctx。 */
 export interface DiyCallContext {
     readonly requestId?: string;
     readonly botId?: string;
     readonly chatId?: string;
     readonly actor?: DiyActor;
+    readonly via?: DiyVia;
 }
 
 export const diyContext = defineContext<DiyCallContext>({
@@ -59,6 +65,7 @@ export const diyContext = defineContext<DiyCallContext>({
     botId: ctxField(z.string().optional()),
     chatId: ctxField(z.string().optional()),
     actor: ctxField(diyActorSchema.optional()),
+    via: ctxField(diyViaSchema.optional()),
 });
 
 /** diy 全部 procedure 共用的 factory（带 ctx 类型：handler 的 `opts.ctx.actor` 来自这里）。 */
@@ -111,24 +118,13 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 8;
 const Attachments = z.array(AttachmentRefInput).max(MAX_ATTACHMENTS_PER_MESSAGE).optional();
 
 /**
- * `chat.send` 的**来源**（`source` 必传、没有缺省值）：谁说的必须明确写出来。
- *
- * 形状对齐 `EventSource`（`types.ts`），但只放真·发言者两种：human / bot。
- * system / job / plugin 不是「谁往房间里说了句话」的来源，传进来直接拒。
+ * `chat.send` 的**来源**（2027-01-01，Wire #336 u1）：不再由入参手传，由 RPC 上下文派生 ——
+ * 形状对齐 `EventSource`（`types.ts`），只放真·发言者两种：human / bot。
+ * system / client / job / plugin 不是「谁往房间里说了句话」的来源，派生时直接拒。
  */
-const MessageSource = z.discriminatedUnion('kind', [
-    z.object({
-        kind: z.literal('human'),
-        id: Id,
-        label: z.string().optional(),
-        via: z.enum(['ui', 'api', 'cli']).optional(),
-    }),
-    z.object({
-        kind: z.literal('bot'),
-        botId: Id,
-        label: z.string().optional(),
-    }),
-]);
+export type MessageSource =
+    | { kind: 'human'; id: string; label?: string; via?: DiyVia }
+    | { kind: 'bot'; botId: string; label?: string };
 
 /**
  * 任务（2026-12-11，u248）：**域自己回答「建 / 改 / 删」**，不再走 `chats.*`。
@@ -266,9 +262,10 @@ export const worksApi = diy.group({
                 assign: diy.unary({
                     input: {
                         workId: Id.describe('Work id'),
-                        parentBotId: Id.optional().describe('派活者 bot id（缺省 = Work 的 owner bot）'),
+                        parentBotId: Id.optional().describe(
+                            '派活者 bot id（缺省 = ctx.actor 的 bot id，再缺省 = Work 的 owner bot）',
+                        ),
                         requestId: z.string().min(1).optional().describe('幂等键'),
-                        callerBotId: Id.optional().describe('触发者 bot id（worker 不能派 / 换执行者）'),
                         reason: z.string().optional().describe('换执行者原因（落 executor_changed.data.reason）'),
                     },
                     output: Any,
@@ -659,10 +656,11 @@ export const chatApi = diy.group({
         /**
          * 发一条消息到 `chatId` 房间（受理即返；事件从 /rpc 的 chat 流进来）。
          *
-         * `source` **必传、没有缺省值**：谁说的话必须由调用方明确写出来，绝不悄悄变成「人说的」。
+         * **来源由 RPC 上下文派生**（2027-01-01，Wire #336 u1）：`ctx.actor` = human / bot，`ctx.via` = ui / api / cli。
+         * 没身份（client）/ system 一律拒掉，绝不悄悄变成「人说的」。
          * · human → 走人类命令解析（`/skill:` / 附件）；
          * · bot   → 以来源 bot 身份投递（`kind:'bot'` 不 steer + `origin` 记来源房间），不解析命令、不收附件。
-         *   bot 的 `api` 环境由封装自动注入 `source`，模型只填 `chatId` / `text`。
+         *   bot 的 `api` 环境由运行时把 actor 预装进 RPC 上下文（模型看不到也改不了）。
          *
          * `text` 允许为空**仅当带了附件**（只贴一张图、一个字不打是最常见的用法）——
          * 这条判据在服务端（handler）和后端 chat.say 两处都验：zod 只能看到「空串」，
@@ -674,9 +672,6 @@ export const chatApi = diy.group({
                 text: z.string().describe('消息正文（可空，仅当带附件）'),
                 attachments: Attachments.describe(
                     '附件引用数组（图片 / 文件 / 目录；最多 8 个，先用 attachment.put 拿到 ref）；只有 human 发可带',
-                ),
-                source: MessageSource.describe(
-                    '谁发的（必传、没有缺省值）：human = { kind:"human", id:"human:我", via:"ui" }；bot 环境的 api 自动注入 { kind:"bot", botId, label }（模型不用填）',
                 ),
             },
             output: Any,
@@ -1625,7 +1620,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'page.callCapability': '调页面业务能力（同 call_capability；需确认的在页面里弹确认）',
     'page.eval':
         '在页面主世界执行一段 JS（Playwright evaluate 式；opt-in：页面助手标题栏「脚本」开关 + 页面确认 + 结果预算）',
-    'chat.send': '发一条消息（受理即返，事件从 chat 流回来）；source 必传（人 / bot 身份）；text 可空仅当带附件',
+    'chat.send': '发一条消息（受理即返，事件从 chat 流回来）；来源由 RPC 上下文（actor / via）派生；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
     'chat.sessionHistory':
@@ -1662,8 +1657,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'works.ledger': '需求收纳台账：需求（WorkItem）↔ 任务（Work）↔ worktree / 分支 / PR 的自动汇总清单（不新建表；read-only）',
     'works.accept': 'Work 级验收（操作者来自 RPC header，无需入参；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
     'works.reject': 'Work 级打回（操作者来自 RPC header）：done WorkItem 回 open + 原因写 journal',
-    'works.spawn': '给 Work 派 / 换执行者（worker，executor_changed）并投首条说明：assign worker + 幂等 requestId + 投首条消息',
-    'works.worker.assign': '换执行者底层 RPC：派 / 换 worker（建 worker bot + Session + 写 Work 执行者列 + executor_changed 事件；fencing token +1）',
+    'works.spawn': '给 Work 派 / 换执行者（worker，executor_changed）并投首条说明：assign worker + 幂等 requestId + 投首条消息（caller 取 RPC 上下文 actor）',
+    'works.worker.assign': '换执行者底层 RPC：派 / 换 worker（建 worker bot + Session + 写 Work 执行者列 + executor_changed 事件；fencing token +1；caller 取 RPC 上下文 actor）',
     'works.worker.list': '查执行者（派生：worker_bot_id ?? owner_bot_id）+ activity：按 Work 投影的会话活动（running / queued / pendingAsks / unread / broken）',
     'works.worker.write': 'worker 写 deliverable / receipt（fencing 校验：worker_bot_id + token 必须是当前执行者，否则拒）',
     'works.steps.list': '某个 Work 的动态步骤（work_steps）',
