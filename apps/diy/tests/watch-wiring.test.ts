@@ -1,8 +1,9 @@
-// watch-wiring.test.ts —— 观测巡检装配：起 Watcher / 注册包规则 / 接 alerts + owner 通知（Work #338 u5）。
+// watch-wiring.test.ts —— 观测巡检装配：起 Watcher / 注册包规则 / 接 alerts（Work #338 u5；#346 降温）。
 //
 // 判据：
-//   · agent 面 finding（上一轮失败）→ alerts 账本入账、不唤醒被巡检会话自己；
-//   · work 面 finding（待人验收）→ alerts 入账 + 通知所属房间（唤醒 owner bot）；
+//   · finding（agent 面 / work 面）→ 只入账 alerts 账本（页面 / OS 提醒）+ metrics，
+//     **不往房间发消息、不唤醒任何 bot**（2027-01-01 用户裁：watch 太强，引发消息风暴 + 唤醒 @world）；
+//   · 同 Work 既停滞又有 done 待验收 → 只出一条 alert（awaiting-accept，带 blocker 文案）；
 //   · 「等 ask / 排队」的会话不算 running（防 stuckSession 误报，u2 review 小注）；
 //   · finding 消失后 onResolved 把对应 alert 摘掉。
 
@@ -17,11 +18,6 @@ const NOW = 10_000_000;
 
 function fakeWiring(over: Partial<WatchWiringDeps> = {}) {
     const ledger = new AlertLedger({ now: () => NOW });
-    const said: Array<{
-        text: string;
-        refs?: readonly { type: string; id: string; number?: number }[];
-        notify?: { kind: string; text: string };
-    }> = [];
     let broadcasts = 0;
     const wakes: Array<{ gapMs: number; at: number }> = [];
     const store: WatchWiringDeps['store'] = {
@@ -51,14 +47,6 @@ function fakeWiring(over: Partial<WatchWiringDeps> = {}) {
     };
     const deps: WatchWiringDeps = {
         store,
-        chatOf: async () => ({
-            say: (input) =>
-                void said.push({
-                    text: input.text,
-                    ...(input.refs === undefined ? {} : { refs: input.refs }),
-                    ...(input.notify === undefined ? {} : { notify: input.notify }),
-                }),
-        }),
         context: () => ({ catalog: defaultFlowCatalog(), approvalMode: 'auto' }),
         alertLedger: () => ledger,
         broadcastActivity: () => {
@@ -74,35 +62,25 @@ function fakeWiring(over: Partial<WatchWiringDeps> = {}) {
         now: () => NOW,
         ...over,
     };
-    return { wiring: mountWatchWiring(deps), ledger, said, broadcasts: () => broadcasts, wakes, deps };
+    return { wiring: mountWatchWiring(deps), ledger, broadcasts: () => broadcasts, wakes, deps };
 }
 
 describe('mountWatchWiring', () => {
-    it('agent 面（上一轮失败）→ alert 入账、不唤醒房间；work 面（待人验收）→ alert + 通知房间', async () => {
+    it('finding → 只入账 alerts（不往房间发消息）；消解 → 摘账', async () => {
         const h = fakeWiring();
         const result = await h.wiring.scanOnce();
         expect(result.agent.findings.map((f) => f.kind)).toContain('turn-failed');
         expect(result.work.findings.map((f) => f.kind)).toContain('awaiting-accept');
 
-        const ids = h.ledger.list().map((alert) => alert.id);
+        const alerts = h.ledger.list();
+        const ids = alerts.map((alert) => alert.id);
         expect(ids).toContain('watch:chat-1:turn-failed:9999000');
         expect(ids).toContain('watch:task:t-1:awaiting-accept');
-        // 只有 work 面 finding 唤醒房间（agent 面只入账）
-        expect(h.said).toHaveLength(1);
-        // 结构化排版：Work chip（ref:task + 序号）+ 字段化（情况 / 建议）
-        expect(h.said[0]?.text).toContain('待人验收');
-        expect(h.said[0]?.text).toContain('**Work [#220 任务一](ref:task:task%3At-1)**');
-        expect(h.said[0]?.text).toContain('- 情况：');
-        expect(h.said[0]?.text).toContain('ref:workitem:task%3At-1%3A%3Au1');
-        expect(h.said[0]?.text).toContain('- 建议：');
-        // 通知条纯文本：不带 markdown 链接 / 字段符号
-        expect(h.said[0]?.notify?.text).toContain('Work #220 任务一');
-        expect(h.said[0]?.notify?.text).not.toContain('](ref:');
-        // refs 快照跟着消息落库（UI chip 可用）
-        expect(h.said[0]?.refs?.map((ref) => `${ref.type}:${ref.id}`)).toEqual([
-            'task:task:t-1',
-            'workitem:task:t-1::u1',
-        ]);
+        // work 面 alert 正文是纯文本（#346 后不再往房间 say markdown / 不唤醒 bot）
+        const workAlert = alerts.find((alert) => alert.id === 'watch:task:t-1:awaiting-accept');
+        expect(workAlert?.body).toContain('Work #220 任务一 · 待人验收');
+        expect(workAlert?.body).toContain('1 条 WorkItem 待验收');
+        expect(workAlert?.chatId).toBe('room-work');
         expect(h.broadcasts()).toBeGreaterThan(0);
 
         // 消解：finding 消失 → 对应 alert 被摘掉
@@ -115,7 +93,7 @@ describe('mountWatchWiring', () => {
         h.ledger.remove((alert) => alert.id === 'watch:chat-1:turn-failed:9999000');
     });
 
-    it('同 Work 既停滞又有 done 待验收 → 只出一条通知（不再「停滞 + 待人验收」两条）', async () => {
+    it('同 Work 既停滞又有 done 待验收 → 只出一条 alert（不再「停滞 + 待人验收」两条）', async () => {
         const staleAt = NOW - 2 * 30 * 60_000;
         const h = fakeWiring({
             store: {
@@ -147,22 +125,18 @@ describe('mountWatchWiring', () => {
         });
         const result = await h.wiring.scanOnce();
         expect(result.work.findings.map((f) => f.kind)).toEqual(['awaiting-accept']);
-        expect(h.said).toHaveLength(1);
-        const text = h.said[0]?.text ?? '';
-        // 合并后仍带停滞时长 + 待验收情况 + 待答提问 + WorkItem chip
-        expect(text).toContain('待人验收 · 停滞 60 分钟');
-        expect(text).toContain('**Work [#220 任务一](ref:task:task%3At-1)**');
-        expect(text).toContain('1 条 WorkItem 已标 done 等人验收：[#3 要收的活](ref:workitem:task%3At-1%3A%3Au1)');
-        expect(text).toContain('另有 1 个提问等人回答');
-        expect(text).toContain('auto 挡可收');
-        const notifyText = h.said[0]?.notify?.text ?? '';
-        expect(notifyText).toContain('Work #220 任务一 · 待人验收 · 停滞 60 分钟');
-        expect(notifyText).not.toContain('](ref:');
         // 账本只有一条 work alert（没有重复的 work-stalled）
-        expect(h.ledger.list().filter((alert) => alert.id.includes('task:t-1'))).toHaveLength(1);
+        const workAlerts = h.ledger.list().filter((alert) => alert.id.includes('task:t-1'));
+        expect(workAlerts).toHaveLength(1);
+        const body = workAlerts[0]?.body ?? '';
+        // 合并后仍带停滞时长 + 待验收情况 + 待答提问 + 可收
+        expect(body).toContain('Work #220 任务一 · 待人验收 · 停滞 60 分钟');
+        expect(body).toContain('1 条 WorkItem 待验收');
+        expect(body).toContain('另有 1 个提问等人回答');
+        expect(body).toContain('auto 挡可收');
     });
 
-    it('停滞（无 done）通知也是字段化 chip 排版', async () => {
+    it('停滞（无 done）也是纯文本 alert（带序号 + 停滞时长 + 建议）', async () => {
         const staleAt = NOW - 45 * 60_000;
         const h = fakeWiring({
             store: {
@@ -193,14 +167,9 @@ describe('mountWatchWiring', () => {
             turnOf: async () => undefined,
         });
         await h.wiring.scanOnce();
-        expect(h.said).toHaveLength(1);
-        const text = h.said[0]?.text ?? '';
-        expect(text).toContain('**Work [#220 任务一](ref:task:task%3At-1)** · 停滞 45 分钟');
-        expect(text).toContain('- 情况：');
-        expect(text).toContain('- 建议：');
-        expect(h.said[0]?.notify?.text).toContain('Work #220 任务一 · 停滞 45 分钟');
-        expect(h.said[0]?.notify?.text).not.toContain('](ref:');
-        expect(h.said[0]?.refs?.map((ref) => `${ref.type}:${ref.id}`)).toEqual(['task:task:t-1']);
+        const staleAlert = h.ledger.list().find((alert) => alert.id === 'watch:task:t-1:work-stalled');
+        expect(staleAlert?.body).toContain('Work #220 任务一 · 停滞 45 分钟');
+        expect(staleAlert?.body).toContain('建议：');
     });
 
     it('等 ask / 排队的会话不算 running（runningOf=true 也不报 session-stuck）', async () => {
@@ -225,7 +194,6 @@ describe('mountWatchWiring', () => {
 
         // 不排队了（仍在跑且久无活动）→ 这时才报 session-stuck
         queued = 0;
-        // 需要新 wiring 才能重扫同一 key 的首次（这里直接重新扫：key 不同轮次见下）
         const h2 = fakeWiring({
             runningOf: async () => true,
             activityAtOf: () => NOW - 10_000_000,
