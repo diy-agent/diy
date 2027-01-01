@@ -1,0 +1,30 @@
+{
+    "name": "@diy-agent/agent-watch",
+    "version": "0.1.0",
+    "private": true,
+    "description": "agent 面巡检规则包（@diy-agent/watch 的规则）：会话卡住 / 上一轮失败 / ask 超时 / 租约心跳 / 连续失败。纯函数规则吃快照吐 Finding；快照读端口由组合根注入；不读盘、不直连 app",
+    "files": [
+        "src/"
+    ],
+    "type": "module",
+    "scripts": {
+        "test": "vitest run"
+    },
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "dependencies": {
+        "@diy-agent/watch": "*"
+    },
+    "devDependencies": {
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

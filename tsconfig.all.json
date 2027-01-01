@@ -141,6 +141,9 @@
     },
     {
       "path": "pkgs.ts/common/watch"
+    },
+    {
+      "path": "pkgs.ts/agent/agent-watch"
     }
   ]
 }
