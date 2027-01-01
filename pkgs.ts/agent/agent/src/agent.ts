@@ -292,6 +292,8 @@ export interface RunOptions {
     onGuardFold?: () => Promise<void> | void;
     /** 压缩配置（`compact.yaml` 的 ratio 一对：轮内护栏与轮首压缩共用；thunk 热生效） */
     getCompactSettings?: () => CompactSettings | undefined;
+    /** 工具输出原文位置（toolCallId → resume；与 `truncated.resume` 同形）—— 折时写进头里（#334 u3） */
+    toolOutputResumeOf?: (toolCallId: string) => string | undefined;
     /** 模型 prompt cache TTL 估计（ms）：用于缓存过期触发；不传 = 不判断缓存过期 */
     cacheTtlMsOf?: (modelKey: string) => number | undefined;
     /** 上一轮模型请求**结束**时刻（本步 step 0 判 idle 用；轮内后续步用 lastCallEndedAt） */
@@ -812,7 +814,12 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                                     ceilingRatio: compactSettings.ceilingRatio,
                                     foldToRatio: compactSettings.foldToRatio,
                                     minCollapsibleChars: compactSettings.minCollapsibleChars,
+                                    foldHeadChars: compactSettings.foldHeadChars,
+                                    foldTailChars: compactSettings.foldTailChars,
                                 }),
+                          ...(options.toolOutputResumeOf === undefined
+                              ? {}
+                              : { resumeOf: options.toolOutputResumeOf }),
                           foldedIds: guardFoldedIds,
                       });
             if (watermarked?.result != null) guardFoldedIds = watermarked.result.foldedIds;

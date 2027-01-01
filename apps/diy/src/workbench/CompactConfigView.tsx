@@ -87,14 +87,12 @@ const FIELDS: Array<{
         label: '折叠留头字符 foldHeadChars',
         hint: '只折工具输出正文，留前 N 字符；缺省 200。',
         placeholder: '200',
-        pending: 'u3',
     },
     {
         key: 'foldTailChars',
         label: '折叠留尾字符 foldTailChars',
         hint: '只折工具输出正文，留后 N 字符；缺省 200。',
         placeholder: '200',
-        pending: 'u3',
     },
     {
         key: 'minCollapsibleChars',
@@ -288,7 +286,7 @@ export function CompactConfigView() {
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                         Work #334：触发与目标统一为 ceilingRatio / foldToRatio 一对比例；未填项走缺省。
                         标「落地后生效」的字段目前只落配置契约、运行时尚未消费（已生效：ceilingRatio / foldToRatio /
-                        minCollapsibleChars / keepTurns）。
+                        minCollapsibleChars / keepTurns / foldHeadChars / foldTailChars）。
                     </p>
                 </div>
 

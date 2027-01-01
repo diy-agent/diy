@@ -102,8 +102,8 @@ describe('runAgent：轮内水位', () => {
         }
 
         expect(model.doStreamCalls.length).toBe(2);
-        expect(JSON.stringify(model.doStreamCalls[0]!.prompt)).not.toContain('已折叠');
-        expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain('已折叠');
+        expect(JSON.stringify(model.doStreamCalls[0]!.prompt)).not.toContain('已省略');
+        expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain('已省略');
         // 折叠只在这一步的请求里：原 messages 一个字节都没动（下一轮 / 界面照旧）
         expect((messages[2] as { content: Array<{ output: { value: string } }> }).content[0]!.output.value).toBe(HUGE);
     });
@@ -156,8 +156,8 @@ describe('runAgent：轮内水位', () => {
         }
 
         expect(model.doStreamCalls.length).toBe(2);
-        expect(JSON.stringify(model.doStreamCalls[0]!.prompt)).not.toContain('已折叠');
-        expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain('已折叠');
+        expect(JSON.stringify(model.doStreamCalls[0]!.prompt)).not.toContain('已省略');
+        expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain('已省略');
     });
 
     it('窗口未知 ⇒ 不折（不猜窗口）', async () => {
@@ -181,6 +181,6 @@ describe('runAgent：轮内水位', () => {
             /* 吃完 */
         }
 
-        expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).not.toContain('已折叠');
+        expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).not.toContain('已省略');
     });
 });

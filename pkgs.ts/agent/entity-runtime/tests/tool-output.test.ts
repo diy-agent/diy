@@ -90,12 +90,21 @@ describe('createToolOutputCapper：bash 结果头的 truncated 位', () => {
     const head = (flags: string) =>
         [`---\nok: true\nexit_code: 0\ntruncated: ${flags}\ncwd: /x\n---`, lines(5000)].join('\n');
 
-    it('真截断时把头里的 truncated: false 改写成 true（模型据此知道源级输出也不全）', async () => {
+    it('真截断时把头里的 truncated: false 改写成 { offset, size, resume }（字符口径，省略段在正文里）', async () => {
         const home = await homeOf();
         const cap = createToolOutputCapper({ home });
         const out = await cap(head('false'), 'call_bash_big');
-        expect(out).toContain('truncated: true');
         expect(out).not.toContain('truncated: false');
+        const m = /truncated:\n {2}offset: (\d+)\n {2}size: (\d+)\n {2}resume: (.+)\n/.exec(out);
+        expect(m).not.toBeNull();
+        const offset = Number(m![1]);
+        const size = Number(m![2]);
+        expect(m![3]!.endsWith('call_bash_big.txt')).toBe(true);
+        // offset/size 是**正文**（去掉 YAML 头）口径：`原文正文.slice(offset, offset + size)` = 被省略的那段
+        const originalBody = lines(5000);
+        const outBody = out.slice(out.indexOf('\n---\n') + 5);
+        expect(outBody.startsWith(originalBody.slice(0, offset))).toBe(true);
+        expect(outBody.endsWith(originalBody.slice(offset + size))).toBe(true);
     });
 
     it('未截断时头原样（不误报）', async () => {
