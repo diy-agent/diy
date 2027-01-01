@@ -9,6 +9,7 @@ import { MockLanguageModelV3 } from 'ai/test';
 
 import { runAgent, type RunOptions } from '@diy-agent/agent';
 import type { Compactor } from '@diy-agent/agent';
+import type { CompactSettings } from '@diy-agent/compaction';
 import type { ToolSet } from 'ai';
 import { JOURNAL_KINDS, type Store } from '../../src/db';
 import type { ChatToolsOptions } from '../../src/tool-host';
@@ -142,8 +143,8 @@ export async function makeChat(
         compactor?: Compactor;
         /** 压缩配置（测「改了 keepTurns 配置后换段仍强制 0 轮」用） */
         budget?: { keepTurns?: number };
-        /** 自动压缩的触发线覆盖（测「轮首水位压」用：默认 1M 窗口下永远摸不到） */
-        compactTriggerTokens?: () => number | undefined;
+        /** 压缩配置（Work #334 比例一对：测「轮首水位压 / 轮内护栏」用；默认 1M 窗口下永远摸不到） */
+        compactSettings?: () => CompactSettings;
         /** 模型窗口（测轮内水位：得有个小窗口，否则触发线在 1M 附近摸不到） */
         windowTokens?: number;
         /** 缓存过期触发：TTL 估计（ms） */
@@ -370,7 +371,7 @@ export async function makeChat(
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(options.compactor === undefined ? {} : { compactor: options.compactor }),
         ...(options.budget === undefined ? {} : { budget: options.budget }),
-        ...(options.compactTriggerTokens === undefined ? {} : { compactTriggerTokens: options.compactTriggerTokens }),
+        ...(options.compactSettings === undefined ? {} : { compactSettings: options.compactSettings }),
         ...(options.windowTokens === undefined ? {} : { windowTokens: options.windowTokens }),
         ...(options.cacheTtlMsOf === undefined ? {} : { cacheTtlMsOf: options.cacheTtlMsOf }),
         ...(options.cacheTtlFactsOf === undefined ? {} : { cacheTtlFactsOf: options.cacheTtlFactsOf }),

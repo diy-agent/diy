@@ -2,6 +2,8 @@
 
 export type {
     ChatClient,
+    CompactConfig,
+    CompactConfigPatch,
     CompactEventInfo,
     CompactOutcome,
     SessionCacheState,

@@ -14,11 +14,12 @@ import { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { DEFAULT_COMPACT_SETTINGS } from '@diy-agent/compaction';
 import {
     BASE_BACKOFF_MS,
     DEFAULT_MAX_STEPS,
     GUARD_FOLD_SEGMENT_REASON,
-    guardFoldChanged,
+    guardFoldCutIndexOf,
     guardFoldSigOf,
     MAX_RETRIES,
     runAgent,
@@ -76,8 +77,9 @@ describe('轮内超线：只折叠 + 打 pending，不真压；下一轮轮首�
         const h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
-            // 20k 窗口 ⇒ 触发线 4k / 折到 3.2k：40k 字符的工具输出一进来就顶过线
+            // 20k 窗口 + ceilingRatio 0.2 ⇒ 触发线 4k / 折到 3.2k：40k 字符的工具输出一进来就顶过线
             windowTokens: 20_000,
+            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.2 }),
             mockStream: (call) => {
                 if (round === 1 && call === 0) {
                     // 40k 字符 ≈ 10k token，单独就超过触发线
@@ -241,16 +243,28 @@ describe('轮内水位折叠：折叠视图改了消息 ⇒ 登记换段（guard
     });
 });
 
-describe('guardFoldChanged：只认已发过前缀的变化（追加尾巴不算）', () => {
-    it('prev 是前缀 → 未变；0/1 改了 → 变了；prev 缺失 → 变了', () => {
-        expect(guardFoldChanged(undefined, '010')).toBe(true);
-        // 折点不变、messages 增长 → 签名只是尾巴变长
-        expect(guardFoldChanged('010', '010000')).toBe(false);
-        expect(guardFoldChanged('010', '010')).toBe(false);
-        // 折点前移（已发过的那条被折）
-        expect(guardFoldChanged('010', '011000')).toBe(true);
-        // 折点后退（折了变没折）
-        expect(guardFoldChanged('011', '010000')).toBe(true);
+describe('guardFoldSigOf：折叠视图的结构签名（policy.name + cutIndex + sorted(foldedToolCallIds)）', () => {
+    it('集合与顺序无关；多折一条 / 换策略 ⇒ 签名变', () => {
+        expect(guardFoldSigOf(['t2', 't1'], 3)).toBe('fold:3:t1,t2');
+        expect(guardFoldSigOf(['t1', 't2'], 3)).toBe(guardFoldSigOf(['t2', 't1'], 3));
+        expect(guardFoldSigOf(['t1', 't2', 't3'], 3)).not.toBe(guardFoldSigOf(['t1', 't2'], 3));
+        expect(guardFoldSigOf(['t1'], 3, 'recompute')).not.toBe(guardFoldSigOf(['t1'], 3));
+    });
+
+    it('guardFoldCutIndexOf：最后一条含被折 toolCallId 的消息下标（没有 = -1）', () => {
+        const messages: ModelMessage[] = [
+            { role: 'user', content: '开始' },
+            {
+                role: 'tool',
+                content: [
+                    { type: 'tool-result', toolCallId: 't1', toolName: 'echo', output: { type: 'text', value: 'a' } },
+                ],
+            },
+            { role: 'tool', content: [{ type: 'tool-result', toolCallId: 't2', toolName: 'echo', output: { type: 'text', value: 'b' } }] },
+        ];
+        expect(guardFoldCutIndexOf(messages, [])).toBe(-1);
+        expect(guardFoldCutIndexOf(messages, ['t1'])).toBe(1);
+        expect(guardFoldCutIndexOf(messages, ['t1', 't2'])).toBe(2);
     });
 });
 
@@ -344,8 +358,9 @@ describe('agent 层触发条件：onGuardFold 只在已发过前缀的折点变�
             messages: initialMessages(),
             signal: new AbortController().signal,
             tools,
-            // 20k 窗口 ⇒ 触发线 4k / 折到 3.2k：两条 9000 字符的工具输出（≈4.5k token）一进来就超线
+            // 20k 窗口 + ceilingRatio 0.2 ⇒ 触发线 4k / 折到 3.2k：两条 9000 字符的工具输出（≈4.5k token）一进来就超线
             windowTokens: 20_000,
+            getCompactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.2 }),
             onWatermark: async (kind) => {
                 watermarkKinds.push(kind);
                 return opts.watermarkReturns;
@@ -374,17 +389,3 @@ describe('agent 层触发条件：onGuardFold 只在已发过前缀的折点变�
     });
 });
 
-describe('guardFoldSigOf：折叠视图的「哪几条被折了」签名', () => {
-    it('同下标引用不同 = 1（被折）；折点前移 ⇒ 签名变', () => {
-        const a = { role: 'user', content: 'a' } as const;
-        const b = { role: 'tool', content: 'b' } as const;
-        const aFold = { role: 'user', content: 'a-folded' } as const;
-        const bFold = { role: 'tool', content: 'b-folded' } as const;
-        const messages = [a, b];
-        expect(guardFoldSigOf(messages, [a, b])).toBe('00');
-        expect(guardFoldSigOf(messages, [aFold, b])).toBe('10');
-        expect(guardFoldSigOf(messages, [aFold, bFold])).toBe('11');
-        // 折点前移（多折一条）⇒ 与上一步的签名不同（调用方据此再登记换段）
-        expect(guardFoldSigOf(messages, [aFold, bFold])).not.toBe(guardFoldSigOf(messages, [aFold, b]));
-    });
-});

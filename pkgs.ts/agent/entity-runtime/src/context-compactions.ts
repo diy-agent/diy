@@ -624,7 +624,7 @@ export function diagnoseCompactions(rows: readonly ContextCompactionRow[]): Comp
         for (const bot of perBot.slice(0, 3)) {
             if (bot.perHour >= 3 || bot.compactions >= 10) {
                 advice.push(
-                    `${bot.botId} 压缩偏频繁（${String(bot.compactions)} 次 / ${bot.perHour} 次每小时）：可检查触发线 triggerTokens 或 keepTurns`,
+                    `${bot.botId} 压缩偏频繁（${String(bot.compactions)} 次 / ${bot.perHour} 次每小时）：可检查触发比例 ceilingRatio / foldToRatio 或 keepTurns`,
                 );
             }
         }

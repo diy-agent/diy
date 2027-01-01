@@ -15,6 +15,8 @@ import type {
     AskAnswer,
     ChatClient,
     Command,
+    CompactConfig,
+    CompactConfigPatch,
     CompactEstimate,
     CompactOutcome,
     Delivery,
@@ -717,11 +719,8 @@ export class RpcChatClient implements ChatClient {
     };
 
     readonly compactConfig = {
-        get: (): Promise<{ triggerTokens: number | null; keepTurns: number }> => this.call('compact.get', {}),
-        save: (input: {
-            triggerTokens?: number | null;
-            keepTurns?: number | null;
-        }): Promise<{ triggerTokens: number | null; keepTurns: number }> => this.call('compact.save', input),
+        get: (): Promise<CompactConfig> => this.call('compact.get', {}),
+        save: (input: CompactConfigPatch): Promise<CompactConfig> => this.call('compact.save', input),
     };
 
     readonly cacheConfig = {

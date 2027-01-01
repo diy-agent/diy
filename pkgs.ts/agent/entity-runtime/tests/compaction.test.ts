@@ -106,12 +106,12 @@ describe('simple compactor（判据来自 @diy-agent/compaction）', () => {
     });
 
     it('到触发线 ⇒ 从最老的整轮丢，切点落在轮首', async () => {
-        // W=20000 ⇒ 触发线 4000 tok、保留 3200 tok；每轮 ≈ 200 tok，21 轮 ≈ 4200 tok
+        // W=4000 ⇒ 触发线 0.9×4000 = 3600 tok；每轮 ≈ 200 tok，21 轮 ≈ 4200 tok → 到线（保留按 keepTurns=1）
         const entries = Array.from({ length: 21 }, (_, i) => turnOf(i + 1, 800));
         const result = simpleCompactor.compact({
             entries,
             budget: { keepTurns: 1 },
-            windowTokens: 20_000,
+            windowTokens: 4_000,
             turn: 22,
             turnId: 't22',
         });
@@ -144,7 +144,7 @@ describe('simple compactor（判据来自 @diy-agent/compaction）', () => {
             entries,
             budget: { keepTurns: 1 },
             windowTokens: 1_000_000,
-            triggerTokens: 2_000,
+            ceilingRatio: 0.002,
             turn: 7,
             turnId: 't7',
         });
@@ -360,7 +360,7 @@ describe('保留轮次：自动与手工同一算法（2026-12-16）', () => {
             entries,
             budget: { keepTurns: 0 },
             windowTokens: 20_000,
-            triggerTokens: 100,
+            ceilingRatio: 0.005,
             turn: 4,
             turnId: 't4',
         });
@@ -374,7 +374,7 @@ describe('保留轮次：自动与手工同一算法（2026-12-16）', () => {
             entries,
             budget: { keepTurns: 2 },
             windowTokens: 20_000,
-            triggerTokens: 100,
+            ceilingRatio: 0.005,
             turn: 5,
             turnId: 't5',
         });
@@ -387,7 +387,7 @@ describe('保留轮次：自动与手工同一算法（2026-12-16）', () => {
             entries,
             budget: { keepTurns: 2 },
             windowTokens: 20_000,
-            triggerTokens: 100,
+            ceilingRatio: 0.005,
             turn: 5,
             turnId: 't5',
         });

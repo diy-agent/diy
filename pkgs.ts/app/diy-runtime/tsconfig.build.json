@@ -16,6 +16,7 @@
 ,
   "references": [
     { "path": "../../agent/agent/tsconfig.build.json" },
+    { "path": "../../agent/compaction/tsconfig.build.json" },
     { "path": "../../agent/entity-runtime/tsconfig.build.json" },
     { "path": "../../core/log/tsconfig.build.json" },
     { "path": "../../model/catalog/tsconfig.build.json" },

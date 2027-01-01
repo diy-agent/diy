@@ -18,6 +18,7 @@
     },
     "dependencies": {
         "@diy-agent/agent": "*",
+        "@diy-agent/compaction": "*",
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/log": "*",
         "@diy-agent/model-catalog": "*",
