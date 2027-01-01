@@ -217,6 +217,24 @@ describe('recheckAccept / acceptEligibility（动作前重读复核）', () => {
         expect(human.eligible).toBe(false);
     });
 
+    it('还有 open WorkItem → eligible=false 且 blocker 写明条数（Work #345：与 works.accept 前置同口径）', () => {
+        const withOpen = readyWork({ workItems: [item('u1', 'done'), item('u2', 'open'), item('u3', 'open')] });
+        const elig = acceptEligibility({
+            work: withOpen,
+            view: flowView(defaultFlowCatalog(), 'dev', null),
+            approvalMode: 'auto',
+        });
+        expect(elig.eligible).toBe(false);
+        expect(elig.blockers).toContain('还有 2 条 WorkItem 是 open（未标 done）：不能验收 Work');
+        // done 全（没有 open）→ 仍 eligible
+        const allDone = acceptEligibility({
+            work: readyWork({ workItems: [item('u1', 'done'), item('u2', 'done')] }),
+            view: flowView(defaultFlowCatalog(), 'dev', null),
+            approvalMode: 'auto',
+        });
+        expect(allDone).toEqual({ eligible: true, blockers: [] });
+    });
+
     it('acceptCasToken 稳定排序（与 WorkItem 顺序无关）', () => {
         const a = work({ workItems: [item('u1', 'done'), item('u2', 'done')] });
         const b = work({ workItems: [item('u2', 'done'), item('u1', 'done')] });
