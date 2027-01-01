@@ -5,7 +5,7 @@
 
 import * as React from 'react';
 
-import type { TimelineEntry } from '@diy-agent/chat-core';
+import { CONTINUE_TEXT, type TimelineEntry } from '@diy-agent/chat-core';
 import {
     MessageScrollerContent,
     MessageScrollerItem,
@@ -67,17 +67,24 @@ export const MessageList = React.memo(function MessageList({
 
     const retryTexts = React.useMemo(() => {
         const map = new Map<string, string>();
+        // 优先「同一轮里人说的话」（重发那句）；没有（自动 / 通知触发的轮）→ 「继续」
+        // （Work #331 u1：失败的轮总有续跑入口，不能因为没有人类发言就不给按钮）。
+        const userTextByTurn = new Map<string, string>();
         let lastUser: string | undefined;
         for (const entry of entries) {
-            if (entry.kind === 'user') {
-                const text = entry.parts
-                    .map((part) => (part.kind === 'text' ? part.text : ''))
-                    .join('')
-                    .trim();
-                lastUser = text === '' ? undefined : text;
-                continue;
+            if (entry.kind !== 'user') continue;
+            const text = entry.parts
+                .map((part) => (part.kind === 'text' ? part.text : ''))
+                .join('')
+                .trim();
+            if (text !== '') {
+                lastUser = text;
+                if (!userTextByTurn.has(entry.turnId)) userTextByTurn.set(entry.turnId, text);
             }
-            if (lastUser !== undefined) map.set(entry.key, lastUser);
+        }
+        for (const entry of entries) {
+            if (entry.kind === 'user') continue;
+            map.set(entry.key, userTextByTurn.get(entry.turnId) ?? lastUser ?? CONTINUE_TEXT);
         }
         return map;
     }, [entries]);

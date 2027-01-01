@@ -18,6 +18,7 @@ export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 export { conversationOf, navigate, openEntity, setWorkApprovalMode, setWorkFlow, useStore, actions, openWork, openLinkedChat, useWorks, isCurrentChat } from './store';
 /** 房间事件订阅：账本 / 租约变更（ledger.changed / worker.changed）与重连 ready → 调 onChange 重拉 */
 export { useLedgerChange } from './useLedgerChange';
+export { useAlerts } from './store';
 export { jumpToAsk } from './askJump';
 export { useComposerMentions } from './composerMentions';
 

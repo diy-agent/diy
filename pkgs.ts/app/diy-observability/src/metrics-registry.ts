@@ -79,6 +79,9 @@ defineCounter('diy_client_dom_incidents_total', '前端 DOM 干扰事件（按�
     'source',
     'severity',
 ]);
+// 轮次收尾结局（Work #331 u1）：按 `TurnEndReason.type` 分档计数 ——
+// 失败率 = 非 completed 占比（completed 是唯一正常档）。
+defineCounter('diy_turn_outcome_total', '轮次收尾结局计数（按 TurnEndReason.type；失败率看非 completed）', ['outcome']);
 
 /** 记录一次耗时；labels 按声明时的 labelNames 顺序给值 */
 export function recordDuration(name: string, labels: readonly string[], seconds: number): void {

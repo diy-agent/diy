@@ -67,6 +67,19 @@ export interface StoreReads {
     contextCompactions(query?: ContextCompactionsQuery): ContextCompactionRow[];
     /** 压缩后召回指标（压缩后 N 轮内是否调了 history.timeline / messages） */
     compactionRecall(query?: CompactionRecallQuery): CompactionRecallReport;
+    /** 全库还在等回答的提问（ask 升级扫描用：ask_id / 房间 / 题干 / 提问时刻） */
+    pendingAsks(): PendingAskRow[];
+}
+
+/** 一条 pending 提问的轻量行（`chat_asks.state = 'pending'`） */
+export interface PendingAskRow {
+    askId: string;
+    chatId: string;
+    at: number;
+    /** 题干（多题取第一题；解析不了就空串） */
+    question: string;
+    /** 提问归属的成员 bot id（可能无） */
+    owner?: string;
 }
 
 /** 建一份绑定到某条同步连接的只读查询器（worker 用 `store.db`；inline 同进程也用它） */
@@ -84,6 +97,34 @@ export function createStoreReads(db: DbReader): StoreReads {
         turnRequests: (query) => readTurnRequests(db, query),
         contextCompactions: (query) => readContextCompactions(db, query ?? {}),
         compactionRecall: (query) => readCompactionRecallMetrics(db, query ?? {}),
+        pendingAsks() {
+            // 直读状态表（真源：chat_asks.state）；解析失败只丢题干，不丢这一条
+            const rows = db
+                .prepare("SELECT ask_id, chat_id, at, request FROM chat_asks WHERE state = 'pending' ORDER BY at ASC, ask_id ASC")
+                .all() as Array<Record<string, unknown>>;
+            return rows.map((row) => {
+                let question = '';
+                let owner: string | undefined;
+                try {
+                    const parsed = JSON.parse(String(row['request'])) as {
+                        questions?: Array<{ question?: unknown }>;
+                        owner?: unknown;
+                    };
+                    const first = parsed.questions?.[0]?.question;
+                    if (typeof first === 'string') question = first;
+                    if (typeof parsed.owner === 'string' && parsed.owner !== '') owner = parsed.owner;
+                } catch {
+                    /* 坏行只丢题干 */
+                }
+                return {
+                    askId: String(row['ask_id']),
+                    chatId: String(row['chat_id']),
+                    at: Number(row['at']),
+                    question,
+                    ...(owner === undefined ? {} : { owner }),
+                };
+            });
+        },
     };
 }
 

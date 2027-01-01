@@ -239,6 +239,18 @@ export const NotifyItemSchema = z
         truncatedBytes: z.number().optional().describe('job-done：tail 之前被截掉的字节数'),
         // ── kind=step-next ──
         note: z.string().optional().describe('step-next：调用方给的偏离 / 受阻 / 已知问题备注（可选）'),
+        // ── kind=batch（多个激活类通知合并成一条）──
+        count: z.number().optional().describe('batch：合并了几条来源事件'),
+        sources: z
+            .array(
+                z.object({
+                    kind: z.string().describe('来源事件类型（job-done / work / flow-loop / ask-answered …）'),
+                    text: z.string().optional().describe('来源事件的摘要'),
+                    at: z.number().optional().describe('来源事件发生时刻（epoch ms）'),
+                }),
+            )
+            .optional()
+            .describe('batch：合并前的来源列表（kind + 摘要；多来源结构）'),
     })
     .describe('一条机器事件（UI 可见）');
 

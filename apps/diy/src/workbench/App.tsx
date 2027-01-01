@@ -55,6 +55,7 @@ import {
 } from '@diy-agent/workbench-shell';
 
 import { domChaos } from '../lib/dom-chaos';
+import { AlertNotifier } from './AlertNotifier';
 import { useAssistantEval } from './assistantEval';
 import { useChaosOpenSignal } from './chaosOpen';
 import { SwipeTuningPanel } from './SwipeTuningPanel';
@@ -618,6 +619,7 @@ export function WorkbenchApp() {
             <PageAssistant />
             <SwipeTuningPanel />
             <SourceDialogHost />
+            <AlertNotifier />
             {capConfirm !== null && (
                 <Modal title="确认页面能力" onClose={() => settleCapabilityConfirm(false)}>
                     <div className="space-y-3 text-sm">

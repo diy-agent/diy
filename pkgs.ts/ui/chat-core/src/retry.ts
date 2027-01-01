@@ -148,6 +148,15 @@ export function shouldOfferRetry(retryText: string | undefined): boolean {
     return canManualRetry(retryText);
 }
 
+/**
+ * 失败轮没有可重发的「人话」时，重试按钮发的那一句（与服务端 `RETRY_TEXT` 同一句）。
+ *
+ * 为什么需要它（Work #331 u1）：自动 / 通知触发的轮（worker 房间、job 通知唤起的轮）
+ * 前面没有人发言 —— 旧逻辑找不到人话就不给重试按钮，于是失败的轮**没有续跑的入口**。
+ * 发「继续」是安全的：模型看到的是已发生的历史，接着干就行（不会重放工具）。
+ */
+export const CONTINUE_TEXT = '继续';
+
 /*
  * 这里**没有**「已重试 N 次仍未成功」那种整句（2026-12-06 评审后删）。
  *

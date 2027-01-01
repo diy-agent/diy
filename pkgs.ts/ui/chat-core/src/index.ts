@@ -71,6 +71,7 @@ export {
 export { sessionCostOf, type SessionCost } from './cost';
 export {
     canManualRetry,
+    CONTINUE_TEXT,
     isRetryingAt,
     shouldOfferRetry,
     retryCountdownText,

@@ -14,6 +14,7 @@ import {
     type SessionInfo,
 } from '@diy-agent/chat-core';
 import { RpcChatClient } from '@diy-agent/chat-transport-rpc';
+import type { AttentionAlert } from '@diy-agent/protocol';
 /**
  * 界面上「一个 bot 行」的形状。
  *
@@ -231,6 +232,8 @@ interface ShellState {
     broken: Record<string, number>;
     /** 在跑的后台作业数（实例级账本；标题栏那颗「作业 N」用它，不进房间表） */
     activeJobs: number;
+    /** 需要人注意的提醒（ask 升级 / 轮次失败 / 休眠醒来；服务端推送，UI 作 OS 通知） */
+    alerts: AttentionAlert[];
     error?: string;
 }
 
@@ -259,6 +262,7 @@ let state: ShellState = {
     unread: {},
     broken: {},
     activeJobs: 0,
+    alerts: [],
 };
 const listeners = new Set<() => void>();
 
@@ -791,6 +795,24 @@ export function useActiveJobs(): number {
 /** 稳定的空数组：每次 `?? []` 都造新对象会让 useSyncExternalStore 每轮都判"变了" */
 const EMPTY_TITLES: readonly string[] = [];
 
+/** 提醒列表是否同一份（ids + 级/时；同则不让调用者重渲） */
+function sameAlerts(a: readonly AttentionAlert[], b: readonly AttentionAlert[]): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+        if (a[i]!.id !== b[i]!.id || a[i]!.at !== b[i]!.at || a[i]!.level !== b[i]!.level) return false;
+    }
+    return true;
+}
+
+/** 服务端推来的「需人注意」提醒（ask 升级 / 轮次失败 / 休眠醒来）；UI 据此弹 OS 通知 */
+export function useAlerts(): readonly AttentionAlert[] {
+    return React.useSyncExternalStore(
+        subscribeShell,
+        () => state.alerts,
+        () => state.alerts,
+    );
+}
+
 /** 那些待答提问的题干（侧栏 `?` 的 tooltip）。与计数分开订阅：题干变不影响别人的行 */
 export function usePendingAskTitlesOf(chatId: string): readonly string[] {
     return React.useSyncExternalStore(
@@ -1161,8 +1183,15 @@ function watchActivityFeed(): void {
         activityLive = true;
         const running: Record<string, number> = {};
         for (const row of frame.chats) if (row.botIds.length > 0) running[row.id] = row.botIds.length;
-        if (sameRunning(state.running, running) && state.activeJobs === frame.jobs) return;
-        emit({ ...state, running, activeJobs: frame.jobs });
+        const alerts = frame.alerts ?? [];
+        if (
+            sameRunning(state.running, running) &&
+            state.activeJobs === frame.jobs &&
+            sameAlerts(state.alerts, alerts)
+        ) {
+            return;
+        }
+        emit({ ...state, running, activeJobs: frame.jobs, alerts });
     });
 }
 
