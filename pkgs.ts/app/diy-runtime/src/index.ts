@@ -14,6 +14,7 @@ export * from './pick-dir';
 export * from './cwd';
 export * from './worktree';
 export * from './worktree-overlap';
+export * from './worktree-checkpoint';
 export * from './skills-config';
 export * from './git-repo';
 export * from './repo-files';

@@ -21,7 +21,14 @@ import { cpus, homedir, loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 
-import { buildOverlapReport, collectWorktreeChanges, cwdInfoOfChat, latestWorktreeOf, type CwdInfo } from '@diy-agent/diy-runtime';
+import {
+    buildOverlapReport,
+    checkpointRepoWorktrees,
+    collectWorktreeChanges,
+    cwdInfoOfChat,
+    latestWorktreeOf,
+    type CwdInfo,
+} from '@diy-agent/diy-runtime';
 import type { DiyAppInfo } from '@diy-agent/diy-runtime';
 import { customSkillDirsOf, expandHome, guardLocalRequest, isPathWithinRoots } from '@diy-agent/diy-runtime';
 import { readBody, bundledSkillsDir, diyInstalledSkillsDir, installBundledSkills, skillRoots } from '@diy-agent/skills';
@@ -4609,6 +4616,56 @@ export async function createDiyApp(opts: {
                         signal: ctx.signal,
                         onProgress: (text) => ctx.progress(text),
                     });
+                },
+            },
+            {
+                id: 'worktree-checkpoint',
+                title: 'worktree 半成品快照',
+                desc: '给未提交的 worktree 落 wip(checkpoint) 提交（防半成品长期躺在工作区丢；不 push）',
+                doc: {
+                    summary:
+                        '扫各项目仓库的 <repo>.worktrees/*：有未提交改动的做一次 wip(checkpoint) 提交（快照，不 push）；干净的 / 正在 rebase·merge·cherry-pick 中间态 / index.lock 在（worker 正在做 git 操作）的跳过。只动 worktree，不碰主仓工作树。',
+                    targets: [
+                        '目录 <项目目录>.worktrees/<标识>/（各 project 的 dir；dir 为空的跳过）：只动 worktree。',
+                        '判据：git status --porcelain 非空 → git add -A + git commit --no-verify -m "wip(checkpoint): 自动快照未提交改动（<本地时间+偏移>）"。',
+                        '跳过：干净 / rebase·merge·cherry-pick·revert·bisect 中间态 / index.lock 在 / commit 失败（记 reason，不打断其它 worktree）。',
+                        '不 push、不改 main、不删分支。',
+                    ],
+                    example:
+                        '例：worker 在 332-dev-chain 里改了 3 个文件还没提交 → 到点自动落一个 wip(checkpoint) 提交；worker 照常继续改 / 提交 / push（PR 前可 squash 掉）。\n例：干净 worktree → 跳过（reason=clean）；正在 rebase → 跳过（reason=in-progress:rebase-merge）。',
+                },
+                defaultIntervalHours: 0.5,
+                initialDelayMs: 3 * 60 * 1000,
+                run: async (ctx) => {
+                    const projects = await store.listProjects();
+                    const repoDirs = [
+                        ...new Set(
+                            projects
+                                .map((project) => project.dir)
+                                .filter((dir): dir is string => typeof dir === 'string' && dir.trim() !== '')
+                                .map((dir) => expandHome(dir)),
+                        ),
+                    ];
+                    const results: Array<{ worktree: string; committed: boolean; files: number; reason?: string }> = [];
+                    for (const repoDir of repoDirs) {
+                        if (ctx.signal.aborted) break;
+                        ctx.progress(`检查 ${repoDir}.worktrees`);
+                        results.push(...checkpointRepoWorktrees(repoDir));
+                    }
+                    const committed = results.filter((result) => result.committed);
+                    const files = committed.reduce((sum, result) => sum + result.files, 0);
+                    return {
+                        summary:
+                            committed.length === 0
+                                ? `无需快照（扫了 ${String(results.length)} 个 worktree，没有未提交改动）`
+                                : `给 ${String(committed.length)} 个 worktree 落 wip(checkpoint) 提交（共 ${String(files)} 个文件）`,
+                        stats: {
+                            repos: repoDirs.length,
+                            worktrees: results.length,
+                            committed: committed.length,
+                            files,
+                        },
+                    };
                 },
             },
         ],

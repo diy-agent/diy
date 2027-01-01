@@ -148,7 +148,7 @@ function pickBase(dir: string, git: GitRunner, explicit: string | undefined): st
 }
 
 /** 解析 `git status --porcelain=v1` 的行：`XY path`（重命名取 `old -> new` 的 new；引号包着的去掉引号） */
-function parseStatusPaths(status: string): string[] {
+export function parseStatusPaths(status: string): string[] {
     const out: string[] = [];
     for (const line of status.split('\n')) {
         if (line.length < 4) continue;
