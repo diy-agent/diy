@@ -86,7 +86,15 @@ const STATUS_RANK: Record<Item['status'], number> = { pending: 0, streaming: 1, 
 
 /** 两条流（post 的 + 常驻的）都往这里送，乱序时别让旧事件把新状态回滚 */
 function isStale(current: Item, next: Item): boolean {
-    if (STATUS_RANK[next.status] < STATUS_RANK[current.status]) return true;
+    const currentRank = STATUS_RANK[current.status];
+    const nextRank = STATUS_RANK[next.status];
+    // 在途 → 终态/在途（档位**升高**）：这份更新一定比当前新，**不比内容长度**。
+    // 大工具输出在 done 时会被外置（不带 result、只有 output.preview），比在途流式
+    // 累加的 result 短 —— 按长度判「旧」会把 done 丢掉 → 工具条目永远停在 streaming →
+    // 整条回复 entry.streaming=true → 轮次早已结束、消息尾部光标仍常闪（2027-01-01 用户报）。
+    if (nextRank > currentRank) return false;
+    if (nextRank < currentRank) return true;
+    // 同一档才按内容长度判旧（防两条流乱序、旧快照回滚新内容）
     if (current.type === 'chat' && next.type === 'chat' && next.data.text.length < current.data.text.length)
         return true;
     if (
