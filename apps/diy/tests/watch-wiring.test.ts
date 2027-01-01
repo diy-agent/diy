@@ -74,6 +74,14 @@ function fakeIncidentStore(): FakeIncidents {
                 continue;
             }
             if (existing.status === 'resolved') {
+                if (existing.ignoreReason === 'handled') {
+                    existing.title = item.title;
+                    existing.evidence = item.evidence ?? {};
+                    existing.lastSeenAt = input.at;
+                    existing.updatedAt = input.at;
+                    result.changed = true;
+                    continue;
+                }
                 rows.set(item.fingerprint, fresh(item));
                 result.reopenedFingerprints.push(item.fingerprint);
                 result.changed = true;
@@ -247,6 +255,20 @@ describe('mountWatchWiring（状态式收件箱）', () => {
         await h.wiring.scanOnce();
         expect(h.incidents.get('ready:work:task:t-1')?.status).toBe('resolved');
         expect(h.incidents.get('stalled:chat:chat-1')?.status).toBe('resolved');
+    });
+
+    it('同一 chat 有待答 ask 时不额外报 stalled（只留 ask_pending；Work #347 u1 回归）', async () => {
+        const h = setup({
+            pendingAsks: [{ askId: 'a1', chatId: 'chat-1', at: NOW - 20 * 60_000, question: '要不要重启' }],
+            turnOf: async () => ({ outcome: 'failed' as const, at: NOW - 1000, message: 'boom' }),
+            listWorks: async () => [],
+            listWorkItems: async () => [],
+        });
+        await h.wiring.scanAsks();
+        const result = await h.wiring.scanOnce();
+        expect(result.agent.findings.map((f) => f.kind)).toContain('turn-failed');
+        expect(h.incidents.get('ask_pending:chat:chat-1')?.status).toBe('open');
+        expect(h.incidents.get('stalled:chat:chat-1')).toBeUndefined();
     });
 
     it('parked 的 Work 不扫（watch 只扫 open && intent=active）', async () => {

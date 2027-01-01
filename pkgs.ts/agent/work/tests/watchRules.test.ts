@@ -79,13 +79,13 @@ describe('workStalledRule（Work 停滞 + blockedBy 分类）', () => {
         expect(findings[0]?.evidence?.['blockedBy']).toMatchObject({ kind: 'no-progress' });
     });
 
-    it('blockedBy 分类：等人（待答提问 / 待审评审）/ 异常（worker broken）/ 无进展', () => {
+    it('有待答提问的 Work 不报停滞（交给 ask_pending，同一根因不重复，Work #347 u1）', () => {
         const staleAt: WorkWatchActivity = { lastItemAt: NOW - 2 * STALE, lastLedgerAt: NOW - 2 * STALE };
-        const ask = rule.check(
-            snapshot([work({ activity: { ...staleAt, pendingAsks: 1 } })]),
-            ctx,
-        );
-        expect(ask[0]?.evidence?.['blockedBy']).toMatchObject({ kind: 'awaiting-human' });
+        expect(rule.check(snapshot([work({ activity: { ...staleAt, pendingAsks: 1 } })]), ctx)).toEqual([]);
+    });
+
+    it('blockedBy 分类：等人（待审评审）/ 异常（worker broken）/ 无进展', () => {
+        const staleAt: WorkWatchActivity = { lastItemAt: NOW - 2 * STALE, lastLedgerAt: NOW - 2 * STALE };
 
         const pendingReview = rule.check(
             snapshot([work({ worker: worker({ reviewState: 'pending' }), activity: staleAt })]),

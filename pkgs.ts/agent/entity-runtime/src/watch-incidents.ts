@@ -163,7 +163,26 @@ export function createWatchIncidentStore(db: DbWriter) {
                 continue;
             }
             if (existing.status === 'resolved') {
-                // 之前处理 / 条件消失 → 现在又冒出来：算新的一次（重开）
+                // 人手动标过「已处理」（ignore_reason='handled'）：条件还在也不重开，不再打扰
+                // （等用户点「恢复」或条件消失后再谈；Work #347 u1 回归：resolve 后又被下轮扫回 open）
+                if (existing.ignoreReason === 'handled') {
+                    db.prepare(
+                        'UPDATE watch_incidents SET title = ?, evidence_json = ?, work_id = ?, work_number = ?, project_id = ?, session_id = ?, last_seen_at = ?, updated_at = ? WHERE fingerprint = ?',
+                    ).run(
+                        item.title,
+                        evidenceJson,
+                        item.workId ?? null,
+                        item.workNumber ?? null,
+                        item.projectId ?? null,
+                        item.sessionId ?? null,
+                        at,
+                        at,
+                        item.fingerprint,
+                    );
+                    result.changed = true;
+                    continue;
+                }
+                // 条件消失后自动 resolved 的，现在又冒出来：算新的一次（重开）
                 db.prepare(
                     'UPDATE watch_incidents SET status = ?, title = ?, evidence_json = ?, work_id = ?, work_number = ?, project_id = ?, session_id = ?, ' +
                         'first_seen_at = ?, last_seen_at = ?, count = 1, notified_at = NULL, resolved_at = NULL, ignored_at = NULL, ignore_reason = NULL, updated_at = ? ' +
@@ -282,8 +301,9 @@ export function createWatchIncidentStore(db: DbWriter) {
                 "UPDATE watch_incidents SET status = 'ignored', ignore_reason = ?, ignored_at = ?, resolved_at = NULL, updated_at = ? WHERE fingerprint = ?",
             ).run(input.reason ?? null, input.at, input.at, input.fingerprint);
         } else if (input.status === 'resolved') {
+            // 手动「已处理」：ignore_reason 盖 handled —— 条件仍在也不重开（区别于自动 resolved）
             db.prepare(
-                "UPDATE watch_incidents SET status = 'resolved', resolved_at = ?, ignore_reason = NULL, ignored_at = NULL, updated_at = ? WHERE fingerprint = ?",
+                "UPDATE watch_incidents SET status = 'resolved', resolved_at = ?, ignore_reason = 'handled', ignored_at = NULL, updated_at = ? WHERE fingerprint = ?",
             ).run(input.at, input.at, input.fingerprint);
         } else {
             db.prepare(

@@ -237,9 +237,11 @@ export function WatchInboxButton(): React.JSX.Element {
                         <span className="text-xs text-muted-foreground">
                             {incident.status === 'ignored'
                                 ? `已忽略（${REASON_LABEL[incident.ignoreReason ?? ''] ?? incident.ignoreReason ?? '—'}）`
-                                : incident.status === 'resolved' && incident.resolvedAt !== null
-                                  ? '已处理 / 条件消失'
-                                  : '已处理'}
+                                : incident.ignoreReason === 'handled'
+                                  ? '已处理（人标）'
+                                  : incident.status === 'resolved' && incident.resolvedAt !== null
+                                    ? '条件消失（自动 resolved）'
+                                    : '已处理'}
                         </span>
                         <Button
                             type="button"

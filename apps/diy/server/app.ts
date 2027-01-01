@@ -5419,6 +5419,9 @@ export async function createDiyApp(opts: {
                     if (incident === undefined) {
                         throw new Error(`incident 不存在：${input.fingerprint}`, { cause: { code: 'watch/not-found' } });
                     }
+                    if (input.fingerprint.startsWith('ask_pending:')) {
+                        alertLedger.remove((alert) => alert.id === `watch:${input.fingerprint}`);
+                    }
                     broadcastActivity();
                     return { incident };
                 },
@@ -5430,6 +5433,10 @@ export async function createDiyApp(opts: {
                     });
                     if (incident === undefined) {
                         throw new Error(`incident 不存在：${input.fingerprint}`, { cause: { code: 'watch/not-found' } });
+                    }
+                    // 已处理时顺手摘掉对应的 ask 提醒（OS 通知不得因为「已处理」又弹回来）
+                    if (input.fingerprint.startsWith('ask_pending:')) {
+                        alertLedger.remove((alert) => alert.id === `watch:${input.fingerprint}`);
                     }
                     broadcastActivity();
                     return { incident };

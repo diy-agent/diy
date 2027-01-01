@@ -196,6 +196,8 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
     // 快照拼装时顺手记下的展示信息（指纹用不到，进收件箱 title / 可点跳）
     const chatLabels = new Map<string, string>();
     const workLinks = new Map<string, WatchWorkLink>();
+    /** 这一轮有待答 ask 的 chat（agent 面：同一 chat 有 pending ask 时不再额外报 stalled） */
+    const pendingAskChats = new Set<string>();
 
     // ─── 快照拼装（纯读；规则本身在各包）────────────────────────────
 
@@ -205,8 +207,10 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
             deps.store.queuedByChat(),
             deps.store.reads.pendingAsks(),
         ]);
+        pendingAskChats.clear();
         const asksByChat = new Map<string, AgentWatchAsk[]>();
         for (const row of pendingRows) {
+            pendingAskChats.add(row.chatId);
             const list = asksByChat.get(row.chatId) ?? [];
             list.push({
                 askId: row.askId,
@@ -345,6 +349,9 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
         for (const finding of result.findings) {
             if (!AGENT_STALLED_KINDS.has(finding.kind)) continue;
             const chatId = finding.subject;
+            // 同一 chat 有待答 ask → 交给 ask_pending 收件箱条目（同一根因不重复；
+            // Work #347 u1 回归：turn-failed / consecutive-failures 也可能与 pending ask 同时中）
+            if (pendingAskChats.has(chatId)) continue;
             const fingerprint = fingerprintOf('stalled', 'chat', chatId);
             const existing = grouped.get(fingerprint);
             const evidence: Record<string, unknown> = { ...(existing?.evidence ?? {}) };
