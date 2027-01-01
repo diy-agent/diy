@@ -277,7 +277,7 @@ function PageShell({
                     </>
                 }
             />
-            {/* 故障注入面板（按当前页面 view 筛预设 + 分类过滤）；入口在助手标题栏「⋯」菜单（批 26 u68） */}
+            {/* 模拟测试面板（按当前页面 view 筛预设 + 分类过滤；含通知/监控值模拟）；入口在助手标题栏「⋯」菜单（批 26 u68） */}
             <ChaosDock view={chaosView} localChaos={domChaos} hideLauncher openSignal={chaosOpenSignal} />
         </>
     );
@@ -538,7 +538,7 @@ const APP_PAGE_CAPABILITIES: readonly PageCapabilityDefinition[] = [
     defineTool({
         name: 'diy.open-settings',
         description:
-            '在工作台里打开设置页的某一节（不刷新页面）：model 模型 / compact 压缩 / loop 模式 / maintenance 维护任务 / dev 故障注入',
+            '在工作台里打开设置页的某一节（不刷新页面）：model 模型 / compact 压缩 / loop 模式 / maintenance 维护任务（模拟测试在全局助手 ⋯ 菜单里）',
         inputSchema: {
             type: 'object',
             properties: {

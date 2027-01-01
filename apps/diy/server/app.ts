@@ -5398,60 +5398,66 @@ export async function createDiyApp(opts: {
              * `modelKey` 这两组都**不收**：房间/任务的模型真源在 bot 行上（`bots.update`），
              * 老 `chats.create` 收了它也从来没落库 —— 与其继续假装支持，不如不收。
              */
-            // ── watch 收件箱（Work #347 u1 · lab 原型）：状态式 incident 账本 ──
-            watch: {
-                inbox: async ({ input }) => {
-                    const incidents = await store.listWatchIncidents({
-                        status: input.status === 'all' ? 'all' : 'open',
+            // ── 状态箱（Work #347 u2）：统一 notice 记录（channel=watch/cost/system/sim…；双轴 resolved + ack）──
+            notices: {
+                list: async ({ input }) => {
+                    const due = await store.sweepDueNotices(Date.now());
+                    if (due.length > 0) broadcastActivity();
+                    const all = await store.listNotices({});
+                    const counts = {
+                        pending: 0,
+                        pendingVisible: 0,
+                        acked: 0,
+                        resolved: 0,
+                        byChannel: {} as Record<string, { pending: number; acked: number; resolved: number }>,
+                    };
+                    for (const item of all) {
+                        const bucket = (counts.byChannel[item.channel] ??= { pending: 0, acked: 0, resolved: 0 });
+                        if (item.resolvedAt !== null) {
+                            counts.resolved += 1;
+                            bucket.resolved += 1;
+                        } else if (item.ackAt !== null) {
+                            counts.acked += 1;
+                            bucket.acked += 1;
+                        } else {
+                            counts.pending += 1;
+                            bucket.pending += 1;
+                            if (item.level !== 'silent') counts.pendingVisible += 1;
+                        }
+                    }
+                    const view = input.view ?? 'pending';
+                    const channel = input.channel;
+                    const notices = all.filter((item) => {
+                        if (channel !== undefined && item.channel !== channel) return false;
+                        if (view === 'all') return true;
+                        if (view === 'pending') return item.resolvedAt === null && item.ackAt === null;
+                        if (view === 'acked') return item.ackAt !== null && item.resolvedAt === null;
+                        return item.resolvedAt !== null;
                     });
-                    const openIncidents = incidents.filter((item) => item.status === 'open');
-                    const countsByKind = { stalled: 0, ask_pending: 0, ready: 0 };
-                    for (const item of openIncidents) countsByKind[item.kind] += 1;
-                    return { incidents, openCount: openIncidents.length, countsByKind };
+                    return { notices, counts };
                 },
-                ignore: async ({ input }) => {
-                    const incident = await store.setWatchIncidentStatus({
-                        fingerprint: input.fingerprint,
-                        status: 'ignored',
-                        reason: input.reason,
+                ack: async ({ input }) => {
+                    const notice = await store.ackNotice({
+                        id: input.id,
+                        kind: input.kind,
+                        ...(input.reason === undefined ? {} : { reason: input.reason }),
                         at: Date.now(),
                     });
-                    if (incident === undefined) {
-                        throw new Error(`incident 不存在：${input.fingerprint}`, { cause: { code: 'watch/not-found' } });
+                    if (notice === undefined) {
+                        throw new Error(`notice 不存在：${input.id}`, { cause: { code: 'notice/not-found' } });
                     }
-                    if (input.fingerprint.startsWith('ask_pending:')) {
-                        alertLedger.remove((alert) => alert.id === `watch:${input.fingerprint}`);
-                    }
+                    // 人轴打标（已读/忽略）后摘掉对应提醒；行仍在（历史可找回）
+                    alertLedger.remove((alert) => alert.id === `notice:${input.id}`);
                     broadcastActivity();
-                    return { incident };
+                    return { notice };
                 },
-                resolve: async ({ input }) => {
-                    const incident = await store.setWatchIncidentStatus({
-                        fingerprint: input.fingerprint,
-                        status: 'resolved',
-                        at: Date.now(),
-                    });
-                    if (incident === undefined) {
-                        throw new Error(`incident 不存在：${input.fingerprint}`, { cause: { code: 'watch/not-found' } });
-                    }
-                    // 已处理时顺手摘掉对应的 ask 提醒（OS 通知不得因为「已处理」又弹回来）
-                    if (input.fingerprint.startsWith('ask_pending:')) {
-                        alertLedger.remove((alert) => alert.id === `watch:${input.fingerprint}`);
+                unack: async ({ input }) => {
+                    const notice = await store.unackNotice({ id: input.id, at: Date.now() });
+                    if (notice === undefined) {
+                        throw new Error(`notice 不存在：${input.id}`, { cause: { code: 'notice/not-found' } });
                     }
                     broadcastActivity();
-                    return { incident };
-                },
-                restore: async ({ input }) => {
-                    const incident = await store.setWatchIncidentStatus({
-                        fingerprint: input.fingerprint,
-                        status: 'open',
-                        at: Date.now(),
-                    });
-                    if (incident === undefined) {
-                        throw new Error(`incident 不存在：${input.fingerprint}`, { cause: { code: 'watch/not-found' } });
-                    }
-                    broadcastActivity();
-                    return { incident };
+                    return { notice };
                 },
             },
             works: {
@@ -7658,6 +7664,66 @@ export async function createDiyApp(opts: {
                     return ctx === undefined ? base : { ...base, ...ctx };
                 },
                 presets: async () => ({ presets: [...CHAOS_PRESETS, ...CONTEXT_CHAOS_PRESETS] }),
+                /**
+                 * 模拟测试：造一条 notice（状态箱，Work #347 u3）。
+                 *   · stateful = 状态式（condition_key=id；可设 resolveAfterSeconds → 写入 evidence.expiresAt 并定时 resolve）；
+                 *   · once = 一次性事件（condition_key=NULL，只能 ack，永远不 resolved，留在历史）；
+                 *   · level=os 时额外落一条 AlertLedger 提醒 → 触发前端 OS 通知（静默/站内只进状态箱）。
+                 */
+                simulateNotice: async ({ input }) => {
+                    const at = Date.now();
+                    const id = `sim:${crypto.randomUUID()}`;
+                    const stateful = input.mode === 'stateful';
+                    const channel = input.channel ?? (stateful ? 'sim' : 'system');
+                    const kind = input.kind ?? (stateful ? 'sim-condition' : 'sim-event');
+                    const level = input.level ?? 'inbox';
+                    const expiresAt =
+                        stateful && input.resolveAfterSeconds !== undefined
+                            ? at + Math.max(0, input.resolveAfterSeconds) * 1000
+                            : undefined;
+                    const notice = await store.createNotice({
+                        id,
+                        channel,
+                        kind,
+                        conditionKey: stateful ? id : null,
+                        subjectKind: null,
+                        subjectId: '',
+                        title: input.title,
+                        body: input.body ?? '',
+                        level,
+                        evidence: {
+                            ...(input.evidence ?? {}),
+                            ...(stateful ? { stateful: true } : {}),
+                            ...(expiresAt === undefined ? {} : { expiresAt }),
+                        },
+                        at,
+                    });
+                    if (level === 'os') {
+                        const added = alertLedger.add({
+                            id: `notice:${id}`,
+                            kind: 'watch',
+                            level: 'warn',
+                            title: input.title,
+                            body: input.body ?? '',
+                            at,
+                        });
+                        if (added !== undefined) broadcastActivity();
+                    }
+                    if (expiresAt !== undefined) {
+                        const delay = Math.max(0, expiresAt - at);
+                        const timer = setTimeout(() => {
+                            void store
+                                .resolveNotice(id, Date.now())
+                                .then((changed) => {
+                                    if (changed) broadcastActivity();
+                                })
+                                .catch(() => undefined);
+                        }, delay);
+                        (timer as { unref?: () => void }).unref?.();
+                    }
+                    broadcastActivity();
+                    return { notice };
+                },
             },
             /*
              * 系统维护任务（#136）：状态是现算的（调度器内存 + 落盘运行记录），刷新 = 真相。

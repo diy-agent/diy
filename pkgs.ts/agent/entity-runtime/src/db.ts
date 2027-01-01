@@ -154,13 +154,14 @@ import { offloadExistingToolOutputs } from './offload-existing';
 import { removeChatOutputs } from '@diy-agent/agent/output-store';
 import { describeFindings, verifyDatabase } from './verify-migrations';
 import {
-    createWatchIncidentStore,
-    type ApplyWatchIncidentsInput,
-    type ApplyWatchIncidentsResult,
-    type WatchIncidentKind,
-    type WatchIncidentRecord,
-    type WatchIncidentStatus,
-} from './watch-incidents';
+    createNoticeStore,
+    type ApplyNoticesInput,
+    type ApplyNoticesResult,
+    type CreateNoticeInput,
+    type NoticeAckKind,
+    type NoticeFilter,
+    type NoticeRecord,
+} from './notices';
 import type { MigrationReporter, MigrationRuntime } from '@diy-agent/migration';
 
 // 迁移体系对外的出口（实现全在 @diy-agent/migration，这里只转手）
@@ -518,19 +519,20 @@ export interface Store {
     /** 身份行（不含域数据）；插件实体的 payload 不在我们这儿 */
     entityOf(id: string): EntityRecord | undefined;
 
-    // ── watch 收件箱（Work #347 u1 · lab 原型：状态式 incident 账本）────
-    applyWatchIncidents(input: ApplyWatchIncidentsInput): ApplyWatchIncidentsResult;
-    listWatchIncidents(filter?: {
-        status?: WatchIncidentStatus | 'all';
-        kind?: WatchIncidentKind;
-    }): WatchIncidentRecord[];
-    setWatchIncidentStatus(input: {
-        fingerprint: string;
-        status: WatchIncidentStatus;
+    // ── 状态箱 / 统一 notice 记录（Work #347 u2：watch / cost / system / sim…；双轴 resolved + ack）──
+    applyNotices(input: ApplyNoticesInput): ApplyNoticesResult;
+    createNotice(input: CreateNoticeInput): NoticeRecord;
+    listNotices(filter?: NoticeFilter): NoticeRecord[];
+    ackNotice(input: {
+        id: string;
+        kind: NoticeAckKind;
         reason?: string;
         at: number;
-    }): WatchIncidentRecord | undefined;
-    markWatchIncidentNotified(fingerprint: string, at: number): void;
+    }): NoticeRecord | undefined;
+    unackNotice(input: { id: string; at: number }): NoticeRecord | undefined;
+    markNoticeNotified(id: string, at: number): void;
+    resolveNotice(id: string, at: number): boolean;
+    sweepDueNotices(now: number): string[];
 
     // ── 任务域（真源）─────────────────────────────────────────
     listWorks(): WorkRecord[];
@@ -2101,7 +2103,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         numberScope: 'task',
     });
     const { readWork, writeWork, writeProject } = workStore;
-    const watchIncidentStore = createWatchIncidentStore(db);
+    const noticeStore = createNoticeStore(db);
     /**
      * 写 `bot_messages` 行（`out` / `note` 与 `in` 共用；`in` 靠 `(bot_id, source)` 幂等）。
      */
@@ -3431,25 +3433,34 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         listWorks(): WorkRecord[] {
             return workStore.listWorks();
         },
-        applyWatchIncidents(input: ApplyWatchIncidentsInput): ApplyWatchIncidentsResult {
-            return watchIncidentStore.applyWatchIncidents(input);
+        applyNotices(input: ApplyNoticesInput): ApplyNoticesResult {
+            return noticeStore.applyNotices(input);
         },
-        listWatchIncidents(filter?: {
-            status?: WatchIncidentStatus | 'all';
-            kind?: WatchIncidentKind;
-        }): WatchIncidentRecord[] {
-            return watchIncidentStore.listWatchIncidents(filter);
+        createNotice(input: CreateNoticeInput): NoticeRecord {
+            return noticeStore.createNotice(input);
         },
-        setWatchIncidentStatus(input: {
-            fingerprint: string;
-            status: WatchIncidentStatus;
+        listNotices(filter?: NoticeFilter): NoticeRecord[] {
+            return noticeStore.listNotices(filter);
+        },
+        ackNotice(input: {
+            id: string;
+            kind: NoticeAckKind;
             reason?: string;
             at: number;
-        }): WatchIncidentRecord | undefined {
-            return watchIncidentStore.setWatchIncidentStatus(input);
+        }): NoticeRecord | undefined {
+            return noticeStore.ackNotice(input);
         },
-        markWatchIncidentNotified(fingerprint: string, at: number): void {
-            watchIncidentStore.markWatchIncidentNotified(fingerprint, at);
+        unackNotice(input: { id: string; at: number }): NoticeRecord | undefined {
+            return noticeStore.unackNotice(input);
+        },
+        markNoticeNotified(id: string, at: number): void {
+            noticeStore.markNoticeNotified(id, at);
+        },
+        resolveNotice(id: string, at: number): boolean {
+            return noticeStore.resolveNotice(id, at);
+        },
+        sweepDueNotices(now: number): string[] {
+            return noticeStore.sweepDueNotices(now);
         },
         workOf(id: string): WorkRecord | undefined {
             return readWork(id);

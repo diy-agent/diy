@@ -21,11 +21,10 @@ import { agentWatchRules, type AgentWatchAsk, type AgentWatchSnapshot, type Agen
 import { AlertLedger } from '@diy-agent/attention';
 import { recordCounter } from '@diy-agent/diy-observability';
 import type {
-    ApplyWatchIncidentsInput,
-    ApplyWatchIncidentsResult,
-    WatchIncidentKind,
-    WatchIncidentPresent,
-    WatchSubjectKind,
+    ApplyNoticesInput,
+    ApplyNoticesResult,
+    NoticePresent,
+    NoticeSubjectKind,
 } from '@diy-agent/entity-runtime'; // unit-boundary-ok: app 层巡检装配直接吃 entity-runtime 的收件箱 store 类型
 import type { ApprovalMode, BotOutcome, FlowCatalog } from '@diy-agent/protocol';
 import { clockGapRule, createWatcher, type WatchScanResult, type Watcher } from '@diy-agent/watch';
@@ -96,9 +95,9 @@ export interface WatchWiringStorePort {
     queuedByChat(): Promise<Record<string, number>>;
     sessionOfBot(botId: string): Promise<string | null>;
     readonly reads: { pendingAsks(): Promise<readonly WatchPendingAskRow[]> };
-    /** 状态式收件箱：同 fingerprint upsert + 本轮消失的 resolve（store 里的 watch_incidents） */
-    applyWatchIncidents(input: ApplyWatchIncidentsInput): Promise<ApplyWatchIncidentsResult>;
-    markWatchIncidentNotified(fingerprint: string, at: number): Promise<void>;
+    /** 状态箱：同 id upsert + 本轮消失的 resolve（store 里的 notices，channel=watch） */
+    applyNotices(input: ApplyNoticesInput): Promise<ApplyNoticesResult>;
+    markNoticeNotified(id: string, at: number): Promise<void>;
 }
 
 export interface WatchWiringDeps {
@@ -172,8 +171,8 @@ const minutesOf = (ms: number): string => {
 const workLabelOf = (number: number | null | undefined, title: string): string =>
     typeof number === 'number' ? `#${String(number)} ${title}`.trim() : title;
 
-/** 指纹：kind + subject（**不含阈值**；去重 / 状态认它） */
-const fingerprintOf = (kind: WatchIncidentKind, subjectKind: WatchSubjectKind, subjectId: string): string =>
+/** notice id（= watch 面的指纹）：kind + subject（**不含阈值**；去重 / 状态认它） */
+const noticeIdOf = (kind: string, subjectKind: NoticeSubjectKind, subjectId: string): string =>
     `${kind}:${subjectKind}:${subjectId}`;
 
 const AGENT_STALLED_KINDS = new Set(['session-stuck', 'turn-failed', 'consecutive-failures']);
@@ -337,23 +336,23 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
         return { catalog, approvalMode, works: items };
     };
 
-    // ─── finding → 收件箱（3 种 kind；同 fingerprint upsert / 消失 resolve）──
+    // ─── finding → 状态箱（channel=watch；同 id upsert / 条件消失 resolve）──
 
-    const applyIncidents = async (input: ApplyWatchIncidentsInput): Promise<ApplyWatchIncidentsResult> =>
-        deps.store.applyWatchIncidents(input);
+    const applyNotices = async (input: ApplyNoticesInput): Promise<ApplyNoticesResult> =>
+        deps.store.applyNotices(input);
 
     /** agent 面：session-stuck / turn-failed / consecutive-failures → stalled（subject = chat） */
     const handleAgentScan = async (result: WatchScanResult): Promise<void> => {
         if (result.errors.some((error) => error.phase === 'snapshot')) return;
-        const grouped = new Map<string, WatchIncidentPresent>();
+        const grouped = new Map<string, NoticePresent>();
         for (const finding of result.findings) {
             if (!AGENT_STALLED_KINDS.has(finding.kind)) continue;
             const chatId = finding.subject;
             // 同一 chat 有待答 ask → 交给 ask_pending 收件箱条目（同一根因不重复；
             // Work #347 u1 回归：turn-failed / consecutive-failures 也可能与 pending ask 同时中）
             if (pendingAskChats.has(chatId)) continue;
-            const fingerprint = fingerprintOf('stalled', 'chat', chatId);
-            const existing = grouped.get(fingerprint);
+            const noticeId = noticeIdOf('stalled', 'chat', chatId);
+            const existing = grouped.get(noticeId);
             const evidence: Record<string, unknown> = { ...(existing?.evidence ?? {}) };
             const sources = Array.isArray(evidence['sources']) ? [...(evidence['sources'] as string[])] : [];
             if (!sources.includes(finding.kind)) sources.push(finding.kind);
@@ -380,8 +379,8 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
                 if (count !== undefined) evidence['consecutiveFailures'] = count;
             }
             if (existing === undefined) {
-                grouped.set(fingerprint, {
-                    fingerprint,
+                grouped.set(noticeId, {
+                    id: noticeId,
                     kind: 'stalled',
                     subjectKind: 'chat',
                     subjectId: chatId,
@@ -393,7 +392,7 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
             }
         }
         // 挂到 Work 的会话（worker session）：补 work 链接 + 标题
-        const present: WatchIncidentPresent[] = [];
+        const present: NoticePresent[] = [];
         for (const item of grouped.values()) {
             const link = await deps.workLinkOfChat?.(item.subjectId).catch(() => undefined);
             if (link !== undefined) {
@@ -405,8 +404,9 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
             }
             present.push(item);
         }
-        const applied = await applyIncidents({
+        const applied = await applyNotices({
             at: result.at,
+            channel: 'watch',
             kinds: ['stalled'],
             subjectKinds: ['chat'],
             present,
@@ -417,19 +417,19 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
     /** work 面：work-stalled → stalled；awaiting-accept / work-complete → ready（subject = work） */
     const handleWorkScan = async (result: WatchScanResult): Promise<void> => {
         if (result.errors.some((error) => error.phase === 'snapshot')) return;
-        const grouped = new Map<string, WatchIncidentPresent>();
+        const grouped = new Map<string, NoticePresent>();
         for (const finding of result.findings) {
             const ev = finding.evidence ?? {};
             const workId = strOf(ev['workId']) ?? finding.subject;
             const workNumber = numOf(ev['workNumber']) ?? null;
             const workTitle = strOf(ev['workTitle']) ?? '';
             const link = workLinks.get(workId);
-            const kind: WatchIncidentKind =
+            const kind: string =
                 finding.kind === 'work-stalled' ? 'stalled' : finding.kind === 'awaiting-accept' || finding.kind === 'work-complete' ? 'ready' : 'stalled';
-            const fingerprint = fingerprintOf(kind, 'work', workId);
+            const noticeId = noticeIdOf(kind, 'work', workId);
             const title = `Work ${workLabelOf(workNumber ?? link?.workNumber ?? null, workTitle || link?.workTitle || workId)}`;
-            const base: WatchIncidentPresent = {
-                fingerprint,
+            const base: NoticePresent = {
+                id: noticeId,
                 kind,
                 subjectKind: 'work',
                 subjectId: workId,
@@ -440,7 +440,7 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
                 title,
                 evidence: {},
             };
-            const evidence: Record<string, unknown> = { ...(grouped.get(fingerprint)?.evidence ?? {}) };
+            const evidence: Record<string, unknown> = { ...(grouped.get(noticeId)?.evidence ?? {}) };
             if (finding.kind === 'work-stalled') {
                 const idleMs = numOf(ev['idleMs']);
                 if (idleMs !== undefined) evidence['idleMs'] = idleMs;
@@ -464,15 +464,16 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
                 if (ev['eligibility'] !== undefined) evidence['eligibility'] = ev['eligibility'];
                 evidence['state'] = 'work-complete';
             }
-            const existing = grouped.get(fingerprint);
+            const existing = grouped.get(noticeId);
             if (existing === undefined) {
-                grouped.set(fingerprint, { ...base, evidence });
+                grouped.set(noticeId, { ...base, evidence });
             } else {
                 existing.evidence = evidence;
             }
         }
-        const applied = await applyIncidents({
+        const applied = await applyNotices({
             at: result.at,
+            channel: 'watch',
             kinds: ['stalled', 'ready'],
             subjectKinds: ['work'],
             present: [...grouped.values()],
@@ -558,10 +559,10 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
             list.push(row);
             byChat.set(row.chatId, list);
         }
-        const present: WatchIncidentPresent[] = [];
-        const byFingerprint = new Map<string, { present: WatchIncidentPresent; asks: WatchPendingAskRow[] }>();
+        const present: NoticePresent[] = [];
+        const byId = new Map<string, { present: NoticePresent; asks: WatchPendingAskRow[] }>();
         for (const [chatId, rows] of byChat) {
-            const fingerprint = fingerprintOf('ask_pending', 'chat', chatId);
+            const noticeId = noticeIdOf('ask_pending', 'chat', chatId);
             const link = await deps.workLinkOfChat?.(chatId).catch(() => undefined);
             const title =
                 link !== undefined
@@ -569,9 +570,12 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
                     : chatLabels.get(chatId) !== undefined
                       ? `房间「${chatLabels.get(chatId)}」`
                       : `会话 ${chatId}`;
-            const item: WatchIncidentPresent = {
-                fingerprint,
+            const item: NoticePresent = {
+                id: noticeId,
+                channel: 'watch',
                 kind: 'ask_pending',
+                conditionKey: noticeId,
+                level: 'os',
                 subjectKind: 'chat',
                 subjectId: chatId,
                 ...(link === undefined
@@ -594,17 +598,18 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
                 },
             };
             present.push(item);
-            byFingerprint.set(fingerprint, { present: item, asks: rows });
+            byId.set(noticeId, { present: item, asks: rows });
         }
-        const applied = await applyIncidents({
+        const applied = await applyNotices({
             at,
+            channel: 'watch',
             kinds: ['ask_pending'],
             subjectKinds: ['chat'],
             present,
         });
-        for (const fingerprint of applied.resolvedFingerprints) removeAlert(`watch:${fingerprint}`);
-        for (const fingerprint of applied.notifyAskFingerprints) {
-            const entry = byFingerprint.get(fingerprint);
+        for (const id of applied.resolvedIds) removeAlert(`notice:${id}`);
+        for (const id of applied.notifyAskIds) {
+            const entry = byId.get(id);
             if (entry === undefined) continue;
             const firstAsk = entry.asks[0];
             const questions = entry.asks
@@ -613,7 +618,7 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
                 .join('；');
             const body = `${entry.present.title} 有 ${String(entry.asks.length)} 个提问已等 ${minutesOf(at - (firstAsk?.at ?? at))} 没人回答：${questions}`;
             addAlert({
-                id: `watch:${fingerprint}`,
+                id: `notice:${id}`,
                 kind: 'watch',
                 level: 'warn',
                 title: `有提问等你回答 · ${entry.present.title}`,
@@ -622,9 +627,9 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
                 ...(firstAsk === undefined ? {} : { askId: firstAsk.askId }),
                 at,
             });
-            await deps.store.markWatchIncidentNotified(fingerprint, at);
+            await deps.store.markNoticeNotified(id, at);
         }
-        if (applied.changed || applied.notifyAskFingerprints.length > 0) deps.broadcastActivity();
+        if (applied.changed || applied.notifyAskIds.length > 0) deps.broadcastActivity();
     };
 
     const startAskLoop = (): void => {

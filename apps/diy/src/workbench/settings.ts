@@ -22,13 +22,7 @@ export const SETTINGS_PAGE = 'settings';
  */
 export const SETTINGS_SECTIONS = {
     model: { id: 'model', label: '模型', address: addressOf(SETTINGS_PAGE, 'model') },
-    /**
-     * 故障注入（2026-12-21 用户：prod 也可用，不再按构建 / 环境门控）。
-     *
-     * 为什么放进设置页而不是另开一个 dev 面板：验重试必须「造故障 → 回房间发一句话 → 看结果」，
-     * 三段在同一个窗口里才谈得上快。另开一个入口等于换个地方继续开两个 app（用户 2026-12-06）。
-     */
-    dev: { id: 'dev', label: '故障注入', address: addressOf(SETTINGS_PAGE, 'dev') },
+    // 「故障注入」段已删（2027-01-01 用户：入口在全局助手 ⋯ 菜单里，更方便；并更名「模拟测试」）。
     /**
      * 压缩（2026-12-10 用户：「压缩单独放到一个配置页里，不要和模型放一起」）。
      *
@@ -74,8 +68,6 @@ export const SETTINGS_ADDRESS = SETTINGS_SECTIONS.model.address;
 /**
  * tab 栏上真正要显示的段。
  *
- * 2026-12-21 用户：混沌测试 prod 也可用 —— `dev` 段不再按构建门控（`diy.dev.*` 生产实例也绑了，
- * 见 `server/app.ts` 的 createDiyApp 缺省装配注入器）。
  */
 export function visibleSettingsSections(): SettingsSection[] {
     return Object.keys(SETTINGS_SECTIONS) as SettingsSection[];

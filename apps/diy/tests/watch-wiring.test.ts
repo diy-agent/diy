@@ -12,10 +12,10 @@ import { describe, expect, it } from 'vitest';
 
 import { AlertLedger } from '@diy-agent/attention';
 import type {
-    ApplyWatchIncidentsInput,
-    ApplyWatchIncidentsResult,
-    WatchIncidentPresent,
-    WatchIncidentRecord,
+    ApplyNoticesInput,
+    ApplyNoticesResult,
+    NoticePresent,
+    NoticeRecord,
 } from '@diy-agent/entity-runtime';
 import { defaultFlowCatalog } from '@diy-agent/protocol';
 
@@ -23,108 +23,105 @@ import { mountWatchWiring, type WatchWiringDeps, type WatchWiringStorePort } fro
 
 const NOW = 10_000_000;
 
-interface FakeIncidents {
-    apply(input: ApplyWatchIncidentsInput): ApplyWatchIncidentsResult;
-    markNotified(fingerprint: string, at: number): void;
-    get(fingerprint: string): WatchIncidentRecord | undefined;
-    all(): WatchIncidentRecord[];
+interface FakeNotices {
+    apply(input: ApplyNoticesInput): ApplyNoticesResult;
+    markNotified(id: string, at: number): void;
+    get(id: string): NoticeRecord | undefined;
+    all(): NoticeRecord[];
 }
 
-function fakeIncidentStore(): FakeIncidents {
-    const rows = new Map<string, WatchIncidentRecord>();
-    const apply = (input: ApplyWatchIncidentsInput): ApplyWatchIncidentsResult => {
-        const result: ApplyWatchIncidentsResult = {
-            newFingerprints: [],
-            reopenedFingerprints: [],
-            resolvedFingerprints: [],
-            notifyAskFingerprints: [],
+function fakeNoticeStore(): FakeNotices {
+    const rows = new Map<string, NoticeRecord>();
+    const apply = (input: ApplyNoticesInput): ApplyNoticesResult => {
+        const result: ApplyNoticesResult = {
+            newIds: [],
+            reopenedIds: [],
+            resolvedIds: [],
+            notifyAskIds: [],
             changed: false,
         };
-        const presentFps = new Set<string>();
-        const fresh = (item: WatchIncidentPresent): WatchIncidentRecord => ({
-            fingerprint: item.fingerprint,
+        const channel = input.channel ?? 'watch';
+        const presentIds = new Set<string>();
+        const fresh = (item: NoticePresent): NoticeRecord => ({
+            id: item.id,
+            channel: item.channel ?? channel,
             kind: item.kind,
-            subjectKind: item.subjectKind,
+            conditionKey: item.conditionKey === undefined ? item.id : item.conditionKey,
+            subjectKind: item.subjectKind ?? null,
             subjectId: item.subjectId,
             workId: item.workId ?? null,
             workNumber: item.workNumber ?? null,
             projectId: item.projectId ?? null,
             sessionId: item.sessionId ?? null,
             title: item.title,
+            body: item.body ?? '',
+            level: item.level ?? 'inbox',
             evidence: item.evidence ?? {},
-            status: 'open',
-            ignoreReason: null,
             firstSeenAt: input.at,
             lastSeenAt: input.at,
             count: 1,
             notifiedAt: null,
             resolvedAt: null,
-            ignoredAt: null,
+            ackAt: null,
+            ackKind: null,
+            ackReason: null,
             updatedAt: input.at,
         });
         for (const item of input.present) {
-            if (presentFps.has(item.fingerprint)) continue;
-            presentFps.add(item.fingerprint);
-            const existing = rows.get(item.fingerprint);
+            if (presentIds.has(item.id)) continue;
+            presentIds.add(item.id);
+            const itemChannel = item.channel ?? channel;
+            const existing = rows.get(item.id);
             if (existing === undefined) {
-                rows.set(item.fingerprint, fresh(item));
-                result.newFingerprints.push(item.fingerprint);
+                rows.set(item.id, fresh(item));
+                result.newIds.push(item.id);
                 result.changed = true;
-                if (item.kind === 'ask_pending') result.notifyAskFingerprints.push(item.fingerprint);
+                if (itemChannel === 'watch' && item.kind === 'ask_pending') result.notifyAskIds.push(item.id);
                 continue;
             }
-            if (existing.status === 'resolved') {
-                if (existing.ignoreReason === 'handled') {
-                    existing.title = item.title;
-                    existing.evidence = item.evidence ?? {};
-                    existing.lastSeenAt = input.at;
-                    existing.updatedAt = input.at;
-                    result.changed = true;
-                    continue;
-                }
-                rows.set(item.fingerprint, fresh(item));
-                result.reopenedFingerprints.push(item.fingerprint);
+            if (existing.resolvedAt !== null) {
+                // 系统轴重开（人轴 ack 独立保留）
+                rows.set(item.id, { ...fresh(item), ackAt: existing.ackAt, ackKind: existing.ackKind, ackReason: existing.ackReason });
+                result.reopenedIds.push(item.id);
                 result.changed = true;
-                if (item.kind === 'ask_pending') result.notifyAskFingerprints.push(item.fingerprint);
-                continue;
-            }
-            if (existing.status === 'ignored') {
-                existing.title = item.title;
-                existing.evidence = item.evidence ?? {};
-                existing.lastSeenAt = input.at;
-                existing.updatedAt = input.at;
-                result.changed = true;
+                if (itemChannel === 'watch' && item.kind === 'ask_pending') result.notifyAskIds.push(item.id);
                 continue;
             }
             existing.title = item.title;
+            existing.body = item.body ?? '';
             existing.evidence = item.evidence ?? {};
+            existing.level = item.level ?? existing.level;
+            existing.workId = item.workId ?? null;
+            existing.workNumber = item.workNumber ?? existing.workNumber;
+            existing.projectId = item.projectId ?? null;
+            existing.sessionId = item.sessionId ?? null;
             existing.lastSeenAt = input.at;
             existing.count += 1;
             existing.updatedAt = input.at;
-            if (existing.notifiedAt === null && item.kind === 'ask_pending') {
-                result.notifyAskFingerprints.push(item.fingerprint);
+            if (existing.notifiedAt === null && itemChannel === 'watch' && item.kind === 'ask_pending') {
+                result.notifyAskIds.push(item.id);
             }
         }
         for (const row of rows.values()) {
-            if (row.status !== 'open') continue;
+            if (row.resolvedAt !== null || row.conditionKey === null) continue;
+            if (row.channel !== channel) continue;
             if (!input.kinds.includes(row.kind)) continue;
-            if (input.subjectKinds !== undefined && !input.subjectKinds.includes(row.subjectKind)) continue;
-            if (presentFps.has(row.fingerprint)) continue;
-            row.status = 'resolved';
+            if (input.subjectKinds !== undefined && (row.subjectKind === null || !input.subjectKinds.includes(row.subjectKind))) continue;
+            if (presentIds.has(row.id)) continue;
             row.resolvedAt = input.at;
             row.updatedAt = input.at;
-            result.resolvedFingerprints.push(row.fingerprint);
+            result.resolvedIds.push(row.id);
             result.changed = true;
         }
         return result;
     };
     return {
         apply,
-        markNotified(fingerprint, at) {
-            const row = rows.get(fingerprint);
+        markNotified(id, at) {
+            const row = rows.get(id);
             if (row !== undefined) row.notifiedAt = at;
         },
-        get: (fingerprint) => rows.get(fingerprint),
+        get: (id) => rows.get(id),
         all: () => [...rows.values()],
     };
 }
@@ -160,7 +157,7 @@ function setup(over: WiringSetup = {}) {
     const now = over.now ?? ((): number => NOW);
     const ledger = new AlertLedger({ now });
     let broadcasts = 0;
-    const incidents = fakeIncidentStore();
+    const incidents = fakeNoticeStore();
     const pendingAsks = over.pendingAsks ?? [];
     let queued = over.queued ?? {};
     const store: WatchWiringStorePort = {
@@ -174,8 +171,8 @@ function setup(over: WiringSetup = {}) {
         queuedByChat: async () => queued,
         sessionOfBot: async () => null,
         reads: { pendingAsks: async () => pendingAsks },
-        applyWatchIncidents: async (input) => incidents.apply(input),
-        markWatchIncidentNotified: async (fingerprint, at) => incidents.markNotified(fingerprint, at),
+        applyNotices: async (input) => incidents.apply(input),
+        markNoticeNotified: async (id, at) => incidents.markNotified(id, at),
     };
     const wiring = mountWatchWiring({
         store,
@@ -246,15 +243,15 @@ describe('mountWatchWiring（状态式收件箱）', () => {
             turnOf: async () => (outcome === undefined ? undefined : { outcome, at: NOW - 1000 }),
         });
         await h.wiring.scanOnce();
-        expect(h.incidents.get('ready:work:task:t-1')?.status).toBe('open');
-        expect(h.incidents.get('stalled:chat:chat-1')?.status).toBe('open');
+        expect(h.incidents.get('ready:work:task:t-1')?.resolvedAt).toBeNull();
+        expect(h.incidents.get('stalled:chat:chat-1')?.resolvedAt).toBeNull();
 
         // 第二轮：WorkItem 没了（ready 消失）+ 上一轮正常（stalled 消失）
         items = [];
         outcome = undefined;
         await h.wiring.scanOnce();
-        expect(h.incidents.get('ready:work:task:t-1')?.status).toBe('resolved');
-        expect(h.incidents.get('stalled:chat:chat-1')?.status).toBe('resolved');
+        expect(h.incidents.get('ready:work:task:t-1')?.resolvedAt).not.toBeNull();
+        expect(h.incidents.get('stalled:chat:chat-1')?.resolvedAt).not.toBeNull();
     });
 
     it('同一 chat 有待答 ask 时不额外报 stalled（只留 ask_pending；Work #347 u1 回归）', async () => {
@@ -267,7 +264,7 @@ describe('mountWatchWiring（状态式收件箱）', () => {
         await h.wiring.scanAsks();
         const result = await h.wiring.scanOnce();
         expect(result.agent.findings.map((f) => f.kind)).toContain('turn-failed');
-        expect(h.incidents.get('ask_pending:chat:chat-1')?.status).toBe('open');
+        expect(h.incidents.get('ask_pending:chat:chat-1')?.resolvedAt).toBeNull();
         expect(h.incidents.get('stalled:chat:chat-1')).toBeUndefined();
     });
 
@@ -287,7 +284,7 @@ describe('mountWatchWiring（状态式收件箱）', () => {
         await h.wiring.scanAsks();
         const ask = h.incidents.get('ask_pending:chat:chat-1');
         expect(ask?.kind).toBe('ask_pending');
-        expect(ask?.status).toBe('open');
+        expect(ask?.resolvedAt).toBeNull();
         expect(ask?.notifiedAt).toBe(NOW);
         expect((ask?.evidence as { asks: Array<{ question: string }> }).asks[0]?.question).toBe('要不要重启');
         expect(h.ledger.list()).toHaveLength(1);
@@ -301,7 +298,7 @@ describe('mountWatchWiring（状态式收件箱）', () => {
         // 答完了 → resolved + alert 被摘掉
         h.pendingAsks.length = 0;
         await h.wiring.scanAsks();
-        expect(h.incidents.get('ask_pending:chat:chat-1')?.status).toBe('resolved');
+        expect(h.incidents.get('ask_pending:chat:chat-1')?.resolvedAt).not.toBeNull();
         expect(h.ledger.list()).toEqual([]);
     });
 

@@ -31,14 +31,17 @@ export {
     type WorkItemStatus,
 } from './db';
 export type {
-    ApplyWatchIncidentsInput,
-    ApplyWatchIncidentsResult,
-    WatchIncidentKind,
-    WatchIncidentPresent,
-    WatchIncidentRecord,
-    WatchIncidentStatus,
-    WatchSubjectKind,
-} from './watch-incidents';
+    ApplyNoticesInput,
+    ApplyNoticesResult,
+    CreateNoticeInput,
+    NoticeAckKind,
+    NoticeFilter,
+    NoticeLevel,
+    NoticePresent,
+    NoticeRecord,
+    NoticeSubjectKind,
+    NoticeView,
+} from './notices';
 export { isCoreType, isEntityId, isEntityType, isPluginType, newEntityId, splitPluginType } from './id';
 export {
     botLastTurnOf,

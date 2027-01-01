@@ -104,6 +104,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'legacy-work-migrate': '07ae9cbc37e603f7', /* 153-legacy-work-migrate.ts */
     'merge-batch-fields': '4fd6cd558b22ce78', /* 139-merge-batch-fields.ts */
     'model-account-id': 'b8dae8bb29e3317e', /* 155-model-account-id.ts */
+    'notices-merge': '4043f33d304da903', /* 169-notices.ts */
     'notify-into-items': 'e1a84ef0deafccd8', /* 063-notify-into-items.ts */
     'offload-tool-outputs': 'bac3ebf8591593a9', /* 021-offload-tool-outputs.ts */
     'origin-roomid-to-chatid': '7efad8f582b790c5', /* 110-origin-roomid-to-chatid.ts */

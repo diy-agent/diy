@@ -20,7 +20,7 @@ import { CircleDollarSign, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
 import { ThemePicker } from './ThemePicker';
-import { WatchInboxButton } from './WatchInbox';
+import { NoticeInboxButton } from './NoticeInbox';
 import { STATUS_ADDRESS } from './status';
 import type { NavAddress } from '@diy-agent/entity-chat';
 import { USAGE_ADDRESS } from './usage';
@@ -31,7 +31,7 @@ import type { WindowContribution } from '@diy-agent/workbench-shell';
 // 「出错图标 + 数字」（CircleAlert）重复，同一件事在标题栏显示了两遍。
 export const GLOBAL_ACTIVITY_IDS = [
     'chat-status',
-    'watch-inbox',
+    'notice-inbox',
     'usage',
     'jobs',
     'theme',
@@ -94,10 +94,10 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     standalone: true,
                 },
                 {
-                    // watch 收件箱（Work #347 u1 · lab 原型）：状态式 incident 列表 + open 角标
-                    id: 'watch-inbox',
-                    label: 'watch 收件箱：等你答 / 待验收 / 停滞在办（当前 open 条数）',
-                    glyph: <WatchInboxButton />,
+                    // 状态箱（Work #347 u2）：统一 notice（watch / cost / system / sim）+ 待处理角标
+                    id: 'notice-inbox',
+                    label: '状态箱：待处理通知（观测 / 花费监控 / 系统 / 模拟；可看已确认 / 已解决历史）',
+                    glyph: <NoticeInboxButton />,
                     standalone: true,
                 },
                 {

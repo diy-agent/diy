@@ -125,30 +125,46 @@ export type WorkRow = Chat & {
     readonly intent?: 'active' | 'parked';
 };
 
-/** watch 收件箱的一条 incident（`watch.inbox` 返回；状态式：一条 = 一个当前仍成立的问题） */
-export interface WatchIncidentRow {
-    readonly fingerprint: string;
-    readonly kind: 'stalled' | 'ask_pending' | 'ready';
-    readonly subjectKind: 'chat' | 'work';
+/** 状态箱的一条 notice（`notices.list` 返回；Work #347 u2：channel + conditionKey + 双轴 resolved/ack） */
+export interface NoticeRow {
+    readonly id: string;
+    readonly channel: string;
+    readonly kind: string;
+    readonly conditionKey: string | null;
+    readonly subjectKind: 'chat' | 'work' | null;
     readonly subjectId: string;
     readonly workId: string | null;
     readonly workNumber: number | null;
     readonly projectId: string | null;
     readonly sessionId: string | null;
     readonly title: string;
+    readonly body: string;
+    readonly level: 'silent' | 'inbox' | 'os';
     readonly evidence: Record<string, unknown>;
-    readonly status: 'open' | 'resolved' | 'ignored';
-    readonly ignoreReason: string | null;
     readonly firstSeenAt: number;
     readonly lastSeenAt: number;
     readonly count: number;
     readonly notifiedAt: number | null;
     readonly resolvedAt: number | null;
-    readonly ignoredAt: number | null;
+    readonly ackAt: number | null;
+    readonly ackKind: 'confirmed' | 'ignored' | null;
+    readonly ackReason: string | null;
     readonly updatedAt: number;
 }
 
-export type WatchIgnoreReason = 'false-positive' | 'known' | 'deferred' | 'not-mine';
+export type NoticeAckKind = 'confirmed' | 'ignored';
+export type NoticeView = 'pending' | 'acked' | 'resolved' | 'all';
+
+export interface NoticeCounts {
+    readonly pending: number;
+    /** 待处理里 level 不为 silent 的（角标数；静默只记录不进角标） */
+    readonly pendingVisible: number;
+    readonly acked: number;
+    readonly resolved: number;
+    readonly byChannel: Record<string, { pending: number; acked: number; resolved: number }>;
+}
+
+export type NoticeIgnoreReason = 'false-positive' | 'known' | 'deferred' | 'not-mine';
 
 /** 项目文档挂载的一根（`docs.*` 的项；与服务端 `DocMountInfo` 同形） */
 export interface DocMountInfo {
@@ -687,21 +703,22 @@ export class RpcChatClient implements ChatClient {
         },
     };
 
-    /** watch 收件箱（Work #347 u1 · lab 原型）：状态式 incident 列表 / 忽略 / 已处理 / 恢复（避开 ChatClient.watch 订阅方法） */
-    readonly watchInbox = {
-        inbox: (
-            input: { status?: 'open' | 'all' } = {},
-        ): Promise<{
-            incidents: WatchIncidentRow[];
-            openCount: number;
-            countsByKind: { stalled: number; ask_pending: number; ready: number };
-        }> => this.call('watch.inbox', input),
-        ignore: (fingerprint: string, reason: WatchIgnoreReason): Promise<{ incident: WatchIncidentRow }> =>
-            this.call('watch.ignore', { fingerprint, reason }),
-        resolve: (fingerprint: string): Promise<{ incident: WatchIncidentRow }> =>
-            this.call('watch.resolve', { fingerprint }),
-        restore: (fingerprint: string): Promise<{ incident: WatchIncidentRow }> =>
-            this.call('watch.restore', { fingerprint }),
+    /** 状态箱（Work #347 u2）：统一 notice 列表（待处理/已确认/已解决）+ 人轴 ack/unack */
+    readonly notices = {
+        list: (
+            input: { view?: NoticeView; channel?: string } = {},
+        ): Promise<{ notices: NoticeRow[]; counts: NoticeCounts }> => this.call('notices.list', input),
+        ack: (
+            id: string,
+            kind: NoticeAckKind,
+            reason?: NoticeIgnoreReason,
+        ): Promise<{ notice: NoticeRow }> =>
+            this.call('notices.ack', {
+                id,
+                kind,
+                ...(reason === undefined ? {} : { reason }),
+            }),
+        unack: (id: string): Promise<{ notice: NoticeRow }> => this.call('notices.unack', { id }),
     };
 
     /** 项目的增删改（同上） */
@@ -839,6 +856,16 @@ export class RpcChatClient implements ChatClient {
         apply: (input: { faults: string[] }): Promise<unknown> => this.call('dev.apply', input),
         off: (): Promise<unknown> => this.call('dev.off', {}),
         presets: (): Promise<unknown> => this.call('dev.presets', {}),
+        simulateNotice: (input: {
+            mode: 'stateful' | 'once';
+            channel?: string;
+            kind?: string;
+            title: string;
+            body?: string;
+            level?: 'silent' | 'inbox' | 'os';
+            evidence?: Record<string, unknown>;
+            resolveAfterSeconds?: number;
+        }): Promise<{ notice: NoticeRow }> => this.call('dev.simulateNotice', input),
     };
 
     /**

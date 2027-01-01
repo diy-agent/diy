@@ -200,7 +200,6 @@ export { modelConfig } from './modelConfig';
  * 而 diy 那边只负责决定「要不要把这一页显示出来」（`import.meta.env.DEV`）。
  * 生产实例上 `diy.dev.*` 根本没绑 —— 两个面是同一件事。
  */
-export { ChaosPanel } from './components/ChaosPanel';
 export { ChaosDock } from './components/ChaosDock';
 export {
     devChaos,
