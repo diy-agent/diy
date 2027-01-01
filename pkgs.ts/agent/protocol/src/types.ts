@@ -1143,7 +1143,8 @@ export type ChatEvent = Exclude<StreamEvent, { kind: 'done' }>;
  */
 export interface AttentionAlert {
     id: string;
-    kind: 'ask-escalated' | 'turn-failed' | 'wake';
+    /** `watch` = 巡检发现（Work #338 u5：agent / work 面 Finding → 实例级提醒） */
+    kind: 'ask-escalated' | 'turn-failed' | 'wake' | 'watch';
     level: 'info' | 'warn' | 'urgent';
     title: string;
     body?: string;
