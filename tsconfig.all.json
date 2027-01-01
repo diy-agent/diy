@@ -144,6 +144,12 @@
     },
     {
       "path": "pkgs.ts/agent/agent-watch"
+    },
+    {
+      "path": "pkgs.ts/agent/attention"
+    },
+    {
+      "path": "pkgs.ts/common/activity-feed"
     }
   ]
 }

@@ -1,0 +1,31 @@
+{
+    "name": "@diy-agent/attention",
+    "version": "0.1.0",
+    "private": true,
+    "description": "「需要人注意」的实例级提醒机制（agent 包群）：alerts 账本（TTL + 去重 + 轮次失败提醒）+ ask 超时升级判据/状态机 + 待重启 ask。依赖 protocol 的 AttentionAlert / TurnEndReason，故不归 common",
+    "files": [
+        "src/"
+    ],
+    "type": "module",
+    "scripts": {
+        "test": "vitest run"
+    },
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "dependencies": {
+        "@diy-agent/protocol": "0.3.0-dev.1",
+        "@diy-agent/agent-tools-contracts": "0.1.4-dev.1"
+    },
+    "devDependencies": {
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

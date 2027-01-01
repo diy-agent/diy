@@ -1,0 +1,28 @@
+{
+    "name": "@diy-agent/activity-feed",
+    "version": "0.1.0",
+    "private": true,
+    "description": "全局活动流的串行推送泵（common 包群，业务无关）：同一时刻只算一份快照 + 同帧去重 + 新订阅先登记再首帧 + epoch 丢弃旧结果",
+    "files": [
+        "src/"
+    ],
+    "type": "module",
+    "scripts": {
+        "test": "vitest run"
+    },
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "dependencies": {},
+    "devDependencies": {
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

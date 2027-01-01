@@ -1,55 +1,19 @@
-// alerts-wake-ask.test.ts —— Work #331 三个服务端纯模块的单元测试：
-//   · wake-watch（休眠 / 时钟跳变知情）
-//   · ask-escalation（ask 超时升级 + 待重启 ask）
-//   · alerts（提醒账本去重 / 过期 + 轮次失败的提醒判据）
-
+// attention.test.ts —— 实例级提醒机制（Work #331 / #338 u4）：ask 超时升级 + 提醒账本 + 轮次失败提醒。
 import { describe, expect, it } from 'vitest';
 import type { TurnEndReason } from '@diy-agent/protocol';
-import { AlertLedger, alertForTurnFailure, abnormalOutcomeText, isAbnormalOutcome } from '../server/alerts';
+import {
+    AlertLedger,
+    alertForTurnFailure,
+    abnormalOutcomeText,
+    isAbnormalOutcome,
+} from '../src/alerts';
 import {
     AskEscalationTracker,
     DEFAULT_ASK_ESCALATION_POLICY,
     escalationDecision,
     escalationText,
     pendingRestartAskInput,
-} from '../server/ask-escalation';
-import { createWakeWatch, detectWakeGap, type WakeGap } from '../server/wake-watch';
-
-describe('wake-watch：服务端感知睡眠 / 时钟跳变', () => {
-    it('间隔正常（< threshold）不判跳变；远超标称间隔才判', () => {
-        expect(detectWakeGap({ lastTickAt: 1000, now: 16_000, intervalMs: 15_000, thresholdMs: 60_000 })).toBeUndefined();
-        expect(detectWakeGap({ lastTickAt: 1000, now: 30_000, intervalMs: 15_000, thresholdMs: 60_000 })).toBeUndefined();
-        // 睡了 10 分钟：gap 远大于阈值
-        expect(detectWakeGap({ lastTickAt: 1000, now: 601_000, intervalMs: 15_000, thresholdMs: 60_000 })).toBe(600_000);
-        // 阈值下限也要求至少 3 倍标称间隔（心跳抖动不误报）
-        expect(detectWakeGap({ lastTickAt: 0, now: 20_000, intervalMs: 10_000, thresholdMs: 1000 })).toBeUndefined();
-    });
-
-    it('createWakeWatch：心跳正常不回调；时钟跳变回调一次并带 gap', () => {
-        let now = 0;
-        const calls: WakeGap[] = [];
-        const watch = createWakeWatch({
-            intervalMs: 15_000,
-            thresholdMs: 60_000,
-            now: () => now,
-            setTimer: () => 0 as unknown as ReturnType<typeof setInterval>,
-            clearTimer: () => undefined,
-            onWake: (gap) => calls.push(gap),
-        });
-        watch.start();
-        now = 15_000;
-        expect(watch.check()).toBeUndefined();
-        now = 15_000 + 600_000; // 睡了 10 分钟
-        const gap = watch.check();
-        expect(gap?.gapMs).toBe(600_000);
-        expect(calls).toHaveLength(1);
-        // 醒来后恢复正常心跳：不再重复报告
-        now += 15_000;
-        watch.check();
-        expect(calls).toHaveLength(1);
-        watch.stop();
-    });
-});
+} from '../src/ask-escalation';
 
 describe('ask-escalation：ask 卡超时升级（D1）', () => {
     const policy = DEFAULT_ASK_ESCALATION_POLICY;

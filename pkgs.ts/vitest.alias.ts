@@ -24,6 +24,8 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     // Work #338：公共巡检引擎（common 包群，业务无关）
     '@diy-agent/watch': { dir: 'pkgs.ts/common/watch', entry: 'src/index.ts' },
     '@diy-agent/agent-watch': { dir: 'pkgs.ts/agent/agent-watch', entry: 'src/index.ts' },
+    '@diy-agent/attention': { dir: 'pkgs.ts/agent/attention', entry: 'src/index.ts' },
+    '@diy-agent/activity-feed': { dir: 'pkgs.ts/common/activity-feed', entry: 'src/index.ts' },
     '@diy-agent/sqlite': { dir: 'pkgs.ts/core/sqlite', entry: 'src/index.ts' },
     '@diy-agent/log': { dir: 'pkgs.ts/core/log', entry: 'src/index.ts' },
     '@diy-agent/compaction': { dir: 'pkgs.ts/agent/compaction', entry: 'src/index.ts' },
