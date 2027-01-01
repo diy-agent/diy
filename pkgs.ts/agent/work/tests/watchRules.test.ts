@@ -25,6 +25,7 @@ const ctx: WatchRuleContext = { now: NOW, watcher: 'work', everyMs: 60_000, sinc
 
 const item = (id: string, status: WorkWatchItem['status'] = 'done', updatedAt = 1_000): WorkWatchItem => ({
     id,
+    number: 1,
     workitem: `WorkItem ${id}`,
     status,
     updatedAt,
@@ -43,6 +44,7 @@ const worker = (over: Partial<WorkWatchWorker> = {}): WorkWatchWorker => ({
 
 const work = (over: Partial<WorkWatchWork> = {}): WorkWatchWork => ({
     id: 'task:t-001',
+    number: 220,
     title: '任务一',
     flowId: 'dev',
     flowCurrent: 'dev',
@@ -107,6 +109,22 @@ describe('workStalledRule（Work 停滞 + blockedBy 分类）', () => {
             [],
         );
     });
+
+    it('有 done 待验收的 Work 不报停滞（交给 awaiting-accept 统一出，同 Work 只一条）', () => {
+        const staleReady = readyWork({
+            activity: { lastItemAt: NOW - 2 * STALE, lastLedgerAt: NOW - 2 * STALE },
+            workItems: [item('u1', 'done'), item('u2', 'open')],
+        });
+        expect(rule.check(snapshot([staleReady]), ctx)).toEqual([]);
+    });
+
+    it('finding 带序号与人话（Work #220）', () => {
+        const stale = work({ activity: { lastItemAt: NOW - 2 * STALE, lastLedgerAt: NOW - 2 * STALE } });
+        const findings = rule.check(snapshot([stale]), ctx);
+        expect(findings[0]?.text).toContain('#220');
+        expect(findings[0]?.evidence?.['workNumber']).toBe(220);
+        expect(findings[0]?.evidence?.['workTitle']).toBe('任务一');
+    });
 });
 
 describe('workAwaitingAcceptRule（待人验收 + 自动验收资格）', () => {
@@ -134,6 +152,24 @@ describe('workAwaitingAcceptRule（待人验收 + 自动验收资格）', () => 
 
     it('没有 done 的 WorkItem 不报', () => {
         expect(rule.check(snapshot([work()]), ctx)).toEqual([]);
+    });
+
+    it('evidence 带 Work 序号 / done WorkItem chip 数据 / 停滞时长（同 Work 合并后的展示信息）', () => {
+        const staleReady = readyWork({
+            activity: { lastItemAt: NOW - 2 * STALE, lastLedgerAt: NOW - 2 * STALE, pendingAsks: 2 },
+        });
+        const findings = workAwaitingAcceptRule({ staleAfterMs: STALE }).check(snapshot([staleReady]), ctx);
+        expect(findings).toHaveLength(1);
+        expect(findings[0]?.text).toContain('#220');
+        expect(findings[0]?.evidence).toMatchObject({
+            workNumber: 220,
+            workTitle: '任务一',
+            doneCount: 1,
+            pendingAsks: 2,
+            staleAfterMs: STALE,
+        });
+        expect(findings[0]?.evidence?.['idleMs']).toBeGreaterThanOrEqual(2 * STALE);
+        expect(findings[0]?.evidence?.['doneItems']).toEqual([{ id: 'u1', number: 1, title: 'WorkItem u1' }]);
     });
 });
 

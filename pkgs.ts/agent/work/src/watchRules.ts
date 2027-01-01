@@ -15,6 +15,8 @@ import type { Finding, WatchRule } from '@diy-agent/watch';
 
 export interface WorkWatchItem {
     id: string;
+    /** 任务内编号（`#3`；通知里 chip 显示用，Work #344） */
+    number: number;
     workitem: string;
     status: 'open' | 'done' | 'closed';
     updatedAt: number;
@@ -44,6 +46,8 @@ export interface WorkWatchActivity {
 
 export interface WorkWatchWork {
     id: string;
+    /** Work 序号（侧栏 `#220`；通知里 chip 显示用，Work #344） */
+    number: number;
     title: string;
     flowId: string | null;
     /** flow 游标（`work_works.flow_current`）：阶段 id | '__assess__' | null */
@@ -225,6 +229,13 @@ const minutesOf = (ms: number): string => {
     return minutes >= 1 ? `${String(minutes)} 分钟` : `${String(Math.round(ms / 1000))} 秒`;
 };
 
+/** WorkItem 首行（通知 chip 的短标签；全文可能多行） */
+const workItemTitleOf = (item: WorkWatchItem): string => (item.workitem.split('\n')[0] ?? '').slice(0, 20);
+
+/** Work 的展示名（`#<number> <title>`；通知 / chip 用） */
+const workLabelOf = (work: Pick<WorkWatchWork, 'number' | 'title'>): string =>
+    `#${String(work.number)} ${work.title}`;
+
 const templateMissingOf = (context: WorkWatchEvalContext, work: WorkWatchWork): boolean =>
     work.flowId !== null && flowById(context.catalog, work.flowId) === undefined;
 
@@ -239,6 +250,9 @@ export function workStalledRule(options: { staleAfterMs: number }): WatchRule<Wo
         check(snapshot, ctx): readonly Finding[] {
             const out: Finding[] = [];
             for (const work of openWorkOf(snapshot)) {
+                // 有 done 待验收的 Work 交给 awaiting-accept 规则统一出（Work #344：同 Work 只出一条通知，
+                // 不再「停滞 + 待人验收」两条；停滞时长由 awaiting-accept 带 idleMs 展示）
+                if (work.workItems.some((item) => item.status === 'done')) continue;
                 const view = flowView(snapshot.catalog, work.flowId, work.flowCurrent);
                 const openItems = work.workItems.filter((item) => item.status === 'open');
                 const inProgress = openItems.length > 0 || (!view.assess && view.flow !== null && !view.done);
@@ -261,9 +275,11 @@ export function workStalledRule(options: { staleAfterMs: number }): WatchRule<Wo
                     kind: 'work-stalled',
                     subject: work.id,
                     severity: 'warn',
-                    text: `任务「${work.title}」停滞（${minutesOf(idleMs)}无进展）：${blockedBy.reason}。`,
+                    text: `Work ${workLabelOf(work)} 停滞（${minutesOf(idleMs)}无进展）：${blockedBy.reason}`,
                     evidence: {
                         workId: work.id,
+                        workNumber: work.number,
+                        workTitle: work.title,
                         blockedBy,
                         idleMs,
                         lastProgressAt: lastAt,
@@ -283,10 +299,10 @@ export function workStalledRule(options: { staleAfterMs: number }): WatchRule<Wo
 }
 
 /** 待人验收：有 done 的 WorkItem（带自动验收资格 + CAS 指纹，动作由组合根做） */
-export function workAwaitingAcceptRule(): WatchRule<WorkWatchSnapshot> {
+export function workAwaitingAcceptRule(options: { staleAfterMs?: number } = {}): WatchRule<WorkWatchSnapshot> {
     return {
         kind: 'awaiting-accept',
-        check(snapshot): readonly Finding[] {
+        check(snapshot, ctx): readonly Finding[] {
             const out: Finding[] = [];
             for (const work of openWorkOf(snapshot)) {
                 const doneItems = work.workItems.filter((item) => item.status === 'done');
@@ -307,15 +323,30 @@ export function workAwaitingAcceptRule(): WatchRule<WorkWatchSnapshot> {
                     subject: work.id,
                     severity: 'info',
                     text:
-                        `任务「${work.title}」有 ${String(doneItems.length)} 条 WorkItem 已标 done 待人验收` +
+                        `Work ${workLabelOf(work)} 有 ${String(doneItems.length)} 条 WorkItem 已标 done 待人验收` +
                         `（${doneItems
                             .slice(0, 5)
-                            .map((item) => (item.workitem.split('\n')[0] ?? '').slice(0, 20))
+                            .map((item) => workItemTitleOf(item))
                             .join('、')}）` +
-                        (eligibility.eligible ? ' —— 自动挡可收（auto 挡）。' : ` —— ${eligibility.blockers.join('；')}。`),
+                        (eligibility.eligible ? ' —— 自动挡可收（auto 挡）' : ` —— ${eligibility.blockers.join('；')}`),
                     evidence: {
                         workId: work.id,
+                        workNumber: work.number,
+                        workTitle: work.title,
                         doneCount: doneItems.length,
+                        // 通知里给可点 WorkItem chip（#号 + 首行）
+                        doneItems: doneItems.slice(0, 5).map((item) => ({
+                            id: item.id,
+                            number: item.number,
+                            title: workItemTitleOf(item),
+                        })),
+                        pendingAsks: work.activity.pendingAsks ?? 0,
+                        // 同 Work 的停滞信息并进这条（Work #344）；判据与 work-stalled 同源（lastProgressAtOf）
+                        idleMs: (() => {
+                            const lastAt = lastProgressAtOf(work);
+                            return lastAt > 0 ? Math.max(0, ctx.now - lastAt) : 0;
+                        })(),
+                        ...(options.staleAfterMs === undefined ? {} : { staleAfterMs: options.staleAfterMs }),
                         approvalMode,
                         eligibility,
                         casToken: acceptCasToken(work),
@@ -360,10 +391,12 @@ export function workCompleteRule(): WatchRule<WorkWatchSnapshot> {
                     subject: work.id,
                     severity: 'info',
                     text:
-                        `任务「${work.title}」已完成（WorkItem 全部验收、流程走完）—— ` +
-                        (eligibility.eligible ? '自动挡将归档（close）。' : '待人验收 / 归档。'),
+                        `Work ${workLabelOf(work)} 已完成（WorkItem 全部验收、流程走完）—— ` +
+                        (eligibility.eligible ? '自动挡将归档（close）' : '待人验收 / 归档'),
                     evidence: {
                         workId: work.id,
+                        workNumber: work.number,
+                        workTitle: work.title,
                         closed: work.workItems.length,
                         approvalMode,
                         eligibility,
@@ -388,7 +421,7 @@ export interface WorkWatchRuleOptions {
 export function workWatchRules(options: WorkWatchRuleOptions): readonly WatchRule<WorkWatchSnapshot>[] {
     return [
         workStalledRule({ staleAfterMs: options.staleAfterMs }),
-        workAwaitingAcceptRule(),
+        workAwaitingAcceptRule({ staleAfterMs: options.staleAfterMs }),
         workCompleteRule(),
     ];
 }
