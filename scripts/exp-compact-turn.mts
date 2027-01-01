@@ -476,7 +476,8 @@ async function runOne(group: Group, task: TaskDef, repeat: number, args: CliArgs
         if (args.model !== undefined && project.botId !== undefined) {
             await binding.invoke('diy.chat.setModel', { input: { botId: project.botId, modelKey: args.model } });
         }
-        const source = { kind: 'human' as const, id: 'human:我', via: 'ui' as const };
+        // 2027-01-01（Work #336 u1）：chat.send 的来源从 RPC 上下文（header）派生，入参不再传 source
+        const sendOpts = { header: { actor: { kind: 'human' as const, id: '我' }, via: 'ui' as const } };
         const botId = project.botId;
         if (botId === undefined) throw new Error('projects.create 没返回 botId');
         // wait.idle 的 timeoutMs 上限 120s（schema 硬顶）→ 循环等直到 idle 或总超时
@@ -501,7 +502,7 @@ async function runOne(group: Group, task: TaskDef, repeat: number, args: CliArgs
         };
         const sendAndWait = async (text: string) => {
             const before = await binding.invoke<unknown, { cursor?: number }>('diy.wait.watch', { input: {} });
-            await binding.invoke('diy.chat.send', { input: { chatId, text, source } });
+            await binding.invoke('diy.chat.send', { input: { chatId, text } }, sendOpts);
             return waitIdleAfter(before.cursor);
         };
         /** 直接发起压缩（从零：keepTurns 0、不摘要），等「压缩 + 叫醒的自查轮」结束 */
