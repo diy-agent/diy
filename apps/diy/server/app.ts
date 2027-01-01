@@ -86,6 +86,14 @@ import {
 } from './cache-ttl';
 import { workerActivityByWork } from './worker-activity';
 import { createActivityFeed } from './activity-feed';
+import { AlertLedger, alertForTurnFailure } from './alerts';
+import { createWakeWatch, type WakeGap } from './wake-watch';
+import {
+    AskEscalationTracker,
+    DEFAULT_ASK_ESCALATION_POLICY,
+    escalationText,
+    pendingRestartAskInput,
+} from './ask-escalation';
 import { backfillFlowWorkLevel, type FlowBackfillDb } from './flow-backfill';
 import type { RecentSpanEntry } from '@diy-agent/diy-observability';
 import {
@@ -561,12 +569,29 @@ let flowLoopSupervisor: FlowLoopSupervisor | undefined;
 let flowLoopSettings: FlowLoopSettings = { ...DEFAULT_FLOW_LOOP_SETTINGS };
 /** flow-loop 通知的作者（进房间时间线；监督通知唤醒 bot，自动挡动作结果 quiet 只留痕） */
 const FLOW_LOOP_AUTHOR: Author = { id: 'flow-loop', name: 'flow-loop', color: '#a1a1aa', role: 'system' };
+/** 系统通知作者（wake 对账等） */
+const SYSTEM_AUTHOR: Author = { id: 'system', name: '系统', color: '#a1a1aa', role: 'system' };
 /** Work 回执 / 父指令的作者（进房间时间线，quiet 不叫醒） */
 const WORK_AUTHOR: Author = { id: 'work', name: 'Work 回执', color: '#a1a1aa', role: 'system' };
-/** work_steps 扫描器：定时 + 通知的作者与间隔（Work #283 试验；不依赖 flow-loop，flow-loop 全局已关） */
-const WORK_STEPS_AUTHOR: Author = { id: 'work-steps', name: 'work-steps', color: '#a1a1aa', role: 'system' };
+/** work_steps 扫描器：扫描间隔（Work #283 试验；不依赖 flow-loop，flow-loop 全局已关） */
 const WORK_STEPS_SCAN_INTERVAL_MS = 60_000;
 let workStepsTimer: ReturnType<typeof setInterval> | undefined;
+/**
+ * 「需要人注意」的提醒账本（Work #331）：轮次异常结束 / ask 超时升级 / 休眠醒来。
+ * 挂在全局活动流（`ActivityFrame.alerts`）上推给每个页面 —— 服务端驱动，页面只是显示器。
+ */
+let alertLedger = new AlertLedger();
+/** ask 超时升级状态机（扫描 `chat_asks` 的 pending 行；「待重启」也是同一套 ask） */
+let askEscalationTracker = new AskEscalationTracker(DEFAULT_ASK_ESCALATION_POLICY);
+let askEscalationTimer: ReturnType<typeof setInterval> | undefined;
+/** 休眠 / 时钟跳变知情（心跳间隔检测；醒来后主动对账，见 `reconcileAfterWake`） */
+let wakeWatch: ReturnType<typeof createWakeWatch> | undefined;
+
+/** 记一条提醒并推一次活动帧（同 id 已存在则忽略） */
+function pushAlert(input: Parameters<AlertLedger['add']>[0]): void {
+    if (alertLedger.add(input) === undefined) return;
+    broadcastActivity();
+}
 /** 动态缓存 TTL 估算（生存分析滚窗；10 分钟刷新一次；运行期同步读快照） */
 const CACHE_TTL_REFRESH_INTERVAL_MS = 10 * 60_000;
 let cacheTtlEstimate: CacheTtlEstimate = emptyCacheTtlEstimate();
@@ -1281,10 +1306,12 @@ async function activityFrame(): Promise<ActivityFrame> {
         const botIds = await actor.runningBots();
         if (botIds.length > 0) chats.push({ id: actor.spec.id, botIds });
     }
+    const alerts = alertLedger.list();
     return {
         kind: 'activity',
         chats,
         jobs: jobs.list().filter((run) => run.state === 'running').length,
+        ...(alerts.length === 0 ? {} : { alerts }),
     };
 }
 
@@ -1838,12 +1865,16 @@ async function notifyWorkStepNudge(step: WorkStepRecord): Promise<void> {
     const roomId = targetChat?.id ?? (await workRoomIdOf(step.workId)) ?? step.workId;
     const actor = await chatOf(roomId);
     if (actor === undefined) return;
-    await actor.say({
+    const bot = await actor.bot();
+    if (bot === undefined) return;
+    // 激活类通知 → 走合批（Work #331 u3）：多条通知同一窗口 → 一轮一条结构化消息
+    actor.enqueueActivation(bot, {
         text,
-        author: WORK_STEPS_AUTHOR,
-        kind: 'system',
-        awaitRecipients: false,
+        itemText: text,
         notify: { kind: 'work-steps', text },
+        at: Date.now(),
+        source: { kind: 'system', id: 'work-steps', label: 'work-steps' },
+        data: { kind: 'work-steps' },
     });
 }
 
@@ -2005,6 +2036,106 @@ function mountWorkStepsLoop(): void {
     workStepsTimer.unref?.();
 }
 
+/**
+ * 扫一遍 pending ask，按等待时长升级提醒（Work #331 u2）：
+ *   5 分钟 → level 1 提醒；15 分钟 → level 2 强提醒；之后每 30 分钟重复强提醒。
+ * 提醒进实例级活动流（`ActivityFrame.alerts`）→ 页面弹 OS 通知（服务端驱动）。
+ *
+ * 「合入后待重启」也是普通 pending ask（`chat.pendingRestart` / ask 工具）→ 同一套升级。
+ * 已答 / 已撤的 ask 对应的旧提醒顺手清掉（不再提醒一个已经不存在的问题）。
+ */
+async function scanAskEscalations(): Promise<void> {
+    let pending: Awaited<ReturnType<typeof store.reads.pendingAsks>>;
+    try {
+        pending = await store.reads.pendingAsks();
+    } catch (error) {
+        log.warn('ask 升级扫描读库失败', {}, error);
+        return;
+    }
+    const now = Date.now();
+    const escalations = askEscalationTracker.scan(pending, now);
+    for (const escalation of escalations) {
+        const { title, body } = escalationText(escalation);
+        // 同一级别只提一条（升级 / 重复提醒用 id 区分：重复提醒带时间桶）
+        const bucket = escalation.repeat ? `:${String(Math.floor(now / 60_000))}` : '';
+        pushAlert({
+            id: `ask-escalated:${escalation.chatId}:${escalation.askId}:L${String(escalation.level)}${bucket}`,
+            kind: 'ask-escalated',
+            level: escalation.level === 2 ? 'urgent' : 'warn',
+            title,
+            body,
+            chatId: escalation.chatId,
+            askId: escalation.askId,
+            at: now,
+        });
+    }
+    const live = new Set(pending.map((ask) => ask.askId));
+    const removed = alertLedger.remove(
+        (alert) => alert.kind === 'ask-escalated' && alert.askId !== undefined && !live.has(alert.askId),
+    );
+    if (removed) broadcastActivity();
+}
+
+/** ask 超时升级扫描器：定时每 60s 扫一遍 pending ask（与 work-steps 扫描器同档） */
+function mountAskEscalationLoop(): void {
+    if (askEscalationTimer !== undefined) {
+        clearInterval(askEscalationTimer);
+        askEscalationTimer = undefined;
+    }
+    const run = (): void => {
+        void scanAskEscalations().catch((error: unknown) => {
+            log.warn('ask 升级扫描失败', {}, error);
+        });
+    };
+    run();
+    askEscalationTimer = setInterval(run, DEFAULT_ASK_ESCALATION_POLICY.scanMs);
+    askEscalationTimer.unref?.();
+}
+
+/**
+ * 睡 / 冻结醒来后的主动对账（Work #331 u1）：服务端知情（`wake-watch` 心跳检测），
+ * 醒来后遍历已激活的房间，报告「还有哪些待答 / 在跑」并在有事的房间落一条系统条目。
+ *
+ * 只报告、不改变运行态：正在跑的轮有 StallWatchdog 兑底（醒来后定时器到点会给结论）；
+ * 待答提问会立刻重播给已连接的页面，并由升级扫描按当前时长升级提醒。
+ */
+async function reconcileAfterWake(gap: WakeGap): Promise<void> {
+    const minutes = Math.max(1, Math.round(gap.gapMs / 60_000));
+    log.warn('[wake] 检测到时间跳变（睡眠 / 冻结后恢复）', { gapMs: gap.gapMs, minutes });
+    pushAlert({
+        id: `wake:${String(gap.at)}`,
+        kind: 'wake',
+        level: 'info',
+        title: `本机休眠 / 冻结约 ${String(minutes)} 分钟后恢复`,
+        body: '已对账待答提问与运行中的轮次',
+        at: gap.at,
+    });
+    for (const actor of bots.values()) {
+        const pending = actor.pendingAskRequests();
+        const running = await actor.runningBots();
+        if (pending.length === 0 && running.length === 0) continue;
+        const parts: string[] = [];
+        if (pending.length > 0) parts.push(`${String(pending.length)} 条提问待回答`);
+        if (running.length > 0) parts.push(`${String(running.length)} 个成员仍在运行`);
+        const text = `本机休眠 / 冻结约 ${String(minutes)} 分钟后恢复：${parts.join('、')}。`;
+        try {
+            await actor.say({
+                text: `[wake] ${text}`,
+                author: SYSTEM_AUTHOR,
+                kind: 'system',
+                quiet: true,
+                quietReason: 'wake 对账：只留痕，不叫醒',
+                notify: { kind: 'wake', text },
+            });
+        } catch (error) {
+            log.warn('[wake] 写房间对账条目失败', { chatId: actor.spec.id }, error);
+        }
+        for (const request of pending) broadcast(actor.spec.id, { kind: 'ask', request });
+    }
+    await scanAskEscalations();
+    broadcastActivity();
+}
+
 function mountFlowLoopSupervisor(
     turnOf: (chatId: string, botId: string) => Promise<{ outcome?: BotOutcome } | undefined>,
 ): void {
@@ -2096,6 +2227,7 @@ function mountFlowLoopSupervisor(
                 // 口径（2026-12-30 用户定 C）：监督通知要「激活 bot 一轮」—— 不传 quiet（普通 say 会投递并叫醒房间的 bot，
                 // 让它看到 stalled / 待验收等 finding 后自动响应）。
                 // awaitRecipients:false：受理即返，不等 bot 这一轮跑完 —— 否则 supervisor 的串行扫描链会被一轮模型耗时堵死。
+                // 注：flow-loop 已暂停使用，暂不接合批（保留现有 say 形态）；恢复时改走 enqueueActivation。
                 await actor.say({
                     text,
                     author: FLOW_LOOP_AUTHOR,
@@ -2198,6 +2330,20 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
                 emitRoomEvent(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
                 if (event.kind === 'running') broadcastActivity();
+                if (event.kind === 'turn.end') {
+                    // 失败率指标（Work #331 u1）：每轮结局一条计数（`/metrics` 可算非 completed 占比）
+                    recordCounter('diy_turn_outcome_total', [event.reason.type]);
+                    // 异常结束 → 实例级提醒（用户不在这个房间也能被 OS 通知叫到）
+                    const alert = alertForTurnFailure({
+                        chatId: spec.id,
+                        chatTitle: chatTitleOf(spec),
+                        botId: event.botId,
+                        turnId: event.turnId,
+                        reason: event.reason,
+                        at: event.endedAt ?? Date.now(),
+                    });
+                    if (alert !== undefined) pushAlert(alert);
+                }
             },
             budget: config.compact,
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
@@ -4126,6 +4272,8 @@ export async function createDiyApp(opts: {
     pageBridge = createPageA11yBridge();
     subscribers = new Map();
     activityFeed.reset();
+    alertLedger = new AlertLedger();
+    askEscalationTracker = new AskEscalationTracker(DEFAULT_ASK_ESCALATION_POLICY);
 
     await mkdir(config.home, { recursive: true });
     // 慢查询埋点阈值可用环境变量临时调低（排障用：`DIY_DB_SLOW_MS=0` 让每条查询都出 span）。
@@ -4410,6 +4558,10 @@ export async function createDiyApp(opts: {
 
     // work_steps 扫描器（Work #283 试验；独立于 flow-loop）：放 bootstrap 后，等房间 / chatOf 就绪再首扫
     mountWorkStepsLoop();
+    mountAskEscalationLoop();
+    wakeWatch?.stop();
+    wakeWatch = createWakeWatch({ onWake: (gap) => void reconcileAfterWake(gap) });
+    wakeWatch.start();
     startCacheTtlRefresh();
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
@@ -6381,6 +6533,28 @@ export async function createDiyApp(opts: {
                     }
                     return { started, skipped };
                 },
+                /**
+                 * 发一张「已合入待重启」的 ask 卡（Work #331 u2 / D1+D3 统一）：
+                 * 合入新代码后生产实例还是旧代码，需要人手动重启才生效。
+                 *
+                 * 它就是一个普通 pending ask —— 走同一张卡、同一套超时升级扫描
+                 * （`scanAskEscalations`）：答不上来就按 `firstMs/secondMs/repeatMs` 逐级提醒。
+                 */
+                pendingRestart: async ({ input }) => {
+                    const actor = await requireBot(input.id);
+                    const spec = actor.spec;
+                    const ask = actor.requestAsk(
+                        pendingRestartAskInput({
+                            ...(input.commit === undefined ? {} : { commit: input.commit }),
+                            ...(input.note === undefined ? {} : { note: input.note }),
+                        }),
+                        input.owner ?? spec.botId,
+                    );
+                    if (ask === undefined) {
+                        throw new Error('创建待重启提问失败', { cause: { code: 'chat/pending-restart-failed' } });
+                    }
+                    return { ok: true, askId: ask.askId };
+                },
             },
             asks: {
                 list: async ({ input }) => {
@@ -7437,6 +7611,14 @@ export async function createDiyApp(opts: {
             clearInterval(workStepsTimer);
             workStepsTimer = undefined;
         }
+        if (askEscalationTimer !== undefined) {
+            clearInterval(askEscalationTimer);
+            askEscalationTimer = undefined;
+        }
+        wakeWatch?.stop();
+        wakeWatch = undefined;
+        alertLedger.clear();
+        askEscalationTracker.reset();
         if (cacheTtlTimer !== undefined) {
             clearInterval(cacheTtlTimer);
             cacheTtlTimer = undefined;

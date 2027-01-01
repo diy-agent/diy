@@ -803,6 +803,21 @@ export const chatApi = RpcSchema.group({
             },
             output: Any,
         }),
+        /**
+         * 发一张「已合入待重启」的 ask 卡（Work #331 u2 / D1+D3 统一）。
+         *
+         * 合入新代码后，跑着的进程还是旧代码；它走普通的 pending ask（同一张卡、
+         * 同一套超时升级扫描）—— 答不上来就按 5 分钟 / 15 分钟 / 之后每 30 分钟提醒。
+         */
+        pendingRestart: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id（ask 卡落在哪个房间）'),
+                commit: z.string().optional().describe('合入的 commit / 版本（写进题干供核对）'),
+                note: z.string().optional().describe('补充说明（PR 链接 / Work 号等）'),
+                owner: Id.optional().describe('提问归属的成员 bot id（缺省 = 房间的 bot）'),
+            },
+            output: Any,
+        }),
     },
 });
 
@@ -1528,6 +1543,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'botProfiles.update': '改角色的名字 / 颜色 / 人格 / 模型 / 默认应答',
     'botProfiles.remove': '删角色（每类至少留一个）',
     'botProfiles.retry': '给选中的 (房间, bot) 各发一条「继续」；已在跑的跳过',
+    'chat.pendingRestart': '发一张「已合入待重启」的 ask 卡（与 ask 超时升级同一套机制）',
     'botProfiles.config.list': '每类角色共享的默认配置（模型 / 推理强度）',
     'botProfiles.config.set': '改某类角色的默认模型 / 推理强度（null = 清掉，回落没设）',
     // —— 对话 ——

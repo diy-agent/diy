@@ -526,6 +526,10 @@ export type Item =
                * 与 `text`（instruction）分字段：模型下一轮拿到的是 `notify.note`，界面上拼在 instruction 后面。
                */
               note?: string;
+              /** `kind: 'notify-batch'`：合并前的来源事件（多来源结构化；`sources[]`） */
+              sources?: readonly { kind: string; text?: string; at?: number }[];
+              /** `kind: 'notify-batch'`：合并了几条来源 */
+              count?: number;
           };
       })
     | (ItemBase & {
@@ -1127,12 +1131,38 @@ export type ChatEvent = Exclude<StreamEvent, { kind: 'done' }>;
  * 后台作业数（实例级账本）。两者都只有「数」和「谁在跑」—— 详情（命令 / 输出 / 卡在哪）
  * 仍旧各回各家（房间流 / `diy.jobs.list`），这里不当第二个真源。
  */
+/**
+ * 需要人注意的提醒（实例级广播，UI 据此弹 OS 通知 / 置顶提示）。
+ *
+ * 为什么挂在 ActivityFrame 上而不是房间流：提醒要通知「不在看这个房间」的人
+ * （ask 升级 / 轮次失败 / 休眠醒来）。房间流只在打开那个房间时才有订阅者，
+ * 而活动流是实例级、全页面常驻的那一条。
+ *
+ * `id` 是去重键：同一件事（同一 ask 同一级 / 同一轮失败）只提醒一次，
+ * 客户端按 id 判「新不新」。
+ */
+export interface AttentionAlert {
+    id: string;
+    kind: 'ask-escalated' | 'turn-failed' | 'wake';
+    level: 'info' | 'warn' | 'urgent';
+    title: string;
+    body?: string;
+    chatId?: string;
+    askId?: string;
+    at: number;
+}
+
 export interface ActivityFrame {
     kind: 'activity';
     /** 有成员在跑的房间：`botIds` 就是那个房间此刻的 running 集合 */
     chats: { id: string; botIds: string[] }[];
     /** 在跑的后台作业数（一个实例一张表） */
     jobs: number;
+    /**
+     * 最近仍值得提醒的事件（无则缺省：老服务端 / 没提醒时不出这个键）。
+     * 有新增就会推一帧新的活动快照 —— 客户端按 `id` 判新并弹通知。
+     */
+    alerts?: AttentionAlert[];
 }
 
 export interface Snapshot {

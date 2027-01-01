@@ -59,6 +59,7 @@ import {
     type EventScope,
     type FlowCatalog,
     type FlowSettings,
+    type JobNotice,
     type ProgressStage,
 } from '@diy-agent/protocol';
 import type { ProgressFact } from '@diy-agent/agent';
@@ -162,6 +163,31 @@ import type {
 const chatLog = logs.getLogger('entity-runtime:chat');
 
 /**
+ * 激活类机器通知的批合并窗口（Work #331 u3，缺省 300ms）。
+ *
+ * 同窗口内到达的多条通知（多条 job 完成 / 回执 / 定时器…）合并成**一轮一条**结构化消息
+ * （`notify.kind='batch'` + `sources[]`），不再 N 条通知各起一轮。
+ * 窗口开得太短凑不到、太长响应慢；300ms 能吸收同一批收口的抖动（实测 job 收口间隔在百毫秒级）。
+ */
+const NOTIFY_BATCH_MS_DEFAULT = 300;
+
+/**
+ * 一条**激活类机器通知**（Work #331 u3 合批的输入）：job 完成 / 定时器 / 回执 / ask 被答 …
+ * 窗口内多条会合并成一条 `notify.kind = 'batch'` 消息（`sources[]` 里保留来源）。
+ */
+export interface ActivationNotice {
+    /** 给模型读的正文（可带前缀） */
+    text: string;
+    /** 落库 / 展示用的正文（缺省 = `text`） */
+    itemText?: string;
+    notify: NotifyItem;
+    at: number;
+    source: { kind: 'job'; jobId: string; botId: string } | { kind: 'system'; id: string; label?: string };
+    /** notice 条目上的结构化数据（单条时原样落库；多条合并时只看 `kind`） */
+    data: { kind: string; job?: JobNotice };
+}
+
+/**
  * 一个 bot 此刻的「在干什么」——对外唯一的形状（2026-12-12，u262）。
  *
  * 三个字段回答三个不同的问题，**不要拿错**：
@@ -241,6 +267,8 @@ function defaultAttachmentPath(home: string | undefined): AttachmentPathOf | und
 
 export interface BotRuntimeDeps {
     spec: Chat;
+    /** 激活类通知合批窗口（ms；缺省 `NOTIFY_BATCH_MS_DEFAULT`；测试可调 0 关掉合批） */
+    notifyBatchMs?: number;
     /** 算价器（实例注入；组合根 `builtinModelPricing()` / 自建一份 —— 不再有全局策略表） */
     pricing: ModelPricing;
     /** provider 策略表（实例注入；组合根 `builtinProviderStrategies()` / 自建一份） */
@@ -599,8 +627,16 @@ export class BotRuntime {
     private readonly output: ReturnType<typeof createOutputStore> | undefined;
     /** 可挂载上下文资源（u15）：namespace:key 注册表 + 当前挂载集；持久化在 `<home>/mounts/<房间>.json` */
     readonly mounts: MountLayer;
+    /** 激活类通知批合并窗口（ms；0 = 不合并，立刻投） */
+    private readonly notifyBatchMs: number;
+    /** 待投递的通知批（botId → 窗口内攒着的条目 + 定时器） */
+    private readonly noticeBatches = new Map<
+        string,
+        { entries: ActivationNotice[]; timer: ReturnType<typeof setTimeout> | undefined }
+    >();
 
     private constructor(private readonly deps: BotRuntimeDeps) {
+        this.notifyBatchMs = deps.notifyBatchMs ?? NOTIFY_BATCH_MS_DEFAULT;
         // 字段初始化早于参数属性赋值 ⇒ 只能放构造里（放字段上会读到 undefined 的 deps）
         this.output =
             deps.home === undefined
@@ -3553,9 +3589,83 @@ export class BotRuntime {
     async notifyJobDone(owner: JobOwner, event: JobDoneEvent): Promise<boolean> {
         const bot = this.botWithId(owner.botId);
         if (bot === undefined) return false;
-        const turn = this.newTurn(bot.id);
+        const notice: ActivationNotice = {
+            text: `[后台作业结束] ${event.text}`,
+            itemText: event.text,
+            notify: event.notify,
+            at: this.deps.now?.() ?? Date.now(),
+            source: { kind: 'job', jobId: event.run.id, botId: owner.botId },
+            data: { kind: 'job-done', ...(jobNoticeOf(event.notify) === undefined ? {} : { job: jobNoticeOf(event.notify)! }) },
+        };
+        this.enqueueActivation(bot, notice);
+        return true;
+    }
+
+    /**
+     * 收一条**激活类机器通知**并预约投递（Work #331 u3）：窗口（`notifyBatchMs`）内到达的多条
+     * 通知合并成**一轮一条**结构化消息（`notify.kind='batch'` + `sources[]`），而不是 N 条各起一轮。
+     *
+     * 为什么不再每条一投（事故：5 条旧 job 通知各触发了一整轮）：以前 `notifyJobDone` 直接
+     * `newTurn` + `engine.post`，同一拍收口几个作业就开几轮。现在先攒窗口，到点一次性投。
+     *
+     * 单条通知保持原样（`notify` 仍是 `job-done` 等原形状），不包 `batch`；
+     * 多条才包成 `batch`（来源写进 `sources[]`，机器 / 人都能看出是多来源合并）。
+     */
+    enqueueActivation(bot: Bot, notice: ActivationNotice): void {
+        let batch = this.noticeBatches.get(bot.id);
+        if (batch === undefined) {
+            batch = { entries: [], timer: undefined };
+            this.noticeBatches.set(bot.id, batch);
+        }
+        batch.entries.push(notice);
+        if (this.notifyBatchMs <= 0) {
+            void this.flushNoticeBatch(bot.id).catch((error: unknown) => {
+                chatLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: '激活通知批投递失败',
+                    attributes: { chatId: this.id, botId: bot.id },
+                    exception: error,
+                });
+            });
+            return;
+        }
+        if (batch.timer !== undefined) return;
+        batch.timer = setTimeout(() => {
+            void this.flushNoticeBatch(bot.id).catch((error: unknown) => {
+                chatLog.emit({
+                    severityNumber: SeverityNumber.WARN,
+                    body: '激活通知批投递失败',
+                    attributes: { chatId: this.id, botId: bot.id },
+                    exception: error,
+                });
+            });
+        }, this.notifyBatchMs);
+        (batch.timer as { unref?: () => void }).unref?.();
+    }
+
+    /** 把某个 bot 攒着的通知批投出去（一条结构化消息 + 一轮） */
+    private async flushNoticeBatch(botId: string): Promise<void> {
+        const batch = this.noticeBatches.get(botId);
+        if (batch === undefined) return;
+        this.noticeBatches.delete(botId);
+        const entries = batch.entries;
+        if (entries.length === 0) return;
+        const bot = this.botWithId(botId);
+        if (bot === undefined) return;
         const now = this.deps.now?.() ?? Date.now();
         const seq = (await this.deps.store.seqOf(this.id)) + 1;
+        // **同一轮**：窗口期内就是同一件「叫醒它一次」的事 —— 多个通知合进同一轮（不再 N 轮）
+        const turn = this.turnFor(bot.id);
+        const single = entries.length === 1 ? entries[0] : undefined;
+        const mergedText =
+            single !== undefined
+                ? (single.itemText ?? single.text)
+                : `[激活通知合并 ${String(entries.length)} 条]\n${entries.map((entry, index) => `${String(index + 1)}. ${entry.itemText ?? entry.text}`).join('\n')}`;
+        const sources = entries.map((entry) => ({ kind: entry.notify.kind, text: entry.itemText ?? entry.text, at: entry.at }));
+        const batchNotify: NotifyItem =
+            single !== undefined
+                ? single.notify
+                : { kind: 'batch', text: mergedText, count: entries.length, sources };
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
             seq,
@@ -3565,13 +3675,17 @@ export class BotRuntime {
             at: now,
             status: 'done',
             type: 'notice',
-            // 定向给起它的那个 bot：只有它读得到，别人不知道这条作业存在
-            source: { kind: 'job', jobId: event.run.id, botId: owner.botId },
+            // 定向给收通知的那个 bot：只有它读得到，别人不知道这条通知存在
+            source: single?.source ?? { kind: 'system', id: 'notify-batch', label: '通知' },
             scope: 'self',
-            target: { how: 'explicit', recipients: [owner.botId], reason: 'owner' },
-            // 结构化事实一并落库：`text` 是给模型读的人话（分隔线上读不出状态/退出码），
-            // 界面拿这份画作业卡片（`JobNotice`，2026-11-23）
-            data: { text: event.text, kind: 'job-done', job: jobNoticeOf(event.notify) },
+            target: { how: 'explicit', recipients: [bot.id], reason: 'owner' },
+            // 结构化事实一并落库：单条保持原形状（如 job-done 画作业卡）；多条合并写 sources[]
+            data: {
+                text: mergedText,
+                kind: single?.data.kind ?? 'notify-batch',
+                ...(single?.data.job === undefined ? {} : { job: single.data.job }),
+                ...(single === undefined ? { count: entries.length, sources } : {}),
+            },
         };
         this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, notice) });
         // 投递失败必须出声（2026-11-28 实证）：这里原来是裸 `void`，机器过载（load1=187、
@@ -3583,26 +3697,21 @@ export class BotRuntime {
                 messageId: notice.id,
                 turn,
                 kind: 'system',
-                text: `[后台作业结束] ${event.text}`,
+                text: single?.text ?? mergedText,
                 /*
-                 * **a4 的落点**：作业收口是机器事件，进 `notify:` 段（带 run / state / tail 等
-                 * 排障字段），**不进 chat**。
-                 *
-                 * 以前这里把 `event.text`（命令 + 输出尾部的长散文）作为一条 user 人话投进去，
-                 * 模型既分不清“这是谁在跟我说话”，也拿不到 `run`、退出码这些它下一步要用的参数
-                 * （只能从散文里正则捞）。
+                 * **a4 的落点**：机器事件进 `notify:` 段（带 run / state / tail 等排障字段），
+                 * **不进 chat**。多来源合并时是 `kind: 'batch'` + `sources[]`。
                  */
-                notify: event.notify,
+                notify: batchNotify,
             })
             .catch((e: unknown) => {
                 chatLog.emit({
                     severityNumber: SeverityNumber.WARN,
-                    body: 'job 结束通知投递失败',
-                    attributes: { chatId: this.id, runId: event.run.id, turnId: turn.turnId },
+                    body: '激活通知投递失败',
+                    attributes: { chatId: this.id, turnId: turn.turnId },
                     exception: e,
                 });
             });
-        return true;
     }
 
     /**

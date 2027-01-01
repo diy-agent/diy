@@ -171,6 +171,8 @@ export async function makeChat(
         buildTools?: (options: ChatToolsOptions) => ToolSet;
         /** 外部工具就绪闸（如 MCP 后台连接）；缺省没有 */
         waitForToolsReady?: () => Promise<void>;
+        /** 激活类通知合批窗口（ms；缺省用 BotRuntime 缺省 300ms；测试可给小的） */
+        notifyBatchMs?: number;
     } = {},
 ): Harness {
     const store = options.store ?? openTestStore(':memory:');
@@ -338,6 +340,7 @@ export async function makeChat(
         // 通用工具（chat-tools）+ 域工具（work-tools）组装成一个 ToolSet（与 apps/diy 一致）
         buildTools: options.buildTools ?? buildHarnessTools,
         ...(options.waitForToolsReady === undefined ? {} : { waitForToolsReady: options.waitForToolsReady }),
+        ...(options.notifyBatchMs === undefined ? {} : { notifyBatchMs: options.notifyBatchMs }),
         // 与 apps/diy 装配一致：工具与其停止条件一起注入（核心引擎不认 ask / loop_report 这些具体工具）
         stopWhen: chatToolsStopWhen,
         // 与 server 一致：每次实时读库（改名 / 换模型这类改动才看得见）
