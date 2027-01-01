@@ -628,31 +628,72 @@ function foldTextValue(text: string, fold: FoldTextCtx, toolCallId: string): str
     const parts = splitBashHead(text);
     const body = parts === null ? text : parts.body;
     if (body.length < fold.minChars) return null;
+    let offset = fold.headChars;
     let size = body.length - fold.headChars - fold.tailChars;
     if (size <= 0) return null;
     const resume = parts === null ? undefined : (resumeOfHead(parts.head) ?? fold.resumeOf?.(toolCallId));
     if (parts !== null) {
         // 之前已被 64KB 上限截过（头里已有 truncated 对象）：把这次的 offset/size 合成到**同一份原文**
-        // （resume 指向的那份）坐标上。上一层的视图 = 原文[0:prior.offset] + <cut marker> + 原文[prior.offset+prior.size:]
-        // ⇒ 原文长度 = 视图正文长度 + prior.size − marker 长度。
+        // （resume 指向的那份）坐标上。上一层的视图 = 原文[0:p] + <cut marker> + 原文[p+s:]（s = prior.size，
+        // m = marker 长度，N = 原文长度 = 视图正文长度 + s − m）：
+        //   · h ≤ p       → 原文 [h, N−t) 被省：offset = h, size = N−h−t
+        //   · p < h ≤ p+m → 留头伸进 marker（原文 [p, N−t) 被省）：offset = p
+        //   · h > p+m     → 留头越过 marker 进入原文后半：offset = h+s−m, size = |V|−h−t
         const prior = truncatedOfHead(parts.head);
-        if (prior !== undefined && fold.headChars <= prior.offset) {
+        if (prior !== undefined) {
             const m = cutMarkerLengthAt(body, prior.offset);
             if (m !== undefined) {
                 const origLen = body.length + prior.size - m;
-                const combined = origLen - fold.headChars - fold.tailChars;
-                if (combined > 0) size = combined;
+                if (fold.headChars <= prior.offset) {
+                    size = origLen - fold.headChars - fold.tailChars;
+                } else if (fold.headChars <= prior.offset + m) {
+                    offset = prior.offset;
+                    size = origLen - fold.tailChars - offset;
+                } else {
+                    offset = fold.headChars + prior.size - m;
+                    size = body.length - fold.headChars - fold.tailChars;
+                }
+                if (size <= 0) {
+                    // 合成出非正（极端配置）—— 退回视图口径
+                    offset = fold.headChars;
+                    size = body.length - fold.headChars - fold.tailChars;
+                }
             }
         }
     }
     const tail = resume === undefined ? '' : `；原文：${resume}`;
-    const marker = `…[已省略 ${String(size)} 字符（offset ${String(fold.headChars)}）${tail}]…`;
+    const marker = `…[已省略 ${String(size)} 字符（offset ${String(offset)}）${tail}]…`;
     const foldedBody = `${body.slice(0, fold.headChars)}${marker}${body.slice(body.length - fold.tailChars)}`;
     if (parts === null) return foldedBody;
     const head = replaceTruncatedBlock(parts.head, {
-        offset: fold.headChars,
+        offset,
         size,
         ...(resume === undefined ? {} : { resume }),
     });
     return head + foldedBody;
+}
+
+/**
+ * 工具输出文本 → 折叠视图（#334 u3/u4 共用的**一份实现**）：轮内护栏与 `history.messages` 的
+ * `toolView: 'folded'` 都走它。折不动（正文不足 minChars / 没有可省的内容）⇒ null（调用方原样返回）。
+ */
+export function foldToolText(
+    text: string,
+    options: {
+        minCollapsibleChars?: number;
+        foldHeadChars?: number;
+        foldTailChars?: number;
+        /** 原文位置查询（toolCallId → resume）；给不了就不写 resume */
+        resumeOf?: (toolCallId: string) => string | undefined;
+        /** 折的是哪条 tool 输出（resumeOf 用） */
+        toolCallId?: string;
+    } = {},
+): string | null {
+    const fold: FoldTextCtx = {
+        minChars: options.minCollapsibleChars ?? MIN_COLLAPSIBLE_CHARS,
+        headChars: options.foldHeadChars ?? FOLD_HEAD_CHARS,
+        tailChars: options.foldTailChars ?? FOLD_TAIL_CHARS,
+        ...(options.resumeOf === undefined ? {} : { resumeOf: options.resumeOf }),
+    };
+    return foldTextValue(text, fold, options.toolCallId ?? '');
 }

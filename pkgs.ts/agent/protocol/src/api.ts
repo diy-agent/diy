@@ -2196,6 +2196,12 @@ export const historyApi = diy.group({
                     .describe('缺省只回对话正文；reasoning 思考 / tools 工具调用与结果 / deltas 每步 vars 增量'),
                 maxChars: z.number().int().positive().optional().describe('单条消息文本上限（缺省 2000，封顶 8000）'),
                 maxTotalChars: z.number().int().positive().optional().describe('整包字符预算（缺省 8000，封顶 20000）'),
+                toolView: z
+                    .enum(['folded', 'full'])
+                    .optional()
+                    .describe(
+                        '工具结果视图（#334 u4）：folded = 与轮内折叠同款（只留头尾 + truncated:{offset,size,resume}）；full = 全结果（缺省）',
+                    ),
             },
             output: Any,
         }),
