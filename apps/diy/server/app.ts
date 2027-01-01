@@ -88,16 +88,9 @@ import {
     type CacheTtlEstimate,
 } from './cache-ttl';
 import { workerActivityByWork } from './worker-activity';
+import { mountWatchWiring, type WatchWiring } from './watch-wiring';
 import { createActivityFeed } from '@diy-agent/activity-feed';
-import {
-    AlertLedger,
-    alertForTurnFailure,
-    AskEscalationTracker,
-    DEFAULT_ASK_ESCALATION_POLICY,
-    escalationText,
-    pendingRestartAskInput,
-} from '@diy-agent/attention';
-import { clockGapRule, createWatcher, type Watcher } from '@diy-agent/watch';
+import { AlertLedger, alertForTurnFailure, pendingRestartAskInput } from '@diy-agent/attention';
 import { backfillFlowWorkLevel, type FlowBackfillDb } from './flow-backfill';
 import type { RecentSpanEntry } from '@diy-agent/diy-observability';
 import {
@@ -601,11 +594,8 @@ let workStepsTimer: ReturnType<typeof setInterval> | undefined;
  * 挂在全局活动流（`ActivityFrame.alerts`）上推给每个页面 —— 服务端驱动，页面只是显示器。
  */
 let alertLedger = new AlertLedger();
-/** ask 超时升级状态机（扫描 `chat_asks` 的 pending 行；「待重启」也是同一套 ask） */
-let askEscalationTracker = new AskEscalationTracker(DEFAULT_ASK_ESCALATION_POLICY);
-let askEscalationTimer: ReturnType<typeof setInterval> | undefined;
-/** 休眠 / 时钟跳变知情（@diy-agent/watch 的 clock-gap 规则；醒来后主动对账，见 `reconcileAfterWake`） */
-let wakeWatch: Watcher | undefined;
+/** 观测巡检装配（Work #338 u5）：agent / work / wake 三个 Watcher + ask 超时升级扫描（见 `./watch-wiring`） */
+let watchWiring: WatchWiring | undefined;
 
 /** 记一条提醒并推一次活动帧（同 id 已存在则忽略） */
 function pushAlert(input: Parameters<AlertLedger['add']>[0]): void {
@@ -2083,62 +2073,6 @@ function mountWorkStepsLoop(): void {
 }
 
 /**
- * 扫一遍 pending ask，按等待时长升级提醒（Work #331 u2）：
- *   5 分钟 → level 1 提醒；15 分钟 → level 2 强提醒；之后每 30 分钟重复强提醒。
- * 提醒进实例级活动流（`ActivityFrame.alerts`）→ 页面弹 OS 通知（服务端驱动）。
- *
- * 「合入后待重启」也是普通 pending ask（`chat.pendingRestart` / ask 工具）→ 同一套升级。
- * 已答 / 已撤的 ask 对应的旧提醒顺手清掉（不再提醒一个已经不存在的问题）。
- */
-async function scanAskEscalations(): Promise<void> {
-    let pending: Awaited<ReturnType<typeof store.reads.pendingAsks>>;
-    try {
-        pending = await store.reads.pendingAsks();
-    } catch (error) {
-        log.warn('ask 升级扫描读库失败', {}, error);
-        return;
-    }
-    const now = Date.now();
-    const escalations = askEscalationTracker.scan(pending, now);
-    for (const escalation of escalations) {
-        const { title, body } = escalationText(escalation);
-        // 同一级别只提一条（升级 / 重复提醒用 id 区分：重复提醒带时间桶）
-        const bucket = escalation.repeat ? `:${String(Math.floor(now / 60_000))}` : '';
-        pushAlert({
-            id: `ask-escalated:${escalation.chatId}:${escalation.askId}:L${String(escalation.level)}${bucket}`,
-            kind: 'ask-escalated',
-            level: escalation.level === 2 ? 'urgent' : 'warn',
-            title,
-            body,
-            chatId: escalation.chatId,
-            askId: escalation.askId,
-            at: now,
-        });
-    }
-    const live = new Set(pending.map((ask) => ask.askId));
-    const removed = alertLedger.remove(
-        (alert) => alert.kind === 'ask-escalated' && alert.askId !== undefined && !live.has(alert.askId),
-    );
-    if (removed) broadcastActivity();
-}
-
-/** ask 超时升级扫描器：定时每 60s 扫一遍 pending ask（与 work-steps 扫描器同档） */
-function mountAskEscalationLoop(): void {
-    if (askEscalationTimer !== undefined) {
-        clearInterval(askEscalationTimer);
-        askEscalationTimer = undefined;
-    }
-    const run = (): void => {
-        void scanAskEscalations().catch((error: unknown) => {
-            log.warn('ask 升级扫描失败', {}, error);
-        });
-    };
-    run();
-    askEscalationTimer = setInterval(run, DEFAULT_ASK_ESCALATION_POLICY.scanMs);
-    askEscalationTimer.unref?.();
-}
-
-/**
  * 睡 / 冻结醒来后的主动对账（Work #331 u1）：服务端知情（`wake-watch` 心跳检测），
  * 醒来后遍历已激活的房间，报告「还有哪些待答 / 在跑」并在有事的房间落一条系统条目。
  *
@@ -2178,7 +2112,7 @@ async function reconcileAfterWake(gapMs: number, at: number): Promise<void> {
         }
         for (const request of pending) broadcast(actor.spec.id, { kind: 'ask', request });
     }
-    await scanAskEscalations();
+    await watchWiring?.scanAsks();
     broadcastActivity();
 }
 
@@ -4349,8 +4283,9 @@ export async function createDiyApp(opts: {
     pageBridge = createPageA11yBridge();
     subscribers = new Map();
     activityFeed.reset();
+    watchWiring?.stop();
+    watchWiring = undefined;
     alertLedger = new AlertLedger();
-    askEscalationTracker = new AskEscalationTracker(DEFAULT_ASK_ESCALATION_POLICY);
 
     await mkdir(config.home, { recursive: true });
     // 慢查询埋点阈值可用环境变量临时调低（排障用：`DIY_DB_SLOW_MS=0` 让每条查询都出 span）。
@@ -4684,22 +4619,36 @@ export async function createDiyApp(opts: {
 
     // work_steps 扫描器（Work #283 试验；独立于 flow-loop）：放 bootstrap 后，等房间 / chatOf 就绪再首扫
     mountWorkStepsLoop();
-    mountAskEscalationLoop();
-    wakeWatch?.stop();
-    wakeWatch = createWatcher<null>({
-        name: 'wake',
-        everyMs: 15_000,
-        readSnapshot: () => null,
-        rules: [clockGapRule({ thresholdMs: 60_000 })],
-        onFinding: (finding) => {
-            const gapMs =
-                typeof finding.evidence?.['sinceLastScanMs'] === 'number'
-                    ? finding.evidence['sinceLastScanMs']
-                    : 0;
-            void reconcileAfterWake(gapMs, Date.now());
+    // 观测巡检装配（Work #338 u5）：只装配 —— Watcher / 规则 / alerts / metrics / 通知都在 ./watch-wiring
+    watchWiring = mountWatchWiring({
+        store,
+        chatOf: (chatId) => chatOf(chatId),
+        context: () => ({ catalog: flowsConfig, approvalMode: flowSettings.approvalMode }),
+        alertLedger: () => alertLedger,
+        broadcastActivity: () => broadcastActivity(),
+        onWake: (gapMs, at) => reconcileAfterWake(gapMs, at),
+        runningOf: async (chatId, botId) => {
+            const hot = bots.get(chatId);
+            return hot !== undefined && (await hot.runningBots()).includes(botId);
         },
+        activityAtOf: (chatId, botId) => {
+            const hot = bots.get(chatId);
+            const row = hot?.progressFacts().find((fact) => fact.botId === botId);
+            return row === undefined ? undefined : Date.now() - row.fact.idleMs;
+        },
+        turnOf: (chatId, botId) => turnOf(chatId, botId),
+        executorActivityOf: async ({ sessionId, botId }) => {
+            const hot = bots.get(sessionId);
+            const running = hot !== undefined && (await hot.runningBots()).includes(botId);
+            const queued = (await store.queuedByChat())[sessionId] ?? 0;
+            const outcome = (await turnOf(sessionId, botId))?.outcome;
+            return buildExecutorActivity({ running, queued, outcome });
+        },
+        workRoomIdOf: (workId) => workRoomIdOf(workId),
+        workRoomRunningOf: (workId) => (bots.get(workId)?.progressFacts().length ?? 0) > 0,
+        log: (level, text, data) => (level === 'warn' ? log.warn(text, data ?? {}) : log.info(text, data ?? {})),
     });
-    wakeWatch.start();
+    watchWiring.start();
     startCacheTtlRefresh();
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
@@ -7832,14 +7781,9 @@ export async function createDiyApp(opts: {
             clearInterval(workStepsTimer);
             workStepsTimer = undefined;
         }
-        if (askEscalationTimer !== undefined) {
-            clearInterval(askEscalationTimer);
-            askEscalationTimer = undefined;
-        }
-        wakeWatch?.stop();
-        wakeWatch = undefined;
+        watchWiring?.stop();
+        watchWiring = undefined;
         alertLedger.clear();
-        askEscalationTracker.reset();
         if (cacheTtlTimer !== undefined) {
             clearInterval(cacheTtlTimer);
             cacheTtlTimer = undefined;
