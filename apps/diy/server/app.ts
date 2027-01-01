@@ -4622,7 +4622,6 @@ export async function createDiyApp(opts: {
     // 观测巡检装配（Work #338 u5）：只装配 —— Watcher / 规则 / alerts / metrics / 通知都在 ./watch-wiring
     watchWiring = mountWatchWiring({
         store,
-        chatOf: (chatId) => chatOf(chatId),
         context: () => ({ catalog: flowsConfig, approvalMode: flowSettings.approvalMode }),
         alertLedger: () => alertLedger,
         broadcastActivity: () => broadcastActivity(),
