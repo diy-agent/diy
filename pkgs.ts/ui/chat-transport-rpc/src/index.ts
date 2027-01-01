@@ -121,7 +121,34 @@ export type WorkRow = Chat & {
     readonly reviewState?: WorkReviewState;
     readonly reviewRequestId?: string | null;
     readonly reviewRevision?: number;
+    /** Work 意图（Work #347 u1）：active = 在办（默认，watch 巡检）| parked = 已搁置（watch 不扫） */
+    readonly intent?: 'active' | 'parked';
 };
+
+/** watch 收件箱的一条 incident（`watch.inbox` 返回；状态式：一条 = 一个当前仍成立的问题） */
+export interface WatchIncidentRow {
+    readonly fingerprint: string;
+    readonly kind: 'stalled' | 'ask_pending' | 'ready';
+    readonly subjectKind: 'chat' | 'work';
+    readonly subjectId: string;
+    readonly workId: string | null;
+    readonly workNumber: number | null;
+    readonly projectId: string | null;
+    readonly sessionId: string | null;
+    readonly title: string;
+    readonly evidence: Record<string, unknown>;
+    readonly status: 'open' | 'resolved' | 'ignored';
+    readonly ignoreReason: string | null;
+    readonly firstSeenAt: number;
+    readonly lastSeenAt: number;
+    readonly count: number;
+    readonly notifiedAt: number | null;
+    readonly resolvedAt: number | null;
+    readonly ignoredAt: number | null;
+    readonly updatedAt: number;
+}
+
+export type WatchIgnoreReason = 'false-positive' | 'known' | 'deferred' | 'not-mine';
 
 /** 项目文档挂载的一根（`docs.*` 的项；与服务端 `DocMountInfo` 同形） */
 export interface DocMountInfo {
@@ -627,6 +654,8 @@ export class RpcChatClient implements ChatClient {
             reasoningEffort?: string | null;
             /** Work 级指令覆盖（null / 空串 = 清掉） */
             instructions?: string | null;
+            /** Work 意图（Work #347 u1）：active = 在办（默认，watch 巡检）| parked = 已搁置（watch 不扫） */
+            intent?: 'active' | 'parked';
             /** 批 24 v3：工作流（flow id）= 工作流态；null = 普通态（默认工作态） */
             flowId?: string | null;
             /** 批 24 v3：审批挡覆写（auto / human）；null = 跟随全局默认 */
@@ -656,6 +685,23 @@ export class RpcChatClient implements ChatClient {
             list: (workId: string): Promise<{ steps: WorkStepRow[] }> =>
                 this.call('works.steps.list', { workId }),
         },
+    };
+
+    /** watch 收件箱（Work #347 u1 · lab 原型）：状态式 incident 列表 / 忽略 / 已处理 / 恢复（避开 ChatClient.watch 订阅方法） */
+    readonly watchInbox = {
+        inbox: (
+            input: { status?: 'open' | 'all' } = {},
+        ): Promise<{
+            incidents: WatchIncidentRow[];
+            openCount: number;
+            countsByKind: { stalled: number; ask_pending: number; ready: number };
+        }> => this.call('watch.inbox', input),
+        ignore: (fingerprint: string, reason: WatchIgnoreReason): Promise<{ incident: WatchIncidentRow }> =>
+            this.call('watch.ignore', { fingerprint, reason }),
+        resolve: (fingerprint: string): Promise<{ incident: WatchIncidentRow }> =>
+            this.call('watch.resolve', { fingerprint }),
+        restore: (fingerprint: string): Promise<{ incident: WatchIncidentRow }> =>
+            this.call('watch.restore', { fingerprint }),
     };
 
     /** 项目的增删改（同上） */

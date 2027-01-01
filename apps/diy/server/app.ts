@@ -2976,6 +2976,7 @@ async function workRowOf(
         flowCurrent?: string | null;
         approvalMode?: string | null;
         ownerBotId?: string | null;
+        intent?: string | null;
         workerBotId?: string | null;
         fencingToken?: number;
         reviewState?: string;
@@ -3015,6 +3016,7 @@ async function workRowOf(
         ...(work.flowId === undefined || work.flowId === null ? {} : { flowId: work.flowId }),
         ...(work.flowCurrent === undefined || work.flowCurrent === null ? {} : { flowCurrent: work.flowCurrent }),
         ...(work.approvalMode === undefined || work.approvalMode === null ? {} : { approvalMode: work.approvalMode }),
+        intent: work.intent === 'parked' ? 'parked' : 'active',
         ownerBotId: work.ownerBotId ?? null,
         createdAt: work.createdAt,
         updatedAt: work.updatedAt,
@@ -3076,6 +3078,9 @@ async function updateWorkDomain(input: {
             : {}),
         ...(data['approvalMode'] === 'auto' || data['approvalMode'] === 'human' || data['approvalMode'] === null
             ? { approvalMode: data['approvalMode'] as 'auto' | 'human' | null }
+            : {}),
+        ...(data['intent'] === 'active' || data['intent'] === 'parked'
+            ? { intent: data['intent'] as 'active' | 'parked' }
             : {}),
     };
     return await workRowOf(await store.saveWork(next));
@@ -4645,6 +4650,27 @@ export async function createDiyApp(opts: {
         },
         workRoomIdOf: (workId) => workRoomIdOf(workId),
         workRoomRunningOf: (workId) => (bots.get(workId)?.progressFacts().length ?? 0) > 0,
+        workLinkOfChat: async (chatId) => {
+            const direct = await store.workOf(chatId);
+            if (direct !== undefined) {
+                return {
+                    workId: direct.id,
+                    workNumber: direct.number,
+                    workTitle: direct.title,
+                    projectId: direct.projectId,
+                };
+            }
+            const worker = await store.workerBySession(chatId);
+            if (worker === undefined) return undefined;
+            const work = await store.workOf(worker.workId);
+            if (work === undefined) return undefined;
+            return {
+                workId: work.id,
+                workNumber: work.number,
+                workTitle: work.title,
+                projectId: work.projectId,
+            };
+        },
         log: (level, text, data) => (level === 'warn' ? log.warn(text, data ?? {}) : log.info(text, data ?? {})),
     });
     watchWiring.start();
@@ -5372,6 +5398,55 @@ export async function createDiyApp(opts: {
              * `modelKey` 这两组都**不收**：房间/任务的模型真源在 bot 行上（`bots.update`），
              * 老 `chats.create` 收了它也从来没落库 —— 与其继续假装支持，不如不收。
              */
+            // ── watch 收件箱（Work #347 u1 · lab 原型）：状态式 incident 账本 ──
+            watch: {
+                inbox: async ({ input }) => {
+                    const incidents = await store.listWatchIncidents({
+                        status: input.status === 'all' ? 'all' : 'open',
+                    });
+                    const openIncidents = incidents.filter((item) => item.status === 'open');
+                    const countsByKind = { stalled: 0, ask_pending: 0, ready: 0 };
+                    for (const item of openIncidents) countsByKind[item.kind] += 1;
+                    return { incidents, openCount: openIncidents.length, countsByKind };
+                },
+                ignore: async ({ input }) => {
+                    const incident = await store.setWatchIncidentStatus({
+                        fingerprint: input.fingerprint,
+                        status: 'ignored',
+                        reason: input.reason,
+                        at: Date.now(),
+                    });
+                    if (incident === undefined) {
+                        throw new Error(`incident 不存在：${input.fingerprint}`, { cause: { code: 'watch/not-found' } });
+                    }
+                    broadcastActivity();
+                    return { incident };
+                },
+                resolve: async ({ input }) => {
+                    const incident = await store.setWatchIncidentStatus({
+                        fingerprint: input.fingerprint,
+                        status: 'resolved',
+                        at: Date.now(),
+                    });
+                    if (incident === undefined) {
+                        throw new Error(`incident 不存在：${input.fingerprint}`, { cause: { code: 'watch/not-found' } });
+                    }
+                    broadcastActivity();
+                    return { incident };
+                },
+                restore: async ({ input }) => {
+                    const incident = await store.setWatchIncidentStatus({
+                        fingerprint: input.fingerprint,
+                        status: 'open',
+                        at: Date.now(),
+                    });
+                    if (incident === undefined) {
+                        throw new Error(`incident 不存在：${input.fingerprint}`, { cause: { code: 'watch/not-found' } });
+                    }
+                    broadcastActivity();
+                    return { incident };
+                },
+            },
             works: {
                 /** Work 列表（批 11 / u43）：Work 不再有自己的聊天房，侧栏 / Work 页从这条取 */
                 list: async ({ input }) => {
@@ -5633,20 +5708,29 @@ export async function createDiyApp(opts: {
                         }
                         approvalModePatch = { approvalMode: input.approvalMode };
                     }
+                    let intentPatch: { intent: 'active' | 'parked' } | Record<string, never> = {};
+                    if (input.intent !== undefined) {
+                        if (input.intent !== 'active' && input.intent !== 'parked') {
+                            throw new Error('intent 只能是 active / parked', { cause: { code: 'work/bad-intent' } });
+                        }
+                        intentPatch = { intent: input.intent };
+                    }
                     const updated = await updateDomainBot({
                         id: input.id,
                         ...(input.title === undefined ? {} : { name: input.title }),
                         data: {
                             ...(input.status === undefined ? {} : { status: input.status }),
-                            // flowId / approvalMode 只认顶层字段（走校验 + 换流评估）；data 里的同名键不能绕过（批 24 review）
+                            // flowId / approvalMode / intent 只认顶层字段（走校验）；data 里的同名键不能绕过
                             ...(() => {
                                 const rest = { ...input.data };
                                 delete rest['flowId'];
                                 delete rest['approvalMode'];
+                                delete rest['intent'];
                                 return rest;
                             })(),
                             ...flowIdPatch,
                             ...approvalModePatch,
+                            ...intentPatch,
                         },
                     });
                     // Work 行变了（标题 / 状态 / flow / 挡位）→ 所属项目房广播（项目页左栏 / 导航重拉）

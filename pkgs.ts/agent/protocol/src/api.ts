@@ -206,6 +206,10 @@ export const worksApi = diy.group({
                 id: Id.describe('任务 id'),
                 title: z.string().optional().describe('新标题'),
                 status: z.enum(['open', 'closed']).optional().describe('打开 / 关闭'),
+                intent: z
+                    .enum(['active', 'parked'])
+                    .optional()
+                    .describe('Work 意图（Work #347 u1）：active = 在办（默认，watch 巡检）| parked = 已搁置（watch 不扫）'),
                 flowId: z
                     .string()
                     .nullable()
@@ -1730,6 +1734,10 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'works.reviewInbox': '父的评审 inbox（worker 回执 + 父指令；按 seq 正序；sinceSeq 增量；seq = 全局 #seq）',
     'works.reviewWait': '等新回执（长轮询）',
     'works.reviewPending': '父的待办评审视图：Work 评审态 + 最新回执 + nextActions + 一句话下一步', 
+    'watch.inbox': 'watch 收件箱（状态式）：当前 open 的 incident（stalled / ask_pending / ready 3 种 kind）+ openCount',
+    'watch.ignore': '忽略一条 incident（带原因：false-positive 误报 / known 已知 / deferred 暂缓 / not-mine 不是我的；不再打扰）',
+    'watch.resolve': '手动标「已处理」一条 incident（resolved；条件再出现时重开）',
+    'watch.restore': '恢复一条被忽略 / 已处理的 incident 为 open（重新进收件箱）',
     'workItems.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'workItems.remove': '人删掉一条WorkItem（真删）',
     'workItems.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
@@ -2536,10 +2544,47 @@ export const flowLoopApi = diy.group({
     },
 });
 
+/**
+ * watch 收件箱（Work #347 u1 · lab 原型）：状态式 incident 账本（不是消息流）。
+ * 一条 = 一个当前仍成立的问题（fingerprint = kind + subject，不含阈值）；条件消失自动 resolved。
+ */
+export const watchApi = diy.group({
+    desc: 'watch 收件箱：状态式 incident 列表 / 忽略（带原因）/ 已处理 / 恢复',
+    children: {
+        inbox: diy.unary({
+            input: {
+                status: z
+                    .enum(['open', 'all'])
+                    .optional()
+                    .describe('open（缺省）= 只列当前仍成立的；all = 连 ignored / resolved 一起列'),
+            },
+            output: Any,
+        }),
+        ignore: diy.unary({
+            input: {
+                fingerprint: z.string().min(1).describe('incident 指纹（watch.inbox 返回的 fingerprint）'),
+                reason: z
+                    .enum(['false-positive', 'known', 'deferred', 'not-mine'])
+                    .describe('忽略原因：误报 / 已知 / 暂缓 / 不是我的'),
+            },
+            output: Any,
+        }),
+        resolve: diy.unary({
+            input: { fingerprint: z.string().min(1).describe('incident 指纹（标为已处理 / resolved）') },
+            output: Any,
+        }),
+        restore: diy.unary({
+            input: { fingerprint: z.string().min(1).describe('incident 指纹（恢复为 open：重新进收件箱）') },
+            output: Any,
+        }),
+    },
+});
+
 export const diyApi = diy.group({
     desc: 'diy 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
         works: worksApi,
+        watch: watchApi,
         flowLoop: flowLoopApi,
         projects: projectsApi,
         docs: docsApi,

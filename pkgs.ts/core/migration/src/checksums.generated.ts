@@ -157,6 +157,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'unit-review-notes': '52cef99f1fecca78', /* 074-unit-review-notes.ts */
     'unit-single-level': '00bfe8f57df19dc5', /* 067-unit-single-level.ts */
     'unit-todos': '631d0fd68e0b0813', /* 073-unit-todos.ts */
+    'watch-inbox-v0': 'f2ed1522900b92de', /* 168-watch-inbox.ts */
     'work-archive-abandoned': '2213364088be3673', /* 164-work-archive-abandoned.ts */
     'work-journal-writer': '02cd800329393254', /* 166-work-journal-writer.ts */
     'work-model-collapse': '9c263615837d81af', /* 162-work-model-collapse.ts */

@@ -153,6 +153,14 @@ import { listAccountIdentities, resolveModelAccountId } from '@diy-agent/model-c
 import { offloadExistingToolOutputs } from './offload-existing';
 import { removeChatOutputs } from '@diy-agent/agent/output-store';
 import { describeFindings, verifyDatabase } from './verify-migrations';
+import {
+    createWatchIncidentStore,
+    type ApplyWatchIncidentsInput,
+    type ApplyWatchIncidentsResult,
+    type WatchIncidentKind,
+    type WatchIncidentRecord,
+    type WatchIncidentStatus,
+} from './watch-incidents';
 import type { MigrationReporter, MigrationRuntime } from '@diy-agent/migration';
 
 // 迁移体系对外的出口（实现全在 @diy-agent/migration，这里只转手）
@@ -509,6 +517,20 @@ export interface Store {
     // ── 实体身份 ───────────────────────────────────────────────
     /** 身份行（不含域数据）；插件实体的 payload 不在我们这儿 */
     entityOf(id: string): EntityRecord | undefined;
+
+    // ── watch 收件箱（Work #347 u1 · lab 原型：状态式 incident 账本）────
+    applyWatchIncidents(input: ApplyWatchIncidentsInput): ApplyWatchIncidentsResult;
+    listWatchIncidents(filter?: {
+        status?: WatchIncidentStatus | 'all';
+        kind?: WatchIncidentKind;
+    }): WatchIncidentRecord[];
+    setWatchIncidentStatus(input: {
+        fingerprint: string;
+        status: WatchIncidentStatus;
+        reason?: string;
+        at: number;
+    }): WatchIncidentRecord | undefined;
+    markWatchIncidentNotified(fingerprint: string, at: number): void;
 
     // ── 任务域（真源）─────────────────────────────────────────
     listWorks(): WorkRecord[];
@@ -2079,6 +2101,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         numberScope: 'task',
     });
     const { readWork, writeWork, writeProject } = workStore;
+    const watchIncidentStore = createWatchIncidentStore(db);
     /**
      * 写 `bot_messages` 行（`out` / `note` 与 `in` 共用；`in` 靠 `(bot_id, source)` 幂等）。
      */
@@ -3407,6 +3430,26 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         listWorks(): WorkRecord[] {
             return workStore.listWorks();
+        },
+        applyWatchIncidents(input: ApplyWatchIncidentsInput): ApplyWatchIncidentsResult {
+            return watchIncidentStore.applyWatchIncidents(input);
+        },
+        listWatchIncidents(filter?: {
+            status?: WatchIncidentStatus | 'all';
+            kind?: WatchIncidentKind;
+        }): WatchIncidentRecord[] {
+            return watchIncidentStore.listWatchIncidents(filter);
+        },
+        setWatchIncidentStatus(input: {
+            fingerprint: string;
+            status: WatchIncidentStatus;
+            reason?: string;
+            at: number;
+        }): WatchIncidentRecord | undefined {
+            return watchIncidentStore.setWatchIncidentStatus(input);
+        },
+        markWatchIncidentNotified(fingerprint: string, at: number): void {
+            watchIncidentStore.markWatchIncidentNotified(fingerprint, at);
         },
         workOf(id: string): WorkRecord | undefined {
             return readWork(id);

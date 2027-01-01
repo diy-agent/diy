@@ -30,6 +30,15 @@ export {
     type WorkItemRecord,
     type WorkItemStatus,
 } from './db';
+export type {
+    ApplyWatchIncidentsInput,
+    ApplyWatchIncidentsResult,
+    WatchIncidentKind,
+    WatchIncidentPresent,
+    WatchIncidentRecord,
+    WatchIncidentStatus,
+    WatchSubjectKind,
+} from './watch-incidents';
 export { isCoreType, isEntityId, isEntityType, isPluginType, newEntityId, splitPluginType } from './id';
 export {
     botLastTurnOf,

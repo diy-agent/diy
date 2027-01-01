@@ -16,7 +16,7 @@
 // 2026-12-28 u80：取消「聚焦 Work」—— 点 Work 不再聚焦（无 works.focus）。
 //
 // 与 ChatBody 的联动走 `workView.ts` 的模块级小 store（左栏现在挂在项目页 viewset 里）。
-import { Code2 } from 'lucide-react';
+import { Code2, PauseCircle, PlayCircle } from 'lucide-react';
 import * as React from 'react';
 
 import { Badge, Button, Input } from '@diy-agent/ui-shadcn';
@@ -74,6 +74,12 @@ function shortText(text: string | undefined, max = 40): string {
 function workActivityAtOf(work: Chat): number | undefined {
     const at = (work as unknown as Record<string, unknown>)['lastActivityAt'];
     return typeof at === 'number' ? at : undefined;
+}
+
+/** Work 意图（Work #347 u1）：parked = 已搁置（watch 不再巡检这个 Work） */
+function workIntentOf(work: Chat): 'active' | 'parked' {
+    const value = (work as unknown as Record<string, unknown>)['intent'];
+    return value === 'parked' ? 'parked' : 'active';
 }
 
 /** Work 行里带的优先级（works.list 投影字段：WorkItems 最大优先级） */
@@ -824,6 +830,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         const cardKey = `card:${work.id}`;
         const cardBusy = busyKey === cardKey;
         const workPriority = priorityOfWork(work);
+        const parked = workIntentOf(work) === 'parked';
         const readyForAccept = work.status !== 'closed' && workItemsAwaitingAccept(summary.items);
         // 整 Work worker（u78：租约是 Work 级，挂在 Work 一级）；只列当前/最新一条（#262）
         const workLease = currentLeaseOf(summary.leases);
@@ -1055,6 +1062,15 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                             {opts.legacy === true ? (
                                 <span className="shrink-0 rounded-full border border-border px-1.5">历史任务</span>
                             ) : null}
+                            {parked && work.status !== 'closed' ? (
+                                <span
+                                    className="shrink-0 rounded-full border border-border px-1.5 text-muted-foreground"
+                                    data-work-parked={work.id}
+                                    title="已搁置：watch 不会巡检这个 Work（可在右上菜单恢复）"
+                                >
+                                    已搁置
+                                </span>
+                            ) : null}
                             <span
                                 className={`ml-auto shrink-0 ${WORK_MAIN_STATE_TONE[workMainState]}`}
                                 data-work-main-state={workMainState}
@@ -1097,6 +1113,26 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                             size="icon-2xs"
                             title="Work 更多操作"
                             items={[
+                                ...(work.status === 'closed'
+                                    ? []
+                                    : [
+                                          {
+                                              key: 'intent',
+                                              label: parked ? '恢复（取消搁置）' : '搁置（watch 不扫）',
+                                              icon: parked ? (
+                                                  <PlayCircle className="size-3.5" />
+                                              ) : (
+                                                  <PauseCircle className="size-3.5" />
+                                              ),
+                                              onClick: () =>
+                                                  void act(cardKey, () =>
+                                                      diy.works.update({
+                                                          id: work.id,
+                                                          intent: parked ? 'active' : 'parked',
+                                                      }),
+                                                  ),
+                                          },
+                                      ]),
                                 {
                                     key: 'source',
                                     label: '显示源码',

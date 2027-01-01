@@ -1,4 +1,4 @@
-// rules.test.ts —— agent 面规则（纯函数）：卡住 / 上一轮失败 / ask 超时 / 租约心跳 / 连续失败。
+// rules.test.ts —— agent 面规则（纯函数）：卡住 / 上一轮失败 / ask 超时 / 连续失败（lease-heartbeat 已删，#347 u1）。
 import { describe, expect, it } from 'vitest';
 
 import type { WatchRuleContext } from '@diy-agent/watch';
@@ -8,7 +8,6 @@ import {
     askTimeoutRule,
     consecutiveFailuresRule,
     isAttentionOutcome,
-    leaseHeartbeatRule,
     stuckSessionRule,
     turnFailedRule,
     type AgentWatchSnapshot,
@@ -78,25 +77,6 @@ describe('askTimeoutRule', () => {
     });
 });
 
-describe('leaseHeartbeatRule', () => {
-    it('心跳超时（heartbeatAt 缺省用 assignedAt）→ lease-heartbeat；有新鲜心跳不报', () => {
-        const rule = leaseHeartbeatRule({ heartbeatTimeoutMs: 120_000 });
-        expect(
-            rule.check(
-                snapshot(subject({ lease: { workerBotId: 'b1', heartbeatAt: NOW - 60_000, assignedAt: 0 } })),
-                ctx,
-            ),
-        ).toEqual([]);
-        const stale = rule.check(
-            snapshot(subject({ lease: { workerBotId: 'b1', heartbeatAt: null, assignedAt: NOW - 600_000 } })),
-            ctx,
-        );
-        expect(stale).toHaveLength(1);
-        expect(stale[0]?.kind).toBe('lease-heartbeat');
-        expect(stale[0]?.evidence?.['workerBotId']).toBe('b1');
-    });
-});
-
 describe('consecutiveFailuresRule', () => {
     it('连续失败达阈值 → consecutive-failures；阈值下限 2', () => {
         const rule = consecutiveFailuresRule({ threshold: 3 });
@@ -112,18 +92,16 @@ describe('consecutiveFailuresRule', () => {
 });
 
 describe('agentWatchRules', () => {
-    it('五条规则一起装，按快照产出对应 finding', () => {
+    it('四条规则一起装（lease-heartbeat 已删），按快照产出对应 finding', () => {
         const rules = agentWatchRules({
             stuckAfterMs: 300_000,
             askTimeoutMs: 300_000,
-            leaseHeartbeatTimeoutMs: 120_000,
             consecutiveFailureThreshold: 2,
         });
         expect(rules.map((rule) => rule.kind)).toEqual([
             'session-stuck',
             'turn-failed',
             'ask-timeout',
-            'lease-heartbeat',
             'consecutive-failures',
         ]);
         const all = snapshot(
@@ -132,7 +110,6 @@ describe('agentWatchRules', () => {
                 lastActivityAt: NOW - 600_000,
                 lastTurn: { outcome: 'failed', endedAt: NOW - 1000 },
                 pendingAsks: [{ askId: 'a1', at: NOW - 600_000 }],
-                lease: { workerBotId: 'b1', heartbeatAt: NOW - 300_000 },
                 consecutiveFailures: 2,
             }),
         );
@@ -140,7 +117,6 @@ describe('agentWatchRules', () => {
         expect(findings.map((finding) => finding.kind).sort()).toEqual([
             'ask-timeout',
             'consecutive-failures',
-            'lease-heartbeat',
             'session-stuck',
             'turn-failed',
         ]);
