@@ -20,7 +20,13 @@ import {
 } from '../src/work-ledger';
 
 describe('解析约定', () => {
-    it('worktree 目录名：<号>-<主题>；非目录号 / 无横线不算', () => {
+    it('worktree 目录名：兼容新 <projectname>-<号>-<主题> 与旧 <号>-<主题>；非目录号不算', () => {
+        // 新命名（2027-01-01 起强制）
+        expect(parseWorktreeName('diy-274-legacy-items')).toBe(274);
+        expect(parseWorktreeName('my-app-304-misc-bugs')).toBe(304);
+        expect(parseWorktreeName('proj2-274-x', 'proj2')).toBe(274); // 项目名带数字：按 projectName 精确剥前缀
+        expect(parseWorktreeName('proj-7-274-x', 'proj-7')).toBe(274); // 项目名带横线
+        // 旧命名（存量仍认）
         expect(parseWorktreeName('274-legacy-items')).toBe(274);
         expect(parseWorktreeName('304-misc-bugs')).toBe(304);
         expect(parseWorktreeName('2740-other')).toBe(2740);
@@ -29,7 +35,12 @@ describe('解析约定', () => {
         expect(parseWorktreeName('0-zero')).toBeUndefined();
     });
 
-    it('分支名：<type>/<号>-<主题>（去 origin/；非 feat 前缀也认）', () => {
+    it('分支名：兼容新 <type>/<projectname>-<号>-<主题> 与旧 <type>/<号>-<主题>（去 origin/）', () => {
+        // 新命名
+        expect(parseBranchName('feat/diy-274-legacy-items')).toEqual({ number: 274, kind: 'feat' });
+        expect(parseBranchName('origin/fix/my-app-321-cache-ttl')).toEqual({ number: 321, kind: 'fix' });
+        expect(parseBranchName('feat/proj2-274-x', 'proj2')).toEqual({ number: 274, kind: 'feat' });
+        // 旧命名
         expect(parseBranchName('feat/274-legacy-items')).toEqual({ number: 274, kind: 'feat' });
         expect(parseBranchName('origin/fix/321-cache-ttl')).toEqual({ number: 321, kind: 'fix' });
         expect(parseBranchName('docs/dev-flow-skills')).toBeUndefined();
@@ -73,13 +84,22 @@ describe('buildWorkLedger', () => {
     it('按约定把 worktree / 分支 / PR 归到 Work 行；同时命中标题和分支的 PR 两边都算', () => {
         const evidenceMap = evidence({
             worktrees: new Map([
-                ['p1', [{ name: '274-legacy', path: '/repo/diy.worktrees/274-legacy' }]],
+                [
+                    'p1',
+                    [
+                        // 新命名（projectname 前缀）
+                        { name: 'diy-274-legacy', path: '/repo/diy.worktrees/diy-274-legacy' },
+                        // 旧命名（存量）
+                        { name: '274-old', path: '/repo/diy.worktrees/274-old' },
+                    ],
+                ],
             ]),
             branches: new Map([
                 [
                     'p1',
                     [
-                        { name: 'feat/274-legacy', kind: 'feat' },
+                        { name: 'feat/diy-274-legacy', kind: 'feat' },
+                        { name: 'feat/274-old', kind: 'feat' },
                         { name: 'feat/275-other', kind: 'feat' },
                     ],
                 ],
@@ -93,7 +113,7 @@ describe('buildWorkLedger', () => {
                             title: 'feat: 三件遗留（Work #274 u1/u5/u8）',
                             state: 'OPEN',
                             url: 'u1432',
-                            headRefName: 'feat/274-legacy',
+                            headRefName: 'feat/diy-274-legacy',
                             matchedBy: ['title', 'branch'],
                         },
                         {
@@ -122,8 +142,8 @@ describe('buildWorkLedger', () => {
         });
         expect(ledger.rows.map((row) => row.number)).toEqual([275, 274]);
         const row274 = ledger.rows.find((row) => row.number === 274)!;
-        expect(row274.worktrees.map((wt) => wt.name)).toEqual(['274-legacy']);
-        expect(row274.branches.map((b) => b.name)).toEqual(['feat/274-legacy']);
+        expect(row274.worktrees.map((wt) => wt.name)).toEqual(['274-old', 'diy-274-legacy']);
+        expect(row274.branches.map((b) => b.name)).toEqual(['feat/274-old', 'feat/diy-274-legacy']);
         expect(row274.prs.map((pr) => pr.number)).toEqual([1432]);
         expect(row274.workItems).toHaveLength(1);
         expect(row274.repo).toBe('diy-agent/diy');
@@ -180,6 +200,7 @@ describe('collectWorkLedgerEvidence（外部读取可注入）', () => {
                     if (dir === '/repo/diy.worktrees') {
                         return [
                             { name: '274-legacy', isDir: true },
+                            { name: 'diy-275-new', isDir: true },
                             { name: 'notes.md', isDir: false },
                             { name: 'dev-flow-skills', isDir: true },
                         ];
@@ -189,7 +210,7 @@ describe('collectWorkLedgerEvidence（外部读取可注入）', () => {
                 githubRepoOf: async (dir) => (dir === '/repo/diy' ? 'diy-agent/diy' : undefined),
                 runGit: async (dir) => {
                     if (dir !== '/repo/diy') throw new Error('not a git repo');
-                    return 'main\nfeat/274-legacy\norigin/feat/274-legacy\norigin/HEAD\ndocs/other\n';
+                    return 'main\nfeat/274-legacy\nfeat/diy-275-new\norigin/feat/274-legacy\norigin/HEAD\ndocs/other\n';
                 },
                 runGh: async () => {
                     throw new Error('gh not logged in');
@@ -198,9 +219,13 @@ describe('collectWorkLedgerEvidence（外部读取可注入）', () => {
         );
         expect(evidence.worktrees.get('p1')).toEqual([
             { name: '274-legacy', path: '/repo/diy.worktrees/274-legacy' },
+            { name: 'diy-275-new', path: '/repo/diy.worktrees/diy-275-new' },
         ]);
         expect(evidence.worktrees.get('p2')).toEqual([]);
-        expect(evidence.branches.get('p1')).toEqual([{ name: 'feat/274-legacy', kind: 'feat' }]);
+        expect(evidence.branches.get('p1')).toEqual([
+            { name: 'feat/274-legacy', kind: 'feat' },
+            { name: 'feat/diy-275-new', kind: 'feat' },
+        ]);
         expect(evidence.prs.get('p1')).toEqual([]);
         expect(evidence.notes.some((note) => note.includes('gh pr list'))).toBe(true);
         expect(evidence.notes.some((note) => note.includes('读 git 分支失败'))).toBe(true);

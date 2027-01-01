@@ -1,8 +1,10 @@
 // work-ledger.ts —— 需求 ↔ 任务 ↔ worktree/分支/PR 的自动汇总清单（2027-01-01，Work #274 u1）。
 //
 // 口径（用户 2027-01-01 确认）：**不新建表**——现状没有 worktree / branch / PR 字段；按约定自动汇总：
-//   · worktree：`<仓库父目录>/<仓库目录名>.worktrees/<Work 号>-<主题>`（rule.worktree-path/naming）；
-//   · 分支：`feat/<号>-<主题>`（也兼容 fix / docs / chore / refactor / perf 前缀）；
+//   · worktree（新约定，2027-01-01 起强制）：`<仓库父目录>/<仓库目录名>.worktrees/<projectname>-<Work 号>-<主题>`
+//     （如 `diy-274-legacy-items`）；**存量旧命名 `<Work 号>-<主题>` 仍认**；
+//   · 分支（新约定）：`<type>/<projectname>-<号>-<主题>`（如 `feat/diy-274-legacy-items`；
+//     也兼容 fix / docs / chore / refactor / perf 前缀）；**存量旧命名 `<type>/<号>-<主题>` 仍认**；
 //   · PR：标题带 `(Work #号)`（也兼容 `（Work #号）` / `(#号)`），或 head 分支名带 `<号>-`。
 //
 // 分工：本文件的前半是纯函数（解析 / 匹配 / 组装，单测不碰 git / gh / fs）；
@@ -73,22 +75,50 @@ export interface WorkLedger {
     readonly notes: readonly string[];
 }
 
-/** worktree 目录名 → Work 号：`<号>-<主题>`；不符合返回 undefined */
-export function parseWorktreeName(name: string): number | undefined {
-    const match = /^(\d+)-/.exec(name);
+/**
+ * 从「项目名 + 号 + 主题」的尾巴里取 Work 号：
+ *   · 给了 projectName 且名字以 `<projectName>-` 开头 → 先剥掉它，再取开头 `<号>-`；
+ *   · 否则按段找**最早一个纯数字段**（后跟 `-`）：既认旧 `<号>-<主题>`，也认新 `<project>-<号>-<主题>`。
+ */
+function workNumberInSlug(slug: string, projectName?: string): number | undefined {
+    let rest = slug;
+    if (projectName !== undefined && projectName !== '') {
+        const prefix = `${projectName}-`;
+        if (rest.startsWith(prefix)) rest = rest.slice(prefix.length);
+    }
+    const match = /(?:^|-)(\d+)-/.exec(rest);
     if (match === null) return undefined;
     const n = Number(match[1]);
     return Number.isInteger(n) && n > 0 ? n : undefined;
 }
 
-/** 分支名 → Work 号 + 类型段：`feat/<号>-<主题>`（也兼容 fix/docs/chore/refactor/perf；去掉 origin/） */
-export function parseBranchName(name: string): { number: number; kind: string } | undefined {
+/**
+ * worktree 目录名 → Work 号：
+ *   · 新约定 `<projectname>-<号>-<主题>`（如 `diy-274-legacy-items`）；
+ *   · 存量旧命名 `<号>-<主题>`（如 `274-legacy-items`）。
+ * `projectName` 给了就先剥 `<projectname>-`（项目名含数字 / 横线时更准）；不给也能按数字段认。
+ */
+export function parseWorktreeName(name: string, projectName?: string): number | undefined {
+    return workNumberInSlug(name, projectName);
+}
+
+/**
+ * 分支名 → Work 号 + 类型段：
+ *   · 新约定 `<type>/<projectname>-<号>-<主题>`（如 `feat/diy-274-legacy-items`）；
+ *   · 存量旧命名 `<type>/<号>-<主题>`（如 `feat/274-legacy-items`）；
+ * 也兼容 fix/docs/chore/refactor/perf 前缀；先去掉 `origin/`。
+ */
+export function parseBranchName(
+    name: string,
+    projectName?: string,
+): { number: number; kind: string } | undefined {
     const short = name.replace(/^origin\//, '');
-    const match = /^([a-z]+)\/(\d+)-.+/.exec(short);
+    const match = /^([a-z]+)\/(.+)$/.exec(short);
     if (match === null) return undefined;
-    const number = Number(match[2]);
-    if (!Number.isInteger(number) || number <= 0) return undefined;
-    return { number, kind: match[1]! };
+    const kind = match[1]!;
+    const number = workNumberInSlug(match[2]!, projectName);
+    if (number === undefined) return undefined;
+    return { number, kind };
 }
 
 /**
@@ -159,26 +189,29 @@ export function buildWorkLedger(input: {
         const branches: LedgerBranch[] = [];
         const prs: LedgerPr[] = [];
         for (const [projectId, list] of input.evidence.worktrees) {
+            const projectName = projectById.get(projectId)?.name;
             for (const wt of list) {
-                if (parseWorktreeName(wt.name) === work.number) {
+                if (parseWorktreeName(wt.name, projectName) === work.number) {
                     worktrees.push(wt);
                     usedWorktreeKeys.add(`${projectId}\0${wt.path}`);
                 }
             }
         }
         for (const [projectId, list] of input.evidence.branches) {
+            const projectName = projectById.get(projectId)?.name;
             for (const branch of list) {
-                if (parseBranchName(branch.name)?.number === work.number) {
+                if (parseBranchName(branch.name, projectName)?.number === work.number) {
                     branches.push(branch);
                     usedBranchKeys.add(`${projectId}\0${branch.name}`);
                 }
             }
         }
         for (const [projectId, list] of input.evidence.prs) {
+            const projectName = projectById.get(projectId)?.name;
             for (const pr of list) {
                 const hit =
                     parsePrTitleWorkNumbers(pr.title).includes(work.number) ||
-                    parseBranchName(pr.headRefName)?.number === work.number;
+                    parseBranchName(pr.headRefName, projectName)?.number === work.number;
                 if (hit) {
                     prs.push(pr);
                     usedPrKeys.add(`${projectId}\0${String(pr.number)}`);
@@ -204,25 +237,28 @@ export function buildWorkLedger(input: {
     // 残留：某一项目里出现过、但没有任何 Work 号能接住的项（按「不在本次 works 号集合」判）
     const unmatched = { worktrees: [] as LedgerWorktree[], branches: [] as LedgerBranch[], prs: [] as LedgerPr[] };
     for (const [projectId, list] of input.evidence.worktrees) {
+        const projectName = projectById.get(projectId)?.name;
         for (const wt of list) {
-            const n = parseWorktreeName(wt.name);
+            const n = parseWorktreeName(wt.name, projectName);
             if (!usedWorktreeKeys.has(`${projectId}\0${wt.path}`) && (n === undefined || !workNumbers.has(n))) {
                 unmatched.worktrees.push(wt);
             }
         }
     }
     for (const [projectId, list] of input.evidence.branches) {
+        const projectName = projectById.get(projectId)?.name;
         for (const branch of list) {
-            const n = parseBranchName(branch.name)?.number;
+            const n = parseBranchName(branch.name, projectName)?.number;
             if (!usedBranchKeys.has(`${projectId}\0${branch.name}`) && (n === undefined || !workNumbers.has(n))) {
                 unmatched.branches.push(branch);
             }
         }
     }
     for (const [projectId, list] of input.evidence.prs) {
+        const projectName = projectById.get(projectId)?.name;
         for (const pr of list) {
             const nums = parsePrTitleWorkNumbers(pr.title);
-            const branchNum = parseBranchName(pr.headRefName)?.number;
+            const branchNum = parseBranchName(pr.headRefName, projectName)?.number;
             const hit = nums.some((n) => workNumbers.has(n)) || (branchNum !== undefined && workNumbers.has(branchNum));
             if (!usedPrKeys.has(`${projectId}\0${String(pr.number)}`) && !hit) unmatched.prs.push(pr);
         }
@@ -373,7 +409,7 @@ export async function collectWorkLedgerEvidence(
                 const entries = await readdirImpl(wtRoot);
                 for (const entry of entries) {
                     if (!entry.isDir) continue;
-                    if (parseWorktreeName(entry.name) === undefined) continue;
+                    if (parseWorktreeName(entry.name, project.name) === undefined) continue;
                     wtList.push({ name: entry.name, path: join(wtRoot, entry.name) });
                 }
             } catch {
@@ -395,7 +431,7 @@ export async function collectWorkLedgerEvidence(
                     if (name === '' || name === 'origin/HEAD' || name === 'origin') continue;
                     const short = name.replace(/^origin\//, '');
                     if (seen.has(short)) continue;
-                    const parsed = parseBranchName(short);
+                    const parsed = parseBranchName(short, project.name);
                     if (parsed === undefined) continue;
                     seen.add(short);
                     branchList.push({ name: short, kind: parsed.kind });

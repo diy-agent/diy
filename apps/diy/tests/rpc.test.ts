@@ -194,7 +194,11 @@ describe('/rpc 房间事件流', () => {
                     workItems: [{ workitem: '一条需求', priority: 'P2' }],
                 },
             });
-            mkdirSync(join(home, 'ledger-proj.worktrees', `${String(ledgerWork.number)}-smoke`), { recursive: true });
+            // 新命名（<projectname>-<Work 号>-<主题>）与旧命名存一份都要被汇总
+            mkdirSync(join(home, 'ledger-proj.worktrees', `ledger-smoke-${String(ledgerWork.number)}-new`), {
+                recursive: true,
+            });
+            mkdirSync(join(home, 'ledger-proj.worktrees', `${String(ledgerWork.number)}-old`), { recursive: true });
             const ledger = await binding.invoke<
                 unknown,
                 {
@@ -207,7 +211,9 @@ describe('/rpc 房间事件流', () => {
             >('diy.works.ledger', { input: { projectId: ledgerProject.id } });
             const ledgerRow = ledger.rows.find((row) => row.number === ledgerWork.number);
             expect(ledgerRow?.workItems.map((item) => item.workitem)).toEqual(['一条需求']);
-            expect(ledgerRow?.worktrees.map((wt) => wt.name)).toEqual([`${String(ledgerWork.number)}-smoke`]);
+            expect(ledgerRow?.worktrees.map((wt) => wt.name)).toEqual(
+                expect.arrayContaining([`ledger-smoke-${String(ledgerWork.number)}-new`, `${String(ledgerWork.number)}-old`]),
+            );
         } finally {
             transport.close();
         }
