@@ -13,6 +13,7 @@ export * from './flows.js';
 export * from './steps.js';
 export * from './stepSupervisor.js';
 export * from './review.js';
+export * from './watchRules.js';
 export type {
     WorkEventRecord,
     WorkEventInput,
