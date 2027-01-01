@@ -47,7 +47,7 @@ const MODULE_DIR = join(REPO, 'apps', 'diy');
 interface Group {
     name: 'A' | 'B' | 'C';
     maxSteps: number | undefined;
-    /** Work #334 起：压缩配置是一对比例（W = 窗口预算 ≈ 1M − 16k 输出预留） */
+    /** Work #334 起：压缩配置是一对比例（W = 窗口预算 = 窗口 − limit.output） */
     ceilingRatio: number;
     foldToRatio: number;
     /** 轮间压缩：每轮结束（任务未完成）直接调 diy.chat.compact（从零：keepTurns 0 / 不摘要）再发「继续」 */
@@ -59,9 +59,12 @@ const PRELUDE_PROMPT =
     '背景信息（请记住）：本次会话的项目代号是 ZEBRA-42，负责人是阿黎。你不必做任何事，回复「收到」即可。';
 
 /**
- * 一对比例按窗口预算算：W ≈ 1,000,000 − 16,384 = 983,616（deepseek-v4.1-flash-eco-1214）。
- * · ceilingRatio 0.035 → 触发线 ≈ 34.4k tokens（≈ 137KB 英文）；
- * · foldToRatio 0.01 → 折到 ≈ 9.8k tokens（护栏 / 压缩目标）。
+ * 一对比例按窗口预算算（Work #334）：W = 窗口 − limit.output
+ * （deepseek-v4.1-flash-eco-1214：1,000,000 − 384,000 = 616,000）。
+ * · ceilingRatio 0.035 → 轮首线 = W×0.035 = 21,560 tokens；
+ * · foldToRatio 0.01 → 折到 W×0.01 = 6,160 tokens。
+ * 注：轮内 context-guard 拿的是原始窗口 1,000,000 → 同比例下 35,000 / 10,000
+ *（差 1.6×，见 docs/compact-turn-mode-experiment.md §1）。
  */
 const EXP_CEILING = 0.035;
 const EXP_FOLD_TO = 0.01;
@@ -77,7 +80,7 @@ const GROUPS: Record<'A' | 'B' | 'C', Group> = {
         foldToRatio: EXP_FOLD_TO,
         directCompact: true,
     },
-    // 无压缩对照：缺省比例（0.90 / 0.16）→ 触发线 ≈ 885k tokens，测试消息到不了
+    // 无压缩对照：缺省比例（0.90 / 0.16）→ 轮首线 ≈ 554k / 轮内线 ≈ 900k tokens，测试消息到不了
     C: { name: 'C', maxSteps: undefined, ceilingRatio: 0.9, foldToRatio: 0.16 },
 };
 
