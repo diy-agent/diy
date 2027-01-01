@@ -158,10 +158,28 @@ export interface CompactionInput {
     signal?: AbortSignal;
 }
 
+/**
+ * 压缩结果附带的说明（#334 u5 统一的 note 出口）：
+ *   · `collapsed` —— 折叠说明（放 transcript 头部：更早的 N 条已折叠 + 找回指引 [+ 摘要]）
+ *   · `selfcheck` —— 自查指令（放 transcript 尾部：让 bot 去 history 找回状态）
+ *
+ * 两个 kind 走同一条落地路径（`turn-engine.applyCompactNotes`，原 `applyCollapsedNote` /
+ * `appendSelfcheckNote` 两条硬编码合并）；`selfcheck` note 就是「清除 + 叫他自己去找历史」的组合。
+ */
+export interface CompactionNote {
+    kind: 'collapsed' | 'selfcheck';
+    /** note 全文（写进 `notify: [{ kind: 'compact', summary }]`） */
+    content: string;
+    /** collapsed 才用：不含头部（[更早的 N 条…]）的摘要正文；存进 entry.summary 供下轮沿用；'' = 没摘要 */
+    summary?: string;
+}
+
 export interface CompactionResult {
     entries: TranscriptEntry[];
     /** 整段丢弃几条（判据只整轮丢，不折条） */
     dropped: number;
+    /** 压缩要附带的说明（#334 u5 统一 note 出口；策略 / turn-engine 均可填） */
+    notes?: CompactionNote[];
     /** 被丢弃的条目，用于摘要提取（自定义策略可省略） */
     removedEntries?: TranscriptEntry[];
     /** 摘要正文；session 会将其并入压缩说明。可能来自本次生成，也可能沿用旧摘要 */

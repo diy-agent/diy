@@ -62,6 +62,8 @@ function envelopeAboutOf(): string {
         '· role:user 的键：updates（上下文数据更新）/ notify（机器事件）/ chat（人 / agent 发言）。',
         '· updates = 上下文数据变化（**不是新指令**，是环境信息）：按单元分组（键 = 单元名），',
         '  每组 {causes?, changes}；causes 是变化原因短句（可选）。',
+        '  updates 是净 diff：上次投递值 → 当前值（两次投递之间改过多次也只出这一条：旧值→最新，',
+        '  中间变更省略）；旧消息被压缩/折叠后 transcript 头部会有 notify.compact 的折叠说明（更早的 N 条已折叠 + 找回指引）。',
         '  changes 每条 {path:[段,…]}（path 相对单元节点，含 vars / help 前缀），三选一：{path, set} 值整体替换为 set；',
         '  {path, udiff} 文本应用 unified diff 得新文本（行数组，也收含 \n 转义的字符串；行前缀：空格=上下文、- =删、+=增）；',
         '  {path, delete:true} 该路径删除。净零变化不出现；仅在影响当前任务时调整计划，否则继续当前任务。',
