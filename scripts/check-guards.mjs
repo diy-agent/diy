@@ -234,6 +234,23 @@ export const GUARDS = [
         match: (ctx) => codeTouched(ctx, 'pkgs.ts / apps 源码改动（危险参数不得有默认）'),
     },
     {
+        id: 'unit-boundary',
+        cmd: 'node scripts/check-unit-boundary.mjs',
+        // 映射真源在 docs/standards/package-units.md（脚本解析它）：划分表 / 基线改动也会改变判据
+        match: (ctx) => {
+            const touched = ctx.files.filter(
+                (f) =>
+                    ((f.startsWith('pkgs.ts/') || f.startsWith('apps/')) && !f.endsWith('.md')) ||
+                    f === 'docs/standards/package-units.md' ||
+                    f === 'scripts/unit-boundary-baseline.txt' ||
+                    f === 'package.json',
+            );
+            return touched.length > 0
+                ? { run: true, why: `${touched.length} 个包群边界相关文件改动（跨群 import 只能指对方公共入口）` }
+                : { run: false, why: '没碰 pkgs.ts / apps 源码、包群划分表与基线（跨群 import 不会变）' };
+        },
+    },
+    {
         id: 'await-required',
         cmd: 'node scripts/check-async-await.mjs',
         match: (ctx) => codeTouched(ctx, 'pkgs.ts / apps 源码改动（异步必须 await）'),
