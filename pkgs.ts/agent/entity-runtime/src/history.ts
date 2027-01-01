@@ -12,6 +12,7 @@
 //   · 搜索无结果 ≠ 不存在：响应带 coverage（哪些源查了 / 索引状态 / 是否还有更多）。
 
 import { estimateTokensOf } from '@diy-agent/compaction';
+import { foldToolText } from '@diy-agent/agent';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, normalize, resolve, sep } from 'node:path';
@@ -2359,6 +2360,11 @@ export interface HistoryMessagesInput {
     maxChars?: number;
     /** 整包字符预算（缺省 8000，封顶 20000）—— 超了丢最早的 */
     maxTotalChars?: number;
+    /**
+     * 工具结果返回哪种视图（#334 u4）：`full`（缺省，全结果 = 存着的那份正文）｜
+     * `folded`（与轮内折叠同款视图：只留头尾 + `truncated:{offset,size,resume}`；同一个 foldToolText 实现）。
+     */
+    toolView?: 'folded' | 'full';
 }
 
 export type HistoryMessageKind = 'message' | 'delta' | 'notice' | 'reasoning' | 'tool-call' | 'tool-result';
@@ -2374,6 +2380,8 @@ export interface HistoryMessageItem {
     chars: number;
     truncated?: boolean;
     tool?: string;
+    /** toolView='folded' 且这条工具结果真的被折了（#334 u4） */
+    folded?: boolean;
 }
 
 export interface HistoryMessagesResult {
@@ -2392,6 +2400,7 @@ interface HistoryMessagePart {
     kind: HistoryMessageKind;
     text: string;
     tool?: string;
+    folded?: boolean;
 }
 
 /** 从 envelope（meta.envelope）里取更可读的正文（chat 列表 → `from: text`；notify → summary） */
@@ -2445,7 +2454,13 @@ function envelopeKindOf(content: string): 'vars' | 'updates' | 'chat' | 'notify'
     return null;
 }
 
-function extractMessageParts(raw: unknown, meta: Record<string, unknown>, include: Set<string>): HistoryMessagePart[] {
+function extractMessageParts(
+    raw: unknown,
+    meta: Record<string, unknown>,
+    include: Set<string>,
+    /** toolView='folded' 时给：把一条工具结果文本折成视图（同值 = 折不动） */
+    foldResult?: (value: string) => string,
+): HistoryMessagePart[] {
     const obj = asRecord(raw);
     const role = str(obj['role']) || 'other';
     const content = obj['content'];
@@ -2490,7 +2505,15 @@ function extractMessageParts(raw: unknown, meta: Record<string, unknown>, includ
             let value = '';
             if (str(output['type']) === 'text' && typeof output['value'] === 'string') value = output['value'];
             else if (output['value'] !== undefined) value = JSON.stringify(output['value'], null, 2);
-            out.push({ role, kind: 'tool-result', text: value, tool: name });
+            let folded = false;
+            if (foldResult !== undefined && value !== '') {
+                const next = foldResult(value);
+                if (next !== value) {
+                    value = next;
+                    folded = true;
+                }
+            }
+            out.push({ role, kind: 'tool-result', text: value, tool: name, ...(folded ? { folded: true } : {}) });
         }
     }
     return out;
@@ -2511,6 +2534,11 @@ export function historyMessages(db: DbReader, input: HistoryMessagesInput): Hist
     const include = new Set<string>(input.include ?? []);
     const maxChars = ceilLimit(input.maxChars, 2000, 8000);
     const maxTotal = ceilLimit(input.maxTotalChars, 8000, 20000);
+    // toolView='folded'：工具结果用与轮内护栏同一份 foldToolText 折（#334 u4）；缺省 full = 原样全结果
+    const foldResult =
+        (input.toolView ?? 'full') === 'folded'
+            ? (value: string): string => foldToolText(value) ?? value
+            : undefined;
 
     let turns: number[];
     if (input.turnFrom !== undefined || input.turnTo !== undefined) {
@@ -2561,7 +2589,7 @@ export function historyMessages(db: DbReader, input: HistoryMessagesInput): Hist
         const at = num(row['at']) ?? 0;
         const rawMessage = parseJson(row['message']) ?? row['message'];
         const meta = asRecord(parseJson(row['meta']));
-        for (const part of extractMessageParts(rawMessage, meta, include)) {
+        for (const part of extractMessageParts(rawMessage, meta, include, foldResult)) {
             const full = part.text;
             let text = full;
             let truncated = false;
@@ -2578,6 +2606,7 @@ export function historyMessages(db: DbReader, input: HistoryMessagesInput): Hist
                 text,
                 chars: full.length,
                 ...(part.tool === undefined ? {} : { tool: part.tool }),
+                ...(part.folded === true ? { folded: true } : {}),
                 ...(truncated ? { truncated: true } : {}),
             });
         }

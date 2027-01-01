@@ -527,6 +527,96 @@ describe('history.messages：把发给 LLM 的消息历史按可读文本拉回�
     });
 });
 
+describe('history.messages 的 toolView：folded 复用轮内折叠 / full 全结果（#334 u4）', () => {
+    /** 一条 bash 工具结果：YAML 头 + 5000 字正文 */
+    const BODY = 'b'.repeat(5_000);
+    const BASH = `---\nok: true\nexit_code: 0\nduration_ms: 123\ntruncated: false\n---\n${BODY}`;
+
+    function seedBigTool(): { store: Store; chatId: string } {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-v1';
+        const botId = 'bot-v1';
+        seedBot(store, { id: botId, type: 'project', domainId: chatId });
+        const insert = store.db.prepare(
+            'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta) VALUES (?,?,?,?,?,?)',
+        );
+        insert.run(
+            botId,
+            1000,
+            1,
+            'out',
+            JSON.stringify({
+                role: 'tool',
+                content: [
+                    { type: 'tool-result', toolCallId: 't1', toolName: 'bash', output: { type: 'text', value: BASH } },
+                ],
+            }),
+            JSON.stringify({ origin: 'self' }),
+        );
+        return { store, chatId };
+    }
+
+    it("缺省 / toolView='full'：工具结果原样全结果（行为不变）", () => {
+        const { store, chatId } = seedBigTool();
+        const def = historyMessages(store.db, { id: chatId, include: ['tools'], maxChars: 8000 });
+        const item = def.items.find((i) => i.kind === 'tool-result')!;
+        expect(item.text).toBe(BASH);
+        expect(item.folded).toBeUndefined();
+        const full = historyMessages(store.db, { id: chatId, include: ['tools'], toolView: 'full', maxChars: 8000 });
+        expect(full.items.find((i) => i.kind === 'tool-result')!.text).toBe(BASH);
+        store.db.close();
+    });
+
+    it("toolView='folded'：与轮内折叠同款（头保留 + 正文留 200/200 + truncated:{offset,size}），folded:true", () => {
+        const { store, chatId } = seedBigTool();
+        const res = historyMessages(store.db, { id: chatId, include: ['tools'], toolView: 'folded' });
+        const item = res.items.find((i) => i.kind === 'tool-result')!;
+        expect(item.folded).toBe(true);
+        expect(item.text).toContain('ok: true');
+        expect(item.text).toContain('exit_code: 0');
+        expect(item.text).toContain('duration_ms: 123');
+        expect(item.text).toContain('truncated:\n  offset: 200\n  size: 4600');
+        expect(item.text).toContain('已省略 4600 字符（offset 200）');
+        expect(item.text).not.toContain('b'.repeat(300)); // 中段不在（原正文 5000）
+        store.db.close();
+    });
+
+    it("toolView='folded'：折不动的小结果原样（folded 不置位）；非 tool 项不变", () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-v2';
+        const botId = 'bot-v2';
+        seedBot(store, { id: botId, type: 'project', domainId: chatId });
+        const insert = store.db.prepare(
+            'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta) VALUES (?,?,?,?,?,?)',
+        );
+        insert.run(
+            botId,
+            1000,
+            1,
+            'out',
+            JSON.stringify({ role: 'assistant', content: [{ type: 'text', text: '普通回答' }] }),
+            null,
+        );
+        insert.run(
+            botId,
+            1001,
+            1,
+            'out',
+            JSON.stringify({
+                role: 'tool',
+                content: [{ type: 'tool-result', toolName: 'bash', output: { type: 'text', value: 'short output' } }],
+            }),
+            null,
+        );
+        const res = historyMessages(store.db, { id: chatId, include: ['tools'], toolView: 'folded' });
+        expect(res.items.find((i) => i.kind === 'message')!.text).toBe('普通回答');
+        const tool = res.items.find((i) => i.kind === 'tool-result')!;
+        expect(tool.text).toBe('short output');
+        expect(tool.folded).toBeUndefined();
+        store.db.close();
+    });
+});
+
 describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
     it('kinds 全是 journal-only（decision）时 timeline 不能退回「不过滤」', async () => {
         const store = openTestStore(':memory:');

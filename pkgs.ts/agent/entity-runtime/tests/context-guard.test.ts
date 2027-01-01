@@ -497,4 +497,24 @@ describe('折叠只折正文、保留结构化元数据（#334 u3）', () => {
         // fold 后省略的是原文 [200, 20000−200) → size = 19600（不是按视图长度的 19700−400）
         expect(out).toContain('truncated:\n  offset: 200\n  size: 19600\n  resume: /abs/out.txt');
     });
+
+    it('foldHeadChars 越过 64KB cut 点（h > p + marker）：offset 改到 h+s−m，size 按视图长度（review 注）', () => {
+        const origLen = 20_000;
+        const p = 5_000;
+        const s = 10_000;
+        const cut = '<cut by="tool-output" scope="wire" why="budget" unit="lines" total="10" kept="4"/>';
+        const viewBody = 'q'.repeat(p) + cut + 'q'.repeat(origLen - p - s);
+        const head = `truncated:\n  offset: ${p}\n  size: ${s}\n  resume: /abs/out.txt`;
+        const messages: ModelMessage[] = [
+            { role: 'user', content: '开始' },
+            toolMessageOf('t1', bashResultOf(viewBody, head)),
+        ];
+        const h = 6_000; // > p + cut.length ⇒ 留头越过 marker、进入原文后半
+        const t = 200;
+        const res = guardMessages(messages, { windowTokens: 1_000, foldHeadChars: h, foldTailChars: t });
+        const out = toolValues(res!.messages)[0]!;
+        const expectOffset = h + s - cut.length;
+        const expectSize = viewBody.length - h - t;
+        expect(out).toContain(`truncated:\n  offset: ${expectOffset}\n  size: ${expectSize}`);
+    });
 });
