@@ -134,6 +134,60 @@ describe('轮内到线 ⇒ 打断 → 压缩轮 → 继续轮（#348 接力）',
         expect(ends[2]!.reason.type).toBe('completed');
         expect(ends[3]!.reason.type).toBe('completed');
     }, 40_000);
+
+    it('压缩轮自己又被水位打断 ⇒ 接力沿用最初的原轮首消息（不把压缩指令当原轮首）', async () => {
+        let armed = false;
+        let zeroSeen = 0;
+        const h = await makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            windowTokens: 20_000,
+            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.2, foldToRatio: 0.1 }),
+            mockStream: (call) => {
+                // 任务轮 + 压缩轮的 step 0 各灌一次 40k 工具输出 ⇒ 两轮都被水位打断
+                if (armed && call === 0) {
+                    zeroSeen += 1;
+                    if (zeroSeen <= 2) {
+                        return toolCall(`c${String(zeroSeen)}`, 'bash', {
+                            command: "printf 'x%.0s' {1..40000}",
+                            cwd: tmpdir(),
+                            description: '灌 40k 输出到上下文里',
+                        });
+                    }
+                }
+                return sayAndStop('收到');
+            },
+        });
+        const turnEnds = () =>
+            h.events.filter((event): event is Extract<typeof event, { kind: 'turn.end' }> => event.kind === 'turn.end');
+        const lastUserText = () => {
+            const messages = h.seen[h.seen.length - 1] ?? [];
+            const texts = messages
+                .filter((message) => message.role === 'user')
+                .map((message) => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content)));
+            return texts.at(-1) ?? '';
+        };
+
+        await h.chat.say({ text: '记住：紫色', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 15_000);
+        expect(turnEnds()).toHaveLength(1);
+
+        armed = true;
+        await h.chat.say({ text: '跑一个大的', author: HUMAN });
+        await waitFor(async () => turnEnds().length >= 5 && !h.chat.busy(), 30_000);
+
+        const ends = turnEnds();
+        expect(ends).toHaveLength(5);
+        // 任务轮被打断 → 压缩轮又被水位打断 → 再压缩轮 → 继续轮
+        expect(ends[1]!.reason.type).toBe('context-watermark');
+        expect(ends[2]!.reason.type).toBe('context-watermark');
+        expect(ends[4]!.reason.type).toBe('completed');
+        // 继续轮指令里的「原轮首消息」还是最初那条任务消息（不是压缩轮的指令）
+        const continueText = lastUserText();
+        expect(continueText).toContain('接着被打断的那一轮');
+        expect(continueText).toContain('跑一个大的');
+        expect(continueText).not.toContain('这一轮只做「找回状态」');
+    }, 40_000);
 });
 
 describe('轮内水位折叠：折叠视图改了消息 ⇒ 登记换段（guard-fold）', () => {
