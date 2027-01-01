@@ -10,7 +10,8 @@
 //   G3 检查脚本存在：「检查」列的 `scripts/xxx` 必须真的在。
 //   G4 强度与检查列一致：非「靠 review」的行必须给出具体脚本（不能是 `—`，也不许指向本脚本自己 ——
 //      自指 = 「我检查我自己」，等于没有检查）。
-//   G5 反向：`sha.sh` 的 check 护栏区里每条 `scripts/*` 都要在表里出现一次（加了护栏没人知道 = 白加）。
+//   G5 反向：`scripts/check-guards.mjs` 清单（check 唯一护栏源，Work #332 u1）里每条 `scripts/*`
+//      都要在表里出现一次（加了护栏没人知道 = 白加）。
 //   G6 文档不教人直接跑脚本：`docs/standards/*.md` 正文里出现 `node scripts/…` / `bash scripts/…` /
 //      `npx tsx scripts/…` 这类运行命令即违反 —— 面向人的入口一律经 `./sha.sh …`（脚本要接进 sha.sh 父子命令；
 //      人 / bot 只写 `./sha.sh …`，直接 node 只限非正式调试）。
@@ -31,10 +32,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { allGuardScripts } from './check-guards.mjs';
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STANDARDS_DIR = join(ROOT, 'docs/standards');
 const README = join(STANDARDS_DIR, 'README.md');
-const SHA = join(ROOT, 'sha.sh');
 
 const STRENGTHS = new Set(['机器强判', '棘轮存量', '靠 review']);
 const SELF = 'scripts/check-standards.mjs';
@@ -134,19 +136,9 @@ export function directScriptCommands(text) {
     return hits;
 }
 
-/** 抠 sha.sh 的 check 护栏区（`local -a guards=(` 到 `_check_guards` 调用之间）里出现的脚本 */
-export function guardScripts(shaText) {
-    const begin = shaText.indexOf('local -a guards=(');
-    const end = shaText.indexOf('_check_guards "${guards[@]}"');
-    if (begin === -1 || end === -1 || end < begin) return { scripts: [], error: 'sha.sh 里找不到 check 护栏区（local -a guards=( … _check_guards）' };
-    const region = shaText.slice(begin, end);
-    const found = new Set();
-    for (const line of region.split('\n')) {
-        // 注释行不算护栏（那里会提生成脚本、历史脚本名，它们不参与 check）
-        if (line.trim().startsWith('#')) continue;
-        for (const match of line.matchAll(/scripts\/[\w.-]+\.(?:mjs|mts|sh)/g)) found.add(match[0]);
-    }
-    return { scripts: [...found].sort(), error: null };
+/** check 护栏清单（唯一真源 = scripts/check-guards.mjs；不再从 sha.sh 正文里抠） */
+export function guardScripts() {
+    return { scripts: allGuardScripts(), error: null };
 }
 
 const SELF_CASES = [
@@ -304,8 +296,7 @@ function main() {
         process.exit(1);
     }
 
-    const shaText = readFileSync(SHA, 'utf8');
-    const { scripts, error: guardError } = guardScripts(shaText);
+    const { scripts, error: guardError } = guardScripts();
     if (guardError !== null) {
         console.error(`✗ ${guardError}`);
         process.exit(1);

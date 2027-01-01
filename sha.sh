@@ -320,7 +320,7 @@ unlink() {    _ws_run command npm unlink -g ; }
 #
 #   ./sha.sh check all    全量：tsc + lint + 全部护栏（CI / 提交前 / 拿不准）—— 与旧 `check` 等价
 #   ./sha.sh check std    规范类：docs/standards 表里全部机器可判的判据 + 索引自洽
-#   ./sha.sh check fast   快速：tsc + lint + 廉价护栏（跳过迁移产物 e2e 与规范总表）
+#   ./sha.sh check fast   快速：与 `check all` **同一护栏集合**（历史名保留；不再少跑慢护栏 —— Work #332 u1）
 #   ./sha.sh check        不带组 = 打印这张表（**不兼容旧用法**：调用点一律写 check all）
 #
 # ##452：`--changed` 只跑**受影响的那部分**（判据在 scripts/changed-plan.mjs，头注有全部规则），只挂在 all 上：
@@ -334,14 +334,14 @@ sha.def "check.all" \
   --opt "--base:string:--changed 的基线引用（缺省依次取 origin/main → main → HEAD~1）" \
   --desc "全量：类型检查 + lint + 全部护栏（CI / 提交前；--changed 按改动裁剪）"
 sha.def "check.std" --desc "规范类：docs/standards 表里全部机器可判的判据 + 索引自洽"
-sha.def "check.fast" --desc "快速：类型检查 + lint + 廉价护栏（跳过迁移产物 e2e / 规范总表）"
+sha.def "check.fast" --desc "快速：与 check all 同一护栏集合（历史名保留；不再少跑慢护栏）"
 
 _check_usage() {
   cat >&2 <<'EOF'
 用法：./sha.sh check <组>
   all    全量：tsc + lint + 全部护栏（CI / 提交前；--changed 按改动裁剪）
   std    规范类：docs/standards 表里全部机器可判的判据 + 索引自洽
-  fast   快速：tsc + lint + 廉价护栏（跳过迁移产物 e2e 与规范总表）
+  fast   快速：与 all 同一护栏集合（历史名保留；不再少跑慢护栏）
 
 单组帮助：./sha.sh check all -h
 EOF
@@ -379,8 +379,9 @@ check.std() {
 }
 
 check.fast() {
+  # 与 `check all`（不带 --changed）**同一集合**：本地跑 fast 绿 ⇒ CI 的 check all 也绿（Work #332 u1）。
   ensure_sync
-  _check_full_body fast
+  _check_full_body
 }
 
 # 读 scripts/changed-plan.mjs 的 shell 片段（plan_* 变量）
@@ -495,7 +496,7 @@ _check_parallel() {
   local -a entries=( "$@" )
   local tmp i=0 entry kind cmd idx r rc=0
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/diy-check.XXXXXX") || return 1
-  local -a pids=() cmds=() kinds=()
+  local -a pids=() cmds=() kinds=() failed=()
   for entry in "${entries[@]}"; do
     i=$((i+1))
     kind="${entry:0:1}"
@@ -514,6 +515,7 @@ _check_parallel() {
     r=$(cat "$tmp/$((idx+1)).rc" 2>/dev/null || echo 1)
     if [[ "$r" != "0" ]]; then
       rc=1
+      failed+=("${cmds[$idx]}")
       if [[ "${kinds[$idx]}" == G ]]; then
         echo "${error}✗ 护栏失败：${cmds[$idx]}${reset}" >&2
         sed 's/^/    /' "$tmp/$((idx+1)).log" >&2
@@ -525,6 +527,15 @@ _check_parallel() {
     fi
   done
   rm -rf "$tmp"
+  # **结论压到输出最末**（2027-01-01 事故）：失败详情混在输出中间时，`./sha.sh check fast 2>&1 | tail -12`
+  # 只剩后面的成功输出（且管道把退出码换成了 tail 的 0）⇒ 看着是绿的。最后一行必须能一眼分绿 / 红。
+  if (( ${#failed[@]} > 0 )); then
+    local f
+    echo "${error}✗ check 失败 ${#failed[@]} 项（逐项详情见上面）：${reset}" >&2
+    for f in "${failed[@]}"; do echo "${error}  · ${f}${reset}" >&2; done
+  else
+    echo "${info}✓ check 通过（${#cmds[@]} 项）${reset}" >&2
+  fi
   return "$rc"
 }
 
@@ -538,9 +549,21 @@ _check_guards() {
   _check_parallel "${entries[@]}"
 }
 
-# $1 = all | fast（fast 跳过两条慢护栏：迁移产物 e2e 与规范总表）
+# 全量检查本体（不含 ensure-sync：给已经做过前置检查的调用方复用，避免重复付 0.5~0.9s）
+# 护栏清单**唯一真源** = scripts/check-guards.mjs（Work #332 u1）：
+#   · `check all` / `check fast` / CI 跑的是**同一份护栏集合**（不再有 fast 专属裁剪 ——
+#     那正是「本地 check fast 绿、CI check all 红」的来源）；
+#   · `--changed` 的裁剪判据（changed-plan.mjs）也读同一份清单，不再手写第二张表（曾漏 16 条）。
 _check_full_body() {
-  local mode="${1:-all}"
+  # 新 worktree / clean 之后 build/ 与各包 dist 都不在：
+  #   · 各包 exports 指 dist/*.js，tsc 类型解析要读它（#365 前置）；
+  #   · check-dist-fresh 见不到 dist 会把「没建过」判成「落后于源码」假红（Work #332 u2）。
+  # 所以这里自动前置 build-pkgs（它也生成 build/tsconfig.build-all.json）。
+  # 已有 build/ 的 worktree **不**自动重建 —— dist 落后要保持红（那条护栏「只拦不修」）。
+  if [[ ! -f build/tsconfig.build-all.json ]]; then
+    echo "${secondary}build/tsconfig.build-all.json 不存在（新 worktree / clean）→ 先生成 tsconfig 并 build-pkgs${reset}"
+    build-pkgs
+  fi
   # 类型检查独占先跑（吃满 CPU；与护栏并行时冷态会变慢：实测 19.5s → 21.8s）。
   run npx tsc -b tsconfig.all.json --noEmit
   # 剩下两条主检查互不依赖，和护栏一起进并行池（`_check_main_cmds` 是局部变量，`_check_guards` 动态作用域读它）
@@ -549,114 +572,9 @@ _check_full_body() {
     "npx oxlint pkgs.ts/ apps/"
     "npx tsc --noEmit -p pkgs.ts/core/rpc/tsconfig.browser.json"
   )
-  # 产物护栏：TS 包源码目录旁不得出现编译产物（实现见 scripts/check-no-emit.sh）
-  local -a guards=(
-    "bash scripts/check-no-emit.sh"
-  # dist 保鲜护栏（2026-11-26 事故）：运行时读 dist 的包，dist 不许比 src 旧 ——
-  # 否则本地跑的是旧产物，而 check / dev 都看不出来（`@diy-agent/tools` 的 dist 停在 11-24，
-  # 少了 await 让每次多步工具轮都被网关 400）。实现与判据见 scripts/check-dist-fresh.mjs
-    "node scripts/check-dist-fresh.mjs"
-  # 可执行位护栏：shell 脚本在 git 索引里必须 100755（Windows 提交会静默丢位，实现见 scripts/check-exec-bit.sh，详见 ##304(Windows 提交丢可执行位)）
-    "bash scripts/check-exec-bit.sh"
-  # 本机 git 状态（##534）：hooksPath 是否还有效（坏路径会让钩子**静默**全部失效）+ local main
-  # vs origin/main 漂移。**只告警不失败** —— 实现见 scripts/check-git-state.sh
-    "bash scripts/check-git-state.sh"
-  # 原子写护栏：落盘目录（diy/server、facts）里整文件覆盖写必须走 writeFileAtomic（实现见 scripts/check-atomic-write.sh，详见 ##383(整文件覆盖写加固)）
-    "bash scripts/check-atomic-write.sh"
-  # vi.mock 禁令护栏（##402）：test-unit 跑 `--no-isolate`，vi.mock 改全局模块表会**静默失效**
-  #（实现见 scripts/check-no-vi-mock.sh；替代写法 = 注入 / 手写假对象 / server.deps.inline alias）
-    "bash scripts/check-no-vi-mock.sh"
-  # 异常码护栏（##394）：新增 `throw new` 必须带 code（<域>/<kebab-case>）；存量按 LEGACY_THROW_BASELINE 比例递减
-  #（实现见 scripts/check-error-code.sh，判据见 rule.err-triage；**别改成整文件豁免** —— 那会让新代码永远不被拦）
-    "bash scripts/check-error-code.sh"
-  # 文档状态机 + 数字出处护栏（2026-11-28）：状态行必须有（存量棘轮）、
-  # 「唯一口径」这类权威话术只许出现在定稿、stats 块要与库一致、手抄库表数字不许新增。
-  # 实现见 scripts/check-docs.mjs；状态写 `> 状态：草稿 | 候选 | 定稿`
-    "node scripts/check-docs.mjs"
-  # 知识库不陈旧护栏（#144 批 2）：INDEX 对齐 / 出处悬空 / 旧 diy CLI 命令词（非历史行）。
-  # 实现见 scripts/check-kb.mjs；规范见 docs/standards/docs.md#kb-fresh
-    "node scripts/check-kb.mjs"
-  # 包可见性白名单：对外发布只有 @diy-agent/rpc 与 @diy-agent/ui（不许 private），其余必须 private；
-  # 且对外包不许依赖 @diy-agent/* 内部包（否则使用时 registry 找不到）。实现见 scripts/check-pkg-visibility.mjs
-    "node scripts/check-pkg-visibility.mjs"
-  # 包依赖声明 ⊆ 实际 import（T2）：生产源码 import 到的包必须在 package.json 里声明 ——
-  # 少声明一个本地 tsc 因 hoist 看不出来，干净环境里才炸。实现见 scripts/check-pkg-imports.mjs
-    "node scripts/check-pkg-imports.mjs"
-  # barrel 值闭包不含域包（T2）：`.` 入口的值 import 闭包命中域包即红（chat-tools 真事故：
-  # barrel 把 entity-runtime / node:sqlite 拖进通用工具入口）。实现见 scripts/check-barrel-closure.mjs
-    "node scripts/check-barrel-closure.mjs"
-  # runtime 依赖闭包（##455 #5）随 Electron runtime/ 一起退役（2026-12-14 #73：diy-app 删除后无 runtime/ 可扫）
-  # 跨 worktree 软链禁令（2026-12-11）：node_modules 里的软链只能指向本仓自己 ——
-  # 指到别的 worktree 时，那边一删链接就悬空、tsc / vitest 静默读到另一份代码。
-  # 实现见 scripts/check-sync.mjs --links-only（只判链接目标，不查 sync 印记）
-    "node scripts/check-sync.mjs --links-only"
-  # 迁移指纹表（Flyway 式 checksum）：改了迁移文件却没重新生成 → 运行时「文件被改过」就查不出来。
-  # 生成：node scripts/gen-migration-checksums.mjs
-    "node scripts/check-migration-checksums.mjs"
-  # 迁移只能追加（2026-12-11）：编号必须 001..N 连续、index-list 顺序与编号一致。
-  # 在中间插入 / 删旧文件 = 库的执行顺序与 schema_migrations 再也对不上。
-    "node scripts/check-migration-order.mjs"
-  # 迁移演练护栏（2026-12-21 事故）：改了迁移面（migration/src、entity-runtime db.ts）却没在 prod 副本上
-  # 演练过 → 红（合成 fixture 长不出真实库形状，135 撞 UNIQUE(chat_id,url) 回滚）。
-  # 过法：npx tsx scripts/verify-migration-prod.mts（成功写戳 node_modules/.cache/migration-rehearsal.json）
-    "node scripts/check-migration-rehearsal.mjs"
-  # 产物态迁移闸门 e2e 是**慢**护栏（起三次真服务），在数组末尾按 fast 档排除，见下方。
-  # 同步 IO 护栏（##408 刀 16）：主进程 / shared / preload 里新增 `*Sync` 的磁盘或子进程调用一律 ✗
-  #（实现见 scripts/check-sync-io.sh；用户口径「app 不允许有 sync 的 io 操作」；存量按
-  # LEGACY_SYNC_IO_BASELINE 棘轮递减，逃生口 `// sync-io-ok: <理由>`）
-    "bash scripts/check-sync-io.sh"
-  # OS 边界护栏（2026-12-27 重启；批 7 u24）：平台/运行环境事实（process.platform / process.arch /
-  # process.versions.electron / node:os 的 platform()/arch()/type()）只许出现在 pkgs.ts/core/os/；其余 pkgs.ts / apps 源码
-  # 走 os.caps.* / os.* 能力 API。实现见 scripts/check-os-boundary.mjs，判据见
-  # docs/standards/runtime-boundaries.md#os-boundary（逃生口 `// os-boundary-ok: <理由>`）
-    "node scripts/check-os-boundary.mjs"
-  # renderer 图里不许出现 node/electron（2026-11-04 黑屏事故：barrel 带出 node:child_process）；
-  # 实现见 scripts/check-renderer-boundary.mjs。tsc/oxlint 都抓不到
-  # 「经由哪个包拉进来的」，只有遍历 import 图才行。
-    "node scripts/check-renderer-boundary.mjs"
-  # UI 任意值护栏（##52）：组件代码里不许出现 `bg-[#888]` / `text-[13px]` / `rounded-[7px]` 这类任意值
-  #（实现见 scripts/check-ui-tokens.mjs；判据见 docs/standards/ui-tokens.md#ui-tokens；
-  # 存量按 scripts/ui-tokens-baseline.txt 棘轮递减，逃生口 `// ui-token-ok: <理由>`）
-    "node scripts/check-ui-tokens.mjs"
-  # 时间口径护栏（2026-12-21）：记录类时间一律本地时区 + 偏移（`toISOString()` 恒 UTC）；
-  # 实现见 scripts/check-time-caliber.mjs，判据见 docs/standards/time.md#time-caliber
-    "node scripts/check-time-caliber.mjs"
-  # 默认参数治理护栏（Work #260 u2）：危险参数不得有默认（生产数据根缺省 / 敏感 schema 默认 /
-  # 库内读 process.env / 新增 DEFAULT_* 常量）；存量按 scripts/default-params-baseline.txt 棘轮递减。
-  # 实现见 scripts/check-default-params.mjs，判据见 docs/standards/default-params.md#default-params
-    "node scripts/check-default-params.mjs"
-  # 异步必须 await 护栏（2026-12-25）：Promise 值被同步取值 / as 断言抹掉 Promise / 浮空 Promise；
-  # 实现见 scripts/check-async-await.mjs，判据见 docs/standards/runtime-boundaries.md#await-required
-    "node scripts/check-async-await.mjs"
-  )
-  # 构建配置漂移护栏（2026-10-31）：各包 tsconfig.build.json 的 composite/references 与
-  # tsconfig.build-all.json 都是**生成物**（node scripts/gen-tsconfig-build-all.mjs）——手改就报。
-  # 文件**不存在**时先生成、不判漂移：它落在 build/ 里，而 clean / 全新 worktree 都没有 build/ ——
-  # 2026-11-23 实测，干净 worktree 上 `./sha.sh clean && ./sha.sh check all` 必红，人第一反应是去
-  # 重跑 gen（提示说的就是那句），跑了才发现「本来就没有，不是被人改坏」。
-  if [[ -f build/tsconfig.build-all.json ]]; then
-    guards+=("node scripts/gen-tsconfig-build-all.mjs --check")
-  else
-    echo "${secondary}build/tsconfig.build-all.json 不存在（clean 后 / 新 worktree）→ 先生成再比${reset}"
-    run node scripts/gen-tsconfig-build-all.mjs
-  fi
-  # 规范索引自洽（##52）：docs/standards/README.md 的表、正文锚点、检查脚本三者互相对得上；
-  # 反向也查 —— 护栏区里跑了但表里没写的脚本同样算错（加了护栏没人知道 = 白加）。
-  # 实现见 scripts/check-standards.mjs（只查索引，不重跑任何判据）
-  guards+=("node scripts/check-standards.mjs")
-  if [[ "$mode" != "fast" ]]; then
-    # 三条**慢**护栏（fast 档跳过）：迁移产物 e2e 起三次真服务（6~10s）；
-    # 构建告警护栏跑三次 vite build（~9s）；规范总表要解析家目录那 5 份链文件（~2s，且跨机器会 skip）
-    # 产物态迁移闸门 e2e（2026-11-27 事故：源码态全绿、产物态 spawn 不了 migrate-worker）：
-    # 用 build/prod 起真服务，验「老库拦 / 迁完直进 / 真缺才拦」。产物没构建时自己跳过。
-    guards+=("node scripts/check-migration-gate.mjs")
-    # 构建告警护栏（2026-12-22 用户）：build prod 的 react-compiler / rolldown 告警（56 条、日志 1350 行）
-    # 不让 vite 退出非零 ⇒ 不会有人发现；这里把「构建带告警 / 失败」变成红。实现见 scripts/check-build-warnings.mjs
-    guards+=("node scripts/check-build-warnings.mjs")
-    # 各领域规范索引护栏（##388）：~/SPECS.md 的 key 唯一 / 指针可解析 / 链上新增未收录
-    #（ratchet：存量基线 scripts/specs-unindexed.txt；实现见 scripts/check-specs.mts）
-    guards+=("npx tsx scripts/check-specs.mts")
-  fi
+  # 护栏：唯一清单 = scripts/check-guards.mjs（每条的实现 / 判据注释见各自脚本头注 + 规范表）
+  local -a guards=()
+  mapfile -t guards < <(node scripts/check-guards.mjs --cmds)
   _check_guards "${guards[@]}" || return 1
 }
 sha.def "standards" \

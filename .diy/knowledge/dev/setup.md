@@ -13,7 +13,7 @@ updated: 2026-12-27
     cd <worktree> && ./sha.sh check all                      # 首次 ~190s：bun install 15s + 54 个包 sync + tsc 冷编译 + 全部护栏
     ./sha.sh build                                           # 若 check 报「dist 落后于源码」（新 worktree 还没建过 dist）
 
-重复跑很便宜：`./sha.sh sync` 幂等短路 ~1.2s（stamp 命中就不装），`./sha.sh check all` 热态 **4–8s**（护栏已并行、迁移 e2e 有输入指纹缓存）；只想快速看一眼用 `./sha.sh check fast`。
+重复跑很便宜：`./sha.sh sync` 幂等短路 ~1.2s（stamp 命中就不装），`./sha.sh check all` 热态 **4–8s**（护栏已并行、迁移 e2e / 构建告警有输入指纹缓存）；`./sha.sh check fast` 与它**同一护栏集合**（本地绿 ⇒ CI 绿）。
 
 开发时**不需要给 apps 打产物**：diy 用 `./sha.sh dev`（vite 挂进服务端做 HMR）；`./sha.sh build` 缺省只编能力包 dist（= `build dev`），要完整生产产物（全局 `diy` / 产物态验证）才 `./sha.sh build prod`。根 `./sha.sh link` 会先 `build prod` 再 npm link，不会链出半成品。
 
@@ -60,9 +60,9 @@ updated: 2026-12-27
 
 ## check-entry
 
-`./sha.sh check` 是父子命令：`check all` 全量 / `check std` 规范类 / `check fast` 快速（tsc + lint + 廉价护栏，跳过迁移产物 e2e 与规范总表）；**不带组只打印用法**。
+`./sha.sh check` 是父子命令：`check all` 全量 / `check std` 规范类 / `check fast` 快速（**与 all 同一护栏集合**，历史名保留）；**不带组只打印用法**。
 
-`check all` = 同步检查 → `tsc -b` 全仓 → oxlint → rpc 浏览器安全 → 一串护栏 → 规范索引。护栏清单看 `sha.sh` 的 `_check_full_body()`（唯一真源，别在这里抄数字 —— 会漂）与 `docs/standards/README.md`（规范表）。
+`check all` = 同步检查 → `tsc -b` 全仓 → oxlint → rpc 浏览器安全 → 一串护栏 → 规范索引。护栏清单唯一真源 = `scripts/check-guards.mjs`（`sha.sh` 取 `--cmds`，`changed-plan` / `check-standards` 读同一份；别在这里抄数字 —— 会漂）与 `docs/standards/README.md`（规范表）。
 
 ## commit-signing
 
