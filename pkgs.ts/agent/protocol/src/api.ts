@@ -13,7 +13,7 @@
  * 客户端 `createTypedClient(binding, diyApi, { prefix: 'diy' })`。
  */
 
-import { RpcSchema } from '@diy-agent/rpc';
+import { ctxField, defineContext, RpcSchema } from '@diy-agent/rpc';
 import { z } from 'zod';
 
 import { WORKITEM_PRIORITIES } from './priority';
@@ -23,24 +23,46 @@ const Id = z.string().min(1);
 const Data = z.record(z.string(), Any);
 
 /**
- * 调用者身份（2026-12-25 过渡期显式参数）。
+ * 调用者身份 / 来源（2027-01-01，Work #274 u5）：**走 RPC 的 wire 上下文（header）**，
+ * 不再由调用方在每个方法的入参里显式传 `actor`。
  *
- * 为什么现在要显式传：RPC 此前被当成「人通道」（`by: 'human'` 写死），bot 走 run_code 调 RPC
- * 就被误记成 human，human 挡也只是提示（挡不住 bot）。现在先让核心写方法**强制带 `actor`**，
- * 由调用方如实给出：
- *   · 前端 RPC：`{ kind: 'human' }`（`chat-transport-rpc` 统一填）；
- *   · bot 工具 / run_code：运行时自动填 `{ kind: 'bot', id: botId }`；
- *   · 系统 / 监督器：`{ kind: 'system', id: '...' }`。
+ * 来源：
+ *   · `human`——人（浏览器界面 / 人用 CLI 发起），`id` 是人名（如 `我`）；
+ *   · `bot`——某个 agent（`id` = botId），由 run_code / agent 工具运行时自动带；
+ *   · `client`——本机客户端 / 脚本（未声明具体身份时的兜底来源，`id` 可写脚本名）；
+ *   · `system`——系统内部（自动挡 / 监督器）。
  *
- * **这是过渡参数**：等 RPC 的 ctx / header 身份传递做好（执行环境预装固定身份、调用方不用传参）后，
- * 这个参数连同各方法的 `actor` 字段一起撤掉，鉴权改读 ctx.actor（判据不变：human 挡只收 human）。
+ * 鉴权口径不变：人参与挡只收 `human`。
  */
-const ActorParam = z
-    .object({
-        kind: z.enum(['human', 'bot', 'system']).describe('调用者种类：human = 人；bot = agent；system = 监督器/系统'),
-        id: z.string().optional().describe('身份标识（human 名字 / botId / 系统组件名，可选）'),
-    })
-    .describe('调用者身份（过渡期显式参数；ctx/header 身份做好后撤掉）');
+export const DIY_ACTOR_KINDS = ['human', 'bot', 'system', 'client'] as const;
+export type DiyActorKind = (typeof DIY_ACTOR_KINDS)[number];
+export interface DiyActor {
+    readonly kind: DiyActorKind;
+    readonly id?: string;
+}
+
+export const diyActorSchema = z.object({
+    kind: z.enum(DIY_ACTOR_KINDS).describe('调用者种类：human = 人；bot = agent；system = 监督器/系统；client = 本机客户端/脚本'),
+    id: z.string().optional().describe('身份标识（human 名字 / botId / 系统组件名 / 客户端名，可选）'),
+});
+
+/** diy RPC 的调用上下文（wire 字段）：header 里带，服务端按 zod 解析成 ctx。 */
+export interface DiyCallContext {
+    readonly requestId?: string;
+    readonly botId?: string;
+    readonly chatId?: string;
+    readonly actor?: DiyActor;
+}
+
+export const diyContext = defineContext<DiyCallContext>({
+    requestId: ctxField(z.string().optional()),
+    botId: ctxField(z.string().optional()),
+    chatId: ctxField(z.string().optional()),
+    actor: ctxField(diyActorSchema.optional()),
+});
+
+/** diy 全部 procedure 共用的 factory（带 ctx 类型：handler 的 `opts.ctx.actor` 来自这里）。 */
+const diy = RpcSchema.of(diyContext);
 
 /**
  * 一条附件 ref 的**入参**形状（与 `@diy-agent/attachment` 的 `AttachmentRef` 对齐）。
@@ -115,17 +137,31 @@ const MessageSource = z.discriminatedUnion('kind', [
  * 一个泛型「建房」接口同时管两种域对象，正是「房」这层壳的语言。现在各归各的：
  * 建任务必须给 `projectId`（任务必须有归属），建项目给名字与目录。
  */
-export const worksApi = RpcSchema.group({
+export const worksApi = diy.group({
     children: {
         /**
          * Work 列表（批 11 / u43）：Work 不再有自己的聊天房，`chat.list` 不再投影它们；
          * 侧栏 / Work 页的 Work 行从这条取（含 owner dir bot / 覆盖字段）。
          */
-        list: RpcSchema.unary({
+        list: diy.unary({
             input: { projectId: Id.optional().describe('只看这个项目下的 Work（缺省 = 全部）') },
             output: Any,
         }),
-        create: RpcSchema.unary({
+        /**
+         * **需求收纳台账**（2027-01-01，Work #274 u1）：按约定自动汇总
+         * 需求（WorkItem）↔ 任务（Work）↔ worktree / 分支 / PR 的对应关系（不新建表）。
+         *
+         * 约定：worktree `<Work 号>-<主题>`（`<repo>.worktrees/`）、分支 `feat/<号>-<主题>`、
+         * PR 标题带 `(Work #号)`（也认 head 分支名里的 `<号>-`）。外部读取失败只进 `notes`，不抛。
+         */
+        ledger: diy.unary({
+            input: {
+                projectId: Id.optional().describe('只看这个项目下的 Work（缺省 = 全部项目）'),
+                includeClosed: z.boolean().optional().describe('true = 连已归档（closed）的 Work 一起列（缺省 false）'),
+            },
+            output: Any,
+        }),
+        create: diy.unary({
             input: {
                 projectId: Id.describe('归属项目（任务必须有归属）'),
                 title: z.string().min(1).describe('任务标题（= 一个完整需求单元）'),
@@ -148,7 +184,7 @@ export const worksApi = RpcSchema.group({
          * 幂等键 requestId（同 Work + 同 requestId 再派返回已存在执行者）；autoStart≠false 时把 prompt 投进 worker Session。
          * 返回 { work: worker Session 投影（id=sessionId·type=worker）, worker, created, messageId }。
          */
-        spawn: RpcSchema.unary({
+        spawn: diy.unary({
             input: {
                 workId: Id.describe('Work（任务）id：把执行者派到这张 Work 上'),
                 title: z.string().optional().describe('worker 首条说明标题（可省，缺省取 Work 标题）'),
@@ -169,7 +205,7 @@ export const worksApi = RpcSchema.group({
             },
             output: Any,
         }),
-        update: RpcSchema.unary({
+        update: diy.unary({
             input: {
                 id: Id.describe('任务 id'),
                 title: z.string().optional().describe('新标题'),
@@ -191,7 +227,7 @@ export const worksApi = RpcSchema.group({
             output: Any,
         }),
         /** 返回 { id, deleted: string[] }（任务只删自己） */
-        remove: RpcSchema.unary({ input: { id: Id.describe('任务 id') }, output: Any }),
+        remove: diy.unary({ input: { id: Id.describe('任务 id') }, output: Any }),
         /**
          * **Work 级验收**（2026-12-28 u74）：可验收判据与自动挡同一套 ——
          * 至少一条 WorkItem 且全部 done/closed + flow 走完（无 flow 或 current=null）+ 无在办执行者
@@ -199,10 +235,9 @@ export const worksApi = RpcSchema.group({
          * 通过 → 一次性把该 Work 的 done 条目标 closed，再 close 归档（status=closed / closedAt / 清 pin）。
          * 审批挡沿用 `assertAcceptActor`：human 挡只允许人（bot 不能调），auto 挡允许 bot。
          */
-        accept: RpcSchema.unary({
+        accept: diy.unary({
             input: {
                 id: Id.describe('Work id'),
-                actor: ActorParam,
                 note: z
                     .string()
                     .optional()
@@ -214,11 +249,10 @@ export const worksApi = RpcSchema.group({
          * **Work 级打回**：该 Work 的 done WorkItem 全都退回 open（Work 保持 open），
          * 原因写 journal + 房间公告。审批挡同 accept（human 挡只允许人；assertAcceptActor）。
          */
-        reject: RpcSchema.unary({
+        reject: diy.unary({
             input: {
                 id: Id.describe('Work id'),
                 reason: z.string().optional().describe('为什么打回（可选，写进 journal）'),
-                actor: ActorParam,
             },
             output: Any,
         }),
@@ -226,10 +260,10 @@ export const worksApi = RpcSchema.group({
          * 执行者（2026-12-30 执行者建模 v3 / Work #305：executor = worker_bot_id ?? owner_bot_id；
          * 生命周期状态机已删 —— 只留底层换人（assign）/ 查（list + activity）/ 交付写（write））。
          */
-        worker: RpcSchema.group({
+        worker: diy.group({
             desc: 'Work 的执行者（派生读模型）：assign（换人底层 RPC）/ list（+ activity）/ write（fencing）',
             children: {
-                assign: RpcSchema.unary({
+                assign: diy.unary({
                     input: {
                         workId: Id.describe('Work id'),
                         parentBotId: Id.optional().describe('派活者 bot id（缺省 = Work 的 owner bot）'),
@@ -239,7 +273,7 @@ export const worksApi = RpcSchema.group({
                     },
                     output: Any,
                 }),
-                list: RpcSchema.unary({
+                list: diy.unary({
                     input: {
                         workId: Id.optional().describe('只看这个 Work 的执行者'),
                         workIds: z
@@ -257,7 +291,7 @@ export const worksApi = RpcSchema.group({
                     },
                     output: Any,
                 }),
-                write: RpcSchema.unary({
+                write: diy.unary({
                     input: {
                         workId: Id.describe('Work id'),
                         workitemId: Id.describe('WorkItem id'),
@@ -271,14 +305,14 @@ export const worksApi = RpcSchema.group({
             },
         }),
         /** 动态步骤（work_steps；Work #283 试验）：do|wait + type/data；横向流程保证 */
-        steps: RpcSchema.group({
+        steps: diy.group({
             desc: '动态步骤 work_steps：列 / 增 / 改 / notify / receipt / complete / cancel',
             children: {
-                list: RpcSchema.unary({
+                list: diy.unary({
                     input: { workId: Id.describe('Work id') },
                     output: Any,
                 }),
-                add: RpcSchema.unary({
+                add: diy.unary({
                     input: {
                         workId: Id.describe('Work id'),
                         id: z.string().min(1).describe('可读 slug（Work 内唯一；如 review / debate-r2）'),
@@ -290,7 +324,7 @@ export const worksApi = RpcSchema.group({
                     },
                     output: Any,
                 }),
-                update: RpcSchema.unary({
+                update: diy.unary({
                     input: {
                         workId: Id.describe('Work id'),
                         id: z.string().min(1).describe('step id'),
@@ -301,18 +335,17 @@ export const worksApi = RpcSchema.group({
                     },
                     output: Any,
                 }),
-                notify: RpcSchema.unary({
+                notify: diy.unary({
                     input: {
                         workId: Id.describe('Work id'),
                         id: z.string().min(1).describe('step id'),
                         reason: z.enum(['sent', 'nudge', 'escalate']),
-                        actor: z.string().min(1).optional().describe('谁记的（bot id / human；审计字段）'),
                         nextAt: z.number().int().nullable().optional(),
                         note: z.string().optional(),
                     },
                     output: Any,
                 }),
-                receipt: RpcSchema.unary({
+                receipt: diy.unary({
                     input: {
                         workId: Id.describe('Work id'),
                         id: z.string().min(1).describe('step id'),
@@ -321,27 +354,24 @@ export const worksApi = RpcSchema.group({
                             .min(1)
                             .optional()
                             .describe('回执带的 request_id（缺省 = 当前 `<workId>:<id>@r<rev>`）'),
-                        actor: z.string().min(1).optional().describe('谁记的（bot id / human；审计字段）'),
                         replyTo: z.string().min(1).optional(),
                         artifactVersion: z.number().int().optional(),
                         note: z.string().optional(),
                     },
                     output: Any,
                 }),
-                complete: RpcSchema.unary({
+                complete: diy.unary({
                     input: {
                         workId: Id.describe('Work id'),
                         id: z.string().min(1).describe('step id'),
-                        actor: z.string().min(1).optional().describe('谁标的（bot id / human；审计字段）'),
                         evidence: z.string().optional(),
                     },
                     output: Any,
                 }),
-                cancel: RpcSchema.unary({
+                cancel: diy.unary({
                     input: {
                         workId: Id.describe('Work id'),
                         id: z.string().min(1).describe('step id'),
-                        actor: z.string().min(1).optional().describe('谁取消的（bot id / human；审计字段）'),
                         reason: z.string().optional(),
                     },
                     output: Any,
@@ -352,12 +382,12 @@ export const worksApi = RpcSchema.group({
          * 某个 Work 的全部事件（worker 节点 / 评审回执 / 工作流阶段；按 seq 正序）。
          * ⚠ 每条 `seq` 是 work_events 整表自增的**全局 #seq**（不是本 Work 的条数/序号）。
          */
-        events: RpcSchema.unary({
+        events: diy.unary({
             input: { id: Id.describe('Work id') },
             output: Any,
         }),
         /** worker 回报（review-request 请审 / blocked 阻塞 / merged 合入回执；幂等 eventId） */
-        report: RpcSchema.unary({
+        report: diy.unary({
             input: {
                 workId: Id.describe('Work id'),
                 kind: z.enum(['review-request', 'blocked', 'merged']).describe('回执种类：请审 / 阻塞 / 合入回执'),
@@ -374,7 +404,7 @@ export const worksApi = RpcSchema.group({
             output: Any,
         }),
         /** 父复核通过（review_state → approved；不自动合入、不改 WorkItem 状态、不替人验收） */
-        reviewApprove: RpcSchema.unary({
+        reviewApprove: diy.unary({
             input: {
                 workId: Id.describe('Work id'),
                 artifactVersion: z.number().int().min(1).optional().describe('复核的产物版本（缺省取最新请审版本）'),
@@ -385,7 +415,7 @@ export const worksApi = RpcSchema.group({
             output: Any,
         }),
         /** 父打回（reason 必填）→ review_state → rejected + 给 worker 房投唤醒消息 */
-        reviewReject: RpcSchema.unary({
+        reviewReject: diy.unary({
             input: {
                 workId: Id.describe('Work id'),
                 reason: z.string().min(1).describe('打回原因（必填）'),
@@ -396,7 +426,7 @@ export const worksApi = RpcSchema.group({
             output: Any,
         }),
         /** 父授权合入（同 attempt + 版本只允许一次；重复调用幂等）+ 通知 worker */
-        reviewAuthorizeMerge: RpcSchema.unary({
+        reviewAuthorizeMerge: diy.unary({
             input: {
                 workId: Id.describe('Work id'),
                 artifactVersion: z.number().int().min(1).optional().describe('授权合入的产物版本（缺省取最新请审版本）'),
@@ -407,7 +437,7 @@ export const worksApi = RpcSchema.group({
             output: Any,
         }),
         /** 父回收（需已有 worker 侧回执；幂等）+ 留痕（quiet 不唤醒）；review_state 无结论 → abandoned */
-        reviewReclaim: RpcSchema.unary({
+        reviewReclaim: diy.unary({
             input: {
                 workId: Id.describe('Work id'),
                 artifactVersion: z.number().int().min(1).optional().describe('回收对应的产物版本（缺省取最新）'),
@@ -418,7 +448,7 @@ export const worksApi = RpcSchema.group({
             output: Any,
         }),
         /** 父的评审 inbox（worker 回执 + 父指令；按 seq 正序；sinceSeq 增量；seq 是全局 #seq） */
-        reviewInbox: RpcSchema.unary({
+        reviewInbox: diy.unary({
             input: {
                 workId: Id.describe('Work id'),
                 sinceSeq: z
@@ -432,7 +462,7 @@ export const worksApi = RpcSchema.group({
             output: Any,
         }),
         /** 等新回执（长轮询；不占模型轮次） */
-        reviewWait: RpcSchema.unary({
+        reviewWait: diy.unary({
             input: {
                 workId: Id.describe('Work id'),
                 sinceSeq: z.number().int().min(0).optional().describe('从哪条之后开始等'),
@@ -441,7 +471,7 @@ export const worksApi = RpcSchema.group({
             output: Any,
         }),
         /** 父的待办评审视图：Work 的评审态 + 最新回执 + nextActions + 一句话下一步 */
-        reviewPending: RpcSchema.unary({
+        reviewPending: diy.unary({
             input: { workId: Id.describe('Work id') },
             output: Any,
         }),
@@ -449,9 +479,9 @@ export const worksApi = RpcSchema.group({
 });
 
 /** 项目（2026-12-11，u248）：同上，域自己的增删改 */
-export const projectsApi = RpcSchema.group({
+export const projectsApi = diy.group({
     children: {
-        create: RpcSchema.unary({
+        create: diy.unary({
             input: {
                 name: z.string().min(1).describe('项目名'),
                 modelKey: z.string().min(1).optional().describe('这个项目用的模型（缺省继承）'),
@@ -460,7 +490,7 @@ export const projectsApi = RpcSchema.group({
             },
             output: Any,
         }),
-        update: RpcSchema.unary({
+        update: diy.unary({
             input: {
                 id: Id.describe('项目 id'),
                 name: z.string().optional().describe('新项目名'),
@@ -481,12 +511,12 @@ export const projectsApi = RpcSchema.group({
             output: Any,
         }),
         /** 返回 { id, deleted: string[] }（**连带子任务**） */
-        remove: RpcSchema.unary({ input: { id: Id.describe('项目 id') }, output: Any }),
+        remove: diy.unary({ input: { id: Id.describe('项目 id') }, output: Any }),
         /**
          * 弹系统目录选择器（2026-12-28 u70：新增 dir bot 改为选目录直接建）：
          * 由宿主进程（Electron/server / diy web / lab 同一个进程）弹原生对话框，返回 { dir: string | null, reason? }。
          */
-        pickDirectory: RpcSchema.unary({
+        pickDirectory: diy.unary({
             input: { prompt: z.string().optional().describe('对话框提示语（可省）') },
             output: Any,
         }),
@@ -498,20 +528,20 @@ export const projectsApi = RpcSchema.group({
  *
  * 真源 = `<项目目录>/.diy/mounts.yaml`（`mounts: [path...]`）；默认只挂项目 `docs`（不写进配置）。
  */
-export const docsApi = RpcSchema.group({
+export const docsApi = diy.group({
     children: {
-        list: RpcSchema.unary({
+        list: diy.unary({
             input: { projectId: Id.describe('项目 id') },
             output: Any,
         }),
-        add: RpcSchema.unary({
+        add: diy.unary({
             input: {
                 projectId: Id.describe('项目 id'),
                 path: z.string().min(1).describe('要挂的目录（相对项目目录 / 绝对路径 / ~ 开头）'),
             },
             output: Any,
         }),
-        remove: RpcSchema.unary({
+        remove: diy.unary({
             input: {
                 projectId: Id.describe('项目 id'),
                 path: z.string().min(1).describe('要移除的挂载目录（配置里写的原样；默认 docs 删不掉）'),
@@ -536,15 +566,15 @@ export const docsApi = RpcSchema.group({
  * 原来的 `list` / `create` / `update` / `remove` / `config` 随模板一起消失：
  * 一个任务 / 项目 / 阶段**自动**有它自己的 bot（`ensureBot`），不需要人建。
  */
-export const chatApi = RpcSchema.group({
+export const chatApi = diy.group({
     children: {
         /** 列表 + 侧栏投影（hasDraft / pendingAsks / lastActivityAt / unread / broken / failed） */
-        list: RpcSchema.unary({ input: {}, output: Any }),
+        list: diy.unary({ input: {}, output: Any }),
         /**
          * 单取一个房间的一行（与 `list` 同形状）。
          * 列表里没有的可路由会话也能取：worker Session（`/chat/<sessionId>` 直达）由租约投影；找不到 = null。
          */
-        get: RpcSchema.unary({
+        get: diy.unary({
             input: { id: Id.describe('房间 id（含 worker sessionId）') },
             output: Any,
         }),
@@ -563,7 +593,7 @@ export const chatApi = RpcSchema.group({
          *
          * `seq` 留成可选是故意的：UI 表达的是“我在看这个房间”，它没有理由知道全局 seq。
          */
-        markRead: RpcSchema.unary({
+        markRead: diy.unary({
             input: {
                 id: Id.describe('房间 id'),
                 seq: z
@@ -591,7 +621,7 @@ export const chatApi = RpcSchema.group({
          * `limit`：只要最近多少条（缺省由服务端定，见 `HISTORY_LIMIT`）；`0` / 负数 = 全量 ——
          * 老客户端不传就是服务端缺省，所以这是**向后兼容**的加法（2026-11-26）。
          */
-        history: RpcSchema.unary({
+        history: diy.unary({
             input: {
                 id: Id.describe('房间 id'),
                 limit: z.number().int().optional().describe('只要最近多少条（缺省 = 服务端常量；0 / 负数 = 全量）'),
@@ -605,7 +635,7 @@ export const chatApi = RpcSchema.group({
          * 只能 `sleep` 轮询 —— 短了浪费轮次、长了错过时机。这条把「等」变成一次调用。
          * 有新条目立即返回；等到 `timeoutMs` 没动静就 `timedOut: true`（**不算错误**）。
          */
-        wait: RpcSchema.unary({
+        wait: diy.unary({
             input: {
                 id: Id.describe('房间 id'),
                 /** 只要 seq 大于它的条目；缺省 0 = 从第一条起（调用方通常传上一轮的 `seq`） */
@@ -638,7 +668,7 @@ export const chatApi = RpcSchema.group({
          * 这条判据在服务端（handler）和后端 chat.say 两处都验：zod 只能看到「空串」，
          * 看不出「有没有附件能顶上」。
          */
-        send: RpcSchema.unary({
+        send: diy.unary({
             input: {
                 chatId: Id.describe('目标房间 id'),
                 text: z.string().describe('消息正文（可空，仅当带附件）'),
@@ -651,14 +681,14 @@ export const chatApi = RpcSchema.group({
             },
             output: Any,
         }),
-        cancel: RpcSchema.unary({
+        cancel: diy.unary({
             input: {
                 id: Id.describe('房间 id'),
                 botId: z.string().optional().describe('中止哪个 bot 的轮次（缺省 = 这个房间的主应答席）'),
             },
             output: Any,
         }),
-        sessions: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
+        sessions: diy.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         /**
          * 找回被压缩掉的旧对话：按关键词 / 轮号 / seq 检索这个 bot 的会话消息（**含已折叠的退休行**）。
          *
@@ -666,7 +696,7 @@ export const chatApi = RpcSchema.group({
          * 以前没有任何入口能读它们，压缩后只能翻 git / journal 猜状态。回片段（snippet），
          * 按 seq 升序；缺省最近 20 条，最多 100。
          */
-        sessionHistory: RpcSchema.unary({
+        sessionHistory: diy.unary({
             input: {
                 id: Id.describe('房间 id'),
                 botId: z.string().optional().describe('查哪个 bot 的会话（缺省 = 这个房间的 bot）'),
@@ -688,7 +718,7 @@ export const chatApi = RpcSchema.group({
          * 模型真正读到的那一条条消息（含 vars 增量 / notify / chat / 工具 / reasoning）。
          * 与 `sessionHistory`（关键词搜片段）分工：这个是「按轮看全量原文」，给「原始消息」页签。
          */
-        sessionMessages: RpcSchema.unary({
+        sessionMessages: diy.unary({
             input: {
                 id: Id.describe('房间 id'),
                 botId: z.string().optional().describe('哪个 bot 的会话（缺省 = 这个房间的 bot）'),
@@ -703,7 +733,7 @@ export const chatApi = RpcSchema.group({
          * 预估「下一次请求」：当前状态下的 system / tools / messages + 下一步变量增量，
          * 以及相对上一次实际请求的 diff（只读、无副作用、不发送）。预览 tab 与 bot 校验共用。
          */
-        nextRequest: RpcSchema.unary({
+        nextRequest: diy.unary({
             input: {
                 id: Id.describe('房间 id'),
                 draft: z.string().optional().describe('输入框里尚未发送的草稿文本（拼进下一次请求预估）'),
@@ -717,7 +747,7 @@ export const chatApi = RpcSchema.group({
          * 按 job 同一条投递路把 bot 叫醒；压缩本身是 bot 接下来那一轮里调 compress
          * 工具完成的（摘要它自己写）。`keepTurns` = 面板上的「保留最近几轮」。
          */
-        compact: RpcSchema.unary({
+        compact: diy.unary({
             input: {
                 id: Id.describe('房间 id'),
                 botId: Id.describe('压哪个 bot 的会话'),
@@ -747,7 +777,7 @@ export const chatApi = RpcSchema.group({
          * 当前压缩选项整体），各带 tokens 与缓存全命中 ~ 缓存全过期两档（含峰谷倍率）。
          * 口径与真压缩同源。
          */
-        compactEstimate: RpcSchema.unary({
+        compactEstimate: diy.unary({
             input: {
                 id: Id.describe('房间 id'),
                 botId: Id.describe('压哪个 bot 的会话'),
@@ -770,16 +800,16 @@ export const chatApi = RpcSchema.group({
          * 一行 = **房间 × bot**（一个房间一个 bot）。二级浮层与三级全量表读同一份 ——
          * 不在前端各算一遍，否则「弹层说有 3 个、表格说有 4 个」必然出现。
          */
-        botRows: RpcSchema.unary({ input: {}, output: Any }),
+        botRows: diy.unary({ input: {}, output: Any }),
         /**
          * 全部 bot 的**身份**（id / 名字 / 颜色 / 人格 / 模型）。
          *
          * 2026-12-09：以前这些字段从「角色表 + 出生模板」派生，模板删掉后后端现算
          * （`bot-identities.ts`，名字从依附对象来），所以必须由服务端给 —— 前端算不出来。
          */
-        bots: RpcSchema.unary({ input: {}, output: Any }),
+        bots: diy.unary({ input: {}, output: Any }),
         /** 给某个 bot 设模型（这一行就是它的全部配置，没有模板可继承） */
-        setModel: RpcSchema.unary({
+        setModel: diy.unary({
             input: {
                 botId: Id,
                 /** 不传 = 不动（只改 effort 时用）；null / 空串 = 清掉；字符串 = 设为该模型 */
@@ -794,7 +824,7 @@ export const chatApi = RpcSchema.group({
          *
          * 这是**派活**不是重启进程 —— bot 没有 start/stop 状态机，它只是房间成员。
          */
-        retry: RpcSchema.unary({
+        retry: diy.unary({
             input: {
                 targets: z
                     .array(z.object({ botId: Id }))
@@ -809,7 +839,7 @@ export const chatApi = RpcSchema.group({
          * 合入新代码后，跑着的进程还是旧代码；它走普通的 pending ask（同一张卡、
          * 同一套超时升级扫描）—— 答不上来就按 5 分钟 / 15 分钟 / 之后每 30 分钟提醒。
          */
-        pendingRestart: RpcSchema.unary({
+        pendingRestart: diy.unary({
             input: {
                 id: Id.describe('房间 id（ask 卡落在哪个房间）'),
                 commit: z.string().optional().describe('合入的 commit / 版本（写进题干供核对）'),
@@ -821,10 +851,10 @@ export const chatApi = RpcSchema.group({
     },
 });
 
-export const asksApi = RpcSchema.group({
+export const asksApi = diy.group({
     children: {
-        list: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
-        answer: RpcSchema.unary({
+        list: diy.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
+        answer: diy.unary({
             input: {
                 id: Id.describe('房间 id'),
                 askId: Id.describe('提问 id（asks.list 里拿）'),
@@ -832,17 +862,17 @@ export const asksApi = RpcSchema.group({
             },
             output: Any,
         }),
-        cancel: RpcSchema.unary({
+        cancel: diy.unary({
             input: { id: Id.describe('房间 id'), askId: Id.describe('要撤的提问 id') },
             output: Any,
         }),
     },
 });
 
-export const draftsApi = RpcSchema.group({
+export const draftsApi = diy.group({
     children: {
-        list: RpcSchema.unary({ input: { owner: Id.describe('草稿归属（通常是房间 id）') }, output: Any }),
-        put: RpcSchema.unary({
+        list: diy.unary({ input: { owner: Id.describe('草稿归属（通常是房间 id）') }, output: Any }),
+        put: diy.unary({
             input: {
                 owner: Id.describe('草稿归属（通常是房间 id）'),
                 field: Id.describe('哪个输入框（如 chat）'),
@@ -850,16 +880,16 @@ export const draftsApi = RpcSchema.group({
             },
             output: Any,
         }),
-        remove: RpcSchema.unary({
+        remove: diy.unary({
             input: { owner: Id.describe('草稿归属'), field: Id.describe('哪个输入框') },
             output: Any,
         }),
     },
 });
 
-export const journalApi = RpcSchema.group({
+export const journalApi = diy.group({
     children: {
-        list: RpcSchema.unary({
+        list: diy.unary({
             input: {
                 id: Id.describe('房间 id'),
                 limit: z.number().int().positive().optional().describe('只取最近多少条'),
@@ -873,14 +903,14 @@ export const journalApi = RpcSchema.group({
  * 任务的WorkItem账本树（要做成哪些东西）。**只读**：writer 只有 agent 的 `workitem_*` 工具，
  * 界面是旁观窗口。
  */
-export const workItemsApi = RpcSchema.group({
+export const workItemsApi = diy.group({
     children: {
-        list: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
+        list: diy.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
          * 一次取多个 Work 的账本（批量版 `list`）：项目页左栏要一次列全项目的 Work，
          * 逐 Work 各发一条 RPC 在 135 个 Work 的项目上就是 135 条（#263）。
          */
-        boards: RpcSchema.unary({
+        boards: diy.unary({
             input: {
                 ids: z.array(Id).min(1).max(500).describe('多个任务房间 id'),
             },
@@ -892,7 +922,7 @@ export const workItemsApi = RpcSchema.group({
          * 为什么单开一个方法而不是 list 一次给全：步骤与决策只在**点开某条WorkItem**时要，
          * 「目标」页首屏只需要WorkItem层（12 个任务 125 条，一次全给等于每 5 秒轮询几百条详情）。
          */
-        get: RpcSchema.unary({
+        get: diy.unary({
             input: { id: Id.describe('任务房间 id'), workItemId: Id.describe('WorkItem id') },
             output: Any,
         }),
@@ -903,7 +933,7 @@ export const workItemsApi = RpcSchema.group({
          * 文本由 `worksContextText()` 生成、`toYaml()` 落字 —— 与上下文注入同一份代码，
          * 所以这里显示的不是「另一种表达」，就是原文。
          */
-        text: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
+        text: diy.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
          * 库里那几行**原样**：`work_items` + 任务行（`work_works` 一行）
          * + 任务行（`work_works` 一行；界面「任务」tab 显示的就是它）。
@@ -911,7 +941,7 @@ export const workItemsApi = RpcSchema.group({
          * 与 `text` 分开：`text` 是装配产物（模型读的 YAML），这个是存储本身 ——
          * 人要看「到底存了什么」时不该只能看到为界面 / 模型拼出来的那份。
          */
-        storage: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
+        storage: diy.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
          * 产物清单（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图。
          *
@@ -919,7 +949,7 @@ export const workItemsApi = RpcSchema.group({
          * 实测人反复问「链接呢」就是因为它们只活在聊天流水里。`workitem` 给了就只要挂在它名下的
          * 加房间级的（整个任务共用的那些）。
          */
-        artifacts: RpcSchema.unary({
+        artifacts: diy.unary({
             input: {
                 id: Id.describe('任务房间 id'),
                 workItemId: z.string().optional().describe('只看挂在某条WorkItem下的（不给 = 全房间的）'),
@@ -936,7 +966,7 @@ export const workItemsApi = RpcSchema.group({
          *
          * 只动 `workitem` 一格：todo 勾 / 状态 / 计划一概不碰 —— 人改口径不该顺手把进度也改了。
          */
-        setWorkItem: RpcSchema.unary({
+        setWorkItem: diy.unary({
             input: {
                 id: Id.describe('任务房间 id'),
                 workItemId: Id.describe('WorkItem id'),
@@ -951,7 +981,7 @@ export const workItemsApi = RpcSchema.group({
          * 只动 `priority` 一格：枚举 P0（最高）/ P1 / P2 / P3；`null` = 清成未设。
          * Work 级优先级 = 它的 WorkItems 的最大优先级投影（不落列，实时算）。
          */
-        setPriority: RpcSchema.unary({
+        setPriority: diy.unary({
             input: {
                 id: Id.describe('任务房间 id'),
                 workItemId: Id.describe('WorkItem id'),
@@ -971,7 +1001,7 @@ export const workItemsApi = RpcSchema.group({
          * 目标 Work 重新分配 id / 号 / seq；正文 / 状态 / 优先级 / 交付 / 回执与挂在它名下的产物一起带走；
          * 目标已归档 / 跨项目 / 来源或目标不存在 → 拒。两边各记 journal。
          */
-        move: RpcSchema.unary({
+        move: diy.unary({
             input: {
                 id: Id.describe('来源 Work（任务）id'),
                 workItemId: Id.describe('要移动的 WorkItem id'),
@@ -986,7 +1016,7 @@ export const workItemsApi = RpcSchema.group({
          * 语义就是**取消**（用户原话：「关闭没有完成的任务本质应该就是取消了」）——
          * 所以不另设 cancelled 状态，人点关闭即收口，留 `workitem.closed` 事件可查是谁关的。
          */
-        close: RpcSchema.unary({
+        close: diy.unary({
             input: {
                 id: Id.describe('任务房间 id'),
                 workItemId: Id.describe('WorkItem id'),
@@ -1000,7 +1030,7 @@ export const workItemsApi = RpcSchema.group({
          * 真删（从所在批移走 + 删行）；与 `close` 只打 closed 标记留底不同 ——
          * 用来删误记 / 不做 / 重复的条目。
          */
-        remove: RpcSchema.unary({
+        remove: diy.unary({
             input: { id: Id.describe('任务房间 id'), workItemId: Id.describe('WorkItem id') },
             output: Any,
         }),
@@ -1032,10 +1062,10 @@ export const workItemsApi = RpcSchema.group({
  *   · `keepTurns` —— 压缩后保留的最近轮数（默认 0 = 压到头、一条不留）；
  *     **自动与手工都按它压**（2026-12-16 用户：可调保留轮次 + 两条路同一算法）。
  */
-export const compactApi = RpcSchema.group({
+export const compactApi = diy.group({
     children: {
-        get: RpcSchema.unary({ input: {}, output: Any }),
-        save: RpcSchema.unary({
+        get: diy.unary({ input: {}, output: Any }),
+        save: diy.unary({
             input: {
                 triggerTokens: z
                     .number()
@@ -1061,10 +1091,10 @@ export const compactApi = RpcSchema.group({
  * 缓存 TTL 兜底（系统设置 → 压缩 页；#321）：`<home>/cache.json` 的 `fallbackTtlMs`，
  * 无历史数据 / 样本不足时的缓存 TTL 兜底，默认 24h。
  */
-export const cacheConfigApi = RpcSchema.group({
+export const cacheConfigApi = diy.group({
     children: {
-        get: RpcSchema.unary({ input: {}, output: Any }),
-        save: RpcSchema.unary({
+        get: diy.unary({ input: {}, output: Any }),
+        save: diy.unary({
             input: {
                 fallbackTtlMs: z
                     .number()
@@ -1081,10 +1111,10 @@ export const cacheConfigApi = RpcSchema.group({
  * 定时唤醒（timer）：默认走「规则探针」——到点先查 DB 算房间指纹，无变化不唤醒（0 LLM 成本）；
  * 有变化才往房间投一条系统消息叫醒 bot。TTL 心跳（缓存保活）先不做（只留开关位）。
  */
-export const timersApi = RpcSchema.group({
+export const timersApi = diy.group({
     desc: '定时唤醒：默认规则探针（查 DB，无变化不唤醒）+ TTL 心跳开关位（不做）',
     children: {
-        set: RpcSchema.unary({
+        set: diy.unary({
             input: {
                 chatId: Id.describe('要定时唤醒的房间 id'),
                 delayMs: z.number().int().positive().describe('距第一次到点的毫秒（必填；正数）'),
@@ -1102,11 +1132,11 @@ export const timersApi = RpcSchema.group({
             },
             output: Any,
         }),
-        list: RpcSchema.unary({
+        list: diy.unary({
             input: { chatId: Id.optional().describe('只看这个房间的定时器（不传 = 全部）') },
             output: Any,
         }),
-        cancel: RpcSchema.unary({
+        cancel: diy.unary({
             input: { id: Id.describe('要取消的定时器 id') },
             output: Any,
         }),
@@ -1117,11 +1147,11 @@ export const timersApi = RpcSchema.group({
  * flow 模板 / 批次类型（全局配置 `<home>/flow/`）。
  * 每个写方法都回整张配置（界面一次刷新到位）。
  */
-export const flowsApi = RpcSchema.group({
+export const flowsApi = diy.group({
     desc: '工作流 + 工作规范（全局配置 <home>/flow/）：列 / 存删规范 / 存 flow / 归档 / 恢复默认 / 源码 / 审批挡设置',
     children: {
-        list: RpcSchema.unary({ input: {}, output: Any }),
-        saveSpec: RpcSchema.unary({
+        list: diy.unary({ input: {}, output: Any }),
+        saveSpec: diy.unary({
             input: {
                 id: z.string().optional().describe('已有工作规范 id（不传 = 新建）'),
                 name: z.string().min(1).describe('规范名称（如 默认规范 / 金融）'),
@@ -1129,12 +1159,12 @@ export const flowsApi = RpcSchema.group({
             },
             output: Any,
         }),
-        removeSpec: RpcSchema.unary({
+        removeSpec: diy.unary({
             input: { id: Id.describe('要删的工作规范 id（内置 / 仍被项目引用 → 拒）') },
             output: Any,
         }),
-        resetSpec: RpcSchema.unary({ input: { id: Id.describe('要恢复默认的内置规范 id') }, output: Any }),
-        saveFlow: RpcSchema.unary({
+        resetSpec: diy.unary({ input: { id: Id.describe('要恢复默认的内置规范 id') }, output: Any }),
+        saveFlow: diy.unary({
             input: {
                 id: z.string().optional().describe('已有 flow id（不传 = 新建；内置示范模板可改）'),
                 name: z.string().min(1).describe('模板名称'),
@@ -1148,48 +1178,46 @@ export const flowsApi = RpcSchema.group({
             },
             output: Any,
         }),
-        archiveFlow: RpcSchema.unary({ input: { id: Id.describe('要归档的 flow id') }, output: Any }),
-        unarchiveFlow: RpcSchema.unary({ input: { id: Id.describe('要取消归档的 flow id') }, output: Any }),
-        resetFlow: RpcSchema.unary({ input: { id: Id.describe('要恢复默认的内置 flow 模板 id') }, output: Any }),
-        source: RpcSchema.unary({ input: {}, output: Any }),
-        settings: RpcSchema.unary({ input: {}, output: Any }),
-        saveSettings: RpcSchema.unary({
+        archiveFlow: diy.unary({ input: { id: Id.describe('要归档的 flow id') }, output: Any }),
+        unarchiveFlow: diy.unary({ input: { id: Id.describe('要取消归档的 flow id') }, output: Any }),
+        resetFlow: diy.unary({ input: { id: Id.describe('要恢复默认的内置 flow 模板 id') }, output: Any }),
+        source: diy.unary({ input: {}, output: Any }),
+        settings: diy.unary({ input: {}, output: Any }),
+        saveSettings: diy.unary({
             input: {
                 approvalMode: z.enum(['auto', 'human']).describe('全局审批挡默认：auto 自动挡（bot 可调 works.accept 关；不自动关）| human 人参与（只等人）'),
             },
             output: Any,
         }),
         /** 推进当前阶段（Work 级 flow：current → 下一阶段；末阶段 → 走完 null）；记一条执行事件（by 按 actor） */
-        advance: RpcSchema.unary({
-            input: { id: Id.describe('Work（任务）id'), actor: ActorParam },
+        advance: diy.unary({
+            input: { id: Id.describe('Work（任务）id') },
             output: Any,
         }),
         /** 跳过当前阶段（这步不做 → 下一阶段；记一条 skip 执行事件） */
-        skip: RpcSchema.unary({
-            input: { id: Id.describe('Work（任务）id'), actor: ActorParam },
+        skip: diy.unary({
+            input: { id: Id.describe('Work（任务）id') },
             output: Any,
         }),
         /** 评估（待评估 → 指定阶段；记一条 assess 执行事件） */
-        assess: RpcSchema.unary({
+        assess: diy.unary({
             input: {
                 id: Id.describe('Work（任务）id'),
                 to: Id.describe('选哪个阶段（flow 模板的 step id，如 dev）'),
-                actor: ActorParam,
             },
             output: Any,
         }),
         /** 打回到某个更早的阶段（只能往回；记一条 reject 执行事件，可带原因） */
-        reject: RpcSchema.unary({
+        reject: diy.unary({
             input: {
                 id: Id.describe('Work（任务）id'),
                 to: Id.describe('打回到哪个阶段 id（flow 模板的 step id，如 dev）'),
                 reason: z.string().optional().describe('为什么打回（可选，一句话）'),
-                actor: ActorParam,
             },
             output: Any,
         }),
         /** 查询执行事件（work_flow_events；只追加历史；按时间正序） */
-        events: RpcSchema.unary({ input: { id: Id.describe('Work（任务）id') }, output: Any }),
+        events: diy.unary({ input: { id: Id.describe('Work（任务）id') }, output: Any }),
     },
 });
 
@@ -1199,9 +1227,9 @@ export const flowsApi = RpcSchema.group({
  * 只读：面板「压缩记录」与审计用（谁因为什么触发、压掉多少、摘要花了多少）；
  * 写入口在会话日志（`recordCompact`），不在 RPC。
  */
-export const compactionsApi = RpcSchema.group({
+export const compactionsApi = diy.group({
     children: {
-        list: RpcSchema.unary({
+        list: diy.unary({
             input: {
                 chatId: z.string().optional().describe('只看这个房间'),
                 botId: z.string().optional().describe('只看这个 bot'),
@@ -1217,7 +1245,7 @@ export const compactionsApi = RpcSchema.group({
             output: Any,
         }),
         /** 压缩后召回指标：压缩后 N 轮内是否调了 history.timeline / history.messages（只读） */
-        recall: RpcSchema.unary({
+        recall: diy.unary({
             input: {
                 chatId: z.string().optional().describe('只看这个房间'),
                 botId: z.string().optional().describe('只看这个 bot'),
@@ -1239,7 +1267,7 @@ export const compactionsApi = RpcSchema.group({
             output: Any,
         }),
         /** 只读诊断：origin/reason/source 分布、每 bot 频率、平均 dropped、摘要用量 + 建议（不改配置） */
-        diagnose: RpcSchema.unary({
+        diagnose: diy.unary({
             input: {
                 chatId: z.string().optional().describe('只看这个房间'),
                 botId: z.string().optional().describe('只看这个 bot'),
@@ -1256,14 +1284,14 @@ export const compactionsApi = RpcSchema.group({
     },
 });
 
-export const recoveryApi = RpcSchema.group({
+export const recoveryApi = diy.group({
     children: {
         /**
          * 可恢复清单：每个「还有活在排队」的房间 + 每条还 `running` 的工作流。
          *
          * 只读（不构造 actor、不发指令）—— 判据全在库里，所以拿生产库副本起来也安全。
          */
-        list: RpcSchema.unary({ input: {}, output: Any }),
+        list: diy.unary({ input: {}, output: Any }),
         /**
          * 恢复选中的那几条。
          *
@@ -1271,7 +1299,7 @@ export const recoveryApi = RpcSchema.group({
          * 「把 run 接着推下去」—— 两件事的后果不同（后者会真发指令让 bot 干活），
          * 合成一个 id 列表就没法只挑其中一类。
          */
-        run: RpcSchema.unary({
+        run: diy.unary({
             input: {
                 chats: z.array(Id).optional().describe('要续跑未投递消息的房间 id'),
             },
@@ -1315,9 +1343,9 @@ const GoLimitMeterSchema = z.object({
  * 否则看板与结算行会变成两份口径。`groupBy` 的四维：天（本地时区）/ 模型 / 房间 / bot。
  * 「模型」桶按 `account_id + provider + model` 聚合（B1；账号身份用稳定 account_id）。
  */
-export const usageApi = RpcSchema.group({
+export const usageApi = diy.group({
     children: {
-        summary: RpcSchema.unary({
+        summary: diy.unary({
             input: {
                 from: z.number().int().nonnegative().optional().describe('起始时间戳（毫秒，含）'),
                 to: z.number().int().nonnegative().optional().describe('结束时间戳（毫秒，含）'),
@@ -1332,16 +1360,16 @@ export const usageApi = RpcSchema.group({
     },
 });
 
-export const modelsApi = RpcSchema.group({
+export const modelsApi = diy.group({
     children: {
-        list: RpcSchema.unary({ input: {}, output: Any }),
+        list: diy.unary({ input: {}, output: Any }),
         /**
          * opencode-go 套餐限额 meter（`GET /inference/go/v1/usage`，只读、零 token 成本）。
          *
          * 后端按账号缓存 60s；401/403 / 网络错按账号降级到 `error`（不抛）—— 界面照旧能
          * 显示上一次成功的 meter（`meters` 与 `error` 可同时存在）。
          */
-        goUsage: RpcSchema.unary({
+        goUsage: diy.unary({
             input: { refresh: z.boolean().optional().describe('true = 跳过服务端缓存立刻重查') },
             output: z.object({
                 provider: z.literal('opencode-go'),
@@ -1369,12 +1397,12 @@ export const modelsApi = RpcSchema.group({
          * 与 `list` 不合成一条：`list` 只要「现在能选什么」，回包小、每次都要拉；
          * 这里要「目录里还有什么、哪些被关掉了」，只在打开配置页 / 写完时拉。
          */
-        config: RpcSchema.unary({ input: {}, output: Any }),
+        config: diy.unary({ input: {}, output: Any }),
         /** 手动拉一次 models.dev 目录快照；回包是带 refresh 结果的整页配置 */
-        refreshSnapshot: RpcSchema.unary({ input: {}, output: Any }),
+        refreshSnapshot: diy.unary({ input: {}, output: Any }),
         // 写方法的回包一律是**重算后的整页快照**（`saveAccount` 多一个 `{ saved }`）：
         // 界面不必自己拼第二份状态，也就不会出现「服务端改了、界面还是老的」。
-        saveProvider: RpcSchema.unary({
+        saveProvider: diy.unary({
             input: {
                 providerId: Id.describe('provider 路由名'),
                 kind: z.enum(['std', 'custom']).optional().describe('std / custom（缺省按现有段）'),
@@ -1398,9 +1426,9 @@ export const modelsApi = RpcSchema.group({
             },
             output: Any,
         }),
-        removeProvider: RpcSchema.unary({ input: { providerId: Id.describe('要删的 provider 路由名') }, output: Any }),
+        removeProvider: diy.unary({ input: { providerId: Id.describe('要删的 provider 路由名') }, output: Any }),
         /** `value` 是唯一会流进来的 key；回包只有 `chars` */
-        saveAccount: RpcSchema.unary({
+        saveAccount: diy.unary({
             input: {
                 providerId: Id.describe('provider 路由名'),
                 name: z.string().min(1).describe('账号名（给人看的）'),
@@ -1410,7 +1438,7 @@ export const modelsApi = RpcSchema.group({
             },
             output: Any,
         }),
-        renameAccount: RpcSchema.unary({
+        renameAccount: diy.unary({
             input: {
                 providerId: Id.describe('provider 路由名'),
                 from: z.string().min(1).describe('现账号名'),
@@ -1418,17 +1446,17 @@ export const modelsApi = RpcSchema.group({
             },
             output: Any,
         }),
-        removeAccount: RpcSchema.unary({
+        removeAccount: diy.unary({
             input: { providerId: Id.describe('provider 路由名'), name: z.string().min(1).describe('要删的账号名') },
             output: Any,
         }),
         /** `null` = 清掉 `defaultModel`（回落到「没设」，界面不猜一个） */
-        saveDefaultModel: RpcSchema.unary({
+        saveDefaultModel: diy.unary({
             input: { modelKey: z.string().nullable().describe('默认模型 key（null = 清掉，回落「没设」）') },
             output: Any,
         }),
         /** `null` = 清掉 `visionModel`（回落到「当前模型 image-capable 才用」） */
-        saveVisionModel: RpcSchema.unary({
+        saveVisionModel: diy.unary({
             input: { modelKey: z.string().nullable().describe('视觉模型 key（null = 清掉）') },
             output: Any,
         }),
@@ -1437,7 +1465,7 @@ export const modelsApi = RpcSchema.group({
          * `sources/<id>.json`，写入后顺手拉一次，失败进来源状态不抛）；本地来源写 `file`。
          * 内置来源（models.dev / custom）可只给 `enabled` 覆盖或禁用。回整页快照（含 sources 状态）。
          */
-        saveSource: RpcSchema.unary({
+        saveSource: diy.unary({
             input: {
                 id: Id.describe('来源 id（也是缓存文件名：字母数字 + . _ -）'),
                 url: z.string().optional().describe('URL 来源地址（与 file 二选一）'),
@@ -1447,9 +1475,9 @@ export const modelsApi = RpcSchema.group({
             output: Any,
         }),
         /** 删掉一个来源（导入来源连缓存文件一起清）；内置来源只能禁用、不能删 */
-        removeSource: RpcSchema.unary({ input: { id: Id.describe('要删的来源 id') }, output: Any }),
+        removeSource: diy.unary({ input: { id: Id.describe('要删的来源 id') }, output: Any }),
         /** 读某个来源里一个 provider 的原始 JSON 规格（配置页树形展开看细节；按需单个读） */
-        sourceProvider: RpcSchema.unary({
+        sourceProvider: diy.unary({
             input: {
                 sourceId: Id.describe('来源 id'),
                 providerId: Id.describe('provider id'),
@@ -1466,19 +1494,19 @@ export const modelsApi = RpcSchema.group({
  * 界面要的是同一份事实，所以开一个只读投影 + 一个停：口径仍然只有 `job-tool` 那一套
  * （`list` / `kill` 与工具同名同义，文案真源 `run-status.ts`）。
  */
-export const jobsApi = RpcSchema.group({
+export const jobsApi = diy.group({
     children: {
         /** 全部 run（活着的在前），带时长 / 命令 / 归属 */
-        list: RpcSchema.unary({ input: {}, output: Any }),
+        list: diy.unary({ input: {}, output: Any }),
         /** 按进程组停止（只有运行中的才可停；返回是否真的发了信号） */
-        kill: RpcSchema.unary({ input: { id: Id.describe('作业 run id') }, output: Any }),
+        kill: diy.unary({ input: { id: Id.describe('作业 run id') }, output: Any }),
         /**
          * 一条 run 的输出尾巴（与 `job output` 同一个 `tailOf`）。
          *
          * 界面「明细」里的那段输出用：列表行只够写「跑了多久、退出码几」，
          * 「它到底说了什么」必须能翻 —— 否则出事时人还得回头求 agent 去调工具。
          */
-        tail: RpcSchema.unary({
+        tail: diy.unary({
             input: {
                 id: Id.describe('作业 run id'),
                 lines: z.number().int().positive().optional().describe('取多少行尾巴（缺省 40）'),
@@ -1499,10 +1527,10 @@ export const jobsApi = RpcSchema.group({
  * 没有二进制通道。剪贴板截图 1~3 MB → base64 后 1.4~4 MB，够用；大文件走 `path`
  * （`source: 'path'` 的引用型附件根本不经过这里）。
  */
-export const attachmentApi = RpcSchema.group({
+export const attachmentApi = diy.group({
     children: {
         /** 粘贴 / 拖拽进来的字节 → 落 blobs → 返回 ref（mime 由服务端嗅探，不听声明） */
-        put: RpcSchema.unary({
+        put: diy.unary({
             input: {
                 /** 原名（下载来的文件用得上；剪贴板图没有） */
                 name: z.string().optional().describe('文件名（如 log.txt）'),
@@ -1522,7 +1550,7 @@ export const attachmentApi = RpcSchema.group({
             output: Any,
         }),
         /** 按 ref 取回内容（界面显示缩略图 / 原图）：返回 base64 + mime */
-        get: RpcSchema.unary({
+        get: diy.unary({
             input: { ref: AttachmentRefInput.describe('附件 ref（attachment.put 的返回值原样传回）') },
             output: Any,
         }),
@@ -1532,7 +1560,7 @@ export const attachmentApi = RpcSchema.group({
 /**
  * 每个方法「什么时候用」—— `apiHelp()` 的说明来源。
  *
- * 为什么不写在各处 `RpcSchema.unary({ desc })`：38 条并排才看得出「名字是不是撞车了」
+ * 为什么不写在各处 `diy.unary({ desc })`：38 条并排才看得出「名字是不是撞车了」
  * 「哪几个其实该合并」，而改方法时翻 340 行找定义很容易漏。这张表就是给人看的同一份东西。
  *
  * 写用途不写动作：`chat.list` 不是「列出房间」，而是「侧栏要什么就一次拿全」。
@@ -1631,8 +1659,9 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
         '人设 / 清一条WorkItem的优先级（P0-P3；null = 清除；Work 优先级 = WorkItems 最大优先级投影）',
     'workItems.move':
         '跨 Work 移动一条 WorkItem（零碎需求归并到合适的 Work 单元；目标 Work 重新分配 id/号/seq；两边记 journal）',
-    'works.accept': 'Work 级验收（actor 必填；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
-    'works.reject': 'Work 级打回（actor 必填）：done WorkItem 回 open + 原因写 journal',
+    'works.ledger': '需求收纳台账：需求（WorkItem）↔ 任务（Work）↔ worktree / 分支 / PR 的自动汇总清单（不新建表；read-only）',
+    'works.accept': 'Work 级验收（操作者来自 RPC header，无需入参；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
+    'works.reject': 'Work 级打回（操作者来自 RPC header）：done WorkItem 回 open + 原因写 journal',
     'works.spawn': '给 Work 派 / 换执行者（worker，executor_changed）并投首条说明：assign worker + 幂等 requestId + 投首条消息',
     'works.worker.assign': '换执行者底层 RPC：派 / 换 worker（建 worker bot + Session + 写 Work 执行者列 + executor_changed 事件；fencing token +1）',
     'works.worker.list': '查执行者（派生：worker_bot_id ?? owner_bot_id）+ activity：按 Work 投影的会话活动（running / queued / pendingAsks / unread / broken）',
@@ -1682,11 +1711,11 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'flows.source': '读取 <home>/flow/ 实际落盘文件原文（配置页源码视图）',
     'flows.settings': '读全局审批挡（approvalMode；默认 auto）',
     'flows.saveSettings': '写全局审批挡（auto 自动挡 / human 人接管；生效顺序 Work → project bot → 全局 → auto）',
-    'flows.advance': '推进 Work 当前 flow 阶段（actor 必填）：current → 下一阶段（末阶段 → 走完 null）；记一条执行事件',
-    'flows.skip': '跳过 Work 当前 flow 阶段（actor 必填）：这步不做 → 下一阶段；记一条 skip 执行事件',
-    'flows.assess': '评估 Work 待评估 flow（actor 必填）：__assess__ → 选一个阶段；记一条 assess 执行事件',
+    'flows.advance': '推进 Work 当前 flow 阶段（操作者来自 RPC header）：current → 下一阶段（末阶段 → 走完 null）；记一条执行事件',
+    'flows.skip': '跳过 Work 当前 flow 阶段（操作者来自 RPC header）：这步不做 → 下一阶段；记一条 skip 执行事件',
+    'flows.assess': '评估 Work 待评估 flow（操作者来自 RPC header）：__assess__ → 选一个阶段；记一条 assess 执行事件',
     'flows.reject':
-        '打回 Work 当前 flow 阶段（actor 必填）：退回到更早阶段（只能往回）；记一条 reject 执行事件（可带原因）',
+        '打回 Work 当前 flow 阶段（操作者来自 RPC header）：退回到更早阶段（只能往回）；记一条 reject 执行事件（可带原因）',
     'flows.events': 'Work 的 flow 执行事件（work_flow_events，只追加历史）',
     'docs.list': '项目文档挂载根列表（path / 目录 / 文档数 / 是否默认）',
     'docs.add': '加一个文档挂载目录（写 .diy/mounts.yaml），回整张挂载列表',
@@ -1773,20 +1802,20 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
  * 真源仍是 `@diy-agent/test-llm` 的 `scenario.ts`（与自动测试共用一份故障语义，
  * 见 `apps/diy/server/dev-chaos.ts` 的文件头）。
  */
-export const devApi = RpcSchema.group({
+export const devApi = diy.group({
     desc: 'dev 专用：模型请求的故障注入（造 429 / 断流 / 首包长尾，验重试与「重试中」）',
     children: {
         /** 当前剧本（生效中 / 命中次数 / 最近一次触发） */
-        state: RpcSchema.unary({ input: {}, output: Any }),
+        state: diy.unary({ input: {}, output: Any }),
         /** 换剧本：逗号写法与 CLI 同一套（`status=500` / `epipe` / `mid-stream-reset@5`） */
-        apply: RpcSchema.unary({
+        apply: diy.unary({
             input: { faults: z.array(z.string()).describe('剧本行，空数组 = 关掉注入') },
             output: Any,
         }),
         /** 关掉注入（继续纯转发） */
-        off: RpcSchema.unary({ input: {}, output: Any }),
+        off: diy.unary({ input: {}, output: Any }),
         /** 面板上能点的预设（一条 = 一次 apply；文案与观察点由服务端给，界面不猜） */
-        presets: RpcSchema.unary({ input: {}, output: Any }),
+        presets: diy.unary({ input: {}, output: Any }),
     },
 });
 
@@ -1800,10 +1829,10 @@ export const devApi = RpcSchema.group({
  * 一律同步返回、不分页：一轮 50 步不带正文几十 KB，正文靠 `seq` 按需取。
  * 拿不到时给 `source: 'none'` + `note`，**不返空数组** —— 空数组会被当成「这一轮没请求」。
  */
-export const tracesApi = RpcSchema.group({
+export const tracesApi = diy.group({
     desc: '读调用链与正文仓：某一轮发了什么 / 某步原文 / 按房间找轮次 / 字节曲线 / 最近的 span',
     children: {
-        turn: RpcSchema.unary({
+        turn: diy.unary({
             input: {
                 turnId: z.string().optional().describe('轮次 id（turn-xxxx）；与 chatId 二选一'),
                 chatId: z.string().optional().describe('房间 id（只给房间时取它最近一轮）'),
@@ -1814,28 +1843,28 @@ export const tracesApi = RpcSchema.group({
             },
             output: Any,
         }),
-        step: RpcSchema.unary({
+        step: diy.unary({
             input: {
                 turnId: z.string().describe('轮次 id'),
                 seq: z.number().describe('第几次请求（1 起）'),
             },
             output: Any,
         }),
-        turns: RpcSchema.unary({
+        turns: diy.unary({
             input: {
                 chatId: z.string().describe('房间 id'),
                 limit: z.number().optional().describe('最多几轮（缺省 20）'),
             },
             output: Any,
         }),
-        series: RpcSchema.unary({
+        series: diy.unary({
             input: {
                 chatId: z.string().describe('房间 id'),
                 limit: z.number().optional().describe('最多几轮（缺省 20）'),
             },
             output: Any,
         }),
-        recent: RpcSchema.unary({
+        recent: diy.unary({
             input: {
                 chatId: z.string().optional().describe('只看这个房间（缺省 = 内存环里全部）'),
                 turnId: z.string().optional().describe('只看这一轮'),
@@ -1855,16 +1884,16 @@ export const tracesApi = RpcSchema.group({
  *
  * 只回清单（名字 / 一句说明 / 来源），正文不进这条路径：要正文的是模型那个 `skill` 工具。
  */
-export const skillsApi = RpcSchema.group({
+export const skillsApi = diy.group({
     desc: '技能清单（chain：cwd→home 逐级 .agents/skills；外加全局 ~/.agents/skills / custom / diy 内置）',
     children: {
-        list: RpcSchema.unary({
+        list: diy.unary({
             input: {
                 chatId: Id.optional().describe('按这个房间的 cwd 取清单；不给 = 进程工作目录'),
             },
             output: Any,
         }),
-        read: RpcSchema.unary({
+        read: diy.unary({
             desc: '读一条技能的正文（输入框 skill chip 悬停卡片跟消息历史一致：打开文件 / 看源码）',
             input: {
                 chatId: Id.optional().describe('按这个房间的 cwd 找技能；不给 = 进程工作目录'),
@@ -1885,10 +1914,10 @@ export const skillsApi = RpcSchema.group({
  * 执行在独立子进程（`apps/diy/server/db-query-worker.ts`，默认 2s 超时强杀）—— 2026-12-21 事故：
  * 主线程同步跑大表 `search_text LIKE '%…%'` 全表扫，事件循环卡死十几分钟。
  */
-export const dbApi = RpcSchema.group({
+export const dbApi = diy.group({
     desc: '只读查库：直接 SQL 检索 diy 的 SQLite（没有现成 RPC 时的检索口；独立子进程执行，>2s 超时强杀。大表全文搜索走对应的 *_fts 表（FTS trigram 索引），别对基表 search_text 做 LIKE 全表扫）',
     children: {
-        query: RpcSchema.unary({
+        query: diy.unary({
             input: {
                 sql: z.string().describe('单条只读 SQL（SELECT / WITH / EXPLAIN / PRAGMA 开头；禁多条与写语句）'),
                 params: z
@@ -1958,22 +1987,22 @@ export const MaintenanceTaskRowSchema = z.object({
     recentRuns: z.array(MaintenanceRunRecordSchema).describe('最近 N 次运行记录（新的在前）'),
 });
 
-export const maintenanceApi = RpcSchema.group({
+export const maintenanceApi = diy.group({
     desc: '系统维护任务：列 / 手动运行 / 停止 / 开关与周期（调度器在 server/maintenance.ts）',
     children: {
-        list: RpcSchema.unary({
+        list: diy.unary({
             input: {},
             output: z.object({ tasks: z.array(MaintenanceTaskRowSchema) }),
         }),
-        run: RpcSchema.unary({
+        run: diy.unary({
             input: { id: Id.describe('维护任务 id（如 retention-content-sweep）') },
             output: z.object({ task: MaintenanceTaskRowSchema }),
         }),
-        stop: RpcSchema.unary({
+        stop: diy.unary({
             input: { id: Id.describe('维护任务 id') },
             output: z.object({ task: MaintenanceTaskRowSchema }),
         }),
-        config: RpcSchema.unary({
+        config: diy.unary({
             input: {
                 id: Id.describe('维护任务 id'),
                 enabled: z.boolean().optional().describe('是否按周期自动运行'),
@@ -2006,10 +2035,10 @@ export const historyBudgetSchema = z.object({
     maxSnippetChars: z.number().int().positive().optional().describe('每条片段最长字符数'),
 });
 
-export const historyApi = RpcSchema.group({
+export const historyApi = diy.group({
     desc: '历史检索与还原：最近会话消息（messages）/ 两档预算找回（timeline）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）',
     children: {
-        overview: RpcSchema.unary({
+        overview: diy.unary({
             input: {
                 id: Id.optional().describe('房间 id（缺省 = 全部房间；只看一个房间时给）'),
                 scope: z
@@ -2025,7 +2054,7 @@ export const historyApi = RpcSchema.group({
             },
             output: Any,
         }),
-        search: RpcSchema.unary({
+        search: diy.unary({
             input: {
                 q: z.string().optional().describe('关键词（空格分隔 = 都要命中；在抽取后的纯文本上搜，中文子串可搜）'),
                 scope: z
@@ -2068,7 +2097,7 @@ export const historyApi = RpcSchema.group({
             },
             output: Any,
         }),
-        get: RpcSchema.unary({
+        get: diy.unary({
             input: {
                 ref: z.string().min(1).describe('Resource Ref（search/overview/related 返回的那个，原样传回）'),
                 range: z
@@ -2083,7 +2112,7 @@ export const historyApi = RpcSchema.group({
             },
             output: Any,
         }),
-        related: RpcSchema.unary({
+        related: diy.unary({
             input: {
                 ref: z.string().min(1).describe('Resource Ref'),
                 relations: z
@@ -2101,7 +2130,7 @@ export const historyApi = RpcSchema.group({
          * 就是模型每次请求真正看到的那些 message。缺省只回「对话正文」（人的话 + assistant 正文），
          * 要思考 / 工具调用与结果 / 每步 vars 增量再加 `include`。
          */
-        messages: RpcSchema.unary({
+        messages: diy.unary({
             input: {
                 id: Id.describe('房间 id（chatId）'),
                 botId: z.string().optional().describe('bot id（缺省按房间解析）'),
@@ -2129,7 +2158,7 @@ export const historyApi = RpcSchema.group({
          * 工具 / 思考折成 steps-index（带 ref）。预算可被 `<home>/history.json` 的
          * `{ timelineTokens, olderUserTokens }` 覆盖。
          */
-        timeline: RpcSchema.unary({
+        timeline: diy.unary({
             input: {
                 id: Id.describe('房间 id（chatId）'),
                 timelineTokens: z
@@ -2164,10 +2193,10 @@ export const historyApi = RpcSchema.group({
  * 为什么不让浏览器直接打 OTel：浏览器里没有 OTel SDK，实际落盘 / 外送都在服务端；
  * 走已有的 `/rpc` 一条连接，无新增 HTTP 路由（传输面纪律见 knowledge chat/transport）。
  */
-export const telemetryApi = RpcSchema.group({
+export const telemetryApi = diy.group({
     desc: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',
     children: {
-        domIncident: RpcSchema.unary({
+        domIncident: diy.unary({
             input: {
                 signature: z.string().min(1).describe('同类签名（错误消息归一后的串）'),
                 attribution: z
@@ -2196,7 +2225,7 @@ export const telemetryApi = RpcSchema.group({
  *   · op   ：受理即返的 RPC 回 opId，`op` 由服务端定义什么时候算完
  * 共用一个变更核（apps/diy/server/wait-bus.ts）：同一份 cursor、同一套唤醒 / 清理。
  */
-export const waitApi = RpcSchema.group({
+export const waitApi = diy.group({
     desc: '通用等待：任何变化（watch）/ 作用域静默（idle）/ opId 完成认领（op）',
     children: {
         /**
@@ -2208,7 +2237,7 @@ export const waitApi = RpcSchema.group({
          * 超时 / 取消时返回的 `cursor` **不推进**（= 你传入的 `sinceCursor`）：被 scope/kind 过滤掉的
          * 其它事件不算你的进度 —— 换个 filter / 换个 scope 复用同一 cursor 不会漏掉那段事件。
          */
-        watch: RpcSchema.unary({
+        watch: diy.unary({
             input: {
                 scopes: z
                     .array(z.string())
@@ -2244,7 +2273,7 @@ export const waitApi = RpcSchema.group({
          * `sinceCursor` 是**锚点**：给了就必须先看到该 scope 有变化（cursor 之后）才判 idle ——
          * 防「刚 chat.send 就 waitIdle、轮还没起就判闲」的竞态。结果带最近一条轮结算摘要（结局 / 用量）。
          */
-        idle: RpcSchema.unary({
+        idle: diy.unary({
             input: {
                 scope: z
                     .string()
@@ -2279,7 +2308,7 @@ export const waitApi = RpcSchema.group({
          * opId = 受理即返的 RPC 返回的那个（chat.compact / maintenance.run …）；job 的 runId 也可直接用。
          * 已是终态 → 立即返回；未知 opId（重启前 / 已过期）→ 报错，调用方重读状态。
          */
-        op: RpcSchema.unary({
+        op: diy.unary({
             input: {
                 opId: z.string().describe('opId（受理即返的 RPC 返回的 opId；job 的 runId 也可直接用）'),
                 timeoutMs: z
@@ -2337,14 +2366,14 @@ const PageTargetInputSchema = z.object({
  * 标题栏菜单项 / 收起的头像辅助图标（页面自报 `eval` 能力才发命令），只暴露给页面助手会话；
  * 每次先在页面弹确认，结果按字符预算截断并记审计日志。页面主世界没有隔离，别当成安全沙箱。
  */
-export const pageApi = RpcSchema.group({
+export const pageApi = diy.group({
     desc: '页面助手调用面：读 / 指路 / 操作 / 能力 / opt-in eval（与页面工具同一个页面桥）',
     children: {
-        snapshot: RpcSchema.unary({
+        snapshot: diy.unary({
             input: {},
             output: Any,
         }),
-        guide: RpcSchema.unary({
+        guide: diy.unary({
             input: {
                 text: z.string().min(1).optional().describe('单步：目标可见文字 / aria-label / placeholder'),
                 note: z.string().optional().describe('单步气泡提示（缺省「点这里」）'),
@@ -2362,7 +2391,7 @@ export const pageApi = RpcSchema.group({
             },
             output: Any,
         }),
-        act: RpcSchema.unary({
+        act: diy.unary({
             input: {
                 action: z.enum(['click', 'input', 'select', 'scroll']).describe('动作'),
                 target: PageTargetInputSchema.optional().describe('稳定目标（推荐）'),
@@ -2374,18 +2403,18 @@ export const pageApi = RpcSchema.group({
             },
             output: Any,
         }),
-        capabilities: RpcSchema.unary({
+        capabilities: diy.unary({
             input: {},
             output: Any,
         }),
-        callCapability: RpcSchema.unary({
+        callCapability: diy.unary({
             input: {
                 name: z.string().min(1).describe('能力名（来自 capabilities）'),
                 input: Any.optional().describe('按 inputSchema 传的输入'),
             },
             output: Any,
         }),
-        eval: RpcSchema.unary({
+        eval: diy.unary({
             input: {
                 code: z
                     .string()
@@ -2413,16 +2442,16 @@ export const pageApi = RpcSchema.group({
  *
  * 不提供 advance / skip / reject / assess——flow-loop 只发现问题、通知责任人，不替执行者决策。
  */
-export const flowLoopApi = RpcSchema.group({
+export const flowLoopApi = diy.group({
     desc: 'flow-loop（上层监督 / 自动挡）：状态 / 配置（只读 + 自动挡开关）/ 手动扫描',
     children: {
-        status: RpcSchema.unary({ input: {}, output: Any }),
-        settings: RpcSchema.unary({ input: {}, output: Any }),
+        status: diy.unary({ input: {}, output: Any }),
+        settings: diy.unary({ input: {}, output: Any }),
         /**
          * 改配置（落 `flow/flow-loop.json`）。**保存后立即重建监督器并扫描一次** ——
          * 非只读 + autoAccept 时可能当场收批（无需再手动 `scan`）。
          */
-        saveSettings: RpcSchema.unary({
+        saveSettings: diy.unary({
             input: {
                 readonly: z
                     .boolean()
@@ -2450,11 +2479,11 @@ export const flowLoopApi = RpcSchema.group({
             },
             output: Any,
         }),
-        scan: RpcSchema.unary({ input: {}, output: Any }),
+        scan: diy.unary({ input: {}, output: Any }),
     },
 });
 
-export const diyApi = RpcSchema.group({
+export const diyApi = diy.group({
     desc: 'diy 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
         works: worksApi,

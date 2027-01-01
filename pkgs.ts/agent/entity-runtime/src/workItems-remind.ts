@@ -106,9 +106,9 @@ export const LEDGER_SHAPE =
     '**Work 级工具（`workitem_*` / `journal` / `work_artifact` / `work_worker_*` 等）一律必填 `workId`** = `vars.works` 条目的 `id`（没有默认 / 当前 Work）。' +
     'WorkItem = `workitem`（全文）+ `status`（`open` 没做 / `done` **你标注完成** / `closed` **人验收过**）+ 可选 `priority`（P0 最高…P3）。' +
     '**勾选只有 AI（你）能做**：做完一条立刻 `workitem_upsert` 标 `done`（可一次多条）；**不要标 `closed`**（验收归人）。' +
-    '**auto 自动挡**：全部 done 后你调 `api.works.accept({ id: workId, actor: { kind: "bot" }, note: "结案描述" })` 收（**不自动关**）；**human 挡**只等人验收 / 打回。' +
+    '**auto 自动挡**：全部 done 后你调 `api.works.accept({ id: workId, note: "结案描述" })` 收（**不自动关**）；**human 挡**只等人验收 / 打回。' +
     '**新建只能建成 open**（先 open，做完再 done）。**没标 done = 没交付**。' +
-    '工作流：有 `flow` 阶段时用 `api.flows.advance / skip / reject / assess`（`{ id: workId, actor: { kind: "bot" } }`）；flow 模块已暂停，普通态别碰。' +
+    '工作流：有 `flow` 阶段时用 `api.flows.advance / skip / reject / assess`（`{ id: workId }`）；flow 模块已暂停，普通态别碰。' +
     '计划 / 步骤 / 进展写 journal 或消息，**不进 `workitem`**（出现编号列表 = 该拆）；跨 Work 搬条目用 `api.workItems.move`。';
 
 /**
@@ -183,7 +183,7 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
         if (state.approvalMode === 'auto') {
             return (
                 `${state.waiting.join('、')} 已标 done 等验收 —— 当前是自动挡（approvalMode=auto）：` +
-                `验收 / 结案由你调 \`api.works.accept({ id, actor: { kind: "bot" }, note: "结案描述" })\`（不用等人；**不调不会自动关**）；` +
+                `验收 / 结案由你调 \`api.works.accept({ id, note: "结案描述" })\`（不用等人；**不调不会自动关**）；` +
                 `WorkItem 不能自己标 closed；${tail}`
             );
         }
@@ -195,7 +195,7 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
     if (state.flowStep !== undefined && state.openCount === 0) {
         return (
             `flow 还没走完（当前阶段：${state.flowStep}）—— 做完后 ` +
-            '`api.flows.advance({ id: workId, actor: { kind: "bot" } })` 推进下一阶段（skip / reject / assess 同理）'
+            '`api.flows.advance({ id: workId })` 推进下一阶段（skip / reject / assess 同理）'
         );
     }
     if (state.openCount > 0)
@@ -205,7 +205,7 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
             (state.approvalMode === 'auto' ? '（auto 挡）调 api.works.accept 结案并带结案描述（不自动关）' : '等人验收') +
             (state.flowStep === undefined
                 ? ''
-                : `；另外 flow 还没走完（当前阶段：${state.flowStep}）——做完用 \`api.flows.advance({ id, actor: { kind: "bot" } })\` 推进`)
+                : `；另外 flow 还没走完（当前阶段：${state.flowStep}）——做完用 \`api.flows.advance({ id })\` 推进`)
         );
     if (state.humanSince)
         return (

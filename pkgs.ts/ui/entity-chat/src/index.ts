@@ -27,6 +27,7 @@ export { useComposerMentions } from './composerMentions';
 export { diy, setDiyClient } from './store';
 export {
     addressOf,
+    canonicalEntityAddress,
     ENTITY_PAGES,
     entityAddressOf,
     formatAddress,

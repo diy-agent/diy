@@ -260,10 +260,12 @@ describe('task bot 收敛（批 11 / u43）', () => {
             const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
             const binding = new ChannelClientBinding(transport);
             try {
-                const first = await binding.invoke<unknown, { id: string; name?: string }>('diy.projects.create', {
-                    input: { name: 'foo', dir: '/tmp/diy-u70-test/a/foo' },
-                });
+                const first = await binding.invoke<unknown, { id: string; name?: string; number?: number }>(
+                    'diy.projects.create',
+                    { input: { name: 'foo', dir: '/tmp/diy-u70-test/a/foo' } },
+                );
                 expect(first.id).toBeTruthy();
+                expect(typeof first.number).toBe('number');
                 // 同目录（带尾部斜杠 / 未规范化写法）→ 拒
                 await expect(
                     binding.invoke('diy.projects.create', {
@@ -271,10 +273,12 @@ describe('task bot 收敛（批 11 / u43）', () => {
                     }),
                 ).rejects.toThrow(/已经有.*dir bot/);
                 // 不同目录同名 → 名称自动加序号（不产生两个同名 bot）
-                const second = await binding.invoke<unknown, { id: string; name?: string }>('diy.projects.create', {
-                    input: { name: 'foo', dir: '/tmp/diy-u70-test/b/foo' },
-                });
+                const second = await binding.invoke<unknown, { id: string; name?: string; number?: number }>(
+                    'diy.projects.create',
+                    { input: { name: 'foo', dir: '/tmp/diy-u70-test/b/foo' } },
+                );
                 expect(second.id).not.toBe(first.id);
+                expect(second.number).not.toBe(first.number);
                 const list = await binding.invoke<unknown, Array<Record<string, unknown>>>('diy.chat.list', {
                     input: {},
                 });

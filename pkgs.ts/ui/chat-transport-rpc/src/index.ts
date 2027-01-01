@@ -134,7 +134,7 @@ export interface DocMountInfo {
 
 import { StreamHub } from './hub';
 
-/** 2026-12-25 过渡参数（见 protocol ActorParam）：前端（界面）的写操作都是人点的 */
+/** RPC 操作者身份走 header（2027-01-01 Work #274 u5）：前端（界面）的调用都是人点的 */
 const HUMAN_ACTOR = { kind: 'human', id: '我' } as const;
 
 export interface RpcChatClientOptions {
@@ -537,11 +537,13 @@ export class RpcChatClient implements ChatClient {
         this.hub.close();
     }
 
-    /** 命令面：`diy.<method>` */
+    /** 命令面：`diy.<method>`（每个请求都带 wire context：操作者 = 人） */
     private call<T>(method: string, input: unknown): Promise<T> {
-        return this.hub.invoke<T>(`diy.${method}`, input).catch((error: unknown) => {
-            throw friendlyCallError(error);
-        });
+        return this.hub
+            .invoke<T>(`diy.${method}`, input, { header: { actor: HUMAN_ACTOR } })
+            .catch((error: unknown) => {
+                throw friendlyCallError(error);
+            });
     }
 
     // ── 命令面（UI 直接用：store / drafts / TaskPanel）──────────────
@@ -630,11 +632,10 @@ export class RpcChatClient implements ChatClient {
             data?: Record<string, unknown>;
         }): Promise<WorkRow> => this.call('works.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('works.remove', { id }),
-        /** Work 级验收 / 结案（done WorkItem 全 closed + Work 归档）；前端 RPC = 人点的动作 → actor human */
+        /** Work 级验收 / 结案（done WorkItem 全 closed + Work 归档）；操作者由请求 header 带（人） */
         accept: (id: string, note?: string): Promise<{ ok: boolean; status: 'closed' }> =>
             this.call('works.accept', {
                 id,
-                actor: HUMAN_ACTOR,
                 ...(note === undefined || note.trim() === '' ? {} : { note: note.trim() }),
             }),
         /** Work 级打回（done WorkItem 回 open；原因写 journal） */
@@ -642,7 +643,6 @@ export class RpcChatClient implements ChatClient {
             this.call('works.reject', {
                 id,
                 ...(reason === undefined ? {} : { reason }),
-                actor: HUMAN_ACTOR,
             }),
         /**
          * 某个 Work 的全部事件（`work_events`：worker 节点 / 评审回执 / 工作流阶段；按 seq 正序）。
@@ -994,20 +994,19 @@ export class RpcChatClient implements ChatClient {
         saveSettings: (input: FlowSettings): Promise<FlowSettings> => this.call('flows.saveSettings', input),
         /** 推进 Work 当前 flow 阶段（末阶段 → 走完 null） */
         advance: (id: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
-            this.call('flows.advance', { id, actor: HUMAN_ACTOR }),
+            this.call('flows.advance', { id }),
         /** 跳过 Work 当前 flow 阶段 */
         skip: (id: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
-            this.call('flows.skip', { id, actor: HUMAN_ACTOR }),
+            this.call('flows.skip', { id }),
         /** 待评估 → 选一个阶段 */
         assess: (id: string, to: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
-            this.call('flows.assess', { id, to, actor: HUMAN_ACTOR }),
+            this.call('flows.assess', { id, to }),
         /** 打回到更早的阶段（只能往回） */
         reject: (id: string, to: string, reason?: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
             this.call('flows.reject', {
                 id,
                 to,
                 ...(reason === undefined ? {} : { reason }),
-                actor: HUMAN_ACTOR,
             }),
         /** 执行事件（work_flow_events，只追加历史） */
         events: (id: string): Promise<{ events: FlowEventRecord[] }> => this.call('flows.events', { id }),

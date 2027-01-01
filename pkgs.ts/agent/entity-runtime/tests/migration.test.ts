@@ -79,6 +79,7 @@ describe('rooms → entities + tasks / projects', () => {
             // 测试 helper 自带一个 proj:test，这里只认迁移搬过来的那个
             expect(store.listProjects().find((item) => item.id === 'proj:x')).toEqual({
                 id: 'proj:x',
+                number: 1,
                 name: 'x',
                 dir: '~/git/x',
                 createdAt: 1_000,

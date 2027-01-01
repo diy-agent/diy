@@ -22,7 +22,7 @@ description: 工作账本（vars.works / WorkItem / journal / flow）的操作�
 Work 的优先级 = 它的 WorkItems 的最大优先级投影（`vars.works` 条目的 `priority`；不落列）—— 看条目上的 `P0` 就知道先做哪个。
 **WorkItem 勾选只有 AI（你）能做**：每做完一条**立刻**用 `workitem_upsert` 把它 `status: "done"`（可一次多条）；
 **验收 / 打回是 Work 级**：`vars.works` 条目的 `approvalMode` 是生效挡 —— **auto 自动挡**：你（bot）可调
-`api.works.accept({ id: workId, actor: { kind: "bot" }, note: "结案描述" })` 验收 / 结案（**不用等人**）；**不自动关** ——
+`api.works.accept({ id: workId, note: "结案描述" })` 验收 / 结案（**不用等人**）；**不自动关** ——
 全部 WorkItem done 也不会自己归档，要单独调它并给一段结案描述（落 work_events kind=settled）；**human 人接管**：只等人点验收 / 打回；
 打回 → done 条目退回 open。**新建 WorkItem 只能建成 open**（不能一次建成 done；做完再标 done）。
 **done 的判据 = 开发活动完成**（2026-12-23 用户裁）：worktree 里功能做完（测试过、开 PR 交 review）就算 done；
@@ -63,5 +63,5 @@ pr-merge 阶段正要在刚被删掉的那个 worktree 里干活）。不是你�
 `vars.works`（按 Work 号；全部进行中 Work）的 `items` —— 先挑 `open` 的，按顺序做，**一次做一条**：
 做完把该条 `status` 标 `done`（`workitem_upsert`）、要记的写进 `journal`；有 flow 时跟着对应条目的 `flow.current` 推进（`api.flows.advance`）；
 **工具一律显式传 `workId`**（= `vars.works` 条目里的 `id`；没有默认 / 当前 Work，跨 Work 直接换 id）；
-Work 级验收 / 打回：auto 自动挡 —— 全部 WorkItem done 后由你调 `api.works.accept({ id, actor: { kind: "bot" }, note: "结案描述" })`
+Work 级验收 / 打回：auto 自动挡 —— 全部 WorkItem done 后由你调 `api.works.accept({ id, note: "结案描述" })`
 关（不自动关）；human 人接管则等人点（你不能标 closed）。WorkItem 变了就让账本跟着变（`workitem_upsert` / `workitem_drop`）。

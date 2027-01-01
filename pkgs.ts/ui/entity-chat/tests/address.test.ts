@@ -19,6 +19,8 @@ import {
     registerPage,
     chatAddressOf,
     entityAddressOf,
+    canonicalEntityAddress,
+    chatOfEntityAddress,
     resolveLegacyWorkAddress,
     workAddressOf,
     sameAddress,
@@ -175,6 +177,32 @@ describe('点段 —— 浏览器会吃掉 `.` / `..`（连 `%2E` 也吃），�
         expect(parseAddress(formatAddress(addressOf('chat', '~.x')))).toEqual({ page: 'chat', id: '~.x' });
         expect(formatAddress(addressOf('chat', '~'))).toBe('/chat/%7E');
         expect(parseAddress('/chat/%7E')).toEqual({ page: 'chat', id: '~' });
+    });
+});
+
+describe('实体页短编号地址（Work #274 u8）', () => {
+    it('项目行有 number → /project/<number>；没编号时退回原 id（老数据不烂）', () => {
+        expect(entityAddressOf({ id: '01a29763-58e0-7a0e-a590-e147e516467c', type: 'project', number: 3 })).toEqual({
+            page: 'project',
+            id: '3',
+        });
+        expect(formatAddress(entityAddressOf({ id: 'proj:diy', type: 'project' }))).toBe('/project/diy');
+        expect(entityAddressOf({ id: 'task-1', type: 'task', projectId: '01a2-x' })).toEqual({
+            page: 'project',
+            id: '01a2-x',
+        });
+    });
+
+    it('旧的长 id 链接能反查到项目，并归一到短编号；同一位置的两种写法都认', () => {
+        const chats = [{ id: '01a29763-58e0-7a0e-a590-e147e516467c', type: 'project', number: 3 }];
+        expect(chatOfEntityAddress(addressOf('project', '01a29763-58e0-7a0e-a590-e147e516467c'), chats)).toBe(
+            chats[0],
+        );
+        expect(chatOfEntityAddress(addressOf('project', '3'), chats)).toBe(chats[0]);
+        expect(
+            canonicalEntityAddress(addressOf('project', '01a29763-58e0-7a0e-a590-e147e516467c'), chats),
+        ).toEqual(addressOf('project', '3'));
+        expect(canonicalEntityAddress(addressOf('chat', 'x'), chats)).toEqual(addressOf('chat', 'x'));
     });
 });
 

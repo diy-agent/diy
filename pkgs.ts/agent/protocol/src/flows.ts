@@ -132,7 +132,7 @@ export interface FlowEventRecord {
     to: string | null;
     /** 动作后的 flow 模板 id（换流时 = 新流） */
     flowId: string;
-    by: 'human' | 'bot' | 'system';
+    by: 'human' | 'bot' | 'system' | 'client';
     reason?: string;
 }
 
@@ -154,7 +154,7 @@ export interface FlowRejectView {
     from: string | null;
     to: string;
     reason?: string;
-    by?: 'human' | 'bot' | 'system';
+    by?: 'human' | 'bot' | 'system' | 'client';
 }
 
 /** Work 级 flow 派生视图（上下文 / RPC / 闸门 / UI 共用一份算出来的东西） */

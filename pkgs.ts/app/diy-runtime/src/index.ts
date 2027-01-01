@@ -43,3 +43,4 @@ export * from './startup-error';
 // 两处同名导出（历史重复定义）：显式挑一个，消掉 TS2308 歧义
 export { expandHome } from './cwd';
 export { isPidAlive } from './registry';
+export * from './work-ledger';

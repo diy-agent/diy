@@ -4,7 +4,7 @@
 // 以及 `streams` 能看见「谁在订什么」。LLM 不参与（发消息会真跑模型）。
 
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -182,6 +182,32 @@ describe('/rpc 房间事件流', () => {
                 input: { id: created.id },
             });
             expect(removed.deleted).toEqual([created.id]);
+
+            // 需求收纳台账（Work #274 u1）：按约定扫 <repo>.worktrees/<号>-* 并归到 Work 行
+            const ledgerProject = await binding.invoke<unknown, { id: string }>('diy.projects.create', {
+                input: { name: 'ledger-smoke', dir: join(home, 'ledger-proj') },
+            });
+            const ledgerWork = await binding.invoke<unknown, { id: string; number: number }>('diy.works.create', {
+                input: {
+                    projectId: ledgerProject.id,
+                    title: '台账冒烟',
+                    workItems: [{ workitem: '一条需求', priority: 'P2' }],
+                },
+            });
+            mkdirSync(join(home, 'ledger-proj.worktrees', `${String(ledgerWork.number)}-smoke`), { recursive: true });
+            const ledger = await binding.invoke<
+                unknown,
+                {
+                    rows: Array<{
+                        number: number;
+                        workItems: Array<{ workitem: string }>;
+                        worktrees: Array<{ name: string }>;
+                    }>;
+                }
+            >('diy.works.ledger', { input: { projectId: ledgerProject.id } });
+            const ledgerRow = ledger.rows.find((row) => row.number === ledgerWork.number);
+            expect(ledgerRow?.workItems.map((item) => item.workitem)).toEqual(['一条需求']);
+            expect(ledgerRow?.worktrees.map((wt) => wt.name)).toEqual([`${String(ledgerWork.number)}-smoke`]);
         } finally {
             transport.close();
         }
@@ -260,8 +286,8 @@ describe('/rpc 房间事件流', () => {
             }
             // Work 级验收（2026-12-28 u74）：done WorkItem 全 closed + Work 归档
             const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.accept', {
-                input: { id: 'task:t-001', actor: { kind: 'human' } },
-            });
+                input: { id: 'task:t-001' },
+            }, { header: { actor: { kind: 'human' } } });
             expect(accepted).toMatchObject({ ok: true, status: 'closed' });
 
             // 也能重开（去聚焦后无指针要清，重开即可）
@@ -338,14 +364,14 @@ describe('/rpc 房间事件流', () => {
             // 还有 open 条目 → 不能验收 Work
             await expect(
                 binding.invoke('diy.works.accept', {
-                    input: { id: 'task:t-001', actor: { kind: 'human' } },
-                }),
+                    input: { id: 'task:t-001' },
+                }, { header: { actor: { kind: 'human' } } }),
             ).rejects.toThrow(/open/);
 
             // Work 级打回：done 条目回 open（原因写 journal）
             const rejected = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.reject', {
-                input: { id: 'task:t-001', reason: '口径不对', actor: { kind: 'human' } },
-            });
+                input: { id: 'task:t-001', reason: '口径不对' },
+            }, { header: { actor: { kind: 'human' } } });
             expect(rejected.status).toBe('open');
             const afterReject = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
                 input: { id: 'task:t-001' },
@@ -361,8 +387,8 @@ describe('/rpc 房间事件流', () => {
                 seed2.db.close();
             }
             const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.accept', {
-                input: { id: 'task:t-001', actor: { kind: 'human' } },
-            });
+                input: { id: 'task:t-001' },
+            }, { header: { actor: { kind: 'human' } } });
             expect(accepted.status).toBe('closed');
 
             const board = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
@@ -579,8 +605,8 @@ describe('/rpc 房间事件流', () => {
             });
             await expect(
                 binding.invoke('diy.works.accept', {
-                    input: { id: 'task:t-001', actor: { kind: 'human' } },
-                }),
+                    input: { id: 'task:t-001' },
+                }, { header: { actor: { kind: 'human' } } }),
             ).rejects.toThrow(/在办/);
 
             // 父复核打回 → review_state=rejected（不在办）→ 验收可过
@@ -588,8 +614,8 @@ describe('/rpc 房间事件流', () => {
                 input: { workId: 'task:t-001', reason: '改一下' },
             });
             const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.accept', {
-                input: { id: 'task:t-001', actor: { kind: 'human' } },
-            });
+                input: { id: 'task:t-001' },
+            }, { header: { actor: { kind: 'human' } } });
             expect(accepted).toMatchObject({ ok: true, status: 'closed' });
 
             // Work 归档触发换执行者：执行者回 owner（清 worker 列；fencing token +1）
@@ -627,8 +653,8 @@ describe('/rpc 房间事件流', () => {
                 seed.db.close();
             }
             const rejected = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.reject', {
-                input: { id: 'task:t-001', reason: '文件名不对', actor: { kind: 'human' } },
-            });
+                input: { id: 'task:t-001', reason: '文件名不对' },
+            }, { header: { actor: { kind: 'human' } } });
             expect(rejected.status).toBe('open');
             const journal = await binding.invoke<unknown, { entries: Array<{ kind: string; text: string }> }>(
                 'diy.journal.list',
@@ -701,8 +727,8 @@ describe('/rpc 房间事件流', () => {
             }
             const before = events.filter((event) => event.kind === 'ledger.changed').length;
             const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.accept', {
-                input: { id: created.id, actor: { kind: 'human' } },
-            });
+                input: { id: created.id },
+            }, { header: { actor: { kind: 'human' } } });
             expect(accepted).toMatchObject({ ok: true, status: 'closed' });
             // 验收 → 项目房立刻再广播一次 ledger.changed（左栏收到就重拉 works，不必等 30s 轮询）
             await waitFor(() => events.filter((event) => event.kind === 'ledger.changed').length > before);
@@ -756,10 +782,10 @@ describe('/rpc 房间事件流', () => {
             // ③ flow 游标动作（moveWorkFlow 改 flow_current，之前不广播）
             await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'dev' } });
             await binding.invoke('diy.flows.assess', {
-                input: { id: 'task:t-001', to: 'dev', actor: { kind: 'human' } },
-            });
+                input: { id: 'task:t-001', to: 'dev' },
+            }, { header: { actor: { kind: 'human' } } });
             const beforeFlow = ledgerCount();
-            await binding.invoke('diy.flows.advance', { input: { id: 'task:t-001', actor: { kind: 'human' } } });
+            await binding.invoke('diy.flows.advance', { input: { id: 'task:t-001' } }, { header: { actor: { kind: 'human' } } });
             await waitFor(() => ledgerCount() > beforeFlow);
         } finally {
             off();
@@ -952,15 +978,14 @@ describe('任务级工作流（tasks.update flowId）', () => {
             const assessed = await binding.invoke<
                 unknown,
                 { work: { flowCurrent?: string | null; flowView?: { current: string | null } } }
-            >('diy.flows.assess', { input: { id: 'task:t-001', to: 'dev', actor: { kind: 'human' } } });
+            >('diy.flows.assess', { input: { id: 'task:t-001', to: 'dev' } }, { header: { actor: { kind: 'human' } } });
             expect(assessed.work.flowView?.current).toBe('dev');
             expect(await currentOf()).toBe('dev');
 
             // 推进到下一阶段（verify）
             const advanced = await binding.invoke<unknown, { work: { flowCurrent?: string | null } }>(
                 'diy.flows.advance',
-                { input: { id: 'task:t-001', actor: { kind: 'human' } } },
-            );
+                { input: { id: 'task:t-001' } }, { header: { actor: { kind: 'human' } } });
             expect(advanced.work.flowCurrent).toBe('verify');
 
             // 关闭工作 → 再启用：又置待评估
@@ -998,8 +1023,8 @@ describe('任务级工作流（tasks.update flowId）', () => {
         try {
             await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'dev' } });
             await binding.invoke('diy.flows.assess', {
-                input: { id: 'task:t-001', to: 'dev', actor: { kind: 'human' } },
-            });
+                input: { id: 'task:t-001', to: 'dev' },
+            }, { header: { actor: { kind: 'human' } } });
             const currentOf = async (): Promise<string | null | undefined> => {
                 const { works: list } = await binding.invoke<unknown, { works: Array<Record<string, unknown>> }>(
                     'diy.works.list',
@@ -1037,22 +1062,19 @@ describe('任务级工作流（tasks.update flowId）', () => {
         try {
             await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'dev' } });
             await binding.invoke('diy.flows.assess', {
-                input: { id: 'task:t-001', to: 'verify', actor: { kind: 'human' } },
-            });
+                input: { id: 'task:t-001', to: 'verify' },
+            }, { header: { actor: { kind: 'human' } } });
             const advanced = await binding.invoke<unknown, { ok: boolean; work: { flowCurrent?: string | null } }>(
                 'diy.flows.advance',
-                { input: { id: 'task:t-001', actor: { kind: 'human' } } },
-            );
+                { input: { id: 'task:t-001' } }, { header: { actor: { kind: 'human' } } });
             expect(advanced.work.flowCurrent).toBe('review');
             const skipped = await binding.invoke<unknown, { ok: boolean; work: { flowCurrent?: string | null } }>(
                 'diy.flows.skip',
-                { input: { id: 'task:t-001', actor: { kind: 'human' } } },
-            );
+                { input: { id: 'task:t-001' } }, { header: { actor: { kind: 'human' } } });
             expect(skipped.work.flowCurrent).toBe('pr');
             const rejected = await binding.invoke<unknown, { ok: boolean; work: { flowCurrent?: string | null } }>(
                 'diy.flows.reject',
-                { input: { id: 'task:t-001', to: 'dev', reason: '回炉', actor: { kind: 'human' } } },
-            );
+                { input: { id: 'task:t-001', to: 'dev', reason: '回炉' } }, { header: { actor: { kind: 'human' } } });
             expect(rejected.work.flowCurrent).toBe('dev');
 
             const events = await binding.invoke<unknown, { events: Array<{ kind: string; reason?: string }> }>(
@@ -1581,11 +1603,11 @@ describe('actor 过渡参数（2026-12-25）', () => {
                 input: { id: 'task:t-001', flowId: 'dev', approvalMode: 'human' },
             });
             await binding.invoke('diy.flows.assess', {
-                input: { id: 'task:t-001', to: 'dev', actor: { kind: 'human' } },
-            });
+                input: { id: 'task:t-001', to: 'dev' },
+            }, { header: { actor: { kind: 'human' } } });
             await binding.invoke('diy.flows.advance', {
-                input: { id: 'task:t-001', actor: { kind: 'bot', id: 'bot-x' } },
-            });
+                input: { id: 'task:t-001' },
+            }, { header: { actor: { kind: 'bot', id: 'bot-x' } } });
             const events = await binding.invoke<unknown, { events: Array<{ kind: string; by: string }> }>(
                 'diy.flows.events',
                 { input: { id: 'task:t-001' } },
@@ -1601,25 +1623,74 @@ describe('actor 过渡参数（2026-12-25）', () => {
             // 先把 flow 推进到走完（Work 级验收要求 flow 完成）
             for (let i = 0; i < 4; i += 1) {
                 await binding.invoke('diy.flows.advance', {
-                    input: { id: 'task:t-001', actor: { kind: 'human' } },
-                });
+                    input: { id: 'task:t-001' },
+                }, { header: { actor: { kind: 'human' } } });
             }
             // 人参与挡：bot actor 验收 / 打回都被拒
             await expect(
                 binding.invoke('diy.works.accept', {
-                    input: { id: 'task:t-001', actor: { kind: 'bot', id: 'bot-x' } },
-                }),
+                    input: { id: 'task:t-001' },
+                }, { header: { actor: { kind: 'bot', id: 'bot-x' } } }),
             ).rejects.toThrow(/人参与/);
             await expect(
                 binding.invoke('diy.works.reject', {
-                    input: { id: 'task:t-001', reason: 'bot 不能打回', actor: { kind: 'bot', id: 'bot-x' } },
-                }),
+                    input: { id: 'task:t-001', reason: 'bot 不能打回' },
+                }, { header: { actor: { kind: 'bot', id: 'bot-x' } } }),
             ).rejects.toThrow(/人参与/);
             // human actor 能过鉴权
             const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.accept', {
-                input: { id: 'task:t-001', actor: { kind: 'human', id: '我' } },
-            });
+                input: { id: 'task:t-001' },
+            }, { header: { actor: { kind: 'human', id: '我' } } });
             expect(accepted.status).toBe('closed');
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('WorkItem 删除公告写清真实操作者（header 带 bot 身份）；没带 header 记「客户端」', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const created = await binding.invoke<unknown, { id: string }>('diy.works.create', {
+                input: {
+                    projectId: 'proj:diy',
+                    title: '操作者公告测试',
+                    workItems: [
+                        { workitem: 'bot 删的条目', priority: 'P2' },
+                        { workitem: '客户端删的条目', priority: 'P2' },
+                    ],
+                },
+            });
+            const board = await binding.invoke<unknown, WorkItemBoard>('diy.workItems.list', {
+                input: { id: created.id },
+            });
+            const [first, second] = board.rows;
+            expect(first?.id).toBeTruthy();
+            expect(second?.id).toBeTruthy();
+            await binding.invoke(
+                'diy.workItems.remove',
+                { input: { id: created.id, workItemId: first!.id } },
+                { header: { actor: { kind: 'bot', id: 'bot-9' } } },
+            );
+            await binding.invoke('diy.workItems.remove', {
+                input: { id: created.id, workItemId: second!.id },
+            });
+            const seen = openStore(join(home, 'diy.db'));
+            try {
+                const notices = seen
+                    .itemsOf('proj:diy', 0)
+                    .map((item) => item.notify)
+                    .filter((notify): notify is NonNullable<typeof notify> => notify !== undefined)
+                    .map((notify) => notify.text ?? '');
+                expect(notices.some((text) => text.includes('bot bot-9') && text.includes('bot 删的条目'))).toBe(
+                    true,
+                );
+                expect(notices.some((text) => text.includes('客户端') && text.includes('客户端删的条目'))).toBe(
+                    true,
+                );
+            } finally {
+                seen.db.close();
+            }
         } finally {
             transport.close();
         }
