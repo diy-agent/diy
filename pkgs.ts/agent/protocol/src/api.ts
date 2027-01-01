@@ -160,6 +160,12 @@ export const worksApi = RpcSchema.group({
                 requestId: z.string().min(1).optional().describe('幂等派活键（同 Work + requestId 只建一个执行者；不给 = 不幂等）'),
                 prompt: z.string().optional().describe('给 worker 的首条任务说明（缺省自动拼）'),
                 autoStart: z.boolean().optional().describe('自动开工（缺省 true：投首条消息叫醒 worker）'),
+                fileScope: z
+                    .array(z.string().min(1))
+                    .optional()
+                    .describe(
+                        '本次任务预计改的文件 / 目录范围（如 pkgs.ts/agent/entity-runtime/src/system-context.ts 或 pkgs.ts/agent/tools/）：派活时与活跃 worktree 已改文件做 overlap 预检，命中 → 返回到结果 overlap.warnings 并拼进 worker 首条说明',
+                    ),
             },
             output: Any,
         }),

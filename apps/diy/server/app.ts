@@ -21,7 +21,7 @@ import { cpus, homedir, loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 
-import { cwdInfoOfChat, latestWorktreeOf, type CwdInfo } from '@diy-agent/diy-runtime';
+import { buildOverlapReport, collectWorktreeChanges, cwdInfoOfChat, latestWorktreeOf, type CwdInfo } from '@diy-agent/diy-runtime';
 import type { DiyAppInfo } from '@diy-agent/diy-runtime';
 import { customSkillDirsOf, expandHome, guardLocalRequest, isPathWithinRoots } from '@diy-agent/diy-runtime';
 import { readBody, bundledSkillsDir, diyInstalledSkillsDir, installBundledSkills, skillRoots } from '@diy-agent/skills';
@@ -5158,13 +5158,53 @@ export async function createDiyApp(opts: {
                         });
                     }
                     const requestId = input.requestId ?? `spawn:${crypto.randomUUID()}`;
+                    // 文件范围 overlap 预检（Work #332 u2）：并行派活时，先看一眼其他活跃 worktree 已改了
+                    // 哪些文件（互撞 / 与本次声明的 fileScope 撞）。只告警不拦：撞车了要不要拆由 owner 定。
+                    let overlap:
+                        | {
+                              active: Array<{ worktree: string; files: number }>;
+                              collisions: Array<{ path: string; worktrees: readonly string[] }>;
+                              scopeHits: Array<{ path: string; worktrees: readonly string[] }>;
+                              warnings: readonly string[];
+                          }
+                        | undefined;
+                    try {
+                        const projectOfWork = await store.projectOf(work.projectId);
+                        const repoDirRaw = work.dir ?? projectOfWork?.dir ?? null;
+                        if (repoDirRaw !== null && repoDirRaw.trim() !== '') {
+                            const sets = collectWorktreeChanges(expandHome(repoDirRaw), {
+                                excludePrefix: `${String(work.number)}-`,
+                            });
+                            const report = buildOverlapReport(sets, input.fileScope ?? []);
+                            overlap = {
+                                active: report.active.map((set) => ({ worktree: set.worktree, files: set.files.length })),
+                                collisions: report.collisions.slice(0, 12),
+                                scopeHits: report.scopeHits.slice(0, 12),
+                                warnings: report.warnings,
+                            };
+                            if (report.warnings.length > 0) {
+                                log.warn('works.spawn: 文件范围 overlap 预检命中', {
+                                    workId: work.id,
+                                    warnings: report.warnings,
+                                });
+                            }
+                        }
+                    } catch (error) {
+                        log.warn('works.spawn: overlap 预检失败（忽略，不影响派活）', { error: String(error) });
+                    }
+                    const overlapBlock =
+                        overlap !== undefined && overlap.warnings.length > 0
+                            ? `\n\n⚠️ 文件范围预检（派活时，别撞车）：\n${overlap.warnings
+                                  .map((warning) => `- ${warning}`)
+                                  .join('\n')}\n这些文件别的活跃 worktree 已经在改：尽量不动；真要动，在自己的 worktree 里窄范围改并在回执里说明。`
+                            : '';
                     const prompt =
-                        input.prompt ??
-                        buildWorkerPrompt({
-                            title: input.title ?? work.title,
-                            ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
-                            ...(input.plan === undefined ? {} : { plan: input.plan }),
-                        });
+                        (input.prompt ??
+                            buildWorkerPrompt({
+                                title: input.title ?? work.title,
+                                ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
+                                ...(input.plan === undefined ? {} : { plan: input.plan }),
+                            })) + overlapBlock;
                     const { worker, created } = await store.assignWorker({
                         workId: work.id,
                         parentBotId,
@@ -5188,7 +5228,7 @@ export async function createDiyApp(opts: {
                         });
                     }
                     const childSpec = (await store.workerChatOf(workerSessionId)) ?? (await requireBot(workerSessionId)).spec;
-                    return { work: domainRowOf(childSpec), worker, created, messageId };
+                    return { work: domainRowOf(childSpec), worker, created, messageId, ...(overlap === undefined ? {} : { overlap }) };
                 },
                 update: async ({ input }) => {
                     // 批 24 v3：task 级工作流（默认工作态：选流 = 工作流态 / null = 普通态）+ 审批挡覆写
