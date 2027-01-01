@@ -285,6 +285,28 @@ describe('提问卡片', () => {
         expect(entries.at(-1)?.parts.at(-1)).toEqual({ kind: 'ask', request });
     });
 
+    it('待答 ask 无 toolCallId/turnId（pendingRestart 那种）：最后一条 assistant 是 system 消息时不挂它（EntryView 走 SystemNotice 把 ask 吞了），改挂最近一条真 bot 回复（Work #342）', () => {
+        const SYSTEM = { id: 'system:ask', name: '系统', color: '#9ca3af', role: 'system' as const };
+        const withSystemTail: Item[] = [
+            item(1, { type: 'chat', turnId: 't1', author: HUMAN, data: { text: '问' } }),
+            item(2, { type: 'chat', turnId: 't1', author: owner, data: { text: '答复' } }),
+            // 「提问已过期」的系统消息：author.role = 'system' → 渲染成 SystemNotice（只渲 text）
+            item(3, { type: 'chat', turnId: 't2', author: SYSTEM, data: { text: '提问「…」已经过期。' } }),
+        ];
+        const pending = {
+            askId: 'ask-2',
+            questions: [{ id: 'q1', question: '现在重启吗？', kind: 'choice' as const }],
+            owner: OWNER.id,
+            at: 1_700_000_000_050,
+        };
+        const entries = buildTimeline(withSystemTail, [], BOTS, { asks: [pending] });
+        const withAsk = entries.filter((entry) => entry.parts.some((part) => part.kind === 'ask'));
+        expect(withAsk).toHaveLength(1);
+        // 挂在真 bot 那条（t1:bot:owner），不是 system 那条（t2:system:ask）
+        expect(withAsk[0]?.key).toBe('t1:bot:owner');
+        expect(withAsk[0]?.author?.role).toBe('bot');
+    });
+
     it('工具行滑出窗口、但那轮还在：按 turnId 挂回那条回复（不再是独立卡片）', () => {
         // turnId 是提问时盖上去的（`AskRequest.turnId`）：那一轮只要还有条目在窗口里，
         // 卡片就能回到它该在的位置 —— 不需要搜那个已经不在的工具行，也不需要另造一张条。

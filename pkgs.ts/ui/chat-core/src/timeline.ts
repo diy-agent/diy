@@ -785,7 +785,12 @@ export function buildTimeline(
         }
 
         if (fallback === 'last-assistant') {
-            const target = [...entries].reverse().find((entry) => entry.kind === 'assistant');
+            // 只挑**真 bot 回复**（author.role !== 'system'）：系统消息（「提问已过期」那种
+            // `author.role = 'system'` 的 chat 条目）在界面走 SystemNotice 分支（只渲 text），
+            // ask 卡挂上去会被吞掉 → 卡片不出现、状态条「去回答」也找不到卡片（2027-01-01 用户报）。
+            const target = [...entries]
+                .reverse()
+                .find((entry) => entry.kind === 'assistant' && entry.author?.role !== 'system');
             if (target === undefined) return;
             target.parts.push(part);
             return;
