@@ -992,3 +992,31 @@ export function selfcheckInstruction(
             : '这一轮只做「恢复状态」这一件事：查完、记一笔、回一句就收尾。',
     ].join('\n');
 }
+
+/**
+ * 「压缩轮」指令（#348）：轮内水位到线 → 打断本轮 → 新开这一轮先压缩（轮首 shouldCompact）
+ * 并按手工「找回记忆」口径把状态找回来；这一轮**只做恢复状态，回一句就收尾**（下一轮接着干）。
+ */
+export function compactRelayInstruction(input: { interruptedTurn: number; steps?: number }): string {
+    const where = input.steps === undefined ? '' : `在 第 ${String(input.steps)} 步 `;
+    return (
+        `[上下文到线，本轮被打断] 系统：上一轮（第 ${String(input.interruptedTurn)} 轮）${where}上下文到了水位线，已被打断 —— ` +
+        '系统会在本轮先压缩一次（不生成摘要）。\n' +
+        '这一轮只做「找回状态」这一件事：按上下文里的自查指令把状态找回来，查完、回一句就收尾（下一轮接着干）。'
+    );
+}
+
+/**
+ * 「继续轮」指令（#348）：极简提醒 —— 被打断、原轮首消息、自己查、接着做完。
+ */
+export function continueRelayInstruction(input: { interruptedTurn: number; steps?: number; originText: string }): string {
+    const where = input.steps === undefined ? '' : `在第 ${String(input.steps)} 步 `;
+    const origin = input.originText.trim();
+    return [
+        `[接着被打断的那一轮] 系统：第 ${String(input.interruptedTurn)} 轮${where}被上下文水位打断，已压缩。`,
+        '原轮首消息：',
+        `> ${origin === '' ? '（没有原文）' : origin}`,
+        '',
+        '自己按需查（api.history.timeline / messages / search）——把【原轮首消息】这件事接着做完：已做过的别重做，从被打断处接上。',
+    ].join('\n');
+}

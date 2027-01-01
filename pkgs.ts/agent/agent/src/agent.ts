@@ -524,6 +524,11 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let emittedAtStall: boolean | undefined;
     /** 轮内首次超线是否已经叫过 `onWatermark`（一轮只压一次，不每步压） */
     let watermarkCompacted = false;
+    /**
+     * 轮内水位到线（#348）：本轮**到此为止**（本步做完就停），交给轮外新开「压缩轮」。
+     * 以前这里是折视图（guard）；现在不折了 —— 轮内 / 轮首同一套压缩（轮首 compactor）。
+     */
+    let watermarkInterrupt = false;
     /** 上一步折叠视图的结构签名（undefined = 上一步没折；变了才再登记换段） */
     let lastGuardFoldSig: string | undefined;
     /** 折叠台账（#334）：已折过的 toolCallId —— 折点锁住，只增不减（下一步原样传回给 watermarkOf） */
@@ -766,6 +771,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         // （如 loop_report 受理成功 / ask 发出提问），引擎不认工具名 / 结果形状 —— 依赖倒置。
         stopWhen: [
             stepCountIs(maxSteps),
+            // 轮内水位到线（#348）：本步做完就停 → 本轮打断，轮外开压缩轮 + 继续轮
+            () => watermarkInterrupt,
             ...(injectedStop === undefined
                 ? []
                 : [
@@ -808,23 +815,19 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     : watermarkOf(messages, {
                           windowTokens: options.windowTokens,
                           fixedTokens: systemTokens,
-                          ...(compactSettings === undefined
-                              ? {}
-                              : {
-                                    ceilingRatio: compactSettings.ceilingRatio,
-                                    foldToRatio: compactSettings.foldToRatio,
-                                    minCollapsibleChars: compactSettings.minCollapsibleChars,
-                                    foldHeadChars: compactSettings.foldHeadChars,
-                                    foldTailChars: compactSettings.foldTailChars,
-                                }),
-                          ...(options.toolOutputResumeOf === undefined
-                              ? {}
-                              : { resumeOf: options.toolOutputResumeOf }),
-                          foldedIds: guardFoldedIds,
+                          ...(compactSettings === undefined ? {} : { ceilingRatio: compactSettings.ceilingRatio }),
                       });
-            if (watermarked?.result != null) guardFoldedIds = watermarked.result.foldedIds;
-            const guarded = watermarked?.result ?? null;
-            if (watermarked !== null) logWatermark(watermarked.diagnosis, watermarked.result);
+            /*
+             * 轮内到线（#348）：**打断本轮，不再折视图**。
+             * 以前这里折掉最早的 tool 输出（只改当步视图），折点 / 换段 / 预检都是为它服务的复杂度；
+             * 现在统一成「轮外压缩」：本步做完停止本轮 → 轮外开「压缩轮」（轮首 shouldCompact →
+             * compact 同一套 compactor）→ 再开「继续轮」接着干。
+             */
+            const hitWatermarkLine =
+                watermarked !== null &&
+                watermarked.diagnosis.trigger !== undefined &&
+                watermarked.diagnosis.before >= watermarked.diagnosis.trigger;
+            if (hitWatermarkLine) watermarkInterrupt = true;
             /*
              * 缓存过期触发（与 token 水位共用同一次 onWatermark）：
              *   idle = 上一次模型请求起始时刻 → 现在；idle ≥ 模型 TTL 且上下文够大 ⇒ 视为自动压缩时机。
@@ -841,36 +844,19 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     ? {}
                     : { minTokens: options.cacheCompactMinTokens }),
             });
-            const triggerKind = guarded !== null ? 'watermark' : cacheExpired ? 'cache-expired' : null;
+            const triggerKind = hitWatermarkLine ? 'watermark' : cacheExpired ? 'cache-expired' : null;
             /*
-             * 轮内首次超线 / 缓存过期：**只通知（打 pending 标记），不在轮内真压**（Work #321，2026-12-31）。
-             *
-             * 以前轮内真压一次（作为「自动压缩统一」的手段），但本轮后续请求仍用压缩前的旧快照发，
-             * 换段登记被后续请求越过 → 下一轮预检判 unexpected → 兜底再删一次历史。
-             * 现在：本步仍按折叠视图发（SDK 累积的消息改不了）；真压留到下一轮轮首由
-             * `shouldCompact` 统一判定（水位 / 缓存 TTL 走同一条）。
+             * 轮内首次超线 / 缓存过期：**只通知（打 pending 标记）**；超线还要打断本轮（见上面 watermarkInterrupt）。
+             * 真压一律留到下一轮轮首由 `shouldCompact` 统一判定（Work #321 的结论）。
              */
             if (triggerKind !== null && !watermarkCompacted) {
                 watermarkCompacted = true;
                 await options.onWatermark?.(triggerKind);
             }
-            // 折叠视图本步变了（折点前移 / 多折一条）⇒ 前缀又破了一次，登记换段（否则预检判 unexpected）。
-            // 签名是结构量（policy.name + cutIndex + sorted(foldedToolCallIds) —— #334）：
-            // 追加新消息 / 涨 token 都不算变；只有真的多折了才变。
-            if (guarded === null) {
-                lastGuardFoldSig = undefined;
-            } else {
-                const foldSig = guardFoldSigOf(guarded.foldedIds, guardFoldCutIndexOf(messages, guarded.foldedIds));
-                const changed = lastGuardFoldSig !== foldSig;
-                lastGuardFoldSig = foldSig;
-                if (changed) await options.onGuardFold?.();
-            }
-            const base = guarded === null ? messages : guarded.messages;
             // ② 变量增量（不折它：它是本步的新信息，而且很小）
             const delta = (await options.takeDelta?.()) ?? '';
             pendingDeltaText = delta === '' ? undefined : delta;
-            if (delta !== '') patch.messages = [...base, { role: 'user', content: delta }];
-            else if (guarded !== null) patch.messages = base;
+            if (delta !== '') patch.messages = [...messages, { role: 'user', content: delta }];
             return patch;
         },
         /**
@@ -1456,12 +1442,24 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     // tool-mismatch（一条假错误 notice）。优先于下面的 max-steps。
     if (extraStopHit && finishReason === 'tool-calls') finishReason = 'stop';
 
+    // 轮内水位到线打断（#348）：本步是被我们叫停的，不是上游说完 —— 同 extraStopHit 的改写口径。
+    if (watermarkInterrupt && finishReason === 'tool-calls') finishReason = 'stop';
+
     // 撞到步数上限：只有「上游还想继续调工具」（finish=tool-calls）才算"是被上限掐停的"。
     // 第 200 步刚好自然说完（finish=stop）不改写 —— 那不是掐停，别把正常收尾降级成未完成。
     if (hitStepCap && finishReason === 'tool-calls') finishReason = 'max-steps';
 
     await flushUncommittedDelta();
-    yield { seq: ++seq, type: 'run.finished', turnId, finishReason, steps, maxOutputTokens, maxSteps };
+    yield {
+        seq: ++seq,
+        type: 'run.finished',
+        turnId,
+        finishReason,
+        steps,
+        maxOutputTokens,
+        maxSteps,
+        ...(watermarkInterrupt ? { watermarkInterrupt: true as const } : {}),
+    };
     yield { seq: ++seq, type: 'message.completed', messageId };
     yield { seq: ++seq, type: 'run.completed', turnId };
 }

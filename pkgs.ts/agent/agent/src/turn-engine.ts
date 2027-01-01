@@ -69,6 +69,8 @@ import {
     deriveCompactPosition,
     estimateChars,
     estimateTokens,
+    compactRelayInstruction,
+    continueRelayInstruction,
     createSummaryCompactor,
     retainTokensForTurns,
     selfcheckInstruction,
@@ -569,6 +571,12 @@ export class TurnEngine {
      * Work #321：轮内真压会让本轮后续请求把换段登记越过 → 下一轮预检判 unexpected。
      */
     private pendingTurnTrigger: { kind: 'watermark' | 'cache-expired'; at: number } | null = null;
+    /**
+     * #348 接力：轮内水位打断 → 「压缩轮」（找回记忆口径，回一句就收尾）→ 「继续轮」（接着被打断的那轮干）。
+     * `compress` = 已发压缩轮指令、等它结束；`continue` = 已发继续轮指令、等它结束（结束后清）。
+     */
+    private compactRelay: { phase: 'compress' | 'continue'; originText: string; originTurn: number; steps?: number } | null =
+        null;
     /**
      * 本轮的进展账本（`ProgressWatch`）：存着不只为了 tick 自己用 ——
      * **新订阅的房间流 / 首屏快照要问它「此刻在干什么」**，否则只能等到下一次事实变化
@@ -2140,6 +2148,8 @@ export class TurnEngine {
         let finishReason: string | undefined;
         let steps = 0;
         let toolCalls = 0;
+        /** 轮内水位到线把本轮打断了（#348，来自 run.finished.watermarkInterrupt） */
+        let watermarkInterrupt = false;
         /** 运行时实际发出去的上限（`run.finished` 带回；没带回就用开跑前算的） */
         let reportedBudget: number | undefined;
         /** 运行时实际生效的步数上限（同上；对账用） */
@@ -2594,6 +2604,7 @@ export class TurnEngine {
                         finished = true;
                         finishReason = event.finishReason;
                         steps = event.steps;
+                        if (event.watermarkInterrupt === true) watermarkInterrupt = true;
                         // 事实上限以**运行时实际发出去的**为准（`run.finished` 带回来的那个）：
                         // session 在开跑前算的是"打算发多少"，两者不一致时（换模型 / 网关改写）
                         // 对账要信实际值，否则页脚会报一个没发生过的数字。
@@ -2683,6 +2694,7 @@ export class TurnEngine {
                 ...(abort.signal.aborted ? { abortedBy: 'human' as const } : {}),
                 ...(stallFact === undefined ? {} : { abortedBy: 'deadline' as const, stall: stallFact }),
                 finished,
+                interruptedByWatermark: watermarkInterrupt,
                 ...(finishReason === undefined ? {} : { finishReason }),
                 steps,
                 textLength: text.length,
@@ -2692,7 +2704,13 @@ export class TurnEngine {
             });
             // 工具次数放进结算事实（`endReasonOf` 只判「为什么停」，不记次数）：
             // 结算行要写「N 次工具」，而它只能从运行侧数得到。
-            const endReason = toolCalls === 0 ? verdict : { ...verdict, toolCalls };
+            const endReason: TurnEndReason = {
+                ...(toolCalls === 0 ? verdict : { ...verdict, toolCalls }),
+                // 被打断那一轮的「原轮首消息」带给继续轮（#348）
+                ...(watermarkInterrupt && verdict.type === 'context-watermark'
+                    ? { triggerText: (items[0]?.text ?? '').trim().slice(0, 500) }
+                    : {}),
+            };
 
             // 「怎么停的」必须说出来，否则数据里和正常收尾一模一样：
             // 截断 / 过滤 / 工具悬空 → notice；未知 / 失败 → 错误条目（未知按错误处理）。
@@ -2748,6 +2766,13 @@ export class TurnEngine {
                 },
             });
 
+            // #348 接力：轮内水位打断 → 压缩轮 → 继续轮（压缩口径同轮首/手工，区别只在触发形式）
+            this.advanceCompactRelay({
+                watermarkInterrupt: watermarkInterrupt && endReason.type === 'context-watermark',
+                turn: turn.turn,
+                steps,
+                originText: (items[0]?.text ?? '').trim().slice(0, 500),
+            });
             // 这一轮已经消费了这些消息 ⇒ 投递成功；跑失败是 bot 的问题（会有 error 条目），
             // 不该在用户消息上标"未送达"（那是传输层的事）。
             for (const item of items) this.emit({ type: 'delivery', messageId: item.messageId, state: 'delivered' });
@@ -2790,6 +2815,56 @@ export class TurnEngine {
             // 后面不能再加东西 —— 之后的日志/子操作就不属于这一轮了。
             span.end();
         }
+    }
+
+    /**
+     * #348 接力：轮内水位打断 → 压缩轮 → 继续轮。
+     *
+     * 只做「发下一条系统消息」（post → 新开一轮）：
+     *   · 打断（watermarkInterrupt）⇒ 记下原轮首消息，发**压缩轮**指令（轮首 shouldCompact 会压）→ phase=compress
+     *   · 压缩轮结束 ⇒ 发**继续轮**指令（极简：被打断 + 原轮首消息 + 自己查 + 接着做完）→ phase=continue
+     *   · 继续轮结束 ⇒ 清掉接力
+     */
+    private advanceCompactRelay(input: {
+        watermarkInterrupt: boolean;
+        turn: number;
+        steps: number;
+        originText: string;
+    }): void {
+        if (input.watermarkInterrupt) {
+            const prev = this.compactRelay;
+            // 链上已有「原轮首消息」就沿用（压缩轮自己又被水位打断时，不要把它的指令当成原轮首）
+            const keep = prev !== null;
+            this.compactRelay = {
+                phase: 'compress',
+                originText: keep ? prev.originText : input.originText,
+                originTurn: keep ? prev.originTurn : input.turn,
+                steps: keep && prev.steps !== undefined ? prev.steps : input.steps,
+            };
+            void this.post({
+                messageId: `auto-compress-${String(input.turn)}-${String(Date.now())}`,
+                text: compactRelayInstruction({
+                    interruptedTurn: this.compactRelay.originTurn,
+                    ...(this.compactRelay.steps === undefined ? {} : { steps: this.compactRelay.steps }),
+                }),
+                kind: 'system',
+            });
+            return;
+        }
+        if (this.compactRelay?.phase === 'compress') {
+            this.compactRelay = { ...this.compactRelay, phase: 'continue' };
+            void this.post({
+                messageId: `auto-continue-${String(input.turn)}-${String(Date.now())}`,
+                text: continueRelayInstruction({
+                    interruptedTurn: this.compactRelay.originTurn,
+                    ...(this.compactRelay.steps === undefined ? {} : { steps: this.compactRelay.steps }),
+                    originText: this.compactRelay.originText,
+                }),
+                kind: 'system',
+            });
+            return;
+        }
+        if (this.compactRelay?.phase === 'continue') this.compactRelay = null;
     }
 
     /**

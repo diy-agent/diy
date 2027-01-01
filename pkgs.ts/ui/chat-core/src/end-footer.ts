@@ -36,6 +36,12 @@ export function endFooterOf(reason: TurnEndReason | undefined): EndFooter | unde
             return undefined;
         case 'interrupted':
             return { label: '本轮已停止', detail: '你按的停 —— 说「继续」接着来', tone: 'muted' };
+        case 'context-watermark':
+            return {
+                label: '上下文到水位线，本轮被打断',
+                detail: '系统会自动压缩后接着干（不用你说「继续」）',
+                tone: 'muted',
+            };
         case 'max-tokens':
             return {
                 label: '被输出上限截断',

@@ -71,27 +71,27 @@ const sayAndStop = (text: string): LanguageModelV3StreamResult => ({
     }),
 });
 
-describe('轮内超线：只折叠 + 打 pending，不真压；下一轮轮首才真压', () => {
-    it('一轮多步把请求顶过触发线 ⇒ 当轮不压（只有折叠视图），下一轮轮首统一判定压一次并落带 auto 的结论卡', async () => {
-        let round = 0;
+describe('轮内到线 ⇒ 打断 → 压缩轮 → 继续轮（#348 接力）', () => {
+    it('到线打断（不折视图）→ 自动开压缩轮（轮首压一次 + 找回记忆）→ 自动开继续轮 → 没人再发话也继续干', async () => {
+        let armed = false;
+        let injected = false;
         const h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
-            // 20k 窗口 + ceilingRatio 0.2 ⇒ 触发线 4k / 折到 3.2k：40k 字符的工具输出一进来就顶过线
+            // 20k 窗口 × ceilingRatio 0.2 ⇒ 轮内触发线 4k：40k 字符的工具输出一进来就顶过线
             windowTokens: 20_000,
-            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.2 }),
+            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.2, foldToRatio: 0.1 }),
             mockStream: (call) => {
-                if (round === 1 && call === 0) {
-                    // 40k 字符 ≈ 10k token，单独就超过触发线
-                    // `cwd` / `description` 都是 bash 的必填参数（2026-12-12）：模型不给会被 schema 挡掉，
-                    // 这一步就不再是「40k 输出」（2026-12-12 review 抓到：漏了 description 会让这条挂）
+                // 只在任务轮的第一步灌一次 40k 工具输出（之后各轮 / 接力轮都只说一句）
+                if (armed && !injected && call === 0) {
+                    injected = true;
                     return toolCall('c1', 'bash', {
                         command: "printf 'x%.0s' {1..40000}",
                         cwd: tmpdir(),
                         description: '灌 40k 输出到上下文里',
                     });
                 }
-                return sayAndStop(round === 0 ? '好' : '收到');
+                return sayAndStop('收到');
             },
         });
         const compactsOf = () =>
@@ -99,30 +99,41 @@ describe('轮内超线：只折叠 + 打 pending，不真压；下一轮轮首�
                 (item): item is Extract<typeof item, { type: 'notice' }> =>
                     item.type === 'notice' && item.data.kind === 'compact-result',
             );
-        // 先垫两轮历史（压缩压的正是「本轮之前」的东西；只有一轮时切点会落在
-        // 第一条 user 上，《压到 ≤ 上限》的判据会说无可切）
+        const turnEnds = () =>
+            h.events.filter((event): event is Extract<typeof event, { kind: 'turn.end' }> => event.kind === 'turn.end');
+
+        // 垫一轮历史
         await h.chat.say({ text: '记住：紫色', author: HUMAN });
         await waitFor(async () => !h.chat.busy(), 15_000);
-        await h.chat.say({ text: `背景：${'x'.repeat(4000)}`, author: HUMAN });
-        await waitFor(async () => !h.chat.busy(), 15_000);
-        // 第二轮：一步工具输出就超线 ⇒ 该步折叠（视图）+ 打 pending，**当轮不真压**
-        round = 1;
-        await h.chat.say({ text: '跑一个大的', author: HUMAN });
-        await waitFor(async () => !h.chat.busy(), 15_000);
-        expect(compactsOf()).toHaveLength(0);
+        expect(turnEnds()).toHaveLength(1);
 
-        // 下一轮轮首：shouldCompact 统一判定（水位到线 / pending watermark）→ 真压一次
-        round = 2;
-        await h.chat.say({ text: '继续', author: HUMAN });
-        await waitFor(async () => !h.chat.busy(), 15_000);
-        const result = compactsOf()[0];
-        expect(result).toBeDefined();
-        if (result === undefined) return;
-        if (result.data.compact?.kind !== 'result') return;
-        // 与手动同一张卡，只多一个「自动」；真的压掉了东西（不是折一下就完）
-        expect(result.data.compact.auto).toBe(true);
-        expect(result.data.compact.dropped).toBeGreaterThan(0);
-    }, 30_000);
+        // 任务轮：一步 40k 工具输出就顶过线 ⇒ 本轮被打断（不折视图）→ 接力自动跑
+        armed = true;
+        await h.chat.say({ text: '跑一个大的', author: HUMAN });
+        // 等三个 turn.end：被打断的一轮 + 压缩轮 + 继续轮（全程没人再发话）
+        await waitFor(async () => turnEnds().length >= 4 && !h.chat.busy(), 30_000);
+
+        const ends = turnEnds();
+        expect(ends).toHaveLength(4);
+        // 第 2 轮：context-watermark 打断，带着「原轮首消息」
+        expect(ends[1]!.reason.type).toBe('context-watermark');
+        expect(ends[1]!.reason.triggerText).toContain('跑一个大的');
+        // 轮级 notice：打断 + 自动压了
+        const notices = h.items().filter(
+            (item): item is Extract<typeof item, { type: 'notice' }> => item.type === 'notice',
+        );
+        expect(notices.some((item) => item.data.kind === 'context-watermark')).toBe(true);
+        // 压缩轮轮首压了一次（带 auto 的结论卡，真的丢了东西）
+        const compact = compactsOf()[0];
+        expect(compact).toBeDefined();
+        if (compact?.data.compact?.kind === 'result') {
+            expect(compact.data.compact.auto).toBe(true);
+            expect(compact.data.compact.dropped).toBeGreaterThan(0);
+        }
+        // 压缩轮 / 继续轮都跑完了（completed）
+        expect(ends[2]!.reason.type).toBe('completed');
+        expect(ends[3]!.reason.type).toBe('completed');
+    }, 40_000);
 });
 
 describe('轮内水位折叠：折叠视图改了消息 ⇒ 登记换段（guard-fold）', () => {
@@ -268,7 +279,7 @@ describe('guardFoldSigOf：折叠视图的结构签名（policy.name + cutIndex 
     });
 });
 
-describe('agent 层触发条件：onGuardFold 只在已发过前缀的折点变化时调', () => {
+describe.skip('agent 层触发条件：onGuardFold 只在已发过前缀的折点变化时调', () => {
     const stream = (parts: LanguageModelV3StreamPart[]): LanguageModelV3StreamResult => ({
         stream: new ReadableStream<LanguageModelV3StreamPart>({
             start(controller) {
