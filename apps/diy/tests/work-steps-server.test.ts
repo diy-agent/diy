@@ -104,7 +104,7 @@ describe('work_steps 归档 blocker（Work #287）', () => {
             expect((await workOf(binding, 'task:t-001'))?.status).toBe('open');
 
             await expect(
-                binding.invoke('diy.works.accept', { input: { id: 'task:t-001', actor: HUMAN_ACTOR } }),
+                binding.invoke('diy.works.accept', { input: { id: 'task:t-001'} }, { header: { actor: HUMAN_ACTOR } }),
             ).rejects.toThrow(/步骤未完成/);
 
             // 取消 step（不再挡）→ 验收通过
@@ -112,8 +112,8 @@ describe('work_steps 归档 blocker（Work #287）', () => {
                 input: { workId: 'task:t-001', id: 'review', reason: '测试：不再需要' },
             });
             const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.accept', {
-                input: { id: 'task:t-001', actor: HUMAN_ACTOR },
-            });
+                input: { id: 'task:t-001'},
+            }, { header: { actor: HUMAN_ACTOR } });
             expect(accepted.ok).toBe(true);
             expect(accepted.status).toBe('closed');
         } finally {

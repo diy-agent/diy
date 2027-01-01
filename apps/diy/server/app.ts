@@ -23,11 +23,14 @@ import type { Duplex } from 'node:stream';
 
 import {
     buildOverlapReport,
+    buildWorkLedger,
     checkpointRepoWorktrees,
+    collectWorkLedgerEvidence,
     collectWorktreeChanges,
     cwdInfoOfChat,
     latestWorktreeOf,
     type CwdInfo,
+    type LedgerPr,
 } from '@diy-agent/diy-runtime';
 import type { DiyAppInfo } from '@diy-agent/diy-runtime';
 import { customSkillDirsOf, expandHome, guardLocalRequest, isPathWithinRoots } from '@diy-agent/diy-runtime';
@@ -241,7 +244,7 @@ import {
     parseAttachmentRefs,
 } from '@diy-agent/attachment';
 import { apiHelpOf, defaultCodeRuntime, type ApiHelpItem } from '@diy-agent/code-runtime';
-import { API_DOMAIN_DESC, METHOD_DESC, diyApi } from '@diy-agent/protocol';
+import { API_DOMAIN_DESC, METHOD_DESC, diyApi, type DiyActor, type DiyCallContext } from '@diy-agent/protocol';
 import { createCompactUiRpc } from '@diy-agent/compaction';
 import { MAX_TAIL_BYTES } from '@diy-agent/jobs';
 import { uiRpcMountOf, withUiRpcs } from '@diy-agent/rpc';
@@ -456,43 +459,39 @@ const DIALOG_DRAFT_TTL = 7 * 24 * 60 * 60 * 1000;
 const HUMAN: Author = { id: 'human:我', name: '我', color: '#9ca3af', role: 'human' };
 
 /**
+ * 调用者身份取用的唯一口径（Work #274 u5）：RPC 请求的 wire 上下文（header）里带 actor，
+ * 服务端从这里取真实操作者；没带 header 的（老客户端 / 裸脚本）一律当 `client`（不当人）。
+ */
+function actorOfCtx(ctx: DiyCallContext): DiyActor {
+    return ctx.actor ?? { kind: 'client' };
+}
+
+/** 给操作记录 / 公告用的人话标签：人、bot <id>、系统、客户端。 */
+function actorLabelOf(actor: DiyActor): string {
+    const id = actor.id?.trim() ?? '';
+    if (actor.kind === 'human') return id === '' ? '人' : `人「${id}」`;
+    if (actor.kind === 'bot') return id === '' ? 'bot' : `bot ${id}`;
+    if (actor.kind === 'system') return '系统';
+    return id === '' ? '客户端' : `客户端「${id}」`;
+}
+
+/** 记录 / 鉴权用的稳定操作者串（bot id / human 名 / system / client）。 */
+function actorKeyOf(actor: DiyActor): string {
+    return actor.id?.trim() || actor.kind;
+}
+
+/**
  * bot 环境里的 `api`：**按 bot 身份封装**。
  *
  * · `chat.send` 的 `source` 必传（没有缺省值），bot 侧由这里自动注入 `{kind:'bot', botId}`：
  *   模型只填 `chatId` / `text`；模型硬传的 `source` 被后写覆盖。
  * · `page` 调用面（批 5）只给页面助手会话：`allowPage = false` 时 `api.page` 直接是 undefined
  *   （普通房间的 run_code 不该能读 / 操作用户当前页面）；apiHelp 同步过滤（见 botApiHelpOf）。
- * 以后要有「带身份的 bot API」，就在这里包一层（宿主契约的字段不动）。
+ *
+ * 操作者身份（`actor`）不在这里注入 —— 它在 `codeHostFor` 里作为 RPC wire context（header）
+ * 预装在客户端上（Work #274 u5）；模型看不到也改不了。
  */
 export function botScopedApi(baseApi: unknown, botId: string, allowPage = false): unknown {
-    /**
-     * 2026-12-25 过渡期：核心写方法的 `actor` 参数由运行时自动填（bot 身份）——
-     * 与 chat.send 的 source 同一条路：模型代码不用传、硬传也被覆盖。
-     * 鉴权因此看到的是真实调用者（bot），人参与挡才能挡住「bot 借 run_code 收批」。
-     */
-    const botActor = { kind: 'bot', id: botId } as const;
-    const injectActor = (input: object): object => ({ ...input, actor: botActor });
-    const actorMethods: Record<string, readonly string[]> = {
-        flows: ['advance', 'skip', 'assess', 'reject'],
-        works: ['accept', 'reject'],
-    };
-    const wrapGroup = (groupName: string, group: object): object =>
-        new Proxy(group, {
-            get(target, prop, receiver) {
-                const value: unknown = Reflect.get(target, prop, receiver);
-                const names = actorMethods[groupName];
-                if (
-                    typeof prop !== 'string' ||
-                    names === undefined ||
-                    !names.includes(prop) ||
-                    typeof value !== 'function'
-                ) {
-                    return value;
-                }
-                return (input: object, ...rest: unknown[]) =>
-                    (value as (input: object, ...rest: unknown[]) => Promise<unknown>)(injectActor(input), ...rest);
-            },
-        });
     const wrapChat = (chat: object): object =>
         new Proxy(chat, {
             get(target, prop, receiver) {
@@ -511,7 +510,6 @@ export function botScopedApi(baseApi: unknown, botId: string, allowPage = false)
             const value: unknown = Reflect.get(target, prop, receiver);
             if (typeof value !== 'object' || value === null) return value;
             if (prop === 'chat') return wrapChat(value as object);
-            if (typeof prop === 'string' && actorMethods[prop] !== undefined) return wrapGroup(prop, value as object);
             return value;
         },
     });
@@ -571,6 +569,8 @@ const _COLORS = ['#7cc4ff', '#f7b267', '#a3e635', '#f472b6', '#c084fc', '#38bdf8
  */
 let config: DiyConfig;
 let store: AsyncStore;
+/** PR 清单缓存（Work #274 u1 台账：gh pr list 按仓库缓存 60s；跨请求复用） */
+const ledgerGhCache = new Map<string, { at: number; prs: readonly LedgerPr[] }>();
 /**
  * Work 评审 / 回执服务（Work #281：没有 delegation —— 评审就是 Work 的状态）：
  * 组合根装配的进程级一份（createDiyApp 每次重写）。
@@ -4389,7 +4389,7 @@ export async function createDiyApp(opts: {
      * 模板改版后：绑这条流的 Work 里，只有**当前阶段在新模板里已经不存在**的才置待评估。
      * 当前阶段还在（改标题 / 改提示 / 后面增删或重排阶段）→ 保留游标，不丢进度。
      */
-    const reassessWorksOfFlow = async (flowId: string): Promise<void> => {
+    const reassessWorksOfFlow = async (flowId: string, actor: DiyActor = { kind: 'system' }): Promise<void> => {
         const flow = flowsConfig.flows.find((item) => item.id === flowId);
         if (flow === undefined) return;
         const taskRows = await store.listWorks();
@@ -4407,7 +4407,7 @@ export async function createDiyApp(opts: {
                 from: current,
                 to: ASSESS_STAGE,
                 flowId,
-                by: 'human',
+                by: actor.kind,
                 reason: '模板阶段已失效',
             });
         }
@@ -4420,6 +4420,7 @@ export async function createDiyApp(opts: {
         workId: string,
         prevFlowId: string | null,
         nextFlowId: string | null,
+        actor: DiyActor = { kind: 'client' },
     ): Promise<void> => {
         if (prevFlowId === nextFlowId) return;
         if (nextFlowId === null) return;
@@ -4435,19 +4436,19 @@ export async function createDiyApp(opts: {
             from: current,
             to: ASSESS_STAGE,
             flowId: nextFlowId,
-            by: 'human',
+            by: actor.kind,
             reason: prevFlowId === null ? '启用工作' : '切换工作流',
         });
     };
     /**
-     * 2026-12-25 过渡期（用户裁）：核心写方法显式带 `actor`（见 protocol 的 ActorParam），不再把 RPC
-     * 一律记成 human —— 事件 `by` 落真实调用者（human / bot / system）。
+     * 2027-01-01（Work #274 u5）：操作者来自 RPC wire 上下文（header），不再由入参手传；
+     * 事件 `by` 落真实调用者（human / bot / system / client）。
      */
     const moveWorkFlowByActor = async (
         workId: string,
         action: 'advance' | 'skip' | 'reject' | 'assess',
         opts: { target?: string; reason?: string },
-        actor: { kind: 'human' | 'bot' | 'system' },
+        actor: DiyActor,
     ): Promise<WorkRecord & { flowView: FlowView }> => {
         const moved = await store.moveWorkFlow(workId, action, { ...opts, by: actor.kind }, { catalog: flowsConfig });
         const events = await store.listFlowEvents(workId);
@@ -4460,7 +4461,7 @@ export async function createDiyApp(opts: {
      * 验收鉴权（2026-12-25 过渡期）：人参与挡只收 actor.kind === 'human'。
      * 判据写在入口方法定义里（tool / RPC 走同一道）：原来 RPC 一律当 human，bot 走 run_code 就能绕过。
      */
-    const assertAcceptActor = async (workId: string, actor: { kind: 'human' | 'bot' | 'system' }): Promise<void> => {
+    const assertAcceptActor = async (workId: string, actor: DiyActor): Promise<void> => {
         const work = await store.workOf(workId);
         const mode = await approvalModeOfWork(work);
         if (mode === 'human' && actor.kind !== 'human') {
@@ -5009,6 +5010,11 @@ export async function createDiyApp(opts: {
             await actor.update(
                 input.name === undefined && input.data === undefined ? {} : { data: { ...namePatch, ...input.data } },
             );
+            // 项目行回包与 chat.list 同形（含短编号 number，Work #274 u8）
+            if (actor.spec.type === 'project') {
+                const fresh = (await store.listChats()).find((chat) => chat.id === input.id);
+                if (fresh !== undefined) return domainRowOf(fresh);
+            }
             return domainRowOf(actor.spec);
         };
 
@@ -5092,11 +5098,10 @@ export async function createDiyApp(opts: {
          * 评审 pending 但执行者已终态不算在办 —— 判据与 flow-loop 的 isOpenWorker 同一份）。
          */
         /** 验收 / 打回这类动作的 journal 作者（bot → 它的 id；human → human；system → system） */
-        const journalWriterOfActor = (actor: { kind: 'human' | 'bot' | 'system'; id?: string }): string =>
-            actor.kind === 'bot' ? (actor.id ?? 'bot') : actor.kind === 'human' ? (actor.id ?? 'human') : 'system';
+        const journalWriterOfActor = (actor: DiyActor): string => actorKeyOf(actor);
         const acceptWorkCore = async (
             workId: string,
-            actor: { kind: 'human' | 'bot' | 'system'; id?: string },
+            actor: DiyActor,
             note?: string,
         ): Promise<Record<string, unknown>> => {
             await assertAcceptActor(workId, actor);
@@ -5166,13 +5171,13 @@ export async function createDiyApp(opts: {
             const closedIds = await store.acceptDoneWorkItems(workId);
             const closingNote = (note ?? '').trim();
             const autoTag = actor.kind === 'system' ? '自动挡' : '';
-            const text = `${autoTag}验收通过 Work「${work.title}」并归档（收口 ${String(closedIds.length)} 条 WorkItem）${closingNote === '' ? '' : `：${closingNote}`}`;
+            const text = `${actorLabelOf(actor)}${autoTag === '' ? '' : `（${autoTag}）`}验收通过 Work「${work.title}」并归档（收口 ${String(closedIds.length)} 条 WorkItem）${closingNote === '' ? '' : `：${closingNote}`}`;
             await store.appendJournal(workId, { kind: 'decision', text, writer: journalWriterOfActor(actor) });
             // 结案描述落 work_events（kind = settled；用户 2026-12-30：关闭 Work 要带一段结案描述形成事件）
             await store.appendWorkEvent({
                 workId,
                 kind: 'settled',
-                actor: actor.id ?? actor.kind,
+                actor: actorKeyOf(actor),
                 at: Date.now(),
                 data: {
                     by: actor.kind,
@@ -5400,6 +5405,61 @@ export async function createDiyApp(opts: {
                     }
                     return { works: rows };
                 },
+                /** 需求收纳台账（Work #274 u1）：按约定自动汇总，不新建表 / 只读 */
+                ledger: async ({ input }) => {
+                    const allProjects = await store.listProjects();
+                    const projects =
+                        input.projectId === undefined
+                            ? allProjects
+                            : allProjects.filter((project) => project.id === input.projectId);
+                    const worksAll = await store.listWorks();
+                    const filtered = worksAll.filter(
+                        (work) =>
+                            (input.projectId === undefined || work.projectId === input.projectId) &&
+                            (input.includeClosed === true || work.status !== 'closed'),
+                    );
+                    const workItemsByWork = new Map<
+                        string,
+                        Array<{
+                            id: string;
+                            number: number;
+                            workitem: string;
+                            status: string;
+                            priority?: string;
+                        }>
+                    >();
+                    for (const work of filtered) {
+                        const items = await store.listWorkItems(work.id);
+                        workItemsByWork.set(
+                            work.id,
+                            items.map((item) => ({
+                                id: item.id,
+                                number: item.number,
+                                workitem: item.workitem,
+                                status: item.status,
+                                ...(item.priority == null ? {} : { priority: item.priority }),
+                            })),
+                        );
+                    }
+                    const evidence = await collectWorkLedgerEvidence(
+                        projects.map((project) => ({ id: project.id, name: project.name, dir: project.dir })),
+                        { ghCache: ledgerGhCache },
+                    );
+                    return buildWorkLedger({
+                        generatedAt: Date.now(),
+                        projects: projects.map((project) => ({ id: project.id, name: project.name, dir: project.dir })),
+                        works: filtered.map((work) => ({
+                            id: work.id,
+                            number: work.number,
+                            title: work.title,
+                            status: work.status,
+                            projectId: work.projectId,
+                        })),
+                        knownWorkNumbers: worksAll.map((work) => work.number),
+                        workItemsByWork,
+                        evidence,
+                    });
+                },
                 /**
                  * 建新 Work（批 11 / u43）：**只写 work_works 行** —— 不建 task bot / 不建聊天房。
                  * `owner_bot_id` = 所属项目的 dir bot；per-Work 覆盖列先空（继承 dir bot）。
@@ -5538,7 +5598,7 @@ export async function createDiyApp(opts: {
                     const childSpec = (await store.workerChatOf(workerSessionId)) ?? (await requireBot(workerSessionId)).spec;
                     return { work: domainRowOf(childSpec), worker, created, messageId, ...(overlap === undefined ? {} : { overlap }) };
                 },
-                update: async ({ input }) => {
+                update: async ({ input, ctx }) => {
                     // 批 24 v3：task 级工作流（默认工作态：选流 = 工作流态 / null = 普通态）+ 审批挡覆写
                     let flowIdPatch: { flowId: string | null } | Record<string, never> = {};
                     if (input.flowId !== undefined) {
@@ -5568,7 +5628,7 @@ export async function createDiyApp(opts: {
                                 );
                             }
                         }
-                        await switchWorkFlow(input.id, before, input.flowId);
+                        await switchWorkFlow(input.id, before, input.flowId, actorOfCtx(ctx));
                         flowIdPatch = { flowId: input.flowId };
                     }
                     let approvalModePatch: { approvalMode: 'auto' | 'human' | null } | Record<string, never> = {};
@@ -5610,12 +5670,13 @@ export async function createDiyApp(opts: {
                  * 前置：无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办委派（执行租约 active；
                  * 评审 pending 但执行者已终态不算在办 —— 判据与 flow-loop 的 isOpenWorker 同一份）。
                  */
-                accept: async ({ input }) => await acceptWorkCore(input.id, input.actor, input.note),
+                accept: async ({ input, ctx }) => await acceptWorkCore(input.id, actorOfCtx(ctx), input.note),
                 /**
                  * **Work 级打回**：done WorkItem 退回 open（Work 保持 open）；原因写 journal + 公告。
                  */
-                reject: async ({ input }) => {
-                    await assertAcceptActor(input.id, input.actor);
+                reject: async ({ input, ctx }) => {
+                    const actor = actorOfCtx(ctx);
+                    await assertAcceptActor(input.id, actor);
                     const work = await store.workOf(input.id);
                     if (work === undefined) {
                         throw new Error(`任务不存在：${input.id}`, { cause: { code: 'work/not-found' } });
@@ -5631,11 +5692,11 @@ export async function createDiyApp(opts: {
                     }
                     for (const item of doneItems) await store.rejectWorkItem(input.id, item.id);
                     const reason = (input.reason ?? '').trim();
-                    const text = `打回 Work「${work.title}」：${String(doneItems.length)} 条 WorkItem 退回 open${reason === '' ? '' : `（${reason}）`}`;
+                    const text = `${actorLabelOf(actor)}打回 Work「${work.title}」：${String(doneItems.length)} 条 WorkItem 退回 open${reason === '' ? '' : `（${reason}）`}`;
                     await store.appendJournal(input.id, {
                         kind: 'decision',
                         text,
-                        writer: journalWriterOfActor(input.actor),
+                        writer: journalWriterOfActor(actor),
                     });
                     await announceWorkItemAction({ workId: input.id, text, kind: 'work', paths: ['workItems'] });
                     broadcast(work.projectId, { kind: 'ledger.changed' });
@@ -5729,17 +5790,17 @@ export async function createDiyApp(opts: {
                             ...(input.dueAt === undefined ? {} : { dueAt: input.dueAt }),
                         }),
                     }),
-                    notify: async ({ input }) => ({
+                    notify: async ({ input, ctx }) => ({
                         step: await store.notifyWorkStep({
                             workId: input.workId,
                             id: input.id,
                             reason: input.reason,
-                            ...(input.actor === undefined ? {} : { actor: input.actor }),
+                            actor: actorKeyOf(actorOfCtx(ctx)),
                             ...(input.nextAt === undefined ? {} : { nextAt: input.nextAt }),
                             ...(input.note === undefined ? {} : { note: input.note }),
                         }),
                     }),
-                    receipt: async ({ input }) => {
+                    receipt: async ({ input, ctx }) => {
                         // requestId 可省：不给 = 当前 rev 派生的那个（`<workId>:<id>@r<rev>`）
                         const target = await store.workStepOf(input.workId, input.id);
                         if (target === undefined) {
@@ -5751,7 +5812,7 @@ export async function createDiyApp(opts: {
                             workId: input.workId,
                             id: input.id,
                             requestId: input.requestId ?? requestIdOf(target),
-                            ...(input.actor === undefined ? {} : { actor: input.actor }),
+                            actor: actorKeyOf(actorOfCtx(ctx)),
                             ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
                             ...(input.artifactVersion === undefined
                                 ? {}
@@ -5759,19 +5820,19 @@ export async function createDiyApp(opts: {
                             ...(input.note === undefined ? {} : { note: input.note }),
                         });
                     },
-                    complete: async ({ input }) => ({
+                    complete: async ({ input, ctx }) => ({
                         step: await store.completeWorkStep({
                             workId: input.workId,
                             id: input.id,
-                            ...(input.actor === undefined ? {} : { actor: input.actor }),
+                            actor: actorKeyOf(actorOfCtx(ctx)),
                             ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
                         }),
                     }),
-                    cancel: async ({ input }) => ({
+                    cancel: async ({ input, ctx }) => ({
                         step: await store.cancelWorkStep({
                             workId: input.workId,
                             id: input.id,
-                            ...(input.actor === undefined ? {} : { actor: input.actor }),
+                            actor: actorKeyOf(actorOfCtx(ctx)),
                             ...(input.reason === undefined ? {} : { reason: input.reason }),
                         }),
                     }),
@@ -6817,7 +6878,7 @@ export async function createDiyApp(opts: {
                     flowsConfig = await resetWorkSpec(config.home, input.id);
                     return flowsConfig;
                 },
-                saveFlow: async ({ input }) => {
+                saveFlow: async ({ input, ctx }) => {
                     const { flow, catalog } = await saveFlow(config.home, {
                         ...(input.id === undefined ? {} : { id: input.id }),
                         name: input.name,
@@ -6825,7 +6886,7 @@ export async function createDiyApp(opts: {
                     });
                     flowsConfig = catalog;
                     // 批 24：模板改版 —— 仅「当前阶段已不在新模板里」的在办批转待评估（阶段仍在的保留游标）
-                    await reassessWorksOfFlow(flow.id);
+                    await reassessWorksOfFlow(flow.id, actorOfCtx(ctx));
                     flowLoopSupervisor?.trigger({ kind: 'template', detail: flow.id });
                     return { ...catalog, flow };
                 },
@@ -6839,10 +6900,10 @@ export async function createDiyApp(opts: {
                     flowLoopSupervisor?.trigger({ kind: 'template', detail: input.id });
                     return flowsConfig;
                 },
-                resetFlow: async ({ input }) => {
+                resetFlow: async ({ input, ctx }) => {
                     const catalog = await resetFlow(config.home, input.id);
                     flowsConfig = catalog;
-                    await reassessWorksOfFlow(input.id);
+                    await reassessWorksOfFlow(input.id, actorOfCtx(ctx));
                     flowLoopSupervisor?.trigger({ kind: 'template', detail: input.id });
                     return flowsConfig;
                 },
@@ -6906,22 +6967,22 @@ export async function createDiyApp(opts: {
                     return flowSettings;
                 },
                 /** 推进 Work 当前 flow 阶段（current → 下一阶段；末阶段 → 走完 null） */
-                advance: async ({ input }) => {
-                    const work = await moveWorkFlowByActor(input.id, 'advance', {}, input.actor);
+                advance: async ({ input, ctx }) => {
+                    const work = await moveWorkFlowByActor(input.id, 'advance', {}, actorOfCtx(ctx));
                     return { ok: true, work };
                 },
                 /** 跳过当前阶段（这步不做 → 下一阶段） */
-                skip: async ({ input }) => {
-                    const work = await moveWorkFlowByActor(input.id, 'skip', {}, input.actor);
+                skip: async ({ input, ctx }) => {
+                    const work = await moveWorkFlowByActor(input.id, 'skip', {}, actorOfCtx(ctx));
                     return { ok: true, work };
                 },
                 /** 待评估 → 选一个阶段 */
-                assess: async ({ input }) => {
-                    const work = await moveWorkFlowByActor(input.id, 'assess', { target: input.to }, input.actor);
+                assess: async ({ input, ctx }) => {
+                    const work = await moveWorkFlowByActor(input.id, 'assess', { target: input.to }, actorOfCtx(ctx));
                     return { ok: true, work };
                 },
                 /** 打回到更早的阶段（只能往回；记一条执行事件） */
-                reject: async ({ input }) => {
+                reject: async ({ input, ctx }) => {
                     const work = await moveWorkFlowByActor(
                         input.id,
                         'reject',
@@ -6929,7 +6990,7 @@ export async function createDiyApp(opts: {
                             target: input.to,
                             ...(input.reason === undefined ? {} : { reason: input.reason }),
                         },
-                        input.actor,
+                        actorOfCtx(ctx),
                     );
                     return { ok: true, work };
                 },
@@ -7328,7 +7389,7 @@ export async function createDiyApp(opts: {
                  * 人设 / 清一条WorkItem的优先级（2026-12-30 Work #278）：只动 `priority` 一格。
                  * 优先级挂在 WorkItem 上；Work 级优先级 = 它全部 WorkItems 的最大优先级投影（不落列，实时算）。
                  */
-                setPriority: async ({ input }) => {
+                setPriority: async ({ input, ctx }) => {
                     const current = await store.workItemOf(input.id, input.workItemId);
                     if (current === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
                     const saved = await store.saveWorkItem({
@@ -7341,7 +7402,7 @@ export async function createDiyApp(opts: {
                     if (input.silent !== true) {
                         await announceWorkItemAction({
                             workId: input.id,
-                            text: `WorkItem「${briefWorkItem(current.workitem)}」的优先级设为 ${saved.priority ?? '未设'}`,
+                            text: `${actorLabelOf(actorOfCtx(ctx))}把 WorkItem「${briefWorkItem(current.workitem)}」的优先级设为 ${saved.priority ?? '未设'}`,
                             kind: 'workitem',
                             paths: ['workItems'],
                         });
@@ -7352,9 +7413,10 @@ export async function createDiyApp(opts: {
                  * 跨 Work 移动一条 WorkItem（2026-12-31 Work #311）：零碎需求归并到合适的 Work 单元。
                  * 目标 Work 重新分配 id / 号 / seq；正文 / 状态 / 优先级 / 交付 / 回执原样带走；两边各记 journal。
                  */
-                move: async ({ input }) => {
+                move: async ({ input, ctx }) => {
                     // 校验（源 / 目标存在、目标未归档、同项目、WorkItem 存在）与整段事务都在 store.moveWorkItem 里 ——
                     // RPC 与 agent 工具共用同一条路。
+                    const actorText = actorLabelOf(actorOfCtx(ctx));
                     const before = await store.workItemOf(input.id, input.workItemId);
                     const moved = await store.moveWorkItem(input.id, input.workItemId, input.toWorkId);
                     const [fromWork, toWork] = await Promise.all([
@@ -7363,13 +7425,13 @@ export async function createDiyApp(opts: {
                     ]);
                     await announceWorkItemAction({
                         workId: input.id,
-                        text: `WorkItem #${String(before?.number ?? '?')}「${briefWorkItem(before?.workitem ?? moved.workitem)}」移到 Work #${String(toWork?.number ?? '?')}`,
+                        text: `${actorText}把 WorkItem #${String(before?.number ?? '?')}「${briefWorkItem(before?.workitem ?? moved.workitem)}」移到 Work #${String(toWork?.number ?? '?')}`,
                         kind: 'workitem',
                         paths: ['workItems'],
                     });
                     await announceWorkItemAction({
                         workId: input.toWorkId,
-                        text: `从 Work #${String(fromWork?.number ?? '?')} 移入 WorkItem #${String(moved.number)}「${briefWorkItem(moved.workitem)}」`,
+                        text: `${actorText}从 Work #${String(fromWork?.number ?? '?')} 移入 WorkItem #${String(moved.number)}「${briefWorkItem(moved.workitem)}」`,
                         kind: 'workitem',
                         paths: ['workItems'],
                     });
@@ -7382,7 +7444,7 @@ export async function createDiyApp(opts: {
                  * 人关掉一条没完成的条目，语义就是取消（用户原话：「关闭没有完成的任务本质应该
                  * 就是取消了」），所以不另设 cancelled 状态。
                  */
-                close: async ({ input }) => {
+                close: async ({ input, ctx }) => {
                     const current = await store.workItemOf(input.id, input.workItemId);
                     if (current === undefined) throw new Error(`没有这条WorkItem：${input.workItemId}`);
                     const closed = input.closed !== false;
@@ -7394,7 +7456,7 @@ export async function createDiyApp(opts: {
                     });
                     await announceWorkItemAction({
                         workId: input.id,
-                        text: `人${closed ? '取消（关闭）' : '重开了'}WorkItem「${briefWorkItem(current.workitem)}」`,
+                        text: `${actorLabelOf(actorOfCtx(ctx))}${closed ? '取消（关闭）' : '重开了'}WorkItem「${briefWorkItem(current.workitem)}」`,
                         kind: 'workitem',
                         paths: ['workItems'],
                     });
@@ -7406,7 +7468,7 @@ export async function createDiyApp(opts: {
                  * 真删（从所在批移走 + 删行），与 `close` 只打 closed 标记留底不同；
                  * 与 agent 的 `workitem_drop` 同一条路（引用单向：批次持有 workItems）。
                  */
-                remove: async ({ input }) => {
+                remove: async ({ input, ctx }) => {
                     const current = await store.workItemOf(input.id, input.workItemId);
                     if (current === undefined) {
                         throw new Error(`没有这条WorkItem：${input.workItemId}`, {
@@ -7416,7 +7478,7 @@ export async function createDiyApp(opts: {
                     await store.removeWorkItem(input.id, current.id);
                     await announceWorkItemAction({
                         workId: input.id,
-                        text: `人删掉了WorkItem「${briefWorkItem(current.workitem)}」`,
+                        text: `${actorLabelOf(actorOfCtx(ctx))}删掉了WorkItem「${briefWorkItem(current.workitem)}」`,
                         kind: 'workitem',
                         paths: ['workItems'],
                     });
@@ -7658,7 +7720,8 @@ export async function createDiyApp(opts: {
     {
         const mem = createMemTransportPair();
         bindDiyApi(new ChannelServerBinding(mem.serverTx));
-        const baseApi = createTypedClient(new ChannelClientBinding(mem.clientTx), fullApi, { prefix: 'diy' });
+        // 一个 client binding 可以给多个 typed client 共用（typed client 不持有监听，只在调用时带 options）
+        const clientBinding = new ChannelClientBinding(mem.clientTx);
         // 前缀 `diy` 会从 path 里剥掉：模型看到的是 `api.bots.list`，照抄才对得上
         // descOf：每个方法的用途在 protocol 包那张表里（38 条并排才看得出撞车/可合并），
         // 不写在各处 `RpcSchema.unary({desc})` —— 模型读 apiHelp 是为了判断该不该用
@@ -7668,13 +7731,21 @@ export async function createDiyApp(opts: {
             // 域摘要（vars.api 用）：与 API_DOMAIN_DESC 同一份表，域存在与否由单测钉住
             groupDescOf: (group) => API_DOMAIN_DESC[group],
         });
-        // api / apiHelp 按 bot 封装（chat.send 的 source、页面助手调用面 page.* 只给页面助手）
-        codeHostFor = (botId: string, allowPage = false) => ({
-            runtime: defaultCodeRuntime,
-            api: botScopedApi(baseApi, botId, allowPage),
-            apiHelp: botApiHelpOf(baseApiHelp, { allowPage, allowEval: allowPage }),
-            timeoutMs: DEFAULT_RUN_CODE_TIMEOUT_MS,
-        });
+        // api / apiHelp 按 bot 封装（chat.send 的 source、页面助手调用面 page.* 只给页面助手；
+        // 操作者身份走 RPC wire context（header）—— 每个 bot 一个带 `actor:{kind:'bot', id:botId}` 的 client，
+        // 模型看不到也改不了；不再靠 method 入参手传 actor）
+        codeHostFor = (botId: string, allowPage = false) => {
+            const botApi = createTypedClient(clientBinding, fullApi, {
+                prefix: 'diy',
+                context: () => ({ actor: { kind: 'bot' as const, id: botId } }),
+            });
+            return {
+                runtime: defaultCodeRuntime,
+                api: botScopedApi(botApi, botId, allowPage),
+                apiHelp: botApiHelpOf(baseApiHelp, { allowPage, allowEval: allowPage }),
+                timeoutMs: DEFAULT_RUN_CODE_TIMEOUT_MS,
+            };
+        };
     }
 
     // RPC 面：事件流（WS）+ 命令面。与 SSE 并存一段时间 —— 客户端切过去、验证稳定后再删 SSE。

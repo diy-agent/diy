@@ -36,6 +36,7 @@ import * as React from 'react';
 
 import {
     addressOf,
+    canonicalEntityAddress,
     DEFAULT_PAGE,
     formatAddress,
     isCanonicalPath,
@@ -947,8 +948,10 @@ function fallbackAddress(chats: Chat[]): NavAddress {
 
 function resolveAddress(chats: Chat[], works: Chat[], extraChats: Chat[]): NavAddress {
     const normalize = (address: NavAddress | undefined): NavAddress | undefined =>
-        address === undefined ? undefined : resolveLegacyWorkAddress(address, works);
-    return pickAddress({
+        address === undefined
+            ? undefined
+            : canonicalEntityAddress(resolveLegacyWorkAddress(address, works), chats);
+    const picked = pickAddress({
         current: normalize(state.address) ?? state.address,
         fromUrl:
             addressSync && typeof window !== 'undefined'
@@ -957,6 +960,8 @@ function resolveAddress(chats: Chat[], works: Chat[], extraChats: Chat[]): NavAd
         known: (candidate) => isKnown(candidate, chats, works, extraChats),
         fallback: fallbackAddress(chats),
     });
+    // 旧的长 id 链接（刚被 normalize 认回来时可能还是长 id）再归一到短编号规范地址
+    return canonicalEntityAddress(picked, chats);
 }
 
 /**
@@ -1523,7 +1528,7 @@ export const actions = {
         if (sameAddress(state.address, target)) return;
         // 目标不存在（别人贴来的旧链接 / 刚被删的房间 / 未注册的页）→ 落到第一个房间。
         // 首屏 chats 还没加载时不判 —— 那时「不存在」只是因为还没拉回来。
-        const normalized = resolveLegacyWorkAddress(target, state.works);
+        const normalized = canonicalEntityAddress(resolveLegacyWorkAddress(target, state.works), state.chats);
         const knownEmpty = state.chats.length === 0 && state.works.length === 0;
         const next =
             !knownPage(normalized.page) ||

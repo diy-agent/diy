@@ -238,9 +238,9 @@ export class StreamHub {
      * 发一条命令（`diy.chat.list` 这类）。没有连接就等（首次 refresh 早于 watch），
      * 等不到（超时 / 关闭）就抛 —— 命令不能静默丢。
      */
-    async invoke<T>(method: string, input: unknown): Promise<T> {
+    async invoke<T>(method: string, input: unknown, options?: { header?: Record<string, unknown> }): Promise<T> {
         const binding = await this.connection();
-        return binding.invoke<unknown, T>(method, { input });
+        return binding.invoke<unknown, T>(method, { input }, options);
     }
 
     /**

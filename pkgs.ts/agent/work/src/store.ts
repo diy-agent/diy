@@ -609,6 +609,8 @@ export type WorkInput = Omit<WorkRecord, 'number' | 'createdAt' | 'updatedAt' | 
  */
 export interface ProjectRecord {
     id: string;
+    /** 本机实例内唯一的短编号（2027-01-01 Work #274 u8：实体页 URL `/project/<number>`；不回收） */
+    number: number;
     name: string;
     /** 项目目录；任务新建时可继承，但不是外键关系 */
     dir: string | null;
@@ -617,7 +619,9 @@ export interface ProjectRecord {
     workSpecId?: string | null;
 }
 
-export type ProjectInput = Omit<ProjectRecord, 'createdAt' | 'workSpecId'> & {
+export type ProjectInput = Omit<ProjectRecord, 'number' | 'createdAt' | 'workSpecId'> & {
+    /** 缺省分配新号（迁移 / 导入可显式给）；已有项目保存时会保留原号 */
+    number?: number;
     createdAt?: number;
     workSpecId?: string | null;
 };
@@ -666,6 +670,16 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
             .get() as { n: number };
         return Number(row.n);
     };
+    /** 项目短编号（Work #274 u8）：同样走计数器，永不回收。 */
+    const allocateProjectNumber = (): number => {
+        const row = db
+            .prepare(
+                `INSERT INTO ${tables.counters} (scope, next) VALUES ('project-number', 2) ` +
+                    'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
+            )
+            .get() as { n: number };
+        return Number(row.n);
+    };
 
     const optionalText = (row: Record<string, unknown>, key: string): string | null =>
         row[key] === null || row[key] === undefined ? null : String(row[key]);
@@ -704,6 +718,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
 
     const readProjectRow = (row: Record<string, unknown>): ProjectRecord => ({
         id: String(row['id']),
+        number: Number(row['number'] ?? 0),
         name: String(row['name']),
         dir: row[dirColumn] === null ? null : String(row[dirColumn]),
         createdAt: Number(row['created_at']),
@@ -819,11 +834,23 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
     };
 
     const writeProject = (project: ProjectInput): ProjectRecord => {
-        const specExpr = hasColumn(tables.projects, 'work_spec_id') ? 'work_spec_id' : 'NULL';
+        const hasSpec = hasColumn(tables.projects, 'work_spec_id');
+        const hasNumber = hasColumn(tables.projects, 'number');
+        const specExpr = hasSpec ? 'work_spec_id' : 'NULL';
+        const numberExpr = hasNumber ? 'number' : 'NULL';
         const existing = db
-            .prepare(`SELECT created_at, name, ${dirColumn} AS dir, ${specExpr} AS spec FROM ${tables.projects} WHERE id = ?`)
-            .get(project.id) as { created_at: number; name?: string; dir?: string | null; spec?: string | null } | undefined;
+            .prepare(
+                `SELECT created_at, name, ${dirColumn} AS dir, ${specExpr} AS spec, ${numberExpr} AS number FROM ${tables.projects} WHERE id = ?`,
+            )
+            .get(project.id) as
+            | { created_at: number; name?: string; dir?: string | null; spec?: string | null; number?: unknown }
+            | undefined;
         const createdAt = existing?.created_at ?? project.createdAt ?? Date.now();
+        const existingNumber = Number(existing?.number);
+        const number =
+            Number.isFinite(existingNumber) && existingNumber > 0
+                ? existingNumber
+                : (project.number ?? (hasNumber ? allocateProjectNumber() : 0));
         const changed =
             existing === undefined ||
             existing.name !== project.name ||
@@ -833,7 +860,12 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
         deps.transaction(() => {
             // 老库的外键还指着 `entities`（093 才删它）—— 搬家期先补身份，新库里这句是空操作
             deps.writeLegacyIdentity(project.id, 'project', createdAt);
-            if (hasColumn(tables.projects, 'work_spec_id')) {
+            if (hasSpec && hasNumber) {
+                db.prepare(
+                    `INSERT INTO ${tables.projects} (id, number, name, ${dirColumn}, created_at, work_spec_id) VALUES (?,?,?,?,?,?) ` +
+                        `ON CONFLICT(id) DO UPDATE SET name=excluded.name, ${dirColumn}=excluded.${dirColumn}, work_spec_id=excluded.work_spec_id`,
+                ).run(project.id, number, project.name, project.dir ?? null, createdAt, project.workSpecId ?? null);
+            } else if (hasSpec) {
                 db.prepare(
                     `INSERT INTO ${tables.projects} (id, name, ${dirColumn}, created_at, work_spec_id) VALUES (?,?,?,?,?) ` +
                         `ON CONFLICT(id) DO UPDATE SET name=excluded.name, ${dirColumn}=excluded.${dirColumn}, work_spec_id=excluded.work_spec_id`,
@@ -846,7 +878,12 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
             }
         });
         if (changed) notifyLedger(project.id);
-        return { ...project, createdAt, ...(project.workSpecId == null ? {} : { workSpecId: project.workSpecId }) };
+        return {
+            ...project,
+            number,
+            createdAt,
+            ...(project.workSpecId == null ? {} : { workSpecId: project.workSpecId }),
+        };
     };
 
 
@@ -886,7 +923,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
     const moveWorkFlow = (
         workId: string,
         action: FlowMove,
-        opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' },
+        opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' | 'client' },
         ctx: { catalog: FlowCatalog | null | undefined },
     ): { work: WorkRecord; flowCurrent: string | null } => {
         const work = readWork(workId);

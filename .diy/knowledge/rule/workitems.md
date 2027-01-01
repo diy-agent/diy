@@ -33,7 +33,7 @@ updated: 2026-12-31
 - **人做两个动作（Work 级，不是 WorkItem 级）**：
   - **验收**（`works.accept`）：done WorkItem 全→`closed` + Work 归档（status=closed / closedAt / 清 pin）；前置 = 无 open WorkItem、flow 走完（无 flow 或 current=null）、无在办执行者（**在办 = Work open 且（执行者会话 activity running/queued 或 review_state=pending）**，不能写成 worker_bot_id 非空）；归档会触发换执行者：执行者回 owner（清 worker_bot_id；fencing token +1；executor_changed reason=Work 归档）；
   - **打回**（`works.reject`，可带 reason）：done WorkItem 全退回 `open`（Work 保持 open），原因写 journal（decision）。
-- **自动挡不再「WorkItem 全 done 就自动关 Work」**（2026-12-30 用户裁）：关 Work 必须**单独调 work 级接口** `works.accept({ id, actor, note })` —— `note` 是一段**结案描述**，落 `work_events`（kind=`settled`，data.note）+ journal。auto 挡下 bot 可调（`actor: { kind: 'bot' }`，不用等人）；human 挡只收 human。原 autoAccept 调度器已删（不自动收 done 条目）。
+- **自动挡不再「WorkItem 全 done 就自动关 Work」**（2026-12-30 用户裁）：关 Work 必须**单独调 work 级接口** `works.accept({ id, note })` —— `note` 是一段**结案描述**，落 `work_events`（kind=`settled`，data.note）+ journal。auto 挡下 bot 可调（操作者来自 RPC header：`{ kind: 'bot', id: botId }`，不用等人）；human 挡只收 human。原 autoAccept 调度器已删（不自动收 done 条目）。
 - **新建 WorkItem 不能直接建成 done**（`workitem_upsert` 新建时必须 open，`workitem/new-must-be-open`）—— 先建 open，做完再标 done。
 - `workitem_upsert` / `workitem_get` / `workitem_list` / `workitem_drop`：**没有 `batch` 参数**；新建直接挂 Work；**新建必带 `priority`（P0-P3）**；跨 Work 归并走 `api.workItems.move`（worker 不能移动）。
 - **done 的判据（2026-12-23 用户裁）**：开发活动完成（worktree 里功能做完、测试过、开 PR 交 review）就算 done；review / 合入 / 上线是流程层（flow），不改 WorkItem 状态。
@@ -45,7 +45,7 @@ updated: 2026-12-31
 
 - 选流在 `work_works.flow_id`（null = 普通态；选了 flow = 工作流态）。全局配置真源 `<home>/flow/`：`index.json` + `flows/<flowId>/flow.json` + `specs/<specId>/spec.json` + `settings.json`（`approvalMode` 缺省 auto）。
 - **游标只记当前阶段**：`work_works.flow_current` = 阶段 id ｜ `__assess__`（待评估）｜ `null`（走完）。视图 `flowView(catalog, taskFlowId, flowCurrent, events?)` 按 current 位置推每步 `state: done | current | pending`（事件里补 `at` / `skipped` / 最近 `reject`）。
-- **阶段动作**（RPC `flows.advance / skip / assess / reject / events`；原 `flow_move` 工具已撤 #327，agent 用 `api.flows.advance({ id, actor })`）：
+- **阶段动作**（RPC `flows.advance / skip / assess / reject / events`；原 `flow_move` 工具已撤 #327，agent 用 `api.flows.advance({ id })`（操作者来自 RPC header））：
   - `advance` 推进到下一阶段（末阶段 → null）；`skip` 跳过当前阶段；
   - `reject` 打回到更早阶段（`to` 必填，只能往回；已走完可选任一阶段；`reason` 可带）；
   - `assess` 待评估 → 选一个阶段（`to` 必填）。
@@ -65,7 +65,8 @@ updated: 2026-12-31
 
 ## RPC
 
-- `works.accept / reject`（Work 级，actor 必填；human 挡只收 human）
+- `works.accept / reject`（Work 级；操作者来自 RPC header，human 挡只收 human）
+- `works.ledger`（需求收纳台账：需求（WorkItem）↔ 任务 ↔ worktree/分支/PR 自动汇总清单）
 - `workItems.list / get / text / storage / setWorkItem / setPriority / move / close / remove / artifacts`
 - `flows.list / saveSpec / removeSpec / resetSpec / saveFlow / archiveFlow / unarchiveFlow / resetFlow / source / settings / saveSettings / advance / skip / assess / reject / events`
 - `works.update flowId / approvalMode`；`projects.create/update workSpecId`

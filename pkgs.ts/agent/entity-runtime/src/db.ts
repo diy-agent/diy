@@ -628,7 +628,7 @@ export interface Store {
     moveWorkFlow(
         workId: string,
         action: FlowMove,
-        opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' },
+        opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' | 'client' },
         ctx: { catalog: FlowCatalog | null | undefined },
     ): { work: WorkRecord; flowCurrent: string | null };
 
@@ -1092,6 +1092,8 @@ function chatToProject(chat: Chat): ProjectInput {
 
 function projectToChat(project: ProjectRecord, botId: string, approvalMode?: ApprovalMode | null): Chat {
     const data: Record<string, unknown> = { name: project.name };
+    // 实体页短编号（Work #274 u8）：项目页地址 `/project/<number>`
+    if (Number.isFinite(project.number) && project.number > 0) data['number'] = project.number;
     if (project.dir !== null) data['dir'] = project.dir;
     if (project.workSpecId !== undefined && project.workSpecId !== null) data['workSpecId'] = project.workSpecId;
     // project bot 审批挡覆盖（2026-12-30）：只有显式设了才投影（省略 = 跟随全局）
@@ -3572,7 +3574,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         moveWorkFlow(
             workId: string,
             action: FlowMove,
-            opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' },
+            opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' | 'client' },
             ctx: { catalog: FlowCatalog | null | undefined },
         ): { work: WorkRecord; flowCurrent: string | null } {
             return workStore.moveWorkFlow(workId, action, opts, ctx);

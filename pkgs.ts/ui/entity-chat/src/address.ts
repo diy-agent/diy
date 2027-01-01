@@ -224,6 +224,8 @@ type ChatLike = {
     readonly id: string;
     readonly type: string;
     readonly projectId?: unknown;
+    /** 本机实例内唯一的短编号（项目 / Work；2027-01-01 Work #274 u8：实体页 URL 用短号） */
+    readonly number?: unknown;
 };
 
 /**
@@ -241,8 +243,23 @@ export function entityAddressOf(chat: ChatLike): NavAddress {
         if (projectId !== '') return addressOf('project', projectId.replace(/^proj:/, ''));
         return addressOf(DEFAULT_PAGE, chat.id);
     }
-    if (chat.type === 'project') return addressOf('project', chat.id.replace(/^proj:/, ''));
+    if (chat.type === 'project') {
+        // 项目页 URL 用短编号（本机实例内唯一）；老数据 / 还没编号时退回长 id（仍可解析）
+        const number = typeof chat.number === 'number' && Number.isFinite(chat.number) ? chat.number : undefined;
+        if (number !== undefined && number > 0) return addressOf('project', String(number));
+        return addressOf('project', chat.id.replace(/^proj:/, ''));
+    }
     return addressOf(DEFAULT_PAGE, chat.id);
+}
+
+/**
+ * 把实体页的「旧长 id」归一成当前规范地址（短编号）：`/project/<长 id>` → `/project/<number>`。
+ * 找不到对应实体 / 非实体页 → 原样返回（纯函数；store 在解析地址与导航时调）。
+ */
+export function canonicalEntityAddress(address: NavAddress, chats: readonly ChatLike[]): NavAddress {
+    if (!(ENTITY_PAGES as readonly string[]).includes(address.page)) return address;
+    const chat = chatOfEntityAddress(address, chats);
+    return chat === undefined ? address : entityAddressOf(chat);
 }
 
 /**
@@ -275,7 +292,12 @@ export function resolveLegacyWorkAddress(
 export function chatOfEntityAddress(address: NavAddress, chats: readonly ChatLike[]): ChatLike | undefined {
     for (const chat of chats) {
         const mapped = entityAddressOf(chat);
-        if (mapped.page === address.page && mapped.id === address.id) return chat;
+        if (mapped.page !== address.page) continue;
+        if (mapped.id === address.id) return chat;
+        // 兼容旧的长 id 链接：项目页地址仍认原始的 project id（去掉历史 `proj:` 前缀）
+        if (address.page === 'project' && chat.id.replace(/^proj:/, '') === address.id.replace(/^proj:/, '')) {
+            return chat;
+        }
     }
     return undefined;
 }

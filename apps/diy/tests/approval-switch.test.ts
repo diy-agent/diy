@@ -189,10 +189,9 @@ describe('auto 挡：不自动关 Work；调 works.accept(带结案描述) 才�
             const res = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.accept', {
                 input: {
                     id: 'task:t-001',
-                    actor: { kind: 'bot', id: 'bot-dir' },
-                    note: '两条都做完，测试通过',
+                    note: '两条都做完，测试通过'
                 },
-            });
+            }, { header: { actor: { kind: 'bot', id: 'bot-dir' } } });
             expect(res).toMatchObject({ ok: true, status: 'closed' });
 
             const events = await binding.invoke<unknown, { events: Array<Record<string, unknown>> }>(
@@ -215,8 +214,8 @@ describe('auto 挡：不自动关 Work；调 works.accept(带结案描述) 才�
 
             // 幂等：再调一次仍 closed，不重复落 settled 事件
             await binding.invoke('diy.works.accept', {
-                input: { id: 'task:t-001', actor: { kind: 'bot', id: 'bot-dir' } },
-            });
+                input: { id: 'task:t-001' },
+            }, { header: { actor: { kind: 'bot', id: 'bot-dir' } } });
             const events2 = await binding.invoke<unknown, { events: Array<Record<string, unknown>> }>(
                 'diy.works.events',
                 { input: { id: 'task:t-001' } },
@@ -236,16 +235,16 @@ describe('auto 挡：不自动关 Work；调 works.accept(带结案描述) 才�
             await seedDoneItem('task:t-001', '人接管时等人验收的活');
             await expect(
                 binding.invoke('diy.works.accept', {
-                    input: { id: 'task:t-001', actor: { kind: 'bot', id: 'bot-dir' } },
-                }),
+                    input: { id: 'task:t-001' },
+                }, { header: { actor: { kind: 'bot', id: 'bot-dir' } } }),
             ).rejects.toThrow(/人参与/);
             expect((await workOf(binding, 'task:t-001'))?.status).toBe('open');
 
             // project bot 切回 auto → bot 调 accept 可收
             await binding.invoke('diy.projects.update', { input: { id: 'proj:diy', approvalMode: 'auto' } });
             const res = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.accept', {
-                input: { id: 'task:t-001', actor: { kind: 'bot', id: 'bot-dir' }, note: '收工' },
-            });
+                input: { id: 'task:t-001', note: '收工' },
+            }, { header: { actor: { kind: 'bot', id: 'bot-dir' } } });
             expect(res).toMatchObject({ ok: true, status: 'closed' });
         } finally {
             transport.close();
@@ -261,8 +260,8 @@ describe('auto 挡：不自动关 Work；调 works.accept(带结案描述) 才�
             await seedDoneItem('task:t-001', 'Work 自己覆写 auto 的活');
             await binding.invoke('diy.works.update', { input: { id: 'task:t-001', approvalMode: 'auto' } });
             const res = await binding.invoke<unknown, { ok: boolean; status: string }>('diy.works.accept', {
-                input: { id: 'task:t-001', actor: { kind: 'bot', id: 'bot-dir' }, note: 'Work 覆写 auto' },
-            });
+                input: { id: 'task:t-001', note: 'Work 覆写 auto' },
+            }, { header: { actor: { kind: 'bot', id: 'bot-dir' } } });
             expect(res).toMatchObject({ ok: true, status: 'closed' });
         } finally {
             transport.close();
