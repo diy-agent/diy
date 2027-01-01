@@ -901,6 +901,40 @@ describe('TurnEngine', () => {
         expect(h.session.stats().summary).toBeUndefined();
     });
 
+    it("strategy 切换（#334 u5）：'recompute' 走全重算（摘要策略）/ 'fold' 仍 simple-drop", async () => {
+        let llmCalls = 0;
+        const compactor = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
+            modelKey: () => 'm',
+            sessionId: 'bot:test',
+            generateSummary: async () => {
+                llmCalls += 1;
+                return JSON.stringify({ conclusions: ['C'], changes: [], todos: [], open: [] });
+            },
+        });
+
+        const recompute = makeSession({
+            seed: compressibleSeed,
+            compactor,
+            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, strategy: 'recompute' }),
+        });
+        // 不传 noSummary：默认听配置 strategy → 摘要策略（全重算压缩）
+        const e1 = await recompute.session.forceCompact({ keepTurns: 1 });
+        expect(e1?.strategy).toBe('summary-fold-drop');
+        expect(e1?.summarized).toBe(true);
+        expect(llmCalls).toBe(1);
+
+        const fold = makeSession({
+            seed: compressibleSeed,
+            compactor,
+            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, strategy: 'fold' }),
+        });
+        const e2 = await fold.session.forceCompact({ keepTurns: 1 });
+        expect(e2?.strategy).toBe('simple-drop');
+        expect(e2?.summarized).toBe(false);
+        expect(llmCalls).toBe(1);
+    });
+
     it('取消手动压缩：上下文原样、不产生压缩事件', async () => {
         const controller = new AbortController();
         const compactor = createSummaryCompactor({

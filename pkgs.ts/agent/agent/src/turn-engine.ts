@@ -76,6 +76,7 @@ import {
     type CompactEvent,
     type CompactPosition,
     type CompactionBudget,
+    type CompactionNote,
     type CompactionResult,
     type Compactor,
     type TokenUsage,
@@ -2088,18 +2089,21 @@ export class TurnEngine {
              * 再答这一轮的话；而且它**下一轮还在**（以前只插进当轮请求 → 下一轮少一条、前缀断）。
              */
             if (compacted !== null && compacted.summarized !== true && compacted.dropped > 0) {
-                this.appendSelfcheckNote(
-                    selfcheckInstruction(
-                        forcedKeepTurns ?? this.budgetWith({}).keepTurns,
-                        compacted.dropped,
-                        'auto',
-                        this.deps.chatId,
-                        {
-                            ...(compacted.position === undefined ? {} : { position: compacted.position }),
-                            ...(recallDigest === undefined ? {} : { digest: recallDigest }),
-                        },
-                    ),
-                );
+                await this.applyCompactNotes([
+                    {
+                        kind: 'selfcheck',
+                        content: selfcheckInstruction(
+                            forcedKeepTurns ?? this.budgetWith({}).keepTurns,
+                            compacted.dropped,
+                            'auto',
+                            this.deps.chatId,
+                            {
+                                ...(compacted.position === undefined ? {} : { position: compacted.position }),
+                                ...(recallDigest === undefined ? {} : { digest: recallDigest }),
+                            },
+                        ),
+                    },
+                ]);
             }
         } finally {
             watch.settle('compact');
@@ -2487,18 +2491,23 @@ export class TurnEngine {
                             // 换段重建要先落地（登记 known-reset）再重发
                             if (compressed !== null) await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
                             if (compressed !== null && compressed.summarized !== true && compressed.dropped > 0) {
-                                this.appendSelfcheckNote(
-                                    selfcheckInstruction(
-                                        this.budgetWith({}).keepTurns,
-                                        compressed.dropped,
-                                        'auto',
-                                        this.deps.chatId,
-                                        {
-                                            ...(compressed.position === undefined ? {} : { position: compressed.position }),
-                                            ...(recallDigest === undefined ? {} : { digest: recallDigest }),
-                                        },
-                                    ),
-                                );
+                                await this.applyCompactNotes([
+                                    {
+                                        kind: 'selfcheck',
+                                        content: selfcheckInstruction(
+                                            this.budgetWith({}).keepTurns,
+                                            compressed.dropped,
+                                            'auto',
+                                            this.deps.chatId,
+                                            {
+                                                ...(compressed.position === undefined
+                                                    ? {}
+                                                    : { position: compressed.position }),
+                                                ...(recallDigest === undefined ? {} : { digest: recallDigest }),
+                                            },
+                                        ),
+                                    },
+                                ]);
                             }
                         }
                         if (canGo && decision?.cause === 'prefix') {
@@ -2825,15 +2834,18 @@ export class TurnEngine {
          */
         const contextId = `ctx-${compactId.replace(/^c-/, '')}`;
         /*
-         * **默认不生成摘要**（用户 2026-12-09：压缩默认不取摘要，统一走「折叠 + 自查」）。
-         *
-         * 什么时候才用摘要策略：
-         *   · 调用方明确要（`noSummary === false`）—— 手动压缩面板里将摘要开关打开；
-         *   · 或者已经带着一份现成摘要过来（`providedSummary`）—— bot 自己写了检查点、
-         *     走 compress 工具落盘时，那份文本仍要经过摘要策略写进折叠说明。
-         * 自动压缩（轮首按水位压、超窗自救压）两条都不满足 ⇒ 只折叠、不调 LLM。
+         * 选策略（#334 u5 配置化，2027-01-01 共识）：compact.yaml 的 `strategy` ——
+         *   · `fold`（缺省）= 省略折叠（simpleCompactor，不调 LLM；用户 2026-12-09：默认不取摘要）；
+         *   · `recompute` = 全重算压缩（createSummaryCompactor：LLM 对丢弃段重新摘要）。
+         * 调用方显式给的摘要开关优先：`noSummary === true`（面板关掉摘要）硬走 fold；
+         * `noSummary === false`（面板打开摘要）或带现成 `providedSummary`（bot 写的检查点）走摘要；
+         * 都没给（自动压缩 / 超窗自救 / 引擎内部）⇒ 听配置 strategy（缺省 fold）。
          */
-        const useSummary = options.noSummary === false || options.providedSummary !== undefined;
+        const strategy = this.deps.compactSettings?.().strategy;
+        const useSummary =
+            options.noSummary === true
+                ? false
+                : options.noSummary === false || options.providedSummary !== undefined || strategy === 'recompute';
         const compactor = useSummary ? this.compactor : simpleCompactor;
 
         // 压缩 = 一条子 span（`diy.compact`）：它常常是「这一轮为什么慢」的答案 ——
@@ -2922,7 +2934,14 @@ export class TurnEngine {
         // 一条 note 在头部（note 没有 seq，交给 deriveCompactPosition 去跳也行，但直接给
         // 压缩结果更准确：那条 note 不是「保留段里的一条」）。
         const position = deriveCompactPosition(result);
-        await this.applyCollapsedNote(result.summary, position);
+        const collapsedNote = this.collapsedNoteOf(result.summary, position);
+        // 统一 note 出口（#334 u5）：策略自己给的 notes（CompactionResult.notes）在前，再拼上折叠说明
+        const notes: CompactionNote[] = [
+            ...(result.notes ?? []),
+            ...(collapsedNote === undefined ? [] : [collapsedNote]),
+        ];
+        result.notes = notes;
+        await this.applyCompactNotes(notes);
         // 任何一次成功落账的压缩（手动 / 轮首 / 超窗 / 兜底）都把 transcript 变短了：
         // 之前轮内打下的 pending 标记是对压缩前 transcript 的估算，此时已过期 ——
         // 不清掉的话，缩小的 transcript 在下一轮轮首还会被 force 再压一次（白断热缓存）。
@@ -3021,54 +3040,56 @@ export class TurnEngine {
     }
 
     /**
-     * 自动压缩刚压完：把「八维自查指令」作为一条 `notify.compact` 信封**钉进 transcript**。
+     * 压缩说明的**统一 note 出口**（#334 u5）：`notes[]` 里的每条都走这里落地 ——
+     *   · `collapsed`：折叠说明（transcript 头部，只保留一条、替换上一条；摘要正文在 entry.summary）；
+     *   · `selfcheck`：自查指令（钉在 transcript 尾部；下次压缩时一起被裁掉）。
      *
-     * 以前它只插在「刚压完的那一轮」的请求里（一次性 `postCompactEntries`），下一轮就没了 ——
-     * 于是每次压缩后下一轮的消息列表都在同一位置少一条 → 缓存前缀断掉、又没有 reset 记录 →
-     * 成本归因误判成「我们破坏缓存（self）」（2026-12-19 实测：turn 4 s0 归因 self、多付 $0.003）。
-     * 现在它与折叠说明一样随历史保留（`origin: 'note'`）：下次压缩时一起被裁掉，要找回状态
-     * 再发新的自查指令。
+     * 说明条**也是信封**（a1：模型收到的每条 user 消息都是合法 YAML）：它是机器事件
+     * （`notify.kind = 'compact'`），走 `notify:` 而不是 `chat:` —— 自动生成的元数据不能伪装成
+     * 用户说的话（##310 硬规则）。原来 `applyCollapsedNote` / `appendSelfcheckNote` 两条硬编码路径
+     * 合并到这里（同一个信封形状 + 同一个 `origin:'note'`）。
      */
-    private appendSelfcheckNote(text: string): void {
-        const envelope: EnvelopeParts = { notify: [{ kind: 'compact', summary: text }] };
-        this.transcript.push({
-            message: { role: 'user', content: userEnvelope(envelope) },
-            origin: 'note',
-            // 结构化信封跟着走：重启 re-load 时靠它判断「已升级」而不重包（见构造函数 legacy 升级）
-            envelope,
-        });
+    private async applyCompactNotes(notes: readonly CompactionNote[]): Promise<void> {
+        for (const note of notes) {
+            const envelope: EnvelopeParts = { notify: [{ kind: 'compact', summary: note.content }] };
+            if (note.kind === 'collapsed') {
+                if (this.transcript[0]?.origin === 'note') this.transcript.shift();
+                this.transcript.unshift({
+                    message: { role: 'user', content: userEnvelope(envelope) },
+                    origin: 'note',
+                    // 结构化信封存一份——重启后不得被 legacy 升级重包（2026-12-19 真 bug）
+                    envelope,
+                    // **总是**写（空串也算「这条说明里没有摘要」）：缺键表示老快照，那才走正文剪裁。
+                    summary: note.summary ?? '',
+                });
+                // 压缩占位也落表（2026-12-12，u256）：u257 之后 `load()` 只读表，缺了它上下文会「断层」
+                const head = this.transcript[0];
+                if (head !== undefined) await this.deps.journal?.recordNote?.(head);
+                continue;
+            }
+            // selfcheck：自动压缩压完「八维自查指令」钉进 transcript（以前只插当轮请求，下一轮少一条 →
+            // 前缀断掉；现在与折叠说明一样随历史保留，下次压缩一起被裁）。
+            this.transcript.push({
+                message: { role: 'user', content: userEnvelope(envelope) },
+                origin: 'note',
+                // 结构化信封跟着走：重启 re-load 时靠它判断「已升级」而不重包（见构造函数 legacy 升级）
+                envelope,
+            });
+        }
     }
 
     /**
-     * 压缩说明只保留一条，且始终在最前面；后续摘要由策略基于旧说明重新生成。
-     *
-     * 说明条**也是信封**（a1：模型收到的每条 user 消息都是合法 YAML）：
-     * 它是一起机器事件（`notify.kind = 'compact'`），所以走 `notify:` 而不是 `chat:` ——
-     * 这些自动生成的元数据不能伪装成“用户说的话”（##310 那条硬规则）。
+     * 折叠说明的 note（#334 u5）：没要写的（collapsed=0 且没摘要）⇒ undefined。
+     * 摘要沿用上一条 note 的（`currentSummary`）；头部 = `[更早的 N 条消息已折叠]` + 找回指引。
      */
-    private async applyCollapsedNote(summary?: string, position?: CompactPosition): Promise<void> {
-        if (this.collapsed === 0 && summary === undefined) return;
-        let previousSummary = '';
-        if (this.transcript[0]?.origin === 'note') {
-            previousSummary = this.currentSummary() ?? '';
-            this.transcript.shift();
-        }
+    private collapsedNoteOf(summary: string | undefined, position?: CompactPosition): CompactionNote | undefined {
+        if (this.collapsed === 0 && summary === undefined) return undefined;
+        const previousSummary = this.transcript[0]?.origin === 'note' ? (this.currentSummary() ?? '') : '';
         const body = summary ?? previousSummary;
-        const text = [this.collapsed > 0 ? collapsedNoteHead(this.collapsed, position) : '', body]
+        const content = [this.collapsed > 0 ? collapsedNoteHead(this.collapsed, position) : '', body]
             .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
             .join('\n\n');
-        const envelope: EnvelopeParts = { notify: [{ kind: 'compact', summary: text }] };
-        this.transcript.unshift({
-            message: { role: 'user', content: userEnvelope(envelope) },
-            origin: 'note',
-            // 同上：结构化信封存一份——重启后不得被 legacy 升级重包（2026-12-19 真 bug）
-            envelope,
-            // **总是**写（空串也算“这条说明里没有摘要”）：缺键表示老快照，那才走正文剪裁。
-            summary: body,
-        });
-        // 压缩占位也落表（2026-12-12，u256）：u257 之后 `load()` 只读表，缺了它上下文会「断层」
-        const note = this.transcript[0];
-        if (note !== undefined) await this.deps.journal?.recordNote?.(note);
+        return { kind: 'collapsed', content, summary: body };
     }
 
     private async drainPending(): Promise<void> {

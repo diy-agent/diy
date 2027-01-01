@@ -286,7 +286,7 @@ export function CompactConfigView() {
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                         Work #334：触发与目标统一为 ceilingRatio / foldToRatio 一对比例；未填项走缺省。
                         标「落地后生效」的字段目前只落配置契约、运行时尚未消费（已生效：ceilingRatio / foldToRatio /
-                        minCollapsibleChars / keepTurns / foldHeadChars / foldTailChars）。
+                        minCollapsibleChars / keepTurns / foldHeadChars / foldTailChars / strategy）。
                     </p>
                 </div>
 
@@ -304,7 +304,7 @@ export function CompactConfigView() {
                         </select>
                     </label>
                     <p className="text-xs leading-relaxed text-muted-foreground">
-                        u5 落地后生效：当前运行时只有 fold（省略折叠）。
+                        strategy：fold = 省略折叠（simple-drop，不调 LLM）· recompute = 全重算压缩（LLM 摘要）。
                     </p>
                     {FIELDS.map((field, index) => (
                         <div key={field.key} className={index === 0 ? 'border-t border-border pt-3' : 'border-t border-border pt-3'}>
