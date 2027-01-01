@@ -221,6 +221,19 @@
         "typescript": "^7.0.2",
       },
     },
+    "pkgs.ts/agent/agent-watch": {
+      "name": "@diy-agent/agent-watch",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/watch": "*",
+      },
+      "devDependencies": {
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/agent/agents-chain": {
       "name": "@diy-agent/agents-chain",
       "version": "0.1.1",
@@ -1135,6 +1148,8 @@
     "@diy-agent/agent-ui": ["@diy-agent/agent-ui@workspace:pkgs.ts/ui/agent-ui"],
 
     "@diy-agent/agent-ui-shadcn": ["@diy-agent/agent-ui-shadcn@workspace:pkgs.ts/ui/agent-ui-shadcn"],
+
+    "@diy-agent/agent-watch": ["@diy-agent/agent-watch@workspace:pkgs.ts/agent/agent-watch"],
 
     "@diy-agent/agents-chain": ["@diy-agent/agents-chain@workspace:pkgs.ts/agent/agents-chain"],
 
