@@ -323,7 +323,7 @@ describe('轮内护栏：折点锁住 / 再超才再折一档（#334 u2 P0 不�
         expect(r1.foldedIds).toEqual(['t1']);
         expect(toolValues(r1.messages)[0]).toContain('已省略');
 
-        // 下一步：把 foldedIds 传回（模拟 agent 的 guardFoldedIds 台账）→ 视图仍是折的（不摆回）
+        // 下一步：把 foldedIds 传回（调用方的折点台账）→ 视图仍是折的（不摆回）
         const r2 = watermarkOf(m1, { ...OPTS, foldedIds: r1.foldedIds }).result!;
         expect(r2).not.toBeNull();
         expect(r2.foldedIds).toEqual(['t1']);

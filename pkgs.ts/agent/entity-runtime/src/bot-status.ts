@@ -37,6 +37,8 @@ import type { BotOutcome, Item } from '@diy-agent/agent';
 const NOTICE_OUTCOMES: Readonly<Record<string, BotOutcome>> = {
     'max-tokens': 'truncated',
     'max-steps': 'max-steps',
+    // 轮内水位到线打断（#348）：不是故障（轮外会自动压缩后继续）—— 映射到 interrupted（不算“需要你看一看”）
+    'context-watermark': 'interrupted',
     'content-filter': 'filtered',
     'tool-mismatch': 'tool-mismatch',
     // 看门狗判的超时（2026-11-30 补）：漏了它 = 失联的轮次在状态里读成"正常"

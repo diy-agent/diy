@@ -1367,6 +1367,8 @@ export interface TurnEndReason {
         | 'filtered'
         | 'tool-mismatch'
         | 'interrupted'
+        /** 轮内上下文到了水位线（W×ceilingRatio）→ 本轮被打断，轮外自动压缩后继续（#348） */
+        | 'context-watermark'
         | 'stalled'
         | 'unknown'
         | 'error';
@@ -1396,6 +1398,12 @@ export interface TurnEndReason {
     awaiting?: string;
     /** `stalled` 时：多久没有进展（毫秒） */
     idleMs?: number;
+    /**
+     * `context-watermark` 时：被打断那一轮的**原轮首消息**（截到 ~500 字）。
+     *
+     * 继续轮要把它原话给 bot（“接着被打断的那一轮，原来要干的是这个”）。
+     */
+    triggerText?: string;
 }
 
 // ── bot 状态投影（`diy.bots.rows`）────────────────────────────────
@@ -1484,6 +1492,8 @@ export type AgentEvent =
           maxOutputTokens: number;
           /** 本轮的步数上限（`max-steps` 判据：撞到它且上游还想继续才算掐停） */
           maxSteps?: number;
+          /** 轮内水位到线把本轮打断了（#348）：不是上游说完，是被我们叫停的 */
+          watermarkInterrupt?: true;
       }
     | { seq: number; type: 'run.completed'; turnId: string }
     | {

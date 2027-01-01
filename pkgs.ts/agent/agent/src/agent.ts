@@ -20,7 +20,7 @@ import { localISOString } from '@diy-agent/time';
 import { sha256Hex } from './sha256';
 
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
-import { cacheExpiredTriggerOf, CACHE_COMPACT_MIN_TOKENS, estimateMessagesTokens, guardFoldCutIndexOf, guardFoldSigOf, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
+import { cacheExpiredTriggerOf, CACHE_COMPACT_MIN_TOKENS, diagnoseWatermark, estimateMessagesTokens } from './context-guard';
 import type { CompactSettings } from '@diy-agent/compaction';
 import { scrubMedia } from './media-scrub';
 import { contextWithSpan, endChildSpan, startChildSpan } from './tracing';
@@ -257,43 +257,21 @@ export interface RunOptions {
      */
     stopWhen?: RunStopWhen;
     /**
-     * 模型窗口（token）。给了就在**每一步**把超量的工具输出折叠掉（见 `context-guard.ts`）——
-     * 压缩只在轮首看一次水位，而 200 步的轮次能把请求从 20 万堆到 100 万（2026-11-27 实证）。
-     * 未知 ⇒ 不轧（不猜窗口，与压缩判据同一条规矩）。
+     * 模型窗口（token）。给了就在**每一步**看水位（`diagnoseWatermark`，见 `context-guard.ts`）——
+     * 到线就**打断本轮**（#348：交给轮外「压缩轮」压，不再折视图）。
+     * 未知 ⇒ 不判（不猜窗口，与压缩判据同一条规矩）。
      */
     windowTokens?: number;
     /**
-     * 轮内首次超线（本步要发的东西超过触发线）或缓存过期时叫一次：**让 session 真压一次**。
+     * 轮内首次超线（本步要发的东西超过触发线）或缓存过期时叫一次（一轮最多一次）：
      * kind = 'watermark'（token 超线）/ 'cache-expired'（idle ≥ TTL 且上下文够大）。
      *
-     * 为什么在轮内也要压（2026-12-12 用户裁：自动压缩与手动压缩统一）：只折叠的话，
-     * 历史一条没少、下一步还要再折一遍，而且折点每步变一次、prompt 缓存每步全 miss。
-     * 这里只负责**通知**（session 拿得到 turn/turnId，压缩与落卡都在它那侧）；
-     * 本步仍然用折叠后的消息发（消息是 SDK 累积的，压缩改变不了本步）。
-     * 一轮最多叫一次。
-     *
-     * 返回 `true` = 已由它处理了本步的换段（真压了 / 登记了 guard-fold）；返回 `false` / `void` = 没处理
-     * （压不动 / 压的时候抛了错）—— 此时若本步折叠改了前缀，调用方会补调 `onGuardFold` 登记换段。
-     *
-     * ⚠ 2026-12-31（Work #321 起）：轮内**不再真压**（真压留给下一轮轮首的统一判定
-     * `shouldCompact`）—— `onWatermark` 现在只是「本步看到了触发条件」的**通知**（宿主打 pending 标记）。
-     * 轮内折叠视图的换段登记一律走 `onGuardFold`，不再用本回调返回值抑制。
+     * 只负责**通知**（宿主打 pending 标记）—— 真压留给下一轮轮首的统一判定 `shouldCompact`（Work #321）；
+     * 超线另外**打断本轮**（`watermarkInterrupt` → 轮外压缩轮 + 继续轮，#348）。
      */
     onWatermark?: (kind: 'watermark' | 'cache-expired') => Promise<boolean | void> | boolean | void;
-    /**
-     * 轮内水位折叠视图（`guarded`）**本步改了折点**（折了多少条变了）时叫一次。
-     *
-     * 与 `onWatermark` 分工：`onWatermark` 是「首次超线 → 真压一次」（一轮一次，且可能压不动）；
-     * 这个是「折叠视图又变了 → 再登记一条换段」。折叠是「按 token 从最早折到 target」算的 ——
-     * 后续步骤 token 还在涨，折点会继续前移（多折几条更早的工具输出），前缀就再破一次；
-     * 只登记一次的话下一步会被发前预检判成 unexpected，prefix 重建两次用尽即整轮报错
-     * （2026-12-31 实测 A-big-read：一轮 12 步后撞 #39 条消息变 + 重建 2 次 → 整轮失败）。
-     */
-    onGuardFold?: () => Promise<void> | void;
-    /** 压缩配置（`compact.yaml` 的 ratio 一对：轮内护栏与轮首压缩共用；thunk 热生效） */
+    /** 压缩配置（`compact.yaml` 的 ratio 一对：轮内水位与轮首压缩共用；thunk 热生效） */
     getCompactSettings?: () => CompactSettings | undefined;
-    /** 工具输出原文位置（toolCallId → resume；与 `truncated.resume` 同形）—— 折时写进头里（#334 u3） */
-    toolOutputResumeOf?: (toolCallId: string) => string | undefined;
     /** 模型 prompt cache TTL 估计（ms）：用于缓存过期触发；不传 = 不判断缓存过期 */
     cacheTtlMsOf?: (modelKey: string) => number | undefined;
     /** 上一轮模型请求**结束**时刻（本步 step 0 判 idle 用；轮内后续步用 lastCallEndedAt） */
@@ -524,10 +502,11 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let emittedAtStall: boolean | undefined;
     /** 轮内首次超线是否已经叫过 `onWatermark`（一轮只压一次，不每步压） */
     let watermarkCompacted = false;
-    /** 上一步折叠视图的结构签名（undefined = 上一步没折；变了才再登记换段） */
-    let lastGuardFoldSig: string | undefined;
-    /** 折叠台账（#334）：已折过的 toolCallId —— 折点锁住，只增不减（下一步原样传回给 watermarkOf） */
-    let guardFoldedIds: string[] = [];
+    /**
+     * 轮内水位到线（#348）：本轮**到此为止**（本步做完就停），交给轮外新开「压缩轮」。
+     * 以前这里是折视图（guard）；现在不折了 —— 轮内 / 轮首同一套压缩（轮首 compactor）。
+     */
+    let watermarkInterrupt = false;
     /**
      * 本步 `prepareStep` 注入的 `vars:` 增量原文（没有变化 = undefined）。
      *
@@ -766,6 +745,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         // （如 loop_report 受理成功 / ask 发出提问），引擎不认工具名 / 结果形状 —— 依赖倒置。
         stopWhen: [
             stepCountIs(maxSteps),
+            // 轮内水位到线（#348）：本步做完就停 → 本轮打断，轮外开压缩轮 + 继续轮
+            () => watermarkInterrupt,
             ...(injectedStop === undefined
                 ? []
                 : [
@@ -805,26 +786,22 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             const watermarked =
                 options.windowTokens === undefined || stepNumber === 0
                     ? null
-                    : watermarkOf(messages, {
+                    : diagnoseWatermark(messages, {
                           windowTokens: options.windowTokens,
                           fixedTokens: systemTokens,
-                          ...(compactSettings === undefined
-                              ? {}
-                              : {
-                                    ceilingRatio: compactSettings.ceilingRatio,
-                                    foldToRatio: compactSettings.foldToRatio,
-                                    minCollapsibleChars: compactSettings.minCollapsibleChars,
-                                    foldHeadChars: compactSettings.foldHeadChars,
-                                    foldTailChars: compactSettings.foldTailChars,
-                                }),
-                          ...(options.toolOutputResumeOf === undefined
-                              ? {}
-                              : { resumeOf: options.toolOutputResumeOf }),
-                          foldedIds: guardFoldedIds,
+                          ...(compactSettings === undefined ? {} : { ceilingRatio: compactSettings.ceilingRatio }),
                       });
-            if (watermarked?.result != null) guardFoldedIds = watermarked.result.foldedIds;
-            const guarded = watermarked?.result ?? null;
-            if (watermarked !== null) logWatermark(watermarked.diagnosis, watermarked.result);
+            /*
+             * 轮内到线（#348）：**打断本轮，不再折视图**。
+             * 以前这里折掉最早的 tool 输出（只改当步视图），折点 / 换段 / 预检都是为它服务的复杂度；
+             * 现在统一成「轮外压缩」：本步做完停止本轮 → 轮外开「压缩轮」（轮首 shouldCompact →
+             * compact 同一套 compactor）→ 再开「继续轮」接着干。
+             */
+            const hitWatermarkLine =
+                watermarked !== null &&
+                watermarked.trigger !== undefined &&
+                watermarked.before >= watermarked.trigger;
+            if (hitWatermarkLine) watermarkInterrupt = true;
             /*
              * 缓存过期触发（与 token 水位共用同一次 onWatermark）：
              *   idle = 上一次模型请求起始时刻 → 现在；idle ≥ 模型 TTL 且上下文够大 ⇒ 视为自动压缩时机。
@@ -841,36 +818,19 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     ? {}
                     : { minTokens: options.cacheCompactMinTokens }),
             });
-            const triggerKind = guarded !== null ? 'watermark' : cacheExpired ? 'cache-expired' : null;
+            const triggerKind = hitWatermarkLine ? 'watermark' : cacheExpired ? 'cache-expired' : null;
             /*
-             * 轮内首次超线 / 缓存过期：**只通知（打 pending 标记），不在轮内真压**（Work #321，2026-12-31）。
-             *
-             * 以前轮内真压一次（作为「自动压缩统一」的手段），但本轮后续请求仍用压缩前的旧快照发，
-             * 换段登记被后续请求越过 → 下一轮预检判 unexpected → 兜底再删一次历史。
-             * 现在：本步仍按折叠视图发（SDK 累积的消息改不了）；真压留到下一轮轮首由
-             * `shouldCompact` 统一判定（水位 / 缓存 TTL 走同一条）。
+             * 轮内首次超线 / 缓存过期：**只通知（打 pending 标记）**；超线还要打断本轮（见上面 watermarkInterrupt）。
+             * 真压一律留到下一轮轮首由 `shouldCompact` 统一判定（Work #321 的结论）。
              */
             if (triggerKind !== null && !watermarkCompacted) {
                 watermarkCompacted = true;
                 await options.onWatermark?.(triggerKind);
             }
-            // 折叠视图本步变了（折点前移 / 多折一条）⇒ 前缀又破了一次，登记换段（否则预检判 unexpected）。
-            // 签名是结构量（policy.name + cutIndex + sorted(foldedToolCallIds) —— #334）：
-            // 追加新消息 / 涨 token 都不算变；只有真的多折了才变。
-            if (guarded === null) {
-                lastGuardFoldSig = undefined;
-            } else {
-                const foldSig = guardFoldSigOf(guarded.foldedIds, guardFoldCutIndexOf(messages, guarded.foldedIds));
-                const changed = lastGuardFoldSig !== foldSig;
-                lastGuardFoldSig = foldSig;
-                if (changed) await options.onGuardFold?.();
-            }
-            const base = guarded === null ? messages : guarded.messages;
             // ② 变量增量（不折它：它是本步的新信息，而且很小）
             const delta = (await options.takeDelta?.()) ?? '';
             pendingDeltaText = delta === '' ? undefined : delta;
-            if (delta !== '') patch.messages = [...base, { role: 'user', content: delta }];
-            else if (guarded !== null) patch.messages = base;
+            if (delta !== '') patch.messages = [...messages, { role: 'user', content: delta }];
             return patch;
         },
         /**
@@ -1456,12 +1416,24 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     // tool-mismatch（一条假错误 notice）。优先于下面的 max-steps。
     if (extraStopHit && finishReason === 'tool-calls') finishReason = 'stop';
 
+    // 轮内水位到线打断（#348）：本步是被我们叫停的，不是上游说完 —— 同 extraStopHit 的改写口径。
+    if (watermarkInterrupt && finishReason === 'tool-calls') finishReason = 'stop';
+
     // 撞到步数上限：只有「上游还想继续调工具」（finish=tool-calls）才算"是被上限掐停的"。
     // 第 200 步刚好自然说完（finish=stop）不改写 —— 那不是掐停，别把正常收尾降级成未完成。
     if (hitStepCap && finishReason === 'tool-calls') finishReason = 'max-steps';
 
     await flushUncommittedDelta();
-    yield { seq: ++seq, type: 'run.finished', turnId, finishReason, steps, maxOutputTokens, maxSteps };
+    yield {
+        seq: ++seq,
+        type: 'run.finished',
+        turnId,
+        finishReason,
+        steps,
+        maxOutputTokens,
+        maxSteps,
+        ...(watermarkInterrupt ? { watermarkInterrupt: true as const } : {}),
+    };
     yield { seq: ++seq, type: 'message.completed', messageId };
     yield { seq: ++seq, type: 'run.completed', turnId };
 }
@@ -1524,41 +1496,6 @@ function captureFailedTurn(
         facts: input.facts,
         ...(input.timing === undefined ? {} : { timing: input.timing }),
         ...(input.producedChars === undefined ? {} : { producedChars: input.producedChars }),
-    });
-}
-
-/**
- * 轮内水位的一行诊断（只在**真的到线**时写，平常一步都不记）。
- *
- * 三种结局必须分得清（`stuck` / `partial` 都是真正的危险状态，不是「一切正常」）：
- *   · 折够了 ⇒ INFO「折了几条」，证明门真的关上了；
- *   · 折不动 ⇒ WARN「超线了但一条都折不动」，带 `foldableChars` —— 0 就意味着
- *     这一轮涨的东西不在工具输出里（模型自己写的长文 / 参数里的长 content）；
- *   · 折了但还是超线（长文本不够多 / 大头在别处）⇒ WARN `partial`：请求照样会超，
- *     但至少日志里说得出「我们试过、只减了这么多」。
- */
-function logWatermark(diagnosis: WatermarkDiagnosis, result: WatermarkResult | null): void {
-    const trigger = diagnosis.trigger;
-    if (trigger === undefined || diagnosis.before < trigger) return;
-    const stillOver = result !== null && result.after >= trigger;
-    const outcome = result === null ? 'stuck' : stillOver ? 'partial' : 'collapsed';
-    const attributes = {
-        before: diagnosis.before,
-        trigger,
-        ...(diagnosis.target === undefined ? {} : { target: diagnosis.target }),
-        foldableChars: diagnosis.foldableChars,
-        ...(result === null ? {} : { collapsed: result.collapsed, after: result.after }),
-        outcome,
-    };
-    agentLog.emit({
-        severityNumber: outcome === 'collapsed' ? SeverityNumber.INFO : SeverityNumber.WARN,
-        body:
-            outcome === 'stuck'
-                ? '轮内水位：超线但一条都折不动'
-                : outcome === 'partial'
-                  ? '轮内水位：折了仍超线'
-                  : '轮内水位：已折叠早期工具输出',
-        attributes,
     });
 }
 
