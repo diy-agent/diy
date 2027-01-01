@@ -21,7 +21,14 @@ import { cpus, homedir, loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 
-import { cwdInfoOfChat, latestWorktreeOf, type CwdInfo } from '@diy-agent/diy-runtime';
+import {
+    buildOverlapReport,
+    checkpointRepoWorktrees,
+    collectWorktreeChanges,
+    cwdInfoOfChat,
+    latestWorktreeOf,
+    type CwdInfo,
+} from '@diy-agent/diy-runtime';
 import type { DiyAppInfo } from '@diy-agent/diy-runtime';
 import { customSkillDirsOf, expandHome, guardLocalRequest, isPathWithinRoots } from '@diy-agent/diy-runtime';
 import { readBody, bundledSkillsDir, diyInstalledSkillsDir, installBundledSkills, skillRoots } from '@diy-agent/skills';
@@ -4611,6 +4618,56 @@ export async function createDiyApp(opts: {
                     });
                 },
             },
+            {
+                id: 'worktree-checkpoint',
+                title: 'worktree 半成品快照',
+                desc: '给未提交的 worktree 落 wip(checkpoint) 提交（防半成品长期躺在工作区丢；不 push）',
+                doc: {
+                    summary:
+                        '扫各项目仓库的 <repo>.worktrees/*：有未提交改动的做一次 wip(checkpoint) 提交（快照，不 push）；干净的 / 正在 rebase·merge·cherry-pick 中间态 / index.lock 在（worker 正在做 git 操作）的跳过。只动 worktree，不碰主仓工作树。',
+                    targets: [
+                        '目录 <项目目录>.worktrees/<标识>/（各 project 的 dir；dir 为空的跳过）：只动 worktree。',
+                        '判据：git status --porcelain 非空 → git add -A + git commit --no-verify -m "wip(checkpoint): 自动快照未提交改动（<本地时间+偏移>）"。',
+                        '跳过：干净 / rebase·merge·cherry-pick·revert·bisect 中间态 / index.lock 在 / commit 失败（记 reason，不打断其它 worktree）。',
+                        '不 push、不改 main、不删分支。',
+                    ],
+                    example:
+                        '例：worker 在 332-dev-chain 里改了 3 个文件还没提交 → 到点自动落一个 wip(checkpoint) 提交；worker 照常继续改 / 提交 / push（PR 前可 squash 掉）。\n例：干净 worktree → 跳过（reason=clean）；正在 rebase → 跳过（reason=in-progress:rebase-merge）。',
+                },
+                defaultIntervalHours: 0.5,
+                initialDelayMs: 3 * 60 * 1000,
+                run: async (ctx) => {
+                    const projects = await store.listProjects();
+                    const repoDirs = [
+                        ...new Set(
+                            projects
+                                .map((project) => project.dir)
+                                .filter((dir): dir is string => typeof dir === 'string' && dir.trim() !== '')
+                                .map((dir) => expandHome(dir)),
+                        ),
+                    ];
+                    const results: Array<{ worktree: string; committed: boolean; files: number; reason?: string }> = [];
+                    for (const repoDir of repoDirs) {
+                        if (ctx.signal.aborted) break;
+                        ctx.progress(`检查 ${repoDir}.worktrees`);
+                        results.push(...checkpointRepoWorktrees(repoDir));
+                    }
+                    const committed = results.filter((result) => result.committed);
+                    const files = committed.reduce((sum, result) => sum + result.files, 0);
+                    return {
+                        summary:
+                            committed.length === 0
+                                ? `无需快照（扫了 ${String(results.length)} 个 worktree，没有未提交改动）`
+                                : `给 ${String(committed.length)} 个 worktree 落 wip(checkpoint) 提交（共 ${String(files)} 个文件）`,
+                        stats: {
+                            repos: repoDirs.length,
+                            worktrees: results.length,
+                            committed: committed.length,
+                            files,
+                        },
+                    };
+                },
+            },
         ],
     });
     maintenanceScheduler = maintenance;
@@ -5158,13 +5215,53 @@ export async function createDiyApp(opts: {
                         });
                     }
                     const requestId = input.requestId ?? `spawn:${crypto.randomUUID()}`;
+                    // 文件范围 overlap 预检（Work #332 u2）：并行派活时，先看一眼其他活跃 worktree 已改了
+                    // 哪些文件（互撞 / 与本次声明的 fileScope 撞）。只告警不拦：撞车了要不要拆由 owner 定。
+                    let overlap:
+                        | {
+                              active: Array<{ worktree: string; files: number }>;
+                              collisions: Array<{ path: string; worktrees: readonly string[] }>;
+                              scopeHits: Array<{ path: string; worktrees: readonly string[] }>;
+                              warnings: readonly string[];
+                          }
+                        | undefined;
+                    try {
+                        const projectOfWork = await store.projectOf(work.projectId);
+                        const repoDirRaw = work.dir ?? projectOfWork?.dir ?? null;
+                        if (repoDirRaw !== null && repoDirRaw.trim() !== '') {
+                            const sets = collectWorktreeChanges(expandHome(repoDirRaw), {
+                                excludePrefix: `${String(work.number)}-`,
+                            });
+                            const report = buildOverlapReport(sets, input.fileScope ?? []);
+                            overlap = {
+                                active: report.active.map((set) => ({ worktree: set.worktree, files: set.files.length })),
+                                collisions: report.collisions.slice(0, 12),
+                                scopeHits: report.scopeHits.slice(0, 12),
+                                warnings: report.warnings,
+                            };
+                            if (report.warnings.length > 0) {
+                                log.warn('works.spawn: 文件范围 overlap 预检命中', {
+                                    workId: work.id,
+                                    warnings: report.warnings,
+                                });
+                            }
+                        }
+                    } catch (error) {
+                        log.warn('works.spawn: overlap 预检失败（忽略，不影响派活）', { error: String(error) });
+                    }
+                    const overlapBlock =
+                        overlap !== undefined && overlap.warnings.length > 0
+                            ? `\n\n⚠️ 文件范围预检（派活时，别撞车）：\n${overlap.warnings
+                                  .map((warning) => `- ${warning}`)
+                                  .join('\n')}\n这些文件别的活跃 worktree 已经在改：尽量不动；真要动，在自己的 worktree 里窄范围改并在回执里说明。`
+                            : '';
                     const prompt =
-                        input.prompt ??
-                        buildWorkerPrompt({
-                            title: input.title ?? work.title,
-                            ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
-                            ...(input.plan === undefined ? {} : { plan: input.plan }),
-                        });
+                        (input.prompt ??
+                            buildWorkerPrompt({
+                                title: input.title ?? work.title,
+                                ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
+                                ...(input.plan === undefined ? {} : { plan: input.plan }),
+                            })) + overlapBlock;
                     const { worker, created } = await store.assignWorker({
                         workId: work.id,
                         parentBotId,
@@ -5188,7 +5285,7 @@ export async function createDiyApp(opts: {
                         });
                     }
                     const childSpec = (await store.workerChatOf(workerSessionId)) ?? (await requireBot(workerSessionId)).spec;
-                    return { work: domainRowOf(childSpec), worker, created, messageId };
+                    return { work: domainRowOf(childSpec), worker, created, messageId, ...(overlap === undefined ? {} : { overlap }) };
                 },
                 update: async ({ input }) => {
                     // 批 24 v3：task 级工作流（默认工作态：选流 = 工作流态 / null = 普通态）+ 审批挡覆写

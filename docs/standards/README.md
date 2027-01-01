@@ -78,7 +78,7 @@
 ```bash
 ./sha.sh check all          # 全量：tsc + lint + 上表所有「机器强判 / 棘轮存量」（CI / 提交前）
 ./sha.sh check std          # 只跑规范类：上表的判据 + 索引自洽（不跑 tsc / lint）
-./sha.sh check fast         # 快速：tsc + lint + 廉价护栏（跳过迁移产物 e2e 与规范总表）
+./sha.sh check fast         # 快速：与 check all 同一护栏集合（历史名保留；不再少跑慢护栏）
 ./sha.sh standards          # 按规范名分组出报告（与 check std 同源，但输出按规范名分）
 ./sha.sh standards sync-io  # 只跑一条
 ./sha.sh standards --list   # 只列规范表，不跑

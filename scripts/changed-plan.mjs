@@ -38,6 +38,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { GUARDS } from './check-guards.mjs';
 import { workspaceDirs } from './workspace-dirs.mjs';
 
 const ROOT = path.resolve(process.env.DIY_CHECK_SYNC_ROOT ?? path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
@@ -291,139 +292,24 @@ function addedMatches(paths, re) {
 }
 
 // ── 各护栏的「跑不跑」──────────────────────────────────────────────────────
-// 每条：扫描根（见各脚本头注）+ 判据。**默认跑**，只有明确不相交才跳过。
-const guards = [];
-
-// 产物护栏**不过滤**：它扫的是文件系统（误 emit 的 .js 常被 .gitignore 吞掉，
-// 按 git 改动集判会漏 —— 实测 `pkgs.ts/*/src/x.js` 被忽略时 --changed 绿、全量红）。
-// 而它本身只要 0.13s（一次 find），常驻比「算得准」便宜。
-guards.push({
-  id: 'no-emit',
-  script: 'bash scripts/check-no-emit.sh',
-  run: true,
-  why: '扫文件系统里的包源码目录（0.13s；按 git 改动集判会漏被 .gitignore 吞掉的误 emit）',
-});
-
-// 判据按**内容**：索引里丢了可执行位的是「首行 shebang 是 shell」的文件，
-// 而这类文件不一定叫 `.sh`（如 `bin/diy`）。
-const shTouched = fileList.filter((f) => {
-  if (f.endsWith('.sh')) return true;
-  if (untracked.has(f)) return true; // 新增文件一律看一眼（新脚本 = 最容易丢位）
-  try {
-    return readFileSync(path.join(ROOT, f), 'utf8').slice(0, 200).split('\n')[0].startsWith('#!');
-  } catch {
-    return false; // 已删除 / 二进制
-  }
-});
-guards.push({
-  id: 'exec-bit',
-  script: 'bash scripts/check-exec-bit.sh',
-  run: shTouched.length > 0,
-  why: shTouched.length
-    ? `改动集里有 shell 脚本 / 新文件（${shTouched.slice(0, 3).join(', ')}）`
-    : '没碰任何 shell 脚本（可执行位只在新增/改脚本时会丢）',
-});
-
-// 原子写：扫描根 = pkgs.ts/core/facts/src（2026-12-14 #73：diy-app 删除后只剩它；
-// diy/server 的三处存量未原子化之前不纳入，见 scripts/check-atomic-write.mjs 头注）
-const factsSrc = fileList.filter((f) => f.startsWith('pkgs.ts/core/facts/src/'));
-guards.push({
-  id: 'atomic-write',
-  script: 'bash scripts/check-atomic-write.sh',
-  run: factsSrc.length > 0 || deletedList.length > 0,
-  why: factsSrc.length
-    ? `${factsSrc.length} 个 facts 源文件改动`
-    : deletedList.length
-      ? `有 ${deletedList.length} 个文件被删（白名单里的文件必须存在）`
-      : '没碰 facts 源文件、也没删文件',
-});
-
-// vi.mock 禁令：扫全仓 *.test.ts（2026-12-14 #73：diy-app 删除后不再只有一个测试目录）
-const testFiles = fileList.filter((f) => /\.test\.(ts|tsx)$/.test(f));
-guards.push({
-  id: 'no-vi-mock',
-  script: 'bash scripts/check-no-vi-mock.sh',
-  run: testFiles.length > 0,
-  why: testFiles.length ? `${testFiles.length} 个测试文件改动` : '没碰测试文件',
-});
-
-// 异常码：扫描根 = apps/diy/server；只看**该扫描根下**新增的 `throw new`
-// （删/改不会让存量基线变差，故不必跑）
-const ecRoot = fileList.filter((f) => f.startsWith('apps/diy/server/'));
-const throwsNew = addedMatches(ecRoot, /\bthrow new\b/);
-guards.push({
-  id: 'error-code',
-  script: 'bash scripts/check-error-code.sh',
-  run: throwsNew,
-  why: throwsNew ? 'apps/diy/server 下有新增的 `throw new`' : 'apps/diy/server 下没有新增的 `throw new`（删/改不会让基线变差）',
-});
-
-const manifestTouched = fileList.filter((f) => f.endsWith('package.json'));
-guards.push({
-  id: 'pkg-visibility',
-  script: 'node scripts/check-pkg-visibility.mjs',
-  run: manifestTouched.length > 0,
-  why: manifestTouched.length ? `${manifestTouched.length} 个 package.json 改动` : '没改 package.json',
-});
-
-const syncIo = fileList.filter((f) => f.startsWith('apps/diy/server/'));
-guards.push({
-  id: 'sync-io',
-  script: 'bash scripts/check-sync-io.sh',
-  run: syncIo.length > 0,
-  why: syncIo.length ? `${syncIo.length} 个 apps/diy/server 文件改动` : '没碰 apps/diy/server',
-});
-
-// 迁移指纹表：扫描根 = pkgs.ts/core/migration/src（改了迁移文件就必须重新生成 → 否则运行时比对是错的）
-const migrationSrc = fileList.filter((f) => f.startsWith('pkgs.ts/core/migration/src/'));
-guards.push({
-  id: 'mig-checksums',
-  script: 'node scripts/check-migration-checksums.mjs',
-  run: migrationSrc.length > 0 || deletedList.some((f) => f.startsWith('pkgs.ts/core/migration/src/')),
-  why: migrationSrc.length
-    ? `${migrationSrc.length} 个迁移文件改动（指纹表必须重新生成）`
-    : '没碰迁移文件（指纹表不会过期）',
-});
-
-// 迁移闸门 e2e：扫描根 = 闸门 / 迁移器 / 迁移包（只有这几处会改变「启动进不进迁移页」）
-const gateTouched = fileList.filter(
-  (f) =>
-    f.startsWith('apps/diy/server/') ||
-    f.startsWith('apps/diy/src/workbench/MigrationScreen') ||
-    f.startsWith('pkgs.ts/core/migration/') ||
-    f.startsWith('pkgs.ts/agent/entity-runtime/src/db') ||
-    f.startsWith('pkgs.ts/agent/entity-runtime/src/verify-migrations') ||
-    f.startsWith('scripts/check-migration-gate'),
-);
-guards.push({
-  id: 'mig-gate-e2e',
-  script: 'node scripts/check-migration-gate.mjs',
-  run: gateTouched.length > 0,
-  why: gateTouched.length
-    ? `${gateTouched.length} 个闸门 / 迁移相关文件改动（产物态 e2e 要跑；未构建时脚本自己跳过）`
-    : '没碰闸门 / 迁移相关文件',
-});
-
-const specs = fileList.filter((f) => /(^|\/)AGENTS\.md$/.test(f) || f === 'scripts/specs-unindexed.txt');
-guards.push({
-  id: 'specs',
-  script: 'npx tsx scripts/check-specs.mts',
-  run: specs.length > 0 || deletedList.length > 0,
-  why: specs.length
-    ? `${specs.length} 个 AGENTS.md / 基线文件改动`
-    : deletedList.length
-      ? `有 ${deletedList.length} 个文件被删（总表的指针可能悬空）`
-      : '没碰任何 AGENTS.md、也没删文件（它是按链扫的）',
-});
-
-// 构建告警：凡是能让 bundle 变样 / 变大的改动（diy 前端源码 / vite 配置 / pkgs.ts 源码）
-// 都可能长出新的构建告警（react-compiler 诊断、chunk 过大、eval……）
-const buildWarnTouched = fileList.filter((f) => f.startsWith('apps/diy/') || f.startsWith('pkgs.ts/'));
-guards.push({
-  id: 'build-warnings',
-  script: 'node scripts/check-build-warnings.mjs',
-  run: buildWarnTouched.length > 0,
-  why: buildWarnTouched.length ? `${buildWarnTouched.length} 个 apps/diy / pkgs.ts 文件改动` : '没碰 apps/diy / pkgs.ts',
+// 清单真源 = scripts/check-guards.mjs（与 sha.sh / check-standards 同一份；不再在这里手写第二份表）。
+// 判据：**默认跑**；match(ctx) 只有在「扫描根与改动集明确不相交」时才返回 run:false（并给 why）。
+const ctx = {
+  files: fileList,
+  untracked,
+  deleted: deletedList,
+  head: (file) => {
+    try {
+      return readFileSync(path.join(ROOT, file), 'utf8').slice(0, 200).split('\n')[0] ?? '';
+    } catch {
+      return ''; // 已删除 / 二进制
+    }
+  },
+  addedMatches,
+};
+const guards = GUARDS.map((guard) => {
+  const result = guard.match(ctx);
+  return { id: guard.id, script: guard.cmd, run: result.run, why: result.why };
 });
 
 const full = mode === 'full';

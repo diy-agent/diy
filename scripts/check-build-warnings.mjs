@@ -15,9 +15,17 @@
 // 两条都贴原文开头；全过退出 0。
 //
 // ── 用法 ──
-//   node scripts/check-build-warnings.mjs      # check all 护栏；也可单独跑
+//   node scripts/check-build-warnings.mjs            # check 护栏；也可单独跑
+//   node scripts/check-build-warnings.mjs --force    # 忽略输入指纹缓存，强制重跑三次 build
+//
+// ── 输入指纹缓存（Work #332 u1）──
+// 这条护栏进了 `check fast`（与 `check all` 同一集合）后每跑一次 check 都要 ~7s 三个 vite build。
+// 结论完全由「构建输入」决定：apps/diy 源码/配置 + pkgs.ts（工作区包 src/dist）一字节没变，
+// 重跑必然同一个结果。所以把输入树的 (路径, size, mtimeMs) 汇总成指纹存 node_modules/.cache，
+// 指纹命中就跳过（打印原因）；想强制重跑用 `--force`。判据没放宽（输入变了就重跑）。
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -26,10 +34,56 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = path.join(ROOT, 'apps/diy');
 const VITE = path.join(ROOT, 'node_modules/vite/bin/vite.js');
+const CACHE = path.join(ROOT, 'node_modules/.cache/build-warnings.stamp');
+const FORCE = process.argv.includes('--force');
 
 if (!existsSync(VITE)) {
     console.error(`✗ 找不到 vite：${path.relative(ROOT, VITE)}（先 ./sha.sh sync-deps）`);
     process.exit(1);
+}
+
+/** 把一棵树的 (相对路径, size, mtimeMs) 汇进 hash（node_modules / build / .git 不算构建输入） */
+function treeFingerprint(hash, dir) {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === 'node_modules' || entry.name === 'build' || entry.name === '.git') continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+            treeFingerprint(hash, full);
+        } else if (entry.isFile()) {
+            const st = statSync(full);
+            hash.update(path.relative(ROOT, full));
+            hash.update(String(st.size));
+            hash.update(String(st.mtimeMs));
+        }
+    }
+}
+
+const digest = createHash('sha256');
+for (const dir of [path.join(APP, 'src'), path.join(APP, 'server'), path.join(APP, 'bin'), path.join(ROOT, 'pkgs.ts')]) {
+    treeFingerprint(digest, dir);
+}
+for (const file of [
+    'package.json',
+    'bun.lock',
+    'tsconfig.json',
+    'apps/diy/package.json',
+    'apps/diy/index.html',
+    'apps/diy/vite.config.ts',
+    'apps/diy/vite.server.config.ts',
+    'apps/diy/vite.cli.config.ts',
+]) {
+    const full = path.join(ROOT, file);
+    if (!existsSync(full)) continue;
+    const st = statSync(full);
+    digest.update(file);
+    digest.update(String(st.size));
+    digest.update(String(st.mtimeMs));
+}
+const want = digest.digest('hex');
+if (!FORCE && existsSync(CACHE) && readFileSync(CACHE, 'utf8').trim() === want) {
+    console.log('· 构建输入指纹未变，跳过构建告警护栏（想重跑加 --force）');
+    process.exit(0);
 }
 
 const TARGETS = [
@@ -68,4 +122,6 @@ if (failures.length > 0) {
     process.exit(1);
 }
 
+mkdirSync(path.dirname(CACHE), { recursive: true });
+writeFileSync(CACHE, `${want}\n`);
 console.log('✓ build prod 无告警（web / server / cli）');

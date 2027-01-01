@@ -70,11 +70,11 @@ updated: 2026-12-23
 
 ## check
 
-`./sha.sh check` 是**父子命令**（2026-12-01 用户裁）：`check all` 全量 / `check std` 规范类 / `check fast` 快速；**不带组只打印用法并退 2** —— 调用点（CI / hooks / 脚本 / 文档）必须写组名。
+`./sha.sh check` 是**父子命令**（2026-12-01 用户裁）：`check all` 全量 / `check std` 规范类 / `check fast` 快速；**不带组只打印用法并退 2** —— 调用点（CI / hooks / 脚本 / 文档）必须写组名。`check fast` 与 `check all` **护栏集合相同**（Work #332 u1 起：不再少跑 3 条慢护栏；本地绿 ⇒ CI 绿）。
 
 `check all` 的执行（2026-12-20 u3 起）：`tsc -b` **独占先跑**（吃满 CPU，与护栏并行时会争抢、冷态反而从 ~19s 变成 ~22s），剩下的 oxlint / rpc 浏览器版 tsc 与全部护栏进**同一个并行池**（`_check_guards` → `_check_parallel`；`V` 主检查成功回放 `run` 命令行 + `Found …` 摘要，`G` 护栏成功静默、失败贴完整输出）。`--changed` 的受影响主检查与护栏也同池并行。判据一条没减，只是不再排队。`check-exec-bit.sh` 也从「每个脚本一次 git+awk 子进程」改成一次 `git ls-files -s` + `git grep` 在 awk 里 join（实测 ~1s → ~0.14s）。
 
-`check std` = `scripts/check-standards.mjs --run`（按 `docs/standards/README.md` 的表跑）；`check fast` 跳过两条慢护栏（迁移产物 e2e、规范总表 `~/SPECS.md`）。`test` 同样拆成 `all / unit / pkg <名> / related / e2e`。
+`check std` = `scripts/check-standards.mjs --run`（按 `docs/standards/README.md` 的表跑）。**护栏清单唯一真源 = `scripts/check-guards.mjs`**（sha.sh 用 `--cmds` 取集合；`changed-plan` / `check-standards` 读同一份 —— 不再各路手写表漂移；慢护栏 `build-warnings` 有输入指纹缓存）。`test` 同样拆成 `all / unit / pkg <名> / related / e2e`。
 
 迁移闸门 e2e（起三次真服务，原本 ~10s）带输入指纹缓存：`apps/diy/{build/prod,server,src}` 的 (路径,size,mtime) 汇总成指纹存 `node_modules/.cache/migration-gate.stamp`，命中就跳过（`--force` 强制重跑）。源码改了但没重建 → 指纹变了 → 照样跑。实测热态 18.2s → 4–8s。
 
