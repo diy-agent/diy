@@ -156,6 +156,10 @@ export function acceptEligibility(input: {
     const blockers: string[] = [];
     const done = work.workItems.filter((item) => item.status === 'done');
     if (done.length === 0) blockers.push('没有已标 done 的 WorkItem 待验收');
+    // Work #345：还有 open 的条目就不能验收整张 Work（works.accept 的前置同口径）——
+    // 否则「有 done 就报自动挡可收」是误报（#337/#260 这种多条目的 Work 现场会中）。
+    const openCount = work.workItems.filter((item) => item.status === 'open').length;
+    if (openCount > 0) blockers.push(`还有 ${String(openCount)} 条 WorkItem 是 open（未标 done）：不能验收 Work`);
     if (templateMissing === true) blockers.push('工作流模板失效（任务绑定的流不在目录里）');
     if (approvalMode !== 'auto') blockers.push('当前是「人参与」挡：验收归人');
     const flowError = view.flow === null ? undefined : flowGateError(view);
