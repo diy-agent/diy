@@ -35,7 +35,7 @@ export interface WatcherResolvedInfo {
 
 /** 一轮扫描里的一个错误（读快照 / 规则抛错 / 回调抛错；不中断整轮） */
 export interface WatcherError {
-    phase: 'snapshot' | 'rule' | 'finding' | 'resolved';
+    phase: 'snapshot' | 'rule' | 'finding' | 'resolved' | 'scan';
     message: string;
 }
 
@@ -76,6 +76,8 @@ export interface WatcherOptions<S> {
     cooldownMs?: number;
     onFinding?: (finding: Finding, info: WatcherFindingInfo) => void | Promise<void>;
     onResolved?: (finding: Finding, info: WatcherResolvedInfo) => void | Promise<void>;
+    /** 每轮扫描结束后（含 findings / resolved / 错误）；状态式账本（收件箱）在它上面做 upsert / resolve */
+    onScan?: (result: WatchScanResult) => void | Promise<void>;
     onError?: (error: WatcherError) => void;
     /** 定时器注入（测试用；缺省 setInterval / clearInterval） */
     setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
@@ -233,8 +235,16 @@ export function createWatcher<S>(options: WatcherOptions<S>): Watcher {
         }
 
         lastScanAt = at;
+        const result: WatchScanResult = { watcher: options.name, at, findings, notified, resolved, suppressed, errors };
+        if (options.onScan !== undefined) {
+            try {
+                await options.onScan(result);
+            } catch (cause) {
+                errors.push({ phase: 'scan', message: messageOf(cause) });
+            }
+        }
         reportErrors(errors);
-        return { watcher: options.name, at, findings, notified, resolved, suppressed, errors };
+        return result;
     };
 
     /** 串行排队：同一时刻只跑一个扫描；新触发的排在后面（不与在跑的重叠） */

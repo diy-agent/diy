@@ -16,7 +16,7 @@
 // 2026-12-28 u80：取消「聚焦 Work」—— 点 Work 不再聚焦（无 works.focus）。
 //
 // 与 ChatBody 的联动走 `workView.ts` 的模块级小 store（左栏现在挂在项目页 viewset 里）。
-import { Code2 } from 'lucide-react';
+import { Code2, PauseCircle, PlayCircle } from 'lucide-react';
 import * as React from 'react';
 
 import { Badge, Button, Input } from '@diy-agent/ui-shadcn';
@@ -27,6 +27,8 @@ import {
     PriorityBadge,
     actions,
     addressOf,
+    botTagsOf,
+    botVisualStateOf,
     chatTitle,
     diy,
     formatAtAbsolute,
@@ -39,18 +41,20 @@ import {
     useRunningOf,
     useSelectedChat,
     useWorks,
-    WORK_MAIN_STATE_LABEL,
-    WORK_MAIN_STATE_TONE,
     WORK_REVIEW_STATE_LABEL,
     WORK_REVIEW_STATE_TONE,
+    WORK_TAG_LABEL,
+    WORK_TAG_TONE,
+    workFactsOf,
+    workIntentOf,
     workItemsAwaitingAccept,
-    workMainStateOf,
     workReviewStateOf,
+    workTagsOf,
     type Chat,
 } from '@diy-agent/entity-chat';
 
 import { BotCard, type BotCardState } from './BotCard';
-import { clearBotFocus, clearWorkPlaceholder, openWorkPlaceholder, useWorkView, type WorkerLease } from './workView';
+import { clearBotFocus, clearWorkFocus, clearWorkPlaceholder, openWorkPlaceholder, useWorkView, type WorkerLease } from './workView';
 import { openSource } from './SourceDialog';
 import { WorkItemDetailDialog, type WorkItemDetailRef } from './WorkItemDetailDialog';
 
@@ -661,6 +665,45 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
             if (timer !== undefined) window.clearTimeout(timer);
         };
     }, [botFocus, chat.id, works, summaries, selectedChat]);
+    const [expandedOverride, setExpandedOverride] = React.useState<Record<string, boolean>>({});
+    /** 状态箱点标题后高亮那张 Work 卡片（Work #347 u4；2.5s 后自动淡出） */
+    const [focusWorkId, setFocusWorkId] = React.useState<string | null>(null);
+    // 状态箱点条目标题：滚到对应 Work 卡片并高亮（先 requestWorkFocus 再导航；本列挂载后找到卡片就清请求）
+    const workFocus = useWorkView().workFocus;
+    React.useEffect(() => {
+        if (workFocus === null) return;
+        const focusSeq = workFocus.seq;
+        const workId = workFocus.workId;
+        let tries = 0;
+        let timer: number | undefined;
+        const escape =
+            typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                ? CSS.escape
+                : (value: string) => value;
+        const attempt = (): void => {
+            const root = columnRef.current;
+            if (root !== null) {
+                const wrap = root.querySelector<HTMLElement>(`[data-work-card-wrap="${escape(workId)}"]`);
+                if (wrap !== null) {
+                    setExpandedOverride((prev) => ({ ...prev, [workId]: true }));
+                    setFocusWorkId(workId);
+                    wrap.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+                    clearWorkFocus(focusSeq);
+                    window.setTimeout(() => {
+                        setFocusWorkId((current) => (current === workId ? null : current));
+                    }, 2500);
+                    return;
+                }
+            }
+            tries += 1;
+            if (tries < 80) timer = window.setTimeout(attempt, 50);
+            else clearWorkFocus(focusSeq);
+        };
+        timer = window.setTimeout(attempt, 0);
+        return () => {
+            if (timer !== undefined) window.clearTimeout(timer);
+        };
+    }, [workFocus, chat.id, works, summaries]);
     /**
      * 全局活动流（实例级）报的「正在跑的会话 id」集合：worker 会话开跑 / 停那一瞬间就更新。
      * works.worker.list 的 activity 只在重拉时刷新，而 turn 起停不发 ledger / worker 事件 →
@@ -692,7 +735,6 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const [historyOpen, setHistoryOpen] = React.useState(false);
     /** 历史工作一次加载多少条（默认 100；「加载更多」每次再加 HISTORY_PAGE） */
     const [historyLimit, setHistoryLimit] = React.useState(HISTORY_PAGE);
-    const [expandedOverride, setExpandedOverride] = React.useState<Record<string, boolean>>({});
     const dirBot = Object.values(bots).find((bot) => bot.homeChatId === chat.id);
     const dirBotRunning = useRunningOf(chat.id) > 0;
     const dirBotBroken = useBrokenOf(chat.id) > 0;
@@ -824,6 +866,7 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         const cardKey = `card:${work.id}`;
         const cardBusy = busyKey === cardKey;
         const workPriority = priorityOfWork(work);
+        const parked = workIntentOf(work) === 'parked';
         const readyForAccept = work.status !== 'closed' && workItemsAwaitingAccept(summary.items);
         // 整 Work worker（u78：租约是 Work 级，挂在 Work 一级）；只列当前/最新一条（#262）
         const workLease = currentLeaseOf(summary.leases);
@@ -831,15 +874,15 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         const workExecutor = workExecutorOf(work, workLease);
         const workReviewState = workReviewStateOf(work);
         const workActivity = summary.activity;
-        // 主状态（统一推导：待验收 / 执行中 / 待审 / 已归档…；评审态降为次要素）
-        const workMainState = workMainStateOf({
-            status: work.status,
+        // 事实 + 多标签（#347 u1 方向 A：独立标签并存，不再用单一主状态枚举吞维度）：
+        // workFactsOf = 生命周期 / 评审态 / 意图 / 有执行者 / 活动时间；加 WorkItem 与 activity 事实。
+        const workTags = workTagsOf({
+            ...workFactsOf(work),
             reviewState: workReviewState,
             ...(loaded === undefined
                 ? {}
                 : { itemsTotal: summary.total, itemsOpen: summary.total - summary.finished }),
             ...(workActivity === undefined ? {} : { activity: workActivity }),
-            started: workExecutor !== undefined,
         });
         const hasWorkerSession = workExecutor?.kind === 'worker' && workExecutor.sessionId !== undefined;
         const executorBot =
@@ -872,13 +915,14 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         const workerState: BotCardState =
             workExecutor === undefined || !hasWorkerSession
                 ? 'unstarted'
-                : workActivity?.broken === true
-                  ? 'error'
-                  : (workActivity?.pendingAsks ?? 0) > 0
-                    ? 'asking'
-                    : workerRunning
-                      ? 'running'
-                      : 'paused';
+                : botVisualStateOf(
+                      botTagsOf({
+                          ...(workActivity?.broken === true ? { broken: true } : {}),
+                          ...((workActivity?.pendingAsks ?? 0) > 0 ? { pendingAsks: workActivity?.pendingAsks } : {}),
+                          ...(workerRunning ? { running: true } : {}),
+                          started: true,
+                      }),
+                  );
         // 默认展开：可验收 或 执行者在办（会话 running/queued 或 review_state=pending）；其余折叠（#267）
         const executorInProgress =
             hasWorkerSession &&
@@ -930,10 +974,15 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
         return (
             <div
                 key={work.id}
-                className="flex flex-col"
+                className={`flex flex-col ${
+                    focusWorkId === work.id
+                        ? 'rounded-md ring-2 ring-amber-400 ring-offset-2 ring-offset-background'
+                        : ''
+                }`}
                 data-work-card-wrap={work.id}
                 data-work-expanded={expanded ? 'true' : 'false'}
                 data-work-selected={selected ? 'true' : 'false'}
+                data-work-focused={focusWorkId === work.id ? 'true' : undefined}
             >
                 <div
                     className={`flex flex-col rounded-md border border-border bg-card ${
@@ -1040,8 +1089,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                         className="flex w-full min-w-0 flex-col gap-1 rounded-md px-2 py-1.5 text-left hover:bg-accent"
                         onClick={onCardClick}
                     >
-                        {/* #312 u1：第一行 = 折叠箭头 + #编号 + 优先级 + 主状态 + 评审态；标题单独下一行，不挤占空间 */}
-                        <div className="flex min-w-0 items-center gap-1.5 pr-6">
+                        {/* #312 u1：第一行 = 折叠箭头 + #编号 + 优先级 + 标签区（事实 + 多标签）；标题单独下一行 */}
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5 pr-6">
                             <span className="shrink-0 text-muted-foreground">{expanded ? '▾' : '▸'}</span>
                             <span className="shrink-0 text-muted-foreground">
                                 #{typeof number === 'number' ? number : '?'}
@@ -1056,13 +1105,28 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                 <span className="shrink-0 rounded-full border border-border px-1.5">历史任务</span>
                             ) : null}
                             <span
-                                className={`ml-auto shrink-0 ${WORK_MAIN_STATE_TONE[workMainState]}`}
-                                data-work-main-state={workMainState}
-                                title={`Work 主状态：${WORK_MAIN_STATE_LABEL[workMainState]}（按生命周期 / WorkItem / 执行者活动推导；评审态是次要素）`}
+                                className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1"
+                                data-work-tags={workTags.join(',')}
+                                data-work-tags-id={work.id}
                             >
-                                {WORK_MAIN_STATE_LABEL[workMainState]}
+                                {workTags.map((tag) => (
+                                    <span
+                                        key={tag}
+                                        className={`shrink-0 rounded-full border border-border px-1.5 ${WORK_TAG_TONE[tag]}`}
+                                        data-work-tag={tag}
+                                        data-work-tag-label={WORK_TAG_LABEL[tag]}
+                                        {...(tag === 'parked' ? { 'data-work-parked': work.id } : {})}
+                                        title={
+                                            tag === 'parked'
+                                                ? '已搁置：watch 不会巡检这个 Work（可在右上菜单恢复）'
+                                                : `Work 标签：${WORK_TAG_LABEL[tag]}（事实标签；各自独立并存）`
+                                        }
+                                    >
+                                        {WORK_TAG_LABEL[tag]}
+                                    </span>
+                                ))}
                             </span>
-                            <ReviewStateBadge state={workReviewState} />
+                            {workReviewState === 'pending' ? null : <ReviewStateBadge state={workReviewState} />}
                         </div>
                         <div className="min-w-0 break-words pl-3.5" data-work-title>
                             {chatTitle(work)}
@@ -1097,6 +1161,26 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                             size="icon-2xs"
                             title="Work 更多操作"
                             items={[
+                                ...(work.status === 'closed'
+                                    ? []
+                                    : [
+                                          {
+                                              key: 'intent',
+                                              label: parked ? '恢复（取消搁置）' : '搁置（watch 不扫）',
+                                              icon: parked ? (
+                                                  <PlayCircle className="size-3.5" />
+                                              ) : (
+                                                  <PauseCircle className="size-3.5" />
+                                              ),
+                                              onClick: () =>
+                                                  void act(cardKey, () =>
+                                                      diy.works.update({
+                                                          id: work.id,
+                                                          intent: parked ? 'active' : 'parked',
+                                                      }),
+                                                  ),
+                                          },
+                                      ]),
                                 {
                                     key: 'source',
                                     label: '显示源码',

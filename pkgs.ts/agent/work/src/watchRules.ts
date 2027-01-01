@@ -257,6 +257,9 @@ export function workStalledRule(options: { staleAfterMs: number }): WatchRule<Wo
                 // 有 done 待验收的 Work 交给 awaiting-accept 规则统一出（Work #344：同 Work 只出一条通知，
                 // 不再「停滞 + 待人验收」两条；停滞时长由 awaiting-accept 带 idleMs 展示）
                 if (work.workItems.some((item) => item.status === 'done')) continue;
+                // 有待答提问的 Work 交给 ask_pending 收件箱条目（Work #347 u1 回归：
+                // 同一根因「有 ask 没人答」只留一条 incident，不再「停滞 + 等你答」重复）
+                if ((work.activity.pendingAsks ?? 0) > 0) continue;
                 const view = flowView(snapshot.catalog, work.flowId, work.flowCurrent);
                 const openItems = work.workItems.filter((item) => item.status === 'open');
                 const inProgress = openItems.length > 0 || (!view.assess && view.flow !== null && !view.done);

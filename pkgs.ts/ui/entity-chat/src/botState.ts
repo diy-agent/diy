@@ -1,12 +1,17 @@
 // botState.ts —— **bot 状态的可视化口径唯一一处**（2026-12-30 用户：头像颜色 / 状态色 / 闪烁这些
 // 状态机函数都收敛到一处，不要这里对了、那里不对）。
 //
+// 2027-01-01（#347 u1 方向 A）：**不再用单一枚举吞掉独立维度** ——
+//   · `botTagsOf(facts)`：事实 → 独立标签（error / asking / running / awaiting / reviewing / started / unstarted）；
+//   · `botVisualStateOf(tags)`：视觉选色（一格只画一个色点 / 一个动效，取第一优先）——**视觉选色，不是语义主状态**。
+// 语义标签并存（如 running + awaiting），只在画图时取第一优先。
+//
 // 谁用：
 //   · 导航蜂窝（小格 / 丰富格）：格子的状态色 + 在跑动效；
 //   · 工作视图的 bot 卡片（BotCard）：头像外圈的状态环 + 在跑动效；
 //   · 任何要画「这个 bot 现在什么状态」的地方 —— 都用这里的推导与类名，别各写一套。
 //
-// 状态优先级（一格只说一件事）：
+// 状态优先级（视觉选色）：
 //   出错红（broken）> 待答 ?（pendingAsks）> 在跑绿（running）> 待验收（awaitingAccept）
 //   > 待审（reviewPending）> 已开工淡（paused）> 未开工空框（unstarted）。
 //
@@ -14,8 +19,11 @@
 
 import type { StatusMotion } from './statusMotion';
 
-/** bot / Work 主状态（名沿用蜂窝的 BeeState；awaiting=待验收，reviewing=待审） */
+/** 视觉状态（名沿用蜂窝的 BeeState；awaiting=待验收，reviewing=待审；paused=已开工/已搁置的淡实心） */
 export type BotState = 'error' | 'asking' | 'running' | 'awaiting' | 'reviewing' | 'paused' | 'unstarted';
+
+/** 一条成立的 bot / Work 语义标签（独立维度） */
+export type BotTag = 'error' | 'asking' | 'running' | 'awaiting' | 'reviewing' | 'started' | 'unstarted';
 
 /** 推导输入：都是事实字段（缺省 = 不成立） */
 export interface BotStateFacts {
@@ -26,18 +34,30 @@ export interface BotStateFacts {
     awaitingAccept?: boolean;
     /** 评审待复核（review_state = pending） */
     reviewPending?: boolean;
-    /** 已开工（有执行者 / 租约历史；没派过 = unstarted） */
+    /** 已开工（有执行者 / WorkItem / 活动；见 workState.workStartedOf） */
     started?: boolean;
 }
 
-/** bot 状态推导（唯一一份，别处一律调它） */
-export function botStateOf(facts: BotStateFacts): BotState {
-    if (facts.broken === true) return 'error';
-    if ((facts.pendingAsks ?? 0) > 0) return 'asking';
-    if (facts.running === true) return 'running';
-    if (facts.awaitingAccept === true) return 'awaiting';
-    if (facts.reviewPending === true) return 'reviewing';
-    if (facts.started === true) return 'paused';
+/** 事实 → 独立标签（全部成立的标签并存；不做优先排序吞并） */
+export function botTagsOf(facts: BotStateFacts): BotTag[] {
+    const tags: BotTag[] = [];
+    if (facts.broken === true) tags.push('error');
+    if ((facts.pendingAsks ?? 0) > 0) tags.push('asking');
+    if (facts.running === true) tags.push('running');
+    if (facts.awaitingAccept === true) tags.push('awaiting');
+    if (facts.reviewPending === true) tags.push('reviewing');
+    tags.push(facts.started === true ? 'started' : 'unstarted');
+    return tags;
+}
+
+/** 语义标签 → 视觉选色（一格只说一件事的**画法**，不是语义推论） */
+export function botVisualStateOf(tags: readonly BotTag[]): BotState {
+    if (tags.includes('error')) return 'error';
+    if (tags.includes('asking')) return 'asking';
+    if (tags.includes('running')) return 'running';
+    if (tags.includes('awaiting')) return 'awaiting';
+    if (tags.includes('reviewing')) return 'reviewing';
+    if (tags.includes('started')) return 'paused';
     return 'unstarted';
 }
 

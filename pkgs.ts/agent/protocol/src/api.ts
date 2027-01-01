@@ -206,6 +206,10 @@ export const worksApi = diy.group({
                 id: Id.describe('任务 id'),
                 title: z.string().optional().describe('新标题'),
                 status: z.enum(['open', 'closed']).optional().describe('打开 / 关闭'),
+                intent: z
+                    .enum(['active', 'parked'])
+                    .optional()
+                    .describe('Work 意图（Work #347 u1）：active = 在办（默认，watch 巡检）| parked = 已搁置（watch 不扫）'),
                 flowId: z
                     .string()
                     .nullable()
@@ -1730,6 +1734,9 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'works.reviewInbox': '父的评审 inbox（worker 回执 + 父指令；按 seq 正序；sinceSeq 增量；seq = 全局 #seq）',
     'works.reviewWait': '等新回执（长轮询）',
     'works.reviewPending': '父的待办评审视图：Work 评审态 + 最新回执 + nextActions + 一句话下一步', 
+    'notices.list': '状态箱：统一 notice 列表（view=待处理/已确认/已解决；可按 channel / level 过滤 + q 搜索 + limit/offset 分页）+ 计数',
+    'notices.ack': '人轴打标：已读确认（confirmed）/ 忽略（ignored + reason）；只打标不删行（历史可找回）',
+    'notices.unack': '取消人轴标记（恢复为未确认；系统轴 resolved 不碰）',
     'workItems.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'workItems.remove': '人删掉一条WorkItem（真删）',
     'workItems.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
@@ -1793,6 +1800,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'dev.apply': '换注入剧本（`status=500` / `epipe` / `mid-stream-reset@5`；空数组 = 关掉）',
     'dev.off': '关掉注入，继续纯转发',
     'dev.presets': '面板上能点的预设（一条 = 一次 apply）',
+    'dev.simulateNotice': '模拟测试：造一条 notice（状态式带 condition / 一次性事件；可设 channel/kind/title/body/level；状态式可设 N 秒后条件消失）',
     'maintenance.list': '系统维护任务列表（状态 / 周期 / 下次运行 / 最近运行记录）',
     'maintenance.run': '手动运行一条维护任务（异步执行，立即返回启动后的快照 + opId → api.wait.op 等完成）',
     'maintenance.stop': '停止正在运行的维护任务（发取消信号）',
@@ -1817,7 +1825,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     timers: '定时唤醒：定时器 / 默认规则探针（查 DB，无变化不唤醒）· TTL 心跳先不做（只留开关）',
     flows: '工作流 + 工作规范（全局配置 <home>/flow/）：列 / 存删规范 / 存 flow / 归档 / 恢复默认 / 源码 / 审批挡设置',
     db: '只读查库：直接 SQL 检索 diy 的 SQLite（没有现成 RPC 时的检索口）',
-    dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
+    dev: '模拟测试：模型故障注入 / 通知与监控值模拟（造 notice）',
     drafts: '输入框草稿：列 / 存 / 删',
     jobs: '后台作业账本：列 / 输出尾巴 / 杀',
     journal: '房间日志：决策 / 踩坑 / 评审 / 进度',
@@ -1831,6 +1839,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     history:
         '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
     works: 'Work：列 / 建 / 改 / 删 / 验收 / 打回 / 执行者（worker）/ 评审回执 / 动态步骤（steps）/ 事件',
+    notices: '状态箱：统一 notice 记录（watch / cost / system / sim），待处理 / 已确认 / 已解决 + 人轴 ack / unack',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
     workItems: 'WorkItem账本：条目 / 产物 / 改正文 / 设优先级 / 关闭重开 / 删除',
     usage: '用量花费聚合（看板与 diy usage 同一份数）',
@@ -1863,6 +1872,26 @@ export const devApi = diy.group({
         off: diy.unary({ input: {}, output: Any }),
         /** 面板上能点的预设（一条 = 一次 apply；文案与观察点由服务端给，界面不猜） */
         presets: diy.unary({ input: {}, output: Any }),
+        /** 模拟测试：造一条通知（状态式 / 一次性；level 静默/站内/OS；状态式可 N 秒后自动 resolved） */
+        simulateNotice: diy.unary({
+            input: {
+                mode: z.enum(['stateful', 'once']).describe('stateful = 状态式（带 condition；可选 N 秒后条件消失）；once = 一次性事件'),
+                channel: z.string().min(1).optional().describe('channel（watch / cost / system / sim …；缺省 sim/system）'),
+                kind: z.string().min(1).optional().describe('kind（缺省 sim-condition / sim-event）'),
+                title: z.string().min(1).describe('标题'),
+                body: z.string().optional().describe('正文（一句话）'),
+                level: z.enum(['silent', 'inbox', 'os']).optional().describe('level：静默 / 站内 / OS（缺省 inbox）'),
+                evidence: Data.optional().describe('结构化证据（数值监控值等）'),
+                resolveAfterSeconds: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(3600)
+                    .optional()
+                    .describe('状态式：N 秒后条件消失自动 resolved（一次性事件忽略）'),
+            },
+            output: Any,
+        }),
     },
 });
 
@@ -2536,10 +2565,51 @@ export const flowLoopApi = diy.group({
     },
 });
 
+/**
+ * 状态箱（Work #347 u2）：统一 notice 记录（channel=watch/cost/system/sim…；双轴 resolved + ack）。
+ * view：待处理（未 resolved 且未 ack）/ 已确认（人轴 ack）/ 已解决（系统轴 resolved）；历史一直可找回。
+ */
+export const noticesApi = diy.group({
+    desc: '状态箱：统一 notice 列表（待处理 / 已确认 / 已解决，按 channel 过滤）+ 人轴 ack / unack',
+    children: {
+        list: diy.unary({
+            input: {
+                view: z
+                    .enum(['pending', 'acked', 'resolved', 'all'])
+                    .optional()
+                    .describe('pending（缺省）= 待处理；acked = 已确认/已忽略；resolved = 已解决；all = 全部'),
+                channel: z.string().min(1).optional().describe('只看这个 channel（watch / cost / system / sim …）'),
+                level: z.enum(['silent', 'inbox', 'os']).optional().describe('只看这个 level（静默 / 站内 / OS）'),
+                q: z.string().optional().describe('搜索（标题 / 正文 / channel / kind / id / evidence）'),
+                subjectId: z.string().min(1).optional().describe('只看这个主体（如房间 id；横幅与状态箱共用同一条 notice）'),
+                limit: z.number().int().min(1).max(500).optional().describe('每页条数（缺省 20，上限 500）'),
+                offset: z.number().int().min(0).optional().describe('偏移（分页加载更多用；缺省 0）'),
+            },
+            output: Any,
+        }),
+        ack: diy.unary({
+            input: {
+                id: z.string().min(1).describe('notice id（notices.list 返回的 id）'),
+                kind: z.enum(['confirmed', 'ignored']).describe('confirmed = 已读确认；ignored = 忽略'),
+                reason: z
+                    .enum(['false-positive', 'known', 'deferred', 'not-mine'])
+                    .optional()
+                    .describe('忽略原因：误报 / 已知 / 暂缓 / 不是我的（kind=ignored 时用）'),
+            },
+            output: Any,
+        }),
+        unack: diy.unary({
+            input: { id: z.string().min(1).describe('notice id（取消已确认 / 已忽略标记）') },
+            output: Any,
+        }),
+    },
+});
+
 export const diyApi = diy.group({
     desc: 'diy 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
         works: worksApi,
+        notices: noticesApi,
         flowLoop: flowLoopApi,
         projects: projectsApi,
         docs: docsApi,

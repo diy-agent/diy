@@ -3,10 +3,11 @@
 // 设计：
 //   · 侧栏只列 bot（项目 / dir bot 房）—— Work 是 bot 的内部工作，不再作为导航树节点；
 //   · bot 行下一条「蜂窝」：**一格 = 一个未归档的 Work**（u78；u83 四态；u85 挂 worker 活动；
-//     u86 加第三档「多行丰富」大头像式；#310 接共享 Work 主状态：待验收 ✓ / 待审）。
-//     一格只说主状态，优先级（唯一一份推导 = workState.ts 的 workMainStateOf）：
+//     u86 加第三档「多行丰富」大头像式；#310 接共享 Work 状态；#347 u1 方向 A：事实 + 多标签）。
+//     语义 = workState.ts 的 workTagsOf（独立标签并存，不互吞：待审不被待验收盖住）；
+//     一格只画一个色点 = workVisualStateOf（视觉选色，取第一优先；hover 给全部标签）：
 //       出错红 > 待答 ? > 在跑绿闪 > 待验收橙✓（WorkItem 全 done/closed，等你验收）
-//       > 待审（review_state=pending）> 已开工淡（有执行者历史，当前没在跑）> 未开工空框（还没派过活）。
+//       > 待审（review_state=pending）> 已开工/已搁置淡实心 > 未开工空框。
 //
 //     **在跑只认 activity.running**（不认租约 active）：刚派完 worker 时租约已 active 但 worker
 //     还没开跑 —— 那时不能闪；阀值跟主 bot 的 running（useRunningOf）同一口径。
@@ -41,7 +42,14 @@ import {
     botStatePings,
     type BotState,
 } from '../botState';
-import { WORK_REVIEW_STATE_LABEL, workMainStateOf, workReviewStateOf } from '../workState';
+import {
+    WORK_REVIEW_STATE_LABEL,
+    workFactsOf,
+    workReviewStateOf,
+    workTagsOf,
+    workVisualStateOf,
+    type WorkTag,
+} from '../workState';
 import { ContextWindowArc, useSessionWindowRatio } from '../contextWindow';
 import { useStatusMotion } from '../statusMotion';
 import { useHoneyDensity } from './honeyDensity';
@@ -81,6 +89,9 @@ export type WorkItemsSummary = {
 export type CellView = {
     workId: string;
     workTitle: string;
+    /** 语义标签（全部成立的独立标签；workState.ts workTagsOf） */
+    tags: WorkTag[];
+    /** 视觉选色（一格一个色点/动效；workVisualStateOf，不是语义主状态） */
     state: BeeState;
     /** 评审态（次要素；hover 里补齐） */
     reviewState: WorkReviewState;
@@ -100,10 +111,10 @@ export type CellView = {
 /** 蜂窝含义（title/aria-label 用一份，别两处各写） */
 function honeyHint(count: number): string {
     return (
-        `一格 = 一个未归档 Work（共 ${count} 个）：` +
+        `一格 = 一个未归档 Work（共 ${count} 个）；色点只取第一优先，hover 给全部标签：` +
         '红=worker 出错｜?=worker 待答｜亮绿闪=worker 在跑（真的有轮在运行，可点开 worker 会话）｜' +
         '橙✓=待验收（WorkItem 全部完成，等你验收）｜蓝=待审（评审等复核）｜' +
-        '淡实心=已开工、当前没在跑｜空框=未开工（还没派过活）｜已归档的不占格子'
+        '淡实心=已开工或已搁置（当前没在跑）｜空框=未开工（没有执行者、WorkItem 和活动）｜已归档的不占格子'
     );
 }
 
@@ -127,82 +138,111 @@ function latestLeaseByWork(leases: readonly LeaseLite[]): Map<string, LeaseLite>
     return latest;
 }
 
-/**
- * 一格的主状态（u85）：**一格只说一件事**，按优先级取第一个成立的：
- *   出错红（broken）> 待答 ?（pendingAsks）> 在跑绿闪（activity.running）
- *   > 已开工淡（有执行者历史）> 未开工空框（还没有执行者）。
- *
- * 在跑不认「租约 active」：刚派完 worker 时租约已经 active，但 worker 可能还没开跑 ——
- * 那时闪就是误报（用户 2026-12-30 报的「分配完 worker 后没运行也闪」）。与主 bot 的
- * running（真实有轮在跑）同一个口径。
- */
-export function cellStateOf(input: {
+/** 一格的状态事实输入（lease 只用于可点/worker 名，**不参与开工判定**；#347 u1） */
+export interface CellStateInput {
     lease?: LeaseLite;
-    activity?: WorkerActivity;
+    status?: string;
     reviewState?: string;
+    intent?: string;
+    activity?: WorkerActivity;
     itemsTotal?: number;
     itemsOpen?: number;
-}): BeeState {
-    const { lease, activity } = input;
-    const state = workMainStateOf({
-        reviewState: input.reviewState,
+    hasExecutor?: boolean;
+    updatedAt?: number;
+    lastActivityAt?: number;
+}
+
+/** 一格的全部语义标签（workState.ts 唯一口径；蜂窝/卡片共用） */
+export function cellTagsOf(input: CellStateInput): WorkTag[] {
+    const { activity } = input;
+    return workTagsOf({
+        ...(input.status === undefined ? {} : { status: input.status }),
+        ...(input.reviewState === undefined ? {} : { reviewState: input.reviewState }),
+        ...(input.intent === undefined ? {} : { intent: input.intent }),
         ...(input.itemsTotal === undefined ? {} : { itemsTotal: input.itemsTotal }),
         ...(input.itemsOpen === undefined ? {} : { itemsOpen: input.itemsOpen }),
-        ...(activity === undefined ? {} : { activity }),
-        started: lease !== undefined,
+        ...(input.hasExecutor === undefined ? {} : { hasExecutor: input.hasExecutor }),
+        ...(input.updatedAt === undefined ? {} : { updatedAt: input.updatedAt }),
+        ...(input.lastActivityAt === undefined ? {} : { lastActivityAt: input.lastActivityAt }),
+        ...(activity === undefined
+            ? {}
+            : {
+                  activity: {
+                      ...(activity.broken === undefined ? {} : { broken: activity.broken }),
+                      ...(activity.pendingAsks === undefined ? {} : { pendingAsks: activity.pendingAsks }),
+                      ...(activity.running === undefined ? {} : { running: activity.running }),
+                  },
+              }),
     });
-    return state === 'archived' ? 'unstarted' : state;
+}
+
+/**
+ * 一格的**视觉选色**（#347 u1：取第一优先，不是语义主状态；语义看 `cellTagsOf`）：
+ *   出错红 > 待答 ? > 在跑绿闪 > 待验收 > 待审 > 已开工/已搁置（淡实心）> 未开工（空框）。
+ * 在跑不认「租约 active」；开工看 workState.workStartedOf（有执行者 ∨ 有 WorkItem ∨ 有活动）。
+ */
+export function cellStateOf(input: CellStateInput): BeeState {
+    const tags = cellTagsOf(input);
+    if (tags.includes('archived')) return 'unstarted';
+    return workVisualStateOf(tags);
+}
+
+/** 单个标签的人话（蜂窝 label / 卡片共用；未开工按新定义说清缺什么） */
+function tagTextOf(tag: WorkTag, input: { activity?: WorkerActivity; clickable: boolean }): string {
+    switch (tag) {
+        case 'archived':
+            return '已归档';
+        case 'error':
+            return 'worker 出错（上一轮要处理）';
+        case 'asking':
+            return `worker 待答（${input.activity?.pendingAsks ?? 1} 个提问等你回答）`;
+        case 'running':
+            return input.clickable
+                ? 'worker 在跑（点开 worker 会话）'
+                : 'worker 在跑（没有 session，不可点）';
+        case 'awaiting':
+            return '待验收（WorkItem 已全部完成，等你验收）';
+        case 'reviewing':
+            return '待审（评审等复核）';
+        case 'parked':
+            return '已搁置（watch 不扫）';
+        case 'started':
+            return '已开工，当前没在跑';
+        case 'unstarted':
+            return '未开工（没有执行者、WorkItem 和活动）';
+    }
 }
 
 function cellLabelOf(input: {
     workTitle: string;
-    state: BeeState;
+    tags: WorkTag[];
     activity?: WorkerActivity;
     clickable: boolean;
 }): string {
-    const { workTitle, state, activity, clickable } = input;
-    const openHint = clickable ? '（点开 worker 会话）' : '';
-    if (state === 'error') return `${workTitle} · worker 出错（上一轮要处理）${openHint}`;
-    if (state === 'asking') {
-        return `${workTitle} · worker 待答（${activity?.pendingAsks ?? 1} 个提问等你回答）${openHint}`;
-    }
-    if (state === 'running') {
-        return clickable
-            ? `${workTitle} · worker 在跑（点开 worker 会话）`
-            : `${workTitle} · worker 在跑（没有 session，不可点）`;
-    }
-    if (state === 'awaiting') return `${workTitle} · 待验收（WorkItem 已全部完成，等你验收）${openHint}`;
-    if (state === 'reviewing') return `${workTitle} · 待审（评审等复核）${openHint}`;
-    if (state === 'paused') return `${workTitle}（已开工，当前没在跑）`;
-    return `${workTitle}（未开工，还没有执行者）`;
+    const parts = input.tags.map((tag) =>
+        tagTextOf(tag, {
+            ...(input.activity === undefined ? {} : { activity: input.activity }),
+            clickable: input.clickable,
+        }),
+    );
+    return `${input.workTitle} · ${parts.join(' · ')}`;
 }
 
-/** 丰富格 hover 的状态文案（含排队 / 未读这类次要角标，小格放不下就在 hover 给全） */
+/** 丰富格 hover 的状态文案（全部标签 + 排队 / 未读这类次要角标，小格放不下就在 hover 给全） */
 function cellStateTextOf(cell: CellView): string {
     const act = cell.activity;
-    const base =
-        cell.state === 'error'
-            ? '出错（上一轮要处理）'
-            : cell.state === 'asking'
-              ? `待答（${act?.pendingAsks ?? 1} 个提问等你回答）`
-              : cell.state === 'running'
-                ? 'worker 在跑'
-                : cell.state === 'awaiting'
-                  ? '待验收（WorkItem 已全部完成，等你验收）'
-                  : cell.state === 'reviewing'
-                    ? '待审（评审等复核）'
-                    : cell.state === 'paused'
-                      ? '已开工，当前没在跑'
-                      : '未开工';
-    const extras: string[] = [];
-    // 次要事实（被主状态盖住的待答 / 排队 / 未读 / 评审态）不丢：hover 里补齐（用户 2026-12-29：丰富格「hover 给全」）
-    if ((act?.pendingAsks ?? 0) > 0 && cell.state !== 'asking') extras.push(`待答 ${act?.pendingAsks}`);
-    if ((act?.queued ?? 0) > 0) extras.push(`排队 ${act?.queued}`);
-    if ((act?.unread ?? 0) > 0) extras.push(`未读 ${act?.unread}`);
-    if (cell.reviewState !== 'not_requested' && cell.state !== 'reviewing') {
-        extras.push(`评审态：${WORK_REVIEW_STATE_LABEL[cell.reviewState]}`);
+    const parts = cell.tags.map((tag) =>
+        tagTextOf(tag, {
+            ...(act === undefined ? {} : { activity: act }),
+            clickable: cell.clickable,
+        }),
+    );
+    if ((act?.queued ?? 0) > 0) parts.push(`排队 ${act?.queued}`);
+    if ((act?.unread ?? 0) > 0) parts.push(`未读 ${act?.unread}`);
+    if (cell.reviewState !== 'not_requested' && cell.reviewState !== 'pending') {
+        parts.push(`评审态：${WORK_REVIEW_STATE_LABEL[cell.reviewState]}`);
     }
-    return extras.length === 0 ? base : `${base} · ${extras.join(' · ')}`;
+    return parts.join(' · ');
 }
 
 /** 丰富格的 hover 文案：work 标题 + worker 名 + 状态 + 最后活动时间（u86） */
@@ -236,12 +276,19 @@ export function cellsOf(
         const act = activity[work.id];
         const reviewState = workReviewStateOf(work);
         const item = items[work.id];
-        const state = cellStateOf({
+        const facts = workFactsOf(work);
+        const tags = cellTagsOf({
             ...(lease === undefined ? {} : { lease }),
             ...(act === undefined ? {} : { activity: act }),
+            ...(facts.status === undefined ? {} : { status: facts.status }),
             reviewState,
+            ...(facts.intent === undefined ? {} : { intent: facts.intent }),
+            ...(facts.hasExecutor === undefined ? {} : { hasExecutor: facts.hasExecutor }),
+            ...(facts.updatedAt === undefined ? {} : { updatedAt: facts.updatedAt }),
+            ...(facts.lastActivityAt === undefined ? {} : { lastActivityAt: facts.lastActivityAt }),
             ...(item === undefined ? {} : { itemsTotal: item.total, itemsOpen: item.open }),
         });
+        const state = tags.includes('archived') ? 'unstarted' : workVisualStateOf(tags);
         const clickable = lease?.sessionId !== undefined && lease.sessionId !== '';
         const bot = lease?.workerBotId === undefined ? undefined : bots[lease.workerBotId];
         const botName = (bot?.name ?? '').trim();
@@ -253,12 +300,13 @@ export function cellsOf(
         cells.push({
             workId: work.id,
             workTitle,
+            tags,
             state,
             reviewState,
             ...(lease === undefined ? {} : { lease }),
             ...(act === undefined ? {} : { activity: act }),
             clickable,
-            label: cellLabelOf({ workTitle, state, activity: act, clickable }),
+            label: cellLabelOf({ workTitle, tags, ...(act === undefined ? {} : { activity: act }), clickable }),
             workerName,
             ...(bot?.color === undefined || bot.color === '' ? {} : { workerColor: bot.color }),
             ...(lastActivityAt === undefined ? {} : { lastActivityAt }),

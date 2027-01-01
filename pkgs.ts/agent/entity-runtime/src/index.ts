@@ -30,6 +30,18 @@ export {
     type WorkItemRecord,
     type WorkItemStatus,
 } from './db';
+export type {
+    ApplyNoticesInput,
+    ApplyNoticesResult,
+    CreateNoticeInput,
+    NoticeAckKind,
+    NoticeFilter,
+    NoticeLevel,
+    NoticePresent,
+    NoticeRecord,
+    NoticeSubjectKind,
+    NoticeView,
+} from './notices';
 export { isCoreType, isEntityId, isEntityType, isPluginType, newEntityId, splitPluginType } from './id';
 export {
     botLastTurnOf,

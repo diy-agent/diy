@@ -537,6 +537,9 @@ export interface WorkStoreDeps {
 const WORK_STATUSES = ['open', 'closed'] as const;
 export type WorkStatus = (typeof WORK_STATUSES)[number];
 
+/** Work 意图（Work #347 u1）：active = 在办（watch 巡检它）；parked = 已搁置（watch 不扫） */
+export type WorkIntent = 'active' | 'parked';
+
 export const WORK_STATUS_SET = new Set<string>(WORK_STATUSES);
 
 /** 历史三态 → 两态。只给迁移与老库搬家（`rooms.data`）用，写入路径不再认这些词 */
@@ -572,6 +575,8 @@ export interface WorkRecord {
     flowId?: string | null;
     /** flow 游标（2026-12-28 批退役后从批迁到 Work 级）：阶段 id | '__assess__' | null（走完 / 无 flow） */
     flowCurrent?: string | null;
+    /** 意图（Work #347 u1）：active = 在办（默认）| parked = 搁置（watch 只扫 active） */
+    intent?: WorkIntent;
     // ── 执行者（2026-12-30 执行者建模 v3：executor = worker_bot_id ?? owner_bot_id；
     //    2026-12-31 合并 worker_session_id：session 由 worker bot 反查 agent_bots.domain_id（不落列）；
     //    不再有 worker_status / 心跳 / TTL 等生命周期列（老库列仍在，不读不写））──
@@ -695,6 +700,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
         flowId: row['flow_id'] === null || row['flow_id'] === undefined ? null : String(row['flow_id']),
+        intent: row['intent'] === 'parked' ? 'parked' : 'active',
         ...(row['approval_mode'] === 'auto' || row['approval_mode'] === 'human'
             ? { approvalMode: row['approval_mode'] as ApprovalMode }
             : {}),
@@ -742,7 +748,8 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
         (a.flowId ?? null) === (b.flowId ?? null) &&
         (a.flowCurrent ?? null) === (b.flowCurrent ?? null) &&
         (a.approvalMode ?? null) === (b.approvalMode ?? null) &&
-        (a.ownerBotId ?? null) === (b.ownerBotId ?? null);
+        (a.ownerBotId ?? null) === (b.ownerBotId ?? null) &&
+        (a.intent ?? 'active') === (b.intent ?? 'active');
 
     const writeWork = (work: WorkInput): WorkRecord => {
         // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
@@ -778,6 +785,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
             flowCurrent: work.flowCurrent ?? null,
             approvalMode: work.approvalMode ?? null,
             ownerBotId: work.ownerBotId ?? null,
+            intent: work.intent === 'parked' ? 'parked' : 'active',
         };
         // 启动时会把所有任务重存一遍：内容没变就不该盖「最后更新」、也不该重写文件
         const changed = previous === undefined || !sameWorkContent(previous, draft);
@@ -816,6 +824,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
                 ['flow_current', draft.flowCurrent ?? null],
                 ['approval_mode', work.approvalMode ?? null],
                 ['owner_bot_id', draft.ownerBotId ?? null],
+                ['intent', draft.intent ?? 'active'],
             ];
             for (const [column, value] of optional) {
                 if (!hasColumn(tables.works, column)) continue;

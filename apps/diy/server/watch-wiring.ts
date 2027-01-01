@@ -1,33 +1,40 @@
-// watch-wiring.ts —— 观测巡检的**装配层**（Work #338 u5）：apps/diy 只装配，不放规则 / 扫描实现。
+// watch-wiring.ts —— 观测巡检的**装配层**（Work #338 u5；Work #347 u1 · 状态式收件箱 v0 lab 原型）。
 //
 // 三个 Watcher（引擎 = @diy-agent/watch；规则在各包）：
-//   · agent ：@diy-agent/agent-watch 的 5 条规则（会话卡住 / 上一轮失败 / ask 超时 / 租约心跳 / 连续失败）
+//   · agent ：@diy-agent/agent-watch 的 4 条规则（会话卡住 / 上一轮失败 / ask 超时 / 连续失败）
 //   · work  ：@diy-agent/work 的 3 条规则（Work 停滞 / 待人验收 / 自动验收资格）
 //   · wake  ：@diy-agent/watch 内置 clockGapRule（睡眠 / 时钟跳变 → onWake 对账）
 //
-// 接起来的三件事：
-//   1) alerts 账本（@diy-agent/attention 的 AlertLedger）：finding 首见入账、消解摘账；
-//   2) metrics：每一条 onFinding 记 diy_watch_findings_total{kind,severity}；
-//   3) **只入账 alerts + metrics**：不往房间发消息、不唤醒任何 bot（2027-01-01 用户裁：watch
-//      太强了 —— 往所属房间 say 会唤醒久未工作的 bot（@world 等），30 分钟 cooldown 又会造成
-//      消息风暴）。改账本（验收 / 归档）由人或 bot 自己做，watch 只看不动；ask 超时升级
-//      （AskEscalationTracker）也在这里按 60s 扫（机制在 @diy-agent/attention，装配在这里）。
+// 2027-01-01 用户新方向（#347 u1 · 状态式收件箱）：
+//   1) **收件箱是状态式、不是消息流**：一条 = 一个当前仍成立的问题（`watch_incidents` 表，
+//      身份指纹 = kind + subject，**不含阈值**）；条件消失 → 自动 resolved；
+//      status = open | resolved | ignored(reason)。没有 severity / 未读计数。
+//   2) **规则归并 3 种 kind**：`stalled`（session-stuck / turn-failed / consecutive-failures /
+//      work-stalled 合成一条，差异放 evidence）、`ask_pending`（ask 超时，≥15min）、
+//      `ready`（awaiting-accept / work-complete）。
+//   3) **Work 加 intent: active | parked**（默认 active）；watch 只扫 open && active 的 Work。
+//   4) **OS 通知只发 ask_pending 首次一次**（记 notified_at 防重，落 AlertLedger 弹一次）；
+//      其它只进收件箱。不往房间 say、不唤醒任何 bot。
+//   5) **删**：lease-heartbeat 规则（租约早废了）、wake 的 actor.say（#1450 已去）。
 
-import {
-    AlertLedger,
-    AskEscalationTracker,
-    DEFAULT_ASK_ESCALATION_POLICY,
-    escalationText,
-} from '@diy-agent/attention';
 import { agentWatchRules, type AgentWatchAsk, type AgentWatchSnapshot, type AgentWatchSubject } from '@diy-agent/agent-watch';
+import { AlertLedger } from '@diy-agent/attention';
 import { recordCounter } from '@diy-agent/diy-observability';
+import type {
+    ApplyNoticesInput,
+    ApplyNoticesResult,
+    NoticePresent,
+    NoticeSubjectKind,
+} from '@diy-agent/entity-runtime'; // unit-boundary-ok: app 层巡检装配直接吃 entity-runtime 的收件箱 store 类型
+import type { ApprovalMode, BotOutcome, FlowCatalog } from '@diy-agent/protocol';
+import { clockGapRule, createWatcher, type WatchScanResult, type Watcher } from '@diy-agent/watch';
 import {
-    type ApprovalMode,
-    type BotOutcome,
-    type FlowCatalog,
-} from '@diy-agent/protocol';
-import { clockGapRule, createWatcher, type Finding, type WatchScanResult, type Watcher } from '@diy-agent/watch';
-import { workWatchRules, type WorkWatchItem, type WorkWatchSnapshot, type WorkWatchWork, type WorkWatchWorker } from '@diy-agent/work';
+    workWatchRules,
+    type WorkWatchItem,
+    type WorkWatchSnapshot,
+    type WorkWatchWork,
+    type WorkWatchWorker,
+} from '@diy-agent/work';
 
 // ─── 端口（组合根只给读 / 通知的最小面；store 的 AsyncStore 结构满足）──────────
 
@@ -41,6 +48,7 @@ export interface WatchWorkRow {
     id: string;
     number: number;
     title: string;
+    projectId: string;
     flowId?: string | null;
     flowCurrent?: string | null;
     approvalMode?: ApprovalMode | null;
@@ -50,6 +58,8 @@ export interface WatchWorkRow {
     ownerBotId?: string | null;
     reviewState?: string;
     updatedAt?: number;
+    /** Work 意图（#347 u1）：active（默认）| parked（watch 不扫） */
+    intent?: string | null;
 }
 
 export interface WatchWorkItemRow {
@@ -68,6 +78,14 @@ export interface WatchPendingAskRow {
     owner?: string;
 }
 
+export interface WatchWorkLink {
+    workId: string;
+    workNumber: number | null;
+    workTitle: string;
+    projectId: string | null;
+    sessionId?: string | null;
+}
+
 export interface WatchWiringStorePort {
     listChats(): Promise<readonly WatchChat[]>;
     listWorks(): Promise<readonly WatchWorkRow[]>;
@@ -77,13 +95,16 @@ export interface WatchWiringStorePort {
     queuedByChat(): Promise<Record<string, number>>;
     sessionOfBot(botId: string): Promise<string | null>;
     readonly reads: { pendingAsks(): Promise<readonly WatchPendingAskRow[]> };
+    /** 状态箱：同 id upsert + 本轮消失的 resolve（store 里的 notices，channel=watch） */
+    applyNotices(input: ApplyNoticesInput): Promise<ApplyNoticesResult>;
+    markNoticeNotified(id: string, at: number): Promise<void>;
 }
 
 export interface WatchWiringDeps {
     store: WatchWiringStorePort;
     /** 现取的 flow 目录 + 全局审批挡默认 */
     context: () => { catalog: FlowCatalog; approvalMode: ApprovalMode };
-    /** 实例级提醒账本（app 的那一份：轮次失败 / ask 升级 / wake 共用） */
+    /** 实例级提醒账本（app 的那一份：ask 首次通知 / 轮次失败 / 唤醒共用） */
     alertLedger: () => AlertLedger;
     /** 提醒变了 → 推一次全局活动帧 */
     broadcastActivity: () => void;
@@ -100,22 +121,24 @@ export interface WatchWiringDeps {
         sessionId: string;
         botId: string;
     }) => Promise<{ running: boolean; queued: number; broken: boolean }>;
-    /** Work → 它所属的房间（通知落点） */
+    /** Work → 它所属的房间（必要时用） */
     workRoomIdOf: (workId: string) => Promise<string | undefined>;
     /** Work 房间内存侧是否有活在跑（只判已激活 actor 的 progressFacts） */
     workRoomRunningOf: (workId: string) => boolean;
+    /** 会话（worker session）→ 它所属的 Work 链接信息（可点跳 Work / 显示 Work 标题用） */
+    workLinkOfChat?: (chatId: string) => Promise<WatchWorkLink | undefined>;
     now?: () => number;
     log?: (level: 'info' | 'warn', text: string, data?: Record<string, unknown>) => void;
 }
 
 export interface WatchWiring {
-    /** 起三个 Watcher + ask 升级扫描（幂等） */
+    /** 起三个 Watcher + ask 扫描（幂等） */
     start(): void;
-    /** 停 Watcher + ask 扫描 + 清 tracker（幂等） */
+    /** 停 Watcher + ask 扫描（幂等） */
     stop(): void;
     /** 手动扫一轮（测试 / 对账用）：agent + work */
     scanOnce(): Promise<{ agent: WatchScanResult; work: WatchScanResult }>;
-    /** 手动扫一轮 pending ask 升级（测试 / 对账用） */
+    /** 手动扫一轮 pending ask（≥15min → ask_pending 收件箱条目 + 首次 OS 通知） */
     scanAsks(): Promise<void>;
 }
 
@@ -125,9 +148,10 @@ const WAKE_WATCH_INTERVAL_MS = 15_000;
 const WAKE_GAP_THRESHOLD_MS = 60_000;
 const WATCH_STALE_AFTER_MS = 30 * 60_000;
 const WATCH_ASK_TIMEOUT_MS = 15 * 60_000;
-const WATCH_LEASE_HEARTBEAT_TIMEOUT_MS = 5 * 60_000;
 const WATCH_CONSECUTIVE_FAILURES = 3;
-const WATCH_COOLDOWN_MS = 0;
+const WATCH_ASK_SCAN_INTERVAL_MS = 60_000;
+// 收件箱里 ask_pending 的入箱 + 首次 OS 通知线（≥15min）
+const ASK_PENDING_THRESHOLD_MS = 15 * 60_000;
 
 const chatLabelOf = (chat: WatchChat): string => {
     const data = chat.data ?? {};
@@ -136,96 +160,43 @@ const chatLabelOf = (chat: WatchChat): string => {
     return chat.id;
 };
 
-// ─── Work 面通知排版（Work #344：chip + 序号 + 字段化；通知条给纯文本）──────────
-
 const strOf = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined);
 const numOf = (value: unknown): number | undefined => (typeof value === 'number' ? value : undefined);
 
-const durationTextOf = (ms: number): string => {
+const minutesOf = (ms: number): string => {
     const minutes = Math.round(ms / 60_000);
     return minutes >= 1 ? `${String(minutes)} 分钟` : `${String(Math.round(ms / 1000))} 秒`;
 };
 
-interface EligibilityView {
-    eligible?: boolean;
-    blockers?: readonly string[];
-}
+const workLabelOf = (number: number | null | undefined, title: string): string =>
+    typeof number === 'number' ? `#${String(number)} ${title}`.trim() : title;
 
-function eligibilityOf(value: unknown): EligibilityView | undefined {
-    if (typeof value !== 'object' || value === null) return undefined;
-    const rec = value as Record<string, unknown>;
-    const blockers = Array.isArray(rec['blockers'])
-        ? rec['blockers'].filter((item): item is string => typeof item === 'string')
-        : undefined;
-    return {
-        ...(typeof rec['eligible'] === 'boolean' ? { eligible: rec['eligible'] } : {}),
-        ...(blockers === undefined ? {} : { blockers }),
-    };
-}
+/** notice id（= watch 面的指纹）：kind + subject（**不含阈值**；去重 / 状态认它） */
+const noticeIdOf = (kind: string, subjectKind: NoticeSubjectKind, subjectId: string): string =>
+    `${kind}:${subjectKind}:${subjectId}`;
 
-/** Work 面 finding → 提醒正文（纯文本；2027-01-01 用户裁：watch 只入账 alerts，不往房间发消息） */
-function workNoticeOf(finding: Finding): string {
-    const ev = finding.evidence ?? {};
-    const workId = strOf(ev['workId']) ?? finding.subject;
-    const workNumber = numOf(ev['workNumber']);
-    const workTitle = strOf(ev['workTitle']) ?? '';
-    const label =
-        workNumber === undefined
-            ? workTitle || workId
-            : `#${String(workNumber)}${workTitle === '' ? '' : ` ${workTitle}`}`;
-    const action = strOf(finding.suggestedAction);
-    const plainAction = action === undefined ? '' : ` · 建议：${action}`;
-
-    if (finding.kind === 'work-stalled') {
-        const blockedBy = ev['blockedBy'];
-        const reason =
-            typeof blockedBy === 'object' && blockedBy !== null
-                ? (strOf((blockedBy as Record<string, unknown>)['reason']) ?? finding.text)
-                : finding.text;
-        const idleMs = numOf(ev['idleMs']);
-        const duration = idleMs === undefined ? '' : ` · 停滞 ${durationTextOf(idleMs)}`;
-        return `Work ${label}${duration} · ${reason}${plainAction}`;
-    }
-
-    if (finding.kind === 'awaiting-accept') {
-        const doneCount = numOf(ev['doneCount']) ?? 0;
-        const pendingAsks = numOf(ev['pendingAsks']) ?? 0;
-        const eligibility = eligibilityOf(ev['eligibility']);
-        const idleMs = numOf(ev['idleMs']);
-        const staleAfterMs = numOf(ev['staleAfterMs']) ?? WATCH_STALE_AFTER_MS;
-        const stalled = idleMs !== undefined && idleMs >= staleAfterMs;
-        const duration = stalled && idleMs !== undefined ? ` · 停滞 ${durationTextOf(idleMs)}` : '';
-        const plainParts: string[] = [`${String(doneCount)} 条 WorkItem 待验收`];
-        if (eligibility?.eligible === true) {
-            plainParts.push('auto 挡可收');
-        } else if (eligibility?.blockers !== undefined && eligibility.blockers.length > 0) {
-            plainParts.push(eligibility.blockers.join('；'));
-        }
-        if (pendingAsks > 0) plainParts.push(`另有 ${String(pendingAsks)} 个提问等人回答`);
-        return `Work ${label} · 待人验收${duration} · ${plainParts.join(' · ')}${plainAction}`;
-    }
-
-    if (finding.kind === 'work-complete') {
-        const eligibility = eligibilityOf(ev['eligibility']);
-        const situation =
-            eligibility?.eligible === true
-                ? 'WorkItem 全部 closed、流程走完 · auto 挡可归档'
-                : `WorkItem 全部 closed、流程走完 · ${eligibility?.blockers?.join('；') ?? '待人验收 / 归档'}`;
-        return `Work ${label} · 流程走完 · ${situation}${plainAction}`;
-    }
-
-    return action === undefined ? finding.text : `${finding.text}（建议：${action}）`;
-}
+const AGENT_STALLED_KINDS = new Set(['session-stuck', 'turn-failed', 'consecutive-failures']);
 
 export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
     // default-params-ok: 只读时钟缺省（纯内部调优；测试注入）
     const now = deps.now ?? Date.now;
     // default-params-ok: 日志缺省空实现（纯内部调优）
     const log = deps.log ?? ((): void => undefined);
+
     const addAlert = (input: Parameters<AlertLedger['add']>[0]): void => {
         if (deps.alertLedger().add(input) === undefined) return;
         deps.broadcastActivity();
     };
+    const removeAlert = (id: string): void => {
+        const removed = deps.alertLedger().remove((alert) => alert.id === id);
+        if (removed) deps.broadcastActivity();
+    };
+
+    // 快照拼装时顺手记下的展示信息（指纹用不到，进收件箱 title / 可点跳）
+    const chatLabels = new Map<string, string>();
+    const workLinks = new Map<string, WatchWorkLink>();
+    /** 这一轮有待答 ask 的 chat（agent 面：同一 chat 有 pending ask 时不再额外报 stalled） */
+    const pendingAskChats = new Set<string>();
 
     // ─── 快照拼装（纯读；规则本身在各包）────────────────────────────
 
@@ -235,8 +206,10 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
             deps.store.queuedByChat(),
             deps.store.reads.pendingAsks(),
         ]);
+        pendingAskChats.clear();
         const asksByChat = new Map<string, AgentWatchAsk[]>();
         for (const row of pendingRows) {
+            pendingAskChats.add(row.chatId);
             const list = asksByChat.get(row.chatId) ?? [];
             list.push({
                 askId: row.askId,
@@ -250,6 +223,7 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
         for (const chat of chats) {
             const botId = chat.botId ?? '';
             if (botId === '') continue;
+            chatLabels.set(chat.id, chatLabelOf(chat));
             const asks = asksByChat.get(chat.id) ?? [];
             const queued = queuedByChat[chat.id] ?? 0;
             const rawRunning = await deps.runningOf(chat.id, botId);
@@ -287,7 +261,13 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
             deps.store.pendingAsksByChat(),
             deps.store.queuedByChat(),
         ]);
-        const open = works.filter((work) => work.status !== 'closed' && work.closedAt === null);
+        // Work #347 u1：只扫 open && intent=active 的 Work（parked 不打扰）
+        const open = works.filter(
+            (work) =>
+                work.status !== 'closed' &&
+                work.closedAt === null &&
+                (work.intent ?? 'active') !== 'parked',
+        );
         const items: WorkWatchWork[] = await Promise.all(
             open.map(async (work): Promise<WorkWatchWork> => {
                 const rows = await deps.store.listWorkItems(work.id);
@@ -303,6 +283,13 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
                 const executorBotId = workerBotId ?? ownerBotId;
                 const executorSessionId =
                     workerBotId === null ? null : await deps.store.sessionOfBot(workerBotId).catch(() => null);
+                workLinks.set(work.id, {
+                    workId: work.id,
+                    workNumber: work.number,
+                    workTitle: work.title,
+                    projectId: work.projectId ?? null,
+                    sessionId: executorSessionId,
+                });
                 const live =
                     executorBotId !== null && executorSessionId !== null
                         ? await deps.executorActivityOf({ sessionId: executorSessionId, botId: executorBotId })
@@ -349,48 +336,149 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
         return { catalog, approvalMode, works: items };
     };
 
-    // ─── finding → metrics / alerts / owner bot 通知 ─────────────────
+    // ─── finding → 状态箱（channel=watch；同 id upsert / 条件消失 resolve）──
 
-    const alertLevelOf = (finding: Finding): 'info' | 'warn' | 'urgent' =>
-        finding.severity === 'error' ? 'urgent' : finding.severity === 'warn' ? 'warn' : 'info';
+    const applyNotices = async (input: ApplyNoticesInput): Promise<ApplyNoticesResult> =>
+        deps.store.applyNotices(input);
 
-    const handleFinding = async (source: 'agent' | 'work', finding: Finding): Promise<void> => {
-        recordCounter('diy_watch_findings_total', [finding.kind, finding.severity]);
-        const at = now();
-        if (source === 'work') {
-            // Work 面：只入账 alert + metrics（2027-01-01 用户裁：不往房间发消息、不唤醒任何 bot）
-            const roomId = (await deps.workRoomIdOf(finding.subject)) ?? finding.subject;
-            addAlert({
-                id: `watch:${finding.key}`,
-                kind: 'watch',
-                level: alertLevelOf(finding),
-                title: `${finding.kind} · ${finding.subject}`,
-                body: workNoticeOf(finding),
-                chatId: roomId,
-                at,
-            });
-            return;
+    /** agent 面：session-stuck / turn-failed / consecutive-failures → stalled（subject = chat） */
+    const handleAgentScan = async (result: WatchScanResult): Promise<void> => {
+        if (result.errors.some((error) => error.phase === 'snapshot')) return;
+        const grouped = new Map<string, NoticePresent>();
+        for (const finding of result.findings) {
+            if (!AGENT_STALLED_KINDS.has(finding.kind)) continue;
+            const chatId = finding.subject;
+            // 同一 chat 有待答 ask → 交给 ask_pending 收件箱条目（同一根因不重复；
+            // Work #347 u1 回归：turn-failed / consecutive-failures 也可能与 pending ask 同时中）
+            if (pendingAskChats.has(chatId)) continue;
+            const noticeId = noticeIdOf('stalled', 'chat', chatId);
+            const existing = grouped.get(noticeId);
+            const evidence: Record<string, unknown> = { ...(existing?.evidence ?? {}) };
+            const sources = Array.isArray(evidence['sources']) ? [...(evidence['sources'] as string[])] : [];
+            if (!sources.includes(finding.kind)) sources.push(finding.kind);
+            evidence['sources'] = sources;
+            if (finding.kind === 'session-stuck') {
+                const idleMs = numOf(finding.evidence?.['idleMs']);
+                if (idleMs !== undefined) evidence['idleMs'] = idleMs;
+                const lastActivityAt = numOf(finding.evidence?.['lastActivityAt']);
+                if (lastActivityAt !== undefined) evidence['lastActivityAt'] = lastActivityAt;
+            } else if (finding.kind === 'turn-failed') {
+                const outcome = strOf(finding.evidence?.['outcome']);
+                const endedAt = numOf(finding.evidence?.['endedAt']);
+                if (outcome !== undefined) {
+                    evidence['lastTurn'] = {
+                        outcome,
+                        ...(endedAt === undefined ? {} : { endedAt }),
+                        ...(strOf(finding.evidence?.['message']) === undefined
+                            ? {}
+                            : { message: strOf(finding.evidence?.['message']) }),
+                    };
+                }
+            } else if (finding.kind === 'consecutive-failures') {
+                const count = numOf(finding.evidence?.['consecutiveFailures']);
+                if (count !== undefined) evidence['consecutiveFailures'] = count;
+            }
+            if (existing === undefined) {
+                grouped.set(noticeId, {
+                    id: noticeId,
+                    kind: 'stalled',
+                    subjectKind: 'chat',
+                    subjectId: chatId,
+                    title: chatLabels.get(chatId) !== undefined ? `房间「${chatLabels.get(chatId)}」` : `会话 ${chatId}`,
+                    evidence,
+                });
+            } else {
+                existing.evidence = evidence;
+            }
         }
-        const body =
-            finding.suggestedAction === undefined || finding.suggestedAction === ''
-                ? finding.text
-                : `${finding.text}（建议：${finding.suggestedAction}）`;
-        // agent 面：只入账（页面提醒），不唤醒被巡检的会话自己（避免自激）
-        addAlert({
-            id: `watch:${finding.key}`,
-            kind: 'watch',
-            level: alertLevelOf(finding),
-            title: `${finding.kind} · ${finding.subject}`,
-            body,
-            chatId: finding.subject,
-            at,
+        // 挂到 Work 的会话（worker session）：补 work 链接 + 标题
+        const present: NoticePresent[] = [];
+        for (const item of grouped.values()) {
+            const link = await deps.workLinkOfChat?.(item.subjectId).catch(() => undefined);
+            if (link !== undefined) {
+                item.workId = link.workId;
+                item.workNumber = link.workNumber;
+                item.projectId = link.projectId;
+                item.sessionId = item.subjectId;
+                item.title = `Work ${workLabelOf(link.workNumber, link.workTitle)}`;
+            }
+            present.push(item);
+        }
+        const applied = await applyNotices({
+            at: result.at,
+            channel: 'watch',
+            kinds: ['stalled'],
+            subjectKinds: ['chat'],
+            present,
         });
+        if (applied.changed) deps.broadcastActivity();
     };
 
-    const handleResolved = (source: 'agent' | 'work', finding: Finding): void => {
-        const removed = deps.alertLedger().remove((alert) => alert.id === `watch:${finding.key}`);
-        if (removed) deps.broadcastActivity();
-        log('info', `[watch] ${source} 消解：${finding.kind} ${finding.subject}`);
+    /** work 面：work-stalled → stalled；awaiting-accept / work-complete → ready（subject = work） */
+    const handleWorkScan = async (result: WatchScanResult): Promise<void> => {
+        if (result.errors.some((error) => error.phase === 'snapshot')) return;
+        const grouped = new Map<string, NoticePresent>();
+        for (const finding of result.findings) {
+            const ev = finding.evidence ?? {};
+            const workId = strOf(ev['workId']) ?? finding.subject;
+            const workNumber = numOf(ev['workNumber']) ?? null;
+            const workTitle = strOf(ev['workTitle']) ?? '';
+            const link = workLinks.get(workId);
+            const kind: string =
+                finding.kind === 'work-stalled' ? 'stalled' : finding.kind === 'awaiting-accept' || finding.kind === 'work-complete' ? 'ready' : 'stalled';
+            const noticeId = noticeIdOf(kind, 'work', workId);
+            const title = `Work ${workLabelOf(workNumber ?? link?.workNumber ?? null, workTitle || link?.workTitle || workId)}`;
+            const base: NoticePresent = {
+                id: noticeId,
+                kind,
+                subjectKind: 'work',
+                subjectId: workId,
+                workId,
+                workNumber: workNumber ?? link?.workNumber ?? null,
+                projectId: link?.projectId ?? null,
+                sessionId: link?.sessionId ?? null,
+                title,
+                evidence: {},
+            };
+            const evidence: Record<string, unknown> = { ...(grouped.get(noticeId)?.evidence ?? {}) };
+            if (finding.kind === 'work-stalled') {
+                const idleMs = numOf(ev['idleMs']);
+                if (idleMs !== undefined) evidence['idleMs'] = idleMs;
+                if (ev['blockedBy'] !== undefined) evidence['blockedBy'] = ev['blockedBy'];
+                evidence['state'] = 'work-stalled';
+            } else if (finding.kind === 'awaiting-accept') {
+                const doneCount = numOf(ev['doneCount']);
+                if (doneCount !== undefined) evidence['doneCount'] = doneCount;
+                if (ev['doneItems'] !== undefined) evidence['doneItems'] = ev['doneItems'];
+                const idleMs = numOf(ev['idleMs']);
+                if (idleMs !== undefined) evidence['idleMs'] = idleMs;
+                const pendingAsks = numOf(ev['pendingAsks']);
+                if (pendingAsks !== undefined) evidence['pendingAsks'] = pendingAsks;
+                if (ev['approvalMode'] !== undefined) evidence['approvalMode'] = ev['approvalMode'];
+                if (ev['eligibility'] !== undefined) evidence['eligibility'] = ev['eligibility'];
+                evidence['state'] = 'awaiting-accept';
+            } else if (finding.kind === 'work-complete') {
+                const closed = numOf(ev['closed']);
+                if (closed !== undefined) evidence['closed'] = closed;
+                if (ev['approvalMode'] !== undefined) evidence['approvalMode'] = ev['approvalMode'];
+                if (ev['eligibility'] !== undefined) evidence['eligibility'] = ev['eligibility'];
+                evidence['state'] = 'work-complete';
+            }
+            const existing = grouped.get(noticeId);
+            if (existing === undefined) {
+                grouped.set(noticeId, { ...base, evidence });
+            } else {
+                existing.evidence = evidence;
+            }
+        }
+        const applied = await applyNotices({
+            at: result.at,
+            channel: 'watch',
+            kinds: ['stalled', 'ready'],
+            subjectKinds: ['work'],
+            present: [...grouped.values()],
+        });
+        if (applied.changed) deps.broadcastActivity();
     };
 
     const buildWatchers = (): { agent: Watcher; work: Watcher; wake: Watcher } => {
@@ -402,12 +490,14 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
             rules: agentWatchRules({
                 stuckAfterMs: WATCH_STALE_AFTER_MS,
                 askTimeoutMs: WATCH_ASK_TIMEOUT_MS,
-                leaseHeartbeatTimeoutMs: WATCH_LEASE_HEARTBEAT_TIMEOUT_MS,
                 consecutiveFailureThreshold: WATCH_CONSECUTIVE_FAILURES,
             }),
-            cooldownMs: WATCH_COOLDOWN_MS,
-            onFinding: (finding) => handleFinding('agent', finding),
-            onResolved: (finding) => handleResolved('agent', finding),
+            cooldownMs: 0,
+            onFinding: (finding) => {
+                recordCounter('diy_watch_findings_total', [finding.kind, finding.severity]);
+            },
+            // 状态式账本：每轮都以扫描结果 upsert/resolve（不靠 onFinding 首见，否则持续中的条目不更新）
+            onScan: (result) => handleAgentScan(result),
             onError: (error) => log('warn', `[watch] agent 扫描错误（${error.phase}）：${error.message}`),
         });
         const work = createWatcher<WorkWatchSnapshot>({
@@ -416,9 +506,11 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
             now,
             readSnapshot: buildWorkSnapshot,
             rules: workWatchRules({ staleAfterMs: WATCH_STALE_AFTER_MS }),
-            cooldownMs: WATCH_COOLDOWN_MS,
-            onFinding: (finding) => handleFinding('work', finding),
-            onResolved: (finding) => handleResolved('work', finding),
+            cooldownMs: 0,
+            onFinding: (finding) => {
+                recordCounter('diy_watch_findings_total', [finding.kind, finding.severity]);
+            },
+            onScan: (result) => handleWorkScan(result),
             onError: (error) => log('warn', `[watch] work 扫描错误（${error.phase}）：${error.message}`),
         });
         const wake = createWatcher<null>({
@@ -446,9 +538,8 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
 
     const watchers = buildWatchers();
 
-    // ─── ask 超时升级扫描（机制在 @diy-agent/attention；装配在这里）──────
+    // ─── ask_pending 扫描（≥15min；首次 OS 通知一次）────────────────────
 
-    const askTracker = new AskEscalationTracker(DEFAULT_ASK_ESCALATION_POLICY);
     let askTimer: ReturnType<typeof setInterval> | undefined;
 
     const scanAsks = async (): Promise<void> => {
@@ -456,30 +547,89 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
         try {
             pending = await deps.store.reads.pendingAsks();
         } catch (error) {
-            log('warn', 'ask 升级扫描读库失败', { error: error instanceof Error ? error.message : String(error) });
+            log('warn', 'ask 扫描读库失败', { error: error instanceof Error ? error.message : String(error) });
             return;
         }
         const at = now();
-        const escalations = askTracker.scan(pending, at);
-        for (const escalation of escalations) {
-            const { title, body } = escalationText(escalation);
-            const bucket = escalation.repeat ? `:${String(Math.floor(at / 60_000))}` : '';
-            addAlert({
-                id: `ask-escalated:${escalation.chatId}:${escalation.askId}:L${String(escalation.level)}${bucket}`,
-                kind: 'ask-escalated',
-                level: escalation.level === 2 ? 'urgent' : 'warn',
+        const byChat = new Map<string, WatchPendingAskRow[]>();
+        for (const row of pending) {
+            const ageMs = at - row.at;
+            if (ageMs < ASK_PENDING_THRESHOLD_MS) continue;
+            const list = byChat.get(row.chatId) ?? [];
+            list.push(row);
+            byChat.set(row.chatId, list);
+        }
+        const present: NoticePresent[] = [];
+        const byId = new Map<string, { present: NoticePresent; asks: WatchPendingAskRow[] }>();
+        for (const [chatId, rows] of byChat) {
+            const noticeId = noticeIdOf('ask_pending', 'chat', chatId);
+            const link = await deps.workLinkOfChat?.(chatId).catch(() => undefined);
+            const title =
+                link !== undefined
+                    ? `Work ${workLabelOf(link.workNumber, link.workTitle)}`
+                    : chatLabels.get(chatId) !== undefined
+                      ? `房间「${chatLabels.get(chatId)}」`
+                      : `会话 ${chatId}`;
+            const item: NoticePresent = {
+                id: noticeId,
+                channel: 'watch',
+                kind: 'ask_pending',
+                conditionKey: noticeId,
+                level: 'os',
+                subjectKind: 'chat',
+                subjectId: chatId,
+                ...(link === undefined
+                    ? {}
+                    : {
+                          workId: link.workId,
+                          workNumber: link.workNumber,
+                          projectId: link.projectId,
+                          sessionId: chatId,
+                      }),
                 title,
+                evidence: {
+                    count: rows.length,
+                    asks: rows.slice(0, 5).map((row) => ({
+                        askId: row.askId,
+                        question: row.question.slice(0, 120),
+                        ageMs: at - row.at,
+                        ...(row.owner === undefined ? {} : { owner: row.owner }),
+                    })),
+                },
+            };
+            present.push(item);
+            byId.set(noticeId, { present: item, asks: rows });
+        }
+        const applied = await applyNotices({
+            at,
+            channel: 'watch',
+            kinds: ['ask_pending'],
+            subjectKinds: ['chat'],
+            present,
+        });
+        for (const id of applied.resolvedIds) removeAlert(`notice:${id}`);
+        for (const id of applied.notifyAskIds) {
+            const entry = byId.get(id);
+            if (entry === undefined) continue;
+            const firstAsk = entry.asks[0];
+            const questions = entry.asks
+                .slice(0, 3)
+                .map((row) => (row.question === '' ? '一条提问' : row.question.slice(0, 80)))
+                .join('；');
+            const body = `${entry.present.title} 有 ${String(entry.asks.length)} 个提问已等 ${minutesOf(at - (firstAsk?.at ?? at))} 没人回答：${questions}`;
+            addAlert({
+                id: `notice:${id}`,
+                kind: 'watch',
+                level: 'warn',
+                title: `有提问等你回答 · ${entry.present.title}`,
                 body,
-                chatId: escalation.chatId,
-                askId: escalation.askId,
+                chatId: entry.present.subjectId,
+                ...(firstAsk === undefined ? {} : { askId: firstAsk.askId }),
                 at,
             });
+            await deps.store.markNoticeNotified(id, at);
         }
-        const live = new Set(pending.map((ask) => ask.askId));
-        const removed = deps
-            .alertLedger()
-            .remove((alert) => alert.kind === 'ask-escalated' && alert.askId !== undefined && !live.has(alert.askId));
-        if (removed) deps.broadcastActivity();
+        if (applied.changed || applied.notifyAskIds.length > 0) deps.broadcastActivity();
     };
 
     const startAskLoop = (): void => {
@@ -489,11 +639,11 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
         }
         const run = (): void => {
             void scanAsks().catch((error: unknown) => {
-                log('warn', 'ask 升级扫描失败', { error: error instanceof Error ? error.message : String(error) });
+                log('warn', 'ask 扫描失败', { error: error instanceof Error ? error.message : String(error) });
             });
         };
         run();
-        askTimer = setInterval(run, DEFAULT_ASK_ESCALATION_POLICY.scanMs);
+        askTimer = setInterval(run, WATCH_ASK_SCAN_INTERVAL_MS);
         askTimer.unref?.();
     };
 
@@ -512,7 +662,6 @@ export function mountWatchWiring(deps: WatchWiringDeps): WatchWiring {
                 clearInterval(askTimer);
                 askTimer = undefined;
             }
-            askTracker.reset();
         },
         async scanOnce() {
             const [agent, work] = await Promise.all([watchers.agent.scanOnce(), watchers.work.scanOnce()]);

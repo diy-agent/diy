@@ -31,6 +31,10 @@ describe('设置页地址', () => {
         expect(parseAddress('/settings')).toBeUndefined();
     });
 
+    it('「故障注入」段已删（入口在全局助手 ⋯ 的模拟测试）：/settings/dev 落到缺省的模型段', () => {
+        expect(sectionOf('dev')).toBe('model');
+    });
+
     it('机器人段已整段删掉：老链接 /settings/bots 落到缺省的模型段（不报错、不白屏）', () => {
         // 2026-12-09 `bot_profiles` 下线，设置页「机器人」那一段一起删
         expect(sectionOf('bots')).toBe('model');

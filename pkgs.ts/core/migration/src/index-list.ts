@@ -177,6 +177,8 @@ import { migration as m164 } from './164-work-archive-abandoned.js';
 import { migration as m165 } from './165-drop-worker-session.js';
 import { migration as m166 } from './166-work-journal-writer.js';
 import { migration as m167 } from './167-project-number.js';
+import { migration as m168 } from './168-watch-inbox.js';
+import { migration as m169 } from './169-notices.js';
 import type { Migration } from './types.js';
 
 /**
@@ -354,6 +356,8 @@ export const migrations: readonly Migration[] = [
     m165,
     m166,
     m167,
+    m168,
+    m169,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

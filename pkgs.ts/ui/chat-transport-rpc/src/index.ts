@@ -121,7 +121,50 @@ export type WorkRow = Chat & {
     readonly reviewState?: WorkReviewState;
     readonly reviewRequestId?: string | null;
     readonly reviewRevision?: number;
+    /** Work 意图（Work #347 u1）：active = 在办（默认，watch 巡检）| parked = 已搁置（watch 不扫） */
+    readonly intent?: 'active' | 'parked';
 };
+
+/** 状态箱的一条 notice（`notices.list` 返回；Work #347 u2：channel + conditionKey + 双轴 resolved/ack） */
+export interface NoticeRow {
+    readonly id: string;
+    readonly channel: string;
+    readonly kind: string;
+    readonly conditionKey: string | null;
+    readonly subjectKind: 'chat' | 'work' | null;
+    readonly subjectId: string;
+    readonly workId: string | null;
+    readonly workNumber: number | null;
+    readonly projectId: string | null;
+    readonly sessionId: string | null;
+    readonly title: string;
+    readonly body: string;
+    readonly level: 'silent' | 'inbox' | 'os';
+    readonly evidence: Record<string, unknown>;
+    readonly firstSeenAt: number;
+    readonly lastSeenAt: number;
+    readonly count: number;
+    readonly notifiedAt: number | null;
+    readonly resolvedAt: number | null;
+    readonly ackAt: number | null;
+    readonly ackKind: 'confirmed' | 'ignored' | null;
+    readonly ackReason: string | null;
+    readonly updatedAt: number;
+}
+
+export type NoticeAckKind = 'confirmed' | 'ignored';
+export type NoticeView = 'pending' | 'acked' | 'resolved' | 'all';
+
+export interface NoticeCounts {
+    readonly pending: number;
+    /** 待处理里 level 不为 silent 的（角标数；静默只记录不进角标） */
+    readonly pendingVisible: number;
+    readonly acked: number;
+    readonly resolved: number;
+    readonly byChannel: Record<string, { pending: number; acked: number; resolved: number }>;
+}
+
+export type NoticeIgnoreReason = 'false-positive' | 'known' | 'deferred' | 'not-mine';
 
 /** 项目文档挂载的一根（`docs.*` 的项；与服务端 `DocMountInfo` 同形） */
 export interface DocMountInfo {
@@ -627,6 +670,8 @@ export class RpcChatClient implements ChatClient {
             reasoningEffort?: string | null;
             /** Work 级指令覆盖（null / 空串 = 清掉） */
             instructions?: string | null;
+            /** Work 意图（Work #347 u1）：active = 在办（默认，watch 巡检）| parked = 已搁置（watch 不扫） */
+            intent?: 'active' | 'parked';
             /** 批 24 v3：工作流（flow id）= 工作流态；null = 普通态（默认工作态） */
             flowId?: string | null;
             /** 批 24 v3：审批挡覆写（auto / human）；null = 跟随全局默认 */
@@ -656,6 +701,39 @@ export class RpcChatClient implements ChatClient {
             list: (workId: string): Promise<{ steps: WorkStepRow[] }> =>
                 this.call('works.steps.list', { workId }),
         },
+    };
+
+    /** 状态箱（Work #347 u2）：统一 notice 列表（待处理/已确认/已解决）+ 人轴 ack/unack */
+    readonly notices = {
+        list: (
+            input: {
+                view?: NoticeView;
+                channel?: string;
+                level?: NoticeRow['level'];
+                subjectId?: string;
+                q?: string;
+                limit?: number;
+                offset?: number;
+            } = {},
+        ): Promise<{
+            notices: NoticeRow[];
+            counts: NoticeCounts;
+            total: number;
+            channels: string[];
+            badge: number;
+        }> =>
+            this.call('notices.list', input),
+        ack: (
+            id: string,
+            kind: NoticeAckKind,
+            reason?: NoticeIgnoreReason,
+        ): Promise<{ notice: NoticeRow }> =>
+            this.call('notices.ack', {
+                id,
+                kind,
+                ...(reason === undefined ? {} : { reason }),
+            }),
+        unack: (id: string): Promise<{ notice: NoticeRow }> => this.call('notices.unack', { id }),
     };
 
     /** 项目的增删改（同上） */
@@ -793,6 +871,16 @@ export class RpcChatClient implements ChatClient {
         apply: (input: { faults: string[] }): Promise<unknown> => this.call('dev.apply', input),
         off: (): Promise<unknown> => this.call('dev.off', {}),
         presets: (): Promise<unknown> => this.call('dev.presets', {}),
+        simulateNotice: (input: {
+            mode: 'stateful' | 'once';
+            channel?: string;
+            kind?: string;
+            title: string;
+            body?: string;
+            level?: 'silent' | 'inbox' | 'os';
+            evidence?: Record<string, unknown>;
+            resolveAfterSeconds?: number;
+        }): Promise<{ notice: NoticeRow }> => this.call('dev.simulateNotice', input),
     };
 
     /**

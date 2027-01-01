@@ -153,6 +153,15 @@ import { listAccountIdentities, resolveModelAccountId } from '@diy-agent/model-c
 import { offloadExistingToolOutputs } from './offload-existing';
 import { removeChatOutputs } from '@diy-agent/agent/output-store';
 import { describeFindings, verifyDatabase } from './verify-migrations';
+import {
+    createNoticeStore,
+    type ApplyNoticesInput,
+    type ApplyNoticesResult,
+    type CreateNoticeInput,
+    type NoticeAckKind,
+    type NoticeFilter,
+    type NoticeRecord,
+} from './notices';
 import type { MigrationReporter, MigrationRuntime } from '@diy-agent/migration';
 
 // 迁移体系对外的出口（实现全在 @diy-agent/migration，这里只转手）
@@ -509,6 +518,29 @@ export interface Store {
     // ── 实体身份 ───────────────────────────────────────────────
     /** 身份行（不含域数据）；插件实体的 payload 不在我们这儿 */
     entityOf(id: string): EntityRecord | undefined;
+
+    // ── 状态箱 / 统一 notice 记录（Work #347 u2：watch / cost / system / sim…；双轴 resolved + ack）──
+    applyNotices(input: ApplyNoticesInput): ApplyNoticesResult;
+    createNotice(input: CreateNoticeInput): NoticeRecord;
+    listNotices(filter?: NoticeFilter): NoticeRecord[];
+    countNotices(filter: { view?: NoticeFilter['view']; channel?: string; level?: NoticeFilter['level']; q?: string }): number;
+    noticeStats(filter?: { channel?: string; level?: NoticeFilter['level']; q?: string }): {
+        pending: number;
+        pendingVisible: number;
+        acked: number;
+        resolved: number;
+        byChannel: Record<string, { pending: number; acked: number; resolved: number }>;
+    };
+    ackNotice(input: {
+        id: string;
+        kind: NoticeAckKind;
+        reason?: string;
+        at: number;
+    }): NoticeRecord | undefined;
+    unackNotice(input: { id: string; at: number }): NoticeRecord | undefined;
+    markNoticeNotified(id: string, at: number): void;
+    resolveNotice(id: string, at: number): boolean;
+    sweepDueNotices(now: number): string[];
 
     // ── 任务域（真源）─────────────────────────────────────────
     listWorks(): WorkRecord[];
@@ -2079,6 +2111,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         numberScope: 'task',
     });
     const { readWork, writeWork, writeProject } = workStore;
+    const noticeStore = createNoticeStore(db);
     /**
      * 写 `bot_messages` 行（`out` / `note` 与 `in` 共用；`in` 靠 `(bot_id, source)` 幂等）。
      */
@@ -3407,6 +3440,47 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         },
         listWorks(): WorkRecord[] {
             return workStore.listWorks();
+        },
+        applyNotices(input: ApplyNoticesInput): ApplyNoticesResult {
+            return noticeStore.applyNotices(input);
+        },
+        createNotice(input: CreateNoticeInput): NoticeRecord {
+            return noticeStore.createNotice(input);
+        },
+        listNotices(filter?: NoticeFilter): NoticeRecord[] {
+            return noticeStore.listNotices(filter);
+        },
+        countNotices(filter: { view?: NoticeFilter['view']; channel?: string; level?: NoticeFilter['level']; q?: string }): number {
+            return noticeStore.countNotices(filter);
+        },
+        noticeStats(filter?: { channel?: string; level?: NoticeFilter['level']; q?: string }): {
+            pending: number;
+            pendingVisible: number;
+            acked: number;
+            resolved: number;
+            byChannel: Record<string, { pending: number; acked: number; resolved: number }>;
+        } {
+            return noticeStore.noticeStats(filter);
+        },
+        ackNotice(input: {
+            id: string;
+            kind: NoticeAckKind;
+            reason?: string;
+            at: number;
+        }): NoticeRecord | undefined {
+            return noticeStore.ackNotice(input);
+        },
+        unackNotice(input: { id: string; at: number }): NoticeRecord | undefined {
+            return noticeStore.unackNotice(input);
+        },
+        markNoticeNotified(id: string, at: number): void {
+            noticeStore.markNoticeNotified(id, at);
+        },
+        resolveNotice(id: string, at: number): boolean {
+            return noticeStore.resolveNotice(id, at);
+        },
+        sweepDueNotices(now: number): string[] {
+            return noticeStore.sweepDueNotices(now);
         },
         workOf(id: string): WorkRecord | undefined {
             return readWork(id);

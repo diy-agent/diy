@@ -8,7 +8,7 @@
 //   · 保留一颗浮动头像球（可拖动 + 记位置）；点它展开面板、再点折叠面板；
 //     窄栏顶部头像也是入口（两个入口并存）；
 //   · 头像状态与任务图标同口径（在跑绿 + 呼吸 / 出错红 / 常态）+ ? / 未读 / 草稿角标；
-//   · 标题栏「⋯」扩展菜单里放故障注入（不再有右下角悬浮按钮）。
+//   · 标题栏「⋯」扩展菜单里放模拟测试（不再有右下角悬浮按钮）。
 
 import { useEffect, useRef, useState } from 'react';
 
@@ -160,7 +160,7 @@ function PinModeToggle(): React.JSX.Element {
     );
 }
 
-/** 标题栏最右的「⋯」扩展菜单：故障注入（批 26 u68 —— 不再用右下角悬浮按钮） */
+/** 标题栏最右的「⋯」扩展菜单：模拟测试（批 26 u68 —— 不再用右下角悬浮按钮） */
 function AssistantMoreMenu(): React.JSX.Element {
     return (
         <DropdownMenu>
@@ -185,7 +185,7 @@ function AssistantMoreMenu(): React.JSX.Element {
                     }}
                 >
                     <Zap className="size-3.5 text-amber-500" aria-hidden />
-                    故障注入
+                    模拟测试
                 </DropdownMenuItem>
                 <DropdownMenuItem
                     onClick={() => {

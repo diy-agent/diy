@@ -89,6 +89,7 @@ import {
 } from './cache-ttl';
 import { workerActivityByWork } from './worker-activity';
 import { mountWatchWiring, type WatchWiring } from './watch-wiring';
+import { costAnomalyByChat, mountCostNoticeWatch, sumCostAnomaly, type CostNoticeWatch } from './cost-notices';
 import { createActivityFeed } from '@diy-agent/activity-feed';
 import { AlertLedger, alertForTurnFailure, pendingRestartAskInput } from '@diy-agent/attention';
 import { backfillFlowWorkLevel, type FlowBackfillDb } from './flow-backfill';
@@ -596,6 +597,8 @@ let workStepsTimer: ReturnType<typeof setInterval> | undefined;
 let alertLedger = new AlertLedger();
 /** 观测巡检装配（Work #338 u5）：agent / work / wake 三个 Watcher + ask 超时升级扫描（见 `./watch-wiring`） */
 let watchWiring: WatchWiring | undefined;
+/** 花费异常 → 状态箱 channel=cost 扫描（Work #347 u5） */
+let costNoticeWatch: CostNoticeWatch | undefined;
 
 /** 记一条提醒并推一次活动帧（同 id 已存在则忽略） */
 function pushAlert(input: Parameters<AlertLedger['add']>[0]): void {
@@ -2976,6 +2979,7 @@ async function workRowOf(
         flowCurrent?: string | null;
         approvalMode?: string | null;
         ownerBotId?: string | null;
+        intent?: string | null;
         workerBotId?: string | null;
         fencingToken?: number;
         reviewState?: string;
@@ -3015,6 +3019,7 @@ async function workRowOf(
         ...(work.flowId === undefined || work.flowId === null ? {} : { flowId: work.flowId }),
         ...(work.flowCurrent === undefined || work.flowCurrent === null ? {} : { flowCurrent: work.flowCurrent }),
         ...(work.approvalMode === undefined || work.approvalMode === null ? {} : { approvalMode: work.approvalMode }),
+        intent: work.intent === 'parked' ? 'parked' : 'active',
         ownerBotId: work.ownerBotId ?? null,
         createdAt: work.createdAt,
         updatedAt: work.updatedAt,
@@ -3076,6 +3081,9 @@ async function updateWorkDomain(input: {
             : {}),
         ...(data['approvalMode'] === 'auto' || data['approvalMode'] === 'human' || data['approvalMode'] === null
             ? { approvalMode: data['approvalMode'] as 'auto' | 'human' | null }
+            : {}),
+        ...(data['intent'] === 'active' || data['intent'] === 'parked'
+            ? { intent: data['intent'] as 'active' | 'parked' }
             : {}),
     };
     return await workRowOf(await store.saveWork(next));
@@ -3571,22 +3579,14 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
                 });
                 if (url.searchParams.get('summary') === '1') {
-                    /* 标记收敛到**当前版本**（2026-12-19 用户）：升级后旧版本出的 bug 不再持续报警 */
-                    const agg = (attr: string): { n: number; wasted: number } => {
-                        let n = 0;
-                        let wasted = 0;
-                        for (const r of data.requests) {
-                            if (r.attr !== attr) continue;
-                            if (attr === 'self' && currentVersion !== '' && r.appVersion !== currentVersion) continue;
-                            n += 1;
-                            wasted += r.wasted ?? 0;
-                        }
-                        return { n, wasted };
-                    };
+                    /* 唯一判据 costAnomalyByChat（与状态箱 channel=cost 扫描同一份算法）；
+                       标记收敛到**当前版本**（2026-12-19 用户）：升级后旧版本出的 bug 不再持续报警 */
+                    const map = costAnomalyByChat(data, currentVersion, scope === 'chat' ? chat : undefined);
+                    const summary = sumCostAnomaly(map);
                     json(res, 200, {
                         total: data.requests.length,
-                        bug: agg('self'),
-                        warn: agg('provider'),
+                        bug: summary.bug,
+                        warn: summary.warn,
                         currentVersion,
                         currentCommit: currentBuildCommit,
                     });
@@ -4285,6 +4285,8 @@ export async function createDiyApp(opts: {
     activityFeed.reset();
     watchWiring?.stop();
     watchWiring = undefined;
+    costNoticeWatch?.stop();
+    costNoticeWatch = undefined;
     alertLedger = new AlertLedger();
 
     await mkdir(config.home, { recursive: true });
@@ -4645,9 +4647,48 @@ export async function createDiyApp(opts: {
         },
         workRoomIdOf: (workId) => workRoomIdOf(workId),
         workRoomRunningOf: (workId) => (bots.get(workId)?.progressFacts().length ?? 0) > 0,
+        workLinkOfChat: async (chatId) => {
+            const direct = await store.workOf(chatId);
+            if (direct !== undefined) {
+                return {
+                    workId: direct.id,
+                    workNumber: direct.number,
+                    workTitle: direct.title,
+                    projectId: direct.projectId,
+                };
+            }
+            const worker = await store.workerBySession(chatId);
+            if (worker === undefined) return undefined;
+            const work = await store.workOf(worker.workId);
+            if (work === undefined) return undefined;
+            return {
+                workId: work.id,
+                workNumber: work.number,
+                workTitle: work.title,
+                projectId: work.projectId,
+            };
+        },
         log: (level, text, data) => (level === 'warn' ? log.warn(text, data ?? {}) : log.info(text, data ?? {})),
     });
     watchWiring.start();
+    costNoticeWatch = mountCostNoticeWatch({
+        store,
+        analyze: async () => {
+            const data = await readCostAnalysis({
+                pricing: modelPricing,
+                db: store.db,
+                home: config.home,
+                scope: 'all',
+                modelConfigPath: config.modelConfigPath,
+                ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
+                ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
+            });
+            return { data, currentVersion: currentAppVersion };
+        },
+        broadcastActivity: () => broadcastActivity(),
+        log: (level, text, data) => (level === 'warn' ? log.warn(text, data ?? {}) : log.info(text, data ?? {})),
+    });
+    costNoticeWatch.start();
     startCacheTtlRefresh();
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
@@ -5372,6 +5413,65 @@ export async function createDiyApp(opts: {
              * `modelKey` 这两组都**不收**：房间/任务的模型真源在 bot 行上（`bots.update`），
              * 老 `chats.create` 收了它也从来没落库 —— 与其继续假装支持，不如不收。
              */
+            // ── 状态箱（Work #347 u2）：统一 notice 记录（channel=watch/cost/system/sim…；双轴 resolved + ack）──
+            notices: {
+                list: async ({ input }) => {
+                    const due = await store.sweepDueNotices(Date.now());
+                    if (due.length > 0) broadcastActivity();
+                    const view = input.view ?? 'pending';
+                    const base = {
+                        ...(input.channel === undefined ? {} : { channel: input.channel }),
+                        ...(input.level === undefined ? {} : { level: input.level }),
+                        ...(input.subjectId === undefined ? {} : { subjectId: input.subjectId }),
+                        ...(input.q === undefined || input.q.trim() === '' ? {} : { q: input.q }),
+                    };
+                    const counts = await store.noticeStats(base);
+                    // channel 芯片的选项：不带 channel 过滤（否则选中某 channel 后其它芯片会消失）
+                    const channelPool = await store.noticeStats({
+                        ...(input.level === undefined ? {} : { level: input.level }),
+                        ...(input.q === undefined || input.q.trim() === '' ? {} : { q: input.q }),
+                    });
+                    const total = await store.countNotices({ view, ...base });
+                    const notices = await store.listNotices({
+                        view,
+                        ...base,
+                        limit: input.limit ?? 20,
+                        offset: input.offset ?? 0,
+                    });
+                    // 角标 = 全局非静默待处理（不随面板里的 channel / level / 搜索过滤变化）
+                    const globalStats = await store.noticeStats({});
+                    return {
+                        notices,
+                        counts,
+                        total,
+                        channels: Object.keys(channelPool.byChannel),
+                        badge: globalStats.pendingVisible,
+                    };
+                },
+                ack: async ({ input }) => {
+                    const notice = await store.ackNotice({
+                        id: input.id,
+                        kind: input.kind,
+                        ...(input.reason === undefined ? {} : { reason: input.reason }),
+                        at: Date.now(),
+                    });
+                    if (notice === undefined) {
+                        throw new Error(`notice 不存在：${input.id}`, { cause: { code: 'notice/not-found' } });
+                    }
+                    // 人轴打标（已读/忽略）后摘掉对应提醒；行仍在（历史可找回）
+                    alertLedger.remove((alert) => alert.id === `notice:${input.id}`);
+                    broadcastActivity();
+                    return { notice };
+                },
+                unack: async ({ input }) => {
+                    const notice = await store.unackNotice({ id: input.id, at: Date.now() });
+                    if (notice === undefined) {
+                        throw new Error(`notice 不存在：${input.id}`, { cause: { code: 'notice/not-found' } });
+                    }
+                    broadcastActivity();
+                    return { notice };
+                },
+            },
             works: {
                 /** Work 列表（批 11 / u43）：Work 不再有自己的聊天房，侧栏 / Work 页从这条取 */
                 list: async ({ input }) => {
@@ -5633,20 +5733,29 @@ export async function createDiyApp(opts: {
                         }
                         approvalModePatch = { approvalMode: input.approvalMode };
                     }
+                    let intentPatch: { intent: 'active' | 'parked' } | Record<string, never> = {};
+                    if (input.intent !== undefined) {
+                        if (input.intent !== 'active' && input.intent !== 'parked') {
+                            throw new Error('intent 只能是 active / parked', { cause: { code: 'work/bad-intent' } });
+                        }
+                        intentPatch = { intent: input.intent };
+                    }
                     const updated = await updateDomainBot({
                         id: input.id,
                         ...(input.title === undefined ? {} : { name: input.title }),
                         data: {
                             ...(input.status === undefined ? {} : { status: input.status }),
-                            // flowId / approvalMode 只认顶层字段（走校验 + 换流评估）；data 里的同名键不能绕过（批 24 review）
+                            // flowId / approvalMode / intent 只认顶层字段（走校验）；data 里的同名键不能绕过
                             ...(() => {
                                 const rest = { ...input.data };
                                 delete rest['flowId'];
                                 delete rest['approvalMode'];
+                                delete rest['intent'];
                                 return rest;
                             })(),
                             ...flowIdPatch,
                             ...approvalModePatch,
+                            ...intentPatch,
                         },
                     });
                     // Work 行变了（标题 / 状态 / flow / 挡位）→ 所属项目房广播（项目页左栏 / 导航重拉）
@@ -7567,6 +7676,66 @@ export async function createDiyApp(opts: {
                     return ctx === undefined ? base : { ...base, ...ctx };
                 },
                 presets: async () => ({ presets: [...CHAOS_PRESETS, ...CONTEXT_CHAOS_PRESETS] }),
+                /**
+                 * 模拟测试：造一条 notice（状态箱，Work #347 u3）。
+                 *   · stateful = 状态式（condition_key=id；可设 resolveAfterSeconds → 写入 evidence.expiresAt 并定时 resolve）；
+                 *   · once = 一次性事件（condition_key=NULL，只能 ack，永远不 resolved，留在历史）；
+                 *   · level=os 时额外落一条 AlertLedger 提醒 → 触发前端 OS 通知（静默/站内只进状态箱）。
+                 */
+                simulateNotice: async ({ input }) => {
+                    const at = Date.now();
+                    const id = `sim:${crypto.randomUUID()}`;
+                    const stateful = input.mode === 'stateful';
+                    const channel = input.channel ?? (stateful ? 'sim' : 'system');
+                    const kind = input.kind ?? (stateful ? 'sim-condition' : 'sim-event');
+                    const level = input.level ?? 'inbox';
+                    const expiresAt =
+                        stateful && input.resolveAfterSeconds !== undefined
+                            ? at + Math.max(0, input.resolveAfterSeconds) * 1000
+                            : undefined;
+                    const notice = await store.createNotice({
+                        id,
+                        channel,
+                        kind,
+                        conditionKey: stateful ? id : null,
+                        subjectKind: null,
+                        subjectId: '',
+                        title: input.title,
+                        body: input.body ?? '',
+                        level,
+                        evidence: {
+                            ...(input.evidence ?? {}),
+                            ...(stateful ? { stateful: true } : {}),
+                            ...(expiresAt === undefined ? {} : { expiresAt }),
+                        },
+                        at,
+                    });
+                    if (level === 'os') {
+                        const added = alertLedger.add({
+                            id: `notice:${id}`,
+                            kind: 'watch',
+                            level: 'warn',
+                            title: input.title,
+                            body: input.body ?? '',
+                            at,
+                        });
+                        if (added !== undefined) broadcastActivity();
+                    }
+                    if (expiresAt !== undefined) {
+                        const delay = Math.max(0, expiresAt - at);
+                        const timer = setTimeout(() => {
+                            void store
+                                .resolveNotice(id, Date.now())
+                                .then((changed) => {
+                                    if (changed) broadcastActivity();
+                                })
+                                .catch(() => undefined);
+                        }, delay);
+                        (timer as { unref?: () => void }).unref?.();
+                    }
+                    broadcastActivity();
+                    return { notice };
+                },
             },
             /*
              * 系统维护任务（#136）：状态是现算的（调度器内存 + 落盘运行记录），刷新 = 真相。
@@ -7782,6 +7951,8 @@ export async function createDiyApp(opts: {
         }
         watchWiring?.stop();
         watchWiring = undefined;
+        costNoticeWatch?.stop();
+        costNoticeWatch = undefined;
         alertLedger.clear();
         if (cacheTtlTimer !== undefined) {
             clearInterval(cacheTtlTimer);

@@ -1,4 +1,4 @@
-// ChaosDock —— **全局悬浮故障注入框**（2026-12-19 用户：设置页太绕，做成悬浮按钮；
+// ChaosDock —— **模拟测试面板**（原「故障注入」）（2026-12-19 用户：设置页太绕，做成悬浮按钮；
 // 2026-12-21 起 prod 也渲染，不再按 `import.meta.env.DEV` 门控）。
 //
 // 交互（2026-12-19 用户要求）：
@@ -29,6 +29,7 @@ import {
     type ChaosLocalSource,
     type ChaosPreset,
     type ChaosState,
+    type SimulateNoticeInput,
 } from '../devChaos';
 
 const LAYOUT_KEY = 'dev:chaos-dock-layout';
@@ -123,16 +124,234 @@ function errorOf(error: unknown): string {
 
 function hitsText(state: ChaosState | undefined): string {
     if (state === undefined) return '读状态中…';
-    if (!state.enabled) return '注入已关（纯转发）';
+    if (!state.enabled) return '模型故障模拟已关（纯转发）';
     return state.hits === 0
-        ? '注入已开，但还没有请求命中 —— 去任意房间发一句话'
+        ? '模型故障模拟已开，但还没有请求命中 —— 去任意房间发一句话'
         : `已命中 ${String(state.hits)} 次`;
 }
 
 function localText(state: ChaosState | undefined): string {
     if (state === undefined) return '';
-    if (!state.enabled) return 'DOM 注入已关';
-    return state.hits === 0 ? 'DOM 注入已开（等触发）' : `DOM 注入已命中 ${String(state.hits)} 次`;
+    if (!state.enabled) return 'DOM 模拟已关';
+    return state.hits === 0 ? 'DOM 模拟已开（等触发）' : `DOM 模拟已命中 ${String(state.hits)} 次`;
+}
+
+const SIM_LEVELS: ReadonlyArray<{ value: 'silent' | 'inbox' | 'os'; label: string; hint: string }> = [
+    { value: 'silent', label: '静默', hint: '只记录进状态箱，不弹角标 / 不弹 OS' },
+    { value: 'inbox', label: '站内', hint: '进状态箱待处理 + 角标' },
+    { value: 'os', label: 'OS', hint: '进状态箱 + 弹一次 OS 系统通知' },
+];
+
+/** 通知模拟 / 异常花费模拟（Work #347 u3）：造状态式 / 一次性 notice、各 level 各一例、监控值例子。 */
+function SimNoticeSection() {
+    const [title, setTitle] = React.useState('模拟：自定义通知');
+    const [body, setBody] = React.useState('来自模拟测试面板的通知');
+    const [channel, setChannel] = React.useState('sim');
+    const [kind, setKind] = React.useState('sim-condition');
+    const [mode, setMode] = React.useState<'stateful' | 'once'>('stateful');
+    const [level, setLevel] = React.useState<'silent' | 'inbox' | 'os'>('inbox');
+    const [seconds, setSeconds] = React.useState('30');
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState<string | undefined>(undefined);
+    const [tab, setTab] = React.useState<'fault' | 'notice'>('fault');
+    const [last, setLast] = React.useState<string | undefined>(undefined);
+
+    const send = (input: SimulateNoticeInput): void => {
+        setBusy(true);
+        setError(undefined);
+        devChaos
+            .simulateNotice(input)
+            .then((res) => {
+                const notice = (res as { notice?: { title?: string } } | undefined)?.notice;
+                setLast(notice?.title ?? input.title);
+                setBusy(false);
+            })
+            .catch((cause: unknown) => {
+                setError(errorOf(cause));
+                setBusy(false);
+            });
+    };
+
+    const quick = (
+        label: string,
+        dataAttr: string,
+        input: SimulateNoticeInput,
+    ): React.JSX.Element => (
+        <Button
+            variant="outline"
+            size="xs"
+            disabled={busy}
+            {...{ [dataAttr]: input.title }}
+            onClick={() => send(input)}
+        >
+            {label}
+        </Button>
+    );
+
+    return (
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 text-xs" data-sim-notice>
+            <div className="rounded-md border border-border bg-muted/30 px-2 py-1.5">
+                <div className="font-medium">通知模拟 / 异常花费模拟</div>
+                <p className="mt-0.5 text-muted-foreground">
+                    造出来的 notice 进顶栏「状态箱」：状态式（有 condition）条件消失自动 resolved；一次性事件只能已读/忽略、留在历史。
+                    level：静默（不弹角标）/ 站内（角标）/ OS（弹一次系统通知）。「异常花费」示例对应真实的 channel=cost 异常（我们破坏缓存）。
+                </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+                {quick('状态式（30 秒后条件消失）', 'data-sim-stateful', {
+                    mode: 'stateful',
+                    channel: 'sim',
+                    kind: 'sim-condition',
+                    title: '模拟：状态式通知（30 秒后条件消失）',
+                    body: '条件成立 → 待处理；30 秒后自动 resolved → 已解决历史。',
+                    level: 'inbox',
+                    resolveAfterSeconds: 30,
+                })}
+                {quick('一次性：一笔 $12 花费', 'data-sim-once', {
+                    mode: 'once',
+                    channel: 'cost',
+                    kind: 'cost-event',
+                    title: '模拟：一笔 $12 花费',
+                    body: '一次性事件（无 condition）：只能已读/忽略，永远留在历史（不 resolved）。',
+                    level: 'inbox',
+                    evidence: { amount: 12, currency: 'USD' },
+                })}
+                {quick('异常花费：我们破坏缓存 3 次', 'data-sim-metric', {
+                    mode: 'stateful',
+                    channel: 'cost',
+                    kind: 'cost-cache-bug',
+                    title: '模拟：我们破坏缓存 3 次、多付 $0.12',
+                    body: '异常花费示例（channel=cost，带 bugN / wasted 数值 evidence）；60 秒后条件消失自动 resolved。',
+                    level: 'inbox',
+                    evidence: { chatId: 'sim', bugN: 3, wasted: 0.12, currency: 'USD', costPath: '/cost/chat/sim' },
+                    resolveAfterSeconds: 60,
+                })}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+                <span className="text-muted-foreground">各通知形式：</span>
+                {SIM_LEVELS.map((entry) => (
+                    <React.Fragment key={entry.value}>
+                        {quick(
+                            `${entry.label}通知`,
+                            `data-sim-level-${entry.value}`,
+                            {
+                                mode: 'once',
+                                channel: 'system',
+                                kind: 'sim-level',
+                                title: `模拟：${entry.label}通知`,
+                                body: `${entry.hint}（一次性事件，留在历史）`,
+                                level: entry.value,
+                            },
+                        )}
+                    </React.Fragment>
+                ))}
+            </div>
+            <div className="flex flex-col gap-1 rounded-md border border-border px-2 py-1.5">
+                <div className="flex items-center gap-1">
+                    <Input
+                        value={title}
+                        onChange={(event) => setTitle(event.target.value)}
+                        placeholder="标题"
+                        className="h-7 min-w-0 flex-1 text-xs"
+                    />
+                    <Input
+                        value={channel}
+                        onChange={(event) => setChannel(event.target.value)}
+                        placeholder="channel"
+                        className="h-7 w-16 shrink-0 text-xs"
+                        title="channel：watch / cost / system / sim"
+                    />
+                    <Input
+                        value={kind}
+                        onChange={(event) => setKind(event.target.value)}
+                        placeholder="kind"
+                        className="h-7 w-24 shrink-0 text-xs"
+                        title="kind：自定义种类"
+                    />
+                </div>
+                <Input
+                    value={body}
+                    onChange={(event) => setBody(event.target.value)}
+                    placeholder="正文（一句话）"
+                    className="h-7 text-xs"
+                />
+                <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-muted-foreground">类型：</span>
+                    {(['stateful', 'once'] as const).map((value) => (
+                        <button
+                            key={value}
+                            type="button"
+                            onClick={() => setMode(value)}
+                            className={`rounded-full px-2 py-0.5 ${
+                                mode === value ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
+                            }`}
+                        >
+                            {value === 'stateful' ? '状态式' : '一次性'}
+                        </button>
+                    ))}
+                    <span className="ml-2 text-muted-foreground">level：</span>
+                    {SIM_LEVELS.map((entry) => (
+                        <button
+                            key={entry.value}
+                            type="button"
+                            onClick={() => setLevel(entry.value)}
+                            title={entry.hint}
+                            className={`rounded-full px-2 py-0.5 ${
+                                level === entry.value
+                                    ? 'bg-primary text-primary-foreground'
+                                    : 'bg-muted text-muted-foreground'
+                            }`}
+                        >
+                            {entry.label}
+                        </button>
+                    ))}
+                    {mode === 'stateful' ? (
+                        <>
+                            <span className="ml-2 text-muted-foreground">N 秒后消失：</span>
+                            <Input
+                                value={seconds}
+                                onChange={(event) => setSeconds(event.target.value)}
+                                placeholder="留空=不消失"
+                                className="h-7 w-20 text-xs"
+                            />
+                        </>
+                    ) : null}
+                </div>
+                <div className="flex items-center gap-1">
+                    <Button
+                        variant="outline"
+                        size="xs"
+                        disabled={busy || title.trim() === ''}
+                        data-sim-create
+                        onClick={() => {
+                            const parsed = Number.parseInt(seconds, 10);
+                            const resolveAfterSeconds =
+                                mode === 'stateful' && Number.isFinite(parsed) && parsed >= 0 && seconds.trim() !== ''
+                                    ? parsed
+                                    : undefined;
+                            send({
+                                mode,
+                                channel: channel.trim() === '' ? 'sim' : channel.trim(),
+                                kind: kind.trim() === '' ? 'sim-notice' : kind.trim(),
+                                title: title.trim(),
+                                body: body.trim(),
+                                level,
+                                ...(resolveAfterSeconds === undefined ? {} : { resolveAfterSeconds }),
+                            });
+                        }}
+                    >
+                        造一条 notice
+                    </Button>
+                    {last === undefined ? null : (
+                        <span className="truncate text-muted-foreground" data-sim-last>
+                            已造：{last}
+                        </span>
+                    )}
+                </div>
+            </div>
+            {error === undefined ? null : <p className="text-destructive">{error}</p>}
+        </div>
+    );
 }
 
 export function ChaosDock({
@@ -149,7 +368,7 @@ export function ChaosDock({
     openSignal?: number;
 }) {
     const [open, setOpen] = React.useState(false);
-    // 外部展开信号（只响应变化）：菜单里点「故障注入」→ 展开面板
+    // 外部展开信号（只响应变化）：菜单里点「模拟测试」→ 展开面板
     const seenOpenSignal = React.useRef(openSignal);
     React.useEffect(() => {
         if (openSignal === undefined || openSignal === seenOpenSignal.current) return;
@@ -164,6 +383,7 @@ export function ChaosDock({
     const [manual, setManual] = React.useState('');
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState<string | undefined>(undefined);
+    const [tab, setTab] = React.useState<'fault' | 'notice'>('fault');
 
     // ── 布局：悬浮框坐标（null = 缺省右下角）与尺寸 ──
     const dockRef = React.useRef<HTMLDivElement | null>(null);
@@ -392,10 +612,10 @@ export function ChaosDock({
                         }
                         setOpen(true);
                     }}
-                    title={`故障注入 · 当前视图：${chaosViewLabel(view)} · 可拖动（拖到屏幕边贴边）`}
+                    title={`模拟测试 · 当前视图：${chaosViewLabel(view)} · 可拖动（拖到屏幕边贴边）`}
                 >
                     <Zap className="size-3.5 text-amber-500" aria-hidden="true" />
-                    故障注入
+                    模拟测试
                     {state?.enabled === true ? ' · 开' : ''}
                 </Button>
             </div>
@@ -426,7 +646,7 @@ export function ChaosDock({
                 title="拖动移动位置（拖到屏幕边自动贴边）"
             >
                 <Zap className="size-4 shrink-0 text-amber-500" aria-hidden="true" />
-                <span className="font-medium">故障注入</span>
+                <span className="font-medium">模拟测试</span>
                 <span className="truncate rounded-full bg-muted px-1.5 py-px text-xs text-muted-foreground">
                     当前视图：{chaosViewLabel(view)}
                 </span>
@@ -461,7 +681,7 @@ export function ChaosDock({
                             disabled={busy}
                             onClick={() => run(offAll)}
                         >
-                            关掉注入
+                            关掉模拟
                         </Button>
                     )}
                 </div>
@@ -486,6 +706,27 @@ export function ChaosDock({
                 )}
             </div>
 
+            {/* 顶部页签：模型故障（原故障注入） / 通知与监控值模拟（Work #347 u3） */}
+            <div className="flex items-center gap-1 border-b border-border px-3 py-1 text-xs" data-sim-tabs>
+                {(['fault', 'notice'] as const).map((key) => (
+                    <button
+                        key={key}
+                        type="button"
+                        data-sim-tab={key}
+                        onClick={() => setTab(key)}
+                        className={`rounded-full px-2 py-0.5 ${
+                            tab === key ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-muted/70'
+                        }`}
+                    >
+                        {key === 'fault' ? '模型故障' : '通知 / 监控值'}
+                    </button>
+                ))}
+            </div>
+
+            {tab === 'notice' ? (
+                <SimNoticeSection />
+            ) : (
+                <>
             {/* 分类过滤 + 视图过滤（默认只看当前视图适用的；不够看就放开） */}
             <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-1.5 text-xs">
                 {categories.map((key) => (
@@ -572,6 +813,8 @@ export function ChaosDock({
                     应用
                 </Button>
             </div>
+                </>
+            )}
 
             {/* 改大小的把手：右下角 */}
             <div

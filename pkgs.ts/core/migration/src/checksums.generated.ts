@@ -104,6 +104,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'legacy-work-migrate': '07ae9cbc37e603f7', /* 153-legacy-work-migrate.ts */
     'merge-batch-fields': '4fd6cd558b22ce78', /* 139-merge-batch-fields.ts */
     'model-account-id': 'b8dae8bb29e3317e', /* 155-model-account-id.ts */
+    'notices-merge': '4043f33d304da903', /* 169-notices.ts */
     'notify-into-items': 'e1a84ef0deafccd8', /* 063-notify-into-items.ts */
     'offload-tool-outputs': 'bac3ebf8591593a9', /* 021-offload-tool-outputs.ts */
     'origin-roomid-to-chatid': '7efad8f582b790c5', /* 110-origin-roomid-to-chatid.ts */
@@ -157,6 +158,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'unit-review-notes': '52cef99f1fecca78', /* 074-unit-review-notes.ts */
     'unit-single-level': '00bfe8f57df19dc5', /* 067-unit-single-level.ts */
     'unit-todos': '631d0fd68e0b0813', /* 073-unit-todos.ts */
+    'watch-inbox-v0': 'f2ed1522900b92de', /* 168-watch-inbox.ts */
     'work-archive-abandoned': '2213364088be3673', /* 164-work-archive-abandoned.ts */
     'work-journal-writer': '02cd800329393254', /* 166-work-journal-writer.ts */
     'work-model-collapse': '9c263615837d81af', /* 162-work-model-collapse.ts */

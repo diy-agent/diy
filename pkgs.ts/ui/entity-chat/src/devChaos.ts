@@ -43,6 +43,17 @@ export interface ChaosApplyResult {
     rejected: readonly string[];
 }
 
+export interface SimulateNoticeInput {
+    mode: 'stateful' | 'once';
+    channel?: string;
+    kind?: string;
+    title: string;
+    body?: string;
+    level?: 'silent' | 'inbox' | 'os';
+    evidence?: Record<string, unknown>;
+    resolveAfterSeconds?: number;
+}
+
 export const devChaos = {
     state(): Promise<ChaosState> {
         return diy.dev.state() as Promise<ChaosState>;
@@ -56,6 +67,10 @@ export const devChaos = {
     async presets(): Promise<readonly ChaosPreset[]> {
         const payload = (await diy.dev.presets()) as { presets?: readonly ChaosPreset[] };
         return payload.presets ?? [];
+    },
+    /** 模拟测试：造一条 notice（状态式 / 一次性；level 静默/站内/OS） */
+    simulateNotice(input: SimulateNoticeInput): Promise<unknown> {
+        return diy.dev.simulateNotice(input);
     },
 };
 

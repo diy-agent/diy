@@ -106,22 +106,31 @@ export {
     BOT_STATE_DOT,
     BOT_STATE_RING,
     botStateMotionClass,
-    botStateOf,
     botStatePings,
+    botTagsOf,
+    botVisualStateOf,
     type BotState,
     type BotStateFacts,
+    type BotTag,
 } from './botState';
-// Work 主状态 × 评审态的读 / 显示口径（唯一一处；导航蜂窝 / 工作卡共用）
+// Work 状态 × 评审态的读 / 显示口径（唯一一处；导航蜂窝 / 工作卡共用）：事实 → 多标签（+ 视觉选色）
 export {
-    WORK_MAIN_STATE_LABEL,
-    WORK_MAIN_STATE_TONE,
     WORK_REVIEW_STATE_LABEL,
     WORK_REVIEW_STATE_TONE,
+    WORK_TAG_LABEL,
+    WORK_TAG_PRIORITY,
+    WORK_TAG_TONE,
+    sortWorkTags,
+    workFactsOf,
+    workIntentOf,
     workItemsAwaitingAccept,
-    workMainStateOf,
     workReviewStateOf,
-    type WorkMainState,
+    workStartedOf,
+    workTagsOf,
+    workVisualStateOf,
+    type WorkStartedFacts,
     type WorkStateFacts,
+    type WorkTag,
 } from './workState';
 // bot 状态图标（无容器形状，与导航栏 StatusGlyph 同一口径）——工作视图的子 bot 卡片用
 export { BotStatusGlyph } from './components/ChatName';
@@ -191,7 +200,6 @@ export { modelConfig } from './modelConfig';
  * 而 diy 那边只负责决定「要不要把这一页显示出来」（`import.meta.env.DEV`）。
  * 生产实例上 `diy.dev.*` 根本没绑 —— 两个面是同一件事。
  */
-export { ChaosPanel } from './components/ChaosPanel';
 export { ChaosDock } from './components/ChaosDock';
 export {
     devChaos,

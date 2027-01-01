@@ -26,6 +26,8 @@ export type WorkerLease = {
 
 export type BotFocusTarget = { kind: 'project' | 'worker'; id: string };
 export type BotFocusRequest = BotFocusTarget & { seq: number };
+/** 状态箱点标题：定位到具体 Work 卡片（切项目页后滚动 + 高亮） */
+export type WorkFocusRequest = { workId: string; seq: number };
 
 /**
  * 占位聊天窗（#312 u2）：没配置 worker（无执行者会话）的 Work，点击后不导航到 worker 会话，
@@ -46,12 +48,15 @@ export interface WorkViewState {
     jumpAskId: string | null;
     /** 导航栏点了 bot / subbot：左栏「工作」视图滚到对应卡片并聚焦（2026-12-31 Work #311） */
     botFocus: BotFocusRequest | null;
+    /** 状态箱点条目标题：滚到对应 Work 卡片并高亮（Work #347 u4） */
+    workFocus: WorkFocusRequest | null;
     /** 禁用的占位聊天窗（#312 u2；null = 正常显示当前会话） */
     placeholderChat: WorkPlaceholderChat | null;
 }
 
-let state: WorkViewState = { jumpAskId: null, botFocus: null, placeholderChat: null };
+let state: WorkViewState = { jumpAskId: null, botFocus: null, workFocus: null, placeholderChat: null };
 let botFocusSeq = 0;
+let workFocusSeq = 0;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -85,6 +90,23 @@ export function requestBotFocus(target: BotFocusTarget): BotFocusRequest {
     state = { ...state, botFocus: request };
     emit();
     return request;
+}
+
+/** 请求定位并高亮某个 Work 卡片（状态箱点标题用；先发请求再导航，页面切换后由左栏接） */
+export function requestWorkFocus(workId: string): WorkFocusRequest {
+    workFocusSeq += 1;
+    const request: WorkFocusRequest = { workId, seq: workFocusSeq };
+    state = { ...state, workFocus: request };
+    emit();
+    return request;
+}
+
+/** 定位完成后清掉待处理请求（seq 对不上 = 已被新请求取代，不动） */
+export function clearWorkFocus(seq?: number): void {
+    if (state.workFocus === null) return;
+    if (seq !== undefined && state.workFocus.seq !== seq) return;
+    state = { ...state, workFocus: null };
+    emit();
 }
 
 /** 定位完成后清掉待处理请求（seq 对不上 = 已被新请求取代，不动） */

@@ -34,7 +34,6 @@ import {
     useAddress,
     useChats,
     useSelectedChat,
-    ChaosPanel,
     chatTitle,
     jumpToAsk,
     type Chat,
@@ -399,7 +398,6 @@ function SettingsBody() {
     return (
         <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
             <div className="flex items-center gap-1 border-b border-border px-3 py-1.5 text-xs">
-                {/* 列当前构建里真有内容的段（2026-12-21 起 `dev` 段 prod 也可见） */}
                 {visibleSettingsSections().map((id) => {
                     const item = SETTINGS_SECTIONS[id];
                     return (
@@ -430,10 +428,6 @@ function SettingsBody() {
                 ) : section === 'flow' ? (
                     // 2026-12-25 用户裁：Loop 停用 —— 设置页 Loop 模式入口先注释掉（恢复时解回）
                     <FlowTemplatesView />
-                ) : section === 'dev' ? (
-                    // 故障注入（2026-12-06）：造模型请求的故障，验重试与「重试中」那一行。
-                    // 2026-12-21 起 prod 也可达（不再按构建 / 环境门控）
-                    <ChaosPanel />
                 ) : (
                     <ModelConfigView />
                 )}
