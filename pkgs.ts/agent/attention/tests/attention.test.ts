@@ -128,6 +128,15 @@ describe('alerts：提醒账本 + 轮次失败提醒', () => {
         expect(alert?.title).toContain('diy');
         expect(isAbnormalOutcome({ type: 'stalled' })).toBe(true);
         expect(abnormalOutcomeText({ type: 'stalled', awaiting: 'model-stream', idleMs: 120_000 })).toContain('120s');
+        // 撞步数上限 = 异常/待干预：活没干完，要人管（不当作普通截断）
+        expect(isAbnormalOutcome({ type: 'max-steps', maxSteps: 200 })).toBe(true);
+        expect(abnormalOutcomeText({ type: 'max-steps', maxSteps: 200 })).toContain('没干完');
+        expect(abnormalOutcomeText({ type: 'max-steps', maxSteps: 200 })).toContain('需人干预');
+        expect(alertForTurnFailure({ ...base, reason: { type: 'max-steps', maxSteps: 200 } })).toMatchObject({
+            id: 'turn-failed:chat:1:turn-1:bot:1',
+            kind: 'turn-failed',
+            level: 'warn',
+        });
         expect(alertForTurnFailure({ ...base, reason: { type: 'completed' } })).toBeUndefined();
         expect(alertForTurnFailure({ ...base, reason: { type: 'interrupted' } })).toBeUndefined();
     });

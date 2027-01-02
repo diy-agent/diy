@@ -48,6 +48,18 @@ describe('endItems', () => {
         }
     });
 
+    it('撞步数上限：文案说清「没干完、需人干预」（不是「先停下」）', async () => {
+        const items = endItems(reason({ type: 'max-steps', maxSteps: 200, steps: 200 }), ctx);
+        expect(items).toHaveLength(1);
+        const item = items[0]!;
+        expect(item.type).toBe('notice');
+        if (item.type !== 'notice') return;
+        expect(item.data.kind).toBe('max-steps');
+        expect(item.data.text).toContain('200');
+        expect(item.data.text).toContain('没干完');
+        expect(item.data.text).toContain('需人干预');
+    });
+
     it('没有步数信息时不硬编「第 0 步」', async () => {
         const items = endItems(reason({ type: 'interrupted' }), ctx);
         expect(items[0]?.type === 'notice' ? items[0].data.text : '').not.toContain('第 0 步');

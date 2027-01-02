@@ -74,6 +74,18 @@ function minutesText(ms: number): string {
     return minutes >= 1 ? `${String(minutes)} 分钟` : `${String(Math.round(ms / 1000))} 秒`;
 }
 
+/** 轮次结局码 → 人话（与服务端 `outcomeText` 同一套说法；不把机器码甩给用户） */
+const TURN_OUTCOME_TEXT: Readonly<Record<string, string>> = {
+    done: '正常结束',
+    truncated: '被输出上限截断',
+    'max-steps': '撞到步数上限（没干完，需人干预）',
+    filtered: '被内容策略拦截',
+    'tool-mismatch': '工具结果没回来',
+    failed: '运行失败',
+    stalled: '失联（看门狗判超时中止）',
+    interrupted: '中断（上一轮没跑完）',
+};
+
 /** watch 面一条 notice 的「一句 evidence」（沿用 watch 收件箱的 kind 规则） */
 function watchEvidenceText(notice: NoticeRow, now: number): string {
     const ev = notice.evidence ?? {};
@@ -112,7 +124,10 @@ function watchEvidenceText(notice: NoticeRow, now: number): string {
     const blockedBy = ev['blockedBy'] as { reason?: unknown } | undefined;
     if (typeof blockedBy?.reason === 'string' && blockedBy.reason !== '') parts.push(blockedBy.reason);
     const lastTurn = ev['lastTurn'] as { outcome?: unknown } | undefined;
-    if (typeof lastTurn?.outcome === 'string') parts.push(`上一轮 ${lastTurn.outcome}`);
+    if (typeof lastTurn?.outcome === 'string') {
+        const label = TURN_OUTCOME_TEXT[lastTurn.outcome] ?? lastTurn.outcome;
+        parts.push(`上一轮 ${label}`);
+    }
     const failures = typeof ev['consecutiveFailures'] === 'number' ? ev['consecutiveFailures'] : undefined;
     if (failures !== undefined) parts.push(`连续失败 ${String(failures)} 轮`);
     const sources = Array.isArray(ev['sources']) ? (ev['sources'] as unknown[]).map(String) : [];

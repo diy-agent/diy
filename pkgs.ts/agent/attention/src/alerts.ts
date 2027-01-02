@@ -111,6 +111,8 @@ export function isAbnormalOutcome(reason: TurnEndReason): boolean {
         case 'error':
         case 'unknown':
         case 'stalled':
+        // 撞步数上限：活没干完、需人干预 —— 人不在这房间也要被叫到（异常/待干预状态）
+        case 'max-steps':
             return true;
         default:
             return false;
@@ -122,6 +124,8 @@ export function abnormalOutcomeText(reason: TurnEndReason): string {
     switch (reason.type) {
         case 'stalled':
             return `本轮失联：${reason.awaiting ?? '无进展'}${reason.idleMs === undefined ? '' : ` 停 ${String(Math.round(reason.idleMs / 1000))}s`}`;
+        case 'max-steps':
+            return `本轮撞到步数上限（${reason.maxSteps ?? reason.steps ?? '?'} 步）没干完，需人干预（说「继续」接着干或把任务拆小）`;
         case 'unknown':
             return `本轮不明原因中断（${reason.note ?? '原因未知'}）`;
         case 'error':

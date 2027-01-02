@@ -6,7 +6,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { botPhaseOf, needsAttentionOutcome, outcomeClassOf, type BotOutcome } from '@diy-agent/protocol';
+import {
+    botPhaseOf,
+    needsAttentionOutcome,
+    needsInterventionOutcome,
+    outcomeClassOf,
+    type BotOutcome,
+} from '@diy-agent/protocol';
 
 const OUTCOMES: Array<BotOutcome | undefined> = [
     undefined,
@@ -19,19 +25,28 @@ const OUTCOMES: Array<BotOutcome | undefined> = [
     'interrupted',
 ];
 
-describe('轮次结局 → 三类', () => {
-    it('正常 / 人按停 / 可继续 / 失败，各归各位', async () => {
+describe('轮次结局 → 各类', () => {
+    it('正常 / 人按停 / 可继续 / 待干预 / 失败，各归各位', async () => {
         expect(outcomeClassOf(undefined)).toBe('ok');
         expect(outcomeClassOf('done')).toBe('ok');
         expect(outcomeClassOf('interrupted')).toBe('user-stopped');
         expect(outcomeClassOf('truncated')).toBe('resumable');
-        expect(outcomeClassOf('max-steps')).toBe('resumable');
+        // 撞步数上限不是「可续的截断」：活没干完 → 异常/待干预，要人响应才消解
+        expect(outcomeClassOf('max-steps')).toBe('needs-intervention');
         expect(outcomeClassOf('filtered')).toBe('failure');
         expect(outcomeClassOf('tool-mismatch')).toBe('failure');
         expect(outcomeClassOf('failed')).toBe('failure');
     });
 
-    it('「要你看」= 可继续 + 失败；用户自己按停的不算', async () => {
+    it('「待干预」只认撞步数上限（跨轮也要留着等人管的那一类）', async () => {
+        expect(needsInterventionOutcome('max-steps')).toBe(true);
+        expect(needsInterventionOutcome('truncated')).toBe(false);
+        expect(needsInterventionOutcome('failed')).toBe(false);
+        expect(needsInterventionOutcome('done')).toBe(false);
+        expect(needsInterventionOutcome(undefined)).toBe(false);
+    });
+
+    it('「要你看」= 可继续 + 待干预 + 失败；用户自己按停的不算', async () => {
         expect(needsAttentionOutcome(undefined)).toBe(false);
         expect(needsAttentionOutcome('done')).toBe(false);
         expect(needsAttentionOutcome('interrupted')).toBe(false); // ← 这是本次修的口径

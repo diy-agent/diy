@@ -46,6 +46,14 @@ const NOTICE_OUTCOMES: Readonly<Record<string, BotOutcome>> = {
     interrupted: 'interrupted',
 };
 
+/**
+ * 「异常/待干预」结局：活没干完、要人响应才消解。
+ *
+ * 与 protocol `bot-phase.ts` 的 `needs-intervention` 类同一口径（那里是判据真源）——
+ * 这里不 import protocol（跨包群边界，见 unit-boundary），所以词表就地列一份。
+ */
+const INTERVENTION_OUTCOMES: ReadonlySet<BotOutcome> = new Set<BotOutcome>(['max-steps']);
+
 /** 一条**轮级事实**（notice / error）→ 结局；不是结局（chat / tool / 作业通知这类）返回 undefined */
 export function outcomeOfFact(item: Item): { outcome: BotOutcome; message?: string } | undefined {
     if (item.type === 'error') return { outcome: 'failed', message: item.data.message };
@@ -121,12 +129,20 @@ export function withTurnFact(turn: BotLastTurn, fact: Item | undefined): BotLast
     };
 }
 
-/** `createTurnLookup` 要的两个**点查**（结构类型：bot-status 不依赖 db） */
+/** `createTurnLookup` 要的**点查**（结构类型：bot-status 不依赖 db） */
 export interface TurnFactSource {
     /** 某个 (房间, bot) 的最后一条带 author 的条目 —— 走 `items_author_seq` 的 seek，只读一行（u11 起可异步） */
     lastItemOfBot(chatId: string, botId: string): Item | undefined | Promise<Item | undefined>;
     /** 某个房间里某个归属（botId / turnId）的最后一条轮级事实 —— 走 `items_fact_owner_seq` 的 seek */
     lastFactOfOwner(chatId: string, owner: string): Item | undefined | Promise<Item | undefined>;
+    /**
+     * 人在这个房间里最后一条 chat 的时刻（epoch ms；没有 = 0）。
+     *
+     * 只给「待干预结局（max-steps）跨轮保留」的判据用：人在事实之后说过话
+     * （「继续」/ 重试 / 任何回答）⇒ 已响应，这条待干预事实消解。
+     * 不给 = 不判响应（旧调用方 / 测试桩）。
+     */
+    lastHumanChatAt?(chatId: string): number | undefined | Promise<number | undefined>;
 }
 
 /**
@@ -154,7 +170,15 @@ export function createTurnLookup(
         // 轮级事实（不带 author 的 notice / error）只能单独认领。
         // `owner` = 事实自带的 botId，老数据退回 turnId —— 一轮里 @all 的各 bot 共享 turnId，
         // 只按它查会把 A 的截断盖到 B 头上；两条键的先后见 `factOf`。
-        const fact = await factOf({ botId, own, find: (owner) => source.lastFactOfOwner(chatId, owner) });
+        const fact = await factOf({
+            botId,
+            own,
+            find: (owner) => source.lastFactOfOwner(chatId, owner),
+            // 人在事实之后发过话（「继续」/ 回答）⇒ 待干预事实消解
+            ...(source.lastHumanChatAt === undefined
+                ? {}
+                : { humanAt: () => source.lastHumanChatAt!(chatId) }),
+        });
         // 两种情形「最后一轮」只能由事实自己描述（bot 那一轮没留下任何条目）：
         //   · 从来没说过话（`own` 都没有）；
         //   · 事实属于**另一轮**（机器死在中途，那轮 bot 一个条目都没产出）。
@@ -190,21 +214,38 @@ async function factOf(input: {
     botId: string;
     own: BotLastTurn | undefined;
     find: (owner: string) => Item | undefined | Promise<Item | undefined>;
+    humanAt?: () => number | undefined | Promise<number | undefined>;
 }): Promise<Item | undefined> {
     const { botId, own, find } = input;
     const keys = own === undefined ? [botId] : [own.turnId, own.botId];
+    /** 人在事实之后发过话（「继续」/ 重试 / 任何回答）⇒ 待干预事实被响应，消解 */
+    let humanAt: number | undefined;
+    const respondedAfter = async (fact: Item): Promise<boolean> => {
+        if (input.humanAt === undefined) return false;
+        humanAt ??= (await input.humanAt()) ?? 0;
+        return humanAt > fact.at;
+    };
+    // 跨轮的待干预事实：新轮秒开 / job-done 不许把它盖掉（人没响应就一直是个「问题」，
+    // 状态箱 / 红点 / 看门狗都要看得见）。看到本轮或更晚的结局就优先它们。
+    let pending: Item | undefined;
     for (const owner of keys) {
         const fact = await find(owner);
         if (fact === undefined) continue;
         // ① 不是结局（job-done 这类）→ 不许占位，看下一条键
-        if (outcomeOfFact(fact) === undefined) continue;
+        const verdict = outcomeOfFact(fact);
+        if (verdict === undefined) continue;
+        // 待干预（max-steps）：人已响应 ⇒ 消解，不再认这条；人没响应 ⇒ 跨轮保留
+        const intervention = INTERVENTION_OUTCOMES.has(verdict.outcome);
+        if (intervention && (await respondedAfter(fact))) continue;
         if (own === undefined) return fact;
         // ② 同轮（或老数据没 turnId 字段）：认
         if (fact.turnId === undefined || fact.turnId === own.turnId) return fact;
         // ③ 不是同一轮：只有更晚的那一轮才可能是他这次没跑完的结局
         if (isLaterThan(fact, own)) return fact;
+        // ④ 更早的轮：只有待干预事实留下来（人不响应就不许被后一轮盖掉）
+        if (intervention && pending === undefined) pending = fact;
     }
-    return undefined;
+    return pending;
 }
 
 /** 这条轮级事实是否发生在 `own` 那一轮**之后**（轮次优先，缺轮次退回落盘顺序） */
@@ -332,7 +373,7 @@ export function outcomeText(outcome: BotOutcome, message?: string): string {
         case 'truncated':
             return '被输出上限截断';
         case 'max-steps':
-            return '撞到步数上限';
+            return '撞到步数上限（没干完，需人干预）';
         case 'filtered':
             return '被内容策略拦截';
         case 'tool-mismatch':

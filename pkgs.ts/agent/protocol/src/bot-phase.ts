@@ -29,21 +29,25 @@
 import type { BotOutcome, BotPhase } from './types';
 
 /**
- * 轮次结局的**三类**（供"要不要人动手"用；与 `BotOutcome` 的 7 个细值不冲突）。
+ * 轮次结局的**几类**（供"要不要人动手"用；与 `BotOutcome` 的 7 个细值不冲突）。
  *
  * 为什么需要这一层：`BotOutcome` 是"怎么结束的"（事实），而 bot 相位要回答的是
  * "我要不要管"（判断）。两者混用就会出现「用户自己按停也算你出错」这种事。
+ *
+ * `needs-intervention` 与 `failure` 分开：不是运行故障（重试没用），而是**活没干完、
+ * 要人响应才消解**（撞步数上限 —— 说「继续」接着干，或把任务拆小）。
  */
-export type TurnOutcomeClass = 'ok' | 'user-stopped' | 'resumable' | 'failure';
+export type TurnOutcomeClass = 'ok' | 'user-stopped' | 'resumable' | 'needs-intervention' | 'failure';
 
 const OUTCOME_CLASS: Readonly<Record<BotOutcome, TurnOutcomeClass>> = {
     // 正常说完
     done: 'ok',
     // 人按的停：事实，不是故障（`end-reason.ts` 的原话），所以单独一类 —— 不该跟失败并列
     interrupted: 'user-stopped',
-    // 说「继续」能接着干（模型没说完 / 撞步数上限）
+    // 说「继续」能接着干（模型没说完）
     truncated: 'resumable',
-    'max-steps': 'resumable',
+    // 撞步数上限：活没干完 → 异常/待干预（不是可续的截断，要人响应才消解）
+    'max-steps': 'needs-intervention',
     // 要人处理：查网关 / 补工具结果 / 换说法
     filtered: 'failure',
     'tool-mismatch': 'failure',
@@ -60,7 +64,17 @@ export function outcomeClassOf(outcome: BotOutcome | undefined): TurnOutcomeClas
 /** 这个结局要不要占「要你看」的名额（`user-stopped` 与 `ok` 都不占） */
 export function needsAttentionOutcome(outcome: BotOutcome | undefined): boolean {
     const outcomeClass = outcomeClassOf(outcome);
-    return outcomeClass === 'resumable' || outcomeClass === 'failure';
+    return outcomeClass === 'resumable' || outcomeClass === 'needs-intervention' || outcomeClass === 'failure';
+}
+
+/**
+ * 这个结局是「异常/待干预」：活没干完、要人响应才消解（撞步数上限）。
+ *
+ * 与 `needsAttentionOutcome` 分开：那个还包含可续的截断与运行故障；这一条只给
+ * 「跨轮也要留着等人管」的判据用（见 `bot-status.ts` 的 `factOf`）。
+ */
+export function needsInterventionOutcome(outcome: BotOutcome | undefined): boolean {
+    return outcomeClassOf(outcome) === 'needs-intervention';
 }
 
 /**

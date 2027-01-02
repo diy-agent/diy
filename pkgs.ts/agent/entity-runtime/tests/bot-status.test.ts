@@ -252,7 +252,99 @@ describe('needsHuman / outcomeText', async () => {
         expect(outcomeText('failed', '网关 500')).toBe('失败：网关 500');
         expect(outcomeText('failed')).toBe('运行失败');
         expect(outcomeText('truncated')).toBe('被输出上限截断');
+        expect(outcomeText('max-steps')).toContain('没干完，需人干预');
         expect(outcomeText('interrupted')).toBe('中断（上一轮没跑完）');
+    });
+});
+
+describe('待干预（max-steps）轮级事实：跨轮保留，人响应才消解', async () => {
+    const bot = 'chat:1';
+    const room = 'chat:z';
+    let seq = 0;
+    const humanChat = (text: string, at: number, turn = 1): Item => {
+        seq += 1;
+        return {
+            id: `h${String(seq)}`,
+            seq: 0,
+            turnId: `turn-${String(turn)}`,
+            turn,
+            at,
+            status: 'done',
+            author: { id: 'human:我', name: '我', color: '#000', role: 'human' },
+            type: 'chat',
+            data: { text },
+        } as Item;
+    };
+    const botChat = (text: string, at: number, turn: number): Item =>
+        item({ type: 'chat', data: { text }, turnId: `turn-${String(turn)}`, turn, at }, bot);
+    const maxStepsFact = (at: number, turn = 1): Item =>
+        item(
+            {
+                type: 'notice',
+                data: { text: '撞到步数上限', kind: 'max-steps', botId: bot },
+                turnId: `turn-${String(turn)}`,
+                turn,
+                at,
+            },
+        );
+
+    it('新轮秒开（bot 已有新轮产出）也不把这次 max-steps 盖掉', async () => {
+        const store = openTestStore(':memory:');
+        store.appendItem(room, botChat('干到一半', 1_000, 1));
+        store.appendItem(room, maxStepsFact(1_500, 1));
+        // 第 2 轮被别的来源（job 通知 / 别的 bot）秒开，bot 已产出，还没收尾事实
+        store.appendItem(room, botChat('接着干', 3_000, 2));
+
+        const turn = await createTurnLookup(store)(room, bot);
+        expect(turn?.outcome).toBe('max-steps');
+        expect(turn?.turn).toBe(1);
+        expect(turn?.at).toBe(1_500);
+    });
+
+    it('人之后说了话（「继续」/ 回答）⇒ 待干预消解，不再红着', async () => {
+        const store = openTestStore(':memory:');
+        store.appendItem(room, botChat('干到一半', 1_000, 1));
+        store.appendItem(room, maxStepsFact(1_500, 1));
+        store.appendItem(room, botChat('接着干', 3_000, 2));
+        store.appendItem(room, humanChat('继续', 4_000, 2));
+
+        expect((await createTurnLookup(store)(room, bot))?.outcome).toBe('done');
+    });
+
+    it('人响应后即使新轮还没产出，同轮的 max-steps 也消解', async () => {
+        const store = openTestStore(':memory:');
+        store.appendItem(room, botChat('干到一半', 1_000, 1));
+        store.appendItem(room, maxStepsFact(1_500, 1));
+        // 人已发「继续」，新一轮尚未落任何条目
+        store.appendItem(room, humanChat('继续', 2_000, 2));
+
+        expect((await createTurnLookup(store)(room, bot))?.outcome).toBe('done');
+    });
+
+    it('人没响应时同轮的 max-steps 照旧算（红图标/看门狗要有据）', async () => {
+        const store = openTestStore(':memory:');
+        store.appendItem(room, botChat('干到一半', 1_000, 1));
+        store.appendItem(room, maxStepsFact(1_500, 1));
+
+        expect((await createTurnLookup(store)(room, bot))?.outcome).toBe('max-steps');
+    });
+
+    it('可续的截断（max-tokens）不做跨轮保留：新轮正常就是正常', async () => {
+        const store = openTestStore(':memory:');
+        store.appendItem(room, botChat('说到一半', 1_000, 1));
+        store.appendItem(
+            room,
+            item({
+                type: 'notice',
+                data: { text: '被输出上限截断', kind: 'max-tokens', botId: bot },
+                turnId: 'turn-1',
+                turn: 1,
+                at: 1_500,
+            }),
+        );
+        store.appendItem(room, botChat('接着说完了', 3_000, 2));
+
+        expect((await createTurnLookup(store)(room, bot))?.outcome).toBe('done');
     });
 });
 

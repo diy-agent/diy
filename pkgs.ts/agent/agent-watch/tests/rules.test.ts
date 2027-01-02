@@ -60,6 +60,23 @@ describe('turnFailedRule', () => {
         );
         expect(truncated[0]?.severity).toBe('warn');
     });
+
+    it('撞步数上限是异常/待干预：error 档 + 文案说「没干完、需人干预」', () => {
+        const rule = turnFailedRule();
+        const findings = rule.check(
+            snapshot(subject({ lastTurn: { outcome: 'max-steps', endedAt: NOW - 1000 } })),
+            ctx,
+        );
+        expect(findings).toHaveLength(1);
+        expect(findings[0]?.severity).toBe('error');
+        expect(findings[0]?.text).toContain('撞到步数上限');
+        expect(findings[0]?.text).toContain('没干完');
+        expect(findings[0]?.text).toContain('需人干预');
+        // 文案不把机器码甩给用户
+        expect(findings[0]?.text).not.toContain('max-steps');
+        expect(findings[0]?.suggestedAction).toContain('需人干预');
+        expect(findings[0]?.suggestedAction).toContain('继续');
+    });
 });
 
 describe('askTimeoutRule', () => {

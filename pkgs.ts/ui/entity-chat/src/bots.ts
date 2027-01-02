@@ -40,7 +40,7 @@ export function outcomeTextOf(row: BotRow): string {
         case 'truncated':
             return '被输出上限截断';
         case 'max-steps':
-            return '撞到步数上限';
+            return '撞到步数上限（没干完，需人干预）';
         case 'filtered':
             return '被内容策略拦截';
         case 'stalled':
