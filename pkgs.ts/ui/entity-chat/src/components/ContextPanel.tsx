@@ -188,9 +188,9 @@ export function ContextPanel({
     }, [open, showEstimate, chat.id]);
 
     /**
-     * 发起压缩是**受理即返**：这一下只负责把「要开始压缩了」的消息发出去、叫醒 bot，
-     * 不跑任何压缩代码。进展看会话里的消息（能点开看指令原文）与压缩结论卡。
-     * RPC 只剩一个用处：报发送失败。
+     * 发起压缩是**点下就压**（Work #348：找回记忆 / 摘要同一套 compactor）——
+     * 找回记忆落结论卡 + 自查指令并叫醒 bot；摘要（recompute）直压、只落结论卡。
+     * 进展看会话里的消息（能点开看指令原文）与压缩结论卡；RPC 报错写 note。
      */
     const compress = async (botId: string) => {
         if (cooldownLeftOf(botId) > 0) return;

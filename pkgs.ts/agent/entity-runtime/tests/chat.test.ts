@@ -554,43 +554,44 @@ describe('BotRuntime', () => {
         expect(JSON.stringify(h.chat.contextOf(BOT_B.id) ?? [])).toContain('from: agent:diy');
     });
 
-    describe('压缩受理（点「压缩」只发消息）', () => {
-        it('落一条 compact-request + 叫醒 bot，不走手动压缩路径', async () => {
-            /** force = 手动/工具执行路径；轮首的自动水位压不归受理管（那条保持原样） */
-            const manualForces: boolean[] = [];
+    describe('压缩（Work #348：找回记忆 / 摘要同一套 compactor，区别只在策略）', () => {
+        it('摘要（summarize=true，Work #348 u1）：recompute 直压 —— 不走旧「叫醒写检查点」链，摘要成功不注入自查', async () => {
+            /** force = 手动/工具执行路径；记录摘要策略被直接调用过几次 */
+            const forces: Array<{ force?: boolean; entries: number }> = [];
             const h = await makeChat({
                 compactor: {
-                    name: 'test-count',
-                    compact: (input) => {
-                        if (input.force === true) manualForces.push(true);
-                        return null;
+                    name: 'test-summary',
+                    compact: async (input) => {
+                        if (input.force !== true) return null;
+                        forces.push({ force: true, entries: input.entries.length });
+                        if (input.entries.length < 2) return null;
+                        return {
+                            entries: input.entries.slice(-1),
+                            dropped: input.entries.length - 1,
+                            removedEntries: input.entries.slice(0, -1),
+                            summarized: true,
+                            summary: '检查点摘要',
+                        };
                     },
                 },
             });
+            // 先造几轮历史（够长，超过 MIN_FORCE_SAVED_TOKENS 才不算「压了没省」）
+            await h.chat.say({ text: `第零轮：${'x'.repeat(2000)}`, author: HUMAN });
+            await h.chat.say({ text: `第一轮：${'y'.repeat(2000)}`, author: HUMAN });
+            const runsBefore = h.runs.length;
 
-            // 2026-12-09：压缩默认**不取摘要** ⇒ 走「先压 + 叫醒自查」；
-            // 要验旧的「发指令让 bot 写检查点」那条路，就得显式把摘要打开
-            const { requestId } = await (await h.chat.compact(BOT_A.id, { keepTurns: 3, summarize: true }));
+            const { requestId } = await (await h.chat.compact(BOT_A.id, { keepTurns: 2, summarize: true }));
             expect(requestId).not.toBe('');
 
-            const notice = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
-            expect(notice).toBeDefined();
-            if (notice === undefined || notice.type !== 'notice') return;
-            // 指令原文就是正文：要开始压缩了 + 给 bot 的步骤 + 面板上的 keepTurns
-            expect(notice.data.text).toContain('要开始压缩了');
-            expect(notice.data.text).toContain('compress');
-            expect(notice.data.text).toContain('keepTurns = 3');
-            expect(notice.data.compact?.kind).toBe('request');
-            // 定向给它自己：只有它读得到这条指令
-            expect(notice.scope).toBe('self');
-
-            // 受理本身不压缩：force 手动路径一次都不许走（压缩在 bot 后面那一轮里由工具做）
-            expect(manualForces).toEqual([]);
-            // 与 job-done 同一条投递路：bot 被叫醒、指令进了它的上下文
-            await waitFor(async () => h.runs.length > 0);
-            await waitFor(async () => JSON.stringify(h.chat.contextOf(BOT_A.id) ?? []).includes('要开始压缩了'));
-            // 被叫醒的那一轮里也没有人走「force 手动压」—— 那条路只属于 compress 工具
-            expect(manualForces).toEqual([]);
+            // 直接压：摘要策略被 force 调用过一次（不是「受理只发消息、等 bot 那一轮调工具」）
+            expect(forces.length).toBe(1);
+            // 结论卡落盘；不再有「要开始压缩了」的旧指令卡
+            const result = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-result');
+            expect(result).toBeDefined();
+            expect(result?.type === 'notice' ? result.data.text : '').toContain('摘要');
+            expect(h.items().some((item) => item.type === 'notice' && item.data.kind === 'compact-request')).toBe(false);
+            // 摘要成功 ⇒ 不注入自查、也不叫醒 bot
+            expect(h.runs.length).toBe(runsBefore);
         });
 
         it('自动压缩（轮首水位）也落一张结论卡，与手动同形、带 auto 标记', async () => {
@@ -704,9 +705,13 @@ describe('BotRuntime', () => {
             const off = (await h.chat.compactEstimate(BOT_A.id, { keepTurns: 0 }));
             expect(off.retainedTokens).toBe(0);
             expect(off.nextTokens).toBeGreaterThan(off.fixedTokens);
-            // 摘要选项的整体预估算 2 次全上下文请求（旧预估漏了收尾请求）
+            // 摘要（recompute，Work #348 u1）：一次摘要调用 —— 输入 ≈ 被折掉那段 + 提示词开销，
+            // 不再夸张到「2 次全上下文请求」（那是旧「叫醒写检查点」链的预估）
             const summary = (await h.chat.compactEstimate(BOT_A.id, { keepTurns: 2, summarize: true }));
-            expect(summary.compress.tokens).toBeGreaterThan(2 * (summary.fixedTokens + summary.tokens));
+            // 输入 = 被折掉那段 + 摘要提示词（900）+ 输出摘要草稿（1500）—— 不再是 2 次全上下文请求
+            expect(summary.compress.tokens).toBe(summary.foldTokens + 2400);
+            // 压缩后下一请求 = 固定开销 + 保留区 + 摘要正文（大于保留区）
+            expect(summary.nextTokens).toBeGreaterThan(summary.fixedTokens + summary.retainedTokens);
         });
 
         it('清零（reset:true）：上下文清空、不摘要、不发自查指令、不叫醒 bot（2026-12-16）', async () => {

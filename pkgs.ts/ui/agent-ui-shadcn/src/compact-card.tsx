@@ -119,8 +119,8 @@ export function CompactRequestCard({ notice, text }: { notice: CompactRequestNot
                         <TraceIcon>
                             <ScissorsIcon />
                         </TraceIcon>
-                        {/* 两种模式时序不同（2026-12-02）：摘要是「要开始了」，无摘要是「已经压完了」*/}
-                        <TraceTitle>{notice.summarize === false ? '压缩完成（未摘要）' : '要开始压缩了'}</TraceTitle>
+                        {/* Work #348：现在只有找回记忆会落请求卡（压完 + 自查指令）；摘要是直压、不再有请求卡 */}
+                        <TraceTitle>{notice.summarize === false ? '压缩完成（找回记忆）' : '要开始压缩了'}</TraceTitle>
                     </TraceLine>
                 </TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>

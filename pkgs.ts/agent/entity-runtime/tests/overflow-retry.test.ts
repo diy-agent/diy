@@ -148,7 +148,7 @@ describe('超窗自愈', () => {
         const retried = JSON.stringify(h.runs[1]);
         expect(retried).toContain('已折叠');
         expect(retried).toContain('压缩已完成');
-        expect(retried).toContain('系统自动压了一次');
+        expect(retried).toContain('上下文已压缩');
         expect(retried).not.toContain('早期WorkItem');
         // u33：压缩前抽的最近上下文快照（最后一条用户消息 + 最后一条 bot 结论）留在自查指令里
         expect(retried).toContain('【系统预取的最近上下文】');

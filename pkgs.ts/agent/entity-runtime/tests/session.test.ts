@@ -618,8 +618,9 @@ describe('TurnEngine', () => {
         expect(text).toContain('压缩已完成');
         expect(text).toContain('- 目标');
         expect(text).toContain('不要调用 compress 工具');
-        // 自动触发措辞（不是「用户点了压缩」）
-        expect(text).toContain('系统自动压了一次');
+        // 同一份文案（#348 u2）：不再分「用户点了」/「自动压了一次」的触发措辞
+        expect(text).toContain('上下文已压缩');
+        expect(text).not.toContain('用户点了「压缩」');
         // 且默认不摘要：压缩事件如实标 summarized=false
         expect(h.session.compactions()[0]?.summarized).toBe(false);
         // 且默认保留 0 轮：旧轮次全部折叠，不再随请求发
@@ -633,7 +634,7 @@ describe('TurnEngine', () => {
         );
         expect(sansDigest).not.toContain('最新一句');
         // 指令钉进 transcript：下一轮上下文里还在（以前只进当轮请求 → 下一轮少一条 → 前缀断、归 self）
-        expect(JSON.stringify(h.session.context())).toContain('系统自动压了一次');
+        expect(JSON.stringify(h.session.context())).toContain('上下文已压缩');
     });
 
     it('多个不可控原因落盘不丢（2026-12-21 u14 审查）：重复调不重复拼', async () => {

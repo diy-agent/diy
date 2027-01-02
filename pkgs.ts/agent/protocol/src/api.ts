@@ -740,11 +740,11 @@ export const chatApi = diy.group({
             output: Any,
         }),
         /**
-         * 发起一次压缩：**只发消息、不跑压缩**（受理即返）。
+         * 发起一次压缩（Work #348 口径对齐）：**点下就压**，两种策略同一套 compactor——
          *
-         * 房间落一条「要开始压缩了」的普通消息（含给 bot 的指令原文 + keepTurns），
-         * 按 job 同一条投递路把 bot 叫醒；压缩本身是 bot 接下来那一轮里调 compress
-         * 工具完成的（摘要它自己写）。`keepTurns` = 面板上的「保留最近几轮」。
+         * · 找回记忆（缺省，summarize !== true）：纯折叠（不调 LLM）→ 落结论卡 + 自查指令 → 叫醒 bot；
+         * · 摘要（summarize === true）：recompute 直压（一次 LLM 摘要）→ 落结论卡，不注入自查。
+         * `keepTurns` = 面板上的「保留最近几轮」。
          */
         compact: diy.unary({
             input: {
@@ -759,7 +759,7 @@ export const chatApi = diy.group({
                 summarize: z
                     .boolean()
                     .optional()
-                    .describe('是否生成摘要（缺省 true）；false = 只折叠，省掉总结那次 LLM 调用'),
+                    .describe('是否走摘要（recompute，一次 LLM 摘要）；缺省 false = 找回记忆（fold，纯折叠、不调 LLM）'),
                 reset: z
                     .boolean()
                     .optional()
@@ -789,7 +789,7 @@ export const chatApi = diy.group({
                 summarize: z
                     .boolean()
                     .optional()
-                    .describe('当前选项是否走摘要（决定 compress 预测算 1 次自查请求还是 2 次全上下文请求）'),
+                    .describe('当前选项是否走摘要（recompute：一次摘要调用 vs 找回记忆：折叠 + 自查多步）'),
             },
             output: Any,
         }),

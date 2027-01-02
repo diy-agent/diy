@@ -160,9 +160,9 @@ export interface ChatClient {
     sessions?(entityId: string): Promise<SessionInfo[]>;
 
     /**
-     * 可选：发起一次压缩 —— **只发消息、不跑压缩**（受理即返）。
-     * 房间会落一条「要开始压缩了」的普通消息并把 bot 叫醒；压缩由它那一轮自己调工具完成。
-     * `summarize: false` = 不生成摘要（只折叠，省掉总结那次 LLM 调用）。
+     * 可选：发起一次压缩（Work #348：**点下就压**，两种策略同一套 compactor）——
+     * 找回记忆（缺省）= 纯折叠 + 自查指令叫醒 bot；摘要 = recompute 直压（一次 LLM 摘要）。
+     * `summarize: true` = 摘要（recompute）；缺省 false = 找回记忆（fold，不调 LLM）。
      */
     compact?(
         entityId: string,

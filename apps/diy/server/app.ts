@@ -6583,15 +6583,15 @@ export async function createDiyApp(opts: {
                     });
                 },
                 /**
-                 * **受理即返**：只发一条「要开始压缩了」的普通消息把 bot 叫醒，不跑压缩。
+                 * 压缩受理（Work #348：找回记忆 / 摘要**都直接压**，同一套 compactor）：
                  *
-                 * 压缩本身是 bot 接下来那一轮里调 compress 工具完成的（摘要它自己写），
-                 * 进展看会话里的消息与结论卡 —— 没有进度事件、没有取消（状态机已随
-                 * 压缩 bot 化拆除，##58）。失败走 `error` 广播，跟发消息那条路一样。
+                 * · 找回记忆（summarize!==true）：纯折叠（不调 LLM）→ 落结论卡 + 自查指令 → 叫醒 bot；
+                 * · 摘要（summarize===true）：recompute 直压（一次 LLM 摘要）→ 落结论卡，不注入自查。
+                 * 进展看会话里的消息与结论卡 —— 没有进度事件、没有取消。失败走 `error` 广播。
                  */
                 compact: async ({ input }) => {
                     const actor = await requireBot(input.id);
-                    // 受理 op：先登记再压 —— summarize=false 是同步先压，onCompact 就在本次调用里完成
+                    // 受理 op：先登记再压 —— 两条策略都是同步先压，onCompact 就在本次调用里完成
                     const opId = `compact:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
                     ops.start({ opId, kind: 'chat.compact', scope: `chat:${input.id}` });
                     // 面板上的「保留最近几轮 / 是否摘要」是真参数，不传 = 房间缺省
@@ -6610,8 +6610,8 @@ export async function createDiyApp(opts: {
                         });
                     if (requestId === '') {
                         settleOp(opId, { state: 'failed', error: '压缩请求没有受理（见房间报错）' });
-                    } else if (input.summarize !== true && ops.get(opId)?.state === 'pending') {
-                        // 同步路径（不摘要 / 清零）：压成了在 onCompact 已结算；还 pending = 没得压 / 清零
+                    } else if (ops.get(opId)?.state === 'pending') {
+                        // 同步路径（找回记忆 / 摘要 / 清零）：压成了在 onCompact 已结算；还 pending = 没得压 / 清零
                         settleOp(opId, {
                             state: 'done',
                             result: {

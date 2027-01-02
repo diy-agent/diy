@@ -94,7 +94,6 @@ import { skillLookupOf } from './skill-lookup';
 import {
     BASE_BACKOFF_MS,
     canonicalToolsOf,
-    compactInstruction,
     DEFAULT_BUDGET,
     DEFAULT_MAX_STEPS,
     MAX_RETRIES,
@@ -1810,12 +1809,11 @@ export class BotRuntime {
     }
 
     /**
-     * 发起压缩。两种模式的**时序不同**（2026-12-02 用户裁，语义要分清）：
+     * 发起压缩（Work #348 口径对齐）：两种模式**都是点下就压**（同一套 compactor，区别只在策略）——
      *
-     * · 摘要开：先叫醒 bot（历史**还在**）→ 它读原历史写检查点 → 调 compress 工具落盘。
-     *   摘要必须基于原历史提炼，所以折叠在摘要之后。
-     * · 摘要关：**点下就压**（纯计算折叠，不调 LLM）→ 落结论卡 + 自查指令 → 才叫醒 bot。
-     *   动机就是「不再拿原历史跑一次请求」：bot 那一轮的输入只剩折叠后的短上下文。
+     * · 找回记忆（缺省）：simpleCompactor 纯折叠（不调 LLM）→ 落结论卡 + 自查指令 → 叫醒 bot 自查；
+     * · 摘要（summarize=true）：recompute 直压（createSummaryCompactor 对丢弃段做一次 LLM 摘要，
+     *   与自动压缩同一条路）→ 落结论卡；`summarized=true` 不注入自查，失败降级时按找回记忆补。
      *
      * 返回 `requestId`：UI 只用它排错 / 去重，进展看会话里的消息与结论卡。
      */
@@ -1863,57 +1861,63 @@ export class BotRuntime {
         // 缺省 = 系统设置里的「默认保留轮次」（与自动压缩同一份设置）；没传就用它
         const keepTurns = options.keepTurns ?? this.deps.budget?.keepTurns ?? DEFAULT_BUDGET.keepTurns;
         /*
-         * 默认**不取摘要**（用户 2026-12-09）：
-         *
-         * 摘要是一次额外的 LLM 调用，而且它把“找状态”换成了“读一份别人写的笔记”。
-         * 现在的默认是「折叠 + 叫醒 bot 自查」（`selfcheckInstruction`：先 history.overview/get
-         * 拉回最近历史原文，再按需看已挂载上下文 / git / 文件，把八个维度找回来） ——
-         * 不消耗那次调用，也不依赖摘要质量。
-         * 只有人把面板上的「摘要」显式打开（`summarize === true`）才走旧的摘要路径。
+         * 两种策略（Work #348 口径对齐）都是「**直接压**」，不再有「先叫醒 bot 写检查点」的旧摘要链：
+         *   · 找回记忆（缺省，`summarize !== true`）= simpleCompactor 纯折叠，不调 LLM（用户 2026-12-09）；
+         *   · 摘要（`summarize === true`）= recompute 直压：createSummaryCompactor 对丢弃段做一次
+         *     LLM 摘要（与自动压缩同一条路）。
          */
         const summarize = options.summarize === true;
         // 工具参数缺省时以**这次请求**的保留轮数为准（见 compressKeep 的注释）
         this.compressKeep.set(botId, keepTurns);
 
-        if (!summarize) {
-            // 先压：不生成摘要时没必要为了一次折叠再发一次「带原历史」的请求
-            let event: Awaited<ReturnType<TurnEngine['forceCompact']>>;
-            try {
-                event = await (await this.sessionOf(bot)).forceCompact({ keepTurns, noSummary: true });
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                throw new Error(`压缩执行失败：${message}`);
-            }
-            if (event === null) {
-                const noneTurn = this.currentTurnOf.get(botId) ?? this.newTurn(botId);
-                const now = this.deps.now?.() ?? Date.now();
-                const seq = (await this.deps.store.seqOf(this.id)) + 1;
-                const none: Item = {
-                    id: `n-${now.toString(36)}-${this.order + 1}`,
-                    seq,
-                    order: this.nextOrder(),
-                    turn: noneTurn.turn,
-                    turnId: noneTurn.turnId,
-                    at: now,
-                    status: 'done',
-                    type: 'notice',
-                    source: { kind: 'system', id: 'compress', label: '压缩' },
-                    scope: 'ui',
-                    target: { how: 'explicit', recipients: [] },
-                    data: { text: '没有可压缩的内容（历史都在保留轮内，或本来就不长）', kind: 'compact-none' },
-                };
-                this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, none) });
-                // 没压成就不叫醒：这一轮没有要它做的事
-                return { requestId };
-            }
-            const turn = this.newTurn(botId);
-            await this.appendCompactResult(botId, event, keepTurns, turn);
+        const engine = await this.sessionOf(bot);
+        // 自查指令里的「最近上下文」快照（u33）：**压前**抽（压完旧发言就折叠没了）
+        const digest = engine.recallDigest();
+        let event: Awaited<ReturnType<TurnEngine['forceCompact']>>;
+        try {
+            event = await engine.forceCompact({ keepTurns, noSummary: !summarize });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            throw new Error(`压缩执行失败：${message}`);
+        }
+        if (event === null) {
+            const noneTurn = this.currentTurnOf.get(botId) ?? this.newTurn(botId);
+            const now = this.deps.now?.() ?? Date.now();
+            const seq = (await this.deps.store.seqOf(this.id)) + 1;
+            const none: Item = {
+                id: `n-${now.toString(36)}-${this.order + 1}`,
+                seq,
+                order: this.nextOrder(),
+                turn: noneTurn.turn,
+                turnId: noneTurn.turnId,
+                at: now,
+                status: 'done',
+                type: 'notice',
+                source: { kind: 'system', id: 'compress', label: '压缩' },
+                scope: 'ui',
+                target: { how: 'explicit', recipients: [] },
+                data: { text: '没有可压缩的内容（历史都在保留轮内，或本来就不长）', kind: 'compact-none' },
+            };
+            this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, none) });
+            // 没压成就不叫醒：这一轮没有要它做的事
+            return { requestId };
+        }
+        const turn = this.newTurn(botId);
+        await this.appendCompactResult(botId, event, keepTurns, turn);
+        /*
+         * 找回记忆（fold）压完就发自查指令、另起一轮（与自动压缩同一份 selfcheckInstruction 文案）；
+         * 摘要（recompute）成功时不注入自查（摘要本身就是找回的状态）；摘要失败降级
+         * （summarized=false）时按找回记忆补一份（Work #348 u2）。
+         */
+        if (event.summarized !== true) {
             const instruction = selfcheckInstruction(
                 keepTurns,
                 event.dropped,
-                'manual',
                 this.id,
-                event.position === undefined ? {} : { position: event.position },
+                {
+                    ...(event.position === undefined ? {} : { position: event.position }),
+                    ...(digest === undefined ? {} : { digest }),
+                },
             );
             const notice = await this.appendCompactNotice({
                 botId,
@@ -1922,7 +1926,6 @@ export class BotRuntime {
                 compact: { kind: 'request', requestId, keepTurns, summarize: false },
             });
             // 投递失败必须出声（同 notifyJobDone 的教训：裸 void 会把失败吞成零日志）
-            const engine = await this.sessionOf(bot);
             void engine
                 .post({
                     messageId: notice.id,
@@ -1939,35 +1942,7 @@ export class BotRuntime {
                         exception: e,
                     });
                 });
-            return { requestId };
         }
-
-        // 摘要开：维持「先叫醒 bot、它写检查点再调工具折叠」的旧时序
-        const instruction = compactInstruction(keepTurns);
-        const turn = this.newTurn(botId);
-        const notice = await this.appendCompactNotice({
-            botId,
-            turn,
-            text: instruction,
-            compact: { kind: 'request', requestId, keepTurns },
-        });
-        const engine = await this.sessionOf(bot);
-        void engine
-            .post({
-                messageId: notice.id,
-                turn,
-                kind: 'system',
-                text: instruction,
-                notify: compactNotifyOf(instruction),
-            })
-            .catch((e: unknown) => {
-                chatLog.emit({
-                    severityNumber: SeverityNumber.WARN,
-                    body: 'compact 指令投递失败',
-                    attributes: { chatId: this.id, requestId, turnId: turn.turnId },
-                    exception: e,
-                });
-            });
         return { requestId };
     }
 
