@@ -118,6 +118,49 @@
   （旧版本归 `selfHistory*`，不告警）；无 `currentVersion` 时全部算当前。
 - `providerCount` / `providerWasted`、`knownResetCount` / `knownResetWasted` / `knownResetByKind`。
 
+## 未命中口径拆分与时间序列（#272 u8）
+
+> 用户 2027-01-01 口径：费用口径要拆「正常未命中（每步增量，持续工作）」vs「服务器缓存过期（短 TTL 外部浪费）」；
+> 费用页要时间序列 + 比例指标（「费用异常」看服务器缓存过期）。
+
+### 五桶（互斥；每行恰好一个桶）
+
+`wasteBucketOf(row, ttlMsOf)`（derive.ts）按优先级归类：
+
+| 桶 | 判定 | 含义 |
+|---|---|---|
+| `self` | `attr === 'self'` | 我们破坏缓存（bug） |
+| `compact` | `attr === 'known-reset'` 且 `resetKind === 'compact'` | 压缩换段 |
+| `other-reset` | 其它 `known-reset` | 其它已知换段（不可控前缀 / 换模型 / help 变…） |
+| `expired` | 非命中（`hitKind !== 'hit'`）+ 跨轮（`!sameTurn`）+ `gapMin > 0` 且 `gapMin × 60s ≥ TTL` | 服务器缓存过期（短 TTL 外部浪费） |
+| `fresh` | 其余（同轮内 / 未到 TTL / 命中行剩下的少量未命中 / 首条） | 正常未命中（持续工作每步增量） |
+
+- **TTL 阈值注入**：`/api/cost/overview` 传 `ttlMsOf(provider)`——有动态估算（`cacheTtlSourceOf === 'estimated'`）用
+  `cacheTtlFor` 的估计值，否则用声明下界 `cacheTtlLowerOf`（`opencode-go` 40m，其它 5m）。
+  `cost-views.ts` 的缺省 `defaultCacheTtlMsOf` 同表（纯函数单测可注入自定义 `ttlMsOf`）。
+- **不变量**：全部行恰好进一个桶 ⇒ 五桶 `wasted` 之和 = `kpis.wasted`（`aggregateByWaste` 固定输出五桶顺序）。
+- 每桶统计 `WasteBucketStat`：`n`、`cost`、`wasted`、`missTokens`（= `inputTokens − cacheReadTokens`）、
+  `hitRatio`（token 加权）、`missRatio`（= `missTokens / inputTokens`）、`wastedShare`（该桶多付 / 全部多付）。
+
+### 比例指标（`ratiosOfWaste`）
+
+- **缓存命中率** `hitRatio` = ΣcacheRead / Σinput（token 加权）
+- **未命中占比** `missRatio` = 1 − hitRatio（= 未命中 input / input）
+- **异常过期占比** `expiredRatio` = expiredWasted / Σwasted（多付里服务器缓存过期占多少）
+- **压缩占比** `compactRatio` = compactWasted / Σwasted
+- 另有 `freshRatio` / `selfRatio`（同分母 = Σwasted）。
+
+### 时间序列（`/api/cost/overview` 的 `trend`）
+
+- `trend.daily` / `trend.hourly`：按请求完成时刻 `at` 的**本地时区**整日 / 整点分桶（`trendBucketStart`）。
+- 口径用 `timeRows`（provider / model / version / attr-provider-class 过滤生效，**时间窗不裁剪**——与 ① 时序图同口径，
+  看长期趋势）；空桶不补；`waste` 拆分用 `catRows`（当前筛选 + 时段），与 KPI 同口径。
+- 每桶 `CostTrendBucket`：`t`、`n`、`cost`、`wasted`、`hitCost`（= cost − wasted，不低于 0）、`inputTokens`、`cacheReadTokens`、
+  `freshWasted` / `expiredWasted` / `compactWasted` / `otherResetWasted` / `selfWasted`。
+- 单桶比例 `trendRatiosOf(bucket)` 与 `ratiosOfWaste` 同口径。
+- 前端（`trend-charts.tsx`）：金额堆叠柱（命中部分 + 五桶）+ 比例折线（四条）；桶数 > 140 时相邻合并
+  （`compactTrendBuckets`，各金额相加）；默认按日、可切按小时。
+
 ## 回测 / 压缩效果（`/api/cost/backtest`）
 
 - 请求筛选：`scope=chat|all`、`chat`、`from`/`to`、`provider`、`model`、`version`（与页面筛选同口径；只重跑回测，分析主体走缓存）。

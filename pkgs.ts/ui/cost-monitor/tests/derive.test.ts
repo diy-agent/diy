@@ -3,11 +3,19 @@ import { describe, expect, it } from 'vitest';
 
 import {
     GAP_BUCKET_ORDER,
+    WASTE_BUCKET_ORDER,
     aggregateByAttr,
     aggregateByClass,
     aggregateByGap,
     aggregateByVersion,
+    aggregateByWaste,
     aggregateFlow,
+    defaultCacheTtlMsOf,
+    ratiosOfWaste,
+    trendBucketStart,
+    trendBucketsOf,
+    trendRatiosOf,
+    wasteBucketOf,
     classHighlighted,
     durationMsWords,
     durationWords,
@@ -408,5 +416,123 @@ describe('derive 纯口径', () => {
         const sql = sqlFor(enrichRows(dataOf([row({ id: 7, chatId: 'c1', turnId: 't9' })]))[0] as CostRow);
         expect(sql).toContain('where id = 7;');
         expect(sql).toContain("chat_id = 'c1' and turn_id = 't9'");
+    });
+});
+
+describe('未命中口径拆分 + 时间序列（#272 u8）', () => {
+    it('wasteBucketOf：五桶互斥（self / 压缩 / 其它换段 / 过期 / 正常）', () => {
+        const base = { provider: 'prov', sameTurn: false, knownResetKind: null, knownReset: null };
+        expect(wasteBucketOf({ ...base, attr: 'self', hitKind: 'miss', gapMin: 999 })).toBe('self');
+        expect(wasteBucketOf({ ...base, attr: 'known-reset', knownResetKind: 'compact', hitKind: 'miss', gapMin: 1 })).toBe(
+            'compact',
+        );
+        expect(
+            wasteBucketOf({ ...base, attr: 'known-reset', knownResetKind: 'help-changed', hitKind: 'miss', gapMin: 1 }),
+        ).toBe('other-reset');
+        // 服务器缓存过期：非命中 + 跨轮 + 间隔 ≥ TTL（默认 5 分钟）
+        expect(wasteBucketOf({ ...base, attr: 'provider', hitKind: 'miss', gapMin: 5 })).toBe('expired');
+        expect(wasteBucketOf({ ...base, attr: 'unknown', hitKind: 'miss', gapMin: 30 })).toBe('expired');
+        // 不够 TTL / 同轮内 / 命中行剩下的少量未命中 → 正常未命中
+        expect(wasteBucketOf({ ...base, attr: 'provider', hitKind: 'miss', gapMin: 4.9 })).toBe('fresh');
+        expect(wasteBucketOf({ ...base, attr: 'provider', hitKind: 'miss', gapMin: 60, sameTurn: true })).toBe('fresh');
+        expect(wasteBucketOf({ ...base, attr: 'provider', hitKind: 'hit', gapMin: 60 })).toBe('fresh');
+        expect(wasteBucketOf({ ...base, attr: 'unknown', hitKind: 'miss', gapMin: null })).toBe('fresh');
+        // 声明的 TTL（opencode-go 40m）而不是默认 5m
+        const go = { ...base, provider: 'opencode-go', attr: 'provider', hitKind: 'miss' } as const;
+        expect(wasteBucketOf({ ...go, gapMin: 20 })).toBe('fresh');
+        expect(wasteBucketOf({ ...go, gapMin: 40 })).toBe('expired');
+        expect(defaultCacheTtlMsOf('opencode-go')).toBe(40 * 60_000);
+        expect(defaultCacheTtlMsOf('prov')).toBe(5 * 60_000);
+    });
+
+    it('aggregateByWaste / ratiosOfWaste：五桶金额之和 = kpis.wasted，比例口径正确', () => {
+        const rows = enrichRows(
+            dataOf([
+                // fresh（同轮内命中）
+                row({ id: 1, hitRatio: 0.9, cacheReadTokens: 900, inputTokens: 1000, sameTurn: true, gapMin: 0.2, attr: 'hit', cost: 0.1, wasted: 0.01 }),
+                // expired（跨轮 30 分钟，非命中）
+                row({ id: 2, hitRatio: 0.1, cacheReadTokens: 100, inputTokens: 1000, sameTurn: false, gapMin: 30, attr: 'provider', cost: 0.6, wasted: 0.5 }),
+                // compact
+                row({ id: 3, hitRatio: 0.2, cacheReadTokens: 200, inputTokens: 1000, sameTurn: false, gapMin: 1, attr: 'known-reset', knownResetKind: 'compact', cost: 0.2, wasted: 0.15 }),
+                // self
+                row({ id: 4, hitRatio: 0.2, cacheReadTokens: 200, inputTokens: 1000, sameTurn: false, gapMin: 1, attr: 'self', cost: 0.4, wasted: 0.34 }),
+                // other-reset
+                row({ id: 5, hitRatio: 0.2, cacheReadTokens: 200, inputTokens: 1000, sameTurn: false, gapMin: 1, attr: 'known-reset', knownResetKind: 'model-changed', cost: 0.1, wasted: 0.08 }),
+            ]),
+        );
+        const stats = aggregateByWaste(rows);
+        expect(stats.map((s) => s.bucket)).toEqual([...WASTE_BUCKET_ORDER]);
+        const by = (b: string) => stats.find((s) => s.bucket === b)!;
+        expect(by('fresh').wasted).toBeCloseTo(0.01);
+        expect(by('expired').wasted).toBeCloseTo(0.5);
+        expect(by('compact').wasted).toBeCloseTo(0.15);
+        expect(by('self').wasted).toBeCloseTo(0.34);
+        expect(by('other-reset').wasted).toBeCloseTo(0.08);
+        // 全部行恰好进一个桶，金额之和 = kpis.wasted
+        expect(stats.reduce((s, g) => s + g.n, 0)).toBe(rows.length);
+        expect(stats.reduce((s, g) => s + g.wasted, 0)).toBeCloseTo(kpisOf(rows).wasted);
+        // 未命中 input = inputTokens − cacheReadTokens；占比
+        expect(by('expired').missTokens).toBe(900);
+        expect(by('expired').missRatio).toBeCloseTo(0.9);
+        expect(by('fresh').hitRatio).toBeCloseTo(0.9);
+        expect(by('expired').wastedShare).toBeCloseTo(0.5 / 1.08);
+
+        const r = ratiosOfWaste(stats);
+        expect(r.hitRatio).toBeCloseTo((900 + 100 + 200 + 200 + 200) / 5000);
+        expect(r.missRatio).toBeCloseTo(1 - r.hitRatio);
+        expect(r.expiredRatio).toBeCloseTo(0.5 / 1.08);
+        expect(r.compactRatio).toBeCloseTo(0.15 / 1.08);
+        expect(r.freshRatio).toBeCloseTo(0.01 / 1.08);
+        expect(r.selfRatio).toBeCloseTo(0.34 / 1.08);
+    });
+
+    it('trendBucketsOf：按日 / 按小时聚合，桶内金额 / 比例与拆分一致', () => {
+        const t0 = new Date(2026, 0, 1, 10, 15).getTime();
+        const t1 = new Date(2026, 0, 1, 10, 40).getTime();
+        const t2 = new Date(2026, 0, 1, 11, 5).getTime();
+        const t3 = new Date(2026, 0, 2, 9, 0).getTime();
+        const rows = enrichRows(
+            dataOf([
+                row({ id: 1, at: t0, hitRatio: 0.9, cacheReadTokens: 900, inputTokens: 1000, sameTurn: true, gapMin: 0.2, attr: 'hit', cost: 0.1, wasted: 0.01 }),
+                row({ id: 2, at: t1, hitRatio: 0.1, cacheReadTokens: 100, inputTokens: 1000, sameTurn: false, gapMin: 30, attr: 'provider', cost: 0.6, wasted: 0.5 }),
+                row({ id: 3, at: t2, hitRatio: 0.2, cacheReadTokens: 200, inputTokens: 1000, sameTurn: false, gapMin: 1, attr: 'known-reset', knownResetKind: 'compact', cost: 0.2, wasted: 0.15 }),
+                row({ id: 4, at: t3, hitRatio: 0.95, cacheReadTokens: 950, inputTokens: 1000, sameTurn: true, gapMin: 0.5, attr: 'hit', cost: 0.05, wasted: 0.002 }),
+            ]),
+        );
+        expect(trendBucketStart(t0, 'day')).toBe(new Date(2026, 0, 1).getTime());
+        expect(trendBucketStart(t0, 'hour')).toBe(new Date(2026, 0, 1, 10).getTime());
+
+        const daily = trendBucketsOf(rows, 'day');
+        expect(daily).toHaveLength(2);
+        expect(daily[0]).toMatchObject({
+            t: new Date(2026, 0, 1).getTime(),
+            n: 3,
+            freshWasted: 0.01,
+            expiredWasted: 0.5,
+            compactWasted: 0.15,
+            otherResetWasted: 0,
+            selfWasted: 0,
+            inputTokens: 3000,
+            cacheReadTokens: 1200,
+        });
+        expect(daily[0]!.cost).toBeCloseTo(0.9);
+        expect(daily[0]!.wasted).toBeCloseTo(0.66);
+        expect(daily[0]!.hitCost).toBeCloseTo(0.24);
+        expect(daily[1]!.n).toBe(1);
+        expect(daily[1]!.t).toBe(new Date(2026, 0, 2).getTime());
+
+        const hourly = trendBucketsOf(rows, 'hour');
+        expect(hourly.map((b) => b.t)).toEqual([
+            new Date(2026, 0, 1, 10).getTime(),
+            new Date(2026, 0, 1, 11).getTime(),
+            new Date(2026, 0, 2, 9).getTime(),
+        ]);
+        expect(hourly[0]!.n).toBe(2);
+
+        const r = trendRatiosOf(daily[0]!);
+        expect(r.hitRatio).toBeCloseTo(1200 / 3000);
+        expect(r.missRatio).toBeCloseTo(1 - 1200 / 3000);
+        expect(r.expiredRatio).toBeCloseTo(0.5 / 0.66);
+        expect(r.compactRatio).toBeCloseTo(0.15 / 0.66);
     });
 });

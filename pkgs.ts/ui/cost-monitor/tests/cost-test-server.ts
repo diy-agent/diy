@@ -5,6 +5,7 @@ import {
     aggregateByClass,
     aggregateByGap,
     aggregateByVersion,
+    aggregateByWaste,
     aggregateFlowByClass,
     encodeCompact,
     enrichRows,
@@ -15,6 +16,7 @@ import {
     plainRequest,
     selectRows,
     sortCostRows,
+    trendBucketsOf,
     versionKeyOf,
     POINT_COLUMNS,
     REQUEST_COLUMNS,
@@ -188,6 +190,12 @@ export function makeCostServer(
                     noGap: catRows.filter((r) => r.gapMin === null).length,
                 },
                 compactions: [...comps].sort((a, b) => b.compaction.at - a.compaction.at),
+                // #272 u8：未命中口径拆分 + 时间序列（与 cost-views.buildCostOverview 同口径）
+                waste: aggregateByWaste(catRows),
+                trend: {
+                    daily: trendBucketsOf(timeRows, 'day'),
+                    hourly: trendBucketsOf(timeRows, 'hour'),
+                },
             };
         }
         if (url.startsWith('/api/cost/requests')) {

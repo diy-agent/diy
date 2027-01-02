@@ -22,7 +22,9 @@ import {
     aggregateByClass,
     aggregateByGap,
     aggregateByVersion,
+    aggregateByWaste,
     aggregateFlowByClass,
+    defaultCacheTtlMsOf,
     downsampleForPlot,
     encodeCompact,
     enrichRows,
@@ -33,6 +35,7 @@ import {
     plainRequest,
     selectRows,
     sortCostRows,
+    trendBucketsOf,
     versionKeyOf,
     POINT_COLUMNS,
     REQUEST_COLUMNS,
@@ -63,6 +66,11 @@ export interface CostViewParams {
 export interface CostSortSpec {
     readonly key: CostRequestSortKey;
     readonly dir: 'asc' | 'desc';
+}
+
+/** overview 构建选项（#272 u8）：TTL 阈值注入——worker 端用动态估计 / 兜底下界，缺省走 derive 缺省表 */
+export interface CostViewOptions {
+    readonly ttlMsOf?: (provider: string) => number;
 }
 
 interface FilteredCtx {
@@ -164,7 +172,12 @@ function encodePoints(rows: readonly CostRow[]): CompactBlock {
 }
 
 /** 图表视图的总览（服务端过滤 + 服务端聚合 + 降采样；只回几百~几千个点） */
-export function buildCostOverview(data: CostAnalysisData, params: CostViewParams): CostOverviewData {
+export function buildCostOverview(
+    data: CostAnalysisData,
+    params: CostViewParams,
+    opts: CostViewOptions = {},
+): CostOverviewData {
+    const ttlMsOf = opts.ttlMsOf ?? defaultCacheTtlMsOf;
     const ctx = filteredContext(data, params);
     const { rows, effectiveVersion, range, base, inRange, catRows, chartRows, timeRows } = ctx;
     const currentVersion = data.currentVersion;
@@ -251,6 +264,12 @@ export function buildCostOverview(data: CostAnalysisData, params: CostViewParams
             noGap: catRows.filter((r) => r.gapMin === null).length,
         },
         compactions: compactionsOf(data, rows, params, effectiveVersion, range),
+        // #272 u8：未命中口径拆分（当前筛选 = catRows）+ 时间序列（全局时间轴 = timeRows，时间窗不裁剪）
+        waste: aggregateByWaste(catRows, ttlMsOf),
+        trend: {
+            daily: trendBucketsOf(timeRows, 'day', ttlMsOf),
+            hourly: trendBucketsOf(timeRows, 'hour', ttlMsOf),
+        },
     };
 }
 
