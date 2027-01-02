@@ -358,8 +358,8 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
                         number: 1,
                         title: 'Work 一',
                         status: 'open',
-                        flowId: 'dev',
-                        flowCurrent: 'dev',
+                        flowId: 'normal',
+                        flowCurrent: 'accept',
                         workItems: facts,
                     },
                 ],
@@ -374,7 +374,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         expect(vars).not.toContain('已收的');
         expect(vars).toContain('"counts":');
         expect(vars).toContain('"flow":');
-        expect(vars).toContain('开发');
+        expect(vars).toContain('普通工作');
         expect(vars).not.toContain('"focused"');
         expect(vars).not.toContain('"workItems"');
         expect(vars).not.toContain('"work":');

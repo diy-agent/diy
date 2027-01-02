@@ -663,6 +663,12 @@ export interface Store {
         opts: { target?: string; reason?: string; by?: 'human' | 'bot' | 'system' | 'client' },
         ctx: { catalog: FlowCatalog | null | undefined },
     ): { work: WorkRecord; flowCurrent: string | null };
+    /** 换 Work 的 type：按规范 type 直接切 flow + 游标重置到首步（不保留旧流状态；type=null → 无 flow） */
+    setWorkType(
+        workId: string,
+        typeId: string | null,
+        ctx: { catalog: FlowCatalog | null | undefined; by?: 'human' | 'bot' | 'system' | 'client' },
+    ): { work: WorkRecord; flowId: string | null; flowCurrent: string | null };
 
     // ── 委派（delegation）已取消（Work #281）：原 insertDelegation / delegationOf / listDelegations /
     // appendDelegationEvent / listDelegationEvents 全部并入上面的 work_events 方法。
@@ -3652,6 +3658,13 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             ctx: { catalog: FlowCatalog | null | undefined },
         ): { work: WorkRecord; flowCurrent: string | null } {
             return workStore.moveWorkFlow(workId, action, opts, ctx);
+        },
+        setWorkType(
+            workId: string,
+            typeId: string | null,
+            ctx: { catalog: FlowCatalog | null | undefined; by?: 'human' | 'bot' | 'system' | 'client' },
+        ): { work: WorkRecord; flowId: string | null; flowCurrent: string | null } {
+            return workStore.setWorkType(workId, typeId, ctx);
         },
         /*
          * 生命周期状态在 **bot 行**上（2026-12-10，u239：`room_status` 退役）。

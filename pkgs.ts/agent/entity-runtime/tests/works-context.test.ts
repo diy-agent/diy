@@ -53,8 +53,8 @@ describe('worksContextValue：进行中 Work 的 map（vars.works）', () => {
                     id: 'w1',
                     number: 225,
                     title: '进行中一',
-                    flowId: 'dev',
-                    flowCurrent: 'dev',
+                    flowId: 'normal',
+                    flowCurrent: 'accept',
                     workItems: [item('u1', 'open', 1), item('u2', 'done', 2), item('u3', 'closed', 3)],
                 }),
                 work({
@@ -77,7 +77,7 @@ describe('worksContextValue：进行中 Work 的 map（vars.works）', () => {
         expect(value?.['225']).not.toHaveProperty('focused');
         // 只列未 closed 的 WorkItem
         expect(value?.['225']?.items).toEqual(['- [open] #1 工作 u1 (u1)', '- [done] #2 工作 u2 (u2)']);
-        expect(value?.['225']?.flow).toMatchObject({ id: 'dev', current: 'dev', done: false });
+        expect(value?.['225']?.flow).toMatchObject({ id: 'normal', current: 'accept', done: false });
         expect(value?.['226']).toMatchObject({ approvalMode: 'human', counts: { open: 1, done: 0, closed: 0 } });
         expect(value?.['226']).not.toHaveProperty('flow');
         expect(value?.['227']).toBeUndefined();

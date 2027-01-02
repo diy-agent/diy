@@ -141,9 +141,9 @@ describe('B 档的触发条件', () => {
 
     it('flowStepOf：无 flow / 走完 / 待评估 / 当前阶段', () => {
         const catalog = defaultFlowCatalog();
-        expect(flowStepOf(catalog, null, 'dev')).toBeUndefined();
-        expect(flowStepOf(catalog, 'dev', null)).toBeUndefined();
-        expect(flowStepOf(catalog, 'dev', '__assess__')).toContain('待评估');
-        expect(flowStepOf(catalog, 'dev', 'verify')).toBe('自审');
+        expect(flowStepOf(catalog, null, 'accept')).toBeUndefined();
+        expect(flowStepOf(catalog, 'normal', null)).toBeUndefined();
+        expect(flowStepOf(catalog, 'normal', '__assess__')).toContain('待评估');
+        expect(flowStepOf(catalog, 'normal', 'work')).toBe('做事');
     });
 });

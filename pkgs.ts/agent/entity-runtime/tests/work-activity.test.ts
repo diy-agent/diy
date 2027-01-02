@@ -17,8 +17,8 @@ function setup() {
         dir: null,
         status: 'open',
         closedAt: null,
-        flowId: 'dev',
-        flowCurrent: 'dev',
+        flowId: 'normal',
+        flowCurrent: 'accept',
     });
     return store;
 }

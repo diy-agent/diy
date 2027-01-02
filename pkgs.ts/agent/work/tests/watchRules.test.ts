@@ -1,7 +1,7 @@
 // watchRules.test.ts —— Work 面巡检规则（纯函数）：停滞 / 待人验收 / 自动验收资格 / 重读复核。
 import { describe, expect, it } from 'vitest';
 
-import { defaultFlowCatalog, flowView } from '@diy-agent/protocol';
+import { flowView, type FlowCatalog } from '@diy-agent/protocol';
 import type { WatchRuleContext } from '@diy-agent/watch';
 
 import {
@@ -18,6 +18,25 @@ import {
     type WorkWatchWork,
     type WorkWatchWorker,
 } from '../src/index';
+
+/** 测试用开发流目录（默认目录 2027-01-02 起只剩「普通工作」；这套用例仍按 5 步 dev 流写） */
+const catalog: FlowCatalog = {
+    specs: [{ id: 'default', name: '默认规范', builtin: true, flows: ['dev'] }],
+    flows: [
+        {
+            id: 'dev',
+            name: 'WorkItem开发',
+            builtin: true,
+            steps: [
+                { id: 'dev', title: '开发' },
+                { id: 'verify', title: '自审' },
+                { id: 'review', title: 'review' },
+                { id: 'pr', title: 'PR' },
+                { id: 'merge', title: '合入' },
+            ],
+        },
+    ],
+};
 
 const NOW = 10_000_000;
 const STALE = 30 * 60 * 1000;
@@ -57,7 +76,7 @@ const work = (over: Partial<WorkWatchWork> = {}): WorkWatchWork => ({
 });
 
 const snapshot = (works: WorkWatchWork[], over: Partial<WorkWatchSnapshot> = {}): WorkWatchSnapshot => ({
-    catalog: defaultFlowCatalog(),
+    catalog,
     approvalMode: 'auto',
     works,
     ...over,
@@ -197,7 +216,7 @@ describe('workCompleteRule（自动验收 / 归档资格）', () => {
 describe('recheckAccept / acceptEligibility（动作前重读复核）', () => {
     it('CAS 一致 + 资格过 → ok；CAS 变化 → cas-mismatch；done 没了 → already-closed', () => {
         const ready = readyWork();
-        const context = { catalog: defaultFlowCatalog(), approvalMode: 'auto' as const };
+        const context = { catalog, approvalMode: 'auto' as const };
         const cas = acceptCasToken(ready);
         expect(recheckAccept({ work: ready, context, expectedCas: cas })).toEqual({ state: 'ok', casToken: cas });
         expect(recheckAccept({ work: ready, context, expectedCas: 'old-cas' })).toMatchObject({
@@ -211,7 +230,7 @@ describe('recheckAccept / acceptEligibility（动作前重读复核）', () => {
 
         const human = acceptEligibility({
             work: ready,
-            view: flowView(defaultFlowCatalog(), 'dev', null),
+            view: flowView(catalog, 'dev', null),
             approvalMode: 'human',
         });
         expect(human.eligible).toBe(false);
@@ -221,7 +240,7 @@ describe('recheckAccept / acceptEligibility（动作前重读复核）', () => {
         const withOpen = readyWork({ workItems: [item('u1', 'done'), item('u2', 'open'), item('u3', 'open')] });
         const elig = acceptEligibility({
             work: withOpen,
-            view: flowView(defaultFlowCatalog(), 'dev', null),
+            view: flowView(catalog, 'dev', null),
             approvalMode: 'auto',
         });
         expect(elig.eligible).toBe(false);
@@ -229,7 +248,7 @@ describe('recheckAccept / acceptEligibility（动作前重读复核）', () => {
         // done 全（没有 open）→ 仍 eligible
         const allDone = acceptEligibility({
             work: readyWork({ workItems: [item('u1', 'done'), item('u2', 'done')] }),
-            view: flowView(defaultFlowCatalog(), 'dev', null),
+            view: flowView(catalog, 'dev', null),
             approvalMode: 'auto',
         });
         expect(allDone).toEqual({ eligible: true, blockers: [] });

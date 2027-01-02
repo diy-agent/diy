@@ -786,9 +786,9 @@ describe('/rpc 房间事件流', () => {
             await waitFor(() => ledgerCount() > beforeReview);
 
             // ③ flow 游标动作（moveWorkFlow 改 flow_current，之前不广播）
-            await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'dev' } });
+            await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'normal' } });
             await binding.invoke('diy.flows.assess', {
-                input: { id: 'task:t-001', to: 'dev' },
+                input: { id: 'task:t-001', to: 'accept' },
             }, { header: { actor: { kind: 'human' } } });
             const beforeFlow = ledgerCount();
             await binding.invoke('diy.flows.advance', { input: { id: 'task:t-001' } }, { header: { actor: { kind: 'human' } } });
@@ -975,28 +975,28 @@ describe('任务级工作流（tasks.update flowId）', () => {
             };
             // 启用工作：flow_current 置待评估（不算 flow 走完）
             const enabled = await binding.invoke<unknown, { flowCurrent?: string | null }>('diy.works.update', {
-                input: { id: 'task:t-001', flowId: 'dev' },
+                input: { id: 'task:t-001', flowId: 'normal' },
             });
             expect(enabled.flowCurrent).toBe('__assess__');
             expect(await currentOf()).toBe('__assess__');
 
-            // 评估选回「开发」阶段
+            // 评估选回「接单」阶段
             const assessed = await binding.invoke<
                 unknown,
                 { work: { flowCurrent?: string | null; flowView?: { current: string | null } } }
-            >('diy.flows.assess', { input: { id: 'task:t-001', to: 'dev' } }, { header: { actor: { kind: 'human' } } });
-            expect(assessed.work.flowView?.current).toBe('dev');
-            expect(await currentOf()).toBe('dev');
+            >('diy.flows.assess', { input: { id: 'task:t-001', to: 'accept' } }, { header: { actor: { kind: 'human' } } });
+            expect(assessed.work.flowView?.current).toBe('accept');
+            expect(await currentOf()).toBe('accept');
 
-            // 推进到下一阶段（verify）
+            // 推进到下一阶段（work）
             const advanced = await binding.invoke<unknown, { work: { flowCurrent?: string | null } }>(
                 'diy.flows.advance',
                 { input: { id: 'task:t-001' } }, { header: { actor: { kind: 'human' } } });
-            expect(advanced.work.flowCurrent).toBe('verify');
+            expect(advanced.work.flowCurrent).toBe('work');
 
             // 关闭工作 → 再启用：又置待评估
             await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: null } });
-            await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'dev' } });
+            await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'normal' } });
             expect(await currentOf()).toBe('__assess__');
 
             // worker 会话投影不继承父 flowId（worker 只是这个 Work 的执行者会话）
@@ -1017,7 +1017,7 @@ describe('任务级工作流（tasks.update flowId）', () => {
             const bypassed = await binding.invoke<unknown, { flowId?: string | null }>('diy.works.update', {
                 input: { id: 'task:t-001', data: { flowId: 'not-a-flow' } },
             });
-            expect(bypassed.flowId).toBe('dev');
+            expect(bypassed.flowId).toBe('normal');
         } finally {
             transport.close();
         }
@@ -1027,9 +1027,9 @@ describe('任务级工作流（tasks.update flowId）', () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'dev' } });
+            await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'normal' } });
             await binding.invoke('diy.flows.assess', {
-                input: { id: 'task:t-001', to: 'dev' },
+                input: { id: 'task:t-001', to: 'accept' },
             }, { header: { actor: { kind: 'human' } } });
             const currentOf = async (): Promise<string | null | undefined> => {
                 const { works: list } = await binding.invoke<unknown, { works: Array<Record<string, unknown>> }>(
@@ -1038,23 +1038,21 @@ describe('任务级工作流（tasks.update flowId）', () => {
                 );
                 return list.find((item) => item['id'] === 'task:t-001')?.['flowCurrent'] as string | null | undefined;
             };
-            expect(await currentOf()).toBe('dev');
+            expect(await currentOf()).toBe('accept');
 
             const baseSteps = [
-                { id: 'dev', title: '开发' },
-                { id: 'verify', title: '自审' },
-                { id: 'review', title: 'review' },
-                { id: 'pr', title: 'PR' },
-                { id: 'merge', title: '合入' },
+                { id: 'accept', title: '接单' },
+                { id: 'work', title: '做事' },
+                { id: 'wrap', title: '收尾' },
             ];
             await binding.invoke('diy.flows.saveFlow', {
-                input: { id: 'dev', name: 'WorkItem开发', steps: [...baseSteps, { id: 'extra', title: '附加' }] },
+                input: { id: 'normal', name: '普通工作', steps: [...baseSteps, { id: 'extra', title: '附加' }] },
             });
-            expect(await currentOf()).toBe('dev');
+            expect(await currentOf()).toBe('accept');
 
-            // 把当前阶段 dev 删掉 → 待评估
+            // 把当前阶段 accept 删掉 → 待评估
             await binding.invoke('diy.flows.saveFlow', {
-                input: { id: 'dev', name: 'WorkItem开发', steps: baseSteps.slice(1) },
+                input: { id: 'normal', name: '普通工作', steps: baseSteps.slice(1) },
             });
             expect(await currentOf()).toBe('__assess__');
         } finally {
@@ -1066,22 +1064,22 @@ describe('任务级工作流（tasks.update flowId）', () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'dev' } });
+            await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'normal' } });
             await binding.invoke('diy.flows.assess', {
-                input: { id: 'task:t-001', to: 'verify' },
+                input: { id: 'task:t-001', to: 'accept' },
             }, { header: { actor: { kind: 'human' } } });
             const advanced = await binding.invoke<unknown, { ok: boolean; work: { flowCurrent?: string | null } }>(
                 'diy.flows.advance',
                 { input: { id: 'task:t-001' } }, { header: { actor: { kind: 'human' } } });
-            expect(advanced.work.flowCurrent).toBe('review');
+            expect(advanced.work.flowCurrent).toBe('work');
             const skipped = await binding.invoke<unknown, { ok: boolean; work: { flowCurrent?: string | null } }>(
                 'diy.flows.skip',
                 { input: { id: 'task:t-001' } }, { header: { actor: { kind: 'human' } } });
-            expect(skipped.work.flowCurrent).toBe('pr');
+            expect(skipped.work.flowCurrent).toBe('wrap');
             const rejected = await binding.invoke<unknown, { ok: boolean; work: { flowCurrent?: string | null } }>(
                 'diy.flows.reject',
-                { input: { id: 'task:t-001', to: 'dev', reason: '回炉' } }, { header: { actor: { kind: 'human' } } });
-            expect(rejected.work.flowCurrent).toBe('dev');
+                { input: { id: 'task:t-001', to: 'accept', reason: '回炉' } }, { header: { actor: { kind: 'human' } } });
+            expect(rejected.work.flowCurrent).toBe('accept');
 
             const events = await binding.invoke<unknown, { events: Array<{ kind: string; reason?: string }> }>(
                 'diy.flows.events',
@@ -1098,21 +1096,96 @@ describe('任务级工作流（tasks.update flowId）', () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            await binding.invoke('diy.flows.archiveFlow', { input: { id: 'dev' } });
+            await binding.invoke('diy.flows.archiveFlow', { input: { id: 'normal' } });
             await expect(
-                binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'dev' } }),
+                binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'normal' } }),
             ).rejects.toThrow('已归档');
 
             // 取消归档后：流回到可选（archived 真被摘掉，不是仍标已归档）
             const restored = await binding.invoke<unknown, { flows: Array<{ id: string; archived?: boolean }> }>(
                 'diy.flows.unarchiveFlow',
-                { input: { id: 'dev' } },
+                { input: { id: 'normal' } },
             );
-            expect(restored.flows.find((flow) => flow.id === 'dev')?.archived).toBeUndefined();
+            expect(restored.flows.find((flow) => flow.id === 'normal')?.archived).toBeUndefined();
             const work = await binding.invoke<unknown, { flowId?: string | null }>('diy.works.update', {
-                input: { id: 'task:t-001', flowId: 'dev' },
+                input: { id: 'task:t-001', flowId: 'normal' },
             });
-            expect(work.flowId).toBe('dev');
+            expect(work.flowId).toBe('normal');
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('#352 u7 RPC 接线：saveFlow 透传 desc / saveSpec 透传 types / works.update 接 type（切 flow + 游标重置首步）', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const steps = [
+                { id: 'accept', title: '接单' },
+                { id: 'work', title: '做事' },
+                { id: 'wrap', title: '收尾' },
+            ];
+            // flows.saveFlow 透传 desc
+            const withDesc = await binding.invoke<unknown, { flows: Array<{ id: string; desc?: string }> }>(
+                'diy.flows.saveFlow',
+                { input: { id: 'normal', name: '普通工作', desc: '先看 /skill:dev-flow-index', steps } },
+            );
+            expect(withDesc.flows.find((flow) => flow.id === 'normal')?.desc).toBe('先看 /skill:dev-flow-index');
+            // 不给 desc = 沿用已有（不清掉）
+            const kept = await binding.invoke<unknown, { flows: Array<{ id: string; desc?: string }> }>(
+                'diy.flows.saveFlow',
+                { input: { id: 'normal', name: '普通工作', steps } },
+            );
+            expect(kept.flows.find((flow) => flow.id === 'normal')?.desc).toBe('先看 /skill:dev-flow-index');
+
+            // flows.saveSpec 透传 types（多 type 可指同一 flow）
+            const savedSpec = await binding.invoke<
+                unknown,
+                { specs: Array<{ id: string; types?: Array<{ id: string; name: string; flowId: string }> }> }
+            >('diy.flows.saveSpec', {
+                input: {
+                    id: 'default',
+                    name: '默认规范',
+                    flows: ['normal'],
+                    types: [
+                        { id: 'normal', name: '普通工作', flowId: 'normal' },
+                        { id: 'side', name: '支线', flowId: 'normal' },
+                    ],
+                },
+            });
+            expect(savedSpec.specs.find((spec) => spec.id === 'default')?.types).toEqual([
+                { id: 'normal', name: '普通工作', flowId: 'normal' },
+                { id: 'side', name: '支线', flowId: 'normal' },
+            ]);
+
+            // works.update 接 type：先走一步再换 type → flow 切到 type 的 flow 且游标重置到首步
+            await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'normal' } });
+            await binding.invoke(
+                'diy.flows.assess',
+                { input: { id: 'task:t-001', to: 'work' } },
+                { header: { actor: { kind: 'human' } } },
+            );
+            const switched = await binding.invoke<
+                unknown,
+                { typeId?: string; flowId?: string | null; flowCurrent?: string | null }
+            >('diy.works.update', { input: { id: 'task:t-001', type: 'side' } });
+            expect(switched.typeId).toBe('side');
+            expect(switched.flowId).toBe('normal');
+            expect(switched.flowCurrent).toBe('accept');
+
+            // data.type 不能绕过顶层校验（不掉 typeId）
+            const bypassed = await binding.invoke<unknown, { typeId?: string }>('diy.works.update', {
+                input: { id: 'task:t-001', data: { type: 'nope' } },
+            });
+            expect(bypassed.typeId).toBe('side');
+            // type 与 flowId 不能同时给
+            await expect(
+                binding.invoke('diy.works.update', { input: { id: 'task:t-001', type: 'normal', flowId: 'normal' } }),
+            ).rejects.toThrow('不能同时给');
+            // 不存在的 type 拒切
+            await expect(
+                binding.invoke('diy.works.update', { input: { id: 'task:t-001', type: 'nope' } }),
+            ).rejects.toThrow('没有工作类型');
         } finally {
             transport.close();
         }
@@ -1562,10 +1635,10 @@ describe('actor 过渡参数（2026-12-25）', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             await binding.invoke('diy.works.update', {
-                input: { id: 'task:t-001', flowId: 'dev', approvalMode: 'human' },
+                input: { id: 'task:t-001', flowId: 'normal', approvalMode: 'human' },
             });
             await binding.invoke('diy.flows.assess', {
-                input: { id: 'task:t-001', to: 'dev' },
+                input: { id: 'task:t-001', to: 'accept' },
             }, { header: { actor: { kind: 'human' } } });
             await binding.invoke('diy.flows.advance', {
                 input: { id: 'task:t-001' },
@@ -1583,7 +1656,7 @@ describe('actor 过渡参数（2026-12-25）', () => {
                 seed.db.close();
             }
             // 先把 flow 推进到走完（Work 级验收要求 flow 完成）
-            for (let i = 0; i < 4; i += 1) {
+            for (let i = 0; i < 2; i += 1) {
                 await binding.invoke('diy.flows.advance', {
                     input: { id: 'task:t-001' },
                 }, { header: { actor: { kind: 'human' } } });
