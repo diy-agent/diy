@@ -16,7 +16,7 @@
 // 2026-12-28 u80：取消「聚焦 Work」—— 点 Work 不再聚焦（无 works.focus）。
 //
 // 与 ChatBody 的联动走 `workView.ts` 的模块级小 store（左栏现在挂在项目页 viewset 里）。
-import { Code2, PauseCircle, PlayCircle } from 'lucide-react';
+import { Code2, FolderOpen, PauseCircle, PlayCircle } from 'lucide-react';
 import * as React from 'react';
 
 import { Badge, Button, Input } from '@diy-agent/ui-shadcn';
@@ -56,6 +56,7 @@ import {
 import { BotCard, type BotCardState } from './BotCard';
 import { clearBotFocus, clearWorkFocus, clearWorkPlaceholder, openWorkPlaceholder, useWorkView, type WorkerLease } from './workView';
 import { openSource } from './SourceDialog';
+import { WorkDirDialog } from './WorkDirDialog';
 import { WorkItemDetailDialog, type WorkItemDetailRef } from './WorkItemDetailDialog';
 
 export type { WorkerLease } from './workView';
@@ -732,6 +733,8 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
     const [rejectKey, setRejectKey] = React.useState<string | null>(null);
     const [rejectText, setRejectText] = React.useState('');
     const [detail, setDetail] = React.useState<WorkItemDetailRef | null>(null);
+    // 工作目录（Work #352 u8）：Work 卡 ⋮ 菜单的「工作目录」入口 → 弹窗看路径 / 条目 / brief.md
+    const [workDirTarget, setWorkDirTarget] = React.useState<{ workId: string; workTitle: string } | null>(null);
     const [historyOpen, setHistoryOpen] = React.useState(false);
     /** 历史工作一次加载多少条（默认 100；「加载更多」每次再加 HISTORY_PAGE） */
     const [historyLimit, setHistoryLimit] = React.useState(HISTORY_PAGE);
@@ -1182,6 +1185,13 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
                                           },
                                       ]),
                                 {
+                                    key: 'workdir',
+                                    label: '工作目录',
+                                    icon: <FolderOpen className="size-3.5" />,
+                                    onClick: () =>
+                                        setWorkDirTarget({ workId: work.id, workTitle: chatTitle(work) }),
+                                },
+                                {
                                     key: 'source',
                                     label: '显示源码',
                                     icon: <Code2 className="size-3.5" />,
@@ -1323,6 +1333,13 @@ export function BotSideColumn({ chat }: { chat: Chat }): React.JSX.Element {
 
             {detail !== null ? (
                 <WorkItemDetailDialog target={detail} onClose={() => setDetail(null)} onChanged={reloadSummaries} />
+            ) : null}
+            {workDirTarget !== null ? (
+                <WorkDirDialog
+                    workId={workDirTarget.workId}
+                    workTitle={workDirTarget.workTitle}
+                    onClose={() => setWorkDirTarget(null)}
+                />
             ) : null}
         </div>
     );

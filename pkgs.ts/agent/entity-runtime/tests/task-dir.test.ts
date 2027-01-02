@@ -15,7 +15,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { type Store } from '../src/db';
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
-import { dayOf, sweepTaskDocs } from '../src/task-dir';
+import {
+    WORK_BRIEF_EXCERPT_CHARS,
+    WORK_DIR_LISTING_MAX,
+    dayOf,
+    readWorkDirSnapshot,
+    sweepTaskDocs,
+    workDirDigest,
+} from '../src/task-dir';
 
 let root = '';
 let store: Store;
@@ -150,6 +157,57 @@ describe('任务目录', () => {
         } finally {
             memory.db.close();
         }
+    });
+
+    it('工作目录 digest：目录不存在 → 空（不建目录）', () => {
+        expect(workDirDigest(join(root, 'nope'))).toEqual({});
+        expect(readWorkDirSnapshot(join(root, 'nope'))).toEqual({ exists: false, entries: [] });
+    });
+
+    it('工作目录 digest：brief.md 前 300 字截断摘要；短的 trim 后照原样', () => {
+        const dir = join(root, 'wd');
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'brief.md'), '  工作定义\n', 'utf8');
+        expect(workDirDigest(dir).brief).toBe('工作定义');
+
+        writeFileSync(join(dir, 'brief.md'), '甲'.repeat(350), 'utf8');
+        const brief = workDirDigest(dir).brief ?? '';
+        expect(brief.startsWith('甲'.repeat(WORK_BRIEF_EXCERPT_CHARS))).toBe(true);
+        expect(brief).not.toContain('甲'.repeat(WORK_BRIEF_EXCERPT_CHARS + 1));
+        expect(brief).toContain('共 350 字');
+    });
+
+    it('工作目录 digest：顶层小清单（目录带子项数、跳隐藏文件），超 12 项截断并注明总数', () => {
+        const dir = join(root, 'wd');
+        mkdirSync(join(dir, 'notes'), { recursive: true });
+        mkdirSync(join(dir, 'files'), { recursive: true });
+        writeFileSync(join(dir, 'brief.md'), 'x');
+        writeFileSync(join(dir, 'journal.jsonl'), '');
+        writeFileSync(join(dir, '.DS_Store'), 'x');
+        writeFileSync(join(dir, 'notes', 'a.md'), 'x');
+        expect(workDirDigest(dir).files).toEqual(['brief.md', 'files/ (0)', 'journal.jsonl', 'notes/ (1)']);
+
+        for (let i = 0; i < 14; i += 1) {
+            writeFileSync(join(dir, `f${String(i).padStart(2, '0')}.txt`), 'x');
+        }
+        const capped = workDirDigest(dir).files ?? [];
+        expect(capped).toHaveLength(WORK_DIR_LISTING_MAX + 1);
+        expect(capped.at(-1)).toBe('…（共 18 项）');
+    });
+
+    it('readWorkDirSnapshot：顶层条目带 kind/size/count；brief 返回全文', () => {
+        const dir = join(root, 'wd');
+        mkdirSync(join(dir, 'notes'), { recursive: true });
+        writeFileSync(join(dir, 'brief.md'), '工作定义全文\n', 'utf8');
+        writeFileSync(join(dir, 'notes', 'a.md'), 'x');
+        expect(readWorkDirSnapshot(dir)).toEqual({
+            exists: true,
+            brief: '工作定义全文\n',
+            entries: [
+                { name: 'brief.md', kind: 'file', size: Buffer.byteLength('工作定义全文\n', 'utf8') },
+                { name: 'notes', kind: 'dir', count: 1 },
+            ],
+        });
     });
 
     it('taskDir 由 store 按创建日派生（批 11 / u43：Work 不在 listChats 里，直接读 workOf / taskDirOf）', async () => {

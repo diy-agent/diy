@@ -229,6 +229,11 @@ export const worksApi = diy.group({
         /** 返回 { id, deleted: string[] }（任务只删自己） */
         remove: diy.unary({ input: { id: Id.describe('任务 id') }, output: Any }),
         /**
+         * 工作目录（taskDir = 白板 / 数据交换；Work #352 u8）：路径 + 顶层条目（kind/size/count）+ brief.md 全文。
+         * 界面 Work 卡「工作目录」入口用（只读；不做编辑）。
+         */
+        workDir: diy.unary({ input: { id: Id.describe('Work id') }, output: Any }),
+        /**
          * **Work 级验收**（2026-12-28 u74）：可验收判据与自动挡同一套 ——
          * 至少一条 WorkItem 且全部 done/closed + flow 走完（无 flow 或 current=null）+ 无在办执行者
          * （在办 = Work open 且 执行者会话 activity running/queued 或 review_state=pending，2026-12-30 v3）。
@@ -1643,6 +1648,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'workItems.move':
         '跨 Work 移动一条 WorkItem（零碎需求归并到合适的 Work 单元；目标 Work 重新分配 id/号/seq；两边记 journal）',
     'works.ledger': '需求收纳台账：需求（WorkItem）↔ 任务（Work）↔ worktree / 分支 / PR 的自动汇总清单（不新建表；read-only）',
+    'works.workDir': 'Work 工作目录（taskDir = 白板 / 数据交换）：路径 + 顶层文件清单 + brief.md 全文（只读）',
     'works.accept': 'Work 级验收（操作者来自 RPC header，无需入参；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
     'works.reject': 'Work 级打回（操作者来自 RPC header）：done WorkItem 回 open + 原因写 journal',
     'works.spawn': '给 Work 派 / 换执行者（worker，executor_changed）并投首条说明：assign worker + 幂等 requestId + 投首条消息（caller 取 RPC 上下文 actor）',

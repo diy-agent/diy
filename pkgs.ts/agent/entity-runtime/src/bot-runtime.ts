@@ -114,6 +114,7 @@ import { TimelineLog, type TimelineEntry } from '@diy-agent/agent/timeline-log';
 import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent/session-journal';
 import { loadMountedIds, saveMountedIds } from './mount-store';
+import { workDirDigest } from './task-dir';
 import { registerSkillNamespace } from './skill-mount';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 import { A2UI_COMPOSER_HINT, A2UI_COMPOSER_SYSTEM_NOTE, a2uiModeFromEnv, type A2uiMode } from './a2ui-mode';
@@ -2774,6 +2775,10 @@ export class BotRuntime {
                 // 委派子任务默认无账本 —— 账本空着时不再催它自建 WorkItem 账本
                 const hint =
                     this.isWorkerSession() && remindState.empty ? undefined : envelopeHint(this.remindMode, remindState);
+                // 工作目录（Work #352 u8）：taskDir（纯派生，不落库）+ brief 摘要 + 目录小清单（只读摘要）。
+                // 路径拿不到（:memory: 库）就不出 workDir；目录不存在时 digest 为空（不凭空造目录）。
+                const workDir = await this.deps.domainStore.taskDirOf(work.id);
+                const digest = workDir === undefined ? {} : workDirDigest(workDir);
                 return {
                     id: work.id,
                     number: work.number,
@@ -2783,6 +2788,9 @@ export class BotRuntime {
                     flowId: work.flowId ?? null,
                     flowCurrent: work.flowCurrent ?? null,
                     approvalMode: work.approvalMode ?? null,
+                    ...(workDir === undefined ? {} : { workDir }),
+                    ...(digest.brief === undefined ? {} : { brief: digest.brief }),
+                    ...(digest.files === undefined ? {} : { files: digest.files }),
                     workItems,
                     flowEvents,
                     ...(workSteps.length === 0 ? {} : { steps: workSteps }),

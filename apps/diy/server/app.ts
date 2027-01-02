@@ -172,7 +172,9 @@ import {
     docMountInfos,
     removeDocMount,
     defaultBotTraitsOf,
+    readWorkDirSnapshot,
     taskDirOf,
+    workDirDigest,
     type AsyncStore,
     diagnoseCompactions,
 } from '@diy-agent/entity-runtime';
@@ -5506,6 +5508,29 @@ export async function createDiyApp(opts: {
                     }
                     return { works: rows };
                 },
+                /**
+                 * 工作目录（taskDir = 白板 / 数据交换；Work #352 u8）：路径 + 顶层条目 + brief.md 全文。
+                 * 界面 Work 卡「工作目录」入口用（只读；不做编辑）；目录不存在 → `exists:false`（不建目录）。
+                 */
+                workDir: async ({ input }) => {
+                    const work = await store.workOf(input.id);
+                    if (work === undefined) {
+                        throw new Error(`Work 不存在：${input.id}`, { cause: { code: 'work/not-found' } });
+                    }
+                    const workDir = await store.taskDirOf(work.id);
+                    if (workDir === undefined) {
+                        throw new Error(`没有数据根（:memory: 库）：${work.id}`, {
+                            cause: { code: 'work/no-dataroot' },
+                        });
+                    }
+                    const snapshot = readWorkDirSnapshot(workDir);
+                    return {
+                        workDir,
+                        exists: snapshot.exists,
+                        ...(snapshot.brief === undefined ? {} : { brief: snapshot.brief }),
+                        entries: snapshot.entries,
+                    };
+                },
                 /** 需求收纳台账（Work #274 u1）：按约定自动汇总，不新建表 / 只读 */
                 ledger: async ({ input }) => {
                     const allProjects = await store.listProjects();
@@ -5670,12 +5695,15 @@ export async function createDiyApp(opts: {
                                   .map((warning) => `- ${warning}`)
                                   .join('\n')}\n这些文件别的活跃 worktree 已经在改：尽量不动；真要动，在自己的 worktree 里窄范围改并在回执里说明。`
                             : '';
+                    // 工作目录（Work #352 u8）：taskDir 绝对路径进首条说明（先读 brief.md）
+                    const promptWorkDir = await store.taskDirOf(work.id);
                     const prompt =
                         (input.prompt ??
                             buildWorkerPrompt({
                                 title: input.title ?? work.title,
                                 ...(input.workItems === undefined ? {} : { workItems: input.workItems }),
                                 ...(input.plan === undefined ? {} : { plan: input.plan }),
+                                ...(promptWorkDir === undefined ? {} : { workDir: promptWorkDir }),
                             })) + overlapBlock;
                     const { worker, created } = await store.assignWorker({
                         workId: work.id,
@@ -7414,6 +7442,9 @@ export async function createDiyApp(opts: {
                     const work = await store.workOf(input.id);
                     if (work === undefined) return worksContextText({ works: [] });
                     const projectApprovalMode = await store.projectApprovalModeOf(work.projectId);
+                    // 工作目录（Work #352 u8）：与上下文注入同一份 digest（workDir 路径 + brief 摘要 + 顶层小清单）
+                    const workDir = await store.taskDirOf(work.id);
+                    const digest = workDir === undefined ? {} : workDirDigest(workDir);
                     return worksContextText({
                         works: [
                             {
@@ -7425,6 +7456,9 @@ export async function createDiyApp(opts: {
                                 flowId: work.flowId ?? null,
                                 flowCurrent: work.flowCurrent ?? null,
                                 approvalMode: work.approvalMode ?? null,
+                                ...(workDir === undefined ? {} : { workDir }),
+                                ...(digest.brief === undefined ? {} : { brief: digest.brief }),
+                                ...(digest.files === undefined ? {} : { files: digest.files }),
                                 workItems: await store.listWorkItems(input.id),
                                 flowEvents: await store.listFlowEvents(input.id),
                             },

@@ -701,6 +701,13 @@ export class RpcChatClient implements ChatClient {
             list: (workId: string): Promise<{ steps: WorkStepRow[] }> =>
                 this.call('works.steps.list', { workId }),
         },
+        /** 工作目录（taskDir = 白板 / 数据交换；Work #352 u8）：路径 + 顶层条目 + brief.md 全文（只读） */
+        workDir: (id: string): Promise<{
+            workDir: string;
+            exists: boolean;
+            brief?: string;
+            entries: Array<{ name: string; kind: 'file' | 'dir'; size?: number; count?: number }>;
+        }> => this.call('works.workDir', { id }),
     };
 
     /** 状态箱（Work #347 u2）：统一 notice 列表（待处理/已确认/已解决）+ 人轴 ack/unack */

@@ -5,7 +5,7 @@
 //   · 归档（closed）的 Work 不再出现（归档 = 不再进 context）；
 //   · 每个 Work 只列未 closed 的 WorkItem（open / done），closed 只进 counts；
 //   · 条数过线退化成 counts + note。
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -149,6 +149,31 @@ describe('worksContextValue：进行中 Work 的 map（vars.works）', () => {
         expect(value?.['1']?.counts?.open).toBe(45);
         expect(value?.['1']?.note).toContain('45');
     });
+
+    it('工作目录投影：workDir 路径 + brief 摘要 + files 小清单（没目录的条目不出这些键）', () => {
+        const value = worksContextValue({
+            works: [
+                work({
+                    id: 'w1',
+                    number: 1,
+                    title: '带目录',
+                    workItems: [item('u1', 'open', 1)],
+                    workDir: '/data/tasks/2027-01-02/w1',
+                    brief: '工作定义摘要…',
+                    files: ['brief.md', 'notes/ (1)'],
+                }),
+                work({ id: 'w2', number: 2, title: '没目录', workItems: [item('u2', 'open', 1)] }),
+            ],
+        });
+        expect(value?.['1']).toMatchObject({
+            workDir: '/data/tasks/2027-01-02/w1',
+            brief: '工作定义摘要…',
+            files: ['brief.md', 'notes/ (1)'],
+        });
+        expect(value?.['2']).not.toHaveProperty('workDir');
+        expect(value?.['2']).not.toHaveProperty('brief');
+        expect(value?.['2']).not.toHaveProperty('files');
+    });
 });
 
 describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦）', () => {
@@ -193,6 +218,48 @@ describe('dir bot 上下文：进行中 Work 自动挂 vars.works（不靠聚焦
         expect(only['title']).toBe('进行中的 Work');
         expect(JSON.stringify(only)).toContain('做这一步');
         expect(JSON.stringify(works)).not.toContain('归档里的东西');
+    });
+
+    it('dir bot 房的 vars.works 带工作目录：workDir 路径 + brief 摘要 + 目录小清单', async () => {
+        /*
+         * Work #352 u8：工作目录（taskDir）= 白板 / 数据交换。
+         * 上下文注入用 digest：workDir 路径（总在，纯派生）+ brief.md 前 N 字 + 顶层小清单（文件存在才有）。
+         */
+        const dir = tmp();
+        const store = openTestStore(join(dir, 'diy.db'));
+        try {
+            store.saveProject({ id: TEST_PROJECT_ID, name: '项目', dir, createdAt: 1 });
+            const createdAt = new Date(2027, 0, 2, 10).getTime();
+            const saved = store.saveWork({
+                id: 'w-wd',
+                title: '带工作目录的 Work',
+                projectId: TEST_PROJECT_ID,
+                dir: null,
+                status: 'open',
+                closedAt: null,
+                createdAt,
+            });
+            store.saveWorkItem({ workId: saved.id, workitem: '做这一步', status: 'open' });
+            const workDir = store.taskDirOf(saved.id) ?? '';
+            expect(workDir).not.toBe('');
+            mkdirSync(join(workDir, 'notes'), { recursive: true });
+            writeFileSync(join(workDir, 'brief.md'), '工作定义：先读我\n', 'utf8');
+            writeFileSync(join(workDir, 'notes', 'a.md'), '白板一条', 'utf8');
+
+            const spec: Chat = { id: TEST_PROJECT_ID, type: 'project', botId: BOT_A.id, data: { name: '项目', dir } };
+            store.saveChat(spec as never);
+            const h = await makeChat({ spec, store, cwd: dir, skillsRoot: join(dir, 'skills') });
+            const estimate = await h.chat.nextRequestEstimate();
+            const body = JSON.parse(estimate.text) as { system?: string };
+            const sys = JSON.parse(body.system ?? '{}') as Record<string, { vars?: Record<string, unknown> }>;
+            const works = sys['works']?.vars as Record<string, Record<string, unknown>> | undefined;
+            const entry = Object.values(works ?? {})[0] ?? {};
+            expect(entry['workDir']).toBe(workDir);
+            expect(entry['brief']).toBe('工作定义：先读我');
+            expect(entry['files']).toEqual(['brief.md', 'notes/ (1)']);
+        } finally {
+            store.db.close();
+        }
     });
 
     it('dir bot 房的 vars.journal 汇总进行中 Work 的日志（去聚焦后没有单一 Work 可读）', async () => {

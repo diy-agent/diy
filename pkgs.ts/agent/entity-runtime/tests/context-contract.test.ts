@@ -91,6 +91,9 @@ function fullOptions(): ChatContextOptions {
                     title: '测试 Work',
                     status: 'open',
                     approvalMode: 'auto',
+                    workDir: join(root, 'workdir'),
+                    brief: '工作定义摘要',
+                    files: ['brief.md', 'notes/ (1)'],
                     workItems: [
                         { id: 'u1', number: 1, seq: 0, workitem: '条目一', status: 'open', priority: 'P1' },
                     ],
@@ -199,6 +202,26 @@ describe('上下文契约：provider / zod / help 三方对齐（Work #326 u1）
             works?: Record<string, { steps?: string[] }>;
         };
         expect(vars.works?.['7']?.steps).toEqual(['s1 (do/open): 步骤一']);
+    });
+
+    it('works 的工作目录字段进 vars（workDir / brief / files 不被 zod 静默 strip）', () => {
+        const opts = fullOptions();
+        const vars = varsDocOf(createChatContext(opts).open().system) as {
+            works?: Record<string, { workDir?: string; brief?: string; files?: string[] }>;
+        };
+        expect(vars.works?.['7']).toMatchObject({
+            workDir: expect.stringContaining('workdir'),
+            brief: '工作定义摘要',
+            files: ['brief.md', 'notes/ (1)'],
+        });
+    });
+
+    it('契约里声明了 works.workDir / brief / files（help 能看见）', () => {
+        const doc = describeSchema(AssembleGlobalsSchema) as Record<string, SchemaDoc>;
+        const values = (doc.works as SchemaDoc)['values'] as SchemaDoc;
+        expect(values).toHaveProperty('workDir');
+        expect(values).toHaveProperty('brief');
+        expect(values).toHaveProperty('files');
     });
 
     it('契约里声明了 works.steps（help 能看见）', () => {

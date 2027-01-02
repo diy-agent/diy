@@ -229,6 +229,22 @@ export const AssembleGlobalsSchema = z.object({
                     .describe(
                         '生效的审批挡（Work 覆写 → project bot → 全局 → auto）：auto = 自动挡（bot 可调 works.accept 验收 / 结案，不用等人；不自动关）；human = 人接管（只等人验收 / 打回）',
                     ),
+                workDir: z
+                    .string()
+                    .optional()
+                    .describe(
+                        '工作目录（taskDir）路径：白板 / 数据交换 —— brief.md（工作定义真源）/ notes/（白板，谁都可写）/ files/（数据交换）',
+                    ),
+                brief: z
+                    .string()
+                    .optional()
+                    .describe('brief.md 前 N 字截断摘要（文件不存在就没有；要全文自己读 <workDir>/brief.md）'),
+                files: z
+                    .array(z.string())
+                    .optional()
+                    .describe(
+                        '工作目录顶层小清单（少量文件名；目录带子项数如 `notes/ (2)`；超量截断 + 总数）——要全量自己读目录',
+                    ),
                 flow: z
                     .object({
                         id: z.string(),

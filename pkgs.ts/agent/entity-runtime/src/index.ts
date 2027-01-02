@@ -133,7 +133,21 @@ export type {
 export { createJobRegistry } from './jobs';
 export { verifyDatabase } from './verify-migrations';
 export { factsOf, replay, STOP_SCENARIOS, type StopReplay } from './stop-scenarios';
-export { dayOf, sweepTaskDocs, taskDirOf } from './task-dir';
+export {
+    WORK_BRIEF_EXCERPT_CHARS,
+    WORK_BRIEF_FILE,
+    WORK_DIR_LISTING_MAX,
+    WORK_FILES_DIR,
+    WORK_NOTES_DIR,
+    dayOf,
+    readWorkDirSnapshot,
+    sweepTaskDocs,
+    taskDirOf,
+    workDirDigest,
+    type WorkDirDigest,
+    type WorkDirEntry,
+    type WorkDirSnapshot,
+} from './task-dir';
 export { offloadExistingToolOutputs, toolOutputOffloadPlan, type OffloadStats } from './offload-existing';
 export { usageSummary, type UsageBucket, type UsageGroup } from './usage';
 export {
