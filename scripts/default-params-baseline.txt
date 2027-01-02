@@ -16,7 +16,6 @@ pkgs.ts/agent/attachment/src/store.ts 2
 pkgs.ts/agent/chat-tools/src/index.ts 1
 pkgs.ts/agent/chat-tools/src/run-code.ts 1
 pkgs.ts/agent/code-runtime/src/types.ts 1
-pkgs.ts/agent/compaction/src/compact-config.ts 1
 pkgs.ts/agent/compaction/src/compaction.ts 4
 pkgs.ts/agent/compaction/src/history-limit.ts 1
 pkgs.ts/agent/context/src/presentation.ts 1
@@ -36,11 +35,7 @@ pkgs.ts/agent/protocol/src/types.ts 1
 pkgs.ts/agent/tools/src/unified-diff.ts 1
 pkgs.ts/agent/work/src/stepSupervisor.ts 1
 pkgs.ts/app/app-shell/src/index.ts 1
-pkgs.ts/app/diy-cli/src/ops.ts 3
-pkgs.ts/app/diy-cli/src/runs.ts 2
-pkgs.ts/app/diy-cli/src/sessions.ts 3
 pkgs.ts/app/diy-cli/src/traces.ts 1
-pkgs.ts/app/diy-cli/src/usage.ts 1
 pkgs.ts/app/diy-maintenance/src/maintenance-worker.ts 2
 pkgs.ts/app/diy-maintenance/src/maintenance.ts 5
 pkgs.ts/app/diy-maintenance/src/migrate-bot.ts 1
@@ -53,10 +48,9 @@ pkgs.ts/app/diy-observability/src/trace-disk.ts 3
 pkgs.ts/app/diy-observability/src/trace.ts 7
 pkgs.ts/app/diy-observability/src/traces-read.ts 1
 pkgs.ts/app/diy-runtime/src/agent-hosted.ts 2
-pkgs.ts/app/diy-runtime/src/config.ts 5
+pkgs.ts/app/diy-runtime/src/config.ts 4
 pkgs.ts/app/diy-runtime/src/home-migrate.ts 6
 pkgs.ts/app/diy-runtime/src/log.ts 1
-pkgs.ts/app/diy-runtime/src/options.ts 1
 pkgs.ts/app/diy-runtime/src/otlp.ts 1
 pkgs.ts/app/diy-runtime/src/probe.ts 4
 pkgs.ts/app/diy-runtime/src/registry.ts 2

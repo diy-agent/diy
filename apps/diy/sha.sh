@@ -104,12 +104,12 @@ sha.def "staging" \
   --desc "验收：build/prod 产物 + 沙箱数据根 run/diy/staging（改码不波及）"
 
 sha.def "start" \
-  --opt "--home:string:数据根（缺省 ~/.diy）" \
+  --opt "--home:string:数据根（缺省 ~/.diy —— 由本入口显式算好传给 diy web）" \
   --opt "-p,--port:int:端口（缺省 5192）" \
   --opt "--name:string:实例名" \
   --opt "--detach:bool:起在后台" \
   --opt "--open:bool:就绪后打开浏览器" \
-  --desc "真生产：= diy web（~/.diy、端口 5192）"
+  --desc "真生产：= diy web --mode production --home ~/.diy（端口 5192）"
 
 sha.def "seed" \
   --opt "--home:string:数据根（缺省 run/diy/lab）" \
@@ -378,8 +378,16 @@ start() {
 
   _need_build || return $?
 
-  local -a args=(web)
-  [[ -n $home ]] && args+=(--home "$home")
+  # core 不再有生产缺省（default-params P0）：`diy web` 的 --home / --mode 都必传，
+  # 生产根由**本入口**显式算好传下去（不写死：`${DIY_HOME:-$HOME/.diy}`）。
+  local default_home="${DIY_HOME:-${HOME:+$HOME/.diy}}"
+  if [[ -z ${home:-} && -z $default_home ]]; then
+    echo "${error}✗ 缺 --home 且 HOME / DIY_HOME 都没设：--home <dir>（生产：~/.diy）${reset}" >&2
+    return 2
+  fi
+  local data_home="${home:-$default_home}"
+
+  local -a args=(web --mode production --home "$data_home")
   [[ -n $port ]] && args+=(--port "$port")
   [[ -n $name ]] && args+=(--name "$name")
   (( detach )) && args+=(--detach)

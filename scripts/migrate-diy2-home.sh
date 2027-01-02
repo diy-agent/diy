@@ -132,7 +132,7 @@ fi
 
 # ---- 4. 起实例 + 验证 ------------------------------------------------------
 say "4. 起生产实例"
-run node "$CLI" web --detach || fail "起实例失败：看 $NEW/log 下的日志"
+run node "$CLI" web --mode production --home "$NEW" --detach || fail "起实例失败：看 $NEW/log 下的日志"
 
 if [ "$DRY_RUN" != "1" ]; then
     ok=0

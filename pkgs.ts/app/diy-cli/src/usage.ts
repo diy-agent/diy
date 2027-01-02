@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 
 import { usageSummary, type UsageGroup } from '@diy-agent/entity-runtime';
-import { dbPathOf, prodHomeDir } from '@diy-agent/diy-runtime';
+import { dbPathOf } from '@diy-agent/diy-runtime';
 
 const GROUP_VALUES = ['day', 'model', 'chat', 'bot'] as const satisfies readonly UsageGroup[];
 
@@ -34,13 +34,15 @@ export const usageApi = RpcSchema.group({
             children: {
                 summary: RpcSchema.unary({
                     desc:
-                        '用量花费汇总。按天 / 模型 / 房间 / bot 分桶；无价轮单列 `unpricedTurns`（不当 0）。' +
-                        '\n\n例：`diy usage summary --by day --from 2026-11-01` / `diy usage summary --by model --json`',
+                        '用量花费汇总（只读）。按天 / 模型 / 房间 / bot 分桶；无价轮单列 `unpricedTurns`（不当 0）。' +
+                        '\n\n`--home` 必传；输出带 `home` 字段（实际读的数据根）。' +
+                        '例：`diy usage summary --home ~/.diy --by day --from 2026-11-01` / ' +
+                        '`diy usage summary --home ~/.diy --by model --json`',
                     input: {
                         home: z
-                            .string()
-                            .optional()
-                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
+                            .string({ error: '数据根必传：--home <dir>（生产：~/.diy）' })
+                            .min(1, '数据根不能为空：--home <dir>（生产：~/.diy）')
+                            .cliOption({ placeholder: 'dir', desc: '数据根（**必传**；核心没有缺省）' }),
                         db: z
                             .string()
                             .optional()
@@ -65,23 +67,27 @@ export const usageApi = RpcSchema.group({
 export function usageHandlers(): {
     usage: {
         summary: (req: {
-            input: { home?: string; db?: string; by: UsageGroup; from?: string; to?: string };
+            input: { home: string; db?: string; by: UsageGroup; from?: string; to?: string };
         }) => unknown;
     };
 } {
     return {
         usage: {
             summary({ input }) {
-                const home = input.home ?? prodHomeDir();
+                const home = input.home;
                 const file = input.db ?? dbPathOf(home);
                 // 只读打开：这个命令一个字都不该改库（也避免和实例抢写锁）
                 const db = openDb(file, { readOnly: true });
                 try {
-                    return usageSummary(db, {
-                        groupBy: input.by,
-                        ...(input.from === undefined ? {} : { from: localDayStart(input.from) }),
-                        ...(input.to === undefined ? {} : { to: localDayStart(input.to) }),
-                    });
+                    // `home` 一并回传：人 / 脚本能看到究竟读了哪个数据根（`--home` 必传，不再缺省生产根）
+                    return {
+                        home,
+                        ...usageSummary(db, {
+                            groupBy: input.by,
+                            ...(input.from === undefined ? {} : { from: localDayStart(input.from) }),
+                            ...(input.to === undefined ? {} : { to: localDayStart(input.to) }),
+                        }),
+                    };
                 } finally {
                     db.close();
                 }

@@ -105,10 +105,10 @@ try {
 const USAGE = `用法：node build/prod/server/index.mjs [options]
 
 options:
-  --mode <production|development|test>  运行环境（缺省 production）
+  --mode <production|development|test>  运行环境（**必传**；不再缺省 production）
   --launch <名字>                        入口名（缺省由环境推：prod / lab / test）
   -p, --port <n>                         端口；0 = 内核分配（缺省：生产 5192）
-      --home <dir>                       数据根（缺省：生产 ~/.diy；非生产**必须显式给**）
+      --home <dir>                       数据根（**必传**；生产根 ~/.diy 由入口显式传）
       --name <名字>                       实例名
       --tools <shell|files>              工具面
       --web-dir <dir>                    UI 产物目录（缺省 <buildRoot>/web）

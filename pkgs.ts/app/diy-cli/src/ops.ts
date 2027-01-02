@@ -83,12 +83,6 @@ function suspectNote(suspects: readonly LaunchdSuspect[]): string {
     return `｜外部托管可疑：${list}（launchctl submit 的 job 默认 keepalive，会每轮重启；拆：launchctl bootout <domain>/<label>）`;
 }
 
-function homeOf(home: string | undefined): string {
-    const explicit = home?.trim();
-    if (explicit !== undefined && explicit !== '') return explicit;
-    return join(process.env['HOME'] ?? process.env['USERPROFILE'] ?? '.', '.diy');
-}
-
 export const opsApi = RpcSchema.group({
     children: {
         ops: RpcSchema.group({
@@ -99,13 +93,18 @@ export const opsApi = RpcSchema.group({
                         '一句话结论 + 逐条 findings + 最慢的几项。' +
                         '\n\n实例没在跑时退化成只报数据体积（`<home>` 下 sessions / trace / request / profile 各多大）。',
                     input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
+                        home: z
+                            .string({ error: '数据根必传：--home <dir>（生产：~/.diy）' })
+                            .min(1, '数据根不能为空：--home <dir>（生产：~/.diy）')
+                            .cliOption({ placeholder: 'dir', desc: '数据根（**必传**：生产传 ~/.diy；核心没有缺省）' }),
                         port: z
                             .number()
                             .optional()
                             .cliOption({ desc: '实例端口（缺省读 <home>/app.port；给 0 则只读本地体积）' }),
                     },
                     output: z.object({
+                        /** 实际查的数据根（`--home` 必传；回传让人 / 脚本看清楚查的是哪份） */
+                        home: z.string(),
                         ok: z.boolean(),
                         port: z.number().nullable(),
                         verdict: z.string(),
@@ -141,7 +140,8 @@ async function localReport(home: string): Promise<HealthReport> {
 
 export function opsHandlers(): {
     ops: {
-        health: (req: { input: { home?: string; port?: number } }) => Promise<{
+        health: (req: { input: { home: string; port?: number } }) => Promise<{
+            home: string;
             ok: boolean;
             port: number | null;
             verdict: string;
@@ -156,12 +156,13 @@ export function opsHandlers(): {
     return {
         ops: {
             async health({ input }) {
-                const home = homeOf(input.home);
+                const home = input.home;
                 // `--port 0` = 明确要「只读本地体积」
                 if (input.port === 0) {
                     const report = await localReport(home);
                     const suspects = await listLaunchdSuspects();
                     return {
+                        home,
                         ok: true,
                         port: null,
                         verdict: report.verdict,
@@ -183,6 +184,7 @@ export function opsHandlers(): {
                     const report = await localReport(home);
                     const suspects = await listLaunchdSuspects();
                     return {
+                        home,
                         ok: false,
                         port: null,
                         verdict: report.verdict,
@@ -200,6 +202,7 @@ export function opsHandlers(): {
                     });
                     if (!res.ok) {
                         return {
+                            home,
                             ok: false,
                             port,
                             verdict: 'unknown',
@@ -212,6 +215,7 @@ export function opsHandlers(): {
                     // 实例自报的 restarts 在 report 里；本机侧还要一条：是谁在托管它
                     const suspects = await listLaunchdSuspects();
                     return {
+                        home,
                         ok: true,
                         port,
                         verdict: report.verdict,
@@ -221,6 +225,7 @@ export function opsHandlers(): {
                     };
                 } catch (error) {
                     return {
+                        home,
                         ok: false,
                         port,
                         verdict: 'unknown',

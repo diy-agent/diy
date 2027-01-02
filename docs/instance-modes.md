@@ -15,7 +15,7 @@
 
 | 入口 | 本质 | 用途 | 数据根 |
 |---|---|---|---|
-| `diy` CLI | **统一命令**（`diy app` 起 Electron 窗口 · `diy web` 起服务 · 运维子命令 list / stop / port / home / web / migrate-home / runs / usage / sessions / traces / ops / service） | 生产实例运维 / 看状态 / 知识库只读 | 缺省 `~/.diy`（`--home` 换） |
+| `diy` CLI | **统一命令**（`diy app` 起 Electron 窗口 · `diy web` 起服务 · 运维子命令 list / stop / port / home / web / migrate-home / runs / usage / sessions / traces / ops / service） | 生产实例运维 / 看状态 / 知识库只读 | `--home` 必传（生产根 `~/.diy`）；`diy web` 的 `--mode` 也必传 |
 | `run_code` 的 `api.*` | 功能面 RPC（`apiHelp()` 全量签名，唯一真源） | 与 diy 交互的**主面**（任务 / 聊天 / 批次 / 知识…） | 当前实例（`api.info()` 看） |
 | `./sha.sh lab --app diy` | 开发实例启动器（HMR） | 人看 UI / agent 验证 | `run/diy/lab` |
 | `./sha.sh preview` | 编译后无 watch 的稳定实例 | 长会话 / 不能被打断的验证（流程的 lab 步只用 `lab`） | `run/diy/<label>` 缺省 lab |

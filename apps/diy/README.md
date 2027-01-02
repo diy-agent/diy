@@ -48,7 +48,7 @@ curl -s "http://127.0.0.1:$PORT/api/chats"  # 数据面
 | -------------------------------- | ------- | --------------------- | ----------- | ----------------------------------- |
 | `./sha.sh dev` / `lab`           | lab     | `run/diy/lab`        | development | 0（内核分配，落 `<home>/app.port`） |
 | `./sha.sh staging [--build]`     | staging | `run/diy/staging`    | development | 0                                   |
-| `./sha.sh start`（= `diy web`） | prod    | `~/.diy`             | production  | 5192                                |
+| `./sha.sh start`（= `diy web --mode production --home ~/.diy`） | prod | `~/.diy` | production | 5192 |
 
 产物目录**固定** `apps/diy/build/prod/{web,server,cli}`（一个包目录一份产物）：多份并存靠
 worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目录。
@@ -58,10 +58,10 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
 同一个解析器 —— 服务端入口 / dev 入口 / 每个 CLI 命令读的是同一份形状）：
 
 ```
-数据根   --home          > 缺省（生产 ~/.diy；**非生产必须显式给** —— 入口脚本传 run/diy/<launch>）
+数据根   --home          **必传**（核心没有缺省；生产 ~/.diy 由入口显式传，dev 入口传 run/diy/<launch>）
 端口     --port / -p     > <home>/app.port 记录（仅非生产） > 缺省
          （生产 5192，其余 0；生产不拿记录当监听端口，只拿它当**探活候选**）
-环境     --mode          （缺省由入口定：生产入口 production、dev 入口 development、测试 test）
+环境     --mode          **服务端入口 / `diy web` 必传**（production / development / test；dev 入口缺省 development）
 入口名   --launch        （缺省由环境推：prod / lab / test）
 其它     --name / --tools / --resume / --compact-keep / --compact-chars / --web-dir
 模型      <home>/model.yaml（**只有这一份**：不读 --model-config、不回落 ~/.diy/model.yaml）
@@ -76,7 +76,7 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
   也不会连到别的数据根/别的 worktree 的实例上。
 - **非生产拒绝生产数据根**：`--home ~/.diy` 在 dev 入口直接报错（`--allow-prod-home` 才放行）。
   非生产也**不吃**记录里的 5192 —— 那会把生产门牌占住。
-- **非生产没给 `--home` → 报错退出**：不按 launch 推导（那条回落会把数据根放进产物树，`clean` 一跑就删库）。
+- **没给 `--home` → 报错退出（生产入口也不例外；生产根由入口脚本显式传）**：不按 launch 推导（那条回落会把数据根放进产物树，`clean` 一跑就删库）。
 - **不自动续跑（默认 `--resume off`）**（2026-12-16 用户裁：禁止自动启动会话）：启动后由恢复清单
   （界面标题栏提示卡）列出「上次重启断掉的」让人勾选恢复；显式 `--resume auto` 才自动，且只认
   `interruptedByChat(bootAt)`（不再拿 `pendingByChat()` 全量——那会把几天前就停掉的历史脏行也叫起来跑）。
@@ -95,16 +95,17 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
 cd apps/diy && ./sha.sh build     # 同上（在包目录里的简写）
 ./sha.sh link                      # 根入口：build prod + npm link（装完即可用）
 
-diy web                # 起服务（前台，Ctrl-C 停）；已有同数据根实例 → 复用。别名 `diy start`
-diy web --open         # 就绪后打开浏览器（缺省不开；macOS 有副屏优先落到副屏，无副屏/其它 OS 走系统默认）
-diy web -p 6000        # 换端口（0 = 内核分配）
-diy web --restart      # 先停同数据根实例再起
-diy web --after 20     # 20 秒后停旧起新（**已有实例时先返回**，不杀调用者；agent / 脚本用）
-diy web --home /tmp/x  # 换数据根（缺省 ~/.diy）
-diy web --detach       # 起在后台（脚本 / 启动器用）；输出落 <home>/log/stdout.log
+# `--home` 与 `--mode` 必传（核心没有生产缺省；生产 = --home ~/.diy --mode production）
+diy web --home ~/.diy --mode production            # 起服务（前台，Ctrl-C 停）；已有同数据根实例 → 复用。别名 `diy start`
+diy web --home ~/.diy --mode production --open     # 就绪后打开浏览器（缺省不开；macOS 有副屏优先落到副屏）
+diy web --home ~/.diy --mode production -p 6000    # 换端口（0 = 内核分配）
+diy web --home ~/.diy --mode production --restart  # 先停同数据根实例再起
+diy web --home ~/.diy --mode production --after 20 # 20 秒后停旧起新（**已有实例时先返回**，不杀调用者）
+diy web --home /tmp/x --mode development           # 换数据根（沙箱 / 调试）
+diy web --home ~/.diy --mode production --detach   # 起在后台（脚本 / 启动器用）；输出落 <home>/log/stdout.log
 diy list               # 本机所有 diy 实例（`-j` / `--json` = 单行 JSON）
-diy stop [--all]       # 停本数据根（或本机全部；--worktree <dir> 只停那个 worktree）
-diy port | diy home   # 脚本用：打印端口 / 数据根（裸值）
+diy stop --home ~/.diy # 停本数据根（或 --all；--worktree <dir> 只停那个 worktree）
+diy port --home ~/.diy | diy home --home ~/.diy   # 脚本用：打印端口 / 数据根（裸值）
 diy --help             # 命令树。裸 `diy` 同上 —— **不会**起服务（没有隐式子命令）
 ```
 
@@ -184,7 +185,7 @@ diy docs remove .diy/knowledge # 删一个自定义挂载目录（默认 docs �
 标准重启 / 观察姿势：
 
 ```bash
-diy web --restart --detach          # 先停同数据根实例再后台起；输出自动落 <home>/log/stdout.log
+diy web --home ~/.diy --mode production --restart --detach   # 先停同数据根实例再后台起；输出落 <home>/log/stdout.log
 # ⚠️ 生产根（~/.diy）的 `diy web` / `diy stop` 只给人手动敲；agent 工具里跑会被 CLI 拒
 #   （#119：重启会掐掉页面的 WS、也把正在跑的轮 SIGTERM 掉）。lab / test 数据根不受限。
 tail -f ~/.diy/log/stdout.log       # 看人读输出（启动期端口 / UI 路径 / ERROR 都在这）
@@ -197,8 +198,8 @@ grep <trace_id> ~/.diy/log/trace/$(date +%F).jsonl        # 一条调用链（�
 具体外部服务由 dev 配）：
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 diy web --restart --detach  # 本地文件 + 标准 OTLP
-DIY_TRACES=0 diy web                                                        # 全关（压测时用）
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 diy web --home ~/.diy --mode production --restart --detach  # 本地文件 + 标准 OTLP
+DIY_TRACES=0 diy web --home ~/.diy --mode production                                                        # 全关（压测时用）
 ```
 
 构建产物是三件：`build/prod/web/`（vite build 的 UI）、`build/prod/server/index.mjs`

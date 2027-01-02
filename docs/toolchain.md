@@ -84,7 +84,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
   · `cleanup`：旧家没库，但新家有个不含 `diy.db` 的旧目录 → 改名 `~/.diy1.backup` 腾空；
   · `ready`：旧家有库（`diy2.db`/`diy.db`）、新家没有现行 `diy.db` → 可迁（新家旧内容一并改名备份）；
   · `conflict`：旧家有库、新家也有现行 `diy.db` → 不猜：迁移页给两个选择（用旧数据迁移＝先把现有 `~/.diy` 改名备份；用现有 `~/.diy`＝把 `~/.diy2` 改名 `~/.diy2.backup`）。
-- **CLI**：`diy migrate-home [--dry-run]`（先停本机 diy 实例 = `stop --all` 口径再迁）；`diy web` 起之前 `autoMigrateHome`：`ready`/`cleanup` 自动迁，旧家还有活实例（legacy-live）不给 `--restart` 时报错，`--restart` 先停再迁；conflict 报错；agent 托管（`DIY_AGENT_HOSTED`）被拒（同 #119 守卫）。
+- **CLI**：`diy migrate-home [--dry-run]`（先停本机 diy 实例 = `stop --all` 口径再迁）；`diy web` **缺省不自动迁**（default-params P0）：只有显式 `--migrate-home` 才在起之前跑迁移（`ready`/`cleanup` 迁；旧家还有活实例（legacy-live）不给 `--restart` 时报错，`--restart` 先停再迁；conflict 报错）；没加 flag 时检测到可迁项 → 报错要求显式加；agent 托管（`DIY_AGENT_HOSTED`）被拒（同 #119 守卫）。
 - 2026-12-24 教训：legacy-live 时若照常拿 `~/.diy` 起，会在那儿建空库 + 撞 5192 + 把迁移挡成 conflict（那次「diy web --restart 无效」就是这么来的）。
 - 库文件随迁移改名（`diy2.db` → `diy.db`）；已在 `~/.diy` 的旧库（升级上来还没迁过家）在下次起服务时由 `adoptLegacyDbFileName` 改名。
 - `./scripts/migrate-home-to-diy.sh` 是迁移内建前的仓库脚本（历史参考；它还顺手 `./sha.sh build prod` + 起实例探活）。
@@ -203,5 +203,5 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 ## 其他
 
-- 真实 UI 验证走 CDP：`playwright-cli attach --cdp=…`（端口/数据根看 `diy home` / `diy port`）。
+- 真实 UI 验证走 CDP：`playwright-cli attach --cdp=…`（端口/数据根看 `diy home --home <数据根>` / `diy port --home <数据根>`）。
 - 破坏性操作的应用内二次确认走 `@diy-agent/ui-shadcn` 的 Dialog 组合件（不再手写 / 不用原生 dialog）；**禁用原生 `window.confirm`**（窗口级模态：卡住整个渲染进程，且非 DOM 节点 —— 自动化点不到）。

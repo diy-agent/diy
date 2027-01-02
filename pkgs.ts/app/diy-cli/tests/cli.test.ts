@@ -84,6 +84,22 @@ describe('diy CLI（@diy-agent/rpc/cli + mem）', () => {
         expect(result.out.join('\n')).toBe('/w/run/diy/lab');
     });
 
+    it('web：`--home` / `--mode` 必传（default-params P0）—— 缺了是用法错，错误里给可执行提示', async () => {
+        const none = await makeCli().run(['web']);
+        expect(none.code).toBe(2);
+        const err = none.err.join('\n');
+        expect(err).toContain('--home <dir>');
+        expect(err).toContain('--mode production|development|test');
+        const missingMode = await makeCli().run(['web', '--home', '/tmp/x']);
+        expect(missingMode.code).toBe(2);
+        expect(missingMode.err.join('\n')).toContain('--mode');
+    });
+
+    it('web：--home + --mode 给全 → 通过校验（handlers 被调）', async () => {
+        const ok = await makeCli().run(['web', '--home', '/tmp/x', '--mode', 'production']);
+        expect(ok.code).toBe(0);
+    });
+
     it('未知命令 → usage error（退出码 2）', async () => {
         const result = await makeCli().run(['nope']);
         expect(result.code).toBe(2);

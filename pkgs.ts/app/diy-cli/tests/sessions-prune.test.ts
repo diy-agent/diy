@@ -29,7 +29,7 @@ afterEach(() => {
 
 const prune = () =>
     sessionsHandlers().sessions.prune({
-        input: { home, db: file, maxAgeDays: 7, files: false, dryRun: false },
+        input: { home, db: file, maxAgeDays: 7, files: false, apply: true },
     }) as { retiredRows: number; sessionFiles: number; dbBytes: { before: number; after: number } };
 
 /** 造一行：`retiredAt` 给了就是作废行（老于 N 天由调用方决定） */
@@ -70,10 +70,10 @@ describe('会话数据的不定期清理', () => {
         }
     });
 
-    it('`--dry-run` 只报告不动手', () => {
+    it('缺省（没给 `--apply`）只报告不动手', () => {
         seedRows(Date.now() - 30 * 24 * 60 * 60 * 1000);
         const result = sessionsHandlers().sessions.prune({
-            input: { home, db: file, maxAgeDays: 7, files: false, dryRun: true },
+            input: { home, db: file, maxAgeDays: 7, files: false },
         }) as { retiredRows: number };
         expect(result.retiredRows).toBe(1);
         const store = openStore(file);
@@ -94,13 +94,13 @@ describe('会话数据的不定期清理', () => {
         utimesSync(old, past, past);
 
         const withoutFiles = sessionsHandlers().sessions.prune({
-            input: { home, db: file, maxAgeDays: 7, files: false, dryRun: false },
+            input: { home, db: file, maxAgeDays: 7, files: false, apply: true },
         }) as { sessionFiles: number };
         expect(withoutFiles.sessionFiles).toBe(0);
         expect(readdirSync(join(home, 'sessions'))).toHaveLength(2);
 
         const withFiles = sessionsHandlers().sessions.prune({
-            input: { home, db: file, maxAgeDays: 7, files: true, dryRun: false },
+            input: { home, db: file, maxAgeDays: 7, files: true, apply: true },
         }) as { sessionFiles: number };
         expect(withFiles.sessionFiles).toBe(1);
         expect(readdirSync(join(home, 'sessions'))).toEqual(['bot-new.jsonl']);
