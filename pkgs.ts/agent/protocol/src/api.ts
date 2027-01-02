@@ -1078,7 +1078,8 @@ export const workItemsApi = diy.group({
  * `FlowHost.recoverActive()`，不存在第二份实现。
  */
 /**
- * 压缩的运行配置（系统设置 → 压缩 页；Work #350）：4 字段 —— `strategy` / `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs`。
+ * 压缩的运行配置（系统设置 → 压缩 页；Work #350 / #357）：7 字段 —— `strategy` / `keepTurns` / `ceilingRatio` /
+ * `cacheTtlFallbackMs` / `outputReserveTokens` / `headroomTokens` / `cacheHitDropAuto`。
  * 字段与缺省见 `@diy-agent/compaction` 的 `CompactSettings` / `DEFAULT_COMPACT_SETTINGS`；
  * 单项 `null` = 该项复位缺省，不传 = 不改。
  */
@@ -1105,12 +1106,35 @@ export const compactApi = diy.group({
                     .max(1)
                     .nullable()
                     .optional()
-                    .describe('水位触发比例（used ≥ 窗口预算×它 才压；缺省 0.90）；null = 恢复缺省；不传 = 不改'),
+                    .describe(
+                        '水位触发比例：线 = min(W×它, W−输出预留−余量)，used ≥ 线 才压（缺省 0.90）；null = 恢复缺省；不传 = 不改',
+                    ),
                 cacheTtlFallbackMs: z
                     .number()
                     .nullable()
                     .optional()
                     .describe('缓存 TTL 兜底（ms，缺省 24h；1 分钟 ~ 7 天）；null = 恢复缺省'),
+                outputReserveTokens: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .nullable()
+                    .optional()
+                    .describe('水位线的输出预留（token，缺省 64000：给这一次请求的输出留的额度）；null = 恢复缺省'),
+                headroomTokens: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .nullable()
+                    .optional()
+                    .describe('水位线的估算余量（token，缺省 16000）；null = 恢复缺省'),
+                cacheHitDropAuto: z
+                    .boolean()
+                    .nullable()
+                    .optional()
+                    .describe(
+                        '命中率降幅是否自动触发压缩（缺省 false = 只提示不自动压）；null = 恢复缺省；不传 = 不改',
+                    ),
             },
             output: Any,
         }),
@@ -1727,7 +1751,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'recovery.list': '启动时可恢复的清单（还有活在排队的房间）',
     'recovery.run': '恢复选中的房间',
     // —— 其它 ——
-    'compact.get': '压缩配置（strategy / keepTurns / ceilingRatio / cacheTtlFallbackMs）',
+    'compact.get': '压缩配置（strategy / keepTurns / ceilingRatio / cacheTtlFallbackMs / outputReserveTokens / headroomTokens / cacheHitDropAuto）',
     'compact.save': '改压缩配置（字段同 compact.get；单项 null = 该项复位缺省）',
     'timers.set': '设定时器（默认规则探针：查 DB 指纹，无变化不唤醒；everyMs = 重复）',
     'timers.list': '列定时器（可按 chatId 过滤；带 TTL 心跳开关当前值）',

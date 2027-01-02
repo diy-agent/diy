@@ -196,7 +196,8 @@ export interface DiyConfig {
     /**
      * 压缩配置（系统设置页「设置 → 压缩」写 `<home>/bot/compact/compact.yaml`；Work #350）。
      *
-     * 4 个字段：`strategy`（recall | summary）/ `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs`。
+     * 7 个字段：`strategy`（recall | summary）/ `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs` / `outputReserveTokens` /
+     * `headroomTokens` / `cacheHitDropAuto`。
      * 字段与缺省见 `@diy-agent/compaction` 的 `CompactSettings` / `DEFAULT_COMPACT_SETTINGS`。
      */
     compact: CompactSettings;
@@ -611,7 +612,8 @@ export function describeConfig(config: DiyConfig, actualPort?: number): string {
 /**
  * 压缩配置的落盘位置（相对 `<home>`）：`<home>/bot/compact/compact.yaml`（Work #350）。
  *
- * 唯一压缩配置文件：`strategy` / `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs` 四个字段。
+ * 唯一压缩配置文件：`strategy` / `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs` / `outputReserveTokens` /
+ * `headroomTokens` / `cacheHitDropAuto` 七个字段。
  * 旧 `<home>/compact.json`、`<home>/cache.json` 已删、不兼容。
  */
 export const COMPACT_CONFIG_PATH = join('bot', 'compact', 'compact.yaml');

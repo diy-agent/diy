@@ -38,6 +38,8 @@
 //
 // 纯函数：禁止 import node:*（core / UI / 单测共用同一份判据）。
 
+import { ratioTokensOf } from './compact-settings.js';
+
 /** 边界计算只需要「多大」与「这条是不是 user」 */
 export interface BoundaryMessage {
     /** 该条消息的估算 token 数 */
@@ -99,6 +101,28 @@ export function compactBudgetOf(windowTokens: number, reservedOutputTokens: numb
     if (!(windowTokens > 0)) return 0;
     const budget = Math.floor(windowTokens - Math.max(0, reservedOutputTokens));
     return budget > TRIGGER_RESERVE_MIN ? budget : Math.floor(windowTokens);
+}
+
+/**
+ * 水位触发线（dsh 式，Work #357）：`min(W × ceilingRatio, W − 输出预留 − 余量)`。
+ *
+ * dsh compaction-basic 的原式：`messageBudget = W − reservedCompletionTokens`；
+ * `pressureBudget = messageBudget − headroomTokens`；`threshold = min(W × thresholdRatio, pressureBudget)`。
+ * 两项取小：比例是硬上限（0.9 → 1M 窗 900k）；「给这次请求要写的输出 + 估算余量留够位置」
+ * 是第二道保险（输出预留大 / 小窗口时它更紧）。
+ *
+ * W ≤ 0 ⇒ 0（约定 0 = 不触发）；W − 预留 − 余量 ≤ 0（小窗配了大预留）⇒ 退回比例项（不把线压成 0）。
+ */
+export function compactTriggerTokensOf(
+    windowTokens: number,
+    ceilingRatio: number,
+    outputReserveTokens: number,
+    headroomTokens: number,
+): number {
+    if (!(windowTokens > 0)) return 0;
+    const byRatio = ratioTokensOf(windowTokens, ceilingRatio);
+    const byBudget = Math.floor(windowTokens - Math.max(0, outputReserveTokens) - Math.max(0, headroomTokens));
+    return byBudget > 0 ? Math.min(byRatio, byBudget) : byRatio;
 }
 
 /** 保留量 = 窗口 × 0.16 */

@@ -776,7 +776,7 @@ describe('TurnEngine', () => {
         expect(recorded).toHaveLength(2);
         expect(recorded[0]).toMatchObject({
             origin: 'auto',
-            reason: '水位到触发线（上下文用量 ≥ 窗口预算 × ceilingRatio）',
+            reason: '水位到触发线（上下文用量 ≥ min(W × ceilingRatio, W − 输出预留 − 余量)）',
             source: 'turn-engine',
             contextId: expect.stringMatching(/^ctx-/),
         });

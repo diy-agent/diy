@@ -1,4 +1,4 @@
-// compact-settings.test.ts —— 压缩配置契约（Work #350）：4 字段 / 逐字段默认 / 稀疏覆盖。
+// compact-settings.test.ts —— 压缩配置契约（Work #350；#357 加水位两旋钮 + cacheHitDropAuto = 7 字段）：逐字段默认 / 稀疏覆盖。
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -10,17 +10,29 @@ import {
     ratioTokensOf,
     type CompactSettingsIssue,
 } from '../src/compact-settings';
+import { compactTriggerTokensOf } from '../src/select-kept-boundary';
 
 describe('DEFAULT_COMPACT_SETTINGS', () => {
-    it('只有 4 个字段，缺省固定', () => {
+    it('只有 7 个字段，缺省固定（cacheHitDropAuto 缺省 false = 只提示不自动压）', () => {
         expect(DEFAULT_COMPACT_SETTINGS).toEqual({
             strategy: 'recall',
             keepTurns: 0,
             ceilingRatio: 0.9,
             cacheTtlFallbackMs: 24 * 60 * 60_000,
+            outputReserveTokens: 64_000,
+            headroomTokens: 16_000,
+            cacheHitDropAuto: false,
         });
         expect(Object.keys(DEFAULT_COMPACT_SETTINGS).sort()).toEqual(
-            ['cacheTtlFallbackMs', 'ceilingRatio', 'keepTurns', 'strategy'].sort(),
+            [
+                'cacheHitDropAuto',
+                'cacheTtlFallbackMs',
+                'ceilingRatio',
+                'headroomTokens',
+                'keepTurns',
+                'outputReserveTokens',
+                'strategy',
+            ].sort(),
         );
     });
 });
@@ -38,13 +50,38 @@ describe('normalizeCompactSettings', () => {
             keepTurns: 2,
             ceilingRatio: 0.8,
             cacheTtlFallbackMs: 3600000.9,
+            outputReserveTokens: 50000.7,
+            headroomTokens: 12000,
+            cacheHitDropAuto: true,
         });
         expect(got).toEqual({
             strategy: 'summary',
             keepTurns: 2,
             ceilingRatio: 0.8,
             cacheTtlFallbackMs: 3600000,
+            outputReserveTokens: 50000,
+            headroomTokens: 12000,
+            cacheHitDropAuto: true,
         });
+    });
+
+    it('cacheHitDropAuto：非布尔回落缺省（false）并出声', () => {
+        const issues: CompactSettingsIssue[] = [];
+        const got = normalizeCompactSettings({ cacheHitDropAuto: 'yes' }, issues);
+        expect(got.cacheHitDropAuto).toBe(false);
+        expect(issues.some((i) => i.path === 'cacheHitDropAuto')).toBe(true);
+    });
+
+    it('outputReserveTokens / headroomTokens：非负整数，非法回落缺省并出声', () => {
+        for (const bad of [-1, 'x', Number.NaN]) {
+            const issues: CompactSettingsIssue[] = [];
+            const got = normalizeCompactSettings({ outputReserveTokens: bad, headroomTokens: bad }, issues);
+            expect(got.outputReserveTokens).toBe(DEFAULT_COMPACT_SETTINGS.outputReserveTokens);
+            expect(got.headroomTokens).toBe(DEFAULT_COMPACT_SETTINGS.headroomTokens);
+            expect(issues.some((i) => i.path === 'outputReserveTokens')).toBe(true);
+            expect(issues.some((i) => i.path === 'headroomTokens')).toBe(true);
+        }
+        expect(normalizeCompactSettings({ outputReserveTokens: 0 }).outputReserveTokens).toBe(0);
     });
 
     it('逐字段默认：只写一个字段时其余用缺省', () => {
@@ -109,6 +146,31 @@ describe('compactOverridesOf', () => {
         expect(compactOverridesOf({ ...DEFAULT_COMPACT_SETTINGS, cacheTtlFallbackMs: 3600000 })).toEqual({
             cacheTtlFallbackMs: 3600000,
         });
+        expect(
+            compactOverridesOf({ ...DEFAULT_COMPACT_SETTINGS, outputReserveTokens: 100000, headroomTokens: 8000 }),
+        ).toEqual({ outputReserveTokens: 100000, headroomTokens: 8000 });
+        expect(compactOverridesOf({ ...DEFAULT_COMPACT_SETTINGS, cacheHitDropAuto: true })).toEqual({
+            cacheHitDropAuto: true,
+        });
+    });
+});
+
+describe('compactTriggerTokensOf（dsh 式水位线，Work #357）', () => {
+    it('min(W × ceilingRatio, W − 输出预留 − 余量)：1M 窗缺省 = min(900k, 920k) = 900k', () => {
+        expect(compactTriggerTokensOf(1_000_000, 0.9, 64_000, 16_000)).toBe(900_000);
+        // 输出预留很大：第二项更紧 → 由第二项说了算
+        expect(compactTriggerTokensOf(1_000_000, 0.9, 300_000, 16_000)).toBe(684_000);
+        // 小窗口：第二项更紧（W=256k：min(230.4k, 176k) = 176k）
+        expect(compactTriggerTokensOf(256_000, 0.9, 64_000, 16_000)).toBe(176_000);
+    });
+
+    it('W − 预留 − 余量 ≤ 0（小窗配大预留）⇒ 退回比例项，不把线压成 0', () => {
+        expect(compactTriggerTokensOf(32_000, 0.9, 64_000, 16_000)).toBe(28_800);
+    });
+
+    it('窗口未知 / ≤0 ⇒ 0（约定 0 = 不触发）', () => {
+        expect(compactTriggerTokensOf(0, 0.9, 64_000, 16_000)).toBe(0);
+        expect(compactTriggerTokensOf(-5, 0.9, 64_000, 16_000)).toBe(0);
     });
 });
 

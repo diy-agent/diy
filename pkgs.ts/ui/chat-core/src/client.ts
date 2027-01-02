@@ -80,7 +80,40 @@ export interface CompactTriggerSnapshot {
         bucketHitRate?: number;
         tokens: number;
         minTokens: number;
+        /** 配置勾选 cacheHitDropAuto 才 true（Work #357 u3：默认 false = 只提示不自动压） */
+        auto?: boolean;
     };
+    /** 缓存失效多花钱（Work #357 u2）：宿主装配层塞进来的 30 天按天统计 */
+    cacheWaste?: CacheWasteSnapshot;
+}
+
+/** 按天的一格：缓存失效多花钱（Work #357 u2） */
+export interface CacheWasteDay {
+    /** 本地日期 YYYY-MM-DD */
+    date: string;
+    /** 当天请求数 / 失效（cache_read ÷ input < failRatio）的条数 */
+    requests: number;
+    failed: number;
+    /** 失效多花（USD）= Σ (input − cache_read) × (input价 − cacheRead价) × 峰谷倍率 ÷ 1e6 */
+    extraUsd: number;
+    /** 当天总花费（USD） */
+    costUsd: number;
+    /** extraUsd ÷ costUsd（costUsd ≤ 0 ⇒ 0） */
+    ratio: number;
+}
+
+/** 缓存失效多花钱快照（Work #357 u2）：30 天按天 + 汇总 */
+export interface CacheWasteSnapshot {
+    windowDays: number;
+    /** 失效判据：cache_read / input < failRatio（0.5） */
+    failRatio: number;
+    /** 阈值（0.1）：当日占比 ≥ 它 = 多花钱 */
+    threshold: number;
+    /** 最近 windowDays 天（按日期升序；没有请求的日子不给） */
+    days: CacheWasteDay[];
+    total: { requests: number; failed: number; extraUsd: number; costUsd: number; ratio: number };
+    /** 汇总占比 ≥ 阈值 */
+    over: boolean;
 }
 
 export interface SessionStats {
@@ -128,12 +161,16 @@ export interface CompactOutcome {
     stats?: SessionStats;
 }
 
-/** 压缩配置（`<home>/bot/compact/compact.yaml`；Work #350；与 `@diy-agent/compaction` 的 `CompactSettings` 同形） */
+/** 压缩配置（`<home>/bot/compact/compact.yaml`；Work #350 / #357；与 `@diy-agent/compaction` 的 `CompactSettings` 同形） */
 export interface CompactConfig {
     strategy: 'recall' | 'summary';
     keepTurns: number;
     ceilingRatio: number;
     cacheTtlFallbackMs: number;
+    outputReserveTokens: number;
+    headroomTokens: number;
+    /** 命中率降幅是否自动触发压缩（缺省 false = 只提示不自动压） */
+    cacheHitDropAuto: boolean;
 }
 
 /** 单项补丁：`null` = 该项复位缺省 */

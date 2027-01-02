@@ -1,6 +1,8 @@
 // @diy-agent/chat-core —— UI 与后端之间的契约与无框架状态（禁止 React / node / UI kit）
 
 export type {
+    CacheWasteDay,
+    CacheWasteSnapshot,
     ChatClient,
     CompactConfig,
     CompactConfigPatch,
