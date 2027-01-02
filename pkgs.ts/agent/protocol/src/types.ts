@@ -283,8 +283,9 @@ export interface JobNotice {
 /**
  * 压缩两态的**结构化事实**（与 `job-done` 同一分工：`text` 给模型读，这份给界面画卡）。
  *
- * `request` = 点「压缩」时落的那条普通消息（「要开始压缩了」+ 指令原文）；
- * `result`  = bot 调 compress 工具落盘后回填的结论卡（压了多少、摘要可展开）。
+ * `request` = 压缩后要 bot 自查的那条指令（Work #348：找回记忆 = 压完落「压缩已完成 + 自查指令」并叫醒 bot；
+ *             摘要 recompute 直压，不再落请求卡）；
+ * `result`  = 压缩结论卡（压了多少、摘要可展开）。
  * 两态靠 `kind` 区分（与外层 `data.kind`：compact-request / compact-result 同步）。
  */
 export type CompactNotice =

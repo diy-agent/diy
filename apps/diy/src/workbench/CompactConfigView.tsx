@@ -7,7 +7,7 @@
 //     `minCollapsibleChars` 才折；
 //   · 单条工具输出上限 `toolOutputMaxBytes` / `toolOutputMaxLines` + 硬顶
 //     `toolResultHardLimitBytes`（原 HARD_MAX_TOOL_RESULT_BYTES，改名）；
-//   · `strategy`：`fold`（省略折叠）｜ `recompute`（全重算压缩）；
+//   · `strategy`：`fold`（找回记忆，缺省）｜ `recompute`（摘要）；
 //   · `keepTurns`：轮间压缩保留最近几轮（默认 0 = 压到头）。
 //   留空 / 「恢复缺省」= 该项回到缺省（不是关掉压缩）。
 //   落盘：`<home>/bot/compact/compact.yaml`。
@@ -299,12 +299,13 @@ export function CompactConfigView() {
                             onChange={(event) => form.update({ strategy: event.target.value })}
                             className="rounded border border-border bg-background px-1.5 py-1 outline-none focus:border-ring"
                         >
-                            <option value="fold">fold（省略折叠）</option>
-                            <option value="recompute">recompute（全重算压缩）</option>
+                            <option value="fold">找回记忆（fold，缺省）</option>
+                            <option value="recompute">摘要（recompute）</option>
                         </select>
                     </label>
                     <p className="text-xs leading-relaxed text-muted-foreground">
-                        strategy：fold = 省略折叠（simple-drop，不调 LLM）· recompute = 全重算压缩（LLM 摘要）。
+                        strategy：找回记忆（fold，缺省）= 省略折叠（simple-drop，不调 LLM）· 摘要（recompute）= 全重算压缩（LLM 对丢弃段摘要）。
+                        系统默认 = 找回记忆（自动压缩 —— 轮首水位 / 跨轮缓存过期 —— 也用这一项：不调 LLM，不会因摘要烧钱）。
                     </p>
                     {FIELDS.map((field, index) => (
                         <div key={field.key} className={index === 0 ? 'border-t border-border pt-3' : 'border-t border-border pt-3'}>

@@ -281,7 +281,7 @@ export interface TimelineEntry {
     job?: JobNotice;
     /**
      * 仅压缩两态通知（`compact-request` / `compact-result`）：结构化事实，
-     * 界面画「要开始压缩了」消息卡与压缩结论卡（而不是一条分隔线）。
+     * 界面画「压缩完成（找回记忆）+ 自查指令」消息卡与压缩结论卡（而不是一条分隔线）。
      */
     compact?: CompactNotice;
     at: number;

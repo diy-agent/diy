@@ -123,7 +123,7 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         // 同一轮的请求带「找回记忆」自查指令（八维清单）——与手动压缩同一份文案
         expect(packed).toContain('压缩已完成');
         expect(packed).toContain('- 目标');
-        expect(packed).toContain('系统自动压了一次');
+        expect(packed).toContain('上下文已压缩');
         // 自查指令随历史保留进 transcript（2026-12-19 修：以前只进当轮请求 → 下一轮少一条 →
         // 前缀断、无 reset 记录 → 成本归因误判 self）
         await waitFor(async () => !restarted.chat.busy(), 5000);
@@ -176,7 +176,7 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         expect(packed).toContain('第三句');
         // 自查指令（按 0 轮口径）挂在本次请求上
         expect(packed).toContain('压缩已完成');
-        expect(packed).toContain('系统自动压了一次');
+        expect(packed).toContain('上下文已压缩');
         // 会话账里的这次压缩也是 0 轮 + 不摘要
         await waitFor(async () => !restarted.chat.busy(), 5000);
         const last = restarted.chat.sessionInfo()?.compactions.at(-1);

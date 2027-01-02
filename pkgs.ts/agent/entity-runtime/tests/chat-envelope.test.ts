@@ -157,11 +157,14 @@ describe('a4：机器事件进 notify，不进 chat', () => {
         expect(job!.text).not.toContain('from:');
     });
 
-    it('压缩受理指令：notify.kind = compact（不是一条 user 人话）', async () => {
+    it('压缩自查指令：notify.kind = compact（不是一条 user 人话）', async () => {
         const h = await makeChat();
-        // 摘要默认关（2026-12-09）：这条验的是「发指令让 bot 写检查点」那条路的信封
-        await (await h.chat.compact(BOT_A.id, { keepTurns: 5, summarize: true }));
-        await waitFor(async () => h.runs.length > 0);
+        // 默认 = 找回记忆：压完发自查指令、叫醒 bot（Work #348：与自动同一份文案）
+        await h.chat.say({ text: '第零轮', author: HUMAN });
+        await h.chat.say({ text: '第一轮', author: HUMAN });
+        const runsBefore = h.runs.length;
+        await (await h.chat.compact(BOT_A.id, { keepTurns: 0 }));
+        await waitFor(async () => h.runs.length > runsBefore);
         const run = captureRuns(h).at(-1)!;
         const compact = userTexts(run)
             .map((text) => ({ text, parsed: asEnvelope(text) }))

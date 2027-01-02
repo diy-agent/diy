@@ -64,7 +64,6 @@ import {
     type RetryCause,
 } from './retry-policy';
 import {
-    compactInstruction,
     DEFAULT_BUDGET,
     deriveCompactPosition,
     estimateChars,
@@ -864,8 +863,10 @@ export class TurnEngine {
      * 压缩前从 transcript 抽「最近上下文」摘要（u33）：最后一条用户消息（chat 原话）+ 最后一条
      * bot 结论，各截 800 字 —— 写进自查指令，压缩后即使不调 history.* 也先知道刚才在干什么。
      * 跳过压缩占位说明 / 变量增量这类非发言条。
+     *
+     * 公开（Work #348 u2）：手工压缩的自查指令也要嵌同一份 digest（与自动同一份自查文案）。
      */
-    private recallDigestText(): string | undefined {
+    recallDigest(): string | undefined {
         const MAX = 800;
         const clip = (text: string): string => {
             const one = text.replace(/\s+/g, ' ').trim();
@@ -1254,8 +1255,8 @@ export class TurnEngine {
      *       - 找回记忆（不摘要）：折叠本身不调 LLM（$0），但压完会立刻叫醒 bot 做自查
      *         （一整个多步轮）—— 保留轮次（缓存已失效 → 全价）+ 自查多步预估值
      *         （按生产日志案例估，见 `SELFCHECK_SAMPLE_*`）；
-     *       - 摘要：先叫醒 bot 写检查点（旧全上下文 + 指令），调 compress 落盘后同一轮还要收尾回复
-     *         （折叠下轮生效 ⇒ 这一笔仍是旧全上下文 + 摘要/工具结果）—— 共 2 次全上下文请求；
+     *       - 摘要（recompute，Work #348 u1）：一次摘要调用 —— 输入 ≈ 被折掉的段 + 摘要提示词开销，
+     *         输出 ≈ 摘要正文（与自动 recompute 同一条路，不再算旧「先叫醒写检查点」的 2 次全上下文）；
      *   · `after`：压缩后下一请求的输入（固定开销 + 折叠说明/摘要 + 保留区；两档成本 = `nextTokens`）。
      *   · `noCompress`：不压缩，下一请求 = 固定开销 + 当前全部上下文。
      * 各场景都给 tokens + 两档成本（缓存全命中 cacheRead 价 / 缓存全过期 input 全价，**含峰谷倍率**）。
@@ -1287,17 +1288,16 @@ export class TurnEngine {
         let compressTokens: number;
         let nextTokens: number;
         if (summarize) {
-            // 第 1 次：叫醒 bot 写检查点（旧全上下文 + 摘要指令）
-            const promptTokens = fixedTokens + tokens + estimateTokensOf(compactInstruction(keepTurns));
-            // 第 2 次：同轮收尾回复（折叠下轮生效 ⇒ 依旧是旧上下文 + 摘要/工具结果）
-            const wrapUpTokens = promptTokens + SUMMARY_DRAFT_TOKENS + COMPACT_WRAP_UP_TOKENS;
-            compressTokens = promptTokens + wrapUpTokens;
-            // 压缩后的下一请求：保留区 + 折叠说明（含摘要正文）
+            // 摘要（recompute，Work #348 u1）：与自动 recompute 同一条路 —— 直接对丢弃段做一次
+            // LLM 摘要（不再「先叫醒 bot 写检查点」）。输入 ≈ 被折掉那段（condensed 文本 ≤ 原文，
+            // 按上界估）+ 摘要提示词开销；输出 ≈ 摘要正文（SUMMARY_DRAFT_TOKENS）。
+            // 压缩后的下一请求：保留区 + 折叠说明（含摘要正文）。
+            compressTokens = foldTokens + SUMMARY_PROMPT_TOKENS + SUMMARY_DRAFT_TOKENS;
             nextTokens = compressedContextTokens + SUMMARY_DRAFT_TOKENS;
         } else {
             // 找回记忆：折叠本身不调 LLM，但压完立刻叫醒 bot 自查（多步轮）——
             // 保留轮次（缓存失效） + 自查多步预估值（日志案例，见下方 SELFCHECK_SAMPLE_*）
-            const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0, 'manual', this.deps.chatId));
+            const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0, this.deps.chatId));
             nextTokens = compressedContextTokens + instructionTokens;
             compressTokens = retainedTokens + SELFCHECK_SAMPLE_INPUT_TOKENS;
         }
@@ -2036,7 +2036,7 @@ export class TurnEngine {
             const forcedKeepTurns = forceReason === null ? undefined : 0;
             const shouldAuto = forceReason !== null || autoTrigger !== null;
             // 压缩前先把最近上下文抽出来（u33）—— 压缩后照样进自查指令
-            const recallDigest = this.recallDigestText();
+            const recallDigest = this.recallDigest();
             const autoReason =
                 forceReason !== null
                     ? forceReason
@@ -2100,7 +2100,6 @@ export class TurnEngine {
                         content: selfcheckInstruction(
                             forcedKeepTurns ?? this.budgetWith({}).keepTurns,
                             compacted.dropped,
-                            'auto',
                             this.deps.chatId,
                             {
                                 ...(compacted.position === undefined ? {} : { position: compacted.position }),
@@ -2472,7 +2471,7 @@ export class TurnEngine {
                              */
                             watch.enter('compact');
                             let compressed: CompactEvent | null;
-                            const recallDigest = this.recallDigestText();
+                            const recallDigest = this.recallDigest();
                             try {
                                 compressed = await this.compact({
                                     turn: turn.turn,
@@ -2497,7 +2496,6 @@ export class TurnEngine {
                                         content: selfcheckInstruction(
                                             this.budgetWith({}).keepTurns,
                                             compressed.dropped,
-                                            'auto',
                                             this.deps.chatId,
                                             {
                                                 ...(compressed.position === undefined
@@ -2962,9 +2960,9 @@ export class TurnEngine {
          */
         const contextId = `ctx-${compactId.replace(/^c-/, '')}`;
         /*
-         * 选策略（#334 u5 配置化，2027-01-01 共识）：compact.yaml 的 `strategy` ——
-         *   · `fold`（缺省）= 省略折叠（simpleCompactor，不调 LLM；用户 2026-12-09：默认不取摘要）；
-         *   · `recompute` = 全重算压缩（createSummaryCompactor：LLM 对丢弃段重新摘要）。
+         * 选策略（#334 u5 配置化，2027-01-01 共识；#348 u3 口径统一）：compact.yaml 的 `strategy` ——
+         *   · `fold`（缺省）= 找回记忆：省略折叠（simpleCompactor，不调 LLM；用户 2026-12-09：默认不取摘要）；
+         *   · `recompute` = 摘要：全重算压缩（createSummaryCompactor：LLM 对丢弃段重新摘要）。
          * 调用方显式给的摘要开关优先：`noSummary === true`（面板关掉摘要）硬走 fold；
          * `noSummary === false`（面板打开摘要）或带现成 `providedSummary`（bot 写的检查点）走摘要；
          * 都没给（自动压缩 / 超窗自救 / 引擎内部）⇒ 听配置 strategy（缺省 fold）。
@@ -3301,8 +3299,8 @@ const SELFCHECK_SAMPLE_CACHE_READ_TOKENS = 168_704;
 const SELFCHECK_SAMPLE_OUTPUT_TOKENS = 1_963;
 /** 摘要草稿量（token）：摘要模式预估里，摘要正文的典型长度（实测 1.2k~2.3k 字） */
 const SUMMARY_DRAFT_TOKENS = 1_500;
-/** 同轮收尾请求里除了旧上下文外多出来的少量开销（工具结果 + 收尾回复） */
-const COMPACT_WRAP_UP_TOKENS = 200;
+/** 摘要（recompute）提示词 + 工具声明的固定开销估算（token）：一次摘要调用的输入里除了被折掉的段还有它 */
+const SUMMARY_PROMPT_TOKENS = 900;
 
 /** 一个工具的定义取值（描述 + JSON schema）：toolDefsOf / toolsDigestOf 共用同一份口径 */
 function toolFunctionOf(name: string, item: unknown): { name: string; description: string; parameters?: unknown } {

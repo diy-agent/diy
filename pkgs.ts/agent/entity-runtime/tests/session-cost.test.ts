@@ -229,8 +229,8 @@ describe('压缩对比预测（compactEstimate）', () => {
         const summary = (await estimateFor(writeHome(), { keepTurns: 2, summarize: true })).estimate;
         // 不压缩预测与选项无关
         expect(summary.noCompress.tokens).toBe(summary.fixedTokens + summary.tokens);
-        // 摘要整体 ≥ 2 次全上下文请求（旧预估只算 fold，漏了收尾请求与固定开销）
-        expect(summary.compress.tokens).toBeGreaterThan(2 * (summary.fixedTokens + summary.tokens));
+        // 摘要（recompute，Work #348 u1）：一次摘要调用 = 被折掉那段 + 摘要提示词 900 + 摘要草稿 1500
+        expect(summary.compress.tokens).toBe(summary.foldTokens + 2400);
         expect(summary.compress.uncached).toBeCloseTo((summary.compress.tokens * 0.1) / 1_000_000, 12);
     });
 });

@@ -281,4 +281,43 @@ describe('缓存过期触发', () => {
         expect(model.doStreamCalls.length).toBe(2);
         expect(kinds).toEqual(['cache-expired']);
     });
+
+    it('跨轮（停了很久的新一轮）自动压缩（Work #348 u4）：idle ≥ TTL 且上下文 ≥100k 才命中；默认找回记忆（不调 LLM）', async () => {
+        // 不传 cacheCompactMinTokens ⇒ 默认 100_000（CACHE_COMPACT_MIN_TOKENS）；TTL 1ms ⇒ 空闲 10ms 就超
+        const h = await makeChat({ realAgent: true, mockReply: 'ok', cacheTtlMsOf: () => 1 });
+        const compactsOf = () =>
+            h
+                .items()
+                .map((item) =>
+                    item.type === 'notice'
+                        ? (item.data as { kind?: string; compact?: Record<string, unknown> }).compact
+                        : undefined,
+                )
+                .filter((c): c is Record<string, unknown> => c !== undefined);
+        await h.chat.say({ text: '第一句', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 8_000);
+        await sleep(10);
+        await h.chat.say({ text: '第二句', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 8_000);
+        // 空闲够久但上下文只有几 tok（< 100k）⇒ 不触发（Cache-ttl 要「idle ≥ TTL 且 tokens ≥ 100k」两条同时成立）
+        expect(compactsOf()).toHaveLength(0);
+
+        // 堆过 100k token（CJK 1 字 ≈ 1 token）→ 下一轮轮首命中 cache-ttl
+        await h.chat.say({ text: '字'.repeat(110_000), author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 20_000);
+        await sleep(10);
+        await h.chat.say({ text: '最后一句', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 20_000);
+        const compacts = compactsOf();
+        expect(compacts).toHaveLength(1);
+        expect(compacts[0]?.reasonCode).toBe('cache-ttl-estimated');
+        // 默认 strategy = fold（找回记忆）：simple-drop —— 不调 LLM，没有摘要（不会因 auto 烧钱）
+        const events = (await h.chat.sessionInfo())?.compactions ?? [];
+        expect(events).toHaveLength(1);
+        expect(events[0]?.strategy).toBe('simple-drop');
+        expect(events[0]?.summarized).toBe(false);
+        expect(events[0]?.summaryUsage).toBeUndefined();
+        expect(events[0]?.summary).toBeUndefined();
+        expect(compacts[0]?.summary).toBeUndefined();
+    }, 30_000);
 });

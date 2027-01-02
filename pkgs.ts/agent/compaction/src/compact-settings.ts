@@ -9,14 +9,14 @@
 //   · `toolOutputMaxBytes`（65536）/ `toolOutputMaxLines`（2000）/ `toolResultHardLimitBytes`（102400）
 //     = 单条工具输出的上限 / 行数上限 / 单条 tool 结果硬顶（原 TOOL_OUTPUT_MAX_BYTES /
 //     TOOL_OUTPUT_MAX_LINES / HARD_MAX_TOOL_RESULT_BYTES）；
-//   · `strategy`：`fold`（省略折叠）｜ `recompute`（全重算压缩，策略切换）；
+//   · `strategy`：`fold`（找回记忆，缺省）｜ `recompute`（摘要，全重算压缩策略切换）；
 //   · `keepTurns`：轮间压缩保留最近轮数（沿用旧 compact.json 的旋钮，默认 0）。
 //   · 没写 / 非法 ⇒ 回缺省（**不抛**，压缩配置不该挡住启动）。
 //
 // 文件位置：`<home>/bot/compact/compact.yaml`（读盘 / js-yaml 解析在 diy-runtime 与 app 层，
 // 本文件是纯函数，禁止 import node:*）。
 
-/** 压缩策略切换：省略折叠（现状）｜ 全重算压缩（摘要/重算，Work #334 u5） */
+/** 压缩策略切换：找回记忆（fold，缺省）｜ 摘要（recompute，全重算压缩，Work #334 u5） */
 export type CompactStrategy = 'fold' | 'recompute';
 
 export interface CompactSettings {
