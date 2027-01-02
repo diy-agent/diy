@@ -673,6 +673,243 @@ export function kpisOf(rows: readonly CostRow[], options: { currentVersion?: str
     };
 }
 
+// ---------- 未命中口径拆分（#272 u8）：正常未命中 vs 服务器缓存过期 ----------
+//
+// 把每条的「未命中部分」（多付 wasted + 未命中 input 份额）分进互斥的桶：
+//   · fresh     正常未命中：持续工作 / 每步增量（同轮内、短间隔、命中行剩的少量新内容）
+//   · expired   服务器缓存过期：非命中、跨轮、隔了 ≥ TTL（短 TTL 外部失效）→ 外部浪费
+//   · compact   压缩换段（known-reset:compact）
+//   · other-reset 其它已知换段（known-reset 其它语义）
+//   · self      我们破坏缓存（bug）
+// 全部行恰好进一个桶 ⇒ 各桶 wasted 之和 = kpis.wasted。
+
+export type WasteBucket = 'fresh' | 'expired' | 'compact' | 'other-reset' | 'self';
+
+export const WASTE_BUCKET_ORDER: readonly WasteBucket[] = ['fresh', 'expired', 'compact', 'other-reset', 'self'];
+
+export const WASTE_BUCKET_LABEL: Record<WasteBucket, string> = {
+    fresh: '正常未命中（每步增量）',
+    expired: '服务器缓存过期（短 TTL）',
+    compact: '压缩换段',
+    'other-reset': '其它换段',
+    self: '我们破坏缓存（bug）',
+};
+
+export const WASTE_BUCKET_VAR: Record<WasteBucket, string> = {
+    fresh: '--chart-4',
+    expired: '--warning',
+    compact: '--chart-3',
+    'other-reset': '--muted-foreground',
+    self: '--destructive',
+};
+
+/** 未声明 TTL 的 provider 的默认阈值（5 分钟）——与上游 `cacheTtlLowerOf` 缺省一致 */
+export const DEFAULT_CACHE_TTL_MIN = 5;
+/** 上游声明过的 TTL（opencode-go 40m；与 server cache-state 表一致） */
+export const DECLARED_CACHE_TTL_MIN: Readonly<Record<string, number>> = {
+    'opencode-go': 40,
+};
+
+/** 缺省 TTL（ms）：按 provider 的声明 TTL 下界；没声明 = 5 分钟 */
+export function defaultCacheTtlMsOf(provider?: string | null): number {
+    const declared = DECLARED_CACHE_TTL_MIN[provider ?? ''];
+    return (declared ?? DEFAULT_CACHE_TTL_MIN) * 60_000;
+}
+
+/** 单条请求的未命中桶（互斥） */
+export function wasteBucketOf(
+    row: Pick<CostRow, 'attr' | 'hitKind' | 'sameTurn' | 'gapMin' | 'knownResetKind' | 'knownReset' | 'provider'>,
+    ttlMsOf: (provider: string) => number = defaultCacheTtlMsOf,
+): WasteBucket {
+    if (row.attr === 'self') return 'self';
+    if (row.attr === 'known-reset') return resetKindOf(row) === 'compact' ? 'compact' : 'other-reset';
+    if (row.hitKind !== 'hit' && !row.sameTurn && row.gapMin !== null && row.gapMin > 0) {
+        if (row.gapMin * 60_000 >= ttlMsOf(row.provider)) return 'expired';
+    }
+    return 'fresh';
+}
+
+export interface WasteBucketStat {
+    readonly bucket: WasteBucket;
+    readonly n: number;
+    readonly cost: number;
+    readonly wasted: number;
+    /** 未命中 input = inputTokens − cacheReadTokens */
+    readonly missTokens: number;
+    readonly inputTokens: number;
+    readonly cacheReadTokens: number;
+    /** token 加权缓存命中率 = cacheReadTokens / inputTokens */
+    readonly hitRatio: number;
+    /** 未命中占比 = missTokens / inputTokens（= 1 − hitRatio） */
+    readonly missRatio: number;
+    /** 该桶多付占全部多付的比例 = wasted / Σwasted */
+    readonly wastedShare: number;
+}
+
+/** 按未命中桶聚合（固定输出全部五桶，顺序同 WASTE_BUCKET_ORDER） */
+export function aggregateByWaste(
+    rows: readonly CostRow[],
+    ttlMsOf: (provider: string) => number = defaultCacheTtlMsOf,
+): WasteBucketStat[] {
+    const acc = new Map<WasteBucket, { n: number; cost: number; wasted: number; input: number; cacheRead: number }>();
+    for (const b of WASTE_BUCKET_ORDER) acc.set(b, { n: 0, cost: 0, wasted: 0, input: 0, cacheRead: 0 });
+    for (const r of rows) {
+        const g = acc.get(wasteBucketOf(r, ttlMsOf))!;
+        g.n += 1;
+        g.cost += r.cost;
+        g.wasted += r.wasted ?? 0;
+        g.input += r.inputTokens;
+        g.cacheRead += r.cacheReadTokens;
+    }
+    const totalWasted = [...acc.values()].reduce((s, g) => s + g.wasted, 0);
+    return WASTE_BUCKET_ORDER.map((bucket) => {
+        const g = acc.get(bucket)!;
+        const miss = Math.max(0, g.input - g.cacheRead);
+        return {
+            bucket,
+            n: g.n,
+            cost: g.cost,
+            wasted: g.wasted,
+            missTokens: miss,
+            inputTokens: g.input,
+            cacheReadTokens: g.cacheRead,
+            hitRatio: g.input > 0 ? g.cacheRead / g.input : 0,
+            missRatio: g.input > 0 ? miss / g.input : 0,
+            wastedShare: totalWasted > 0 ? g.wasted / totalWasted : 0,
+        };
+    });
+}
+
+/** 比例指标（费用页 KPI）：命中率 / 未命中占比 / 异常过期占比 / 压缩占比 */
+export interface CostRatios {
+    /** token 加权缓存命中率 = ΣcacheRead / Σinput */
+    readonly hitRatio: number;
+    /** 未命中占比 = 1 − hitRatio */
+    readonly missRatio: number;
+    /** 异常过期占比 = expiredWasted / Σwasted（多付里服务器缓存过期占多少） */
+    readonly expiredRatio: number;
+    /** 压缩占比 = compactWasted / Σwasted */
+    readonly compactRatio: number;
+    /** 正常未命中占比 = freshWasted / Σwasted */
+    readonly freshRatio: number;
+    /** 我们自己破坏缓存（bug）占比 = selfWasted / Σwasted */
+    readonly selfRatio: number;
+}
+
+export function ratiosOfWaste(stats: readonly WasteBucketStat[]): CostRatios {
+    const wasted = stats.reduce((s, g) => s + g.wasted, 0);
+    const input = stats.reduce((s, g) => s + g.inputTokens, 0);
+    const cacheRead = stats.reduce((s, g) => s + g.cacheReadTokens, 0);
+    const share = (bucket: WasteBucket): number => {
+        const w = stats.find((g) => g.bucket === bucket)?.wasted ?? 0;
+        return wasted > 0 ? w / wasted : 0;
+    };
+    const hitRatio = input > 0 ? cacheRead / input : 0;
+    return {
+        hitRatio,
+        missRatio: input > 0 ? 1 - hitRatio : 0,
+        expiredRatio: share('expired'),
+        compactRatio: share('compact'),
+        freshRatio: share('fresh'),
+        selfRatio: share('self'),
+    };
+}
+
+// ---------- 时间序列（#272 u8）：按小时 / 按日聚合（花费 + 未命中拆分 + 比例） ----------
+
+export type TrendUnit = 'hour' | 'day';
+
+export interface CostTrendBucket {
+    /** 桶起点（本地时区整点 / 零点 ms） */
+    readonly t: number;
+    readonly n: number;
+    readonly cost: number;
+    readonly wasted: number;
+    /** 命中部分成本 = cost − wasted（不低于 0） */
+    readonly hitCost: number;
+    readonly inputTokens: number;
+    readonly cacheReadTokens: number;
+    readonly freshWasted: number;
+    readonly expiredWasted: number;
+    readonly compactWasted: number;
+    readonly otherResetWasted: number;
+    readonly selfWasted: number;
+}
+
+/** 桶起点：本地时区整点 / 零点（与界面 timeStr 的本地口径一致） */
+export function trendBucketStart(at: number, unit: TrendUnit): number {
+    const d = new Date(at);
+    if (unit === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours()).getTime();
+}
+
+/** 按小时 / 日聚合成时间序列（按时间正序；空桶不补） */
+export function trendBucketsOf(
+    rows: readonly CostRow[],
+    unit: TrendUnit,
+    ttlMsOf: (provider: string) => number = defaultCacheTtlMsOf,
+): CostTrendBucket[] {
+    const acc = new Map<number, {
+        n: number;
+        cost: number;
+        wasted: number;
+        input: number;
+        cacheRead: number;
+        fresh: number;
+        expired: number;
+        compact: number;
+        otherReset: number;
+        self: number;
+    }>();
+    for (const r of rows) {
+        const t = trendBucketStart(r.at, unit);
+        let g = acc.get(t);
+        if (g === undefined) {
+            g = { n: 0, cost: 0, wasted: 0, input: 0, cacheRead: 0, fresh: 0, expired: 0, compact: 0, otherReset: 0, self: 0 };
+            acc.set(t, g);
+        }
+        const w = r.wasted ?? 0;
+        g.n += 1;
+        g.cost += r.cost;
+        g.wasted += w;
+        g.input += r.inputTokens;
+        g.cacheRead += r.cacheReadTokens;
+        const bucket = wasteBucketOf(r, ttlMsOf);
+        if (bucket === 'fresh') g.fresh += w;
+        else if (bucket === 'expired') g.expired += w;
+        else if (bucket === 'compact') g.compact += w;
+        else if (bucket === 'other-reset') g.otherReset += w;
+        else g.self += w;
+    }
+    return [...acc.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([t, g]) => ({
+            t,
+            n: g.n,
+            cost: g.cost,
+            wasted: g.wasted,
+            hitCost: Math.max(0, g.cost - g.wasted),
+            inputTokens: g.input,
+            cacheReadTokens: g.cacheRead,
+            freshWasted: g.fresh,
+            expiredWasted: g.expired,
+            compactWasted: g.compact,
+            otherResetWasted: g.otherReset,
+            selfWasted: g.self,
+        }));
+}
+
+/** 一个趋势桶的比例指标（与 ratiosOfWaste 同口径） */
+export function trendRatiosOf(b: CostTrendBucket): Pick<CostRatios, 'hitRatio' | 'missRatio' | 'expiredRatio' | 'compactRatio'> {
+    const hitRatio = b.inputTokens > 0 ? b.cacheReadTokens / b.inputTokens : 0;
+    return {
+        hitRatio,
+        missRatio: b.inputTokens > 0 ? 1 - hitRatio : 0,
+        expiredRatio: b.wasted > 0 ? b.expiredWasted / b.wasted : 0,
+        compactRatio: b.wasted > 0 ? b.compactWasted / b.wasted : 0,
+    };
+}
+
 // ---------- 格式化（与 demo 同口径） ----------
 
 export function money(x: number): string {
@@ -1201,6 +1438,13 @@ export interface CostOverviewData {
     };
     readonly compactions: ReadonlyArray<CostContextSegment & { readonly compaction: NonNullable<CostContextSegment['compaction']> }>;
     readonly totalUnpriced?: number;
+    /** 未命中口径拆分（#272 u8）：正常未命中 / 服务器缓存过期 / 压缩等（当前筛选 = catRows 口径） */
+    readonly waste?: readonly WasteBucketStat[];
+    /** 时间序列（#272 u8）：按小时 / 按日（全局时间轴，时间窗不裁剪） */
+    readonly trend?: {
+        readonly daily: readonly CostTrendBucket[];
+        readonly hourly: readonly CostTrendBucket[];
+    };
 }
 
 export interface CostRequestsPage {

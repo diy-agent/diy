@@ -41,6 +41,7 @@ import {
 import { BacktestView, CompactionStatsView } from './analysis-extras';
 import { GapCauseBars, GapHitChart } from './gap-charts';
 import { CompositionChart, FlowChart, ScatterChart, TimeChart } from './charts';
+import { TrendChart, WasteBucketBars } from './trend-charts';
 import {
     ATTR_LABEL,
     CLASS_LABEL,
@@ -53,10 +54,12 @@ import {
     num,
     pct,
     rangeLabel,
+    ratiosOfWaste,
     timeStr,
     type CostRow,
     type HighlightTarget,
     type ScatterRegion,
+    type TrendUnit,
 } from './derive';
 import { Chip, KpiCard, RequestDetail, bugReportText } from './parts';
 import {
@@ -135,6 +138,8 @@ export function CostMonitorPanel({
     const [highlight, setHighlight] = React.useState<HighlightTarget | null>(null);
     /** 视图：图-first（默认图，可切表） */
     const [view, setView] = React.useState<ViewMode>('chart');
+    /** 趋势时间序列粒度（#272 u8）：按日（默认）/ 按小时 */
+    const [trendUnit, setTrendUnit] = React.useState<TrendUnit>('day');
     /** 回测 tab 的筛选版数据（/api/cost/backtest，按当前筛选重算） */
     const [backtest, setBacktest] = React.useState<CompactionBacktest | undefined>(undefined);
     const [backtestLoading, setBacktestLoading] = React.useState(false);
@@ -670,6 +675,47 @@ export function CostMonitorPanel({
                     />
                 ) : view === 'chart' ? (
                     <>
+                        {/* #272 u8：未命中口径拆分 + 比例指标（当前筛选 / 时段）× 要求“费用异常”看服务器缓存过期 */}
+                        <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                            <div className="mb-1 flex flex-wrap items-baseline gap-2">
+                                <h3 className="text-xs font-medium">未命中口径拆分 · 正常未命中 vs 服务器缓存过期</h3>
+                                <span className="text-xs text-muted-foreground">
+                                    把「多付」拆成五桶（互斥）：正常未命中（持续工作每步增量）/ 服务器缓存过期（非命中 + 跨轮隔 ≥ TTL，短 TTL 外部浪费）/ 压缩换段 / 其它换段 / bug
+                                </span>
+                            </div>
+                            <WasteBucketBars
+                                stats={overview?.waste ?? []}
+                                ratios={ratiosOfWaste(overview?.waste ?? [])}
+                            />
+                        </section>
+
+                        {/* #272 u8：时间序列（日 / 时）—— 金额堆叠柱 + 比例折线；全局时间轴（时间窗不裁剪） */}
+                        <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                            <div className="mb-1 flex flex-wrap items-center gap-2">
+                                <h3 className="text-xs font-medium">趋势 · 按日 / 按小时</h3>
+                                <span className="text-xs text-muted-foreground">
+                                    金额堆叠（命中部分 + 未命中五桶）+ 比例折线（命中率 / 未命中占比 / 异常过期占比 / 压缩占比）· 全局时间轴（时间窗不裁剪）
+                                </span>
+                                <Tabs
+                                    value={trendUnit}
+                                    onValueChange={(v) => setTrendUnit(v === 'hour' ? 'hour' : 'day')}
+                                >
+                                    <TabsList>
+                                        <TabsTrigger value="day" data-testid="cost-trend-day">
+                                            按日
+                                        </TabsTrigger>
+                                        <TabsTrigger value="hour" data-testid="cost-trend-hour">
+                                            按小时
+                                        </TabsTrigger>
+                                    </TabsList>
+                                </Tabs>
+                            </div>
+                            <TrendChart
+                                buckets={(trendUnit === 'hour' ? overview?.trend?.hourly : overview?.trend?.daily) ?? []}
+                                unit={trendUnit}
+                            />
+                        </section>
+
                         {/* ② 剖面三图 */}
                         <div className="grid gap-3 lg:grid-cols-3">
                             <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">

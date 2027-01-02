@@ -3680,7 +3680,13 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
                 });
                 const params = parseCostViewParams((k) => url.searchParams.get(k));
-                const overview = buildCostOverview(data, params);
+                // #272 u8：未命中拆分 / 趋势的 TTL 阈值——有动态估算用估算值，没有用声明下界（5m / opencode-go 40m）
+                const overview = buildCostOverview(data, params, {
+                    ttlMsOf: (provider: string) =>
+                        cacheTtlSourceOf(cacheTtlEstimate, provider) === 'estimated'
+                            ? cacheTtlFor(cacheTtlEstimate, provider, config.compact.cacheTtlFallbackMs)
+                            : cacheTtlLowerOf(provider),
+                });
                 // Work #350 u4：压缩触发快照（与手工压缩面板同一份）—— 费用面板的 TTL 参考线 / 当前 gap / 判定条件
                 let triggers: Awaited<ReturnType<BotRuntime['compactTriggers']>>;
                 if (scope === 'chat') {

@@ -146,6 +146,35 @@ describe('cost-views：服务端过滤 / 聚合 / 分页', () => {
         expect(buildCostRequestDetail(DATA, 999)).toBeNull();
     });
 
+    it('overview：未命中口径拆分 + 时间序列（日 / 时）+ TTL 阈值注入（#272 u8）', () => {
+        const o = buildCostOverview(DATA, {});
+        const waste = o.waste ?? [];
+        expect(waste.map((w) => w.bucket)).toEqual(['fresh', 'expired', 'compact', 'other-reset', 'self']);
+        expect(waste.reduce((s, w) => s + w.n, 0)).toBe(4);
+        expect(waste.reduce((s, w) => s + w.wasted, 0)).toBeCloseTo(o.kpis.wasted);
+        // id1 = self；其余（gap 1 分钟 < 5m TTL）落 fresh
+        expect(waste.find((w) => w.bucket === 'self')?.wasted).toBeCloseTo(0.4);
+        expect(waste.find((w) => w.bucket === 'fresh')?.n).toBe(3);
+        expect(waste.find((w) => w.bucket === 'expired')?.n).toBe(0);
+
+        // 注入更短 TTL：id4（provider + 部分命中 + gap 1 分钟）→ expired
+        const short = buildCostOverview(DATA, {}, { ttlMsOf: () => 30_000 });
+        expect(short.waste?.find((w) => w.bucket === 'expired')?.wasted).toBeCloseTo(0.01);
+
+        // 时间序列：四行同在 1970-01-01 00:00 UTC，按日 / 按小时各 1 桶
+        const trend = o.trend;
+        expect(trend?.daily).toHaveLength(1);
+        expect(trend?.hourly).toHaveLength(1);
+        expect(trend?.daily[0]?.n).toBe(4);
+        expect(trend?.daily[0]?.wasted).toBeCloseTo(o.kpis.wasted);
+        expect(trend?.daily[0]?.selfWasted).toBeCloseTo(0.4);
+        // 时间窗不裁剪趋势（与①时序图同口径：timeRows）
+        const ranged = buildCostOverview(DATA, { from: 1500, to: 3500 });
+        expect(ranged.filteredCount).toBe(2);
+        expect(ranged.trend?.daily[0]?.n).toBe(4);
+        expect(ranged.waste?.reduce((s, w) => s + w.n, 0)).toBe(2);
+    });
+
     it('parseCostViewParams：查询串解析（空串不传、非法 cat 忽略）', () => {
         const q = new URLSearchParams('provider=p1&version=__current&from=10&to=20&catField=attr&catValue=self');
         const p = parseCostViewParams((k) => q.get(k));
