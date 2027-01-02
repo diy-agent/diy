@@ -242,8 +242,24 @@ export interface JournalUsageRecord {
     usage: TokenUsage;
     /** 按当时的价目算出的金额（USD）；模型没价目 ⇒ 不带，**不写 0** */
     cost?: number;
-    /** 缺省 = 主请求；`vision` = read_image 这类子请求 */
-    kind?: 'vision';
+    /** 缺省 = 主请求；`vision` = read_image 这类子请求；`summary` = 压缩摘要调用 */
+    kind?: 'vision' | 'summary';
+    /** 推理 token（`outputTokens` 的子集；上游报了才有） */
+    reasoningTokens?: number;
+    /** 总量 token（上游报的 total_tokens；没报时由上层 input+output 补） */
+    totalTokens?: number;
+    /** 上游原始 usage JSON（审计 / 以后补字段用；原样存） */
+    usageRaw?: unknown;
+    /** provider 返回的响应 id（对账用；上游给了才有） */
+    responseId?: string;
+    /** 首 token 延迟（ms；ttfb，上游/计时器给了才有） */
+    ttftMs?: number;
+    /** 失败时的错误码（errorFacts.code，如 `gateway/429`）；成功不给 */
+    errorCode?: string;
+    /** 失败时的 HTTP 状态码（拿到响应才有） */
+    httpStatus?: number;
+    /** usage 的来源：`reported` = 上游报了；`missing` = 上游没报（tokens 记 0 不可信） */
+    usageSource?: 'reported' | 'missing';
     /** 一次模型调用的耗时（毫秒；来自 onLanguageModelCallEnd 的 performance.responseTimeMs） */
     durationMs?: number;
     /**

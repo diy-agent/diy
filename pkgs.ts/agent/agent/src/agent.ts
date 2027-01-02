@@ -20,6 +20,7 @@ import { localISOString } from '@diy-agent/time';
 import { sha256Hex } from './sha256';
 
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
+import { usageBucketsOfRaw } from './usage-raw';
 import { scrubMedia } from './media-scrub';
 import { contextWithSpan, endChildSpan, startChildSpan } from './tracing';
 import { parseEnvelopeObject } from '@diy-agent/context';
@@ -187,7 +188,21 @@ export interface RunOptions {
             outputTokens: number;
             cacheReadTokens?: number;
             cacheWriteTokens?: number;
+            reasoningTokens?: number;
         };
+        /** 上游报的 total_tokens（ai-sdk 的 LanguageModelUsage.totalTokens；没报就没有） */
+        totalTokens?: number;
+        /** 上游原始 usage JSON（审计 / 补字段用；没给就没有） */
+        usageRaw?: unknown;
+        /** provider 返回的响应 id（上游给了才有） */
+        responseId?: string;
+        /** 首 token 延迟（ms；计时器给了才有） */
+        ttftMs?: number;
+        /** usage 的来源：`missing` = 上游没报（此时 tokens 记 0 不可信） */
+        usageSource?: 'reported' | 'missing';
+        /** 失败时：错误码（errorFacts.code）/ HTTP 状态 */
+        errorCode?: string;
+        httpStatus?: number;
         /** 一次模型调用的耗时（毫秒；onLanguageModelCallEnd 的 responseTimeMs） */
         durationMs?: number;
         /** 一次模型调用的起始时刻（epoch ms；onLanguageModelCallStart 记下，间隔口径用） */
@@ -802,6 +817,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             lastCallStartedAt = Date.now();
             lastCallStatus = undefined;
             lastCallFinishReason = undefined;
+            lastCallResponseId = undefined;
+            lastCallTtfbMs = undefined;
+            lastCallError = undefined;
             watchdog.beginFirst();
             // 新一次调用（含重试）：输出资源清空。重试不该把上一次的半截文本当成这次的输出
             callOutputText = '';
@@ -825,6 +843,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             );
         },
         onError: ({ error }) => {
+            // 失败请求的 errorFacts（错误码 / HTTP 状态）靠它拿到，onStepFinish 落请求账时用（#355）
+            lastCallError = error;
             agentLog.emit({
                 severityNumber: SeverityNumber.WARN,
                 body: 'LLM 请求失败（不重试）',
@@ -901,10 +921,16 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             // 复用会话落账的同一个 LanguageModelUsage：带 inputTokenDetails（cacheRead / cacheWrite），
             // 算价必须连缓存桶一起给 costOf —— 只给 inputTokens 会把缓存读按全价算（#303）
             usage?: LanguageModelUsage;
+            responseId?: string;
             performance?: { responseTimeMs?: number; timeToFirstOutputMs?: number };
         }) => {
-            if (llmSpan === undefined) return;
             const perf = event.performance ?? {};
+            // 响应 id / 首 token 延迟：不管有没有 span 都记（落请求账用，#355）
+            lastCallTtfbMs = perf.timeToFirstOutputMs;
+            if (typeof event.responseId === 'string' && event.responseId !== '') {
+                lastCallResponseId = event.responseId;
+            }
+            if (llmSpan === undefined) return;
             if (perf.responseTimeMs !== undefined) llmSpan.setAttribute('diy.llm.ms', Math.round(perf.responseTimeMs));
             if (perf.timeToFirstOutputMs !== undefined) {
                 llmSpan.setAttribute('diy.llm.ttfb_ms', Math.round(perf.timeToFirstOutputMs));
@@ -1004,10 +1030,20 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             lastStepUsage = step.usage;
             // 本步用量当场回传：会话层每步落盘 + 实时广播。**放在收尾之前** ——
             // 这一轮后面以失败 / 中断结束也照样已经报过，失败轮的花费不再凭空为 0。
+            // usage 是不是上游真报的：两个总数都是 undefined = 没报（"记 0" 不可信，记成 usage_source）
+            const usageMissing = step.usage.inputTokens === undefined && step.usage.outputTokens === undefined;
+            const failureFacts = lastCallStatus === 'error' && lastCallError !== undefined ? errorFactsOf(lastCallError) : undefined;
             await options.onStepUsage?.({
                 step: stepIndex,
                 modelKey: currentModelKey,
                 usage: tokenUsageOf(step.usage),
+                ...(step.usage.totalTokens === undefined ? {} : { totalTokens: step.usage.totalTokens }),
+                ...(step.usage.raw === undefined ? {} : { usageRaw: step.usage.raw }),
+                ...(lastCallResponseId === undefined ? {} : { responseId: lastCallResponseId }),
+                ...(lastCallTtfbMs === undefined ? {} : { ttftMs: Math.round(lastCallTtfbMs) }),
+                usageSource: usageMissing ? 'missing' : 'reported',
+                ...(failureFacts === undefined ? {} : { errorCode: failureFacts.code }),
+                ...(failureFacts?.httpStatus === undefined ? {} : { httpStatus: failureFacts.httpStatus }),
                 ...(lastCallDurationMs === undefined ? {} : { durationMs: lastCallDurationMs }),
                 ...(lastCallStartedAt === undefined ? {} : { startedAt: lastCallStartedAt }),
                 ...(lastCallEndedAt === undefined ? {} : { endedAt: lastCallEndedAt }),
@@ -1096,6 +1132,10 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let lastCallEndedAt: number | undefined;
     let lastCallStatus: 'ok' | 'error' | undefined;
     let lastCallFinishReason: string | undefined;
+    /** 最近一次模型调用的响应 id / 首 token 延迟 / 错误对象（#355 落请求账用） */
+    let lastCallResponseId: string | undefined;
+    let lastCallTtfbMs: number | undefined;
+    let lastCallError: unknown;
     const toolSpans = new Map<string, Span>();
     /** 跑过 execute 的 toolCallId（区分「入参被拒、没执行」与「执行了但失败」） */
     const executedToolCalls = new Set<string>();
@@ -1385,14 +1425,19 @@ function tokenUsageOf(usage: LanguageModelUsage): {
     outputTokens: number;
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
+    reasoningTokens?: number;
 } {
-    const read = usage.inputTokenDetails?.cacheReadTokens;
-    const write = usage.inputTokenDetails?.cacheWriteTokens;
+    // 上游 raw 在就只信 raw（没报 = undefined，而不是 ai-sdk 的 `?? 0`）
+    const fromRaw = usage.raw === undefined ? undefined : usageBucketsOfRaw(usage.raw);
+    const read = fromRaw === undefined ? usage.inputTokenDetails?.cacheReadTokens : fromRaw.cacheReadTokens;
+    const write = fromRaw === undefined ? usage.inputTokenDetails?.cacheWriteTokens : fromRaw.cacheWriteTokens;
+    const reasoning = fromRaw === undefined ? usage.outputTokenDetails?.reasoningTokens : fromRaw.reasoningTokens;
     return {
         inputTokens: usage.inputTokens ?? 0,
         outputTokens: usage.outputTokens ?? 0,
         ...(read === undefined || read === null ? {} : { cacheReadTokens: read }),
         ...(write === undefined || write === null ? {} : { cacheWriteTokens: write }),
+        ...(reasoning === undefined || reasoning === null ? {} : { reasoningTokens: reasoning }),
     };
 }
 

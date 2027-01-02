@@ -22,6 +22,7 @@ import { z } from 'zod';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import type { EnvelopeParts } from './user-envelope';
+import { usageBucketsOfRaw } from './usage-raw';
 import {
     estimateTokensOf,
     parseSummary,
@@ -110,6 +111,8 @@ export interface TokenUsage {
     cacheReadTokens?: number;
     /** 缓存写 tokens；缺省 = 上游没报（同上，不可测） */
     cacheWriteTokens?: number;
+    /** 推理 token（`outputTokens` 的子集；上游报了才有） */
+    reasoningTokens?: number;
 }
 
 export interface CompactionBudget {
@@ -747,21 +750,50 @@ function messageText(message: ModelMessage): string {
  */
 function usageOfLanguageModel(usage: unknown): TokenUsage | undefined {
     if (usage === null || typeof usage !== 'object') return undefined;
-    const raw = usage as { inputTokens?: unknown; outputTokens?: unknown; inputTokenDetails?: unknown };
+    const raw = usage as {
+        inputTokens?: unknown;
+        outputTokens?: unknown;
+        inputTokenDetails?: unknown;
+        outputTokenDetails?: unknown;
+        raw?: unknown;
+    };
     const inputTokens = typeof raw.inputTokens === 'number' ? raw.inputTokens : undefined;
     const outputTokens = typeof raw.outputTokens === 'number' ? raw.outputTokens : undefined;
     if (inputTokens === undefined && outputTokens === undefined) return undefined;
+    // 上游 raw 在就按它认缓存/推理桶（别名多；缺报 = undefined，不是 ai-sdk 的 0）
+    const buckets = raw.raw === undefined ? undefined : usageBucketsOfRaw(raw.raw);
     const details =
         raw.inputTokenDetails !== null && typeof raw.inputTokenDetails === 'object'
             ? (raw.inputTokenDetails as { cacheReadTokens?: unknown; cacheWriteTokens?: unknown })
             : undefined;
-    const read = typeof details?.cacheReadTokens === 'number' ? details.cacheReadTokens : undefined;
-    const write = typeof details?.cacheWriteTokens === 'number' ? details.cacheWriteTokens : undefined;
+    const outDetails =
+        raw.outputTokenDetails !== null && typeof raw.outputTokenDetails === 'object'
+            ? (raw.outputTokenDetails as { reasoningTokens?: unknown })
+            : undefined;
+    const read =
+        buckets !== undefined
+            ? buckets.cacheReadTokens
+            : typeof details?.cacheReadTokens === 'number'
+              ? details.cacheReadTokens
+              : undefined;
+    const write =
+        buckets !== undefined
+            ? buckets.cacheWriteTokens
+            : typeof details?.cacheWriteTokens === 'number'
+              ? details.cacheWriteTokens
+              : undefined;
+    const reasoning =
+        buckets !== undefined
+            ? buckets.reasoningTokens
+            : typeof outDetails?.reasoningTokens === 'number'
+              ? outDetails.reasoningTokens
+              : undefined;
     return {
         inputTokens: inputTokens ?? 0,
         outputTokens: outputTokens ?? 0,
         ...(read === undefined ? {} : { cacheReadTokens: read }),
         ...(write === undefined ? {} : { cacheWriteTokens: write }),
+        ...(reasoning === undefined ? {} : { reasoningTokens: reasoning }),
     };
 }
 

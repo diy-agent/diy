@@ -623,6 +623,8 @@ export class TurnEngine {
     private stepUsages: Array<{ modelKey: string; usage: TokenUsage; cost?: number; pricing?: TurnPricing }> = [];
     /** 本轮 vision 子请求（read_image）：不进上下文水位，但进结算/花费；模型可能不同于主模型 */
     private visionCalls: Array<{ modelKey: string; usage: TokenUsage; cost?: number }> = [];
+    /** 摘要子请求（压缩时调 LLM 摘要）—— 同 vision 一样进结算的花费与用量（Work #355） */
+    private summaryCalls: Array<{ modelKey: string; usage: TokenUsage; cost?: number }> = [];
     /**
      * 本轮「崩溃前已经花掉的量」（续跑才有）：`totalTurnUsage` / `turnCosts` / `usageRunning`
      * 都从它起步 —— 一个来源，三处不会各算各的（否则结算行比实时累计少一截）。
@@ -1059,6 +1061,11 @@ export class TurnEngine {
             if (call.cost !== undefined) cost = (cost ?? 0) + call.cost;
             requests += 1;
         }
+        for (const call of this.summaryCalls) {
+            usage = addTokenUsage(usage, call.usage) ?? usage;
+            if (call.cost !== undefined) cost = (cost ?? 0) + call.cost;
+            requests += 1;
+        }
         return { usage, ...(cost === undefined ? {} : { cost }), requests };
     }
 
@@ -1071,6 +1078,7 @@ export class TurnEngine {
         for (const step of this.stepUsages) total = addTokenUsage(total, step.usage);
         if (total === undefined) total = this.turnUsage;
         for (const call of this.visionCalls) total = addTokenUsage(total, call.usage);
+        for (const call of this.summaryCalls) total = addTokenUsage(total, call.usage);
         return total;
     }
 
@@ -1091,9 +1099,14 @@ export class TurnEngine {
             const vision = this.visionCalls
                 .map((call) => this.turnCostOf(call.usage, endedAt, call.modelKey))
                 .filter((item): item is NonNullable<typeof item> => item !== undefined);
+            // 摘要调用（#355）：钱在摘要那一刻已按当时价目算好（summaryCalls.cost）
+            const summaryCosts = this.summaryCalls
+                .map((call) => call.cost)
+                .filter((cost): cost is number => cost !== undefined);
             const costs = [
                 ...mainCosts,
                 ...vision.map((item) => item.cost).filter((cost): cost is number => cost !== undefined),
+                ...summaryCosts,
                 ...(resumedCost === undefined ? [] : [resumedCost]),
             ];
             const pricing = mainPricing ?? vision[0]?.pricing;
@@ -1115,9 +1128,12 @@ export class TurnEngine {
             .filter((item): item is NonNullable<typeof item> => item !== undefined);
         if (main === undefined && vision.length === 0 && this.resumedUsage?.cost === undefined) return {};
         const pricing = main?.pricing ?? vision[0]?.pricing;
-        const costs = [main?.cost, ...vision.map((item) => item.cost), this.resumedUsage?.cost].filter(
-            (cost): cost is number => cost !== undefined,
-        );
+        const costs = [
+            main?.cost,
+            ...vision.map((item) => item.cost),
+            ...this.summaryCalls.map((call) => call.cost),
+            this.resumedUsage?.cost,
+        ].filter((cost): cost is number => cost !== undefined);
         return {
             ...(pricing === undefined
                 ? {}
@@ -1855,6 +1871,7 @@ export class TurnEngine {
         this.turnUsage = undefined;
         this.stepUsages = [];
         this.visionCalls = [];
+        this.summaryCalls = [];
         // 续跑的轮：拿「同 turnId 已经花掉的量」作底。**必须在 journal.begin() 之前取** ——
         // 写完新一条 turn.start 后，重放看到的就是新的一段了（旧的那段只能靠 turnId 相同拼回来，
         // 但拿它的时机越早越不容易被别的写入干扰）。
@@ -2220,6 +2237,17 @@ export class TurnEngine {
                             ...(info.finishReason === undefined ? {} : { finishReason: info.finishReason }),
                             ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
                             ...(prefixVerdict === undefined ? {} : { prefixVerdict }),
+                            // #355：用量/观测元数据（只带真有的；没报就 NULL，不补 0）
+                            ...(info.usage.reasoningTokens === undefined
+                                ? {}
+                                : { reasoningTokens: info.usage.reasoningTokens }),
+                            ...(info.totalTokens === undefined ? {} : { totalTokens: info.totalTokens }),
+                            ...(info.usageRaw === undefined ? {} : { usageRaw: info.usageRaw }),
+                            ...(info.responseId === undefined ? {} : { responseId: info.responseId }),
+                            ...(info.ttftMs === undefined ? {} : { ttftMs: info.ttftMs }),
+                            ...(info.usageSource === undefined ? {} : { usageSource: info.usageSource }),
+                            ...(info.errorCode === undefined ? {} : { errorCode: info.errorCode }),
+                            ...(info.httpStatus === undefined ? {} : { httpStatus: info.httpStatus }),
                         });
                         this.emit({
                             type: 'usage',
@@ -2972,6 +3000,8 @@ export class TurnEngine {
             ...position,
         });
         this.emit({ type: 'compact', event });
+        // #355：摘要调用也是一次真请求 → 落 agent_turn_requests（kind='summary'）+ 计进本轮结算
+        await this.recordSummaryUsage(event);
         // 正常收口：这里才知道压掉了多少（before 是开跑时记的，after 是现在的）
         span.setAttribute('diy.compact.dropped', event.dropped);
         span.setAttribute('diy.compact.after.entries', event.after.entries);
@@ -2983,6 +3013,32 @@ export class TurnEngine {
         }
         endChildSpan(span);
         return event;
+    }
+
+    /**
+     * 摘要调用入账（Work #355）：摘要也是一次真 LLM 请求。
+     *
+     * 以前这部分只有 `agent_context_compactions.summary_*` 的 tokens（没有 cost），
+     * `turns.cost` 也不含它 —— 花费统计里这笔钱凭空没了。现在：
+     *   · 落一条 `agent_turn_requests`（kind='summary'，带 cost）；
+     *   · `summaryCalls` 累计进本轮结算（totalTurnUsage / turnCosts / usageRunning）。
+     */
+    private async recordSummaryUsage(event: CompactEvent): Promise<void> {
+        const usage = event.summaryUsage;
+        if (usage === undefined) return;
+        const modelKey = this.effectiveModelKey();
+        const priced = this.turnCostOf(usage, event.at, modelKey);
+        this.summaryCalls.push({ modelKey, usage, ...(priced?.cost === undefined ? {} : { cost: priced.cost }) });
+        await this.deps.journal?.usage({
+            turn: event.turn,
+            turnId: event.turnId,
+            step: this.stepUsages.length,
+            modelKey,
+            usage,
+            kind: 'summary',
+            ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+            ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
+        });
     }
 
     /**
@@ -3341,10 +3397,15 @@ function addTokenUsage(a: TokenUsage | undefined, b: TokenUsage | undefined): To
         a.cacheWriteTokens === undefined && b.cacheWriteTokens === undefined
             ? undefined
             : (a.cacheWriteTokens ?? 0) + (b.cacheWriteTokens ?? 0);
+    const reasoningTokens =
+        a.reasoningTokens === undefined && b.reasoningTokens === undefined
+            ? undefined
+            : (a.reasoningTokens ?? 0) + (b.reasoningTokens ?? 0);
     return {
         inputTokens: a.inputTokens + b.inputTokens,
         outputTokens: a.outputTokens + b.outputTokens,
         ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
         ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+        ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
     };
 }

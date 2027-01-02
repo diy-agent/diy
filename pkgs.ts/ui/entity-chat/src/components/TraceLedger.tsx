@@ -65,7 +65,7 @@ export interface TurnRequestView {
     turn: number;
     turnId: string;
     step: number;
-    kind: 'main' | 'vision';
+    kind: 'main' | 'vision' | 'summary';
     modelKey: string | null;
     inputTokens: number;
     outputTokens: number;

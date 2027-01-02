@@ -880,7 +880,7 @@ export function requestFromCompact(rec: Record<string, unknown>): CostRequest {
         turn: Number(rec.turn ?? 0),
         turnId: String(rec.turnId ?? ''),
         step: Number(rec.step ?? 0),
-        kind: rec.kind === 'vision' ? 'vision' : 'main',
+        kind: rec.kind === 'vision' ? 'vision' : rec.kind === 'summary' ? 'summary' : 'main',
         modelKey: typeof rec.modelKey === 'string' ? rec.modelKey : null,
         account: String(rec.account ?? env),
         ...(strOrUndef(rec.accountId) === undefined ? {} : { accountId: strOrUndef(rec.accountId) }),

@@ -46,7 +46,7 @@ export interface CostRequest {
     readonly turn: number;
     readonly turnId: string;
     readonly step: number;
-    readonly kind: 'main' | 'vision';
+    readonly kind: 'main' | 'vision' | 'summary';
     readonly modelKey: string | null;
     /** `model_key` 快照里的账号名（历史展示用；改名后旧行仍是旧名） */
     readonly account: string;
@@ -1002,7 +1002,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             turn: row.turn,
             turnId: row.turn_id,
             step: row.step,
-            kind: row.kind === 'vision' ? 'vision' : 'main',
+            kind: row.kind === 'vision' ? 'vision' : row.kind === 'summary' ? 'summary' : 'main',
             modelKey: row.model_key,
             account,
             ...(accountId === undefined ? {} : { accountId }),

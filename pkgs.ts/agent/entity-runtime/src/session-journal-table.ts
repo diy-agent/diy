@@ -344,8 +344,8 @@ export function createTableSessionJournal(
             'VALUES (?,?,?,?,?,?,?,?,?,?)',
     );
     const insertRequest = db.prepare(
-        'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, account_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, started_at, app_version, prefix_verdict) ' +
-            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, account_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, started_at, app_version, prefix_verdict, reasoning_tokens, total_tokens, usage_raw, response_id, ttft_ms, error_code, http_status, usage_source) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     );
     /** bot 归哪个 chat（`agent_bots.domain_id`；老 fixture 没有这行时留空串） */
     const chatIdOf = (): string => {
@@ -436,6 +436,14 @@ export function createTableSessionJournal(
                 record.startedAt ?? null,
                 record.appVersion ?? null,
                 record.prefixVerdict === undefined ? null : JSON.stringify(record.prefixVerdict),
+                record.reasoningTokens ?? null,
+                record.totalTokens ?? null,
+                record.usageRaw === undefined ? null : JSON.stringify(record.usageRaw),
+                record.responseId ?? null,
+                record.ttftMs ?? null,
+                record.errorCode ?? null,
+                record.httpStatus ?? null,
+                record.usageSource ?? null,
             );
             const state = readBotSessionState(db, botId, SESSION_TABLES) ?? {
                 turn: record.turn,
