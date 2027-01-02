@@ -297,6 +297,15 @@ export interface WorkContextFacts {
     readonly flowEvents?: readonly FlowEventRecord[];
     /** 动态步骤（work_steps，可选）：只有 open/waiting 的进上下文（摘要行，见 workStepLines） */
     readonly steps?: readonly WorkStepRecord[];
+    /**
+     * 工作目录（taskDir：`<数据根>/tasks/<日期>/<Work id>/`，纯派生不落库；Work #352 u8）：
+     * 白板 / 数据交换（brief.md 工作定义真源 / notes/ 白板 / files/ 数据交换）。
+     */
+    readonly workDir?: string;
+    /** brief.md 前 N 字截断摘要（文件不存在就没有；要全文自己读文件） */
+    readonly brief?: string;
+    /** 工作目录顶层小清单（少量文件名；超量截断加总数） */
+    readonly files?: readonly string[];
     /** 这个 Work 的 B 档提醒（账本空 / 有 done 待验收 / 有 open / flow 没走完 / 上一轮有人发言）；无则不投 */
     readonly hint?: string;
 }
@@ -326,6 +335,12 @@ export interface WorksContextEntry {
      */
     approvalMode?: ApprovalMode;
     flow?: WorksFlowValue;
+    /** 工作目录路径（taskDir；白板 / 数据交换：brief.md 真源 / notes/ / files/） */
+    workDir?: string;
+    /** brief.md 前 N 字截断摘要（要全文自己读文件） */
+    brief?: string;
+    /** 工作目录顶层小清单（少量文件名；目录带子项数） */
+    files?: string[];
     /** 动态步骤摘要行（只有 open / waiting 的；work_steps 全结后不出这个键） */
     steps?: string[];
     /** 未 closed 的 WorkItem 行（open / done）；全部 closed 或为空时不出这个键 */
@@ -387,6 +402,9 @@ export function worksContextValue(src: WorksContextSource): WorksContextValue | 
             ...(workPriority === undefined ? {} : { priority: workPriority }),
             approvalMode,
             ...(flow === undefined ? {} : { flow }),
+            ...(work.workDir === undefined || work.workDir === '' ? {} : { workDir: work.workDir }),
+            ...(work.brief === undefined || work.brief === '' ? {} : { brief: work.brief }),
+            ...(work.files === undefined || work.files.length === 0 ? {} : { files: [...work.files] }),
             ...(stepLines.length === 0 ? {} : { steps: stepLines }),
             counts,
             ...(activeRows.length === 0

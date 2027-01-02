@@ -8,10 +8,24 @@
 //   3. **DB 是唯一真源**。目录里只留 `journal.jsonl`（append-only 日志）与 `artifacts/`（产物）；
 //      2026-12-21 用户裁：`task.md` 导出物已删（值全在 `work_works` 里，再导一份只会漂）。
 //      存量 `task.md` 用 `sweepTaskDocs()` 一次性清掉（存 `tasks/.task-md-swept` 记号，之后不扫）。
+//   4. **工作目录（Work #352 u8）**：taskDir 升格为白板 / 数据交换（路径规则不变，不落库、不进 git）：
+//      brief.md（工作定义 / 设计，文件为真源、不新增 DB 字段）/ notes/（白板，谁都可写：
+//      `notes/<作者>-<主题>.md`）/ files/（数据交换）/ journal.jsonl、artifacts/（已有）。
+//      子目录按需创建（写的人自己 mkdir）；这里只做**只读摘要**（上下文注入 + UI 列表用）。
 //
 // 写文件失败只记日志、不影响 DB：磁盘满 / 权限不对不该让任务存不下去。
 
-import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+    appendFileSync,
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    readdirSync,
+    renameSync,
+    statSync,
+    unlinkSync,
+    writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import { localISOString } from '@diy-agent/time';
@@ -86,4 +100,126 @@ export function trashTaskDir(root: string, task: WorkRecord): void {
     const to = join(root, 'tasks', '_trash', `${dayOf(task.createdAt)}-${safeSegment(task.id)}`);
     mkdirSync(join(root, 'tasks', '_trash'), { recursive: true });
     renameSync(from, to);
+}
+
+// ── 工作目录（Work #352 u8）：brief.md 真源 + 顶层摘要 ─────────────────────────
+
+/** 工作定义文档（文件为真源，**不是 DB 字段**） */
+export const WORK_BRIEF_FILE = 'brief.md';
+/** 白板：谁都可写（`notes/<作者>-<主题>.md`，自由命名） */
+export const WORK_NOTES_DIR = 'notes';
+/** 数据交换：附件 / 导出 / 中间产物 */
+export const WORK_FILES_DIR = 'files';
+/** 上下文摘要里 brief 前 N 字（别撑爆上下文；要全文自己读文件） */
+export const WORK_BRIEF_EXCERPT_CHARS = 300;
+/** 上下文摘要里顶层小清单最多几项（超量只留总数） */
+export const WORK_DIR_LISTING_MAX = 12;
+
+/** 工作目录顶层一项（UI 列表用；隐藏项不算） */
+export interface WorkDirEntry {
+    name: string;
+    kind: 'file' | 'dir';
+    /** 文件字节数（kind=file） */
+    size?: number;
+    /** 直接子项数（kind=dir；隐藏项不算） */
+    count?: number;
+}
+
+/** 工作目录快照（UI 看：路径 + 顶层条目 + brief 全文） */
+export interface WorkDirSnapshot {
+    exists: boolean;
+    /** brief.md 全文（文件不存在 / 空文件 → 无） */
+    brief?: string;
+    entries: WorkDirEntry[];
+}
+
+/** 上下文投影用的小摘要（vars.works.<号>）：brief 前 N 字 + 顶层小清单 */
+export interface WorkDirDigest {
+    brief?: string;
+    /** 顶层小清单：文件列名、目录带子项数（`notes/ (2)`）；超量截断 + 总数 */
+    files?: string[];
+}
+
+/** 隐藏项（.DS_Store 等）不进清单 */
+function visible(name: string): boolean {
+    return !name.startsWith('.');
+}
+
+/** 顶层条目（按名字排序；目录数直接子项） */
+function listWorkDirEntries(workDir: string): WorkDirEntry[] {
+    let dirents;
+    try {
+        dirents = readdirSync(workDir, { withFileTypes: true }).filter((entry) => visible(entry.name));
+    } catch {
+        return [];
+    }
+    const entries: WorkDirEntry[] = [];
+    for (const dirent of dirents.sort((a, b) => a.name.localeCompare(b.name))) {
+        const path = join(workDir, dirent.name);
+        if (dirent.isDirectory()) {
+            let count = 0;
+            try {
+                count = readdirSync(path).filter(visible).length;
+            } catch {
+                // 读不了子目录当 0（不影响条目存在）
+            }
+            entries.push({ name: dirent.name, kind: 'dir', count });
+        } else {
+            let size: number | undefined;
+            try {
+                size = statSync(path).size;
+            } catch {
+                // 拿不到大小就不给 size
+            }
+            entries.push({ name: dirent.name, kind: 'file', ...(size === undefined ? {} : { size }) });
+        }
+    }
+    return entries;
+}
+
+/** 工作目录快照（UI「工作目录」入口用）：只读顶层 + brief.md 全文。目录不存在 → `exists: false`。 */
+export function readWorkDirSnapshot(workDir: string): WorkDirSnapshot {
+    if (!existsSync(workDir)) return { exists: false, entries: [] };
+    let brief: string | undefined;
+    try {
+        brief = readFileSync(join(workDir, WORK_BRIEF_FILE), 'utf8');
+    } catch {
+        // 没有 brief.md / 读不了：当没有（其余照给）
+    }
+    return { exists: true, ...(brief === undefined ? {} : { brief }), entries: listWorkDirEntries(workDir) };
+}
+
+/** brief 截摘要：trim 后前 N 字（超长截断并注明总字数）；空 / 无 → 无 */
+function briefExcerpt(text: string): string | undefined {
+    const trimmed = text.trim();
+    if (trimmed === '') return undefined;
+    const chars = Array.from(trimmed);
+    if (chars.length <= WORK_BRIEF_EXCERPT_CHARS) return trimmed;
+    return `${chars.slice(0, WORK_BRIEF_EXCERPT_CHARS).join('')}…（共 ${String(chars.length)} 字）`;
+}
+
+/**
+ * 上下文投影用的工作目录摘要（`vars.works.<号>` 的 workDir/brief/files）。
+ * 目录不存在 → 空对象（调用方自己给 workDir 路径，路径是纯派生的）。
+ */
+export function workDirDigest(workDir: string): WorkDirDigest {
+    if (!existsSync(workDir)) return {};
+    const out: WorkDirDigest = {};
+    try {
+        const brief = briefExcerpt(readFileSync(join(workDir, WORK_BRIEF_FILE), 'utf8'));
+        if (brief !== undefined) out.brief = brief;
+    } catch {
+        // 没有 brief.md / 读不了 → 不出 brief
+    }
+    const entries = listWorkDirEntries(workDir);
+    if (entries.length > 0) {
+        const files = entries
+            .slice(0, WORK_DIR_LISTING_MAX)
+            .map((entry) => (entry.kind === 'dir' ? `${entry.name}/ (${String(entry.count ?? 0)})` : entry.name));
+        if (entries.length > WORK_DIR_LISTING_MAX) {
+            files.push(`…（共 ${String(entries.length)} 项）`);
+        }
+        out.files = files;
+    }
+    return out;
 }
