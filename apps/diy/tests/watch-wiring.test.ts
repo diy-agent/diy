@@ -254,6 +254,36 @@ describe('mountWatchWiring（状态式收件箱）', () => {
         expect(h.incidents.get('stalled:chat:chat-1')?.resolvedAt).not.toBeNull();
     });
 
+    it('撞步数上限（max-steps）进状态箱：跨轮也留着，人响应（结局不再是 max-steps）才 resolved', async () => {
+        // Work #351：轮级事实不再只认「最后一轮」—— turnLookup 会把人未响应的 max-steps
+        // 跨轮保留（见 bot-status.ts），watch 这里只负责把它映成状态箱里的一条 stalled。
+        let outcome: 'max-steps' | undefined = 'max-steps';
+        const h = setup({
+            turnOf: async () =>
+                outcome === undefined ? undefined : { outcome, at: NOW - 1000 },
+            listWorks: async () => [],
+            listWorkItems: async () => [],
+        });
+        const first = await h.wiring.scanOnce();
+        const finding = first.agent.findings.find((f) => f.kind === 'turn-failed');
+        expect(finding?.severity).toBe('error');
+        expect(finding?.text).toContain('没干完');
+        expect(h.incidents.get('stalled:chat:chat-1')?.kind).toBe('stalled');
+        expect(
+            (h.incidents.get('stalled:chat:chat-1')?.evidence as { lastTurn?: { outcome?: string } }).lastTurn?.outcome,
+        ).toBe('max-steps');
+        expect(h.incidents.get('stalled:chat:chat-1')?.resolvedAt).toBeNull();
+
+        // 第二轮扫：还是同样结果 → 状态箱那一条仍在（不因为又扫了一轮就消失）
+        await h.wiring.scanOnce();
+        expect(h.incidents.get('stalled:chat:chat-1')?.resolvedAt).toBeNull();
+
+        // 人响应后（turnLookup 不再报 max-steps）→ 自动 resolved
+        outcome = undefined;
+        await h.wiring.scanOnce();
+        expect(h.incidents.get('stalled:chat:chat-1')?.resolvedAt).not.toBeNull();
+    });
+
     it('同一 chat 有待答 ask 时不额外报 stalled（只留 ask_pending；Work #347 u1 回归）', async () => {
         const h = setup({
             pendingAsks: [{ askId: 'a1', chatId: 'chat-1', at: NOW - 20 * 60_000, question: '要不要重启' }],

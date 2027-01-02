@@ -44,9 +44,9 @@ export function endFooterOf(reason: TurnEndReason | undefined): EndFooter | unde
             };
         case 'max-steps':
             return {
-                label: '撞到步数上限',
-                detail: `max_steps=${reason.maxSteps ?? '?'} —— 说「继续」可接上`,
-                tone: 'warn',
+                label: '撞到步数上限（没干完）',
+                detail: `max_steps=${reason.maxSteps ?? '?'} —— 活没干完，需人干预：说「继续」接着干或把任务拆小`,
+                tone: 'bad',
             };
         case 'filtered':
             return { label: '被内容策略拦截', detail: '换个说法再问，或换个模型', tone: 'warn' };

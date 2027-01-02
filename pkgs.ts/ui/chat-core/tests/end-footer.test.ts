@@ -45,11 +45,14 @@ describe('endFooterOf', () => {
         expect(footer?.tone).toBe('warn');
     });
 
-    it('撞步数上限：warn 档说「继续」可接上，不落成未知状态', () => {
+    it('撞步数上限：异常/待干预档，文案说清「没干完、需人干预」', () => {
         const footer = endFooterOf({ type: 'max-steps', maxSteps: 200 });
-        expect(footer?.label).toBe('撞到步数上限');
-        expect(footer?.tone).toBe('warn');
+        expect(footer?.label).toContain('撞到步数上限');
+        expect(footer?.label).toContain('没干完');
+        expect(footer?.tone).toBe('bad');
         expect(footer?.detail).toContain('200');
+        expect(footer?.detail).toContain('没干完');
+        expect(footer?.detail).toContain('需人干预');
         expect(footer?.detail).toContain('继续');
     });
 

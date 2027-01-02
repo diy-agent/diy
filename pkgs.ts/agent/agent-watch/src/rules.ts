@@ -22,13 +22,26 @@ const ATTENTION_OUTCOMES: ReadonlySet<AgentTurnOutcome> = new Set<AgentTurnOutco
     'stalled',
 ]);
 
-/** 失败（非「可续」）的结局：严重度更高 */
+/** 异常/待干预（严重度更高）：失败 + 撞步数上限（活没干完、要人干预） */
 const FAILURE_OUTCOMES: ReadonlySet<AgentTurnOutcome> = new Set<AgentTurnOutcome>([
     'filtered',
     'tool-mismatch',
     'failed',
     'stalled',
+    'max-steps',
 ]);
+
+/** 结局码 → 人话（文案里不甩机器码；尤其是 max-steps 要说清「没干完、需人干预」） */
+const OUTCOME_TEXT: Readonly<Record<AgentTurnOutcome, string>> = {
+    done: '正常结束',
+    truncated: '被输出上限截断',
+    'max-steps': '撞到步数上限（没干完，需人干预）',
+    filtered: '被内容策略拦截',
+    'tool-mismatch': '工具结果没回来',
+    failed: '运行失败',
+    stalled: '失联（看门狗判超时中止）',
+    interrupted: '中断（上一轮没跑完）',
+};
 
 export function isAttentionOutcome(outcome: AgentTurnOutcome): boolean {
     return ATTENTION_OUTCOMES.has(outcome);
@@ -94,16 +107,19 @@ export function turnFailedRule(): WatchRule<AgentWatchSnapshot> {
                     kind: 'turn-failed',
                     subject: subject.subject,
                     severity: failure ? 'error' : 'warn',
-                    text: `会话「${nameOf(subject)}」上一轮异常结束（${turn.outcome}）${detail}`,
+                    text: `会话「${nameOf(subject)}」上一轮异常结束（${OUTCOME_TEXT[turn.outcome] ?? turn.outcome}）${detail}`,
                     evidence: {
                         outcome: turn.outcome,
                         endedAt: turn.endedAt,
                         ...(turn.turnId === undefined ? {} : { turnId: turn.turnId }),
                         ageMs: ctx.now - turn.endedAt,
                     },
-                    suggestedAction: failure
-                        ? '查看本轮失败原因（网关 / 工具 / 看门狗），处理后重发'
-                        : '说「继续」可以接着干（或检查步数 / 输出上限）',
+                    suggestedAction:
+                        turn.outcome === 'max-steps'
+                            ? '没干完，需人干预：说「继续」接着干，或把任务拆小 / 提高步数上限'
+                            : failure
+                              ? '查看本轮失败原因（网关 / 工具 / 看门狗），处理后重发'
+                              : '说「继续」可以接着干（或检查步数 / 输出上限）',
                 });
             }
             return out;

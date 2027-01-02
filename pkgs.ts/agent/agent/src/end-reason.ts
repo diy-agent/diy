@@ -83,7 +83,8 @@ export function endReasonOf(facts: EndFacts): TurnEndReason {
     switch (facts.finishReason) {
         case 'length':
             return { type: 'max-tokens', ...budget, ...base };
-        // 撞步数上限：**不是失败** —— 活可能刚干到一半，说「继续」能接着干（与 max-tokens 同构）。
+        // 撞步数上限：**不是运行故障**，但也不是「说完/被截断」—— 活没干完，需要人干预
+        // （异常/待干预状态：说「继续」接着干，或把任务拆小）。
         // 上游把这个 finishReason 改写为 `max-steps` 的前提是「还想继续调工具」
         // （见 agent.ts 循环后那段）；模型自然说完的第 N 步不会走到这里。
         case 'max-steps':
@@ -182,7 +183,7 @@ function endItemsOf(reason: TurnEndReason, ctx: EndItemContext): Item[] {
                     id: nextId('notice'),
                     type: 'notice',
                     data: {
-                        text: `这一轮撞到步数上限（${reason.maxSteps ?? reason.steps ?? '?'} 步）先停下 —— 说「继续」接着干；反复撞就把它拆小`,
+                        text: `这一轮撞到步数上限（${reason.maxSteps ?? reason.steps ?? '?'} 步）—— 活没干完，需人干预：说「继续」接着干（反复撞就把任务拆小或提高步数上限）`,
                         kind: 'max-steps',
                         ...who,
                     },
@@ -330,7 +331,7 @@ export function adviceOf(reason: TurnEndReason): string {
         case 'max-tokens':
             return '说「继续」接上；常撞的话提高 maxOutputTokens，或让它分段写';
         case 'max-steps':
-            return '说「继续」接着干；反复撞上限就拆任务，或提高一轮的步数上限';
+            return '没干完，需人干预：说「继续」接着干；反复撞上限就把任务拆小，或提高一轮的步数上限';
         case 'filtered':
             return '换个说法再问，或换个模型';
         case 'tool-mismatch':
