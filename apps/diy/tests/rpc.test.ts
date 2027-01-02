@@ -1115,6 +1115,81 @@ describe('任务级工作流（tasks.update flowId）', () => {
             transport.close();
         }
     });
+
+    it('#352 u7 RPC 接线：saveFlow 透传 desc / saveSpec 透传 types / works.update 接 type（切 flow + 游标重置首步）', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const steps = [
+                { id: 'accept', title: '接单' },
+                { id: 'work', title: '做事' },
+                { id: 'wrap', title: '收尾' },
+            ];
+            // flows.saveFlow 透传 desc
+            const withDesc = await binding.invoke<unknown, { flows: Array<{ id: string; desc?: string }> }>(
+                'diy.flows.saveFlow',
+                { input: { id: 'normal', name: '普通工作', desc: '先看 /skill:dev-flow-index', steps } },
+            );
+            expect(withDesc.flows.find((flow) => flow.id === 'normal')?.desc).toBe('先看 /skill:dev-flow-index');
+            // 不给 desc = 沿用已有（不清掉）
+            const kept = await binding.invoke<unknown, { flows: Array<{ id: string; desc?: string }> }>(
+                'diy.flows.saveFlow',
+                { input: { id: 'normal', name: '普通工作', steps } },
+            );
+            expect(kept.flows.find((flow) => flow.id === 'normal')?.desc).toBe('先看 /skill:dev-flow-index');
+
+            // flows.saveSpec 透传 types（多 type 可指同一 flow）
+            const savedSpec = await binding.invoke<
+                unknown,
+                { specs: Array<{ id: string; types?: Array<{ id: string; name: string; flowId: string }> }> }
+            >('diy.flows.saveSpec', {
+                input: {
+                    id: 'default',
+                    name: '默认规范',
+                    flows: ['normal'],
+                    types: [
+                        { id: 'normal', name: '普通工作', flowId: 'normal' },
+                        { id: 'side', name: '支线', flowId: 'normal' },
+                    ],
+                },
+            });
+            expect(savedSpec.specs.find((spec) => spec.id === 'default')?.types).toEqual([
+                { id: 'normal', name: '普通工作', flowId: 'normal' },
+                { id: 'side', name: '支线', flowId: 'normal' },
+            ]);
+
+            // works.update 接 type：先走一步再换 type → flow 切到 type 的 flow 且游标重置到首步
+            await binding.invoke('diy.works.update', { input: { id: 'task:t-001', flowId: 'normal' } });
+            await binding.invoke(
+                'diy.flows.assess',
+                { input: { id: 'task:t-001', to: 'work' } },
+                { header: { actor: { kind: 'human' } } },
+            );
+            const switched = await binding.invoke<
+                unknown,
+                { typeId?: string; flowId?: string | null; flowCurrent?: string | null }
+            >('diy.works.update', { input: { id: 'task:t-001', type: 'side' } });
+            expect(switched.typeId).toBe('side');
+            expect(switched.flowId).toBe('normal');
+            expect(switched.flowCurrent).toBe('accept');
+
+            // data.type 不能绕过顶层校验（不掉 typeId）
+            const bypassed = await binding.invoke<unknown, { typeId?: string }>('diy.works.update', {
+                input: { id: 'task:t-001', data: { type: 'nope' } },
+            });
+            expect(bypassed.typeId).toBe('side');
+            // type 与 flowId 不能同时给
+            await expect(
+                binding.invoke('diy.works.update', { input: { id: 'task:t-001', type: 'normal', flowId: 'normal' } }),
+            ).rejects.toThrow('不能同时给');
+            // 不存在的 type 拒切
+            await expect(
+                binding.invoke('diy.works.update', { input: { id: 'task:t-001', type: 'nope' } }),
+            ).rejects.toThrow('没有工作类型');
+        } finally {
+            transport.close();
+        }
+    });
 });
 
 describe('附件：字节进 / 字节出', () => {

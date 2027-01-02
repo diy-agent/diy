@@ -2977,6 +2977,7 @@ async function workRowOf(
         closedAt: number | null;
         createdAt: number;
         updatedAt: number;
+        typeId?: string | null;
         flowId?: string | null;
         flowCurrent?: string | null;
         approvalMode?: string | null;
@@ -3018,6 +3019,7 @@ async function workRowOf(
         projectId: work.projectId,
         ...(work.dir === null ? {} : { dir: work.dir }),
         ...(work.closedAt === null ? {} : { closedAt: work.closedAt }),
+        ...(work.typeId === undefined || work.typeId === null ? {} : { typeId: work.typeId }),
         ...(work.flowId === undefined || work.flowId === null ? {} : { flowId: work.flowId }),
         ...(work.flowCurrent === undefined || work.flowCurrent === null ? {} : { flowCurrent: work.flowCurrent }),
         ...(work.approvalMode === undefined || work.approvalMode === null ? {} : { approvalMode: work.approvalMode }),
@@ -5732,6 +5734,18 @@ export async function createDiyApp(opts: {
                 },
                 update: async ({ input, ctx }) => {
                     // 批 24 v3：task 级工作流（默认工作态：选流 = 工作流态 / null = 普通态）+ 审批挡覆写
+                    if (input.type !== undefined && input.flowId !== undefined) {
+                        throw new Error('type 与 flowId 不能同时给（type 已派生 flow；要切流只给 type）', {
+                            cause: { code: 'work/bad-type' },
+                        });
+                    }
+                    // Work #352 u7：换 type 直接切到该 type 的 flow + 游标重置首步（store.setWorkType）
+                    if (input.type !== undefined) {
+                        await store.setWorkType(input.id, input.type, {
+                            catalog: flowsConfig,
+                            by: actorOfCtx(ctx).kind,
+                        });
+                    }
                     let flowIdPatch: { flowId: string | null } | Record<string, never> = {};
                     if (input.flowId !== undefined) {
                         const before = (await store.workOf(input.id))?.flowId ?? null;
@@ -5791,6 +5805,8 @@ export async function createDiyApp(opts: {
                             // flowId / approvalMode / intent 只认顶层字段（走校验）；data 里的同名键不能绕过
                             ...(() => {
                                 const rest = { ...input.data };
+                                // type 只认顶层字段（走 setWorkType 校验）；data 里的同名键不能绕过
+                                delete rest['type'];
                                 delete rest['flowId'];
                                 delete rest['approvalMode'];
                                 delete rest['intent'];
@@ -6971,6 +6987,7 @@ export async function createDiyApp(opts: {
                         ...(input.id === undefined ? {} : { id: input.id }),
                         name: input.name,
                         flows: input.flows,
+                        ...(input.types === undefined ? {} : { types: input.types }),
                     });
                     flowsConfig = catalog;
                     return { ...catalog, spec };
@@ -6995,6 +7012,7 @@ export async function createDiyApp(opts: {
                     const { flow, catalog } = await saveFlow(config.home, {
                         ...(input.id === undefined ? {} : { id: input.id }),
                         name: input.name,
+                        ...(input.desc === undefined ? {} : { desc: input.desc }),
                         steps: input.steps,
                     });
                     flowsConfig = catalog;
