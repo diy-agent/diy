@@ -17,7 +17,7 @@ updated: 2026-12-20
 
 ## prod
 
-生产 = 全局 `diy`（数据根 `~/.diy`）：`diy home` 看数据根 · `diy list` 列本机实例 · `diy port` 取当前数据根端口 · `diy web` 前台起服务（已有实例→复用）。
+生产 = 全局 `diy`（数据根 `~/.diy`）：`diy home --home ~/.diy` 看数据根 · `diy list` 列本机实例 · `diy port --home ~/.diy` 取当前数据根端口 · `diy web --home ~/.diy --mode production` 前台起服务（已有实例→复用）。**`--home` 必传（核心没有生产缺省）；`diy web` 的 `--mode` 也必传**。
 
 ## dev
 
@@ -33,4 +33,4 @@ updated: 2026-12-20
 
 ## verify
 
-lab 起来后看 `app.port`；`diy home` / `diy port` 可确认本数据根的实例。数据根/变体验证别靠猜，读 `rule/dev#instance-lifecycle`。
+lab 起来后看 `app.port`；`diy home --home <数据根>` / `diy port --home <数据根>` 可确认本数据根的实例。数据根/变体验证别靠猜，读 `rule/dev#instance-lifecycle`。

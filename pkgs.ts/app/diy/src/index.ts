@@ -24,12 +24,12 @@ import {
     findHomeInstances,
     isPidAlive,
     needsHomeMigrationSync,
+    appOptions,
     parseEntryOptions,
     probeMine,
     prodHomeDir,
     readStartupError,
     resolveConfig,
-    serverOptions,
     stopPidTree,
     toOverrides,
     type ConfigOverrides,
@@ -133,12 +133,14 @@ void launchAppShell({
 
     preReady: async ({ home }) => {
         serverStarting = false;
-        const parsed = parseEntryOptions(serverOptions, shellArgv(), SHELL_USAGE);
+        // 壳固定 production（`--mode` 不进壳的选项面）；数据根缺省由**壳这个入口**自己定：
+        // `earlyHome`（`--home` 或 ~/.diy）显式传给核心 —— `resolveHome` 不再有生产缺省（default-params P0）。
+        const parsed = parseEntryOptions(appOptions, shellArgv(), SHELL_USAGE);
         if (parsed.exit !== null) {
             if (parsed.exit !== 0) app.exit(parsed.exit);
             return 'cancel';
         }
-        overrides = toOverrides(parsed.input);
+        overrides = { ...toOverrides(parsed.input), home: home };
 
         // 数据根 / 端口 / 端口记录：走 diy 自己的配置裁决（与 `diy web` 同一份真源）
         config = await resolveConfig({ moduleDir: import.meta.dirname, mode: 'production', overrides });

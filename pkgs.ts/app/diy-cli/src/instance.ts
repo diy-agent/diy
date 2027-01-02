@@ -22,6 +22,7 @@ import {
     APP_ID,
     isProdHome,
     resolveConfig,
+    resolveHome,
     samePath,
     type ConfigOverrides,
     type DiyConfig,
@@ -76,7 +77,7 @@ export const instanceApi = RpcSchema.group({
                     output: z.object({ instances: z.array(InstanceRow) }),
                 }),
                 stop: RpcSchema.unary({
-                    desc: `停实例：缺省 = --home（缺省生产根 ~/.diy）；--all = 本机全部；--worktree <dir> = 那个 worktree 的全部
+                    desc: `停实例：缺省 = --home（**必传**，如 ~/.diy）；--all = 本机全部；--worktree <dir> = 那个 worktree 的全部
 ⚠️ **禁止 agent 自动重启 / 停止生产实例**（#119）：目标为生产根（~/.diy）时，从 diy 实例 / agent 工具里
 长出来的命令带 \`DIY_AGENT_HOSTED\` 标记，会被直接拒绝——agent 只能起停 lab / test 数据根；生产重启 / 停止
 留给用户手动（人在终端敲）。“换产物 / 改配置”= 重启生产，也是这同一条：请用户来。`,
@@ -91,12 +92,12 @@ export const instanceApi = RpcSchema.group({
                     output: z.object({ stopped: z.number(), instances: z.array(InstanceRow) }),
                 }),
                 port: RpcSchema.unary({
-                    desc: `本数据根实例的实际端口（给脚本用；没有在跑的实例 → 退出码 1）`,
+                    desc: `本数据根实例的实际端口（给脚本用；--home 必传；没有在跑的实例 → 退出码 1）`,
                     input: { ...configShape },
                     output: z.number(),
                 }),
                 home: RpcSchema.unary({
-                    desc: `本数据根（给脚本用；裁决规则同 --home）`,
+                    desc: `本数据根（给脚本用；--home 必传，裁决规则同 resolveHome）`,
                     input: { ...configShape },
                     output: z.string(),
                 }),
@@ -175,18 +176,28 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
         instance: {
             list: async () => ({ instances: (await readAppRecords(dir, APP_ID)).map(rowOf) }),
             stop: async ({ input }) => {
-                const config = await configOf(moduleDir, input);
+                // 缺省目标（既没 `--all` 也没 `--worktree`）才需要裁决 `--home`（现在必传）；
+                // `--all` / `--worktree` 不需要数据根。先只裁决数据根 + 过 #119 守卫，
+                // **在 resolveConfig（会跑模型配置自动迁移等写路径）之前**。
+                const defaultTarget = input.all !== true && input.worktree === undefined;
+                const home = defaultTarget
+                    ? resolveHome({
+                          mode: 'production',
+                          explicit: input.home,
+                          allowProdHome: input.allowProdHome,
+                      }).home
+                    : null;
                 const records = (await readAppRecords(dir, APP_ID)).filter((rec) => {
                     if (input.all === true) return true;
                     if (input.worktree !== undefined) {
                         return rec.worktree !== null && samePath(rec.worktree, input.worktree);
                     }
-                    return samePath(rec.diyHome, config.home);
+                    return home !== null && samePath(rec.diyHome, home);
                 });
                 // 禁止 agent 停生产实例（#119）：缺省目标（= --home）或记录里任何一个生产根都算触及 prod。
-                const defaultTarget = input.all !== true && input.worktree === undefined;
                 const touchesProd =
-                    (defaultTarget && isProdHome(config.home)) || records.some((rec) => isProdHome(rec.diyHome));
+                    (defaultTarget && home !== null && isProdHome(home)) ||
+                    records.some((rec) => isProdHome(rec.diyHome));
                 assertAgentProdLifecycleAllowed({ action: 'stop', touchesProd });
                 const stopped: InstanceRecord[] = [];
                 for (const rec of records) {
@@ -194,7 +205,8 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
                 }
                 // 注册表没记录时，拿 app.port 里的端口试一次（老版本起的无注册表实例）。
                 // 记录不证明存活，只是候选地址；身份仍由回包校验。
-                if (stopped.length === 0 && input.all !== true && input.worktree === undefined) {
+                if (defaultTarget && stopped.length === 0) {
+                    const config = await configOf(moduleDir, input);
                     const mine = await probeIt(config);
                     if (mine !== null && (await stopOne(mine.pid))) {
                         const now = localISOString(new Date());

@@ -41,7 +41,7 @@ npm i -g @diy-agent/diy            # 正式版（dist-tag=latest）
 npm i -g @diy-agent/diy@next       # 实验版（dist-tag=next）
 npx @diy-agent/diy@next            # 不装全局、直接跑
 diy app                            # 起窗口（首次自动准备 Electron 二进制）
-diy web                            # 起服务（浏览器访问 / 或给本机其它客户端用）
+diy web --home ~/.diy --mode production   # 起服务（浏览器访问 / 或给本机其它客户端用）；--home / --mode 必传
 diy electron --check               # 只检查 Electron 二进制是否就绪
 diy --version
 ```
@@ -54,11 +54,11 @@ diy --version
   ① `diy app` 起之前自动侦测：需要迁移（旧 `~/.diy2` 有库 / `~/.diy` 有旧残留）→ **打开迁移页**（不弹框退出）：
   页面上列步骤，点「开始迁移」依次停旧实例 → `~/.diy` 整份改名 `~/.diy1.backup`（只改名，不拷贝）→ `~/.diy2` 全量搬进 `~/.diy`（`diy2.db`→`diy.db`）→ 自动重启进主界面；
   两份都有现行 `diy.db`（conflict）→ 页面让用户选保留哪份（另一份改名备份）；关闭迁移页不迁 = 不改数据、退出；
-  ② `diy web` 起之前：旧家无活实例时自动迁；有活实例报错（`--restart` 会先停旧实例再迁）；
+  ② `diy web --migrate-home` 起之前才迁（缺省不自动迁；没加 flag 时检测到可迁项就报错要求显式加）：旧家无活实例时迁，有活实例报错（`--restart` 先停旧实例再迁）；
   ③ 想显式跑 / 先看计划：`diy migrate-home`（停本机 diy 实例后搬；`--dry-run` 只打印）；
   ④ 旧家还有活实例 + 桌面端：迁移页里点开始会先停掉它们（整棵进程树）再迁。
 - 其他机器：装完直接 `diy app`；数据与模型配置都在 `~/.diy`（`diy.db` / `sessions` / `model.yaml` /
-  `providers.custom.yaml`），整目录拷过去即可（或直接跑 `diy migrate-home` 接旧 `~/.diy2`）；无桌面环境的机器用 `diy web` 跑服务端。
+  `providers.custom.yaml`），整目录拷过去即可（或直接跑 `diy migrate-home` 接旧 `~/.diy2`）；无桌面环境的机器用 `diy web --home ~/.diy --mode production` 跑服务端。
 - 版本规则（SemVer 2.0.0）：正式版 `x.y.z` 发 `latest`；实验版 `<下一正式版>-next.<n>` 发 `next`
   —— `npm i pkg` 永远拿正式版，`npm i pkg@next` 才拿实验版；`--version` 只改发行物，不动仓内版本。
 

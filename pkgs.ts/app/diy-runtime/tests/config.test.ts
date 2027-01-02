@@ -93,10 +93,12 @@ describe('resolvePort', () => {
 });
 
 describe('resolveHome', () => {
-    it('生产缺省 ~/.diy；非生产**没给就报错**（不再按 launch 推导）', () => {
-        expect(resolveHome({ mode: 'production' }).home).toBe(prodHome());
+    it('**任何 mode 没给就报错**：生产不再缺省 ~/.diy（default-params P0）；也不再按 launch 推导', () => {
+        expect(() => resolveHome({ mode: 'production' })).toThrow(/必须显式给数据根/);
         expect(() => resolveHome({ mode: 'development' })).toThrow(/必须显式给数据根/);
         expect(() => resolveHome({ mode: 'test' })).toThrow(/必须显式给数据根/);
+        // 生产根得由入口显式传
+        expect(resolveHome({ mode: 'production', explicit: prodHome() }).home).toBe(prodHome());
     });
 
     it('非生产拿到生产根 → 抛错（不静默回落，写脏真库是更坏的结局）', () => {
@@ -297,8 +299,24 @@ describe('resolveConfig', () => {
         expect(config.buildRoot).toBe(join(config.appRoot, 'build', 'prod'));
     });
 
+    it('护栏：没给 home ⇒ 必须显式给数据根（生产也不例外）', async () => {
+        await expect(resolveConfig({ moduleDir: APP_ROOT, mode: 'production', overrides: {} })).rejects.toThrow(
+            /必须显式给数据根/,
+        );
+    });
+
     it('护栏：测试进程里 resolveConfig 落到生产数据根 ⇒ 直接抛（防误迁生产配置）', async () => {
-        await expect(resolveConfig({ moduleDir: APP_ROOT, mode: 'production' })).rejects.toThrow(/生产数据根/);
+        await expect(
+            resolveConfig({ moduleDir: APP_ROOT, mode: 'production', overrides: { home: prodHome() } }),
+        ).rejects.toThrow(/生产数据根/);
+    });
+
+    it('护栏：mode 必传——运行时缺 mode 也报错（不是仅 TS 约束）', async () => {
+        await expect(
+            resolveConfig({ moduleDir: APP_ROOT, overrides: { home: tmp() } } as unknown as Parameters<
+                typeof resolveConfig
+            >[0]),
+        ).rejects.toThrow(/必须显式给 mode/);
     });
 
     it('tools 来自参数；压缩预算不再是参数（全局常量）', async () => {

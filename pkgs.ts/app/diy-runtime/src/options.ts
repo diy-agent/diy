@@ -17,18 +17,18 @@ import { z } from 'zod';
 import '@diy-agent/rpc'; // `.cliOption()` 的 zod 扩展（副作用补丁，必须在 zod 链之前 import）
 import { parseOptions } from '@diy-agent/rpc/cli';
 
-import type { ConfigOverrides } from './config';
+import type { ConfigOverrides, DiyEnv } from './config';
 
-/** 数据根缺省的说明文案（缺省值由 server/config.ts 裁决，这里只说规则） */
-const HOME_DESC = '数据根（缺省：生产 ~/.diy；非生产必须显式给）';
+/** 数据根必传的说明文案（核心 `resolveHome` 不再有缺省，生产入口由入口自己显式传 `~/.diy`） */
+const HOME_DESC = '数据根（**必传**：核心没有缺省；生产根 ~/.diy 由入口显式传）';
 
 export const ENV_VALUES = ['production', 'development', 'test'] as const;
 
 /**
  * 配置类选项的字段（**不是**完整 schema：各命令 / 各入口自己认为哪些有缺省）。
  *
- * 用 shape 而不是整个 object 复用：生产入口的 `mode` 缺省 production、dev 入口缺省
- * development —— 同一批字段，不同的入口语义。
+ * 用 shape 而不是整个 object 复用：生产入口的 `mode` 必须显式传、dev 入口缺省
+ * development（安全方向）—— 同一批字段，不同的入口语义。
  */
 export const configShape = {
     home: z.string().optional().cliOption({ placeholder: 'dir', desc: HOME_DESC }),
@@ -75,14 +75,16 @@ export const configOptions = z.object(configShape);
 
 export type ConfigOptions = z.infer<typeof configOptions>;
 
-/** 服务端入口：`mode` 缺省 production（`diy web` / staging 都用它） */
+/** 服务端入口：`mode` **必传**（不再缺省 production —— 漏传即参数错误；default-params R2） */
 export const serverOptions = z.object({
     ...configShape,
     mode: z
-        .enum(ENV_VALUES)
-        .default('production')
-        .cliOption({ desc: '运行环境（缺省 production；staging 用 development）' }),
+        .enum(ENV_VALUES, { error: '运行环境必传：--mode production|development|test（生产传 production）' })
+        .cliOption({ desc: '运行环境（**必传**：production / development / test；staging 用 development）' }),
 });
+
+/** 桌面壳（Electron）入口：固定 production（壳只起本机生产实例），不收 `--mode`；其余字段同 configShape */
+export const appOptions = z.object({ ...configShape });
 
 /** dev 入口：`mode` 缺省 development（写进代码，不靠环境变量） */
 export const devOptions = z.object({
@@ -125,7 +127,7 @@ export function toOverrides(input: Partial<ConfigOptions>): ConfigOverrides {
  * 唯一输入面（它同样不读环境）。这里不准备任何「已裁决」的值 —— 端口传**原始** `--port`
  * （传实际端口会把「0 = 内核分配」这种意图丢掉），数据根传原始 `--home`。
  */
-export function toArgv(overrides: ConfigOverrides): string[] {
+export function toArgv(overrides: ConfigOverrides, mode?: DiyEnv): string[] {
     const out: string[] = [];
     const push = (flag: string, value: string | number | undefined): void => {
         if (value !== undefined) out.push(flag, String(value));
@@ -142,7 +144,8 @@ export function toArgv(overrides: ConfigOverrides): string[] {
     push('--db-mode', overrides.dbMode);
     if (overrides.allowProdHome === true) out.push('--allow-prod-home');
     push('--resume', overrides.resume);
-    return out;
+    // `--mode` 由入口声明显式传（服务端入口的 mode 是必传项）；不给就不写（dev 入口自带缺省）
+    return mode === undefined ? out : ['--mode', mode, ...out];
 }
 
 /** `parseEntryOptions` 的结果：要么拿到 input，要么该退出（help / 用法错） */

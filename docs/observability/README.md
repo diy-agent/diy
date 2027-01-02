@@ -41,9 +41,9 @@
 ### 2. `diy ops health` —— bot 自己用
 
 ```bash
-diy ops health                 # 读 <home>/app.port，打 /api/health
-diy ops health --port 5192     # 显式指定
-diy ops health --port 0        # 实例没跑：只报数据体积（读文件系统，不需要进程）
+diy ops health --home ~/.diy            # 读 <home>/app.port，打 /api/health（--home 必传）
+diy ops health --home ~/.diy --port 5192 # 显式指定
+diy ops health --home ~/.diy --port 0    # 实例没跑：只报数据体积（读文件系统，不需要进程）
 ```
 
 退出即给一句话，例如：`健康：bad · lag —— 事件循环最大延迟 6.50s（…）｜CPU 不高却在等 → …`

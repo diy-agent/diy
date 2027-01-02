@@ -5,7 +5,7 @@
 // 而且改的是历史条目 —— 放进 `createDiyApp` 的同步装配段就是拿启动时间换库体积。
 // 运维动作就该由人挑时间做（`diy stop` → `diy runs offload` → `diy web`）。
 //
-// `--dry-run` 是默认的第一次跑法：只统计「会搬多少条 / 多少 MB」，一个字不改。
+// 缺省只统计「会搬多少条 / 多少 MB」，一个字不改；真搬必须显式 `--apply`（default-params P0）。
 
 import { openDb } from '@diy-agent/sqlite';
 
@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 
 import { offloadExistingToolOutputs } from '@diy-agent/entity-runtime';
-import { dbPathOf, prodHomeDir } from '@diy-agent/diy-runtime';
+import { dbPathOf } from '@diy-agent/diy-runtime';
 
 const OffloadStats = z.object({
     scanned: z.number(),
@@ -22,6 +22,8 @@ const OffloadStats = z.object({
     stayed: z.number(),
     failed: z.number(),
     bytesMoved: z.number(),
+    /** true = 只统计（缺省），没改库没写盘；`--apply` 才为 false */
+    dryRun: z.boolean(),
 });
 
 export const runsApi = RpcSchema.group({
@@ -29,26 +31,26 @@ export const runsApi = RpcSchema.group({
         runs: RpcSchema.group({
             desc:
                 '运行产物（`<home>/runs/`：工具输出 / 作业日志）的维护。' +
-                '\n\n**存量库第一次瘦身 → `diy runs offload --dry-run` 看会搬多少，再去掉 dry-run 真跑**；' +
+                '\n\n**存量库第一次瘦身 → `diy runs offload --home ~/.diy` 看会搬多少，确认后加 `--apply` 真跑**；' +
                 '跑完 `VACUUM` 才把空间还给文件系统。',
             children: {
                 offload: RpcSchema.unary({
                     desc:
                         '把库里超过 64KB 的工具输出正文搬到 `<home>/runs/tool/<日>/<房间>/<callId>.txt`，' +
-                        '条目改写为 `data.output` 引用（幂等：重跑只搬新的）',
+                        '条目改写为 `data.output` 引用（幂等：重跑只搬新的）。' +
+                        '\n\n**缺省只统计（不改库、不写盘）；加 `--apply` 才真的搬**',
                     input: {
                         home: z
-                            .string()
-                            .optional()
-                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
+                            .string({ error: '数据根必传：--home <dir>（生产：~/.diy）' })
+                            .min(1, '数据根不能为空：--home <dir>（生产：~/.diy）')
+                            .cliOption({ placeholder: 'dir', desc: '数据根（**必传**；核心没有缺省）' }),
                         db: z
                             .string()
                             .optional()
                             .cliOption({ placeholder: 'file', desc: '库文件（缺省 <home>/diy.db）' }),
-                        dryRun: z
-                            .boolean()
-                            .default(false)
-                            .cliOption({ desc: '只统计，不改库、不写盘（第一次先用它）' }),
+                        apply: z.boolean().optional().cliOption({
+                            desc: '真的搬（改库 + 写盘）；缺省只统计',
+                        }),
                     },
                     output: OffloadStats,
                 }),
@@ -59,18 +61,20 @@ export const runsApi = RpcSchema.group({
 
 export function runsHandlers(): {
     runs: {
-        offload: (req: { input: { home?: string; db?: string; dryRun: boolean } }) => z.infer<typeof OffloadStats>;
+        offload: (req: { input: { home: string; db?: string; apply?: boolean } }) => z.infer<typeof OffloadStats>;
     };
 } {
     return {
         runs: {
             offload({ input }) {
-                const home = input.home ?? prodHomeDir();
+                const home = input.home;
                 const file = input.db ?? dbPathOf(home);
+                // 默认只统计；真搬必须显式 `--apply`（default-params：写盘不得缺省）
+                const dryRun = input.apply !== true;
                 // openDb 默认 busy_timeout 5000：在线跑（实例还开着）时最多等 5s 拿写锁，不当场 SQLITE_BUSY
                 const db = openDb(file);
                 try {
-                    return offloadExistingToolOutputs(db, { dataRoot: home, dryRun: input.dryRun });
+                    return { ...offloadExistingToolOutputs(db, { dataRoot: home, dryRun }), dryRun };
                 } finally {
                     db.close();
                 }

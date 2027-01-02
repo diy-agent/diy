@@ -343,7 +343,12 @@ export function cliEntryOf(appRoot: string): string {
 }
 
 /**
- * 数据根裁决：显式 `--home` 优先；生产缺省 `~/.diy`；**非生产没给直接抛错**。
+ * 数据根裁决：显式 `--home` 必传；**没给就抛错（不分 mode）** —— 核心没有生产缺省 `~/.diy`。
+ *
+ * 为什么不再有生产缺省（2026-12-29 事故，default-params P0）：`resolveConfig` 的 `mode` 曾缺省
+ * `production`，叠加这里的 production 缺省 `~/.diy` —— 测试 / 脚本只传 `overrides` 或漏传 `home`
+ * 时直接落到**生产数据根**，把生产 `model.yaml` 迁走了。缺省值不是「方便」，而是把生产根设为
+ * 默认目标。现在生产入口（`diy web` / 服务端入口 / 桌面壳）由**入口自己**显式算出 `~/.diy` 传进来。
  *
  * 为什么不再按 launch 推导（2026-11-23 裁）：那条回落把数据根放进 `<appRoot>/build/<launch>/home`，
  * 也就是**产物树**里 —— `sha.sh clean` = `rm -rf ./build`，一次自愈就把库删了（真发生过）。
@@ -358,10 +363,9 @@ export function resolveHome(opts: {
 }): { home: string } {
     const explicit = opts.explicit?.trim();
     if (explicit === undefined || explicit === '') {
-        if (opts.mode === 'production') return { home: prodHomeDir() };
         throw new Error(
-            '非生产实例必须显式给数据根：--home <dir>（或 DIY_HOME=<dir>）' +
-                ' —— 生产入口缺省 ~/.diy，非生产不再按 launch 推导路径',
+            '必须显式给数据根：--home <dir>（生产：~/.diy）—— 核心不再有生产缺省；' +
+                '生产入口由入口自己显式传 ~/.diy',
             { cause: { code: 'config/home-required' } },
         );
     }
@@ -447,7 +451,7 @@ export async function writePortFile(file: string, port: number): Promise<void> {
  * 这些读操作一律走 `fs/promises`（##408 sync-io 护栏；启动期「没有并发」不是留同步 IO 的理由 ——
  * 全仓口径统一才不会有人照着抄一个进去）。
  */
-export async function resolveConfig(opts?: {
+export async function resolveConfig(opts: {
     /** 调用方所在目录（用来向上找 appRoot / repoRoot）；发布形态给 bin 目录即可 */
     moduleDir?: string;
     /**
@@ -459,13 +463,19 @@ export async function resolveConfig(opts?: {
      * 不给就退回 `process.cwd()`（那正是人敲命令的地方）。
      */
     launchDir?: string;
-    /** 入口声明的环境（生产入口 production，dev 入口 development，测试 test） */
-    mode?: DiyEnv;
-    /** argv 解析后的参数（声明在 src/cli/options.ts） */
-    overrides?: ConfigOverrides;
+    /** 入口声明的环境（**必传**：生产入口 production，dev 入口 development，测试 test；禁止缺省 production） */
+    mode: DiyEnv;
+    /** argv 解析后的参数（声明在 src/cli/options.ts）；**必传**（没有 overrides 就没有数据根） */
+    overrides: ConfigOverrides;
 }): Promise<DiyConfig> {
-    const mode: DiyEnv = opts?.mode ?? 'production';
-    const overrides = opts?.overrides ?? {};
+    const mode: DiyEnv = opts.mode;
+    if (mode !== 'production' && mode !== 'development' && mode !== 'test') {
+        throw new Error(
+            `resolveConfig 必须显式给 mode（production / development / test），收到 ${JSON.stringify(mode)}`,
+            { cause: { code: 'config/mode-required' } },
+        );
+    }
+    const overrides = opts.overrides;
     const moduleDir = opts?.moduleDir ?? process.cwd();
     const appRoot = (await findAppRoot(moduleDir)) ?? (await findAppRoot(join(moduleDir, '..'))) ?? resolve(moduleDir);
     const repoRoot = (await findRepoRoot(appRoot)) ?? null;

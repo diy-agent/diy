@@ -25,11 +25,15 @@ import { RpcSchema } from '@diy-agent/rpc';
 
 import {
     autoSettleHomeMigration,
+    ENV_VALUES,
     isProdHome,
+    needsHomeMigrationSync,
     resolveConfig,
+    resolveHome,
     serverEntryOf,
     webDirOf,
     type ConfigOverrides,
+    type DiyEnv,
     type DiyConfig,
 } from '@diy-agent/diy-runtime';
 import { probe, probeMine } from '@diy-agent/diy-runtime';
@@ -58,6 +62,15 @@ function urlOf(port: number): string {
 /** web 的入参形状（单独一段：`WebInput` 要能精确推导，`inputSchema` 的类型是宽的 `z.ZodType`） */
 const webInputShape = {
     ...configShape,
+    // `--home` / `--mode` **必传**（default-params P0）：原来缺省 = 生产根 ~/.diy + production，
+    // 脚本漏传就直接写生产根；现在由命令行显式声明（不带即参数错误，旧脚本在兼容期帮助下改掉）。
+    home: z
+        .string({ error: '数据根必传：--home <dir>（生产：~/.diy）' })
+        .min(1, '数据根不能为空：--home <dir>（生产：~/.diy）')
+        .cliOption({ placeholder: 'dir', desc: '数据根（**必传**：生产传 ~/.diy；核心没有缺省）' }),
+    mode: z
+        .enum(ENV_VALUES, { error: '运行环境必传：--mode production|development|test' })
+        .cliOption({ desc: '运行环境（**必传**：production / development / test）' }),
     detach: z.boolean().optional().cliOption({ desc: '起在后台（脚本 / 启动器用）' }),
     restart: z.boolean().optional().cliOption({ desc: '先停掉同数据根的实例再起' }),
     after: z
@@ -74,13 +87,16 @@ const webInputShape = {
                 '其余参数取自本次命令行（与 --restart 同口径），新实例沿用旧实例的端口',
         }),
     open: z.boolean().optional().cliOption({ desc: '就绪后打开浏览器' }),
+    migrateHome: z.boolean().optional().cliOption({
+        desc: '显式允许启动前做数据根改名迁移（旧 ~/.diy2 → ~/.diy；会停旧实例 + 改名备份）。缺省不做',
+    }),
 };
 
 export type WebInput = z.infer<z.ZodObject<typeof webInputShape>>;
 
 export const webProcedure = RpcSchema.unary({
     alias: ['start'],
-    desc: `起服务（已有本数据根实例 → 复用；前台，Ctrl-C 停）`,
+    desc: `起服务（已有本数据根实例 → 复用；前台，Ctrl-C 停）。--home / --mode 必传`,
     input: webInputShape,
     output: z.object({
         port: z.number(),
@@ -152,9 +168,10 @@ export function delayedRestartArgv(opts: {
     seconds: number;
     target: { pid: number; port: number };
     home: string;
+    mode: DiyEnv;
     overrides: ConfigOverrides;
 }): string[] {
-    const { entry, seconds, target, home, overrides } = opts;
+    const { entry, seconds, target, home, mode, overrides } = opts;
     const port = overrides.port !== undefined && overrides.port !== 0 ? overrides.port : target.port;
     return [
         entry,
@@ -166,7 +183,7 @@ export function delayedRestartArgv(opts: {
         home,
         RESTART_PORT_FLAG,
         String(port),
-        ...toArgv({ ...overrides, home, port }),
+        ...toArgv({ ...overrides, home, port }, mode),
     ];
 }
 
@@ -177,6 +194,8 @@ export function delayedRestartArgv(opts: {
  * conflict（两家都有 diy.db）不再阻断（保留现有 `~/.diy`，旧家整份改名备份）。
  * 重试用尽才报错（带 code `home-migrate/failed`）。
  * `restart` 参数仅为兼容调用方保留（旧实现在没 `--restart` 时不杀旧实例；现在自动杀）。
+ *
+ * **只在显式 `--migrate-home` 时由 webHandler 调用**（default-params P0：写盘 / 改名 / 杀进程不得缺省发生）。
  */
 export async function settleHomeMigration(
     opts: { home: string; restart?: boolean },
@@ -209,16 +228,31 @@ export function webHandler(moduleDir: string) {
         input: WebInput;
     }): Promise<{ port: number; pid: number; home: string; reused: boolean; afterSeconds?: number }> => {
         const overrides = toOverrides(input);
-        const config = await resolveConfig({ moduleDir, mode: 'production', overrides });
-        // 禁止 agent 自动重启 / 起停生产实例（#119）：agent 工具长出来的命令带着
-        // `DIY_AGENT_HOSTED` 标记 → 目标为生产根就拒；人手动敲的（无标记）照常。
-        assertAgentProdLifecycleAllowed({ action: 'web', touchesProd: isProdHome(config.home) });
+        // 先裁决数据根并过 #119 守卫（**先于** resolveConfig：后者会跑模型配置自动迁移等写路径，
+        // agent 指向生产根时连这些也不该碰）；人手动敲的（无标记）照常。
+        const { home: resolvedHome } = resolveHome({
+            mode: input.mode,
+            explicit: overrides.home,
+            allowProdHome: overrides.allowProdHome,
+        });
+        assertAgentProdLifecycleAllowed({ action: 'web', touchesProd: isProdHome(resolvedHome) });
+        const config = await resolveConfig({ moduleDir, mode: input.mode, overrides });
         for (const note of config.notes) console.warn(`[diy] ${note}`);
 
-        // 数据根改名迁移（旧 `~/.diy2` → `~/.diy`，2026-12-23）：缺省生产根起之前自动侦测 / 收拾
-        // （ready 自动迁；旧家还有活实例时 --restart 先停再迁，否则报错不硬起 —— 见 settleHomeMigration）。
-        const settled = await settleHomeMigration({ home: config.home, restart: input.restart === true });
-        for (const note of settled.notes) console.warn(`[diy] ${note}`);
+        // 数据根改名迁移（旧 `~/.diy2` → `~/.diy`，2026-12-23）：**不再启动即自动做**
+        // （写盘 / 改名 / 杀进程不得缺省发生，default-params P0）—— 只有显式 `--migrate-home` 才迁。
+        // 没给 flag 时先只读判一下：有可迁项（ready / cleanup）→ 报错叫人加 flag（别默默起一份空库）；
+        // 无需迁 → 照常启动。
+        if (input.migrateHome === true) {
+            const settled = await settleHomeMigration({ home: config.home, restart: input.restart === true });
+            for (const note of settled.notes) console.warn(`[diy] ${note}`);
+        } else if (needsHomeMigrationSync({ home: config.home })) {
+            throw new Error(
+                `检测到可迁移的数据根（旧家 → ${config.home}）：缺省不自动迁移（会停旧实例 + 改名备份）。` +
+                    '要迁移请显式加 --migrate-home；先看计划可跑 `diy migrate-home --dry-run`',
+                { cause: { code: 'home-migrate/needs-explicit' } },
+            );
+        }
 
         const entry = serverEntryOf(config.appRoot);
         if (!existsSync(entry)) {
@@ -253,6 +287,7 @@ export function webHandler(moduleDir: string) {
                     seconds: input.after,
                     target: mine,
                     home: config.home,
+                    mode: input.mode,
                     overrides,
                 });
                 const logFd = openDetachLog(config.home);
@@ -312,7 +347,7 @@ export function webHandler(moduleDir: string) {
             return { port: mine.port, pid: mine.pid, home: mine.home, reused: true };
         }
 
-        const argv = [entry, ...toArgv(overrides)];
+        const argv = [entry, ...toArgv(overrides, input.mode)];
 
         if (shouldDetach) {
             // 输出统一落 `<home>/log/stdout.log`；打不开就退回 ignore（日志不许挡启动）

@@ -16,7 +16,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { AGENT_HOSTED_ENV, isAgentHosted, markAgentHosted } from '@diy-agent/diy-runtime';
+import { AGENT_HOSTED_ENV, isAgentHosted, markAgentHosted, prodHomeDir } from '@diy-agent/diy-runtime';
 import { assertAgentProdLifecycleAllowed } from '../src/prod-guard';
 import { instanceHandlers } from '../src/instance';
 import { webHandler } from '../src/web';
@@ -59,9 +59,11 @@ describe('CLI 接线：拒绝发生在任何探测 / stopOne 之前', () => {
         else process.env[AGENT_HOSTED_ENV] = prev;
     });
 
-    it('webHandler：带标记 + 生产根 → 直接拒（不探活也不拉新进程）', async () => {
+    it('webHandler：带标记 + 生产根 → 直接拒（不探活也不拉新进程；在 resolveConfig 的写路径之前）', async () => {
         process.env[AGENT_HOSTED_ENV] = '1';
-        await expect(webHandler(moduleDir)({ input: { restart: true } })).rejects.toThrow(/禁止 agent/);
+        await expect(
+            webHandler(moduleDir)({ input: { home: prodHomeDir(), mode: 'production', restart: true } }),
+        ).rejects.toThrow(/禁止 agent/);
     });
 
     it('instance.stop：带标记 + 缺省目标是生产根 → 拒', async () => {
@@ -73,7 +75,7 @@ describe('CLI 接线：拒绝发生在任何探测 / stopOne 之前', () => {
                 dir,
                 probeMine: async () => null,
             });
-            await expect(handlers.instance.stop({ input: {} })).rejects.toThrow(/禁止 agent/);
+            await expect(handlers.instance.stop({ input: { home: prodHomeDir() } })).rejects.toThrow(/禁止 agent/);
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }

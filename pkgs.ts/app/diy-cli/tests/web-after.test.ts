@@ -28,6 +28,7 @@ describe('delayedRestartArgv', () => {
                 seconds: 20,
                 target: { pid: 42, port: 6000 },
                 home: '/tmp/x',
+                mode: 'production',
                 overrides: { port },
             });
             expect(flagValue(argv, '--port')).toBe('6000');
@@ -41,6 +42,7 @@ describe('delayedRestartArgv', () => {
             seconds: 5,
             target: { pid: 42, port: 5192 },
             home: '/tmp/x',
+            mode: 'production',
             overrides: { port: 7000 },
         });
         expect(flagValue(argv, '--port')).toBe('7000');
@@ -53,6 +55,7 @@ describe('delayedRestartArgv', () => {
             seconds: 5,
             target: { pid: 42, port: 5192 },
             home: '/tmp/sandbox',
+            mode: 'production',
             overrides: {}, // 用户没给 --home
         });
         expect(flagValue(argv, '--home')).toBe('/tmp/sandbox');
@@ -65,12 +68,13 @@ describe('delayedRestartArgv', () => {
             seconds: 20,
             target: { pid: 4242, port: 6000 },
             home: '/tmp/x',
+            mode: 'production',
             overrides: { port: 0, launch: 'prod' },
         });
         const taken = takeRestartAfter(argv.slice(1));
         expect(taken).not.toBeNull();
         expect(taken!.plan).toEqual({ seconds: 20, victimPid: 4242, home: '/tmp/x', port: 6000 });
         // 摘干净 helper 参数之后，剩下的就是服务端认得的参数
-        expect(taken!.argv).toEqual(['--home', '/tmp/x', '--port', '6000', '--launch', 'prod']);
+        expect(taken!.argv).toEqual(['--mode', 'production', '--home', '/tmp/x', '--port', '6000', '--launch', 'prod']);
     });
 });
