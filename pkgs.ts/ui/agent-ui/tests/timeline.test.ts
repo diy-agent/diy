@@ -77,13 +77,16 @@ describe('buildAgentTimeline：按轮分组', () => {
         expect(blocks.map((block) => block.kind)).toEqual(['process', 'error', 'process']);
     });
 
-    it('压缩（type=compact 或 notice 带 data.compact）归进过程组；job-done notice 独立成条', () => {
+    it('压缩（type=compact 或 notice 带新形 data.compact）归进过程组；job-done notice 独立成条', () => {
         const compactNotice = item({
             id: 'n1',
             type: 'notice',
             at: 2,
             author: bot,
-            data: { turnId: 't1', compact: { kind: 'result' } },
+            data: {
+                turnId: 't1',
+                compact: { kind: 'compaction', trigger: { kind: 'manual', label: '手动压缩' } },
+            },
         });
         const jobNotice = item({ id: 'n2', type: 'notice', at: 3, data: { turnId: 't1', job: { run: 'r1' } } });
         const entries = buildAgentTimeline([compactNotice, jobNotice]);
@@ -92,6 +95,19 @@ describe('buildAgentTimeline：按轮分组', () => {
         expect(entries[0]!.blocks[0]!.kind).toBe('process');
         expect(entries[1]!.role).toBe('notice');
         expect(entries[1]!.blocks[0]!.kind).toBe('notice');
+    });
+
+    it('旧形 notice compact（#1454 之前 kind:result，无 trigger）不当压缩卡：露原文 notice', () => {
+        const oldNotice = item({
+            id: 'n1',
+            type: 'notice',
+            at: 2,
+            author: bot,
+            text: '压缩完成',
+            data: { turnId: 't1', compact: { kind: 'result', dropped: 2 } },
+        });
+        const entries = buildAgentTimeline([oldNotice]);
+        expect(entries[0]!.blocks.map((block) => block.kind)).toEqual(['notice']);
     });
 });
 

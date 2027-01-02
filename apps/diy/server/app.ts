@@ -172,6 +172,7 @@ import {
     docMountInfos,
     removeDocMount,
     defaultBotTraitsOf,
+    readWorkDirFile,
     readWorkDirSnapshot,
     taskDirOf,
     workDirDigest,
@@ -5533,6 +5534,23 @@ export async function createDiyApp(opts: {
                         entries: snapshot.entries,
                     };
                 },
+                /**
+                 * 工作目录里看单个文件（只读预览；Work #354 u5）：相对路径、≤256KB、
+                 * 二进制 / 非文本不预览、防路径穿越（readWorkDirFile 负责判）。
+                 */
+                workDirFile: async ({ input }) => {
+                    const work = await store.workOf(input.id);
+                    if (work === undefined) {
+                        throw new Error(`Work 不存在：${input.id}`, { cause: { code: 'work/not-found' } });
+                    }
+                    const workDir = await store.taskDirOf(work.id);
+                    if (workDir === undefined) {
+                        throw new Error(`没有数据根（:memory: 库）：${work.id}`, {
+                            cause: { code: 'work/no-dataroot' },
+                        });
+                    }
+                    return readWorkDirFile(workDir, input.path);
+                },
                 /** 需求收纳台账（Work #274 u1）：按约定自动汇总，不新建表 / 只读 */
                 ledger: async ({ input }) => {
                     const allProjects = await store.listProjects();
@@ -5592,7 +5610,7 @@ export async function createDiyApp(opts: {
                  * 建新 Work（批 11 / u43）：**只写 work_works 行** —— 不建 task bot / 不建聊天房。
                  * `owner_bot_id` = 所属项目的 dir bot；per-Work 覆盖列先空（继承 dir bot）。
                  */
-                create: async ({ input }) => {
+                create: async ({ input, ctx }) => {
                     // 2026-12-30 用户：新建 Work 必须带 WorkItem（不许建空 Work；空 Work 的条目要后补，
                     // 而且 bot 可以一次把条目建成 done → auto 挡当秒验收归档，人看不到 Work）。
                     // 2026-12-31 用户（Work #311）：入库需求必设优先级 —— 每条 WorkItem 必须带 priority（P0-P3）。
@@ -5634,9 +5652,19 @@ export async function createDiyApp(opts: {
                             priority: entry.priority,
                         });
                     }
+                    // Work #354 u2：建 Work 一步挂 type（等价 create 后 setWorkType；规范里没该 type → 拒，
+                    // Work 与 WorkItem 留在库里，由调用方决定是否清）
+                    let finalWork = work;
+                    if (input.type !== undefined) {
+                        const switched = await store.setWorkType(work.id, input.type, {
+                            catalog: flowsConfig,
+                            by: actorOfCtx(ctx).kind,
+                        });
+                        finalWork = switched.work;
+                    }
                     // 新 Work → 所属项目房广播（项目页左栏 / 导航蜂窝重拉 works 投影）
                     broadcast(input.projectId, { kind: 'ledger.changed' });
-                    return await workRowOf(work);
+                    return await workRowOf(finalWork);
                 },
                 /**
                  * 给 Work 派执行者（worker；Work #281：执行者并回 Work，1:1）并投首条说明叫醒它。
@@ -7097,14 +7125,24 @@ export async function createDiyApp(opts: {
                     flowLoopSupervisor?.trigger({ kind: 'approval' });
                     return flowSettings;
                 },
-                /** 推进 Work 当前 flow 阶段（current → 下一阶段；末阶段 → 走完 null） */
+                /** 推进 Work 当前 flow 阶段（current → 下一阶段；末阶段 → 走完 null）；reason 可选写进事件 */
                 advance: async ({ input, ctx }) => {
-                    const work = await moveWorkFlowByActor(input.id, 'advance', {}, actorOfCtx(ctx));
+                    const work = await moveWorkFlowByActor(
+                        input.id,
+                        'advance',
+                        input.reason === undefined ? {} : { reason: input.reason },
+                        actorOfCtx(ctx),
+                    );
                     return { ok: true, work };
                 },
-                /** 跳过当前阶段（这步不做 → 下一阶段） */
+                /** 跳过当前阶段（这步不做 → 下一阶段）；reason 可选写进事件 */
                 skip: async ({ input, ctx }) => {
-                    const work = await moveWorkFlowByActor(input.id, 'skip', {}, actorOfCtx(ctx));
+                    const work = await moveWorkFlowByActor(
+                        input.id,
+                        'skip',
+                        input.reason === undefined ? {} : { reason: input.reason },
+                        actorOfCtx(ctx),
+                    );
                     return { ok: true, work };
                 },
                 /** 待评估 → 选一个阶段 */

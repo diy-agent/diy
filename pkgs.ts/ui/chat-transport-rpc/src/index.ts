@@ -656,6 +656,8 @@ export class RpcChatClient implements ChatClient {
             projectId: string;
             title: string;
             dir?: string;
+            /** 工作类型 id（项目工作规范 types 里的一条）：给了就等价建后 setWorkType（挂该 type 的 flow） */
+            type?: string;
             /** 必填：至少 1 条 WorkItem，每条带 priority（建 Work 时一起建，状态 open） */
             workItems: Array<{ workitem: string; priority: 'P0' | 'P1' | 'P2' | 'P3' }>;
         }): Promise<WorkRow> =>
@@ -708,6 +710,12 @@ export class RpcChatClient implements ChatClient {
             brief?: string;
             entries: Array<{ name: string; kind: 'file' | 'dir'; size?: number; count?: number }>;
         }> => this.call('works.workDir', { id }),
+        /** 工作目录里看单个文件（只读预览：≤256KB、二进制 / 非文本不预览） */
+        workDirFile: (
+            id: string,
+            path: string,
+        ): Promise<{ path: string; size: number; kind: 'text' | 'binary' | 'too-large'; content?: string }> =>
+            this.call('works.workDirFile', { id, path }),
     };
 
     /** 状态箱（Work #347 u2）：统一 notice 列表（待处理/已确认/已解决）+ 人轴 ack/unack */
@@ -1071,6 +1079,8 @@ export class RpcChatClient implements ChatClient {
         saveFlow: (input: {
             id?: string;
             name: string;
+            /** 总描述（不给 = 沿用已有；空串 = 清掉） */
+            desc?: string;
             steps: Array<{ id: string; title: string; hint?: string }>;
         }): Promise<FlowCatalog & { flow: FlowDef }> => this.call('flows.saveFlow', input),
         archiveFlow: (id: string): Promise<FlowCatalog> => this.call('flows.archiveFlow', { id }),
@@ -1080,12 +1090,12 @@ export class RpcChatClient implements ChatClient {
         source: (): Promise<{ files: Array<{ path: string; content: string }> }> => this.call('flows.source', {}),
         settings: (): Promise<FlowSettings> => this.call('flows.settings', {}),
         saveSettings: (input: FlowSettings): Promise<FlowSettings> => this.call('flows.saveSettings', input),
-        /** 推进 Work 当前 flow 阶段（末阶段 → 走完 null） */
-        advance: (id: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
-            this.call('flows.advance', { id }),
-        /** 跳过 Work 当前 flow 阶段 */
-        skip: (id: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
-            this.call('flows.skip', { id }),
+        /** 推进 Work 当前 flow 阶段（末阶段 → 走完 null）；reason 可选写进 flow 事件 */
+        advance: (id: string, reason?: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
+            this.call('flows.advance', { id, ...(reason === undefined || reason.trim() === '' ? {} : { reason }) }),
+        /** 跳过 Work 当前 flow 阶段；reason 可选写进 flow 事件 */
+        skip: (id: string, reason?: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
+            this.call('flows.skip', { id, ...(reason === undefined || reason.trim() === '' ? {} : { reason }) }),
         /** 待评估 → 选一个阶段 */
         assess: (id: string, to: string): Promise<{ ok: boolean; work: Record<string, unknown> }> =>
             this.call('flows.assess', { id, to }),

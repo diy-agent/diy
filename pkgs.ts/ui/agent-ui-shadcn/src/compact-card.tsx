@@ -63,6 +63,19 @@ function numOf(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+/**
+ * 只认新形压缩卡事实（`kind: 'compaction'` + `trigger.label`）。
+ * 旧形（#1454 之前：`kind: 'result'`，无 trigger / strategy / origin）不认 —— 否则卡片读
+ * `notice.trigger.label` 抛 TypeError。
+ */
+export function isCompactionNotice(value: unknown): value is CompactNotice {
+    if (typeof value !== 'object' || value === null) return false;
+    const record = value as { kind?: unknown; trigger?: unknown };
+    if (record.kind !== 'compaction') return false;
+    const trigger = record.trigger as { label?: unknown } | null | undefined;
+    return typeof trigger === 'object' && trigger !== null && typeof trigger.label === 'string';
+}
+
 function pctOf(rate: number): string {
     return `${String(Math.round(rate * 100))}%`;
 }
@@ -122,6 +135,30 @@ export function CompactResultCard({ notice }: { notice: CompactResultNotice; tex
     const hasSummary = notice.summary !== undefined && notice.summary !== '';
     const hasInstruction = notice.instruction !== undefined && notice.instruction !== '';
     const hasSource = notice.source !== undefined && notice.source !== '';
+    // 运行时兜底（旧形 / 缺字段数据也进得来）：缺 trigger 用 reason / reasonCode，未知 strategy 不写 undefined
+    const raw = notice as Partial<CompactNotice> & { auto?: boolean; reason?: string; reasonCode?: string };
+    const auto = raw.origin === 'auto' || (raw.origin === undefined && raw.auto === true);
+    const trigger = raw.trigger as Partial<CompactTriggerInfo> | null | undefined;
+    const triggerLabel =
+        typeof trigger?.label === 'string' && trigger.label !== ''
+            ? trigger.label
+            : typeof raw.reason === 'string' && raw.reason !== ''
+              ? raw.reason
+              : typeof raw.reasonCode === 'string' && raw.reasonCode !== ''
+                ? raw.reasonCode
+                : undefined;
+    const triggerKindRaw = (trigger as { kind?: unknown } | null | undefined)?.kind;
+    const triggerKind = typeof triggerKindRaw === 'string' && triggerKindRaw !== '' ? triggerKindRaw : undefined;
+    const triggerData = trigger?.data;
+    const strategyLabel = Object.prototype.hasOwnProperty.call(STRATEGY_LABEL, raw.strategy ?? '')
+        ? STRATEGY_LABEL[raw.strategy as CompactNotice['strategy']]
+        : undefined;
+    const keepTurns = numOf(raw.keepTurns) ?? 0;
+    const dropped = numOf(raw.dropped) ?? 0;
+    const beforeEntries = numOf(raw.before?.entries) ?? 0;
+    const beforeChars = numOf(raw.before?.chars) ?? 0;
+    const afterEntries = numOf(raw.after?.entries) ?? 0;
+    const afterChars = numOf(raw.after?.chars) ?? 0;
     return (
         <Trace className="my-1">
             <TraceCollapsible open={open} onOpenChange={setOpen}>
@@ -132,24 +169,28 @@ export function CompactResultCard({ notice }: { notice: CompactResultNotice; tex
                         </TraceIcon>
                         <TraceTitle>压缩完成</TraceTitle>
                         <span className="shrink-0 text-muted-foreground">
-                            {notice.origin === 'auto' ? '自动' : '手动'} · {notice.trigger.label}
+                            {auto ? '自动' : '手动'}
+                            {triggerLabel === undefined ? '' : ` · ${triggerLabel}`}
                         </span>
-                        <span className="shrink-0 text-muted-foreground">折叠 {notice.dropped} 条</span>
+                        <span className="shrink-0 text-muted-foreground">折叠 {dropped} 条</span>
                         {failed && <span className="shrink-0 text-amber-600">摘要没成</span>}
                     </TraceLine>
                 </TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>
                     <div className="space-y-1 text-muted-foreground/70">
+                        {triggerKind === undefined && triggerLabel === undefined ? null : (
+                            <div className="tabular-nums">
+                                触发{triggerKind === undefined ? '' : ` [${triggerKind}]`}
+                                {triggerLabel === undefined ? '' : ` ${triggerLabel}`}
+                                {triggerData === undefined ? null : (
+                                    <> · {triggerDataLines(triggerData).join('；')}</>
+                                )}
+                            </div>
+                        )}
                         <div className="tabular-nums">
-                            触发 [{notice.trigger.kind}] {notice.trigger.label}
-                            {notice.trigger.data === undefined ? null : (
-                                <> · {triggerDataLines(notice.trigger.data).join('；')}</>
-                            )}
-                        </div>
-                        <div className="tabular-nums">
-                            方式 {STRATEGY_LABEL[notice.strategy]} · 保留 {notice.keepTurns} 轮 ·{' '}
-                            {notice.before.entries} → {notice.after.entries} 条 · {fmt(notice.before.chars)} →{' '}
-                            {fmt(notice.after.chars)} 字符
+                            {strategyLabel === undefined ? '' : `方式 ${strategyLabel} · `}保留 {keepTurns} 轮 ·{' '}
+                            {beforeEntries} → {afterEntries} 条 · {fmt(beforeChars)} →{' '}
+                            {fmt(afterChars)} 字符
                             {hasSummary ? ` · 摘要 ${fmt(notice.summary!.length)} 字` : ''}
                         </div>
                         {failed && (
