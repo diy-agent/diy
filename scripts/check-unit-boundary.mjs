@@ -297,8 +297,8 @@ function selfTest() {
         ]),
         packages: [
             { name: '@diy-agent/common', rel: 'pkgs.ts/common/common', unit: 'common' },
-            { name: '@diy-agent/os', rel: 'pkgs.ts/core/os', unit: 'common' },
-            { name: '@diy-agent/time', rel: 'pkgs.ts/core/time', unit: 'common' },
+            { name: '@diy-agent/os', rel: 'pkgs.ts/common/os', unit: 'common' },
+            { name: '@diy-agent/time', rel: 'pkgs.ts/common/time', unit: 'common' },
             { name: '@diy-agent/botsdk', rel: 'pkgs.ts/agent/botsdk', unit: 'botsdk' },
             { name: '@diy-agent/agent', rel: 'pkgs.ts/agent/agent', unit: 'botsdk' },
             { name: '@diy-agent/agent-client', rel: 'pkgs.ts/agent/agent-client', unit: 'botsdk' },
@@ -356,7 +356,7 @@ function selfTest() {
         '',
         '| 包 | 目录 | 群 | 依据 |',
         '| --- | --- | --- | --- |',
-        '| `@diy-agent/os` | `pkgs.ts/core/os` | common | 底座 |',
+        '| `@diy-agent/os` | `pkgs.ts/common/os` | common | 底座 |',
     ].join('\n');
     const parsed = parseUnitDoc(goodDoc);
     if (parsed.errors.length !== 0) {

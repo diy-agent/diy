@@ -65,7 +65,6 @@ pkgs.ts/agent/agui-compat/src/client.ts 1
 pkgs.ts/agent/agui-compat/src/ws.ts 1
 pkgs.ts/agent/chat-tools/src/read-image.ts 1
 pkgs.ts/agent/code-runtime/src/api-help.ts 1
-pkgs.ts/agent/compaction/src/compact-points.ts 1
 pkgs.ts/agent/compaction/src/ui-rpc.ts 2
 pkgs.ts/agent/context/src/wire-render.ts 1
 pkgs.ts/agent/entity-runtime/src/agent-adapter.ts 3
@@ -204,7 +203,6 @@ pkgs.ts/ui/entity-chat/src/components/BotAvatar.tsx 2
 pkgs.ts/ui/entity-chat/src/components/BotConfigChip.tsx 1
 pkgs.ts/ui/entity-chat/src/components/CacheChip.tsx 1
 pkgs.ts/ui/entity-chat/src/components/ChaosDock.tsx 1
-pkgs.ts/ui/entity-chat/src/components/ChaosPanel.tsx 1
 pkgs.ts/ui/entity-chat/src/components/ChatName.tsx 2
 pkgs.ts/ui/entity-chat/src/components/ChatRow.tsx 1
 pkgs.ts/ui/entity-chat/src/components/ChatStatusBar.tsx 2

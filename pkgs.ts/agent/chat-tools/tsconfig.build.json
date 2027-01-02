@@ -20,9 +20,9 @@
     { "path": "../attachment/tsconfig.build.json" },
     { "path": "../code-runtime/tsconfig.build.json" },
     { "path": "../jobs/tsconfig.build.json" },
-    { "path": "../../model/provider/tsconfig.build.json" },
-    { "path": "../../model/runtime/tsconfig.build.json" },
-    { "path": "../../core/os/tsconfig.build.json" },
+    { "path": "../provider/tsconfig.build.json" },
+    { "path": "../runtime/tsconfig.build.json" },
+    { "path": "../../common/os/tsconfig.build.json" },
     { "path": "../tools/tsconfig.build.json" }
   ]
 }

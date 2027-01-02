@@ -323,7 +323,7 @@ const plan = {
   directPackages: [...directPackages].sort(),
   affectedPackages: [...affectedPackages].sort(),
   lintPaths: [...new Set([...directPackages, ...affectedPackages])].sort(),
-  browserTsc: affectedPackages.has('pkgs.ts/core/rpc'),
+  browserTsc: affectedPackages.has('pkgs.ts/common/rpc'),
   guards,
 };
 

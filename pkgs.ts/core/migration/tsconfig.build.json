@@ -15,7 +15,7 @@
     "exclude": ["tests/**/*", "test/**/*", "examples/**/*"]
 ,
   "references": [
-    { "path": "../sqlite/tsconfig.build.json" },
-    { "path": "../time/tsconfig.build.json" }
+    { "path": "../../common/sqlite/tsconfig.build.json" },
+    { "path": "../../common/time/tsconfig.build.json" }
   ]
 }

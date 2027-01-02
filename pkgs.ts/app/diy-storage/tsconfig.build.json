@@ -16,8 +16,8 @@
 ,
   "references": [
     { "path": "../diy-runtime/tsconfig.build.json" },
-    { "path": "../../core/log/tsconfig.build.json" },
-    { "path": "../../core/os/tsconfig.build.json" },
-    { "path": "../../core/sqlite/tsconfig.build.json" }
+    { "path": "../../common/log/tsconfig.build.json" },
+    { "path": "../../common/os/tsconfig.build.json" },
+    { "path": "../../common/sqlite/tsconfig.build.json" }
   ]
 }

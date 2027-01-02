@@ -45,14 +45,14 @@
 
 | 包 | 目录 | 群 | 依据 |
 | --- | --- | --- | --- |
-| `@diy-agent/rpc` | `pkgs.ts/core/rpc` | common | 业务无关底座（用户口径点名 rpc） |
-| `@diy-agent/sqlite` | `pkgs.ts/core/sqlite` | common | 业务无关底座（用户口径点名 sqlite） |
-| `@diy-agent/os` | `pkgs.ts/core/os` | common | 业务无关底座（用户口径点名 os） |
-| `@diy-agent/time` | `pkgs.ts/core/time` | common | 业务无关底座（用户口径点名 time） |
-| `@diy-agent/log` | `pkgs.ts/core/log` | common | 业务无关底座（用户口径点名 log） |
+| `@diy-agent/rpc` | `pkgs.ts/common/rpc` | common | 业务无关底座（用户口径点名 rpc） |
+| `@diy-agent/sqlite` | `pkgs.ts/common/sqlite` | common | 业务无关底座（用户口径点名 sqlite） |
+| `@diy-agent/os` | `pkgs.ts/common/os` | common | 业务无关底座（用户口径点名 os） |
+| `@diy-agent/time` | `pkgs.ts/common/time` | common | 业务无关底座（用户口径点名 time） |
+| `@diy-agent/log` | `pkgs.ts/common/log` | common | 业务无关底座（用户口径点名 log） |
 | `@diy-agent/watch` | `pkgs.ts/common/watch` | common | 公共巡检引擎，源码头注明「common 包群，业务无关」 |
 | `@diy-agent/activity-feed` | `pkgs.ts/common/activity-feed` | common | 实例级活动流推送器，零 @diy-agent 依赖 |
-| `@diy-agent/dev-paths` | `pkgs.ts/core/dev-paths` | common | 零依赖路径常量（dev 运行目录真源），业务无关 |
+| `@diy-agent/dev-paths` | `pkgs.ts/common/dev-paths` | common | 零依赖路径常量（dev 运行目录真源），业务无关 |
 | `@diy-agent/agent` | `pkgs.ts/agent/agent` | botsdk | agent 内核（用户口径点名） |
 | `@diy-agent/agent-runtime` | `pkgs.ts/agent/agent-runtime` | botsdk | agent 内核运行层（点名） |
 | `@diy-agent/agent-client` | `pkgs.ts/agent/agent-client` | botsdk | agent 客户端接口（点名） |
@@ -74,10 +74,10 @@
 | `@diy-agent/subagent` | `pkgs.ts/agent/subagent` | botsdk | 子 agent（点名） |
 | `@diy-agent/subagent-contracts` | `pkgs.ts/agent/subagent-contracts` | botsdk | 子 agent 契约（subagent 配套） |
 | `@diy-agent/tools` | `pkgs.ts/agent/tools` | botsdk | 工具面（点名） |
-| `@diy-agent/model-catalog` | `pkgs.ts/model/catalog` | botsdk | model 子层（点名） |
-| `@diy-agent/models-dev-snapshot` | `pkgs.ts/model/models-dev-snapshot` | botsdk | model 子层快照（model 数据） |
-| `@diy-agent/llm-provider` | `pkgs.ts/model/provider` | botsdk | model 子层 provider（点名 model） |
-| `@diy-agent/model-runtime` | `pkgs.ts/model/runtime` | botsdk | model 子层 runtime（点名 model） |
+| `@diy-agent/model-catalog` | `pkgs.ts/agent/catalog` | botsdk | model 子层（点名） |
+| `@diy-agent/models-dev-snapshot` | `pkgs.ts/agent/models-dev-snapshot` | botsdk | model 子层快照（model 数据） |
+| `@diy-agent/llm-provider` | `pkgs.ts/agent/provider` | botsdk | model 子层 provider（点名 model） |
+| `@diy-agent/model-runtime` | `pkgs.ts/agent/runtime` | botsdk | model 子层 runtime（点名 model） |
 | `@diy-agent/agent-ui` | `pkgs.ts/ui/agent-ui` | botsdk | agent UI（点名） |
 | `@diy-agent/agent-ui-shadcn` | `pkgs.ts/ui/agent-ui-shadcn` | botsdk | agent UI（点名） |
 | `@diy-agent/a2ui` | `pkgs.ts/ui/a2ui` | botsdk | agent UI / 聊天 A2UI 渲染（点名） |
@@ -114,11 +114,17 @@
 - **逃生口**：`// unit-boundary-ok: <非空理由>`（本行或上一行）—— 只用于过渡期 / 工具性例外，理由须写明为什么现在不能走公共入口；理由空着不算数。
 - **不参与扫描**：`tests/`、`*.test.*`、`*.spec.*`、`*.config.*`、`dist / build / node_modules`（口径同 `pkg-imports`）。
 
+### 目录分家（u2，2027-01-01）
+
+- **model 并入 agent**：`pkgs.ts/model/{catalog,provider,runtime,models-dev-snapshot}` → `pkgs.ts/agent/*`（包名不变），消掉 `pkgs.ts/agent ↔ pkgs.ts/model` 目录级互引环；model 仍是 botsdk 群的公共 API 子层（u3 入口里作为子层对外）。
+- **core 分家**：底座 `rpc / sqlite / os / time / log / dev-paths` → `pkgs.ts/common/*`；`pkgs.ts/core/` 只剩业务包（`migration / kb / facts / template`）。
+- 搬目录块的依赖：`tsconfig.json` 的 `extends` 深度不变（仍是 `pkgs.ts/<组>/<包>` 两层）；`tsconfig.build.json` 的 `references` 与 `build/tsconfig.build-all.json` 由 `./sha.sh build`（build-pkgs 起头自动重生成，见 `scripts/gen-tsconfig-build-all.mjs`）生成。
+
 ### 存量棘轮（u1 基线说明）
 
-- 基线文件 `scripts/unit-boundary-baseline.txt`：`path count` 按文件钉数（2027-01-01 盘点：270 个文件 / 614 处）。
+- 基线文件 `scripts/unit-boundary-baseline.txt`：`path count` 按文件钉数（2027-01-01 u1 盘点：270 个文件 / 614 处；u2 搬目录后重扫 268 个文件 / 612 处 —— 路径随移，另 2 处是 main 上后续删文件消的）。
 - **只许减，不许往上调**：新文件跨群直引直接红；老文件新增一处（超出钉数）红；改好一处就 `--by-file` 把数字调小。
-- 清零路线（后续 WorkItem）：u2 消环与分家 → u3 建 botsdk 入口 → u4 workbench / app 边界 → u6 core / common 公共入口与公共机制落位；入口建好后把对应 import 改成入口，基线随之下降。
+- 清零路线（后续 WorkItem）：（u2 消环与分家已做）→ u3 建 botsdk 入口 → u4 workbench / app 边界 → u6 core / common 公共入口与公共机制落位；入口建好后把对应 import 改成入口，基线随之下降。
 - 待定群（`pending`）的互引也记在存量里；归属定下来（u4 / u6）后按所在群的入口修。
 
 **为什么**：长在同一个 monorepo 里不等于能独立成仓。现在跨群 import 几乎都是直指内部包根 / 子路径（盘点 270 个文件 / 614 处，`botsdk → workbench`、`core → botsdk`、`app → core` 等），一拆仓就是成百上千处断链；更糟的是「哪条依赖是跨群的」没有机器数据，每拆一次都要重新盘一遍。包群 + 公共入口 + 存量棘轮把「现在长什么样」和「以后什么样」同时钉住：新增溢出立刻红，存量只能减。

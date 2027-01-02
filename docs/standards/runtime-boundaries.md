@@ -34,8 +34,8 @@
 
 - **逃生口**：该行或上一行写 `// await-required-ok: <非空理由>`。
 - **不扫** tests / 夹具（同步 fake 合法）、node_modules / 产物目录，以及**没有 tsconfig 的独立脚本**
-  （`pkgs.ts/core/rpc/probes`、`pkgs.ts/core/rpc/examples` —— 不进构建链）。
-- **扫描范围**：`pkgs.ts/**` / `apps/**` 下全部 `tsconfig*.json`（含只有 `tsconfig.build.json` 的包，如 `core/os`）覆盖到的源文件。
+  （`pkgs.ts/common/rpc/probes`、`pkgs.ts/common/rpc/examples` —— 不进构建链）。
+- **扫描范围**：`pkgs.ts/**` / `apps/**` 下全部 `tsconfig*.json`（含只有 `tsconfig.build.json` 的包，如 `common/os`）覆盖到的源文件。
 
 **为什么**：2026-12-25 真事故 —— `cost-analysis.ts` 里 `db.prepare('PRAGMA …').all() as Array<…>`：
 `db` 是 `DbReader | AsyncDbReader`，取 `store.db` 时是异步端口（`.all()` 返回 Promise）→
@@ -57,7 +57,7 @@
 `process.platform` · `process.arch` · `process.versions.electron` · `os.platform()` · `os.arch()` · `os.type()` ·
 `import { platform | arch | type } from 'node:os'`。注释与字符串内容不参与匹配（历史说明是合法引用；模板 `${}` 里的代码仍算）。
 
-**豁免**：`pkgs.ts/core/os/`（策略层；唯一读 `process.platform` 的是 `os-instance.ts`）· 测试（`tests/` /
+**豁免**：`pkgs.ts/common/os/`（策略层；唯一读 `process.platform` 的是 `os-instance.ts`）· 测试（`tests/` /
 `__tests__/` / `*.test.*` / `*.spec.*`）· `scripts/` 构建工具（不在扫描范围）。
 浏览器端的 `navigator.platform` 不算：renderer 没有 OS 策略层，属浏览器特性检测。
 

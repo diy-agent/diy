@@ -6,12 +6,12 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     projects: [
-        'pkgs.ts/core/time',
-        'pkgs.ts/core/sqlite',
-        'pkgs.ts/core/log',
+        'pkgs.ts/common/time',
+        'pkgs.ts/common/sqlite',
+        'pkgs.ts/common/log',
         'apps/diy',
         'apps/agent-demo',
-        'pkgs.ts/core/rpc',
+        'pkgs.ts/common/rpc',
         'pkgs.ts/core/template',
         'pkgs.ts/agent/protocol',
         'pkgs.ts/agent/agent-protocol',
@@ -34,7 +34,7 @@ export default defineConfig({
         'pkgs.ts/agent/subagent',
         'pkgs.ts/agent/flow-loop',
         'pkgs.ts/agent/code-runtime',
-        'pkgs.ts/model/catalog',
+        'pkgs.ts/agent/catalog',
         'pkgs.ts/app/diy',
     ],
     // 少数 project 做真实 IO（diy-rpc 的 transport-raw/http-raw、diy 的集成测试）；

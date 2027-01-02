@@ -145,7 +145,7 @@ sha.def "gen-models" \
 # 快照不进 git，所以**每个新 worktree 都得由这一步生成**。sync 会自动调，
 # 平时想手动刷新就 ./sha.sh gen-models [--force]。
 gen-models()  {
-    local target="pkgs.ts/model/models-dev-snapshot/dist/models.dev.json"
+    local target="pkgs.ts/agent/models-dev-snapshot/dist/models.dev.json"
     local force=0
     case "${1:-}" in
         --force|-f) force=1 ;;
@@ -219,7 +219,7 @@ _sync_uptodate() {
     [[ -f "$stamp" ]] || return 1
     # 模型规格快照（包内兜底，不进 git）：没有它 sync 就不算新鲜 —— 否则 stamp 命中后
     # 永远补不上，新 worktree 的模型面板会一直空着
-    [[ -f "pkgs.ts/model/models-dev-snapshot/dist/models.dev.json" ]] || return 1
+    [[ -f "pkgs.ts/agent/models-dev-snapshot/dist/models.dev.json" ]] || return 1
     local f ws
     # 锁文件：bun.lock 是主用的，package-lock.json 留着给 npm 兜底，两个都看（有就比）
     for f in package.json package-lock.json bun.lock; do
@@ -457,7 +457,7 @@ _check_changed() {
     # rpc 浏览器安全用的是非 composite 的独立 config（不写 buildinfo、每次全量 ~2s），
     # 而它只读 diy-rpc ⇒ 只在 diy-rpc 受影响时跑
     if ((plan_browser)); then
-      _check_main_cmds+=("npx tsc --noEmit -p pkgs.ts/core/rpc/tsconfig.browser.json")
+      _check_main_cmds+=("npx tsc --noEmit -p pkgs.ts/common/rpc/tsconfig.browser.json")
     fi
     # lint：逐文件判据，只需受影响包的目录
     if (( ${#plan_lint[@]} > 0 )); then
@@ -570,7 +570,7 @@ _check_full_body() {
   local -a _check_main_cmds=(
     # 2026-12-14（#73）：diy-app 已删，lint 回到 pkgs.ts + apps 全量（不再有 ignore-pattern）。
     "npx oxlint pkgs.ts/ apps/"
-    "npx tsc --noEmit -p pkgs.ts/core/rpc/tsconfig.browser.json"
+    "npx tsc --noEmit -p pkgs.ts/common/rpc/tsconfig.browser.json"
   )
   # 护栏：唯一清单 = scripts/check-guards.mjs（每条的实现 / 判据注释见各自脚本头注 + 规范表）
   local -a guards=()
@@ -894,7 +894,7 @@ build-pkgs() {
     # 为什么从仓根直接 node、不平进包目录再 `./sha.sh build-artifact`：后者每包多一个
     # bash + sha 引擎（~1s），三个包就是 3s —— 实测占了热构建的一半（2026-10-31）。
     local _p
-    for _p in pkgs.ts/core/rpc pkgs.ts/core/dev-paths; do
+    for _p in pkgs.ts/common/rpc pkgs.ts/common/dev-paths; do
         run node scripts/npm-publish.mjs "$_p" --prepare-only --out=dist
     done
     # 模型规格快照也住在 dist/ 里：tsc 只写 .js/.d.ts，不会生成它。

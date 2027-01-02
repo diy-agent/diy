@@ -27,7 +27,7 @@ import { ABS_PLACEHOLDER, redactText, redactingSpanExporter } from '../src/redac
 import { installTracing } from '@diy-agent/diy-observability';
 
 const ABS_HOME = '/Users/you/.diy';
-const ABS_FILE = '/Users/you/git/diy/diy/pkgs.ts/core/log/src/file-span-exporter.ts';
+const ABS_FILE = '/Users/you/git/diy/diy/pkgs.ts/common/log/src/file-span-exporter.ts';
 
 /** 起一个 OTLP 收端，把所有 body 收进来（JSON 编码） */
 async function collector(): Promise<{ url: string; bodies: string[]; close: () => Promise<void> }> {

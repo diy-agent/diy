@@ -21,7 +21,7 @@
       ],
       "project": ["src/**/*.{ts,tsx}", "server/**/*.ts", "tests/**/*.ts"]
     },
-    "pkgs.ts/core/rpc": {
+    "pkgs.ts/common/rpc": {
       "entry": ["src/index.ts", "src/http.ts", "src/ws.ts", "src/electron.ts", "src/cli/index.ts", "probes/**/*.ts", "test/**/*.ts"],
       "project": ["src/**/*.ts", "probes/**/*.ts", "test/**/*.ts"]
     },

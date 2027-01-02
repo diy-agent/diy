@@ -3,13 +3,13 @@
 //
 // 规则（见 docs/standards/runtime-boundaries.md#os-boundary）：
 //   · 平台/运行环境事实（`process.platform` / `process.arch` / `process.versions.electron` /
-//     `node:os` 的 `platform()` / `arch()` / `type()`）只允许出现在 `pkgs.ts/core/os/`
+//     `node:os` 的 `platform()` / `arch()` / `type()`）只允许出现在 `pkgs.ts/common/os/`
 //    （策略层；唯一读 `process.platform` / `process.versions.electron` 的是 os-instance.ts）；
 //   · 其余 `pkgs.ts` / `apps` 源码一律走 `os.caps.*` / `os.*` 能力 API（按能力降级，不自己判平台）。
 //
 // 判据：
 //   · 扫 `pkgs.ts/**` + `apps/**` 的源码（.ts/.tsx/.mts/.cts/.js/.mjs/.cjs）；
-//   · 跳过：`pkgs.ts/core/os/`（策略层豁免）、测试（`tests/` / `__tests__/` / `*.test.*` / `*.spec.*`）、
+//   · 跳过：`pkgs.ts/common/os/`（策略层豁免）、测试（`tests/` / `__tests__/` / `*.test.*` / `*.spec.*`）、
 //     依赖与产物目录（node_modules / dist / build / coverage）；
 //   · 去注释、抹掉字符串**内容**（保留模板 `${}` 里的代码）后在代码上匹配令牌：
 //       process.platform · process.arch · process.versions.electron · os.platform() · os.arch() · os.type()
@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_ROOTS = ['pkgs.ts', 'apps'];
-const ALLOWED_PREFIX = 'pkgs.ts/core/os/';
+const ALLOWED_PREFIX = 'pkgs.ts/common/os/';
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage', 'tests', '__tests__', '.git']);
 const SOURCE_EXT = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
@@ -231,7 +231,7 @@ function selfTest() {
         }
     }
     const exemptCases = [
-        ['策略层豁免', 'pkgs.ts/core/os/src/posix.ts', 0],
+        ['策略层豁免', 'pkgs.ts/common/os/src/posix.ts', 0],
         ['tests 目录豁免', 'pkgs.ts/agent/demo/tests/x.ts', 0],
         ['测试文件豁免', 'pkgs.ts/agent/demo/src/x.test.ts', 0],
     ];
