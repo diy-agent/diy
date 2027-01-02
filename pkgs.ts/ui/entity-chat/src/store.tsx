@@ -1845,7 +1845,7 @@ export const actions = {
     compactSession(
         chatId: string,
         botId: string,
-        options: { keepTurns?: number; summarize?: boolean; reset?: boolean } = {},
+        options: { keepTurns?: number; strategy?: 'recall' | 'summary' | 'reset' } = {},
     ): Promise<CompactOutcome | null> {
         if (client.compact === undefined) return Promise.resolve(null);
         return client.compact(chatId, botId, options).catch(() => null);
@@ -1855,7 +1855,7 @@ export const actions = {
     estimateCompact(
         chatId: string,
         botId: string,
-        options: { keepTurns?: number; summarize?: boolean } = {},
+        options: { keepTurns?: number; strategy?: 'recall' | 'summary' } = {},
     ): Promise<CompactEstimate | null> {
         if (client.compactEstimate === undefined) return Promise.resolve(null);
         return client.compactEstimate(chatId, botId, options).catch(() => null);

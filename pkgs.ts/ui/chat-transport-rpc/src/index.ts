@@ -801,12 +801,6 @@ export class RpcChatClient implements ChatClient {
         save: (input: CompactConfigPatch): Promise<CompactConfig> => this.call('compact.save', input),
     };
 
-    readonly cacheConfig = {
-        get: (): Promise<{ fallbackTtlMs: number }> => this.call('cacheConfig.get', {}),
-        save: (input: { fallbackTtlMs?: number | null }): Promise<{ fallbackTtlMs: number }> =>
-            this.call('cacheConfig.save', input),
-    };
-
     /** 项目文档挂载（项目页「文档挂载」）：真源 = `<项目目录>/.diy/mounts.yaml` */
     readonly docs = {
         list: (projectId: string): Promise<{ mounts: DocMountInfo[] }> => this.call('docs.list', { projectId }),
@@ -1173,7 +1167,7 @@ export class RpcChatClient implements ChatClient {
     async compact(
         entityId: string,
         botId: string,
-        options: { keepTurns?: number; summarize?: boolean; reset?: boolean } = {},
+        options: { keepTurns?: number; strategy?: 'recall' | 'summary' | 'reset' } = {},
     ): Promise<CompactOutcome> {
         return this.call<CompactOutcome>('chat.compact', { id: entityId, botId, ...options });
     }
@@ -1181,7 +1175,7 @@ export class RpcChatClient implements ChatClient {
     async compactEstimate(
         entityId: string,
         botId: string,
-        options: { keepTurns?: number; summarize?: boolean } = {},
+        options: { keepTurns?: number; strategy?: 'recall' | 'summary' } = {},
     ): Promise<CompactEstimate> {
         return this.call<CompactEstimate>('chat.compactEstimate', { id: entityId, botId, ...options });
     }

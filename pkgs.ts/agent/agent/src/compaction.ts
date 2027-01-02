@@ -4,7 +4,7 @@
 //   · `simpleCompactor` 只算边界（丢哪一段）；默认压缩就走它 —— **不摘要**
 //     （2026-12-09 用户裁：默认「折叠 + 八维自查指令」找回记忆，改掉摘要的额外 LLM 调用）；
 //   · `createSummaryCompactor` 在同一边界上摘要被丢弃的内容 —— **只有显式要摘要**时走
-//     （面板把摘要开关打开 = `noSummary: false`；或 `compress` 工具带 `providedSummary`）；
+//     （手动选「摘要」= strategy 'summary'；或 `compress` 工具带 `providedSummary`）；
 //     ⚠️ 不要写成「默认摘要」：默认行为是不摘要 + keepTurns=0（换段时强制 0 轮，见 turn-engine 头）。
 //
 // 判据（2026-11-25 用户拍板「直接复用 @diy-agent/compaction」）：
@@ -136,7 +136,7 @@ export interface CompactionInput {
     /** 上一轮的实测用量（真实 token）；刚启动 / 首轮没有 */
     usage?: TokenUsage;
     /**
-     * 触发线比例（`W × ceilingRatio`；缺省 0.90，与轮内护栏同一条线 / 同一份配置）。
+     * 触发线比例（`W × ceilingRatio`；缺省 0.90，水位触发线的同一把尺 / 同一份配置）。
      * 旧 `triggerTokens` 已删（Work #334）。
      */
     ceilingRatio?: number;
@@ -291,7 +291,7 @@ export interface CompactEvent {
     data?: Record<string, unknown>;
     /**
      * 触发这次压缩的**模块名**（自动压缩才有）：`turn-engine`（轮首水位 / 超窗自救）/
-     * `context-guard`（轮内水位）/ `bot-runtime`（不可控前缀变更）……
+     * `turn-engine`（水位）/ `bot-runtime`（不可控前缀变更）……
      * 自动压缩结论卡与账本用它回答「谁干的」。
      */
     source?: string;
@@ -861,115 +861,70 @@ function toolResultLine(toolName: unknown, output: unknown): string {
  *   · 手工压缩后的自查轮：这一轮只做恢复状态，记一笔就收尾；
  *   · 自动压缩 / 压缩接力：先找回状态，再从下一步动作接着干。
  */
-/** 折叠条数达到这个值才在自查里要求「先拉回历史主时间线」（少 = 折叠说明已够用） */
+/** 折叠条数达到这个值算「折叠多」（compaction recall 指标分组用；阈值 8） */
 export const SELFCHECK_HEAVY_DROPPED = 8;
 
+/**
+ * 压缩后的自查指令（找回记忆 recall；Work #350：手工与自动**同一份**文案，区别只在触发形式）。
+ *
+ * 2027-01-02 用户口径（Work #349 反馈）：
+ *   · **不再给 digest 预取摘要**（实测飘：拿到的「最后一条 bot 结论」不是对最后一条用户消息的答复）；
+ *     只给工具 API，让 bot 自己判断怎么找回历史；
+ *   · 先核对已经在上下文里的关键记忆（vars.works / journal / mounts / task / skills），
+ *     再判断拉哪些 step 级思考与 tool 详细消息（轮中被压缩 ⇒ 本轮关键步骤要细）；
+ *   · 唯一硬要求：继续之前至少用 `history.*` 核对一次要引用的原话 / 结论 / 步骤（不得只凭印象）。
+ */
 export function selfcheckInstruction(
     keepTurns: number,
     dropped: number,
-    /** 本房间 id：直接写进指令里（2026-12-19 u44）—— 不写的话 bot 会写 `vars.chat.chatId`，
-     * 而 `run_code` 里根本没有 `vars` 变量（lab 实测 ReferenceError）。 */
+    /** 本房间 id（直接写进指令；run_code 里没有 vars 变量，写 chatId 字面量才不 ReferenceError） */
     chatId?: string,
-    /**
-     * 结算行里的位置 / 范围（可选）：轮号范围写进指令，帮助 bot 知道去哪段找。
-     * `digest` = 系统预取的最近上下文快照（u33）：最后一条用户消息 + 最后一条 bot 结论 ——
-     * 有了它就不必默认整段拉 history.timeline（更可靠、更省）。
-     */
-    options: { position?: CompactPosition; digest?: string } = {},
+    options: { position?: CompactPosition } = {},
 ): string {
-    // 无摘要 = 不把状态写成摘要，但**要找到的东西一样不能少**（2026-12-02 用户要求）：
-    // 把摘要模板的八个维度拿过来当「自查清单」，获取方式换成「先拉回历史原文，再按需查工具」。
-    //
-    // 2026-12-19（u41/u42，lab 实测一段自查）：
-    // ① WorkItem账本 / 日志已经每轮动态挂在上下文（vars.works /
-    //    vars.journal）—— 原句提示「任务日志 journal / 计划与任务树」，bot 于是连调
-    //    workItems.list 好几步，读回来的东西它本来就有；
-    // ② 原来只写了一句「原文没丢，可调 history.*」，不是硬性步骤 —— 实测 bot 一次都没调过
-    //    history.*，最后那份「恢复出来的状态」全凭上下文印象。现在把「先拉回最近历史原文」
-    //    写成第一步（必做），并写明至少要拿到最后一条用户消息 + 最后一条 bot 结论（最后一步 text）。
     const idLiteral = chatId === undefined ? '<本房间 chatId>' : `'${chatId}'`;
-    const heavy = dropped >= SELFCHECK_HEAVY_DROPPED;
     const pos = options.position;
-    const digestText = options.digest?.trim() ?? '';
-    const hasDigest = digestText !== '';
     const rangeText =
         pos?.turnFrom === undefined || pos?.turnTo === undefined
             ? ''
             : `；被折叠的是第 ${String(pos.turnFrom)}–${String(pos.turnTo)} 轮`;
     return [
-        `[压缩已完成] 系统指令：上下文已压缩（折叠 ${dropped} 条，按设置的保留轮次压的）—— 这次**不生成摘要**，` +
+        `[压缩已完成] 系统指令：上下文已压缩（折叠 ${String(dropped)} 条，保留最近 ${String(keepTurns)} 轮）—— 这次**不生成摘要**，` +
             '你不需要再压缩。',
         '',
-        '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了）。',
+        '接着干活之前，先**自己**把状态找回来（旧对话已经看不到了）。',
         '',
-        ...(hasDigest ? ['【系统预取的最近上下文】（压缩前自动提取，可直接用）', digestText, ''] : []),
-        ...(hasDigest
-            ? [
-                  '**最近上下文已由系统预取（见上面「系统预取的最近上下文」）**：先看它（含着最后一条用户消息 + 最后一条 bot 结论）——通常不必再拉整段历史；',
-                  `只有它不够时，才按需补更早原文：\`api.history.messages({ id: ${idLiteral}, turnFrom, turnTo, include: ['tools','reasoning'] })\` 或 \`api.history.search({ q: '关键词', filters: { chatId: ${idLiteral} } })\` 定位拿 ref → \`api.history.get({ ref })\` 原文${rangeText}；要整段看：\`api.history.timeline({ id: ${idLiteral} })\`（tier1 主时间线 + tier2 更早 user 发言，带预算）。`,
-                  '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
-                  '被折叠的旧对话**原文没丢**（就靠上面那几个接口拿），别只凭印象猜；旧入口 `api.chat.sessionHistory({ id, q })` 仍可用。',
-              ]
-            : heavy
-              ? [
-                  '**第一步（必做，别跳过）——先把最近的历史原文拉回来**（按两档预算一次拿回，不是元数据）：',
-                  `1. \`run_code\` 调 \`api.history.timeline({ id: ${idLiteral} })\` —— tier1 房间主时间线（user 发言 + agent 结论 + notice，工具 / 思考折成 steps-index 带 ref，缺省 ~30K token）+ tier2 更早的 user 发言（~10K），按时间正序：**至少看清最后一条用户消息 + 最后一条 bot 结论**${rangeText}；`,
-                  `   细节（工具调用 / 思考 / 被折叠的原文）：\`api.history.messages({ id: ${idLiteral}, turnFrom, turnTo, include: ['tools','reasoning'] })\` 或 \`api.history.search({ q: '关键词', filters: { chatId: ${idLiteral} } })\` 定位拿 ref → \`api.history.get({ ref })\` 原文；结果里 \`older.remainingEntries > 0\` = 更早还有没装下的，用它们继续查。`,
-                  '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
-                  '被折叠的旧对话**原文没丢**（就靠上面那几个接口拿），别只凭印象猜；旧入口 `api.chat.sessionHistory({ id, q })` 仍可用。',
-              ]
-            : [
-                  `**这次折叠很少（${String(dropped)} 条${rangeText}）**：先读上下文里已有的折叠说明，多数情况够用；`,
-                  `确实要看被折叠的原文时，再按需 \`api.history.messages({ id: ${idLiteral}, turnFrom, turnTo, include: ['tools','reasoning'] })\` 或 \`api.history.search({ q: '关键词', filters: { chatId: ${idLiteral} } })\` 取（不用整段拉主时间线）。`,
-                  '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
-              ]),
+        '**① 先核对已经在上下文里的关键记忆**（每轮都会重新给你，别去重查 `workItems.list` / `journal.list`）：',
+        '- `vars.works`（WorkItem 账本）、`vars.journal`（任务日志）、`vars.mounts`（挂载资源）、`vars.task`、`vars.skills`。',
         '',
-        '**已经在上下文里动态挂载的东西，别再去查一遍**：WorkItem账本 `vars.works`（进行中 Work 的 map，含 items / counts / flow）、任务日志 `vars.journal`、挂载 `vars.mounts` —— 每轮都会重新给你，**不要调 `workItems.list` / `journal.list` 重读**（只有缺已验收条目这类数据时才用）。',
-        '其余按需用工具补：`git status` / `git log` / 关键文件现状。',
-        '按下面八个维度逐项确认，找不到的写「未知」，不要编：',
-        '- 目标：用户要达成什么',
-        '- 当前聚焦：现在做哪一项（带编号/标题）、为什么是它、停在哪种判断上',
-        '- WorkItem与约束：明确的要求 / 偏好 / 范围边界',
-        '- 已定决策：定了什么 + 为什么（含改过的主意、用户纠正）',
-        '- 工作状态：已完成 / 进行中 / 卡住',
-        '- 下一步：紧接着该做什么',
-        '- 相关文件与关键上下文：接手要用的路径、未决问题',
+        '**② 再用 history 工具找原话 / 结论 / 步骤**（怎么找回、拉多细，你自己判断；原文没丢，别凭印象猜）：',
+        `- \`api.history.timeline({ id: ${idLiteral} })\` —— 轮级主线 + steps 索引：user 发言 / agent 结论（超 3000 字截断带 ref）/ notice；` +
+            '工具与思考只折成 steps（工具名、toolCount、reasoningCount、seq 范围、ref）。预算约 tier1 30k token + tier2 10k（更早 user 发言）。',
+        `- \`api.history.messages({ id: ${idLiteral}, turnFrom, turnTo, include: ['tools','reasoning'] })\` —— 某几轮逐条原文` +
+            '（缺省只要正文；include 才给思考全文 + 工具调用/结果；`toolView:\'folded\'` 省 token；单条 maxChars 2000、整包 8k 字符；turns 缺省 1、封顶 5）。' +
+            '也能拿到折叠前（retired）的轮。',
+        `- \`api.history.search({ q: '关键词', filters: { chatId: ${idLiteral} } })\` → 拿 ref → \`api.history.get({ ref })\` 取原文（只回 snippet，全文切片续读）。`,
+        '',
+        '两种情形示例（不是固定步骤，按需混用）：',
+        '- 整段 / 手工压缩：先 `history.timeline` 看轮级主线；不够再 `history.messages` / `history.search`。',
+        '- **轮次中被压缩**（本轮刚发生）：重点拉**本轮**的关键步骤——' +
+            `\`history.messages({ id: ${idLiteral}, turnFrom: 本轮, turnTo: 本轮, include: ['tools','reasoning'], toolView: 'folded' })\`：` +
+            '先看 folded 要点，需要哪条再取全文（关键步骤的思考和 tool 结果要细，不必全要）。',
+        '',
+        '注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字面量，' +
+            '或从系统消息 `vars.chat.members.chatId` 抄。',
+        `**硬要求**：继续之前至少用 \`history.*\` 核对一次你要引用的原话 / 结论 / 步骤，不得只凭上下文印象${rangeText}。`,
+        '',
+        '按下面维度核对状态（找不到的写「未知」，不要编）：',
+        '- 目标：用户要达成什么；当前聚焦：现在做哪一项（带编号/标题）、停在哪种判断上；',
+        '- WorkItem 与约束：明确的要求 / 偏好 / 范围边界；已定决策：定了什么 + 为什么；',
+        '- 工作状态：已完成 / 进行中 / 卡住；下一步：紧接着该做什么；',
+        '- 相关文件与关键上下文：接手要用的路径、未决问题。',
         '',
         '**不要调用 compress 工具**（压缩已经完成）。',
         '',
-        '找回状态之后，按这一轮的处境接着做（两档自查文案同一份，只有这一步不同）：',
-        '· 本轮只有「找回状态」这一件事（手工压缩后的自查轮）：把找回的关键事实用要点记在正文里（**路径、命令、错误串、标识符原样保留**），',
-        '  并且要写进拉回来的「最后一条用户消息 + 最后一条 bot 结论」（没写 = 没拉）；只记接手用得上的，不要抄文件全文。',
-        '  查完、记一笔、回一句就收尾。',
-        '· 本轮本来就有活要干（自动压缩 / 压缩接力）：这些核对只在你脑子里做，**不要写成状态汇报**（不要另起一段「目标 / 工作状态 / 下一步」的总结，',
-        '  也不要因为要交代而停下来）。核完**直接从下一步动作接着干**：该跑的命令、该改的文件、该验的东西，接着做。',
-    ].join('\n');
-}
-
-/**
- * 「压缩轮」指令（#348）：轮内水位到线 → 打断本轮 → 新开这一轮先压缩（轮首 shouldCompact）
- * 并按手工「找回记忆」口径把状态找回来；这一轮**只做恢复状态，回一句就收尾**（下一轮接着干）。
- */
-export function compactRelayInstruction(input: { interruptedTurn: number; steps?: number }): string {
-    const where = input.steps === undefined ? '' : `在 第 ${String(input.steps)} 步 `;
-    return (
-        `[上下文到线，本轮被打断] 系统：上一轮（第 ${String(input.interruptedTurn)} 轮）${where}上下文到了水位线，已被打断 —— ` +
-        '系统会在本轮先压缩一次（不生成摘要）。\n' +
-        '这一轮只做「找回状态」这一件事：按上下文里的自查指令把状态找回来，查完、回一句就收尾（下一轮接着干）。'
-    );
-}
-
-/**
- * 「继续轮」指令（#348）：极简提醒 —— 被打断、原轮首消息、自己查、接着做完。
- */
-export function continueRelayInstruction(input: { interruptedTurn: number; steps?: number; originText: string }): string {
-    const where = input.steps === undefined ? '' : `在第 ${String(input.steps)} 步 `;
-    const origin = input.originText.trim();
-    return [
-        `[接着被打断的那一轮] 系统：第 ${String(input.interruptedTurn)} 轮${where}被上下文水位打断，已压缩。`,
-        '原轮首消息：',
-        `> ${origin === '' ? '（没有原文）' : origin}`,
-        '',
-        '自己按需查（api.history.timeline / messages / search）——把【原轮首消息】这件事接着做完：已做过的别重做，从被打断处接上。',
+        '找回状态之后，按这一轮的处境接着做（两档文案同一份，只有这一步不同）：',
+        '· 本轮只有「找回状态」这一件事（手工压缩后的自查轮）：把找回的关键事实用要点记在正文里（**路径、命令、错误串、标识符原样保留**），' +
+            '并且要写进拉回来的「最后一条用户消息 + 最后一条 bot 结论」（没写 = 没拉）；只记接手用得上的，不要抄文件全文。查完、记一笔、回一句就收尾。',
+        '· 本轮本来就有活要干（自动压缩）：这些核对只在你脑子里做，**不要写成状态汇报**，核完**直接从下一步动作接着干**。',
     ].join('\n');
 }

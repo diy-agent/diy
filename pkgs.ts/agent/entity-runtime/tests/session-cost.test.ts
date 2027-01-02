@@ -141,7 +141,7 @@ describe('压缩对比预测（compactEstimate）', () => {
     /** 造一个有历史的会话：跑一轮拿到 transcript，然后直接问预估 */
     async function estimateFor(
         config: string,
-        options: { keepTurns?: number; summarize?: boolean },
+        options: { keepTurns?: number; strategy?: 'recall' | 'summary' },
     ): Promise<{ estimate: ReturnType<TurnEngine['compactEstimate']> }> {
         const previous = process.env['DIY_MODEL_CONFIG'];
         process.env['DIY_MODEL_CONFIG'] = config;
@@ -210,7 +210,7 @@ describe('压缩对比预测（compactEstimate）', () => {
         expect(estimate.after.uncached).toBeCloseTo((estimate.nextTokens * 0.1) / 1_000_000, 12);
     });
 
-    it('保留轮数影响 retained / fold；摘要选项整体 = 2 次全上下文请求的输入合计', async () => {
+    it('保留轮数影响 retained / fold；摘要 = 被折掉那段 + 提示词 900 + 摘要草稿 1500', async () => {
         const { estimate } = await estimateFor(writeHome(), { keepTurns: 2 });
 
         expect(estimate.retainedTokens).toBeGreaterThan(0);
@@ -226,10 +226,10 @@ describe('压缩对比预测（compactEstimate）', () => {
         // 压缩后成本 = 压缩后下一请求（= nextTokens 两档）
         expect(estimate.after.tokens).toBe(estimate.nextTokens);
 
-        const summary = (await estimateFor(writeHome(), { keepTurns: 2, summarize: true })).estimate;
+        const summary = (await estimateFor(writeHome(), { keepTurns: 2, strategy: 'summary' })).estimate;
         // 不压缩预测与选项无关
         expect(summary.noCompress.tokens).toBe(summary.fixedTokens + summary.tokens);
-        // 摘要（recompute，Work #348 u1）：一次摘要调用 = 被折掉那段 + 摘要提示词 900 + 摘要草稿 1500
+        // 摘要（strategy=summary，Work #350）：一次摘要调用 = 被折掉那段 + 摘要提示词 900 + 摘要草稿 1500
         expect(summary.compress.tokens).toBe(summary.foldTokens + 2400);
         expect(summary.compress.uncached).toBeCloseTo((summary.compress.tokens * 0.1) / 1_000_000, 12);
     });

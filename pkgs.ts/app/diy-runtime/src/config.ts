@@ -25,7 +25,12 @@
 // 纯函数尽量多：端口裁决 / 数据根裁决 / 生产根判据都有单测（tests/config.test.ts），
 // 因为这三条都是「错了不会报错，只会静默用错数据」的类型。
 
-import { DEFAULT_COMPACT_SETTINGS, normalizeCompactSettings, type CompactSettings } from '@diy-agent/compaction';
+import {
+    DEFAULT_COMPACT_SETTINGS,
+    compactOverridesOf,
+    normalizeCompactSettings,
+    type CompactSettings,
+} from '@diy-agent/compaction';
 import { migrateModelLayout } from '@diy-agent/model-catalog';
 
 import { dump as dumpCompactYaml, load as loadCompactYaml } from 'js-yaml';
@@ -68,24 +73,9 @@ export const PROD_DEFAULT_PORT = 5192;
 /** 产物根目录名：一个包目录一份产物（`<appRoot>/build/prod/{web,server,cli}`） */
 export const BUILD_DIR_NAME = 'prod';
 
-/** 缓存 TTL 兜底缺省：24h（无历史数据时的兜底上界；#321） */
-// default-params-ok: 缓存 TTL 兜底的配置缺省值（用户 #321 确认默认 24h；非法 / 越界回落它）
-export const DEFAULT_CACHE_TTL_FALLBACK_MS = 24 * 60 * 60_000;
-/** 缓存 TTL 兜底合法范围：1 分钟 ~ 7 天（越界 / 非法回落 24h） */
-export const CACHE_TTL_FALLBACK_MIN_MS = 60_000;
-export const CACHE_TTL_FALLBACK_MAX_MS = 7 * 24 * 60 * 60_000;
-/** 非法 / 越界 → 24h；合法 → 取整（毫秒） */
-export function normalizeCacheFallbackTtlMs(value: unknown): number {
-    if (
-        typeof value === 'number' &&
-        Number.isFinite(value) &&
-        value >= CACHE_TTL_FALLBACK_MIN_MS &&
-        value <= CACHE_TTL_FALLBACK_MAX_MS
-    ) {
-        return Math.floor(value);
-    }
-    return DEFAULT_CACHE_TTL_FALLBACK_MS;
-}
+/** 缓存 TTL 兜底缺省：24h（= CompactSettings.cacheTtlFallbackMs 的缺省；cache-state 等读侧共用） */
+// default-params-ok: 缓存 TTL 兜底配置缺省值（Work #350 拍板 4 字段之一；与 DEFAULT_COMPACT_SETTINGS 同一份）
+export const DEFAULT_CACHE_TTL_FALLBACK_MS = DEFAULT_COMPACT_SETTINGS.cacheTtlFallbackMs;
 
 export type DiyEnv = 'production' | 'development' | 'test';
 /** 启动时自动恢复未投递消息：`auto` = 恢复，`off` = 不恢复（等人手动） */
@@ -204,20 +194,11 @@ export interface DiyConfig {
     /** 实例名（`--name`），多实例时人认得出的身份；缺省 null */
     name: string | null;
     /**
-     * 压缩配置（系统设置页「设置 → 压缩」写 `<home>/bot/compact/compact.yaml`；Work #334）。
+     * 压缩配置（系统设置页「设置 → 压缩」写 `<home>/bot/compact/compact.yaml`；Work #350）。
      *
-     * 字段与缺省见 `@diy-agent/compaction` 的 `CompactSettings` / `DEFAULT_COMPACT_SETTINGS`
-     * （ratio 一对「到多少折 / 折到多少」：`ceilingRatio` 0.90 · `foldToRatio` 0.16；`triggerTokens` 已删）。
+     * 4 个字段：`strategy`（recall | summary）/ `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs`。
+     * 字段与缺省见 `@diy-agent/compaction` 的 `CompactSettings` / `DEFAULT_COMPACT_SETTINGS`。
      */
-    /**
-     * 缓存 TTL 兜底（系统设置页「设置 → 压缩」写 `<home>/cache.json`；#321）。
-     *
-     *   · `fallbackTtlMs` —— 无历史数据（或样本不足）时的缓存 TTL 兜底，默认 24h；
-     *     非法 / 越界（不在 1 分钟 ~ 7 天）一律回落 24h。
-     */
-    cache: {
-        fallbackTtlMs: number;
-    };
     compact: CompactSettings;
     /** 工具面：shell = 带 bash；files = 只读文件工具（`--tools files`） */
     tools: 'shell' | 'files';
@@ -571,7 +552,6 @@ export async function resolveConfig(opts?: {
         modelConfigPath,
         modelDir,
         name: overrides.name?.trim() || null,
-        cache: { fallbackTtlMs: await cacheOverridesOf(home) },
         compact: await compactSettingsOf(home),
         tools: overrides.tools === 'files' ? 'files' : 'shell',
         notes,
@@ -619,24 +599,10 @@ export function describeConfig(config: DiyConfig, actualPort?: number): string {
 }
 
 /**
- * `<home>/cache.json` 的缓存 TTL 兜底（#321；只管这一个兜底项，compact 触发线仍在 compact.json）。
- * 读失败 / 非法值 / 越界一律回 24h（兜底配置不该挡住启动）。
- */
-async function cacheOverridesOf(home: string): Promise<number> {
-    try {
-        const raw = await readFile(join(home, 'cache.json'), 'utf8');
-        const parsed = JSON.parse(raw) as { fallbackTtlMs?: unknown };
-        return normalizeCacheFallbackTtlMs(parsed.fallbackTtlMs);
-    } catch {
-        return DEFAULT_CACHE_TTL_FALLBACK_MS;
-    }
-}
-
-/**
- * 压缩配置的落盘位置（相对 `<home>`）：`<home>/bot/compact/compact.yaml`（Work #334）。
+ * 压缩配置的落盘位置（相对 `<home>`）：`<home>/bot/compact/compact.yaml`（Work #350）。
  *
- * 为什么单独一个文件而不是塞进 `model.yaml`：那是**模型目录**的配置（provider / 账号 /
- * 价目），压缩策略是运行行为；混在一起会让「换模型」与「调压缩」互相牵动。
+ * 唯一压缩配置文件：`strategy` / `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs` 四个字段。
+ * 旧 `<home>/compact.json`、`<home>/cache.json` 已删、不兼容。
  */
 export const COMPACT_CONFIG_PATH = join('bot', 'compact', 'compact.yaml');
 
@@ -645,30 +611,25 @@ export function compactConfigPathOf(home: string): string {
     return join(home, COMPACT_CONFIG_PATH);
 }
 
-/** 写压缩配置（`<home>/bot/compact/compact.yaml`；目录不存在则建）。归一后的全量写盘。 */
+/**
+ * 写压缩配置（`<home>/bot/compact/compact.yaml`；目录不存在则建）。
+ * **稀疏写盘**：只写跟缺省不同的字段（没填的默认，填过的保留）。
+ */
 export async function writeCompactSettings(home: string, settings: CompactSettings): Promise<void> {
     const file = compactConfigPathOf(home);
     await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, dumpCompactYaml(settings), 'utf8');
+    await writeFile(file, dumpCompactYaml(compactOverridesOf(settings)), 'utf8');
 }
 
 /**
  * 读 `<home>/bot/compact/compact.yaml`（YAML；字段与缺省见 `CompactSettings`）。
- *
- * 旧 `<home>/compact.json` 兼容：新文件不在（或读坏了）时读它并归一一次（只映射仍存在的
- * `keepTurns` 等字段；`triggerTokens` 已删 —— 归一器会忽略并出声）。
- * 读失败（没有文件 / 解析坏了）一律回缺省 —— 压缩配置不该挡住启动。
+ * **逐字段默认**：缺字段 = 缺省，写了 = 用写的值；文件不在 / 读坏 / 解析坏 → 全缺省（不抛）。
  */
 async function compactSettingsOf(home: string): Promise<CompactSettings> {
     try {
         const raw = await readFile(compactConfigPathOf(home), 'utf8');
-        return normalizeCompactSettings(loadCompactYaml(raw));
-    } catch {
-        /* 新文件不在 / 读坏了 → 试旧 compact.json（兼容一次） */
-    }
-    try {
-        const raw = await readFile(join(home, 'compact.json'), 'utf8');
-        return normalizeCompactSettings(JSON.parse(raw) as unknown);
+        const parsed = loadCompactYaml(raw);
+        return normalizeCompactSettings(parsed);
     } catch {
         return { ...DEFAULT_COMPACT_SETTINGS };
     }

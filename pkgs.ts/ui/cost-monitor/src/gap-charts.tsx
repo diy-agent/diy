@@ -23,6 +23,7 @@ import {
     type CostRow,
     type GapBin,
     type GapCauseRow,
+    type GapTriggers,
 } from './derive';
 import type { CostAttr } from './types';
 
@@ -79,12 +80,25 @@ function attrColorOf(pal: ReturnType<typeof paletteOf>, attr: CostAttr): string 
     return pal[attr];
 }
 
+function fmtTtl(ms: number): string {
+    if (ms < 60_000) return `${String(Math.max(1, Math.round(ms / 1000)))}s`;
+    if (ms < 3_600_000) return `${String(Math.round(ms / 60_000))}m`;
+    if (ms < 86_400_000) return `${(ms / 3_600_000).toFixed(1)}h`;
+    return `${(ms / 86_400_000).toFixed(2)}d`;
+}
+
+/** 是否落在 gap 轴（分钟，log）的 domain [0.05, 20160] 里 —— 落不进的参考线不画 */
+function inGapDomain(v: number | undefined): v is number {
+    return v !== undefined && v >= 0.05 && v <= 20160;
+}
+
 export function GapHitChart({
     points,
     bins,
     attrCounts,
     sameTurnCount,
     noGap,
+    triggers,
 }: {
     /** 服务端降采样后的点（gapMin 一定非空且 > 0） */
     points: readonly CostRow[];
@@ -92,6 +106,8 @@ export function GapHitChart({
     attrCounts: Readonly<Record<string, number>>;
     sameTurnCount: number;
     noGap: number;
+    /** 压缩触发快照（Work #350 u4）：TTL 参考线 + 当前 gap 位置 + 判定条件（后端同一份数据） */
+    triggers?: GapTriggers;
 }): React.ReactNode {
     const wrapRef = React.useRef<HTMLDivElement | null>(null);
     const boxRef = React.useRef<HTMLDivElement | null>(null);
@@ -120,6 +136,10 @@ export function GapHitChart({
         [points],
     );
     const pal = paletteOf();
+    /** TTL 参考线 / 当前 gap 的 x（分钟，log 轴）—— 只画在轴范围内（[0.05, 20160]） */
+    const ttlMin = triggers?.cacheTtl.ttlMs === undefined ? undefined : triggers.cacheTtl.ttlMs / 60_000;
+    const nowGapMin =
+        triggers?.cacheTtl.idleMs === undefined ? undefined : triggers.cacheTtl.idleMs / 60_000;
 
     React.useEffect(() => {
         const box = boxRef.current;
@@ -157,6 +177,13 @@ export function GapHitChart({
             },
             style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: p.text },
             marks: [
+                // TTL 参考线（Work #350 u4）：隔到这里就已经过期；当前 gap 的位置也标出来
+                ...(inGapDomain(ttlMin)
+                    ? [Plot.ruleX([ttlMin], { stroke: p.text, strokeWidth: 1.5, strokeDasharray: '4 3' })]
+                    : []),
+                ...(inGapDomain(nowGapMin)
+                    ? [Plot.ruleX([nowGapMin], { stroke: p.provider, strokeWidth: 1.5, strokeDasharray: '1 3' })]
+                    : []),
                 Plot.dot(typed, { x: 'gap', y: 'hitRatio', fill: 'attr', r: 2.2, opacity: 0.55 }),
                 Plot.line(bins, { x: 'x', y: 'hitRate', stroke: p.text, strokeWidth: 2 }),
                 Plot.dot(bins, { x: 'x', y: 'hitRate', fill: p.text, stroke: 'white', strokeWidth: 1, r: 3 }),
@@ -172,11 +199,24 @@ export function GapHitChart({
         const attrW = Number(mainSvg.getAttribute('width')) || rect.width || width;
         const k = attrW > 0 && rect.width > 0 ? rect.width / attrW : 1;
         setGeom({ xs, ys, k, ML, MT });
-    }, [typed, bins, width]);
+    }, [typed, bins, width, ttlMin, nowGapMin]);
+
+    const ttlLegend =
+        triggers === undefined ? null : (
+            <div className="mb-1 text-xs text-muted-foreground" data-testid="gap-ttl-legend">
+                {triggers.cacheTtl.ttlMs === undefined
+                    ? 'TTL 未知'
+                    : `TTL 参考线（${triggers.cacheTtl.ttlSource === 'fallback' ? '兜底' : '估计'} ${fmtTtl(triggers.cacheTtl.ttlMs)}）`}
+                {triggers.cacheTtl.idleMs !== undefined ? ` · 当前 gap ${fmtTtl(triggers.cacheTtl.idleMs)}` : ''}
+                {` · 判定条件：idle ≥ TTL 且上下文 ≥ ${String(Math.round(triggers.cacheTtl.minTokens / 1000))}k` +
+                    `（当前 ${triggers.cacheTtl.tokens >= triggers.cacheTtl.minTokens ? '已' : '未'}达 ${String(Math.round(triggers.cacheTtl.minTokens / 1000))}k）`}
+            </div>
+        );
 
     if (typed.length === 0) {
         return (
             <div className="py-8 text-center text-xs text-muted-foreground">
+                {ttlLegend}
                 当前筛选下没有带间隔的请求可画（首条请求没有上条、不算间隔）
             </div>
         );
@@ -212,6 +252,7 @@ export function GapHitChart({
 
     return (
         <div ref={wrapRef} className="relative w-full" data-chart="gap-hit">
+            {ttlLegend}
             {/* 颜色图例（归因） */}
             <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 {ATTR_ORDER_UI.filter((a) => (attrCounts[a] ?? 0) > 0).map((a) => (

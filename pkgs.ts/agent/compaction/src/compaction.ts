@@ -426,7 +426,8 @@ function charGapOf(orig: string, clipped: string): { offset: number; size: numbe
  * Work #334 改名（原 `HARD_MAX_TOOL_RESULT_BYTES` → `TOOL_RESULT_HARD_LIMIT_BYTES`）：
  * 数值与 `CompactSettings.toolResultHardLimitBytes` 的缺省同源（102400）。
  */
-export const TOOL_RESULT_HARD_LIMIT_BYTES = DEFAULT_COMPACT_SETTINGS.toolResultHardLimitBytes;
+/** 单条 tool 结果硬顶（字节，缺省 102400；原 CompactSettings 字段已删，留常量给裁剪用） */
+export const TOOL_RESULT_HARD_LIMIT_BYTES = 102400;
 
 /** 触及硬顶时强制使用的裁剪参数（头 2000 行 / 尾 2000 行 / 单行 4000 字符 / 总 100 KB） */
 const HARD_CAP_POLICY: ToolResultPolicy = {

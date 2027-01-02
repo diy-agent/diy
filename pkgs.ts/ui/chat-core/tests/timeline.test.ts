@@ -491,18 +491,21 @@ describe('buildTimeline：同一轮里人连发两条', () => {
     });
 });
 
-describe('压缩结论卡：回复里的一个块（不是单独一行）', () => {
+describe('压缩卡：独立轮次记录（不嵌进回复）', () => {
     const result = {
-        kind: 'result' as const,
+        kind: 'compaction' as const,
+        origin: 'manual' as const,
+        trigger: { kind: 'manual' as const, label: '手动压缩' },
+        strategy: 'recall' as const,
+        keepTurns: 2,
         dropped: 2,
         before: { entries: 6, chars: 4000 },
         after: { entries: 4, chars: 3000 },
-        keepTurns: 2,
-        summary: '摘要正文',
+        summarized: false,
         at: 12,
     };
 
-    it('嵌进它所属那一轮的回复里（像 ask 卡），位置在压缩工具之后', () => {
+    it('压缩卡是独立 notice 条目（带 compact 字段），不再嵌进回复的 parts', () => {
         const items: Item[] = [
             item(1, { type: 'chat', turnId: 't1', author: HUMAN, data: { text: '点压缩' } }),
             item(2, { type: 'tool', turnId: 't1', author: owner, data: { name: 'compress', state: 'ok' } }),
@@ -516,16 +519,18 @@ describe('压缩结论卡：回复里的一个块（不是单独一行）', () =
         ];
         const entries = buildTimeline(items, [], BOTS);
 
-        // 不再多出一条 notice；卡片是回复里的一个块（在工具之后、收尾正文之前）
-        expect(entries.map((entry) => entry.kind)).toEqual(['user', 'assistant']);
-        expect(entries[1]?.parts.map((part) => part.kind)).toEqual(['tool', 'compact', 'text']);
-        expect(entries[1]?.parts[1]).toEqual({ kind: 'compact', compact: result });
+        // Work #350：压缩卡独立成一条（自有 turnId 的 notice），不嵌进回复里的 parts
+        const notice = entries.find((entry) => entry.kind === 'notice' && entry.compact !== undefined);
+        expect(notice).toBeDefined();
+        expect(notice?.compact).toEqual(result);
+        const assistant = entries.find((entry) => entry.kind === 'assistant');
+        expect(assistant?.parts.map((part) => part.kind)).toEqual(['tool', 'text']);
     });
 
-    it('无摘要模式：卡先落、bot 轮后建 —— 仍然嵌进该轮 trace（挂载与到达顺序无关）', () => {
+    it('无摘要模式：卡先落、bot 轮后建 —— 压缩卡仍是独立条目（与到达顺序无关）', () => {
         const items: Item[] = [
             item(1, { type: 'chat', turnId: 't1', author: HUMAN, data: { text: '点压缩' } }),
-            // 受理时就落了结论卡（此时 bot 还没开跑，assistant 条目不存在）
+            // 受理时就落了压缩卡（此时 bot 还没开跑，assistant 条目不存在）
             item(2, {
                 type: 'notice',
                 turnId: 't2',
@@ -543,15 +548,13 @@ describe('压缩结论卡：回复里的一个块（不是单独一行）', () =
         ];
         const entries = buildTimeline(items, [], BOTS);
 
-        // 卡进了 t2 的回复，不是独立一行
+        // 压缩卡仍独立一条（不嵌进 t2 的回复）
+        const notice = entries.find((entry) => entry.compact !== undefined);
+        expect(notice?.kind).toBe('notice');
+        expect(notice?.compact).toEqual(result);
         const assistant = entries.find((entry) => entry.turnId === 't2' && entry.kind === 'assistant');
         expect(assistant).toBeDefined();
-        expect(assistant?.parts.some((part) => part.kind === 'compact')).toBe(true);
-        // 卡在整轮之前（轮首 / 受理时落的）⇒ 排在这轮 parts 的**最前面**，不能放末尾——
-        // 否则后续每一步都把它往下推（2026-12-16）
-        expect(assistant?.parts.map((part) => part.kind)).toEqual(['compact', 'text']);
-        // 剩下的 notice 只有自查指令那一条（它仍是独立消息）
-        expect(entries.filter((entry) => entry.kind === 'notice')).toHaveLength(1);
+        expect(assistant?.parts.some((part) => part.kind === 'compact')).toBe(false);
     });
 
     it('找不到那一轮（超出窗口 / 老数据）：退回独立 notice 行，不丢卡', () => {

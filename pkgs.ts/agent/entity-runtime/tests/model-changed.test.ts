@@ -37,7 +37,11 @@ async function open() {
                     typeof (item.data as { compact?: unknown }).compact === 'object' &&
                     (item.data as { compact?: unknown }).compact !== null,
             )
-            .map((item) => (item.data as { compact: { auto?: boolean; reason?: string; source?: string } }).compact);
+            .map(
+                (item) =>
+                    (item.data as { compact: { origin?: string; trigger?: { kind?: string; label?: string } } })
+                        .compact,
+            );
     return { h, cwd, say, resets, rows, setModel, compactCards };
 }
 
@@ -62,20 +66,19 @@ describe('换模型 → model-changed 强制 0 轮换段（u32）', () => {
         const lastRow = s.rows().at(-1);
         expect(lastRow).toMatchObject({ origin: 'auto', source: 'model-changed' });
         expect(lastRow?.reason).toContain('model-changed');
-        // 时间线自动压缩结论卡也带同一份 reason/source
+        // 时间线自动压缩结论卡也带同一份触发信息（Work #350：trigger.kind / label）
         const card = s.compactCards().at(-1);
-        expect(card?.auto).toBe(true);
-        expect(card?.source).toBe('model-changed');
-        expect(card?.reason).toContain('model-changed');
-        // 旧历史被压掉（0 轮）+ 自查指令进上下文；预取快照（u33）带了最后消息/结论
+        expect(card?.origin).toBe('auto');
+        expect(card?.trigger?.kind).toBe('model-changed');
+        expect(card?.trigger?.label).toContain('model-changed');
+        // 旧历史被压掉（0 轮）+ 自查指令进上下文（Work #350：去 digest，改用 history.* 自己找回）
         const last = s.h.modelCalls.at(-1)!;
         const prompt = JSON.stringify(last.doStreamCalls[0]?.prompt ?? []);
         expect(prompt).toContain('已折叠');
-        expect(prompt).toContain('系统预取的最近上下文');
-        expect(prompt).toContain('最后一条用户消息');
-        expect(prompt).toContain('最后一条 bot 结论：好');
-        // 原文只剩快照里的那一份（不是整段旧历史又回来了）
-        expect(prompt.split('第一句').length - 1).toBeLessThanOrEqual(1);
+        expect(prompt).not.toContain('系统预取的最近上下文');
+        expect(prompt).toContain('api.history.timeline');
+        // 旧原文不随请求重发（不是整段旧历史又回来了）
+        expect(prompt).not.toContain('第一句');
     });
 
     it('未发前 A→B→A 并回 → 不算切换（不换段、不压缩）', async () => {

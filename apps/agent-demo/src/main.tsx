@@ -119,9 +119,9 @@ function ChatWorkspace(): React.JSX.Element {
         setCompactError(undefined);
         try {
             if (ctxTab === 'reset') {
-                await compact({ reset: true });
+                await compact({ strategy: 'reset' });
             } else {
-                await compact({ keepTurns, ...(ctxTab === 'summary' ? { summarize: true } : {}) });
+                await compact({ keepTurns, strategy: ctxTab === 'summary' ? 'summary' : 'recall' });
             }
         } catch (error) {
             // 压缩失败不能变成 unhandled rejection：界面可见地报出来，compacting 照样复位

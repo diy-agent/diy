@@ -1,29 +1,14 @@
-// watermark-compact.test.ts —— 轮内水位到线：**打断本轮** → 自动压缩轮 → 继续轮（Work #348，2026-12-31）。
+// watermark-compact.test.ts —— 发请求前的统一压缩判定（Work #350）。
 //
-// 历史：2026-12-12 曾「轮内首次超线就真压」；2026-12-31 #321 改成「轮内只折视图 + 打 pending，真压留给轮首」；
-// #348 起不再折视图 —— 到线直接在 stopWhen 停下本轮，轮外自动开「压缩轮」（轮首 shouldCompact 同一套
-// compactor + 找回记忆）→ 「继续轮」（接着被打断的那轮干）。本文件锁住这条接力链 + 刹车（上限 / 没真压）。
-
+// 口径：**不分轮首 / 轮中**——每次发请求前判一次（beforeStepRequest）；到线就压一次、落一张压缩卡，
+// 然后**原请求接着发**（不再打断本轮、不再开压缩轮 / 继续轮）。
 import { tmpdir } from 'node:os';
 
 import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_COMPACT_SETTINGS } from '@diy-agent/compaction';
-import {
-    BASE_BACKOFF_MS,
-    DEFAULT_MAX_STEPS,
-    MAX_COMPACT_RELAY_HOPS,
-    MAX_RETRIES,
-    TurnEngine,
-    type AgentEvent,
-    type Bot,
-    type RunOptions,
-    type SessionEvent,
-    type Turn,
-} from '@diy-agent/agent';
 
-import { testPricing, testProviderStrategies } from './support/inject';
 import { HUMAN, makeChat, waitFor } from './support/harness';
 
 const usage: LanguageModelV3Usage = {
@@ -63,18 +48,17 @@ const sayAndStop = (text: string): LanguageModelV3StreamResult => ({
     }),
 });
 
-describe('轮内到线 ⇒ 打断 → 压缩轮 → 继续轮（#348 接力）', () => {
-    it('到线打断（不折视图）→ 自动开压缩轮（轮首压一次 + 找回记忆）→ 自动开继续轮 → 没人再发话也继续干', async () => {
+describe('发请求前统一压缩判定（轮中触发同一处，不打断 / 不接力）', () => {
+    it('轮中到线 ⇒ 压缩一次 + 落一张结构化卡 → 原请求接着发（同一轮完成）', async () => {
         let armed = false;
         let injected = false;
         const h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
-            // 20k 窗口 × ceilingRatio 0.2 ⇒ 轮内触发线 4k：40k 字符的工具输出一进来就顶过线
+            // 20k 窗口 × ceilingRatio 0.2 ⇒ 触发线 4k token：40k 字符工具输出一进来就顶过线
             windowTokens: 20_000,
-            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.2, foldToRatio: 0.1 }),
+            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.2 }),
             mockStream: (call) => {
-                // 只在任务轮的第一步灌一次 40k 工具输出（之后各轮 / 接力轮都只说一句）
                 if (armed && !injected && call === 0) {
                     injected = true;
                     return toolCall('c1', 'bash', {
@@ -86,11 +70,14 @@ describe('轮内到线 ⇒ 打断 → 压缩轮 → 继续轮（#348 接力）',
                 return sayAndStop('收到');
             },
         });
-        const compactsOf = () =>
-            h.items().filter(
-                (item): item is Extract<typeof item, { type: 'notice' }> =>
-                    item.type === 'notice' && item.data.kind === 'compact-result',
-            );
+        const cards = () =>
+            h
+                .items()
+                .filter(
+                    (item): item is Extract<typeof item, { type: 'notice' }> =>
+                        item.type === 'notice' && typeof (item.data as { compact?: unknown }).compact === 'object',
+                )
+                .map((item) => (item.data as { compact: Record<string, unknown> }).compact);
         const turnEnds = () =>
             h.events.filter((event): event is Extract<typeof event, { kind: 'turn.end' }> => event.kind === 'turn.end');
 
@@ -99,231 +86,37 @@ describe('轮内到线 ⇒ 打断 → 压缩轮 → 继续轮（#348 接力）',
         await waitFor(async () => !h.chat.busy(), 15_000);
         expect(turnEnds()).toHaveLength(1);
 
-        // 任务轮：一步 40k 工具输出就顶过线 ⇒ 本轮被打断（不折视图）→ 接力自动跑
+        // 任务轮：一步 40k 工具输出顶过线 ⇒ 下一步发请求前压一次，然后原请求接着发
         armed = true;
         await h.chat.say({ text: '跑一个大的', author: HUMAN });
-        // 等三个 turn.end：被打断的一轮 + 压缩轮 + 继续轮（全程没人再发话）
-        await waitFor(async () => turnEnds().length >= 4 && !h.chat.busy(), 30_000);
+        await waitFor(async () => turnEnds().length >= 2 && !h.chat.busy(), 30_000);
 
-        const ends = turnEnds();
-        expect(ends).toHaveLength(4);
-        // 第 2 轮：context-watermark 打断，带着「原轮首消息」
-        expect(ends[1]!.reason.type).toBe('context-watermark');
-        expect(ends[1]!.reason.triggerText).toContain('跑一个大的');
-        // 轮级 notice：打断 + 自动压了
-        const notices = h.items().filter(
-            (item): item is Extract<typeof item, { type: 'notice' }> => item.type === 'notice',
-        );
-        expect(notices.some((item) => item.data.kind === 'context-watermark')).toBe(true);
-        // 压缩轮轮首压了一次（带 auto 的结论卡，真的丢了东西）
-        const compact = compactsOf()[0];
-        expect(compact).toBeDefined();
-        if (compact?.data.compact?.kind === 'result') {
-            expect(compact.data.compact.auto).toBe(true);
-            expect(compact.data.compact.dropped).toBeGreaterThan(0);
-        }
-        // 压缩轮 / 继续轮都跑完了（completed）
-        expect(ends[2]!.reason.type).toBe('completed');
-        expect(ends[3]!.reason.type).toBe('completed');
+        // 只有 2 轮（历史 + 任务），没有「压缩轮 / 继续轮」的接力
+        expect(turnEnds()).toHaveLength(2);
+        expect(turnEnds()[1]!.reason.type).toBe('completed');
+
+        // 压缩卡：单一结构化卡 + 触发信息 + 策略 + 指令区
+        const card = cards().at(-1);
+        expect(card).toBeDefined();
+        expect(card?.['kind']).toBe('compaction');
+        expect(card?.['origin']).toBe('auto');
+        expect((card?.['trigger'] as { kind?: string } | undefined)?.kind).toBe('context-watermark');
+        expect((card?.['trigger'] as { data?: Record<string, unknown> } | undefined)?.data?.['usedTokens']).toBeGreaterThan(0);
+        expect(card?.['strategy']).toBe('recall');
+        expect(card?.['dropped']).toEqual(expect.any(Number));
+        expect(String(card?.['instruction'] ?? '')).toContain('压缩已完成');
+        expect(String(card?.['source'] ?? '')).toContain('压缩已完成');
+        // 独立压缩轮次记录：turnId 以 compact- 开头（不与对话轮混编）
+        const cardItem = h
+            .items()
+            .find(
+                (item) =>
+                    item.type === 'notice' &&
+                    typeof (item.data as { compact?: unknown }).compact === 'object',
+            )!;
+        expect(cardItem.turnId.startsWith('compact-')).toBe(true);
+
+        // 原请求接着发：任务轮里至少有一次真正的工具输出 + 后续文本回复
+        expect(h.modelCalls.length).toBeGreaterThanOrEqual(2);
     }, 40_000);
-
-    it('压缩轮自己又被水位打断 ⇒ 接力沿用最初的原轮首消息（不把压缩指令当原轮首）', async () => {
-        let armed = false;
-        let zeroSeen = 0;
-        const h = await makeChat({
-            realAgent: true,
-            cwd: tmpdir(),
-            windowTokens: 20_000,
-            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.2, foldToRatio: 0.1 }),
-            mockStream: (call) => {
-                // 任务轮 + 压缩轮的 step 0 各灌一次 40k 工具输出 ⇒ 两轮都被水位打断
-                if (armed && call === 0) {
-                    zeroSeen += 1;
-                    if (zeroSeen <= 2) {
-                        return toolCall(`c${String(zeroSeen)}`, 'bash', {
-                            command: "printf 'x%.0s' {1..40000}",
-                            cwd: tmpdir(),
-                            description: '灌 40k 输出到上下文里',
-                        });
-                    }
-                }
-                return sayAndStop('收到');
-            },
-        });
-        const turnEnds = () =>
-            h.events.filter((event): event is Extract<typeof event, { kind: 'turn.end' }> => event.kind === 'turn.end');
-        const lastUserText = () => {
-            const messages = h.seen[h.seen.length - 1] ?? [];
-            const texts = messages
-                .filter((message) => message.role === 'user')
-                .map((message) => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content)));
-            return texts.at(-1) ?? '';
-        };
-
-        await h.chat.say({ text: '记住：紫色', author: HUMAN });
-        await waitFor(async () => !h.chat.busy(), 15_000);
-        expect(turnEnds()).toHaveLength(1);
-
-        armed = true;
-        await h.chat.say({ text: '跑一个大的', author: HUMAN });
-        await waitFor(async () => turnEnds().length >= 5 && !h.chat.busy(), 30_000);
-
-        const ends = turnEnds();
-        expect(ends).toHaveLength(5);
-        // 任务轮被打断 → 压缩轮又被水位打断 → 再压缩轮 → 继续轮
-        expect(ends[1]!.reason.type).toBe('context-watermark');
-        expect(ends[2]!.reason.type).toBe('context-watermark');
-        expect(ends[4]!.reason.type).toBe('completed');
-        // 继续轮指令里的「原轮首消息」还是最初那条任务消息（不是压缩轮的指令）
-        const continueText = lastUserText();
-        expect(continueText).toContain('接着被打断的那一轮');
-        expect(continueText).toContain('跑一个大的');
-        expect(continueText).not.toContain('这一轮只做「找回状态」');
-    }, 40_000);
-
-    it('压缩轮没真压（compactor 返回 null / dropped 0）⇒ 不再接力，留 notice 告诉人', async () => {
-        let armed = false;
-        let injected = false;
-        const h = await makeChat({
-            realAgent: true,
-            cwd: tmpdir(),
-            windowTokens: 20_000,
-            // 摘要策略 + 永远返回 null 的 compactor ⇒ 压缩轮轮首的 compact() 真的调了、但什么都没压下来
-            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.2, foldToRatio: 0.1, strategy: 'recompute' }),
-            compactor: { name: 'null-compactor', compact: () => null },
-            mockStream: (call) => {
-                if (armed && !injected && call === 0) {
-                    injected = true;
-                    return toolCall('c1', 'bash', {
-                        command: "printf 'x%.0s' {1..40000}",
-                        cwd: tmpdir(),
-                        description: '灌 40k 输出到上下文里',
-                    });
-                }
-                return sayAndStop('收到');
-            },
-        });
-        const turnEnds = () =>
-            h.events.filter((event): event is Extract<typeof event, { kind: 'turn.end' }> => event.kind === 'turn.end');
-        const stops = () =>
-            h.items().filter(
-                (item): item is Extract<typeof item, { type: 'notice' }> =>
-                    item.type === 'notice' && item.data.kind === 'context-watermark-stopped',
-            );
-
-        await h.chat.say({ text: '记住：紫色', author: HUMAN });
-        await waitFor(async () => !h.chat.busy(), 15_000);
-        armed = true;
-        await h.chat.say({ text: '跑一个大的', author: HUMAN });
-        await waitFor(async () => turnEnds().length >= 3 && !h.chat.busy(), 30_000);
-
-        // 只有：任务轮（打断）→ 压缩轮（没压下来）；不会再开继续轮
-        expect(turnEnds()).toHaveLength(3);
-        expect(stops()).toHaveLength(1);
-        expect(stops()[0]!.data.text).toContain('没有真的压下来');
-    }, 40_000);
-
-    it(`连着接力到上限（${String(MAX_COMPACT_RELAY_HOPS)} 张指令）仍到线 ⇒ 不再 post，留 notice`, async () => {
-        let armed = false;
-        let zeroSeen = 0;
-        const h = await makeChat({
-            realAgent: true,
-            cwd: tmpdir(),
-            windowTokens: 20_000,
-            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.2, foldToRatio: 0.1 }),
-            mockStream: (call) => {
-                // 任务轮 + 前两张压缩轮都灌 40k 输出 ⇒ 一路到线，直到撞上限
-                if (armed && call === 0) {
-                    zeroSeen += 1;
-                    if (zeroSeen <= MAX_COMPACT_RELAY_HOPS) {
-                        return toolCall(`c${String(zeroSeen)}`, 'bash', {
-                            command: "printf 'x%.0s' {1..40000}",
-                            cwd: tmpdir(),
-                            description: '灌 40k 输出到上下文里',
-                        });
-                    }
-                }
-                return sayAndStop('收到');
-            },
-        });
-        const turnEnds = () =>
-            h.events.filter((event): event is Extract<typeof event, { kind: 'turn.end' }> => event.kind === 'turn.end');
-        const stops = () =>
-            h.items().filter(
-                (item): item is Extract<typeof item, { type: 'notice' }> =>
-                    item.type === 'notice' && item.data.kind === 'context-watermark-stopped',
-            );
-
-        await h.chat.say({ text: '记住：紫色', author: HUMAN });
-        await waitFor(async () => !h.chat.busy(), 15_000);
-        armed = true;
-        await h.chat.say({ text: '跑一个大的', author: HUMAN });
-        await waitFor(async () => turnEnds().length >= 5 && !h.chat.busy(), 30_000);
-
-        const ends = turnEnds();
-        expect(ends).toHaveLength(5);
-        // 任务轮 + 两张压缩轮都被打断；最后一张压缩轮跑完时撞上限 → 不再发继续轮
-        expect(ends[1]!.reason.type).toBe('context-watermark');
-        expect(ends[2]!.reason.type).toBe('context-watermark');
-        expect(ends[3]!.reason.type).toBe('context-watermark');
-        expect(ends[4]!.reason.type).toBe('completed');
-        expect(stops()).toHaveLength(1);
-        expect(stops()[0]!.data.text).toContain(`连续 ${String(MAX_COMPACT_RELAY_HOPS)} 次接力`);
-    }, 40_000);
-});
-
-describe('轮首统一判定（#321）：轮内 onWatermark 只打 pending、不真压', () => {
-    it('轮内 onWatermark 只打 pending、不真压；下一轮轮首才压（#321 事故回归）', async () => {
-        const BOT2: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
-        let turn = 0;
-        const events: SessionEvent[] = [];
-        const run = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
-            const turnId = input.turnId ?? 'turn';
-            yield { seq: 1, type: 'run.started', turnId, messageId: 'm1' };
-            // 轮内：水位超线只打 pending（agent 层一轮只报一次，第一个触发优先）
-            await input.onWatermark?.('watermark');
-            yield { seq: 2, type: 'text.delta', messageId: 'm1', delta: '收到' };
-            yield {
-                seq: 3,
-                type: 'run.finished',
-                turnId,
-                finishReason: 'stop',
-                steps: 1,
-                maxOutputTokens: input.maxOutputTokens ?? 0,
-            };
-            yield { seq: 4, type: 'run.completed', turnId };
-        } as (input: RunOptions) => AsyncIterable<AgentEvent>;
-        const session = new TurnEngine({
-            pricing: testPricing,
-            providerStrategies: testProviderStrategies,
-            bot: BOT2,
-            modelKey: 'm',
-            windowTokens: 1_000_000,
-            seed: () => ({
-                entries: [
-                    { message: { role: 'user' as const, content: '早期问题' }, origin: 'public' as const, turn: 1 },
-                    {
-                        message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: '早期回答' }] },
-                        origin: 'self' as const,
-                        turn: 1,
-                    },
-                ],
-            }),
-            allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
-            maxSteps: DEFAULT_MAX_STEPS,
-            maxRetries: MAX_RETRIES,
-            stallRetryBackoffMs: BASE_BACKOFF_MS,
-            run,
-        });
-        session.subscribe((event) => events.push(event));
-        await session.post({ messageId: 'm1', text: '第一轮（轮内超线）' });
-        // 轮内：一次真压都没有（不落 compact 事件，历史没被删）
-        expect(events.some((event) => event.type === 'compact')).toBe(false);
-        // 下一轮轮首：pending watermark 被 shouldCompact 消费 → 真压一次（force，不看估算是否到线）
-        await session.post({ messageId: 'm2', text: '第二轮' });
-        const compacts = events.flatMap((event) => (event.type === 'compact' ? [event.event] : []));
-        expect(compacts).toHaveLength(1);
-        // 真的丢了东西（不是折一下就完）
-        expect(compacts[0]!.dropped).toBeGreaterThan(0);
-    });
 });

@@ -46,7 +46,7 @@ import {
     type PageActInput,
 } from '@diy-agent/diy-runtime';
 import { createPageTools } from '@diy-agent/diy-runtime';
-import { normalizeCacheFallbackTtlMs, writeCompactSettings } from '@diy-agent/diy-runtime';
+import { writeCompactSettings } from '@diy-agent/diy-runtime';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import {
     buildChatTools,
@@ -614,7 +614,7 @@ function refreshCacheTtlEstimate(): void {
     if (cacheTtlRefreshing) return;
     cacheTtlRefreshing = true;
     void readCacheTtlEstimate(store.db as unknown as Parameters<typeof readCacheTtlEstimate>[0], {
-        fallbackMs: config.cache.fallbackTtlMs,
+        fallbackMs: config.compact.cacheTtlFallbackMs,
     })
         .then((next) => {
             cacheTtlEstimate = next;
@@ -2334,7 +2334,7 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
             // 缓存过期触发：按历史数据动态估算的 TTL（生存分析滚窗；与底栏「缓存剩余」同一份估算；
             // 冷启动 / 某 provider 样本不足时兜底回固定表）
             cacheTtlMsOf: (modelKey) => {
-                const fallbackMs = config.cache.fallbackTtlMs;
+                const fallbackMs = config.compact.cacheTtlFallbackMs;
                 try {
                     return cacheTtlFor(cacheTtlEstimate, parseModelKey(modelKey).provider, fallbackMs);
                 } catch {
@@ -2343,7 +2343,7 @@ async function createBot(spec: Chat): Promise<BotRuntime> {
             },
             // 缓存 TTL 估计事实（#321 u3）：来源 / 历史 f(gap) / 桶命中率 → cache-hit-drop 触发与压缩卡数据
             cacheTtlFactsOf: (modelKey) => {
-                const fallbackMs = config.cache.fallbackTtlMs;
+                const fallbackMs = config.compact.cacheTtlFallbackMs;
                 let provider = '';
                 try {
                     provider = parseModelKey(modelKey).provider ?? '';
@@ -3622,7 +3622,22 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
                 });
                 const params = parseCostViewParams((k) => url.searchParams.get(k));
-                sendBigJson(req, res, 200, buildCostOverview(data, params));
+                const overview = buildCostOverview(data, params);
+                // Work #350 u4：压缩触发快照（与手工压缩面板同一份）—— 费用面板的 TTL 参考线 / 当前 gap / 判定条件
+                let triggers: Awaited<ReturnType<BotRuntime['compactTriggers']>>;
+                if (scope === 'chat') {
+                    try {
+                        triggers = await (await chatOf(chat))?.compactTriggers();
+                    } catch {
+                        triggers = undefined; // 只读展示：拿不到就不画（不影响总览接口本身）
+                    }
+                }
+                sendBigJson(
+                    req,
+                    res,
+                    200,
+                    triggers === undefined ? overview : { ...overview, gap: { ...overview.gap, triggers } },
+                );
             } catch (error) {
                 json(res, 500, { error: error instanceof Error ? error.message : String(error) });
             }
@@ -6524,7 +6539,7 @@ export async function createDiyApp(opts: {
                                         inputTokens: last.inputTokens,
                                         cacheReadTokens: last.cacheReadTokens ?? 0,
                                         ...(providerId === undefined ? {} : { providerId }),
-                                        ttlMs: cacheTtlFor(cacheTtlEstimate, providerId, config.cache.fallbackTtlMs),
+                                        ttlMs: cacheTtlFor(cacheTtlEstimate, providerId, config.compact.cacheTtlFallbackMs),
                                         ttlSource: cacheTtlSourceOf(cacheTtlEstimate, providerId),
                                         ...(rates?.cost === undefined
                                             ? {}
@@ -6583,23 +6598,23 @@ export async function createDiyApp(opts: {
                     });
                 },
                 /**
-                 * 压缩受理（Work #348：找回记忆 / 摘要**都直接压**，同一套 compactor）：
+                 * 压缩受理（Work #350：三种方式 recall / summary / reset，自动与手动同一实现、同一参数）：
                  *
-                 * · 找回记忆（summarize!==true）：纯折叠（不调 LLM）→ 落结论卡 + 自查指令 → 叫醒 bot；
-                 * · 摘要（summarize===true）：recompute 直压（一次 LLM 摘要）→ 落结论卡，不注入自查。
+                 * · recall（找回记忆，缺省）：纯折叠（不调 LLM）→ 落结论卡 + 自查指令 → 叫醒 bot；
+                 * · summary（摘要）：一次 LLM 摘要 → 落结论卡，不注入自查；
+                 * · reset（清零）：彻底截断上下文（不摘要 / 不自查 / 不叫醒）。
                  * 进展看会话里的消息与结论卡 —— 没有进度事件、没有取消。失败走 `error` 广播。
                  */
                 compact: async ({ input }) => {
                     const actor = await requireBot(input.id);
-                    // 受理 op：先登记再压 —— 两条策略都是同步先压，onCompact 就在本次调用里完成
+                    // 受理 op：先登记再压 —— 三种方式都是同步先压，onCompact 就在本次调用里完成
                     const opId = `compact:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
                     ops.start({ opId, kind: 'chat.compact', scope: `chat:${input.id}` });
-                    // 面板上的「保留最近几轮 / 是否摘要」是真参数，不传 = 房间缺省
+                    const strategy = input.strategy ?? 'recall';
                     const { requestId } = await actor
                         .compact(input.botId, {
                             ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
-                            ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
-                            ...(input.reset === true ? { reset: true } : {}),
+                            strategy,
                         })
                         .catch((error: unknown) => {
                             // bot 不在房间里：让用户看得见，不能静默
@@ -6611,12 +6626,11 @@ export async function createDiyApp(opts: {
                     if (requestId === '') {
                         settleOp(opId, { state: 'failed', error: '压缩请求没有受理（见房间报错）' });
                     } else if (ops.get(opId)?.state === 'pending') {
-                        // 同步路径（找回记忆 / 摘要 / 清零）：压成了在 onCompact 已结算；还 pending = 没得压 / 清零
                         settleOp(opId, {
                             state: 'done',
                             result: {
                                 dropped: 0,
-                                note: input.reset === true ? '上下文已清零' : '没有可压缩的内容',
+                                note: strategy === 'reset' ? '上下文已清零' : '没有可压缩的内容',
                             },
                         });
                     }
@@ -6626,7 +6640,7 @@ export async function createDiyApp(opts: {
                     // 只读：给面板画「不压缩 vs 当前压缩选项」的对比预测（不单独拆摘要成本），不产生任何状态
                     return (await requireBot(input.id)).compactEstimate(input.botId, {
                         ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
-                        ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
+                        ...(input.strategy === undefined ? {} : { strategy: input.strategy }),
                     });
                 },
                 bots: async () => {
@@ -6868,10 +6882,10 @@ export async function createDiyApp(opts: {
              * 服务端发不出去」就是这么来的。回包永不含 key 值（账号只有名字与填没填）。
              */
             /**
-             * 压缩的**运行配置**（系统设置 → 压缩 页；Work #334）：字段与缺省见
-             * `CompactSettings` / `DEFAULT_COMPACT_SETTINGS`（ceilingRatio / foldToRatio 一对比例 +
-             * 折叠与截断配置 + keepTurns + strategy）。
-             * 落到 `<home>/bot/compact/compact.yaml`：**重启仍生效**；单项 `null` = 该项复位缺省。
+             * 压缩的**运行配置**（系统设置 → 压缩 页；Work #350）：4 字段 —— `strategy`（recall|summary）/
+             * `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs`。缺省见 `DEFAULT_COMPACT_SETTINGS`。
+             * 落 `<home>/bot/compact/compact.yaml`（稀疏写盘：只写跟缺省不同的字段）；
+             * 缺字段 = 缺省、`null` = 复位缺省；**改完下一次压缩就生效**（就地改 config.compact）。
              */
             compact: {
                 get: async () => ({ ...config.compact }),
@@ -6892,19 +6906,15 @@ export async function createDiyApp(opts: {
                             cause: { code: 'compact/bad-settings' },
                         });
                     }
+                    const ttlChanged = next.cacheTtlFallbackMs !== config.compact.cacheTtlFallbackMs;
                     await writeCompactSettings(config.home, next);
                     // **就地改** config.compact（不是换新对象）：deps.budget 拿的是它的引用，
                     // 换对象会让已经起来的房间继续读旧值（改了设置要「下一次压缩就生效」）。
                     Object.assign(config.compact, next);
+                    if (ttlChanged) refreshCacheTtlEstimate();
                     return { ...config.compact };
                 },
             },
-            /**
-             * 缓存 TTL 兜底（系统设置 → 压缩 页里的「缓存 TTL 兜底（无历史数据时）」，#321）。
-             * 落 `<home>/cache.json`：`{ fallbackTtlMs }`（只管这一个兜底项，
-             * compact 触发线仍在 compact.json）；`null` = 复位 24h。
-             * 非法 / 越界（不在 1 分钟 ~ 7 天）一律回落 24h。
-             */
             /**
              * 定时唤醒（Work #330 u5）：默认规则探针（查 DB 指纹，无变化不唤醒）；
              * TTL 心跳先不做（settings.ttlHeartbeat 只是开关位，开了也没有实现）。
@@ -6921,20 +6931,6 @@ export async function createDiyApp(opts: {
                     settings: timerManager?.getSettings() ?? { ttlHeartbeat: { enabled: false } },
                 }),
                 cancel: async ({ input }) => ({ ok: (await timerManager?.cancel(input.id)) ?? false }),
-            },
-            cacheConfig: {
-                get: async () => ({ fallbackTtlMs: config.cache.fallbackTtlMs }),
-                save: async ({ input }) => {
-                    const raw = input.fallbackTtlMs;
-                    const fallbackTtlMs =
-                        raw === undefined ? config.cache.fallbackTtlMs : normalizeCacheFallbackTtlMs(raw === null ? undefined : raw);
-                    const file = join(config.home, 'cache.json');
-                    await writeFile(file, `${JSON.stringify({ fallbackTtlMs }, null, 2)}\n`, 'utf8');
-                    // 就地改（同 compact）：估算刷新 / cacheStateOf / cacheTtlMsOf 都读这个引用
-                    config.cache.fallbackTtlMs = fallbackTtlMs;
-                    refreshCacheTtlEstimate();
-                    return { fallbackTtlMs };
-                },
             },
             /**
              * 工作流 + 工作规范（全局配置 `<home>/flow/`）：列 / 存删规范 / 存 flow / 归档 / 源码 / 审批挡。

@@ -624,7 +624,7 @@ export function diagnoseCompactions(rows: readonly ContextCompactionRow[]): Comp
         for (const bot of perBot.slice(0, 3)) {
             if (bot.perHour >= 3 || bot.compactions >= 10) {
                 advice.push(
-                    `${bot.botId} 压缩偏频繁（${String(bot.compactions)} 次 / ${bot.perHour} 次每小时）：可检查触发比例 ceilingRatio / foldToRatio 或 keepTurns`,
+                    `${bot.botId} 压缩偏频繁（${String(bot.compactions)} 次 / ${bot.perHour} 次每小时）：可检查触发比例 ceilingRatio / strategy 或 keepTurns`,
                 );
             }
         }
@@ -638,7 +638,7 @@ export function diagnoseCompactions(rows: readonly ContextCompactionRow[]): Comp
         }
         const manualShare = manual / total;
         if (manualShare >= 0.5 && total >= 2) {
-            advice.push(`手动压缩占 ${String(Math.round(manualShare * 100))}%：多为轮内水位 / 超窗前的主动干预，可看原因分布调触发线`);
+            advice.push(`手动压缩占 ${String(Math.round(manualShare * 100))}%：多为水位 / 超窗前的主动干预，可看原因分布调触发线`);
         }
         if (loops.count > 0) {
             const latest = loops.items[loops.items.length - 1];

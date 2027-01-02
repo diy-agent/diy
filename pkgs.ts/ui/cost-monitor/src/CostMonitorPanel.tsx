@@ -733,6 +733,9 @@ export function CostMonitorPanel({
                                 attrCounts={overview?.gap.attrCounts ?? {}}
                                 sameTurnCount={overview?.gap.sameTurnCount ?? 0}
                                 noGap={overview?.gap.noGap ?? 0}
+                                {...(overview?.gap.triggers === undefined
+                                    ? {}
+                                    : { triggers: overview.gap.triggers })}
                             />
                         </section>
 

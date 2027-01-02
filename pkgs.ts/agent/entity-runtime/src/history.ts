@@ -2534,7 +2534,7 @@ export function historyMessages(db: DbReader, input: HistoryMessagesInput): Hist
     const include = new Set<string>(input.include ?? []);
     const maxChars = ceilLimit(input.maxChars, 2000, 8000);
     const maxTotal = ceilLimit(input.maxTotalChars, 8000, 20000);
-    // toolView='folded'：工具结果用与轮内护栏同一份 foldToolText 折（#334 u4）；缺省 full = 原样全结果
+    // toolView='folded'：工具结果用 foldToolText 折（#334 u4）；缺省 full = 原样全结果
     const foldResult =
         (input.toolView ?? 'full') === 'folded'
             ? (value: string): string => foldToolText(value) ?? value

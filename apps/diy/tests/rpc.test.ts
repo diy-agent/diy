@@ -1184,57 +1184,7 @@ describe('附件：字节进 / 字节出', () => {
     });
 });
 
-describe('缓存 TTL 兜底配置 RPC（cacheConfig.get / cacheConfig.save，#321）', () => {
-    type CacheConfig = { fallbackTtlMs: number };
-
-    it('get 默认 24h；save 落盘 cache.json + 就地改 config.cache；非法 / 越界回落 24h；null 复位', async () => {
-        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
-        const binding = new ChannelClientBinding(transport);
-        try {
-            const day = 24 * 60 * 60_000;
-            expect(await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.get', { input: {} })).toEqual({
-                fallbackTtlMs: day,
-            });
-
-            const saved = await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.save', {
-                input: { fallbackTtlMs: 2 * 60 * 60_000 },
-            });
-            expect(saved).toEqual({ fallbackTtlMs: 2 * 60 * 60_000 });
-            // 落盘：<home>/cache.json（只管这一个兜底项，不碰 compact.json）
-            expect(JSON.parse(readFileSync(join(home, 'cache.json'), 'utf8'))).toEqual({
-                fallbackTtlMs: 2 * 60 * 60_000,
-            });
-            // 同一对象被就地改写（估算刷新 / cacheTtlMsOf 都读它）
-            expect(config.cache.fallbackTtlMs).toBe(2 * 60 * 60_000);
-
-            // 非法 / 越界 → 回落 24h
-            expect(
-                await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.save', {
-                    input: { fallbackTtlMs: -1 },
-                }),
-            ).toEqual({ fallbackTtlMs: day });
-            expect(config.cache.fallbackTtlMs).toBe(day);
-            expect(
-                await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.save', {
-                    input: { fallbackTtlMs: 30 * day },
-                }),
-            ).toEqual({ fallbackTtlMs: day });
-
-            // 改一个合法值后 null 复位 24h
-            await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.save', {
-                input: { fallbackTtlMs: 60 * 60_000 },
-            });
-            expect(
-                await binding.invoke<unknown, CacheConfig>('diy.cacheConfig.save', { input: { fallbackTtlMs: null } }),
-            ).toEqual({ fallbackTtlMs: day });
-            expect(config.cache.fallbackTtlMs).toBe(day);
-        } finally {
-            transport.close();
-        }
-    });
-});
-
-describe('压缩配置 RPC（compact.get / compact.save；Work #334 比例一对 + compact.yaml）', () => {
+describe('压缩配置 RPC（compact.get / compact.save；Work #350：4 字段 + compact.yaml）', () => {
     type CompactSettings = DiyConfig['compact'];
 
     it('get 返回缺省全部字段；save 落 <home>/bot/compact/compact.yaml + **就地**改 config.compact（热生效）', async () => {
@@ -1242,22 +1192,26 @@ describe('压缩配置 RPC（compact.get / compact.save；Work #334 比例一对
         const binding = new ChannelClientBinding(transport);
         try {
             const defaults = await binding.invoke<unknown, CompactSettings>('diy.compact.get', { input: {} });
+            expect(defaults.strategy).toBe('recall');
             expect(defaults.ceilingRatio).toBe(0.9);
-            expect(defaults.foldToRatio).toBe(0.16);
             expect(defaults.keepTurns).toBe(0);
+            expect(defaults.cacheTtlFallbackMs).toBe(24 * 60 * 60_000);
 
             const saved = await binding.invoke<unknown, CompactSettings>('diy.compact.save', {
-                input: { ceilingRatio: 0.8, foldToRatio: 0.5, keepTurns: 2 },
+                input: { strategy: 'summary', ceilingRatio: 0.8, keepTurns: 2, cacheTtlFallbackMs: 2 * 60 * 60_000 },
             });
+            expect(saved.strategy).toBe('summary');
             expect(saved.ceilingRatio).toBe(0.8);
-            expect(saved.foldToRatio).toBe(0.5);
             expect(saved.keepTurns).toBe(2);
+            expect(saved.cacheTtlFallbackMs).toBe(2 * 60 * 60_000);
             // 落盘：<home>/bot/compact/compact.yaml
             const yaml = readFileSync(join(home, 'bot/compact/compact.yaml'), 'utf8');
+            expect(yaml).toContain('strategy: summary');
             expect(yaml).toContain('ceilingRatio: 0.8');
-            expect(yaml).toContain('foldToRatio: 0.5');
             expect(yaml).toContain('keepTurns: 2');
+            expect(yaml).toContain('cacheTtlFallbackMs: 7200000');
             // **同一对象**被就地改写（不换引用）：已建好的房间读的是同一个 config.compact
+            expect(config.compact.strategy).toBe('summary');
             expect(config.compact.ceilingRatio).toBe(0.8);
             expect(config.compact.keepTurns).toBe(2);
 
@@ -1269,11 +1223,11 @@ describe('压缩配置 RPC（compact.get / compact.save；Work #334 比例一对
             expect(resetKeep.ceilingRatio).toBe(0.8);
             expect(config.compact.keepTurns).toBe(0);
 
-            // 非法比例（foldToRatio 不 < ceilingRatio）被拒、不改内存值
+            // 非法值被拒（旧词汇 fold 不兼容）、不改内存值
             await expect(
-                binding.invoke('diy.compact.save', { input: { ceilingRatio: 0.4, foldToRatio: 0.6 } }),
-            ).rejects.toThrow(/比例/);
-            expect(config.compact.foldToRatio).toBe(0.5);
+                binding.invoke('diy.compact.save', { input: { strategy: 'fold' } }),
+            ).rejects.toThrow();
+            expect(config.compact.strategy).toBe('summary');
         } finally {
             transport.close();
         }

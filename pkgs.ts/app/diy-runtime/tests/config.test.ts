@@ -5,7 +5,7 @@
 // 于是这里有一条**回归测试**：设了 `DIY_HOME` / `DIY_PORT` / `DIY_VARIANT` 也不影响结果
 // —— 那是这次重构要消掉的东西（外层 shell 漏出来的变量曾经把 lab 写到生产数据根）。
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -15,6 +15,8 @@ import { DEFAULT_COMPACT_SETTINGS } from '@diy-agent/compaction';
 import {
     PROD_DEFAULT_PORT,
     buildRootOf,
+    compactConfigPathOf,
+    writeCompactSettings,
     defaultLaunch,
     describeConfig,
     isProdHome,
@@ -309,61 +311,52 @@ describe('resolveConfig', () => {
         expect(config.compact).toEqual(DEFAULT_COMPACT_SETTINGS);
     });
 
-    it('compact.yaml：<home>/bot/compact/compact.yaml 读进 config.compact（字段同 CompactSettings）', async () => {
+    it('compact.yaml：<home>/bot/compact/compact.yaml 逐字段读进 config.compact（没写 = 缺省）', async () => {
         const home = tmp();
         mkdirSync(join(home, 'bot', 'compact'), { recursive: true });
         writeFileSync(
             join(home, 'bot', 'compact', 'compact.yaml'),
-            'ceilingRatio: 0.8\nfoldToRatio: 0.4\nkeepTurns: 2\n',
+            'ceilingRatio: 0.8\nkeepTurns: 2\nstrategy: summary\n',
             'utf8',
         );
         const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
-        expect(config.compact).toEqual({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.8, foldToRatio: 0.4, keepTurns: 2 });
+        expect(config.compact).toEqual({
+            ...DEFAULT_COMPACT_SETTINGS,
+            ceilingRatio: 0.8,
+            keepTurns: 2,
+            strategy: 'summary',
+        });
     });
 
-    it('旧 <home>/compact.json 兼容读一次（keepTurns 读入；triggerTokens 已删被忽略）；keepTurns 非法回缺省 0', async () => {
+    it('旧 <home>/compact.json 与 <home>/cache.json 不再读（不兼容）；非法值回落缺省', async () => {
         const home = tmp();
         writeFileSync(join(home, 'compact.json'), JSON.stringify({ triggerTokens: 700000, keepTurns: 2 }), 'utf8');
+        writeFileSync(join(home, 'cache.json'), JSON.stringify({ fallbackTtlMs: 2 * 60 * 60_000 }), 'utf8');
         const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
-        expect(config.compact.keepTurns).toBe(2);
-        expect(config.compact.ceilingRatio).toBe(0.9);
-        expect((config.compact as unknown as Record<string, unknown>)['triggerTokens']).toBeUndefined();
-
-        const bad = tmp();
-        writeFileSync(join(bad, 'compact.json'), JSON.stringify({ keepTurns: -1 }), 'utf8');
-        const fallback = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home: bad } });
-        expect(fallback.compact).toEqual(DEFAULT_COMPACT_SETTINGS);
+        expect(config.compact).toEqual(DEFAULT_COMPACT_SETTINGS);
     });
 
-    it('新 yaml 优先于旧 compact.json；比例不合法（foldToRatio ≥ ceilingRatio）回缺省 0.90 / 0.16', async () => {
+    it('compact.yaml 字段非法：该项回落缺省，不拖累合法字段；旧 fold / recompute 不兼容', async () => {
         const home = tmp();
-        writeFileSync(join(home, 'compact.json'), JSON.stringify({ keepTurns: 3 }), 'utf8');
         mkdirSync(join(home, 'bot', 'compact'), { recursive: true });
         writeFileSync(
             join(home, 'bot', 'compact', 'compact.yaml'),
-            'keepTurns: 1\nceilingRatio: 0.7\nfoldToRatio: 0.9\n',
+            'strategy: fold\nkeepTurns: 1\nceilingRatio: 2\ncacheTtlFallbackMs: -5\n',
             'utf8',
         );
         const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
-        expect(config.compact.keepTurns).toBe(1);
-        expect(config.compact.ceilingRatio).toBe(0.9);
-        expect(config.compact.foldToRatio).toBe(0.16);
+        expect(config.compact).toEqual({ ...DEFAULT_COMPACT_SETTINGS, keepTurns: 1 });
     });
 
-    it('cache.json 的 fallbackTtlMs 读进 config.cache（默认 24h）；非法 / 越界回落 24h', async () => {
+    it('writeCompactSettings 稀疏写盘：只写跟缺省不同的字段；读回按逐字段默认', async () => {
         const home = tmp();
-        const base = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
-        expect(base.cache).toEqual({ fallbackTtlMs: 24 * 60 * 60_000 });
-
-        writeFileSync(join(home, 'cache.json'), JSON.stringify({ fallbackTtlMs: 2 * 60 * 60_000 }), 'utf8');
-        const custom = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
-        expect(custom.cache).toEqual({ fallbackTtlMs: 2 * 60 * 60_000 });
-
-        for (const bad of [-1, 0, 'x', 8 * 24 * 60 * 60_000, null]) {
-            writeFileSync(join(home, 'cache.json'), JSON.stringify({ fallbackTtlMs: bad }), 'utf8');
-            const fallback = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
-            expect(fallback.cache).toEqual({ fallbackTtlMs: 24 * 60 * 60_000 });
-        }
+        await writeCompactSettings(home, { ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.8 });
+        const raw = readFileSync(compactConfigPathOf(home), 'utf8');
+        expect(raw).toContain('ceilingRatio');
+        expect(raw).not.toContain('strategy');
+        expect(raw).not.toContain('cacheTtlFallbackMs');
+        const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
+        expect(config.compact).toEqual({ ...DEFAULT_COMPACT_SETTINGS, ceilingRatio: 0.8 });
     });
 
     it('retention.json 读进 config.retention（#15 策略可配）；非法值回缺省', async () => {

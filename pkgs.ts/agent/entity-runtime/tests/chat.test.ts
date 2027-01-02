@@ -555,7 +555,7 @@ describe('BotRuntime', () => {
     });
 
     describe('压缩（Work #348：找回记忆 / 摘要同一套 compactor，区别只在策略）', () => {
-        it('摘要（summarize=true，Work #348 u1）：recompute 直压 —— 不走旧「叫醒写检查点」链，摘要成功不注入自查', async () => {
+        it('摘要（strategy=summary，Work #350）：直接压 —— 不走旧「叫醒写检查点」链，摘要成功不注入自查', async () => {
             /** force = 手动/工具执行路径；记录摘要策略被直接调用过几次 */
             const forces: Array<{ force?: boolean; entries: number }> = [];
             const h = await makeChat({
@@ -580,7 +580,7 @@ describe('BotRuntime', () => {
             await h.chat.say({ text: `第一轮：${'y'.repeat(2000)}`, author: HUMAN });
             const runsBefore = h.runs.length;
 
-            const { requestId } = await (await h.chat.compact(BOT_A.id, { keepTurns: 2, summarize: true }));
+            const { requestId } = await (await h.chat.compact(BOT_A.id, { keepTurns: 2, strategy: 'summary' }));
             expect(requestId).not.toBe('');
 
             // 直接压：摘要策略被 force 调用过一次（不是「受理只发消息、等 bot 那一轮调工具」）
@@ -609,58 +609,52 @@ describe('BotRuntime', () => {
             const result = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-result');
             expect(result).toBeDefined();
             if (result === undefined || result.type !== 'notice') return;
-            if (result.data.compact?.kind !== 'result') return;
-            // 同一张卡，只是多一个「自动」：dropped / before / after 都照常给
-            expect(result.data.compact.auto).toBe(true);
-            expect(result.data.compact.dropped).toBeGreaterThan(0);
-            expect(result.data.compact.before.entries).toBeGreaterThan(result.data.compact.after.entries);
+            const compact = result.data.compact;
+            expect(compact?.kind).toBe('compaction');
+            if (compact?.kind !== 'compaction') return;
+            // 同一张卡，只是多一个「自动」标记 + 触发信息（Work #350）：dropped / before / after 都照常给
+            expect(compact.origin).toBe('auto');
+            expect(compact.trigger.kind).toBe('context-watermark');
+            expect(compact.dropped).toBeGreaterThan(0);
+            expect(compact.before.entries).toBeGreaterThan(compact.after.entries);
             // 没落的那个方向：手动请求卡（人没点过）
             expect(h.items().some((item) => item.type === 'notice' && item.data.kind === 'compact-request')).toBe(
                 false,
             );
         }, 15_000);
 
-        it('summarize=false：先压（卡立即落）再发自查指令，不用原历史再跑一次请求', async () => {
+        it('找回记忆（recall）：先压（卡立即落）再发自查指令，不用原历史再跑一次请求', async () => {
             const h = await makeChat();
             // 先造几轮历史，让折叠真能发生
             await h.chat.say({ text: '第零轮', author: HUMAN });
             await h.chat.say({ text: '第一轮', author: HUMAN });
             await h.chat.say({ text: '第二轮', author: HUMAN });
 
-            await (await h.chat.compact(BOT_A.id, { keepTurns: 1, summarize: false }));
+            await (await h.chat.compact(BOT_A.id, { keepTurns: 1 }));
 
-            // 时序：结论卡（折叠已生效）先落，自查指令后落
+            // Work #350：一张结构化压缩卡（指令区与元内容分开）；指令区 = 自查指令
             const items = h.items();
             const result = items.find((item) => item.type === 'notice' && item.data.kind === 'compact-result');
-            const notice = items.find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
             expect(result).toBeDefined();
-            expect(notice).toBeDefined();
-            if (
-                result === undefined ||
-                result.type !== 'notice' ||
-                notice === undefined ||
-                notice.type !== 'notice'
-            )
-                return;
-            expect(result.seq).toBeLessThan(notice.seq);
-            expect(result.data.compact?.kind).toBe('result');
-            if (result.data.compact?.kind !== 'result') return;
-            expect(result.data.compact.dropped).toBeGreaterThan(0);
-            // 指令是「已压缩 + 去自查」，不再要求写摘要/调工具
-            expect(notice.data.text).toContain('压缩已完成');
-            expect(notice.data.text).toContain('不要调用 compress 工具');
-            // 摘要模板的精华（八个维度）原样搬进自查清单，获取方式改为「去查」
-            expect(notice.data.text).toContain('八个维度');
-            expect(notice.data.text).toContain('当前聚焦');
-            expect(notice.data.text).toContain('- 目标');
-            expect(notice.data.text).toContain('- 已定决策');
-            expect(notice.data.text).toContain('原样保留');
-            expect(notice.data.compact?.summarize).toBe(false);
+            if (result === undefined || result.type !== 'notice') return;
+            const compact = result.data.compact;
+            expect(compact?.kind).toBe('compaction');
+            if (compact?.kind !== 'compaction') return;
+            expect(compact.strategy).toBe('recall');
+            expect(compact.dropped).toBeGreaterThan(0);
+            // 指令区是「已压缩 + 去自查」，不再要求写摘要/调工具
+            expect(compact.instruction).toContain('压缩已完成');
+            expect(compact.instruction).toContain('不要调用 compress 工具');
+            expect(compact.instruction).toContain('当前聚焦');
+            expect(compact.instruction).toContain('目标');
+            expect(compact.instruction).toContain('已定决策');
+            expect(compact.instruction).toContain('原样保留');
+            expect(result.data.text).toBe(compact.instruction);
             // bot 仍被叫醒（自查那一轮）
             await waitFor(async () => h.runs.length > 0);
         });
 
-        it('**默认**就是不取摘要（不传 summarize 也走「折叠 + 自查」那条路，2026-12-09）', async () => {
+        it('**默认**就是找回记忆（不传 strategy 也走「折叠 + 自查」那条路，Work #350）', async () => {
             const h = await makeChat();
             // 先造几轮历史，让折叠真能发生（受理本身不压，压的是受理那一瞬的会话）
             await h.chat.say({ text: '第零轮', author: HUMAN });
@@ -669,19 +663,24 @@ describe('BotRuntime', () => {
 
             await (await h.chat.compact(BOT_A.id, { keepTurns: 0 }));
 
-            const notice = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
+            const notice = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-result');
             expect(notice).toBeDefined();
             if (notice === undefined || notice.type !== 'notice') return;
-            // 自查指令，而不是「写检查点」那条
-            expect(notice.data.compact?.summarize).toBe(false);
+            const compact = notice.data.compact;
+            expect(compact?.kind).toBe('compaction');
+            if (compact?.kind !== 'compaction') return;
+            // 默认 strategy = recall：走「折叠 + 自查」那条路（有指令区、无摘要）
+            expect(compact.strategy).toBe('recall');
+            expect(compact.summarized).toBe(false);
+            expect(compact.instruction).toBeDefined();
             // 默认 0 轮：指令里说保留 0 轮
-            expect(notice.data.compact?.keepTurns).toBe(0);
+            expect(compact.keepTurns).toBe(0);
         });
 
-        it('summarize=false 且没东西可压：只落一条「没有可压缩的内容」，不叫醒', async () => {
+        it('recall 且没东西可压：只落一条「没有可压缩的内容」，不叫醒', async () => {
             const h = await makeChat();
 
-            await (await h.chat.compact(BOT_A.id, { keepTurns: 5, summarize: false }));
+            await (await h.chat.compact(BOT_A.id, { keepTurns: 5 }));
 
             const none = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-none');
             expect(none).toBeDefined();
@@ -705,23 +704,23 @@ describe('BotRuntime', () => {
             const off = (await h.chat.compactEstimate(BOT_A.id, { keepTurns: 0 }));
             expect(off.retainedTokens).toBe(0);
             expect(off.nextTokens).toBeGreaterThan(off.fixedTokens);
-            // 摘要（recompute，Work #348 u1）：一次摘要调用 —— 输入 ≈ 被折掉那段 + 提示词开销，
+            // 摘要（strategy=summary，Work #350）：一次摘要调用 —— 输入 ≈ 被折掉那段 + 提示词开销，
             // 不再夸张到「2 次全上下文请求」（那是旧「叫醒写检查点」链的预估）
-            const summary = (await h.chat.compactEstimate(BOT_A.id, { keepTurns: 2, summarize: true }));
+            const summary = (await h.chat.compactEstimate(BOT_A.id, { keepTurns: 2, strategy: 'summary' }));
             // 输入 = 被折掉那段 + 摘要提示词（900）+ 输出摘要草稿（1500）—— 不再是 2 次全上下文请求
             expect(summary.compress.tokens).toBe(summary.foldTokens + 2400);
             // 压缩后下一请求 = 固定开销 + 保留区 + 摘要正文（大于保留区）
             expect(summary.nextTokens).toBeGreaterThan(summary.fixedTokens + summary.retainedTokens);
         });
 
-        it('清零（reset:true）：上下文清空、不摘要、不发自查指令、不叫醒 bot（2026-12-16）', async () => {
+        it('清零（strategy=reset）：上下文清空、不摘要、不发自查指令、不叫醒 bot（2026-12-16）', async () => {
             const h = await makeChat();
             await h.chat.say({ text: '第零轮', author: HUMAN });
             await h.chat.say({ text: '第一轮', author: HUMAN });
             expect((await h.chat.sessionInfo())?.stats.entries ?? 0).toBeGreaterThan(0);
             const runsBefore = h.runs.length;
 
-            await (await h.chat.compact(BOT_A.id, { reset: true }));
+            await (await h.chat.compact(BOT_A.id, { strategy: 'reset' }));
 
             // 截断：上下文一条不留（也不留「已折叠」说明），下一轮从零开始
             expect((await h.chat.sessionInfo())?.stats.entries ?? 0).toBe(0);

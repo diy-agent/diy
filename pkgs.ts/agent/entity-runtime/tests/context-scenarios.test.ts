@@ -209,17 +209,12 @@ describe('typed 故障注入（ContextFaultDigest）', () => {
         const req = s.lastRequest();
         expect(req.bodyTexts.some((text) => text.includes('压缩已完成'))).toBe(true);
         expect(req.bodyTexts.some((text) => text.includes('已折叠'))).toBe(true);
-        // u33：压缩前抽的「最近上下文」快照留在自查指令里 —— 旧消息正文折叠掉，只这份快照还看得见
-        const digest = req.bodyTexts.filter((text) => text.includes('【系统预取的最近上下文】'));
-        expect(digest).toHaveLength(1);
-        expect(digest[0]).toContain('最后一条用户消息：@diy 第一句');
-        expect(
-            req.bodyTexts
-                .filter((text) => !text.includes('【系统预取的最近上下文】'))
-                .some((text) => text.includes('第一句')),
-        ).toBe(false);
+        // Work #350：自查指令去 digest（预取摘要）—— 旧消息正文折叠掉，指令让 bot 自己用 history.* 找回
+        expect(req.bodyTexts.some((text) => text.includes('【系统预取的最近上下文】'))).toBe(false);
+        expect(req.bodyTexts.some((text) => text.includes('api.history.timeline'))).toBe(true);
+        expect(req.bodyTexts.some((text) => text.includes('第一句'))).toBe(false);
         expect(s.resets().at(-1)?.kind).toBe('uncontrolled-change');
-        // 自动压缩结论卡带上了「为何压 / 来源模块」（u20 2026-12-19）
+        // 自动压缩结论卡带上了触发信息（Work #350：trigger.kind / label）
         const notice = s.h
             .items()
             .find(
@@ -227,11 +222,12 @@ describe('typed 故障注入（ContextFaultDigest）', () => {
                     item.type === 'notice' &&
                     (item.data as { kind?: unknown } | undefined)?.kind === 'compact-result',
             );
-        const compact = (notice?.data as { compact?: { auto?: boolean; reason?: string; source?: string } })
-            ?.compact;
-        expect(compact?.auto).toBe(true);
-        expect(compact?.reason).toContain('chaos: uncontrolled');
-        expect(compact?.source).toBe('bot-runtime');
+        const compact = (notice?.data as {
+            compact?: { origin?: string; trigger?: { kind?: string; label?: string } };
+        })?.compact;
+        expect(compact?.origin).toBe('auto');
+        expect(compact?.trigger?.kind).toBe('prefix-changed');
+        expect(compact?.trigger?.label).toContain('chaos: uncontrolled');
     });
 
     it('未检出的前缀破坏：system 被改了、但没有任何 reset 记录（成本归因应判 bug）', async () => {

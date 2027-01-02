@@ -495,79 +495,71 @@ describe('compactBudgetOf：压缩预算要扣掉输出预留', () => {
     });
 });
 
-describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别再重读账本）', () => {
-    it('第一步硬性要求 history.timeline（两档预算一次拿回），至少拿到最后用户消息 + bot 结论', async () => {
+describe('selfcheckInstruction（Work #350：不给 digest，只给工具 API，让 bot 自己判断）', () => {
+    it('头部：折叠条数 + 保留轮数 + chatId 字面量 + 不许再压缩', () => {
         const text = selfcheckInstruction(2, 12, 'chat-1');
         expect(text).toContain('压缩已完成');
-        expect(text).toContain("api.history.timeline({ id: 'chat-1' })");
-        expect(text).toContain('tier1');
-        expect(text).toContain('tier2');
-        expect(text).toContain('最后一条用户消息');
-        expect(text).toContain('最后一条 bot 结论');
-        // 更早的细节仍走 messages / search → get
-        expect(text).toContain('api.history.get({ ref })');
-        expect(text).toContain("api.history.messages({ id: 'chat-1', turnFrom, turnTo, include: ['tools','reasoning'] })");
-        // 第一步必须写在八个维度之前（顺序变了就不叫「第一步」）
-        expect(text.indexOf('第一步（必做')).toBeLessThan(text.indexOf('八个维度'));
-    });
-
-    it('房间 id 直接写进指令，并明说 run_code 里没有 vars 变量（u44）', async () => {
-        const text = selfcheckInstruction(2, 12, 'chat-1');
+        expect(text).toContain('折叠 12 条');
+        expect(text).toContain('保留最近 2 轮');
         expect(text).toContain("id: 'chat-1'");
         expect(text).toContain('没有 `vars` 变量');
-        expect(text).not.toContain('见 `vars.chat`');
-        // 没传 chatId（估算 / 测试）时用占位符，不写成可执行的 vars 表达式
+        expect(text).toContain('不要调用 compress 工具');
+        // 没传 chatId（估算 / 测试）时用占位符
         expect(selfcheckInstruction(2, 12)).toContain('<本房间 chatId>');
     });
 
-    it('不再叫 bot 重读WorkItem / 批次（账本与日志已在上下文动态挂载）', async () => {
+    it('不再预取 digest（用户 2027-01-02 否掉）；文档里的旧字段一个都不出现', () => {
+        const text = selfcheckInstruction(2, 12, 'chat-1');
+        expect(text).not.toContain('系统预取的最近上下文');
+        expect(text).not.toContain('最后一条 bot 结论：');
+        expect(text).not.toContain('第一步（必做');
+        expect(text).not.toContain('折叠很少');
+    });
+
+    it('先核对已在上下文里的关键记忆（vars.works / journal / mounts），别重查', () => {
         const text = selfcheckInstruction(2, 12);
         expect(text).toContain('vars.works');
         expect(text).toContain('vars.journal');
-        expect(text).toContain('不要调 `workItems.list` / `journal.list`');
-        expect(text).not.toContain('计划与任务树');
+        expect(text).toContain('vars.mounts');
+        expect(text).toContain('别去重查');
     });
 
-    it('折叠少（dropped < 8）不强行要求拉 timeline，改按需 search / messages；范围写进指令', () => {
-        const heavy = selfcheckInstruction(2, 12, 'chat-1', { position: { turnFrom: 1, turnTo: 4 } });
-        expect(heavy).toContain('第一步（必做');
-        expect(heavy).toContain('api.history.timeline');
-        expect(heavy).toContain('第 1–4 轮');
-        const light = selfcheckInstruction(2, 3, 'chat-1', { position: { turnFrom: 5, turnTo: 6 } });
-        expect(light).toContain('折叠很少（3 条');
-        expect(light).toContain('第 5–6 轮');
-        expect(light).not.toContain('第一步（必做');
-        expect(light).not.toContain('api.history.timeline');
-        expect(light).toContain('api.history.messages');
-        expect(light).toContain('按需');
-        // 阈值边界：8 条算多（回到必须拉 timeline）
-        expect(selfcheckInstruction(0, 8, 'chat-1')).toContain('第一步（必做');
+    it('API 目录：timeline / messages / search→get，带粒度与预算；含 toolView folded 提示', () => {
+        const text = selfcheckInstruction(2, 12, 'chat-1');
+        expect(text).toContain("api.history.timeline({ id: 'chat-1' })");
+        expect(text).toContain('tier1 30k token');
+        expect(text).toContain("api.history.messages({ id: 'chat-1', turnFrom, turnTo, include: ['tools','reasoning'] })");
+        expect(text).toContain("toolView: 'folded'");
+        expect(text).toContain("api.history.search({ q: '关键词', filters: { chatId: 'chat-1' } })");
+        expect(text).toContain('api.history.get({ ref })');
     });
 
-    it('同一份文案（#348 u2）：手工/自动注入同一个字串；两档处境的处理都写明', async () => {
+    it('两种情形示例（整段 / 轮中被压缩）；轮中重点拉本轮 include tools/reasoning', () => {
+        const text = selfcheckInstruction(2, 12, 'chat-1');
+        expect(text).toContain('整段 / 手工压缩');
+        expect(text).toContain('轮次中被压缩');
+        expect(text).toContain('turnFrom: 本轮');
+        expect(text).toContain('include: [\'tools\',\'reasoning\']');
+        expect(text).toContain('关键步骤的思考和 tool 结果要细');
+    });
+
+    it('唯一硬要求：继续之前至少用 history.* 核对一次要引用的原话 / 结论 / 步骤，不得只凭印象', () => {
+        const text = selfcheckInstruction(2, 12, 'chat-1', { position: { turnFrom: 1, turnTo: 4 } });
+        expect(text).toContain('硬要求');
+        expect(text).toContain('至少用 `history.*` 核对一次你要引用的原话 / 结论 / 步骤');
+        expect(text).toContain('不得只凭上下文印象');
+        expect(text).toContain('第 1–4 轮');
+    });
+
+    it('八维度核对 + 两档处境（手工自查轮 vs 自动接着干）', () => {
         const text = selfcheckInstruction(2, 12);
-        expect(text).toContain('第一步（必做');
-        // 手工压缩后的自查轮：记一笔就收尾（要写进正文）
+        expect(text).toContain('目标');
+        expect(text).toContain('当前聚焦');
+        expect(text).toContain('已定决策');
+        expect(text).toContain('下一步');
+        expect(text).toContain('找不到的写「未知」');
         expect(text).toContain('查完、记一笔、回一句就收尾');
-        expect(text).toContain('没写 = 没拉');
-        // 自动压缩 / 压缩接力：不写状态汇报、接着干
         expect(text).toContain('不要写成状态汇报');
         expect(text).toContain('直接从下一步动作接着干');
-        // 文案里不再有「用户点了」/「系统自动压了一次」的触发分支
-        expect(text).not.toContain('用户点了「压缩」');
-        expect(text).not.toContain('系统自动压了一次');
-    });
-
-    it('带系统预取快照（u33）：列出最后消息/结论，不再硬性要求先拉 timeline', () => {
-        const digest = '- 最后一条用户消息：继续做 u33\n- 最后一条 bot 结论：已完成一半';
-        const text = selfcheckInstruction(0, 12, 'chat-1', { digest });
-        expect(text).toContain('【系统预取的最近上下文】');
-        expect(text).toContain('继续做 u33');
-        expect(text).toContain('已完成一半');
-        expect(text).toContain('最近上下文已由系统预取');
-        expect(text).toContain('api.history.messages');
-        expect(text).not.toContain('第一步（必做');
-        // 空 digest 等于没有（回旧口径）
-        expect(selfcheckInstruction(0, 12, 'chat-1', { digest: '   ' })).toContain('第一步（必做');
     });
 });

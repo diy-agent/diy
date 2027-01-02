@@ -175,13 +175,10 @@ export type TimelinePart =
           reason?: string;
       }
     /**
-     * 压缩结论卡：**回复里的一个块**（像 ask 卡），不是时间线上单独一行（2026-12-01 用户口径）。
-     *
-     * 为什么嵌在回复里：压缩是这一轮里 bot 自己调工具完成的 —— 结论就发生在这一步；
-     * 单独成行会让它看起来像一条"系统广播"，与「这一轮干了什么」脱节。
-     * 找不到对应轮次（老数据 / 超出窗口）时退回独立 notice 条目（带 `compact` 字段）。
+     * 压缩卡：**独立轮次记录**（Work #350：自有 turnId 的 notice 条目，不嵌进回复）。
+     * entries 里以 `compact` 字段呈现（不再产生 `kind:'compact'` 的 part）。
      */
-    | { kind: 'compact'; compact: CompactNotice & { kind: 'result' } };
+    | { kind: 'compact'; compact: CompactNotice };
 
 export interface TimelineDelivery {
     botId: string;
@@ -280,8 +277,8 @@ export interface TimelineEntry {
      */
     job?: JobNotice;
     /**
-     * 仅压缩两态通知（`compact-request` / `compact-result`）：结构化事实，
-     * 界面画「压缩完成（找回记忆）+ 自查指令」消息卡与压缩结论卡（而不是一条分隔线）。
+     * 仅压缩卡通知（`compact-result`）：结构化事实（Work #350 单一卡形），
+     * 界面画压缩卡（触发信息 + 指令区 + 元内容 + 看源码）。
      */
     compact?: CompactNotice;
     at: number;
@@ -496,12 +493,6 @@ export function buildTimeline(
      * （notice 在时间线上通常排在发言之后，边遍历边挂会找不到目标）。
      */
     const stopNotes = new Map<string, { text: string; at: number; anchor: number }>();
-    /**
-     * 压缩结论卡里「那一轮的回复还没建出来」的那些（无摘要模式：受理时就落了卡，bot 还没开跑）。
-     * 主循环跑完、assistant 条目都建好后统一挂载（同 stopNotes 的做法）。
-     */
-    const deferredCompact = new Map<string, Item>();
-
     for (const item of arrival) {
         if (item.type === 'notice') {
             // 人按的停：挂到发言下方，不单独成条（老数据没有 reason ⇒ 可能是崩溃，保持独立条目更安全）
@@ -511,25 +502,6 @@ export function buildTimeline(
                     at: item.at,
                     anchor: item.order ?? item.seq,
                 });
-                continue;
-            }
-            // 压缩结论卡 → 嵌进它所属那一轮的回复里（像 ask 卡那样是一个块），不是单独一行。
-            // 匹配：同一轮 + 同一 bot（notice 自带的 botId）；多个段时取**最近**那段（结论就落在
-            // 刚跑完工具的那段里）。找不到（老数据 / 该轮不在窗口）才退回下面的独立条目。
-            if (item.data.compact?.kind === 'result') {
-                const botId = item.data.botId;
-                let target: TimelineEntry | undefined;
-                for (const candidate of replies.values()) {
-                    if (candidate.turnId !== item.turnId) continue;
-                    if (botId !== undefined && candidate.author?.id !== botId) continue;
-                    target = candidate;
-                }
-                if (target !== undefined) {
-                    target.parts.push({ kind: 'compact', compact: item.data.compact });
-                    continue;
-                }
-                // 无摘要模式：卡先落、轮次后建 —— 先攒着，等条目建好再挂（见 deferredCompact）
-                deferredCompact.set(item.id, item);
                 continue;
             }
             // 正文 = `text`（instruction 原文，本身就是 Markdown / 可带围栏，由技能规划排版）+ 可选备注。
@@ -887,43 +859,6 @@ export function buildTimeline(
 
     attachTurns(entries, options.turns, handedOffTurnIds, reanchor);
     // 「被停止」挂到该轮**最后一条**发言下方（同一轮可能被插话切成多段，挂最后一段才对）
-    // 后置挂载：无摘要模式的结论卡先于 bot 轮落库 —— 到这里 assistant 条目都建好了。
-    // 还挂不上（老数据 / 该轮不在窗口）才退回独立条目，插在时间上它该在的位置。
-    for (const item of deferredCompact.values()) {
-        if (item.type !== 'notice' || item.data.compact?.kind !== 'result') continue;
-        const botId = item.data.botId;
-        // 这条卡落库时这一轮**还没有任何 part**（轮首自动压缩 / 手动不摘要）⇒ 它在整轮之前：
-        // 挂到最早那段（段 0）的 parts **最前面** —— 不能 push 到末尾，否则之后每一步
-        // 都把它往下推（2026-12-16 用户：压缩完成会被一直推着下走）。
-        let target: TimelineEntry | undefined;
-        for (const candidate of replies.values()) {
-            if (candidate.turnId !== item.turnId) continue;
-            if (botId !== undefined && candidate.author?.id !== botId) continue;
-            target = candidate;
-            break;
-        }
-        if (target !== undefined) {
-            target.parts.unshift({ kind: 'compact', compact: item.data.compact });
-            continue;
-        }
-        const standalone: TimelineEntry = {
-            key: item.id,
-            kind: 'notice',
-            turnId: item.turnId,
-            parts: [{ kind: 'text', text: item.data.text }],
-            streaming: false,
-            deliveries: [],
-            visibility: visibilityOf(item),
-            at: item.at,
-            compact: item.data.compact,
-        };
-        const position = entries.findIndex((entry) => entry.at > standalone.at);
-        const slot = position < 0 ? entries.length : position;
-        const previous = slot > 0 ? entries[slot - 1] : undefined;
-        anchors.set(standalone, (previous === undefined ? 0 : anchors.get(previous) ?? 0) + 0.5);
-        entries.splice(slot, 0, standalone);
-    }
-
     for (const [turnId, note] of stopNotes) {
         const target = [...entries].reverse().find((entry) => entry.turnId === turnId && entry.kind === 'assistant');
         if (target !== undefined) {

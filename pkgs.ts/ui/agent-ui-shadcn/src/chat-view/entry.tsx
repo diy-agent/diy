@@ -15,7 +15,7 @@ import { Button, Marker, MarkerContent, Message, MessageContent } from '@diy-age
 
 import { Bubble, BubbleContent } from '@diy-agent/ui-shadcn';
 
-import { CompactRequestCard, CompactResultCard } from '../compact-card';
+import { CompactResultCard } from '../compact-card';
 import { CopyButton } from '../copy-button';
 import { MessageSourceButton, MessageSourcePanel } from '../message-source-button';
 import { ErrorCard as SharedErrorCard } from '../error-card';
@@ -228,8 +228,7 @@ export function EntryView({
         if (entry.job !== undefined && JobCard !== undefined) {
             return <JobCard view={jobViewOfNotice(entry.job, text)} />;
         }
-        if (entry.compact?.kind === 'request') return <CompactRequestCard notice={entry.compact} text={text} />;
-        if (entry.compact?.kind === 'result') return <CompactResultCard notice={entry.compact} />;
+        if (entry.compact !== undefined) return <CompactResultCard notice={entry.compact} />;
         return <SystemNotice entry={entry} text={text} />;
     }
 

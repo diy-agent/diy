@@ -56,6 +56,33 @@ export interface SessionCacheState {
     missMultiple?: number;
 }
 
+/**
+ * 压缩触发快照（Work #350 u4）：面板显示「判定条件 + 当前位置」的同一份数据
+ * （与后端 `TurnEngine.triggerSnapshot` / `@diy-agent/agent` 的 `CompactTriggerSnapshot` 同形）。
+ */
+export interface CompactTriggerSnapshot {
+    watermark: {
+        usedTokens: number;
+        triggerTokens?: number;
+        windowTokens?: number;
+        ceilingRatio: number;
+    };
+    cacheTtl: {
+        idleMs?: number;
+        ttlMs?: number;
+        ttlSource: 'estimated' | 'fallback';
+        tokens: number;
+        minTokens: number;
+    };
+    cacheHitDrop: {
+        missProb?: number;
+        threshold: number;
+        bucketHitRate?: number;
+        tokens: number;
+        minTokens: number;
+    };
+}
+
 export interface SessionStats {
     /** 当前上下文条数（含尚未并入的公共条目） */
     entries: number;
@@ -81,6 +108,8 @@ export interface SessionStats {
     usage?: TokenUsage;
     /** 缓存剩余时间估算（后端按最近一条 `agent_turn_requests` + TTL 表算的；没有请求 = 缺省） */
     cache?: SessionCacheState;
+    /** 压缩触发快照（Work #350 u4：水位 / 缓存 TTL / 命中率降幅 的条件 + 当前位置） */
+    triggers?: CompactTriggerSnapshot;
 }
 
 /** 一个 bot 在这个 chat 里的会话概况 */
@@ -99,18 +128,12 @@ export interface CompactOutcome {
     stats?: SessionStats;
 }
 
-/** 压缩运行配置（`<home>/bot/compact/compact.yaml`；Work #334；与 `@diy-agent/compaction` 的 `CompactSettings` 同形） */
+/** 压缩配置（`<home>/bot/compact/compact.yaml`；Work #350；与 `@diy-agent/compaction` 的 `CompactSettings` 同形） */
 export interface CompactConfig {
-    strategy: 'fold' | 'recompute';
+    strategy: 'recall' | 'summary';
     keepTurns: number;
     ceilingRatio: number;
-    foldToRatio: number;
-    foldHeadChars: number;
-    foldTailChars: number;
-    minCollapsibleChars: number;
-    toolOutputMaxBytes: number;
-    toolOutputMaxLines: number;
-    toolResultHardLimitBytes: number;
+    cacheTtlFallbackMs: number;
 }
 
 /** 单项补丁：`null` = 该项复位缺省 */
@@ -160,28 +183,19 @@ export interface ChatClient {
     sessions?(entityId: string): Promise<SessionInfo[]>;
 
     /**
-     * 可选：发起一次压缩（Work #348：**点下就压**，两种策略同一套 compactor）——
-     * 找回记忆（缺省）= 纯折叠 + 自查指令叫醒 bot；摘要 = recompute 直压（一次 LLM 摘要）。
-     * `summarize: true` = 摘要（recompute）；缺省 false = 找回记忆（fold，不调 LLM）。
+     * 可选：发起一次压缩（Work #350：自动与手动同一实现、同一参数）——
+     * `strategy` 三种：`recall`（找回记忆，缺省）/ `summary`（摘要）/ `reset`（清零，仅手动）。
      */
     compact?(
         entityId: string,
         botId: string,
-        options?: { keepTurns?: number; summarize?: boolean; reset?: boolean },
+        options?: { keepTurns?: number; strategy?: 'recall' | 'summary' | 'reset' },
     ): Promise<CompactOutcome>;
-    /** 压缩的运行配置（Work #334：ceilingRatio / foldToRatio 一对比例 + 折叠与截断配置 + keepTurns + strategy）。
+    /** 压缩配置（Work #350：strategy / keepTurns / ceilingRatio / cacheTtlFallbackMs）。
      * 老服务端没有这一组 ⇒ undefined；单项 `null` = 该项复位缺省。 */
     compactConfig?: {
         get(): Promise<CompactConfig>;
         save(input: CompactConfigPatch): Promise<CompactConfig>;
-    };
-    /**
-     * 缓存 TTL 兜底（`<home>/cache.json` 的 `fallbackTtlMs`，默认 24h）：
-     * 无历史数据 / 样本不足时用。`null` = 复位 24h。老服务端没有这一组 ⇒ undefined。
-     */
-    cacheConfig?: {
-        get(): Promise<{ fallbackTtlMs: number }>;
-        save(input: { fallbackTtlMs?: number | null }): Promise<{ fallbackTtlMs: number }>;
     };
 
     /** 可选：压缩对比预测（只读）：不压缩下一请求 vs 当前压缩选项整体（各带缓存命中/过期两档） */

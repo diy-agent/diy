@@ -40,7 +40,7 @@ export interface AgentContextValue {
     /** 回答一条挂起的提问（post ask.answer；本地立即标成已回答） */
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
     /** 压缩上下文（post compact 命令；完成后拉快照替换旧 items） */
-    compact(options?: { keepTurns?: number; summarize?: boolean; reset?: boolean }): Promise<void>;
+    compact(options?: { keepTurns?: number; strategy?: 'recall' | 'summary' | 'reset' }): Promise<void>;
     /** 切换模型 / 推理强度（post model.set 命令；事件走 applyAgentEvent） */
     setModel(patch: { modelKey?: string; reasoningEffort?: string }): Promise<void>;
 }
@@ -145,7 +145,10 @@ export function AgentProvider(props: AgentProviderProps): ReactNode {
                 );
                 setConversation((prev) => applyLocalAskAnswer(prev, askId, answer));
             },
-            async compact(options?: { keepTurns?: number; summarize?: boolean; reset?: boolean }): Promise<void> {
+            async compact(options?: {
+                keepTurns?: number;
+                strategy?: 'recall' | 'summary' | 'reset';
+            }): Promise<void> {
                 const keepTurns = options?.keepTurns;
                 await client.post(
                     {
@@ -154,8 +157,7 @@ export function AgentProvider(props: AgentProviderProps): ReactNode {
                         command: {
                             type: 'compact',
                             ...(keepTurns === undefined ? {} : { keepTurns }),
-                            ...(options?.summarize === undefined ? {} : { summarize: options.summarize }),
-                            ...(options?.reset === undefined ? {} : { reset: options.reset }),
+                            ...(options?.strategy === undefined ? {} : { strategy: options.strategy }),
                         },
                     },
                     (event) => setConversation((prev) => applyAgentEvent(prev, event)),
