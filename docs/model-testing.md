@@ -1,7 +1,7 @@
 # 本地 agent 测试用什么模型
 
 > 二次披露文档：`AGENTS.md::model.*` 只留一行结论，核对流程住这里。
-> 代码真源：旧 `apps/diy-app/src/shared/model-default.ts` 已随 diy-app 清理；现行模型目录见 `pkgs.ts/model/catalog` 与 `api.models.*`。
+> 代码真源：旧 `apps/diy-app/src/shared/model-default.ts` 已随 diy-app 清理；现行模型目录见 `pkgs.ts/agent/catalog` 与 `api.models.*`。
 > **别在文档里抄名单** —— 名单必然分叉，读真源。
 
 ## 允许清单（三档）

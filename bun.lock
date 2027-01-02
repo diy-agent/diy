@@ -288,6 +288,21 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/agent/catalog": {
+      "name": "@diy-agent/model-catalog",
+      "version": "0.1.2",
+      "dependencies": {
+        "@diy-agent/models-dev-snapshot": "*",
+        "js-yaml": "^5.5.0",
+      },
+      "devDependencies": {
+        "@types/js-yaml": "^4.0.9",
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/agent/chat-tools": {
       "name": "@diy-agent/chat-tools",
       "version": "0.2.0-dev.1",
@@ -432,6 +447,15 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/agent/models-dev-snapshot": {
+      "name": "@diy-agent/models-dev-snapshot",
+      "version": "0.1.1",
+      "devDependencies": {
+        "tsx": "^4.20.6",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/agent/protocol": {
       "name": "@diy-agent/protocol",
       "version": "0.3.0-dev.1",
@@ -439,6 +463,40 @@
         "@diy-agent/attachment": "*",
         "@diy-agent/rpc": "*",
         "zod": "^4.4.3",
+      },
+    },
+    "pkgs.ts/agent/provider": {
+      "name": "@diy-agent/llm-provider",
+      "version": "0.1.4",
+      "dependencies": {
+        "@ai-sdk/openai-compatible": "^3.0.55",
+        "ai": "^7.0.113",
+        "chinese-days": "^2.0.0",
+        "zod": "^4.4.3",
+      },
+      "devDependencies": {
+        "@diy-agent/test-llm": "0.1.2",
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/runtime": {
+      "name": "@diy-agent/model-runtime",
+      "version": "0.1.4-dev.1",
+      "dependencies": {
+        "@ai-sdk/openai-compatible": "^3.0.92",
+        "@diy-agent/llm-provider": "*",
+        "@diy-agent/model-catalog": "*",
+        "@diy-agent/protocol": "0.3.0-dev.1",
+        "ai": "^7.0.173",
+      },
+      "devDependencies": {
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
       },
     },
     "pkgs.ts/agent/skills": {
@@ -699,6 +757,69 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/common/dev-paths": {
+      "name": "@diy-agent/dev-paths",
+      "version": "0.1.3",
+    },
+    "pkgs.ts/common/log": {
+      "name": "@diy-agent/log",
+      "version": "0.1.4",
+      "dependencies": {
+        "@diy-agent/time": "*",
+        "@opentelemetry/api": "^1.10.0",
+        "@opentelemetry/api-logs": "^0.223.0",
+      },
+      "devDependencies": {
+        "@opentelemetry/sdk-logs": "^3.0.0",
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/common/os": {
+      "name": "@diy-agent/os",
+      "version": "0.2.0-dev",
+    },
+    "pkgs.ts/common/rpc": {
+      "name": "@diy-agent/rpc",
+      "version": "0.2.4",
+      "dependencies": {
+        "zod": "^4.4.3",
+      },
+      "devDependencies": {
+        "@types/ws": "^8.18.1",
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+        "ws": "^8.21.0",
+      },
+    },
+    "pkgs.ts/common/sqlite": {
+      "name": "@diy-agent/sqlite",
+      "version": "0.1.4-dev",
+      "dependencies": {
+        "@diy-agent/os": "0.2.0-dev",
+        "tinypool": "^2.1.0",
+      },
+      "devDependencies": {
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.74.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/common/time": {
+      "name": "@diy-agent/time",
+      "version": "0.1.1",
+      "devDependencies": {
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/common/watch": {
       "name": "@diy-agent/watch",
       "version": "0.1.0",
@@ -708,10 +829,6 @@
         "typescript": "^7.0.2",
         "vitest": "^4.1.10",
       },
-    },
-    "pkgs.ts/core/dev-paths": {
-      "name": "@diy-agent/dev-paths",
-      "version": "0.1.3",
     },
     "pkgs.ts/core/facts": {
       "name": "@diy-agent/facts",
@@ -739,22 +856,6 @@
         "vitest": "^4.1.10",
       },
     },
-    "pkgs.ts/core/log": {
-      "name": "@diy-agent/log",
-      "version": "0.1.4",
-      "dependencies": {
-        "@diy-agent/time": "*",
-        "@opentelemetry/api": "^1.10.0",
-        "@opentelemetry/api-logs": "^0.223.0",
-      },
-      "devDependencies": {
-        "@opentelemetry/sdk-logs": "^3.0.0",
-        "oxfmt": "^0.57.0",
-        "oxlint": "^1.72.0",
-        "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
-      },
-    },
     "pkgs.ts/core/migration": {
       "name": "@diy-agent/migration",
       "version": "0.4.0-dev.1",
@@ -768,110 +869,9 @@
         "vitest": "^4.1.10",
       },
     },
-    "pkgs.ts/core/os": {
-      "name": "@diy-agent/os",
-      "version": "0.2.0-dev",
-    },
-    "pkgs.ts/core/rpc": {
-      "name": "@diy-agent/rpc",
-      "version": "0.2.4",
-      "dependencies": {
-        "zod": "^4.4.3",
-      },
-      "devDependencies": {
-        "@types/ws": "^8.18.1",
-        "oxfmt": "^0.57.0",
-        "oxlint": "^1.72.0",
-        "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
-        "ws": "^8.21.0",
-      },
-    },
-    "pkgs.ts/core/sqlite": {
-      "name": "@diy-agent/sqlite",
-      "version": "0.1.4-dev",
-      "dependencies": {
-        "@diy-agent/os": "0.2.0-dev",
-        "tinypool": "^2.1.0",
-      },
-      "devDependencies": {
-        "oxfmt": "^0.57.0",
-        "oxlint": "^1.74.0",
-        "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
-      },
-    },
     "pkgs.ts/core/template": {
       "name": "@diy-agent/template",
       "version": "0.1.1",
-      "devDependencies": {
-        "oxfmt": "^0.57.0",
-        "oxlint": "^1.72.0",
-        "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
-      },
-    },
-    "pkgs.ts/core/time": {
-      "name": "@diy-agent/time",
-      "version": "0.1.1",
-      "devDependencies": {
-        "oxfmt": "^0.57.0",
-        "oxlint": "^1.72.0",
-        "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
-      },
-    },
-    "pkgs.ts/model/catalog": {
-      "name": "@diy-agent/model-catalog",
-      "version": "0.1.2",
-      "dependencies": {
-        "@diy-agent/models-dev-snapshot": "*",
-        "js-yaml": "^5.5.0",
-      },
-      "devDependencies": {
-        "@types/js-yaml": "^4.0.9",
-        "oxfmt": "^0.57.0",
-        "oxlint": "^1.72.0",
-        "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
-      },
-    },
-    "pkgs.ts/model/models-dev-snapshot": {
-      "name": "@diy-agent/models-dev-snapshot",
-      "version": "0.1.1",
-      "devDependencies": {
-        "tsx": "^4.20.6",
-        "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
-      },
-    },
-    "pkgs.ts/model/provider": {
-      "name": "@diy-agent/llm-provider",
-      "version": "0.1.4",
-      "dependencies": {
-        "@ai-sdk/openai-compatible": "^3.0.55",
-        "ai": "^7.0.113",
-        "chinese-days": "^2.0.0",
-        "zod": "^4.4.3",
-      },
-      "devDependencies": {
-        "@diy-agent/test-llm": "0.1.2",
-        "oxfmt": "^0.57.0",
-        "oxlint": "^1.72.0",
-        "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
-      },
-    },
-    "pkgs.ts/model/runtime": {
-      "name": "@diy-agent/model-runtime",
-      "version": "0.1.4-dev.1",
-      "dependencies": {
-        "@ai-sdk/openai-compatible": "^3.0.92",
-        "@diy-agent/llm-provider": "*",
-        "@diy-agent/model-catalog": "*",
-        "@diy-agent/protocol": "0.3.0-dev.1",
-        "ai": "^7.0.173",
-      },
       "devDependencies": {
         "oxfmt": "^0.57.0",
         "oxlint": "^1.72.0",
@@ -1208,7 +1208,7 @@
 
     "@diy-agent/cost-monitor": ["@diy-agent/cost-monitor@workspace:pkgs.ts/ui/cost-monitor"],
 
-    "@diy-agent/dev-paths": ["@diy-agent/dev-paths@workspace:pkgs.ts/core/dev-paths"],
+    "@diy-agent/dev-paths": ["@diy-agent/dev-paths@workspace:pkgs.ts/common/dev-paths"],
 
     "@diy-agent/diy": ["@diy-agent/diy@workspace:pkgs.ts/app/diy"],
 
@@ -1234,27 +1234,27 @@
 
     "@diy-agent/kb": ["@diy-agent/kb@workspace:pkgs.ts/core/kb"],
 
-    "@diy-agent/llm-provider": ["@diy-agent/llm-provider@workspace:pkgs.ts/model/provider"],
+    "@diy-agent/llm-provider": ["@diy-agent/llm-provider@workspace:pkgs.ts/agent/provider"],
 
-    "@diy-agent/log": ["@diy-agent/log@workspace:pkgs.ts/core/log"],
+    "@diy-agent/log": ["@diy-agent/log@workspace:pkgs.ts/common/log"],
 
     "@diy-agent/migration": ["@diy-agent/migration@workspace:pkgs.ts/core/migration"],
 
-    "@diy-agent/model-catalog": ["@diy-agent/model-catalog@workspace:pkgs.ts/model/catalog"],
+    "@diy-agent/model-catalog": ["@diy-agent/model-catalog@workspace:pkgs.ts/agent/catalog"],
 
-    "@diy-agent/model-runtime": ["@diy-agent/model-runtime@workspace:pkgs.ts/model/runtime"],
+    "@diy-agent/model-runtime": ["@diy-agent/model-runtime@workspace:pkgs.ts/agent/runtime"],
 
-    "@diy-agent/models-dev-snapshot": ["@diy-agent/models-dev-snapshot@workspace:pkgs.ts/model/models-dev-snapshot"],
+    "@diy-agent/models-dev-snapshot": ["@diy-agent/models-dev-snapshot@workspace:pkgs.ts/agent/models-dev-snapshot"],
 
-    "@diy-agent/os": ["@diy-agent/os@workspace:pkgs.ts/core/os"],
+    "@diy-agent/os": ["@diy-agent/os@workspace:pkgs.ts/common/os"],
 
     "@diy-agent/protocol": ["@diy-agent/protocol@workspace:pkgs.ts/agent/protocol"],
 
-    "@diy-agent/rpc": ["@diy-agent/rpc@workspace:pkgs.ts/core/rpc"],
+    "@diy-agent/rpc": ["@diy-agent/rpc@workspace:pkgs.ts/common/rpc"],
 
     "@diy-agent/skills": ["@diy-agent/skills@workspace:pkgs.ts/agent/skills"],
 
-    "@diy-agent/sqlite": ["@diy-agent/sqlite@workspace:pkgs.ts/core/sqlite"],
+    "@diy-agent/sqlite": ["@diy-agent/sqlite@workspace:pkgs.ts/common/sqlite"],
 
     "@diy-agent/subagent": ["@diy-agent/subagent@workspace:pkgs.ts/agent/subagent"],
 
@@ -1264,7 +1264,7 @@
 
     "@diy-agent/test-llm": ["@diy-agent/test-llm@workspace:pkgs.ts/test/llm"],
 
-    "@diy-agent/time": ["@diy-agent/time@workspace:pkgs.ts/core/time"],
+    "@diy-agent/time": ["@diy-agent/time@workspace:pkgs.ts/common/time"],
 
     "@diy-agent/tools": ["@diy-agent/tools@workspace:pkgs.ts/agent/tools"],
 

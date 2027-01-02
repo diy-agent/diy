@@ -19,7 +19,7 @@
 | 响应头 / CSP | 被嵌帧、base 注入、插件对象 | 同上 `LOCAL_CSP` | `frame-ancestors 'none'` / `base-uri 'none'` / `object-src 'none'`；`script-src` 带 `unsafe-inline`/`unsafe-eval`（dev 与 `page.eval` 需要） |
 | Electron 壳（窗口） | 页面整页导航外站、弹新窗、要浏览器权限 | `pkgs.ts/app/app-shell/src/index.ts` · `pkgs.ts/app/diy/src/index.ts` | `contextIsolation: true` / `nodeIntegration: false` / **`webSecurity: true` 显式**；`will-navigate` 只放行同源（`navigationDecision`），外站 http(s) 交系统浏览器，`file:`/`javascript:`/`data:` 连浏览器都不交；`window.open` 一律 deny；**Session 权限请求/检查全拒** |
 | Electron 壳（恢复窗） | 同上 | `pkgs.ts/app/diy/src/recovery.ts` | 同一套：显式 `webSecurity: true` + `hardenWebContents(win)`（data: 页，一切导航/弹窗都拦） |
-| 敏感文件权限 | 本机其他用户读配置 / 改可执行内容 | `pkgs.ts/model/catalog/src/atomic.ts` · `migrate.ts` · `pkgs.ts/app/diy/src/content-update.ts` | 模型配置（`config.yaml` 含 API key、`sources/*`）**一律 0600**（旧 0644 也收紧）；内容更新写入只留属主：文件 0600 / 可执行 0700 / 目录 0700、指针 `current.json` 0600 |
+| 敏感文件权限 | 本机其他用户读配置 / 改可执行内容 | `pkgs.ts/agent/catalog/src/atomic.ts` · `migrate.ts` · `pkgs.ts/app/diy/src/content-update.ts` | 模型配置（`config.yaml` 含 API key、`sources/*`）**一律 0600**（旧 0644 也收紧）；内容更新写入只留属主：文件 0600 / 可执行 0700 / 目录 0700、指针 `current.json` 0600 |
 | 内容更新 | 篡改安装包、路径穿越、tar bomb | `pkgs.ts/app/diy/src/content-update.ts` | integrity 必填且只认 sha512/sha256（fail closed）；只收普通文件/目录，拒 symlink/hardlink/特殊类型/重复/超限；装失败不切指针，起不来回滚 |
 | 附件存储 | 隐私附件 | `pkgs.ts/agent/attachment/src/store.ts` | 目录 0700、文件 0600 |
 | 保命契约（文字） | 模型自己下自杀式 kill | `pkgs.ts/agent/tools/src/system-sections.ts::GUARD_SECTION` | 作为 system 的 `guard` 节每轮投递；**只是文字**，执行层拦截现状见下节 |
@@ -41,7 +41,7 @@
 
 - 判据纯函数已在：`pkgs.ts/agent/tools/src/shell/guard.ts::judgeSelfKill`（规则 1 显式 pid 命中自身/祖先、1b 按 `DIY_HOME` 判「谁是我家人」、2 Electron/diy 特征、3 候选词命中自身命令行、4 `pkill`/`killall` 无 pid 目标拦），配套 `collectSelfInfo` 与单测 `pkgs.ts/agent/tools/tests/before-run.test.ts`。
 - 钩子位已在：`ShellToolHost.beforeRun`（`shell/tool.ts` 在 spawn 前调用，命中就 `[已拦截]` + 不执行）。
-- 能力已在：读进程环境 `os.environmentsOf(pids)` 与 `os.hopSync(pid)`（`pkgs.ts/core/os/posix.ts` / `win32.ts`）都已实现。
+- 能力已在：读进程环境 `os.environmentsOf(pids)` 与 `os.hopSync(pid)`（`pkgs.ts/common/os/posix.ts` / `win32.ts`）都已实现。
 - **没接线的只有宿主**：`buildChatTools` 调 `makeShellTool` 时没传 `beforeRun`；diy server 也没有任何 `judgeSelfKill` 调用点。guard 模块自 2026-10-02 起停用（头注写明了停用原因与两类已知误拦）。
 
 ### 结论
@@ -78,6 +78,6 @@
 ## 怎么查 / 怎么验
 
 - 导航判据单测：`./sha.sh test pkg app-shell`（`navigationDecision` / `originOfUrl`）。
-- 权限位单测：`pkgs.ts/model/catalog/tests/write.test.ts`、`migrate.test.ts`；`pkgs.ts/app/diy/tests/content-update.test.ts`（均 POSIX 断言，Windows 自动跳过）。
+- 权限位单测：`pkgs.ts/agent/catalog/tests/write.test.ts`、`migrate.test.ts`；`pkgs.ts/app/diy/tests/content-update.test.ts`（均 POSIX 断言，Windows 自动跳过）。
 - 自杀护栏现状：`rg -n "beforeRun|judgeSelfKill" pkgs.ts apps` —— 目前只在 tools 包与它的单测里出现（宿主没接）。
-- 相关文件：`pkgs.ts/app/diy-runtime/src/local-guard.ts`、`pkgs.ts/app/app-shell/src/{index,shell}.ts`、`pkgs.ts/app/diy/src/{index,recovery,content-update}.ts`、`pkgs.ts/model/catalog/src/{atomic,migrate}.ts`、`pkgs.ts/agent/tools/src/{file-write,file-read,system-sections,shell/guard,shell/tool}.ts`。
+- 相关文件：`pkgs.ts/app/diy-runtime/src/local-guard.ts`、`pkgs.ts/app/app-shell/src/{index,shell}.ts`、`pkgs.ts/app/diy/src/{index,recovery,content-update}.ts`、`pkgs.ts/agent/catalog/src/{atomic,migrate}.ts`、`pkgs.ts/agent/tools/src/{file-write,file-read,system-sections,shell/guard,shell/tool}.ts`。

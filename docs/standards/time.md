@@ -9,7 +9,7 @@
 
 **判据**：`pkgs.ts/` 与 `apps/` 的生产源码（不含 tests）出现 `Date#toISOString()` 即违反 ——
 它恒 UTC、串里没有偏移，人读要心算时区、跨机器也说不清是哪的时间。
-调用 `@diy-agent/time` 包（`pkgs.ts/core/time`）即可：
+调用 `@diy-agent/time` 包（`pkgs.ts/common/time`）即可：
 
 | 用途 | 用 | 别用 |
 |---|---|---|

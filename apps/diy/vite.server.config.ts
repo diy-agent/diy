@@ -35,7 +35,7 @@ export default defineConfig(async () => {
                     index: 'server/index.ts',
                     'db-query-worker': '../../pkgs.ts/app/diy-storage/src/db-query-worker.ts',
                     // 异步 DB 端口（@diy-agent/sqlite isolated 模式）的 tinypool worker 模块
-                    'sqlite-worker': '../../pkgs.ts/core/sqlite/src/worker-entry.ts',
+                    'sqlite-worker': '../../pkgs.ts/common/sqlite/src/worker-entry.ts',
                     // AsyncStore isolated 模式（u11）的 Store 工作进程（child_process.fork 的入口）
                     'store-worker': '../../pkgs.ts/agent/entity-runtime/src/store-worker.ts',
                 },

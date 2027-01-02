@@ -20,10 +20,10 @@
     { "path": "../diy-runtime/tsconfig.build.json" },
     { "path": "../diy-storage/tsconfig.build.json" },
     { "path": "../../agent/entity-runtime/tsconfig.build.json" },
-    { "path": "../../model/provider/tsconfig.build.json" },
-    { "path": "../../core/log/tsconfig.build.json" },
-    { "path": "../../model/runtime/tsconfig.build.json" },
-    { "path": "../../core/sqlite/tsconfig.build.json" },
-    { "path": "../../core/time/tsconfig.build.json" }
+    { "path": "../../agent/provider/tsconfig.build.json" },
+    { "path": "../../common/log/tsconfig.build.json" },
+    { "path": "../../agent/runtime/tsconfig.build.json" },
+    { "path": "../../common/sqlite/tsconfig.build.json" },
+    { "path": "../../common/time/tsconfig.build.json" }
   ]
 }

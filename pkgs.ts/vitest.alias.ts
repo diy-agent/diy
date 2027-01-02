@@ -20,32 +20,32 @@ const REPO = resolve(PKGS, '..');
  * 路径相对仓根：`pkgs.ts/*` 的源码在 `src/`；`apps/*` 是 profile（摊在目录根，##458）。
  */
 const LOCATIONS: Record<string, { dir: string; entry: string }> = {
-    '@diy-agent/time': { dir: 'pkgs.ts/core/time', entry: 'src/index.ts' },
+    '@diy-agent/time': { dir: 'pkgs.ts/common/time', entry: 'src/index.ts' },
     // Work #338：公共巡检引擎（common 包群，业务无关）
     '@diy-agent/watch': { dir: 'pkgs.ts/common/watch', entry: 'src/index.ts' },
     '@diy-agent/agent-watch': { dir: 'pkgs.ts/agent/agent-watch', entry: 'src/index.ts' },
     '@diy-agent/attention': { dir: 'pkgs.ts/agent/attention', entry: 'src/index.ts' },
     '@diy-agent/activity-feed': { dir: 'pkgs.ts/common/activity-feed', entry: 'src/index.ts' },
-    '@diy-agent/sqlite': { dir: 'pkgs.ts/core/sqlite', entry: 'src/index.ts' },
-    '@diy-agent/log': { dir: 'pkgs.ts/core/log', entry: 'src/index.ts' },
+    '@diy-agent/sqlite': { dir: 'pkgs.ts/common/sqlite', entry: 'src/index.ts' },
+    '@diy-agent/log': { dir: 'pkgs.ts/common/log', entry: 'src/index.ts' },
     '@diy-agent/compaction': { dir: 'pkgs.ts/agent/compaction', entry: 'src/index.ts' },
     '@diy-agent/tools': { dir: 'pkgs.ts/agent/tools', entry: 'src/index.ts' },
     '@diy-agent/jobs': { dir: 'pkgs.ts/agent/jobs', entry: 'src/index.ts' },
     '@diy-agent/context': { dir: 'pkgs.ts/agent/context', entry: 'src/index.ts' },
     '@diy-agent/facts': { dir: 'pkgs.ts/core/facts', entry: 'src/index.ts' },
-    '@diy-agent/llm-provider': { dir: 'pkgs.ts/model/provider', entry: 'src/index.ts' },
+    '@diy-agent/llm-provider': { dir: 'pkgs.ts/agent/provider', entry: 'src/index.ts' },
     '@diy-agent/template': { dir: 'pkgs.ts/core/template', entry: 'src/index.ts' },
-    '@diy-agent/rpc': { dir: 'pkgs.ts/core/rpc', entry: 'src/index.ts' },
+    '@diy-agent/rpc': { dir: 'pkgs.ts/common/rpc', entry: 'src/index.ts' },
     '@diy-agent/app-shell': { dir: 'pkgs.ts/app/app-shell', entry: 'src/index.ts' },
     '@diy-agent/workbench-shell': { dir: 'pkgs.ts/ui/workbench-shell', entry: 'src/index.ts' },
     '@diy-agent/migration': { dir: 'pkgs.ts/core/migration', entry: 'src/index.ts' },
-    '@diy-agent/model-catalog': { dir: 'pkgs.ts/model/catalog', entry: 'src/index.ts' },
-    '@diy-agent/model-runtime': { dir: 'pkgs.ts/model/runtime', entry: 'src/index.ts' },
+    '@diy-agent/model-catalog': { dir: 'pkgs.ts/agent/catalog', entry: 'src/index.ts' },
+    '@diy-agent/model-runtime': { dir: 'pkgs.ts/agent/runtime', entry: 'src/index.ts' },
     // 补齐：这些包以前不在单测导入链上，RPC 切换后链路经 agent/protocol 走到它们；不在表里就只能按
     // package.json 的 exports 解析到 lib/*.js（未构建）→ 加载期 `Failed to resolve entry`。
-    '@diy-agent/os': { dir: 'pkgs.ts/core/os', entry: 'src/index.ts' },
+    '@diy-agent/os': { dir: 'pkgs.ts/common/os', entry: 'src/index.ts' },
     '@diy-agent/kb': { dir: 'pkgs.ts/core/kb', entry: 'src/index.ts' },
-    '@diy-agent/dev-paths': { dir: 'pkgs.ts/core/dev-paths', entry: 'src/index.ts' },
+    '@diy-agent/dev-paths': { dir: 'pkgs.ts/common/dev-paths', entry: 'src/index.ts' },
     '@diy-agent/protocol': { dir: 'pkgs.ts/agent/protocol', entry: 'src/index.ts' },
     '@diy-agent/agent-protocol': { dir: 'pkgs.ts/agent/agent-protocol', entry: 'src/index.ts' },
     '@diy-agent/agent-store': { dir: 'pkgs.ts/agent/agent-store', entry: 'src/index.ts' },
@@ -75,7 +75,7 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/flow-loop': { dir: 'pkgs.ts/agent/flow-loop', entry: 'src/index.ts' },
     '@diy-agent/chat-tools': { dir: 'pkgs.ts/agent/chat-tools', entry: 'src/index.ts' },
     '@diy-agent/work-tools': { dir: 'pkgs.ts/agent/work-tools', entry: 'src/index.ts' },
-    '@diy-agent/models-dev-snapshot': { dir: 'pkgs.ts/model/models-dev-snapshot', entry: 'src/index.ts' },
+    '@diy-agent/models-dev-snapshot': { dir: 'pkgs.ts/agent/models-dev-snapshot', entry: 'src/index.ts' },
     '@diy-agent/ui-shadcn': { dir: 'pkgs.ts/ui/shadcn', entry: 'src/index.ts' },
     // 2026-12-22 拆包：diy 服务端 / CLI（apps/diy 瘦成装配壳）
     '@diy-agent/diy-runtime': { dir: 'pkgs.ts/app/diy-runtime', entry: 'src/index.ts' },
@@ -97,9 +97,9 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
 const SUBPATH_SOURCES: Record<string, string> = {
     // 纯类型入口：给 `types: []` 的包（protocol）留一条不碰 node 的路径
     '@diy-agent/attachment/types': 'pkgs.ts/agent/attachment/src/types.ts',
-    '@diy-agent/rpc/http': 'pkgs.ts/core/rpc/src/transport/http/index.ts',
-    '@diy-agent/rpc/ws': 'pkgs.ts/core/rpc/src/transport/ws/index.ts',
-    '@diy-agent/rpc/cli': 'pkgs.ts/core/rpc/src/cli/index.ts',
+    '@diy-agent/rpc/http': 'pkgs.ts/common/rpc/src/transport/http/index.ts',
+    '@diy-agent/rpc/ws': 'pkgs.ts/common/rpc/src/transport/ws/index.ts',
+    '@diy-agent/rpc/cli': 'pkgs.ts/common/rpc/src/cli/index.ts',
 };
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

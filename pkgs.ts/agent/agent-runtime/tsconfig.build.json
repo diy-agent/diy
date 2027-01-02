@@ -19,8 +19,8 @@
     { "path": "../agent-store/tsconfig.build.json" },
     { "path": "../agent-protocol/tsconfig.build.json" },
     { "path": "../context/tsconfig.build.json" },
-    { "path": "../../model/provider/tsconfig.build.json" },
-    { "path": "../../model/runtime/tsconfig.build.json" },
+    { "path": "../provider/tsconfig.build.json" },
+    { "path": "../runtime/tsconfig.build.json" },
     { "path": "../protocol/tsconfig.build.json" },
     { "path": "../skills/tsconfig.build.json" }
   ]

@@ -17,6 +17,6 @@
   "references": [
     { "path": "../chat-core/tsconfig.build.json" },
     { "path": "../../agent/protocol/tsconfig.build.json" },
-    { "path": "../../core/rpc/tsconfig.build.json" }
+    { "path": "../../common/rpc/tsconfig.build.json" }
   ]
 }

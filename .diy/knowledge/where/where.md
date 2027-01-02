@@ -69,17 +69,19 @@ updated: 2026-12-31
 
 `apps/diy/` —— diy 应用本体（包名 `@diy-agent/app-diy`）：`server/`（RPC 面与聚合）· `src/`（前端，`workbench/` 等）· `tests/` · `sha.sh`。起 lab：`./sha.sh lab --app diy`；入口与数据根见 `entry/entry.md`。`apps/agent-demo/` 是演示 app。
 
+## pkg-common
+
+`pkgs.ts/common/*`（业务无关底座，包群见 `docs/standards/package-units.md`）：`rpc`（RPC 协议内核）· `sqlite` · `os`（平台策略层）· `time` · `log` · `dev-paths`（dev 运行目录真源）· `watch`（公共巡检引擎）· `activity-feed`
+
 ## pkg-core
 
-`pkgs.ts/core/*`：`facts`（yaml 事实库内核，已退役、仅维护参考）· `kb`（知识库：`scanKb` / `writeIndex` / query）· `rpc`（RPC 协议内核）· `template`（提示词模版引擎）· `time` · `migration` · `os` · `log` · `traffic` · `service` · `dev-paths`
+`pkgs.ts/core/*`（业务层）：`facts`（yaml 事实库内核，已退役、仅维护参考）· `kb`（知识库：`scanKb` / `writeIndex` / query）· `template`（提示词模版引擎）· `migration`（数据迁移）
 
 ## pkg-agent
 
 `pkgs.ts/agent/*`：`agent` · `agent-runtime` · `agent-client` · `agent-protocol` · `protocol` · `context` · `compaction` · `tools` · `chat-tools` · `work` · `jobs` · `orchestrator` · `entity-runtime` · `agents-chain` · `attachment` · `code-runtime` · `skills`
 
-## pkg-model
-
-`pkgs.ts/model/*`：`catalog`（模型目录，不含 key）· `provider`（`@diy-agent/llm-provider`）· `runtime` · `models-dev-snapshot`
+model 子层（2027-01-01 u2 起物理并入 `pkgs.ts/agent/`，对外是公共 API 子层，见 `docs/standards/package-units.md`）：`catalog`（模型目录，不含 key，`@diy-agent/model-catalog`）· `provider`（`@diy-agent/llm-provider`）· `runtime`（`@diy-agent/model-runtime`）· `models-dev-snapshot`
 
 ## pkg-ui
 

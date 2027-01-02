@@ -9,7 +9,7 @@
 
 1. `tsc -b tsconfig.all.json --noEmit`
 2. oxlint
-3. rpc 浏览器安全（`pkgs.ts/core/rpc` 不得引入 Node 能力）
+3. rpc 浏览器安全（`pkgs.ts/common/rpc` 不得引入 Node 能力）
 4. 产物护栏（源码旁不得残留 `.js` / `.d.ts`，见 `AGENTS.md::rule.check`）
 5. 可执行位护栏：shell 脚本索引 mode 必须 100755（`scripts/check-exec-bit.sh`）
 6. 各领域规范索引护栏（`scripts/check-specs.mts`）：`~/SPECS.md` 的 key 唯一（G1）/ 指针可解析（G2）/ 链上**新增**未收录（G3，ratchet：存量基线 `scripts/specs-unindexed.txt`，`--update-baseline` 刷新）；总表缺失 = 跳过不算失败（##388）
@@ -63,7 +63,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 一次性做完发布前打包，顺序固定：
 
 1. **gen**：机器发现——所有 `sha.sh` 里声明了 `gen()` 的 workspace 都重算
-   （当前：`pkgs.ts/model/catalog` 的假日表）。
+   （当前：`pkgs.ts/agent/catalog` 的假日表）。
    生成物有更新会提示一起提交；离线可用 `--skip-gen`。
 2. **build-pkgs**：先编能力包 `dist/`（apps 的 build 读它）。
 3. **app dist**：`apps/*` 里声明了 `dist()` 的跑 `sha.sh dist`；没有 `dist()` 但声明了 `build()` 的至少 build（diy = `build/prod/`）。`--app` 可只打一个；`--` 之后的参数原样透传。

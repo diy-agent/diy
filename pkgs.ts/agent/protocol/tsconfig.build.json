@@ -16,6 +16,6 @@
 ,
   "references": [
     { "path": "../attachment/tsconfig.build.json" },
-    { "path": "../../core/rpc/tsconfig.build.json" }
+    { "path": "../../common/rpc/tsconfig.build.json" }
   ]
 }

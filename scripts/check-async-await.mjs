@@ -49,9 +49,9 @@ function inScopeName(rel) {
  * 递归找所有 tsconfig*.json（pkgs.ts/** / apps/**，任意深度，跳过 node_modules / 产物目录）。
  *
  * 为什么要连 `tsconfig.build.json` 一起收：有的包只有发布构建配置没有 `tsconfig.json`
- * （如 `pkgs.ts/core/os`）—— 只认 `tsconfig.json` 会把整个包漏出扫描范围（prod.review 2026-12-25 指出）。
+ * （如 `pkgs.ts/common/os`）—— 只认 `tsconfig.json` 会把整个包漏出扫描范围（prod.review 2026-12-25 指出）。
  * 同一个文件被两份 config 收录时靠 `seen` 去重。
- * 没有 tsconfig 的独立脚本（`pkgs.ts/core/rpc/probes`、`rpc/examples`）不参与构建链，明确不扫（见规范正文）。
+ * 没有 tsconfig 的独立脚本（`pkgs.ts/common/rpc/probes`、`rpc/examples`）不参与构建链，明确不扫（见规范正文）。
  */
 function collectTsconfigs(root) {
     const out = [];
