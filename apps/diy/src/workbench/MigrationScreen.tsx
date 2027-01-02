@@ -916,9 +916,9 @@ function MigrateAssistantChat(): React.JSX.Element {
         setCompactError(undefined);
         try {
             if (ctxTab === 'reset') {
-                await compact({ reset: true });
+                await compact({ strategy: 'reset' });
             } else {
-                await compact({ keepTurns, ...(ctxTab === 'summary' ? { summarize: true } : {}) });
+                await compact({ keepTurns, strategy: ctxTab === 'summary' ? 'summary' : 'recall' });
             }
         } catch (error) {
             setCompactError(error instanceof Error ? error.message : String(error));

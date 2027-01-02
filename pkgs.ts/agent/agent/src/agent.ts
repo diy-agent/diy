@@ -20,8 +20,6 @@ import { localISOString } from '@diy-agent/time';
 import { sha256Hex } from './sha256';
 
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
-import { cacheExpiredTriggerOf, CACHE_COMPACT_MIN_TOKENS, diagnoseWatermark, estimateMessagesTokens } from './context-guard';
-import type { CompactSettings } from '@diy-agent/compaction';
 import { scrubMedia } from './media-scrub';
 import { contextWithSpan, endChildSpan, startChildSpan } from './tracing';
 import { parseEnvelopeObject } from '@diy-agent/context';
@@ -256,28 +254,20 @@ export interface RunOptions {
      * 「工具结果没回来」（否则 `end-reason.ts` 报 tool-mismatch）。条件应是纯函数（每次判停都会调）。
      */
     stopWhen?: RunStopWhen;
-    /**
-     * 模型窗口（token）。给了就在**每一步**看水位（`diagnoseWatermark`，见 `context-guard.ts`）——
-     * 到线就**打断本轮**（#348：交给轮外「压缩轮」压，不再折视图）。
-     * 未知 ⇒ 不判（不猜窗口，与压缩判据同一条规矩）。
-     */
+    /** 模型窗口（token）——只进日志 / 诊断（触发判定在 TurnEngine 的 beforeStepRequest 里，用它自己的预算窗口） */
     windowTokens?: number;
     /**
-     * 轮内首次超线（本步要发的东西超过触发线）或缓存过期时叫一次（一轮最多一次）：
-     * kind = 'watermark'（token 超线）/ 'cache-expired'（idle ≥ TTL 且上下文够大）。
-     *
-     * 只负责**通知**（宿主打 pending 标记）—— 真压留给下一轮轮首的统一判定 `shouldCompact`（Work #321）；
-     * 超线另外**打断本轮**（`watermarkInterrupt` → 轮外压缩轮 + 继续轮，#348）。
+     * **发请求前**的统一压缩钩子（Work #350）：每次请求前调一次（第 0 步与轮中后续步同一处）。
+     * 调用方（TurnEngine）在这里判触发 → 压缩 → 发卡；触发时返回重建后的 messages（+ 新段 system），
+     * 本步就发它们 —— 「压缩轮次 + 卡」之后**原请求接着发**（不打断、不接力）。
      */
-    onWatermark?: (kind: 'watermark' | 'cache-expired') => Promise<boolean | void> | boolean | void;
-    /** 压缩配置（`compact.yaml` 的 ratio 一对：轮内水位与轮首压缩共用；thunk 热生效） */
-    getCompactSettings?: () => CompactSettings | undefined;
-    /** 模型 prompt cache TTL 估计（ms）：用于缓存过期触发；不传 = 不判断缓存过期 */
-    cacheTtlMsOf?: (modelKey: string) => number | undefined;
-    /** 上一轮模型请求**结束**时刻（本步 step 0 判 idle 用；轮内后续步用 lastCallEndedAt） */
-    initialLastRequestEndedAt?: number;
-    /** 缓存过期触发的最少上下文 token（缺省 CACHE_COMPACT_MIN_TOKENS = 100k） */
-    cacheCompactMinTokens?: number;
+    beforeStepRequest?: (input: {
+        messages: ModelMessage[];
+        stepNumber: number;
+    }) =>
+        | { messages?: ModelMessage[]; instructions?: string }
+        | undefined
+        | Promise<{ messages?: ModelMessage[]; instructions?: string } | undefined>;
     /**
      * 失败轮留一份 case（`CapturedCase`，永不抛）：**由宿主注入**（entity-runtime 接
      * `captureCase(modelHome(), c)`）。不进这个文件静态 import：`case-capture.ts` 是
@@ -500,13 +490,6 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * 于是「一个字都没发出去的停摆」变成不可重试（2026-11-30 实测踩到）。
      */
     let emittedAtStall: boolean | undefined;
-    /** 轮内首次超线是否已经叫过 `onWatermark`（一轮只压一次，不每步压） */
-    let watermarkCompacted = false;
-    /**
-     * 轮内水位到线（#348）：本轮**到此为止**（本步做完就停），交给轮外新开「压缩轮」。
-     * 以前这里是折视图（guard）；现在不折了 —— 轮内 / 轮首同一套压缩（轮首 compactor）。
-     */
-    let watermarkInterrupt = false;
     /**
      * 本步 `prepareStep` 注入的 `vars:` 增量原文（没有变化 = undefined）。
      *
@@ -575,7 +558,6 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * （zod schema 的内部结构会炸出一大坨），而工具定义通常只有 3~10k token，1M 窗口下不足 1%。
      * 要算得先把 ToolSet 投影成纯描述，另立一条 —— 不在这里糊一个数。
      */
-    const systemTokens = estimateMessagesTokens([{ role: 'system', content: instructions }]);
 
     // 当前生效的模型键：prepareStep 每步读一次 `getModelKey`，变了就换模型实例
     let currentModelKey = options.modelKey;
@@ -745,8 +727,6 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         // （如 loop_report 受理成功 / ask 发出提问），引擎不认工具名 / 结果形状 —— 依赖倒置。
         stopWhen: [
             stepCountIs(maxSteps),
-            // 轮内水位到线（#348）：本步做完就停 → 本轮打断，轮外开压缩轮 + 继续轮
-            () => watermarkInterrupt,
             ...(injectedStop === undefined
                 ? []
                 : [
@@ -765,7 +745,16 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
          * （幂等），不会把变化吞掉。
          */
         prepareStep: async ({ messages, stepNumber }) => {
-            const patch: { model?: LanguageModel; messages?: ModelMessage[] } = {};
+            const patch: { model?: LanguageModel; messages?: ModelMessage[]; instructions?: string } = {};
+            /*
+             * 发请求前的压缩判定（Work #350）：**每次都走这一处**（第 0 步与轮中后续步同一套，不分轮首/轮中）。
+             * 必须在 `getModelKey()` 之前——那个回调会把 lastSentModelSig 刷成新值，先刷就判不出「换模型」了。
+             * 由调用方（TurnEngine）判触发 → 压缩 → 发卡；触发时返回重建后的 messages（+ 新段 system），
+             * 本步就发它们 —— 压缩之后**原请求接着发**（不打断、不接力）。
+             */
+            const pre = await options.beforeStepRequest?.({ messages, stepNumber });
+            const stepMessages = pre?.messages ?? messages;
+            if (pre !== undefined && pre.instructions !== undefined) patch.instructions = pre.instructions;
             // 换模型：每步读一次当前键（用户刚在界面上切了模型）——
             // 变了就在**本步**换模型实例，而不是等下一轮。
             const nextKey = options.getModelKey?.() ?? options.modelKey;
@@ -774,63 +763,11 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 // 测试注入的 `model` 是固定实例，不跟 modelKey 走
                 if (options.model === undefined) patch.model = resolveModel(nextKey);
             }
-            /**
-             * ① 轮内水位（每一步都看）：把最早的工具输出折掉，免得 200 步的轮次把请求堆过窗口。
-             *    第 0 步不折 —— 那时一条工具结果都还没产生，折的只可能是历史（那是压缩的活）。
-             */
-            //
-            // 每一步都留一行诊断（不管有没有折）：**超线但一条都折不动**是一个真实的状态
-            // （2026-12-07 fl-01a24bb7：水位量到了 4MB，那条 content 型工具结果折不动，
-            // 原样发出去 ⇒ 上游 400。当时日志里一个字都没有，只能靠事后翻 session 摘要猜）。
-            const compactSettings = options.getCompactSettings?.();
-            const watermarked =
-                options.windowTokens === undefined || stepNumber === 0
-                    ? null
-                    : diagnoseWatermark(messages, {
-                          windowTokens: options.windowTokens,
-                          fixedTokens: systemTokens,
-                          ...(compactSettings === undefined ? {} : { ceilingRatio: compactSettings.ceilingRatio }),
-                      });
-            /*
-             * 轮内到线（#348）：**打断本轮，不再折视图**。
-             * 以前这里折掉最早的 tool 输出（只改当步视图），折点 / 换段 / 预检都是为它服务的复杂度；
-             * 现在统一成「轮外压缩」：本步做完停止本轮 → 轮外开「压缩轮」（轮首 shouldCompact →
-             * compact 同一套 compactor）→ 再开「继续轮」接着干。
-             */
-            const hitWatermarkLine =
-                watermarked !== null &&
-                watermarked.trigger !== undefined &&
-                watermarked.before >= watermarked.trigger;
-            if (hitWatermarkLine) watermarkInterrupt = true;
-            /*
-             * 缓存过期触发（与 token 水位共用同一次 onWatermark）：
-             *   idle = 上一次模型请求起始时刻 → 现在；idle ≥ 模型 TTL 且上下文够大 ⇒ 视为自动压缩时机。
-             * 注：TTL 表由宿主注入（cacheTtlMsOf）；未知 = 不触发。
-             */
-            const totalTokens = systemTokens + estimateMessagesTokens(messages);
-            const lastEndedAt = lastCallEndedAt ?? options.initialLastRequestEndedAt;
-            const cacheTtlMs = options.cacheTtlMsOf?.(currentModelKey);
-            const cacheExpired = cacheExpiredTriggerOf({
-                ...(cacheTtlMs === undefined ? {} : { cacheTtlMs }),
-                ...(lastEndedAt === undefined ? {} : { idleMs: Date.now() - lastEndedAt }),
-                totalTokens,
-                ...(options.cacheCompactMinTokens === undefined
-                    ? {}
-                    : { minTokens: options.cacheCompactMinTokens }),
-            });
-            const triggerKind = hitWatermarkLine ? 'watermark' : cacheExpired ? 'cache-expired' : null;
-            /*
-             * 轮内首次超线 / 缓存过期：**只通知（打 pending 标记）**；超线还要打断本轮（见上面 watermarkInterrupt）。
-             * 真压一律留到下一轮轮首由 `shouldCompact` 统一判定（Work #321 的结论）。
-             */
-            if (triggerKind !== null && !watermarkCompacted) {
-                watermarkCompacted = true;
-                await options.onWatermark?.(triggerKind);
-            }
-            // ② 变量增量（不折它：它是本步的新信息，而且很小）
+            // 变量增量（不折它：它是本步的新信息，而且很小）
             const delta = (await options.takeDelta?.()) ?? '';
             pendingDeltaText = delta === '' ? undefined : delta;
-            if (delta !== '') patch.messages = [...messages, { role: 'user', content: delta }];
+            if (delta !== '') patch.messages = [...stepMessages, { role: 'user', content: delta }];
+            else if (pre?.messages !== undefined) patch.messages = stepMessages;
             return patch;
         },
         /**
@@ -1416,9 +1353,6 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     // tool-mismatch（一条假错误 notice）。优先于下面的 max-steps。
     if (extraStopHit && finishReason === 'tool-calls') finishReason = 'stop';
 
-    // 轮内水位到线打断（#348）：本步是被我们叫停的，不是上游说完 —— 同 extraStopHit 的改写口径。
-    if (watermarkInterrupt && finishReason === 'tool-calls') finishReason = 'stop';
-
     // 撞到步数上限：只有「上游还想继续调工具」（finish=tool-calls）才算"是被上限掐停的"。
     // 第 200 步刚好自然说完（finish=stop）不改写 —— 那不是掐停，别把正常收尾降级成未完成。
     if (hitStepCap && finishReason === 'tool-calls') finishReason = 'max-steps';
@@ -1432,7 +1366,6 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         steps,
         maxOutputTokens,
         maxSteps,
-        ...(watermarkInterrupt ? { watermarkInterrupt: true as const } : {}),
     };
     yield { seq: ++seq, type: 'message.completed', messageId };
     yield { seq: ++seq, type: 'run.completed', turnId };

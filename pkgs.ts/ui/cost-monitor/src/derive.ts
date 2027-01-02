@@ -1131,6 +1131,33 @@ export function sortCostRows(
 
 // ---------- 服务端视图的契约（/api/cost/overview、/api/cost/requests） ----------
 
+/**
+ * 压缩触发快照（Work #350 u4）：「TTL 参考线 + 当前 gap 位置 + 判定条件」。
+ * 与后端 `TurnEngine.triggerSnapshot` / 手工压缩面板同一份数据（只在 scope=chat 时给）。
+ */
+export interface GapTriggers {
+    readonly watermark: {
+        readonly usedTokens: number;
+        readonly triggerTokens?: number;
+        readonly windowTokens?: number;
+        readonly ceilingRatio: number;
+    };
+    readonly cacheTtl: {
+        readonly idleMs?: number;
+        readonly ttlMs?: number;
+        readonly ttlSource: 'estimated' | 'fallback';
+        readonly tokens: number;
+        readonly minTokens: number;
+    };
+    readonly cacheHitDrop: {
+        readonly missProb?: number;
+        readonly threshold: number;
+        readonly bucketHitRate?: number;
+        readonly tokens: number;
+        readonly minTokens: number;
+    };
+}
+
 export interface CostOverviewData {
     readonly generatedAt: number;
     readonly scope: 'chat' | 'all';
@@ -1169,6 +1196,8 @@ export interface CostOverviewData {
         readonly attrCounts: Readonly<Record<string, number>>;
         readonly sameTurnCount: number;
         readonly noGap: number;
+        /** 压缩触发快照（Work #350 u4；scope=chat 时后端附上；TTL 参考线 / 当前 gap / 条件） */
+        readonly triggers?: GapTriggers;
     };
     readonly compactions: ReadonlyArray<CostContextSegment & { readonly compaction: NonNullable<CostContextSegment['compaction']> }>;
     readonly totalUnpriced?: number;

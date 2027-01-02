@@ -742,8 +742,10 @@ export const chatApi = diy.group({
         /**
          * 发起一次压缩（Work #348 口径对齐）：**点下就压**，两种策略同一套 compactor——
          *
-         * · 找回记忆（缺省，summarize !== true）：纯折叠（不调 LLM）→ 落结论卡 + 自查指令 → 叫醒 bot；
-         * · 摘要（summarize === true）：recompute 直压（一次 LLM 摘要）→ 落结论卡，不注入自查。
+         * 三种方式（Work #350：`strategy`）：
+         * · recall（找回记忆，缺省）：纯折叠（不调 LLM）→ 落结论卡 + 自查指令 → 叫醒 bot；
+         * · summary（摘要）：一次 LLM 摘要 → 落结论卡，不注入自查；
+         * · reset（清零）：彻底截断上下文（不摘要、不发自查指令、不叫醒 bot）。
          * `keepTurns` = 面板上的「保留最近几轮」。
          */
         compact: diy.unary({
@@ -755,17 +757,11 @@ export const chatApi = diy.group({
                     .int()
                     .min(0)
                     .optional()
-                    .describe('保留最近几轮（缺省 = 系统设置里的默认保留轮次）'),
-                summarize: z
-                    .boolean()
+                    .describe('保留最近几轮（缺省 = 配置的 keepTurns）'),
+                strategy: z
+                    .enum(['recall', 'summary', 'reset'])
                     .optional()
-                    .describe('是否走摘要（recompute，一次 LLM 摘要）；缺省 false = 找回记忆（fold，纯折叠、不调 LLM）'),
-                reset: z
-                    .boolean()
-                    .optional()
-                    .describe(
-                        '清零：彻底截断上下文（不摘要、不发自查指令、不叫醒 bot）；true 时忽略 keepTurns/summarize',
-                    ),
+                    .describe('压缩方式：recall（找回记忆，缺省）/ summary（摘要）/ reset（清零，忽略 keepTurns）'),
             },
             output: Any,
         }),
@@ -785,11 +781,11 @@ export const chatApi = diy.group({
                     .int()
                     .min(0)
                     .optional()
-                    .describe('保留最近几轮（缺省 = 系统设置里的默认保留轮次）'),
-                summarize: z
-                    .boolean()
+                    .describe('保留最近几轮（缺省 = 配置的 keepTurns）'),
+                strategy: z
+                    .enum(['recall', 'summary'])
                     .optional()
-                    .describe('当前选项是否走摘要（recompute：一次摘要调用 vs 找回记忆：折叠 + 自查多步）'),
+                    .describe('当前选项的压缩方式：recall（找回记忆：折叠 + 自查多步）/ summary（摘要：一次摘要调用）'),
             },
             output: Any,
         }),
@@ -1056,7 +1052,7 @@ export const workItemsApi = diy.group({
  * `FlowHost.recoverActive()`，不存在第二份实现。
  */
 /**
- * 压缩的运行配置（系统设置 → 压缩 页；Work #334 比例一对 + 折叠/截断配置 + keepTurns + strategy）。
+ * 压缩的运行配置（系统设置 → 压缩 页；Work #350）：4 字段 —— `strategy` / `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs`。
  * 字段与缺省见 `@diy-agent/compaction` 的 `CompactSettings` / `DEFAULT_COMPACT_SETTINGS`；
  * 单项 `null` = 该项复位缺省，不传 = 不改。
  */
@@ -1066,23 +1062,10 @@ export const compactApi = diy.group({
         save: diy.unary({
             input: {
                 strategy: z
-                    .enum(['fold', 'recompute'])
+                    .enum(['recall', 'summary'])
                     .nullable()
                     .optional()
-                    .describe('压缩策略：fold（省略折叠）/ recompute（全重算压缩）；null = 恢复缺省'),
-                ceilingRatio: z
-                    .number()
-                    .positive()
-                    .max(1)
-                    .nullable()
-                    .optional()
-                    .describe('触发比例（总量到 窗口×它 才动手；缺省 0.90）；null = 恢复缺省；不传 = 不改'),
-                foldToRatio: z
-                    .number()
-                    .positive()
-                    .nullable()
-                    .optional()
-                    .describe('折到比例（≤ 窗口×它；缺省 0.16；要求 foldToRatio < ceilingRatio）；null = 恢复缺省'),
+                    .describe('自动压缩方式：recall（找回记忆，缺省）/ summary（摘要）；null = 恢复缺省'),
                 keepTurns: z
                     .number()
                     .int()
@@ -1090,74 +1073,23 @@ export const compactApi = diy.group({
                     .nullable()
                     .optional()
                     .describe('压缩后保留的最近轮数（0 = 压到头）；null = 恢复缺省 0；不传 = 不改'),
-                foldHeadChars: z
+                ceilingRatio: z
                     .number()
-                    .int()
-                    .min(0)
-                    .nullable()
-                    .optional()
-                    .describe('只折工具输出正文：留前 N 字符（缺省 200）；null = 恢复缺省'),
-                foldTailChars: z
-                    .number()
-                    .int()
-                    .min(0)
-                    .nullable()
-                    .optional()
-                    .describe('只折工具输出正文：留后 N 字符（缺省 200）；null = 恢复缺省'),
-                minCollapsibleChars: z
-                    .number()
-                    .int()
                     .positive()
+                    .max(1)
                     .nullable()
                     .optional()
-                    .describe('正文 ≥ 这个字符数才折（缺省 2000）；null = 恢复缺省'),
-                toolOutputMaxBytes: z
+                    .describe('水位触发比例（used ≥ 窗口预算×它 才压；缺省 0.90）；null = 恢复缺省；不传 = 不改'),
+                cacheTtlFallbackMs: z
                     .number()
-                    .int()
-                    .positive()
                     .nullable()
                     .optional()
-                    .describe('单条工具输出上限（字节，缺省 65536）；null = 恢复缺省'),
-                toolOutputMaxLines: z
-                    .number()
-                    .int()
-                    .positive()
-                    .nullable()
-                    .optional()
-                    .describe('单条工具输出行数上限（缺省 2000）；null = 恢复缺省'),
-                toolResultHardLimitBytes: z
-                    .number()
-                    .int()
-                    .positive()
-                    .nullable()
-                    .optional()
-                    .describe('单条 tool 结果硬顶（字节，缺省 102400）；null = 恢复缺省'),
+                    .describe('缓存 TTL 兜底（ms，缺省 24h；1 分钟 ~ 7 天）；null = 恢复缺省'),
             },
             output: Any,
         }),
     },
 });
-
-/**
- * 缓存 TTL 兜底（系统设置 → 压缩 页；#321）：`<home>/cache.json` 的 `fallbackTtlMs`，
- * 无历史数据 / 样本不足时的缓存 TTL 兜底，默认 24h。
- */
-export const cacheConfigApi = diy.group({
-    children: {
-        get: diy.unary({ input: {}, output: Any }),
-        save: diy.unary({
-            input: {
-                fallbackTtlMs: z
-                    .number()
-                    .nullable()
-                    .optional()
-                    .describe('缓存 TTL 兜底（ms）；null = 复位 24h；非法 / 越界也回落 24h；不传 = 不改'),
-            },
-            output: Any,
-        }),
-    },
-});
-
 /**
  * 定时唤醒（timer）：默认走「规则探针」——到点先查 DB 算房间指纹，无变化不唤醒（0 LLM 成本）；
  * 有变化才往房间投一条系统消息叫醒 bot。TTL 心跳（缓存保活）先不做（只留开关位）。
@@ -1684,7 +1616,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.sessionMessages':
         '会话消息原文（按轮）：模型真正读到的每条 message（含 vars 增量 / notify / chat / tool / reasoning）',
     'chat.compact':
-        '发起压缩：回 requestId + opId（受理即返 / 先压后叫醒，opId 拿去 api.wait.op 等完成），keepTurns 控保留几轮、summarize 控是否写摘要',
+        '发起压缩：回 requestId + opId（受理即返，opId 拿去 api.wait.op 等完成）；strategy = recall / summary / reset，keepTurns 控保留几轮',
     'chat.compactEstimate': '压缩对比预测：不压缩下一请求 vs 当前压缩选项整体（各带 tokens 与缓存命中/过期两档）',
     // —— 提问 ——
     'asks.list': '这个房间待回答的提问 + 已答过的',
@@ -1747,10 +1679,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'recovery.list': '启动时可恢复的清单（还有活在排队的房间）',
     'recovery.run': '恢复选中的房间',
     // —— 其它 ——
-    'compact.get': '压缩运行配置（ceilingRatio / foldToRatio 一对比例 + 折叠/截断配置 + keepTurns + strategy）',
-    'compact.save': '改压缩运行配置（字段同 compact.get；单项 null = 该项复位缺省）',
-    'cacheConfig.get': '缓存 TTL 兜底配置（无历史数据时的 fallbackTtlMs；默认 24h）',
-    'cacheConfig.save': '改缓存 TTL 兜底（fallbackTtlMs；null / 非法 / 越界 → 24h）',
+    'compact.get': '压缩配置（strategy / keepTurns / ceilingRatio / cacheTtlFallbackMs）',
+    'compact.save': '改压缩配置（字段同 compact.get；单项 null = 该项复位缺省）',
     'timers.set': '设定时器（默认规则探针：查 DB 指纹，无变化不唤醒；everyMs = 重复）',
     'timers.list': '列定时器（可按 chatId 过滤；带 TTL 心跳开关当前值）',
     'timers.cancel': '取消一个定时器',
@@ -1820,8 +1750,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     asks: '房间的待答提问：看 / 答 / 撤',
     attachment: '附件：传内容拿 ref / 按 ref 取回',
     chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
-    compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
-    cacheConfig: '缓存 TTL 兜底配置：读 / 改无历史数据时的缓存 TTL 兜底（<home>/cache.json；默认 24h）',
+    compact: '压缩配置：读 / 改（strategy / keepTurns / ceilingRatio / cacheTtlFallbackMs）；压缩面板 UI RPC 在 compact.ui.*',
     timers: '定时唤醒：定时器 / 默认规则探针（查 DB，无变化不唤醒）· TTL 心跳先不做（只留开关）',
     flows: '工作流 + 工作规范（全局配置 <home>/flow/）：列 / 存删规范 / 存 flow / 归档 / 恢复默认 / 源码 / 审批挡设置',
     db: '只读查库：直接 SQL 检索 diy 的 SQLite（没有现成 RPC 时的检索口）',
@@ -2619,7 +2548,6 @@ export const diyApi = diy.group({
         journal: journalApi,
         models: modelsApi,
         compact: compactApi,
-        cacheConfig: cacheConfigApi,
         timers: timersApi,
         flows: flowsApi,
         usage: usageApi,

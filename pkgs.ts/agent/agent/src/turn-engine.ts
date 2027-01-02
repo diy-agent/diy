@@ -41,6 +41,8 @@ import { instructionsOf, runAgent, type RunOptions } from './agent';
 import {
     shouldCompact,
     estimateMessagesTokens,
+    CACHE_COMPACT_MIN_TOKENS,
+    CACHE_HIT_DROP_TARGET_FAIL_RATE,
     type CacheTtlFacts,
     type CompactReasonCode,
     type ShouldCompactDecision,
@@ -68,8 +70,6 @@ import {
     deriveCompactPosition,
     estimateChars,
     estimateTokens,
-    compactRelayInstruction,
-    continueRelayInstruction,
     createSummaryCompactor,
     retainTokensForTurns,
     selfcheckInstruction,
@@ -83,7 +83,13 @@ import {
     type TokenUsage,
     type TranscriptEntry,
 } from './compaction';
-import { compactBudgetOf, estimateTokensOf, type CompactSettings } from '@diy-agent/compaction';
+import {
+    DEFAULT_COMPACT_SETTINGS,
+    compactBudgetOf,
+    estimateTokensOf,
+    ratioTokensOf,
+    type CompactSettings,
+} from '@diy-agent/compaction';
 import type { ModelPricing, ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
@@ -125,12 +131,11 @@ export interface CompactOptions {
     /** 压缩保留最近几轮（0 = 压到头，与 diy1 的 keepRounds 同语义） */
     keepTurns?: number;
     /**
-     * 不生成摘要，只折叠（省掉总结那次 LLM 调用）。
-     *
-     * 从手动压缩的「摘要」开关关时走这条：`compact()` 不调摘要策略，直接用 `simpleCompactor`
-     * 算边界并丢弃 —— 与自动压缩的边界判据是同一份，只是不做摘要。
+     * 压缩方式（Work #350：三种方式 = recall / summary / reset；reset 只在手工路径，不走这里）：
+     * `recall`（找回记忆，纯折叠不调 LLM）｜ `summary`（摘要，一次 LLM 摘要）。
+     * 自动压缩不传 ⇒ 听配置 `strategy`（缺省 recall）；手动传（面板 tab）。
      */
-    noSummary?: boolean;
+    strategy?: 'recall' | 'summary';
     /** 本次压缩的 id（结论卡 / 账本用它对上号）；缺省自己生成一个 */
     compactId?: string;
     /**
@@ -160,14 +165,6 @@ export const MAX_PREFIX_REBUILDS = 2;
  *   · 其他字串 = 不可控变更的原因（uncontrolled-change 的 detail）。
  */
 export const COMPACT_SEGMENT_REASON = 'compact';
-
-/**
- * #348 接力上限：一条接力链（打断 → 压缩轮 → 继续轮 → …）**最多发这么多张接力指令**。
- *
- * 没有上限时的死循环：压缩没真压下来（dropped 0）/ 窗口极小 → 压缩轮或继续轮一开轮又到线 →
- * 再发压缩轮 → 永远循环，每轮都花钱。超了不再发、留一条 notice 让人接手。
- */
-export const MAX_COMPACT_RELAY_HOPS = 3;
 
 /** 压缩决策数据 → `diy.compact.data.*` 标量 span 属性（OTel 不收对象） */
 function compactDataSpanAttrs(data: Record<string, unknown> | undefined): Record<string, string | number | boolean> {
@@ -325,7 +322,7 @@ export interface SessionStats {
     chars: number;
     /** 上下文 token 估算（压缩判据的同一口径；真实用量看 usage） */
     tokens: number;
-    /** 手工压缩默认保留的轮数（自动压缩按窗口 × 0.16 算，不看它） */
+    /** 压缩保留的轮数（= 配置 `keepTurns`；自动 / 手动同一参数） */
     budget: CompactionBudget;
     /** 当前模型窗口（token）；未知 = undefined（此时自动压缩不触发） */
     windowTokens?: number;
@@ -337,6 +334,40 @@ export interface SessionStats {
     /** 当前上下文首条说明里带着的摘要正文（模型此刻看的承接信息）；没有 = 未摘要 */
     summary?: string;
     usage?: TokenUsage;
+    /** 压缩触发快照（Work #350 u4：面板显示「判定条件 + 当前位置」；纯读） */
+    triggers?: CompactTriggerSnapshot;
+}
+
+/**
+ * 压缩触发快照（Work #350 u4）：手工压缩面板 / 费用面板共用的「判定条件 + 当前位置」。
+ *
+ * 与发请求前的判定（`shouldCompact`）同一份事实 / 同一把尺：水位线 = 预算窗口 × ceilingRatio；
+ * 缓存类触发都要求上下文 ≥ minTokens。只读展示，不参与判定。
+ */
+export interface CompactTriggerSnapshot {
+    /** 水位触发：`usedTokens ≥ triggerTokens` 即到线 */
+    watermark: {
+        usedTokens: number;
+        triggerTokens?: number;
+        windowTokens?: number;
+        ceilingRatio: number;
+    };
+    /** 缓存 TTL 触发：`idleMs ≥ ttlMs` 且 `tokens ≥ minTokens` */
+    cacheTtl: {
+        idleMs?: number;
+        ttlMs?: number;
+        ttlSource: 'estimated' | 'fallback';
+        tokens: number;
+        minTokens: number;
+    };
+    /** 命中率降幅触发：`missProb ≥ threshold` 且 `tokens ≥ minTokens` */
+    cacheHitDrop: {
+        missProb?: number;
+        threshold: number;
+        bucketHitRate?: number;
+        tokens: number;
+        minTokens: number;
+    };
 }
 
 /** 恢复一个 session 的持久化状态 */
@@ -390,9 +421,8 @@ export interface SessionDeps {
     /** 便于测试注入；默认用 runAgent（真实模型） */
     run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
     /**
-     * 压缩策略（**摘要路径**用）；缺省 `createSummaryCompactor`。
-     * 注意：默认压缩**不摘要**（`compact()` 默认走 `simpleCompactor`），只有显式要摘要
-     * （`noSummary: false` / 给了 `providedSummary`）才用这份。
+     * 摘要策略（**summary 路径**用）；缺省 `createSummaryCompactor`。
+     * recall（找回记忆）走 `simpleCompactor`（纯折叠、不调 LLM）。
      */
     compactor?: Compactor;
     /**
@@ -409,8 +439,8 @@ export interface SessionDeps {
      */
     windowTokens?: number;
     /**
-     * 压缩配置（`compact.yaml`；Work #334）：`ceilingRatio` / `foldToRatio` 一对比例 +
-     * 折叠与截断配置。**thunk**（不是值）：系统配置改完要立刻生效，不必等房间 / 会话重建。
+     * 压缩配置（`compact.yaml`；Work #350）：`strategy` / `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs`。
+     * **thunk**（不是值）：系统配置改完要立刻生效，不必等房间 / 会话重建。
      */
     compactSettings?: () => CompactSettings;
     /** 模型 prompt cache TTL 估计（ms，宿主注入：按 provider 表；不传 = 不触发缓存过期压缩） */
@@ -565,23 +595,6 @@ export class TurnEngine {
     private activeTurn: { turnId: string; startedAt: number } | null = null;
     /** 上一模型请求的**结束**时刻（缓存过期触发的 idle 起点；成功请求后更新，Work #321 起不用起始时刻） */
     private lastRequestEndedAt: number | undefined;
-    /**
-     * 上一轮轮内看到的触发提示（轮内不真压，只打 pending 标记；轮首 `shouldCompact` 统一判定并消费）。
-     * Work #321：轮内真压会让本轮后续请求把换段登记越过 → 下一轮预检判 unexpected。
-     */
-    private pendingTurnTrigger: { kind: 'watermark' | 'cache-expired'; at: number } | null = null;
-    /**
-     * #348 接力：轮内水位打断 → 「压缩轮」（找回记忆口径，回一句就收尾）→ 「继续轮」（接着被打断的那轮干）。
-     * `compress` = 已发压缩轮指令、等它结束；`continue` = 已发继续轮指令、等它结束（结束后清）。
-     * `hops` = 这条链已经发过的接力指令张数（上限 `MAX_COMPACT_RELAY_HOPS`）。
-     */
-    private compactRelay: {
-        phase: 'compress' | 'continue';
-        originText: string;
-        originTurn: number;
-        steps: number;
-        hops: number;
-    } | null = null;
     /**
      * 本轮的进展账本（`ProgressWatch`）：存着不只为了 tick 自己用 ——
      * **新订阅的房间流 / 首屏快照要问它「此刻在干什么」**，否则只能等到下一次事实变化
@@ -857,67 +870,6 @@ export class TurnEngine {
     /** 上次真正发出请求的有效模型身份（宿主落盘用；没发过 = undefined） */
     lastSentModelSigOf(): string | undefined {
         return this.lastSentModelSig;
-    }
-
-    /**
-     * 压缩前从 transcript 抽「最近上下文」摘要（u33）：最后一条用户消息（chat 原话）+ 最后一条
-     * bot 结论，各截 800 字 —— 写进自查指令，压缩后即使不调 history.* 也先知道刚才在干什么。
-     * 跳过压缩占位说明 / 变量增量这类非发言条。
-     *
-     * 公开（Work #348 u2）：手工压缩的自查指令也要嵌同一份 digest（与自动同一份自查文案）。
-     */
-    recallDigest(): string | undefined {
-        const MAX = 800;
-        const clip = (text: string): string => {
-            const one = text.replace(/\s+/g, ' ').trim();
-            return one.length <= MAX ? one : `${one.slice(0, MAX)}…`;
-        };
-        const textOf = (message: ModelMessage): string => {
-            const content = (message as { content?: unknown }).content;
-            if (typeof content === 'string') return content;
-            if (!Array.isArray(content)) return '';
-            const parts: string[] = [];
-            for (const part of content) {
-                const rec = part as { type?: string; text?: string };
-                if (rec?.type === 'text' && typeof rec.text === 'string') parts.push(rec.text);
-            }
-            return parts.join('\n');
-        };
-        /** 用户消息可能是信封 JSON：抽 chat 段原话；纯变量增量 / 非信封 → 不当发言 */
-        const userTextOf = (text: string): string => {
-            const trimmed = text.trim();
-            if (!trimmed.startsWith('{')) return text;
-            try {
-                const obj = JSON.parse(trimmed) as { chat?: Array<{ text?: unknown }> };
-                if (Array.isArray(obj.chat)) {
-                    return obj.chat
-                        .map((c) => (typeof c?.text === 'string' ? c.text : ''))
-                        .filter((t) => t !== '')
-                        .join('\n');
-                }
-                return '';
-            } catch {
-                return text;
-            }
-        };
-        let lastUser: string | undefined;
-        let lastAssistant: string | undefined;
-        for (const entry of this.transcript) {
-            if (entry.origin === 'note') continue;
-            const text = textOf(entry.message);
-            if (text.trim() === '') continue;
-            if (entry.message.role === 'user') {
-                const u = userTextOf(text).trim();
-                if (u !== '') lastUser = u;
-            } else if (entry.message.role === 'assistant') {
-                const a = text.trim();
-                if (a !== '') lastAssistant = a;
-            }
-        }
-        const lines: string[] = [];
-        if (lastUser !== undefined) lines.push(`- 最后一条用户消息：${clip(lastUser)}`);
-        if (lastAssistant !== undefined) lines.push(`- 最后一条 bot 结论：${clip(lastAssistant)}`);
-        return lines.length === 0 ? undefined : lines.join('\n');
     }
 
     /**
@@ -1226,6 +1178,65 @@ export class TurnEngine {
             strategy: this.compactor.name,
             ...(summary === undefined ? {} : { summary }),
             ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
+            triggers: this.triggerSnapshot(),
+        };
+    }
+
+    /**
+     * 压缩触发快照（Work #350 u4）：「判定条件 + 当前位置」—— 手工压缩面板 / 费用面板共用的同一份数据。
+     *
+     * 与发请求前的判定（`shouldCompact`）同一份事实 / 同一把尺（预算窗口 × ceilingRatio）；
+     * 只读（`systemContextOf('estimate')` 不消费一次性故障注入）。
+     */
+    triggerSnapshot(now = Date.now()): CompactTriggerSnapshot {
+        const settings = this.deps.compactSettings?.() ?? DEFAULT_COMPACT_SETTINGS;
+        const rawWindow = this.windowTokensOf();
+        const budgetWindow =
+            rawWindow === undefined
+                ? undefined
+                : compactBudgetOf(rawWindow, maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens));
+        const triggerTokens =
+            budgetWindow === undefined ? undefined : ratioTokensOf(budgetWindow, settings.ceilingRatio);
+        const systemContext = this.systemContextOf('estimate');
+        const fixedTokens =
+            estimateMessagesTokens([
+                {
+                    role: 'system',
+                    content: instructionsOf({
+                        ...(systemContext === undefined ? {} : { systemContext }),
+                        ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
+                        ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
+                    }),
+                },
+            ]) + estimateToolsTokens(this.deps.tools);
+        const tokens = Math.max(this.lastUsage?.inputTokens ?? 0, fixedTokens + estimateTokens(this.transcript));
+        const facts = this.deps.cacheTtlFactsOf?.(this.modelKey);
+        const ttlMs = facts?.ttlMs ?? this.deps.cacheTtlMsOf?.(this.modelKey);
+        const idleMs = this.lastRequestEndedAt === undefined ? undefined : Math.max(0, now - this.lastRequestEndedAt);
+        const missProb = facts !== undefined && idleMs !== undefined ? facts.missProbAt(idleMs) : undefined;
+        const bucketHitRate = facts !== undefined && idleMs !== undefined ? facts.bucketHitRateAt(idleMs) : undefined;
+        const minTokens = this.deps.cacheCompactMinTokens ?? CACHE_COMPACT_MIN_TOKENS;
+        return {
+            watermark: {
+                usedTokens: tokens,
+                ...(triggerTokens === undefined ? {} : { triggerTokens }),
+                ...(rawWindow === undefined ? {} : { windowTokens: rawWindow }),
+                ceilingRatio: settings.ceilingRatio,
+            },
+            cacheTtl: {
+                ...(idleMs === undefined ? {} : { idleMs }),
+                ...(ttlMs === undefined ? {} : { ttlMs }),
+                ttlSource: facts?.source ?? 'estimated',
+                tokens,
+                minTokens,
+            },
+            cacheHitDrop: {
+                ...(missProb === undefined ? {} : { missProb }),
+                threshold: facts?.targetFailRate ?? CACHE_HIT_DROP_TARGET_FAIL_RATE,
+                ...(bucketHitRate === undefined ? {} : { bucketHitRate }),
+                tokens,
+                minTokens,
+            },
         };
     }
 
@@ -1255,8 +1266,8 @@ export class TurnEngine {
      *       - 找回记忆（不摘要）：折叠本身不调 LLM（$0），但压完会立刻叫醒 bot 做自查
      *         （一整个多步轮）—— 保留轮次（缓存已失效 → 全价）+ 自查多步预估值
      *         （按生产日志案例估，见 `SELFCHECK_SAMPLE_*`）；
-     *       - 摘要（recompute，Work #348 u1）：一次摘要调用 —— 输入 ≈ 被折掉的段 + 摘要提示词开销，
-     *         输出 ≈ 摘要正文（与自动 recompute 同一条路，不再算旧「先叫醒写检查点」的 2 次全上下文）；
+     *       - 摘要（summary）：一次摘要调用 —— 输入 ≈ 被折掉的段 + 摘要提示词开销，
+     *         输出 ≈ 摘要正文（与自动 summary 同一条路，不再算旧「先叫醒写检查点」的 2 次全上下文）；
      *   · `after`：压缩后下一请求的输入（固定开销 + 折叠说明/摘要 + 保留区；两档成本 = `nextTokens`）。
      *   · `noCompress`：不压缩，下一请求 = 固定开销 + 当前全部上下文。
      * 各场景都给 tokens + 两档成本（缓存全命中 cacheRead 价 / 缓存全过期 input 全价，**含峰谷倍率**）。
@@ -1264,9 +1275,9 @@ export class TurnEngine {
      * `fixedTokens` 走 `instructionsOf` 与 runAgent 同一份 system 拼法 + 工具声明估算（以前没算它，
      * 保留 0 轮时把金额算成 $0）。全是估算（仅输入，不含输出），不是 provider 账单。
      */
-    compactEstimate(options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
+    compactEstimate(options: { keepTurns?: number; strategy?: 'recall' | 'summary' } = {}): CompactEstimate {
         const keepTurns = options.keepTurns ?? this.budgetWith({}).keepTurns;
-        const summarize = options.summarize === true;
+        const summarize = options.strategy === 'summary';
         const tokens = estimateTokens(this.transcript);
         const retainedTokens = Math.min(tokens, retainTokensForTurns(this.transcript, keepTurns));
         const foldTokens = Math.max(0, tokens - retainedTokens);
@@ -1288,7 +1299,7 @@ export class TurnEngine {
         let compressTokens: number;
         let nextTokens: number;
         if (summarize) {
-            // 摘要（recompute，Work #348 u1）：与自动 recompute 同一条路 —— 直接对丢弃段做一次
+            // 摘要（summary）：与自动 summary 同一条路 —— 直接对丢弃段做一次
             // LLM 摘要（不再「先叫醒 bot 写检查点」）。输入 ≈ 被折掉那段（condensed 文本 ≤ 原文，
             // 按上界估）+ 摘要提示词开销；输出 ≈ 摘要正文（SUMMARY_DRAFT_TOKENS）。
             // 压缩后的下一请求：保留区 + 折叠说明（含摘要正文）。
@@ -1462,10 +1473,8 @@ export class TurnEngine {
             budget,
             compactId: options.compactId ?? `c-${now.toString(36)}`,
             ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),
-            // 两态都要透传：`false` = 显式要摘要（面板上把开关打开）。
-            // 以前只在 true 时才传，于是 `noSummary: false` 被启成「没传」⇒ 走默认 ——
-            // 默认改成「不摘要」之后，那条路就再也切不回摘要了（2026-12-09）。
-            ...(options.noSummary === undefined ? {} : { noSummary: options.noSummary }),
+            // 手动传的压缩方式（recall / summary）原样透传；不传 ⇒ compact() 听配置 strategy
+            ...(options.strategy === undefined ? {} : { strategy: options.strategy }),
             ...(options.signal === undefined ? {} : { signal: options.signal }),
         });
     }
@@ -1914,204 +1923,8 @@ export class TurnEngine {
         // 别拖住进程退出（worktree 里跑测试时不至于挂住）
         (watchdog as { unref?: () => void }).unref?.();
 
-        // 开跑前先把已到的公共条目并进来，再按自己的预算压一次（压不压只看自己）
+        // 开跑前先把已到的公共条目并进来；压缩判定统一放在「每次发请求前」（beforeStepRequest，Work #350）
         await this.drainPending();
-        watch.enter('compact');
-        /**
-         * 不可控前缀变了（tools 定义被 AI SDK 自己拼进请求体，写不进 user 增量）：
-         * 先记一笔，再**强制自动压缩换段**——旧段前缀不可能再命中，旧历史也只能靠压完的
-         * 折叠说明 + 新 system 快照找回；换段后宿主会重建 system 与新 cursor。
-         */
-        const uncontrolled = this.uncontrolledReason;
-        const uncontrolledSource = this.uncontrolledSource;
-        if (uncontrolled !== null) {
-            this.uncontrolledReason = null;
-            this.uncontrolledSource = null;
-            await this.deps.journal?.step({
-                turn: turn.turn,
-                turnId: turn.turnId,
-                step: 'uncontrolled-change',
-                text: uncontrolled,
-            });
-        }
-        /*
-         * 换模型（有效模型键变了）也是「旧段前缀不可能再命中」的一类（2026-12-25 批 17 / u32）：
-         * 与不可控变更同一条路 —— **强制 0 轮压缩换段**，但原因 / source 显性标 `model-changed`。
-         *
-         * 判据 = **上次真发**的有效模型键 vs 现在的有效键：
-         *   · 没发过（新会话 / 重启后尚无请求）→ 不算切换；
-         *   · 未发前 A→B→A 并回去 → 有效键没变 → 不算切换；
-         *   · 轮内切模型的场景不在这里（首个新模型请求由发前预检兑底，见 request-digest）。
-         */
-        const modelNow = this.effectiveModelSig();
-        const modelChangedDetail =
-            this.lastSentModelSig !== undefined && this.lastSentModelSig !== modelNow
-                ? `model-changed：${this.lastSentModelSig} → ${modelNow}`
-                : null;
-        if (modelChangedDetail !== null) {
-            await this.deps.journal?.step({
-                turn: turn.turn,
-                turnId: turn.turnId,
-                step: 'model-changed',
-                text: modelChangedDetail,
-            });
-        }
-        const forceReason =
-            uncontrolled !== null && modelChangedDetail !== null
-                ? `${uncontrolled} + ${modelChangedDetail}`
-                : (uncontrolled ?? modelChangedDetail);
-        const forceSource =
-            uncontrolled !== null
-                ? (uncontrolledSource ?? 'bot-runtime')
-                : modelChangedDetail !== null
-                  ? 'model-changed'
-                  : null;
-        const cacheFacts = this.deps.cacheTtlFactsOf?.(this.modelKey);
-        const cacheTtlMs = cacheFacts?.ttlMs ?? this.deps.cacheTtlMsOf?.(this.modelKey);
-        const gapMs = this.lastRequestEndedAt === undefined ? undefined : Date.now() - this.lastRequestEndedAt;
-        const cacheHitMissProb = cacheFacts !== undefined && gapMs !== undefined ? cacheFacts.missProbAt(gapMs) : undefined;
-        const cacheBucketHitRate =
-            cacheFacts !== undefined && gapMs !== undefined ? cacheFacts.bucketHitRateAt(gapMs) : undefined;
-        const usedTokens = Math.max(this.lastUsage?.inputTokens ?? 0, estimateTokens(this.transcript));
-        const cacheUsedTokens = Math.max(
-            this.lastUsage?.inputTokens ?? 0,
-            estimateTokens([...this.transcript, ...this.pending]),
-        );
-        /*
-         * 轮首自动压缩的统一判定（Work #321）：水位 / 缓存过期走同一条 `shouldCompact`。
-         * 轮内只打 pending（`pendingTurnTrigger`），真决定都在这里、每轮至多一次。
-         * 消费掉 pending：本轮轮首判过了，下一轮重新看事实（水位 / idle）。
-         */
-        const pendingTrigger = this.pendingTurnTrigger?.kind;
-        this.pendingTurnTrigger = null;
-        const rawWindow = this.windowTokensOf();
-        const budgetWindow =
-            rawWindow === undefined
-                ? undefined
-                : compactBudgetOf(rawWindow, maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens));
-        const compactSettings = this.deps.compactSettings?.();
-        const decision: ShouldCompactDecision =
-            forceReason !== null
-                ? { trigger: null, reasonCode: null, data: {} }
-                : shouldCompact({
-                      usedTokens,
-                      windowTokens: budgetWindow ?? null,
-                      ...(compactSettings === undefined ? {} : { ceilingRatio: compactSettings.ceilingRatio }),
-                      ...(gapMs === undefined ? {} : { idleMs: gapMs }),
-                      ...(cacheTtlMs === undefined ? {} : { cacheTtlMs }),
-                      ...(cacheFacts === undefined
-                          ? {}
-                          : {
-                                cacheTtlSource: cacheFacts.source,
-                                cacheProvider: cacheFacts.provider,
-                                cacheProviderTtl: {
-                                    estimated: cacheFacts.estimated,
-                                    observations: cacheFacts.observations,
-                                    incidents: cacheFacts.incidents,
-                                    fallbackMs: cacheFacts.fallbackMs,
-                                    lowerMs: cacheFacts.lowerMs,
-                                },
-                                cacheHitTarget: cacheFacts.targetFailRate,
-                            }),
-                      ...(cacheHitMissProb === undefined ? {} : { cacheHitMissProb }),
-                      ...(cacheBucketHitRate === undefined ? {} : { cacheBucketHitRate }),
-                      cacheTokens: cacheUsedTokens,
-                      ...(this.deps.cacheCompactMinTokens === undefined
-                          ? {}
-                          : { cacheMinTokens: this.deps.cacheCompactMinTokens }),
-                      ...(pendingTrigger === undefined ? {} : { pending: pendingTrigger }),
-                  });
-        const autoTrigger = decision.trigger;
-        /** 本轮真的压掉了多少（轮首自动压缩 / 超窗自救，成功一次就累加）—— #348 接力判「压缩轮没真压就别继续」 */
-        let droppedThisTurn = 0;
-        try {
-            /*
-             * 不可控前缀变了 / 换模型 ⇒ 旧段整段作废：**强制保留 0 轮**（不看配置的 keepTurns）。
-             * 原段前缀已不可命中，留最近 N 轮也救不回缓存，只会让旧历史与新 system 混着发；
-             * 自查指令也按同一口径（0 轮）给模型。
-             *
-             * 没走到 forceReason 时，自动压缩只看统一判定 `shouldCompact`（水位 / cache-ttl），
-             * 不触发就不调 `compact()`（以前每轮都调、靠 compactor 自己早退）。
-             */
-            const forcedKeepTurns = forceReason === null ? undefined : 0;
-            const shouldAuto = forceReason !== null || autoTrigger !== null;
-            // 压缩前先把最近上下文抽出来（u33）—— 压缩后照样进自查指令
-            const recallDigest = this.recallDigest();
-            const autoReason =
-                forceReason !== null
-                    ? forceReason
-                    : autoTrigger === 'context-watermark'
-                      ? '轮首水位到触发线'
-                      : autoTrigger === 'cache-ttl'
-                        ? decision.data.ttlSource === 'fallback'
-                            ? '缓存 TTL 兜底到点（无历史数据，空闲 ≥ 兜底）'
-                            : '缓存 TTL 估计到点（空闲 ≥ 估计）'
-                        : autoTrigger === 'cache-hit-drop'
-                          ? '缓存命中率降幅到边缘（期望 miss 概率 ≥ 阈值）'
-                          : '轮首水位到触发线';
-            const autoReasonCode: CompactReasonCode | undefined =
-                forceReason !== null ? 'forced-uncontrolled' : (decision.reasonCode ?? undefined);
-            const autoSource =
-                forceReason !== null
-                    ? (forceSource ?? 'bot-runtime')
-                    : autoTrigger === 'context-watermark'
-                      ? 'turn-engine'
-                      : 'cache-state';
-            const compacted = shouldAuto
-                ? await this.compact({
-                      turn: turn.turn,
-                      turnId: turn.turnId,
-                      origin: 'auto',
-                      // 为什么压 / 哪个模块干的（自动压缩卡上要显示；2026-12-19 用户）
-                      reason: autoReason,
-                      source: autoSource,
-                      ...(autoReasonCode === undefined ? {} : { reasonCode: autoReasonCode }),
-                      ...(Object.keys(decision.data).length === 0 ? {} : { data: decision.data }),
-                      // 统一判定已经决定「要压」⇒ 跳过 compactor 自己的触发线早退（force）；
-                      // pending watermark 时估算值可能仍低于水位线（轮内折叠只是视图），不 force 会被静默跳过。
-                      ...(forcedKeepTurns === undefined
-                          ? { force: true }
-                          : { force: true, budget: this.budgetWith({ keepTurns: forcedKeepTurns }) }),
-                  })
-                : null;
-            // 轮首压过就重置 idle 起点：同一轮 step 0 不得再命中一次 cache-expired（防同轮重复压缩）
-            if (compacted !== null) {
-                this.lastRequestEndedAt = undefined;
-                droppedThisTurn += compacted.dropped;
-            }
-            // 压缩 = 换段：必须**等换段落地**（重建 system + 登记 known-reset）再发请求。
-            // 以前只有 uncontrolled 才 await，轮首自动压缩靠异步事件链登记，和紧接着的发前预检
-            // 赛跑输了就被误判成 unexpected（2026-12-22 用户报「每次发消息黄色 1/5 一闪而过」）。
-            if (uncontrolled !== null) await this.deps.onSegmentReset?.(uncontrolled);
-            else if (modelChangedDetail !== null) await this.deps.onSegmentReset?.(modelChangedDetail);
-            else if (compacted !== null) await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
-            /*
-             * 自动压缩压完要**和手动一样**让 bot 把状态找回来（2026-12-09 用户：
-             * 「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」）。
-             *
-             * 手动那条是「压完发一条自查指令、单独叫醒一轮」；自动压缩时这一轮本来就要跑，
-             * 所以把同一份指令钉进 transcript（`appendSelfcheckNote`）—— 模型先按八维把状态找回来，
-             * 再答这一轮的话；而且它**下一轮还在**（以前只插进当轮请求 → 下一轮少一条、前缀断）。
-             */
-            if (compacted !== null && compacted.summarized !== true && compacted.dropped > 0) {
-                await this.applyCompactNotes([
-                    {
-                        kind: 'selfcheck',
-                        content: selfcheckInstruction(
-                            forcedKeepTurns ?? this.budgetWith({}).keepTurns,
-                            compacted.dropped,
-                            this.deps.chatId,
-                            {
-                                ...(compacted.position === undefined ? {} : { position: compacted.position }),
-                                ...(recallDigest === undefined ? {} : { digest: recallDigest }),
-                            },
-                        ),
-                    },
-                ]);
-            }
-        } finally {
-            watch.settle('compact');
-        }
 
         // 本轮要处理的用户消息直接作为 prompt 的一部分（不出现在别处，避免重复记账）。
         //
@@ -2130,6 +1943,28 @@ export class TurnEngine {
         const produced: TranscriptEntry[] = [];
         // 预估下一步请求时看这几份引用（produced 会被 push 原地变）
         this.liveTurn = { userEntries, produced };
+        /** 发请求前的消息组装（Work #350：初始构建与压缩后重建共用这一份） */
+        const buildRequestMessages = async (): Promise<{ messages: ModelMessage[]; repairedCount: number }> => {
+            const initialUserNow = this.initialUserOf();
+            const initialEntries: TranscriptEntry[] =
+                initialUserNow === null ? [] : [{ message: { role: 'user', content: initialUserNow }, origin: 'note' }];
+            const pendingMessages = dropRetriedUserDuplicates([
+                ...initialEntries,
+                ...this.transcript,
+                ...userEntries,
+                ...produced,
+            ]);
+            const repairedMessages = repairDanglingToolCalls(pendingMessages);
+            const messages = await Promise.all(
+                repairedMessages.map((entry) =>
+                    messageWithAttachments(entry, {
+                        hasVision,
+                        ...(this.deps.attachmentPath === undefined ? {} : { pathOf: this.deps.attachmentPath }),
+                    }),
+                ),
+            );
+            return { messages, repairedCount: repairedMessages.length - pendingMessages.length };
+        };
         let text = '';
         let failed = false;
         /** 运行给的失败原文（`run.failed.message`）：错误条目要把它说出来，别把话丢了 */
@@ -2144,8 +1979,6 @@ export class TurnEngine {
         let finishReason: string | undefined;
         let steps = 0;
         let toolCalls = 0;
-        /** 轮内水位到线把本轮打断了（#348，来自 run.finished.watermarkInterrupt） */
-        let watermarkInterrupt = false;
         /** 运行时实际发出去的上限（`run.finished` 带回；没带回就用开跑前算的） */
         let reportedBudget: number | undefined;
         /** 运行时实际生效的步数上限（同上；对账用） */
@@ -2222,54 +2055,41 @@ export class TurnEngine {
                 // 第一次尝试的文本 / 工具结果已经广播过、也落库了：重试不把它们撤回去，
                 // 而是让模型**接着看**（下一轮的 prompt 里它们就是已发生的事实）。
                 // 若清空重跑，时间线上会出现同一段话两遍、且白烧一遍推理。
-                /**
-                 * 发请求前补一次悬空 tool-call（**第二道防线**，2026-12-08）。
-                 *
-                 * 第一道在 `journal-repair::repairDanglingToolCalls`（load 时全量扫）。但如果
-                 * 悬空调用是在**同一次进程存活期间**产生的（工具执行中抛错 / 被 abort，而
-                 * `onStepTranscript` 没来得及带上结果），journal 那条路要等下次重启才生效 ——
-                 * 这一轮就已经发不出去了：`convertToLanguageModelPrompt` 抛
-                 * `AI_MissingToolResultsError`，而它**不是上游的错、也不是可重试的错**，
-                 * 于是每一轮都白挂一次。
-                 *
-                 * 为什么在这里而不是在 agent 里：只有这一层同时看得见「本轮已产出的条目」
-                 * 与「上轮回来的 transcript」，而且 AI SDK 要的形状是 ModelMessage。
-                 * 补出来的结果只进这一次请求（`produced` / transcript 不动），
-                 * 它说的是实话：「结局未知」，不假装成功。
-                 */
-                /**
-                 * 刚自动压完的那一轮：把自查指令作为一条 `notify.compact` 信封插在本轮用户消息**之前**。
-                 * 它是平台要求（不是谁在说话），与手动那条同一个文案函数。
-                 */
-                // 呈现策略的段首首条 user 消息（缺省策略下 null → 不产生）：每次请求放在最前
-                const initialUserNow = this.initialUserOf();
-                const initialEntries: TranscriptEntry[] =
-                    initialUserNow === null
-                        ? []
-                        : [{ message: { role: 'user', content: initialUserNow }, origin: 'note' }];
-                const pendingMessages = dropRetriedUserDuplicates([
-                    ...initialEntries,
-                    ...this.transcript,
-                    ...userEntries,
-                    ...produced,
-                ]);
-                const repairedMessages = repairDanglingToolCalls(pendingMessages);
-                const messages: ModelMessage[] = await Promise.all(
-                    repairedMessages.map((entry) =>
-                        messageWithAttachments(entry, {
-                            hasVision,
-                            ...(this.deps.attachmentPath === undefined ? {} : { pathOf: this.deps.attachmentPath }),
-                        }),
-                    ),
-                );
-                if (repairedMessages.length !== pendingMessages.length) {
+                const builtRequest = await buildRequestMessages();
+                const messages = builtRequest.messages;
+                if (builtRequest.repairedCount > 0) {
                     await this.deps.journal?.step({
                         turn: turn.turn,
                         turnId: turn.turnId,
                         step: 'dangling-tool-call',
-                        text: `发请求前补了 ${String(repairedMessages.length - pendingMessages.length)} 条「结局未知」的工具结果（否则 AI SDK 会拒绝拼请求）。`,
+                        text: `发请求前补了 ${String(builtRequest.repairedCount)} 条「结局未知」的工具结果（否则 AI SDK 会拒绝拼请求）。`,
                     });
                 }
+                /*
+                 * 发请求前的统一压缩判定（Work #350）——**每轮/每次尝试开跑前也判一次**（第一次请求的
+                 * 同一份判定；真 runAgent 的 prepareStep 第 0 步还会再过一次，已在下面 skip）。
+                 * 这样假 run / 不走 SDK prepareStep 的路径也与真跑同一口径。
+                 */
+                // 估算固定开销用 `'estimate'`（纯读）：`'request'` 会消费一次性故障注入
+                // （undetected-prefix-break），而且它是一次性的 —— 在这里多调几次就把真请求那份吃了。
+                const fixedTokensNow = (): number => {
+                    const systemContext = this.systemContextOf('estimate');
+                    return (
+                        estimateMessagesTokens([
+                            {
+                                role: 'system',
+                                content: instructionsOf({
+                                    ...(systemContext === undefined ? {} : { systemContext }),
+                                    ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
+                                    ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
+                                }),
+                            },
+                        ]) + estimateToolsTokens(this.deps.tools)
+                    );
+                };
+                const compactedBeforeRun = await this.preRequestCompaction(turn, messages, 0, fixedTokensNow());
+                const runMessages = compactedBeforeRun ? (await buildRequestMessages()).messages : messages;
+                let skipFirstStepCheck = compactedBeforeRun;
                 const steering = experimental_createSteering();
                 this.steering = steering;
                 // 只回退**结局**（失败事实 / 收尾原因）；产出、文本、步数、工具次数是**本轮已经发生的**，
@@ -2297,7 +2117,7 @@ export class TurnEngine {
                         this.lastSentModelSig = this.effectiveModelSig(effortNow);
                         return this.modelKey;
                     },
-                    messages,
+                    messages: runMessages,
                     turnId: turn.turnId,
                     // provider 的会话亲和键 = **bot**（不是轮次）：同一实体跨轮复用同一会话，
                     // 网关侧的提示词缓存才留得住。opencode 那些网关缺这个 id 直接 400。
@@ -2317,22 +2137,26 @@ export class TurnEngine {
                     ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                     ...(windowTokens === undefined ? {} : { windowTokens }),
-                    ...(this.deps.compactSettings === undefined ? {} : { getCompactSettings: this.deps.compactSettings }),
-                    ...(this.deps.cacheTtlMsOf === undefined ? {} : { cacheTtlMsOf: this.deps.cacheTtlMsOf }),
-                    ...(this.lastRequestEndedAt === undefined
-                        ? {}
-                        : { initialLastRequestEndedAt: this.lastRequestEndedAt }),
-                    ...(this.deps.cacheCompactMinTokens === undefined
-                        ? {}
-                        : { cacheCompactMinTokens: this.deps.cacheCompactMinTokens }),
                     /*
-                     * 轮内首次超线 / 缓存过期：**只打 pending 标记，不真压**（Work #321，2026-12-31）。
-                     * 以前轮内真压会让本轮后续请求把换段登记越过（后续请求仍用旧快照发），下一轮预检判
-                     * unexpected → 兜底再删一次历史。现在真压只在下一轮轮首由 `shouldCompact` 统一判；
-                     * 轮内到线直接打断本轮（#348，agent 层 `watermarkInterrupt`）—— 不再折视图。
+                     * 发请求前的统一压缩判定（Work #350）：**第 0 步与轮中后续步同一处**。
+                     * 触发 → 压缩 → 落卡（compact 事件）→ 重建 messages / instructions → 原请求接着发。
                      */
-                    onWatermark: async (kind) => {
-                        this.pendingTurnTrigger = { kind, at: Date.now() };
+                    beforeStepRequest: async ({ messages: stepMessages, stepNumber }) => {
+                        // 第 0 步刚在开跑前判过（compactedBeforeRun）→ 跳过这一次，避免重复判定
+                        if (skipFirstStepCheck) {
+                            skipFirstStepCheck = false;
+                            return undefined;
+                        }
+                        const compacted = await this.preRequestCompaction(turn, stepMessages, stepNumber, fixedTokensNow());
+                        if (!compacted) return undefined;
+                        const rebuilt = await buildRequestMessages();
+                        const sys = this.systemContextOf('request');
+                        const instructions = instructionsOf({
+                            ...(sys === undefined ? {} : { systemContext: sys }),
+                            ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
+                            ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
+                        });
+                        return { messages: rebuilt.messages, instructions };
                     },
                     ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
                     ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
@@ -2471,7 +2295,6 @@ export class TurnEngine {
                              */
                             watch.enter('compact');
                             let compressed: CompactEvent | null;
-                            const recallDigest = this.recallDigest();
                             try {
                                 compressed = await this.compact({
                                     turn: turn.turn,
@@ -2486,7 +2309,6 @@ export class TurnEngine {
                                 watch.settle('compact');
                             }
                             canGo = compressed !== null && compressed.after.tokens < compressed.before.tokens;
-                            if (compressed !== null) droppedThisTurn += compressed.dropped;
                             // 换段重建要先落地（登记 known-reset）再重发
                             if (compressed !== null) await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
                             if (compressed !== null && compressed.summarized !== true && compressed.dropped > 0) {
@@ -2501,7 +2323,6 @@ export class TurnEngine {
                                                 ...(compressed.position === undefined
                                                     ? {}
                                                     : { position: compressed.position }),
-                                                ...(recallDigest === undefined ? {} : { digest: recallDigest }),
                                             },
                                         ),
                                     },
@@ -2592,7 +2413,6 @@ export class TurnEngine {
                         finished = true;
                         finishReason = event.finishReason;
                         steps = event.steps;
-                        if (event.watermarkInterrupt === true) watermarkInterrupt = true;
                         // 事实上限以**运行时实际发出去的**为准（`run.finished` 带回来的那个）：
                         // session 在开跑前算的是"打算发多少"，两者不一致时（换模型 / 网关改写）
                         // 对账要信实际值，否则页脚会报一个没发生过的数字。
@@ -2682,7 +2502,6 @@ export class TurnEngine {
                 ...(abort.signal.aborted ? { abortedBy: 'human' as const } : {}),
                 ...(stallFact === undefined ? {} : { abortedBy: 'deadline' as const, stall: stallFact }),
                 finished,
-                interruptedByWatermark: watermarkInterrupt,
                 ...(finishReason === undefined ? {} : { finishReason }),
                 steps,
                 textLength: text.length,
@@ -2694,10 +2513,6 @@ export class TurnEngine {
             // 结算行要写「N 次工具」，而它只能从运行侧数得到。
             const endReason: TurnEndReason = {
                 ...(toolCalls === 0 ? verdict : { ...verdict, toolCalls }),
-                // 被打断那一轮的「原轮首消息」带给继续轮（#348）
-                ...(watermarkInterrupt && verdict.type === 'context-watermark'
-                    ? { triggerText: (items[0]?.text ?? '').trim().slice(0, 500) }
-                    : {}),
             };
 
             // 「怎么停的」必须说出来，否则数据里和正常收尾一模一样：
@@ -2754,16 +2569,6 @@ export class TurnEngine {
                 },
             });
 
-            // #348 接力：轮内水位打断 → 压缩轮 → 继续轮（压缩口径同轮首/手工，区别只在触发形式）
-            this.advanceCompactRelay({
-                watermarkInterrupt: watermarkInterrupt && endReason.type === 'context-watermark',
-                turn: turn.turn,
-                turnId: turn.turnId,
-                steps,
-                originText: (items[0]?.text ?? '').trim().slice(0, 500),
-                dropped: droppedThisTurn,
-                endType: endReason.type,
-            });
             // 这一轮已经消费了这些消息 ⇒ 投递成功；跑失败是 bot 的问题（会有 error 条目），
             // 不该在用户消息上标"未送达"（那是传输层的事）。
             for (const item of items) this.emit({ type: 'delivery', messageId: item.messageId, state: 'delivered' });
@@ -2809,113 +2614,160 @@ export class TurnEngine {
     }
 
     /**
-     * #348 接力：轮内水位打断 → 压缩轮 → 继续轮。
+     * 发请求前的统一压缩判定（Work #350）：**第 0 步与轮中后续步同一份代码**（不分轮首/轮中）。
      *
-     * 只做「发下一条系统消息」（post → 新开一轮）：
-     *   · 打断（watermarkInterrupt）⇒ 记下原轮首消息，发**压缩轮**指令（轮首 shouldCompact 会压）→ phase=compress
-     *   · 压缩轮结束（completed 且真压了）⇒ 发**继续轮**指令（极简：被打断 + 原轮首消息 + 自己查 + 接着做完）→ phase=continue
-     *   · 继续轮结束 ⇒ 清掉接力
-     *
-     * 两条刹车（防「没压下来 → 又到线 → 再压一轮」无限循环烧钱）：
-     *   · 一条链最多发 `MAX_COMPACT_RELAY_HOPS` 张接力指令（压缩轮 / 继续轮都算）—— 超了不再 post，留 notice 让人接手；
-     *   · 压缩轮没真压（`dropped === 0`）或没跑完（非 completed）⇒ 不再发继续轮，留 notice。
+     * 判据（同一处判完，命中就压一次）：
+     *   · 强制类：不可控前缀变（`prefix-changed`）/ 换模型（`model-changed`）；
+     *   · 水位 / 缓存 TTL / 命中率降幅 → `shouldCompact`（与原来的轮首判定同一函数）。
+     * 触发 → 压一次（strategy 听配置；keepTurns 听配置 —— 强制类也**同一参数**，不再强制 0）；
+     * `compact` 事件让房间落「压缩轮次」卡；然后重置换段；「找回记忆」压完把自查指令钉进 transcript。
+     * 返回 true = 发生了压缩/换段，调用方要重建 messages 与 instructions（原请求接着发）。
      */
-    private advanceCompactRelay(input: {
-        watermarkInterrupt: boolean;
-        turn: number;
-        turnId: string;
-        steps: number;
-        originText: string;
-        /** 本轮真实压掉了多少（轮首 / 超窗自救累加） */
-        dropped: number;
-        /** 本轮的结局类型（压缩轮必须是 completed 才算接力成功） */
-        endType: TurnEndReason['type'];
-    }): void {
-        if (input.watermarkInterrupt) {
-            const prev = this.compactRelay;
-            const hops = (prev?.hops ?? 0) + 1;
-            if (hops > MAX_COMPACT_RELAY_HOPS) {
-                this.compactRelay = null;
-                this.emitRelayStopNotice({
-                    turn: input.turn,
-                    turnId: input.turnId,
-                    text: `上下文水位自动接力停下：连续 ${String(MAX_COMPACT_RELAY_HOPS)} 次接力后仍然到线 —— 请说「继续」或手动压缩后再试`,
-                });
-                return;
-            }
-            // 链上已有「原轮首消息」就沿用（压缩轮自己又被水位打断时，不要把它的指令当成原轮首）
-            this.compactRelay = {
-                phase: 'compress',
-                originText: prev !== null ? prev.originText : input.originText,
-                originTurn: prev !== null ? prev.originTurn : input.turn,
-                steps: prev !== null ? prev.steps : input.steps,
-                hops,
-            };
-            void this.post({
-                messageId: `auto-compress-${String(input.turn)}-${String(Date.now())}`,
-                text: compactRelayInstruction({
-                    interruptedTurn: this.compactRelay.originTurn,
-                    steps: this.compactRelay.steps,
-                }),
-                kind: 'system',
+    private async preRequestCompaction(
+        turn: Turn,
+        messages: readonly ModelMessage[],
+        _stepNumber: number,
+        fixedTokens: number,
+    ): Promise<boolean> {
+        const compactSettings = this.deps.compactSettings?.();
+        const uncontrolled = this.uncontrolledReason;
+        const uncontrolledSource = this.uncontrolledSource;
+        if (uncontrolled !== null) {
+            this.uncontrolledReason = null;
+            this.uncontrolledSource = null;
+            await this.deps.journal?.step({
+                turn: turn.turn,
+                turnId: turn.turnId,
+                step: 'uncontrolled-change',
+                text: uncontrolled,
             });
-            return;
         }
-        if (this.compactRelay?.phase === 'compress') {
-            const relay = this.compactRelay;
-            // 压缩轮没跑完 / 没真压下来 ⇒ 不再接力（否则继续轮一开轮就又到线 → 再压一轮，白花钱）
-            if (input.endType !== 'completed' || input.dropped <= 0) {
-                this.compactRelay = null;
-                this.emitRelayStopNotice({
-                    turn: input.turn,
-                    turnId: input.turnId,
-                    text:
-                        input.endType !== 'completed'
-                            ? '上下文水位自动接力停下：压缩轮没正常跑完 —— 请说「继续」或手动压缩后再试'
-                            : '上下文水位自动接力停下：压缩轮没有真的压下来（可压的历史不够）—— 请说「继续」或手动压缩后再试',
-                });
-                return;
-            }
-            const hops = relay.hops + 1;
-            if (hops > MAX_COMPACT_RELAY_HOPS) {
-                this.compactRelay = null;
-                this.emitRelayStopNotice({
-                    turn: input.turn,
-                    turnId: input.turnId,
-                    text: `上下文水位自动接力停下：连续 ${String(MAX_COMPACT_RELAY_HOPS)} 次接力后仍然到线 —— 请说「继续」或手动压缩后再试`,
-                });
-                return;
-            }
-            this.compactRelay = { ...relay, phase: 'continue', hops };
-            void this.post({
-                messageId: `auto-continue-${String(input.turn)}-${String(Date.now())}`,
-                text: continueRelayInstruction({
-                    interruptedTurn: this.compactRelay.originTurn,
-                    steps: this.compactRelay.steps,
-                    originText: this.compactRelay.originText,
-                }),
-                kind: 'system',
+        const modelNow = this.effectiveModelSig();
+        const modelChangedDetail =
+            this.lastSentModelSig !== undefined && this.lastSentModelSig !== modelNow
+                ? `model-changed：${this.lastSentModelSig} → ${modelNow}`
+                : null;
+        if (modelChangedDetail !== null) {
+            await this.deps.journal?.step({
+                turn: turn.turn,
+                turnId: turn.turnId,
+                step: 'model-changed',
+                text: modelChangedDetail,
             });
-            return;
         }
-        if (this.compactRelay?.phase === 'continue') this.compactRelay = null;
-    }
+        const forced = uncontrolled !== null || modelChangedDetail !== null;
 
-    /** 接力停下时给界面 / 人留一条 notice（不再自动继续，等人接手） */
-    private emitRelayStopNotice(input: { turn: number; turnId: string; text: string }): void {
-        this.emitItem({
-            id: nextId('notice'),
-            seq: 0,
-            turn: input.turn,
-            turnId: input.turnId,
-            at: Date.now(),
-            status: 'done',
-            type: 'notice',
-            source: { kind: 'bot', botId: this.deps.bot.id },
-            scope: 'ui',
-            target: { how: 'explicit', recipients: [], reason: '只给界面' },
-            data: { text: input.text, kind: 'context-watermark-stopped', botId: this.deps.bot.id },
+        const rawWindow = this.windowTokensOf();
+        const budgetWindow =
+            rawWindow === undefined
+                ? undefined
+                : compactBudgetOf(rawWindow, maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens));
+        const usedTokens = Math.max(
+            this.lastUsage?.inputTokens ?? 0,
+            fixedTokens + (messages.length > 0 ? estimateMessagesTokens(messages) : estimateTokens(this.transcript)),
+        );
+        const cacheTokens = Math.max(this.lastUsage?.inputTokens ?? 0, fixedTokens + estimateTokens(this.transcript));
+        const cacheFacts = this.deps.cacheTtlFactsOf?.(this.modelKey);
+        const cacheTtlMs = cacheFacts?.ttlMs ?? this.deps.cacheTtlMsOf?.(this.modelKey);
+        const gapMs = this.lastRequestEndedAt === undefined ? undefined : Date.now() - this.lastRequestEndedAt;
+        const cacheHitMissProb = cacheFacts !== undefined && gapMs !== undefined ? cacheFacts.missProbAt(gapMs) : undefined;
+        const cacheBucketHitRate =
+            cacheFacts !== undefined && gapMs !== undefined ? cacheFacts.bucketHitRateAt(gapMs) : undefined;
+        const decision: ShouldCompactDecision = forced
+            ? { trigger: null, reasonCode: null, data: {} }
+            : shouldCompact({
+                  usedTokens,
+                  windowTokens: budgetWindow ?? null,
+                  ...(compactSettings === undefined ? {} : { ceilingRatio: compactSettings.ceilingRatio }),
+                  ...(gapMs === undefined ? {} : { idleMs: gapMs }),
+                  ...(cacheTtlMs === undefined ? {} : { cacheTtlMs }),
+                  ...(cacheFacts === undefined
+                      ? {}
+                      : {
+                            cacheTtlSource: cacheFacts.source,
+                            cacheProvider: cacheFacts.provider,
+                            cacheProviderTtl: {
+                                estimated: cacheFacts.estimated,
+                                observations: cacheFacts.observations,
+                                incidents: cacheFacts.incidents,
+                                fallbackMs: cacheFacts.fallbackMs,
+                                lowerMs: cacheFacts.lowerMs,
+                            },
+                            cacheHitTarget: cacheFacts.targetFailRate,
+                        }),
+                  ...(cacheHitMissProb === undefined ? {} : { cacheHitMissProb }),
+                  ...(cacheBucketHitRate === undefined ? {} : { cacheBucketHitRate }),
+                  cacheTokens,
+                  ...(this.deps.cacheCompactMinTokens === undefined
+                      ? {}
+                      : { cacheMinTokens: this.deps.cacheCompactMinTokens }),
+              });
+        const autoTrigger = decision.trigger;
+        if (!forced && autoTrigger === null) return false;
+
+        const reason = forced
+            ? [uncontrolled, modelChangedDetail].filter((v): v is string => v !== null).join(' + ')
+            : autoTrigger === 'context-watermark'
+              ? '水位到触发线（上下文用量 ≥ 窗口预算 × ceilingRatio）'
+              : autoTrigger === 'cache-ttl'
+                ? decision.data.ttlSource === 'fallback'
+                    ? '缓存 TTL 兜底到点（无历史数据，空闲 ≥ 兜底）'
+                    : '缓存 TTL 估计到点（空闲 ≥ 估计）'
+                : '缓存命中率降幅到边缘（期望 miss 概率 ≥ 阈值）';
+        const reasonCode: CompactReasonCode | undefined = forced
+            ? uncontrolled !== null
+                ? 'prefix-changed'
+                : 'model-changed'
+            : (decision.reasonCode ?? undefined);
+        const source = forced
+            ? uncontrolled !== null
+                ? (uncontrolledSource ?? 'bot-runtime')
+                : 'model-changed'
+            : autoTrigger === 'context-watermark'
+              ? 'turn-engine'
+              : 'cache-state';
+
+        const compacted = await this.compact({
+            turn: turn.turn,
+            turnId: turn.turnId,
+            origin: 'auto',
+            force: true,
+            reason,
+            ...(reasonCode === undefined ? {} : { reasonCode }),
+            ...(Object.keys(decision.data).length === 0 ? {} : { data: decision.data }),
+            source,
+            ...(compactSettings === undefined ? {} : { strategy: compactSettings.strategy }),
         });
+        // 换模型触发已处理：记下新身份（否则下一步会再判一次 model-changed）
+        if (forced && modelChangedDetail !== null) this.lastSentModelSig = modelNow;
+        const resetDetail = forced ? (uncontrolled ?? modelChangedDetail ?? COMPACT_SEGMENT_REASON) : COMPACT_SEGMENT_REASON;
+        if (compacted !== null) {
+            // 压过就重置 idle 起点：同一次请求序列里不得再命中一次 cache-ttl
+            this.lastRequestEndedAt = undefined;
+            await this.deps.onSegmentReset?.(resetDetail);
+            if (compacted.summarized !== true && compacted.dropped > 0) {
+                await this.applyCompactNotes([
+                    {
+                        kind: 'selfcheck',
+                        content: selfcheckInstruction(
+                            compacted.budget.keepTurns,
+                            compacted.dropped,
+                            this.deps.chatId,
+                            {
+                                ...(compacted.position === undefined ? {} : { position: compacted.position }),
+                            },
+                        ),
+                    },
+                ]);
+            }
+            return true;
+        }
+        // 强制换段但没有可压的（无历史）：仍然换段（重建 system / 登记 known-reset），请求照发
+        if (forced) {
+            await this.deps.onSegmentReset?.(resetDetail);
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -2931,9 +2783,9 @@ export class TurnEngine {
         compactId?: string;
         /** 摘要不调 LLM，用这个现成的（compress 工具传入） */
         providedSummary?: string;
-        /** 不生成摘要：直接用 simpleCompactor（只算边界、不调 LLM） */
-        noSummary?: boolean;
-        /** 谁发起的：`auto` = 轮首水位 / 超窗自救；缺省 `manual`（面板 / compress 工具） */
+        /** 压缩方式（Work #350）：recall（找回记忆）/ summary（摘要）；缺省听配置 strategy */
+        strategy?: 'recall' | 'summary';
+        /** 谁发起的：`auto` = 自动触发（水位 / 缓存 / 换段 / 超窗）；缺省 `manual`（面板 / compress 工具） */
         origin?: 'auto' | 'manual';
         /** 自动压缩的原因（写进结论卡的 reason）；手动不给 */
         reason?: string;
@@ -2960,22 +2812,16 @@ export class TurnEngine {
          */
         const contextId = `ctx-${compactId.replace(/^c-/, '')}`;
         /*
-         * 选策略（#334 u5 配置化，2027-01-01 共识；#348 u3 口径统一）：compact.yaml 的 `strategy` ——
-         *   · `fold`（缺省）= 找回记忆：省略折叠（simpleCompactor，不调 LLM；用户 2026-12-09：默认不取摘要）；
-         *   · `recompute` = 摘要：全重算压缩（createSummaryCompactor：LLM 对丢弃段重新摘要）。
-         * 调用方显式给的摘要开关优先：`noSummary === true`（面板关掉摘要）硬走 fold；
-         * `noSummary === false`（面板打开摘要）或带现成 `providedSummary`（bot 写的检查点）走摘要；
-         * 都没给（自动压缩 / 超窗自救 / 引擎内部）⇒ 听配置 strategy（缺省 fold）。
+         * 选压缩方式（Work #350：三种方式 = recall / summary / reset；reset 走 bot-runtime 的清零路径）。
+         * 调用方显式给的 strategy（手动面板 tab）优先；否则听配置 `strategy`（自动压缩 / 超窗自救）；
+         * 带 `providedSummary`（compress 工具给了摘要）走摘要那一档。
          */
-        const strategy = this.deps.compactSettings?.().strategy;
-        const useSummary =
-            options.noSummary === true
-                ? false
-                : options.noSummary === false || options.providedSummary !== undefined || strategy === 'recompute';
+        const configured = this.deps.compactSettings?.().strategy ?? DEFAULT_COMPACT_SETTINGS.strategy;
+        const useSummary = (options.strategy ?? configured) === 'summary' || options.providedSummary !== undefined;
         const compactor = useSummary ? this.compactor : simpleCompactor;
 
         // 压缩 = 一条子 span（`diy.compact`）：它常常是「这一轮为什么慢」的答案 ——
-        // 自动压缩在轮首、轮内自愈压缩在超窗之后，那段耗时以前只在 `[diy:compact]` 日志里。
+        // 自动压缩（发请求前）或超窗自愈时压的那一段，以前那段耗时只在 `[diy:compact]` 日志里。
         // 属性只用标量（OTel 的 attributes 不收对象）：策略 / 前后条数 / 预算水位。
         const span = startChildSpan('diy.compact', {
             'diy.compact.id': compactId,
@@ -3006,7 +2852,7 @@ export class TurnEngine {
                 ...(budgetWindowTokens === undefined ? {} : { windowTokens: budgetWindowTokens }),
                 ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
                 ...(options.force === true ? { force: true } : {}),
-                // 触发比例（W×ceilingRatio，与轮内护栏同一条线）；没配就走缺省
+                // 触发比例（W×ceilingRatio，触发线的同一把尺）；没配就走缺省
                 ...(this.deps.compactSettings?.() === undefined
                     ? {}
                     : { ceilingRatio: this.deps.compactSettings?.().ceilingRatio }),
@@ -3068,11 +2914,7 @@ export class TurnEngine {
         ];
         result.notes = notes;
         await this.applyCompactNotes(notes);
-        // 任何一次成功落账的压缩（手动 / 轮首 / 超窗 / 兜底）都把 transcript 变短了：
-        // 之前轮内打下的 pending 标记是对压缩前 transcript 的估算，此时已过期 ——
-        // 不清掉的话，缩小的 transcript 在下一轮轮首还会被 force 再压一次（白断热缓存）。
-        this.pendingTurnTrigger = null;
-
+        const usageBeforeCompact = this.lastUsage;
         const event: CompactEvent = {
             at: Date.now(),
             strategy: compactor.name,
@@ -3097,9 +2939,11 @@ export class TurnEngine {
             ...(result.summaryError === undefined ? {} : { summaryError: result.summaryError }),
             ...(result.summaryUsage === undefined ? {} : { summaryUsage: result.summaryUsage }),
             ...(Object.keys(position).length === 0 ? {} : { position }),
-            ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
+            ...(usageBeforeCompact === undefined ? {} : { usage: usageBeforeCompact }),
         };
         this.events.push(event);
+        // 压缩后上一轮的 inputTokens 不再代表当前上下文（否则下一次「发请求前判定」会拿旧值立刻再触发）
+        this.lastUsage = undefined;
         if (this.events.length > 10) this.events.shift();
         // 会话级账：压缩只与「这个 bot 的这段会话」相关，所以落进这份会话日志，
         // 而不是房间的 events 表（房间可能有多个 bot，各自压各自的）。
@@ -3299,7 +3143,7 @@ const SELFCHECK_SAMPLE_CACHE_READ_TOKENS = 168_704;
 const SELFCHECK_SAMPLE_OUTPUT_TOKENS = 1_963;
 /** 摘要草稿量（token）：摘要模式预估里，摘要正文的典型长度（实测 1.2k~2.3k 字） */
 const SUMMARY_DRAFT_TOKENS = 1_500;
-/** 摘要（recompute）提示词 + 工具声明的固定开销估算（token）：一次摘要调用的输入里除了被折掉的段还有它 */
+/** 摘要（summary）提示词 + 工具声明的固定开销估算（token）：一次摘要调用的输入里除了被折掉的段还有它 */
 const SUMMARY_PROMPT_TOKENS = 900;
 
 /** 一个工具的定义取值（描述 + JSON schema）：toolDefsOf / toolsDigestOf 共用同一份口径 */

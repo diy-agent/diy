@@ -196,7 +196,7 @@ export interface CompactJournalDetail {
     retainedFromSeq?: number;
     turnFrom?: number;
     turnTo?: number;
-    /** 谁发起的：`auto` = 轮首水位 / 超窗自救；`manual` = 面板 / compress 工具 */
+    /** 谁发起的：`auto` = 自动触发（水位 / 缓存 / 换段 / 超窗）；`manual` = 面板 / compress 工具 */
     origin?: 'auto' | 'manual';
     /** 自动压缩的原因（给人看的一句话） */
     reason?: string;

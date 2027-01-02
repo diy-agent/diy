@@ -116,16 +116,14 @@
   5. 阈值 `T = min { t : f(t) ≥ p* }`，`p* = 10%`（`CACHE_TTL_TARGET_FAIL_RATE`）；
   6. 有效观察 < 100 的 provider / 冷启动 → 兜底固定表（`cacheTtlOf`：`opencode-go` 40m、其它/未知 5m）。
   服务端每 10 分钟异步重算一份内存快照，经 `cacheTtlMsOf` 注入 agent；底栏「缓存剩余」也用同一份 TTL。
-- 判定（`cacheExpiredTriggerOf`）：`idle ≥ T`（缓存已过期）**且** 上下文 token ≥ `100_000`（`CACHE_COMPACT_MIN_TOKENS`）；T/idle 未知不触发。
-  `idle = now − 上一次模型请求起始时刻`。底栏 75% 变色只是提示，不触发压缩。
-- 两处检查共用同一判据：
-  1. **轮首**（`turn-engine`）：命中则真压一次（`force: true`、`origin: 'auto'`、`reason: '缓存过期（idle ≥ TTL）'`、`source: 'cache-state'`），
-     压完清空 idle 起点（防同轮 step 0 重复命中）并 `await onSegmentReset` 等换段落定。
-  2. **轮内每步**（`agent` 请求前 preflight 的 `onWatermark` / `context-guard`）：token 水位（`W × ceilingRatio`，
-     `compact.yaml` 的 `ceilingRatio` / `foldToRatio` 一对比例，缺省 0.90 / 0.16；`triggerTokens` 已删）
-     与缓存过期统一看；一轮首次命中任一条件 → 只打 pending（#321），下一轮轮首由 `shouldCompact` 统一真压；
-     本轮后续步骤靠折叠视图兜底（折点变 → `onGuardFold` 登记换段）。
-- 自动压缩走 `simpleCompactor`（不调 LLM 摘要，`keepTurns=0`）；不可控前缀变更 / 换模型走同一条强制换段路径。
+- 统一判定（`shouldCompact`，`context-guard.ts`）：**发请求前**判一次（Work #350：不分轮首 / 轮中，`turn-engine.preRequestCompaction`）：
+  水位（`used ≥ 窗口预算 × ceilingRatio`）→ 缓存过期（`idle ≥ T` **且** 上下文 token ≥ `100_000`（`CACHE_COMPACT_MIN_TOKENS`））→
+  命中率降幅（`missProb ≥ p*` 且 ≥ 100k）。T / idle 未知不触发；`idle = now − 上一次模型请求结束时刻`（#321）。底栏 75% 变色只是提示，不触发压缩。
+- 命中则真压一次（`origin: 'auto'`；`strategy` 听 `compact.yaml` 的 `strategy`，缺省 `recall`；`keepTurns` 同配置），
+  压完清空 idle 起点（防再命中）并 `await onSegmentReset` 等换段落定；**原请求接着发**（不再打断 / 接力 / 折视图）。
+  压缩卡带触发信息（`trigger.kind` / label / data）。
+- 自动压缩 `recall` 走 `simpleCompactor`（不调 LLM 摘要）；`summary` 走一次 LLM 摘要；
+  不可控前缀变更 / 换模型 / 超窗走同一条强制换段路径（也用配置 `keepTurns`）。
 
 ## 性能约定（服务端视图 + 列式紧凑传输）
 

@@ -626,13 +626,16 @@ describe('TurnEngine', () => {
         // 且默认保留 0 轮：旧轮次全部折叠，不再随请求发
         expect(h.session.compactions()[0]?.budget.keepTurns).toBe(0);
         expect(text).not.toContain('麻烦修改 bug 并提交');
-        // u33：压前抽的「最近上下文」快照留在自查指令里（最后一条用户消息 + 最后一条 bot 结论）
-        expect(text).toContain('【系统预取的最近上下文】');
-        expect(text).toContain('最后一条用户消息：人: 最新一句');
-        const sansDigest = JSON.stringify(
-            h.seen[0]!.filter((message) => !JSON.stringify(message).includes('【系统预取的最近上下文】')),
-        );
-        expect(sansDigest).not.toContain('最新一句');
+        // Work #350：自查指令去 digest（预取摘要）—— 不给「最近上下文」，让 bot 自己用 history.* 找回
+        expect(text).not.toContain('【系统预取的最近上下文】');
+        expect(text).not.toContain('最新一句');
+        // 新骨架：先核对 context vars → history API 目录 → 两种情形示例 → 硬要求
+        expect(text).toContain('先核对已经在上下文里的关键记忆');
+        expect(text).toContain('api.history.timeline');
+        expect(text).toContain('api.history.messages');
+        expect(text).toContain('api.history.search');
+        expect(text).toContain('两种情形示例');
+        expect(text).toContain('至少用 `history.*` 核对一次');
         // 指令钉进 transcript：下一轮上下文里还在（以前只进当轮请求 → 下一轮少一条 → 前缀断、归 self）
         expect(JSON.stringify(h.session.context())).toContain('上下文已压缩');
     });
@@ -709,9 +712,9 @@ describe('TurnEngine', () => {
         };
         const h = makeSession({ compactor: custom });
         await h.session.post({ messageId: 'm1', text: '你好' });
-        // 2026-12-09：压缩默认不生成摘要 ⇒ 走内置 simpleCompactor；
-        // 要验证「策略可替换」就得显式要摘要（noSummary: false）
-        await h.session.forceCompact({ keepTurns: 0, noSummary: false });
+        // 压缩默认 strategy=recall ⇒ 走内置 simpleCompactor；
+        // 要验证「策略可替换」就得显式要摘要（strategy: 'summary'）
+        await h.session.forceCompact({ keepTurns: 0, strategy: 'summary' });
 
         expect(calls.length).toBeGreaterThan(0);
         expect(h.session.stats().strategy).toBe('test-strategy');
@@ -773,7 +776,7 @@ describe('TurnEngine', () => {
         expect(recorded).toHaveLength(2);
         expect(recorded[0]).toMatchObject({
             origin: 'auto',
-            reason: '轮首水位到触发线',
+            reason: '水位到触发线（上下文用量 ≥ 窗口预算 × ceilingRatio）',
             source: 'turn-engine',
             contextId: expect.stringMatching(/^ctx-/),
         });
@@ -847,7 +850,7 @@ describe('TurnEngine', () => {
         });
         const h = makeSession({ seed: compressibleSeed, compactor });
 
-        const event = await h.session.forceCompact({ keepTurns: 1, noSummary: false });
+        const event = await h.session.forceCompact({ keepTurns: 1, strategy: 'summary' });
 
         expect(event).not.toBeNull();
         expect(event?.summarized).toBe(true);
@@ -877,7 +880,7 @@ describe('TurnEngine', () => {
         expect(h.session.stats().summary).toContain('bot 自写的摘要');
     });
 
-    it('noSummary：只折叠、不调摘要策略（一次 LLM 都不走）', async () => {
+    it("recall（strategy='recall'）：只折叠、不调摘要策略（一次 LLM 都不走）", async () => {
         let llmCalls = 0;
         const compactor = createSummaryCompactor({
             providerStrategies: testProviderStrategies,
@@ -890,19 +893,19 @@ describe('TurnEngine', () => {
         });
         const h = makeSession({ seed: compressibleSeed, compactor });
 
-        const event = await h.session.forceCompact({ keepTurns: 1, noSummary: true });
+        const event = await h.session.forceCompact({ keepTurns: 1, strategy: 'recall' });
 
         expect(event).not.toBeNull();
         expect(event?.summarized).toBe(false);
         expect(event?.summary).toBeUndefined();
         expect(event?.summaryError).toBeUndefined();
-        // 摘要关 = 边界判据还是同一份 simpleCompactor，只是不生成摘要
+        // recall = 边界判据还是同一份 simpleCompactor，只是不生成摘要
         expect(event?.strategy).toBe('simple-drop');
         expect(llmCalls).toBe(0);
         expect(h.session.stats().summary).toBeUndefined();
     });
 
-    it("strategy 切换（#334 u5）：'recompute' 走全重算（摘要策略）/ 'fold' 仍 simple-drop", async () => {
+    it("strategy 切换（#350）：'summary' 走摘要策略 / 'recall' 仍 simple-drop", async () => {
         let llmCalls = 0;
         const compactor = createSummaryCompactor({
             providerStrategies: testProviderStrategies,
@@ -917,9 +920,9 @@ describe('TurnEngine', () => {
         const recompute = makeSession({
             seed: compressibleSeed,
             compactor,
-            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, strategy: 'recompute' }),
+            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, strategy: 'summary' }),
         });
-        // 不传 noSummary：默认听配置 strategy → 摘要策略（全重算压缩）
+        // 不传 strategy：听配置 strategy → 摘要策略
         const e1 = await recompute.session.forceCompact({ keepTurns: 1 });
         expect(e1?.strategy).toBe('summary-fold-drop');
         expect(e1?.summarized).toBe(true);
@@ -928,7 +931,7 @@ describe('TurnEngine', () => {
         const fold = makeSession({
             seed: compressibleSeed,
             compactor,
-            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, strategy: 'fold' }),
+            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, strategy: 'recall' }),
         });
         const e2 = await fold.session.forceCompact({ keepTurns: 1 });
         expect(e2?.strategy).toBe('simple-drop');
@@ -952,7 +955,7 @@ describe('TurnEngine', () => {
         const before = JSON.stringify(h.session.context());
 
         // 取消只在「有摘要、要等 LLM」时才有意义（默认不摘要时压缩是纯计算、一气呵成）
-        const pending = h.session.forceCompact({ keepTurns: 1, noSummary: false, signal: controller.signal });
+        const pending = h.session.forceCompact({ keepTurns: 1, strategy: 'summary', signal: controller.signal });
         await sleep(5);
         controller.abort();
         const event = await pending;
@@ -987,7 +990,7 @@ describe('TurnEngine', () => {
         });
         const h = makeSession({ seed: compressibleSeed, compactor });
 
-        const event = await h.session.forceCompact({ keepTurns: 1, noSummary: false });
+        const event = await h.session.forceCompact({ keepTurns: 1, strategy: 'summary' });
 
         expect(event?.summarized).toBe(true);
         expect(event?.summary).toContain('保留结论');
@@ -1007,7 +1010,7 @@ describe('TurnEngine', () => {
         });
         const h = makeSession({ seed: compressibleSeed, compactor });
 
-        const event = await h.session.forceCompact({ keepTurns: 1, noSummary: false });
+        const event = await h.session.forceCompact({ keepTurns: 1, strategy: 'summary' });
 
         // 压缩不能因为摘要失败而回滚：压不下去就直接超窗
         expect(event).not.toBeNull();
@@ -1026,6 +1029,24 @@ describe('TurnEngine', () => {
         expect(stats.chars).toBeGreaterThan(0);
         expect(stats.compactions).toBe(0);
         expect(stats.strategy).toBe('summary-fold-drop');
+    });
+
+    it('triggerSnapshot（Work #350 u4）：同一份「判定条件 + 当前位置」进 stats().triggers', async () => {
+        const h = makeSession({ seed: compressibleSeed, windowTokens: 20_000, compactSettings: SMALL_CEILING });
+        const t = h.session.stats().triggers;
+        expect(t).toBeDefined();
+        // 水位：triggerTokens = 预算窗口 × ceilingRatio（20k 窗口）
+        expect(t!.watermark.ceilingRatio).toBe(0.2);
+        expect(t!.watermark.triggerTokens).toBeGreaterThan(0);
+        expect(t!.watermark.usedTokens).toBeGreaterThan(0);
+        // 缓存 TTL / 命中率降幅的共用门槛（= 发请求前判定同一份）
+        expect(t!.cacheTtl.minTokens).toBe(100_000);
+        expect(t!.cacheTtl.tokens).toBe(t!.watermark.usedTokens);
+        expect(t!.cacheHitDrop.threshold).toBe(0.1);
+        // 没注入 TTL / 没请求过 → 相应字段缺席（而不是编个数）
+        expect(t!.cacheTtl.ttlMs).toBeUndefined();
+        expect(t!.cacheTtl.idleMs).toBeUndefined();
+        expect(t!.cacheHitDrop.missProb).toBeUndefined();
     });
 
     it('压缩水位取最后一步的上下文占用，不取整轮各步之和', async () => {

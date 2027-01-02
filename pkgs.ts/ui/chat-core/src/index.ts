@@ -6,6 +6,7 @@ export type {
     CompactConfigPatch,
     CompactEventInfo,
     CompactOutcome,
+    CompactTriggerSnapshot,
     SessionCacheState,
     SessionInfo,
     SessionStats,

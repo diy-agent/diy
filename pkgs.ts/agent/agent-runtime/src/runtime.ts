@@ -173,7 +173,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         return;
                     }
                     if (cmd.type === 'compact') {
-                        if (cmd.reset === true) {
+                        if (cmd.strategy === 'reset') {
                             if (store.replace !== undefined) {
                                 await store.replace(input.threadId, []);
                             } else {
@@ -197,7 +197,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                                     ...summaryItem.data,
                                     before: { entries: snap.items.length, chars: charsOf(snap.items) },
                                     after: { entries: result.items.length, chars: charsOf(result.items) },
-                                    ...(cmd.summarize === true ? { summarize: true } : {}),
+                                    ...(cmd.strategy === 'summary' ? { summarize: true } : {}),
                                 },
                             };
                             await store.replace(input.threadId, [enriched, ...result.items.slice(1)]);
@@ -206,7 +206,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                                 type: 'notice',
                                 kind: 'compacted',
                                 text:
-                                    cmd.summarize === true
+                                    cmd.strategy === 'summary'
                                         ? `已折叠 ${String(result.dropped)} 条更早的消息（demo 未接摘要，按折叠处理）`
                                         : `已折叠 ${String(result.dropped)} 条更早的消息`,
                             });

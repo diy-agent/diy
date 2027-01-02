@@ -145,7 +145,7 @@ export { Markdown } from './components/Markdown';
 // 作业卡片：两个 surface 共用（判据在 chat-core 的 `jobOf`）。导出是为了让
 // 选择型实验台能直接拿真组件摆样子 —— 别在 demo 里另画一份。
 export { JobCard } from './components/JobCard';
-export { CompactRequestCard, CompactResultCard } from './components/CompactCard';
+export { CompactResultCard } from './components/CompactCard';
 export { ListRow, LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE } from './components/ListRow';
 export { WorkItemBoardView } from './components/WorkItemBoardView';
 export { WorkItemSourceToggle } from './components/WorkItemSourceToggle';

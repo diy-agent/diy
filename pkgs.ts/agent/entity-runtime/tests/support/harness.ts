@@ -143,9 +143,9 @@ export async function makeChat(
         compactor?: Compactor;
         /** 压缩配置（测「改了 keepTurns 配置后换段仍强制 0 轮」用） */
         budget?: { keepTurns?: number };
-        /** 压缩配置（Work #334 比例一对：测「轮首水位压 / 轮内护栏」用；默认 1M 窗口下永远摸不到） */
+        /** 压缩配置（测「水位触发」用；默认 1M 窗口下永远摸不到） */
         compactSettings?: () => CompactSettings;
-        /** 模型窗口（测轮内水位：得有个小窗口，否则触发线在 1M 附近摸不到） */
+        /** 模型窗口（测水位触发：得有个小窗口，否则触发线在 1M 附近摸不到） */
         windowTokens?: number;
         /** 缓存过期触发：TTL 估计（ms） */
         cacheTtlMsOf?: (modelKey: string) => number | undefined;

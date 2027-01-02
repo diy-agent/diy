@@ -312,7 +312,7 @@ export interface DiyAgentDeps {
     /** 回答提问（diy: store 的 `answerAsk`） */
     answerAsk?(chatId: string, askId: string, answer: AskAnswer): Promise<void>;
     /** 压缩（diy: 需 botId —— 目前不接，调用会抛「不支持」） */
-    compact?(chatId: string, options: { keepTurns?: number; summarize?: boolean; reset?: boolean }): Promise<void>;
+    compact?(chatId: string, options: { keepTurns?: number; strategy?: 'recall' | 'summary' | 'reset' }): Promise<void>;
     /** 切模型 / 推理强度 */
     setModel?(chatId: string, input: { modelKey?: string; reasoningEffort?: string }): Promise<void>;
 }
@@ -356,8 +356,7 @@ export function createDiyAgentClient(deps: DiyAgentDeps, chatId: string): AgentC
                     if (deps.compact === undefined) throw new Error('diy 适配层没有注入 compact');
                     await deps.compact(chatId, {
                         ...(command.keepTurns === undefined ? {} : { keepTurns: command.keepTurns }),
-                        ...(command.summarize === undefined ? {} : { summarize: command.summarize }),
-                        ...(command.reset === undefined ? {} : { reset: command.reset }),
+                        ...(command.strategy === undefined ? {} : { strategy: command.strategy }),
                     });
                     return;
                 }

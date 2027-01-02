@@ -46,7 +46,7 @@ export interface UseAgentResult {
     stop(): Promise<void>;
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
     /** 压缩上下文（可传保留轮数 / 摘要 / 清零） */
-    compact(options?: { keepTurns?: number; summarize?: boolean; reset?: boolean }): Promise<void>;
+    compact(options?: { keepTurns?: number; strategy?: 'recall' | 'summary' | 'reset' }): Promise<void>;
     /** 切换模型 / 推理强度 */
     setModel(patch: { modelKey?: string; reasoningEffort?: string }): Promise<void>;
 }

@@ -1,49 +1,39 @@
-// compact-settings.ts —— **压缩配置的唯一契约**（Work #334，2027-01-01 晨间共识）。
+// compact-settings.ts —— **压缩配置的唯一契约**（Work #350 重梳，2027-01-02 用户拍板）。
 //
-// 口径（用户 2027-01-01 拍板）：
-//   · **删 `triggerTokens`**：轮首压缩与轮内护栏统一为 `ceilingRatio` + `foldToRatio` 一对比例；
-//   · `ceilingRatio`（默认 0.90）= 总量到 W×0.90 才动手；
-//   · `foldToRatio`（默认 0.16）= 一次折到 ≤ W×0.16；
-//   · `foldHeadChars` / `foldTailChars`（默认 200）= 只折工具输出正文，留头尾各 200 字符；
-//   · `minCollapsibleChars`（默认 2000）= 正文 ≥ 2000 字符才折；
-//   · `toolOutputMaxBytes`（65536）/ `toolOutputMaxLines`（2000）/ `toolResultHardLimitBytes`（102400）
-//     = 单条工具输出的上限 / 行数上限 / 单条 tool 结果硬顶（原 TOOL_OUTPUT_MAX_BYTES /
-//     TOOL_OUTPUT_MAX_LINES / HARD_MAX_TOOL_RESULT_BYTES）；
-//   · `strategy`：`fold`（找回记忆，缺省）｜ `recompute`（摘要，全重算压缩策略切换）；
-//   · `keepTurns`：轮间压缩保留最近轮数（沿用旧 compact.json 的旋钮，默认 0）。
-//   · 没写 / 非法 ⇒ 回缺省（**不抛**，压缩配置不该挡住启动）。
+// 口径：
+//   · **一份配置文件、4 个字段**：`strategy` / `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs`；
+//   · `strategy`：`recall`（找回记忆，缺省）｜ `summary`（摘要）—— 自动压缩的方式；
+//     旧 `fold` / `recompute` 已删、不兼容；
+//   · `keepTurns`（默认 0）：压缩后保留最近轮数（0 = 压到头）；自动 / 手动**同一参数**；
+//   · `ceilingRatio`（默认 0.90）：水位触发比例（used ≥ 窗口预算 × 它）；
+//   · `cacheTtlFallbackMs`（默认 24h）：无历史数据（或样本不足）时的缓存 TTL 兜底；
+//     （原 `<home>/cache.json` 的 fallbackTtlMs 并进这里；cache.json 已删。）
+//   · **逐字段默认**：没写的字段 = 缺省，写了的 = 用写的值；非法值 → 该字段回落缺省并记 issue；
+//     文件不存在 = 全缺省（不抛，压缩配置不该挡住启动）。
 //
 // 文件位置：`<home>/bot/compact/compact.yaml`（读盘 / js-yaml 解析在 diy-runtime 与 app 层，
 // 本文件是纯函数，禁止 import node:*）。
 
-/** 压缩策略切换：找回记忆（fold，缺省）｜ 摘要（recompute，全重算压缩，Work #334 u5） */
-export type CompactStrategy = 'fold' | 'recompute';
+/** 压缩方式：找回记忆（recall，缺省）｜ 摘要（summary） */
+export type CompactStrategy = 'recall' | 'summary';
 
 export interface CompactSettings {
     strategy: CompactStrategy;
     keepTurns: number;
     ceilingRatio: number;
-    foldToRatio: number;
-    foldHeadChars: number;
-    foldTailChars: number;
-    minCollapsibleChars: number;
-    toolOutputMaxBytes: number;
-    toolOutputMaxLines: number;
-    toolResultHardLimitBytes: number;
+    cacheTtlFallbackMs: number;
 }
 
-// default-params-ok: 压缩裁剪参数（纯内部调优；集中单一来源、可经 <home>/bot/compact/compact.yaml 覆盖）
+/** 缓存 TTL 兜底合法范围：1 分钟 ~ 7 天（越界 / 非法回落 24h） */
+export const CACHE_TTL_FALLBACK_MIN_MS = 60_000;
+export const CACHE_TTL_FALLBACK_MAX_MS = 7 * 24 * 60 * 60_000;
+
+// default-params-ok: 压缩配置缺省（Work #350：4 字段；折叠 / 截断旋钮已删）
 export const DEFAULT_COMPACT_SETTINGS: CompactSettings = {
-    strategy: 'fold',
+    strategy: 'recall',
     keepTurns: 0,
     ceilingRatio: 0.9,
-    foldToRatio: 0.16,
-    foldHeadChars: 200,
-    foldTailChars: 200,
-    minCollapsibleChars: 2000,
-    toolOutputMaxBytes: 65536,
-    toolOutputMaxLines: 2000,
-    toolResultHardLimitBytes: 102400,
+    cacheTtlFallbackMs: 24 * 60 * 60_000,
 };
 
 export interface CompactSettingsIssue {
@@ -59,8 +49,6 @@ function isFiniteNumber(v: unknown): v is number {
 
 /**
  * 宽松归一：非法 / 缺省的字段各自回落缺省值，并往 `issues` 里记一条（调用方可选择打日志）。
- * 比例一对（ceilingRatio / foldToRatio）作为一个整体校验：`0 < foldToRatio < ceilingRatio ≤ 1`，
- * 任一不合法 ⇒ 两者都回缺省（0.90 / 0.16）。
  */
 export function normalizeCompactSettings(raw: unknown, issues?: CompactSettingsIssue[]): CompactSettings {
     const src: Record<string, unknown> =
@@ -70,14 +58,14 @@ export function normalizeCompactSettings(raw: unknown, issues?: CompactSettingsI
         issues?.push({ path, message: `${path}：${message}` });
     };
 
-    // 旧键：已删（拆成一对比例）—— 忽略并出声。
-    if (src['triggerTokens'] !== undefined) {
-        push('triggerTokens', '已删除（改 ceilingRatio / foldToRatio）→ 已忽略');
-    }
-
     if (src['strategy'] !== undefined) {
-        if (src['strategy'] === 'fold' || src['strategy'] === 'recompute') out.strategy = src['strategy'];
-        else push('strategy', `取值非法（合法值：fold / recompute）→ 已回落 ${DEFAULT_COMPACT_SETTINGS.strategy}`);
+        const v = src['strategy'];
+        if (v === 'recall' || v === 'summary') out.strategy = v;
+        else
+            push(
+                'strategy',
+                `取值非法（合法值：recall / summary${v === 'fold' || v === 'recompute' ? '；旧值 fold / recompute 已删、不兼容' : ''}）→ 已回落 ${DEFAULT_COMPACT_SETTINGS.strategy}`,
+            );
     }
 
     if (src['keepTurns'] !== undefined) {
@@ -86,47 +74,39 @@ export function normalizeCompactSettings(raw: unknown, issues?: CompactSettingsI
         else push('keepTurns', `要是非负整数 → 已回落 ${DEFAULT_COMPACT_SETTINGS.keepTurns}`);
     }
 
-    // 比例一对：作为整体校验。
-    const ceilingRaw = src['ceilingRatio'];
-    const foldToRaw = src['foldToRatio'];
-    let ceiling = DEFAULT_COMPACT_SETTINGS.ceilingRatio;
-    let foldTo = DEFAULT_COMPACT_SETTINGS.foldToRatio;
-    let ratioOk = true;
-    if (ceilingRaw !== undefined) {
-        if (isFiniteNumber(ceilingRaw) && ceilingRaw > 0 && ceilingRaw <= 1) ceiling = ceilingRaw;
-        else ratioOk = false;
-    }
-    if (foldToRaw !== undefined) {
-        if (isFiniteNumber(foldToRaw) && foldToRaw > 0) foldTo = foldToRaw;
-        else ratioOk = false;
-    }
-    if (ratioOk && !(foldTo < ceiling)) ratioOk = false;
-    if (ratioOk) {
-        out.ceilingRatio = ceiling;
-        out.foldToRatio = foldTo;
-    } else {
-        push(
-            'foldToRatio',
-            `比例不合法（要求 0 < foldToRatio < ceilingRatio ≤ 1）→ 已回落 ${DEFAULT_COMPACT_SETTINGS.ceilingRatio} / ${DEFAULT_COMPACT_SETTINGS.foldToRatio}`,
-        );
+    if (src['ceilingRatio'] !== undefined) {
+        const v = src['ceilingRatio'];
+        if (isFiniteNumber(v) && v > 0 && v <= 1) out.ceilingRatio = v;
+        else push('ceilingRatio', `要求 0 < ceilingRatio ≤ 1 → 已回落 ${DEFAULT_COMPACT_SETTINGS.ceilingRatio}`);
     }
 
-    const intField = (
-        key: 'foldHeadChars' | 'foldTailChars' | 'minCollapsibleChars' | 'toolOutputMaxBytes' | 'toolOutputMaxLines' | 'toolResultHardLimitBytes',
-        min: number,
-    ): void => {
-        const v = src[key];
-        if (v === undefined) return;
-        if (isFiniteNumber(v) && v >= min) out[key] = Math.floor(v);
-        else push(key, `须为 ≥ ${min} 的数 → 已回落 ${DEFAULT_COMPACT_SETTINGS[key]}`);
-    };
-    intField('foldHeadChars', 0);
-    intField('foldTailChars', 0);
-    intField('minCollapsibleChars', 1);
-    intField('toolOutputMaxBytes', 1);
-    intField('toolOutputMaxLines', 1);
-    intField('toolResultHardLimitBytes', 1);
+    if (src['cacheTtlFallbackMs'] !== undefined) {
+        const v = src['cacheTtlFallbackMs'];
+        if (isFiniteNumber(v) && v >= CACHE_TTL_FALLBACK_MIN_MS && v <= CACHE_TTL_FALLBACK_MAX_MS) {
+            out.cacheTtlFallbackMs = Math.floor(v);
+        } else {
+            push(
+                'cacheTtlFallbackMs',
+                `要求 ${CACHE_TTL_FALLBACK_MIN_MS} ~ ${CACHE_TTL_FALLBACK_MAX_MS} 毫秒 → 已回落 ${DEFAULT_COMPACT_SETTINGS.cacheTtlFallbackMs}`,
+            );
+        }
+    }
 
+    return out;
+}
+
+/**
+ * 只取「跟缺省不同」的字段 —— 写盘用（稀疏文件：没填的默认，填过的保留）。
+ * 没写 / 等于缺省 → 不落盘；读的时候缺字段自动用缺省。
+ */
+export function compactOverridesOf(settings: CompactSettings): Partial<CompactSettings> {
+    const out: Partial<CompactSettings> = {};
+    if (settings.strategy !== DEFAULT_COMPACT_SETTINGS.strategy) out.strategy = settings.strategy;
+    if (settings.keepTurns !== DEFAULT_COMPACT_SETTINGS.keepTurns) out.keepTurns = settings.keepTurns;
+    if (settings.ceilingRatio !== DEFAULT_COMPACT_SETTINGS.ceilingRatio) out.ceilingRatio = settings.ceilingRatio;
+    if (settings.cacheTtlFallbackMs !== DEFAULT_COMPACT_SETTINGS.cacheTtlFallbackMs) {
+        out.cacheTtlFallbackMs = settings.cacheTtlFallbackMs;
+    }
     return out;
 }
 

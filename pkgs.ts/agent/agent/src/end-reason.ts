@@ -32,8 +32,6 @@ export interface EndFacts {
     stall?: { awaiting: string; idleMs: number };
     /** 收到过 `run.finished` 吗 —— 缺它 = 流没正常收尾 */
     finished: boolean;
-    /** 轮内水位到线把本轮打断（#348）：不是上游说完，是被我们叫停的 */
-    interruptedByWatermark?: boolean;
     /** 上游 finishReason 原文（`stop` / `length` / `tool-calls` / `error` / …） */
     finishReason?: string;
     steps?: number;
@@ -82,10 +80,6 @@ export function endReasonOf(facts: EndFacts): TurnEndReason {
     if (facts.failed === true) return { type: 'error', ...base };
     // 流结束了却没给收尾信号：网关掐断 / 上游静默关闭 / 传输层断了。**这是错误**。
     if (!facts.finished) return { type: 'unknown', note: 'no-finish', ...base };
-    // 轮内水位到线打断（#348）：本轮的 finishReason 已被改写成 stop（被我们叫停的）——
-    // 它不是「说完了」，也不是失败：轮外会自动开压缩轮 + 继续轮。
-    if (facts.interruptedByWatermark === true) return { type: 'context-watermark', ...base };
-
     switch (facts.finishReason) {
         case 'length':
             return { type: 'max-tokens', ...budget, ...base };
@@ -230,19 +224,6 @@ function endItemsOf(reason: TurnEndReason, ctx: EndItemContext): Item[] {
                     },
                 },
             ];
-        case 'context-watermark':
-            return [
-                {
-                    ...base,
-                    id: nextId('notice'),
-                    type: 'notice',
-                    data: {
-                        text: '上下文到了水位线 —— 这一轮被打断，系统会自动压缩后接着干（不用你说「继续」）',
-                        kind: 'context-watermark',
-                        ...who,
-                    },
-                },
-            ];
         case 'stalled':
             return [
                 {
@@ -356,8 +337,6 @@ export function adviceOf(reason: TurnEndReason): string {
             return '说「继续」重跑这一步；反复出现说明某个工具在挂';
         case 'interrupted':
             return '你按的停 —— 说「继续」接着来';
-        case 'context-watermark':
-            return '不需要动作：系统会自动压缩后继续（不用你说「继续」）';
         case 'stalled':
             return '说「继续」重试；总在这一步断就查网关超时 / 把这一步拆小';
         case 'unknown':

@@ -84,8 +84,9 @@ function parseForwardedCommand(
             const command: AgentCommand = {
                 type: 'compact',
                 ...(typeof value['keepTurns'] === 'number' ? { keepTurns: value['keepTurns'] } : {}),
-                ...(typeof value['summarize'] === 'boolean' ? { summarize: value['summarize'] } : {}),
-                ...(typeof value['reset'] === 'boolean' ? { reset: value['reset'] } : {}),
+                ...(value['strategy'] === 'recall' || value['strategy'] === 'summary' || value['strategy'] === 'reset'
+                    ? { strategy: value['strategy'] }
+                    : {}),
             };
             return { ok: true, command };
         }

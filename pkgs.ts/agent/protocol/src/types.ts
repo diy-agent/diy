@@ -281,51 +281,44 @@ export interface JobNotice {
 }
 
 /**
- * 压缩两态的**结构化事实**（与 `job-done` 同一分工：`text` 给模型读，这份给界面画卡）。
+ * 压缩卡的结构化事实（Work #350：**一张卡**，不再分请求 / 结论两态）。
  *
- * `request` = 压缩后要 bot 自查的那条指令（Work #348：找回记忆 = 压完落「压缩已完成 + 自查指令」并叫醒 bot；
- *             摘要 recompute 直压，不再落请求卡）；
- * `result`  = 压缩结论卡（压了多少、摘要可展开）。
- * 两态靠 `kind` 区分（与外层 `data.kind`：compact-request / compact-result 同步）。
+ * 指令区（`instruction`）与元内容（`trigger` / `strategy` / `params` / `result`）**分开结构化**；
+ * 所有触发路径（手动 / 水位 / 缓存 TTL / 命中率降幅 / 前缀变 / 换模型 / 超窗）都带 `trigger`。
+ * 「看源码」按钮看 `source`（要看的消息原文：指令原文或摘要正文）。
  */
-export type CompactNotice =
-    | {
-          kind: 'request';
-          /** 本次请求 id（受理 RPC 返回的同一个值） */
-          requestId: string;
-          /** 指令里告诉 bot 的保留轮数 */
-          keepTurns: number;
-          /** false = 本次不生成摘要（只折叠）；缺省 = 生成 */
-          summarize?: boolean;
-      }
-    | {
-          kind: 'result';
-          /** 折叠了几条（判据整轮丢，不折条） */
-          dropped: number;
-          /** 前后规模（结论卡显示「34 → 22 条 / 68k → 41k 字符」） */
-          before: { entries: number; chars: number };
-          after: { entries: number; chars: number };
-          keepTurns: number;
-          /**
-           * 自动压缩（轮首水位 / 超窗自救）：对话里没人点过按钮，但历史同样被丢了。
-           * 界面在同一张结论卡上标一个「自动」，与手动区分（2026-12-12 用户裁：两处 UI 一致）。
-           */
-          auto?: boolean;
-          /** 自动压缩为什么压（人话；手动 / compress 工具缺省） */
-          reason?: string;
-          /** 稳定的原因枚举（#321 §4.4：context-watermark / cache-ttl-* / cache-hit-drop…） */
-          reasonCode?: string;
-          /** 触发决策数据（#321 §4.4：idleMs / ttlMs / ttlSource / providerTtl / bucketHitRate / missProb） */
-          data?: Record<string, unknown>;
-          /** 触发这次自动压缩的模块名（如 `turn-engine` / `context-guard` / `bot-runtime`） */
-          source?: string;
-          /** bot 写的摘要正文（结论卡展开看的）；没成 = 缺省，看 summaryError */
-          summary?: string;
-          /** 摘要没成的原因（折叠已生效）；undefined = 成了或没试 */
-          summaryError?: string;
-          /** 压缩完成时刻 */
-          at: number;
-      };
+export type CompactTriggerKind =
+    | 'manual'
+    | 'context-watermark'
+    | 'cache-ttl'
+    | 'cache-hit-drop'
+    | 'prefix-changed'
+    | 'model-changed'
+    | 'overflow';
+
+export interface CompactNotice {
+    kind: 'compaction';
+    /** 谁发起的：`auto` = 自动触发；`manual` = 面板 / compress 工具 */
+    origin: 'auto' | 'manual';
+    /** 触发信息（所有路径都有） */
+    trigger: { kind: CompactTriggerKind; label: string; data?: Record<string, unknown> };
+    strategy: 'recall' | 'summary' | 'reset';
+    keepTurns: number;
+    dropped: number;
+    before: { entries: number; chars: number };
+    after: { entries: number; chars: number };
+    summarized?: boolean;
+    /** 摘要正文（摘要 / 折叠说明） */
+    summary?: string;
+    /** 摘要没成的原因（折叠已生效） */
+    summaryError?: string;
+    /** 指令区：给模型的指令（找回记忆 = 自查指令） */
+    instruction?: string;
+    /** 看源码：要看的消息原文（指令原文 / 摘要正文） */
+    source?: string;
+    /** 压缩完成时刻 */
+    at: number;
+}
 
 /**
  * 一个场景的成本预测（输入 token 估算 + 两档花费）。
@@ -1368,8 +1361,6 @@ export interface TurnEndReason {
         | 'filtered'
         | 'tool-mismatch'
         | 'interrupted'
-        /** 轮内上下文到了水位线（W×ceilingRatio）→ 本轮被打断，轮外自动压缩后继续（#348） */
-        | 'context-watermark'
         | 'stalled'
         | 'unknown'
         | 'error';
@@ -1399,12 +1390,6 @@ export interface TurnEndReason {
     awaiting?: string;
     /** `stalled` 时：多久没有进展（毫秒） */
     idleMs?: number;
-    /**
-     * `context-watermark` 时：被打断那一轮的**原轮首消息**（截到 ~500 字）。
-     *
-     * 继续轮要把它原话给 bot（“接着被打断的那一轮，原来要干的是这个”）。
-     */
-    triggerText?: string;
 }
 
 // ── bot 状态投影（`diy.bots.rows`）────────────────────────────────
@@ -1493,8 +1478,6 @@ export type AgentEvent =
           maxOutputTokens: number;
           /** 本轮的步数上限（`max-steps` 判据：撞到它且上游还想继续才算掐停） */
           maxSteps?: number;
-          /** 轮内水位到线把本轮打断了（#348）：不是上游说完，是被我们叫停的 */
-          watermarkInterrupt?: true;
       }
     | { seq: number; type: 'run.completed'; turnId: string }
     | {

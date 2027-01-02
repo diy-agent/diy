@@ -132,7 +132,7 @@ import type { WorkContextFacts, WorkItemFacts, WorksContextSource } from '@diy-a
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
-import type { CacheTtlFacts, CompactEvent } from '@diy-agent/agent';
+import type { CacheTtlFacts, CompactEvent, CompactTriggerSnapshot } from '@diy-agent/agent';
 import type { SegmentResetKind, SegmentResetRecord } from '@diy-agent/agent/session-journal';
 import {
     TurnEngine,
@@ -307,13 +307,13 @@ export interface BotRuntimeDeps {
     /**
      * 模型窗口（token）。不传 = 按模型目录查（`contextWindowOf`）。
      *
-     * 存在只为测试：轮内水位（`context-guard`）只在**真实小窗口**下才摸得到，
-     * 而真模型的目录值动辄 1M —— 测试要验「超线就折 / 就压」，得能把窗口调小。
+     * 存在只为测试：水位触发（`shouldCompact`）只在**真实小窗口**下才摸得到，
+     * 而真模型的目录值动辄 1M —— 测试要验「到线就压」，得能把窗口调小。
      */
     windowTokens?: number;
     /**
-     * 压缩配置（`compact.yaml`；Work #334）：`ceilingRatio` / `foldToRatio` 一对比例 +
-     * 折叠与截断配置。thunk：系统配置里改完立刻生效，不必重建房间。
+     * 压缩配置（`compact.yaml`；Work #350）：4 字段 —— `strategy` / `keepTurns` / `ceilingRatio` /
+     * `cacheTtlFallbackMs`。thunk：系统配置里改完立刻生效，不必重建房间。
      */
     compactSettings?: () => CompactSettings;
     /** 模型 prompt cache TTL 估计（ms）供触发压缩；不传 = 不判断缓存过期 */
@@ -1809,17 +1809,18 @@ export class BotRuntime {
     }
 
     /**
-     * 发起压缩（Work #348 口径对齐）：两种模式**都是点下就压**（同一套 compactor，区别只在策略）——
+     * 发起压缩（Work #350：三种方式 **recall / summary / reset**，自动与手动同一实现、同一参数）——
      *
-     * · 找回记忆（缺省）：simpleCompactor 纯折叠（不调 LLM）→ 落结论卡 + 自查指令 → 叫醒 bot 自查；
-     * · 摘要（summarize=true）：recompute 直压（createSummaryCompactor 对丢弃段做一次 LLM 摘要，
-     *   与自动压缩同一条路）→ 落结论卡；`summarized=true` 不注入自查，失败降级时按找回记忆补。
+     * · 找回记忆（recall，缺省）：simpleCompactor 纯折叠（不调 LLM）→ 落结论卡 + 自查指令 → 叫醒 bot 自查；
+     * · 摘要（summary）：createSummaryCompactor 对丢弃段做一次 LLM 摘要 → 落结论卡；不注入自查，
+     *   失败降级（summarized=false）时按找回记忆补一份；
+     * · 清零（reset）：彻底截断上下文，不摘要 / 不自查 / 不叫醒。
      *
      * 返回 `requestId`：UI 只用它排错 / 去重，进展看会话里的消息与结论卡。
      */
     async compact(
         botId: string,
-        options: { keepTurns?: number; summarize?: boolean; reset?: boolean } = {},
+        options: { keepTurns?: number; strategy?: 'recall' | 'summary' | 'reset' } = {},
     ): Promise<{ requestId: string }> {
         const bot = this.botWithId(botId);
         if (bot === undefined) throw new Error('bot not in chat');
@@ -1829,7 +1830,7 @@ export class BotRuntime {
          * **不摘要、不发自查指令、不叫醒 bot**（有些对话不需要上下文，下一轮从零开始）。
          * 与压缩的区别：压缩是「折叠 + 让 bot 去找回状态」，清零是「当没发生过」。
          */
-        if (options.reset === true) {
+        if (options.strategy === 'reset') {
             const dropped = await (await this.sessionOf(bot)).resetContext();
             await this.resetContextSegment(botId, { kind: 'reset' });
             const now = this.deps.now?.() ?? Date.now();
@@ -1860,22 +1861,15 @@ export class BotRuntime {
         }
         // 缺省 = 系统设置里的「默认保留轮次」（与自动压缩同一份设置）；没传就用它
         const keepTurns = options.keepTurns ?? this.deps.budget?.keepTurns ?? DEFAULT_BUDGET.keepTurns;
-        /*
-         * 两种策略（Work #348 口径对齐）都是「**直接压**」，不再有「先叫醒 bot 写检查点」的旧摘要链：
-         *   · 找回记忆（缺省，`summarize !== true`）= simpleCompactor 纯折叠，不调 LLM（用户 2026-12-09）；
-         *   · 摘要（`summarize === true`）= recompute 直压：createSummaryCompactor 对丢弃段做一次
-         *     LLM 摘要（与自动压缩同一条路）。
-         */
-        const summarize = options.summarize === true;
+        // 压缩方式（Work #350）：recall（找回记忆）/ summary（摘要）；直接压（同一条 compactor 管线）
+        const strategy = options.strategy === 'summary' ? 'summary' : 'recall';
         // 工具参数缺省时以**这次请求**的保留轮数为准（见 compressKeep 的注释）
         this.compressKeep.set(botId, keepTurns);
 
         const engine = await this.sessionOf(bot);
-        // 自查指令里的「最近上下文」快照（u33）：**压前**抽（压完旧发言就折叠没了）
-        const digest = engine.recallDigest();
         let event: Awaited<ReturnType<TurnEngine['forceCompact']>>;
         try {
-            event = await engine.forceCompact({ keepTurns, noSummary: !summarize });
+            event = await engine.forceCompact({ keepTurns, strategy });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             throw new Error(`压缩执行失败：${message}`);
@@ -1903,28 +1897,16 @@ export class BotRuntime {
             return { requestId };
         }
         const turn = this.newTurn(botId);
-        await this.appendCompactResult(botId, event, keepTurns, turn);
-        /*
-         * 找回记忆（fold）压完就发自查指令、另起一轮（与自动压缩同一份 selfcheckInstruction 文案）；
-         * 摘要（recompute）成功时不注入自查（摘要本身就是找回的状态）；摘要失败降级
-         * （summarized=false）时按找回记忆补一份（Work #348 u2）。
-         */
-        if (event.summarized !== true) {
-            const instruction = selfcheckInstruction(
-                keepTurns,
-                event.dropped,
-                this.id,
-                {
-                    ...(event.position === undefined ? {} : { position: event.position }),
-                    ...(digest === undefined ? {} : { digest }),
-                },
-            );
-            const notice = await this.appendCompactNotice({
-                botId,
-                turn,
-                text: instruction,
-                compact: { kind: 'request', requestId, keepTurns, summarize: false },
-            });
+        const instruction =
+            event.summarized !== true
+                ? selfcheckInstruction(keepTurns, event.dropped, this.id, {
+                      ...(event.position === undefined ? {} : { position: event.position }),
+                  })
+                : undefined;
+        const notice = await this.appendCompactResult(botId, event, keepTurns, turn, {
+            ...(instruction === undefined ? {} : { instruction, post: true }),
+        });
+        if (instruction !== undefined) {
             // 投递失败必须出声（同 notifyJobDone 的教训：裸 void 会把失败吞成零日志）
             void engine
                 .post({
@@ -1946,82 +1928,96 @@ export class BotRuntime {
         return { requestId };
     }
 
-    /** 落一条压缩指令 / 自查指令的 keep 定向消息（同一形状，只有 text/compact 不同） */
-    private async appendCompactNotice(input: {
-        botId: string;
-        turn: Turn;
-        text: string;
-        compact: Extract<CompactNotice, { kind: 'request' }>;
-    }): Promise<Item> {
-        const now = this.deps.now?.() ?? Date.now();
-        const seq = (await this.deps.store.seqOf(this.id)) + 1;
-        const notice: Item = {
-            id: `n-${now.toString(36)}-${this.order + 1}`,
-            seq,
-            order: this.nextOrder(),
-            turn: input.turn.turn,
-            turnId: input.turn.turnId,
-            at: now,
-            status: 'done',
-            type: 'notice',
-            source: { kind: 'system', id: 'compress', label: '压缩' },
-            // 定向给这个 bot：指令只有它读得到，别的成员不知道有这回事
-            scope: 'self',
-            target: { how: 'explicit', recipients: [input.botId], reason: 'owner' },
-            data: { text: input.text, kind: 'compact-request', botId: input.botId, compact: input.compact },
-        };
-        this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, notice) });
-        return notice;
+    /** 压缩事件 → 卡片触发信息（所有路径都有；Work #350） */
+    private compactTriggerOf(event: CompactEvent): CompactNotice['trigger'] {
+        const code = event.reasonCode;
+        let kind: CompactNotice['trigger']['kind'] = 'manual';
+        if (code === 'context-watermark') kind = 'context-watermark';
+        else if (code === 'cache-ttl-estimated' || code === 'cache-ttl-fallback' || code === 'cache-ttl') kind = 'cache-ttl';
+        else if (code === 'cache-hit-drop') kind = 'cache-hit-drop';
+        else if (code === 'prefix-changed' || code === 'forced-uncontrolled') {
+            kind = event.source === 'model-changed' ? 'model-changed' : 'prefix-changed';
+        } else if (code === 'model-changed') kind = 'model-changed';
+        else if (code === 'prefix-overflow' || code === 'overflow') kind = 'overflow';
+        const label =
+            event.reason ??
+            (kind === 'manual'
+                ? '手动压缩'
+                : kind === 'context-watermark'
+                  ? '水位到触发线'
+                  : kind === 'cache-ttl'
+                    ? '缓存 TTL 到点'
+                    : kind === 'cache-hit-drop'
+                      ? '缓存命中率降幅到边缘'
+                      : kind === 'prefix-changed'
+                        ? '不可控前缀变化'
+                        : kind === 'model-changed'
+                          ? '换模型'
+                          : '上下文超窗');
+        return { kind, label, ...(event.data === undefined ? {} : { data: event.data }) };
     }
 
-    /** 落一张压缩结论卡（摘要 / 无摘要两种模式共用；界面把它嵌回所属轮次的 trace 里） */
+    /**
+     * 落一张**压缩卡**（Work #350：单一结构化卡，不再分请求 / 结论两态）。
+     * `instruction` 非空 → 卡上带指令区；`post=true` → 这条 item 同时是发给模型的自查指令消息
+     * （由调用方 `engine.post`）。`turnId` 用独立值 `compact-<ts>-<seq>`（压缩轮次记录，不与对话轮混编）。
+     */
     private async appendCompactResult(
         botId: string,
         event: CompactEvent,
         keepTurns: number,
         turn: Turn,
+        opts: { instruction?: string; post?: boolean } = {},
     ): Promise<Item> {
         const at = Date.now();
         const summaryChars = event.summary?.length ?? 0;
+        const instruction = opts.instruction;
         const text =
+            instruction ??
             `压缩完成：折叠 ${event.dropped} 条` +
-            `（${event.before.entries} → ${event.after.entries} 条 / ` +
-            `${event.before.chars} → ${event.after.chars} 字符）` +
-            (event.summarized ? `，摘要 ${summaryChars} 字` : '，未生成摘要');
+                `（${event.before.entries} → ${event.after.entries} 条 / ` +
+                `${event.before.chars} → ${event.after.chars} 字符）` +
+                (event.summarized ? `，摘要 ${summaryChars} 字` : '，未生成摘要');
+        const trigger = this.compactTriggerOf(event);
+        const strategy: 'recall' | 'summary' = event.strategy === 'summary-fold-drop' ? 'summary' : 'recall';
         const seq = (await this.deps.store.seqOf(this.id)) + 1;
         const notice: Item = {
             id: `n-${at.toString(36)}-${this.order + 1}`,
             seq,
             order: this.nextOrder(),
             turn: turn.turn,
-            turnId: turn.turnId,
+            turnId: `compact-${at.toString(36)}-${String(seq)}`,
             at,
             status: 'done',
             type: 'notice',
             source: { kind: 'system', id: 'compress', label: '压缩' },
-            // 只给人看：bot 自己知道压了什么，不需要读回这条
-            scope: 'ui',
-            target: { how: 'explicit', recipients: [] },
+            scope: opts.post === true ? 'self' : 'ui',
+            target:
+                opts.post === true
+                    ? { how: 'explicit', recipients: [botId], reason: 'owner' }
+                    : { how: 'explicit', recipients: [] },
             data: {
                 text,
                 kind: 'compact-result',
-                // 界面靠它把结论卡嵌回**它所属那一轮的回复**里（像 ask 卡），不单独占一行
                 botId,
                 compact: {
-                    kind: 'result',
+                    kind: 'compaction',
+                    origin: event.origin ?? 'manual',
+                    trigger,
+                    strategy,
+                    keepTurns,
                     dropped: event.dropped,
                     before: { entries: event.before.entries, chars: event.before.chars },
                     after: { entries: event.after.entries, chars: event.after.chars },
-                    keepTurns,
-                    // 自动压缩（轮首水位 / 超窗自救）与手动同一个卡形；界面靠这个标记写「自动」
-                    ...(event.origin === 'auto' ? { auto: true } : {}),
-                    // 为什么压 / 哪个模块干的（自动压缩的来源说明；2026-12-19 用户）
-                    ...(event.reason === undefined ? {} : { reason: event.reason }),
-                    ...(event.reasonCode === undefined ? {} : { reasonCode: event.reasonCode }),
-                    ...(event.data === undefined ? {} : { data: event.data }),
-                    ...(event.source === undefined ? {} : { source: event.source }),
+                    summarized: event.summarized === true,
                     ...(event.summary === undefined ? {} : { summary: event.summary }),
                     ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
+                    ...(instruction === undefined ? {} : { instruction }),
+                    ...(instruction !== undefined
+                        ? { source: instruction }
+                        : event.summary === undefined
+                          ? {}
+                          : { source: event.summary }),
                     at,
                 },
             },
@@ -2051,8 +2047,9 @@ export class BotRuntime {
                         await this.sessionOf(bot)
                     ).forceCompact({
                         keepTurns: keep,
-                        // 不传 summary = 「摘要」开关关着：只折叠，不生成摘要（不调 LLM）
-                        ...(summary === undefined ? { noSummary: true } : { providedSummary: summary }),
+                        ...(summary === undefined
+                            ? { strategy: 'recall' }
+                            : { strategy: 'summary', providedSummary: summary }),
                     });
                 } catch (error) {
                     // 宿主异常转成回执（而不是抛出去）：抛错会把这一轮打成失败，而压缩失败
@@ -2064,7 +2061,15 @@ export class BotRuntime {
                     return { ok: false, reason: '没有可压缩的内容（历史都在保留轮内，或本来就不长）' };
                 }
                 const turn = this.turnFor(botId);
-                await this.appendCompactResult(botId, event, keep, turn);
+                const instruction =
+                    event.summarized !== true
+                        ? selfcheckInstruction(keep, event.dropped, this.id, {
+                              ...(event.position === undefined ? {} : { position: event.position }),
+                          })
+                        : undefined;
+                await this.appendCompactResult(botId, event, keep, turn, {
+                    ...(instruction === undefined ? {} : { instruction }),
+                });
                 return {
                     ok: true,
                     dropped: event.dropped,
@@ -2092,11 +2097,21 @@ export class BotRuntime {
     /** 压缩对比预测（只读）：不压缩下一请求 vs 当前压缩选项整体（核算时不单独拆摘要） */
     async compactEstimate(
         botId: string,
-        options: { keepTurns?: number; summarize?: boolean } = {},
+        options: { keepTurns?: number; strategy?: 'recall' | 'summary' } = {},
     ): Promise<CompactEstimate> {
         const bot = this.botWithId(botId);
         if (bot === undefined) throw new Error('bot not in chat');
         return (await this.sessionOf(bot)).compactEstimate(options);
+    }
+
+    /**
+     * 压缩触发快照（Work #350 u4）：「判定条件 + 当前位置」—— 费用面板与手工压缩面板共用同一份
+     * （`TurnEngine.triggerSnapshot`；会话未建就建，`sessionOf` 幂等）。
+     */
+    async compactTriggers(): Promise<CompactTriggerSnapshot | undefined> {
+        const bot = this.bot();
+        if (bot === undefined) return undefined;
+        return (await this.sessionOf(bot)).triggerSnapshot();
     }
 
     /** 调试 / 测试：某个成员当前的上下文快照 */
@@ -3476,10 +3491,19 @@ export class BotRuntime {
          * `origin === 'auto'` 时补，不会重复。`dropped === 0` 的跳过不落卡。
          */
         if (event.event.origin === 'auto' && event.event.dropped > 0) {
-            await this.appendCompactResult(bot.id, event.event, event.event.budget.keepTurns, {
-                turn: event.event.turn,
-                turnId: event.event.turnId,
-            });
+            const instruction =
+                event.event.summarized !== true
+                    ? selfcheckInstruction(event.event.budget.keepTurns, event.event.dropped, this.id, {
+                          ...(event.event.position === undefined ? {} : { position: event.event.position }),
+                      })
+                    : undefined;
+            await this.appendCompactResult(
+                bot.id,
+                event.event,
+                event.event.budget.keepTurns,
+                { turn: event.event.turn, turnId: event.event.turnId },
+                { ...(instruction === undefined ? {} : { instruction }) },
+            );
         }
     }
 
@@ -3722,13 +3746,13 @@ export class BotRuntime {
  *
  * 措辞对齐 dsh（deepseek-harness）与 opencode 的压缩提示词（2026-12-01 用户要求），
  * 两边最值得抄的四条：
- *   ① 摘要的目标是「另一个模型能据此接着干」的检查点，不是给人看的报告 → 给固定分节模板；
+ *   ① 摘要的目标是「另一个模型能据此接着干」的压缩摘要，不是给人看的报告 → 给固定分节模板；
  *   ② **不摘设置类内容**（AGENTS.md / 环境 / 任务设置）—— 接手者会单独拿到，复述一遍
  *      既浪费上下文又会被后续变化甩在后面（opencode 原话："The next agent receives current
  *      versions of all of these separately."）；
  *   ③ 精确保留路径 / 命令 / 错误串 / 标识符；用户原话与纠正要带下去，已解决的旧问题不重复
  *      （dsh 的 "Capture user feedback...especially corrections" + opencode 的 reconcile 规则）；
- *   ④ 已有旧检查点就**合并**（dsh：preserve still-true, drop stale；opencode：newer history
+ *   ④ 已有旧摘要就**合并**（dsh：preserve still-true, drop stale；opencode：newer history
  *      always takes precedence），不照抄也不无视。
  *
  * 保留我们自己的两条实测结论：不给分节它写不出可接手的东西；不写「只做压缩」它会顺手开工。

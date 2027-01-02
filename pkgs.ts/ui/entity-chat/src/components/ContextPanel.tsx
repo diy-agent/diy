@@ -7,7 +7,7 @@
 // 2026-12-16 面板重做（用户四条）：
 //   · 信息区（占用 % / 轮次 / tokens）放**卡片上方**、与操作区隔开；**不显示会话名字**；
 //   · 操作区分**三个 tab**（三条互斥的路）：**找回记忆**（折叠 + 自查指令，不调摘要）/
-//     **摘要**（折叠 + 检查点摘要）/ **清零**（彻底截断、不去找历史）；
+//     **摘要**（折叠 + 一次 LLM 摘要）/ **清零**（彻底截断、不去找历史）；
 //     轮次滑条与预估只在前两个 tab 有；
 //   · 三个 tab 最下面都有一颗一级的、占满宽度的长按钮「运行」。
 //   顺序固定：信息区 → 操作区（tab + 内容）→ 底部「运行」。
@@ -37,6 +37,7 @@ import { Slider, Switch } from '@diy-agent/ui-shadcn';
 import { contextWindowOf } from '../models';
 import { actions, useProviders, useStore } from '../store';
 import { CostForecastChart, requestCostPoints } from './CostForecastChart';
+import { TriggerConditions } from './TriggerConditions';
 import type { TurnRequestView } from './TraceLedger';
 
 function fmt(value: number): string {
@@ -51,7 +52,7 @@ function estimateTitle(estimate: CompactEstimate, summarize: boolean): string {
         `当前 ${fmt(estimate.tokens)} tok = 折叠区 ${fmt(estimate.foldTokens)} + 保留 ${fmt(estimate.retainedTokens)}`,
         `每请求固定开销 system+tools ≈ ${fmt(estimate.fixedTokens)} tok`,
         summarize
-            ? '压缩成本 = 写检查点（全上下文）+ 同轮收尾回复（折叠下轮生效，仍是旧全上下文）两次请求输入合计'
+            ? '压缩成本 = 一次 LLM 摘要调用（输入 ≈ 被折掉的段 + 摘要提示词开销）'
             : '压缩成本 = 保留轮次（缓存失效按全价）+ 自查多步查询样例（6 步：输入 196.5k，其中缓存 168.7k / 非缓存 27.8k / 输出 2.0k；折叠本身不调 LLM）',
         '压缩后成本 = 压缩后下一请求（固定开销 + 折叠说明/摘要 + 保留区）',
         `开关：开 = 有缓存（cacheRead 价，默认）/ 关 = 无缓存（input 全价）；两档区间：压缩 ${costRangeText(estimate.compress)}、压缩后 ${costRangeText(estimate.after)}`,
@@ -103,8 +104,9 @@ export function ContextPanel({
     const [note, setNote] = React.useState<string | null>(null);
     /** 操作区的 tab：找回记忆 / 摘要 / 清零（摘要独立 tab 保留，2026-12-17 修订） */
     const [tab, setTab] = React.useState<ContextTab>('recall');
-    /** 「摘要」是否开：= 选了摘要 tab（缺省关，2026-12-09） */
+    /** 当前 tab 对应的压缩方式（Work #350：recall / summary；reset 走单独的清零路径） */
     const summarize = tab === 'summary';
+    const strategy = tab === 'summary' ? 'summary' : 'recall';
     /** 手工压缩保留最近几轮（0 = 压到头）；null = 没拖过 ⇒ 用系统设置的默认保留轮次 */
     const [keepTurns, setKeepTurns] = React.useState<number | null>(null);
     const [estimate, setEstimate] = React.useState<CompactEstimate | null>(null);
@@ -142,6 +144,8 @@ export function ContextPanel({
     const keep = Math.min(maxKeep, keepTurns ?? serverBudget ?? 0);
 
     const estimateBot = sessions[0]?.botId;
+    /** 触发快照（后端同一份数据：判定条件 + 当前位置；Work #350 u4） */
+    const triggers = sessions[0]?.stats.triggers;
 
     // 打开面板时拉一次，**只在展开时**定时刷（关着不轮询）：以前 4s 一次在面板关着也照跑，
     // 每次刷新都会 emit 整壳快照 ⇒ 所有订阅 shell 的地方跟着重渲（「聊天性能」那批问题的源头之一）。
@@ -157,11 +161,11 @@ export function ContextPanel({
         if (!open || estimateBot === undefined) return;
         const timer = setTimeout(() => {
             void actions
-                .estimateCompact(chat.id, estimateBot, { keepTurns: keep, summarize })
+                .estimateCompact(chat.id, estimateBot, { keepTurns: keep, strategy })
                 .then((value) => setEstimate(value));
         }, 200);
         return () => clearTimeout(timer);
-    }, [open, chat.id, estimateBot, keep, summarize]);
+    }, [open, chat.id, estimateBot, keep, strategy]);
 
     // 逐请求花费柱状图的数据：只在预估展开时拉，8s 刷一次（历史请求不会变，但新请求会进来）
     React.useEffect(() => {
@@ -188,8 +192,8 @@ export function ContextPanel({
     }, [open, showEstimate, chat.id]);
 
     /**
-     * 发起压缩是**点下就压**（Work #348：找回记忆 / 摘要同一套 compactor）——
-     * 找回记忆落结论卡 + 自查指令并叫醒 bot；摘要（recompute）直压、只落结论卡。
+     * 发起压缩是**点下就压**（Work #350：找回记忆 / 摘要同一套 compactor）——
+     * 找回记忆落结论卡 + 自查指令并叫醒 bot；摘要直压、只落结论卡。
      * 进展看会话里的消息（能点开看指令原文）与压缩结论卡；RPC 报错写 note。
      */
     const compress = async (botId: string) => {
@@ -199,7 +203,7 @@ export function ContextPanel({
         // 先起冷冻期再发 RPC：点下去的那一帧就能看到「5s」在走
         const deadline = Date.now() + 5000;
         setCooldowns((prev) => ({ ...prev, [botId]: deadline }));
-        const outcome = await actions.compactSession(chat.id, botId, { keepTurns: keep, summarize });
+        const outcome = await actions.compactSession(chat.id, botId, { keepTurns: keep, strategy });
         setBusy(null);
         if (outcome === null) {
             // 没发出去就不该继续冻着：清掉，让人能立刻重试
@@ -220,7 +224,7 @@ export function ContextPanel({
     const resetContext = async () => {
         setNote(null);
         for (const session of sessions) {
-            const outcome = await actions.compactSession(chat.id, session.botId, { reset: true });
+            const outcome = await actions.compactSession(chat.id, session.botId, { strategy: 'reset' });
             if (outcome === null) {
                 setNote('清零没发出去（后端未响应）');
                 return;
@@ -277,6 +281,7 @@ export function ContextPanel({
             {/* 轮次滑条 + 预估：只在两个压缩 tab 有（清零 tab 没有） */}
             {tab !== 'reset' && (
                 <div className="mt-2 space-y-2">
+                    {triggers !== undefined && <TriggerConditions triggers={triggers} />}
                     <div>
                         <div className="flex items-baseline justify-between text-xs text-muted-foreground">
                             <span>

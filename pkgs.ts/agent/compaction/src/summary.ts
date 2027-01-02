@@ -79,10 +79,10 @@ export function summaryHasContent(s: SummaryData): boolean {
  * 与「让模型自由写摘要」相比，牺牲一点文采换确定性，值。
  */
 export function summaryExtractionPrompt(droppedText: string, turns: number): string {
-    // 2026-12-03 对齐 dsh / opencode 的压缩提示词（与手动压缩的检查点同口径）：
+    // 2026-12-03 对齐 dsh / opencode 的压缩提示词：
     // terse bullets / 不摘设置类 / 精确保留 / 只带未决 / 合并旧摘要 / 不提及压缩。
     return [
-        '你是会话压缩助手。把下面一段即将被丢弃的会话历史压成「交给下一个接手者的检查点」。',
+        '你是会话压缩助手。把下面一段即将被丢弃的会话历史压成「交给下一个接手者的摘要」。',
         '请只输出一个 JSON 对象（不要 markdown 代码块、不要任何解释），字段：',
         '{',
         '  "focus": string,          // 现在聚焦的那一条 + 为什么是它 + 停在哪种判断上（一句话带编号/标题；没有就空串）',
