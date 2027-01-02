@@ -16,7 +16,7 @@ export interface CostRequest {
     readonly turn: number;
     readonly turnId: string;
     readonly step: number;
-    readonly kind: 'main' | 'vision';
+    readonly kind: 'main' | 'vision' | 'summary';
     readonly modelKey: string | null;
     readonly account: string;
     /** 稳定账号身份（B1；老数据可缺） */

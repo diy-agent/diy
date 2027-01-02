@@ -37,3 +37,4 @@ export * from './tracing';
 export * from './turn-engine';
 export * from './types';
 export * from './user-envelope';
+export * from './usage-raw';

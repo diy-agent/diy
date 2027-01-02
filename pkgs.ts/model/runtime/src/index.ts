@@ -359,6 +359,9 @@ export function modelOf(modelKey: string, options: ModelOptions): LanguageModel 
         name: key.provider,
         baseURL: entry.baseURL,
         apiKey,
+        // 流式响应也要 usage：OpenAI 规范只在 `stream_options.include_usage` 时才回 usage，
+        // 不传的话严格端点（官方 OpenAI 等）流里没有 usage → 请求账 token 全 0（#355）
+        includeUsage: true,
         ...(Object.keys(headers).length === 0 ? {} : { headers }),
         ...(finalFetch === undefined ? {} : { fetch: finalFetch }),
     });

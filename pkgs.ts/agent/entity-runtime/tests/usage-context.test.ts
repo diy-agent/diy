@@ -106,8 +106,14 @@ describe('runAgent：用量两个口径', () => {
             // 只看收尾回调
         }
 
-        // 缓存两桶恒带（上游明确报 0 也是事实）：计价侧靠「字段缺席」区分「不可测」，不靠 0
-        expect(total).toEqual({ inputTokens: 300, outputTokens: 30, cacheReadTokens: 0, cacheWriteTokens: 0 });
+        // 缓存两桶 + 推理桶恒带（上游明确报 0 也是事实）：计价侧靠「字段缺席」区分「不可测」，不靠 0
+        expect(total).toEqual({
+            inputTokens: 300,
+            outputTokens: 30,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            reasoningTokens: 0,
+        });
         // 上下文水位口径不需要缓存桶（那是「这一次请求多大」，不是钱）
         expect(context).toEqual({ inputTokens: 200, outputTokens: 20 });
     });

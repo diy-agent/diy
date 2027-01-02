@@ -12,7 +12,7 @@ export interface TurnRequestRow {
     readonly turn: number;
     readonly turnId: string;
     readonly step: number;
-    readonly kind: 'main' | 'vision';
+    readonly kind: 'main' | 'vision' | 'summary';
     readonly modelKey: string | null;
     readonly inputTokens: number;
     readonly outputTokens: number;
@@ -50,7 +50,7 @@ export function readTurnRequests(db: DbReader, query: TurnRequestsQuery): TurnRe
             turn: Number(row['turn']),
             turnId: String(row['turn_id']),
             step: Number(row['step']),
-            kind: row['kind'] === 'vision' ? 'vision' : 'main',
+            kind: row['kind'] === 'vision' ? 'vision' : row['kind'] === 'summary' ? 'summary' : 'main',
             modelKey: row['model_key'] === null ? null : String(row['model_key']),
             inputTokens: Number(row['input_tokens'] ?? 0),
             outputTokens: Number(row['output_tokens'] ?? 0),

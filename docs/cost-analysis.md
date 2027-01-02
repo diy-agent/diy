@@ -36,6 +36,30 @@
 - **`wasted`**（多付）：`max(0, cost − hitCost)`；无价目 → `null`。所有行都算（命中行也有很小的
   未命中 / 缓存写那部分），不是只算 miss。
 
+### 每请求账的用量元数据（#355）
+
+`agent_turn_requests` 补了一批用量 / 观测列（迁移 171 `turn-request-usage-meta`，全可空）：
+
+| 列 | 含义 |
+|---|---|
+| `reasoning_tokens` | 推理 token（`output_tokens` 的子集；上游报了才有，NULL = 没报） |
+| `total_tokens` | 上游报的 `total_tokens` |
+| `usage_raw` | 上游原始 usage JSON（审计 / 以后补字段） |
+| `response_id` | provider 响应 id（对账） |
+| `ttft_ms` | 首 token 延迟（ms） |
+| `error_code` / `http_status` | 失败请求的错误码（errorFacts.code）/ HTTP 状态 |
+| `usage_source` | `reported` = 上游报了；`missing` = 没报（tokens 记 0 不可信） |
+
+口径：
+- 缓存 / 推理桶**先从 `usage.raw` 按别名链解析**再回退 ai-sdk 的 `inputTokenDetails`（`usageBucketsOfRaw`）：
+  `cacheRead = prompt_tokens_details.cached_tokens ?? prompt_cache_hit_tokens ?? cached_tokens ?? cache_read_input_tokens`（
+  `cacheWrite` / `reasoning` 同理）。raw 在时只信 raw —— 没报 = NULL（不是 ai-sdk 的 `?? 0`）。
+- `kind` 多了一档 `summary`：压缩的摘要 LLM 调也落一行 `agent_turn_requests`（带 cost），
+  并计入本轮结算（以前只有 `agent_context_compactions.summary_*` 的 tokens、没 cost，
+  `turns.cost` 也不含它）。
+- 模型请求带 `stream_options.include_usage: true`（`modelOf` 的 `includeUsage: true`）——
+  严格 OpenAI 兼容端点才会在流里回 usage。
+
 ## OTel span 的 `gen_ai.usage.cost`（执行视图花费列）
 
 - **与请求账 / `usage.summary` 同口径**：`diy.llm.request` 收尾时用**同一份** `LanguageModelUsage`

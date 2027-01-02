@@ -30,7 +30,7 @@ export interface RequestCostPoint {
     at: number;
     cost: number;
     modelKey: string | null;
-    kind: 'main' | 'vision';
+    kind: 'main' | 'vision' | 'summary';
     turn: number;
     step: number;
     inputTokens: number;
