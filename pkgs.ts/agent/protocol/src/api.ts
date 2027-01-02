@@ -215,6 +215,11 @@ export const worksApi = diy.group({
                     .nullable()
                     .optional()
                     .describe('工作流：该项目工作规范里的一条 flow id = 工作流态；null = 普通态'),
+                type: z
+                    .string()
+                    .nullable()
+                    .optional()
+                    .describe('工作类型 id（项目规范 types 里的一条）：换 type 直接切 flow（游标重置到首步）；null = 无 flow'),
                 approvalMode: z
                     .enum(['auto', 'human'])
                     .nullable()
@@ -1144,6 +1149,16 @@ export const flowsApi = diy.group({
                 id: z.string().optional().describe('已有工作规范 id（不传 = 新建）'),
                 name: z.string().min(1).describe('规范名称（如 默认规范 / 金融）'),
                 flows: z.array(z.string().min(1)).min(1).describe('规范包含的工作流 id（有序）'),
+                types: z
+                    .array(
+                        z.object({
+                            id: z.string().min(1).describe('type id（小写字母 / 数字 / 连字符）'),
+                            name: z.string().min(1).describe('类型显示名'),
+                            flowId: z.string().min(1).describe('该类型对应的 flow id（多个 type 可指同一 flow）'),
+                        }),
+                    )
+                    .optional()
+                    .describe('工作类型（不给 = 沿用已有；空数组 = 清掉）'),
             },
             output: Any,
         }),
@@ -1156,6 +1171,10 @@ export const flowsApi = diy.group({
             input: {
                 id: z.string().optional().describe('已有 flow id（不传 = 新建；内置示范模板可改）'),
                 name: z.string().min(1).describe('模板名称'),
+                desc: z
+                    .string()
+                    .optional()
+                    .describe('总要点（可放总 index skill 的引用文本）；不给 = 沿用已有，空串 = 清掉'),
                 steps: z.array(
                     z.object({
                         id: z.string().min(1),
@@ -1691,10 +1710,10 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'timers.list': '列定时器（可按 chatId 过滤；带 TTL 心跳开关当前值）',
     'timers.cancel': '取消一个定时器',
     'flows.list': '工作流 + 工作规范（specs / flows；规范 = 工作流集合 + 预留扩展字段）',
-    'flows.saveSpec': '新建 / 修改工作规范（名称 / 所含工作流），回整张配置',
+    'flows.saveSpec': '新建 / 修改工作规范（名称 / 所含工作流 / 工作类型 types），回整张配置',
     'flows.removeSpec': '删一个工作规范（内置默认规范 / 仍被项目引用 → 拒），回整张配置',
     'flows.resetSpec': '内置默认规范恢复默认，回整张配置',
-    'flows.saveFlow': '新建 / 修改工作流模板（名称 / 步骤），回整张配置',
+    'flows.saveFlow': '新建 / 修改工作流模板（名称 / desc / 步骤），回整张配置',
     'flows.archiveFlow': '归档一条工作流（不再可选；旧 Work 仍可解析），回整张配置',
     'flows.unarchiveFlow': '取消归档一条工作流，回整张配置',
     'flows.resetFlow': '内置示范工作流恢复默认，回整张配置',

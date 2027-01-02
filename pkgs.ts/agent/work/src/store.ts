@@ -23,7 +23,7 @@ export {
 } from '@diy-agent/protocol';
 export type { WorkItemPriority } from '@diy-agent/protocol';
 
-import { flowById, flowView, transitionFlow } from './flows.js';
+import { flowById, flowInSpec, flowView, specOfProject, transitionFlow, typeById } from './flows.js';
 import {
     appendFlowEventRow,
     listFlowEventRows,
@@ -571,7 +571,15 @@ export interface WorkRecord {
     createdAt: number;
     /** 最后一次**内容变化**的时刻（启动时的重复保存不算） */
     updatedAt: number;
-    /** 工作流：Work 级；null = 普通态（默认工作态；有值 = 工作流态） */
+    /**
+     * 工作类型 id（2027-01-02 Work #352：项目规范 `types` 里的 id；null = 未选类型）。
+     * 换 type 时按该 type 的 `flowId` 直接切 flow（当前 flow id 落 `flow_id`，游标重置到首步）。
+     */
+    typeId?: string | null;
+    /**
+     * 当前 flow id（currentFlowId）：由 type 派生（或旧数据直接存）；null = 无 flow。
+     * 列仍叫 `flow_id`（旧 work_works.flow_id 读兼容）。
+     */
     flowId?: string | null;
     /** flow 游标（2026-12-28 批退役后从批迁到 Work 级）：阶段 id | '__assess__' | null（走完 / 无 flow） */
     flowCurrent?: string | null;
@@ -699,6 +707,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
         closedAt: row['closed_at'] === null ? null : Number(row['closed_at']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
+        typeId: optionalText(row, 'type_id'),
         flowId: row['flow_id'] === null || row['flow_id'] === undefined ? null : String(row['flow_id']),
         intent: row['intent'] === 'parked' ? 'parked' : 'active',
         ...(row['approval_mode'] === 'auto' || row['approval_mode'] === 'human'
@@ -745,6 +754,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
         a.dir === b.dir &&
         a.status === b.status &&
         a.closedAt === b.closedAt &&
+        (a.typeId ?? null) === (b.typeId ?? null) &&
         (a.flowId ?? null) === (b.flowId ?? null) &&
         (a.flowCurrent ?? null) === (b.flowCurrent ?? null) &&
         (a.approvalMode ?? null) === (b.approvalMode ?? null) &&
@@ -781,6 +791,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
             number,
             createdAt,
             updatedAt: work.updatedAt ?? Date.now(),
+            typeId: work.typeId ?? null,
             flowId: work.flowId ?? null,
             flowCurrent: work.flowCurrent ?? null,
             approvalMode: work.approvalMode ?? null,
@@ -820,6 +831,7 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
                 updatedAt,
             ];
             const optional: Array<[string, string | number | null]> = [
+                ['type_id', draft.typeId ?? null],
                 ['flow_id', work.flowId ?? null],
                 ['flow_current', draft.flowCurrent ?? null],
                 ['approval_mode', work.approvalMode ?? null],
@@ -961,6 +973,92 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
         return { work: updated, flowCurrent: next };
     };
 
+    /**
+     * 换 Work 的 type（2027-01-02 Work #352）：直接切到该 type 的 flow，游标**重置到首步**。
+     *
+     * 不做「按 flow 保留旧游标」的字典 —— 用户口径「先简单，就存 currentFlowId」：
+     * 换回旧 type 也从头走（不恢复上次进度）。typeId = null → 无 flow（flowId / flowCurrent 清空）。
+     *
+     * 类型来自 Work 所属项目选定的工作规范（`types: [{id,name,flowId}]`，多个 type 可指同一条 flow）；
+     * 旧数据（只有 flow_id / flow_current、没有 type）照旧按旧值解析（读兼容）。
+     */
+    const setWorkType = (
+        workId: string,
+        typeId: string | null,
+        ctx: { catalog: FlowCatalog | null | undefined; by?: 'human' | 'bot' | 'system' | 'client' },
+    ): { work: WorkRecord; flowId: string | null; flowCurrent: string | null } => {
+        const work = readWork(workId);
+        if (work === undefined) throw new Error(`Work 不存在：${workId}`);
+        if ((work.typeId ?? null) === typeId) {
+            return { work, flowId: work.flowId ?? null, flowCurrent: work.flowCurrent ?? null };
+        }
+        const project = readProject(work.projectId);
+        const spec = specOfProject(ctx.catalog, project?.workSpecId ?? null);
+        let flowId: string | null = null;
+        let flowCurrent: string | null = null;
+        if (typeId !== null) {
+            const type = typeById(spec, typeId);
+            if (type === undefined) {
+                throw new Error(`这个工作规范里没有工作类型：${typeId}`, { cause: { code: 'work/bad-type' } });
+            }
+            const flow = flowInSpec(ctx.catalog, spec, type.flowId);
+            if (flow === undefined) {
+                const exists = flowById(ctx.catalog, type.flowId);
+                if (exists === undefined) {
+                    throw new Error(`工作类型「${type.name}」绑定的工作流不存在：${type.flowId}`, {
+                        cause: { code: 'agent/flow-not-found' },
+                    });
+                }
+                if (exists.archived === true) {
+                    throw new Error(`工作流「${exists.name}」已归档：先取消归档再选这个类型`, {
+                        cause: { code: 'agent/flow-archived' },
+                    });
+                }
+                throw new Error(
+                    `工作类型「${type.name}」的工作流不属于项目的工作规范（${spec?.name ?? '默认规范'}）：${type.flowId}`,
+                    { cause: { code: 'agent/flow-spec-mismatch' } },
+                );
+            }
+            flowId = flow.id;
+            flowCurrent = flow.steps[0]?.id ?? null;
+        }
+        const now = Date.now();
+        const patch: Array<[string, string | number | null]> = [
+            ['type_id', typeId],
+            ['flow_id', flowId],
+            ['flow_current', flowCurrent],
+            ['updated_at', now],
+        ];
+        const columns = patch.filter(([column]) => column === 'updated_at' || hasColumn(tables.works, column));
+        db.prepare(`UPDATE ${tables.works} SET ${columns.map(([column]) => `${column} = ?`).join(', ')} WHERE id = ?`).run(
+            ...columns.map(([, value]) => value),
+            workId,
+        );
+        const updated = readWork(workId) ?? {
+            ...work,
+            typeId,
+            flowId,
+            flowCurrent,
+            updatedAt: now,
+        };
+        if (flowId !== null) {
+            const before = flowView(ctx.catalog, work.flowId ?? null, work.flowCurrent ?? null);
+            appendFlowEvent({
+                workId,
+                at: now,
+                kind: 'switch',
+                from: before.current,
+                to: flowCurrent,
+                flowId,
+                by: ctx.by ?? 'human',
+                reason: '切换工作类型',
+            });
+        } else {
+            notifyLedger(workId);
+        }
+        return { work: updated, flowId, flowCurrent };
+    };
+
     return {
         listWorks,
         listProjects,
@@ -973,5 +1071,6 @@ export function createWorkStore(db: DbWriter, deps: WorkStoreDeps, tables: WorkS
         appendFlowEvent,
         listFlowEvents,
         moveWorkFlow,
+        setWorkType,
     };
 }

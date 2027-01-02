@@ -40,14 +40,14 @@ describe('works 上下文文本（vars.works）', () => {
 
     it('有 flow 时带 flow 视图（steps / current / assess）', () => {
         const out = worksContextText({
-            works: [{ ...work, flowId: 'dev', flowCurrent: 'verify' }],
+            works: [{ ...work, flowId: 'normal', flowCurrent: 'work' }],
             catalog: defaultFlowCatalog(),
         });
         expect(out.text).toContain('flow:');
-        expect(out.text).toContain('current: verify');
+        expect(out.text).toContain('current: work');
         expect(
             worksContextValue({
-                works: [{ ...work, flowId: 'dev', flowCurrent: null }],
+                works: [{ ...work, flowId: 'normal', flowCurrent: null }],
                 catalog: defaultFlowCatalog(),
             })?.['7']?.flow?.done,
         ).toBe(true);

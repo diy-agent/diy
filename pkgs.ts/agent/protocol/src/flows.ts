@@ -13,6 +13,12 @@
 //   · 阶段动作 advance / skip / reject / assess；历史落 work_flow_events（只追加，不作闸门）。
 //   · 模板改版：增删 / 重排 / 换阶段 ID → 绑定的 Work 置待评估；只改标题 / 提示 → 保留游标。
 //   · 审批挡：`auto`（默认，agent 自行决定阶段推进）| `human`（人参与）；全局默认 + Work 可覆写。
+//
+// 2027-01-02（Work #352 u7 数据层）：
+//   · flow / spec 存盘改 YAML（`flow.yaml` / `spec.yaml`；旧 json 自动转存留 .bak）；
+//   · FlowDef 加 `desc?`（总要点）；WorkSpecDef 加 `types?: [{ id, name, flowId }]`（多 type 可指同一 flow）；
+//   · Work 加 `typeId`（可空）+ currentFlowId（由 type 派生；换 type 直接切 flow 重置游标）；
+//   · 默认规范只留一条「普通工作」模板（1 type + 1 flow，接单 → 做事 → 收尾）。
 
 /** 一个 flow 步骤的定义（模板里的一份） */
 export interface FlowStepDef {
@@ -22,7 +28,18 @@ export interface FlowStepDef {
     hint?: string;
 }
 
-/** 工作规范（风格）= 一组工作流 + 预留扩展字段（目前无额外字段；未知字段读写原样保留） */
+/**
+ * 工作类型（属于某个工作规范）：换 Work 的 type 就切到它派生的 flow。
+ * 多个 type 可以指同一条 flow（例如「开发」「修 bug」各一套说法但走同一个流）。
+ */
+export interface FlowTypeDef {
+    id: string;
+    name: string;
+    /** 该类型对应的 flow id */
+    flowId: string;
+}
+
+/** 工作规范（风格）= 一组工作流 + 工作类型 + 预留扩展字段（未知字段读写原样保留） */
 export interface WorkSpecDef {
     id: string;
     name: string;
@@ -30,6 +47,8 @@ export interface WorkSpecDef {
     builtin?: boolean;
     /** 该规范包含的工作流 id（有序） */
     flows: string[];
+    /** 工作类型（有序；可选 —— 老配置可能没有） */
+    types?: FlowTypeDef[];
     /** 预留扩展字段（未来可能加；读写原样保留） */
     [key: string]: unknown;
 }
@@ -38,6 +57,8 @@ export interface WorkSpecDef {
 export interface FlowDef {
     id: string;
     name: string;
+    /** 总要点（可放总 index skill 的引用文本，如「先看 /skill:dev-flow-index」；2027-01-02 期只存字段与读写，不解析） */
+    desc?: string;
     /** 内置示范模板：默认自带（可改、不可删，可恢复默认） */
     builtin?: boolean;
     /** 归档：不再出现在可选列表（旧批仍可解析定义 / 事件）；不可删 */
@@ -185,14 +206,14 @@ export function isValidFlowId(id: string): boolean {
     return FLOW_ID_RE.test(id);
 }
 
-/** 内置示范 flow 模板 id（可改、不可删，可恢复默认） */
-export const BUILTIN_FLOW_IDS = ['dev', 'bug'] as const;
+/** 内置示范 flow 模板 id（可改、不可删，可恢复默认）—— 2027-01-02 起只有「普通工作」一条 */
+export const BUILTIN_FLOW_IDS = ['normal'] as const;
 
 export function isBuiltinFlowId(id: string): boolean {
     return (BUILTIN_FLOW_IDS as readonly string[]).includes(id);
 }
 
-/** 默认示范配置（`<home>/flow/` 不存在 / 损坏时用这一份；内置模板是面向用户的通用示范） */
+/** 默认示范配置（`<home>/flow/` 不存在 / 损坏时用这一份）：只留一个「普通工作」模板 */
 export function defaultFlowCatalog(): FlowCatalog {
     return {
         specs: [
@@ -200,32 +221,20 @@ export function defaultFlowCatalog(): FlowCatalog {
                 id: DEFAULT_SPEC_ID,
                 name: '默认规范',
                 builtin: true,
-                flows: ['dev', 'bug'],
+                flows: ['normal'],
+                types: [{ id: 'normal', name: '普通工作', flowId: 'normal' }],
             },
         ],
         flows: [
             {
-                id: 'dev',
-                name: 'WorkItem开发',
+                id: 'normal',
+                name: '普通工作',
+                desc: '普通工作：接单 → 做事 → 收尾',
                 builtin: true,
                 steps: [
-                    { id: 'dev', title: '开发', hint: '按WorkItem完成实现与本地验证' },
-                    { id: 'verify', title: '自审', hint: '自查改动与测试结果，确认无回归' },
-                    { id: 'review', title: 'review', hint: '提交评审并处理反馈' },
-                    { id: 'pr', title: 'PR', hint: '变更已提交为 PR（或等价合入请求）' },
-                    { id: 'merge', title: '合入', hint: '变更已合入主干，现场清理完毕' },
-                ],
-            },
-            {
-                id: 'bug',
-                name: 'bug 修复',
-                builtin: true,
-                steps: [
-                    { id: 'repro', title: '复现', hint: '最小复现并确认问题' },
-                    { id: 'fix', title: '修复', hint: '完成修复并让相关验证通过' },
-                    { id: 'regress', title: '回归验证', hint: '回归相关测试与人工验证' },
-                    { id: 'review-pr', title: 'review/PR', hint: '评审通过并提交 PR（或等价合入请求）' },
-                    { id: 'merge', title: '合入', hint: '变更已合入主干，现场清理完毕' },
+                    { id: 'accept', title: '接单', hint: '确认要做的事与范围' },
+                    { id: 'work', title: '做事', hint: '完成这件事并核对结果' },
+                    { id: 'wrap', title: '收尾', hint: '交付结果并说清遗留' },
                 ],
             },
         ],
@@ -249,6 +258,24 @@ export function parseSteps(raw: unknown): FlowStepDef[] | undefined {
         seen.add(id);
         const hint = str(row['hint']).trim();
         out.push({ id, title, ...(hint === '' ? {} : { hint }) });
+    }
+    return out;
+}
+
+/** 解析规范里的 `types`（宽容：坏行丢掉；不是数组 → undefined） */
+export function parseSpecTypes(raw: unknown): FlowTypeDef[] | undefined {
+    if (!Array.isArray(raw)) return undefined;
+    const out: FlowTypeDef[] = [];
+    const seen = new Set<string>();
+    for (const item of raw) {
+        if (typeof item !== 'object' || item === null) continue;
+        const row = item as Record<string, unknown>;
+        const id = str(row['id']).trim();
+        const name = str(row['name']).trim();
+        const flowId = str(row['flowId']).trim();
+        if (!isValidFlowId(id) || name === '' || flowId === '' || seen.has(id)) continue;
+        seen.add(id);
+        out.push({ id, name, flowId });
     }
     return out;
 }
@@ -357,6 +384,20 @@ export function flowInSpec(catalog: FlowCatalog | undefined | null, spec: WorkSp
     if (!spec.flows.includes(flowId)) return undefined;
     const flow = catalog.flows.find((item) => item.id === flowId);
     return flow !== undefined && flow.archived !== true ? flow : undefined;
+}
+
+/** 规范里按 id 找一个工作类型（没有 → undefined） */
+export function typeById(
+    spec: WorkSpecDef | undefined | null,
+    typeId: string | null | undefined,
+): FlowTypeDef | undefined {
+    if (!typeId || spec === undefined || spec === null) return undefined;
+    return spec.types?.find((type) => type.id === typeId);
+}
+
+/** type 派生的 flow id（type 为空 / 找不到 → null）—— 换 Work 的 type 时用它切 flow */
+export function flowIdOfType(spec: WorkSpecDef | undefined | null, typeId: string | null | undefined): string | null {
+    return typeById(spec, typeId)?.flowId ?? null;
 }
 
 /** 旧类型表 → `type id → flowId(null=普通聊天)` 映射（回填 task.flow_id 用） */

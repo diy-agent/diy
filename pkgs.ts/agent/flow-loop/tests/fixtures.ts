@@ -1,5 +1,5 @@
 // fixtures.ts —— flow-loop 单测的快照夹具（纯数据，不带 IO）。2026-12-28 批退役后 Work 级。
-import { defaultFlowCatalog, type FlowCatalog } from '@diy-agent/protocol';
+import type { FlowCatalog } from '@diy-agent/protocol';
 import type {
     FlowLoopContextSnapshot,
     FlowLoopWorkerSnapshot,
@@ -7,7 +7,32 @@ import type {
     FlowLoopWorkSnapshot,
 } from '../src/rules';
 
-export const catalog: FlowCatalog = defaultFlowCatalog();
+/** 测试用的开发流目录（默认目录 2027-01-02 起只剩「普通工作」；flow-loop 规则测试仍用这条 5 步流） */
+export const catalog: FlowCatalog = {
+    specs: [
+        {
+            id: 'default',
+            name: '默认规范',
+            builtin: true,
+            flows: ['dev'],
+            types: [{ id: 'dev', name: 'WorkItem开发', flowId: 'dev' }],
+        },
+    ],
+    flows: [
+        {
+            id: 'dev',
+            name: 'WorkItem开发',
+            builtin: true,
+            steps: [
+                { id: 'dev', title: '开发' },
+                { id: 'verify', title: '自审' },
+                { id: 'review', title: 'review' },
+                { id: 'pr', title: 'PR' },
+                { id: 'merge', title: '合入' },
+            ],
+        },
+    ],
+};
 
 export const context = (overrides: Partial<FlowLoopContextSnapshot> = {}): FlowLoopContextSnapshot => ({
     catalog,

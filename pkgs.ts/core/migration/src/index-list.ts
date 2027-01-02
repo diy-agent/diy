@@ -179,6 +179,7 @@ import { migration as m166 } from './166-work-journal-writer.js';
 import { migration as m167 } from './167-project-number.js';
 import { migration as m168 } from './168-watch-inbox.js';
 import { migration as m169 } from './169-notices.js';
+import { migration as m170 } from './170-work-type.js';
 import type { Migration } from './types.js';
 
 /**
@@ -358,6 +359,7 @@ export const migrations: readonly Migration[] = [
     m167,
     m168,
     m169,
+    m170,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

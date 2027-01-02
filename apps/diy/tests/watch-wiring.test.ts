@@ -131,7 +131,7 @@ const baseWork = (over: Record<string, unknown> = {}) => ({
     number: 220,
     title: '任务一',
     projectId: 'proj:p1',
-    flowId: 'dev',
+    flowId: 'normal',
     flowCurrent: null,
     approvalMode: null,
     status: 'open',
