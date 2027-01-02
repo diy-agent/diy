@@ -48,7 +48,18 @@ function processRunOf(item: AgentItem): AgentProcessRun | undefined {
     if (item.type === 'reasoning') return { kind: 'reasoning', item };
     if (item.type === 'tool') return { kind: 'tool', item };
     if (item.type === 'compact') return { kind: 'compact', item };
-    if (item.type === 'notice' && item.data?.['compact'] !== undefined) return { kind: 'compact', item };
+    // 只认新形压缩卡（kind:'compaction' + trigger.label）：旧形（kind:'result'）缺字段，
+    // 没曲线索可画 → 当普通 notice 露原文（不丢信息）
+    const compact = item.data?.['compact'] as { kind?: unknown; trigger?: unknown } | undefined;
+    if (
+        item.type === 'notice' &&
+        typeof compact === 'object' &&
+        compact !== null &&
+        compact.kind === 'compaction' &&
+        typeof (compact.trigger as { label?: unknown } | null | undefined)?.label === 'string'
+    ) {
+        return { kind: 'compact', item };
+    }
     return undefined;
 }
 

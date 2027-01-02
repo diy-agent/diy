@@ -21,12 +21,14 @@ import {
     mkdirSync,
     readFileSync,
     readdirSync,
+    realpathSync,
     renameSync,
     statSync,
     unlinkSync,
     writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
+import { TextDecoder } from 'node:util';
 
 import { localISOString } from '@diy-agent/time';
 
@@ -114,6 +116,8 @@ export const WORK_FILES_DIR = 'files';
 export const WORK_BRIEF_EXCERPT_CHARS = 300;
 /** 上下文摘要里顶层小清单最多几项（超量只留总数） */
 export const WORK_DIR_LISTING_MAX = 12;
+/** 单文件预览上限（> 这个大小不给看，防止把大日志 / 二进制倒进 UI）；Work #354 u5 */
+export const WORK_FILE_PREVIEW_MAX_BYTES = 256 * 1024;
 
 /** 工作目录顶层一项（UI 列表用；隐藏项不算） */
 export interface WorkDirEntry {
@@ -131,6 +135,17 @@ export interface WorkDirSnapshot {
     /** brief.md 全文（文件不存在 / 空文件 → 无） */
     brief?: string;
     entries: WorkDirEntry[];
+}
+
+/** 工作目录里单个文件的预览（只读） */
+export interface WorkDirFilePreview {
+    /** 相对工作目录的路径（原样回传） */
+    path: string;
+    /** 文件字节数 */
+    size: number;
+    /** text = 下面带 content；binary / too-large = 不预览 */
+    kind: 'text' | 'binary' | 'too-large';
+    content?: string;
 }
 
 /** 上下文投影用的小摘要（vars.works.<号>）：brief 前 N 字 + 顶层小清单 */
@@ -187,6 +202,60 @@ export function readWorkDirSnapshot(workDir: string): WorkDirSnapshot {
         // 没有 brief.md / 读不了：当没有（其余照给）
     }
     return { exists: true, ...(brief === undefined ? {} : { brief }), entries: listWorkDirEntries(workDir) };
+}
+
+/**
+ * 只读预览工作目录里的单个文件（Work #354 u5）：
+ *   · 路径穿越 / 绝对路径 / 符号链接跑到目录外 → 抛错（`work/path-escaped`）；
+ *   · 不存在 / 不是普通文件 → 抛错；
+ *   · > 256KB → `{ kind: 'too-large' }`（不读内容）；
+ *   · 含 NUL 字节或不是合法 UTF-8 → `{ kind: 'binary' }`（不预览）。
+ */
+export function readWorkDirFile(workDir: string, relPath: string): WorkDirFilePreview {
+    const root = resolve(workDir);
+    if (relPath.includes('\0') || relPath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(relPath)) {
+        throw new Error(`只能看工作目录里的相对路径：${relPath}`, { cause: { code: 'work/path-escaped' } });
+    }
+    const target = resolve(root, relPath);
+    if (!target.startsWith(root + sep)) {
+        throw new Error(`路径越界（只能看工作目录里的文件）：${relPath}`, { cause: { code: 'work/path-escaped' } });
+    }
+    if (!existsSync(target)) {
+        throw new Error(`文件不存在：${relPath}`, { cause: { code: 'work/file-not-found' } });
+    }
+    // 符号链接也要扣在目录内（resolve 不跟链接；跟完再判一次）
+    let realTarget: string;
+    let realRoot: string;
+    try {
+        realRoot = realpathSync(root);
+        realTarget = realpathSync(target);
+    } catch {
+        throw new Error(`读不了文件：${relPath}`, { cause: { code: 'work/file-not-found' } });
+    }
+    if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) {
+        throw new Error(`路径越界（只能看工作目录里的文件）：${relPath}`, { cause: { code: 'work/path-escaped' } });
+    }
+    let stat;
+    try {
+        stat = statSync(realTarget);
+    } catch {
+        throw new Error(`读不了文件：${relPath}`, { cause: { code: 'work/file-not-found' } });
+    }
+    if (!stat.isFile()) {
+        throw new Error(`不是普通文件（只看文件内容）：${relPath}`, { cause: { code: 'work/not-a-file' } });
+    }
+    if (stat.size > WORK_FILE_PREVIEW_MAX_BYTES) {
+        return { path: relPath, size: stat.size, kind: 'too-large' };
+    }
+    const bytes = readFileSync(realTarget);
+    if (bytes.includes(0)) return { path: relPath, size: stat.size, kind: 'binary' };
+    let content: string;
+    try {
+        content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+        return { path: relPath, size: stat.size, kind: 'binary' };
+    }
+    return { path: relPath, size: stat.size, kind: 'text', content };
 }
 
 /** brief 截摘要：trim 后前 N 字（超长截断并注明总字数）；空 / 无 → 无 */

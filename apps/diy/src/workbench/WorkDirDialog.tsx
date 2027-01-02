@@ -19,6 +19,13 @@ type WorkDirAnswer = {
     entries: Array<{ name: string; kind: 'file' | 'dir'; size?: number; count?: number }>;
 };
 
+type WorkDirFileAnswer = {
+    path: string;
+    size: number;
+    kind: 'text' | 'binary' | 'too-large';
+    content?: string;
+};
+
 function formatBytes(size: number): string {
     if (size < 1024) return `${String(size)} B`;
     if (size < 1024 * 1024) return `${String(Math.round(size / 1024))} KB`;
@@ -37,6 +44,12 @@ export function WorkDirDialog({
     const [data, setData] = React.useState<WorkDirAnswer | null>(null);
     const [error, setError] = React.useState<string | null>(null);
     const [copied, setCopied] = React.useState(false);
+    // 点文件名展开预览（只读；Work #354 u5）：同一文件再点一次收起
+    const [previewPath, setPreviewPath] = React.useState<string | null>(null);
+    const [preview, setPreview] = React.useState<WorkDirFileAnswer | null>(null);
+    const [previewError, setPreviewError] = React.useState<string | null>(null);
+    const [previewLoading, setPreviewLoading] = React.useState(false);
+    const previewSeq = React.useRef(0);
     const requestSeq = React.useRef(0);
 
     React.useEffect(() => {
@@ -56,6 +69,34 @@ export function WorkDirDialog({
             requestSeq.current += 1;
         };
     }, [workId]);
+
+    const togglePreview = (name: string): void => {
+        if (previewPath === name) {
+            previewSeq.current += 1;
+            setPreviewPath(null);
+            setPreview(null);
+            setPreviewError(null);
+            setPreviewLoading(false);
+            return;
+        }
+        const token = ++previewSeq.current;
+        setPreviewPath(name);
+        setPreview(null);
+        setPreviewError(null);
+        setPreviewLoading(true);
+        void diy.works
+            .workDirFile(workId, name)
+            .then((value) => {
+                if (token !== previewSeq.current) return;
+                setPreviewLoading(false);
+                setPreview(value);
+            })
+            .catch((err: unknown) => {
+                if (token !== previewSeq.current) return;
+                setPreviewLoading(false);
+                setPreviewError(err instanceof Error ? err.message : String(err));
+            });
+    };
 
     const copyPath = (): void => {
         if (data === null) return;
@@ -106,9 +147,21 @@ export function WorkDirDialog({
                                 <ul className="flex max-h-40 min-w-0 flex-col gap-0.5 overflow-y-auto rounded-md border border-border bg-background/60 px-2 py-1.5">
                                     {data.entries.map((entry) => (
                                         <li key={entry.name} className="flex min-w-0 items-center gap-2">
-                                            <span className="min-w-0 flex-1 break-all">
-                                                {entry.kind === 'dir' ? `${entry.name}/` : entry.name}
-                                            </span>
+                                            {entry.kind === 'file' ? (
+                                                <button
+                                                    type="button"
+                                                    data-workdir-file={entry.name}
+                                                    title="点一下看内容（只读预览）"
+                                                    onClick={() => togglePreview(entry.name)}
+                                                    className={`min-w-0 flex-1 break-all text-left hover:underline ${
+                                                        previewPath === entry.name ? 'font-medium underline' : ''
+                                                    }`}
+                                                >
+                                                    {entry.name}
+                                                </button>
+                                            ) : (
+                                                <span className="min-w-0 flex-1 break-all">{entry.name}/</span>
+                                            )}
                                             <span className="shrink-0 text-muted-foreground">
                                                 {entry.kind === 'dir'
                                                     ? `${String(entry.count ?? 0)} 项`
@@ -121,6 +174,33 @@ export function WorkDirDialog({
                                 </ul>
                             </section>
                         ) : null}
+                        {previewPath === null ? null : (
+                            <section className="flex min-w-0 flex-col gap-1" data-workdir-preview={previewPath}>
+                                <div className="flex min-w-0 items-center gap-2 font-medium">
+                                    <span className="min-w-0 flex-1 break-all">预览：{previewPath}</span>
+                                    {preview === null ? null : (
+                                        <span className="shrink-0 text-muted-foreground">{formatBytes(preview.size)}</span>
+                                    )}
+                                </div>
+                                {previewLoading ? <div className="text-muted-foreground">读取中…</div> : null}
+                                {previewError !== null ? (
+                                    <div className="text-destructive">读不了这个文件：{previewError}</div>
+                                ) : null}
+                                {preview !== null && preview.kind === 'text' ? (
+                                    <pre className="max-h-72 min-w-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background/60 px-2 py-1.5 font-mono leading-4">
+                                        {preview.content ?? ''}
+                                    </pre>
+                                ) : null}
+                                {preview !== null && preview.kind === 'binary' ? (
+                                    <div className="text-muted-foreground">二进制 / 非文本文件，不预览。</div>
+                                ) : null}
+                                {preview !== null && preview.kind === 'too-large' ? (
+                                    <div className="text-muted-foreground">
+                                        文件过大（{formatBytes(preview.size)}），不预览（上限 256 KB）。
+                                    </div>
+                                ) : null}
+                            </section>
+                        )}
                         {data.brief === undefined ? null : (
                             <section className="flex min-w-0 flex-col gap-1" data-workdir-brief={workId}>
                                 <div className="font-medium">brief.md（工作定义 / 设计，真源）</div>

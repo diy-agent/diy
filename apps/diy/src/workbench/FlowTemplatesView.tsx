@@ -60,6 +60,8 @@ const fmtError = (cause: unknown): string => (cause instanceof Error ? cause.mes
 const FLOWS_OWNER = pageOwner('flows');
 interface FlowDraft {
     name: string;
+    /** 总描述（可空；空串 = 清掉） */
+    desc?: string;
     steps: StepDraft[];
 }
 interface SpecDraft {
@@ -84,6 +86,7 @@ export function FlowTemplatesView(): React.JSX.Element {
     const [flowId, setFlowId] = React.useState<string | undefined>(undefined);
     const [creatingFlow, setCreatingFlow] = React.useState(false);
     const [flowName, setFlowName] = React.useState('');
+    const [flowDesc, setFlowDesc] = React.useState('');
     const [steps, setSteps] = React.useState<StepDraft[]>([]);
     const [note, setNote] = React.useState<{ text: string; error?: boolean } | null>(null);
     const [busy, setBusy] = React.useState(false);
@@ -113,9 +116,11 @@ export function FlowTemplatesView(): React.JSX.Element {
         flowAppliedFor.current = ready ? flow?.id : undefined;
         if (saved !== undefined && Array.isArray(saved.steps)) {
             setFlowName(saved.name);
+            setFlowDesc(typeof saved.desc === 'string' ? saved.desc : '');
             setSteps(saved.steps);
         } else {
             setFlowName(flow?.name ?? '');
+            setFlowDesc(flow?.desc ?? '');
             setSteps(stepsOf(flow));
         }
         setNote(null);
@@ -152,6 +157,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                 const flow = nextCatalog.flows[0];
                 setFlowId(flow?.id);
                 setFlowName(flow?.name ?? '');
+                setFlowDesc(flow?.desc ?? '');
                 setSteps(stepsOf(flow));
             },
             () => undefined,
@@ -170,6 +176,7 @@ export function FlowTemplatesView(): React.JSX.Element {
         const saved = flowDraft.value;
         if (saved !== undefined && Array.isArray(saved.steps)) {
             setFlowName(saved.name);
+            if (typeof saved.desc === 'string') setFlowDesc(saved.desc);
             setSteps(saved.steps);
         }
     }, [flowDraft.loaded, flowDraft.value, flowId, creatingFlow]);
@@ -273,6 +280,8 @@ export function FlowTemplatesView(): React.JSX.Element {
         const payload = {
             ...(creatingFlow || flowId === undefined ? {} : { id: flowId }),
             name: flowName,
+            // 总描述：空串 = 清掉，不给 = 沿用（这里总是显式传：编辑框清空即清掉）
+            desc: flowDesc.trim(),
             steps: steps
                 .filter((step) => step.id.trim() !== '' && step.title.trim() !== '')
                 .map((step) => ({
@@ -296,6 +305,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                     setFlowId(saved.id);
                     flowAppliedFor.current = saved.id;
                     setFlowName(saved.name);
+                    setFlowDesc(saved.desc ?? '');
                     setSteps(stepsOf(saved));
                 }
             },
@@ -307,7 +317,10 @@ export function FlowTemplatesView(): React.JSX.Element {
         run(diy.flows[archived ? 'archiveFlow' : 'unarchiveFlow'](flowId), archived ? '已归档工作流' : '已取消归档', (next) => {
             flowDraft.clear();
             const flow = next.flows.find((item) => item.id === flowId);
-            if (flow !== undefined) setSteps(stepsOf(flow));
+            if (flow !== undefined) {
+                setFlowDesc(flow.desc ?? '');
+                setSteps(stepsOf(flow));
+            }
         });
     };
 
@@ -318,6 +331,7 @@ export function FlowTemplatesView(): React.JSX.Element {
             const flow = next.flows.find((item) => item.id === flowId);
             if (flow !== undefined) {
                 setFlowName(flow.name);
+                setFlowDesc(flow.desc ?? '');
                 setSteps(stepsOf(flow));
             }
         });
@@ -360,7 +374,7 @@ export function FlowTemplatesView(): React.JSX.Element {
     /** 改阶段列表 + 把整份编辑态写进草稿（保存成功才清） */
     const applySteps = (next: StepDraft[]): void => {
         setSteps(next);
-        flowDraft.setValue({ name: flowName, steps: next });
+        flowDraft.setValue({ name: flowName, desc: flowDesc, steps: next });
     };
 
     const setStep = (index: number, patch: Partial<StepDraft>): void => {
@@ -414,6 +428,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                     title: flow.name,
                     fields: [
                         { label: 'id', value: flow.id },
+                        ...(flow.desc !== undefined && flow.desc !== '' ? [{ label: '总描述', value: flow.desc }] : []),
                         ...(flow.builtin === true ? [{ label: '内置', value: '可改不可删' }] : []),
                         ...(flow.archived === true ? [{ label: '状态', value: '已归档' }] : []),
                     ],
@@ -427,6 +442,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                 state: { editing: true, busy, creating: creatingFlow },
                 fields: [
                     { label: '名称', value: flowName, target: 'flow.name', editable: !busy },
+                    { label: '总描述', value: flowDesc, target: 'flow.desc', editable: !busy },
                     { label: '阶段', value: steps.map((step) => step.title || step.id).join(' → '), editable: !busy },
                 ],
                 actions: [
@@ -640,9 +656,11 @@ export function FlowTemplatesView(): React.JSX.Element {
                                         const saved = draftValueOf(FLOWS_OWNER, flowFieldOf(undefined)) as FlowDraft | undefined;
                                         if (saved !== undefined && Array.isArray(saved.steps)) {
                                             setFlowName(saved.name);
+                                            setFlowDesc(typeof saved.desc === 'string' ? saved.desc : '');
                                             setSteps(saved.steps);
                                         } else {
                                             setFlowName('');
+                                            setFlowDesc('');
                                             setSteps([{ id: 'step-1', title: '', hint: '' }]);
                                         }
                                         setNote(null);
@@ -754,7 +772,7 @@ export function FlowTemplatesView(): React.JSX.Element {
                                         onChange={(event) => {
                                             const next = event.target.value;
                                             setFlowName(next);
-                                            flowDraft.setValue({ name: next, steps });
+                                            flowDraft.setValue({ name: next, desc: flowDesc, steps });
                                         }}
                                         className="h-7 min-w-0 flex-1 text-xs"
                                     />
@@ -763,6 +781,22 @@ export function FlowTemplatesView(): React.JSX.Element {
                                     {!creatingFlow && flowId !== undefined ? (
                                         <span className="font-mono text-xs text-muted-foreground">{flowId}</span>
                                     ) : null}
+                                </div>
+
+                                <div className="flex min-w-0 items-start gap-2">
+                                    <span className="w-16 shrink-0 pt-1 text-xs text-muted-foreground">总描述</span>
+                                    <Textarea
+                                        data-agent-id="flow.desc"
+                                        placeholder="总描述（可放总 index skill 的引用文本 / 这条 flow 的总要点；清空 = 清掉）"
+                                        value={flowDesc}
+                                        onChange={(event) => {
+                                            const next = event.target.value;
+                                            setFlowDesc(next);
+                                            flowDraft.setValue({ name: flowName, desc: next, steps });
+                                        }}
+                                        rows={2}
+                                        className="min-h-12 min-w-0 flex-1 text-xs"
+                                    />
                                 </div>
 
                                 <div className="flex flex-col gap-2">

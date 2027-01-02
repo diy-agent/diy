@@ -290,6 +290,19 @@ export interface TimelineEntry {
     turn?: TurnSettlement;
 }
 
+/**
+ * 压缩卡结构化事实只认新形（Work #350 / #1454：`kind: 'compaction'` + `trigger.label`）。
+ * 旧形（#1454 之前：`kind: 'result'`，没有 trigger / strategy / origin）缺字段，
+ * 交给压缩卡会 TypeError —— 不认它，退回纯文本通知（`compact` 不带出去）。
+ */
+function isCompactNotice(value: unknown): value is CompactNotice {
+    if (typeof value !== 'object' || value === null) return false;
+    const record = value as { kind?: unknown; trigger?: unknown };
+    if (record.kind !== 'compaction') return false;
+    const trigger = record.trigger as { label?: unknown } | null | undefined;
+    return typeof trigger === 'object' && trigger !== null && typeof trigger.label === 'string';
+}
+
 function partOf(item: Item): TimelinePart | undefined {
     if (item.type === 'chat') return { kind: 'text', text: item.data.text };
     if (item.type === 'reasoning') {
@@ -524,7 +537,7 @@ export function buildTimeline(
                 at: item.at,
                 ...(item.source === undefined ? {} : { source: item.source }),
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
-                ...(item.data.compact === undefined ? {} : { compact: item.data.compact }),
+                ...(isCompactNotice(item.data.compact) ? { compact: item.data.compact } : {}),
             };
             const base = positionKeyOf(item, ladder);
             if (item.data.kind === 'step-next' && typeof item.turn === 'number') {

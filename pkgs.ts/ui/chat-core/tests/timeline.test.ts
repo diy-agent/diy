@@ -557,6 +557,31 @@ describe('压缩卡：独立轮次记录（不嵌进回复）', () => {
         expect(assistant?.parts.some((part) => part.kind === 'compact')).toBe(false);
     });
 
+    it('旧形 compact-result（#1454 之前 kind:result，无 trigger / strategy / origin）不崩：退回纯文本通知，不带 compact', () => {
+        const oldResult = {
+            kind: 'result',
+            dropped: 3,
+            before: { entries: 8, chars: 9000 },
+            after: { entries: 5, chars: 6000 },
+            keepTurns: 2,
+            reasonCode: 'context-watermark',
+            at: 12,
+        };
+        const items: Item[] = [
+            item(1, {
+                type: 'notice',
+                turnId: 't1',
+                scope: 'ui',
+                data: { text: '压缩完成', kind: 'compact-result', compact: oldResult },
+            }),
+        ];
+        const entries = buildTimeline(items, [], BOTS);
+
+        expect(entries.map((entry) => entry.kind)).toEqual(['notice']);
+        expect(entries[0]?.compact).toBeUndefined();
+        expect(entries[0]?.parts).toEqual([{ kind: 'text', text: '压缩完成' }]);
+    });
+
     it('找不到那一轮（超出窗口 / 老数据）：退回独立 notice 行，不丢卡', () => {
         const items: Item[] = [
             item(1, {

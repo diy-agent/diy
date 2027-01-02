@@ -1190,6 +1190,69 @@ describe('任务级工作流（tasks.update flowId）', () => {
             transport.close();
         }
     });
+
+    it('#354 u2/u3 RPC 接线：works.create 带 type 一步挂 flow；flows.advance / skip 带 reason 写进事件', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            // 工作规范里挂一个 type（types: normal → flow normal）
+            await binding.invoke('diy.flows.saveSpec', {
+                input: {
+                    id: 'default',
+                    name: '默认规范',
+                    flows: ['normal'],
+                    types: [{ id: 'normal', name: '普通工作', flowId: 'normal' }],
+                },
+            });
+            // u2：建 Work 一步带 type → typeId / flowId / 游标置首步
+            const created = await binding.invoke<
+                unknown,
+                { id: string; typeId?: string; flowId?: string | null; flowCurrent?: string | null }
+            >('diy.works.create', {
+                input: {
+                    projectId: 'proj:diy',
+                    title: '建完就挂 type',
+                    type: 'normal',
+                    workItems: [{ workitem: '做这件事', priority: 'P2' }],
+                },
+            });
+            expect(created.typeId).toBe('normal');
+            expect(created.flowId).toBe('normal');
+            expect(created.flowCurrent).toBe('accept');
+
+            // 规范里没有这个 type → 拒
+            await expect(
+                binding.invoke('diy.works.create', {
+                    input: {
+                        projectId: 'proj:diy',
+                        title: '坏 type',
+                        type: 'nope',
+                        workItems: [{ workitem: '做这件事', priority: 'P2' }],
+                    },
+                }),
+            ).rejects.toThrow('没有工作类型');
+
+            // u3：advance / skip 带 reason → 写进 work_flow_events.reason
+            await binding.invoke(
+                'diy.flows.advance',
+                { input: { id: created.id, reason: '这一步做完了' } },
+                { header: { actor: { kind: 'human' } } },
+            );
+            await binding.invoke(
+                'diy.flows.skip',
+                { input: { id: created.id, reason: '这步不需要' } },
+                { header: { actor: { kind: 'human' } } },
+            );
+            const events = await binding.invoke<unknown, { events: Array<{ kind: string; reason?: string }> }>(
+                'diy.flows.events',
+                { input: { id: created.id } },
+            );
+            expect(events.events.find((event) => event.kind === 'advance')?.reason).toBe('这一步做完了');
+            expect(events.events.find((event) => event.kind === 'skip')?.reason).toBe('这步不需要');
+        } finally {
+            transport.close();
+        }
+    });
 });
 
 describe('附件：字节进 / 字节出', () => {

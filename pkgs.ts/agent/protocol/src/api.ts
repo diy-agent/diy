@@ -162,6 +162,11 @@ export const worksApi = diy.group({
                 projectId: Id.describe('归属项目（任务必须有归属）'),
                 title: z.string().min(1).describe('任务标题（= 一个完整需求单元）'),
                 dir: z.string().min(1).optional().describe('工作目录（缺省继承项目）'),
+                type: z
+                    .string()
+                    .min(1)
+                    .optional()
+                    .describe('工作类型 id（项目工作规范 types 里的一条）：给了就等价建后 setWorkType（挂该 type 的 flow，游标置首步）'),
                 workItems: z
                     .array(
                         z.object({
@@ -238,6 +243,17 @@ export const worksApi = diy.group({
          * 界面 Work 卡「工作目录」入口用（只读；不做编辑）。
          */
         workDir: diy.unary({ input: { id: Id.describe('Work id') }, output: Any }),
+        /**
+         * 工作目录里看单个文件内容（只读预览；Work #354 u5）：相对路径、≤256KB、二进制 / 非文本不预览。
+         * 路径穿越 / 出目录直接拒。
+         */
+        workDirFile: diy.unary({
+            input: {
+                id: Id.describe('Work id'),
+                path: z.string().min(1).describe('相对工作目录的文件路径（如 notes/x.md 或 brief.md）'),
+            },
+            output: Any,
+        }),
         /**
          * **Work 级验收**（2026-12-28 u74）：可验收判据与自动挡同一套 ——
          * 至少一条 WorkItem 且全部 done/closed + flow 走完（无 flow 或 current=null）+ 无在办执行者
@@ -1196,14 +1212,20 @@ export const flowsApi = diy.group({
             },
             output: Any,
         }),
-        /** 推进当前阶段（Work 级 flow：current → 下一阶段；末阶段 → 走完 null）；记一条执行事件（by 按 actor） */
+        /** 推进当前阶段（Work 级 flow：current → 下一阶段；末阶段 → 走完 null）；记一条执行事件（by 按 actor）；reason 可选写进事件 */
         advance: diy.unary({
-            input: { id: Id.describe('Work（任务）id') },
+            input: {
+                id: Id.describe('Work（任务）id'),
+                reason: z.string().optional().describe('推进原因（可选，一句话；写进 work_flow_events.reason）'),
+            },
             output: Any,
         }),
-        /** 跳过当前阶段（这步不做 → 下一阶段；记一条 skip 执行事件） */
+        /** 跳过当前阶段（这步不做 → 下一阶段；记一条 skip 执行事件）；reason 可选写进事件 */
         skip: diy.unary({
-            input: { id: Id.describe('Work（任务）id') },
+            input: {
+                id: Id.describe('Work（任务）id'),
+                reason: z.string().optional().describe('跳过原因（可选，一句话；写进 work_flow_events.reason）'),
+            },
             output: Any,
         }),
         /** 评估（待评估 → 指定阶段；记一条 assess 执行事件） */
@@ -1668,6 +1690,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
         '跨 Work 移动一条 WorkItem（零碎需求归并到合适的 Work 单元；目标 Work 重新分配 id/号/seq；两边记 journal）',
     'works.ledger': '需求收纳台账：需求（WorkItem）↔ 任务（Work）↔ worktree / 分支 / PR 的自动汇总清单（不新建表；read-only）',
     'works.workDir': 'Work 工作目录（taskDir = 白板 / 数据交换）：路径 + 顶层文件清单 + brief.md 全文（只读）',
+    'works.workDirFile': '读工作目录里单个文件的内容（只读预览：≤256KB、二进制 / 非文本不预览、防路径穿越）',
     'works.accept': 'Work 级验收（操作者来自 RPC header，无需入参；人参与挡只收 human）：done WorkItem 全 closed + Work 归档（close）',
     'works.reject': 'Work 级打回（操作者来自 RPC header）：done WorkItem 回 open + 原因写 journal',
     'works.spawn': '给 Work 派 / 换执行者（worker，executor_changed）并投首条说明：assign worker + 幂等 requestId + 投首条消息（caller 取 RPC 上下文 actor）',
@@ -1720,8 +1743,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'flows.source': '读取 <home>/flow/ 实际落盘文件原文（配置页源码视图）',
     'flows.settings': '读全局审批挡（approvalMode；默认 auto）',
     'flows.saveSettings': '写全局审批挡（auto 自动挡 / human 人接管；生效顺序 Work → project bot → 全局 → auto）',
-    'flows.advance': '推进 Work 当前 flow 阶段（操作者来自 RPC header）：current → 下一阶段（末阶段 → 走完 null）；记一条执行事件',
-    'flows.skip': '跳过 Work 当前 flow 阶段（操作者来自 RPC header）：这步不做 → 下一阶段；记一条 skip 执行事件',
+    'flows.advance': '推进 Work 当前 flow 阶段（操作者来自 RPC header）：current → 下一阶段（末阶段 → 走完 null）；记一条执行事件（可带 reason）',
+    'flows.skip': '跳过 Work 当前 flow 阶段（操作者来自 RPC header）：这步不做 → 下一阶段；记一条 skip 执行事件（可带 reason）',
     'flows.assess': '评估 Work 待评估 flow（操作者来自 RPC header）：__assess__ → 选一个阶段；记一条 assess 执行事件',
     'flows.reject':
         '打回 Work 当前 flow 阶段（操作者来自 RPC header）：退回到更早阶段（只能往回）；记一条 reject 执行事件（可带原因）',

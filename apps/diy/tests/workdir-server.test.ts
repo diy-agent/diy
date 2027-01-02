@@ -107,6 +107,64 @@ describe('works.workDir / works.text：工作目录（taskDir）= 白板 / 数�
         }
     });
 
+    it('works.workDirFile（Work #354 u5）：读文本文件内容；越界 / 缺失 / 二进制 / 过大不预览', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const created = await binding.invoke<unknown, { id: string; taskDir?: string }>('diy.works.create', {
+                input: {
+                    title: '看工作目录里的文件',
+                    projectId: 'proj:diy',
+                    workItems: [{ workitem: '做这件事', priority: 'P2' }],
+                },
+            });
+            const workDir = created.taskDir ?? '';
+            mkdirSync(join(workDir, 'notes'), { recursive: true });
+            writeFileSync(join(workDir, 'brief.md'), '工作定义：先读我\n', 'utf8');
+            writeFileSync(join(workDir, 'notes', 'a.md'), '白板一条', 'utf8');
+            writeFileSync(join(workDir, 'bin.dat'), Buffer.from([0x61, 0x00, 0x62]));
+            writeFileSync(join(workDir, 'big.log'), Buffer.alloc(256 * 1024 + 1, 0x61));
+
+            const text = await binding.invoke<
+                unknown,
+                { path: string; size: number; kind: string; content?: string }
+            >('diy.works.workDirFile', { input: { id: created.id, path: 'brief.md' } });
+            expect(text).toEqual({
+                path: 'brief.md',
+                size: Buffer.byteLength('工作定义：先读我\n', 'utf8'),
+                kind: 'text',
+                content: '工作定义：先读我\n',
+            });
+            const nested = await binding.invoke<unknown, { kind: string; content?: string }>(
+                'diy.works.workDirFile',
+                { input: { id: created.id, path: 'notes/a.md' } },
+            );
+            expect(nested.kind).toBe('text');
+            expect(nested.content).toBe('白板一条');
+
+            const bin = await binding.invoke<unknown, { kind: string; content?: string }>('diy.works.workDirFile', {
+                input: { id: created.id, path: 'bin.dat' },
+            });
+            expect(bin.kind).toBe('binary');
+            expect(bin.content).toBeUndefined();
+
+            const big = await binding.invoke<unknown, { kind: string; content?: string }>('diy.works.workDirFile', {
+                input: { id: created.id, path: 'big.log' },
+            });
+            expect(big.kind).toBe('too-large');
+            expect(big.content).toBeUndefined();
+
+            await expect(
+                binding.invoke('diy.works.workDirFile', { input: { id: created.id, path: '../escape.md' } }),
+            ).rejects.toThrow('越界');
+            await expect(
+                binding.invoke('diy.works.workDirFile', { input: { id: created.id, path: 'nope.md' } }),
+            ).rejects.toThrow('文件不存在');
+        } finally {
+            transport.close();
+        }
+    });
+
     it('works.text（模型读到的 vars.works）：带 workDir 路径 + brief 摘要 + 顶层小清单', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);

@@ -7,7 +7,7 @@
 //      （2026-12-21 用户裁）；删任务只把目录挪进 _trash。
 //   4. 存量 task.md 由 `sweepTaskDocs` 一次性清掉（留记号后不再扫）。
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,7 +18,9 @@ import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import {
     WORK_BRIEF_EXCERPT_CHARS,
     WORK_DIR_LISTING_MAX,
+    WORK_FILE_PREVIEW_MAX_BYTES,
     dayOf,
+    readWorkDirFile,
     readWorkDirSnapshot,
     sweepTaskDocs,
     workDirDigest,
@@ -208,6 +210,53 @@ describe('任务目录', () => {
                 { name: 'notes', kind: 'dir', count: 1 },
             ],
         });
+    });
+
+    it('readWorkDirFile：文本文件给全文 + size；支持相对子路径', () => {
+        const dir = join(root, 'wd');
+        mkdirSync(join(dir, 'notes'), { recursive: true });
+        writeFileSync(join(dir, 'brief.md'), '工作定义\n', 'utf8');
+        writeFileSync(join(dir, 'notes', 'a.md'), '白板一条', 'utf8');
+        expect(readWorkDirFile(dir, 'brief.md')).toEqual({
+            path: 'brief.md',
+            size: Buffer.byteLength('工作定义\n', 'utf8'),
+            kind: 'text',
+            content: '工作定义\n',
+        });
+        expect(readWorkDirFile(dir, 'notes/a.md').content).toBe('白板一条');
+    });
+
+    it('readWorkDirFile：路径穿越 / 绝对路径 / 越界符号链接 → 拒', () => {
+        const dir = join(root, 'wd');
+        mkdirSync(dir, { recursive: true });
+        const outside = join(root, 'secret.txt');
+        writeFileSync(outside, '不该看到的内容', 'utf8');
+        expect(() => readWorkDirFile(dir, '../secret.txt')).toThrow('越界');
+        expect(() => readWorkDirFile(dir, outside)).toThrow('相对路径');
+        expect(() => readWorkDirFile(dir, '/etc/passwd')).toThrow('相对路径');
+        symlinkSync(outside, join(dir, 'link.txt'));
+        expect(() => readWorkDirFile(dir, 'link.txt')).toThrow('越界');
+    });
+
+    it('readWorkDirFile：不存在 / 不是普通文件 → 抛错', () => {
+        const dir = join(root, 'wd');
+        mkdirSync(join(dir, 'notes'), { recursive: true });
+        expect(() => readWorkDirFile(dir, 'nope.md')).toThrow('文件不存在');
+        expect(() => readWorkDirFile(dir, 'notes')).toThrow('不是普通文件');
+    });
+
+    it('readWorkDirFile：二进制（含 NUL）不预览；超过 256KB 不预览', () => {
+        const dir = join(root, 'wd');
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'bin.dat'), Buffer.from([0x61, 0x00, 0x62]));
+        const bin = readWorkDirFile(dir, 'bin.dat');
+        expect(bin.kind).toBe('binary');
+        expect(bin.content).toBeUndefined();
+        writeFileSync(join(dir, 'big.log'), Buffer.alloc(WORK_FILE_PREVIEW_MAX_BYTES + 1, 0x61));
+        const big = readWorkDirFile(dir, 'big.log');
+        expect(big.kind).toBe('too-large');
+        expect(big.size).toBe(WORK_FILE_PREVIEW_MAX_BYTES + 1);
+        expect(big.content).toBeUndefined();
     });
 
     it('taskDir 由 store 按创建日派生（批 11 / u43：Work 不在 listChats 里，直接读 workOf / taskDirOf）', async () => {

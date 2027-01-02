@@ -15,6 +15,7 @@ import type {
     AgentItem,
     AgentSnapshot,
 } from '@diy-agent/agent-protocol';
+import { isCompactionNotice } from '../compact-card';
 import type {
     AskAnswer,
     AskQuestion,
@@ -320,7 +321,9 @@ export function agentSnapshotToTimeline(
             (item.type === 'error' && item.author === undefined);
         if (isNotice && item.type !== 'chat') {
             const text = item.text ?? (typeof data['text'] === 'string' ? data['text'] : '');
-            const compact = data['compact'] as CompactNotice | undefined;
+            // 只认新形（kind:'compaction' + trigger）—— 旧形（kind:'result' 无 trigger）退回纯文本通知
+            const rawCompact = data['compact'];
+            const compact: CompactNotice | undefined = isCompactionNotice(rawCompact) ? rawCompact : undefined;
             const errorFacts = item.type === 'error' ? (data['facts'] as ErrorFacts | undefined) : undefined;
             entries.push({
                 key: item.id,

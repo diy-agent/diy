@@ -138,14 +138,17 @@ export {
     WORK_BRIEF_FILE,
     WORK_DIR_LISTING_MAX,
     WORK_FILES_DIR,
+    WORK_FILE_PREVIEW_MAX_BYTES,
     WORK_NOTES_DIR,
     dayOf,
+    readWorkDirFile,
     readWorkDirSnapshot,
     sweepTaskDocs,
     taskDirOf,
     workDirDigest,
     type WorkDirDigest,
     type WorkDirEntry,
+    type WorkDirFilePreview,
     type WorkDirSnapshot,
 } from './task-dir';
 export { offloadExistingToolOutputs, toolOutputOffloadPlan, type OffloadStats } from './offload-existing';
