@@ -148,7 +148,7 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         expect(delta3).toContain('规则 v3');
 
         // ── 压缩换段：允许重建 system / 重写历史 ──────────────────────
-        const compacted = await restarted.chat.forceCompactFor(BOT_A.id, { keepTurns: 0, noSummary: true });
+        const compacted = await restarted.chat.forceCompactFor(BOT_A.id, { keepTurns: 0, strategy: 'recall' });
         expect(compacted?.dropped).toBeGreaterThan(0);
 
         await restarted.chat.say({ text: '@diy 第四句', author: HUMAN });

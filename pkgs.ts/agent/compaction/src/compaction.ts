@@ -375,7 +375,7 @@ export interface ToolClipResult {
     /**
      * 省略段的**字符区间**（原 text 口径，0-based）：`原text.slice(offset, offset + size)` = 被省略的那段。
      * 只在 clipped 时有。头尾裁剪 = 中间整段；只截超长行（多段不连续时）offset 取第一处、size 是共删了多少字符。
-     * 口径与 `foldHeadChars / foldTailChars` 一致（字符，不是字节 / 行）。
+     * 口径与头 / 尾裁剪参数一致（字符，不是字节 / 行；旧 foldHeadChars / foldTailChars 字段已删）。
      */
     gap?: { offset: number; size: number };
 }
@@ -424,7 +424,7 @@ function charGapOf(orig: string, clipped: string): { offset: number; size: numbe
  * `callpath`（只留调用）本身就是最小形态，不受影响。
  *
  * Work #334 改名（原 `HARD_MAX_TOOL_RESULT_BYTES` → `TOOL_RESULT_HARD_LIMIT_BYTES`）：
- * 数值与 `CompactSettings.toolResultHardLimitBytes` 的缺省同源（102400）。
+ * 数值 102400（旧配置字段已删，常量留用）。
  */
 /** 单条 tool 结果硬顶（字节，缺省 102400；原 CompactSettings 字段已删，留常量给裁剪用） */
 export const TOOL_RESULT_HARD_LIMIT_BYTES = 102400;

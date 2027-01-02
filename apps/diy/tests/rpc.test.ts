@@ -1275,7 +1275,7 @@ describe('压缩面板 UI RPC（compact.ui.contextPanel，依赖倒置挂载）'
             const summarized = await binding.invoke<
                 unknown,
                 { tab: string; chart: { useCached: boolean; optionLabel: string } }
-            >('diy.compact.ui.contextPanel', { input: { id: 'proj:diy', summarize: true, useCached: false } });
+            >('diy.compact.ui.contextPanel', { input: { id: 'proj:diy', strategy: 'summary', useCached: false } });
             expect(summarized.tab).toBe('summary');
             expect(summarized.chart.useCached).toBe(false);
             expect(summarized.chart.optionLabel).toBe('摘要');

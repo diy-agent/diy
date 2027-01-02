@@ -1,7 +1,7 @@
 // cache-state.ts —— 「缓存还剩多久」的本地估算（不依赖任何上游查询 API）。
 //
-// #321 重规划：TTL 估计不再用固定表兜底，改为读全局配置 `<home>/cache.json` 的
-// `fallbackTtlMs`（默认 24h；无历史数据 / 样本不足时用）。这里只做纯计算，
+// #321 重规划：TTL 估计不再用固定表兜底，改为读压缩配置 `<home>/bot/compact/compact.yaml` 的
+// `cacheTtlFallbackMs`（默认 24h；无历史数据 / 样本不足时用）。这里只做纯计算，
 // 具体 TTL 由调用方注入（动态估计或兜底）。提示线 = TTL×0.75。
 //
 // 纯函数：不读库、不看钟（`now` 由调用方给）—— 单测能钉住每个数字。
@@ -13,7 +13,7 @@ export const CACHE_TTL_FALLBACK_MS = DEFAULT_CACHE_TTL_FALLBACK_MS;
 
 /**
  * 上游 provider 声明的 TTL（毫秒）—— 只作为动态估计的 `T_lower` 参考下界（#321 §4.2），
- * **不再**作为 TTL 兜底估计（兜底一律走 `cache.json` 的 fallbackTtlMs，默认 24h）。
+ * **不再**作为 TTL 兜底估计（兜底一律走 `compact.yaml` 的 `cacheTtlFallbackMs`，默认 24h）。
  */
 export const CACHE_TTL_BY_PROVIDER: Readonly<Record<string, number>> = {
     'opencode-go': 40 * 60_000,
@@ -59,7 +59,7 @@ export interface CacheStateInput {
     providerId?: string | null;
     /** TTL（动态估算或兜底；缺省 = cacheTtlOf(providerId) 默认兜底 24h） */
     ttlMs?: number;
-    /** 兜底 TTL（ms；缺省 24h）；配置在 `<home>/cache.json` */
+    /** 兜底 TTL（ms；缺省 24h）；配置在 `<home>/bot/compact/compact.yaml` 的 `cacheTtlFallbackMs` */
     fallbackTtlMs?: number;
     /** TTL 来源；缺省 = 有显式 ttlMs 则 estimated、否则 fallback */
     ttlSource?: 'estimated' | 'fallback';

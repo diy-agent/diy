@@ -137,7 +137,7 @@ export interface EstimateCacheTtlOptions {
     readonly windowMs?: number;
     readonly minObservations?: number;
     readonly targetFailRate?: number;
-    /** 无数据 / 小样本时的兜底 TTL（ms；缺省 24h；来自 `<home>/cache.json`） */
+    /** 无数据 / 小样本时的兜底 TTL（ms；缺省 24h；来自 `<home>/bot/compact/compact.yaml` 的 `cacheTtlFallbackMs`） */
     readonly fallbackMs?: number;
 }
 

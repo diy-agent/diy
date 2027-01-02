@@ -125,8 +125,8 @@ describe('compactPanelSnapshot（面板语义快照）', async () => {
         expect(noBudget.keepTurns).toEqual({ value: 1, max: 1, default: 1 });
     });
 
-    it('请求的 keepTurns / summarize 原样传给预估端口（与 chat.compactEstimate 同源）', async () => {
-        const calls: Array<{ botId: string; keepTurns: number; summarize: boolean }> = [];
+    it('请求的 keepTurns / strategy 原样传给预估端口（与 chat.compactEstimate 同源）', async () => {
+        const calls: Array<{ botId: string; keepTurns: number; strategy: 'recall' | 'summary' }> = [];
         const port: CompactUiPort = {
             ...portOf(),
             estimateOf: (_chatId, botId, options) => {
@@ -134,8 +134,8 @@ describe('compactPanelSnapshot（面板语义快照）', async () => {
                 return estimateFixture();
             },
         };
-        await compactPanelSnapshot(port, { id: 'c', keepTurns: 2, summarize: true });
-        expect(calls).toEqual([{ botId: 'b1', keepTurns: 2, summarize: true }]);
+        await compactPanelSnapshot(port, { id: 'c', keepTurns: 2, strategy: 'summary' });
+        expect(calls).toEqual([{ botId: 'b1', keepTurns: 2, strategy: 'summary' }]);
     });
 
     it('预估虚柱：默认有缓存取 cached 档，开关关掉取 uncached 档，另一档进 other', async () => {
@@ -144,7 +144,7 @@ describe('compactPanelSnapshot（面板语义快照）', async () => {
         expect(cached.chart.forecast.compress).toEqual({ tokens: 0, value: 0, other: 0 });
         expect(cached.chart.forecast.after).toEqual({ tokens: 40_000, value: 0.004, other: 0.02 });
 
-        const uncached = await compactPanelSnapshot(portOf(), { id: 'c', useCached: false, summarize: true });
+        const uncached = await compactPanelSnapshot(portOf(), { id: 'c', useCached: false, strategy: 'summary' });
         expect(uncached.chart.useCached).toBe(false);
         expect(uncached.chart.optionLabel).toBe('摘要');
         expect(uncached.chart.forecast.after).toEqual({ tokens: 40_000, value: 0.02, other: 0.004 });

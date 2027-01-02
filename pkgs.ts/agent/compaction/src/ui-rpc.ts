@@ -85,7 +85,7 @@ export interface CompactUiPort {
     estimateOf(
         chatId: string,
         botId: string,
-        options: { keepTurns: number; summarize: boolean },
+        options: { keepTurns: number; strategy: 'recall' | 'summary' },
     ): CompactUiEstimate | Promise<CompactUiEstimate>;
     /** 最近的模型请求行（= `/api/traces/requests` 同源；按发生顺序） */
     requestRowsOf(chatId: string, limit: number): readonly CompactUiRequestRow[] | Promise<readonly CompactUiRequestRow[]>;
@@ -113,8 +113,8 @@ export interface CompactUiPanelInput {
     botId?: string;
     /** 滑条上的保留轮次；缺省 = 面板缺省（服务端预算） */
     keepTurns?: number;
-    /** 是否「摘要」tab（缺省 = 找回记忆） */
-    summarize?: boolean;
+    /** 压缩方式（tab）：`recall` 找回记忆（缺省）｜ `summary` 摘要 */
+    strategy?: 'recall' | 'summary';
     /** 预估开关：true = 有缓存（缺省）/ false = 无缓存 */
     useCached?: boolean;
     /** 历史请求行拉多少（缺省 300） */
@@ -183,7 +183,8 @@ export async function compactPanelSnapshot(
         input.botId === undefined ? sessions[0]! : sessions.find((session) => session.botId === input.botId);
     if (picked === undefined) throw new Error(`压缩面板：房间 ${input.id} 里没有 bot ${input.botId}`);
 
-    const summarize = input.summarize === true;
+    const strategy = input.strategy === 'summary' ? 'summary' : 'recall';
+    const summarize = strategy === 'summary';
     const useCached = input.useCached !== false;
     const usedTokens = sessions.reduce((sum, session) => sum + session.stats.tokens, 0);
     const windowTokens = picked.stats.windowTokens;
@@ -197,7 +198,7 @@ export async function compactPanelSnapshot(
     const serverBudget = sessions[0]?.stats.budget?.keepTurns ?? 0;
     const keep = Math.min(maxKeep, input.keepTurns ?? serverBudget);
 
-    const estimate = await port.estimateOf(input.id, picked.botId, { keepTurns: keep, summarize });
+    const estimate = await port.estimateOf(input.id, picked.botId, { keepTurns: keep, strategy });
     const rows = await port.requestRowsOf(input.id, input.limit ?? COMPACT_UI_REQUEST_LIMIT);
 
     const columnOf = (forecast: CompactUiCostForecast): CompactUiForecastColumn => {
@@ -268,7 +269,7 @@ export const compactUiApi = RpcSchema.group({
                     .min(0)
                     .optional()
                     .describe('滑条上的保留轮次；缺省 = 面板缺省（服务端预算）'),
-                summarize: z.boolean().optional().describe('是否「摘要」tab（缺省 = 找回记忆）'),
+                strategy: z.enum(['recall', 'summary']).optional().describe('压缩方式（tab）：recall 找回记忆（缺省）/ summary 摘要'),
                 useCached: z.boolean().optional().describe('预估开关：true = 有缓存（缺省）/ false = 无缓存'),
                 limit: z
                     .number()
