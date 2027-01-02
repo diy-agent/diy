@@ -16,6 +16,8 @@
 // 预估区只留一张历史**每请求花费柱状图**（纵轴金额坐标 / hover 明细 / 末尾两根虚柱
 // = 压缩成本与压缩后）+ 一个开关：开 = 按有缓存（cacheRead 价，默认）/ 关 = 按无缓存（input 全价）。
 // 三个 tab 下的说明段落已删（用户：「这些都删了」）。
+// 2027-01-02（Work #357 u4）：去掉「预估」折叠 —— 直接显示开关 + 柱状图；
+// 触发条件（水位 / TTL / 命中率降幅 / 缓存失效多花钱按天图）与预估同属一组小图。
 //
 // 2026-12-02 起的口径仍有效：默认不取摘要（= 「找回记忆」tab）；
 // 保留轮次滑条上限 = 当前实际轮数；窗口按会话实际生效的模型算；
@@ -110,8 +112,6 @@ export function ContextPanel({
     /** 手工压缩保留最近几轮（0 = 压到头）；null = 没拖过 ⇒ 用系统设置的默认保留轮次 */
     const [keepTurns, setKeepTurns] = React.useState<number | null>(null);
     const [estimate, setEstimate] = React.useState<CompactEstimate | null>(null);
-    /** 预估默认收起（用户口径：面板里统计类文字喧宾夺主）——点「预估」才展开图表与开关 */
-    const [showEstimate, setShowEstimate] = React.useState(false);
     /** 预估开关：true = 有缓存（cacheRead 价，默认）；false = 无缓存（input 全价） */
     const [useCached, setUseCached] = React.useState(true);
     /**
@@ -167,9 +167,9 @@ export function ContextPanel({
         return () => clearTimeout(timer);
     }, [open, chat.id, estimateBot, keep, strategy]);
 
-    // 逐请求花费柱状图的数据：只在预估展开时拉，8s 刷一次（历史请求不会变，但新请求会进来）
+    // 逐请求花费柱状图的数据：面板开着就拉（Work #357 u4：预估不再折叠），8s 刷一次
     React.useEffect(() => {
-        if (!open || !showEstimate) return;
+        if (!open) return;
         let alive = true;
         const load = async (): Promise<void> => {
             try {
@@ -189,7 +189,7 @@ export function ContextPanel({
             alive = false;
             clearInterval(timer);
         };
-    }, [open, showEstimate, chat.id]);
+    }, [open, chat.id]);
 
     /**
      * 发起压缩是**点下就压**（Work #350：找回记忆 / 摘要同一套 compactor）——
@@ -304,50 +304,29 @@ export function ContextPanel({
                     </div>
 
                     {estimate !== null && (
-                        <div className="text-xs">
-                            <button
-                                type="button"
-                                onClick={() => setShowEstimate((value) => !value)}
-                                aria-expanded={showEstimate}
-                                title={estimateTitle(estimate, summarize)}
-                                className="flex w-full items-center gap-1 text-left text-muted-foreground/60 hover:text-muted-foreground"
-                            >
-                                <span
-                                    className={`size-3 shrink-0 transition-transform ${showEstimate ? 'rotate-90' : ''}`}
-                                    aria-hidden="true"
+                        <div className="space-y-1 text-xs tabular-nums text-muted-foreground/70">
+                            <div className="flex items-center justify-between gap-2" title={estimateTitle(estimate, summarize)}>
+                                <span className="text-muted-foreground/60">预估花费</span>
+                                <label
+                                    className="inline-flex cursor-pointer items-center gap-1.5"
+                                    title="开 = 按缓存命中价（cacheRead，默认）估；关 = 按缓存过期全价（input）估"
                                 >
-                                    ▸
-                                </span>
-                                预估
-                            </button>
-                            {showEstimate && (
-                                <div className="mt-1 space-y-1 pl-4 tabular-nums text-muted-foreground/70">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <label
-                                            className="inline-flex cursor-pointer items-center gap-1.5"
-                                            title="开 = 按缓存命中价（cacheRead，默认）估；关 = 按缓存过期全价（input）估"
-                                        >
-                                            <Switch
-                                                size="sm"
-                                                checked={useCached}
-                                                onCheckedChange={(next) => setUseCached(next === true)}
-                                                aria-label="按有缓存价预估"
-                                            />
-                                            <span>{useCached ? '有缓存' : '无缓存'}</span>
-                                        </label>
-                                        <span className="text-xs opacity-60">
-                                            {useCached ? '按命中缓存价' : '按缓存过期全价'}
-                                        </span>
-                                    </div>
-                                    <CostForecastChart
-                                        requests={requestPoints}
-                                        compress={estimate.compress}
-                                        after={estimate.after}
-                                        optionLabel={summarize ? '摘要' : '找回记忆'}
-                                        useCached={useCached}
+                                    <Switch
+                                        size="sm"
+                                        checked={useCached}
+                                        onCheckedChange={(next) => setUseCached(next === true)}
+                                        aria-label="按有缓存价预估"
                                     />
-                                </div>
-                            )}
+                                    <span>{useCached ? '有缓存' : '无缓存'}</span>
+                                </label>
+                            </div>
+                            <CostForecastChart
+                                requests={requestPoints}
+                                compress={estimate.compress}
+                                after={estimate.after}
+                                optionLabel={summarize ? '摘要' : '找回记忆'}
+                                useCached={useCached}
+                            />
                         </div>
                     )}
                 </div>

@@ -85,9 +85,8 @@ import {
 } from './compaction';
 import {
     DEFAULT_COMPACT_SETTINGS,
-    compactBudgetOf,
+    compactTriggerTokensOf,
     estimateTokensOf,
-    ratioTokensOf,
     type CompactSettings,
 } from '@diy-agent/compaction';
 import type { ModelPricing, ModelRates } from '@diy-agent/llm-provider/cost';
@@ -360,14 +359,50 @@ export interface CompactTriggerSnapshot {
         tokens: number;
         minTokens: number;
     };
-    /** 命中率降幅触发：`missProb ≥ threshold` 且 `tokens ≥ minTokens` */
+    /** 命中率降幅触发：`missProb ≥ threshold` 且 `tokens ≥ minTokens`；`auto` = 是否会自动压 */
     cacheHitDrop: {
         missProb?: number;
         threshold: number;
         bucketHitRate?: number;
         tokens: number;
         minTokens: number;
+        /** 配置勾选 cacheHitDropAuto 才 true（Work #357 u3：默认 false = 只提示不自动压） */
+        auto: boolean;
     };
+    /**
+     * 缓存失效多花钱（Work #357 u2）：宿主（app 层）查库算好的 30 天按天统计；
+     * 引擎不碰库 ⇒ 由 `chat.sessions` 装配层塞进来（引擎的 triggerSnapshot 没有这个字段）。
+     */
+    cacheWaste?: CacheWasteSnapshot;
+}
+
+/** 按天的一格：缓存失效多花钱（Work #357 u2） */
+export interface CacheWasteDay {
+    /** 本地日期 YYYY-MM-DD */
+    date: string;
+    /** 当天请求数 / 失效（cache_read ÷ input < failRatio）的条数 */
+    requests: number;
+    failed: number;
+    /** 失效多花（USD）= Σ (input − cache_read) × (input价 − cacheRead价) × 峰谷倍率 ÷ 1e6 */
+    extraUsd: number;
+    /** 当天总花费（USD，已记录的 cost 之和） */
+    costUsd: number;
+    /** extraUsd ÷ costUsd（costUsd ≤ 0 ⇒ 0） */
+    ratio: number;
+}
+
+/** 缓存失效多花钱快照（Work #357 u2）：30 天按天 + 汇总 */
+export interface CacheWasteSnapshot {
+    windowDays: number;
+    /** 失效判据：cache_read / input < failRatio（0.5） */
+    failRatio: number;
+    /** 阈值（0.1）：当日占比 ≥ 它 = 多花钱 */
+    threshold: number;
+    /** 最近 windowDays 天（按日期升序；没有请求的日子不给） */
+    days: CacheWasteDay[];
+    total: { requests: number; failed: number; extraUsd: number; costUsd: number; ratio: number };
+    /** 汇总占比 ≥ 阈值 */
+    over: boolean;
 }
 
 /** 恢复一个 session 的持久化状态 */
@@ -1207,12 +1242,16 @@ export class TurnEngine {
     triggerSnapshot(now = Date.now()): CompactTriggerSnapshot {
         const settings = this.deps.compactSettings?.() ?? DEFAULT_COMPACT_SETTINGS;
         const rawWindow = this.windowTokensOf();
-        const budgetWindow =
+        // 水位线（dsh 式，Work #357）：min(W × ceilingRatio, W − 输出预留 − 余量) —— 1M 窗缺省 = 900k
+        const triggerTokens =
             rawWindow === undefined
                 ? undefined
-                : compactBudgetOf(rawWindow, maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens));
-        const triggerTokens =
-            budgetWindow === undefined ? undefined : ratioTokensOf(budgetWindow, settings.ceilingRatio);
+                : compactTriggerTokensOf(
+                      rawWindow,
+                      settings.ceilingRatio,
+                      settings.outputReserveTokens,
+                      settings.headroomTokens,
+                  );
         const systemContext = this.systemContextOf('estimate');
         const fixedTokens =
             estimateMessagesTokens([
@@ -1252,6 +1291,7 @@ export class TurnEngine {
                 ...(bucketHitRate === undefined ? {} : { bucketHitRate }),
                 tokens,
                 minTokens,
+                auto: settings.cacheHitDropAuto,
             },
         };
     }
@@ -2686,10 +2726,16 @@ export class TurnEngine {
         const forced = uncontrolled !== null || modelChangedDetail !== null;
 
         const rawWindow = this.windowTokensOf();
-        const budgetWindow =
+        // 水位线（dsh 式，Work #357）：与 triggerSnapshot 同一把尺
+        const watermarkTriggerTokens =
             rawWindow === undefined
                 ? undefined
-                : compactBudgetOf(rawWindow, maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens));
+                : compactTriggerTokensOf(
+                      rawWindow,
+                      compactSettings?.ceilingRatio ?? DEFAULT_COMPACT_SETTINGS.ceilingRatio,
+                      compactSettings?.outputReserveTokens ?? DEFAULT_COMPACT_SETTINGS.outputReserveTokens,
+                      compactSettings?.headroomTokens ?? DEFAULT_COMPACT_SETTINGS.headroomTokens,
+                  );
         const usedTokens = Math.max(
             this.lastUsage?.inputTokens ?? 0,
             fixedTokens + (messages.length > 0 ? estimateMessagesTokens(messages) : estimateTokens(this.transcript)),
@@ -2705,7 +2751,8 @@ export class TurnEngine {
             ? { trigger: null, reasonCode: null, data: {} }
             : shouldCompact({
                   usedTokens,
-                  windowTokens: budgetWindow ?? null,
+                  windowTokens: rawWindow ?? null,
+                  ...(watermarkTriggerTokens === undefined ? {} : { watermarkTriggerTokens }),
                   ...(compactSettings === undefined ? {} : { ceilingRatio: compactSettings.ceilingRatio }),
                   ...(gapMs === undefined ? {} : { idleMs: gapMs }),
                   ...(cacheTtlMs === undefined ? {} : { cacheTtlMs }),
@@ -2730,13 +2777,15 @@ export class TurnEngine {
                       ? {}
                       : { cacheMinTokens: this.deps.cacheCompactMinTokens }),
               });
-        const autoTrigger = decision.trigger;
+        // Work #357 u3：「缓存命中率降幅」默认只提示、不自动压 —— 配置勾选 cacheHitDropAuto 才开自动压
+        const cacheHitDropAuto = compactSettings?.cacheHitDropAuto ?? DEFAULT_COMPACT_SETTINGS.cacheHitDropAuto;
+        const autoTrigger = decision.trigger === 'cache-hit-drop' && !cacheHitDropAuto ? null : decision.trigger;
         if (!forced && autoTrigger === null) return false;
 
         const reason = forced
             ? [uncontrolled, modelChangedDetail].filter((v): v is string => v !== null).join(' + ')
             : autoTrigger === 'context-watermark'
-              ? '水位到触发线（上下文用量 ≥ 窗口预算 × ceilingRatio）'
+              ? '水位到触发线（上下文用量 ≥ min(W × ceilingRatio, W − 输出预留 − 余量)）'
               : autoTrigger === 'cache-ttl'
                 ? decision.data.ttlSource === 'fallback'
                     ? '缓存 TTL 兜底到点（无历史数据，空闲 ≥ 兜底）'
@@ -2866,21 +2915,27 @@ export class TurnEngine {
         let result: CompactionResult | null;
         try {
             const windowTokens = this.windowTokensOf();
-            // 窗口是 input+output 共享的：压缩预算先扣掉这一轮的输出预留（dsh 的 messageBudget 口径），
-            // 否则按整窗口算触发线，输入早越界了还判「没到线」（2026-12-03 实测 668k 输入被放行）。
-            const budgetWindowTokens =
+            // 水位线（dsh 式，Work #357）：min(W × ceilingRatio, W − 输出预留 − 余量) ——
+            // 与 shouldCompact / triggerSnapshot 同一把尺；压完仍超线的判据用的是同一条线。
+            const compactSettingsNow = this.deps.compactSettings?.() ?? DEFAULT_COMPACT_SETTINGS;
+            const triggerTokens =
                 windowTokens === undefined
                     ? undefined
-                    : compactBudgetOf(windowTokens, maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens));
+                    : compactTriggerTokensOf(
+                          windowTokens,
+                          compactSettingsNow.ceilingRatio,
+                          compactSettingsNow.outputReserveTokens,
+                          compactSettingsNow.headroomTokens,
+                      );
             result = await compactor.compact({
                 entries: this.transcript,
                 budget,
                 turn: options.turn,
                 turnId: options.turnId,
-                ...(budgetWindowTokens === undefined ? {} : { windowTokens: budgetWindowTokens }),
+                ...(windowTokens === undefined ? {} : { windowTokens }),
+                ...(triggerTokens === undefined ? {} : { triggerTokens }),
                 ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
                 ...(options.force === true ? { force: true } : {}),
-                // 触发比例（W×ceilingRatio，触发线的同一把尺）；没配就走缺省
                 ...(this.deps.compactSettings?.() === undefined
                     ? {}
                     : { ceilingRatio: this.deps.compactSettings?.().ceilingRatio }),

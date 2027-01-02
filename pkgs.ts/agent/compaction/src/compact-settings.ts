@@ -1,13 +1,17 @@
 // compact-settings.ts —— **压缩配置的唯一契约**（Work #350 重梳，2027-01-02 用户拍板）。
 //
-// 口径：
-//   · **一份配置文件、4 个字段**：`strategy` / `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs`；
+// 口径（2027-01-02 Work #357 起 7 个字段）：
+//   · **一份配置文件、7 个字段**：`strategy` / `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs` /
+//     `outputReserveTokens` / `headroomTokens` / `cacheHitDropAuto`；
 //   · `strategy`：`recall`（找回记忆，缺省）｜ `summary`（摘要）—— 自动压缩的方式；
 //     旧 `fold` / `recompute` 已删、不兼容；
 //   · `keepTurns`（默认 0）：压缩后保留最近轮数（0 = 压到头）；自动 / 手动**同一参数**；
-//   · `ceilingRatio`（默认 0.90）：水位触发比例（used ≥ 窗口预算 × 它）；
+//   · `ceilingRatio`（默认 0.90）：水位触发比例（dsh 式：线 = min(W × 它, W − 输出预留 − 余量)）；
+//   · `outputReserveTokens`（默认 64k）/ `headroomTokens`（默认 16k）：水位线给「这一次请求的输出」
+//     留的额度（dsh 的 reservedCompletionTokens）与余量（dsh 的 headroomTokens）；取值 ≥ 0。
 //   · `cacheTtlFallbackMs`（默认 24h）：无历史数据（或样本不足）时的缓存 TTL 兜底；
 //     （原 `<home>/cache.json` 的 fallbackTtlMs 并进这里；cache.json 已删。）
+//   · `cacheHitDropAuto`（默认 false）：命中率降幅是否自动触发压缩（默认只提示不自动压）。
 //   · **逐字段默认**：没写的字段 = 缺省，写了的 = 用写的值；非法值 → 该字段回落缺省并记 issue；
 //     文件不存在 = 全缺省（不抛，压缩配置不该挡住启动）。
 //
@@ -22,6 +26,16 @@ export interface CompactSettings {
     keepTurns: number;
     ceilingRatio: number;
     cacheTtlFallbackMs: number;
+    /** 输出预留（token；水位线的第二项 W − 它 − 余量；默认 64k） */
+    outputReserveTokens: number;
+    /** 余量（token；dsh 的 headroomTokens；默认 16k） */
+    headroomTokens: number;
+    /**
+     * 「缓存命中率降幅」是否自动触发压缩（Work #357 u3）：**默认 false = 只提示不自动压**。
+     * 该指标噪声大（一次换模型 / 压缩 / 源头冷启动就能把命中率拉下来），
+     * 默认只展示在面板与快照里；人主动勾选才开启自动压缩。
+     */
+    cacheHitDropAuto: boolean;
 }
 
 /** 缓存 TTL 兜底合法范围：1 分钟 ~ 7 天（越界 / 非法回落 24h） */
@@ -34,6 +48,10 @@ export const DEFAULT_COMPACT_SETTINGS: CompactSettings = {
     keepTurns: 0,
     ceilingRatio: 0.9,
     cacheTtlFallbackMs: 24 * 60 * 60_000,
+    // 实测 output tokens max 26.5k（p99 4.7k）→ 64k 预留 ≈ 2× 历史最大；headroom 16k 给估算误差
+    outputReserveTokens: 64_000,
+    headroomTokens: 16_000,
+    cacheHitDropAuto: false,
 };
 
 export interface CompactSettingsIssue {
@@ -92,6 +110,24 @@ export function normalizeCompactSettings(raw: unknown, issues?: CompactSettingsI
         }
     }
 
+    if (src['outputReserveTokens'] !== undefined) {
+        const v = src['outputReserveTokens'];
+        if (isFiniteNumber(v) && v >= 0) out.outputReserveTokens = Math.floor(v);
+        else push('outputReserveTokens', `要求非负整数 → 已回落 ${DEFAULT_COMPACT_SETTINGS.outputReserveTokens}`);
+    }
+
+    if (src['headroomTokens'] !== undefined) {
+        const v = src['headroomTokens'];
+        if (isFiniteNumber(v) && v >= 0) out.headroomTokens = Math.floor(v);
+        else push('headroomTokens', `要求非负整数 → 已回落 ${DEFAULT_COMPACT_SETTINGS.headroomTokens}`);
+    }
+
+    if (src['cacheHitDropAuto'] !== undefined) {
+        const v = src['cacheHitDropAuto'];
+        if (typeof v === 'boolean') out.cacheHitDropAuto = v;
+        else push('cacheHitDropAuto', `要求布尔值 → 已回落 ${DEFAULT_COMPACT_SETTINGS.cacheHitDropAuto}`);
+    }
+
     return out;
 }
 
@@ -106,6 +142,15 @@ export function compactOverridesOf(settings: CompactSettings): Partial<CompactSe
     if (settings.ceilingRatio !== DEFAULT_COMPACT_SETTINGS.ceilingRatio) out.ceilingRatio = settings.ceilingRatio;
     if (settings.cacheTtlFallbackMs !== DEFAULT_COMPACT_SETTINGS.cacheTtlFallbackMs) {
         out.cacheTtlFallbackMs = settings.cacheTtlFallbackMs;
+    }
+    if (settings.outputReserveTokens !== DEFAULT_COMPACT_SETTINGS.outputReserveTokens) {
+        out.outputReserveTokens = settings.outputReserveTokens;
+    }
+    if (settings.headroomTokens !== DEFAULT_COMPACT_SETTINGS.headroomTokens) {
+        out.headroomTokens = settings.headroomTokens;
+    }
+    if (settings.cacheHitDropAuto !== DEFAULT_COMPACT_SETTINGS.cacheHitDropAuto) {
+        out.cacheHitDropAuto = settings.cacheHitDropAuto;
     }
     return out;
 }

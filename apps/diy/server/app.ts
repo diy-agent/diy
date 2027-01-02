@@ -87,6 +87,12 @@ import {
     readCacheTtlEstimate,
     type CacheTtlEstimate,
 } from './cache-ttl';
+import {
+    CACHE_WASTE_WINDOW_DAYS,
+    cacheWasteCutoffOf,
+    cacheWasteOf,
+    type CacheWasteSnapshot,
+} from './cache-waste';
 import { workerActivityByWork } from './worker-activity';
 import { mountWatchWiring, type WatchWiring } from './watch-wiring';
 import { costAnomalyByChat, mountCostNoticeWatch, sumCostAnomaly, type CostNoticeWatch } from './cost-notices';
@@ -634,6 +640,53 @@ function startCacheTtlRefresh(): void {
     refreshCacheTtlEstimate();
     cacheTtlTimer = setInterval(refreshCacheTtlEstimate, CACHE_TTL_REFRESH_INTERVAL_MS);
     cacheTtlTimer.unref?.();
+}
+
+/**
+ * 缓存失效多花钱（Work #357 u2）：最近 30 天按天统计（chat 维度）→ 进 `triggers.cacheWaste`。
+ * 面板每 4s 刷一次 `chat.sessions` —— 这里 60s 内存缓存（新请求最多晚 1 分钟反映）。
+ * 读不到（老库缺列 / 查询失败）⇒ undefined（不影响接口本身）。
+ */
+const CACHE_WASTE_MEMO_MS = 60_000;
+const cacheWasteMemo = new Map<string, { at: number; snap: CacheWasteSnapshot }>();
+async function readCacheWasteOf(chatId: string, now = Date.now()): Promise<CacheWasteSnapshot | undefined> {
+    const hit = cacheWasteMemo.get(chatId);
+    if (hit !== undefined && now - hit.at < CACHE_WASTE_MEMO_MS) return hit.snap;
+    try {
+        const cutoff = cacheWasteCutoffOf(now, CACHE_WASTE_WINDOW_DAYS);
+        const rows = (await store.db
+            .prepare(
+                'SELECT model_key, input_tokens, cache_read_tokens, cost, at FROM agent_turn_requests ' +
+                    'WHERE chat_id = ? AND at >= ? ORDER BY at, id',
+            )
+            .all(chatId, cutoff)) as Array<Record<string, unknown>>;
+        const snap = cacheWasteOf({
+            rows: rows.map((row) => ({
+                modelKey: typeof row['model_key'] === 'string' ? row['model_key'] : null,
+                inputTokens: Number(row['input_tokens'] ?? 0),
+                cacheReadTokens: Number(row['cache_read_tokens'] ?? 0),
+                cost: Number(row['cost'] ?? 0),
+                at: Number(row['at']),
+            })),
+            ratesOf: (modelKey) => modelRatesOf(modelKey),
+            pricing: modelPricing,
+            now,
+        });
+        cacheWasteMemo.set(chatId, { at: now, snap });
+        return snap;
+    } catch {
+        return undefined;
+    }
+}
+
+/** 把一个会话的 triggers 快照补上 cacheWaste（Work #357 u2；宿主的 30 天按天统计） */
+function withCacheWasteOf<T extends { stats: { triggers?: object } }>(
+    session: T,
+    cacheWaste: CacheWasteSnapshot | undefined,
+): T {
+    const triggers = session.stats.triggers;
+    if (cacheWaste === undefined || triggers === undefined) return session;
+    return { ...session, stats: { ...session.stats, triggers: { ...triggers, cacheWaste } } } as T;
 }
 
 /**
@@ -3632,7 +3685,12 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 let triggers: Awaited<ReturnType<BotRuntime['compactTriggers']>>;
                 if (scope === 'chat') {
                     try {
-                        triggers = await (await chatOf(chat))?.compactTriggers();
+                        const base = await (await chatOf(chat))?.compactTriggers();
+                        if (base !== undefined) {
+                            // Work #357 u2：缓存失效多花钱（30 天按天）—— 与手工压缩面板同一份
+                            const cacheWaste = await readCacheWasteOf(chat);
+                            triggers = cacheWaste === undefined ? base : { ...base, cacheWaste };
+                        }
                     } catch {
                         triggers = undefined; // 只读展示：拿不到就不画（不影响总览接口本身）
                     }
@@ -6585,12 +6643,15 @@ export async function createDiyApp(opts: {
                 sessions: async ({ input }) => {
                     const actor = await requireBot(input.id);
                     const sessions = await actor.sessionsInfo();
+                    // 缓存失效多花钱（Work #357 u2）：30 天按天统计 → triggers.cacheWaste（宿主装配层塞进来）
+                    const cacheWaste = await readCacheWasteOf(input.id);
+                    const withWaste = sessions.map((session) => withCacheWasteOf(session, cacheWaste));
                     // 缓存剩余时间（#240 调研 §6.2）：本房最近一条模型请求 + TTL 表与价目 → `stats.cache`
                     const [last] = await store.reads.turnRequests({ chatId: input.id, limit: 1 });
-                    if (last === undefined) return { sessions };
+                    if (last === undefined) return { sessions: withWaste };
                     const now = Date.now();
                     return {
-                        sessions: sessions.map((session) => {
+                        sessions: withWaste.map((session) => {
                             const rates = modelRatesOf(session.modelKey);
                             const providerId =
                                 rates?.providerId ??
@@ -6954,8 +7015,9 @@ export async function createDiyApp(opts: {
              * 服务端发不出去」就是这么来的。回包永不含 key 值（账号只有名字与填没填）。
              */
             /**
-             * 压缩的**运行配置**（系统设置 → 压缩 页；Work #350）：4 字段 —— `strategy`（recall|summary）/
-             * `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs`。缺省见 `DEFAULT_COMPACT_SETTINGS`。
+             * 压缩的**运行配置**（系统设置 → 压缩 页；Work #350 / #357）：7 字段 —— `strategy`（recall|summary）/
+             * `keepTurns` / `ceilingRatio` / `cacheTtlFallbackMs` / `outputReserveTokens` / `headroomTokens` / `cacheHitDropAuto`。
+             * 缺省见 `DEFAULT_COMPACT_SETTINGS`。
              * 落 `<home>/bot/compact/compact.yaml`（稀疏写盘：只写跟缺省不同的字段）；
              * 缺字段 = 缺省、`null` = 复位缺省；**改完下一次压缩就生效**（就地改 config.compact）。
              */
@@ -8058,6 +8120,7 @@ export async function createDiyApp(opts: {
         changeBus.reset();
         ops.reset();
         lastJobStates = new Map();
+        cacheWasteMemo.clear();
     };
 
     // 装配汇总：一行说清各段耗时（以及总计）。卡顿排查第一眼就看这行。

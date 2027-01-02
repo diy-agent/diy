@@ -141,9 +141,14 @@
   6. 有效观察 < 100 的 provider / 冷启动 → 兜底固定表（`cacheTtlOf`：`opencode-go` 40m、其它/未知 5m）。
   服务端每 10 分钟异步重算一份内存快照，经 `cacheTtlMsOf` 注入 agent；底栏「缓存剩余」也用同一份 TTL。
 - 统一判定（`shouldCompact`，`context-guard.ts`）：**发请求前**判一次（Work #350：不分轮首 / 轮中，`turn-engine.preRequestCompaction`）：
-  水位（`used ≥ 窗口预算 × ceilingRatio`）→ 缓存过期（`idle ≥ T` **且** 上下文 token ≥ `100_000`（`CACHE_COMPACT_MIN_TOKENS`））→
-  命中率降幅（`missProb ≥ p*` 且 ≥ 100k）。T / idle 未知不触发；`idle = now − 上一次模型请求结束时刻`（#321）。底栏 75% 变色只是提示，不触发压缩。
-- 命中则真压一次（`origin: 'auto'`；`strategy` 听 `compact.yaml` 的 `strategy`，缺省 `recall`；`keepTurns` 同配置），
+  水位（dsh 式，Work #357：`used ≥ min(W × ceilingRatio, W − 输出预留 − 余量)`，缺省 0.9 / 64k / 16k → 1M 窗 = 900k）→
+  缓存过期（`idle ≥ T` **且** 上下文 token ≥ `100_000`（`CACHE_COMPACT_MIN_TOKENS`））→
+  命中率降幅（`missProb ≥ p*` 且 ≥ 100k **且** `cacheHitDropAuto=true` —— 缺省 false = 只提示不自动压，Work #357 u3）。
+  T / idle 未知不触发；`idle = now − 上一次模型请求结束时刻`（#321）。底栏 75% 变色只是提示，不触发压缩。
+- **缓存失效多花钱**（Work #357 u2，`apps/diy/server/cache-waste.ts`）：近 30 天按天统计（进 `triggers.cacheWaste`）——
+  失效请求 = `cache_read / input < 0.5`；单请求多花 = `(input − cache_read) × (input价 − cacheRead价) × 峰谷倍率 ÷ 1e6`
+  （无 cacheRead 价目按 input ÷ 10 统一估；无价目不计钱但仍算 failed）；占比 = 当日多花 ÷ 当日总 cost；阈值 10%。
+- 命中则真压一次（`origin: 'auto'`；`strategy` 听 `compact.yaml` 的 `strategy`，缺省 `recall`；`keepTurns` / `outputReserveTokens` / `headroomTokens` / `cacheHitDropAuto` 同配置），
   压完清空 idle 起点（防再命中）并 `await onSegmentReset` 等换段落定；**原请求接着发**（不再打断 / 接力 / 折视图）。
   压缩卡带触发信息（`trigger.kind` / label / data）。
 - 自动压缩 `recall` 走 `simpleCompactor`（不调 LLM 摘要）；`summary` 走一次 LLM 摘要；

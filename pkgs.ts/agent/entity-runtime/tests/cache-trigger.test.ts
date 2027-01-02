@@ -5,6 +5,8 @@
 // 这里只留 TurnEngine / 房间层的触发与压缩卡断言（纯函数另见 context-guard.test.ts）。
 import { describe, expect, it } from 'vitest';
 
+import { DEFAULT_COMPACT_SETTINGS } from '@diy-agent/compaction';
+
 import { HUMAN, makeChat, sleep, waitFor } from './support/harness';
 
 type Trigger = { kind?: string; label?: string; data?: Record<string, unknown> };
@@ -47,7 +49,7 @@ describe('缓存过期触发', () => {
         expect(typeof data?.idleMs).toBe('number');
     });
 
-    it('命中率降幅边缘（f(gap) ≥ p*）→ 轮首压缩，触发 kind=cache-hit-drop + 数据入卡', async () => {
+    it('命中率降幅边缘（f(gap) ≥ p*）+ cacheHitDropAuto=true → 轮首压缩，触发 kind=cache-hit-drop + 数据入卡', async () => {
         const facts = {
             ttlMs: 60_000,
             source: 'estimated' as const,
@@ -67,6 +69,7 @@ describe('缓存过期触发', () => {
             cacheTtlMsOf: () => 60_000,
             cacheTtlFactsOf: () => facts,
             cacheCompactMinTokens: 1,
+            compactSettings: () => ({ ...DEFAULT_COMPACT_SETTINGS, cacheHitDropAuto: true }),
         });
         await h.chat.say({ text: '第一句', author: HUMAN });
         await waitFor(async () => !h.chat.busy(), 8_000);
@@ -90,6 +93,44 @@ describe('缓存过期触发', () => {
         expect(data.bucketHitRate).toBe(0.75);
         expect(data.missProbThreshold).toBe(0.1);
         expect((data.providerTtl as Record<string, unknown>).incidents).toBe(2);
+    });
+
+    it('cacheHitDropAuto 缺省 false：命中率降幅只提示、不自动压（Work #357 u3）', async () => {
+        const facts = {
+            ttlMs: 60_000,
+            source: 'estimated' as const,
+            provider: 'stub',
+            estimated: true,
+            observations: 200,
+            incidents: 2,
+            fallbackMs: 24 * 60 * 60_000,
+            lowerMs: 5 * 60_000,
+            missProbAt: () => 0.25,
+            bucketHitRateAt: () => 0.75,
+            targetFailRate: 0.1,
+        };
+        const h = await makeChat({
+            realAgent: true,
+            mockReply: 'ok',
+            cacheTtlMsOf: () => 60_000,
+            cacheTtlFactsOf: () => facts,
+            cacheCompactMinTokens: 1,
+        });
+        expect((await h.chat.sessionInfo())?.stats.triggers?.cacheHitDrop.auto).toBe(false);
+        await h.chat.say({ text: '第一句', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 8_000);
+        await sleep(10);
+        await h.chat.say({ text: '第二句', author: HUMAN });
+        await waitFor(async () => !h.chat.busy(), 8_000);
+        const compacts = h
+            .items()
+            .map((item) =>
+                item.type === 'notice'
+                    ? (item.data as { kind?: string; compact?: Record<string, unknown> }).compact
+                    : undefined,
+            )
+            .filter((c): c is Record<string, unknown> => c !== undefined);
+        expect(compacts).toHaveLength(0);
     });
 
     it('缓存 TTL 走兜底（无历史数据）→ 触发 kind=cache-ttl（data.ttlSource=fallback）', async () => {

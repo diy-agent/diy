@@ -1,10 +1,12 @@
-// CompactConfigView.tsx —— 「设置 → 压缩」页（Work #350：4 字段）。
+// CompactConfigView.tsx —— 「设置 → 压缩」页（Work #350；Work #357 加水位的两个旋钮 + cacheHitDropAuto = 7 字段）。
 //
 // 口径：
 //   · strategy：recall（找回记忆，缺省）｜ summary（摘要）—— 自动压缩用；手动面板三选一。
 //   · keepTurns：压缩后保留最近几轮（0 = 压到头）；自动 / 手动同一参数。
-//   · ceilingRatio：水位触发比例（used ≥ 窗口预算 × 它 → 触发）。
+//   · ceilingRatio：水位触发比例（dsh 式：线 = min(W × 它, W − 输出预留 − 余量)）。
+//   · outputReserveTokens / headroomTokens：水位线给「这一次请求的输出」留的额度 / 估算余量（默认 64k / 16k）。
 //   · cacheTtlFallbackMs：缓存 TTL 兜底（无历史数据时，默认 24 小时）。
+//   · cacheHitDropAuto（勾选项，默认关）：命中率降幅默认只提示不自动压，勾选才自动压。
 //   · 未填 / 「恢复缺省」= 该项回缺省；保存时只写跟缺省不同的字段（<home>/bot/compact/compact.yaml）。
 
 import { diy, pageOwner, useDraftForm } from '@diy-agent/entity-chat';
@@ -16,10 +18,21 @@ type Edit = {
     strategy: string;
     keepTurns: string;
     ceilingRatio: string;
+    outputReserveTokens: string;
+    headroomTokens: string;
     cacheHours: string;
+    cacheHitDropAuto: boolean;
 };
 
-const EMPTY: Edit = { strategy: 'recall', keepTurns: '', ceilingRatio: '', cacheHours: '' };
+const EMPTY: Edit = {
+    strategy: 'recall',
+    keepTurns: '',
+    ceilingRatio: '',
+    outputReserveTokens: '',
+    headroomTokens: '',
+    cacheHours: '',
+    cacheHitDropAuto: false,
+};
 
 function formatHours(ms: number): string {
     return String(Math.round((ms / 3_600_000) * 100) / 100);
@@ -30,7 +43,10 @@ function toEdit(c: CompactConfig): Edit {
         strategy: c.strategy,
         keepTurns: String(c.keepTurns),
         ceilingRatio: String(c.ceilingRatio),
+        outputReserveTokens: String(c.outputReserveTokens),
+        headroomTokens: String(c.headroomTokens),
         cacheHours: formatHours(c.cacheTtlFallbackMs),
+        cacheHitDropAuto: c.cacheHitDropAuto ?? false,
     };
 }
 
@@ -99,6 +115,9 @@ export function CompactConfigView() {
         strategy: e.strategy,
         keepTurns: num(e.keepTurns),
         ceilingRatio: num(e.ceilingRatio),
+        outputReserveTokens: num(e.outputReserveTokens),
+        headroomTokens: num(e.headroomTokens),
+        cacheHitDropAuto: e.cacheHitDropAuto,
         ...(num(e.cacheHours) === null ? { cacheTtlFallbackMs: null } : { cacheTtlFallbackMs: Math.round(num(e.cacheHours)! * 3_600_000) }),
     });
 
@@ -106,6 +125,9 @@ export function CompactConfigView() {
         strategy: null,
         keepTurns: null,
         ceilingRatio: null,
+        outputReserveTokens: null,
+        headroomTokens: null,
+        cacheHitDropAuto: null,
         cacheTtlFallbackMs: null,
     };
 
@@ -178,7 +200,61 @@ export function CompactConfigView() {
                             />
                         </label>
                         <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                            上下文用量 ≥ 窗口预算 × 这个比例就触发（默认 0.90；范围 0~1）。
+                            水位线 = min(窗口 × 这个比例, 窗口 − 输出预留 − 余量)，用量 ≥ 线就触发（默认 0.90；范围
+                            0~1）。
+                        </p>
+                    </div>
+
+                    <div className="border-t border-border pt-3">
+                        <label className="flex items-center gap-2 text-xs">
+                            <span className="shrink-0 text-muted-foreground">输出预留（token）</span>
+                            <input
+                                value={form.value.outputReserveTokens}
+                                disabled={!loaded || busy}
+                                onChange={(event) =>
+                                    form.update({ outputReserveTokens: event.target.value.replace(/[^0-9]/g, '') })
+                                }
+                                placeholder="64000"
+                                inputMode="numeric"
+                                className={inputClass}
+                            />
+                        </label>
+                        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                            给「这一次请求的输出」留的额度（dsh 的 reservedCompletionTokens；默认 64000）。
+                        </p>
+                    </div>
+
+                    <div className="border-t border-border pt-3">
+                        <label className="flex items-center gap-2 text-xs">
+                            <span className="shrink-0 text-muted-foreground">估算余量（token）</span>
+                            <input
+                                value={form.value.headroomTokens}
+                                disabled={!loaded || busy}
+                                onChange={(event) =>
+                                    form.update({ headroomTokens: event.target.value.replace(/[^0-9]/g, '') })
+                                }
+                                placeholder="16000"
+                                inputMode="numeric"
+                                className={inputClass}
+                            />
+                        </label>
+                        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                            给估算误差留的余量（dsh 的 headroomTokens；默认 16000）。
+                        </p>
+                    </div>
+
+                    <div className="border-t border-border pt-3">
+                        <label className="flex items-center gap-2 text-xs">
+                            <input
+                                type="checkbox"
+                                checked={form.value.cacheHitDropAuto}
+                                disabled={!loaded || busy}
+                                onChange={(event) => form.update({ cacheHitDropAuto: event.target.checked })}
+                            />
+                            <span className="text-muted-foreground">缓存失效多花钱时自动压缩</span>
+                        </label>
+                        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                            「缓存失效多花钱」指标默认只提示不自动压；勾选后近 30 天占比 ≥ 10% 时自动触发压缩（默认关）。
                         </p>
                     </div>
 

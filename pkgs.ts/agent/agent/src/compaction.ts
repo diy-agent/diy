@@ -140,9 +140,14 @@ export interface CompactionInput {
     usage?: TokenUsage;
     /**
      * 触发线比例（`W × ceilingRatio`；缺省 0.90，水位触发线的同一把尺 / 同一份配置）。
-     * 旧 `triggerTokens` 已删（Work #334）。
+     * 旧 `triggerTokens` 配置旋钮已删（Work #334）。
      */
     ceilingRatio?: number;
+    /**
+     * 水位触发线（token；Work #357）—— 调用方按 dsh 式算好传进来：
+     * `min(W × ceilingRatio, W − 输出预留 − 余量)`；给了就用它（不再用 ceilingRatio 现算）。
+     */
+    triggerTokens?: number;
     /** 手动触发：跳过"其实不用压"的早退 */
     force?: boolean;
     /**
@@ -385,16 +390,23 @@ export function estimateTokens(entries: readonly TranscriptEntry[]): number {
 export const simpleCompactor: Compactor = {
     name: 'simple-drop',
 
-    compact({ entries, budget, windowTokens, usage, force = false, ceilingRatio }): CompactionResult | null {
+    compact({
+        entries,
+        budget,
+        windowTokens,
+        usage,
+        force = false,
+        ceilingRatio,
+        triggerTokens: providedTriggerTokens,
+    }): CompactionResult | null {
         if (entries.length === 0) return null;
-        // ① 什么时候压：没到触发线就不动（quota 同一条线：W × ceilingRatio，缺省 0.90）。
+        // ① 什么时候压：没到触发线就不动（水位线：调用方给的 dsh 式线，否则 W × ceilingRatio）。
         //    窗口未知 ⇒ 自动不压（不猜数）。
         //    取两者较大值：估算只看 transcript（不含 tools / system），实测是上一轮的，
         //    宁可早压一次也不赌「下一条工具结果刚好不超」。
-        const triggerTokens = ratioTokensOf(
-            windowTokens ?? 0,
-            ceilingRatio ?? DEFAULT_COMPACT_SETTINGS.ceilingRatio,
-        );
+        const triggerTokens =
+            providedTriggerTokens ??
+            ratioTokensOf(windowTokens ?? 0, ceilingRatio ?? DEFAULT_COMPACT_SETTINGS.ceilingRatio);
 
         if (!force) {
             if (!(triggerTokens > 0)) return null;

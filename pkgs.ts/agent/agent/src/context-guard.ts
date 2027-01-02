@@ -3,7 +3,8 @@
 // 口径（2027-01-02 用户拍板）：
 //   · 判定只有一个入口 `shouldCompact(facts)`：水位 / 缓存 TTL / 命中率降幅 —— 不区分轮首与轮中
 //     （调用方在**每次发请求前**用同一份事实调它）；
-//   · 水位线 = `窗口预算 × ceilingRatio`（缺省 0.90）；窗口预算 = 窗口 − 输出预留（小窗口退整窗）；
+//   · 水位线（dsh 式，Work #357）= `min(W × ceilingRatio, W − 输出预留 − 余量)`（缺省 0.90 / 64k / 16k；
+//     小窗口的第二项 ≤ 0 退回比例项）；调用方不给 watermarkTriggerTokens 时才退回 `W × ceilingRatio`；
 //   · 缓存类触发的最少上下文 = 100k（`CACHE_COMPACT_MIN_TOKENS`）；
 //   · 旧「轮内折叠视图」护栏（watermarkOf / guardMessages / foldedIds）已删 ——
 //     轮内到线不再折视图，而是同一条触发判定 → 压缩（压完原请求接着发）。
@@ -95,6 +96,11 @@ export interface ShouldCompactFacts {
     windowTokens: number | null;
     /** 窗口占比触发线比例（W×ceilingRatio；缺省 0.90） */
     ceilingRatio?: number;
+    /**
+     * 水位触发线（token）—— 调用方按 dsh 式算好传进来：
+     * `min(W × ceilingRatio, W − 输出预留 − 余量)`。给了就用它，不给才用 `W × ceilingRatio`。
+     */
+    watermarkTriggerTokens?: number;
     /** 距上一次模型请求**结束**的空闲时长（ms） */
     idleMs?: number;
     /** 模型 prompt cache TTL（ms；宿主注入的估计值或配置兜底） */
@@ -138,7 +144,9 @@ export interface ShouldCompactDecision {
 
 export function shouldCompact(facts: ShouldCompactFacts): ShouldCompactDecision {
     const used = facts.usedTokens;
-    const line = ratioTokensOf(facts.windowTokens ?? 0, facts.ceilingRatio ?? DEFAULT_COMPACT_SETTINGS.ceilingRatio);
+    const line =
+        facts.watermarkTriggerTokens ??
+        ratioTokensOf(facts.windowTokens ?? 0, facts.ceilingRatio ?? DEFAULT_COMPACT_SETTINGS.ceilingRatio);
     if (used !== null && line > 0 && used >= line) {
         return {
             trigger: 'context-watermark',
